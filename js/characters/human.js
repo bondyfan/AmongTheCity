@@ -1,3 +1,5 @@
+import { climate } from '../climate.js';
+import { winterWear } from './winterwear.js';
 // ---- human.js: a downloaded person behind the citizen's interface ----------
 //
 // makeHuman() returns exactly what js/citizen.js makeCitizen() returns (group,
@@ -113,6 +115,8 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
   const carried = addHandProp(handR, prop, look.propTint, H / 1.78);
   const headS = socket();                        // what is worn on the head follows the drawn skull (js/heist-mask.js)
 
+  const winter = calm || look.role === 'police' ? null : winterWear(H, seed);
+  if (winter) headS.add(winter);
   let headMesh = null, headSk = null, headMap = null;
   if (mixed) {
     headSk = skeletonFor(head);
@@ -128,6 +132,8 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     if (wantSharp) retainHi(head);
   }
 
+  const wearer = headMesh ?? mesh, uncovered = wearer.geometry;
+  const capped = winter && partGeometry(mixed ? head : av, mixed ? 'cappedHead' : 'capped');
   const st = { calm, kind: 'idle', phase: seed, lastT: NaN, v: 0, sitK: 1, moveK: 0, far: false, frame: -1, t: 0, seed: (seed * 1e6) | 0,
     act: null, actOn: false, fistW: 0, fistAt: 0 };
   // a one-off recording by role, looked up once per role for this body
@@ -163,6 +169,10 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     }
     R.socket(fig, SLOT.handL, s, handL); R.socket(fig, SLOT.handR, s, handR);
     R.socket(fig, SLOT.head, s, headS);
+    if (winter) {
+      winter.visible = climate.bare && !st.far && st.kind !== 'sit';
+      wearer.geometry = winter.visible && capped ? capped : uncovered;
+    }
   };
 
   // this body's claim on the person's sharp texture, held while it is drawn near
@@ -174,6 +184,7 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     claim(!far);
     if (far && !farB) { farB = makeFarBody(av); farB.mesh.scale.setScalar(s); farB.mesh.onBeforeRender = farBefore; group.add(farB.mesh); }
     mesh.visible = !far;
+    if (winter && far) winter.visible = false;
     if (carried) carried.visible = !far;       // nobody sees a phone at sixty metres
     if (farB) farB.mesh.visible = far;
     mesh.userData.far = far;

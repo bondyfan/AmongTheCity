@@ -103,6 +103,12 @@ export function ridgeRoof(sink, S, topY, q, ov, rr, wall, pyramid, soffit, tag) 
       poly([v3(s * A, -W2, yE), v3(s * A, W2, yE), v3(s * hl, hw, topY), v3(s * hl, -hw, topY)],
         -s * ax * tan, -1, -s * az * tan, 0.55);
   }
+  // The oriented roof rectangle can extend past a skewed OSM wall.
+  // Close the underside across the ends as well as along the two eaves.
+  if (qq < .95 && wall) {
+    sink.pinTo?.(PIN_U, PIN_V);
+    poly([v3(-A, -hw, topY), v3(A, -hw, topY), v3(A, hw, topY), v3(-A, hw, topY)], 0, -1, 0, .48);
+  }
   // gable walls, up to where the hip starts
   if (qq < 0.95 && wall) {
     sink.pinTo?.(PIN_U, PIN_V);
@@ -112,6 +118,22 @@ export function ridgeRoof(sink, S, topY, q, ov, rr, wall, pyramid, soffit, tag) 
       const p0 = v3(s * hl, -hw, topY), p1 = v3(s * hl, hw, topY);
       const p2 = v3(s * hl, cut, qq < 0.02 ? yR : yW), p3 = v3(s * hl, -cut, qq < 0.02 ? yR : yW);
       sink.triFacing(p0[0], p0[1], p0[2], p1[0], p1[1], p1[2], p2[0], p2[1], p2[2], s * ax, 0, s * az, wr, wg, wb);
+      if (qq < .02 && rise > 3.2 && hw > 2.4 && tag?.old) {
+        // A round attic vent, with a projecting stone surround and a dark
+        // inset. The opening faces along the ridge at each gable.
+        const radius = Math.min(.54, rise * .105);
+        const point = (angle, ratio, depth) => v3(s * (hl + depth), Math.cos(angle) * radius * ratio,
+          topY + rise * .43 + Math.sin(angle) * radius * ratio);
+        const centre = point(0, 0, .032);
+        for (let j = 0; j < 12; j++) {
+          const a = j * Math.PI / 6, b = (j + 1) * Math.PI / 6;
+          const l = point(a, .73, .04), h = point(b, .73, .04);
+          const t = point(a, 1, .10), u = point(b, 1, .10);
+          sink.triFacing(...centre, ...l, ...h, s * ax, 0, s * az, ...PANE);
+          sink.triFacing(...l, ...h, ...t, s * ax, 0, s * az, .47, .41, .32);
+          sink.triFacing(...h, ...u, ...t, s * ax, 0, s * az, .47, .41, .32);
+        }
+      }
       if (qq >= 0.02)
         sink.triFacing(p0[0], p0[1], p0[2], p2[0], p2[1], p2[2], p3[0], p3[1], p3[2], s * ax, 0, s * az, wr, wg, wb);
     }

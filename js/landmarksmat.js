@@ -1,3 +1,4 @@
+import { WEATHER } from './weather-material.js';
 // ---- landmarksmat.js: the one material every hand-made landmark is drawn with ----
 // No texture and no canvas, so it can be made anywhere (node tests included);
 // the mesher worker never makes it at all, it names the slot 'landmark' and the
@@ -42,6 +43,8 @@ export function landmarkMaterial() {
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uNight = NIGHT;
+    sh.uniforms.uWeather = WEATHER;
+    sh.fragmentShader = 'uniform vec4 uWeather;\n' + sh.fragmentShader;
     sh.uniforms.uFlood = FLOOD;
     sh.uniforms.uLmWall = WALL;
     sh.vertexShader = sh.vertexShader
@@ -153,6 +156,8 @@ export function landmarkMaterial() {
             m = 0.93 + 0.12 * lmNoise(sp * 0.55) + 0.04 * lmNoise(sp * 4.0);
           }
           diffuseColor.rgb *= m;
+          if (kind == 1. || kind == 4. || kind == 6. || kind == 3.)
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.75,.81,.89) * m, smoothstep(.37,.79,ln.y) * .96 * uWeather.x);
           lmBar = 0.0;
           if (kind == 5.0 || kind == 10.0) {
             // A window. uv1 is the pane's own coordinate in eighths of a light:

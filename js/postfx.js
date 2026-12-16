@@ -1,3 +1,4 @@
+import { climate } from './climate.js';
 // ---- Post-processing stack (AO + canopy shade + god rays + bloom + composite) ----
 // The scene renders to an offscreen MSAA HALF-FLOAT target that also captures
 // depth. Half-float matters: it keeps light above 1.0 instead of clamping, and
@@ -167,6 +168,32 @@ const COMPOSITE_FRAG = /* glsl */`
   ${AIR_CLEAR_GLSL}
   ${LAMP_GLSL}
   ${AO_UPSAMPLE_GLSL}
+  // Project a reflected ray in camera space. Only the wet part of paved
+  // ground carries the mask. Short steps near the tyre, longer ones toward
+  // the skyline. A miss keeps the material's sky reflection.
+  vec3 puddle(vec3 c, float depth, float film) {
+    vec4 v = uInvProj * vec4(vUv * 2. - 1., depth * 2. - 1., 1.);
+    vec3 start = v.xyz / v.w;
+    vec3 up = vec3(uCamWorld[0].y, uCamWorld[1].y, uCamWorld[2].y);
+    float facing = -dot(normalize(start), up);
+    if (facing < .025 || facing > .72 || start.z < -55.) return c;
+    vec3 dir = reflect(normalize(start), up);
+    vec2 k = .5 / vec2(uInvProj[0].x, uInvProj[1].y);
+    float travel = .65;
+    for (int i = 0; i < 7; i++) {
+      vec3 p = start + travel * dir;
+      vec2 uv = .5 - k * p.xy / p.z;
+      if (p.z > -.1 || any(greaterThan(abs(uv - .5), vec2(.5)))) break;
+      float hit = atcViewDepth(texture2D(tDepth, uv).x);
+      if (hit < -p.z && hit > -start.z + .1 && -p.z - hit < .5 * travel) {
+        float fresnel = .12 + .49 * pow(1. - facing, 4.);
+        float fade = 1. - smoothstep(.39, .5, max(abs(uv.x - .5), abs(uv.y - .5)));
+        return mix(c, min(texture2D(tScene, uv).rgb, vec3(1.6)), fresnel * film * fade);
+      }
+      travel *= 1.92;
+    }
+    return c;
+  }
   // three's ACESFilmicToneMapping, verbatim (libs/three.module.js,
   // tonemapping_pars_fragment), so this path and the direct path agree to the
   // last bit about what a given linear value looks like. Own names: three
@@ -225,7 +252,8 @@ const COMPOSITE_FRAG = /* glsl */`
     // sRGB once at the very end — a raw ShaderMaterial gets NO automatic
     // output encode, so writing linear straight out (the old bug) darkened
     // the whole frame ~60% the moment the post path switched on.
-    vec3 c = useFXAA ? fxaa(vUv) : texture2D(tScene, vUv).rgb;
+    vec4 surface = texture2D(tScene, vUv);
+    vec3 c = useFXAA ? fxaa(vUv) : surface.rgb;
     // ---- motion blur -----------------------------------------------------
     // A RADIAL smear away from where the machine is heading. Real camera blur
     // needs per-pixel velocity, which needs a velocity buffer and a second
@@ -258,7 +286,9 @@ const COMPOSITE_FRAG = /* glsl */`
     // one depth read for everything below that asks where a pixel IS (the
     // occlusion upsample, street light)
     float sceneD = 1.0;
-    if (useAO || useLamp) sceneD = texture2D(tDepth, vUv).x;
+    bool hasFilm = uStreetWet > .35 && surface.a > 1.26;
+    if (useAO || useLamp || hasFilm) sceneD = texture2D(tDepth, vUv).x;
+    if (hasFilm && sceneD < .9999) c = puddle(c, sceneD, min(surface.a - 1., 1.));
     // Street light is worked out from the frame BEFORE any screen-space shade
     // (the shade under a crown is the sun's, and a lamp stands under the crown)
     // and added after it. The world position and its derivatives only exist
@@ -423,6 +453,7 @@ export class PostFX {
       useAO: { value: false },
       useLamp: { value: false }, tLamp: { value: null },
       uLampMap: { value: new THREE.Vector4() }, uLampAmb: { value: new THREE.Color(0.02, 0.03, 0.04) },
+      uStreetWet: { get value() { return climate.wet; } },
       uLampShape: { value: new THREE.Vector4(0.55, 1.3, 8.5, 0.5) },
       uLampSurf: { value: new THREE.Vector3(0.55, 1.0, 1.0) },
       // the headlight fans' own map, and what the lamp term needs to know a
@@ -645,6 +676,8 @@ export class PostFX {
           c.uHemiGround.value.copy(hm.groundColor).multiplyScalar(hm.intensity);
         }
       }
+    }
+    if (c.useLamp.value || climate.wet > .35) {
       c.uInvProj.value.copy(camera.projectionMatrixInverse);
       c.uCamWorld.value.copy(camera.matrixWorld);
       c.uCamPos.value.setFromMatrixPosition(camera.matrixWorld);

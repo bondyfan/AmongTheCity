@@ -1,3 +1,4 @@
+import { weatherGround } from './weather-material.js';
 // ---- the aerial photograph, seen from the ground --------------------------
 // The ČÚZK orthophoto is 20 cm a pixel, which is superb from a rooftop and a
 // smear at your feet: on Staroměstské náměstí the player stood on a grey haze
@@ -102,6 +103,14 @@ const FRAG = `
       }
     }
     diffuseColor *= sampledDiffuseColor;
+    diffuseColor.rgb *= vec3(1. + uWeather.z * atcGrassK * .45, 1. + uWeather.w * atcGrassK * .16, 1.) * (1. - .18 * uWeather.y);
+    if (uWeather.x > .001) {
+      float pattern = texture2D(uBanks, vGroundXZ / 24.).r;
+      float blanket = mix(.56 + .42 * smoothstep(.28, .55, pattern), .97, atcGrassK)
+        * smoothstep(.0, .56 + .48 * (1. - pattern), uWeather.x);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.81, .865, .916) * (.78 + .28 * pattern), blanket);
+      atcNearK *= 1. - .86 * blanket;
+    }
   #endif`;
 
 // The relief, after three has worked out the plain normal. Same tangent frame
@@ -145,6 +154,7 @@ export function orthoDetail(mat) {
   const tx = surfaceTextures();
   const frag = fill(FRAG, tx), nrm = fill(NORMAL, tx);
   mat.onBeforeCompile = (shader) => {
+    weatherGround(shader);
     shader.uniforms.uDetailAlb = { value: tx.albedo };
     shader.uniforms.uDetailNrm = { value: tx.normal };
     shader.uniforms.uGroundDetail = GROUND_DETAIL;

@@ -1,3 +1,4 @@
+import { climate } from './climate.js';
 // ---- treemodels.js: the trees you stand under ---------------------------------
 // The detailed model of each species, built once in code and instanced by
 // js/trees.js round the camera. Main thread only.
@@ -438,8 +439,50 @@ function palm(variant) {
   return g;
 }
 
+// Woody forks are also baked into the distant billboards.
+function bareTree(sp, variant) {
+  const rand = rng(4711 + 9367 * variant + 599 * sp);
+  const S = new Soup(-groundOf(sp)), tau = SPECIES[sp].tau;
+  const bark = lin(SPECIES[sp].bark).map(c => .64 * c);
+  const dark = bark.map(c => c * .54);
+  const start = sp === SP.POPLAR ? -.91 : -.69 - .11 * rand();
+  const kink = (rand() - .5) * .14;
+  const stem = [[0, S.yg - .05, 0, tau * 1.55], [0, S.yg + .08, 0, tau],
+    [kink * .4, (S.yg + start) * .5, 0, tau * .89], [kink, start, 0, tau * .80],
+    [.02, .06, .02, tau * .55], [-.05, .54, .06, tau * .26], [.06, .98, .015, .003]];
+  S.tube(stem, 7, bark, dark);
+
+  function branch(x, y, z, angle, span, lift, r, depth) {
+    const a = angle + .24 * (rand() - .5), b = a + rand() * .8 - .4;
+    const mx = x + span * .47 * Math.cos(a), mz = z + span * .47 * Math.sin(a);
+    const my = y + lift * (.33 + rand() * .24);
+    const ex = mx + span * .53 * Math.cos(b), ez = mz + span * .53 * Math.sin(b), ey = y + lift;
+    S.tube([[x, y, z, r], [mx, my, mz, r * .65], [ex, ey, ez, r * (depth ? .31 : .035)]],
+      depth === 2 ? 4 : 3, bark, dark);
+    if (!depth) return;
+    const k = rand() < .5 ? 1 : -1;
+    branch(mx, my, mz, b + k * (.5 + rand()), span * (.52 + rand() * .20), lift * (.63 + rand() * .30), r * .49, depth - 1);
+    branch(ex, ey, ez, b - k * (.24 + rand()), span * (.25 + rand() * .26), lift * (.38 + rand() * .38), r * .39, depth - 1);
+    if (depth > 1) branch(ex, ey, ez, b + k * .66, span * .32, lift * .56, r * .38, 0);
+  }
+  // Start every branch on the actual bent trunk, even the highest forks.
+  const count = sp === SP.BIRCH ? 10 : sp === SP.OAK ? 15 : 12;
+  for (let i = 0, j = 3; i < count; i++) {
+    const k = i / count, y = start + 1.35 * k;
+    while (stem[j + 1][1] < y) j++;
+    const a = stem[j], b = stem[j + 1], f = (y - a[1]) / (b[1] - a[1]);
+    const span = (.43 + rand() * .29) * (1 - .55 * k * k) * (sp === SP.WILLOW ? 1.12 : 1);
+    const lift = sp === SP.WILLOW && i < 6 ? -.16 : .28 + rand() * .42;
+    branch(a[0] + (b[0] - a[0]) * f, y, a[2] + (b[2] - a[2]) * f, i * 2.4 + variant * .92,
+      span, Math.min(1 - y, lift * (1 - .3 * k)), tau * (.48 - .23 * k), 2);
+  }
+  return S.finish();
+}
+
 /** The near model of a species: 0 or 1 for the two builds of it. Cached by the caller. */
 export function nearModel(sp, variant) {
+  if (climate.bare && (BROAD[sp] || sp === SP.WILLOW || sp === SP.POPLAR || sp === SP.BIRCH))
+    return bareTree(sp, variant);
   if (BROAD[sp]) return broadleaf(sp, variant);
   if (sp === SP.PALM) return palm(variant);
   if (sp === SP.WILLOW) return willow(variant);

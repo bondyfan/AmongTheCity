@@ -1,13 +1,8 @@
+import { climate, solarDirection, sunHeight } from './climate.js';
 // ---- Sky: the sun's real path over Pardubice, and everything that follows ----
-// Self-contained port of AmongTheWoods' elevation-driven day/night system,
-// minus every biome/cave/dungeon branch. One continuous solar angle drives it
-// all: the sun rises in the east at 05:00, peaks at 75° over noon in the
-// southern sky, sets in the west at 21:00 and keeps travelling BELOW the
-// horizon through the night. Darkness, the golden hour, the sunset fog band,
-// the moon and the long evening shadows all derive from that ONE number — the
-// sun's elevation — never from separate hour tables that can disagree with it
-// (the Woods' original table declared 22:00 "night" while the sun still stood
-// 24° high: stars over a lit sky, and no sunset in between).
+// The civil date and latitude drive the Czech sun. The prologue and the
+// island retain their authored curves. The sky, moon, lamps and haze all
+// sample the same altitude.
 //
 //   makeSky(scene)                     → sky { dome, hemi, sun, target }
 //   updateSky(sky, tod, camera, scene) — tod 0..1 (0 = midnight); every frame
@@ -63,7 +58,9 @@ function solarPhase(h) {
   return 1 + (nh - SUNSET) / (24 - SUNSET + SUNRISE);
 }
 const elevOfPhase = sp => (sp <= 1 ? SUN_PEAK : SUN_DIP) * Math.sin(Math.PI * sp);
-const sunElevAt = h => elevOfPhase(solarPhase(h));
+const sunElevAt = h => climate.solar
+  ? Math.asin(sunHeight(climate.solar, h)) * 180 / Math.PI
+  : elevOfPhase(solarPhase(h));
 const smooth01 = t => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
 // Night is derived from the sun: full day while it is well up, twilight as it
 // sinks through the horizon, full night once it is properly under.
@@ -214,7 +211,15 @@ const SHADOW_STEP_COS = Math.cos(0.12 * Math.PI / 180);
 // Shadows used to end in a ruled line at the edge of the box. This feathers
 // the last tenth of it instead. One chunk, patched once at import, before any
 // material compiles; the sun is the only light that casts.
-THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fragment.replace(
+THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fragment
+  // Skip the corners that the round fade discards anyway. Let the existing
+  // soft PCF kernel reach a little wider under low sun or passing clouds.
+  .replace('if ( frustumTest ) {', `vec2 delta = shadowCoord.xy - .5;
+    if (dot(delta, delta) >= .25) return 1.;
+    if ( frustumTest ) {`)
+  .replace('float dx = texelSize.x;', 'float dx = texelSize.x * shadowRadius;')
+  .replace('float dy = texelSize.y;', 'float dy = texelSize.y * shadowRadius;')
+  .replace(
   '\t\t}\n\t\treturn shadow;\n\t}\n\tvec2 cubeToUV',
   '\t\t}\n\t\tvec2 atcEdge = abs( shadowCoord.xy - 0.5 ) * 2.0;\n'
   + '\t\tshadow = mix( shadow, 1.0, smoothstep( 0.86, 1.0, length( atcEdge ) ) );\n'
@@ -245,6 +250,7 @@ const SKY_FRAG = /* glsl */`
   uniform vec3 uSunDir;
   uniform vec3 uSunColor;
   uniform float uTime;
+  uniform float uStorm;
   uniform float uDay;      // 1 = full daylight, 0 = deep night
   uniform float uMoon;     // 0 = no moon, 1 = full night moon
   uniform float uCloudAmt; // cloud opacity master (0 hides them entirely)
@@ -314,11 +320,12 @@ const SKY_FRAG = /* glsl */`
     if (h > 0.015 && uCloudAmt > 0.001) {
       vec2 cuv = dir.xz / (h + 0.18) * 0.55 + uTime * vec2(0.0065, 0.0028);
       float den = cfbm(cuv * 1.1) * 0.72 + cfbm(cuv * 3.1 + 40.0) * 0.28;
-      cov = smoothstep(0.54, 0.72, den) * smoothstep(0.015, 0.14, h) * uCloudAmt;
-      float thick = smoothstep(0.54, 0.95, den);
+      cov = smoothstep(0.54, 0.72, den + .32 * uStorm) * smoothstep(0.015, 0.14, h) * uCloudAmt;
+      float thick = smoothstep(.47, .89, den + .12 * uStorm);
       vec3 cLight = mix(vec3(0.014, 0.018, 0.030), vec3(1.08, 1.06, 1.02), uDay);
       vec3 cShade = mix(vec3(0.004, 0.005, 0.010), vec3(0.72, 0.76, 0.84), uDay);
-      vec3 cloudCol = mix(cLight, cShade, thick);
+      vec3 cloudCol = mix(cLight, cShade, thick) * (1. - .32 * uStorm);
+      cloudCol *= mix(.48 + .52 * uDay, 1., uDay);
       // silver lining: cloud edges facing the sun catch its color
       cloudCol += uSunColor * pow(sunDot, 4.0) * 0.35 * (1.0 - thick) * uDay;
       col = mix(col, cloudCol, cov);
@@ -334,7 +341,7 @@ const SKY_FRAG = /* glsl */`
     // heightfog.js repeats this halo term for the haze: keep the two in step.
     float disc = smoothstep(0.99935, 0.99985, sunDot);
     float halo = pow(sunDot, 80.0) * 0.6 + pow(sunDot, 7.0) * 0.25;
-    col += uSunColor * (disc * 1.6 * (1.0 - cov * 0.85) + halo * (1.0 - cov * 0.85 * step(0.015, h))) * uDay;
+    col += uSunColor * (disc * 1.6 * (1.0 - cov * 0.85) + halo * (1.0 - cov * 0.85 * step(0.015, h))) * uDay * (1.0 - uStorm);
     // the moon: a small cool disc opposite the sun. The sun really sets here,
     // so the night sky needs its own light source to read as a sky at all
     if (uMoon > 0.001) {
@@ -376,7 +383,7 @@ function makeSkyDome(radius) {
       uSunDir: { value: new THREE.Vector3(0.35, 0.85, 0.25) },
       uSunColor: { value: SUN_DAY.clone() },
       uTime: { value: 0 },
-      uDay: { value: 1 },
+      uDay: { value: 1 }, uStorm: { value: 0 },
       uMoon: { value: 0 },
       uCloudAmt: { value: 0.82 },
       uStars: { value: 0 },
@@ -421,6 +428,7 @@ function makeEnvDomeMaterial(domeMat) {
 // through the southern sky exactly as it should at Pardubice's latitude, and
 // travels on under the horizon through the night (solarPhase runs 1..2 there).
 export function sunDirOf(tod, out = new THREE.Vector3()) {
+  if (climate.solar) return solarDirection(climate.solar, tod * 24, out);
   const sp = solarPhase((((tod % 1) + 1) % 1) * 24);
   const elev = elevOfPhase(sp) * (Math.PI / 180); // +75° at noon, −40° at midnight
   const az = Math.PI * sp;
@@ -486,13 +494,16 @@ const _deepC = new THREE.Color();
 const _ld = new THREE.Vector3(), _rt = new THREE.Vector3(), _up = new THREE.Vector3();
 const _fw = new THREE.Vector3();
 // what an average street sends back up, for the lower half of the reflection
-const GROUND_ALBEDO = 0.19;
+const WINTER_AIR = new THREE.Color(0xdce5ee), WINTER_BLUE = new THREE.Color(0x7197b8);
+const STORM = new THREE.Color(0x97a4b0), DIFFUSE = new THREE.Color(0xe4ecf7);
 
 // Drive the whole atmosphere from tod (0..1). Call once per frame, after the
 // camera has moved. Sets scene.fog + scene.background, all dome uniforms, the
 // hemi/sun intensities and colours, and parks the shadow sun on the camera.
 export function updateSky(sky, tod, camera, scene, groundY = camera.position.y - 6) {
   const { dome, hemi, sun } = sky;
+  const { cloud, snow, fog } = climate;
+  const GROUND_ALBEDO = .19 + .30 * snow;
   // the cloud-drift clock advances on wall time, clamped so a hidden tab
   // doesn't teleport the cloud field when rAF resumes
   const now = performance.now();
@@ -518,7 +529,7 @@ export function updateSky(sky, tod, camera, scene, groundY = camera.position.y -
   // with no pools and no moon it left a black screen.
   const ab = LOOK_AB.light;          // false: the old rig, see OLD
   const hemiDay = ab ? LIGHT.hemiDay : OLD.hemiDay;
-  hemi.intensity = hemiDay + (HEMI_NIGHT - hemiDay) * nightK;
+  hemi.intensity = (hemiDay + .36 * snow + .34 * cloud) * (1 - nightK) + (HEMI_NIGHT + .025 * snow) * nightK;
   // (its colours are set below, once the sun and the golden hour are known)
 
   // ---- the sun, and who holds the light ----
@@ -526,13 +537,15 @@ export function updateSky(sky, tod, camera, scene, groundY = camera.position.y -
   // the ~4° around it, like the disc sinking in: it must still rake warm light
   // down the streets AT sunset, not switch off a degree early
   const above = Math.max(0, Math.min(1, (sunElev + 2) / 4));
-  const sunI = (ab ? LIGHT.sunI : OLD.sunI) * (1 - 0.94 * nightK) * above;
+  const sunI = (ab ? LIGHT.sunI : OLD.sunI) * (1 - 0.94 * nightK) * above * (1 - cloud * .96 - .05 * snow);
   // GOLDEN HOUR, driven purely by how low the sun hangs: neutral warm-white
   // high up, deepening through amber to sunset orange at the horizon. Not
   // gated by nightK: that would cancel the warmth exactly when the sun sits
   // lowest and the light would never actually go gold.
-  const warm = smooth01((GOLDEN_TOP - sunElev) / GOLDEN_TOP);
+  const gold = GOLDEN_TOP - 18 * snow;
+  const warm = smooth01((gold - sunElev) / gold) * (1 - cloud);
   sky.sunColor.copy(ab ? SUN_DAY : OLD.sunDay).lerp(SUN_LOW, warm);
+  sun.shadow.radius = 1 + .21 * warm + .4 * cloud;
   sky.warm = warm;        // the grade in postfx.js follows the same curve
   sky.sunI = sunI;
   // The moon takes over once the sun is 3° under and is fully up by 13°. The
@@ -544,7 +557,7 @@ export function updateSky(sky, tod, camera, scene, groundY = camera.position.y -
   if (moonUp) {
     sky.lightDir.copy(dir).negate();
     sun.color.copy(MOON_COL);
-    sun.intensity = MOON_I * moonK;
+    sun.intensity = MOON_I * moonK * (1 - .7 * cloud);
   } else {
     sky.lightDir.copy(dir);
     sun.color.copy(sky.sunColor);
@@ -558,12 +571,12 @@ export function updateSky(sky, tod, camera, scene, groundY = camera.position.y -
   // while the disc is still up to do the job, brightest with the sun four or
   // five degrees under, and gone at astronomical dusk. Its level is tiny
   // because it is seen through an exposure that has already begun to open.
-  const after = AFTERGLOW * smooth01((3 - sunElev) / 7) * smooth01((sunElev + 17) / 11);
+  const after = AFTERGLOW * (1 - cloud) * smooth01((3 - sunElev) / 7) * smooth01((sunElev + 17) / 11);
   sky.after = after;
 
   // ---- the fill's colours (see HEMI_SKY_* and BOUNCE above) ----
   if (ab) {
-    hemi.color.copy(HEMI_SKY_DAY).lerp(HEMI_SKY_GOLD, glowK * 0.55).lerp(HEMI_SKY_NIGHT, nightK);
+    hemi.color.copy(HEMI_SKY_DAY).lerp(DIFFUSE, .54 * cloud + .2 * snow).lerp(HEMI_SKY_GOLD, glowK * 0.55).lerp(HEMI_SKY_NIGHT, nightK);
     // what the streets send back up, as a share of the fill's own intensity:
     // the sun's light on the ground times half the street's albedo, plus a
     // dim grey that is all that is left of it after dark
@@ -577,8 +590,8 @@ export function updateSky(sky, tod, camera, scene, groundY = camera.position.y -
   // SUNSET first, then night, applied in that order so the gold gets
   // swallowed by the dark as dusk deepens.
   const daySky = ab ? DAY_SKY : OLD.day, nightSky = ab ? NIGHT_SKY : OLD.night;
-  _horC.copy(daySky.horizon).lerp(SUNSET_FOG, glowK * 0.75).lerp(nightSky.horizon, nightK);
-  _zenC.copy(daySky.zenith).lerp(SUNSET_SKY, glowK * 0.62).lerp(nightSky.zenith, nightK);
+  _horC.copy(daySky.horizon).lerp(WINTER_AIR, snow).lerp(STORM, .56 * cloud).lerp(SUNSET_FOG, glowK * 0.75).lerp(nightSky.horizon, nightK);
+  _zenC.copy(daySky.zenith).lerp(WINTER_BLUE, snow).lerp(STORM, cloud).lerp(SUNSET_SKY, glowK * 0.62).lerp(nightSky.zenith, nightK);
   if (!scene.fog) scene.fog = new THREE.Fog(0, 600, FOG_DAY_FAR);
   // The stock uniform is still fed: a material that never heard of
   // heightfog.js falls back to it, and main.js reads it for the apron.
@@ -587,21 +600,21 @@ export function updateSky(sky, tod, camera, scene, groundY = camera.position.y -
     // sky.fogScale lets the caller stretch the haze when the view radius grows
     // (flight streams the city much further out). The wall must always sit
     // INSIDE the streamed edge, or you see the world simply stop.
-    const fs = sky.fogScale ?? 1;
+    const fs = (sky.fogScale ?? 1) * (1 - .13 * snow) * (1 - .32 * cloud) * (1 - .68 * fog);
     const edge = (FOG_DAY_FAR + (FOG_NIGHT_FAR - FOG_DAY_FAR) * nightK) * fs;
     // (the streamed edge's own wall, whatever the view: main.js hands it to
     // the crowd, the traffic and the Prague skyline)
     sky.edgeFar = edge;
-    const fo = sky.fogOpen ?? 0;
+    const fo = (sky.fogOpen ?? 0) * (1 - Math.max(fog, cloud));
     scene.fog.far = fo > 0 ? edge + (Math.max(edge, OPEN_DAY_FAR + (OPEN_NIGHT_FAR - OPEN_DAY_FAR) * nightK) - edge) * fo : edge;
     sky.fogVis = fo > 0 ? edge + (Math.max(edge, OPEN_DAY_VIS + (OPEN_NIGHT_VIS - OPEN_DAY_VIS) * nightK) - edge) * fo : scene.fog.far;
     // near is where the WALL starts now, not where the haze starts: the haze
     // is heightfog.js's exponential and begins at your feet
     scene.fog.near = scene.fog.far * FOG_WALL_START;
   }
-  const uDay = 1 - nightK * 0.92;   // sun + bright clouds fade out at night
+  const uDay = (1 - nightK * .978) * (1 - .75 * cloud);   // sun + bright clouds fade out at night
   _deepC.copy(_horC).lerp(_zenC, AIR_UP);
-  const deepK = LOOK_AB.air ? AIR_K * (1 - 0.6 * nightK) : 0;
+  const deepK = LOOK_AB.air ? (AIR_K + .27 * snow + .22 * fog) * (1 - 0.6 * nightK) : 0;
   setAirFog(_horC, dir, sky.sunColor, uDay, scene.fog.far ?? FOG_DAY_FAR, groundY, after,
     sky.fogVis ?? scene.fog.far ?? FOG_DAY_FAR, _deepC, deepK);
   // background still matters behind the dome: postfx passes and clears see it,
@@ -618,12 +631,13 @@ export function updateSky(sky, tod, camera, scene, groundY = camera.position.y -
   u.uSunDir.value.copy(dir);
   u.uSunColor.value.copy(sky.sunColor); // disc, cloud lining and halo all read it
   u.uTime.value = sky.time;
-  u.uDay.value = uDay;
-  u.uMoon.value = nightK;            // …and the moon takes over as they go
-  u.uCloudAmt.value = sky.cloudAmt;
+  u.uDay.value = (1 - nightK) + .022 * nightK;
+  u.uStorm.value = cloud;
+  u.uMoon.value = nightK * (1 - cloud);            // …and the moon takes over as they go
+  u.uCloudAmt.value = sky.cloudAmt * (.65 + .35 * cloud);
   // stars wait for real darkness: nothing until the sky is 55 % of the way to
   // night, all of them only once it is there
-  u.uStars.value = smooth01((nightK - 0.55) / 0.45);
+  u.uStars.value = (1 - cloud) * smooth01((nightK - 0.55) / 0.45);
   u.uAfter.value = after;
 
   // ---- the reflection of all of the above ----
@@ -635,7 +649,7 @@ export function updateSky(sky, tod, camera, scene, groundY = camera.position.y -
     GROUND_ALBEDO * (sun.color.g * down + hemi.color.g * hemi.intensity) / Math.PI,
     GROUND_ALBEDO * (sun.color.b * down + hemi.color.b * hemi.intensity) / Math.PI);
   u.uGround.value.copy(_gndC);
-  sky.env?.update(dir, nightK, sky.cloudAmt, now);
+  sky.env?.update(dir, nightK, u.uCloudAmt.value, now);
 
   // ---- the shadow rig ----
   // Parked on the camera so shadows always cover what you see. Heights are

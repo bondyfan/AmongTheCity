@@ -125,8 +125,8 @@ export const HOUSE_BLANK = [[0, 0, 1, 0], [0, 1, 0, 0], [0, 0, 0, 1], [1, 0, 0, 
 // window nearly so. The far facade shader (facadefx.js) traces its painted
 // openings to this depth and the near shell (pieces.js) sets its real pane at
 // it, so a window does not jump in or out at the 160 m swap.
-export const GLASS_DEPTH = { panel: 0.14, tenement: 0.24, block: 0.18, functional: 0.15, nova: 0.12,
-  house: 0.16, brick: 0.22, civic: 0.24, officeBands: 0.05, officeGrid: 0.11, store: 0.10 };
+export const GLASS_DEPTH = { panel: 0.18, tenement: 0.27, block: 0.21, functional: 0.18, nova: 0.15,
+  house: 0.19, brick: 0.25, civic: 0.27, officeBands: 0.08, officeGrid: 0.13, store: 0.16 };
 /** The glass depth of a facade row (`rows` from typology.facadeRows). */
 export const glassDepth = (rows, row) =>
   (row?.store ? GLASS_DEPTH.store : GLASS_DEPTH[rows?.family]) ?? 0.15;

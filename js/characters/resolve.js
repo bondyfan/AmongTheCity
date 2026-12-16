@@ -201,6 +201,20 @@ export function makeResolver(av, J, st, hold) {
       mixLocals(cur, prev, out, w, n * 4);
       for (let c = 0; c < 3; c++) hip[c] = prevHip[c] + (hip[c] - prevHip[c]) * w;
     } else cur.set(out.subarray(0, n * 4));
+    // Small independent breathing and gaze cycles only in an unclaimed idle.
+    // Keep soles planted, leave authored actions and dialogue in control.
+    if (ck === 'idle' && !st.calm && !moved && !st.actOn && !hold) {
+      const cycle = now * (1.24 + (st.seed % 37) * .013) + st.seed;
+      const chest = rig.slotBone[SLOT.chest], head = rig.slotBone[SLOT.head];
+      if (chest >= 0) {
+        const a = .006 * Math.sin(cycle);
+        _a.fromArray(cur, chest * 4).multiply(_b.set(Math.sin(a), 0, 0, Math.cos(a))).toArray(cur, chest * 4);
+      }
+      if (head >= 0) {
+        const a = .036 * Math.sin(.49 * cycle) * Math.sin(.87 * cycle);
+        _a.fromArray(cur, head * 4).multiply(_b.set(0, Math.sin(a), 0, Math.cos(a))).toArray(cur, head * 4);
+      }
+    }
     lastHip[0] = hip[0]; lastHip[1] = hip[1]; lastHip[2] = hip[2];
     return hip;
   };

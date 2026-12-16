@@ -1,3 +1,6 @@
+import { updateStreetDetail } from './street-detail.js';
+import { updateCover } from './street-cover.js';
+import { updatePrecipitation } from './precipitation.js';
 // ---- Among The City: boot + game loop + camera + HUD ----
 // The integrator. Loads the Pardubice data, streams the world in around the
 // spawn (the forecourt of hlavní nádraží), owns the walk/drive state machine
@@ -21,7 +24,8 @@ import { makeCitizen } from './citizen.js';
 import './stores/crowd.js';
 import './stores/eating.js';
 import './stores/showroom.js';
-import { worldT } from './worldclock.js';
+import { climate, sampleClimate } from './climate.js';
+import { nowMs, worldT } from './worldclock.js';
 import { CityWorld } from './city.js';
 import { planRings, planCarRings } from './streamplan.js';
 import { input } from './input.js';
@@ -40,7 +44,7 @@ import { initAudio, sfx, sfxOr, sfxAt, setListener, setVolume,
   windStart, windStop, windSet, windLoad,
   ambientStart, nearbyTrafficHum } from './audio.js';
 import { carStart, carStop, carDrive, carAudioFrame, carHorn } from './caraudio.js';
-import { initSettings, getSettings, shareWorld } from './settings.js';
+import { initSettings, getSettings, shareWorld, climateSettings } from './settings.js';
 import { initOrtho } from './ortho.js';
 import { GROUND_DETAIL } from './groundglsl.js';
 import { Pedestrians } from './pedestrians.js';
@@ -72,7 +76,7 @@ import { ChatBubbles } from './chatbubbles.js';
 import { PostFX, gradeFor } from './postfx.js';
 import { LOOK_AB } from './lookab.js';
 import { setCoverage } from './coverage.js';
-import { shadowDue } from './shadowpace.js';
+import { shadowDue, shadowPressure } from './shadowpace.js';
 import { LightPools, nightBeams, nightLevels } from './lightpools.js';
 import { FarSkyline, inSkyline } from './landmarksfar.js';
 import { FarTerrain } from './farterrain.js';
@@ -2465,16 +2469,17 @@ function updateHorizon(dt) {
   // leaving the frontier short at 555 m/s.
   const jetLike = game.jet || (airFlier()?.speed ?? 0) > 30;
   world.chunksPerFrame = jetLike ? (speed > 140 ? 48 : 16) : alt > 20 ? 8 : 2;
-  world.buildBudgetMs = jetLike ? (speed > 140 ? 11 : 9) : 7;
+  const cruising = game.mode === 'play' && !jetLike && alt < 20 && carV > 6;
+  world.buildBudgetMs = jetLike ? (speed > 140 ? 11 : 9) : cruising ? 4 : 7;
   // in the air throughput wins over smoothness — the world must exist under a
   // 200 m/s jet; on the ground a short cooldown between chunk STARTS keeps
   // build work from monopolising every frame (each build is now sliced over
   // frames by the streamer, so the gap no longer needs to hide whole hitches)
   if (game.mode === 'play') world.buildCooldownMs = game.jet || alt > 20 ? 0 : 60;
   world.workersFirst = game.mode === 'play' && !game.jet && !(alt > 20);
-  world.landBytes = game.mode === 'play' ? 1.4e6 : Infinity;
-  world.conformBudgetMs = game.mode === 'play' ? 3 : Infinity;   // earthworks in slices: _warmRoads in js/city.js
-  world.city.indexSliceMs = game.mode === 'play' ? 4 : Infinity; // a tile's indexing in slices: geo.js drainSliced
+  world.landBytes = cruising ? 9e5 : game.mode === 'play' ? 1.4e6 : Infinity;
+  world.conformBudgetMs = cruising ? 1.8 : game.mode === 'play' ? 3 : Infinity;   // earthworks in slices: _warmRoads in js/city.js
+  world.city.indexSliceMs = cruising ? 2 : game.mode === 'play' ? 4 : Infinity; // a tile's indexing in slices: geo.js drainSliced
   world.vergeBudgetMs = world.workersFirst ? 1.5 : 0;            // verges ahead of the chunk specs: _warmVerges in js/city.js
   // The aerial photo picks its resolution from distance to the same LOOK-AHEAD
   // point the chunk streamer uses, so the full-detail ring sits over the ground
@@ -3248,7 +3253,19 @@ window.addEventListener('keydown', initAudio, {capture: true, once: true});
 
 // ---------- settings → engine application ----------
 let orthoMgr = null;
+let nextClimate = 0;
+function refreshClimate() {
+  const previous = climate.bare;
+  Object.assign(climate, sampleClimate(nowMs(), region(), climateSettings(), storyClock.active));
+  if (previous !== climate.bare) {
+    trees?.setQuality(getSettings());
+    grass?.setEnabled(!climate.bare && getSettings().grass !== false);
+  }
+  nextClimate = performance.now() + 500;
+}
+
 function applySettings(s, key) {
+  if (key === 'season' || key === 'weather') { refreshClimate(); return; }
   // cheap, always-safe knobs first
   setVolume(s.volume ?? 0.8);
   const music = $id('loading-music');
@@ -3329,7 +3346,7 @@ function applySettings(s, key) {
     const mastsChanged = world.mats.tramMasts !== (s.tramMasts !== false);
     world.mats.tramMasts = s.tramMasts !== false;
     if (mastsChanged && key !== undefined && !recipeChanged) world.rebuildAll();
-    grass?.setEnabled(s.grass !== false);
+    grass?.setEnabled(!climate.bare && s.grass !== false);
     trees?.setQuality(s);
     if (recipeChanged && (key === undefined || ['ortho', 'preset'].includes(key))) {
       world.rebuildAll();
@@ -3344,6 +3361,7 @@ function applySettings(s, key) {
 
 // ---------- boot ----------
 async function boot() {
+  refreshClimate();
   // Region manifest first (tiled world); the single-city file is the
   // fallback — ALSO when the manifest exists but its download hasn't reached
   // the spawn yet (the region fetcher writes tiles spawn-first, but a fresh
@@ -3408,7 +3426,7 @@ async function boot() {
   // through it. The mask is cheap to rebuild and this only fires on a tile.
   city.onTileLoaded?.((t) => grass?.invalidate(t));
   world.ground?.onTileLoaded?.((t) => grass?.invalidate(t));
-  grass.setEnabled(getSettings().grass !== false);
+  grass.setEnabled(!climate.bare && getSettings().grass !== false);
   trees = new Trees(scene, world, renderer);
   trees.setQuality(getSettings());
   sky = makeSky(scene, renderer);
@@ -3929,6 +3947,7 @@ function tick(src) {
   }
   try {
     let remaining = Math.min(clock.getDelta(), fromInterval ? 1.0 : 0.05);
+    const busy = game.mode === 'play' && !fromInterval && shadowPressure(remaining);
     while (remaining > 0) {
       const dt = Math.min(remaining, 0.05);
       remaining -= dt;
@@ -3956,7 +3975,7 @@ function tick(src) {
     }
     setCoverage(renderer, wantPost && postfx ? 4 : null);   // alpha to coverage needs MSAA: js/coverage.js
     renderer.shadowMap.autoUpdate = false;                  // moon shadows at half rate: js/shadowpace.js
-    renderer.shadowMap.needsUpdate = shadowDue(gs, sky?.nightK ?? 0);
+    renderer.shadowMap.needsUpdate = shadowDue(gs, sky?.nightK ?? 0, climate.cloud, busy);
     // people whose shadow cannot reach the view cast none (js/citizen.js); this is
     // the radius round the camera inside which everyone still casts
     if (renderer.shadowMap.needsUpdate) cullPeopleShadows(camera, gs.shadowRes >= 4096 ? 60 : 45, scene.userData.shadowSlope);
@@ -4057,6 +4076,7 @@ function ejectDriver(c) {
 }
 
 function stepGame(dt) {
+  if (performance.now() >= nextClimate) refreshClimate();
   if (game.mode !== 'play') return;
 
   // The day used to be integrated right here. It is now read, never written —
@@ -4270,7 +4290,7 @@ function stepGame(dt) {
   jetNearest = game.jet ?? nearestParked(fighters, player.pos.x, player.pos.z, Infinity);
   weapons?.update(dt, { cars: _blastList(), peds });
   updateAim(dt);
-  clouds?.update(dt, camera, sky?.sunDir, sky?.nightK ?? 0);
+  clouds?.update(dt, camera, sky?.sunDir, sky?.nightK ?? 0, climate.cloud);
   regionSea?.update(dt, camera.position, sky, scene.fog);
   island?.update(dt);
   // …and the water off the same two numbers. One shared material for every
@@ -4358,6 +4378,14 @@ function stepGame(dt) {
   // and the default y≈0 anchor put the whole shadow frustum underground
   updateSky(sky, skyTod(), camera, scene,
     world?.terrain?.heightAt?.(camera.position.x, camera.position.z) ?? (camera.position.y - 6));
+  const eye = camera.position;
+  updateStreetDetail(world, eye, scene.fog.far, getSettings().preset);
+  updateCover(world, eye, performance.now());
+  const sheltered = (climate.rain + climate.flakes > .01) && (
+    journey?.aboard || trains?.riding || flightNow()?.aboard
+    || world.stationPassages?.inside(eye.x, eye.z, eye.y)
+    || (!airFlier() && (world.stores?.covered(eye.x, eye.z) || world.airport?.covered(eye.x, eye.z))));
+  updatePrecipitation(scene, sky, getSettings().preset === 'low', sheltered);
   lightPools?.update(dt, camera, world, sky, renderer.domElement.height, traffic?.cars, game.car, getSettings().flare !== false);
   airportLights?.update(dt, camera, world, sky, renderer.domElement.height, airFlier());
   updateHud(dt);
@@ -4832,7 +4860,7 @@ tick();
 // dev/debug handle — lets an automated harness (or the console) inspect and
 // drive the game: window.__atc.player.pos, __atc.input.keys, __atc.game.car…
 window.__atc = {
-  build: 'v16-coop-shared-world',   // bump on risky changes — which code a tab runs
+  build: 'v17-seasons',
   get journey() { return journey; },
   get meeting() { return meeting; },
   get heist() { return heist; },

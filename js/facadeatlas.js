@@ -1,3 +1,4 @@
+import { WEATHER } from './weather-material.js';
 // ---- facadeatlas.js: the painted faces of the city, and their night ----
 // MAIN THREAD ONLY. This module owns the three things about a facade that need
 // a <canvas> or a material, and that a mesh worker therefore must never touch
@@ -798,6 +799,8 @@ export function buildFacadeMaterial() {
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uLit = { value: lit };
     sh.uniforms.uNight = NIGHT;
+    sh.uniforms.uWeather = WEATHER;
+    sh.fragmentShader = 'uniform vec4 uWeather;\n' + sh.fragmentShader;
     sh.uniforms.uRoof = { value: roof.tex };
     sh.uniforms.uRoofAvg = { value: roof.avg };
     sh.uniforms.uRoofM = { value: roof.metres };
@@ -855,7 +858,7 @@ export function buildFacadeMaterial() {
       .replace('#include <lights_lambert_pars_fragment>', '#include <lights_lambert_pars_fragment>' + FX_PARS)
       .replace('#include <aomap_fragment>', FX_LIGHT + '#include <aomap_fragment>')
       .replace('#include <map_fragment>', `
-        float winMask = 0.0;
+        float winMask = 0.0, snowRoof = 0.0;
         vec3 fxDPx = -dFdx(vViewPosition), fxDPy = -dFdy(vViewPosition);
         vec2 fxDUx = dFdx(vMapUv), fxDUy = dFdy(vMapUv);
         {
@@ -869,6 +872,7 @@ export function buildFacadeMaterial() {
             float rsty = rcol - 1.0 + 5.0 * floor((1.0 - vMapUv.y) * ${f(ATLAS_M * ROOF_ROWS)});
             int ri = int(rsty);
             vec3 rn = normalize(vRoofN);
+            if (uWeather.x > .001) snowRoof = uWeather.x * smoothstep(.30, .71, rn.y + .15 * (roofWeather(vRoofP.xz * .76) - .5));
             float sl = sqrt(max(1.0 - rn.y * rn.y, 0.0));
             vec2 hd = sl > 0.17 ? vec2(-rn.z, rn.x) / sl : vec2(1.0, 0.0);
             float ra = dot(vRoofP.xz, hd);
@@ -892,6 +896,9 @@ export function buildFacadeMaterial() {
           }
           diffuseColor.rgb *= tx.rgb;
         }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        if (snowRoof > .001) diffuseColor.rgb = mix(diffuseColor.rgb,
+          vec3(.77,.827,.89) * (.84 + .2 * roofWeather(vRoofP.xz * .34)), snowRoof * .96);`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         {
           vec4 lt = texture2D(uLit, vLitUv);

@@ -174,6 +174,20 @@ export const GLASS_FRAG_DECL = /* glsl */`
         if (on > 0.0) { t = tw; n = wn * -sign(den); alb = vec3(0.016); }
       }
     }
+    // Raised seams and an inset strip of upholstery on each front seat.
+    vec3 hit = ro + rd * t;
+    if (abs(hit.z - sz - .30) < .07 && hit.y < cy + .56 && hit.y > cy) {
+      float panel = abs(abs(hit.x) - sx) / hw;
+      float seam = 1. - smoothstep(.008, .041, abs(panel - .67));
+      alb *= .89 + .21 * smoothstep(.62, .7, panel) + .42 * seam;
+    }
+    // Brushed trim, louvres and a recessed centre console on the dash.
+    if (hit.z < dash + .09 && hit.y <= belt && hit.y > belt - .24) {
+      float h = belt - hit.y;
+      if (abs(h - .15) < .009) alb = vec3(.21, .22, .23);
+      if (abs(hit.x) < .14 && h < .13 && h > .045) alb = vec3(.009 + .025 * step(.71, fract(68. * h)));
+      if (abs(hit.x) < .103 && h > .16) alb = vec3(.012, .035, .053);
+    }
     // ---- light: from above and ahead, less of it below the belt
     p = ro + rd * t;
     float lit = 0.42 + 0.58 * max(dot(n, vec3(0.20, 0.87, -0.45)), 0.0);

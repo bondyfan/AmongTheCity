@@ -104,7 +104,7 @@ export class Frame {
         const [gr, gg, gb] = lin(o.gableHex);
         k.r = gr; k.g = gg; k.b = gb; k.k = (o.gableKind ?? K.plaster) / 16;
         const aw = end ? (along ? u1 : v1) : (along ? u0 : v0);
-        k.tri(Q(aw, b0 + over, yE), Q(aw, b1 - over, yE), Q(aw, bm, yR - 0.02), ex, 0, ez);
+        k.tri(Q(aw, b0 + over, yE), Q(aw, b1 - over, yE), Q(aw, bm, yR), ex, 0, ez);
         k.r = sr; k.g = sg; k.b = sb; k.k = sk;
       }
     }

@@ -47,6 +47,7 @@ export const storyClock = {
     running = true;
     show();
   },
+  get active() { return running; },
   get hours() {
     return now * 24;
   },

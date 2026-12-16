@@ -1,3 +1,4 @@
+import { weatherGround } from './weather-material.js';
 // ---- the ground, made rather than photographed --------------------------
 // Until now the world's floor was an aerial photograph, and a photograph has
 // two problems that no amount of resolution fixes.
@@ -378,6 +379,7 @@ export function surfaceMaterial() {
   });
   mat.defines = { ...(mat.defines || {}), USE_UV: '' };
   mat.onBeforeCompile = (shader) => {
+    weatherGround(shader);
     shader.uniforms.uAlbedo = { value: _albedo };
     shader.uniforms.uNormalArr = { value: _normal };
     shader.uniforms.uScale = { value: SCALE };
@@ -473,7 +475,7 @@ export function surfaceMaterial() {
           // metres of world one pixel covers here: everything fine fades out
           // before it can alias
           float px = max(fwidth(vWorldXZ.x), fwidth(vWorldXZ.y));
-          if (layer > 5.5 && layer < 6.5) {
+          if (px < .42 && layer > 5.5 && layer < 6.5) {
             // ---- asphalt that has been driven on -----------------------------
             // A 4 m tile of chippings is right at walking distance and a visible
             // grid from a car, and nothing about it says the road is USED. So:
@@ -553,13 +555,47 @@ export function surfaceMaterial() {
           }
           diffuseColor.rgb *= tone;
         }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        float snowK = 0.0, wetK = 0.0, filmK = 0.0;
+        {
+          float materialId = floor(vSurf + .5);
+          if (materialId < 4.5) diffuseColor.rgb *= vec3(1.0 + .48*uWeather.z, 1.0 + .12*uWeather.w, 1.0 - .28*uWeather.z);
+          if (uWeather.x + uWeather.y > .001) {
+            float up = inverseTransformDirection(normalize(vNormal), viewMatrix).y;
+            float cover = smoothstep(.48, .93, up);
+            vec2 field = texture2D(uBanks, vWorldXZ / 24.).rg;
+            float grit = dot(field, vec2(.82, .18));
+            float drift = .25 + .735 * smoothstep(.24, .51, grit);
+            if (materialId < 4.5) drift = .94 + .055 * field.r;
+            if (materialId == 6.) {
+              float track = abs(fract((vUv.x - .25) * 16.) - .5);
+              float tyre = smoothstep(.078, .185, abs(track - .255) + .08 * (field.r - .5));
+              drift = (.01 + .54 * smoothstep(.45, .68, grit)) * mix(1., tyre, step(.004, vUv.y));
+            }
+            if (materialId == 11.) drift = 0.;
+            if (materialId == 10.) drift *= .56;
+            snowK = drift * cover * smoothstep(.0, .56 + .48 * (1. - grit), uWeather.x);
+            float paved = step(5.5, materialId);
+            float puddle = smoothstep(.59, .68, field.r + .22 * (uWeather.y - .8));
+            wetK = paved * cover * (1. - snowK) * uWeather.y * (.54 + .46 * puddle);
+            filmK = wetK * puddle * smoothstep(.96, .998, up);
+            vec3 powder = vec3(.81, .865, .916) * (.78 + .23 * field.r + .08 * field.g);
+            diffuseColor.rgb = mix(diffuseColor.rgb * (1. - .48 * wetK), powder, snowK);
+            atcBump *= (1. - .82 * snowK) * (1. - wetK * puddle);
+          }
+        }`)
       .replace('#include <roughnessmap_fragment>', `
         float roughnessFactor = roughness;
         {
           float layer = floor(vSurf + 0.5);
           roughnessFactor *= texture(uNormalArr, vec3(atcST / uScale[int(layer)], layer)).a;
-          roughnessFactor = clamp(roughnessFactor * (1.0 - atcSmooth), 0.28, 1.0);
+          roughnessFactor = mix(clamp(roughnessFactor * (1.0 - atcSmooth), 0.28, 1.0), .1, wetK);
+          roughnessFactor = mix(roughnessFactor, .91, snowK);
         }`)
+      // The HDR target preserves alpha above one. The final pass can reuse
+      // that spare range as a puddle mask, with no second geometry pass.
+      .replace('#include <opaque_fragment>', `#include <opaque_fragment>
+        gl_FragColor.a += filmK;`)
       .replace('#include <normal_fragment_maps>', `
         {
           float layer = floor(vSurf + 0.5);

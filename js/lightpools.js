@@ -423,7 +423,9 @@ export class LightPools {
           n++; sum += p.x * 0.731 + p.z * 1.377;
         }
       }
-      if (moved || n !== this._n || sum !== this._sum) {
+      const shops = world.interiors?.models?.size ?? 0;
+      if (moved || n !== this._n || sum !== this._sum || shops !== this._shops) {
+        this._shops = shops;
         this._n = n; this._sum = sum;
         this._rebuild(poles, world, cx, cz);
       }
@@ -576,9 +578,23 @@ export class LightPools {
     }
     // the lanterns of the landmark models (Charles Bridge), which are no masts
     k = addLandmarkLamps(this.pools, this.glows, world, cx, cz, k, MAX, REACH, LIFT);
+    // Shop entrances cast broad, low pools. Their light has no floating
+    // lamp head, so only the pool buffer gains instances.
+    const heads = k;
+    for (const m of world.interiors?.models?.values() ?? []) {
+      if (k >= MAX) break;
+      const p = m.plan, e = p?.entrance;
+      if (!e || m.damaged || !(p.sign || p.brand || p.use === 'retail' || p.use === 'restaurant')) continue;
+      const x = e.x + e.nx * 1.05, z = e.z + e.nz * 1.05;
+      if (Math.abs(x - cx) > 105 || Math.abs(z - cz) > 105) continue;
+      _m.set(e.nz * 5, 0, e.nx * 3.2, x, 0, 1, 0, p.ground + LIFT,
+        -e.nx * 5, 0, e.nz * 3.2, z, 0, 0, 0, 1);
+      this.pools.setMatrixAt(k, _m);
+      this.pools.setColorAt(k++, _c.setRGB(.62, .39, .21));
+    }
     this.count = k;
     for (const m of [this.pools, this.glows]) {
-      m.count = k;
+      m.count = m === this.pools ? k : heads;
       m.instanceMatrix.needsUpdate = true;
       m.instanceColor.needsUpdate = true;
     }

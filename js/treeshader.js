@@ -1,3 +1,4 @@
+import { WEATHER } from './weather-material.js';
 // ---- treeshader.js: what a tree is drawn with --------------------------------
 // Five materials, one set of numbers. The two FAR materials (mats.trunk and
 // mats.crown, built in makeMaterials) draw every tree a chunk carries; the NEAR
@@ -80,6 +81,7 @@ const vec3 TREE_BARK[ ${SPECIES.length} ] = vec3[]( ${SPECIES.map((S) => {
 // whatever .value holds when the program is next used, so writing here once a
 // frame (js/trees.js) moves every tree.
 export const TREE_U = {
+  uWeather: WEATHER,
   // x: seconds on the shared clock, folded to 512 s. y: strength. zw: direction.
   uTreeWind: { value: new THREE.Vector4(0, 1, 0.83, 0.56) },
   // xy: camera x, z in world metres. z, w: the band the swap happens across.
@@ -168,6 +170,8 @@ function leafTexture() {
 }
 
 const PARS_V = /* glsl */`
+uniform vec4 uWeather;
+varying float vDeciduous;
 uniform vec4 uTreeWind;
 uniform vec4 uTreeNear;
 varying vec3 vTreePos;
@@ -312,6 +316,11 @@ const WORLDPOS_V = /* glsl */`
 const BEGIN_V = /* glsl */`
 #include <begin_vertex>
 float tSp = 0.0;
+#ifdef USE_INSTANCING_COLOR
+  vec3 bytes = floor(instanceColor * 255. + .5);
+  tSp = mod(bytes.r, 4.) * 4. + mod(bytes.b, 4.);
+#endif
+vDeciduous = (tSp == 6. || tSp == 7. || tSp == 15.) ? 0. : 1.;
 #ifdef TREE_CROWN
 	tSp = treeSpecies();
 	float tCellI = tSp * 2.0 + treeVariant();
@@ -324,7 +333,7 @@ float tSp = 0.0;
 		#else
 			float tRyB = 1.0;
 		#endif
-		float tR = uv.y * 1.45 * TREE_TAU[ tI ];
+		float tR = uv.y * (1.45 - .41 * uWeather.x * vDeciduous) * TREE_TAU[ tI ];
 		vec2 tD = normalize( normal.xz );
 		// sunk 0.3 m (treeshapes.js TRUNK_SINK) so a slope shows no daylight
 		transformed = vec3( tD.x * tR, mix( - TREE_G[ tI ] - 0.3 / tRyB, TREE_TOP[ tI ], uv.x ), tD.y * tR );
@@ -349,6 +358,14 @@ const IMP_FETCH = /* glsl */`
 	float treeImpCover( float a, float lod ) { return a * ( 1.0 + 0.22 * lod ); }`;
 
 const PARS_F = /* glsl */`
+uniform vec4 uWeather;
+varying float vDeciduous;
+vec3 leafSeason(vec3 c, float up) {
+  float gold = smoothstep(.18, .64, c.r / max(.002, c.g));
+  vec3 fall = vec3(2.55, .46 + .74 * gold, .13) * c.g;
+  c = mix(c, fall, uWeather.z * vDeciduous) * vec3(1. + .17*uWeather.w, 1. + .22*uWeather.w, 1.);
+  return mix(c, vec3(.68, .75, .82), smoothstep(.06, .82, up) * .92 * uWeather.x);
+}
 uniform mediump sampler3D uLeafTex;
 uniform vec4 uTreeK;
 uniform vec4 uTreeK2;
@@ -414,11 +431,11 @@ const COLOR_F = /* glsl */`
 		// lit as if nothing shaded it (its shadow is looked up beside it, see
 		// WORLDPOS_V) while the real trunk under it sits in the crown's shadow:
 		// at the 0.4..0.75 it was, every limb was paler than the stem it grew from
-		vec3 tWood = vTreeBark * ( 0.14 + ${F(0.34 / IMP_WOOD1)} * min( tT.b, ${F(IMP_WOOD1)} ) );
-		diffuseColor.rgb = mix( tWood, tCol, tPx );
+		vec3 tWood = vTreeBark * ( 0.14 + .26 * uWeather.x * vDeciduous + ${F(0.34 / IMP_WOOD1)} * min( tT.b, ${F(IMP_WOOD1)} ) );
+		diffuseColor.rgb = mix( tWood, leafSeason(tCol, tImpN.y), tPx );
 		treeThru = tPx;
 		// the edge sharpened to a pixel at any mip, then softened by coverage
-		float tAc = treeImpCover( tS.a, tLod );
+		float tAc = treeImpCover( tS.a, tLod ) * (1. + .24 * uWeather.x * vDeciduous);
 		float tA2c = clamp( ( tAc - 0.5 ) / max( fwidth( tAc ), 0.0001 ) + 0.5, 0.0, 1.0 );
 		treeAlpha = tA2c * tSwap;
 		tCut = step( 0.5, tAc );
@@ -447,7 +464,7 @@ const COLOR_F = /* glsl */`
 		// The near model bakes its creases and its underside into the vertex
 		// colour (treemodels.js), about a seventh darker on average than the
 		// picture of the same tree: a visible step across the swap band.
-		tCol *= 1.15;
+		tCol = leafSeason(tCol * 1.15, inverseTransformDirection(tNv, viewMatrix).y + tA.g * .25 - .14);
 		diffuseColor.rgb = mix( tBark, tCol, tLeaf );
 		treeThru = tLeaf;
 		// the ragged edge: where a lobe turns away from the eye the leaves thin

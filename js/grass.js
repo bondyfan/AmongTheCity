@@ -64,6 +64,7 @@ const SHORE_Y = region().sea ? 0.8 : -Infinity;
 // major collections that followed are the one-to-two-second freezes with the
 // engine note stuck on one tone.
 const REBUILD_AT = 12;      // m of travel before the ring is rebuilt
+const RESERVE_AT = 4;       // activate the outer margin before a single blade can become visible
 const BUDGET_MS = 1.2;      // per frame, shared by the mask and the fill
 const LEAD_T = 0.55;        // s of travel the ring centre is placed ahead
 const LEAD_MAX = 16;        // …never more than this, or a jet flings it away
@@ -89,13 +90,13 @@ const LAYERS = [
   // density actually shows — so it thins out more gently than the tufts do.
   { name: 'turf', blades: 5, radius: 44, spacing: 0.42, hMul: 0.45, width: 0.014, lean: 0.36,
     fade0: 20, fade1: 30 },
-  { name: 'tuft', blades: 7, radius: 128, spacing: 1.06, hMul: 1.00, width: 0.026, lean: 0.36,
+  { name: 'tuft', blades: 6, radius: 128, spacing: 1.06, hMul: 1.00, width: 0.031, lean: 0.36,
     fade0: 88, fade1: 110 },
 ];
 
 /** One tuft at the origin, one unit tall: tapered strips, splayed and twisted. */
 function tuftGeometry(blades, halfWidth, lean) {
-  const pos = [], col = [], hgt = [];
+  const pos = [], col = [], hgt = [], indices = [];
   const c = new THREE.Color();
   for (let b = 0; b < blades; b++) {
     const a = (b / blades) * Math.PI * 2 + b * 0.73;
@@ -104,11 +105,12 @@ function tuftGeometry(blades, halfWidth, lean) {
     const rx = -dz * halfWidth, rz = dx * halfWidth;
     const mx = dx * L * 0.45, mz = dz * L * 0.45;
     const tx = dx * L, tz = dz * L;
-    // root quad → tip triangle, so a blade tapers to a point in two triangles
+    // Five transformed vertices per blade. Both joints share normals.
+    const j = hgt.length;
+    indices.push(j, j+1, j+2, j, j+2, j+3, j+3, j+2, j+4);
     const P = [
-      [-rx, 0, -rz], [rx, 0, rz], [mx + rx * 0.45, 0.55, mz + rz * 0.45],
-      [-rx, 0, -rz], [mx + rx * 0.45, 0.55, mz + rz * 0.45], [mx - rx * 0.45, 0.55, mz - rz * 0.45],
-      [mx - rx * 0.45, 0.55, mz - rz * 0.45], [mx + rx * 0.45, 0.55, mz + rz * 0.45], [tx, 1, tz],
+      [-rx, 0, -rz], [rx, 0, rz], [mx + rx * .45, .55, mz + rz * .45],
+      [mx - rx * .45, .55, mz - rz * .45], [tx, 1, tz],
     ];
     for (const [x, y, z] of P) {
       pos.push(x, y, z);
@@ -123,6 +125,7 @@ function tuftGeometry(blades, halfWidth, lean) {
   // How far up the blade a vertex is — the wind bends by the square of it, so
   // the root stays put and the tip does the moving, which is what a blade does.
   g.setAttribute('up01', new THREE.Float32BufferAttribute(hgt, 1));
+  g.setIndex(indices);
   g.computeVertexNormals();
   return g;
 }
@@ -277,6 +280,11 @@ export class Grass {
       || (x - this._at[0]) ** 2 + (z - this._at[1]) ** 2 >= REBUILD_AT * REBUILD_AT;
     if (far && !this.layers.some((L) => L.pending)) this._start(x, z);
     this._fill(BUDGET_MS);
+    for (const L of this.layers) {
+      if (!L.mesh) continue;
+      const moved = (x - L.ex) ** 2 + (z - L.ez) ** 2;
+      L.mesh.count = moved >= RESERVE_AT ** 2 ? L.full : L.inner;
+    }
   }
 
   _start(ex, ez) {
@@ -294,7 +302,7 @@ export class Grass {
         i0: Math.floor((cx - L.radius) / step), i1: Math.ceil((cx + L.radius) / step),
         j0: Math.floor((cz - L.radius) / step), j1: Math.ceil((cz + L.radius) / step),
         j: Math.floor((cz - L.radius) / step),
-        n: 0, cap: L.cap,
+        n: 0, inner: 0, cap: L.cap,
         // the layer's own scratch, not a fresh pair — see the note at the top
         mats: L.mats, cols: L.cols,
       };
@@ -360,7 +368,11 @@ export class Grass {
       const w = 0.85 + 0.45 * rnd(i, j, 6);
       this._s.set(w, h, w);
       this._m.compose(this._p, this._q, this._s);
-      this._m.toArray(P.mats, P.n * 16);
+      // Fill the invisible margin from the other end of the same arrays.
+      // Close to the centre, skip those vertex transforms entirely.
+      const inner = (x - P.ex) ** 2 + (z - P.ez) ** 2 <= (L.fade1 + RESERVE_AT + .01) ** 2;
+      const slot = inner ? P.inner++ : P.cap - 1 - (P.n - P.inner);
+      this._m.toArray(P.mats, slot * 16);
 
       // Tint. A lawn is not one green, and per-blade noise alone does not fix
       // that — it averages back to one green at any distance. So the dryness is
@@ -374,9 +386,9 @@ export class Grass {
         dark * (1.02 - 0.10 * dry),
         dark * (0.92 - 0.40 * dry),
       );
-      P.cols[P.n * 3] = this._c.r;
-      P.cols[P.n * 3 + 1] = this._c.g;
-      P.cols[P.n * 3 + 2] = this._c.b;
+      P.cols[slot * 3] = this._c.r;
+      P.cols[slot * 3 + 1] = this._c.g;
+      P.cols[slot * 3 + 2] = this._c.b;
       P.n++;
     }
   }
@@ -395,10 +407,19 @@ export class Grass {
       L.mesh.receiveShadow = false;
       this.scene.add(L.mesh);
     }
-    L.mesh.instanceMatrix.array.set(P.mats.subarray(0, P.n * 16));
-    L.mesh.instanceColor.array.set(P.cols.subarray(0, P.n * 3));
-    L.mesh.count = P.n;
-    L.mesh.instanceMatrix.needsUpdate = true;
-    L.mesh.instanceColor.needsUpdate = true;
+    L.ex = P.ex; L.ez = P.ez; L.full = P.n; L.inner = P.inner;
+    this._publish(L.mesh.instanceMatrix, P.mats, P);
+    this._publish(L.mesh.instanceColor, P.cols, P);
+  }
+
+  _publish(attr, source, P) {
+    const split = P.inner * attr.itemSize;
+    attr.array.set(source.subarray(0, split));
+    if (P.n > P.inner) attr.array.set(source.subarray((P.cap - P.n + P.inner) * attr.itemSize), split);
+    attr.clearUpdateRanges();
+    if (P.n) {
+      attr.addUpdateRange(0, P.n * attr.itemSize);
+      attr.needsUpdate = true;
+    }
   }
 }

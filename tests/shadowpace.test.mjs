@@ -3,7 +3,7 @@
 // and on the high tier, every frame. See js/shadowpace.js for the measurement.
 import test from 'node:test';
 import assert from 'node:assert';
-import { shadowDue } from '../js/shadowpace.js';
+import { shadowDue, shadowPressure } from '../js/shadowpace.js';
 
 const run = (settings, nightK, frames = 60) => {
   let n = 0;
@@ -29,4 +29,22 @@ test('at night the medium tier draws it every other frame and never skips two', 
 test('the high tier pays for every frame at night too', () => {
   assert.equal(run({ shadowRes: 4096 }, 1), 60);
   assert.equal(run(undefined, 0), 60, 'no settings at all must not switch shadows off');
+});
+
+test('only sustained pressure or an overcast sky slows the medium daylight map', () => {
+  const sample = (ms, count) => {
+    let result;
+    for (let i = 0; i < count; i++) result = shadowPressure(ms / 1000);
+    return result;
+  };
+  sample(40, 1);
+  assert.equal(sample(16.7, 23), false);
+  assert.equal(sample(19, 24), true);
+  assert.equal(shadowDue({ shadowRes: 4096 }, 0, .9, true), true);
+  for (const [cloud, busy] of [[0, true], [.8, false]]) {
+    const due = () => shadowDue({ shadowRes: 2048 }, 0, cloud, busy);
+    assert.notEqual(due(), due());
+  }
+  assert.equal(sample(16, 96), true);
+  assert.equal(sample(16, 24), false);
 });

@@ -215,6 +215,19 @@ function makePuffTexture() {
     ctx.fillStyle = g;
     ctx.fillRect(px - br, py - br, br * 2, br * 2);
   }
+  // Smaller billows break up the outer edge. Bake once into the existing
+  // sprite, so a change of weather adds no transparent layers to the sky.
+  for (let i = 0; i < 145; i++) {
+    const a = rnd() * Math.PI * 2, rr = Math.sqrt(rnd()) * R * .57;
+    const px = R + Math.cos(a) * rr, py = R + Math.sin(a) * rr;
+    const br = R * (.032 + rnd() * .135);
+    const g = ctx.createRadialGradient(px, py, 0, px, py, br);
+    g.addColorStop(0, 'rgba(255,255,255,.16)');
+    g.addColorStop(.64, 'rgba(255,255,255,.08)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(px - br, py - br, br * 2, br * 2);
+  }
   ctx.globalCompositeOperation = 'destination-in';
   const m = ctx.createRadialGradient(R, R, 0, R, R, R);
   m.addColorStop(0.00, 'rgba(255,255,255,1)');
@@ -435,7 +448,7 @@ export class Clouds {
   // lights the streets. Safe to call several times per rendered frame — the
   // integrator sub-steps the sim — since everything but the drift is recomputed
   // from scratch rather than accumulated.
-  update(dt, camera, sunDir, nightK = 0) {
+  update(dt, camera, sunDir, nightK = 0, cloud = 0) {
     if (!camera) return;
     const nk = clamp01(nightK);
 
@@ -456,11 +469,13 @@ export class Clouds {
     kx /= kl; ky /= kl; kz /= kl;
     // golden hour: sun low but not yet under (sy = sin of elevation)
     const warm = clamp01((0.30 - sy) / 0.30) * clamp01((sy + 0.10) / 0.14);
-    _lit.copy(LIT).lerp(LIT_W, warm).lerp(LIT_N, nk);
-    _shade.copy(SHADE).lerp(SHADE_W, warm).lerp(SHADE_N, nk);
+    _lit.copy(LIT).lerp(LIT_W, warm * (1 - cloud)).lerp(LIT_N, nk);
+    _shade.copy(SHADE).lerp(SHADE_W, warm * (1 - cloud)).lerp(SHADE_N, nk);
+    _lit.lerp(_shade, .65 * cloud);
+    _shade.multiplyScalar(1 - .24 * cloud);
     const lr = _lit.r, lg = _lit.g, lb = _lit.b;
     const sr = _shade.r, sg = _shade.g, sb = _shade.b;
-    const master = OPACITY * (1 - 0.18 * nk); // night thins them so the moon reads
+    const master = OPACITY * (.63 + .37 * cloud) * (1 - 0.18 * nk); // night thins them so the moon reads
 
     // ---- fade band, re-derived each frame in case camera.far ever changes ----
     const farOut = Math.min((camera.far || 1400) * FADE_FAR_K, this.range);

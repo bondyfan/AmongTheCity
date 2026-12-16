@@ -1,3 +1,4 @@
+import { climate } from './climate.js';
 // ---- trees.js: the trees near you, and the shade under all of them ----------
 // A chunk draws each of its trees as a picture of its crown on a five-sided
 // trunk (js/treeshapes.js, the far tier), which is the right amount of tree at
@@ -114,11 +115,14 @@ export class Trees {
   }
 
   setQuality(settings) {
+    const rebuild = this.bare !== climate.bare;
+    this.bare = climate.bare;
+    if (rebuild) this._impPx = 0;
     const q = treeQuality(settings);
     this._impostors(q.impPx);
-    if (q.radius === this.radius && q.cap === this.cap) return;
+    if (!rebuild && q.radius === this.radius && q.cap === this.cap) return;
     this.radius = q.radius; this.cap = q.cap;
-    for (const p of this.pools.values()) { this.root.remove(p); p.geometry.dispose(); p.dispose(); }
+    for (const p of this.pools.values()) if (p) { this.root.remove(p); p.geometry.dispose(); p.dispose(); }
     this.pools.clear();
     this._at.set(1e9, 1e9);
   }
@@ -205,7 +209,7 @@ export class Trees {
     if (this._shadeOn && (Math.hypot(ex - this._shadeAt.x, ez - this._shadeAt.y) > SHADE_MOVE || this._shadeAge > 0.6)) {
       this._drawShade(ex, ez);
     }
-    this._shadeOut.strength = 0.6 * (1 - 0.4 * nightK);
+    this._shadeOut.strength = (climate.bare ? .21 : .6) * (1 - 0.4 * nightK);
   }
 
   _rebuild(ex, ez) {

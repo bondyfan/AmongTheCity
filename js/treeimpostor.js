@@ -117,6 +117,7 @@ export function impostorFrame(geo) {
     w = Math.max(w, Math.abs(p.getX(i)), Math.abs(p.getZ(i)));
     lo = Math.min(lo, p.getY(i)); hi = Math.max(hi, p.getY(i));
   }
+  if (!Number.isFinite(lo)) return { half: 1.16, yc: 0, foot: -.76 };
   const half = Math.max(w, (hi - lo) / 2) * MARGIN, yc = (hi + lo) / 2;
   // The wood is cut a fifth of the way UP the foliage: everything under that is
   // the far template's own trunk, which runs to the crown's centre behind the

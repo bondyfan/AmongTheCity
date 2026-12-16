@@ -52,11 +52,14 @@ export const DIRT_GLSL = /* glsl */`
  */
 export const dirtFrag = (LOOK) => /* glsl */`
   float cDirt = 0.0;
-  if (${LOOK}.z > 0.001) {
-    cDirt = carDirt(vObj, vUp, ${LOOK}.z, ${LOOK}.w)
+  float spray = clamp(${LOOK}.z + .26 * uWeather.x + .14 * uWeather.y, 0., 1.);
+  if (spray > .001) {
+    cDirt = carDirt(vObj, vUp, spray, ${LOOK}.w)
       * (1.0 - 0.5 * clamp(vFx.y + vFx.z, 0.0, 1.0)) * mix(1.0, 0.5, step(2.0, vPbr.z));
     // pale dust on some cars, dark road grime on others
     vec3 dcol = mix(vec3(0.105, 0.092, 0.078), vec3(0.29, 0.26, 0.21), fract(${LOOK}.w * 5.3));
+    dcol = mix(dcol * (1. - .45 * uWeather.y), vec3(.46, .43, .39),
+      uWeather.x * (1. - smoothstep(.18, .56, vObj.y)));
     diffuseColor.rgb = mix(diffuseColor.rgb, dcol, cDirt * 0.92);
   }`;
 

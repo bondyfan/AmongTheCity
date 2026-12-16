@@ -1,3 +1,4 @@
+import { COVER, COVER_GLSL } from './street-cover.js';
 // ---- lampmap.js: street light as a map of the ground, not as paint on it ----
 // The first two versions of the lamp pools were quads lying on the road, blended
 // over the frame. A quad cannot follow a kerb, so it floated 17 cm up to clear
@@ -88,6 +89,8 @@ const MAP_VERT = /* glsl */`
   uniform vec3 uEye;        // the camera the frame is drawn from
   uniform float uRange;
   varying vec2 vP;
+  varying vec4 vCoverRay;
+  varying float vGround;
   varying vec3 vCol;
   varying float vFade;
   varying float vH;
@@ -103,6 +106,11 @@ const MAP_VERT = /* glsl */`
       world.y += beamBend(aBend, position.z);
     #endif
     vec3 centre = (instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+    #ifdef ATC_BEAM
+      centre = (instanceMatrix * vec4(0., 0., -1., 1.)).xyz;
+    #endif
+    vCoverRay = vec4(centre.xz, world.xz);
+    vGround = world.y;
     vFade = 1.0 - smoothstep(uRange * 0.76, uRange, distance(centre.xz, uEye.xz));
     // the height of the lit plane rides in alpha, relative to the ground under
     // the camera and offset so that 0 can mean "nothing here" (a half float
@@ -111,6 +119,9 @@ const MAP_VERT = /* glsl */`
     gl_Position = vec4((world.x - uMap.x) * uMap.z, (world.z - uMap.y) * uMap.z, 0.0, 1.0);
   }`;
 const MAP_FRAG = /* glsl */`
+  ${COVER_GLSL}
+  varying vec4 vCoverRay;
+  varying float vGround;
   uniform float uOn;
   uniform float uLevel;
   varying vec2 vP;
@@ -124,6 +135,20 @@ const MAP_FRAG = /* glsl */`
     #else
     float e = poolShape(vP);
     #endif
+    if (e <= .0001 || vFade <= .0001) discard;
+    // Leave the receiving facade lit. Test the open segment to the source.
+    if (distance(vCoverRay.zw, uCoverArea.xy) < 112.) {
+      for (int i = 1; i <= 5; i++) {
+        float s = float(i) / 5.5;
+        vec2 cover = streetCover(mix(vCoverRay.xy, vCoverRay.zw, s));
+        #ifdef ATC_BEAM
+          float y = vGround + .55;
+        #else
+          float y = vGround + 6. * (1. - s);
+        #endif
+        if (cover.x > y && cover.y < y + .4) discard;
+      }
+    }
     gl_FragColor = vec4(vCol * (e * uOn * uLevel * vFade), vH);
   }`;
 
@@ -165,9 +190,10 @@ export class LampMap {
     const mat = (beam, r) => new THREE.ShaderMaterial({
       vertexShader: MAP_VERT, fragmentShader: MAP_FRAG,
       defines: beam ? { ATC_BEAM: '' } : {},
-      uniforms: { uMap: { value: new THREE.Vector4() }, uEye: { value: new THREE.Vector3() },
+      uniforms: { ...COVER, uMap: { value: new THREE.Vector4() }, uEye: { value: new THREE.Vector3() },
         uRange: { value: r }, uOn: { value: 0 }, uLevel: { value: 1 } },
       depthTest: false, depthWrite: false, side: THREE.DoubleSide, transparent: true,
+      forceSinglePass: true, // flat quads with additive blending
       // light ADDS; the plane height in alpha takes the highest (a bridge deck
       // over a street: the deck's lamps own that column)
       blending: THREE.CustomBlending,
@@ -219,12 +245,23 @@ export class LampMap {
     this.beams.count = this._src[1].count;
     this.pools.visible = this.pools.count > 0;
     this.beams.visible = this.beams.count > 0;
+    // Streetlights stay where they are while the player looks around.
+    // Reuse the map until the texel grid, illumination or occluders change.
+    const last = this._poolBake ??= {};
+    const roofs = COVER.uCover.value?.version;
+    const matrix = this.pools.instanceMatrix.version, colors = this.pools.instanceColor?.version;
+    const dirty = last.cx !== o.cx || last.cz !== o.cz || last.cover !== cover || last.baseY !== baseY
+      || last.on !== on || last.level !== level || last.count !== this.pools.count
+      || last.roofs !== roofs || last.matrix !== matrix || last.colors !== colors;
     const prev = renderer.getRenderTarget(), a = renderer.getClearAlpha();
     renderer.getClearColor(this._clear);
     renderer.setClearColor(0x000000, 0);
-    renderer.setRenderTarget(this.rt);
-    renderer.clear();
-    if (this.pools.visible) renderer.render(this.scene, this.cam);
+    if (dirty) {
+      renderer.setRenderTarget(this.rt);
+      renderer.clear();
+      if (this.pools.visible) renderer.render(this.scene, this.cam);
+      Object.assign(last, { cx: o.cx, cz: o.cz, cover, baseY, on, level, count: this.pools.count, roofs, matrix, colors });
+    }
     renderer.setRenderTarget(this.rtBeam);
     renderer.clear();
     if (this.beams.visible) renderer.render(this.sceneB, this.cam);
@@ -260,6 +297,7 @@ export class LampMap {
 // ambient WITHOUT the moon, its albedo comes out whole, and the pool fills the
 // shadow the way a lamp does.
 export const LAMP_GLSL = /* glsl */`
+  uniform float uStreetWet;
   uniform sampler2D tLamp;
   uniform sampler2D tBeam;
   uniform vec4 uLampMap;      // pools: centre x, centre z, 1 / metres covered, base height
@@ -377,7 +415,14 @@ export const LAMP_GLSL = /* glsl */`
     // the haze has already taken its share of the ground; take it from the
     // light on it too, or a distant pool makes the air itself glow
     float clear = atcAirClear(ray, camY);
-    return alb * light * (face * clear * clear);
+    // A grazing view along wet asphalt picks up the headlight reflection.
+    vec3 shine = vec3(0.);
+    if (uStreetWet > .01 && up > .92 && jump < .5) {
+      float grazing = pow(1. - clamp(abs(normalize(ray).y), .0, 1.), 4.);
+      float film = grazing * uStreetWet * (1. - smoothstep(.22, .62, Lb > .0 ? hb : hp));
+      shine = (mb.rgb * mb.a * .14 + mp.rgb * mp.a * .043) * film;
+    }
+    return (alb * light * face + shine) * (clear * clear);
   }`;
 
 // ---- a material's half (the direct path) ----

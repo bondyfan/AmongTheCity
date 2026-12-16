@@ -1,3 +1,4 @@
+import { streetDetail } from './street-detail.js';
 // ---- CityWorld: streams the city in around the player, answers collision ----
 // The whole of Pardubice is ~3.5 MB of footprints and polylines; only the
 // chunks near the camera exist as geometry. Each chunk cell becomes one
@@ -1290,6 +1291,7 @@ export class CityWorld {
     if (prev) { this.scene.remove(prev); shed(prev); }
     // a finished chunk never moves: its matrices are composed once (js/scenegraph.js)
     if (group) this.scene.add(freezeStatic(group));
+    if (group && this.streetFocus) streetDetail(group, this.streetFocus, this.streetFocus.range);
     this.built.set(key, group);
     // The lamp masts of this chunk become collidable objects. It has to happen
     // on every build, not once: a rebuild hands over brand-new InstancedMeshes

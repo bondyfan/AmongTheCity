@@ -1399,7 +1399,10 @@ function emitBalconies(out, plan, rows) {
             by + 0.5, bz + e.uz * sd * (W / 2 - 0.06) + e.oz * (D / 2 + 0.03),
             0.06, 0.52, D / 2 - 0.03, e.yaw, wall, 'ext', false, 0.86, 0.95));
         bal(push(out, bx + e.ox * (D - 0.05), by + 0.53, bz + e.oz * (D - 0.05),
-          W / 2, 0.5, 0.035, e.yaw, railC, 'rail', true, 0.92, 1.04));
+          W / 2, 0.44, 0.035, e.yaw, railC, 'rail', true, 0.92, 1.04));
+        const rail = push(out, bx + e.ox * (D - .05), by + 1.025, bz + e.oz * (D - .05),
+          W / 2, .035, .064, e.yaw, 0x464649, 'rail', true, .92, 1.04);
+        rail.pin = true;
       }
     }
   }

@@ -33,7 +33,30 @@ function load(loader, url) {
 // Hair and lashes are cards cut out by the texture's alpha.
 function materialFor(map, key) {
   const m = new THREE.MeshStandardMaterial({ map, roughness: 0.86, metalness: 0, envMapIntensity: 0.35, alphaTest: 0.5 });
-  return patchPeopleMaterial(m, key);
+  if (key !== 'people-near-1') return patchPeopleMaterial(m, key);
+  return patchPeopleMaterial(m, 'people-near-2', sh => {
+    sh.vertexShader = 'attribute float feature; varying float vFeature;\n' + sh.vertexShader
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFeature = feature;');
+    sh.fragmentShader = 'varying float vFeature;\n' + sh.fragmentShader
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        // Hair cards pick up a softer, brighter highlight on the outer strands.
+        if (vFeature > .5) {
+          float hair = step(1.5, vFeature);
+          roughnessFactor = mix(.66, .48 + .19 * diffuseColor.a, hair);
+          vec3 tone = diffuseColor.rgb;
+          float skin = smoothstep(.015, .18, tone.r - tone.b) * (1. - hair);
+          diffuseColor.rgb *= mix(vec3(1.), vec3(1.06, .995, .96), skin);
+        }`)
+      .replace('#include <opaque_fragment>', `
+        #if NUM_HEMI_LIGHTS > 0
+          if (vFeature > .5) {
+            float edge = 1. - saturate(dot(normal, normalize(vViewPosition)));
+            vec3 tint = vFeature > 1.5 ? vec3(.064,.056,.046) : vec3(.041,.018,.012);
+            outgoingLight += hemisphereLights[0].skyColor * tint * edge * edge;
+          }
+        #endif
+        #include <opaque_fragment>`);
+  });
 }
 
 // 'near_head' -> 'head', 'near_hair' -> 'hair', every other near piece is body

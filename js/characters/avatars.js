@@ -98,7 +98,7 @@ function bindGeometry(mesh, rig) {
 
 // Several bound surfaces into one geometry, in the order given. Returns the
 // geometry and where each part's triangles sit in its index: [start, count].
-function mergeParts(geos, names) {
+function mergeParts(geos, names, cuffY) {
   const out = new THREE.BufferGeometry(), ranges = {};
   let nv = 0, ni = 0;
   for (const g of geos) { nv += g.attributes.position.count; ni += g.index ? g.index.count : g.attributes.position.count; }
@@ -110,15 +110,34 @@ function mergeParts(geos, names) {
     out.setAttribute(k, new THREE.BufferAttribute(arr, first.itemSize, first.normalized));
   }
   const idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
+  const feature = new Uint8Array(nv);
   let vo = 0, io = 0;
   geos.forEach((g, gi) => {
     const n = g.index ? g.index.count : g.attributes.position.count, start = io;
     for (let i = 0; i < n; i++) idx[io++] = (g.index ? g.index.array[i] : i) + vo;
+    feature.fill(names[gi] === 'hair' ? 2 : names[gi] === 'head' ? 1 : 0, vo, vo + g.attributes.position.count);
     vo += g.attributes.position.count;
     const key = names[gi], r = ranges[key];
     // parts of one name are laid next to each other by the caller, so a name is one run
     if (r) r[1] += n; else ranges[key] = [start, n];
   });
+  out.setAttribute('feature', new THREE.BufferAttribute(feature, 1));
+  // Keep the strands below the hat in front of the rest of the hair in
+  // the index. Switching hats then needs only a different draw range.
+  if (ranges.hair && Number.isFinite(cuffY)) {
+    const y = out.attributes.position;
+    let end = ranges.hair[0];
+    for (let i = end; i < ni; i += 3) {
+      if (Math.max(y.getY(idx[i]), y.getY(idx[i + 1]), y.getY(idx[i + 2])) > cuffY) continue;
+      if (i !== end) for (let j = 0; j < 3; j++) {
+        const tmp = idx[end + j];
+        idx[end + j] = idx[i + j];
+        idx[i + j] = tmp;
+      }
+      end += 3;
+    }
+    out.userData.cuffEnd = end;
+  }
   out.setIndex(new THREE.BufferAttribute(idx, 1));
   out.computeBoundingBox();
   return { geometry: out, ranges };
@@ -161,7 +180,8 @@ export function prepareAvatar({ id, sex = 'm', kind = 'adult', family = '', meta
   frame.updateMatrixWorld(true);
   rig = describeRig(bones, frame);
   const geos = list.map((p) => bindGeometry(p.mesh, rig));
-  const { geometry, ranges } = geos.length === 1 ? { geometry: geos[0], ranges: {} } : mergeParts(geos, list.map((p) => p.name));
+  const { geometry, ranges } = geos.length === 1 ? { geometry: geos[0], ranges: {} }
+    : mergeParts(geos, list.map((p) => p.name), rig.dims.headY + .13);
   if (geos.length > 1) for (const g of geos) g.dispose();
   const top = rig.bones[0].parent;
   const root = new Float32Array(top.matrixWorld.elements);
@@ -204,7 +224,9 @@ export function partGeometry(av, part) {
   for (const k in src.attributes) g.setAttribute(k, src.attributes[k]);
   g.setIndex(src.index);
   const hair = r.hair ?? [h[0] + h[1], 0];
-  if (part === 'body') g.setDrawRange(b[0], b[1]); else g.setDrawRange(h[0], hair[0] + hair[1] - h[0]);
+  const start = part === 'capped' ? b[0] : h[0];
+  const end = part === 'capped' || part === 'cappedHead' ? src.userData.cuffEnd ?? hair[0] : hair[0] + hair[1];
+  if (part === 'body') g.setDrawRange(b[0], b[1]); else g.setDrawRange(start, end - start);
   g.boundingBox = src.boundingBox;
   return (av.partGeo[part] = g);
 }

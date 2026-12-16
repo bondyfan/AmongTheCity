@@ -79,21 +79,45 @@ export function buildTyn(kit, f) {
   }
 }
 
+const SCHOOL = [[-16.4, -7.0, 0xe2d6bb], [-7.0, 2.8, 0xd6c49d]];
+const ARCADE = 2.55;
+function piers(u0, u1, emit) {
+  const pitch = (u1 - u0 - .8) / 3;
+  let from = u0;
+  for (let i = 0; i < 3; i++) {
+    const centre = u0 + .4 + pitch * (i + .5);
+    emit(from, centre - 1.25);
+    from = centre + 1.25;
+  }
+  emit(from, u1);
+}
+
 /** The Týn school before the church: an arcade on the square, two ornamental gables over it. */
 export function buildTynskaSkola(kit) {
   const F = frame(kit);
   kit.floodFn = (x, y) => (y < 14 ? 0.45 : 0.25);
   const front = 58.3, v0 = 43.7, E = 13.2;
-  const houses = [[-16.4, -7.0, 0xe2d6bb], [-7.0, 2.8, 0xd6c49d]];
+  const houses = SCHOOL;
   for (const [i, [u0, u1, hex]] of houses.entries()) {
     kit.set(hex, K.plaster);
     const rows = [{ y: 5.0, h: 2.1, w: 1.2, glow: 0.4, hex: PANE }, { y: 9.0, h: 2.1, w: 1.2, glow: 0.4, hex: PANE }];
     F.box(u0, u1, v0, front, 0, E, {
-      f: { cols: 3, inset: 0.4, rows: [{ y: 0, h: 3.6, w: 2.5, arch: 2, hex: 0x2a2520, kind: K.stone, rev: 0.8 }, ...rows], seed: 90 + i },
+      f: { cols: 3, inset: 0.4, rows: [{ y: 0, h: 3.6, w: 2.5, arch: 2, hex: 0x373231, rev: ARCADE, glow: .82, nx: 3, ny: 2 }, ...rows], seed: 90 + i },
       l: i === 0 ? { pitch: 3, inset: 1, rows, seed: 92 } : false, r: i === 1 ? { pitch: 3, inset: 1, rows, seed: 93 } : false, b: true,
     }, false);
+    kit.set(0xb9a98e, K.stone);
+    piers(u0, u1, (a, b) => {
+      F.box(a, b, front - .03, front + .09, .04, 1.72);
+      F.box(a - .06, b + .06, front - .02, front + .16, 1.72, 1.84);
+      F.box(a - .045, b + .045, front - .02, front + .13, .02, .38);
+    });
+    F.box(u0, u1, front - .02, front + .2, 4.12, 4.30, null, true, true);
+    for (let col = 0; col < 3; col++) {
+      const centre = u0 + .4 + (col + .5) * (u1 - u0 - .8) / 3;
+      for (const y of [5, 9]) F.box(centre - .76, centre + .76, front - .02, front + .17, y - .12, y, null, true, true);
+    }
     kit.set(0x9c4a36, K.tile);
-    F.roof(u0, u1, v0, front - 0.4, E, E + 6, { alongV: true, over: 0.25 });
+    F.roof(u0, u1, v0, front - 0.4, E, E + 6, { alongV: true, over: 0.25, gableHex: hex });
     // the gable: stepped in the Venetian manner, crowned with little pinnacles
     const um = (u0 + u1) / 2, w = (u1 - u0) / 2;
     kit.set(hex, K.plaster);
@@ -118,5 +142,14 @@ export function tynSolids(f) {
   return [{ ring: f.o, holes: null, top: H, bot: 0 },
     ...TOWERS.map(([u0, u1]) => ({ ring: ring(u0, u1, TV0, TV1), holes: null, top: GAL - 1, bot: 0 }))];
 }
-export const skolaSolids = () => [{ ring: ring(-16.4, 2.8, 43.7, 58.3), holes: null, top: 13.2, bot: 0 },
-  { ring: ring(-18.3, -5.6, 30.5, 43.7), holes: null, top: 9.5, bot: 0 }];
+export function skolaSolids() {
+  const back = 58.3 - ARCADE;
+  const solids = [
+    { ring: ring(-16.4, 2.8, 43.7, back), holes: null, top: 13.2, bot: 0 },
+    { ring: ring(-16.4, 2.8, back, 58.3), holes: null, top: 13.2, bot: 2.72 },
+    { ring: ring(-18.3, -5.6, 30.5, 43.7), holes: null, top: 9.5, bot: 0 },
+  ];
+  for (const [a, b] of SCHOOL) piers(a, b, (l, r) =>
+    solids.push({ ring: ring(l, r, back, 58.4), holes: null, top: 2.72, bot: 0 }));
+  return solids;
+}

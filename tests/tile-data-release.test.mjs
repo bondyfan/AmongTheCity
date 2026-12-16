@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 
 const RUN = fileURLToPath(new URL('./release-run.mjs', import.meta.url));
 const runOne = (arg) => new Promise((done, fail) => {
-  const p = spawn(process.execPath, ['--expose-gc', '--max-old-space-size=6144', RUN, JSON.stringify(arg)],
+  const p = spawn(process.execPath, ['--expose-gc', '--max-old-space-size=4096', RUN, JSON.stringify(arg)],
     { stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '', err = '';
   p.stdout.on('data', (d) => { out += d; });

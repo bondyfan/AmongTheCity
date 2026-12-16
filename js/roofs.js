@@ -280,6 +280,13 @@ export function roofInto(sink, f, typ, roof, topY, wallRGB, storeys, opts) {
     capRise && cap?.dormers ? cap : null);
   // a pitched roof that could not be built leaves the caller's flat deck showing
   if ((pitched && !built) || opts?.bare) return built;
+  // Folded metal gutters on the two long eaves of a near ridge roof.
+  if (opts?.soffit && fr?.W2 && fr.A > 1.6) {
+    for (const side of [-1, 1]) {
+      const x = fr.cx + side * fr.bx * fr.W2, z = fr.cz + side * fr.bz * fr.W2;
+      boxInto(sink, x, z, fr.ax, fr.az, fr.A, .078, fr.yE - .125, fr.yE + .024, 0x554f49);
+    }
+  }
   for (const it of roofFurniture(f, typ, roof, storeys)) {
     const pu = S.cu + it.u, pv = S.cv + it.v;
     const x = pu * S.ux + pv * S.vx, z = pu * S.uz + pv * S.vz;

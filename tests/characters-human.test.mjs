@@ -227,6 +227,9 @@ test('a head from one person on the body of another', async () => {
   const body = partGeometry(fake, 'body'), head = partGeometry(fake, 'head');
   assert.deepEqual([body.drawRange.start, body.drawRange.count], [0, 300]);
   assert.deepEqual([head.drawRange.start, head.drawRange.count], [300, 180], 'the head brings its hair');
+  assert.deepEqual(partGeometry(fake, 'capped').drawRange, { start: 0, count: 420 });
+  assert.deepEqual(partGeometry(fake, 'cappedHead').drawRange, { start: 300, count: 120 });
+  assert.equal(partGeometry(fake, 'capped').index, fake.geometry.index);
   assert.ok(body.attributes.position === man.geometry.attributes.position, 'no copy of the vertices');
   assert.ok(partGeometry(fake, 'body') === body, 'made once');
 });

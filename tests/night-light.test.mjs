@@ -89,6 +89,15 @@ test('the fans have a map of their own, drawn after the pools into a second targ
   assert.ok(Math.abs(o.bz / tb - Math.round(o.bz / tb)) < 1e-6 && Math.abs(o.bz - camera.position.z) <= tb / 2 + 1e-9);
   assert.equal(map.beamMat.uniforms.uMap.value.z, 2 / BEAM_COVER);
   assert.equal(map.beamMat.uniforms.uLevel.value, 0.6);
+  // The headlamps move every frame. The streetlights can stay put until
+  // the city replaces a lamp, even if the total number stays the same.
+  map.bake(r, camera, 600, 220, 1, 0.85, 0.6);
+  assert.equal(r.draws.length, 3);
+  assert.equal(r.draws[2][0], map.rtBeam);
+  lp.pools.instanceMatrix.needsUpdate = true;
+  map.bake(r, camera, 600, 220, 1, 0.85, 0.6);
+  assert.equal(r.draws.length, 5);
+  assert.equal(r.draws[3][0], map.rt);
   // nothing to draw: the targets are still cleared (a stale fan must not stay)
   lp.pools.count = 0; lp.beams.count = 0;
   const r2 = fakeRenderer(null);

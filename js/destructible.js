@@ -273,10 +273,14 @@ function mats() {
           // not built yet read as a hollow frame, and its panes turned from pale
           // film to painted dark glass at the tier swap.
           float far = smoothstep(9.0, 55.0, length(vViewPosition));
-          diffuseColor.rgb *= mix(1.0, 0.42, far);
+          float trim = min(min(vPane.x, 1. - vPane.x), min(vPane.y, 1. - vPane.y));
+          float edgeShade = smoothstep(.02, .135, trim);
+          diffuseColor.rgb *= mix(.62, 1., edgeShade) * mix(1.0, 0.42, far);
           diffuseColor.a = mix(diffuseColor.a, 0.94, far);
           diffuseColor.a = mix(diffuseColor.a, 0.9, litOn * min(1.0, uNight.y));
-          diffuseColor = mix(diffuseColor, vec4(0.62, 0.61, 0.58, 1.0), bars);`)
+          vec3 surround = mix(vec3(.62,.61,.58), vec3(.072,.081,.088), plain);
+          surround *= .7 + .30 * smoothstep(.008,.028,trim);
+          diffuseColor = mix(diffuseColor, vec4(surround, 1.), bars);`)
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
           // A lit pane is not a flat card: the lamp is under the ceiling, the
           // curtains hang at the sides, and the glazing bars stand dark against
@@ -285,6 +289,8 @@ function mats() {
             * (0.6 + 0.4 * smoothstep(0.0, 0.2, vPane.x) * smoothstep(1.0, 0.8, vPane.x));
           // (a pane without bars is a shop front: a room seen through glass,
           // not a card, see facadeatlas.js PANE_GLOW_GLSL)
+          float strip = plain * smoothstep(.79, .84, vPane.y) * (1. - smoothstep(.86, .89, vPane.y));
+          totalEmissiveRadiance += vec3(.38, .26, .15) * strip * litOn * uNight.y * (1. - bars);
           totalEmissiveRadiance += vLit.rgb * (litOn * uNight.y * (1.0 - 0.8 * bars))
             * atcPaneGlow(vPane, -vViewPosition, plain * litOn, room);
           // The sky in the pane, as the far wall's painted glass reflects it

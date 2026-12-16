@@ -6753,22 +6753,6 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
     const js = junctionsIn(key);
     if (js) for (const j of js) junctionPad(sink, j, mats.terrain, cell);
     yield;
-    // signs and zebras write into the SAME sink — and they must do it HERE,
-    // before sink.geo() below turns it into geometry. The first version
-    // appended them after that line: thirty zebra bars per chunk, emitted
-    // into a bucket nobody ever poured out again.
-    if (!roadsOnly && cell.signs) for (const sg3 of cell.signs) {
-      if (sg3._home === key) signPost(sink, deco, sg3, cell, stand);
-    }
-    // …and the signs nobody surveyed but the data implies (js/streetsigns.js),
-    // with the crossing plates the zebras ask for as they are painted
-    const offRoad = (px, pz, r) => onCarriageway(cell, r, px, pz, 0.3);
-    const planned = roadsOnly ? [] : plannedSigns(cell, key, js, offRoad, chunkKey);
-    if (!roadsOnly && cell.crossings) for (const cr of cell.crossings) {
-      if (cr._home === key) zebraInto(sink, cr, cell, mats.terrain, planned, offRoad);
-    }
-    for (const q of planned) signInto(sink, deco, stand, q[0], q[1], q[2], q[3], q[4], q[5]);
-    yield;
     // trolejové vedení: the wires drawn WHOLE from the way's home chunk like
     // its ribbon, the masts by the cell they stand in (see trolleyInto)
     let tguard = null;
@@ -6790,6 +6774,33 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
         }
       }
     }
+    // the D11's median barrier and guard rails, planned per cell (js/mwplan.js)
+    if (!roadsOnly) { motorwayDressInto(sink, cell, key, mats.terrain, city); yield; }
+    const cls2 = clustersIn(key);
+    if (cls2) for (const cl of cls2) clusterPad(sink, cl, mats.terrain, cell);
+  }
+  // the D11's green bridges and noise walls: tall, so the shell tier draws
+  // them too and they do not pop in at the full ring's edge (js/mwtall.js)
+  if (!roadsOnly) motorwayTallInto(sink, cell, key, mats.terrain);
+
+  // Only short street details may follow this mark. Long ribbons, pylons,
+  // noise barriers and bridges keep their full extent in the distance.
+  const streetEnd = sink.mark() / 3;
+  if (!shell) {
+    const js = junctionsIn(key);
+    // The following objects share one contiguous range in the street mesh.
+    if (!roadsOnly && cell.signs) for (const sg3 of cell.signs) {
+      if (sg3._home === key) signPost(sink, deco, sg3, cell, stand);
+    }
+    // …and the signs nobody surveyed but the data implies (js/streetsigns.js),
+    // with the crossing plates the zebras ask for as they are painted
+    const offRoad = (px, pz, r) => onCarriageway(cell, r, px, pz, 0.3);
+    const planned = roadsOnly ? [] : plannedSigns(cell, key, js, offRoad, chunkKey);
+    if (!roadsOnly && cell.crossings) for (const cr of cell.crossings) {
+      if (cr._home === key) zebraInto(sink, cr, cell, mats.terrain, planned, offRoad);
+    }
+    for (const q of planned) signInto(sink, deco, stand, q[0], q[1], q[2], q[3], q[4], q[5]);
+    yield;
     // zastávky: the poi list is small and unbucketized — a linear scan per
     // chunk build is cheaper than teaching the index a fourth node layer
     if (!roadsOnly && city.pois) for (const poi of city.pois) {
@@ -6813,17 +6824,10 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
     if (cell.barriers) for (const b of cell.barriers) {
       if (b._home === key && !landmarkBarrier(b) && !osmBarrierReplaced(b)) { barrierInto(sink, b, mats.terrain, city, ground); yield; }
     }
-    // the D11's median barrier and guard rails, planned per cell (js/mwplan.js)
-    if (!roadsOnly) { motorwayDressInto(sink, cell, key, mats.terrain, city); yield; }
     if (!roadsOnly && cell.calming) for (const cm of cell.calming) {
       if (cm._home === key) bumpInto(sink, cm, cell, mats.terrain);
     }
-    const cls2 = clustersIn(key);
-    if (cls2) for (const cl of cls2) clusterPad(sink, cl, mats.terrain, cell);
   }
-  // the D11's green bridges and noise walls: tall, so the shell tier draws
-  // them too and they do not pop in at the full ring's edge (js/mwtall.js)
-  if (!roadsOnly) motorwayTallInto(sink, cell, key, mats.terrain);
   // Roads, rails, kerbs, lane paint, bank skirts and bridge parapets all land
   // in this one sink, and every one of them is authored as a height ABOVE the
   // ground — so draping the finished buffer once puts the whole lot on the
@@ -6839,6 +6843,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
   // street level threw a shadow ("stíny vůbec nefungují").
   if (sg) {
     const sinkMesh = new THREE.Mesh(drape(sg, ground, sink.fixed), mats.flat);
+    sinkMesh.userData.streetEnd = streetEnd;
     sinkMesh.castShadow = true;
     sinkMesh.receiveShadow = true;
     group.add(sinkMesh);

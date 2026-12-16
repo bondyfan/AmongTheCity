@@ -57,7 +57,7 @@ const NEW_ON = ['ao', 'ortho', 'grass'];
 // the voices and not the bubbles; somebody in an office wants neither and
 // still wants the city. `chatter` is the master (off = the crowd goes back to
 // being scenery), the other two only say how a line is delivered.
-const DEFAULTS = { preset: 'medium', ...PRESETS.medium, mouseLook: true, volume: 0.8,
+const DEFAULTS = { preset: 'medium', ...PRESETS.medium, season: 'auto', weather: 'auto', mouseLook: true, volume: 0.8,
   showFps: false, showNames: true, nameDist: NAME_RANGES[1],
   chatter: true, chatBubbles: true, chatVoice: true, ...WORLD };
 
@@ -70,7 +70,10 @@ const devmode = () => /(^|[?&])devmode(=|&|$)/.test(globalThis.location?.search 
 let free = false, kept = {}, resync = () => {};
 /** Co-op: those three numbers are everybody's, so a ?devmode choice is set
  *  aside for the session (kept in storage for the next one). */
+let shared = false;
+export function climateSettings() { return shared ? {} : S; }
 export function shareWorld() {
+  shared = true;
   if (free) kept = storedWorld(S);
   free = false;
   Object.assign(S, WORLD);
@@ -166,6 +169,17 @@ export function initSettings(apply) {
     row.appendChild(sel);
     return row;
   }
+  function climateRow(key, title, opts) {
+    const row = selectRow(key, title, opts);
+    refreshers.push(() => {
+      const field = row.lastChild;
+      field.disabled = shared || (key === 'season' && S.weather === 'snow');
+      if (field.disabled) field.value = shared ? 'auto' : 'winter';
+      field.title = shared ? 'Ve společné hře mají všichni stejné počasí.'
+        : field.disabled ? 'Při sněžení je v Česku vždy zima.' : '';
+    });
+    return row;
+  }
   function toggleRow(key, label) {
     const row = el('label', 'atc-opt', `<span class="atc-opt-label">${label}</span>`);
     const cb = el('input'); cb.type = 'checkbox';
@@ -240,6 +254,10 @@ export function initSettings(apply) {
       ['high', 'Vysoká'], ['custom', 'Vlastní']], pickPreset),
     selectRow('resScale', 'Rozlišení obrazu', [[0.75, 'Rychlé (0.75×)'],
       [1, 'Normální (1×)'], [2, 'Nativní (ostré)']]),
+    climateRow('season', 'Roční období v Česku', [['auto', 'Podle data'], ['spring', 'Jaro'],
+      ['summer', 'Léto'], ['autumn', 'Podzim'], ['winter', 'Zima']]),
+    climateRow('weather', 'Počasí', [['auto', 'Proměnlivé'], ['clear', 'Jasno'],
+      ['rain', 'Déšť'], ['fog', 'Mlha'], ['snow', 'Sníh v Česku']]),
     toggleRow('shadows', 'Stíny'),
     selectRow('shadowRes', 'Rozlišení stínů', [[1024, '1024 (rychlé)'], [2048, '2048'],
       [4096, '4096 (ostré)']]),
@@ -310,7 +328,21 @@ export function initSettings(apply) {
   showTab('gfx');
 
   const gear = el('button', '', '⚙️'); gear.id = 'atc-gear'; gear.title = 'Nastavení';
-  document.body.append(gear, panel);
+  const backdrop = el('div', 'atc-set-backdrop');
+  document.body.append(gear, panel, backdrop);
+  let outside = null;
+  backdrop.addEventListener('pointerdown', e => {
+    if (e.isPrimary && e.button === 0 && e.target === backdrop) outside = e.pointerId;
+  });
+  window.addEventListener('pointercancel', e => {
+    if (outside === e.pointerId) outside = null;
+  }, true);
+  window.addEventListener('pointerup', e => {
+    if (outside !== e.pointerId) return;
+    outside = null;
+    // Touch can implicitly capture the pointer on its original target.
+    if (e.target === backdrop && document.elementFromPoint(e.clientX, e.clientY) === backdrop) closePanel();
+  }, true);
 
   // body.dataset.panelOpen is the cross-module "a modal owns the mouse" flag — main reads
   // it to skip the pointer-lock re-grab on click, otherwise mouseLook would swallow the
@@ -319,7 +351,7 @@ export function initSettings(apply) {
     panel.classList.add('atc-open'); document.body.dataset.panelOpen = '1';
     if (pages.story.classList.contains('on')) showTab('story');   // (its list may have changed since)
   }
-  function closePanel() { panel.classList.remove('atc-open'); delete document.body.dataset.panelOpen; }
+  function closePanel() { outside = null; panel.classList.remove('atc-open'); delete document.body.dataset.panelOpen; }
   gear.addEventListener('click', () =>
     panel.classList.contains('atc-open') ? closePanel() : openPanel());
   closeBtn.addEventListener('click', closePanel);

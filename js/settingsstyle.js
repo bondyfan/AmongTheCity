@@ -55,6 +55,9 @@ export const SETTINGS_CSS = `
   box-shadow: 0 20px 60px rgba(0,0,0,0.6);
 }
 #atc-set.atc-open { display: flex; }
+.atc-set-backdrop { display: none; position: fixed; inset: 0; z-index: 39; background: rgba(3,8,15,.36); }
+#atc-set.atc-open + .atc-set-backdrop { display: block; pointer-events: auto; }
+#atc-set select:disabled { opacity: .63; cursor: default; }
 .atc-set-head {
   display: flex; align-items: center; padding: 14px 20px;
   border-bottom: 1px solid rgba(255,255,255,0.12);

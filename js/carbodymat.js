@@ -1,3 +1,5 @@
+import { WEATHER } from './weather-material.js';
+import { COVER, COVER_GLSL } from './street-cover.js';
 // ---- carbodymat.js: one material for the whole car ---------------------------
 // The geometry from carmerge.js carries, per vertex, what each part is made of.
 // This is the one MeshPhysicalMaterial that reads it, so a car is a single draw:
@@ -77,13 +79,29 @@ export function paintFinish(hex) {
 }
 
 const CITY_GLSL = /* glsl */`
+  ${COVER_GLSL}
+  uniform vec4 uWeather;
   uniform float uCity;
   float carHash(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
   // 0 sky, 1 building, for a reflected world direction. Blocks are 1/48 of the
   // turn wide with a narrow street between, 4 to 21 degrees tall; rough
   // surfaces see them blurred (soft grows with roughness).
   float carCity(vec3 d, float soft) {
-    if (d.y < -0.06 || d.y > 0.42) return 0.0;
+    if (d.y < -.06 || d.y > .96) return 0.;
+    vec3 origin = cameraPosition - vViewPosition * mat3(viewMatrix);
+    if (uCoverArea.z > 0. && distance(origin.xz, uCoverArea.xy) < 54.) {
+      // The actual street silhouette in the lacquer. Each tap tests the
+      // reflected direction against the roof angle at increasing distances.
+      float skyline = -1.;
+      vec2 dir = normalize(d.xz);
+      for (int i = 0; i < 6; i++) {
+        float r = 2. + float(i * i) * 2.15;
+        vec2 wall = streetCover(origin.xz + dir * r);
+        if (wall.y < origin.y + r * d.y + 1.) skyline = max(skyline, (wall.x - origin.y) / r);
+      }
+      return uCity * (1. - smoothstep(skyline - soft, skyline + soft, d.y / length(d.xz)));
+    }
+    if (d.y > .42) return 0.;
     float az = (atan(d.z, d.x) + 3.14159265) * 7.6394;   // 48 cells round
     float c = floor(az), f = fract(az);
     float h = 0.07 + 0.30 * carHash(c) * carHash(c + 31.0) + 0.06 * carHash(c + 7.0);
@@ -142,7 +160,7 @@ function build(opt) {
   const glassU = inst ? null : glassUniforms(opt.key ?? '', opt.hex, opt.door ?? null, opt.tint ?? null);
   m.userData.glassU = glassU;
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, BODY_U);
+    Object.assign(sh.uniforms, BODY_U, COVER, { uWeather: WEATHER });
     sh.uniforms.uCarSky = U.uCarSky;
     sh.uniforms.uCarNight = U.uCarNight;
     sh.uniforms.uLit = uLit;
@@ -232,7 +250,7 @@ function build(opt) {
             #ifndef USE_ENVMAP
               clearcoatRadiance += carSky(cd, material.clearcoatRoughness);
             #endif
-            float cc = carCity(cd, 0.012 + material.clearcoatRoughness * 0.1);
+            float cc = city;
             clearcoatRadiance = clearcoatRadiance * (1.0 - 0.75 * cc)
               + vec3(1.0, 0.72, 0.42) * uCarNight * carWindows(cd) * cc * 0.12;
           #endif

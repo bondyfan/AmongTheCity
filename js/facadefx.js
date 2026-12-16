@@ -256,7 +256,10 @@ export const FX_PARS = /* glsl */`
       fxUv = uv + off * vec2(${(1 / NB).toFixed(6)}, ${(1 / ATLAS_M).toFixed(6)});
       // the corners of a deep opening see less sky
       float ex = min(h.x - x0, x1 - h.x) * fxWm, ey = min(h.y - fxW.x, fxW.y - h.y) * fxHm;
-      fxAo = 0.62 + 0.38 * smoothstep(0.0, 0.35, min(ex, ey));
+      float rim = min(ex, ey);
+      fxAo = .47 + .53 * smoothstep(0., .3, rim);
+      // A light catching the bevel, then a dark rubber seal before the pane.
+      fxAo += .28 * fxIn(rim, .016, .041, .009) - .18 * fxIn(rim, .046, .069, .01);
     }
     // ---- the sun, traced back out through the opening ----
     vec2 e = h + dh * lt;
