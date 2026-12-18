@@ -167,10 +167,9 @@ export function crankGeo() {
   return s.build();
 }
 
-// A lamp's glow: a small octahedron, coloured per instance.
+// A soft lens on the same unit quad as the street lights.
 export function lampGeo() {
-  const g = new THREE.OctahedronGeometry(1, 1);
-  return g;
+  return new THREE.PlaneGeometry(2, 2);
 }
 
 // The pool a headlamp throws on the ground: a soft fan, bright near the bike.

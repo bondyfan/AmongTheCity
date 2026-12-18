@@ -54,6 +54,7 @@
 
 import * as THREE from 'three';
 import { LampMap, SHAPES_GLSL, BEND_GLSL, LAMP_DIRECT_U } from './lampmap.js';
+import { glowMaterial } from './lampglow.js';
 import { FarLights } from './farlights.js';
 import { addLandmarkLamps } from './landmarklamps.js';
 import { poolSpot, beamLie, LIFT, PARK_POOL, BEAM_LEN, BEAM_WIDE, BEAM_NOSE } from './poolspot.js';
@@ -167,114 +168,6 @@ const POOL_FRAG = /* glsl */`
     gl_FragColor = vec4(linearToOutputTexel(vec4(a, 1.0)).rgb, 1.0);
   }`;
 
-const GLOW_VERT = /* glsl */`
-  uniform float uRange;
-  uniform float uPx;        // world metres per pixel at one metre of depth
-  uniform float uSize;      // the glow's real radius, m
-  uniform float uNear;      // farlights.js only: nothing nearer than this (0 = off)
-  uniform float uFloorPx;   // the quad's least radius, px (1.1: every lamp glow)
-  uniform float uGive;      // 1: what the floor adds in area it gives back in brightness
-  #ifdef STREET_LENS
-    varying float vResolved;
-  #endif
-  #ifdef ATC_GROUND
-    // js/airport-lights.js: lamps a few decimetres over a runway, seen from
-    // kilometres away and at a grazing angle (see there)
-    uniform float uVista;   // past this depth a light is drawn at it, the same size on screen
-    uniform float uLift;    // the quad's centre stands this share of its radius above the lamp
-    uniform float uFogK;    // a lamp is seen through this share of the haze in front of it
-    uniform float uFall;    // brightness 1 / (1 + (depth * uFall)^2)
-  #endif
-  varying vec2 vP;
-  varying vec3 vCol;
-  varying float vK;
-  #include <fog_pars_vertex>
-  void main() {
-    vP = position.xy;
-    vCol = instanceColor;
-    vec4 mvPosition = viewMatrix * modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-    float depth = max(0.1, -mvPosition.z);
-    // never smaller than about two pixels across, so a far lamp stays a point
-    // of light instead of flickering in and out between samples; what it
-    // gains in area it gives back in brightness. (js/mwretro.js asks for a
-    // wider floor and no give-back: a delineator in the beams is a point that
-    // keeps its brightness to the beam's end, see there.)
-    float size = max(uSize, depth * uPx * uFloorPx);
-    #ifdef STREET_LENS
-      float pixel = max(depth * uPx, 0.000001);
-      size = min(size, 14.0 * pixel);
-      vResolved = smoothstep(2.0, 7.0, size / pixel);
-    #endif
-    float fade = 1.0 - smoothstep(uRange * 0.80, uRange, depth);
-    if (uNear > 0.0) fade *= smoothstep(uNear * 0.80, uNear, depth);
-    vK = fade * mix(1.0, min(1.0, (uSize * uSize) / (size * size) * 3.0), uGive);
-    #ifdef ATC_GROUND
-      // A lamp on the ground seen from far off is a quad many metres across
-      // whose lower half is under the paving in front of it, so it is drawn
-      // standing on the lamp instead of centred on it (a pixel's shift from a
-      // kilometre); one beyond the far plane is drawn at uVista, scaled with it.
-      vec3 trueMv = mvPosition.xyz;
-      vK /= 1.0 + depth * depth * uFall * uFall;
-      mvPosition.y += size * uLift;
-      if (depth > uVista) { float q = uVista / depth; mvPosition.xyz *= q; size *= q; }
-    #endif
-    mvPosition.xy += position.xy * size;
-    gl_Position = projectionMatrix * mvPosition;
-    #include <fog_vertex>
-    #ifdef ATC_GROUND
-      #ifdef USE_FOG
-        // the haze where the lamp really is, thinned: a bright point carries
-        // through air that hides a building. Not the wall: it hides the
-        // streamed edge, it is not weather, and from 9 km out on final the
-        // whole airport stands behind it.
-        vFogDepth = 0.0;
-        vAtcRay = (vec4(trueMv * uFogK, 0.0) * viewMatrix).xyz;
-      #endif
-    #endif
-  }`;
-const GLOW_FRAG = /* glsl */`
-  uniform float uOn;
-  uniform float uLevel;
-  uniform float uDirect;
-  #ifdef STREET_LENS
-    uniform float uFlare;
-  #endif
-  #ifdef STREET_LENS
-    varying float vResolved;
-  #endif
-  varying vec2 vP;
-  varying vec3 vCol;
-  varying float vK;
-  #include <fog_pars_fragment>
-  void main() {
-    float r = length(vP);
-    float edge = 1.0 - smoothstep(0.62, 1.0, r);
-    #ifdef STREET_LENS
-      // Keep an unresolved lamp visible. As the head resolves, its lens
-      // glint has a tight core and a faint horizontal diffraction tail.
-      float core = exp2(-mix(9.0, 50.0, vResolved) * dot(vP, vP));
-      float ray = exp2(-6.0 * abs(vP.x) - 40.0 * abs(vP.y));
-      float g = (core + vResolved * uFlare * (0.36 * ray + 0.055 * exp2(-6.0*r*r))) * edge;
-    #else
-      float g = exp(-r * r * 5.5) * edge;
-    #endif
-    float clear = 1.0;
-    #ifdef USE_FOG
-      clear = clamp(1.0 - atcFogAmount(), 0.0, 1.0);
-    #endif
-    gl_FragColor = vec4(vCol * (g * vK * uOn * uLevel * clear), 1.0);
-    // Straight to the canvas the glow needs the tone curve and the sRGB
-    // encode like anything else. NOT via the tonemapping chunk: heightfog.js
-    // puts the fog mix in there, and fog mixed into an additive sprite is a
-    // fog-coloured square. Into the post target both of these are no-ops.
-    #ifdef TONE_MAPPING
-      gl_FragColor.rgb = toneMapping(gl_FragColor.rgb);
-    #endif
-    gl_FragColor = linearToOutputTexel(gl_FragColor);
-    // added in the encoded space a glow reads stronger than added in light
-    if (uDirect > 0.5) gl_FragColor.rgb *= 0.7;
-  }`;
-
 const _m = new THREE.Matrix4(), _c = new THREE.Color();
 const _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3();
 const _lie = { ahead: 0, slope: 0, y0: 0, b1: 0, b2: 0 };
@@ -314,14 +207,7 @@ export class LightPools {
 
     // ---- glows: camera-facing quads at the lamp heads
     const gg = new THREE.PlaneGeometry(2, 2);
-    this.glowMat = new THREE.ShaderMaterial({
-      vertexShader: GLOW_VERT, fragmentShader: GLOW_FRAG, defines: { STREET_LENS: 1 },
-      uniforms: { ...fogU(), uOn: { value: 0 }, uDirect: { value: 0 }, uLevel: { value: 1 }, uNear: { value: 0 },
-        uFloorPx: { value: 1.1 }, uGive: { value: 1 }, uFlare: { value: 1 },
-        uRange: { value: RANGE }, uPx: { value: 0.001 }, uSize: { value: 0.55 } },
-      fog: true, transparent: true, depthWrite: false, depthTest: true,
-      blending: THREE.AdditiveBlending,
-    });
+    this.glowMat = glowMaterial({ range: RANGE, size: 0.55, defines: { STREET_LENS: 1 } });
     this.glows = new THREE.InstancedMesh(gg, this.glowMat, MAX);
     this.glows.onBeforeRender = direct(this.glowMat);
 

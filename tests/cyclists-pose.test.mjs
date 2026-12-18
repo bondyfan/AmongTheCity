@@ -179,3 +179,44 @@ test('the fleet draws what it is given and nothing else', () => {
   assert.equal(fleet.frame[0].count, 8);
   fleet.dispose();
 });
+
+test('bike lenses keep their size at distance, face opposite ways and follow the fork and frame', () => {
+  const fleet = new BikeFleet(new THREE.Scene());
+  const bike = { x: 0, y: 0, z: 0, heading: 0, pitch: 0, roll: 0,
+    spin: 0, crank: 0, scale: 0.9, paint: PAINTS[0] };
+  const lamp = fleet.lamp, u = lamp.material.uniforms;
+  function draw(type, camD, steer = 0, night = 1) {
+    fleet.begin(night);
+    fleet.put({ ...bike, type, steer, camD, far: camD > 62 });
+    fleet.end();
+  }
+  function axis(i) {
+    const m = new THREE.Matrix4();
+    lamp.getMatrixAt(i, m);
+    return new THREE.Vector3().setFromMatrixColumn(m, 2);
+  }
+  assert.equal(lamp.material.defines.BIKE_LENS, 1);
+  assert.equal(lamp.material.depthTest, true);
+  assert.equal(lamp.material.depthWrite, false);
+  assert.equal(lamp.material.blending, THREE.AdditiveBlending);
+  assert.equal(lamp.geometry.index.count, 6);
+  for (let type = 0; type < BIKES.length; type++) {
+    draw(type, 4);
+    const front = axis(0), rear = axis(1);
+    assert.ok(front.z < 0 && rear.z > 0);
+    assert.ok(front.length() * u.uSize.value <= 0.06);
+    draw(type, 70);
+    assert.equal(lamp.count, 2);
+    assert.deepEqual(axis(0), front);
+    assert.deepEqual(axis(1), rear);
+    draw(type, 70, 0.4);
+    assert.ok(axis(0).angleTo(front) > 0.3);
+    assert.deepEqual(axis(1), rear);
+    draw(type, 120);
+    assert.equal(lamp.visible, false);
+    assert.equal(fleet.frame[type].count, 1, 'a distant cyclist stays visible without the glints');
+  }
+  draw(0, 20, 0, 0.4);
+  assert.ok(u.uOn.value > 0 && u.uOn.value < 1, 'the lights come on gradually at dusk');
+  fleet.dispose();
+});

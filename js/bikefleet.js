@@ -11,26 +11,28 @@
 // put() is not drawn. Nothing on that path allocates.
 //
 // DISTANCE. A bicycle the owner calls `far` keeps its frame (a few hundred
-// triangles) and trades its two spoked wheels for dark rings and its cranks
-// and lamp housing for nothing: at sixty metres a wheel is eight pixels.
+// triangles), trades its two spoked wheels for dark rings and drops the
+// cranks. At sixty metres a wheel is eight pixels.
 //
 // AT NIGHT every bicycle carries a white lamp ahead and a red one behind, and
-// throws a small pool of light on the road in front of it. The lamps are
-// points a few centimetres across, which at forty metres is less than a pixel,
-// so they grow with distance the way a real light's glare does.
+// throws a small pool of light on the road in front of it. Both lenses keep
+// their physical size. The glow shader filters subpixel lamps and dims them
+// with distance and the angle between the lens and the camera.
 
 import * as THREE from 'three';
+import { glowMaterial } from './lampglow.js';
 import { BIKES, WHEEL_R, bikeGeometry, bikeMaterial } from './bikemodel.js';
 
 const LAMP_ON = 0.3;              // darkness (0..1) past which the lamps are lit
-const LAMP_R = 0.034;             // m: the glowing part of a lamp
+const LAMP_R = 0.055;             // m: soft falloff around a 4 cm lens
+const LAMP_RANGE = 105;           // m: fade out over the final fifth
 const POOL_AHEAD = 2.4;           // m in front of the bracket the pool is centred
 const CRANK_L = 0.165;            // the length js/bikemodel.js models the cranks at
 
 const _m0 = new THREE.Matrix4(), _m1 = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _m3 = new THREE.Matrix4();
 const _q = new THREE.Quaternion(), _v = new THREE.Vector3(), _s = new THREE.Vector3(), _e = new THREE.Euler(0, 0, 0, 'YXZ');
 const _axis = new THREE.Vector3(), _c = new THREE.Color();
-const WHITE = [1.5, 1.42, 1.2], RED = [1.25, 0.06, 0.04];
+const WHITE = [1.5, 1.42, 1.2], RED = [1.45, 0.025, 0.012];
 
 // (a function of the module's, not a closure made in end(): that runs every frame)
 function set(m, c, colour) {
@@ -71,8 +73,15 @@ export class BikeFleet {
     this.wheel = inst(g.wheel, mat, cap * 2, true);
     this.wheelFar = inst(g.wheelFar, mat, cap * 2, false);
     this.crank = inst(g.crank, mat, cap, false);
-    this.lampMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    this.lampMat = glowMaterial({ range: LAMP_RANGE, size: LAMP_R, floorPx: 1.6, defines: { BIKE_LENS: 1 } });
     this.lamp = tint(inst(g.lamp, this.lampMat, cap * 2, false), cap * 2);
+    this.lamp.renderOrder = -788;  // with the other glows, behind glass and smoke
+    this.lamp.onBeforeRender = (renderer, scene, camera) => {
+      const target = renderer.getRenderTarget(), u = this.lampMat.uniforms;
+      u.uDirect.value = target ? 0 : 1;
+      const height = target ? target.height : renderer.domElement.height;
+      u.uPx.value = 2 / (camera.projectionMatrix.elements[5] * Math.max(1, height));
+    };
     this.poolMat = new THREE.MeshBasicMaterial({
       vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, fog: false,
@@ -106,7 +115,7 @@ export class BikeFleet {
    *   scale           size against the reference bike
    *   paint           frame colour, sRGB hex
    *   far             the distance variant
-   *   camD            metres from the camera (the lamps grow with it)
+   *   camD            metres from the camera
    *   lit             false: no lamps (a wreck lying in the road)
    * }
    */
@@ -153,16 +162,13 @@ export class BikeFleet {
       this.crank.setMatrixAt(n.crank++, _m2);
       this.tris += this.crank.geometry.userData.tris;
     }
-    if (this._night > LAMP_ON && b.lit !== false) {
-      // a point of light, held at a couple of pixels however far off it is
-      const r = LAMP_R * s * Math.max(1, (b.camD ?? 0) / 7);
+    if (this._night > LAMP_ON && b.lit !== false && (b.camD ?? 0) < LAMP_RANGE) {
+      // The front lens faces local -Z on the fork, the rear +Z on the frame.
       const lk = n.lamp;
-      _v.set(0, B.lampF[1] - B.pivot[1], 0 - (B.lampF[0] - B.pivot[0]) - 0.03).applyMatrix4(_m1);
-      _m3.makeScale(r, r, r).setPosition(_v);
+      _m3.makeScale(-1, 1, -1).setPosition(0, B.lampF[1] - B.pivot[1], B.pivot[0] - B.lampF[0] - 0.03).premultiply(_m1);
       this.lamp.setMatrixAt(lk, _m3);
       this.lamp.instanceColor.setXYZ(lk, WHITE[0], WHITE[1], WHITE[2]);
-      _v.set(0, B.lampR[1], 0 - B.lampR[0] + 0.012).applyMatrix4(_m0);
-      _m3.makeScale(r * 0.85, r * 0.85, r * 0.85).setPosition(_v);
+      _m3.makeScale(0.85, 0.85, 0.85).setPosition(0, B.lampR[1], -B.lampR[0] + 0.012).premultiply(_m0);
       this.lamp.setMatrixAt(lk + 1, _m3);
       this.lamp.instanceColor.setXYZ(lk + 1, RED[0], RED[1], RED[2]);
       n.lamp = lk + 2;
@@ -186,6 +192,7 @@ export class BikeFleet {
     set(this.crank, n.crank, false);
     set(this.lamp, n.lamp, true);
     set(this.pool, n.pool, false);
+    this.lampMat.uniforms.uOn.value = THREE.MathUtils.smoothstep(this._night, LAMP_ON, 0.6);
     // the pool is added light: as bright as the night is dark
     const k = Math.max(0, (this._night - LAMP_ON) / (1 - LAMP_ON));
     this.poolMat.color.setRGB(0.07 * k, 0.067 * k, 0.055 * k);
