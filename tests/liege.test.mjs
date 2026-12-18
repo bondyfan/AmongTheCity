@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { decodeMap } from '../js/mapcodec.js';
 import { heightsFromBytes } from '../js/mapgrid.js';
-import { REGIONS, mapUrl, project, unproject, regionKey, enterRegion, _setRegionForTest,
+import { REGIONS, regionIdFrom, mapUrl, project, unproject, regionKey, enterRegion, _setRegionForTest,
   _resetArrivalForTest, setCarryHook, arrival } from '../js/regions.js';
 import { sampleClimate } from '../js/climate.js';
 register(new URL('./three-alias.mjs', import.meta.url));
@@ -198,4 +198,29 @@ test('the split lanes at the eastern bridgehead share one smooth grade',async()=
   }
   assert.equal(legs.length,3);
   assert.ok(Math.abs(ends.get('3227.4,-143460.8')+.2-deckAt(89))<.001);
+});
+
+test('module workers know the map before meshing their first cell',async()=>{
+  const { makeMeshPool }=await import('../js/meshpool.js');
+  const previous=globalThis.Worker;
+  let spawned;
+  try {
+    globalThis.Worker=class {
+      constructor(url,options) { spawned={url,options}; }
+      terminate() {}
+    };
+    for(const rg of ['cz','mahe',id]) {
+      _setRegionForTest(rg);
+      const pool=makeMeshPool({max:1});
+      pool.dispose();
+      assert.equal(spawned.options.type,'module');
+      assert.equal(regionIdFrom(spawned.url.search,spawned.options.name),rg);
+    }
+    assert.equal(regionIdFrom('','atc-mesh-missing'),'cz');
+    assert.equal(regionIdFrom('?region=mahe','atc-mesh-be-liege'),'mahe');
+  } finally {
+    if (previous===undefined) delete globalThis.Worker;
+    else globalThis.Worker=previous;
+    _setRegionForTest(id);
+  }
 });

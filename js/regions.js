@@ -118,15 +118,17 @@ const ZERO = { x: 0, z: 0 };
 // Decided once, from the URL: ?region=mahe. Absent or unknown is the Czech
 // world, so every link and bookmark that exists today still opens Pardubice.
 let _active = null;
-export function regionIdFrom(search) {
+export function regionIdFrom(search, workerName = '') {
   const m = /[?&]region=([a-z0-9-]+)/i.exec(search || '');
-  const id = m ? m[1].toLowerCase() : DEFAULT_REGION;
+  const worker = /^atc-mesh-([a-z0-9-]+)$/.exec(workerName);
+  const id = m ? m[1].toLowerCase() : worker?.[1] ?? DEFAULT_REGION;
   return Object.hasOwn(REGIONS,id) ? id : DEFAULT_REGION;
 }
 export function regionId() {
   if (_active === null) {
     const search = typeof location !== 'undefined' ? location.search : '';
-    _active = regionIdFrom(search);
+    const worker = typeof WorkerGlobalScope !== 'undefined' && globalThis instanceof WorkerGlobalScope;
+    _active = regionIdFrom(search, worker ? globalThis.name : '');
   }
   return _active;
 }
