@@ -199,7 +199,7 @@ export const CAR = {
   // slide if the tyres cannot hold what it asks for, which is why it moved
   // together with MU_REF in vehicles.js and not on its own.
   steerMax: 0.62, steerSpeedK: 0.026,          // wheel angle & its speed falloff
-  grip: 7.5, drag: 0.35, roll: 0.55,
+  grip: 7.5, drag: 0.00082, roll: 0.55,   // resistance in m/s² = roll + drag × speed²
   len: 4.2, wid: 1.8,
 };
 export const TRAFFIC = {

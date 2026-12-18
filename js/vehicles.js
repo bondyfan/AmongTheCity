@@ -38,6 +38,8 @@
 // ctl.steer > 0 means steer RIGHT, which in this frame DECREASES heading.
 
 import * as THREE from 'three';
+import { climate } from './climate.js';
+import { serviceBrake, lockedRear, stabilityBrake } from './carcontrol.js';
 import { CAR, CAR_COLORS } from './config.js';
 import { detailMat, headMat, tailMat, brakeMat, carNight, makeContactShadows } from './carpaint.js';
 import { buildCar } from './cardetail.js';
@@ -333,7 +335,7 @@ const KIND = {
   // shallow glasshouse over it, and a fastback that ends in a HIGH boot lid.
   octavia: {
     len: 4.69, wid: 1.83, wheelR: 0.32, axle: 1.343,
-    accel: 7.0, vmax: 64, grip: 7.6, mass: 1.45,
+    accel: 7.0, vmax: 64, grip: 7.6, mass: 1.45, driveRear: 0,
     brand: 'skoda',
     badgeF: { size: 0.11, y: 0.752, dz: 0.06, rx: -0.9 }, badgeR: { size: 0.11, y: 0.93, dz: 0.02 },
     plateF: 0.40, plateR: 0.74,
@@ -350,7 +352,7 @@ const KIND = {
   // pinches shut a hand's width from the tail: the upright hatch cut
   fabia: {
     len: 4.1, wid: 1.74, wheelR: 0.31, axle: 1.28,
-    accel: 6.5, vmax: 56, grip: 7.9, mass: 1.15,
+    accel: 6.5, vmax: 56, grip: 7.9, mass: 1.15, driveRear: 0,
     brand: 'skoda',
     badgeF: { size: 0.13, y: 0.49, dz: -0.02 }, badgeR: { size: 0.11, y: 0.62, dz: 0.02 },
     plateF: 0.40, plateR: 0.44,
@@ -408,7 +410,7 @@ const KIND = {
   // the fastback runs out into a short boot lid 1.08 m up with a lip on it.
   tesla: {
     len: 4.72, wid: 1.85, wheelR: 0.336, axle: 1.4375,
-    accel: 12.0, vmax: 72, grip: 9.6, mass: 1.9,
+    accel: 12.0, vmax: 72, grip: 9.6, mass: 1.9, driveRear: 0.5,
     brand: 'tesla',
     badgeF: { size: 0.11, y: 0.662, dz: 0.075, rx: -1.0 }, badgeR: { size: 0.11, y: 0.93, dz: 0.02 },
     plateF: 0.37, plateR: 0.70,
@@ -674,18 +676,11 @@ const MU_OFF = 0.42;      // grip a fully offroad tyre loses — a meadow is not
 // first cut of this model was neutral, and neutral in a game with a keyboard
 // for a steering wheel reads as loose.
 const REAR_BIAS = 1.06;   // × rear grip against the front's
-// Split by pedal, because a car is: the drive goes mostly to the back of the
-// friction circle and the brakes mostly to the front. One shared number gave
-// power-on oversteer so mild it read as understeer, and front brakes so weak a
-// panic stop never bit.
 const DRIVE_REAR = 0.60;  // share of THROTTLE the rear circle carries
 const SPIN_LOW = 1.5;     // rear-drive torque surplus in first gear (× delivered)…
 const SPIN_CAP = 0.86;      // …and never more than this share of the rear circle
 const SPIN_V = 20;        // …gone by this many m/s (72 km/h)
-const BRAKE_FRONT = 0.65; // …and of the BRAKES the front does
-const HB_MU = 0.30;       // handbrake: what is left of the rear tyre's grip…
-const HB_LAT = 0.35;      // …and of the circle it has to spend on cornering
-const HB_SCRUB = 1.3;     // × CAR.brake, the drag of two locked wheels
+const HB_LAT = 0.13;      // lateral authority of a sliding rear axle
 const SLIP_V = 2.2;       // m/s floor under the slip-angle denominator
 const KIN_V = 7.0;        // …below which the kinematic constraint is blended back in
 const KIN_K = 14;         // and how hard it pulls
@@ -736,50 +731,56 @@ function pacejka(alpha) {
  * terms below. Getting that pair backwards is the classic way to build a car
  * that accelerates out of corners for free.
  */
-function tyreStep(car, K, gas, hb, dt) {
+function tyreStep(car, K, gas, hb, dt, foot = serviceBrake(car, gas, hb)) {
   const L = car.len * WHEELBASE;
   const a = L * CG_FRONT, b = L - a;
   const kz2 = KZ2 * a * b;
   let vx = car.speed, vy = car._lat ?? 0, r = car.yaw ?? 0;
   const d = car.steer, sd = Math.sin(d), cd = Math.cos(d);
 
-  // ---- longitudinal: unchanged law, now expressed as an acceleration ----
-  // a = accel·(1 − v/vmax)^1.3 off the throttle curve, CAR.brake on the pedal,
-  // and drag + rolling resistance ONLY while coasting — that last rule is what
-  // makes vmax really be vmax at full throttle, so it survives verbatim.
-  let ax = 0, coast = 0, thr = 0;
-  const brk = CAR.brake * (K.brakeK ?? 1);
-  if (gas > 0.01) {
-    if (vx < -0.05) ax = brk * gas;                    // still rolling back: this is the brake
-    else { ax = K.accel * Math.pow(Math.max(0, 1 - vx / K.vmax), 1.3) * gas; thr = K.thrust ?? 0; }
-  } else if (gas < -0.01) {
-    ax = vx > 0.05 ? brk * gas : Math.min(K.accel, 12) * 0.7 * gas;
-  } else {
-    coast = (CAR.drag * Math.abs(vx) + CAR.roll) * (vx >= 0 ? -1 : 1);
-  }
+  // Grip in m/s². Read the same wetness and snow cover as the renderer.
+  const surface = (1 - MU_OFF * (car.offroad ?? 0)) * (1 - 0.18 * climate.wet - 0.40 * climate.snow);
+  const dryGrip = G * clamp(K.grip / MU_REF, MU_MIN, MU_MAX);
+  const grip = dryGrip * surface;
+  const esp = stabilityBrake(car, L, vx, vy, r, grip, hb);
+  if (esp) car.espActive = true;
+  const cut = Math.min(1, Math.abs(esp) / (0.18 * grip));
+  const direction = Math.sign(vx);
+  const transfer = (K.cgH ?? CG_H) / (L * G);
+  const service = foot * surface * Math.min(CAR.brake * (K.brakeK ?? 1), 0.82 * dryGrip);
+  const rear = hb ? lockedRear(grip, a / L, transfer, direction) : 0;
+  // Differential braking redistributes an existing stop before adding
+  // drag. Neither brake can stack a second full stop on top of the first.
+  const braking = Math.max(service, rear, Math.abs(esp));
+  const drive = hb || foot || Math.abs(gas) <= 0.01 ? 0 : gas * (1 - cut);
+  car.driveLoad = Math.abs(drive);
+  const thr = drive > 0 ? K.thrust ?? 0 : 0;
+  let ax = 0;
+  if (drive > 0) ax = K.accel * Math.pow(Math.max(0, 1 - vx / K.vmax), 1.3) * drive;
+  if (drive < 0) ax = Math.min(K.accel, 12) * 0.7 * drive;
+  // The full-throttle curve already includes resistance. With no power
+  // the same rolling resistance and aerodynamic drag apply on either brake.
+  const coast = ax ? 0 : -direction * (CAR.roll + CAR.drag * vx * vx);
+  const driveForce = ax * (1 - thr);
+  ax -= direction * braking;
 
-  // ---- what each axle is standing on ----
-  let mu = K.grip / MU_REF;
-  mu = (mu < MU_MIN ? MU_MIN : mu > MU_MAX ? MU_MAX : mu)
-    * (1 - MU_OFF * (car.offroad ?? 0));
   // Load transfer: accelerating tips weight onto the rear, braking onto the
   // nose. nf + nr = 1 by construction, so this only ever MOVES grip.
   // (axT: what the TYRES carry. A thruster pushes on the body, not on the road,
   // so its share neither spends the friction circles nor tips the car back.)
-  const axT = ax * (1 - thr);
-  let nf = (b / L) - ((K.cgH ?? CG_H) / L) * (axT / G);
+  const axT = driveForce - direction * braking;
+  let nf = (b / L) - transfer * axT;
   nf = nf < 0.12 ? 0.12 : nf > 0.88 ? 0.88 : nf;
-  let capF = mu * G * nf, capR = mu * G * (1 - nf) * REAR_BIAS;
+  const capF = grip * nf, capR = grip * (1 - nf) * REAR_BIAS;
 
   // Friction circle: rubber spent going forwards is rubber not available for
   // going sideways. This single term is where power-on oversteer comes from —
   // flooring it mid-corner eats the rear's circle and the tail leaves.
-  // The drive share is per KIND where the car says so: the BMW and the
-  // Mercedes are rear-wheel drive ("zadokolka" on their own badges), and a
-  // rear-drive car is the one whose tail a heavy right foot can swing out of a
-  // tight corner. The Škodas keep the old shared number on purpose: they are
-  // the car most people drive, and a keyboard throttle is always fully open.
-  const rearShare = ax >= 0 ? (K.driveRear ?? DRIVE_REAR) : 1 - BRAKE_FRONT;
+  // Bias the service brake toward the loaded axle. A locked rear
+  // spends its grip sliding even when both brakes are held.
+  const rearShare = K.driveRear ?? DRIVE_REAR;
+  const rearBrake = hb ? rear : braking * (1 - nf) * 0.78;
+  const rearForce = driveForce * rearShare - direction * rearBrake;
   // …and a rear-drive engine in a low gear can ask the rear tyres for more
   // than they can give. The delivered acceleration above is what the car
   // gets; the TORQUE behind it is what the tyres must carry, and in first and
@@ -792,21 +793,18 @@ function tyreStep(car, K, gas, hb, dt) {
   // is how everybody drives on a keyboard) went round 190°: the rear passed
   // the Pacejka peak and the falling tail did the rest. Capped, the tail steps
   // out a few degrees, smokes, and comes back when the wheel straightens.
-  let uR = Math.min(0.98, Math.abs(axT) * rearShare / Math.max(0.5, capR));
-  if (ax > 0 && K.driveRear) {
+  let uR = Math.min(0.98, Math.abs(rearForce) / Math.max(0.5, capR));
+  if (drive > 0 && K.driveRear > 0.8) {
     const uSpin = uR * (1 + SPIN_LOW * Math.max(0, 1 - vx / SPIN_V));
     uR = Math.max(uR, Math.min(SPIN_CAP, uSpin));
   }
-  let latR = Math.sqrt(1 - uR * uR);
-  const uF = Math.min(0.98, Math.abs(axT) * (1 - rearShare) / Math.max(0.5, capF));
-  const latF = Math.sqrt(1 - uF * uF);
-  if (hb) {
-    // The rear axle stops being a tyre and becomes a skid. Both terms, not one:
-    // less grip AND none of it spare for cornering is what swings the tail.
-    capR *= HB_MU; latR *= HB_LAT;
-    const scrub = CAR.brake * HB_SCRUB * dt;
-    vx = Math.abs(vx) <= scrub ? 0 : vx - Math.sign(vx) * scrub;
-  }
+  const latR = hb ? HB_LAT : Math.sqrt(1 - uR * uR);
+  const uF = Math.min(0.98, Math.abs(axT - rearForce) / Math.max(0.5, capF));
+  // Under braking the unloaded rear must still be able to balance the
+  // front axle's yaw moment. Reserve front grip for braking as the load
+  // moves forward, except when the driver explicitly locks the rear.
+  const frontGrip = capF * Math.sqrt(1 - uF * uF);
+  const cornerF = !hb && braking ? Math.min(frontGrip, capR * latR * b / a * 0.94) : frontGrip;
 
   // ---- slip angles and the forces they make ----
   // The denominator is floored: at a standstill α is 0/0, and the whole model
@@ -815,15 +813,18 @@ function tyreStep(car, K, gas, hb, dt) {
   const vlf = vy - a * r;                 // lateral velocity of each axle, body frame
   const vlr = vy + b * r;
   const wlf = -vx * sd + vlf * cd;        // …and of the front tyre in ITS own frame
-  const fw = -capF * latF * pacejka(Math.atan(wlf / vxs));   // front, wheel-lateral axis
+  const fw = -cornerF * pacejka(Math.atan(wlf / vxs));   // front, wheel-lateral axis
   const fr = -capR * latR * pacejka(Math.atan(vlr / vxs));   // rear, along R
   const ff = fw * cd;                     // the front's component along R
   // −fw·sd is cornering drag: a steered tyre pushing sideways also pushes back.
   const aLong = ax + coast - fw * sd;
   const aLat = ff + fr;
-  const rdot = (-a * ff + b * fr) / kz2;
+  const rdot = (-a * ff + b * fr + esp * (car.wid ?? CAR.wid) * 0.42) / kz2;
 
   vx += (aLong - vy * r) * dt;
+  // Dissipation alone cannot drive through zero. A broadside slide may
+  // still rotate through it as the body axes turn under the velocity.
+  if (!drive && vx * direction <= 0 && Math.abs(vy) < 0.5) vx = 0;
   vy += (aLat + vx * r) * dt;
   r += rdot * dt;
   // What the body FEELS, for the springs (bodyStep): the tyre forces, which
@@ -848,12 +849,10 @@ function tyreStep(car, K, gas, hb, dt) {
     vy -= vy * g2;
   }
 
-  if (ax > 0 && vx > K.vmax) vx = K.vmax;
-  if (ax < 0 && vx < -CAR.vrev) vx = -CAR.vrev;
-  if (coast !== 0 && Math.abs(vx) < 0.02) vx = 0;   // coast to a real stop, not an asymptote
-  // rolling resistance has nothing to push against at a standstill, and a
-  // parked car must not sit with its nose dipped by it forever
-  if (vx === 0 && ax === 0) car._aLong = 0;
+  if (drive > 0 && vx > K.vmax) vx = K.vmax;
+  if (drive < 0 && vx < -CAR.vrev) vx = -CAR.vrev;
+  if (!drive && Math.abs(vx) < 0.02 && Math.abs(vy) < 0.5) vx = 0;
+  if (vx === 0 && !drive) car._aLong = 0;
   car.speed = vx;
   car._lat = vy < -LAT_MAX ? -LAT_MAX : vy > LAT_MAX ? LAT_MAX : vy;
   car.yaw = r < -R_MAX ? -R_MAX : r > R_MAX ? R_MAX : r;
@@ -1383,7 +1382,7 @@ export class Vehicles {
         const w = car.wheels[i];
         // forward (−z) travel spins the axle negative; wrap so the angle
         // never drifts into float-precision territory on long drives
-        w.rotation.x = (w.rotation.x - spin) % (Math.PI * 2);
+        if (i < 2 || !car._bLive || !car._hbPrev) w.rotation.x = (w.rotation.x - spin) % (Math.PI * 2);
         if (i < 2) w.rotation.y = -car.steer;   // steer right → yaw right (−y)
       }
       // suspension: lean OUT of turns, squat on throttle, dive on the brakes
@@ -1488,7 +1487,7 @@ export class Vehicles {
         }
       }
       // ---- brake lights ----
-      // The same smoothed deceleration that dips the nose. On the merged body
+      // Use pedal pressure for the player, measured deceleration for AI. On the merged body
       // the brake element is part of the one draw and lights by a material
       // swap (js/carmesh.js setCarState); userData.brake is then a plain
       // { visible } that the trailer (js/semitrailer.js) reads like before.
@@ -1497,7 +1496,8 @@ export class Vehicles {
       if (bl) {
         // (against the direction of travel: pulling away in reverse is a
         // negative acceleration too, and it is not braking)
-        braking = (car.speed < 0 ? -car._acc : car._acc) < -2.4 && Math.abs(car.speed) > 0.5;
+        braking = sprung ? car._serviceBrake > 0 || car._hbPrev || car.espActive
+          : (car.speed < 0 ? -car._acc : car._acc) < -2.4 && Math.abs(car.speed) > 0.5;
         if (bl.visible !== braking) bl.visible = braking;
       }
       // ---- lamps on or off ----
@@ -1944,10 +1944,6 @@ function bodyStep(car, dt) {
 }
 
 export function driveStep(car, ctl, dt, world, others) {
-  // crash damage starves the drivetrain: a wreck at damage ≥ 1 no longer
-  // pulls at all, and everything in between loses proportionate punch
-  const dmg = Math.min(1, car.damage ?? 0);
-  if (dmg >= 1) ctl = { ...ctl, gas: Math.min(0, ctl.gas ?? 0) };
   dt = Math.min(dt, 1 / 20);             // tab-return dt spikes must not teleport us
   const K = kindOf(car.kind);            // alias-safe: an old save may still say 'sedan'
 
@@ -1980,8 +1976,14 @@ export function driveStep(car, ctl, dt, world, others) {
   // at 20 Hz is a tyre model that oscillates and then spins the car, so it runs
   // at SUB_DT regardless of what the frame is doing. Everything in tyreStep is
   // arithmetic on scalars.
-  const gas = clamp(ctl.gas ?? 0, -1, 1);
+  const pedal = Math.abs(ctl.gas) > 0.01 ? clamp(ctl.gas, -1, 1) : 0;
   const hb = !!ctl.brake;
+  const foot = serviceBrake(car, pedal, hb, ctl.both);
+  car._serviceBrake = foot;
+  car.espActive = false;
+  // Cut power only. Even a wreck, a dry tank or an unwired car can stop.
+  const gas = foot || hb || car.hotwire || car.damage >= 1 ? 0
+    : ctl.throttle ? ctl.throttle(car, pedal) : pedal;
   car.impactV = 0; car.impactCos = 0; car.impactWith = null;
   // ---- …and the collisions on theirs ----
   // One wall pass after a 1/20 s step at 130 km/h is 1.8 m of travel, and a
@@ -1996,7 +1998,7 @@ export function driveStep(car, ctl, dt, world, others) {
   const nSub = Math.max(1, Math.ceil(cdt / SUB_DT));
   const sdt = cdt / nSub;
   for (let c = 0; c < nCol; c++) {
-    for (let i = 0; i < nSub; i++) tyreStep(car, K, gas, hb, sdt);
+    for (let i = 0; i < nSub; i++) tyreStep(car, K, gas, hb, sdt, foot);
     if (others) carCarPass(car, others, world);
     polePass(car, world);
     wallPass(car, world);
@@ -2027,7 +2029,7 @@ export function driveStep(car, ctl, dt, world, others) {
   // 0.22, not more: at 0.32 a straight-line panic stop from 108 km/h saturated
   // slip01 outright, so an emergency brake was indistinguishable from a full
   // sideways drift in both the mix and the marks it left.
-  const lockAll = (gas < -0.6 && Math.abs(car.speed) > 5) ? Math.abs(car.speed) * 0.22 : 0;
+  const lockAll = (foot > 0.6 && Math.abs(car.speed) > 5) ? Math.abs(car.speed) * 0.22 : 0;
   const vxs = Math.max(Math.abs(car.speed), SLIP_V);
   const aPk = A_PEAK * (1 - (1 - A_PEAK_OFF) * (car.offroad ?? 0));
   const aF = Math.atan((-car.speed * sdd + (vy - L2 * CG_FRONT * yr) * cdd) / vxs);

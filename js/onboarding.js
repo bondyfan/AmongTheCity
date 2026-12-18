@@ -26,7 +26,7 @@ const TEXT = {
   car: { icon: '🚗', title: 'Nastup do auta',
     keys: 'Dojdi k autu a stiskni <kbd>E</kbd>. Zaparkovaná bývají zamčená: <kbd>B</kbd> koupit' },
   drive: { icon: '📍', title: 'Dojeď ke značce',
-    keys: '<kbd>W</kbd> plyn · <kbd>S</kbd> brzda a zpátečka · <kbd>Mezerník</kbd> brzda · <kbd>M</kbd> mapa' },
+    keys: '<kbd>W</kbd> plyn · <kbd>S</kbd> brzda · po zastavení znovu <kbd>S</kbd> zpátečka · <kbd>Mezerník</kbd> ruční brzda · <kbd>M</kbd> mapa' },
   board: { icon: '💼', title: 'Najdi si práci',
     keys: 'Stiskni <kbd>J</kbd> a vyber si zakázku' },
 };

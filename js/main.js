@@ -34,6 +34,7 @@ import { Player, worldSeatAnchor, localSeatAnchor } from './player.js';
 import { Carjack } from './carjack.js';
 import { setDriver, setPassenger } from './cardoor.js';
 import { isLocked, unlock } from './carlocks.js';
+import { carControls } from './carcontrol.js';
 import { Vehicles, driveStep, lampMats, carLabel, carSubtitle, eyeAnchor,
   attachCabin, detachCabin, setVehicleEventSink, pickCarColor } from './vehicles.js';
 import { Traffic } from './traffic.js';
@@ -4106,15 +4107,7 @@ function tick(src) {
   }
 }
 
-// What the ENGINE is doing, which is not what the pedal is doing — audio.js
-// asks for load, and |gas| is not it. driveStep reads gas<0 as the BRAKE while
-// rolling forward (reverse only once stopped) and gas>0 as the brake while
-// rolling backwards, and it starves a wreck outright (damage ≥ 1 → gas ≤ 0).
-// Passing |gas| meant standing on the brakes from 100 km/h sounded like being
-// floored — the overrun voice audio.js models (darker, quieter, more pipe) was
-// unreachable — and a totalled car sat motionless screaming at full throttle
-// for as long as W was held. The handbrake is deliberately NOT counted: the
-// engine really does pull against it, which is how the handbrake turn works.
+// Estimated engine load for traffic cars. Player audio uses the actual drive input.
 function engineLoad(car, gas) {
   if ((car.damage ?? 0) >= 1) return 0;
   const s = car.speed ?? 0;
@@ -4256,18 +4249,14 @@ function stepGame(dt) {
     heliSet?.(Math.min(1, (game.heli.rotorSpeed ?? 0) / 60),
       Math.min(1, Math.hypot(game.heli.vx ?? 0, game.heli.vz ?? 0) / 62));
   } else if (game.car) {
-    const gas = game.car.hotwire ? 0 : career.throttle(game.car, -input.moveZ);   // a dry tank coasts; no wires, no engine
-    driveStep(game.car, {
-      gas,                                     // W forward, S reverse/brake
-      steer: input.moveX,
-      brake: input.keys.has('Space') ? 1 : 0,
-    }, dt, world, _crashList());
+    const ctl = carControls(input, career.throttle);
+    driveStep(game.car, ctl, dt, world, _crashList());
     player.update(dt, { input, camYaw, world }); // keeps player glued to the car
     // Everything the car is heard doing goes through js/caraudio.js: the engine
     // (revs, gears and load worked out there from speed and pedal), the tyres,
     // the wind, the slide and the surface under the wheels. It is handed the
     // car as it is, in metres per second; nothing here divides by a top speed.
-    carDrive(dt, game.car, engineLoad(game.car, gas), gas, input.keys.has('Space'), world.city);
+    carDrive(dt, game.car, game.car.driveLoad, ctl.gas, ctl.brake, world.city);
     if (shouldEject(game.car)) ejectDriver(game.car);
   } else if (!journey?.posePlayer(dt) && !meeting?.posePlayer?.(dt) && !heist?.posePlayer(dt) && !trains?.posePlayer(dt)
       && !flightNow()?.posePlayer(dt, input)) {

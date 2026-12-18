@@ -353,6 +353,7 @@ test('a unit that lost one of two men drives off with the other, and puts him ou
   cops.hurt(copBody(a), { dmg: 999 });
   cops.react(copBody(a), 'dead', { hit: 'hitChest' }, R.me.x, R.me.z);
   // B is called back to the car (as the chase would when you drive off)
+  const partnerGeneration = b.gen;
   O.recall(u);
   let left = false, wentDead = false, siren = true;
   for (let i = 0; i < 60 * 10 && !left; i++) {
@@ -361,7 +362,10 @@ test('a unit that lost one of two men drives off with the other, and puts him ou
     if (u.car && u.car.siren === false) siren = false;
     if (u.mode !== 'parked') left = true;
   }
-  assert.equal(b.free, true, 'the partner never got back in');
+  // A second patrol can reuse the released slot while this car waits to leave.
+  assert.ok(b.free || b.gen !== partnerGeneration, 'the partner never got back in');
+  assert.equal(O.allIn(u), true);
+  assert.equal(O.dead(u), 1);
   assert.equal(wentDead, false, 'a car with a live man at the wheel was written off');
   assert.equal(siren, true, 'the siren went quiet with a man still in the car');
   assert.ok(left, `the car is still standing there (${u.mode})`);
