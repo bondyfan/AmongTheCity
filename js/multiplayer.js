@@ -73,7 +73,24 @@ const worlds = {
 function lobby() {
   return new Promise(resolve => {
     let result = null, character = null, status;
-    const p = makePanel({ title: 'Multiplayer', onClose() { p.root.remove(); resolve(result); } });
+    const p = makePanel({ title: 'Multiplayer', onClose() {
+      window.removeEventListener('focus', restoreFocus);
+      window.removeEventListener('blur', leaveForGoogle);
+      p.root.remove();
+      resolve(result);
+    } });
+    // Key events inside Google's cross-origin button cannot reach the panel.
+    // When the account picker closes, return Escape to the game. Keep normal
+    // keyboard navigation into the button intact while the page has focus.
+    function restoreFocus() {
+      if (p.isOpen && p.card.querySelector('.mp-google iframe') === document.activeElement)
+        p.card.querySelector('button').focus({ preventScroll: true });
+    }
+    function leaveForGoogle() {
+      setTimeout(() => { if (!document.hasFocus()) restoreFocus(); }, 0);
+    }
+    window.addEventListener('focus', restoreFocus);
+    window.addEventListener('blur', leaveForGoogle);
     p.root.classList.add('atc-cities', 'atc-lobby');
     p.card.setAttribute('aria-label', 'Multiplayer');
     const page = el('div', 'mp-page'), note = el('div', 'mp-note');
