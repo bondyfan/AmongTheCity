@@ -1205,7 +1205,7 @@ export class Ambulance {
   _clear(u) {
     this.calls.interrupt(u);
     u.hospital = u.path = u.search = u.bypass = null;
-    u.frontier = u.remaining = u.waitForGraph = 0;
+    u.frontier = u.remaining = u.waitForGraph = u.passAt = 0;
     u.boarding = u.funeral = false;
     u.mode = FREE; u.onCall = false;
     u.car = null; u.edge = null;
@@ -1377,6 +1377,41 @@ export class Ambulance {
     this._place(u, dt);
   }
 
+  // Two vehicles can stop nose to nose on a narrow street. Ease past a
+  // stationary car only with clear space beside it, at walking speed.
+  _tryPass(u,car,fx,fz,side,px,pz) {
+    u.passAt = this._t + 1;
+    const clearance = Math.max(2.24,((u.car.wid ?? 2)+(car.wid ?? 1.9))*.5+.24);
+    const half = (u.edge.road?.w ?? 6)*.5;
+    const free = (o,shift,r) => {
+      const x = o.x-u.x, z = o.z-u.z;
+      const along = x*fx+z*fz;
+      return along < -4 || along>13 || Math.abs(fx*z-fz*x-shift)>r
+        || !sameLevel(u.y,o.y,Math.abs(along));
+    };
+    for (let k=0;k<2;k++) {
+      const sign = (side>0 ? -1 : 1)*(k ? -1 : 1);
+      const shift = side + sign*clearance;
+      const target = u.laneOff + shift;
+      if (Math.abs(target)>half || !free({x:px,z:pz},shift,2.1)) continue;
+      let clear = true;
+      for (const o of this.vehicles.cars ?? this.traffic.cars) {
+        if (o===car || o===u.car || free(o,shift,1.22+(o.wid ?? 2)*.5)) continue;
+        clear=false; break;
+      }
+      if (!clear) continue;
+      for (const o of this.peds?.peds ?? []) {
+        if (!o.carried && !free(o,shift,1.5)) { clear=false; break; }
+      }
+      if (!clear) continue;
+      for (let d=0;d<=10;d+=2) {
+        const x=u.x+fx*d-fz*shift, z=u.z+fz*d+fx*shift;
+        if (this.traffic.world?.buildingHitAt?.(x,u.y+1,z)) { clear=false; break; }
+      }
+      if (clear) { u.bypass={car,target,edge:u.edge}; return; }
+    }
+  }
+
   // Nearest thing ahead in our corridor caps the speed. Every car in the city
   // counts, the other vans count, and — unlike js/police.js — THE PLAYER COUNTS
   // TOO, in a car or on foot. police.js deliberately does not brake for the
@@ -1388,6 +1423,12 @@ export class Ambulance {
     let v = tgt, hard = false;
     const reach = TRAFFIC.lookAhead, reach2 = reach * reach;
     const cars = this.traffic?.cars;
+    const passing = u.bypass?.car;
+    if (passing) {
+      const ahead = (passing.x-u.x)*fx+(passing.z-u.z)*fz;
+      if (ahead < -5.2 || ahead>16 || dist(passing.x-u.x,passing.z-u.z)>16) u.bypass = null;
+      else v = Math.min(v,2.6);
+    }
     if (cars) {
       for (const o of cars) {
         const rx = o.x - u.x, rz = o.z - u.z;
@@ -1396,6 +1437,10 @@ export class Ambulance {
         if (fwd <= 0 || fwd > reach) continue;
         if (Math.abs(fx * rz - fz * rx) > LAT_GATE) continue;
         if (!sameLevel(u.y, o.y, fwd)) continue;     // on another level (js/levelsep.js)
+        if (u.job && !u.bypass && u.stuckT>3 && this._t>=(u.passAt ?? 0)
+            && fwd<8 && Math.abs(o.speed)<.35 && !o.ai?.sigQ) {
+          this._tryPass(u,o,fx,fz,fx*rz-fz*rx,px,pz);
+        }
         const gap = fwd - 3.9;                       // centres → bumpers
         if (gap < TRAFFIC.stopGap) { v = 0; hard = true; }
         else { const fv = (gap - TRAFFIC.stopGap) / 2; if (fv < v) v = fv; }
@@ -1421,7 +1466,7 @@ export class Ambulance {
     const rx = px - u.x, rz = pz - u.z;
     const fwd = rx * fx + rz * fz;
     const side = fx*rz - fz*rx;
-    if (u.bypass && (fwd < -4 || fwd>16 || u.edge!==u.bypass.edge)) u.bypass = null;
+    if (u.bypass && !u.bypass.car && (fwd < -4 || fwd>16 || u.edge!==u.bypass.edge)) u.bypass = null;
     if (fwd > 0 && fwd < reach && Math.abs(side) < wide) {
       // From a standstill, ease across the lane to pass a spectator.
       if (!pcar && !u.bypass && u.mode===HOMEWARD && u.stuckT>1 && fwd>3 && fwd<13) {

@@ -124,13 +124,29 @@ export class RescueCrew {
     return true;
   }
 
-  reachLitter(dt,k) {
-    for(let i=0;i<2;i++) {
+  // Lift from the two ends. Keep the centre clear while the litter slides
+  // under the body, then round the corners to take the side handles.
+  reachLitter(dt,t,returning) {
+    for (let i=0;i<2;i++) {
       const actor = this.actors[i], side = i ? 1 : -1;
-      const at = offset(this.site,side*.62,side*.18);
-      const face = this.site.heading+side*Math.PI/2;
-      walk(actor,at,dt,1.8,this.ground,face);
-      if (distance(actor,at)<.12) attend(actor,k,0);
+      const back = side*1.22;
+      const face = this.site.heading + (i ? 0 : Math.PI);
+      if (returning) {
+        const at = offset(this.site,side*.59,t<1.46 ? back : 0);
+        if (t>.89) walk(actor,at,dt,1.93,this.ground,this.site.heading);
+        if (t<=.89) attend(actor,1-ease(t/.79),0);
+        else grip(actor,side);
+      } else {
+        const at = offset(this.site,t<.64 ? 1.04+side*.59 : 0,back);
+        walk(actor,at,dt,2.25,this.ground,face);
+        if (t>1.45) {
+          const lift = ease((t-2)/.4)*(1-ease((t-3.63)/.54));
+          attend(actor,ease((t-1.45)/.56)*(1-.32*lift),0);
+          const j = actor.body.parts;
+          j.armL.rotation.x += .86*lift;
+          j.armR.rotation.x += .86*lift;
+        }
+      }
     }
   }
 
@@ -267,31 +283,27 @@ export class RescueCrew {
           }
           p.carried = true;
         }
-        const k = ease((t-1.1)/1.5);
+        const k = ease((t-2.46)/1.26);
         const y = this.ground(this.site.x,this.site.z);
         const h = .68-.49*ease(t/.72);
         const pos = offset(this.site,1.04*(1-k),0);
         this.litter(pos.x,y+h,pos.z,pos.heading,false);
-        if (lid) lid.rotation.z = 1.68*ease(t/.75);
-        this.reachLitter(dt,ease((t-.66)/.6));
-        const lift = .24*ease((t-.96)/.57) + (lid ? .39 : .12)*Math.sin(Math.PI*k);
+        if (lid) lid.rotation.z = -1.68*ease((t-.88)/.75);
+        this.reachLitter(dt,t,false);
+        const lift = .24*ease((t-1.97)/.48)
+          + (lid ? .36 : .1)*ease((t-1.97)/.48)*(1-ease((t-3.63)/.54));
         this.patient(this.site.x,y+lift,this.site.z,this.site.heading);
-        if (t>2.64) this.go('secure');
+        if (t>4.22) this.go('secure');
         break;
       }
       case 'secure': {
-        const k = ease((t-.96)/1.12);
-        if (lid) lid.rotation.z = 1.68*(1-ease(t/.93));
+        const k = ease((t-2.08)/.95);
+        if (lid) lid.rotation.z = -1.68*(1-ease(t/.86));
         const r = this.rig;
         r.x = p.x; r.z = p.z;
         this.litter(r.x,this.ground(r.x,r.z)+.19+.49*k,r.z,r.heading,true);
-        for (let i=0;i<2;i++) {
-          const sign = i ? 1 : -1, actor = this.actors[i];
-          walk(actor,offset(r,sign*.59,0),dt,1.3,this.ground,r.heading);
-          attend(actor,1-k,0);
-          if (k>.72) grip(actor,sign);
-        }
-        if (t>2.12) {
+        this.reachLitter(dt,t,true);
+        if (t>3.1) {
           this.path.reverse();
           this.index = 1;
           this.go('carry');

@@ -182,3 +182,31 @@ test('a blocked approach can be replaced via a parallel street',()=>{
   assert.equal(next.walk,8);
   assert.ok(side.edges.includes(next.e));
 });
+
+test('the bearers leave space for the moving coffin and return to the handles',()=>{
+  const {s,p,until}=fixture(true);
+  const u = until(u=>u?.crew?.phase==='lift' && u.crew.time>3);
+  const {actors,bed,site}=u.crew;
+  const along = a => (a.x-site.x)*Math.sin(site.heading)+(a.z-site.z)*Math.cos(site.heading);
+  assert.ok(along(actors[0]) < -1.12 && along(actors[1]) > 1.12);
+  assert.ok(bed.userData.lid.rotation.z<-1.5);
+  assert.ok(p.mesh.position.y > bed.position.y+.32);
+  until(u=>u?.crew?.phase==='secure' && u.crew.time>2.65);
+  assert.ok(actors.every(a=>Math.abs(along(a))<.12));
+  assert.equal(Math.abs(bed.userData.lid.rotation.z),0);
+  s.reset();
+});
+
+test('a transport clears a stationary car only when the adjacent strip is free',()=>{
+  const {s,until}=fixture();
+  const u = until(u=>u?.mode===5 && u.speed>1);
+  const stopped={x:82,z:u.z,speed:0}, opposite={x:82,z:u.z-2.24,speed:0};
+  s.traffic.cars.add(stopped); s.traffic.cars.add(opposite);
+  until(u=>u?.stuckT>5);
+  assert.ok(!u.bypass);
+  s.traffic.cars.delete(opposite);
+  until(u=>u?.x>=82,14);
+  assert.ok(Math.abs(stopped.z-u.z)>2);
+  until(()=>s.units.length===0);
+  assert.equal(s.calls.jobs.size,0);
+});

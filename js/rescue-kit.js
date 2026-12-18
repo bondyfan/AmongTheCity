@@ -74,7 +74,8 @@ export function makeLitter(funeral) {
       box(gold,.36,.066,.26,.034,.01,.51);
       box(gold,.36,.066,.36,.29,.01,.034);
     });
-    lid.position.set(-.36,.318,0);
+    lid.position.set(.36,.318,0);
+    lid.scale.x = -1;
     bed.add(lid);
     bed.userData.lid = lid;
   }
