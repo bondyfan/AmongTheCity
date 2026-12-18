@@ -42,7 +42,7 @@ import { profiles, localPaint } from './mahe/fleet.js';
 
 import * as THREE from 'three';
 import { climate } from './climate.js';
-import { serviceBrake, lockedRear, stabilityBrake } from './carcontrol.js';
+import { serviceBrake, lockedRear, stabilityBrake, weatherGrip, cornerDriveLimit } from './carcontrol.js';
 import { CAR, CAR_COLORS } from './config.js';
 import { flatDrag } from './flat-tyres.js';
 import { updateFlats } from './shot-car.js';
@@ -702,11 +702,14 @@ const SPIN_LOW = 1.5;     // rear-drive torque surplus in first gear (× deliver
 const SPIN_CAP = 0.86;      // …and never more than this share of the rear circle
 const SPIN_V = 20;        // …gone by this many m/s (72 km/h)
 const HB_LAT = 0.13;      // lateral authority of a sliding rear axle
+const BRAKE_ASSIST = 1.7; // extra stopping force for the player's two brakes
+const PEDAL_LOAD = 0.58;  // share of pedal demand charged to tyre grip
+const ENGINE_DRAG = 0.08; // extra deceleration per m/s with the throttle closed
 const SLIP_V = 2.2;       // m/s floor under the slip-angle denominator
 const KIN_V = 7.0;        // …below which the kinematic constraint is blended back in
 const KIN_K = 14;         // and how hard it pulls
-const STEER_ON = 9;       // rad/s the wheel winds toward lock at a standstill…
-const STEER_SLOW = 0.022; // …divided by (1 + this × m/s): 0.19 s at 108 km/h
+const STEER_ON = 12;      // steering response rate at a standstill (1/s)
+const STEER_SLOW = 0.022; // wind on more gently at speed
 const STEER_BACK = 16;    // unwinding and countersteer: as fast as you like
 const R_MAX = 3.6;        // rad/s — a car spinning faster than this is a bug
 const LAT_MAX = 45;        // m/s of sideways, likewise
@@ -760,36 +763,47 @@ function tyreStep(car, K, gas, hb, dt, foot = serviceBrake(car, gas, hb)) {
   const d = car.steer, sd = Math.sin(d), cd = Math.cos(d);
 
   // Grip in m/s². Read the same wetness and snow cover as the renderer.
-  const surface = (1 - MU_OFF * (car.offroad ?? 0)) * (1 - 0.18 * climate.wet - 0.40 * climate.snow);
+  const surface = (1 - MU_OFF * (car.offroad ?? 0)) * weatherGrip(climate);
   const dryGrip = G * clamp(K.grip / MU_REF, MU_MIN, MU_MAX);
   const grip = dryGrip * surface;
   const esp = stabilityBrake(car, L, vx, vy, r, grip, hb);
-  if (esp) car.espActive = true;
+  if (esp) car.espActive = car._espBrake = true;
   const cut = Math.min(1, Math.abs(esp) / (0.18 * grip));
   const direction = Math.sign(vx);
   const transfer = (K.cgH ?? CG_H) / (L * G);
   const service = foot * surface * Math.min(CAR.brake * (K.brakeK ?? 1), 0.82 * dryGrip);
   const rear = hb ? lockedRear(grip, a / L, transfer, direction) : 0;
-  // Differential braking redistributes an existing stop before adding
-  // drag. Neither brake can stack a second full stop on top of the first.
-  const braking = Math.max(service, rear, Math.abs(esp));
-  const drive = hb || foot || Math.abs(gas) <= 0.01 ? 0 : gas * (1 - cut);
-  car.driveLoad = Math.abs(drive);
+  // Arcade assist shortens the stop without unloading the rear axle or
+  // spending all the front grip. Space still locks the rear. Take the
+  // strongest brake so pressing both never doubles the stopping force.
+  const decel = Math.max(BRAKE_ASSIST * Math.max(service, rear), Math.abs(esp));
+  const tyreBrake = Math.max(PEDAL_LOAD * service, rear, Math.abs(esp));
+  const rearShare = K.driveRear ?? DRIVE_REAR;
+  let drive = hb || foot || Math.abs(gas) <= 0.01 ? 0 : gas * (1 - cut);
   const thr = drive > 0 ? K.thrust ?? 0 : 0;
   let ax = 0;
   if (drive > 0) ax = K.accel * Math.pow(Math.max(0, 1 - vx / K.vmax), 1.3) * drive;
   if (drive < 0) ax = Math.min(K.accel, 12) * 0.7 * drive;
-  // The full-throttle curve already includes resistance. With no power
-  // the same rolling resistance and aerodynamic drag apply on either brake.
-  const coast = ax ? 0 : -direction * (CAR.roll + CAR.drag * vx * vx);
+  if (drive > 0 && rearShare <= 0.5 && sd && !car.air && car.espEnabled !== false) {
+    const limit = cornerDriveLimit(vx, sd, L, grip, 1 - rearShare, b / L, transfer);
+    if (ax > limit) {
+      drive *= limit / ax;
+      ax = limit;
+      car.espActive = true;
+    }
+  }
+  car.driveLoad = Math.abs(drive);
+  // The full-throttle curve already includes resistance. Lifting off
+  // sheds speed gradually, including while either brake is engaged.
+  const coast = ax ? 0 : -direction * (CAR.roll + ENGINE_DRAG * Math.abs(vx) + CAR.drag * vx * vx);
   const driveForce = ax * (1 - thr);
-  ax -= direction * braking;
+  ax -= direction * decel;
 
   // Load transfer: accelerating tips weight onto the rear, braking onto the
   // nose. nf + nr = 1 by construction, so this only ever MOVES grip.
   // (axT: what the TYRES carry. A thruster pushes on the body, not on the road,
   // so its share neither spends the friction circles nor tips the car back.)
-  const axT = driveForce - direction * braking;
+  const axT = driveForce - direction * tyreBrake;
   let nf = (b / L) - transfer * axT;
   nf = nf < 0.12 ? 0.12 : nf > 0.88 ? 0.88 : nf;
   const capF = grip * nf, capR = grip * (1 - nf) * REAR_BIAS;
@@ -799,8 +813,7 @@ function tyreStep(car, K, gas, hb, dt, foot = serviceBrake(car, gas, hb)) {
   // flooring it mid-corner eats the rear's circle and the tail leaves.
   // Bias the service brake toward the loaded axle. A locked rear
   // spends its grip sliding even when both brakes are held.
-  const rearShare = K.driveRear ?? DRIVE_REAR;
-  const rearBrake = hb ? rear : braking * (1 - nf) * 0.78;
+  const rearBrake = hb ? rear : tyreBrake * (1 - nf) * 0.78;
   const rearForce = driveForce * rearShare - direction * rearBrake;
   // …and a rear-drive engine in a low gear can ask the rear tyres for more
   // than they can give. The delivered acceleration above is what the car
@@ -825,7 +838,7 @@ function tyreStep(car, K, gas, hb, dt, foot = serviceBrake(car, gas, hb)) {
   // front axle's yaw moment. Reserve front grip for braking as the load
   // moves forward, except when the driver explicitly locks the rear.
   const frontGrip = capF * Math.sqrt(1 - uF * uF);
-  const cornerF = !hb && braking ? Math.min(frontGrip, capR * latR * b / a * 0.94) : frontGrip;
+  const cornerF = !hb && tyreBrake ? Math.min(frontGrip, capR * latR * b / a * 0.94) : frontGrip;
 
   // ---- slip angles and the forces they make ----
   // The denominator is floored: at a standstill α is 0/0, and the whole model
@@ -1518,7 +1531,7 @@ export class Vehicles {
       if (bl) {
         // (against the direction of travel: pulling away in reverse is a
         // negative acceleration too, and it is not braking)
-        braking = sprung ? car._serviceBrake > 0 || car._hbPrev || car.espActive
+        braking = sprung ? car._serviceBrake > 0 || car._hbPrev || car._espBrake
           : (car.speed < 0 ? -car._acc : car._acc) < -2.4 && Math.abs(car.speed) > 0.5;
         if (bl.visible !== braking) bl.visible = braking;
       }
@@ -1970,29 +1983,7 @@ export function driveStep(car, ctl, dt, world, others) {
   dt = Math.min(dt, 1 / 20);             // tab-return dt spikes must not teleport us
   const K = kindOf(car.kind);            // alias-safe: an old save may still say 'sedan'
 
-  // steering lock falls with speed (falloff runs on km/h — the config K was
-  // tuned so full lock at 130 km/h is a sane sweep, not a spin): parking-lot
-  // tight at walking pace, highway-stable flat out. car.steer chases the
-  // target so the wheel visibly winds over instead of snapping.
-  const lock = CAR.steerMax / (1 + CAR.steerSpeedK * Math.abs(car.speed) * 3.6);
-  // ---- how fast the wheel may be WOUND ON ----
-  // The only steering input this game can receive is a key going down, so the
-  // target jumps to full lock in one frame; at a flat 9/s the wheel followed it
-  // in about 0.15 s at any speed. Measured, a keyboard stab at 108 km/h then
-  // spiked the front slip angle hard enough to reach slip01 0.67 — past the
-  // squeal and skid-mark gates — so merely turning at speed sounded and looked
-  // like a drift. That is the "jako na ledě" complaint, and it was the input
-  // model rather than the tyres.
-  //
-  // Winding ON therefore slows with speed, the way a real pair of hands does.
-  // Coming BACK does not: a driver catching a slide gets the wheel straight as
-  // fast as he likes, and countersteer has to stay instant or the slide that IS
-  // deliberate becomes uncatchable.
-  const tgt = clamp(ctl.steer ?? 0, -1, 1) * lock;
-  const winding = Math.abs(tgt) > Math.abs(car.steer) && tgt * car.steer >= 0;
-  const rate = winding ? STEER_ON / (1 + Math.abs(car.speed) * STEER_SLOW) : STEER_BACK;
-  car.steer += (tgt - car.steer) * Math.min(1, rate * dt);
-
+  const steer = clamp(ctl.steer ?? 0, -1, 1);
   // ---- the tyre model, on its own clock ----
   // dt arrives as anything up to 1/20 (the clamp above, and stepGame will hand
   // us twenty of those in one tick after a hidden tab). A tyre model integrated
@@ -2004,6 +1995,7 @@ export function driveStep(car, ctl, dt, world, others) {
   const foot = serviceBrake(car, pedal, hb, ctl.both);
   car._serviceBrake = foot;
   car.espActive = false;
+  car._espBrake = false;
   // Cut power only. Even a wreck, a dry tank or an unwired car can stop.
   const gas = foot || hb || car.hotwire || car.damage >= 1 ? 0
     : ctl.throttle ? ctl.throttle(car, pedal) : pedal;
@@ -2021,7 +2013,16 @@ export function driveStep(car, ctl, dt, world, others) {
   const nSub = Math.max(1, Math.ceil(cdt / SUB_DT));
   const sdt = cdt / nSub;
   for (let c = 0; c < nCol; c++) {
-    for (let i = 0; i < nSub; i++) tyreStep(car, K, gas, hb, sdt, foot);
+    for (let i = 0; i < nSub; i++) {
+      // Wind the wheel on the tyre clock so a long frame cannot start a
+      // bend at full lock. Lock uses km/h, response uses m/s. Unwind fast.
+      const speed = Math.abs(car.speed);
+      const target = steer * CAR.steerMax / (1 + CAR.steerSpeedK * speed * 3.6);
+      const winding = Math.abs(target) > Math.abs(car.steer) && target * car.steer >= 0;
+      const rate = winding ? STEER_ON / (1 + speed * STEER_SLOW) : STEER_BACK;
+      car.steer += (target - car.steer) * rate * sdt;
+      tyreStep(car, K, gas, hb, sdt, foot);
+    }
     if (car.flats) flatDrag(car,car.flats,cdt);
     if (others) carCarPass(car, others, world);
     polePass(car, world);

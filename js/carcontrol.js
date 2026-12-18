@@ -23,6 +23,23 @@ export function lockedRear(grip, rearLoad, transfer, direction) {
   return k * rearLoad / (1 + direction * k * transfer);
 }
 
+// Snow cover already contributes to wetness. Count the worse road condition
+// once, with a small extra penalty for fresh snowfall on top of it.
+export function weatherGrip({ wet, snow, flakes }) {
+  return 1 - Math.max(0.06 * wet, 0.08 * snow) - 0.045 * flakes;
+}
+
+// ESP traction control for a driven front axle. At the cornering limit
+// allow drive to use 34% of front grip, leaving ~94% for steering in the
+// friction circle. Ease the restriction out as the wheel straightens.
+// Solve for acceleration including the load it transfers off the nose:
+// ax * frontShare * turn = budget * (frontLoad - ax * transfer).
+export function cornerDriveLimit(speed, sinSteer, L, grip, frontShare, frontLoad, transfer) {
+  const turn = Math.min(1, Math.abs(sinSteer) * speed * speed / (L * grip));
+  const budget = 0.34 * grip;
+  return budget * frontLoad / (frontShare * turn + budget * transfer);
+}
+
 // ESP in the single-track model. Return a signed left/right difference in
 // braking force per unit mass. Its moment acts through half the track width.
 // The target yaw follows the steering but cannot demand more than the road
@@ -39,11 +56,11 @@ export function stabilityBrake(car, L, vx, vy, yaw, grip, hb) {
   const excess = Math.sign(slip) * Math.max(0, Math.abs(slip) - tolerance);
   const error = target - yaw;
   const over = error * yaw < 0;
-  // On snow the attainable yaw rate can itself be below the usual
-  // steering lag allowance. Still catch a car ploughing straight on.
-  const margin = over ? 0.16 : Math.min(0.26, 0.42 * limit);
+  // Give the tyres time to turn in before adding differential braking.
+  // Keep the tighter threshold and stronger correction for a loose tail.
+  const margin = over ? 0.16 : Math.min(0.35, 0.55 * limit);
   const yawDemand = Math.sign(error) * Math.max(0, Math.abs(error) - margin);
-  const demand = (over ? 1.4 : 0.55) * yawDemand - 3.5 * excess;
+  const demand = (over ? 1.4 : 0.40) * yawDemand - 3.5 * excess;
   const fade = Math.min(1, (speed - 5) / 4);
   return Math.max(-1, Math.min(1, demand)) * fade * 0.21 * grip;
 }

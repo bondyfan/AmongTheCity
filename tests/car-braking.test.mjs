@@ -26,8 +26,8 @@ function stop(kind, kmh, ctl, world = asphalt, hz = 60) {
   }
   assert.fail(kind + ' never stopped');
 }
-function weather(name) {
-  const options = { season: 'summer', weather: name };
+function weather(name, season = 'summer') {
+  const options = { season, weather: name };
   Object.assign(climate, sampleClimate(Date.UTC(2026, 6, 1), { czech: true, origin: { lat: 50, lon: 15 } }, options));
 }
 test.afterEach(() => weather('clear'));
@@ -44,14 +44,29 @@ test('all cars coast farther and longer than a rear lock, which takes longer tha
   }
 });
 
-test('dry stopping distances and times are stable at 20, 60 and 144 fps', () => {
-  for (const hz of [20, 60, 144]) {
+const rates = [20, 30, 60, 120, 144];
+test('dry stopping distances and times are stable across frame rates', () => {
+  for (const hz of rates) {
     const foot = stop('octavia', 100, S, asphalt, hz);
     const rear = stop('octavia', 100, hand, asphalt, hz);
     const free = stop('octavia', 100, {}, asphalt, hz);
-    assert.ok(foot.m > 31 && foot.m < 34 && foot.s > 2.2 && foot.s < 2.5);
-    assert.ok(rear.m > 60 && rear.m < 85 && rear.s > 4 && rear.s < 6);
-    assert.ok(free.m > 350 && free.m < 600 && free.s > 30 && free.s < 45);
+    assert.ok(foot.m > 17 && foot.m < 20 && foot.s > 1.3 && foot.s < 1.5);
+    assert.ok(rear.m > 35 && rear.m < 42 && rear.s > 2.7 && rear.s < 3.2);
+    assert.ok(free.m > 170 && free.m < 200 && free.s > 17 && free.s < 21);
+  }
+});
+
+test('winter cover and fresh snow have distinct, modest effects on stopping', () => {
+  for (const hz of rates) for (const kmh of [50, 100]) {
+    const pedal = () => stop('octavia', kmh, S, asphalt, hz);
+    weather('clear');
+    const dry = pedal();
+    weather('clear', 'winter');
+    const winter = pedal();
+    weather('snow');
+    const snow = pedal();
+    assert.ok(dry.m < winter.m && winter.m < snow.m && snow.m < dry.m * 1.18);
+    assert.ok(snow.m < (kmh === 50 ? 6 : 22) && snow.s < (kmh === 50 ? 0.9 : 1.65));
   }
 });
 
@@ -83,7 +98,7 @@ test('holding S alone stays stopped, with or without fuel, damage or ignition', 
     for (let i = 0; i < 300; i++) driveStep(c, ctl, 1 / 60, asphalt);
     assert.equal(c.speed, 0);
     assert.equal(c.driveLoad, 0);
-    assert.ok(-c.z > 14 && -c.z < 18);
+    assert.ok(-c.z > 8 && -c.z < 11);
     driveStep(c, {}, 1 / 60, asphalt);
     driveStep(c, ctl, 1 / 60, asphalt);
     assert.equal(c.speed < 0, !Object.keys(state).length);
@@ -152,7 +167,7 @@ test('ESP backs off for a deliberate handbrake turn and catches the slide on rel
   }
 });
 
-test('under power on snow, ESP cuts drive, helps a front-drive turn and arrests rear-drive spin', () => {
+test('under power on snow, ESP cuts drive and helps the driven front wheels turn', () => {
   weather('snow');
   for (const kind of ['octavia', 'bmw', 'tesla']) {
     const c = car(kind, 90);
@@ -166,7 +181,64 @@ test('under power on snow, ESP cuts drive, helps a front-drive turn and arrests 
     }
     assert.ok(cut, kind + ' never cut drive');
     if (kind === 'octavia') assert.ok(-c.heading > -off.heading * 1.05);
-    if (kind === 'bmw') assert.ok(Math.abs(c.heading) < 1 && Math.abs(off.heading) > 2);
+    assert.ok(Math.abs(c.heading) < 1 && Math.abs(off.heading) < 1, kind + ' spun on the road');
     assert.ok(Math.abs(c.yaw) < 0.1, kind + ' still spinning');
+  }
+});
+
+test('ESP arrests a rear-drive spin when the car leaves the snowy road', () => {
+  weather('snow');
+  const c = car('bmw', 90, grass);
+  const off = { ...c, espEnabled: false };
+  for (let i = 0; i < 180; i++) {
+    const ctl = i < 60 ? { gas: 1, steer: 1 } : {};
+    driveStep(c, ctl, 1 / 60, grass);
+    driveStep(off, ctl, 1 / 60, grass);
+  }
+  assert.ok(Math.abs(c.heading) < 1 && Math.abs(off.heading) > 2);
+  assert.ok(Math.abs(c.yaw) < 0.1 && Math.abs(c._lat) < 0.5);
+});
+
+test('W with full steering responds promptly at city and highway speeds, even in winter', () => {
+  for (const [season, sky] of [['summer', 'clear'], ['winter', 'clear'], ['winter', 'snow']]) {
+    weather(sky, season);
+    for (const kmh of [50, 100]) for (const sign of [-1, 1]) {
+      const angles = rates.map(hz => {
+        const c = car('octavia', kmh);
+        for (let i = 1; i <= hz; i++) {
+          driveStep(c, { gas: 1, steer: sign }, 1 / hz, asphalt);
+          if (i === hz / 2) assert.ok(-sign * c.heading > (kmh === 50 ? 0.23 : 0.18));
+          assert.ok(c.slip01 < 0.1 && c.driveLoad > 0);
+        }
+        assert.ok(c.speed > kmh / 3.6, 'should keep accelerating through the bend');
+        const angle = -sign * c.heading * 180 / Math.PI;
+        // Before the ESP change the Octavia turned 36° / 26° in one second.
+        assert.ok(kmh === 50 ? angle > 34 && angle < 45 : angle > 22 && angle < 29);
+        return angle;
+      });
+      assert.ok(Math.max(...angles) - Math.min(...angles) < 0.5);
+    }
+  }
+});
+
+test('a mid-corner W+S stop cuts drive and holds the car even after W is released', () => {
+  weather('snow');
+  for (const kind of fleet) for (const hz of [30, 60, 120]) {
+    const c = car(kind, 50);
+    const input = { keys: new Set(['KeyW', 'KeyD']), moveX: 1, moveZ: -1 };
+    for (let i = 0; i < hz / 2; i++) driveStep(c, carControls(input), 1 / hz, asphalt);
+    const entry = c.heading;
+    input.keys.add('KeyS');
+    input.moveZ = 0;
+    for (let i = 0; i < hz * 3; i++) {
+      if (i === hz) {
+        input.keys.delete('KeyW');
+        input.moveZ = 1;
+      }
+      driveStep(c, carControls(input), 1 / hz, asphalt);
+      assert.equal(c.driveLoad, 0);
+      assert.ok(c.speed >= 0 && c.heading > -1.3, kind + ' reversed or spun');
+    }
+    assert.ok(c.heading < entry - 0.15 && c.vGround < 0.01, kind + ' failed to turn and stop');
   }
 });
