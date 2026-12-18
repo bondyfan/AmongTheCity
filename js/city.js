@@ -9,6 +9,7 @@ import { streetDetail } from './street-detail.js';
 
 import * as THREE from 'three';
 import { CHUNK, VIEW_CHUNKS, CHUNKS_PER_FRAME, LAYER_Y, MISSILE } from './config.js';
+import { bounds as lineBB, surfaceCell } from './roadlevels.js';
 import { inBand, LEVEL_GAP } from './levelsep.js';
 import { hullPushOut, hullReach } from './carhull.js';
 import { chunkKey, pointInPolygon, distPointToSegment, bridgeDeckHeight,
@@ -84,15 +85,6 @@ const MARK_SWEEP_S = 8;
 
 const _closest = { x: 0, z: 0, t: 0 };
 
-// axis-aligned bbox of a way's polyline, cached on the feature — the physics
-// loops below run per wheel per frame, and most ways in a cell are nowhere
-// near the asker
-const lineBB = (f) => {
-  if (f._sbb) return f._sbb;
-  let a = 1e9, b = 1e9, c = -1e9, d = -1e9;
-  for (const [x, z] of f.p) { if (x < a) a = x; if (z < b) b = z; if (x > c) c = x; if (z > d) d = z; }
-  return (f._sbb = [a, b, c, d]);
-};
 const _surf = { y: 0, road: false };   // surfaceY's reusable answer
 const _pull = { w: 0, t: 0 };          // _footPull's
 const _noEnt = [];
@@ -138,13 +130,16 @@ const VERGE_REACH = 10.5, CORNER_REACH = 7;
 // cannot drift apart.
 const SNAP_UP = 1.5;
 export const levels = {
-  best: -Infinity, above: Infinity, near: NaN,
-  reset(near) { this.best = -Infinity; this.above = Infinity; this.near = near; return this; },
-  add(y) {
-    if (!(y <= this.near + SNAP_UP)) {          // NaN near → no ceiling, all pass
-      if (Number.isFinite(this.near)) { if (y < this.above) this.above = y; return this; }
-    }
-    if (y > this.best) this.best = y;
+  best: -Infinity, above: Infinity, ceiling: Infinity,
+  reset(near, rise = SNAP_UP) {
+    this.best = -Infinity; this.above = Infinity;
+    this.ceiling = Number.isFinite(near) ? near + rise : Infinity;
+    return this;
+  },
+  add(y, attached = false) {
+    if (!attached && y > this.ceiling) {
+      if (y < this.above) this.above = y;
+    } else if (y > this.best) this.best = y;
     return this;
   },
   // …and if everything here is overhead, the LOWEST of them: a car put down
@@ -1777,14 +1772,26 @@ export class CityWorld {
     }
   }
 
-  surfaceY(x, z, near) {
-    const s = this._surfaceY(x, z, near);
+  surfaceY(x, z, near, track) {
+    // At most a kerb plus a steep approach over the distance travelled.
+    // After a teleport, a jump or the first placement use the given height.
+    const ds = track ? Math.hypot(x - track.x, z - track.z) : Infinity;
+    const follow = ds < 6 && Math.abs(near - track.y) < 0.6;
+    const s = follow ? this._surfaceY(x, z, track.y, 0.45 + ds * 0.22, track)
+      : this._surfaceY(x, z, near);
     // a showroom's floor and the apron out of its gate carry a car too (js/stores/world.js deck)
     const deck = this.stores?.deck(x, z);
     if (deck != null && deck > s.y) { s.y = deck; s.road = true; }
+    if (track) {
+      track.x = x; track.z = z; track.y = s.y;
+      // Remember numbers only. A parked car must not retain an evicted tile.
+      track.span = s.y === levels.deckY ? levels.span : null;
+      track.station = levels.station;
+    }
     return s;
   }
-  _surfaceY(x, z, near) {
+  _surfaceY(x, z, near, rise, previous) {
+    levels.deckY = -Infinity;
     _surf.road = false;
     // THE GROUND FIRST. Every height below is a thickness of surfacing — 20 cm
     // of asphalt, 10 of paving, 5 of grass — measured from the ground, not from
@@ -1792,9 +1799,10 @@ export class CityWorld {
     // Pardubice sits at 220 m and Prague at 190: the traffic was all there,
     // driving, two hundred metres underground.
     const ground = this.terrain.heightAt(x, z);
-    const cell = this.city.chunkIndex.get(chunkKey(x, z));
+    const cell = surfaceCell(this.city, x, z);
     if (!cell) { _surf.y = ground; return _surf; }
-    levels.reset(near);
+    levels.reset(near, rise);
+    let shoulder = -Infinity;
     for (const r of cell.roads) {
       if (!r.d) continue;
       const half = r.w / 2 + 0.35;               // a wheel just off the kerb still rides the kerb
@@ -1802,7 +1810,7 @@ export class CityWorld {
       // is a surface a wheel can be put on, 12 cm up, and a bus lay-by is
       // carriageway the centreline's width does not know about.
       const vg = r.br ? null : streetOf(r);
-      const reach = half + (vg ? VERGE_REACH : 0) + (r._bays ? BAY_W : 0);
+      const reach = half + (vg ? VERGE_REACH : 0.6) + (r._bays ? BAY_W : 0);
       const bb = lineBB(r);
       if (x < bb[0] - reach || x > bb[2] + reach || z < bb[1] - reach || z > bb[3] + reach) continue;
       // The verge is asked of the NEAREST segment only. Round a bend a point
@@ -1821,12 +1829,24 @@ export class CityWorld {
       if (bd < reach) {
         const bay = r._bays ? bayAt(r, bs, be) : 0;
         if (bd < half + bay) {
-          // The HIGHER of the ground and the graded profile: the same max()
-          // meshes.js laid the ribbon at, so the wheels are on the surface that
-          // was drawn and not on either of the two things it was made from.
+          // Follow the same vertical profile as the rendered carriageway.
           const gy = r.br ? bridgeDeckHeight(r, bs, this.terrain)
             : (roadGradeY(r, bs, this.terrain) ?? ground);
-          levels.add(gy + LAYER_Y.road);
+          const y = gy + LAYER_Y.road;
+          // A tile can re-fit the span already under the wheels. Only
+          // follow the same span at a nearby station (ways can loop).
+          const span = r.br && r._id != null;
+          const attached = span && previous?.span === r._id && Math.abs(bs - previous.station) < 8;
+          levels.add(y, attached);
+          if (span && y === levels.best) {
+            levels.span = r._id; levels.station = bs; levels.deckY = y;
+          }
+        } else if (bd < half + bay + 0.6 && Number.isFinite(near)) {
+          // The centre can leave the asphalt before the inner tyres do.
+          // Keep this edge only as a last support on the current level.
+          const edge = (r.br ? bridgeDeckHeight(r, bs, this.terrain)
+            : roadGradeY(r, bs, this.terrain) ?? ground) + LAYER_Y.road;
+          if (Math.abs(edge - near) < 0.6 && edge <= levels.ceiling) shoulder = Math.max(shoulder, edge);
         }
         otherPasses(r, x, z, bs, half, this.terrain, ground);
       }
@@ -1840,19 +1860,27 @@ export class CityWorld {
       }
     }
     this._padLevels(x, z);
-    const best = levels.value();
-    if (best !== null) { _surf.y = best; _surf.road = true; return _surf; }
+    // A shoulder, a gap in the lower ribbon or a late tile may leave ONLY
+    // the bridge in this list. Include the actual floor before considering
+    // an unreachable road. The coarse height grid can span the whole cutting.
+    if (shoulder > levels.best + LEVEL_GAP) levels.add(shoulder);
+    if (levels.best > -Infinity) { _surf.y = levels.best; _surf.road = true; return _surf; }
+    const floor = levels.above < Infinity || Math.abs(ground - near) > 1
+      ? groundUnder(x, z, ground, this._groundEntries(x, z), this.terrain, this._shapedAt) : ground;
+    // The first real elevation can be hundreds of metres above a provisional
+    // placement. Seat on the lowest asphalt there if it meets the new floor.
+    if (levels.above <= floor + 0.5) { _surf.y = levels.above; _surf.road = true; return _surf; }
     // car parks and plazas are paved and flat — driveable, not offroad
     for (const p of cell.paved) {
       if (pointInPolygon(x, z, p.o) && !(p.i ?? []).some((h) => pointInPolygon(x, z, h))) {
-        _surf.y = ground + LAYER_Y.paved; _surf.road = true; return _surf;
+        _surf.y = floor + LAYER_Y.paved; _surf.road = true; return _surf;
       }
     }
     // …and so is the sealed ground the classifier read off the photograph
     if (this.ground.classAt(x, z) > 0) {
-      _surf.y = ground + LAYER_Y.inferred; _surf.road = true; return _surf;
+      _surf.y = floor + LAYER_Y.inferred; _surf.road = true; return _surf;
     }
-    _surf.y = ground + 0.05;                     // grass, dirt, everything else
+    _surf.y = floor + 0.05;                     // grass, dirt, everything else
     return _surf;
   }
 
@@ -1861,12 +1889,12 @@ export class CityWorld {
   // drivable or walkable bridge way within half its width owns the point.
   // `near` — roughly where the asker is; see `levels` above for why a deck over
   // your head is not the ground you are standing on.
-  heightAt(x, z, near) {
+  heightAt(x, z, near, rise) {
     const ground = this.terrain.heightAt(x, z);
-    const cell = this.city.chunkIndex.get(chunkKey(x, z));
+    const cell = surfaceCell(this.city, x, z);
     if (!cell) return ground;
     const groundEntries = this._groundEntries(x, z);
-    levels.reset(near);          // (the ground is offered last: see the foot of this function)
+    levels.reset(near, rise);    // (the ground is offered last: see the foot of this function)
     // rails too: the drawn bed is an absolute graded surface (sleepers at
     // grade + LAYER_Y.rail), and feet that only knew the terrain sank into
     // it — a metre, on a rail bridge
@@ -1948,7 +1976,7 @@ export class CityWorld {
           const d = distPointToSegment(x, z, ax, az, ax + segs[i + 2], az + segs[i + 3], _closest);
           if (d >= strip) continue;
           const along = segs[i + 5] + _closest.t * segs[i + 4];
-          if (br) { levels.add(bridgeDeckHeight(r, along, this.terrain)); continue; }
+          if (br) { levels.add(bridgeDeckHeight(r, along, this.terrain) + (r.d ? LAYER_Y.road : 0)); continue; }
           const gy = roadGradeY(r, along, this.terrain);
           if (gy != null && gy + LAYER_Y.footway > footOwn) {
             footOwn = gy + LAYER_Y.footway; fcx = _closest.x; fcz = _closest.z;
@@ -1980,7 +2008,7 @@ export class CityWorld {
     }
     let slab = -Infinity;
     if (footOwn > -Infinity && !onRoad) {
-      this._footPull(cell, fcx, fcz, footOwn);
+      this._footPull(cell.local ?? cell, fcx, fcz, footOwn);
       slab = footOwn + (_pull.t - footOwn) * _pull.w;
       levels.add(slab);
     }
@@ -2096,7 +2124,7 @@ export class CityWorld {
   // footbridge, 2: a road or rail bridge. The same ways, reaches and heights
   // as heightAt itself.
   _deckAt(x, z, y) {
-    const cell = this.city.chunkIndex.get(chunkKey(x, z));
+    const cell = surfaceCell(this.city, x, z);
     if (!cell) return 0;
     for (let pass = 0; pass < 2; pass++) {
       const list = pass ? cell.rails : cell.roads;
@@ -2110,7 +2138,7 @@ export class CityWorld {
         for (let i = 0; i < r.p.length - 1; i++) {
           const ax = r.p[i][0], az = r.p[i][1], bx = r.p[i + 1][0], bz = r.p[i + 1][1];
           if (distPointToSegment(x, z, ax, az, bx, bz, _closest) < reach
-            && Math.abs(bridgeDeckHeight(r, dist + Math.hypot(_closest.x - ax, _closest.z - az), this.terrain) - y) < 1e-3) {
+            && Math.abs(bridgeDeckHeight(r, dist + Math.hypot(_closest.x - ax, _closest.z - az), this.terrain) + (!pass && r.d ? LAYER_Y.road : 0) - y) < 1e-3) {
             return pass || r.d ? 2 : 1;
           }
           dist += Math.hypot(bx - ax, bz - az);
@@ -2125,7 +2153,7 @@ export class CityWorld {
   // ones crossing over it, and they are on the bridge (counting the street
   // dropped them onto its asphalt for the width of the road).
   _onGroundWay(x, z, walked) {
-    const cell = this.city.chunkIndex.get(chunkKey(x, z));
+    const cell = surfaceCell(this.city, x, z);
     if (!cell) return false;
     for (const r of cell.roads) {
       if (r.br || !r.p || r.p.length < 2 || (walked && r.d)) continue;
@@ -2160,7 +2188,8 @@ export class CityWorld {
     if (air > -Infinity && this.airport.carrying(x, z)) return air;
     const passage = this.stationPassages?.floor(x, z, maxY);
     if (Number.isFinite(passage)) return passage;
-    let best = this.heightAt(x, z, maxY);
+    // maxY already includes the step the feet can climb.
+    let best = this.heightAt(x, z, maxY, 0);
     const roof = this.roofY(x, z, maxY);
     if (roof > best) best = roof;
     // the floor of a chain store (js/stores/world.js): a slab over its own ground

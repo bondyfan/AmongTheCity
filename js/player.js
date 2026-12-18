@@ -686,7 +686,8 @@ export class Player {
     if (world) {
       // a couple of passes settle corner cases (door opens into a wall AND
       // the river bank, say); collide() returns false once we sit clean
-      for (let i = 0; i < 3 && world.collide(t, WALK.radius); i++);
+      const exitBand = { yLo: vy, aboveY: vy + 0.3 };
+      for (let i = 0; i < 3 && world.collide(t, WALK.radius, exitBand); i++);
       // NEVER STAND UP INSIDE A CAR. Parked hard against another one, the
       // place beside our door is the neighbour's wing, and two hulls a
       // shoulder apart push a point back and forth without ever letting it
@@ -698,7 +699,7 @@ export class Player {
           // k 4, 5: boxed in on that whole side, so past the nose, then past the tail
           const lx = k < 4 ? ox : Math.sign(ox) * 0.4, lz = k < 4 ? a.z + EXIT_ALONG[k] : (k === 4 ? -1 : 1) * (hl + 0.9);
           _alt.x = veh.x + lx * ch + lz * sh; _alt.z = veh.z - lx * sh + lz * ch;
-          for (let i = 0; i < 3 && world.collide(_alt, WALK.radius); i++);
+          for (let i = 0; i < 3 && world.collide(_alt, WALK.radius, exitBand); i++);
           if (!inAHull(world, _alt.x, _alt.z, vy)) { t.x = _alt.x; t.z = _alt.z; break; }
         }
       }
@@ -906,7 +907,8 @@ export class Player {
       const world = this._world;
       let y = c.y ?? c.mesh?.position.y ?? 0;
       if (world) {
-        for (let i = 0; i < 3 && world.collide(this.pos, WALK.radius); i++);
+        const exitBand = { yLo: y, aboveY: y + 0.3 };
+        for (let i = 0; i < 3 && world.collide(this.pos, WALK.radius, exitBand); i++);
         // a helicopter parked on a roof: take the surface nearest ITS level
         y = world.supportY(this.pos.x, this.pos.z, y + INTERIOR.stepUp);
       }

@@ -1,0 +1,113 @@
+// A way is indexed by the box of its centreline. Its asphalt can continue
+// several metres into the next cell, even when that cell has no ways at all.
+// Keep these lookups separate from the graph and mesh ownership lists.
+import { CHUNK } from './config.js';
+import { bridgeDeckHeight } from './geo.js';
+import { nearestSeg } from './roadsegments.js';
+
+const empty = { roads: [], rails: [], paved: [] };
+const borders = new WeakMap();
+const margin = 16; // widest half carriageway plus a lay-by
+
+function extend(list, neighbour, rail, x, z) {
+  let result = list;
+  for (const r of neighbour) {
+    if (!r.p || (!rail && !r.br && !r.d)) continue;
+    const reach = rail ? 2.6 : r.w / 2 + (r._bays ? 3.95 : 1.5);
+    const box = bounds(r);
+    if (box[2] + reach < x || box[0] - reach > x + CHUNK ||
+        box[3] + reach < z || box[1] - reach > z + CHUNK || result.includes(r)) continue;
+    if (result === list) result = list.slice();
+    result.push(r);
+  }
+  return result;
+}
+
+export function bounds(r) {
+  if (r._sbb) return r._sbb;
+  let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+  for (const [x, z] of r.p) {
+    if (x < a) a = x;
+    if (z < b) b = z;
+    if (x > c) c = x;
+    if (z > d) d = z;
+  }
+  return (r._sbb = [a, b, c, d]);
+}
+
+export function surfaceCell(city, x, z) {
+  const i = Math.floor(x / CHUNK), j = Math.floor(z / CHUNK);
+  const index = city.chunkIndex, own = index.get(i + ',' + j);
+  const u = x - i * CHUNK, v = z - j * CHUNK;
+  const dx = u < margin ? -1 : u > CHUNK - margin ? 1 : 0;
+  const dz = v < margin ? -1 : v > CHUNK - margin ? 1 : 0;
+  if (!dx && !dz) return own;
+  const a = dx && index.get((i + dx) + ',' + j);
+  const b = dz && index.get(i + ',' + (j + dz));
+  const c = dx && dz && index.get((i + dx) + ',' + (j + dz));
+  if (!a && !b && !c) return own;
+  const side = (dx + 1) * 3 + dz + 1;
+  let memo = own && borders.get(own);
+  const last = memo?.[side];
+  // Tile append, release or reload can change either the array or its length.
+  if (last && last.cell.paved === own.paved && matches(last[0], own) && matches(last[1], a) &&
+      matches(last[2], b) && matches(last[3], c)) return last.cell;
+  let roads = own?.roads ?? empty.roads, rails = own?.rails ?? empty.rails;
+  for (const cell of [a, b, c]) {
+    if (cell?.roads?.length) roads = extend(roads, cell.roads, false, i * CHUNK, j * CHUNK);
+    if (cell?.rails?.length) rails = extend(rails, cell.rails, true, i * CHUNK, j * CHUNK);
+  }
+  const cell = { roads, rails, paved: own?.paved ?? empty.paved, local: own ?? empty };
+  if (own) {
+    if (!memo) borders.set(own, memo = []);
+    const entry = [own, a, b, c].map(s => [s?.roads, s?.roads?.length, s?.rails, s?.rails?.length]);
+    entry.cell = cell;
+    memo[side] = entry;
+  }
+  return cell;
+}
+
+function matches(s, cell) {
+  return s[0] === cell?.roads && s[1] === cell?.roads?.length &&
+    s[2] === cell?.rails && s[3] === cell?.rails?.length;
+}
+
+// Limit the whole line of sight, including a deck between the lens and the
+// subject. Work from the actual smoothed pose so there is no frame of clipping
+// while the boom swings. The camera can recover at the usual follow rate.
+const near = {};
+export function underBridgeY(world, tx, ty, tz, lens) {
+  let y = lens.y;
+  if (y <= ty) return y;
+  const dx = lens.x - tx, dz = lens.z - tz, span = Math.hypot(dx, dz);
+  const samples = Math.ceil(span / 1.5) || 1;
+  const x0 = Math.min(tx, lens.x), z0 = Math.min(tz, lens.z);
+  const x1 = Math.max(tx, lens.x), z1 = Math.max(tz, lens.z);
+  const i1 = Math.floor((x1 + margin) / CHUNK), j1 = Math.floor((z1 + margin) / CHUNK);
+  for (let i = Math.floor((x0 - margin) / CHUNK); i <= i1; i++) {
+    for (let j = Math.floor((z0 - margin) / CHUNK); j <= j1; j++) {
+      const cell = world.city.chunkIndex.get(i + ',' + j);
+      if (!cell) continue;
+      for (let rail = 0; rail < 2; rail++) {
+        const ways = rail ? cell.rails : cell.roads;
+        if (!ways) continue;
+        for (const r of ways) {
+          if (!r.br) continue;
+          const box = bounds(r), reach = (rail ? 2.6 : r.w / 2) + 1;
+          if (box[2] + reach < x0 || box[0] - reach > x1 ||
+              box[3] + reach < z0 || box[1] - reach > z1) continue;
+          for (let k = samples; k > 0; k--) {
+            const t = k / samples;
+            const s = nearestSeg(r, tx + dx * t, tz + dz * t, reach, near);
+            if (near.d >= reach) continue;
+            const deck = bridgeDeckHeight(r, s, world.terrain);
+            // Allow for the underside of the deck and the camera near plane.
+            const lid = deck - (rail ? 1.35 : 1);
+            if (lid > ty) y = Math.min(y, ty + (lid - ty) / t);
+          }
+        }
+      }
+    }
+  }
+  return y;
+}

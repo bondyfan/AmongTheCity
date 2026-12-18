@@ -2061,7 +2061,9 @@ export function driveStep(car, ctl, dt, world, others) {
   // shake the body. The transition eases over ~0.3 s so a kerb-hop doesn't
   // snap the suspension.
   if (world.surfaceY) {
-    const s = world.surfaceY(car.x, car.z, car.y);
+    // Only the centre writes the car's track. Axle and camera probes
+    // must not change its level or another car's choice at a crossing.
+    const s = world.surfaceY(car.x, car.z, car.y, car._roadContact ??= {});
     // (car.offroad ?? 0) on BOTH sides. add() seeds the field, but a car built
     // by hand — the tests do exactly this — arrives without it, and `undefined
     // += …` is NaN. That NaN used to be harmless: every reader compared it
@@ -2123,7 +2125,7 @@ const STEP_SLOPE = 2;      // …plus this × the distance it actually travelled
 function suspension(car, surf, dt, world) {
   const y0 = car.y ?? surf;
   const at = world.surfaceY
-    ? (x, z) => world.surfaceY(x, z, car.y).y
+    ? (x, z) => world.surfaceY(x, z, surf).y
     : (x, z) => world.heightAt(x, z);
 
   // A height map arriving (or a respawn) moves the ground by tens of metres

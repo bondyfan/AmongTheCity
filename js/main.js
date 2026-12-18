@@ -49,6 +49,7 @@ import { initAudio, sfx, sfxOr, sfxAt, setListener, setVolume,
   windStart, windStop, windSet, windLoad,
   ambientStart, nearbyTrafficHum } from './audio.js';
 import { carStart, carStop, carDrive, carAudioFrame, carAudioState, carHorn } from './caraudio.js';
+import { underBridgeY } from './roadlevels.js';
 import { makeDriverView, chaseRig } from './driving-view.js';
 import { initSettings, getSettings, shareWorld, climateSettings } from './settings.js';
 import { initOrtho } from './ortho.js';
@@ -923,13 +924,10 @@ function updateCamera(dt) {
     py = ty + (py - ty) * _camPullT;
     pz = tz + (pz - tz) * _camPullT;
   }
-  // keep the camera above ground/bridge decks — `py` as the near hint, so a
-  // viaduct deck OVERHEAD no longer wins and pops the camera onto the bridge
-  // …and 0.5 m of it is the floor the boom rests on when it swings low. That
-  // is where the sky comes from: from 35 cm off the tarmac, aiming at a car
-  // whose middle is a metre up, the horizon sits just under centre frame and
-  // everything above it is sky — with the car still in the middle of it.
-  const groundY = world.heightAt(px, pz, py) + (camPitch < 0 ? 0.35 : 0.5);
+  // The lens may already be high enough to reach an overhead road.
+  // Choose the floor from the subject's side of the crossing.
+  const floorHint = flying ? py : game.car?.y ?? player.y;
+  const groundY = world.heightAt(px, pz, floorHint) + (camPitch < 0 ? 0.35 : 0.5);
   const want = new THREE.Vector3(px, indoors ? py : Math.max(py, groundY), pz);
   if (!camInit) { camSmooth.copy(want); camInit = true; }
   // The boom is RIGID to the target's own translation: carry the smoothed
@@ -949,6 +947,7 @@ function updateCamera(dt) {
   // other half of the zoom-pop. The camera pays a hitch back over the next
   // few frames instead of all at once.
   camSmooth.lerp(want, Math.min(1, Math.min(dt, 0.045) * 9));
+  if (!flying && !indoors) camSmooth.y = underBridgeY(world, tx, ty, tz, camSmooth);
   camera.position.copy(camSmooth);
   if (miruLight.value && player.grounded && moving && !game.car && !game.heli && !game.jet && !input.mouse.right) {
     const k = .016 * miruLight.value * Math.min(1, player.speed / 3);
