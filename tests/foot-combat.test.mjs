@@ -181,3 +181,41 @@ test('character damage uses hurt, one crime and no remote pocket reward',()=>{
   assert.deepEqual(crimes,['postreleni','postreleni','zabiti']);
   assert.equal(trace({},o,forward,5,[],[people]),null);
 });
+
+test('dev weapon grant fills just the selected slot and rejects invalid choices', () => {
+  const a = new Armory();
+  a.equip(1, false);
+  a.ammo.rounds = 0;
+  a.inventory[2].reserve = 1;
+  assert.ok(a.startReload());
+  for (const slot of [0, -1, 3, 1.5, '1', NaN]) assert.equal(a.refillSlot(slot), false);
+  assert.equal(a.ammo.rounds, 0);
+  assert.ok(a.refillSlot(1));
+  assert.deepEqual(a.ammo, { rounds: 12, reserve: 72 });
+  assert.equal(a.reload, 0);
+  assert.equal(a.inventory[2].reserve, 1);
+});
+
+test('dev selection waits for foot controls and never treats the settings click as a shot', () => {
+  const a = new Armory(), player = {};
+  const f = Object.assign(Object.create(FootCombat.prototype), {
+    arms: a, fx: { update() {} }, hud: { update() {}, feedback() {} }, combat: {},
+    hands: { pose() {}, hide() {} }, fire() { assert.fail('settings click fired a shot'); },
+  });
+  const input = { mouse: {}, attackHeld: true, cancelCombat() { this.attackHeld = false; } };
+  const frame = (available, pressed) => f.update(0.1, player, {}, input, available, pressed);
+  assert.ok(f.giveWeapon(1));
+  a.inventory[2].rounds = 0;
+  assert.ok(f.giveWeapon(2));
+  assert.equal(f.giveWeapon(0), false);
+  frame(false, true);
+  frame(false, false);
+  assert.equal(a.slot, 0);
+  frame(true, true);
+  for (let i = 0; i < 6; i++) frame(true, false);
+  assert.equal(a.slot, 2);
+  assert.deepEqual(a.ammo, { rounds: 30, reserve: 150 });
+  frame(false, false);
+  frame(true, false);
+  assert.equal(a.slot, 0);
+});

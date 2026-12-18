@@ -16,6 +16,7 @@
 // session, so the section re-attaches on demand rather than exactly once.
 
 import { CAR_KINDS } from './vehicles.js';
+import { ARMS } from './armory.js';
 import { DEV_QUICK, DEV_MONEY_WHY, parseDevAmount, quickLabel } from './devmoney.js';
 import { kc } from './prices.js';
 
@@ -89,12 +90,14 @@ const CSS = `
   padding: 8px 10px; background: #161e2b; border: 1px solid #2a3550; border-radius: 8px;
 }
 .atc-dev-row select {
-  flex: 1; padding: 6px 8px; border-radius: 6px; background: #0f1725;
+  flex: 1; min-width: 0; padding: 6px 8px; border-radius: 6px; background: #0f1725;
   color: #dbe7f6; border: 1px solid #33425c; font: 500 12.5px system-ui, sans-serif;
 }
 /* the id is needed to beat "#atc-dev-grid .atc-dev-btn { width: 100% }": without
    it the Spawnout button took the whole row and the dev tab scrolled sideways */
 #atc-dev-grid .atc-dev-row .atc-dev-btn { width: auto; flex: 0 0 auto; }
+#atc-dev-weapons { grid-column: 1 / -1; display: grid; gap: 6px; }
+#atc-dev-weapons .atc-set-note { margin: 0; }
 .atc-set-h3.atc-dev-h3 { color: #ffb454; }
 #atc-dev-money { display: grid; gap: 8px; margin-bottom: 12px; }
 #atc-dev-money .atc-dev-row { grid-column: auto; }
@@ -333,6 +336,7 @@ export function initDevMode(actions) {
     const row = document.createElement('div');
     row.className = 'atc-dev-row';
     const sel = document.createElement('select');
+    sel.setAttribute('aria-label', 'Vozidlo');
     // The flying machines ride the same dropdown: they are vehicles you walk up
     // to and press E on, exactly like a car, so a separate control would be a
     // second way to say one thing.
@@ -349,6 +353,36 @@ export function initDevMode(actions) {
     spawn.addEventListener('click', () => actions.spawnCar?.(sel.value));
     row.append(sel, spawn);
     grid.appendChild(row);
+
+    const weapons = document.createElement('section');
+    weapons.id = 'atc-dev-weapons';
+    const title = document.createElement('h3');
+    title.className = 'atc-set-h3';
+    title.textContent = 'Zbraně';
+    const controls = document.createElement('div');
+    controls.className = 'atc-dev-row';
+    const gun = document.createElement('select');
+    gun.setAttribute('aria-label', 'Zbraň');
+    ARMS.forEach((g, i) => {
+      if (g) gun.add(new Option(g.name + ' ' + g.label, String(i)));
+    });
+    const give = document.createElement('button');
+    give.type = 'button';
+    give.className = 'atc-dev-btn';
+    give.textContent = 'Dát zbraň';
+    const status = document.createElement('p');
+    status.className = 'atc-set-note';
+    status.setAttribute('role', 'status');
+    status.textContent = 'Doplní i munici. Zbraň vytáhneš po zavření nastavení, jakmile budeš pěšky.';
+    give.addEventListener('click', () => {
+      const slot = Number(gun.value), g = ARMS[slot];
+      status.textContent = actions.giveWeapon?.(slot)
+        ? g.name + ' ' + g.label + ' · ' + g.mag + ' + ' + g.stock + ' nábojů. Zbraň vytáhneš po zavření nastavení, jakmile budeš pěšky.'
+        : 'Nejdřív spusť hru.';
+    });
+    controls.append(gun, give);
+    weapons.append(title, controls, status);
+    grid.appendChild(weapons);
 
     body.appendChild(grid);
     return true;

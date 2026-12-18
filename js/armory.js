@@ -20,6 +20,14 @@ export class Armory {
     this.inventory = ARMS.map(g => g && ({ rounds: g.mag, reserve: g.stock }));
   }
 
+  refillSlot(slot) {
+    if (!Number.isInteger(slot) || !ARMS[slot]) return false;
+    const gun = ARMS[slot];
+    this.inventory[slot] = { rounds: gun.mag, reserve: gun.stock };
+    if (this.slot === slot) this.cancel();
+    return true;
+  }
+
   cancel(held = false) {
     this.reload = this.draw = this.cooldown = this.kick = this.bloom = this.zoom = 0;
     this.pending = 0;

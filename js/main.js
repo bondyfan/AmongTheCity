@@ -2655,6 +2655,9 @@ async function initDev() {
           place: placeFinder ? [placeFinder.town, placeFinder.street].filter(Boolean).join(' · ') : '',
         };
       },
+      giveWeapon(slot) {
+        return game.mode === 'play' && !!player && !!footCombat?.giveWeapon(slot);
+      },
       spawnCar(kind) {
         if (!world || !player || !vehicles) return;
         // A helicopter or a jet needs room the road in front of you does not

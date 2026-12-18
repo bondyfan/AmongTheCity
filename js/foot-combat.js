@@ -25,6 +25,14 @@ export class FootCombat {
   }
   get armed() { return !!this.arms.gun; }
 
+  giveWeapon(slot) {
+    if (!this.arms.refillSlot(slot)) return false;
+    // Settings and vehicles own the controls. Wait for walking input before
+    // drawing the gun, otherwise the next blocked frame holsters it again.
+    this.pendingWeapon = slot;
+    return true;
+  }
+
   select(slot, player, input) {
     if (slot === this.arms.slot) return;
     if (slot && !this.armed) this.pitch = -.048;
@@ -148,6 +156,12 @@ export class FootCombat {
   update(dt, player, camera, input, available, pressed) {
     this.fx.update(dt);
     const a = this.arms;
+    if (available && this.pendingWeapon) {
+      input.cancelCombat();
+      pressed = false;
+      this.select(this.pendingWeapon, player, input);
+      this.pendingWeapon = null;
+    }
     if (!available && this.armed) {
       this.select(0,player,input);
       this.boom = undefined;
