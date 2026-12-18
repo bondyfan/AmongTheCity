@@ -61,8 +61,9 @@ export function buildAirfields(scene, world = null) {
   const helis = [], fighters = [];
   for (const f of AIRFIELDS) {
     const ground = world?.heightAt?.(f.heli.x, f.heli.z) ?? 0;
-    scene.add(makeHelipad(f.heli.x, f.heli.z, ground));
-    helis.push(new Helicopter(scene, f.heli.x, f.heli.z, f.heli.h, world));
+    const pad = makeHelipad(f.heli.x, f.heli.z, ground);
+    scene.add(pad);
+    helis.push(new Helicopter(scene, f.heli.x, f.heli.z, f.heli.h, world, pad));
     for (const j of f.jets) fighters.push(new Fighter(scene, j.x, j.z, j.h, world));
   }
   return { helis, fighters };

@@ -27,6 +27,7 @@
 // samples with the old synth as fallback, and sfxAt()/setListener() add a
 // zero-cost distance falloff for the world's one-shots (debris, screams).
 
+import { createAircraftMix } from './airframes/sound.js';
 import { createSpatial } from './spatialsfx.js';
 
 let ctx = null;      // the one AudioContext (created on first gesture)
@@ -138,13 +139,7 @@ export function sfxOr(name, alt, vol = 1, rate = 1) {
   loadBuffer(name).then(b => { if (b) playSample(name, b, vol, rate); else if (alt) sfx(alt, vol, rate); });
 }
 
-// One indirection over playBuffer so a cue other code must SYNC TO is noted at
-// the moment it actually starts: heliSet() crossfades the procedural rotor in
-// under the tail of the heli_start sample, so it needs to know when that
-// sample ends — including the case where the first play arrives late off the
-// network. Everything else passes straight through.
 function playSample(name, buf, vol, rate) {
-  if (name === 'heli_start') heliXfEnd = ctx.currentTime + buf.duration / (rate || 1);
   const outside = name === 'train_pass' || name === 'train_horn' || name === 'train_doors' || name === 'station_bell';
   playBuffer(buf, vol, rate, outside ? exterior : master);
 }
@@ -1532,140 +1527,19 @@ export function nearbyTrafficHum(nCars, avgDist) {
   hum.lp.frequency.setTargetAtTime(HUM.cutLo + (HUM.cutHi - HUM.cutLo) * a, t, HUM.tau);
 }
 
-// ---- procedural helicopter rotor ----------------------------------------
-// What makes a helicopter is not a tone, it's a RATE: each blade passing the
-// tail boom slaps the air, and the ear counts those slaps. So the voice is a
-// gate — bandpassed noise (the air) plus a low oscillator (the mass of the
-// disc) multiplied by an LFO running at the blade-slap rate, 7 Hz on a lazy
-// idle up to 22 Hz at flight revs. Two details do the heavy lifting:
-//   · the LFO is a PULSE-shaped periodic wave, not a sine. A sine gives a
-//     wobble; a narrow peak over a long trough gives a THUMP, which is what
-//     a rotor actually sounds like.
-//   · the body oscillator sits at an exact harmonic (6×) of the slap rate, so
-//     the tone and the thumps stay phase-locked as the machine spools up
-//     instead of drifting into a beat-frequency warble.
-// The lowpass opens with SPEED, not revs: hovering, you hear a muffled chop;
-// running at 200 km/h the blade slap turns hard and bright as the disc bites.
-// Everything moves on setTargetAtTime, so a rotor going from 0 to full and
-// back can never click, and heliSet() allocates nothing.
-const HELI = {
-  rateLo: 7, rateHi: 22,      // blade-slap Hz across rotor01 (contract)
-  oscMult: 6,                 // body tone = 6× slap → 42 Hz idle, 132 Hz flat out
-  whineMult: 11,              // turbine whine above that: 462 Hz → 1452 Hz
-  bandF: 480, bandQ: 0.6,     // where the air noise lives before the main lowpass
-  cutBase: 340, cutRotor: 420,// lowpass floor: 340 Hz stopped → 760 Hz at full revs
-  cutSpeedK: 4.5,             // ...× up to 4.5 as speed01 → 1 (≈ 3.4 kHz)
-  chopBase: 0.5, chopDepth: 0.5,   // gate: base ± depth·wave, so peaks reach 1
-  depthIdle: 0.55,            // slap depth at rest — softer, less "attack"
-  oscLevel: 0.85,             // the disc's mass — raised in v7, this is the THUMP
-  whineLevel: 0.05,
-  vol: 0.62,                  // full-rotor HOVER level. v7 tripled it: at flight
-                              // revs the rotor is the loudest continuous element
-                              // in the mix, ~2× the (unducked) city bed
-  speedLift: 0.75,            // ...and speed GROWS it, ×1.75 at vmax. The old
-                              // additive +0.035 was why the machine "sounded
-                              // like a drone" and then vanished in flight — the
-                              // brighter lowpass spread the same energy thinner
-  xfade: 1.6,                 // s of heli_start sample tail the loop swells over
-  tau: 0.09,                  // ~250 ms settle: a rotor has inertia, so should its sound
-};
-// Cosine partials, all in phase → a tall narrow peak and a long shallow
-// trough (WebAudio normalizes the result to ±1 for us). Allocated once at
-// module load, copied by createPeriodicWave, never touched per frame.
-const CHOP_REAL = new Float32Array([0, 1, 0.82, 0.58, 0.34, 0.16]);
-const CHOP_IMAG = new Float32Array(CHOP_REAL.length);
-let heli = null;
-let heliXfEnd = 0;   // ctx time the heli_start sample runs out (0 = no sample)
-
-export function heliStart() {
-  if (!ctx || ctx.state !== 'running' || heli) return;
-  const t = ctx.currentTime;
-  const noise = ctx.createBufferSource();
-  noise.buffer = noiseBuffer(); noise.loop = true;
-  const band = ctx.createBiquadFilter();
-  band.type = 'bandpass'; band.frequency.value = HELI.bandF; band.Q.value = HELI.bandQ;
-  const osc = ctx.createOscillator();             // the disc's mass
-  osc.type = 'triangle'; osc.frequency.value = HELI.rateLo * HELI.oscMult;
-  const oscGain = ctx.createGain(); oscGain.gain.value = HELI.oscLevel;
-  const whine = ctx.createOscillator();           // turbine — NOT gated: the
-  whine.type = 'sawtooth';                        // engine screams continuously,
-  whine.frequency.value = HELI.rateLo * HELI.oscMult * HELI.whineMult;  // only
-  const whineGain = ctx.createGain();             // the blades chop the air
-  whineGain.gain.value = 0;                       // (fades in with revs)
-  const lfo = ctx.createOscillator();
-  lfo.setPeriodicWave(ctx.createPeriodicWave(CHOP_REAL, CHOP_IMAG));
-  lfo.frequency.value = HELI.rateLo;
-  const lfoDepth = ctx.createGain();
-  lfoDepth.gain.value = HELI.chopDepth * HELI.depthIdle;
-  const chop = ctx.createGain();
-  chop.gain.value = HELI.chopBase;   // LFO output ADDS to this intrinsic value
-  const lp = ctx.createBiquadFilter();
-  lp.type = 'lowpass'; lp.frequency.value = HELI.cutBase; lp.Q.value = 0.8;
-  const gain = ctx.createGain();
-  gain.gain.value = 0;               // born silent; heliSet() drives it up
-  noise.connect(band); band.connect(chop);
-  osc.connect(oscGain); oscGain.connect(chop);
-  lfo.connect(lfoDepth); lfoDepth.connect(chop.gain);
-  chop.connect(lp);
-  whineGain.connect(lp); whine.connect(whineGain);
-  lp.connect(gain); gain.connect(master);
-  noise.start(t, Math.random()); osc.start(t); whine.start(t); lfo.start(t);
-  heli = { noise, band, osc, oscGain, whine, whineGain, lfo, lfoDepth, chop, lp, gain };
-}
-
-export function heliStop() {
-  if (!heli) return;
-  const h = heli;
-  heli = null;                       // heliSet() goes inert immediately
-  heliXfEnd = 0;                     // a fresh start gets a fresh crossfade
-  duckHeli = 0; duckUpdate();        // the sky quietens, the street returns
-  const t = ctx.currentTime;
-  h.gain.gain.cancelScheduledValues(t);
-  h.gain.gain.setTargetAtTime(0, t, 0.08);   // spool-down is a fade, not a cut
-  setTimeout(() => {
-    try { h.noise.stop(); h.osc.stop(); h.whine.stop(); h.lfo.stop(); } catch {}
-    h.noise.disconnect(); h.band.disconnect(); h.osc.disconnect(); h.oscGain.disconnect();
-    h.whine.disconnect(); h.whineGain.disconnect(); h.lfo.disconnect(); h.lfoDepth.disconnect();
-    h.chop.disconnect(); h.lp.disconnect(); h.gain.disconnect();
-  }, 500);
-}
-
-// Per frame while a helicopter is running. rotor01 = spin-up fraction (0 =
-// stopped, 1 = flight revs), speed01 = |velocity|/vmax. Scalar math + param
-// writes only, zero allocations.
-export function heliSet(rotor01, speed01) {
-  if (!heli) return;
-  const r = rotor01 < 0 ? 0 : rotor01 > 1 ? 1 : rotor01;
-  const sp = speed01 < 0 ? 0 : speed01 > 1 ? 1 : speed01;
-  const t = ctx.currentTime, tau = HELI.tau;
-  const rate = HELI.rateLo + (HELI.rateHi - HELI.rateLo) * r;
-  const fBody = rate * HELI.oscMult;
-  heli.lfo.frequency.setTargetAtTime(rate, t, tau);
-  heli.osc.frequency.setTargetAtTime(fBody, t, tau);
-  heli.whine.frequency.setTargetAtTime(fBody * HELI.whineMult, t, tau);
-  heli.whineGain.gain.setTargetAtTime(HELI.whineLevel * r * r, t, tau);  // late, quiet
-  // slap deepens as the blades load up — a barely-turning rotor whooshes,
-  // a working one cracks
-  heli.lfoDepth.gain.setTargetAtTime(
-    HELI.chopDepth * (HELI.depthIdle + (1 - HELI.depthIdle) * r), t, tau);
-  heli.lp.frequency.setTargetAtTime(
-    (HELI.cutBase + HELI.cutRotor * r) * Math.pow(HELI.cutSpeedK, sp), t, tau);
-  // pow(r, 0.7): audible early in the spin-up (you hear it before you can fly
-  // it), then the last stretch adds little — matches how lift feels. Speed
-  // MULTIPLIES the level: a flyby has to get louder, not thinner. And while
-  // the heli_start sample is still playing (main fires sfx('heli_start') and
-  // heliStart() together), the loop hides under it at 18 % and swells across
-  // the sample's last `xfade` seconds — a crossfade, not two rotors fighting.
-  let xf = 1;
-  if (heliXfEnd > t) {
-    const remain = heliXfEnd - t;
-    xf = remain > HELI.xfade ? 0.18 : 0.18 + 0.82 * (1 - remain / HELI.xfade);
+// Playable aircraft share the city's sample cache and mix buses. The
+// scheduled airliner's separate jetStart/jetSet voice remains independent.
+let aircraftMix;
+export function aircraftAudio(own, inside, camera, remotes, braking) {
+  if (!ctx || (!aircraftMix && !own && !remotes?.size)) return;
+  if (!aircraftMix) {
+    if (ctx.state !== 'running') return;
+    aircraftMix = createAircraftMix(audioGraph(), loadBuffer, noiseBuffer(), k => {
+      duckHeli = k;
+      duckUpdate();
+    });
   }
-  heli.gain.gain.setTargetAtTime(
-    HELI.vol * Math.pow(r, 0.7) * (1 + HELI.speedLift * sp) * xf, t, tau);
-  // rotor noise beats the street flat once it's really turning
-  duckHeli = r;
-  duckUpdate();
+  aircraftMix(own, inside, camera, remotes, braking);
 }
 
 // ---- procedural train: wheels, rail joints, traction --------------------
@@ -2704,88 +2578,6 @@ export function jetSet(throttle01, speed01, reheat) {
   // a jet flattens the street the way a rotor does, only more so
   duckHeli = Math.max(0.35, th);
   duckUpdate();
-}
-
-// ---- slipstream: the wind, once you are going fast enough to hear it -------
-// The engine is behind you; the WIND is the sound of the airframe pushing a
-// hole through the sky, and it is what actually tells a pilot how fast they
-// are going. Kept as a looping render rather than synthesis because broadband
-// rush with buffeting in it is one thing samples do better than filters.
-//
-// It is speed-gated, not throttle-gated: chopping the power at Mach 1 leaves
-// you just as fast and just as loud for a while, which is exactly right. The
-// lowpass opens with speed too, so the character travels from a distant hiss
-// to a hard roar rather than simply getting louder.
-const WIND = {
-  from: 90,          // m/s (324 km/h) where it first becomes audible
-  full: 620,         // m/s where it is everything
-  vol: 0.75,
-  cutLo: 700, cutHi: 6000,
-  tau: 0.25,         // slow: the slipstream has no transients
-};
-let wind = null, windWant = false, windPending = false, windLvl = 0;
-
-export function windStart() { windWant = true; windBuild(); }
-
-function windBuild() {
-  if (!ctx || ctx.state !== 'running' || wind || windPending || !windWant) return;
-  windPending = true;
-  loadBuffer('jet_wind').then((buf) => {
-    windPending = false;
-    if (!buf || !windWant || wind || !ctx || ctx.state !== 'running') return;
-    const t = ctx.currentTime;
-    const src = ctx.createBufferSource();
-    src.buffer = buf; src.loop = true;
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass'; lp.frequency.value = WIND.cutLo; lp.Q.value = 0.4;
-    const gain = ctx.createGain();
-    gain.gain.value = 0;
-    src.connect(lp); lp.connect(gain); gain.connect(master);
-    src.start(t, Math.random() * buf.duration);
-    wind = { src, lp, gain };
-  });
-}
-
-export function windStop() {
-  windWant = false;
-  windLvl = 0;
-  if (!wind) return;
-  const w = wind;
-  wind = null;
-  const t = ctx.currentTime;
-  w.gain.gain.cancelScheduledValues(t);
-  w.gain.gain.setTargetAtTime(0, t, 0.2);
-  setTimeout(() => {
-    try { w.src.stop(); } catch {}
-    w.src.disconnect(); w.lp.disconnect(); w.gain.disconnect();
-  }, 1200);
-}
-
-/**
- * The wing tearing at the air in a hard turn. Rides the slipstream's own voice
- * rather than a second source: a loaded wing does not add a NEW sound, it makes
- * the existing rush louder and harder-edged, which is exactly what a gain lift
- * plus an open filter is. `g` is 0..1 of wing load.
- */
-export function windLoad(g) {
-  windG = g < 0 ? 0 : g > 1 ? 1 : g;
-}
-let windG = 0;
-
-/** speed in m/s — the only thing the slipstream cares about. */
-export function windSet(speed) {
-  windLvl = speed <= WIND.from ? 0
-    : Math.min(1, (speed - WIND.from) / (WIND.full - WIND.from));
-  if (!wind) return;
-  const t = ctx.currentTime;
-  // squared: the first third of the range stays a whisper, so the wind arriving
-  // is something you notice rather than something that was always there
-  // a loaded wing is worth up to +60 % level and a much brighter filter — the
-  // buffeting you hear in a hard break turn
-  const load = 1 + 0.6 * windG;
-  wind.gain.gain.setTargetAtTime(WIND.vol * windLvl * windLvl * load, t, 0.12);
-  wind.lp.frequency.setTargetAtTime(
-    (WIND.cutLo + (WIND.cutHi - WIND.cutLo) * windLvl) * (1 + 0.8 * windG), t, 0.12);
 }
 
 // While somebody in the story is speaking the city is turned down under them

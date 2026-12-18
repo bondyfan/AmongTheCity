@@ -37,6 +37,7 @@
 // Allocation discipline matches the rest of the engine: geometry and materials
 // are built once and shared by every airframe; update() touches only scalars.
 
+import { gripen } from './airframes/gripen.js';
 import * as THREE from 'three';
 
 const clamp = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
@@ -76,132 +77,8 @@ const SINK_RATE = 14;          // m/s of sag when the wing has nothing to bite
 const MACH1 = 340;             // m/s at altitude — near enough for a game
 const SHOCK_T = 0.7;           // s the vapour cone lives
 
-// ---- shared geometry ------------------------------------------------------
-// One Gripen's worth of boxes and wedges, built once. A delta-canard reads at a
-// glance from three things — the long chined nose, the big delta with its
-// leading edge sweeping back to the tail, and the little canards up by the
-// cockpit — so those get the vertices and the rest is suggestion.
-let _geom = null;
-function fighterGeom() {
-  if (_geom) return _geom;
-
-  // A wedge/trapezoid prism from a 2-D outline in the xz plane, given a
-  // thickness in y. This is the whole modelling vocabulary of the airframe.
-  const slab = (pts, thick, taper = 1) => {
-    const pos = [], idx = [];
-    const n = pts.length;
-    for (let i = 0; i < n; i++) {
-      const [x, z] = pts[i];
-      pos.push(x, thick / 2 * taper, z);        // top ring
-    }
-    for (let i = 0; i < n; i++) {
-      const [x, z] = pts[i];
-      pos.push(x, -thick / 2, z);               // bottom ring
-    }
-    // ShapeUtils handles the concave neck between the Gripen's two delta
-    // wings. A triangle fan crossed that hollow with bogus faces and made the
-    // airframe look folded/disconnected from oblique angles.
-    const faces = THREE.ShapeUtils.triangulateShape(
-      pts.map(([x, z]) => new THREE.Vector2(x, z)), []);
-    for (const [a, b, c] of faces) {
-      const [ax, az] = pts[a], [bx, bz] = pts[b], [cx, cz] = pts[c];
-      const ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
-      if (ny > 0) {
-        idx.push(a, b, c);
-        idx.push(n + a, n + c, n + b);
-      } else {
-        idx.push(a, c, b);
-        idx.push(n + a, n + b, n + c);
-      }
-    }
-    let area = 0;
-    for (let i = 0; i < n; i++) {
-      const [ax, az] = pts[i], [bx, bz] = pts[(i + 1) % n];
-      area += ax * bz - bx * az;
-    }
-    for (let i = 0; i < n; i++) {               // side wall
-      const j = (i + 1) % n;
-      if (area > 0) {
-        idx.push(i, j, n + i);
-        idx.push(j, n + j, n + i);
-      } else {
-        idx.push(i, n + i, j);
-        idx.push(j, n + i, n + j);
-      }
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setIndex(idx);
-    g.computeVertexNormals();
-    return g;
-  };
-
-  // Fuselage: 14.1 m nose to nozzle, nose at −z. Chined forward section, a
-  // waisted middle where the intakes sit, squared off at the engine.
-  const fuse = slab([
-    [0, -7.05], [0.42, -5.6], [0.62, -3.2], [0.70, 0.6], [0.62, 4.4], [0.46, 6.3],
-    [-0.46, 6.3], [-0.62, 4.4], [-0.70, 0.6], [-0.62, -3.2], [-0.42, -5.6],
-  ], 1.25);
-
-  // Delta wing, both sides in one slab: 8.4 m span, leading edge swept ~45°,
-  // trailing edge square to the nozzle.
-  const wing = slab([
-    [0.55, -1.9], [4.2, 3.9], [4.2, 5.3], [0.6, 5.3],
-    [-0.6, 5.3], [-4.2, 5.3], [-4.2, 3.9], [-0.55, -1.9],
-  ], 0.34);
-
-  // Canards: the giveaway of the type. Small, high, and well forward.
-  const canard = slab([
-    [0.5, -4.5], [2.35, -3.1], [2.35, -2.35], [0.5, -3.0],
-    [-0.5, -3.0], [-2.35, -2.35], [-2.35, -3.1], [-0.5, -4.5],
-  ], 0.20);
-
-  // Fin: single, swept, with the rudder implied by the trailing kink.
-  const finPts = [[-3.4, 0], [-5.9, 0], [-6.3, 1.5], [-4.3, 2.9], [-3.4, 2.9]];
-  const finPos = [], finIdx = [];
-  for (const [z, y] of finPts) finPos.push(0.11, y, -z);
-  for (const [z, y] of finPts) finPos.push(-0.11, y, -z);
-  const fn = finPts.length;
-  for (let i = 1; i < fn - 1; i++) { finIdx.push(0, i, i + 1); finIdx.push(fn, fn + i + 1, fn + i); }
-  for (let i = 0; i < fn; i++) {
-    const j = (i + 1) % fn;
-    finIdx.push(i, fn + i, j); finIdx.push(j, fn + i, fn + j);
-  }
-  const fin = new THREE.BufferGeometry();
-  fin.setAttribute('position', new THREE.Float32BufferAttribute(finPos, 3));
-  fin.setIndex(finIdx);
-  fin.computeVertexNormals();
-
-  _geom = {
-    fuse, wing, canard, fin,
-    nose: new THREE.ConeGeometry(0.42, 2.4, 8).rotateX(-Math.PI / 2).translate(0, 0, -8.1),
-    canopy: new THREE.SphereGeometry(0.52, 10, 6, 0, TAU, 0, Math.PI / 2)
-      .scale(1, 0.72, 2.5).translate(0, 0.62, -3.6),
-    intake: new THREE.BoxGeometry(0.42, 0.50, 1.8),
-    nozzle: new THREE.CylinderGeometry(0.52, 0.62, 1.0, 10).rotateX(Math.PI / 2).translate(0, 0, 6.6),
-    flame: new THREE.ConeGeometry(0.44, 3.4, 8).rotateX(Math.PI / 2).translate(0, 0, 8.6),
-    // open end aft, apex forward at the nose — the cone the shock actually makes
-    shock: new THREE.ConeGeometry(4.6, 9, 20, 1, true).rotateX(-Math.PI / 2).translate(0, 0, 0.5),
-    // a flat ribbon streaming back from a wingtip; scaled in z to lengthen
-    vapour: new THREE.PlaneGeometry(0.9, 1).rotateX(-Math.PI / 2).translate(0, 0, 0.5),
-    pylon: new THREE.BoxGeometry(0.18, 0.3, 1.6),
-    missile: new THREE.CylinderGeometry(0.11, 0.11, 2.9, 6).rotateX(Math.PI / 2),
-    strut: new THREE.CylinderGeometry(0.075, 0.075, GEAR_H, 6),
-    wheel: new THREE.CylinderGeometry(0.34, 0.34, 0.22, 10).rotateZ(Math.PI / 2),
-    roundel: new THREE.CircleGeometry(0.42, 12).rotateX(-Math.PI / 2),
-  };
-  return _geom;
-}
-
-// Czech Air Force grey, with the red of the roundel as the only warm note.
-const skinMat = new THREE.MeshLambertMaterial({ color: 0x89939d, flatShading: true });
-const skinDark = new THREE.MeshLambertMaterial({ color: 0x626d78, flatShading: true });
-const glassMat = new THREE.MeshPhongMaterial({ color: 0x173149, shininess: 90,
-  transparent: true, opacity: 0.88 });
-const metalMat = new THREE.MeshLambertMaterial({ color: 0x444a51, flatShading: true });
-const roundelMat = new THREE.MeshBasicMaterial({ color: 0xb03a3a, toneMapped: false });
-const flameMat = new THREE.MeshBasicMaterial({ color: 0xffb454, transparent: true,
-  opacity: 0.85, toneMapped: false, depthWrite: false });
+const shockGeo = new THREE.ConeGeometry(4.6, 9, 20, 1, true).rotateX(-Math.PI / 2).translate(0, 0, 0.5);
+const vapourGeo = new THREE.PlaneGeometry(0.9, 1).rotateX(-Math.PI / 2).translate(0, 0, 0.5);
 // vapour, not fire: white, thin, lit from nowhere, and visible from inside as
 // well as out (the chase camera sits behind the open end of the cone)
 const shockMat = new THREE.MeshBasicMaterial({ color: 0xeaf2ff, transparent: true,
@@ -213,60 +90,13 @@ const vapourMat = new THREE.MeshBasicMaterial({ color: 0xf2f6ff, transparent: tr
   opacity: 0, side: THREE.DoubleSide, depthWrite: false, toneMapped: false });
 
 export function makeFighterMesh() {
-  const g = fighterGeom();
-  const group = new THREE.Group();
-  const body = new THREE.Group();
-  group.add(body);
-
-  const hull = new THREE.Mesh(g.fuse, skinMat);
-  hull.castShadow = true;
-  const wing = new THREE.Mesh(g.wing, skinMat);
-  wing.castShadow = true;
-  wing.position.y = -0.18;
-  const canard = new THREE.Mesh(g.canard, skinDark);
-  canard.position.y = 0.30;
-  body.add(hull, wing, canard,
-    new THREE.Mesh(g.nose, skinMat),
-    new THREE.Mesh(g.canopy, glassMat),
-    new THREE.Mesh(g.fin, skinMat),
-    new THREE.Mesh(g.nozzle, metalMat));
-
-  for (let i = -1; i <= 1; i += 2) {            // side intakes under the canards
-    const k = new THREE.Mesh(g.intake, skinDark);
-    k.position.set(i * 0.86, -0.16, -2.2);
-    body.add(k);
-    const p = new THREE.Mesh(g.pylon, skinDark); // wing pylon + a missile on it
-    p.position.set(i * 2.6, -0.42, 3.4);
-    const m = new THREE.Mesh(g.missile, metalMat);
-    m.position.set(i * 2.6, -0.72, 3.0);
-    body.add(p, m);
-    const r = new THREE.Mesh(g.roundel, roundelMat);  // roundel on each wing
-    r.position.set(i * 2.5, 0.02, 4.2);
-    body.add(r);
-  }
-
-  // Landing gear: one nose leg, two mains. Retracted by hiding the group —
-  // at 2 000 km/h nobody is counting the doors.
-  const gear = new THREE.Group();
-  for (const [gx, gz] of [[0, -4.2], [-1.5, 1.5], [1.5, 1.5]]) {
-    const s = new THREE.Mesh(g.strut, metalMat);
-    s.position.set(gx, -GEAR_H / 2, gz);
-    const w = new THREE.Mesh(g.wheel, metalMat);
-    w.position.set(gx, -GEAR_H, gz);
-    gear.add(s, w);
-  }
-  body.add(gear);
-
-  // Afterburner plume — invisible until the burner lights.
-  const burner = new THREE.Mesh(g.flame, flameMat);
-  burner.visible = false;
-  body.add(burner);
-
+  const model = gripen();
+  const { group, body } = model;
   // The shock cone: a vapour collar that flares off the airframe as it goes
   // through Mach 1. Real ones are a condensation cloud in the low-pressure
   // region behind the shock, which is why this is a cone opening BACKWARDS
   // from the nose and not a ring around it — and why it lasts under a second.
-  const shock = new THREE.Mesh(g.shock, shockMat);
+  const shock = new THREE.Mesh(shockGeo, shockMat.clone());
   shock.visible = false;
   body.add(shock);
 
@@ -277,7 +107,7 @@ export function makeFighterMesh() {
   // without the shared-material trick fighting the shock cone.
   const vapour = [];
   for (const side of [-1, 1]) {
-    const v = new THREE.Mesh(g.vapour, vapourMat.clone());
+    const v = new THREE.Mesh(vapourGeo, vapourMat.clone());
     v.position.set(side * 4.1, -0.16, 4.6);
     v.visible = false;
     body.add(v);
@@ -285,7 +115,7 @@ export function makeFighterMesh() {
   }
 
   group.userData.kind = 'fighter';
-  return { group, body, gear, burner, shock, vapour };
+  return { ...model, shock, vapour };
 }
 
 // Where the pilot sits, in the airframe's local frame — under the canopy, on
@@ -300,6 +130,7 @@ export class Fighter {
   constructor(scene, x, z, heading = 0, world = null) {
     this.scene = scene;
     const m = makeFighterMesh();
+    this.model = m;
     this.mesh = m.group;
     this._body = m.body;
     this._gear = m.gear;
@@ -486,7 +317,7 @@ export class Fighter {
     this.mesh.rotation.y = this.heading;
     this._body.rotation.x = this.pitch;
     this._body.rotation.z = this.roll;
-    this._gear.visible = !this.airborne || this.y - ground < 60;
+    this.model.animate(dt, this, this.y - ground, pIn, world);
     // the shock cone blooms and fades over ~0.7 s, growing as it goes
     if (this.shockT > 0) {
       this.shockT = Math.max(0, this.shockT - dt);
@@ -511,10 +342,13 @@ export class Fighter {
     if (ab) {
       const k = 0.7 + (this.throttle - AB_GATE) / (1 - AB_GATE) * 0.5;
       this._burner.scale.set(1, 1, k);
-      this._burner.material.opacity = 0.55 + 0.3 * Math.sin(performance.now() * 0.05);
+      this._burner.material.opacity = 0.91 + 0.07 * Math.sin(performance.now() * 0.03);
     }
   }
 
   /** Park it (main.js does this when the player walks away). */
-  dispose() { this.scene.remove(this.mesh); }
+  dispose() {
+    this.scene.remove(this.mesh);
+    for (const mesh of [this._burner, this._shock, ...this._vapour]) mesh.material.dispose();
+  }
 }

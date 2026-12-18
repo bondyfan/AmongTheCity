@@ -47,8 +47,7 @@ import { updateMiru, miruLight } from './miru-material.js';
 import { makeSky, updateSky, todClock, EXPOSURE_DAY } from './sky.js';
 import { Minimap } from './minimap.js';
 import { initAudio, audioGraph, sfx, sfxOr, sfxAt, setListener, setVolume,
-  heliStart, heliStop, heliSet, jetStart, jetStop, jetSet,
-  windStart, windStop, windSet, windLoad,
+  aircraftAudio,
   ambientStart, nearbyTrafficHum } from './audio.js';
 import { listenerProbe } from './indoor-audio.js';
 import { carStart, carStop, carDrive, carAudioFrame, carAudioState, carHorn } from './caraudio.js';
@@ -604,14 +603,10 @@ let camNear = CAM_NEAR;
 const FP_HIDE_LAYER = 2;   // nothing else in the project uses layers at all
 let _selfHidden = false;
 
-// The car whose seat the local eye sits in. game.car is only ever set for the
-// driver, so a front passenger riding along with somebody else at the wheel
-// resolves through player.inCar instead — a heli seat is a different anchor
-// set and a different framing job, so it is refused here.
+// Aircraft carry a permanent cockpit on their tilting body.
+let headYaw = 0;
 function fpVehicle() {
-  if (game.car) return game.car;
-  const v = player?.inCar;
-  return v && v.rotorSpeed === undefined ? v : null;
+  return game.car ?? player?.inCar ?? null;
 }
 
 // Re-derived from live state every frame rather than latched, so anything that
@@ -759,7 +754,8 @@ function updateCamera(dt) {
   const eyeInside = home?.inside && !home.chase && !fpCar && !game.car && !player.inCar;
   fpHideSelf(!!fpCar || eyeInside);
   // the cabin is in for the driver's eyes, and for as long as a door stands open
-  fpCabin(fpCar ?? player?.doorCar ?? null);
+  const cockpit = fpCar && (fpCar.rotorSpeed !== undefined || fpCar.reheat !== undefined);
+  fpCabin(cockpit ? null : fpCar ?? player?.doorCar ?? null);
   if (eyeInside) {
     // Stay on the player's side of the door in small lobbies and on turns.
     // Pitch zero in this view corresponds to the normal walking camera.
@@ -769,6 +765,24 @@ function updateCamera(dt) {
     return;
   }
 
+  if (cockpit) {
+    const a = localSeatAnchor(fpCar, player.seat ?? 0);
+    headYaw = THREE.MathUtils.clamp(headYaw - drag.x * sens, -1.92, 1.92);
+    if (!input.mouse.right && performance.now() * .001 - _lastLookT > 1.6)
+      headYaw *= Math.exp(-dt * 4);
+    camYaw = fpCar.heading + headYaw;
+    const body = fpCar._body;
+    const jet = fpCar.rotorSpeed === undefined;
+    camera.position.set(a.x, a.y + (jet ? .765 : .79), a.z - .09);
+    body.localToWorld(camera.position);
+    body.getWorldQuaternion(camera.quaternion);
+    camera.rotateY(headYaw);
+    camera.rotateX(fpPitch - (jet ? .105 : .16));
+    camInit = true;
+    camShake();
+    applyLens(dt, jet ? 77 : 74, FP_NEAR);
+    return;
+  }
   if (fpCar) {
     const c = fpCar;
     const free = !input.mouse.right && performance.now() * .001 - _lastLookT > 1.6;
@@ -1509,8 +1523,7 @@ input.onKey('KeyE', () => {
     game.jet.throttle = 0;
     game.jet = null;
     $id('speedo').classList.add('hidden');
-    jetStop?.();
-    windStop?.();
+    fpView = false;
     sfx('door_open', 0.7);
     player.beginExit({ onOut: () => sfx('door_close', 0.8) });
   } else if (game.heli) {
@@ -1519,7 +1532,7 @@ input.onKey('KeyE', () => {
     claimHeli(game.heli, false);   // the machine is free again — tell the room
     game.heli = null;
     $id('speedo').classList.add('hidden');
-    heliStop?.();
+    fpView = false;
     sfx('door_open', 0.7);
     player.beginExit({ onOut: () => sfx('door_close', 0.8) });
   } else if (player.inCar) {
@@ -1556,8 +1569,6 @@ input.onKey('KeyE', () => {
         // of a machine nobody got into is worse than the race it prevents.
         claimHeli(heli, true);
         $id('speedo').classList.remove('hidden');
-        sfx('heli_start', 0.75);
-        heliStart?.();
       },
     });
   } else if ((jetNear = nearestParked(fighters, player.pos.x, player.pos.z, 7))) {
@@ -1570,9 +1581,6 @@ input.onKey('KeyE', () => {
         game.jet = jetNear;
         jetThrottle = 0;               // every flight starts at idle
         jetWasAir = false; jetBraking = false;
-        sfx('jet_start', 0.8);
-        jetStart?.();
-        windStart?.();
         $id('speedo').classList.remove('hidden');
         ui_hint('W = tah (Shift forsáž) · ↓ vzlet · ←→ náklon · mezerník brzdy');
       },
@@ -1913,7 +1921,7 @@ input.onKey('KeyC', () => {
   // window at a hard 100°, with the auto-recentre unable to help while parked
   // (it only runs above 1.5 m/s). Snapping to the heading costs nothing: the
   // head is an offset from the nose in this mode, and zero is its home.
-  if (fpView) { fpPitch = 0; camYaw = v.heading; }
+  if (fpView) { fpPitch = headYaw = 0; camYaw = v.heading; }
 });
 
 // world-space seat anchor for the net layer (window.__atc is built at the
@@ -2727,8 +2735,9 @@ async function initDev() {
           const sz = player.pos.z - Math.cos(h0) * d;
           if (kind === 'heli') {
             const ground = world.heightAt(sx, sz);
-            scene.add(makeHelipad(sx, sz, ground));
-            const h = new Helicopter(scene, sx, sz, h0 + Math.PI, world);
+            const pad = makeHelipad(sx, sz, ground);
+            scene.add(pad);
+            const h = new Helicopter(scene, sx, sz, h0 + Math.PI, world, pad);
             helis.push(h);
             ui_hint?.('🚁 vrtulník před tebou');
           } else {
@@ -4300,9 +4309,6 @@ function stepGame(dt) {
       brake: k.has('Space') ? 1 : 0,
     }, world);
     player.update(dt, { input, camYaw, world });   // stays glued to the cockpit
-    jetSet?.(jetThrottle, Math.min(1, jet.speed / 690), jet.reheat);
-    windSet?.(jet.speed);
-    windLoad?.(jet.gLoad ?? 0);
     // aircraft.js owns "am I supersonic" so the bang and the vapour cone are
     // one event; this just plays the bang. Loud, because it is competing with
     // an afterburner four metres away.
@@ -4312,7 +4318,7 @@ function stepGame(dt) {
     if (jetWasAir && !jet.airborne) sfx('tyre_touchdown', Math.min(1, jet.speed / 90));
     jetWasAir = jet.airborne;
     if (!jet.airborne && k.has('Space') && jet.speed > 14) {
-      if (!jetBraking) { jetBraking = true; sfx('jet_brake', 0.85); }
+      jetBraking = true;
     } else jetBraking = false;
   } else if (game.heli) {
     // WASD flies the machine, the ARROWS work the collective and the pedals.
@@ -4330,8 +4336,6 @@ function stepGame(dt) {
     };
     game.heli.update(dt, ctl, world);
     player.update(dt, { input, camYaw, world });   // stays glued to the cabin
-    heliSet?.(Math.min(1, (game.heli.rotorSpeed ?? 0) / 60),
-      Math.min(1, Math.hypot(game.heli.vx ?? 0, game.heli.vz ?? 0) / 62));
   } else if (game.car) {
     const ctl = carControls(input, career.throttle);
     driveStep(game.car, ctl, dt, world, _crashList());
@@ -4441,8 +4445,15 @@ function stepGame(dt) {
   peds.update(dt, focus);
   streetLife?.update(dt, focus, view, game.car, peds.cars);   // after the crowd: dogs and prams follow their people
   if (cyclists) { cyclists.setViewer(view); cyclists.update(dt, focus); }   // after the crowd: its crossers list is theirs too
-  for (const h of helis) if (h !== game.heli) h.update(dt, { pitch: 0, roll: 0, yaw: 0, lift: 0 }, world);
-  for (const j of fighters) if (j !== game.jet) j.update(dt, { throttle: 0 }, world);
+  const lowAircraft = getSettings().preset === 'low';
+  for (const h of helis) {
+    h.model.quality(lowAircraft);
+    if (h !== game.heli) h.update(dt, null, world);
+  }
+  for (const j of fighters) {
+    j.model.quality(lowAircraft);
+    if (j !== game.jet) j.update(dt, null, world);
+  }
   // There are machines at two airports now, but everything downstream — the
   // E hint, the map icon, the net layer's seat anchor — means "the helicopter
   // I am dealing with". Keep that pointing at the one being flown, else the
@@ -4519,6 +4530,7 @@ function stepGame(dt) {
   skids?.update(dt, game.car ?? null, world);
 
   updateCamera(dt);
+  aircraftAudio(game.jet ?? game.heli, fpView, camera, net?.remotes, jetBraking);
   // The city talks AFTER the camera, and that is not a preference. Bubbles are
   // screen-referred sprites scaled off view distance, so a chatter pumped from
   // its natural home next to peds.update() would size and fade every bubble

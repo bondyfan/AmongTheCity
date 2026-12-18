@@ -240,6 +240,7 @@ export function makeGhostCars(vehicles) {
   function disposeMesh(r) {
     if (!r.mesh) return;
     scene?.remove(r.mesh);
+    r.heli?.model.release();
     r.mesh.traverse?.((o) => {
       if (!o.userData?.ghostOwned) return;
       o.geometry?.dispose?.();
@@ -539,17 +540,7 @@ export function makeGhostCars(vehicles) {
         // rotors: a parked-looking disc over a machine in flight is the one
         // thing that makes a helicopter read as a prop rather than a vehicle
         const spin = Math.abs(mv) > 0.2 || Math.abs(r.sp) > 0.2 ? 42 : 18;
-        if (r.heli._rotor) r.heli._rotor.rotation.y += spin * dt;
-        if (r.heli._tail) r.heli._tail.rotation.x += spin * 1.6 * dt;
-        // …and the blade→disc swap the real machine does at BLUR_W (40 rad/s).
-        // Helicopter.update() owns that line and a ghost never runs update(),
-        // so a peer in flight used to show two discrete blades ticking round
-        // 0.7 rad a frame — the exact strobe the disc exists to hide.
-        const blur = spin >= 40;
-        if (r.heli._blades && r.heli._blades.visible === blur) {
-          r.heli._blades.visible = !blur;
-          if (r.heli._disc) r.heli._disc.visible = blur;
-        }
+        r.heli.model.spin(dt, spin / 62);
         r.heli.x = r.rx; r.heli.y = r.ry; r.heli.z = r.rz; r.heli.heading = r.rh;
       }
       // the boardable face of it, on the pose just drawn
