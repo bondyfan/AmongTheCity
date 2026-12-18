@@ -120,3 +120,39 @@ test('a highway shoulder stays bare while the bank keeps its grass', () => {
   grass.clearTile(1, 0, 120);
   assert.equal(grass.heightAt(50, 68), -1);
 });
+
+test('both I/37 carriageways pass under the parapet and between the abutments', () => {
+  const keys = [[18, -99], [19, -99], [19, -100], [18, -100]];
+  for (const worker of [false, true]) {
+    const meshes = [];
+    for (const [cx, cz] of keys) {
+      let group;
+      if (worker) {
+        const spec = structuredClone(chunkSpec(world, cx, cz, 'full', null).spec);
+        setStreetCity(null);
+        try {
+          const a = applySpec(spec, {});
+          group = withJunctions(a.junctions, a.clusters, () => buildChunkMeshes(a.city, cx, cz, a.mats, 'full'));
+        } finally { setStreetCity(city); }
+      } else group = buildChunkMeshes(city, cx, cz, mats, 'full');
+      group.updateMatrixWorld(true);
+      meshes.push(...group.children.filter(o => o.geometry?.attributes.surf));
+    }
+    const cast = (x, y, z, dx, dz, length) => {
+      const ray = new Raycaster(new Vector3(x, y, z), new Vector3(dx, 0, dz).normalize(), 0, length);
+      return ray.intersectObjects(meshes, false)[0]?.distance;
+    };
+    for (const x of [2306.7, 2315.8]) {
+      const z = x < 2310 ? -11873.6 : -11867.3;
+      for (const d of [-3, 0, 3]) for (const h of [231.7, 233, 235]) {
+        const hit = cast(x - 2.8 + .89 * d, h, z + 5.34 + .46 * d, .46, -.89, 15);
+        assert.equal(hit, undefined, 'obstacle across I/37 at ' + [x, d, h, worker]);
+      }
+    }
+    for (const [x, z] of [[2298.4, -11884.9], [2329.6, -11867.9]]) {
+      const dx = x - 2313, dz = z + 11875.2, L = Math.hypot(dx, dz);
+      const hit = cast(2313, 234.8, -11875.2, dx, dz, L + 1);
+      assert.ok(Math.abs(hit - L) < .3, 'unsupported end ' + [x, z, hit, L, worker]);
+    }
+  }
+});

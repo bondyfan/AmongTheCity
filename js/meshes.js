@@ -100,11 +100,11 @@ import { onMiru } from './miru.js';
 import { mwPainted, motorwayPaint } from './mwpaint.js';
 import { cwOf, osmBarrierReplaced, mwPierStations, BRIDGE_KERB as MW_BRIDGE_KERB, BRIDGE_IN as MW_BRIDGE_IN } from './mwplan.js';
 import { motorwayDressInto } from './mwdress.js';
-import { roadsideLevel, wallRoads } from './mwroadside.js';
+import { bridgeParapet, roadsideLevel, wallRoads } from './mwroadside.js';
 import { motorwayTallInto } from './mwtall.js';
 import { endsIndex } from './lanes.js';
 import { motorwayVerge, cutRects } from './mwground.js';
-import { capOffset } from './roadlevels.js';
+import { capOffset, surfaceCell } from './roadlevels.js';
 
 // geometry dimensions (meters) — construction sizes, not art direction
 const CAP_SEGS = 8;                                  // endpoint disc fan
@@ -2038,7 +2038,7 @@ function supportFloor(cell, x, z, terrain) {
   return g;
 }
 
-function bridgeSupports(sink, f, fr, ys, hw, cell, grid, slim) {
+function bridgeSupports(sink, f, fr, ys, hw, cell, grid, slim, city) {
   if (!grid) return;
   // What the abutments and piers stand on is the ground as it is DRAWN (the
   // chunk's, js/drawnground.js). Asked of the height grid, the cutting of a
@@ -2054,6 +2054,37 @@ function bridgeSupports(sink, f, fr, ys, hw, cell, grid, slim) {
   const clear = new Float32Array(n), gnd = new Float32Array(n);
   for (let i = 0; i < n; i++) { gnd[i] = supportFloor(cell, q[i][0], q[i][1], terrain); clear[i] = ys[i] - drop - gnd[i]; }
   sink.at(SURF.concrete);
+  // A dual carriageway can cut the ground back past both ends of a
+  // roundabout bridge. A high end joined to a bank needs a bearing too.
+  if (f.rb && city) for (const i of [0, n - 1]) {
+    const j = i ? i - 1 : 1;
+    if (clear[i] < PIER_OPEN || clear[j] < PIER_OPEN) continue;
+    const [x, z] = q[i], near = surfaceCell(city, x, z);
+    if (!near?.roads.some(r => r.rb && !r.br && r.p.some(p => p[0] === x && p[1] === z))) continue;
+    const L = Math.hypot(q[j][0] - x, q[j][1] - z);
+    const dx = (q[j][0] - x) / L, dz = (q[j][1] - z) / L;
+    const width = hw - .12;
+    // Keep the entire footing outside the lower roads and tracks.
+    const blocked = [...near.roads, ...(near.rails ?? [])].some(r => {
+      if (r === f || !r.p || (r.d && r.p.some(p => p[0] === x && p[1] === z))) return false;
+      const gap = (r.w ?? 5) / 2 + 1;
+      for (let k = 1; k < r.p.length; k++) {
+        const [ax, az] = r.p[k - 1], [bx, bz] = r.p[k];
+        if (distPointToSegment(x, z, ax, az, bx, bz, null) < width + gap) return true;
+      }
+      return false;
+    });
+    if (blocked) continue;
+    const top = ys[i] - drop + .02, bottom = gnd[i] - .55;
+    const a = [x - dz * width, z + dx * width], b = [x + dz * width, z - dx * width];
+    wallQuad4(sink, ...a, ...b, top, top, bottom, bottom, dx, dz, cr, cg, cb);
+    for (const sign of [-1, 1]) {
+      const [ax, az] = sign > 0 ? a : b;
+      const bx = ax - 3 * dx, bz = az - 3 * dz;
+      wallQuad4(sink, ax, az, bx, bz, top, top, bottom, bottom,
+        -dz * sign, dx * sign, cr, cg, cb);
+    }
+  }
   // abutments: the low ends are walled in, both faces, and closed off across
   // the deck where the open span begins
   for (let i = 0; i < n - 1; i++) {
@@ -2654,7 +2685,7 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
   if (!capOff(0)) capDisc(sink, q[0][0], ys[0], q[0][1], hw, cr, cg, cb, f, s0, terrain);
   if (!capOff(q.length - 1)) capDisc(sink, q[q.length - 1][0], ys[q.length - 1], q[q.length - 1][1], hw, cr, cg, cb, f, s0 + len, terrain);
   if (cleared) for (let j = caps + 1; j < sink.ln.length; j += 2) sink.ln[j] = -.5;
-  if (bridge && !landmarkBridge(f)) bridgeSupports(sink, f, fr, ys, hw, cell, terrain, isFoot);
+  if (bridge && !landmarkBridge(f)) bridgeSupports(sink, f, fr, ys, hw, cell, terrain, isFoot, city);
   if (faced) {
     // the embankment's own slope, down to the ground drawn beside it, and
     // nothing where the edge lies on a sibling carriageway's deck
@@ -5422,6 +5453,7 @@ function barrierInto(sink, f, grid, city, terrain = grid) {
   const r = _c.r, g = _c.g, b = _c.b;
   const balustrade = rasinovoParapet(f);
   const roads = f.k === 'noise' ? wallRoads(city, f) : null;
+  const spans = f.k === 'guard' ? wallRoads(city, f) : null;
   const base = (x, z, tx, tz) => roads?.size
     ? roadsideLevel(roads, x, z, tx, tz, grid) : terrain.heightAt(x, z);
   const mark = sink.mark();
@@ -5437,6 +5469,9 @@ function barrierInto(sink, f, grid, city, terrain = grid) {
       const t0 = k / n, t1 = (k + 1) / n;
       const x0 = ax + (bx - ax) * t0, z0 = az + (bz - az) * t0;
       const x1 = ax + (bx - ax) * t1, z1 = az + (bz - az) * t1;
+      // The deck supplies this part of the guard, including its posts.
+      // Duplicating it at terrain height would fence the road below.
+      if (spans?.size && bridgeParapet(spans, (x0 + x1) / 2, (z0 + z1) / 2, ux, uz)) continue;
       let g0 = base(x0, z0, ux, uz) - 0.1, g1 = base(x1, z1, ux, uz) - 0.1;
       let h0 = g0 + H, h1 = g1 + H;
       // A RETAINING wall holds ground up: it stands from the low side's
@@ -5471,6 +5506,7 @@ function barrierInto(sink, f, grid, city, terrain = grid) {
       for (let k2 = 0; k2 <= np; k2++) {
         const t = np ? k2 / np : 0;
         const x2 = ax + (bx - ax) * t, z2 = az + (bz - az) * t;
+        if (spans?.size && bridgeParapet(spans, x2, z2, ux, uz)) continue;
         const gy = base(x2, z2, ux, uz) - 0.1;
         const w = 0.05;
         for (const [ox, oz] of [[ux, uz], [-uz, ux]]) {
