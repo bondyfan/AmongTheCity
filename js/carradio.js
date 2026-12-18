@@ -1,10 +1,13 @@
 import { placement, RANGE, speakers } from './radiospeakers.js';
 
 // Direct, listener-initiated MP3 streams. No relays, recordings or prefetch.
-// Fixed output trims soften the measured step between the two broadcasters.
+// Fixed output trims soften the measured steps between broadcasters.
+// https://fajnradio.cz/ and https://www.evropa2.cz/live
 // https://oocradio.com/resources
 // https://www.omeradio.com/public/about/how-to-listen
 export const STATIONS = [
+  { name: 'Fajn rádio', url: 'https://ice.abradio.cz/fajn128.mp3', trim: .65 },
+  { name: 'Evropa 2', url: 'https://playerservices.streamtheworld.com/api/livestream-redirect/EVROPA2.mp3', trim: .6 },
   { name: 'OOC Radio', url: 'https://radio.oocradio.com/', trim: .44 },
   { name: 'OME Radio', url: 'https://nexus.omeradio.com/listen/omeradio/radio.mp3', trim: .70 },
 ];

@@ -56,6 +56,25 @@ test('no streaming on entry, power releases the only stream even if a late event
   assert.equal(streams.length, 1);
 });
 
+test('power starts Fajn rádio, one step tunes Evropa 2, and the presets wrap both ways', t => {
+  const { radio, streams, tick } = receiver(t);
+  radio.command(car, 'power');
+  assert.equal(radio.station.name, 'Fajn rádio');
+  assert.equal(streams[0].src, 'https://ice.abradio.cz/fajn128.mp3');
+  radio.command(car, 'next');
+  tick(100);
+  assert.equal(radio.station.name, 'Evropa 2');
+  assert.equal(streams[1].src, 'https://playerservices.streamtheworld.com/api/livestream-redirect/EVROPA2.mp3');
+  for (const name of ['OOC Radio', 'OME Radio', 'Fajn rádio']) {
+    radio.command(car, 'next');
+    tick(100);
+    assert.equal(radio.station.name, name);
+  }
+  radio.command(car, 'prev');
+  tick(100);
+  assert.equal(radio.station.name, 'OME Radio');
+});
+
 test('rapid station changes coalesce and cannot wake an old decoder', t => {
   const { radio, streams, tick } = receiver(t);
   radio.command(car, 'power');
