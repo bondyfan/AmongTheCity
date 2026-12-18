@@ -89,7 +89,6 @@ function lobby() {
         p.card.querySelector('button').focus({ preventScroll: true });
     }
     window.addEventListener('focus', restoreFocus);
-    window.addEventListener('blur', leaveForGoogle);
     p.root.classList.add('atc-cities', 'atc-lobby');
     p.card.setAttribute('aria-label', 'Multiplayer');
     const page = el('div', 'mp-page'), note = el('div', 'mp-note');
