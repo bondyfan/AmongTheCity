@@ -3348,12 +3348,10 @@ function applySettings(s, key) {
     if (!chatter.enabled) chatter.silence();
   }
   if (chatBubbles) chatBubbles.enabled = s.chatBubbles !== false;
-  // interiors are a live toggle: switching them off sheds every un-shot
-  // building's rooms on the next scan, and keeps the wrecks. buildingR is the
-  // "Dohlednost budov" knob — how far out the box shells (real windows, brand
-  // signage) exist; past it the flat chunk facade takes over.
+  // Every quality level supports entering buildings. The old saved switch
+  // now chooses whether to prepare rooms before the player approaches.
   if (world?.interiors) {
-    world.interiors.enabled = s.interiors !== false;
+    world.interiors.setPrefetch(s.interiors !== false);
     world.interiors.drawR = s.buildingR ?? 160;
   }
   // …and how much sky. setDist rebuilds the field, so it no-ops on a repeat.
@@ -3408,11 +3406,7 @@ function applySettings(s, key) {
     trees?.setQuality(s);
     if (recipeChanged && (key === undefined || ['ortho', 'preset'].includes(key))) {
       world.rebuildAll();
-      // …and the SHELLS, which are what you are actually looking at within the
-      // interior draw radius. Rebuilding only the chunk meshes left every
-      // nearby building exactly as it was, which is why the toggle read as
-      // doing nothing at all.
-      world.interiors?.rebuildModels?.();
+      // Ortho changes only the ground. Keep the occupied floor and lift.
     }
   }
 }

@@ -1389,7 +1389,8 @@ function edgeFrame(ring, sgn, i) {
 // paint instead of appearing beside it. The slab top sits 2 cm under the room
 // floor so the two never share a plane; the rail is `weak`, the first thing a
 // blast throws off, exactly like the atrium railings.
-function emitBalconies(out, plan, rows) {
+export function emitBalconies(out, plan, rows = plan.rows) {
+  if (plan.use !== 'flats' || plan.nova || plan.storeys < 2 || !rows?.balc) return;
   const ring = plan.ring, sgn = polygonArea(ring) > 0 ? 1 : -1;
   const wall = wallHexOf(plan), id = plan.id;
   const railC = RAIL_CS[Math.floor(rnd(plan._cz ? styleSeed(plan) : id, 87) * RAIL_CS.length) % RAIL_CS.length];
@@ -1496,9 +1497,7 @@ function emitFacadeExtras(out, plan) {
   // Panelák balconies, wherever the facade row says there are loggia bays. The
   // old gate was the OSM type `panel` (which no tile ever carries) or six
   // storeys; the typology knows a slab when it sees one.
-  const rows = rowsOf(plan);
-  if (use === 'flats' && !plan.nova && plan.storeys >= 2 && rows.balc)
-    emitBalconies(out, plan, rows);
+  emitBalconies(out, plan, rowsOf(plan));
   // (The hash-picked cornice and plinth strips that used to follow here are
   // gone: the plinth is painted into the ground-floor row and the cornice is
   // the roof's frieze now, in BOTH tiers, where the strips existed only up

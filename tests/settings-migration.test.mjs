@@ -98,3 +98,10 @@ test('a fresh install has everything that was asked to be on by default', async 
     assert.equal(S[k], true, `${k} is off on a fresh install`);
   assert.ok(S.peds > 0, 'no pedestrians on a fresh install');
 });
+
+test('low and old custom saves keep economy streaming while the other presets preload', async () => {
+  for (const [preset, interiors] of [['low', false], ['custom', false], ['medium', true], ['high', true]]) {
+    const s = await loadWith({ preset, v: 2, interiors: false });
+    assert.equal(s.interiors, interiors, preset);
+  }
+});

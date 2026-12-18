@@ -4,6 +4,9 @@
 // keeping the ones a missile has touched forever (a wrecked building that heals
 // itself when you look away is worse than no destruction at all):
 //
+//   STREET (no prefetch) keeps the city walls and adds one batch of doors
+//   and balconies. Only a pedestrian approaching an entrance needs a model.
+//
 //   SHELL — within `drawR` (a settings knob, default 160 m), in EVERY mode:
 //     just the outer wall with its real window openings, the roof and the brand
 //     signage. A few hundred boxes, no rooms, no people. This is what stops a
@@ -28,6 +31,7 @@
 // swap is a change of representation and not of appearance; and because they
 // carry real window openings, you can see into the rooms from the street.
 
+import { streetFront } from './street-front.js';
 import { PanelVisit } from './panel-visit.js';
 import { PanelHouse } from './panel-house.js';
 import { traceModels } from './interior-ray.js';
@@ -35,7 +39,7 @@ import { onMiru } from './miru.js';
 import { chunkKey, pointInPolygon } from './geo.js';
 import { groundFor } from './terrain.js';
 import { CHUNK, INTERIOR, PLAYER_SCALE } from './config.js';
-import { buildingPlan, hasInterior, entranceOf, planToWorld } from './interiors.js';
+import { buildingPlan, hasInterior, streetPlan, planToWorld } from './interiors.js';
 import { landmarkOf } from './landmarks.js';
 import { BuildingModel, Debris, Dust } from './destructible.js';
 import { buildingWallHex, facadeCells, roofGeometry } from './meshes.js';
@@ -44,6 +48,9 @@ import { archetypeAt } from './people.js';
 import { sfxAt } from './audio.js';   // safe headless — no-op without an AudioContext
 
 const I = INTERIOR;
+// Start preparing the lobby a full second before a sprint reaches the door.
+// A wider release radius avoids rebuilding it when pacing on the pavement.
+const ENTER_R = 12, LEAVE_R = 23;
 const MAX_OCCUPANTS = 90;       // citizens indoors across the whole city
 const OCC_SPEED = 1.05, OCC_FLEE = 4.6;
 const LEDGE_R = 1.5;            // how far a falling person reaches for an edge
@@ -76,7 +83,8 @@ export class Interiors {
     this.scene = scene;
     this.city = city;
     this.world = world;
-    this.enabled = true;                  // settings: "Interiéry budov"
+    this.prefetch = true;
+    this.exteriors = new Map();           // street details on the existing chunk mesh
     this.drawR = I.drawR;                 // settings: "Dohlednost budov" — main
                                           // assigns it straight from applySettings
     this.models = new Map();              // building _id → BuildingModel
@@ -126,6 +134,12 @@ export class Interiors {
     // most of the "posekává se to při rychlé jízdě" that wasn't the chunk
     // streamer's own atomic builds.
     const t0 = performance.now();
+    // A ground or LOD rebuild may temporarily remove an entire city chunk.
+    // Never draw its attachments in mid-air while its walls are missing.
+    if (this.world.built) for (const front of this.exteriors.values()) {
+      const mesh = front.batch.meshes.paint;
+      if (mesh) mesh.visible = !!this.world.built.get(front.f._home);
+    }
     this._stepShellQ();
     this._drainChunks(1);
     // ...and the rooms and the residents, which used to be built whole inside
@@ -141,23 +155,13 @@ export class Interiors {
     if (this._scanT > 0) return;
     this._scanT = 1 / Math.max(1, I.buildPerSec) * 2;
 
-    // interiors switched off: keep the wrecks (they are the player's own doing)
-    // and shed everything else
-    if (!this.enabled) {
-      this._shellQ = null; this._shellPending?.clear();
-      this._dropFullQ();
-      for (const [id, m] of this.models) if (!m.damaged) this._drop(id);
-      this._flushChunks();
-      return;
-    }
-
     // candidates: every mapped building whose bbox comes inside the shell
     // radius. The chunk index lists a feature in every cell its bbox touches,
     // so scanning ceil(shellR/CHUNK) cells each way cannot miss one. The shell
     // cap scales with the area the radius covers — a "Daleká" player buys more
     // draw calls, not more per-building cost — and is clamped so the low end
     // still dresses a street and the high end cannot eat the frame.
-    const shellR = Math.max(this.drawR, I.activateR);
+    const shellR = this._shellRadius();
     // The cap was the reason "Extrémní" felt no farther than "Střední": at 450 m
     // the radius holds ~300+ buildings and the old ceiling of 170 truncated the
     // ring around 250 m. The knob promises a distance, so the cap must scale to
@@ -186,18 +190,22 @@ export class Interiors {
 
     const keep = new Set();
     const full = new Set();
-    // The building whose DOOR you are standing at always wins a FULL slot, cap
-    // or no cap, and is built this instant rather than queued: walking up to an
-    // entrance and finding it still solid because eight other houses got there
-    // first is the one failure the player would read as "you cannot go in".
-    // (bbDist to a footprint whose door is within reach is ≤ 7, so the sorted
-    // list can stop early instead of probing every candidate on the horizon.)
+    // A door under the player's nose always wins a slot, including secondary
+    // entrances on a long block. Never prime the shared entrance cache with
+    // empty road data on a cold spawn next to the wall.
     if (onFoot) for (const [d, f] of cands) {
-      if (d > 8) break;
-      const doors = f._plan?.block?.entrances ?? [entranceOf(f, null, null)];
-      if (!doors.some(e => e && Math.hypot(e.x-focus.x, e.z-focus.z) <= 7)) continue;
+      if (d > ENTER_R) break;
+      const model = this.models.get(f._id);
+      if (model && this._stale(model)) this._drop(f._id);
+      const doors = this.exteriors.get(f._id)?.doors ?? this._doors(f);
+      if (!doors.some(e => Math.hypot(e.x - focus.x, e.z - focus.z) <= ENTER_R) &&
+          !(d === 0 && pointInPolygon(focus.x, focus.z, f.o))) continue;
       keep.add(f._id); full.add(f._id);
       this._wantFull(f, true);
+    }
+    if (!this.prefetch) {
+      this._streamStreet(cands, full, focus, onFoot, shellR);
+      return;
     }
     // Nearest first through both tiers in one pass: the closest few (on foot)
     // get rooms and people, everything else out to shellR gets the shell.
@@ -262,6 +270,10 @@ export class Interiors {
       m.populated = false;
       m._pop = null;                    // ...and nobody still on the way in
     }
+    // After turning prefetch back on, keep a street front until its shell
+    // takes over. Discard out-of-range fronts even if they never got a shell.
+    for (const [id, front] of this.exteriors)
+      if (!keep.has(id) && bbDist(front.f._bb, focus.x, focus.z) > shellR) this._dropFront(id);
     // Shed anything undamaged that has drifted out of reach — the +40 m of
     // hysteresis keeps the boundary from flickering as the player oscillates.
     // Drops are CAPPED per scan like builds: stepping off a train after 3 km
@@ -278,6 +290,65 @@ export class Interiors {
     // no flush here: the chunks these builds and drops dirtied re-mesh one
     // per frame in _drainChunks — a batch a frame or two out of date is
     // invisible, all of them in this frame was a hitch
+  }
+
+  // The saved "interiors" preference controls advance work only. Switching
+  // quality must not evict a player from a flat or reset a moving lift.
+  setPrefetch(value) {
+    if (this.prefetch === value) return;
+    this.prefetch = value;
+    this._scanT = 0;
+    this._shellQ = null;
+    this._shellPending?.clear();
+    this._fullQ = null;
+    this._fullPending?.clear();
+    this._demote = null;
+  }
+
+  _shellRadius() {
+    return this.prefetch ? Math.max(this.drawR, I.activateR) : clamp(this.drawR, 80, 160);
+  }
+
+  _cell(f) {
+    return this.city.chunkIndex.get(chunkKey(f.o[0][0], f.o[0][1]));
+  }
+
+  _doors(f) {
+    const cell = this._cell(f);
+    const p = f._plan ?? streetPlan(f, cell?.roads, cell?.buildings, 0);
+    return p.block?.entrances ?? (p.entrance ? [p.entrance] : []);
+  }
+
+  _dropFront(id) {
+    const front = this.exteriors.get(id);
+    if (!front) return;
+    front.batch.clear();
+    this.exteriors.delete(id);
+  }
+
+  _streamStreet(cands, full, focus, onFoot, radius) {
+    // Limit expensive replacements to the actual visit. Do not retain all
+    // the rooms of a neighbourhood after switching down from a high preset.
+    this._demote = [];
+    for (const [id, m] of this.models) {
+      if (m.damaged || full.has(id)) continue;
+      if (onFoot && bbDist(m.bb, focus.x, focus.z) <= LEAVE_R &&
+          this._doors(m.f).some(e => Math.hypot(e.x - focus.x, e.z - focus.z) <= LEAVE_R)) continue;
+      this._demote.push(m);
+    }
+    const terrain = this.world.terrain;
+    for (const [id, front] of this.exteriors) {
+      const f = front.f;
+      if (bbDist(f._bb, focus.x, focus.z) > radius + 16 ||
+          Math.abs(front.ground - groundFor(f, terrain)) > 0.05) this._dropFront(id);
+    }
+    // Candidates are nearest first. Refill from scratch on each scan to
+    // discard stale requests after a teleport or a fast change of direction.
+    this._shellQ = [];
+    for (const [, f] of cands) {
+      if (this.models.has(f._id) || this.exteriors.has(f._id) || full.has(f._id)) continue;
+      this._shellQ.push(f);
+    }
   }
 
   /**
@@ -297,8 +368,9 @@ export class Interiors {
    * a model at build time. Wrecks are the player's own doing and stay.
    */
   rebuildModels() {
+    for (const id of this.exteriors.keys()) this._dropFront(id);
     for (const [id, m] of this.models) if (!m.damaged) this._drop(id);
-    this._shellQ = null;
+    this._shellQ = this._demote = null;
     this._shellPending?.clear();
     this._dropFullQ();
     this._flushChunks();
@@ -322,7 +394,7 @@ export class Interiors {
     }
     // the plan wants the local roads (so the front door faces the street) and
     // the local buildings (so it is not cut into a shared party wall)
-    const cell = this.city.chunkIndex.get(chunkKey(f.o[0][0], f.o[0][1]));
+    const cell = this._cell(f);
     // the SAME ground the chunk mesh extruded this building from — see
     // terrain.groundFor. Two answers here is a building that sinks the moment
     // you walk close enough for its interior to replace the far model.
@@ -374,6 +446,7 @@ export class Interiors {
     // …and the roof the chunk mesh would have built, since the shell is about to
     // stop that mesh drawing this building at all.
     m.addRoof(roofGeometry(f, plan.top, plan.wallHex));
+    this._dropFront(f._id);
     this.hidden.add(f._id);
     this._dirtyChunk(f);
     return m;
@@ -482,15 +555,30 @@ export class Interiors {
   // builds. _model may still answer null (ground not loaded); the pending
   // mark is cleared either way, so the next scan simply re-queues it.
   _stepShellQ() {
+    // When quality changes, pair each model removal with the city's one
+    // building remesh per frame. Otherwise whole blocks vanish for a moment.
+    if (this._demote?.length && !this._dirty?.size) {
+      const m = this._demote.pop(), f = m.f;
+      if (!m.damaged && this.models.get(f._id) === m && (!m.house || m.house !== this.visit.house)) {
+        this._drop(f._id);
+        this._shellQ?.unshift(f);
+      }
+    }
     const q = this._shellQ;
-    if (!q?.length || !this.enabled) return;
-    const shellR = Math.max(this.drawR, I.activateR);
+    if (!q?.length) return;
+    const shellR = this._shellRadius();
     while (q.length) {
       const f = q.shift();
-      this._shellPending.delete(f._id);
+      this._shellPending?.delete(f._id);
       if (this.models.has(f._id)) continue;
       if (this.focus && bbDist(f._bb ??= bboxOf(f.o), this.focus.x, this.focus.z) > shellR) continue;
-      this._model(f);
+      if (this.prefetch) this._model(f);
+      else {
+        const terrain = this.world.terrain;
+        if (this.world.built && !this.world.built.get(f._home)) continue;
+        if (terrain?.ready && !terrain.ready(f.o[0][0], f.o[0][1])) continue;
+        this.exteriors.set(f._id, streetFront(this.scene, f, this._cell(f), groundFor(f, terrain)));
+      }
       break;
     }
   }
@@ -927,6 +1015,9 @@ export class Interiors {
 
   dispose() {
     for (const id of [...this.models.keys()]) this._drop(id);
+    for (const id of this.exteriors.keys()) this._dropFront(id);
+    this._shellQ = this._demote = null;
+    this._dropFullQ();
     this.visit.dispose();
   }
 }

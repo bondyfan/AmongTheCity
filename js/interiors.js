@@ -31,7 +31,7 @@
 // what makes it safe to throw an interior away and rebuild it later.
 
 import { polygonArea, distPointToSegment, pointInPolygon } from './geo.js';
-import { panelPlan } from './panel-plan.js';
+import { panelFront, panelPlan } from './panel-plan.js';
 import { region } from './regions.js';
 import { INTERIOR, INTERIOR_PALETTES } from './config.js';
 import { typologyOf, roofOf, facadeRows, litOf } from './typology.js';
@@ -1047,6 +1047,29 @@ export function storeyPlan(f, use = classify(f)) {
   return { total, usable, storeys, sH, singleVolume };
 }
 
+function isPanel(f, { use, typ, storeys, area, fr }) {
+  return CZ_SIGNS && use === 'flats' && (typ === 'panel' || f.t === 'panel' ||
+    (storeys >= 4 && (!f.r || f.r === 'flat') && area > 0.87 * fr.hu * fr.hv * 4 &&
+      (f.t === 'apartments' || f.t === 'residential')));
+}
+
+// No apartment layout, furnishing or resident work on a drive past a block.
+export function streetPlan(f, roads, neighbours, ground) {
+  const entrance = entranceOf(f, roads, neighbours);
+  const use = classify(f);
+  const y0 = ground + (f.y ?? 0);
+  const { storeys, sH } = storeyPlan(f, use);
+  const p = { entrance, use, y0, sH, storeys };
+  if (use !== 'flats') return p;
+  Object.assign(p, {
+    id: f._id, _cz: f._cz, _sq: f._sq, ring: f.o, holes: f.i, fr: frameOf(f.o),
+    typ: typologyOf(f, use), rows: facadeRows(f, use), nova: !!f._nova,
+    area: Math.abs(f._area ??= polygonArea(f.o)),
+  });
+  if (isPanel(f, p)) p.block = panelFront(p);
+  return p;
+}
+
 // ---- the plan ------------------------------------------------------------
 
 /**
@@ -1107,9 +1130,7 @@ export function buildingPlan(f, roads, neighbours, ground = 0) {
 
   // the facade rows the shell is cut from (and the far mesh is painted from)
   plan.rows = facadeRows(f, use, plan.officeVar);
-  if (CZ_SIGNS && use === 'flats' && (typ === 'panel' || f.t === 'panel' ||
-      (storeys >= 4 && (!f.r || f.r === 'flat') && area > 0.87 * fr.hu * fr.hv * 4 &&
-        (f.t === 'apartments' || f.t === 'residential'))) && panelPlan(plan)) return (f._plan = plan);
+  if (isPanel(f, plan) && panelPlan(plan)) return (f._plan = plan);
 
   // Multi-storey buildings need a way up or their upper floors are a lie.
   // If the core does not fit anywhere inside the real outline, the building

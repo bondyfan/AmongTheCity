@@ -104,16 +104,39 @@ function furnish(unit, add) {
     put(0.3 + 0.14 * Math.cos(j * 2.5), 1.09 + j * 0.023, d - 0.2, 0.09, 0.25, 0.085, 0x486736);
 }
 
-export function fittings(p, fi) {
+// Shared by the street view and the entrance of the occupied floor.
+export function entranceTrim(at, { type, ink }, w, h) {
+  const apron = type === 'tower' ? 3.8 : type === 'slab' ? 3.2 : 2.7;
+  at(0, h + 0.16, 0.64, apron, 0.14, 1.6, ink);
+  at(0, h + 0.11, 1.45, apron, 0.12, 0.08, 0xf2eddc);
+  at(0, -0.076, 0.35, w + 0.24, 0.15, 1.03, 0x918b83);
+  at(0, -0.198, 1, w + 0.37, 0.1, 0.38, 0x938e87);
+  at(-1.22, 1.3, 0.05, 0.29, 0.47, 0.12, black);
+  for (let j = 0; j < 5; j++) at(-1.22, 1.15 + j * 0.06, 0.119, 0.2, 0.033, 0.02, chrome);
+}
+
+export function fittings(p, fi, outside = false) {
   const f = p.floors[fi],
     items = [],
     solid = [],
     labels = [];
-  const { b, front, hall, ink, paint, type, seed, wood: trim } = p.block;
+  const { b, front, hall, ink, paint, seed, wood: trim } = p.block;
   function add(u, y, v, w, h, d, col, hard = false, style = 'paint', a = 0) {
     const piece = box(p, u, f.y + y, v, w, h, d, col, a, style);
     items.push(piece);
     if (hard) solid.push(piece);
+  }
+  // The door leaves alone disappear into the wall when seen from a car.
+  // Show the canopy and steps even before the lobby is furnished.
+  if (outside) {
+    for (const d of f.doors) {
+      if (!d.entry) continue;
+      const a = d.angle ?? 0, c = Math.cos(a), s = Math.sin(a);
+      entranceTrim((x, y, z, w, h, depth, col) =>
+        add(d.u + x * c + z * s, y, d.v + x * s - z * c, w, h, depth, col, false, 'paint', a),
+        p.block, d.width, Math.min(2.36, f.h - 0.01));
+    }
+    return { items, solid, labels };
   }
   // Painted dado and skirting follow the cuts in each wall, including
   // the landing. No trim or threshold crosses a flat's opening.
@@ -193,13 +216,7 @@ export function fittings(p, fi) {
             }
         }
       }
-      const apron = type === 'tower' ? 3.8 : type === 'slab' ? 3.2 : 2.7;
-      at(0, h + 0.16, 0.64, apron, 0.14, 1.6, ink);
-      at(0, h + 0.11, 1.45, apron, 0.12, 0.08, 0xf2eddc);
-      at(0, -0.076, 0.35, w + 0.24, 0.15, 1.03, 0x918b83);
-      at(0, -0.198, 1, w + 0.37, 0.1, 0.38, 0x938e87);
-      at(-1.22, 1.3, 0.05, 0.29, 0.47, 0.12, black);
-      for (let j = 0; j < 5; j++) at(-1.22, 1.15 + j * 0.06, 0.119, 0.2, 0.033, 0.02, chrome);
+      entranceTrim(at, p.block, w, h);
       labels.push({
         text: String(100 + (seed % 730) + p.block.entrances.indexOf(d.entry)),
         u: u + 1.27 * Math.cos(a) + 0.045 * Math.sin(a),

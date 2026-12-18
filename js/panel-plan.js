@@ -116,26 +116,20 @@ function fit(p, e) {
   }
 }
 
-export function panelPlan(p) {
-  const { entrance: e, storeys, sH } = p;
+// The approach from the street needs all addresses, but no floors or flats.
+// Use the identical fit on both sides of the detail transition.
+export function panelFront(p) {
+  const { entrance: e, storeys } = p;
   if (!e || storeys < 2) return false;
   const fitted = fit(p, e);
   if (!fitted) return false;
   const { fr, b } = fitted;
-  p.fr = fr;
   const w = b.u1 - b.u0,
     d = b.v1 - b.v0;
   const type = d < 8.5 ? 'narrow' : w / d > 1.85 ? 'slab' : storeys >= 9 ? 'tower' : 'point';
   const [ink, paint, tile, wood] = colours[type];
   const seed = Math.abs(Math.imul(Math.round(fr.cx * 10), 7919) ^ (Math.round(fr.cz * 10) * 97));
   const ent = local(fr, e.x, e.z);
-  const steps = Math.ceil(sH / 0.36);
-  const back = b.v1 - 0.09,
-    front =
-      back -
-      Math.min(d - 1.74, Math.max(3.88, steps * 0.284 + 1.27), type === 'tower' ? Math.max(3.83, d * 0.44) : 5.8);
-  const hall = front - Math.min(front - b.v0 - 0.1, type === 'tower' ? 3.15 : type === 'point' ? 2.65 : 2.24);
-  const middle = (hall + front) / 2;
   const entrances = [e];
   // Long slabs have multiple addresses on the same elevation. Keep the
   // surveyed primary entrance, and cut extra bays only on that same edge.
@@ -149,6 +143,23 @@ export function panelPlan(p) {
         entrances.push({ ...e, t, x: a[0] + (z[0] - a[0]) * t, z: a[1] + (z[1] - a[1]) * t });
       }
   }
+  return { fr, b, type, ink, paint, tile, wood, seed, ent, entrances };
+}
+
+export function panelPlan(p) {
+  const layout = panelFront(p);
+  if (!layout) return false;
+  const { fr, b, type, ink, paint, tile, wood, seed, ent, entrances } = layout;
+  p.fr = fr;
+  const { storeys, sH } = p;
+  const w = b.u1 - b.u0, d = b.v1 - b.v0;
+  const steps = Math.ceil(sH / 0.36);
+  const back = b.v1 - 0.09,
+    front =
+      back -
+      Math.min(d - 1.74, Math.max(3.88, steps * 0.284 + 1.27), type === 'tower' ? Math.max(3.83, d * 0.44) : 5.8);
+  const hall = front - Math.min(front - b.v0 - 0.1, type === 'tower' ? 3.15 : type === 'point' ? 2.65 : 2.24);
+  const middle = (hall + front) / 2;
   const offsets = entrances.map((door) => local(fr, door.x, door.z)).sort((a, b) => a.u - b.u);
   const cores = offsets.map(({ u }, i) => {
     const centre = (b.u0 + b.u1) * 0.5;

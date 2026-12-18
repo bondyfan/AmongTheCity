@@ -271,7 +271,7 @@ export function initSettings(apply) {
     // costs is fill, not draws.
     selectRow('cloudDist', 'Dohlednost mraků', [['medium', 'Střední'],
       ['far', 'Daleko'], ['furthest', 'Nejdál']]),
-    selectRow('buildingR', 'Dohlednost budov (interiéry)', [[80, 'Krátká'],
+    selectRow('buildingR', 'Dohlednost detailů budov', [[80, 'Krátká'],
       [160, 'Střední'], [280, 'Daleká'], [450, 'Extrémní']]),
     toggleRow('ortho', 'Letecký podklad (ČÚZK)'),
     // street-level detail on the ground (js/groundglsl.js): shader arithmetic
@@ -286,10 +286,7 @@ export function initSettings(apply) {
     toggleRow('rays', 'Sluneční paprsky'),
     toggleRow('mblur', 'Motion blur (rozmaz při rychlosti)'),
     toggleRow('flare', 'Lens flare (odlesky od slunce)'),
-    // Interiors stream only around a walking player, so the cost is bounded —
-    // but on a weak machine the plan+geometry build is the one hitch left, and
-    // this is the switch that removes it. Wrecked buildings stay wrecked.
-    toggleRow('interiors', 'Interiéry budov'),
+    toggleRow('interiors', 'Načítat interiéry s předstihem'),
   );
   gPage.appendChild(gGrid);
   const hGrid = el('div', 'atc-set-grid');
@@ -310,6 +307,8 @@ export function initSettings(apply) {
     actionRow('Vzhled postavy', 'Změnit…', 'atc:look'),
   );
   hPage.appendChild(hGrid);
+  gPage.appendChild(el('p', 'atc-set-note', '3D balkony a vchody fungují při každé kvalitě. '
+    + 'Bez přednačítání se interiér načte až při příchodu ke dveřím.'));
   gPage.appendChild(el('p', 'atc-set-note', 'Změna pokročilé volby přepne kvalitu na '
     + '„Vlastní“. Největší dopad na plynulost mají rozlišení obrazu, stíny a dohlednost.'));
   // The dev page exists only behind ?devmode; devmode.js fills it with the

@@ -61,7 +61,7 @@ export class PanelVisit {
     const pos = player?.pos;
     let m = null,
       inside = false;
-    if (pos && sim.enabled) {
+    if (pos) {
       const inModel = sim.modelAt(pos.x, pos.z);
       if (inModel?.house && player.y < inModel.plan.top && player.y >= inModel.plan.y0 - 1.6) m = inModel;
       inside = !!m;

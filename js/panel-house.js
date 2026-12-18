@@ -84,7 +84,7 @@ export class PanelHouse {
         : { ...floor, lamps: [], doors: floor.doors.filter((d) => d.role === 'entry') };
     this.clearSigns?.();
     this.clearSigns = null;
-    const decor = detail && !inTransit ? fittings(this.p, fi) : { items: [], solid: [], labels: [] };
+    const decor = !inTransit && (detail || fi === 0) ? fittings(this.p, fi, !detail) : { items: [], solid: [], labels: [] };
     // A missile can remove the floor under a room while it is unloaded.
     // Test against surviving slabs only on a damaged model, never per frame.
     if (this.m.damaged) {
