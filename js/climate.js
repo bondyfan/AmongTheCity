@@ -44,6 +44,16 @@ export const climate = {
   rain: 0, flakes: 0, fog: 0, cloud: 0,
 };
 
+// Both settings tabs edit the same pair. A season pick must also dismiss
+// forced snow, otherwise sampleClimate would keep overriding it with winter.
+export function climateChoice(settings, key, value) {
+  const season = key === 'season' ? value : settings.season;
+  const weather = key === 'weather' ? value : settings.weather;
+  if (weather !== 'snow') return { season, weather };
+  if (key === 'season' && season !== 'winter') return { season, weather: 'auto' };
+  return { season: 'winter', weather };
+}
+
 export function sampleClimate(ms, area, settings = {}, story = false) {
   const cz = area.czech;
   const yr = new Date(ms).getUTCFullYear();

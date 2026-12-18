@@ -43,7 +43,7 @@ async function open(url, blob) {
   m.initSettings(() => {});
   return { m, S: m.getSettings(), panel: text.join('\n') };
 }
-const LABELS = ['Hustota provozu', 'Chodci', 'Policejní hlídky'];
+const LABELS = ['Hustota provozu', 'Chodci', 'Policejní hlídky', 'Čas a počasí', 'Zastavit čas', 'Vše automaticky'];
 const FIXED = { traffic: 120, peds: 60, police: 0.70 };
 const world = (S) => ({ traffic: S.traffic, peds: S.peds, police: S.police });
 const DEV_CHOICE = { preset: 'medium', traffic: 0, peds: 12, police: 1.3 };
@@ -85,7 +85,11 @@ test('with ?devmode they are on the dev tab and the stored choice is used', asyn
 
 test('co-op locks them to the fixed values for every player, ?devmode or not', async () => {
   const { m, S } = await open('http://localhost:5252/?devmode', DEV_CHOICE);
+  const clock = await import('../js/worldclock.js');
+  clock.pauseDevTime(true);
   assert.equal(m.shareWorld(), S, 'shareWorld hands back the live object main.js holds');
+  assert.equal(clock.devTimeMode(), 'auto');
+  assert.deepEqual(m.climateSettings(), {});
   assert.deepEqual(world(m.getSettings()), FIXED);
   const plain = await open('https://amongthecity.pages.dev/', DEV_CHOICE);
   plain.m.shareWorld();

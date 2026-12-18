@@ -18,6 +18,28 @@ export const SETTINGS_CSS = `
 .atc-set-tab.on { color: #ffb454; border-bottom-color: #ffb454; }
 .atc-set-page { display: none; }
 .atc-set-page.on { display: block; }
+#atc-dev-day { display: grid; gap: 9px; margin-bottom: 14px; }
+#atc-dev-day .day-heading, #atc-dev-day .day-footer, #atc-dev-day .day-fields {
+  display: flex; align-items: center; gap: 8px;
+}
+#atc-dev-day h3 { margin: 0 auto 0 0; opacity: 1; }
+#atc-dev-day time { color: #ffbf6a; font: bold 22px ui-monospace, monospace; }
+#atc-dev-day .day-status { color: #b7c8df; font-size: 13px; }
+#atc-dev-day[data-mode="paused"] .day-status { color: #ffbf6a; }
+#atc-dev-day .day-controls { flex-wrap: wrap; gap: 8px; cursor: default; }
+#atc-dev-day .day-fields { margin-right: auto; font-weight: bold; }
+#atc-dev-day .day-fields select { font: 600 16px ui-monospace, monospace; }
+#atc-dev-day button { font-weight: bold; min-height: 32px; white-space: nowrap; }
+#atc-dev-day button:disabled { opacity: .5; cursor: default; }
+#atc-dev-day .day-controls button:first-of-type:not(:disabled) {
+  color: #111a27; background: #ffb454; border-color: #ffb454;
+}
+#atc-dev-day .atc-set-note { margin: 0 auto 0 2px; opacity: .8; }
+@media (max-width: 500px) {
+  #atc-dev-day .day-fields { width: 100%; justify-content: center; }
+  #atc-dev-day .day-controls button { flex: 1; }
+  #atc-dev-day .day-heading, #atc-dev-day .day-footer { flex-wrap: wrap; }
+}
 /* the dev page's live pose readout */
 #atc-dev-pose {
   font: 500 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;

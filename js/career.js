@@ -35,7 +35,7 @@ import * as vitals from './vitals.js';
 import * as fuel from './fuel.js';
 import * as wanted from './wanted.js';
 import { PRICE, kc } from './prices.js';
-import { tod, setSoloTime } from './worldclock.js';
+import { automaticTod, setSoloTime } from './worldclock.js';
 import { browserStore, blank, FREE_SAVE_KEY, SAVE_KEY } from './savegame.js';
 import { isPoint, notice, PART_ONE_END } from './autosave.js';
 import { loadMyLook, saveMyLook } from './characters/appearance.js';
@@ -558,7 +558,7 @@ function snapshot() {
     heistPaid: !!state.heistPaid,
     storyTrip: state.storyTrip,
     pos: lastSafe && regionId() !== 'cz' ? { ...lastSafe, rg: regionId() } : lastSafe,
-    tod: solo ? tod() : null,
+    tod: solo ? automaticTod() : null,
     played: Math.round(played),
     vitals: { hp: vitals.hp(), armour: vitals.armour(), energy: vitals.energy() },
     car,

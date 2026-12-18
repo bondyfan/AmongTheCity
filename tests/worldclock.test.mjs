@@ -201,3 +201,75 @@ test('resetClock re-anchors locally', async () => {
   assert.strictEqual(c.offsetMs(), 0);
   assert.ok(Math.abs(c.nowMs() - Date.now()) < 50);
 });
+
+test('Dev holds a fractional minute and the light, then resumes without catching up', async t => {
+  let ms = 100;
+  t.mock.method(performance, 'now', () => ms);
+  const c = await client();
+  c.setSoloTime(6 / 24);
+  const start = c.worldT(), offset = c.offsetMs(), weather = c.climateTimeMs();
+  c.setDevTime(23, 59);
+  ms += 425;
+  c.pauseDevTime(true);
+  const held = c.tod();
+  assert.ok(Math.abs(held * 1440 - 1439.425) < 1e-8);
+  ms += 2500;
+  assert.equal(c.devTimeMode(), 'paused');
+  assert.equal(c.tod(), held);
+  assert.equal(c.skyTod(), held);
+  assert.equal(c.climateTimeMs(), weather + 425);
+  assert.equal(c.offsetMs(), offset);
+  assert.ok(Math.abs(c.worldT() - start - 2.925) < 1e-5);
+  assert.ok(Math.abs(c.automaticTod() * 1440 - 362.925) < 1e-5, 'the saved clock keeps ticking');
+  c.pauseDevTime(false);
+  assert.equal(c.tod(), held);
+  assert.equal(c.devTimeMode(), 'running');
+  ms += 1000;
+  assert.ok(Math.abs(c.skyTod() * 1440 - .425) < 1e-8, 'wraps at midnight');
+  assert.equal(c.climateTimeMs(), weather + 1425);
+  c.resetDevTime();
+  assert.equal(c.devTimeMode(), 'auto');
+  assert.equal(c.tod(), c.automaticTod());
+  assert.equal(c.climateTimeMs(), c.nowMs());
+});
+
+test('Dev accepts only 24-hour times, including midnight, and preserves pause on edits', async () => {
+  const c = await client();
+  c.pauseDevTime(true);
+  c.setDevTime(0, 0);
+  for (const bad of [[24, 0], [-1, 15], [10, 60], [12, -1], [1.5, 3], [NaN, 0], [1, null]]) {
+    c.setDevTime(...bad);
+    assert.equal(c.tod(), 0);
+  }
+  c.setDevTime(17, 7);
+  assert.equal(c.skyTod(), 1027 / 1440);
+  assert.equal(c.devTimeMode(), 'paused');
+  c.resetClock();
+  assert.equal(c.devTimeMode(), 'auto');
+});
+
+test('story, flight and server clocks take precedence and release without restoring a preview', async () => {
+  const c = await client();
+  c.pauseDevTime(true);
+  c.overrideTod(20 / 24);
+  c.overrideSky(21 / 24);
+  c.setDevTime(8, 0);
+  c.pauseDevTime(true);
+  assert.equal(c.devTimeMode(), 'script');
+  assert.equal(c.tod(), 20 / 24);
+  assert.equal(c.skyTod(), 21 / 24);
+  c.overrideSky(null);
+  assert.equal(c.skyTod(), 20 / 24);
+  c.overrideTod(null);
+  assert.equal(c.devTimeMode(), 'auto');
+  c.pauseDevTime(true);
+  c.setEpoch(REAL_NOW() + 2000, 10);
+  const offset = c.offsetMs();
+  c.setDevTime(0, 0);
+  c.pauseDevTime(true);
+  assert.equal(c.devTimeMode(), 'shared');
+  assert.equal(c.offsetMs(), offset);
+  assert.ok(Math.abs(c.skyTod() - c.automaticTod()) < .00001);
+  c.setEpoch(null);
+  assert.equal(c.devTimeMode(), 'auto');
+});

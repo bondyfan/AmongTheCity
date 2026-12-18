@@ -27,7 +27,7 @@ import './stores/crowd.js';
 import './stores/eating.js';
 import './stores/showroom.js';
 import { climate, sampleClimate } from './climate.js';
-import { nowMs, worldT } from './worldclock.js';
+import { climateTimeMs, worldT } from './worldclock.js';
 import { CityWorld } from './city.js';
 import { planRings, planCarRings } from './streamplan.js';
 import { input } from './input.js';
@@ -3352,7 +3352,7 @@ let orthoMgr = null;
 let nextClimate = 0;
 function refreshClimate() {
   const previous = climate.bare;
-  Object.assign(climate, sampleClimate(nowMs(), region(), climateSettings(), storyClock.active));
+  Object.assign(climate, sampleClimate(climateTimeMs(), region(), climateSettings(), storyClock.active));
   if (previous !== climate.bare) {
     trees?.setQuality(getSettings());
     grass?.setEnabled(!climate.bare && getSettings().grass !== false);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
-import { sampleClimate, solarDirection, sunHeight, climate } from '../js/climate.js';
+import { climateChoice, sampleClimate, solarDirection, sunHeight, climate } from '../js/climate.js';
 import { REGIONS } from '../js/regions.js';
 import { updateStreetDetail } from '../js/street-detail.js';
 
@@ -74,6 +74,25 @@ test('the island stays tropical, story lighting follows its own clock, and solo 
   assert.ok(cz(winter, { season: 'spring' }).spring > .9);
   assert.ok(cz(winter, { season: 'autumn' }).autumn > .9);
   assert.equal(cz(winter, { weather: 'rain' }).rain, 1);
+});
+
+test('a season pick escapes forced snow, other weather survives a season change', () => {
+  const snow = climateChoice({ season: 'summer' }, 'weather', 'snow');
+  assert.deepEqual(snow, { season: 'winter', weather: 'snow' });
+  assert.equal(cz(summer, snow).flakes, 1);
+  const island = sampleClimate(winter, REGIONS.mahe, snow);
+  assert.equal(island.rain, 1);
+  assert.equal(island.flakes + island.snow, 0);
+  for (const season of ['spring', 'summer', 'autumn', 'auto']) {
+    const change = climateChoice(snow, 'season', season);
+    assert.deepEqual(change, { season, weather: 'auto' });
+    assert.equal(cz(summer, change).flakes, 0);
+  }
+  for (const weather of ['clear', 'rain', 'fog', 'auto']) {
+    const change = climateChoice({ ...snow, weather }, 'season', 'summer');
+    assert.deepEqual(change, { season: 'summer', weather });
+    assert.equal(cz(winter, change).snow, 0);
+  }
 });
 
 test('fog shortens visibility and softens daylight, dusk agrees with the lamp clock', () => {

@@ -116,6 +116,7 @@ function _slew(t) {
 // is our first or measurably better than the one we are using.
 // Returns the offset now in force, in ms, for logging.
 export function setEpoch(serverNowMs, rttMs = null) {
+  resetDevTime();
   const t = mono();
   _reanchor(t); _slew(t);
 
@@ -194,6 +195,7 @@ export function worldT() {
 let _todOverride = null;
 export function overrideTod(tod01) {
   _todOverride = Number.isFinite(tod01) ? tod01 - Math.floor(tod01) : null;
+  if (_todOverride !== null) resetDevTime();
 }
 
 // THE STORY'S OWN LIGHT. The campaign's clock says eight in the evening, and
@@ -204,6 +206,7 @@ export function overrideTod(tod01) {
 let _skyOverride = null;
 export function overrideSky(tod01) {
   _skyOverride = Number.isFinite(tod01) ? tod01 - Math.floor(tod01) : null;
+  if (_skyOverride !== null) resetDevTime();
 }
 export function skyTod() {
   return _skyOverride !== null ? _skyOverride : tod();
@@ -215,12 +218,44 @@ export function skyTod() {
 // moment you happened to press Play. Two players who boot an hour apart now
 // share an hour; the cost is that a solo player no longer always spawns
 // mid-morning, which is the trade the shared world requires.
-export function tod() {
+export function automaticTod() {
   if (_todOverride !== null) return _todOverride;
   // todShift: the live region's time zone against the Czech one the shared
   // clock reads (js/regions.js). Victoria is three hours ahead; zero at home.
   const d = START_TOD + todShift() + worldT() / DAY_LENGTH;
   return d - Math.floor(d);   // frac(), correct for negative d (pre-epoch)
+}
+
+// Private preview in Dev. No change to worldT, server offsets or saved time.
+// Keep the full fractional minute when pausing. The climate sample also
+// determines solar declination and light intensity, even on a clear day.
+let preview = null;
+export function resetDevTime() { preview = null; }
+export function devTimeMode() {
+  if (_synced) return 'shared';
+  if (_todOverride !== null || _skyOverride !== null) return 'script';
+  return preview ? (preview.paused ? 'paused' : 'running') : 'auto';
+}
+function elapsedMs() { return preview.paused ? 0 : mono() - preview.start; }
+export function climateTimeMs() {
+  return preview ? preview.climate + elapsedMs() : nowMs();
+}
+export function tod() {
+  if (!preview) return automaticTod();
+  const day = preview.day + elapsedMs() / (1000 * DAY_LENGTH);
+  return day - Math.floor(day);
+}
+function previewDay(day, paused) {
+  if (_synced || _todOverride !== null || _skyOverride !== null) return;
+  preview = { day, paused, climate: climateTimeMs(), start: mono() };
+}
+export function setDevTime(hour, minute) {
+  if (!Number.isInteger(hour) || hour < 0 || hour > 23 ||
+      !Number.isInteger(minute) || minute < 0 || minute > 59) return;
+  previewDay((hour * 60 + minute) / 1440, preview?.paused ?? false);
+}
+export function pauseDevTime(paused) {
+  if (paused !== (preview?.paused ?? false)) previewDay(tod(), paused);
 }
 
 // worldT() folded into [0, period) — shared and deterministic like worldT()
@@ -239,6 +274,7 @@ export function offsetMs() { return _offsetMs; }
 
 // Test hook / hard reset — forget the server and re-anchor to this machine.
 export function resetClock() {
+  resetDevTime();
   _monoAnchor = mono();
   _wallAnchor = Date.now();
   _slewAt = _monoAnchor;

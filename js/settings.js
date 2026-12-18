@@ -14,6 +14,9 @@ import { NAME_RANGES } from './nametags.js';
 // traffic, the crowd and the police: fixed outside ?devmode (js/worldsettings.js)
 import { WORLD, WORLD_ROWS, worldValues, storedWorld, forStorage } from './worldsettings.js';
 import { SETTINGS_CSS } from './settingsstyle.js';
+import { climateChoice } from './climate.js';
+import { resetDevTime } from './worldclock.js';
+import { makeDevDay } from './devday.js';
 
 const LS_KEY = 'atc-settings';
 
@@ -71,9 +74,11 @@ let free = false, kept = {}, resync = () => {};
 /** Co-op: those three numbers are everybody's, so a ?devmode choice is set
  *  aside for the session (kept in storage for the next one). */
 let shared = false;
+let savedClimate = null;
 export function climateSettings() { return shared ? {} : S; }
 export function shareWorld() {
   shared = true;
+  resetDevTime();
   if (free) kept = storedWorld(S);
   free = false;
   Object.assign(S, WORLD);
@@ -117,9 +122,14 @@ function load() {
     kept = storedWorld(saved);
     Object.assign(S, worldValues(saved, free));
   } catch { /* corrupt blob → keep defaults */ }
+  // Keep Dev previews out of a regular player's saved graphics preferences.
+  if (free) {
+    savedClimate = { season: S.season, weather: S.weather };
+    if (S.weather === 'snow') S.season = 'winter';
+  }
 }
 function save() {
-  try { localStorage.setItem(LS_KEY, JSON.stringify(forStorage(S, kept, free))); } catch { /* private mode etc. */ }
+  try { localStorage.setItem(LS_KEY, JSON.stringify({ ...forStorage(S, kept, free), ...savedClimate })); } catch { /* private mode etc. */ }
 }
 
 const el = (tag, cls, html) => {
@@ -170,15 +180,31 @@ export function initSettings(apply) {
     return row;
   }
   function climateRow(key, title, opts) {
-    const row = selectRow(key, title, opts);
+    const row = selectRow(key, title, opts, value => {
+      if (shared) return;
+      // Regular profiles remember their preferred season underneath snow.
+      if (!free && key === 'weather') S.weather = value;
+      else Object.assign(S, climateChoice(S, key, value));
+      if (!free) save();
+      syncUI();
+      apply(S, key);
+    });
     refreshers.push(() => {
       const field = row.lastChild;
-      field.disabled = shared || (key === 'season' && S.weather === 'snow');
-      if (field.disabled) field.value = shared ? 'auto' : 'winter';
-      field.title = shared ? 'Ve společné hře mají všichni stejné počasí.'
-        : field.disabled ? 'Při sněžení je v Česku vždy zima.' : '';
+      field.disabled = shared;
+      if (shared) field.value = 'auto';
+      else if (key === 'season' && S.weather === 'snow') field.value = 'winter';
+      field.title = shared ? 'Ve společné hře mají všichni stejné počasí.' : '';
     });
     return row;
+  }
+  function climateRows() {
+    return [
+      climateRow('season', 'Roční období v Česku', [['auto', 'Podle data'], ['spring', 'Jaro'],
+        ['summer', 'Léto'], ['autumn', 'Podzim'], ['winter', 'Zima']]),
+      climateRow('weather', 'Počasí', [['auto', 'Proměnlivé'], ['clear', 'Jasno'],
+        ['rain', 'Déšť'], ['fog', 'Mlha'], ['snow', 'Sníh v Česku']]),
+    ];
   }
   function toggleRow(key, label) {
     const row = el('label', 'atc-opt', `<span class="atc-opt-label">${label}</span>`);
@@ -226,6 +252,7 @@ export function initSettings(apply) {
   const tabs = el('div', 'atc-set-tabs');
   const body = el('div', 'atc-set-body');
   const pages = {};
+  let devDay;
   function page(id, label) {
     const b = el('button', 'atc-set-tab', label);
     b.type = 'button'; b.dataset.tab = id;
@@ -238,6 +265,7 @@ export function initSettings(apply) {
     return d;
   }
   function showTab(id) {
+    devDay?.show(id === 'dev' && panel.classList.contains('atc-open'));
     for (const b of tabs.children) b.classList.toggle('on', b.dataset.tab === id);
     for (const k of Object.keys(pages)) pages[k].classList.toggle('on', k === id);
     // the campaigns page is filled by whoever knows the campaigns (main.js,
@@ -254,10 +282,7 @@ export function initSettings(apply) {
       ['high', 'Vysoká'], ['custom', 'Vlastní']], pickPreset),
     selectRow('resScale', 'Rozlišení obrazu', [[0.75, 'Rychlé (0.75×)'],
       [1, 'Normální (1×)'], [2, 'Nativní (ostré)']]),
-    climateRow('season', 'Roční období v Česku', [['auto', 'Podle data'], ['spring', 'Jaro'],
-      ['summer', 'Léto'], ['autumn', 'Podzim'], ['winter', 'Zima']]),
-    climateRow('weather', 'Počasí', [['auto', 'Proměnlivé'], ['clear', 'Jasno'],
-      ['rain', 'Déšť'], ['fog', 'Mlha'], ['snow', 'Sníh v Česku']]),
+    ...climateRows(),
     toggleRow('shadows', 'Stíny'),
     selectRow('shadowRes', 'Rozlišení stínů', [[1024, '1024 (rychlé)'], [2048, '2048'],
       [4096, '4096 (ostré)']]),
@@ -315,12 +340,20 @@ export function initSettings(apply) {
   // teleports and spawners. Traffic, the crowd and the police live here and
   // nowhere else, and a co-op session greys them out (shareWorld).
   if (devmode()) {
+    devDay = makeDevDay(el, climateRows(), () => shared, resetClimate => {
+      if (resetClimate) {
+        S.season = S.weather = 'auto';
+        syncUI();
+      }
+      apply(S, 'weather');
+    });
+    refreshers.push(devDay.refresh);
     const w = el('div', 'atc-set-grid');
     for (const [k, label, rungs] of WORLD_ROWS) {
       const row = w.appendChild(selectRow(k, label, rungs)), sel = row.lastChild;
       refreshers.push(() => { sel.disabled = !free; });
     }
-    page('dev', '🛠 Dev').append(el('h3', 'atc-set-h3', 'Provoz a lidé'), w, el('p', 'atc-set-note',
+    page('dev', '🛠 Dev').append(devDay.section, el('h3', 'atc-set-h3', 'Provoz a lidé'), w, el('p', 'atc-set-note',
       'Mimo ?devmode a v co-opu platí pevně: hustota provozu běžná, chodci rušno, policejní hlídky běžně.'));
   }
   panel.append(head, tabs, body);
@@ -348,9 +381,17 @@ export function initSettings(apply) {
   // very click meant for a checkbox.
   function openPanel() {
     panel.classList.add('atc-open'); document.body.dataset.panelOpen = '1';
+    devDay?.show(pages.dev.classList.contains('on'));
     if (pages.story.classList.contains('on')) showTab('story');   // (its list may have changed since)
   }
-  function closePanel() { outside = null; panel.classList.remove('atc-open'); delete document.body.dataset.panelOpen; }
+  function closePanel() {
+    devDay?.show(false);
+    outside = null;
+    // The next key may arrive before the browser blurs the hidden control.
+    if (panel.contains(document.activeElement)) document.activeElement.blur();
+    panel.classList.remove('atc-open');
+    delete document.body.dataset.panelOpen;
+  }
   gear.addEventListener('click', () =>
     panel.classList.contains('atc-open') ? closePanel() : openPanel());
   closeBtn.addEventListener('click', closePanel);
