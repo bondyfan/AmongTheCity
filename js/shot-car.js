@@ -1,3 +1,4 @@
+import { carPane, displayPane, clearVehicleCracks } from './vehicle-panes.js';
 import * as THREE from 'three';
 import { soloPart } from './carinstances.js';
 import { flatBody, puncture } from './flat-tyres.js';
@@ -42,9 +43,12 @@ export function traceCar(car, o, d, limit) {
     if (!m.visible || !m.isMesh) return;
     hits.length = 0;
     // Direct raycast also sees the source meshes on the instancing layer.
-    m.raycast(ray,hits);
+    const side=m.material.side;
+    if (car.panes && wheel<0) m.material.side=THREE.DoubleSide;
+    try { m.raycast(ray,hits); } finally { m.material.side=side; }
+    hits.sort((a,b)=>a.distance-b.distance);
     for (const h of hits) {
-      if (h.distance > ray.far) continue;
+      if (h.distance>limit || (best && h.distance>best.distance+.042)) continue;
       const [type,i] = partOf(m,h.face.a,wheel);
       m.worldToLocal(local.copy(h.point));
       if (carState?.door) {
@@ -52,13 +56,17 @@ export function traceCar(car, o, d, limit) {
         if (leaf && (!inDoor(carState.door,local) || type === 'glass')) continue;
         if (m === carState.body && inDoor(carState.door,local)) continue;
       }
+      // From inside an opening the backing can come just before the pane.
+      if(best && h.distance>best.distance && (type!=='glass'||best.part!=='body')) continue;
       const light = lamp(type);
       const part = light ? 'lamp' : type ?? 'body';
       const index = light ? corner(type,local.x,car.kind) : i;
       const broken = light && !!(car.brokenLamps & (1 << index));
       const material = type === 'tyre' ? 'rubber' : type === 'glass' || (light && !broken) ? 'glass' : 'metal';
-      ray.far = h.distance;
+      ray.far = Math.min(limit,h.distance+.042);
       best = {distance:h.distance,part,index,material,anchor:m,
+        pane:type==='glass' ? carPane(car,local,m,h.face.a) : null,
+        localHit:type==='glass' ? {p:local.toArray(),n:h.face.normal.toArray()} : null,
         normal:h.face.normal.clone().transformDirection(m.matrixWorld), apply:damageCar};
     }
     hits.length = 0;
@@ -166,6 +174,15 @@ export function updateFlats(car, body) {
 
 function damageCar(hit) {
   const {object:car,part,index} = hit;
+  if (hit.pane) {
+    const panes=car.panes??={};
+    const pane=panes[hit.pane.key]??={...hit.pane,hits:[]};
+    if(pane.hits.length>=3) return {destroyed:false};
+    pane.hits.push(hit.localHit);
+    car.damage=Math.min(1.2,(car.damage??0)+.016);
+    displayPane(car,pane,own);
+    return {pane:true,stage:pane.hits.length,destroyed:pane.hits.length===3};
+  }
   if (part === 'lamp') {
     const bit = 1 << index;
     if (car.brokenLamps & bit) return {destroyed:false};
@@ -193,10 +210,10 @@ function damageCar(hit) {
 // only two masks and the damage value, never a mesh or a driver reference.
 const history = new WeakMap();
 export function rememberParts(owner,id,car) {
-  if (!car.flatTyres && !car.brokenLamps) return;
+  if (!car.flatTyres && !car.brokenLamps && !car.panes) return;
   let map = history.get(owner);
   if (!map) history.set(owner,map=new Map());
-  map.set(id,{kind:car.kind,flatTyres:car.flatTyres,brokenLamps:car.brokenLamps,damage:car.damage});
+  map.set(id,{kind:car.kind,panes:car.panes,flatTyres:car.flatTyres,brokenLamps:car.brokenLamps,damage:car.damage});
 }
 
 export function recallParts(owner,id,car) {
@@ -212,11 +229,17 @@ export function restoreParts(car,record) {
     damageCar({object:car,part:'lamp',index:i});
   for (let i=0;i<(car._tr ? 10 : 4);i++) if (record.flatTyres & (1<<i))
     damageCar({object:car,part:'tyre',index:i});
+  if(record.panes) {
+    car.panes=record.panes;
+    for(const pane of Object.values(car.panes)) displayPane(car,pane,own);
+  }
   car.damage = record.damage;
 }
 
 export function repairParts(car) {
-  if (!car.flatTyres && !car.brokenLamps) return;
+  if (!car.flatTyres && !car.brokenLamps && !car.panes) return;
+  clearVehicleCracks(car);
+  car.panes=null;
   const u = car.mesh.userData;
   for (const m of u.shotMeshes ?? []) {
     m.geometry.dispose();

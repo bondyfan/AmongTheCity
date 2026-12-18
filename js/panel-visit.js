@@ -114,7 +114,7 @@ export class PanelVisit {
       sim.scene.add(c.group);
       sim.occupants.push({
         model: h.m,
-        mesh: c.group,
+        mesh: c.group, cit:c, hp:100, state:'walk',
         animate: c.walk,
         dispose: c.dispose,
         unit,

@@ -1,3 +1,5 @@
+import { bodyRay } from './body-ray.js';
+import { actors, actorSource } from './npc-impact.js';
 // World-space rays. Looking, firing and testing a punch are pure queries.
 // Only applySurface can change a piece, and only after all candidates compete.
 import { groundRay, surfaceType } from './shot-ground.js';
@@ -58,7 +60,12 @@ function masonry(world, o, d, limit) {
   function solid(t) {
     const x = o.x+d.x*t, y = o.y+d.y*t, z = o.z+d.z*t;
     const building = world.buildingHitAt?.(x,y,z);
-    if (building) return building;
+    if (building) {
+      const store=world.stores?.recs?.get(building._id);
+      // The walking hull spans closed and broken glazing alike. The
+      // store's live boxes replace it up to the underside of the roof.
+      if(!store || y>=store.base+Math.min(store.site.hF,store.site.hB)-.8) return building;
+    }
     if (fallback && (world.interiors?.occupied?.(x,y,z,.025) ?? world.solidAt?.(x,y,z))) return 'wall';
     // Where rendered triangles exist, avoid the foot controller's snap-up
     // tolerance (it would intercept shots passing beneath bridges).
@@ -104,12 +111,10 @@ export function trace(world, o, d, range, cars = [], targets = []) {
       }
     } else offer(vehicle(o, d, car, max), 'car', car);
   }
-  // Occupants have no pedestrian HP record. They stop the ray and the
-  // interior simulation owns their evacuation, just as for a blast.
-  for (const p of world.interiors?.occupants ?? []) {
-    if (!p.mesh?.visible) continue;
-    offer(cylinder(o,d,p.x,p.z,.23,p.y,p.y+1.75*(p.mesh.scale?.y ?? 1)),'resident',p);
-  }
+  const locals = actorSource(world);
+  const person = (p,src) => bodyRay(o,d,p,max,(t,zone)=>offer(t,zone,p,src),cylinder);
+  for (const p of world.interiors?.occupants ?? []) person(p,locals);
+  for (const p of actors(world.scene) ?? []) person(p,locals);
 
   for (const p of world.poles?.near(o.x,o.z,max+.2,poles) ?? []) {
     const t = cylinder(o,d,p.x,p.z,.115);
@@ -126,15 +131,11 @@ export function trace(world, o, d, range, cars = [], targets = []) {
   }
 
   for (const src of targets) {
+    if (src.riders) for (const r of src.riders) person(r,src);
     // All combat sources call want for candidates. Decline the 2-D ranking
     // so the ray entry, including vertical separation, decides the winner.
-    src.nearest?.(o.x,o.z,max+.5,p => {
-      if (!p || p.dead || !['walk','held','brawl'].includes(p.state) || p.mesh?.visible === false) return false;
-      const y = p.mesh?.position.y ?? p.y ?? 0;
-      const h = (p.headTop ?? p.cit?.headTop ?? 1.75) * (p.mesh?.scale?.y || 1);
-      const neck = y+h*.83;
-      offer(cylinder(o,d,p.x,p.z,.235,y,neck),'body',p,src);
-      offer(cylinder(o,d,p.x,p.z,.139,neck,y+h),'head',p,src);
+    src.nearest?.(o.x,o.z,max+2,p => {
+      person(p,src);
       return false;
     });
   }
@@ -146,7 +147,7 @@ export function trace(world, o, d, range, cars = [], targets = []) {
   best.point = best.source === 'interiors' ? piece.point : pointAt(o,d,best.distance);
   best.direction = d;
   if (best.source === 'interiors') best.normal = piece.normal;
-  best.material = surfaceType(best);
+  best.material = best.source==='interiors' && piece.section===-1 ? 'metal' : surfaceType(best);
   return best;
 }
 

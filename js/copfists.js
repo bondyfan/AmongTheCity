@@ -1,3 +1,4 @@
+import { startFall } from './npc-impact.js';
 // ==========================================================================
 // copfists.js: a policeman on foot as somebody a fist can find
 //
@@ -121,9 +122,11 @@ export class CopTargets {
     const dmg = blow.dmg > 0 ? blow.dmg : 0;
     r.hp = (Number.isFinite(r.hp) ? r.hp : COP_HP) - dmg;
     if (!(r.hp > 0)) {
+      if (blow.by==='bullet') r.fall=startFall(r,blow,blow.world,r.y);
       r.hp = 0;
       r.state = 'down';
-      r.aimK = 0;
+      if (r.fall) r.fist = null;
+      r.speed = r.cuffT = r.aimK = 0;
       const O = this.officers;
       if (O?.stats) O.stats.downs++;
     }
@@ -133,7 +136,7 @@ export class CopTargets {
   /** combat.js, after hurt(): rx 'flinch' | 'down' | 'dead', the punch from (ax, az). */
   react(p, rx, move, ax, az) {
     const r = p?.r;
-    if (!r || p.gone) return;
+    if (!r || p.gone || r.fall) return;
     copReact(r, rx, move, ax, az, this.officers?._t ?? 0);
   }
 }

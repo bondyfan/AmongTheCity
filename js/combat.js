@@ -567,8 +567,10 @@ export class Combat {
     const { object: p, source, direction: d, point } = hit;
     const head = hit.kind === 'head', x = p.x, z = p.z;
     const move = { key: 'bullet', hit: head ? 'hitHead' : 'hitChest' };
-    const ko = (p.cit?.actDur?.('hitBack') ?? 0) > 0;
-    if (source.hurt(p, { dmg: damage, cause: 'postřelení', by: 'bullet', ko,
+    if (p.dead || p.carried) return;
+    if (head) damage = Number.isFinite(p.hp) && p.hp > 0 ? p.hp : 100;
+    const ko = !p.cit?.beginFall && (p.cit?.actDur?.('hitBack') ?? 0) > 0;
+    if (source.hurt(p, { dmg: damage, cause: 'postřelení', by: 'bullet', ko, world:this.impacts?.world,
       vx: d.x*2, vy: .6, vz: d.z*2, blood: .25, panic: 0 }) === false) return;
     const killed = !!p.dead || p.hp <= 0;
     this.fx?.blood?.(point.x, point.y, point.z, d.x, d.z, .65);

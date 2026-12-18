@@ -1,3 +1,4 @@
+import { venueActor } from '../npc-impact.js';
 // ---- stores/crowd.js: the people in a shop ----
 // Main thread. The bodies of js/stores/schedule.js's plans: shoppers pushing a
 // trolley or carrying a basket from shelf to shelf and through a till,
@@ -45,6 +46,7 @@ class Crowd {
     const c = this.d.makeCitizen({ archetype: archetypeAt(hashK(seed, 11)).key, seed: seed >>> 0, prop });
     c.group.scale.setScalar(PLAYER_SCALE);
     this.d.scene.add(c.group);
+    venueActor(this.d.scene,c,this.rec.base+this.rec.site.floor+.03);
     return c;
   }
   _place(c, a, b, y, h) {
@@ -77,6 +79,7 @@ class Crowd {
       const on = ctx.open && (this.fast || s.i < openTills);
       if (!on) { if (s.c) { s.c.dispose(); s.c = null; } continue; }
       if (!s.c) { if (made) continue; s.c = this._body(s.seed, null); made = true; }
+      if (s.c.casualty.dead) continue;
       const c = s.c, J = c.parts;
       if (this.fast) {
         const st = s.st;
@@ -126,6 +129,7 @@ class Crowd {
           this.d.scene.add(b.carry);
         }
       }
+      if (b.c.casualty.dead) { if (b.carry) b.carry.visible=false; continue; }
       const c = b.c, J = c.parts;
       // near the door: it opens for them too
       if (st.a < 2.4 && st.a > -2.6 && Math.abs(st.b - L.lane.c) < 2.4) this.doorT = 0.6;

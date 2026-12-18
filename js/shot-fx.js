@@ -6,6 +6,16 @@ const dot = new THREE.SphereGeometry(1,8,6);
 const streak = new THREE.CylinderGeometry(.42,1,1,6);
 const brass = new THREE.CylinderGeometry(.006,.006,.023,7);
 const chip = new THREE.OctahedronGeometry(1);
+// Thin asymmetric splinters with a bright cut edge. All bursts share these
+// shapes and use the particle slots already reserved for bullet fragments.
+const splinters=[.15,.42,.78].map(t=>{
+  const g=new THREE.BufferGeometry();
+  const a=[-.48,-.74,0], b=[.52,-.65+t,0], c=[t-.61,1,0];
+  const edge=[c[0]+.055,c[1]-.1,.04];
+  g.setAttribute('position',new THREE.Float32BufferAttribute([...a,...b,...c,...c,...b,...a,
+    ...b,...edge,...c,...c,...edge,...b],3));
+  return g;
+});
 
 const ring = new THREE.RingGeometry(.74,1,16);
 const scar = new THREE.CircleGeometry(1,9);
@@ -60,6 +70,7 @@ export class ShotFx {
     }
     const {m,v} = r;
     r.anchor = null;
+    r.spin = 0;
     m.geometry = geometry;
     m.position.copy(p);
     m.rotation.set(0,0,0);
@@ -97,17 +108,32 @@ export class ShotFx {
     normal.copy(hit.normal ?? d);
     if (normal.dot(d)>0) normal.negate();
     if (dust != null) this.dust?.puff(p.x,p.y,p.z,.046,.33,.41,.38,dust,normal.x,.4,normal.z);
-    const count = melee ? 3 : glass || water ? 10 : 5;
+    const burst = hit.paneStage===3;
+    const count = burst ? 29 : hit.paneStage ? 3 : melee ? 3 : glass || water ? 10 : 5;
     for (let i=0;i<count;i++) {
       const spark = metal && i<4;
-      const r = this.spawn(chip,p,spark ? color : metal ? 0x665f55 : color,
-        (spark ? .08 : .22)+Math.random()*.15,spark);
-      const size = .006+Math.random()*.015;
+      const r = this.spawn(burst ? splinters[i%3] : chip,p,spark ? color : metal ? 0x665f55 : color,
+        (burst ? .61 : spark ? .08 : .22)+Math.random()*.15,spark);
+      const size = burst ? .018+Math.random()*.058 : .006+Math.random()*.015;
       r.m.scale.set(size, size*(spark ? 4 : material === 'wood' ? 2.8 : 1), glass ? .003 : size);
+      if (burst) {
+        const b=hit.glass??hit.object?.box;
+        if (b) {
+          const u=(Math.random()*2-1)*b.hx;
+          r.m.position.set(b.x+u*Math.cos(b.yaw),b.y+(Math.random()*2-1)*b.hy,b.z-u*Math.sin(b.yaw));
+        }
+        r.m.scale.set(size*(.6+Math.random()),size*(.52+1.15*Math.random()),size*.3);
+        r.m.rotation.set(Math.random()*2,Math.random()*3,Math.random()*6.28);
+        r.m.material.color.setHex(i%4 ? 0xb9d3dc : 0xf8ffff);
+        r.m.material.opacity=.24+Math.random()*.42;
+        r.spin=(i%2 ? -1 : 1)*(5+Math.random()*16);
+        r.v.set(Math.random()*2-1,Math.random()*1.8-1,Math.random()*2-1).addScaledVector(d,Math.random()*2);
+        continue;
+      }
       r.v.set(Math.random()-.5,Math.random()-.46,Math.random()-.5);
       r.v.addScaledVector(normal,.65-r.v.dot(normal)).multiplyScalar(speed*(.6+Math.random()));
     }
-    if (melee || hit.kind === 'light' || hit.part === 'tyre' || hit.part === 'lamp' || hit.object?.box?.dead) return;
+    if (hit.paneStage || melee || hit.kind === 'light' || hit.part === 'tyre' || hit.part === 'lamp' || hit.object?.box?.dead) return;
     const mark = this.spawn(water ? ring : glass ? cracks : scar,p,ink,water ? .55 : 14);
     mark.m.scale.setScalar(radius);
     mark.m.position.addScaledVector(normal,.005);
@@ -138,11 +164,21 @@ export class ShotFx {
       }
       if (r.m.geometry === ring) r.m.scale.setScalar(.05+.72*(r.ttl-r.life));
       r.m.material.opacity = Math.min(1,r.life/r.ttl*1.35);
-      if (r.m.geometry === chip || r.m.geometry === brass) {
+      if (r.spin) {
+        const a=r.m.rotation;
+        a.x+=r.spin*dt;
+        a.y+=r.spin*.37*dt;
+        a.z+=r.spin*.71*dt;
+        const glint=Math.abs(Math.cos(a.y)*Math.sin(a.x));
+        r.m.material.opacity*=.26+.66*glint**6;
+      }
+      if (r.spin || r.m.geometry === chip || r.m.geometry === brass) {
         r.m.position.addScaledVector(r.v,dt);
         r.v.y -= 9.81*dt;
-        r.m.rotation.x += 21*dt;
-        r.m.rotation.z += 13*dt;
+        if (!r.spin) {
+          r.m.rotation.x += 21*dt;
+          r.m.rotation.z += 13*dt;
+        }
       }
     }
   }

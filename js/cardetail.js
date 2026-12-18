@@ -85,7 +85,7 @@ export const STYLE = {
 // must not be allowed to bury a lamp under the paint.
 function context(K, S, lod) {
   const c = {
-    K, S, lod, shotParts: [],
+    K, S, lod, shotParts: [], panes: [],
     paint: new Soup(), glass: lod ? null : new Soup(), detail: new Soup(true),
     head: new Soup(), tail: new Soup(), brake: lod ? null : new Soup(),
   };
@@ -108,6 +108,7 @@ function context(K, S, lod) {
     if (!soup) return;
     const start = soup.p.length / 3;
     drape(soup, S, view, poly, mat, o2(view, poly, o));
+    if (soup===c.glass) c.panes.push({view,start,end:soup.p.length/3,poly});
     if (soup !== c.detail) return;
     const kind = o.shotPart ?? (mat === M.lens ? 'head' : mat === M.glassFar ? 'glass' : null);
     if (kind) c.shotParts.push([start, soup.p.length / 3, kind]);
@@ -781,9 +782,11 @@ function assemble(kind, K, lod, cut) {
   for (const s of [c.paint, c.glass, c.detail, c.head, c.tail, c.brake]) if (s) s.warp(S.warp);
   const detail = c.detail.build();
   detail.userData.shotParts = c.shotParts;
+  const glass=c.glass?.build()??null;
+  if (glass) glass.userData.panes=c.panes;
   return {
     S, wx, W, design,
-    paint: c.paint.build(), glass: c.glass ? c.glass.build() : null, detail,
+    paint: c.paint.build(), glass, detail,
     head: c.head.build(), tail: c.tail.build(), brake: c.brake ? c.brake.build() : null,
   };
 }

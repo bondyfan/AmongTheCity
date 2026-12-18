@@ -1,3 +1,4 @@
+import { jointsOf, fallingPose } from './fall-pose.js';
 import { climate } from '../climate.js';
 import { winterWear } from './winterwear.js';
 // ---- human.js: a downloaded person behind the citizen's interface ----------
@@ -143,10 +144,11 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
   const fig = new Float32Array(n * 16);
   let farB = null;
 
-  let lastNow = 0;
+  let lastNow = 0, fall = null;
   const resolve = (frame) => {
     if (st.frame === frame) return;
     st.frame = frame;
+    if (fall) return;
     const hip = R.resolve(s);
     // the jaw, over whatever the body is doing: open as far as the voice is loud
     if (av.jaw >= 0) {
@@ -161,6 +163,9 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     // the fingers close over whatever pose that was (a punch, a guard)
     if (st.fistW > 0 && performance.now() * 0.001 - st.fistAt < ACT_LINGER) applyFist(av.fist ??= makeFist(av.rig), R.cur, st.fistW);
     figureMatrices(av.rig, R.cur, hip, av.root, fig);
+    upload();
+  };
+  const upload = () => {
     skinMatrices(fig, av.inv, n, skeleton.boneMatrices);
     if (skeleton.boneTexture) skeleton.boneTexture.needsUpdate = true;
     if (headSk) {
@@ -197,6 +202,7 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     return dx * dx + dy * dy + dz * dz;
   };
   const wantFar = (o, camera) => {
+    if (fall) return false;
     const f = mesh.userData.force;
     if (f != null) return f;
     if (near || !R.canFar()) return false;
@@ -220,6 +226,37 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
       if (pick) { clip = pick.clip; t = st.phase * clip.dur; }
     } else if (st.kind === 'sit') { clip = R.sitClip(); t = now + st.seed; } else { clip = av.idles[0] ?? null; t = now + st.seed; }
     farB.setRow(clip ? farRow(av, clip, t) : 0);
+  }
+
+  // Use the last displayed pose. Far bodies have only advanced the gait clock.
+  function joints() {
+    if (!fall && (st.frame < 0 || st.far)) resolve(st.frame + 1);
+    mesh.updateWorldMatrix(true, false);
+    return jointsOf(av.rig, fig, mesh.matrixWorld);
+  }
+  function beginFall(blow, world, floor, velocity) {
+    const points = joints();
+    setFar(false);
+    const solver = fallingPose(av.rig, fig, mesh, group, points, blow, world, floor, velocity);
+    if (!solver) return null;
+    fall = solver;
+    st.v = st.moveK = 0;
+    mesh.boundingSphere.center.y = .55;
+    mesh.boundingSphere.radius = 2.1;
+    return dt => {
+      const done = solver(dt);
+      upload();
+      if (done) fall = true; // hold skin matrices, release solver and contacts
+      return done;
+    };
+  }
+  function releaseFall() {
+    if (!fall) return;
+    fall = null;
+    st.frame = -1;
+    mesh.boundingSphere.center.y = d.hipY;
+    mesh.boundingSphere.radius = 1.35 * av.height / 1.78;
+    R.cut();
   }
 
   // ---- what the owner calls ----
@@ -269,7 +306,7 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
   const m = av.meta ?? {};
   const kHead = av.height / 1.78;
   return {
-    group, walk, sitPose, ragdollPose, standPose, dispose,
+    group, walk, sitPose, ragdollPose, standPose, dispose, joints, beginFall, releaseFall,
     punchPose: P.punchPose, kickPose: P.kickPose, aimPose: P.aimPose, handsPose: P.handsPose,
     look: { jacket: look.jacket ?? m.top ?? 0x4a5560, pants: look.pants ?? m.bottom ?? 0x2f3540, skin: m.skin ?? 0xd9a066, hair: m.hair ?? 0x3a2a1a },
     outfit: { arch: look.archetype ?? null, role: look.role ?? null, prop, propTint: look.propTint ?? null, avatar: av.id, fem: av.sex === 'f' },

@@ -45,6 +45,7 @@ import { climate } from './climate.js';
 import { serviceBrake, lockedRear, stabilityBrake, weatherGrip, cornerDriveLimit } from './carcontrol.js';
 import { CAR, CAR_COLORS } from './config.js';
 import { flatDrag } from './flat-tyres.js';
+import { clearVehicleCracks } from './vehicle-panes.js';
 import { updateFlats } from './shot-car.js';
 import { detailMat, headMat, tailMat, brakeMat, carNight, makeContactShadows } from './carpaint.js';
 import { buildCar } from './cardetail.js';
@@ -1297,6 +1298,7 @@ export class Vehicles {
   }
 
   remove(car) {
+    if (car.glassMarks) clearVehicleCracks(car);
     this.cars.delete(car);
     this.scene.remove(car.mesh);         // geometry + materials are shared: keep them
     // …except the sheet metal a crash made this car's own (dentCar clones it)

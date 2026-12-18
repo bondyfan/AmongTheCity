@@ -65,7 +65,7 @@ export function mergeBody(parts) {
   const idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
   // CPU-only vertex ranges follow the triangles through the merge, including
   // the wheels baked into the distant body. No extra attributes or draws.
-  const shotParts = [];
+  const shotParts = [], panes=[];
   let ov = 0, oi = 0;
   for (const { geo, kind } of list) {
     const P = PART[kind];
@@ -73,6 +73,7 @@ export function mergeBody(parts) {
     const gp = geo.attributes.position, gn = geo.attributes.normal;
     const gc = geo.attributes.color, gq = geo.attributes.pbr, gg = geo.attributes.gate, gu = geo.attributes.uv;
     const n = gp.count;
+    for(const p of geo.userData.panes??[]) panes.push({...p,start:ov+p.start,end:ov+p.end});
     if (['head','tail','brake','glass'].includes(kind)) shotParts.push([ov, ov+n, kind]);
     for (const [a,b,type,wheel] of geo.userData.shotParts ?? []) {
       shotParts.push([ov+a, ov+b, type, wheel]);
@@ -118,6 +119,7 @@ export function mergeBody(parts) {
   g.setAttribute('duv', new THREE.BufferAttribute(duv, 3));
   g.setIndex(new THREE.BufferAttribute(idx, 1));
   g.userData.shotParts = shotParts;
+  if(panes.length) g.userData.panes=panes;
   g.computeBoundingSphere();
   return g;
 }

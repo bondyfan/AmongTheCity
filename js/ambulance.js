@@ -611,12 +611,12 @@ export class Ambulance {
   // the existing citizen exactly once, after the fall, before the pool reuses it.
   recover(officers, drivers) {
     if (officers) for (const r of officers) {
-      if (r.free || !r.body || r.state !== 'down' || (r.fist && r.fist.mode !== 'dead')) continue;
+      if (r.free || r.fall || !r.body || r.state !== 'down' || (r.fist && r.fist.mode !== 'dead')) continue;
       if (this.calls.admit(r)) r.body = r.fist = null;
     }
     if (drivers) for (let i=drivers.length-1;i>=0;i--) {
       const r = drivers[i];
-      if (r.dead && this.calls.admit(r)) drivers.splice(i,1);
+      if (r.dead && !r.fall && this.calls.admit(r)) drivers.splice(i,1);
     }
   }
 

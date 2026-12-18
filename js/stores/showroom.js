@@ -1,3 +1,4 @@
+import { venueActor } from '../npc-impact.js';
 // ---- stores/showroom.js: a car showroom the player can walk into ----
 // Main thread. The inside of a maker's own store (js/stores/chains.js kind
 // 'showroom'): cars standing on the floor, a card by each, the advisers' desk.
@@ -113,8 +114,10 @@ export class ShowShop {
       const c = this.d.makeCitizen({ archetype: archetypeAt(hashK(seed, 11)).key, seed, prop: null });
       c.group.scale.setScalar(PLAYER_SCALE);
       this.d.scene.add(c.group);
+      venueActor(this.d.scene,c,this.rec.base+this.rec.site.floor+.03);
       this.adviser = c;
     }
+    if (this.adviser.casualty.dead) return;
     const c = this.adviser, r = this.layout.room;
     c.group.position.set(st.x, this.rec.base + this.rec.site.floor + 0.03, st.z);
     // they look at whoever is in the room, else out over the floor

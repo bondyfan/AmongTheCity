@@ -15,6 +15,7 @@
 // own key, the shared clock and hashes (layout.js, crowd.js). The cart, the bag
 // and the order are the local player's and go nowhere.
 
+import { traceModels } from '../interior-ray.js';
 import { CHUNK } from '../config.js';
 import { landmarkOf } from '../landmarks.js';
 import { groundFor } from '../terrain.js';
@@ -140,10 +141,19 @@ export class StoreWorld {
     if (paint) this.scene.add(paint);
     const rec = { f, chain, site, base, key: site.key, bb: bbOf(f.o), fx, paint, full: null, doorK: 0, dist: 0,
       doorX: site.door.x, doorZ: site.door.z };
+    Object.assign(rec,{store:true,group:fx.group,pieces:fx.boxes,breakPane:fx.breakPane,
+      tracePieces(o,d,max,test) {
+        for(const b of fx.boxes) test(b);
+        for(const b of rec.full?.fit?.shotBoxes??[]) test(b);
+      }});
+    this.world.interiors?.windows?.restore(rec);
     this.recs.set(f._id, rec);
     this.list.push(rec);
     if (chain.kind === 'showroom') this.shows++;
     return rec;
+  }
+  traceImpact(o,d,max) {
+    return traceModels(this.list,o,d,max);
   }
   _furnish(rec) {
     const def = INTERIORS[rec.chain.kind];

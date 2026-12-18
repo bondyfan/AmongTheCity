@@ -43,6 +43,8 @@ import { buildingPlan, hasInterior, streetPlan, planToWorld } from './interiors.
 import { landmarkOf } from './landmarks.js';
 import { BuildingModel, Debris, Dust } from './destructible.js';
 import { buildingWallHex, facadeCells, roofGeometry } from './meshes.js';
+import { WindowDamage, nearOpening } from './window-damage.js';
+import { stepActor } from './npc-impact.js';
 import { makeCitizen } from './citizen.js';
 import { archetypeAt } from './people.js';
 import { sfxAt } from './audio.js';   // safe headless — no-op without an AudioContext
@@ -97,6 +99,7 @@ export class Interiors {
     this.exteriors = new Map();           // street details on the existing chunk mesh
     this.drawR = I.drawR;                 // settings: "Dohlednost budov" — main
                                           // assigns it straight from applySettings
+    this.windows = new WindowDamage();
     this.models = new Map();              // building _id → BuildingModel
     this.hidden = new Set();              // _ids the chunk mesh must skip
     this.debris = new Debris(scene, (x, z) => world.heightAt(x, z));
@@ -440,6 +443,7 @@ export class Interiors {
     // building IS, never what it looks like. The facade quads in the chunk mesh
     // step aside for as long as this model exists.
     m.addShell();
+    this.windows.restore(m);
     // ---- only hide what you actually replaced -----------------------------
     // addShell sets `shelled` whether or not it produced anything, and
     // shellPieces emits its walls per STOREY — so a footprint that comes out
@@ -712,16 +716,35 @@ export class Interiors {
   }
 
   traceImpact(origin, direction, maxDistance) {
-    return traceModels(this.models.values(), origin, direction, maxDistance);
+    const hit=traceModels(this.models.values(),origin,direction,maxDistance);
+    const store=this.world?.stores?.traceImpact?.(origin,direction,hit?.distance??maxDistance);
+    return store ?? hit;
+  }
+
+  // Distance to the actual opening rectangle, including its floor and edges.
+  brokenWindowNear(x,y,z,radius) {
+    if (!(radius>=0) || !Number.isFinite(x+y+z+radius)) return false;
+    for (const m of this.models.values()) {
+      if (bbDist(m.bb,x,z)>radius+1 || !(m.damaged || m.hasCracks)) continue;
+      let found=false;
+      m._cellsAround(x,z,radius+.05,ids=>{
+        for (const i of ids) if (nearOpening(m.pieces[i],x,y,z,radius)) { found=true; break; }
+      });
+      if (found) return true;
+    }
+    for (const r of this.world?.stores?.list??[]) {
+      if (r.hasCracks && r.pieces.some(b=>nearOpening(b,x,y,z,radius))) return true;
+    }
+    return false;
   }
 
   applyImpact(hit, {kind,damage,direction} = {}) {
     const m = hit?.model;
-    if (!m || this.models.get(m.f._id) !== m || !(damage > 0) || !Number.isFinite(damage)
+    if (!m || (m.store ? this.world.stores.recs : this.models).get(m.f._id) !== m || !(damage > 0) || !Number.isFinite(damage)
       || (kind !== 'bullet' && kind !== 'melee') || hit.box?.dead) return {handled:false,destroyed:false};
     if (hit.kind === 'solid') {
-      const destroyed = kind === 'bullet' && hit.box?.kind === 'glass' && m.breakPane(hit.box);
-      return {handled:true,destroyed};
+      if (kind==='bullet' && hit.box?.kind==='glass') return this.windows.hit(m,hit.box,hit.point,hit.section);
+      return {handled:true,destroyed:false};
     }
     return m.house?.impact(hit,damage,direction) ?? {handled:false,destroyed:false};
   }
@@ -813,7 +836,7 @@ export class Interiors {
     this.scene.add(c.group);
     const spot = roomPoint(plan, room);
     const o = {
-      model: m, mesh: c.group, animate: c.walk, dispose: c.dispose, fi,
+      model: m, cit:c, hp:100, state:'walk', mesh: c.group, animate: c.walk, dispose: c.dispose, fi,
       x: spot.x, z: spot.z, y: plan.floors[fi].y,
       vy: 0, heading: Math.random() * TWO_PI, walkT: Math.random() * 10,
       tx: spot.x, tz: spot.z, wait: Math.random() * 3,
@@ -849,6 +872,7 @@ export class Interiors {
       setTimeout(() => sfxAt?.(Math.random() < 0.5 ? 'scream_female' : 'scream_male',
         0.75, x, z, 260, 0.25), Math.random() * 600);
     for (const o of this.occupants) {
+      if (o.dead) continue;
       const d = Math.hypot(o.x - x, o.z - z);
       if (d > r) continue;
       if (o.hang) { o.hang.t = Math.min(o.hang.t, 0.6); o.hang.climb = false; continue; }
@@ -891,6 +915,11 @@ export class Interiors {
     for (let i = this.occupants.length - 1; i >= 0; i--) {
       const o = this.occupants[i];
       if (!this.models.has(o.model.f._id)) { this._despawn(i); continue; }
+      if (o.dead) {
+        stepActor(o,dt);
+        if (o.unit && (this.visit.house?.m !== o.model || o.fi !== this.visit.house.fi)) this._despawn(i);
+        continue;
+      }
       if (o.unit && !o.model.damaged && !o.flee) {
         if (!this.visit.resident(o,dt)) this._despawn(i);
         continue;

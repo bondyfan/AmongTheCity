@@ -117,6 +117,12 @@ export class RescueDispatch {
   scene(u,dt) {
     const j = u.job;
     if (!u.crew) u.crew = new RescueCrew(this.service,u);
+    if (u.crew.actors?.some(a=>a.body?.casualty?.dead)) {
+      // The team cannot complete a lift. Keep the patient and their ticket.
+      u.crew.disabledFor=(u.crew.disabledFor??0)+dt;
+      if (u.crew.disabledFor>5) { this.interrupt(u); this.service._homeward(u); }
+      return;
+    }
     if (!u.crew.update(dt)) return;
     u.crew.dispose();
     u.crew = null;

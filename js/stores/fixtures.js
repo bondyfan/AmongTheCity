@@ -69,7 +69,7 @@ function lookOf(f, i) {
 export function buildFixtures(site, layout, group) {
   const { r } = layout.room, fl = site.floor + 0.03;
   const byType = new Map();
-  const colliders = [];
+  const colliders = [], shotBoxes=[];
   const put = (t, u, v, yaw, look, scaleX = 1) => {
     let a = byType.get(t);
     if (!a) byType.set(t, a = []);
@@ -131,6 +131,17 @@ export function buildFixtures(site, layout, group) {
     mesh.frustumCulled = false;                // instances fill the hall: one bound is the hall
     mesh.matrixAutoUpdate = false;
     mesh.castShadow = false; mesh.receiveShadow = false;
+    // Use this fitting's real height and orientation, including low tills.
+    geo.computeBoundingBox();
+    const bounds=geo.boundingBox;
+    for(let i=0;i<mesh.count;i++) {
+      mesh.getMatrixAt(i,M);
+      const b=bounds.clone().applyMatrix4(M);
+      const [x,z]=site.world((b.min.x+b.max.x)/2,(b.min.z+b.max.z)/2);
+      shotBoxes.push({kind:'prop',x,z,y:group.matrix.elements[13]+(b.min.y+b.max.y)/2,
+        hx:(b.max.x-b.min.x)/2,hy:(b.max.y-b.min.y)/2,hz:(b.max.z-b.min.z)/2,
+        yaw:Math.atan2(site.nx,site.nz)});
+    }
     group.add(mesh); made.push(mesh);
   }
 
@@ -147,7 +158,7 @@ export function buildFixtures(site, layout, group) {
   }
   const boards = layout.kind === 'market' ? deptBoards(site, layout, group) : null;
   return {
-    colliders, lightY: yL,
+    colliders, shotBoxes, lightY: yL,
     dispose() {
       for (const m of made) { m.removeFromParent(); m.geometry.dispose(); m.dispose(); }
       boards?.dispose();

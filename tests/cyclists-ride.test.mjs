@@ -357,3 +357,26 @@ test('somebody coming the other way: not pulled out into, and never ridden throu
   assert.ok(nearest > 0.6, `never through each other: ${nearest.toFixed(2)} m apart at the nearest (set off ${worstCase} s before)`);
   assert.ok(waited >= 1, 'and at least once the first rider held back behind the walker to let them by');
 });
+
+test('a shot dismounts a rider once and the same body keeps its health',async()=>{
+  const { Combat }=await import('../js/combat.js');
+  const { trace }=await import('../js/foot-trace.js');
+  for(const kind of ['body','head']) {
+    const { cy, peds, r, step }=world(PATH(),[0],{realPeds:true});
+    step(.25);
+    const combat=new Combat({peds,targets:[peds,cy]});
+    const o={x:r.mesh.position.x,y:r.mesh.position.y+(kind==='head'?.91:.58)*r.c.headTop*r.mesh.scale.y,z:r.mesh.position.z+1};
+    const hit=trace({},o,{x:0,y:0,z:-1},3,[],combat.targets);
+    assert.equal(hit?.kind,kind);
+    assert.ok(hit.object===r);
+    combat.bullet(hit,25,{pos:o});
+    assert.equal(cy.riders.length,0);
+    assert.equal(cy.wrecks.length,1);
+    assert.equal(peds.peds.length,1);
+    const p=peds.peds[0];
+    assert.ok(p.cit===r.c);
+    assert.equal(p.hp,kind==='head'?0:75);
+    assert.equal(p.state,'rag');
+    assert.equal(cy.hurt(r,{dmg:5}),false);
+  }
+});

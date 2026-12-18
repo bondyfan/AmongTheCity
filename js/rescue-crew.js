@@ -1,3 +1,4 @@
+import { venueActor } from './npc-impact.js';
 import { footPath } from './rescue-walk.js';
 import { makeCitizen } from './citizen.js';
 import { PLAYER_SCALE } from './config.js';
@@ -77,6 +78,7 @@ export class RescueCrew {
       body.group.scale.setScalar(PLAYER_SCALE);
       body.group.visible = false;
       service.scene.add(body.group);
+      venueActor(service.scene,body);
       const side = sign*laneSide();
       return { ...offset(this.van,side*.54,-.54), body, stride:0, side };
     });
@@ -155,6 +157,7 @@ export class RescueCrew {
   patient(x,y,z,heading) {
     const p = this.p;
     p.x = x; p.z = z; p.heading = heading;
+    p.cit?.releaseFall?.();
     const b = p.cit, dur = b?.actDur?.('hitBack');
     if (dur) {
       b.act('hitBack',dur,1,'full',.08,true);

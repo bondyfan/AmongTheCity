@@ -1,3 +1,4 @@
+import { startFall, carBlow } from './npc-impact.js';
 // ==========================================================================
 // Policecops: the officers who get out of a stopped patrol car.
 //
@@ -241,6 +242,8 @@ export class Officers {
   }
 
   _free(r) {
+    r.fall = null;
+    r.body?.releaseFall?.();
     copFistClear(r);
     if (r.body) {
       r.body.group.visible = false;
@@ -286,6 +289,12 @@ export class Officers {
       const u = r.unit, car = u?.car;
       if (!car) { this._free(r); continue; }
       this.out.push(r);
+      if (r.fall) {
+        const done=r.fall(dt);
+        r.x=r.body.group.position.x; r.z=r.body.group.position.z;
+        if (done) r.fall=null;
+        continue;
+      }
       // a man the player's fists put down falls and is laid out by copfists.js
       if (r.fist?.dead) { copFistStep(r, this._t, dt, ctx); continue; }
       if (r.state === 'down') continue;
@@ -305,9 +314,10 @@ export class Officers {
     const a = dx * fx + dz * fz, b = dx * -fz + dz * fx;
     if (Math.abs(a) > (c.len ?? 4.4) / 2 + 0.35 || Math.abs(b) > (c.wid ?? 1.8) / 2 + 0.3) return;
     if (!sameLevel(c.y, r.y)) return;      // the car is on the deck over him, or under his bridge
-    r.state = 'down'; r.aimK = 0;
+    r.state = 'down'; r.aimK = r.hp = 0;
     this.stats.downs++;
-    if (r.body) {
+    r.fall=startFall(r,carBlow(c),this.world,r.y);
+    if (r.body && !r.fall) {
       r.body.ragdollPose?.();
       r.body.group.rotation.set(-Math.PI / 2 * 0.96, h, 0, 'YXZ');
       r.body.group.position.y = r.y + 0.18;

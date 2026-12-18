@@ -1,3 +1,4 @@
+import { startFall, carBlow } from './npc-impact.js';
 // ---- carjack.js: the driver you pull out of a car ------------------------------
 //
 // A car in traffic has somebody in it. Taking it is not opening a door, it is
@@ -124,6 +125,12 @@ export class Carjack {
     for (let i = this.out.length - 1; i >= 0; i--) {
       const r = this.out[i];
       r.t += dt;
+      if (r.fall) {
+        const done=r.fall(dt);
+        r.x=r.mesh.position.x; r.z=r.mesh.position.z;
+        if (done) r.fall=null;
+        continue;
+      }
       if (r.dead) { if (r.t > DEAD_T) this._drop(i); continue; }
       if (car && this._struck(r, car)) continue;
       if (r.phase !== 'run') {
@@ -189,7 +196,7 @@ export class Carjack {
     const dmg = blow.dmg > 0 ? blow.dmg : 0;
     r.hp -= dmg;
     if (blow.move === 'kick' && r.state === 'down') r.st.t = 0;
-    if (!(r.hp > 0)) this._kill(r);
+    if (!(r.hp > 0)) this._kill(r,blow);
     return true;
   }
 
@@ -204,10 +211,10 @@ export class Carjack {
     const a = dx * fx + dz * fz, b = dx * -fz + dz * fx;
     if (Math.abs(a) > (car.len ?? 4.4) / 2 + 0.35 || Math.abs(b) > (car.wid ?? 1.8) / 2 + 0.3) return false;
     const killed = v >= KILL_V;
-    if (killed) this._kill(r);
+    if (killed) this._kill(r,carBlow(car));
     else {
       r.hp -= v * 12;
-      if (!(r.hp > 0)) this._kill(r);
+      if (!(r.hp > 0)) this._kill(r,carBlow(car));
       else {
         // knocked over: thrown again, the way they came out of the door
         const st = launchBody({ x, z, y: r.y ?? 0, heading: h, impactVx: fx * v, impactVz: fz * v },
@@ -223,9 +230,11 @@ export class Carjack {
   }
 
   // Dead: flat on the road where they fell, and not getting up.
-  _kill(r) {
+  _kill(r, blow) {
     if (r.phase !== 'run' && r.st) { r.x = r.st.x; r.z = r.st.z; r.y = r.st.gy ?? r.y; }
     r.dead = true; r.hp = 0; r.state = 'dead'; r.phase = 'dead'; r.t = 0;
+    r.fall=startFall(r,blow,this.world,r.y);
+    if (r.fall) return;
     r.body.ragdollPose?.();
     r.body.group.rotation.set(-Math.PI / 2 * 0.96, r.heading ?? 0, 0, 'YXZ');
     r.body.group.position.set(r.x, (r.y ?? 0) + 0.18, r.z);

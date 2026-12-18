@@ -3866,7 +3866,7 @@ async function boot() {
   // …and the officers out of a patrol car (js/copfists.js: hitting one is
   // 'napadeni_policisty', killing one 'zabiti_policisty'; police is built
   // just below, so the source asks for it when a fist looks)
-  combat = new Combat({ peds, targets: [peds, carjack, new CopTargets(() => police?.officers)], chatter, wallet,
+  combat = new Combat({ peds, targets: [peds, carjack, cyclists, new CopTargets(() => police?.officers)], chatter, wallet,
     audio: { sfxAt }, vitals, fx: fightFx, hud: fightHud });
   footCombat = new FootCombat({ scene, world, combat, cars: () => _blastList(true),
     report: (kind, x, z) => crimeLaw?.report(kind, x, z) });
@@ -3890,6 +3890,7 @@ async function boot() {
     },
     onArrest: () => busted(), onTackle: () => tackled() });
   // (another region's own hospitals, js/regions.js: Pardubice is 7 800 km from Mahé)
+  if (police?.officers) police.officers.world = world;
   ambulance = new Ambulance({ traffic, vehicles, city, scene, peds, say:ui_hint,
     hospital: region().hospitals?.[0] ?? HOSPITAL, hospitals: region().hospitals ?? HOSPITALS });
   // Speeding past the police and running a red under their noses: one star

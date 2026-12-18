@@ -72,7 +72,7 @@ export function hitStep(sys, r, pc, scan) {
 // free body of the CROWD's, thrown through its one door for every injury
 // (js/pedestrians.js hurt), so the scream, the panic, the ambulance and the
 // charge against the player's licence are the ones a walker would have got.
-function knock(sys, r, car) {
+export function knock(sys, r, car, shot = null) {
   const s = car.vGround ?? Math.abs(car.speed ?? 0);
   const dirS = (car.speed ?? 0) >= 0 ? 1 : -1;
   const fx = -Math.sin(car.heading) * dirS, fz = -Math.cos(car.heading) * dirS;
@@ -91,15 +91,17 @@ function knock(sys, r, car) {
   const c = r.c, m = r.mesh, peds = sys.peds;
   if (!peds) { c.dispose(); return true; }
   // back to the crowd's own conventions: its tumble turns the group about x and z
-  m.rotation.order = 'XYZ';
-  m.rotation.set(0, r.heading, 0);
-  c.standPose();
+  if (!c.beginFall) {
+    m.rotation.set(0,r.heading,0,'XYZ');
+    c.standPose();
+  }
   // the stretch of line they were on is where they walk, if they get up
   const plan = sch.plan, a0 = Math.max(0, r.arc - 30), a1 = Math.min(plan.len, r.arc + 30), pts = [];
   _h.k = 0; _h.s = 0;
   for (let i = 0; i <= 6; i++) { planPose(plan, a0 + (a1 - a0) * i / 6, _h, _P); pts.push([_P.x, _P.z]); }
   const p = {
-    mesh: m, animate: c.walk, sitPose: c.sitPose, ragdollPose: c.ragdollPose, standPose: c.standPose, dispose: c.dispose,
+    rideVelocity:{x:r.dx*r.v,z:r.dz*r.v},
+    mesh: m, cit:c, animate: c.walk, sitPose: c.sitPose, ragdollPose: c.ragdollPose, standPose: c.standPose, dispose: c.dispose,
     sch: null, free: 1, look: c.look, pid: sch.seed, hp: PED_HP, headTop: c.headTop,
     steps: [{ r: { p: pts }, off: 0, dir: 1, base: 0, len: a1 - a0 }], side: 0.5, cross: null, tight: null, bay: null,
     pose: 0, rArc: r.arc - a0, stepT: 0, sitDrop: 0, boardCar: null, boardT: 0, boardDone: false, checkT: 0, blendK: 0.8,
@@ -111,6 +113,11 @@ function knock(sys, r, car) {
     hitCd: 0, hurtS: 0, downT: 0, deadT: 0, blend: 0, bx: 0, bz: 0, heldArc: 0, cause: null, by: null,
   };
   peds.peds.push(p);
+  if (shot) {
+    peds.hurt(p,{...shot,launch:true});
+    r.hp=p.hp; r.dead=p.dead; r.state=p.state;
+    return true;
+  }
   const kick = s * 0.9 + 2, b = _blow;
   b.dmg = s > KILL_SPEED ? PED_HP : 0;
   b.launch = true;

@@ -41,7 +41,8 @@ export class WeaponSounds {
 
 export function strikeSound(hit, melee) {
   const {point:{x,y,z},material} = hit;
-  const [name, level, rate] = hit.puncture ? ['hit_flat', .62, 1]
+  const [name, level, rate] = hit.paneStage===3 ? ['glass_break',.79,.96]
+    : hit.paneStage ? ['hit_metal',.19,1.65] : hit.puncture ? ['hit_flat', .62, 1]
     : impacts[material] ?? impacts.concrete;
   if (hit.puncture) spatialCue('tyre_leak',1.25,.79*jitter(),x,z,7,65,null,false,y);
   const vol = level*(melee ? .53 : 1);

@@ -1,3 +1,4 @@
+import { venueActor } from './npc-impact.js';
 // ---- airport-people.js: the people of Terminál Jana Kašpara, as bodies ----
 // Main thread. The bodies are the game's own people (js/citizen.js makeCitizen, the
 // modelled humans when the bank is loaded), scaled with PLAYER_SCALE as
@@ -54,6 +55,7 @@ function makeBody(scene, spec, base) {
   c.group.rotation.y = spec.heading;
   c.group.name = 'airport-' + spec.role;
   scene.add(c.group);
+  venueActor(scene,c,spec.pose==='sit' ? y+DROP : y);
   if (spec.pose === 'sit') c.sitPose(1, 0);
   else c.walk(0, 0, 0, 0);
   return { c, spec, phase: (spec.seed % 1000) / 1000 * 6.2832 };
@@ -61,6 +63,7 @@ function makeBody(scene, spec, base) {
 
 /** The per-frame pose of one body. Cheap: sitters move only their heads, the rest run one gait solve. */
 function poseBody(b, t) {
+  if (b.c.casualty.dead) return;
   const { c, spec } = b, J = c.parts;
   if (spec.pose === 'sit') {
     if (spec.role === 'agent') {

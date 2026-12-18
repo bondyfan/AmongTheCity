@@ -28,6 +28,16 @@ export function boxHit(b, o, d, limit, model) {
     if (far < near || far < 0 || near > limit) return null;
   }
   const distance = Math.max(0, near);
+  let section;
+  if (b.kind==='glass' && b.plain===false) {
+    // Match the exact plane the player sees, independent of ray direction.
+    const t=(near+far)/2;
+    const u=(c*(x+t*d.x)-s*(z+t*d.z))/b.hx;
+    const v=(y+t*d.y)/b.hy;
+    const frame=Math.abs(u)<.048 || Math.abs(v-.36)<.034 || Math.abs(u)>.922 || Math.abs(v)>.956;
+    section=frame ? -1 : (u>0?1:0)+(v>.36?2:0);
+    if(!frame && (b.openMask & (1<<section))) return null;
+  }
   const normal =
     axis === 0
       ? { x: c * sign, y: 0, z: -s * sign }
@@ -40,7 +50,7 @@ export function boxHit(b, o, d, limit, model) {
     normal,
     kind: b.target?.kind ?? 'solid',
     model,
-    box: b,
+    box: b, section,
   };
 }
 

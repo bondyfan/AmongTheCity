@@ -1,3 +1,4 @@
+import { actors, stepActor } from './npc-impact.js';
 import * as THREE from 'three';
 import { Armory } from './armory.js';
 import { Hands } from './handguns.js';
@@ -13,6 +14,7 @@ export class FootCombat {
   constructor({scene, world, combat, cars, report}) {
     this.world = world;
     this.combat = combat;
+    if (combat.peds) combat.peds.world = world;
     this.cars = cars;
     this.report = report;
     this.sounds = new WeaponSounds();
@@ -122,11 +124,15 @@ export class FootCombat {
     const response = applySurface(this.world,hit,kind,damage);
     this.stats.last = {kind:hit.kind, part:hit.part, index:hit.index, material:hit.material,
       point:hit.point, distance:hit.distance, destroyed:!!response?.destroyed};
-    if (hit.kind === 'resident') {
-      if (!hit.object.flee) this.world.interiors?._panic?.(hit.point.x,hit.point.z,6);
+    if (hit.source?.local) {
+      hit.source.hurt(hit.object,{dmg:damage,by:kind,vx:hit.direction.x,vz:hit.direction.z});
       if (kind === 'melee') this.report('rvacka',hit.point.x,hit.point.z);
       this.feedback('Zásah');
       return;
+    }
+    if (response?.pane) {
+      hit.paneStage=response.stage;
+      hit.glass=response.glass;
     }
     this.fx.impact(hit,kind === 'melee');
     if (hit.puncture) this.feedback('Prostřelená pneumatika');
@@ -159,7 +165,7 @@ export class FootCombat {
     this.fx.fire(muzzle,end,gun.auto,player.heading);
     const human = hit && (hit.kind === 'body' || hit.kind === 'head');
     if (human) {
-      const result = combat.bullet(hit,hit.kind === 'head' ? gun.damage*2 : gun.damage,player);
+      const result = combat.bullet(hit,gun.damage,player);
       this.hud.feedback(result === 'down' ? 'Sražen' : hit.kind === 'head' ? 'Zásah hlavy' : 'Zásah','#ff8268');
     } else if (hit) this.surface(hit,'bullet',gun.damage);
     if (combat.now >= this.alertAt) {
@@ -171,6 +177,7 @@ export class FootCombat {
 
   update(dt, player, camera, input, available, pressed) {
     this.fx.update(dt);
+    for (const p of actors(this.world?.scene) ?? []) if (p.fall) stepActor(p,dt);
     const a = this.arms;
     if (available && this.pendingWeapon) {
       input.cancelCombat();

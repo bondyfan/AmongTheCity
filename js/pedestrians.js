@@ -168,6 +168,7 @@
 import { inSquare } from './town-squares.js';
 import { onMiru, promenadeWalks } from './miru.js';
 import * as THREE from 'three';
+import { startFall, carBlow } from './npc-impact.js';
 import { makeCitizen } from './citizen.js';
 import { archetypeAt, ARCH_SALT } from './people.js';
 import { propFor } from './pedprops.js';
@@ -2620,8 +2621,10 @@ export class Pedestrians {
   // that FOLLOWS from it — the health, the hooks, the blood, the panic — is
   // hurt()'s, so a bonnet and a fist cannot drift apart on any of it.
   _launch(p, car, s) {
-    const dirS = car.speed >= 0 ? 1 : -1;        // reversing hits launch backward
-    const fx = -Math.sin(car.heading) * dirS, fz = -Math.cos(car.heading) * dirS;
+    const {vx,vz}=carBlow(car);
+    const length=Math.hypot(vx,vz);
+    const fx=length ? vx/length : -Math.sin(car.heading);
+    const fz=length ? vz/length : -Math.cos(car.heading);
     const k = p.state === 'dead' ? NUDGE_K : 1;  // rolling a corpse, gently
     const kick = (s * 0.9 + 2) * k;
     const side = (p.x - car.x) * -fz + (p.z - car.z) * fx < 0 ? -1 : 1;
@@ -2718,7 +2721,7 @@ export class Pedestrians {
       const spin = Number.isFinite(blow.spin)
         ? blow.spin
         : Math.min(9, 2 + Math.sqrt(vx * vx + vz * vz) * 0.6);
-      this._throw(p, vx, vy, vz, spin);
+      this._throw(p, vx, vy, vz, spin, blow);
       p.hitCd = HIT_COOLDOWN;
     } else if (p.state === 'walk' || p.state === 'brawl') {
       // THE FLINCH, and the whole point of this branch is what it does NOT do:
@@ -2758,7 +2761,7 @@ export class Pedestrians {
    * Private on purpose: the consequences live in hurt(), and a caller who
    * skipped them would be inventing a second kind of death.
    */
-  _throw(p, vx, vy, vz, spin) {
+  _throw(p, vx, vy, vz, spin, blow) {
     if (p.state === 'held') this.hold(p, false);
     this._release(p);                            // physics owns them now, not the
                                                  // beat; a no-op if already free
@@ -2770,7 +2773,9 @@ export class Pedestrians {
     p.state = 'rag';
     p.bounced = false;
     p.cit?.actStop?.();                          // a recorded fall the fight left on it
-    p.ragdollPose();
+    p.fall = startFall(p,blow,this.world,this._gy(p.x,p.z));
+    p.speed = 0;
+    if (!p.fall) p.ragdollPose();
   }
 
   /**
@@ -2866,7 +2871,21 @@ export class Pedestrians {
         m.position.y = this._gy(p.x, p.z) + p.lieY - (1 - Math.max(0, p.deadT) / CORPSE_FADE) * 1.2;
       return;
     }
-    // state 'rag' — airborne or sliding
+    if (p.fall) {
+      const done = p.fall(dt);
+      p.x = m.position.x; p.z = m.position.z;
+      if (!done) return;
+      p.fall = null;
+      p.vx = p.vy = p.vz = p.avx = p.avz = p.y = p.lieY = 0;
+      if (p.dead) this._corpse(p,p.x,p.z);
+      else {
+        p.state = 'down';
+        p.downT = DOWN_TIME[0] + Math.random() * (DOWN_TIME[1] - DOWN_TIME[0]);
+        if (p.hurtS > 5) this._spawnBlood(p.x,p.z,.8);
+      }
+      return;
+    }
+    // Legacy figures without a skinned skeleton.
     p.x += p.vx * dt;
     p.z += p.vz * dt;
     p.vy -= GRAV * dt;
@@ -3000,6 +3019,7 @@ export class Pedestrians {
   // a survivor picks themself up and legs it — they are a free body from here
   // on, so they run until they are out of sight and then quietly stop existing
   _getUp(p) {
+    p.cit?.releaseFall?.();
     p.state = 'walk';
     p.standPose();
     p.mesh.rotation.set(0, p.heading, 0);

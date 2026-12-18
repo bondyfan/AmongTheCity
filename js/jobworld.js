@@ -1,3 +1,4 @@
+import { venueActor } from './npc-impact.js';
 // ---- Job world: what a job looks like out in the street ----
 // Two things, both local to this client (a job is the local player's own, like
 // the wallet): the BEACON that says "stop here", and the FARE standing at the
@@ -123,6 +124,7 @@ export class JobFare {
     c.group.rotation.y = heading;
     c.standPose?.();
     this.scene.add(c.group);
+    venueActor(this.scene,c);
     this.c = c;
     this._gone = linger;
     this._x = x; this._z = z; this._world = world; this._yT = 0;
@@ -141,7 +143,7 @@ export class JobFare {
     if (!this.c) return;
     // same late-terrain rule as the beacon
     this._yT -= dt;
-    if (this._yT <= 0) {
+    if (this._yT <= 0 && !this.c.casualty.dead) {
       this._yT = 0.7;
       const w = this._world;
       const y = w?.footing?.heightAt?.(this._x, this._z) ?? w?.heightAt?.(this._x, this._z);

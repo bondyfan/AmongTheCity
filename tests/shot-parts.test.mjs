@@ -271,3 +271,27 @@ test('streamed and saved cars retain damage, repairs restore pooled geometry and
   }
   fleet.remove(healthy);
 });
+
+test('glass opens one side at a time, follows the car and leaves the shared hull alone',async()=>{
+  const {rememberParts,recallParts}=await import('../js/shot-car.js');
+  const {straighten}=await import('../js/garage.js');
+  const side=c=>shoot(c,3,1.14,-.3,-1,0,0);
+  const car=add('octavia',.45),twin=add(),owner={};
+  const first=side(car).distance;
+  assert.equal(damage(side(car)).stage,1);
+  rememberParts(owner,77,car);
+  fleet.remove(car);
+  const c=add('octavia',1.3);
+  recallParts(owner,77,c);
+  assert.equal(damage(side(c)).stage,2);
+  assert.equal(damage(side(c)).destroyed,true);
+  assert.ok(side(c).distance>first+1);
+  assert.equal(shoot(c,3,1.12,.8,-1,0,0).part,'glass');
+  assert.ok(Math.abs(side(twin).distance-first)<.01);
+  for(let i=0;i<3;i++) damage(side(c));
+  assert.equal(side(c),null);
+  straighten(c);
+  assert.equal(side(c).part,'glass');
+  assert.equal(c.panes,null);
+  fleet.remove(c); fleet.remove(twin);
+});

@@ -29,6 +29,7 @@
 // module boundary. That is also what makes a blown-out wall walkable for free —
 // the hole is not special-cased anywhere, the panels that were there are gone.
 
+import { clearCracks } from './window-damage.js';
 import * as THREE from 'three';
 import { DESTRUCTION, INTERIOR } from './config.js';
 import { interiorPieces, interiorPiecesGen, shellPieces } from './pieces.js';
@@ -258,7 +259,7 @@ function mats() {
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>',
           '#include <common>\nattribute vec4 aLit;\nvarying vec4 vLit;\nvarying vec2 vPane;\nvarying float vBlind;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLit = aLit;\nvPane = uv;\nvec3 b = fract(instanceMatrix[3].xyz * vec3(.1031,.11369,.13787));\nvBlind=fract(dot(b,b.yzx+19.19));');
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLit = aLit;\nvPane = position.xy + .5;\nvec3 b = fract(instanceMatrix[3].xyz * vec3(.1031,.11369,.13787));\nvBlind=fract(dot(b,b.yzx+19.19));');
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>',
           '#include <common>\nuniform vec2 uNight;\nvarying vec4 vLit;\nvarying vec2 vPane;\nvarying float vBlind;' + PANE_GLOW_GLSL)
@@ -266,8 +267,17 @@ function mats() {
         .replace('#include <color_fragment>', `#include <color_fragment>
           // aLit.a is the switch-on rank; +8 marks a pane with no glazing bars
           // (a shop window, a curtain-wall band)
-          float plain = step(4.0, vLit.a);
-          float litOn = step(vLit.a - 8.0 * plain, uNight.x) * step(0.004, vLit.r + vLit.g + vLit.b);
+          // Bits above the lighting rank select holes in divided windows.
+          float openMask = floor(vLit.a / 16.);
+          float rank = vLit.a - 16. * openMask;
+          if (openMask > 0.) {
+            vec2 dPane = abs(vPane-vec2(.5,.68));
+            float bit = exp2(step(.5,vPane.x) + 2. * step(.68,vPane.y));
+            if (mod(floor(openMask/bit),2.) > .5 && dPane.x >= .024 && dPane.y >= .017 &&
+                dPane.x <= .461 && abs(vPane.y-.5) <= .478) discard;
+          }
+          float plain = step(4.0, rank);
+          float litOn = step(rank - 8.0 * plain, uNight.x) * step(0.004, vLit.r + vLit.g + vLit.b);
           // Painted curtains and the lamp belong to the street view. Inside
           // there are real curtains, and the player needs to see the city.
           bool insidePane = !gl_FrontFacing && plain < .5;
@@ -343,7 +353,7 @@ function mats() {
               * uFx.z * (1.0 - bars) * (1.0 - 0.7 * litOn * min(1.0, uNight.y)) / max(diffuseColor.a, 0.4);
           }`);
     };
-    _glassMat.customProgramCacheKey = () => 'atc-glass-lit-5';
+    _glassMat.customProgramCacheKey = () => 'atc-glass-lit-6';
   }
   return [_solidMat, _glassMat];
 }
@@ -867,10 +877,11 @@ export class BuildingModel {
         const i = cur.iG++;
         S._glass.setMatrixAt(i, _m4); S._glass.setColorAt(i, _c);
         // rank 2 never switches on: an unlit pane
+        const mask=16*(p.openMask||0);
         if (p.lit) {
           _c2.setRGB(p.lit[0] / 255, p.lit[1] / 255, p.lit[2] / 255, THREE.SRGBColorSpace);
-          S._lit.setXYZW(i, _c2.r, _c2.g, _c2.b, p.lit[3] / 255 + (p.plain ? 8 : 0));
-        } else S._lit.setXYZW(i, 0, 0, 0, p.plain ? 10 : 2);
+          S._lit.setXYZW(i, _c2.r, _c2.g, _c2.b, mask + p.lit[3] / 255 + (p.plain ? 8 : 0));
+        } else S._lit.setXYZW(i, 0, 0, 0, mask + (p.plain ? 10 : 2));
       }
     } else if (p.kind === 'sign') {
       // wordmark boards carry their colours in the texture: no instance tint
@@ -1318,6 +1329,7 @@ export class BuildingModel {
   _destroy(i, bx, by, bz, r, power, thrown, emit = true) {
     const p = this.pieces[i];
     if (p.dead) return;
+    if (p.cracks || p.sections) clearCracks(p);
     p.dead = true;
     this.alive--;
     const debris = this.fx.debris;
@@ -1397,6 +1409,7 @@ export class BuildingModel {
   }
 
   dispose() {
+    if (this.hasCracks) for (const b of this.pieces) clearCracks(b);
     this.house?.dispose();
     _models.delete(this);
     this.dropRoof();

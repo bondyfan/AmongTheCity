@@ -56,7 +56,7 @@ import { planAt, planPose } from './cycleplan.js';
 import { BikeFleet } from './bikefleet.js';
 import { rideStep } from './cyclistride.js';
 import { senseStep } from './cyclistsense.js';
-import { hitStep, wreckStep } from './cyclistknock.js';
+import { hitStep, wreckStep, knock } from './cyclistknock.js';
 import { mintRide, mountRider, regraph, TRIP_T, V_MAX } from './cyclistmint.js';
 
 const PCELL = 256;                 // the crowd's and the traffic's dice
@@ -299,6 +299,15 @@ export class Cyclists {
   /** Put this frame's riders that are in a traffic lane into the traffic's blocker list. */
   blockInto(list) {
     if (list) for (let i = 0; i < this.lane.length; i++) list.push(this.lane[i]);
+  }
+
+  // Only live riders. Transfer the citizen and remaining health to the
+  // pedestrian schedule once on dismount, keeping its current pose.
+  hurt(r,blow) {
+    const i=this.riders.indexOf(r);
+    if (i<0 || !this.peds) return false;
+    this.riders.splice(i,1);
+    return knock(this,r,{x:r.x,z:r.z,speed:0,heading:r.heading},blow);
   }
 
   // Bodies and slots, four times a second, and never where it shows.

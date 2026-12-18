@@ -11,7 +11,8 @@
 
 import * as THREE from 'three';
 import { EXPOSURE_DAY, EXPOSURE_NIGHT } from '../sky.js';
-import { DOOR_H } from './build.js';
+import { clearCracks } from '../window-damage.js';
+import { DOOR_H, mullions } from './build.js';
 
 const LIT = new Set();          // every material that lights itself, for the night dimmer
 let _night = -1;
@@ -121,21 +122,49 @@ export function buildShellFx(site, base) {
   const add = (geo, mat, order = 0) => { const m = new THREE.Mesh(geo, mat); m.renderOrder = order; m.matrixAutoUpdate = false; group.add(m); made.push(geo); return m; };
 
   // ---- glass in the holes, lit wall faces round the room ----
-  const panes = [], walls = [];
+  const panes = [], walls = [], boxes=[];
   for (const s of site.segs) {
     const [au, av] = L(s.a), [bu, bv] = L(s.b);
     const [mu, mv] = [s.mx * site.ux + s.mz * site.uz, s.mx * site.nx + s.mz * site.nz];
     const ta = site.topAt(s.a[0], s.a[1]), tb = site.topAt(s.b[0], s.b[1]);
     const gt = Math.min(site.glassTop, ta - (site.chain.arch.bandH ?? 0) - 0.25, tb - (site.chain.arch.bandH ?? 0) - 0.25);
     const n = [mu, 0, mv], ni = [-mu, 0, -mv];
-    if (s.kind === 'glass') panes.push([[au, fl + 0.1, av], [bu, fl + 0.1, bv], [bu, gt, bv], [au, gt, av], n]);
-    if (s.kind === 'door') panes.push([[au, fl + DOOR_H, av], [bu, fl + DOOR_H, bv], [bu, gt, bv], [au, gt, av], n]);
+    const yaw=Math.atan2(s.a[1]-s.b[1],s.b[0]-s.a[0]);
+    const box=(lo,hi,l,r,kind='ext')=>{
+      if(hi<=lo || l>=r) return;
+      const t=(l+r)/2, glass=kind==='glass';
+      const inset=glass ? 0 : .125;
+      const b={x:s.a[0]+t*(s.b[0]-s.a[0])-s.mx*inset,z:s.a[1]+t*(s.b[1]-s.a[1])-s.mz*inset,
+        y:base+(lo+hi)/2,hx:(r-l)*s.len/2,hy:(hi-lo)/2,hz:glass?.012:.175,yaw,kind};
+      boxes.push(b);
+      if(!glass) return;
+      const at=(u,h)=>[au+(bu-au)*u,h,av+(bv-av)*u];
+      b.windowId=panes.length;
+      panes.push([at(l,lo),at(r,lo),at(r,hi),at(l,hi),n]);
+    };
+    box(s.kind==='wall' ? fl : gt,Math.max(ta,tb),0,1);
+    if(s.kind==='door') box(fl+DOOR_H,gt,0,1,'glass');
+    if(s.kind==='glass') {
+      const {n}=mullions(s.len), sill=fl+.1, split=gt-sill>3.4;
+      box(fl,sill,0,1);
+      const bar=.035/s.len;
+      for(let i=0;i<n;i++) {
+        const l=i/n+bar,r=(i+1)/n-bar;
+        box(sill,gt,l-2*bar,l);
+        box(sill,split ? fl+DOOR_H-.035 : gt,l,r,'glass');
+        if(split) {
+          box(fl+DOOR_H-.035,fl+DOOR_H+.035,l,r);
+          box(fl+DOOR_H+.035,gt,l,r,'glass');
+        }
+      }
+      box(sill,gt,1-bar,1);
+    }
     // the room side, a hand inside the chunk's own inner face
     const o = 0.36, ia = [au - mu * o, av - mv * o], ib = [bu - mu * o, bv - mv * o];
     const y0 = s.kind === 'wall' ? fl : gt;
     walls.push([[ib[0], y0, ib[1]], [ia[0], y0, ia[1]], [ia[0], ta - 0.3, ia[1]], [ib[0], tb - 0.3, ib[1]], ni]);
   }
-  if (panes.length) add(quadGeo(panes), glassMaterial(), 3);
+  const glazing=panes.length ? add(quadGeo(panes), glassMaterial(), 3) : null;
   const fast = site.chain.kind === 'fast';
   const wallMat = litMaterial(fast ? 0xe6dccb : 0xe4e5e2, 0.4);
   add(quadGeo(walls), wallMat);
@@ -183,16 +212,40 @@ export function buildShellFx(site, base) {
   };
   const left = leaf(), right = leaf();
   const z = dl[1] - 0.12;
+  const leaves=[left,right].map((leaf,i)=>{
+    const b={kind:'glass',windowId:'door'+i,leaf,y:base+fl+DOOR_H/2,
+      hx:(lw-.08)/2,hy:(DOOR_H-.1)/2,hz:.01,yaw:Math.atan2(site.nx,site.nz)};
+    boxes.push(b);
+    return b;
+  });
   const setDoor = (k) => {
     left.position.set(dl[0] - lw / 2 - k * lw * 0.94, fl, z);
     right.position.set(dl[0] + lw / 2 + k * lw * 0.94, fl, z);
     left.updateMatrix(); right.updateMatrix();
+    for(const b of leaves) {
+      const pos=b.leaf.position;
+      [b.x,b.z]=site.world(pos.x,pos.z);
+      if(b.cracks) b.cracks.position.x=pos.x;
+    }
   };
   for (const g of [left, right]) { g.matrixAutoUpdate = false; g.children.forEach((c) => { c.updateMatrix(); c.matrixAutoUpdate = false; }); }
   setDoor(0);
   return {
-    group, setDoor, mats: { wallMat, floorMat, ceilMat },
+    group, setDoor, boxes,
+    breakPane(b) {
+      if(b.dead) return false;
+      b.dead=true;
+      if(b.leaf) b.leaf.children[0].visible=false;
+      else {
+        const pos=glazing.geometry.attributes.position;
+        pos.array.fill(0,b.windowId*18,b.windowId*18+18);
+        pos.needsUpdate=true;
+      }
+      return true;
+    },
+    mats: { wallMat, floorMat, ceilMat },
     dispose() {
+      for (const b of boxes) clearCracks(b);
       group.removeFromParent();
       for (const g of made) g.dispose();
       wallMat.dispose(); floorMat.dispose(); ceilMat.dispose();
