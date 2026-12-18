@@ -177,6 +177,33 @@ export function panelFront(p) {
 export function panelPlan(p) {
   const layout = panelFront(p);
   if (!layout) return false;
+  planFloors(p, layout);
+  if (p.occupants || layout.entrances.length !== 1) return true;
+
+  // A shallow row house may have just one exposed side, with the stairs
+  // occupying that entire frontage. Retry only an otherwise empty plan.
+  const { fr, b, ent } = layout;
+  const reverse = {
+    ...layout,
+    fr: { ...fr, ux: -fr.ux, uz: -fr.uz, vx: -fr.vx, vz: -fr.vz, yaw: Math.atan2(fr.uz, -fr.ux) },
+    b: rect(-b.u1, -b.v1, -b.u0, -b.v0),
+    ent: { u: -ent.u, v: -ent.v },
+  };
+  const narrow = b.u1 - b.u0 < 12.5;
+  for (const candidate of narrow ? [layout, reverse] : [reverse]) {
+    const trial = { ...p, floors: [] };
+    planFloors(trial, candidate, candidate === layout);
+    if (!trial.occupants) continue;
+    const { u, v } = candidate.ent;
+    const { front, cores } = trial.block;
+    if (v > front - 0.6 && Math.abs(cores[0].c - u) < 2.98) continue;
+    Object.assign(p, trial);
+    break;
+  }
+  return true;
+}
+
+function planFloors(p, layout, switchEnd = false) {
   const { fr, b, type, ink, paint, tile, wood, seed, ent, entrances } = layout;
   p.fr = fr;
   const { storeys, sH } = p;
@@ -205,7 +232,7 @@ export function panelPlan(p) {
   const cores = offsets.map(({ u }, i) => {
     const centre = (b.u0 + b.u1) * 0.5;
     let c = entrances.length === 1 ? (type === 'tower' ? centre : clamp(u, centre - w * 0.12, centre + w * 0.12)) : u;
-    if (w < 12.5) c = b.u0 + 2.51;
+    if (w < 12.5) c = switchEnd ? b.u1 - 2.51 : b.u0 + 2.51;
     if (ent.v >= front - 0.57 && Math.abs(ent.u - c) < 3.15) c = ent.u > centre ? b.u0 + 2.51 : b.u1 - 2.51;
     return section(c, front, back, hall, steps, (seed + i) % 2 === 1);
   });
@@ -324,6 +351,9 @@ export function panelPlan(p) {
     // A row of flats, or storage rooms on the ground floor. Leave a
     // continuous strip straight in from each door, also used by residents.
     function row(lo, hi, side) {
+      // An entrance along a projecting wing may lie beyond the landing.
+      lo = Math.max(b.u0, lo);
+      hi = Math.min(b.u1, hi);
       const minDepth = side > 0 ? back - front : hall - b.v0,
         line = side > 0 ? front : hall;
       if (hi - lo < 1.59 || minDepth < 2.52) return;
@@ -417,5 +447,4 @@ export function panelPlan(p) {
     if (fi) row(b.u0, b.u1, -1);
   }
   p.occupants = no;
-  return true;
 }

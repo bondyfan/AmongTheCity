@@ -70,15 +70,14 @@ export function flatWindows(p, sides) {
         if (r - l < 0.24) return;
         const x = (l + r) / 2;
         const distance = (v + (x - u) * slope - end) * side;
-        if (distance < 0.1) return;
-        // A courtyard or a notch can put a second facade behind the first.
-        for (const [a, b] of sides) {
-          if ((a.u > x) === (b.u > x)) continue;
-          const d = (a.v + (x - a.u) * (b.v - a.v) / (b.u - a.u) - end) * side;
-          if (d >= -0.05 && d < distance - 0.01) return;
-        }
-        openings.push({ left: l - door.u, right: r - door.u, base, top,
-          reach: Math.max(0, distance - skin * scale) });
+        // Past one full bay this is a different wing of the building,
+        // not an alcove. Never tunnel through the block to get daylight.
+        const reach = Math.max(0, distance - skin * scale);
+        if (distance < 0.1 || reach > BAY_PITCH) return;
+        // A return beside a slit can cover it with the thickness of the
+        // masonry alone. Test the opening with clearance on both sides.
+        if (reach > skin && roomExtension(sides, Math.min(l, x - skin), Math.max(r, x + skin), end, side) + skin < reach) return;
+        openings.push({ left: l - door.u, right: r - door.u, base, top, reach });
       }
       if (split != null) {
         clip(lo, Math.min(hi, split - 0.085));

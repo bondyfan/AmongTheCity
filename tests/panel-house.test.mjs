@@ -536,3 +536,18 @@ test('terraced blocks face the exposed elevations and never put a flat against a
     m.dispose();
   }
 });
+
+test('a shallow terrace with only a street frontage keeps its flats and an open path to the lift', () => {
+  const { p, m, house, place, walk, tick, player } = setup({ ...block(17, 8, 5), _pw: [0, 20, 20, 20] });
+  const door = p.floors[0].doors.find(d => d.entry);
+  assert.ok(p.floors.slice(1).every(f => f.units.length && f.units.every(t => t.windows.length)));
+  assert.ok(door.v > p.block.front);
+  place(door.u, door.v + 1);
+  assert.equal(house.near(player).d, door);
+  house.use(player, 'use');
+  tick();
+  walk(door.u, p.block.middle);
+  walk(p.core.liftU, p.block.middle);
+  assert.equal(house.near(player).d.role, 'lift');
+  m.dispose();
+});
