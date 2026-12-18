@@ -34,7 +34,7 @@ let master = null;   // master gain — setVolume() scales everything at once
 let volume = 1;      // remembered so setVolume() before initAudio() sticks
 // Inside a car the world is heard through glass and steel: everything on
 // `master` passes a lowpass and a low shelf that setCabin() closes. `dry` is
-// the way round them for what is said INSIDE the car (story dialogue), and it
+// the way round them for sources INSIDE the car (dialogue, radio), and it
 // carries the volume too, so volume 0 is silence whichever way a sound went.
 let cabinLp = null, cabinShelf = null, dry = null, cabinK = -1;
 const buffers = new Map();   // name → AudioBuffer, or null = known missing
@@ -75,9 +75,10 @@ export function setVolume(v) {
 // The car voices (engine, traffic, setts, brakes, impacts) are synthesised in an
 // AudioWorklet that caraudio.js owns. It needs the context and the bus to plug
 // into, and three things only this file can do for it.
-/** The running context and the master bus, or null before the first gesture. */
-export function audioGraph() {
-  return ctx && ctx.state === 'running' ? { ctx, master } : null;
+/** Media must connect synchronously during the gesture, even while resume() is pending. */
+export function audioGraph(allowResuming = false) {
+  return ctx && (ctx.state === 'running' || (allowResuming && ctx.state !== 'closed'))
+    ? { ctx, master, dry } : null;
 }
 const CABIN = { open: 20000, shut: 1700, shelf: 1.5 };   // Hz, Hz, dB at 150 Hz
 /** 0 = outside, 1 = in the driver's seat with the doors shut. */

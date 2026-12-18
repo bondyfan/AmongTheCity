@@ -33,7 +33,7 @@ import { planRings, planCarRings } from './streamplan.js';
 import { input } from './input.js';
 import { Player, worldSeatAnchor, localSeatAnchor } from './player.js';
 import { Carjack } from './carjack.js';
-import { setDriver, setPassenger } from './cardoor.js';
+import { setDriver, setPassenger, doorOpen } from './cardoor.js';
 import { isLocked, unlock } from './carlocks.js';
 import { carControls } from './carcontrol.js';
 import { Vehicles, driveStep, lampMats, carLabel, carSubtitle, eyeAnchor,
@@ -46,11 +46,13 @@ import { trackSteps, updateMist } from './miru-weather.js';
 import { updateMiru, miruLight } from './miru-material.js';
 import { makeSky, updateSky, todClock, EXPOSURE_DAY } from './sky.js';
 import { Minimap } from './minimap.js';
-import { initAudio, sfx, sfxOr, sfxAt, setListener, setVolume,
+import { initAudio, audioGraph, sfx, sfxOr, sfxAt, setListener, setVolume,
   heliStart, heliStop, heliSet, jetStart, jetStop, jetSet,
   windStart, windStop, windSet, windLoad,
   ambientStart, nearbyTrafficHum } from './audio.js';
 import { carStart, carStop, carDrive, carAudioFrame, carAudioState, carHorn } from './caraudio.js';
+import { CarRadio } from './carradio.js';
+import { radioHud } from './radiohud.js';
 import { underBridgeY } from './roadlevels.js';
 import { makeDriverView, chaseRig } from './driving-view.js';
 import { initSettings, getSettings, shareWorld, climateSettings } from './settings.js';
@@ -776,7 +778,7 @@ function updateCamera(dt) {
       camera.position.applyQuaternion(c.mesh.quaternion).add(c.mesh.position);
       c.mesh.userData.cabin?.userData.panel.update(dt,
         game.car === c ? carAudioState().drivetrain : null,
-        minimap, placeFinder?.street, tod(), sky?.nightK);
+        minimap, placeFinder?.street, tod(), sky?.nightK, radio.car === c ? radio : null);
     } else {
       camera.position.applyAxisAngle(camera.up, c.heading);
       camera.position.x += c.x; camera.position.y += c.y ?? 0; camera.position.z += c.z;
@@ -2088,6 +2090,10 @@ for (const [digit, slot] of [[1, 0], [2, 1], [3, 2]]) {
   input.onKey('Numpad' + digit, select);
 }
 input.onKey('KeyR', () => { if (handsFree()) footCombat?.reload(); });
+// R only operates the receiver at the wheel. Walking keeps reload.
+const radio = new CarRadio(() => audioGraph(true), regionId() === 'mahe');
+const updateRadio = radioHud($id('radio'), radio, () =>
+  game.mode === 'play' && game.car && !fistsBusy() && !fistsTaken() ? game.car : null, initAudio);
 function combatInput(dt) {
   if (game.mode !== 'play' || !combat) return;
   const pressed = input.takeLeftPressed();
@@ -2979,6 +2985,7 @@ function updateNightLights(dt) {
 // ---------- HUD ----------
 let hintT = 0;
 function updateHud(dt) {
+  updateRadio(game.car, getSettings().volume === 0, fpView);
   $id('tod-clock').textContent = todClock(tod());
   if (game.car) {
     // vGround, not car.speed: mid-drift the nose points somewhere other than
@@ -4309,6 +4316,10 @@ function stepGame(dt) {
   const ears = game.car ?? game.heli ?? game.jet ?? player.pos;
   camera.getWorldDirection(_earDir);
   setListener(ears.x, ears.z, _earDir.x, _earDir.z);
+  if (radio.car) {
+    if (game.heli || game.jet || vitals.down() || arrest || storyOver) radio.stop();
+    else radio.frame(game.car, fpView, camera.position, player.pos, _earDir, doorOpen(radio.car));
+  }
   // …and the engines of whatever is close enough to pick out of the traffic.
   // The pool takes the nearest few and steals from the furthest, so handing it
   // everything within a couple of hundred metres is both cheap and correct —

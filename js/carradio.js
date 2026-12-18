@@ -1,0 +1,198 @@
+import { placement, RANGE, speakers } from './radiospeakers.js';
+
+// Direct, listener-initiated MP3 streams. No relays, recordings or prefetch.
+// Fixed output trims soften the measured step between the two broadcasters.
+// https://oocradio.com/resources
+// https://www.omeradio.com/public/about/how-to-listen
+export const STATIONS = [
+  { name: 'OOC Radio', url: 'https://radio.oocradio.com/', trim: .44 },
+  { name: 'OME Radio', url: 'https://nexus.omeradio.com/listen/omeradio/radio.mp3', trim: .70 },
+];
+
+export function radioKey(e) {
+  if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || e.isComposing
+      || e.target?.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target?.tagName)) return;
+  // Also accept the printed + and - on Czech keyboards and the numeric pad.
+  if (e.key === '+' || e.code === 'NumpadAdd') return 'up';
+  if (e.key === '-' || e.code === 'NumpadSubtract') return 'down';
+  if (e.code === 'Equal') return 'up';
+  if (e.code === 'Minus') return 'down';
+  if (e.repeat) return;
+  if (e.code === 'KeyR') return 'power';
+  if (e.code === 'Comma') return 'prev';
+  if (e.code === 'Period') return 'next';
+}
+
+// One receiver per player, left in the actual car until switched off or
+// another car is taken. One timer owns fading, the watchdog and retries.
+export class CarRadio {
+  constructor(graph, rightHandDrive = false, makeSpeakers = speakers) {
+    this.graph = graph;
+    this.rightHandDrive = rightHandDrive;
+    this.makeSpeakers = makeSpeakers;
+    this.car = null;
+    this.index = 0;
+    this.volume = 60;
+    this.status = 'off';
+    this.failures = 0;
+    this.hidden = false;
+    this.offline = false;
+  }
+
+  get station() { return STATIONS[this.index]; }
+
+  command(car, key) {
+    if (!car || this.hidden) return;
+    if (key === 'up' || key === 'down') {
+      this.volume = Math.min(100, Math.max(0, this.volume + (key === 'up' ? 5 : -5)));
+      if (this.status === 'live' || this.status === 'silent') this.mix.level(this.volume / 100);
+      return;
+    }
+    if (key === 'power' && this.car === car && this.status !== 'blocked') {
+      this.stop();
+      return;
+    }
+    if (key === 'prev' || key === 'next') {
+      this.index = (this.index + (key === 'next' ? 1 : -1) + STATIONS.length) % STATIONS.length;
+    }
+    this.car = car;
+    this.failures = 0;
+    this.retune();
+  }
+
+  release() {
+    clearTimeout(this.timer);
+    this.attempt = null;
+    const media = this.media;
+    if (!media) return;
+    this.media = null;
+    media.onplaying = media.ontimeupdate = media.onwaiting = media.onerror = media.onended = null;
+    media.pause();
+    media.removeAttribute('src');
+    media.load();
+    this.mix?.dispose();
+    this.mix = null;
+  }
+
+  // Invalidate the handlers immediately, including a late play() rejection.
+  // Otherwise the old station's watchdog can cancel the fade-out timer.
+  fade(done) {
+    clearTimeout(this.timer);
+    this.attempt = null;
+    if (!this.mix) return done();
+    this.mix.level(0);
+    this.timer = setTimeout(done, 85);
+  }
+
+  retune() {
+    this.status = 'loading';
+    this.fade(() => this.connect());
+  }
+
+  connect() {
+    this.release();
+    if (!this.car || this.hidden) return;
+    if (this.offline) { this.status = 'retry'; return; }
+    this.status = 'loading';
+    const graph = this.graph();
+    if (!graph) { this.status = 'blocked'; return; }
+    const media = this.attempt = this.media = new Audio();
+    // Require CORS up front. An opaque stream would "play" but produce
+    // permanent silence through createMediaElementSource.
+    media.crossOrigin = 'anonymous';
+    media.preload = 'none';
+    const fail = (error) => {
+      if (this.attempt !== media) return;
+      this.release();
+      if (error?.name === 'NotAllowedError' || graph.ctx.state !== 'running') {
+        this.status = 'blocked';
+        return;
+      }
+      this.status = 'retry';
+      const seconds = Math.min(45, 2 ** Math.min(++this.failures, 6));
+      this.timer = setTimeout(() => this.connect(), seconds * 1000);
+    };
+    const watch = (ms) => {
+      clearTimeout(this.timer);
+      this.timer = setTimeout(fail, ms);
+    };
+    let last = 0, lastSound = 0;
+    media.onplaying = () => {
+      if (this.attempt !== media) return;
+      if (graph.ctx.state !== 'running') return fail();
+      this.status = 'live';
+      this.mix.level(this.volume / 100);
+      watch(8000);
+    };
+    media.onwaiting = () => {
+      if (this.attempt !== media || this.status === 'loading') return;
+      this.status = 'loading';
+      watch(8000);
+    };
+    media.ontimeupdate = () => {
+      if (this.attempt !== media || this.status === 'loading' || media.currentTime <= last) return;
+      last = media.currentTime;
+      if (this.mix.hasSignal()) {
+        lastSound = last;
+        this.status = 'live';
+        if (last > 6) this.failures = 0;
+      } else if (last - lastSound > 6) {
+        this.status = 'silent';
+      }
+      watch(8000);
+    };
+    media.onerror = media.onended = fail;
+    try {
+      this.mix = this.makeSpeakers(graph, media, this.rightHandDrive, this.station.trim);
+      media.src = this.station.url;
+      watch(15000);
+      media.play().catch(fail);
+    } catch (error) {
+      fail(error);
+    }
+  }
+
+  network(offline) {
+    this.offline = offline;
+    if (!this.car || this.status === 'parked' || this.status === 'blocked') return;
+    if (offline) {
+      this.release();
+      this.status = 'retry';
+    } else if (this.status === 'retry') this.connect();
+  }
+
+  visibility(hidden) {
+    this.hidden = hidden;
+    if (hidden) this.release();
+    else if (this.car && this.status !== 'parked' && this.status !== 'blocked') this.connect();
+  }
+
+  frame(driving, inside, camera, pedestrian, direction, door) {
+    const source = this.car;
+    if (!source || this.hidden) return;
+    if ((driving && source !== driving) || source.mesh?.parent === null || source.mesh?.visible === false) {
+      this.stop(true);
+      return;
+    }
+    // Stop spending bandwidth out of earshot. Re-entering retunes to live.
+    if (!driving && Math.hypot(source.x - pedestrian.x, source.z - pedestrian.z) >= RANGE) {
+      if (this.status !== 'parked') {
+        this.release();
+        this.status = 'parked';
+      }
+      return;
+    }
+    if (this.status === 'parked') {
+      if (!driving) return;
+      this.connect();
+    }
+    this.mix?.place(placement(source, driving, inside, driving ? camera : pedestrian, direction, door));
+  }
+
+  stop(immediate = false) {
+    this.car = null;
+    this.status = 'off';
+    if (immediate) this.release();
+    else this.fade(() => this.release());
+  }
+}

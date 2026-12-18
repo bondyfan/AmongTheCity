@@ -1,0 +1,71 @@
+/* One row above the speedometer, on the same rail as the car name. */
+#radio {
+  position: absolute;
+  right: 22px;
+  bottom: 153px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px;
+  border: 1px solid var(--hud-edge);
+  border-radius: 12px;
+  color: var(--hud-ink);
+  background: rgba(8, 14, 24, .86);
+  box-shadow: 0 3px 14px #0003;
+  pointer-events: auto;
+  font: 600 12px/1.2 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+#radio button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 29px;
+  min-height: 32px;
+  border-radius: 7px;
+  border: 0;
+  background: #d7edff14;
+  color: var(--sem-cool);
+  cursor: pointer;
+  font: 650 18px/1 system-ui, sans-serif;
+}
+#radio button:hover, #radio button:focus-visible { background: #d7edff38; color: white; }
+#radio [data-radio="power"] { padding: 0 8px; font-size: 13px; }
+#radio [aria-pressed="true"], #radio small { color: #7de8cd; }
+#radio span { text-align: center; min-width: 80px; }
+#radio strong { display: block; font-size: 14px; }
+#radio small { display: block; font-size: 11px; }
+#radio:is([data-state="retry"], [data-state="blocked"], [data-state="silent"]) small { color: var(--sem-warn); }
+#radio output { text-align: center; width: 40px; }
+#radio[data-state="off"] { padding: 3px 10px 3px 3px; }
+#radio[data-state="off"] span { min-width: 0; }
+#radio[data-state="off"] button:not([data-radio="power"]),
+#radio[data-state="off"] output { display: none; }
+#radio:not(.hidden) + #car-name { bottom: 208px; }
+#radio.hidden ~ #controls-hint .at-wheel,
+#radio:not(.hidden) ~ #controls-hint .on-foot { display: none; }
+/* Keep the in-dash map clear of the controls in the driver's view. */
+#radio.compact:not([data-state="off"]) {
+  display: grid;
+  grid-template-columns: 44px 32px 44px 32px;
+  grid-template-areas: "prev name name next" "power down vol up";
+}
+#radio [data-radio="power"] { grid-area: power; }
+#radio [data-radio="prev"] { grid-area: prev; }
+#radio [data-radio="next"] { grid-area: next; }
+#radio [data-radio="up"] { grid-area: up; }
+#radio [data-radio="down"] { grid-area: down; }
+#radio span { grid-area: name; }
+#radio output { grid-area: vol; }
+#radio.compact:not(.hidden, [data-state="off"]) + #car-name { bottom: 244px; }
+@media (max-width: 760px) {
+  #radio { right: 10px; bottom: auto; top: 155px; gap: 3px; }
+  #radio small { max-width: 84px; }
+  #radio:not(.hidden) + #car-name { bottom: 152px !important; }
+}
+@media (max-height: 510px) {
+  #radio { top: auto; bottom: 4px; right: 8px; }
+  #radio:not(.hidden) + #car-name { bottom: 152px !important; }
+  #hud:has(#radio:not(.hidden)) #controls-hint { display: none; }
+}

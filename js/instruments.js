@@ -63,7 +63,7 @@ export function makeInstruments(geometry, car) {
     g.fillStyle = colour; g.fillText(str, x, y, width);
   };
   let elapsed = 1, mapTime = 1, hasMap = false, previous = -1;
-  function update(dt, drive, radar, street, hour, night = 0) {
+  function update(dt, drive, radar, street, hour, night = 0, radio = null) {
     elapsed += dt; mapTime += dt;
     const speed = Math.round((car.vGround ?? Math.abs(car.speed || 0)) * 3.6);
     if (elapsed < 1 / 15 && speed === previous) return;
@@ -107,6 +107,14 @@ export function makeInstruments(geometry, car) {
     label(ev ? speed : time, 617, 102, ev ? 77 : 48, '#ffffff', 550, 170);
     label(ev ? gear + '    km/h' : 'NAVIGACE', 617, 153, 21, accent);
     label(street || (ev ? time : gear), 617, 193, 21, '#dde9f4', 500, 177);
+    if (radio) {
+      // The top strip stays readable even when the bottom of the map is
+      // below the wheel. Share the existing atlas, including its refresh cap.
+      g.fillStyle = '#08121bf5'; g.fillRect(725, 0, 299, 68);
+      g.fillStyle = accent; g.fillRect(725, 65, 299, 3);
+      label(radio.station.name, 838, 33, 38, '#ffffff', 700, 204);
+      label(radio.status === 'live' ? radio.volume + '%' : '…', 978, 34, 24, accent, 650, 66);
+    }
     mat.color.setScalar(1 - night * .54);
     map.needsUpdate = true;
   }

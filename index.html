@@ -6,6 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>Among The City: Pardubice</title>
   <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/radio.css">
   <link rel="stylesheet" href="css/loading.css">
   <link rel="stylesheet" href="css/foot-arms.css">
   <script type="importmap">
@@ -91,6 +92,19 @@
          Czech B 20a disc left of the number. Only while you drive a car;
          main.js toggles .hidden and writes the number, nothing else. -->
     <div id="speedo" class="hidden"><span id="limit-sign" class="hidden" title="Nejvyšší povolená rychlost"><b></b></span><span id="speed-num">0</span><small id="speed-unit">km/h</small></div>
+    <div id="radio" class="hidden" role="group" aria-label="Internetové autorádio">
+      <button data-radio="power" aria-keyshortcuts="R">
+        <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="M10 2v7M5.5 4.5a7.5 7.5 0 1 0 9 0"/>
+        </svg>R
+      </button>
+      <button data-radio="prev" title="Předchozí stanice (,)" aria-label="Předchozí stanice">‹</button>
+      <span role="status"><strong></strong><small></small></span>
+      <button data-radio="next" title="Další stanice (.)" aria-label="Další stanice">›</button>
+      <button data-radio="down" title="Ztišit (-)" aria-label="Ztišit rádio">−</button>
+      <output aria-label="Hlasitost rádia"></output>
+      <button data-radio="up" title="Zesílit (+)" aria-label="Zesílit rádio">+</button>
+    </div>
     <!-- the car you just got into, named over the speedo for 3 s. Never
          display:none — main.js only adds/removes .show so the fade runs. -->
     <div id="car-name"><span class="cn-name"></span><span class="cn-sub"></span></div>
@@ -133,8 +147,14 @@
          been listed here: the region is 134 km across and the one key that
          makes it navigable was a secret. -->
     <div id="controls-hint">
+      <span class="on-foot">
       <b>WASD</b> pohyb · <b>E</b> nastoupit/vystoupit · <b>J</b> zakázky · <b>P</b> přehled ·
       <b>B</b> auto · <b>I</b> taška · <b>L</b> mobil · <b>M</b> mapa · <b>C</b> pohled řidiče · <b>H</b> klakson
+      </span>
+      <span class="at-wheel">
+        <b>E</b> vystoupit · <b>M</b> mapa · <b>C</b> kamera · <b>H</b> klakson ·
+        <b>R</b> rádio · <b>,</b><b>.</b> stanice · <b>−</b><b>+</b> hlasitost
+      </span>
     </div>
   </div>
 
