@@ -224,3 +224,17 @@ test('module workers know the map before meshing their first cell',async()=>{
     _setRegionForTest(id);
   }
 });
+
+test('Place Nicolaï reports Ans, while the nearby suburb retains its own name',async()=>{
+  const { PlaceFinder, preparePlaces }=await import('../js/place.js');
+  const raw=decode(mapUrl('places')).places;
+  const finder={places:preparePlaces(raw)};
+  const at=(x,z)=>PlaceFinder.prototype._scanTown.call(finder,x,z);
+  assert.equal(at(411,-147036),'Ans');
+  assert.equal(at(397,-146989),'Ans');
+  assert.equal(at(486,-146470),'Glain');
+  assert.equal(at(-1846,-142800),'Seraing');
+  assert.equal(at(6787,-148371),'Herstal');
+  const original=preparePlaces(raw,REGIONS.cz.placeRadiusLimits ?? {});
+  assert.equal(original.find(p=>p.n==='Glain').R,700);
+});

@@ -6,6 +6,10 @@ The centres of Liège, Ans, Seraing and Herstal are inside. The square can
 cut roads and municipal boundaries. A region transfer loads a new map.
 The Belgian map has no road connection to the Czech one.
 
+The HUD uses point labels and proximity. Glain's label is limited to 350 m
+so it does not cover [Place Nicolaï in Ans](https://www.ans-ville.be/vivre-a/copy_of_associations).
+This does not attempt to reproduce cadastral boundaries.
+
 In free play at `/?devmode`, open Settings and Dev. Choose Gare des
 Guillemins, place Saint-Lambert, quai de Rome or pont de Fragnée. A Czech destination
 such as Pardubice hl. nádraží transfers back. Crossings leave the vehicle

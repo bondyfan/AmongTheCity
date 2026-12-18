@@ -43,7 +43,7 @@ import { mapResource } from './mapcodec.js';
 import { CHUNK } from './config.js';
 import { distPointToSegment } from './geo.js';
 import { motorwayPlace } from './mwhud.js';
-import { mapUrl } from './regions.js';
+import { mapUrl, region } from './regions.js';
 
 const PLACES_URL = mapUrl('places');   // the live region's gazetteer
 
@@ -110,7 +110,7 @@ let _placesP = null;
 function loadPlaces() {
   if (!_placesP) {
     _placesP = mapResource(PLACES_URL)
-      .then(d => prepare(d?.places ?? []))
+      .then(d => preparePlaces(d?.places ?? []))
       .catch(err => {
         console.warn('[place] places.json unavailable, street only:', err.message);
         return [];
@@ -123,12 +123,13 @@ function loadPlaces() {
 // recompute 2 331 times, twice a second: the radius, the rank weight, and the
 // squared cutoff past which a place cannot win EITHER branch of the test (its
 // own radius, or the report limit — whichever reaches further).
-function prepare(raw) {
+export function preparePlaces(raw, limits = region().placeRadiusLimits) {
   const out = [];
   for (const p of raw) {
     if (!p || typeof p.n !== 'string' || !Array.isArray(p.p)) continue;
     const r = p.r >= 0 && p.r <= 5 ? p.r | 0 : 4;
-    const R = placeRadius(r, p.pop);
+    const radius = placeRadius(r, p.pop);
+    const R = limits && Object.hasOwn(limits,p.n) ? Math.min(radius,limits[p.n]) : radius;
     const lim = R > REPORT_MAX ? R : REPORT_MAX;
     out.push({ n: p.n, r, x: p.p[0], z: p.p[1], R, k: RANK_K[r], lim2: lim * lim });
   }

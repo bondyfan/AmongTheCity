@@ -23,6 +23,9 @@ export const COUNTRIES = {
     origin:{lat:50.626, lon:5.535}, offset:{x:0,z:-144000},
     envelope:{latS:50.54,latN:50.712,lonW:5.4,lonE:5.67},
     home:'guillemins', separateSave:true, seasonal:true,
+    // The usual 700 m suburb label would cover the centre of Ans and
+    // Place Nicolaï. This is a label limit, not a municipal boundary.
+    placeRadiusLimits:{Glain:350},
     hospitals:[{name:'ISoSL Les Pléiades',x:2508,z:-146413}],
     spawns:{
       guillemins:{label:'Liège, Gare des Guillemins', x:2374,z:-143941,heading:2.31},
