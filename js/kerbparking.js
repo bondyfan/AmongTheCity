@@ -318,6 +318,8 @@ export class KerbParking {
     // a lamp or a signal mast standing in the stall (only known once the chunk is built)
     if (this.world?.poles?.near(st.x, st.z, POLE_CLEAR).length) { st.burned = true; return; }
     // the player's own car is standing in this space: nothing arrives on top of it
+    const loan = this.reserved;
+    if (loan && standsIn(loan.x, loan.z, st.x, st.z, st.h, loan.heading)) return;
     const own = this._owned;
     if (own && standsIn(own.x, own.z, st.x, st.z, st.h, own.heading)) { st.burned = true; return; }
     // one stall in ROADSTER_STALLS holds the Roadster, and its owner left it open

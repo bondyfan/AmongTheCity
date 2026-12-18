@@ -10,6 +10,7 @@
 //
 // PURCHASES ARE PER PLAYER: neither object is ever sent to a peer.
 
+import { charge } from '../playrules.js';
 import { goodById, total } from './catalog.js';
 
 /** How many items fit in what the player carries them in. */
@@ -36,21 +37,22 @@ export class Cart {
   }
   has(id) { return this.lines.get(id)?.n ?? 0; }
   list() { return [...this.lines.values()]; }
-  total() { return total(this.list()); }
+  total() { return charge(total(this.list())); }
   clear() { this.lines.clear(); }
 }
 
 const KEY = 'atc-bag';
 export class Bag {
   /** `store` is a Storage (localStorage) or anything with getItem/setItem; null keeps it in memory. */
-  constructor(store = null) {
+  constructor(store = null, key = KEY) {
+    this.key = key;
     this.store = store; this.items = new Map();
     try {
-      const raw = JSON.parse(store?.getItem(KEY) ?? '{}');
+      const raw = JSON.parse(store?.getItem(this.key) ?? '{}');
       for (const [id, n] of Object.entries(raw)) if (goodById(id) && n > 0) this.items.set(id, Math.min(99, n | 0));
     } catch { /* an unreadable bag is an empty bag */ }
   }
-  save() { try { this.store?.setItem(KEY, JSON.stringify(Object.fromEntries(this.items))); } catch { /* full or private */ } }
+  save() { try { this.store?.setItem(this.key, JSON.stringify(Object.fromEntries(this.items))); } catch { /* full or private */ } }
   /** Everything a paid cart held that is worth keeping (food and drink). */
   takeAll(lines) {
     let kept = 0;
@@ -86,7 +88,7 @@ export class Order {
   remove(id) { const l = this.lines.get(id); if (l && --l.n <= 0) this.lines.delete(id); }
   list() { return [...this.lines.values()]; }
   count() { let n = 0; for (const l of this.lines.values()) n += l.n; return n; }
-  total() { return total(this.list()); }
+  total() { return charge(total(this.list())); }
   /** Paid: it is in the kitchen for 12 s plus 3 s a dish, never more than 40. */
   place(now, number, store, drive = false) {
     this.state = 'cooking'; this.number = number; this.store = store; this.drive = drive;

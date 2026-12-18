@@ -22,6 +22,7 @@
 //
 // Pure: no DOM, no three.js. The wallet is injected for the tests.
 
+import { relaxed } from './playrules.js';
 import PRICE, { kc } from './prices.js';
 import * as wallet from './wallet.js';
 
@@ -63,9 +64,10 @@ export class Tickets {
   /** Would a check on a train of this kind find a ticket? */
   has(kind) { return this.held[kind] > 0 || (kind === 'os' && this.held.r > 0); }
 
-  /** Buy one. { ok, reason: null | 'money' | 'full' | 'kind' } */
+  /** Buy one. { ok, reason: null | 'money' | 'full' | 'kind' | 'free' } */
   buy(kind) {
     if (!KINDS.includes(kind)) return { ok: false, reason: 'kind' };
+    if (relaxed) return { ok: false, reason: 'free' };
     if (this.held[kind] >= MAX_HELD) return { ok: false, reason: 'full' };
     if (!this.pay(fare(kind), 'jízdenka')) return { ok: false, reason: 'money' };
     this.held[kind]++;
@@ -90,7 +92,7 @@ export class Tickets {
     if (!train) return;
     this.ride = {
       id: train.id, kind: kindOf(train),
-      state: this.validOn === train.id ? 'valid' : 'open',
+      state: relaxed || this.validOn === train.id ? 'valid' : 'open',
       left: CHECK_AFTER, moved: false,
     };
     this._changed();
@@ -154,6 +156,7 @@ export class Tickets {
   // ---- for the HUD ---------------------------------------------------------
   /** Beside a standing train: what the hint says about the ticket (HTML). */
   hintNear(train) {
+    if (relaxed) return 'jízda zdarma';
     const kind = kindOf(train);
     if (this.validOn === train?.id || this.has(kind)) return 'jízdenku máš';
     return 'jízdenka ' + kc(fare(kind)) + ' · <kbd>L</kbd> mobil';

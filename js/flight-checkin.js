@@ -15,6 +15,7 @@
 // the campaign is not saved before its end (js/career.js), so a flight in the
 // middle of it would throw the evening away without asking.
 
+import { relaxed } from './playrules.js';
 import { buyTicket, advance, reached, ROUTES, routesFrom } from './flight-trip.js';
 import { newSchedule, scheduleAt, countdownText, STATUS } from './flight-schedule.js';
 import { bookingPanel } from './flight-booking.js';
@@ -97,7 +98,7 @@ export function checkIn(c) {
   /** The E button's label here, or '' when the desks have nothing to offer. */
   function action(at) {
     const trip = c.getTrip();
-    const fare = (routesFrom(c.homeId)[0]?.fare ?? 0).toLocaleString('cs-CZ') + ' Kč';
+    const fare = relaxed ? 'zdarma' : (routesFrom(c.homeId)[0]?.fare ?? 0).toLocaleString('cs-CZ') + ' Kč';
     if (c.steps?.counterAt(at.x, at.z)) return busy(trip) ? '' : 'Vybrat let (' + fare + ')';
     if (c.steps && trip.state === 'airside' && c.steps.deskAt(at.x, at.z, trip.gate)) return 'Naskenovat palubní vstupenku';
     if (c.passage?.nearDesk(at)) return busy(trip) && !reached(trip, 'aboard') ? 'Projít na plochu' : busy(trip) ? '' : (c.homeId === 'SEZ' ? 'Letenka domů' : 'Vybrat let') + ' (' + fare + ')';

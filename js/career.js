@@ -29,6 +29,7 @@ import { changedHouses, restoreHouses } from './building-changes.js';
 // campaign, the free roam after it and co-op all follow the same rule.
 
 import * as wallet from './wallet.js';
+import { relaxed, setPlayRules } from './playrules.js';
 import { tickets } from './tickets.js';
 import * as vitals from './vitals.js';
 import * as fuel from './fuel.js';
@@ -73,6 +74,7 @@ export function restoreBuildings(world) {
   if (houses) restoreHouses(houses, state.buildings, regionId());
 }
 let freeroam = false;
+export const isFreePlay = () => freeroam;
 let progress = null, onb = null, jobs = null, garage = null;
 let statsPanel = null, foodPanel = null, carPanel = null;
 let applied = false;           // the save has been put into the live game
@@ -99,7 +101,9 @@ export function choose(choice) {
   houses = null;
   solo = choice?.mode !== 'server';
   startPick = typeof choice?.start === 'string' ? choice.start : null;
-  freeroam = !!choice?.freeroam;
+  freeroam = solo && !!choice?.freeroam;
+  setPlayRules(choice);
+  if (relaxed) wanted.clear();
   // The original save stays with campaign and multiplayer. The region
   // handover carries freeroam too, so both legs of a trip use the same slot.
   store = browserStore(freeroam ? FREE_SAVE_KEY : SAVE_KEY);
@@ -493,7 +497,7 @@ function apply() {
     // still wanted for what you did before the reload (the star edge this
     // raises is what sends the police out again)
     if (s.wanted.heat > 0) wanted.add(s.wanted.heat, s.wanted.crime);
-    if (s.owed) settleOwed(s.owed.stars);
+    if (s.owed && !relaxed) settleOwed(s.owed.stars);
     else if (activeStory() !== 'forecourt' && !arrival() && !storyRunning()) toast('Vítej zpět', { icon: '💾', sub: kc(s.money) + ' · pokračuješ od posledního uložení', ms: 7000 });
   }
   // Arrived from another region (js/regions.js): the game as it was the moment
@@ -526,7 +530,7 @@ export function live() {
     money: wallet.money(),
     vitals: { hp: vitals.hp(), armour: vitals.armour(), energy: vitals.energy() },
     wanted: { heat: wanted.heat(), crime: wanted.lastCrime() },
-    choice: { mode: solo ? 'single' : 'server', start: startPick, freeroam },
+    choice: { mode: solo ? 'single' : 'server', start: startPick, freeroam, realistic: freeroam && !relaxed },
   };
 }
 function applyLive(l) {
@@ -646,7 +650,7 @@ function openCar() {
   const p = h.player;
   const car = garage.carAt(p.pos.x, p.pos.z);
   if (car?.story) return;
-  if (!car) { toast('Postav se k zaparkovanému autu', { icon: '🚗', sub: 'B: koupit auto nebo opravit svoje' }); return; }
+  if (!car) { toast('Postav se k zaparkovanému autu', { icon: '🚗', sub: relaxed ? 'B · převzít nebo opravit auto zdarma' : 'B: koupit auto nebo opravit svoje' }); return; }
   carPanel.show(garage.view(car));
 }
 
@@ -682,6 +686,8 @@ export function footHint(el, car) {
     if (!h.parked.includes(car) || car.story) return;   // (a car of the story is not for sale)
     el.innerHTML = car === garage.car
       ? '<kbd>E</kbd> nastoupit · <kbd>B</kbd> tvoje auto'
+      : car === h.loanCar ? '<kbd>E</kbd> nastoupit · Škoda Octavia · odemčeno'
+      : relaxed ? '<kbd>E</kbd> nastoupit · <kbd>B</kbd> převzít zdarma'
       : '<kbd>E</kbd> nastoupit · <kbd>B</kbd> koupit';
     return;
   }
@@ -828,6 +834,9 @@ function rebuildMarks(x, z) {
   if (next) marks.push({ x: next.at.x, z: next.at.z, kind: 'story', rim: true, label: next.title });
   const c = garage.car;
   if (c && h.game.car !== c) marks.push({ x: c.x, z: c.z, kind: 'car', rim: true });
+  const loan = h.loanCar;
+  if (loan && loan !== c && loan !== h.game.car)
+    marks.push({ x: loan.x, z: loan.z, kind: 'car', rim: true, label: 'Škoda Octavia' });
 }
 
 /** For the console and a harness: the live pieces. */

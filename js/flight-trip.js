@@ -25,6 +25,7 @@
 // (`pa`, js/flight-announce-lines.js) and the Czech for going there and being
 // there, because Czech declines its place names.
 
+import { charge } from './playrules.js';
 import { PRICE } from './prices.js';
 
 const SEZ_SIDE = { to: 'SEZ', toName: 'Mahé (Seychely)', via: 'Dubaj', tzShift: 3, region: 'mahe', spawn: 'sez-arrival',
@@ -85,8 +86,9 @@ export function buyTicket(trip, wallet, dir, tod01 = 0) {
   if (trip.state !== 'none' && trip.state !== 'done') {
     return { ok: trip.dir === dir, trip, why: trip.dir === dir ? 'have' : 'busy' };
   }
-  if (!wallet.canPay(r.fare) || !wallet.pay(r.fare, 'letenka ' + r.no)) return { ok: false, trip, why: 'money' };
-  const next = { state: 'ticket', dir, no: r.no, seat: r.seat, gate: r.gate, paid: r.fare, depMin: departureMinute(tod01) };
+  const price = charge(r.fare);
+  if (!wallet.canPay(price) || !wallet.pay(price, 'letenka ' + r.no)) return { ok: false, trip, why: 'money' };
+  const next = { state: 'ticket', dir, no: r.no, seat: r.seat, gate: r.gate, paid: price, depMin: departureMinute(tod01) };
   return { ok: true, trip: next, why: null };
 }
 

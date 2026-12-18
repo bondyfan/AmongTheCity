@@ -5,6 +5,7 @@
 // is ever up. They are views: taking, paying and eating are the caller's
 // callbacks, which answer true when the thing went through.
 
+import { relaxed } from '../playrules.js';
 import { makePanel, el } from '../panel.js';
 import { kc } from '../prices.js';
 
@@ -56,7 +57,7 @@ export class StorePanel {
       for (const { good, price: p } of v.goods) {
         const n = v.cart.has(good.id);
         const fx = good.hp || good.kcal ? '+' + good.hp + ' zdraví · +' + good.kcal + ' sytost' : 'do domácnosti';
-        body.appendChild(row(good.icon, good.name, fx + (n ? ' · máš ' + n + '×' : ''), money(p), [
+        body.appendChild(row(good.icon, good.name, fx + (n ? ' · máš ' + n + '×' : ''), relaxed ? 'Zdarma' : money(p), [
           ['−', n > 0, () => { v.onPut(good.id); this._draw(); }],
           ['Vzít', v.cart.count() < v.cart.cap, () => { v.onTake(good, p); this._draw(); }],
         ]));
@@ -75,13 +76,13 @@ export class StorePanel {
       for (const l of lines) {
         const got = Math.max(0, Math.min(l.n, done - seen));
         seen += l.n;
-        const r = row(l.icon, l.name + (l.n > 1 ? ' ' + l.n + '×' : ''), got >= l.n ? 'namarkováno' : got ? got + ' z ' + l.n : 'čeká na pásu', money(l.price * l.n));
+        const r = row(l.icon, l.name + (l.n > 1 ? ' ' + l.n + '×' : ''), got >= l.n ? 'namarkováno' : got ? got + ' z ' + l.n : 'čeká na pásu', relaxed ? 'Zdarma' : money(l.price * l.n));
         if (got < l.n) r.style.opacity = '0.55';
         body.appendChild(r);
       }
       const total = v.cart.total(), ready = done >= v.cart.count();
-      body.appendChild(row('🧾', 'Celkem', ready ? (v.have() >= total ? 'Kartou, nebo hotově' : 'Chybí ' + kc(total - v.have())) : 'Markuje se…',
-        kc(total), [['Zaplatit', ready && v.have() >= total, () => { if (v.onPay()) this.close(); }]]));
+      body.appendChild(row('🧾', 'Celkem', ready ? (relaxed ? 'Nákup je připravený' : v.have() >= total ? 'Kartou, nebo hotově' : 'Chybí ' + kc(total - v.have())) : 'Markuje se…',
+        relaxed ? 'Zdarma' : kc(total), [[relaxed ? 'Převzít' : 'Zaplatit', ready && (relaxed || v.have() >= total), () => { if (v.onPay()) this.close(); }]]));
       body.appendChild(el('p', 'atc-pn-note', v.note));
     }, v.onClose);
   }
@@ -110,14 +111,14 @@ export class StorePanel {
       for (const d of v.menu) {
         if (d.sec !== sec) { sec = d.sec; const h = el('p', 'atc-pn-note', sec.toUpperCase()); h.style.margin = '12px 2px 4px'; body.appendChild(h); }
         const n = v.order.lines.get(d.id)?.n ?? 0;
-        body.appendChild(row(d.icon, d.name + (n ? ' ' + n + '×' : ''), '+' + d.hp + ' zdraví · +' + d.kcal + ' sytost', kc(d.price), [
+        body.appendChild(row(d.icon, d.name + (n ? ' ' + n + '×' : ''), '+' + d.hp + ' zdraví · +' + d.kcal + ' sytost', relaxed ? 'Zdarma' : kc(d.price), [
           ['−', n > 0, () => { v.order.remove(d.id); this._draw(); }],
           ['Přidat', true, () => { v.order.add(d); this._draw(); }],
         ]));
       }
       const total = v.order.total();
-      body.appendChild(row('🧾', 'Objednávka', v.order.count() ? v.order.count() + ' položek' : 'Zatím nic', kc(total),
-        [[v.payLabel ?? 'Objednat a zaplatit', v.order.count() > 0 && v.have() >= total, () => { if (v.onPay()) this.close(); }]]));
+      body.appendChild(row('🧾', 'Objednávka', v.order.count() ? v.order.count() + ' položek' : 'Zatím nic', relaxed ? 'Zdarma' : kc(total),
+        [[relaxed ? 'Potvrdit' : v.payLabel ?? 'Objednat a zaplatit', v.order.count() > 0 && (relaxed || v.have() >= total), () => { if (v.onPay()) this.close(); }]]));
       body.appendChild(el('p', 'atc-pn-note', v.note));
     }, v.onClose);
   }

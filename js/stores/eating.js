@@ -8,6 +8,7 @@
 // What a meal does goes through js/vitals.js like every other meal in the game:
 // it heals and it fills, a little with every bite while seated.
 
+import { relaxed } from '../playrules.js';
 import * as THREE from 'three';
 import { registerInterior } from './world.js';
 import { eatLayout } from './eatlayout.js';
@@ -115,7 +116,7 @@ export class EatShop {
         o.place(this.d.time(), this.seq, this.rec.key, drive);
         this.told = false;
         paid();
-        this.d.toast('Objednávka ' + o.number + ' · ' + kc(sum), { icon: '🧾', kind: 'good',
+        this.d.toast('Objednávka ' + o.number + ' · ' + (relaxed ? 'zdarma' : kc(sum)), { icon: '🧾', kind: 'good',
           sub: drive ? 'Popojeď k výdejnímu okénku.' : 'Sleduj číslo, tác si vyzvedneš u pultu.' });
         return true;
       },

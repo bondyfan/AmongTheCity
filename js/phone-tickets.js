@@ -7,6 +7,7 @@
 // ticketScreen() is the whole content as plain data, so a test can read it
 // without a browser; ticketApp() draws it into the phone (js/phone.js).
 
+import { relaxed } from './playrules.js';
 import { el } from './panel.js';
 import PRICE, { kc } from './prices.js';
 import { KINDS, KIND_NAME, MAX_HELD, kindOf, fare } from './tickets.js';
@@ -67,6 +68,12 @@ export function ticketScreen({ tickets, trains, express = null, x = 0, z = 0, mo
     }
     out.note = 'Jízdenka je na jednu jízdu jedním vlakem. Bez ní zaplatíš průvodčímu jízdné a přirážku '
       + kc(PRICE.train.fine) + '.';
+  }
+  if (relaxed) {
+    out.status = 'Jezdíš zdarma. Jízdenku nepotřebuješ.';
+    out.tone = 'good';
+    out.note = '';
+    return out;
   }
   for (const kind of [lead, ...KINDS.filter((k) => k !== lead)]) {
     const price = fare(kind), count = tickets.count(kind);

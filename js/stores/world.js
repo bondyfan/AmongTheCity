@@ -60,7 +60,7 @@ export class StoreWorld {
     this.list = [];                        // the same, as an array (hot paths)
     this.enabled = true;
     this.cart = new Cart();
-    this.bag = new Bag(deps.storage ?? null);
+    this.bag = new Bag(deps.storage ?? null, deps.bagKey);
     this.order = new Order();
     this.panel = new StorePanel();
     this.carry = null;                     // the trolley or basket the player has, as a mesh

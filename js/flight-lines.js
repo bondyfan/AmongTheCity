@@ -3,6 +3,7 @@
 // and the captain say, and the heading card's text for each step of the trip.
 // Czech, because the player reads them. Pure: no DOM.
 
+import { relaxed } from './playrules.js';
 import { clockText } from './flight-trip.js';
 
 const kc = (n) => n.toLocaleString('cs-CZ') + ' Kč';
@@ -64,13 +65,14 @@ export function guideOf(trip, phase, zone, route, home = null) {
   const place = at === 'SEZ' ? 'Letiště Mahé' : at === 'LKPR' ? 'Letiště Václava Havla' : 'Letiště Pardubice';
   switch (trip.state) {
     case 'none':
-    case 'done':
+    case 'done': {
       if (!zone) return ['', '', ''];
       if (zone === 'apron') return [place, 'Projdi terminálem ven', 'Dveře terminálu jsou na mapě'];
+      const desk = at === 'SEZ' ? 'v hale u přepážek 07–09'
+        : at === 'LKPR' ? 'v Terminálu 1 u přepážek 156–158' : 'u přepážek 3 a 4';
       return [place, at === 'SEZ' ? 'Let domů: Pardubice nebo Praha' : `Let ${route.no} na ${route.toName}`,
-        at === 'SEZ' ? `Letenku koupíš v hale u přepážek 07–09 · ${kc(route.fare)}`
-          : at === 'LKPR' ? `Letenku koupíš v Terminálu 1 u přepážek 156–158 · ${kc(route.fare)}`
-            : `Letenku koupíš u přepážek 3 a 4 · ${kc(route.fare)}`];
+        relaxed ? 'Letenku získáš zdarma ' + desk : 'Letenku koupíš ' + desk + ' · ' + kc(route.fare)];
+    }
     case 'ticket': return [place, 'Projdi bezpečnostní kontrolou', 'Rámy jsou vpravo za přepážkami'];
     case 'airside': return [place, 'Jdi ke gate ' + trip.gate, 'U pultu nech naskenovat palubní vstupenku'];
     case 'boarding': return [place, 'Nastup do letadla', 'Stojí na odstavné ploše, schůdky u předních dveří'];

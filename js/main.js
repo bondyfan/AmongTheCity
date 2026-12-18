@@ -1,4 +1,5 @@
 import { updateStreetDetail } from './street-detail.js';
+import { FREE_BAG_KEY, relaxed } from './playrules.js';
 import { updateCover } from './street-cover.js';
 import { updatePrecipitation } from './precipitation.js';
 // ---- Among The City: boot + game loop + camera + HUD ----
@@ -129,6 +130,7 @@ import { StreetLife } from './streetlife.js';           // birds, dogs on leads,
 import { Cyclists } from './cyclists.js';
 import { inKerbStall } from './kerbparking.js';
 import { parkSpots } from './parkspot.js';
+import { FreeCar } from './freecar.js';
 import { localUid, strHash, baseId } from './identity.js';
 import { hash32 } from './jobgen.js';
 import { makeGhostCars } from './netvehicles.js';
@@ -420,6 +422,7 @@ function pumpStoryOver(dt) {
   }
 }
 let roadWorks = null;
+let freeCar = null;
 let parkingLots = null;
 let cityLife = null;     // crowd, traffic and buses tied together (js/citylife.js)
 let peds = null;
@@ -1937,6 +1940,7 @@ let _stations = [];            // every police POI that has streamed in
 const _parkedCops = new Map(); // POI → the car standing in its yard
 
 function indexStations(pois) {
+  if (relaxed) return;
   for (const p of pois ?? []) if (p.t === 'police' && p.p) _stations.push(p);
 }
 
@@ -2159,6 +2163,7 @@ function pumpStep(dt) {
   // is a real slow pump and puts a dry 45 l Fabia at about fifty seconds —
   // long enough to be a stop, short enough not to be a punishment.
   const want = 0.9 * dt;
+  if (relaxed) { fuel.fill(car, want); return; }
   const price = pumpPrice(f.brand, f.type);
   // Never deliver fuel that is not paid for: work out what the wallet can
   // actually cover for THIS tick and clamp the litres to it, so an empty
@@ -2260,6 +2265,8 @@ function placeParkedCars(city, spawn = SPAWN, base = 0) {
     : null;
   for (let i = 0; i < spots.length; i++) {
     const { x: px, z: pz, h, kx: x, kz: z } = spots[i];
+    const loan = freeCar?.car;
+    if (loan && Math.hypot(px - loan.x, pz - loan.z) < 5.5) continue;
     const pos = { x: px, z: pz };
     // hashed off the SPOT, not off the cleared position: a client whose
     // building tile has not streamed in yet would clear it differently and
@@ -3054,7 +3061,7 @@ function updateHud(dt) {
         hint.innerHTML = type === 'elektro' && !brand.dc
           ? '<kbd>E</kbd> vystoupit · tady rychlonabíječka není'
           : '<kbd>E</kbd> vystoupit · <kbd>F</kbd> držet: '
-          + PRICE.fuel.label[type] + ' ' + kc2(price) + '/' + PRICE.fuel.unit[type];
+          + PRICE.fuel.label[type] + ' ' + (relaxed ? 'zdarma' : kc2(price) + '/' + PRICE.fuel.unit[type]);
       } else {
         hint.innerHTML = '<kbd>E</kbd> vystoupit';
       }
@@ -3326,7 +3333,7 @@ function applySettings(s, key) {
   // the ground's street-level detail is one shared uniform: no rebuild, no recompile
   GROUND_DETAIL.value = s.groundDetail === false ? 0 : 1;
   if (traffic) traffic.maxCars = s.traffic;
-  if (traffic) traffic.patrolP = s.police ?? 0.70;
+  if (traffic) traffic.patrolP = relaxed ? 0 : (s.police ?? 0.70);
   if (peds) peds.max = s.peds ?? 34;
   if (cyclists) cyclists.max = s.peds ?? 34;   // the crowd slider thins the riders with the walkers
   // Turning the crowd's voice off must silence what is ALREADY in the air, not
@@ -3466,6 +3473,7 @@ async function boot() {
   // the chain stores: glass, doors, fittings, people and shopping near the player
   world.stores = new StoreWorld(scene, world, {
     wallet, vitals, wanted, toast: policeToast, storage: globalThis.localStorage ?? null,
+    bagKey: career.isFreePlay() ? FREE_BAG_KEY : undefined,
     hour: () => tod() * 24, time: () => worldT(), makeCitizen,
     // a showroom's display cars are the game's own vehicles, in the same `parked` list as every other
     cars: { add: (...a) => vehicles.add(...a), remove: (c) => vehicles.remove(c), parked,
@@ -3516,6 +3524,7 @@ async function boot() {
   // standing on, and one built before it is set is one built underground.
   vehicles.world = world;
   traffic = new Traffic(city, vehicles, world);
+  if (relaxed) traffic.patrolP = 0;
   roadWorks = new RoadWorks(scene, world);   // the D11's roadworks zones, drawn (js/mwworks.js)
   // world.collide() pushes anything on foot out of these. Every hull in the
   // world: NPC traffic, parked, lot cars, and the player's own abandoned car.
@@ -3808,7 +3817,7 @@ async function boot() {
     // file already, so the shouting comes for free.
     peds.panic(x, z, 18);
   });
-  police = new Police({ traffic, vehicles, wanted, city, scene,
+  if (!relaxed) police = new Police({ traffic, vehicles, wanted, city, scene,
     say: (t) => {
       policeToast(t, { icon: '🚓', kind: 'warn', ms: 3500 });
       if (t.includes('Vystupte')) sfxOr('voice_police_out', null, 0.9);   // the one order that is recorded
@@ -3827,7 +3836,7 @@ async function boot() {
   // near the player and the drivers of cars around; a car's driver can still
   // phone while it has one (ai), anybody else while they are alive.
   const isCar = (w) => w && w.len !== undefined && w.wid !== undefined && typeof w.heading === 'number';
-  crimeLaw = new CrimeLaw({
+  if (!relaxed) crimeLaw = new CrimeLaw({
     wanted,
     vitals,                 // SEJMUT hangs up every pending call (the hospital settles the stars)
     toast: policeToast,
@@ -3925,6 +3934,7 @@ async function boot() {
       // Being unable to pay is not a reason to be kept dead.
       wallet.pay(PRICE.hospital.fee, 'nemocnice');
       vitals.revive();
+      freeCar?.request(player.pos, player.heading);
       footCombat.arms.refill();
       statusbar.hideBanner();
       camInit = false;      // the boom re-seats behind the body at the new spot
@@ -3935,6 +3945,11 @@ async function boot() {
   if (chapter && chapter !== 'done' && chapter !== 'forecourt') {
     await journeyFactory();
     journey = startJourney(chapter);
+  }
+  if (career.isFreePlay()) {
+    freeCar = new FreeCar(world, vehicles, parked);
+    // An arriving flight puts the player aboard the aircraft.
+    if (!arrival()?.carry?.flight) freeCar.request(player.pos, player.heading);
   }
   career.attach(careerHost());
   game.mode = 'play';
@@ -4328,8 +4343,11 @@ function stepGame(dt) {
   roadWorks?.update(dt, traffic.now(), sky?.nightK ?? 0, player.pos.x, player.pos.z);
   // (in a session the parked cars keep one hour: js/roomview.js ROOM_PARK_TOD)
   if (parkingLots) parkingLots.roomTod = net ? ROOM_PARK_TOD : null;
-  if (cityLife?.kerb) cityLife.kerb.roomTod = net ? ROOM_PARK_TOD : null;
-  parkingLots?.update(dt, player.pos, tod(), career.activeStory() === 'forecourt' ? vasekCar : null);
+  if (cityLife?.kerb) {
+    cityLife.kerb.roomTod = net ? ROOM_PARK_TOD : null;
+    cityLife.kerb.reserved = freeCar?.car;
+  }
+  parkingLots?.update(dt, player.pos, tod(), career.activeStory() === 'forecourt' ? vasekCar : freeCar?.car);
   cityLife?.update(dt, player.pos, tod());
   // ragdoll physics needs to know what can hit a pedestrian: every SHARED AI
   // car plus whatever the player is driving, refreshed per frame because the
@@ -4485,7 +4503,7 @@ function stepGame(dt) {
   _wntCtx.x = _eyes.x; _wntCtx.z = _eyes.z;
   _wntCtx.onFoot = _vitCtx.onFoot; _wntCtx.car = game.car; _wntCtx.police = police;
   crimeLaw?.update(dt);             // calls that are due go through first
-  wanted.update(dt, _wntCtx);
+  if (!relaxed) wanted.update(dt, _wntCtx);
   _polCtx.x = _eyes.x; _polCtx.z = _eyes.z; _polCtx.car = game.car;
   _polCtx.onFoot = _vitCtx.onFoot; _polCtx.y = game.car ? NaN : player.y;
   _polCtx.lying = !!player.ragdoll;
@@ -4496,14 +4514,23 @@ function stepGame(dt) {
   updateStars();
   // 2 Hz: a yard that gains its car a quarter-second late is a yard nobody was
   // looking at, and kerbNear walks every road segment in a 3x3 of chunks.
-  _stationT -= dt;
-  if (_stationT <= 0) { _stationT = 0.5; updateStationCars(_eyes.x, _eyes.z); }
+  if (!relaxed && (_stationT -= dt) <= 0) { _stationT = 0.5; updateStationCars(_eyes.x, _eyes.z); }
   // Only a car a HUMAN is driving burns — fuel.burn refuses anything with an
   // .ai, so the traffic schedule can never be stranded by a system it does not
   // know about.
   if (game.car) fuel.burn(game.car, dt);
   pumpStep(dt);
   career.update(dt);
+  // Wait until the garage has restored any purchased car before choosing a bay.
+  if (freeCar?.pending && !vitals.down()) {
+    const car = freeCar.update(dt);
+    if (car) {
+      const d = Math.hypot(car.x - player.pos.x, car.z - player.pos.z);
+      policeToast('Modrá Škoda Octavia', { icon: '🚙', kind: 'good', ms: 7500,
+        sub: d < 3.4 ? 'Odemčeno · plná nádrž · stiskni E a nasedni'
+          : 'Odemčeno · plná nádrž · ' + Math.round(d) + ' m od tebe' });
+    }
+  }
   if (career.activeStory() === 'forecourt' && vasekCar) {
     meeting ??= meetVasek(vasekCar, scene, world, worldMap, career.checkpointStory, player);
     meeting.update(player, dt);
@@ -5010,6 +5037,7 @@ window.__atc = {
 function careerHost() {
   return {
     game, input, scene, parked, parkedFleet,
+    get loanCar() { return freeCar?.car; },
     get world() { return world; }, get player() { return player; },
     get vehicles() { return vehicles; }, get traffic() { return traffic; },
     get navigation() { return navigation; }, get worldMap() { return worldMap; },

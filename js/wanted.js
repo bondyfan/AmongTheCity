@@ -1,3 +1,4 @@
+import { relaxed } from './playrules.js';
 // ==========================================================================
 // Wanted — heat, stars, and being seen
 //
@@ -203,11 +204,7 @@
 // on the street owns the question of whether those cars are shared, and that
 // question belongs in js/police.js's header, not in this one.
 //
-// ── DEPENDENCIES: NONE ─────────────────────────────────────────────────────
-//
-// Not the clock, not the wallet, not three.js, not the DOM. The crime table is
-// six rows of Czech and it is cheaper to hold them than to import them. This
-// file loads under `node --test` with nothing else on disk.
+// Only the current play rules are read. No clock, wallet, three.js or DOM.
 //
 // PER-FRAME COST. No object, array or closure literal on any path update()
 // touches. The sight scan runs at SIGHT_HZ (4 Hz) against an absolute deadline —
@@ -542,6 +539,7 @@ export function searchLeft() {
  * it; tests should not.
  */
 export function add(n, crime) {
+  if (relaxed) return 0;
   resolve(n, crime);
   let amt = _rAmt;
   const noun = _rNoun;

@@ -4,6 +4,7 @@
 // when the sale went through, so a refused payment leaves the panel exactly as
 // it was and the buttons re-read the balance.
 
+import { charge, relaxed } from './playrules.js';
 import { makePanel, el } from './panel.js';
 import { PRICE, kc } from './prices.js';
 
@@ -14,7 +15,7 @@ function payRow(icon, title, line, price, label, can, onClick, cost = true) {
   main.appendChild(el('div', 'pr-title', title));
   if (line) main.appendChild(el('div', 'pr-line', line));
   const side = el('div', 'pr-side');
-  if (price !== null) side.appendChild(el('span', 'pr-pay' + (cost ? ' cost' : ''), kc(price)));
+  if (price !== null) side.appendChild(el('span', 'pr-pay' + (cost ? ' cost' : ''), relaxed && cost ? 'Zdarma' : kc(price)));
   if (label) {
     const b = el('button', 'atc-btn', label);
     b.type = 'button';
@@ -57,7 +58,7 @@ export class FoodPanel {
     for (const plate of menu) {
       body.appendChild(payRow(FOOD_ICON[plate.id] ?? '🍴', plate.name,
         '+' + plate.hp + ' zdraví · +' + energyOf(plate) + ' sytost',
-        plate.price, 'Koupit', have >= plate.price,
+        plate.price, relaxed ? 'Vzít' : 'Koupit', relaxed || have >= plate.price,
         () => { if (this.onBuy(plate, this._venue)) this._draw(); }));
     }
     body.appendChild(el('p', 'atc-pn-note', 'Jídlo léčí hned. S prázdným žaludkem se tělo samo neuzdravuje.'));
@@ -96,14 +97,14 @@ export class CarPanel {
       body.appendChild(payRow('🚗', v.name, state, null, null, false, null));
       if (v.repair > 0) {
         body.appendChild(payRow('🔧', 'Oprava', 'Karoserie i motor jako dřív', v.repair, 'Opravit',
-          have >= v.repair && v.canRepair,
+          (relaxed || have >= v.repair) && v.canRepair,
           () => { if (this.onRepair(v.car)) this.panel.close(); }));
         if (!v.canRepair) body.appendChild(el('p', 'atc-pn-note', 'Opravit jde jen stojící auto.'));
       }
       if (v.canister) {
         body.appendChild(payRow('⛽', 'Kanystr ' + v.canister.units + ' ' + v.canister.unit,
-          'Dovoz paliva až k autu. U pumpy je to levnější.', v.canister.price, 'Objednat',
-          have >= v.canister.price,
+          relaxed ? 'Dovoz paliva až k autu.' : 'Dovoz paliva až k autu. U pumpy je to levnější.', v.canister.price, 'Objednat',
+          relaxed || have >= v.canister.price,
           () => { if (this.onCanister(v.car)) this.panel.close(); }));
       }
       if (v.repair <= 0 && !v.canister) {
@@ -115,13 +116,13 @@ export class CarPanel {
       body.appendChild(payRow('🚫', v.name, 'Tohle není na prodej', null, null, false, null));
       return;
     }
-    const total = Math.max(0, v.offer.price - v.tradeIn);
+    const total = charge(Math.max(0, v.offer.price - v.tradeIn));
     body.appendChild(payRow('🚗', v.name,
-      v.offer.note + ' · ' + state + ' · v ceníku ' + kc(v.offer.list), v.offer.price, null, false, null));
-    if (v.tradeIn > 0)
+      relaxed ? state : v.offer.note + ' · ' + state + ' · v ceníku ' + kc(v.offer.list), v.offer.price, null, false, null));
+    if (!relaxed && v.tradeIn > 0)
       body.appendChild(payRow('↔️', 'Protiúčet', 'Tvoje dosavadní auto jde na protiúčet', -v.tradeIn, null, false, null, false));
-    body.appendChild(payRow('✅', 'K zaplacení', total > have ? 'Chybí ' + kc(total - have) : 'Auto bude tvoje',
-      total, 'Koupit', have >= total,
+    body.appendChild(payRow('✅', relaxed ? 'Převzít auto' : 'K zaplacení', !relaxed && total > have ? 'Chybí ' + kc(total - have) : 'Auto bude tvoje',
+      total, relaxed ? 'Převzít' : 'Koupit', relaxed || have >= total,
       () => { if (this.onBuy(v.car)) this.panel.close(); }));
     body.appendChild(el('p', 'atc-pn-note',
       'Vlastní auto se ukládá, je vidět na mapě, počká tam, kde ho necháš, a můžeš si ho nechat opravit.'));

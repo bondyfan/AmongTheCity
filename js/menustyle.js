@@ -178,6 +178,16 @@ body:has(#atc-menu:not(.atc-menu-out)) #atc-gear { top: 13px; right: 16px; }
 .atc-cities .atc-pn-close { background: #ffffff0b; border-color: #ffffff28; border-radius: 50%; }
 .atc-cities .atc-pn-close:hover { background: #ffffff25; }
 .atc-cities .atc-pn-body { padding: 12px 20px 20px; }
+.atc-play-rules {
+  display: grid; grid-template-columns: auto 1fr; gap: 3px 11px; align-items: center;
+  margin-bottom: 14px; padding: 12px 14px; border: 1px solid #ffffff22; border-radius: 14px;
+  background: #ffffff08; text-align: left; cursor: pointer; font-size: 15px; line-height: 1.35;
+}
+.atc-play-rules input { width: 19px; height: 19px; margin: 0; cursor: pointer; accent-color: #93ebdf; color-scheme: dark; }
+.atc-play-rules span { grid-column: 2; color: #d3d5e4; font-size: 13px; }
+.atc-play-rules:hover, .atc-play-rules:focus-within { border-color: #8ce2de; }
+.atc-play-rules:has(:checked) { background: #81dedb14; border-color: #8ce2de; }
+.atc-play-rules:has(:checked) strong { color: #9deee4; }
 .atc-city-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .atc-city, .atc-resume-position {
   position: relative; padding: 0; overflow: hidden; border-radius: 14px; cursor: pointer;
@@ -202,6 +212,8 @@ body:has(#atc-menu:not(.atc-menu-out)) #atc-gear { top: 13px; right: 16px; }
 @media (max-width: 410px) {
   .atc-cities .atc-pn-head { padding: 13px 12px 0; }
   .atc-cities .atc-pn-body { padding: 12px; }
+  .atc-play-rules { padding: 10px; gap: 4px 8px; margin-bottom: 10px; }
+  .atc-play-rules span { font-size: 12px; }
   .atc-city-grid { gap: 9px; }
   .atc-city-label { font-size: 16px; padding: 6px 10px 11px; }
   .atc-city-tag { font-size: 10px; top: 5px; left: 5px; }

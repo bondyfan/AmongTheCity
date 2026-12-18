@@ -1,3 +1,4 @@
+import { relaxed } from './playrules.js';
 // ---- carlocks.js: which parked cars can be opened ---------------------------
 //
 // A parked car is somebody's, and somebody locked it. Ninety-nine in a hundred
@@ -50,7 +51,7 @@ export function lockDraw(car) {
 
 /** Does this parked car refuse the handle? */
 export function isLocked(car) {
-  if (!car || car.owned || car.unlocked) return false;
+  if (relaxed || !car || car.owned || car.unlocked) return false;
   return lockDraw(car) >= OPEN_SHARE;
 }
 

@@ -32,6 +32,7 @@ import { startHealthPoll } from './menuhealth.js';
 import { browserStore, fmtPlayed, FREE_SAVE_KEY } from './savegame.js';
 import { confirmPanel, anyPanelOpen } from './panel.js';
 import { kc } from './prices.js';
+import { FREE_BAG_KEY } from './playrules.js';
 import { chooseCity } from './freecities.js';
 import { MENU_CSS } from './menustyle.js';
 import { startMenuScene } from './menubg.js';
@@ -202,7 +203,7 @@ export function showMenu(onStart) {
     const modes = el('div', 'atc-modes');
     modes.append(single, free);
 
-    if (czech) free.setAttribute('aria-haspopup', 'dialog');
+    free.setAttribute('aria-haspopup', 'dialog');
     if (!czech) document.title = 'Among The City: ' + region().name;
 
     const resets = el('div', 'atc-resets');
@@ -296,7 +297,8 @@ export function showMenu(onStart) {
       return false;
     };
 
-    const pick = (mode, freeroam = false, freePlace = null) => {
+    const pick = (mode, freeChoice = null) => {
+      const freeroam = !!freeChoice;
       if (closed || anyPanelOpen()) return;
       const campaign = mode === 'single' && !freeroam;
       if (campaign && !czech) {
@@ -308,7 +310,7 @@ export function showMenu(onStart) {
       }
       // A campaign save may be anywhere, including Prague. No city override
       // means startPoint keeps that position and the campaign stays available.
-      const start = campaign || !czech ? null : freeroam ? freePlace : savedCity(store.summary()) ?? primary;
+      const start = campaign || !czech ? null : freeroam ? freeChoice.id : savedCity(store.summary()) ?? primary;
       closed = true;
       stopPoll();
       clearInterval(clock);
@@ -316,7 +318,7 @@ export function showMenu(onStart) {
       overlay.classList.add('atc-menu-out');        // the town rushes towards you
       setTimeout(() => { stopScene(); overlay.remove(); }, 900);
       onStart?.(); // Start loading music within the click that unlocks playback.
-      resolve({ mode, name: sanitizeName(nameIn.value), start, freeroam, campaign });
+      resolve({ mode, name: sanitizeName(nameIn.value), start, freeroam, campaign, realistic: freeChoice?.realistic ?? false });
     };
     // single player never blocks on a name, you are alone, but if one is
     // typed it still rides along, so there is only ever one identity
@@ -325,8 +327,8 @@ export function showMenu(onStart) {
       if (closed || anyPanelOpen()) return;
       const trigger = reset ? freshFree : free;
       const saved = reset ? null : savedCity(freeStore.summary());
-      const city = czech ? await chooseCity(saved, loadStart()) : null;
-      if (closed || (czech && !city)) { trigger.focus(); return; }
+      const choice = await chooseCity(saved, loadStart(), czech ? null : region());
+      if (closed || !choice) { trigger.focus(); return; }
       // Never discard a save when dismissing either step.
       if (reset) {
         const yes = await confirmPanel({ title: 'Nová volná hra',
@@ -334,9 +336,10 @@ export function showMenu(onStart) {
           yes: 'Smazat a začít znovu', no: 'Zpět', danger: true });
         if (!yes || closed) { trigger.focus(); return; }
         freeStore.clear();
+        try { localStorage.removeItem(FREE_BAG_KEY); } catch {}
       }
-      if (city) saveStart(city);
-      pick('single', true, city);
+      if (choice.id) saveStart(choice.id);
+      pick('single', choice);
     }
     free.addEventListener('click', () => playFree(false));
     freshFree.addEventListener('click', () => playFree(true));

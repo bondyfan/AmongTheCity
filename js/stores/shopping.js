@@ -9,6 +9,7 @@
 // panel are the player's own and are shared by every store (js/stores/world.js).
 // Nothing here is sent to anybody: purchases are per player.
 
+import { relaxed } from '../playrules.js';
 import { DEPT_NAME, goodsOf, priceAt } from './catalog.js';
 import { isOpen, hoursText } from './chains.js';
 import { carrierMesh } from './props.js';
@@ -61,7 +62,7 @@ export class MarketShop {
       const self = till.kind === 'self';
       if (!self && till.i >= tillsOpen(this.layout.tills.length, this.d.hour()))
         return { html: 'Pokladna ' + (till.i + 1) + ' je zavřená', act: null };
-      return { html: self ? '<kbd>E</kbd> samoobslužná pokladna' : '<kbd>E</kbd> zaplatit · pokladna ' + (till.i + 1), act: () => this._checkout(till, self) };
+      return { html: relaxed ? '<kbd>E</kbd> převzít nákup' : self ? '<kbd>E</kbd> samoobslužná pokladna' : '<kbd>E</kbd> zaplatit · pokladna ' + (till.i + 1), act: () => this._checkout(till, self) };
     }
     const sh = this._nearest(x, z, 'shelf', R_SHELF);
     if (sh) return { html: '<kbd>E</kbd> zboží · ' + esc(DEPT_NAME[sh.cat] ?? 'regál'), act: () => this._shelf(sh) };
@@ -82,7 +83,7 @@ export class MarketShop {
     const c = this.d.cart;
     c.carrier = kind; c.store = this.rec.key;
     this.d.onCarrier?.(kind, this.rec);
-    this.d.toast(kind === 'trolley' ? 'Vozík' : 'Košík', { icon: '🛒', sub: 'Zboží ber u regálů klávesou E, zaplať u pokladny.' });
+    this.d.toast(kind === 'trolley' ? 'Vozík' : 'Košík', { icon: '🛒', sub: relaxed ? 'Zboží ber u regálů klávesou E. Nákup je zdarma.' : 'Zboží ber u regálů klávesou E, zaplať u pokladny.' });
   }
   _drop() {
     const c = this.d.cart;
@@ -96,11 +97,11 @@ export class MarketShop {
       title: (DEPT_NAME[pt.cat] ?? 'Regál').toUpperCase(),
       goods: goodsOf(pt.cat).map((good) => ({ good, price: priceAt(chain.id, good) })),
       cart,
-      hint: cart.carrier ? 'Zaplatíš u pokladny, nebo u samoobslužné pokladny.'
+      hint: relaxed ? 'Zboží si můžeš odnést zdarma.' : cart.carrier ? 'Zaplatíš u pokladny, nebo u samoobslužné pokladny.'
         : 'V rukou uneseš tři věci. Košík je hned za dveřmi, vozíky před obchodem.',
       onTake: (good, price) => {
         const ok = cart.add(good, price);
-        if (!ok) { refused(); this.d.toast('Víc se nevejde', { icon: '🛒', kind: 'warn', sub: cart.carrier ? 'Zaplať, nebo něco vrať.' : 'Vezmi si košík nebo vozík.' }); }
+        if (!ok) { refused(); this.d.toast('Víc se nevejde', { icon: '🛒', kind: 'warn', sub: cart.carrier ? (relaxed ? 'Vrať část zboží.' : 'Zaplať, nebo něco vrať.') : 'Vezmi si košík nebo vozík.' }); }
         else this.d.onPick?.();
         return ok;
       },
@@ -128,7 +129,7 @@ export class MarketShop {
     paid();
     this.d.onPick?.();
     this.d.onPaid?.(sum, n);
-    this.d.toast('Zaplaceno ' + kc(sum), { icon: '🧾', kind: 'good',
+    this.d.toast(relaxed ? 'Nákup zdarma' : 'Zaplaceno ' + kc(sum), { icon: '🧾', kind: 'good',
       sub: kept ? 'Nákup máš v tašce. Klávesou I ji otevřeš a můžeš jíst.' : 'Děkujeme za nákup.' });
     return true;
   }
@@ -146,7 +147,8 @@ export class MarketShop {
     }
     // ---- the door: out with goods that were never paid for ----
     if (this.wasInside && !inside && cart.store === this.rec.key) {
-      if (!cart.empty) {
+      if (relaxed && !cart.empty) this._pay();
+      else if (!cart.empty) {
         alarm();
         const n = cart.count();
         this.d.bag.takeAll(cart.list());

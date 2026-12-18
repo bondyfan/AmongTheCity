@@ -13,6 +13,7 @@
 // DRIVING ONE AWAY is theft the moment it leaves the premises: two stars at
 // once (showlayout.js watchDisplay, called by js/stores/world.js every frame).
 
+import { relaxed } from '../playrules.js';
 import { registerInterior } from './world.js';
 import { showLayout, SHOW_CARS } from './showlayout.js';
 import { isOpen } from './chains.js';
@@ -77,12 +78,12 @@ export class ShowShop {
   hint(x, z, env) {
     const drv = env?.car;
     if (drv?._show && !drv._show.gone && !drv.owned)
-      return 'Vystavený vůz · B koupit za ' + this._price(drv) + ' · když s ním odjedeš, jde po tobě policie';
+      return relaxed ? 'Vystavený vůz · B převzít zdarma' : 'Vystavený vůz · B koupit za ' + this._price(drv) + ' · když s ním odjedeš, jde po tobě policie';
     if (!env?.onFoot) return '';
     const sp = this._nearSpec(x, z);
     if (sp) return 'E · technické údaje';
     const e = this._nearCar(x, z);
-    if (e) return 'E nasednout · ' + (e.car.owned ? '' : 'B koupit za ' + this._price(e.car) + ' · ') + e.st.name;
+    if (e) return 'E nasednout · ' + (e.car.owned ? '' : relaxed ? 'B převzít zdarma · ' : 'B koupit za ' + this._price(e.car) + ' · ') + e.st.name;
     return '';
   }
   _price(car) { return kc(showroomOffer(car.kind, car.damage ?? 0)?.price ?? 0); }
@@ -93,7 +94,7 @@ export class ShowShop {
     const sp = this._nearSpec(x, z);
     if (!sp) return false;
     const st = this.layout.stands[sp.slot];
-    this.d.toast(st.name, { icon: '⚡', sub: st.spec + ' · ' + kc(showroomOffer(st.kind)?.price ?? 0) });
+    this.d.toast(st.name, { icon: '⚡', sub: st.spec + ' · ' + (relaxed ? 'zdarma' : kc(showroomOffer(st.kind)?.price ?? 0)) });
     return true;
   }
 

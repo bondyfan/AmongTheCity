@@ -4,6 +4,7 @@
 // only: the buying is the caller's `onBuy(dest)`, which answers true when the
 // ticket was sold, and the panel then closes.
 
+import { charge } from './playrules.js';
 import { makePanel, el } from './panel.js';
 import { kc } from './prices.js';
 import { destinationsFrom } from './flight-destinations.js';
@@ -24,11 +25,12 @@ export function bookingPanel({ money, onBuy }) {
       : 'Připravujeme'));
     const side = el('div', 'pr-side');
     if (d.open) {
-      side.appendChild(el('span', 'pr-pay cost', kc(d.fare)));
-      const b = el('button', 'atc-btn', 'Koupit');
+      const price = charge(d.fare);
+      side.appendChild(el('span', 'pr-pay cost', price ? kc(price) : 'Zdarma'));
+      const b = el('button', 'atc-btn', price ? 'Koupit' : 'Vybrat');
       b.type = 'button';
-      b.disabled = have < d.fare;
-      b.title = have < d.fare ? 'Na letenku nemáš dost peněz' : 'Koupit letenku';
+      b.disabled = price > 0 && have < price;
+      b.title = b.disabled ? 'Na letenku nemáš dost peněz' : b.textContent + ' letenku';
       b.addEventListener('click', () => { if (onBuy(d)) panel.close(); else draw(); });
       side.appendChild(b);
     } else {

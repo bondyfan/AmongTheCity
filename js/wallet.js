@@ -1,3 +1,4 @@
+import { charge } from './playrules.js';
 // ==========================================================================
 // Wallet — the player's money, and nothing else
 //
@@ -74,20 +75,15 @@
 // economy, and there is no such server here; the shop that sold you the petrol
 // is a price table, not a stockroom.
 //
-// HEADLESS: no DOM, no three.js, no clock, no storage, no imports at all.
+// HEADLESS: no DOM, no three.js, no clock, no storage. Only the current play rules are read.
 // Nothing in here allocates after load — the listener dispatch is an indexed
 // loop over a plain array — and money() is a property read, because
 // js/statusbar.js calls it every frame and stepGame can run three times per
 // rendered frame.
 // ==========================================================================
 
-// What a new game starts with. The exact figure is a balance decision that
-// really belongs next to PRICE, and it lives here only because the contract
-// keeps this module import-free; main.js may override it at boot with
-// setMoney() without editing this file. It is deliberately small: enough to
-// fill a tank and still eat, not enough to fill it twice. A player who starts
-// rich never finds out that petrol costs money, and the first hour of this
-// game has to contain a decision.
+// A new player can fill a tank and still eat. Free play keeps the same
+// starting balance and rewards, even when purchases are free.
 export const START = 2500;
 
 // A ceiling, not a wrap. Nine digits is what a status bar can show without
@@ -183,7 +179,7 @@ export function money() {
 
 /** Could this be paid right now? True exactly when pay() would return true. */
 export function canPay(n) {
-  return _afford(_amount(n));
+  return _afford(_amount(charge(n)));
 }
 
 /**
@@ -196,7 +192,7 @@ export function canPay(n) {
  * the one price it is guaranteed to be able to afford.
  */
 export function pay(n, what) {
-  const amt = _amount(n);
+  const amt = _amount(charge(n));
   if (!_afford(amt)) return false;
   if (amt !== 0) _apply(_money - amt, what);
   return true;

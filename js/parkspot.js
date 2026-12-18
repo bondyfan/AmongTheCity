@@ -106,9 +106,19 @@ export function footprintClear(city, x, z, h, len = CAR_LEN, wid = CAR_WID, opts
       const q = s.p ? (Array.isArray(s.p[0]) ? s.p[0] : s.p) : null;
       if (q && within(q[0], q[1], PROP_R)) return false;
     }
+    if (opts?.rails) {
+      for (const rail of cell.rails ?? []) {
+        if (rail.br || rail.tu || !rail.p || seen.has(rail)) continue;
+        seen.add(rail);
+        for (let i = 1; i < rail.p.length; i++) {
+          const [ax, az] = rail.p[i - 1], [bx, bz] = rail.p[i];
+          if (segDist(x, z, ax, az, bx, bz) < hl + 2.1) return false;
+        }
+      }
+    }
     if (opts?.lanes !== false) {
       for (const r of cell.roads ?? []) {
-        if (seen.has(r) || !r.p || r.br) continue;
+        if (seen.has(r) || !r.p || r.br || (opts?.paths === false && !r.d)) continue;
         seen.add(r);
         // a carriageway, or a path people walk: neither is a parking space
         const reach = (r.w ?? (r.d === 1 ? 6 : 2)) / 2 + (r.d === 1 ? LANE_GAP : 0);

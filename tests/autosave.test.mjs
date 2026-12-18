@@ -112,6 +112,29 @@ test('free play skips the story and saves completed jobs separately, including a
   assert.equal(disk.get(SAVE_KEY), campaign);
 });
 
+test('free-play rules survive a region handover, but a fresh choice defaults to relaxed even on a wanted save', async () => {
+  disk.clear();
+  const free = { mode: 'single', freeroam: true, start: 'brno' };
+  const hard = await session({ ...free, realistic: true });
+  assert.equal(wallet.canPay(20000), false);
+  wanted.add(70, 'krádež');
+  assert.ok(hard.c.autosave('mission'));
+  const paidTrip = await session(hard.c.live().choice);
+  assert.ok(wanted.stars() > 0);
+  assert.equal(wallet.canPay(20000), false);
+  const easy = await session(free);
+  assert.equal(wanted.stars(), 0);
+  assert.equal(wallet.canPay(20000), true);
+  const freeTrip = await session(easy.c.live().choice);
+  assert.equal(freeTrip.c.live().choice.realistic, false);
+  assert.equal(wallet.canPay(20000), true);
+  assert.equal(wanted.add(80, 'krádež'), 0);
+  await session({ mode: 'server', freeroam: true });
+  assert.equal(wallet.canPay(20000), false);
+  assert.ok(wanted.add(80, 'krádež') > 0);
+  disk.clear();
+});
+
 test('play and quitting write nothing; a mission\'s end does, and a reload stands you there', async () => {
   disk.clear();
   let { c, h } = await session();

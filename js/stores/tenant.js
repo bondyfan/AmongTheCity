@@ -3,6 +3,7 @@
 // no shop floor to walk (js/stores/chains.js standalone), so the chain sells
 // over one screen, its own goods at its own prices.
 
+import { relaxed } from '../playrules.js';
 import { Order } from './cart.js';
 import { isOpen, chainOfName } from './chains.js';
 import { GOODS, DEPT_NAME, priceAt, menuOf } from './catalog.js';
@@ -27,7 +28,7 @@ export function tenantPanel(sw, name) {
         sw.d.onAte?.(w.hp, w.kcal, 'Dobrou chuť');
       } else {
         sw.bag.takeAll(o.list());
-        sw.d.toast('Zaplaceno ' + sum + ' Kč', { icon: '🧾', kind: 'good', sub: 'Nákup máš v tašce (klávesa I).' });
+        sw.d.toast(relaxed ? 'Nákup zdarma' : 'Zaplaceno ' + sum + ' Kč', { icon: '🧾', kind: 'good', sub: 'Nákup máš v tašce (klávesa I).' });
       }
       return true;
     },

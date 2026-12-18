@@ -41,21 +41,34 @@ function skyline(id) {
   </svg>`;
 }
 
-/** Resolves to a start id, or null when the player closed the dialog. */
-export function chooseCity(saved, last) {
+/** Return the start and rules together, or null when the player closes the dialog. */
+export function chooseCity(saved, last, island = null) {
   return new Promise(resolve => {
     let choice = null;
-    const title = 'Vyber město';
+    const title = island ? 'Volná hra' : 'Vyber město';
     const panel = makePanel({ title, onClose() {
       panel.root.remove();
       resolve(choice);
     } });
     panel.root.classList.add('atc-cities');
     panel.card.setAttribute('aria-label', title);
+    const rules = el('label', 'atc-play-rules');
+    const check = el('input');
+    check.type = 'checkbox';
+    check.autocomplete = 'off';
+    check.checked = false;
+    const name = el('strong', '', 'Realistická pravidla');
+    const note = el('span', '', 'Zapne policii, zámky u 99 % zaparkovaných aut a platby za letenky, palivo i nákupy. Startovní Škoda zůstane odemčená.');
+    name.id = 'atc-rules-name';
+    note.id = 'atc-rules-note';
+    check.setAttribute('aria-labelledby', name.id);
+    check.setAttribute('aria-describedby', note.id);
+    rules.append(check, name, note);
+    panel.body.appendChild(rules);
     const grid = el('div', 'atc-city-grid');
-    const select = id => { choice = id; panel.close(); };
+    const select = id => { choice = { id, realistic: check.checked }; panel.close(); };
     let focus;
-    for (const id of Object.keys(skylines)) {
+    for (const id of island ? [] : Object.keys(skylines)) {
       const city = placeById(id);
       const b = el('button', 'atc-city');
       b.type = 'button';
@@ -73,16 +86,21 @@ export function chooseCity(saved, last) {
       grid.appendChild(b);
       if (id === (saved ?? last)) focus = b;
     }
-    panel.body.appendChild(grid);
+    if (island) {
+      focus = el('button', 'atc-resume-position', 'Hrát ' + island.at);
+      focus.type = 'button';
+      focus.addEventListener('click', () => select(null));
+      panel.body.appendChild(focus);
+    } else panel.body.appendChild(grid);
     // A job can end far from the four starting cities. Keep that save reachable.
-    if (saved && !Object.hasOwn(skylines, saved)) {
+    if (!island && saved && !Object.hasOwn(skylines, saved)) {
       const resume = el('button', 'atc-resume-position', 'Pokračovat z uložené pozice');
       resume.type = 'button';
       resume.addEventListener('click', () => select(saved));
       panel.body.appendChild(resume);
       focus = resume;
     }
-    const buttons = panel.card.querySelectorAll('button');
+    const buttons = panel.card.querySelectorAll('button, input');
     const first = buttons[0], end = buttons[buttons.length - 1];
     panel.card.addEventListener('keydown', e => {
       if (e.key !== 'Tab' || e.target !== (e.shiftKey ? first : end)) return;
