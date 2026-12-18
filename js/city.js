@@ -10,7 +10,7 @@ import { streetDetail } from './street-detail.js';
 
 import * as THREE from 'three';
 import { CHUNK, VIEW_CHUNKS, CHUNKS_PER_FRAME, LAYER_Y, MISSILE } from './config.js';
-import { bounds as lineBB, surfaceCell } from './roadlevels.js';
+import { bounds as lineBB, surfaceCell, capOffset } from './roadlevels.js';
 import { inBand, LEVEL_GAP } from './levelsep.js';
 import { hullPushOut, hullReach } from './carhull.js';
 import { chunkKey, pointInPolygon, distPointToSegment, bridgeDeckHeight,
@@ -38,9 +38,10 @@ import { landmarkSolids, solidHas } from './landmarks.js';
 import { Terrain, groundFor } from './terrain.js';
 import { stampShaped, onQuay } from './quayedge.js';
 import { roadSegs, segmentNear, nearestSeg } from './roadsegments.js';
-import { BATTER, roadCorr, railCorr, groundUnder, railBedded, railBedY } from './batter.js';
+import { BATTER, roadCorr, railCorr, groundUnder, railBedded, railBedY, shapesGround } from './batter.js';
 import { Canopy } from './canopy.js';
 import { GroundClass } from './groundclass.js';
+import { motorwayVerge, vergeDrops } from './mwground.js';
 import { mwCollide } from './mwsolids.js';
 import { railCollide } from './railbarrier.js';
 import { freezeStatic } from './scenegraph.js';
@@ -1844,7 +1845,7 @@ export class CityWorld {
           // Follow the same vertical profile as the rendered carriageway.
           const gy = r.br ? bridgeDeckHeight(r, bs, this.terrain)
             : (roadGradeY(r, bs, this.terrain) ?? ground);
-          const y = gy + LAYER_Y.road;
+          const y = gy + LAYER_Y.road + capOffset(r, bs, x, z, this.terrain);
           // A tile can re-fit the span already under the wheels. Only
           // follow the same span at a nearby station (ways can loop).
           const span = r.br && r._id != null;
@@ -1857,7 +1858,7 @@ export class CityWorld {
           // The centre can leave the asphalt before the inner tyres do.
           // Keep this edge only as a last support on the current level.
           const edge = (r.br ? bridgeDeckHeight(r, bs, this.terrain)
-            : roadGradeY(r, bs, this.terrain) ?? ground) + LAYER_Y.road;
+            : roadGradeY(r, bs, this.terrain) ?? ground) + LAYER_Y.road + capOffset(r, bs, x, z, this.terrain);
           if (Math.abs(edge - near) < 0.6 && edge <= levels.ceiling) shoulder = Math.max(shoulder, edge);
         }
         otherPasses(r, x, z, bs, half, this.terrain, ground);
@@ -1889,11 +1890,22 @@ export class CityWorld {
       }
     }
     // …and so is the sealed ground the classifier read off the photograph
-    if (this.ground.classAt(x, z) > 0) {
+    if (this.ground.classAt(x, z) > 0 && !this._inferredVerge(x, z)) {
       _surf.y = floor + LAYER_Y.inferred; _surf.road = true; return _surf;
     }
     _surf.y = floor + 0.05;                     // grass, dirt, everything else
     return _surf;
+  }
+
+  // The classifier's 4 m plates stop at the same verge for wheels and mesh.
+  // Only an off-road wheel on a classified cell needs this raster.
+  _inferredVerge(x, z) {
+    const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK);
+    const cell = this.city.chunkIndex.get(cx + ',' + cz);
+    if (!cell) return false;
+    const cache = this._vergeMasks ??= new WeakMap();
+    if (!cache.has(cell)) cache.set(cell, motorwayVerge(cell, cx, cz, this.city));
+    return vergeDrops(cache.get(cell), cx, cz, x, z);
   }
 
   // Ground height plus bridge decks: standing on a bridge road means standing
@@ -1989,7 +2001,11 @@ export class CityWorld {
           const d = distPointToSegment(x, z, ax, az, ax + segs[i + 2], az + segs[i + 3], _closest);
           if (d >= strip) continue;
           const along = segs[i + 5] + _closest.t * segs[i + 4];
-          if (br) { levels.add(bridgeDeckHeight(r, along, this.terrain) + (r.d || airPavement(r) ? LAYER_Y.road : 0)); continue; }
+          if (br) {
+            levels.add(bridgeDeckHeight(r, along, this.terrain) + capOffset(r, along, x, z, this.terrain)
+              + (r.d || airPavement(r) ? LAYER_Y.road : 0));
+            continue;
+          }
           const gy = roadGradeY(r, along, this.terrain);
           if (gy != null && gy + LAYER_Y.footway > footOwn) {
             footOwn = gy + LAYER_Y.footway; fcx = _closest.x; fcz = _closest.z;
@@ -2005,7 +2021,7 @@ export class CityWorld {
           const xo = bd - half - bay;
           // the carriageway, of its NEAREST segment (see surfaceY), a hand
           // past the kerb line; and another pass of the same way over here
-          if (xo < 0.35) levels.add(gy + LAYER_Y.road);
+          if (xo < 0.35) levels.add(gy + LAYER_Y.road + capOffset(r, bs, x, z, this.terrain));
           if (xo < 0.3) onRoad = true;
           if (xo < 0.35) otherPasses(r, x, z, bs, half, this.terrain, ground);
           const v = vg ? vergeAt(r, bs, be > 0 ? 1 : 0) : null;
@@ -2089,7 +2105,7 @@ export class CityWorld {
     const nr = cell.roads.length, nl = cell.rails?.length ?? 0;
     if (!m || m.roads !== cell.roads || m.rails !== cell.rails || m.nr !== nr || m.nl !== nl) {
       const list = [];
-      for (const r of cell.roads) if (!r.br && r.p && r.p.length >= 2) list.push(roadCorr(r, lineBB(r)));
+      for (const r of cell.roads) if (shapesGround(r) && r.p && r.p.length >= 2) list.push(roadCorr(r, lineBB(r)));
       for (const r of cell.rails ?? []) if (!r.br && r.p && r.p.length >= 2) list.push(railCorr(r, lineBB(r)));
       this._gEntMemo.set(cell, m = { roads: cell.roads, rails: cell.rails, nr, nl, list });
     }
@@ -2572,6 +2588,7 @@ export class CityWorld {
   }
 
   _tileIn(t, on) {
+    this._vergeMasks = null;
     if (!t || t.tx === undefined) return;
     const key = t.tx + ',' + t.tz;
     if (on) this._tilesIn.add(key); else this._tilesIn.delete(key);

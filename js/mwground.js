@@ -20,9 +20,9 @@
 // is a different layer and is untouched.
 //
 // Pure, no three, no DOM: the mesher runs this on the main thread AND in the
-// mesh worker, and grassmask.js asks it too, so grass and paving agree. The
-// answer depends only on the cell's own roads and on the d11.js lines, never
-// on which tiles arrived first.
+// mesh worker, and grassmask.js asks it too, so grass and paving agree.
+// The worker already receives the same 3 by 3 road neighbourhood as the
+// ground clamp. Include it here too: a verge can extend across a cell edge.
 
 import { CHUNK } from './config.js';
 import { d11Line, d11Locate, LOCATE_R } from './d11.js';
@@ -35,7 +35,10 @@ const N = CHUNK / VERGE_RES;                      // 60 cells a side
 // d11Locate's own 25 m reach from a D11 centreline, so both tests end at the
 // same line.
 export const VERGE = 18;
-const MW = new Set(['motorway', 'motorway_link']);
+// Divided highways and their feeders have the same earthworks as a motorway.
+// In particular, the approach from I/37 at Opatovice is a trunk_link.
+const MW = new Set(['motorway', 'motorway_link', 'trunk', 'trunk_link']);
+export const hasHighwayVerge = r => MW.has(r.t);
 const CWS = ['E', 'W', 'S', 'N'];
 // from a D11 / D35 centreline: d11Locate's own reach, the 12.5 m carriageway
 // plus the same VERGE past its edge
@@ -44,17 +47,23 @@ const _seg = [[0, 0], [0, 0]];
 
 /**
  * Which of this chunk's 2 m cells lie in a motorway's verge band, as an N×N
- * Uint8Array (1 = verge), or null when none does. Built from the cell's
- * motorway and motorway_link ways (any motorway, the D0 and D1 too) plus the
+ * Uint8Array (1 = verge), or null when none does. Built from nearby
+ * motorways, trunk roads and their slip roads, plus the
  * D11 / D35 carriageway lines of d11.js, which also cover a carriageway whose
  * way runs just outside this chunk's box and so is not in `cell.roads`.
  */
-export function motorwayVerge(cell, cx, cz) {
+export function motorwayVerge(cell, cx, cz, city) {
   const x0 = cx * CHUNK, z0 = cz * CHUNK;
   let g = null;
-  for (const r of cell?.roads ?? []) {
-    if (!MW.has(r.t) || !(r.p?.length > 1)) continue;
-    g = stamp(g, x0, z0, r.p, (r.w ?? 5.5) / 2 + VERGE);
+  const radius = city?.chunkIndex ? 1 : 0;
+  let seen;
+  for (let i = cx - radius; i <= cx + radius; i++) for (let j = cz - radius; j <= cz + radius; j++) {
+    const c = i === cx && j === cz ? cell : city.chunkIndex.get(i + ',' + j);
+    for (const r of c?.roads ?? []) {
+      if (!hasHighwayVerge(r) || !(r.p?.length > 1) || seen?.has(r)) continue;
+      (seen ??= new Set()).add(r);
+      g = stamp(g, x0, z0, r.p, (r.w ?? 5.5) / 2 + VERGE);
+    }
   }
   // The D11 lines (2 700 vertices in all): every segment whose box comes
   // within LINE_R of the chunk is stamped like a way. Exact, and a tenth of

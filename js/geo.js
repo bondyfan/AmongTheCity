@@ -30,7 +30,7 @@ import { workTurn as workTurnOn, queueJob as queueJobOn, guarded, addAllSteps, c
 import { onQuay } from './quayedge.js';
 import { applyDip, underCap } from './dipchain.js';
 import { corridorLevel, sameCorridor, inScope as corridorScope, outranks, surveyOf } from './corridorlevel.js';
-import { fitSlip } from './slipgrade.js';
+import { fitSlip, fitBankedEntry } from './slipgrade.js';
 import { portalLevel } from './railportal.js';
 import { fairLink, applyPins } from './corridorfit.js';
 import { parallel as corridorParallel } from './corridorgeom.js';
@@ -496,6 +496,8 @@ export function roadProfile(way, terrain) {
   let prof = levelWay(way, terrain, way._pins ?? null);
   if (way.t === 'taxiway' || way.t === 'taxilane') prof = taxiProfile(way, prof, terrain, roadGradeY);
   if (way.t === 'motorway_link') prof = fitSlip(way, prof, terrain, _streets, roadProfile);
+  if (_streets && prof?.cor && !way.br && !way._dipChain && way.t.endsWith('_link'))
+    prof = fitBankedEntry(way, prof, terrain, roadProfile);
   const portal = way._portal && portalLevel(way, surveyOf(terrain));
   if (prof && way.d && !way.br && way.p[0][1] < -143360 && way.p[0][1] > -143500)
     prof = approachProfile(way, prof);

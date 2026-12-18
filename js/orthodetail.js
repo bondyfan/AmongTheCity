@@ -94,6 +94,12 @@ const FRAG = `
       atcGrassK = max(atcGrassK,smoothstep(.04,.18,green)*calmK);
       float mineral = 1.-smoothstep(.12,.45,(coarse.r-coarse.b)/max(.04,lum));
       atcSettK = smoothstep(.09,.17,lum)*mineral;
+      // Pale soil on a steep bank is not a paved square. Use the actual
+      // terrain slope, smoothed across triangles, for colour and relief.
+      #ifndef FLAT_SHADED
+        float groundUp = abs(dot(normalize(vNormal), viewMatrix[1].xyz));
+        atcSettK *= smoothstep(.90, .98, groundUp);
+      #endif
       if (atcNearK > 0.001) {
         vec3 photo = sampledDiffuseColor.rgb;
         vec3 d = mix(mix(dA, dC, atcSettK), dG, atcGrassK) * 2.0;

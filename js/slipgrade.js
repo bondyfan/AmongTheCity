@@ -2,12 +2,69 @@
 // before the slip centreline reaches the main carriageway. Level the whole
 // shared surface, then taper back to the independent ramp profile.
 import { CHUNK } from './config.js';
-import { geomOf, nearestOnWay, pointOn } from './corridorgeom.js';
+import { geomOf, nearestOnWay, pointOn, inScope } from './corridorgeom.js';
 import { applyPins } from './corridorfit.js';
 import { laneLayout } from './lanes.js';
 
 const RAMP_BANK_GRADE = 0.065;
 const BANK_REACH = 900;
+
+// A secondary roundabout normally adapts to a higher-ranked approach. Its
+// bridge clearance floor is applied AFTER those junction levels, though.
+// Follow the finished bank through the shared asphalt, back to first contact.
+// Only a real joint can do this. An overlap in plan may be an underpass.
+export function fitBankedEntry(way, profile, terrain, profileOf) {
+  for (const { s, node } of way._pins ?? []) {
+    if (node._ovl || (s > 0.01 && s < profile.total - 0.01)) continue;
+    for (const { r } of node.arms ?? []) {
+      // Only read ordinary roads here. Their junctions read the unpinned
+      // corridor line, so resolving the bank cannot recurse into this fit.
+      if (!r.rb || r.br || inScope(r) || r._dipChain || !r._abut?.length) continue;
+      const bank = profileOf(r, terrain);
+      if (!bank || !r._pins?.some(p => p.node._hard && p.node._cones)) continue;
+      const last = profile.n - 1, dir = s < 0.01 ? 1 : -1;
+      const end = dir > 0 ? 0 : last;
+      const reach = (r.w + way.w) / 2;
+      const y = Float32Array.from(profile.y);
+      let i = end;
+      for (; i >= 0 && i <= last; i += dir) {
+        const p = pointOn(way, i * profile.ds);
+        let q = nearestOnWay(r, p.x, p.z);
+        if (q.d > reach) break;
+        // At first contact only the inside wheel is on the other road.
+        // Project that edge onto the bank, easing back to the centreline
+        // once the whole ribbon is on it. A centre-only fit cuts the line
+        // through a sloping verge on the inside of a bend.
+        const centre = pointOn(r, q.s);
+        const side = Math.sign(p.tx * (centre.z - p.z) - p.tz * (centre.x - p.x));
+        const offset = side * Math.max(0, Math.min(way.w / 2, q.d - (r.w - way.w) / 2));
+        if (offset) q = nearestOnWay(r, p.x - p.tz * offset, p.z + p.tx * offset);
+        const u = Math.min(bank.n - 1, q.s / bank.ds), j = Math.min(bank.n - 2, Math.floor(u));
+        y[i] = bank.y[j] + (bank.y[j + 1] - bank.y[j]) * (u - j);
+      }
+      const join = i - dir;
+      if (join === end || y[join] <= profile.y[join] + 0.05) continue;
+      // Blend the residual with matching tangents. Keep the next attachment
+      // fixed so a short OSM piece cannot move its neighbour's endpoint.
+      let limit = dir > 0 ? last : 0;
+      for (const pin of way._pins) {
+        if (pin.node._ovl || pin.node === node) continue;
+        const k = Math.round(pin.s / profile.ds);
+        if ((k - limit) * dir < 0) limit = k;
+      }
+      const rise = y[join] - profile.y[join];
+      const n = Math.min((limit - join) * dir, Math.ceil(Math.max(40, rise / 0.03) / profile.ds));
+      if (n < 2 || rise > n * profile.ds * RAMP_BANK_GRADE) continue;
+      const slope = y[join] - y[join - dir] - (profile.y[join] - profile.y[join - dir]);
+      for (let k = 1; k < n; k++) {
+        const t = k / n;
+        y[join + dir * k] += (1 - t) ** 2 * (rise * (1 + 2 * t) + slope * k);
+      }
+      profile = { ...profile, y, ready: profile.ready && bank.ready, bankedEntry: true };
+    }
+  }
+  return profile;
+}
 
 // Carry a motorway merge back through the short OSM pieces of an elevated
 // ramp. Its nose may be tens of metres above the valley: fitting just the

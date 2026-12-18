@@ -24,7 +24,7 @@
 import { CHUNK, LAYER_Y } from './config.js';
 import { chunkKey, roadGradeY, polylineLength, streetOf } from './geo.js';
 import { sealedGrid, SEAL_RES, isHardWay } from './sealed.js';
-import { motorwayVerge, vergeDrops, onMotorwayAsphalt } from './mwground.js';
+import { hasHighwayVerge, motorwayVerge, vergeDrops, onMotorwayAsphalt } from './mwground.js';
 
 const RES = 1;                        // m per mask cell
 const N = CHUNK / RES;                // 120 cells a side
@@ -67,7 +67,7 @@ export class GrassMask {
    * for the whole world and it came back one 120 m block per frame. That is
    * the "loads in blocks" the player sees, and no amount of distance fading
    * hides it, because the holes are chunk-shaped rather than ring-shaped.
-   * A tile is 4.8 km of chunks; anything outside it is still valid.
+   * Include the one neighbouring row used by motorwayVerge on each side.
    */
   clearTile(tx, tz, tile) {
     if (tx === undefined || tz === undefined || !tile) { this.clear(); return; }
@@ -75,7 +75,7 @@ export class GrassMask {
     const c0z = Math.floor((tz * tile) / CHUNK), c1z = Math.floor(((tz + 1) * tile) / CHUNK);
     for (const key of [...this.masks.keys()]) {
       const [cx, cz] = key.split(',').map(Number);
-      if (cx >= c0x && cx < c1x && cz >= c0z && cz < c1z) this.masks.delete(key);
+      if (cx >= c0x - 1 && cx <= c1x && cz >= c0z - 1 && cz <= c1z) this.masks.delete(key);
     }
   }
 
@@ -154,6 +154,9 @@ export class GrassMask {
       const hw = (r.w ?? 3) / 2;
       if (r.d && streetOf(r)) stampLine(m, x0, z0, r.p, hw + 2.6, -1, hw);
       else stampLine(m, x0, z0, r.p, hw + .6);
+      // The unmarked shoulder is gravel or paving, beyond it the bank
+      // grows grass. A mapped lawn already tells us where that starts.
+      if (hasHighwayVerge(r) && !r.br) stampLine(m, x0, z0, r.p, hw + 2.6, UNMAPPED);
     }
     for (const r of cell.rails) stampLine(m, x0, z0, r.p, 2.6);
     // THE SHEAR ZONE. The chunk ground inside a road's corridor is benched to
@@ -178,7 +181,7 @@ export class GrassMask {
     // concrete and no area at all. Only UNMAPPED cells may be overruled here —
     // where OSM drew a lawn the lawn wins, because this is for the silence
     // between features and not an argument with the map.
-    const sealed = sealedGrid(cell, ci, cj, this.terrain);
+    const sealed = sealedGrid(cell, ci, cj, this.terrain, this.city);
     if (sealed) {
       const step = SEAL_RES / RES;                    // mask cells per sealed cell
       for (let j = 0; j < N; j++) {
@@ -209,7 +212,7 @@ export class GrassMask {
       for (let j = 0; j < N; j++) {
         for (let i = 0; i < N; i++) {
           if (!m[j * N + i] || m[j * N + i] === VERGE_ONLY || !(this.ground.classAt(x0 + i + 0.5, z0 + j + 0.5) > 0)) continue;
-          if (verge === undefined) verge = motorwayVerge(cell, ci, cj);
+          if (verge === undefined) verge = motorwayVerge(cell, ci, cj, this.city);
           // (the band holds the carriageway too: no tufts on its asphalt)
           if (!vergeDrops(verge, ci, cj, x0 + i + 0.5, z0 + j + 0.5)
             || onMotorwayAsphalt(cell, x0 + i + 0.5, z0 + j + 0.5)) m[j * N + i] = 0;

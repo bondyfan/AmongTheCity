@@ -2,12 +2,32 @@
 // several metres into the next cell, even when that cell has no ways at all.
 // Keep these lookups separate from the graph and mesh ownership lists.
 import { CHUNK } from './config.js';
-import { bridgeDeckHeight } from './geo.js';
+import { bridgeDeckHeight, roadGradeY } from './geo.js';
+import { geomOf } from './corridorgeom.js';
 import { nearestSeg } from './roadsegments.js';
 
 const empty = { roads: [], rails: [], paved: [] };
 const borders = new WeakMap();
 const margin = 16; // widest half carriageway plus a lay-by
+
+// Where a ramp joins a ring on a bridge, three round end caps meet.
+// Flat discs extend a shelf half a road width across the downhill side.
+// Continue the local grade through each disc, for mesh, feet and tyres.
+export function capOffset(r, s, x, z, terrain) {
+  if (!terrain || !(r.rb || r._prof?.bankedEntry)) return 0;
+  const L = r._len ?? geomOf(r).L;
+  if (s > 0.01 && s < L - 0.01) return 0;
+  const start = s < 0.01, at = start ? 0 : L;
+  if (!r.br && !r._abut?.some(d => Math.abs(d - at) < 0.01)) return 0;
+  const p = r.p, a = start ? p[0] : p.at(-1), b = start ? p[1] : p.at(-2);
+  const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz);
+  const span = Math.min(L, r.w / 2);
+  if (!len || !(span > 0)) return 0;
+  const sample = r.br ? bridgeDeckHeight : roadGradeY;
+  const y0 = sample(r, at, terrain), y1 = sample(r, start ? span : L - span, terrain);
+  if (y0 == null || y1 == null) return 0;
+  return ((x - a[0]) * dx + (z - a[1]) * dz) / len * (y1 - y0) / span;
+}
 
 function extend(list, neighbour, rail, x, z) {
   let result = list;

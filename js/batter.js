@@ -26,7 +26,7 @@
 
 import { roadSegs, segmentNear, nearestSeg } from './roadsegments.js';
 import { LAYER_Y, CHUNK } from './config.js';
-import { roadGradeY, railGradeY, streetOf } from './geo.js';
+import { bridgeDeckHeight, roadGradeY, railGradeY, streetOf } from './geo.js';
 
 export const BATTER = 1.5;        // m of run per metre of fall
 export const FACE_GAP = 0.03;     // the floor lies this far under the face
@@ -66,9 +66,12 @@ export const railBedded = (r) => r.t !== 'tram' && !r.br && !!r.p && r.p.length 
 // { r, bb, hw, flare, lay } as before (meshes.js), plus: `half` the deck's own
 // half width (where the batter starts), `bat` whether it does, `rise` the slope
 // the ceiling climbs at past hw, `top0` the bed top under the layer level.
+// A roundabout can continue directly onto a descending span. Its bank
+// must stay below that span but must never fill the opening underneath.
+export const shapesGround = r => !r.br || (r.rb && r.d);
 export function roadCorr(r, bb) {
   const half = (r.w ?? 3) / 2;
-  return { r, bb, hw: half + ROAD_BAND, flare: FLARE,
+  return { r, bb, hw: half + ROAD_BAND, flare: r.br ? 0 : FLARE,
     lay: FOOT.has(r.t) ? LAYER_Y.footway : LAYER_Y.road,
     half, bat: onGround(r), rise: 0.55, top0: 0 };
 }
@@ -91,7 +94,7 @@ export function floorOf(e, gy, d) {
 }
 // (the clamp asks the grade the way it always has: a rail's own levelling,
 // which for heavy rail is railGradeY's, for a tram not the street it is in)
-const gradeOf = (r, s, terrain) => roadGradeY(r, s, terrain);
+const gradeOf = (r, s, terrain) => r.br ? bridgeDeckHeight(r, s, terrain) : roadGradeY(r, s, terrain);
 
 /**
  * The ground as the mesher DRAWS it at (x, z): the terrain `g0` under the
@@ -177,7 +180,7 @@ export function edgeNear(city, f, bboxOfLine = bbOf) {
     if (!c) continue;
     for (const [list, rail] of [[c.roads, false], [c.rails, true]]) {
       for (const r of list ?? []) {
-        if (r.br || !r.p || r.p.length < 2 || seen.has(r)) continue;
+        if (!shapesGround(r) || !r.p || r.p.length < 2 || seen.has(r)) continue;
         seen.add(r);
         const rb = bboxOfLine(r);
         if (rb[2] < fb[0] - m || rb[0] > fb[2] + m || rb[3] < fb[1] - m || rb[1] > fb[3] + m) continue;
@@ -197,7 +200,7 @@ function deckOf(r, x, z, terrain, grow) {
   const half = (r.w ?? 3) / 2 + grow;
   const bs = nearestSeg(r, x, z, half, _deckNear);
   if (_deckNear.d >= half) return null;
-  const gy = roadGradeY(r, bs, terrain);
+  const gy = gradeOf(r, bs, terrain);
   return gy === null || gy === undefined ? null : gy + LAYER_Y.road;
 }
 /** The highest drivable deck other than f's covering (x, z), or -Infinity. */
@@ -205,7 +208,7 @@ export function siblingTop(x, z, f, entries, terrain) {
   let top = -Infinity;
   for (const e of entries) {
     const r = e.r;
-    if (r === f || !r.d) continue;
+    if (r === f || !r.d || r.br) continue;
     const bb = e.bb, h = (r.w ?? 3) / 2;
     if (x < bb[0] - h || x > bb[2] + h || z < bb[1] - h || z > bb[3] + h) continue;
     const y = deckOf(r, x, z, terrain, 0.02);

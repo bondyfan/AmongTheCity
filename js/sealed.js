@@ -29,7 +29,7 @@
 
 import { inSquare } from './town-squares.js';
 import { CHUNK } from './config.js';
-import { motorwayVerge } from './mwground.js';
+import { hasHighwayVerge, motorwayVerge } from './mwground.js';
 
 export const SEAL_RES = 2;                 // m per cell — the square's gaps are metres
 const N = CHUNK / SEAL_RES;                // 60 cells a side
@@ -59,9 +59,8 @@ export function isHardWay(r) {
   // the median, the wedge before every slip road and the verge beyond the
   // rail, in square paving. Nobody walks there; a motorway's surroundings are
   // grass and gravel, which is what the unmapped-ground rule already gives.
-  return !!r && r.t !== 'steps' && !NO_SEAL.has(r.t) && HARD.has(r.s);
+  return !!r && r.t !== 'steps' && !hasHighwayVerge(r) && HARD.has(r.s);
 }
-const NO_SEAL = new Set(['motorway', 'motorway_link']);
 
 // A town square is flat; a hillside laced with footpaths is not. Measured where
 // the two meet: náměstí Jana Pernera's sealed cells slope 0.018 median, 0.031
@@ -132,7 +131,7 @@ function sweep(src, dst, r, wantMax) {
  * Returns an N×N Uint8Array (1 = sealed), or null when the chunk holds no hard
  * ways at all — the common case in open country, and worth not allocating for.
  */
-export function sealedGrid(cell, cx, cz, terrain = null) {
+export function sealedGrid(cell, cx, cz, terrain = null, city) {
   if (!cell) return null;
   const x0 = cx * CHUNK, z0 = cz * CHUNK;
   const hard = [];
@@ -181,7 +180,7 @@ export function sealedGrid(cell, cx, cz, terrain = null) {
   // …and beside a motorway nothing is a square, whatever closed there: the
   // crossing road and its slip roads still make a network at every
   // interchange, and the wedge they enclose is a verge (js/mwground.js).
-  const verge = motorwayVerge(cell, cx, cz);
+  const verge = motorwayVerge(cell, cx, cz, city);
   const out = new Uint8Array(N * N);
   let any = 0;
   for (let j = 0; j < N; j++) {

@@ -84,7 +84,7 @@ import { quayPiece, balustradeInto, embankmentNear, QUAY_MIN } from './quaywall.
 import { refineNearWeirs, paintFlow, weirSillsInto } from './weirs.js';
 import { quaySnap, quayGroundY, GRID_SNAP, stampShaped } from './quayedge.js';
 import { nearestSeg, roadSegs } from './roadsegments.js';
-import { roadCorr, railCorr, floorOf, vergeFaced, kerbedAt, vergeFacesInto, railShouldersInto, edgeNear } from './batter.js';
+import { roadCorr, railCorr, floorOf, vergeFaced, kerbedAt, vergeFacesInto, railShouldersInto, edgeNear, shapesGround } from './batter.js';
 import { drawnGround } from './drawnground.js';
 import { footPullW, slabLevel } from './footslab.js';
 export { footPullW } from './footslab.js';
@@ -104,6 +104,7 @@ import { roadsideLevel, wallRoads } from './mwroadside.js';
 import { motorwayTallInto } from './mwtall.js';
 import { endsIndex } from './lanes.js';
 import { motorwayVerge, cutRects } from './mwground.js';
+import { capOffset } from './roadlevels.js';
 
 // geometry dimensions (meters) — construction sizes, not art direction
 const CAP_SEGS = 8;                                  // endpoint disc fan
@@ -1050,13 +1051,15 @@ function walkAt(fr, d, out) {
   out.dx = dx / l; out.dz = dz / l;
 }
 
-// flat disc fan — road endpoints read round instead of chopped
-function capDisc(sink, x, y, z, r, cr, cg, cb) {
+// A round road end, following the grade at a banked junction.
+function capDisc(sink, x, y, z, r, cr, cg, cb, way, s, terrain) {
+  const gx = capOffset(way, s, x + r, z, terrain);
+  const gz = capOffset(way, s, x, z + r, terrain);
   for (let k = 0; k < CAP_SEGS; k++) {
     const a0 = (k / CAP_SEGS) * Math.PI * 2, a1 = ((k + 1) / CAP_SEGS) * Math.PI * 2;
     sink.tri(x, y, z,
-      x + Math.cos(a1) * r, y, z + Math.sin(a1) * r,
-      x + Math.cos(a0) * r, y, z + Math.sin(a0) * r, cr, cg, cb);
+      x + Math.cos(a1) * r, y + gx * Math.cos(a1) + gz * Math.sin(a1), z + Math.sin(a1) * r,
+      x + Math.cos(a0) * r, y + gx * Math.cos(a0) + gz * Math.sin(a0), z + Math.sin(a0) * r, cr, cg, cb);
   }
 }
 
@@ -1203,7 +1206,7 @@ function* clampUnderRoadsGen(geo, drv, terrain, offX = 0, offZ = 0) {
             // kerb wall. The ground now rises to an embankment body — snug
             // under the deck edge, falling away at the same 55 % — exactly
             // the earthwork a real road stands on. Only for flared entries
-            // (the ground quad); bridges never enter this list.
+            // (the ground quad). Spans have no flare and only cap the ground.
             // (outside the streets the body falls at the 1:1.5 batter from
             // just under the deck edge, the slope the verge face is drawn
             // at: js/batter.js floorOf)
@@ -2648,8 +2651,8 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
   // or a disc of paving lies in the middle of the road at pavement height)
   const capOff = (i) => foot && !f.br && onDeck(fcell, f, q[i][0], q[i][1], 0.3);
   const caps = cleared ? sink.ln.length : 0;
-  if (!capOff(0)) capDisc(sink, q[0][0], ys[0], q[0][1], hw, cr, cg, cb);
-  if (!capOff(q.length - 1)) capDisc(sink, q[q.length - 1][0], ys[q.length - 1], q[q.length - 1][1], hw, cr, cg, cb);
+  if (!capOff(0)) capDisc(sink, q[0][0], ys[0], q[0][1], hw, cr, cg, cb, f, s0, terrain);
+  if (!capOff(q.length - 1)) capDisc(sink, q[q.length - 1][0], ys[q.length - 1], q[q.length - 1][1], hw, cr, cg, cb, f, s0 + len, terrain);
   if (cleared) for (let j = caps + 1; j < sink.ln.length; j += 2) sink.ln[j] = -.5;
   if (bridge && !landmarkBridge(f)) bridgeSupports(sink, f, fr, ys, hw, cell, terrain, isFoot);
   if (faced) {
@@ -6464,7 +6467,10 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
   // "Proč je někde terén/tráva přes vozovku???" was the aerial photograph,
   // draped on raw terrain that arches back over a levelled deck.
   const corr = [];
-  if (cell && !shell && mats.terrain) {
+  // A road from a neighbouring full chunk may already cross a shell.
+  // Keep the same cutting around raised rings during this handover.
+  const bankedShell = shell && cell?.roads.some(r => r.rb && (r.br || r._abut?.length));
+  if (cell && (!shell || bankedShell) && mats.terrain) {
     // gathered from the 3×3 neighbourhood, not this cell alone: a corridor
     // reaches ~11 m past its road's bbox (kerb band + flare), so a way whose
     // bbox stops just across the border still governs ground on THIS side:
@@ -6478,7 +6484,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
       // sample every 4 m, and a shorter band let the chord between a capped
       // vertex and a rising one arch centimetres over the lane edge
       for (const r of c2.roads) {
-        if (r.br || !r.p || r.p.length < 2 || seen.has(r)) continue;
+        if (!shapesGround(r) || !r.p || r.p.length < 2 || seen.has(r)) continue;
         seen.add(r);
         corr.push(roadCorr(r, bboxOfLine(r)));
       }
@@ -6628,7 +6634,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
       // flattens at the coarser scale.
       if (g && corr.length) g = yield* clampUnderRoadsGen(g, corr, mats.terrain);
       if (g && cell?.roads?.some(r=>r._square)) {
-        squareMask=sealedGrid(cell,cx,cz,mats.terrain);
+        squareMask=sealedGrid(cell,cx,cz,mats.terrain,city);
         squareSubgrade(g,cell,cx,cz,squareMask);
       }
       if (g) flat.push(g);
@@ -6738,7 +6744,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
           for (const r of c2.roads) {
             // every levelled way, not only the drivable ones — a green fill
             // lying over a cycleway buries it exactly like over a street
-            if (r.br || !r.p || r.p.length < 2 || seen.has(r._id)) continue;
+            if (!shapesGround(r) || !r.p || r.p.length < 2 || seen.has(r._id)) continue;
             seen.add(r._id);
             out.push({ r, bb: bboxOfLine(r), hw: (r.w ?? 3) / 2 + 0.25,
               lay: FOOT_CLASSES.has(r.t) ? LAYER_Y.footway : LAYER_Y.road });
@@ -6791,6 +6797,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
       // surface a cell itself, leave it to the classifier
       const ceded = !orthoGround && mats.ground
         ? (x, z) => mats.ground.classAt(x, z) > 0 : null;
+      if (squareMask === undefined) squareMask = sealedGrid(cell, cx, cz, mats.terrain, city);
       const rects = sealedRects(cell, cx, cz, ceded, mats.terrain, squareMask);
       // …laid in what the paths across it are laid in: setts where most of
       // the walked ways here say sett (Staroměstské, Pernštýnská), slabs
@@ -6831,7 +6838,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
       // (never in a motorway's verge: the photo's pale shoulders and cuttings
       // read as paving there, js/mwground.js)
       const gRects = mats.ground.rectsIn(x0, z0);
-      for (const r of gRects.length ? cutRects(gRects, motorwayVerge(cell, cx, cz), cx, cz) : gRects) {
+      for (const r of gRects.length ? cutRects(gRects, motorwayVerge(cell, cx, cz, city), cx, cz) : gRects) {
         yield;
         plates.push(r);
         const col = r.c === 2 ? COLORS.inferred.asphalt : COLORS.inferred.paving;
