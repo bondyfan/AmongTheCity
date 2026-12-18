@@ -152,3 +152,24 @@ test('a tile re-fitting an occupied span keeps only its own car on it', () => {
   assert.equal(a.air, 0);
   assert.ok(b.y < 211);
 });
+
+test('the cutting continues outside the span as its shoulder meets the terrain grid', () => {
+  // Western cycle track of 17. listopadu, approaching the edge of Hlaváčova.
+  const c = car(1010.45, -43, 217, -3.077);
+  c.y = town.heightAt(c.x, c.z, c.y);
+  for (let i = 0; i < 122; i++) {
+    const y = c.y;
+    driveStep(c, coast, dt, town, []);
+    assert.ok(Math.abs(c.y - y) < 0.55, `step at ${c.z}: ${y} to ${c.y}`);
+  }
+});
+
+test('Kyjevská and Štrossova: a bump under the span is not an approach ramp', () => {
+  // Crossing a cell boundary with the wheels briefly clear of the ground.
+  const contact = { x: 2400.11, z: -19.09, y: 222.25 };
+  const top = town.surfaceY(2399.89, -19.05).y;
+  const below = town.surfaceY(2399.89, -19.05, 223.08, contact).y;
+  assert.ok(top > 224 && below < 222.5, `deck ${top}, ground ${below}`);
+  // It is still possible to land on that same span from above.
+  assert.equal(town.surfaceY(2399.89, -19.05, top + 0.1, contact).y, top);
+});

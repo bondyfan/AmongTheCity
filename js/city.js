@@ -1777,8 +1777,11 @@ export class CityWorld {
     // After a teleport, a jump or the first placement use the given height.
     const ds = track ? Math.hypot(x - track.x, z - track.z) : Infinity;
     const follow = ds < 6 && Math.abs(near - track.y) < 0.6;
+    // A bump can lift the wheels away from their last contact. Land on a
+    // surface below the car, without adding spawn headroom to a jump.
+    const airborne = ds < 6 && near >= track.y + 0.6;
     const s = follow ? this._surfaceY(x, z, track.y, 0.45 + ds * 0.22, track)
-      : this._surfaceY(x, z, near);
+      : this._surfaceY(x, z, near, airborne ? 0 : SNAP_UP);
     // a showroom's floor and the apron out of its gate carry a car too (js/stores/world.js deck)
     const deck = this.stores?.deck(x, z);
     if (deck != null && deck > s.y) { s.y = deck; s.road = true; }
@@ -1865,7 +1868,7 @@ export class CityWorld {
     // an unreachable road. The coarse height grid can span the whole cutting.
     if (shoulder > levels.best + LEVEL_GAP) levels.add(shoulder);
     if (levels.best > -Infinity) { _surf.y = levels.best; _surf.road = true; return _surf; }
-    const floor = levels.above < Infinity || Math.abs(ground - near) > 1
+    const floor = Number.isFinite(near)
       ? groundUnder(x, z, ground, this._groundEntries(x, z), this.terrain, this._shapedAt) : ground;
     // The first real elevation can be hundreds of metres above a provisional
     // placement. Seat on the lowest asphalt there if it meets the new floor.
