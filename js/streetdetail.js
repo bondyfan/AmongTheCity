@@ -93,15 +93,19 @@ export const STREET_DETAIL_GLSL = `
       float g1 = atcNoise(w * 0.085 + 3.0), g2 = mix(0.5, atcNoise(w * 0.41 + 8.0), coarse);
       float dry = smoothstep(0.48, 0.8, g1 * 0.7 + g2 * 0.3);
       float lush = 1.0 - smoothstep(0.18, 0.45, g1 * 0.5 + g2 * 0.5);
-      k *= mix(vec3(1.0), vec3(1.2, 1.1, 0.7), dry * 0.85);
-      k *= mix(vec3(1.0), vec3(0.76, 0.9, 0.78), lush * 0.75);
+      k *= mix(vec3(1.0), vec3(1.66, 1.15, .81), dry);
+      k *= mix(vec3(1.0), vec3(.69, .79, .84), lush);
       // a mown verge is never one green: a metre-scale mottle of light and
       // shade and a touch less chroma, which the 3D blades alone do not give
       // (in the game a verge still read as a flat painted strip)
       float gm = atcNoise(w * 0.9 + 4.0);
       k *= mix(vec3(1.0), vec3(0.84 + 0.32 * gm, 0.86 + 0.26 * gm, 0.84 + 0.3 * gm), mid);
       // clumps, a hand across, and the odd bare patch by a kerb or a path
-      k *= 1.0 + 0.4 * (atcNoise(w * 2.4 + 0.5) - 0.5) * fine * (0.6 + 0.4 * atcNoise(w * 0.9 + 4.0));
+      float clump = atcNoise(w * 2.4 + .5);
+      k *= 1. + .57 * (clump-.5) * fine * (.6+.4*gm);
+      vec2 sward = texture2D(uBanks,w*vec2(.5,.25)).rg;
+      k *= 1.+(.74*(sward.g-.5)+.46*(sward.r-.5))*fine;
+      k *= mix(vec3(1.),vec3(1.56,1.05,.82),smoothstep(.59,.86,clump*.55+gm*.45)*mid);
       k *= mix(vec3(1.0), vec3(1.18, 1.0, 0.78), smoothstep(0.82, 0.95, atcNoise(w * 0.23 + 61.0)) * coarse * 0.6);
     } else if (layer > 6.5 && layer < 7.5) {
       // ---- concrete: kerbs, slabs, steps ----

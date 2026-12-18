@@ -33,6 +33,9 @@ const N = CHUNK / RES;                // 120 cells a side
 // any playable camera, so these are roughly double life size; past that it
 // stops being grass and starts being a wheat field, which is what the first
 // pass looked like.
+// Only a confirmed raised lawn can override the generic kerb margin.
+// Crossings, paths and other hard surfaces still write an absolute zero.
+const VERGE_ONLY = 255;
 const UNMAPPED = 13;                  // ground nobody mapped, kept short
 const MOWN = 17;                      // a park, a garden, a verge
 const MEADOW = 48;                    // left to grow
@@ -81,7 +84,7 @@ export class GrassMask {
    * NOT the same as 0: the caller leaves the ground alone rather than deciding
    * it is bare, and the chunk goes on the queue.
    */
-  heightAt(x, z) {
+  heightAt(x, z, raised = false) {
     const key = chunkKey(x, z);
     const m = this.masks.get(key);
     if (!m) { this.request(key); return -1; }
@@ -89,7 +92,9 @@ export class GrassMask {
     let i = ((x - cx) / RES) | 0, j = ((z - cz) / RES) | 0;
     if (i < 0) i = 0; else if (i >= N) i = N - 1;
     if (j < 0) j = 0; else if (j >= N) j = N - 1;
-    return m[j * N + i];
+    const cm = m[j * N + i];
+    if (raised && cm) return 24;
+    return cm === VERGE_ONLY ? 0 : cm;
   }
 
   request(key) {
@@ -145,7 +150,11 @@ export class GrassMask {
     }
     // (a kerbed street's pavement reaches a couple of metres past its
     // carriageway, js/streets.js: no tufts through the paving)
-    for (const r of cell.roads) stampLine(m, x0, z0, r.p, (r.w ?? 3) / 2 + (r.d && streetOf(r) ? 2.6 : 0.6));
+    for (const r of cell.roads) {
+      const hw = (r.w ?? 3) / 2;
+      if (r.d && streetOf(r)) stampLine(m, x0, z0, r.p, hw + 2.6, -1, hw);
+      else stampLine(m, x0, z0, r.p, hw + .6);
+    }
     for (const r of cell.rails) stampLine(m, x0, z0, r.p, 2.6);
     // THE SHEAR ZONE. The chunk ground inside a road's corridor is benched to
     // the deck — flat over w/2 + 4.5 m, rising back at 55 % over a 5 m flare
@@ -199,7 +208,7 @@ export class GrassMask {
       let verge;
       for (let j = 0; j < N; j++) {
         for (let i = 0; i < N; i++) {
-          if (!m[j * N + i] || !(this.ground.classAt(x0 + i + 0.5, z0 + j + 0.5) > 0)) continue;
+          if (!m[j * N + i] || m[j * N + i] === VERGE_ONLY || !(this.ground.classAt(x0 + i + 0.5, z0 + j + 0.5) > 0)) continue;
           if (verge === undefined) verge = motorwayVerge(cell, ci, cj);
           // (the band holds the carriageway too: no tufts on its asphalt)
           if (!vergeDrops(verge, ci, cj, x0 + i + 0.5, z0 + j + 0.5)
@@ -306,7 +315,7 @@ const inside = (r, x, z) => {
 const SQUARE_NAME = /náměstí/i, SQUARE_REACH = 45;
 
 /** Clear the cells within hw of a polyline (only those holding `only`, when given). */
-function stampLine(m, x0, z0, pts, hw, only = -1) {
+function stampLine(m, x0, z0, pts, hw, only = -1, kerb = hw) {
   if (!pts || pts.length < 2) return;
   const hw2 = hw * hw;
   for (let k = 0; k < pts.length - 1; k++) {
@@ -325,7 +334,9 @@ function stampLine(m, x0, z0, pts, hw, only = -1) {
         let t = ((px - ax) * dx + (pz - az) * dz) / len2;
         if (t < 0) t = 0; else if (t > 1) t = 1;
         const ex = px - (ax + dx * t), ez = pz - (az + dz * t);
-        if (ex * ex + ez * ez <= hw2 && (only < 0 || m[j * N + i] === only)) m[j * N + i] = 0;
+        const d2 = ex * ex + ez * ez, index = j * N + i;
+        if (d2 <= hw2 && m[index] && (only < 0 || m[index] === only))
+          m[index] = d2 > kerb * kerb ? VERGE_ONLY : 0;
       }
     }
   }

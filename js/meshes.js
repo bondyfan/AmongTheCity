@@ -1,5 +1,6 @@
 import { veranda } from './mahe/veranda.js';
 import { islandTree, islandPlants, gardenTrees, shoreGrove } from './mahe/gardens.js';
+import { vergeUV } from './vergefinish.js';
 import { vergeWorks, roadClear } from './mahe/edges.js';
 import { region } from './regions.js';
 const MAHE = region().id === 'mahe';
@@ -436,7 +437,7 @@ export function makeMaterials() {
     // far tier fallback when a chunk has no aerial tile yet: plain terrain
     // colour, no vertex colours (the far quad carries none)
     flatFar: new THREE.MeshLambertMaterial({ color: 0x8a9182 }),
-    lampPost: new THREE.MeshLambertMaterial({ color: 0x7e8388 }),   // galvanised steel
+    lampPost: new THREE.MeshStandardMaterial({ color: 0x838585, metalness: .48, roughness: .47 }),   // galvanised steel
     // emissiveIntensity is driven from main at dusk (0 by day, ~2.6 at night)
     lampHead: new THREE.MeshLambertMaterial({ color: 0x2e3033, emissive: 0xffdc96, emissiveIntensity: 0, toneMapped: false }),
     crown: tree.crown,
@@ -479,8 +480,8 @@ class TriSink {
     this.layer = SURF.concrete;
     // The ground sink also carries a LANE coordinate per vertex, in the uv slot
     // (js/surfaces.js reads it): where across the lanes of a carriageway this
-    // point lies, and how worn the surface is there. Zero everywhere except on
-    // a road deck, which patches the six values of its own quad after emitting
+    // point lies, and how worn the surface is there. Kerbs reuse it for joints (vergefinish.js).
+    // The road deck patches the six values of its own quad after emitting
     // it (see roadRibbon), so no other emitter has to know this exists.
     this.ln = surf ? [] : null;
     // Ranges of this.pos that are ALREADY at their absolute height and must not
@@ -1658,7 +1659,7 @@ function wallQuad4(sink, ax, az, bx, bz, yTa, yTb, yBa, yBb, fx, fz, r, g, b) {
  *            y (the carriageway deck there), w, drop }.
  * `t` is the surface behind the kerb: 1 paving, 2 lawn.
  */
-function kerbRun(sink, A, B, t, terrain, c) {
+function kerbRun(sink, A, B, t, terrain, c, start, end) {
   const wa = A.w, wb = B.w;
   if (wa < 0.05 && wb < 0.05) return;
   // a band that ends tapers to nothing at that end: every offset collapses
@@ -1677,11 +1678,18 @@ function kerbRun(sink, A, B, t, terrain, c) {
   sink.at(SURF.concrete);
   // the face, down past the deck so no chord of the ribbon can show under it
   wallQuad4(sink, a0x, a0z, b0x, b0z, ya0, yb0, A.y - 0.06, B.y - 0.06, fx, fz, c.fr, c.fg, c.fb);
+  if (!MAHE) {
+    const reverse = (b0z-a0z)*fx - (b0x-a0x)*fz < 0;
+    vergeUV(sink.ln, start, end, .2, .1, reverse, false);
+  }
   // the stone
-  paintQuad(sink, a0x, ya0, a0z, b0x, yb0, b0z, b1x, yb1, b1z, a1x, ya1, a1z, c.kr, c.kg, c.kb);
+  const capFlip = paintQuad(sink, a0x, ya0, a0z, b0x, yb0, b0z, b1x, yb1, b1z, a1x, ya1, a1z, c.kr, c.kg, c.kb);
+  if (!MAHE) vergeUV(sink.ln, start, end, .2, .4, false, capFlip);
   // what lies behind it
-  if (t === 2) { sink.at(SURF.grass); paintQuad(sink, a1x, ya1, a1z, b1x, yb1, b1z, b2x, yb2, b2z, a2x, ya2, a2z, c.gr, c.gg, c.gb); }
-  else { sink.at(SURF.pavers); paintQuad(sink, a1x, ya1, a1z, b1x, yb1, b1z, b2x, yb2, b2z, a2x, ya2, a2z, c.wr, c.wg, c.wb); }
+  let bandFlip;
+  if (t === 2) { sink.at(SURF.grass); bandFlip = paintQuad(sink, a1x, ya1, a1z, b1x, yb1, b1z, b2x, yb2, b2z, a2x, ya2, a2z, c.gr, c.gg, c.gb); }
+  else { sink.at(SURF.pavers); bandFlip = paintQuad(sink, a1x, ya1, a1z, b1x, yb1, b1z, b2x, yb2, b2z, a2x, ya2, a2z, c.wr, c.wg, c.wb); }
+  if (!MAHE) vergeUV(sink.ln, start, end, .5, .5 + Math.min(8, (wa+wb-ka-kb)*.5)/16, false, bandFlip);
   // …and the back edge. The band stands a foot over the ground it was laid on
   // (the deck's 20 cm of build-up plus the kerb), and closing it with a
   // vertical edge left a 30 cm cliff along the back of every pavement in town.
@@ -1787,7 +1795,7 @@ function vergeInto(sink, f, vg, terrain, deckAt) {
       if (inZone(f, (at[i] + at[i + 1]) / 2)) continue;
       const ta = fill(A, i, e, side), tb = fill(B, i + 1, e, side);
       if (A.w < 0.05 && B.w < 0.05) continue;
-      kerbRun(sink, A, B, ta || tb, terrain, cols);
+      kerbRun(sink, A, B, ta || tb, terrain, cols, at[i], at[i+1]);
     }
   }
 }
@@ -1799,6 +1807,7 @@ function ringKerbInto(sink, o, deckY, terrain) {
   for (const pc of o._edge ?? []) {
     if (!pc.any || !pc.w) continue;
     const p = pc.p, m = p.length / 8;
+    let run = 0;
     const fill = (q, i) => {
       q.x = p[i * 8]; q.z = p[i * 8 + 1]; q.nx = p[i * 8 + 2]; q.nz = p[i * 8 + 3];
       q.w = pc.w[i]; q.drop = pc.d[i]; q.y = deckY(q.x, q.z);
@@ -1806,7 +1815,9 @@ function ringKerbInto(sink, o, deckY, terrain) {
     for (let i = 0; i < m - 1; i++) {
       fill(A, i); fill(B, i + 1);
       if (A.w < 0.05 && B.w < 0.05) continue;
-      kerbRun(sink, A, B, pc.t[i] || pc.t[i + 1], terrain, cols);
+      const next = run + Math.hypot(B.x - A.x, B.z - A.z);
+      kerbRun(sink, A, B, pc.t[i] || pc.t[i + 1], terrain, cols, run, next);
+      run = next;
     }
   }
 }
@@ -2701,7 +2712,8 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
         // octagon, and its flats fall a hand short of a round kerb
         sink.at(surf);
         sink.triFacing(cx, ys[i], cz, A.x, ys[i], A.z, B.x, ys[i], B.z, 0, 1, 0, cr, cg, cb);
-        kerbRun(sink, A, B, t0 === 2 && t1 === 2 ? 2 : 1, terrain, cols);
+        const arc = Math.PI * hw / N;
+        kerbRun(sink, A, B, t0 === 2 && t1 === 2 ? 2 : 1, terrain, cols, k*arc, (k+1)*arc);
       }
     }
     // Manhole covers down the lane and gully grates at the kerb, where a town
@@ -2945,6 +2957,7 @@ function paintQuad(sink, ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, r, g, b
   const ny = (bx - ax) * (dz - az) - (bz - az) * (dx - ax);
   if (ny <= 0) sink.quad(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, r, g, b);
   else sink.quad(dx, dy, dz, cx, cy, cz, bx, by, bz, ax, ay, az, r, g, b);
+  return ny > 0;
 }
 
 // ---- what is painted across a mouth ----------------------------------------

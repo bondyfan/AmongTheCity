@@ -73,7 +73,9 @@ export function streetScans(shader, ortho = false) {
     vec3 granite(vec2 st, vec2 uv) {
       vec3 c = texture2D(uStone, uv).rgb;
       float y = dot(c,vec3(.30,.59,.11));
-      vec3 stone = mix(c*vec3(.84,1.,1.16), vec3(y), .54)*1.51 + vec3(.034,.031,.024);
+      // Separate mineral grains from the darker fill between stones.
+      vec3 stone = mix(c*vec3(.84,1.,1.16), vec3(y), .45);
+      stone = max(vec3(.022), (stone-.115)*1.89+.198);
       // Wheel polishing, a sawn kerb and the two slotted drains. Limit the
       // very fine cuts by their screen footprint to avoid crawling lines.
       float k = abs(st.y), d = abs(k-2.67), px = max(.001, fwidth(st.y));
@@ -116,9 +118,11 @@ export const STONE = /* glsl */ `
       float grate = smoothstep(.16,.68,contact.r-contact.g);
       float rods = smoothstep(.12,.22,abs(fract(pavingST.x*14.)-.5));
       c = mix(c, vec3(.223,.20,.175)*mix(1.-rods*.79,.58,smoothstep(.01,.05,fwidth(pavingST.x))), grate);
-      c *= (.90 + variation*.22)*(1.-.56*ao);
+      float stain = atcNoise(pavingST*.78 + 4.);
+      c *= (.80 + variation*.38)*(1.-.62*ao);
+      c *= mix(vec3(1.),vec3(.73,.65,.56),smoothstep(.48,.84,stain*.51+variation*.49));
       diffuseColor.rgb = mix(diffuseColor.rgb, c, stoneK);
-      atcBump = mix(atcBump,.62,stoneK);
+      atcBump = mix(atcBump,.84,stoneK);
       atcSmooth *= 1.-stoneK;
     }
 `;

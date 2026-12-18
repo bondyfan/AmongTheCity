@@ -274,7 +274,9 @@ function mats() {
           if (insidePane) litOn = 0.;
           // A window has a frame and bars. The far facade paints them; a bare
           // box of glass has none, and read as a hole with film over it.
-          float bars = max(step(abs(vPane.x - 0.5), 0.024), step(abs(vPane.y - 0.68), 0.017));
+          vec2 footprint = clamp(.5*fwidth(vPane),vec2(.002),vec2(.085));
+          vec2 crossbar = 1.-smoothstep(vec2(.024,.017)-footprint,vec2(.024,.017)+footprint,abs(vPane-vec2(.5,.68)));
+          float bars = max(crossbar.x,crossbar.y);
           bars = max(bars * (1.0 - plain), 1.0 - step(0.035, min(min(vPane.x, 1.0 - vPane.x) * 0.9,
             min(vPane.y, 1.0 - vPane.y) * 1.6)));
           // Glass is see-through when you stand at it and a dark mirror from
@@ -301,7 +303,10 @@ function mats() {
             float folded = .5+.5*sin(cx*65.+3.*blinds);
             float curtain = (1.-smoothstep(.10,.18,min(cx,1.-cx)))*step(.29,blinds)*(1.-plain)*(1.-shade);
             tint = mix(tint,vec3(.47,.415,.32)*(.64+.36*folded),curtain);
-            tint *= mix(.64,1.31,fract(blinds*11.1));
+            tint *= mix(.42,1.32,fract(blinds*11.1));
+            // The recess shades the blind from above. Its depth varies
+            // with the pane and stays fixed when the camera moves.
+            tint *= mix(1.,.61+.39*smoothstep(0.,.24,1.-vPane.y),1.-plain);
             float amount = uPlasterK * (1.-bars) * (1.-litOn*clamp(uNight.y,0.,1.));
             diffuseColor.rgb = mix(diffuseColor.rgb, tint*(.41+.36*blinds)*edgeShade,amount);
             diffuseColor.a = mix(diffuseColor.a, mix(.56,.34,plain)+.25*shade+.2*curtain,amount);
@@ -316,7 +321,7 @@ function mats() {
           // curtains hang at the sides, and the glazing bars stand dark against
           // it. The far facade paints exactly this into its window mask.
           float room = mix(0.62, 1.0, smoothstep(0.0, 0.7, vPane.y))
-            * (0.6 + 0.4 * smoothstep(0.0, 0.2, vPane.x) * smoothstep(1.0, 0.8, vPane.x));
+            * (0.6 + 0.4 * smoothstep(0.0, 0.2, vPane.x) * (1.-smoothstep(.8, 1., vPane.x)));
           // (a pane without bars is a shop front: a room seen through glass,
           // not a card, see facadeatlas.js PANE_GLOW_GLSL)
           float strip = plain * smoothstep(.79, .84, vPane.y) * (1. - smoothstep(.86, .89, vPane.y));
@@ -332,7 +337,7 @@ function mats() {
             if (plain>.5 && uPlasterK*uFx.z>.001 && length(vViewPosition)<40.) {
               float spot = smoothstep(.9,1.,cos((vPane.x-.5)*12.)) * exp(-abs(vPane.y-.864)*102.);
               float vinyl = 1.-smoothstep(.006,.011,abs(vPane.y-.386));
-              totalEmissiveRadiance += vec3(1.,.83,.57)*(spot*.52+vinyl*.075)*uPlasterK*(1.-bars);
+              totalEmissiveRadiance += vec3(1.,.83,.57)*(spot*.52+vinyl*.075)*uPlasterK*(1.-bars)*(1.-smoothstep(28.,40.,length(vViewPosition)));
             }
             totalEmissiveRadiance += fxReflect(normal, normalize(vViewPosition), gWp, normal * mat3(viewMatrix))
               * uFx.z * (1.0 - bars) * (1.0 - 0.7 * litOn * min(1.0, uNight.y)) / max(diffuseColor.a, 0.4);

@@ -361,6 +361,11 @@ const PARS_F = /* glsl */`
 uniform vec4 uWeather;
 varying float vDeciduous;
 vec3 leafSeason(vec3 c, float up) {
+  // Scattered light lifts the underside. The canopy and its distant
+  // impostor share this response so foliage keeps its hue through the swap.
+  float tip = smoothstep(-.32,.82,up);
+  c *= mix(vec3(.86,.95,1.08),vec3(1.16,1.04,.89),tip);
+  c *= 1.-.14*uWeather.y;
   float gold = smoothstep(.18, .64, c.r / max(.002, c.g));
   vec3 fall = vec3(2.55, .46 + .74 * gold, .13) * c.g;
   c = mix(c, fall, uWeather.z * vDeciduous) * vec3(1. + .17*uWeather.w, 1. + .22*uWeather.w, 1.);
@@ -463,11 +468,11 @@ const COLOR_F = /* glsl */`
 		vec2 tB = texture( uLeafTex, vTreePos * uTreeK2.y + 0.37 ).rg;
 		// clumps of foliage, lit and shaded, the lit ones a little yellower
 		vec3 tCol = diffuseColor.rgb * ( 1.0 + uTreeK2.z * ( tA.r - 0.42 ) ) * ( 1.0 + uTreeK2.w * ( tB.r - 0.4 ) );
-		tCol = mix( tCol, tCol * vec3( 1.24, 1.10, 0.60 ), tA.r * tB.r * 0.6 );
+		tCol = mix( tCol, tCol * vec3( 1.32, 1.12, 0.74 ), tA.r * tB.r * 0.6 );
 		// The near model bakes its creases and its underside into the vertex
 		// colour (treemodels.js), about a seventh darker on average than the
 		// picture of the same tree: a visible step across the swap band.
-		tCol = leafSeason(tCol * 1.15, inverseTransformDirection(tNv, viewMatrix).y + tA.g * .25 - .14);
+		tCol = leafSeason(tCol * (1.15 + .42*(tB.g-.5)), inverseTransformDirection(tNv, viewMatrix).y + tA.g * .25 - .14);
 		diffuseColor.rgb = mix( tBark, tCol, tLeaf );
 		treeThru = tLeaf;
 		// the ragged edge: where a lobe turns away from the eye the leaves thin

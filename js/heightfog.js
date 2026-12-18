@@ -98,16 +98,10 @@ export const AFTERGLOW_GLSL = /* glsl */`
 			* ( 0.10 + 0.90 * az * az * az );
 	}`;
 
-// The haze curve: 1 - exp(-(K d / fogFar)^POW). The first version squared it,
-// and on the ground (the streamed world ends some 420 m out) that put a sixth
-// of the fog colour on everything 150 m away and half by the time the wall
-// began: the whole middle distance was one grey, which is the "flat" the noon
-// frame was called. A real clear day keeps its contrast to the far end of the
-// street and loses it over the last stretch, so the curve is steeper now: with
-// POW 3.4 the street is clean to 150 m (3 %), a fifth is haze where the wall
-// starts, and the wall still meets a horizon that is mostly air.
-// One object, not two constants, so a harness can retune it on a live page.
-export const HAZE = { k: 1.12, pow: 3.4 };
+// A gradual loss of contrast in the middle distance separates successive
+// blocks. The streaming wall still hides the last row of buildings.
+// Both rendering paths use 1 - exp(-(k * distance / fogFar)^pow).
+export const HAZE = { k: 1.04, pow: 2.72 };
 // Haze thins to 1/e this far above the ground. Real boundary-layer haze is a
 // kilometre or two deep; this is compressed so the effect reads from a
 // helicopter at 300 m, where the horizon should sit in a band you look down on.
@@ -232,17 +226,17 @@ C.fog_pars_fragment = /* glsl */`
 // else. LOOK.contrast 0 is the old curve exactly. `k` is the GLSL expression
 // for the amount: the constant by default, baked when the program compiles;
 // postfx.js hands a uniform instead, so its A/B switch needs no recompile.
-export const LOOK = { contrast: 0.22 };
+export const LOOK = { contrast: 0.27 };
 export const lookGLSL = (name, k = LOOK.contrast.toFixed(3)) => /* glsl */`
 	vec3 ${name}( vec3 c ) {
 		vec3 t = 1.0 - c;
 		t *= t; t *= t; t *= t * sqrt( t );
-		c += c * t * 1.10;
+		c += c * t * .95;
 		vec3 y = sqrt( max( c, 0.0 ) );
 		y += ( ${k} ) * y * ( 1.0 - y ) * ( 2.0 * y - 1.0 );
 		c = y * y;
 		float l = dot( c, vec3( 0.2126, 0.7152, 0.0722 ) );
-		return clamp( mix( vec3( l ), c, 1.14 ), 0.0, 1.0 );
+		return clamp( mix( vec3( l ), c, 1.025 ), 0.0, 1.0 );
 	}`;
 {
   const end = 'color = ACESOutputMat * color;\n\treturn saturate( color );';

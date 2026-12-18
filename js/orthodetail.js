@@ -1,3 +1,4 @@
+import { CONTACT, FIELD, townUniforms } from './street-light.js';
 import { streetScans } from './miru-material.js';
 import { weatherGround } from './weather-material.js';
 // ---- the aerial photograph, seen from the ground --------------------------
@@ -87,7 +88,12 @@ const FRAG = `
       // values: tarmac photographs at ~0.05-0.1, a granite square ~0.2-0.4.
       float lum = dot(coarse, ${LUM});
       atcGrassK = smoothstep(0.05, 0.22, (coarse.g - max(coarse.r, coarse.b)) / max(lum, 0.02));
-      atcSettK = smoothstep(0.09, 0.17, lum);
+      // Resolve grassy verges before reading the pale paving class.
+      // Retain the photographed hue of clay, sand and playing surfaces.
+      float green = (fine.g - max(fine.r,fine.b)) / max(.035,lf);
+      atcGrassK = max(atcGrassK,smoothstep(.04,.18,green)*calmK);
+      float mineral = 1.-smoothstep(.12,.45,(coarse.r-coarse.b)/max(.04,lum));
+      atcSettK = smoothstep(.09,.17,lum)*mineral;
       if (atcNearK > 0.001) {
         vec3 photo = sampledDiffuseColor.rgb;
         vec3 d = mix(mix(dA, dC, atcSettK), dG, atcGrassK) * 2.0;
@@ -100,6 +106,9 @@ const FRAG = `
         float u = atcUnit(gw / @SC@, 16.0, 16.0, 0.5);
         m *= mix(1.0, 0.8 + 0.4 * u, unitK);
         m *= 0.94 + 0.12 * atcNoise(gw * 0.6 + 4.0);
+        float lawn = smoothstep(.01,.12,green)*atcGrassK;
+        vec3 sod = vec3(.115,.16,.057)*(.6+.74*atcNoise(gw*.4));
+        photo = mix(photo,sod,.68*lawn*calmK);
         sampledDiffuseColor.rgb = photo * mix(vec3(1.0), m, atcNearK * 0.9);
       }
     }
@@ -156,6 +165,7 @@ export function orthoDetail(mat) {
   const frag = fill(FRAG, tx), nrm = fill(NORMAL, tx);
   mat.onBeforeCompile = (shader) => {
     weatherGround(shader);
+    Object.assign(shader.uniforms, townUniforms);
     shader.uniforms.uDetailAlb = { value: tx.albedo };
     shader.uniforms.uDetailNrm = { value: tx.normal };
     shader.uniforms.uGroundDetail = GROUND_DETAIL;
@@ -170,6 +180,7 @@ export function orthoDetail(mat) {
     streetScans(shader, true);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
+        ${FIELD}
         uniform sampler2DArray uDetailAlb;
         uniform sampler2DArray uDetailNrm;
         uniform float uGroundDetail;
@@ -183,6 +194,8 @@ export function orthoDetail(mat) {
           float k = miruZone(st)*uMiru;
           if (k > .001) diffuseColor.rgb = mix(diffuseColor.rgb, granite(st,st/vec2(4.65,3.34))*(1.-.4*uWeather.y), k*(1.-uWeather.x));
         }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        ${CONTACT}`)
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + nrm);
   };
   // every supertile shares the one program (per USE_MAP variant)

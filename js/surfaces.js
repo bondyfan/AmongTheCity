@@ -1,5 +1,6 @@
 import { region } from './regions.js';
 const MAHE = region().id === 'mahe';
+import { VERGE_FINISH } from './vergefinish.js';
 import { trackUniforms, TRACKS } from './miru-weather.js';
 import { townUniforms, FIELD, CONTACT } from './street-light.js';
 import { streetScans, STONE_ZONE, STONE } from './miru-material.js';
@@ -69,7 +70,7 @@ const SCALE = new Float32Array([
 // to be shiny, and only just: 0.62 at its smoothest still scatters most of what
 // hits it, which is what a road does.
 const ROUGH = new Float32Array([
-  0.94, 0.96, 0.97, 0.95, 0.93, 0.95, 0.72, 0.86, 0.82, 0.80, 0.94, 0.68, 0.84,
+  0.94, 0.96, 0.97, 0.95, 0.93, 0.95, 0.84, 0.86, 0.82, 0.80, 0.94, 0.68, 0.84,
 ]);
 
 const RES = 256;                 // px per layer — 3.1 MB per array at RGBA8
@@ -212,9 +213,9 @@ function px(layer, x, y) {
       // it is a farm track, and from a car it read as gravel.
       const grit = fbm(x, y, 150, 3, 149);
       const agg = Math.max(0, worley(x, y, 110, 151) - 0.25);
-      const wear = fbm(x, y, 4, 2, 157);
-      const v = mix(0.095, 0.14, grit) * mix(0.88, 1.14, wear) + agg * 0.04;
-      return { r: v, g: v * 1.01, b: v * 1.06, h: grit * 0.55 + agg * 0.45 };
+      const wear = fbm(x, y, 21, 2, 157);
+      const v = mix(.087, .154, grit) * mix(.91, 1.09, wear) + agg * .043;
+      return { r: v, g: v * .993, b: v * .973, h: grit * 0.55 + agg * 0.45 };
     }
     case SURF.concrete: {
       const grain = fbm(x, y, 80, 3, 163);
@@ -335,7 +336,7 @@ function build() {
     // Alpha carries roughness: the base for the class, modulated by height, so
     // the tops of the aggregate are polished and the hollows are not. That is
     // what makes a road look driven-on rather than freshly poured.
-    const S = 2.2;                                  // bump strength
+    const S = L === SURF.asphalt ? 1.08 : L === SURF.pavers ? 1.43 : 2.2;                                  // bump strength
     for (let y = 0; y < RES; y++) {
       for (let x = 0; x < RES; x++) {
         const i = y * RES + x;
@@ -397,11 +398,15 @@ export function surfaceMaterial() {
       .replace('#include <common>', `#include <common>
         attribute float surf;
         varying float vSurf;
+        varying float vAcross;
         varying vec2 vWorldXZ;
         varying float vWorldY;
         ${WRAP_GLSL}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vSurf = surf;
+        // Split the two edge vertices at the first lane centre. A narrow
+        // service road can be narrower than the minimum lane width.
+        vAcross = step(.25 + .5/16.,uv.x);
         vec4 atcWorld = modelMatrix * vec4(position, 1.0);
         // (wrapped: see js/groundglsl.js, the textures were a mosaic in Prague)
         vWorldXZ = atcWrapXZ(position);
@@ -417,6 +422,7 @@ export function surfaceMaterial() {
         uniform sampler2DArray uNormalArr;
         uniform float uScale[${SURF_COUNT}];
         varying float vSurf;
+        varying float vAcross;
         varying vec2 vWorldXZ;
         varying float vWorldY;
 
@@ -448,6 +454,7 @@ export function surfaceMaterial() {
         // normal: how much smoother than its class this point is, and how much
         // of the class's bump it keeps
         float atcSmooth = 0.0;
+        float gutter = 0.;
         float atcBump = 1.0;
         // Where the texture is looked up. The ground is mapped straight down,
         // which is right for ground and a smear on anything that stands up: a
@@ -489,6 +496,18 @@ export function surfaceMaterial() {
           // metres of world one pixel covers here: everything fine fades out
           // before it can alias
           float px = max(fwidth(vWorldXZ.x), fwidth(vWorldXZ.y));
+          #ifndef ATC_MAHE
+          if (layer < 1.5) tone *= vec3(1.06,.83,.94);
+          #endif
+          ${VERGE_FINISH}
+          if (layer == 6. && vUv.y>.004) {
+            float edge = min(vAcross,1.-vAcross);
+            gutter = 1.-smoothstep(.009,.058,edge);
+            float contact = 1.-smoothstep(.006,.026,edge);
+            // Runoff at the margin, and the lighter strip of aggregate
+            // just inside the gutter, follow bends and lane changes.
+            tone *= 1.-.36*contact-.19*gutter+.06*smoothstep(.04,.08,edge)*(1.-smoothstep(.08,.14,edge));
+          }
           if (px < .42 && layer > 5.5 && layer < 6.5) {
             // ---- asphalt that has been driven on -----------------------------
             // A 4 m tile of chippings is right at walking distance and a visible
@@ -501,8 +520,13 @@ export function surfaceMaterial() {
             // patches: a newer, blacker lay here, an old bleached one there,
             // with the hard edge a repair has (9 m blobs, ragged at 1.6 m)
             float pn = atcNoise(w * 0.085 + 31.7) + 0.3 * atcNoise(w * 0.61 + 3.1);
-            float fresh = smoothstep(0.83, 0.86, pn);
-            float old = 1.0 - smoothstep(0.36, 0.40, pn);
+            // Reduce rounded patches, break up the surface at two finer
+            // scales and taper wear before the expensive detail cutoff.
+            float nearRoad = 1.-smoothstep(.17,.42,px);
+            vec2 chips = texture2D(uBanks,w*.54).rg;
+            tone *= 1. + nearRoad * (.24*(chips.r-.5) + .43*(chips.g-.5));
+            float fresh = smoothstep(.89,.94,pn+.075*(chips.r-.5)) * nearRoad;
+            float old = (1.0 - smoothstep(0.32, 0.43, pn)) * nearRoad;
             // (deeper with the street-level detail on: at 16 % a repair was
             // lost from the chase camera, seen in the game)
             tone *= 1.0 - (0.16 + 0.08 * uGroundDetail) * fresh + 0.10 * old;
@@ -533,20 +557,20 @@ export function surfaceMaterial() {
             // run on: darker, and smoother, so the tracks catch a low sun. The
             // middle of a lane is where engines drip while they wait, which is
             // why it blackens toward every stop line.
-            float wear = vUv.y;
+            float wear = vUv.y * nearRoad;
             if (wear > 0.004) {
               float l = fract((vUv.x - 0.25) * 16.0) - 0.5;
-              float tr = exp(-pow((abs(l) - 0.255) / (0.085 + 0.03 * uGroundDetail), 2.0));
-              float oil = exp(-pow(l / 0.07, 2.0)) * smoothstep(0.62, 1.0, wear)
+              float tr = exp(-pow(abs(abs(l) - 0.255) / (0.085 + 0.03 * uGroundDetail), 2.0));
+              float oil = exp(-pow(abs(l) / 0.07, 2.0)) * smoothstep(0.62, 1.0, wear)
                 * (0.6 + 0.4 * atcNoise(w * vec2(0.5, 0.5) + 2.0));
               // (deeper with the street-level detail on, where the rest of
               // the surface has enough going on that 12 % got lost in it)
-              float trK = 0.12 + 0.14 * uGroundDetail;
+              float trK = 0.16 + 0.21 * uGroundDetail;
               tone *= 1.0 - trK * wear * tr - (0.24 + 0.08 * uGroundDetail) * oil;
-              atcSmooth += 0.24 * wear * tr + 0.28 * oil;
+              atcSmooth += 0.27 * wear * tr + 0.23 * oil;
               // the strip between the tracks and along every lane line is
               // where the dust the tyres throw off settles: a shade paler
-              float dust = exp(-pow((abs(l) - 0.5) / 0.08, 2.0));
+              float dust = exp(-pow((0.5 - abs(l)) / 0.08, 2.0));
               tone *= 1.0 + 0.05 * uGroundDetail * wear * dust;
             }
             // chippings are a centimetre: the class bump is for standing over
@@ -614,13 +638,17 @@ export function surfaceMaterial() {
             float up = inverseTransformDirection(normalize(vNormal), viewMatrix).y;
             float cover = smoothstep(.48, .93, up);
             vec2 field = texture2D(uBanks, vWorldXZ / 24.).rg;
+            // Decouple the small and large puddles. Both periods divide
+            // the 4800 m origin wrap, so neither breaks at the tile edge.
+            field = mix(field,texture2D(uBanks,vWorldXZ.yx / 8.).rg,.28);
             float grit = dot(field, vec2(.82, .18));
             float drift = .25 + .735 * smoothstep(.24, .51, grit);
             if (materialId < 4.5) drift = .94 + .055 * field.r;
             if (materialId == 6.) {
               float track = abs(fract((vUv.x - .25) * 16.) - .5);
               float tyre = smoothstep(.078, .185, abs(track - .255) + .08 * (field.r - .5));
-              drift = (.01 + .54 * smoothstep(.45, .68, grit)) * mix(1., tyre, step(.004, vUv.y));
+              drift = (.016 + .55 * smoothstep(.42, .69, grit)) * mix(1., tyre, step(.004, vUv.y));
+              drift = mix(drift,.8+.19*field.g,gutter);
             }
             if (materialId == 11.) drift = 0.;
             if (stoneK > .001) {
@@ -633,7 +661,7 @@ export function surfaceMaterial() {
             if (stoneK > .01 && snowK > .01)
               snowK *= 1.-.63*bootPrint((cameraPosition-vViewPosition*mat3(viewMatrix)).xz);
             float paved = step(5.5, materialId);
-            float puddle = smoothstep(.59, .68, field.r + .22 * (uWeather.y - .8));
+            float puddle = smoothstep(.54, .69, field.r + .18 * (uWeather.y - .8) + .075*gutter);
             wetK = paved * cover * (1. - snowK) * uWeather.y * (.54 + .46 * puddle);
             filmK = wetK * puddle * smoothstep(.96, .998, up);
             if (stoneK > .01 && filmK > .05 && length(vViewPosition)<21.) {
@@ -648,12 +676,17 @@ export function surfaceMaterial() {
         }
         ${CONTACT}`)
       .replace('#include <roughnessmap_fragment>', `
+        vec4 stoneNormal = vec4(.5,.5,1.,1.);
         float roughnessFactor = roughness;
         {
           float layer = floor(vSurf + 0.5);
-          if (stoneK<.999) roughnessFactor *= texture(uNormalArr, vec3(atcST / uScale[int(layer)], layer)).a;
+          if (stoneK<.999) stoneNormal = texture(uNormalArr, vec3(atcST / uScale[int(layer)], layer));
+          roughnessFactor *= stoneNormal.a;
           if (stoneK+setts > .001) roughnessFactor = mix(roughnessFactor, .35+.56*texture2D(uGrain,stoneUV).r,stoneK+setts);
-          roughnessFactor = mix(clamp(roughnessFactor * (1.0 - atcSmooth), 0.28, 1.0), .1, wetK);
+          // Damp aggregate still scatters light, only standing water
+          // reflects a sharp image. Keep painted markings legible.
+          roughnessFactor = mix(clamp(roughnessFactor * (1.0 - atcSmooth), .39, 1.), .29, wetK);
+          roughnessFactor = mix(roughnessFactor,.115,filmK);
           roughnessFactor = mix(roughnessFactor, .91, snowK);
         }`)
       // The HDR target preserves alpha above one. The final pass can reuse
@@ -662,9 +695,7 @@ export function surfaceMaterial() {
         gl_FragColor.a += filmK;`)
       .replace('#include <normal_fragment_maps>', `
         {
-          float layer = floor(vSurf + 0.5);
-          vec3 mapN = vec3(0.,0.,1.);
-          if (stoneK<.999) mapN = texture(uNormalArr, vec3(atcST / uScale[int(layer)], layer)).xyz * 2.0 - 1.0;
+          vec3 mapN = stoneNormal.xyz * 2.0 - 1.0;
           if (stoneK+setts > .001) {
             vec3 relief = texture2D(uRelief,stoneUV).xyz * 2. - 1.;
             if (setts>.001) relief.xy = mat2(.932,-.362,.362,.932)*relief.xy*1.23;
@@ -697,7 +728,7 @@ export function surfaceMaterial() {
   };
   // three keys its program cache on this, and two materials with different
   // injected code must not share one
-  mat.customProgramCacheKey = () => 'surfaces-v5';
+  mat.customProgramCacheKey = () => 'surfaces-v6';
   return mat;
 }
 

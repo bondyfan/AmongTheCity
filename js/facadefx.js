@@ -46,6 +46,7 @@
 //   __atcFacade.cull(false) / .merge(false)   the near shell's two savings
 //                                      (destructible.js), for the draw counts
 
+import { WEATHER } from './weather-material.js';
 import { townUniforms, FIELD, TOWN_GLASS } from './street-light.js';
 import { reflectionU, plasterU, FRONTAGE } from './miru-reflections.js';
 import * as THREE from 'three';
@@ -149,7 +150,7 @@ export function cellTexture() {
 }
 
 /** Uniforms the chunk below needs; merge into a shader's uniforms. */
-export const fxUniforms = () => ({ ...townUniforms, ...reflectionU, ...plasterU, uFx: FACADE_FX, uCellTab: { value: cellTexture() } });
+export const fxUniforms = () => ({ ...townUniforms, ...reflectionU, ...plasterU, uFx: FACADE_FX, uFinishWeather: WEATHER, uCellTab: { value: cellTexture() } });
 
 const f1 = (n) => n.toFixed(1);
 const NB = ATLAS_N * BAYS;                       // bays across the atlas
@@ -163,6 +164,7 @@ export const FX_PARS = /* glsl */`
   uniform sampler2D uPlaster;
   uniform float uPlasterK;
   uniform vec4 uFx;
+  uniform vec4 uFinishWeather;
   uniform highp sampler2D uCellTab;
   float fxHash(vec2 p) {
     p = fract(p * vec2(0.1031, 0.1030));
@@ -287,12 +289,14 @@ export const FX_PARS = /* glsl */`
     float fine = 1.0 - smoothstep(0.12, 0.35, fxMpp);
     float m = fxNoise(vec2(a, wp.y) * 0.29) * 0.65
       + mix(0.5, fxNoise(vec2(a, wp.y) * 1.13 + 17.0), 1.0 - smoothstep(0.3, 0.8, fxMpp)) * 0.35;
-    vec3 c = col * (0.93 + 0.13 * m)
+    vec3 c = col * (0.875 + 0.23 * m)
       * mix(vec3(1.03, 1.0, 0.96), vec3(0.975, 0.995, 1.025), fxNoise(vec2(a * 0.06 + wp.y * 0.02, 3.7)));
     // rain streaks: thin, vertical, and only here and there
     float st = smoothstep(0.58, 1.0, fxNoise(vec2(a * 2.1, wp.y * 0.055)))
       * (0.4 + 0.6 * fxNoise(vec2(a * 0.37, wp.y * 0.3 + 5.0)));
-    c *= 1.0 - 0.13 * st * fine;
+    // Mineral render absorbs water unevenly, runoff collects below sills.
+    float damp = uFinishWeather.y * (1.-.6*uFinishWeather.x);
+    c *= 1. - (.2 + .31*damp)*st*fine - .105*damp;
     if (fxWm > 0.0) {
       float bx = fract(fxF.x * ${f1(BAYS)}), fy = fxF.y;
       float x0 = 0.5 - 0.5 * fxW.z, x1 = 0.5 + 0.5 * fxW.z;
@@ -352,6 +356,10 @@ export const FX_PARS = /* glsl */`
       col = frontage(wp,Rw,sky,col);
       F = mix(F,.19+.56*pow(1.-en,3.),uFrontageMix);
     }
+    // Cool open sky, warmer reflected masonry. Recesses keep their
+    // dark silhouette at eye level, with a broader sheen at grazing angles.
+    float blue = smoothstep(.02,.48,ry);
+    col *= mix(vec3(.81,.85,.87),vec3(.76,.98,1.22),blue);
     return col * RECIPROCAL_PI * F * uFx.w;
   }
 `;
@@ -374,18 +382,36 @@ export const FX_MAP = /* glsl */`
     fxTex.rgb = fxWeather(fxTex.rgb * (1.0 - 0.5 * fxGlassK), fxWp, fxWn);
     if(uPlasterK*uFx.y>.001 && fxSkip<.5 && abs(fxWn.y)<.2 && fxGlassK<.1 && fxMpp<.22) {
       vec2 uv = vec2(dot(fxWp.xz,vec2(-fxWn.z,fxWn.x)),fxWp.y);
-      float grain = texture2D(uPlaster,uv*.32).r;
+      // Sample by the physical footprint even where the adjacent
+      // pixel belongs to a window or another wall.
+      vec2 axis = vec2(-fxWn.z,fxWn.x);
+      vec3 dx = fxDPx * mat3(viewMatrix), dy = fxDPy * mat3(viewMatrix);
+      vec2 gx = vec2(dot(dx.xz,axis),dx.y), gy = vec2(dot(dy.xz,axis),dy.y);
+      float grain = textureGrad(uPlaster,uv*.32,gx*.32,gy*.32).r;
       float leaks = fxNoise(uv*vec2(2.3,.24));
       // The cell knows the ground storey even on a steep hill.
       float base = fxI.x == 1. && fxWm > 0. ? 1.-smoothstep(0.,1.4,fxF.y*fxHm + .44*leaks) : 0.;
       float l = dot(fxTex.rgb, vec3(.24,.62,.14));
-      vec3 finish = mix(fxTex.rgb,vec3(l)*vec3(1.04,1.,.945),.43);
-      finish *= (1.08+1.6*(grain-.28))*(.894+.166*leaks)*(1.-.44*base);
+      vec3 finish = mix(fxTex.rgb,vec3(l)*vec3(1.035,1.,.955),.27);
+      finish *= max(.33,1.04+2.25*(grain-.28))*(.855+.24*leaks)*(1.-.48*base);
       // Vertical leaks and fine cracks underneath interrupted plaster.
       vec2 warp = uv*vec2(.38,.095);
       float streak = abs(fxNoise(warp+fxNoise(uv*.95)*.11)-.54);
       float crack = (1.-smoothstep(.001,.006+fxMpp*.29,streak))*smoothstep(.53,.71,leaks);
       finish *= (1.-.43*crack-.115*base*leaks);
+      // The ground floor and the eaves also exist on close, real shells
+      // whose solid pieces have only a pin UV. Read the building height
+      // just behind the wall from the same field used for reflections.
+      if (uTownOrigin.w > 0.) {
+        vec2 st = .5+(fxWp.xz-.49*fxWn.xz-uTownOrigin.xz)*uTownOrigin.w;
+        vec2 span = texture2D(uTownField,st).gb*127.5-32.;
+        float height = fxWp.y-uTownOrigin.y;
+        float valid = (1.-smoothstep(.40,.48,max(abs(st.x-.5),abs(st.y-.5))))
+          * smoothstep(2.,3.,span.x-span.y);
+        float splash = 1.-smoothstep(.0,1.12,height-span.y+.33*(leaks-.5));
+        float eave = 1.-smoothstep(0.,.78,abs(span.x-height));
+        finish *= 1.-valid*(.36*splash*(1.-base)+.26*eave);
+      }
       fxTex.rgb = mix(fxTex.rgb,finish,uPlasterK*(1.-smoothstep(.06,.22,fxMpp)));
     }
   }

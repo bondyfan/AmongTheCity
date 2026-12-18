@@ -885,9 +885,9 @@ export function buildFacadeMaterial() {
             vec2 gx = dFdx(t) * inner, gy = dFdy(t) * inner;
             tx = textureGrad(uRoof, org + fract(t) * inner, gx, gy);
             float lod = 0.5 * log2(max(dot(gx, gx), dot(gy, gy)) * ${f(ROOF_PX * ROOF_PX)} + 1e-8);
-            tx.rgb = mix(tx.rgb, vec3(uRoofAvg[ri]), smoothstep(2.0, 3.4, lod)) / uRoofAvg[ri];
-            tx.rgb *= 0.925 + 0.11 * roofWeather(vRoofP.xz * 0.17 + vRoofP.y * 0.13)
-              + 0.04 * roofWeather(vRoofP.zx * 0.61);
+            tx.rgb = mix(tx.rgb, vec3(uRoofAvg[ri]), smoothstep(2.45, 3.85, lod)) / uRoofAvg[ri];
+            tx.rgb *= 0.855 + 0.20 * roofWeather(vRoofP.xz * 0.17 + vRoofP.y * 0.13)
+              + 0.09 * roofWeather(vRoofP.zx * 0.61);
           } else {
             // a wall: followed into its window openings (js/facadefx.js)
             ${FX_MAP}

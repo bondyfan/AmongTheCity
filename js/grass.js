@@ -34,6 +34,7 @@
 
 import * as THREE from '../libs/three.module.js';
 import { LAYER_Y } from './config.js';
+import { vergeHeights } from './vergegrass.js';
 import { GrassMask } from './grassmask.js';
 import { region } from './regions.js';
 // the lowest ground grass grows on: anywhere in Czechia, above the beach on an island
@@ -80,18 +81,15 @@ const TIP = new THREE.Color(0x92a45c);
 // grow and vanish. The gap between fade1 and radius is the drift margin from
 // the note above — a blade is only ever added to the buffer beyond fade1,
 // where its scale is zero and nobody can see it arrive.
-// DOUBLE the reach — turf to 30 m, tufts to 78 — which costs radius SQUARED
-// in instances, so both layers pay for it with spacing. That is the right
-// trade at distance: a blade 60 m away is under a pixel wide, and what reads
-// as "grass out there" is coverage, not density. Net ~2× the instances for
-// 2× the range, and the fill stays well inside its budget (measured below).
+// A short blade is subpixel at the far edge. Put that vertex budget
+// into the first metres instead. Keep a margin beyond each continuous fade.
 const LAYERS = [
   // turf is the filler BETWEEN the tufts, and the near ground is where its
   // density actually shows — so it thins out more gently than the tufts do.
-  { name: 'turf', blades: 5, radius: 44, spacing: 0.42, hMul: 0.45, width: 0.014, lean: 0.36,
-    fade0: 20, fade1: 30 },
-  { name: 'tuft', blades: 6, radius: 128, spacing: 1.06, hMul: 1.00, width: 0.031, lean: 0.36,
-    fade0: 88, fade1: 110 },
+  { name: 'turf', blades: 5, radius: 40, spacing: 0.38, hMul: 0.48, width: 0.017, lean: 0.36,
+    fade0: 16, fade1: 26 },
+  { name: 'tuft', blades: 6, radius: 102, spacing: 1.06, hMul: 1.00, width: 0.031, lean: 0.36,
+    fade0: 60, fade1: 84 },
 ];
 
 /** One tuft at the origin, one unit tall: tapered strips, splayed and twisted. */
@@ -187,6 +185,7 @@ export class Grass {
     this.world = world;
     this.mask = new GrassMask(city, world?.ground ?? null, world?.terrain ?? null);
     this.enabled = true;
+    this._waitingForRoads = null;
     this._at = null;                // where the ring on screen was built
     this._needRefill = false;       // a fill hit ground the mask did not have yet
     // one material per layer: they fade over different distances, and the
@@ -199,6 +198,8 @@ export class Grass {
       const cap = Math.ceil((Math.PI * L.radius * L.radius) / (L.spacing * L.spacing)) + 64;
       return {
         ...L,
+        verge: L.name === 'turf' && region().czech
+          ? new Float32Array((Math.ceil(2 * L.radius / L.spacing) + 3) ** 2) : null,
         geo: tuftGeometry(L.blades, L.width, L.lean),
         mat: grassMaterial(L.fade0, L.fade1),
         mesh: null,
@@ -276,6 +277,11 @@ export class Grass {
       this._at = null;
     }
 
+    if (this._waitingForRoads && this.world.ready(this._waitingForRoads) &&
+        !this.layers.some(L => L.pending)) {
+      this._waitingForRoads = null;
+      this._at = null;
+    }
     const far = !this._at
       || (x - this._at[0]) ** 2 + (z - this._at[1]) ** 2 >= REBUILD_AT * REBUILD_AT;
     if (far && !this.layers.some((L) => L.pending)) this._start(x, z);
@@ -320,6 +326,13 @@ export class Grass {
     for (const L of this.layers) {
       const P = L.pending;
       if (!P) continue;
+      if (!P.sampled && L.verge && this.world?.built) {
+        const eye = { x: P.cx, z: P.cz };
+        this._waitingForRoads = this.world.ready && !this.world.ready(eye) ? eye : null;
+        vergeHeights(this.world.built, P, L.spacing, L.verge, rnd);
+        P.sampled = true;
+        if (performance.now() - t0 >= budgetMs) return;
+      }
       while (P.j <= P.j1) {
         this._row(L, P);
         P.j++;
@@ -346,7 +359,9 @@ export class Grass {
       const z = (j + rnd(i, j, 2)) * step;
       const d2 = (x - P.cx) ** 2 + (z - P.cz) ** 2;
       if (d2 > R2) continue;
-      const cm = this.mask.heightAt(x, z);
+      const verge = P.sampled ? L.verge[(j-P.j0)*(P.i1-P.i0+1) + i-P.i0] : NaN;
+      const raised = Number.isFinite(verge);
+      const cm = this.mask.heightAt(x, z, raised);
       if (cm < 0) { P.missed = true; continue; }        // mask not rasterised yet
       if (cm === 0) continue;                           // tarmac, roof, water
       if (P.n >= P.cap) return;
@@ -360,7 +375,7 @@ export class Grass {
       // meadow differ by how tall they are, which is the whole of the
       // difference. The layer only says what fraction of it it draws.
       const h = (cm / 100) * L.hMul * (0.72 + 0.56 * rnd(i, j, 4));
-      const y = terrain.heightAt(x, z) + LAYER_Y.green;
+      const y = raised ? verge - .008 : terrain.heightAt(x, z) + LAYER_Y.green;
       // (an island region, js/regions.js: nothing grows on the beach or the seabed)
       if (y < SHORE_Y) continue;
       this._q.setFromAxisAngle(UP, rnd(i, j, 5) * Math.PI * 2);
@@ -380,9 +395,13 @@ export class Grass {
       // that — it averages back to one green at any distance. So the dryness is
       // drawn from a SEVEN-METRE patch as well as from the blade, and it is the
       // patches that make a field look like a field.
-      const patch = rnd(Math.floor(x / 7), Math.floor(z / 7), 8);
+      // Interpolate across patch boundaries, including negative cells.
+      const a = Math.floor(x/7), b = Math.floor(z/7);
+      const u = x/7-a, v = z/7-b;
+      const patch = (1-v)*((1-u)*rnd(a,b,8)+u*rnd(a+1,b,8))
+        + v*((1-u)*rnd(a,b+1,8)+u*rnd(a+1,b+1,8));
       const dry = 0.3 * rnd(i, j, 9) + 0.7 * patch;
-      const dark = 0.8 + 0.36 * rnd(i, j, 10);
+      const dark = 0.71 + 0.5 * rnd(i, j, 10);
       this._c.setRGB(
         dark * (0.84 + 0.42 * dry),
         dark * (1.02 - 0.10 * dry),

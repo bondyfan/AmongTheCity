@@ -188,7 +188,17 @@ const COMPOSITE_FRAG = /* glsl */`
       if (p.z > -.1 || any(greaterThan(abs(uv - .5), vec2(.5)))) break;
       float hit = atcViewDepth(texture2D(tDepth, uv).x);
       if (hit < -p.z && hit > -start.z + .1 && -p.z - hit < .5 * travel) {
-        float fresnel = .12 + .49 * pow(1. - facing, 4.);
+        // Refine the crossing so a long step cannot paint a facade
+        // several metres away from its reflection. Fade at the ray limit.
+        float lo = travel / 1.92, hi = travel;
+        for (int j=0; j<3; ++j) {
+          float mid = (lo+hi)*.5;
+          vec3 q = start+dir*mid;
+          vec2 tc = .5-k*q.xy/q.z;
+          if (atcViewDepth(texture2D(tDepth,tc).r) < -q.z) { hi=mid; uv=tc; }
+          else lo=mid;
+        }
+        float fresnel = (.19 + .56 * pow(1. - facing, 4.)) * (1.-smoothstep(34.,55.,-start.z));
         float fade = 1. - smoothstep(.39, .5, max(abs(uv.x - .5), abs(uv.y - .5)));
         return mix(c, min(texture2D(tScene, uv).rgb, vec3(1.6)), fresnel * film * fade);
       }
@@ -288,30 +298,22 @@ const COMPOSITE_FRAG = /* glsl */`
     // one depth read for everything below that asks where a pixel IS (the
     // occlusion upsample, street light)
     float sceneD = 1.0;
-    bool hasFilm = uStreetWet > .35 && surface.a > 1.26;
+    bool hasFilm = uStreetWet > .35 && surface.a > 1.06;
     if (useAO || useLamp || hasFilm || uAvenue.x > .001) sceneD = texture2D(tDepth, vUv).x;
     vec3 world = vec3(0.);
     if (useLamp || uAvenue.x>.001) world = worldAt(sceneD);
     if (uAvenue.x>.001 && sceneD<.99999) {
       float dist = atcViewDepth(sceneD);
-      // Gentle circle of confusion outside the street's focus range.
-      float blur = max(1.-smoothstep(.7,2.4,dist),smoothstep(41.,126.,dist));
-      if (blur>.05 && uAvenue.x>.77) {
-        vec2 d = texel*(.66+.8*blur);
-        vec3 sum = texture2D(tScene,vUv+d).rgb + texture2D(tScene,vUv-d).rgb
-          + texture2D(tScene,vUv+vec2(d.x,-d.y)).rgb + texture2D(tScene,vUv+vec2(-d.x,d.y)).rgb;
-        c = mix(c,sum*.25,.57*blur*uAvenue.x);
-      }
       vec3 p = world;
       // Cloud shadows cross buildings and the wet ground together.
       float shade = sin(dot(p.xz,vec2(.036,.024))+uAvenue.y*.115)
         + .43*sin(dot(p.xz,vec2(-.047,.063))+uAvenue.y*.083);
-      c *= 1.-uAvenue.x*uAvenue.z*(.06+.14*uAvenue.w)*smoothstep(.09,1.3,shade);
-      float mist = uAvenue.x*uAvenue.z * (.085+.26*uAvenue.w)
-        * smoothstep(13.,124.,dist)*(1.-smoothstep(2.,25.,p.y-uCamPos.y));
-      c = mix(c,vec3(.48,.52,.56),mist);
+      c *= 1.-uAvenue.x*uAvenue.z*(.085+.08*uAvenue.w)*smoothstep(.09,1.3,shade);
+      float mist = uAvenue.x*uAvenue.z * (.021+.155*uAvenue.w)
+        * smoothstep(22.,178.,dist)*(1.-smoothstep(2.,25.,p.y-uCamPos.y));
+      c = mix(c,atcFogTint.rgb*vec3(.34,.42,.55),mist);
     }
-    if (hasFilm && sceneD < .9999) c = puddle(c, sceneD, min(surface.a - 1., 1.));
+    if (hasFilm && sceneD < .9999) c = puddle(c, sceneD, smoothstep(.06,.91,surface.a - 1.));
     // Street light is worked out from the frame BEFORE any screen-space shade
     // (the shade under a crown is the sun's, and a lamp stands under the crown)
     // and added after it. The world position and its derivatives only exist
@@ -374,11 +376,6 @@ const COMPOSITE_FRAG = /* glsl */`
     }
     // ---- the look: one tone curve, then a light grade --------------------
     c = aces(max(c, 0.0));
-    if (uAvenue.x>.001) {
-      float l = dot(c,LUMA);
-      vec3 film = mix(vec3(l),c,.86) * vec3(1.03,1.01,.975);
-      c = mix(c,film,uAvenue.x*uAvenue.z);
-    }
     // A split tone, in display-linear light after the curve so it cannot push
     // anything back over white: shadows lean one way, highlights the other.
     // main.js feeds the two colours from the sun's height (cool shade and warm
@@ -747,15 +744,15 @@ export function gradeFor(warm, nightK) {
   const n = nightK * nightK;                     // deep night
   const d = (1 - warm) * (1 - nightK);           // the clean middle of the day
   _grade.lift.setRGB(
-    0.0000 * d + 0.000 * w + 0.000 * b + 0.0012 * n,
+    0.0006 * d + 0.002 * w + 0.001 * b + 0.0016 * n,
     0.0010 * d + 0.005 * w + 0.004 * b + 0.0024 * n,
-    0.0035 * d + 0.018 * w + 0.016 * b + 0.0065 * n);
+    0.0016 * d + 0.009 * w + 0.009 * b + 0.005 * n);
   _grade.gain.setRGB(
     1 + 0.060 * w - 0.030 * b,
     1 + 0.012 * w - 0.004 * b,
     1 - 0.070 * w + 0.040 * b);
   _grade.sat = 1 + 0.06 * w - 0.08 * n;
-  _grade.bloom = 0.55 + 0.15 * n;
+  _grade.bloom = 0.38 + 0.20 * n;
   return _grade;
 }
 

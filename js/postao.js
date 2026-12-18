@@ -35,7 +35,7 @@ const KERNEL = (() => {
     const a = i * 2.39996323;                  // golden angle
     const z = 0.18 + 0.78 * ((i * 5) % 8) / 7; // elevation mixed, not sorted
     const r = Math.sqrt(1 - z * z);
-    let s = (i + 1) / 8; s = 0.15 + 0.85 * s * s;
+    let s = (i + 1) / 8; s = i < 3 ? .045 + .102 * i : .15 + .85 * s * s;
     k.push([Math.cos(a) * r * s, Math.sin(a) * r * s, z * s]);
   }
   return k;
@@ -113,7 +113,7 @@ export const AO_FRAG = /* glsl */`
       mat3 TBN = mat3(T, cross(N, T), N);
       // depth-scaled bias: grazing self-occlusion and depth precision error
       // both grow with distance
-      float bias = uBias + abs(P.z) * 0.015;
+      float bias = .44 * uBias + abs(P.z) * .0035;
       // the radius shrinks a little with distance in SCREEN terms by itself;
       // past 60 m it also shrinks in metres, so far facades do not get a
       // two-metre grey apron where they meet the street
@@ -128,10 +128,16 @@ export const AO_FRAG = /* glsl */`
         if (sd >= 0.9999) continue;                       // sky is not an occluder
         vec3 Ps = viewPos(suv, sd);                        // real geometry there
         float above = dot(N, Ps - P);                      // > bias only if it rises off the plane
-        float rc = 1.0 - smoothstep(rad * 0.5, rad, abs(P.z - Ps.z)); // hard local cutoff
-        occ += ((Ps.z >= sp.z + bias) && (above > bias)) ? rc : 0.0;
+        // Reject distant silhouettes in all three axes. Give short rays
+        // more weight so shoes and kerbs meet the ground without a halo.
+        vec3 delta = Ps - P;
+        float range = dot(delta,delta) / (rad * rad);
+        float contact = 1. - smoothstep(.015,.23,range);
+        float rc = (1. - smoothstep(.21,1.,range)) * (.87 + .79*contact);
+        occ += rc * smoothstep(bias, 2.*bias, above)
+          * smoothstep(0., bias, Ps.z - sp.z);
       }
-      ao = 1.0 - occ / 8.0;
+      ao = max(.13, 1.0 - occ / 8.0);
     }
     float shade = 1.0;
     if (useCanopy) shade = canopyShade((uCamWorld * vec4(P, 1.0)).xyz);
@@ -148,7 +154,9 @@ export const AO_UPSAMPLE_GLSL = /* glsl */`
   float atcViewDepth(float d) { return uProjZ.y / ((d * 2.0 - 1.0) + uProjZ.x); }
   vec4 atcAoW(vec2 uv, float dc, float tol) {
     vec3 s = texture2D(tAO, uv).rgb;
-    float w = max(0.0, 1.0 - abs(s.b - dc) / tol) + 1e-4;
+    // Bilinear taps on a depth boundary may all miss. In that case
+    // prefer open air to a dark outline on the background.
+    float w = max(0.0, 1.0 - abs(s.b - dc) / tol);
     return vec4(s.rg * w, w, 0.0);
   }
   vec2 atcAoUpsample(float dc) {
@@ -159,5 +167,5 @@ export const AO_UPSAMPLE_GLSL = /* glsl */`
            + atcAoW((q + vec2( 1.0, -1.0)) * t, dc, tol)
            + atcAoW((q + vec2(-1.0,  1.0)) * t, dc, tol)
            + atcAoW((q + vec2( 1.0,  1.0)) * t, dc, tol);
-    return a.xy / a.z;
+    return (a.xy + .014) / (a.z + .014);
   }`;

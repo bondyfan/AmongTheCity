@@ -15,8 +15,8 @@ let ctx, checked=-Infinity, refreshed=-Infinity, lastCount=-1, lastDamage=0;
 export function updateStreetLight(world,eye,player,now) {
   const pos=player?.pos;
   step.w=0;
-  if (!renderDetail.value || !world?.city?.chunkIndex) {center.w=0; return;}
   if (pos && player.grounded && !player.inCar) step.set(pos.x,player.y,pos.z,1);
+  if (!renderDetail.value || !world?.city?.chunkIndex) {center.w=0; return;}
   const x=32*Math.round(eye.x/32),z=32*Math.round(eye.z/32);
   const shift=!center.w||x!==center.x||z!==center.z;
   if(!shift && now-checked<750) return;
@@ -83,7 +83,9 @@ export function updateStreetLight(world,eye,player,now) {
     footprints.push([shape,encode(g+(b.h||7)),encode(g)]);
   }
   ctx.lineJoin='round';
-  for(const [w,r] of [[5,32],[2.5,65],[1.3,103],[.65,159]]) {
+  // Lay down the falloff once per patch. Bilinear filtering at a quarter
+  // metre per texel then smooths the profile with a single texture read.
+  for(const [w,r] of [[5.2,12],[4.3,23],[3.4,36],[2.6,53],[1.9,75],[1.3,99],[.85,126],[.46,157]]) {
     ctx.strokeStyle='rgb('+r+',0,0)';
     ctx.lineWidth=w;ctx.stroke(walls);
   }
@@ -110,14 +112,18 @@ export const FIELD = /* glsl */ `
   uniform vec4 uFoot;
 `;
 export const CONTACT = /* glsl */ `
-  if (uTownOrigin.w>0. && length(vViewPosition)<72.) {
+  if ((uTownOrigin.w>0. || uFoot.w>0.) && length(vViewPosition)<72.) {
     vec3 atcPoint = cameraPosition - vViewPosition * mat3(viewMatrix);
     vec2 patchUV = .5+(atcPoint.xz-uTownOrigin.xz)*uTownOrigin.w;
     float edge = max(abs(patchUV.x-.5),abs(patchUV.y-.5));
-    float ao = texture2D(uTownField,patchUV).r*(1.-smoothstep(.405,.495,edge));
+    float ao = 0.;
+    if (uTownOrigin.w>0.) {
+      ao = texture2D(uTownField,patchUV).r;
+      ao *= 1.-smoothstep(.405,.495,edge);
+    }
     float dist = length(atcPoint.xz-uFoot.xz);
     float soles = uFoot.w*(1.-smoothstep(.12,.6,abs(atcPoint.y-uFoot.y))) *
-      (.39*exp(-dist*dist*3.4)+.48*exp(-dist*dist*27.));
+      (.36*exp(-dist*dist*4.8)+.53*exp(-dist*dist*21.));
     diffuseColor.rgb *= (1.-.77*ao*(1.-smoothstep(54.,72.,length(vViewPosition))))*(1.-soles);
   }
 `;

@@ -86,7 +86,7 @@ const nightAtHour = h =>
 // (Round 11: the zenith went a shade deeper again, 0x3a7ac6 to 0x2c6cc4, and
 // the horizon a touch less white: through the tone curve's shoulder the old
 // pair came out as a washed, nearly white sky over every street.)
-const DAY_SKY = { horizon: new THREE.Color(0x9cc4ec), zenith: new THREE.Color(0x2c6cc4) };
+const DAY_SKY = { horizon: new THREE.Color(0xabc8e0), zenith: new THREE.Color(0x22599f) };
 // NIGHT IS BLUE, NOT BLACK. A clear night under a moon is a deep blue you can
 // see shapes against; pure black is what a monitor shows when nothing was lit.
 // The horizon carries a trace of warmth: a town's own glow in its own haze.
@@ -103,8 +103,8 @@ const SUNSET_FOG = new THREE.Color(0xe08c4a), SUNSET_SKY = new THREE.Color(0x9c5
 // sun light colour (linear working space): neutral warm-white high up, deep
 // sunset orange at the horizon. GOLDEN_TOP is the elevation where warming starts.
 const GOLDEN_TOP = 30;
-const SUN_DAY = new THREE.Color(1.0, 0.95, 0.87);
-const SUN_LOW = new THREE.Color(1.0, 0.38, 0.13);
+const SUN_DAY = new THREE.Color(1.0, 0.933, 0.836);
+const SUN_LOW = new THREE.Color(1.0, 0.49, 0.22);
 // ---- the moon as a light ----
 // The dome has always drawn a moon opposite the sun. It lit nothing: after
 // dark the scene had a 3.5 % ambient and that was all, which is a black
@@ -140,15 +140,15 @@ const MOON_I = 0.085;
 // texture, and the sunlit side a touch brighter than it was.)
 // One object, not constants, so the pair can be retuned on a live page by eye
 // (__atc.sky.light) the way heightfog.js HAZE is; `bounce` is BOUNCE below.
-export const LIGHT = { hemiDay: 0.82, sunI: 2.4, bounce: 0.5 };
+export const LIGHT = { hemiDay: 0.88, sunI: 3.12, bounce: 0.56 };
 const HEMI_NIGHT = 0.12;
 // The fill's SKY colour follows the sky: clear blue by day, the lavender of
 // the sunset sky through the golden hour, moonlit blue at night. Its GROUND
 // colour is light thrown back up off the sunlit streets (BOUNCE below), warm
 // because paving and brick are, on top of a dim grey base for the night.
-const HEMI_SKY_DAY = new THREE.Color().setRGB(0.62, 0.78, 1.0);
+const HEMI_SKY_DAY = new THREE.Color().setRGB(0.68, 0.815, 1.0);
 const HEMI_SKY_GOLD = new THREE.Color().setRGB(0.92, 0.70, 0.74);
-const HEMI_SKY_NIGHT = new THREE.Color().setRGB(0.45, 0.58, 0.98);
+const HEMI_SKY_NIGHT = new THREE.Color().setRGB(0.53, 0.65, 0.94);
 const BOUNCE_TINT = new THREE.Color().setRGB(1.0, 0.86, 0.70);
 // BOUNCE (LIGHT.bounce): half of what a 19 % street really sends back up. The
 // full share lights the underside of everything as brightly as the sky does
@@ -317,7 +317,8 @@ const SKY_FRAG = /* glsl */`
     // Below the horizon the dome is simply the horizon colour. It is only ever
     // seen past the edge of the streamed world, and the fog there IS this
     // colour, so the ground runs out into it without a line.
-    vec3 col = mix(uZenith, uHorizon, t);
+    // Concentrate aerosol scattering near the horizon.
+    vec3 col = mix(uZenith, uHorizon, mix(t, t*t, .46*uMiruSky*(1.-uStorm)*uDay));
     vec3 sd = normalize(uSunDir);
     // the afterglow: under the clouds' own colour, so a cloud bank stands dark
     // against it (heightfog.js adds the same band to the haze)
@@ -343,8 +344,13 @@ const SKY_FRAG = /* glsl */`
     if (uMiruSky > .001 && h > .01) {
       vec2 uv = vec2(atan(dir.z,dir.x)*.159155 + .26 + .00027*uTime, .5+asin(h)*.31831);
       vec3 air = texture2D(uBlueSky,uv).rgb;
+      // Preserve the cloud detail, let the simulated sky supply the blue
+      // between the clouds and the colour of the low sun on their rims.
+      float clear = smoothstep(.025,.24,air.b-air.r);
+      air = mix(air * (1.22 + .18*sunDot), air * vec3(.51,.81,1.14), clear);
+      air *= mix(vec3(1.),uSunColor,.46*sunDot*(1.-clear));
       float k = smoothstep(.01,.15,h)*uMiruSky*uDay*(1.-uStorm*.90);
-      col = mix(col, air*1.42 + .09*uHorizon, k*.84);
+      col = mix(col, air + .028*uHorizon, k*.79);
       // Integrate density in four altitude slices of a drifting lower bank.
       // The sun-facing edge is thinner and warmer than the shaded base.
       if (h>.045 && uStorm>.04) {
@@ -371,9 +377,10 @@ const SKY_FRAG = /* glsl */`
     #endif
     // the sun: bright core disc, soft rim, wide warm halo. Dims behind clouds.
     // heightfog.js repeats this halo term for the haze: keep the two in step.
-    float disc = smoothstep(0.99935, 0.99985, sunDot);
+    float aperture = max(.000008, px * .006);
+    float disc = smoothstep(.999976-aperture, .999976+aperture, sunDot);
     float halo = pow(sunDot, 80.0) * 0.6 + pow(sunDot, 7.0) * 0.25;
-    col += uSunColor * (disc * 1.6 * (1.0 - cov * 0.85) + halo * (1.0 - cov * 0.85 * step(0.015, h))) * uDay * (1.0 - uStorm);
+    col += uSunColor * (disc * 5.2 * (1.0 - cov * 0.85) + halo * (1.0 - cov * 0.85 * step(0.015, h))) * uDay * (1.0 - uStorm);
     // the moon: a small cool disc opposite the sun. The sun really sets here,
     // so the night sky needs its own light source to read as a sky at all
     if (uMoon > 0.001) {
@@ -392,7 +399,7 @@ const SKY_FRAG = /* glsl */`
       col += vec3(0.72, 0.80, 1.0) * (mDisc * 0.42 * mSurf + mHalo) * uMoon * (1.0 - cov * 0.9);
     }
     #ifdef ATC_ENV
-    col = mix(col, uGround, smoothstep(0.0, -0.10, h)) * uEnvGain;
+    col = mix(col, uGround, (1. - smoothstep(-.1, 0., h))) * uEnvGain;
     #endif
     gl_FragColor = vec4(col, 1.0);
     // Both chunks, like every other material: on the canvas (post off) they
@@ -557,9 +564,17 @@ export function updateSky(sky, tod, camera, scene, groundY = camera.position.y -
   avenueSun.day = 1-nightK;
   avenueSun.time = sky.time;
   const pitch = camera.matrixWorld?.elements?.[9] ?? 0;
-  const target = 1 + street * (1-nightK) * (.145+.24*pitch+.08*cloud-.235*snow);
+  // Match the direct and HDR paths, even before the cloud texture arrives.
+  // High sun needs less exposure than raking light. Keep the sky from
+  // changing brightness merely because a different city tile streamed in.
+  const day = 1 - nightK;
+  const target = TROPICAL ? 1 : 1 + (
+    .095 * (1 - smooth01((dir.y - .06) / .62)) + .09 * pitch
+    + .115 * cloud - .205 * snow);
   sky.iris = THREE.MathUtils.lerp(sky.iris ?? 1, target, 1-Math.exp(-delta*2.7));
-  sky.exposure *= sky.iris;
+  // Fade the adapted offset with daylight, so a delayed iris cannot
+  // overshoot the night exposure during a fast sunset.
+  sky.exposure *= 1 + day * (sky.iris - 1);
   if (sky.renderer) sky.renderer.toneMappingExposure = sky.exposure;
   const sunElev = Math.asin(Math.max(-1, Math.min(1, dir.y))) * 180 / Math.PI;
 
@@ -572,10 +587,10 @@ export function updateSky(sky, tod, camera, scene, groundY = camera.position.y -
   // made the lamps pointless. The old floor of 3.5 % was the other mistake:
   // with no pools and no moon it left a black screen.
   const ab = LOOK_AB.light;          // false: the old rig, see OLD
-  const hemiDay = ab ? LIGHT.hemiDay : OLD.hemiDay;
+  const hemiDay = ab ? (TROPICAL ? .82 : LIGHT.hemiDay) : OLD.hemiDay;
   hemi.intensity = (hemiDay + .36 * snow + .34 * cloud) * (1 - nightK) + (HEMI_NIGHT + .025 * snow) * nightK;
-  hemi.intensity *= 1.+street*(1.-nightK)*.16;
-  if (TROPICAL) hemi.intensity *= 1 + .21 * (1 - nightK) * (1 - cloud);
+  // A low sun still illuminates the sky after a street falls into shadow.
+  hemi.intensity *= 1 + .21 * day * (TROPICAL ? 1 : 1 - smooth01(dir.y * 1.7)) * (1 - cloud);
   // (its colours are set below, once the sun and the golden hour are known)
 
   // ---- the sun, and who holds the light ----
@@ -583,7 +598,7 @@ export function updateSky(sky, tod, camera, scene, groundY = camera.position.y -
   // the ~4° around it, like the disc sinking in: it must still rake warm light
   // down the streets AT sunset, not switch off a degree early
   const above = Math.max(0, Math.min(1, (sunElev + 2) / 4));
-  const sunI = (ab ? LIGHT.sunI : OLD.sunI) * (1 - 0.94 * nightK) * above * (1 - cloud * .96 - .05 * snow);
+  const sunI = (ab ? (TROPICAL ? 2.4 : LIGHT.sunI) : OLD.sunI) * (1 - 0.94 * nightK) * above * Math.max(0, 1 - cloud * 1.04 - .09 * snow);
   // GOLDEN HOUR, driven purely by how low the sun hangs: neutral warm-white
   // high up, deepening through amber to sunset orange at the horizon. Not
   // gated by nightK: that would cancel the warmth exactly when the sun sits
@@ -591,7 +606,7 @@ export function updateSky(sky, tod, camera, scene, groundY = camera.position.y -
   const gold = GOLDEN_TOP - 18 * snow;
   const warm = smooth01((gold - sunElev) / gold) * (1 - cloud);
   sky.sunColor.copy(ab ? SUN_DAY : OLD.sunDay).lerp(SUN_LOW, warm);
-  sun.shadow.radius = 1 + .21 * warm + .4 * cloud;
+  sun.shadow.radius = 1.12 + .26 * warm + .6 * cloud;
   sky.warm = warm;        // the grade in postfx.js follows the same curve
   sky.sunI = sunI;
   // The moon takes over once the sun is 3° under and is fully up by 13°. The
@@ -627,8 +642,10 @@ export function updateSky(sky, tod, camera, scene, groundY = camera.position.y -
     // the sun's light on the ground times half the street's albedo, plus a
     // dim grey that is all that is left of it after dark
     // Sunlit stone sends more diffuse light back up to eaves and reveals.
-    const albedo = GROUND_ALBEDO * (1 + street * .32 * (1 - snow));
-    const bounce = LIGHT.bounce * albedo * sunI * Math.max(0, dir.y) / Math.max(0.05, hemi.intensity);
+    const albedo = GROUND_ALBEDO * (1 + street * .14 * (1 - snow));
+    // Overcast and snow still return diffuse sky light from the ground.
+    const diffuse = day * (.22 + .34 * cloud + .24 * snow);
+    const bounce = albedo * (diffuse + LIGHT.bounce * sunI * Math.max(0, dir.y) / Math.max(.05, hemi.intensity));
     hemi.groundColor.setRGB(0.17 + BOUNCE_TINT.r * bounce, 0.16 + BOUNCE_TINT.g * bounce, 0.15 + BOUNCE_TINT.b * bounce);
   } else {
     hemi.color.setRGB(0.72 - 0.27 * nightK, 0.84 - 0.26 * nightK, 1.0 - 0.02 * nightK);
@@ -697,7 +714,7 @@ export function updateSky(sky, tod, camera, scene, groundY = camera.position.y -
     GROUND_ALBEDO * (sun.color.g * down + hemi.color.g * hemi.intensity) / Math.PI,
     GROUND_ALBEDO * (sun.color.b * down + hemi.color.b * hemi.intensity) / Math.PI);
   u.uGround.value.copy(_gndC);
-  sky.env?.update(dir, nightK, u.uCloudAmt.value, now);
+  sky.env?.update(dir, nightK, u.uCloudAmt.value, now, cloud, snow);
 
   // ---- the shadow rig ----
   // Parked on the camera so shadows always cover what you see. Heights are

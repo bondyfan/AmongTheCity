@@ -75,6 +75,7 @@ export class SkyEnv {
     this._pmrem = new THREE.PMREMGenerator(renderer);
     this._rt = null;              // the prefiltered target, made on the first bake
     this._dir = new THREE.Vector3(0, -2, 0);   // impossible: forces the first bake
+    this._storm = -1; this._snow = -1;
     this._night = -1; this._cloud = -1; this._gain = -1; this._at = -1e9;
     this._waterBound = null;
   }
@@ -83,14 +84,17 @@ export class SkyEnv {
   get texture() { return this._rt ? this._rt.texture : null; }
 
   /** Every frame from sky.js. Bakes only when the sky has actually changed. */
-  update(sunDir, nightK, cloudAmt, nowMs) {
+  update(sunDir, nightK, cloudAmt, nowMs, storm = 0, snow = 0) {
     if (nowMs - this._at < MIN_GAP_MS) return;
     const changed = this._dir.dot(sunDir) < COS_STEP
       || Math.abs(nightK - this._night) > 0.03
       || Math.abs(cloudAmt - this._cloud) > 0.02
+      // Precipitation changes the lighting even with dome clouds hidden.
+      || Math.abs(storm - this._storm) > .07 || Math.abs(snow - this._snow) > .07
       || this.gain !== this._gain;
     if (!changed) return;
     this._dir.copy(sunDir); this._night = nightK; this._cloud = cloudAmt;
+    this._storm = storm; this._snow = snow;
     this._gain = this.gain; this._at = nowMs;
     this.bake();
   }
