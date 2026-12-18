@@ -104,25 +104,30 @@ test('two independent game clients with signed test accounts', { timeout: 270000
   async function measure(tag) {
     const [x,z]=await a.evaluate(()=>[__atc.player.pos.x,__atc.player.pos.z]);
     // Revisit a recorded turn at a fixed world time despite startup variance.
-    const earliest=await a.evaluate(()=>__atc.traffic.now()+1.3);
+    const now=await a.evaluate(()=>__atc.traffic.now());
     const requested=tag==='walk' ? process.env.MP_WALK_SECONDS : process.env.MP_SPAWN_SECONDS;
-    const T=requested ? Number(requested) : earliest;
-    assert.ok(T>=earliest, 'start MP_START_SECONDS earlier to reach the requested sample');
+    const T=requested ? Number(requested) : now+1.3;
+    assert.ok(T>=now+0.3, 'start MP_START_SECONDS earlier to reach the requested sample');
     const shots=await Promise.all(pair.map(p=>p.evaluate(async({x,z,T})=>{
       const c=(await import('/dev/coopprobe.js')).default;
       const out=[];
+      const wool = mesh => mesh.getObjectByName('Čepice a nákrčník')?.material.color.getHex();
       for(let i=0;i<5;i++){
         await new Promise(resolve=>requestAnimationFrame(function f(){if(__atc.traffic.now()>=T+i)resolve();else requestAnimationFrame(f)}));
         c.take(x,z,135);
         const s=c.shot;
         const other = [...__atc.net.remotes.values()][0];
-        out.push({me:s.me, peer:{x:other.x,z:other.z,name:other.name},time:s.t, source:__atc.traffic.street?.source,frame:__atc.traffic.street?.frame?.time, cars:s.cars, peds:s.peds, riders:s.riders, parked:s.parked});
+        s.me.wool=wool(__atc.player.mesh);
+        const peerWool=wool(other.cit.group);
+        out.push({me:s.me, peer:{x:other.x,z:other.z,name:other.name,wool:peerWool},time:s.t, source:__atc.traffic.street?.source,frame:__atc.traffic.street?.frame?.time, cars:s.cars, peds:s.peds, riders:s.riders, parked:s.parked});
       }
       return out;
     },{x,z,T})));
     for (const [view, other] of [shots, [...shots].reverse()]) {
       for (let i=0; i<view.length; i++) {
         const {me}=view[i], {peer}=other[i];
+        assert.ok(Number.isInteger(me.wool));
+        assert.equal(me.wool,peer.wool,'same winter accessories');
         assert.ok(Math.hypot(me.x-peer.x,me.z-peer.z)<1, 'peer avatar position');
       }
     }

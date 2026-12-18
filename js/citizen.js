@@ -36,7 +36,7 @@
 // a positive one, like the real joints.
 
 import * as THREE from 'three';
-import { lookForUid, baseUid } from './identity.js';
+import { lookForUid, baseUid, strHash } from './identity.js';
 import { archetype } from './people.js';
 import { pickOutfit } from './wardrobe.js';
 import { bodyDims } from './bodyshape.js';
@@ -98,14 +98,13 @@ function pickLod(renderer, scene, camera) {
   this.castShadow = !far && u.shNear !== false;
 }
 
-// Who plays this citizen, and the body for them. The seed is the caller's when
-// it has one; otherwise it is drawn from Math.random, which js/pedestrians.js
-// lends seeded for the length of the call, so the body is as shared between
-// co-op screens as the coat was.
+// Player accessories and gait must agree when the owner and observers
+// construct the same body. Pedestrians supply their own seeded randomness.
 function humanFor(look, faceDetail) {
-  const uid = look.uid ?? null;
-  const seed = look.seed != null ? look.seed >>> 0 : (Math.random() * 0x100000000) >>> 0;
-  const cast = castFor(look, seed, uid != null ? lookOf(baseUid(uid)) : null);
+  const uid = look.uid != null ? baseUid(look.uid) : null;
+  const seed = look.seed != null ? look.seed >>> 0
+    : uid != null ? strHash(uid) : (Math.random() * 0x100000000) >>> 0;
+  const cast = castFor(look, seed, uid != null ? lookOf(uid) : null);
   const av = cast && avatar(cast.body);
   if (!av) return null;
   try {
