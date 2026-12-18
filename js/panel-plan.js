@@ -1,6 +1,7 @@
 // Plan coordinates: u along the frontage, +v from the street into the house.
 // No scene objects or mutable gameplay state are kept on a streamed feature.
 import { INTERIOR as I } from './config.js';
+import { flatWindows, roomExtension } from './panel-windows.js';
 import { pointInPolygon } from './geo.js';
 
 const clamp = (x, a, b) => Math.max(a, Math.min(x, b));
@@ -105,14 +106,41 @@ function section(c, front, back, hall, steps, mirror) {
 // Try both axes without mutating the frame used by the fallback planner.
 function fit(p, e) {
   const f = p.fr;
-  for (const fr of [{ ...f }, { ...f, ux: f.vx, uz: f.vz, vx: -f.ux, vz: -f.uz, hu: f.hv, hv: f.hu }]) {
+  const axes = [{ ...f }, { ...f, ux: f.vx, uz: f.vz, vx: -f.ux, vz: -f.uz, hu: f.hv, hv: f.hu }];
+  // In a terrace the two long walls can both belong to neighbours. Prefer
+  // rows along the exposed facades, and keep the original axis on a tie.
+  if (p.rows.party?.some(Boolean)) {
+    let along = 0, across = 0;
+    for (let i = 0; i < p.ring.length; i++) {
+      if (p.rows.party[i] > 0) continue;
+      const a = p.ring[i], b = p.ring[(i + 1) % p.ring.length];
+      const dx = b[0] - a[0], dz = b[1] - a[1];
+      along += Math.abs(dx * f.ux + dz * f.uz);
+      across += Math.abs(dx * f.vx + dz * f.vz);
+    }
+    if (across > along * 1.15) axes.reverse();
+  }
+  for (const fr of axes) {
     if (fr.hu < 3.32 || fr.hv < 2.73) continue;
     if (e.nx * fr.vx + e.nz * fr.vz > 0) {
       for (const k of ['ux', 'uz', 'vx', 'vz']) fr[k] *= -1;
     }
     fr.yaw = Math.atan2(-fr.uz, fr.ux);
     const b = interiorBounds({ ...p, fr });
-    if (b && b.u1 - b.u0 >= 6.65 && b.v1 - b.v0 >= 4.82) return { fr, b };
+    if (!b || b.u1 - b.u0 < 6.65 || b.v1 - b.v0 < 4.82) continue;
+    // The inscribed grid samples cell centres. On a shallow jog a room can
+    // still end inside the masonry. Keep the row behind the inner wall face.
+    if (p.ring.length > 4 || p.area < 3.99 * fr.hu * fr.hv) {
+      let lo = b.v0, hi = b.v1;
+      for (const point of p.ring) {
+        const { u, v } = local(fr, ...point);
+        if (u < b.u0 - 0.53 || u > b.u1 + 0.53) continue;
+        if (Math.abs(v - b.v0) < 0.4) lo = Math.max(lo, v + I.extT + I.linT);
+        if (Math.abs(v - b.v1) < 0.4) hi = Math.min(hi, v - I.extT - I.linT);
+      }
+      if (hi - lo >= 4.82) { b.v0 = lo; b.v1 = hi; }
+    }
+    return { fr, b };
   }
 }
 
@@ -160,6 +188,8 @@ export function panelPlan(p) {
     const points = ring.map(([x, z]) => local(fr, x, z));
     return points.map((a, i) => [a, points[(i + 1) % points.length]]);
   });
+  const windowsFor = flatWindows(p, sides);
+  const rowDepths = new Map();
   const flush = (x0, x1, v, side) => sides.some(([a, z]) => {
     if (Math.min(a.u, z.u) > x0 || Math.max(a.u, z.u) < x1 || Math.abs(z.u - a.u) < 0.1) return false;
     const inset = x => side * (a.v + (z.v - a.v) * (x - a.u) / (z.u - a.u) - v);
@@ -294,41 +324,77 @@ export function panelPlan(p) {
     // A row of flats, or storage rooms on the ground floor. Leave a
     // continuous strip straight in from each door, also used by residents.
     function row(lo, hi, side) {
-      const depth = side > 0 ? back - front : hall - b.v0,
+      const minDepth = side > 0 ? back - front : hall - b.v0,
         line = side > 0 ? front : hall;
-      if (hi - lo < 1.59 || depth < 2.52) return;
+      if (hi - lo < 1.59 || minDepth < 2.52) return;
       if (!fi && ent.v > front - 0.64 && ent.u >= lo - 1 && ent.u <= hi + 1) return;
       const n = Math.max(1, Math.round((hi - lo) / (fi ? (type === 'tower' ? 6.6 : 8.1) : 6)));
       const span = (hi - lo) / n;
+      const key = side + '/' + lo;
+      if (fi && !rowDepths.has(key)) {
+        const depths = [];
+        for (let j = 0; j < n; j++) {
+          const a = lo + span * j;
+          depths.push(minDepth + roomExtension(sides, a, a + span, line + side * minDepth, side));
+        }
+        rowDepths.set(key, depths);
+      }
+      const depths = fi && rowDepths.get(key);
       for (let j = 0; j < n; j++) {
         const a = lo + span * j,
           z = a + span,
           u = a + span * 0.5,
+          depth = fi ? depths[j] : minDepth,
           end = line + side * depth;
-        const num = fi ? ++no : 0,
-          variation = (seed + num * 7) % 11;
         const r = rect(a, Math.min(end, line), z, Math.max(end, line));
         wall(a, line, z, line, 'wall', span / 2);
         // Run partitions into the facade reveal, including the last 11 cm
         // behind the rear row. At a recess the outer skin is too far away:
         // return the wall across the end of the room instead.
         const edge = end + side * 0.23;
-        if (j) wall(a, line, a, edge, fi ? 'partition' : 'wall');
-        if (fi && !flush(a, z, end, side)) wall(a, end, z, end, 'partition');
-        const leaf = door(u, line, fi ? 'flat' : 'cellar', 1.22, side, {
-          num,
-          name: fi ? names[(seed + num * 5) % names.length] : j ? 'Sklepy' : 'Kočárkárna',
+        if (j) {
+          const far = fi ? Math.max(depths[j - 1], depth) : depth;
+          wall(a, line, a, line + side * (far + 0.23), fi ? 'partition' : 'wall');
+        }
+        if (depth > minDepth) {
+          const start = line + side * minDepth;
+          if (!j) wall(a, start, a, edge, 'partition');
+          if (j === n - 1) wall(z, start, z, edge, 'partition');
+        }
+        const leaf = door(u, line, 'cellar', 1.22, side, {
+          num: 0, name: fi ? 'Komora' : j ? 'Sklepy' : 'Kočárkárna',
         });
-        rooms.push({ ...r, kind: fi ? 'living' : 'storage' });
-        if (!fi) continue;
-        const unit = { ...r, door: leaf, variation, span, depth, side };
+        if (!fi) {
+          rooms.push({ ...r, kind: 'storage' });
+          continue;
+        }
+        const unit = { ...r, door: leaf, span, depth, side };
+        if (span >= 6.7 && depth >= 3.25) unit.split = a + Math.min(3, span * 0.36);
+        unit.windows = windowsFor(fi, unit);
+        if (!flush(a, z, end, side)) {
+          const v = end + side * I.wallT / 2;
+          const gaps = unit.windows.map(({ left, right }) => [0.5 + left / span, 0.5 + right / span]);
+          const pane = unit.windows[0];
+          walls.push({ u0: a, u1: z, v0: v, v1: v, hTop: h, kind: 'partition', gaps,
+            sill: pane?.base, lintel: pane?.top });
+        }
+        // A shared wall can leave a whole bay landlocked. Keep the door
+        // and shelves accessible without putting a resident behind it.
+        if (!unit.windows.length) {
+          rooms.push({ ...r, kind: 'storage' });
+          lamp(u, line + side * depth * 0.56);
+          continue;
+        }
+        leaf.role = 'flat';
+        leaf.num = ++no;
+        leaf.name = names[(seed + no * 5) % names.length];
+        unit.variation = (seed + no * 7) % 11;
+        rooms.push({ ...r, kind: 'living' });
         floor.units.push(unit);
         lamp(u, line + side * depth * 0.56, true);
-        // Enclosed bedroom at the window end of wide units. Smaller flats
-        // get a studio with a kitchenette. The passage faces the living area.
-        if (span >= 6.7 && depth >= 3.25) {
-          const split = a + Math.min(3, span * 0.36);
-          unit.split = split;
+        // Enclosed bedroom at the window end of wide units.
+        if (unit.split != null) {
+          const split = unit.split;
           const bath = depth > 5.85;
           wall(split, line, split, edge, 'partition', bath ? 3.11 : depth * 0.46, 1.25);
           if (bath) {

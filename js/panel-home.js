@@ -52,32 +52,26 @@ export function homeDetails(house, unit) {
     put(x + 0.058, y + 0.062, z, 0.016, 0.057, 0.013, colour);
     for (const t of [0.034, 0.091]) put(x + 0.047, y + t, z, 0.031, 0.013, 0.013, colour);
   };
-  // Match window reveals to the actual panes of this floor, including blank
-  // bays and the two directions of the facade. Never span a party wall.
-  const windows = [];
-  for (const piece of house.m.pieces) {
-    if (piece.kind !== 'glass' || piece.leaf !== 'ext' || piece.y <= floor.y || piece.y >= floor.y + floor.h) continue;
-    const c = local(p.fr, piece.x, piece.z);
-    const x = c.u - door.u, beyond = (c.v - door.v) * side - depth;
-    if (beyond < -0.02 || beyond > 0.8 || Math.abs(x) > r + piece.hx) continue;
-    if (Math.abs(Math.sin(piece.yaw - p.fr.yaw)) > 0.12) continue;
-    const left = Math.max(-r + 0.085, x - piece.hx), right = Math.min(r - 0.085, x + piece.hx);
-    if (right - left < 0.16) continue;
-    const base = piece.y - floor.y - piece.hy, top = base + piece.hy * 2;
-    windows.push({ left, right, base, top });
-  }
-  windows.sort((a, b) => a.left - b.left);
+  // Trim the same openings that are cut through the solid partition.
+  const windows = unit.windows;
   const wall = (lo, hi, bottom, top) => {
     if (hi - lo > 0.01 && top > bottom)
       put((lo + hi) / 2, (top + bottom) / 2, depth - 0.012, hi - lo, top - bottom, 0.028, 0xf3eddd);
   };
   let at = -r + 0.08;
-  for (const { left, right, base, top } of windows) {
+  for (const { left, right, base, top, reach } of windows) {
     const x = (left + right) / 2, w = right - left;
     wall(at, left, 0, floor.h);
     wall(left, right, 0, base);
     wall(left, right, top, floor.h);
     at = right;
+    if (reach > 0.05) {
+      const z = depth + reach / 2;
+      for (const u of [left - 0.015, right + 0.015])
+        put(u, (top + base) / 2, z, 0.032, top - base, reach + 0.02, 0xe7ddcc);
+      put(x, base - 0.014, z, w, 0.032, reach + 0.02, ivory);
+      put(x, top + 0.014, z, w, 0.032, reach + 0.02, 0xe7ddcc);
+    }
     for (const u of [left, right]) put(u, (top + base) / 2, depth - 0.025, 0.058, top - base, 0.09, ivory);
     put(x, base, depth - 0.05, w + 0.09, 0.044, 0.145, ivory);
     put(x, top, depth - 0.02, w + 0.05, 0.063, 0.073, ivory);

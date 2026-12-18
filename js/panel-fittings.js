@@ -291,10 +291,10 @@ export function fittings(p, fi, outside = false, lobby = null) {
         if (lobby) continue;
         for (let i = 0; i < 3; i++) {
           const y = 0.42 + i * 0.55;
-          at(0, y, -2.16, 1.34, 0.075, 0.53, trim);
-          at(0.2, y + 0.19, -2.16, 0.52, 0.33, 0.41, i % 2 ? 0xa77148 : 0x9e9679);
+          at(0, y, -2.16 * side, 1.34, 0.075, 0.53, trim);
+          at(0.2, y + 0.19, -2.16 * side, 0.52, 0.33, 0.41, i % 2 ? 0xa77148 : 0x9e9679);
         }
-        for (const sign of [-1, 1]) at(sign * 0.63, 0.86, -2.16, 0.06, 1.7, 0.53, ink);
+        for (const sign of [-1, 1]) at(sign * 0.63, 0.86, -2.16 * side, 0.06, 1.7, 0.53, ink);
       }
     }
   }

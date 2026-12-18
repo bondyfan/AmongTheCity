@@ -47,7 +47,7 @@ import { styleSeed, district, OLD, shoppingStreet } from './czech-districts.js';
 import { pointInPolygon, polygonArea, distPointToSegment } from './geo.js';
 import { INTERIOR, ROOF_DARKEN, WALL_AO } from './config.js';
 import { planToWorld } from './interiors.js';
-import { rowFor, edgeRoles, litPane, NOVA_RAIL, signBand, signOverGround, hasParapet,
+import { rowFor, edgeRoles, BAY_PITCH, NOVA_WINDOW, litPane, NOVA_RAIL, signBand, signOverGround, hasParapet,
   cellRect, trimRect, TRIM_BANDS, BAYS } from './typology.js';
 import { glassDepth } from './typologycells.js';
 
@@ -208,13 +208,13 @@ function emitWall(out, plan, w, fy, thick, col, kind, panelW, weak, doorH) {
   const alongU = Math.abs(du) >= Math.abs(dv);
   const yaw = plan.fr.yaw + (alongU ? 0 : Math.PI / 2);
   const test = plan._foot;
-  const hTop = w.hTop, hd = doorH ?? I.doorH;
+  const hTop = w.hTop, hd = w.lintel ?? doorH ?? I.doorH;
   for (const [t0, t1, isGap] of spansOf(w.gaps)) {
     const segL = (t1 - t0) * L;
     if (segL < 0.06) continue;
     let yB = 0, yT = hTop;
     if (isGap) {
-      if (hTop <= hd + 0.06) continue;      // opening reaches the ceiling: nothing to build
+      if (!w.sill && hTop <= hd + 0.06) continue;      // opening reaches the ceiling: nothing to build
       yB = hd; yT = hTop;
     }
     const n = Math.max(1, Math.round(segL / panelW));
@@ -226,6 +226,10 @@ function emitWall(out, plan, w, fy, thick, col, kind, panelW, weak, doorH) {
       // half the panel length: a partition may reach right up to the outer
       // wall, but never through it
       if (!test(_w.x, _w.z, plan.block ? .06 : pw * 0.5)) continue;
+      if (isGap && w.sill) {
+        push(out, _w.x, fy + w.sill / 2, _w.z, pw / 2, w.sill / 2, thick / 2, yaw, col, kind, weak);
+        if (yT <= yB) continue;
+      }
       push(out, _w.x, fy + (yB + yT) / 2, _w.z,
         pw / 2, (yT - yB) / 2, thick / 2, yaw, col, kind, weak);
     }
@@ -357,7 +361,7 @@ function* emitPerimeterGen(out, plan, fi, leaf) {
   const col = leaf === 'ext' ? wallHexOf(plan) : pal.wall;
   // the outer leaf panels ARE atlas bays, so their width is the atlas bay pitch
   const rows = rowsOf(plan);
-  const panelW = leaf === 'ext' ? 2.7 : plan.panel;
+  const panelW = leaf === 'ext' ? BAY_PITCH : plan.panel;
   const ent = plan.entrance;
   // industrial halls and parking decks are mostly blank wall with strip
   // glazing high up; housing is windows everywhere. This one number is why a
@@ -585,14 +589,14 @@ function* emitPerimeterGen(out, plan, fi, leaf) {
             flat(base, yTw, 0, 1, col, kA * 0.95, kA * 1.03);
             continue;
           }
-          const wy0 = base + wallH * 0.24, wy1 = base + wallH * 0.88;
-          const gFrac = 0.6, gj = (1 - gFrac) / 2;
+          const wy0 = base + wallH * NOVA_WINDOW.band[0], wy1 = base + wallH * NOVA_WINDOW.band[1];
+          const gFrac = NOVA_WINDOW.frac, gj = (1 - gFrac) / 2;
           flat(base, wy0, 0, 1, col, kA * 0.93, kA * 1.0);
           flat(wy1, yTw, 0, 1, col, kA * 0.96, kA * 1.04);
           flat(wy0, wy1, 0, gj, col, kA * 0.9, kA * 0.97);
           flat(wy0, wy1, 1 - gj, 1, col, kA * 0.9, kA * 0.97);
           pane(push(out, px + inx * paneOff(0.028), (wy0 + wy1) / 2,
-            pz + inz * paneOff(0.028), gFrac * pw / 2 - 0.05, (wy1 - wy0) / 2,
+            pz + inz * paneOff(0.028), gFrac * pw / 2 - NOVA_WINDOW.inset, (wy1 - wy0) / 2,
             0.028, yaw, GLASS_C, 'glass', true, 0.9, 1.05), false);
           // the French balcony: a flush dark rail across the pane's lower half
           // — floor-to-ceiling glass on an upper storey NEEDS one to read as a

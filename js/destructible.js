@@ -33,6 +33,7 @@ import * as THREE from 'three';
 import { DESTRUCTION, INTERIOR } from './config.js';
 import { interiorPieces, interiorPiecesGen, shellPieces } from './pieces.js';
 import { sfxAt } from './audio.js';   // safe headless — no-ops without an AudioContext
+import { polygonArea } from './geo.js';
 import { NIGHT, PANE_GLOW_GLSL } from './facadeatlas.js';   // the one uniform every lit window reads, and a lit shop front
 import { fxUniforms, FX_PARS, FX_LIGHT, FX_MAP_FRAGMENT, facadeFxApi } from './facadefx.js';   // depth, weather and glass, both tiers
 
@@ -267,6 +268,10 @@ function mats() {
           // (a shop window, a curtain-wall band)
           float plain = step(4.0, vLit.a);
           float litOn = step(vLit.a - 8.0 * plain, uNight.x) * step(0.004, vLit.r + vLit.g + vLit.b);
+          // Painted curtains and the lamp belong to the street view. Inside
+          // there are real curtains, and the player needs to see the city.
+          bool insidePane = !gl_FrontFacing && plain < .5;
+          if (insidePane) litOn = 0.;
           // A window has a frame and bars. The far facade paints them; a bare
           // box of glass has none, and read as a hole with film over it.
           float bars = max(step(abs(vPane.x - 0.5), 0.024), step(abs(vPane.y - 0.68), 0.017));
@@ -282,7 +287,7 @@ function mats() {
           diffuseColor.rgb *= mix(.62, 1., edgeShade) * mix(1.0, 0.42, far);
           diffuseColor.a = mix(diffuseColor.a, 0.94, far);
           diffuseColor.a = mix(diffuseColor.a, 0.9, litOn * min(1.0, uNight.y));
-          if(uPlasterK*uFx.z>.001) {
+          if(!insidePane && uPlasterK*uFx.z>.001) {
             // One blind per pane. The seed belongs to the instance, so the
             // slats never break across a window or slide as the eye moves.
             float blinds = vBlind;
@@ -304,7 +309,7 @@ function mats() {
           vec3 surround = mix(vec3(.62,.61,.58), vec3(.072,.081,.088), plain);
           surround *= .7 + .30 * smoothstep(.008,.028,trim);
           // Preserve the transmittance of the old front and back faces.
-          diffuseColor.a = 1.-(1.-diffuseColor.a)*(1.-diffuseColor.a);
+          diffuseColor.a = insidePane ? .12 : 1.-(1.-diffuseColor.a)*(1.-diffuseColor.a);
           diffuseColor = mix(diffuseColor, vec4(surround, 1.), bars);`)
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
           // A lit pane is not a flat card: the lamp is under the ceiling, the
@@ -322,7 +327,7 @@ function mats() {
           // (js/facadefx.js), so a window keeps its sheen across the swap. The
           // blend scales what a pane returns by its alpha; a reflection does
           // not care how clear the glass is, so that is divided back out.
-          {
+          if (!insidePane) {
             vec3 gWp = cameraPosition + (-vViewPosition) * mat3(viewMatrix);
             if (plain>.5 && uPlasterK*uFx.z>.001 && length(vViewPosition)<40.) {
               float spot = smoothstep(.9,1.,cos((vPane.x-.5)*12.)) * exp(-abs(vPane.y-.864)*102.);
@@ -333,7 +338,7 @@ function mats() {
               * uFx.z * (1.0 - bars) * (1.0 - 0.7 * litOn * min(1.0, uNight.y)) / max(diffuseColor.a, 0.4);
           }`);
     };
-    _glassMat.customProgramCacheKey = () => 'atc-glass-lit-4';
+    _glassMat.customProgramCacheKey = () => 'atc-glass-lit-5';
   }
   return [_solidMat, _glassMat];
 }
@@ -744,6 +749,9 @@ export class BuildingModel {
       S._lit = new THREE.InstancedBufferAttribute(new Float32Array(nG * 4), 4);
       S._lit.setUsage(THREE.DynamicDrawUsage);
       const pane = new THREE.PlaneGeometry(1,1);
+      // The plane's +Z points left of the edge. Face the street for both
+      // ring windings without changing the piece axes used by collisions.
+      if (polygonArea(this.plan.ring) > 0) pane.rotateY(Math.PI);
       pane.setAttribute('color',new THREE.Float32BufferAttribute([
         1,1,1, 1,1,1, .74,.74,.74, .74,.74,.74,
       ],3));

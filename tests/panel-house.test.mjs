@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 import { buildingPlan, planToWorld } from '../js/interiors.js';
@@ -485,4 +486,53 @@ test('the resident steps away from an arriving visitor inside the flat', () => {
   assert.equal(m.occupied(person.x, person.y + 1.15, person.z, 0.17), false);
   visit.leave();
   m.dispose();
+});
+
+test('Polabiny flats have a clear view through the actual glass on both stepped and straight elevations', () => {
+  const tile = JSON.parse(readFileSync(new URL('../public/data/tiles/0_-1.json', import.meta.url)));
+  for (const [x, z] of [[281.8, -1523.2], [228.6, -1588], [211.2, -2133.2]]) {
+    const f = tile.buildings.find(b => b.o[0][0] === x && b.o[0][1] === z);
+    const { p, m, point } = setup(f);
+    for (const floor of p.floors.slice(1)) {
+      const panes = m.pieces.filter(q => !q.dead && q.kind === 'glass' && q.leaf === 'ext'
+        && q.y > floor.y && q.y < floor.y + floor.h);
+      assert.ok(floor.units.length > 0);
+      assert.equal(floor.doors.filter(d => d.role === 'cellar').length, 0);
+      for (const unit of floor.units) {
+        const { door, depth, side, windows } = unit;
+        const v = door.v + side * depth;
+        assert.ok(windows.length > 0);
+        for (const { left, right, base, top, reach } of windows) {
+          const u = door.u + (left + right) / 2;
+          const y = floor.y + (base + top) / 2;
+          const start = point(u, v);
+          assert.ok(m.occupied(start.x, floor.y + 0.32, start.z, 0.27), 'solid sill');
+          const msg = JSON.stringify([x, door.num, u, v]);
+          for (let d = 0; d < reach + 0.45; d += 0.07) {
+            const pt = point(u, v + side * d);
+            assert.ok(!m.occupied(pt.x, y, pt.z, 0.01), 'covered opening ' + msg);
+          }
+          assert.ok(panes.some(q => {
+            const at = local(p.fr, q.x, q.z);
+            const outward = m._glass.geometry.attributes.normal.getZ(0) * (Math.sin(q.yaw) * p.fr.vx + Math.cos(q.yaw) * p.fr.vz);
+            return side * outward > 0.9 && Math.abs(at.u - u) < q.hx
+              && Math.abs((at.v - v) * side - reach) < 0.52 && Math.abs(q.y - y) < 0.01;
+          }), 'matching outward-facing pane ' + msg);
+        }
+      }
+    }
+    m.dispose();
+  }
+});
+
+test('terraced blocks face the exposed elevations and never put a flat against a blind wall', () => {
+  for (const party of [[20, 0, 20, 0], [20, 20, 0, 20]]) {
+    const { m, p } = setup({ ...block(18, 14, 6), _pw: party });
+    const f = p.floors[1];
+    assert.ok(f.units.length);
+    assert.ok(f.units.every(u => u.windows.some(w => w.right - w.left > 0.45)));
+    if (!party[1]) assert.equal(f.doors.filter(d => d.role === 'cellar').length, 0);
+    else assert.ok(f.doors.some(d => d.name === 'Komora'));
+    m.dispose();
+  }
 });

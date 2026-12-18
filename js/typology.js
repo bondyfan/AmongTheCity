@@ -221,6 +221,26 @@ export function facadeRows(f, use, office) {
 // come with 30 cm jogs in them, and one bay "per edge" used to squeeze a whole
 // window onto each.
 export const STUB_EDGE = 1.7;
+export const BAY_PITCH = 2.7;
+export const NOVA_WINDOW = { band: [0.24, 0.88], frac: 0.6, inset: 0.05 };
+
+// Short pieces of a stepped elevation are still part of the windowed front.
+// A blind end wall needs to run across the narrow axis of the block.
+function slabEnd(ring, i, length) {
+  const a = ring[i], b = ring[(i + 1) % ring.length];
+  const dx = (b[0] - a[0]) / length, dz = (b[1] - a[1]) / length;
+  let lo = 0, hi = length, near = 0, far = 0;
+  for (const [x, z] of ring) {
+    const u = (x - a[0]) * dx + (z - a[1]) * dz;
+    lo = Math.min(lo, u);
+    hi = Math.max(hi, u);
+    if (hi - lo > length * 1.25) return false;
+    const v = (z - a[1]) * dx - (x - a[0]) * dz;
+    near = Math.min(near, v);
+    far = Math.max(far, v);
+  }
+  return hi - lo < 0.72 * (far - near);
+}
 const PLAIN_ROW = { cell: [0, 0], uv: cellRect(0, 0), band: null, frac: 0, solid: true,
   store: false, plain: true };
 
@@ -255,7 +275,7 @@ export function edgeRoles(ring, rows, entI) {
     }
     if (rows.door && hasEnt && i === entI) { out[i] = 3; continue; }
     // a panelak's end wall is blank: the short edges of an elongated slab
-    if (rows.gable && len[i] < longest * 0.72 && len[i] <= 14.5) out[i] = 2;
+    if (rows.gable && len[i] < longest * 0.72 && len[i] <= 14.5 && slabEnd(ring, i, len[i])) out[i] = 2;
   }
   return out;
 }
