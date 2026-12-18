@@ -51,14 +51,15 @@
 //
 // ---- WHO HITS BACK -------------------------------------------------------
 //
-// GTA's crowd does not all run. A share of the people you hit put their fists
-// up instead, and which share is a pure function of who they are (their pid
-// and their archetype), so the same man always reacts the same way and a test
-// can name one who fights. Children are not in the crowd; the oldest never
-// fight, a woman rarely does, a man of thirty about every other time.
+// Identity sets a stable inclination to fight, shield, hesitate or flee.
+// Health, distance and the duration of a confrontation change the outcome.
 // ==========================================================================
 
 export const MOVES = Object.freeze({
+  kick: Object.freeze({
+    key: 'kick', hand: 'R', speed: 1, open: .30, shut: .42, chain: .63, end: .76,
+    dmg: 20, reach: 1.2, react: 'down', blood: .15, sfx: 'heavy',
+  }),
   jab: Object.freeze({
     key: 'jab', role: 'fightJab', hand: 'L', speed: 1.35,
     open: 0.17, shut: 0.40, chain: 0.40, end: 0.80,
@@ -157,7 +158,16 @@ function hash32(a, b = 0) {
 const S_FIGHT = 0xca61;       // the 0xca5x/0xca6x block is the fight's (js/combat.js)
 
 // The share of each archetype (js/people.js) that fights back.
-export const FIGHT_SHARE = Object.freeze({ m30: 0.5, m60: 0.25, f30: 0.15, f60: 0.04, m90: 0 });
+export const FIGHT_SHARE = Object.freeze({ m30: 0.62, m60: 0.42, f30: 0.42, f60: 0.24, m90: 0 });
+
+// A stable temperament. Serious injury takes precedence over bravado.
+export function responseOf(pid, arch, hp) {
+  if (hp <= 30) return 'flee';
+  if (fightsBack(pid, arch)) return 'fight';
+  const nerve = (hash32(pid, S_FIGHT + 1) >>> 0) / 4294967296;
+  if (nerve < (hp < 50 ? .55 : .22)) return 'flee';
+  return nerve < .63 ? 'freeze' : 'guard';
+}
 
 /** Does this person put their fists up when you hit them? Pure in (pid, arch). */
 export function fightsBack(pid, arch) {

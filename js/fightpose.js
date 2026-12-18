@@ -23,6 +23,10 @@ export function poseFighter(c) {
   if (!b) return;
   const now = c._now;
   // standing still the guard takes the recording's legs too; walking, the arms
+  if (c._live && c._move.key === 'kick') {
+    groundKick(b, (now - c._t0) / c._move.end);
+    return;
+  }
   const legs = c._speed < 0.25 ? 1 : c._speed > 1.2 ? 0 : 1 - (c._speed - 0.25) / 0.95;
   if (typeof b.act === 'function') {
     b.fist?.(1);
@@ -44,4 +48,26 @@ export function poseFighter(c) {
     const t01 = span > 0 ? Math.min(1, (now - c._t0) / span) : 1;
     b.punchPose(t01, c._move.hand === 'L' ? 0 : 1);
   }
+}
+
+// Chamber the knee, drive the heel down and forward, then plant it again.
+// Use the walk's joint frame on both the skinned and the fallback body.
+export function groundKick(body, t) {
+  const j = body.parts;
+  if (!j?.legR) { body.kickPose?.(t); return; }
+  body.actStop?.();
+  const bend = Math.max(0, Math.min(1, t / .29, (1 - t) / .41));
+  const drive = Math.max(0, Math.min(1, (t - .28) / .17, (.82 - t) / .27));
+  j.legR.rotation.x = bend * (1.42 - .47 * drive);
+  j.kneeR.rotation.x = bend * (-1.94 + 1.63 * drive);
+  if (j.footR) j.footR.rotation.x = -.52 * drive;
+  j.torso.rotation.x = -.29 * bend;
+  j.chest.rotation.y = -.24 * bend;
+  j.armL.rotation.x = .85 * bend;
+  j.armR.rotation.x = -.32 * bend;
+  j.elbowL.rotation.x = 1.1 * bend;
+  j.elbowR.rotation.x = .87 * bend;
+  j.legL.rotation.x = .36 * bend;
+  j.kneeL.rotation.x = -.46 * bend;
+  j.body.position.set(-.06 * bend, -.05 * bend, -.13 * bend);
 }

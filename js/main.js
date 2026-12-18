@@ -260,6 +260,7 @@ const heistHost = {
       hideCarName();
       carStop();
     }
+    if (player.boarding?.veh?.rescue) player.cancelBoarding();
     player.boarding = player.exiting = null;
     if (player.inCar) player.setInCar(null);
   },
@@ -1206,6 +1207,11 @@ function nearestEnterableCar() {
     // moving traffic must slow right down before you can yank the door
     if (d < bd && Math.abs(c.speed) < 3) { bd = d; best = c; }
   }
+  if (ambulance) for (const c of ambulance.cars) {
+    if (!sameLevel(py,c.y) || Math.abs(c.speed)>=3) continue;
+    const d = Math.hypot(c.x-px,c.z-pz);
+    if (d<bd) { bd = d; best = c; }
+  }
   // …and the car another PLAYER is driving, by the same rule. What comes back
   // is the proxy's boardable face (`proxy: true`, js/netvehicles.js proxyOf):
   // its passenger seats only, and the E handler never offers its wheel.
@@ -1599,11 +1605,12 @@ input.onKey('KeyE', () => {
     // (js/carlocks.js). You only find out at the handle: the walk-up is the
     // same, the hand goes out, and it does not give. A car with a peer at the
     // wheel is open: they are sitting in it.
-    const locked = !inTraffic && !holder && isLocked(car);
+    const service = !!car.rescue && ambulance?.reserve(car,true);
+    const locked = !service && !inTraffic && !holder && isLocked(car);
     // a parked car that is nobody's to take (not yours, not the story's, not
     // one you have sat in): taking it is theft, a star if police see it
-    const theft = !inTraffic && !holder && !car.owned && !car.unlocked && !car.story;
-    player.boardVehicle(car, seat, {
+    const theft = !car._driverIn && !inTraffic && !holder && !car.owned && !car.unlocked && !car.story;
+    const boarding = player.boardVehicle(car, seat, {
       locked,
       jack: !!car._driverIn && seat === 0,
       onJack: () => jackDriver(car),
@@ -1636,6 +1643,7 @@ input.onKey('KeyE', () => {
         camDist = CAM_DIST_MIN;
         if (s !== 0) return;             // passenger seat: no engine, no speedo
         game.car = car;
+        if (service) ambulance.steal(car);
         if (theft) crimeLaw?.report('kradez', car.x, car.z);
         if (meeting?.driving(car)) fpView = true;
         // Claimed from onSeated for the same reason the helicopter is: the
@@ -1655,8 +1663,12 @@ input.onKey('KeyE', () => {
         }, 350);
       },
       // walked-up-and-it-vanished: a stolen car must stay enterable
-      onCancel: () => { parked.includes(car) || parked.push(car); },
+      onCancel: () => {
+        if (service) ambulance.reserve(car,false);
+        else if (!parked.includes(car)) parked.push(car);
+      },
     });
+    if (service && !boarding) ambulance.reserve(car,false);
   }
 });
 
@@ -2085,7 +2097,7 @@ function combatInput(dt) {
   // the first time the fists go up, say what the keys are (Czech: it is UI)
   if (!_fightTold && combat.stance) {
     _fightTold = true;
-    ui_hint('Boj: levé tlačítko úder (3× = kombinace), Q silný úder, V kryt, Shift konec');
+    ui_hint('Levé tlačítko udeří nebo kopne do ležícího · Q hák · V kryt · Shift konec');
   }
 }
 // Q: the heavy punch, the hook straight away (GTA's alternate attack). An edge,
@@ -2199,11 +2211,16 @@ function ui_hint(text) {
 // element is never `display:none`, only faded, so the CSS transition runs on
 // every show without a forced reflow to restart it.
 let _carNameHold = 0;
+function vehicleName(car) {
+  if (car.service === 'ambulance') return 'Sanitka';
+  if (car.service === 'funeral') return 'Pohřební služba';
+  return carLabel(car);
+}
 function showCarName(car) {
   const el = $id('car-name');
   if (!el) return;
-  el.querySelector('.cn-name').textContent = carLabel(car);
-  el.querySelector('.cn-sub').textContent = carSubtitle(car);
+  el.querySelector('.cn-name').textContent = vehicleName(car);
+  el.querySelector('.cn-sub').textContent = car.service === 'ambulance' ? 'Zdravotnická záchranná služba' : carSubtitle(car);
   el.classList.add('show');
   _carNameHold = 3;
 }
@@ -2442,6 +2459,7 @@ function updateBlockers() {
     if (inKerbStall(c)) continue;   // at the kerb, out of the lane: traffic steers round (traffic.kerbOf)
     _blockers.push({ x: c.x, z: c.z, half: (c.len ?? 4.4) / 2 + 0.35, y: c.y });
   }
+  if (ambulance) for (const c of ambulance.cars) _blockers.push(c);
   if (police) for (const b of police.blockers) _blockers.push(b);   // a stopped unit, officers on foot
   return _blockers;
 }
@@ -2987,7 +3005,7 @@ function updateHud(dt) {
     $id('speed-unit').textContent = `km/h · ${Math.round(game.heli.y)} m`;
   }
   // the limit of this road beside the speed, the model under the fuel
-  lawHud?.(game.car, roadLaw?.limit ?? 0, game.car ? carLabel(game.car) : '', roadLaw?.threshold);
+  lawHud?.(game.car, roadLaw?.limit ?? 0, game.car ? vehicleName(game.car) : '', roadLaw?.threshold);
   // vehicle name card: counted down per frame, not on the 0.2 s hint tick, so
   // three seconds is three seconds and not "three seconds rounded to a tick"
   if (_carNameHold > 0) {
@@ -3100,6 +3118,9 @@ function updateHud(dt) {
         const who = net?.peerName(car.uid) || 'jiný hráč';
         if (rides.seatFor(car) < 0) hint.textContent = 'Plné, řídí ' + who;
         else { hint.innerHTML = '<kbd>E</kbd> přisednout · řídí '; hint.append(who); }
+        hint.classList.remove('hidden');
+      } else if (car?.rescue) {
+        hint.innerHTML = '<kbd>E</kbd> ukrást ' + (car.service==='funeral' ? 'pohřební vůz' : 'sanitku');
         hint.classList.remove('hidden');
       } else if (car) { hint.innerHTML = '<kbd>E</kbd> nastoupit'; hint.classList.remove('hidden'); }
       else {
@@ -3543,6 +3564,7 @@ async function boot() {
     };
     for (const c of parked) push(c);
     if (traffic) for (const c of traffic.cars) push(c);
+    if (ambulance) for (const c of ambulance.cars) push(c);
     cityLife?.trams?.crashInto(_hulls, px, pz);                // nobody walks through a tram either
     return _hulls;
   };
@@ -3649,11 +3671,8 @@ async function boot() {
     // so an AI Octavia mowing somebody down two streets away no longer hands
     // the player a star for an accident they were not part of.
     if (p.by && p.by === game.car) crimeLaw?.report('srazeni', p.x, p.z, p);
-    // Somebody is on the tarmac. Above 6 m/s they are not getting up on their
-    // own, which is the line js/ambulance.js draws between a fright and a
-    // casualty — and it comes for the PLACE, not the body, because
-    // pedestrians.js stands survivors back up in two to four seconds.
-    if (v > 6) ambulance?.call(p.x, p.z);
+    // A serious knock-down stays on scene. A minor bump can still get up.
+    if (v > 6 || p.hp <= 25 || p.cause === 'kop') ambulance?.request(p);
   };
   peds.onPedKilled = (p) => {
     sfxAt('crowd_panic', 0.7, p.x, p.z, 200, 4);
@@ -3663,7 +3682,7 @@ async function boot() {
     // already raised 'zabiti' through onCrime, so charging again here would be
     // the double bill this hook was just fixed for.
     if (p.by && p.by === game.car) crimeLaw?.report('zabiti', p.x, p.z, p);
-    ambulance?.call(p.x, p.z);
+    ambulance?.request(p);
   };
 
   // ---- the city gets a voice (js/chatter.js + js/chatbubbles.js) ----
@@ -3825,7 +3844,7 @@ async function boot() {
     },
     onArrest: () => busted(), onTackle: () => tackled() });
   // (another region's own hospitals, js/regions.js: Pardubice is 7 800 km from Mahé)
-  ambulance = new Ambulance({ traffic, vehicles, city, scene, peds,
+  ambulance = new Ambulance({ traffic, vehicles, city, scene, peds, say:ui_hint,
     hospital: region().hospitals?.[0] ?? HOSPITAL, hospitals: region().hospitals ?? HOSPITALS });
   // Speeding past the police and running a red under their noses: one star
   // (Frank, 21 Nov 2026). It reads the traffic's edges and lights and writes
@@ -3900,6 +3919,7 @@ async function boot() {
     // The two half-finished animations have to go with it: dying mid-walk-up
     // to a door, or mid-slide out of one, leaves a state machine that will
     // keep driving `pos` after the respawn has moved it.
+    if (player.boarding?.veh?.rescue) player.cancelBoarding();
     player.boarding = null;
     player.exiting = null;
     if (player.ragdoll) player.ragdoll.stay = true;   // killed by the landing: stays down
@@ -4498,6 +4518,7 @@ function stepGame(dt) {
   _polCtx.lying = !!player.ragdoll;
   police?.update(dt, _polCtx);
   roadLaw?.update(dt, game.mode === 'play' ? game.car : null);
+  ambulance?.recover(police?.officers.out, carjack?.out);
   ambulance?.update(dt, _polCtx);
   combatInput(dt);
   updateStars();

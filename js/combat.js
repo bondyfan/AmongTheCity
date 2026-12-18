@@ -179,6 +179,8 @@ export class Combat {
     this._blow = { dmg: 0, launch: false, ko: false, down: false, vx: 0, vz: 0, vy: 0, spin: 0,
       cause: 'pěst', move: '', by: 'fist', blood: 0 };
     this._want = (p) => this._inArc(p);
+    this._foot = { x: 0, y: 0, z: 0 };
+    this._low = (p) => this._contact(p, 0.46);
     this._pose = () => this._poseStep();
     this._sx = 0; this._sz = 0; this._sy = 0;
     this._dx = 0; this._dz = -1;
@@ -364,9 +366,10 @@ export class Combat {
   }
 
   _begin(player, kind) {
-    const { move, step } = nextMove(kind, this._step, this._now - this._lastEnd);
+    const low = this._groundTarget(player);
+    const { move, step } = low ? { move: MOVES.kick, step: 0 } : nextMove(kind, this._step, this._now - this._lastEnd);
     this._step = step;
-    this._move = this.counterUntil > this._now
+    this._move = !low && this.counterUntil > this._now
       ? { ...move, dmg: move.dmg + 16, react: 'down', counter: true } : move;
     this.counterUntil = 0;
     this._live = true;
@@ -381,7 +384,7 @@ export class Combat {
     // punch goes where the camera points even on a frame before aimLock lands
     if (this._hasYaw) player.heading = this._camYaw;
     this._hook(player);
-    this.sfx.swing(move.key === 'hook', player.pos.x, player.pos.z);
+    this.sfx.swing(move.sfx === 'heavy', player.pos.x, player.pos.z);
     for (let i = 0; i < this._swingFns.length; i++) {
       try { this._swingFns[i](move.key); } catch (e) { console.warn('[combat] onSwing:', e); }
     }
@@ -439,8 +442,7 @@ export class Combat {
 
   // Find one victim and put them through the door. Called on every step the
   // window is open for until it finds somebody.
-  _resolve(player) {
-    const move = this._move;
+  _aim(player) {
     this._sx = player.pos.x;
     this._sz = player.pos.z;
     this._sy = Number.isFinite(player.y) ? player.y : 0;
@@ -449,25 +451,69 @@ export class Combat {
     const yaw = this._hasYaw ? this._camYaw : (player.heading || 0);
     this._dx = -Math.sin(yaw);
     this._dz = -Math.cos(yaw);
+  }
+
+  // Test the footprint of a prone body against the striking foot. A recorded
+  // fall is centred on the hips. A ragdoll pivots about the feet.
+  _contact(p, tolerance) {
+    if (!p || p.dead || p.carried || !(p.state === 'down' || (p.state === 'ko' && p.prone))) return false;
+    const y = (p.mesh?.position?.y ?? this._sy) - (p.lieY || 0);
+    if (Math.abs(y - this._sy) > .58) return false;
+    let ux = Math.sin(p.heading || 0), uz = Math.cos(p.heading || 0);
+    const rag = p.state === 'down';
+    if (rag && p.mesh?.quaternion) {
+      const q = p.mesh.quaternion;
+      ux = 2 * (q.x*q.y - q.z*q.w);
+      uz = 2 * (q.y*q.z + q.x*q.w);
+    }
+    const tx = this._sx + this._dx * .72 - this._dz * .08;
+    const tz = this._sz + this._dz * .72 + this._dx * .08;
+    const along = Math.max(rag ? .08 : -.73, Math.min(rag ? 1.48 : .66, (tx-p.x)*ux + (tz-p.z)*uz));
+    const x = p.x + along*ux, z = p.z + along*uz;
+    if ((x-this._sx)*this._dx + (z-this._sz)*this._dz < .08) return false;
+    if (Math.hypot(tx-x,tz-z) > tolerance || Math.hypot(x-this._sx,z-this._sz) > MOVES.kick.reach) return false;
+    this._foot.x = x; this._foot.z = z; this._foot.y = y + .24;
+    return true;
+  }
+
+  _groundTarget(player) {
+    this._aim(player);
+    for (const src of this.targets) {
+      if (!src?.hurt || !src.nearest) continue;
+      const p = src.nearest(this._sx, this._sz, 2.8, this._low);
+      if (p && this._contact(p, .46)) return true;
+    }
+    return false;
+  }
+
+  _resolve(player) {
+    const move = this._move, low = move.key === 'kick';
+    this._aim(player);
     this._reach2 = move.reach * move.reach;
 
     let best = null, bsrc = null, bd = Infinity;
     for (let i = 0; i < this.targets.length; i++) {
       const src = this.targets[i];
       if (!src || typeof src.nearest !== 'function' || typeof src.hurt !== 'function') continue;
-      const p = src.nearest(this._sx, this._sz, move.reach, this._want);
+      const p = src.nearest(this._sx, this._sz, low ? 2.8 : move.reach, low ? this._low : this._want);
       if (!p) continue;
       const d = (p.x - this._sx) ** 2 + (p.z - this._sz) ** 2;
       if (d < bd) { bd = d; best = p; bsrc = src; }
     }
     // Test the actual assisted direction too. A body behind a closed door
     // cannot pull a punch through it, even at the edge of the assist cone.
-    const obstacle = this.impacts?.melee(player, this._dx, this._dz, move, best);
+    if (low && !this._contact(best, .46)) return;
+    const obstacle = this.impacts?.melee(player, this._dx, this._dz, move, best, low ? this._foot : null);
     if (obstacle) { this._landed = true; return; }
     if (!best) return;
 
     this._landed = true;
     const p = best;
+    if (bsrc === this.peds && !low && this.crowd.blocks(p, move, this._sx, this._sz)) {
+      this.sfx.block(p.x, p.z);
+      this.impacts?.feedback('Vykryto');
+      return;
+    }
     const hp0 = Number.isFinite(p.hp) ? p.hp : 100;
     const rx = reactionFor(move, hp0);
     // a modelled body falls from a recording; the old figure is thrown
@@ -484,19 +530,20 @@ export class Combat {
     b.vz = this._dz * push;
     b.vy = b.launch ? 3.0 : 0;
     b.spin = b.launch ? 4.5 : 0;
-    b.cause = 'pěst';
+    b.cause = low ? 'kop' : 'pěst';
     b.by = 'fist';
 
     const wasDead = p.dead === true;
     const x = p.x, z = p.z;                   // read BEFORE hurt() moves them
-    bsrc.hurt(p, b);
+    if (bsrc.hurt(p, b) === false) return;
     const killed = !wasDead && (p.dead === true || !(p.hp > 0));
 
-    this.sfx.punch(move.key === 'hook', x, z);
-    this.impacts?.feedback(move.counter ? 'Protiúder' : ({ jab: 'Přímý úder', cross: 'Pravý direkt', hook: 'Hák' })[move.key]);
+    this.sfx.punch(move.sfx === 'heavy', x, z);
+    this.impacts?.feedback(move.counter ? 'Protiúder' : ({ jab: 'Přímý úder', cross: 'Pravý direkt', hook: 'Hák', kick: 'Kop' })[move.key]);
     this.sfx.grunt(!(typeof p.arch === 'string' && p.arch[0] === 'f'), x, z, killed ? 1 : 0.8);
     const gy = Number.isFinite(p.mesh?.position?.y) ? p.mesh.position.y : this._sy;
-    this.fx?.blood?.(x, gy + (move.key === 'hook' ? 1.15 : 1.5), z, this._dx, this._dz, move.blood > 0 ? 1 : 0.5);
+    if (low) this.fx?.blood?.(this._foot.x, this._foot.y, this._foot.z, this._dx, this._dz, .32);
+    else this.fx?.blood?.(x, gy + (move.key === 'hook' ? 1.15 : 1.5), z, this._dx, this._dz, move.blood > 0 ? 1 : 0.5);
     this.hud?.foe?.(p, this._now);
 
     // the pocket, once, stamped on the body (a Set would pin every corpse);

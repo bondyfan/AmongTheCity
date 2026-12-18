@@ -129,6 +129,11 @@ export class Carjack {
       if (r.phase !== 'run') {
         const going = stepBody(r.st, dt, this.world ?? FLAT, null);
         this._place(r);
+        r.state = r.st.phase === 'lie' ? 'down' : 'rag';
+        if (r.state === 'down') {
+          r.x = r.mesh.position.x; r.z = r.mesh.position.z;
+          r.heading = r.st.yaw; r.lieY = r.mesh.position.y-r.st.gy;
+        }
         if (r.st.phase === 'rise') {
           r.lay ??= snapshot(r.body.parts);
           r.body.standPose();
@@ -183,6 +188,7 @@ export class Carjack {
     if (!r || r.dead || !blow) return false;
     const dmg = blow.dmg > 0 ? blow.dmg : 0;
     r.hp -= dmg;
+    if (blow.move === 'kick' && r.state === 'down') r.st.t = 0;
     if (!(r.hp > 0)) this._kill(r);
     return true;
   }

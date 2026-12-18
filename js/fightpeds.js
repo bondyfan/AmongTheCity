@@ -5,28 +5,10 @@
 // is everything the body does afterwards, as recordings on the modelled people
 // (js/characters/human.js act()):
 //
-//   flinch   the head snaps back (Hit_Head, Hit_Chest) over whatever they are
-//            doing. They stay the crowd's: still walking, now running.
-//   ko       knocked flat (Hit_Knockback), a few seconds on the tarmac, up
-//            again (LayToIdle), then running or back at you. pedestrians.js
-//            has handed the body over upright ('ko'): nothing there moves it.
-//   corpse   knocked flat and laid out where they fell: pedestrians.js
-//            corpse(), the recording held on the last frame.
-//   brawl    the one in two men who puts their fists up (fightmoves.js
-//            fightsBack): out of the crowd's hands ('brawl'), squaring up to
-//            you, closing to arm's length, throwing jabs and crosses that cost
-//            you health (combat.takeHit) unless you block. They give up when
-//            they are hurt enough to run, when you walk off, or when you are
-//            gone (a car, a door, death), and the crowd takes them back.
-//
-// The bodies of the old lofted figure (no people bank) have no recordings:
-// combat.js throws those as ragdolls, as before, and nothing here touches
-// them beyond the flinch it cannot draw.
-//
-// LOCAL, LIKE EVERY HIT. A body that is hit is this tab's (pedestrians.js
-// releases it from its slot), so nothing here has to agree with another
-// client. Randomness is Math.random for that reason; the one decision that
-// is NOT random is who fights back, which is a function of who they are.
+// A flinch overlays a walk. A fighter, a guard or a hesitant bystander
+// temporarily hands movement over to this module. Only a combatant who
+// fights back counts towards self-defence. A knockout remains prone until
+// recovery or a handoff to the rescue crew. The crowd owns the final corpse.
 //
 // THE CROWD MAY TAKE A BODY BACK AT ANY TIME: the sweep drops a ghost nobody
 // can see, a car throws a body lying in the road. Every record checks, every
@@ -34,7 +16,7 @@
 // and lets go otherwise.
 // ==========================================================================
 
-import { MOVES, PED_PUNCH, fightsBack, brawlStep, inWindow, movePose } from './fightmoves.js';
+import { MOVES, PED_PUNCH, responseOf, brawlStep, inWindow, movePose } from './fightmoves.js';
 
 const FLINCH_FADE = 0.12;   // s: the snap eases out instead of stopping dead
 const KO_FROM = 0.08;       // s into Hit_Knockback: its first frame is a crouch
@@ -64,7 +46,7 @@ export class FightPeds {
   }
 
   /** How many pedestrians are fighting the player right now. */
-  get brawlers() { let n = 0; for (const r of this.list) if (r.mode === 'brawl') n++; return n; }
+  get brawlers() { let n = 0; for (const r of this.list) if (r.mode === 'brawl' && r.response === 'fight') n++; return n; }
 
   reset() {
     for (const r of this.list) this._release(r, false);
@@ -78,7 +60,7 @@ export class FightPeds {
     if (!r) {
       r = { p, mode: 'flinch', t0: this._now, hitAt: -Infinity, hitRole: 'hitHead', dead: false,
         sx: 0, sz: 0, ox: p.x, oz: p.z, lieUntil: 0, swing: null, nextPunch: 0, away: 0, fought: 0,
-        punches: 0, fighter: fightsBack(p.pid, p.arch) };
+        punches: 0, response: responseOf(p.pid, p.arch, p.hp), guardedAt: -Infinity };
       this.list.push(r);
     }
     return r;
@@ -90,9 +72,19 @@ export class FightPeds {
    */
   react(p, rx, move, ax, az) {
     if (!p || !p.mesh) return;
+    if (move?.key === 'kick') {
+      const r = this._find(p);
+      if (r && p.state === 'ko') {
+        r.dead = !!p.dead;
+        r.mode = 'lie';
+        r.lieUntil = this._now + 3.2;
+        r.hitAt = this._now;
+      }
+      return;
+    }
     const body = p.cit;
     const can = typeof body?.act === 'function';
-    if (!can) return;                          // the lofted figure: thrown or flinched by pedestrians.js
+    if (!can && rx !== 'flinch') return;                          // the lofted figure: thrown or flinched by pedestrians.js
     const r = this._rec(p);
     r.hitAt = this._now;
     r.hitRole = move?.hit ?? 'hitHead';
@@ -106,10 +98,11 @@ export class FightPeds {
       }
       if (p.state === 'brawl') {
         r.swing = null;                        // a punch in the face stops theirs
+        if (r.response === 'freeze') r.response = 'guard';
         r.nextPunch = Math.max(r.nextPunch, this._now + 0.55);
         return;
       }
-      if (p.state === 'walk' && r.mode === 'flinch' && r.fighter && this.peds?.takeOver?.(p, 'brawl')) {
+      if (p.state === 'walk' && r.mode === 'flinch' && r.response !== 'flee' && this.peds?.takeOver?.(p, 'brawl')) {
         this._brawl(r);
         p.heading = angTo(p.x, p.z, ax, az);
       }
@@ -117,6 +110,7 @@ export class FightPeds {
     }
     // down or dead: pedestrians.js handed the body over upright ('ko')
     if (p.state !== 'ko') { this._drop(r); return; }
+    p.brawl = false; // The blow that felled a brawler has now been reported.
     r.mode = 'fall';
     r.t0 = this._now;
     r.dead = rx === 'dead';
@@ -127,6 +121,25 @@ export class FightPeds {
     r.sx = dx / d; r.sz = dz / d;
   }
 
+  // A raised guard only works from the front and never during a swing.
+  blocks(p, move, ax, az) {
+    if (move.counter || move.key === 'hook' || p.state !== 'brawl') return false;
+    const r = this._find(p);
+    if (!r || !this._guarding(r) || this._now - r.guardedAt < .75) return false;
+    const dx = ax - p.x, dz = az - p.z;
+    if (-Math.sin(p.heading)*dx - Math.cos(p.heading)*dz < .55*Math.hypot(dx,dz)) return false;
+    r.guardedAt = this._now;
+    r.nextPunch = this._now + .24;
+    return true;
+  }
+
+  _guarding(r) {
+    if (r.swing || r.p.hp <= 30) return false;
+    const t = this._now - r.hitAt;
+    return t > .46 && (r.response === 'guard' ||
+      (r.response === 'fight' && this._now < r.nextPunch && r.nextPunch - this._now < .55));
+  }
+
   _brawl(r) {
     r.mode = 'brawl';
     r.t0 = this._now;
@@ -134,7 +147,7 @@ export class FightPeds {
     r.away = 0; r.fought = 0;
     r.swing = null;
     r.nextPunch = this._now + 0.5 + Math.random() * 0.4;
-    r.p.brawl = true;                          // self-defence for the wanted rules
+    r.p.brawl = r.response === 'fight';                          // self-defence for the wanted rules
   }
 
   /**
@@ -167,7 +180,7 @@ export class FightPeds {
   _hitOverlay(r, mask = 'upper') {
     const t = this._now - r.hitAt;
     const body = r.p.cit;
-    const dur = body.actDur(r.hitRole);
+    const dur = body?.actDur?.(r.hitRole);
     if (!(dur > 0) || t >= dur) return false;
     const w = t > dur - FLINCH_FADE ? smooth((dur - t) / FLINCH_FADE) : 1;
     body.act(r.hitRole, t, w, mask);
@@ -188,6 +201,7 @@ export class FightPeds {
       const v = SLIDE_V * (1 - t / SLIDE_T);
       p.x += r.sx * v * dt; p.z += r.sz * v * dt;
     }
+    if (t >= .42) p.prone = true;
     const ct = KO_FROM + t;
     if (ct < dur) { body.act('hitBack', ct, 1, 'full', 0.06); body.fist?.(0); return true; }
     // on the ground
@@ -202,14 +216,18 @@ export class FightPeds {
     this.peds?.bloodAt?.(hx, hz, 0.4);
     r.mode = 'lie';
     r.lieUntil = this._now + LIE_T[0] + Math.random() * (LIE_T[1] - LIE_T[0]);
-    body.act('hitBack', dur, 1, 'full');
+    body.act('hitBack', dur, 1, 'full', .06, true);
     return true;
   }
 
   _lie(r) {
     const p = r.p, body = p.cit;
     if (p.state !== 'ko') return false;
-    body.act('hitBack', body.actDur('hitBack'), 1, 'full');
+    const dur = body.actDur('hitBack');
+    const recoil = Math.max(0, 1 - (this._now - r.hitAt) / .32);
+    if (!p.carried) body.act('hitBack', dur - recoil * .12, 1, 'full', .06, true);
+    if (p.dead) { this.peds.corpse(p); return false; }
+    if (p.rescueCase) return true;
     if (this._now >= r.lieUntil) { r.mode = 'getup'; r.t0 = this._now; }
     return true;
   }
@@ -217,10 +235,11 @@ export class FightPeds {
   _getUp(r) {
     const p = r.p, body = p.cit;
     if (p.state !== 'ko') return false;
+    p.prone = false;
     const t = this._now - r.t0, dur = body.actDur('getUp');
     if (t < dur) { body.act('getUp', t, 1, 'full', 0.15); return true; }
     // on their feet: back at you, or away
-    if (r.fighter && p.hp > 30 && this.peds?.takeOver?.(p, 'brawl')) { this._brawl(r); return true; }
+    if (r.response === 'fight' && p.hp > 30 && this.peds?.takeOver?.(p, 'brawl')) { this._brawl(r); return true; }
     p.brawl = false;
     this.peds?.handBack?.(p, true);
     return false;
@@ -239,7 +258,12 @@ export class FightPeds {
       return false;
     }
     if (!gone && dist > AWAY_R) r.away += dt; else r.away = 0;
-    const ready = !r.swing && this._now >= r.nextPunch;
+    const defending = r.response !== 'fight';
+    if (defending && (r.fought > (r.response === 'freeze' ? 1.35 : 2.5) || p.hp <= 40)) {
+      this.peds?.handBack?.(p, true);
+      return false;
+    }
+    const ready = !defending && !r.swing && this._now >= r.nextPunch;
     const what = brawlStep({ dist, hp: p.hp, ready, away: r.away, fought: r.fought, calm: this._now - r.hitAt, gone });
     if (what === 'quit' || what === 'flee') {
       p.brawl = false;
@@ -256,7 +280,8 @@ export class FightPeds {
     // feet: close in, hold, or step back out of a clinch, on a leash
     let v = 0;
     if (!r.swing) {
-      if (what === 'approach') v = BRAWL_WALK;
+      if (defending) v = r.response === 'guard' && dist < 1.1 && r.fought > .65 ? -.55 : 0;
+      else if (what === 'approach') v = BRAWL_WALK;
       else if (what === 'back') v = -BRAWL_BACK;
     }
     if (v !== 0 && dist > 1e-3) {
@@ -267,7 +292,7 @@ export class FightPeds {
     p.speed = Math.abs(v);
     p.walkT = (p.walkT ?? 0) + Math.abs(v) * dt * 1.6;
     p.animate(p.walkT, Math.min(1.3, Math.abs(v) / 1.4), 0, Math.abs(v));
-    body.fist?.(1);
+    body?.fist?.(1);
     const legs = Math.abs(v) > 0.2 ? 0 : 1;
 
     // their punch
@@ -277,6 +302,11 @@ export class FightPeds {
       this.sfx?.swing?.(false, p.x, p.z);
     }
     if (this._hitOverlay(r, legs)) return true;
+    if (r.response === 'freeze') return true;
+    if (this._guarding(r)) {
+      body?.act?.('fightHook', 0, 1, legs, .08);
+      return true;
+    }
     if (r.swing) {
       const sw = r.swing, m = sw.move, sp = PED_PUNCH[m.key]?.speed ?? 1;
       const t = (this._now - sw.t0) * sp / m.speed;     // the move's own clock at the ped's speed
@@ -293,11 +323,12 @@ export class FightPeds {
         r.swing = null;
         r.nextPunch = this._now + PED_PUNCH.gap[0] + Math.random() * (PED_PUNCH.gap[1] - PED_PUNCH.gap[0]);
       } else {
-        body.act(_pose.role, _pose.t, 1, legs);
+        if (body?.act) body.act(_pose.role, _pose.t, 1, legs);
+        else body?.punchPose?.(t * m.speed / m.end, m.hand === 'L' ? 0 : 1);
         return true;
       }
     }
-    body.act('fightJab', 0, 1, legs, 0.15);     // the guard
+    body?.act?.('fightJab', 0, 1, legs, 0.15);     // the guard
     return true;
   }
 

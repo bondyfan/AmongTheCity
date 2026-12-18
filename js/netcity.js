@@ -29,6 +29,7 @@ import { NameTags } from './nametags.js';
 import { strHash, lookForUid, baseUid, localUid, shortId } from './identity.js';
 import { sanitizeLook, setLookFor } from './characters/appearance.js';
 import { setEpoch } from './worldclock.js';
+import { groundKick } from './fightpose.js';
 import { MOVES, movePose } from './fightmoves.js';
 import { CLOSE_CODES } from './netnotice.js';
 import { regionId, REGIONS, DEFAULT_REGION } from './regions.js';
@@ -880,6 +881,7 @@ class NetGame {
     if (r.fist) {
       const m = MOVES[r.fist.m], t = (now - r.fist.t0) / 1000;
       if (m && t < m.end / m.speed) {
+        if (m.key === 'kick') { groundKick(b, t / m.end); return; }
         movePose(m, t, _fistPose);
         b.act(_fistPose.role, _fistPose.t, 1, m.key === 'hook' ? 1 : legs);
         b.fist?.(1);

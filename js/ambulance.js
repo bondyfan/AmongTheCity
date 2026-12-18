@@ -1,316 +1,9 @@
-// ==========================================================================
-// Zdravotnická záchranná služba — the ambulance
-//
-// The ask was two sentences and the second one is the feature: "taky tam musí
-// jezdit i sanitky… když se někdy někomu stane, tak aby tam přijela sanitka."
-// So there are two ambulances in this file and they are not the same object
-// with a flag, they are two different claims about the city:
-//
-//   AMBIENT   — a white van with a red band goes past you on Palackého now and
-//               then, no blues, in the flow, on its way somewhere that is not
-//               about you. This is the half that makes the town have a
-//               záchranka at all.
-//   DISPATCHED — you put somebody on the tarmac, and a few streets away a van
-//               turns its beacons on and comes. This is the half the user
-//               actually asked for, and it is the one that has to arrive.
-//
-// ---- WHAT IS DELIBERATELY NOT HERE ---------------------------------------
-//
-// NOBODY GETS OUT. The van pulls up, stops, stands with its beacons running,
-// and leaves. A crew on foot would need two walking actors that pedestrians.js
-// cannot make: every body in that file is minted by a schedule from
-// hash32(seed, cell, slot, generation) and reaped by a sweep that owns the
-// whole population — there is no addActor(x, z), and building two citizens
-// out of js/citizen.js directly would put two bodies in the world that the
-// sweep does not know about, i.e. two immortal meshes and a crowd budget that
-// no longer means anything. Half-building it (a crew that spawns, teleports to
-// the body and despawns) is worse than not building it, because the thing the
-// player would actually watch is the half that is wrong. So: pull up, stop,
-// wait, leave. From a car window that is the whole of what you ever see of a
-// real one anyway, and it is honest all the way down.
-//
-// NOBODY IS HEALED. This module publishes no verb. It does not touch p.hp, it
-// does not resurrect, it does not clear your stars and it does not bill you.
-// It is a thing that happens because of what you did, which is what makes a
-// city read as a place rather than as a set of systems aimed at you.
-//
-// TRAFFIC DOES NOT PULL OVER. A van with its siren on queues at the lights
-// behind an Octavia exactly like everybody else, because "yield to the blue
-// lights" lives inside traffic.js's _drive and this run does not own that
-// file. It is the single most visible wart in here and the fix is small; see
-// WHAT ANOTHER MODULE MUST DO.
-//
-// ---- WHERE IT COMES FROM, AND WHY IT IS NOT THE HOSPITAL -----------------
-//
-// The obvious design is: the hospital is at (2291, 295), a call comes in, a
-// van leaves the hospital and drives to you. It is also unshippable, and the
-// arithmetic says so before any play-testing does. The campus is one fixed
-// point; the player is anywhere in a region several kilometres across. A trip
-// of 2 km at the ~13 m/s a van actually averages through town (that is the
-// van's own limit-following speed with junction braking, not its 36 m/s vmax)
-// is 150 seconds. pedestrians.js keeps a corpse for CORPSE_TIME = 60 s and
-// stands a stunned survivor back up after DOWN_TIME = 2–4 s. So a van
-// dispatched from the hospital arrives, essentially always, at an empty street
-// two minutes after the player has driven off — a feature that fires into an
-// empty room is a feature that does not exist.
-//
-// What actually happens in a town this size is that the nearest free crew is
-// sent, and the nearest free crew is not at the hospital, it is out. So:
-//
-//   A call puts a van on the road graph in the band [CALL_R_MIN, CALL_R_MAX]
-//   from the scene, preferring the side the hospital is on, and it drives in.
-//
-// The hospital is therefore a BEARING, not an origin — it decides which way
-// the van comes from, which is the part a player can actually perceive, and it
-// costs one dot product in a scan that already runs. And it is a DESTINATION:
-// a van that has finished at a scene drives to the hospital with its blues on,
-// which is the other half of the story and is free, because "drive to a point"
-// is the only routing verb in this file.
-//
-// CALL_R_MIN is 260 m and that number is not free either: traffic.js's
-// VIEW_TUNING.NOTICE_R (240 m) is that file's measured answer to "inside what
-// radius does a player READ a vehicle appearing rather than merely see one",
-// and a van materialising is exactly the event that constant describes. We
-// import it rather than transcribe it, for the reason traffic.js exports it at
-// all — a literal copied out of another file is a silent assertion that goes
-// stale the day somebody re-sweeps it. CALL_R_MAX is 560 m, and the band is
-// deliberately wide: a narrow one refuses perfectly good roads and leaves calls
-// unanswered in half the city, and the scoring inside it already pulls towards
-// CALL_R_IDEAL. Measured, the mean dispatch lands at 334 m and the van is on
-// scene in 34 s — comfortably inside the corpse's 60 s, and long enough that it
-// is a thing that ARRIVES rather than a thing that was already there.
-//
-// ---- THE CASUALTY IS USUALLY GONE, AND THAT IS THE DESIGN ----------------
-//
-// Given the two lifetimes above, a van that required a body to still be lying
-// there would cancel most of its own calls in flight. So it does not go to a
-// BODY, it goes to a PLACE: call(x, z) records a point and the point does not
-// expire. Nothing about the trip is conditional on the casualty.
-//
-// The body is asked about exactly once, on arrival, and only to choose how long
-// to stand there:
-//
-//   somebody still down/dead within SCENE_LOOK → SCENE_T (22 s), a crew
-//     loading a patient
-//   an empty street                            → SCENE_T_EMPTY (6 s), a crew
-//     that has arrived to nothing, looks, and goes
-//
-// Both outcomes are correct and the player can tell them apart from the
-// pavement, which is the only reason the test is worth doing at all. Where
-// there is no pedestrians module the answer is "somebody is there" — the
-// longer, better-looking stand, and the cheap direction to be wrong in.
-//
-// ---- THE POOL ------------------------------------------------------------
-//
-// POOL_N = 4 records, allocated once in the constructor and rewritten in place
-// for the life of the process. Never five, never a fresh one.
-//
-//   2  concurrent scenes. Two is what a player can actually produce: you can
-//      only run people down in one place at a time, but combat.js's fists and
-//      a car are two independent ways to hurt somebody and they can be a
-//      street apart. A third simultaneous scene is a player standing in a
-//      crowd swinging, and the answer to that is a town with a finite number
-//      of crews, not a parade.
-//   1  ambient van.
-//   1  spare, for the same reason js/police.js keeps two: a crew that has
-//      finished at a scene is still driving to the hospital for up to HOME_T,
-//      and without the spare the next call would have to wait out somebody
-//      else's paperwork.
-//
-// Four vans is four meshes, i.e. about 3 % of the ~120-car fleet traffic.js
-// carries at the product's default density.
-//
-// ---- THE AMBIENT ONE IS LOCAL, AND HERE IS THE ONE LINE THAT FIXES IT ----
-//
-// traffic.js's v10 header argues at length that a special vehicle must not be
-// a spawner of its own: a patrol minted "near me" is minted somewhere else on
-// the peer's machine, and two players in the same room seeing two different
-// police forces is worse than seeing none. The ambient ambulance is exactly
-// the same shape of problem and it deserves exactly the same answer — ONE MORE
-// SLOT IN THE CELL, hashed from (world seed, cell, slot, generation), born by
-// _scanCells, ghosted by _retire, reaped by _sweepPool.
-//
-// This run does not own js/traffic.js, so it cannot have that. What it can
-// have is the honest smaller thing: a van built here, driven here on traffic's
-// PUBLIC graph, never in traffic.cars and never in traffic._pool. It is local.
-//
-// WHAT THAT COSTS, said plainly: the peer does not see it. Nothing else. This
-// module moves no shared state — no slot is taken, no schedule is written,
-// traffic.snapshot() is bit-identical whether this file is loaded or not — so
-// the divergence is one van on one screen, which is the same price traffic.js
-// already pays for its ghosts (traffic.js:174) and js/police.js pays for a
-// whole pursuit (police.js:225). It is survivable because an ambulance nobody
-// hit and nobody is chasing changes nothing that either player can act on.
-//
-// THE ONE-LINE ADDITION I WOULD WANT, exactly. traffic.js:2185 currently reads
-//
-//     const car = p.police ? this._buildPatrol(p.sx, p.sz, heading)
-//       : this.vehicles.add(kind, p.sx, p.sz, heading, color);
-//
-// and the line I want instead is
-//
-//     const car = p.police ? (this.buildSpecial?.(p, p.sx, p.sz, heading)
-//       ?? this._buildPatrol(p.sx, p.sz, heading))
-//       : this.vehicles.add(kind, p.sx, p.sz, heading, color);
-//
-// With that, ambulance.js sets `traffic.buildSpecial = this._special` and
-// converts a hashed share of the patrol slots — rnd01(hash32(p.seed, SALT)) <
-// AMBIENT_SHARE — into ambulances. The ambient van then rides the entire v8/v9
-// machine for free: shared across clients, never popping into or out of view,
-// ghosted rather than deleted under your eyes, exempt from the hard cap,
-// turned down by the traffic slider with everybody else. Every line of the
-// local ambient path below then deletes.
-//
-// The one wrinkle that line leaves, because a reader will find it: such a van
-// still carries p.police, so it appears in traffic.patrols. That set has one
-// real consumer today (nearestPatrol, which police.js does not currently call
-// — it recruits from traffic.cars filtered by PATROL_KINDS, and 'van' is not
-// in that set), so nothing drafts an ambulance into a pursuit. It is still
-// wrong and the clean version is a `p.sv` service-kind byte in place of the
-// p.police boolean, which is four lines rather than one.
-//
-// ---- DETERMINISM: THERE IS NONE HERE, AND THAT IS CORRECT ---------------
-//
-// The dispatched van cannot be shared even in principle, for the reason
-// police.js gives about pursuits: its CAUSE is not shared. You ran somebody
-// over on your machine; the peer standing beside you did not. Sharing the
-// consequence of an unshared event is not determinism, it is a lie about who
-// did what. The ambient one is local only until the line above lands.
-//
-// There is no Math.random in this file. Not because anything here is shared —
-// nothing is — but because a draw made with Math.random in this codebase reads
-// to the next person as a decision somebody made about determinism, and every
-// draw in here is small enough that hash32 over a local counter costs the same.
-//
-// ---- THE SIREN, WHICH MUST NOT BE THE POLICE ONE ------------------------
-//
-// js/audio.js has exactly one siren asset — `siren_far`, rendered from
-// scripts/gen-sounds.mjs:78 as "a European two-tone wailing siren rising and
-// falling", 4.0 s — and js/police.js already spends it, retriggered through
-// sfxAt() every 3.4 s so the wail runs continuous. A second sample is not
-// this run's to add and a second AudioContext is the mistake police.js's
-// header already refused (outside setVolume, so a muted game still wails).
-//
-// So the ambulance plays the same asset at a DIFFERENT PLAYBACK RATE, which
-// changes both things that distinguish two Czech emergency two-tones: the
-// pitch of the pair and the speed of the sweep between them.
-//
-//     rate 0.78  →  −4.3 semitones, sweep 28 % slower, clip 5.13 s
-//
-// and both directions are physically honest rather than a knob: a ZZS box van
-// carries a bigger horn further from your ear than a police Octavia, and a
-// Czech ambulance runs the slower wail while the police run the fast one. The
-// rate is not free to move much — under ~0.70 the sample's own reverb tail
-// smears into a drone and you can hear that it is a slowed recording; over
-// ~0.88 it is audibly the police car with a cold. 0.78 is about the widest gap
-// that still sounds like a siren. sfxAt() takes the rate and places the wail
-// (its 1/r law, its side, its distance filter), the same door police.js uses.
-//
-// SIREN_GAP is 4.55 s against the 5.13 s stretched clip: 0.58 s of overlap, so
-// the wail is continuous rather than pulsing, the same trade police.js makes.
-// One voice for the whole service, the nearest van only — two sirens stacked
-// is not twice as urgent, it is mush.
-//
-// AND IT STOPS AT THE SCENE. A van standing at a kerb keeps its beacons and
-// kills its wail, because a siren is for clearing traffic AHEAD and there is
-// no traffic ahead of a parked van. That is what real crews do and it is also
-// the only moment of quiet the feature has, which is what makes the noise mean
-// something when it starts again.
-//
-// ---- WHAT THE VAN LOOKS LIKE --------------------------------------------
-//
-// 'sanitka' is not in VEH.CAR_KINDS and adding one is somebody else's file, so
-// this is the roster's `van` — the blunt tall box that is already what a
-// Transit or a Boxer is — painted signal white, with a red-orange band down
-// each flank and a light bar on the roof. Three meshes over one geometry set
-// cached at module level for the whole service, exactly as traffic.js's
-// copAssets does for the police bar: a client that never meets an ambulance
-// never pays for one, and headless tests never touch THREE.
-//
-// Every dimension below is read off vehicles.js KIND.van and quoted where it
-// is used, so that whoever re-authors that hull can see what floats.
-//
-// THE BEACONS ARE TRAFFIC'S. The bar is built here, but the flashing is
-// delegated to traffic.setSiren(car, on) by stamping the `_cop` record that
-// call already drives. That is deep reuse and it is the right call twice over:
-// the material swap, the shared-clock cadence and the self-cleaning set are
-// solved once in traffic.js for precisely this shape, and Czech law gives
-// every emergency service the SAME blue at the same rate — two files with two
-// opinions about what a majáček looks like is a bug waiting for the frame
-// where a police car and an ambulance are both on screen. The cost is that
-// ours blinks in lockstep with a patrol's; the difference between the two
-// vehicles is the siren and the silhouette, which is where it belongs.
-//
-// ---- WHAT ANOTHER MODULE MUST DO ----------------------------------------
-//
-//   main.js — see the report; four lines. The load-bearing one is the crash
-//     list: our vans are not in traffic.cars, so until main.js pushes
-//     `ambulance.cars` into _crashList() the player drives THROUGH an
-//     ambulance, which is worse than not having one.
-//   traffic.js — (a) the buildSpecial line above, which makes the ambient van
-//     shared; (b) a yield: inside _drive, one term that treats a car with
-//     `car.siren` within ~30 m behind and roughly in line as a reason to slow
-//     and drift right. Without it a van with its blues on sits in the same
-//     queue as everybody else, which is the one thing in here that looks
-//     broken rather than merely simple.
-//   vehicles.js — CAR_LABELS has no ambulance, so a player who steals one gets
-//     "Dodávka · skříňová do 3,5 t" on the HUD. One row, or one line in
-//     _labelPair preferring an explicit `car.label`.
-//   audio.js — a real ZZS sample, or a positional continuous voice
-//     (`sirenAt(id, x, z, on, rate)`), and the six lines of _siren() collapse
-//     into it. Everything else about the sound is already here.
-//
-// ---- COST ----------------------------------------------------------------
-//
-// Four records, walked once per step. Each driving van scans 8 polyline
-// vertices for corners and traffic.cars once for a leader — ~120 squared
-// distances behind a range gate, the same shape police.js pays. The only
-// expensive thing in the file is _railNear, a linear walk of traffic.edges
-// (23 750 directed edges on the real region — the number traffic.js:1271
-// quotes from its own sweep) rejecting on a midpoint distance, i.e. six flops
-// each. It runs ONCE per dispatch and once per ambient appearance, which the
-// deadlines below cap at roughly once every 20 s in the worst case a player
-// can force, and never inside a driving path.
-//
-// No object, array or closure literal exists on any path update() touches.
-// `units` and `cars` are fixed arrays rebuilt with length = 0 and push. Every
-// deadline is an ABSOLUTE timestamp against one cached clock read per update,
-// never a countdown, for the reason js/chatter.js's header gives at length: a
-// countdown nobody ticks is a silent bug that every test still passes.
-//
-// stepGame(dt) runs up to three times per rendered frame (main.js clamps to
-// 50 ms and loops). Every integration here is dt-proportional and every
-// decision is a timestamp comparison, so three 16 ms calls and one 48 ms call
-// land in the same place.
-//
-// ---- WHICH NUMBERS ARE MEASURED, AND ON WHAT --------------------------
-//
-// Being straight about this, because the rest of this codebase earns the right
-// to state a sweep and a fabricated one would be worse than none.
-//
-// THE FIXTURE is synthetic: a 16×16 grid of 120 m blocks, every street two-way
-// at a flat 50 km/h, no traffic lights, no other cars, no terrain. It is NOT
-// the real region graph — this run had no way to drive one — and it is harder
-// than Pardubice in one respect and easier in three. Harder: a uniform grid
-// gives the greedy router a fresh chance to turn the wrong way every 120 m,
-// where a real town has arterials that carry you most of the distance. Easier:
-// no signals to queue at, no traffic to follow, and every point is reachable.
-// So treat the arrival TIMES as optimistic by whatever junctions cost, and the
-// arrival RATE as pessimistic.
-//
-// MEASURED on it: the CALL_R_IDEAL sweep (see the constant), the ambient rate
-// (see AMBIENT_GAP), the closest-approach pull-up rule (see PULLUP_MAX — it is
-// the one bug in this file that only a measurement could have found, and it was
-// half the feature), 30/30 arrivals for scenes placed 8 m off a carriageway at
-// a mean of 9.6 m from the body, and 90 minutes of continuous operation with 64
-// vans built, 64 removed and a peak of 3 live.
-//
-// DERIVED AND NOT MEASURED, in the order they most want a real sweep:
-// SCENE_MERGE against a five-body pile-up, SIREN_RATE against ears rather than
-// against semitones, and CALL_CD against a player who is deliberately farming
-// ambulances.
-// ==========================================================================
-
+// Zdravotnická záchranná služba. Calls about a specific person belong to
+// RescueDispatch. Vehicles stay in the shared four-slot service fleet until
+// arrival at base, streaming out, or transfer to a player at the wheel.
+import { RescueDispatch } from './rescue-dispatch.js';
+import { hospitalRoute } from './rescue-route.js';
+import { laneSide } from './regions.js';
 import * as THREE from 'three';
 import { TRAFFIC, LAYER_Y } from './config.js';
 import { distPointToSegment, roadGradeY, bridgeDeckHeight } from './geo.js';
@@ -737,7 +430,8 @@ function bandGeo() {
 // — falls back to the flat red the band wore before the marks existed. The
 // stripe is the cue that carries at 60 m; losing the lettering is survivable
 // in an environment that by definition has no screen.
-function bandMat() {
+function bandMat(funeral = false) {
+  const label = funeral ? 'POHŘEBNÍ SLUŽBA' : BAND_TEXT;
   const flat = () => new THREE.MeshLambertMaterial({ color: BAND_COLOR });
   if (typeof document === 'undefined') return flat();
   const cv = document.createElement('canvas');
@@ -746,13 +440,13 @@ function bandMat() {
   cv.width = w; cv.height = h;
   const g = cv.getContext('2d');
   if (!g) return flat();
-  g.fillStyle = '#' + BAND_COLOR.toString(16).padStart(6, '0');
+  g.fillStyle = funeral ? '#161821' : '#' + BAND_COLOR.toString(16).padStart(6, '0');
   g.fillRect(0, 0, w, h);
   // The crosses, drawn as two rectangles each rather than as a glyph: '✚' is
   // not in every fallback font and a missing-glyph box on the side of an
   // ambulance is worse than no cross at all.
   const arm = h * BAND_CROSS_H, thick = arm * BAND_CROSS_T;
-  g.fillStyle = '#ffffff';
+  g.fillStyle = funeral ? '#f5dc9a' : '#ffffff';
   for (const z of [BAND_CROSS_Z, -BAND_CROSS_Z]) {
     const cx = bandU(z) * w, cy = h / 2;
     g.fillRect(cx - arm / 2, cy - thick / 2, arm, thick);
@@ -764,12 +458,12 @@ function bandMat() {
   g.font = `bold ${size}px Arial, Helvetica, sans-serif`;
   // Shrink to fit rather than let a wide fallback run out under the crosses,
   // exactly as js/meshes.js:brandMarkMat does for its longer shop names.
-  const tw = g.measureText(BAND_TEXT).width, max = BAND_TEXT_MAX * w;
+  const tw = g.measureText(label).width, max = BAND_TEXT_MAX * w;
   if (tw > max) {
     size = Math.max(8, Math.floor(size * max / tw));
     g.font = `bold ${size}px Arial, Helvetica, sans-serif`;
   }
-  g.fillText(BAND_TEXT, bandU(BAND_TEXT_Z) * w, h / 2);
+  g.fillText(label, bandU(BAND_TEXT_Z) * w, h / 2);
   const tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;                    // a flank is read at grazing angles
@@ -845,6 +539,9 @@ export class Ambulance {
     this.city = opts.city ?? null;
     this.scene = opts.scene ?? null;
     this.peds = opts.peds ?? null;
+    this.say = opts.say;
+    this.calls = new RescueDispatch(this);
+    this.focus = null;
     const h = opts.hospital ?? null;
     this.hx = Number.isFinite(h?.x) ? h.x : HOSPITAL_X;
     this.hz = Number.isFinite(h?.z) ? h.z : HOSPITAL_Z;
@@ -904,6 +601,67 @@ export class Ambulance {
    * (null on foot). `dt` is the authority even if ctx carries one, because dt
    * is what main.js clamps.
    */
+  announce(p, message) {
+    if (this.focus && dist(p.x-this.focus.x,p.z-this.focus.z)<42) this.say?.(message);
+  }
+
+  request(p) { return this.calls.request(p); }
+
+  // Police and ejected drivers have their own short-lived records. Transfer
+  // the existing citizen exactly once, after the fall, before the pool reuses it.
+  recover(officers, drivers) {
+    if (officers) for (const r of officers) {
+      if (r.free || !r.body || r.state !== 'down' || (r.fist && r.fist.mode !== 'dead')) continue;
+      if (this.calls.admit(r)) r.body = r.fist = null;
+    }
+    if (drivers) for (let i=drivers.length-1;i>=0;i--) {
+      const r = drivers[i];
+      if (r.dead && this.calls.admit(r)) drivers.splice(i,1);
+    }
+  }
+
+  dispatch(job,route) {
+    const u = this._pool.find(r => r.mode === FREE);
+    if (!u) return false;
+    u.funeral = job.confirmed;
+    if (!this._build(u,route.e,route.s)) { u.funeral = false; return false; }
+    this._pickHospital(job.p.x,job.p.z);
+    u.hospital = { x:this.hx, z:this.hz };
+    u.path = route.path;
+    u.remaining = route.length;
+    u.walk = route.walk;
+    u.job = job;
+    job.unit = u;
+    u.mode = ROLLING;
+    u.onCall = !u.funeral;
+    u.sx = u.tx = job.p.x; u.sz = u.tz = job.p.z;
+    u.vk = u.funeral ? VK_IDLE : VK_CALL;
+    u.vmax = u.funeral ? VMAX_IDLE : VMAX_CALL;
+    u.giveUpAt = this._t + GIVE_UP;
+    u.dropAt = Infinity;
+    this._beacons(u.car,!u.funeral);
+    this._sync();
+    return true;
+  }
+
+  reserve(car, on) {
+    const u = this.units.find(r => r.car === car);
+    if (!u) return false;
+    u.boarding = on;
+    // The usual carjacking animation only applies with a driver in the cab.
+    if (!u.crew) car._driverIn = on;
+    if (on) car.speed = u.speed = 0;
+    return true;
+  }
+
+  steal(car) {
+    const u = this.units.find(r => r.car === car);
+    if (!u) return false;
+    this._yield(u);
+    this._sync();
+    return true;
+  }
+
   update(dt, ctx) {
     const step = Number.isFinite(dt) && dt > 0 ? (dt > DT_MAX ? DT_MAX : dt) : 0;
     this._t = this._now();
@@ -913,22 +671,61 @@ export class Ambulance {
     const pz = Number.isFinite(ctx.z) ? ctx.z : 0;
     this._pickHospital(px, pz);
     const pcar = ctx.car ?? null;
+    this.focus = ctx;
+    this.calls.update(step,ctx);
 
     for (let i = 0; i < POOL_N; i++) {
       const u = this._pool[i];
       if (u.mode === FREE) continue;
 
-      // THE PLAYER GOT IN. Our vans are ordinary vehicles.js cars, so nothing
-      // stops main.js's door handler putting the player behind the wheel of
-      // one, and a record that kept writing a pose onto a car somebody is
-      // driving would fight driveStep for the same three fields — the car would
-      // shudder along the rail while the wheel did nothing. So we let go: the
-      // record frees, the van is his, and the beacons keep flashing exactly as
-      // a stolen patrol keeps its lights (traffic.js:2431). The mesh is not
-      // deleted; it has an owner now.
       if (pcar && u.car === pcar) { this._yield(u); continue; }
 
+      if (u.boarding) continue;
+      if (u.car.damage >= 1 || (u.job && !this.peds.peds.includes(u.job.p))) {
+        this._drop(u);
+        continue;
+      }
+      // A stalled search also has to respect the transport deadline.
+      if (u.mode === HOMEWARD && this._t >= u.dropAt) {
+        if (u.job?.loaded) this.calls.finish(u.job,true);
+        this._drop(u);
+        continue;
+      }
+      if (u.waitForGraph>0 && (u.waitForGraph-=step)>0) continue;
+      if (u.search) {
+        const res = u.search.next();
+        if (!res.done) continue;
+        u.search = null;
+        u.path = res.value.path;
+        u.remaining = u.edge.len-u.s + res.value.length;
+        u.frontier = res.value.dist;
+        if (!u.path.length && u.frontier>=110 && u.s>=u.edge.len) {
+          if (dist(u.x-px,u.z-pz)>KEEP_R) {
+            if (u.job) this.calls.finish(u.job,true);
+            this._drop(u);
+          } else {
+            // No road past the edge of this streamed tile yet.
+            u.waitForGraph = 4;
+            u.search = hospitalRoute(u.edge.b,u.tx,u.tz);
+          }
+          continue;
+        }
+      }
+      if (u.mode === SCENE && u.job) {
+        if (dist(u.x-px,u.z-pz)>360 || u.job.age>300 || u.car._rammedT > 0) {
+          this._drop(u);
+          continue;
+        }
+        this.calls.scene(u,step);
+        continue;
+      }
       this._drive(u, step, px, pz, pcar);
+      if (u.mode === FREE || (u.mode === SCENE && u.job)) continue;
+      if (u.job?.loaded) {
+        const p = u.job.p;
+        p.x = u.x; p.z = u.z;
+        p.mesh.position.set(u.x,u.y+.72,u.z);
+      }
 
       // Every mode has an exit and the exits chain into one another until they
       // reach a deadline, so there is no state a van can sit in for ever. That
@@ -936,13 +733,19 @@ export class Ambulance {
       // here by construction rather than by a valve.
       if (u.mode === SCENE && this._t >= u.sceneAt) { this._homeward(u); continue; }
       if ((u.mode === ROLLING || u.mode === PULLUP) && this._t >= u.giveUpAt) {
-        this._homeward(u);
+        if (u.job) this._drop(u); else this._homeward(u);
         continue;
       }
       const away = dist(u.x - px, u.z - pz);
       const atBase = (u.mode === AMBIENT || u.mode === HOMEWARD)
-        && dist(u.x - this.hx, u.z - this.hz) < HOSP_R;
-      if (away > KEEP_R || atBase || this._t >= u.dropAt) this._drop(u);
+        && (!u.hospital || u.homeTravel>8)
+        && dist(u.x - u.tx, u.z - u.tz) < (u.hospital ? 30 : HOSP_R);
+      // Keep driving to a reachable hospital even after leaving view.
+      const offscreen = away > KEEP_R && !(u.job?.loaded && u.frontier<110);
+      if (offscreen || atBase || this._t >= u.dropAt) {
+        if (u.job && (u.job.loaded || away>KEEP_R)) this.calls.finish(u.job,true);
+        this._drop(u);
+      }
     }
 
     this._ambient(px, pz);
@@ -1092,6 +895,8 @@ export class Ambulance {
     u.mode = SCENE;
     u.speed = 0;
     u.stuckT = 0;
+    u.car.speed = 0;
+    if (u.job) { u.sceneAt = Infinity; return; }
     u.sceneAt = this._t + (this._casualtyNear(u.sx, u.sz) ? SCENE_T : SCENE_T_EMPTY);
   }
 
@@ -1121,13 +926,17 @@ export class Ambulance {
   _homeward(u) {
     if (u.mode === FREE) return;
     u.mode = HOMEWARD;
-    u.onCall = true;
-    u.tx = this.hx; u.tz = this.hz;
-    u.vk = VK_CALL; u.vmax = VMAX_CALL;
-    u.dropAt = this._t + HOME_T;
+    u.onCall = !u.funeral;
+    u.tx = u.hospital?.x ?? this.hx; u.tz = u.hospital?.z ?? this.hz;
+    u.vk = u.funeral ? VK_IDLE : VK_CALL; u.vmax = u.funeral ? VMAX_IDLE : VMAX_CALL;
+    u.dropAt = this._t + (u.hospital ? 600 : HOME_T);
+    if (u.hospital) {
+      u.homeTravel = 0;
+      u.search = hospitalRoute(u.edge.b,u.tx,u.tz);
+    }
     u.giveUpAt = Infinity;
     u.stuckT = 0;
-    this._beacons(u.car, true);
+    this._beacons(u.car, !u.funeral);
   }
 
   // ------------------------------------------------------------ ambient ----
@@ -1246,14 +1055,14 @@ export class Ambulance {
     const road = e.road ?? null;
     const off = Math.min(TRAFFIC.laneOffsetK * (road?.w ?? 6), TRAFFIC.laneOffsetMax);
     u.edge = e; u.s = s; u.seg = pose.seg;
-    u.laneOff = off;
+    u.laneOff = laneSide()*off;
     u.heading = heading;
-    u.x = pose.x - pose.dz * off;      // right of travel = (−dz, dx)
-    u.z = pose.z + pose.dx * off;
+    u.x = pose.x - pose.dz * u.laneOff;      // right of travel = (−dz, dx)
+    u.z = pose.z + pose.dx * u.laneOff;
     u.y = this._roadY(u);
     u.speed = 0;
     u.stuckT = 0;
-    const car = this._van(u.x, u.z, heading);
+    const car = this._van(u.x, u.z, heading, u.funeral);
     if (!car) { u.edge = null; return false; }
     car.y = u.y;
     if (car.mesh) { car.mesh.position.set(u.x, u.y, u.z); car.mesh.rotation.y = heading; }
@@ -1265,7 +1074,7 @@ export class Ambulance {
   // that an ambient van and a dispatched one cannot end up looking like two
   // different services — the same rule traffic.js's _buildPatrol keeps for the
   // police, and for the same reason.
-  _van(x, z, heading) {
+  _van(x, z, heading, funeral = false) {
     const kinds = VEH.CAR_KINDS;
     // Roster-drift guard, exactly traffic.js's: if 'van' is ever renamed, an
     // ambulance that is quietly an Octavia is better than a crash, and the
@@ -1274,13 +1083,14 @@ export class Ambulance {
     const kind = Array.isArray(kinds) && kinds.includes('van') ? 'van'
       : (Array.isArray(kinds) && kinds.length ? kinds[0] : 'van');
     let car = null;
-    try { car = this.vehicles.add(kind, x, z, heading, RZP_PAINT, 1 /* js/carlook.js LOOK_FLEET: used lacquer, clean */); } catch (err) {
+    try { car = this.vehicles.add(kind, x, z, heading, funeral ? 0x171820 : RZP_PAINT, 1 /* js/carlook.js LOOK_FLEET: used lacquer, clean */); } catch (err) {
       console.warn('[ambulance] vehicles.add failed:', err);
       return null;
     }
     if (!car) return null;
     car.rescue = true;
-    setCrewRole(car, 'medic');           // the glass shows a paramedic at the wheel
+    car.service = funeral ? 'funeral' : 'ambulance';
+    if (!funeral) setCrewRole(car, 'medic');           // the glass shows a paramedic at the wheel
     // A záchranář does not lean out of the window and shout at the traffic.
     // js/chatter.js picks its driver-shout candidates by `car._shoutAt` being in
     // the past (a deadline, not a countdown), so a deadline that never arrives
@@ -1305,6 +1115,11 @@ export class Ambulance {
     const m = car.mesh;
     if (!m || typeof m.add !== 'function') return;
     const A = rzpAssets();
+    if (car.service === 'funeral') {
+      const strip = new THREE.Mesh(A.band,A.gold ??= bandMat(true));
+      (m.userData?.body ?? m).add(strip);
+      return;
+    }
     const g = new THREE.Group();
     const band = new THREE.Mesh(A.band, A.bandMat);
     const bar = new THREE.Mesh(A.bar, A.barMat);
@@ -1380,14 +1195,18 @@ export class Ambulance {
     this._clear(u);
   }
 
-  // The player is driving it. Let go of the record and leave the van alone —
-  // it is his now, beacons and all, exactly as a stolen patrol keeps its lights.
-  // The ONLY difference from _drop is that one line, which is why they are two
-  // names over one body: a reader who cannot see the difference at a glance
-  // will eventually delete the player's car out from under him.
-  _yield(u) { this._clear(u); }
+  // Stop the automated response without removing the player's vehicle.
+  _yield(u) {
+    this._beacons(u.car,false);
+    u.car.rescue = false;
+    this._clear(u);
+  }
 
   _clear(u) {
+    this.calls.interrupt(u);
+    u.hospital = u.path = u.search = u.bypass = null;
+    u.frontier = u.remaining = u.waitForGraph = 0;
+    u.boarding = u.funeral = false;
     u.mode = FREE; u.onCall = false;
     u.car = null; u.edge = null;
     u.speed = 0; u.stuckT = 0; u.bestD = Infinity;
@@ -1403,7 +1222,7 @@ export class Ambulance {
     let near = null, nd = SIREN_R;
     for (let i = 0; i < POOL_N; i++) {
       const u = this._pool[i];
-      if (u.mode !== ROLLING && u.mode !== PULLUP && u.mode !== HOMEWARD) continue;
+      if (u.funeral || (u.mode !== ROLLING && u.mode !== PULLUP && u.mode !== HOMEWARD)) continue;
       const d = dist(u.x - px, u.z - pz);
       if (d < nd) { nd = d; near = u; }
     }
@@ -1461,7 +1280,7 @@ export class Ambulance {
     // about because it happens between two polylines.
     const dEnd = e.len - u.s;
     if (dEnd < look + 10) {
-      const nx = this._pickNext(e, u.tx, u.tz);
+      const nx = u.path?.[0] ?? this._pickNext(e, u.tx, u.tz);
       let ang = Math.PI;                       // nowhere to go → crawl into the U-turn
       if (nx) {
         const dot = e.ldx * nx.fdx + e.ldz * nx.fdz;
@@ -1485,7 +1304,14 @@ export class Ambulance {
     // later while still slowing, and would drive past its own scene for ever.
     // Two ways in — the kerbside radius, and closest approach for everything
     // the carriageway does not reach. See the note on PULLUP_MAX.
-    if (u.mode === ROLLING) {
+    if (u.mode === ROLLING && u.job) {
+      const d = dist(u.x-u.job.p.x,u.z-u.job.p.z);
+      const stop = u.remaining - 7;
+      if (stop < 1 || d<7 || (d<Math.max(22,u.walk+10) && u.stuckT>1.5)) {
+        if (d>Math.max(35,u.walk+18)) { this._drop(u); return; }
+        u.mode = PULLUP;
+      } else tgt = Math.min(tgt,Math.sqrt(2*BRAKE*stop));
+    } else if (u.mode === ROLLING) {
       const dScene = dist(u.x - u.sx, u.z - u.sz);
       if (dScene < u.bestD) u.bestD = dScene;
       if (dScene < ARRIVE_R
@@ -1506,7 +1332,18 @@ export class Ambulance {
       // A van rolling to a call that cannot get there stops being a response
       // and becomes a van going to the hospital; one already going there, or
       // pottering, simply goes. Either way the record reaches a deadline.
-      if (u.mode === ROLLING) this._homeward(u); else this._drop(u);
+      if (u.job && u.mode === ROLLING) {
+        if (dist(u.x-u.sx,u.z-u.sz)<55) this._onScene(u);
+        else {
+          (u.job.blocked ??= new Set()).add(u.edge);
+          this._drop(u);
+        }
+      } else if (u.mode === ROLLING) this._homeward(u);
+      else if (u.job?.loaded && dist(u.x-px,u.z-pz)<120) {
+        // A visible transport waits for a roadblock to clear. It cannot
+        // discard its patient and generate another call in the same lane.
+        u.stuckT = 0;
+      } else this._drop(u);
       return;
     }
 
@@ -1515,10 +1352,22 @@ export class Ambulance {
     // the first hop they are different edges, and comparing the new arc against
     // the old length is how a van runs off the end of a short edge and keeps
     // the overshoot for ever. HOP_MAX bounds it.
+    if (u.path) u.remaining -= u.speed*dt;
+    if (u.hospital && u.mode === HOMEWARD) u.homeTravel += u.speed*dt;
     u.s += u.speed * dt;
     for (let hop = 0; hop < HOP_MAX && u.s >= u.edge.len; hop++) {
       const over = u.s - u.edge.len;
-      const nx = this._pickNext(u.edge, u.tx, u.tz);
+      if (u.hospital && u.mode === HOMEWARD && !u.path.length) {
+        u.s = u.edge.len; u.speed = 0;
+        if (u.frontier < 110) {
+          if (u.job) this.calls.finish(u.job,true);
+          this._drop(u);
+          return;
+        }
+        u.search = hospitalRoute(u.edge.b,u.tx,u.tz);
+        break;
+      }
+      const nx = u.path?.shift() ?? this._pickNext(u.edge, u.tx, u.tz);
       if (!nx) { u.s = u.edge.len; u.speed = 0; break; }   // dead end
       u.edge = nx; u.seg = 0; u.s = over;
     }
@@ -1568,10 +1417,19 @@ export class Ambulance {
     // The player. A wider lateral gate on foot (a pedestrian wanders across a
     // lane; a car holds one) and a bigger standoff, because a van that stops a
     // metre from somebody's shins has not stopped.
-    const wide = pcar ? LAT_GATE : LAT_GATE + 1;
+    const wide = pcar ? LAT_GATE : u.mode===HOMEWARD ? 1.52 : LAT_GATE + 1;
     const rx = px - u.x, rz = pz - u.z;
     const fwd = rx * fx + rz * fz;
-    if (fwd > 0 && fwd < reach && Math.abs(fx * rz - fz * rx) < wide) {
+    const side = fx*rz - fz*rx;
+    if (u.bypass && (fwd < -4 || fwd>16 || u.edge!==u.bypass.edge)) u.bypass = null;
+    if (fwd > 0 && fwd < reach && Math.abs(side) < wide) {
+      // From a standstill, ease across the lane to pass a spectator.
+      if (!pcar && !u.bypass && u.mode===HOMEWARD && u.stuckT>1 && fwd>3 && fwd<13) {
+        const half = Math.max(0,(u.edge.road?.w ?? 6)*.5-1.05);
+        const point = u.laneOff+side;
+        const target = point > 0 ? point-1.86 : point+1.86;
+        if (Math.abs(target)<=half) u.bypass = {edge:u.edge, target};
+      }
       const gap = fwd - (pcar ? 3.9 : 2.4);
       if (gap < PLAYER_GAP) { v = 0; hard = true; }
       else { const fv = (gap - PLAYER_GAP) / 2; if (fv < v) v = fv; }
@@ -1625,9 +1483,10 @@ export class Ambulance {
     // exactly as traffic.js does for its own cars. This file restated the lane
     // offset before kerb parking existed, and the van drove through the row.
     const tr = this.traffic;
-    if (tr?.kerbOf && e.road && tr.kerbOf(e.road) === -e.offSign)
+    if (tr?.kerbOf && e.road && tr.kerbOf(e.road) === -laneSide()*e.offSign)
       offTgt = Math.max(0, Math.min(offTgt, e.road.w / 2 - tr.kerbIntrudes - 0.35 - (u.car?.wid ?? 1.9) / 2));
-    u.laneOff += (offTgt - u.laneOff) * Math.min(1, 3 * dt);
+    const lane = u.bypass?.target ?? laneSide()*offTgt;
+    u.laneOff += (lane - u.laneOff) * Math.min(1, (u.bypass ? 1.7 : 3) * dt);
     const hx = -Math.sin(u.heading), hz = -Math.cos(u.heading);
     u.x = pose.x - hz * u.laneOff;                 // right of heading = (−hz, hx)
     u.z = pose.z + hx * u.laneOff;
@@ -1713,6 +1572,7 @@ export class Ambulance {
    */
   reset() {
     for (let i = 0; i < POOL_N; i++) this._drop(this._pool[i]);
+    this.calls.reset();
     this.units.length = 0;
     this.cars.length = 0;
     this._t = this._now();

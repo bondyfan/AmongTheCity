@@ -72,6 +72,8 @@ class CopBody {
   }
   get headTop() { return this.r.body?.headTop ?? 1.75; }
   get arch() { return this.r.body?.arch?.key ?? 'm30'; }
+  get prone() { return this.r.fist?.mode === 'lie'; }
+  get heading() { return this.r.heading; }
   get police() { return true; }
 }
 
@@ -138,6 +140,16 @@ export class CopTargets {
 
 /** Start what a blow does to officer r at time t (Officers' clock). */
 export function copReact(r, rx, move, ax, az, t) {
+  if (move?.key === 'kick' && r.fist?.mode === 'lie') {
+    r.fist.until = t + 3;
+    if (r.state === 'down') {
+      r.fist.mode = 'dead';
+      r.fist.dead = true;
+      const b = r.body;
+      b?.act?.('hitBack', b.actDur?.('hitBack') ?? 0, 1, 'full', .06, true);
+    }
+    return;
+  }
   r.cuffT = 0;                                 // the hand on your collar lets go
   r.nextShot = 0;                              // and the gun comes up again from nothing
   const role = move?.hit ?? 'hitHead';

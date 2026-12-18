@@ -1006,11 +1006,8 @@ test('somebody standing behind you does not shield the man you are swinging at',
     'the nearest body won even though it was behind the player');
 });
 
-// The dead and the lying are not targets: the ladder is chest-height animation
-// and kicking a body on the tarmac needs a pose and a reason this pass does not
-// have. A corpse that stayed hittable would also be a corpse that could be
-// robbed twice.
-test('a body on the ground is not a target', () => {
+// Ground kicks stop when the victim dies.
+test('a corpse cannot be struck or looted twice', () => {
   const T = town();
   const victim = softened(T, arena(T.walker()), 10);
   const money = purse();
@@ -1428,4 +1425,67 @@ test('a brawler keeps at a player looking at the map, and lets go of one who is 
     stepFight(cb, ctx, 1);
     assert.equal(b.state === 'brawl', stays, `${flag}: the brawler ${stays ? 'gave up' : 'kept fighting'}`);
   }
+});
+
+test('a continuing attack kicks a prone body without a second fall, one death and one pocket',()=>{
+  const T=town(), victim=arena(personWho(T,true)), money=purse();
+  victim.cit=modelled();
+  const hooks=watchHooks(T.peds);
+  const cb=new Combat({peds:T.peds,wallet:money});
+  const ctx=facing(victim);
+  let poseCount=0;
+  ctx.player._cit.kickPose=()=>{poseCount++};
+  rhythm(cb,ctx,1,'heavy');
+  const z=victim.z;
+  assert.equal(victim.hp,68);
+  assert.equal(victim.prone,true);
+  assert.equal(victim.brawl,false);
+  assert.deepEqual(rhythm(cb,ctx,4),['kick','kick','kick','kick']);
+  assert.ok(poseCount>0);
+  assert.equal(victim.state,'dead');
+  assert.equal(victim.z,z);
+  assert.equal(hooks.killed.length,1);
+  assert.equal(money.paid.length,1);
+  assert.equal(cb.crowd.list.length,0);
+});
+
+test('a kick rechecks reach, height, obstacles and the target at contact',()=>{
+  const T=town(), p=arena(personWho(T,false)), cb=new Combat({peds:T.peds});
+  p.cit=modelled();
+  const ctx=facing(p);
+  rhythm(cb,ctx,1,'heavy');
+  const pos=ctx.player.pos;
+  cb.strike();
+  assert.equal(cb.move,'kick');
+  pos.z+=2;
+  stepFight(cb,ctx,.9);
+  assert.equal(p.hp,68);
+  pos.z-=2;
+  ctx.player.y=4;
+  assert.equal(cb._groundTarget(ctx.player),false);
+  ctx.player.y=0;
+  let height;
+  cb.impacts={ melee(pl,x,z,m,target,foot) { height=foot.y; return true; } };
+  rhythm(cb,ctx,1);
+  assert.ok(height<.4);
+  assert.equal(p.hp,68);
+  p.carried=true;
+  assert.equal(cb._groundTarget(ctx.player),false);
+});
+
+test('a defensive pedestrian blocks from the front without claiming self-defence',async()=>{
+  const {responseOf}=await import('../js/fightmoves.js');
+  const T=town(), p=arena(personWho(T,false)), cb=new Combat({peds:T.peds});
+  p.cit=modelled();
+  p.pid=0;
+  while(responseOf(p.pid,'m30',88)!=='guard') p.pid++;
+  const ctx=facing(p);
+  rhythm(cb,ctx,1);
+  assert.equal(p.brawl,false);
+  assert.equal(p.hp,88);
+  rhythm(cb,ctx,1);
+  assert.equal(p.hp,88);
+  stepFight(cb,ctx,2.1);
+  assert.equal(p.state,'walk');
+  assert.ok(p.calm>0);
 });

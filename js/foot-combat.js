@@ -89,8 +89,17 @@ export class FootCombat {
     return !!trace(this.world,origin,dir,length,this.cars());
   }
 
-  melee(player,dx,dz,move,person) {
+  melee(player,dx,dz,move,person,foot = null) {
     const o = chest(player), cars = this.cars();
+    if (foot) {
+      o.y = player.y + .68;
+      const {dir,length} = segment(o,foot);
+      const obstruction = trace(this.world,o,dir,length,cars);
+      if (!obstruction) return false;
+      this.stats.blows++;
+      this.surface(obstruction,'melee',20);
+      return true;
+    }
     let hit = trace(this.world,o,{x:dx,y:0,z:dz},move.reach,cars);
     if (person) {
       const target = { x:person.x, y:(person.mesh?.position.y ?? player.y)+1.35, z:person.z };

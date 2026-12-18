@@ -1628,6 +1628,7 @@ export class Pedestrians {
     // --- walk / ragdoll ---
     this.crossers.length = 0;
     for (const p of this.peds) {
+      if (p.carried) continue;
       if (p.hitCd > 0) p.hitCd -= dt;
       // 'held' before everything, because it is the one state this file does
       // NOT drive: no arc, no facing, no animate. See hold().
@@ -2277,7 +2278,7 @@ export class Pedestrians {
     //    generation left behind) — no slot, own rules
     for (let i = this.peds.length - 1; i >= 0; i--) {
       const p = this.peds[i];
-      if (!p.free) continue;
+      if (!p.free || p.rescueCase) continue;
       if (p.state === 'dead') {
         if (p.deadT <= 0 && this._hidden(p.x, p.z, fx, fz)) this._drop(i);
         continue;
@@ -2565,7 +2566,7 @@ export class Pedestrians {
   _hitPass() {
     const pc = this.playerCar, cars = this.cars;
     for (const p of this.peds) {
-      if (p.hitCd > 0 || p.state === 'rag') continue;
+      if (p.carried || p.hitCd > 0 || p.state === 'rag') continue;
       if (pc && this._carHit(pc, p)) continue;
       if (cars) for (const c of cars) {
         if (c === pc) continue;
@@ -2676,7 +2677,7 @@ export class Pedestrians {
    * weapon's job, and js/combat.js has an absolute deadline of its own for it.
    */
   hurt(p, blow) {
-    if (!p || !blow || !p.mesh) return false;
+    if (!p || !blow || !p.mesh || p.carried) return false;
     // Being hit ends a mugging: the hands come down before the body does.
     if (p.state === 'held') this.hold(p, false);
 
@@ -2702,7 +2703,14 @@ export class Pedestrians {
     // A fist that floors somebody with a modelled body: the fight plays the
     // fall from a recording (js/fightpeds.js), so the body is taken out of the
     // crowd's hands here, upright, instead of being thrown.
-    if (blow.ko === true && (p.dead || blow.down === true) && blow.launch !== true && p.state !== 'rag' && p.state !== 'dead') {
+    if (blow.move === 'kick' && (p.state === 'ko' || p.state === 'down')) {
+      // A grounded hit cannot replay the fall or launch the body upright.
+      p.hitCd = HIT_COOLDOWN;
+      if (p.state === 'down') {
+        if (p.dead) this._corpse(p, p.x, p.z);
+        else p.downT = 3.2;
+      }
+    } else if (blow.ko === true && (p.dead || blow.down === true) && blow.launch !== true && p.state !== 'rag' && p.state !== 'dead') {
       this._knockOut(p);
       p.hitCd = HIT_COOLDOWN;
     } else if (p.dead || blow.launch === true) {
@@ -2758,6 +2766,7 @@ export class Pedestrians {
     const s = Number.isFinite(spin) ? spin : 0;
     p.avx = s * (Math.random() * 1.4 - 0.7);
     p.avz = s * (Math.random() * 1.4 - 0.7);
+    p.brawl = p.prone = false;
     p.state = 'rag';
     p.bounced = false;
     p.cit?.actStop?.();                          // a recorded fall the fight left on it
@@ -2843,8 +2852,9 @@ export class Pedestrians {
   // once, slide out flat; then lie stunned (get up, flee) or stay a corpse
   _ragStep(p, dt) {
     const m = p.mesh;
+    if (p.rescueCase && (p.state === 'dead' || p.state === 'down')) return;
     if (p.state === 'down') {                    // stunned, face in the gutter
-      if ((p.downT -= dt) <= 0) this._getUp(p);
+      if ((p.downT -= dt) <= 0) { p.cit?.actStop?.(); this._getUp(p); }
       return;
     }
     if (p.state === 'dead') {
@@ -2931,6 +2941,7 @@ export class Pedestrians {
   _knockOut(p) {
     if (p.state === 'held') this.hold(p, false);
     this._release(p);
+    p.prone = false;
     p.state = 'ko';
     p.speed = 0; p.vx = p.vy = p.vz = 0; p.y = 0; p.lieY = 0;
     p.mesh.rotation.set(0, p.heading, 0);
@@ -2973,6 +2984,11 @@ export class Pedestrians {
     p.mesh.position.set(p.x, this._gy(p.x, p.z), p.z);
     this._corpse(p, bx, bz);
     return true;
+  }
+
+  transfer(p) {
+    const i = this.peds.indexOf(p);
+    if (i >= 0 && p.free) this._drop(i);
   }
 
   /** A stain on the ground at (x, z), `size` metres (a split lip is 0.45). */
