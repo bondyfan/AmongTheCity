@@ -33,19 +33,19 @@ export class WeaponSounds {
     const name = gun.auto ? (cycle ? 's30_cycle' : 's30_fire') : 'p12_fire';
     const level = gun.auto ? (cycle ? .90 : .61) : .68;
     const rate = jitter();
-    spatialCue(name, level, rate, x,z, 12,420, () => gunshotAt(x,z,level), true);
+    spatialCue(name, level, rate, x,z, 12,420, () => gunshotAt(x,z,level,true), true);
     // Early wall reflection. The street reverb and air loss are in spatialCue.
     if (inside) handCue(name, level*.19, rate*.93, null, .041);
   }
 }
 
 export function strikeSound(hit, melee) {
-  const {point:{x,z},material} = hit;
+  const {point:{x,y,z},material} = hit;
   const [name, level, rate] = hit.puncture ? ['hit_flat', .62, 1]
     : impacts[material] ?? impacts.concrete;
-  if (hit.puncture) spatialCue('tyre_leak',1.25,.79*jitter(),x,z,7,65);
+  if (hit.puncture) spatialCue('tyre_leak',1.25,.79*jitter(),x,z,7,65,null,false,y);
   const vol = level*(melee ? .53 : 1);
-  spatialCue(name,vol,rate*jitter(),x,z,8,145,() => bulletHitAt(x,z,material === 'metal',vol));
+  spatialCue(name,vol,rate*jitter(),x,z,8,145,() => bulletHitAt(x,z,material === 'metal',vol,y),false,y);
 }
 
 // A short click for the safety, empty chamber and offline reload fallback.

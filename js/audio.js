@@ -37,6 +37,7 @@ let volume = 1;      // remembered so setVolume() before initAudio() sticks
 // the way round them for sources INSIDE the car (dialogue, radio), and it
 // carries the volume too, so volume 0 is silence whichever way a sound went.
 let cabinLp = null, cabinShelf = null, dry = null, cabinK = -1;
+let exterior = null, streetGain = null, room = null;
 const buffers = new Map();   // name → AudioBuffer, or null = known missing
 const loading = new Map();   // name → in-flight fetch+decode Promise
 
@@ -52,6 +53,14 @@ export function initAudio() {
     cabinShelf = ctx.createBiquadFilter();
     cabinShelf.type = 'lowshelf'; cabinShelf.frequency.value = 150; cabinShelf.gain.value = 0;
     master.connect(cabinLp); cabinLp.connect(cabinShelf); cabinShelf.connect(ctx.destination);
+    // Only the outside world crosses the building envelope. Leave the master,
+    // the cabin, speech, local foley and music exactly where they are.
+    exterior = ctx.createBiquadFilter();
+    exterior.type = 'lowpass';
+    exterior.Q.value = -3; // Web Audio lowpass Q is in dB
+    exterior.frequency.value = ctx.sampleRate / 2;
+    streetGain = ctx.createGain();
+    exterior.connect(streetGain); streetGain.connect(master);
     dry = ctx.createGain();
     dry.gain.value = volume;
     dry.connect(ctx.destination);
@@ -78,7 +87,7 @@ export function setVolume(v) {
 /** Media must connect synchronously during the gesture, even while resume() is pending. */
 export function audioGraph(allowResuming = false) {
   return ctx && (ctx.state === 'running' || (allowResuming && ctx.state !== 'closed'))
-    ? { ctx, master, dry } : null;
+    ? { ctx, master, dry, exterior } : null;
 }
 const CABIN = { open: 20000, shut: 1700, shelf: 1.5 };   // Hz, Hz, dB at 150 Hz
 /** 0 = outside, 1 = in the driver's seat with the doors shut. */
@@ -136,7 +145,8 @@ export function sfxOr(name, alt, vol = 1, rate = 1) {
 // network. Everything else passes straight through.
 function playSample(name, buf, vol, rate) {
   if (name === 'heli_start') heliXfEnd = ctx.currentTime + buf.duration / (rate || 1);
-  playBuffer(buf, vol, rate);
+  const outside = name === 'train_pass' || name === 'train_horn' || name === 'train_doors' || name === 'station_bell';
+  playBuffer(buf, vol, rate, outside ? exterior : master);
 }
 
 // One fetch+decode per name for the whole session, shared by sfx() and the
@@ -219,7 +229,7 @@ function hornLegacy(scale = 1, x, z) {
   const vol = scale * (angry ? 0.75 : 0.6) * (0.88 + Math.random() * 0.24);
   if (x === undefined) { sfx(name, vol); return; }
   playAt(name, vol, 1, x, z, HORN_REF, HORN_MAX,
-    () => fallback(name, gainAt(vol, x, z, HORN_MAX)));
+    () => hornBeep(name, gainAt(vol, x, z, HORN_MAX), exterior));
 }
 
 // One positioned sample through js/spatialsfx.js's voice pool, fetched on the
@@ -230,17 +240,22 @@ let spatial = null, gunfire = null;
 function spat() {
   if (!spatial && ctx && ctx.state === 'running') {
     spatial = createSpatial(ctx, master, verbBus);
-    if (lisSet) spatial.listener(lisX, lisZ, lisDx, lisDz);
+    if (lisSet) spatial.listener(lisX, lisZ, lisDx, lisDz, room);
   }
   return spatial;
 }
 function playAt(name, vol, rate, x, z, ref, maxD, alt) {
   const sp = spat();
   if (!sp) return;
+  // Panel doors are operated by the listener, often exactly on the
+  // footprint boundary. A horn or bird can be directly above that footprint.
+  const street = name.includes('horn') || name === 'traffic_pass' || name === 'siren_far'
+    || name === 'tyre_touchdown' || name.startsWith('birds_takeoff') || name.startsWith('pole_');
+  const place = street ? 'street' : (name === 'door_open' || name === 'door_close') ? 'local' : null;
   const buf = buffers.get(name);
-  if (buf) { sp.play(buf, vol, rate, x, z, ref, maxD); return; }
+  if (buf) { sp.play(buf, vol, rate, x, z, ref, maxD, place); return; }
   if (buf === null) { alt?.(); return; }
-  loadBuffer(name).then(b => { if (b) sp.play(b, vol, rate, x, z, ref, maxD); else alt?.(); });
+  loadBuffer(name).then(b => { if (b) sp.play(b, vol, rate, x, z, ref, maxD, place); else alt?.(); });
 }
 /** How many positioned voices are sounding (tests, the dev overlay). */
 export function spatialBusy() { return spatial ? spatial.busy() : 0; }
@@ -265,14 +280,22 @@ let lisX = 0, lisZ = 0, lisSet = false;
 let lisDx = 0, lisDz = -1;
 const sfxLast = new Map();     // name → ctx.currentTime of last cooldown play
 
-export function setListener(x, z, dx, dz) {
+export function setListener(x, z, dx, dz, nextRoom = null) {
+  if (ctx && room !== nextRoom) {
+    // Smooth from the actual current values, including a reversal halfway
+    // through a door. The filter opens fully at Nyquist outside.
+    const t = ctx.currentTime;
+    if (room?.gain !== nextRoom?.gain) streetGain.gain.setTargetAtTime(nextRoom?.gain ?? 1, t, 0.055);
+    if (room?.hz !== nextRoom?.hz) exterior.frequency.setTargetAtTime(nextRoom?.hz ?? ctx.sampleRate / 2, t, 0.04);
+    room = nextRoom;
+  }
   lisX = x; lisZ = z; lisSet = true;
   if (dx !== undefined) {
     const L = Math.hypot(dx, dz) || 1;
     lisDx = dx / L; lisDz = dz / L;
   }
   // the sounding positioned voices follow the ears (turn, walk, drive away)
-  spatial?.listener(lisX, lisZ, lisDx, lisDz);
+  spatial?.listener(lisX, lisZ, lisDx, lisDz, room);
   gunfire?.listener(lisX, lisZ, lisDx, lisDz);
 }
 
@@ -314,13 +337,13 @@ export function sfxAt(name, vol, x, z, maxDist = 260, cooldown = 0, rate = 1) {
   playAt(name, vol, rate, x, z, REF, maxDist, () => fallback(name, g));
 }
 
-function playBuffer(buf, vol, rate = 1) {
+function playBuffer(buf, vol, rate = 1, out = master) {
   const src = ctx.createBufferSource();
   src.buffer = buf;
   if (rate !== 1) src.playbackRate.value = rate;
   const g = ctx.createGain();
   g.gain.value = vol;
-  src.connect(g); g.connect(master);
+  src.connect(g); g.connect(out);
   src.onended = () => { src.disconnect(); g.disconnect(); };
   src.start();
 }
@@ -357,7 +380,7 @@ function doorThunk(name, vol) {
 // "beep". Distance is faked the way distance actually works: the far horn
 // loses its top end to a lowpass and most of its level, the angry one holds
 // longer and stays bright.
-function hornBeep(name, vol) {
+function hornBeep(name, vol, out = master) {
   const t = ctx.currentTime;
   const far = name === 'horn_far';
   const dur = name === 'horn_angry' ? 0.85 : 0.3;
@@ -371,7 +394,7 @@ function hornBeep(name, vol) {
   g.gain.linearRampToValueAtTime(peak, t + 0.012);   // hard attack — horns bark
   g.gain.setValueAtTime(peak, t + dur);
   g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.06);
-  a.connect(f); b.connect(f); f.connect(g); g.connect(master);
+  a.connect(f); b.connect(f); f.connect(g); g.connect(out);
   a.start(t); b.start(t); a.stop(t + dur + 0.08); b.stop(t + dur + 0.08);
   b.onended = () => { a.disconnect(); b.disconnect(); f.disconnect(); g.disconnect(); };
 }
@@ -633,7 +656,7 @@ export function ambientStop() {
   }, AMB.fadeOut * 1000 + 250);
 }
 
-// graph: buffer(loop) → lowpass(duck) → gain(duck) → master
+// graph: buffer(loop) → lowpass(duck) → gain(duck) → exterior → master
 function ambBuild() {
   if (!ctx || ctx.state !== 'running' || amb || ambPending || !ambWant) return;
   ambPending = true;
@@ -649,7 +672,7 @@ function ambBuild() {
     lp.type = 'lowpass'; lp.frequency.value = ambCut(); lp.Q.value = 0.4;
     const gain = ctx.createGain();
     gain.gain.value = 0;            // fade in — a bed that snaps on is a cue
-    src.connect(lp); lp.connect(gain); gain.connect(master);
+    src.connect(lp); lp.connect(gain); gain.connect(exterior);
     // start at a random point in the loop so two sessions (or a stop/start)
     // never hear the same ten seconds in the same order
     src.start(t, Math.random() * buf.duration);
@@ -1119,7 +1142,7 @@ function buildPiston(P, id, dest = master) {
   out.connect(dest);
 
   const e = {
-    ev: 0, P, out, osc, kOsc, drive, fb, damp, lp, inBp, inGain, kLevel,
+    ev: 0, P, out, dest, osc, kOsc, drive, fb, damp, lp, inBp, inGain, kLevel,
     jCents, jAM,
     // level compensation: WebAudio normalizes a PeriodicWave to ±1, so a
     // spiky diesel pulse ends up far quieter in RMS than a smooth six. Undo
@@ -1242,7 +1265,7 @@ function engineStopGraph(e) {
 // Overrun backfire — bmw only. Off a big throttle at revs, unburnt mixture
 // lights in the pipe: a few short cracks at irregular spacing. Allocated on
 // the spot because it fires maybe once a minute, never per frame.
-function exhaustPop(t0, level) {
+function exhaustPop(t0, level, dest) {
   const src = ctx.createBufferSource();
   src.buffer = noiseBuffer(); src.loop = true;
   const bp = ctx.createBiquadFilter();
@@ -1251,7 +1274,7 @@ function exhaustPop(t0, level) {
   g.gain.setValueAtTime(0.0001, t0);
   g.gain.linearRampToValueAtTime(level, t0 + 0.0015);   // a crack, not a swell
   g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.07);
-  src.connect(bp); bp.connect(g); g.connect(master);
+  src.connect(bp); bp.connect(g); g.connect(dest);
   src.start(t0, Math.random()); src.stop(t0 + 0.09);
   src.onended = () => { src.disconnect(); bp.disconnect(); g.disconnect(); };
 }
@@ -1391,7 +1414,7 @@ function engineStep(eng, speedMS, throttle01) {
     const n = 2 + ((Math.random() * 4) | 0);
     let at = t + 0.03;
     for (let i = 0; i < n; i++) {
-      exhaustPop(at, 0.15 + Math.random() * 0.2);
+      exhaustPop(at, 0.15 + Math.random() * 0.2, eng.dest);
       at += 0.04 + Math.random() * 0.12;
     }
   }
@@ -1496,7 +1519,7 @@ export function nearbyTrafficHum(nCars, avgDist) {
     lp.type = 'lowpass'; lp.frequency.value = HUM.cutLo; lp.Q.value = 0.9;
     const gain = ctx.createGain();
     gain.gain.value = 0;
-    src.connect(lp); lp.connect(gain); gain.connect(master);
+    src.connect(lp); lp.connect(gain); gain.connect(exterior);
     src.start(ctx.currentTime, Math.random());
     hum = { src, lp, gain };
   }
@@ -1869,7 +1892,7 @@ export function warmSounds(names) {
   if (ctx) for (const name of names) loadBuffer(name);
 }
 
-export function spatialCue(name, vol, rate, x, z, ref, range, fallback, shot = false) {
+export function spatialCue(name, vol, rate, x, z, ref, range, fallback, shot = false, y) {
   if (!ctx || ctx.state !== 'running') return;
   const buf = buffers.get(name);
   if (!buf) { loadBuffer(name); fallback?.(); return; }
@@ -1879,7 +1902,7 @@ export function spatialCue(name, vol, rate, x, z, ref, range, fallback, shot = f
     gunfire = createSpatial(ctx, master, verbBus);
     if (lisSet) gunfire.listener(lisX, lisZ, lisDx, lisDz);
   }
-  (shot ? gunfire : spat()).play(buf, vol, rate, x, z, ref, range);
+  (shot ? gunfire : spat()).play(buf, vol, rate, x, z, ref, range, null, y);
 }
 
 // Local mechanical foley. Keep a handle only for the current gesture.
@@ -1906,8 +1929,9 @@ export function handCue(name, vol, rate, fallback, delay = 0) {
 // so the crack's lowpass closes with distance and what is left is a flat pop.
 // gainAt() gives the same 1/r law every other positioned cue uses.
 let _shotCd = 0;
-export function gunshotAt(x, z, vol = 1) {
+export function gunshotAt(x, z, vol = 1, own = false) {
   if (!ctx || ctx.state !== 'running') return;
+  const out = own || room?.inside(x, null, z) ? master : exterior;
   const g0 = gainAt(vol, x, z, 420);
   if (g0 < 0.01) return;
   const t = ctx.currentTime;
@@ -1924,7 +1948,7 @@ export function gunshotAt(x, z, vol = 1) {
   g.gain.setValueAtTime(0.0001, t);
   g.gain.exponentialRampToValueAtTime(0.95 * g0, t + 0.002);
   g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16 + Math.min(0.5, d * 0.004));
-  src.connect(lp); lp.connect(g); g.connect(master);
+  src.connect(lp); lp.connect(g); g.connect(out);
   src.start(t, Math.random() * 0.6, 0.8);
   src.stop(t + 0.75);
   src.onended = () => { src.disconnect(); lp.disconnect(); g.disconnect(); };
@@ -1936,15 +1960,16 @@ export function gunshotAt(x, z, vol = 1) {
   og.gain.setValueAtTime(0.0001, t);
   og.gain.exponentialRampToValueAtTime(0.55 * g0, t + 0.004);
   og.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
-  osc.connect(og); og.connect(master);
+  osc.connect(og); og.connect(out);
   osc.start(t); osc.stop(t + 0.18);
   osc.onended = () => { osc.disconnect(); og.disconnect(); };
 }
 
 // A round arriving. `metal` is a hit on a car body: a short bright ping with a
 // clank under it. Anything else is a dull slap of masonry or tarmac.
-export function bulletHitAt(x, z, metal = false, vol = 1) {
+export function bulletHitAt(x, z, metal = false, vol = 1, y) {
   if (!ctx || ctx.state !== 'running') return;
+  const out = room?.inside(x, y, z) ? master : exterior;
   const g0 = gainAt(vol, x, z, 160);
   if (g0 < 0.01) return;
   const t = ctx.currentTime;
@@ -1958,7 +1983,7 @@ export function bulletHitAt(x, z, metal = false, vol = 1) {
   g.gain.setValueAtTime(0.0001, t);
   g.gain.exponentialRampToValueAtTime((metal ? 0.6 : 0.45) * g0, t + 0.002);
   g.gain.exponentialRampToValueAtTime(0.0001, t + (metal ? 0.22 : 0.09));
-  src.connect(bp); bp.connect(g); g.connect(master);
+  src.connect(bp); bp.connect(g); g.connect(out);
   src.start(t, Math.random() * 0.6, 0.3);
   src.stop(t + 0.25);
   src.onended = () => { src.disconnect(); bp.disconnect(); g.disconnect(); };
@@ -2296,7 +2321,7 @@ function voicePool() {
     lp.type = 'lowpass'; lp.frequency.value = VOICE_LP[1]; lp.Q.value = 0.5;
     const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
     gain.connect(lp);
-    if (pan) { lp.connect(pan); pan.connect(master); } else lp.connect(master);
+    if (pan) { lp.connect(pan); pan.connect(exterior); } else lp.connect(exterior);
     voices.push({ gain, lp, pan, dest: gain, id: null, kind: null, e: null });
   }
   return voices;

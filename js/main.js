@@ -50,6 +50,7 @@ import { initAudio, audioGraph, sfx, sfxOr, sfxAt, setListener, setVolume,
   heliStart, heliStop, heliSet, jetStart, jetStop, jetSet,
   windStart, windStop, windSet, windLoad,
   ambientStart, nearbyTrafficHum } from './audio.js';
+import { listenerProbe } from './indoor-audio.js';
 import { carStart, carStop, carDrive, carAudioFrame, carAudioState, carHorn } from './caraudio.js';
 import { CarRadio } from './carradio.js';
 import { radioHud } from './radiohud.js';
@@ -480,6 +481,7 @@ const _farEdge = [0, 0, 0, 0];
 const _overVltava = (x, z) => { const l = poolLevelAt(x, z); return l !== null && world.terrain.heightAt(x, z) < l - 0.5; };
 const openness = new Openness();  // how open the view is here (js/openness.js)
 const _earDir = new THREE.Vector3();
+const soundAt = listenerProbe();
 const _voiceCars = [];            // reused every frame — the pool never keeps it
 const _noTrams = [];
 const VOICE_SCAN2 = 140 * 140;    // m² — wider than the pool's own 95 m cutoff,
@@ -4315,7 +4317,9 @@ function stepGame(dt) {
   // at full volume regardless of distance.
   const ears = game.car ?? game.heli ?? game.jet ?? player.pos;
   camera.getWorldDirection(_earDir);
-  setListener(ears.x, ears.z, _earDir.x, _earDir.z);
+  const onFoot = ears === player.pos && !trains?.riding && !journey?.aboard && !flightNow()?.aboard;
+  setListener(ears.x, ears.z, _earDir.x, _earDir.z,
+    soundAt(onFoot ? world : null, ears.x, player.y, ears.z, performance.now()));
   if (radio.car) {
     if (game.heli || game.jet || vitals.down() || arrest || storyOver) radio.stop();
     else radio.frame(game.car, fpView, camera.position, player.pos, _earDir, doorOpen(radio.car));

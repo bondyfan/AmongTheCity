@@ -104,7 +104,7 @@ export function pickVoice(voices, g) {
 export function createSpatial(ctx, out, verb) {
   const voices = [];
   const L = { x: 0, z: 0, fx: 0, fz: -1, set: false };
-  let lastT = -1;
+  let lastT = -1, room = null;
 
   function build() {
     for (let i = 0; i < VOICES; i++) {
@@ -121,14 +121,25 @@ export function createSpatial(ctx, out, verb) {
     }
   }
 
+  // Check a stationary source once per listener probe. Apply the wall
+  // before the reverb send as well, so the echo cannot bypass the wall.
+  function obstructed(place, x, y, z) {
+    return room && (place === 'street' || (place !== 'local' && !room.inside(x, y, z)));
+  }
+
   // Aim one voice at its source from where the ears are now. `snap` sets the
   // values outright (a new sound must not slide in from the last one's side).
   function aim(v, t, snap) {
     const dx = v.x - L.x, dz = v.z - L.z;
     const d = L.set ? Math.sqrt(dx * dx + dz * dz) : 0;
-    const gain = distanceGain(d, v.ref, v.maxD);
+    if (v.room !== room) {
+      v.room = room;
+      v.outside = obstructed(v.place, v.x, v.y, v.z);
+    }
+    const gain = distanceGain(d, v.ref, v.maxD) * (v.outside ? room.gain : 1);
     v.level = gain * v.vol;               // how loud it is at the ear, for stealing
-    const f = airCutoff(d, v.maxD, L.set ? behindness(dx, dz, L.fx, L.fz) : 0);
+    const air = airCutoff(d, v.maxD, L.set ? behindness(dx, dz, L.fx, L.fz) : 0);
+    const f = v.outside ? Math.min(air, room.hz) : air;
     const p = L.set ? panFor(dx, dz, L.fx, L.fz) : 0;
     const w = wetFor(d, v.maxD);
     if (snap) {
@@ -147,12 +158,13 @@ export function createSpatial(ctx, out, verb) {
 
   function release(v, src) {
     if (v.src !== src) return;           // already stolen by a newer sound
-    v.src = null; v.env = null; v.busy = false; v.level = 0;
+    v.src = null; v.env = null; v.room = null; v.busy = false; v.level = 0;
   }
 
   return {
     /** Where the ears are and which way they face (unit or not). Cheap; call every step. */
-    listener(x, z, fx, fz) {
+    listener(x, z, fx, fz, nextRoom = null) {
+      room = nextRoom;
       L.x = x; L.z = z; L.set = true;
       if (fx !== undefined) {
         const n = Math.sqrt(fx * fx + fz * fz) || 1;
@@ -169,11 +181,12 @@ export function createSpatial(ctx, out, verb) {
      * `ref` its close radius and `maxD` its range. Returns false when it was
      * dropped (out of range, or every voice busy with something louder).
      */
-    play(buf, vol, rate, x, z, ref, maxD) {
+    play(buf, vol, rate, x, z, ref, maxD, place = null, y) {
       if (!voices.length) build();
       const dx = x - L.x, dz = z - L.z;
       const d = L.set ? Math.sqrt(dx * dx + dz * dz) : 0;
-      const g0 = distanceGain(d, ref, maxD) * vol;
+      const outside = obstructed(place, x, y, z);
+      const g0 = distanceGain(d, ref, maxD) * vol * (outside ? room.gain : 1);
       if (g0 < 0.004) return false;
       const i = pickVoice(voices, g0);
       if (i < 0) return false;
@@ -191,6 +204,7 @@ export function createSpatial(ctx, out, verb) {
       env.gain.value = vol;
       src.connect(env); env.connect(v.g);
       v.src = src; v.env = env; v.busy = true;
+      v.place = place; v.y = y; v.room = room; v.outside = outside;
       v.x = x; v.z = z; v.ref = ref; v.maxD = maxD; v.vol = vol;
       aim(v, t, true);
       src.onended = () => { src.disconnect(); env.disconnect(); release(v, src); };

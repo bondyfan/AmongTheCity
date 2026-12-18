@@ -118,3 +118,29 @@ test('the budget: never more than VOICES at once, and a far horn does not steal 
   assert.equal(sp.busy(), VOICES);
   assert.equal(sp.play({}, 0.7, 1, 400, 0, 5, 220), false, 'out of range is never played');
 });
+
+test('entering and leaving attenuates existing street voices, never a local cue on the same floor', () => {
+  const { ctx } = fakeCtx();
+  const sp = createSpatial(ctx, new Node(), () => new Node());
+  const room = { gain: 0.12, hz: 420, inside: (x, y, z) => x < 5 && (y == null || y < 3) };
+  sp.listener(0, 0, 0, -1);
+  sp.play({}, 1, 1, 10, 0, 10, 220);
+  const before = sp.state()[0];
+  ctx.currentTime += 0.1;
+  sp.listener(0, 0, 0, -1, room);
+  sp.play({}, 1, 1, 0, 0, 10, 220, null, 1.5);
+  sp.play({}, 1, 1, 0, 0, 10, 220, 'street');
+  sp.play({}, 1, 1, 0, 0, 10, 220, null, 4.5);
+  sp.play({}, 1, 1, 10, 0, 10, 220, 'local');
+  const [outside, local, horn, above, door] = sp.state();
+  assert.equal(door.gain, before.gain);
+  assert.equal(outside.gain, before.gain * room.gain);
+  assert.equal(outside.cutoff, room.hz);
+  assert.equal(local.gain, 1);
+  assert.ok(local.cutoff > 15000);
+  assert.equal(horn.gain, room.gain);
+  assert.equal(above.gain, room.gain);
+  ctx.currentTime += 0.1;
+  sp.listener(0, 0, 0, -1);
+  assert.deepEqual(sp.state()[0], before);
+});

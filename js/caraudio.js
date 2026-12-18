@@ -53,7 +53,9 @@ function boot() {
       { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
     const out = g.ctx.createGain();
     out.gain.value = OUT_GAIN;
-    node.connect(out); out.connect(g.master);
+    // On foot the worklet carries the traffic. Entering a vehicle clears
+    // the building probe before the player's drivetrain can sound.
+    node.connect(out); out.connect(g.exterior);
     voices = new CarVoices((m) => node.port.postMessage(m));
     setCrashSynth((k) => { if (stage !== 2 || forceOld) return false; voices.hit(k); return true; });
     stage = 2;
