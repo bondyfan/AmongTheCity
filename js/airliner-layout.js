@@ -161,10 +161,10 @@ export const SEATS = (() => {
 // the row's own z. The brief's 0.53 m window pitch cannot hold one window per
 // 0.76 m row, so the pitch follows the seats: every row sees its own window.
 export const WINDOW = {
-  width: 0.23, // along z
-  height: 0.33, // up the wall
+  width: 0.37, // along z
+  height: 0.48, // up the wall
   centreAbove: 1.15, // of the floor
-  radius: 0.05, // the corners are rounded to this, approximately
+  radius: 0.145, // the corners are rounded to this, approximately
 };
 
 // ---- the L1 door and the galley ------------------------------------------

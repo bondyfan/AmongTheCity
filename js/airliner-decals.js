@@ -14,6 +14,7 @@ import { PAINT } from './airliner-geom.js';
 
 // Where each drawing sits on the atlas, as uv rectangles [u0, u1, v0, v1]. The
 // registration takes the top strip, the wave the lower-left square.
+const UV_NAME = [0,1,.51,.73];
 const UV_REG = [0, 1, 0.75, 1];
 const UV_WAVE = [0, 0.5, 0, 0.5];
 
@@ -29,6 +30,8 @@ export function makeAtlas() {
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.fillText('OK-ATC', 256, 64);
+  g.font = 'italic 900 90px Arial';
+  g.fillText('ATC AIR', 256, 199);
   // the wave: three white strokes in the lower-left square (canvas y 256..512)
   g.strokeStyle = '#ffffff';
   g.lineWidth = 26;
@@ -78,6 +81,10 @@ export function decalGeometry() {
   const yReg = 3.82, zReg = 9.2;
   parts.push(plane([skinX(zReg, yReg), yReg, zReg], [0, 0, -1], [0, 1, 0], 3.6, 0.5, UV_REG));
   parts.push(plane([-skinX(zReg, yReg), yReg, zReg], [0, 0, 1], [0, 1, 0], 3.6, 0.5, UV_REG));
+  for(const s of [-1,1]) {
+    const y=3.33, z=-8.65;
+    parts.push(plane([s*skinX(z,y),y,z],[0,0,-s],[0,1,0],5.9,1.08,UV_NAME));
+  }
   // registration under the left wing, reading along the span
   parts.push(plane([-8.0, TOP(8.0) - 0.3, 3.1], [1, 0, 0], [0, 0, 1], 2.4, 0.4, UV_REG));
   // the wave on the fin, both sides

@@ -16,7 +16,6 @@ const gateAt = (r) => 'gate ' + r.gate;
 
 export const lines = {
   sold: (t, r) => `Tady je vaše palubní vstupenka. Let ${t.no} ${toward(r)} přes Dubaj, sedadlo ${t.seat} u okna, gate ${t.gate}. Nástup začne za chvíli, pokračujte bezpečnostní kontrolou. Šťastnou cestu!`,
-  soldThrough: (t, r) => `Odbaveno. Let ${t.no} ${toward(r)} přes Dubaj, sedadlo ${t.seat}. Nástup právě probíhá, provedu vás kontrolou rovnou k letadlu.`,
   haveTicket: (t) => `Letenku už máte: ${t.no}, sedadlo ${t.seat}, gate ${t.gate}.`,
   noMoney: (fare) => `Letenka stojí ${kc(fare)}. Tolik u sebe nemáte.`,
   storyFirst: 'Dokud hraješ příběh, letenky neprodáváme. Poletíš, až ho dohraješ, nebo když začneš hru v Praze.',
@@ -30,11 +29,10 @@ export const lines = {
   boarding: 'Děkuji, příjemný let. Letadlo stojí na odstavné ploše vpravo, jděte po chodníku ke schůdkům.',
   welcome: (t) => `Dobrý den, vítejte na palubě. Sedadlo ${t.seat} je ve čtrnácté řadě vlevo u okna.`,
   stayBelted: 'Prosím zůstaňte sedět s připoutaným pásem, dokud letadlo nezastaví.',
-  aboard: (r) => `Dámy a pánové, tady kapitán. Vítejte na palubě letu ${r.no} ${toward(r)} s mezipřistáním v Dubaji. Zavíráme dveře, připoutejte se prosím.`,
+  aboard: (r) => `Dámy a pánové, tady kapitán. Vítejte na palubě letu ${r.no} ${toward(r)} přes Dubaj. Zavíráme dveře, zůstaňte prosím připoutaní.`,
   taxi: 'Posádko, připravte kabinu ke vzletu.',
-  climbing: (r) => `Tady opět kapitán. Stoupáme do letové hladiny tři sta padesát. Do Dubaje poletíme necelých šest hodin, celá cesta potrvá asi ${Math.round(r.hours)} hodin.`,
+  climbing: (r) => `Tady opět kapitán. Stoupáme do letové hladiny tři sta padesát. Za necelých šest hodin poletíme nad Dubají, celá cesta potrvá asi ${Math.round(r.hours)} hodin.`,
   cruise: (r) => `Let ${r.no} · přes ${r.via}`,
-  stop: () => 'Mezipřistání, doplnění paliva a výměna posádky. Za necelou hodinu letíme dál.',
   approach: (r, dest) => (dest?.placeholder ? 'Přiblížení. Mahé se zatím staví, přistáváme proto zástupně v Pardubicích.'
     : `Přiblížení na letiště ${r.to === 'SEZ' ? 'Seychelles International' : r.to === 'PRG' ? 'Václava Havla Praha' : 'Pardubice'}.`),
   landing: (r, arr, placeholder) => `Dámy a pánové, za několik minut přistaneme ${placeholder ? 'zástupně v Pardubicích' : atDest(r)}. Místní čas je ${hour(arr)}. Připoutejte se prosím a narovnejte opěradla.`,

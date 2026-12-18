@@ -7,7 +7,7 @@
 // js/landmarks-letiste.js letisteSolids, so a passenger meets the desk he sees.
 
 import { plate } from './stationkit.js';
-import { COUNTERS, COUNTER, MAHE_COUNTERS, LANES, GATES, CAROUSEL, PARTS, BOARDS } from './airport-plan.js';
+import { COUNTERS, COUNTER, MAHE_COUNTERS, GATES, CAROUSEL, PARTS, BOARDS } from './airport-plan.js';
 import { FACE } from './airport-ctx.js';
 
 /** The check-in row: the desk, its screen on a post, the chair, the bag belt and the number. */
@@ -33,22 +33,8 @@ function counters(ctx) {
   }
 }
 
-/** The two security lanes: the arch, the X-ray tunnel with its belt and roller tables, the trays. */
+// The animated security lanes are in flight-scanner.js.
 function lanes(ctx) {
-  for (const L of LANES) {
-    const v0 = L.arch - 0.06, v1 = L.arch + 0.06;
-    for (const du of [-0.5, 0.5]) ctx.box(L.u + du - 0.06, L.u + du + 0.06, v0, v1, 0, 2.2, 'steel');
-    ctx.box(L.u - 0.5, L.u + 0.5, v0, v1, 2.0, 2.2, 'steel');
-    // the X-ray housing, its screen on the entry end, the belt through it
-    ctx.box(L.belt - 0.45, L.belt + 0.45, L.v0 + 1, L.v1 - 1, 0, 1.1, 'dark');
-    ctx.box(L.belt - 0.5, L.belt + 0.5, L.v0 + 0.9, L.v0 + 1.0, 0.5, 0.95, 'screen');
-    ctx.box(L.belt - 0.3, L.belt + 0.3, L.v0 + 1, L.v1 - 1, 0.74, 0.8, 'dark');
-    // roller tables either side of the belt, and the grey trays stacked on the entry one
-    for (const side of [-1, 1]) {
-      ctx.box(L.belt + side * 0.9 - 0.45, L.belt + side * 0.9 + 0.45, L.v0 + 1, L.v1 - 1, 0.72, 0.76, 'steel');
-    }
-    for (let i = 0; i < 3; i++) ctx.box(L.belt - 1.35, L.belt - 0.55, L.v0 + 1.2, L.v0 + 1.7, 0.76 + i * 0.05, 0.81 + i * 0.05, 'steel');
-  }
   // the agent's desk beside the lanes, on the staff side of the wall
   ctx.box(32.2, 34.2, 10.2, 11.2, 0, 1.05, 'white');
   ctx.box(32.2, 34.2, 10.2, 11.2, 1.05, 1.1, 'steel');

@@ -89,7 +89,7 @@ export const LINES = [
     { lang: 'en', text: 'Good day, and welcome aboard our flight to Mahé via Dubai. Please find your seat and stow your bags.' },
   ], subtitle: 'Vítejte na palubě letu do Mahé. Najděte si sedadlo.' },
   { id: 'takeoff-sez', role: 'captain', parts: [
-    { lang: 'cs', text: 'Tady kapitán. Připravte kabinu ke vzletu. Cesta do Mahé potrvá asi deset hodin, s mezipřistáním v Dubaji.' },
+    { lang: 'cs', text: 'Tady kapitán. Připravte kabinu ke vzletu. Cesta do Mahé potrvá asi deset hodin.' },
     { lang: 'en', text: 'This is the captain. Cabin crew, prepare for take-off. The flight to Mahé takes about ten hours, via Dubai.' },
   ], subtitle: 'Kapitán: připravte kabinu ke vzletu. Cesta potrvá asi deset hodin.' },
   { id: 'descent-sez', role: 'captain', parts: [
@@ -107,7 +107,7 @@ export const LINES = [
     { lang: 'en', text: 'Good day, and welcome aboard our flight to Pardubice via Dubai. Please find your seat and stow your bags.' },
   ], subtitle: 'Vítejte na palubě letu do Pardubic. Najděte si sedadlo.' },
   { id: 'takeoff-ped', role: 'captain', parts: [
-    { lang: 'cs', text: 'Tady kapitán. Připravte kabinu ke vzletu. Cesta do Pardubic potrvá asi deset hodin, s mezipřistáním v Dubaji.' },
+    { lang: 'cs', text: 'Tady kapitán. Připravte kabinu ke vzletu. Cesta do Pardubic potrvá asi deset hodin.' },
     { lang: 'en', text: 'This is the captain. Cabin crew, prepare for take-off. The flight to Pardubice takes about ten hours, via Dubai.' },
   ], subtitle: 'Kapitán: připravte kabinu ke vzletu. Cesta potrvá asi deset hodin.' },
   { id: 'descent-ped', role: 'captain', parts: [
@@ -125,7 +125,7 @@ export const LINES = [
     { lang: 'en', text: 'Good day, and welcome aboard our flight to Prague via Dubai. Please find your seat and stow your bags.' },
   ], subtitle: 'Vítejte na palubě letu do Prahy. Najděte si sedadlo.' },
   { id: 'takeoff-prg', role: 'captain', parts: [
-    { lang: 'cs', text: 'Tady kapitán. Připravte kabinu ke vzletu. Cesta do Prahy potrvá asi deset hodin, s mezipřistáním v Dubaji.' },
+    { lang: 'cs', text: 'Tady kapitán. Připravte kabinu ke vzletu. Cesta do Prahy potrvá asi deset hodin.' },
     { lang: 'en', text: 'This is the captain. Cabin crew, prepare for take-off. The flight to Prague takes about ten hours, via Dubai.' },
   ], subtitle: 'Kapitán: připravte kabinu ke vzletu. Cesta potrvá asi deset hodin.' },
   { id: 'descent-prg', role: 'captain', parts: [

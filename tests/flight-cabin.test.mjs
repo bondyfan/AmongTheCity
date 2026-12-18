@@ -114,7 +114,7 @@ test('the seat has the body from the first shuffle to the aisle again, and the f
   const { readFileSync } = await import('node:fs');
   const flight = readFileSync(new URL('../js/flight.js', import.meta.url), 'utf8');
   const main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
-  assert.match(flight, /get cabinBusy\(\)\s*\{\s*return cabin\.busy;/, 'flight.js does not expose the seat');
+  assert.match(flight, /get cabinBusy\(\)\s*\{\s*return cabin\.busy \|\| board\.walking;/, 'flight.js does not expose the seat');
   const gate = main.slice(main.indexOf('function fistsTaken()'), main.indexOf('function fistsBusy()'));
   assert.match(gate, /flightNow\(\)\?\.cabinBusy/, 'main.js fistsTaken() does not ask about the seat');
 });

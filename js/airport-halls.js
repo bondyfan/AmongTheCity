@@ -116,8 +116,10 @@ export function hallSolids(p, ring, ground = p.foundation) {
     }
     box(edge, right, front - 0.2, front, ceiling);
   }
-  // Security glass separates the apron from the public hall. Buying a
-  // ticket takes the passenger through to the mapped pier as before.
+  // Walk-through detector and luggage conveyor beside the middle bank.
+  for (const x of [8.05, 9.05]) box(x - .06, x + .06, row - .78, row - .42, 2.16);
+  box(10.38, 11.28, row - 2.6, row + 1.4, 1.58);
+  // Security glass separates the apron from the public hall.
   box(left, right, row - 6.2, row - 6, 3.6);
   for (const x of p.banks) {
     box(x - 7.3, x + 7.3, row - 2.8, row + 0.45, 1.08);

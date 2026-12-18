@@ -1,133 +1,143 @@
-// ---- flight-cruise.js: what the window shows at 35 000 feet ----
-// The cruise is ten hours and is shown as a minute. Nothing of the world can
-// be seen from up there anyway: the camera's far plane is 1 400 m (main.js),
-// and the map ends 110 km from Pardubice. So the aircraft is held at cruise
-// height over the spot where it finished climbing, and under it floats the
-// one thing a passenger actually looks at: a deck of cloud tops, with gaps
-// through which the ground shows (land on the first leg, the Arabian Sea and
-// the Indian Ocean on the second), lit by whatever hour the sky shows
-// (js/flight.js drives the hour through worldclock.overrideTod). The deck's
-// rim fades into the horizon's own colour (scene.fog.color, which js/sky.js
-// sets every frame), so it has no edge.
-//
-// IT IS A SCALE MODEL. A real deck lies kilometres down and reaches the
-// horizon; inside a 1 400 m far plane a deck 650 m down only showed below 27
-// degrees, which from seat 14A is the wing. So it floats 160 m under the
-// aircraft with everything shrunk by the same ratio (cloud cells of a few tens
-// of metres), its rim 7 degrees under the horizon, and it streams past at the
-// time-lapse's pace rather than the airliner's: ten hours in a minute.
-//
-// One mesh, one ShaderMaterial, only while the montage runs.
+// The map stops at the border. Between regions we use a moving scale model
+// with landforms, coastlines and two cloud heights, lit by the live sky.
+// World distances are local to the camera to avoid jitter over distant towns.
+import * as T from 'three';
+import { cloudBanks } from './flight-clouds.js';
 
-import * as THREE from 'three';
-
-const R = 1250; // m, the deck's radius: its rim stays inside the 1 400 m far plane
-const BELOW = 160; // m under the aircraft (a scale model of a deck kilometres down)
-const DRIFT = 70; // m/s it streams past: the time-lapse's pace at this scale
-const CELL = 70; // m per noise unit: cloud cells as they look from far above
-
-const vert = `
-varying vec3 vWorld;
-void main() {
-  vec4 w = modelMatrix * vec4(position, 1.0);
-  vWorld = w.xyz;
-  gl_Position = projectionMatrix * viewMatrix * w;
+const vertexShader = `
+varying vec3 vLocal;
+void main(){
+  vLocal=position;
+  gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
 }`;
-const frag = `
-uniform vec3 uCentre, uSun, uSunCol, uHorizon, uGround, uEye;
-uniform vec2 uOffset;
-uniform float uNight, uCover, uRadius, uCell;
-varying vec3 vWorld;
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float noise(vec2 p) {
-  vec2 i = floor(p), f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
+
+const fragmentShader = `
+varying vec3 vLocal;
+uniform vec3 sun,lightCol,horizon;
+uniform vec2 track;
+uniform float time,night,progress;
+float hash(vec2 p){
+  vec3 q=fract(p.xyx*vec3(.1031,.103,.0973));
+  q+=dot(q,q.yzx+33.33);
+  return fract((q.x+q.y)*q.z);
 }
-float fbm(vec2 p) {
-  float v = 0.0, a = 0.5;
-  for (int k = 0; k < 5; k++) { v += a * noise(p); p = p * 2.03 + vec2(17.1, 9.2); a *= 0.5; }
+float noise(vec2 p){
+  vec2 i=floor(p),f=fract(p);
+  f=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
+}
+float fbm(vec2 p){
+  float v=0.,a=.51;
+  for(int i=0;i<5;i++){
+    v+=noise(p)*a;
+    p=mat2(1.63,1.22,-1.22,1.63)*p+13.3;
+    a*=.5;
+  }
   return v;
 }
-void main() {
-  vec2 rel = vWorld.xz - uCentre.xz;
-  float r = length(rel) / uRadius;
-  vec2 p = (vWorld.xz + uOffset) / uCell;
-  float n = fbm(p);
-  float cloud = smoothstep(uCover, uCover + 0.16, n);
-  // the tops catch the light: brighter where the noise climbs toward the sun
-  float lift = fbm(p * 2.7 + 3.0);
-  float day = clamp(uSun.y * 3.0 + 0.25, 0.0, 1.0);
-  vec3 lit = mix(vec3(0.13, 0.16, 0.24), uSunCol * (0.75 + 0.35 * lift), day);
-  lit = mix(lit, vec3(0.05, 0.07, 0.12), uNight * 0.85);
-  // between them, the ground or the sea far below, with the sun's glint on water
-  vec3 view = normalize(vWorld - uEye);
-  vec3 refl = reflect(view, vec3(0.0, 1.0, 0.0));
-  float glint = pow(max(dot(refl, normalize(uSun)), 0.0), 60.0) * day;
-  vec3 under = uGround * (0.35 + 0.65 * day) * (1.0 - 0.8 * uNight) + uSunCol * glint * 0.8;
-  vec3 col = mix(under, lit, cloud);
-  // haze toward the rim, then gone into the horizon
-  float haze = smoothstep(0.35, 0.95, r);
-  col = mix(col, uHorizon, haze * 0.85);
-  float alpha = 1.0 - smoothstep(0.8, 1.0, r);
-  gl_FragColor = vec4(col, alpha);
+void main(){
+  vec2 pos=vLocal.xz;
+  vec3 view=normalize(vec3(pos.x,-222.,pos.y));
+  float rim=smoothstep(.04,1.,length(pos)/4200.);
+  float day=1.-night;
+  vec2 p=(pos+track*time*17.)/210.;
+  float gulf=smoothstep(.31,.53,progress);
+  float arid=smoothstep(.19,.42,progress)*(1.-smoothstep(.59,.72,progress));
+  float tropic=smoothstep(.72,.93,progress);
+  float mount=fbm(p);
+  float detail=fbm(p*4.6);
+  float relief=mount+.17*(detail-.5);
+  float shore=mix(.16,.71,gulf)-.143*tropic-.175*arid;
+  float land=relief-shore;
+  float glimmer=pow(max(0.,dot(reflect(view,vec3(0,1,0)),normalize(sun))),55.);
+  float reef=smoothstep(-.088,-.028,land)*(1.-smoothstep(-.026,-.008,land));
+  vec3 sea=mix(vec3(.012,.065,.141),vec3(.024,.225,.36),detail);
+  sea=mix(sea, vec3(.025,.629,.65), smoothstep(-.137,.006,land)*(.34+.6*tropic));
+  sea+=vec3(.21,.36,.33)*reef*(.3+.7*noise(p*97.));
+  sea+=lightCol*glimmer*(.38+noise(p*110.))*day;
+  vec2 warp=p*19.+.8*vec2(detail,mount);
+  float field=hash(floor(warp*vec2(.8,1.3)));
+  float valley=1.-smoothstep(.005,.014,abs(noise(p*2.)+.07*detail-.46));
+  float ridges=abs(detail-.55);
+  float slope=clamp(.65+(mount-fbm(p+.024*normalize(sun.xz+vec2(.0001))))*6.,.24,1.);
+  vec3 ground=mix(vec3(.09,.17,.061),vec3(.43,.412,.17),field*.64+.17);
+  ground=mix(ground,vec3(.04,.163,.093),smoothstep(.45,.65,mount)+.25*tropic);
+  ground=mix(ground,vec3(.65,.39,.198)+detail*.22,arid);
+  ground*=slope*(.87+.34*detail+.33*ridges);
+  ground=mix(ground,sea,valley*(1.-arid)*(1.-gulf));
+  ground=mix(vec3(.95,.83,.57),ground,smoothstep(.002,.021,land));
+  vec3 col=mix(sea,ground,smoothstep(-.004,.003,land));
+  col*=mix(vec3(.052,.085,.17),vec3(.78,.89,1.)*.32+.74*lightCol,day);
+  float town=smoothstep(.54,.71,noise(p*7.))*(1.-smoothstep(.06,.21,land));
+  float streets=pow(max(0.,sin(warp.x*3.14)*sin(warp.y*3.14)),8.);
+  float lights=town*(streets*.8+smoothstep(.77,1.,noise(warp*4.)));
+  col+=vec3(1.,.51,.13)*lights*night*smoothstep(.001,.012,land);
+  // Different rates of motion under the aircraft give the cloud tops
+  // parallax. Their shadows fall offset toward the anti-solar direction.
+  vec2 q=(pos+track*time*39.)/165.;
+  float n=fbm(q);
+  float cover=.49+.052*sin(progress*24.)+.09*arid+.117*tropic;
+  float cloud=smoothstep(cover-.015,cover+.132,n);
+  float shade=smoothstep(cover,cover+.098,fbm(q+sun.xz*.54));
+  col*=1.-.37*shade;
+  float edge=clamp(.5+(n-fbm(q+sun.xz*.092))*3.,0.,1.);
+  vec3 tops=mix(vec3(.39,.50,.66),vec3(1.18,1.12,1.)*lightCol,edge);
+  tops*=.72+.35*smoothstep(cover,.81,n)+.18*noise(q*22.);
+  tops=mix(tops,vec3(.064,.096,.167)*(.64+.46*edge),night);
+  col=mix(col,tops,cloud);
+  col=mix(col,horizon,clamp(.075+.95*pow(rim,.44),0.,1.));
+  gl_FragColor=vec4(col,1.);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }`;
 
 export function cruiseDeck(scene) {
-  const uniforms = {
-    uCentre: { value: new THREE.Vector3() },
-    uEye: { value: new THREE.Vector3() },
-    uSun: { value: new THREE.Vector3(0, 1, 0) },
-    uSunCol: { value: new THREE.Color(1, 0.97, 0.9) },
-    uHorizon: { value: new THREE.Color(0.7, 0.78, 0.86) },
-    uGround: { value: new THREE.Color(0.32, 0.33, 0.26) },
-    uOffset: { value: new THREE.Vector2() },
-    uNight: { value: 0 },
-    uCover: { value: 0.46 },
-    uRadius: { value: R },
-    uCell: { value: CELL },
+  const u = {
+    sun: { value: new T.Vector3(0, 1, 0) },
+    lightCol: { value: new T.Color(1, 1, 1) },
+    horizon: { value: new T.Color() },
+    track: { value: new T.Vector2() },
+    night: { value: 0 },
+    time: { value: 0 },
+    progress: { value: 0 },
   };
-  const mat = new THREE.ShaderMaterial({
-    uniforms, vertexShader: vert, fragmentShader: frag,
-    transparent: true, depthWrite: false, fog: false,
-  });
-  const mesh = new THREE.Mesh(new THREE.CircleGeometry(R, 72).rotateX(-Math.PI / 2), mat);
-  mesh.frustumCulled = false;
-  mesh.renderOrder = -1;
+  const mat = new T.ShaderMaterial({ uniforms: u, vertexShader, fragmentShader, fog: false });
+  const mesh = new T.Mesh(new T.CircleGeometry(4200, 80).rotateX(-Math.PI / 2), mat);
+  mesh.name = 'Let • krajina a oblačnost';
   mesh.visible = false;
-  mesh.name = 'Let • oblačnost pod letadlem';
   scene.add(mesh);
-  const LAND = new THREE.Color(0.36, 0.33, 0.25), SEA = new THREE.Color(0.04, 0.16, 0.3);
+  let banks = null,
+    elapsed = 0;
+  function clouds(dt, m, sky, strength, mist) {
+    banks ??= cloudBanks(scene);
+    elapsed += dt;
+    if (sky?.sunColor) u.lightCol.value.copy(sky.sunColor);
+    u.night.value = sky?.nightK ?? 0;
+    banks.update(m, elapsed, u.night.value, u.lightCol.value, strength, mist);
+  }
   return {
-    get on() { return mesh.visible; },
-    show(on) { mesh.visible = on; },
-    /**
-     * @param plane { x, y, z, heading, speed }
-     * @param sky js/sky.js state (sunDir, sunColor, nightK) and the horizon colour
-     * @param sea 0 over land, 1 over the sea (it is crossed in the first leg's last part)
-     */
-    update(dt, plane, eye, sky, horizon, sea = 0) {
+    show(on) {
+      mesh.visible = on;
+      if (!on && banks) banks.hide();
+    },
+    climb(dt, m, sky, ratio) {
+      if (ratio < 0.65) return;
+      clouds(dt, m, sky, T.MathUtils.smoothstep(ratio, 0.65, 0.88), T.MathUtils.smoothstep(ratio, 0.88, 0.997));
+    },
+    update(dt, m, sky, horizon, k, out, t) {
       if (!mesh.visible) return;
-      mesh.position.set(plane.x, plane.y - BELOW, plane.z);
-      uniforms.uCentre.value.copy(mesh.position);
-      uniforms.uEye.value.copy(eye);
-      // the ground moves backwards under a deck that stays put under us
-      const v = DRIFT;
-      const o = uniforms.uOffset.value;
-      o.x += -Math.sin(plane.heading) * v * dt;
-      o.y += -Math.cos(plane.heading) * v * dt;
-      if (Math.abs(o.x) > 82000) o.x %= 82000;
-      if (Math.abs(o.y) > 82000) o.y %= 82000;
-      if (sky?.sunDir) uniforms.uSun.value.copy(sky.sunDir);
-      if (sky?.sunColor) uniforms.uSunCol.value.copy(sky.sunColor);
-      uniforms.uNight.value = sky?.nightK ?? 0;
-      if (horizon) uniforms.uHorizon.value.copy(horizon);
-      uniforms.uGround.value.copy(LAND).lerp(SEA, sea);
-      // broken cloud over the desert, a fuller deck over the ocean
-      uniforms.uCover.value = 0.5 - 0.07 * sea;
+      mesh.position.set(m.x, m.y - 222, m.z);
+      u.track.value.set(-Math.sin(m.heading), -Math.cos(m.heading));
+      u.time.value += dt;
+      u.progress.value = out ? k : 1 - k;
+      if (sky?.sunDir) u.sun.value.copy(sky.sunDir);
+      if (horizon) u.horizon.value.copy(horizon);
+      const openSky = T.MathUtils.smoothstep(u.progress.value, 0.73, 0.92);
+      clouds(dt, m, sky, 1 - 0.8 * openSky, 1 - T.MathUtils.smoothstep(t, 0, 3.8));
     },
     dispose() {
-      scene.remove(mesh);
+      banks?.dispose();
+      mesh.removeFromParent();
       mesh.geometry.dispose();
       mat.dispose();
     },

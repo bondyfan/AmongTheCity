@@ -103,10 +103,12 @@ test('one already past the gate is waited for', () => {
   assert.ok(d.said.some(([, w]) => /čekáme/.test(w)));
 });
 
-test('the desk before a solid terminal sells, checks and boards in one', () => {
+test('a staffed hall opens boarding but the ticket alone cannot bypass screening', () => {
   const d = desks({ passage: true });
   assert.ok(d.c.buy({ route: 'home' }));
-  assert.equal(d.trip().state, 'boarding');
+  assert.equal(d.trip().state, 'ticket');
+  assert.ok(d.c.use({x:0,z:0}));
+  assert.equal(d.trip().state, 'ticket');
   d.c.tick(0.1);
   assert.deepEqual(d.pa, ['board-741']);
 });

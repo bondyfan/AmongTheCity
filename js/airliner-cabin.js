@@ -16,6 +16,7 @@ import * as THREE from 'three';
 import { AIRLINER as A, DOOR_L1, WINDOW, BLOCKS, ROW_Z, skinHalfWidth, skinSection } from './airliner-layout.js';
 import { DOOR_HINGE } from './airliner-body.js';
 import { Bag, boxAt } from './airliner-geom.js';
+import { portTrim, rowSigns, lockers } from './airliner-trim.js';
 import { makeSeats } from './airliner-seats.js';
 
 const Z0 = A.cockpitBulkheadZ, Z1 = A.cabinEndZ;
@@ -66,6 +67,7 @@ function sidewall(bag, s) {
     if (sp.a > cur) plate(bag, s, cur, sp.a, FLOOR, ceilingAt((cur + sp.a) / 2));
     cur = Math.max(cur, sp.b);
     if (sp.win) {
+      portTrim(bag, s, sp.z);
       plate(bag, s, sp.a, sp.b, FLOOR, y0); // under the window
       plate(bag, s, sp.a, sp.b, y1, ceilingAt(sp.z)); // over it
     } else {
@@ -80,13 +82,13 @@ function sidewall(bag, s) {
 function shade(bag, s, z, k) {
   const y0 = FLOOR + WINDOW.centreAbove - WINDOW.height / 2;
   const y1 = y0 + WINDOW.height;
-  const ym = y1 - Math.max(0.03, WINDOW.height * k);
-  bag.add(boxAt(s * (innerHalf(z) - 0.03), (ym + y1) / 2, z, 0.012, y1 - ym, WINDOW.width + 0.02), C.shade);
+  const ym = y1 - Math.max(0.024, WINDOW.height * k);
+  bag.add(boxAt(s * (innerHalf(z) - 0.018), (ym + y1) / 2, z, 0.012, y1 - ym, WINDOW.width + 0.02), C.shade);
 }
 // how far each passenger has his shade down: most up for the take-off (the crew
 // ask for that), a few half, the odd one shut, the same every flight
 const shadeOf = (row, s) => {
-  if (row === 14 && s < 0) return 0;           // 14A: the player's own window
+  if ((row === 14 && s < 0) || (row === 6 && s > 0)) return 0; // the two window views
   const h = Math.abs(Math.sin(row * 12.9898 + s * 78.233) * 43758.5453) % 1;
   return h < 0.62 ? 0 : h < 0.88 ? 0.5 : 1;
 };
@@ -114,17 +116,22 @@ function bulkheads(bag) {
 }
 
 // Overhead bins along each side of the aisle, and the galley and lavatory blocks.
-function bins(bag) {
-  for (const s of [1, -1]) {
-    bag.add(boxAt(s * 1.2, 5.12, -1.0, 1.2, 0.45, 27), C.bins); // z -14.5 to 12.5
-  }
-}
 function blocks(bag) {
   BLOCKS.forEach((b, i) => {
+    if (i === 3) return; // Walk-in lavatory in flight-fittings.js
     const zm = (b.z0 + b.z1) / 2;
     const x0 = Math.max(b.x0, -innerHalf(zm)), x1 = Math.min(b.x1, innerHalf(zm));
-    bag.add(boxAt((x0 + x1) / 2, FLOOR + 0.975, zm, x1 - x0, 1.95, b.z1 - b.z0), i === 3 ? C.lav : C.galley);
+    bag.add(boxAt((x0 + x1) / 2, FLOOR + 0.975, zm, x1 - x0, 1.95, b.z1 - b.z0), C.galley);
   });
+}
+
+// Ambient light from ceiling strips retains the material colour at night.
+function cabinMaterial() {
+  const mat = new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 12, specular: 0x14191c });
+  mat.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= diffuseColor.rgb;');
+  };
+  return mat;
 }
 
 /** The cabin: { group, setBrightness(k), setDoor(k), dispose() }. */
@@ -138,9 +145,11 @@ export function buildCabin() {
     shade(bag, -1, ROW_Z[i], shadeOf(i + 1, -1));
   }
   bulkheads(bag);
-  bins(bag);
+  lockers(bag);
+  const labels = typeof document === 'undefined' ? null : rowSigns();
+  if (labels) group.add(labels);
   blocks(bag);
-  const lining = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const lining = cabinMaterial();
   const shell = new THREE.Mesh(bag.build(), lining);
   group.add(shell);
 
@@ -153,8 +162,9 @@ export function buildCabin() {
   group.add(doorPivot);
 
   // The seats, one instanced mesh with its own emissive term.
-  const seatMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  group.add(makeSeats(seatMat));
+  const seatMat = cabinMaterial();
+  const seats = makeSeats(seatMat);
+  group.add(seats);
 
   // The LED strip: a basic material, so it reads as a light source.
   const ledMat = new THREE.MeshBasicMaterial({ color: C.led });
@@ -164,10 +174,11 @@ export function buildCabin() {
   return {
     group,
     /** The cabin's own light, 0 (dark, night cruise) to 1 (full). */
+    seats,
     setBrightness(k) {
       const kk = Math.max(0, Math.min(1, k));
-      lining.emissive.setScalar(0.32 * kk);
-      seatMat.emissive.setScalar(0.22 * kk);
+      lining.emissive.setScalar(.26 + .32 * kk);
+      seatMat.emissive.setScalar(.24 + .38 * kk);
       ledMat.color.setRGB(kk, 0.95 * kk, 0.82 * kk);
     },
     /** The L1 door: 0 closed (the inner face covers the doorway), 1 open. */
@@ -175,7 +186,9 @@ export function buildCabin() {
       doorPivot.rotation.y = -Math.max(0, Math.min(1, k)) * DOOR_OPEN;
     },
     dispose() {
+      labels?.material.map.dispose();
       group.traverse((o) => {
+        if (o.isInstancedMesh) o.dispose();
         if (o.geometry) o.geometry.dispose();
         if (o.material) o.material.dispose();
       });

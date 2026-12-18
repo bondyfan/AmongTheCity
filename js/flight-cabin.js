@@ -65,6 +65,12 @@ export function cabinPassenger(player, seatName = '14A') {
     get seated() { return stage === 'seated'; },
     get busy() { return stage !== 'off'; },
     get crewLine() { return crewLine; },
+    // The local eye follows the same sidestep and hip drop as the body.
+    get transition() {
+      if (stage === 'off' || stage === 'seated') return null;
+      const {lx,lz}=toLocal(player.pos.x,player.pos.z);
+      return { x:lx, z:lz, h:1.63 + player.mesh.position.y - floorY(), yaw:player.heading-pose.heading };
+    },
     /**
      * Every frame: where the aircraft is and whether it can be walked
      * (`docked` stairs, `open` door), and what the crew say to this trip at
@@ -77,6 +83,11 @@ export function cabinPassenger(player, seatName = '14A') {
       pose.x = p.x; pose.y = p.y; pose.z = p.z; pose.heading = p.heading;
       pose.c = Math.cos(p.heading); pose.s = Math.sin(p.heading);
       docked = isDocked; open = isOpen; crewLine = crew;
+    },
+    walkAisle(walker, yaw, distance, dt) {
+      place(walker.x, walker.z, pose.heading + yaw);
+      player.walkT += distance * 5;
+      player._animate(player.walkT, Math.min(1, distance / Math.max(dt*2,.001)), 0, distance / Math.max(dt,.001));
     },
     /** Is the player inside the cabin (plane-local test)? */
     aboard() {

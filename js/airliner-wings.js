@@ -67,6 +67,15 @@ export function addAirframe(body) {
     const plan = [[0, LE(0)], [H, LE(H)], [H, TE(H)], [0, TE(0)]];
     piece(slab(plan, TOP, WING_T), PAINT.white);
 
+    // Weathered leading edge, panel joints and painted walkway seen from 14A.
+    const seam = (x, y, f, g, c) => put(slab([[x,AT(x,f)],[y,AT(y,f)],[y,AT(y,g)],[x,AT(x,g)]], u=>TOP(u)+.008, .006),c);
+    seam(2,H,.003,.055,0x8995a0);
+    for(const f of [.12,.72,.95]) seam(2,H,f,f+.005,0x566270);
+    for(let i=3;i<17;i+=1.55) seam(i,i+.018,.062,.715,0xb5c1cb);
+    seam(2,7,.21,.219,0x303d50);
+    seam(2,7,.61,.619,0x303d50);
+    seam(6.96,7,.22,.609,0x303d50);
+
     // flaps and slats lie inside the wing at rest, just below its top surface, so
     // they are only seen once they move
     for (const [x0, x1] of FLAP_SPANS) {
@@ -82,7 +91,8 @@ export function addAirframe(body) {
     // sharklets: a short swept winglet on each tip, rising 2 m off the wingtip
     const yT = TOP(H), lt = LE(H), tt = TE(H);
     const winglet = [[lt + 0.15, yT - 0.05], [tt - 0.15, yT - 0.05], [tt - 0.02, yT + 2.0], [lt + 0.55, yT + 2.0]];
-    piece(prismZY(winglet, 0.06, H - 0.03), PAINT.white);
+    piece(prismZY(winglet, 0.06, H - 0.03), PAINT.navy);
+    piece(prismZY([[lt+.36,yT+.33],[tt-.14,yT+.54],[tt-.14,yT+.8],[lt+.39,yT+.58]],.072,H-.036),0x38bac5);
 
     // tailplane: 12.6 m across, swept 30 degrees, root in the tail cone
     const SH = A.stabHalfSpan, TAN_S = Math.tan(A.stabSweepDeg * DEG);
@@ -95,7 +105,7 @@ export function addAirframe(body) {
     // pylon: a strut from the wing's underside down into the nacelle's top
     const ex = A.engineX, ey = A.engineY, ez = A.engineZ;
     const y0 = ey + 0.5, y1 = TOP(ex) - 0.05;
-    const pylon = [[ez - 1.5, y1], [ez + 1.3, y1], [ez + 1.1, y0], [ez - 1.2, y0]];
+    const pylon = [[ez-1.42,ey+.9],[ez-.88,ey+1.12],[.45,y1],[1.3,y1],[ez+1.7,y0],[ez-1.18,y0]];
     piece(prismZY(pylon, 0.3, ex - 0.15), PAINT.white);
   }
 

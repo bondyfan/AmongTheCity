@@ -1855,6 +1855,10 @@ function stepOutOfCar() {
 // so off a seat the key says so rather than doing nothing, which reads as a
 // dead key. The mode itself is not stored anywhere else: updateCamera
 // re-resolves the seat every frame, so a wreck or an exit drops it on its own.
+// The window and the belt are reachable only from the passenger seat.
+for (const key of ['KeyO', 'KeyU']) input.onKey(key, () => {
+  if (game.mode === 'play' && !document.body.dataset.panelOpen) flightNow()?.look(key);
+});
 input.onKey('KeyC', () => {
   if (game.mode !== 'play') return;
   if (flightNow()?.toggleView()) return;   // in seat 14A: the cabin or the outside
@@ -4267,7 +4271,7 @@ function stepGame(dt) {
     carDrive(dt, game.car, engineLoad(game.car, gas), gas, input.keys.has('Space'), world.city);
     if (shouldEject(game.car)) ejectDriver(game.car);
   } else if (!journey?.posePlayer(dt) && !meeting?.posePlayer?.(dt) && !heist?.posePlayer(dt) && !trains?.posePlayer(dt)
-      && !flightNow()?.posePlayer(dt)) {
+      && !flightNow()?.posePlayer(dt, input)) {
     if (!world.stores?.posePlayer(dt, player)) {
       walkingFrame = true;
       player.update(dt, { input, camYaw, world });

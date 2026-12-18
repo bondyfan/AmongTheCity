@@ -10,6 +10,31 @@ import { storyHud } from './prologue-hud.js';
 import { clockText } from './flight-trip.js';
 
 const CSS = `
+body:has(.flight-info:not([hidden])) :is(#minimap,#minimap-map,#controls-hint,#place-hud,#status-hud,.atc-net-row:has(.atc-net-net.atc-net-hide),#nav-hud) {display:none!important;}
+
+.flight-hud .journey-skip { pointer-events:none; cursor:default; padding:6px 10px; font-size:12px; background:#0d1d2cbd; color:white; border:1px solid #ffffff44; }
+.flight-info { position:absolute; bottom:2%; left:50%; transform:translateX(-50%); padding:6px 14px;
+  max-width:76vw; width:max-content; text-align:center; font-size:12px; color:#d5e5f3; background:#102131da; border-radius:7px; }
+.flight-info b {display:block; color:#ffd698; font-size:13px;}
+.flight-aim {position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:5px; height:5px;
+  border-radius:50%; background:white; box-shadow:0 0 4px #000;}
+.flight-aim.hit {width:17px;height:17px; border:2px solid #55ffd1; background:transparent;}
+.flight-hud .journey-caption p {font-size:clamp(13px,1.2vw,17px)}
+.flight-hud .journey-caption {bottom:20%; max-width:min(60vw,540px);}
+.flight-hud .journey-heading {max-width:50vw;}
+.flight-hud .journey-heading strong {font-size:clamp(16px,1.5vw,22px);}
+.flight-hud .journey-heading span {font-size:12px;}
+.flight-hud .journey-heading small {font-size:10px;}
+.flight-hud button:not(.journey-skip) {bottom:11%;font-size:14px;}
+@media (max-width:780px) {
+  .flight-hud .flight-pass {transform:scale(.62);transform-origin:top right; top:23%;bottom:auto;}
+  .flight-hud .flight-trip {top:11%; width:66vw;}
+  .flight-hud .flight-trip .times {display:none;}
+  .flight-hud .journey-skip {bottom:auto; top:3%; right:2%;}
+  .flight-hud button:not(.journey-skip) {bottom:16%;}
+  .flight-hud .journey-caption {bottom:29%;max-width:88vw;}
+}
+
 /* the game's own job card sits in the top left corner: the airport's card goes under it */
 .flight-hud .journey-heading { top:21%; }
 @media (max-height:780px) { .flight-hud .flight-pass { bottom:auto; top:31%; transform:scale(.82); transform-origin:top right; } }
@@ -26,11 +51,11 @@ const CSS = `
 .flight-pass dt { color:#7a8794; font-size:10px; text-transform:uppercase; letter-spacing:.05em; }
 .flight-pass dd { margin:0; font-weight:700; font-size:15px; }
 .flight-pass .state { margin-top:8px; padding-top:6px; border-top:1px dashed #9aa6b2; color:#1b3b63; font-weight:600; }
-.flight-trip { position:absolute; top:21%; left:50%; transform:translateX(-50%); width:min(560px,86vw); padding:12px 18px 14px;
+.flight-trip { position:absolute; top:2.4%; left:50%; transform:translateX(-50%); width:min(340px,56vw); padding:7px 14px;
   background:#0f1822d9; border-radius:8px; border:1px solid #ffffff22; }
 .flight-trip .ends { display:flex; justify-content:space-between; font-size:12px; color:#f4cb8d; letter-spacing:.08em;
   text-transform:uppercase; }
-.flight-trip .line { position:relative; height:18px; margin:6px 0 8px; }
+.flight-trip .line { position:relative; height:18px; margin:1px 0 2px; }
 .flight-trip .line::before { content:''; position:absolute; left:0; right:0; top:8px; border-top:2px dotted #ffffff66; }
 .flight-trip .line s { position:absolute; top:4px; width:10px; height:10px; margin-left:-5px; border-radius:50%;
   background:#f4cb8d; }
@@ -59,7 +84,12 @@ export function flightHud() {
   trip.innerHTML = '<div class="ends"><span></span><span></span><span></span></div>' +
     '<div class="line"><s style="left:0"></s><s></s><s style="left:100%"></s><b>✈</b></div>' +
     '<div class="times"><span></span><span></span></div>';
-  hud.root.append(pass, trip);
+  const info=document.createElement('div'), dot=document.createElement('i');
+  info.className='flight-info';
+  info.innerHTML='<b></b><span></span>';
+  dot.className='flight-aim';
+  dot.hidden=info.hidden=true;
+  hud.root.append(pass,trip,info,dot);
   const [endA, endV, endB] = trip.querySelectorAll('.ends span');
   const [, stop, , plane] = trip.querySelectorAll('.line s, .line b');
   const [flown, local] = trip.querySelectorAll('.times span');
@@ -70,6 +100,12 @@ export function flightHud() {
   const heading = hud.root.querySelector('.journey-heading');
   return {
     ...hud,
+    cabin(status,aimed,reticle) {
+      info.hidden=!status;
+      dot.hidden=!reticle;
+      dot.classList.toggle('hit',aimed);
+      if (status) { put(info.firstChild,status[0]); put(info.lastChild,status[1]); }
+    },
     guide(place, task, help = '') {
       heading.hidden = !place && !task;
       hud.guide(place, task, help);

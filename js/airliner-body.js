@@ -32,7 +32,8 @@ function skipDoor(zc, xc, yc) {
 // Paint by height: white crown, light grey below the window line, a slim navy
 // cheatline at the window bottoms. Evaluated per vertex.
 export function fuselagePaint(x, y) {
-  if (y > 4.02 && y < 4.22) return PAINT.navy;
+  if (y > 3.64 && y < 3.82) return 0x28a6b0;
+  if (y > 3.87 && y < 4.15) return PAINT.navy;
   if (y < 2.6) return PAINT.belly;
   return PAINT.white;
 }
@@ -76,22 +77,30 @@ function quadGeom(p) {
 
 // One passenger window on one side (side = +1 right, -1 left) at row z. The
 // window's corners are placed on the skin's own ellipse, so it lies on the curve.
-function sideWindowAt(z, side) {
-  const half = WINDOW.width / 2;
-  const y0 = A.floorY + WINDOW.centreAbove - WINDOW.height / 2;
-  const y1 = y0 + WINDOW.height;
-  const at = (zz, y) => {
-    const s = skinSection(zz);
-    const k = Math.max(0, 1 - ((y - s.yc) / s.b) ** 2);
-    return [side * (s.a + 0.03) * Math.sqrt(k), y, zz];
+function sideWindowAt(z, side, rim = false) {
+  const s = skinSection(z), mid = A.floorY + WINDOW.centreAbove;
+  const w = WINDOW.width * .42 + (rim ? .018 : 0), h = WINDOW.height * .44 + (rim ? .018 : 0);
+  const at = (t, r) => {
+    const y = mid + h * Math.sin(t) * r;
+    const x = (s.a + (rim ? .018 : .027)) * Math.sqrt(1 - ((y - s.yc) / s.b) ** 2);
+    return [side*x, y, z + side * w * Math.cos(t) * r];
   };
-  return quadGeom([at(z - half, y0), at(z + half, y0), at(z + half, y1), at(z - half, y1)]);
+  const pos = [];
+  for (let i=0; i<20; i++) {
+    const a = i * Math.PI/10, b = (i+1) * Math.PI/10;
+    pos.push(...at(0,0), ...at(b,1), ...at(a,1));
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.computeVertexNormals();
+  return g;
 }
 
 /** The glass: a window per passenger row on both sides, the cockpit side windows
  *  and the windscreen across the top front of the nose. Poured into `dark`. */
 export function addGlass(dark, rowZ) {
   for (const z of rowZ) {
+    for (const side of [-1,1]) dark.add(sideWindowAt(z, side, true), PAINT.frame);
     dark.add(sideWindowAt(z, 1), PAINT.glass);
     dark.add(sideWindowAt(z, -1), PAINT.glass);
   }

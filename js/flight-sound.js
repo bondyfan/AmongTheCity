@@ -54,6 +54,22 @@ export function flightSound() {
       }
     },
     /** The "ding-dong" before the crew speaks: two sine tones a major third apart. */
+    click(fastened) {
+      const g = audioGraph();
+      if (!g) return;
+      const { ctx, master } = g;
+      for (const delay of [0, .034]) {
+        const osc = ctx.createOscillator(), gain = ctx.createGain(), t = ctx.currentTime + delay;
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime((fastened ? 1760 : 1390) * (delay ? .66 : 1), t);
+        osc.frequency.exponentialRampToValueAtTime(190, t+.039);
+        gain.gain.setValueAtTime(.14,t);
+        gain.gain.exponentialRampToValueAtTime(.001,t+.044);
+        osc.connect(gain); gain.connect(master);
+        osc.start(t); osc.stop(t+.045);
+        osc.onended=()=>{osc.disconnect();gain.disconnect();};
+      }
+    },
     chime() {
       const g = audioGraph();
       if (!g) return;

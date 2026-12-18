@@ -154,6 +154,7 @@ export function flightSequence(airport, ground, from = null) {
         break;
       }
       case 'parked':
+        m.y=ground(m.x,m.z);
         // the engines run down, the beacon goes out, the stairs come, the door opens
         m.n1 = Math.max(0, m.n1 - dt * 0.06);
         s.beacon = s.t < 6;
@@ -162,6 +163,16 @@ export function flightSequence(airport, ground, from = null) {
         break;
     }
     return s;
+  }
+
+  // A passenger who explicitly skips resumes on the correct stand, with
+  // the stairs and door still to open. Refresh height as its tiles arrive.
+  function park() {
+    const st = at.stand;
+    Object.assign(m,airlinerState(st.x,ground(st.x,st.z),st.z,st.heading),{flaps:0});
+    s.door=s.stairs=0;
+    s.strobe=s.landing=false;
+    go('parked');
   }
 
   /** T: what can be skipped now, and doing it. → true when something was skipped. */
@@ -177,7 +188,7 @@ export function flightSequence(airport, ground, from = null) {
     return false;
   }
   return {
-    state: s, m, begin, update, cruise, arrive, skip,
+    state: s, m, begin, update, cruise, arrive, skip, park,
     get phase() { return s.phase; },
     get airport() { return at; },
     /** Is the aircraft open for walking on and off (stairs docked, door open)? */

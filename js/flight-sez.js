@@ -1,5 +1,5 @@
 // The public halls at SEZ and PRG are walkable. The staffed check-in
-// includes security and transfer to the mapped airside door. On arrival
+// is followed by security and transfer to the mapped airside door. On arrival
 // that same door takes the passenger back inside the public hall.
 
 const DOOR_R = 2.6; // m from a door where E works
@@ -33,7 +33,7 @@ export function sezPassage(player, world, hud, airport, onExit) {
     through(toStand) {
       if (passing || !airside || !deskFront) return false;
       passing = { t: 0, toStand, moved: false };
-      hud.veil(true, toStand ? 'Odbavení' : 'Terminál', toStand ? 'Bezpečnostní kontrola, pas, gate' : 'Pasová kontrola, výdej zavazadel');
+      hud.veil(true, toStand ? 'Nástup' : 'Terminál', toStand ? 'Palubní vstupenka ověřena · průchod k letadlu' : 'Pasová kontrola, výdej zavazadel');
       return true;
     },
     get busy() { return !!passing; },

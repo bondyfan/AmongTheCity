@@ -46,8 +46,14 @@ export function makeAirliner() {
   body.add(fuselageGeometry(), fuselagePaint);
   body.add(tailCapGeometry(), PAINT.white);
   const panels = addAirframe(body);
-  body.add(nacelleGeometry(1), PAINT.white);
-  body.add(nacelleGeometry(-1), PAINT.white);
+  for (const side of [-1,1]) body.add(nacelleGeometry(side), (x,y,z) => {
+    const d=z-A.engineZ;
+    if (d < -1.94 || d > 1.84) return PAINT.steel;
+    if (d < -1.64) return PAINT.navy;
+    if (d < -1.44) return 0x32adb6;
+    if (Math.abs(d-.4) < .06 || Math.abs(d+.6)<.06) return 0x8997a2;
+    return PAINT.white;
+  });
   const bodyGeom = body.build();
   // the rest pose of the control surfaces' vertices, and the live array they move in
   const bodyPos = bodyGeom.attributes.position;
@@ -203,14 +209,17 @@ export function makeAirliner() {
     },
 
     /** Build the cabin the first time it is shown; then just show or hide it. */
-    setCabin(visible) {
+    setCabin(visible, windowView = false) {
       if (visible && !cabin) {
         cabin = buildCabin();
         cabin.setBrightness(cabinBrightness);
         cabin.setDoor(doorK);
         group.add(cabin.group);
       }
-      if (cabin) cabin.group.visible = !!visible;
+      if (cabin) {
+        cabin.group.visible = !!visible;
+        cabin.seats.visible = !windowView;
+      }
     },
 
     /** Lamps and the cabin's own light: { nav, beacon, strobe, landing, logo, cabin, t }. */

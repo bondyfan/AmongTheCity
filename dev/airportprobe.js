@@ -147,11 +147,11 @@ export function toSeat() {
   // E opens "Kam letíme?"; its first live Koupit is Mahé (js/flight-booking.js)
   at('counter'); ff(0.3); press('KeyE'); ff(0.2); buy(); ff(0.2); log.push(flight().trip.state);
   const a = toWorld(10, 1);
-  walk([a.x, a.z]); walk('lane'); walk('pastLane'); log.push(flight().trip.state);
+  walk([a.x, a.z]); walk('lane'); press('KeyE'); walk('pastLane'); ff(4); press('KeyE'); log.push(flight().trip.state);
   // boarding opens twenty seconds after the ticket (js/flight-schedule.js)
   walk('gate'); ff(Math.max(0, flight().schedule?.toBoarding ?? 0) + 0.3); press('KeyE'); ff(0.5); log.push(flight().trip.state);
   log.push(board().join(','));
   ff(0.3); log.push(flight().trip.state);
-  press('KeyE'); ff(3); log.push(flight().trip.state + '/' + flight().phase);
+  press('KeyE'); ff(3); press('KeyU'); press('KeyE'); ff(25); log.push(flight().trip.state + '/' + flight().phase);
   return log;
 }
