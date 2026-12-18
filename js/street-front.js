@@ -44,5 +44,5 @@ export function streetFront(scene, f, cell, ground) {
   for (const door of doors) streetDoor(items, door, p);
   const batch = new Batch(scene);
   batch.draw(items);
-  return { f, doors, ground, batch };
+  return { f, doors, ground, batch, panel: !!p.block };
 }

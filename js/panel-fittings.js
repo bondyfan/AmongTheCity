@@ -1,3 +1,4 @@
+import { lobbyStructure } from './panel-lobby.js';
 import { box } from './panel-view.js';
 
 const brass = 0xc6a160,
@@ -25,10 +26,10 @@ function furnish(unit, add) {
     const x = l + bw * 0.5 + 0.23;
     put(x, 0.19, d - 1.23, bw + 0.12, 0.35, 2.08, oak, true, 'oak');
     put(x, 0.55, d - 0.2, bw + 0.1, 1, 0.1, oak, true, 'oak');
-    put(x, 0.425, d - 1.23, bw, 0.17, 2, cream);
-    put(x, 0.54, d - 1.54, bw + 0.03, 0.09, 1.43, textile);
-    put(x, 0.595, d - 0.98, bw + 0.04, 0.05, 0.22, 0xc9bca6);
-    for (const s of [-1, 1]) put(x + s * bw * 0.24, 0.575, d - 0.52, bw * 0.43, 0.14, 0.42, 0xfff6e5);
+    put(x, 0.425, d - 1.23, bw, 0.17, 2, cream, false, 'fabric');
+    put(x, 0.54, d - 1.54, bw + 0.03, 0.09, 1.43, textile, false, 'fabric');
+    put(x, 0.595, d - 0.98, bw + 0.04, 0.05, 0.22, 0xc9bca6, false, 'fabric');
+    for (const s of [-1, 1]) put(x + s * bw * 0.24, 0.575, d - 0.52, bw * 0.43, 0.14, 0.42, 0xfff6e5, false, 'fabric');
     if (unit.bath) {
       const size = split - unit.u0;
       put(l + size / 2, 0.029, 1.12, size - 0.17, 0.028, 2, 0xc0ccce, false, 'terrazzo');
@@ -56,7 +57,7 @@ function furnish(unit, add) {
     const x = r - 0.46 - i * 0.59;
     put(x, 0.46, 0.49, 0.575, 0.87, 0.61, i === 1 ? cream : oak, true, 'oak');
     put(x, 0.918, 0.49, 0.59, 0.056, 0.65, 0xd7d0bc);
-    put(x, 1.8, 0.345, 0.57, 0.53, 0.32, cream, true);
+    put(x, 1.8, 0.345, 0.57, 0.53, 0.32, [cream, 0xe9e5d7, 0x9caea1, 0x847461][k % 4], true);
     put(x, 1.6, 0.52, 0.24, 0.026, 0.034, chrome);
     put(x, 0.78, 0.812, 0.3, 0.03, 0.046, chrome);
     if (i === 1) {
@@ -73,25 +74,26 @@ function furnish(unit, add) {
     put(r - 0.81, 0.67, 1.2, 0.035, 0.03, 0.65, black);
     put(r - 0.83, 1.2, 1.45, 0.04, 0.45, 0.04, chrome);
   }
-  if (r > 2.32) {
+  if (r > 2.32 && d > 2.8) {
     const width = Math.min(2.32, r - 1),
-      x = r - width / 2 - 0.23;
+      x = r - width / 2 - 0.45;
     put(x, 0.03, d - 1.58, width + 0.25, 0.022, 2.36, textile);
-    put(x, 0.05, d - 1.58, width + 0.04, 0.023, 2.1, 0xc3aa84);
-    put(x, 0.23, d - 0.7, width, 0.35, 0.85, textile, true);
-    put(x, 0.63, d - 0.34, width, 0.66, 0.23, textile, true);
+    put(x, 0.05, d - 1.58, width + 0.04, 0.023, 2.1, [0xdbc39f, 0xf0d4b8, 0xd6c6b7][k % 3], false, k % 2 ? 'rug' : 'fabric');
+    put(x, 0.217, d - 0.7, width, 0.256, 0.85, textile, true, 'fabric');
+    for (let i = -1; i <= 1; i++)
+      put(x + i * (width - 0.22) / 3, 0.383, d - 0.785, (width - 0.235) / 3, 0.142, 0.67, textile, false, 'fabric');
+    put(x, 0.63, d - 0.34, width, 0.66, 0.23, textile, true, 'fabric');
     for (const s of [-1, 1]) {
-      put(x + s * width * 0.47, 0.45, d - 0.7, 0.15, 0.43, 0.85, textile, true);
-      put(x + s * width * 0.29, 0.61, d - 0.55, 0.33, 0.33, 0.18, s === 1 ? cream : 0xe4ac52);
+      put(x + s * width * 0.47, 0.45, d - 0.7, 0.15, 0.43, 0.85, textile, true, 'fabric');
+      put(x + s * width * 0.29, 0.61, d - 0.55, 0.365, 0.37, 0.21, s === 1 ? cream : 0xe4ac52, false, 'fabric').pitch = side * 0.27;
     }
     if (d > 3.45) {
       put(x, 0.42, d - 1.83, width * 0.6, 0.08, 0.54, oak, true, 'oak');
       for (const s of [-1, 1]) put(x + s * width * 0.24, 0.22, d - 1.83, 0.08, 0.42, 0.42, black);
       put(x, 0.49, d - 1.83, 0.31, 0.045, 0.22, 0x354854);
-      put(x + 0.34, 0.53, d - 1.8, 0.09, 0.16, 0.09, cream);
     }
   }
-  if (split && r > 3.45) {
+  if (split && r > 3.45 && (!unit.bath || d > 6.25)) {
     put(split - door.u + 0.12, 1.28, d * 0.79, 0.09, 0.59, 0.91, black, true);
     put(split - door.u + 0.17, 1.28, d * 0.79, 0.015, 0.52, 0.84, 0x263e50);
   }
@@ -99,9 +101,6 @@ function furnish(unit, add) {
   put(0.14, 0.41, d - 0.16, 1.25, 0.63, 0.17, cream, true);
   for (let j = 0; j < 10; j++) put(-0.42 + j * 0.12, 0.41, d - 0.26, 0.065, 0.59, 0.04, 0xd9d8cb);
   put(0.14, 0.79, d - 0.17, 1.38, 0.05, 0.32, 0xc3b89f);
-  put(0.3, 0.91, d - 0.19, 0.18, 0.22, 0.17, 0xab5532);
-  for (let j = 0; j < 5; j++)
-    put(0.3 + 0.14 * Math.cos(j * 2.5), 1.09 + j * 0.023, d - 0.2, 0.09, 0.25, 0.085, 0x486736);
 }
 
 // Shared by the street view and the entrance of the occupied floor.
@@ -115,7 +114,7 @@ export function entranceTrim(at, { type, ink }, w, h) {
   for (let j = 0; j < 5; j++) at(-1.22, 1.15 + j * 0.06, 0.119, 0.2, 0.033, 0.02, chrome);
 }
 
-export function fittings(p, fi, outside = false) {
+export function fittings(p, fi, outside = false, lobby = null) {
   const f = p.floors[fi],
     items = [],
     solid = [],
@@ -125,6 +124,7 @@ export function fittings(p, fi, outside = false) {
     const piece = box(p, u, f.y + y, v, w, h, d, col, a, style);
     items.push(piece);
     if (hard) solid.push(piece);
+    return piece;
   }
   // The door leaves alone disappear into the wall when seen from a car.
   // Show the canopy and steps even before the lobby is furnished.
@@ -138,6 +138,8 @@ export function fittings(p, fi, outside = false) {
     }
     return { items, solid, labels };
   }
+  // A near street view shares all door frames and the landing with a visit.
+  if (lobby === 'shell') lobbyStructure(p, add, items);
   // Painted dado and skirting follow the cuts in each wall, including
   // the landing. No trim or threshold crosses a flat's opening.
   for (const wall of f.walls) {
@@ -251,7 +253,7 @@ export function fittings(p, fi, outside = false) {
             add(x, y, z, 0.22, 0.202, 0.308, (i + j) % 3 ? 0xb7b9ac : 0xd9d8ca, true);
             add(x - s * 0.115, y + 0.04, z, 0.018, 0.026, 0.235, black);
             add(x - s * 0.115, y - 0.035, z, 0.022, 0.059, 0.137, cream);
-            add(x - s * 0.12, y - 0.04, z + 0.104, 0.023, 0.032, 0.031, 0x656558);
+            if (!lobby) add(x - s * 0.12, y - 0.04, z + 0.104, 0.023, 0.032, 0.031, 0x656558);
           }
       }
       at(0, 0.02, 0.56, 1.39, 0.025, 0.86, 0x584c41);
@@ -286,6 +288,7 @@ export function fittings(p, fi, outside = false) {
           add,
         );
       else {
+        if (lobby) continue;
         for (let i = 0; i < 3; i++) {
           const y = 0.42 + i * 0.55;
           at(0, y, -2.16, 1.34, 0.075, 0.53, trim);

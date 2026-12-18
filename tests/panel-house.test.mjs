@@ -389,3 +389,100 @@ test('a destroyed block leaves no hanging lamps, furnishings or cabin collisions
   assert.equal(house.support(x, z, p.top), -Infinity);
   m.dispose();
 });
+
+test('end flats have physical walls on both sides, including behind the last bedroom', () => {
+  for (const f of cases) {
+    const { p, m, point } = setup(f);
+    for (const floor of p.floors.slice(1)) {
+      for (const unit of floor.units) {
+        const { door, depth, side, u0, u1 } = unit;
+        for (const u of [u0, u1]) {
+          for (const z of [0.24, depth * 0.55, depth - 0.14]) {
+            const pos = point(u, door.v + side * z);
+            assert.ok(m.occupied(pos.x, floor.y + 1.49, pos.z, 0.045),
+              JSON.stringify([p.block.type, door.id, u, z]));
+          }
+        }
+        // A stepped facade may be far beyond the footprint chosen for flats.
+        const v = door.v + side * depth;
+        for (const u of [u0 + 0.3, door.u, u1 - 0.3]) {
+          const pos = point(u, v);
+          assert.ok(m.occupied(pos.x, floor.y + 0.34, pos.z, 0.29), JSON.stringify([door.id, u, v]));
+        }
+      }
+    }
+    m.dispose();
+  }
+});
+
+test('one detailed home is reused while walking and retired on exit or damage', () => {
+  const { p, m, house, place, tick, point } = setup(slab);
+  const a = p.floors[1].units[0], b = p.floors[1].units.at(-1);
+  place(a.door.u, a.door.v + a.side, 1);
+  tick(2);
+  assert.equal(house.flat, a);
+  const decor = house.home.meshes.paint;
+  const picture = house.home.meshes[a.variation % 2 ? 'print' : 'lake'];
+  assert.ok(decor.count > 30 && picture.visible);
+  const version = decor.instanceMatrix.version;
+  tick(10);
+  assert.equal(decor.instanceMatrix.version, version);
+  place(b.door.u, b.door.v + b.side, 1);
+  tick(1);
+  assert.equal(house.flat, b);
+  assert.equal(picture.visible, a.variation % 2 === b.variation % 2);
+  assert.ok(house.home.meshes.fabric.visible);
+  const pos = point(b.door.u, b.door.v);
+  m.blast(pos.x, p.floors[1].y, pos.z, 3);
+  assert.ok(Object.values(house.home.meshes).every(o => !o.visible));
+  house.leave();
+  assert.equal(house.flat, undefined);
+  m.dispose();
+  assert.equal(decor.parent, null);
+});
+
+test('a moving lift keeps the same light and camera height between floors', () => {
+  const { m, p, house, visit, sim, place, tick, walk, player } = setup(slab);
+  const core = p.core, cab = house.cabs.get(core), u = core.liftU, v = p.block.front;
+  place(u, v - 1);
+  house.use(player, 'use');
+  tick();
+  walk(u, v + 1);
+  for (let i = 0; i < 4; i++) house.use(player, 1);
+  house.use(player, 'use');
+  m.quiet = true;
+  let frames = 0;
+  const camera = { position: { set(x, y) { this.y = y; } }, rotation: { set() {} } };
+  for (let i = 0; i < 450; i++) {
+    visit.step(1 / 60, player, sim);
+    if (!cab.rider || cab.gate > 0) continue;
+    visit.frame(camera, player, 1 / 60, 0, 0);
+    assert.ok(Math.abs(camera.position.y - cab.y - 1.55) < 0.001);
+    assert.equal(visit.lights[0].intensity, 1.42);
+    assert.equal(visit.lights[1].intensity, 0);
+    assert.ok(house.moving.meshes.rubber.visible);
+    frames++;
+  }
+  assert.ok(frames > 160);
+  assert.equal(cab.at, 4);
+  m.dispose();
+});
+
+test('the resident steps away from an arriving visitor inside the flat', () => {
+  const { p, m, sim, house, visit, place, point, player } = setup(slab);
+  const a = p.floors[1].units[0], d = a.door;
+  place(d.u, d.v + d.side * 0.62, 1);
+  visit.house = house;
+  visit.pos = player.pos;
+  const pos = point(d.u, d.v + d.side * 0.83);
+  const person = {
+    ...pos, model: m, unit: a, fi: 1, y: player.y, tx: pos.x, tz: pos.z, wait: 0, speed: 0.88,
+    walkT: 0, heading: 0, stage: 0, mesh: { position: { set() {} }, rotation: {} }, animate() {},
+  };
+  sim.occupants.push(person);
+  for (let n = 0; n < 180; n++) visit.resident(person, 1 / 60);
+  assert.ok(Math.hypot(person.x - player.pos.x, person.z - player.pos.z) > 1);
+  assert.equal(m.occupied(person.x, person.y + 1.15, person.z, 0.17), false);
+  visit.leave();
+  m.dispose();
+});

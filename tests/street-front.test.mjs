@@ -143,3 +143,35 @@ test('queued street replacements never cover a damaged or currently occupied mod
   assert.ok(sim.exteriors.has(f._id));
   sim.dispose();
 });
+
+test('arriving by car sees the vestibule and lift through each door without loading flats', async () => {
+  // Initialise the same solid-colour fallback used if canvas allocation fails.
+  const { facadeCells } = await import('../js/meshes.js');
+  globalThis.document = { createElement: () => ({ getContext: () => null }) };
+  try { facadeCells(block()); } finally { delete globalThis.document; }
+  for (const preload of [false, true]) {
+    const { sim, f } = setup();
+    sim.setPrefetch(preload);
+    for (const e of streetPlan(f, roads, [], 217).block.entrances) {
+      const focus = { x: e.x + e.nx * 9, z: e.z + e.nz * 9 };
+      for (let i = 0; i < 10; i++) sim.update(1 / 30, focus, false);
+      const m = sim.models.get(f._id);
+      assert.equal(m.interiorBuilt, false);
+      assert.equal(m.house.preview, 'shell');
+      assert.ok(m.house.floor.doors.some(d => d.role === 'vestibule'));
+      assert.ok(m.house.floor.doors.some(d => d.role === 'lift'));
+      assert.ok(m.house.fixed.meshes.paint.count > 100 && m.house.moving.meshes.glass.visible);
+      assert.equal(sim.exteriors.has(f._id), false);
+      assert.equal(sim.occupants.length, 0);
+    }
+    const model = sim.activate(f);
+    assert.equal(model.house.preview, 'built');
+    model.house.show(0, true);
+    assert.equal(model.house.preview, null);
+    model.house.leave();
+    assert.equal(model.house.preview, 'built');
+    for (let i = 0; i < 20; i++) sim.update(1 / 30, { x: -258, z: -1180 }, false);
+    assert.ok(!sim.models.get(f._id)?.house.lobby);
+    sim.dispose();
+  }
+});

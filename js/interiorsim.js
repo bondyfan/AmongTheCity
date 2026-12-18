@@ -51,6 +51,16 @@ const I = INTERIOR;
 // Start preparing the lobby a full second before a sprint reaches the door.
 // A wider release radius avoids rebuilding it when pacing on the pavement.
 const ENTER_R = 12, LEAVE_R = 23;
+// The glass must have a lobby behind it before anyone gets out of a car.
+// Ignore the far side of a slab. Keep the existing shell through a turn.
+function seesEntry(doors, focus, keep = false) {
+  if (!focus) return false;
+  const radius = keep ? 48 : 36;
+  return doors.some(e => {
+    const x = focus.x - e.x, z = focus.z - e.z;
+    return x * x + z * z <= radius * radius && x * e.nx + z * e.nz >= (keep ? -5 : -1);
+  });
+}
 const MAX_OCCUPANTS = 90;       // citizens indoors across the whole city
 const OCC_SPEED = 1.05, OCC_FLEE = 4.6;
 const LEDGE_R = 1.5;            // how far a falling person reaches for an edge
@@ -122,9 +132,11 @@ export class Interiors {
     const promenade = onMiru(focus.x, focus.z, 26);
     for (const m of this.models.values()) {
       if (m.settle > 0) m.update(dt);
+      if (m.house && m.plan?.block && this._scanT <= dt)
+        m.house.street(seesEntry(m.plan.block.entrances, focus, m.house.lobby));
       if (!m.interiorBuilt || (!promenade && !m.roomsHidden)) continue;
       const limit = m.roomsHidden ? 20 : 26;
-      m.showRooms(!promenade || bbDist(m.bb, focus.x, focus.z) < limit);
+      m.showRooms(m.house?.lobby || !promenade || bbDist(m.bb, focus.x, focus.z) < limit);
     }
     this._occupantStep(dt);
     // The hitch budget, per FRAME rather than per scan: at most one shell
@@ -331,7 +343,7 @@ export class Interiors {
     // the rooms of a neighbourhood after switching down from a high preset.
     this._demote = [];
     for (const [id, m] of this.models) {
-      if (m.damaged || full.has(id)) continue;
+      if (m.damaged || full.has(id) || (m.house?.lobby && !this._stale(m))) continue;
       if (onFoot && bbDist(m.bb, focus.x, focus.z) <= LEAVE_R &&
           this._doors(m.f).some(e => Math.hypot(e.x - focus.x, e.z - focus.z) <= LEAVE_R)) continue;
       this._demote.push(m);
@@ -346,8 +358,9 @@ export class Interiors {
     // discard stale requests after a teleport or a fast change of direction.
     this._shellQ = [];
     for (const [, f] of cands) {
-      if (this.models.has(f._id) || this.exteriors.has(f._id) || full.has(f._id)) continue;
-      this._shellQ.push(f);
+      if (this.models.has(f._id) || full.has(f._id)) continue;
+      const front = this.exteriors.get(f._id);
+      if (!front || (front.panel && seesEntry(front.doors, focus))) this._shellQ.push(f);
     }
   }
 
@@ -416,7 +429,7 @@ export class Interiors {
     plan.facades = this.world?.mats?.facades !== false;   // …and whether to use them
     m = new BuildingModel(this.scene, f, plan, this._fx, { shellOnly: true });
     m.bb = f._bb ??= bboxOf(f.o);
-    if (plan.block) m.house = new PanelHouse(m, this.visit.ledger);
+    if (plan.block) m.house = new PanelHouse(m, this.visit.ledger, seesEntry(plan.block.entrances, this.focus));
     m.lastTouch = this._clock;
     m.populated = false;
     this.models.set(f._id, m);
@@ -577,7 +590,12 @@ export class Interiors {
         const terrain = this.world.terrain;
         if (this.world.built && !this.world.built.get(f._home)) continue;
         if (terrain?.ready && !terrain.ready(f.o[0][0], f.o[0][1])) continue;
-        this.exteriors.set(f._id, streetFront(this.scene, f, this._cell(f), groundFor(f, terrain)));
+        let front = this.exteriors.get(f._id);
+        if (!front) {
+          front = streetFront(this.scene, f, this._cell(f), groundFor(f, terrain));
+          this.exteriors.set(f._id, front);
+        }
+        if (front.panel && seesEntry(front.doors, this.focus)) this._model(f);
       }
       break;
     }
@@ -734,6 +752,7 @@ export class Interiors {
   // own floor. They are the same box people who walk the pavements, so the
   // scale, palette and stride all match for free.
   _populate(m, now) {
+    if (m.house?.preview) m.house.street(m.house.lobby);
     // A building wrecked by a PEER can be kilometres away — damage() activates
     // it wherever it is, and the full activation would otherwise spend the
     // global occupant budget on residents nobody will ever see, starving the

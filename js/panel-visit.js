@@ -25,7 +25,7 @@ export class PanelVisit {
     for (const light of this.lights) light.intensity = 0;
   }
   frame(camera, player, dt, yaw, pitch) {
-    if (this.eyeY == null || Math.abs(this.eyeY - player.y) > 0.48) this.eyeY = player.y;
+    if (this.house?.ride || this.eyeY == null || Math.abs(this.eyeY - player.y) > 0.48) this.eyeY = player.y;
     this.eyeY += (player.y - this.eyeY) * (1 - Math.exp(-dt * 17));
     camera.position.set(player.pos.x, this.eyeY + 1.55, player.pos.z);
     camera.rotation.set(0.16 - pitch, yaw, 0, 'YXZ');
@@ -35,10 +35,14 @@ export class PanelVisit {
     if (!h) return;
     const pos = this.pos;
     const score = (b) => (pos.x - b.x) ** 2 + (pos.z - b.z) ** 2;
+    // Keep the same light relative to the passenger across storey changes.
+    // The landing lights must never shine through a closed metal door.
+    const rider = h.ride || h.lights.find(l => l.target.d.cab && score(l) < 0.79)?.target.d.cab;
     let a = null,
       b = null;
     for (const lamp of h.lights) {
       const cab = lamp.target.d.cab;
+      if (rider && cab !== rider) continue;
       if (cab && ((!cab.open && !cab.rider) || (Math.abs(cab.y - h.floor.y) > 1.65 && !cab.rider))) continue;
       if (score(lamp) > 36) continue;
       if (!a || score(lamp) < score(a)) {
@@ -54,7 +58,8 @@ export class PanelVisit {
       }
       point.position.set(lamp.x, lamp.y - 0.14, lamp.z);
       point.color.setHex(lamp.target.d.room ? 0xffd69a : h.p.block.type === 'tower' ? 0xeaf5ff : 0xfff0cc);
-      point.intensity = (1 - score(lamp) / 36) * 7;
+      if (lamp.target.d.cab) point.color.setHex(0xfff2dc);
+      point.intensity = lamp.target.d.cab ? 1.42 : (1 - score(lamp) / 36) * (lamp.target.d.room ? 5.2 : 7);
     }
   }
   step(dt, player, sim, yaw) {
@@ -146,7 +151,17 @@ export class PanelVisit {
       o.tx = q.x;
       o.tz = q.z;
     }
-    if (responding || ((o.wait -= dt) <= 0 && Math.hypot(o.x - o.tx, o.z - o.tz) < 0.05)) {
+    // Once the visitor crosses the threshold, leave the clear aisle in
+    // front of them. Do not keep walking into the first-person camera.
+    const visitor = (at.v - d.v) * d.side;
+    if (!responding && visitor > 0 && visitor < depth && Math.abs(at.u - d.u) < 1.08) {
+      const current = (local(h.p.fr, o.x, o.z).v - d.v) * d.side;
+      const back = visitor < 1.02 || (current > visitor && visitor < depth - 1.02);
+      const q = planToWorld(h.p.fr, d.u, d.v + (back ? depth - 0.79 : 0.78) * d.side, {});
+      o.tx = q.x;
+      o.tz = q.z;
+      o.wait = 2;
+    } else if (responding || ((o.wait -= dt) <= 0 && Math.hypot(o.x - o.tx, o.z - o.tz) < 0.05)) {
       const target = responding ? 0.81 : ++o.stage % 2 ? depth - 0.86 : 1.04;
       const q = planToWorld(h.p.fr, d.u, d.v + target * d.side, {});
       o.tx = q.x;

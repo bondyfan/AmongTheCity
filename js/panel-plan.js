@@ -154,6 +154,17 @@ export function panelPlan(p) {
   const { storeys, sH } = p;
   const w = b.u1 - b.u0, d = b.v1 - b.v0;
   const steps = Math.ceil(sH / 0.36);
+  // True facade faces in plan coordinates. A stepped footprint can continue
+  // several metres past the inscribed rectangle at the end of a row.
+  const sides = [p.ring, ...(p.holes ?? [])].flatMap(ring => {
+    const points = ring.map(([x, z]) => local(fr, x, z));
+    return points.map((a, i) => [a, points[(i + 1) % points.length]]);
+  });
+  const flush = (x0, x1, v, side) => sides.some(([a, z]) => {
+    if (Math.min(a.u, z.u) > x0 || Math.max(a.u, z.u) < x1 || Math.abs(z.u - a.u) < 0.1) return false;
+    const inset = x => side * (a.v + (z.v - a.v) * (x - a.u) / (z.u - a.u) - v);
+    return Math.min(inset(x0), inset(x1)) >= 0 && Math.max(inset(x0), inset(x1)) < I.extT + I.linT + 0.2;
+  });
   const back = b.v1 - 0.09,
     front =
       back -
@@ -243,6 +254,14 @@ export function panelPlan(p) {
       const u = b.u0 + ((j + 0.5) * w) / nl;
       if (!lamps.some((l) => Math.abs(l.u - u) < 2.4)) lamp(u, middle);
     }
+    if (fi) {
+      // Continuous end walls also close the short ends of the landing.
+      for (const u of [b.u0, b.u1]) {
+        if (!cores.some(core => Math.abs(Math.abs(u - core.c) - 2.47) < 0.14))
+          wall(u, b.v0 - 0.18, u, back + 0.21, 'partition');
+        else wall(u, b.v0 - 0.18, u, front, 'partition');
+      }
+    }
     if (!fi) {
       for (const entry of entrances) {
         const { u, v } = local(fr, entry.x, entry.z);
@@ -250,7 +269,7 @@ export function panelPlan(p) {
         door(u, v, 'entry', entry.w, 1, { angle, entry });
         if (v < b.v0 && hall - v > 2.16 && u > b.u0 + 1.65 && u < b.u1 - 1.65 && Math.cos(angle) > 0.94) {
           const end = Math.min(hall, v + (type === 'tower' ? 3.8 : 2.8));
-          for (const x of [u - 1.62, u + 1.62]) wall(x, b.v0, x, end);
+          for (const x of [u - 1.62, u + 1.62]) wall(x, b.v0 - 0.12, x, hall);
           wall(u - 1.62, end, u + 1.62, end, 'wall', 1.62, 1.58);
           door(u, end, 'vestibule', 1.58);
           rooms.push({ ...rect(u - 1.62, b.v0, u + 1.62, end), kind: 'vestibule' });
@@ -262,6 +281,15 @@ export function panelPlan(p) {
           floor.compact = true;
         }
       }
+    }
+    if (!fi && !floor.compact) {
+      // Close off the service space on either side of the entrance paths.
+      let at = b.u0;
+      for (const { u } of offsets) {
+        wall(at, hall, u - 1.62, hall);
+        at = u + 1.62;
+      }
+      wall(at, hall, b.u1, hall);
     }
     // A row of flats, or storage rooms on the ground floor. Leave a
     // continuous strip straight in from each door, also used by residents.
@@ -281,7 +309,12 @@ export function panelPlan(p) {
           variation = (seed + num * 7) % 11;
         const r = rect(a, Math.min(end, line), z, Math.max(end, line));
         wall(a, line, z, line, 'wall', span / 2);
-        if (j) wall(a, line, a, end);
+        // Run partitions into the facade reveal, including the last 11 cm
+        // behind the rear row. At a recess the outer skin is too far away:
+        // return the wall across the end of the room instead.
+        const edge = end + side * 0.23;
+        if (j) wall(a, line, a, edge, fi ? 'partition' : 'wall');
+        if (fi && !flush(a, z, end, side)) wall(a, end, z, end, 'partition');
         const leaf = door(u, line, fi ? 'flat' : 'cellar', 1.22, side, {
           num,
           name: fi ? names[(seed + num * 5) % names.length] : j ? 'Sklepy' : 'Kočárkárna',
@@ -297,7 +330,7 @@ export function panelPlan(p) {
           const split = a + Math.min(3, span * 0.36);
           unit.split = split;
           const bath = depth > 5.85;
-          wall(split, line, split, end, 'partition', bath ? 3.11 : depth * 0.46, 1.25);
+          wall(split, line, split, edge, 'partition', bath ? 3.11 : depth * 0.46, 1.25);
           if (bath) {
             unit.bath = true;
             const face = line + side * 2.21;

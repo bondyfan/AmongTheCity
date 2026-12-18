@@ -1,3 +1,5 @@
+import { nearbyFlat, homeDetails } from './panel-home.js';
+import { disposePanel } from './panel-cab.js';
 import { local } from './panel-plan.js';
 import { planToWorld } from './interiors.js';
 import { Batch, signage } from './panel-view.js';
@@ -31,7 +33,8 @@ function tones(knock) {
 // Only small deltas of touched houses survive streaming. Never keep feature,
 // citizen, scene or texture references in the session ledger.
 export class PanelHouse {
-  constructor(model, ledger) {
+  constructor(model, ledger, lobby = false) {
+    this.lobby = lobby;
     this.m = model;
     this.p = model.plan;
     const { block, fr } = this.p;
@@ -56,6 +59,7 @@ export class PanelHouse {
     }
     this.fixed = new Batch(model.group);
     this.moving = new Batch(model.group);
+    this.home = new Batch(model.group);
     this.fi = -1;
     this.solids = [];
     this.lights = [];
@@ -71,20 +75,30 @@ export class PanelHouse {
     this.save();
     return (this.state[d.id] ??= { ...fresh });
   }
+  street(near) {
+    this.lobby = near;
+    if (!this.detail && this.fi === 0) this.show(0, false);
+  }
   show(fi, detail, inTransit = false, force = false) {
-    if (!force && this.fi === fi && detail === this.detail && this.inTransit === inTransit) return;
+    const preview = !fi && !detail && this.lobby && !this.m.damaged
+      ? this.m.interiorBuilt && !this.m.roomsHidden ? 'built' : 'shell'
+      : null;
+    if (!force && preview === this.preview && this.fi === fi && detail === this.detail && this.inTransit === inTransit) return;
+    this.flat = undefined;
+    this.home.draw([]);
+    this.preview = preview;
     this.fi = fi;
     this.detail = detail;
     this.inTransit = inTransit;
     const floor = this.p.floors[fi];
     this.floor = inTransit
       ? { ...floor, lamps: [], doors: [] }
-      : detail
+      : detail || preview
         ? floor
         : { ...floor, lamps: [], doors: floor.doors.filter((d) => d.role === 'entry') };
     this.clearSigns?.();
     this.clearSigns = null;
-    const decor = !inTransit && (detail || fi === 0) ? fittings(this.p, fi, !detail) : { items: [], solid: [], labels: [] };
+    const decor = !inTransit && (detail || fi === 0) ? fittings(this.p, fi, !detail && !preview, preview) : { items: [], solid: [], labels: [] };
     // A missile can remove the floor under a room while it is unloaded.
     // Test against surviving slabs only on a damaged model, never per frame.
     if (this.m.damaged) {
@@ -376,6 +390,11 @@ export class PanelHouse {
       }
       dirty = true;
     }
+    const flat = nearbyFlat(this, player.pos);
+    if (this.flat !== flat) {
+      this.flat = flat;
+      this.home.draw(flat ? homeDetails(this, flat) : []);
+    }
     if (dirty) this.refresh();
     const r = this.response;
     if (r) {
@@ -402,8 +421,10 @@ export class PanelHouse {
     }
   }
   dispose() {
+    for (const cab of this.cabs.values()) disposePanel(cab);
     this.fixed.clear();
     this.moving.clear();
+    this.home.clear();
     this.clearSigns?.();
     this.relight = null;
   }

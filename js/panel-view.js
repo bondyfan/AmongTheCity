@@ -1,3 +1,4 @@
+import { shapes, surface } from './panel-surfaces.js';
 // Fixed draw-call cost for the floor being visited. Labels are packed onto
 // one canvas so a long corridor does not need a material per nameplate.
 import * as THREE from 'three';
@@ -6,11 +7,11 @@ import { planToWorld } from './interiors.js';
 const cube = new THREE.BoxGeometry(1, 1, 1);
 const white = new THREE.MeshBasicMaterial({ color: 0xffffff });
 const paint = new THREE.MeshLambertMaterial({ emissive: 0x151515 });
-const glass = new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.38, depthWrite: false });
+const glass = new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.22, depthWrite: false });
 const m = new THREE.Matrix4(),
   tilt = new THREE.Matrix4(),
   c = new THREE.Color();
-const mat = { paint, white, glass };
+const mat = { paint, white, glass, round: paint, leaf: paint };
 let surfaces;
 function finishes() {
   if (surfaces || typeof document === 'undefined') return surfaces ?? {};
@@ -91,7 +92,7 @@ export class Batch {
           mesh.removeFromParent();
           mesh.dispose();
         }
-        mesh = this.meshes[key] = new THREE.InstancedMesh(cube, mat[key] ?? finishes()[key] ?? paint, arr.length + 8);
+        mesh = this.meshes[key] = new THREE.InstancedMesh(shapes[key] ?? cube, mat[key] ?? finishes()[key] ?? surface(key) ?? paint, arr.length + 8);
         this.parent.add(mesh);
       }
       mesh.visible = true;
