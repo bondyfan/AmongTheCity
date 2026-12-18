@@ -19,6 +19,7 @@
 import * as wallet from './wallet.js';
 import * as fuel from './fuel.js';
 import { makeCarMesh } from './vehicles.js';
+import { restoreParts, repairParts } from './shot-car.js';
 import { carOffer, showroomOffer, repairCost, canisterCost, PRICE } from './prices.js';
 import { hash32 } from './jobgen.js';
 import { standsIn } from './parkinglots.js';
@@ -28,6 +29,7 @@ const TRADE_IN = 0.5;             // share of its own price the old car fetches
 
 /** Damage to zero and the dented shell replaced (a repair, or a story car put back). */
 export function straighten(car) {
+  repairParts(car);
   car.damage = 0;
   // dentCar() bends a private CLONE of each hull's geometry and nothing bends
   // it back. A fresh mesh of the same kind carries the undented shapes (they
@@ -42,6 +44,8 @@ export function straighten(car) {
     if (!hull.userData.owned) continue;
     hull.geometry.dispose();
     hull.geometry = fresh[i].geometry;
+    const state = car.mesh.userData.carState;
+    if (hull === state?.body && state.leaf) state.leaf.geometry = hull.geometry;
     hull.userData.owned = false;
   }
 }
@@ -156,6 +160,8 @@ export class Garage {
     if (!c) return null;
     return { kind: c.kind, color: c.color, look: c.look ?? 0, x: c.x, z: c.z, h: c.heading, y: c.y,
       fuel: fuel.levelOf(c), damage: c.damage ?? 0, seed: this.seedOf(c),
+      ...(c.flatTyres ? {flatTyres:c.flatTyres} : {}),
+      ...(c.brokenLamps ? {brokenLamps:c.brokenLamps} : {}),
       parkIdx: Number.isInteger(c.parkIdx) ? c.parkIdx : null };
   }
 
@@ -197,6 +203,7 @@ export class Garage {
     // over the D11 lane it was left in, the deck over a car park under it).
     if (Number.isFinite(s.y)) { car.y = s.y; car._grounded = false; }
     car._buySeed = s.seed;
+    restoreParts(car,s);
     car.damage = s.damage;
     if (s.fuel !== null) {
       const now = fuel.levelOf(car);                 // seeds the tank

@@ -375,6 +375,8 @@ import * as MW from './mwtraffic.js';
 import { laneTick, laneOffset, blinkOf, bodyLane, bodyAdopt } from './mwlanes.js';
 import { horn } from './audio.js';   // safe headless — no-ops without an AudioContext
 import { worldT } from './worldclock.js';
+import { flatDrag } from './flat-tyres.js';
+import { rememberParts, recallParts } from './shot-car.js';
 import { nearAny, Trail } from './roomview.js';
 import { laneSide } from './regions.js';
 // +1 keep right (Czechia), -1 keep left (Mahé). js/ailane.js mirrors every
@@ -3721,6 +3723,7 @@ export class Traffic {
       p.stand = 0; p.standT = 0; p.atStop = -1;
       while (p.stand < p.stops.length && p.stops[p.stand].arc < p.sR - 1) p.stand++;
     }
+    recallParts(this,p.key+'|'+p.gen,car);
     car.vK = p.vK;
     car.speed = this._nomV(p);
     // the BODY the driver steers (js/aidriver.js): born on the lane, at the
@@ -3809,6 +3812,7 @@ export class Traffic {
     this.cars.delete(p.car);
     this.patrols.delete(p.car);
     this._sirens.delete(p.car);
+    if (p.car.flatTyres || p.car.brokenLamps) rememberParts(this,p.key+'|'+p.gen,p.car);
     this.vehicles.remove(p.car);
     p.car.ai = null;
     p.car = null;
@@ -5024,6 +5028,7 @@ export class Traffic {
     // when something fills the stop gap), handed to the pedals as the
     // acceleration that reaches it in one step: the planners above were all
     // tuned against that law, and a softer one stops metres later
+    if (car.flats) tgt = Math.min(tgt, 9 / car.flats.count);
     const bMax = hard ? BRAKE_HARD : BRAKE_SOFT;
     const vN = v0 < tgt ? Math.min(tgt, v0 + ACCEL * dt) : Math.max(tgt, v0 - bMax * dt);
     const aW = (vN - v0) / dt;
@@ -5045,6 +5050,7 @@ export class Traffic {
       const v = v0 + aW * dt;
       kinStep(b, Math.tan(sw) / L, v > 0 ? v : 0, dt, aLat);
     }
+    if (car.flats) flatDrag(b,car.flats,dt);
     b.heading = angWrap(b.heading);
     car.speed = b.speed;
     car.steer = b.steer;

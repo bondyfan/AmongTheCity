@@ -225,7 +225,7 @@ function hornLegacy(scale = 1, x, z) {
 // first call like every other sound; `alt` runs instead when the file is known
 // to be missing. The pool is built on the first positioned sound and handed the
 // current ears at once, so its first horn is not aimed from the origin.
-let spatial = null;
+let spatial = null, gunfire = null;
 function spat() {
   if (!spatial && ctx && ctx.state === 'running') {
     spatial = createSpatial(ctx, master, verbBus);
@@ -272,6 +272,7 @@ export function setListener(x, z, dx, dz) {
   }
   // the sounding positioned voices follow the ears (turn, walk, drive away)
   spatial?.listener(lisX, lisZ, lisDx, lisDz);
+  gunfire?.listener(lisX, lisZ, lisDx, lisDz);
 }
 
 // Sound pressure falls as 1/r, not linearly. The old linear taper made a car
@@ -1861,9 +1862,44 @@ function rubble(t, v) {
   src.onended = () => { src.disconnect(); bp.disconnect(); g.disconnect(); };
 }
 
-// ---- police gunfire: a pistol report and the round arriving ----------------
-// No sample on disk and none may be added, so both are synthesized out of the
-// shared noise buffer, the same way explosion() is. A pistol at 10 m is a dry
+// Timing-critical cues never queue a late shot (or a whole burst) behind a
+// fetch. Warm the shared cache on draw, use the fallback on a cold miss.
+export function warmSounds(names) {
+  if (ctx) for (const name of names) loadBuffer(name);
+}
+
+export function spatialCue(name, vol, rate, x, z, ref, range, fallback, shot = false) {
+  if (!ctx || ctx.state !== 'running') return;
+  const buf = buffers.get(name);
+  if (!buf) { loadBuffer(name); fallback?.(); return; }
+  // Reserve the gun's voices so a burst cannot drown out its own next
+  // shot by filling the street pool with impacts and traffic.
+  if (shot && !gunfire) {
+    gunfire = createSpatial(ctx, master, verbBus);
+    if (lisSet) gunfire.listener(lisX, lisZ, lisDx, lisDz);
+  }
+  (shot ? gunfire : spat()).play(buf, vol, rate, x, z, ref, range);
+}
+
+// Local mechanical foley. Keep a handle only for the current gesture.
+export function handCue(name, vol, rate, fallback, delay = 0) {
+  if (!ctx || ctx.state !== 'running') return;
+  const buf = buffers.get(name);
+  if (!buf) { loadBuffer(name); fallback?.(); return; }
+  const src = ctx.createBufferSource(), gain = ctx.createGain();
+  src.buffer = buf;
+  src.playbackRate.value = rate;
+  gain.gain.value = vol;
+  src.connect(gain); gain.connect(master);
+  src.onended = () => { src.disconnect(); gain.disconnect(); };
+  src.start(ctx.currentTime + delay);
+  return () => {
+    gain.gain.setTargetAtTime(0, ctx.currentTime, .005);
+    src.stop(ctx.currentTime + .025);
+  };
+}
+
+// Police fire and the fallback use the noise buffer. A pistol at 10 m is a dry
 // CRACK (the supersonic round and the muzzle blast, a few milliseconds of
 // broadband noise) over a short low THUMP; at 150 m the air has eaten the top,
 // so the crack's lowpass closes with distance and what is left is a flat pop.

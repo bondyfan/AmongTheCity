@@ -158,7 +158,9 @@ export class MwRetro {
       return;
     }
     const fx = -Math.sin(car.heading), fz = -Math.cos(car.heading);
-    const lx = car.x + fx * 1.9, lz = car.z + fz * 1.9;
+    const broken = car.brokenLamps & 3;
+    const side = broken === 1 ? .62 : broken === 2 ? -.62 : 0;
+    const lx = car.x + fx * 1.9 - fz*side, lz = car.z + fz * 1.9 + fx*side;
     const ccx = Math.floor(car.x / CHUNK), ccz = Math.floor(car.z / CHUNK);
     if (!d11Locate(car.x, car.z) && !hasInterchangeSlip(world.city.chunkIndex.get(ccx + ',' + ccz))) {
       m.visible = false;
@@ -198,7 +200,7 @@ export class MwRetro {
         const g = retroGain(p[i], p[i + 1], p[i + 2], p[i + 3], p[i + 4], lx, lampY, lz, fx, fz);
         if (g < 0.01) continue;
         im[n * 16 + 12] = p[i]; im[n * 16 + 13] = p[i + 1]; im[n * 16 + 14] = p[i + 2];
-        const k = g * GAIN;
+        const k = g * GAIN * (broken ? .5 : 1);
         col[n * 3] = p[i + 5] * k; col[n * 3 + 1] = p[i + 6] * k; col[n * 3 + 2] = p[i + 7] * k;
         n++;
       }

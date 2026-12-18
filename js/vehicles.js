@@ -44,6 +44,8 @@ import * as THREE from 'three';
 import { climate } from './climate.js';
 import { serviceBrake, lockedRear, stabilityBrake } from './carcontrol.js';
 import { CAR, CAR_COLORS } from './config.js';
+import { flatDrag } from './flat-tyres.js';
+import { updateFlats } from './shot-car.js';
 import { detailMat, headMat, tailMat, brakeMat, carNight, makeContactShadows } from './carpaint.js';
 import { buildCar } from './cardetail.js';
 import { ATLAS, mergedBodies } from './carmerge.js';
@@ -1286,6 +1288,7 @@ export class Vehicles {
     this.scene.remove(car.mesh);         // geometry + materials are shared: keep them
     // …except the sheet metal a crash made this car's own (dentCar clones it)
     for (const h of car.mesh.userData?.hulls ?? []) if (h.userData.owned) h.geometry.dispose();
+    for (const h of car.mesh.userData?.shotMeshes ?? []) h.geometry.dispose();
   }
 
   // Sync meshes from car state, spin wheels, settle the suspension tilt.
@@ -1552,6 +1555,7 @@ export class Vehicles {
       b.position.y = -0.055 * dmgK - 0.14 * (car._sag ?? 0) + (car._heave ?? 0);
       b.rotation.z = car._roll + bumpR + (car._crushR ?? 0);  // +z roll lifts the right flank
       b.rotation.x = car._pitch;         // +x pitch lifts the nose
+      if (car.flats) updateFlats(car,b);
       if (car._tr) updateTrailer(car, dt);
       if (car.blink || car._bl) updateBlink(car);
     }
@@ -2018,6 +2022,7 @@ export function driveStep(car, ctl, dt, world, others) {
   const sdt = cdt / nSub;
   for (let c = 0; c < nCol; c++) {
     for (let i = 0; i < nSub; i++) tyreStep(car, K, gas, hb, sdt, foot);
+    if (car.flats) flatDrag(car,car.flats,cdt);
     if (others) carCarPass(car, others, world);
     polePass(car, world);
     wallPass(car, world);

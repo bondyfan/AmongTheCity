@@ -63,6 +63,9 @@ export function mergeBody(parts) {
   const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), col = new Float32Array(nv * 3);
   const pbr = new Float32Array(nv * 4), fx = new Float32Array(nv * 4), duv = new Float32Array(nv * 3);
   const idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
+  // CPU-only vertex ranges follow the triangles through the merge, including
+  // the wheels baked into the distant body. No extra attributes or draws.
+  const shotParts = [];
   let ov = 0, oi = 0;
   for (const { geo, kind } of list) {
     const P = PART[kind];
@@ -70,6 +73,10 @@ export function mergeBody(parts) {
     const gp = geo.attributes.position, gn = geo.attributes.normal;
     const gc = geo.attributes.color, gq = geo.attributes.pbr, gg = geo.attributes.gate, gu = geo.attributes.uv;
     const n = gp.count;
+    if (['head','tail','brake','glass'].includes(kind)) shotParts.push([ov, ov+n, kind]);
+    for (const [a,b,type,wheel] of geo.userData.shotParts ?? []) {
+      shotParts.push([ov+a, ov+b, type, wheel]);
+    }
     for (let k = 0; k < n; k++) {
       pos[(ov + k) * 3] = gp.getX(k); pos[(ov + k) * 3 + 1] = gp.getY(k); pos[(ov + k) * 3 + 2] = gp.getZ(k);
       if (gn) { nor[(ov + k) * 3] = gn.getX(k); nor[(ov + k) * 3 + 1] = gn.getY(k); nor[(ov + k) * 3 + 2] = gn.getZ(k); }
@@ -110,6 +117,7 @@ export function mergeBody(parts) {
   g.setAttribute('cfx', new THREE.BufferAttribute(fx, 4));
   g.setAttribute('duv', new THREE.BufferAttribute(duv, 3));
   g.setIndex(new THREE.BufferAttribute(idx, 1));
+  g.userData.shotParts = shotParts;
   g.computeBoundingSphere();
   return g;
 }

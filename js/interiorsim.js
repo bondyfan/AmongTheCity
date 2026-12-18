@@ -719,7 +719,10 @@ export class Interiors {
     const m = hit?.model;
     if (!m || this.models.get(m.f._id) !== m || !(damage > 0) || !Number.isFinite(damage)
       || (kind !== 'bullet' && kind !== 'melee') || hit.box?.dead) return {handled:false,destroyed:false};
-    if (hit.kind === 'solid') return {handled:true,destroyed:false};
+    if (hit.kind === 'solid') {
+      const destroyed = kind === 'bullet' && hit.box?.kind === 'glass' && m.breakPane(hit.box);
+      return {handled:true,destroyed};
+    }
     return m.house?.impact(hit,damage,direction) ?? {handled:false,destroyed:false};
   }
 

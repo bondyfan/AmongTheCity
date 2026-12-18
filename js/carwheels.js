@@ -76,7 +76,9 @@ function build(R, W, design, lod) {
     const hub = s.v(hw - 0.015, 0, 0, null, design === 'aero' ? GUN : design === 'steel' ? STEEL : ALLOY);
     const e = ring(s, s.base(), n, hw - 0.012, rr, design === 'aero' ? GUN : design === 'steel' ? STEEL : ALLOY);
     for (let k = 0; k < n; k++) s.tri(hub, e[k], e[(k + 1) % n], 1, 0, 0);
-    return s.build();
+    const g = s.build();
+    g.userData.tyreEnd = hub;
+    return g;
   }
   // ---- tyre: inner bead → sidewall → shoulder → tread → and back down ----
   const prof = [
@@ -92,6 +94,7 @@ function build(R, W, design, lod) {
     if (prev) band(s, prev, cur, -(r - pr), x - px);
     prev = cur; px = x; pr = r;
   }
+  const tyreEnd = s.p.length / 3;
   // ---- rim: lip, barrel, and a dark floor to stop the eye ----
   const xf = hw * 0.88;                                  // the wheel's face plane
   const lip0 = ring(s, s.base(), n, xf, rr, ALLOY), lip1 = ring(s, s.base(), n, xf - 0.004, rr - 0.016, ALLOY);
@@ -168,7 +171,9 @@ function build(R, W, design, lod) {
       spoke(s,a,hubR*.70,hubR*.94,.005,.005,xh+.011,xh+.011,0,VOID);
     }
   }
-  return s.build();
+  const g = s.build();
+  g.userData.tyreEnd = tyreEnd;
+  return g;
 }
 
 const _cache = new Map();

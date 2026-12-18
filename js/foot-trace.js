@@ -1,5 +1,6 @@
 // World-space rays. Looking, firing and testing a punch are pure queries.
 // Only applySurface can change a piece, and only after all candidates compete.
+import { groundRay, surfaceType } from './shot-ground.js';
 export const pointAt = (o, d, t) => ({ x: o.x + d.x*t, y: o.y + d.y*t, z: o.z + d.z*t });
 
 export function segment(a, b) {
@@ -56,8 +57,12 @@ function masonry(world, o, d, limit) {
   const fallback = !world.interiors?.traceImpact;
   function solid(t) {
     const x = o.x+d.x*t, y = o.y+d.y*t, z = o.z+d.z*t;
-    if (world.buildingHitAt?.(x,y,z)) return 'wall';
+    const building = world.buildingHitAt?.(x,y,z);
+    if (building) return building;
     if (fallback && (world.interiors?.occupied?.(x,y,z,.025) ?? world.solidAt?.(x,y,z))) return 'wall';
+    // Where rendered triangles exist, avoid the foot controller's snap-up
+    // tolerance (it would intercept shots passing beneath bridges).
+    if (world.built && world.mats) return;
     const ground = world.heightAt?.(x,z,y);
     if (y <= ground) return 'ground';
   }
@@ -71,7 +76,7 @@ function masonry(world, o, d, limit) {
         if (solid(mid)) hi = mid;
         else prev = mid;
       }
-      return { distance: hi, kind };
+      return typeof kind === 'string' ? { distance:hi, kind } : {distance:hi, kind:'wall', object:kind};
     }
     if (t >= limit) return null;
     prev = t;
@@ -89,7 +94,15 @@ export function trace(world, o, d, range, cars = [], targets = []) {
   const piece = world.interiors?.traceImpact?.(o, d, max);
   if (piece) offer(piece.distance, piece.kind, piece, 'interiors');
   for (const car of cars) {
-    if (car.mesh?.visible !== false) offer(vehicle(o, d, car, max), 'car', car);
+    if (car.mesh?.visible === false || car.ghost) continue;
+    const test = car.mesh?.userData?.traceCar;
+    if (test) {
+      const part = test(car,o,d,max);
+      if (part && (!best || part.distance < max)) {
+        max = part.distance;
+        best = {...part,kind:'car',object:car};
+      }
+    } else offer(vehicle(o, d, car, max), 'car', car);
   }
   // Occupants have no pedestrian HP record. They stop the ray and the
   // interior simulation owns their evacuation, just as for a blast.
@@ -125,11 +138,15 @@ export function trace(world, o, d, range, cars = [], targets = []) {
       return false;
     });
   }
+  const ground = groundRay(world,o,d,max);
+  if (ground && (!best || ground.distance < max)) { best = ground; max = ground.distance; }
   const wall = masonry(world,o,d,max);
   if (wall && (!best || wall.distance < max || best.source !== 'interiors')) best = wall;
   if (!best) return null;
   best.point = best.source === 'interiors' ? piece.point : pointAt(o,d,best.distance);
   best.direction = d;
+  if (best.source === 'interiors') best.normal = piece.normal;
+  best.material = surfaceType(best);
   return best;
 }
 
@@ -148,6 +165,7 @@ export function applySurface(world, hit, kind, damage) {
     return world.interiors?.applyImpact?.(hit.object, { kind, damage, direction: hit.direction });
   }
   if (kind === 'bullet' && hit?.kind === 'car' && !hit.object.tram && !hit.object.ghost) {
+    if (hit.apply) return hit.apply(hit);
     hit.object.damage = Math.min(1.2,(hit.object.damage ?? 0)+.016);
   }
 }

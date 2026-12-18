@@ -1293,15 +1293,30 @@ export class BuildingModel {
     return killed.length + fell;
   }
 
+  // The bullet takes just the pane it met. Do not start a blast or the
+  // structural collapse solver. ShotFx supplies the small glass fragments.
+  breakPane(piece) {
+    if (piece.dead || piece.kind !== 'glass') return false;
+    const i = this.pieces.indexOf(piece);
+    if (i < 0) return false;
+    const hidden = this.roomsHidden;
+    if (this.interiorBuilt && this._exteriorCounts && i < this.shellPieces) this._exteriorCounts[2]--;
+    this._destroy(i,0,0,0,1,0,false,false);
+    this._dirty = true;
+    this.sync();
+    if (hidden) this.showRooms(false);
+    return true;
+  }
+
   // one piece → rubble. `thrown` gives it the blast's outward kick; a piece
   // that merely lost its support just drops.
-  _destroy(i, bx, by, bz, r, power, thrown) {
+  _destroy(i, bx, by, bz, r, power, thrown, emit = true) {
     const p = this.pieces[i];
     if (p.dead) return;
     p.dead = true;
     this.alive--;
     const debris = this.fx.debris;
-    if (!debris) return;
+    if (!emit || !debris) return;
     if (thrown) {
       let dx = p.x - bx, dy = p.y - by, dz = p.z - bz;
       const d = Math.hypot(dx, dy, dz) || 1;

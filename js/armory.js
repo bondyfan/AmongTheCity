@@ -6,7 +6,8 @@ export const ARMS = [
 ];
 
 export class Armory {
-  constructor() {
+  constructor(onMechanism) {
+    this.onMechanism = onMechanism;
     this.slot = 0;
     this.refill();
     this.cancel();
@@ -29,6 +30,7 @@ export class Armory {
   }
 
   cancel(held = false) {
+    this.onMechanism?.('cancel');
     this.reload = this.draw = this.cooldown = this.kick = this.bloom = this.zoom = 0;
     this.pending = 0;
     this.waitRelease = held;
@@ -45,6 +47,7 @@ export class Armory {
   startReload() {
     if (!this.gun || this.reload || !this.ammo.reserve || this.ammo.rounds === this.gun.mag) return false;
     this.reload = this.gun.reload;
+    this.onMechanism?.('out', this.gun);
     this.pending = 0;
     return true;
   }
@@ -60,7 +63,13 @@ export class Armory {
     const edge = !this.waitRelease && (pressed || (held && !this.previous));
     this.previous = held;
     if (this.reload > 0) {
+      // Follow animation time, including slow frames. No wall-clock timers
+      // survive a weapon change, holster, dev refill or blocked input.
+      const was = this.reloadPhase;
       this.reload = Math.max(0,this.reload-dt);
+      const phase = this.reload ? this.reloadPhase : 1;
+      if (was < .50 && phase >= .50) this.onMechanism?.('in', this.gun);
+      if (was < .74 && phase >= .74) this.onMechanism?.('ready', this.gun);
       if (this.reload) return;
       const n = Math.min(this.ammo.reserve, this.gun.mag-this.ammo.rounds);
       this.ammo.rounds += n;

@@ -110,6 +110,8 @@ function saneCar(c) {
     x: p.x, z: p.z, h: p.h, ...(p.y !== undefined ? { y: p.y } : {}),
     fuel: c.fuel == null ? null : +pos(c.fuel, 500).toFixed(2),
     damage: +pos(c.damage, 1.2).toFixed(3),
+    ...(Number.isInteger(c.brokenLamps) && c.brokenLamps>0 ? {brokenLamps:c.brokenLamps & 31} : {}),
+    ...(Number.isInteger(c.flatTyres) && c.flatTyres>0 ? {flatTyres:c.flatTyres & (c.kind==='semi' ? 1023 : 15)} : {}),
     seed: fin(c.seed, 0) >>> 0,
     parkIdx: Number.isInteger(c.parkIdx) && c.parkIdx >= 0 ? c.parkIdx : null,
   };

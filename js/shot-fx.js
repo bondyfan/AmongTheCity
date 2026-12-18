@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { audioGraph, bulletHitAt, gunshotAt } from './audio.js';
+import { strikeSound } from './shot-sound.js';
 
 const axis = new THREE.Vector3(0,1,0);
 const dot = new THREE.SphereGeometry(1,8,6);
@@ -7,34 +7,51 @@ const streak = new THREE.CylinderGeometry(.42,1,1,6);
 const brass = new THREE.CylinderGeometry(.006,.006,.023,7);
 const chip = new THREE.OctahedronGeometry(1);
 
-// A short pair of metal transients through the same volume bus as the city.
-export function actionSound(type) {
-  const graph = audioGraph();
-  if (!graph) return;
-  const { ctx, master } = graph;
-  const hz = ({ empty:830, loading:390, loaded:620, equip:510, auto:190, glass:2400 })[type];
-  for (let i=0; i<(type === 'empty' ? 1 : 2); i++) {
-    const t = ctx.currentTime+i*(type === 'auto' ? .012 : .065);
-    const osc = ctx.createOscillator(), gain = ctx.createGain();
-    osc.type = type === 'glass' ? 'sine' : 'triangle';
-    osc.frequency.setValueAtTime(hz*(1+i*.7),t);
-    osc.frequency.exponentialRampToValueAtTime(hz*.28,t+.053);
-    gain.gain.setValueAtTime(.13,t);
-    gain.gain.exponentialRampToValueAtTime(.0001,t+(type === 'glass' ? .22 : .058));
-    osc.connect(gain); gain.connect(master);
-    osc.start(t); osc.stop(t+.24);
-    osc.onended = () => { osc.disconnect(); gain.disconnect(); };
+const ring = new THREE.RingGeometry(.74,1,16);
+const scar = new THREE.CircleGeometry(1,9);
+// A chipped ring and tapered radial cracks in a single draw. The
+// laminated glass on a car retains the hit while a loose pane falls out.
+function crackedGlass() {
+  const shape = new THREE.Shape();
+  for (let i=0;i<36;i++) {
+    const t = i*Math.PI/18;
+    const r = i%3 === 1 ? .63+.35*Math.sin(13*t) : .16+.04*Math.cos(7*t);
+    const x = Math.cos(t)*r, y = Math.sin(t)*r;
+    if (i) shape.lineTo(x,y);
+    else shape.moveTo(x,y);
   }
+  const hole = new THREE.Path();
+  hole.absarc(0,0,.085,0,2*Math.PI,true);
+  shape.holes.push(hole);
+  return new THREE.ShapeGeometry(shape);
 }
+const cracks = crackedGlass();
+const front = new THREE.Vector3(0,0,1);
+const normal = new THREE.Vector3();
+const profiles = {
+  // fragment, mark, radius in metres, dust, launch speed
+  metal: [0xffba57,0x120e0c,.019,null,4.4],
+  glass: [0xc1f2ff,0xb6cfda,.094,null,2.1],
+  wood: [0xcc9157,0x452619,.029,0xb98857,2],
+  concrete: [0xbdb9ae,0x4e4b45,.037,0xcac6bd,2.3],
+  brick: [0xb55d3c,0x582e20,.04,0xc27555,2],
+  asphalt: [0x726d65,0x201e1c,.031,0x888682,1.8],
+  water: [0xa7deff,0xc9f0ff,.12,null,3.8],
+  snow: [0xf8fdff,0x8192a3,.058,0xf5fbff,1.7],
+  earth: [0x765034,0x403122,.046,0x9a8060,2.4],
+  rubber: [0x282625,0x070709,.015,null,1.1],
+};
 
 export class ShotFx {
-  constructor(scene) {
+  constructor(scene, dust) {
+    this.dust = dust;
+    this.marks = 0;
     this.scene = scene;
     this.pool = [];
     this.cursor = 0;
   }
   spawn(geometry, p, color, ttl, hot = false) {
-    const i = this.cursor++ % 80;
+    const i = geometry === scar || geometry === ring || geometry === cracks ? 56+this.marks++%24 : this.cursor++%56;
     let r = this.pool[i];
     if (!r) {
       const m = new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({transparent:true,depthWrite:false,toneMapped:false}));
@@ -42,6 +59,7 @@ export class ShotFx {
       r = this.pool[i] = {m,v:new THREE.Vector3()};
     }
     const {m,v} = r;
+    r.anchor = null;
     m.geometry = geometry;
     m.position.copy(p);
     m.rotation.set(0,0,0);
@@ -55,8 +73,6 @@ export class ShotFx {
   }
 
   fire(start,end,auto,yaw) {
-    gunshotAt(start.x,start.z,auto ? .69 : .91);
-    if (auto) actionSound('auto');
     const dir = new THREE.Vector3().subVectors(end,start), len = dir.length();
     if (len < .025) return;
     dir.normalize();
@@ -74,29 +90,53 @@ export class ShotFx {
   }
 
   impact(hit, melee) {
-    const {point:p,kind,direction:d} = hit;
-    const metal = kind === 'car' || kind === 'pole', glass = kind === 'light';
-    bulletHitAt(p.x,p.z,metal || glass,melee ? .6 : 1);
-    if (glass) actionSound('glass');
-    for (let i=0; i<(glass ? 12 : melee ? 3 : 6); i++) {
-      const hot = glass || metal;
-      const r = this.spawn(chip,p,hot ? 0xffc258 : kind === 'door' ? 0xb58456 : 0xb9b5ad,.16+Math.random()*.18,hot);
-      const s = .009+Math.random()*.016;
-      r.m.scale.set(s,hot ? s*3 : s,s);
-      r.v.set(Math.random()*2-1-d.x, Math.random()*2-d.y, Math.random()*2-1-d.z);
-      if (hot) r.v.multiplyScalar(2);
+    const {point:p,material,direction:d,anchor} = hit;
+    const [color,ink,radius,dust,speed] = profiles[material] ?? profiles.concrete;
+    const metal = material === 'metal', glass = material === 'glass', water = material === 'water';
+    strikeSound(hit,melee);
+    normal.copy(hit.normal ?? d);
+    if (normal.dot(d)>0) normal.negate();
+    if (dust != null) this.dust?.puff(p.x,p.y,p.z,.046,.33,.41,.38,dust,normal.x,.4,normal.z);
+    const count = melee ? 3 : glass || water ? 10 : 5;
+    for (let i=0;i<count;i++) {
+      const spark = metal && i<4;
+      const r = this.spawn(chip,p,spark ? color : metal ? 0x665f55 : color,
+        (spark ? .08 : .22)+Math.random()*.15,spark);
+      const size = .006+Math.random()*.015;
+      r.m.scale.set(size, size*(spark ? 4 : material === 'wood' ? 2.8 : 1), glass ? .003 : size);
+      r.v.set(Math.random()-.5,Math.random()-.46,Math.random()-.5);
+      r.v.addScaledVector(normal,.65-r.v.dot(normal)).multiplyScalar(speed*(.6+Math.random()));
     }
-    if (!melee && ['solid','wall','ground','tree'].includes(kind)) {
-      const mark = this.spawn(dot,p,0x231e19,8);
-      mark.m.scale.setScalar(.024);
+    if (melee || hit.kind === 'light' || hit.part === 'tyre' || hit.part === 'lamp' || hit.object?.box?.dead) return;
+    const mark = this.spawn(water ? ring : glass ? cracks : scar,p,ink,water ? .55 : 14);
+    mark.m.scale.setScalar(radius);
+    mark.m.position.addScaledVector(normal,.005);
+    mark.m.quaternion.setFromUnitVectors(front,normal);
+    if (glass) mark.m.rotateZ(Math.random()*Math.PI*2);
+    if (anchor) {
+      // Transform with the part, including a door or a spinning rim. Keep
+      // the bounded pool in the scene so the marks never join a car pool.
+      mark.anchor = anchor;
+      mark.local ??= new THREE.Vector3();
+      mark.rot ??= new THREE.Quaternion();
+      anchor.worldToLocal(mark.local.copy(mark.m.position));
+      anchor.getWorldQuaternion(mark.rot).invert().multiply(mark.m.quaternion);
     }
   }
 
   update(dt) {
     for (const r of this.pool) {
-      if (!r.m.visible) continue;
+      if (!r?.m.visible) continue;
       r.life -= dt;
-      if (r.life <= 0) { r.m.visible = false; continue; }
+      if (r.life <= 0) { r.m.visible = false; r.anchor = null; continue; }
+      if (r.anchor) {
+        let parent = r.anchor;
+        while (parent?.visible && parent !== this.scene) parent = parent.parent;
+        if (parent !== this.scene) { r.life = 0; r.m.visible = false; r.anchor = null; continue; }
+        r.anchor.localToWorld(r.m.position.copy(r.local));
+        r.anchor.getWorldQuaternion(r.m.quaternion).multiply(r.rot);
+      }
+      if (r.m.geometry === ring) r.m.scale.setScalar(.05+.72*(r.ttl-r.life));
       r.m.material.opacity = Math.min(1,r.life/r.ttl*1.35);
       if (r.m.geometry === chip || r.m.geometry === brass) {
         r.m.position.addScaledVector(r.v,dt);

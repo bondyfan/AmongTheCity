@@ -178,7 +178,7 @@ export const DRESS_NEW = {
     c.d('side', [[0.34, 0.36], [0.86, 0.33], [0.92, 0.66], [0.58, 0.60]], M.gloss, { mirror: true, eps: 0.004, h: 0.08, hu: 0.1 });
     c.band(c.detail, -0.98, 0.98, 0.115, 0.185, M.dark, { mirror: true, eps: 0.005, h: 0.08, hu: 0.3 });
     // the tail: one bar of light from corner to corner
-    c.d('rear', rrect(-0.90, 0.735, 0.90, 0.80, 0.02, 2), M.ruby, { eps: 0.004, h: 0.05, hu: 0.1 });
+    c.d('rear', rrect(-0.90, 0.735, 0.90, 0.80, 0.02, 2), M.ruby, { shotPart: 'tail', eps: 0.004, h: 0.05, hu: 0.1 });
     c.put(c.tail, 'rear', rect(-0.885, 0.762, 0.885, 0.79), null, { eps: 0.0075, gate: 0.9, h: 0.05, hu: 0.1 });
     c.near(() => c.put(c.brake, 'rear', rect(-0.885, 0.742, 0.885, 0.762), null, { eps: 0.0095, h: 0.05, hu: 0.1 }));
     if (c.lod) c.put(c.tail, 'rear', rect(-0.885, 0.742, 0.885, 0.79), null, { eps: 0.0075, gate: 0.9 });

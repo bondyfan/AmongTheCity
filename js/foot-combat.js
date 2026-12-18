@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { Armory } from './armory.js';
 import { Hands } from './handguns.js';
-import { ShotFx, actionSound } from './shot-fx.js';
+import { ShotFx } from './shot-fx.js';
+import { WeaponSounds, actionSound } from './shot-sound.js';
 import { WeaponHud } from './weapon-hud.js';
 import { trace, shotPath, segment, pointAt, applySurface } from './foot-trace.js';
 
@@ -14,9 +15,10 @@ export class FootCombat {
     this.combat = combat;
     this.cars = cars;
     this.report = report;
-    this.arms = new Armory();
+    this.sounds = new WeaponSounds();
+    this.arms = new Armory((stage,gun) => this.sounds.mechanism(stage,gun));
     this.hands = new Hands();
-    this.fx = new ShotFx(scene);
+    this.fx = new ShotFx(scene,world.interiors?.dust);
     this.hud = new WeaponHud();
     this.alertAt = 0;
     this.pitch = 0;
@@ -44,10 +46,11 @@ export class FootCombat {
     if (aiming) input.mouse.right = true;
     player.aimLock = !!slot;
     this.hud.feedback(slot ? this.arms.gun.name : 'Pěsti');
+    if (slot) this.sounds?.draw(this.arms.gun);
     actionSound('equip');
   }
   reload() {
-    if (this.arms.startReload()) actionSound('loading');
+    this.arms.startReload();
   }
 
   // This boom rotates around the right shoulder and looks parallel to the
@@ -117,7 +120,8 @@ export class FootCombat {
 
   surface(hit, kind, damage) {
     const response = applySurface(this.world,hit,kind,damage);
-    this.stats.last = {kind:hit.kind, point:hit.point, distance:hit.distance, destroyed:!!response?.destroyed};
+    this.stats.last = {kind:hit.kind, part:hit.part, index:hit.index, material:hit.material,
+      point:hit.point, distance:hit.distance, destroyed:!!response?.destroyed};
     if (hit.kind === 'resident') {
       if (!hit.object.flee) this.world.interiors?._panic?.(hit.point.x,hit.point.z,6);
       if (kind === 'melee') this.report('rvacka',hit.point.x,hit.point.z);
@@ -125,7 +129,9 @@ export class FootCombat {
       return;
     }
     this.fx.impact(hit,kind === 'melee');
-    if (hit.kind === 'door') this.feedback(response?.destroyed ? 'Dveře vyraženy' : 'Dveře');
+    if (hit.puncture) this.feedback('Prostřelená pneumatika');
+    else if (hit.part === 'lamp' && response?.destroyed) this.feedback('Rozbité světlo');
+    else if (hit.kind === 'door') this.feedback(response?.destroyed ? 'Dveře vyraženy' : 'Dveře');
     else if (hit.kind === 'light' && response?.destroyed) this.feedback('Světlo zhaslo');
     else if (kind === 'melee') this.feedback('Náraz');
   }
@@ -149,6 +155,7 @@ export class FootCombat {
     if (tip) tip.getWorldPosition(muzzle);
     if (!tip || muzzle.distanceTo(o) > Math.min(1.45,hit?.distance ?? Infinity))
       muzzle.copy(pointAt(o,dir,Math.min(.6,(hit?.distance ?? 1)*.5)));
+    this.sounds.fire(gun, muzzle, !!this.world.interiors?.modelAt?.(o.x,o.z));
     this.fx.fire(muzzle,end,gun.auto,player.heading);
     const human = hit && (hit.kind === 'body' || hit.kind === 'head');
     if (human) {
@@ -181,7 +188,7 @@ export class FootCombat {
       const action = a.step(dt,{aim:input.mouse.right, held:input.attackHeld, pressed});
       this.hands.pose(player,a,this.pitch);
       if (action === 'shot') this.fire(player,camera,spread);
-      else if (action) actionSound(action);
+      else if (action === 'empty') actionSound(action);
     }
     this.hud.update(dt,a,available,this.combat.stance);
   }

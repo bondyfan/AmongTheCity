@@ -34,6 +34,7 @@ import { localCars } from './mahe/fleet.js';
 // with a live object on it.
 
 import { pickCarColor } from './vehicles.js';
+import { rememberParts, recallParts } from './shot-car.js';
 import { laneSide } from './regions.js';
 const SIDE = laneSide();   // +1 keep right, -1 keep left (Mahé)
 import { strHash } from './identity.js';
@@ -346,6 +347,7 @@ export class KerbParking {
     }
     car._grounded = true;
     car.mesh?.position?.set?.(car.x, car.y, car.z);
+    recallParts(this,st.x+','+st.z,car);
     car._kerb = st;
     st.car = car;
     this.parked.push(car);
@@ -356,6 +358,7 @@ export class KerbParking {
   _remove(st) {
     const i = this.parked.indexOf(st.car);
     if (i >= 0) this.parked.splice(i, 1);
+    if (st.car.brokenLamps || st.car.flatTyres) rememberParts(this,st.x+','+st.z,st.car);
     this.vehicles.remove(st.car);
     st.car = null;
     this._count--;

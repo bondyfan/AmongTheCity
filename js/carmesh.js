@@ -24,6 +24,7 @@
 // canvas atlas comes in from vehicles.js.
 
 import * as THREE from 'three';
+import { traceCar } from './shot-car.js';
 import { bornCrew } from './carcrew.js';
 import { mergedBodies, ATLAS } from './carmerge.js';
 import { bodyMatFor, instancedBodyMat, paintInstance, lookInstance, setBodyLeaf, sweepBodyMats } from './carbodymat.js';
@@ -121,6 +122,8 @@ function legacy(g, K, kind, hex, decal, near, far) {
   const part = (parent, geo, mat, cast, receive = true) => {
     if (!geo) return null;
     const m = fixed(new THREE.Mesh(geo, mat), cast, receive);
+    m.userData.shotPart = mat === headMat ? 'head' : mat === tailMat ? 'tail'
+      : mat === brakeMat ? 'brake' : mat === glassMat ? 'glass' : null;
     parent.add(m);
     return m;
   };
@@ -144,6 +147,7 @@ const _liveStates = new Set();
 
 /** Wire a dressed car's pool members to its group (no-op for the legacy dress). */
 export function bindCar(group, dress) {
+  group.userData.traceCar = traceCar;
   if (dress.members.length) bindMembers(group, dress.members);
   const st = dress.state;
   if (st) {

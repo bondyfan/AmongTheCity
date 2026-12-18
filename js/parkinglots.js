@@ -20,6 +20,7 @@ import { localCars } from './mahe/fleet.js';
 import { footprintClear } from './parkspot.js';
 import { CHUNK } from './config.js';
 import { pickCarColor } from './vehicles.js';
+import { rememberParts, recallParts } from './shot-car.js';
 import { strHash } from './identity.js';
 import { siteNear } from './d11services.js';
 import { storeChain } from './stores/chains.js';
@@ -356,6 +357,7 @@ export class ParkingLots {
           const color = lorry ? LORRY_COLORS[(rnd(st.x, st.z, 'c') * LORRY_COLORS.length) | 0]
             : pickCarColor(kind, rnd(st.x, st.z, 'c'));
           st.car = this.vehicles.add(kind, st.x, st.z, st.h, color);
+          recallParts(this,st.x+','+st.z,st.car);
           st.car._lot = true;
           if (lorry) { st.car._lorry = true; this._lorries++; }
           this.parked.push(st.car);
@@ -369,6 +371,7 @@ export class ParkingLots {
     const i = this.parked.indexOf(st.car);
     if (i >= 0) this.parked.splice(i, 1);
     if (st.car._lorry) this._lorries--;
+    if (st.car.brokenLamps || st.car.flatTyres) rememberParts(this,st.x+','+st.z,st.car);
     this.vehicles.remove(st.car);
     st.car = null;
     this._count--;

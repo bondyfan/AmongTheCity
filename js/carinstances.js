@@ -44,7 +44,13 @@ try {
   if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('carinst') === '0') _enabled = false;
 } catch { /* no location headless */ }
 
-const applyLayer = (m) => m.node.layers.set(_enabled ? POOL_LAYER : 0);
+const applyLayer = (m) => m.node.layers.set(_enabled && !m.solo ? POOL_LAYER : 0);
+
+// A deformed tyre or a shattered distant lens has its own vertex buffer.
+export function soloPart(group, mesh, solo) {
+  const m = group.userData.members?.find(m => m.node === mesh);
+  if (m) { m.solo = solo; applyLayer(m); }
+}
 
 /** Runtime switch for A/B measurements. */
 export function setCarInstancing(on) {
@@ -159,7 +165,7 @@ function fill(scene, camera) {
     _want.clear();
     const shadowPad = 4 * (scene.userData.shadowSlope ?? 0); // tallest trucks, metres
     for (const m of _members) {
-      if (!shown(m.node, scene)) continue;
+      if (m.solo || !shown(m.node, scene)) continue;
       const e = m.node.matrixWorld.elements;
       _sph.center.set(e[12], e[13], e[14]);
       _sph.radius = m.radius + shadowPad;

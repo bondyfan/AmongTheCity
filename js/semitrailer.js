@@ -59,6 +59,7 @@ const _tgeo = new Map();
 function trailerGeo(skin) {
   let g = _tgeo.get(skin);
   if (g) return g;
+  const shotParts = [];
   const D = new Soup(true), body = { c: lin(SKINS[skin]), r: 0.7, m: 0 };
   const zc = T_FRONT + T_LEN / 2, zr = T_FRONT + T_LEN;
   // the body: curtains, roof, front wall, rear doors
@@ -78,10 +79,15 @@ function trailerGeo(skin) {
     for (const z of AXLES) {
       const w = new THREE.CylinderGeometry(WHEEL_R, WHEEL_R, 0.42, 14);
       w.rotateZ(Math.PI / 2); w.translate(sg * (T_W / 2 - 0.25), WHEEL_R, z);
+      const start = D.p.length / 3;
       D.add(w, F.rubber);
+      const wheel = 4+AXLES.indexOf(z)*2+Number(sg>0);
+      shotParts.push([start,D.p.length/3,'tyre',wheel]);
+      const rim = D.p.length/3;
       const h = new THREE.CylinderGeometry(0.24, 0.24, 0.44, 10);
       h.rotateZ(Math.PI / 2); h.translate(sg * (T_W / 2 - 0.25), WHEEL_R, z);
       D.add(h, F.hub);
+      shotParts.push([rim,D.p.length/3,'rim',wheel]);
     }
   }
   D.add(boxG(2.3, 0.12, 0.10, 0, 0.58, zr - 0.25), F.dark);
@@ -96,6 +102,7 @@ function trailerGeo(skin) {
   const M = new Soup();
   for (let z = 0.6; z < T_LEN - 1; z += 2.4) for (const sg of [1, -1]) M.add(boxG(0.03, 0.06, 0.10, sg * (T_W / 2 + 0.02), T_FLOOR - 0.02, T_FRONT + z));
   g = { detail: D.build(), tail: T.build(), brake: B.build(), marker: M.build() };
+  g.detail.userData.shotParts = shotParts;
   _tgeo.set(skin, g);
   return g;
 }
@@ -124,8 +131,9 @@ export function attachTrailer(car) {
     body = mk(g.body, bodyMatFor('trailer', 0xffffff, null, true, false), true);
   } else {
     mk(g.detail, detailMat, true);
-    mk(g.tail, tailMat, false);
+    mk(g.tail, tailMat, false).userData.shotPart = 'tail';
     br = mk(g.brake, brakeMat, false);
+    br.userData.shotPart = 'brake';
     br.visible = false;
   }
   mk(g.marker, markerMat(), false);

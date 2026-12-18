@@ -66,6 +66,7 @@ export function passengerLamp(c, M, rear) {
       }
     }
   }
+  const start = c.detail.p.length / 3;
   strip(c.detail,M.gloss,0,3,0,1,.016);
   strip(c.detail,rear ? lower : jewel,.045,2.96,.069,.937,.019);
   if (rear) {
@@ -100,5 +101,7 @@ export function passengerLamp(c, M, rear) {
       strip(c.head,null,x-.145,x+.145,.355,.645,.025,1);
     }
   }
+  // Include the complete wraparound lens, even between the luminous strips.
+  c.shotParts.push([start, c.detail.p.length / 3, rear ? 'tail' : 'head']);
   return true;
 }

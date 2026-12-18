@@ -409,6 +409,8 @@ export class LightPools {
   // the chord from its near end to its far end, and between them the road
   // itself at two more places (js/poolspot.js beamLie).
   _beam(k, c, cx, cz, world) {
+    const broken = c.brokenLamps & 3;
+    if (broken === 3) return k;
     const dx = c.x - cx, dz = c.z - cz;
     if (dx * dx + dz * dz > BEAM_RANGE * BEAM_RANGE) return k;
     const fx = -Math.sin(c.heading), fz = -Math.cos(c.heading);
@@ -435,10 +437,15 @@ export class LightPools {
     _x.set(-fz, 0, fx);                                // the car's right
     _y.crossVectors(_z, _x);
     const half = BEAM_LEN / 2, mid = BEAM_NOSE + half;
+    // The intact pair shares a single projected fan. Narrow and offset the
+    // surviving cone in both the direct pass and the wet-road light map.
+    const side = broken === 1 ? 1 : broken === 2 ? -1 : 0;
+    const span = BEAM_WIDE * (side ? .59 : 1);
+    const offset = side*.64;
     _m.set(
-      _x.x * BEAM_WIDE, _y.x, _z.x * half, c.x + fx * mid,
-      _x.y * BEAM_WIDE, _y.y, _z.y * half, y + f[5] + 0.004 * BEAM_NOSE + (slope + 0.004) * half,
-      _x.z * BEAM_WIDE, _y.z, _z.z * half, c.z + fz * mid,
+      _x.x * span, _y.x, _z.x * half, c.x + fx * mid + _x.x * offset,
+      _x.y * span, _y.y, _z.y * half, y + f[5] + 0.004 * BEAM_NOSE + (slope + 0.004) * half,
+      _x.z * span, _y.z, _z.z * half, c.z + fz * mid + _x.z * offset,
       0, 0, 0, 1);
     this.beams.setMatrixAt(k, _m);
     this.bend.array[k * 2] = f[6]; this.bend.array[k * 2 + 1] = f[7];

@@ -2956,8 +2956,10 @@ function updateNightLights(dt) {
   }
   if (_beamL) {
     nightBeams(_beamL, _beamR, sky?.exposure ?? EXPOSURE_DAY, EXPOSURE_DAY);
-    _beamsOn = want;
-    _beamL.visible = _beamR.visible = want;
+    const broken = game.car?.brokenLamps ?? 0;
+    _beamL.visible = want && !(broken & 1);
+    _beamR.visible = want && !(broken & 2);
+    _beamsOn = _beamL.visible || _beamR.visible;
     if (want) {
       const c = game.car;
       const fx = -Math.sin(c.heading), fz = -Math.cos(c.heading);
@@ -2971,7 +2973,7 @@ function updateNightLights(dt) {
     }
   }
   mwRetro.attach(lightPools);
-  mwRetro.update(world, game.car, want, (game.car?.mesh?.position.y ?? 0) + 0.75);
+  mwRetro.update(world, game.car, _beamsOn, (game.car?.mesh?.position.y ?? 0) + 0.75);
 }
 
 // ---------- HUD ----------

@@ -85,7 +85,7 @@ export const STYLE = {
 // must not be allowed to bury a lamp under the paint.
 function context(K, S, lod) {
   const c = {
-    K, S, lod,
+    K, S, lod, shotParts: [],
     paint: new Soup(), glass: lod ? null : new Soup(), detail: new Soup(true),
     head: new Soup(), tail: new Soup(), brake: lod ? null : new Soup(),
   };
@@ -104,7 +104,14 @@ function context(K, S, lod) {
     }
     return { ...o, zs: c.zs, eps: (o.eps ?? 0.004) + E, h: lod ? Math.max(0.22, o.h ?? 0) : (o.h ?? 0.07), hu };
   };
-  c.put = (soup, view, poly, mat, o = {}) => { if (soup) drape(soup, S, view, poly, mat, o2(view, poly, o)); };
+  c.put = (soup, view, poly, mat, o = {}) => {
+    if (!soup) return;
+    const start = soup.p.length / 3;
+    drape(soup, S, view, poly, mat, o2(view, poly, o));
+    if (soup !== c.detail) return;
+    const kind = o.shotPart ?? (mat === M.lens ? 'head' : mat === M.glassFar ? 'glass' : null);
+    if (kind) c.shotParts.push([start, soup.p.length / 3, kind]);
+  };
   // a long horizontal band on the flank, cut at the ends of the straight run
   // so the middle is one quad and only the curved ends are tessellated
   c.band = (soup, za, zb, y0, y1, mat, o = {}) => {
@@ -228,7 +235,7 @@ function headlamp(c, xi, xo, yi0, yi1, yo0, yo1, o = {}) {
 function taillamp(c, xi, xo, yi0, yi1, yo0, yo1, o = {}) {
   if (passengerLamp(c, M, true)) return;
   const quad = (a, b = a) => [[xi + b, yi0 + a], [xo - b, yo0 + a], [xo - b, yo1 - a], [xi + b, yi1 - a]];
-  c.d('rear', quad(0), M.ruby, { mirror: true, eps: 0.004, h: 0.05, hu: 0.065 });
+  c.d('rear', quad(0), M.ruby, { shotPart: 'tail', mirror: true, eps: 0.004, h: 0.05, hu: 0.065 });
   // night signature: a band along the top of the cluster
   const t = o.t ?? Math.max(0.026, (Math.min(yi1 - yi0, yo1 - yo0)) * 0.38);
   c.put(c.tail, 'rear', [[xi + 0.012, yi1 - 0.008 - t], [xo - 0.012, yo1 - 0.008 - t], [xo - 0.012, yo1 - 0.008], [xi + 0.012, yi1 - 0.008]],
@@ -765,14 +772,18 @@ function assemble(kind, K, lod, cut) {
       for (let k = 0; k < pos.count; k++) {
         c.detail.v(pos.getX(k), pos.getY(k), pos.getZ(k), null, { c: [col.getX(k), col.getY(k), col.getZ(k)], r: pb.getX(k), m: pb.getY(k) });
       }
+      c.shotParts.push([off, off + g.userData.tyreEnd, 'tyre', i]);
+      c.shotParts.push([off + g.userData.tyreEnd, off + pos.count, 'rim', i]);
       const ix = g.index.array;
       for (let k = 0; k < ix.length; k++) c.detail.i.push(off + ix[k]);
     }
   }
   for (const s of [c.paint, c.glass, c.detail, c.head, c.tail, c.brake]) if (s) s.warp(S.warp);
+  const detail = c.detail.build();
+  detail.userData.shotParts = c.shotParts;
   return {
     S, wx, W, design,
-    paint: c.paint.build(), glass: c.glass ? c.glass.build() : null, detail: c.detail.build(),
+    paint: c.paint.build(), glass: c.glass ? c.glass.build() : null, detail,
     head: c.head.build(), tail: c.tail.build(), brake: c.brake ? c.brake.build() : null,
   };
 }

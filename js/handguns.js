@@ -199,8 +199,10 @@ export class Hands {
     root.quaternion.copy(this.right).invert();
     root.rotateX(recoil*.1);
     root.position.set(-.018,0,-.085).applyQuaternion(root.quaternion);
-    moving.position.z = auto ? 0 : recoil*.03;
-    magazine.position.y = -.18*dip*dip;
+    const rack = Math.max(0, 1-Math.abs(k-.85)/.095);
+    moving.position.z = rack * (auto ? .055 : .032) + (auto ? 0 : recoil*.03);
+    const travel = Math.min(1, k/.32, Math.max(0, (.64-k)/.14));
+    magazine.position.y = -(auto ? .23 : .16)*travel;
     magazine.rotation.z = dip*.23;
   }
 }
