@@ -216,7 +216,7 @@ export class Player {
     return c;
   }
   canReskin() {
-    return !this.inCar && !this.boarding && !this.exiting && !this.ragdoll && !this.doorAnim && !this.vault && !this.held && this.grounded;
+    return !this.bike && !this.inCar && !this.boarding && !this.exiting && !this.ragdoll && !this.doorAnim && !this.vault && !this.held && this.grounded;
   }
 
   constructor(scene, x, z, heading, uid = localUid(), jacketIdx = null) {

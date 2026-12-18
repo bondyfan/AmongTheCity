@@ -43,3 +43,21 @@ export function cobbleAt(city, x, z) {
   }
   return 0;
 }
+
+// A bicycle also rides on mapped paths which the car surface query omits.
+// A street takes precedence where a footway crosses its carriageway.
+export function bikeSurface(world, x, z, y) {
+  const cell = world.city?.chunkIndex?.get(chunkKey(x, z));
+  let path;
+  for (const r of cell?.roads ?? []) {
+    if (!r.p || !r.s) continue;
+    const bb = bbox(r), m = (r.w ?? 6) / 2 + 0.6;
+    if (x < bb[0] - m || x > bb[2] + m || z < bb[1] - m || z > bb[3] + m || !onRoad(r, x, z)) continue;
+    if (r.s === 'cobble') path = 'sett';
+    else if (['asphalt', 'concrete', 'paving'].includes(r.s)) path = 'road';
+    else if (['gravel', 'dirt', 'ground', 'grass', 'sand'].includes(r.s)) path = 'dirt';
+    else continue;
+    if (r.d) return path;
+  }
+  return path ?? (world.surfaceY(x, z, y).road ? 'road' : 'dirt');
+}

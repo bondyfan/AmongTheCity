@@ -737,6 +737,7 @@ class NetGame {
       vx: +vx.toFixed(2), vz: +vz.toFixed(2),
       wt: +(p.walkT % TAU).toFixed(2),
       veh: this._vehDesc(ctx),
+      ...ctx.bikeRoom?.packet(p.bike),
       ...(_myName ? { nm: _myName } : {}),
       ...(_myLook ? { ap: _myLook } : {}),
       ...(RG() ? { rg: RG() } : {}),
@@ -840,6 +841,7 @@ class NetGame {
       r.cit.group.rotation.y = ph;
       r.cit.group.visible = true;
 
+      if (ctx.bikeRoom?.pose(r, dt)) continue;
       if (seated) {
         // citizen.js has had sitPose since the boarding work landed and the net
         // layer never called it, so every passenger rode bolt upright with his

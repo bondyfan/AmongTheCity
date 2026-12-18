@@ -21,7 +21,7 @@ import { roadClear } from './mahe/edges.js';
 // footway or road unless OSM gave it a direction.
 
 import { onMiru } from './miru.js';
-import { station, bicycle } from './miru-props.js';
+import { station } from './miru-props.js';
 import { SURF } from './surfaces.js';
 import { at, box, part, drum, post, bar } from './propkit.js';
 import { AD_COUNT } from './signfaces.js';
@@ -165,11 +165,8 @@ function postbox(sink, x, y, z, h, col) {
 }
 
 // Sheffield stands: four hoops you lean a bicycle on, set across the frontage.
-function bikerack(sink, x, y, z, h, col, deco, rnd, plaza) {
-  if (onMiru(x,z) || plaza) {
-    bicycle(sink,x,y,z,h,col,-.84,rnd(1) < .5 ? 0x375261 : 0x893e2d);
-    if (rnd(2) < .46) bicycle(sink,x,y,z,h+Math.PI,col,-.38,0x55614b);
-  }
+// PlayerBikes owns the bicycles, including when a rack streams back in.
+function bikerack(sink, x, y, z, h, col) {
   const [r, g, b] = col(C.bike);
   for (let i = 0; i < 4; i++) {
     const u = (i - 1.5) * 0.62;

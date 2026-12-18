@@ -1514,3 +1514,11 @@ html, body { overscroll-behavior: none; touch-action: none; }
 @media (max-width: 650px) {
   .atc-pn-back.atc-phone-back { justify-content: center; padding: 8px 8px 0; }
 }
+
+#action-hint.bike-controls {
+  bottom: 18px; width: max-content; max-width: calc(100vw - 340px);
+  text-align: center; line-height: 1.65; font-size: 13px;
+}
+@media (max-width: 820px) {
+  #action-hint.bike-controls { bottom: auto; top: 54px; max-width: 90vw; }
+}

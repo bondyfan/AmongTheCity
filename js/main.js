@@ -133,6 +133,7 @@ import { tod, skyTod, setEpoch, setSoloTime } from './worldclock.js';
 import { ParkingLots } from './parkinglots.js';
 import { wireCityLife } from './citylife.js';
 import { StreetLife } from './streetlife.js';           // birds, dogs on leads, prams
+import { PlayerBikes } from './playerbike.js';
 import { Cyclists } from './cyclists.js';
 import { inKerbStall } from './kerbparking.js';
 import { parkSpots } from './parkspot.js';
@@ -352,7 +353,7 @@ function pumpCampaignStart(dt) {
   // or a card is up, it forgets the mark, so the part that waits again after
   // it never begins under his feet: part one ends ON part two's start)
   const open = next && !storyOver && !arrest && !journey && !meeting && !heist && !vitals.down() && !game.heli && !game.jet;
-  if (gateStep(campaignGate, open ? next : null, player.pos.x, player.pos.z, !!(game.car || player.inCar))) startCampaign(next.id);
+  if (gateStep(campaignGate, open && !player.bike ? next : null, player.pos.x, player.pos.z, !!(game.car || player.inCar))) startCampaign(next.id);
 }
 window.addEventListener('atc:campaigns', (e) => {
   const { box, close } = e.detail;
@@ -434,6 +435,7 @@ let parkingLots = null;
 let cityLife = null;     // crowd, traffic and buses tied together (js/citylife.js)
 let peds = null;
 let streetLife = null;      // js/streetlife.js: the birds, the dogs and the prams
+let bikes = null;
 let cyclists = null;     // people on bicycles (js/cyclists.js)
 // Where you wake up when you die: the forecourt of the Pardubice hospital
 // campus (28 buildings, centroid 2287,293 — the nearest `hospital` POI is a
@@ -833,7 +835,7 @@ function updateCamera(dt) {
     fov = BASE_FOV + speedK * 10;
   } else {
     wantYaw = player.heading;
-    dist = footDist + (player.ragdoll ? 3 : 0);   // thrown: pull back and watch it fly
+    dist = footDist + (player.bike ? 0.55 : 0) + (player.ragdoll ? 3 : 0);   // thrown: pull back and watch it fly
     height = FOOT_HEIGHT;
     // player.y, NOT mesh.position.y: once boarding parents the mesh to a
     // vehicle its position is SEAT-LOCAL, and a passenger riding over a bridge
@@ -841,6 +843,12 @@ function updateCamera(dt) {
     // in every state — walking, on a staircase, falling, or sitting.
     tx = player.pos.x; ty = player.y + 1.5; tz = player.pos.z;
     fov = BASE_FOV;
+    if (player.bike) {
+      const k = Math.min(1, player.speed / 13);
+      tx -= Math.sin(wantYaw) * k; tz -= Math.cos(wantYaw) * k;
+      ty -= 0.23; height += 0.18;
+      fov += k * 5;
+    }
   }
   // auto-follow: yaw eases toward the travel heading only while moving and
   // the mouse hasn't steered for a moment — with mouse look on, the player's
@@ -851,7 +859,7 @@ function updateCamera(dt) {
   if (moving && !input.mouse.right && lookIdle) {
     let d = wantYaw - camYaw;
     d = Math.atan2(Math.sin(d), Math.cos(d));
-    camYaw += d * (game.car ? 1 - Math.exp(-4.4 * dt) : Math.min(1, dt * 1.6));
+    camYaw += d * (game.car || player.bike ? 1 - Math.exp(-4.4 * dt) : Math.min(1, dt * 1.6));
   }
 
   // ONE knob, one orbit, all the way through zero — and the aim never leaves
@@ -1443,7 +1451,12 @@ input.onKey('KeyN', () => {
   express?.skip(screenFade);
 });
 
+function canTakeBike() {
+  return bikes && handsFree() && !journey && !meeting && !heist && !flightNow()?.busy;
+}
+
 function panelAction(action) {
+  if (player?.bike) return false;
   if (game.mode !== 'play' || !player || game.car || player.inCar || player.ragdoll || game.jet || game.heli
     || trains?.riding || arrest || player.boarding || player.exiting || document.body.dataset.panelOpen) return false;
   return world?.interiors?.visit.house?.use(player, action);
@@ -1454,9 +1467,13 @@ for (const [code, step] of [['ArrowUp', 1], ['ArrowDown', -1]]) input.onKey(code
 });
 
 input.onKey('KeyE', () => {
-  if (game.mode !== 'play') return;
+  if (game.mode !== 'play' || worldMap?.open) return;
   if (player.ragdoll) return;      // flying through the air is not a door
   if (arrest) return;              // in handcuffs
+  if (player.bike) {
+    if (!fistsBusy() && !fistsTaken()) bikes.use();
+    return;
+  }
   if ((journey || meeting || heist) && document.body.dataset.panelOpen) return;
   // The story answers first: its opening is a film and E is the phone.
   if (journey?.use()) return;
@@ -1467,6 +1484,7 @@ input.onKey('KeyE', () => {
   // a shelf, a till, a kiosk, a seat: whatever the store the player is in offers
   if (world.stores?.use({ car: game.car, onFoot: !game.car && !player.inCar })) return;
   if (panelAction('use')) return;
+  if (canTakeBike() && bikes.use()) return;
   let jetNear = null;              // set by the fighter branch's own test
   if (trains?.riding) {
     // Aboard, E is the seat (js/trainride.js): down onto the nearest one, or
@@ -1934,6 +1952,7 @@ input.onKey('KeyI', () => {
   world?.stores?.openBag();
 });
 input.onKey('KeyH', () => {
+  if (game.mode === 'play' && player?.bike && !fistsBusy() && !fistsTaken()) { bikes.sound.ring(); return; }
   if (game.mode !== 'play' || !game.car || _hornCd > 0) return;
   _hornCd = 0.45;                  // hold the key down, get one beep, not forty
   carHorn();                       // your own wheel: this car's one horn
@@ -2989,7 +3008,10 @@ let hintT = 0;
 function updateHud(dt) {
   updateRadio(game.car, getSettings().volume === 0, fpView);
   $id('tod-clock').textContent = todClock(tod());
-  if (game.car) {
+  if (player.bike) {
+    $id('speed-num').textContent = Math.round(player.speed * 3.6);
+    $id('speed-unit').textContent = 'km/h · převod ' + (player.bike.gear + 1);
+  } else if (game.car) {
     // vGround, not car.speed: mid-drift the nose points somewhere other than
     // where the car is going, and a speedometer that falls to 20 while you are
     // still travelling at 90 reads as a bug rather than as physics.
@@ -3029,7 +3051,12 @@ function updateHud(dt) {
   if (hintT <= 0) {
     hintT = 0.2;
     const hint = $id('action-hint');
+    const bikeHint = player.bike || canTakeBike() ? bikes.hint() : '';
     if (_hintHold > 0) { _hintHold -= 0.2; }
+    else if (bikeHint) {
+      hint.innerHTML = bikeHint;
+      hint.classList.remove('hidden');
+    }
     else if (trains?.riding) {
       const t = trains.riding, act = trains.seatAction;
       const seat = act === 'sit' ? ' · <kbd>E</kbd> sednout si' : act === 'rise' ? ' · <kbd>E</kbd> vstát' : '';
@@ -3659,6 +3686,13 @@ async function boot() {
   // (their riding line is drawn at the right-hand kerb; Mahé keeps left and its
   // hill roads see few bicycles, so another region has none until it is mirrored)
   if (!region().czech) cyclists.enabled = false;
+  bikes = new PlayerBikes(scene, world, player, peds, cyclists, audioGraph, ui_hint, on => {
+    $id('speedo').classList.toggle('hidden', !on);
+    $id('controls-hint').classList.toggle('hidden', on);
+    $id('action-hint').classList.toggle('bike-controls', on);
+    hintT = _hintHold = 0;
+    if (on) { camYaw = player.heading; _lastLookT = -9; }
+  }, region().czech ? START_PLACES : []);
   // hit sounds ride the ragdoll callbacks: a scream at the point of impact,
   // attenuated by distance like the debris audio. The gender used to be
   // `Math.random() < 0.5` PER SCREAM, so one victim could scream as a man and
@@ -4225,6 +4259,9 @@ function stepGame(dt) {
   // the conductor: a ticket from the phone, the surcharge, or the platform
   if (trains) tickets.update(dt, trains.riding, () => trains.alight());
   trainPeople?.update(dt, focus);
+  bikes.sync(net);
+  if (player.bike && (player.ragdoll || player.inCar || player.boarding || trains?.riding || fistsTaken()
+    || Math.hypot(player.pos.x - player.bike.x, player.pos.z - player.bike.z) > 1)) bikes.leave();
 
   if (game.jet) {
     // Same hands as the helicopter, and the same hands GTA trained everyone's
@@ -4290,6 +4327,8 @@ function stepGame(dt) {
     // car as it is, in metres per second; nothing here divides by a top speed.
     carDrive(dt, game.car, game.car.driveLoad, ctl.gas, ctl.brake, world.city);
     if (shouldEject(game.car)) ejectDriver(game.car);
+  } else if (player.bike) {
+    bikes.move(dt, input);
   } else if (!journey?.posePlayer(dt) && !meeting?.posePlayer?.(dt) && !heist?.posePlayer(dt) && !trains?.posePlayer(dt)
       && !flightNow()?.posePlayer(dt, input)) {
     if (!world.stores?.posePlayer(dt, player)) {
@@ -4298,14 +4337,14 @@ function stepGame(dt) {
     }
   }
   {
-    const walking = !game.car && !game.heli && !game.jet && !trains?.riding && !player.inCar && !player.ragdoll;
+    const walking = !player.bike && !game.car && !game.heli && !game.jet && !trains?.riding && !player.inCar && !player.ragdoll;
     world.interiors?.visit.step(dt, walking ? player : null, world.interiors, camYaw);
     // after the player has moved: a trolley follows the hands that push it
     const f = game.car ?? player.pos;
     world.stores?.update(dt, { x: f.x, z: f.z, player, car: game.car, nightK: sky?.nightK ?? 0,
-      onFoot: !game.car && !game.heli && !game.jet && !player.inCar && !trains?.riding });
+      onFoot: !player.bike && !game.car && !game.heli && !game.jet && !player.inCar && !trains?.riding });
   }
-  staminaHud(player, !game.car && !player.inCar);
+  staminaHud(player, !player.bike && !game.car && !player.inCar);
   if (_ejCar) {
     if (_ejCar !== game.car && (_ejT -= dt) > 0) driveStep(_ejCar, _ejIdle, dt, world, _crashList());
     else _ejCar = null;
@@ -4496,7 +4535,7 @@ function stepGame(dt) {
     journey?.aboard || trains?.riding || flightNow()?.aboard
     || world.stationPassages?.inside(eye.x, eye.z, eye.y)
     || (!airFlier() && (world.stores?.covered(eye.x, eye.z) || world.airport?.covered(eye.x, eye.z))));
-  trackSteps(player, !game.car && !game.heli && !game.jet && !trains?.riding && !sheltered, sky.time);
+  trackSteps(player, !player.bike && !game.car && !game.heli && !game.jet && !trains?.riding && !sheltered, sky.time);
   updateMist(scene,sky,eye,traffic?.cars,game.car,getSettings().preset !== 'low' && !sheltered);
   updatePrecipitation(scene, sky, getSettings().preset === 'low', sheltered);
   lightPools?.update(dt, camera, world, sky, renderer.domElement.height, traffic?.cars, game.car, getSettings().flare !== false);
@@ -4509,7 +4548,7 @@ function stepGame(dt) {
   // path in the file. Fields are overwritten, never re-created.
   _vitCtx.car = game.car; _vitCtx.heli = game.heli; _vitCtx.jet = game.jet;
   _vitCtx.player = player;
-  _vitCtx.onFoot = !game.car && !game.heli && !game.jet && !player.inCar && !trains?.riding;
+  _vitCtx.onFoot = !player.bike && !game.car && !game.heli && !game.jet && !player.inCar && !trains?.riding;
   vitals.update(dt, _vitCtx);
   // Fists first: a swing that lands this step is a crime the wanted level
   // should already know about when it runs two lines below.
@@ -4555,7 +4594,7 @@ function stepGame(dt) {
     if (car) {
       const d = Math.hypot(car.x - player.pos.x, car.z - player.pos.z);
       policeToast(regionId() === 'mahe' ? carLabel(car) : 'Modrá Škoda Octavia', { icon: '🚙', kind: 'good', ms: 7500,
-        sub: d < 3.4 ? 'Odemčeno · plná nádrž · stiskni E a nasedni'
+        sub: d < 3.4 ? 'Odemčeno · plná nádrž · E u dveří auta'
           : 'Odemčeno · plná nádrž · ' + Math.round(d) + ' m od tebe' });
     }
   }
@@ -4604,9 +4643,10 @@ function stepGame(dt) {
         queueEvent('park_claim', { i: _myParkClaim, on: 1 });
       }
     }
-    net.update(dt, { scene, player, game, weapons, world, camera, trains,
+    net.update(dt, { scene, player, game, weapons, world, camera, trains, bikeRoom: bikes.room,
       cars: _crashList(), peds, combat });
   }
+  bikes.draw(dt, sky.nightK);
 }
 
 // ---------- the peers' vehicles, one frame's worth ------------------------
@@ -5042,6 +5082,7 @@ window.__atc = {
   get player() { return player; }, get world() { return world; },
   get traffic() { return traffic; }, get vehicles() { return vehicles; },
   get parked() { return parked; }, get peds() { return peds; }, get life() { return streetLife; },
+  get bikes() { return bikes; },
   get cyclists() { return cyclists; },
   get trains() { return trains; }, get worldMap() { return worldMap; },
   get navigation() { return navigation; }, get navLine() { return navLine; }, get minimap() { return minimap; },
