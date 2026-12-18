@@ -40,7 +40,7 @@ async function request(action, data = {}, credential = session) {
 }
 
 let gis;
-async function googleButton(box, clientId, callback) {
+async function googleButton(box, clientId, callback, onClick) {
   if (!globalThis.google?.accounts?.id) {
     gis ??= new Promise((resolve, reject) => {
       const s = document.createElement('script');
@@ -55,7 +55,10 @@ async function googleButton(box, clientId, callback) {
   if (!box.isConnected) return;
   const id = globalThis.google.accounts.id;
   id.initialize({ client_id: clientId, callback, auto_select: false, ux_mode: 'popup' });
-  id.renderButton(box, { type: 'standard', theme: 'outline', size: 'large', shape: 'pill', locale: 'cs', text: 'signin_with' });
+  id.renderButton(box, {
+    type: 'standard', theme: 'outline', size: 'large', shape: 'pill', locale: 'cs', text: 'signin_with',
+    click_listener: onClick,
+  });
 }
 
 const link = (label, fn) => {
@@ -75,7 +78,6 @@ function lobby() {
     let result = null, character = null, status;
     const p = makePanel({ title: 'Multiplayer', onClose() {
       window.removeEventListener('focus', restoreFocus);
-      window.removeEventListener('blur', leaveForGoogle);
       p.root.remove();
       resolve(result);
     } });
@@ -83,11 +85,8 @@ function lobby() {
     // When the account picker closes, return Escape to the game. Keep normal
     // keyboard navigation into the button intact while the page has focus.
     function restoreFocus() {
-      if (p.isOpen && p.card.querySelector('.mp-google iframe') === document.activeElement)
+      if (p.isOpen && document.activeElement?.matches('.mp-google iframe'))
         p.card.querySelector('button').focus({ preventScroll: true });
-    }
-    function leaveForGoogle() {
-      setTimeout(() => { if (!document.hasFocus()) restoreFocus(); }, 0);
     }
     window.addEventListener('focus', restoreFocus);
     window.addEventListener('blur', leaveForGoogle);
@@ -123,6 +122,9 @@ function lobby() {
             character = data.character;
             display();
           } catch (e) { fail(e); }
+        }, () => {
+          // A popup can close without a focus event on the parent window.
+          if (p.isOpen && google.isConnected) p.card.querySelector('button').focus({ preventScroll: true });
         }).catch(fail);
         return;
       }
