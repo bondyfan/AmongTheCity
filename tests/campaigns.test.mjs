@@ -193,8 +193,12 @@ test('what cannot be replayed: an unfinished part, a co-op game, a start in Prag
   assert.equal(c.canReplay('part1'), false, 'co-op');
   ({ c } = await session({ mode: 'single', start: 'praha' }));
   assert.equal(c.canReplay('part1'), false, 'a start in Prague has no campaign');
-  // ?devmode's free roam over a finished save may replay: the story comes on for it
+  // The public free-play slot must not offer replays from a different save.
   ({ c } = await session({ mode: 'single', start: 'pardubice', freeroam: true }));
+  assert.equal(c.canReplay('part2'), false);
+  assert.equal(c.beginReplay('part2'), null);
+  assert.equal(c.heistPending(), false);
+  ({ c } = await session({ mode: 'single', campaign: true, start: null }));
   assert.equal(c.canReplay('part2'), true);
   c.beginReplay('part2');
   assert.equal(c.heistPending(), true);

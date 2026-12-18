@@ -35,7 +35,7 @@ import * as fuel from './fuel.js';
 import * as wanted from './wanted.js';
 import { PRICE, kc } from './prices.js';
 import { tod, setSoloTime } from './worldclock.js';
-import { browserStore, blank } from './savegame.js';
+import { browserStore, blank, FREE_SAVE_KEY, SAVE_KEY } from './savegame.js';
 import { isPoint, notice, PART_ONE_END } from './autosave.js';
 import { loadMyLook, saveMyLook } from './characters/appearance.js';
 import { Progress } from './progress.js';
@@ -59,7 +59,7 @@ import { region, regionId, arrival } from './regions.js';
 import { airportMarks } from './airport-marks.js';
 import { PARTS, partOf } from './campaignparts.js';
 
-const store = browserStore();
+let store = browserStore();
 
 let h = null;                  // main.js's host (see careerHost there)
 let state = blank();           // the loaded save, until attach() has applied it
@@ -72,7 +72,7 @@ export function restoreBuildings(world) {
   houses = solo ? world?.interiors?.visit?.ledger : null;
   if (houses) restoreHouses(houses, state.buildings, regionId());
 }
-let freeroam = false;          // ?devmode: play with no story
+let freeroam = false;
 let progress = null, onb = null, jobs = null, garage = null;
 let statsPanel = null, foodPanel = null, carPanel = null;
 let applied = false;           // the save has been put into the live game
@@ -99,6 +99,10 @@ export function choose(choice) {
   houses = null;
   solo = choice?.mode !== 'server';
   startPick = typeof choice?.start === 'string' ? choice.start : null;
+  freeroam = !!choice?.freeroam;
+  // The original save stays with campaign and multiplayer. The region
+  // handover carries freeroam too, so both legs of a trip use the same slot.
+  store = browserStore(freeroam ? FREE_SAVE_KEY : SAVE_KEY);
   const res = store.load();
   state = res.state;
   // A position belongs to the region it was taken in (js/regions.js): Mahé's
@@ -108,11 +112,9 @@ export function choose(choice) {
   // the look chosen in the creator lives in localStorage; a save made with one
   // brings it back to a browser that lost it
   if (state.look && !loadMyLook()) saveMyLook(state.look);
-  // ?devmode's menu can ask for a free roam (no story at all) or for the
-  // campaign outright, even over a save that never had it.
-  freeroam = !!choice?.freeroam;
+  if (freeroam) state.onb.done = true;
   let story = freeroam ? null : storyStart(solo, startPick, state.prologue, res.reason === 'empty');
-  if (!story && choice?.campaign && solo && startPick !== 'praha') story = 'bridge';
+  if (!story && choice?.campaign && campaignHere()) story = 'bridge';
   if (story && story !== 'done') {
     state.onb.done = true;
     beginStory();
@@ -215,11 +217,11 @@ export const replayOf = () => replaying;
 /** The campaigns there are, for the settings tab. */
 // (a part being replayed is still a finished one: its card must not say otherwise)
 export function campaigns() {
-  const able = !!state && solo && startPick !== 'praha' && applied;
+  const able = campaignHere() && applied;
   const busy = partOneRunning() || heistPending();
   const done = { part1: state?.prologue === 'done', part2: state?.heist === 'done' };
   return {
-    able, busy, replaying,
+    able, busy, replaying, freeroam,
     running: partOneRunning() ? 'part1' : heistPending() ? 'part2' : null,
     list: PARTS.map((p) => ({ id: p.id, title: p.title, sub: p.sub, place: p.place,
       done: done[p.id] || replaying === p.id,
@@ -278,7 +280,6 @@ export function canReplay(part) {
 export function beginReplay(part) {
   if (!canReplay(part)) return null;
   replaying = part;
-  freeroam = false;            // (?devmode's free roam: the story is on for this)
   retry.mark();                // he has seen its films: T skips them
   if (part === 'part1') { beginStory(); return startPoint(); }
   state.heist = null;          // part two is pending again; the save still says done
@@ -362,6 +363,12 @@ export function attach(host) {
   played = state.played;
   garage = new Garage(h);
   jobs = new CareerJobs(h, progress, () => { trackT = 0; });
+  // In free play the jobs are the missions. The payout listener runs first.
+  if (freeroam && solo) jobs.runner.on(type => {
+    if (type !== 'done') return;
+    payAwards(progress); // Save the job and its achievements together.
+    autosave('mission');
+  });
   jobs.load(state.jobs);
   statsPanel = new StatsPanel();
   foodPanel = new FoodPanel({ onBuy: buyFood, money: wallet.money });
@@ -827,5 +834,5 @@ function rebuildMarks(x, z) {
 export const debug = {
   get progress() { return progress; }, get jobs() { return jobs; },
   get garage() { return garage; }, get onboarding() { return onb; },
-  get marks() { return marks; }, get state() { return state; }, store, snapshot, autosave,
+  get marks() { return marks; }, get state() { return state; }, get store() { return store; }, snapshot, autosave,
 };

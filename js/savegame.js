@@ -31,6 +31,7 @@ import { sanitizeLook } from './characters/appearance.js';
 import { isPoint, PART_ONE_END } from './autosave.js';
 
 export const SAVE_KEY = 'atc-save';
+export const FREE_SAVE_KEY = 'atc-save-free';
 export const SAVE_VERSION = 3;
 
 const WORLD_MAX = 400000;      // m: nothing in the region is further than this
@@ -315,10 +316,10 @@ export function makeStore(storage, key = SAVE_KEY) {
 /** The browser's store, or one that holds nothing when storage is unavailable.
  *  Its setItem THROWS, like a blocked localStorage does: a setItem that quietly
  *  did nothing made save() answer true for a game that was keeping nothing. */
-export function browserStore() {
+export function browserStore(key = SAVE_KEY) {
   let ls = null;
   try { ls = globalThis.localStorage ?? null; } catch { ls = null; }
-  return makeStore(ls ?? { getItem: () => null, setItem: () => { throw new Error('no storage'); }, removeItem: () => {} });
+  return makeStore(ls ?? { getItem: () => null, setItem: () => { throw new Error('no storage'); }, removeItem: () => {} }, key);
 }
 
 /** "1 h 12 min" / "8 min", for the menu and the stats panel. */

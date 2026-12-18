@@ -73,6 +73,7 @@ export function makePanel({ title = '', narrow = false, onClose = null } = {}) {
   const x = el('button', 'atc-pn-close', '✕');
   x.type = 'button';
   x.title = 'Zavřít (Esc)';
+  x.setAttribute('aria-label', 'Zavřít');
   head.append(h2, sub, x);
   const body = el('div', 'atc-pn-body');
   card.append(head, body);
@@ -80,7 +81,8 @@ export function makePanel({ title = '', narrow = false, onClose = null } = {}) {
   document.body.appendChild(back);
   bindKeys();
 
-  let downOutside = false, upOutside = false;
+  let outsidePointer = null, upOutside = false;
+  function resetPointer() { outsidePointer = null; upOutside = false; }
   const api = {
     root: back, card, body, sub,
     isOpen: false,
@@ -98,6 +100,7 @@ export function makePanel({ title = '', narrow = false, onClose = null } = {}) {
     close() {
       if (!api.isOpen) return;
       api.isOpen = false;
+      resetPointer();
       _open.delete(api);
       back.classList.remove('atc-open');
       if (!_open.size && !foreignModalOpen()) delete document.body.dataset.panelOpen;
@@ -110,11 +113,19 @@ export function makePanel({ title = '', narrow = false, onClose = null } = {}) {
   // remembered as well as the press: a press on the backdrop let go over the
   // card also reports its click on the backdrop (the common ancestor again),
   // and that gesture ended inside.
-  back.addEventListener('pointerdown', (e) => { downOutside = e.target === back; upOutside = false; });
-  back.addEventListener('pointerup', (e) => { upOutside = e.target === back; });
+  back.addEventListener('pointerdown', (e) => {
+    outsidePointer = e.target === back ? e.pointerId : null;
+    upOutside = false;
+  });
+  back.addEventListener('pointerup', (e) => {
+    // Touch can capture the pointer on the backdrop even after it moves inside.
+    upOutside = outsidePointer !== null && outsidePointer === e.pointerId && e.target === back
+      && document.elementFromPoint(e.clientX, e.clientY) === back;
+  });
+  back.addEventListener('pointercancel', resetPointer);
   back.addEventListener('click', (e) => {
-    const out = downOutside && upOutside && e.target === back;
-    downOutside = upOutside = false;
+    const out = upOutside && e.target === back;
+    resetPointer();
     if (out) api.close();
   });
   return api;

@@ -2,7 +2,7 @@
 // Fully self-contained like js/settings.js: every bit of DOM and CSS is
 // injected from here, index.html and style.css stay untouched. main.js calls
 // showMenu() BEFORE boot() and awaits the promise, the player picks single
-// player ("Hrát") or the shared dedicated server ("Multiplayer (server)"),
+// player (campaign or free play) or the shared dedicated server,
 // and only then does the city start streaming.
 //
 // The multiplayer button gates on the server actually being up: the same
@@ -29,13 +29,14 @@
 
 import { saveMyLook } from './characters/appearance.js';
 import { startHealthPoll } from './menuhealth.js';
-import { browserStore, fmtPlayed } from './savegame.js';
-import { confirmPanel } from './panel.js';
+import { browserStore, fmtPlayed, FREE_SAVE_KEY } from './savegame.js';
+import { confirmPanel, anyPanelOpen } from './panel.js';
 import { kc } from './prices.js';
+import { chooseCity } from './freecities.js';
 import { MENU_CSS } from './menustyle.js';
 import { startMenuScene } from './menubg.js';
 import { START_PLACES } from './config.js';
-import { region } from './regions.js';
+import { region, regionHref } from './regions.js';
 import { placeOf, placeById } from './startplace.js';
 
 const el = (tag, cls, html) => {
@@ -94,9 +95,7 @@ function saveName(n) {
   try { localStorage.setItem(NAME_KEY, n); } catch {}
 }
 
-// The city the game begins in (the Pardubice / Praha pill), remembered like
-// the name. Only a fresh game reads it: a save starts in its own city unless
-// the player taps the other one.
+// Keep the last free-play city independent of the campaign.
 export const START_KEY = 'atc-start';
 function loadStart() {
   try { return placeById(localStorage.getItem(START_KEY))?.id ?? null; } catch { return null; }
@@ -110,18 +109,23 @@ function saveStart(id) {
 
 // The /health poller and its cost guard live in js/menuhealth.js.
 
-const NOTE_IDLE = 'Uvidí ji ostatní hráči · na server bez ní nelze';
-const NOTE_MISS = 'Nejdřív si zvolte přezdívku';
+const NOTE_IDLE = 'Přezdívku potřebuješ jen pro multiplayer';
+const NOTE_MISS = 'Nejdřív si zvol přezdívku';
 
-/**
- * showMenu() → Promise<{ mode: 'single' | 'server', name: string, start: string,
- *   freeroam: boolean, campaign: boolean }> (the last two are ?devmode's switch)
- * `name` is already sanitized and is '' only when the player went single
- * player without typing one. `start` is the START_PLACES id the pill shows
- * (js/startplace.js startPoint turns it and the save into a spawn point). Builds the menu, polls the server health while
- * it's open, resolves on the player's pick and removes itself (restoring the
- * boot spinner underneath).
- */
+const modeIcon = (paths) => '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + paths + '</svg>';
+function modeButton(kind, title, paths) {
+  const b = el('button', 'atc-menu-btn atc-mode ' + kind, modeIcon(paths));
+  b.type = 'button';
+  b.setAttribute('aria-label', title);
+  const titleEl = el('span', '', title);
+  const sub = el('small');
+  sub.id = 'atc-' + kind + '-info';
+  b.setAttribute('aria-describedby', sub.id);
+  b.append(titleEl, sub);
+  return b;
+}
+
+/** The campaign starts directly, free play asks for a city. The menu closes before the map loads. */
 export function showMenu(onStart) {
   return new Promise((resolve) => {
     // idempotent: a second showMenu() must not stack a second <style> (and a
@@ -184,113 +188,53 @@ export function showMenu(onStart) {
     nameIn.value = loadName();
     const note = el('div', 'atc-name-note', NOTE_IDLE);
     nameRow.append(nameIn, note);
-    card.appendChild(nameRow);
-
-    // A returning player CONTINUES by default: the save (js/savegame.js) is
-    // read here only to decide what the first button says, and career.js loads
-    // it for real after the pick. "Nová hra" sits under it as a quiet link and
-    // asks first, because it throws that save away. The save is the local
-    // player's in either mode, so the multiplayer button continues it too.
+    const czech = region().czech;
     const store = browserStore();
-    // the save's own city is the default: "Pokračovat" continues where you
-    // were. Without a save, the city picked last time.
-    const sum0 = store.summary();
-    const savedAt = sum0?.pos ? placeOf(sum0.pos.x, sum0.pos.z).id : null;
-    // THE MENU HAS ONE WAY IN (Frank, 18 Nov 2026): the story, or the save.
-    // The city selector belongs to developer free roam. Regular play starts
-    // in the story or at the saved position anywhere in the country.
-    const dev = /(^|[?&])devmode(=|&|$)/.test(location.search);
-    let freeroam = false;
-    const storyPlace = savedAt ?? START_PLACES[0].id;
-    let freePlace = savedAt ?? loadStart() ?? storyPlace;
-    let start = storyPlace;
-    const single = el('button', 'atc-menu-btn primary');
-    const fresh = el('button', 'atc-menu-new', 'Nová hra');
-    fresh.type = 'button';
-    const paintSingle = () => {
-      const sum = store.summary();
-      single.textContent = '';
-      // built from text nodes: the summary is numbers, but it came out of
-      // localStorage and nothing from there goes through innerHTML
-      single.append(sum ? '▶ Pokračovat' : '▶ Hrát');
-      // a save in the OTHER city than the pill shows keeps its career but
-      // starts on this city's square, and the line says so
-      const here = sum?.pos ? placeOf(sum.pos.x, sum.pos.z).id : null;
-      // (another region, js/regions.js: no campaign and no Czech squares there)
-      const czech = region().czech;
-      const journey = czech && !freeroam && start === 'pardubice' && sum?.prologue && sum.prologue !== 'done';
-      const move = czech && sum && here && here !== start ? ' · nový start ' + placeById(start).at : '';
-      single.appendChild(el('small', '', undefined)).textContent = sum
-        ? journey ? 'Poslední vlak • příběh začíná znovu' : kc(sum.money) + ' · odehráno ' + fmtPlayed(sum.played)
-          + (sum.jobs ? ' · zakázek ' + sum.jobs : '') + move
-        : !czech ? 'sám ' + region().at
-          : start === 'pardubice' && !freeroam ? 'Příběh • poslední vlak z Kolína' : 'sám ve městě';
-      fresh.style.display = sum ? '' : 'none';
-    };
-    const place = el('div', 'atc-place');
-    const label = el('label', 'atc-place-label', 'Začít');
-    const cities = el('select', 'atc-place-cities');
-    cities.id = label.htmlFor = 'atc-start-city';
-    place.append(label, cities);
-    for (const p of START_PLACES) {
-      const option = el('option', '', p.name);
-      option.value = p.id;
-      cities.appendChild(option);
+    const freeStore = browserStore(FREE_SAVE_KEY);
+    const savedCity = (sum) => sum?.pos && (sum.pos.rg ?? 'cz') === 'cz'
+      ? placeOf(sum.pos.x, sum.pos.z).id : null;
+    const primary = START_PLACES[0].id;
+
+    const single = modeButton('primary', 'Kampaň',
+      '<path d="M3 9h18v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 9l-.8-4 17.6-3.5.8 4zM7 4l3 3.5M13 2.8l3 3.5"/><path d="m10 12 5 3-5 3z" fill="currentColor" stroke="none"/>');
+    const free = modeButton('free', 'Volná hra',
+      '<circle cx="12" cy="12" r="9.5"/><path d="m16.6 7.4-2.8 6.4-6.4 2.8 2.8-6.4z"/><path d="m10.2 10.2 3.6 3.6"/>');
+    const modes = el('div', 'atc-modes');
+    modes.append(single, free);
+
+    if (czech) free.setAttribute('aria-haspopup', 'dialog');
+    if (!czech) document.title = 'Among The City: ' + region().name;
+
+    const resets = el('div', 'atc-resets');
+    const fresh = el('button', 'atc-menu-new', 'Nová kampaň');
+    const freshFree = el('button', 'atc-menu-new', 'Nová volná hra');
+    resets.append(fresh, freshFree);
+    function paintModes() {
+      const story = store.summary(), roam = freeStore.summary();
+      const progress = (sum) => 'Pokračovat · ' + fmtPlayed(sum.played) + ' · ' + kc(sum.money);
+      single.lastChild.textContent = story?.prologue === 'done' ? progress(story)
+        : story?.prologue ? 'Poslední vlak od začátku' : 'Poslední vlak z Kolína';
+      free.lastChild.textContent = roam ? progress(roam) : czech ? 'Bez povinných misí' : region().name;
+      fresh.hidden = !story;
+      freshFree.hidden = !roam;
     }
-    function paintPlace() {
-      cities.value = freePlace;
-      subtitle.textContent = dev && region().czech ? placeById(start).name : region().name;
-    }
-    cities.addEventListener('change', () => {
-      if (closed || !freeroam || !placeById(cities.value)) return;
-      freePlace = start = cities.value;
-      saveStart(start);
-      paintPlace();
-      paintSingle();
-    });
-    if (!region().czech) document.title = 'Among The City: ' + region().name;
-    const way = el('div', 'atc-place');
-    way.appendChild(el('span', 'atc-place-label', 'Režim'));
-    const wayPill = el('div', 'atc-place-pill');
-    wayPill.setAttribute('role', 'radiogroup');
-    wayPill.setAttribute('aria-label', 'Režim hry');
-    const ways = [['Kampaň', false], ['Freeroam', true]].map(([label, free]) => {
-      const b = el('button', 'atc-place-opt');
-      b.type = 'button';
-      b.textContent = label;
-      b.setAttribute('role', 'radio');
-      b.addEventListener('click', () => {
-        if (closed) return;
-        freeroam = free;
-        paintWay();
-        paintSingle();
-      });
-      wayPill.appendChild(b);
-      return b;
-    });
-    const paintWay = () => {
-      ways.forEach((b, i) => b.setAttribute('aria-checked', String((i === 1) === freeroam)));
-      start = freeroam ? freePlace : storyPlace;
-      place.style.display = dev && region().czech && freeroam ? '' : 'none';
-      paintPlace();
-    };
-    way.appendChild(wayPill);
-    way.style.display = dev && region().czech ? '' : 'none';
-    paintWay();
-    paintSingle();
+    fresh.type = freshFree.type = 'button';
     fresh.addEventListener('click', async () => {
-      const yes = await confirmPanel({ title: 'NOVÁ HRA',
-        text: 'Začít znovu? Uložená hra (peníze, auto, statistiky i úspěchy) se smaže a nejde to vrátit.',
+      if (closed || anyPanelOpen()) return;
+      const yes = await confirmPanel({ title: 'Nová kampaň',
+        text: 'Smazat společný postup kampaně a multiplayeru včetně peněz, auta a statistik? Volná hra zůstane uložená.',
         yes: 'Smazat a začít znovu', no: 'Zpět', danger: true });
-      if (!yes || closed) return;
+      if (!yes || closed) { fresh.focus(); return; }
       store.clear();
-      saveMyLook('');          // a new game begins with choosing who you are
-      paintSingle();
+      saveMyLook('');
+      single.click();
     });
-    const multi = el('button', 'atc-menu-btn',
-      '🌐 Multiplayer (server)<small class="atc-mp-status">hledám server…</small>');
+    paintModes();
+
+    const multi = el('button', 'atc-menu-btn atc-multi',
+      'Multiplayer<small class="atc-mp-status">Hledám server…</small>');
     multi.disabled = true;
-    card.append(single, way, place, fresh, multi);
+    card.append(modes, resets, nameRow, multi);
     inner.appendChild(card);
     overlay.appendChild(inner);
 
@@ -352,8 +296,19 @@ export function showMenu(onStart) {
       return false;
     };
 
-    const pick = (mode) => {
-      if (closed) return;
+    const pick = (mode, freeroam = false, freePlace = null) => {
+      if (closed || anyPanelOpen()) return;
+      const campaign = mode === 'single' && !freeroam;
+      if (campaign && !czech) {
+        const url = new URL(regionHref('cz', location.href));
+        url.searchParams.delete('tp');
+        url.hash = 'kampan';
+        location.assign(url);
+        return;
+      }
+      // A campaign save may be anywhere, including Prague. No city override
+      // means startPoint keeps that position and the campaign stays available.
+      const start = campaign || !czech ? null : freeroam ? freePlace : savedCity(store.summary()) ?? primary;
       closed = true;
       stopPoll();
       clearInterval(clock);
@@ -361,13 +316,36 @@ export function showMenu(onStart) {
       overlay.classList.add('atc-menu-out');        // the town rushes towards you
       setTimeout(() => { stopScene(); overlay.remove(); }, 900);
       onStart?.(); // Start loading music within the click that unlocks playback.
-      resolve({ mode, name: sanitizeName(nameIn.value), start, freeroam, campaign: dev && !freeroam });
+      resolve({ mode, name: sanitizeName(nameIn.value), start, freeroam, campaign });
     };
     // single player never blocks on a name, you are alone, but if one is
     // typed it still rides along, so there is only ever one identity
     single.addEventListener('click', () => pick('single'));
-    // Enter in the name field plays, the way a player expects a form to submit
-    nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); single.click(); } });
+    async function playFree(reset) {
+      if (closed || anyPanelOpen()) return;
+      const trigger = reset ? freshFree : free;
+      const saved = reset ? null : savedCity(freeStore.summary());
+      const city = czech ? await chooseCity(saved, loadStart()) : null;
+      if (closed || (czech && !city)) { trigger.focus(); return; }
+      // Never discard a save when dismissing either step.
+      if (reset) {
+        const yes = await confirmPanel({ title: 'Nová volná hra',
+          text: 'Smazat postup volné hry včetně peněz, auta a statistik? Kampaň zůstane uložená.',
+          yes: 'Smazat a začít znovu', no: 'Zpět', danger: true });
+        if (!yes || closed) { trigger.focus(); return; }
+        freeStore.clear();
+      }
+      if (city) saveStart(city);
+      pick('single', true, city);
+    }
+    free.addEventListener('click', () => playFree(false));
+    freshFree.addEventListener('click', () => playFree(true));
+    if (czech && location.hash === '#kampan') {
+      history.replaceState(history.state, '', location.pathname + location.search);
+      single.click();
+    }
+    // Typing a nickname never chooses a single-player mode.
+    nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); multi.focus(); } });
     multi.addEventListener('click', () => { if (requireName()) pick('server'); });
   });
 }

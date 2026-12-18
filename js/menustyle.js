@@ -14,6 +14,7 @@ export const MENU_CSS = `
   transition: opacity 0.65s ease;
 }
 #atc-menu.atc-menu-out { opacity: 0; pointer-events: none; }
+body:has(#atc-menu:not(.atc-menu-out)) #atc-gear { top: 13px; right: 16px; }
 .atc-menu-scene {
   position: absolute; inset: 0; width: 100%; height: 100%; display: block;
   transform-origin: 52% 70%;
@@ -77,7 +78,7 @@ export const MENU_CSS = `
 }
 .atc-menu-sub::after { transform: scaleX(-1); }
 .atc-menu-card {
-  width: min(420px, 100%); box-sizing: border-box; padding: 22px 22px 14px;
+  width: min(480px, 100%); box-sizing: border-box; padding: 18px;
   background: rgba(14,16,34,0.52); border: 1px solid rgba(255,255,255,0.13);
   border-radius: 20px; backdrop-filter: blur(16px) saturate(140%); -webkit-backdrop-filter: blur(16px) saturate(140%);
   box-shadow: 0 30px 80px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.08);
@@ -86,7 +87,7 @@ export const MENU_CSS = `
 @keyframes atc-rise { from { opacity: 0; transform: translateY(26px); } to { opacity: 1; transform: none; } }
 @keyframes atc-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes atc-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
-.atc-name-row { margin: 0 0 14px; text-align: left; }
+.atc-name-row { margin: 14px 0 0; padding-top: 14px; border-top: 1px solid rgba(255,255,255,.13); text-align: left; }
 .atc-name-label { display: block; font-size: 11px; letter-spacing: 2.5px; text-transform: uppercase;
   color: #c9b9a4; margin: 0 0 6px 4px; }
 .atc-menu-name {
@@ -104,7 +105,7 @@ export const MENU_CSS = `
   box-shadow: 0 0 0 4px rgba(255,170,90,0.15); }
 .atc-menu-name.name-missing { border-color: #ff6b5b; animation: atc-name-shake 0.3s; }
 @keyframes atc-name-shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
-.atc-name-note { margin: 6px 0 0 4px; font-size: 11.5px; opacity: 0.55; transition: color 0.15s ease, opacity 0.15s ease; }
+.atc-name-note { margin: 6px 0 0 4px; font-size: 12px; opacity: 0.8; transition: color 0.15s ease, opacity 0.15s ease; }
 .atc-name-row.miss .atc-name-note { color: #ff9a8d; opacity: 1; }
 .atc-menu-btn {
   position: relative; overflow: hidden; display: block; width: 100%; margin: 10px 0; padding: 15px 18px;
@@ -118,7 +119,7 @@ export const MENU_CSS = `
 .atc-menu-btn:focus-visible, .atc-menu-new:focus-visible { outline: 2px solid #ffc27a; outline-offset: 3px; }
 .atc-menu-btn:disabled { opacity: 0.5; cursor: default; }
 .atc-menu-btn small { display: block; font-size: 12.5px; font-weight: 500; letter-spacing: 0.3px; opacity: 0.85; margin-top: 4px; }
-/* the one button most players press: warm, alive, impossible to miss */
+/* Shared with the character creator. */
 .atc-menu-btn.primary {
   border: 0; text-shadow: 0 1px 2px rgba(80,20,10,0.45);
   background: linear-gradient(135deg, #ffb347 0%, #ff7f3f 50%, #e5485f 100%);
@@ -142,17 +143,70 @@ export const MENU_CSS = `
   background: #7d7f8f; vertical-align: 1px;
 }
 .atc-menu-btn.online .atc-mp-status::before { background: #5ee08a; box-shadow: 0 0 8px #5ee08a; animation: atc-blink 1.6s ease-in-out infinite; }
-/* where the game begins: two places on one pill, the picked one lit */
-.atc-place { display: flex; align-items: center; gap: 10px; margin: 2px 0 8px; }
-.atc-place-label { flex: none; font-size: 11px; letter-spacing: 2.5px; text-transform: uppercase; color: #c9b9a4; margin-left: 4px; }
-.atc-place-cities {
-  flex: 1; min-width: 0; border-radius: 12px; color: #fff3e0; color-scheme: dark;
-  background: #302f31; border: 1px solid rgba(255,255,255,.19);
-  font: inherit; font-size: 15px; font-weight: 600; padding: 9px 14px; cursor: pointer;
+.atc-modes, .atc-resets {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;
 }
-.atc-place-cities:focus-visible { outline: 2px solid #ffc27a; outline-offset: 2px; }
-.atc-place-pill { flex: 1; display: flex; padding: 3px; border-radius: 999px;
-  background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14); }
+.atc-modes .atc-mode {
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start;
+  box-sizing: border-box; margin: 0; padding: 16px; text-align: left; letter-spacing: 0;
+  color: #28170e; font-size: 22px; font-weight: 750; line-height: 1.12;
+  text-shadow: none; border: 1px solid #fff4; box-shadow: inset 0 1px 0 #fff4, 0 5px 16px #0c0a1838;
+  animation: none;
+}
+.atc-modes .atc-mode svg { width: 27px; height: 27px; margin-bottom: 14px; }
+.atc-modes .atc-mode::after {
+  content: ''; position: absolute; top: 24px; right: 19px; left: auto; width: 8px; height: 8px;
+  background: none; border: solid currentColor; border-width: 2px 2px 0 0;
+  transform: rotate(45deg); opacity: .8; animation: none;
+}
+.atc-modes .atc-mode small { font-size: 13px; font-weight: 550; letter-spacing: 0; line-height: 1.3; margin-top: 6px; }
+.atc-modes .atc-mode.primary { background: linear-gradient(130deg, #ffdb93, #ffa36d); }
+.atc-modes .atc-mode.free { background: linear-gradient(130deg, #9be9dc, #65c7d7); color: #092b35; }
+.atc-modes .atc-mode.primary:hover:not(:disabled) { background: linear-gradient(130deg, #ffe7b0, #ffb082); box-shadow: 0 6px 22px #fe914841; }
+.atc-modes .atc-mode.free:hover:not(:disabled) { background: linear-gradient(130deg, #b2f6e8, #7ad7e7); box-shadow: 0 6px 22px #6acbe038; }
+.atc-mode:focus-visible { outline: 2px solid white; }
+.atc-pn-back.atc-cities {
+  background: #070918ad; backdrop-filter: blur(9px); -webkit-backdrop-filter: blur(9px);
+}
+.atc-cities .atc-pn {
+  width: min(494px, 100%); box-sizing: border-box; border: 1px solid #ffffff30;
+  border-radius: 22px; background: linear-gradient(155deg,#29283e,#16182b);
+  color: #fff3e0; font-family: 'Avenir Next','Segoe UI',system-ui,sans-serif;
+}
+.atc-cities .atc-pn-head { border: 0; padding: 18px 20px 4px; }
+.atc-cities .atc-pn-head h2 { font-size: 23px; letter-spacing: 0; font-weight: 750; }
+.atc-cities .atc-pn-close { background: #ffffff0b; border-color: #ffffff28; border-radius: 50%; }
+.atc-cities .atc-pn-close:hover { background: #ffffff25; }
+.atc-cities .atc-pn-body { padding: 12px 20px 20px; }
+.atc-city-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.atc-city, .atc-resume-position {
+  position: relative; padding: 0; overflow: hidden; border-radius: 14px; cursor: pointer;
+  font: inherit; background: #171a30; color: #fff5ea; border: 1px solid #ffffff30; text-align: left;
+}
+.atc-city svg { display: block; width: 100%; height: auto; margin-bottom: -1px; }
+.atc-city-label {
+  display: flex; justify-content: space-between; align-items: center; padding: 6px 15px 13px;
+  font-size: 18px; font-weight: 700;
+}
+.atc-city-label::after {
+  content: ''; width: 7px; height: 7px; border: solid #8ce2de; border-width: 2px 2px 0 0;
+  transform: rotate(45deg);
+}
+.atc-city-tag {
+  position: absolute; top: 8px; left: 8px; padding: 3px 8px; font-size: 12px; font-weight: 650;
+  border-radius: 99px; color: #0e2e34; background: #9deee4;
+}
+.atc-resume-position { width: 100%; margin-top: 12px; padding: 12px; color: #9deee4; text-align: center; }
+.atc-city:hover, .atc-resume-position:hover { border-color: #8ce2de; color: #9deee4; }
+.atc-cities button:focus-visible { outline: 2px solid #8ce2de; outline-offset: 2px; }
+@media (max-width: 410px) {
+  .atc-cities .atc-pn-head { padding: 13px 12px 0; }
+  .atc-cities .atc-pn-body { padding: 12px; }
+  .atc-city-grid { gap: 9px; }
+  .atc-city-label { font-size: 16px; padding: 6px 10px 11px; }
+  .atc-city-tag { font-size: 10px; top: 5px; left: 5px; }
+}
+/* Character creator options. */
 .atc-place-opt {
   flex: 1; appearance: none; border: 0; cursor: pointer; font: inherit; font-size: 14px; font-weight: 600;
   letter-spacing: 0.5px; color: #e6dccd; padding: 7px 10px; border-radius: 999px; background: none;
@@ -162,6 +216,22 @@ export const MENU_CSS = `
 .atc-place-opt[aria-checked="true"] { color: #2a140c; background: linear-gradient(135deg, #ffd59a, #ffb067);
   box-shadow: 0 2px 10px rgba(255,150,80,0.35); }
 .atc-place-opt:focus-visible { outline: 2px solid #ffc27a; outline-offset: 2px; }
+.atc-resets button { margin: 9px 0 0; padding: 5px; color: #f0dfc8; }
+.atc-resets button:last-child { grid-column: 2; }
+.atc-menu-btn.atc-multi {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  font-size: 16px; letter-spacing: .3px; margin-bottom: 0; padding: 13px 16px;
+}
+.atc-multi .atc-mp-status { font-size: 12px; text-align: right; margin: 0; }
+@media (max-width: 480px) {
+  .atc-menu-card { padding: 13px; }
+  .atc-modes, .atc-resets { gap: 8px; }
+  .atc-modes .atc-mode { padding: 12px 10px; font-size: clamp(16px,5vw,20px); }
+  .atc-modes .atc-mode small { font-size: 12px; }
+  .atc-modes .atc-mode svg { width: 23px; height: 23px; margin-bottom: 12px; }
+  .atc-modes .atc-mode::after { top: 19px; right: 14px; }
+  .atc-menu-btn.atc-multi { padding: 12px 10px; }
+}
 .atc-menu-new {
   appearance: none; background: none; border: 0; cursor: pointer; font: inherit;
   font-size: 13px; color: #c9b9a4; padding: 4px 10px; margin: -2px 0 2px;

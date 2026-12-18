@@ -1,0 +1,95 @@
+// The menu offers four starting points. START_PLACES still indexes the whole
+// country for saves, fleets and travel.
+import { placeById } from './startplace.js';
+import { makePanel, el } from './panel.js';
+
+// Small skyline drawings in the same dusk palette as the menu background.
+const skylines = {
+  pardubice: {
+    sky: ['#575686', '#f79868'], sun: 136,
+    shape: 'M0 81V65l14-10 14 10v-9l16-10 16 10v16h8V46h-3v-6h5V28l5-4 5-22 5 22 5 4v12h5v6h-3v26h6V60l12-12 12 12v4l13-8 13 8v-4h5l4-16 4 16h6v9h13v20H0Z',
+    lights: '<circle cx="80" cy="33" r="4"/><path d="M75 69V58a5 5 0 0 1 10 0v11Z"/>',
+  },
+  praha: {
+    sky: ['#335279', '#efad87'], sun: 49,
+    shape: 'M0 54h14V42h8v-6l3-12 3 12v4h5l4-18 4 18h5v6h20v7l23 7h16V38h-3l5-17 3 13 12-24 12 24 3-13 5 17h-3v22h41v24h-12a11 11 0 0 0-22 0h-37a12 12 0 0 0-24 0h-8a12 12 0 0 0-24 0h-8a12 12 0 0 0-24 0H0Z',
+    lights: '<path d="M113 45h3v7h-3zm7 0h3v7h-3zm7 0h3v7h-3zm-12 25v-6q7-11 14 0v6z"/>',
+  },
+  brno: {
+    sky: ['#544b89', '#e69788'], sun: 55,
+    shape: 'M0 84V63l17-10 16 10v6l17-9V44l11-12 11 11V29l4-12 3 11 5-26 5 26 3-11 3 12v11h3V29l3-12 3 11 5-26 5 26 3-11 3 12v25l25 10v7l16-13 19 13v13Z',
+    lights: '<path d="M79 35h3v10h-3zm7 0h3v10h-3zm18 0h3v10h-3zm7 0h3v10h-3zM57 47h3v7h-3zm6 0h3v7h-3z"/>',
+  },
+  zlin: {
+    sky: ['#215678', '#8dd6c3'], sun: 52,
+    shape: 'M0 85V66h9V54h9v12h9V55l11 6V55l11 6V55l11 6V48h22v20h14V19h9v-6h10V4h2v9h18v6h10v45h10v-7l25 3v25Z',
+    lights: '<path d="M100 25h41M100 32h41M100 39h41M100 46h41M100 53h41M100 60h41M100 67h41" fill="none" stroke="#ffd99b" stroke-dasharray="6 3" stroke-width="2.5"/>',
+  },
+};
+
+function skyline(id) {
+  const { sky, sun, shape, lights } = skylines[id];
+  return `<svg viewBox="0 0 180 85" aria-hidden="true" focusable="false">
+    <defs><linearGradient id="sky-${id}" x2="0%" y2="100%">
+      <stop stop-color="${sky[0]}"/><stop offset="1" stop-color="${sky[1]}"/>
+    </linearGradient></defs>
+    <rect width="180" height="85" fill="url(#sky-${id})"/>
+    <circle cx="${sun}" cy="38" r="16" fill="#ffdfaa"/>
+    <path d="M0 51Q32 37 60 51T114 55T180 42V85H0Z" fill="#23273f" opacity=".38"/>
+    <path d="${shape}" fill="#242640"/><g fill="#ffdb9c">${lights}</g>
+    <path d="${id === 'praha' ? 'M0 83Q44 77 94 82T180 79V87H0Z' : 'M0 76l22-6 28 8 20-4 27 2 24-6 18 2 20-5 21 5v15H0Z'}" fill="#171a30"/>
+  </svg>`;
+}
+
+/** Resolves to a start id, or null when the player closed the dialog. */
+export function chooseCity(saved, last) {
+  return new Promise(resolve => {
+    let choice = null;
+    const title = 'Vyber město';
+    const panel = makePanel({ title, onClose() {
+      panel.root.remove();
+      resolve(choice);
+    } });
+    panel.root.classList.add('atc-cities');
+    panel.card.setAttribute('aria-label', title);
+    const grid = el('div', 'atc-city-grid');
+    const select = id => { choice = id; panel.close(); };
+    let focus;
+    for (const id of Object.keys(skylines)) {
+      const city = placeById(id);
+      const b = el('button', 'atc-city');
+      b.type = 'button';
+      b.innerHTML = skyline(id);
+      const label = el('span', 'atc-city-label', city.name);
+      b.appendChild(label);
+      if (saved === id) {
+        const tag = el('small', 'atc-city-tag', 'Pokračovat');
+        tag.id = 'atc-city-resume';
+        b.setAttribute('aria-label', city.name);
+        b.setAttribute('aria-describedby', tag.id);
+        b.appendChild(tag);
+      }
+      b.addEventListener('click', () => select(id));
+      grid.appendChild(b);
+      if (id === (saved ?? last)) focus = b;
+    }
+    panel.body.appendChild(grid);
+    // A job can end far from the four starting cities. Keep that save reachable.
+    if (saved && !Object.hasOwn(skylines, saved)) {
+      const resume = el('button', 'atc-resume-position', 'Pokračovat z uložené pozice');
+      resume.type = 'button';
+      resume.addEventListener('click', () => select(saved));
+      panel.body.appendChild(resume);
+      focus = resume;
+    }
+    const buttons = panel.card.querySelectorAll('button');
+    const first = buttons[0], end = buttons[buttons.length - 1];
+    panel.card.addEventListener('keydown', e => {
+      if (e.key !== 'Tab' || e.target !== (e.shiftKey ? first : end)) return;
+      e.preventDefault();
+      (e.shiftKey ? end : first).focus();
+    });
+    panel.open();
+    (focus ?? grid.firstChild).focus({ preventScroll: true });
+  });
+}

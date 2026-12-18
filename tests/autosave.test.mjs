@@ -44,7 +44,7 @@ function quit() {
     for (const [t, fn] of listeners) if (t === type) { try { fn({ type, persisted: false }); } catch { /* not ours */ } }
 }
 
-const { SAVE_KEY, parse } = await import('../js/savegame.js');
+const { SAVE_KEY, FREE_SAVE_KEY, parse } = await import('../js/savegame.js');
 const { POINTS, isPoint, notice, PART_ONE_END } = await import('../js/autosave.js');
 const wallet = await import('../js/wallet.js');
 const vitals = await import('../js/vitals.js');
@@ -72,6 +72,45 @@ async function session(choice = { mode: 'single' }) {
 const play = (c, h, s, walk = 0) => {
   for (let i = 0; i < s * 60; i++) { h.player.pos.x += walk / 60; c.update(1 / 60); }
 };
+
+test('free play skips the story and saves completed jobs separately, including after a region handover', async () => {
+  disk.clear();
+  const campaign = JSON.stringify({ v: 3, savedAt: 1234, money: 65000, point: 'mission',
+    prologue: 'done', pos: { x: -95668, z: -6192, h: 0 } });
+  disk.set(SAVE_KEY, campaign);
+  const { c, h, sp } = await session({ mode: 'single', freeroam: true, start: 'brno' });
+  assert.equal(sp.place.id, 'brno');
+  assert.equal(c.activeStory(), null);
+  assert.equal(c.nextPart(), null);
+  assert.ok(c.debug.onboarding.done);
+  assert.equal(c.debug.store.key, FREE_SAVE_KEY);
+  const { runner, beacon } = c.debug.jobs;
+  beacon.set = () => {};
+  const from = { x: sp.x, z: sp.z, name: 'Start' }, to = { x: sp.x + 800, z: sp.z, name: 'Cíl' };
+  const money = wallet.money();
+  runner.accept({ id: 'test1', kind: 'courier', from, to, distM: 800, what: 'balík' });
+  runner.update({ ...from, dt: 1 });
+  assert.equal(disk.has(FREE_SAVE_KEY), false);
+  Object.assign(h.player.pos, { x: to.x, z: to.z });
+  runner.update({ ...to, dt: 1 });
+  assert.ok(wallet.money() > money);
+  const roam = JSON.parse(disk.get(FREE_SAVE_KEY));
+  assert.equal(roam.money, wallet.money());
+  assert.ok(roam.ach.vyplata);
+  assert.equal(roam.jobs.active, null);
+  assert.ok(roam.jobs.done.includes('test1'));
+  assert.equal(disk.get(SAVE_KEY), campaign);
+  const resume = await session(c.live().choice);
+  assert.equal(resume.sp.x, to.x);
+  assert.equal(resume.c.debug.store.key, FREE_SAVE_KEY);
+  assert.equal(resume.c.activeStory(), null);
+  assert.equal(wallet.money(), roam.money);
+  const story = await session({ mode: 'single', campaign: true, start: null });
+  assert.equal(story.sp.x, -95668);
+  assert.equal(story.c.nextPart().id, 'part2');
+  assert.equal(wallet.money(), 65000);
+  assert.equal(disk.get(SAVE_KEY), campaign);
+});
 
 test('play and quitting write nothing; a mission\'s end does, and a reload stands you there', async () => {
   disk.clear();

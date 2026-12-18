@@ -13,9 +13,11 @@ npm install
 npm run dev
 ```
 
-Běžná hra na http://localhost:5180/ pokračuje v uložené pozici nebo začne
-příběhem. Pro rychlý přesun na jeden ze 14 startů otevři
-http://localhost:5180/?devmode a zvol **Freeroam**. Mapu otevře klávesa M.
+Na http://localhost:5180/ zvol **Kampaň** pro příběh nebo **Volná hra**
+pro hraní bez povinných misí. Po kliknutí na Volnou hru vyber v okně
+Pardubice, Prahu, Brno nebo Zlín.
+Kampaň a multiplayer používají původní uloženou hru. Volná hra ukládá
+postup samostatně po dokončení zakázky. Mapu otevře klávesa M.
 
 ## Mapová data
 

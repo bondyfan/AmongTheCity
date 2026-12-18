@@ -50,6 +50,7 @@ export function fillCampaigns(box, info, { play, quit, route }) {
   box.textContent = '';
   const note = (t) => box.appendChild(el('p', 'atc-set-note', t));
   if (!info.inGame) { note('Kampaně najdeš tady, jakmile spustíš hru.'); return; }
+  if (info.freeroam) { note('Hraješ volnou hru. Pro příběh vyber v hlavní nabídce Kampaň. Každý režim má vlastní uloženou pozici.'); return; }
   if (info.net || !info.able) { note('Kampaně jdou hrát a opakovat jen ve hře pro jednoho hráče.'); return; }
   const grid = box.appendChild(el('div', 'atc-set-grid atc-camp'));
   for (const c of info.list) {
