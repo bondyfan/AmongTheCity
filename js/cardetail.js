@@ -1,3 +1,6 @@
+import { region } from './regions.js';
+const MAHE = region().id === 'mahe';
+import { islandBody, profiles } from './mahe/fleet.js';
 // ---- cardetail.js: what makes each kind ITS kind ---------------------------
 // carbody.js knows how to make smooth sheet metal and how to lay a flat drawing
 // onto it. This file is the drawings: glass, pillars, lamp clusters, grilles,
@@ -42,6 +45,9 @@ const M = {
 // stations in vehicles.js stay as they are: the cabin is cut from them), and
 // only ever OUTWARD of the originals so the interior still fits inside.
 export const STYLE = {
+  miniHatch: { wheel:'five', sweepF:.145, sweepR:.085 },
+  short4x4: { wheel:'steel', sweepF:.045, sweepR:.035, archGap:.065, crown:.015 },
+  compactSUV: { wheel:'star', sweepF:.13, sweepR:.065, archGap:.058 },
   ...STYLE_NEW,          // octavia, octaviaCombi, tesla, roadster: js/cardress.js
   fabia: {
     wheel: 'five', sweepF: 0.165, sweepR: 0.085, crease: .855, badgeFy: .679,
@@ -585,15 +591,15 @@ DRESS.bus = (c) => {
     if (!c.lod) c.band(c.detail, z0 + 0.30, z1 - 0.25, y0 - 0.02, y1 + 0.02, M.gloss, { ...f, eps: 0.003 });
     else c.band(c.detail, z0 + 0.30, z1 - 0.25, y0, y1, M.glassFar, { ...f, eps: 0.004 });
     // the curb side (x > 0) loses three bays to the doors
-    const panes = sg > 0 ? [[-3.9, -2.5], [-2.42, -1.02], [0.62, 1.50], [2.92, 4.0], [4.08, 5.18]]
+    const panes = (MAHE ? sg < 0 : sg > 0) ? [[-3.9, -2.5], [-2.42, -1.02], [0.62, 1.50], [2.92, 4.0], [4.08, 5.18]]
       : [[-5.1, -3.95], [-3.87, -2.5], [-2.42, -1.02], [-0.94, 0.5], [0.58, 2.0], [2.08, 3.5], [3.58, 5.18]];
     if (!c.lod) for (const [a, b] of panes) c.g('side', rr(a, y0, b, y1, 0.05, 2), { ...f });
   }
   for (const [a, b] of [[-5.08, -4.02], [-0.92, 0.52], [1.60, 2.82]]) {
-    c.d('side', rr(a, 0.40, b, y1 + 0.02, 0.04, 2), M.gloss, { h: 0.5, hu: 0.3, eps: 0.0045 });
+    c.d('side', rr(a, 0.40, b, y1 + 0.02, 0.04, 2), M.gloss, { flip: MAHE, h: 0.5, hu: 0.3, eps: 0.0045 });
     const m = (a + b) / 2;
-    c.g('side', rr(a + 0.05, 0.52, m - 0.02, y1 - 0.02, 0.03, 2), { h: 0.5, hu: 0.3, eps: 0.0075 });
-    c.g('side', rr(m + 0.02, 0.52, b - 0.05, y1 - 0.02, 0.03, 2), { h: 0.5, hu: 0.3, eps: 0.0075 });
+    c.g('side', rr(a + 0.05, 0.52, m - 0.02, y1 - 0.02, 0.03, 2), { flip: MAHE, h: 0.5, hu: 0.3, eps: 0.0075 });
+    c.g('side', rr(m + 0.02, 0.52, b - 0.05, y1 - 0.02, 0.03, 2), { flip: MAHE, h: 0.5, hu: 0.3, eps: 0.0075 });
   }
   // ---- tail ----
   c.d('rear', rr(-0.98, 1.86, 0.98, 2.56, 0.08, 3), M.gloss, { eps: 0.003, h: 0.15, hu: 0.25 });
@@ -720,7 +726,7 @@ function assemble(kind, K, lod, cut) {
   const c = context(K, S, lod);
   c.kind = kind;
   c.zs = buildHull(S, { paint: c.paint, dark: c.detail, lod, linerMat: M.liner }).zs;
-  const dress = DRESS_NEW[kind] ?? (DRESS[kind] ? null : DRESS_NEW.octavia);
+  const dress = profiles[kind] ? islandBody : DRESS_NEW[kind] ?? (DRESS[kind] ? null : DRESS_NEW.octavia);
   if (dress) dress(c, TOOLS); else DRESS[kind](c);
   // Door-top ledges, for the one car the player sits in. From the driver's
   // seat the door skin is a backface, so between the top of the door card and

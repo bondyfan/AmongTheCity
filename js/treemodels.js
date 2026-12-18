@@ -1,3 +1,5 @@
+import { region } from './regions.js';
+const MAHE = region().id === 'mahe';
 import { addSprays } from './miru-trees.js';
 import { climate } from './climate.js';
 // ---- treemodels.js: the trees you stand under ---------------------------------
@@ -373,6 +375,35 @@ export function shrubModel(variant) {
 // mostly seen from under it. They are built on the wood path (Soup.tube's
 // arrays) and handed to the shader as FOLIAGE afterwards, so they take the
 // crown colour and the leaf lighting like any other leaves.
+function islandCanopy(sp, variant) {
+  const rand = rng(9305 + sp*139 + variant*97);
+  const S = new Soup(-groundOf(sp)), yg = S.yg;
+  const mangrove = sp === SP.WILLOW;
+  const umbrella = sp === SP.PLANE || sp === SP.OAK;
+  const bark = lin(SPECIES[sp].bark), dark = bark.map(c=>c*.6);
+  // A spreading fork and layered, irregular masses of foliage. Tall
+  // umbrella trees let the light reach the understory between branches.
+  const tier = umbrella ? .23 : -.04;
+  S.lobe(0,.52,0,.57,.45,.56,2,rand,.19);
+  const arms = [];
+  for(let i=0;i<10;i++) {
+    const a = i*2.4+rand()*.45, r = .46 + rand()*.28;
+    const x = Math.sin(a)*r, z = Math.cos(a)*r;
+    const y = tier + (i%2 ? .22 : -.23) + rand()*.18;
+    const w = .32 + rand()*.19;
+    S.lobe(x,y,z,w,umbrella ? .3 : .47,w,2,rand,.24);
+    S.lobe(x*.88,y+.2,z*.88,w*.95,.31,w*.84,1,rand,.23);
+    arms.push([[0,-.8,0,.043],[x*.5,y-.43,z*.5,.029],[x,y,z,.009]]);
+  }
+  S.tube([[0,yg-.1,0,.108],[.025,yg+.42,0,.072],[0,-.8,0,.053],[0,.46,0,.019]],7,dark,bark);
+  for(const a of arms) S.tube(a,4,bark,dark);
+  if (mangrove) for(let j=0;j<7;j++) {
+    const a = j*.897, x = Math.cos(a)*.52, z = Math.sin(a)*.52;
+    S.tube([[0,-.56,0,.044],[x*.78,yg+.47,z*.78,.028],[x,yg-.12,z,.019]],4,dark,bark);
+  }
+  return S.finish(.45);
+}
+
 function palm(variant) {
   const sp = SP.PALM, rand = rng(7717 + 41 * variant), S = new Soup(-groundOf(sp)), yg = S.yg;
   const bow = 0.18 + rand() * 0.16, ba = rand() * 6.283;       // where the stem leans
@@ -383,16 +414,16 @@ function palm(variant) {
     S.lobe(top[0] + Math.cos(a) * d, -0.16 - rand() * 0.06, top[2] + Math.sin(a) * d, 0.045, 0.10, 0.045, 1, rand, 0.04);
   }
   const frondFrom = S.nor.length / 3;
-  const n = 11 + Math.floor(rand() * 3), a0 = rand() * 6.283;
+  const n = 14 + Math.floor(rand() * 3), a0 = rand() * 6.283;
   for (let f = 0; f < n; f++) {
     const a = a0 + (f + (rand() - 0.5) * 0.5) / n * 6.283, ca = Math.cos(a), sa = Math.sin(a);
-    const len = 0.92 + rand() * 0.14, rise = 0.25 + rand() * 0.35;   // the young ones stand up
-    const droop = 0.55 + rand() * 0.55, w = 0.10 + rand() * 0.03;
-    const SEG = 8, rows = [];
+    const len = 0.905 + rand() * 0.115, rise = 0.25 + rand() * 0.35;   // the young ones stand up
+    const droop = 0.49 + rand() * 0.60, w = 0.122 + rand() * 0.039;
+    const SEG = 13, rows = [];
     for (let k = 0; k <= SEG; k++) {
       const t = k / SEG, r = t * len;
       const y = top[1] + rise * Math.sin(Math.PI * t * 0.8) - droop * t * t;
-      const hw = w * Math.sin(Math.PI * Math.min(1, t * 1.15)) * (1 - 0.3 * t);   // narrow at both ends
+      const hw = w * Math.sin(Math.PI * Math.pow(t,.8)) * (k%2 ? 1.13 : .52 + .4*rand());   // narrow at both ends
       const cx = top[0] + ca * r, cz = top[2] + sa * r;
       // leaflets hang either side of the rib: the edges sit lower than the middle
       rows.push([[cx - sa * hw, y - hw * 0.9, cz + ca * hw], [cx, y, cz], [cx + sa * hw, y - hw * 0.9, cz - ca * hw]]);
@@ -404,14 +435,15 @@ function palm(variant) {
       for (let side = 0; side < 2; side++) {      // two faces, each with its own normal
         for (let c = 0; c < 3; c++) {
           const v = p[c];
-          const ax = p[2][0] - p[0][0], ay = p[2][1] - p[0][1], az = p[2][2] - p[0][2];
+          const row = rows[Math.max(1,Math.min(SEG-1,k))];
+          const ax = row[2][0] - row[0][0], ay = row[2][1] - row[0][1], az = row[2][2] - row[0][2];
           let nx = ty * az - tz * ay, ny = tz * ax - tx * az, nz = tx * ay - ty * ax;
           const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
           if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; }
           if (side) { nx = -nx; ny = -ny; nz = -nz; }
           S.pos.push(v[0], v[1], v[2]);
           S.nor.push(nx, ny, nz); S.geo.push(nx, ny, nz);
-          const shade = side ? 0.62 : 0.92 - 0.25 * (k / SEG);
+          const shade = (side ? .69 : 1.02) * (c === 1 ? .87 : 1) * (1 - .24*k/SEG);
           S.col.push(shade, shade, shade);
           S.uv.push(Math.min(1, 0.35 + 0.65 * k / SEG), 1);
         }
@@ -492,6 +524,7 @@ function bareTree(sp, variant, foliage = false) {
 export function nearModel(sp, variant) {
   if (climate.bare && (BROAD[sp] || sp === SP.WILLOW || sp === SP.POPLAR || sp === SP.BIRCH))
     return bareTree(sp, variant);
+  if (MAHE && (BROAD[sp] || sp === SP.WILLOW)) return islandCanopy(sp, variant);
   if (BROAD[sp]) return broadleaf(sp, variant);
   if (sp === SP.PALM) return palm(variant);
   if (sp === SP.WILLOW) return willow(variant);

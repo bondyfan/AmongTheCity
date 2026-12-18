@@ -1,3 +1,5 @@
+import { region } from './regions.js';
+const MAHE = region().id === 'mahe';
 // ---- signatlas.js: painting the street atlas ---------------------------------
 // The pictures js/signfaces.js maps: Czech road signs as they stand on a real
 // street (vyhláška 294/2015: P 4 dej přednost, P 6 stůj, P 2 hlavní pozemní
@@ -65,6 +67,7 @@ const PAINT = {
     plate(g, 'tri', RED);
     g.beginPath(); g.moveTo(33, 29); g.lineTo(95, 29); g.lineTo(64, 83); g.closePath();
     g.fillStyle = WHITE; g.lineJoin = 'round'; g.lineWidth = 4; g.strokeStyle = WHITE; g.stroke(); g.fill();
+    if (MAHE) { text(g, 'GIVE', 64, 40, 13, '#14191b'); text(g, 'WAY', 64, 53, 12, '#14191b'); }
   },
   stop(g) {
     plate(g, 'oct', RED);
@@ -94,6 +97,8 @@ const PAINT = {
     g.fillStyle = WHITE; g.fillRect(24, 54, 80, 20);
   },
   one_way(g) { plate(g, 'square', BLUE); arrowUp(g, 64, 52, 104, 20); },
+  speed20(g) { speed(g, 20); }, speed40(g) { speed(g, 40); },
+  speed60(g) { speed(g, 60); }, speed65(g) { speed(g, 65); }, speed80(g) { speed(g, 80); },
   speed30(g) { speed(g, 30); }, speed50(g) { speed(g, 50); },
   speed70(g) { speed(g, 70); }, speed90(g) { speed(g, 90); },
   crossing(g) {
@@ -110,6 +115,7 @@ const PAINT = {
     g.fillRect(40, 93, 9, 5); g.fillRect(54, 93, 9, 5); g.fillRect(68, 93, 9, 5); g.fillRect(82, 93, 9, 5);
   },
   roundabout(g) {
+    if (MAHE) { g.save(); g.translate(128, 0); g.scale(-1, 1); }
     plate(g, 'disc', BLUE);
     g.strokeStyle = WHITE; g.fillStyle = WHITE; g.lineWidth = 9; g.lineCap = 'butt';
     for (let k = 0; k < 3; k++) {
@@ -124,6 +130,7 @@ const PAINT = {
       g.lineTo(hx + rx * 11, hz + rz * 11); g.lineTo(hx - rx * 11, hz - rz * 11);
       g.closePath(); g.fill();
     }
+    if (MAHE) g.restore();
   },
   parking(g) { plate(g, 'square', BLUE); text(g, 'P', 64, 68, 86, WHITE); },
   bus(g) {
@@ -154,6 +161,21 @@ const PAINT = {
 function poster(g, k) {
   const W = 128, H = 192;
   const grad = (a, b) => { const q = g.createLinearGradient(0, 0, 0, H); q.addColorStop(0, a); q.addColorStop(1, b); return q; };
+  if (MAHE) {
+    const title = ['BEAU VALLON','ANSE ROYALE','VICTORIA','MAHÉ'][k];
+    g.fillStyle=grad(k%2 ? '#f38749' : '#0079ac','#ffefbc');
+    g.fillRect(0,0,W,H);
+    g.fillStyle='#ffec84';g.beginPath();g.arc(92,75,27,0,Math.PI*2);g.fill();
+    for(let i=0;i<3;i++) {
+      g.fillStyle=['#306d62','#1f897f','#034d60'][i];
+      g.beginPath();g.moveTo(0,H);
+      for(let x=0;x<=W;x+=2)g.lineTo(x,106+i*23+(i ? 7 : 17)*Math.sin(x*.047+k+2*i));
+      g.lineTo(W,H);g.fill();
+    }
+    text(g,title,64,26,15,WHITE);
+    text(g,'SEYCHELLES',64,172,12,WHITE);
+    return;
+  }
   if (k === 0) {
     g.fillStyle = grad('#3b2114', '#b9773c'); g.fillRect(0, 0, W, H);
     g.fillStyle = '#f2e6d0'; g.beginPath(); g.roundRect(40, 78, 48, 46, 8); g.fill();
@@ -195,7 +217,7 @@ function poster(g, k) {
 function timetable(g) {
   g.fillStyle = '#f4f3ee'; g.fillRect(0, 0, 64, 96);
   g.fillStyle = BLUE; g.fillRect(0, 0, 64, 16);
-  text(g, 'MHD', 32, 9, 11, '#ffffff');
+  text(g, MAHE ? 'SPTC' : 'MHD', 32, 9, 11, '#ffffff');
   g.fillStyle = '#5d6168';
   for (let r = 0; r < 11; r++) for (let c = 0; c < 4; c++) if ((r * 7 + c * 3) % 5) g.fillRect(6 + c * 14, 23 + r * 6.4, 9, 2);
 }
@@ -204,6 +226,7 @@ function timetable(g) {
 const RIM_RED = 'rgba(255,0,0,0.0079)', RIM_WHITE = 'rgba(255,255,255,0.0079)', RIM_BLUE = 'rgba(0,128,128,0.0079)';
 const RIM = {
   give_way: RIM_RED, stop: RIM_RED, no_entry: RIM_RED, speed30: RIM_RED, speed50: RIM_RED, speed70: RIM_RED,
+  speed20:RIM_RED, speed40:RIM_RED, speed60:RIM_RED, speed65:RIM_RED, speed80:RIM_RED,
   speed90: RIM_RED, main_road: RIM_WHITE, main_end: RIM_WHITE, zone30: RIM_WHITE,
 };
 

@@ -1,3 +1,6 @@
+import { region } from './regions.js';
+const MAHE = region().id === 'mahe';
+import { clockRing, islandWidth } from './mahe/roads.js';
 import { readMap } from './mapcodec.js';
 import { nearbyTiles } from './map-index.js';
 // ---- City data: loading, spatial index, geometry helpers ----
@@ -2571,6 +2574,7 @@ const PAVED_EXTRA = {
 function pave(r) {
   if (r._paved || !(r.w > 0)) return;   // idempotent: a tile may be re-indexed
   r._paved = true;
+  if (MAHE) { r.w = islandWidth(r); return; }
   const extra = PAVED_EXTRA[r.t];
   if (extra) r.w = +(r.w + extra).toFixed(2);
 }
@@ -2669,7 +2673,12 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
     roads = kept.roads; rails = kept.rails;
     paved = paved.map((f) => kept.lots.get(f._id) ?? f);
   } else {
-    yield* stepEach(roads, (r) => { r.p = smoothBends(r.p, r.br); r._len = polylineLength(r.p); pave(r); });
+    yield* stepEach(roads, (r) => {
+      if (MAHE) clockRing(r);
+      if (!r._clockRing) r.p = smoothBends(r.p, r.br);
+      r._len = polylineLength(r.p);
+      pave(r);
+    });
     yield* stepEach(rails, (r) => { r.p = smoothBends(r.p, r.br); });
     landJ = yield* indexJunctionsSteps(roads);
     yield* indexBridgeCrossingsSteps(roads, rails);

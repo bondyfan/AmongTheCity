@@ -149,7 +149,7 @@ export const GLASS_FRAG_DECL = /* glsl */`
       }
       // the plain figure, for a driver nobody has a picture of
       if (driver > 0.5 && uCabP.x < -0.5) {
-        float bx = -sx;
+        float bx = sign(uCabW.x) * sx;
         CAB_TRY(vec3(bx, cy + 0.30, sz + 0.20), vec3(min(0.19, hw * 0.85), 0.27, 0.10), uCabD.rgb)
         // the head: skin where it faces the screen, hair behind
         {
@@ -160,8 +160,8 @@ export const GLASS_FRAG_DECL = /* glsl */`
       ro = keepO; rd = keepD;
     }
     // ---- the people: the driver while the car is driven, a passenger whenever there is one
-    if (driver > 0.5 && uCabP.x > -0.5) cabPerson(ro, rd, vec3(-sx, cy, sz + ${F(BACK - AHEAD)}), uCabP.x, t, n, alb);
-    if (uCabP.y > -0.5) cabPerson(ro, rd, vec3(sx, cy, sz + ${F(BACK - AHEAD)}), uCabP.y, t, n, alb);
+    if (driver > 0.5 && uCabP.x > -0.5) cabPerson(ro, rd, vec3(sign(uCabW.x) * sx, cy, sz + ${F(BACK - AHEAD)}), uCabP.x, t, n, alb);
+    if (uCabP.y > -0.5) cabPerson(ro, rd, vec3(-sign(uCabW.x) * sx, cy, sz + ${F(BACK - AHEAD)}), uCabP.y, t, n, alb);
     // ---- the steering wheel: a ring, a boss and three spokes in a raked plane
     if (uCabW.w > 0.0) {
       vec3 wc = uCabW.xyz, wn = vec3(0.0, sin(RAKE), cos(RAKE));

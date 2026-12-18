@@ -1,3 +1,4 @@
+import { localCars } from './mahe/fleet.js';
 // ---- cars parked along the kerb -------------------------------------------------
 // A Czech residential street is a row of parked cars with a road down the
 // middle, and ours were bare: cars stood in car parks and nowhere else. This
@@ -45,7 +46,7 @@ import { kerbRows, rowPlace, rowNose, kerbPose, procSide, ROLL, ON_KERB, PARALLE
 export { KERB_INTRUDES } from './kerbrows.js';
 
 const ROADSTER_STALLS = 1 / 500;
-const KINDS = ['octaviaCombi', 'fabia', 'fabia', 'octavia', 'bmw', 'mercedes', 'tesla', 'octaviaCombi', 'van'];
+const KINDS = SIDE < 0 ? localCars : ['octaviaCombi', 'fabia', 'fabia', 'octavia', 'bmw', 'mercedes', 'tesla', 'octaviaCombi', 'van'];
 const CH = 120;                 // chunk size (config.CHUNK)
 const PITCH = 6.3;              // m between stall centres: a car and a gap to get out of
 const CAR_HALF = 2.4;           // m of kerb a stall needs either side of its centre
@@ -324,7 +325,7 @@ export class KerbParking {
     if (own && standsIn(own.x, own.z, st.x, st.z, st.h, own.heading)) { st.burned = true; return; }
     // one stall in ROADSTER_STALLS holds the Roadster, and its owner left it open
     const rare = rnd(st.x, st.z, 'krare') < ROADSTER_STALLS;
-    const kind = rare ? 'roadster' : KINDS[(rnd(st.x, st.z, 'kk') * KINDS.length) | 0];
+    const kind = rare && SIDE > 0 ? 'roadster' : KINDS[(rnd(st.x, st.z, 'kk') * KINDS.length) | 0];
     const color = pickCarColor(kind, rnd(st.x, st.z, 'kc'));
     // (a stall the tags put across the verge, on a bank or in a ditch: never)
     if (st.tag) {

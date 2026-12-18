@@ -1,3 +1,5 @@
+import { region } from './regions.js';
+const MAHE = region().id === 'mahe';
 import { trackUniforms, TRACKS } from './miru-weather.js';
 import { townUniforms, FIELD, CONTACT } from './street-light.js';
 import { streetScans, STONE_ZONE, STONE } from './miru-material.js';
@@ -381,6 +383,7 @@ export function surfaceMaterial() {
     metalness: 0,
   });
   mat.defines = { ...(mat.defines || {}), USE_UV: '' };
+  if (MAHE) mat.defines.ATC_MAHE = 1;
   mat.onBeforeCompile = (shader) => {
     weatherGround(shader);
     streetScans(shader);
@@ -585,6 +588,24 @@ export function surfaceMaterial() {
           rock = max(vec3(.019),(rock-.12)*1.26+.12);
           diffuseColor.rgb = mix(diffuseColor.rgb,(rock*1.42+.012)*(.74+.54*sand)*worn, setts*.96);
         }
+        #ifdef ATC_MAHE
+          // The local height field runs through the water line. Transition
+          // through damp coral sand into dry shell grit and the dune fringe.
+          if (vSurf < 2.5) {
+            float mottling = atcNoise(vWorldXZ * .29);
+            float shore = 1. - smoothstep(.71, 1.55, vWorldY + .31*(mottling-.5));
+            float slope = 1.-abs(inverseTransformDirection(normalize(vNormal),viewMatrix).y);
+            vec3 soil = mix(vec3(.146,.07,.032),vec3(.39,.30,.228),smoothstep(.15,.43,slope));
+            float outcrop = smoothstep(.068,.27,slope + .11*(mottling-.5));
+            diffuseColor.rgb = mix(diffuseColor.rgb,soil*(.73+.54*mottling),outcrop*.85);
+            if (shore > .001) {
+              float grit = texture(uAlbedo,vec3(vWorldXZ*.42,5.)).r;
+              vec3 sand = mix(vec3(.42,.313,.194),vec3(.905,.8,.58),smoothstep(.13,.5,vWorldY));
+              diffuseColor.rgb = mix(diffuseColor.rgb,sand*(.73+.35*grit+.18*mottling),shore);
+              atcBump *= 1.-.7*shore;
+            }
+          }
+        #endif
         float snowK = 0.0, wetK = 0.0, filmK = 0.0;
         {
           float materialId = floor(vSurf + .5);

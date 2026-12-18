@@ -1,6 +1,5 @@
-// Left-hand traffic on Mahé (js/regions.js laneSide). The lane, the parked
-// row and the give-way rule are the Czech ones MIRRORED, and the only proof
-// that a mirror is a mirror is the same input on both sides of it. Each region
+// Lane placement mirrors the Czech frame. Roundabout priority depends on
+// whether a driver is entering or circulating. Each region
 // is a separate process because the side is read once, at import, from the
 // page's URL (exactly as it is in the browser and in the mesh worker).
 import test from 'node:test';
@@ -46,14 +45,13 @@ test('round a bend the mirrored lane is the mirror image', () => {
   assert.ok(mahe.cap >= cz.cap, 'outside lane cap ' + mahe.cap + ' vs inside ' + cz.cap);
 });
 
-test('the give-way rule is mirrored, and stays antisymmetric', () => {
-  // traffic.js: mine = lat * SIDE > 0 ("the other car is on my right", or my
-  // left where traffic keeps left). Of two cars exactly one yields either way.
-  for (const SIDE of [1, -1]) {
-    for (const lat of [-3, 3]) {
-      const olat = -lat;   // two cars meeting square: each sees the other on the opposite side
-      const mine = lat * SIDE > 0, theirs = olat * SIDE > 0;
-      assert.notEqual(mine, theirs);
-    }
+test('drivers entering the clockwise ring yield even across a skew approach', async () => {
+  const { islandYield } = await import('../js/mahe/roads.js');
+  const ring={rb:1}, approach={};
+  for (const lat of [-3,0,3]) {
+    assert.equal(islandYield(approach,ring,lat),true);
+    assert.equal(islandYield(ring,approach,-lat),false);
   }
+  assert.equal(islandYield({}, {}, 3),true);
+  assert.equal(islandYield({}, {}, -3),false);
 });

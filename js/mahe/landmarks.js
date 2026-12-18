@@ -34,20 +34,45 @@ function cone(r, h, x, y, z, hex, seg = 4, rot = Math.PI / 4) { const g = new TH
 // The Clock Tower: about 6.5 m. A white stepped plinth, a fluted iron column,
 // the clock box with a face on each side, a small lantern and a finial.
 function clockTower() {
-  const SILVER = 0xc9ccd0, IRON = 0x8e949a, WHITE = 0xf2f0ea, FACE = 0xfbfaf2, HAND = 0x1d1f22;
+  const silver = 0xbec5c8, edge = 0x757f84, white = 0xf6f5eb, ink = 0x17222b;
   const p = [];
-  p.push(box(2.6, 0.35, 2.6, 0, 0, 0, WHITE), box(2.0, 0.3, 2.0, 0, 0.35, 0, WHITE));
-  p.push(box(1.1, 0.7, 1.1, 0, 0.65, 0, SILVER));                         // the base drum
-  p.push(cyl(0.34, 0.24, 2.6, 0, 1.35, 0, SILVER, 12));                    // the column
-  p.push(box(0.6, 0.12, 0.6, 0, 3.95, 0, IRON));                           // the capital
-  p.push(box(0.95, 0.95, 0.95, 0, 4.07, 0, SILVER));                       // the clock box
-  for (const [dx, dz, ry] of [[0, 0.48, 0], [0, -0.48, Math.PI], [0.48, 0, Math.PI / 2], [-0.48, 0, -Math.PI / 2]]) {
-    const face = new THREE.CircleGeometry(0.36, 16); face.rotateY(ry); face.translate(dx * 1.02, 4.545, dz * 1.02); p.push(painted(face, FACE));
-    const hand = new THREE.PlaneGeometry(0.03, 0.26); hand.rotateY(ry); hand.translate(dx * 1.04, 4.6, dz * 1.04); p.push(painted(hand, HAND));
+  const step = (w,y,h,c) => p.push(box(w,h,w,0,y,0,c));
+  step(2.42,-.45,.64,white);
+  step(2.08,.19,.18,silver);
+  step(1.76,.37,.14,white);
+  step(1.24,.51,.14,edge);
+  step(1.08,.65,.82,silver);
+  step(1.25,1.47,.13,white);
+  p.push(cyl(.47,.32,2.38,0,1.6,0,silver,16));
+  for (let k=0;k<12;k++) {
+    const a=k*Math.PI/6;
+    const rib=cyl(.032,.024,2.29,0,0,0,white,6);
+    rib.rotateX(-.058).translate(0,1.69,.448).rotateY(a);
+    p.push(rib);
   }
-  p.push(cone(0.75, 0.45, 0, 5.02, 0, IRON));                              // the roof of the box
-  p.push(cyl(0.18, 0.14, 0.5, 0, 5.47, 0, SILVER, 8));                    // lantern
-  p.push(cone(0.22, 0.55, 0, 5.97, 0, IRON, 8, 0), cyl(0.03, 0.03, 0.4, 0, 6.5, 0, SILVER, 4));
+  for (const [y,r] of [[1.63,.52],[1.84,.49],[3.57,.39],[3.81,.46]])
+    p.push(cyl(r,r,.082,0,y,0,edge,16),cyl(r,r+.016,.045,0,y+.082,0,white,16));
+  step(1.28,3.98,.14,edge);
+  step(1.16,4.12,1.15,silver);
+  step(1.33,5.27,.105,white);
+  for (let i=0;i<4;i++) {
+    const face = (g,c) => p.push(painted(g.rotateY(i*Math.PI/2),c));
+    face(new THREE.CircleGeometry(.525,40).translate(0,4.7,.587),edge);
+    face(new THREE.CircleGeometry(.462,40).translate(0,4.7,.594),white);
+    for(let k=0;k<12;k++)
+      face(new THREE.PlaneGeometry(k%3 ? .022 : .044,.1).translate(0,.388,0)
+        .rotateZ(k*Math.PI/6).translate(0,4.7,.602),ink);
+    for(const [a,len,w] of [[.98,.253,.046],[-1.21,.36,.025]])
+      face(new THREE.PlaneGeometry(w,len+.042).translate(0,len/2-.021,0)
+        .rotateZ(a).translate(0,4.7,.614),ink);
+    p.push(box(.72,.53,.024,0,.788,.546,edge).rotateY(i*Math.PI/2),
+      box(.59,.435,.032,0,.834,.56,silver).rotateY(i*Math.PI/2),
+      cyl(.058,.04,1.32,.56,4.1,.56,white,8).rotateY(i*Math.PI/2),
+      cone(.09,.34,.56,5.42,.56,edge,8).rotateY(i*Math.PI/2));
+  }
+  p.push(cone(.888,.49,0,5.375,0,edge), cyl(.26,.26,.38,0,5.78,0,silver,12),
+    cyl(.32,.33,.06,0,6.16,0,white,12),cone(.32,.45,0,6.22,0,edge,12),
+    cyl(.032,.022,.28,0,6.63,0,white),cyl(.068,.036,.105,0,6.91,0,silver));
   return p;
 }
 

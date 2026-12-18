@@ -103,7 +103,7 @@ export function buildDashboard(s, type, wx) {
     panels.push({x,y:cy,z:cz,w:pw,h:ph,tilt,centre});
   }
   if (!electric) {
-    const width = Math.min(.302, (w+wx-.022)*2);
+    const width = Math.min(.302, (w-Math.abs(wx)-.022)*2);
     panel(wx,y-.054,z+.069,width,.135,.29,false);
     if (!sport) block(leather,width+.053,.028,.096,wx,y+.038,z+.03,.013,.1);
   }

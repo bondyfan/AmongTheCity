@@ -70,7 +70,7 @@ export const SPECIES = [
   { name: 'cherry',   h: [5, 9],   b: 0.30, a: [0.88, 1.08], tau: 0.064, crown: 0x4e7c38, bark: 0x7a5145 },
   // a coconut palm: a bare grey ringed stem, the crown a flat star of fronds
   // at the very top (b 0.80: the leaves start four fifths of the way up)
-  { name: 'palm',     h: [12, 24], b: 0.80, a: [1.9, 2.4], tau: 0.045, crown: 0x5e8a34, bark: 0x9a8e78 },
+  { name: 'palm',     h: [12, 24], b: 0.80, a: [2.4, 2.95], tau: 0.043, crown: 0x5e8a34, bark: 0x9a8e78 },
 ];
 
 /** How far below the crown's centre the ground is, in crown radii (see header). */
@@ -118,8 +118,12 @@ const TALL = [[LINDEN, 20], [OAK, 22], [MAPLE, 12], [POPLAR, 14], [SPRUCE, 12], 
 // the two low bits of the canopy raster (scripts/mahe/ground.mjs): 0 the
 // coastal plateau, 1 the lowland, 2 the hills above 250 m, 3 the mangrove.
 const TROPIC = region().id === 'mahe';
+const ISLAND_LEAF = {
+  [OAK]:0x39744a, [PLANE]:0x709748, [PALM]:0x80a939, [CHESTNUT]:0x568b3e,
+  [MAPLE]:0x40794b, [LINDEN]:0x5b8939, [WILLOW]:0x3e7350, [ASH]:0x52814d,
+};
 const TROPIC_ZONES = [
-  [[PALM, 52], [OAK, 18], [PINE, 12], [CHESTNUT, 12], [LINDEN, 6]],
+  [[PALM, 61], [OAK, 19], [PINE, 8], [CHESTNUT, 12]],
   [[CHESTNUT, 20], [OAK, 15], [MAPLE, 15], [PALM, 16], [PLANE, 14], [LINDEN, 10], [FRUIT, 10]],
   [[MAPLE, 26], [LINDEN, 20], [CHESTNUT, 18], [OAK, 14], [PLANE, 12], [ASH, 10]],
   [[WILLOW, 72], [SHRUB, 28]],
@@ -208,7 +212,7 @@ export function treeSpec(t, measured, out) {
     const m = t.wild ? t.h : measured;
     const zone = m > 0 ? Math.round(m * 4) & 3 : 4;
     const cell = cellHash(Math.floor(t.x / 40), Math.floor(t.z / 40), 91);
-    sp = rnd(id, 12) < 0.5 ? pick(TROPIC_ZONES[zone], rnd(cell, 3)) : pick(TROPIC_ZONES[zone], rnd(id, 13));
+    sp = t.coastal ? PALM : rnd(id, 12) < 0.5 ? pick(TROPIC_ZONES[zone], rnd(cell, 3)) : pick(TROPIC_ZONES[zone], rnd(id, 13));
     coherent = rnd(cell, 5);
   } else if (t.bush) {
     sp = SHRUB; coherent = rnd(id, 11);
@@ -286,7 +290,7 @@ export function treeSpec(t, measured, out) {
 const _col = new THREE.Color();
 /** Leaf colour of a spec as three tagged byte values, each stored as byte/255. */
 export function crownColor(spec, out) {
-  _col.setHex(SPECIES[spec.sp].crown);
+  _col.setHex((TROPIC && ISLAND_LEAF[spec.sp]) || SPECIES[spec.sp].crown);
   _col.offsetHSL(0, 0, spec.light);
   const r = (Math.round(_col.r * 255) & ~3) | (spec.sp >> 2);
   const g = (Math.round(_col.g * 255) & ~1) | spec.variant;

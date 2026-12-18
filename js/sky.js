@@ -41,6 +41,8 @@ import { region } from './regions.js';
 // (the live region's: Pardubice's long summer day, or Mahé's twelve hours
 // under a sun nearly overhead, js/regions.js)
 const SUN = region().sun;
+const TROPICAL = region().id === 'mahe';
+const LAGOON_SKY = TROPICAL ? { zenith: new THREE.Color(0x278ed0), horizon: new THREE.Color(0xbde2ef) } : null;
 const SUNRISE = SUN.rise, SUNSET = SUN.set, SUN_PEAK = SUN.peak; // hours, hours, degrees
 // How far under the horizon the sun stands at solar midnight. The night half
 // of the path used to mirror the day half (75 degrees down), and since the
@@ -573,6 +575,7 @@ export function updateSky(sky, tod, camera, scene, groundY = camera.position.y -
   const hemiDay = ab ? LIGHT.hemiDay : OLD.hemiDay;
   hemi.intensity = (hemiDay + .36 * snow + .34 * cloud) * (1 - nightK) + (HEMI_NIGHT + .025 * snow) * nightK;
   hemi.intensity *= 1.+street*(1.-nightK)*.16;
+  if (TROPICAL) hemi.intensity *= 1 + .21 * (1 - nightK) * (1 - cloud);
   // (its colours are set below, once the sun and the golden hour are known)
 
   // ---- the sun, and who holds the light ----
@@ -634,7 +637,7 @@ export function updateSky(sky, tod, camera, scene, groundY = camera.position.y -
 
   // SUNSET first, then night, applied in that order so the gold gets
   // swallowed by the dark as dusk deepens.
-  const daySky = ab ? DAY_SKY : OLD.day, nightSky = ab ? NIGHT_SKY : OLD.night;
+  const daySky = LAGOON_SKY ?? (ab ? DAY_SKY : OLD.day), nightSky = ab ? NIGHT_SKY : OLD.night;
   _horC.copy(daySky.horizon).lerp(WINTER_AIR, snow).lerp(STORM, .56 * cloud).lerp(SUNSET_FOG, glowK * 0.75).lerp(nightSky.horizon, nightK);
   _zenC.copy(daySky.zenith).lerp(WINTER_BLUE, snow).lerp(STORM, cloud).lerp(SUNSET_SKY, glowK * 0.62).lerp(nightSky.zenith, nightK);
   if (!scene.fog) scene.fog = new THREE.Fog(0, 600, FOG_DAY_FAR);

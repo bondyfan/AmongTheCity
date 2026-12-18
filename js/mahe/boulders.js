@@ -19,16 +19,32 @@ import { dataUrl } from '../regions.js';
 const CELL = 600;
 
 function boulderGeometry() {
-  const g = new THREE.IcosahedronGeometry(1, 2);
+  const g = new THREE.IcosahedronGeometry(1, 4);
   const p = g.getAttribute('position'), v = new THREE.Vector3();
+  const colors = new Float32Array(p.count * 3);
   for (let i = 0; i < p.count; i++) {
     v.fromBufferAttribute(p, i);
     const d = 1 + 0.10 * Math.sin(v.x * 3.1 + v.y * 1.7) + 0.07 * Math.sin(v.z * 4.3 - v.x * 2.2) + 0.05 * Math.sin(v.y * 6.1);
-    v.multiplyScalar(d);
+    // Round the shoulders, with a darker vertical fissure and broad
+    // rain streaks. Keep identical positions on shared facet boundaries.
+    const u = v.x + .21 * v.y + .075 * Math.sin(v.z * 6);
+    const seam = Math.exp(-150*(u-.21)**2);
+    const grain = .77 + .106*Math.sin(16*u) + .068*Math.cos(v.z*26 + v.y*4);
+    const shade = grain * (1-.32*seam) * (.8+.21*v.y);
+    colors.set([shade*1.07,shade,shade*.944],i*3);
+    v.multiplyScalar(d - seam*.13);
     v.y *= v.y < 0 ? 0.8 : 0.72;   // a flatter top and a buried foot
     p.setXYZ(i, v.x, v.y, v.z);
   }
+  g.setAttribute('color',new THREE.BufferAttribute(colors,3));
   g.computeVertexNormals();
+  // Blend toward radial normals to soften the coarse facets on the domes.
+  const norm=g.attributes.normal;
+  for (let i=0; i<p.count; i++) {
+    v.fromBufferAttribute(p,i); v.y*=1.53; v.normalize();
+    v.set(v.x+.5*norm.getX(i),v.y+.5*norm.getY(i),v.z+.5*norm.getZ(i)).normalize();
+    norm.setXYZ(i,v.x,v.y,v.z);
+  }
   return g;
 }
 
@@ -38,7 +54,7 @@ export async function buildBoulders(scene, terrain) {
   const list = data.b ?? [];
   if (!list.length) return null;
   const geo = boulderGeometry();
-  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  const mat = new THREE.MeshLambertMaterial({ vertexColors:true });
   const cells = new Map();
   for (const b of list) {
     const [x,z] = SEZ.local(b[0],b[1]);

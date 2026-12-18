@@ -1,3 +1,5 @@
+import { localCars, busBlue, profiles } from './mahe/fleet.js';
+import { islandOffset, islandYield } from './mahe/roads.js';
 // ---- Traffic: AI cars commuting on the real Pardubice street grid (v8) ----
 // The drivable OSM ways (d=1) become a directed graph: way endpoints plus any
 // point shared between two drivable ways are nodes, and ways are split into
@@ -379,6 +381,7 @@ import { laneSide } from './regions.js';
 // lane it draws; the few places below that place a car or judge a side by
 // hand multiply by this too, so the whole system is the Czech one mirrored.
 const SIDE = laneSide();
+const MAHE = SIDE < 0;
 import { SignalBatch } from './signalbatch.js';
 
 // AI-local tuning (config.js owns the player-facing numbers)
@@ -839,7 +842,7 @@ const PATROL_VK_MIN = 0.86, PATROL_VK_VAR = 0.20;
 // the stock octavia mesh, the fleet white already in the paint vocabulary, and
 // the livery and the bar added here — four meshes, one geometry set for the
 // whole force, and no change to the roster.
-const PATROL_KIND = 'octavia';
+const PATROL_KIND = MAHE ? 'compactSUV' : 'octavia';
 const PATROL_PAINT = 0xe9eae5;
 // Octavia roof, from vehicles.js KIND.octavia.green (`sts = [z, yBase, yRoof]`,
 // nose at −z): the plateau runs z −0.02..1.30 at y 1.44. The bar stands just
@@ -849,7 +852,7 @@ const PATROL_PAINT = 0xe9eae5;
 // (1.466 since the v6 body: the roof is crowned now and stands 2.6 cm higher on
 // the centreline than the 1.44 plateau the stations describe.)
 // (1.461 since the Octavia was redrawn to the real car, 20 Nov 2026: bodySurface('octavia').topAt(0.14, 0))
-const BAR_Y = 1.461, BAR_Z = 0.14, BAR_W = 1.04;
+const BAR_Y = MAHE ? 1.625 : 1.461, BAR_Z = 0.14, BAR_W = 1.04;
 const BAR_H = 0.055;                   // the dark plinth the lamps ride on
 // THE LAMPS ARE THE BAR NOW. They used to be two 0.34 × 0.105 nubs at ±0.30,
 // which left 36 cm of the 1.04 m bar unlit in the middle and another 10 cm at
@@ -882,7 +885,7 @@ const SIREN_T = 0.22;                  // s per lamp — ~4.5 flashes/s across t
 // (−2.35 / 2.35): past those the loft is folding into the nose and tail caps,
 // where a band would wrap round the corner and read as a painted bumper.
 // (re-transcribed 20 Nov 2026, when the Octavia was redrawn to the real car)
-const LIVERY_STS = [
+const LIVERY_STS = MAHE ? profiles.compactSUV.hull.sts.slice(1,-1) : [
   [-1.85, 0.18, 0.825, 0.94],
   [-1.05, 0.16, 0.925, 0.99],
   [-0.60, 0.16, 0.965, 1.00],
@@ -890,7 +893,7 @@ const LIVERY_STS = [
   [1.45, 0.16, 1.03, 0.985],
   [2.10, 0.20, 1.085, 0.92],
 ];
-const LIVERY_HALF = 1.83 / 2;          // KIND.octavia.wid / 2
+const LIVERY_HALF = MAHE ? profiles.compactSUV.wid / 2 : 1.83 / 2;          // KIND.octavia.wid / 2
 // WHERE THE BAND SITS, in the hull ring's own parameter space rather than in
 // metres. bodyHull() builds each station ring with the doorline at
 // yLo + (yHi−yLo)·yB (0.80) and the arch line at ·yA (0.34), and BETWEEN those
@@ -1408,12 +1411,13 @@ function liveryMat() {
   // the crease-free window; shrink to fit rather than let it wander, exactly
   // as brandMarkMat does for "Penny Market".
   const max = LIVERY_TEXT_MAX * w;
-  const tw = g.measureText('POLICIE').width;
+  const label = MAHE ? 'POLICE' : 'POLICIE';
+  const tw = g.measureText(label).width;
   if (tw > max) {
     size = Math.max(8, Math.floor(size * max / tw));
     g.font = `bold ${size}px Arial, Helvetica, sans-serif`;
   }
-  g.fillText('POLICIE', LIVERY_TEXT_U * w, yel / 2);
+  g.fillText(label, LIVERY_TEXT_U * w, yel / 2);
   const tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;                    // a flank is read at grazing angles
@@ -2009,7 +2013,8 @@ export class Traffic {
     // living_street (obytná zóna, genuinely 20) and service stay.
     const mid = pts[n >> 1];
     let kmh = road.v || defaultV(road.t, mid[0], mid[1]);
-    if (road.t === 'residential' && kmh === 30) kmh = 50;
+    if (MAHE) kmh = road.rb ? 22 : road.v || (road.t === 'primary' || road.t === 'secondary' ? 50 : 30);
+    else if (road.t === 'residential' && kmh === 30) kmh = 50;
     else if (road.t === 'unclassified' && kmh === 40) kmh = 50;
     const speed = kmh / 3.6;
     const fwd = this._makeEdge(road, pts, cum, len, speed, off, 1);
@@ -2302,6 +2307,7 @@ export class Traffic {
   // will never go away) are stamped done. Fully deterministic — geometry and
   // hash32 only, no Math.random — so every session grows the same city.
   _synthSignals() {
+    if (MAHE) return null;  // keep surveyed signals, including in Victoria
     let grown = null, made = 0;
     // CANONICAL ORDER, not Map insertion order. Two qualifying crossings
     // within SYNTH_CLEAR of each other suppress one another, and whichever is
@@ -2501,7 +2507,7 @@ export class Traffic {
         for (const back of POLE_BACK) {
           const pose = poseAt(best, Math.max(1, bestS - back), 0);
           for (const out of POLE_OUT) {
-            const w2 = ((best.road.w || 6) * 0.5 + out) * side;
+            const w2 = ((best.road.w || 6) * 0.5 + out) * side * SIDE;
             const cx = pose.x - pose.dz * w2, cz = pose.z + pose.dx * w2;
             if (this._onForeignRoad(cx, cz, best) || this._onPad(cx, cz)) continue;
             px = cx; pz = cz; dx = pose.dx; dz = pose.dz;
@@ -2651,6 +2657,14 @@ export class Traffic {
   // yet answers NONE for now and is asked again.
   _ctlOf(e) {
     if (e.ctl !== undefined) return e.ctl;
+    if (MAHE) {
+      if (e.road.rb) return e.ctl = CTL.NONE;
+      const ring = e.b.inn.find(incoming => incoming.road.rb);
+      if (ring) {
+        e.ctlBack = ring.road.w / 2 + .75;
+        return e.ctl = CTL.GIVE;
+      }
+    }
     const bx = e.b.x, bz = e.b.z;
     const ck = Math.floor(bx / 120), cj = Math.floor(bz / 120);
     const sEnd = e.off0 + e.offSign * e.len;
@@ -3411,7 +3425,10 @@ export class Traffic {
     // the car it was; known now because its desire on a motorway needs it
     if (police) p.kind = PATROL_KIND;
     // once in a long while, the Roadster (not on the motorway's own schedules)
-    else if (rnd01(hash32(seed, 22)) < ROADSTER_SHARE) p.kind = 'roadster';
+    else if (MAHE) {
+      p.kind = e.road.w >= 5.8 && rnd01(hash32(seed, 5)) < .055 ? 'truck'
+        : localCars[Math.floor(rnd01(hash32(seed, 6)) * localCars.length)];
+    } else if (rnd01(hash32(seed, 22)) < ROADSTER_SHARE) p.kind = 'roadster';
     else {
       const big = e.speed >= FAST_EDGE && rnd01(hash32(seed, 5)) < BIG_CHANCE;
       const pool = big ? BIG : COMMON;
@@ -3660,7 +3677,7 @@ export class Traffic {
       // is not in CAR_KINDS: normalizeKind knows every kind there is)
       kind = VEH.CAR_KINDS.includes(p.fixed.kind) ? p.fixed.kind
         : (VEH.normalizeKind?.(p.fixed.kind) ?? VEH.CAR_KINDS[0]);
-      color = p.fixed.color;
+      color = MAHE && kind === 'bus' ? busBlue : p.fixed.color;
     } else if (!p.police) {
       // (drawn at birth since round 8, with the hashes that were here: _birth)
       kind = p.kind;
@@ -3678,7 +3695,7 @@ export class Traffic {
     this._setRendered(p, this._nomArc(p, wt));
     const e = p.edge;
     const heading = Math.atan2(-pose.dx, -pose.dz);
-    p.laneOff = Math.min(TRAFFIC.laneOffsetK * e.road.w, TRAFFIC.laneOffsetMax);
+    p.laneOff = MAHE ? islandOffset(e.road) : Math.min(TRAFFIC.laneOffsetK * e.road.w, TRAFFIC.laneOffsetMax);
     if (e.mw) { bodyAdopt(p); p.eOn = e.mw === 1 ? 1 : 0; p.laneOff = laneOffset(p, p.ri, p.s, wt); }
     p.sh = p.ph = heading;
     p.sx = p.px = pose.x - pose.dz * p.laneOff * SIDE;   // right of travel = (-dz, dx), mirrored on the left
@@ -4545,8 +4562,9 @@ export class Traffic {
             // every screen: both standing was no moment of hesitation when
             // both were already at rest, it was for good)
             const olat = ofx * -rz - ofz * -rx;
-            // (where traffic keeps left the rule is mirrored: give way to the left)
-            const mine = lat * SIDE > 0, theirs = olat * SIDE > 0;
+            // A joining driver yields to the clockwise ring on their right.
+            const mine = MAHE ? islandYield(p.edge.road,o.edge.road,lat) : lat > 0;
+            const theirs = MAHE ? islandYield(o.edge.road,p.edge.road,olat) : olat > 0;
             if (mine !== theirs ? mine : (p.seed >>> 0) < (o.seed >>> 0)) {
               tgt = 0; hard = true; held = true; crossHeld = true;
               if (e.mw) this.mwCrossN = (this.mwCrossN | 0) + 1;   // (a census for tests/d11-traffic: stays near 0)
@@ -4557,7 +4575,7 @@ export class Traffic {
       }
       // (bumper to bumper by the real lengths on a motorway, where a semi is
       // 16.5 m: the town's 3.9 m is two car halves)
-      const gap = e.mw ? fwd - ((car.len ?? 4.6) + (other.len ?? 4.6)) / 2 : fwd - 3.9;   // center distance → bumpers
+      const gap = e.mw || MAHE ? fwd - ((car.len ?? 4.6) + (other.len ?? 4.6)) / 2 : fwd - 3.9;   // center distance → bumpers
       if (fwd < leadD) { leadD = fwd; leader = o; }
       if (gap < TRAFFIC.stopGap) { tgt = 0; hard = true; held = true; }
       else if (e.mw) {
@@ -4873,7 +4891,7 @@ export class Traffic {
     // spare: on a 3.6 m service way a bus offset like a car swept a metre of
     // pavement, and a car hugging the edge round a bend clipped whoever was
     // standing at the kerb waiting to cross.
-    let offTgt = Math.max(0, Math.min(TRAFFIC.laneOffsetK * re.road.w, TRAFFIC.laneOffsetMax,
+    let offTgt = MAHE ? islandOffset(re.road, car.wid) : Math.max(0, Math.min(TRAFFIC.laneOffsetK * re.road.w, TRAFFIC.laneOffsetMax,
       re.road.w / 2 - (car.wid ?? 1.8) / 2 - 0.5));
     // Cars parked along this kerb (js/kerbparking.js): drive round them, as
     // one does, a door's width off their flanks. Only the direction whose

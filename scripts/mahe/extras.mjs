@@ -168,7 +168,9 @@ if (existsSync(COVER)) {
     }
   }
 }
-writeFileSync(`${OUT}/boulders.json`, JSON.stringify({ b: boulders }));
+const { clearGranite } = await import('./clear-granite.mjs');
+const clearRocks = clearGranite(OUT,boulders);
+writeFileSync(`${OUT}/boulders.json`, JSON.stringify({ b: clearRocks }));
 
 console.log(`places ${places.length}: ${places.slice(0, 8).map((p) => p.n).join(', ')}`);
 console.log('landmarks:', Object.entries(marks).map(([k, v]) => `${k}=${v.name} @${v.p}`).join(' | ') || 'none found');
@@ -176,4 +178,4 @@ console.log(`hospitals: ${air.hospitals.map((h) => h.name + ' @' + h.p).join(' |
 console.log(`runway joined: ${JSON.stringify(air.runway)}`);
 console.log(`airport: ${air.runways.map((r) => `${r.ref} ${r.len.toFixed(0)} m × ${r.width} m`).join(', ') || 'no runway'}`
   + `, terminal ${air.terminal?.name ?? 'none'}, ${air.aprons.length} aprons, ${air.stands.length} stands`);
-console.log(`granite: ${rocks.length} mapped rocks, ${boulders.length} boulders in all`);
+console.log(`granite: ${rocks.length} mapped rocks, ${clearRocks.length} clear of roads and buildings`);

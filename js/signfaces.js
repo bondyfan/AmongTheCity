@@ -19,6 +19,8 @@ export const SIGNS = {
   give_way: [0, 0, 'tri'], stop: [1, 0, 'oct'], main_road: [2, 0, 'diamond'], no_entry: [3, 0, 'disc'],
   one_way: [4, 0, 'square'], speed30: [5, 0, 'disc'], speed50: [6, 0, 'disc'], speed70: [7, 0, 'disc'],
   crossing: [0, 1, 'square'], roundabout: [1, 1, 'disc'], parking: [2, 1, 'square'], bus: [3, 1, 'square'],
+  speed40: [6, 2, 'disc'], speed65: [7, 2, 'disc'], speed80: [6, 3, 'disc'],
+  speed60: [7, 3, 'disc'], speed20: [5, 3, 'disc'],
   zone30: [4, 1, 'tall'], dead_end: [5, 1, 'square'], speed90: [6, 1, 'disc'], main_end: [7, 1, 'diamond'],
 };
 /** Sign backs are the same grid, this many pixels further down the canvas. */

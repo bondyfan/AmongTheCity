@@ -1,3 +1,5 @@
+import { region } from './regions.js';
+const MAHE = region().id === 'mahe';
 // ---- cardoor.js: a front door that opens ---------------------------------------
 //
 // A car is one mesh (js/carmerge.js) and has no doors, only shut lines drawn on
@@ -45,7 +47,7 @@ const _specs = new Map();
  *   hole, leaf      the two regions for js/carbodymat.js bodyMatFor
  */
 export function doorSpec(kind, seat = 0) {
-  const side = seat % 2 ? 1 : -1, key = kind + '|' + side;
+  const side = (seat % 2 ? 1 : -1) * (MAHE ? -1 : 1), key = kind + '|' + side;
   if (_specs.has(key)) return _specs.get(key);
   let spec = null;
   const sh = carShape(kind);

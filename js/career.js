@@ -686,7 +686,7 @@ export function footHint(el, car) {
     if (!h.parked.includes(car) || car.story) return;   // (a car of the story is not for sale)
     el.innerHTML = car === garage.car
       ? '<kbd>E</kbd> nastoupit · <kbd>B</kbd> tvoje auto'
-      : car === h.loanCar ? '<kbd>E</kbd> nastoupit · Škoda Octavia · odemčeno'
+      : car === h.loanCar ? '<kbd>E</kbd> nastoupit · ' + (car.kind === 'miniHatch' ? 'Městský hatchback' : 'Škoda Octavia') + ' · odemčeno'
       : relaxed ? '<kbd>E</kbd> nastoupit · <kbd>B</kbd> převzít zdarma'
       : '<kbd>E</kbd> nastoupit · <kbd>B</kbd> koupit';
     return;
@@ -836,7 +836,7 @@ function rebuildMarks(x, z) {
   if (c && h.game.car !== c) marks.push({ x: c.x, z: c.z, kind: 'car', rim: true });
   const loan = h.loanCar;
   if (loan && loan !== c && loan !== h.game.car)
-    marks.push({ x: loan.x, z: loan.z, kind: 'car', rim: true, label: 'Škoda Octavia' });
+    marks.push({ x: loan.x, z: loan.z, kind: 'car', rim: true, label: loan.kind === 'miniHatch' ? 'Městský hatchback' : 'Škoda Octavia' });
 }
 
 /** For the console and a harness: the live pieces. */

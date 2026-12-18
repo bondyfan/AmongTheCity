@@ -1,3 +1,4 @@
+import { localCars } from './mahe/fleet.js';
 import { updateStreetDetail } from './street-detail.js';
 import { FREE_BAG_KEY, relaxed } from './playrules.js';
 import { updateCover } from './street-cover.js';
@@ -2249,7 +2250,7 @@ function hideCarName() {
 // property of how the download happened to interleave, and `n >= 8` would then
 // take a different eight on a slow connection than on a fast one. Sorting the
 // candidates by position before the cap makes the cut-off a fact about the map.
-const PARK_KINDS = ['sedan', 'hatch', 'octaviaCombi', 'suv', 'van'];
+const PARK_KINDS = regionId() === 'mahe' ? localCars : ['sedan', 'hatch', 'octaviaCombi', 'suv', 'van'];
 // deterministic 0..1 from a world position plus a salt. 0.1 m quantisation so
 // two clients that computed a centroid with a last-bit difference still agree.
 function spotRnd(x, z, salt) {
@@ -4536,7 +4537,7 @@ function stepGame(dt) {
     const car = freeCar.update(dt);
     if (car) {
       const d = Math.hypot(car.x - player.pos.x, car.z - player.pos.z);
-      policeToast('Modrá Škoda Octavia', { icon: '🚙', kind: 'good', ms: 7500,
+      policeToast(regionId() === 'mahe' ? carLabel(car) : 'Modrá Škoda Octavia', { icon: '🚙', kind: 'good', ms: 7500,
         sub: d < 3.4 ? 'Odemčeno · plná nádrž · stiskni E a nasedni'
           : 'Odemčeno · plná nádrž · ' + Math.round(d) + ' m od tebe' });
     }

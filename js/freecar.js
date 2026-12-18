@@ -1,3 +1,5 @@
+import { region } from './regions.js';
+const MAHE = region().id === 'mahe';
 // A loan car on foot in solo free play. Kept separate from the player's
 // purchased car, the streamed parking stalls and the shared co-op fleet.
 import { footprintClear } from './parkspot.js';
@@ -26,6 +28,8 @@ function level(terrain, x, z, h) {
 export function loanSpot(world, at, cars) {
   const { city, terrain, poles } = world;
   const nearby = [];
+  const levelAt = MAHE && world.surfaceY ?
+    {heightAt:(x,z)=>world.surfaceY(x,z,terrain?.heightAt(x,z)).y} : null;
   for (const c of cars) {
     if (Math.hypot(c.x - at.x, c.z - at.z) < 55) nearby.push(c);
   }
@@ -35,13 +39,18 @@ export function loanSpot(world, at, cars) {
       const x = at.x + Math.cos(h) * r, z = at.z - Math.sin(h) * r;
       if (nearby.some(c => Math.hypot(c.x - x, c.z - z) < 3 + (c.len ?? 5) / 2)) continue;
       if (poles?.near(x, z, 2.9).length) continue;
+      if (MAHE && world.trunksNear?.(x,z,2.85,undefined,[])) continue;
       for (const turn of (r < 4 ? straight : turns)) {
-        const facing = h + turn;
+        const facing = h + turn + (MAHE ? Math.PI : 0);
+        if (MAHE && (terrain?.heightAt?.(x,z) < .95 ||
+          (world.footing && !level(world.footing,x,z,facing)) ||
+          (levelAt && (!level(levelAt,x,z,facing) ||
+            Math.abs(levelAt.heightAt(x,z)-world.walkY(x,z)) > .24)))) continue;
         if (!level(terrain, x, z, facing)) continue;
         if (!footprintClear(city, x, z, facing, 5, 2.2, opts)) continue;
         // Room to open the driver's door and to pull forward out of the bay.
         const s = Math.sin(facing), c = Math.cos(facing);
-        if (!footprintClear(city, x - 1.65 * c, z + 1.65 * s, facing, 1, 0.85, { lanes: false })) continue;
+        if (!footprintClear(city, x - (MAHE ? -1 : 1) * 1.65 * c, z + (MAHE ? -1 : 1) * 1.65 * s, facing, 1, 0.85, { lanes: false })) continue;
         if (!footprintClear(city, x - 3.3 * s, z - 3.3 * c, facing, 1.8, 1.95, { lanes: false })) continue;
         return { x, z, h: facing };
       }
@@ -83,7 +92,7 @@ export class FreeCar {
     const spot = loanSpot(this.world, at, this.vehicles.cars);
     if (!spot) { this.delay = 3; return null; }
     this.pending = null;
-    const car = this.vehicles.add('octavia', spot.x, spot.z, spot.h, 0x2061aa);
+    const car = this.vehicles.add(MAHE ? 'miniHatch' : 'octavia', spot.x, spot.z, spot.h, 0x2061aa);
     unlock(car);
     fill(car, Infinity);
     this.parked.push(car);

@@ -1,3 +1,6 @@
+import { region } from './regions.js';
+const MAHE = region().id === 'mahe';
+import { profiles, localPaint } from './mahe/fleet.js';
 // ---- Vehicles: the cars + arcade drive physics (v6: real sheet metal) ----
 // Cars are the city's second citizens: traffic.js marches a swarm of them
 // along the road graph (setting x/z/heading/speed directly) and the player
@@ -252,6 +255,12 @@ function drawPlate(kind, hex) {      // (hex: any number the text is hashed from
   const cv = document.createElement('canvas');
   cv.width = 256; cv.height = 56;
   const x = cv.getContext('2d');
+  if (MAHE) {
+    x.fillStyle = '#0e1214'; x.fillRect(0,0,256,56);
+    x.fillStyle = '#fafbf4'; x.textAlign = 'center'; x.font = 'bold 45px sans-serif';
+    x.fillText('S ' + (1000 + h % 35000), 128, 44);
+    return cv;
+  }
   x.fillStyle = '#f2f4f6'; x.fillRect(0, 0, 256, 56);
   x.strokeStyle = '#22262b'; x.lineWidth = 6; x.strokeRect(0, 0, 256, 56);
   x.fillStyle = '#20449c'; x.fillRect(3, 3, 30, 50);   // the EU band
@@ -268,7 +277,7 @@ function drawPlate(kind, hex) {      // (hex: any number the text is hashed from
 // the layout). The badge is clear where the paint shows, so an atlas does not
 // depend on the colour: a kind has PLATES of them, and a car takes the one its
 // colour and look hash to. Bounded by kinds x PLATES, whatever the palette.
-const PLATES = 6;
+const PLATES = MAHE ? 20 : 6;
 function tailLettering(brand) {
   return brand === 'skoda' ? 'ŠKODA' : brand === 'tesla' ? 'TESLA' : '';
 }
@@ -540,6 +549,10 @@ export const CAR_KINDS = ['octavia', 'fabia', 'bmw', 'mercedes', 'tesla', 'van',
 // Legacy kind names — main.js's spawn list and pre-v4 saves still say sedan/
 // hatch/kombi/suv. They resolve to the closest modern silhouette at every
 // door into this module, so an old save gets an Octavia, not a crash.
+if (MAHE) {
+  Object.assign(KIND, profiles);
+  CAR_KINDS.push(...Object.keys(profiles));
+}
 const ALIAS = { sedan: 'octavia', hatch: 'fabia', kombi: 'octavia', suv: 'bmw' };
 const kindOf = (k) => KIND[k] ?? KIND[ALIAS[k]] ?? KIND.octavia;
 
@@ -585,6 +598,12 @@ const CAR_LABELS = {
 // the car, and one confused argument would otherwise print "Vozidlo" forever
 // with nothing to debug. Unknown kinds fall back rather than throw — the HUD
 // flashing a generic name beats a boarding handler dying mid-animation.
+if (MAHE) Object.assign(CAR_LABELS, {
+  miniHatch: ['Městský hatchback', '1.0 · předokolka'],
+  compactSUV: ['Kompaktní SUV', '1.6 · pohon všech kol'],
+  short4x4: ['Terénní 4×4', 'krátký rozvor · pohon všech kol'],
+  bus: ['Ostrovní autobus', 'Mahé'],
+});
 const _labelPair = (k) => {
   const s = typeof k === 'string' ? k : k?.kind;
   return CAR_LABELS[s] ?? CAR_LABELS[ALIAS[s]] ?? null;
@@ -599,7 +618,7 @@ export const carSubtitle = (kind) => _labelPair(kind)?.[1] ?? '';
 // passes it so every client paints the car the same; without it the choice is
 // Math.random's, which is right for a car only this client will ever see.
 export function pickCarColor(kind, r = Math.random()) {
-  return pickColor(ALIAS[kind] ?? kind, r);
+  return (MAHE ? localPaint(kind, r) : null) ?? pickColor(ALIAS[kind] ?? kind, r);
 }
 /** The look byte (js/carlook.js) for a kind from a 32-bit seed. */
 export function pickCarLook(kind, seed) {
@@ -2243,7 +2262,7 @@ export function seatAnchor(car, i = 0) {
   // blind-cab kinds sit hard against the front face, cab-over style
   const z = (g ? (g.sts[0][0] + g.sts[1][0]) / 2 + 0.5 : sts[0][0] + 1.15)
     + (i >> 1) * 0.85;
-  return { x: (i % 2 ? 1 : -1) * wid * 0.35, y, z };
+  return { x: (i % 2 ? 1 : -1) * (MAHE ? -1 : 1) * wid * 0.35, y, z };
 }
 
 // Piecewise-linear read of a station column at an arbitrary z. Stations run
@@ -2485,7 +2504,7 @@ function seatFit(K, g, ax, z, cy, w) {
 // of the tab (cached beside the exterior geometry in _geo).
 function wheelCentre(s) {
   const tube = Math.max(0.017, s.wheelR * 0.095);
-  return -Math.min(s.seatX, Math.max(0.12, wallAt(s.K, s.K.green, s.wheelZ,
+  return (MAHE ? 1 : -1) * Math.min(s.seatX, Math.max(0.12, wallAt(s.K, s.K.green, s.wheelZ,
     s.wheelY + s.wheelR * Math.cos(s.rake) * 0.55) - 0.03 - s.wheelR - tube));
 }
 

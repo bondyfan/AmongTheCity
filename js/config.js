@@ -166,7 +166,12 @@ export const COLORS = {
 // gardens the land is a deep tropical green on red-brown laterite, never the
 // grey-green of a Czech suburb verge. One number, read by the chunk builder in
 // both the worker and the main thread, which both know the region.
-if (region().id === 'mahe') COLORS.groundBase = 0x627f45;
+if (region().id === 'mahe') {
+  COLORS.groundBase = 0x72804b;
+  COLORS.marking = 0xe7e3cc;
+  Object.assign(COLORS.road, { primary:0x62615e, secondary:0x626058, tertiary:0x65625b,
+    residential:0x777368, unclassified:0x747065, service:0x827c6f });
+}
 
 // building wall palettes by type — Czech city: pastel plasters in the old
 // town, gray panel housing, brick industry. Roofs derived darker.

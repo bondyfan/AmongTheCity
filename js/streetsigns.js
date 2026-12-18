@@ -1,3 +1,5 @@
+import { laneSide } from './regions.js';
+const SIDE = laneSide();
 // ---- streetsigns.js: the signs a street has that nobody surveyed -------------
 // OSM in this region carries the give-way and stop signs as nodes (77 in the
 // Pardubice tile) and nothing else, so a street had two kinds of sign and long
@@ -22,6 +24,7 @@
 const SIGN_OUT = 0.75;        // post, this far outside the carriageway edge
 const QUIET = new Set(['residential', 'unclassified', 'living_street']);
 const SPEED_T = new Set(['primary', 'secondary', 'tertiary', 'residential', 'unclassified']);
+const ISLAND_SPEED = { 20:'speed20', 30:'speed30', 40:'speed40', 50:'speed50', 60:'speed60', 65:'speed65', 80:'speed80' };
 const SPEED_FACE = { 30: 'speed30', 70: 'speed70', 90: 'speed90' };
 const MAIN_RANK = new Set(['primary', 'secondary', 'tertiary']);
 
@@ -58,7 +61,7 @@ export function plannedSigns(cell, key, nodes, blocked, chunkOf) {
   let mine = false;         // junction signs are the node's cell's, wherever the post lands
   // right of travel (dx, dz) is (-dz, dx): the kerb a Czech sign stands on
   const put = (x, z, dx, dz, hw, r, a, b) => {
-    const px = x - dz * (hw + SIGN_OUT), pz = z + dx * (hw + SIGN_OUT);
+    const px = x - dz * (hw + SIGN_OUT) * SIDE, pz = z + dx * (hw + SIGN_OUT) * SIDE;
     if (!mine && chunkOf(px, pz) !== key) return;
     if (blocked(px, pz, r)) return;
     out.push(b ? [px, pz, dx, dz, a, b] : [px, pz, dx, dz, a]);
@@ -72,7 +75,7 @@ export function plannedSigns(cell, key, nodes, blocked, chunkOf) {
       q = alongAt(r.p, len - 4);
       put(q.x, q.z, -q.dx, -q.dz, hw, r, 'no_entry');
     }
-    const face = r.t === 'residential' && r.v === 30 ? 'zone30' : SPEED_FACE[r.v];
+    const face = SIDE < 0 ? ISLAND_SPEED[r.v] : r.t === 'residential' && r.v === 30 ? 'zone30' : SPEED_FACE[r.v];
     // (one in two residential ways says its zone: OSM cuts a street at every
     // corner, and a plate on every piece is a forest of them)
     if (face && SPEED_T.has(r.t) && len >= 110 && (face !== 'zone30' || r._id % 2 === 0)) {
@@ -117,7 +120,7 @@ export function plannedSigns(cell, key, nodes, blocked, chunkOf) {
       if (lg.ctl === 'give' || lg.ctl === 'stop') {
         const x = lg.nx + lg.ux * (m + 1.4), z = lg.nz + lg.uz * (m + 1.4);
         if (!signed(x, z)) put(x, z, -lg.ux, -lg.uz, lg.hw, r, lg.ctl === 'stop' ? 'stop' : 'give_way');
-      } else if (!lg.ctl && MAIN_RANK.has(r.t) && (lg.avail ?? 40) > m + 24) {
+      } else if (SIDE > 0 && !lg.ctl && MAIN_RANK.has(r.t) && (lg.avail ?? 40) > m + 24) {
         // WALKED ALONG THE WAY, not projected along the leg's tangent at the
         // node: ten metres past the mouth a curving approach has left that
         // straight line, and the kerb offset from it landed the post in the
@@ -140,7 +143,7 @@ export function crossingSigns(x, z, ux, uz, road, blocked, out) {
   for (const s of road.ow ? [1] : [1, -1]) {
     const dx = ux * s, dz = uz * s;
     const cx = x - dx * 2.6, cz = z - dz * 2.6;          // short of the bars
-    const px = cx - dz * (hw + SIGN_OUT), pz = cz + dx * (hw + SIGN_OUT);
+    const px = cx - dz * (hw + SIGN_OUT) * SIDE, pz = cz + dx * (hw + SIGN_OUT) * SIDE;
     if (blocked(px, pz, road)) continue;
     out.push([px, pz, dx, dz, 'crossing']);
   }

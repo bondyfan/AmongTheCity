@@ -107,6 +107,9 @@ function needAt(route, i, k, r0) {
 
 /** Is segment k of step i part of a corner rather than a way into or out of one? */
 function inside(route, i, k, r0) {
+  // A mini-roundabout consists of several very short segments. Joining
+  // them as one bend lets a northbound car go round the wrong side.
+  if (SIDE < 0 && route[i].e.road?.rb) return false;
   const L = segLen(route, i, k);
   if (L < SHORT_SEG) return true;
   return L < INSIDE_K * (needAt(route, i, k, r0) + needAt(route, i, k + 1, r0));

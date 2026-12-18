@@ -294,7 +294,7 @@ float tFade = clamp( ( distance( tOrgW.xz, uTreeNear.xy ) - uTreeNear.z ) / max(
 			tN = tM * tN;
 		#endif
 		vTreeN = normalize( normalMatrix * tN );
-		vTreeLeaf = uv.y;
+		vTreeLeaf = tSp == 15. ? 2. * uv.y : uv.y;
 	#endif
 #endif`;
 
@@ -449,7 +449,7 @@ const COLOR_F = /* glsl */`
 	}
 	#else
 	#ifdef TREE_NEAR
-		float tLeaf = vTreeLeaf;
+		float tLeaf = min(1., vTreeLeaf);
 		vec3 tNv = normalize( vTreeN );
 	#else
 		float tLeaf = 0.0;
@@ -475,6 +475,9 @@ const COLOR_F = /* glsl */`
 		float tNdv = abs( dot( tNv, normalize( vViewPosition ) ) );
 		float tEdge = tNdv - ( uTreeK.z + uTreeK.w * ( 1.0 - tB.r ) * ( 0.5 + 0.5 * tA.g ) );
 		float tA2c = clamp( tEdge / max( fwidth( tEdge ), 0.0001 ) + 0.5, 0.0, 1.0 );
+		// A palm already has individual two-sided blades. Clipping them
+		// like the edge of a solid crown would erase the whole frond.
+		if (vTreeLeaf > 1.) tA2c = 1.;
 		treeAlpha = mix( 1.0, tA2c, tLeaf ) * tSwap;
 		tCut = step( 0.5, mix( 1.0, tA2c, tLeaf ) );
 	#else

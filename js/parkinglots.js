@@ -1,3 +1,6 @@
+import { region } from './regions.js';
+const MAHE = region().id === 'mahe';
+import { localCars } from './mahe/fleet.js';
 // ---- parking lots that breathe with the clock ------------------------------
 // Every amenity=parking polygon within reach grows deterministic stalls laid
 // out in rows along its longest edge, and each stall's car comes and goes with
@@ -21,7 +24,7 @@ import { strHash } from './identity.js';
 import { siteNear } from './d11services.js';
 import { storeChain } from './stores/chains.js';
 
-const KINDS = ['sedan', 'hatch', 'octaviaCombi', 'suv', 'van'];
+const KINDS = MAHE ? localCars : ['sedan', 'hatch', 'octaviaCombi', 'suv', 'van'];
 const SCAN_DT = 2.5;          // s between lot sweeps
 const REACH = 420;            // m — lots considered around the player
 const NOTICE_R = 170;         // m — no stall changes closer than this

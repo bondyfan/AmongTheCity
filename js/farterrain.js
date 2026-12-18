@@ -39,7 +39,34 @@ const PHOTOS_AT_ONCE = 2;    // far photo requests in flight at most
 const SCAN = 20;              // frames between two looks at what to build or drop
 // what the land reads as where no photo is (low preset, a dead WMS tile);
 // on Mahé (js/regions.js), which has no photo at all, the rainforest green
-const BARE = region().id === 'mahe' ? 0x355a2c : 0x7d8a5c;
+const MAHE = region().id === 'mahe';
+const BARE = MAHE ? 0xffffff : 0x7d8a5c;
+let forestTexture;
+// A tileable canopy. The vertex colours carry the relief and altitude,
+// this small shared map gives the distant slopes their clumps of foliage.
+function ridgeTexture() {
+  if (forestTexture) return forestTexture;
+  const n=256, pixels=new Uint8Array(n*n*4);
+  const noise = (x,z,period) => {
+    const hash=(i,j)=>Math.sin((i%period)*71.62+(j%period)*132.713);
+    x*=period/n; z*=period/n;
+    const i=Math.floor(x), j=Math.floor(z);
+    const row=k=>hash(i,k)*(1-x+i)+hash(i+1,k)*(x-i);
+    return row(j)*(1-z+j)+row(j+1)*(z-j);
+  };
+  for(let z=0;z<n;z++) for(let x=0;x<n;x++) {
+    const k=177+37*noise(x,z,8)+32*noise(x,z,35)+26*noise(x,z,96)+24*noise(x,z,256);
+    pixels.set([Math.min(255,k),Math.min(255,24+k),Math.min(255,19+k),255],4*(z*n+x));
+  }
+  forestTexture = new THREE.DataTexture(pixels,n,n);
+  forestTexture.wrapS=forestTexture.wrapT=THREE.RepeatWrapping;
+  forestTexture.magFilter=THREE.LinearFilter;
+  forestTexture.minFilter=THREE.LinearMipmapLinearFilter;
+  forestTexture.generateMipmaps=true;
+  forestTexture.repeat.set(5,5);
+  forestTexture.needsUpdate=true;
+  return forestTexture;
+}
 
 export class FarTerrain {
   constructor(scene, terrain) {
@@ -132,7 +159,7 @@ export class FarTerrain {
     const t0 = performance.now();
     const i = key.indexOf(','), tx = +key.slice(0, i), tz = +key.slice(i + 1);
     const geo = buildPatchGeometry(this.terrain, tx, tz);
-    const mat = new THREE.MeshLambertMaterial({ color: BARE });
+    const mat = new THREE.MeshLambertMaterial({ color: BARE, vertexColors:MAHE, map:MAHE ? ridgeTexture() : null });
     // (the window's edge dissolve is for the streamed world, not for this:
     // heightfog.js atcHandOut)
     mat.defines = { ATC_NO_EDGE: '' };
@@ -260,6 +287,17 @@ export function buildPatchGeometry(terrain, tx, tz) {
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   geo.setIndex(nv > 65535 ? new THREE.Uint32BufferAttribute(idx, 1) : new THREE.Uint16BufferAttribute(idx, 1));
   geo.computeVertexNormals();
+  if (MAHE) {
+    const foliage = new Float32Array(nv*3), normal = geo.attributes.normal;
+    const base=new THREE.Color(0x567838), mist=new THREE.Color(0x41695a);
+    const stone=new THREE.Color(0x887f72), c=new THREE.Color();
+    for(let i=0; i<nv; i++) {
+      const high=THREE.MathUtils.smoothstep(pos[3*i+1],65,520);
+      const rock=1-THREE.MathUtils.smoothstep(normal.getY(i),.5,.84);
+      c.copy(base).lerp(mist,high).lerp(stone,rock).toArray(foliage,3*i);
+    }
+    geo.setAttribute('color',new THREE.BufferAttribute(foliage,3));
+  }
   geo.computeBoundingSphere();
   return geo;
 }

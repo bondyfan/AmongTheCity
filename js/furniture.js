@@ -1,3 +1,6 @@
+import { region } from './regions.js';
+const MAHE = region().id === 'mahe';
+import { roadClear } from './mahe/edges.js';
 // ---- what a Czech street actually has standing on it -----------------------
 // Benches, bins, the coloured recycling bells, post boxes, bike racks, bus
 // shelters, wayside crosses, gates and bollards — every one of them a node
@@ -345,6 +348,7 @@ export function furnitureInto(sink, cell, key, terrain, col, rndAt, chunkOf, dec
   for (const f of cell.furniture??[]) {
     const [x, z] = f.p[0];
     if (chunkOf(x, z) !== key) continue;
+    if (MAHE && (Math.hypot(x-257.2,z+99651.4)<4 || !roadClear(cell.roads,x,z,.55))) continue;
     const draw = PROPS[f.k];
     if (!draw) continue;
     if (inLandmark(cell.buildings, x, z)) continue;   // it would stand in the gate's passage

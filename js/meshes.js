@@ -1,3 +1,8 @@
+import { veranda } from './mahe/veranda.js';
+import { islandTree, islandPlants, gardenTrees, shoreGrove } from './mahe/gardens.js';
+import { vergeWorks, roadClear } from './mahe/edges.js';
+import { region } from './regions.js';
+const MAHE = region().id === 'mahe';
 // ---- Chunk mesh factory: the city's look, one merged mesh at a time ----
 // buildChunkMeshes() turns one 120 m cell of the Pardubice data into as few
 // Meshes as possible: ONE vertex-colored "flat" mesh (ground, water surface +
@@ -2733,6 +2738,11 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
   // layout the AI drives by (js/mwpaint.js); the town rules below skip them
   // No lane paint on the shared granite promenade. Suppress the geometry
   // here so the large opaque ground shader can keep early depth testing.
+  if (MAHE && graded && city && f.d) {
+    sink.at(SURF.concrete);
+    vergeWorks(sink, f, fr, ys, s0, terrain, (x,z) => city.chunkIndex.get(chunkKey(x,z)));
+    sink.at(surf);
+  }
   const miru = f.t === 'living_street' && onMiru(f.p[0][0],f.p[0][1],2);
   const mwp = mwPainted(f);
   if (mwp) {
@@ -2741,7 +2751,7 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
     motorwayPaint(sink, f, fr, { cell, city, js: junctionsNear(f), inPads, yAt, mark: MARK,
       col: [_c.r, _c.g, _c.b], s0, endsAt: endsIndex(cell.roads) });
   }
-  if (!mwp && !miru && f.d && (f.w ?? 0) >= EDGE_MIN_W && EDGE_CLASSES.has(f.t)) {
+  if ((!MAHE || f.w >= 6) && !mwp && !miru && f.d && (f.w ?? 0) >= EDGE_MIN_W && EDGE_CLASSES.has(f.t)) {
     sink.at(SURF.paint);
     _c.setHex(COLORS.marking);
     const er = _c.r, eg = _c.g, eb = _c.b;
@@ -2788,7 +2798,7 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
       }
     }
   }
-  if (mwp || miru) { /* handled above */ } else if (f.d && (f.w ?? 0) >= 5.5 && DASH_CLASSES.has(f.t)) {
+  if (mwp || miru || (MAHE && (f.rb || f.w < 5.7))) { /* handled above */ } else if (f.d && (f.w ?? 0) >= 5.5 && DASH_CLASSES.has(f.t)) {
     sink.at(SURF.paint);
     _c.setHex(COLORS.marking);
     const mr = _c.r, mg = _c.g, mb = _c.b;
@@ -2809,17 +2819,17 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
       // lane of the same direction.
       const n = f.lf + f.lb;
       for (let k2 = 1; k2 < n; k2++) {
-        seps.push({ off: (k2 / n - 0.5) * usable, solid: k2 === f.lb });
+        seps.push({ off: (k2 / n - 0.5) * usable, solid: k2 === (MAHE ? f.lf : f.lb) });
       }
     } else if (!f.ow) seps.push(0);
     for (const sep of seps) {
       const lo = typeof sep === 'object' ? sep.off : sep;
       const solid = typeof sep === 'object' && sep.solid;
-      const step = solid ? DASH_LEN : DASH_LEN + DASH_GAP;
+      const step = solid ? DASH_LEN : MAHE ? 6 : DASH_LEN + DASH_GAP;
       const m0 = f.rb ? 0.2 : 1.2;
       // a roundabout's 3 m stubs between exits can't fit a full dash — they
       // draw one shortened dash instead of a permanent gap in the circle
-      const dl = f.rb ? Math.max(1.0, Math.min(2.2, len - 2 * m0)) : DASH_LEN;
+      const dl = f.rb ? Math.max(1.0, Math.min(2.2, len - 2 * m0)) : MAHE && !solid ? 2 : DASH_LEN;
       const step2 = f.rb ? dl + 2.2 : step;
       for (let s = m0; s + dl <= len - m0 + 0.01; s += step2) {
       walkAt(fr, s, _WA); walkAt(fr, s + dl, _WB);
@@ -2958,7 +2968,7 @@ function mouthMarks(sink, o, deckAt, cell) {
     // a oneway flows p[0] to p[last]; dir > 0 means this leg LEAVES along it
     if (r.ow && lg.dir > 0) continue;
     const ux = lg.ux, uz = lg.uz;                 // away from the node
-    const rx = uz, rz = -ux;                      // right of a driver coming in
+    const rx = MAHE ? -uz : uz, rz = MAHE ? ux : -ux;                      // right of a driver coming in
     const c0 = r.ow ? -(lg.hw - 0.4) : 0.12, c1 = lg.hw - 0.4;
     if (c1 - c0 < 1.2) continue;
     const at = lg.m + 0.55;                       // metres out from the node
@@ -2971,7 +2981,14 @@ function mouthMarks(sink, o, deckAt, cell) {
     }
     if (zebra) continue;
     const P = (a, c) => [bx + ux * a + rx * c, bz + uz * a + rz * c];
-    if (lg.ctl === 'give') {
+    if (MAHE && lg.ctl === 'give') {
+      // Seychelles Road Transport Act, diagram 14. Bars of 600 x 200 mm.
+      for (let c = c0; c + .35 < c1; c += .9) {
+        const d = Math.min(c + .6, c1), y = deckAt(bx + rx*c, bz + rz*c) + MARK;
+        const a = P(0,c), b = P(0,d), h = P(.2,d), k = P(.2,c);
+        paintQuad(sink, a[0],y,a[1], b[0],y,b[1], h[0],y,h[1], k[0],y,k[1], mr,mg,mb);
+      }
+    } else if (lg.ctl === 'give') {
       // triangles pointing at whoever is arriving
       for (let c = c0 + 0.1; c + 0.5 <= c1; c += 0.75) {
         const p0 = P(0, c), p1 = P(0, c + 0.5), p2 = P(0.62, c + 0.25);
@@ -3152,7 +3169,7 @@ function boxFurniture(sink, cl, ring, deckAt) {
       nIn = mo.fwdIn ? (r.lf ?? Math.max(1, Math.floor(total / 2)))
         : (r.lb ?? Math.max(1, Math.floor(total / 2)));
       const N = Math.max(total, nIn);
-      offAt = (k) => (0.5 - (k + 0.5) / N) * usable;   // from the right edge in
+      offAt = (k) => (MAHE ? -.5 + (nIn - k - .5) / N : .5 - (k + .5) / N) * usable;   // from the right edge in
       turnsSpec = (mo.fwdIn ? r.tf : r.tb) ?? null;
     }
     if (!turnsSpec && !(mo.lg.ctl === 'signal' && nIn >= 2)) continue;
@@ -4199,6 +4216,8 @@ function buildingInto(f, geos, sink, facades, cell, trim, sign, marks, terrain, 
       _c.setHex(brand.sign);
       P.signRGB = [_c.r, _c.g, _c.b];
     }
+    if (MAHE && ent && trim && !lite && use === 'house' && area<340 && depth<9)
+      veranda(trim,f,ent,cell,terrain,y0,depth,[rr,rg,rb]);
     ringFacade(sink, f.o, false, P);
     if (P.door && P.sH > INTERIOR.entryH + 0.35) doorInto(sink, trim, sign, f.o, P);
     const holes = f.i ?? [];
@@ -5062,6 +5081,13 @@ function busStopInto(sink, x, z, cell, terrain, stand = null, deco = null) {
       run += L;
     }
   }
+  if (MAHE && bestR) {
+    const side = bestR.ow ? -1 : (dx*(z-qz)-dz*(x-qx)>0 ? 1 : -1);
+    const off = Math.max(bestR.w/2+.92,Math.sqrt(best));
+    x = qx-dz*side*off;
+    z = qz+dx*side*off;
+    if (!roadClear(cell.roads,x,z,.45) || cell.buildings.some(f=>f.o && pointInPolygon(x,z,f.o))) return;
+  }
   bayInto(sink, bestR, bestAlong, x - qx, z - qz, terrain);
   // the označník: a post on the pavement, the blue IJ 4b plate on top looking
   // both ways along the street, and the timetable case at reading height
@@ -5883,6 +5909,7 @@ function lampSpots(cell, key, x0, z0, x1, z1, terrain, city, raw = false) {
   for (const r of cell.roads) {
     if (mastsAlong(r, mastKind(r), x0, z0, x1, z1, mastGuards)) continue;
     if (!r.d || r.w < LAMP_MIN_W || !r.p) continue;
+    if (MAHE && (r.rb || (r.v !== 80 && (!streetOf(r) || cell.buildings.length < 2)))) continue;
     // on a bridge the column stands on the deck's edge, not in the air beside it
     const half = r.br ? r.w / 2 - 0.25 : r.w / 2 + 0.7;   // else just off the kerb
     let carry = (r._id % 17) * 2;            // stagger so junctions aren't twinned
@@ -6623,6 +6650,8 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
   // The trees are gathered HERE, long before they are instanced at the bottom,
   // because the flat sink below wants them: every tree that turns out to stand
   // on paving gets its pit cut into that paving (js/treepits.js).
+  const islandPads = MAHE && scatter ? padsAround(key) : null;
+  const onPad = (x,z) => !!inPads(islandPads,x,z);
   const trees = [], plates = [];   // (plates: the sealed rectangles laid below)
   if (scatter) {
     yield;
@@ -6637,13 +6666,25 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
       yield;
     }
     scatterCanopy(cell, x0, z0, x1, z1, wet, mats.canopy, trees);
+    if (MAHE && !flooded) {
+      shoreGrove(trees,x0,z0,x1-x0,mats.terrain,cell,forestSeed,rnd);
+      gardenTrees(trees,x0,z0,x1-x0,mats.terrain,cell,forestSeed,rnd);
+    }
     // no scattered tree on top of a mapped one (see CANOPY_TWIN), and none in
     // the railway: a wood's polygon can run across a line as easily as the raster
     const [rails, platforms] = railwayOf(cell);
     const sacred=cell.buildings.filter(b=>b.t==='church' && b._sq).map(b=>bboxOfRing(b));
     let keep = mapped;
     for (let i = mapped; i < trees.length; i++) {
-      const t = trees[i], reach = t.wild ? CANOPY_TWIN : FOREST_TWIN;
+      const t = trees[i];
+      if (MAHE && !islandTree(t, ground, corr, onPad, cell.paved)) continue;
+      if (MAHE && !t.wild && !t.bush && ground) {
+        const y = ground.heightAt(t.x,t.z);
+        const band = y > 250 ? 2 : y > 15 ? 1 : 0;
+        t.wild = true;
+        t.h = Math.round(7 + rnd(t.seed,32)*(band ? 14 : 9)) + band*.25;
+      }
+      const reach = t.wild ? CANOPY_TWIN : FOREST_TWIN;
       if (t.wild && sacred.some(([a,b,c,d])=>t.x>a-8 && t.x<c+8 && t.z>b-8 && t.z<d+8)) continue;
       let twin = false;
       if (!t.bush) for (const m of cell.trees) {
@@ -6880,6 +6921,11 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
     // …and everything else a Czech street has standing on it (js/furniture.js)
     const hexRGB = (hex) => { _c.setHex(hex); return [_c.r, _c.g, _c.b]; };
     const rndAt = (x, z, i) => rnd(Math.abs(Math.round(x * 7 + z * 13)) + i * 9176, i);
+    if (MAHE && scatter && trees.length) {
+      sink.at(SURF.concrete);
+      islandPlants(sink,trees,ground,corr,cell.buildings,cell,rnd,onPad);
+      yield;
+    }
     if (!roadsOnly) furnitureInto(sink, cell, key, stand, hexRGB, rndAt, chunkKey, deco);
     // zahrádky: tables on the pavement outside every café the tiles name
     if (!roadsOnly && mats.terrain) terracesInto(terraces, cell, key, stand, hexRGB, rndAt,

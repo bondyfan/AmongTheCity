@@ -251,7 +251,13 @@ const VOLEC = ECODUCT.filter((s, i) => ecoductCuts()[i].pts[0][0] >= -20000);
 // apart: one shared box would cover everything between them).
 const RCELL = 16;            // m, the region grid of indexRegion below
 const AIRPORTS = [PRG, SEZ].map(p => [makeStamp(hallStamp(p))]);
-export const STAMP_REGIONS = [PARDUBICE, PRAHA, ZEHUN, VOLEC, ...AIRPORTS].map((stamps) => indexRegion({ stamps, box: stampsBox(stamps) }));
+// The 20 m height samples include nearby roofs. Grade the two sides of
+// Independence Avenue together so the median and clock stand on one plane.
+const VICTORIA = [makeStamp({
+  pts:[[253,-99651],[272,-99651],[328,-99651]], base:[7.35,7.23,6.1],
+  prof:[[-38,0,0],[-13,0,1],[13,0,1],[38,0,0]], mode:'set',
+})];
+export const STAMP_REGIONS = [VICTORIA, PARDUBICE, PRAHA, ZEHUN, VOLEC, ...AIRPORTS].map((stamps) => indexRegion({ stamps, box: stampsBox(stamps) }));
 for (const st of QUAYS) st.quay = true;
 
 // Inside a region's box, the stamps that can have a say at a point, from a
@@ -301,7 +307,7 @@ export function regionHeight(R, x, z, h) {
 }
 // every stamp, in order (the regions never overlap, so order within a region
 // is all that matters)
-export const STAMPS = [...PARDUBICE, ...PRAHA, ...ZEHUN, ...VOLEC, ...AIRPORTS.flat()];
+export const STAMPS = [...VICTORIA, ...PARDUBICE, ...PRAHA, ...ZEHUN, ...VOLEC, ...AIRPORTS.flat()];
 
 /** Every stamp, in order, applied to the height h at (x, z). */
 export function stampHeight(stamps, x, z, h) {
