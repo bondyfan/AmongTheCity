@@ -1,0 +1,108 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { SignJWT, exportJWK, generateKeyPair } from 'jose';
+import { WebSocket } from 'ws';
+import { startWorker, client, sleep } from './helpers.js';
+
+test('verified profiles survive restart, tickets are single-use and rooms are isolated', async () => {
+  const keys = await generateKeyPair('RS256');
+  const audience = 'atc-test.apps.googleusercontent.com';
+  const vars = { GOOGLE_CLIENT_ID: audience, LOCAL_OAUTH_JWK: JSON.stringify(await exportJWK(keys.publicKey)),
+    HEALTH_TTL_MS: '0', UPGRADES_PER_MIN: '1000' };
+  let w = await startWorker(vars);
+  const jwt = (sub, claims = {}) => new SignJWT({ sub, email_verified: true, email: sub + '@gmail.com', aud: audience,
+    iss: 'https://accounts.google.com', exp: Math.floor(Date.now()/1000) + 600, ...claims })
+    .setProtectedHeader({ alg: 'RS256' }).setIssuedAt().sign(keys.privateKey);
+  const api = async (path, token, body = {}, status = 200) => {
+    const res = await fetch(w.base + '/account/' + path, { method: 'POST', headers: {
+      Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const text = await res.text();
+    assert.equal(res.status, status, path + ' ' + res.status + ' ' + (res.ok ? '' : text.slice(0,120)));
+    return JSON.parse(text);
+  };
+  const url = world => w.base.replace('http:', 'ws:') + '/ws?world=' + world;
+  const refuse = (world, ticket) => new Promise((resolve, reject) => {
+    const ws = new WebSocket(url(world), ticket ? ['atc-v2', ticket] : []);
+    ws.on('open', () => { ws.close(); reject(Error('unexpected admission')); });
+    ws.on('unexpected-response', (_, r) => { r.resume(); resolve(r.statusCode); });
+    ws.on('error', reject);
+  });
+  const join = async (session, world, version = 1) => {
+    const { ticket, uid } = await api('join', session, { world, version });
+    const c = client(url(world), { protocols: ['atc-v2', ticket] });
+    await c.hello('spoof');
+    const hello = await c.wait(m => m.t === 'welcome');
+    assert.equal(hello.uid, uid);
+    assert.equal(hello.realistic, world === 'realistic');
+    assert.equal(hello.world, world);
+    return { c, hello, ticket };
+  };
+  assert.equal((await w.health('')).rooms, 2);
+  assert.equal(await refuse('relaxed'), 401);
+  assert.equal(await refuse('other'), 400);
+  await api('login', 'invalid', {}, 401);
+  for (const claims of [{ aud: 'wrong' }, { iss: 'wrong' }, { exp: 1 }, { email_verified: false }, { email: 'x@example.org' }]) {
+    await api('login', await jwt('test', claims), {}, claims.email || claims.email_verified === false ? 403 : 401);
+  }
+  const login = async id => api('login', await jwt(id));
+  const A = await login('alpha'), B = await login('bravo'), C = await login('charlie');
+  assert.equal(A.character, null);
+  await api('join', A.session, { world: 'relaxed' }, 409);
+  for (const [name, look] of [['  ', '1-m01-m01'], ['Petr', '1-bad-bad']]) {
+    await api('character', A.session, { name, look }, 422);
+  }
+  for (const [s, name] of [[A, 'Matěj'], [B, 'Pavel'], [C, 'Jana']]) {
+    await api('character', s.session, { name, look: '1-m01-m01' });
+  }
+  const a = await join(A.session, 'relaxed');
+  assert.equal(await refuse('relaxed', a.ticket), 401);
+  const t = await api('join', B.session, { world: 'relaxed', version: 1 });
+  assert.equal(await refuse('realistic', t.ticket), 401);
+  const b = await join(B.session, 'relaxed'), c = await join(C.session, 'realistic');
+  assert.deepEqual(b.hello.peers, [a.hello.uid]);
+  assert.deepEqual(c.hello.peers, []);
+  await fetch(w.base + '/__test/forget?world=relaxed', { method: 'POST' });
+  a.c.send({ t: 'state', state: { x: 42, z: 1, ap: '1-f01-f01', nm: 'Fake' } });
+  const packet = await b.c.wait(m => m.t === 'state');
+  assert.equal(packet.state.joined, a.hello.joined);
+  assert.equal(packet.state.nm, 'Matěj');
+  assert.equal(packet.state.ap, '1-m01-m01');
+  assert.equal(packet.from, a.hello.uid);
+  assert.ok(!JSON.stringify(packet).includes('gmail'));
+  await sleep(150);
+  assert.equal(c.c.msgs.filter(m => m.t === 'state').length, 0);
+  // Only clients in the same world, region and near the street can receive it.
+  const pose = (x,rg) => b.c.send({t:'state', state:{x,z:1,rg}});
+  const frame = i => a.c.send({t:'event',ev:{type:'street',from:'spoof',rows:[],time:i}});
+  pose(45, 'sc-mahe');
+  await a.c.wait(m=>m.t==='state' && m.state.rg==='sc-mahe');
+  frame(1);
+  await sleep(175);
+  pose(6000);
+  await a.c.wait(m=>m.t==='state' && m.state.x===6000);
+  frame(2);
+  await sleep(175);
+  pose(44);
+  await a.c.wait(m=>m.t==='state' && m.state.x===44);
+  frame(3);
+  assert.equal((await b.c.wait(m=>m.ev?.time===3)).ev.from,a.hello.uid);
+  assert.ok(!b.c.msgs.some(m=>m.ev?.type==='street' && m.ev.time!==3));
+  assert.ok(!c.c.msgs.some(m=>m.ev?.type==='street'));
+  for (const x of [a, b, c]) x.c.ws.close();
+  await w.stop();
+  w = await startWorker(vars, { persist: w.dir });
+  const again = await login('alpha');
+  assert.equal(again.character.name, 'Matěj');
+  assert.equal(again.character.look, '1-m01-m01');
+  await api('profile', A.session, {}, 401);
+  await api('character', again.session, { name: 'X', look: '1-m03-m03', version: 0 }, 409);
+  const d = await join(again.session, 'realistic');
+  assert.equal(d.hello.uid, a.hello.uid);
+  d.c.ws.close();
+  await api('logout', again.session);
+  await api('profile', again.session, {}, 401);
+  const last = await login('alpha');
+  await api('delete', last.session);
+  await api('profile', last.session, {}, 401);
+  assert.equal((await login('alpha')).character, null);
+});

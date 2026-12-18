@@ -13,7 +13,7 @@ import { updatePrecipitation } from './precipitation.js';
 import * as THREE from 'three';
 import { SPAWN, CITY_DATA_URL, CAR_COLORS, CAR, START_PLACES, FLEET_STRIDE, HOSPITALS } from './config.js';
 import { arriveText, nearestHospital, tilesReady } from './startplace.js';
-import { region, regionKey, unproject, mapUrl, setCarryHook, regionId, REGIONS, enterRegion, arrival, registerSpawns } from './regions.js'; // which world this page is
+import { region, regionHref, regionKey, unproject, mapUrl, setCarryHook, regionId, REGIONS, enterRegion, arrival, registerSpawns } from './regions.js'; // which world this page is
 import { manifestUrl, legacyFallback, arrivalChoice, regionStartPoint, arriveLine } from './regionboot.js';
 import { Sea } from './mahe/sea.js';                                      // an island's ocean (js/regions.js `sea`)
 import { loadCity, chunkKey, venueAt, forEachChunkInRadius } from './geo.js';
@@ -137,9 +137,11 @@ import { Cyclists } from './cyclists.js';
 import { inKerbStall } from './kerbparking.js';
 import { parkSpots } from './parkspot.js';
 import { FreeCar } from './freecar.js';
-import { localUid, strHash, baseId } from './identity.js';
+import { admission } from './multiplayer.js';
+import { localUid, strHash, baseId, setOnlineUid } from './identity.js';
 import { hash32 } from './jobgen.js';
 import { makeGhostCars } from './netvehicles.js';
+import { StreetRoom } from './streetroom.js';
 import { peersNear, ROOM_PARK_TOD } from './roomview.js';
 import { makeRides } from './netride.js';
 import { makeNetCrew } from './netcrew.js';
@@ -2439,6 +2441,7 @@ const _actorPool = [];
 // there is one, traffic stops deciding by this camera alone what may appear
 // and what may drive on, so two players on one corner hold one set of cars
 const _watchers = [];
+const streetRoom = new StreetRoom();
 // (`y`: the height they stand at. The traffic of another level, the street
 // under the bridge you are on, does not brake for you: js/levelsep.js.)
 function pushActor(x, z, half, y) {
@@ -3550,7 +3553,7 @@ async function boot() {
   // the chain stores: glass, doors, fittings, people and shopping near the player
   world.stores = new StoreWorld(scene, world, {
     wallet, vitals, wanted, toast: policeToast, storage: globalThis.localStorage ?? null,
-    bagKey: regionKey(career.isFreePlay() ? FREE_BAG_KEY : 'atc-bag'),
+    bagKey: regionKey(career.multiplayerKey() ? career.multiplayerKey() + '-bag' : career.isFreePlay() ? FREE_BAG_KEY : 'atc-bag'),
     hour: () => tod() * 24, time: () => worldT(), makeCitizen,
     // a showroom's display cars are the game's own vehicles, in the same `parked` list as every other
     cars: { add: (...a) => vehicles.add(...a), remove: (c) => vehicles.remove(c), parked,
@@ -4039,6 +4042,20 @@ async function boot() {
       freeCar.request(player.pos, player.heading + beside);
     }
   }
+  if (net && !arrival() && net.remotes.size) {
+    // At a busy spawn, stand alongside a waiting player.
+    const taken = (x,z) => [...net.remotes.values()].some(p => (p.x-x)**2+(p.z-z)**2 < 1.15**2);
+    if (taken(player.pos.x,player.pos.z)) {
+      for (const offset of [1.7,-1.7,3.4,-3.4]) {
+        const spot = { ...player.pos };
+        spot.x += offset*Math.cos(player.heading);
+        spot.z -= offset*Math.sin(player.heading);
+        if (world.collide(spot,0.42) || taken(spot.x,spot.z)) continue;
+        Object.assign(player.pos,spot);
+        break;
+      }
+    }
+  }
   career.attach(careerHost());
   game.mode = 'play';
   // builds pace themselves from here on — during boot the queue must drain
@@ -4421,6 +4438,11 @@ function stepGame(dt) {
   peds.setViewer(view);
   traffic.actors = updateActors();
   traffic.watchers = net?.remotes.size ? peersNear(net.remotes.values(), player.pos.x, player.pos.z, _watchers) : null;
+  if (net) {
+    streetRoom.begin(net,player.pos,traffic.now());
+    traffic.street = peds.street = streetRoom;
+    if (cyclists) cyclists.street = streetRoom;
+  }
   traffic.blockers = updateBlockers();
   cyclists?.blockInto(traffic.blockers);   // riders out in a lane are hulls the traffic waits behind
   cityLife?.trams?.blockInto(traffic.blockers);   // …and so is a tram, on its rail or in the street (js/tramyield.js)
@@ -4445,6 +4467,7 @@ function stepGame(dt) {
   peds.update(dt, focus);
   streetLife?.update(dt, focus, view, game.car, peds.cars);   // after the crowd: dogs and prams follow their people
   if (cyclists) { cyclists.setViewer(view); cyclists.update(dt, focus); }   // after the crowd: its crossers list is theirs too
+  if (net) streetRoom.end(net,player.pos,traffic,peds,cyclists);
   const lowAircraft = getSettings().preset === 'low';
   for (const h of helis) {
     h.model.quality(lowAircraft);
@@ -4818,6 +4841,10 @@ function remoteSeatAnchor(uid, veh) {
 function installEventHandler() {
   const prev = CityNetWS._handlers?.event ?? null;
   CityNetWS.onEvent((ev) => {
+    if (ev?.type === 'street') {
+      if (traffic && net) streetRoom.receive(ev,net,traffic.now());
+      return;
+    }
     try { prev?.(ev); } catch (err) { console.error(err); }
     try { onNetEvent(ev); } catch (err) { console.error(err); }
   });
@@ -4890,6 +4917,7 @@ function wearLook(code) {
 }
 // "Vzhled postavy" in the settings: the creator as a dialog over the game.
 window.addEventListener('atc:look', async () => {
+  if (net) { ui.toast('Postavu upravíš před připojením v nabídce Multiplayer.', 'info'); return; }
   if (!player || !(await whenPeople(0))) { ui?.toast?.('Postavy se ještě načítají.', 'info'); return; }
   // the story holds the player's body by hand (js/prologue-actor.js), and a
   // seat or a fall is no place to change clothes
@@ -4926,19 +4954,17 @@ async function start() {
     music.play().catch(() => {}); // Audio availability never blocks entering the city.
   };
   // (a flight from another region lands in play: the menu was answered there)
-  const choice = arrivalChoice() ?? await showMenu(playLoadingMusic);
-  ui.setSelf({ name: choice.name || getPlayerName(), uid: localUid() });
-  if (choice.mode === 'server') {
+  let choice = arrivalChoice() ?? await showMenu(playLoadingMusic);
+  let onlineLook = '';
+  while (choice.mode === 'server') {
     try {
-      // The nickname goes in BEFORE the socket, not after: connectCity arms it
-      // module-side so it rides in the very first state packet. Peers who are
-      // already in the room learn our name from that packet (≤100 ms) because
-      // WELCOME carries uids only — a beat of "Hráč 4f2a" is the price of not
-      // having to redeploy the relay, which never looks inside `state`.
-      // menu.js has already sanitized it and netcity sanitizes it again on the
-      // way out and a third time on every packet in; none of those trusts the
-      // one before it, and none of them is the one that matters.
-      net = await connectCity(choice.name);
+      const account = await admission(choice);
+      if (choice.uid && choice.uid !== account.uid) throw Error('Účet se změnil.');
+      setOnlineUid(account.uid);
+      net = await connectCity(account.character.name, account);
+      onlineLook = account.character.look;
+      choice = { ...choice, uid: account.uid, name: account.character.name, world: CityNetWS.code,
+        realistic: CityNetWS.code === 'realistic', version: account.character.version };
       net.onRemoteVehicle = remoteSeatAnchor;
       net.onStatus((s) => ui.setStatus(s));
       net.onClose((info) => {
@@ -4957,23 +4983,22 @@ async function start() {
         if (_heliClaims.size) { _heliClaims.clear(); applyHeliVisibility(); }
       });
       installEventHandler();
-      // showNames/nameDist are applied by boot()'s own applySettings() a moment
-      // from now, which is the only place that call has to exist.
+      break;
     } catch (err) {
-      // A banner, not a console line. "Multiplayer nefunguje" was the single
-      // most common report, and the reason was always visible in a console
-      // nobody had open — the game simply started, in silence, alone.
-      console.error('Multiplayer: připojení selhalo, spouštím jednohráčovku.', err);
+      if (net) net.dispose();
       net = null;
-      ui.toast(connectNotice(err), 'error');
+      setOnlineUid('');
+      music.pause();
+      ui.toast(err.code ? connectNotice(err) : 'Připojení se nezdařilo. Otevři multiplayer znovu.', 'error');
+      if (arrivalChoice()?.mode === 'server') {
+        location.replace(regionHref('cz',location.href,true));
+        return;
+      }
+      choice = await showMenu(playLoadingMusic);
     }
   }
-  // Read the save before anything is built from it, in the mode the session
-  // REALLY has. This used to be called with the menu's choice before the
-  // connection was tried, so a failed connect played alone on a save loaded as
-  // co-op: the saved hour was dropped (and overwritten with none) and an owned
-  // fleet car came back as a second car on top of the original.
-  career.choose({ ...choice, mode: net ? 'server' : 'single' });
+  ui.setSelf({ name: choice.name || getPlayerName(), uid: localUid() });
+  career.choose(choice);
   // what a crossing to another region carries (js/regions.js enterRegion)
   setCarryHook(() => ({ ...career.live(), name: getPlayerName() }));
   if (net) shareWorld();     // co-op: traffic, crowd and police are everybody's (js/worldsettings.js)
@@ -5004,7 +5029,7 @@ async function start() {
       await showCreator();
       playLoadingMusic();
     }
-    wearLook(myLook());
+    if (onlineLook) wearLook(onlineLook); else wearLook(myLook());
   }
   await boot();
   if (!net) setSoloTime(openingHour);

@@ -377,7 +377,8 @@ import { horn } from './audio.js';   // safe headless — no-ops without an Audi
 import { worldT } from './worldclock.js';
 import { flatDrag } from './flat-tyres.js';
 import { rememberParts, recallParts } from './shot-car.js';
-import { nearAny, Trail } from './roomview.js';
+import { followCar } from './streetroom.js';
+import { nearAny, Trail, roomFocus } from './roomview.js';
 import { laneSide } from './regions.js';
 // +1 keep right (Czechia), -1 keep left (Mahé). js/ailane.js mirrors every
 // lane it draws; the few places below that place a car or judge a side by
@@ -1662,7 +1663,8 @@ export class Traffic {
   _visible(x, z) {
     const v = this._view;
     if (!v) return false;                       // no camera → v8 semantics
-    const dx = x - v.x, dz = z - v.z;
+    const eye = this.watchers?.length && this._observer || v;
+    const dx = x - eye.x, dz = z - eye.z;
     const d2 = dx * dx + dz * dz;
     const w = this.watchers;
     if (w && w.length) {
@@ -1741,7 +1743,8 @@ export class Traffic {
       // the room: readable to anybody, behind us or behind them, and refused
       // only to a car nobody can have had a mesh for yet (see OT_LEG)
       const rl = Math.min(NOTICE_R, v ? v.hideR : NOTICE_R) + ATTACH_SKIN;
-      const rx = x - (v ? v.x : this._px), rz = z - (v ? v.z : this._pz);
+      const eye = this._observer || v;
+      const rx = x - (eye ? eye.x : this._px), rz = z - (eye ? eye.z : this._pz);
       if (!(rx * rx + rz * rz < rl * rl) && !nearAny(w, x, z, rl)) return false;
       return !p || this._bornWatched(p, rl);
     }
@@ -3442,6 +3445,28 @@ export class Traffic {
     this._nomTo(p, wt);
   }
 
+  // Rebuild a visible car before the regular scan gets to its cell. An
+  // overtime car gets its own old generation, never the active slot.
+  streetSchedule(key,cell,k,gen,wt,old) {
+    const mw = k >= MW_POLICE_K;
+    const c = (mw ? this._mwCells : this._cells).get(cell);
+    if (!c || cell !== c.ci+','+c.cj || k<0 || k===MW_POLICE_K ||
+        (mw ? k-MWK>=this._mwSlots(c) : k>=this._slots(c))) return;
+    const ss = hash32(WORLD_SEED,c.ci,c.cj,k);
+    const t0 = gen*TRIP_T - rnd01(hash32(ss,7))*TRIP_T;
+    const base = cell+'/'+k;
+    if (wt<t0 || wt>t0+TRIP_T+(old ? GHOST_MAX : 0) ||
+        key !== base+(old ? '#g'+gen : '') || this._pool.get(base)?.stolen) return;
+    this._birth(key,c,k,ss,gen,t0,wt);
+    const s = this._pool.get(key);
+    if (s && old) {
+      this._pool.delete(key);
+      s.ghost=1; s.ghostT=0;
+      this._ghosts.add(s);
+    }
+    return s;
+  }
+
   // The motorway draws of a schedule (any schedule: a town car may take the
   // slip road): desire class, motorway factor, heavy cruise. Own salts, so
   // no town draw moves.
@@ -3569,7 +3594,7 @@ export class Traffic {
       const dx = pose.x - px, dz = pose.z - pz;
       const d2 = dx * dx + dz * dz;
       if (d2 >= inR2) continue;
-      if (this._readableForAttach(pose.x, pose.z, p)) continue;
+      if (this.street?.covers(0,p,pose) || this._readableForAttach(pose.x, pose.z, p)) continue;
       // (in a room the far band is everybody's: a car one player met beyond
       // the fog wall has to be on the other's street as well, see OT_LEG)
       if (d2 > ringR2 && !room && !this._inCone(pose.x, pose.z)) continue;
@@ -3857,7 +3882,9 @@ export class Traffic {
     if (this._junctions.length) { this._cullSignals(dt, playerPos.x, playerPos.z); this._tickSignals(wt); }
     if (this._sirens.size) this._tickSirens(wt);
 
-    const px = this._px = playerPos.x, pz = this._pz = playerPos.z;
+    const center = roomFocus(playerPos, this.watchers, this._center ??= {});
+    this._observer = playerPos;
+    const px = this._px = center.x, pz = this._pz = center.z;
     // Density knob, quantised to 1/32 so two clients standing together, whose eased density
     // knobs differ by a percent or two, still land on the same number and
     // therefore the same fleet. REQUEST to main.js: pass
@@ -3894,18 +3921,23 @@ export class Traffic {
       this._laneT = tq;
     }
     this._scanT -= dt;
-    if (this._scanT <= 0) {
+    // A late join must retire generations on the same quarter-second as
+    // everyone else, even when the two clients render at different rates.
+    const sweep = this.street ? Math.floor(wt / SCAN_DT) : 0;
+    if (this.street ? sweep !== this._streetSweep : this._scanT <= 0) {
+      this._streetSweep = sweep;
       const since = SCAN_DT - this._scanT;      // wall time this sweep covers
       this._scanT = SCAN_DT;
       // ORDER MATTERS. Sweep first: a slot whose generation just rolled over is
       // released (or ghosted) here, and _scanCells immediately behind mints the
       // next generation into the same slot in the same tick. The shared fleet
       // therefore never has a hole, whatever the local deferral decided.
-      this._trailTick(wt, px, pz);
+      this._trailTick(wt, playerPos.x, playerPos.z);
       this._sweepPool(wt, px, pz);
       this._scanCells(wt, px, pz);
       if (this._ghosts.size) this._ghostSweep(since);
     }
+    this.street?.reconcile(this,0,wt,playerPos);
     // (distant pole meshes stop rendering: _cullSignals, before the tick)
     // hard cap as a SAFETY VALVE only. With matching settings the cell budget
     // already lands near maxCars, so this should never bind; when it does (a
@@ -3992,6 +4024,7 @@ export class Traffic {
       car.z = p.pz + (p.sz - p.pz) * alpha;
       car.y = p.py + (p.sy - p.py) * alpha;
       car.heading = angWrap(p.ph + angWrap(p.sh - p.ph) * alpha);
+      if (this.street?.frame && p.motion) followCar(p,car,wt);
       car.mesh.position.set(car.x, car.y, car.z);
       car.mesh.rotation.y = car.heading;
       // what we rendered, for _absorbHits to tell somebody else's hand by
@@ -4012,6 +4045,7 @@ export class Traffic {
       const p = car.ai;
       if (!p) continue;
       p.px = p.sx; p.pz = p.sz; p.py = p.sy; p.ph = p.sh;
+      if (this.street?.frame && p.motion && T-p.motion.time<0.5 && !p.wreck && !(car._rammedT>0)) continue;
       this._drive(p, dt, T);
     }
   }

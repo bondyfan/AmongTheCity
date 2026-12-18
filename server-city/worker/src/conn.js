@@ -48,6 +48,7 @@ export function attachmentOf(conn, room) {
     try { const j = JSON.stringify(seat.lastState); if (j.length <= ATTACH_STATE_CHARS) ls = j; } catch {}
   }
   return {
+    player: conn.player,
     ip: String(conn.ip || 'unknown').slice(0, 64),
     o: conn.openedAt || 0,
     s: conn.seenAt || 0,

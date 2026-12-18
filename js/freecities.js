@@ -42,10 +42,10 @@ function skyline(id) {
 }
 
 /** Return the start and rules together, or null when the player closes the dialog. */
-export function chooseCity(saved, last, island = null) {
+export function chooseCity(saved, last, island = null, world = null) {
   return new Promise(resolve => {
     let choice = null;
-    const title = island ? 'Volná hra' : 'Vyber město';
+    const title = world ? 'Kde chceš začít?' : island ? 'Volná hra' : 'Vyber město';
     const panel = makePanel({ title, onClose() {
       panel.root.remove();
       resolve(choice);
@@ -64,9 +64,10 @@ export function chooseCity(saved, last, island = null) {
     check.setAttribute('aria-labelledby', name.id);
     check.setAttribute('aria-describedby', note.id);
     rules.append(check, name, note);
-    panel.body.appendChild(rules);
+    if (world) panel.body.append(el('p', 'mp-place', world === 'realistic' ? 'Realistická pravidla' : 'Volný server'));
+    else panel.body.appendChild(rules);
     const grid = el('div', 'atc-city-grid');
-    const select = id => { choice = { id, realistic: check.checked }; panel.close(); };
+    const select = id => { choice = { id, realistic: world ? world === 'realistic' : check.checked }; panel.close(); };
     let focus;
     for (const id of island ? [] : Object.keys(skylines)) {
       const city = placeById(id);

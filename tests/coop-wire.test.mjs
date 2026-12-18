@@ -42,7 +42,7 @@ globalThis.WebSocket = class {
     setTimeout(() => {
       this.onopen?.();
       this.onmessage?.({ data: JSON.stringify({
-        t: 'welcome', code: 'PARDUBICE', uid: 'me:aa', role: 'authority',
+        t: 'welcome', code: 'relaxed', world: 'relaxed', realistic: false, uid: 'me:aa', role: 'authority',
         peers: [], now: Date.now(),
       }) });
     }, 0);
@@ -63,7 +63,10 @@ const scene = { add() {}, remove() {} };
 const world = { heightAt: () => 0, collide: (p) => p, surfaceY: () => ({ y: 0 }) };
 const input = { moveX: 0, moveZ: 0, keys: new Set() };
 
-const net = await connectCity('Tester');
+await assert.rejects(connectCity('Tester'), /Chybí přihlášení/);
+const net = await connectCity('Tester', {
+  ticket: 'fixture', uid: 'me:aa', world: 'relaxed', character: { look: '1-m01-m01' },
+});
 const player = new Player(scene, 0, 0, 0, localUid());
 
 // Sit in `veh`, fly/drive it for `secs`, then force one state packet out

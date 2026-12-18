@@ -65,6 +65,8 @@ let store = browserStore();
 let h = null;                  // main.js's host (see careerHost there)
 let state = blank();           // the loaded save, until attach() has applied it
 let loadNote = null;           // 'corrupt' | 'newer' | null, said once in play
+let online = null;
+export const multiplayerKey = () => online && 'atc-mp-' + online.uid + '-' + online.world;
 let startPick = null;          // the menu's START_PLACES id, or null
 let solo = true;
 let houses = null;
@@ -100,13 +102,13 @@ const onbCtx = { dt: 0, x: 0, z: 0, onFoot: false, inCar: false, walkedM: 0, boa
 export function choose(choice) {
   houses = null;
   solo = choice?.mode !== 'server';
+  online = !solo && choice.uid ? { uid: choice.uid, world: choice.world, version: choice.version } : null;
   startPick = typeof choice?.start === 'string' ? choice.start : null;
   freeroam = solo && !!choice?.freeroam;
   setPlayRules(choice);
   if (relaxed) wanted.clear();
-  // The original save stays with campaign and multiplayer. The region
-  // handover carries freeroam too, so both legs of a trip use the same slot.
-  store = browserStore(regionKey(freeroam ? FREE_SAVE_KEY : SAVE_KEY));
+  // Keep the paid and free economies separate, including across accounts.
+  store = browserStore(regionKey(multiplayerKey() || (freeroam ? FREE_SAVE_KEY : SAVE_KEY)));
   const res = store.load();
   state = res.state;
   // A position belongs to the region it was taken in (js/regions.js): Mahé's
@@ -115,7 +117,11 @@ export function choose(choice) {
   if (state.pos && (state.pos.rg ?? 'cz') !== regionId()) state = { ...state, pos: null };
   // the look chosen in the creator lives in localStorage; a save made with one
   // brings it back to a browser that lost it
-  if (state.look && !loadMyLook()) saveMyLook(state.look);
+  if (online) {
+    state.pos = null; // Every lobby choice starts at the selected city's spawn.
+    state.onb.done = true;
+  }
+  if (!online && state.look && !loadMyLook()) saveMyLook(state.look);
   if (freeroam) state.onb.done = true;
   let story = freeroam ? null : storyStart(solo, startPick, state.prologue, res.reason === 'empty');
   if (!story && choice?.campaign && campaignHere()) story = 'bridge';
@@ -530,7 +536,7 @@ export function live() {
     money: wallet.money(),
     vitals: { hp: vitals.hp(), armour: vitals.armour(), energy: vitals.energy() },
     wanted: { heat: wanted.heat(), crime: wanted.lastCrime() },
-    choice: { mode: solo ? 'single' : 'server', start: startPick, freeroam, realistic: freeroam && !relaxed },
+    choice: { mode: solo ? 'single' : 'server', start: startPick, freeroam, ...online, realistic: (freeroam || !solo) && !relaxed },
   };
 }
 function applyLive(l) {
@@ -567,7 +573,7 @@ function snapshot() {
     onb: { ...onb.toJSON(), tips },
     wanted: { heat: wanted.heat(), crime: wanted.lastCrime() },
     owed: null,
-    look: loadMyLook(),
+    look: online ? null : loadMyLook(),
   };
 }
 

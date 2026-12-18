@@ -36,7 +36,7 @@ function grab(file, fnName) {
 }
 
 const IMPLS = [
-  grab('menu.js', 'sanitizeName'),
+  grab('nickname.js', 'sanitizeName'),
   grab('netcity.js', 'sanitizeName'),
   grab('nametags.js', 'clean'),
 ];
@@ -157,12 +157,10 @@ test('emoji stay one glyph and keep their colour', () => {
 
 test('the menu gates the server button on a surviving name', () => {
   const s = src('menu.js');
-  // the click handler must run requireName() before pick('server'), and
-  // requireName() must be the sanitizer — not a raw truthiness test on .value
-  assert.match(s, /multi\.addEventListener\('click',[^\n]*requireName\(\)[^\n]*pick\('server'\)/,
-    'the multiplayer button no longer refuses without a name');
-  assert.match(s, /const requireName = \(\) => \{\s*\n\s*if \(sanitizeName\(nameIn\.value\)\) return true;/,
-    'requireName() no longer runs the name through sanitizeName');
+  const lobby = src('multiplayer.js');
+  assert.match(s, /await chooseMultiplayer\(\)/);
+  assert.match(lobby, /value = sanitizeName\(nameIn\.value\);\s+if \(value\) p.close\(\);/);
+  assert.match(lobby, /if \(!name\) continue/);
   // single player is deliberately ungated — assert that too, so a future
   // change that gates it is a deliberate one
   assert.match(s, /single\.addEventListener\('click', \(\) => pick\('single'\)\)/,

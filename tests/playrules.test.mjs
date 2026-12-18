@@ -133,3 +133,12 @@ test('a loan car avoids rails, water, traffic and obstacles instead of using a f
   assert.ok(spot.z < 49 || spot.x > 49);
   assert.ok(spot.x < 53);
 });
+
+test('server rules follow the admitted world even on a conflicting free-play choice', () => {
+  setPlayRules({ mode: 'server', world: 'relaxed', realistic: true });
+  assert.equal(relaxed, true);
+  assert.equal(isLocked({ kind: 'octavia', _lockDraw: 0.9 }), false);
+  setPlayRules({ mode: 'server', world: 'realistic', freeroam: true, realistic: false });
+  assert.equal(relaxed, false);
+  assert.equal(isLocked({ kind: 'octavia', _lockDraw: 0.9 }), true);
+});

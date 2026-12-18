@@ -1,17 +1,20 @@
 # Among The City: co-op server
 
-A neutral relay so multiplayer does not run on a host **player's** browser.
-Among The City v1 is client-authoritative: every client runs its own world and
-the server relays player state (10 Hz blobs), one-shot events (rocket
-detonations) and the world snapshot between everyone in the ONE shared room,
-`PARDUBICE`.
+The production Worker hosts two isolated Durable Objects, `relaxed` and
+`realistic`. Each has its own players, game events, wreckage and clock.
+The game runs locally. Nearby clients reconcile moving vehicles, walkers and
+bicycles with the longest-connected player in their area up to five times per
+second. The server stamps sender identity and join order, and confines those
+events to the sender's region and surroundings. Only existing schedule keys
+and generations can be corrected. This is multiplayer reconciliation, not
+a server-side physics simulation.
 
 The same room and protocol logic runs on two hosts:
 
 | host | where | what for |
 |------|-------|----------|
 | Cloudflare Worker + Durable Object | `worker/` | **the live server**, `https://among-the-city-coop.digifycz.workers.dev` |
-| Node + `ws` | `index.js` | local play without Cloudflare tooling, and the fast test bed |
+| Node + `ws` | `index.js` | loopback protocol tests only |
 
 Shared, host-independent code: `protocol.js` (wire format, limits),
 `room.js` (the room), `hub.js` (admission, hello and uid takeover, rate
@@ -20,17 +23,21 @@ limits, lanes, PING/PONG, leaving, deadlines). The hosts are thin transports:
 `worker/src/conn.js` adapting the Workers WebSocket, which has no
 `bufferedAmount` or `terminate()`).
 
-Both answer the same two routes, which is all the client calls:
+## Production entry
 
-- `GET /health`: JSON. The main menu (`js/menuhealth.js`) polls it and only
-  enables **Multiplayer (server)** while it answers `{"ready":true}`. It also
-  reports `players` (seated), `sockets` (open, including ones that have not
-  said hello yet) and `capacity`. The Worker adds `created`, `budget` and
-  `account`, and when the budget is used up answers
-  `{"ready":false,"reason":"limit","scope":"own"|"account","resetsAt":...}`
-  (or `"reason":"unmeasured"` while the account guard cannot measure).
-- `WebSocket /ws`: the game transport (see `protocol.js`, mirrors
-  `js/netcity.js`).
+- `GET /health` returns the public Google web client ID, aggregate availability
+  and `worlds` including per-world capacity, player count and availability.
+- `POST /account/login` verifies a signed Google ID token for a verified Gmail
+  account. The client keeps a 12-hour game session in sessionStorage. Use
+  that bearer session for `profile`, `character`, `join`, `logout` and `delete`
+  under `/account/`. Migration v2 adds a separate SQLite PlayerProfile object
+  per hashed Google subject. Nickname and avatar are shared across worlds.
+  Browser saves and bags are scoped to public player ID, region and world.
+- `POST /account/join` requires the chosen world and saved character version.
+  It issues a single-use ticket for `/ws?world=relaxed` or `/ws?world=realistic`
+  with subprotocols `atc-v2` and the ticket. Redeem within 30 seconds.
+  The server supplies the profile and ignores client claims about identity.
+  Keep credentials out of URLs and logs.
 
 ## Run locally
 
@@ -38,7 +45,7 @@ Node relay (port 8081):
 
 ```bash
 cd server-city
-npm install          # just `ws`
+npm install
 npm start
 npm test             # ~17 s: reconnect, spoofing and every abuse ceiling
 ```
@@ -51,17 +58,17 @@ npx wrangler dev --local     # no login needed, nothing leaves the machine
 cd .. && npm run test:worker # ~35 s, see "Tests"
 ```
 
-Point `server-config.js` (repo root) at the one you run:
-`http://localhost:8787` (Worker) or `http://localhost:8081` (Node). Then
-`npm run dev` in the repo root and open the game in two browser windows.
-
-Two tabs of one browser are two players: `js/identity.js` mints the uid as
-`base:tab`, and the tab half lives in `sessionStorage`. A reload of the same
-tab keeps the uid, which the server treats as a reconnect (below).
+The optional integration test runs two independent Chrome contexts against a
+local Worker. Start Vite, then from the repository root set `VITE_ORIGIN`
+to its loopback URL (127.0.0.1), `PLAYWRIGHT_MODULE` to a local
+playwright-core entry point if necessary, and run
+`node --test server-city/worker/test/game.mjs`. Its ephemeral signing key is
+used only by the loopback test Worker. Never set test vars in production.
+Two live players need two distinct Google accounts.
 
 ## Reconnect (uid takeover)
 
-`hello` with a uid that is already seated **replaces** the old socket instead of
+A verified profile (a test `hello` on Node) with a uid that is already seated **replaces** the old socket instead of
 adding a second seat:
 
 1. the new socket takes the seat and inherits the previous `lastState`, so
@@ -87,14 +94,14 @@ frame into up to `MAX_PLAYERS - 1` outbound ones, so every lane has a ceiling
 | what | value | why |
 |------|-------|-----|
 | frame size | 64 KiB (closes with 1009) | one huge blob x 19 peers is a free DoS |
-| per-lane frame size | state/event 4 KiB, meta 1 KiB, snap 64 KiB | oversized frames are dropped before they can reach `lastState` |
+| per-lane frame size | state/event 4 KiB, street 14 KiB, meta 1 KiB, snap 64 KiB | oversized frames are dropped before they can reach `lastState` |
 | message rate | 120/s, 96 KiB/s | bursts are dropped, 3 over-budget seconds in a row close the socket |
 | hello timeout | 10 s (4008) | a socket that never joins is not a player |
 | back-pressure (Node) | drop over 256 KiB buffered, terminate over 1 MiB | a stalled reader must not grow the heap |
 | sockets / IP | 10 (4029 in Node, HTTP 429 on the Worker) | handshake floods |
 | sockets | 60 (3 per seat) | every open socket can keep sending billable frames |
 | seats / IP | 6 | one machine must not be able to fill all 20 seats |
-| seats | 20 | the shared world |
+| seats | 20 | per world |
 | meta | authority-only, whitelisted keys | `host` and `created` stay server-owned |
 | snap | authority-only | a guest cannot dictate the shared world |
 | `ev.from` | stamped by the server | a client cannot sign an event with someone else's uid |
@@ -167,8 +174,11 @@ loses what was not written yet, so every write already includes a reservation
 for the next minute at the current rate, and an early write happens when the
 unwritten part outgrows it: after a wake the count can only come out high.
 
-Caps, `[vars]` in `worker/wrangler.toml`: `BUDGET_GBS = 50000` (about 111
-connected hours) and `BUDGET_REQUESTS = 300000` (about 166 player-hours),
+Caps per world in `worker/wrangler.toml` are `BUDGET_GBS = 25000` and
+`BUDGET_REQUESTS = 150000`. The two allowances together preserve the previous
+room ceilings. Position corrections add up to five messages per second for
+a nearby group. Profile operations are separate from room counters.
+The cycle starts on
 `CYCLE_DAY = 13` (00:00 UTC). When a cap is reached every socket is closed
 with **4402 `limit`** (after an ERROR frame with `code: 'limit'`), new sockets
 are refused the same way, and `/health` answers `ready: false, reason:
@@ -254,7 +264,7 @@ already in the npx cache on the owner's machine):
 ```bash
 cd server-city/worker
 npx wrangler@4.163.0 whoami              # the account b7117cdad0da911d200d1cff741dd934
-npx wrangler@4.163.0 deploy              # creates among-the-city-coop and the CoopRoom class (migration v1)
+npx wrangler@4.163.0 deploy              # deploys CoopRoom (v1) and PlayerProfile (v2)
 curl https://among-the-city-coop.digifycz.workers.dev/health    # {"ready":true,...}
 ```
 
@@ -294,9 +304,9 @@ and deploy the site (amongthecity.pages.dev) as usual. To change a cap, edit
 | var | default | host | meaning |
 |-----|---------|------|---------|
 | `PORT` | `8081` | Node | listen port |
-| `HOST` | `0.0.0.0` | Node | bind address |
+| `HOST` | `127.0.0.1` | Node | bind address |
 | `TRUST_PROXY` | `1` | Node | read the client IP from `X-Forwarded-For` |
-| `MAIN_ROOM_CODE` | `PARDUBICE` | both | name of the single shared room |
+| `MAIN_ROOM_CODE` | `PARDUBICE` | both | internal relay label, separate objects per world |
 | `MAX_PLAYERS` | `20` | both | seat cap |
 | `MAX_SOCKETS` | `3 x MAX_PLAYERS` | both | open sockets, joined or not |
 | `MAX_SOCKETS_PER_IP` | `10` | both | open sockets from one address |
@@ -304,7 +314,7 @@ and deploy the site (amongthecity.pages.dev) as usual. To change a cap, edit
 | `HELLO_TIMEOUT_MS` | `10000` | both | grace period to say `hello` |
 | `SILENCE_MS` | `300000` | Worker | no frame at all for this long closes the socket |
 | `IDLE_MS` | `1800000` | Worker | seated and not moving for this long closes it (0 = off) |
-| `BUDGET_GBS`, `BUDGET_REQUESTS` | `50000`, `300000` | Worker | own caps per cycle |
+| `BUDGET_GBS`, `BUDGET_REQUESTS` | `25000`, `150000` | Worker | configured caps per world per cycle |
 | `CYCLE_DAY` | `13` | Worker | billing cycle start day (00:00 UTC) |
 | `CF_ANALYTICS_TOKEN` | (secret, unset) | Worker | turns on the account guard |
 | `CF_ACCOUNT_ID` | the account | Worker | account the guard asks about |

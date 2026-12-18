@@ -61,7 +61,7 @@ export async function startWorker(vars = {}, { persist = null } = {}) {
   const args = ['dev', '--local', '--port', String(port), '--ip', '127.0.0.1',
     '--inspector-port', String(inspector), '--persist-to', dir,
     '--show-interactive-dev-session=false', '--log-level', 'warn'];
-  for (const [k, v] of Object.entries({ TEST_ROOMS: '1', ...vars })) args.push('--var', `${k}:${v}`);
+  for (const [k, v] of Object.entries({ TEST_ROOMS: '1', GOOGLE_CLIENT_ID: '', ...vars })) args.push('--var', `${k}:${v}`);
   const child = spawn(WRANGLER, args, {
     cwd: WORKER_DIR,
     env: { ...process.env, WRANGLER_SEND_METRICS: 'false', NO_UPDATE_NOTIFIER: '1' },
@@ -92,8 +92,8 @@ export async function startWorker(vars = {}, { persist = null } = {}) {
 }
 
 // A test client: collects every inbound frame plus the close code.
-export function client(url, { headers } = {}) {
-  const ws = new WebSocket(url, { headers });
+export function client(url, { headers, protocols = [] } = {}) {
+  const ws = new WebSocket(url, protocols, { headers });
   const c = { ws, msgs: [], _closed: null, reason: '', open: false, error: null };
   // `closed` is the code of the server's close FRAME. The 'close' event alone
   // is not enough here: wrangler dev's local proxy is slow to end the TCP

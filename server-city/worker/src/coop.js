@@ -1,5 +1,5 @@
 // ==========================================================================
-// CoopRoom: the ONE shared Pardubice as a Durable Object (SQLite class).
+// CoopRoom: one authenticated game world as a Durable Object (SQLite class).
 //
 // The room and protocol logic is the Node relay's (hub.js, room.js,
 // protocol.js); this class is only the Durable Object host around it:
@@ -101,6 +101,8 @@ export class CoopRoom {
       if (att && att.dead) { try { ws.close(1000, 'closed'); } catch {} continue; }
       const seat = seatFrom(att);
       const conn = new WsConn(ws);
+      conn.player = att?.player;
+      if (!this.cfg.testRooms && !conn.player) { ws.close(4401, 'login'); continue; }
       this.byWs.set(ws, conn);
       this.hub.restore(conn, seat ? seat.ip : 'unknown', seat, now);
     }
@@ -291,12 +293,16 @@ export class CoopRoom {
       return new Response('Server busy.', { status: 503, headers: { 'Retry-After': '60' } });
     }
 
+    const raw = request.headers.get('x-atc-player');
+    const player = raw ? JSON.parse(decodeURIComponent(raw)) : null;
+    if (!player && !this.cfg.testRooms) return new Response('Login required', { status: 401 });
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     this.ctx.acceptWebSocket(server, [ipTag(ip)]);
     const conn = new WsConn(server);
+    conn.player = player;
     this.byWs.set(server, conn);
-    const headers = {};
+    const headers = player ? { 'Sec-WebSocket-Protocol': 'atc-v2' } : {};
     if (this.limited) {
       // accepted only to say why: the client shows the reason, not a dead socket
       this.refuse(conn);

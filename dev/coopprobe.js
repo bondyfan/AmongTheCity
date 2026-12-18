@@ -50,7 +50,7 @@ const C = {
     const riders = [];
     for (const p of A.cyclists?.riders ?? []) {
       if (!Number.isFinite(p.x) || !near(p)) continue;
-      riders.push({ key: p.sch?.key ?? p.key ?? null, ghost: p.ghost ? 1 : 0, x: r1(p.x), z: r1(p.z) });
+      riders.push({ key: p.s?.key ?? p.sch?.key ?? p.key ?? null, ghost: p.ghost ? 1 : 0, x: r1(p.x), z: r1(p.z) });
     }
     const trams = (A.cityLife?.trams?.snapshot?.() ?? window.trams?.snapshot?.() ?? []).filter(near)
       .map((s) => ({ key: s.key, x: r1(s.x), z: r1(s.z), kind: s.kind }));

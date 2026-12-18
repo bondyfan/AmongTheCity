@@ -1,17 +1,10 @@
 // ==========================================================================
 // among-the-city-coop: the Worker in front of the co-op Durable Object.
 //
-//   GET /health   what the main menu polls (CORS *). Answered from a copy
-//                 kept in this isolate for HEALTH_TTL_MS, so a menu left open
-//                 does not wake the Durable Object on every poll (the Cache
-//                 API does nothing on workers.dev, an isolate variable does).
-//   GET /ws       the WebSocket, handed to the ONE room: idFromName('PARDUBICE')
-//                 with a European location hint.
-//
-// Cheap refusals happen HERE, before the Durable Object is billed for them:
-// too many handshakes from one address (UPGRADES_PER_MIN), and, once the
-// object has said the month's budget is used up, every new socket.
-// ==========================================================================
+// Two named game worlds. Health is public, account access requires a verified
+// Google sign-in and WebSocket admission requires a one-use world ticket.
+import { WORLDS, account, redeem, localTest } from './profiles.js';
+export { PlayerProfile } from './profiles.js';
 
 import { CoopRoom } from './coop.js';
 
@@ -22,7 +15,8 @@ const LIMIT_MEMORY_MS = 5 * 60 * 1000;   // how long this isolate trusts a 'limi
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type',
   'Access-Control-Max-Age': '86400',
 };
 
@@ -32,13 +26,12 @@ const num = (v, d) => {
   return Number.isFinite(n) ? n : d;
 };
 
-// isolate memory: per room name (one in production, many under TEST_ROOMS)
+// isolate memory: per room name (two in production, many under TEST_ROOMS)
 const healthCache = new Map();   // name -> { body, until, inflight }
 const limitUntil = new Map();    // name -> ms
 const upgrades = new Map();      // ip -> { at, n }
 
-function roomName(env, url) {
-  if (env.TEST_ROOMS !== '1') return MAIN_ROOM;
+function roomName(url) {
   const r = String(url.searchParams.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16);
   return r || MAIN_ROOM;
 }
@@ -107,7 +100,7 @@ function allowUpgrade(env, ip) {
 
 // The month is over: say so on a socket this Worker accepts itself, so the
 // client shows the reason and the Durable Object is not billed for it.
-function refuseLimit() {
+function refuseLimit(authenticated) {
   const pair = new WebSocketPair();
   const [client, server] = Object.values(pair);
   server.accept();
@@ -115,31 +108,53 @@ function refuseLimit() {
     server.send(JSON.stringify({ t: 'error', msg: 'The co-op budget for this month is used up.', fatal: true, code: 'limit' }));
     server.close(4402, 'limit');
   } catch {}
-  return new Response(null, { status: 101, webSocket: client });
+  return new Response(null, { status: 101, webSocket: client,
+    headers: authenticated ? { 'Sec-WebSocket-Protocol': 'atc-v2' } : {} });
 }
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const name = roomName(env, url);
+    const test = localTest(request, env) && !env.LOCAL_OAUTH_JWK && !env.GOOGLE_CLIENT_ID;
+    const world = url.searchParams.get('world');
+    const name = test ? roomName(url) : world;
+    const ip = (request.headers.get('CF-Connecting-IP') || 'unknown').slice(0, 64);
 
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
 
     if (url.pathname === '/health' || url.pathname === '/') {
       if (request.method !== 'GET' && request.method !== 'HEAD') return reply('{"error":"method"}', 405);
-      return reply(await health(env, name));
+      if (test) return reply(await health(env, name));
+      const worlds = await Promise.all(WORLDS.map(async id => {
+        const { ready, players, capacity, reason, resetsAt } = JSON.parse(await health(env, id));
+        return { id, ready: !!ready && players < capacity, players, capacity, reason, resetsAt };
+      }));
+      return reply(JSON.stringify({ worlds, rooms: worlds.length, clientId: env.GOOGLE_CLIENT_ID || '',
+        ready: !!env.GOOGLE_CLIENT_ID && worlds.some(w => w.ready),
+        players: worlds.reduce((n, w) => n + (w.players || 0), 0) }));
+    }
+
+    const route = /^\/account\/(login|profile|character|logout|join|delete)$/.exec(url.pathname);
+    if (route) {
+      if (request.method !== 'POST') return reply('{}', 405);
+      if (!allowUpgrade(env, 'account:' + ip)) return reply('{}', 429);
+      const { status, ...data } = await account(request, env, route[1]);
+      return reply(JSON.stringify(data), status);
     }
 
     if (url.pathname === '/ws') {
       if (request.headers.get('Upgrade') !== 'websocket') return new Response('Expected websocket', { status: 426 });
-      const ip = (request.headers.get('CF-Connecting-IP') || 'unknown').slice(0, 64);
+      if (!test && !WORLDS.includes(name)) return reply('{}', 400);
       if (!allowUpgrade(env, ip)) {
         return new Response('Too many connection attempts.', { status: 429, headers: { 'Retry-After': '60' } });
       }
-      if ((limitUntil.get(name) || 0) > Date.now()) return refuseLimit();
+      const player = test ? null : await redeem(request, env, name);
+      if (!test && !player) return reply('{}', 401);
+      if ((limitUntil.get(name) || 0) > Date.now()) return refuseLimit(!!player);
       // The address the per-IP caps use comes from Cloudflare, never from the
       // client: x-coop-ip is overwritten here whatever the request carried.
-      const headers = new Headers(request.headers);
+      const headers = new Headers({ Upgrade: 'websocket' });
+      if (player) headers.set('x-atc-player', encodeURIComponent(JSON.stringify(player)));
       headers.set('x-coop-ip', ip);
       const res = await room(env, name).fetch(new Request('https://coop/ws', { headers }));
       if (res.headers.get('x-coop-state') === 'limit') {
@@ -150,7 +165,8 @@ export default {
       return res;
     }
 
-    if (url.pathname === '/__test/forget' && env.TEST_ROOMS === '1' && request.method === 'POST') {
+    if (url.pathname === '/__test/forget' && localTest(request, env) && request.method === 'POST') {
+      if (!test && !WORLDS.includes(name)) return reply('{}', 400);
       healthCache.delete(name);
       const res = await room(env, name).fetch('https://coop/__test/forget');
       return reply(await res.text(), res.status);

@@ -165,6 +165,23 @@ body:has(#atc-menu:not(.atc-menu-out)) #atc-gear { top: 13px; right: 16px; }
 .atc-modes .atc-mode.primary:hover:not(:disabled) { background: linear-gradient(130deg, #ffe7b0, #ffb082); box-shadow: 0 6px 22px #fe914841; }
 .atc-modes .atc-mode.free:hover:not(:disabled) { background: linear-gradient(130deg, #b2f6e8, #7ad7e7); box-shadow: 0 6px 22px #6acbe038; }
 .atc-mode:focus-visible { outline: 2px solid white; }
+
+.atc-lobby .mp-page { display:grid; gap:14px; padding: 6px 0 16px; }
+.atc-lobby p, .mp-place { margin: 0 0 6px; font-size: 15px; color:#ded9e3; line-height:1.5; }
+.atc-lobby .mp-profile { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; }
+.atc-lobby .mp-profile strong { font-size:18px; }
+.atc-lobby .mp-link { background:none; font:inherit; font-size:13px; color:#d5d6e5; border:none; padding:5px 0; cursor:pointer; text-decoration:underline; text-underline-offset:3px; }
+.atc-lobby .mp-world { display:grid; gap:7px; text-align:left; padding:16px; color:inherit; cursor:pointer; border-radius:15px; font:inherit; font-size:14px; line-height:1.45; }
+.atc-lobby .mp-world.relaxed { background:#17363d; border:1px solid #599792; }
+.atc-lobby .mp-world.relaxed strong { color:#9be9dc; }
+.atc-lobby .mp-world.realistic { background:#402f32; border:1px solid #af775d; }
+.atc-lobby .mp-world.realistic strong { color:#ffcb98; }
+.atc-lobby .mp-world small { font-size:12px; font-weight:650; }
+.atc-lobby .mp-world:disabled { opacity:.5; cursor:default; }
+.atc-lobby .mp-world:hover:not(:disabled) { filter:brightness(1.2); }
+.atc-lobby .mp-note:not(:empty) { font-size:14px; margin-bottom:12px; color:#ffd2a9; }
+.atc-lobby .atc-menu-name { box-sizing:border-box; margin:4px 0 12px; }
+.atc-lobby .mp-google { min-height:42px; }
 .atc-pn-back.atc-cities {
   background: #070918ad; backdrop-filter: blur(9px); -webkit-backdrop-filter: blur(9px);
 }

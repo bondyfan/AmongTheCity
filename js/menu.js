@@ -21,12 +21,7 @@
 // the familiar "Přijíždíte do Pardubic…" spinner then covers the boot
 // (main.js renames it "…do Prahy…" when the game begins in Prague).
 //
-// The nickname field is the one thing the server run REQUIRES: a nameplate
-// over a stranger's head is what turns "another citizen" into "someone".
-// Single player accepts an empty one, you are alone, nobody reads it, but
-// it is still remembered and handed back, so a player who types a name once
-// never has to think about it again.
-
+// Multiplayer collects a nickname with the authenticated character.
 import { saveMyLook } from './characters/appearance.js';
 import { startHealthPoll } from './menuhealth.js';
 import { browserStore, fmtPlayed, FREE_SAVE_KEY } from './savegame.js';
@@ -36,7 +31,7 @@ import { FREE_BAG_KEY } from './playrules.js';
 import { chooseCity } from './freecities.js';
 import { MENU_CSS } from './menustyle.js';
 import { startMenuScene } from './menubg.js';
-import { START_PLACES } from './config.js';
+import { chooseMultiplayer } from './multiplayer.js';
 import { region, regionHref, regionKey } from './regions.js';
 import { placeOf, placeById } from './startplace.js';
 
@@ -47,44 +42,8 @@ const el = (tag, cls, html) => {
   return e;
 };
 
-// ---- nickname ---------------------------------------------------------------
-// Woods' filter plus the blank-nameplate defence. Two classes of character go:
-//
-//   1. markup/JSON breakers  <>&"'`: the name ends up in a canvas today and
-//      could end up in a DOM chat line tomorrow.
-//   2. characters that render as NOTHING. String.trim() only knows Unicode Zs
-//      and line terminators, so U+200B (zero-width space), U+3164 (hangul
-//      filler) and U+2800 (blank braille) all sail straight through it, the
-//      classic "invisible nickname" trick. Without this the menu's "no name,
-//      no server" gate is one paste away from being bypassed, and U+202E
-//      (right-to-left override) would let a name reverse the text after it.
-//
-// live-typing filter too: everything sanitizeName does EXCEPT trim/slice, so
-// the caret is never fought over a space the player is still typing through
-// (the 14-char cap is the input's own maxlength; the trim happens on read).
-const STRIP = /[<>&"'`\u0000-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B\u200C\u200E\u200F\u2028\u2029\u202A-\u202E\u2060-\u206F\u2800\u3164\uFEFF\uFFA0\uFFF9-\uFFFC\u{1D173}-\u{1D17A}\u{E0000}-\u{E007F}]/gu;
-// …and the backstop for every blank NOBODY has enumerated yet. Naming the
-// characters one at a time is whack-a-mole: the first version of this list
-// caught U+200B and U+3164 and still waved through U+034F (combining grapheme
-// joiner), U+17B5 (Khmer inherent vowel), U+FE0F (variation selector) and the
-// whole U+E00xx tag block, every one of them a perfectly empty nameplate,
-// verified against the shipped function. So the rule is also stated
-// positively: a nickname must contain at least one character that puts INK on
-// the canvas, not whitespace, not a combining mark, not a format control, not
-// a surrogate, not private-use, not unassigned. U+200D (ZWJ) and the variation
-// selectors deliberately survive the strip above, so a family emoji stays one
-// glyph and a thumbs-up keeps its colour; both are format/mark characters, so
-// a name made of nothing but them is still refused right here.
-const INK = /[^\s\p{Mn}\p{Me}\p{Cf}\p{Cc}\p{Cs}\p{Cn}\p{Co}]/u;
-
-// Exported because the network layer has to run the SAME filter AGAIN on the
-// way IN, a peer's name arrives over the wire and nothing that arrives over a
-// wire is trusted. Keep this body byte-identical to netcity.sanitizeName and
-// nametags.clean, or sender and receiver disagree about what the name is.
-export function sanitizeName(s) {
-  const n = String(s ?? '').replace(STRIP, '').trim().slice(0, 14).trim();
-  return INK.test(n) ? n : '';
-}
+import { sanitizeName } from './nickname.js';
+export { sanitizeName };
 
 export const NAME_KEY = 'atc-name';
 
@@ -92,10 +51,6 @@ export const NAME_KEY = 'atc-name';
 function loadName() {
   try { return sanitizeName(localStorage.getItem(NAME_KEY) || ''); } catch { return ''; }
 }
-function saveName(n) {
-  try { localStorage.setItem(NAME_KEY, n); } catch {}
-}
-
 // Keep the last free-play city independent of the campaign.
 export const START_KEY = 'atc-start';
 function loadStart() {
@@ -109,9 +64,6 @@ function saveStart(id) {
 // menu in js/menubg.js; this file keeps the behaviour.
 
 // The /health poller and its cost guard live in js/menuhealth.js.
-
-const NOTE_IDLE = 'Přezdívku potřebuješ jen pro multiplayer';
-const NOTE_MISS = 'Nejdřív si zvol přezdívku';
 
 const modeIcon = (paths) => '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + paths + '</svg>';
 function modeButton(kind, title, paths) {
@@ -173,28 +125,12 @@ export function showMenu(onStart) {
     inner.appendChild(subtitle);
     const card = el('div', 'atc-menu-card');
 
-    const nameRow = el('div', 'atc-name-row');
-    const nameLbl = el('label', 'atc-name-label', 'Přezdívka');
-    nameLbl.htmlFor = 'atc-menu-name';
-    nameRow.appendChild(nameLbl);
-    const nameIn = el('input', 'atc-menu-name');
-    nameIn.id = 'atc-menu-name';
-    nameIn.type = 'text';
-    nameIn.maxLength = 14;
-    nameIn.placeholder = 'Vaše přezdívka';
-    nameIn.autocomplete = 'off';
-    nameIn.spellcheck = false;
-    // value goes in as a PROPERTY, never through el()'s innerHTML. What sits
-    // in localStorage is still player input and must never become markup.
-    nameIn.value = loadName();
-    const note = el('div', 'atc-name-note', NOTE_IDLE);
-    nameRow.append(nameIn, note);
     const czech = region().czech;
     const store = browserStore();
     const freeStore = browserStore(regionKey(FREE_SAVE_KEY));
     const savedCity = (sum) => sum?.pos && (sum.pos.rg ?? 'cz') === 'cz'
       ? placeOf(sum.pos.x, sum.pos.z).id : null;
-    const primary = START_PLACES[0].id;
+
 
     const single = modeButton('primary', 'Kampaň',
       '<path d="M3 9h18v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 9l-.8-4 17.6-3.5.8 4zM7 4l3 3.5M13 2.8l3 3.5"/><path d="m10 12 5 3-5 3z" fill="currentColor" stroke="none"/>');
@@ -223,7 +159,7 @@ export function showMenu(onStart) {
     fresh.addEventListener('click', async () => {
       if (closed || anyPanelOpen()) return;
       const yes = await confirmPanel({ title: 'Nová kampaň',
-        text: 'Smazat společný postup kampaně a multiplayeru včetně peněz, auta a statistik? Volná hra zůstane uložená.',
+        text: 'Smazat postup kampaně včetně peněz, auta a statistik? Volná hra zůstane uložená.',
         yes: 'Smazat a začít znovu', no: 'Zpět', danger: true });
       if (!yes || closed) { fresh.focus(); return; }
       store.clear();
@@ -235,7 +171,7 @@ export function showMenu(onStart) {
     const multi = el('button', 'atc-menu-btn atc-multi',
       'Multiplayer<small class="atc-mp-status">Hledám server…</small>');
     multi.disabled = true;
-    card.append(modes, resets, nameRow, multi);
+    card.append(modes, resets, multi);
     inner.appendChild(card);
     overlay.appendChild(inner);
 
@@ -258,46 +194,7 @@ export function showMenu(onStart) {
     let closed = false;
     const stopPoll = startHealthPoll(multi, multi.querySelector('.atc-mp-status'));
 
-    // typing clears a pending rejection and saves as you go, so the name is
-    // already in localStorage even if the tab is closed before picking a mode
-    nameIn.addEventListener('input', () => {
-      const raw = nameIn.value, clean = raw.replace(STRIP, '');
-      if (clean !== raw) {
-        // hold the caret where the player is typing instead of throwing it to
-        // the end, measure how much of the text BEFORE it survived the strip
-        const at = raw.slice(0, nameIn.selectionStart ?? raw.length)
-          .replace(STRIP, '').length;
-        nameIn.value = clean;
-        nameIn.setSelectionRange(at, at);
-      }
-      saveName(sanitizeName(nameIn.value));
-      nameIn.classList.remove('name-missing');
-      nameRow.classList.remove('miss');
-      note.textContent = NOTE_IDLE;
-    });
-
-    // The gate is a click-time REFUSAL, not a disabled button, for two reasons.
-    // (1) `multi.disabled` already means one specific thing, "the server is
-    // not answering", and the poller rewrites it every 10 s; folding a second
-    // condition into it would have the poller undo the name check (and the
-    // status line can only tell one story at a time). (2) A disabled button
-    // swallows the click, so it can never explain itself; an enabled one that
-    // shakes the empty field and names the reason teaches in one press. The
-    // two conditions therefore stack instead of overwriting: server down =
-    // dead button, server up but no name = live button that refuses and says
-    // why.
-    const requireName = () => {
-      if (sanitizeName(nameIn.value)) return true;
-      note.textContent = NOTE_MISS;
-      nameRow.classList.add('miss');
-      nameIn.classList.remove('name-missing');
-      void nameIn.offsetWidth;      // reflow, or a second refusal never shakes
-      nameIn.classList.add('name-missing');
-      nameIn.focus();
-      return false;
-    };
-
-    const pick = (mode, freeChoice = null) => {
+    const pick = (mode, freeChoice = null, online = null) => {
       const freeroam = !!freeChoice;
       if (closed || anyPanelOpen()) return;
       const campaign = mode === 'single' && !freeroam;
@@ -310,7 +207,7 @@ export function showMenu(onStart) {
       }
       // A campaign save may be anywhere, including Prague. No city override
       // means startPoint keeps that position and the campaign stays available.
-      const start = campaign || !czech ? null : freeroam ? freeChoice.id : savedCity(store.summary()) ?? primary;
+      const start = freeChoice?.id ?? null;
       closed = true;
       stopPoll();
       clearInterval(clock);
@@ -318,10 +215,8 @@ export function showMenu(onStart) {
       overlay.classList.add('atc-menu-out');        // the town rushes towards you
       setTimeout(() => { stopScene(); overlay.remove(); }, 900);
       onStart?.(); // Start loading music within the click that unlocks playback.
-      resolve({ mode, name: sanitizeName(nameIn.value), start, freeroam, campaign, realistic: freeChoice?.realistic ?? false });
+      resolve(online ?? { mode, name: loadName(), start, freeroam, campaign, realistic: freeChoice?.realistic ?? false });
     };
-    // single player never blocks on a name, you are alone, but if one is
-    // typed it still rides along, so there is only ever one identity
     single.addEventListener('click', () => pick('single'));
     async function playFree(reset) {
       if (closed || anyPanelOpen()) return;
@@ -347,8 +242,30 @@ export function showMenu(onStart) {
       history.replaceState(history.state, '', location.pathname + location.search);
       single.click();
     }
-    // Typing a nickname never chooses a single-player mode.
-    nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); multi.focus(); } });
-    multi.addEventListener('click', () => { if (requireName()) pick('server'); });
+    let joining = false;
+    multi.addEventListener('click', async () => {
+      if (closed || joining || anyPanelOpen()) return;
+      if (!czech) {
+        const url = new URL(regionHref('cz', location.href));
+        url.searchParams.delete('tp');
+        url.hash = 'multiplayer';
+        location.assign(url);
+        return;
+      }
+      joining = true;
+      overlay.inert = true;
+      try {
+        const online = await chooseMultiplayer();
+        if (online) pick('server', null, online);
+      } finally {
+        overlay.inert = false;
+        joining = false;
+        if (!closed) multi.focus();
+      }
+    });
+    if (czech && location.hash === '#multiplayer') {
+      history.replaceState(history.state, '', location.pathname + location.search);
+      multi.dispatchEvent(new Event('click'));
+    }
   });
 }

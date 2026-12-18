@@ -45,6 +45,21 @@ export function peersNear(remotes, x, z, out = [], r = ROOM_R, pose = null) {
   return out;
 }
 
+// Nearby players should scan and prune the same cells. Keep the actual
+// positions for collisions, sight lines and player trails.
+export function roomFocus(pos, peers, out) {
+  if (!peers?.length) return pos;
+  let left = pos.x, right = pos.x, top = pos.z, bottom = pos.z;
+  for (const p of peers) {
+    if ((pos.x - p.x) ** 2 + (pos.z - p.z) ** 2 > 96 ** 2) continue;
+    left = Math.min(left, p.x); right = Math.max(right, p.x);
+    top = Math.min(top, p.z); bottom = Math.max(bottom, p.z);
+  }
+  out.x = Math.round((left + right) / 4) * 2;
+  out.z = Math.round((top + bottom) / 4) * 2;
+  return out;
+}
+
 /** Is (x, z) within `r` of anybody in `list`? */
 export function nearAny(list, x, z, r) {
   if (!list) return false;

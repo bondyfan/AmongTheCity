@@ -192,6 +192,9 @@ function write(store, key, val) {
   try { globalThis[store]?.setItem(key, val); } catch { /* private mode */ }
 }
 
+// A signed-in game uses its public profile id only for this run.
+let onlineUid = '';
+export function setOnlineUid(uid) { onlineUid = uid || ''; }
 let _base = '';
 let _tab = '';
 let _uid = '';
@@ -199,6 +202,7 @@ let _uid = '';
 // The persistent half — exported so a caller that only wants "who am I across
 // sessions" (a highscore, a saved nickname) does not have to split a string.
 export function baseId() {
+  if (onlineUid) return onlineUid;
   if (_base) return _base;
   let b = read('localStorage', BASE_KEY);
   // Anything shorter than 3 chars is a leftover from the degenerate generator;
@@ -219,6 +223,7 @@ function tabId() {
 
 // Full per-tab identity. This is what goes on the wire.
 export function localUid() {
+  if (onlineUid) return onlineUid;
   return _uid || (_uid = baseId() + ':' + tabId());
 }
 

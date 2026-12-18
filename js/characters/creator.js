@@ -57,7 +57,7 @@ export function commitLook(code) {
  *   start  the label of the confirming button
  * Resolves with the chosen code, already committed.
  */
-export async function showCreator({ code = myLook(), modal = false, start = modal ? 'Uložit vzhled' : '▶ Hrát' } = {}) {
+export async function showCreator({ code = myLook(), modal = false, commit = true, start = modal ? 'Uložit vzhled' : '▶ Hrát' } = {}) {
   if (!peopleReady() || typeof document === 'undefined') return validLook(code) ?? null;
   const O = creatorOptions();
   if (!O.all.length) return validLook(code) ?? null;
@@ -180,9 +180,18 @@ export async function showCreator({ code = myLook(), modal = false, start = moda
 
     let done = false;
     // a click outside counts only when its press began outside too
-    let downOut = false;
-    const onDown = (e) => { downOut = e.target === root || e.target === side || e.target === stageBox; };
-    const onClick = (e) => { if (modal && downOut && (e.target === root || e.target === side)) close(null); downOut = false; };
+    let outside = null, released = false;
+    const reset = () => { outside = null; released = false; };
+    const backdrop = t => t === root || t === side;
+    const onDown = e => { reset(); if (backdrop(e.target)) outside = e.pointerId; };
+    const onUp = e => {
+      released = outside !== null && e.pointerId === outside && backdrop(e.target)
+        && backdrop(document.elementFromPoint(e.clientX, e.clientY));
+    };
+    const onClick = e => {
+      if (modal && released && backdrop(e.target)) close(null);
+      reset();
+    };
     const onKey = (e) => {
       if (e.key === 'Escape' && modal) { e.stopPropagation(); close(null); } else if (e.key === 'Enter') { e.preventDefault(); go.click(); }
     };
@@ -190,14 +199,16 @@ export async function showCreator({ code = myLook(), modal = false, start = moda
       if (done) return;
       done = true;
       window.removeEventListener('keydown', onKey, true);
+      root.removeEventListener('pointerup', onUp); root.removeEventListener('pointercancel', reset);
       root.removeEventListener('pointerdown', onDown); root.removeEventListener('click', onClick);
       if (modal) delete document.body.dataset.panelOpen;
       root.classList.remove('atc-cr-in');
       setTimeout(() => { stage.dispose(); root.remove(); }, 360);
       resolve(result);
     }
-    go.addEventListener('click', () => close(commitLook(codeNow()) || null));
+    go.addEventListener('click', () => close((commit ? commitLook : validLook)(codeNow()) || null));
     window.addEventListener('keydown', onKey, true);
+    root.addEventListener('pointerup', onUp); root.addEventListener('pointercancel', reset);
     root.addEventListener('pointerdown', onDown); root.addEventListener('click', onClick);
     if (modal) { document.exitPointerLock?.(); document.body.dataset.panelOpen = '1'; }
     go.focus({ preventScroll: true });

@@ -1,14 +1,10 @@
 // ==========================================================================
-// Room: the one shared Pardubice living on the neutral server.
+// Room: one isolated multiplayer world per Durable Object.
 //
 // Port of ../AmongTheWoods/server/room.js MINUS the server-side simulation
 // (the Woods Milestone 2 `sim` seam): Among The City is client-authoritative
-// v1: every client runs its own world and the server merely OWNS the room
-// (registry, lifecycle, 24/7 persistence, peer join/leave) and RELAYS the
-// protocol between connected clients. The Woods "authority" role is kept: it
-// costs three lines, announces itself over PEER exactly like the original,
-// and gives a future world-sync pass (shared traffic, shared wrecks) a peer
-// to hang the job on without a protocol change.
+// for simulation. The server owns identity, join order and membership.
+// The oldest peer sends wreckage, nearby groups share street motion.
 //
 // The room trusts NOTHING from the wire: `from` is stamped by the server (a
 // client that sets it is overwritten), meta is authority-only + whitelisted,
@@ -63,7 +59,8 @@ export class Room {
 
     const others = [...this.players.values()].filter((p) => p.uid !== uid);
     this.sendTo(uid, {
-      t: MSG.WELCOME, code: this.code, uid,
+      t: MSG.WELCOME, code: ws.player?.world || this.code, uid,
+      ...(ws.player ? { world: ws.player.world, joined: this.players.get(uid).joinedAt, realistic: ws.player.world === 'realistic' } : {}),
       // THE ROOM'S CLOCK. Everything the two clients are supposed to agree
       // about without talking, where each AI car is on its route, which way a
       // traffic light is showing, what time of day it is, is derived from
@@ -128,6 +125,11 @@ export class Room {
     if (!isPlainPayload(state)) return false;
     const p = this.players.get(uid);
     if (!p) return false;
+    if (p.ws.player) {
+      state.joined = p.joinedAt;
+      state.nm = p.ws.player.nm;
+      state.ap = p.ws.player.ap;
+    }
     p.lastState = state;          // frame size is capped by the caller (hub.js)
     this.lastActivity = Date.now();
     this.broadcast({ t: MSG.STATE_UP, from: uid, state }, uid);
@@ -141,6 +143,20 @@ export class Room {
     // `from` LAST: spreading the client's object over it would let anyone sign
     // an event with someone else's uid (rocket kills attributed to a stranger).
     const wire = { ...ev, from: uid };
+    if (wire.type === 'street') {
+      const sender = this.players.get(uid);
+      const s = sender.lastState;
+      if (!sender.ws.player || !Number.isFinite(s?.x) || !Number.isFinite(s.z) || s.rg !== wire.rg || !Array.isArray(wire.rows) || wire.rows.length > 192 ||
+          this.lastActivity - sender.lastStreet < 140) return;
+      sender.lastStreet = this.lastActivity;
+      for (const p of this.players.values()) {
+        const r = p.lastState;
+        if (p !== sender && Number.isFinite(r?.x) && Number.isFinite(r.z) && r.rg === s.rg && (s.x-r.x)**2 + (s.z-r.z)**2 < 420**2) {
+          this.sendTo(p.uid, { t: MSG.EVENT_UP, ev: wire });
+        }
+      }
+      return;
+    }
     // addressed events go to ONE player; the rest broadcast to everyone else
     if (to) { if (this.players.has(to)) this.sendTo(to, { t: MSG.EVENT_UP, ev: wire }); }
     else this.broadcast({ t: MSG.EVENT_UP, ev: wire }, uid);

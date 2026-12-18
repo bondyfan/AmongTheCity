@@ -168,12 +168,12 @@ export class Hub {
           this.hooks.onState?.(conn, m.state);
         }
         break;
-      case MSG.EVENT: if (size <= LIMITS.event) room.onEvent(conn.uid, m.ev, cleanUid(m.to) || null); break;
+      case MSG.EVENT: if (size <= (m.ev?.type === 'street' ? LIMITS.street : LIMITS.event)) room.onEvent(conn.uid, m.ev, cleanUid(m.to) || null); break;
       case MSG.SNAP:
         if (size <= LIMITS.snap && room.onSnap(conn.uid, m.snap)) this.hooks.onSnap?.(room.lastSnap);
         break;
       case MSG.META:
-        if (size <= LIMITS.meta && room.onMeta(conn.uid, m.patch)) this.hooks.onMeta?.(room.meta);
+        if (!conn.player && size <= LIMITS.meta && room.onMeta(conn.uid, m.patch)) this.hooks.onMeta?.(room.meta);
         break;
       // PONG echoes the client's own send stamp and adds the server's clock:
       // with t0 sent, `now` at the server and t1 received the client has a
@@ -216,9 +216,9 @@ export class Hub {
   }
 
   hello(conn, m, now) {
-    const uid = cleanUid(m.uid);
+    const uid = conn.player?.uid || cleanUid(m.uid);
     if (!uid) { this.fail(conn, 'Missing uid.', true); return; }
-    // ONE shared world: want/code are ignored, everyone lands in the same room.
+    // The Worker chose the room and identity before accepting the socket.
     const room = this.mainRoom();
     const rejoin = room.players.get(uid);
     const max = this.o.maxPlayers;

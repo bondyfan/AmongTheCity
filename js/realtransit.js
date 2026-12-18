@@ -256,7 +256,7 @@ export class RealLines {
     return {
       key, seed: (Math.imul(line.id | 0, 0x9e3779b1) ^ Math.imul(k, 0x85ebca6b)) | 0,
       t0: t0 + line.N[i0] - LEAD, tEnd: t0 + line.N[i1] + GRACE, vK: BUS_VK,
-      kind, color: BUS_RED,
+      kind, color: BUS_RED, startCall: i0,
       route: trip.route, startS: trip.startS, len: trip.len, tag: line, trip: k,
       stops: this._calls(line, k, trip.arcs, i0, i1),
     };
@@ -298,6 +298,30 @@ export class RealLines {
     // dropped and the trips of the new hour take their place.
     if (Math.abs(wt - this._wt) > JUMP) for (const key of this._live.keys()) this.traffic.dropFixed(key);
     this._wt = wt;
+    // A delayed service can still be in the street after its nominal last
+    // call. Start the same local route segment as the nearby player saw.
+    const shared = this.traffic.street?.frame?.sets[0];
+    if (shared) for (const [key, sample] of shared) {
+      const match = /^bus:(\d+):(\d+)(#g0)?$/.exec(key);
+      if (!match || this.traffic.hasSlot(key) || sample.first < 0) continue;
+      const line = this._byId.get(+match[1]), k = +match[2];
+      if (!line || sample.first+1>=line.stops.length || !this.runs(line,k) ||
+          !routeNear(line,pos.x,pos.z,REACH)) continue;
+      const elapsed = wt-this.depart(line,k);
+      if (elapsed < -LEAD || elapsed > line.dur+GRACE+120 || !this._match(line)) continue;
+      const base = 'bus:'+line.id+':'+k;
+      if (match[3]) {
+        if (this.traffic.hasSlot(base) || [...this.traffic._ghosts].some(p=>p.key===key)) continue;
+        const spec = this._spec(line,k,sample.first);
+        if (!spec) continue;
+        const trip = this.traffic.addFixed(spec);
+        this.traffic._toGhost(trip);
+        this._live.delete(base);
+      } else {
+        const spec = this._spec(line,k,sample.first);
+        if (spec) this.traffic.addFixed(spec);
+      }
+    }
     for (const [key, lv] of this._live) {
       if (!this.traffic.hasSlot(key)) { this._live.delete(key); continue; }
       if (lv.i1 < lv.line.stops.length - 1 && this._match(lv.line)) this._extend(key, lv);

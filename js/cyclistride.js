@@ -71,8 +71,14 @@ export function rideStep(sys, r, dt, wt, cx, cz) {
     const ds = r.shiftT - r.shift, smax = SHIFT_V * dt;
     r.shift += ds > smax ? smax : ds < -smax ? -smax : ds;
   }
-  const dx = _P.dx, dz = _P.dz;
-  const x = _P.x - dz * r.shift, z = _P.z + dx * r.shift;
+  let dx = _P.dx, dz = _P.dz;
+  let x = _P.x - dz * r.shift, z = _P.z + dx * r.shift;
+  const sample = r.motion;
+  if (sys.street?.frame && sample && wt-sample.time<0.6) {
+    const ds = sample.v*Math.max(0,Math.min(0.35,wt-sample.time));
+    dx = -Math.sin(sample.h); dz = -Math.cos(sample.h);
+    x = sample.x + dx*ds; z = sample.z + dz*ds;
+  }
   r.x = x; r.z = z; r.dx = dx; r.dz = dz; r.curv = _P.curv; r.leg = _P.leg;
   r.heading = Math.atan2(-dx, -dz);
 

@@ -13,3 +13,4 @@ import './test/pure.js';
 import './test/relay.js';
 import './test/guard.js';
 import './test/cost.js';
+import './test/worlds.js';

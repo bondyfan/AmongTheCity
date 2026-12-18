@@ -21,6 +21,7 @@ export const LIMITS = {
   hello: 1024,
   state: 4 * 1024,
   event: 4 * 1024,
+  street: 14 * 1024,  // up to 192 quantized poses at 5 Hz
   meta: 1024,
   snap: 64 * 1024,          // authority-only lane, unused by the v1 client
   // Client budget: 10 state/s + a ping every 25 s + a drained event outbox

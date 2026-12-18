@@ -39,8 +39,7 @@ import { regionId, REGIONS, DEFAULT_REGION } from './regions.js';
 // absent for the Czech world so a client from before regions reads as Czech
 // and nothing about the Czech wire changes. A packet from another region is
 // never applied here: its coordinates are another world's. The other player
-// is not drawn; the roster says where they are ("na Mahé"). The relay needs
-// no change, it never looks inside a state or an event.
+// is not drawn; the roster says where they are ("na Mahé"). The relay also filters street frames by region.
 const RG = () => (regionId() === DEFAULT_REGION ? null : regionId());
 const rgOf = (o) => (o && typeof o.rg === 'string' ? o.rg : DEFAULT_REGION);
 export const sameRegion = (o) => rgOf(o) === regionId();
@@ -93,21 +92,31 @@ export const CityNetWS = {
 
   // open the socket and send HELLO; resolves with { code, meta } once WELCOME
   // arrives. want = 'create' | 'join' (the city server treats both the same).
-  _connect(want, { code = null, mode = 'coop', seed = 1 } = {}) {
+  _connect(want, { code = null, mode = 'coop', seed = 1, admission = null } = {}) {
     const url = wsUrl();
     if (!url) return Promise.reject(new Error('No server configured.'));
     this._left = false;
     return new Promise((resolve, reject) => {
       let settled = false;
-      const ws = new WebSocket(url);
+      const ws = admission
+        ? new WebSocket(url + '?world=' + encodeURIComponent(admission.world), ['atc-v2', admission.ticket])
+        : new WebSocket(url);
       this._ws = ws;
       const failTimer = setTimeout(() => { if (!settled) { settled = true; try { ws.close(); } catch {} reject(new Error('Server did not respond.')); } }, 8000);
 
-      ws.onopen = () => ws.send(JSON.stringify({ t: MSG.HELLO, uid: this.uid(), want, code, mode, seed }));
+      ws.onopen = () => ws.send(JSON.stringify({ t: MSG.HELLO, uid: admission?.uid ?? this.uid(), want, code, mode, seed }));
 
       ws.onmessage = (e) => {
         let m; try { m = JSON.parse(e.data); } catch { return; }
         if (!settled && m.t === MSG.WELCOME) {
+          if (admission && (m.uid !== admission.uid || m.world !== admission.world ||
+              m.realistic !== (admission.world === 'realistic'))) {
+            settled = true; clearTimeout(failTimer); ws.close();
+            reject(Error('Server nepotvrdil postavu nebo pravidla.'));
+            return;
+          }
+          if (admission) this._uid = m.uid;
+          this.joined = m.joined;
           settled = true; clearTimeout(failTimer);
           // ADOPT THE ROOM'S CLOCK, before anything else in this branch. The
           // shared traffic schedule, the traffic lights and the time of day are
@@ -147,6 +156,7 @@ export const CityNetWS = {
       // is torn down properly (every avatar dropped through the same peerState
       // null path a real leave uses) and onClose/onStatus fire.
       ws.onclose = (e) => {
+        if (this._ws !== ws) return;
         this._stopPing();
         if (!settled) {
           settled = true; clearTimeout(failTimer);
@@ -233,7 +243,7 @@ export const CityNetWS = {
     this.partnerUid = this.partnerUid || 'server';
     return r.meta;
   },
-  // city entry point: everyone shares the one Pardubice room
+  // Local protocol fixtures only. Production requires an account ticket.
   async joinShared() { return this.joinGame(SHARED_ROOM); },
 
   onMeta(fn) { this._handlers.meta = fn; },
@@ -956,8 +966,10 @@ function num(v, d) { return Number.isFinite(v) ? v : d; }
 // name is optional: pass the nickname the menu collected and it is sanitized
 // and armed before the first state packet leaves, so peers never see a frame
 // of the uid fallback. setPlayerName() beforehand does the same thing.
-export async function connectCity(name) {
-  if (name !== undefined) setMyName(name);
-  await CityNetWS.joinShared();
+export async function connectCity(name, admission) {
+  if (!admission?.ticket) throw Error('Chybí přihlášení.');
+  setMyName(name);
+  setPlayerLook(admission.character.look);
+  await CityNetWS._connect('join', { admission });
   return new NetGame(CityNetWS);
 }

@@ -1605,7 +1605,11 @@ export class Pedestrians {
     const fx = focus.x, fz = focus.z;
 
     this._sweepT -= dt;
-    if (this._sweepT <= 0) {
+    // A late join must retire generations on the same quarter-second as
+    // everyone else, even when the two clients render at different rates.
+    const sweep = this.street ? Math.floor(wt / SWEEP_DT) : 0;
+    if (this.street ? sweep !== this._streetSweep : this._sweepT <= 0) {
+      this._streetSweep = sweep;
       const since = SWEEP_DT - this._sweepT;   // wall time this sweep covers
       this._sweepT = SWEEP_DT;
       const raw = (this.max ?? MAX_PEDS) / MAX_PEDS;
@@ -1623,6 +1627,7 @@ export class Pedestrians {
       this._scanCells(wt, fx, fz);
     }
 
+    this.street?.reconcile(this,1,wt,focus);
     // --- cars vs. people ---
     this._hitPass();
 
@@ -1734,6 +1739,16 @@ export class Pedestrians {
       p.x += (p.bx - p.x) * p.blend;
       p.z += (p.bz - p.z) * p.blend;
       if (p.blend > 0.05) moving = true;
+    }
+    const m = p.motion;
+    // A walker can take a corner since the last packet. Keep the local
+    // path while the sample is within walking distance, since extrapolating
+    // a smoothed heading at the corner sends them off the pavement.
+    if (this.street?.frame && m && wt-m.time<0.6 &&
+        (p.x-m.x)**2+(p.z-m.z)**2 > (0.55+3.5*Math.max(0,wt-m.time))**2) {
+      const ds = Math.min(m.v,4.5)*Math.max(0,Math.min(0.35,wt-m.time));
+      dx = -Math.sin(m.h); dz = -Math.cos(m.h);
+      p.x = m.x + dx*ds; p.z = m.z + dz*ds;
     }
     this._face(p, dx, dz, dt);
     // Stride phase from DISTANCE WALKED, so it is shared like everything else
@@ -2329,7 +2344,7 @@ export class Pedestrians {
         // one client draws and the other does not is cheap; two clients that
         // disagree about who the crowd IS is not.
         if (stale) {
-          if (hidden) this._detach(s);                  // nobody looking: just go
+          if (hidden || (this.street && b.state === 'walk')) this._detach(s);
           else this._toGhost(s);                        // somebody is: walk it off
           alive--;
           continue;
@@ -2367,7 +2382,8 @@ export class Pedestrians {
         const q = s.stops[s.alight.stop].site;
         bus = this.busAt(q.x, q.z);
       }
-      if (!bus && !(arrival && (plaza ? inSquare(plaza,_P.x,_P.z,9) : onMiru(_P.x,_P.z))) && !this._hidden(_P.x,_P.z,fx,fz)) continue;
+      if (this.street?.covers(1,s,_P)) continue;
+      if (!this.street && !bus && !(arrival && (plaza ? inSquare(plaza,_P.x,_P.z,9) : onMiru(_P.x,_P.z))) && !this._hidden(_P.x,_P.z,fx,fz)) continue;
       const b = this._attach(s, wt);
       if (bus) {
         const hx = -Math.sin(bus.heading), hz = -Math.cos(bus.heading);

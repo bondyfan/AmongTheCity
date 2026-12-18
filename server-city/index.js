@@ -24,7 +24,7 @@ import { LIMITS, PROTOCOL_VERSION } from './protocol.js';
 import { CLOSE, Hub, hubOptions } from './hub.js';
 
 const PORT = Number(process.env.PORT || 8081);
-const HOST = process.env.HOST || '0.0.0.0'; // set 127.0.0.1 behind a reverse proxy
+const HOST = '127.0.0.1'; // Local protocol test relay only. Public play uses the authenticated Worker.
 const HEARTBEAT_MS = 30000;
 const STARTED_AT = Date.now();
 // Behind a reverse proxy every socket looks like 127.0.0.1, which would make

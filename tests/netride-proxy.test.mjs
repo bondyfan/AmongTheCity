@@ -28,7 +28,7 @@ globalThis.WebSocket = class {
     this.readyState = 1;
     setTimeout(() => {
       this.onopen?.();
-      this.onmessage?.({ data: JSON.stringify({ t: 'welcome', code: 'PARDUBICE', uid: 'bob:02',
+      this.onmessage?.({ data: JSON.stringify({ t: 'welcome', code: 'relaxed', world: 'relaxed', realistic: false, uid: 'bob:02',
         role: 'authority', peers: [], now: Date.now() }) });
     }, 0);
   }
@@ -43,7 +43,10 @@ const { makeRides, seatsOf } = await import('../js/netride.js');
 const { connectCity } = await import('../js/netcity.js');
 const { kindOf } = await import('../js/vehicles.js');
 
-const net = await connectCity('Tester');
+await assert.rejects(connectCity('Tester'), /Chybí přihlášení/);
+const net = await connectCity('Tester', {
+  ticket: 'fixture', uid: 'bob:02', world: 'relaxed', character: { look: '1-m01-m01' },
+});
 test.after(() => { try { net.dispose(); } catch {} });
 
 const DRIVER = 'anna:01', ME = 'bob:02', THIRD = 'cyril:03';

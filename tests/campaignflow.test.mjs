@@ -247,7 +247,7 @@ test('main.js starts a part at its mark, quits one in place, and makes part two 
   const main = fs.readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
   // the gate hears of a closed start too (found in the game: armed before a
   // replay of part one, it began part two the frame part one ended on its spot)
-  assert.match(main, /if \(gateStep\(campaignGate, open \? next : null, player\.pos\.x, player\.pos\.z, !!\(game\.car \|\| player\.inCar\)\)\) startCampaign\(next\.id\);/);
+  assert.match(main, /if \(gateStep\(campaignGate, open && !player\.bike \? next : null, player\.pos\.x, player\.pos\.z, !!\(game\.car \|\| player\.inCar\)\)\) startCampaign\(next\.id\);/);
   const pump = main.slice(main.indexOf('function pumpCampaignStart('), main.indexOf("window.addEventListener('atc:campaigns'"));
   assert.ok(!/\) return;\s+if \(gateStep/.test(pump), 'no early return before the gate is told');
   assert.match(main, /pumpStoryOver\(dt\);\s+pumpArrest\(dt\);\s+pumpCampaignStart\(dt\);/);

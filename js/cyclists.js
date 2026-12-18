@@ -266,7 +266,11 @@ export class Cyclists {
     if (!this.enabled) { if (this.riders.length || this.wrecks.length) this.clear(); return; }
     const wt = this.now(), fx = focus.x, fz = focus.z;
     this._sweepT -= dt;
-    if (this._sweepT <= 0) {
+    // A late join must retire generations on the same quarter-second as
+    // everyone else, even when the two clients render at different rates.
+    const sweep = this.street ? Math.floor(wt / SWEEP_DT) : 0;
+    if (this.street ? sweep !== this._streetSweep : this._sweepT <= 0) {
+      this._streetSweep = sweep;
       const since = SWEEP_DT - this._sweepT;
       this._sweepT = SWEEP_DT;
       const raw = (this.max ?? REF_MAX) / REF_MAX;
@@ -278,6 +282,7 @@ export class Cyclists {
       this._sweep(wt, fx, fz, since);
       this._scanCells(wt, fx, fz);
     }
+    this.street?.reconcile(this,2,wt,focus);
     this.lane.length = 0;
     const v = this.view, cx = v ? v.x : fx, cz = v ? v.z : fz;
     this.fleet.begin(this._night);
@@ -340,7 +345,7 @@ export class Cyclists {
         if (stale || over) {
           // the slot goes back to the world now; the body only if nobody is looking
           if (stale) this._pool.delete(s.key);
-          if (hidden) this._drop(this.riders.indexOf(b)); else { b.ghost = true; b.ghostT = 0; }
+          if (hidden || this.street) this._drop(this.riders.indexOf(b)); else { b.ghost = true; b.ghostT = 0; }
           s.body = null;
           alive--;
         } else if (hidden && dist(b.x - fx, b.z - fz) > DETACH_R) {
@@ -361,7 +366,7 @@ export class Cyclists {
         s.skip = wt + Math.min(SKIP_MAX, (d - ATTACH_R) / CLOSING);
         continue;
       }
-      if (!this._hidden(p.x, p.z, fx, fz)) continue;       // not in front of you, ever
+      if (this.street ? this.street.covers(2,s,p) : !this._hidden(p.x, p.z, fx, fz)) continue;
       if (this._crowded(p.x, p.z)) continue;               // not on top of somebody (two riders at one red light)
       this._attach(s, wt);
       alive++;
