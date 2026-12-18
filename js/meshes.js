@@ -44,6 +44,8 @@ import { JUNCTIONS, CLUSTERS, railGradeY } from './geo.js';
 import { WIRE_H } from './trambody.js';
 import { KERB_H, KERB_W, FOOT_LIFT, vergeAt, vergeLift, inZone, bayAt, roadRank, cornerLift, cornerLevel } from './streets.js';
 import { groundFor, fallFor } from './terrain.js';
+import { runwayInto } from './runway.js';
+import { airPavement, beyondThreshold } from './airfield-paving.js';
 import { SURF, surfaceMaterial } from './surfaces.js';
 import { furnitureInto } from './furniture.js';
 import { lampGeoms } from './streetlamps.js';
@@ -81,7 +83,7 @@ import { riverLevelAt, isPooled, isCulvert } from './riverpools.js';
 import { quayPiece, balustradeInto, embankmentNear, QUAY_MIN } from './quaywall.js';
 import { refineNearWeirs, paintFlow, weirSillsInto } from './weirs.js';
 import { quaySnap, quayGroundY, GRID_SNAP, stampShaped } from './quayedge.js';
-import { roadSegs } from './roadsegments.js';
+import { nearestSeg, roadSegs } from './roadsegments.js';
 import { roadCorr, railCorr, floorOf, vergeFaced, kerbedAt, vergeFacesInto, railShouldersInto, edgeNear } from './batter.js';
 import { drawnGround } from './drawnground.js';
 import { footPullW, slabLevel } from './footslab.js';
@@ -2324,7 +2326,8 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
     const gy = roadGradeY(f, d + s0, terrain);
     return gy === null ? terrain.heightAt(x, z) : gy;
   };
-  const surf = surfOfRoad(f);
+  const cleared = airPavement(f);
+  const surf = cleared ? SURF.asphalt : surfOfRoad(f);
   sink.at(surf);
   _c.setHex(COLORS.road[f.t] ?? COLORS.road.residential);
   const cr = _c.r, cg = _c.g, cb = _c.b;
@@ -2545,7 +2548,9 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
     sink.quad(
       ax - pax * hw, y0, az - paz * hw, bx - pbx * hw, y1, bz - pbz * hw,
       bx + pbx * hw, y1, bz + pbz * hw, ax + pax * hw, y0, az + paz * hw, cr, cg, cb);
-    if (lanesN && ln) {
+    if (cleared && ln) {
+      for (let j = ln.length - 11; j < ln.length; j += 2) ln[j] = -.5;
+    } else if (lanesN && ln) {
       // quad(a, b, c, d) is the triangles (a, b, c) and (a, c, d)
       const v0 = wearAt(along[i]), v1 = wearAt(along[i + 1]), o = ln.length - 12;
       ln[o] = uL; ln[o + 1] = v0; ln[o + 2] = uL; ln[o + 3] = v1; ln[o + 4] = uR; ln[o + 5] = v1;
@@ -2642,8 +2647,10 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
   // street's centreline: its round end is cut away with the rest of it there,
   // or a disc of paving lies in the middle of the road at pavement height)
   const capOff = (i) => foot && !f.br && onDeck(fcell, f, q[i][0], q[i][1], 0.3);
+  const caps = cleared ? sink.ln.length : 0;
   if (!capOff(0)) capDisc(sink, q[0][0], ys[0], q[0][1], hw, cr, cg, cb);
   if (!capOff(q.length - 1)) capDisc(sink, q[q.length - 1][0], ys[q.length - 1], q[q.length - 1][1], hw, cr, cg, cb);
+  if (cleared) for (let j = caps + 1; j < sink.ln.length; j += 2) sink.ln[j] = -.5;
   if (bridge && !landmarkBridge(f)) bridgeSupports(sink, f, fr, ys, hw, cell, terrain, isFoot);
   if (faced) {
     // the embankment's own slope, down to the ground drawn beside it, and
@@ -2882,8 +2889,7 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
         mr, mg, mb);
       }
     }
-  } else if (f.t === 'runway') runwayPaint(sink, fr, hw, yAt);
-  else if (f.t === 'taxiway' || f.t === 'taxilane') taxiPaint(sink, fr, yAt);
+  } else if (cleared) taxiPaint(sink, fr, yAt, city);
   // everything this ribbon emitted — deck, kerbs, fascia, parapets, lane
   // paint — is already at its absolute height
   if (mark >= 0) sink.fixFrom(mark);
@@ -3236,18 +3242,6 @@ function junctionPad(sink, j, terrain, cell) {
   padInto(sink, j, junctionHull(j), (x, z) => junctionDeckY(j, x, z, terrain), terrain, false, cell);
 }
 
-// ---- runway paint ---------------------------------------------------------
-// A runway is not a wide road, and the difference is entirely paint. Three
-// marks carry it, in descending order of how much they matter from the air:
-// the long dashed centreline that tells you where the middle is, the threshold
-// "piano keys" that shout where the concrete starts, and the two edge stripes
-// that give the strip its hard rectangular edge against the grass. Real ICAO
-// dimensions: 30 m stripe / 20 m gap on the centreline, 0.9 m wide; threshold
-// bars 30 m long and 1.8 m wide; edge stripes 0.9 m, set 3 m in from the lip.
-const RW_DASH = 30, RW_GAP = 20, RW_HW = 0.45;
-const RW_KEY_LEN = 30, RW_KEY_HW = 0.9, RW_KEY_GAP = 4.8, RW_KEY_START = 12;
-const RW_EDGE_HW = 0.45, RW_EDGE_IN = 3;
-
 // one flat stripe along the ribbon between arc lengths s0..s1, offset `off`
 // metres to the right of the centreline and `hwid` half-width
 // `yAt(d)` is the ribbon's own deck along the frame: a levelled runway is at
@@ -3264,40 +3258,25 @@ function stripe(sink, fr, s0, s1, off, hwid, r, g, b, yAt) {
     bx + p1x, y1, bz + p1z, ax + p0x, y0, az + p0z, r, g, b);
 }
 
-function runwayPaint(sink, fr, hw, yAt) {
-  sink.at(SURF.paint);
-  const len = fr.len;
-  if (len < 120) return;                       // a stub, not a strip
-  _c.setHex(COLORS.runwayPaint);
-  const r = _c.r, g = _c.g, b = _c.b;
-  // centreline
-  for (let s = RW_KEY_START + RW_KEY_LEN + 12; s + RW_DASH < len - (RW_KEY_START + RW_KEY_LEN + 12);
-    s += RW_DASH + RW_GAP) stripe(sink, fr, s, s + RW_DASH, 0, RW_HW, r, g, b, yAt);
-  // threshold keys at both ends, symmetric about the centreline. The count is
-  // the real rule of thumb — a 45 m runway wears eight, a 60 m twelve.
-  const keys = Math.max(4, Math.min(12, Math.round(hw * 2 / 7.5)) & ~1);
-  for (const end of [0, 1]) {
-    const s0 = end ? len - RW_KEY_START - RW_KEY_LEN : RW_KEY_START;
-    for (let i = 0; i < keys; i++) {
-      // lay them out in pairs either side of the middle, skipping the centre
-      const k = i - (keys - 1) / 2;
-      const off = k * (RW_KEY_HW * 2 + RW_KEY_GAP) + Math.sign(k) * RW_KEY_GAP * 0.5;
-      if (Math.abs(off) + RW_KEY_HW > hw - 1) continue;
-      stripe(sink, fr, s0, s0 + RW_KEY_LEN, off, RW_KEY_HW, r, g, b, yAt);
-    }
-  }
-  // edge stripes down both lips
-  for (const side of [-1, 1])
-    stripe(sink, fr, 2, len - 2, side * (hw - RW_EDGE_IN), RW_EDGE_HW, r, g, b, yAt);
-}
-
 // Taxiways get the one mark that matters: a continuous yellow centreline. It
 // is the thread that visibly ties the apron to the runway threshold.
-function taxiPaint(sink, fr, yAt) {
+function taxiPaint(sink, fr, yAt, city) {
   sink.at(SURF.paint);
   if (fr.len < 20) return;
   _c.setHex(COLORS.taxiPaint);
-  stripe(sink, fr, 1, fr.len - 1, 0, 0.3, _c.r, _c.g, _c.b, yAt);
+  const hit = {};
+  for (let i = 1; i < fr.along.length; i++) {
+    const a = Math.max(1, fr.along[i-1]), b = Math.min(fr.len - 1, fr.along[i]);
+    if (b <= a) continue;
+    // The white designators and piano keys take priority over a taxi line.
+    const x = (fr.q[i-1][0] + fr.q[i][0]) / 2, z = (fr.q[i-1][1] + fr.q[i][1]) / 2;
+    const onStrip = city?.chunkIndex.get(chunkKey(x, z))?.roads.some(r => {
+      if (!r._runway || beyondThreshold(r, x, z)) return false;
+      nearestSeg(r, x, z, r.w / 2, hit);
+      return hit.d < r.w / 2;
+    });
+    if (!onStrip) stripe(sink, fr, a, b, 0, .14, _c.r, _c.g, _c.b, yAt);
+  }
 }
 
 // ---- rails: a bed, sleepers on it, steel standing on them ------------------
@@ -6454,6 +6433,13 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
     return group;
   };
   if (groundOnly) {
+    // On approach the threshold is in the ground-only ring long before
+    // the buildings load. Keep the same panels as the near mesh.
+    let strip;
+    for (const r of cell?.roads ?? []) if (r._runway) {
+      runwayInto(strip ??= new TriSink(), r, cx, cz, mats.terrain);
+    }
+    if (strip?.pos.length) group.add(new THREE.Mesh(strip.geo(), mats.flat));
     const g = mats.ortho?.orthoGroundMesh?.(cx, cz);
     // record the tier the photo was FETCHED at — the streamer's staleness
     // check must compare against what the mesh actually carries, and by the
@@ -6862,13 +6848,17 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
     }
   }
 
+  // A 3 km runway cannot wait for the cell at its far threshold to load.
+  // Emit local panels only, never a second copy in the distant road overlay.
+  if (!roadsOnly) for (const r of cell.roads) if (r._runway) runwayInto(sink, r, cx, cz, mats.terrain);
+
   // -- roads + rails ribbons into the same sink, merged with everything --
   // The shell tier skips them: from a helicopter the photo underneath already
   // has every road in it, at better fidelity than the ribbon, and the ribbon is
   // the single most expensive thing in a rural chunk.
   if (!shell) {
     // (a quay flight's OSM line is drawn in stone by js/quaystairs.js)
-    for (const f of cell.roads) if (f._home === key && !isQuayStairWay(f)) { roadRibbon(sink, f, mats.terrain, cell, key, city); yield; }
+    for (const f of cell.roads) if (!f._runway && f._home === key && !isQuayStairWay(f)) { roadRibbon(sink, f, mats.terrain, cell, key, city); yield; }
     for (const f of cell.rails) if (f._home === key) { railWay(sink, f, mats.terrain, cell, mats.tramMasts !== false, city); yield; }
     // …and the surfaces where they meet, filling what the trims left behind
     const js = junctionsIn(key);

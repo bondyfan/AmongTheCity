@@ -1,3 +1,4 @@
+import { airPavement, hardRunway, linkRunways, taxiProfile } from './airfield-paving.js';
 import { region } from './regions.js';
 const MAHE = region().id === 'mahe';
 import { clockRing, islandWidth } from './mahe/roads.js';
@@ -492,6 +493,7 @@ export function roadProfile(way, terrain) {
   if (c && c.terrain === terrain
     && (c.ready || (c.loads === (terrain._loads ?? 0) && corridorFresh(c)))) return c;
   let prof = levelWay(way, terrain, way._pins ?? null);
+  if (way.t === 'taxiway' || way.t === 'taxilane') prof = taxiProfile(way, prof, terrain, roadGradeY);
   if (way.t === 'motorway_link') prof = fitSlip(way, prof, terrain, _streets, roadProfile);
   const portal = way._portal && portalLevel(way, surveyOf(terrain));
   if (prof && typeof portal === 'number') prof = { ...prof, y: new Float32Array(prof.n).fill(portal) };
@@ -2467,6 +2469,12 @@ function forEachCellOf(f, fn) {
     if (x < minX) minX = x; if (x > maxX) maxX = x;
     if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
   }
+  // The runway edge can lie almost 40 m from its axis, beyond the
+  // regular road contact cache's 16 m border. Index the whole pavement.
+  if (f.p && airPavement(f)) {
+    const pad = f.w / 2 + 1;
+    minX -= pad; minZ -= pad; maxX += pad; maxZ += pad;
+  }
   for (let cx = Math.floor(minX / CHUNK); cx <= Math.floor(maxX / CHUNK); cx++)
     for (let cz = Math.floor(minZ / CHUNK); cz <= Math.floor(maxZ / CHUNK); cz++)
       fn(cx + ',' + cz);
@@ -2673,12 +2681,16 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
     roads = kept.roads; rails = kept.rails;
     paved = paved.map((f) => kept.lots.get(f._id) ?? f);
   } else {
+    const runways = [], taxiways = [];
     yield* stepEach(roads, (r) => {
       if (MAHE) clockRing(r);
       if (!r._clockRing) r.p = smoothBends(r.p, r.br);
       r._len = polylineLength(r.p);
       pave(r);
+      if (hardRunway(r) && r._len > 0) runways.push(r);
+      else if (r.t === 'taxiway' || r.t === 'taxilane') taxiways.push(r);
     });
+    if (runways.length) linkRunways(runways, taxiways);
     yield* stepEach(rails, (r) => { r.p = smoothBends(r.p, r.br); });
     landJ = yield* indexJunctionsSteps(roads);
     yield* indexBridgeCrossingsSteps(roads, rails);

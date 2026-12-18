@@ -557,6 +557,19 @@ export function surfaceMaterial() {
             // run on: darker, and smoother, so the tracks catch a low sun. The
             // middle of a lane is where engines drip while they wait, which is
             // why it blackens toward every stop line.
+            // Airfield asphalt uses lateral metres and negative wear. The
+            // main gear leaves long, broken streaks in the touchdown zones.
+            if (vUv.y <= -1.) {
+              float x = abs(vUv.x);
+              float rubber = 1. - smoothstep(.7, 3.1, abs(x - 4.1));
+              float grain = atcNoise(vec2(vUv.x * 6., dot(w, vec2(.023, .017))));
+              float deposit = rubber * (.12 + (-vUv.y - 1.) * (.13 + .48 * grain));
+              // Parallel paving passes leave faint longitudinal joins.
+              float seam = abs(fract(vUv.x / 5. + .5) - .5) * 5.;
+              float joint = (1. - smoothstep(.015, .07, seam)) * (1. - smoothstep(.035, .12, px));
+              tone *= 1. - nearRoad * deposit - .18 * joint;
+              atcSmooth += .32 * deposit * nearRoad;
+            }
             float wear = vUv.y * nearRoad;
             if (wear > 0.004) {
               float l = fract((vUv.x - 0.25) * 16.0) - 0.5;
@@ -650,7 +663,8 @@ export function surfaceMaterial() {
               drift = (.016 + .55 * smoothstep(.42, .69, grit)) * mix(1., tyre, step(.004, vUv.y));
               drift = mix(drift,.8+.19*field.g,gutter);
             }
-            if (materialId == 11.) drift = 0.;
+            // Ploughed runways and taxiways still take rain and reflections.
+            if (materialId == 11. || (materialId == 6. && vUv.y < -.25)) drift = 0.;
             if (stoneK > .001) {
               float cleared = smoothstep(1.9, 2.85, abs(pavingST.y) + .72*(field.r-.5));
               float footpath = smoothstep(.5, 1.32, abs(abs(pavingST.y)-5.8));
@@ -662,6 +676,7 @@ export function surfaceMaterial() {
               snowK *= 1.-.63*bootPrint((cameraPosition-vViewPosition*mat3(viewMatrix)).xz);
             float paved = step(5.5, materialId);
             float puddle = smoothstep(.54, .69, field.r + .18 * (uWeather.y - .8) + .075*gutter);
+            if (materialId == 6. && vUv.y < -.25) puddle *= .48;
             wetK = paved * cover * (1. - snowK) * uWeather.y * (.54 + .46 * puddle);
             filmK = wetK * puddle * smoothstep(.96, .998, up);
             if (stoneK > .01 && filmK > .05 && length(vViewPosition)<21.) {

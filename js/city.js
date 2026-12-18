@@ -1,3 +1,4 @@
+import { airPavement, beyondThreshold } from './airfield-paving.js';
 import { streetDetail } from './street-detail.js';
 // ---- CityWorld: streams the city in around the player, answers collision ----
 // The whole of Pardubice is ~3.5 MB of footprints and polylines; only the
@@ -1422,7 +1423,7 @@ export class CityWorld {
         for (const list of [cell.roads, cell.rails, cell.barriers]) {
           for (const f of list ?? []) {
             const hk = f._home;
-            if (hk && this._detail.get(hk) !== 'full') needed.add(hk);
+            if (!f._runway && hk && this._detail.get(hk) !== 'full') needed.add(hk);
           }
         }
       }
@@ -1807,12 +1808,13 @@ export class CityWorld {
     levels.reset(near, rise);
     let shoulder = -Infinity;
     for (const r of cell.roads) {
-      if (!r.d) continue;
+      if (!r.d && !airPavement(r)) continue;
+      if (r._runway && beyondThreshold(r, x, z)) continue;
       const half = r.w / 2 + 0.35;               // a wheel just off the kerb still rides the kerb
       // A kerbed street is wider than its carriageway: the pavement beside it
       // is a surface a wheel can be put on, 12 cm up, and a bus lay-by is
       // carriageway the centreline's width does not know about.
-      const vg = r.br ? null : streetOf(r);
+      const vg = r.br || !r.d ? null : streetOf(r);
       const reach = half + (vg ? VERGE_REACH : 0.6) + (r._bays ? BAY_W : 0);
       const bb = lineBB(r);
       if (x < bb[0] - reach || x > bb[2] + reach || z < bb[1] - reach || z > bb[3] + reach) continue;
@@ -1958,6 +1960,7 @@ export class CityWorld {
       // (not a quay flight's OSM line or a stub into it: its slab is not
       // drawn, the stone steps are, and they are offered below)
       if (!r.d && isQuayStairWay(r)) continue;
+      if (r._runway && beyondThreshold(r, x, z)) continue;
       // Bridges, yes — but ALSO embanked ordinary roads: a levelled deck may
       // ride up to GRADE_FILL above the terrain, and feet that only knew the
       // terrain sank into it to the knees on a fill and to the neck on a big
@@ -1969,7 +1972,7 @@ export class CityWorld {
       if (x < bb[0] - reach || x > bb[2] + reach || z < bb[1] - reach || z > bb[3] + reach) continue;
       // (the verge and its pull are asked of the NEAREST segment only: see surfaceY)
       const half = r.w / 2;
-      if (br || !r.d) {
+      if (br || (!r.d && !airPavement(r))) {
         // Two stretches of one footway or bridge can pass above each other.
         const segs = roadSegs(r);
         const strip = br ? half + 1.5 : half + 0.12;
@@ -1979,7 +1982,7 @@ export class CityWorld {
           const d = distPointToSegment(x, z, ax, az, ax + segs[i + 2], az + segs[i + 3], _closest);
           if (d >= strip) continue;
           const along = segs[i + 5] + _closest.t * segs[i + 4];
-          if (br) { levels.add(bridgeDeckHeight(r, along, this.terrain) + (r.d ? LAYER_Y.road : 0)); continue; }
+          if (br) { levels.add(bridgeDeckHeight(r, along, this.terrain) + (r.d || airPavement(r) ? LAYER_Y.road : 0)); continue; }
           const gy = roadGradeY(r, along, this.terrain);
           if (gy != null && gy + LAYER_Y.footway > footOwn) {
             footOwn = gy + LAYER_Y.footway; fcx = _closest.x; fcz = _closest.z;
