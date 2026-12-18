@@ -1,3 +1,4 @@
+import { daylight, avenueSun } from './miru-material.js';
 import { climate } from './climate.js';
 // ---- Post-processing stack (AO + canopy shade + god rays + bloom + composite) ----
 // The scene renders to an offscreen MSAA HALF-FLOAT target that also captures
@@ -151,6 +152,7 @@ const COMPOSITE_FRAG = /* glsl */`
   uniform bool useBloom;
   uniform bool useRays;
   uniform bool useFXAA;
+  uniform vec4 uAvenue;
   uniform float uExposure;        // renderer.toneMappingExposure
   uniform vec3  uGradeLift;       // colour pushed into the shadows
   uniform vec3  uGradeGain;       // colour multiplied into the highlights
@@ -287,7 +289,28 @@ const COMPOSITE_FRAG = /* glsl */`
     // occlusion upsample, street light)
     float sceneD = 1.0;
     bool hasFilm = uStreetWet > .35 && surface.a > 1.26;
-    if (useAO || useLamp || hasFilm) sceneD = texture2D(tDepth, vUv).x;
+    if (useAO || useLamp || hasFilm || uAvenue.x > .001) sceneD = texture2D(tDepth, vUv).x;
+    vec3 world = vec3(0.);
+    if (useLamp || uAvenue.x>.001) world = worldAt(sceneD);
+    if (uAvenue.x>.001 && sceneD<.99999) {
+      float dist = atcViewDepth(sceneD);
+      // Gentle circle of confusion outside the street's focus range.
+      float blur = max(1.-smoothstep(.7,2.4,dist),smoothstep(41.,126.,dist));
+      if (blur>.05 && uAvenue.x>.77) {
+        vec2 d = texel*(.66+.8*blur);
+        vec3 sum = texture2D(tScene,vUv+d).rgb + texture2D(tScene,vUv-d).rgb
+          + texture2D(tScene,vUv+vec2(d.x,-d.y)).rgb + texture2D(tScene,vUv+vec2(-d.x,d.y)).rgb;
+        c = mix(c,sum*.25,.57*blur*uAvenue.x);
+      }
+      vec3 p = world;
+      // Cloud shadows cross buildings and the wet ground together.
+      float shade = sin(dot(p.xz,vec2(.036,.024))+uAvenue.y*.115)
+        + .43*sin(dot(p.xz,vec2(-.047,.063))+uAvenue.y*.083);
+      c *= 1.-uAvenue.x*uAvenue.z*(.06+.14*uAvenue.w)*smoothstep(.09,1.3,shade);
+      float mist = uAvenue.x*uAvenue.z * (.085+.26*uAvenue.w)
+        * smoothstep(13.,124.,dist)*(1.-smoothstep(2.,25.,p.y-uCamPos.y));
+      c = mix(c,vec3(.48,.52,.56),mist);
+    }
     if (hasFilm && sceneD < .9999) c = puddle(c, sceneD, min(surface.a - 1., 1.));
     // Street light is worked out from the frame BEFORE any screen-space shade
     // (the shade under a crown is the sun's, and a lamp stands under the crown)
@@ -297,7 +320,6 @@ const COMPOSITE_FRAG = /* glsl */`
     // they stay outside that one).
     vec3 lamp = vec3(0.0);
     if (useLamp) {
-      vec3 world = worldAt(sceneD);
       vec3 wdx = dFdx(world), wdy = dFdy(world);
       if (sceneD < 0.9999) lamp = lampLight(c, world, wdx, wdy, world - uCamPos, uCamPos.y);
     }
@@ -308,6 +330,7 @@ const COMPOSITE_FRAG = /* glsl */`
       ao = max(ao, aoFloor);                       // deepest allowed darkening
       // shade pools under tree crowns and deepens where many crowns overlap
       float occl = ao * ac.y;
+      occl *= 1.-uAvenue.x*clamp((1.-ac.x)*.42,0.,.26);
       // spare near-white highlights so speculars don't get gouged
       float hl = smoothstep(0.9, 1.0, dot(c, LUMA));
       float f = mix(occl, 1.0, hl);
@@ -351,6 +374,11 @@ const COMPOSITE_FRAG = /* glsl */`
     }
     // ---- the look: one tone curve, then a light grade --------------------
     c = aces(max(c, 0.0));
+    if (uAvenue.x>.001) {
+      float l = dot(c,LUMA);
+      vec3 film = mix(vec3(l),c,.86) * vec3(1.03,1.01,.975);
+      c = mix(c,film,uAvenue.x*uAvenue.z);
+    }
     // A split tone, in display-linear light after the curve so it cannot push
     // anything back over white: shadows lean one way, highlights the other.
     // main.js feeds the two colours from the sun's height (cool shade and warm
@@ -466,6 +494,7 @@ export class PostFX {
       uCamPos: { value: new THREE.Vector3() }, uFogWall: { value: new THREE.Vector2(600, 900) },
       ...airFogUniforms(),
       useBloom: { value: false }, useRays: { value: false }, useFXAA: { value: false },
+      uAvenue: { value: new THREE.Vector4() },
       uExposure: { value: 1 },
       uGradeLift: { value: new THREE.Color(0, 0, 0) },
       uGradeGain: { value: new THREE.Color(1, 1, 1) },
@@ -677,7 +706,8 @@ export class PostFX {
         }
       }
     }
-    if (c.useLamp.value || climate.wet > .35) {
+    c.uAvenue.value.set(daylight.value, avenueSun.time, avenueSun.day, Math.max(climate.cloud,climate.fog));
+    if (c.useLamp.value || climate.wet > .35 || daylight.value > .001) {
       c.uInvProj.value.copy(camera.projectionMatrixInverse);
       c.uCamWorld.value.copy(camera.matrixWorld);
       c.uCamPos.value.setFromMatrixPosition(camera.matrixWorld);

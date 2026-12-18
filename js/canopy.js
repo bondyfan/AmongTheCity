@@ -1,3 +1,4 @@
+import { fetchGrid, pruneGrids } from './mapgrid.js';
 // ---- Canopy: how tall the thing standing here is ----
 // The trees in this world grew inside OSM landuse polygons, and OSM's landuse
 // is nothing like as complete as its buildings: measured over two full 4.8 km
@@ -51,6 +52,7 @@ export class Canopy {
    * rather than a hole.
    */
   ensure(x, z, reach = 2000) {
+    if (this.gridDir) pruneGrids(this,x,z,reach);
     const T = this.tile;
     const t0x = Math.floor((x - reach) / T), t1x = Math.floor((x + reach) / T);
     const t0z = Math.floor((z - reach) / T), t1z = Math.floor((z + reach) / T);
@@ -58,9 +60,10 @@ export class Canopy {
       for (let tz = t0z; tz <= t1z; tz++) {
         const key = tx + ',' + tz;
         if (this.grids.has(key) || this._pending.has(key)) continue;
+        if (this.hasGrid && !this.hasGrid(key)) continue;
         this._pending.add(key);
-        fetch(CANOPY_URL(tx, tz))
-          .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error('HTTP ' + r.status))))
+        (this.gridDir ? fetchGrid(this.gridDir, 'canopy', tx, tz, this.n) : fetch(CANOPY_URL(tx, tz))
+          .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error('HTTP ' + r.status)))))
           .then((ab) => {
             const want = this.n * this.n;
             if (ab.byteLength < want) throw new Error(`short: ${ab.byteLength} < ${want}`);

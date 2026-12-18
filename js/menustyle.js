@@ -145,6 +145,12 @@ export const MENU_CSS = `
 /* where the game begins: two places on one pill, the picked one lit */
 .atc-place { display: flex; align-items: center; gap: 10px; margin: 2px 0 8px; }
 .atc-place-label { flex: none; font-size: 11px; letter-spacing: 2.5px; text-transform: uppercase; color: #c9b9a4; margin-left: 4px; }
+.atc-place-cities {
+  flex: 1; min-width: 0; border-radius: 12px; color: #fff3e0; color-scheme: dark;
+  background: #302f31; border: 1px solid rgba(255,255,255,.19);
+  font: inherit; font-size: 15px; font-weight: 600; padding: 9px 14px; cursor: pointer;
+}
+.atc-place-cities:focus-visible { outline: 2px solid #ffc27a; outline-offset: 2px; }
 .atc-place-pill { flex: 1; display: flex; padding: 3px; border-radius: 999px;
   background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14); }
 .atc-place-opt {
@@ -179,6 +185,11 @@ export const MENU_CSS = `
   .atc-menu-title { font-size: clamp(24px, 8.6vw, 60px); letter-spacing: 1px; }
   .atc-menu-sub { margin-bottom: 22px; }
   .atc-menu-inner { padding-bottom: 56px; }
+}
+@media (max-height: 730px) {
+  #atc-menu { overflow-y: auto; touch-action: pan-y; }
+  .atc-menu-inner { height: auto; min-height: 100%; padding: 48px 12px 20px; }
+  .atc-menu-foot { position: relative; bottom: auto; padding: 0 15px 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
   #atc-menu *, #atc-menu *::before, #atc-menu *::after { animation: none !important; transition: none !important; }

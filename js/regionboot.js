@@ -7,11 +7,11 @@
 //
 // Pure apart from what regions.js reads (the URL, sessionStorage once).
 
-import { region, arrival, spawnPose, dataUrl } from './regions.js';
+import { region, arrival, spawnPose, mapUrl } from './regions.js';
 import { ROUTES } from './flight-trip.js';
 
 /** The URL of the live region's tile manifest. */
-export const manifestUrl = () => dataUrl('manifest.json');
+export const manifestUrl = () => mapUrl('manifest');
 
 /** May this region fall back to the single-file Pardubice of old? Only the
  *  Czech world: Mahé booting into Pardubice would be a silent teleport. */

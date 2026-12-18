@@ -45,7 +45,10 @@ import { ATLAS, mergedBodies } from './carmerge.js';
 import { BODY_U } from './carbodymat.js';
 import { dressCar, bindCar, setCarState, carMergeOn, sweepCarMats } from './carmesh.js';
 import { mix32, pickColor, lookFromSeed, seedAt } from './carlook.js';
-import { seatParts, benchParts, wheelParts, cabinVariant, SEATS } from './cabinkit.js';
+import { seatX as seatedX } from './seating.js';
+import { buildDashboard, dashboardMaterial } from './dashboard.js';
+import { makeInstruments } from './instruments.js';
+import { seatParts, benchParts, cabinVariant, SEATS } from './cabinkit.js';
 import { setCabinLookup } from './carglass.js';
 import { hookScene, setCarInstancing, carInstancingOn, carInstanceStats } from './carinstances.js';
 import { attachTrailer, updateTrailer, updateBlink } from './semitrailer.js';   // round 8: the articulated lorry, indicators
@@ -109,8 +112,6 @@ function emitVehicleEvent(type, data) {
 // tail clusters and the fallback sky follow it). The one-draw body material
 // (js/carbodymat.js) reads the same three objects through getters, so the
 // handle still reaches every car whichever way it is drawn.
-// chrome for the CABIN only (the interior is Lambert and unlit by design)
-const chromeMat = new THREE.MeshLambertMaterial({ color: 0xd4dae2 });
 export const lampMats = { head: headMat, tail: tailMat, brake: brakeMat, night: carNight };
 export { carNight };
 
@@ -266,6 +267,9 @@ function drawPlate(kind, hex) {      // (hex: any number the text is hashed from
 // depend on the colour: a kind has PLATES of them, and a car takes the one its
 // colour and look hash to. Bounded by kinds x PLATES, whatever the palette.
 const PLATES = 6;
+function tailLettering(brand) {
+  return brand === 'skoda' ? 'ŠKODA' : brand === 'tesla' ? 'TESLA' : '';
+}
 const _decals = new Map();
 function decalTexFor(kind, colorHex, look = 0) {
   const hex = mix32((colorHex >>> 0) ^ Math.imul((look | 0) + 1, 0x9e3779b1)) % PLATES;
@@ -276,7 +280,18 @@ function decalTexFor(kind, colorHex, look = 0) {
   cv.width = ATLAS.w; cv.height = ATLAS.h;
   const x = cv.getContext('2d');
   const brand = KIND[kind]?.brand;
-  if (brand) x.drawImage(drawBadge(brand), 0, 0, ATLAS.w, ATLAS.h - 64);
+  const letters = tailLettering(brand);
+  if (brand) x.drawImage(drawBadge(brand), 0, 0, ATLAS.w, letters ? 88 : ATLAS.h - 64);
+  if (letters) {
+    // The rear wordmark shares the badge's atlas slot. The two UV
+    // windows have their own gutters so the front badge stays clean.
+    x.font = '800 27px system-ui'; x.textAlign = 'center';
+    x.strokeStyle = '#13171d'; x.lineWidth = 3; x.fillStyle = '#f2f5f8';
+    for (let i=0; i<letters.length; i++) {
+      x.strokeText(letters[i], 32+i*48, 119);
+      x.fillText(letters[i], 32+i*48, 119);
+    }
+  }
   x.drawImage(drawPlate(kind, hex), 0, ATLAS.h - 56, 256, 56);
   t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace;
@@ -1050,7 +1065,19 @@ function badgeGeo(K, S, style) {
     if (!spec) continue;
     const y = (rear ? style.badgeRy : style.badgeFy) ?? spec.y;
     const p = S.facePoint(y, rear);
-    if (p) list.push(decalQuad(spec.size, spec.size, 0, y, p.z, p.ny, p.nz, rear, 0.011));
+    if (!p) continue;
+    const split = tailLettering(K.brand);
+    const word = rear && split;
+    const panel = decalQuad(word ? .525 : spec.size, word ? .068 : spec.size,
+      0, y, p.z, p.ny, p.nz, rear, .012);
+    if (split) {
+      const uv = panel.attributes.uv;
+      for (let i=0; i<uv.count; i++) {
+        const v = uv.getY(i);
+        uv.setY(i, word ? v*.25 : .3125 + v*.6875);
+      }
+    }
+    list.push(panel);
   }
   return mergeDecals(list);
 }
@@ -1345,6 +1372,12 @@ export class Vehicles {
       // heading (the traffic AI, the net layer) notices.
       m.rotation.order = 'YXZ';
       m.rotation.set(car._gp ?? 0, car.heading, car._gr ?? 0);
+      const cabin = m.userData.cabin?.userData;
+      if (cabin) {
+        const angle = -(car.steer || 0) * 11;
+        cabin.steering.rotation.z = angle;
+        if (cabin.badge) cabin.badge.rotation.z = angle;
+      }
       const spin = car.speed * dt / m.userData.wheelR;
       for (let i = 0; i < 4; i++) {
         const w = car.wheels[i];
@@ -2240,25 +2273,11 @@ const EYE_BROW = 0.12;   // rail: never sink below the doorline into the trim
 // where the visible rider's head is, so a remote passenger looks out of the
 // face other players can see.
 //
-// The clamps are rails, not tuning — no kind reaches either today (tightest
-// headroom is the BMW's 0.35 m, smallest brow margin the Tesla's 0.17 m), but
-// a future roofline edit in KIND must shove the camera out of the headliner
-// rather than let it render from inside the roof.
-//
-// Checked against all eight rosters — eye Y / clearance under the roof at the
-// seat's own z / gap to the windscreen measured AT eye level:
-//   tesla   1.00 / 0.41 / 0.68     bmw    1.03 / 0.35 / 0.61
-//   fabia   1.03 / 0.39 / 0.62     merc   1.06 / 0.37 / 0.62
-//   octavia 1.07 / 0.37 / 0.63     van    1.22 / 0.72 / 0.73
-//   truck   1.76 / 0.75 /  —       bus    2.05 / 0.92 /  —
-// Truck and bus have no greenhouse loft; their screens are glass boxes over
-// in DETAIL, and both eye points land inside those bands (truck screen spans
-// 1.50–2.30, bus glazing 1.45–2.40) high up and a metre behind the glass, as
-// a cab-over should feel. Sideways the tightest case is the BMW at 0.08 m
-// from the door glass: the cabin is wider at eye height than at the roof
-// rail, which is where the tumblehome bites.
 export function eyeAnchor(car, i = 0) {
   const a = seatAnchor(car, i);
+  // Boarding targets the door side of a seat. The player's shoulders and
+  // eyes belong further inboard (the same fit as player.js bodySeat).
+  a.x = seatedX(a.x);
   const K = kindOf(car.kind), g = K.green;
   let y = a.y + EYE_SIT;
   if (g) {
@@ -2315,9 +2334,6 @@ const trimMat = new THREE.MeshLambertMaterial({ color: 0x33373e, emissive: 0x151
 const linerMat = new THREE.MeshLambertMaterial({ color: 0x767c84, emissive: 0x2b3037 });
 const seatMat = new THREE.MeshLambertMaterial({ color: 0x424650, emissive: 0x17191e });
 const rimMat = new THREE.MeshLambertMaterial({ color: 0x1a1c21, emissive: 0x0b0c0e });
-// the only bright thing in the cabin: cluster + centre screen, lit like a
-// screen rather than shaded like plastic, so night driving has a face to it
-const screenMat = new THREE.MeshLambertMaterial({ color: 0x0c1a26, emissive: 0x2f6b9e, emissiveIntensity: 0.75, toneMapped: false });
 // upholstery: one Lambert per colour of js/cabinkit.js SEATS, made on first use
 const _seatMats = [];
 function seatMatFor(i) {
@@ -2326,7 +2342,7 @@ function seatMatFor(i) {
 }
 // name → material, in the order the meshes get added (one draw call each)
 const CABIN_MATS = [['trim', trimMat], ['liner', linerMat], ['seat', seatMat],
-  ['rim', rimMat], ['screen', screenMat], ['chrome', chromeMat]];
+  ['rim', rimMat]];
 
 const CAB_TRIM = 0.05;     // how far a panel sits inside the shell it lines
 const CAB_BELT = 0.42;     // cushion → dash top; seatAnchor's own cushion drop
@@ -2378,15 +2394,7 @@ function cabinSpec(kind) {
   // headliner: the LOWEST roof over the cabin's span, so a fastback's dropping
   // roofline can never push the flat plate out through the paint
   const linerY = spanMin(hdrZ, backZ, (z) => stationAt(roofSts, z, 2)) - 0.035;
-  // DOOR CARDS COME IN TWO TIERS, and the reason is the near plane. seatAnchor
-  // parks the eye at ±0.35·wid, which on an Octavia is 0.63 m out — and at the
-  // BELTLINE the hull has already tucked its shoulder in to 0.76 m, so a
-  // single card up there would sit 7 cm from the eyeball: closer than FP_NEAR,
-  // clipped into a hole, and filling the screen at full head-turn anyway.
-  // The card proper therefore stops at the DOORLINE (hull.yB — the window
-  // sill), where the ring is still at full width and the panel lands ~0.39 m
-  // from the eye, comfortably solid. Only a thin sill strip carries on up to
-  // the glass, and only that strip is ever near-plane fragile.
+  // The door card follows the wider sill below the glass.
   const sillY = Math.min(beltY, spanMin(cowlZ, backZ, (z) => {
     const lo = stationAt(sts, z, 1);
     return lo + (stationAt(sts, z, 2) - lo) * K.hull.yB;
@@ -2414,7 +2422,7 @@ function cabinSpec(kind) {
     iwF: Math.min(g ? g.baseW * half : Infinity, hullHalfAt(K, cowlZ, beltY)) - CAB_TRIM,
     iwR: Math.min(g ? g.baseW * half : Infinity, hullHalfAt(K, backZ, beltY)) - CAB_TRIM,
     iwT: (g ? g.topW * half : spanMin(hdrZ, backZ, (z) => hullHalfAt(K, z, linerY))) - CAB_TRIM,
-    pillarX: topX - 0.065,
+    pillarX: topX - (g ? .011 : .065),
     bpillarX: topX - 0.065,
     // Stations 2 and 3 bracket the narrow 'pp' segment — the B-pillar — but
     // only on the SIX-station saloons. The van's greenhouse has four, so 2/3
@@ -2428,11 +2436,11 @@ function cabinSpec(kind) {
     // the floor pan never dips below the hull's own underside anywhere it
     // spans: a low-slung sedan would otherwise carpet the tarmac
     floorY: floor0,
-    seatX: Math.abs(seat.x), seatZ: seat.z, eyeY: eye.y,
-    wheelZ, wheelY: beltY - (g ? 0.13 : 0.17),
+    seatX: Math.abs(eye.x), seatZ: seat.z, eyeY: eye.y,
+    wheelZ, wheelY: beltY - (g ? 0.098 : 0.17),
     wheelR: clamp(K.wid * 0.10, 0.165, 0.25),
     rake: g ? 0.38 : 1.02,
-    dashZ: Math.max(wheelZ - 0.13, cowlZ + 0.16),  // the fascia facing the driver
+    dashZ: Math.max(wheelZ - 0.223, cowlZ + 0.098),  // the fascia facing the driver
     sw: Math.min(0.50, ((g ? g.baseW * half : hullHalfAt(K, seat.z, beltY)) - CAB_TRIM) * 0.62),
     nSeats: g && !g.capEnd ? 4 : 2,     // the van's bulkhead ends its cab
     bulkhead: !g || !!g.capEnd,
@@ -2465,19 +2473,25 @@ function seatFit(K, g, ax, z, cy, w) {
   const sgn = ax < 0 ? -1 : 1;
   const shoulder = wallAt(K, g, z, cy + 0.56) - 0.03;
   const hw = Math.min(w / 2, shoulder * 0.48);
-  return { x: sgn * Math.min(Math.abs(ax), Math.max(0.12, shoulder - hw)), ww: hw * 2 };
+  return { x: sgn * Math.min(Math.abs(seatedX(ax)), Math.max(0.12, shoulder - hw)), ww: hw * 2 };
 }
 
 // The whole interior for one kind, merged per material — a cabin is six meshes
 // plus the wheel badge, and it is built at most once per kind for the lifetime
 // of the tab (cached beside the exterior geometry in _geo).
+function wheelCentre(s) {
+  const tube = Math.max(0.017, s.wheelR * 0.095);
+  return -Math.min(s.seatX, Math.max(0.12, wallAt(s.K, s.K.green, s.wheelZ,
+    s.wheelY + s.wheelR * Math.cos(s.rake) * 0.55) - 0.03 - s.wheelR - tube));
+}
+
 function buildCabin(kind, wheelType = 0) {
   const s = cabinSpec(kind);
   // doorL / doorR: the two FRONT door cards, meshes of their own so that an
   // open door (js/cardoor.js) can take its card with it
-  const d = { trim: [], liner: [], seat: [], rim: [], screen: [], chrome: [], doorL: [], doorR: [] };
+  const d = { trim: [], liner: [], seat: [], rim: [], doorL: [], doorR: [] };
   const { beltY, cowlZ, hdrZ, scrY, roofY, backZ, linerY, iwF, iwR, iwT, dw, dwHi,
-    sillY, floorY, seatX, seatZ, wheelY, wheelZ, wheelR, rake, dashZ, sw } = s;
+    sillY, floorY, seatZ, wheelY, wheelZ, wheelR, rake, dashZ, sw } = s;
   // each panel's own half-thickness has to clear the shell too
   const cardX = dw - 0.023, sillX = dwHi - 0.023, cardL = backZ - cowlZ - 0.10;
 
@@ -2500,48 +2514,25 @@ function buildCabin(kind, wheelType = 0) {
     }
     // armrest, a pull handle above it and a speaker grille low in the door
     const al = Math.min(0.60, czM - cz0 - 0.2);
+    B(door, .087, .035, czM - cz0, sg*(sillX - .016), beltY - .02, (cz0 + czM)/2);
     B(door, 0.085, 0.055, al, sg * (cardX - 0.05), sillY - 0.10, seatZ - 0.05);
     B(door, 0.03, 0.03, 0.16, sg * (cardX - 0.035), sillY - 0.045, seatZ - 0.12);
     B(door, 0.02, 0.14, 0.20, sg * (cardX - 0.028), floorY + 0.20, seatZ - 0.30);
   }
 
-  // ---- dashboard ----------------------------------------------------------
-  // NOTHING here rises above the beltline. At the cowl station the greenhouse
-  // ring is only a few centimetres tall (0.87 → 0.90 on an Octavia), so an
-  // instrument hood standing proud of the dash pokes straight out through the
-  // scuttle. The cluster therefore lives BEHIND the slab, on the face the
-  // driver actually looks at, under a lip that overhangs it.
-  B(d.trim, iwF * 2, 0.20, dashZ - cowlZ, 0, beltY - 0.10, (cowlZ + dashZ) / 2);
-  B(d.trim, iwF * 2, 0.035, 0.11, 0, beltY - 0.020, dashZ + 0.05);   // the lip
+  // A separate padded fascia leaves clearance between the glass and the rim.
   B(d.trim, iwF * 2, Math.max(0.12, beltY - 0.26 - floorY - 0.06), 0.05,
-    0, (floorY + 0.06 + beltY - 0.20) / 2, dashZ + 0.02);      // lower fascia
-  // the driver sits close to the door, so the cluster slides inboard until its
-  // outer edge clears the fascia
-  const inb = (w) => -Math.min(seatX, Math.max(0, iwF - w / 2));
-  B(d.screen, 0.36, 0.14, 0.014, inb(0.36), beltY - 0.105, dashZ + 0.055, 0, -0.34);
+    0, (floorY + 0.06 + beltY - 0.20) / 2, dashZ + 0.02);
   const cw = Math.min(0.34, iwF * 0.44);
-  B(d.screen, cw, cw * 0.60, 0.014, 0, beltY - 0.17, dashZ + 0.048, 0, -0.18);
-  pairB(d.chrome, 0.16, 0.028, 0.02, iwF * 0.62, beltY - 0.095, dashZ + 0.040);
 
   // ---- centre tunnel + shifter -------------------------------------------
   const conZ1 = seatZ + 0.42;
   if (conZ1 > dashZ + 0.1) {
     B(d.trim, cw, 0.24, conZ1 - dashZ, 0, floorY + 0.12, (dashZ + conZ1) / 2);
-    B(d.rim, 0.05, 0.16, 0.05, 0, floorY + 0.30, dashZ + 0.24);
+    if (kind !== 'tesla' && kind !== 'roadster') B(d.rim, 0.05, 0.16, 0.05, 0, floorY + 0.30, dashZ + 0.24);
   }
 
-  // ---- steering wheel: built flat in its own plane, then raked into place --
-  // A torus in the XY plane has its axis on +z; rotateX(−rake) tips that axis
-  // up and REARWARD, which is exactly where a driver's chest is.
-  // one of three designs (js/cabinkit.js): round, flat-bottomed, four-spoke
-  const wk = wheelParts(wheelType, wheelR), tube = wk.tube;
-  const parts = [...wk.rim, ...wk.pad];
-  // same inboard rule as the seat: on the wide-cabin kinds the rim would clip
-  // the door glass if it stayed square on an anchor meant for a head
-  const wx = -Math.min(seatX,
-    Math.max(0.12, wallAt(s.K, s.K.green, wheelZ,
-      wheelY + wheelR * Math.cos(rake) * 0.55) - 0.03 - wheelR - tube));
-  for (const p of parts) { p.rotateX(-rake); p.translate(wx, wheelY, wheelZ); d.rim.push(p); }
+  const wx = wheelCentre(s);
   // column: a stub between the wheel and the fascia, on the same axis
   const col = new THREE.CylinderGeometry(0.045, 0.055, 0.20, 8);
   col.rotateX(Math.PI / 2 - rake);
@@ -2552,29 +2543,33 @@ function buildCabin(kind, wheelType = 0) {
   // The pillar IS the windscreen's rake: it runs from the glass base at the
   // cowl to the roof at the header station, so every kind's own screen angle
   // falls out of KIND without a single per-car constant.
-  const dy = roofY - scrY, dz = hdrZ - cowlZ, prx = Math.atan2(dz, dy), pt = 0.07;
+  const dy = roofY - scrY, dz = hdrZ - cowlZ, prx = Math.atan2(dz, dy), pt = s.g ? .046 : .07;
   // Centring the prism ON the glass line would leave half of it OUTSIDE the
   // windscreen — a rotated box is also longer in y than its own length, since
   // half its thickness projects onto y as well. So: shorten it by its own
   // thickness, then push the whole thing along the screen's inward normal
   // (sin prx, −cos prx points outward) until it hangs entirely under the glass.
-  const pLen = Math.max(0.15, Math.hypot(dy, dz) - pt * 1.6), pOff = pt / 2 + 0.008;
+  const pLen = Math.max(0.15, Math.hypot(dy, dz) - pt * .55), pOff = pt / 2 + 0.008;
   // …and it LEANS IN with the glasshouse. The trim used to stand at the roof's
   // half width from top to bottom, which on a saloon is 18 cm inboard of where
   // the pillar actually meets the scuttle: a post rising out of the middle of
   // the dashboard, straight in front of a driver who sits this close to the
   // door. Foot at the glass base, head at the roof rail, like the pillar
   // outside it. Cab-over kinds have upright slab sides and keep the old post.
-  const pFoot = s.g ? Math.max(s.pillarX, iwF - 0.03) : s.pillarX;
+  const pFoot = s.g ? Math.max(s.pillarX, iwF + .017) : s.pillarX;
   const pLean = Math.atan2(pFoot - s.pillarX, Math.hypot(dy, dz));
   for (const sg of [-1, 1]) {
-    const pg = new THREE.BoxGeometry(0.06, pLen, pt);
+    const pg = new THREE.BoxGeometry(.046, pLen, pt);
     pg.rotateZ(sg * pLean);                 // +z rotation tips the head toward −x
     pg.rotateX(prx);
     pg.translate(sg * (pFoot + s.pillarX) / 2,
       (scrY + roofY) / 2 - Math.sin(prx) * pOff,
       (cowlZ + hdrZ) / 2 + Math.cos(prx) * pOff);
     d.trim.push(pg);
+    // Light fabric insert with a dark rubber reveal along the glass.
+    const inset = pg.clone();
+    inset.translate(-sg*.005, -.004, .005);
+    d.liner.push(inset);
   }
   B(d.trim, iwT * 2, 0.08, 0.16, 0, roofY - 0.055, hdrZ + 0.09);
   pairB(d.trim, 0.32, 0.022, 0.17, iwT * 0.50, roofY - 0.115, hdrZ + 0.17);
@@ -2609,15 +2604,15 @@ function buildCabin(kind, wheelType = 0) {
     benchParts(d.seat, d.trim, a.z, a.y, floorY, half, Math.min(roofAt(a.z + 0.34), roofAt(a.z + 0.42)));
   }
 
-  const out = {};
+  const out = buildDashboard(s, wheelType, wx);
   for (const [key] of CABIN_MATS) out[key] = d[key].length ? mergeGeoms(d[key]) : null;
   out.doorL = d.doorL.length ? mergeGeoms(d.doorL) : null;
   out.doorR = d.doorR.length ? mergeGeoms(d.doorR) : null;
   // the marque on the wheel boss, reusing the cached badge texture the nose
-  // already wears — one extra draw call, and the only colour in the cabin
+  // already wears
   const K = KIND[kind] ?? KIND.octavia;
   out.badge = K.brand ? {
-    brand: K.brand, size: wheelR * 0.46, rx: -rake,
+    brand: K.brand, size: wheelR * 0.32, rx: -rake,
     x: wx, y: wheelY + Math.sin(rake) * 0.034, z: wheelZ + Math.cos(rake) * 0.034,
   } : null;
   out.spec = s;
@@ -2626,12 +2621,8 @@ function buildCabin(kind, wheelType = 0) {
 
 // ---- attachCabin(car) → THREE.Group | null -------------------------------
 // Grafts the interior onto ONE car and returns the group (idempotent: calling
-// it twice hands back the same group). Geometry is cached per kind beside the
-// exterior set in _geo, so the second time the player gets into an Octavia
-// nothing is built at all. Safe to call on a car whose mesh has already been
-// removed from the scene — the graft goes onto car.mesh either way and dies
-// with it. Nothing here allocates a geometry or a material per CAR, so
-// detachCabin() has nothing to dispose.
+// it twice hands back the same group). The geometry is shared per kind
+// and wheel variant. Only the live instrument texture belongs to this ride.
 export function attachCabin(car) {
   const group = car?.mesh;
   if (!group) return null;
@@ -2662,9 +2653,17 @@ export function attachCabin(car) {
     g.add(m);
     return m;
   });
+  const steering = new THREE.Mesh(cab.steering, dashboardMaterial);
+  steering.rotation.x = -cab.spec.rake;
+  steering.position.set(cab.wx, cab.spec.wheelY, cab.spec.wheelZ);
+  const panel = makeInstruments(cab.instruments, car);
+  g.userData.panel = panel;
+  g.userData.steering = steering;
+  g.add(new THREE.Mesh(cab.fascia, dashboardMaterial), steering, panel.mesh);
   if (cab.badge) {
     const b = cab.badge;
     const m = new THREE.Mesh(planeGeoFor(b.size, b.size), badgeMatFor(b.brand));
+    g.userData.badge = m;
     m.rotation.x = b.rx;
     m.position.set(b.x, b.y, b.z);
     g.add(m);
@@ -2681,6 +2680,7 @@ export function attachCabin(car) {
 export function detachCabin(car) {
   const group = car?.mesh, cab = group?.userData.cabin;
   if (!cab) return false;
+  cab.userData.panel.dispose();
   group.remove(cab);
   group.userData.cabin = null;
   return true;
@@ -2707,9 +2707,7 @@ function cabinGlass(kind, hex) {
   if (!K || !K.green) return null;
   const s = cabinSpec(kind), v = cabinVariant(kind, hex ?? 0);
   const a = seatAnchor({ kind }, 0), f = seatFit(K, K.green, a.x, a.z, a.y, s.sw);
-  const tube = Math.max(0.017, s.wheelR * 0.095);
-  const wx = -Math.min(s.seatX, Math.max(0.12, wallAt(K, K.green, s.wheelZ,
-    s.wheelY + s.wheelR * Math.cos(s.rake) * 0.55) - 0.03 - s.wheelR - tube));
+  const wx = wheelCentre(s);
   let rear = 0;
   if (s.nSeats > 2) {
     const r = seatAnchor({ kind }, 2);

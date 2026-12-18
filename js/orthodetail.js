@@ -1,3 +1,4 @@
+import { streetScans } from './miru-material.js';
 import { weatherGround } from './weather-material.js';
 // ---- the aerial photograph, seen from the ground --------------------------
 // The ČÚZK orthophoto is 20 cm a pixel, which is superb from a rooftop and a
@@ -166,6 +167,7 @@ export function orthoDetail(mat) {
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vGroundXZ = atcWrapXZ(transformed);
         vGroundY = (modelMatrix * vec4(transformed, 1.0)).y;`);
+    streetScans(shader, true);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform sampler2DArray uDetailAlb;
@@ -174,7 +176,13 @@ export function orthoDetail(mat) {
         varying vec2 vGroundXZ;
         varying float vGroundY;
         ${NOISE_GLSL}`)
-      .replace('#include <map_fragment>', frag)
+      .replace('#include <map_fragment>', frag + `
+        if (uMiru > .001) {
+          vec2 pos = (cameraPosition - vViewPosition * mat3(viewMatrix)).xz;
+          vec2 st = miruST(pos);
+          float k = miruZone(st)*uMiru;
+          if (k > .001) diffuseColor.rgb = mix(diffuseColor.rgb, granite(st,st/vec2(4.65,3.34))*(1.-.4*uWeather.y), k*(1.-uWeather.x));
+        }`)
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + nrm);
   };
   // every supertile shares the one program (per USE_MAP variant)

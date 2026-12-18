@@ -41,6 +41,9 @@
 // signBg/signFg (the wordmark contract), goods (shelf stock), balcony
 // (panelák balcony pieces) and french (novostavba window rails).
 
+import { panelSlab, panelStairs } from './panel-structure.js';
+import { streetEdges, dressEdge, dressWindow } from './czech-fronts.js';
+import { styleSeed, district, OLD, shoppingStreet } from './czech-districts.js';
 import { pointInPolygon, polygonArea, distPointToSegment } from './geo.js';
 import { INTERIOR, ROOF_DARKEN, WALL_AO } from './config.js';
 import { planToWorld } from './interiors.js';
@@ -166,10 +169,9 @@ function nearYard(holes, x, z, m) {
 
 // ---- emit helpers --------------------------------------------------------
 
-let _seq = 0;   // per-build piece counter, feeds the colour jitter salt
-
 function push(out, x, y, z, hx, hy, hz, yaw, col, kind, weak, kLo, kHi) {
-  const s = ++_seq;
+  // Each generator owns its list, even when other buildings load between rows.
+  const s = ++out._seq;
   const lo = kLo ?? 0.9, hi = kHi ?? 1.06;
   const p = {
     x, y, z, hx, hy, hz, yaw, col, kind, weak: !!weak,
@@ -223,7 +225,7 @@ function emitWall(out, plan, w, fy, thick, col, kind, panelW, weak, doorH) {
       planToWorld(plan.fr, u, v, _w);
       // half the panel length: a partition may reach right up to the outer
       // wall, but never through it
-      if (!test(_w.x, _w.z, pw * 0.5)) continue;
+      if (!test(_w.x, _w.z, plan.block ? .06 : pw * 0.5)) continue;
       push(out, _w.x, fy + (yB + yT) / 2, _w.z,
         pw / 2, (yT - yB) / 2, thick / 2, yaw, col, kind, weak);
     }
@@ -250,6 +252,10 @@ function emitSlab(out, plan, top, voids, tile, col, kind, dark, split, thick) {
 // fits inside the outline, and that one call was up to 24 ms of the 120 a
 // department store's rooms cost. See interiorPiecesGen for who stops here.
 function* emitSlabGen(out, plan, top, voids, tile, col, kind, dark, split, thick) {
+  if (plan.block && kind !== 'roof') {
+    yield* panelSlab(out, plan, top, voids, tile, col, kind, thick ?? I.slabT, push);
+    return;
+  }
   const fr = plan.fr, test = plan._foot;
   const kLo = (dark ?? 1) * 0.86, kHi = (dark ?? 1) * 1.05;
   const nu = Math.max(1, Math.ceil((fr.hu * 2) / tile));
@@ -308,7 +314,7 @@ function* emitSlabGen(out, plan, top, voids, tile, col, kind, dark, split, thick
         emit(cu, cv2, su / 2, sv / 2);
       }
     }
-    const seq = _seq; yield; _seq = seq;
+    yield;
   }
 }
 
@@ -376,7 +382,7 @@ function* emitPerimeterGen(out, plan, fi, leaf) {
   const roles = leaf === 'ext' ? edgeRoles(ring, rows, ent?.i) : null;
 
   for (let ei = 0; ei < ring.length; ei++) {
-    if (ei) { const seq = _seq; yield; _seq = seq; }
+    if (ei) yield;
     const a = ring[ei], b = ring[(ei + 1) % ring.length];
     const dx = b[0] - a[0], dz = b[1] - a[1];
     const L = Math.hypot(dx, dz);
@@ -393,8 +399,22 @@ function* emitPerimeterGen(out, plan, fi, leaf) {
     const n = Math.max(1, Math.round(L / panelW));
     const pw = L / n;
     // where the street door sits along THIS edge, in metres from a
-    const door = (ent && ent.i === ei && fi === 0)
-      ? { c: L * ent.t, w: ent.w } : null;
+    const primaryDoor = (ent && ent.i === ei && fi === 0)
+      ? { c: L * ent.t, w: ent.w, h: fy-plan.y0+I.entryH } : null;
+    const secondary = primaryDoor && plan.block?.entrances.slice(1).map(e => ({ ...primaryDoor, c:L*e.t }));
+    // Limit trim per elevation and floor. All pieces join the existing
+    // batch and are weak so they never support a damaged building.
+    const detail = leaf === 'ext' && streetEdges(plan, rows)?.has(ei);
+    let eBudget = plan._sq && !fi ? 56 : 36;
+    const trim = (u, y, w, h, depth, tint) => {
+      if (eBudget-- <= 0) return;
+      const d = depth*.48;
+      const p = push(out, a[0]+ux*u-inx*d, y, a[1]+uz*u-inz*d,
+        w/2,h/2,depth/2,yaw,tint,'ext',true,.97,1.02);
+      p.leaf = 'ext'; p.pin = true;
+    };
+    if (detail && !fi) dressEdge(plan, ei, L, primaryDoor,
+      (u,y,w,h,d,c) => trim(u,y+plan.y0,w,h,d,c));
     // fake AO to match the facade's own ground-edge darkening, so the two
     // representations agree in VALUE as well as in hue
     const ao = (y) => WALL_AO + (1 - WALL_AO) * Math.min(1, (y - plan.y0) / 4);
@@ -412,6 +432,7 @@ function* emitPerimeterGen(out, plan, fi, leaf) {
       const s = (i + 0.5) * pw;
       const px = a[0] + ux * s + inx * off, pz = a[1] + uz * s + inz * off;
       let yB = base, yT = base + wallH;
+      const door = secondary?.find(d => Math.abs(s-d.c) < (d.w+pw)/2) ?? primaryDoor;
       const isDoor = door && Math.abs(s - door.c) < door.w / 2 + pw * 0.5;
       // the parts of a door bay beside the opening, as fractions of the bay:
       // [0, jL] and [jR, 1] stay wall up to the lintel
@@ -654,6 +675,10 @@ function* emitPerimeterGen(out, plan, fi, leaf) {
         // the pane: thin, set into the reveal, and see-through in both
         // directions — this is what lets you look into a lit room from the
         // street without anybody having to fire a rocket at it first
+        if (detail && eBudget >= 6) {
+          dressWindow(plan, fi, pw, pw*frac, wy0, wy1, storefront,
+            (u, y, w, h, depth, tint) => trim(s+u, y, w, h, depth, tint));
+        }
         const gx = px + inx * paneOff(0.025, row), gz = pz + inz * paneOff(0.025, row);
         pane(push(out, gx, (wy0 + wy1) / 2, gz, frac * pw / 2, (wy1 - wy0) / 2, 0.025,
           yaw, 0x9fb4c4, 'glass', true, 0.9, 1.05), storefront);
@@ -1253,15 +1278,12 @@ export function interiorPieces(plan) {
 // buildings round Pernštýnské náměstí, most of it the footprint test of every
 // floor tile), and walking up to that store used to spend all of it in the
 // frame the scan noticed the player. A caller with a clock (interiorsim's
-// full-interior queue) takes this a pause at a time instead. Nothing about
-// the pieces changes: the one piece of module state the emitters share, the
-// colour-jitter counter, is put back after every pause, because another
-// building's shell may have been built in between.
+// full-interior queue) takes this a pause at a time instead. The colour
+// sequence stays with the output list throughout those pauses.
 export function* interiorPiecesGen(plan) {
   const out = [];
   out._seed = plan.id;
-  _seq = 0;
-  let seq = 0;
+  out._seq = 0;
   plan._foot = footTest(plan);
   const pal = plan.pal;
   // Guard the piece budget by coarsening the slab grid until an estimate of the
@@ -1288,9 +1310,9 @@ export function* interiorPiecesGen(plan) {
     // 0.05), and gives the support solver a proper anchor at street level.
     yield* emitSlabGen(out, plan, floor.y, floor.open,
       tile, pal.floor, 'floor', 1, true, fi === 0 ? GROUND_LIFT + 0.5 : undefined);
-    seq = _seq; yield; _seq = seq;
+    yield;
     yield* emitPerimeterGen(out, plan, fi, 'lin');
-    seq = _seq; yield; _seq = seq;
+    yield;
     for (const w of floor.walls) {
       const isShop = w.kind === 'shopfront';
       emitWall(out, plan, w, floor.y,
@@ -1299,7 +1321,12 @@ export function* interiorPiecesGen(plan) {
         isShop ? 'glass' : 'wall', plan.panel, isShop,
         isShop ? 2.6 : I.doorH);
     }
-    seq = _seq; yield; _seq = seq;
+    yield;
+    if (plan.block) {
+      panelStairs(out, plan, floor, push);
+      yield;
+      continue;
+    }
     if (floor.stair) emitStair(out, plan, floor.stair, pal.trim);
     for (const r of floor.rails) emitRail(out, plan, r, floor.y, pal.trim);
     // the výtah: the plan already carries the shaft walls and the slab holes;
@@ -1321,7 +1348,7 @@ export function* interiorPiecesGen(plan) {
             plan.fr.yaw, 0xb4b8bc, 'prop', true, 0.94, 1.02);
       }
     }
-    for (const room of floor.rooms) { furnish(out, plan, floor, room, fi); seq = _seq; yield; _seq = seq; }
+    for (const room of floor.rooms) { furnish(out, plan, floor, room, fi); yield; }
   }
   // the top floor needs a ceiling of its own — the facade's roof cap is
   // single-sided, so without this you would look up into the sky from indoors
@@ -1329,7 +1356,7 @@ export function* interiorPiecesGen(plan) {
   // the ceiling does NOT subdivide at the boundary: a two-metre inset up there
   // is hidden by the wall head, and subdividing it tripled the piece count of
   // every wide-span building in the city
-  yield* emitSlabGen(out, plan, topFloor.y + plan.sH, topFloor.open, tile * 1.35, pal.ceil, 'ceil', 1, false);
+  yield* emitSlabGen(out, plan, topFloor.y + plan.sH, plan.block ? [] : topFloor.open, tile * 1.35, pal.ceil, 'ceil', 1, false);
   return out;
 }
 
@@ -1365,13 +1392,13 @@ function edgeFrame(ring, sgn, i) {
 function emitBalconies(out, plan, rows) {
   const ring = plan.ring, sgn = polygonArea(ring) > 0 ? 1 : -1;
   const wall = wallHexOf(plan), id = plan.id;
-  const railC = RAIL_CS[Math.floor(rnd(id, 87) * RAIL_CS.length) % RAIL_CS.length];
+  const railC = RAIL_CS[Math.floor(rnd(plan._cz ? styleSeed(plan) : id, 87) * RAIL_CS.length) % RAIL_CS.length];
   const D = 1.35, W = 2.4;                       // balcony depth and width
   const roles = edgeRoles(ring, rows, plan.entrance?.i);
   const byLen = [];
   for (let i = 0; i < ring.length; i++) {
     const [ax, az] = ring[i], [bx, bz] = ring[(i + 1) % ring.length];
-    if (roles[i] !== 2) byLen.push({ i, L: Math.hypot(bx - ax, bz - az) });
+    if (roles[i] === 0 || roles[i] === 1) byLen.push({ i, L: Math.hypot(bx - ax, bz - az) });
   }
   byLen.sort((p, q) => q.L - p.L);
   for (const ed of byLen.slice(0, 2)) {          // the long facades only
@@ -1536,10 +1563,12 @@ function brandSigns(out, plan) {
   // under the parapet of a shed, over the ground floor of a shop that is only
   // the bottom of a taller building: typology.signBand, the far tier's rule too
   const over = signOverGround(plan.use, plan.storeys);
-  const { H, yT: bandT } = signBand(plan.y0, plan.top, plan.sH, over);
+  const band = signBand(plan.y0, plan.top, plan.sH, over);
+  const local = !plan.brand && (shoppingStreet(plan) || district(plan) === OLD);
+  const H = band.H, bandT = band.yT;
   const bandY = bandT - H / 2;
   for (const e of edges.slice(0, over ? 1 : 2)) {
-    if (e.L < 8) continue;
+    if (e.L < 8 || plan.rows?.party?.[e.i]) continue;
     const [ax, az] = ring[e.i], [bx, bz] = ring[(e.i + 1) % ring.length];
     const ux = (bx - ax) / e.L, uz = (bz - az) / e.L;
     const nx = sgn * uz, nz = -sgn * ux;
@@ -1556,6 +1585,23 @@ function brandSigns(out, plan) {
       const p = push(out, ax + ux * s + nx * 0.12, bandY, az + uz * s + nz * 0.12,
         pw / 2, H / 2, 0.12, yaw, brand.sign, SIGN, false, 1, 1);
       if (k === mid) stamp(p);
+      if (local) {
+        push(out,p.x,bandT+.038,p.z,pw/2,.038,.186,yaw,0x2d302f,SIGN,false);
+        push(out,p.x,bandT-H-.016,p.z,pw/2,.016,.15,yaw,0x998365,SIGN,false);
+        // Fabric canopy over selected retail bays. Keep the entrance free.
+        if (k===mid && bandT-H-plan.y0>2.55 && (e.i === entI || entI === undefined) &&
+            (plan.use==='restaurant' || styleSeed(plan)%3 === 0)) {
+          const width=Math.min(pw*.47,3.8);
+          const canopy=(d,y,w,h,r,c)=>push(out,p.x+nx*d,y,p.z+nz*d,w,h,r,yaw,c,'ext',true);
+          const edge=bandT-H;
+          canopy(.68,edge-.025,width,.033,.69,brand.sign);
+          canopy(1.34,edge-.123,width,.102,.027,brand.sign);
+          canopy(1.342,edge-.22,width,.016,.029,0xe3dbc7);
+          for (const sign of [-1,1])
+            push(out,p.x+nx*.65+ux*sign*(width-.08),edge-.085,p.z+nz*.65+uz*sign*(width-.08),
+              .026,.031,.67,yaw,0x413e39,'ext',true);
+        }
+      }
     }
   }
 
@@ -1601,7 +1647,7 @@ function brandSigns(out, plan) {
 export function shellPieces(plan) {
   const out = [];
   out._seed = plan.id ^ 0x5bf03;
-  _seq = 1_000_000;
+  out._seq = 1_000_000;
   plan._foot ??= footTest(plan);
   for (let fi = 0; fi < plan.storeys; fi++) emitPerimeter(out, plan, fi, 'ext');
   // a single-storey hall's wall stops at usable height; anything above that

@@ -1,3 +1,4 @@
+import { readMap } from './mapcodec.js';
 // ---- farurbanworker.js: the overview's built-up cells, off the main thread ----
 // WORKER (js/farlightsland.js starts it). public/data/overview.json is 9.9 MB
 // and parsing it is 100 to 300 ms: here that is nobody's frame. What comes
@@ -8,7 +9,17 @@ self.onmessage = async (e) => {
   try {
     const res = await fetch(e.data.url);
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    const ov = await res.json();
+    const ov = await readMap(res, e.data.url);
+    if (ov.runs) {
+      const boxes = new Float32Array(ov.runs.length * 4);
+      let i=0;
+      for (const [a,b,c] of ov.runs) {
+        boxes[i++]=a*ov.cell; boxes[i++]=b*ov.cell;
+        boxes[i++]=c*ov.cell; boxes[i++]=(b+1)*ov.cell;
+      }
+      self.postMessage({ boxes }, [boxes.buffer]);
+      return;
+    }
     const urban = ov.urban ?? [];
     const out = new Float32Array(urban.length * 4);
     let n = 0;

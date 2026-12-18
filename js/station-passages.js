@@ -61,6 +61,19 @@ export class StationPassages {
       return u > s.box.u0 - reach && u < s.box.u1 + reach && v > s.box.v0 - reach && v < s.box.v1 + reach;
     });
   }
+  // The station lives for the session, while the city round it streams.
+  // An instanced platform or underpass can otherwise stay on the GPU draw
+  // list kilometres beyond the last visible chunk. Keep its physics live.
+  updateVisibility(eye, edgeFar) {
+    const reach = Math.max(400, edgeFar ?? 900);
+    for (const s of this.stations) {
+      if (!s.group) continue;
+      const {u, v} = local(s, eye.x, eye.z);
+      s.group.visible = inRect(s.under, u, v, reach + 20);
+      // The canopies and the bay extend past the stair and deck bounds.
+      if (s.platformsGroup) s.platformsGroup.visible = inRect(s.box, u, v, reach + 260);
+    }
+  }
   advanceEscalator(dt, player) {
     this.nearby(player.pos.x, player.pos.z)?.belts?.advance(dt, player);
   }

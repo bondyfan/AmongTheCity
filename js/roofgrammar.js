@@ -18,6 +18,7 @@
 // the builders). Everything is decided from the tile record, f._id and
 // constants (salts 120..149), so every client builds the same street.
 
+import { district, OLD, styleSeed } from './czech-districts.js';
 import { polygonArea } from './geo.js';
 import { rnd, PIN_U, PIN_V } from './typology.js';
 import { praguePlace, inOldTown } from './praguezone.js';
@@ -319,7 +320,13 @@ function turretAt(sink, cx, cz, mx, mz, topY, sH, wall, id, rise) {
  * the mansard slope (roofs.js roofCap's info) when its attic wants dormers.
  */
 export function roofGrammar(sink, f, typ, roof, topY, wallRGB, fr, roofRGB, storeys, cap = null) {
-  if (!wearsGrammar(f, typ)) return;
+  if (!wearsGrammar(f, typ)) {
+    if (fr && district(f)===OLD && (f.lv??storeys)>=2 && (f._sq || styleSeed(f)%3===1)) {
+      dormers(sink,f,fr,topY,wallRGB,roofRGB,styleSeed(f));
+      sink.pinTo?.(PIN_U,PIN_V);
+    }
+    return;
+  }
   const id = f._id ?? 0;
   const pitched = roof.shape !== 'flat';
   const lv = storeys ?? f.lv ?? 3;

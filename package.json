@@ -12,6 +12,7 @@
     "fetch-world": "node scripts/fetch-world.mjs"
   },
   "devDependencies": {
+    "lerc": "4.3.2",
     "vite": "^6.0.0"
   }
 }

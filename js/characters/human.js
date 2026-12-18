@@ -115,7 +115,7 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
   const carried = addHandProp(handR, prop, look.propTint, H / 1.78);
   const headS = socket();                        // what is worn on the head follows the drawn skull (js/heist-mask.js)
 
-  const winter = calm || look.role === 'police' ? null : winterWear(H, seed);
+  const winter = calm || look.indoors || look.role === 'police' ? null : winterWear(H, seed);
   if (winter) headS.add(winter);
   let headMesh = null, headSk = null, headMap = null;
   if (mixed) {

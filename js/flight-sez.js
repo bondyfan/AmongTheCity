@@ -1,24 +1,11 @@
-// ---- flight-sez.js: getting through Seychelles International on foot ----
-// The Mahé region draws the terminal at SEZ from its OSM footprint as one solid
-// building, and the airport fence closes the apron off from the forecourt, as a
-// real one does. So the way between the city and the aircraft is THROUGH the
-// terminal, and it is played the way a game plays a door it has no rooms for:
-// the screen goes dark for a moment and you come out on the other side.
-//
-//   landside   the check-in desk at the landside door (js/flight-sezdesk.js):
-//              buying the ticket home is check-in, security and the gate in one,
-//              and it walks you through to the apron
-//   airside    the terminal's door facing the stand: after a flight in, E there
-//              takes you out to the forecourt
-//
-// The airside door is found, not typed in: the point of the terminal's own ring
-// nearest the stand, three metres out from it (js/flight-life.js asks once the
-// building is loaded).
+// The public halls at SEZ and PRG are walkable. The staffed check-in
+// includes security and transfer to the mapped airside door. On arrival
+// that same door takes the passenger back inside the public hall.
 
 const DOOR_R = 2.6; // m from a door where E works
 const FADE = 0.55; // s of black before the move, and as long after it
 
-export function sezPassage(player, world, hud, airport) {
+export function sezPassage(player, world, hud, airport, onExit) {
   let airside = null, passing = null;
   const desk = airport.desk;
   // the passenger's side of the counter: a metre in front of it, toward the door
@@ -34,9 +21,15 @@ export function sezPassage(player, world, hud, airport) {
     get airside() { return airside; },
     /** The terminal's door toward the stand, once js/flight-life.js has found the building. */
     setAirside(p) { airside = p; },
-    nearDesk: (p) => near(p, deskFront, 1.6),
+    nearDesk(p) {
+      if (!deskFront) return false;
+      const x = p.x - deskFront.x, z = p.z - deskFront.z;
+      const u = x * Math.cos(desk.heading) - z * Math.sin(desk.heading);
+      const v = x * Math.sin(desk.heading) + z * Math.cos(desk.heading);
+      return Math.abs(u) < 4.25 && v > -.65 && v < 1.6;
+    },
     nearAirside: (p) => near(p, airside, DOOR_R),
-    /** Out of the black on the other side: to the apron (toStand) or to the forecourt. */
+    /** Out of the black on the other side: to the apron (toStand) or to the public hall. */
     through(toStand) {
       if (passing || !airside || !deskFront) return false;
       passing = { t: 0, toStand, moved: false };
@@ -54,6 +47,7 @@ export function sezPassage(player, world, hud, airport) {
           place(airside, Math.atan2(-(stand.x - airside.x), -(stand.z - airside.z)));
         } else {
           place(deskFront, desk.heading + Math.PI);
+          onExit?.();
         }
       }
       if (passing.t > FADE * 2.2) { hud.veil(false); passing = null; }

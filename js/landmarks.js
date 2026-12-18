@@ -22,7 +22,7 @@
 // lie (the two gates have a passage, the station a hotel twice its hall).
 
 import { LandmarkSink, Kit, ringArea, ringCentroid, prism } from './landmarkskit.js';
-import { buildBrana, buildPredbrani, branaSolids } from './landmarks-brana.js';
+import { BUILDING_OVERRIDES } from './building-overrides.js';
 import { buildZamek, zamekSolids } from './landmarks-zamek.js';
 import { buildZamekBrana, zamekBranaSolids } from './landmarks-zamekbrana.js';
 import { buildValy, isValyBarrier } from './landmarks-valy.js';
@@ -31,11 +31,12 @@ import { buildNadrazi, nadraziSolids } from './landmarks-nadrazi.js';
 import { buildRadnice, radniceSolids } from './landmarks-radnice.js';
 import { buildBartolomej, buildZvestovani, buildJan, buildZvonice } from './landmarks-kostely.js';
 import { buildMlyny, buildSilo, buildMost, mlynySolids } from './landmarks-mlyny.js';
-import { buildDivadlo, divadloSolids } from './landmarks-divadlo.js';
+import { PORT_MODELS, HALL_CLEAR } from './landmarks-airports.js';
 import { buildLetiste, letisteSolids } from './landmarks-letiste.js';
 import { AT as LETISTE_AT, AREA as LETISTE_AREA, H as LETISTE_H } from './airport-plan.js';
 import { LANDMARKS_OLD, EXTRAS_OLD, ZONES_OLD, CLEAR_OLD, isOldBridgeWay } from './landmarks-praha.js';
 import { LANDMARKS_WIDE, CLEAR_WIDE, PROP_WIDE, EXTRAS_WIDE, isWideBarrier } from './landmarks-hrad.js';
+import { townModels, townModel } from './town-landmarks.js';
 import { STORE_LANDMARKS, storeLandmark } from './stores/landmark.js';
 
 /**
@@ -61,9 +62,8 @@ import { STORE_LANDMARKS, storeLandmark } from './stores/landmark.js';
  *   solids, 3.5 for the model. Checked by tests/landmarks.test.mjs.
  */
 export const LANDMARKS = [
+  ...BUILDING_OVERRIDES,
   { id:'kolin-nadrazi', region:'kolin', at:[-38845.33,746.7], area:1545, kind:'train_station', top:4.3, build:buildKolin, solids:kolinSolids },
-  { id: 'zelena-brana', name: 'Zelená brána', at: [1565.4, -700.4], area: 70, top: 38, build: buildBrana, solids: branaSolids },
-  { id: 'predbrani', at: [1555.1, -695.4], area: 86, r: 5, top: 10, build: buildPredbrani, solids: branaSolids },
   { id: 'zamek', name: 'zámek Pardubice', at: [1462.2, -1021.4], area: 3512, r: 15, top: 13.6, build: buildZamek, solids: zamekSolids, grounds: buildValy },
   // the gatehouse in the east rampart: unnamed, the only 80 m2 footprint the road from Příhrádek runs into
   { id: 'zamek-brana', at: [1532.0, -1041.3], area: 81, r: 4, top: 7, build: buildZamekBrana, solids: zamekBranaSolids },
@@ -78,7 +78,6 @@ export const LANDMARKS = [
   { id: 'silo', name: 'silo', at: [1853.8, -1088.6], area: 322, r: 8, top: 29, build: buildSilo },
   // the bridge between them is a skyway in the tile (y 12.4): `sky` lets it match
   { id: 'mlyny-most', at: [1846.8, -1081.9], area: 14.6, r: 4, sky: true, top: 18.2, bot: 9.2, build: buildMost },
-  { id: 'divadlo', name: 'Východočeské divadlo', at: [1550.2, -568.4], area: 1153, r: 12, top: 14.6, build: buildDivadlo, solids: divadloSolids },
   // the passenger terminal: a footprint of 26 points, named in OSM with the airport (the
   // name is a part of it), its shell built on the plan's own frame (js/airport-plan.js)
   { id: 'letiste-terminal', name: 'Terminál Jana Kašpara', at: LETISTE_AT, area: LETISTE_AREA, r: 12, kind: 'industrial', top: LETISTE_H.hall, build: buildLetiste, solids: letisteSolids },
@@ -103,25 +102,60 @@ export const EXTRAS = [...EXTRAS_OLD, ...EXTRAS_WIDE];
  *  (the before half of a before/after measurement). Not a setting. */
 export const SWITCH = { on: true };
 
-const BY_ID = new Map(LANDMARKS.map((l) => [l.id, l]));
+// Spatial lookup is independent of city names. Index the whole tolerance
+// disk so a tile refresh can move the centroid across a grid line. A local
+// replacement wins over a regional pack and both win over generated shops.
+const bucket = (x, z) => Math.floor(x / 128) * 65536 + Math.floor(z / 128);
+export function indexModels(entries) {
+  const byId = new Map(), grid = new Map();
+  for (const l of entries) {
+    if (!l.id || byId.has(l.id)) throw new Error('Duplicate or missing building id ' + l.id);
+    byId.set(l.id, l);
+    const [x, z] = l.at, r = l.r ?? 9;
+    if (![x, z, r, l.area].every(Number.isFinite) || r < 0 || r > 512 || l.area <= 0 ||
+        (!l.hide && (!Number.isFinite(l.top) || typeof l.build !== 'function')))
+      throw new Error('Invalid building model ' + l.id);
+    for (let i = Math.floor((x - r) / 128); i <= Math.floor((x + r) / 128); i++)
+      for (let j = Math.floor((z - r) / 128); j <= Math.floor((z + r) / 128); j++) {
+        const k = i * 65536 + j;
+        if (!grid.has(k)) grid.set(k, []);
+        grid.get(k).push(l);
+      }
+  }
+  function find(f) {
+    if (!f?.o || f.o.length < 3) return null;
+    const c = ringCentroid(f.o);
+    const list = grid.get(bucket(c[0], c[1]));
+    if (list) for (const l of list) if (matches(l, f, c)) return l;
+    return null;
+  }
+  return { byId, find };
+}
+const { byId: BY_ID, find: modelAt } = indexModels([...LANDMARKS, ...PORT_MODELS]);
 // a chain store is a landmark made by a generator instead of by hand
 // (js/stores/): recognised by its name and its shape, wherever in the world it is
-for (const l of STORE_LANDMARKS) BY_ID.set(l.id, l);
-// One box per region that every landmark of it lies in, so the nine thousand
-// houses of a town (and the whole corridor between two towns) are refused in
-// a compare or two. A single box round Pardubice AND Prague would be 99 km wide.
+for (const l of [...STORE_LANDMARKS, ...townModels]) {
+  if (BY_ID.has(l.id)) throw new Error('Duplicate store id ' + l.id);
+  BY_ID.set(l.id, l);
+}
+// The coarse region test only gates accessories, clear zones and bridges.
+// Footprint replacement always uses the spatial index, even in a new town.
 const REGIONS = new Map();
 const regionOf = (l) => l.region ?? 'pardubice';
+const localModels = new Set(BUILDING_OVERRIDES);
 const boxFor = (r) => {
   let b = REGIONS.get(r);
-  if (!b) REGIONS.set(r, b = { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity, list: [] });
+  if (!b) REGIONS.set(r, b = { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity });
   return b;
 };
-for (const l of LANDMARKS) {
+for (const l of [...LANDMARKS, ...PORT_MODELS]) {
+  if (l.hide) continue;
+  // An individual house adds no regional props. Keep the point-in-zone
+  // prefilter constant in size when hundreds of local models are added.
+  if (localModels.has(l)) continue;
   const b = boxFor(regionOf(l));
   b.x0 = Math.min(b.x0, l.at[0] - 200); b.x1 = Math.max(b.x1, l.at[0] + 200);
   b.z0 = Math.min(b.z0, l.at[1] - 200); b.z1 = Math.max(b.z1, l.at[1] + 200);
-  b.list.push(l);
 }
 for (const e of EXTRAS) {
   const b = boxFor(regionOf(e));
@@ -137,14 +171,14 @@ function regionAt(x, z) {
 const norm = (s) => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
 /** Does this footprint match that entry? Exported for the tests. */
-export function matches(l, f) {
+export function matches(l, f, centre) {
   if (!f?.o || f.o.length < 3) return false;
   if (l.kind && f.t !== l.kind) return false;
   const up = (f.y ?? 0) > 0.5;
   // a sky bridge only ever matches a lifted footprint; a `lifted` gate either
   // (a rebuild that drops its min_height still finds it); anything else a grounded one
   if (l.sky ? !up : up && !l.lifted) return false;
-  const [cx, cz] = ringCentroid(f.o);
+  const [cx, cz] = centre ?? ringCentroid(f.o);
   if (Math.hypot(cx - l.at[0], cz - l.at[1]) > (l.r ?? 9)) return false;
   const a = Math.abs(ringArea(f.o)), tol = l.tol ?? 0.3;
   if (a < l.area * (1 - tol) || a > l.area * (1 + tol)) return false;
@@ -161,11 +195,9 @@ export function landmarkOf(f) {
   if (!SWITCH.on) return null;
   const c = f._lm;
   if (c !== undefined) return c ? BY_ID.get(c) ?? null : null;
-  let hit = null;
-  const p = f.o?.[0];
-  const box = p ? regionAt(p[0], p[1]) : null;
-  if (box) for (const l of box.list) if (matches(l, f)) { hit = l; break; }
+  let hit = modelAt(f);
   if (!hit && f.n) hit = storeLandmark(f);
+  if (!hit) hit = townModel(f);
   f._lm = hit ? hit.id : '';
   return hit;
 }
@@ -305,6 +337,8 @@ export function landmarkBarrier(f) { return SWITCH.on && (isValyBarrier(f) || is
 // LOOKED AT and WALKED INTO through free of trees: capsules [ax, az, bx, bz, r].
 // Nothing in the tile is touched; a mapped tree inside one is merely not drawn.
 const CLEAR = [
+  ...HALL_CLEAR,
+  [-2262, 1550, -2195, 1554, 15],
   ...CLEAR_OLD,
   [1546.5, -691.2, 1580.5, -708.0, 4.5],     // Zelenobranská through both gates, to the mouth of the square
   [1578, -1018, 1524, -1046, 4.5],           // the chateau: over the bridge and through the gate

@@ -84,7 +84,8 @@ export class Buses {
   _loaded(x0, z0, x1, z1) {
     const tiles = this.city.manifestTiles, T = this.city.tile;
     if (!tiles || !T) return true;
-    for (const t of tiles) {
+    const area = this.city.tilesNear?.((x0+x1)/2,(z0+z1)/2,Math.max(x1-x0,z1-z0)/2);
+    for (const t of area ?? tiles) {
       if ((t.tx + 1) * T <= x0 || t.tx * T >= x1 || (t.tz + 1) * T <= z0 || t.tz * T >= z1) continue;
       if (!(t.state >= 2)) return false;
     }

@@ -163,7 +163,8 @@ export function makeShape(K, style = {}) {
   const g = K.green ?? null;
   const box = !g;
   const ax = K.axle ?? (K.len / 2 - K.wheelR - 0.35);
-  const R = K.wheelR + (style.archGap ?? 0.055);
+  const saloon = !box && !style.slab;
+  const R = K.wheelR + (style.archGap ?? (saloon ? .039 : .055));
   const arches = (style.arches ?? [-ax, ax]).filter((a) => a - R > z0 + 0.02 && a + R < z1 - 0.02);
   const bw = style.bw ?? K.hull.bw;
   const crown = style.crown ?? 0.028;
@@ -244,6 +245,24 @@ export function makeShape(K, style = {}) {
     xs[4] = W * (style.slab ? 0.999 : 0.986); ys[4] = lo + 0.68 * H;
     xs[5] = W * (style.slab ? 0.996 : 0.990); ys[5] = lo + 0.85 * H;
     xs[6] = W * 0.948; ys[6] = lo + 0.955 * H;    // shoulder rolling over
+    if (saloon) {
+      // Wider haunches fade into a scooped lower door and a crisp shoulder.
+      // Keep the entire section within the original plan dimensions.
+      const distance = Math.abs(Math.abs(z) - ax);
+      const wing = Math.max(0, 1 - distance * distance / .45);
+      const door = Math.max(0, 1 - Math.pow(z / ax, 4));
+      xs[1] = W * .947;
+      xs[2] = W * (.98 - .025 * door);
+      xs[3] = W * (.996 - .022 * door);
+      xs[4] = W * (.981 + .019 * wing);
+      xs[5] = W * (.997 - .009 * wing);
+      xs[6] = W * (.93 + .04 * wing);
+      ys[2] = lo + H * (.18 + .065 * door);
+      ys[3] = lo + H * .49;
+      ys[4] = lo + H * .74;
+      ys[5] = lo + H * (style.crease ?? .827);
+      ys[6] = lo + H * .94;
+    }
     const xb = g ? Math.min(gb, W * beltIn) : W * beltIn;
     let hR = 0;
     if (g && z > gz0 && z <= gz1) hR = Math.max(0, fRoof(z) - yS);
@@ -257,6 +276,13 @@ export function makeShape(K, style = {}) {
     for (let k = 0; k < 4; k++) {
       xs[10 + k] = xr * FR[k];
       ys[10 + k] = yC + (ys[9] - yC) * Math.pow(FR[k], 2.2);
+    }
+    if (saloon && z < gz0) {
+      // The wings rise on each side of the bonnet. Fade to zero at both
+      // ends so the cowl, the badge and the lamps stay on the same skin.
+      const press = Math.sin(Math.PI * (z - z0) / (gz0 - z0));
+      ys[10] += (style.ridge ?? .022) * press;
+      ys[11] -= .009 * press;
     }
     return W;
   }
@@ -321,6 +347,16 @@ export function makeShape(K, style = {}) {
     const tf = 1 - (p[2] - z0) / lf, tr = 1 - (z1 - p[2]) / lr;
     if (tf > 0) p[2] += sf * k * tf * tf;
     if (tr > 0) p[2] -= sr * k * tr * tr;
+    if (saloon && (tf > 0 || tr > 0)) {
+      // Roll both valances back under the bumper. The same warp is applied
+      // to each draped detail, the plate anchor and the metal beneath it.
+      const tuck = Math.max(0, .46 - p[1]);
+      p[2] += (tf > 0 ? tf : -tr) * tuck * tuck * .92;
+      if (tr > 0 && K.plateR != null) {
+        const recess = Math.max(0, Math.min(1, ( .26 - Math.abs(p[1] - K.plateR)) / .11));
+        p[2] -= tr * .016 * recess * Math.max(0, 1 - u*u*1.8);
+      }
+    }
   }
 
   // The four ways a flat drawing lands on the body. u, v are the drawing's own
@@ -359,7 +395,7 @@ export function makeShape(K, style = {}) {
 // then filler so no gap is wider than `gap`
 function ringZs(S, lod) {
   const fixed = [S.z0, S.z1];
-  const N = lod ? 3 : 9;
+  const N = lod ? 3 : S.box || S.style.slab ? 9 : 12;
   for (const a of S.arches) for (let k = 0; k <= N; k++) fixed.push(a - S.R * Math.cos(k * Math.PI / N));
   if (S.green) {
     const G = S.green;

@@ -1,3 +1,4 @@
+import { mapResource } from './mapcodec.js';
 // ---- WorldMap: the whole region on one screen (M) ----
 // The HUD minimap answers "what is around the next corner"; this answers
 // "where in the region am I, and where am I heading". It is a REGION map: the
@@ -31,10 +32,10 @@
 import { COLORS, CHUNK } from './config.js';
 import { drawMark, MARK_COLOR } from './mapmarks.js';
 import { drawNavRoute } from './maproute.js';
-import { dataUrl } from './regions.js';
+import { mapUrl } from './regions.js';
 
-const PLACES_URL = dataUrl('places.json');      // the live region's files
-const OVERVIEW_URL = dataUrl('overview.json');
+const PLACES_URL = mapUrl('places');      // the live region's files
+const OVERVIEW_URL = mapUrl('overview');
 const TAU = Math.PI * 2;
 
 // A zoom CEILING expressed as a multiplier is a promise the world keeps
@@ -243,8 +244,7 @@ const BLD_WASH = 'rgba(198,194,184,0.72)';     // …as a tint when a house is 1
 let _ovP = null;
 function loadOverview() {
   if (!_ovP) {
-    _ovP = fetch(OVERVIEW_URL)
-      .then(r => (r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status))))
+    _ovP = mapResource(OVERVIEW_URL)
       .then(d => ({
         roads: d?.roads ?? [], rails: d?.rails ?? [],
         water: d?.water ?? [], green: d?.green ?? [], urban: d?.urban ?? [],
@@ -263,8 +263,7 @@ function loadOverview() {
 let _placesP = null;
 function loadPlaces() {
   if (!_placesP) {
-    _placesP = fetch(PLACES_URL)
-      .then(r => (r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status))))
+    _placesP = mapResource(PLACES_URL)
       .then(d => {
         const list = (d?.places ?? []).filter(p => p && Array.isArray(p.p));
         // the file ships sorted by rank; sorting again is one cheap pass that
@@ -411,20 +410,10 @@ export class WorldMap {
     this._followBefore = null;    // the chase a double-click has to put back
 
     this._buildDom();
-    loadPlaces().then(list => { this.places = list; });
-    // 3 MB lands well after the first frames; if the map is already open when
-    // it does, redraw so the world appears instead of waiting for a pan
-    loadOverview().then(ov => {
-      this.ov = ov;
-      if (this._open) this._schedule(TILE_MS);
-      // Rasterising the base layer is a ~500 ms job. Doing it on the first map
-      // open put that half-second squarely on the keypress; doing it here, in
-      // an idle slot minutes earlier, means the first open is as quick as
-      // every one after it.
-      const build = () => { try { this._computeBounds(); this._overviewBitmap(); } catch {} };
-      if (typeof requestIdleCallback === 'function') requestIdleCallback(build, { timeout: 8000 });
-      else setTimeout(build, 3000);
-    });
+    loadPlaces().then(list => { this.places = list; if (this._open) this._schedule(0); });
+    // The national overview is shared with navigation. Fetch it on first
+    // use, leaving the full road network out of a normal street-level boot.
+    this._requestedOverview = false;
 
     // A tile landing invalidates the bitmap: while the map is open we redraw
     // debounced 1 s, so a burst of neighbouring tiles costs ONE render. While
@@ -444,6 +433,13 @@ export class WorldMap {
     if (want === this._open) return this._open;
     this._open = want;
     if (want) {
+      if (!this._requestedOverview) {
+        this._requestedOverview = true;
+        loadOverview().then(ov => {
+          this.ov = ov;
+          if (this._open) this._schedule(0);
+        });
+      }
       this.root.classList.add('atc-open');
       // The map needs a real cursor. With mouseLook on, main.js keeps the
       // pointer locked and the cursor invisible, so release it — and raise the

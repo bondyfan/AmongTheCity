@@ -165,6 +165,8 @@
 // draining local deviation a panic already uses.
 // ==========================================================================
 
+import { inSquare } from './town-squares.js';
+import { onMiru, promenadeWalks } from './miru.js';
 import * as THREE from 'three';
 import { makeCitizen } from './citizen.js';
 import { archetypeAt, ARCH_SALT } from './people.js';
@@ -622,6 +624,8 @@ export class Pedestrians {
   _ingest(roads) {
     for (const r of roads ?? []) {
       if (!r.p || r.p.length < 2) continue;
+      const promenade = promenadeWalks(r);
+      if (promenade) this._ingest(promenade);
       if (r.d) {
         // a carriageway: not walked on, but every beat has to know where they are
         if (r._pedDrv) continue;
@@ -665,6 +669,10 @@ export class Pedestrians {
     let step = 0;
     for (const r of roads) {
       if ((++step & 2047) === 0) yield;
+      const promenade = promenadeWalks(r);
+      if (promenade) for (const path of promenade) {
+        if (this._seenIds.delete(path._id)) gone.add(path);
+      }
       if (r._pedDrv) { r._pedDrv = 0; drv.push(r); continue; }
       if (r.d || !FOOT.has(r.t) || !this._seenIds.has(r._id)) continue;
       this._seenIds.delete(r._id);
@@ -790,7 +798,10 @@ export class Pedestrians {
   }
 
   _cellPaths(c) {
-    if (!c.sorted) c.sorted = c.paths.slice().sort(cmpPath);
+    if (!c.sorted) {
+      c.sorted = c.paths.slice().sort(cmpPath);
+      c.promenade = c.sorted.filter(r => r.promenade || r._square || r._plazaWalk);
+    }
     return c.sorted;
   }
 
@@ -1058,7 +1069,7 @@ export class Pedestrians {
 
   // Mint one citizen's entire existence from hash32(cell, slot, generation).
   _birth(sk, c, k, wt) {
-    const arr = this._cellPaths(c);
+    let arr = this._cellPaths(c);
     if (!arr.length) return;
     const lead = this._lead(c.ci, c.cj, k);
     const ss = hash32(WORLD_SEED, c.ci, c.cj, k);
@@ -1074,6 +1085,10 @@ export class Pedestrians {
     // cell's canonical list — never index 0, which would pile every generation
     // onto the same pavement
     let r = null;
+    // Give the shopping street a share of the existing crowd budget.
+    // Companions choose the same route. Time, weather and the player's
+    // density setting still determine how many slots exist.
+    if (c.promenade.length && (lead >= 0 ? lead : k) % 3 === 0) arr = c.promenade;
     const i0 = (rnd01(hash32(rs, 1)) * arr.length) | 0;
     for (let n = 0; n < 4 && n < arr.length; n++) {
       const cand = arr[(i0 + n) % arr.length];
@@ -2223,6 +2238,26 @@ export class Pedestrians {
   // not queued and not forced; the sweep simply asks again in 250 ms, which
   // is why nothing in this function can ever pop.
   _sweep(wt, fx, fz, since = SWEEP_DT) {
+    // At spawn or after a long teleport, the previous camera could not
+    // have seen this street. Populate the first frame from the same slots.
+    const jumped=this._lastSweepX==null || dist(fx-this._lastSweepX, fz-this._lastSweepZ)>130;
+    const plaza=jumped && this.city.chunkIndex?.get(Math.floor(fx/CHUNK)+','+Math.floor(fz/CHUNK))
+      ?.roads?.find(r=>r._square && inSquare(r._square,fx,fz,12))?._square;
+    const arrival = jumped && (plaza || onMiru(fx,fz,20));
+    this._lastSweepX = fx; this._lastSweepZ = fz;
+    if (arrival) {
+      // The usual scan follows the sweep, and can take several ticks on
+      // arrival. Seed the promenade's own cell first, using its normal IDs.
+      const key = Math.floor((plaza?fx:1331)/PCELL) + ',' + Math.floor((plaza?fz:-599)/PCELL);
+      const cell = this._cells.get(key);
+      if (cell) {
+        const slots = Math.min(BIRTH_BUDGET, this._slots(cell));
+        for (let k=0; k<slots; k++) {
+          const sk = key + '/' + k;
+          if (!this._pool.has(sk)) this._birth(sk,cell,k,wt);
+        }
+      }
+    }
     // THE HOUR SCALES THE CAP TOO. In town the slots within reach outnumber
     // the cap two to one at any hour between six and ten at night, so with a
     // fixed cap the curve of js/dayrhythm.js thinned the SLOTS and the player
@@ -2330,7 +2365,7 @@ export class Pedestrians {
         const q = s.stops[s.alight.stop].site;
         bus = this.busAt(q.x, q.z);
       }
-      if (!bus && !this._hidden(_P.x, _P.z, fx, fz)) continue;  // not in front of you, ever
+      if (!bus && !(arrival && (plaza ? inSquare(plaza,_P.x,_P.z,9) : onMiru(_P.x,_P.z))) && !this._hidden(_P.x,_P.z,fx,fz)) continue;
       const b = this._attach(s, wt);
       if (bus) {
         const hx = -Math.sin(bus.heading), hz = -Math.cos(bus.heading);

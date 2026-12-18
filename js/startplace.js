@@ -105,7 +105,7 @@ export function tilesReady(city, x, z, r = 400, chunk = 120) {
   const tiles = city?.manifestTiles, T = city?.tile;
   if (!tiles || !T) return !!city?.chunkIndex?.has(Math.floor(x / chunk) + ',' + Math.floor(z / chunk));
   let n = 0;
-  for (const t of tiles) {
+  for (const t of city.tilesNear?.(x,z,r) ?? tiles) {
     const dx = Math.max(t.tx * T - x, 0, x - (t.tx + 1) * T);
     const dz = Math.max(t.tz * T - z, 0, z - (t.tz + 1) * T);
     if (dx * dx + dz * dz > r * r) continue;

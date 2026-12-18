@@ -65,8 +65,8 @@ function spoke(s, a, r0, r1, w0, w1, x0, x1, deep, mat) {
 
 function build(R, W, design, lod) {
   const s = new Soup(true);
-  const n = lod ? 8 : 20;
-  const rr = R * (design === 'steel' ? 0.60 : 0.665);          // rim radius
+  const n = lod ? 8 : 24;
+  const rr = R * (design === 'steel' ? .60 : design === 'aero' ? .765 : design === 'five' ? .70 : .727);          // rim radius
   const hw = W / 2, hgt = R - rr;
   if (lod) {
     // distance wheel: a chamfered drum and a bright disc, about 60 triangles
@@ -80,8 +80,8 @@ function build(R, W, design, lod) {
   }
   // ---- tyre: inner bead → sidewall → shoulder → tread → and back down ----
   const prof = [
-    [-hw, rr + hgt * 0.30, WALL], [-hw * 0.90, R - 0.022, RUBBER], [-hw * 0.66, R, RUBBER],
-    [hw * 0.66, R, RUBBER], [hw * 0.90, R - 0.022, RUBBER], [hw, rr + hgt * 0.62, WALL], [hw, rr + hgt * 0.28, WALL],
+    [-hw, rr + hgt * 0.30, WALL], [-hw * 0.66, R, RUBBER],
+    [hw * 0.66, R, RUBBER], [hw * .95, R - .017, RUBBER], [hw, rr + hgt * .46, WALL],
     [hw * 0.88, rr, WALL],
   ];
   let prev = null, px = 0, pr = 0;
@@ -98,11 +98,12 @@ function build(R, W, design, lod) {
   band(s, lip0, lip1, 1, 0);
   const bar0 = ring(s, s.base(), n, xf - 0.004, rr - 0.016, ALLOY_D), bar1 = ring(s, s.base(), n, xf - 0.075, rr - 0.022, ALLOY_D);
   band(s, bar0, bar1, 0, -1);
-  const floorC = s.v(xf - 0.075, 0, 0, null, VOID), fl = ring(s, s.base(), n, xf - 0.075, rr - 0.022, VOID);
-  for (let k = 0; k < n; k++) s.tri(floorC, fl[k], fl[(k + 1) % n], 1, 0, 0);
-  // ---- brake disc: a steel annulus you glimpse between the spokes ----
-  const d0 = ring(s, s.base(), n, xf - 0.055, rr * 0.80, DISC), d1 = ring(s, s.base(), n, xf - 0.055, rr * 0.30, DISC);
-  band(s, d0, d1, 1, 0);
+  // The barrel and the disc meet at the back. A shaded outer ring
+  // replaces a second hidden full disc behind the brakes.
+  const disc = ring(s, s.base(), n, xf - .05, rr*.75, DISC);
+  const centre = s.v(xf - .05, 0, 0, null, GUN);
+  band(s, bar1, disc, 1, 0);
+  for (let k=0; k<n; k++) s.tri(centre,disc[k],disc[(k+1)%n],1,0,0);
   // ---- the face ----
   const rin = rr - 0.02, xh = xf - 0.022, xr = xf - 0.008;      // dished: hub sits back
   const hubR = rr * 0.24;
@@ -114,8 +115,8 @@ function build(R, W, design, lod) {
     // five split spokes, each a slim V: the everyday Czech alloy
     for (let k = 0; k < 5; k++) {
       const a = Math.PI * 2 * k / 5 + 0.3;
-      spoke(s, a - 0.10, hubR * 0.7, rin, 0.012, 0.016, xh, xr, 0.02, ALLOY);
-      spoke(s, a + 0.10, hubR * 0.7, rin, 0.012, 0.016, xh, xr, 0.02, ALLOY);
+      spoke(s, a - .155, hubR * .7, rin, .013, .010, xh, xr, .024, ALLOY);
+      spoke(s, a + .155, hubR * .7, rin, .013, .010, xh, xr, .024, ALLOY);
     }
     cap(hubR, xh + 0.004, ALLOY);
   } else if (design === 'multi') {
@@ -132,11 +133,16 @@ function build(R, W, design, lod) {
     }
     cap(hubR, xh + 0.004, GUN);
   } else if (design === 'aero') {
-    // a closed dark cover with five light blades: the electric car's wheel
-    const c = s.v(xh + 0.012, 0, 0, null, GUN), e = ring(s, s.base(), n, xr, rin, GUN);
-    for (let k = 0; k < n; k++) s.tri(c, e[k], e[(k + 1) % n], 1, 0, 0);
-    for (let k = 0; k < 5; k++) spoke(s, Math.PI * 2 * k / 5 + 0.2, hubR * 0.9, rin * 0.97, 0.03, 0.012, xh + 0.014, xr + 0.003, 0, ALLOY);
-    cap(hubR * 0.8, xh + 0.013, ALLOY);
+    // Paired forged spokes and dark inserts around the perimeter.
+    for (let k=0; k<5; k++) {
+      const a = k*Math.PI*2/5;
+      spoke(s,a,rin*.68,rin,.052,.066,xr-.008,xr,.012,GUN);
+      for (const sign of [-1,1]) {
+        spoke(s,a + sign*.195,hubR*.8,rin,.015,.013,xh,xr+.006,.021,ALLOY_D);
+        spoke(s,a + sign*.205,hubR,rin,.004,.005,xh+.004,xr+.008,0,ALLOY);
+      }
+    }
+    cap(hubR,xh+.004,ALLOY_D);
   } else {
     // steel: a dished disc, a ring of hand holes, a proud hub. Vans, trucks, buses.
     const m = design === 'steelw' ? WHITE : STEEL;
@@ -153,6 +159,13 @@ function build(R, W, design, lod) {
         q.push(s.v(xh - 0.004 + (xr - xh) * 0.45, Math.cos(a) * r + Math.cos(t) * rr * 0.085, Math.sin(a) * r + Math.sin(t) * rr * 0.085, b + j, VOID));
       }
       for (let j = 0; j < 6; j++) s.tri(h, q[j], q[(j + 1) % 6], 1, 0, 0);
+    }
+  }
+  if (design !== 'steel' && design !== 'steelw') {
+    cap(hubR*.59,xh+.012,GUN);
+    for (let j=0; j<5; j++) {
+      const a=j*2*Math.PI/5;
+      spoke(s,a,hubR*.70,hubR*.94,.005,.005,xh+.011,xh+.011,0,VOID);
     }
   }
   return s.build();

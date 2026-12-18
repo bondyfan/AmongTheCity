@@ -14,20 +14,21 @@
 export function airportHooks() {
   return {
     terminal: null,
+    concourse: null,
     flight: null,
     carrying(x, z) { return !!this.flight?.hooks.carrying(x, z); },
     floor(x, z, maxY) {
       const a = this.flight?.hooks.floor(x, z, maxY) ?? -Infinity;
       const b = this.terminal?.floor(x, z, maxY) ?? -Infinity;
-      return a > b ? a : b;
+      return Math.max(a, b, this.concourse?.floor(x, z, maxY) ?? -Infinity);
     },
     collide(pos, r, opts) {
       const a = this.flight?.hooks.collide(pos, r, opts) ?? false;
       const b = opts?.interior ? (this.terminal?.collide(pos, r, opts) ?? false) : false;
       return a || b;
     },
-    covered(x, z) { return !!this.terminal?.covered(x, z); },
-    lid(x, z) { return this.terminal?.lid(x, z) ?? null; },
-    outside(tx, tz, x, z) { return !!this.terminal?.outside(tx, tz, x, z); },
+    covered(x, z) { return !!(this.concourse?.covered(x, z) || this.terminal?.covered(x, z)); },
+    lid(x, z) { return this.concourse?.lid(x, z) ?? this.terminal?.lid(x, z) ?? null; },
+    outside(tx, tz, x, z) { return !!(this.concourse?.outside(tx, tz, x, z) || this.terminal?.outside(tx, tz, x, z)); },
   };
 }

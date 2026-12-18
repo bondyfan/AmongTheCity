@@ -157,6 +157,9 @@ export class Combat {
 
     this._stanceUntil = 0;   // the fists are up until then
     this._blocking = false;
+    this._guardAt = -Infinity;
+    this.counterUntil = 0;
+    this.impacts = null; // Optional street geometry and weapon feedback
     this._hurtAt = -Infinity;
     this._hurtRole = 'hitHead';
 
@@ -221,14 +224,17 @@ export class Combat {
 
     const onFoot = c.onFoot !== undefined ? !!c.onFoot : !!player && !player.inCar;
     this._ready = this._able(player, onFoot) && !c.down;
-    this._hold = !!c.hold;
+    this._hold = !!c.hold || !!c.armed;
     this._speed = Number.isFinite(player?.speed) ? player.speed : 0;
-    this._blocking = this._ready && !!c.block && !this._live;
-    if (!this._ready) {
+    const guard = this._ready && !this._hold && !!c.block && !this._live;
+    if (guard && !this._blocking) this._guardAt = this._now;
+    this._blocking = guard;
+    if (this._hold || !this._ready) {
       this._cancel();
+      this.counterUntil = 0;
       this._queued = null;
       this._stanceUntil = 0;
-      this.crowd.update(step, this._now, player, false);
+      this.crowd.update(step, this._now, player, this._ready);
       return;
     }
 
@@ -245,8 +251,7 @@ export class Combat {
     }
 
     // a buffered press: as soon as the swing may be cut, or right away if none
-    if (this._hold) this._queued = null;
-    if (this._queued && this._now > this._queueAt) this._queued = null;
+    if (this._blocking || this._now > this._queueAt) this._queued = null;
     if (this._queued && (!this._live || this._now >= this._chainAt) && this._now >= this._hurtAt + STUN_T) {
       const kind = this._queued;
       this._queued = null;
@@ -254,7 +259,7 @@ export class Combat {
       // move continues the chain instead of reading as a cold start
       if (this._live) this._end(player);
       this._begin(player, kind);
-    } else if (!this._live && !this._hold && c.input && c.input.attackHeld && this._now >= this._repeatAt && this._now >= this._hurtAt + STUN_T) {
+    } else if (!this._live && !this._blocking && c.input?.attackHeld && this._now >= this._repeatAt && this._now >= this._hurtAt + STUN_T) {
       this._begin(player, 'light');
     }
 
@@ -305,6 +310,8 @@ export class Combat {
    *  KEEPS the listeners (main.js subscribes once at boot). */
   reset() {
     this._cancel();
+    this.counterUntil = 0;
+    this._blocking = false;
     this._queued = null;
     this._queueAt = 0;
     this._repeatAt = 0;
@@ -326,6 +333,11 @@ export class Combat {
     const fx = -Math.sin(pl.heading || 0), fz = -Math.cos(pl.heading || 0);
     const dx = ax - pl.pos.x, dz = az - pl.pos.z, d = Math.hypot(dx, dz) || 1;
     const r = playerTakes(dmg, this._blocking, (fx * dx + fz * dz) / d);
+    if (r.blocked && this._now - this._guardAt < .22) {
+      r.dmg = 0;
+      this.counterUntil = this._now + .72;
+      this.impacts?.feedback('Kryt! Pusť V a udeř');
+    }
     if (r.dmg > 0) this.vitals?.damage?.(r.dmg, 'pěst');
     this._stanceUntil = Math.max(this._stanceUntil, this._now + STANCE_T);
     if (r.blocked) {
@@ -354,7 +366,9 @@ export class Combat {
   _begin(player, kind) {
     const { move, step } = nextMove(kind, this._step, this._now - this._lastEnd);
     this._step = step;
-    this._move = move;
+    this._move = this.counterUntil > this._now
+      ? { ...move, dmg: move.dmg + 16, react: 'down', counter: true } : move;
+    this.counterUntil = 0;
     this._live = true;
     this.busy = true;
     this._landed = false;
@@ -446,7 +460,11 @@ export class Combat {
       const d = (p.x - this._sx) ** 2 + (p.z - this._sz) ** 2;
       if (d < bd) { bd = d; best = p; bsrc = src; }
     }
-    if (!best) return;                        // nobody yet; the window is still open
+    // Test the actual assisted direction too. A body behind a closed door
+    // cannot pull a punch through it, even at the edge of the assist cone.
+    const obstacle = this.impacts?.melee(player, this._dx, this._dz, move, best);
+    if (obstacle) { this._landed = true; return; }
+    if (!best) return;
 
     this._landed = true;
     const p = best;
@@ -475,6 +493,7 @@ export class Combat {
     const killed = !wasDead && (p.dead === true || !(p.hp > 0));
 
     this.sfx.punch(move.key === 'hook', x, z);
+    this.impacts?.feedback(move.counter ? 'Protiúder' : ({ jab: 'Přímý úder', cross: 'Pravý direkt', hook: 'Hák' })[move.key]);
     this.sfx.grunt(!(typeof p.arch === 'string' && p.arch[0] === 'f'), x, z, killed ? 1 : 0.8);
     const gy = Number.isFinite(p.mesh?.position?.y) ? p.mesh.position.y : this._sy;
     this.fx?.blood?.(x, gy + (move.key === 'hook' ? 1.15 : 1.5), z, this._dx, this._dz, move.blood > 0 ? 1 : 0.5);
@@ -494,6 +513,25 @@ export class Combat {
     // what the body does about it: the crowd's own, or the source's
     if (bsrc === this.peds) this.crowd.react(p, killed ? 'dead' : rx, move, this._sx, this._sz);
     else bsrc.react?.(p, killed ? 'dead' : rx, move, this._sx, this._sz);
+  }
+
+  // Called only for a body selected by the final (shoulder) ray.
+  bullet(hit, damage, player) {
+    const { object: p, source, direction: d, point } = hit;
+    const head = hit.kind === 'head', x = p.x, z = p.z;
+    const move = { key: 'bullet', hit: head ? 'hitHead' : 'hitChest' };
+    const ko = (p.cit?.actDur?.('hitBack') ?? 0) > 0;
+    if (source.hurt(p, { dmg: damage, cause: 'postřelení', by: 'bullet', ko,
+      vx: d.x*2, vy: .6, vz: d.z*2, blood: .25, panic: 0 }) === false) return;
+    const killed = !!p.dead || p.hp <= 0;
+    this.fx?.blood?.(point.x, point.y, point.z, d.x, d.z, .65);
+    this.sfx.grunt(p.arch?.[0] !== 'f', x, z, .8);
+    this.hud?.foe?.(p, this._now);
+    const crime = killed ? source.crimes?.kill ?? CRIME_KILL : source.crimes?.fight ?? 'postreleni';
+    this._crime(crime, x, z, p);
+    const actor = source === this.peds ? this.crowd : source;
+    actor.react?.(p, killed ? 'dead' : 'flinch', move, player.pos.x, player.pos.z);
+    return killed ? 'down' : hit.kind;
   }
 
   // The `want` predicate: "nearest" means "nearest one I can actually hit".

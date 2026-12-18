@@ -26,7 +26,8 @@ const RANK = {
 };
 const PLACE = /^(city|town|village|hamlet|suburb|borough|quarter|neighbourhood|isolated_dwelling)$/;
 
-const OSM_DIR = 'data/raw-osm';
+const OSM_DIR = process.env.OSM_DIR || 'data/raw-osm';
+const OUT_DIR = process.env.OUT_DIR || 'public/data';
 const files = readdirSync(OSM_DIR).filter(f => f.endsWith('.osm.pbf')).map(f => `${OSM_DIR}/${f}`);
 if (!files.length) {
   console.error(`no .osm.pbf in ${OSM_DIR} — run: node scripts/fetch-world.mjs`);
@@ -66,10 +67,10 @@ for (const f of files) {
 // biggest first: the label renderer draws in this order and can simply stop
 places.sort((a, b) => a.r - b.r || (b.pop ?? 0) - (a.pop ?? 0));
 
-mkdirSync('public/data', { recursive: true });
-writeFileSync('public/data/places.json', JSON.stringify({
+mkdirSync(OUT_DIR, { recursive: true });
+writeFileSync(OUT_DIR + '/places.json', JSON.stringify({
   origin: ORIGIN, mPerLat: M_PER_LAT, mPerLon: M_PER_LON, places,
 }));
 const byType = {};
 for (const p of places) byType[p.t] = (byType[p.t] ?? 0) + 1;
-console.log(`wrote public/data/places.json — ${places.length} named places`, byType);
+console.log(`wrote ${OUT_DIR}/places.json — ${places.length} named places`, byType);

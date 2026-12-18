@@ -11,6 +11,7 @@
 // Conventions: x east, z south, metres from Pardubice station; a heading h is
 // the direction (-sin h, -cos h), so the heading of (dx, dz) is atan2(-dx, -dz).
 
+import { PRG } from './airport-halls.js';
 import { headingOf } from './flight-path.js';
 import { taxiNetwork, nearestNode, shortest } from './flight-taxiways.js';
 
@@ -54,13 +55,8 @@ export const LKPR_PLAN = {
   // edge and that junction as neither apron nor taxiway (the approach behind the
   // stand has a 33 m gap of the same kind); every candidate stand has one of 20 m or more.
   stand: { x: -106793.3, z: -8700.8, heading: -Math.PI / 6 },
-  // The check-in for the flight home: a counter on the ground-level forecourt of
-  // the south-west arm, 12 m from the terminal's face (its nearest point is
-  // (-106668.9, -8370.7)), with the agent's side toward the terminal and the
-  // passenger's on the street side. A footway is 1.3 m away and the nearest
-  // drivable road 4.5 m; no bridge or ramp road comes within 65 m. The bus stops
-  // are about 32 m off.
-  desk: { x: -106659, z: -8364, heading: headingOf(-106668.9 + 106659, -8370.7 + 8364) },
+  // The centre of the departure hall's active check-in bank.
+  desk: PRG.desk,
   // the great circle to Dubai leaves Prague on about 113 degrees; the brief's
   // window of 125 to 130 degrees is the rhumb line, so the outbound uses 127
   outbound: bearing(127),
@@ -152,8 +148,8 @@ function mappedRoutes(roads, p) {
 }
 
 // ---- the spawns (js/regions.js registerSpawns('cz', PRG_SPAWNS) in js/main.js) ----
-const DESK_FRONT_M = 2.2; // the passenger stands this far out from the counter, on the street side
-const desk = LKPR_PLAN.desk;
+const FORECOURT_M = 2.2; // original spawn on the pedestrian approach
+const entrance = PRG;
 const approach = [THR.x - TRAVEL[0] * LKPR_PLAN.arrivalM, THR.z - TRAVEL[1] * LKPR_PLAN.arrivalM];
 
 export const PRG_SPAWNS = {
@@ -161,10 +157,10 @@ export const PRG_SPAWNS = {
   'prg-arrival': {
     x: approach[0], z: approach[1], y: LKPR_PLAN.elevM + 500, heading: RW_HEADING,
   },
-  // on foot on the forecourt in front of the check-in, facing the counter
+  // on foot at the original forecourt spawn, looking through the doors
   'prg-airport': {
-    x: desk.x + Math.sin(desk.heading) * DESK_FRONT_M,
-    z: desk.z + Math.cos(desk.heading) * DESK_FRONT_M,
-    heading: desk.heading,
+    x: entrance.x + Math.sin(entrance.heading) * FORECOURT_M,
+    z: entrance.z + Math.cos(entrance.heading) * FORECOURT_M,
+    heading: entrance.heading,
   },
 };

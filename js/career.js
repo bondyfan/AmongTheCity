@@ -1,3 +1,4 @@
+import { changedHouses, restoreHouses } from './building-changes.js';
 // ---- Career: something to do, and a reason to come back ----
 // The integrator for the gameplay layer. main.js calls seven small hooks and
 // knows nothing else about any of this:
@@ -65,6 +66,12 @@ let state = blank();           // the loaded save, until attach() has applied it
 let loadNote = null;           // 'corrupt' | 'newer' | null, said once in play
 let startPick = null;          // the menu's START_PLACES id, or null
 let solo = true;
+let houses = null;
+
+export function restoreBuildings(world) {
+  houses = solo ? world?.interiors?.visit?.ledger : null;
+  if (houses) restoreHouses(houses, state.buildings, regionId());
+}
 let freeroam = false;          // ?devmode: play with no story
 let progress = null, onb = null, jobs = null, garage = null;
 let statsPanel = null, foodPanel = null, carPanel = null;
@@ -89,6 +96,7 @@ const onbCtx = { dt: 0, x: 0, z: 0, onFoot: false, inCar: false, walkedM: 0, boa
 
 /** After the menu. A fresh game has had its save cleared by the menu already. */
 export function choose(choice) {
+  houses = null;
   solo = choice?.mode !== 'server';
   startPick = typeof choice?.start === 'string' ? choice.start : null;
   const res = store.load();
@@ -533,6 +541,7 @@ function snapshot() {
   return {
     money: wallet.money(),
     tickets: tickets.snapshot(),
+    buildings: changedHouses(houses, state.buildings, regionId()),
     prologue: state.prologue,
     heist: state.heist ?? null,
     heistPaid: !!state.heistPaid,

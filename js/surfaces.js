@@ -1,3 +1,6 @@
+import { trackUniforms, TRACKS } from './miru-weather.js';
+import { townUniforms, FIELD, CONTACT } from './street-light.js';
+import { streetScans, STONE_ZONE, STONE } from './miru-material.js';
 import { weatherGround } from './weather-material.js';
 // ---- the ground, made rather than photographed --------------------------
 // Until now the world's floor was an aerial photograph, and a photograph has
@@ -380,6 +383,8 @@ export function surfaceMaterial() {
   mat.defines = { ...(mat.defines || {}), USE_UV: '' };
   mat.onBeforeCompile = (shader) => {
     weatherGround(shader);
+    streetScans(shader);
+    Object.assign(shader.uniforms,trackUniforms,townUniforms);
     shader.uniforms.uAlbedo = { value: _albedo };
     shader.uniforms.uNormalArr = { value: _normal };
     shader.uniforms.uScale = { value: SCALE };
@@ -401,6 +406,10 @@ export function surfaceMaterial() {
 
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
+        ${TRACKS}
+        ${FIELD}
+        uniform sampler2D uRelief, uGrain, uShadow;
+        uniform float uSetts;
         uniform sampler2DArray uAlbedo;
         uniform sampler2DArray uNormalArr;
         uniform float uScale[${SURF_COUNT}];
@@ -451,7 +460,9 @@ export function surfaceMaterial() {
             atcBump = 0.0;
           }
         }
-        {
+        ${STONE_ZONE}
+        // Skip the old asphalt detail entirely inside the paved area.
+        if (stoneK < .999) {
           float layer = floor(vSurf + 0.5);
           vec4 texel = texture(uAlbedo, vec3(atcST / uScale[int(layer)], layer));
           float macro = 0.82 + 0.36 * macroNoise(vWorldXZ * 0.033);
@@ -556,6 +567,24 @@ export function surfaceMaterial() {
           diffuseColor.rgb *= tone;
         }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
+        ${STONE}
+        // Outside the avenue, only real cobblestone surfaces get granite.
+        // Leave the avenue's drains, wheel tracks and snow clearing local.
+        float setts = abs(vSurf-9.)<.4 && atcBump>0. && stoneK==0.
+          ? uSetts*(1.-smoothstep(32.,74.,length(vViewPosition))) : 0.;
+        if (setts>.001) {
+          // Smaller setts with patches of age and sand in the joints.
+          stoneUV = mat2(.932,.362,-.362,.932)*atcST / vec2(3.35,2.4);
+          vec3 rock = texture2D(uStone,stoneUV).rgb;
+          float y = dot(rock,vec3(.30,.59,.11));
+          rock = mix(rock*vec3(.84,1.,1.16), vec3(y), .54);
+          // Sand, stains and worn edges interrupt the repeated tile.
+          float sand = atcNoise(atcST*.19), age = atcNoise(atcST*.63 + 4.);
+          float stainMask = smoothstep(.49,.81,age*.59+sand*.41);
+          vec3 worn = mix(vec3(1.),vec3(.69,.61,.48),stainMask);
+          rock = max(vec3(.019),(rock-.12)*1.26+.12);
+          diffuseColor.rgb = mix(diffuseColor.rgb,(rock*1.42+.012)*(.74+.54*sand)*worn, setts*.96);
+        }
         float snowK = 0.0, wetK = 0.0, filmK = 0.0;
         {
           float materialId = floor(vSurf + .5);
@@ -573,22 +602,36 @@ export function surfaceMaterial() {
               drift = (.01 + .54 * smoothstep(.45, .68, grit)) * mix(1., tyre, step(.004, vUv.y));
             }
             if (materialId == 11.) drift = 0.;
+            if (stoneK > .001) {
+              float cleared = smoothstep(1.9, 2.85, abs(pavingST.y) + .72*(field.r-.5));
+              float footpath = smoothstep(.5, 1.32, abs(abs(pavingST.y)-5.8));
+              drift = mix(drift, (.08 + .9 * cleared) * (.44+.56*footpath) + .38 * (grit-.26), stoneK);
+            }
             if (materialId == 10.) drift *= .56;
             snowK = drift * cover * smoothstep(.0, .56 + .48 * (1. - grit), uWeather.x);
+            if (stoneK > .01 && snowK > .01)
+              snowK *= 1.-.63*bootPrint((cameraPosition-vViewPosition*mat3(viewMatrix)).xz);
             float paved = step(5.5, materialId);
             float puddle = smoothstep(.59, .68, field.r + .22 * (uWeather.y - .8));
             wetK = paved * cover * (1. - snowK) * uWeather.y * (.54 + .46 * puddle);
             filmK = wetK * puddle * smoothstep(.96, .998, up);
+            if (stoneK > .01 && filmK > .05 && length(vViewPosition)<21.) {
+              float ring = rainRipples(pavingST);
+              diffuseColor.rgb += vec3(.145)*ring*wetK;
+              filmK *= 1.-.75*ring;
+            }
             vec3 powder = vec3(.81, .865, .916) * (.78 + .23 * field.r + .08 * field.g);
             diffuseColor.rgb = mix(diffuseColor.rgb * (1. - .48 * wetK), powder, snowK);
             atcBump *= (1. - .82 * snowK) * (1. - wetK * puddle);
           }
-        }`)
+        }
+        ${CONTACT}`)
       .replace('#include <roughnessmap_fragment>', `
         float roughnessFactor = roughness;
         {
           float layer = floor(vSurf + 0.5);
-          roughnessFactor *= texture(uNormalArr, vec3(atcST / uScale[int(layer)], layer)).a;
+          if (stoneK<.999) roughnessFactor *= texture(uNormalArr, vec3(atcST / uScale[int(layer)], layer)).a;
+          if (stoneK+setts > .001) roughnessFactor = mix(roughnessFactor, .35+.56*texture2D(uGrain,stoneUV).r,stoneK+setts);
           roughnessFactor = mix(clamp(roughnessFactor * (1.0 - atcSmooth), 0.28, 1.0), .1, wetK);
           roughnessFactor = mix(roughnessFactor, .91, snowK);
         }`)
@@ -599,7 +642,14 @@ export function surfaceMaterial() {
       .replace('#include <normal_fragment_maps>', `
         {
           float layer = floor(vSurf + 0.5);
-          vec3 mapN = texture(uNormalArr, vec3(atcST / uScale[int(layer)], layer)).xyz * 2.0 - 1.0;
+          vec3 mapN = vec3(0.,0.,1.);
+          if (stoneK<.999) mapN = texture(uNormalArr, vec3(atcST / uScale[int(layer)], layer)).xyz * 2.0 - 1.0;
+          if (stoneK+setts > .001) {
+            vec3 relief = texture2D(uRelief,stoneUV).xyz * 2. - 1.;
+            if (setts>.001) relief.xy = mat2(.932,-.362,.362,.932)*relief.xy*1.23;
+            if (stoneK>.001) relief.xy = mat2(.9259,-.3778,.3778,.9259) * relief.xy;
+            mapN = mix(mapN,relief,stoneK+setts);
+          }
           mapN.xy *= atcBump;
           // The ground is very nearly flat in world terms, so a tangent frame
           // derived from screen-space derivatives is stable here and saves

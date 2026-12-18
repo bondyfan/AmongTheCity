@@ -166,3 +166,20 @@ test('a roundabout ring finds its own middle, once', () => {
   assert.ok(Math.hypot(x - 100, z - 200) < 0.3, 'the centre is off');
   assert.ok(Math.abs(r - (R - 4)) < 0.4, `island radius ${r.toFixed(1)}, expected ${R - 4}`);
 });
+
+test('a square has continuous paving to the footway unless that strip is a mapped lawn', async()=>{
+  const {surveySquares}=await import('../js/town-squares.js');
+  const { computeVerge }=await import('../js/streets.js');
+  const {main,cell,city}=town();
+  const sq={t:'pedestrian',n:'Testovací náměstí',s:'cobble',p:square(6,15,80)};
+  main.n=sq.n;
+  main.s='asphalt';
+  for(const _ of surveySquares({roads:[main,sq]})) {}
+  const verges=()=>{
+    main._vg=computeVerge(city,main);
+    return [0,1].map(side=>vergeAt(main,22,side).t).sort();
+  };
+  assert.deepEqual(verges(),[1,1]);
+  cell.green.push({o:square(12,40,25)});
+  assert.deepEqual(verges(),[1,2]);
+});

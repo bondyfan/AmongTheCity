@@ -17,6 +17,21 @@ export function circle(uc, yc, r, n) {
   return out;
 }
 
+// A projecting archivolt following the same ten chords as Kit.wallGrid.
+// The backs of the blocks are embedded in the wall. The opening stays clear.
+export function archTrim(F, u, spring, r, v, width, depth) {
+  function pt(i, radius) {
+    const t = i * Math.PI / 10;
+    return [u + radius * Math.cos(t), spring + radius * Math.sin(t)];
+  }
+  for (let i=0; i<10; i++) {
+    const a = i + .009, b = i + .991;
+    F.slab([pt(a,r),pt(a,r+width),pt(b,r+width),pt(b,r)], v-.035, v+depth);
+  }
+  F.slab([[u-.13,spring+r-.045], [u+.13,spring+r-.045],
+    [u+.21,spring+r+width+.12], [u-.21,spring+r+width+.12]], v, v+depth+.065);
+}
+
 /** A clock on a wall. S is a frame whose origin lies in the wall and whose front is the wall's. */
 export function clockFace(kit, S, y, r, face = 0x17181b) {
   kit.set(GOLD, K.metal); S.slab(circle(0, y, r, 16), 0, 0.1);

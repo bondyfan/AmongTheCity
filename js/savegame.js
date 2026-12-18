@@ -25,6 +25,7 @@
 //      blob from a NEWER build is refused untouched: an older tab must not
 //      overwrite what a newer one wrote.
 
+import { cleanBuildings } from './building-changes.js';
 import { stops as storyStops } from './prologue-route.js';
 import { sanitizeLook } from './characters/appearance.js';
 import { isPoint, PART_ONE_END } from './autosave.js';
@@ -126,10 +127,12 @@ export function sanitize(raw) {
   for (const [k, v] of Object.entries(obj(s.ach))) if (fin(v, 0) > 0) ach[str(k, 32)] = fin(v);
   const tips = {};
   for (const [k, v] of Object.entries(obj(onb.tips))) if (v) tips[str(k, 32)] = 1;
+  const buildings = cleanBuildings(s.buildings);
   const wanted = obj(s.wanted), tix = obj(s.tickets);
   return {
     v: SAVE_VERSION,
     savedAt: pos(s.savedAt),
+    ...(buildings ? { buildings } : {}),
     storyTrip: [2,4,5].includes(s.storyTrip?.platform) ? {
       platform: s.storyTrip.platform,
       remaining: clamp(fin(s.storyTrip.remaining, 210), 0, 210),

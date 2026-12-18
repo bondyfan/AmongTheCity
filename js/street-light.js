@@ -1,0 +1,149 @@
+// Local height field shared by paving, near glazing and the far facade.
+// Red is ground occlusion. G and B are roof and foundation height with a
+// common origin. Work on a snapped patch and reuse the image between moves.
+import * as THREE from 'three';
+import { CHUNK } from './config.js';
+import { renderDetail } from './miru-material.js';
+
+const SPAN=192, PX=768;
+const trunks=[];
+const center=new THREE.Vector4(), step=new THREE.Vector4();
+export const townUniforms={
+  uTownField:{value:null}, uTownOrigin:{value:center}, uFoot:{value:step},
+};
+let ctx, checked=-Infinity, refreshed=-Infinity, lastCount=-1, lastDamage=0;
+export function updateStreetLight(world,eye,player,now) {
+  const pos=player?.pos;
+  step.w=0;
+  if (!renderDetail.value || !world?.city?.chunkIndex) {center.w=0; return;}
+  if (pos && player.grounded && !player.inCar) step.set(pos.x,player.y,pos.z,1);
+  const x=32*Math.round(eye.x/32),z=32*Math.round(eye.z/32);
+  const shift=!center.w||x!==center.x||z!==center.z;
+  if(!shift && now-checked<750) return;
+  if(shift && center.w && Math.hypot(x-center.x,z-center.z)<64 && now-refreshed<450) return;
+  checked=now;
+  const buildings=new Set(),props=new Set();
+  let damage=0;
+  for(let i=Math.floor((x-96)/CHUNK); i<=Math.floor((x+96)/CHUNK); i++)
+    for(let j=Math.floor((z-96)/CHUNK); j<=Math.floor((z+96)/CHUNK); j++) {
+      const cell=world.city.chunkIndex.get(i+','+j);
+      if(!cell) continue;
+      for(const b of cell.buildings??[]) {
+        if(!b.o?.length || b.y>.5 || b.t==='roof') continue;
+        if(world.interiors?.models?.get(b._id)?.damaged){damage++;continue;}
+        buildings.add(b);
+      }
+      for(const f of cell.furniture??[]) {
+        if(f.p?.[0] && Math.abs(f.p[0][0]-x)<97 && Math.abs(f.p[0][1]-z)<97) props.add(f);
+      }
+      // Only a surviving mapped tree casts a contact shadow. Use the same
+      // root position as collision, including the worker's float rounding.
+      for(const f of cell.trees??[]) {
+        const [px,pz]=f.p[0];
+        if(Math.abs(px-x)>=97 || Math.abs(pz-z)>=97) continue;
+        const n=world.trunksNear?.(px,pz,.05,undefined,trunks) ?? 0;
+        for(let k=0;k<n;k++) if(Math.abs(trunks[3*k]-px)<.05 && Math.abs(trunks[3*k+1]-pz)<.05) {
+          props.add(f);
+          break;
+        }
+      }
+    }
+  const count=buildings.size*4096+props.size;
+  if(!shift && count===lastCount && damage===lastDamage) return;
+  if(!ctx) {
+    const canvas=document.createElement('canvas');
+    canvas.width=canvas.height=PX;
+    ctx=canvas.getContext('2d');
+    if(!ctx) return;
+    const texture=new THREE.CanvasTexture(canvas);
+    texture.generateMipmaps=false;
+    texture.minFilter=THREE.LinearFilter;
+    texture.flipY=false;
+    townUniforms.uTownField.value=texture;
+  }
+  refreshed=now;lastCount=count;lastDamage=damage;
+  const k=PX/SPAN, y=world.terrain.heightAt(x,z);
+  center.set(x,y,z,1/SPAN);
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.fillStyle='black';ctx.fillRect(0,0,PX,PX);
+  ctx.setTransform(k,0,0,k,PX/2-x*k,PX/2-z*k);
+  const encode=h=>Math.max(1,Math.min(255,Math.round((h-y+32)*2)));
+  const walls=new Path2D(), footprints=[];
+  for(const b of buildings) {
+    const [a,c]=b.o[0];
+    const g=world.terrain.heightAt(a,c);
+    const shape=new Path2D();
+    for(const ring of [b.o,...(b.i??[])]) {
+      if(!ring.length) continue;
+      shape.moveTo(...ring[0]);
+      for(let j=1;j<ring.length;j++) shape.lineTo(...ring[j]);
+      shape.closePath();
+    }
+    walls.addPath(shape);
+    footprints.push([shape,encode(g+(b.h||7)),encode(g)]);
+  }
+  ctx.lineJoin='round';
+  for(const [w,r] of [[5,32],[2.5,65],[1.3,103],[.65,159]]) {
+    ctx.strokeStyle='rgb('+r+',0,0)';
+    ctx.lineWidth=w;ctx.stroke(walls);
+  }
+  for(const f of props) {
+    const [px,pz]=f.p[0];
+    const radius=f.k==='bench'?1.45:f.k? .59 : 1.52;
+    const gradient=ctx.createRadialGradient(px,pz,0,px,pz,radius);
+    gradient.addColorStop(0,'rgb(225,0,0)');
+    gradient.addColorStop(.32,'rgba(151,0,0,.91)');
+    gradient.addColorStop(1,'rgba(84,0,0,0)');
+    ctx.fillStyle=gradient;
+    ctx.fillRect(px-radius,pz-radius,radius*2,radius*2);
+  }
+  for(const [shape,roof,base] of footprints) {
+    ctx.fillStyle='rgb(184,'+roof+','+base+')';
+    ctx.fill(shape,'evenodd');
+  }
+  townUniforms.uTownField.value.needsUpdate=true;
+}
+
+export const FIELD = /* glsl */ `
+  uniform vec4 uTownOrigin;
+  uniform sampler2D uTownField;
+  uniform vec4 uFoot;
+`;
+export const CONTACT = /* glsl */ `
+  if (uTownOrigin.w>0. && length(vViewPosition)<72.) {
+    vec3 atcPoint = cameraPosition - vViewPosition * mat3(viewMatrix);
+    vec2 patchUV = .5+(atcPoint.xz-uTownOrigin.xz)*uTownOrigin.w;
+    float edge = max(abs(patchUV.x-.5),abs(patchUV.y-.5));
+    float ao = texture2D(uTownField,patchUV).r*(1.-smoothstep(.405,.495,edge));
+    float dist = length(atcPoint.xz-uFoot.xz);
+    float soles = uFoot.w*(1.-smoothstep(.12,.6,abs(atcPoint.y-uFoot.y))) *
+      (.39*exp(-dist*dist*3.4)+.48*exp(-dist*dist*27.));
+    diffuseColor.rgb *= (1.-.77*ao*(1.-smoothstep(54.,72.,length(vViewPosition))))*(1.-soles);
+  }
+`;
+
+// Trace short rays into real opposite footprints. Estimate window spacing
+// from wall height. The fallback handles long rays, holes and open sky.
+export const TOWN_GLASS = /* glsl */ `
+  vec3 townGlass(vec3 p, vec3 ray, vec3 sky, vec3 fallback) {
+    vec3 offset=p-uTownOrigin.xyz;
+    vec2 origin=offset.xz*uTownOrigin.w+.5;
+    float d=2.1;
+    for(int i=0;i<11;i++) {
+      d+=1.75+.56*float(i);
+      vec2 uv=origin+ray.xz*d*uTownOrigin.w;
+      if(max(abs(uv.x-.5),abs(uv.y-.5))>.488) break;
+      vec2 wall=texture2D(uTownField,uv).gb*127.5-32.;
+      float y=offset.y+ray.y*d;
+      if(wall.x>wall.y+1.6 && y<wall.x && y>wall.y-.35) {
+        float v=fract((y-wall.y)/3.3);
+        float u=fract(dot(p.xz+ray.xz*d,vec2(.73,.83))*.33);
+        float bay=smoothstep(.04,.13,min(u,1.-u))*smoothstep(.13,.21,min(v,1.-v));
+        float bar=1.-smoothstep(.012,.036,abs(u-.5));
+        vec3 col=mix(vec3(.58,.50,.40),vec3(.078,.113,.156),bay*(1.-bar*.75));
+        return mix(fallback,sky*col,.83*(1.-smoothstep(30.,54.,length(p-cameraPosition))));
+      }
+    }
+    return fallback;
+  }
+`;

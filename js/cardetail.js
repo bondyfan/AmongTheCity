@@ -17,6 +17,7 @@ import * as THREE from 'three';
 import { Soup, makeShape, buildHull, drape, rect, rrect, ellipse } from './carbody.js';
 import { wheelGeo } from './carwheels.js';
 import { TRANSIT_BODY } from './transitbody.js';
+import { passengerLamp } from './carlights.js';
 import { STYLE_NEW, DRESS_NEW } from './cardress.js';
 
 const lin = (hex) => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
@@ -43,22 +44,22 @@ const M = {
 export const STYLE = {
   ...STYLE_NEW,          // octavia, octaviaCombi, tesla, roadster: js/cardress.js
   fabia: {
-    wheel: 'five', sweepF: 0.14, sweepR: 0.07,
+    wheel: 'five', sweepF: 0.165, sweepR: 0.085, crease: .855, badgeFy: .679,
     sts: [[-2.05, 0.27, 0.60, 0.72], [-1.97, 0.21, 0.68, 0.87], [-1.70, 0.18, 0.74, 0.94],
       [-0.95, 0.16, 0.80, 0.99], [-0.50, 0.16, 0.84, 1.00], [0.55, 0.16, 0.86, 1.00],
       [1.30, 0.16, 0.88, 0.98], [1.85, 0.20, 0.88, 0.94], [2.01, 0.24, 0.86, 0.89], [2.05, 0.30, 0.80, 0.84]],
   },
   bmw: {
-    wheel: 'star', sweepF: 0.15, sweepR: 0.08,
+    wheel: 'star', sweepF: 0.19, sweepR: 0.107, ridge: .037, crease: .848,
     sts: [[-2.35, 0.25, 0.58, 0.72], [-2.27, 0.19, 0.66, 0.87], [-1.90, 0.17, 0.72, 0.945],
-      [-1.05, 0.15, 0.80, 0.99], [-0.45, 0.15, 0.84, 1.00], [0.70, 0.15, 0.86, 1.00],
-      [1.55, 0.15, 0.88, 0.975], [2.12, 0.19, 0.87, 0.92], [2.30, 0.23, 0.84, 0.85], [2.35, 0.29, 0.78, 0.80]],
+      [-1.05, 0.15, 0.80, 0.99], [-0.45, 0.15, 0.856, 1.00], [0.70, 0.15, 0.907, 1.00],
+      [1.55, 0.15, 0.964, 0.996], [2.12, 0.19, 0.975, 0.94], [2.30, 0.23, 0.962, 0.88], [2.35, 0.29, 0.89, 0.79]],
   },
   mercedes: {
-    wheel: 'multi', sweepF: 0.16, sweepR: 0.09,
+    wheel: 'multi', sweepF: 0.19, sweepR: 0.12, ridge: .027, crease: .80,
     sts: [[-2.45, 0.26, 0.60, 0.71], [-2.37, 0.20, 0.69, 0.86], [-2.00, 0.17, 0.75, 0.945],
       [-1.10, 0.16, 0.82, 0.99], [-0.55, 0.16, 0.87, 1.00], [0.65, 0.16, 0.89, 1.00],
-      [1.60, 0.16, 0.91, 0.975], [2.20, 0.20, 0.90, 0.92], [2.40, 0.24, 0.86, 0.85], [2.45, 0.30, 0.80, 0.80]],
+      [1.60, 0.16, 0.965, 0.994], [2.20, 0.20, 0.97, 0.94], [2.40, 0.24, 0.945, 0.88], [2.45, 0.30, 0.875, 0.80]],
   },
   van: {
     wheel: 'steel', sweepF: 0.10, sweepR: 0.04, crown: 0.03, beltIn: 0.985, gbK: 1.045, gtK: 1.08, badgeFy: 0.715, slab: true,
@@ -159,7 +160,7 @@ function greenhouse(c, p = {}) {
     c.near(() => c.put(c.brake, 'top', rect(-0.16, b0 + 0.03, 0.16, b0 + 0.05), null, { eps: 0.009 }));
   }
   // ---- side glass (drawn in side view) ----
-  const drop = 0.082;                         // the cant rail above the glass
+  const drop = c.kind === 'tesla' ? .057 : .069;                         // the cant rail above the glass
   let zs0 = G.z0;
   for (let k = 1; k <= 40; k++) { zs0 = G.z0 + (G.hdrZ - G.z0) * k / 40; if (hR(zs0) >= (p.sideStart ?? 0.17)) break; }
   const zB0 = gs[2][0] - 0.01, zB1 = n > 4 ? gs[3][0] + 0.01 : zB0;
@@ -177,18 +178,18 @@ function greenhouse(c, p = {}) {
   // rake: how far the top of the pane's rear edge leans forward (a D-pillar)
   const pane = (za, zb, inset, lift, rake = 0) => {
     const pts = [[za, belt(za) + lift], [zb, belt(zb) + lift]];
-    const m = 10;
+    const m = 9;
     for (let k = 0; k <= m; k++) { const z = zb - rake + (za - zb + rake) * k / m; pts.push([z, belt(z) + hR(z) - drop - inset]); }
     return pts;
   };
-  const rk = p.cPillar ? 0.16 : 0;
+  const rk = p.cPillar ? .16 : c.kind === 'bmw' ? -.062 : c.kind === 'tesla' ? .13 : .055;
   c.frame('side', pane(zs0 - 0.03, zE + 0.025, -0.022, 0.0, rk), p.frame ?? M.gloss, { mirror: true, eps: 0.003, h: 0.16, hu: 0.3 });
   c.g('side', pane(zs0, zB0, 0, 0.022), { mirror: true, h: 0.16, hu: 0.24 });
   if (p.cPillar && zE > p.cPillar + 0.15) {
     // rear door glass, a slim C-pillar, then the third window up to the D-pillar
     c.g('side', pane(zB1, p.cPillar - 0.035, 0, 0.022), { mirror: true, h: 0.16, hu: 0.24 });
     c.g('side', pane(p.cPillar + 0.035, zE, 0, 0.022, rk), { mirror: true, h: 0.16, hu: 0.24 });
-  } else if (n > 4 && zE > zB1 + 0.1) c.g('side', pane(zB1, zE, 0, 0.022), { mirror: true, h: 0.16, hu: 0.24 });
+  } else if (n > 4 && zE > zB1 + 0.1) c.g('side', pane(zB1, zE, 0, 0.022, rk), { mirror: true, h: 0.16, hu: 0.24 });
   if (p.beltChrome) c.near(() => c.d('side', [[zs0 - 0.03, belt(zs0 - 0.03) - 0.004], [zE + 0.025, belt(zE + 0.025) - 0.004],
     [zE + 0.025, belt(zE + 0.025) + 0.012], [zs0 - 0.03, belt(zs0 - 0.03) + 0.012]], M.chrome, { mirror: true, eps: 0.0075, h: 0.3, hu: 0.25 }));
   return { zs0, zB0, zB1, zE, belt, hR, edge };
@@ -199,6 +200,7 @@ function greenhouse(c, p = {}) {
 // xo spanning yo0..yo1 (the outer end wraps the bumper corner by itself, since
 // the projection follows the body). Housing first, then the light signature.
 function headlamp(c, xi, xo, yi0, yi1, yo0, yo1, o = {}) {
+  if (passengerLamp(c, M, false)) return;
   const quad = (a) => [[xi + a, yi0 + a], [xo - a, yo0 + a], [xo - a, yo1 - a], [xi + a, yi1 - a]];
   c.d('front', quad(0), M.lens, { mirror: true, eps: 0.004, h: 0.05, hu: 0.065 });
   // daytime running strip along one edge
@@ -218,6 +220,7 @@ function headlamp(c, xi, xo, yi0, yi1, yo0, yo1, o = {}) {
   if (c.lod) c.put(c.head, 'front', quad(0.012), null, { mirror: true, eps: 0.0075, gate: 1 });
 }
 function taillamp(c, xi, xo, yi0, yi1, yo0, yo1, o = {}) {
+  if (passengerLamp(c, M, true)) return;
   const quad = (a, b = a) => [[xi + b, yi0 + a], [xo - b, yo0 + a], [xo - b, yo1 - a], [xi + b, yi1 - a]];
   c.d('rear', quad(0), M.ruby, { mirror: true, eps: 0.004, h: 0.05, hu: 0.065 });
   // night signature: a band along the top of the cluster
@@ -240,10 +243,10 @@ function flanks(c, gh, p = {}) {
     for (const a of ax) { const d = z - a; if (Math.abs(d) < S.R) y = Math.max(y, S.wheelR + Math.sqrt(S.R * S.R - d * d)); }
     return y;
   };
-  const line = (z, y0, y1) => c.d('side', rect(z - 0.0045, y0, z + 0.0045, y1), M.gloss, { mirror: true, eps: 0.0025, h: 0.09 });
+  const line = (z, y0, y1) => c.d('side', rect(z-.003, y0, z+.003, y1), M.gloss, { mirror: true, eps: .005, h: .055 });
   c.near(() => {
     const zs = p.lines ?? [gh.zs0 - 0.10, (gh.zB0 + gh.zB1) / 2, gh.zE + (p.rearLine ?? 0.0)];
-    for (const z of zs) line(z, Math.max(yLo(z) + 0.05, archTop(z) + 0.035), gh.belt(z) - 0.012);
+    for (const z of zs) line(z, Math.max(yLo(z) + 0.05, archTop(z) + 0.035), gh.belt(z) - 0.066);
     // handles: a dark recess and a body-colour grip standing proud of it
     const hy = (z) => gh.belt(z) - (p.handleDrop ?? 0.085);
     for (const z of p.handles ?? [gh.zB0 - 0.17, gh.zE - 0.20]) {
@@ -259,24 +262,45 @@ function flanks(c, gh, p = {}) {
   if (p.sill && ax.length > 1) {
     const z0 = ax[0] + S.R + 0.02, z1 = ax[1] - S.R - 0.02;
     c.d('side', [[z0, yLo(z0) + 0.012], [z1, yLo(z1) + 0.012], [z1, yLo(z1) + p.sill], [z0, yLo(z0) + p.sill]], M.dark,
-      { mirror: true, eps: 0.004, h: 0.08, hu: 0.3 });
+      { mirror: true, eps: .012, h: .045, hu: .21 });
   }
   // mirrors: a pebble on a short stalk at the foot of the A-pillar
   const mz = p.mirrorZ ?? gh.zs0 + 0.04, my = gh.belt(mz) + (p.mirrorY ?? 0.075);
   const mx = S.halfAt(mz, gh.belt(mz) + 0.03);
   const ms = p.mirrorS ?? 1;
   for (const sg of [1, -1]) {
-    const head = new THREE.SphereGeometry(1, c.lod ? 5 : 10, c.lod ? 3 : 7);
-    head.scale(0.095 * ms, 0.062 * ms, 0.05 * ms);
-    head.translate(sg * (mx + 0.115 * ms), my, mz);
-    c.paint.add(head);
+    const cx = sg*(mx+.119*ms);
     if (!c.lod) {
-      c.detail.add(box(0.11, 0.02, 0.045, sg * (mx + 0.03), my - 0.035, mz), M.dark);
-      // the mirror glass: a bright sliver facing back
-      const gl = new THREE.CircleGeometry(1, 8);
-      gl.scale(0.075 * ms, 0.045 * ms, 1);
-      gl.translate(sg * (mx + 0.115 * ms), my, mz + 0.047 * ms);
-      c.detail.add(gl, M.mirror);
+      // Triangular sail joining the mirror stem to the window frame.
+      c.detail.add(box(.045,.087*ms,.085*ms,sg*(mx-.013),my-.063*ms,mz),M.dark);
+    }
+    const head = new THREE.SphereGeometry(1, c.lod ? 5 : 10, c.lod ? 3 : 5);
+    head.scale(.119*ms,.06*ms,.068*ms);
+    // Flatten the glass side and pull the outer tip back.
+    const pos = head.attributes.position;
+    for (let i=0; i<pos.count; i++) {
+      const t = pos.getX(i)*sg;
+      pos.setZ(i, Math.min(.022*ms,pos.getZ(i)) + .29*t);
+      pos.setY(i, pos.getY(i) + .09*t);
+    }
+    c.paint.add(head.translate(cx,my,mz));
+    if (!c.lod) {
+      c.detail.add(box(.167*ms,.038*ms,.053*ms,sg*(mx+.004),my-.05*ms,mz-.035*ms,-sg*.28),M.dark);
+      // A convex glass face in a rubber gasket. Its normals catch the
+      // sky above and ground below in the shared environment map.
+      const surface = (scale, offset, mat, curve) => {
+        const s = c.detail;
+        const centre = s.v(cx,my,mz+(offset+curve)*ms,null,mat);
+        const ring = [];
+        for(let i=0;i<16;i++){
+          const a = i*Math.PI/8, dx = Math.cos(a)*scale*.11*ms;
+          const dy = Math.sin(a)*scale*.052*ms;
+          ring.push(s.v(cx+dx,my+dy+.09*dx*sg,mz+offset*ms+.29*dx*sg,null,mat));
+        }
+        for(let i=0;i<16;i++) s.tri(centre,ring[i],ring[(i+1)%16],0,0,1);
+      };
+      surface(1,.024,M.gloss,0);
+      surface(.91,.026,M.mirror,.008);
     }
   }
 }
@@ -319,6 +343,7 @@ const DRESS = {
     c.d('front', [[-0.315, gy0 + 0.014], [0.315, gy0 + 0.014], [0.382, gy0 + 0.10], [0.355, gy1 - 0.014], [-0.355, gy1 - 0.014], [-0.382, gy0 + 0.10]], M.gloss, { eps: 0.0055, h: 0.05, hu: 0.1 });
     c.near(() => { for (let k = -5; k <= 5; k++) if (k) c.d('front', rect(k * 0.058 - 0.005, gy0 + 0.03, k * 0.058 + 0.005, gy1 - 0.028), M.satin, { eps: 0.0075, h: 0.08 }); });
     c.d('front', [[-0.46, 0.245], [0.46, 0.245], [0.54, 0.36], [-0.54, 0.36]], M.dark, { eps: 0.004, h: 0.05, hu: 0.12 });
+    c.near(() => c.d('front', [[.547,.282],[.695,.3],[.744,.43],[.631,.414]],M.gloss,{mirror:true,eps:.012,h:.062}));
     plinth(c, false, c.K.plateF, 0.56, 0.14);
     // upright lamps either side of the hatch
     taillamp(c, 0.50, 0.78, 0.62, 0.86, 0.66, 0.86, { t: 0.03 });
@@ -328,7 +353,7 @@ const DRESS = {
   // BMW 3: twin kidneys, slim lamps with two hexagonal light guides, L tail lamps
   bmw(c) {
     const gh = greenhouse(c, { sideBack: 0.38, sideEnd: 0.14, beltChrome: false, backEnd: 0.06 });
-    flanks(c, gh, {});
+    flanks(c, gh, { sill: .053 });
     fin(c, 1.10); wipers(c, gh);
     headlamp(c, 0.42, 0.84, 0.555, 0.635, 0.575, 0.65, { drl: 'bottom', proj: 2 });
     for (const sg of [1, -1]) {
@@ -344,15 +369,18 @@ const DRESS = {
     plinth(c, true, c.K.plateR);
     c.d('rear', [[-0.66, 0.26], [0.66, 0.26], [0.60, 0.37], [-0.60, 0.37]], M.dark, { eps: 0.004, h: 0.05, hu: 0.14 });
     c.near(() => {
-      c.d('rear', rect(-0.82, 0.65, 0.82, 0.659), M.gloss, { eps: 0.0025, h: 0.05, hu: 0.1 });
-      for (const x of [-0.50, 0.50]) c.detail.add(cylZ(0.042, 0.10, x, 0.30, c.S.z1 - 0.03, 12), M.chrome);
+      c.d('rear', rect(-.585,.631,.585,.638), M.gloss, { eps: 0.0025, h: 0.05, hu: 0.1 });
+      for (const x of [-.50,.50]) {
+        c.detail.add(cylZ(.05,.074,x,.294,c.S.z1-.04,16),M.chrome);
+        c.detail.add(cylZ(.042,.012,x,.294,c.S.z1-.006,16),M.liner);
+      }
     });
   },
   // Mercedes E: a wide two-louvre grille with the star in it, swept lamps, a
   // chrome belt, long horizontal tail lamps
   mercedes(c) {
     const gh = greenhouse(c, { sideBack: 0.40, sideEnd: 0.13, beltChrome: true });
-    flanks(c, gh, {});
+    flanks(c, gh, { sill: .053 });
     fin(c, 1.22); wipers(c, gh);
     headlamp(c, 0.46, 0.85, 0.575, 0.66, 0.60, 0.69, { drl: 'top', proj: 2 });
     c.d('front', rrect(-0.42, 0.42, 0.42, 0.655, 0.07, 3), M.chrome, { eps: 0.003, h: 0.05, hu: 0.1 });
@@ -690,6 +718,7 @@ function assemble(kind, K, lod, cut) {
   const style = { ...st, arches: st.arches === 'front' ? [-ax] : undefined };
   const S = makeShape(K, style);
   const c = context(K, S, lod);
+  c.kind = kind;
   c.zs = buildHull(S, { paint: c.paint, dark: c.detail, lod, linerMat: M.liner }).zs;
   const dress = DRESS_NEW[kind] ?? (DRESS[kind] ? null : DRESS_NEW.octavia);
   if (dress) dress(c, TOOLS); else DRESS[kind](c);

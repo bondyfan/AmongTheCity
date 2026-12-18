@@ -53,7 +53,8 @@ import { signalNight } from './signalmodel.js';
 import { atlasMark, releaseMark, paintMark, mergeMarks } from './wordmarkatlas.js';
 import { BATCH } from './batchflags.js';
 import { tod } from './worldclock.js';
-import { sealedRects } from './sealed.js';
+import { inSquare } from './town-squares.js';
+import { sealedRects, sealedGrid, SEAL_RES } from './sealed.js';
 import { entranceOf, brandOf, signBrandOf, classify, storeyPlan } from './interiors.js';
 import { INTERIOR } from './config.js';
 import { ATLAS_N, BAYS, WIN_W, cellRect, PIN_U, PIN_V, typologyOf, roofOf, facadeRows,
@@ -69,6 +70,7 @@ import { landmarkMaterial, landmarkNight } from './landmarksmat.js';
 import { farTemplate, FAR_BOUND_PAD, farBoundPad, treeSpec, treeMatrices, crownColor, mappedTree } from './treeshapes.js';
 import { farTreeMaterials } from './treeshader.js';
 import { treePitsInto } from './treepits.js';
+import { fitTree, TREE_BORDER } from './tree-clearance.js';
 import { riverLevelAt, isPooled, isCulvert } from './riverpools.js';
 import { quayPiece, balustradeInto, embankmentNear, QUAY_MIN } from './quaywall.js';
 import { refineNearWeirs, paintFlow, weirSillsInto } from './weirs.js';
@@ -85,6 +87,8 @@ import { balustradeAt, rasinovoParapet } from './quaybalustrade.js';
 import { isQuayStairWay } from './quayflights.js';
 import { forecourtFrame, islandsOf } from './forecourt.js';
 import { quayRefine, quayRefineArray, quayLiftTriangles, quayDrape } from './quayground.js';
+import { districtPalette, styleSeed } from './czech-districts.js';
+import { onMiru } from './miru.js';
 import { mwPainted, motorwayPaint } from './mwpaint.js';
 import { cwOf, osmBarrierReplaced, mwPierStations, BRIDGE_KERB as MW_BRIDGE_KERB, BRIDGE_IN as MW_BRIDGE_IN } from './mwplan.js';
 import { motorwayDressInto } from './mwdress.js';
@@ -564,7 +568,7 @@ const TAGGED = {
   asphalt: SURF.asphalt, concrete: SURF.concrete, paving: SURF.paving,
   cobble: SURF.cobble, gravel: SURF.gravel, dirt: SURF.dirt, grass: SURF.grass,
 };
-const surfOfPaved = (f) => TAGGED[f.s]
+const surfOfPaved = (f) => f._townLot===2 && (!f.s || f.s==='paving') ? SURF.cobble : TAGGED[f.s]
   ?? (f.t === 'plaza' || f.t === 'pedestrian' || f.t === 'platform' ? SURF.paving
     : f.t === 'yard' ? SURF.gravel : SURF.concrete);
 // A way that is WALKED on is laid in small pavers (the 20 x 10 cm concrete block
@@ -710,6 +714,27 @@ function terrainQuad(x0, z0, terrain, hex, y = 0, layer = SURF.grass) {
   g.setIndex(idx);
   g.computeVertexNormals();
   return colorize(g, hex, layer);
+}
+
+// The two grids use different diagonals. Where a chord of the base
+// breaks through the inferred plate, expose the matching stone underneath.
+// The real surveyed grass, water and roads are separate layers above this.
+function squareSubgrade(g,cell,cx,cz,mask) {
+  if(!mask) return;
+  const n=CHUNK/SEAL_RES;
+  const squares=[...new Set(cell.roads.filter(r=>r._square).map(r=>r._square))];
+  const { position:p, surf, color }=g.attributes;
+  for(let i=0;i<p.count;i+=3) {
+    const x=(p.getX(i)+p.getX(i+1)+p.getX(i+2))/3, z=(p.getZ(i)+p.getZ(i+1)+p.getZ(i+2))/3;
+    const s=squares.find(s=>inSquare(s,x,z,3));
+    const ix=Math.floor((x-cx*CHUNK)/SEAL_RES), iz=Math.floor((z-cz*CHUNK)/SEAL_RES);
+    if(!s || !mask[iz*n+ix]) continue;
+    _c.setHex(s.stone ? COLORS.paved.plaza : COLORS.inferred.paving);
+    for(let j=i;j<i+3;j++) {
+      surf.setX(j,s.stone ? SURF.cobble : SURF.paving);
+      color.setXYZ(j,_c.r,_c.g,_c.b);
+    }
+  }
 }
 
 // ---- following the ground along a line -----------------------------------
@@ -2706,6 +2731,9 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
   // like any other, and `elev` already carries the span height.
   // a motorway and its slip roads are painted by their own rules, off the lane
   // layout the AI drives by (js/mwpaint.js); the town rules below skip them
+  // No lane paint on the shared granite promenade. Suppress the geometry
+  // here so the large opaque ground shader can keep early depth testing.
+  const miru = f.t === 'living_street' && onMiru(f.p[0][0],f.p[0][1],2);
   const mwp = mwPainted(f);
   if (mwp) {
     sink.at(SURF.paint);
@@ -2713,7 +2741,7 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
     motorwayPaint(sink, f, fr, { cell, city, js: junctionsNear(f), inPads, yAt, mark: MARK,
       col: [_c.r, _c.g, _c.b], s0, endsAt: endsIndex(cell.roads) });
   }
-  if (!mwp && f.d && (f.w ?? 0) >= EDGE_MIN_W && EDGE_CLASSES.has(f.t)) {
+  if (!mwp && !miru && f.d && (f.w ?? 0) >= EDGE_MIN_W && EDGE_CLASSES.has(f.t)) {
     sink.at(SURF.paint);
     _c.setHex(COLORS.marking);
     const er = _c.r, eg = _c.g, eb = _c.b;
@@ -2760,7 +2788,7 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
       }
     }
   }
-  if (mwp) { /* painted above */ } else if (f.d && (f.w ?? 0) >= 5.5 && DASH_CLASSES.has(f.t)) {
+  if (mwp || miru) { /* handled above */ } else if (f.d && (f.w ?? 0) >= 5.5 && DASH_CLASSES.has(f.t)) {
     sink.at(SURF.paint);
     _c.setHex(COLORS.marking);
     const mr = _c.r, mg = _c.g, mb = _c.b;
@@ -3818,14 +3846,14 @@ export function buildingWallHex(f) {
   // In Prague the old houses wear Prague's pastels (praguezone.js), and keep
   // their saturation: the jitter's greying is what made the city read beige.
   const prague = !f.c && praguePlaster(typ, !!f.r && f.r !== 'flat') && praguePlace(f);
-  const pal2 = prague ? PRAGUE_WALLS : pal;
+  const pal2 = prague ? PRAGUE_WALLS : districtPalette(f, typ) ?? pal;
   // (the sections of one panel slab share one colour: js/partywalls.js names
   // the slab, and its name is what the pick and the jitter are hashed from)
-  const cid = typ === 'panel' && f._slab ? f._slab : f._id;
+  const cid = !f._cz && typ === 'panel' && f._slab ? f._slab : styleSeed(f);
   const hex = f.c ? parseInt(f.c.slice(1), 16)
     : wallTone(f, rnd(cid, 0)) ?? pal2[Math.floor(rnd(cid, 0) * pal2.length)];
   _c.setHex(hex);
-  if (!f.n) _c.offsetHSL((rnd(cid, 1) - 0.5) * 0.02, prague ? 0 : -0.06 * rnd(cid, 2),
+  if (!f.n && !f.c && !f.bm) _c.offsetHSL((rnd(cid, 1) - 0.5) * 0.02, prague ? 0 : -0.06 * rnd(cid, 2),
     (rnd(cid, 3) - 0.5) * 0.07);
   return (f._wallHex = _c.getHex());
 }
@@ -3842,7 +3870,7 @@ export function buildingWallHex(f) {
 // has no canvas to paint them on and never reads them).
 const _rowUV = (r) => { if (r) r.uv = cellRect(r.cell[0], r.cell[1]); return r; };
 export function facadeRows_(f, use) {
-  const office = use === 'office' ? (rnd(f._id, 80) < 0.5 ? 'bands' : 'grid') : null;
+  const office = use === 'office' ? (rnd(styleSeed(f), 80) < 0.5 ? 'bands' : 'grid') : null;
   const rows = facadeRows(f, use, office);
   for (const k of ['mid', 'ground', 'top', 'gable', 'door', 'store']) _rowUV(rows[k]);
   return rows;
@@ -4025,7 +4053,7 @@ function brandSignage(f, y0, top, brand, cell, trim, sign, marks, sH = 0, over =
   // the bottom of a taller building (typology.signBand, shared with pieces.js).
   const { H, yT, yB } = signBand(y0, top, sH, over);
   for (const e of edges.slice(0, over ? 1 : 2)) {
-    if (e.L < 8) continue;
+    if (e.L < 8 || f._pw?.[e.i]) continue;
     const [ax, az] = ring[e.i], [bx, bz] = ring[(e.i + 1) % ring.length];
     const ux = (bx - ax) / e.L, uz = (bz - az) / e.L;
     const nx = sgn * uz, nz = -sgn * ux;   // outward, entranceOf's convention
@@ -5369,14 +5397,14 @@ function barrierInto(sink, f, grid, city, terrain = grid) {
   if (!spec || !f.p || f.p.length < 2 || !terrain) return;
   const H = f.h ?? spec.h;
   sink.at(SURF.concrete);
-  _c.setHex(spec.col);
+  _c.setHex(f._rim ? 0xb9ac98 : spec.col);
   const r = _c.r, g = _c.g, b = _c.b;
   const balustrade = rasinovoParapet(f);
   const roads = f.k === 'noise' ? wallRoads(city, f) : null;
   const base = (x, z, tx, tz) => roads?.size
     ? roadsideLevel(roads, x, z, tx, tz, grid) : terrain.heightAt(x, z);
   const mark = sink.mark();
-  const thin = f.se ? 0.02 : 0.06;          // see-through kinds are a sheet
+  const thin = f._rim ? .21 : f.se ? 0.02 : 0.06;          // see-through kinds are a sheet
   for (let i = 0; i < f.p.length - 1; i++) {
     const [ax, az] = f.p[i], [bx, bz] = f.p[i + 1];
     const L = Math.hypot(bx - ax, bz - az);
@@ -5653,9 +5681,8 @@ function lampInRoad(roads, self, x, z, grow) {
   return false;
 }
 
-// How far past the edge of its cell a mast can be planted: half the widest
-// carriageway, a lay-by and the kerb offset come to ten metres.
-const LAMP_OVER = 14;
+// This list also travels to the worker for crown clearance. A mast needs
+// only 14 m, but a leaning tree can reach farther across the cell edge.
 /**
  * The houses of a NEIGHBOURING cell that a mast planted from the cell
  * (x0, z0)-(x1, z1) could come up through, as bare outlines. A mast offset
@@ -5671,11 +5698,29 @@ export function lampHouses(nb, x0, z0, x1, z1) {
   for (const b of nb?.buildings ?? []) {
     if (!b.o || b.o.length < 3) continue;
     const bb = bboxOfRing(b);
-    if (bb[2] < x0 - LAMP_OVER || bb[0] > x1 + LAMP_OVER
-      || bb[3] < z0 - LAMP_OVER || bb[1] > z1 + LAMP_OVER) continue;
+    if (bb[2] < x0 - TREE_BORDER || bb[0] > x1 + TREE_BORDER
+      || bb[3] < z0 - TREE_BORDER || bb[1] > z1 + TREE_BORDER) continue;
     out.push(b.i?.length ? { o: b.o, i: b.i } : { o: b.o });
   }
   return out;
+}
+
+// On the worker a neighbour has only the clipped list of outlines. Ring
+// identity also survives the structured clone, so a long block is visited once.
+function treeHouses(city, cx, cz, x0, z0, x1, z1) {
+  const houses = [], seen = new Set();
+  for (let i = cx - 1; i <= cx + 1; i++) for (let j = cz - 1; j <= cz + 1; j++) {
+    const cell = city.chunkIndex.get(i + ',' + j);
+    for (const b of cell?.houses ?? cell?.buildings ?? []) {
+      if (!b.o || b.o.length < 3 || seen.has(b.o)) continue;
+      const bb = bboxOfRing(b);
+      if (bb[2] < x0 - TREE_BORDER || bb[0] > x1 + TREE_BORDER ||
+          bb[3] < z0 - TREE_BORDER || bb[1] > z1 + TREE_BORDER) continue;
+      seen.add(b.o);
+      houses.push(b);
+    }
+  }
+  return houses;
 }
 
 /** Is (x, z) inside the footprint of one of these buildings (courtyards are not)? */
@@ -6113,6 +6158,7 @@ function scatterCanopy(cell, x0, z0, x1, z1, waters, canopy, out) {
   // have it is a GUESS, and city.js rebuilds it when the raster lands. Without
   // this the woods would appear only where a chunk happened to be built late.
   if (!canopy.ready(x0 + 1, z0 + 1)) { canopy.missed = true; return; }
+  const plazas = [...new Set(cell.roads?.filter(r=>r._square).map(r=>r._square))];
   const greens = (cell.green ?? []).filter(woodedGreen);
   // (a runway and its taxiways are roads nobody drives, d 0, and the raster of
   // Mahé reads trees on the reclaimed land under SEZ: they are cleared like roads)
@@ -6131,6 +6177,9 @@ function scatterCanopy(cell, x0, z0, x1, z1, waters, canopy, out) {
       if (x < x0 || x >= x1 || z < z0 || z >= z1) continue;
       const h = canopy.heightAt(x, z);
       if (h < CANOPY_MIN) continue;
+      // The height raster also picks up statues and turrets. Keep mapped
+      // trees and gardens, but never invent a tree on a stone plaza.
+      if (plazas.some(s=>inSquare(s,x,z,4)) && !cell.green?.some(g=>g.o && pointInPolygon(x,z,g.o))) continue;
       let ok = true;
       for (const g of greens) if (pointInPolygon(x, z, g.o)) { ok = false; break; }
       if (ok) for (const b of cell.buildings ?? []) {
@@ -6510,7 +6559,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
   // -- ground: aerial photo when the ortho manager has the tile, flat quad
   // otherwise — both carved with the water holes; a fully flooded cell needs
   // no ground at all (the river surface and its banks are the geometry) --
-  let orthoGround = null;
+  let orthoGround = null, squareMask;
   if (!flooded && !roadsOnly) {
     yield;
     orthoGround = mats.ortho?.orthoGroundMesh?.(cx, cz) ?? null;
@@ -6552,6 +6601,10 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
       // band it cuts is the road's shoulder, which the conform already
       // flattens at the coarser scale.
       if (g && corr.length) g = yield* clampUnderRoadsGen(g, corr, mats.terrain);
+      if (g && cell?.roads?.some(r=>r._square)) {
+        squareMask=sealedGrid(cell,cx,cz,mats.terrain);
+        squareSubgrade(g,cell,cx,cz,squareMask);
+      }
       if (g) flat.push(g);
     }
   }
@@ -6587,9 +6640,11 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
     // no scattered tree on top of a mapped one (see CANOPY_TWIN), and none in
     // the railway: a wood's polygon can run across a line as easily as the raster
     const [rails, platforms] = railwayOf(cell);
+    const sacred=cell.buildings.filter(b=>b.t==='church' && b._sq).map(b=>bboxOfRing(b));
     let keep = mapped;
     for (let i = mapped; i < trees.length; i++) {
       const t = trees[i], reach = t.wild ? CANOPY_TWIN : FOREST_TWIN;
+      if (t.wild && sacred.some(([a,b,c,d])=>t.x>a-8 && t.x<c+8 && t.z>b-8 && t.z<d+8)) continue;
       let twin = false;
       if (!t.bush) for (const m of cell.trees) {
         if (Math.hypot(m.p[0][0] - t.x, m.p[0][1] - t.z) < reach) { twin = true; break; }
@@ -6601,7 +6656,19 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
   // the surface model's reading at a mapped tree: a street lime is as tall as
   // it was measured, not as tall as a dice roll (0 where there is no raster)
   const measured = mats.canopy && mats.canopy.ready(x0 + 1, z0 + 1) ? mats.canopy : null;
-  const specOf = (t) => treeSpec(t, t.h || !measured ? 0 : measured.heightAt(t.x, t.z), _spec);
+  const specOf = (t) => t.fitted ?? treeSpec(t, t.h || !measured ? 0 : measured.heightAt(t.x, t.z), _spec);
+  if (trees.length) {
+    const houses = treeHouses(city, cx, cz, x0, z0, x1, z1);
+    if (houses.length) {
+      let keep = 0;
+      for (let i = 0; i < trees.length; i++) {
+        if (i && i % 128 === 0) yield;
+        const t = trees[i];
+        if (fitTree(t, specOf(t), houses)) trees[keep++] = t;
+      }
+      trees.length = keep;
+    }
+  }
   if (!shell && !roadsOnly) {
     // A wood keeps its fill (the trees don't close ranks, and a bare base plane
     // between the trunks would be worse) but it goes to forest-floor tone —
@@ -6684,12 +6751,12 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
       // surface a cell itself, leave it to the classifier
       const ceded = !orthoGround && mats.ground
         ? (x, z) => mats.ground.classAt(x, z) > 0 : null;
-      const rects = sealedRects(cell, cx, cz, ceded, mats.terrain);
+      const rects = sealedRects(cell, cx, cz, ceded, mats.terrain, squareMask);
       // …laid in what the paths across it are laid in: setts where most of
       // the walked ways here say sett (Staroměstské, Pernštýnská), slabs
       // otherwise. Slabs everywhere left an old-town square a patchwork of
       // two floors, sett ribbons threaded through concrete plates.
-      const settled = rects.length && settSquare(city, cx, cz);
+      const settled = rects.length && (cell.roads.some(r=>r._square?.stone) || settSquare(city, cx, cz));
       const plateSurf = settled ? SURF.cobble : SURF.paving;
       const plateHex = settled ? COLORS.paved.plaza : COLORS.inferred.paving;
       if (rects.length) {

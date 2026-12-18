@@ -33,6 +33,7 @@
 //   const clouds = new Clouds(scene);
 //   clouds.update(dt, camera, sunDir, nightK);   // sunDir + nightK from sky.js
 
+import { daylight } from './miru-material.js';
 import * as THREE from 'three';
 
 // ---- field shape ----
@@ -519,7 +520,7 @@ export class Clouds {
         const o = n * 10;
         tmp[o] = cx + px; tmp[o + 1] = cy + py; tmp[o + 2] = cz + pz; tmp[o + 3] = p.r * 2;
         tmp[o + 4] = sr + (lr - sr) * k; tmp[o + 5] = sg + (lg - sg) * k;
-        tmp[o + 6] = sb + (lb - sb) * k; tmp[o + 7] = alpha;
+        tmp[o + 6] = sb + (lb - sb) * k; tmp[o + 7] = alpha * (1 - .86 * daylight.value * (1 - cloud));
         tmp[o + 8] = p.cr; tmp[o + 9] = p.sr;
         // bucket 0 is the FARTHEST, so ascending bucket order is draw order
         const b = (BUCKETS - 1) - Math.min(BUCKETS - 1, (d * toBucket) | 0);

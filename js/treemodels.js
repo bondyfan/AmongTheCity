@@ -1,3 +1,4 @@
+import { addSprays } from './miru-trees.js';
 import { climate } from './climate.js';
 // ---- treemodels.js: the trees you stand under ---------------------------------
 // The detailed model of each species, built once in code and instanced by
@@ -440,7 +441,12 @@ function palm(variant) {
 }
 
 // Woody forks are also baked into the distant billboards.
-function bareTree(sp, variant) {
+export function avenueLinden(variant, sp = SP.LINDEN) {
+  return bareTree(sp, variant, !climate.bare);
+}
+
+function bareTree(sp, variant, foliage = false) {
+  const tips = [];
   const rand = rng(4711 + 9367 * variant + 599 * sp);
   const S = new Soup(-groundOf(sp)), tau = SPECIES[sp].tau;
   const bark = lin(SPECIES[sp].bark).map(c => .64 * c);
@@ -459,7 +465,10 @@ function bareTree(sp, variant) {
     const ex = mx + span * .53 * Math.cos(b), ez = mz + span * .53 * Math.sin(b), ey = y + lift;
     S.tube([[x, y, z, r], [mx, my, mz, r * .65], [ex, ey, ez, r * (depth ? .31 : .035)]],
       depth === 2 ? 4 : 3, bark, dark);
-    if (!depth) return;
+    if (!depth) {
+      if (foliage) tips.push([ex,ey,ez], [mx,my,mz]);
+      return;
+    }
     const k = rand() < .5 ? 1 : -1;
     branch(mx, my, mz, b + k * (.5 + rand()), span * (.52 + rand() * .20), lift * (.63 + rand() * .30), r * .49, depth - 1);
     branch(ex, ey, ez, b - k * (.24 + rand()), span * (.25 + rand() * .26), lift * (.38 + rand() * .38), r * .39, depth - 1);
@@ -476,7 +485,7 @@ function bareTree(sp, variant) {
     branch(a[0] + (b[0] - a[0]) * f, y, a[2] + (b[2] - a[2]) * f, i * 2.4 + variant * .92,
       span, Math.min(1 - y, lift * (1 - .3 * k)), tau * (.48 - .23 * k), 2);
   }
-  return S.finish();
+  return foliage ? addSprays(S.finish(),tips,rand) : S.finish();
 }
 
 /** The near model of a species: 0 or 1 for the two builds of it. Cached by the caller. */

@@ -68,8 +68,8 @@ export function guideOf(trip, phase, zone, route, home = null) {
       if (!zone) return ['', '', ''];
       if (zone === 'apron') return [place, 'Projdi terminálem ven', 'Dveře terminálu jsou na mapě'];
       return [place, at === 'SEZ' ? 'Let domů: Pardubice nebo Praha' : `Let ${route.no} na ${route.toName}`,
-        at === 'SEZ' ? `Letenku koupíš u odbavení před terminálem · ${kc(route.fare)}`
-          : at === 'LKPR' ? `Letenku koupíš u odbavení před Terminálem 1 · ${kc(route.fare)}`
+        at === 'SEZ' ? `Letenku koupíš v hale u přepážek 07–09 · ${kc(route.fare)}`
+          : at === 'LKPR' ? `Letenku koupíš v Terminálu 1 u přepážek 156–158 · ${kc(route.fare)}`
             : `Letenku koupíš u přepážek 3 a 4 · ${kc(route.fare)}`];
     case 'ticket': return [place, 'Projdi bezpečnostní kontrolou', 'Rámy jsou vpravo za přepážkami'];
     case 'airside': return [place, 'Jdi ke gate ' + trip.gate, 'U pultu nech naskenovat palubní vstupenku'];

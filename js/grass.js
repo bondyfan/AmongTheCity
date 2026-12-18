@@ -71,8 +71,8 @@ const LEAD_MAX = 16;        // …never more than this, or a jet flings it away
 
 // The gradient up a single blade: dark at the root where no light reaches,
 // lighter and warmer at the tip. Most of what makes a tuft read as round.
-const ROOT = new THREE.Color(0x2f4a25);
-const TIP = new THREE.Color(0x86ab55);
+const ROOT = new THREE.Color(0x536939);
+const TIP = new THREE.Color(0x92a45c);
 
 // `hMul` scales the height the MASK gives, which is the real height of the
 // grass there. Two layers of the same grass, not two kinds of it.
@@ -365,7 +365,9 @@ export class Grass {
       if (y < SHORE_Y) continue;
       this._q.setFromAxisAngle(UP, rnd(i, j, 5) * Math.PI * 2);
       this._p.set(x, y, z);
-      const w = 0.85 + 0.45 * rnd(i, j, 6);
+      // Short mown grass has a narrow spread. A seven-centimetre blade
+      // used to span the same horizontal distance as a full-grown reed.
+      const w = Math.min(1, .24 + h * 1.65) * (.79 + .42 * rnd(i, j, 6));
       this._s.set(w, h, w);
       this._m.compose(this._p, this._q, this._s);
       // Fill the invisible margin from the other end of the same arrays.

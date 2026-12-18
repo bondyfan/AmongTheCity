@@ -20,26 +20,27 @@ import { rect, rrect } from './carbody.js';
 
 export const STYLE_NEW = {
   octavia: {
-    wheel: 'five', sweepF: 0.15, sweepR: 0.08,
+    wheel: 'five', sweepF: 0.177, sweepR: 0.08,
     sts: [[-2.243, 0.27, 0.68, 0.70], [-2.17, 0.21, 0.76, 0.86], [-1.85, 0.18, 0.825, 0.945],
       [-1.05, 0.16, 0.925, 0.99], [-0.60, 0.16, 0.965, 1.00], [0.60, 0.16, 0.995, 1.00],
       [1.45, 0.16, 1.03, 0.985], [2.10, 0.20, 1.085, 0.925], [2.38, 0.24, 1.09, 0.86], [2.443, 0.31, 1.04, 0.80]],
   },
   octaviaCombi: {
-    wheel: 'five', sweepF: 0.15, sweepR: 0.07,
+    wheel: 'five', sweepF: 0.177, sweepR: 0.07,
     sts: [[-2.243, 0.27, 0.68, 0.70], [-2.17, 0.21, 0.76, 0.86], [-1.85, 0.18, 0.825, 0.945],
       [-1.05, 0.16, 0.925, 0.99], [-0.60, 0.16, 0.965, 1.00], [0.60, 0.16, 0.995, 1.00],
       [1.45, 0.16, 1.03, 0.985], [2.15, 0.20, 1.06, 0.935], [2.40, 0.24, 1.05, 0.875], [2.443, 0.31, 1.02, 0.84]],
   },
   tesla: {
-    wheel: 'aero', sweepF: 0.18, sweepR: 0.09, fender: 0.07, archGap: 0.045,
+    wheel: 'aero', sweepF: 0.224, sweepR: 0.125, fender: 0.068, archGap: 0.033, crease: .86, ridge: .033,
     sts: [[-2.305, 0.25, 0.555, 0.66], [-2.235, 0.19, 0.645, 0.84], [-1.86, 0.16, 0.735, 0.945],
       [-1.10, 0.15, 0.885, 0.99], [-0.66, 0.15, 0.935, 0.995], [0.60, 0.15, 0.975, 0.995],
       [1.50, 0.15, 1.02, 1.00], [2.08, 0.19, 1.075, 0.94], [2.35, 0.23, 1.088, 0.875], [2.415, 0.31, 1.03, 0.82]],
   },
   roadster: {
-    wheel: 'multi', sweepF: 0.20, sweepR: 0.05, fender: 0.045, archGap: 0.03, crown: 0.02, sweepLenF: 0.75,
-    sts: [[-2.342, 0.15, 0.335, 0.70], [-2.25, 0.11, 0.42, 0.86], [-1.80, 0.10, 0.56, 0.955],
+    // Keep the low hood clear of the inner liner over the wide front tyres.
+    wheel: 'multi', sweepF: 0.20, sweepR: 0.05, fender: .059, ridge: .05, archGap: 0.03, crown: 0.02, sweepLenF: 0.75,
+    sts: [[-2.342, 0.15, 0.335, 0.70], [-2.25, 0.11, 0.42, 0.86], [-1.80, 0.10, 0.56, 0.955], [-1.445, .10, .665, .976],
       [-1.05, 0.10, 0.68, 0.99], [-0.60, 0.10, 0.73, 0.97], [0.50, 0.10, 0.80, 0.97],
       [1.40, 0.11, 0.90, 1.00], [1.95, 0.15, 0.93, 0.965], [2.17, 0.20, 0.925, 0.93], [2.212, 0.30, 0.89, 0.91]],
   },
@@ -63,7 +64,7 @@ function octaviaFace(c, T) {
   c.d('front', [[-0.56, 0.255], [0.56, 0.255], [0.62, 0.375], [-0.62, 0.375]], M.dark, { eps: 0.004, h: 0.05, hu: 0.12 });
   c.near(() => {
     c.d('front', rect(-0.50, 0.30, 0.50, 0.312), M.satin, { eps: 0.0065, h: 0.05, hu: 0.12 });
-    c.d('front', [[0.66, 0.27], [0.80, 0.30], [0.80, 0.43], [0.66, 0.40]], M.gloss, { mirror: true, eps: 0.004, h: 0.05, hu: 0.07 });
+    c.d('front', [[.595,.296],[.739,.329],[.754,.461],[.657,.44]], M.gloss, { mirror:true,eps:.013,h:.055,hu:.046 });
     // the two creases of the bonnet, running back from the grille's corners
     for (const sg of [1, -1]) c.d('top', [[sg * 0.40, c.S.z0 + 0.16], [sg * 0.405, c.S.z0 + 0.16], [sg * 0.525, c.S.green.z0 - 0.16], [sg * 0.52, c.S.green.z0 - 0.16]], M.gloss, { eps: 0.0025, h: 0.25, hu: 0.2 });
   });
@@ -74,8 +75,8 @@ export const DRESS_NEW = {
   // Škoda Octavia IV liftback
   octavia(c, T) {
     const { M } = T;
-    const gh = T.greenhouse(c, { sideBack: 0.34, sideEnd: 0.11, backTop: 0.10, backEnd: 0.06 });
-    T.flanks(c, gh, { handleDrop: 0.10 });
+    const gh = T.greenhouse(c, { beltChrome: true, sideBack: 0.34, sideEnd: 0.11, backTop: 0.10, backEnd: 0.06 });
+    T.flanks(c, gh, { sill: .049, handleDrop: 0.10 });
     T.fin(c, 0.92); T.wipers(c, gh);
     octaviaFace(c, T);
     // wide angular lamps running into the lid, the plate in the lid between them
@@ -83,8 +84,8 @@ export const DRESS_NEW = {
     T.plinth(c, true, c.K.plateR);
     c.d('rear', [[-0.66, 0.31], [0.66, 0.31], [0.60, 0.43], [-0.60, 0.43]], M.dark, { eps: 0.004, h: 0.05, hu: 0.14 });
     c.near(() => {
-      c.d('rear', rect(-0.83, 0.865, 0.83, 0.874), M.gloss, { eps: 0.0025, h: 0.05, hu: 0.1 });   // lid shut line
-      c.d('rear', rect(0.66, 0.45, 0.80, 0.48), M.ruby, { mirror: true, eps: 0.004, h: 0.05 });     // reflectors
+      c.d('rear', rect(-.563,.836,.563,.841), M.gloss, { eps: 0.0025, h: 0.05, hu: 0.1 });   // lid shut line
+      c.d('rear', rect(.565,.461,.72,.49), M.ruby, { mirror: true, eps: .011, h: .042 });     // reflectors
     });
   },
 
@@ -92,8 +93,8 @@ export const DRESS_NEW = {
   octaviaCombi(c, T) {
     const { M } = T, S = c.S, G = S.green;
     const cP = 1.36;                                       // the C-pillar, behind the rear door
-    const gh = T.greenhouse(c, { sideBack: 0.0, sideEnd: 0.10, backTop: 0.10, backEnd: 0.04, backIn: 0.07, cPillar: cP, sideMax: G.cZ - 0.19 });
-    T.flanks(c, gh, { handleDrop: 0.10, lines: [gh.zs0 - 0.10, (gh.zB0 + gh.zB1) / 2, cP + 0.02], handles: [gh.zB0 - 0.17, cP - 0.19] });
+    const gh = T.greenhouse(c, { beltChrome: true, sideBack: 0.0, sideEnd: 0.10, backTop: 0.10, backEnd: 0.04, backIn: 0.07, cPillar: cP, sideMax: G.cZ - 0.19 });
+    T.flanks(c, gh, { sill: .049, handleDrop: 0.10, lines: [gh.zs0 - 0.10, (gh.zB0 + gh.zB1) / 2, cP + 0.02], handles: [gh.zB0 - 0.17, cP - 0.19] });
     T.fin(c, 1.55); T.wipers(c, gh);
     octaviaFace(c, T);
     // roof rails: the mark of the estate
@@ -113,7 +114,7 @@ export const DRESS_NEW = {
     c.near(() => {
       c.d('rear', rect(-0.84, 0.60, 0.84, 0.609), M.gloss, { eps: 0.0025, h: 0.05, hu: 0.1 });     // the gate's lower edge
       c.d('rear', rect(0.59, 0.62, 0.598, 1.03), M.gloss, { mirror: true, eps: 0.0025, h: 0.08 });  // …and its sides
-      c.d('rear', rect(0.66, 0.45, 0.80, 0.48), M.ruby, { mirror: true, eps: 0.004, h: 0.05 });
+      c.d('rear', rect(.565,.461,.72,.49), M.ruby, { mirror: true, eps: .011, h: .042 });
       c.d('rear', rect(-0.16, 0.655, 0.16, 0.672), M.satin, { eps: 0.006, h: 0.05, hu: 0.1 });       // handle strip
     });
   },
@@ -122,7 +123,7 @@ export const DRESS_NEW = {
   tesla(c, T) {
     const { M } = T, S = c.S, G = S.green;
     const gh = T.greenhouse(c, { sideBack: 0.42, sideEnd: 0.085, backTop: 0.06, backEnd: 0.05, screenTop: 0.93, frame: M.gloss });
-    T.flanks(c, gh, { flushHandles: true, handleDrop: 0.095 });
+    T.flanks(c, gh, { sill: .06, flushHandles: true, handleDrop: 0.095 });
     T.wipers(c, gh);
     // the glass roof: header to the backlight in one piece
     const r0 = G.hdrZ + 0.09, r1 = G.cZ + (G.z1 - G.cZ) * 0.03;
@@ -132,23 +133,22 @@ export const DRESS_NEW = {
     T.headlamp(c, 0.43, 0.855, 0.628, 0.668, 0.652, 0.715, { drl: 'top', proj: 1, drlT: 0.012 });
     // the Performance bumper: a low wide intake, an upright duct at each corner, a splitter
     c.d('front', [[-0.50, 0.265], [0.50, 0.265], [0.56, 0.345], [-0.56, 0.345]], M.dark, { eps: 0.004, h: 0.05, hu: 0.12 });
-    c.d('front', [[0.63, 0.275], [0.80, 0.30], [0.79, 0.50], [0.66, 0.47]], M.gloss, { mirror: true, eps: 0.004, h: 0.05, hu: 0.07 });
-    c.d('front', [[-0.80, 0.205], [0.80, 0.205], [0.82, 0.245], [-0.82, 0.245]], M.gloss, { eps: 0.005, h: 0.05, hu: 0.1 });
+    c.d('front', [[.568,.258],[.726,.308],[.728,.484],[.658,.468]],M.gloss,{mirror:true,eps:.014,h:.045,hu:.042});
+    c.d('front', [[-.657,.242],[.657,.242],[.733,.277],[-.733,.277]], M.gloss, { eps: 0.005, h: 0.05, hu: 0.1 });
     T.plinth(c, false, c.K.plateF, 0.54, 0.12);
     // clamp-shaped tail lamps in the lid, taller at the corner
     T.taillamp(c, 0.40, 0.775, 0.915, 0.965, 0.895, 1.0, { t: 0.022 });
     c.near(() => {
-      c.put(c.tail, 'rear', rect(0.725, 0.905, 0.765, 0.99), null, { mirror: true, eps: 0.0085, gate: 0.9, h: 0.05 });   // the clamp's upright
       // the lip on the lid, gloss black
       c.d('top', [[-0.62, S.z1 - 0.09], [0.62, S.z1 - 0.09], [0.65, S.z1 - 0.035], [-0.65, S.z1 - 0.035]], M.gloss, { eps: 0.014, h: 0.2, hu: 0.2 });
-      c.d('rear', rect(-0.84, 0.865, 0.84, 0.873), M.gloss, { eps: 0.0025, h: 0.05, hu: 0.1 });
+      c.d('rear', rect(-.551,.84,.551,.846), M.gloss, { eps: 0.0025, h: 0.05, hu: 0.1 });
     });
     T.plinth(c, true, c.K.plateR);
     // diffuser with its fins
     c.d('rear', [[-0.70, 0.27], [0.70, 0.27], [0.64, 0.45], [-0.64, 0.45]], M.dark, { eps: 0.004, h: 0.05, hu: 0.14 });
     c.near(() => {
       for (const x of [-0.36, -0.12, 0.12, 0.36]) c.d('rear', rect(x - 0.008, 0.28, x + 0.008, 0.40), M.gloss, { eps: 0.0065, h: 0.05 });
-      c.d('rear', rect(0.70, 0.47, 0.82, 0.495), M.ruby, { mirror: true, eps: 0.004, h: 0.05 });
+      c.d('rear', rect(.55,.468,.728,.496), M.ruby, { mirror: true, eps: .011, h: .042 });
     });
   },
 
@@ -166,9 +166,9 @@ export const DRESS_NEW = {
     // pop-down lamps: shut, they are two slits of light in the nose
     T.headlamp(c, 0.50, 0.90, 0.405, 0.428, 0.43, 0.458, { drl: 'top', proj: 1, drlT: 0.01 });
     // splitter, a low central intake, a duct in each corner
-    c.d('front', [[-0.86, 0.125], [0.86, 0.125], [0.90, 0.165], [-0.90, 0.165]], M.gloss, { eps: 0.005, h: 0.05, hu: 0.1 });
+    c.d('front', [[-.741,.156],[.741,.156],[.788,.183],[-.788,.183]], M.gloss, { eps: 0.005, h: 0.05, hu: 0.1 });
     c.d('front', [[-0.36, 0.19], [0.36, 0.19], [0.42, 0.275], [-0.42, 0.275]], M.dark, { eps: 0.004, h: 0.05, hu: 0.12 });
-    c.d('front', [[0.56, 0.19], [0.84, 0.215], [0.82, 0.34], [0.60, 0.30]], M.gloss, { mirror: true, eps: 0.004, h: 0.05, hu: 0.07 });
+    c.d('front', [[.552,.193],[.773,.221],[.766,.316],[.622,.313]], M.gloss, { mirror: true, eps:.012, h: 0.05, hu: 0.07 });
     c.near(() => {
       // a spine down the bonnet
       c.d('top', [[-0.004, -2.0], [0.004, -2.0], [0.004, -1.0], [-0.004, -1.0]], M.gloss, { eps: 0.0025, h: 0.3, hu: 0.1 });   // (it stops short of the badge)

@@ -154,7 +154,7 @@ class TileWriter {
     arr.push(s);
     const n = (this.size.get(key) ?? 0) + s.length + 1;
     this.count.set(key, (this.count.get(key) ?? 0) + 1);
-    if (n > 1 << 20) this.flush(key); else this.size.set(key, n);
+    if (n > 65536) this.flush(key); else this.size.set(key, n);
   }
   flush(key) {
     const arr = this.buf.get(key);
@@ -362,4 +362,4 @@ for (const f of readdirSync(RAW_DIR)) {
   const s = statSync(`${RAW_DIR}/${f}`).size;
   if (s > 2) { bytes += s; n++; }
 }
-console.log(`\n${n} raw tiles, ${(bytes / 1e6).toFixed(0)} MB — now: node scripts/build-region.mjs`);
+console.log(`\n${n} raw tiles, ${(bytes / 1e6).toFixed(0)} MB`);

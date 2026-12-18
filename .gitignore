@@ -5,12 +5,8 @@ node_modules/
 data/raw/
 data/raw-region/
 
-# public/data/tiles/ and manifest.json are NOT ignored, on purpose. They are the
-# deployed world — Cloudflare clones this repo and serves it verbatim, so a tile
-# missing here is a tile missing in production, and the game silently falls back
-# to the single pardubice.json with no region streaming at all. ~49 MB of
-# minified JSON that zlib packs to ~14 MB; the largest tile is 3.2 MB, well
-# under Cloudflare's 25 MB per-file ceiling.
+# Keep runtime country packs under public/data/regions/ in version control.
+# Legacy Czech JSON data is a regression fixture, excluded from the web release.
 
 .DS_Store
 

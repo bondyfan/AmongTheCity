@@ -11,6 +11,7 @@ import { praguePlace, inOldTown } from './praguezone.js';
 import { pragueRoof } from './roofgrammar.js';
 import { rnd } from './typologycells.js';
 import { shapeOf, zoneRnd } from './typologyshape.js';
+import { styleSeed, district, OLD, SUBURB, VILLAGE } from './czech-districts.js';
 import { region } from './regions.js';
 const CZ_ROOFS = region().czech;
 
@@ -84,7 +85,7 @@ export function roofOf(f, typ) {
     shape = S.fill > 0.8 && S.short <= 24 && S.short >= 1.6 ? 'gable' : 'cap';
   }
   let style, hex, src = 'proc';
-  const id = f._id;
+  const id = styleSeed(f);
   const data = roofFromData(f, shape === 'flat', typ, rnd(id, 66), rnd(id, 67));
   if (data) {
     ({ style, hex, src } = data);
@@ -104,7 +105,9 @@ export function roofOf(f, typ) {
     // weighted pick: the zone decides how red this part of town is
     // (the old town of Prague is all clay from the castle: nearly nothing
     // there was ever re-roofed in concrete or eternit)
+    const zone = district(f);
     const red = praguePlace(f) && inOldTown(f) ? 0.9
+      : zone === OLD ? .89 : zone === SUBURB ? .18 : zone === VILLAGE ? .66
       : 0.5 + (zoneRnd(f, 5) - 0.5) * 0.5 + (typ === 'tenement' ? 0.12 : 0);
     const k = rnd(id, 61);
     const i = k < red ? Math.floor(rnd(id, 62) * 7)

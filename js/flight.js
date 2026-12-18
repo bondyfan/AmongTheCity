@@ -35,6 +35,7 @@ import { flightSound } from './flight-sound.js';
 import { flightHud } from './flight-hud.js';
 import { lines, phaseText } from './flight-lines.js';
 import { flightPassengers } from './flight-passengers.js';
+import { apronPath, nextOnApron } from './airport-apron.js';
 import { sezPassage } from './flight-sez.js';
 import { overrideTod, setSoloTime, tod } from './worldclock.js';
 import { CHUNK } from './config.js';
@@ -82,8 +83,8 @@ export function createFlight(o) {
   const hud = flightHud(), cam = flightCamera(), sound = flightSound(), deck = cruiseDeck(scene);
   const pa = flightAnnouncer();
   const steps = homeAirport === LKPD ? terminalSteps() : null;
-  // at Prague and Mahé: the desk before the terminal and the way through it
-  const sezWay = homeAirport !== LKPD ? sezPassage(player, world, hud, homeAirport) : null;
+  let apron = null;
+  const sezWay = homeAirport !== LKPD ? sezPassage(player, world, hud, homeAirport, () => map?.setWaypoint?.(null)) : null;
   const plane = makeAirliner(), stairs = makeAirstairs();
   plane.group.name = 'Let • dopravní letadlo OK-ATC';
   scene.add(plane.group);
@@ -143,7 +144,7 @@ export function createFlight(o) {
       trip = advance(trip, 'sit').trip;
       return true;
     }
-    // the counters, the gate, the desk before a terminal (js/flight-checkin.js)
+    // the counters, the gate, the international desks (js/flight-checkin.js)
     return desks.use(player.pos);
   }
 
@@ -246,9 +247,9 @@ export function createFlight(o) {
     // the others board with him: nobody aboard before the gate opens, everybody once he is in
     people.show(cabinOn && reached(trip, 'boarding') && trip.state !== 'done');
     const at = player.pos;
-    sezWay?.update(dt, stairsFoot());
+    sezWay?.update(dt, apron?.[1] ?? stairsFoot());
     desks.tick(dt);
-    pa.update(dt, { inside: !!steps?.inside(at.x, at.z), aboard: cabin.aboard(), near: paNear(at) });
+    pa.update(dt, { inside: !!world.airport?.covered(at.x, at.z), aboard: cabin.aboard(), near: paNear(at) });
     if (steps) {
       const ev = steps.step(at.x, at.z, trip);
       if (ev === 'security') { trip = advance(trip, 'security').trip; say('Bezpečnostní kontrola', lines.cleared, 5); }
@@ -318,17 +319,19 @@ export function createFlight(o) {
     if (done > 0) return;
     // (during the campaign the story's own card and flag are the ones that count)
     if (montage || (storyBusy() && (trip.state === 'none' || trip.state === 'done'))) { hud.guide('', '', ''); return; }
-    // (at Prague and Mahé the "zone" is how near the desk or the apron door he is: there are no rooms)
+    const inHall = world.airport?.concourse?.covered(at.x,at.z);
+    const byHall = inHall || (sezWay?.deskFront && Math.hypot(at.x - sezWay.deskFront.x, at.z - sezWay.deskFront.z) < 55
+      && (!sezWay.airside || Math.hypot(at.x - sezWay.airside.x, at.z - sezWay.airside.z) > 30));
     const zone = steps ? steps.zone(at.x, at.z)
-      : sezWay?.deskFront && Math.hypot(at.x - sezWay.deskFront.x, at.z - sezWay.deskFront.z) < 30 ? 'landside'
+      : byHall ? 'landside'
         : sezWay?.airside && Math.hypot(at.x - sezWay.airside.x, at.z - sezWay.airside.z) < 120 ? 'apron' : null;
     const g = lines.guide(trip, seq.phase, zone, route ?? routesFrom(homeId)[0], homeId);
     hud.guide(...g);
     // the waypoint: the counter, the lanes, the gate, then the aircraft
     let target = steps ? steps.target(trip, trip.gate) : null;
-    if (!target && trip.state === 'boarding') target = stairsFoot();
+    if (!target && trip.state === 'boarding') target = apron ? nextOnApron(apron,at,true) : stairsFoot();
     // at Prague and Mahé after a flight in: the terminal's door is the way out
-    if (sezWay?.airside && trip.state === 'done' && Math.hypot(at.x - sezWay.airside.x, at.z - sezWay.airside.z) < 400) target = sezWay.airside;
+    if (apron && trip.state === 'done' && zone === 'apron') target = nextOnApron(apron,at,false);
     // (aboard, and until he is off the aircraft, the cabin is the way; after that the door is again)
     if (cabin.aboard() || (reached(trip, 'aboard') && trip.state !== 'done')) target = null;
     if (steps?.inside(at.x, at.z) || reached(trip, 'ticket') || target) map?.setWaypoint?.(target ? target.x : null, target?.z);
@@ -347,7 +350,11 @@ export function createFlight(o) {
   return {
     use, skip, update, resume,
     /** Seychelles: where the terminal's door toward the stand is (js/flight-life.js finds it). */
-    setAirside(p) { sezWay?.setAirside(p); },
+    setAirside(p) {
+      if (!sezWay || sezWay.airside === p) return;
+      sezWay.setAirside(p);
+      apron = p ? apronPath(homeAirport,p) : null;
+    },
     toggleView() { return seq.phase !== 'stand' && cabin.seated ? cam.toggle() : false; },
     get aboard() { return cabin.aboard(); },
     get flying() { return seq.phase !== 'stand' && seq.phase !== 'parked'; },

@@ -4,8 +4,8 @@
 //   Pardubice   the terminal is built inside (js/airport-terminal.js): E at
 //               counter 3 or 4 opens the list of destinations, the security
 //               arch is walked through, the gate agent scans the pass
-//   Prague, SEZ the terminal is the region's solid OSM building: E at the desk
-//               in front of it sells, checks and boards in one, and the screen
+//   Prague, SEZ E at the central bank inside the public hall
+//               sells, checks and boards in one, and the screen
 //               goes dark through the terminal to the apron (js/flight-sez.js)
 // and, for both, the five minutes of js/flight-schedule.js with the
 // announcements that mark them (js/flight-announce.js).
@@ -86,7 +86,7 @@ export function checkIn(c) {
       else if (!busy(trip)) openList();
       return true;
     }
-    // after a flight in: the terminal's door out to the forecourt
+    // after a flight in: the door back to the public hall
     if (c.passage && !c.passage.busy && c.passage.nearAirside(at) && !midTrip(trip)) {
       c.passage.through(false);
       return true;

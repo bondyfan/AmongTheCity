@@ -11,7 +11,7 @@ import { updatePrecipitation } from './precipitation.js';
 import * as THREE from 'three';
 import { SPAWN, CITY_DATA_URL, CAR_COLORS, CAR, START_PLACES, FLEET_STRIDE, HOSPITALS } from './config.js';
 import { arriveText, nearestHospital, tilesReady } from './startplace.js';
-import { region, dataUrl, setCarryHook, regionId, REGIONS, enterRegion, arrival, registerSpawns } from './regions.js'; // which world this page is
+import { region, mapUrl, setCarryHook, regionId, REGIONS, enterRegion, arrival, registerSpawns } from './regions.js'; // which world this page is
 import { manifestUrl, legacyFallback, arrivalChoice, regionStartPoint, arriveLine } from './regionboot.js';
 import { Sea } from './mahe/sea.js';                                      // an island's ocean (js/regions.js `sea`)
 import { loadCity, chunkKey, venueAt, forEachChunkInRadius } from './geo.js';
@@ -37,13 +37,18 @@ import { Vehicles, driveStep, lampMats, carLabel, carSubtitle, eyeAnchor,
   attachCabin, detachCabin, setVehicleEventSink, pickCarColor } from './vehicles.js';
 import { Traffic } from './traffic.js';
 import { RoadWorks } from './mwworksmesh.js';
+import { updateStreetLight } from './street-light.js';
+import { updateFrontages } from './miru-reflections.js';
+import { trackSteps, updateMist } from './miru-weather.js';
+import { updateMiru, miruLight } from './miru-material.js';
 import { makeSky, updateSky, todClock, EXPOSURE_DAY } from './sky.js';
 import { Minimap } from './minimap.js';
 import { initAudio, sfx, sfxOr, sfxAt, setListener, setVolume,
   heliStart, heliStop, heliSet, jetStart, jetStop, jetSet,
   windStart, windStop, windSet, windLoad,
   ambientStart, nearbyTrafficHum } from './audio.js';
-import { carStart, carStop, carDrive, carAudioFrame, carHorn } from './caraudio.js';
+import { carStart, carStop, carDrive, carAudioFrame, carAudioState, carHorn } from './caraudio.js';
+import { makeDriverView, chaseRig } from './driving-view.js';
 import { initSettings, getSettings, shareWorld, climateSettings } from './settings.js';
 import { initOrtho } from './ortho.js';
 import { GROUND_DETAIL } from './groundglsl.js';
@@ -62,6 +67,7 @@ import { indexPumps, pumpAt as pumpAtForecourt } from './pumps.js';
 import * as statusbar from './statusbar.js';
 import { PRICE, pumpBrand, pumpPrice, kc2, kc } from './prices.js';
 import { Combat } from './combat.js';
+import { FootCombat } from './foot-combat.js';
 import { FightFx } from './fightfx.js';
 import { FightHud } from './fighthud.js';
 import { CopTargets } from './copfists.js';
@@ -439,6 +445,7 @@ const _cbtCtx = { player: null, onFoot: true, camYaw: 0, input: null, block: fal
 const _wntCtx = { x: 0, z: 0, onFoot: true, car: null, police: null };
 const _polCtx = { x: 0, z: 0, car: null, onFoot: true, y: NaN };
 let _stationT = 0;
+let footCombat = null, walkingFrame = false;
 
 let combat = null;       // fists, and what falls out of people — js/combat.js
 let fightFx = null;      // a few drops of blood in the air (js/fightfx.js)
@@ -568,21 +575,14 @@ const BASE_FOV = 55;
 // vehicles.js eyeAnchor(), i.e. exactly where the visible rider's head is —
 // so what you look out of and what a peer sees you look out of are one place.
 let fpView = false;
-const FP_FOV = 74;         // wide enough that the dash and both mirrors stay in
-const FP_YAW = 1.75;       // ±100° of look-around: a neck, not a turret
+const FP_FOV = 68;
+const driverView = makeDriverView();
 const FP_PITCH_UP = 0.55;  // roof lining
 const FP_PITCH_DN = 0.75;  // the pedals
 let fpPitch = 0;           // radians either side of the horizon — FP's own axis
-// Near plane belongs to the camera MODE, not to the horizon — updateHorizon()
-// owns `far` and defers to this. 0.14 was 3.6× the depth-buffer cost of 0.3
-// (24-bit integer depth against far = 5200: ~12 cm of error at 1 km becomes
-// ~43 cm, i.e. z-fighting on distant façades) and 0.5 clipped things that are
-// genuinely that close — a remote passenger's shoulder, another car's wing
-// folded into the cabin by a crash. 0.3 is now also a CONTRACT with the cabin
-// vehicles.js builds: cabinSpec() sizes the door cards against exactly this
-// number (the panel proper stops at the doorline ~0.39 m out, only a thin
-// sill strip goes nearer). Moving it means re-reading that comment first.
-const CAM_NEAR = 0.5, FP_NEAR = 0.3;
+// Only the driver's eye needs to see the inside of a pillar at arm's
+// length. Restore the longer depth range immediately on leaving the seat.
+const CAM_NEAR = 0.5, FP_NEAR = 0.15;
 let camNear = CAM_NEAR;
 // Hiding our own model is done with a LAYER, not mesh.visible: layers filter
 // per camera, so the mesh stays in the graph, stays parented to the car, keeps
@@ -696,13 +696,33 @@ function updateCamera(dt) {
   // pointer-locked mouse look uses a finer touch than right-drag
   const sens = input.locked ? 0.0026 : 0.004;
   if (drag.x || drag.y) _lastLookT = performance.now() * 0.001;
+  if (footCombat?.armed && handsFree()) {
+    const k = sens * (1 - .38 * footCombat.arms.zoom);
+    camYaw -= drag.x * k;
+    player.heading = player.mesh.rotation.y = camYaw;
+    fpHideSelf(footCombat.frame(camera, player, camYaw, drag.y * k, dt));
+    applyLens(dt * 2.8, 57 - 15 * footCombat.arms.zoom, .075);
+    input.takeWheel();
+    camSmooth.copy(camera.position);
+    _camPrevT.set(player.pos.x, player.y + 1.5, player.pos.z);
+    camInit = true;
+    return;
+  }
   const fpCar = fpView ? fpVehicle() : null;
   // A seat is lost without anybody pressing E often enough to matter: the car
   // is wrecked, the net layer reclaims the slot, the vehicle streams out. The
   // mode drops itself here instead of in each of those paths, so first person
   // can never come back uninvited on the NEXT car the player gets into.
   if (fpView && !fpCar) fpView = false;
-  camYaw -= drag.x * sens;
+  if (!fpCar) {
+    // The chase camera has not followed the car while we were in the
+    // seat. Snap it to the new target on the first frame back outside.
+    if (camNear === FP_NEAR) {
+      driverView(null);
+      camInit = false;
+    }
+    camYaw -= drag.x * sens;
+  }
   // Pitch has two homes. The boom's is an ELEVATION above the target that
   // never points at the sky; the driver's is a look angle either side of the
   // horizon. Sharing one variable made C flip you straight into the headliner.
@@ -722,79 +742,59 @@ function updateCamera(dt) {
   // the wheel zooms the boom that is in use: the walker's, or the vehicle's
   if (game.car || game.heli || game.jet) camDist = Math.max(CAM_DIST_MIN, Math.min(CAM_DIST_MAX, camDist + input.takeWheel() * 1.4));
   else footDist = Math.max(FOOT_DIST_MIN, Math.min(FOOT_DIST_MAX, footDist + input.takeWheel() * 0.45));
-  fpHideSelf(!!fpCar);
+  const home = world.interiors?.visit;
+  const eyeInside = home?.inside && !home.chase && !fpCar && !game.car && !player.inCar;
+  fpHideSelf(!!fpCar || eyeInside);
   // the cabin is in for the driver's eyes, and for as long as a door stands open
   fpCabin(fpCar ?? player?.doorCar ?? null);
+  if (eyeInside) {
+    // Stay on the player's side of the door in small lobbies and on turns.
+    // Pitch zero in this view corresponds to the normal walking camera.
+    home.frame(camera, player, dt, camYaw, camPitch);
+    camInit = false;
+    applyLens(dt, 75, .075);
+    return;
+  }
 
   if (fpCar) {
     const c = fpCar;
-    // Look is an OFFSET from the nose, not a free orbit: the head turns with
-    // the car, so through a roundabout you keep watching the same point ahead
-    // instead of the world sliding past a fixed compass bearing. camYaw stays
-    // the single source of truth in both modes — the minimap and the waypoint
-    // compass read it and neither knows first person exists.
-    let off = Math.atan2(Math.sin(camYaw - c.heading), Math.cos(camYaw - c.heading));
-    const lookIdle = performance.now() * 0.001 - _lastLookT > 1.6;
-    // same rule as the chase cam's auto-follow: the head drifts back to the
-    // road once the hand lets go, but only while actually driving somewhere
-    if (Math.abs(c.speed) > 1.5 && !input.mouse.right && lookIdle)
-      off -= off * Math.min(1, dt * 2.2);
-    camYaw = c.heading + Math.max(-FP_YAW, Math.min(FP_YAW, off));
-
-    // Same local→world transform worldSeatAnchor() uses, one seat higher up.
-    // The height is read off the MESH, not off car.y, so the offroad judder
-    // (±5 cm, written by vehicles.update a few calls earlier this frame) shakes
-    // the head too. The body group's roll and pitch are deliberately NOT
-    // applied: leaning the horizon into every corner is where car sims make
-    // people ill, and lookAt keeps the up vector world-vertical anyway.
+    const free = !input.mouse.right && performance.now() * .001 - _lastLookT > 1.6;
+    const view = driverView(c, dt, -drag.x * sens, free);
+    camYaw = view.yaw;
     const a = eyeAnchor(c, game.car === c ? 0 : (player.seat ?? 1));
-    const ch = Math.cos(c.heading), sh = Math.sin(c.heading);
-    const ex = c.x + a.x * ch + a.z * sh;
-    const ey = (c.mesh?.position.y ?? c.y ?? 0) + a.y;
-    const ez = c.z - a.x * sh + a.z * ch;
-    // No camSmooth, no wall marching, no ground clamp. A 9/s lerp is ~0.1 s of
-    // lag, which at 100 km/h parks the eye three metres behind the seat — on
-    // the back bench, or outside the car. The interior boxes are not a cabin,
-    // and heightAt() under a bridge deck would shove the head through the roof.
-    camera.position.set(ex, ey, ez);
-    // keep the boom's memory glued to the seat so switching back EASES out of
-    // the car instead of swooping in from wherever the chase cam last was
-    camSmooth.copy(camera.position); camInit = true;
+    // Follow the seat up a slope without carrying suspension roll into
+    // the horizon. Remote passenger proxies can have a pose but no mesh.
+    camera.position.set(a.x + view.x, a.y, a.z + view.z);
+    if (c.mesh) {
+      camera.position.applyQuaternion(c.mesh.quaternion).add(c.mesh.position);
+      c.mesh.userData.cabin?.userData.panel.update(dt,
+        game.car === c ? carAudioState().drivetrain : null,
+        minimap, placeFinder?.street, tod(), sky?.nightK);
+    } else {
+      camera.position.applyAxisAngle(camera.up, c.heading);
+      camera.position.x += c.x; camera.position.y += c.y ?? 0; camera.position.z += c.z;
+    }
+    camInit = true;
     camShake();
-    const cp = Math.cos(fpPitch);
-    camera.lookAt(ex - Math.sin(camYaw) * cp * 12,
-                  ey + Math.sin(fpPitch) * 12,
-                  ez - Math.cos(camYaw) * cp * 12);
-    // A much gentler speed kick than the chase cam's: at 74° the edges of the
-    // frame already move fast, and widening further from inside a cabin reads
-    // as the windscreen stretching rather than as speed. CAR.vmax stays the
-    // yardstick here even though engineSet() no longer uses it — the lens is
-    // tuned to a SPEED (137 km/h is where the rush is fully sold), not to a
-    // fraction of whatever the current car happens to be capable of. Judging
-    // it per kind would mean a Fabia flat out looked slower than a BMW at the
-    // same 200 km/h, which is exactly backwards.
-    applyLens(dt, FP_FOV + Math.min(1, Math.abs(c.speed) / CAR.vmax) * 5, FP_NEAR);
+    const pitch = fpPitch + view.pitch + (c._gp ?? 0) * Math.cos(camYaw - c.heading);
+    const cp = Math.cos(pitch);
+    camera.lookAt(camera.position.x - Math.sin(camYaw) * cp * 12,
+                  camera.position.y + Math.sin(pitch) * 12,
+                  camera.position.z - Math.cos(camYaw) * cp * 12);
+    applyLens(dt, FP_FOV + Math.min(1, Math.abs(c.speed) / CAR.vmax) * 3, FP_NEAR);
     return;
   }
 
   let tx, ty, tz, wantYaw, dist, height, fov, pitchK = 1;
   if (game.car) {
     const c = game.car;
-    // ease behind the car unless the player is dragging the camera around
-    wantYaw = c.heading;
-    // same reasoning as the FP lens above: an absolute speed yardstick, not
-    // the kind's own top speed
-    // EASED, not instantaneous: a hitch frame or a collision scrub dips
-    // |speed| for a frame or two, and an instant speedK pumped the boom 3 m
-    // in and back out — the "camera zooms for a moment" stutter. 3/s catches
-    // real acceleration fine and ignores anything shorter than a blink.
+    wantYaw = c.heading + Math.max(-.25, Math.min(.25, (c.yaw || 0) * .14));
     const speedK0 = Math.min(1, Math.abs(c.speed) / CAR.vmax);
-    _camSpeedK += (speedK0 - _camSpeedK) * Math.min(1, dt * 3);
-    const speedK = _camSpeedK;
-    dist = camDist + 1.6 + speedK * 3.2;
-    height = 2.4 + speedK * 1.1;
-    tx = c.x; ty = (c.mesh?.position.y ?? 0) + 1.1; tz = c.z;
-    fov = BASE_FOV + speedK * 13;   // the road starts to RUSH at speed
+    _camSpeedK += (speedK0 - _camSpeedK) * (1 - Math.exp(-3 * dt));
+    const rig = chaseRig(c, camDist, _camSpeedK, camera.aspect);
+    dist = rig.distance; height = rig.lift; pitchK = rig.pitchScale;
+    tx = c.x; ty = (c.mesh?.position.y ?? 0) + rig.aim; tz = c.z;
+    fov = rig.fov;
   } else if (game.jet) {
     // A Gripen crosses a 120 m chunk in a sixth of a second, so the camera
     // hangs much further back than the helicopter's and widens hard with
@@ -840,7 +840,7 @@ function updateCamera(dt) {
   if (moving && !input.mouse.right && lookIdle) {
     let d = wantYaw - camYaw;
     d = Math.atan2(Math.sin(d), Math.cos(d));
-    camYaw += d * Math.min(1, dt * (game.car ? 2.2 : 1.6));
+    camYaw += d * (game.car ? 1 - Math.exp(-4.4 * dt) : Math.min(1, dt * 1.6));
   }
 
   // ONE knob, one orbit, all the way through zero — and the aim never leaves
@@ -899,7 +899,14 @@ function updateCamera(dt) {
   // (in a chain store the walls are the store's own: js/stores/world.js outside)
   const camHit = (x, y, z, pad) => world.interiors?.occupied(x, y, z, pad) || (inShop && world.stores.outside(tx, tz, x, z))
     || (inTerminal && world.airport.outside(tx, tz, x, z));
-  if (!flying && camHit(px, py, pz, 0.28)) {
+  if (home?.inside) {
+    const delta = new THREE.Vector3(px-tx,py-ty,pz-tz);
+    const length = delta.length();
+    const wall = world.interiors.traceImpact({x:tx,y:ty,z:tz}, delta.normalize(), length+.16);
+    if (wall) wantT = Math.max(.065, (wall.distance-.16)/length);
+    if (wantT < _camPullT) { _camPullT = wantT; camInit = false; }
+    if (length * wantT < .86) fpHideSelf(true);
+  } else if (!flying && camHit(px, py, pz, 0.28)) {
     const bx = px - tx, by = py - ty, bz = pz - tz;
     const MIN_T = 0.2;
     let t = 0.82;
@@ -940,12 +947,19 @@ function updateCamera(dt) {
   // few frames instead of all at once.
   camSmooth.lerp(want, Math.min(1, Math.min(dt, 0.045) * 9));
   camera.position.copy(camSmooth);
+  if (miruLight.value && player.grounded && moving && !game.car && !game.heli && !game.jet && !input.mouse.right) {
+    const k = .016 * miruLight.value * Math.min(1, player.speed / 3);
+    const sway = k * Math.sin(player.walkT);
+    camera.position.x += Math.cos(camYaw)*sway;
+    camera.position.z -= Math.sin(camYaw)*sway;
+    camera.position.y += k*.82*Math.sin(2*player.walkT);
+  }
   camShake();
   // ALWAYS the target, in every pose: the car is the middle of the picture
   // whether the boom is overhead or down by the kerb. Looking up is the boom
   // going low, not the aim leaving the car.
   camera.lookAt(tx, ty, tz);
-  applyLens(dt, fov, CAM_NEAR);
+  applyLens(dt, fov, home?.inside ? .075 : CAM_NEAR);
 }
 
 // ---------- what the player can actually see ----------
@@ -994,7 +1008,7 @@ function viewerState() {
   // helicopter, jet.
   //
   // three.js keeps fov in DEGREES, and applyLens eases it every frame (55°
-  // walking, 68° at speed, 74–79° from the driver's seat), so it cannot be
+  // walking, 54–62° in chase, 68–71° from the driver's seat), so it cannot be
   // cached at boot.
   _viewer.fovRad = camera.fov * Math.PI / 180;
   _viewer.aspect = camera.aspect;
@@ -1415,6 +1429,16 @@ input.onKey('KeyN', () => {
   express?.skip(screenFade);
 });
 
+function panelAction(action) {
+  if (game.mode !== 'play' || !player || game.car || player.inCar || player.ragdoll || game.jet || game.heli
+    || trains?.riding || arrest || player.boarding || player.exiting || document.body.dataset.panelOpen) return false;
+  return world?.interiors?.visit.house?.use(player, action);
+}
+input.onKey('KeyK', () => panelAction('knock'));
+for (const [code, step] of [['ArrowUp', 1], ['ArrowDown', -1]]) input.onKey(code, () => {
+  if (world?.interiors?.visit.house?.near(player)?.inside && panelAction(step)) input.keys.delete(code);
+});
+
 input.onKey('KeyE', () => {
   if (game.mode !== 'play') return;
   if (player.ragdoll) return;      // flying through the air is not a door
@@ -1428,6 +1452,7 @@ input.onKey('KeyE', () => {
   if (!game.car && !player.inCar && flightNow()?.use()) return;
   // a shelf, a till, a kiosk, a seat: whatever the store the player is in offers
   if (world.stores?.use({ car: game.car, onFoot: !game.car && !player.inCar })) return;
+  if (panelAction('use')) return;
   let jetNear = null;              // set by the fighter branch's own test
   if (trains?.riding) {
     // Aboard, E is the seat (js/trainride.js): down onto the nearest one, or
@@ -1831,6 +1856,12 @@ input.onKey('KeyC', () => {
   if (game.mode !== 'play') return;
   if (flightNow()?.toggleView()) return;   // in seat 14A: the cabin or the outside
   const v = fpVehicle();
+  if (!v && world.interiors?.visit.inside) {
+    const home = world.interiors.visit;
+    home.chase = !home.chase;
+    camInit = false;
+    return;
+  }
   if (!v) { ui_hint('Pohled řidiče jen ve voze'); return; }
   fpView = !fpView;
   // Come up looking down the ROAD on both axes. Pitch alone was not enough:
@@ -2025,11 +2056,23 @@ function fistsTaken() {
 function fistsBusy() {
   return !!(worldMap?.open || document.body.dataset.panelOpen);
 }
+function handsFree() {
+  return game.mode === 'play' && walkingFrame && !game.car && !game.heli && !game.jet && !trains?.riding
+    && !player.inCar && !player.boarding && !player.exiting && !player.ragdoll && !player.held
+    && !player.vault && !player.doorAnim && !fistsTaken() && !fistsBusy();
+}
+for (const [digit, slot] of [[1, 0], [2, 1], [3, 2]]) {
+  const select = () => { if (handsFree()) footCombat?.select(slot, player, input); };
+  input.onKey('Digit' + digit, select);
+  input.onKey('Numpad' + digit, select);
+}
+input.onKey('KeyR', () => { if (handsFree()) footCombat?.reload(); });
 function combatInput(dt) {
   if (game.mode !== 'play' || !combat) return;
-  const onFoot = !game.car && !game.heli && !game.jet && !player.inCar && !trains?.riding;
   const pressed = input.takeLeftPressed();
-  if (!onFoot || fistsTaken() || fistsBusy()) return;
+  const available = handsFree();
+  footCombat.update(dt, player, camera, input, available, pressed);
+  if (!available || footCombat.armed) return;
   if (pressed) combat.strike('light');
   // the first time the fists go up, say what the keys are (Czech: it is UI)
   if (!_fightTold && combat.stance) {
@@ -2042,7 +2085,7 @@ function combatInput(dt) {
 input.onKey('KeyQ', () => {
   if (game.mode !== 'play' || !combat) return;
   if (game.car || game.heli || game.jet || player.inCar || trains?.riding) return;
-  if (fistsTaken() || fistsBusy()) return;
+  if (!handsFree() || footCombat?.armed) return;
   combat.strike('heavy');
 });
 
@@ -2264,13 +2307,13 @@ function _crashList() {
 // goes out over the wire from here, it is not recomputed on the far side), and
 // a rocket sailing through a car that is plainly there is a worse lie than a
 // car the peer happens not to draw.
-function _blastList() {
+function _blastList(foot = false) {
   if (!traffic) return parked;
   const out = [...traffic.cars, ...parked];
   if (ambulance) for (const c of ambulance.cars) out.push(c);
   if (police) for (const u of police.units) if (u.car) out.push(u.car);
   // a tram in reach of a rocket in flight is something it hits (js/trams.js crashInto)
-  if (weapons?.live?.length) cityLife?.trams?.crashInto(out, player.pos.x, player.pos.z, 600);
+  if (foot || weapons?.live?.length) cityLife?.trams?.crashInto(out, player.pos.x, player.pos.z, foot ? 120 : 600);
   return out;
 }
 
@@ -2688,7 +2731,7 @@ async function initNavigation(city) {
       import('./place.js'), import('./navigation.js'), import('./navline.js'),
     ]);
     placeFinder = new PlaceFinder(city);
-    navigation = new Navigation(city, { overview: dataUrl('overview.json') });   // (a far pin: js/coarseroute.js)
+    navigation = new Navigation(city, { overview: mapUrl('overview') });   // (a far pin: js/coarseroute.js)
     navLine = new NavLine(scene);
     // the two maps draw the same route, read from the same tracker
     minimap?.setRoute?.(navigation);
@@ -3015,13 +3058,17 @@ function updateHud(dt) {
       } else {
         hint.innerHTML = '<kbd>E</kbd> vystoupit';
       }
-      hint.classList.remove('hidden');
+      hint.classList.toggle('hidden', Math.abs((c ?? player.inCar).speed) > 1.5);
     } else {
       // on foot the hint doubles as a sign over the door: walk into a building
       // and it tells you what you just walked into
       const inside = world?.interiors?.labelAt(player.pos.x, player.pos.z);
       const car = nearestEnterableCar();
-      if (inside) {
+      const homeHint = world?.interiors?.visit.house?.hint(player);
+      if (homeHint) {
+        hint.textContent = homeHint;
+        hint.classList.remove('hidden');
+      } else if (inside) {
         // Storeys are counted from the GROUND under your feet, not from sea
         // level. player.y is an absolute altitude now, so dividing it by a
         // storey height put the ground floor of Zlaté jablko in Zlín on the
@@ -3228,6 +3275,10 @@ setTimeout(() => { const el = $id('location-name'); if (el) el.style.opacity = '
 // camera; Escape releases it (native pointer-lock behaviour). The same first
 // gesture unlocks WebAudio. Clicks are ignored while the settings panel is
 // open, so its controls stay clickable.
+// A long press can span many physics steps before click requests the lock.
+renderer.domElement.addEventListener('mousedown', (e) => {
+  if (e.button === 0 && game.mode === 'play' && getSettings().mouseLook && !input.locked) e.stopPropagation();
+});
 renderer.domElement.addEventListener('click', () => {
   initAudio();
   ambientStart?.();
@@ -3403,6 +3454,7 @@ async function boot() {
   if (/(^|[?&])devmode(=|&|$)/.test(location.search) && /[?&]signs=plain(&|$)/.test(location.search)) SIGN_STYLE.logos = 'plain';
   setStoreCity(city);
   world = new CityWorld(scene, city);
+  career.restoreBuildings(world);
   world.stationPassages = new StationPassages(scene,world);
   // the airport (the terminal near set, the airliner and the trip) answers world.airport
   // (the region is this page's world; `enter` is the page switch the cruise ends with)
@@ -3741,6 +3793,8 @@ async function boot() {
   // just below, so the source asks for it when a fist looks)
   combat = new Combat({ peds, targets: [peds, carjack, new CopTargets(() => police?.officers)], chatter, wallet,
     audio: { sfxAt }, vitals, fx: fightFx, hud: fightHud });
+  footCombat = new FootCombat({ scene, world, combat, cars: () => _blastList(true),
+    report: (kind, x, z) => crimeLaw?.report(kind, x, z) });
   // the other players see your punches: the move goes to the room
   combat.onSwing((m) => { if (net) queueEvent('fist', { m }); });
   // A landed punch and a killing one are two different crimes, and combat.js
@@ -3871,6 +3925,7 @@ async function boot() {
       // Being unable to pay is not a reason to be kept dead.
       wallet.pay(PRICE.hospital.fee, 'nemocnice');
       vitals.revive();
+      footCombat.arms.refill();
       statusbar.hideBanner();
       camInit = false;      // the boom re-seats behind the body at the new spot
     }, 4000);
@@ -4076,6 +4131,8 @@ function ejectDriver(c) {
 }
 
 function stepGame(dt) {
+  footCombat?.hands.restore();
+  walkingFrame = false;
   if (performance.now() >= nextClimate) refreshClimate();
   if (game.mode !== 'play') return;
 
@@ -4199,9 +4256,14 @@ function stepGame(dt) {
     if (shouldEject(game.car)) ejectDriver(game.car);
   } else if (!journey?.posePlayer(dt) && !meeting?.posePlayer?.(dt) && !heist?.posePlayer(dt) && !trains?.posePlayer(dt)
       && !flightNow()?.posePlayer(dt)) {
-    if (!world.stores?.posePlayer(dt, player)) player.update(dt, { input, camYaw, world });
+    if (!world.stores?.posePlayer(dt, player)) {
+      walkingFrame = true;
+      player.update(dt, { input, camYaw, world });
+    }
   }
   {
+    const walking = !game.car && !game.heli && !game.jet && !trains?.riding && !player.inCar && !player.ragdoll;
+    world.interiors?.visit.step(dt, walking ? player : null, world.interiors, camYaw);
     // after the player has moved: a trolley follows the hands that push it
     const f = game.car ?? player.pos;
     world.stores?.update(dt, { x: f.x, z: f.z, player, car: game.car, nightK: sky?.nightK ?? 0,
@@ -4376,15 +4438,21 @@ function stepGame(dt) {
   // the shadow rig parks on the camera, but its HEIGHTS must be anchored to
   // the real ground — this world lives at absolute elevation (~220 m ASL),
   // and the default y≈0 anchor put the whole shadow frustum underground
+  updateMiru(camera.position, getSettings().preset !== 'low');
+  updateFrontages(world, performance.now());
+  updateStreetLight(world, camera.position, player, performance.now());
   updateSky(sky, skyTod(), camera, scene,
     world?.terrain?.heightAt?.(camera.position.x, camera.position.z) ?? (camera.position.y - 6));
   const eye = camera.position;
+  world.stationPassages.updateVisibility(eye, sky.edgeFar);
   updateStreetDetail(world, eye, scene.fog.far, getSettings().preset);
   updateCover(world, eye, performance.now());
   const sheltered = (climate.rain + climate.flakes > .01) && (
     journey?.aboard || trains?.riding || flightNow()?.aboard
     || world.stationPassages?.inside(eye.x, eye.z, eye.y)
     || (!airFlier() && (world.stores?.covered(eye.x, eye.z) || world.airport?.covered(eye.x, eye.z))));
+  trackSteps(player, !game.car && !game.heli && !game.jet && !trains?.riding && !sheltered, sky.time);
+  updateMist(scene,sky,eye,traffic?.cars,game.car,getSettings().preset !== 'low' && !sheltered);
   updatePrecipitation(scene, sky, getSettings().preset === 'low', sheltered);
   lightPools?.update(dt, camera, world, sky, renderer.domElement.height, traffic?.cars, game.car, getSettings().flare !== false);
   airportLights?.update(dt, camera, world, sky, renderer.domElement.height, airFlier());
@@ -4406,6 +4474,11 @@ function stepGame(dt) {
   _cbtCtx.block = input.keys.has('KeyV') || !!input.touchBlock;
   _cbtCtx.down = fistsTaken();
   _cbtCtx.hold = fistsBusy();
+  _cbtCtx.armed = footCombat?.armed;
+  if (!handsFree()) {
+    _cbtCtx.hold = true;
+    input.mouse.left = input.leftPressed = false;
+  }
   combat?.update(dt, _cbtCtx);
   fightFx?.update(dt);
   const _eyes = game.car ?? player.pos;
@@ -4860,7 +4933,7 @@ tick();
 // dev/debug handle — lets an automated harness (or the console) inspect and
 // drive the game: window.__atc.player.pos, __atc.input.keys, __atc.game.car…
 window.__atc = {
-  build: 'v17-seasons',
+  build: 'v21-czechia',
   get journey() { return journey; },
   get meeting() { return meeting; },
   get heist() { return heist; },
@@ -4891,6 +4964,7 @@ window.__atc = {
   // only ever two copies of the same module disagreeing.
   vitals, wallet, fuel, statusbar, wanted,
   get combat() { return combat; },
+  get footCombat() { return footCombat; },
   get fightFx() { return fightFx; },
   get fightHud() { return fightHud; },
   get police() { return police; },

@@ -19,6 +19,7 @@
 //
 // Pure geometry into a vertex-coloured sink. Worker-safe.
 
+import { bicycle } from './miru-props.js';
 import { pointInPolygon } from './geo.js';
 import { at, box, part, drum, post, bar } from './propkit.js';
 
@@ -123,7 +124,12 @@ export function terracePlan(cell, x, z, seed, blocked) {
   // …and whatever already stands on that pavement: a table is not laid over a
   // surveyed bench, bin or memorial (one hospoda had its parasol growing out
   // of a stone plinth)
+  const square=cell.roads?.some(r=>r._square);
   const taken = (px, pz) => {
+    if(square) {
+      if(cell.paved?.some(p=>p.t==='parking' && p.o && pointInPolygon(px,pz,p.o))) return true;
+      if(cell.trees?.some(t=>Math.hypot(t.p[0][0]-px,t.p[0][1]-pz)<1.36)) return true;
+    }
     for (const f of cell.furniture ?? []) {
       const q = f.p?.[0];
       if (q && Math.abs(q[0] - px) < 1.7 && Math.abs(q[1] - pz) < 1.7) return true;
@@ -146,7 +152,15 @@ export function terracePlan(cell, x, z, seed, blocked) {
     if (blocked(px, pz, ROAD_GAP) || blocked(px + fx * 0.8, pz + fz * 0.8, 0.4) || blocked(px - fx * 0.8, pz - fz * 0.8, 0.4)) continue;
     spots.push([px, pz]);
   }
-  return spots.length ? { spots, fx, fz } : null;
+  if(!spots.length) return null;
+  const plan={spots,fx,fz};
+  if(square) {
+    // At one free end of the seating row, clear of mapped traffic.
+    const [a,b]=spots[0], px=a-1.98*fx, pz=b-1.98*fz;
+    if(!taken(px,pz) && !inside(px,pz) && !inside(px-.93*fx,pz-.93*fz) && !blocked(px,pz,1.35))
+      plan.end=[px,pz];
+  }
+  return plan;
 }
 
 /**
@@ -171,6 +185,13 @@ export function terracesInto(sink, cell, key, stand, col, rnd, blocked, chunkOf)
     const [tr, tg, tb] = col(rnd(x, z, 2) < 0.5 ? 0xe8e4da : 0x8a6b45);
     // a chair's front is (sin h, cos h): one looks along +f, its twin back along -f
     const hA = Math.atan2(fx, fz), hB = hA + Math.PI;
+    if(plan.end) {
+      const [px,pz]=plan.end, y=stand.heightAt(px,pz);
+      drum(sink,px,pz,y,y+.61,.26,.355,9,...col(0x92573e));
+      drum(sink,px,pz,y+.58,y+.67,.375,.375,9,...col(0xab6d50));
+      drum(sink,px,pz,y+.64,y+1.05,.34,.19,9,...col(0x485933));
+      if(rnd(x,z,77)<.64) bicycle(sink,px,y,pz,hA,col,-.49,0x354651);
+    }
     for (const [px, pz] of spots) {
       const y = stand.heightAt(px, pz);
       table(sink, px, y, pz, tr, tg, tb, lr, lg, lb);

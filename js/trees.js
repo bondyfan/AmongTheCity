@@ -29,7 +29,11 @@ import { climate } from './climate.js';
 import * as THREE from 'three';
 import { SP, groundOf, farCrownExtent, tagSpecies, tagVariant } from './treeshapes.js';
 import { TREE_U, nearTreeMaterial, treeDepthMaterial } from './treeshader.js';
-import { nearModel } from './treemodels.js';
+import { sprayMaterial } from './miru-trees.js';
+import { onMiru } from './miru.js';
+import { region } from './regions.js';
+import { scans, renderDetail } from './miru-material.js';
+import { avenueLinden, nearModel } from './treemodels.js';
 import { buildImpostors } from './treeimpostor.js';
 import { worldPhase } from './worldclock.js';
 
@@ -158,17 +162,22 @@ export class Trees {
   _pool(key) {
     let p = this.pools.get(key);
     if (p !== undefined) return p;
-    const geo = nearModel(key >> 1, key & 1);
+    const spray = key >= 64;
+    const geo = spray ? avenueLinden(key & 1, (key - 64) >> 1) : nearModel(key >> 1, key & 1);
+    if (spray && !this.sprays) {
+      this.sprays = sprayMaterial(nearTreeMaterial());
+      this.sprayDepth = sprayMaterial(treeDepthMaterial('near'),true);
+    }
     if (!geo) { this.pools.set(key, null); return null; }
     // every pool can hold the whole budget: a spruce wood is all one species
     const size = this.cap + 16;
-    p = new THREE.InstancedMesh(geo, this.mat, size);
+    p = new THREE.InstancedMesh(geo, spray ? this.sprays : this.mat, spray ? 32 : size);
     p.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(size * 3), 3);
     p.count = 0;
     // instances are placed round the camera, never round the mesh's own origin
     p.frustumCulled = false;
     p.castShadow = p.receiveShadow = true;
-    p.customDepthMaterial = this.depthNear;
+    p.customDepthMaterial = spray ? this.sprayDepth : this.depthNear;
     this.root.add(p);
     this.pools.set(key, p);
     return p;
@@ -226,6 +235,9 @@ export class Trees {
       near.push(group);
       sig = (sig * 31 + t.crown.id + t.crown.count) | 0;
     }
+    // Rebuild once when streamed cutouts arrive, even while stationary.
+    const leafy = !!(renderDetail.value && !climate.bare && scans.alpha.value && scans.leaves.value && region().czech);
+    sig = (sig*2+Number(leafy))|0;
     // nothing moved and no chunk changed: the pools are still right
     if (sig === this._sig && Math.hypot(ex - this._at.x, ez - this._at.y) <= MOVE) { this._age = 0; return; }
     this._sig = sig; this._age = 0; this._at.set(ex, ez);
@@ -257,19 +269,25 @@ export class Trees {
     const ax = Math.round(ex / 16) * 16, az = Math.round(ez / 16) * 16;
     this.root.position.set(ax, 0, az);
     this.root.updateMatrixWorld(true);
-    let total = 0;
+    let total = 0, detailed = 0;
+
     for (const group of near) {
       const t = this.info.get(group), gx = group.position.x, gy = group.position.y, gz = group.position.z;
       const a = t.crown.instanceMatrix.array, n = t.crown.count, k = 1 / t.fold;
       const col = t.crown.instanceColor, ca = col.array, bytes = !(ca instanceof Float32Array);
       for (let i = 0; i < n; i++) {
         const o = i * 16;
-        if (Math.hypot(gx + a[o + 12] - ex, gz + a[o + 14] - ez) >= reach) continue;
+        const distance = Math.hypot(gx + a[o + 12] - ex, gz + a[o + 14] - ez);
+        if (distance >= reach) continue;
         const r8 = bytes ? ca[i * 3] : Math.round(ca[i * 3] * 255), g8 = bytes ? ca[i * 3 + 1] : Math.round(ca[i * 3 + 1] * 255),
           b8 = bytes ? ca[i * 3 + 2] : Math.round(ca[i * 3 + 2] * 255);
         const sp = tagSpecies(r8, b8);
         if (sp === SP.SHRUB) continue;
-        const p = this._pool(sp * 2 + tagVariant(g8));
+        const key = sp * 2 + tagVariant(g8);
+        const spray = leafy && detailed < 32 && sp !== SP.SPRUCE && sp !== SP.PINE && sp !== SP.PALM &&
+          sp !== SP.POPLAR && (distance < 55 || (sp === SP.LINDEN && onMiru(gx + a[o+12], gz + a[o+14], 14)));
+        if (spray) detailed++;
+        const p = this._pool((spray ? 64 : 0) + key);
         if (!p || p.count >= p.instanceMatrix.count) continue;
         const e = _m.elements;
         for (let j = 0; j < 12; j++) e[j] = a[o + j] * k;

@@ -46,6 +46,8 @@
 //   __atcFacade.cull(false) / .merge(false)   the near shell's two savings
 //                                      (destructible.js), for the draw counts
 
+import { townUniforms, FIELD, TOWN_GLASS } from './street-light.js';
+import { reflectionU, plasterU, FRONTAGE } from './miru-reflections.js';
 import * as THREE from 'three';
 import { ATLAS_N, ATLAS_M, BAYS, CELL_LIST, FAMILIES, PANEL_BALC, HOUSE_BLANK,
   GLASS_DEPTH } from './typologycells.js';
@@ -147,7 +149,7 @@ export function cellTexture() {
 }
 
 /** Uniforms the chunk below needs; merge into a shader's uniforms. */
-export const fxUniforms = () => ({ uFx: FACADE_FX, uCellTab: { value: cellTexture() } });
+export const fxUniforms = () => ({ ...townUniforms, ...reflectionU, ...plasterU, uFx: FACADE_FX, uCellTab: { value: cellTexture() } });
 
 const f1 = (n) => n.toFixed(1);
 const NB = ATLAS_N * BAYS;                       // bays across the atlas
@@ -155,6 +157,11 @@ const NB = ATLAS_N * BAYS;                       // bays across the atlas
 // Declarations, after lights_pars_begin (so the sun and the sky are in scope):
 // put it in place of '#include <lights_lambert_pars_fragment>' + that include.
 export const FX_PARS = /* glsl */`
+  ${FRONTAGE}
+  ${FIELD}
+  ${TOWN_GLASS}
+  uniform sampler2D uPlaster;
+  uniform float uPlasterK;
   uniform vec4 uFx;
   uniform highp sampler2D uCellTab;
   float fxHash(vec2 p) {
@@ -329,6 +336,22 @@ export const FX_PARS = /* glsl */`
     col = mix(col, gnd * 0.9 + sky * 0.12, (1.0 - smoothstep(sl - 0.01, sl + 0.01, ry)) * 0.85);
     float en = clamp(dot(E, N), 0.0, 1.0);
     float F = 0.04 + 0.96 * pow(1.0 - en, 5.0);
+    if (uPlasterK > .001) {
+      // Reflection of a row of bays, aligned with this wall's tangent.
+      float skyline = 1.-smoothstep(sl-.013,sl+.013,ry);
+      vec2 bay = fract(vec2(a/2.95, (wp.y+ry*17.)/3.2));
+      float opening = step(.23,bay.x)*step(bay.x,.77)*step(.19,bay.y)*step(bay.y,.80);
+      col *= 1.-.52*skyline*opening*(1.-smoothstep(18.,65.,length(wp-cameraPosition)));
+      F = mix(F,.12+.59*pow(1.-en,4.),.8);
+    }
+    if (uTownOrigin.w>0. && uFrontageMix<.01 && length(wp-cameraPosition)<54. && abs(ry)<.72) {
+      col = townGlass(wp,Rw,sky,col);
+      F = mix(F,.19+.52*pow(1.-en,4.),.88);
+    }
+    if (uFrontageMix > .001) {
+      col = frontage(wp,Rw,sky,col);
+      F = mix(F,.19+.56*pow(1.-en,3.),uFrontageMix);
+    }
     return col * RECIPROCAL_PI * F * uFx.w;
   }
 `;
@@ -349,6 +372,22 @@ export const FX_MAP = /* glsl */`
     fxWp = cameraPosition + fxP * mat3(viewMatrix);
     fxWn = fxN * mat3(viewMatrix);
     fxTex.rgb = fxWeather(fxTex.rgb * (1.0 - 0.5 * fxGlassK), fxWp, fxWn);
+    if(uPlasterK*uFx.y>.001 && fxSkip<.5 && abs(fxWn.y)<.2 && fxGlassK<.1 && fxMpp<.22) {
+      vec2 uv = vec2(dot(fxWp.xz,vec2(-fxWn.z,fxWn.x)),fxWp.y);
+      float grain = texture2D(uPlaster,uv*.32).r;
+      float leaks = fxNoise(uv*vec2(2.3,.24));
+      // The cell knows the ground storey even on a steep hill.
+      float base = fxI.x == 1. && fxWm > 0. ? 1.-smoothstep(0.,1.4,fxF.y*fxHm + .44*leaks) : 0.;
+      float l = dot(fxTex.rgb, vec3(.24,.62,.14));
+      vec3 finish = mix(fxTex.rgb,vec3(l)*vec3(1.04,1.,.945),.43);
+      finish *= (1.08+1.6*(grain-.28))*(.894+.166*leaks)*(1.-.44*base);
+      // Vertical leaks and fine cracks underneath interrupted plaster.
+      vec2 warp = uv*vec2(.38,.095);
+      float streak = abs(fxNoise(warp+fxNoise(uv*.95)*.11)-.54);
+      float crack = (1.-smoothstep(.001,.006+fxMpp*.29,streak))*smoothstep(.53,.71,leaks);
+      finish *= (1.-.43*crack-.115*base*leaks);
+      fxTex.rgb = mix(fxTex.rgb,finish,uPlasterK*(1.-smoothstep(.06,.22,fxMpp)));
+    }
   }
 `;
 
@@ -357,6 +396,10 @@ export const FX_MAP = /* glsl */`
 export const FX_LIGHT = /* glsl */`
   reflectedLight.directDiffuse *= fxSun;
   reflectedLight.indirectDiffuse *= fxAo;
+  if(uPlasterK*uFx.y>.001 && fxSkip<.5 && fxI.x==1.) {
+    float k = uPlasterK * (1.-abs(fxWn.y)) * (1.-smoothstep(.12,1.,fxF.y));
+    reflectedLight.indirectDiffuse *= 1.+k*vec3(.38,.275,.16);
+  }
   if (fxGlassK > 0.0)
     reflectedLight.indirectDiffuse += fxReflect(normal, normalize(vViewPosition), fxWp, fxWn) * fxGlassK;
 `;

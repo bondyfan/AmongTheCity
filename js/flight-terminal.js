@@ -57,7 +57,7 @@ export function terminalSteps() {
     target(trip, gateId) {
       if (!reached(trip, 'ticket') || trip.state === 'done') {
         const c = open[0];
-        return toWorld((open[0].u + open[open.length - 1].u) / 2, c.v - 1.2);
+        return toWorld(c.u, c.v - 1.2);
       }
       if (trip.state === 'ticket') return toWorld(LANES[0].u, LANE_MOUTH - 1.5);
       if (trip.state === 'airside') {

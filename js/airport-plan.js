@@ -122,6 +122,8 @@ export const ARRIVALS_EXIT = { u: -35.95, v: -5, w: 3.2 };
 // Eight counters under the gallery's edge, facing the doors (−v): the
 // passenger stands at v ≈ 3, the agent sits at v ≈ 5, the belt runs behind.
 export const COUNTERS = Array.from({ length: 8 }, (_, i) => ({ no: i + 1, u: -30 + i * 4, v: 4.6 }));
+// Leave the paths from the entrance to desks 3 and 4 open.
+export const QUEUE_DIVIDERS = [-31.6, -28.4, -24.4, -12.4, -8.4, -4.4, -0.4];
 export const COUNTER = { w: 2.2, d: 0.9, h: 1.05 };
 /** The counter open for the flight to the Seychelles (the rest stay dark). */
 export const MAHE_COUNTERS = [3, 4];

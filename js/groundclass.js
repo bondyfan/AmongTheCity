@@ -43,6 +43,7 @@ export class GroundClass {
   classAt(x, z) {
     const tx = Math.floor(x / TILE), tz = Math.floor(z / TILE);
     const g = this.grids.get(tx + ',' + tz);
+    if (g === undefined && this.available && !this.available.has(tx+','+tz)) return 0;
     if (g === null) return 0;            // definitively absent — open country
     if (!g) { this.missed = true; return 0; }
     let i = Math.floor((x - tx * TILE) / GROUND_RES);
@@ -60,6 +61,7 @@ export class GroundClass {
   rectsIn(cx0, cz0) {
     const tx = Math.floor(cx0 / TILE), tz = Math.floor(cz0 / TILE);
     const g = this.grids.get(tx + ',' + tz);
+    if (g === undefined && this.available && !this.available.has(tx+','+tz)) return [];
     if (g === null) return [];
     if (!g) { this.missed = true; return []; }
     const i0 = Math.round((cx0 - tx * TILE) / GROUND_RES);
@@ -99,6 +101,7 @@ export class GroundClass {
       for (let tz = t0z; tz <= t1z; tz++) {
         const key = tx + ',' + tz;
         if (this.grids.has(key) || this._pending.has(key)) continue;
+        if (this.available && !this.available.has(key)) continue;
         this._pending.add(key);
         fetch(URL_OF(tx, tz))
           .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error('HTTP ' + r.status))))

@@ -62,9 +62,8 @@ export function seychelles(desc, roadsFn = null) {
   // behind the stand along its own heading, where a crew lines up to roll onto it
   const back = [st.x + Math.sin(st.heading) * 45, st.z + Math.cos(st.heading) * 45];
   const lineup = at(150, 0);
-  // the check-in for the way home: on the forecourt just outside the landside
-  // door (the canopy before it is a solid block in the region's data), the
-  // agent's side toward the terminal, the passenger's toward the street
+  // The regional airport supplies the staffed desk inside the hall.
+  // Keep the landside fallback for older descriptors.
   let desk = desc.desk ?? null;
   const ls = desc.terminal?.landside;
   if (!desk && ls) {

@@ -31,9 +31,11 @@
 // what makes it safe to throw an interior away and rebuild it later.
 
 import { polygonArea, distPointToSegment, pointInPolygon } from './geo.js';
+import { panelPlan } from './panel-plan.js';
 import { region } from './regions.js';
 import { INTERIOR, INTERIOR_PALETTES } from './config.js';
 import { typologyOf, roofOf, facadeRows, litOf } from './typology.js';
+import { styleSeed, district, shoppingStreet, OLD, ESTATE } from './czech-districts.js';
 import { praguePlace } from './praguezone.js';
 
 const I = INTERIOR;
@@ -214,7 +216,10 @@ export function signBrandOf(f, use) {
   const g = GENERIC_SIGN[use] ?? GENERIC_SIGN[tradeSign(f.u)];
   if (!g) return null;
   // an OSM name beats the generic word — "POTRAVINY U NOVÁKA" over the door
-  return f.n ? { ...g, label: f.n.toUpperCase().slice(0, 20) } : g;
+  const sign = f.n ? { ...g, label: f.n.toUpperCase().slice(0, 20) } : g;
+  if (district(f) !== OLD && !shoppingStreet(f)) return sign;
+  const tones = [0x273432,0x41322e,0x505150,0x333f49,0x603a32];
+  return { ...sign, sign: tones[styleSeed(f) % tones.length], fg: 0xf3ecd9 };
 }
 export function brandOf(f) {
   if (f._brand !== undefined) return f._brand;
@@ -317,7 +322,7 @@ export function classify(f) {
     else if (f.t === 'commercial' && lv >= 3) use = 'office';
     else if (area >= 900) use = 'supermarket';
   }
-  if (use === 'flats' && (area < 130 || lv <= 2) && f.t !== 'apartments') use = 'house';
+  if (use === 'flats' && (area < 130 || lv <= 2) && f.t !== 'apartments' && f.t !== 'panel') use = 'house';
   if (use === 'house' && lv >= 4) use = 'flats';
   if (use === 'garage' && area > 400) use = 'industrial';
 
@@ -329,12 +334,13 @@ export function classify(f) {
   // that only lost its cafe use above)
   if (use === 'flats' && !f.n && f.t !== 'panel' && lv >= 3 && lv <= 5 && !eatHouse
       && !(f.r && f.r !== 'flat' && praguePlace(f))
-      && rnd(f._id, 77) < 0.3) {
+      && district(f) !== OLD && district(f) !== ESTATE && !f.bm
+      && rnd(styleSeed(f), 77) < 0.3) {
     f._nova = true;
-    if (!f.c) f.c = NOVA_WALLS[Math.floor(rnd(f._id, 78) * NOVA_WALLS.length) % NOVA_WALLS.length];
+    if (!f.c) f.c = NOVA_WALLS[Math.floor(rnd(styleSeed(f), 78) * NOVA_WALLS.length) % NOVA_WALLS.length];
   }
-  if (use === 'office' && !f.n && !f.c && !(f.r && f.r !== 'flat' && praguePlace(f)))
-    f.c = OFFICE_WALLS[Math.floor(rnd(f._id, 79) * OFFICE_WALLS.length) % OFFICE_WALLS.length];
+  if (use === 'office' && !f.bm && !f.n && !f.c && !(f.r && f.r !== 'flat' && praguePlace(f)))
+    f.c = OFFICE_WALLS[Math.floor(rnd(styleSeed(f), 79) * OFFICE_WALLS.length) % OFFICE_WALLS.length];
   return (f._use = use);
 }
 
@@ -1076,7 +1082,7 @@ export function buildingPlan(f, roads, neighbours, ground = 0) {
     // that no chain claims still gets lettering.
     use, label: brand?.label ?? USE_LABEL[use] ?? 'Budova', brand,
     sign: signBrandOf(f, use),
-    id: f._id, name: f.n ?? null,
+    id: f._id, name: f.n ?? null, _cz: f._cz, _sq: f._sq,
     fr, ring, holes: f.i ?? null, area,
     y0, sH, storeys, top: y0 + total, usable, ground,
     pal: INTERIOR_PALETTES[use] ?? INTERIOR_PALETTES.civic,
@@ -1096,11 +1102,14 @@ export function buildingPlan(f, roads, neighbours, ground = 0) {
     // parapet and balconies follow these, exactly as the far mesh does
     typ, roof: roofOf(f, typ),
     lit: litOf(f, typ),
-    officeVar: use === 'office' ? (rnd(f._id, 80) < 0.5 ? 'bands' : 'grid') : null,
+    officeVar: use === 'office' ? (rnd(styleSeed(f), 80) < 0.5 ? 'bands' : 'grid') : null,
   };
 
   // the facade rows the shell is cut from (and the far mesh is painted from)
   plan.rows = facadeRows(f, use, plan.officeVar);
+  if (CZ_SIGNS && use === 'flats' && (typ === 'panel' || f.t === 'panel' ||
+      (storeys >= 4 && (!f.r || f.r === 'flat') && area > 0.87 * fr.hu * fr.hv * 4 &&
+        (f.t === 'apartments' || f.t === 'residential'))) && panelPlan(plan)) return (f._plan = plan);
 
   // Multi-storey buildings need a way up or their upper floors are a lie.
   // If the core does not fit anywhere inside the real outline, the building

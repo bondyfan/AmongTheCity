@@ -1,52 +1,48 @@
-# Among The City — Pardubice
+# Among The City | Česko
 
-GTA-lite ve three.js. Věrná replika Pardubic postavená z OpenStreetMap dat
-(RÚIAN půdorysy všech budov včetně podlažnosti, skutečná uliční síť). Hráč
-se probouzí na přednádraží hlavního nádraží, chodí po skutečných ulicích,
-nastupuje do aut (E) a jezdí městem, kde proudí AI doprava po skutečných
-silnicích s pravostranným provozem.
-
-Svět už ale nekončí za Pardubicemi: vede odsud přes Hradec Králové a celou
-dálnici D11 i s vesnicemi kolem ní až do Prahy — 185 dlaždic, 110 km,
-831 tisíc budov. Praha má vlastní výšky a střechy z pražského katastru
-(IPR), takže Staré Město je Staré Město a ne pole bungalovů.
+Hra ve three.js. Český svět tvoří 3 704 dlaždic o straně 4,8 km. Ve hře
+jsou půdorysy budov, silnice, železnice, vodní plochy, vegetace a názvy
+míst z OpenStreetMap. Terén používá výšky ČÚZK a na okraji datového
+pokrytí také Mapzen. Podrobnost budov závisí na podkladech. Chybějící
+údaje, interiéry a vybavení doplňuje hra procedurálně.
 
 ## Spuštění
-```
+
+```sh
 npm install
-npm run dev        # http://localhost:5180
+npm run dev
 ```
 
-## Data pipeline
-```
-npm run fetch-world   # CELÝ svět: Praha + dálnice D11 + Hradec + Pardubice
-npm test              # sanity testy dat + souvislost silniční sítě
-```
-`fetch-world` je jeden příkaz a udělá všechno: stáhne čtyři krajské extrakty
-z Geofabriku (~320 MB), rozřeže je na 185 dlaždic po 4,8 km, stáhne
-podlažnosti Prahy z IPR a postaví `public/data/{tiles,manifest.json,
-overview.json,places.json}` (~245 MB, v repu — Cloudflare je servíruje přímo).
-Trvá to minuty, ne hodiny, a nezávisí na tom, jestli má Overpass dobrý den.
-Jednotlivé kroky jdou spustit i zvlášť (`scripts/split-extracts.mjs`,
-`fetch-ipr.mjs`, `build-region.mjs`, `fetch-places.mjs`); starší
-`fetch-region.mjs` (Overpass, po dlaždicích) zůstává pro malé výřezy.
+Běžná hra na http://localhost:5180/ pokračuje v uložené pozici nebo začne
+příběhem. Pro rychlý přesun na jeden ze 14 startů otevři
+http://localhost:5180/?devmode a zvol **Freeroam**. Mapu otevře klávesa M.
 
-Hra načte region-manifest, když existuje; jinak spadne zpět na samotné
-Pardubice. Ortofoto se streamuje za běhu přímo z ČÚZK WMS (2048 px/480 m).
+## Mapová data
+
+Hotová data jsou v `public/data/regions/cz/`. Není potřeba nic importovat
+při běžném hraní. Pro obnovu dat slouží `npm run fetch-world` s volitelným
+`-- --refresh` pro nové stažení OSM. Zdrojová data a mezivýsledky vyžadují
+několik GB volného prostoru. Formát, postup pro další země, omezení
+a testy popisuje [národní mapa](docs/COUNTRY-MAPS.md).
 
 ## Data a licence
-Mapová data © přispěvatelé OpenStreetMap (ODbL). Letecký podklad: Ortofoto ČR
-© ČÚZK (open data CC BY 4.0) — streamováno za běhu přes WMS.
-Počty podlaží a tvary střech v Praze: datový podklad © IPR Praha
-(vrstva Podlažnosti, otevřená data CC BY) — 110 tisíc budov, které mají
-skutečnou výšku a skutečnou střechu místo odhadu „dvě patra“.
+
+- Mapová data © [přispěvatelé OpenStreetMap](https://www.openstreetmap.org/copyright)
+  (ODbL), [český výřez Geofabrik](https://download.geofabrik.de/europe/czech-republic.html)
+  ze 17. 12. 2026. Okrajové dlaždice zahrnují i přesah zdrojového výřezu.
+- Podkladová data © ČÚZK, DMR 5G, DMP a Ortofoto ČR. Ortofoto se načítá
+  samostatně přes WMS podle nastavení hráče.
+- Výšky v okrajových mezerách pocházejí z [Mapzen Terrain Tiles](https://registry.opendata.aws/terrain-tiles/)
+  (18. 12. 2026). Evropská data byla vytvořena s využitím dat a informací
+  programu Copernicus financovaného Evropskou unií (EU-DEM). Rakouský model
+  © offene Daten Österreichs (DGM Österreich). Globální GMTED2010 a SRTM
+  poskytla USGS. [Úplný přehled zdrojů](https://github.com/tilezen/joerd/blob/master/docs/attribution.md).
+- Podlažnost a tvary střech v Praze, datový podklad © IPR Praha.
+- Pro kontrolu hranic mřížky slouží [Natural Earth 1:10m](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/10m-admin-0-countries/).
 
 ## Architektura
-Viz ARCHITECTURE.md — moduly: geo (index), city (streaming+kolize), meshes
-(extruze budov, silnice, koleje, stromy), vehicles (arkádová fyzika),
-traffic (graf silnic + AI), player/citizen, sky (slunce/západ z Among The
-Woods), minimap. Souřadnice: metry, origin = uzel stanice Pardubice hl.n.
 
-## Roadmap
-- celá ČR: dlaždicované stahování po obcích, LOD, sdílený formát
-- chodci, zvuky, kolize aut mezi sebou, semafory, noční světla
+[Historie architektury](ARCHITECTURE.md) popisuje index objektů, načítání okolí,
+kolize, síť silnic, dopravu a vykreslování. Aktuální datový formát a postup
+obnovy najdeš v [národní mapě](docs/COUNTRY-MAPS.md). Česká souřadnicová
+soustava zůstává v metrech od hlavního nádraží v Pardubicích.

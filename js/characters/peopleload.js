@@ -34,11 +34,18 @@ function load(loader, url) {
 function materialFor(map, key) {
   const m = new THREE.MeshStandardMaterial({ map, roughness: 0.86, metalness: 0, envMapIntensity: 0.35, alphaTest: 0.5 });
   if (key !== 'people-near-1') return patchPeopleMaterial(m, key);
-  return patchPeopleMaterial(m, 'people-near-2', sh => {
+  return patchPeopleMaterial(m, 'people-near-3', sh => {
     sh.vertexShader = 'attribute float feature; varying float vFeature;\n' + sh.vertexShader
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFeature = feature;');
     sh.fragmentShader = 'varying float vFeature;\n' + sh.fragmentShader
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        // The photographed folds in the clothing carry a subdued, broad
+        // highlight. Keep weave below the Nyquist limit at walking distance.
+        if (vFeature < .5) {
+          float thread = dot(diffuseColor.rgb,vec3(.3,.6,.1));
+          roughnessFactor = .88 - .17*smoothstep(.03,.46,thread);
+          diffuseColor.rgb *= .93 + .14*smoothstep(.045,.36,thread);
+        }
         // Hair cards pick up a softer, brighter highlight on the outer strands.
         if (vFeature > .5) {
           float hair = step(1.5, vFeature);
@@ -53,6 +60,15 @@ function materialFor(map, key) {
             float edge = 1. - saturate(dot(normal, normalize(vViewPosition)));
             vec3 tint = vFeature > 1.5 ? vec3(.064,.056,.046) : vec3(.041,.018,.012);
             outgoingLight += hemisphereLights[0].skyColor * tint * edge * edge;
+            float facing = dot(normal,hemisphereLights[0].direction);
+            if (vFeature>1.5) {
+              float sheen = exp(-12.*pow(abs(facing-.44),2.));
+              outgoingLight += hemisphereLights[0].skyColor * vec3(.034,.031,.028)*sheen*(.3+edge);
+            } else {
+              float warm = smoothstep(.015,.14,diffuseColor.r-diffuseColor.b);
+              outgoingLight += diffuseColor.rgb * hemisphereLights[0].skyColor * vec3(.18,.06,.03)
+                * warm * clamp(.5-facing,.0,1.);
+            }
           }
         #endif
         #include <opaque_fragment>`);

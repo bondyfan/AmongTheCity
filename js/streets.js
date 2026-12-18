@@ -303,6 +303,26 @@ export function indexBays(city, pois) {
   }
 }
 
+// A detached footway normally suggests a grass verge. Within a paved
+// square the space up to it is a single pavement unless a lawn was mapped.
+function squarePavement(city, r, x, z) {
+  const sq = r._square;
+  if (!sq) return false;
+  for (const [a,b,L] of sq.edges) {
+    if ((b[0]-a[0])*(z-a[1])-(b[1]-a[1])*(x-a[0]) < -5*L) return false;
+  }
+  const cell = city.chunkIndex.get(Math.floor(x/CH)+','+Math.floor(z/CH));
+  const inside = ring => {
+    let hit = false;
+    for (let i=0, j=ring.length-1; i<ring.length; j=i++) {
+      const [a,b]=ring[i], [c,d]=ring[j];
+      if ((b>z)!==(d>z) && x < (c-a)*(z-b)/(d-b)+a) hit=!hit;
+    }
+    return hit;
+  };
+  return !cell?.green?.some(f=>f.o && inside(f.o) && !f.i?.some(inside));
+}
+
 // ---- first use: the verge of one way -------------------------------------------
 const _cd = [], _cw = [], _cc = [];     // candidates near one segment of the way
 let _stamp = 0;
@@ -463,7 +483,10 @@ export function* computeVergeGen(city, r) {
           if (D === Infinity || D <= 2.0) {
             vg.t[side][k] = 1;
             vg.w[side][k] = Math.round(Math.max(WALK_W, (D === Infinity ? 0 : D) + 0.3) * 10);
-          } else { vg.t[side][k] = 2; vg.w[side][k] = Math.round((D + 0.2) * 10); }
+          } else {
+            vg.t[side][k] = squarePavement(city,r,ex+px*D*.5,ez+pz*D*.5) ? 1 : 2;
+            vg.w[side][k] = Math.round((D + 0.2) * 10);
+          }
         }
       }
       k = k1;

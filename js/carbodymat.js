@@ -1,4 +1,5 @@
 import { WEATHER } from './weather-material.js';
+import { FRONTAGE, reflectionU } from './miru-reflections.js';
 import { COVER, COVER_GLSL } from './street-cover.js';
 // ---- carbodymat.js: one material for the whole car ---------------------------
 // The geometry from carmerge.js carries, per vertex, what each part is made of.
@@ -80,6 +81,7 @@ export function paintFinish(hex) {
 
 const CITY_GLSL = /* glsl */`
   ${COVER_GLSL}
+  ${FRONTAGE}
   uniform vec4 uWeather;
   uniform float uCity;
   float carHash(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
@@ -160,7 +162,7 @@ function build(opt) {
   const glassU = inst ? null : glassUniforms(opt.key ?? '', opt.hex, opt.door ?? null, opt.tint ?? null);
   m.userData.glassU = glassU;
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, BODY_U, COVER, { uWeather: WEATHER });
+    Object.assign(sh.uniforms, BODY_U, COVER, reflectionU, { uWeather: WEATHER });
     sh.uniforms.uCarSky = U.uCarSky;
     sh.uniforms.uCarNight = U.uCarNight;
     sh.uniforms.uLit = uLit;
@@ -245,13 +247,23 @@ function build(opt) {
           float nightW = uCarNight * carWindows(rd) * city;
           float envK = mix(vPbr.z, 0.7, cMatt);          // dirty glass mirrors no sky
           radiance = radiance * envK * (1.0 - 0.72 * city) + vec3(1.0, 0.72, 0.42) * nightW * 0.16 * envK;
+          if (uFrontageMix > .001 && material.roughness < .48) {
+            vec3 p = cameraPosition - vViewPosition*mat3(viewMatrix);
+            vec3 cityLight = frontage(p,rd,carSky(vec3(0.,.75,.66),.3),radiance);
+            radiance = mix(radiance, cityLight, uFrontageMix*.56*envK*(1.-uCarNight));
+          }
           #ifdef USE_CLEARCOAT
             vec3 cd = inverseTransformDirection(reflect(-geometryViewDir, geometryClearcoatNormal), viewMatrix);
             #ifndef USE_ENVMAP
               clearcoatRadiance += carSky(cd, material.clearcoatRoughness);
             #endif
+            // Preserve the existing street reflection, with a cooler
+            // strip of open sky above the darker reflected ground.
+            float horizon = smoothstep(-.13, .22, cd.y);
             float cc = city;
-            clearcoatRadiance = clearcoatRadiance * (1.0 - 0.75 * cc)
+            float coat = mix(.62, 1.9, horizon);
+            clearcoatRadiance *= coat;
+            clearcoatRadiance = clearcoatRadiance * (1.0 - 0.88 * cc)
               + vec3(1.0, 0.72, 0.42) * uCarNight * carWindows(cd) * cc * 0.12;
           #endif
         }`)
@@ -263,7 +275,7 @@ function build(opt) {
         #endif`);
     lampDirectPatch(sh);
   };
-  m.customProgramCacheKey = () => 'carbody4|' + (inst ? 'i' : 'c') + (decal ? 'd' : '');
+  m.customProgramCacheKey = () => 'carbody5|' + (inst ? 'i' : 'c') + (decal ? 'd' : '');
   return m;
 }
 

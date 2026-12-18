@@ -33,15 +33,6 @@ function counters(ctx) {
   }
 }
 
-/** The queue belts in front of the open desks: chrome posts and the red tape between them. */
-function queues(ctx) {
-  for (const c of COUNTERS) {
-    if (!MAHE_COUNTERS.includes(c.no)) continue;
-    for (const du of [-1.1, 1.1]) ctx.box(c.u + du - 0.06, c.u + du + 0.06, 1.94, 2.06, 0, 1.1, 'steel');
-    ctx.box(c.u - 1.1, c.u + 1.1, 1.98, 2.02, 0.95, 1.0, 'red');
-  }
-}
-
 /** The two security lanes: the arch, the X-ray tunnel with its belt and roller tables, the trays. */
 function lanes(ctx) {
   for (const L of LANES) {
@@ -127,7 +118,7 @@ function totem(ctx) {
   ctx.box(u - 0.85, u + 0.85, v - 0.15, v + 0.15, 1.2, 3.6, 'dark');
   ctx.box(u - 0.9, u + 0.9, v - 0.15, v + 0.15, 3.6, 3.7, 'yellow');
   ctx.plate(u, v + 0.17, 1.45, FACE.s, 1.4, 0.5, 512, plate(['ODLETY / DEPARTURES'], '#111111', '#ffd23f', 700), 'totem-s');
-  ctx.plate(u, v - 0.17, 1.45, FACE.n, 1.4, 0.5, 512, plate(['PŘÍJEZDY / ARRIVALS'], '#111111', '#ffd23f', 700), 'totem-n');
+  ctx.plate(u, v - 0.17, 1.45, FACE.n, 1.4, 0.5, 512, plate(['PŘÍLETY / ARRIVALS'], '#111111', '#ffd23f', 700), 'totem-n');
 }
 
 /** The props outside the building its own signs are read from: the HOCKEYTOWN panel and the flagpoles. */
@@ -148,7 +139,6 @@ function outside(ctx) {
 /** Every fitting of the terminal, in the order the stationKit batches them. */
 export function buildFittings(ctx) {
   counters(ctx);
-  queues(ctx);
   lanes(ctx);
   gates(ctx);
   shops(ctx);

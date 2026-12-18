@@ -1,0 +1,76 @@
+// The loadout belongs to this play session. Times in game seconds.
+export const ARMS = [
+  null,
+  { name: 'Pistole', label: 'P12', mag: 12, stock: 72, reload: 1.24, interval: .22, damage: 34, range: 75, kick: .029 },
+  { name: 'Samopal', label: 'S30', mag: 30, stock: 150, reload: 1.83, interval: .096, damage: 25, range: 105, kick: .017, auto: true },
+];
+
+export class Armory {
+  constructor() {
+    this.slot = 0;
+    this.refill();
+    this.cancel();
+  }
+
+  get gun() { return ARMS[this.slot]; }
+  get ammo() { return this.inventory[this.slot]; }
+  get reloadPhase() { return this.reload > 0 ? 1-this.reload/this.gun.reload : 0; }
+
+  refill() {
+    this.inventory = ARMS.map(g => g && ({ rounds: g.mag, reserve: g.stock }));
+  }
+
+  cancel(held = false) {
+    this.reload = this.draw = this.cooldown = this.kick = this.bloom = this.zoom = 0;
+    this.pending = 0;
+    this.waitRelease = held;
+    this.previous = held;
+  }
+
+  equip(slot, held) {
+    if (slot !== 0 && !ARMS[slot]) return;
+    this.cancel(held);
+    this.slot = slot;
+    this.draw = slot ? .24 : 0;
+  }
+
+  startReload() {
+    if (!this.gun || this.reload || !this.ammo.reserve || this.ammo.rounds === this.gun.mag) return false;
+    this.reload = this.gun.reload;
+    this.pending = 0;
+    return true;
+  }
+
+  step(dt, { aim, held, pressed, blocked }) {
+    if (blocked || !this.slot) { this.cancel(held); return; }
+    this.draw = Math.max(0, this.draw-dt);
+    this.zoom += ((aim ? 1 : 0)-this.zoom) * (1-Math.exp(-14*dt));
+    this.kick *= Math.exp(-13*dt);
+    this.bloom *= Math.exp(-4*dt);
+    this.cooldown = Math.max(-dt, this.cooldown-dt);
+    if (!held) this.waitRelease = false;
+    const edge = !this.waitRelease && (pressed || (held && !this.previous));
+    this.previous = held;
+    if (this.reload > 0) {
+      this.reload = Math.max(0,this.reload-dt);
+      if (this.reload) return;
+      const n = Math.min(this.ammo.reserve, this.gun.mag-this.ammo.rounds);
+      this.ammo.rounds += n;
+      this.ammo.reserve -= n;
+      return 'loaded';
+    }
+    this.pending = edge ? Math.max(this.draw+.05,.14) : this.pending-dt;
+    if (this.draw || this.cooldown > 0 || this.waitRelease) return;
+    if (!(this.pending > 0 || (held && this.gun.auto))) return;
+    this.pending = 0;
+    if (!this.ammo.rounds) {
+      this.waitRelease = true;
+      return this.startReload() ? 'loading' : 'empty';
+    }
+    this.ammo.rounds--;
+    this.cooldown = this.gun.interval + (held && !edge ? this.cooldown : 0);
+    this.kick += this.gun.kick * (1-.34*this.zoom);
+    this.bloom = Math.min(1,this.bloom+.37);
+    return 'shot';
+  }
+}

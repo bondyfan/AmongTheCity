@@ -37,16 +37,17 @@ function rectOn(s, t0, t1, d) {
   const p0 = [s.a[0] + ux * t0, s.a[1] + uy * t0], p1 = [s.a[0] + ux * t1, s.a[1] + uy * t1];
   // the face's line and the inward side of it (the outward normal is s.n)
   if (s.n[0] === 0) {
-    const v0 = s.a[1], v1 = s.a[1] - s.n[1] * d;
+    const v0 = s.a[1] - s.n[1] * .023, v1 = s.a[1] - s.n[1] * d;
     return [Math.min(p0[0], p1[0]), Math.max(p0[0], p1[0]), Math.min(v0, v1), Math.max(v0, v1)];
   }
-  const u0 = s.a[0], u1 = s.a[0] - s.n[0] * d;
+  const u0 = s.a[0] - s.n[0] * .023, u1 = s.a[0] - s.n[0] * d;
   return [Math.min(u0, u1), Math.max(u0, u1), Math.min(p0[1], p1[1]), Math.max(p0[1], p1[1])];
 }
 
 /** The banding of one outside face, cut where its doors are: a door's opening is left clear
  *  below its lintel, and the band carries on over it. */
 function faceBands(ctx, s) {
+  if ((s.face === 'porch' && s.n[1]) || (s.face === 'wing' && s.n[1] === 1)) return;
   const L = len(s), gaps = gapsOf(s);
   const emit = (t0, t1, ya, yb, fin) => {
     if (t1 - t0 < 0.02 || yb - ya < 0.01) return;
@@ -96,7 +97,7 @@ function lowCeilings(ctx) {
   for (const p of [PARTS.west, PARTS.east]) {
     ctx.box(p.u0, p.u1, p.v0, p.v1, H.wing - 0.5, H.wing - 0.4, 'airceil');
     for (let u = p.u0 + 2; u < p.u1 - 1; u += 3) {
-      for (let v = p.v0 + 2; v < p.v1 - 1; v += 3) ctx.box(u - 0.3, u + 0.3, v - 0.3, v + 0.3, H.wing - 0.42, H.wing - 0.4, 'led');
+      for (let v = p.v0 + 2; v < p.v1 - 1; v += 3) ctx.box(u - 0.3, u + 0.3, v - 0.3, v + 0.3, H.wing - 0.56, H.wing - 0.51, 'led');
     }
   }
   const pr = PARTS.porch;
@@ -136,9 +137,9 @@ function fasciaDraw(ctx, w, h) {
 /** Every sign that hangs on the building's own walls (the porch lettering is on the outside). */
 function signs(ctx) {
   const pr = PARTS.porch;
-  // on the porch's dark band, outside, facing the forecourt
-  ctx.plate(-0.7, pr.v0 - 0.035, 3.75, FACE.n, 20, 0.5, 2048,
-    plate(['LETIŠTĚ PARDUBICE – TERMINÁL JANA KAŠPARA'], '#4a5057', '#ffffff', 700), 'porch-name');
+  // Matching exit sign on the inside of the vestibule
+  ctx.plate(-0.7, pr.v1 + .19, 3.18, FACE.s, 6, .54, 768,
+    plate(['VÝCHOD   /   EXIT'], '#4a5057', '#ffffff', 700), 'porch-name');
   // the gallery's fascia, on the gallery's edge over the baggage room wall
   ctx.plate(-11, GALLERY_V - 0.2, H.gallery - 0.05, FACE.n, 30, 0.85, 2048, fasciaDraw, 'fascia');
   // the direction signs: departures over the check-in counters, arrivals on the west side
@@ -169,7 +170,7 @@ function pools(ctx) {
 export function buildInterior(ctx) {
   // the floor, one slab per part, its top 12 cm above the ground (as a store's is)
   // (on a plinth down to the shell's founding ground when the set is lifted: js/airport-terminal.js _lift)
-  for (const p of Object.values(PARTS)) ctx.box(p.u0, p.u1, p.v0, p.v1, -(ctx.lift ?? 0), 0.12, 'airtile');
+  for (const p of Object.values(PARTS)) ctx.box(p.u0, p.u1, p.v0, p.v1, -(ctx.lift ?? 0), p === PARTS.porch ? .12 : .095, 'airtile');
   // the inner faces of the outside walls, banded; the glass faces have their own panes
   // (the hall's glazing over the wings' roofs has no inside: the wings' ceilings meet it)
   for (const s of OUTSIDE) if (s.face !== 'glass' && s.face !== 'upper') faceBands(ctx, s);

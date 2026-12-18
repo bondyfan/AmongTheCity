@@ -47,6 +47,8 @@ export const CALL_T = 9;       // s from the crime to the call going through
 // victim: the victim rings it in himself; always: it is a crime against the
 // police, they are the witness by definition
 export const RULES = Object.freeze({
+  strelba:   Object.freeze({ police: true, call: true, victim: false }),
+  postreleni: Object.freeze({ police: true, call: true, victim: true }),
   rvacka:    Object.freeze({ police: true, call: false, victim: false }),   // a punch: police only
   srazeni:   Object.freeze({ police: true, call: true, victim: true }),     // knocked down by your car
   zabiti:    Object.freeze({ police: true, call: true, victim: false }),    // a killing (he cannot ring)

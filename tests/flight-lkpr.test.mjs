@@ -1,12 +1,13 @@
 // Václav Havel Airport Prague (js/flight-lkpr.js) against the real tile: the stand
-// is on the apron and clear of everything it must clear, the desk stands on the
-// ground in front of Terminál 1, the taxi routes follow the mapped taxiways, and the
+// is on the apron and clear of everything it must clear, the desk stands
+// inside Terminál 1, the taxi routes follow the mapped taxiways, and the
 // spawns lie on the extended centreline of 24. Reads public/data/tiles/-23_-2.json
 // (read only) and the LKPR entry of js/airfield.js (read only).
 import test from 'node:test';
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 
+const { PRG } = await import('../js/airport-halls.js');
 const { prague, PRG_SPAWNS, LKPR_PLAN } = await import('../js/flight-lkpr.js');
 
 const tile = JSON.parse(readFileSync(new URL('../public/data/tiles/-23_-2.json', import.meta.url), 'utf8'));
@@ -129,31 +130,18 @@ test('the stand is on an apron, clear of buildings, fences and the airfield mach
   assert.ok(lineDist(stand.x, stand.z, prstB, true) < 100, 'by Terminál 1\'s pier B');
 });
 
-test('the desk stands on the ground in front of Terminál 1, off the bridges, and faces the terminal', () => {
-  const desk = prg.desk;
-  assert.ok(!anyRing(desk.x, desk.z), 'not inside a building');
-  assert.ok(minRing(desk.x, desk.z) >= 6, 'clear of every building edge (' + minRing(desk.x, desk.z).toFixed(1) + ' m)');
-  // the row, turned to the desk's heading: 3.2 m either side, 1.5 m behind the counter to 3.5 m in front
-  const [fx, fz] = fwd(desk.heading), rx = Math.cos(desk.heading), rz = -Math.sin(desk.heading);
-  const row = [[-3.2, -1.5], [3.2, -1.5], [3.2, 3.5], [-3.2, 3.5]].map(([l, f]) => [desk.x + rx * l + fx * f, desk.z + rz * l + fz * f]);
-  assert.ok(edgeSamples(row).every(([x, z]) => !anyRing(x, z)), 'the whole row is clear of the buildings');
-  assert.ok(minLines(desk.x, desk.z, bridges) >= 10, 'not on a bridge or ramp road (' + minLines(desk.x, desk.z, bridges).toFixed(0) + ' m)');
-  assert.ok(minLines(desk.x, desk.z, walkways) <= 8, 'a footway runs to it, to walk in from the street');
-  // the nearest point of Terminál 1 is in front of the agent, 8 to 14 m off
-  let best = null;
-  for (let i = 0; i < terminal.length; i++) {
-    const a = terminal[i], b = terminal[(i + 1) % terminal.length];
-    const ex = b[0] - a[0], ez = b[1] - a[1], L2 = ex * ex + ez * ez;
-    const t = Math.max(0, Math.min(1, ((desk.x - a[0]) * ex + (desk.z - a[1]) * ez) / L2));
-    const p = [a[0] + ex * t, a[1] + ez * t], dd = Math.hypot(desk.x - p[0], desk.z - p[1]);
-    if (!best || dd < best.dd) best = { p, dd };
+test('T1 check-in is inside, reachable from the forecourt without crossing a bridge or fence', () => {
+  const { desk } = prg, pax = PRG_SPAWNS['prg-airport'];
+  const row = [[-7.3,-3],[7.3,-3],[7.3,7.4],[-7.3,7.4]].map(([u,v]) => PRG.point(u,PRG.row+v));
+  assert.ok(edgeSamples(row).every(([x,z]) => inRing(x,z,terminal)));
+  assert.ok(minLines(desk.x,desk.z,bridges) >= 10);
+  assert.ok(!anyRing(pax.x,pax.z));
+  assert.ok(minLines(pax.x,pax.z,walkways) <= 8);
+  for (let v=2.2;v>PRG.row;v-=.25) {
+    const [x,z] = PRG.point(0,v);
+    assert.ok(minFence(x,z) > .5);
+    assert.ok(!tile.buildings.some(b => b.o !== terminal && inRing(x,z,b.o)));
   }
-  assert.ok(best.dd >= 8 && best.dd <= 14, 'the terminal is ' + best.dd.toFixed(1) + ' m away');
-  const toward = Math.atan2(-(best.p[0] - desk.x), -(best.p[1] - desk.z));
-  assert.ok(angDiff(desk.heading, toward) < 0.05, 'the agent faces the terminal');
-  // the passenger's spot, on the street side: clear of the fence and the buildings
-  const pax = PRG_SPAWNS['prg-airport'];
-  assert.ok(!anyRing(pax.x, pax.z) && minFence(pax.x, pax.z) >= 3, 'the passenger has room in front of the counter');
 });
 
 test('taxi out follows the mapped taxiways to the threshold, then the line-up', () => {
@@ -211,6 +199,6 @@ test('the spawns: the arrival is on the extended centreline of 24, the passenger
   assert.ok(angDiff(arr.heading, LKPR_PLAN.runway.heading) < 1e-9, 'heading along the approach');
   assert.equal(arr.y, LKPR_PLAN.elevM + 500, 'five hundred metres above the field');
   const pax = PRG_SPAWNS['prg-airport'];
-  assert.ok(Math.abs(Math.hypot(pax.x - prg.desk.x, pax.z - prg.desk.z) - 2.2) < 1e-6, 'two metres from the counter on the street side');
+  assert.ok(Math.abs(Math.hypot(pax.x - prg.desk.x, pax.z - prg.desk.z) + PRG.row - 2.2) < 1e-6, 'on the original pavement facing the new indoor desk');
   assert.ok(angDiff(pax.heading, prg.desk.heading) < 1e-9, 'facing the counter');
 });

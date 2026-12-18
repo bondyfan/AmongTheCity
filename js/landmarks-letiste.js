@@ -18,7 +18,7 @@
 
 import { K } from './landmarkskit.js';
 import { Frame } from './landmarksframe.js';
-import { FRAME, H, PARTS, DOORS, WALLS, COUNTERS, COUNTER, MAHE_COUNTERS, LANES, GATES, CAROUSEL, GALLERY_V } from './airport-plan.js';
+import { FRAME, H, PARTS, DOORS, WALLS, COUNTERS, COUNTER, QUEUE_DIVIDERS, LANES, GATES, CAROUSEL, GALLERY_V } from './airport-plan.js';
 
 const C = Math.cos(FRAME.theta), S = Math.sin(FRAME.theta);
 /** The terminal frame as a Frame: local (u, v) is the plan's (u, v). `kit` may be null (solids only). */
@@ -144,7 +144,12 @@ function servicePanel(kit, F, s, t0, t1, y1) {
 
 /** Paint one outside face: its skin, its parapet, its coping. */
 function drawFace(kit, F, s) {
-  if (s.face === GLASS) {
+  // The spanning curtain walls are glazed on both sides by the near
+  // set. Only their parapets and the end returns are opaque here.
+  if (s.face === GLASS && s.n[1]) {
+    kit.set(SILVER, K.metal);
+    faceWall(kit, F, s, GLASS_TOP, s.top, null);
+  } else if (s.face === GLASS) {
     kit.set(MULLION, K.metal);
     faceWall(kit, F, s, 0, GLASS_TOP, CURTAIN_SP);
     kit.set(SILVER, K.metal);
@@ -160,14 +165,14 @@ function drawFace(kit, F, s) {
     faceWall(kit, F, s, GLASS_TOP - 0.05, GLASS_TOP + 0.12, null, 0.05);
   } else if (s.face === PORCH) {
     kit.set(PLASTER, K.plaster);
-    faceWall(kit, F, s, 0, 3.5, null);
+    if (!s.n[1]) faceWall(kit, F, s, 0, 3.5, null);
     // the dark band that carries the sign: on the north face, where the lettering is
     if (s.n[1] === -1) { kit.set(BAND, K.metal); faceWall(kit, F, s, 3.5, 4.0, null, 0.02); }
     kit.set(PLASTER, K.plaster);
-    faceWall(kit, F, s, s.n[1] === -1 ? 4.0 : 0, s.top, null);
+    faceWall(kit, F, s, s.n[1] === -1 ? 4.0 : 3.5, s.top, null);
   } else if (s.face === WING) {
     kit.set(ANTHRACITE, K.panel);
-    faceWall(kit, F, s, 0, s.top, null);
+    faceWall(kit, F, s, s.n[1] === 1 ? 4.5 : 0, s.top, null);
   } else {
     kit.set(PLASTER, K.panel);
     faceWall(kit, F, s, 0, s.top, null);
@@ -256,15 +261,13 @@ export function letisteSolids() {
   out.push(box(F, PARTS.east.u0, PARTS.east.u1, PARTS.east.v0, PARTS.east.v1, H.wing, H.wing - 0.5));
   // (its underside is the plan's ceilingAt, H.gallery - 0.35: the camera keeps below it)
   out.push(box(F, PARTS.hall.u0, PARTS.hall.u1, GALLERY_V, PARTS.hall.v1, H.gallery, H.gallery - 0.35));
-  // the check-in counters: the desk, its belt behind it, and the queue posts in
-  // front of the open ones (the posts are the only solid of a queue belt)
+  // the check-in counters: the desk, its belt behind it and the queue dividers
   for (const c of COUNTERS) {
     out.push(box(F, c.u - COUNTER.w / 2, c.u + COUNTER.w / 2, c.v - COUNTER.d / 2, c.v + COUNTER.d / 2, COUNTER.h));
     // the belt runs behind the agent's chair (the chair stands at v + 0.8, not solid)
     out.push(box(F, c.u - 1.1, c.u + 1.1, c.v + 1.4, c.v + 2.0, 0.85));
-    if (MAHE_COUNTERS.includes(c.no))
-      for (const du of [-1.1, 1.1]) out.push(box(F, c.u + du - 0.06, c.u + du + 0.06, 1.94, 2.06, 1.1));
   }
+  for (const x of QUEUE_DIVIDERS) out.push(box(F, x - 0.04, x + 0.04, -0.38, 1.96, 0.98));
   // the security lanes: the arch's two posts and its cross bar (walked under),
   // and the X-ray tunnel beside the walker's line
   for (const L of LANES) {
@@ -272,6 +275,8 @@ export function letisteSolids() {
     out.push(box(F, L.u - 0.5, L.u + 0.5, L.arch - 0.05, L.arch + 0.05, 2.2, 2.0));
     out.push(box(F, L.belt - 0.45, L.belt + 0.45, L.v0 + 1, L.v1 - 1, 1.1));
   }
+  for (const x of [-25,24]) out.push(box(F, x-1.9, x+1.9, -13.4, -12.6, .95));
+  for (const c of COUNTERS) out.push(box(F, c.u+1.4, c.u+2.36, c.v-.54, c.v+.54, .38));
   // the gate desks, the bench rows of each lounge, the shops and the carousel
   for (const g of GATES) {
     out.push(box(F, g.desk.u - 1, g.desk.u + 1, g.desk.v - 0.4, g.desk.v + 0.4, 1.1));

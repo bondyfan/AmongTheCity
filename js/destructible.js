@@ -59,7 +59,8 @@ const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 let _unit = null;
 function unitBox() {
   if (_unit) return _unit;
-  const g = new THREE.BoxGeometry(1, 1, 1).toNonIndexed();
+  // Indexed quads share the two diagonal vertices of each box face.
+  const g = new THREE.BoxGeometry(1, 1, 1);
   const p = g.attributes.position, n = p.count;
   const col = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) {
@@ -240,6 +241,9 @@ function mats() {
       vertexColors: true, transparent: true, opacity: 0.42,
       depthWrite: false, side: THREE.DoubleSide,
     });
+    // Each pane is a two-sided sheet. Its dimensions and shattering still
+    // use the original solid, but the glass needs one transparent pass.
+    _glassMat.forceSinglePass = true;
     // LIT WINDOWS. The far facade lights a window by multiplying a per-bay
     // colour into its painted glass; here the window is a real pane, so the
     // pane itself glows. Each instance carries aLit = the room's colour and the
@@ -252,11 +256,11 @@ function mats() {
       Object.assign(sh.uniforms, fxUniforms());
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>',
-          '#include <common>\nattribute vec4 aLit;\nvarying vec4 vLit;\nvarying vec2 vPane;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLit = aLit;\nvPane = uv;');
+          '#include <common>\nattribute vec4 aLit;\nvarying vec4 vLit;\nvarying vec2 vPane;\nvarying float vBlind;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLit = aLit;\nvPane = uv;\nvec3 b = fract(instanceMatrix[3].xyz * vec3(.1031,.11369,.13787));\nvBlind=fract(dot(b,b.yzx+19.19));');
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>',
-          '#include <common>\nuniform vec2 uNight;\nvarying vec4 vLit;\nvarying vec2 vPane;' + PANE_GLOW_GLSL)
+          '#include <common>\nuniform vec2 uNight;\nvarying vec4 vLit;\nvarying vec2 vPane;\nvarying float vBlind;' + PANE_GLOW_GLSL)
         .replace('#include <lights_lambert_pars_fragment>', '#include <lights_lambert_pars_fragment>' + FX_PARS)
         .replace('#include <color_fragment>', `#include <color_fragment>
           // aLit.a is the switch-on rank; +8 marks a pane with no glazing bars
@@ -278,8 +282,29 @@ function mats() {
           diffuseColor.rgb *= mix(.62, 1., edgeShade) * mix(1.0, 0.42, far);
           diffuseColor.a = mix(diffuseColor.a, 0.94, far);
           diffuseColor.a = mix(diffuseColor.a, 0.9, litOn * min(1.0, uNight.y));
+          if(uPlasterK*uFx.z>.001) {
+            // One blind per pane. The seed belongs to the instance, so the
+            // slats never break across a window or slide as the eye moves.
+            float blinds = vBlind;
+            float shade = (1.-smoothstep(.0,.012,1.-vPane.y-.57*blinds*blinds))*(1.-plain);
+            vec3 tint = mix(vec3(.12,.154,.172), vec3(.42,.398,.34),shade*(.78+.22*cos(vPane.y*149.)*(1.-smoothstep(5.,29.,length(vViewPosition)))));
+            // Curtains sit behind the glass and shift with the view.
+            vec3 sight = normalize(vViewPosition)*mat3(viewMatrix);
+            vec3 faceN = normalize(vNormal)*mat3(viewMatrix);
+            float across = dot(sight.xz,vec2(-faceN.z,faceN.x));
+            float cx = vPane.x+.115*across;
+            float folded = .5+.5*sin(cx*65.+3.*blinds);
+            float curtain = (1.-smoothstep(.10,.18,min(cx,1.-cx)))*step(.29,blinds)*(1.-plain)*(1.-shade);
+            tint = mix(tint,vec3(.47,.415,.32)*(.64+.36*folded),curtain);
+            tint *= mix(.64,1.31,fract(blinds*11.1));
+            float amount = uPlasterK * (1.-bars) * (1.-litOn*clamp(uNight.y,0.,1.));
+            diffuseColor.rgb = mix(diffuseColor.rgb, tint*(.41+.36*blinds)*edgeShade,amount);
+            diffuseColor.a = mix(diffuseColor.a, mix(.56,.34,plain)+.25*shade+.2*curtain,amount);
+          }
           vec3 surround = mix(vec3(.62,.61,.58), vec3(.072,.081,.088), plain);
           surround *= .7 + .30 * smoothstep(.008,.028,trim);
+          // Preserve the transmittance of the old front and back faces.
+          diffuseColor.a = 1.-(1.-diffuseColor.a)*(1.-diffuseColor.a);
           diffuseColor = mix(diffuseColor, vec4(surround, 1.), bars);`)
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
           // A lit pane is not a flat card: the lamp is under the ceiling, the
@@ -299,11 +324,16 @@ function mats() {
           // not care how clear the glass is, so that is divided back out.
           {
             vec3 gWp = cameraPosition + (-vViewPosition) * mat3(viewMatrix);
+            if (plain>.5 && uPlasterK*uFx.z>.001 && length(vViewPosition)<40.) {
+              float spot = smoothstep(.9,1.,cos((vPane.x-.5)*12.)) * exp(-abs(vPane.y-.864)*102.);
+              float vinyl = 1.-smoothstep(.006,.011,abs(vPane.y-.386));
+              totalEmissiveRadiance += vec3(1.,.83,.57)*(spot*.52+vinyl*.075)*uPlasterK*(1.-bars);
+            }
             totalEmissiveRadiance += fxReflect(normal, normalize(vViewPosition), gWp, normal * mat3(viewMatrix))
               * uFx.z * (1.0 - bars) * (1.0 - 0.7 * litOn * min(1.0, uNight.y)) / max(diffuseColor.a, 0.4);
           }`);
     };
-    _glassMat.customProgramCacheKey = () => 'atc-glass-lit-3';
+    _glassMat.customProgramCacheKey = () => 'atc-glass-lit-4';
   }
   return [_solidMat, _glassMat];
 }
@@ -713,7 +743,11 @@ export class BuildingModel {
     if (S._glass) {
       S._lit = new THREE.InstancedBufferAttribute(new Float32Array(nG * 4), 4);
       S._lit.setUsage(THREE.DynamicDrawUsage);
-      S._glass.geometry = unitBox().clone();   // per-model, it carries aLit
+      const pane = new THREE.PlaneGeometry(1,1);
+      pane.setAttribute('color',new THREE.Float32BufferAttribute([
+        1,1,1, 1,1,1, .74,.74,.74, .74,.74,.74,
+      ],3));
+      S._glass.geometry = pane;
       S._glass.geometry.setAttribute('aLit', S._lit);
     }
     S._sign = mk(nB, signMat(), false);
@@ -857,6 +891,29 @@ export class BuildingModel {
     }
     if (S._uvRect) S._uvRect.needsUpdate = true;
     if (S._lit) S._lit.needsUpdate = true;
+    // The undamaged streamed model uploads the shell first. Extending its
+    // buffers only appends rooms, so the exact prefix is a free exterior LOD.
+    if (this.damaged) {
+      this._exteriorCounts = this._roomCounts = null;
+    } else if (this.shelled && !this.interiorBuilt) {
+      this._exteriorCounts = [cur.iF,cur.iS,cur.iG];
+    } else if (this._exteriorCounts && this.interiorBuilt) {
+      this._roomCounts = [cur.iF,cur.iS,cur.iG];
+    }
+    this.roomsHidden = false;
+  }
+
+  // This changes draw counts only. The shared physics, damage and streaming
+  // state retain every piece. Damaged models show the rooms through breaches.
+  showRooms(show) {
+    if (!this._roomCounts) return;
+    const hide = !show && !this.damaged;
+    if (this.roomsHidden === hide) return;
+    const sizes = hide ? this._exteriorCounts : this._roomCounts;
+    if (this._shell) this._shell.count = sizes[0];
+    if (this._solid) this._solid.count = sizes[1];
+    if (this._glass) this._glass.count = sizes[2];
+    this.roomsHidden = hide;
   }
 
   // The outer wall + roof, built the moment the building is activated at any
@@ -912,6 +969,30 @@ export class BuildingModel {
     }
   }
 
+  // Walk only the portion of the grid inside the model bounds. A steep or
+  // infinite ray must cost no more than a walk along the house diagonal.
+  tracePieces(o, d, limit, test) {
+    const b = this.bb;
+    let lo = 0, hi = limit;
+    for (const [pos, v, min, max] of [[o.x,d.x,b.minX-4,b.maxX+4],
+        [o.z,d.z,b.minZ-4,b.maxZ+4],[o.y,d.y,this.plan.y0-2,this.plan.top+10]]) {
+      if (Math.abs(v)<1e-9) { if (pos<min || pos>max) return; continue; }
+      const a = (min-pos)/v, c = (max-pos)/v;
+      lo = Math.max(lo, Math.min(a,c)); hi = Math.min(hi, Math.max(a,c));
+      if (lo>hi) return;
+    }
+    const seen = new Set();
+    const steps = Math.max(1, Math.ceil((hi-lo) * Math.max(Math.abs(d.x),Math.abs(d.z)) / CELL));
+    for (let i=0; i<steps; i++) {
+      const t = lo+(hi-lo)*(i+.5)/steps;
+      this._cellsAround(o.x+t*d.x, o.z+t*d.z, CELL*.51, arr => {
+        if (seen.has(arr)) return;
+        seen.add(arr);
+        for (const j of arr) test(this.pieces[j]);
+      });
+    }
+  }
+
   // is (x,z) over this piece's footprint? (yaw-rotated rectangle test)
   //
   // The frame, once, because two functions below depend on getting it right:
@@ -929,7 +1010,7 @@ export class BuildingModel {
   // Highest surface at or below `maxY` that (x,z) stands on. −Infinity when
   // this building has nothing there — the caller then falls back to terrain.
   supportY(x, z, maxY) {
-    let best = -Infinity;
+    let best = this.house?.support(x,z,maxY) ?? -Infinity;
     this._cellsAround(x, z, 0.1, (arr) => {
       for (const i of arr) {
         const p = this.pieces[i];
@@ -945,6 +1026,7 @@ export class BuildingModel {
   // 2-D-with-a-height-band one — the chase camera needs to know about ceilings
   // and floor slabs, not just walls.
   occupied(x, y, z, pad = 0) {
+    if (this.house?.occupied(x,y,z,pad)) return true;
     let hit = false;
     this._cellsAround(x, z, pad + 0.1, (arr) => {
       if (hit) return;
@@ -969,11 +1051,14 @@ export class BuildingModel {
     let moved = false;
     for (let pass = 0; pass < 2; pass++) {
       let hit = false;
-      this._cellsAround(pos.x, pos.z, radius + 0.6, (arr) => {
+      const push = (arr, dynamic = false) => {
         for (const i of arr) {
-          const p = this.pieces[i];
+          const p = dynamic ? i : this.pieces[i];
           if (p.dead || p.kind === 'glass') continue;
           if (p.top <= yLo || p.bot >= yHi) continue;
+          // A foot contacts a short tread later than the shoulders would.
+          // Keep the full body radius for walls, rails and head clearance.
+          const r = this.house && p.kind === 'stair' && p.top < yLo+.42 ? Math.min(.13,radius) : radius;
           const c = Math.cos(p.yaw), s = Math.sin(p.yaw);
           const dx = pos.x - p.x, dz = pos.z - p.z;
           const lx = c * dx - s * dz, lz = s * dx + c * dz;
@@ -982,20 +1067,22 @@ export class BuildingModel {
           if (qx === lx && qz === lz) {
             // centre inside the box: leave by the nearest face
             const ex = p.hx - Math.abs(lx), ez = p.hz - Math.abs(lz);
-            if (ex < ez) { nx = Math.sign(lx) || 1; nz = 0; pen = ex + radius; }
-            else { nx = 0; nz = Math.sign(lz) || 1; pen = ez + radius; }
+            if (ex < ez) { nx = Math.sign(lx) || 1; nz = 0; pen = ex + r; }
+            else { nx = 0; nz = Math.sign(lz) || 1; pen = ez + r; }
           } else {
             const ox = lx - qx, oz = lz - qz;
             const d = Math.hypot(ox, oz);
-            if (d >= radius || d < 1e-9) continue;
-            nx = ox / d; nz = oz / d; pen = radius - d;
+            if (d >= r || d < 1e-9) continue;
+            nx = ox / d; nz = oz / d; pen = r - d;
           }
           // …and the escape normal back out to world (see _over for the frame)
           const wx = c * nx + s * nz, wz = -s * nx + c * nz;
           pos.x += wx * pen; pos.z += wz * pen;
           hit = true; moved = true;
         }
-      });
+      };
+      this._cellsAround(pos.x, pos.z, radius + 0.6, push);
+      if (this.house) push(this.house.solids, true);
       if (!hit) break;
     }
     return moved;
@@ -1144,6 +1231,7 @@ export class BuildingModel {
     // inside on the same frame the hole is made, never a hollow box
     this.ensureInterior();
     this.addShell();
+    this.showRooms(true);
     this.damaged = true;
     this.hits++;
     const outer = r * 1.62;
@@ -1168,6 +1256,7 @@ export class BuildingModel {
     }
     for (const i of killed) this._destroy(i, x, y, z, r, power, true);
     const fell = this._collapse();
+    this.house?.blast(x, y, z, r);
     // the SOUND of it (distance-attenuated one-shots, no-ops without files):
     // a real debris load crashes, a shower of panes shatters, and a big first
     // wave means the whole structure is going — the sustained rumble. The
@@ -1261,6 +1350,7 @@ export class BuildingModel {
     const fell = this._collapse();
     if (fell > 0) {
       this.settle = Math.max(this.settle, 1.3);   // it is still coming down
+      this.house?.checkSupports();
       this._dirty = true;
       this.sync();
       // a wave that is really a collapse sounds like one — sfxAt's per-name
@@ -1279,6 +1369,7 @@ export class BuildingModel {
   }
 
   dispose() {
+    this.house?.dispose();
     _models.delete(this);
     this.dropRoof();
     this.scene.remove(this.group);

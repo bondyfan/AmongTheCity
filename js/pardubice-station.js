@@ -35,6 +35,7 @@ export function pardubiceStation(s, scene, world) {
   buildBridge(s, above, Y, ground);
   above.finish();
   scene.add(over);
+  s.platformsGroup = over;
   let shown = -1;
   s.dress = {
     update(night) {

@@ -29,6 +29,7 @@
 // floor and stamped again is still the floor), which is what lets the road
 // pass and the stamps share a surface without knowing about each other.
 
+import { PRG, SEZ, hallStamp } from './airport-halls.js';
 import { VALY, VALY_FLOOR } from './valyring.js';
 import { NAPLAVKY, FRANTISKU_LANDING, NAPLAVKA_BEFORE, NAPLAVKA_AFTER } from './naplavky.js';
 import { VYSEHRAD } from './vysehraddata.js';
@@ -249,7 +250,8 @@ const VOLEC = ECODUCT.filter((s, i) => ecoductCuts()[i].pts[0][0] >= -20000);
 // stays one compare per region everywhere outside them (two cities, 100 km
 // apart: one shared box would cover everything between them).
 const RCELL = 16;            // m, the region grid of indexRegion below
-export const STAMP_REGIONS = [PARDUBICE, PRAHA, ZEHUN, VOLEC].map((stamps) => indexRegion({ stamps, box: stampsBox(stamps) }));
+const AIRPORTS = [PRG, SEZ].map(p => [makeStamp(hallStamp(p))]);
+export const STAMP_REGIONS = [PARDUBICE, PRAHA, ZEHUN, VOLEC, ...AIRPORTS].map((stamps) => indexRegion({ stamps, box: stampsBox(stamps) }));
 for (const st of QUAYS) st.quay = true;
 
 // Inside a region's box, the stamps that can have a say at a point, from a
@@ -299,7 +301,7 @@ export function regionHeight(R, x, z, h) {
 }
 // every stamp, in order (the regions never overlap, so order within a region
 // is all that matters)
-export const STAMPS = [...PARDUBICE, ...PRAHA, ...ZEHUN, ...VOLEC];
+export const STAMPS = [...PARDUBICE, ...PRAHA, ...ZEHUN, ...VOLEC, ...AIRPORTS.flat()];
 
 /** Every stamp, in order, applied to the height h at (x, z). */
 export function stampHeight(stamps, x, z, h) {

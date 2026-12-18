@@ -1,0 +1,35 @@
+#foot-ammo {
+  position: absolute; right: 20px; bottom: 60px; min-width: 112px; text-align: right;
+  font: 600 15px/1.12 system-ui, sans-serif; font-variant-numeric: tabular-nums;
+  color: #f9fbff; text-shadow: 0 1px 3px #10141c, 0 0 9px #10141ce6;
+  filter: drop-shadow(0 1px 2px #10141cb0);
+}
+#foot-ammo small, #foot-ammo strong {
+  font-size: 11px; letter-spacing: .09em; text-transform: uppercase;
+}
+#foot-ammo b { font-size: 29px; font-weight: 780; }
+#foot-ammo span { color: #e3eaf3; }
+#foot-ammo i {
+  display: block; margin: 4px 0; border-radius: 2px; height: 3px;
+  background: #65e9ca; transform-origin: right;
+}
+#foot-ammo.low i { background: #ff9562; }
+#foot-ammo.low b, #foot-ammo.low strong { color: #ffad79; }
+#foot-sight, #foot-feedback {
+  position: absolute; top: 50%; left: 50%; color: white; pointer-events: none;
+  filter: drop-shadow(0 1px 1.5px #000b) drop-shadow(0 0 1px #0009);
+}
+#foot-sight i, #foot-sight b {
+  position: absolute; left: -1px; bottom: 0; width: 2px; height: 7px;
+  border-radius: 2px; background: currentColor; transform-origin: bottom;
+  transform: rotate(var(--angle, 0deg)) translateY(calc(-1 * var(--gap)));
+}
+#foot-sight i:nth-child(2) { --angle: 90deg; }
+#foot-sight i:nth-child(3) { --angle: 180deg; }
+#foot-sight i:nth-child(4) { --angle: 270deg; }
+#foot-sight b { left: -1.5px; bottom: -1.5px; width: 3px; height: 3px; transform: none; background: white; }
+#foot-sight.busy { opacity: .35; }
+#foot-sight.contact { transform: rotate(45deg); }
+#foot-sight.contact i { height: 10px; }
+#foot-sight:not(.contact) i { background: white; }
+#foot-feedback { transform: translate(-50%,34px); font: 680 12px system-ui; letter-spacing: .035em; white-space: nowrap; }

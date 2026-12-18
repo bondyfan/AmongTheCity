@@ -309,6 +309,13 @@ export function roofInto(sink, f, typ, roof, topY, wallRGB, storeys, opts) {
         top = fr.yE + fr.R2 + 0.45;
       }
       boxInto(sink, x, z, S.ux, S.uz, it.w / 2, it.d / 2, base, top, it.hex);
+      if (f._sq && opts?.soffit) {
+        for(const side of [-1,1]) {
+          const px=x+side*.145*S.ux, pz=z+side*.145*S.uz;
+          boxInto(sink,px,pz,S.ux,S.uz,.108,.11,top+.075,top+.38,0x8c5341);
+          boxInto(sink,px,pz,S.ux,S.uz,.128,.13,top+.38,top+.44,0x433831);
+        }
+      }
       // the cap stone, only where somebody can get close enough to see it
       if (opts?.soffit)
         boxInto(sink, x, z, S.ux, S.uz, it.w / 2 + 0.06, it.d / 2 + 0.06, top, top + 0.08, 0x6a6660);

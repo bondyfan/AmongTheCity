@@ -77,7 +77,7 @@ export async function throughHole(ex, fade = ex.fade) {
 export function loaded(city, x, z, r) {
   const tiles = city?.manifestTiles, T = city?.tile;
   if (!tiles || !T) return tilesReady(city, x, z, r);
-  for (const q of tiles) {
+  for (const q of city.tilesNear?.(x,z,r) ?? tiles) {
     const dx = Math.max(q.tx * T - x, 0, x - (q.tx + 1) * T);
     const dz = Math.max(q.tz * T - z, 0, z - (q.tz + 1) * T);
     if (dx * dx + dz * dz <= r * r && q.state !== 2) return false;

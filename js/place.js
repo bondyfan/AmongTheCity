@@ -1,3 +1,4 @@
+import { mapResource } from './mapcodec.js';
 // ---- Place: "where am I", in words ----------------------------------------
 // Two answers, updated a few times a second and handed to the HUD by main.js:
 // the STREET under your wheels and the TOWN around you. Both come out of data
@@ -42,9 +43,9 @@
 import { CHUNK } from './config.js';
 import { distPointToSegment } from './geo.js';
 import { motorwayPlace } from './mwhud.js';
-import { dataUrl } from './regions.js';
+import { mapUrl } from './regions.js';
 
-const PLACES_URL = dataUrl('places.json');   // the live region's gazetteer
+const PLACES_URL = mapUrl('places');   // the live region's gazetteer
 
 // ---- timing ---------------------------------------------------------------
 const STREET_DT = 0.25;   // s between street scans (4 Hz — a car at 130 km/h
@@ -108,8 +109,7 @@ export function placeRadius(rank, pop) {
 let _placesP = null;
 function loadPlaces() {
   if (!_placesP) {
-    _placesP = fetch(PLACES_URL)
-      .then(r => (r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status))))
+    _placesP = mapResource(PLACES_URL)
       .then(d => prepare(d?.places ?? []))
       .catch(err => {
         console.warn('[place] places.json unavailable, street only:', err.message);
@@ -132,6 +132,19 @@ function prepare(raw) {
     const lim = R > REPORT_MAX ? R : REPORT_MAX;
     out.push({ n: p.n, r, x: p.p[0], z: p.p[1], R, k: RANK_K[r], lim2: lim * lim });
   }
+  // Index the complete acceptance radius of each name once. Candidate
+  // order within a bucket stays identical to the rank-sorted gazetteer.
+  const buckets = new Map();
+  for (const p of out) {
+    const r = Math.sqrt(p.lim2);
+    for (let x=Math.floor((p.x-r)/8000);x<=Math.floor((p.x+r)/8000);x++)
+      for (let z=Math.floor((p.z-r)/8000);z<=Math.floor((p.z+r)/8000);z++) {
+        const key=x+','+z;
+        if (!buckets.has(key)) buckets.set(key,[]);
+        buckets.get(key).push(p);
+      }
+  }
+  Object.defineProperty(out,'buckets',{value:buckets});
   return out;
 }
 
@@ -300,12 +313,10 @@ export class PlaceFinder {
   // refuse it in the one case the contract explicitly asks for — a
   // neighbourhood you are genuinely standing in beating the city around it.
   //
-  // Cost: one squared-distance compare per place (2 331 of them) twice a
-  // second. A spatial grid was considered and rejected — the query radius has
-  // to be R_MAX + REPORT_MAX = 15 km to be correct for Praha, which is most of
-  // the grid anyway.
   _scanTown(x, z) {
-    const list = this.places;
+    const cells = this.places.buckets;
+    const list = cells ? cells.get(Math.floor(x/8000)+','+Math.floor(z/8000)) : this.places;
+    if (!list) return null;
     let inBest = null, inRank = -1, inD = Infinity;
     let outBest = null, outScore = Infinity, outD = 0;
     for (let i = 0; i < list.length; i++) {

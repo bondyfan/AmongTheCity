@@ -10,7 +10,7 @@
 
 import { K, prism } from './landmarkskit.js';
 import { fitFrame } from './landmarksframe.js';
-import { rect, COPPER, GOLD } from './landmarks-parts.js';
+import { archTrim, circle, rect, COPPER, GOLD } from './landmarks-parts.js';
 
 const WALL = 0xe9dfc3, STONE = 0xd3c9ae, ROOF = 0x4d5457, PANE = 0x4a5a6a, BRONZE = 0x4c5b4a;
 const HINT = [-0.35, -0.94];                          // the front looks north over the square
@@ -20,6 +20,61 @@ function lunette(F, uc, y, r, v) {
   const pts = [];
   for (let i = 0; i <= 8; i++) { const t = Math.PI * i / 8; pts.push([uc + Math.cos(t) * r, y + Math.sin(t) * r]); }
   return F.slab(pts, v, v + 0.07);
+}
+
+// Recessed foyer glazing, fanlight and the rails in front of it. Keep
+// everything in the same static mesh as the rest of the theatre.
+function foyer(kit, F, v) {
+  const spring = 10.2, r = 4.1;
+  kit.set(0xdacdb0, K.stone);
+  archTrim(F, 0, spring, r, v, .41, .18);
+  for (const sign of [-1,1]) {
+    const u = sign * (r+.205);
+    F.box(u-.205,u+.205,v-.02,v+.18,5.25,spring);
+    F.box(u-.32,u+.32,v-.03,v+.29,spring-.21,spring);
+    F.box(u-.36,u+.36,v-.03,v+.26,5.28,5.81);
+    const pilaster = sign * 7.5;
+    for (const offset of [-.96,.96]) {
+      const x = pilaster+offset;
+      F.box(x-.126,x+.126,21.64,21.84,.12,18.3);
+      F.box(x-.235,x+.235,21.66,21.95,17.92,18.38);
+    }
+    F.box(pilaster-1.42,pilaster+1.42,21.64,21.97,.05,.86);
+    kit.set(0x88754e, K.metal);
+    F.slab(circle(pilaster,14,.72,16),21.69,21.81);
+    kit.set(0xe0d4b8, K.stone);
+    F.slab(circle(pilaster,14,.51,12),21.8,21.86);
+  }
+  kit.set(0x423e36, K.metal);
+  // A pair of horizontal transoms and bronze mullions in the opening.
+  for (const y of [7.73,spring])
+    F.box(-r,r,v-.34,v-.11,y-.08,y+.08);
+  for (let i=-2; i<=2; i++) {
+    const x = i*r/3;
+    F.box(x-.064,x+.064,v-.34,v-.15,5.32,spring);
+  }
+  for (let i=1; i<10; i++) {
+    const a = Math.PI*i/10, dx=Math.cos(a), dy=Math.sin(a);
+    const p = (t,w) => [t*dx-w*dy,spring+t*dy+w*dx];
+    F.slab([p(.65,-.049),p(r,-.049),p(r,.049),p(.65,.049)], v-.32,v-.18);
+  }
+  lunette(F,0,spring,.84,v-.217);
+  kit.set(GOLD,K.metal);
+  lunette(F,0,spring+.05,.62,v-.12);
+  for (const x of [-3.4,0,3.4]) {
+    kit.set(0xc9bb9a,K.stone);
+    archTrim(F,x,2.35,1.1,v,.19,.09);
+    kit.set(0x846744,K.metal);
+    F.box(x-.04,x+.04,v-.285,v-.18,.16,2.42);
+    F.box(x-1.1,x+1.1,v-.28,v-.16,2.31,2.43);
+  }
+  kit.set(0x746244,K.metal);
+  F.box(-5.09,5.09,v+1.13,v+1.36,5.49,5.59,null,true,true);
+  kit.set(STONE,K.stone);
+  for (let j=-12; j<=12; j++) {
+    const x = j*.39, w = j%6 === 0 ? .127 : .062;
+    F.box(x-w,x+w,v+1.18,v+1.3,4.76,5.49,null,false);
+  }
 }
 
 export function buildDivadlo(kit, f) {
@@ -49,7 +104,7 @@ export function buildDivadlo(kit, f) {
   const cu = 6.0, cv = 21.8, CH = 17.2;
   kit.set(WALL, K.plaster);
   F.face('f', -cu, cu, 20.0, cv, 0, 4.5, { cols: 3, inset: 0.9, rows: [{ y: 0.15, h: 3.3, w: 2.2, arch: 1, door: true, rev: 0.3 }] });
-  F.face('f', -cu, cu, 20.0, cv, 4.5, CH, { cols: 1, rows: [{ y: 0.8, h: 9.0, w: 8.2, arch: 1, hex: 0x52636f, glow: 1, rev: 0.35, nx: 5, ny: 5 }], seed: 1 });
+  F.face('f', -cu, cu, 20.0, cv, 4.5, CH, { cols: 1, rows: [{ y: 0.8, h: 9.0, w: 8.2, arch: 1, hex: 0x384554, glow: 1, rev: 0.35, nx: 12, ny: 7 }], seed: 1 });
   F.face('l', -cu, cu, 20.0, cv, 0, CH); F.face('r', -cu, cu, 20.0, cv, 0, CH);
   F.flat(-cu, cu, 18.0, cv, CH, true);
   F.face('b', -cu, cu, 18.0, cv, FH, CH); F.face('l', -cu, cu, 18.0, 20.0, FH, CH); F.face('r', -cu, cu, 18.0, 20.0, FH, CH);
@@ -61,7 +116,7 @@ export function buildDivadlo(kit, f) {
   F.slab(rect(-cu - 0.2, CH - 0.45, cu + 0.2, CH + 0.1), cv - 0.1, cv + 0.35);
   // the balcony and its balustrade
   F.box(-5.0, 5.0, cv, cv + 1.3, 4.35, 4.65, null, true, true);
-  F.box(-5.0, 5.0, cv + 1.18, cv + 1.3, 4.65, 5.55);
+  F.box(-5.0, 5.0, cv + 1.18, cv + 1.3, 4.65, 4.76);
   F.box(-5.0, -4.88, cv, cv + 1.3, 4.65, 5.55); F.box(4.88, 5.0, cv, cv + 1.3, 4.65, 5.55);
 
   // ---- the two pylons and their bronzes -------------------------------------
@@ -78,6 +133,8 @@ export function buildDivadlo(kit, f) {
     F.slab([[uc - 1.5, 23.4], [uc - 0.3, 22.4], [uc - 0.3, 23.0]], 20.35, 20.5);        // a wing each side
     F.slab([[uc + 0.3, 22.4], [uc + 1.5, 23.4], [uc + 0.3, 23.0]], 20.35, 20.5);
   }
+
+  foyer(kit, F, cv);
 
   // ---- the house behind: auditorium, stairs, stage ---------------------------
   const aud = { cols: 4, inset: 0.8, rows: [...two(1.1), { y: 10.6, h: 1.8, w: 1.5, hex: PANE, glow: 0.2 }], seed: 5 };

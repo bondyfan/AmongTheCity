@@ -27,6 +27,7 @@
 //
 // The caller enforces the second one; see grassmask.js.
 
+import { inSquare } from './town-squares.js';
 import { CHUNK } from './config.js';
 import { motorwayVerge } from './mwground.js';
 
@@ -137,7 +138,9 @@ export function sealedGrid(cell, cx, cz, terrain = null) {
   const hard = [];
   for (const r of cell.roads ?? []) if (isHardWay(r) && r.p?.length > 1) hard.push(r);
   // One path across a corner seals nothing: a closing needs a network to close.
-  if (hard.length < 3) return null;
+  const squares = new Set();
+  for (const r of hard) if (r._square) squares.add(r._square);
+  if (hard.length < 3 && !squares.size) return null;
 
   const g = new Uint8Array(W * W);
   for (const r of hard) thickLine(g, x0, z0, r.p, (r.w ?? 2) / 2 + 0.6);
@@ -152,6 +155,13 @@ export function sealedGrid(cell, cx, cz, terrain = null) {
   sweep(g, grown, CLOSE, true);
   const closed = new Uint8Array(W * W);
   sweep(grown, closed, CLOSE, false);
+
+  for (const sq of squares) {
+    for(let j=0; j<N; j++) for(let i=0; i<N; i++) {
+      if (inSquare(sq, x0+(i+.5)*SEAL_RES, z0+(j+.5)*SEAL_RES, 5))
+        closed[(j+PAD)*W+i+PAD]=1;
+    }
+  }
 
   // WHERE THE MAP SPOKE, THE MAP WINS. The closing does not know a lawn from a
   // forecourt — it only knows the ground is enclosed by paving — so a green in
@@ -231,8 +241,7 @@ function crossings(ring, zc, out) {
  * cells somebody else already surfaces, so the derived fill and the shipped
  * classifier raster never lay two plates at the same height and z-fight.
  */
-export function sealedRects(cell, cx, cz, skip = null, terrain = null) {
-  const g = sealedGrid(cell, cx, cz, terrain);
+export function sealedRects(cell, cx, cz, skip = null, terrain = null, g = sealedGrid(cell, cx, cz, terrain)) {
   if (!g) return [];
   const x0 = cx * CHUNK, z0 = cz * CHUNK;
   const used = new Uint8Array(N * N);

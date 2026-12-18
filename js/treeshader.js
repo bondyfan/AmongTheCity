@@ -426,6 +426,9 @@ const COLOR_F = /* glsl */`
 		float tAo = max( 0.0, tT.b - ${F(IMP_LEAF0)} ) * ${F(IMP_AO_MAX / (1 - IMP_LEAF0))} * vTreePick;
 		// the lit tips a little yellower, as the near model's clumps are
 		vec3 tCol = diffuseColor.rgb * tAo;
+    // Keep the distant canopy close to the scanned leaf palette in summer.
+    vec3 neutral = vec3(dot(tCol,vec3(.30,.58,.12)));
+    tCol = mix(tCol, mix(tCol,neutral,.18)*vec3(.84,.72,.86), vDeciduous*(1.-uWeather.x));
 		tCol = mix( tCol, tCol * vec3( 1.14, 1.06, 0.72 ), smoothstep( 1.05, 1.6, tAo ) * 0.6 );
 		// a limb seen through a gap is in the crown's own shade. The picture is
 		// lit as if nothing shaded it (its shadow is looked up beside it, see

@@ -1,0 +1,391 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { register } from 'node:module';
+import { buildingPlan, planToWorld } from '../js/interiors.js';
+import { local } from '../js/panel-plan.js';
+register(new URL('./three-alias.mjs', import.meta.url));
+const { Scene } = await import('three');
+const { BuildingModel } = await import('../js/destructible.js');
+const { Interiors } = await import('../js/interiorsim.js');
+const { PanelHouse } = await import('../js/panel-house.js');
+const { PanelVisit } = await import('../js/panel-visit.js');
+
+const slab = {
+  o: [
+    [292.1, -2047.5],
+    [368.9, -2060.3],
+    [370.7, -2049.2],
+    [294, -2036.5],
+  ],
+  t: 'residential',
+  lv: 7,
+  h: 22.9,
+};
+const block = (w, d, lv) => ({
+  o: [
+    [0, 0],
+    [w, 0],
+    [w, d],
+    [0, d],
+  ],
+  t: 'panel',
+  lv,
+  h: lv * 3.1 + 0.5,
+});
+const cases = [
+  slab,
+  block(21, 19, 12),
+  block(15, 10, 4),
+  block(17, 8, 5),
+  block(10, 9, 3),
+  block(9, 5.55, 5),
+  { ...block(18, 9, 6), h: 15.8 },
+  { ...block(18, 10, 5), h: 21.5 },
+  {
+    o: [
+      [0, 0],
+      [42, 0],
+      [42, 13],
+      [25, 13],
+      [25, 11],
+      [0, 11],
+    ],
+    lv: 8,
+    t: 'panel',
+    h: 23,
+  },
+];
+
+function setup(f, ledger = new Map()) {
+  const scene = new Scene(),
+    feature = { ...f, _id: 18 };
+  const p = buildingPlan(feature, [], [], 204);
+  p.cells = { atlas: null, pin: [0, 0] };
+  const m = new BuildingModel(scene, feature, p, {}, { shellOnly: true });
+  m.bb = { minX: -100, maxX: 500, minZ: -2200, maxZ: 200 };
+  m.addShell();
+  m.ensureInterior();
+  const house = (m.house = new PanelHouse(m, ledger));
+  const visit = new PanelVisit(scene);
+  const sim = Object.assign(Object.create(Interiors.prototype), {
+    scene,
+    visit,
+    models: new Map([[18, m]]),
+    enabled: true,
+    occupants: [],
+  });
+  const point = (u, v) => planToWorld(p.fr, u, v, {});
+  const player = { pos: {}, y: p.floors[0].y, vy: 0 };
+  const place = (u, v, fi = 0) => {
+    player.pos = point(u, v);
+    player.y = p.floors[fi].y;
+    house.show(fi, true);
+  };
+  const walk = (u, v) => {
+    const start = local(p.fr, player.pos.x, player.pos.z),
+      len = Math.hypot(u - start.u, v - start.v);
+    for (let i = 1, n = Math.ceil(len / 0.055); i <= n; i++) {
+      const q = point(start.u + ((u - start.u) * i) / n, start.v + ((v - start.v) * i) / n);
+      const proposed = { ...q };
+      m.pushOut(q, 0.38, player.y + 0.49, player.y + 1.72);
+      assert.ok(
+        Math.hypot(q.x - proposed.x, q.z - proposed.z) < 0.002,
+        'collision ' + JSON.stringify([f.o[1], f.o[2], local(p.fr, proposed.x, proposed.z), player.y]),
+      );
+      const support = m.supportY(q.x, q.z, player.y + 0.55);
+      if (support !== -Infinity) player.y = support;
+      player.pos = q;
+    }
+  };
+  const tick = (n = 60) => {
+    for (let i = 0; i < n; i++) house.step(1 / 60, player, sim.occupants);
+  };
+  return { m, p, house, point, sim, place, walk, tick, player, visit };
+}
+
+test('rotated slab, tower, low, narrow, small and stepped blocks have usable return flights', () => {
+  const types = new Set();
+  for (const f of cases) {
+    const { p, place, walk, player, m } = setup(f);
+    types.add(p.block.type);
+    assert.ok(p.occupants > 0);
+    for (const c of p.block.cores) {
+      const u = c.stairU,
+        v = p.block.middle,
+        end = p.block.back - 0.61;
+      place(u - 0.71, v);
+      for (let i = 1; i < p.storeys; i++) {
+        walk(u - 0.71, end);
+        walk(u + 0.71, end);
+        walk(u + 0.71, v);
+        assert.ok(Math.abs(player.y - p.floors[i].y) < 0.01);
+        walk(u - 0.71, v);
+      }
+      walk(u + 0.71, v);
+      walk(u + 0.71, end);
+      walk(u - 0.71, end);
+      walk(u - 0.71, v);
+      assert.ok(Math.abs(player.y - p.floors[p.storeys - 2].y) < 0.01);
+    }
+    m.dispose();
+  }
+  assert.equal(types.size, 4);
+});
+
+test('call and ride to the last landing, disembark and call back from ground', () => {
+  for (const f of cases) {
+    const { p, m, house, place, walk, player, tick } = setup(f);
+    const u = p.core.liftU,
+      v = p.block.front,
+      cab = house.cabs.get(p.core);
+    place(u, v - 1);
+    assert.equal(house.near(player).d.role, 'lift');
+    house.use(player, 'use');
+    tick();
+    walk(u, v + 1);
+    for (let i = 1; i < p.storeys; i++) house.use(player, 1);
+    house.use(player, 'use');
+    tick(1200);
+    assert.equal(player.y, p.floors.at(-1).y);
+    house.show(p.storeys - 1, true);
+    walk(u, v - 1);
+    place(u, v - 1);
+    house.use(player, 'use');
+    tick(1200);
+    assert.equal(cab.at, 0);
+    assert.equal(cab.gate, 1);
+    m.dispose();
+  }
+});
+
+test('all three exterior doors and vestibules lead to the same corridor', () => {
+  const { p, house, m, place, walk, tick, player } = setup(slab);
+  const entries = p.floors[0].doors.filter((d) => d.entry);
+  assert.equal(entries.length, 3);
+  for (const d of entries) {
+    place(d.u, d.v - 1);
+    assert.equal(house.near(player).d, d);
+    house.use(player, 'use');
+    tick();
+    const inner = p.floors[0].doors.find((i) => i.role === 'vestibule' && i.u === d.u);
+    walk(d.u, inner.v - 0.72);
+    assert.equal(house.near(player).d, inner);
+    house.use(player, 'use');
+    tick();
+    walk(d.u, p.block.middle);
+  }
+  m.dispose();
+});
+
+test('trace respects solid occlusion, range, melee, bullets, failed stale hits and streaming', () => {
+  const ledger = new Map();
+  const { p, house, m, sim, place, walk, player, visit } = setup(slab, ledger);
+  const d = p.floors[1].units[0].door;
+  place(d.u, p.block.middle, 1);
+  const origin = { ...player.pos, y: player.y + 1.3 },
+    dir = { x: p.fr.vx, y: 0, z: p.fr.vz };
+  const hit = () => sim.traceImpact(origin, dir, 2);
+  assert.equal(hit().kind, 'door');
+  assert.equal(sim.traceImpact(origin, dir, 0.3), null);
+  assert.ok(Math.abs(hit().normal.x * dir.x + hit().normal.z * dir.z + 1) < 0.001);
+  assert.equal(ledger.size, 0);
+  const wall = { ...origin, x: origin.x + 1.4 * p.fr.ux, z: origin.z + 1.4 * p.fr.uz };
+  assert.equal(sim.traceImpact(wall, dir, 22).kind, 'solid');
+  for (let i = 0; i < 4; i++) {
+    const result = sim.applyImpact(hit(), { damage: 25, kind: i % 2 ? 'bullet' : 'melee', direction: dir });
+    assert.deepEqual(result, { handled: true, destroyed: i === 3 });
+  }
+  assert.notEqual(hit()?.kind, 'door');
+  walk(d.u, d.v + 1);
+  const l = house.lights[0],
+    up = { x: 0, y: 1, z: 0 };
+  visit.house = house;
+  visit.pos = { x: l.x, z: l.z };
+  visit.illuminate();
+  assert.ok(visit.lights[0].intensity > 0);
+  const ray = sim.traceImpact({ ...visit.pos, y: player.y + 1 }, up, 3);
+  assert.equal(ray.kind, 'light');
+  assert.ok(sim.applyImpact(ray, { damage: 5, kind: 'bullet', direction: up }).destroyed);
+  visit.illuminate();
+  assert.ok(!visit.lights.some((a) => a.intensity > 0 && a.position.x === l.x && a.position.z === l.z));
+  assert.equal(sim.applyImpact(ray, { damage: 5, kind: 'bullet' }).handled, false);
+  m.dispose();
+  const b = setup(slab, ledger);
+  b.house.show(1, true);
+  assert.equal(b.house.read(d).hp, 0);
+  assert.equal(b.house.lights.filter((l) => !l.target.d.cab).length, p.floors[1].lamps.length - 1);
+  b.m.dispose();
+});
+
+test('all first-floor apartments allow walking through opened doors and back', () => {
+  for (const f of cases) {
+    const { p, place, walk, house, player, tick, m } = setup(f);
+    for (const unit of p.floors[1].units) {
+      const d = unit.door;
+      place(d.u, d.v - d.side * 0.74, 1);
+      house.viewYaw = p.fr.yaw + (d.side === 1 ? 0 : Math.PI);
+      assert.equal(house.near(player)?.d.id, d.id);
+      house.use(player, 'use');
+      tick(22);
+      walk(d.u, d.v + d.side * 1.2);
+      walk(d.u, d.v - d.side * 0.74);
+    }
+    m.dispose();
+  }
+});
+
+test('a panel block only creates neighbours on the visited floor, one per frame', () => {
+  const { p, m, sim, place, house, visit, player } = setup(slab);
+  sim._populate(m, true);
+  assert.equal(sim.occupants.length, 0);
+  assert.ok(!sim._popQ?.length);
+  const units = p.floors[1].units;
+  const { u, v } = units[Math.floor(units.length / 2)].door;
+  place(u, v, 1);
+  visit.house = house;
+  visit.pos = player.pos;
+  const near = units.filter(unit => Math.abs(unit.door.u - u) < 12);
+  const count = Math.min(6, near.length);
+  assert.ok(count > 1);
+  for (let frame = 1; frame <= count + 3; frame++) {
+    visit.populate(house, sim);
+    assert.equal(sim.occupants.length, Math.min(frame, count));
+  }
+  assert.equal(new Set(sim.occupants.map(o => o.unit)).size, count);
+  for (const o of sim.occupants) {
+    assert.equal(o.fi, 1);
+    assert.ok(near.includes(o.unit));
+    o.dispose();
+  }
+  m.dispose();
+});
+
+test('a knock sends a resident to the matching flat and damage cancels the invitation', () => {
+  const { p, m, sim, place, house, visit, point, player, tick } = setup(slab);
+  const unit = p.floors[1].units.find((u) => (p.block.seed + u.door.num) % 4 !== 3),
+    d = unit.door;
+  place(d.u, d.v - 0.74, 1);
+  visit.house = house;
+  visit.pos = player.pos;
+  const start = point(d.u, d.v + unit.depth - 0.82);
+  const o = {
+    ...start,
+    y: player.y,
+    tx: start.x,
+    tz: start.z,
+    unit,
+    model: m,
+    fi: 1,
+    wait: 2,
+    speed: 0.88,
+    heading: 0,
+    walkT: 0,
+    mesh: { position: { set() {} }, rotation: {} },
+    animate() {},
+  };
+  sim.occupants.push(o);
+  assert.ok(house.use(player, 'knock'));
+  for (let i = 0; i < 206; i++) {
+    visit.resident(o, 1 / 60);
+    tick(1);
+  }
+  assert.ok(house.read(d).open);
+  assert.ok(house.hint(player).includes(d.name));
+  assert.ok(Math.hypot(o.x - start.x, o.z - start.z) > 1);
+  house.use(player, 'use');
+  tick(28);
+  assert.ok(house.use(player, 'knock'));
+  const dir = { x: p.fr.vx, y: 0, z: p.fr.vz };
+  const hit = sim.traceImpact({ ...player.pos, y: player.y + 1.4 }, dir, 1.3);
+  assert.ok(sim.applyImpact(hit, { kind: 'melee', damage: 25 }).handled);
+  tick(340);
+  assert.equal(house.read(d).open, false);
+  assert.equal(house.read(d).hp, 75);
+  visit.leave();
+  m.dispose();
+});
+
+test('the seam between glazed panels stops a shot and an open entry remains open after reloading', () => {
+  const ledger = new Map();
+  const { p, m, sim, house, player, place, tick } = setup(slab, ledger);
+  const d = p.floors[0].doors.find((d) => d.entry);
+  place(d.u, d.v - 1);
+  const dir = { x: p.fr.vx, y: 0, z: p.fr.vz };
+  const hit = sim.traceImpact({ ...player.pos, y: player.y + 1.5 }, dir, 1.6);
+  assert.equal(hit?.kind, 'door');
+  assert.equal(hit.box.target.d, d);
+  house.use(player, 'use');
+  tick(30);
+  house.leave();
+  m.dispose();
+  const b = setup(slab, ledger);
+  assert.equal(b.house.read(d).open, true);
+  b.m.dispose();
+});
+
+test('the second lift in a real Polabiny tower skips intermediate furniture and keeps its stop', () => {
+  const tower = {
+    o: [
+      [211.2, -2133.2],
+      [210, -2140.1],
+      [210.3, -2143.1],
+      [210.2, -2146.4],
+      [209.9, -2148.7],
+      [208.6, -2148.5],
+      [206, -2163.6],
+      [202.8, -2163],
+      [202.8, -2163.1],
+      [188.9, -2160.7],
+      [191, -2148.6],
+      [185.9, -2147.8],
+      [185.9, -2147.4],
+      [186.7, -2147.5],
+      [187.7, -2141.4],
+      [192.1, -2142.1],
+      [194.1, -2130.4],
+    ],
+    h: 29.1,
+    lv: 9,
+    t: 'residential',
+  };
+  const ledger = new Map();
+  const { m, p, place, walk, player, visit, sim, house, tick } = setup(tower, ledger);
+  assert.equal(p.block.lifts.length, 2);
+  const c = p.block.lifts[1];
+  place(c.liftU, p.block.front - 1.08);
+  house.use(player, 'use');
+  tick();
+  walk(c.liftU, p.block.front + 1);
+  for (let i = 0; i < 6; i++) house.use(player, 1);
+  house.use(player, 'use');
+  m.quiet = true;
+  for (let i = 0; i < 650; i++) {
+    visit.step(1 / 60, player, sim);
+    if (house.fi > 0 && house.fi < 6) assert.equal(house.static.length, 0);
+  }
+  assert.equal(house.fi, 6);
+  assert.ok(house.static.length > 0);
+  walk(c.liftU, p.block.front - 1.08);
+  visit.leave();
+  m.dispose();
+  const reloaded = setup(tower, ledger);
+  assert.deepEqual(
+    [...reloaded.house.cabs.values()].map((l) => l.at),
+    [0, 6],
+  );
+  reloaded.m.dispose();
+});
+
+test('a destroyed block leaves no hanging lamps, furnishings or cabin collisions', () => {
+  const { m, p, house, place, point } = setup(block(15, 10, 4));
+  const u = p.core.liftU,
+    v = p.block.front + 1;
+  place(u, v, 1);
+  const { x, z } = point(u, v);
+  m.blast(x, p.floors[1].y, z, 50);
+  assert.equal(house.static.length, 0);
+  assert.equal(house.lights.length, 0);
+  assert.equal(house.solids.length, 0);
+  assert.equal(house.support(x, z, p.top), -Infinity);
+  m.dispose();
+});

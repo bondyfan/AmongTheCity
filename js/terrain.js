@@ -1,3 +1,4 @@
+import { extendEdge, fetchGrid, pruneGrids } from './mapgrid.js';
 // ---- Terrain: the ground stops being a plane ----
 // Every other module in this engine asks one question about the ground —
 // `heightAt(x, z)` — and for the whole life of the project the answer was 0,
@@ -48,10 +49,6 @@ export class Terrain {
     // The earthworks that are not roads (js/terrainstamps.js): the same list
     // on every Terrain, the worker's included, so both read one ground.
     this.stamps = STAMPS;
-    // Height maps are static files, so a tile that has been fetched once is
-    // never re-fetched — but they are also only ~116 KB each, and the whole
-    // world is 21 MB, so nothing is ever evicted either. The feature tiles are
-    // what cost memory; this is rounding error beside them.
   }
 
   /** cb({ tx, tz }) after a height map is indexed — city.js rebuilds its chunks */
@@ -91,6 +88,7 @@ export class Terrain {
    * flat there, which is a worse map but a working game.
    */
   ensure(x, z, reach = 3000) {
+    if (this.gridDir) pruneGrids(this,x,z,reach);
     const T = this.tile;
     const t0x = Math.floor((x - reach) / T), t1x = Math.floor((x + reach) / T);
     const t0z = Math.floor((z - reach) / T), t1z = Math.floor((z + reach) / T);
@@ -98,13 +96,19 @@ export class Terrain {
       for (let tz = t0z; tz <= t1z; tz++) {
         const key = tx + ',' + tz;
         if (this.grids.has(key) || this._pending.has(key)) continue;
+        if (this.hasGrid && !this.hasGrid(key)) continue;
         this._pending.add(key);
-        fetch(TERRAIN_URL(tx, tz))
-          .then(r => (r.ok ? r.arrayBuffer() : Promise.reject(new Error('HTTP ' + r.status))))
+        (this.gridDir ? fetchGrid(this.gridDir, 'terrain', tx, tz, this.n) : fetch(TERRAIN_URL(tx, tz))
+          .then(r => (r.ok ? r.arrayBuffer() : Promise.reject(new Error('HTTP ' + r.status)))))
           .then((ab) => {
             const want = this.n * this.n * 2;
             if (ab.byteLength < want) throw new Error(`short: ${ab.byteLength} < ${want}`);
             const g = new Int16Array(ab, 0, this.n * this.n);
+            if (this.gridDir && !extendEdge(g,this.n)) {
+              this.grids.set(key,null);
+              this._pending.delete(key);
+              return;
+            }
             // the Vltava's bed under its flat pools (js/riverbed.js)
             riverbedInto(g, tx, tz, this.n, this.res, this.tile);
             this.grids.set(key, g);

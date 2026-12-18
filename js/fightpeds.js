@@ -97,6 +97,13 @@ export class FightPeds {
     r.hitAt = this._now;
     r.hitRole = move?.hit ?? 'hitHead';
     if (rx === 'flinch') {
+      if (move?.key === 'bullet') {
+        if (p.state === 'brawl') this.peds.handBack(p, true);
+        p.brawl = false;
+        r.mode = 'flinch';
+        r.swing = null;
+        return;
+      }
       if (p.state === 'brawl') {
         r.swing = null;                        // a punch in the face stops theirs
         r.nextPunch = Math.max(r.nextPunch, this._now + 0.55);
@@ -227,6 +234,10 @@ export class FightPeds {
     const gone = !able || !Number.isFinite(px) || !Number.isFinite(pz);
     const dx = gone ? 0 : px - p.x, dz = gone ? 0 : pz - p.z;
     const dist = Math.hypot(dx, dz);
+    if (!gone && this.combat?.impacts?.separated(player, p)) {
+      this.peds?.handBack?.(p, true);
+      return false;
+    }
     if (!gone && dist > AWAY_R) r.away += dt; else r.away = 0;
     const ready = !r.swing && this._now >= r.nextPunch;
     const what = brawlStep({ dist, hp: p.hp, ready, away: r.away, fought: r.fought, calm: this._now - r.hitAt, gone });

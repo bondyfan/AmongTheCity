@@ -1,0 +1,184 @@
+import * as THREE from 'three';
+import { planToWorld } from './interiors.js';
+import { local } from './panel-plan.js';
+import { makeCitizen } from './citizen.js';
+import { archetypeAt } from './people.js';
+import { PLAYER_SCALE } from './config.js';
+
+// Keep the number of shader lights constant, even while driving. Only the
+// nearest two working fixtures on the visited floor have a live point light.
+export class PanelVisit {
+  constructor(scene) {
+    this.ledger = new Map();
+    this.lights = [0, 1].map(() => {
+      const lamp = new THREE.PointLight(0xffedcd, 0, 5.6, 2);
+      scene.add(lamp);
+      return lamp;
+    });
+  }
+  leave() {
+    if (!this.house) return;
+    this.house.leave();
+    this.house = null;
+    this.inside = false;
+    this.eyeY = null;
+    for (const light of this.lights) light.intensity = 0;
+  }
+  frame(camera, player, dt, yaw, pitch) {
+    if (this.eyeY == null || Math.abs(this.eyeY - player.y) > 0.48) this.eyeY = player.y;
+    this.eyeY += (player.y - this.eyeY) * (1 - Math.exp(-dt * 17));
+    camera.position.set(player.pos.x, this.eyeY + 1.55, player.pos.z);
+    camera.rotation.set(0.16 - pitch, yaw, 0, 'YXZ');
+  }
+  illuminate() {
+    const h = this.house;
+    if (!h) return;
+    const pos = this.pos;
+    const score = (b) => (pos.x - b.x) ** 2 + (pos.z - b.z) ** 2;
+    let a = null,
+      b = null;
+    for (const lamp of h.lights) {
+      const cab = lamp.target.d.cab;
+      if (cab && ((!cab.open && !cab.rider) || (Math.abs(cab.y - h.floor.y) > 1.65 && !cab.rider))) continue;
+      if (score(lamp) > 36) continue;
+      if (!a || score(lamp) < score(a)) {
+        b = a;
+        a = lamp;
+      } else if (!b || score(lamp) < score(b)) b = lamp;
+    }
+    for (const [i, lamp] of [a, b].entries()) {
+      const point = this.lights[i];
+      if (!lamp) {
+        point.intensity = 0;
+        continue;
+      }
+      point.position.set(lamp.x, lamp.y - 0.14, lamp.z);
+      point.color.setHex(lamp.target.d.room ? 0xffd69a : h.p.block.type === 'tower' ? 0xeaf5ff : 0xfff0cc);
+      point.intensity = (1 - score(lamp) / 36) * 7;
+    }
+  }
+  step(dt, player, sim, yaw) {
+    const pos = player?.pos;
+    let m = null,
+      inside = false;
+    if (pos && sim.enabled) {
+      const inModel = sim.modelAt(pos.x, pos.z);
+      if (inModel?.house && player.y < inModel.plan.top && player.y >= inModel.plan.y0 - 1.6) m = inModel;
+      inside = !!m;
+      if (!inModel) m = sim.nearestEntrance(pos.x, pos.z, 7);
+    }
+    const h = m?.house;
+    if (h !== this.house) {
+      this.leave();
+      if (h) {
+        this.house = h;
+        h.relight = () => this.illuminate();
+      }
+    }
+    this.inside = inside;
+    if (!h) return;
+    this.pos = pos;
+    const fi = Math.max(0, Math.min(h.p.storeys - 1, Math.round((player.y - h.p.y0) / h.p.sH)));
+    h.viewYaw = yaw;
+    // Closed cabin doors hide the intermediate floors. No labels, furniture
+    // or residents need to be created there while passing through.
+    const transit = h.ride && h.ride.gate === 0 && h.ride.to !== fi;
+    h.show(fi, !!m.interiorBuilt, !!transit);
+    if (!m.interiorBuilt) sim._wantFull(m.f, true);
+    h.step(dt, player, sim.occupants);
+    this.illuminate();
+    if (fi && h.detail && !h.ride && !m.damaged && !m.quiet) this.populate(h, sim);
+  }
+  populate(h, sim) {
+    const { u } = local(h.p.fr, this.pos.x, this.pos.z);
+    const nearby = h.floor.units
+      .filter((unit) => Math.abs(unit.door.u - u) < 12)
+      .sort((a, b) => Math.abs(a.door.u - u) - Math.abs(b.door.u - u))
+      .slice(0, 6);
+    for (const unit of nearby) {
+      if (sim.occupants.some((o) => o.unit === unit)) continue;
+      const d = unit.door,
+        seed = (h.p.block.seed + Math.imul(d.num, 2654435761)) >>> 0;
+      const arch = archetypeAt(seed / 4294967296).key;
+      const archetype = /á$/.test(d.name) ? 'f30' : /ovi$|í$/.test(d.name) ? arch : 'm30';
+      const c = makeCitizen({ seed, indoors: true, archetype, style: { hat: null, top: 'hoodie' } });
+      const { x, z } = planToWorld(h.p.fr, d.u, d.v + d.side * unit.depth * 0.57, {});
+      const y = h.floor.y;
+      c.group.scale.setScalar(PLAYER_SCALE);
+      c.group.position.set(x, y, z);
+      sim.scene.add(c.group);
+      sim.occupants.push({
+        model: h.m,
+        mesh: c.group,
+        animate: c.walk,
+        dispose: c.dispose,
+        unit,
+        fi: h.fi,
+        x,
+        y,
+        z,
+        vy: 0,
+        heading: h.p.fr.yaw,
+        walkT: 0,
+        wait: seed % 4,
+        tx: x,
+        tz: z,
+        speed: 0.88,
+        flee: 0,
+        stage: 0,
+      });
+      break; // dress at most one per frame
+    }
+  }
+  // Alternate walks to the window and kitchen with pauses. On a knock,
+  // walk to the inside of the correct door before answering the visitor.
+  resident(o, dt) {
+    const h = this.house,
+      { door: d, depth } = o.unit;
+    if (!h || h.m !== o.model || o.fi !== h.fi || h.ride) return false;
+    const at = local(h.p.fr, this.pos.x, this.pos.z);
+    if (Math.abs(d.u - at.u) > 13) return false;
+    const responding = h.response?.d === d;
+    if (h.read(d).hp < 100 && !o.alarmed) {
+      o.alarmed = true;
+      o.wait = 10;
+      const q = planToWorld(h.p.fr, d.u, d.v + (depth - 0.88) * d.side, {});
+      o.tx = q.x;
+      o.tz = q.z;
+    }
+    if (responding || ((o.wait -= dt) <= 0 && Math.hypot(o.x - o.tx, o.z - o.tz) < 0.05)) {
+      const target = responding ? 0.81 : ++o.stage % 2 ? depth - 0.86 : 1.04;
+      const q = planToWorld(h.p.fr, d.u, d.v + target * d.side, {});
+      o.tx = q.x;
+      o.tz = q.z;
+      o.wait = 2 + ((d.num + o.stage) % 6);
+    }
+    const dx = o.tx - o.x,
+      dz = o.tz - o.z,
+      dist = Math.hypot(dx, dz);
+    const step = Math.min(dist, dt * (o.alarmed ? 2.45 : responding ? 1.52 : o.speed));
+    if (dist > 0.01) {
+      o.x += (dx * step) / dist;
+      o.z += (dz * step) / dist;
+      o.walkT += step * 1.6;
+    }
+    const target =
+      dist > 0.01
+        ? Math.atan2(-dx, -dz)
+        : responding || h.read(d).open
+          ? Math.atan2(o.x - this.pos.x, o.z - this.pos.z)
+          : o.heading;
+    o.heading += Math.atan2(Math.sin(target - o.heading), Math.cos(target - o.heading)) * Math.min(1, dt * 7);
+    o.mesh.position.set(o.x, o.y, o.z);
+    o.mesh.rotation.y = o.heading;
+    o.animate(o.walkT, dist > 0.01 ? 0.6 : 0, 0, dist > 0.01 ? o.speed : 0);
+    return true;
+  }
+  dispose() {
+    for (const light of this.lights) {
+      light.removeFromParent();
+      light.dispose();
+    }
+    this.ledger.clear();
+  }
+}

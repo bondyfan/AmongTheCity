@@ -12,6 +12,7 @@
 // the terrain, the way a boulder settles. Built once; nothing per frame except
 // standing late cells on terrain that arrived after them.
 
+import { SEZ, inHall } from '../airport-halls.js';
 import * as THREE from 'three';
 import { dataUrl } from '../regions.js';
 
@@ -40,6 +41,8 @@ export async function buildBoulders(scene, terrain) {
   const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
   const cells = new Map();
   for (const b of list) {
+    const [x,z] = SEZ.local(b[0],b[1]);
+    if (inHall(SEZ, b[0], b[1], 10 + b[2]) || (x > -52 && x < 58 && z > -32 && z < 5)) continue;
     const k = Math.floor(b[0] / CELL) + ',' + Math.floor(b[1] / CELL);
     let c = cells.get(k);
     if (!c) cells.set(k, c = []);

@@ -48,7 +48,9 @@ export function cabinVariant(kind, hex) {
   let wheel = h % WHEELS;
   // the marques keep some character: the BMW is a sport wheel more often than
   // not, the commercial kinds never are
-  if (kind === 'bmw' && (h >>> 8) % 3) wheel = 1;
+  if (kind === 'bmw' || kind === 'roadster') wheel = 1;
+  if (kind === 'tesla') wheel = 0;
+  if (kind === 'mercedes') wheel = 2;
   if ((kind === 'van' || kind === 'truck' || kind === 'bus') && wheel === 1) wheel = 2;
   return { wheel, seat: (h >>> 4) % SEATS.length };
 }
@@ -152,26 +154,26 @@ export function wheelParts(type, R) {
   };
   if (type === 1) {
     // sport: a thicker rim cut flat across the bottom, thumb rests at ten and two
-    const tor = new THREE.TorusGeometry(R, tube * 1.25, 8, 24);
+    const tor = new THREE.TorusGeometry(R, tube * 1.16, 10, 48);
     const p = tor.attributes.position, flat = -R * 0.74;
     for (let i = 0; i < p.count; i++) if (p.getY(i) < flat) p.setY(i, flat + (p.getY(i) - flat) * 0.12);
     tor.computeVertexNormals();
     rim.push(tor);
     spoke(0, 0.05, R * 0.86); spoke(Math.PI, 0.05, R * 0.86); spoke(-Math.PI / 2, 0.04, R * 0.62);
     for (const sg of [-1, 1]) rim.push(place(roundBox(0.045, 0.07, 0.035, 0.012, 2), sg * R * 0.80, R * 0.36, 0.008));
-    const hub = new THREE.CylinderGeometry(R * 0.30, R * 0.34, 0.05, 6);
+    const hub = new THREE.CylinderGeometry(R * 0.33, R * 0.36, 0.05, 32);
     hub.rotateX(Math.PI / 2);
     pad.push(hub);
   } else if (type === 2) {
     // comfort: four spokes and a broad soft pad
-    rim.push(new THREE.TorusGeometry(R, tube, 6, 20));
+    rim.push(new THREE.TorusGeometry(R, tube, 10, 48));
     for (const a of [0.22, Math.PI - 0.22, -0.9, Math.PI + 0.9]) spoke(a, 0.034, R * 0.86);
     pad.push(place(roundBox(R * 1.05, R * 0.62, 0.055, 0.02, 2), 0, -R * 0.04, 0));
   } else {
     // the plain one: two across, one down, a round boss
-    rim.push(new THREE.TorusGeometry(R, tube, 6, 18));
+    rim.push(new THREE.TorusGeometry(R, tube, 10, 48));
     for (const a of [0, Math.PI, -Math.PI / 2]) spoke(a, 0.030, R * 0.86);
-    const hub = new THREE.CylinderGeometry(R * 0.30, R * 0.30, 0.05, 10);
+    const hub = new THREE.CylinderGeometry(R * 0.32, R * 0.34, 0.05, 32);
     hub.rotateX(Math.PI / 2);
     pad.push(hub);
   }

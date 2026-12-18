@@ -17,6 +17,8 @@
 // bench, so every prop that has a front takes its bearing from the nearest
 // footway or road unless OSM gave it a direction.
 
+import { onMiru } from './miru.js';
+import { station, bicycle } from './miru-props.js';
 import { SURF } from './surfaces.js';
 import { at, box, part, drum, post, bar } from './propkit.js';
 import { AD_COUNT } from './signfaces.js';
@@ -123,6 +125,7 @@ function bin(sink, x, y, z, h, col) {
 // for paper, glass and plastic. Count and colours are hashed off the position
 // so the same corner always has the same set.
 function recycling(sink, x, y, z, h, col, deco, rnd) {
+  if (onMiru(x,z)) return station(sink,x,y,z,h,col);
   const n = 2 + ((rnd(0) * 3) | 0);
   const [dr, dg, db] = col(0x1c1f22);
   const [wr, wg, wb] = col(C.white);
@@ -159,7 +162,11 @@ function postbox(sink, x, y, z, h, col) {
 }
 
 // Sheffield stands: four hoops you lean a bicycle on, set across the frontage.
-function bikerack(sink, x, y, z, h, col) {
+function bikerack(sink, x, y, z, h, col, deco, rnd, plaza) {
+  if (onMiru(x,z) || plaza) {
+    bicycle(sink,x,y,z,h,col,-.84,rnd(1) < .5 ? 0x375261 : 0x893e2d);
+    if (rnd(2) < .46) bicycle(sink,x,y,z,h+Math.PI,col,-.38,0x55614b);
+  }
   const [r, g, b] = col(C.bike);
   for (let i = 0; i < 4; i++) {
     const u = (i - 1.5) * 0.62;
@@ -324,13 +331,18 @@ const PROPS = {
  * @param chunkOf (x, z) => key
  */
 export function furnitureInto(sink, cell, key, terrain, col, rndAt, chunkOf, deco = null) {
-  if (!cell?.furniture?.length || !terrain) return;
+  if (!terrain || (!cell?.furniture?.length && !cell?.paved?.some(p=>p._townLot))) return;
   // ABSOLUTE heights: every prop is placed at terrain.heightAt already, so the
   // chunk-wide drape must skip them. Without the fix mark, a 7 m lamp mast in
   // Pardubice came out 228 m tall: the drape added the ground a second time.
   const mark = sink.mark();
   sink.at(SURF.concrete);
-  for (const f of cell.furniture) {
+  const plaza=cell.roads?.some(r=>r._square);
+  for(const p of cell.paved??[]) {
+    if(p._townLot && p.o?.length>=3 && chunkOf(...p.o[0])===key)
+      townParking(sink,p,terrain,col,rndAt);
+  }
+  for (const f of cell.furniture??[]) {
     const [x, z] = f.p[0];
     if (chunkOf(x, z) !== key) continue;
     const draw = PROPS[f.k];
@@ -338,7 +350,17 @@ export function furnitureInto(sink, cell, key, terrain, col, rndAt, chunkOf, dec
     if (inLandmark(cell.buildings, x, z)) continue;   // it would stand in the gate's passage
     if (landmarkProp(x, z)) continue;                 // a landmark built there without a footprint
     const y = terrain.heightAt(x, z);
-    draw(sink, x, y, z, propFacing(cell, f), col, deco, (i) => rndAt(x, z, i));
+    const h=propFacing(cell,f);
+    draw(sink,x,y,z,h,col,deco,i=>rndAt(x,z,i),plaza);
+    if(plaza && f.k==='lamp' && rndAt(x,z,88)<.54) {
+      const [px,pz]=at(x,z,h,.36,0);
+      // A litter basket banded directly to the existing post.
+      drum(sink,px,pz,y+.27,y+.89,.155,.19,10,...col(0x454947));
+      drum(sink,px,pz,y+.87,y+.92,.197,.197,10,...col(0x696b64));
+      drum(sink,px,pz,y+.92,y+.928,.158,.158,10,...col(0x1c201f));
+      part(sink,x,y+1.23,z,h,0,0,.26,.34,.075,...col(0x424642),true);
+      part(sink,x,y+1.25,z,h,0,.044,.216,.285,.025,...col(0xb4a683),true);
+    }
   }
   sink.fixFrom(mark);
 }
@@ -351,6 +373,34 @@ export function furnitureInto(sink, cell, key, terrain, col, rndAt, chunkOf, dec
  */
 export function propFacing(cell, f) {
   return f.a !== undefined ? (f.a * Math.PI) / 180 : facingOf(cell, f.p[0][0], f.p[0][1]);
+}
+
+// Granite edging distinguishes the parked cars from the footway. Follow
+// the measured boundary, broken into short blocks to match the local grade.
+function townParking(sink,p,terrain,col,rnd) {
+  const ring=p.o;
+  let length=0, area=0, edge;
+  for(let i=0;i<ring.length;i++) {
+    const [x,z]=ring[i], [a,b]=ring[(i+1)%ring.length], L=Math.hypot(a-x,b-z);
+    area+=x*b-a*z;
+    if(L>length) {length=L; edge=[x,z,(a-x)/L,(b-z)/L];}
+    if(L<.4 || L>130) continue;
+    const h=Math.atan2(z-b,a-x), count=Math.ceil(L/1.26);
+    for(let j=0;j<count;j++) {
+      const t=(j+.5)/count, px=x+(a-x)*t, pz=z+(b-z)*t;
+      const c=rnd(x,z,j+180)>.48?0x878479:0x9b978c;
+      box(sink,px,terrain.heightAt(px,pz)-.088,pz,L/count-.014,.132,.169,h,...col(c));
+    }
+  }
+  if(!edge||length<12||length>130||Math.abs(area)<12*length) return;
+  const [a,b,tx,tz]=edge, sign=Math.sign(area);
+  const x=a+tx*.84-tz*sign*.52, z=b+tz*.84+tx*sign*.52, y=terrain.heightAt(x,z);
+  const h=Math.atan2(-tz*sign,tx*sign);
+  post(sink,x,z,y,y+2.42,.037,...col(0x656868));
+  part(sink,x,y+1.91,z,h,0,.052,.51,.63,.045,...col(0xe4e4dc),true);
+  part(sink,x,y+1.937,z,h,0,.079,.456,.576,.018,...col(0x235083));
+  for (const [u,v,w,t] of [[-.092,0,.057,.37],[.009,.155,.20,.06],[.01,-.015,.2,.06],[.101,.07,.054,.16]])
+    part(sink,x,y+2.22+v-t*.5,z,h,u,.093,w,t,.014,...col(0xffffff));
 }
 
 export const _test = { facingOf, PROPS };

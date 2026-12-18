@@ -50,7 +50,7 @@ test('rooms worked out in steps are the rooms worked out at once', () => {
     let it;
     while (!(it = gen.next()).done) {
       // another building's shell goes up between two steps, as it does in play:
-      // it resets the colour-jitter counter the emitters share
+      // the other shell's colour sequence must stay independent
       if (steps++ % 2 === 0) shellPieces(other);
     }
     assert.equal(JSON.stringify(it.value), whole, `building ${withRooms[i]._id} came out different in steps`);
@@ -152,8 +152,13 @@ test('walking up to a building builds nothing in the frame the scan notices it',
 });
 
 test('the residents move in over frames, all of them, and a blast brings them at once', () => {
-  const { it, at } = mkInteriors(BIG);
-  const want = Math.min(planOf(BIG).occupants, 90);
+  // Apartment blocks stream individual flats through PanelVisit. Exercise
+  // the general population queue with the busiest building that uses it.
+  const building = withRooms.filter((_, i) => i % 9 === 0)
+    .map(f => [planOf(f), f]).filter(([plan]) => !plan.block)
+    .sort(([a], [b]) => b.occupants - a.occupants)[0][1];
+  const { it, at } = mkInteriors(building);
+  const want = Math.min(planOf(building).occupants, 90);
   assert.ok(want >= 4, 'the fixture building has nobody living in it');
   let frames = 0, perFrameMax = 0;
   while (it.spawned < want) {
@@ -168,9 +173,9 @@ test('the residents move in over frames, all of them, and a blast brings them at
   assert.equal(it.spawned, want, 'the queue kept making people');
 
   // the other door: activate() is what damage() calls, and it may not queue
-  const b = mkInteriors(BIG);
+  const b = mkInteriors(building);
   b.it.focus = b.at;
-  const m = b.it.activate(BIG);
+  const m = b.it.activate(building);
   assert.equal(m.interiorBuilt, true);
   assert.equal(b.it.spawned, want, 'a blast found the building half empty');
   assert.ok(!b.it._popQ?.length);

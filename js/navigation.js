@@ -1,3 +1,4 @@
+import { mapResource } from './mapcodec.js';
 // ---- Navigation: "how do I get there", on the real road graph (v7) ----
 // The world already knows which ways a car may drive (`d === 1`) and how fast
 // (`v` km/h), and traffic.js already turns that into a junction graph. This
@@ -878,8 +879,7 @@ export class Navigation {
   _coarseTail(built, dest) {
     if (!this.coarse) {
       if (this._overview && !this._coarseP && typeof fetch === 'function') {
-        this._coarseP = fetch(this._overview)
-          .then((r) => (r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status))))
+        this._coarseP = mapResource(this._overview)
           .then((d) => CoarseRoutes.create(d?.roads ?? []))
           .then((c) => { this.coarse = c; this._since = 1e9; this._retryIn = PARTIAL_RETRY; })
           .catch((err) => { console.warn('[navigation] no coarse graph:', err.message); });

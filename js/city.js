@@ -536,6 +536,11 @@ export class CityWorld {
     // …and what the unmapped ground is sealed with, read off the orthophoto
     // once, offline, and shipped as a raster (groundclass.js).
     this.ground = new GroundClass();
+    for (const view of [this.terrain, this.canopy]) {
+      view.gridDir = city.gridDir;
+      view.hasGrid = city.hasGrid;
+    }
+    this.ground.available = city.groundTiles;
     this.mats.ground = this.ground;
     this.ground.onTileLoaded(() => this._dropGuessedChunks());
     this.interiors = new Interiors(scene, city, this);
@@ -640,6 +645,7 @@ export class CityWorld {
     this._initHits();
     city.onTileLoaded?.((t) => {
       this._requeueCells(t.cells);
+      this._recheckTreeBorders(t.cells);
       this._tileIn(t, true); this._flushHits();
       // the waterway buckets were built from whatever tiles existed at the
       // FIRST chunk build — a brook indexed later never got its trench
@@ -1621,6 +1627,28 @@ export class CityWorld {
       this._stale.add(key);
     }
     if (gone.length) this._dropCells(gone);
+  }
+
+  // A building in a newly loaded tile can reach the crown of a tree in
+  // another tile without the footprint ever touching that tree's cell.
+  // Visit only live batches and pending builds, never the whole tile.
+  _recheckTreeBorders(cells) {
+    if (!cells?.size || this.mats.trees === false) return;
+    const stale = [];
+    const check = key => {
+      if (cells.has(key)) return;
+      const [x, z] = key.split(',').map(Number);
+      for (let i = x - 1; i <= x + 1; i++) for (let j = z - 1; j <= z + 1; j++) {
+        const k = i + ',' + j;
+        if (cells.has(k) && this.city.chunkIndex.get(k)?.buildings?.length) {
+          stale.push(key);
+          return;
+        }
+      }
+    };
+    for (const key of this.trunks.recs.keys()) check(key);
+    for (const key of this._inflight.keys()) if (!this.trunks.recs.has(key)) check(key);
+    if (stale.length) this._requeueCells(stale);
   }
 
   // Drop the built groups of specific cells — the REMOVAL path, for tiles

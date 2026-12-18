@@ -17,6 +17,7 @@
 // typologylit.js) to keep each file small; this module re-exports them, so
 // every importer still asks typology.js.
 
+import { district, shoppingStreet, styleSeed, OLD, ESTATE } from './czech-districts.js';
 import { wallFamily } from './roofdata.js';
 import { praguePlace } from './praguezone.js';
 import { blockCorner } from './partywalls.js';
@@ -43,7 +44,12 @@ export function typologyOf(f, use) {
   if (f._typ) return f._typ;
   const lv = levelsOf(f), S = shapeOf(f), pitched = pitchedTag(f);
   let t;
+  const zone = district(f);
+  const old = zone === OLD && !praguePlace(f) && lv <= 6 && pitched;
   const housing = () => {
+    if (old) return 'tenement';
+    if (zone === ESTATE && lv >= 4 && !pitched && !f.i?.length && S.fill >= 0.79 && S.short <= 22)
+      return 'panel';
     // The slab and the tower. Nothing in the tiles says "panel" (the OSM tag
     // does not occur), but a ruler-drawn rectangle of five storeys and up under
     // a flat roof is prefab housing in this country nine times in ten, and
@@ -61,9 +67,9 @@ export function typologyOf(f, use) {
       // An old-town house is an irregular plot; a 1950s block is a ruler-drawn
       // rectangle. Five storeys under a pitched roof is a tenement either way.
       const p = (S.rect ? 0.38 : 0.85) + (lv >= 5 ? 0.3 : 0) + (zoneRnd(f, 3) - 0.5) * 0.7;
-      return rnd(f._id, 91) < p ? 'tenement' : 'block';
+      return rnd(styleSeed(f), 91) < p ? 'tenement' : 'block';
     }
-    if (lv >= 3) return rnd(f._id, 92) < (lv >= 5 ? 0.45 : 0.3) + (zoneRnd(f, 4) - 0.5) * 0.4 ? 'functional' : 'block';
+    if (lv >= 3) return rnd(styleSeed(f), 92) < (lv >= 5 ? 0.45 : 0.3) + (zoneRnd(f, 4) - 0.5) * 0.4 ? 'functional' : 'block';
     return lv >= 2 || S.area > 260 ? 'block' : 'house';
   };
   switch (use) {
@@ -74,7 +80,7 @@ export function typologyOf(f, use) {
     // villa with an overhang and one chimney (230 in the centre, measured)
     case 'house': {
       const party = f._pw && f._pw.length === f.o.length ? f._pw.filter((h) => h > 0).length : 0;
-      t = (lv >= 3 && pitched || party >= 2 && lv >= 2) && praguePlace(f) ? housing() : 'house';
+      t = old || ((lv >= 3 && pitched || party >= 2 && lv >= 2) && praguePlace(f)) ? housing() : 'house';
       break;
     }
     // An office in a Prague town house under its surveyed pitched roof is a
@@ -84,14 +90,14 @@ export function typologyOf(f, use) {
     case 'church': t = 'church'; break;
     case 'garage': t = 'garage'; break;
     case 'parking': t = 'parking'; break;
-    case 'restaurant': t = 'pavilion'; break;
+    case 'restaurant': t = old ? 'tenement' : 'pavilion'; break;
     case 'supermarket': case 'mall': t = 'retail'; break;
     case 'shop':
-      t = lv >= 2 ? housing() : (S.area >= 320 ? 'retail' : 'shop');
+      t = old || lv >= 2 ? housing() : (S.area >= 320 ? 'retail' : 'shop');
       break;
     case 'industrial':
       t = (f.t === 'barn' || f.t === 'farm_auxiliary') ? 'barn'
-        : (f.t === 'manufacture' || (pitched && S.area < 1400 && rnd(f._id, 93) < 0.45)) ? 'brick'
+        : (f.t === 'manufacture' || (pitched && S.area < 1400 && rnd(styleSeed(f), 93) < 0.45)) ? 'brick'
         : 'hall';
       break;
     default: t = 'block';
@@ -156,7 +162,7 @@ export function facadeRows(f, use, office) {
   const wf = wallFamily(f);
   if (wf && typ !== 'office' && !FAMILIES[famName].solid) famName = wf;
   const F = FAMILIES[famName], C = CELL_OF[famName];
-  const v = Math.floor(rnd(f._id, 9) * 4096);
+  const v = Math.floor(rnd(styleSeed(f), 9) * 4096);
   const pick = (list) => (list.length ? list[v % list.length] : null);
   const row = (cell, fam = F, extra) => cell && {
     cell, band: fam.band ?? null, frac: fam.frac ?? 0, solid: !!fam.solid, store: !!fam.store,
@@ -195,6 +201,11 @@ export function facadeRows(f, use, office) {
     rows.store = row(CELL_OF.store.mid[v % 2], FAMILIES.store);
     rows.front = 'corner';
     rows.corner = [(corner - 1 + n) % n, corner];
+  } else if (shoppingStreet(f) && !f.u && !f.n && typ === 'tenement'
+      && !hasShopfront(f, use) && rnd(styleSeed(f), 140) < .44) {
+    // An unlabelled glazed frontage belongs only on the street entrance.
+    rows.store = row(CELL_OF.store.mid[v % 2], FAMILIES.store);
+    rows.front = 'ent';
   } else if (hasShopfront(f, use)) {
     const S = CELL_OF.store.mid;
     // big boxes glaze their entrance front, small shops the whole ground floor

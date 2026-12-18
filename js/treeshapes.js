@@ -24,6 +24,7 @@
 // constant is what lets the near model carry its own trunk down to the ground
 // under the very matrix the far crown uses.
 
+import { onMiru } from './miru.js';
 import * as THREE from 'three';
 import { TREE_TAXA } from './tiledata.js';
 import { region } from './regions.js';
@@ -235,6 +236,8 @@ export function treeSpec(t, measured, out) {
       else if (leaf === 'b' && NEEDLED.has(sp)) sp = pick(STREET, rnd(cell, 3));
     }
   }
+  const avenue = !t.bush && onMiru(t.x, t.z, 14);
+  if (avenue) sp = LINDEN;
   const S = SPECIES[sp], H = (t.tx && TAXON_H[t.tx]) || S.h;
   // Height: the surface model where it has one, the species' range otherwise.
   // The raster is 10 m nearest-neighbour and cannot tell a lime from the roof
@@ -248,10 +251,11 @@ export function treeSpec(t, measured, out) {
     h = measured >= 3.5 && measured <= H[1] * 1.25
       ? Math.max(H[0] * 0.62, measured) * (0.94 + 0.12 * rnd(id, 4)) : guess;
   }
+  if (avenue) h = 5.25 + rnd(id, 4) * .9;
   const ry = h * (1 - S.b) / 2;
   // (a surveyed crown is a diameter; one wider than a tree and a half is tall
   // was measured across two trees)
-  const rx = t.tc > 0 && !t.bush ? Math.max(0.5, Math.min(CROWN_MAX, h * 0.75, t.tc / 2))
+  const rx = avenue ? 1.84 + .46 * rnd(id, 6) : t.tc > 0 && !t.bush ? Math.max(0.5, Math.min(CROWN_MAX, h * 0.75, t.tc / 2))
     : Math.min(7.5, ry * (S.a[0] + (S.a[1] - S.a[0]) * rnd(id, 6)));
   out.sp = sp; out.h = h; out.rx = rx; out.ry = ry; out.cy = h * S.b + ry;
   out.rt = Math.max(0.04, Math.min(0.62, S.tau * rx));
@@ -269,6 +273,7 @@ export function treeSpec(t, measured, out) {
   // a coconut palm leans out over the sand, some of them a long way
   if (sp === PALM) out.lean = 0.04 + 0.22 * rnd(id, 9) * rnd(id, 15);
   out.light = (rnd(id, 7) - 0.5) * (t.forest ? 0.11 : 0.06);
+  if (avenue) out.light -= .055;
   out.variant = rnd(id, 10) < 0.5 ? 0 : 1;
   return out;
 }

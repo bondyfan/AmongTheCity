@@ -141,13 +141,13 @@ export function showMenu(onStart) {
     const tick = () => {
       let hm = '';
       try { hm = new Date().toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Prague' }); } catch {}
-      chip.lastChild.textContent = 'Pardubice' + (hm ? ' · ' + hm : '');
+      chip.lastChild.textContent = region().name + (hm ? ' · ' + hm : '');
     };
     tick();
     overlay.appendChild(chip);
 
     const inner = el('div', 'atc-menu-inner');
-    inner.appendChild(el('div', 'atc-menu-kicker', 'Otevřené město · skutečné Pardubice'));
+    inner.appendChild(el('div', 'atc-menu-kicker', region().czech ? 'Otevřený svět · skutečné ulice' : region().name));
     // one span per letter: each rises on its own beat and the sheen runs
     // through the word letter by letter (js/menustyle.js)
     const title = el('h1', 'atc-menu-title');
@@ -164,7 +164,8 @@ export function showMenu(onStart) {
       title.appendChild(w);
     }
     inner.appendChild(title);
-    inner.appendChild(el('div', 'atc-menu-sub', 'Pardubice'));
+    const subtitle = el('div', 'atc-menu-sub', region().name);
+    inner.appendChild(subtitle);
     const card = el('div', 'atc-menu-card');
 
     const nameRow = el('div', 'atc-name-row');
@@ -196,13 +197,13 @@ export function showMenu(onStart) {
     const sum0 = store.summary();
     const savedAt = sum0?.pos ? placeOf(sum0.pos.x, sum0.pos.z).id : null;
     // THE MENU HAS ONE WAY IN (Frank, 18 Nov 2026): the story, or the save.
-    // Choosing a city is a developer's tool now: `?devmode` adds a switch
-    // between the campaign and a free roam, and the free roam brings the
-    // Pardubice | Praha pill back. Without it a save continues where it was
-    // and a new game is the campaign, which starts from Pardubice's side.
+    // The city selector belongs to developer free roam. Regular play starts
+    // in the story or at the saved position anywhere in the country.
     const dev = /(^|[?&])devmode(=|&|$)/.test(location.search);
     let freeroam = false;
-    let start = dev ? savedAt ?? loadStart() ?? START_PLACES[0].id : savedAt ?? START_PLACES[0].id;
+    const storyPlace = savedAt ?? START_PLACES[0].id;
+    let freePlace = savedAt ?? loadStart() ?? storyPlace;
+    let start = storyPlace;
     const single = el('button', 'atc-menu-btn primary');
     const fresh = el('button', 'atc-menu-new', 'Nová hra');
     fresh.type = 'button';
@@ -226,36 +227,28 @@ export function showMenu(onStart) {
           : start === 'pardubice' && !freeroam ? 'Příběh • poslední vlak z Kolína' : 'sám ve městě';
       fresh.style.display = sum ? '' : 'none';
     };
-    // Pardubice | Praha: a two-option radio group as one pill
     const place = el('div', 'atc-place');
-    place.appendChild(el('span', 'atc-place-label', 'Začít'));
-    const pill = el('div', 'atc-place-pill');
-    pill.setAttribute('role', 'radiogroup');
-    pill.setAttribute('aria-label', 'Kde začít');
-    const opts = START_PLACES.map((p) => {
-      const b = el('button', 'atc-place-opt');
-      b.type = 'button';
-      b.textContent = p.name;
-      b.setAttribute('role', 'radio');
-      b.addEventListener('click', () => {
-        if (closed) return;
-        start = p.id;
-        saveStart(start);
-        paintPlace();
-        paintSingle();
-      });
-      pill.appendChild(b);
-      return b;
-    });
-    const paintPlace = () => opts.forEach((b, i) => b.setAttribute('aria-checked', String(START_PLACES[i].id === start)));
-    place.appendChild(pill);
-    paintPlace();
-    if (!region().czech) {
-      // the island is the place: the Czech squares do not apply, and the tab says where you are
-      place.style.display = 'none';
-      document.title = 'Among The City: ' + region().name;
+    const label = el('label', 'atc-place-label', 'Začít');
+    const cities = el('select', 'atc-place-cities');
+    cities.id = label.htmlFor = 'atc-start-city';
+    place.append(label, cities);
+    for (const p of START_PLACES) {
+      const option = el('option', '', p.name);
+      option.value = p.id;
+      cities.appendChild(option);
     }
-    // dev only: Kampaň | Freeroam, in the same pill as the cities
+    function paintPlace() {
+      cities.value = freePlace;
+      subtitle.textContent = dev && region().czech ? placeById(start).name : region().name;
+    }
+    cities.addEventListener('change', () => {
+      if (closed || !freeroam || !placeById(cities.value)) return;
+      freePlace = start = cities.value;
+      saveStart(start);
+      paintPlace();
+      paintSingle();
+    });
+    if (!region().czech) document.title = 'Among The City: ' + region().name;
     const way = el('div', 'atc-place');
     way.appendChild(el('span', 'atc-place-label', 'Režim'));
     const wayPill = el('div', 'atc-place-pill');
@@ -277,10 +270,12 @@ export function showMenu(onStart) {
     });
     const paintWay = () => {
       ways.forEach((b, i) => b.setAttribute('aria-checked', String((i === 1) === freeroam)));
-      place.style.display = dev && freeroam ? '' : 'none';
+      start = freeroam ? freePlace : storyPlace;
+      place.style.display = dev && region().czech && freeroam ? '' : 'none';
+      paintPlace();
     };
     way.appendChild(wayPill);
-    way.style.display = dev ? '' : 'none';
+    way.style.display = dev && region().czech ? '' : 'none';
     paintWay();
     paintSingle();
     fresh.addEventListener('click', async () => {
@@ -303,7 +298,7 @@ export function showMenu(onStart) {
     overlay.appendChild(el('div', 'atc-menu-foot',
       '<div class="atc-menu-keys">' + keys.map(([k, t]) => `<kbd>${k}</kbd>${t}`).join('<span class="sep">·</span>')
       + '<span class="sep">·</span>nastavení pod ⚙️ vpravo nahoře</div>'
-      + '<div class="atc-menu-credit">Mapová data © přispěvatelé OpenStreetMap · Ortofoto © ČÚZK · Podlažnost © IPR Praha · Postavy © Microsoft (Rocketbox, licence MIT)</div>'));
+      + '<div class="atc-menu-credit">Mapová data © přispěvatelé OpenStreetMap · Ortofoto, DMR 5G a DMP © ČÚZK · Mapzen, EU-DEM (Copernicus, EU) · Podlažnost © IPR Praha · Postavy © Microsoft (Rocketbox, licence MIT)</div>'));
     document.body.appendChild(overlay);
     const stopScene = startMenuScene(scene);
     const clock = setInterval(tick, 15000);

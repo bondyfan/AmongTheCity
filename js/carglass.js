@@ -103,7 +103,7 @@ export const GLASS_FRAG_DECL = /* glsl */`
     float sx = uCabC.x, cy = uCabC.y, hw = uCabC.z, rear = uCabS.w;
     const float RAKE = 0.38;                 // the wheel's, on every kind with a greenhouse
     vec3 trim = vec3(0.030, 0.033, 0.040), seat = uCabS.rgb;
-    vec3 day = vec3(0.30, 0.36, 0.44) * (1.0 - 0.94 * night);
+    vec3 day = vec3(0.10, 0.135, 0.16) * (1.0 - 0.94 * night);
 
     // ---- the shell, from inside: where the ray would leave the cabin
     vec3 c0 = vec3(0.0, (fy + top) * 0.5, (cowl + back) * 0.5);
@@ -210,7 +210,8 @@ export const glassFrag = (LIT) => /* glsl */`
   // glass is the one part whose environment gain is above 2 (carmerge.js PART)
   if (vPbr.z > 2.0 && uCabC.w > 0.5 && uDoorC.z < 1.5)
     // uCabD.w: 0 nobody at the wheel, 1 the stock driver (there while the lamps burn), 2 somebody named (there, lamps or no lamps)
-    diffuseColor.rgb = cabinSeen(vObj, normalize(vObj - vCamO), max(${LIT}, uCabD.w - 1.0) * uCabD.w, uCarNight) * 0.8;`;
+    diffuseColor.rgb = cabinSeen(vObj, normalize(vObj - vCamO), max(${LIT}, uCabD.w - 1.0) * uCabD.w, uCarNight)
+      * vec3(.51, .60, .65) * (1. - .56 * smoothstep(uCabB.w + .15, uCabB.w + .58, vObj.z));`;
 
 // ---- the numbers --------------------------------------------------------------
 // vehicles.js owns the cabin's dimensions and registers the reader here (it

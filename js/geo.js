@@ -1,7 +1,9 @@
+import { readMap } from './mapcodec.js';
+import { nearbyTiles } from './map-index.js';
 // ---- City data: loading, spatial index, geometry helpers ----
 // Everything the game knows about the world comes through here. loadCity()
 // speaks BOTH data dialects: the legacy single-city JSON (pardubice.json,
-// indexed whole at load) and the region manifest (public/data/manifest.json,
+// indexed whole at load) and the region manifest (public/data/regions/cz/manifest.json,
 // where the world starts EMPTY and 4.8 km tiles stream in around the player
 // via city.ensureTiles). Either way the caller gets one identical `city`
 // object whose per-chunk index feeds streaming, collision and traffic — no
@@ -9,6 +11,8 @@
 // polygon, segment distance, bridge ramps) live here too — meshes, traffic
 // and player all share one geometry truth.
 
+import { surveySquares } from './town-squares.js';
+import { stampDistricts } from './czech-districts.js';
 import { stampPartyWallsSteps } from './partywalls.js';
 import { withRoadPatches } from './roadpatches.js';
 import { servicesInto } from './d11services.js';
@@ -2638,6 +2642,8 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   yield;
   // f._pw: shared walls, this tile only, a few thousand edges a step (partywalls.js)
   yield* stampPartyWallsSteps(buildings);
+  yield* surveySquares(data);
+  yield* stampDistricts(buildings, data.roads);
   yield;
   // trees are bare [x,z] pairs — wrap so they can carry _home/_id like the rest
   const trees = (data.trees ?? []).map(t => ({ p: [t], _id: ++next }));
@@ -2877,6 +2883,15 @@ export async function loadCity(url) {
   }));
   const tileBy = new Map();
   for (const t of tiles) tileBy.set(t.tx + ',' + t.tz, t);
+  const nearby = nearbyTiles(tiles, tileBy, T);
+  city.tilesNear = nearby;
+  city.tileAt = (tx,tz) => tileBy.get(tx + ',' + tz);
+  const resident = new Set();
+  if (data.format === 'ATC1') {
+    city.gridDir = data.grids;
+    city.hasGrid = key => tileBy.has(key);
+    city.groundTiles = new Set(data.ground);
+  }
   // The world map needs the region's EXTENT before any of it has streamed —
   // fitting to the loaded arrays alone showed Pardubice and hid 400 villages.
   city.manifestTiles = tiles;
@@ -2895,10 +2910,11 @@ export async function loadCity(url) {
   // order. Allocates: ask about once a second, not per frame.
   city.routeFilesNear = (x, z, reach = T) => {
     const keys = new Set();
-    for (const t of tiles)
+    for (const t of nearby(x,z,reach))
       if (t.rt && distSqTo(t, x, z) <= reach * reach) for (const k of t.rt) keys.add(k);
     const dir = data.routes ?? 'data/routes/';
-    return [...keys].sort().map((k) => `${dir}${k}.json`);
+    const ext = data.format === 'ATC1' ? '.atc' : '.json';
+    return [...keys].sort().map((k) => dir+k+ext);
   };
   const distSqToBounds = (b, x, z) => {
     if (!b || b.length !== 4) return Infinity;
@@ -2910,7 +2926,9 @@ export async function loadCity(url) {
     try {
       const res = await fetch(t.f); // f is app-root-relative, like CITY_DATA_URL
       if (!res.ok) throw new Error(`tile ${t.tx},${t.tz}: HTTP ${res.status}`);
-      const payload = await res.json();
+      const payload = await readMap(res, t.f);
+      if (data.format === 'ATC1' && (payload.tx !== t.tx || payload.tz !== t.tz))
+        throw Error('Incorrect tile '+t.f);
       // Measured on a Prague tile: 6.5 MB, 55 ms to parse and 47 ms to index —
       // 100 ms of BLOCKED main thread. Fetches finish whenever the network says
       // so, so three tiles landing together used to freeze a third of a second
@@ -2943,6 +2961,7 @@ export async function loadCity(url) {
       }
       t.heavy = heavy;
       t.state = 2;
+      resident.add(t);
       INDEX_STATS.tiles++;
       // what deep eviction has to find again: every cell this tile filed
       // anything in, and the box they span
@@ -2984,10 +3003,10 @@ export async function loadCity(url) {
   // Kick off every idle tile whose BOUNDS come within TILE_REACH of (x,z).
   // Resolves when the tiles this call started are all indexed; already-inflight
   // tiles are someone else's promise. Called ~1×/s from CityWorld.update —
-  // the linear scan over the manifest (≤ ~200 entries) is nothing at that rate.
+  // visit local tiles and any remote water owners only.
   city.ensureTiles = (x, z) => {
     let batch = null;
-    for (const t of tiles) {
+    for (const t of nearby(x,z,TILE_REACH,true)) {
       if (t.state === 1 || t.state === 2) continue;   // in flight, or already full
       const ownerNear = distSqTo(t, x, z) <= TILE_REACH * TILE_REACH;
       // State 0 has no resident layers yet, so a long river reaching this
@@ -3011,7 +3030,7 @@ export async function loadCity(url) {
   // features, so a cell shared with a neighbouring tile keeps that neighbour's
   // features untouched.
   function evictFar(x, z) {
-    for (const t of tiles) {
+    for (const t of resident) {
       if (t.state !== 2 || !t.heavy) continue;
       if (distSqTo(t, x, z) <= EVICT_REACH * EVICT_REACH) continue;
       const { buildings, trees } = t.heavy;
@@ -3030,7 +3049,7 @@ export async function loadCity(url) {
       return;
     }
     // (nothing went slim this call: the next stage, one tile at most)
-    for (const t of tiles) {
+    for (const t of resident) {
       if (t.state !== 3 || !t.res || !t.ext || !t.cells) continue;
       if (!farFromAll(t.ext, x, z)) continue;
       evictDeep(t);
@@ -3136,6 +3155,7 @@ export async function loadCity(url) {
     }
     t.res = null; t.cells = null; t.ext = null; t.heavy = null;
     t.state = 0;
+    resident.delete(t);
     city.releasing++;
     queueJob(deepSteps(t, r, tileCells, ev, data, lots), () => { city.releasing--; });
   }

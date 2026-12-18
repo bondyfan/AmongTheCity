@@ -246,6 +246,8 @@
 //                one crime you can commit against a stationary patrol with a
 //                clean record.
 const CRIMES = Object.freeze({
+  strelba: Object.freeze({ key: 'strelba', heat: 24, noun: 'střelba' }),
+  postreleni: Object.freeze({ key: 'postreleni', heat: 38, noun: 'postřelení' }),
   rvacka:  Object.freeze({ key: 'rvacka',  heat: 22, noun: 'rvačka' }),
   zabiti:  Object.freeze({ key: 'zabiti',  heat: 52, noun: 'zabití' }),
   srazeni: Object.freeze({ key: 'srazeni', heat: 34, noun: 'sražení chodce' }),

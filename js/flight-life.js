@@ -10,7 +10,7 @@
 //     that is nowhere near an airport. It is made during the campaign too
 //     (Frank, 25 Nov 2026: in Pardubice "nevidím možnost letět"): the desks
 //     then say why they sell nothing, instead of the airport standing empty;
-//   · the check-in sets before the terminals that are solid OSM buildings
+//   · the walkable check-in halls and their mapped passages
 //     (Prague's Terminal 1, SEZ) and the doors through them to the apron;
 //   · the departure boards' rows;
 //   · the arrival from another region (a flight that was in the air when the
@@ -28,6 +28,8 @@ import { sezDesk } from './flight-sezdesk.js';
 import { prgDesk } from './flight-prgdesk.js';
 import { doorToward } from './flight-sez.js';
 import { airportPeople, deskStaff } from './airport-people.js';
+import { airportKit } from './airport-kit.js';
+import { apronPath, paintApron } from './airport-apron.js';
 import { CHUNK } from './config.js';
 
 const NEAR = 2500, FAR = 3500;
@@ -71,7 +73,8 @@ export function airportLife(o) {
     world.airport.flight = null;
   }
   function boards() {
-    if (!terminal) return;
+    if (port?.built && flight) port.built.setBoard(flight.boardRows());
+    if (!terminal || !terminal.ready) return;
     const rows = flight?.home === 'LKPD' ? flight.boardRows()
       : [{ time: 'do 5 min', no: ROUTES.out.no, to: 'Mahé (SEZ)', via: ROUTES.out.via, gate: ROUTES.out.gate, status: 'Odbavení' }];
     const key = JSON.stringify(rows);
@@ -110,12 +113,33 @@ export function airportLife(o) {
       if (!flight && here && d < NEAR && groundAt(here.centre)) make(here);
       else if (flight && port && Math.hypot(p.x - port.centre.x, p.z - port.centre.z) > FAR && !flight.busy && !flight.flying) drop();
       flight?.update(dt);
-      // the desk sets, built the first time their airport's flight exists, kept after
-      for (const q of ports) if (q.set && !q.built && flight && port === q && q.desc.desk && groundAt(q.desc.desk)) {
-        q.built = q.set(scene, world, q.desc.desk);
-        q.staff = deskStaff(scene, world, q.desc.desk, q.id === 'LKPR' ? 3 : 2);
+      // Stream the shell separately from a trip. A long flight keeps the trip alive.
+      for (const q of ports) {
+        if (!q.set || !q.desc.desk) continue;
+        const distance = Math.hypot(p.x - q.desc.desk.x, p.z - q.desc.desk.z);
+        if (q.built && distance > FAR) {
+          q.paint?.dispose();
+          q.paint = null;
+          q.staff.dispose();
+          q.built.dispose();
+          q.built = q.staff = world.airport.concourse = null;
+        }
+        if (!q.built && distance < NEAR && groundAt(q.desc.desk)) {
+          world.airport.concourse = q.built = q.set(scene);
+          q.staff = deskStaff(scene, world, q.desc.desk);
+        }
+        q.built?.update(nightK, p);
+        q.staff?.update(dt, player);
+        if (q.built && !q.paint && q.airside && groundAt(q.centre)) {
+          q.paint = airportKit(scene, 'apron-walk');
+          paintApron(q.paint, world, apronPath(q.desc, q.airside), q.desc.stand);
+          q.paint.finish();
+        }
+        if (q.paint) {
+          q.paint.group.visible = distance < 580;
+          q.paint.update(nightK);
+        }
       }
-      for (const q of ports) { q.built?.update(nightK); q.staff?.update(dt, player); }
       people?.update(dt, player);
       // the terminal's door toward the stand: looked for twice a second until its building is in
       if (flight && port?.terminal && !port.airside && (doorT -= dt) <= 0) {
@@ -128,7 +152,7 @@ export function airportLife(o) {
     dispose() {
       drop();
       terminal?.dispose();
-      for (const q of ports) { q.built?.dispose(); q.staff?.dispose(); }
+      for (const q of ports) { q.built?.dispose(); q.staff?.dispose(); q.paint?.dispose(); }
       people?.dispose();
       world.airport = null;
     },

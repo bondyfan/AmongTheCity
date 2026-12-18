@@ -28,6 +28,10 @@
 // swap is a change of representation and not of appearance; and because they
 // carry real window openings, you can see into the rooms from the street.
 
+import { PanelVisit } from './panel-visit.js';
+import { PanelHouse } from './panel-house.js';
+import { traceModels } from './interior-ray.js';
+import { onMiru } from './miru.js';
 import { chunkKey, pointInPolygon } from './geo.js';
 import { groundFor } from './terrain.js';
 import { CHUNK, INTERIOR, PLAYER_SCALE } from './config.js';
@@ -80,6 +84,7 @@ export class Interiors {
     this.debris = new Debris(scene, (x, z) => world.heightAt(x, z));
     this.dust = new Dust(scene);
     this.occupants = [];
+    this.visit = new PanelVisit(scene);
     this._scanT = 0;
     this._clock = 0;
     /** Where the LOCAL player is, refreshed every frame by update(). Anything
@@ -106,7 +111,13 @@ export class Interiors {
     this.debris.update(dt);
     this.dust.update(dt);
     // wrecks keep coming down for a few seconds after the hit
-    for (const m of this.models.values()) if (m.settle > 0) m.update(dt);
+    const promenade = onMiru(focus.x, focus.z, 26);
+    for (const m of this.models.values()) {
+      if (m.settle > 0) m.update(dt);
+      if (!m.interiorBuilt || (!promenade && !m.roomsHidden)) continue;
+      const limit = m.roomsHidden ? 20 : 26;
+      m.showRooms(!promenade || bbDist(m.bb, focus.x, focus.z) < limit);
+    }
     this._occupantStep(dt);
     // The hitch budget, per FRAME rather than per scan: at most one shell
     // build and one building-batch re-mesh. A single shell can cost ~12 ms
@@ -183,8 +194,8 @@ export class Interiors {
     // list can stop early instead of probing every candidate on the horizon.)
     if (onFoot) for (const [d, f] of cands) {
       if (d > 8) break;
-      const e = entranceOf(f, null, null);
-      if (!e || Math.hypot(e.x - focus.x, e.z - focus.z) > 7) continue;
+      const doors = f._plan?.block?.entrances ?? [entranceOf(f, null, null)];
+      if (!doors.some(e => e && Math.hypot(e.x-focus.x, e.z-focus.z) <= 7)) continue;
       keep.add(f._id); full.add(f._id);
       this._wantFull(f, true);
     }
@@ -333,6 +344,7 @@ export class Interiors {
     plan.facades = this.world?.mats?.facades !== false;   // …and whether to use them
     m = new BuildingModel(this.scene, f, plan, this._fx, { shellOnly: true });
     m.bb = f._bb ??= bboxOf(f.o);
+    if (plan.block) m.house = new PanelHouse(m, this.visit.ledger);
     m.lastTouch = this._clock;
     m.populated = false;
     this.models.set(f._id, m);
@@ -447,6 +459,7 @@ export class Interiors {
     if (!m) return;
     for (let i = this.occupants.length - 1; i >= 0; i--)
       if (this.occupants[i].model === m) this._despawn(i);
+    if (m.house && this.visit.house === m.house) this.visit.leave();
     this.hidden.delete(id);
     this._dirtyChunk(m.f);
     m.dispose();
@@ -592,6 +605,18 @@ export class Interiors {
     return moved;
   }
 
+  traceImpact(origin, direction, maxDistance) {
+    return traceModels(this.models.values(), origin, direction, maxDistance);
+  }
+
+  applyImpact(hit, {kind,damage,direction} = {}) {
+    const m = hit?.model;
+    if (!m || this.models.get(m.f._id) !== m || !(damage > 0) || !Number.isFinite(damage)
+      || (kind !== 'bullet' && kind !== 'melee') || hit.box?.dead) return {handled:false,destroyed:false};
+    if (hit.kind === 'solid') return {handled:true,destroyed:false};
+    return m.house?.impact(hit,damage,direction) ?? {handled:false,destroyed:false};
+  }
+
   /** Is this building's collision handled by pieces rather than a footprint? */
   isActive(f) { return this.models.has(f._id); }
 
@@ -607,10 +632,11 @@ export class Interiors {
   nearestEntrance(x, z, maxD) {
     let best = null, bd = maxD ?? 6;
     for (const m of this.models.values()) {
-      const e = m.plan.entrance;
-      if (!e) continue;
-      const d = Math.hypot(e.x - x, e.z - z);
-      if (d < bd) { bd = d; best = m; }
+      if (!m.plan.entrance || bbDist(m.bb,x,z)>bd) continue;
+      for (const e of m.plan.block?.entrances ?? [m.plan.entrance]) {
+        const d = Math.hypot(e.x - x, e.z - z);
+        if (d < bd) { bd = d; best = m; }
+      }
     }
     return best;
   }
@@ -631,7 +657,8 @@ export class Interiors {
     m._pop = null;
     // the story may ask for empty houses: { x, z, r } (js/heist.js, round the villa)
     const quiet = this.keepOut;
-    if (quiet && bbDist(m.bb, quiet.x, quiet.z) < quiet.r) return;
+    m.quiet = !!quiet && bbDist(m.bb, quiet.x, quiet.z) < quiet.r;
+    if (m.quiet || m.house) return;
     const plan = m.plan;
     let n = Math.min(plan.occupants, MAX_OCCUPANTS - this.occupants.length);
     if (n <= 0 || plan.use === 'garage' || plan.use === 'parking') return;
@@ -754,6 +781,10 @@ export class Interiors {
     for (let i = this.occupants.length - 1; i >= 0; i--) {
       const o = this.occupants[i];
       if (!this.models.has(o.model.f._id)) { this._despawn(i); continue; }
+      if (o.unit && !o.model.damaged && !o.flee) {
+        if (!this.visit.resident(o,dt)) this._despawn(i);
+        continue;
+      }
       // out of sight (OCC_SEE_R): hidden and still, unless something is
       // happening to them, which only a blast or a broken floor starts
       if (fo && !o.hang && o.flee <= 0 && o.vy === 0 && !o.model.damaged
@@ -896,6 +927,7 @@ export class Interiors {
 
   dispose() {
     for (const id of [...this.models.keys()]) this._drop(id);
+    this.visit.dispose();
   }
 }
 

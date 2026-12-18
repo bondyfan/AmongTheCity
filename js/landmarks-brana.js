@@ -14,7 +14,7 @@
 
 import { K } from './landmarkskit.js';
 import { fitFrame } from './landmarksframe.js';
-import { circle, rect, needle } from './landmarks-parts.js';
+import { archTrim, circle, rect, needle } from './landmarks-parts.js';
 import { paving } from './landmarks-passage.js';
 
 const STONE = 0xc6bba4, STONE_DK = 0xa3987f, COPPER = 0x5fa58c, COPPER_DK = 0x4b8a74,
@@ -71,6 +71,14 @@ export function buildBrana(kit, f) {
     kit.set(GOLD, K.metal); S.slab(circle(0, 28, 1.5, 16), 0, 0.1);
     kit.set(0x17181b, K.metal); S.slab(circle(0, 28, 1.3, 16), 0.1, 0.14);
     kit.set(GOLD, K.metal);
+    // Raised hour markers and the boss of the clock.
+    for (let i=0; i<12; i++) {
+      const a=i*Math.PI/6, dx=Math.sin(a), dy=Math.cos(a);
+      const p=(t,w)=>[t*dx-w*dy,28+t*dy+w*dx];
+      const inner=i%3===0 ? .88 : 1.02;
+      S.slab([p(inner,-.046),p(inner,.046),p(1.23,.046),p(1.23,-.046)],.139,.16);
+    }
+    S.slab(circle(0,28,.135,8),.135,.19);
     S.slab(rect(-0.07, 28, 0.07, 29.1), 0.14, 0.17);                                    // ten past
     S.slab([[0, 27.93], [0.07, 28.05], [0.74, 27.52], [0.67, 27.4]], 0.14, 0.17);       // ...four
   }
@@ -138,6 +146,15 @@ export function buildPredbrani(kit, f) {
   kit.set(0xb7b09d, K.plaster);
   F.tunnel(0, PASS_FORE, -hv, hv, PH, 1);
   pave(kit, F, f, PASS_FORE, hv);
+
+  kit.set(0xb7aa8f,K.stone);
+  const rad = PASS_FORE/2;
+  archTrim(F,0,PH-rad,rad,hv,.24,.14);
+  for (const sign of [-1,1]) {
+    const x = sign*(rad+.12);
+    F.box(x-.12,x+.12,hv-.04,hv+.14,0,PH-rad);
+    F.box(x-.16,x+.16,hv-.06,hv+.21,PH-rad-.2,PH-rad);
+  }
 
   // the legend of the Pernštejns over the arch, in its frame
   kit.set(0x8a7654, K.metal); F.slab(rect(-2.25, 5.25, 2.25, 7.95), hv, hv + 0.07);

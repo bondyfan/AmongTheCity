@@ -138,29 +138,17 @@ export function airportPeople(scene, world, plan = airportPeoplePlan()) {
   };
 }
 
-/**
- * n agents standing behind a check-in desk (js/flight-sezdesk.js): desk is
- * { x, z, heading }, where heading faces the way a passenger walks in, so the
- * agents stand at local -z and face back toward the passenger. Same API as
- * airportPeople.
- */
-export function deskStaff(scene, world, desk, n) {
-  const k = Math.max(1, Math.min(3, n | 0)), h = desk.heading;
-  const seat0 = (Math.floor(desk.x * 16) ^ (Math.floor(desk.z * 16) * 31)) >>> 0;
-  const specs = [];
-  for (let i = 0; i < k; i++) {
-    const lx = (i - (k - 1) / 2) * 0.7, lz = -0.85;   // along the desk, 85 cm behind its middle
-    specs.push({
-      x: desk.x + lx * Math.cos(h) + lz * Math.sin(h),
-      z: desk.z - lx * Math.sin(h) + lz * Math.cos(h),
-      y: 0, heading: h + Math.PI, pose: 'stand', role: 'agent', seed: (seat0 + i * 7919) >>> 0,
-    });
-  }
-  const set = new PeopleSet(scene, specs, { x: desk.x, z: desk.z },
-    () => true,
-    (x, z) => world.heightAt(x, z));
-  return {
-    update(dt, player) { set.update(dt, player); },
-    dispose() { set.dispose(); },
-  };
+/** Staff at the active desks, passengers waiting on either side of the aisle. */
+export function deskStaff(scene, world, desk) {
+  const h = desk.heading;
+  const seed = (Math.floor(desk.x * 16) ^ (Math.floor(desk.z * 16) * 31)) >>> 0;
+  const places = [[-2.95,-.94],[0,-.94],[2.95,-.94],[-3,1.35],[3.3,3.8],[-2.65,5.6],[5,7.8]];
+  const specs = places.map(([x,z],i) => ({
+    x: desk.x + x * Math.cos(h) + z * Math.sin(h),
+    z: desk.z - x * Math.sin(h) + z * Math.cos(h),
+    y: 0, heading: h + (i < 3 ? Math.PI : 0), pose: i < 3 ? 'stand' : 'idle',
+    role: i < 3 ? 'agent' : 'passenger', seed: (seed + i * 7919) >>> 0,
+  }));
+  return new PeopleSet(scene, specs, desk, () => !!world.airport?.concourse,
+    (x,z) => world.airport.concourse.floor(x,z,Infinity));
 }

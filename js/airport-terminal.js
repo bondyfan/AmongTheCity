@@ -6,8 +6,8 @@
 // of the game asks about the rooms (where the floor is, where the ceiling is,
 // which room a camera is in, what a walker bumps into).
 //
-// Built ONCE, when the player is within BUILD_R of the terminal, and only hidden
-// beyond HIDE_R, so walking away and back costs nothing. Its founding ground is
+// Built within BUILD_R, kept until the player leaves HIDE_R, then released.
+// Its founding ground is
 // the landmark's own (groundFor, the rule the chunk mesh uses), so the floor it
 // lays and the shell it stands in agree to the centimetre.
 
@@ -19,10 +19,11 @@ import { groundFor } from './terrain.js';
 import { ctxOf } from './airport-ctx.js';
 import { buildInterior } from './airport-interior.js';
 import { buildFittings } from './airport-fit.js';
+import { pardubiceDetail } from './airport-pardubice.js';
 import { makeBoards } from './airport-boards.js';
 import { FRAME, AT, H, PARTS, DOORS, GATES, toWorld, toLocal, inBuilding, ceilingAt, zoneAt } from './airport-plan.js';
 
-const BUILD_R = 1600, HIDE_R = 2500;      // metres: build the set inside the first, hide it past the second
+const BUILD_R = 1800, HIDE_R = 2500;      // metres: build the set inside the first, free it past the second
 const DOOR_R = 3.0;                       // an automatic door opens for anyone this close
 const DOOR_SPEED = 5;                     // how fast a leaf slides: its travel 0..1 per 0.2 s
 const LEAF_H = H.door - 0.15;             // a glazed leaf stands just under the door's head
@@ -118,7 +119,7 @@ export class AirportTerminal {
     g.scale.y = (LEAF_H - this.lift) / LEAF_H;
     g.position.y = this.base + this.lift + 0.12 + (LEAF_H - this.lift) / 2;
     g.name = 'door-' + d.id;
-    this.group.add(g);
+    this.fittings.add(g);
     this._placeLeaves(d);
   }
   _placeLeaves(d) {
@@ -131,10 +132,15 @@ export class AirportTerminal {
   }
 
   // ---- lifecycle -----------------------------------------------------------------
-  /** Build the set (once), and show or hide it by distance. Call every frame. */
+  /** Stream the shell and show the furnishings only up close. Call every frame. */
   update(dt, { x, z, nightK = 0 } = {}) {
     this.clock += dt;
     const dist = Math.hypot(x - AT[0], z - AT[1]);
+    if (dist > HIDE_R) {
+      if (this.built) this._dispose();
+      this.f = null;
+      return;
+    }
     if (!this.built && dist < BUILD_R && this.clock > STEP) {
       this.clock = 0;
       if (!this.f) this.f = this._find();
@@ -149,10 +155,9 @@ export class AirportTerminal {
       if (Math.abs(g - this.base) > 0.05) { this._dispose(); this.base = g; this._build(); }
     }
     if (!this.group) return;
-    this.group.visible = dist < HIDE_R;
-    if (!this.group.visible) return;
-    if (Math.abs(nightK - this.nightK) > 0.01) { this.nightK = nightK; this.kit.night(nightK); }
-    this._doors(dt, x, z);
+    this.fittings.visible = dist < 410;
+    if (Math.abs(nightK - this.nightK) > 0.01) { this.nightK = nightK; this.kit.night(nightK); this.detail.update(nightK); }
+    if (this.fittings.visible) this._doors(dt, x, z);
   }
   /** Who is near the automatic doors, and how far each leaf has slid. */
   _doors(dt, x, z) {
@@ -171,19 +176,25 @@ export class AirportTerminal {
     this.group = new THREE.Group();
     this.group.name = 'airport-terminal';
     this.scene.add(this.group);
-    this.kit = stationKit(this.group);
+    this.fittings = new THREE.Group();
+    this.group.add(this.fittings);
+    this.kit = stationKit(this.fittings);
+    this.nightK = -1;
     this.lift = this._lift();
     const ctx = ctxOf(this.kit, this.base + this.lift);
     ctx.lift = this.lift;
     buildInterior(ctx);
     buildFittings(ctx);
     this.kit.finish();
-    this.boards = makeBoards(this.group, this.base + this.lift);
+    this.detail = pardubiceDetail(this.group, this.fittings, this.base + this.lift + 0.12);
+    this.boards = makeBoards(this.fittings, this.base + this.lift);
     this.boards.set(this.rows);
     for (const d of this.doors) this._leaves(d);
     this.built = true;
   }
   _dispose() {
+    this.detail?.dispose();
+    this.detail = this.fittings = null;
     this.boards?.dispose();
     this.kit?.dispose();
     for (const d of this.doors) {

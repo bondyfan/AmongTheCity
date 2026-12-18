@@ -23,7 +23,7 @@
 // That line runs past the counters' fronts, so the queues stand at the west end of
 // the row, not in front of counters 3 and 4.
 
-import { FRAME, HEADING_U, toWorld, DOORS, COUNTERS, COUNTER, MAHE_COUNTERS, LANES, GATES, MAHE_GATE, BOARDS, WALLS, CAROUSEL, inBuilding } from './airport-plan.js';
+import { FRAME, HEADING_U, toWorld, DOORS, COUNTERS, COUNTER, QUEUE_DIVIDERS, MAHE_COUNTERS, LANES, GATES, MAHE_GATE, BOARDS, WALLS, CAROUSEL, inBuilding } from './airport-plan.js';
 
 // ---- the seats: the numbers of js/airport-fit.js and js/airport-interior.js ----
 const TILE_TOP = 0.12;                               // the tiles stand this far above the set's datum
@@ -90,8 +90,10 @@ const SOLIDS = [];
 for (const c of COUNTERS) {
   SOLIDS.push(rect(c.u - COUNTER.w / 2, c.u + COUNTER.w / 2, c.v - COUNTER.d / 2, c.v + COUNTER.d / 2)); // the desk
   SOLIDS.push(rect(c.u - 1.1, c.u + 1.1, c.v + 1.4, c.v + 2.0));                                        // the bag belt behind it
-  if (MAHE_COUNTERS.includes(c.no)) for (const du of [-1.1, 1.1]) SOLIDS.push(rect(c.u + du - 0.06, c.u + du + 0.06, 1.94, 2.06));
+  SOLIDS.push(rect(c.u + 1.4, c.u + 2.36, c.v - 0.54, c.v + 0.54));
 }
+for (const x of QUEUE_DIVIDERS) SOLIDS.push(rect(x - 0.04, x + 0.04, -0.38, 1.96));
+for (const x of [-25, 24]) SOLIDS.push(rect(x - 1.9, x + 1.9, -13.4, -12.6));
 for (const L of LANES) {
   for (const du of [-0.5, 0.5]) SOLIDS.push(rect(L.u + du - 0.06, L.u + du + 0.06, L.arch - 0.06, L.arch + 0.06));
   SOLIDS.push(rect(L.u - 0.5, L.u + 0.5, L.arch - 0.05, L.arch + 0.05));

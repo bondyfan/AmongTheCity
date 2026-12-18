@@ -14,6 +14,7 @@
 // Cars materialise and vanish only OUTSIDE noticeR of the player, so the lot
 // never performs its magic on camera.
 
+import { footprintClear } from './parkspot.js';
 import { CHUNK } from './config.js';
 import { pickCarColor } from './vehicles.js';
 import { strHash } from './identity.js';
@@ -298,6 +299,8 @@ export class ParkingLots {
     if (this.roomTod != null) t01 = this.roomTod;
     const occTown = occAt(t01), occLorry = lorryOccAt(t01), occSvc = serviceOccAt(t01), occShop = shopOccAt(t01);
     const virgin = this._virgin;
+    const jump=!virgin && Math.hypot(pos.x-this._lastX,pos.z-this._lastZ)>2*NOTICE_R;
+    this._lastX=pos.x; this._lastZ=pos.z;
     this._virgin = false;
     const owned = ownedIn(this.parked);
     // a lot that held cars and is now far past reach gives them back
@@ -307,7 +310,9 @@ export class ParkingLots {
       this._drain(lot, pos, true);
       if (!this._holds(lot)) this._live.delete(lot);
     }
-    for (const lot of lotsNear(this.city, pos.x, pos.z, REACH + CHUNK, this._seen, this._near)) {
+    const lots=lotsNear(this.city,pos.x,pos.z,REACH+CHUNK,this._seen,this._near);
+    if(lots.some(l=>l._townLot)) lots.sort((a,b)=>Number(!!b._townLot)-Number(!!a._townLot));
+    for (const lot of lots) {
       const [fx, fz] = lot.o[0];
       const d = Math.hypot(fx - pos.x, fz - pos.z);
       if (d > REACH + 150) { this._drain(lot, pos, true); continue; }
@@ -321,6 +326,7 @@ export class ParkingLots {
         let shop = this._shop.get(k);
         if (shop === undefined) this._shop.set(k, shop = shopLot(this.city, lot.o));
         if (shop) occ = occShop;
+        else if (lot._townLot) occ=Math.min(.52, .31*occTown+.61*occShop);
       }
       for (const st of stallsFor(lot)) {
         if (st.burned) continue;
@@ -332,11 +338,13 @@ export class ParkingLots {
         const want = rnd(st.x, st.z, 'occ') < occ;
         if (want === !!st.car) continue;
         const dd = Math.hypot(st.x - pos.x, st.z - pos.z);
-        if (!virgin && dd < NOTICE_R) continue;   // never on camera
+        // The previous view could not see these stalls after a teleport.
+        if (!virgin && dd < NOTICE_R && !(jump && lot._townLot && dd>9 && want)) continue;
         if (want) {
           // Leave both door approaches free during the station handover.
           if (reserved && Math.hypot(st.x - reserved.x, st.z - reserved.z) < 5) continue;
           if (this._count >= GLOBAL_CAP) continue;
+          if (lot._townLot && (dd<5 || !(st.clear ??= footprintClear(this.city,st.x,st.z,st.h)))) continue;
           if (lorry && this._lorries >= LORRY_GLOBAL) continue;
           // the player's own car is standing here (left where it was bought,
           // or parked in a space that was free): nothing arrives on top of it

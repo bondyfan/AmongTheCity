@@ -86,7 +86,7 @@ test('the build scripts project exactly as the runtime does', () => {
     assert.equal(out.b, k.mPerLon);
     const p = project(-4.6742, 55.5219, r);
     assert.ok(Math.abs(out.p[0] - p.x) < 1e-6 && Math.abs(out.p[1] - p.z) < 1e-6);
-    if (id === 'cz') assert.equal(out.t, 351);   // the committed world, unchanged
+    if (id === 'cz') assert.equal(out.t, 3704);   // national grid including border tiles
     else assert.ok(out.t > 20 && out.t < 60, 'Mahé tiles ' + out.t);
   }
 });

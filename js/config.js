@@ -17,6 +17,18 @@ export const CITY_DATA_URL = 'data/pardubice.json';
 export const START_PLACES = [
   { id: 'pardubice', name: 'Pardubice', to: 'do Pardubic', at: 'v Pardubicích', ...SPAWN },
   { id: 'praha', name: 'Praha', to: 'do Prahy', at: 'v Praze', x: -95668, z: -6192, heading: -Math.PI / 2 },
+  { id: 'brno', name: 'Brno', to: 'do Brna', at: 'v Brně', x: 61062, z: 93091, heading: -2.356 },
+  { id: 'ostrava', name: 'Ostrava', to: 'do Ostravy', at: 'v Ostravě', x: 181739, z: 21811, heading: -2.316 },
+  { id: 'plzen', name: 'Plzeň', to: 'do Plzně', at: 'v Plzni', x: -170419, z: 31582, heading: -0.464 },
+  { id: 'liberec', name: 'Liberec', to: 'do Liberce', at: 'v Liberci', x: -49993, z: -82156, heading: -2.554 },
+  { id: 'olomouc', name: 'Olomouc', to: 'do Olomouce', at: 'v Olomouci', x: 107117, z: 48682, heading: -0.785 },
+  { id: 'ceske-budejovice', name: 'České Budějovice', to: 'do Českých Budějovic', at: 'v Českých Budějovicích', x: -91839, z: 117568, heading: 0 },
+  { id: 'hradec-kralove', name: 'Hradec Králové', to: 'do Hradce Králové', at: 'v Hradci Králové', x: 5491, z: -19742, heading: -0.785 },
+  { id: 'usti-nad-labem', name: 'Ústí nad Labem', to: 'do Ústí nad Labem', at: 'v Ústí nad Labem', x: -123107, z: -69920, heading: -1.46 },
+  { id: 'zlin', name: 'Zlín', to: 'do Zlína', at: 've Zlíně', x: 136882, z: 89536, heading: -1.429 },
+  { id: 'jihlava', name: 'Jihlava', to: 'do Jihlavy', at: 'v Jihlavě', x: -11860, z: 70687, heading: 2.297 },
+  { id: 'karlovy-vary', name: 'Karlovy Vary', to: 'do Karlových Varů', at: 'v Karlových Varech', x: -206786, z: -22141, heading: -2.498 },
+  { id: 'chrudim', name: 'Chrudim', to: 'do Chrudimi', at: 'v Chrudimi', x: 2750, z: 8953, heading: -1.951 },
 ];
 export const FLEET_STRIDE = 64;
 // Where you wake up after the death card: the nearest of these. Pardubice is

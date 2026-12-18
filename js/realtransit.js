@@ -1,3 +1,4 @@
+import { readMap } from './mapcodec.js';
 // ---- real transit: the lines of the route files, run to a timetable ------------
 // Phase one put the real network into the data (public/data/routes, one file
 // per owner tile, docs/TILE-FORMAT.md). This module loads the files round the
@@ -53,7 +54,7 @@ export class RealLines {
     this.city = city;
     this.traffic = traffic;
     this.clock = null;                // test seam, like traffic.clock
-    this.load = (url) => fetch(url).then((r) => { if (!r.ok) throw new Error(url + ': HTTP ' + r.status); return r.json(); });
+    this.load = (url) => fetch(url).then((r) => { if (!r.ok) throw new Error(url + ': HTTP ' + r.status); return readMap(r, url); });
     this.files = new Map();           // url -> 'loading' | 'ok' | 'failed'
     this.lines = [];
     this._byId = new Map();           // relation id -> line
@@ -197,8 +198,8 @@ export class RealLines {
     const tx = Math.floor(x / T), tz = Math.floor(z / T);
     let t = this._tileAt;
     if (!t || t.tx !== tx || t.tz !== tz) {
-      t = null;
-      for (const q of tiles) if (q.tx === tx && q.tz === tz) { t = q; break; }
+      t = this.city.tileAt?.(tx,tz);
+      if (!this.city.tileAt) for (const q of tiles) if (q.tx === tx && q.tz === tz) { t = q; break; }
       this._tileAt = t ?? { tx, tz, state: 0 };
       t = this._tileAt;
     }

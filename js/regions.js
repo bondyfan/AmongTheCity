@@ -1,3 +1,5 @@
+import { SEZ } from './airport-halls.js';
+import { COUNTRIES } from './country-packs.js';
 // ---- Regions: more than one world, each in its own frame ----
 // For its whole life the game was ONE coordinate frame: metres from the
 // railway node of Pardubice hlavní nádraží, x east, z south. Everything that
@@ -29,23 +31,7 @@ export function metresPerDegree(lat) {
 }
 
 export const REGIONS = {
-  // The world as it has always been. Nothing here may change a byte of how a
-  // Czech game boots: same folder, same origin, same everything.
-  cz: {
-    id: 'cz', name: 'Česko', to: 'do Česka', at: 'v Česku',
-    data: 'data/',
-    origin: { lat: 50.0317084, lon: 15.7560881 },
-    tile: 4800,
-    drive: 'right',
-    // The shared world clock's own frame. Not real local time (one game day
-    // is 24 real minutes): this is only the zero the other regions shift from.
-    utcOffset: 1,
-    ortho: true,          // ČÚZK aerial photos under the ground (js/ortho.js)
-    czech: true,          // the D11, the stations, the campaign, the chains
-    sun: { rise: 5, set: 21, peak: 75, dip: 40 },
-    hospitals: null,      // config.js HOSPITALS (and the D11 services) stay the Czech list
-    spawns: {},           // START_PLACES in config.js stay the Czech list
-  },
+  ...COUNTRIES,
   // Mahé. The origin is a round anchor just south of Victoria's harbour, NOT a
   // landmark: a frame needs a fixed zero, and a round one cannot be mistaken
   // for a surveyed point.
@@ -87,6 +73,7 @@ export const REGIONS = {
       // on the apron before the terminal, parallel to the runway, nose to the
       // north-west, its left side (the doors) to the terminal
       stand: { x: 6870.4, z: -94500.4, heading: 0.9631 },
+      desk: SEZ.desk,
       terminal: { landside: { x: 6792.8, z: -94327.2 } },
     },
     // where you wake after the death card: beside the two hospitals' doors
@@ -134,7 +121,7 @@ let _active = null;
 export function regionIdFrom(search) {
   const m = /[?&]region=([a-z0-9-]+)/i.exec(search || '');
   const id = m ? m[1].toLowerCase() : DEFAULT_REGION;
-  return REGIONS[id] ? id : DEFAULT_REGION;
+  return Object.hasOwn(REGIONS,id) ? id : DEFAULT_REGION;
 }
 export function regionId() {
   if (_active === null) {
@@ -145,7 +132,7 @@ export function regionId() {
 }
 export function region() { return REGIONS[regionId()]; }
 /** tests and tools only: pretend this page is another region */
-export function _setRegionForTest(id) { _active = id === null ? null : (REGIONS[id] ? id : DEFAULT_REGION); }
+export function _setRegionForTest(id) { _active = id === null ? null : (Object.hasOwn(REGIONS,id) ? id : DEFAULT_REGION); }
 
 /** A runtime data path in the live region: dataUrl('terrain/0_0.bin'). */
 export function dataUrl(path, r = region()) { return r.data + path; }
@@ -243,3 +230,10 @@ export function arrival(env = globalThis) {
 }
 /** tests only */
 export function _resetArrivalForTest() { _arrival = undefined; }
+
+// ATC1 packages have their own map directory. Unconverted regions still
+// resolve the JSON resources in their regular folder.
+export function mapUrl(name, r = region()) {
+  if (!r.map) return dataUrl((name==='lights' ? 'overview' : name)+'.json',r);
+  return r.map + name + (name==='manifest' ? '.json' : '.atc');
+}

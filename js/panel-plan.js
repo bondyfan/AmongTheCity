@@ -1,0 +1,311 @@
+// Plan coordinates: u along the frontage, +v from the street into the house.
+// No scene objects or mutable gameplay state are kept on a streamed feature.
+import { INTERIOR as I } from './config.js';
+import { pointInPolygon } from './geo.js';
+
+const clamp = (x, a, b) => Math.max(a, Math.min(x, b));
+const rect = (u0, v0, u1, v1) => ({ u0, v0, u1, v1 });
+export function local(fr, x, z) {
+  return { u: (x - fr.cx) * fr.ux + (z - fr.cz) * fr.uz, v: (x - fr.cx) * fr.vx + (z - fr.cz) * fr.vz };
+}
+const colours = {
+  slab: [0x568378, 0xb6ccc0, 0xaaa79c, 0x774832],
+  tower: [0x3c617b, 0xb1c4cf, 0x979fa3, 0x75442d],
+  point: [0x985139, 0xe3c39a, 0xb6a995, 0x704232],
+  narrow: [0x557056, 0xc3caab, 0xadaea0, 0x875531],
+};
+const names = [
+  'Novákovi',
+  'Dvořáková',
+  'Šimkovi',
+  'Černý',
+  'Veselá',
+  'Procházkovi',
+  'Jelínek',
+  'Horákovi',
+  'Pokorná',
+  'Kovářovi',
+  'Růžička',
+  'Svobodovi',
+  'Králová',
+  'Hájek',
+  'Malí',
+  'Fialovi',
+  'Beneš',
+  'Kučerová',
+];
+
+// Find an inscribed rectangle for stepped, angled and courtyard outlines.
+// The histogram stack tries every contiguous band, in linear time per row.
+function interiorBounds(p) {
+  const { hu, hv } = p.fr,
+    mx = hu - (hu < 4 ? 0.32 : 0.52),
+    mz = hv - (hv < 3.25 ? 0.32 : 0.52);
+  if (!p.holes?.length && p.area / (4 * hu * hv) > 0.986) return rect(-mx, -mz, mx, mz);
+  const rings = [p.ring, ...(p.holes || [])].map((r) =>
+    r.map(([x, z]) => {
+      const { u, v } = local(p.fr, x, z);
+      return [u, v];
+    }),
+  );
+  const holes = rings.slice(1);
+  const nx = Math.min(100, Math.ceil(mx * 3)),
+    nz = Math.min(64, Math.ceil(mz * 3));
+  const du = (2 * mx) / nx,
+    dv = (2 * mz) / nz,
+    heights = new Int32Array(nx + 1);
+  let best = null,
+    score = 0;
+  for (let j = 0; j < nz; j++) {
+    const v = -mz + (j + 0.5) * dv,
+      stack = [];
+    for (let i = 0; i <= nx; i++) {
+      const u = -mx + (i + 0.5) * du;
+      const inside = i < nx && pointInPolygon(u, v, rings[0]) && !holes.some((r) => pointInPolygon(u, v, r));
+      const h = (heights[i] = inside ? heights[i] + 1 : 0);
+      let start = i;
+      while (stack.length && stack.at(-1).h > h) {
+        const prev = stack.pop();
+        start = prev.start;
+        const x0 = -mx + start * du + (start ? 0.42 : 0),
+          z0 = -mz + (j + 1 - prev.h) * dv + (j + 1 > prev.h ? 0.42 : 0);
+        const x1 = -mx + i * du - (i < nx ? 0.42 : 0),
+          z1 = -mz + (j + 1) * dv - (j + 1 < nz ? 0.42 : 0);
+        const w = x1 - x0,
+          d = z1 - z0;
+        if (w >= 6.65 && d >= 4.82 && w * d > score) {
+          score = w * d;
+          best = rect(x0, z0, x1, z1);
+        }
+      }
+      if (h && (!stack.length || stack.at(-1).h < h)) stack.push({ start, h });
+    }
+  }
+  return best;
+}
+
+function section(c, front, back, hall, steps, mirror) {
+  const stairU = c + (mirror ? 1 : -1) * 1.02,
+    liftU = c + (mirror ? -1 : 1) * 1.45;
+  const shaft = rect(stairU - 1.45, front, stairU + 1.45, back);
+  const ls = rect(liftU - 1.02, front, liftU + 1.02, front + 2.06);
+  return {
+    c,
+    stairU,
+    liftU,
+    shaft,
+    steps,
+    run: shaft,
+    land: rect(c - 2.47, hall, c + 2.47, front),
+    lift: { shaft: ls, doorOnV1: false, side: mirror ? -1 : 1 },
+  };
+}
+
+// In a stepped building the longest edge need not be the best frontage.
+// Try both axes without mutating the frame used by the fallback planner.
+function fit(p, e) {
+  const f = p.fr;
+  for (const fr of [{ ...f }, { ...f, ux: f.vx, uz: f.vz, vx: -f.ux, vz: -f.uz, hu: f.hv, hv: f.hu }]) {
+    if (fr.hu < 3.32 || fr.hv < 2.73) continue;
+    if (e.nx * fr.vx + e.nz * fr.vz > 0) {
+      for (const k of ['ux', 'uz', 'vx', 'vz']) fr[k] *= -1;
+    }
+    fr.yaw = Math.atan2(-fr.uz, fr.ux);
+    const b = interiorBounds({ ...p, fr });
+    if (b && b.u1 - b.u0 >= 6.65 && b.v1 - b.v0 >= 4.82) return { fr, b };
+  }
+}
+
+export function panelPlan(p) {
+  const { entrance: e, storeys, sH } = p;
+  if (!e || storeys < 2) return false;
+  const fitted = fit(p, e);
+  if (!fitted) return false;
+  const { fr, b } = fitted;
+  p.fr = fr;
+  const w = b.u1 - b.u0,
+    d = b.v1 - b.v0;
+  const type = d < 8.5 ? 'narrow' : w / d > 1.85 ? 'slab' : storeys >= 9 ? 'tower' : 'point';
+  const [ink, paint, tile, wood] = colours[type];
+  const seed = Math.abs(Math.imul(Math.round(fr.cx * 10), 7919) ^ (Math.round(fr.cz * 10) * 97));
+  const ent = local(fr, e.x, e.z);
+  const steps = Math.ceil(sH / 0.36);
+  const back = b.v1 - 0.09,
+    front =
+      back -
+      Math.min(d - 1.74, Math.max(3.88, steps * 0.284 + 1.27), type === 'tower' ? Math.max(3.83, d * 0.44) : 5.8);
+  const hall = front - Math.min(front - b.v0 - 0.1, type === 'tower' ? 3.15 : type === 'point' ? 2.65 : 2.24);
+  const middle = (hall + front) / 2;
+  const entrances = [e];
+  // Long slabs have multiple addresses on the same elevation. Keep the
+  // surveyed primary entrance, and cut extra bays only on that same edge.
+  if (w > 51 && e.len > w * 0.84 && Math.abs(ent.u) < 3 && ent.v < b.v0) {
+    const count = Math.floor((w - 10) / 40);
+    for (let n = 1; n <= count; n++)
+      for (const sign of [-1, 1]) {
+        const t = 0.5 + (sign * n) / (2 * count + 1);
+        const a = p.ring[e.i],
+          z = p.ring[(e.i + 1) % p.ring.length];
+        entrances.push({ ...e, t, x: a[0] + (z[0] - a[0]) * t, z: a[1] + (z[1] - a[1]) * t });
+      }
+  }
+  const offsets = entrances.map((door) => local(fr, door.x, door.z)).sort((a, b) => a.u - b.u);
+  const cores = offsets.map(({ u }, i) => {
+    const centre = (b.u0 + b.u1) * 0.5;
+    let c = entrances.length === 1 ? (type === 'tower' ? centre : clamp(u, centre - w * 0.12, centre + w * 0.12)) : u;
+    if (w < 12.5) c = b.u0 + 2.51;
+    if (ent.v >= front - 0.57 && Math.abs(ent.u - c) < 3.15) c = ent.u > centre ? b.u0 + 2.51 : b.u1 - 2.51;
+    return section(c, front, back, hall, steps, (seed + i) % 2 === 1);
+  });
+  // Point towers have a bank of paired lifts either side of the stairs.
+  const lifts = [...cores];
+  if (type === 'tower' && w > 14 && d > 10 && cores.length === 1) {
+    const c = cores[0],
+      side = -c.lift.side,
+      x = c.stairU + side * 2.47;
+    const shaft = rect(x - 1.02, front, x + 1.02, front + 2.06);
+    if (shaft.u0 > b.u0 && shaft.u1 < b.u1) {
+      c.extra = { liftU: x, lift: { shaft, doorOnV1: false, side } };
+      lifts.push(c.extra);
+    }
+  }
+  const primary = cores.reduce((a, b) => (Math.abs(a.c - ent.u) < Math.abs(b.c - ent.u) ? a : b));
+  p.core = primary;
+  p.lift = primary.lift;
+  p.block = { type, b, front, hall, middle, back, ink, paint, tile, wood, seed, cores, lifts, entrances };
+  p.pal = { ...p.pal, floor: tile, wall: 0xe9e5d9, trim: ink };
+  p.label = 'Panelový dům';
+  let no = 0;
+  for (let fi = 0; fi < storeys; fi++) {
+    const y = p.y0 + fi * sH + (fi ? 0 : I.groundLift),
+      h = sH - I.slabT - (fi ? 0 : I.groundLift);
+    const floor = {
+      y,
+      h,
+      walls: [],
+      open: [],
+      rooms: [],
+      rails: [],
+      doors: [],
+      lamps: [],
+      props: [],
+      units: [],
+      corridorV: middle,
+    };
+    p.floors.push(floor);
+    const { walls, doors, rooms, lamps } = floor;
+    const wall = (u0, v0, u1, v1, kind = 'wall', gap, width = 1.22) => {
+      const len = Math.hypot(u1 - u0, v1 - v0);
+      if (len < 0.08) return;
+      const gaps = gap === undefined ? [] : [[(gap - width / 2) / len, (gap + width / 2) / len]];
+      walls.push({ u0, v0, u1, v1, hTop: h, kind, gaps });
+    };
+    const lamp = (u, v, room = false) => lamps.push({ u, v, room, id: 'L' + fi + '.' + lamps.length });
+    const door = (u, v, role, width, side = 1, extra = {}) => {
+      const item = { id: 'D' + fi + '.' + doors.length, fi, u, v, role, width, side, ...extra };
+      doors.push(item);
+      return item;
+    };
+    rooms.push({ ...rect(b.u0, hall, b.u1, front), kind: fi ? 'corridor' : 'lobby' });
+    for (const core of cores) {
+      const { shaft: s } = core;
+      if (fi) floor.open.push(s);
+      wall(s.u0, front, s.u0, back, 'core');
+      wall(s.u1, front, s.u1, back, 'core');
+      wall(s.u0, back, s.u1, back, 'core');
+      if (fi === 0) rooms.push({ ...s, kind: 'stairs' });
+      if (fi < storeys - 1) floor.stair = { rect: s, steps: steps * 2, axis: 'v', y0: y, y1: p.y0 + (fi + 1) * sH };
+    }
+    for (const core of lifts) {
+      const { lift, liftU } = core,
+        l = lift.shaft;
+      if (fi) floor.open.push(l);
+      wall(l.u0, front, l.u1, front, 'core', 1.02, 1.28);
+      wall(l.u0, l.v1, l.u1, l.v1, 'core');
+      const outside = lift.side === 1 ? l.u1 : l.u0;
+      wall(outside, front, outside, back, 'core');
+      door(liftU, front, 'lift', 1.28, 1, { core });
+      lamp(liftU, middle);
+    }
+    const nl = Math.ceil(w / 5.6);
+    for (let j = 0; j < nl; j++) {
+      const u = b.u0 + ((j + 0.5) * w) / nl;
+      if (!lamps.some((l) => Math.abs(l.u - u) < 2.4)) lamp(u, middle);
+    }
+    if (!fi) {
+      for (const entry of entrances) {
+        const { u, v } = local(fr, entry.x, entry.z);
+        const angle = Math.atan2(entry.nx, entry.nz) - fr.yaw;
+        door(u, v, 'entry', entry.w, 1, { angle, entry });
+        if (v < b.v0 && hall - v > 2.16 && u > b.u0 + 1.65 && u < b.u1 - 1.65 && Math.cos(angle) > 0.94) {
+          const end = Math.min(hall, v + (type === 'tower' ? 3.8 : 2.8));
+          for (const x of [u - 1.62, u + 1.62]) wall(x, b.v0, x, end);
+          wall(u - 1.62, end, u + 1.62, end, 'wall', 1.62, 1.58);
+          door(u, end, 'vestibule', 1.58);
+          rooms.push({ ...rect(u - 1.62, b.v0, u + 1.62, end), kind: 'vestibule' });
+          lamp(u, (b.v0 + end) * 0.5);
+        } else {
+          // A shallow or end-on entrance shares the landing. The glazed
+          // screens flank the path rather than cutting across the corridor.
+          rooms.push({ ...rect(u - 1.4, v, u + 1.4, v + 1.65), kind: 'vestibule', entry });
+          floor.compact = true;
+        }
+      }
+    }
+    // A row of flats, or storage rooms on the ground floor. Leave a
+    // continuous strip straight in from each door, also used by residents.
+    function row(lo, hi, side) {
+      const depth = side > 0 ? back - front : hall - b.v0,
+        line = side > 0 ? front : hall;
+      if (hi - lo < 1.59 || depth < 2.52) return;
+      if (!fi && ent.v > front - 0.64 && ent.u >= lo - 1 && ent.u <= hi + 1) return;
+      const n = Math.max(1, Math.round((hi - lo) / (fi ? (type === 'tower' ? 6.6 : 8.1) : 6)));
+      const span = (hi - lo) / n;
+      for (let j = 0; j < n; j++) {
+        const a = lo + span * j,
+          z = a + span,
+          u = a + span * 0.5,
+          end = line + side * depth;
+        const num = fi ? ++no : 0,
+          variation = (seed + num * 7) % 11;
+        const r = rect(a, Math.min(end, line), z, Math.max(end, line));
+        wall(a, line, z, line, 'wall', span / 2);
+        if (j) wall(a, line, a, end);
+        const leaf = door(u, line, fi ? 'flat' : 'cellar', 1.22, side, {
+          num,
+          name: fi ? names[(seed + num * 5) % names.length] : j ? 'Sklepy' : 'Kočárkárna',
+        });
+        rooms.push({ ...r, kind: fi ? 'living' : 'storage' });
+        if (!fi) continue;
+        const unit = { ...r, door: leaf, variation, span, depth, side };
+        floor.units.push(unit);
+        lamp(u, line + side * depth * 0.56, true);
+        // Enclosed bedroom at the window end of wide units. Smaller flats
+        // get a studio with a kitchenette. The passage faces the living area.
+        if (span >= 6.7 && depth >= 3.25) {
+          const split = a + Math.min(3, span * 0.36);
+          unit.split = split;
+          const bath = depth > 5.85;
+          wall(split, line, split, end, 'partition', bath ? 3.11 : depth * 0.46, 1.25);
+          if (bath) {
+            unit.bath = true;
+            const face = line + side * 2.21;
+            wall(a, face, split, face, 'partition', (split - a) * 0.64, 1.02);
+            rooms.push({ ...rect(a, Math.min(line, face), split, Math.max(line, face)), kind: 'bath' });
+            lamp((a + split) * 0.5, line + side * 1.14, true);
+          }
+          rooms.push({ ...rect(a, r.v0, split, r.v1), kind: 'bedroom' });
+        }
+      }
+    }
+    let from = b.u0;
+    for (const core of cores) {
+      row(from, Math.min(core.c - 2.47, core.extra?.lift.shaft.u0 ?? Infinity), 1);
+      from = Math.max(core.c + 2.47, core.extra?.lift.shaft.u1 ?? -Infinity);
+    }
+    row(from, b.u1, 1);
+    if (fi) row(b.u0, b.u1, -1);
+  }
+  p.occupants = no;
+  return true;
+}
