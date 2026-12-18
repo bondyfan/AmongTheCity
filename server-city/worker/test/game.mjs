@@ -103,7 +103,11 @@ test('two independent game clients with signed test accounts', { timeout: 270000
   await sleep(5500);
   async function measure(tag) {
     const [x,z]=await a.evaluate(()=>[__atc.player.pos.x,__atc.player.pos.z]);
-    const T=await a.evaluate(()=>__atc.traffic.now()+1.3);
+    // Revisit a recorded turn at a fixed world time despite startup variance.
+    const earliest=await a.evaluate(()=>__atc.traffic.now()+1.3);
+    const requested=tag==='walk' ? process.env.MP_WALK_SECONDS : process.env.MP_SPAWN_SECONDS;
+    const T=requested ? Number(requested) : earliest;
+    assert.ok(T>=earliest, 'start MP_START_SECONDS earlier to reach the requested sample');
     const shots=await Promise.all(pair.map(p=>p.evaluate(async({x,z,T})=>{
       const c=(await import('/dev/coopprobe.js')).default;
       const out=[];

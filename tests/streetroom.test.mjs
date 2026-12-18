@@ -57,3 +57,23 @@ test('overlapping schedules require a matching generation and never duplicate he
   assert.equal(sys.peds.length,1);
   assert.equal(sys.peds[0].motion.x,100);
 });
+
+test('publish newly attached riders on their population tick, once per tick', () => {
+  const s = new StreetRoom(), frames=[];
+  s.publish=true;
+  const local={net:{sendEvent:f=>frames.push(f)}};
+  let time=85.28;
+  const cars={cars:[],now:()=>time}, people={peds:[]};
+  const bikes={enabled:true,_streetSweep:341,riders:[]};
+  const send=()=>s.end(local,pos,cars,people,bikes);
+  send();
+  time=85.49;
+  send();
+  time=85.51;
+  bikes._streetSweep++;
+  bikes.riders.push({...pos,heading:1,s:{key:'0,1/0',gen:1},v:4,arc:1});
+  send();
+  assert.equal(frames.length,2);
+  assert.equal(frames[1].time,85.51);
+  assert.equal(frames[1].rows[0][0],2);
+});

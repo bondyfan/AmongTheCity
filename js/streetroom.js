@@ -86,7 +86,13 @@ export class StreetRoom {
   end(net,pos,traffic,peds,cyclists) {
     if (!this.publish) return;
     const time = traffic.now();
-    if (time >= this.sent && time-this.sent < 0.2) return;
+    // Send just after each shared quarter-second population update. A
+    // free-running timer could report an empty slot just before a rider
+    // appeared and leave the other player waiting for the next packet.
+    const sweep = (cyclists?.enabled && cyclists._streetSweep != null)
+      ? cyclists._streetSweep : Math.floor(time * 4);
+    if (time >= this.sent && (sweep === this.sentSweep || time-this.sent < 0.16)) return;
+    this.sentSweep = sweep;
     this.sent = time;
     net.net.sendEvent(streetFrame(pos,traffic,peds,cyclists,time));
   }

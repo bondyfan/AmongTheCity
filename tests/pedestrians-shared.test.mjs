@@ -443,3 +443,25 @@ test('walkers stay on the pavement and off the road', () => {
       `a citizen is walking down the middle of the road at ${p.x.toFixed(0)}, ${p.z.toFixed(0)}`);
   }
 });
+
+test('online pavement turn stays continuous across frame rates and preserves teleports', () => {
+  const turn = {x:-102.3, z:-132.3};
+  function track(fps) {
+    let prev = {x:-103.4, z:-131.6};
+    const samples = [];
+    for (let i=1; i<=fps; i++) {
+      const p = {...turn};
+      Pedestrians.prototype._streetStride(p,prev.x,prev.z,1/fps,1.5);
+      assert.ok(Math.hypot(p.x-prev.x,p.z-prev.z) <= 2.8/fps+1e-8);
+      if (i % (fps/5) === 0) samples.push(p);
+      prev=p;
+    }
+    assert.deepStrictEqual(prev,turn);
+    return samples;
+  }
+  const a=track(30), b=track(60);
+  a.forEach((p,i) => assert.ok(Math.hypot(p.x-b[i].x,p.z-b[i].z)<1e-7));
+  const arriving={...turn};
+  Pedestrians.prototype._streetStride(arriving,0,0,1/60,1.5);
+  assert.deepStrictEqual(arriving,turn);
+});

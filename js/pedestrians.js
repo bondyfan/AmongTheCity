@@ -1658,6 +1658,18 @@ export class Pedestrians {
     this._bloodStep(dt);
   }
 
+  // A change of walking direction can switch sides of a path in one tick.
+  // Ease short lateral jumps on both peers before a network correction.
+  _streetStride(p, x, z, dt, speed) {
+    const dx = p.x - x, dz = p.z - z;
+    const stride = Math.max(2.8, Math.min(7, speed * 1.5)) * dt;
+    const d2 = dx * dx + dz * dz;
+    if (dt <= 0 || d2 <= stride * stride || d2 >= 9) return;
+    const k = stride / Math.sqrt(d2);
+    p.x = x + dx * k;
+    p.z = z + dz * k;
+  }
+
   // A walker on its schedule: position is read from shared time, never
   // integrated. `rush` is the only local term and it is a debt that drains:
   // ground gained running from a bang, or lost standing at a kerb while a car
@@ -1728,6 +1740,7 @@ export class Pedestrians {
       if (moving) p.stepT += STEP_SPEED * dt;
       skirt = 0;
     }
+    const prevX = p.x, prevZ = p.z;
     p.x = x;
     p.z = z;
     // round a standing car, not through it (see _skirt)
@@ -1740,6 +1753,7 @@ export class Pedestrians {
       p.z += (p.bz - p.z) * p.blend;
       if (p.blend > 0.05) moving = true;
     }
+    if (this.street && !sit && !p.blend) this._streetStride(p, prevX, prevZ, dt, Math.abs(vArc));
     const m = p.motion;
     // A walker can take a corner since the last packet. Keep the local
     // path while the sample is within walking distance, since extrapolating
