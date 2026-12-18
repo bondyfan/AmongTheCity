@@ -21,6 +21,10 @@ export const legacyFallback = () => region().czech;
  *  lands you in play, not on the title screen. null = show the menu. */
 export function arrivalChoice() {
   const c = arrival()?.carry?.live?.choice;
+  if (c && arrival()?.carry?.devPlace && c.mode === 'single') {
+    // The campaign stays in Czechia, including its start and save.
+    return { ...c, freeroam: true, start: null, name: arrival().carry.live.name };
+  }
   return c && (c.mode === 'single' || c.mode === 'server') ? { ...c, name: arrival().carry.live.name } : null;
 }
 
@@ -40,7 +44,7 @@ export function regionStartPoint(careerStart) {
     // a flight names where it lands ("do Prahy", "do Pardubic"): the career's own place may be the other city
     const landing = ROUTES[a.carry?.flight?.trip?.dir]?.toward ?? null;
     return { x: a.pose.x, z: a.pose.z, heading: a.pose.heading, y: a.pose.y,
-      place: r.czech ? careerStart().place : placeOf(r), saved: false, arrived: true, landing };
+      place: r.czech ? careerStart().place : placeOf(r), saved: false, arrived: true, landing, devPlace: a.carry?.devPlace };
   }
   const sp = careerStart();
   if (r.czech) return sp;
@@ -51,6 +55,7 @@ export function regionStartPoint(careerStart) {
 
 /** The boot cover's line: "Přijíždíte do Pardubic…", "Přilétáte na Mahé…". */
 export function arriveLine(sp, fallback) {
+  if (sp?.devPlace) return 'Přesun · ' + sp.devPlace;
   if (sp?.arrived && (sp.landing || sp.place?.to)) return 'Přilétáte ' + (sp.landing ?? sp.place.to) + '…';
   if (!region().czech && sp?.place?.to) return 'Přijíždíte ' + sp.place.to + '…';
   return fallback(sp?.place);

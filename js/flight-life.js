@@ -44,13 +44,13 @@ export function airportLife(o) {
   const { scene, world } = o;
   const region = o.region ?? { id: 'cz', mahe: null, enter: null };
   world.airport = airportHooks();
-  const czech = region.id !== 'mahe';
+  const czech = region.id === 'cz';
   const terminal = czech ? new AirportTerminal(scene, world) : null;
   world.airport.terminal = terminal;
   // the people in Pardubice's terminal: agents, officers, passengers (js/airport-people.js)
   const people = czech ? airportPeople(scene, world) : null;
   // the airports of this page: where each is, its desk set and the terminal the passage goes through
-  const prg = czech ? prague() : null, sez = czech ? null : seychelles(region.mahe);
+  const prg = czech ? prague() : null, sez = region.id === 'mahe' ? seychelles(region.mahe) : null;
   const ports = czech
     ? [{ id: 'LKPD', centre: { x: FRAME.x, z: FRAME.z } },
       // (at Prague the way in from the apron is the non-Schengen pier, Prst B, between the stand and Terminal 1)

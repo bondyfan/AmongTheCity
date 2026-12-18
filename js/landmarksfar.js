@@ -31,6 +31,7 @@ import { landmarkMaterial, WALL } from './landmarksmat.js';
 import { chunkKey } from './geo.js';
 import { vitFar } from './landmarks-vit.js';
 import { hradFar } from './landmarks-hradfar.js';
+import { LIEGE_FAR } from './liege/models.js';
 import { FAR_EXTRA } from './landmarks-farset.js';
 import { FAR_GROUND, groundReady, buildFarGround } from './landmarks-farground.js';
 import { setFarHand } from './heightfog.js';
@@ -127,10 +128,10 @@ export class FarSkyline {
   }
 
   /** The silhouettes, once (a few hundred triangles each; the castle's outline is the bulk). */
-  _build() {
+  _build(models) {
     this.items = [];
     const mat = farMaterial();
-    for (const e of FAR_SET) {
+    for (const e of models) {
       const g = buildFar(e);
       if (!g) continue;
       const m = new THREE.Mesh(g, mat);
@@ -172,11 +173,12 @@ export class FarSkyline {
   /** Once a frame, after the city has streamed: what is shown, and which near meshes hand over. */
   update(camera, fogFar) {
     const cx = camera.position.x, cz = camera.position.z;
-    const on = Math.hypot(cx - PRAGUE[0], cz - PRAGUE[1]) < KEEP;
+    const liege = Math.hypot(cx-2650,cz+145000) < KEEP;
+    const on = liege || inSkyline(cx,cz);
     this.group.visible = on;
     if (on && fogFar) {
-      if (!this.items) this._build();
-      if (this._groundTodo > 0) this._grounds();
+      if (!this.items) this._build(liege ? LIEGE_FAR : FAR_SET);
+      if (!liege && this._groundTodo > 0) this._grounds();
     }
     // streamed geometry over a far-ground box gives way to it (heightfog.js
     // setFarHand); only once that ground is actually drawn (from the frame it

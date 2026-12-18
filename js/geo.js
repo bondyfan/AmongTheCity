@@ -1,5 +1,6 @@
 import { airPavement, hardRunway, linkRunways, taxiProfile } from './airfield-paving.js';
 import { region } from './regions.js';
+import { isFragnee, walkGrade, approachProfile } from './liege/deck.js';
 const MAHE = region().id === 'mahe';
 import { clockRing, islandWidth } from './mahe/roads.js';
 import { readMap } from './mapcodec.js';
@@ -496,6 +497,8 @@ export function roadProfile(way, terrain) {
   if (way.t === 'taxiway' || way.t === 'taxilane') prof = taxiProfile(way, prof, terrain, roadGradeY);
   if (way.t === 'motorway_link') prof = fitSlip(way, prof, terrain, _streets, roadProfile);
   const portal = way._portal && portalLevel(way, surveyOf(terrain));
+  if (prof && way.d && !way.br && way.p[0][1] < -143360 && way.p[0][1] > -143500)
+    prof = approachProfile(way, prof);
   if (prof && typeof portal === 'number') prof = { ...prof, y: new Float32Array(prof.n).fill(portal) };
   // Terrain answers with a guess while a height tile is still on the way.
   // The guess used to be thrown away — which meant the 24-pass levelling ran
@@ -1011,6 +1014,7 @@ const FOOT_BRIDGE = new Set(['footway', 'path', 'steps', 'cycleway', 'pedestrian
 export function bridgeDeckHeight(way, dist, terrain) {
   const total = way?._len ?? polylineLength(way?.p ?? []);
   if (!terrain || !way?.p?.length) return bridgeElevation(dist, total);
+  if (way.t === 'footway' && isFragnee(way)) return walkGrade(way, dist, total);
   // A deck of a CORRIDOR lies on its corridor's line, which carries the
   // headroom over what it crosses and the ground under its span as floors
   // (js/corridorlevel.js): approach and deck are one curve. (The worker

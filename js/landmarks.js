@@ -31,6 +31,9 @@ import { buildNadrazi, nadraziSolids } from './landmarks-nadrazi.js';
 import { buildRadnice, radniceSolids } from './landmarks-radnice.js';
 import { buildBartolomej, buildZvestovani, buildJan, buildZvonice } from './landmarks-kostely.js';
 import { buildMlyny, buildSilo, buildMost, mlynySolids } from './landmarks-mlyny.js';
+import { isFragnee } from './liege/deck.js';
+import { FRAGNEE } from './liege/fragnee.js';
+import { LIEGE_MODELS } from './liege/models.js';
 import { PORT_MODELS, HALL_CLEAR } from './landmarks-airports.js';
 import { buildLetiste, letisteSolids } from './landmarks-letiste.js';
 import { AT as LETISTE_AT, AREA as LETISTE_AREA, H as LETISTE_H } from './airport-plan.js';
@@ -96,7 +99,7 @@ for (const l of LANDMARKS) if (l.hide) { l.build = NOTHING; l.solids = () => [];
  * exactly one chunk, whatever the order tiles arrived in. The kit's ground is
  * zero: heights are absolute.
  */
-export const EXTRAS = [...EXTRAS_OLD, ...EXTRAS_WIDE];
+export const EXTRAS = [...EXTRAS_OLD, ...EXTRAS_WIDE, FRAGNEE];
 
 /** Dev and test switch: off, every footprint is a generic building again
  *  (the before half of a before/after measurement). Not a setting. */
@@ -131,7 +134,7 @@ export function indexModels(entries) {
   }
   return { byId, find };
 }
-const { byId: BY_ID, find: modelAt } = indexModels([...LANDMARKS, ...PORT_MODELS]);
+const { byId: BY_ID, find: modelAt } = indexModels([...LANDMARKS, ...PORT_MODELS, ...LIEGE_MODELS]);
 // a chain store is a landmark made by a generator instead of by hand
 // (js/stores/): recognised by its name and its shape, wherever in the world it is
 for (const l of [...STORE_LANDMARKS, ...townModels]) {
@@ -148,7 +151,7 @@ const boxFor = (r) => {
   if (!b) REGIONS.set(r, b = { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity });
   return b;
 };
-for (const l of [...LANDMARKS, ...PORT_MODELS]) {
+for (const l of [...LANDMARKS, ...PORT_MODELS, ...LIEGE_MODELS]) {
   if (l.hide) continue;
   // An individual house adds no regional props. Keep the point-in-zone
   // prefilter constant in size when hundreds of local models are added.
@@ -282,7 +285,7 @@ export function inLandmark(buildings, x, z) {
 // Where a landmark with no footprint draws its own props: the tile's statue
 // props on Charles Bridge stand on the riverbed under the deck, and the Hus
 // monument is a 1.4 m stone in the furniture. Capsules [ax, az, bx, bz, r].
-const ZONES = [...ZONES_OLD];
+const ZONES = [...ZONES_OLD, [3057.6,-143406,3227.4,-143460.8,11]];
 const inCapsules = (list, x, z) => {
   if (!regionAt(x, z)) return false;
   for (const c of list) {
@@ -321,7 +324,7 @@ const NO_EXTRAS = [];
 export function landmarkBridge(f) {
   if (!SWITCH.on || !f?.br || !f.p?.length) return false;
   const p = f.p[0];
-  return !!regionAt(p[0], p[1]) && isOldBridgeWay(f);
+  return !!regionAt(p[0], p[1]) && (isOldBridgeWay(f) || isFragnee(f));
 }
 
 /**
@@ -337,6 +340,8 @@ export function landmarkBarrier(f) { return SWITCH.on && (isValyBarrier(f) || is
 // LOOKED AT and WALKED INTO through free of trees: capsules [ax, az, bx, bz, r].
 // Nothing in the tile is touched; a mapped tree inside one is merely not drawn.
 const CLEAR = [
+  [2246,-143823,2355,-143914,42],
+  [2741,-146260,2741,-146100,25],
   ...HALL_CLEAR,
   [-2262, 1550, -2195, 1554, 15],
   ...CLEAR_OLD,

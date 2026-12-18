@@ -13,7 +13,7 @@ import { updatePrecipitation } from './precipitation.js';
 import * as THREE from 'three';
 import { SPAWN, CITY_DATA_URL, CAR_COLORS, CAR, START_PLACES, FLEET_STRIDE, HOSPITALS } from './config.js';
 import { arriveText, nearestHospital, tilesReady } from './startplace.js';
-import { region, mapUrl, setCarryHook, regionId, REGIONS, enterRegion, arrival, registerSpawns } from './regions.js'; // which world this page is
+import { region, regionKey, unproject, mapUrl, setCarryHook, regionId, REGIONS, enterRegion, arrival, registerSpawns } from './regions.js'; // which world this page is
 import { manifestUrl, legacyFallback, arrivalChoice, regionStartPoint, arriveLine } from './regionboot.js';
 import { Sea } from './mahe/sea.js';                                      // an island's ocean (js/regions.js `sea`)
 import { loadCity, chunkKey, venueAt, forEachChunkInRadius } from './geo.js';
@@ -2653,6 +2653,12 @@ async function initDev() {
     const actions = {
       teleport(p) {
         if (!world || !player) return;      // panel can be open at the menu
+        if (p.region && p.region !== regionId()) {
+          // Cross on foot. Sending the source vehicle into the other world's
+          // fleet would also leave the passenger/owner keys in the wrong room.
+          enterRegion(p.region, { x:p.x, z:p.z, heading:p.h }, { devPlace:p.n });
+          return;
+        }
         // Put the player (and whatever they are riding) down at the place, then
         // let the streamer catch up: ensureTiles first so the ground under the
         // feet exists before the camera is there, otherwise you land inside the
@@ -2679,6 +2685,7 @@ async function initDev() {
         // the camera's bearing, so a teleport that ignores it puts you on the
         // right spot looking the wrong way — half a reproduction.
         if (p.h !== undefined) camYaw = p.h;
+        if (p.region === 'be-liege') camPitch = ride ? 0.26 : -0.24;
         ui_hint?.('📍 ' + p.n);
       },
       // Everything a bug report needs to be reproducible: where, which way, in
@@ -2693,8 +2700,7 @@ async function initDev() {
         const T = world.city.tile ?? 4800;
         return {
           x, y, z,
-          lat: world.city.origin.lat - z / world.city.mPerLat,
-          lon: world.city.origin.lon + x / world.city.mPerLon,
+          ...unproject(x, z),
           // the camera's own bearing, not the player's — "what I see" is the
           // question a screenshot raises, and the chase camera is what took it
           headingDeg: (Math.atan2(-_earDir.x, -_earDir.z) * 180 / Math.PI + 360) % 360,
@@ -3494,6 +3500,7 @@ async function boot() {
   const label0 = $id('enter-label');
   if (label0) label0.textContent = arriveLine(sp, arriveText);
   if (!region().czech) document.title = 'Among The City: ' + region().name;
+  if (regionId() === 'be-liege' && $id('location-name')) $id('location-name').textContent = sp.devPlace ?? region().name;
   let city = await loadCity(manifestUrl()).catch(() => null);
   if (city) {
     await city.ensureTiles(sp.x, sp.z);
@@ -3503,7 +3510,7 @@ async function boot() {
     if (legacyFallback() && (!cell || (!sp.saved && !cell.roads.length))) city = null; // manifest too young: legacy
   }
   if (!city && !legacyFallback())
-    throw new Error('Data ostrova ' + region().name + ' se nepodařilo načíst. Obnov stránku pro další pokus.');
+    throw new Error('Data oblasti ' + region().name + ' se nepodařilo načíst. Obnov stránku pro další pokus.');
   // the legacy single file is Pardubice: whatever was picked, it starts there
   let legacy = false;
   if (!city && career.activeStory() && career.activeStory() !== 'done')
@@ -3534,7 +3541,7 @@ async function boot() {
   // the chain stores: glass, doors, fittings, people and shopping near the player
   world.stores = new StoreWorld(scene, world, {
     wallet, vitals, wanted, toast: policeToast, storage: globalThis.localStorage ?? null,
-    bagKey: career.isFreePlay() ? FREE_BAG_KEY : undefined,
+    bagKey: regionKey(career.isFreePlay() ? FREE_BAG_KEY : 'atc-bag'),
     hour: () => tod() * 24, time: () => worldT(), makeCitizen,
     // a showroom's display cars are the game's own vehicles, in the same `parked` list as every other
     cars: { add: (...a) => vehicles.add(...a), remove: (c) => vehicles.remove(c), parked,
@@ -3571,8 +3578,9 @@ async function boot() {
   player.onLeap = leapSfx;
   // "Pokračovat": stand where the save left you (a no-op for a fresh start,
   // and skipped when the region data was missing and Pardubice stood in)
-  if (!legacy || sp.saved) await career.spawn(player, city);
+  if (!sp.devPlace && (!legacy || sp.saved)) await career.spawn(player, city);
   camYaw = player.heading;
+  if (regionId() === 'be-liege' && !sp.saved) camPitch = -0.24;
   // The ground under the spawn is asked for NOW, the same tiles the streamer's
   // first pass would ask for (city.js update), so they download while the
   // systems below are built: see the wait before the warm-up.
@@ -3850,7 +3858,7 @@ async function boot() {
           const { built, total } = world.bootProgress(player.pos);
           label.textContent = `${arriveLine(sp, arriveText)} ${Math.min(99, Math.round(built / total * 100))} %`;
         }
-        if (world.readyFull(player.pos) || ++warmFrames > 1500) resolve();
+        if (world.readyFull(player.pos, regionId() === 'be-liege') || ++warmFrames > 1500) resolve();
         else setTimeout(warm, 0); // setTimeout, not rAF — hidden tabs still boot
       } catch (err) { reject(err); }
     };
@@ -4017,7 +4025,10 @@ async function boot() {
   if (career.isFreePlay()) {
     freeCar = new FreeCar(world, vehicles, parked);
     // An arriving flight puts the player aboard the aircraft.
-    if (!arrival()?.carry?.flight) freeCar.request(player.pos, player.heading);
+    if (!arrival()?.carry?.flight) {
+      const beside = regionId() === 'be-liege' && !sp.saved ? -Math.PI / 2 : 0;
+      freeCar.request(player.pos, player.heading + beside);
+    }
   }
   career.attach(careerHost());
   game.mode = 'play';
@@ -4091,6 +4102,9 @@ function tick(src) {
       remaining -= dt;
       stepGame(dt);
     }
+    // A region transfer is covered by the loading screen. Do not send the
+    // partially streamed city to the GPU while its road profiles settle.
+    if (game.mode === 'boot' && (regionId() === 'be-liege' || arrival()?.carry?.devPlace)) return;
     // render ONCE per fire, after every sub-step — rendering inside the
     // sub-step loop turned a throttled hidden tab into 20 draws per second of
     // covered time and froze the main thread solid

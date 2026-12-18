@@ -56,7 +56,7 @@ import { standY, groundReady, motorwaySave } from './savespot.js';
 import { storyStart, newTrip, street, stationEntry, stationExit, kolinPlatform, pardubicePlatform } from './prologue-route.js';
 import { start as heistStart } from './heist-route.js';
 import { retry } from './story-retry.js';
-import { region, regionId, arrival } from './regions.js';
+import { region, regionId, regionKey, arrival } from './regions.js';
 import { airportMarks } from './airport-marks.js';
 import { PARTS, partOf } from './campaignparts.js';
 
@@ -106,7 +106,7 @@ export function choose(choice) {
   if (relaxed) wanted.clear();
   // The original save stays with campaign and multiplayer. The region
   // handover carries freeroam too, so both legs of a trip use the same slot.
-  store = browserStore(freeroam ? FREE_SAVE_KEY : SAVE_KEY);
+  store = browserStore(regionKey(freeroam ? FREE_SAVE_KEY : SAVE_KEY));
   const res = store.load();
   state = res.state;
   // A position belongs to the region it was taken in (js/regions.js): Mahé's

@@ -200,10 +200,10 @@ export function initSettings(apply) {
   }
   function climateRows() {
     return [
-      climateRow('season', 'Roční období v Česku', [['auto', 'Podle data'], ['spring', 'Jaro'],
+      climateRow('season', 'Roční období', [['auto', 'Podle data'], ['spring', 'Jaro'],
         ['summer', 'Léto'], ['autumn', 'Podzim'], ['winter', 'Zima']]),
       climateRow('weather', 'Počasí', [['auto', 'Proměnlivé'], ['clear', 'Jasno'],
-        ['rain', 'Déšť'], ['fog', 'Mlha'], ['snow', 'Sníh v Česku']]),
+        ['rain', 'Déšť'], ['fog', 'Mlha'], ['snow', 'Sníh']]),
     ];
   }
   function toggleRow(key, label) {

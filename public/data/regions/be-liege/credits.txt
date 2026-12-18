@@ -1,0 +1,14 @@
+Liège · Among The City
+
+Map, places, transport and building outlines © OpenStreetMap contributors
+https://www.openstreetmap.org/copyright
+Belgium extract via https://download.geofabrik.de/europe/belgium.html
+Adapted database (tiles, places, routes, lights, overview) under ODbL 1.0
+https://opendatacommons.org/licenses/odbl/1-0/
+The complete game-format extract is available here alongside manifest.json.
+To read .atc files decompress gzip and use js/mapcodec.js (decodeMap).
+https://github.com/bondyfan/AmongTheCity/blob/main/js/mapcodec.js
+
+Terrain · GLO-30 tile N50 E005, smoothed and resampled, local adjustments
+https://registry.opendata.aws/copernicus-dem/
+produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.

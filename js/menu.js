@@ -37,7 +37,7 @@ import { chooseCity } from './freecities.js';
 import { MENU_CSS } from './menustyle.js';
 import { startMenuScene } from './menubg.js';
 import { START_PLACES } from './config.js';
-import { region, regionHref } from './regions.js';
+import { region, regionHref, regionKey } from './regions.js';
 import { placeOf, placeById } from './startplace.js';
 
 const el = (tag, cls, html) => {
@@ -191,7 +191,7 @@ export function showMenu(onStart) {
     nameRow.append(nameIn, note);
     const czech = region().czech;
     const store = browserStore();
-    const freeStore = browserStore(FREE_SAVE_KEY);
+    const freeStore = browserStore(regionKey(FREE_SAVE_KEY));
     const savedCity = (sum) => sum?.pos && (sum.pos.rg ?? 'cz') === 'cz'
       ? placeOf(sum.pos.x, sum.pos.z).id : null;
     const primary = START_PLACES[0].id;
@@ -243,7 +243,7 @@ export function showMenu(onStart) {
     overlay.appendChild(el('div', 'atc-menu-foot',
       '<div class="atc-menu-keys">' + keys.map(([k, t]) => `<kbd>${k}</kbd>${t}`).join('<span class="sep">·</span>')
       + '<span class="sep">·</span>nastavení pod ⚙️ vpravo nahoře</div>'
-      + '<div class="atc-menu-credit">Mapová data © přispěvatelé OpenStreetMap · Ortofoto, DMR 5G a DMP © ČÚZK · Mapzen, EU-DEM (Copernicus, EU) · Podlažnost © IPR Praha · Postavy © Microsoft (Rocketbox, licence MIT)</div>'));
+      + '<div class="atc-menu-credit">Mapová data © přispěvatelé <a style="color:inherit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · <a style="color:inherit" href="data/regions/be-liege/credits.txt" target="_blank" rel="noopener">Liège · Copernicus a licence</a> · Ortofoto, DMR 5G a DMP © ČÚZK · Mapzen, EU-DEM (Copernicus, EU) · Podlažnost © IPR Praha · Postavy © Microsoft (Rocketbox, licence MIT)</div>'));
     document.body.appendChild(overlay);
     const stopScene = startMenuScene(scene);
     const clock = setInterval(tick, 15000);
@@ -336,7 +336,7 @@ export function showMenu(onStart) {
           yes: 'Smazat a začít znovu', no: 'Zpět', danger: true });
         if (!yes || closed) { trigger.focus(); return; }
         freeStore.clear();
-        try { localStorage.removeItem(FREE_BAG_KEY); } catch {}
+        try { localStorage.removeItem(regionKey(FREE_BAG_KEY)); } catch {}
       }
       if (choice.id) saveStart(choice.id);
       pick('single', choice);

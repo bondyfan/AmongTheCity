@@ -15,6 +15,7 @@
 // panel once, but it is re-created whenever settings.js is edited during a dev
 // session, so the section re-attaches on demand rather than exactly once.
 
+import { COUNTRIES } from './country-packs.js';
 import { CAR_KINDS } from './vehicles.js';
 import { ARMS } from './armory.js';
 import { DEV_QUICK, DEV_MONEY_WHY, parseDevAmount, quickLabel } from './devmoney.js';
@@ -27,6 +28,9 @@ export const isDevMode = () => /(^|[?&])devmode(=|&|$)/.test(location.search);
 // is the SPAWN forecourt rather than the raw origin node — OSM parks that node
 // amid the tracks, and arriving between the rails is not a useful teleport.
 export const DEV_PLACES = [
+  ...Object.values(COUNTRIES['be-liege'].spawns).map(p => ({
+    n:p.label, region:'be-liege', x:p.x, z:p.z, h:p.heading,
+  })),
   { n: 'Pardubice hl. nádraží', x: 25, z: -122, h: Math.PI },
   { n: 'Pardubice, most přes Labe', x: -802, z: -995, h: 0 },
   // on the forecourt of Terminál Jana Kašpara, facing its doors (js/airport-plan.js
@@ -62,7 +66,7 @@ export const DEV_PLACES = [
   // short of the canopy (a building=roof footprint, which city.collide holds
   // solid: a door under it lands inside a box), facing the pumps
   { n: 'D11, odpočívka Osice', x: -4202.5, z: -11741.5, h: -1.3 },
-];
+].map(p => ({region:'cz', ...p}));
 
 // Czech names for the kinds vehicles.js exports, so the dropdown reads like a
 // car park and not like an enum. Anything the roster gains later still shows

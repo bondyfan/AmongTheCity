@@ -55,7 +55,7 @@ export function climateChoice(settings, key, value) {
 }
 
 export function sampleClimate(ms, area, settings = {}, story = false) {
-  const cz = area.czech;
+  const seasonal = area.czech || area.seasonal;
   const yr = new Date(ms).getUTCFullYear();
   const dst = ms >= lastSunday(yr, 2) && ms < lastSunday(yr, 9);
   let date = new Date(ms + (dst ? 2 : 1) * 3600000);
@@ -65,9 +65,9 @@ export function sampleClimate(ms, area, settings = {}, story = false) {
   const selected = weather === 'snow' ? 'winter' : settings.season;
   if (Object.hasOwn(months, selected)) date = new Date(Date.UTC(yr, months[selected], 15));
   const month = date.getUTCMonth() + (date.getUTCDate() - 1) / 31;
-  const cold = cz ? smooth((month > 6 ? month - 10 : 2.45 - month) / .86) : 0;
-  const autumn = cz ? smooth((month - 8.25) / 1.3) * smooth((11 - month) / .86) : 0;
-  const spring = cz ? smooth((month - 2.2) / .9) * smooth((5 - month) / 1.4) : 0;
+  const cold = seasonal ? smooth((month > 6 ? month - 10 : 2.45 - month) / .86) : 0;
+  const autumn = seasonal ? smooth((month - 8.25) / 1.3) * smooth((11 - month) / .86) : 0;
+  const spring = seasonal ? smooth((month - 2.2) / .9) * smooth((5 - month) / 1.4) : 0;
   const t = ms / 300000;
   const intensity = at => smooth((front(at) - .56) / .29);
   let bank = 0, damp = 0;
@@ -85,7 +85,7 @@ export function sampleClimate(ms, area, settings = {}, story = false) {
   const wet = clamp(.43 * snow + rain + (auto ? damp * (1 - cold * .8) : 0) + .22 * fog);
   const summerTime = Object.hasOwn(months, selected) ? month >= 3 && month < 9.8 : dst;
   return {
-    solar: cz && !story ? solar(date, area.origin, summerTime) : null,
+    solar: seasonal && !story ? solar(date, area.origin, summerTime) : null,
     snow, autumn, spring, bare: cold > .45, wet, rain, flakes, fog,
     cloud: Math.max(fog * .75, p * .88, auto ? front(t) * .52 : 0),
   };

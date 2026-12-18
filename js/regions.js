@@ -131,6 +131,11 @@ export function regionId() {
   return _active;
 }
 export function region() { return REGIONS[regionId()]; }
+
+// A dev destination has its own slots. Keep both established worlds' keys.
+export function regionKey(key, r = region()) {
+  return r.separateSave ? key + '-' + r.id : key;
+}
 /** tests and tools only: pretend this page is another region */
 export function _setRegionForTest(id) { _active = id === null ? null : (Object.hasOwn(REGIONS,id) ? id : DEFAULT_REGION); }
 
@@ -167,10 +172,10 @@ export function setCarryHook(fn) { _carryHook = typeof fn === 'function' ? fn : 
 
 /** The URL of this page in another region: ?region= replaced, every other
  *  parameter (devmode, a co-op flag) kept. The Czech world drops it. */
-export function regionHref(id, href) {
+export function regionHref(id, href, dropPose = false) {
   const u = new URL(href);
   // by hand, not searchParams: that rewrites a bare "?devmode" as "devmode="
-  const parts = u.search.replace(/^\?/, '').split('&').filter((p) => p && !/^region=/i.test(p));
+  const parts = u.search.replace(/^\?/, '').split('&').filter((p) => p && !/^region=/i.test(p) && !(dropPose && /^tp=/i.test(p)));
   if (id !== DEFAULT_REGION) parts.push('region=' + id);
   u.search = parts.length ? '?' + parts.join('&') : '';
   return u.toString();
@@ -201,7 +206,10 @@ export function enterRegion(id, spawn, carry = {}, env = globalThis) {
     pose, carry: live ? { ...carry, live } : carry, t: Date.now(),
   };
   try { env.sessionStorage?.setItem(ARRIVAL_KEY, JSON.stringify(handover)); } catch { /* private mode */ }
-  env.location?.assign(regionHref(id, env.location.href));
+  if (env.location) {
+    // A repro coordinate belongs to the old frame, even on a later refresh.
+    env.location.assign(regionHref(id, env.location.href, !!carry.devPlace));
+  }
   return handover;
 }
 

@@ -78,7 +78,7 @@ export function makeDevDay(el, rows, shared, apply) {
     reset.disabled = mode === 'shared';
     note.textContent = mode === 'shared' ? 'Čas i počasí jsou společné pro všechny hráče.'
       : mode === 'script' ? 'Čas teď řídí příběh nebo let.'
-      : region().czech ? 'Zastaví se jen denní čas. Změny platí pro tuto hru.'
+      : (region().czech || region().seasonal) ? 'Zastaví se jen denní čas. Změny platí pro tuto hru.'
       : 'Na Mahé se roční období nemění a místo sněhu prší.';
   }
 

@@ -33,6 +33,7 @@ import { computeVergeGen } from './streets.js';
 const LAMP_BATCHES = [['lampPosts', 'lampHeads'], ['parkPosts', 'parkHeads'],
   ['mastPosts', 'mastHeads'], ['mast1Posts', 'mast1Heads']];   // (js/mastlamps.js)
 import { Interiors } from './interiorsim.js';
+import { collideFragnee } from './liege/fragnee.js';
 import { landmarkSolids, solidHas } from './landmarks.js';
 import { Terrain, groundFor } from './terrain.js';
 import { stampShaped, onQuay } from './quayedge.js';
@@ -1363,10 +1364,16 @@ export class CityWorld {
   // map under the spawn is present AND conformed to its roads, every cell the
   // ring scan wants is built, and the build queue has gone quiet — including
   // the guessed-ground rebuilds the arriving terrain triggered.
-  readyFull(pos) {
+  readyFull(pos, boundedExtract = false) {
     if (!this.terrain.ready?.(pos.x, pos.z)) return false;
     const tk = Math.floor(pos.x / this.city.tile) + ',' + Math.floor(pos.z / this.city.tile);
-    if (this.city.tile && !this.terrain._conformed?.has(tk)) return false;
+    if (this.city.tile && !this.terrain._conformed?.has(tk)) {
+      // A road in a small extract can end outside the last available grid.
+      // As for adjacent tiles below, accept an applied bake only once the
+      // current survey has settled. New arrivals still trigger re-baking.
+      const t = this.terrain;
+      if (!boundedExtract || t._pending?.size || t._conformTried?.get(tk) !== (t._loads ?? 0)) return false;
+    }
     // ...and so is every other tile under the window. The spawn stands 25 m
     // from a tile corner, so three more tiles are in view, and a bake that
     // lands after the reveal re-meshes the ground the player is looking at.
@@ -2343,6 +2350,7 @@ export class CityWorld {
     // deck overhead or the street under this bridge, is not in its way
     // (js/levelsep.js). Asked without a level, everything is, as it always was.
     const lv = opts?.y ?? opts?.yLo ?? opts?.aboveY;
+    if (collideFragnee(pos, radius, lv)) pushed = true;
     if (hulls) {
       // A DRIVEN car's own corner probes (vehicles.js wallPass: it asks with
       // `y`, its wheels' level) keep the two discs they have always met here.

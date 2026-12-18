@@ -16,6 +16,21 @@ export function countryPack(id, spec) {
 }
 
 export const COUNTRIES = {
+  'be-liege': countryPack('be-liege', {
+    name:'Liège (Belgie)', to:'do Lutychu', at:'v Lutychu',
+    // Keep CZ and Mahé's fixed scenery well outside the valley. The outer
+    // edges of the sixteen whole tiles are the limits of the extract.
+    origin:{lat:50.626, lon:5.535}, offset:{x:0,z:-144000},
+    envelope:{latS:50.54,latN:50.712,lonW:5.4,lonE:5.67},
+    home:'guillemins', separateSave:true, seasonal:true,
+    hospitals:[{name:'ISoSL Les Pléiades',x:2508,z:-146413}],
+    spawns:{
+      guillemins:{label:'Liège, Gare des Guillemins', x:2374,z:-143941,heading:2.31},
+      palais:{label:'Liège, place Saint-Lambert', x:2741,z:-146119,heading:0},
+      quai:{label:'Liège, quai de Rome', x:3077,z:-143341,heading:-.46},
+      fragnee:{label:'Liège, pont de Fragnée', x:3046,z:-143398,heading:-1.258},
+    },
+  }),
   cz: countryPack('cz', {
     name:'Česko', to:'do Česka', at:'v Česku', ortho:true,
     origin:{lat:50.0317084, lon:15.7560881},
