@@ -80,3 +80,36 @@ test('only a raised grassy strip can use the kerb margin and a crossing still wi
   assert.equal(mask.heightAt(20,65,true), 0);
   assert.equal(mask.heightAt(30,60,true), 0);
 });
+
+test('a late road from outside the nearest nine cells plants the verge without moving the player', async () => {
+  const { Grass } = await import('../js/grass.js');
+  const world = { built: new Map(), terrain: { heightAt: () => 221 }, ready: () => true };
+  const grass = new Grass(new T.Scene(), world, { chunkIndex: new Map() });
+  grass.mask.heightAt = (x, z, raised) => raised ? 24 : 0;
+  const [turf, distant] = grass.layers;
+  grass.update(0, 0, 1/60);
+  grass._fill(Infinity);
+  assert.equal(turf.full, 0);
+  const oldVersion = distant.mesh.instanceMatrix.version;
+  const anchor = grass._at;
+
+  const group = new T.Group(), g = new T.BufferGeometry();
+  group.position.set(180, 0, 0);
+  g.setAttribute('position', new T.Float32BufferAttribute([-184,221.3,-4,-184,221.3,4,-176,221.3,-4],3));
+  g.setAttribute('surf', new T.Uint8BufferAttribute([0,0,0],1));
+  g.setAttribute('uv', new T.Float32BufferAttribute([0,.5,0,.7,1,.5],2));
+  g.computeBoundingSphere();
+  group.add(new T.Mesh(g));
+  world.built.set('1,0', group);
+  world._lastBuildAt = performance.now() - 400;
+  grass.update(0, 0, 1/60);
+  grass._fill(Infinity);
+  assert.ok(turf.full > 100);
+  assert.equal(distant.mesh.instanceMatrix.version, oldVersion);
+  assert.equal(grass._at, anchor);
+  const version = turf.mesh.instanceMatrix.version;
+  grass.update(0, 0, 1/60);
+  assert.equal(turf.pending, null);
+  assert.equal(turf.mesh.instanceMatrix.version, version);
+  grass.setEnabled(false);
+});

@@ -185,7 +185,7 @@ export class Grass {
     this.world = world;
     this.mask = new GrassMask(city, world?.ground ?? null, world?.terrain ?? null);
     this.enabled = true;
-    this._waitingForRoads = null;
+    this._vergeSampleAt = null;
     this._at = null;                // where the ring on screen was built
     this._needRefill = false;       // a fill hit ground the mask did not have yet
     // one material per layer: they fade over different distances, and the
@@ -272,19 +272,20 @@ export class Grass {
     // blocks. The request is a flag of its own now, and it is honoured once
     // the mask has nothing left queued — which is also what stops it from
     // spinning: each retry can only be triggered by a queue that has drained.
-    if (this._needRefill && !this.mask.queue.length) {
+    if (this._needRefill && !this.mask.queue.length && !this.layers.some(L => L.pending)) {
       this._needRefill = false;
       this._at = null;
     }
 
-    if (this._waitingForRoads && this.world.ready(this._waitingForRoads) &&
-        !this.layers.some(L => L.pending)) {
-      this._waitingForRoads = null;
-      this._at = null;
-    }
     const far = !this._at
       || (x - this._at[0]) ** 2 + (z - this._at[1]) ** 2 >= REBUILD_AT * REBUILD_AT;
-    if (far && !this.layers.some((L) => L.pending)) this._start(x, z);
+    // A long road can arrive after the 3x3 neighbourhood, even after the
+    // player stops. Coalesce the streaming burst into a single turf refill.
+    // Moving players take the same update through the normal distance gate.
+    const last = this.world?._lastBuildAt;
+    const stale = last != null && this._vergeSampleAt != null && last > this._vergeSampleAt
+      && performance.now() - last >= 300 && this._vx**2 + this._vz**2 < .25;
+    if ((far || stale) && !this.layers.some(L => L.pending)) this._start(x, z, !far);
     this._fill(BUDGET_MS);
     for (const L of this.layers) {
       if (!L.mesh) continue;
@@ -293,7 +294,7 @@ export class Grass {
     }
   }
 
-  _start(ex, ez) {
+  _start(ex, ez, turfOnly = false) {
     // Lead the eye: the fill below runs over the next few hundred ms, and a
     // ring centred on where the player WAS is a ring he has already driven a
     // dozen metres into by the time it lands. Standing still this is zero.
@@ -302,9 +303,10 @@ export class Grass {
     const cx = ex + (v > 0.01 ? this._vx / v : 0) * lead;
     const cz = ez + (v > 0.01 ? this._vz / v : 0) * lead;
     for (const L of this.layers) {
+      if (turfOnly && !L.verge) continue;
       const step = L.spacing;
       L.pending = {
-        cx, cz, ex, ez,
+        cx, cz, ex, ez, turfOnly,
         i0: Math.floor((cx - L.radius) / step), i1: Math.ceil((cx + L.radius) / step),
         j0: Math.floor((cz - L.radius) / step), j1: Math.ceil((cz + L.radius) / step),
         j: Math.floor((cz - L.radius) / step),
@@ -313,6 +315,7 @@ export class Grass {
         mats: L.mats, cols: L.cols,
       };
     }
+    if (turfOnly) return;
     // Ask the mask for every chunk the widest ring touches, before it is needed
     // — heightAt queues what it does not have.
     const R = Math.max(...this.layers.map((L) => L.radius));
@@ -327,8 +330,7 @@ export class Grass {
       const P = L.pending;
       if (!P) continue;
       if (!P.sampled && L.verge && this.world?.built) {
-        const eye = { x: P.cx, z: P.cz };
-        this._waitingForRoads = this.world.ready && !this.world.ready(eye) ? eye : null;
+        this._vergeSampleAt = this.world._lastBuildAt ?? -Infinity;
         vergeHeights(this.world.built, P, L.spacing, L.verge, rnd);
         P.sampled = true;
         if (performance.now() - t0 >= budgetMs) return;
@@ -344,7 +346,8 @@ export class Grass {
       // started, never from the ring's centre — the centre leads the eye by up
       // to LEAD_MAX, and comparing against that would trip the rebuild on the
       // very next frame, forever.
-      this._at = [P.ex, P.ez];
+      // A late turf patch must not move the distance gate for the outer layer.
+      if (!P.turfOnly) this._at = [P.ex, P.ez];
       if (P.missed) this._needRefill = true;   // …and come back once the mask has caught up
     }
   }
