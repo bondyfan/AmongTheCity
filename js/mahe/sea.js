@@ -1,6 +1,6 @@
 // ---- The Indian Ocean round Mahé ----
 // The Czech world has rivers and ponds, each a polygon sunk between its banks
-// (js/meshes.js makeWaterMaterial). An island has the opposite problem: the
+// (js/water/inland.js). An island has the opposite problem: the
 // water is everything that is NOT land, out to the horizon, and its colour is
 // the whole postcard. Turquoise over the sand of the lagoon, the white line of
 // the reef where the swell breaks, ink blue beyond it.
@@ -17,22 +17,19 @@
 // One draw call, no per-frame allocation.
 
 import * as THREE from 'three';
+import { sharedGLSL, updateWater, waterUniforms } from '../water/surface.js';
 import { dataUrl } from '../regions.js';
 
 const SIZE = 60000;          // m across: past the camera's far plane in every direction
-const SNAP = 200;            // m: the plane moves in steps, so its UV grid never swims
+const SNAP = 4, CELLS = 82; // 160 m of detail plus one outer row on each side
 
 export class Sea {
   constructor(scene) {
-    this.uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
-      uTime: { value: 0 },
-      uSun: { value: new THREE.Vector3(0.3, 0.9, 0.2) },
-      uNight: { value: 0 },
-      uSky: { value: new THREE.Color(0x9fc4dc) },
+    this.uniforms = waterUniforms({
       uMap: { value: null },
       uBox: { value: new THREE.Vector4(0, 0, 1, 1) },   // x0, z0, width, height (m)
       uHas: { value: 0 },
-    }]);
+    });
     const mat = new THREE.ShaderMaterial({
       uniforms: this.uniforms, fog: true,
       // the ocean runs to the horizon: it must not take part in the streamed
@@ -44,11 +41,21 @@ export class Sea {
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
       vertexShader: SEA_VERT, fragmentShader: SEA_FRAG,
     });
-    const geo = new THREE.PlaneGeometry(SIZE, SIZE, 1, 1);
-    geo.rotateX(-Math.PI / 2);
+    // A world-aligned 4 m grid out to 160 m. The outermost row covers
+    // the rest of the ocean, where geometry has already faded to flat.
+    const width = CELLS * SNAP;
+    const geo = new THREE.PlaneGeometry(width, width, CELLS, CELLS);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i);
+      if (Math.abs(x) === width / 2) pos.setX(i, Math.sign(x)*SIZE/2);
+      if (Math.abs(y) === width / 2) pos.setY(i, Math.sign(y)*SIZE/2);
+    }
+    this.waves = geo.rotateX(-Math.PI / 2);
+    this.flat = new THREE.PlaneGeometry(SIZE, SIZE).rotateX(-Math.PI / 2);
     this.mesh = new THREE.Mesh(geo, mat);
     this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = -1;     // opaque, before the shore's alpha bits
+    this.mesh.renderOrder = 1;      // let opaque land reject hidden fragments first
     this.mesh.name = 'sea';
     scene.add(this.mesh);
     this._load();
@@ -58,6 +65,7 @@ export class Sea {
     try {
       const meta = await (await fetch(dataUrl('sea.json'))).json();
       const buf = await (await fetch(dataUrl('sea.bin'))).arrayBuffer();
+      if (this.disposed) return;
       // two channels: depth in decimetres, and the reef crest (scripts/mahe/ground.mjs)
       const tex = new THREE.DataTexture(new Uint8Array(buf, 0, meta.w * meta.h * 2), meta.w, meta.h,
         THREE.RGFormat, THREE.UnsignedByteType);
@@ -73,125 +81,137 @@ export class Sea {
   }
 
   /** Per frame: follow the eye, and take the sky's sun and darkness. */
-  update(dt, eye, sky, fog) {
-    const u = this.uniforms;
-    u.uTime.value += dt;
+  update(time, eye, sky, fog, climate, preset) {
+    updateWater(this.mesh.material, time, sky, fog, climate, preset);
+    this.mesh.geometry = preset === 'low' ? this.flat : this.waves;
     this.mesh.position.set(Math.round(eye.x / SNAP) * SNAP, 0, Math.round(eye.z / SNAP) * SNAP);
-    if (sky?.sunDir) u.uSun.value.copy(sky.sunDir);
-    u.uNight.value = sky?.nightK ?? 0;
-    if (fog) u.uSky.value.copy(fog.color);
   }
 
   dispose() {
     this.mesh.removeFromParent();
-    this.mesh.geometry.dispose();
+    this.disposed = true;
+    this.waves.dispose();
+    this.flat.dispose();
     this.mesh.material.dispose();
     this.uniforms.uMap.value?.dispose();
   }
 }
 
+const lagoonGLSL = /* glsl */`
+  uniform sampler2D uMap;
+  uniform vec4 uBox;
+  uniform float uHas;
+  // Decimetres and reef coverage from the same coast as the terrain.
+  vec2 lagoon(vec2 p) {
+    vec2 uv = (p-uBox.xy)/uBox.zw;
+    if (uHas<.5 || any(greaterThan(abs(uv-.5),vec2(.5)))) return vec2(36.,0.);
+    return texture2D(uMap,uv).rg * vec2(25.5,1.);
+  }
+  vec2 swellPhase(vec2 p, float t) {
+    return vec2(dot(p,vec2(-.121,-.078))-1.19*t,
+                dot(p,vec2(-.084,-.217))-1.51*t);
+  }
+  float swellSize(float depth, float wind) {
+    return (smoothstep(.2,2.,depth)*.16+smoothstep(2.,11.,depth)*.84)*wind;
+  }
+`;
+
 const SEA_VERT = /* glsl */`
+  uniform float uTime, uWind, uQuality;
   varying vec3 vWorld;
+  ${lagoonGLSL}
   #include <fog_pars_vertex>
   void main() {
-    vec4 world = modelMatrix * vec4(position, 1.0);
+    vec4 world = modelMatrix * vec4(position,1.);
+    float near = 1.-smoothstep(87.,150.,distance(world.xyz,cameraPosition));
+    if (near>0. && uQuality>.5) {
+      vec2 m = lagoon(world.xz);
+      vec2 phase = swellPhase(world.xz,uTime);
+      world.y += dot(sin(phase),vec2(.215,.096))*near*swellSize(m.x,uWind);
+    }
     vWorld = world.xyz;
-    vec4 mvPosition = viewMatrix * world;
-    gl_Position = projectionMatrix * mvPosition;
+    vec4 mvPosition = viewMatrix*world;
+    gl_Position = projectionMatrix*mvPosition;
     #include <fog_vertex>
   }`;
 
 const SEA_FRAG = /* glsl */`
-  uniform float uTime;
-  uniform vec3 uSun;
-  uniform float uNight;
-  uniform vec3 uSky;
-  uniform sampler2D uMap;
-  uniform vec4 uBox;
-  uniform float uHas;
-  varying vec3 vWorld;
-  #include <fog_pars_fragment>
-
-  // the lagoon map: depth in metres (0..25), reef crest, land
-  void lagoon(vec2 xz, out float depth, out float reef, out float land) {
-    vec2 uv = (xz - uBox.xy) / uBox.zw;
-    if (uHas < 0.5 || uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) {
-      depth = 40.0; reef = 0.0; land = 0.0; return;
-    }
-    vec2 t = texture2D(uMap, uv).rg;
-    land = 0.0;                       // the terrain covers the land; the map's land is depth 0
-    reef = smoothstep(0.3, 0.8, t.g);
-    depth = mix(t.r * 25.5, 0.4, reef);
-  }
-
-  float hash(vec2 p) {
-    vec3 n = fract(p.xyx * vec3(.1031,.103,.0973));
-    n += dot(n,n.yzx + 33.33);
-    return fract((n.x+n.y)*n.z);
-  }
-  float lagoonNoise(vec2 p) {
-    vec2 i = floor(p), f = fract(p);
-    f = f*f*(3.-2.*f);
-    return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),
-               mix(hash(i+vec2(0,1)),hash(i+vec2(1)),f.x),f.y);
-  }
-
-  // swell from the south-east trades, plus the chop on top of it
-  vec3 waveNormal(vec2 p, float t, float calm) {
-    float a = dot(p, vec2(0.021, -0.017)) - t * 0.9;
-    float b = dot(p, vec2(-0.043, -0.031)) - t * 1.4;
-    float c = dot(p, vec2(0.17, 0.11)) + t * 2.3;
-    float d = dot(p, vec2(-0.13, 0.21)) - t * 2.9;
-    vec2 s = vec2(0.021, -0.017) * cos(a) * 0.9 + vec2(-0.043, -0.031) * cos(b) * 0.5
-           + (vec2(0.17, 0.11) * cos(c) + vec2(-0.13, 0.21) * cos(d)) * 0.05;
-    float nearK = 1.-smoothstep(45.,210.,distance(p,cameraPosition.xz));
-    s += nearK * (.052*sin(p*.94+p.yx*1.14+t*2.)+.032*cos(p*3.1-p.yx*1.9-t*3.25));
-    return normalize(vec3(-s.x * calm, 1.0, -s.y * calm));
-  }
-
+  ${sharedGLSL}
+  ${lagoonGLSL}
   void main() {
-    float depth, reef, land;
-    lagoon(vWorld.xz, depth, reef, land);
-    // inside the reef the water lies still; outside, the swell runs
-    float calm = mix(0.69, 1.0, smoothstep(2.0, 12.0, depth));
-    vec3 n = waveNormal(vWorld.xz, uTime, calm);
-    vec3 viewDir = normalize(cameraPosition - vWorld);
-    float day = 1.0 - uNight;
-
-    // colour of the water column: sand showing through, turquoise, teal, ink
-    vec3 sand = vec3(0.218, 0.739, 0.667), turq = vec3(0.015, 0.49, 0.52);
-    vec3 teal = vec3(0.012, 0.212, 0.36), deep = vec3(0.006, 0.064, 0.218);
-    vec3 col = mix(sand, turq, smoothstep(0.08, 1.1, depth));
-    col = mix(col, teal, smoothstep(2.0, 7.0, depth));
-    col = mix(col, deep, smoothstep(9.0, 30.0, depth));
-    // the coral heads of the reef flat: darker patches through the shallows
-    vec2 p = vWorld.xz-vec2(0.,-96000.);
-    float coral = .65*lagoonNoise(p*.042)+.35*lagoonNoise(p*.183);
-    float shoal = smoothstep(.45,1.3,depth)*(1.-smoothstep(4.,10.,depth));
-    col = mix(col, vec3(.035,.28,.238), smoothstep(.5,.82,coral)*(.46*shoal+.32*reef));
-    col *= .8+.26*coral+.09*clamp(n.z*14.,-.8,.9);
-    col += vec3(.05,.075,.05)*smoothstep(.77,1.,coral)*shoal;
-    col *= 0.10 + 0.90 * day;
-
-    // the sky in the water, and the sun on it
-    float fresnel = pow(1.0 - max(dot(n, viewDir), 0.0), 5.0);
-    col = mix(col, uSky * (0.25 + 0.75 * day), clamp(0.035 + fresnel * 0.36, 0.0, 0.54));
-    vec3 halfDir = normalize(normalize(uSun) + viewDir);
-    float sunUp = smoothstep(-0.05, 0.08, uSun.y);
-    col += vec3(1.0, 0.95, 0.85) * pow(max(dot(n, halfDir), 0.0), 220.0) * 1.6 * sunUp * day;
-
-    // white water: the swell breaking on the reef, and the wash on the beach
+    vec2 p = vWorld.xz;
     float t = uTime;
-    float breakers = reef * (0.55 + 0.45 * sin(dot(vWorld.xz, vec2(0.11, 0.07)) - t * 1.7));
-    // (only the last few metres: the beach shelf is 3 cm deeper a metre out)
-    float crest = depth*32. + coral*3. - t*1.9;
-    float lace = lagoonNoise(p*1.7+n.xz*4.+t*.22);
-    float wash = (1.-smoothstep(.16,.66,depth)) * smoothstep(.44,1.22,sin(crest+lace*.84)+lace*.5);
-    breakers *= .38+.86*lace;
-    vec3 foam = vec3(0.92, 0.95, 0.95) * (0.12 + 0.88 * day);
-    col = mix(col, foam, clamp(breakers * 0.75 + wash * 0.74, 0.0, 0.85));
+    vec2 m = lagoon(p);
+    float depth = m.x, reef = m.y;
+    vec2 q = p-vec2(0.,-96000.);
+    vec3 eye = normalize(cameraPosition-vWorld);
+    float day = 1.-uNight;
+    float pixel = max(.001,length(fwidth(q)));
+    // Depth is constant along each contour. Advancing towards smaller
+    // depths turns incoming crests into the local beach, even inside a bay.
+    float variation = grain(q*.0041);
+    float beach = (1.-smoothstep(.26,.94,depth))*(1.-smoothstep(.03,.46,reef));
+    float phase = depth*20. + 2.23*t + 1.65*variation;
+    float shoal = 1.-smoothstep(2.4,8.,depth);
+    vec2 waves = swellPhase(p,t);
+    // Long swell breaks up into sets. Far from the eye, lose the
+    // regular train of parallel crests before it becomes a moiré pattern.
+    float swellFade = smoothstep(105.,365.,length(cameraPosition-vWorld));
+    waves += swellFade * 4.5 * (texture2D(uWaves,q*.00118+vec2(.004,.002)*t).ba-.5);
+    vec2 slope = (cos(waves.x)*vec2(-.026,-.0168)+cos(waves.y)*vec2(-.008,-.0208))
+      * swellSize(depth,uWind)*(1.-.53*swellFade)*(1.-smoothstep(2.,11.,pixel));
+    mat2 turn = mat2(.69,-.724,.724,.69);
+    vec2 warp = vec2(variation,grain(q*.0028+.37))-.5;
+    vec4 chop = texture2D(uWaves,turn*q*.023+vec2(.044,.018)*t+warp*.032);
+    vec4 fine = texture2D(uWaves,q*.137+vec2(.082,.043)*t);
+    slope += ((chop.rg-.5)*turn*.254+(fine.rg-.5)*.167)*uWind
+      * (1.-.41*shoal) * (.79+.47*variation);
+    if (uQuality>.5) {
+      slope += (texture2D(uWaves,turn*q*.41-vec2(.076,.03)*t).rg-.5)*turn*.094;
+      slope += rainRings(q,t,pixel);
+    }
+    vec3 contact = surfaceContact(p,fine.b);
+    vec3 n = normalize(vec3(-slope.x+contact.x,1.,-slope.y+contact.y));
+    vec3 under = refract(-eye,n,.7502);
+    float path = depth/max(.4,-under.y);
+    vec2 bed = q + under.xz*path + 3.*warp;
+    // A submerged sand and coral bed seen through the moving interface.
+    // Red attenuates first. A second scattering term fades into blue offshore.
+    float patches = grain(bed*.0065)*.69 + grain(turn*bed*.029)*.31;
+    float coral = smoothstep(.47,.78,patches)*smoothstep(.5,1.3,depth);
+    coral *= .54+.46*grain(bed*.071);
+    vec3 bottom = mix(vec3(.55,.65,.489),vec3(.039,.145,.093),max(coral,reef*.87));
+    if (uQuality>.5) {
+      float light = grain(bed*.19+vec2(.012,.017)*t+chop.rg*.075);
+      bottom *= .87+.35*smoothstep(.35,.52,light)*(1.-smoothstep(.53,.69,light));
+    }
+    vec3 deep = vec3(.003,.032,.082);
+    vec3 volume = mix(deep,vec3(.014,.34,.335),exp(-vec3(.32,.213,.13)*path));
+    vec3 col = mix(volume,bottom,exp(-vec3(1.48,.46,.39)*path));
+    col *= (.7+.44*patches+.95*slope.y) * (.022+.978*day) * (1.-.55*uCloud);
+    float facing = clamp(dot(eye,n),0.,1.);
+    float fresnel = .022+.978*pow(1.-facing,5.);
+    vec3 mirror = reflection(vWorld,eye,n,0.);
+    col = mix(col,mirror,min(.85,fresnel+.027));
+    col += sparkle(n,eye,pixel);
 
-    gl_FragColor = vec4(col, 1.0);
+    // Coral heads sit in relatively quiet water. Only the exposed rim
+    // and the shoaling wave fronts break. White lace dissolves behind them.
+    float lace = .45*fine.b+.32*chop.a+.23*grain(q*.019+vec2(t*.012,0.));
+    float surf = 0.;
+    if (reef>.001) {
+      float edge = 1.-lagoon(p+vec2(24.,18.)).y;
+      float crest = sin(waves.x+2.3*variation+chop.b)*.5+.5;
+      surf = reef*(.08+.92*edge)*smoothstep(.23,.94,crest+.52*(lace-.4));
+    }
+    float wash = beach * smoothstep(.50,1.03,sin(phase+lace*.92)*.55+.53);
+    float foam = smoothstep(.59,.91,lace*.81+wash*.59+surf*.77);
+    foam *= clamp(2.*(beach + reef),0.,1.);
+    foam += contact.z;
+    foam += smoothstep(.5,1.,chop.b)*smoothstep(1.04,1.7,uWind)*(1.-shoal)*.48;
+    col = mix(col,vec3(.87,.94,.96)*(.027+.96*day)*(1.-.38*uCloud),min(.94,foam));
+    if (depth <= .001) discard;
+    gl_FragColor = vec4(col,1.);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
     #include <fog_fragment>

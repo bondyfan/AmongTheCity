@@ -1,3 +1,5 @@
+import { enterHouse, visiting, visitFrame, visitMessage } from './varin/visit.js';
+import { byDoor, updateFront } from './varin/street.js';
 import { localCars } from './mahe/fleet.js';
 import { updateStreetDetail } from './street-detail.js';
 import { FREE_BAG_KEY, relaxed } from './playrules.js';
@@ -15,6 +17,8 @@ import { SPAWN, CITY_DATA_URL, CAR_COLORS, CAR, START_PLACES, FLEET_STRIDE, HOSP
 import { arriveText, nearestHospital, tilesReady } from './startplace.js';
 import { region, regionHref, regionKey, unproject, mapUrl, setCarryHook, regionId, REGIONS, enterRegion, arrival, registerSpawns } from './regions.js'; // which world this page is
 import { manifestUrl, legacyFallback, arrivalChoice, regionStartPoint, arriveLine } from './regionboot.js';
+import { updateWater } from './water/surface.js';
+import { WaterPlay } from './boating/play.js';
 import { Sea } from './mahe/sea.js';                                      // an island's ocean (js/regions.js `sea`)
 import { loadCity, chunkKey, venueAt, forEachChunkInRadius } from './geo.js';
 import { StationPassages } from './station-passages.js';
@@ -56,7 +60,7 @@ import { passengerAudio } from './netcaraudio.js';
 import { radioHud } from './radiohud.js';
 import { underBridgeY } from './roadlevels.js';
 import { makeDriverView, chaseRig } from './driving-view.js';
-import { initSettings, getSettings, shareWorld, climateSettings } from './settings.js';
+import { initSettings, getSettings, shareWorld, climateSettings, setRoomSeason } from './settings.js';
 import { GameDisplay } from './gamedisplay.js';
 import { initOrtho } from './ortho.js';
 import { GROUND_DETAIL } from './groundglsl.js';
@@ -140,6 +144,7 @@ import { inKerbStall } from './kerbparking.js';
 import { parkSpots } from './parkspot.js';
 import { FreeCar } from './freecar.js';
 import { admission } from './multiplayer.js';
+import { installDayVote } from './dayvote.js';
 import { localUid, strHash, baseId, setOnlineUid } from './identity.js';
 import { hash32 } from './jobgen.js';
 import { makeGhostCars } from './netvehicles.js';
@@ -483,6 +488,7 @@ let clouds = null;                // the sky to fly the machines through
 let lightPools = null;            // what the street lamps do to the street
 let farSkyline = null;            // Prague's tall landmarks beyond the streamed ring (js/landmarksfar.js)
 let farTerrain = null;            // the land beyond it everywhere else (js/farterrain.js)
+let waterPlay = null;
 let regionSea = null;             // an island region's ocean (js/mahe/sea.js), else null
 let island = null;                // Mahé's landmarks and granite (js/mahe/island.js), else null
 let farLandLights = null;         // …and its towns' lights at night (js/farlightsland.js)
@@ -758,7 +764,7 @@ function updateCamera(dt) {
   // the chase cam across the street the moment C switched back.
   if (input.takeZoomHome()) { camDist = CAM_DIST_0; footDist = FOOT_DIST_0; }
   // the wheel zooms the boom that is in use: the walker's, or the vehicle's
-  if (game.car || game.heli || game.jet) camDist = Math.max(CAM_DIST_MIN, Math.min(CAM_DIST_MAX, camDist + input.takeWheel() * 1.4));
+  if (game.car || game.heli || game.jet || waterPlay?.ride) camDist = Math.max(CAM_DIST_MIN, Math.min(CAM_DIST_MAX, camDist + input.takeWheel() * 1.4));
   else footDist = Math.max(FOOT_DIST_MIN, Math.min(FOOT_DIST_MAX, footDist + input.takeWheel() * 0.45));
   const home = world.interiors?.visit;
   const eyeInside = home?.inside && !home.chase && !fpCar && !game.car && !player.inCar;
@@ -823,7 +829,18 @@ function updateCamera(dt) {
   }
 
   let tx, ty, tz, wantYaw, dist, height, fov, pitchK = 1;
-  if (game.car) {
+  if (waterPlay?.active) {
+    const b = waterPlay.ride, escape = waterPlay.escape;
+    wantYaw = player.heading;
+    const k = b ? Math.min(1, Math.abs(b.speed) / b.type.speed) : 0;
+    dist = b ? camDist + b.type.len*.49 + 1.2*k : escape ? 8 : footDist*.86;
+    height = b ? 2.45 : escape ? 2.2 : 1.14;
+    pitchK = .75;
+    tx = player.pos.x; tz = player.pos.z;
+    ty = waterPlay.level + (b ? 1.03 : escape ? .76 : .24);
+    if (waterPlay.swim?.climb || escape || waterPlay.swim?.fall) ty = Math.max(ty, player.y+.88);
+    fov = BASE_FOV + k*9;
+  } else if (game.car) {
     const c = game.car;
     wantYaw = c.heading + Math.max(-.25, Math.min(.25, (c.yaw || 0) * .14));
     const speedK0 = Math.min(1, Math.abs(c.speed) / CAR.vmax);
@@ -880,10 +897,10 @@ function updateCamera(dt) {
   const moving = game.car ? Math.abs(game.car.speed) > 1.5
     : game.heli ? true : player.speed > 0.5;
   const lookIdle = performance.now() * 0.001 - _lastLookT > 1.6;
-  if (moving && !input.mouse.right && lookIdle) {
+  if (moving && !waterPlay?.swim && !input.mouse.right && lookIdle) {
     let d = wantYaw - camYaw;
     d = Math.atan2(Math.sin(d), Math.cos(d));
-    camYaw += d * (game.car || player.bike ? 1 - Math.exp(-4.4 * dt) : Math.min(1, dt * 1.6));
+    camYaw += d * (game.car || player.bike || waterPlay?.ride ? 1 - Math.exp(-4.4 * dt) : Math.min(1, dt * 1.6));
   }
 
   // ONE knob, one orbit, all the way through zero — and the aim never leaves
@@ -966,7 +983,8 @@ function updateCamera(dt) {
   // The lens may already be high enough to reach an overhead road.
   // Choose the floor from the subject's side of the crossing.
   const floorHint = flying ? py : game.car?.y ?? player.y;
-  const groundY = world.heightAt(px, pz, floorHint) + (camPitch < 0 ? 0.35 : 0.5);
+  const groundY = waterPlay?.active && waterPlay.waters.at(px,pz)
+    ? waterPlay.level+.42 : world.heightAt(px, pz, floorHint) + (camPitch < 0 ? 0.35 : 0.5);
   const want = new THREE.Vector3(px, indoors ? py : Math.max(py, groundY), pz);
   if (!camInit) { camSmooth.copy(want); camInit = true; }
   // The boom is RIGID to the target's own translation: carry the smoothed
@@ -988,6 +1006,7 @@ function updateCamera(dt) {
   camSmooth.lerp(want, Math.min(1, Math.min(dt, 0.045) * 9));
   if (!flying && !indoors) camSmooth.y = underBridgeY(world, tx, ty, tz, camSmooth);
   camera.position.copy(camSmooth);
+  if (waterPlay?.active) waterPlay.waters.camera(camera.position,tx,ty,tz,waterPlay.level,!!waterPlay.ride);
   if (miruLight.value && player.grounded && moving && !game.car && !game.heli && !game.jet && !input.mouse.right) {
     const k = .016 * miruLight.value * Math.min(1, player.speed / 3);
     const sway = k * Math.sin(player.walkT);
@@ -1438,7 +1457,7 @@ function setParkClaim(uid, i, on) {
 function applyParkVisibility() {
   for (let i = 0; i < parkedFleet.length; i++) {
     const car = parkedFleet[i];
-    if (!car) continue;       // a place whose fleet is not parked yet (placeFleets)
+    if (!car || car.sinking) continue;
     // "ours" is three states, not one: driving it, riding in it, and WALKING UP
     // to it — boardVehicle has already written us into veh.seats by then, so
     // hiding it out from under the animation would leave us sliding into a car
@@ -1483,7 +1502,7 @@ function canTakeBike() {
 }
 
 function panelAction(action) {
-  if (player?.bike) return false;
+  if (player?.bike || waterPlay?.active) return false;
   if (game.mode !== 'play' || !player || game.car || player.inCar || player.ragdoll || game.jet || game.heli
     || trains?.riding || arrest || player.boarding || player.exiting || document.body.dataset.panelOpen) return false;
   return world?.interiors?.visit.house?.use(player, action);
@@ -1493,10 +1512,17 @@ for (const [code, step] of [['ArrowUp', 1], ['ArrowDown', -1]]) input.onKey(code
   if (world?.interiors?.visit.house?.near(player)?.inside && panelAction(step)) input.keys.delete(code);
 });
 
+function atSelene() {
+  return regionId() === 'be-liege' && !game.car && !player.inCar && !game.jet && !game.heli
+    && !player.bike && !player.ragdoll && !trains?.riding && !vitals.down() && !arrest
+    && !journey && !meeting && !heist && !document.body.dataset.panelOpen && byDoor(player.pos, player.y);
+}
+
 input.onKey('KeyE', () => {
   if (game.mode !== 'play' || worldMap?.open) return;
   if (player.ragdoll) return;      // flying through the air is not a door
   if (arrest) return;              // in handcuffs
+  if (waterPlay?.active) { if (!fistsTaken() && !fistsBusy()) waterPlay.use(); return; }
   if (player.bike) {
     if (!fistsBusy() && !fistsTaken()) bikes.use();
     return;
@@ -1506,12 +1532,17 @@ input.onKey('KeyE', () => {
   if (journey?.use()) return;
   if (meeting?.use(player)) return;
   if (heist?.use()) return;
+  if (atSelene()) {
+    player.speed = 0;
+    return enterHouse({input,renderer,settings:getSettings,hint:ui_hint,net});
+  }
   // a counter, the gate, seat 14A, getting up (js/flight.js)
   if (!game.car && !player.inCar && flightNow()?.use()) return;
   // a shelf, a till, a kiosk, a seat: whatever the store the player is in offers
   if (world.stores?.use({ car: game.car, onFoot: !game.car && !player.inCar })) return;
   if (panelAction('use')) return;
   if (canTakeBike() && bikes.use()) return;
+  if (handsFree() && waterPlay?.use()) return;
   let jetNear = null;              // set by the fighter branch's own test
   if (trains?.riding) {
     // Aboard, E is the seat (js/trainride.js): down onto the nearest one, or
@@ -1688,6 +1719,7 @@ input.onKey('KeyE', () => {
         camDist = CAM_DIST_MIN;
         if (s !== 0) return;             // the driver alone gets controls and a speedometer
         game.car = car;
+        car.dryStart = { x:car.x, z:car.z, y:car.y, heading:car.heading };
         if (net && !Number.isInteger(car.parkIdx)) car.pickup = [+car.x.toFixed(2), +car.z.toFixed(2)];
         if (service) ambulance.steal(car);
         if (theft) crimeLaw?.report('kradez', car.x, car.z);
@@ -1776,6 +1808,36 @@ function leaveCar() {
   hideCarName();
   carStop();               // engine, roll, wind and any skid, in one call
   stepOutOfCar();
+}
+
+function releaseToWater(c) {
+  c.sinking = true;
+  vehicles.cars.delete(c);
+  const i = parked.indexOf(c);
+  if (i >= 0) parked.splice(i,1);
+  game.car = null;
+  claimParked(c,false);
+  fpView = false;
+  hideCarName();
+  carStop();
+  radio.stop();
+}
+
+function retireFromWater(c) {
+  c.sinking = false;
+  // Recover persistent vehicles at their last boarding point. Do not
+  // overwrite a purchased car's saved location with the river position.
+  if (c.dryStart && (c.owned || c.home || c.story || c===freeCar?.car || Number.isInteger(c.parkIdx))) {
+    Object.assign(c,c.dryStart,{speed:0,steer:0,air:0,_vy:0,_lat:0,_pitch:0,_roll:0,_grounded:false});
+    c.mesh.position.set(c.x,c.y,c.z);
+    c.mesh.rotation.set(0,c.heading,0);
+    if (!vehicles.cars.has(c)) vehicles.cars.add(c);
+    if (!parked.includes(c)) parked.push(c);
+    if (Number.isInteger(c.parkIdx)) applyParkVisibility();
+  } else {
+    if (parkedFleet[c.parkIdx]===c) parkedFleet[c.parkIdx]=null;
+    vehicles.remove(c);
+  }
 }
 
 // ---------- taking a car with somebody in it ----------
@@ -2125,7 +2187,7 @@ function fistsBusy() {
   return !!(worldMap?.open || document.body.dataset.panelOpen);
 }
 function handsFree() {
-  return game.mode === 'play' && walkingFrame && !game.car && !game.heli && !game.jet && !trains?.riding
+  return game.mode === 'play' && walkingFrame && !waterPlay?.active && !game.car && !game.heli && !game.jet && !trains?.riding
     && !player.inCar && !player.boarding && !player.exiting && !player.ragdoll && !player.held
     && !player.vault && !player.doorAnim && !fistsTaken() && !fistsBusy();
 }
@@ -2690,6 +2752,7 @@ async function initDev() {
         // let the streamer catch up: ensureTiles first so the ground under the
         // feet exists before the camera is there, otherwise you land inside the
         // void for a second and the collision has nothing to push against.
+        waterPlay?.reset();
         const ride = game.car ?? game.heli ?? null;
         world.city.ensureTiles?.(p.x, p.z)?.catch?.(() => {});
         player.pos.x = p.x; player.pos.z = p.z;
@@ -2993,7 +3056,10 @@ let hintT = 0;
 function updateHud(dt) {
   updateRadio(radioSeat(), getSettings().volume === 0, fpView);
   $id('tod-clock').textContent = todClock(tod());
-  if (player.bike) {
+  if (waterPlay?.ride) {
+    $id('speed-num').textContent = Math.round(Math.abs(waterPlay.ride.speed)*3.6);
+    $id('speed-unit').textContent = 'km/h';
+  } else if (player.bike) {
     $id('speed-num').textContent = Math.round(player.speed * 3.6);
     $id('speed-unit').textContent = 'km/h · převod ' + (player.bike.gear + 1);
   } else if (game.car) {
@@ -3037,7 +3103,16 @@ function updateHud(dt) {
     hintT = 0.2;
     const hint = $id('action-hint');
     const bikeHint = player.bike || canTakeBike() ? bikes.hint() : '';
+    const waterHint = waterPlay?.active || handsFree() ? waterPlay?.hint() : '';
     if (_hintHold > 0) { _hintHold -= 0.2; }
+    else if (waterHint) {
+      hint.innerHTML = waterHint;
+      hint.classList.remove('hidden');
+    }
+    else if (atSelene()) {
+      hint.innerHTML = '<kbd>E</kbd> Maison Sélène · Vstoupit · 18+';
+      hint.classList.remove('hidden');
+    }
     else if (bikeHint) {
       hint.innerHTML = bikeHint;
       hint.classList.remove('hidden');
@@ -3223,7 +3298,9 @@ function updateHud(dt) {
   // against it, and the zoom follows the speed
   const ride = game.car ?? game.heli ?? null;
   _mmOpts.body = ride ? ride.heading : player.heading;
+  _mmOpts.boats = waterPlay?.boats;
   _mmOpts.speed = game.car ? Math.abs(game.car.speed ?? 0)
+    : waterPlay?.ride ? Math.abs(waterPlay.ride.speed)
     : game.heli ? Math.hypot(game.heli.vx ?? 0, game.heli.vz ?? 0) : 0;
   minimap?.update(player.pos.x, player.pos.z, camYaw,
     traffic ? [...traffic.cars] : [], peers, _mmOpts);
@@ -3571,6 +3648,15 @@ async function boot() {
   // the dev tools, or a peer's — asks this for the height of the road it is
   // standing on, and one built before it is set is one built underground.
   vehicles.world = world;
+  waterPlay = new WaterPlay(scene,world,regionSea,player,{
+    release:releaseToWater, retire:retireFromWater, hint:ui_hint,
+    changed() {
+      hintT = _hintHold = 0;
+      $id('speedo').classList.toggle('hidden',!waterPlay.ride);
+      $id('controls-hint').classList.toggle('hidden',waterPlay.active);
+      if (waterPlay.ride) { camDist=6; camYaw=waterPlay.ride.heading; camPitch=.14; }
+    },
+  });
   traffic = new Traffic(city, vehicles, world);
   if (relaxed) traffic.patrolP = 0;
   roadWorks = new RoadWorks(scene, world);   // the D11's roadworks zones, drawn (js/mwworks.js)
@@ -4088,7 +4174,14 @@ function tick(src) {
     requestAnimationFrame(tick);
   }
   try {
-    let remaining = Math.min(clock.getDelta(), fromInterval ? 1.0 : 0.05);
+    const elapsed = clock.getDelta();
+    let remaining = Math.min(elapsed, fromInterval ? 1.0 : 0.05);
+    if (visiting()) {
+      // Keep publishing the street pose. Private actors never enter the city graph.
+      if (net) updatePeers(remaining);
+      if (!fromInterval && !document.hidden) visitFrame(Math.min(elapsed, .1));
+      return;
+    }
     const busy = game.mode === 'play' && !fromInterval && shadowPressure(remaining);
     while (remaining > 0) {
       const dt = Math.min(remaining, 0.05);
@@ -4152,6 +4245,7 @@ function tick(src) {
       // SSAO was fully built, plumbed through the composite — and hard-coded
       // OFF at this one call site, which is why "ambient occlusion nefunguje".
       pf.render(scene, camera, { ssao: gs.ao !== false, bloom: gs.bloom !== false, rays, canopy: trees?.shade() ?? null,
+        water: world?.mats.water, sea: regionSea?.mesh.material,
         lamps: lightPools,   // street light: baked to a map, applied in the composite (js/lampmap.js)
         // The composite does `ao = max(mix(1, ao, aoStrength), aoFloor)`, so
         // aoStrength IS the deepest darkening the effect can ever reach: at
@@ -4222,6 +4316,7 @@ function stepGame(dt) {
   // interior streamer: rooms only matter to somebody who can walk into them,
   // and building them for a car doing 130 km/h would be a hitch for nothing.
   world.stationPassages.update(player.pos.x,player.pos.z,sky?.nightK ?? 0);
+  if (regionId() === 'be-liege') updateFront(scene, world, player.pos, sky?.nightK ?? 0);
   world.stationPassages.advanceEscalator(dt,player);
   journey?.update(dt, !!(game.car || game.heli || game.jet || trains?.riding), vasekCar);
   if (journey?.finished) { journey.dispose(); journey = null; }
@@ -4265,7 +4360,11 @@ function stepGame(dt) {
   if (player.bike && (player.ragdoll || player.inCar || player.boarding || trains?.riding || fistsTaken()
     || Math.hypot(player.pos.x - player.bike.x, player.pos.z - player.bike.z) > 1)) bikes.leave();
 
-  if (game.jet) {
+  waterPlay.step(dt,input,camYaw,world.mats.water.uniforms.uWind.value,sky.nightK,
+    fistsTaken() || player.ragdoll || player.held != null || trains?.riding || player.bike);
+  if (waterPlay.active) {
+    // WaterPlay has already placed the swimmer, driver or escaping rider.
+  } else if (game.jet) {
     // Same hands as the helicopter, and the same hands GTA trained everyone's
     // fingers on: W/S is the ENGINE, the arrows are the attitude. ↓ pulls the
     // nose up (stick back), ↑ pushes it down, ←/→ roll. It is not how a stick
@@ -4323,7 +4422,7 @@ function stepGame(dt) {
     // the wind, the slide and the surface under the wheels. It is handed the
     // car as it is, in metres per second; nothing here divides by a top speed.
     carDrive(dt, game.car, game.car.driveLoad, ctl.gas, ctl.brake, world.city);
-    if (shouldEject(game.car)) ejectDriver(game.car);
+    if (!waterPlay.driveIn(game.car) && shouldEject(game.car)) ejectDriver(game.car);
   } else if (player.bike) {
     bikes.move(dt, input);
   } else if (!journey?.posePlayer(dt) && !meeting?.posePlayer?.(dt) && !heist?.posePlayer(dt) && !trains?.posePlayer(dt)
@@ -4331,17 +4430,18 @@ function stepGame(dt) {
     if (!world.stores?.posePlayer(dt, player)) {
       walkingFrame = true;
       player.update(dt, { input, camYaw, world });
+      if (!fistsTaken() && waterPlay.walkIn()) walkingFrame = false;
     }
   }
   {
-    const walking = !player.bike && !game.car && !game.heli && !game.jet && !trains?.riding && !player.inCar && !player.ragdoll;
+    const walking = !waterPlay.active && !player.bike && !game.car && !game.heli && !game.jet && !trains?.riding && !player.inCar && !player.ragdoll;
     world.interiors?.visit.step(dt, walking ? player : null, world.interiors, camYaw);
     // after the player has moved: a trolley follows the hands that push it
     const f = game.car ?? player.pos;
     world.stores?.update(dt, { x: f.x, z: f.z, player, car: game.car, nightK: sky?.nightK ?? 0,
-      onFoot: !player.bike && !game.car && !game.heli && !game.jet && !player.inCar && !trains?.riding });
+      onFoot: walking });
   }
-  staminaHud(player, !player.bike && !game.car && !player.inCar);
+  staminaHud(player, !player.bike && !game.car && !player.inCar && !waterPlay.ride);
   if (_ejCar) {
     if (_ejCar !== game.car && (_ejT -= dt) > 0) driveStep(_ejCar, _ejIdle, dt, world, _crashList());
     else _ejCar = null;
@@ -4449,19 +4549,11 @@ function stepGame(dt) {
   weapons?.update(dt, { cars: _blastList(), peds });
   updateAim(dt);
   clouds?.update(dt, camera, sky?.sunDir, sky?.nightK ?? 0, climate.cloud);
-  regionSea?.update(dt, camera.position, sky, scene.fog);
+  const waterTime = performance.now() * .001;
+  const preset = getSettings().preset;
+  regionSea?.update(waterTime, camera.position, sky, scene.fog, climate, preset);
   island?.update(dt);
-  // …and the water off the same two numbers. One shared material for every
-  // river in the world, so this is one assignment a frame, not one per chunk.
-  // Without it the shader falls back to the constants it was born with and the
-  // Labe glows turquoise at 3 a.m. under a sun that set five hours ago.
-  const wu = world?.mats?.water?.uniforms;
-  if (wu && sky) {
-    if (sky.sunDir) wu.uSun.value.copy(sky.sunDir);
-    wu.uNight.value = sky.nightK ?? 0;
-    if (scene.fog) wu.uSky.value.copy(scene.fog.color);
-    sky.env?.bindWater(world.mats.water);   // the same sky the PBR ground reflects
-  }
+  if (world?.mats.water) updateWater(world.mats.water, waterTime, sky, scene.fog, climate, preset);
   if (traffic) {
     // Shared clock in, shared fleet out. No per-player place factor any more
     // (see the note above trafficTimeK) — this product must be computable from
@@ -4548,7 +4640,7 @@ function stepGame(dt) {
     journey?.aboard || trains?.riding || flightNow()?.aboard
     || world.stationPassages?.inside(eye.x, eye.z, eye.y)
     || (!airFlier() && (world.stores?.covered(eye.x, eye.z) || world.airport?.covered(eye.x, eye.z))));
-  trackSteps(player, !player.bike && !game.car && !game.heli && !game.jet && !trains?.riding && !sheltered, sky.time);
+  trackSteps(player, !waterPlay.active && !player.bike && !game.car && !game.heli && !game.jet && !trains?.riding && !sheltered, sky.time);
   updateMist(scene,sky,eye,traffic?.cars,game.car,getSettings().preset !== 'low' && !sheltered);
   updatePrecipitation(scene, sky, getSettings().preset === 'low', sheltered);
   lightPools?.update(dt, camera, world, sky, renderer.domElement.height, traffic?.cars, game.car, getSettings().flare !== false);
@@ -4561,7 +4653,7 @@ function stepGame(dt) {
   // path in the file. Fields are overwritten, never re-created.
   _vitCtx.car = game.car; _vitCtx.heli = game.heli; _vitCtx.jet = game.jet;
   _vitCtx.player = player;
-  _vitCtx.onFoot = !player.bike && !game.car && !game.heli && !game.jet && !player.inCar && !trains?.riding;
+  _vitCtx.onFoot = !waterPlay.active && !player.bike && !game.car && !game.heli && !game.jet && !player.inCar && !trains?.riding;
   vitals.update(dt, _vitCtx);
   // Fists first: a swing that lands this step is a crime the wanted level
   // should already know about when it runs two lines below.
@@ -4656,11 +4748,15 @@ function stepGame(dt) {
         queueEvent('park_claim', { i: _myParkClaim, on: 1 });
       }
     }
-    net.update(dt, { scene, flight: flightNow(), player, game, weapons, world, camera, trains, bikeRoom: bikes.room,
-      down: vitals.down(),
-      cars: _crashList(), peds, combat, radio });
+    updatePeers(dt);
   }
   bikes.draw(dt, sky.nightK);
+}
+
+function updatePeers(dt) {
+  net.update(dt, { scene, flight: flightNow(), player, game, weapons, world, camera, trains, bikeRoom: bikes.room, waterPlay,
+    down: vitals.down(),
+    cars: _crashList(), peds, combat, radio });
 }
 
 // ---------- the peers' vehicles, one frame's worth ------------------------
@@ -4818,6 +4914,7 @@ function remoteSeatAnchor(uid, veh) {
 function installEventHandler() {
   const prev = CityNetWS._handlers?.event ?? null;
   CityNetWS.onEvent((ev) => {
+    if (ev?.type === 'local-party') return visitMessage(ev);
     if (ev?.type === 'street') {
       if (traffic && net) streetRoom.receive(ev,net,traffic.now());
       return;
@@ -4907,7 +5004,11 @@ window.addEventListener('atc:look', async () => {
 });
 
 async function start() {
-  initSettings(applySettings);
+  const proposeDay = installDayVote(CityNetWS, season => {
+    setRoomSeason(season);
+    if (net && world) refreshClimate();
+  }, message => ui?.toast(message, 'info'));
+  initSettings(applySettings, proposeDay);
   initDev();                 // ?devmode only — attaches to that panel
   // Begin from the local clock while the menu is open. Multiplayer replaces
   // this with the server epoch; single player is phased to 06:00 below.
@@ -5124,6 +5225,7 @@ window.__atc = {
   get traffic() { return traffic; }, get vehicles() { return vehicles; },
   get parked() { return parked; }, get peds() { return peds; }, get life() { return streetLife; },
   get bikes() { return bikes; },
+  get waterPlay() { return waterPlay; },
   get cyclists() { return cyclists; },
   get trains() { return trains; }, get worldMap() { return worldMap; },
   get navigation() { return navigation; }, get navLine() { return navLine; }, get minimap() { return minimap; },

@@ -1,3 +1,4 @@
+import { VITEZ_MODELS } from './vitez.js';
 import { Frame } from '../landmarksframe.js';
 import { K } from '../landmarkskit.js';
 import { paveRing } from '../landmarks-passage.js';
@@ -6,6 +7,7 @@ import { buildStation, stationSolids, stationAxis } from './guillemins.js';
 import { buildPalace, palaceSolids, palaceAxis } from './palais.js';
 
 export const LIEGE_MODELS = [
+  ...VITEZ_MODELS,
   // OSM maps both piers as service buildings. Their masonry belongs BELOW
   // the carriageway and is modelled by the bridge, including its cutwaters.
   { id:'fragnee-west',region:'liege',at:[3112.2,-143423.6],area:140,kind:'service',hide:true },

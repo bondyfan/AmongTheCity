@@ -32,6 +32,9 @@
 
 import { polygonArea, distPointToSegment, pointInPolygon } from './geo.js';
 import { panelFront, panelPlan } from './panel-plan.js';
+import { liegeSign } from './liege/streets.js';
+import { isSelene } from './varin/site.js';
+import { isTamTam, isPotDor, POT_PORTAL } from './liege/carre-site.js';
 import { region } from './regions.js';
 import { INTERIOR, INTERIOR_PALETTES } from './config.js';
 import { typologyOf, roofOf, facadeRows, litOf } from './typology.js';
@@ -206,6 +209,7 @@ const tradeSign = (u) =>
   : /^(office|bank|post_office|school|kindergarten|library|townhall|museum|hotel)$/.test(u ?? '') ? null
   : u ? 'shop' : null;
 export function signBrandOf(f, use) {
+  if (isTamTam(f) || isPotDor(f)) return null; // Lettering in the Le Carré batch.
   const b = brandOf(f);
   if (b) return b;
   // A SHOP UNDER A BLOCK OF FLATS IS STILL A SHOP. classify() deliberately
@@ -214,6 +218,7 @@ export function signBrandOf(f, use) {
   // with nothing over its door — so the fascia is decided from `u` directly
   // when the use class has none of its own.
   const g = GENERIC_SIGN[use] ?? GENERIC_SIGN[tradeSign(f.u)];
+  if (f._liege) return liegeSign(f,g);
   if (!g) return null;
   // an OSM name beats the generic word — "POTRAVINY U NOVÁKA" over the door
   const sign = f.n ? { ...g, label: f.n.toUpperCase().slice(0, 20) } : g;
@@ -307,7 +312,7 @@ export function classify(f) {
   // a 40 m² thing with one storey is a garden shed, a 4000 m² thing with one
   // storey is a hall, and five storeys over 300 m² is housing.
   if (!use) {
-    use = area < 55 ? 'garage'
+    use = area < 55 && !f._liege ? 'garage'
       : area > 2600 && lv <= 2 ? 'industrial'
       : lv >= 3 ? 'flats'
       : area > 700 ? 'civic' : 'house';
@@ -332,7 +337,7 @@ export function classify(f) {
   // (not in Prague under a surveyed pitched roof, where it painted a flat white
   // new-build every few doors of a Gruenderzeit street, and not a town house
   // that only lost its cafe use above)
-  if (use === 'flats' && !f.n && f.t !== 'panel' && lv >= 3 && lv <= 5 && !eatHouse
+  if (use === 'flats' && !f._liege && !f.n && f.t !== 'panel' && lv >= 3 && lv <= 5 && !eatHouse
       && !(f.r && f.r !== 'flat' && praguePlace(f))
       && district(f) !== OLD && district(f) !== ESTATE && !f.bm
       && rnd(styleSeed(f), 77) < 0.3) {
@@ -423,6 +428,11 @@ export function entranceOf(f, roads, neighbours) {
     nx: out * (bz - az) / L, nz: -out * (bx - ax) / L,
     t: 0.5, w,                        // t = 0..1 centre param along the edge
   });
+  if (isPotDor(f)) {
+    const [x,z]=ring[1], [a,b]=ring[2], L=Math.hypot(a-x,b-z);
+    const t=.5-POT_PORTAL/L;
+    return (f._ent={...mk(1,x,z,a,b,L,I.entryW), t, x:x+t*(a-x), z:z+t*(b-z)});
+  }
   for (let i = 0; i < ring.length; i++) {
     const [ax, az] = ring[i], [bx, bz] = ring[(i + 1) % ring.length];
     const dx = bx - ax, dz = bz - az, L = Math.hypot(dx, dz);
@@ -1035,9 +1045,9 @@ export function storeyPlan(f, use = classify(f)) {
   // named supermarket ALWAYS is: a Kaufland or a Lidl is a single hall under a
   // flat roof, whatever RÚIAN's 10.5 m height tag divides into.
   const singleVolume = use === 'industrial' || use === 'church' || use === 'garage'
-    || use === 'restaurant'
+    || (use === 'restaurant' && !f._liege)
     || (use === 'supermarket' && (brand ? !brand.storeys : usable < 12))
-    || (use === 'shop' && usable < 7.5);
+    || (use === 'shop' && !f._liege && usable < 7.5);
   if (singleVolume) levels = 1;
   else if (brand?.storeys) levels = brand.storeys;
   levels = clamp(Math.round(levels), 1, Math.max(1, Math.floor(usable / I.minStorey)));
@@ -1153,7 +1163,13 @@ export function buildingPlan(f, roads, neighbours, ground = 0) {
     plan.core = placeCore(fr, f._id, sH, inside, entUV,
       use === 'flats' && storeys >= 4);       // ≥4 storeys of flats want a výtah
     if (plan.core) plan.lift = plan.core.lift ?? null;
-    else { plan.storeys = storeys = 1; plan.sH = sH = Math.min(usable, I.maxStorey); }
+    else {
+      // Tiny lots have no room for a stair core. Keep the inaccessible
+      // upper windows on the exterior without inventing walkable floors.
+      if (f._liege) plan.upperRows = storeys-1;
+      plan.storeys = storeys = 1;
+      plan.sH = sH = plan.upperRows ? sp.sH : Math.min(usable, I.maxStorey);
+    }
   }
 
   const openUse = OPEN_USES.has(use) && use !== 'mall';
@@ -1244,6 +1260,7 @@ export function buildingPlan(f, roads, neighbours, ground = 0) {
 // no inside worth building.
 export function hasInterior(f) {
   if (!f.o || f.o.length < 3) return false;
+  if (isSelene(f)) return false; // Solid frontage, E opens the private room.
   if (f.sealed) return false;                          // shut for good: a solid, dark house (js/geo.js)
   if ((f.y ?? 0) > 0.5) return false;                 // skyways/arches
   const area = Math.abs(f._area ??= polygonArea(f.o));

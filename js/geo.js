@@ -1,4 +1,6 @@
 import { airPavement, hardRunway, linkRunways, taxiProfile } from './airfield-paving.js';
+import { stampLiege } from './liege/streets.js';
+import { puitsGrade } from './liege/tchantches.js';
 import { region } from './regions.js';
 import { isFragnee, walkGrade, approachProfile } from './liege/deck.js';
 const MAHE = region().id === 'mahe';
@@ -499,6 +501,8 @@ export function roadProfile(way, terrain) {
   if (_streets && prof?.cor && !way.br && !way._dipChain && way.t.endsWith('_link'))
     prof = fitBankedEntry(way, prof, terrain, roadProfile);
   const portal = way._portal && portalLevel(way, surveyOf(terrain));
+  if (prof && way.n === 'Rue Puits-en-Sock' && region().id === 'be-liege')
+    prof = puitsGrade(way, prof);
   if (prof && way.d && !way.br && way.p[0][1] < -143360 && way.p[0][1] > -143500)
     prof = approachProfile(way, prof);
   if (prof && typeof portal === 'number') prof = { ...prof, y: new Float32Array(prof.n).fill(portal) };
@@ -2659,6 +2663,7 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   for (const b of buildings) if (b.n === 'Perníková chaloupka') { b.t = 'house'; b.sealed = 1; delete b.u; delete b.n; }
   yield;
   // f._pw: shared walls, this tile only, a few thousand edges a step (partywalls.js)
+  if (region().id === 'be-liege') yield* stampLiege(buildings, data.roads ?? []);
   yield* stampPartyWallsSteps(buildings);
   yield* surveySquares(data);
   yield* stampDistricts(buildings, data.roads);

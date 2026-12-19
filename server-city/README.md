@@ -72,6 +72,22 @@ playwright-core entry point if necessary, and run
 used only by the loopback test Worker. Never set test vars in production.
 Two live players need two distinct Google accounts.
 
+### Time and season votes
+
+Add `MP_DAY=1` to the two-browser command above to exercise Settings → Dev
+with one ordinary player and one player using `?devmode`. The latter is a
+client preference, not an administrative role. Sending a proposal counts as
+the first vote. The server requires every other current seat to accept that
+proposal ID within 30 seconds. A refusal, a new seat, a departure or a
+reconnect cancels it. Each world stores its own ballot, season and clock.
+The clock starts at the selected Czech minute on approval and keeps running.
+Regional time differences still apply.
+
+Run `node --test tests/day-vote.test.mjs tests/worldclock.test.mjs` from the
+repository root for relay and clock checks. The Worker suite also tests
+five WebSockets, hibernation, late joins, room isolation and alarm expiry.
+
+
 ## Reconnect (uid takeover)
 
 A verified profile (a test `hello` on Node) with a uid that is already seated **replaces** the old socket instead of

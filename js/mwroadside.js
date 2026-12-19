@@ -5,11 +5,31 @@ import { deckY } from './mwplan.js';
 
 export const WALL_REACH = 16;
 
+// A railing on a cycle bridge can be mapped as a low, see-through fence.
+// The deck already supplies the railing. Drawing another on the ground
+// puts a wall across the river. Use the same 3x3 neighbourhood in workers.
+export function bridgeFenceSpans(city, wall) {
+  if (wall.k !== 'fence' || !wall.se || !(wall.h <= 1.4) || !wall._home) return null;
+  const [x,z] = wall._home.split(',').map(Number);
+  const spans = new Set();
+  for (let i=x-1;i<=x+1;i++) for (let j=z-1;j<=z+1;j++) {
+    const cell = city.chunkIndex.get(i+','+j);
+    for (const r of cell?.roads ?? []) {
+      if (r.br && (r.t === 'cycleway' || r.t === 'footway' || r.t === 'path')) spans.add(r);
+    }
+  }
+  return spans;
+}
+
 // A bridge ribbon already owns the guard rail along each edge. Match by
 // direction AND lateral position so the crossing road keeps its own rails.
 export function bridgeParapet(roads, x, z, tx, tz) {
   for (const r of roads) {
     const q = nearestOnWay(r, x, z);
+    if (!r.d && (r.t === 'cycleway' || r.t === 'footway' || r.t === 'path')) {
+      if (Math.abs(q.tx * tx + q.tz * tz) > .98 && Math.abs(q.d - r.w / 2) <= .9) return true;
+      continue;
+    }
     if (Math.abs(q.tx * tx + q.tz * tz) < 0.88 || q.d > r.w / 2 + 2.5) continue;
     const p = pointOn(r, q.s);
     const offset = Math.abs((x - p.x) * q.tz - (z - p.z) * q.tx);

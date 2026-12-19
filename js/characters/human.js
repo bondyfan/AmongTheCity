@@ -46,6 +46,7 @@ import { JAW_OPEN, setMouth, startTalk, mouthLevel } from './mouth.js';
 import { makeFist, applyFist } from './fist.js';
 import { ACT_LINGER } from './actlayer.js';
 
+import { crowdMaterial } from '../liege/crowd.js';
 const TAU = Math.PI * 2;
 const _pg = {};
 const _jq = new THREE.Quaternion(), _ja = new THREE.Quaternion(), _jv = new THREE.Vector3();
@@ -98,7 +99,9 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
   const hg = head && head !== av ? partGeometry(head, 'head') : null, bg = hg ? partGeometry(av, 'body') : null;
   const mixed = !!(hg && bg);
   if (mixed) near = true;
-  const mesh = new THREE.SkinnedMesh(mixed ? bg : av.geometry, av.material);
+  const complexion = look.crowd && av.hiUrl ? look.skin : null;
+  const mesh = new THREE.SkinnedMesh(mixed ? bg : av.geometry,
+    crowdMaterial(av.material,av.meta?.skin,complexion));
   const skeleton = skeletonFor(av);
   mesh.bindMode = 'detached';
   mesh.bind(skeleton, new THREE.Matrix4());
@@ -187,7 +190,13 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     if (far === st.far) return;
     st.far = far;
     claim(!far);
-    if (far && !farB) { farB = makeFarBody(av); farB.mesh.scale.setScalar(s); farB.mesh.onBeforeRender = farBefore; group.add(farB.mesh); }
+    if (far && !farB) {
+      farB = makeFarBody(av);
+      farB.mesh.material = crowdMaterial(farB.mesh.material,av.meta?.skin,complexion,true);
+      farB.mesh.scale.setScalar(s);
+      farB.mesh.onBeforeRender = farBefore;
+      group.add(farB.mesh);
+    }
     mesh.visible = !far;
     if (winter && far) winter.visible = false;
     if (carried) carried.visible = !far;       // nobody sees a phone at sixty metres
@@ -308,7 +317,7 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
   return {
     group, walk, sitPose, ragdollPose, standPose, dispose, joints, beginFall, releaseFall,
     punchPose: P.punchPose, kickPose: P.kickPose, aimPose: P.aimPose, handsPose: P.handsPose,
-    look: { jacket: look.jacket ?? m.top ?? 0x4a5560, pants: look.pants ?? m.bottom ?? 0x2f3540, skin: m.skin ?? 0xd9a066, hair: m.hair ?? 0x3a2a1a },
+    look: { jacket: look.jacket ?? m.top ?? 0x4a5560, pants: look.pants ?? m.bottom ?? 0x2f3540, skin: complexion ?? m.skin ?? 0xd9a066, hair: m.hair ?? 0x3a2a1a },
     outfit: { arch: look.archetype ?? null, role: look.role ?? null, prop, propTint: look.propTint ?? null, avatar: av.id, fem: av.sex === 'f' },
     prop, hold, arch: { key: look.archetype ?? (av.sex === 'f' ? 'f30' : 'm30'), sex: av.sex, h: H },
     headTop: H, avatar: av, headAvatar: head && head !== av ? head : av, human: true,

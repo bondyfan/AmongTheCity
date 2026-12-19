@@ -77,7 +77,7 @@ export class SkyEnv {
     this._dir = new THREE.Vector3(0, -2, 0);   // impossible: forces the first bake
     this._storm = -1; this._snow = -1;
     this._night = -1; this._cloud = -1; this._gain = -1; this._at = -1e9;
-    this._waterBound = null;
+    this._waterBound = new WeakSet();
   }
 
   /** The PMREM texture, or null before the first bake. */
@@ -116,12 +116,11 @@ export class SkyEnv {
    * Let a hand-written ShaderMaterial sample the same map. The material must
    * declare `uniform sampler2D envMap;` and include cube_uv_reflection_fragment
    * under `#ifdef ENVMAP_TYPE_CUBE_UV`; this supplies the texture and the three
-   * defines that chunk needs, once, the first time a map exists. The water
-   * (meshes.js makeWaterMaterial) is the one user today.
+   * defines once per material. Ocean and inland water share the same bake.
    */
   bindWater(mat) {
     const tex = this.texture;
-    if (!tex || !mat || this._waterBound === mat) return;
+    if (!tex || !mat || this._waterBound.has(mat)) return;
     if (!mat.uniforms.envMap) return;      // an older water shader: leave it be
     const size = FACE;
     mat.defines = {
@@ -133,7 +132,7 @@ export class SkyEnv {
     };
     mat.uniforms.envMap.value = tex;
     mat.needsUpdate = true;
-    this._waterBound = mat;
+    this._waterBound.add(mat);
   }
 
   dispose() {

@@ -1,5 +1,7 @@
 import { airPavement, beyondThreshold } from './airfield-paving.js';
 import { streetDetail } from './street-detail.js';
+import { forecourtY } from './liege/tchantches.js';
+import { region } from './regions.js';
 // ---- CityWorld: streams the city in around the player, answers collision ----
 // The whole of Pardubice is ~3.5 MB of footprints and polylines; only the
 // chunks near the camera exist as geometry. Each chunk cell becomes one
@@ -1745,6 +1747,10 @@ export class CityWorld {
   // pad to the terrain a metre and a half below and stood in it up to the
   // neck. Same shape, same height function, now load-bearing.
   _padLevels(x, z) {
+    if (z > -145699 && z < -145683 && region().id === 'be-liege') {
+      const paving = forecourtY(x, z);
+      if (paving !== null) levels.add(paving);
+    }
     const M = 40;                            // a CLUSTER can reach this far over a border
     const ci = Math.floor(x / CHUNK), cj = Math.floor(z / CHUNK);
     const lx = x - ci * CHUNK, lz = z - cj * CHUNK;
@@ -2224,6 +2230,8 @@ export class CityWorld {
     // the floor of a chain store (js/stores/world.js): a slab over its own ground
     const shop = this.stores?.floor(x, z, maxY);
     if (shop > best) best = shop;
+    const threshold = this.varinFloor?.(x, z, maxY);
+    if (threshold > best) best = threshold;
     if (coach > best) best = coach;
     if (air > best) best = air;
     const inside = this.interiors.supportY(x, z, maxY);
@@ -2470,7 +2478,7 @@ export class CityWorld {
     // so does ANY drivable surface: OSM leaves plenty of river crossings
     // untagged as bridges, and a car on tarmac is on tarmac whatever the
     // polygon under it says (the second, subtler "nemůžu přes most" bug).
-    if (this.heightAt(pos.x, pos.z) < 0.3 && !this.surfaceY(pos.x, pos.z).road) {
+    if (!opts?.waterEntry && this.heightAt(pos.x, pos.z) < 0.3 && !this.surfaceY(pos.x, pos.z).road) {
       for (const w of cell.water) {
         // inside water (and not on an island hole) → push back to the bank
         pushed = this._pushOutOfPoly(pos, radius, w.o, w.i, false) || pushed;

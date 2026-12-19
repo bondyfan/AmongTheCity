@@ -42,6 +42,8 @@ export { LIT_N, LIT_BANDS, litTexel, litOf, litRow, litStart, litPane } from './
  */
 export function typologyOf(f, use) {
   if (f._typ) return f._typ;
+  if (f._liege && ['house','flats','shop','restaurant'].includes(use))
+    return (f._typ = f._liege.modern ? 'functional' : 'tenement');
   const lv = levelsOf(f), S = shapeOf(f), pitched = pitchedTag(f);
   let t;
   const zone = district(f);
@@ -160,7 +162,7 @@ export function facadeRows(f, use, office) {
   // a hall stays sheet and a church stays a church whatever it is built of,
   // and an office already wears its curtain wall.
   const wf = wallFamily(f);
-  if (wf && typ !== 'office' && !FAMILIES[famName].solid) famName = wf;
+  if (wf && !f._liege && typ !== 'office' && !FAMILIES[famName].solid) famName = wf;
   const F = FAMILIES[famName], C = CELL_OF[famName];
   const v = Math.floor(rnd(styleSeed(f), 9) * 4096);
   const pick = (list) => (list.length ? list[v % list.length] : null);
@@ -190,6 +192,18 @@ export function facadeRows(f, use, office) {
       : typ === 'house' || typ === 'barn' || typ === 'garage' ? TRIM_BANDS.eave
       : TRIM_BANDS.coping,
   };
+  if (f._liege && typ === 'tenement') {
+    const {variant,shop,front} = f._liege;
+    rows.mid = row(C.mid[variant]);
+    rows.ground = row(C.ground[variant===3 ? 1 : 0]);
+    rows.top = null;
+    if (shop || hasShopfront(f,use)) {
+      rows.store = row(CELL_OF.store.mid[v % 2], FAMILIES.store);
+      rows.front = 'ent';
+      rows.street = front;
+    }
+    return rows;
+  }
   // The Prague corner shop: where a tenement block turns a street corner,
   // half of them keep a potraviny or a pub in the ground floor, glazed on both
   // corner walls, whether or not the map names it (salt 140).
@@ -259,6 +273,7 @@ export function edgeRoles(ring, rows, entI) {
     // (the street front is the longest wall that is not a neighbour's)
     if (len[i] > longest && !(party && party[i] > 0)) longest = len[i];
   }
+  if (rows.street >= 0) entI = rows.street;
   const hasEnt = entI !== undefined && entI !== null && entI >= 0;
   for (let i = 0; i < n; i++) {
     if (len[i] < STUB_EDGE) { out[i] = 4; continue; }

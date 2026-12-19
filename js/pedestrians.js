@@ -169,6 +169,8 @@ import { inSquare } from './town-squares.js';
 import { onMiru, promenadeWalks } from './miru.js';
 import * as THREE from 'three';
 import { startFall, carBlow } from './npc-impact.js';
+import { region } from './regions.js';
+import { liegePedestrian } from './liege/crowd.js';
 import { makeCitizen } from './citizen.js';
 import { archetypeAt, ARCH_SALT } from './people.js';
 import { propFor } from './pedprops.js';
@@ -2440,7 +2442,13 @@ export class Pedestrians {
       prop = propFor(s.seed, arch);
       // `seed` is the citizen's shared identity: a modelled body (js/characters/cast.js)
       // is picked from it alone, so every co-op screen sees the same person
-      c = makeCitizen({ archetype: arch, prop: prop.key, propTint: prop.tint, seed: s.seed });
+      if (region().id === 'be-liege') {
+        const { avatar, skin, group } = liegePedestrian(s.seed, arch);
+        c = makeCitizen({ archetype: arch, prop: prop.key, propTint: prop.tint, seed: s.seed,
+          avatar, skin, crowd: group });
+      } else {
+        c = makeCitizen({ archetype: arch, prop: prop.key, propTint: prop.tint, seed: s.seed });
+      }
     } finally { Math.random = real; }
 
     // people share ONE scale with the player — a half-size hero among

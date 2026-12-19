@@ -47,6 +47,8 @@ import { styleSeed, district, OLD, shoppingStreet } from './czech-districts.js';
 import { pointInPolygon, polygonArea, distPointToSegment } from './geo.js';
 import { INTERIOR, ROOF_DARKEN, WALL_AO } from './config.js';
 import { planToWorld } from './interiors.js';
+import { shopEdges } from './liege/streets.js';
+import { isTamTam } from './liege/carre-site.js';
 import { rowFor, edgeRoles, BAY_PITCH, NOVA_WINDOW, litPane, NOVA_RAIL, signBand, signOverGround, hasParapet,
   cellRect, trimRect, TRIM_BANDS, BAYS } from './typology.js';
 import { glassDepth } from './typologycells.js';
@@ -517,6 +519,7 @@ function* emitPerimeterGen(out, plan, fi, leaf) {
           const gB = fy + (fi === 0 ? 0.12 : 0.05);
           const gT = yTw - bandH;
           const mull = (sm) => {         // a mullion on the bay boundary
+            if (primaryDoor && Math.abs(sm-primaryDoor.c)<primaryDoor.w/2 && isTamTam(plan)) return;
             if (sm < 0.03 || sm > L - 0.03) return;
             push(out, a[0] + ux * sm + inx * off, (gB + gT) / 2,
               a[1] + uz * sm + inz * off, 0.055, (gT - gB) / 2, thick * 0.4,
@@ -787,7 +790,16 @@ function emitRoof(out, plan) {
         else p.pin = true;
       };
       // plain wall where a tall single volume leaves a gap under the trim
-      if (fB - gridTop > 0.04) {
+      if (plan.upperRows && atlas && rows.mid?.uv && !rows.party?.[ei]) {
+        const [u,v,r,t] = rows.mid.uv;
+        for(let j=0;j<plan.upperRows;j++) {
+          const y=gridTop+(j+.5)*plan.sH;
+          const p=push(out,a[0]+ux*s+inx*thick/2,y,a[1]+uz*s+inz*thick/2,
+            hl,plan.sH/2,thick/2,yaw,wall,'ext',false,.97,1);
+          p.leaf='ext';
+          p.uv=[u,v,u+(r-u)*(b1-b0)/BAYS,t];
+        }
+      } else if (fB - gridTop > 0.04) {
         const p = push(out, a[0] + ux * s + inx * thick / 2, (gridTop + fB) / 2,
           a[1] + uz * s + inz * thick / 2, hl, (fB - gridTop) / 2, thick / 2, yaw, wall,
           'ext', false, 0.95, 1.0);
@@ -1178,6 +1190,7 @@ function furnish(out, plan, floor, room, fi) {
       break;
     }
     case 'diner': {
+      if (fi === 0 && isTamTam(plan)) break; // Bamboo seating in the landmark batch.
       // counter across the back, self-order kiosks by the door, tables in rows
       prop(out, plan, room, fy, 'counter', 0.5, 0.9, 0, seed + 700, Math.min(2.4, w / 4));
       const cols = clamp(Math.floor(w / 2.8), 1, 6), rows = clamp(Math.floor(d / 2.6), 1, 4);
@@ -1441,6 +1454,7 @@ export function emitBalconies(out, plan, rows = plan.rows) {
 }
 
 function emitFacadeExtras(out, plan) {
+  if (isTamTam(plan)) return;
   const use = plan.use, ent = plan.entrance, ring = plan.ring, id = plan.id;
   const sgn = polygonArea(ring) > 0 ? 1 : -1;
   const wall = wallHexOf(plan);
@@ -1565,13 +1579,14 @@ function brandSigns(out, plan) {
   // ---- fascia band ----
   // under the parapet of a shed, over the ground floor of a shop that is only
   // the bottom of a taller building: typology.signBand, the far tier's rule too
-  const over = signOverGround(plan.use, plan.storeys);
+  const street = plan.rows?.street;
+  const over = street>=0 ? plan.storeys>=2 || !!plan.upperRows : signOverGround(plan.use, plan.storeys);
   const band = signBand(plan.y0, plan.top, plan.sH, over);
-  const local = !plan.brand && (shoppingStreet(plan) || district(plan) === OLD);
+  const local = !plan.brand && (street>=0 || shoppingStreet(plan) || district(plan) === OLD);
   const H = band.H, bandT = band.yT;
   const bandY = bandT - H / 2;
-  for (const e of edges.slice(0, over ? 1 : 2)) {
-    if (e.L < 8 || plan.rows?.party?.[e.i]) continue;
+  for (const e of shopEdges(edges,street,over)) {
+    if (plan.rows?.party?.[e.i]) continue;
     const [ax, az] = ring[e.i], [bx, bz] = ring[(e.i + 1) % ring.length];
     const ux = (bx - ax) / e.L, uz = (bz - az) / e.L;
     const nx = sgn * uz, nz = -sgn * ux;

@@ -147,6 +147,21 @@ export function roofOf(f, typ) {
       if (t.flip && t.swap === !!roof.swap) roof.flip = true;
     }
   }
+  if (f._liege && typ==='tenement' && shape!=='flat') {
+    roof.ov=.12;
+    if (!data && rnd(id,133)<.81) {
+      roof.style='slate';
+      roof.hex=[0x414753,0x53545a,0x605d5a,0x474b4f][Math.floor(rnd(id,134)*4)];
+    }
+    // A deep, narrow parcel usually presents its eaves to the street.
+    const i=f._liege.front;
+    if (i>=0 && shape==='gable' && S.long<=18 && !f.ro && !Number.isFinite(f.rd)) {
+      const [x,z]=f.o[i], [a,b]=f.o[(i+1)%f.o.length];
+      const alongU=Math.abs((a-x)*S.ux+(b-z)*S.uz)>.707*Math.hypot(a-x,b-z);
+      roof.swap=alongU!==(S.L>=S.W);
+      if (!f.rh) roof.rise=Math.min(3.65,(roof.swap?S.long:S.short)*.37);
+    }
+  }
   return (f._roof = roof);
 }
 

@@ -35,7 +35,12 @@ const TRUST_PROXY = process.env.TRUST_PROXY !== '0';
 
 // The ws heartbeat below reaps dead sockets here, so the hub's own silence
 // and idle deadlines stay off (they exist for the Durable Object).
+let voteTimer;
 const hub = new Hub({ ...hubOptions(process.env), silenceMs: 0, idleMs: 0 }, {
+  onDay(day) {
+    clearTimeout(voteTimer);
+    if (day.poll) voteTimer = setTimeout(() => hub.room.day.expire(Date.now()), day.poll.until - Date.now()).unref();
+  },
   // a refused or killed socket gets one second to take its ERROR frame
   onHardClose(ws) {
     ws.on('error', () => {});

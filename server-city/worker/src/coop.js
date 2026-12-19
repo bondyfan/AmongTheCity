@@ -83,6 +83,8 @@ export class CoopRoom {
       // every accepted state blob goes into the attachment at once: the last
       // one before a quiet spell is exactly the one a wake must not lose
       onState: (c, state) => { trackPoint(this, c, state); this.attach(c, true); },
+      // Persist each vote and the resulting day together before broadcasting.
+      onDay: day => this.put('day', day),
       onSnap: () => { this.dirty.snap = true; },
       onMeta: () => { this.dirty.meta = true; },
     });
@@ -108,6 +110,7 @@ export class CoopRoom {
       this.hub.restore(conn, seat ? seat.ip : 'unknown', seat, now);
     }
 
+    room.day.restore(this.get('day'), now);
     this.meter = new Meter({ day: this.cfg.cycleDay, tailMs: this.cfg.tailMs, flushMs: this.cfg.flushMs })
       .load(this.get('budget'), now);
     this.acct = this.get('account');

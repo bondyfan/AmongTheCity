@@ -270,5 +270,5 @@ export async function admission(choice) {
     throw Error('Poslední místo není dostupné. Vyber prosím město.');
   if (validLook(result.character.look) !== result.character.look)
     throw Error('Model postavy se nepodařilo načíst. Otevři úpravu postavy.');
-  return { ...result, world: choice.world };
+  return { ...result, world: choice.world, dev: new URLSearchParams(location.search).has('devmode') };
 }

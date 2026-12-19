@@ -1,3 +1,4 @@
+import { WaterHistory } from './water/reflections.js';
 import { daylight, avenueSun } from './miru-material.js';
 import { climate } from './climate.js';
 // ---- Post-processing stack (AO + canopy shade + god rays + bloom + composite) ----
@@ -585,6 +586,10 @@ export class PostFX {
     const lamp = opts.lamps?.bake?.(r, camera) ?? null;
     r.setRenderTarget(this.rtScene);
     r.render(scene, camera);
+    if (opts.water?.userData.drawn || opts.sea?.userData.drawn) {
+      this.waterHistory ??= new WaterHistory();
+      this.waterHistory.capture(this, camera, opts.water, opts.sea);
+    }
 
     // ---- god rays: only worth a pass when a low sun is actually in front ----
     const rayK = opts.rays ? this._sunOnScreen(camera, opts.rays) : 0;
@@ -715,6 +720,7 @@ export class PostFX {
 
   dispose() {
     for (const rt of [this.rtScene, this.rtAO, this.rtA, this.rtB, this.rtRay]) rt.dispose();
+    this.waterHistory?.dispose();
     this.rtScene.depthTexture?.dispose();
   }
 }

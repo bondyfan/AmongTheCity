@@ -32,6 +32,9 @@ import { buildRadnice, radniceSolids } from './landmarks-radnice.js';
 import { buildBartolomej, buildZvestovani, buildJan, buildZvonice } from './landmarks-kostely.js';
 import { buildMlyny, buildSilo, buildMost, mlynySolids } from './landmarks-mlyny.js';
 import { isFragnee } from './liege/deck.js';
+import { CARRE } from './liege/carre.js';
+import { OUTREMEUSE } from './liege/monuments.js';
+import { PHOLIEN } from './liege/pholien.js';
 import { FRAGNEE } from './liege/fragnee.js';
 import { LIEGE_MODELS } from './liege/models.js';
 import { PORT_MODELS, HALL_CLEAR } from './landmarks-airports.js';
@@ -99,7 +102,7 @@ for (const l of LANDMARKS) if (l.hide) { l.build = NOTHING; l.solids = () => [];
  * exactly one chunk, whatever the order tiles arrived in. The kit's ground is
  * zero: heights are absolute.
  */
-export const EXTRAS = [...EXTRAS_OLD, ...EXTRAS_WIDE, FRAGNEE];
+export const EXTRAS = [...CARRE, ...EXTRAS_OLD, ...EXTRAS_WIDE, FRAGNEE, PHOLIEN, ...OUTREMEUSE];
 
 /** Dev and test switch: off, every footprint is a generic building again
  *  (the before half of a before/after measurement). Not a setting. */
@@ -285,7 +288,8 @@ export function inLandmark(buildings, x, z) {
 // Where a landmark with no footprint draws its own props: the tile's statue
 // props on Charles Bridge stand on the riverbed under the deck, and the Hus
 // monument is a 1.4 m stone in the furniture. Capsules [ax, az, bx, bz, r].
-const ZONES = [...ZONES_OLD, [3057.6,-143406,3227.4,-143460.8,11]];
+const ZONES = [...ZONES_OLD, [3330.7,-145687.3,3330.7,-145687.3,1],
+  [3740,-145778.9,3740,-145778.9,.85], [3345.2,-145697.1,3345.2,-145697.1,.38], [3057.6,-143406,3227.4,-143460.8,11]];
 const inCapsules = (list, x, z) => {
   if (!regionAt(x, z)) return false;
   for (const c of list) {

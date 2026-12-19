@@ -1,3 +1,5 @@
+import { paintMosane } from './liege/masonry.js';
+import { region } from './regions.js';
 import { WEATHER } from './weather-material.js';
 // ---- facadeatlas.js: the painted faces of the city, and their night ----
 // MAIN THREAD ONLY. This module owns the three things about a facade that need
@@ -741,7 +743,9 @@ export function facadeAtlas() {
     const X = cell.ci * CW, Y = cell.ri * CH;
     const c = cellCtx(g, m, X, Y, 1 + cell.ci + cell.ri * ATLAS_N);
     for (const ctx of [g, m]) { ctx.save(); ctx.beginPath(); ctx.rect(X, Y, CW, CH); ctx.clip(); }
-    PAINT[cell.fam](c, cell.role, cell.v);
+    if (cell.fam==='tenement' && region().id==='be-liege')
+      paintMosane(c,cell.role,cell.v,FAMILIES.tenement,winRect,window_,plaster);
+    else PAINT[cell.fam](c, cell.role, cell.v);
     g.restore(); m.restore();
   }
   // Fold the mask into alpha and flip the rows (a canvas is y-down, uv is y-up).

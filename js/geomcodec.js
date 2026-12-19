@@ -567,14 +567,6 @@ export function decode(payload, mats) {
       } else {
         o = new THREE.Mesh(geo, mat);
       }
-      // The water surface animates from a uniform ticked in onBeforeRender. A
-      // closure cannot cross a postMessage boundary, so it is re-attached here
-      // by material key — without it the river is a still lid.
-      if (node.mat === 'water' && mats.water?.uniforms?.uTime) {
-        o.onBeforeRender = () => {
-          mats.water.uniforms.uTime.value = performance.now() * 0.001;
-        };
-      }
     }
     placeNode(o, node);
     o.name = node.name;

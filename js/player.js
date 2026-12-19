@@ -1,7 +1,7 @@
 // ---- Player: on-foot movement, and the boarding/riding state machine ----
 // GTA-style third-person walking: WASD is CAMERA-relative (W always runs away
 // from the camera), the body eases its heading toward wherever you push, and
-// the world's collide() keeps you out of buildings and the Labe.
+// the world's collide() keeps you out of buildings. WaterPlay owns the shore.
 //
 // v6 replaces the old "mesh.visible = false" teleport-into-the-driver-seat
 // trick with a visible little state machine:
@@ -381,7 +381,7 @@ export class Player {
     // between "high enough that I'd have to step over it" and head height can
     // stop you. That is what lets you walk over a doorstep and a fallen slab
     // while a wall panel and a wardrobe still block.
-    const cOpts = this._c ??= { interior: true, yLo: 0, yHi: 0, aboveY: 0 };
+    const cOpts = this._c ??= { interior: true, yLo: 0, yHi: 0, aboveY: 0, waterEntry: true };
     const dist = this.speed * dt;
     if (dist > 0) {
       const steps = Math.max(1, Math.ceil(dist / (WALK.radius * 0.8)));

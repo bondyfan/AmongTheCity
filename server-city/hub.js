@@ -91,6 +91,7 @@ export class Hub {
     if (!this.room) {
       this.room = new Room(this.o.roomCode, 'coop', 1);
       const hk = this.hooks;
+      this.room.day.save = hk.onDay;
       this.room.onAuthority = (prev, next) => hk.onAuthority?.(prev, next);
     }
     return this.room;
@@ -175,14 +176,18 @@ export class Hub {
       case MSG.META:
         if (!conn.player && size <= LIMITS.meta && room.onMeta(conn.uid, m.patch)) this.hooks.onMeta?.(room.meta);
         break;
+      case MSG.PROPOSE:
+      case MSG.VOTE:
+        if (size <= 256) room.day.handle(conn, m, now);
+        break;
       // PONG echoes the client's own send stamp and adds the server's clock:
       // with t0 sent, `now` at the server and t1 received the client has a
       // complete NTP sample (worldclock.setEpoch keeps the lowest-rtt one).
       case MSG.PING:
-        sendObj(conn, { t: MSG.PONG, now: Date.now(),
+        sendObj(conn, { t: MSG.PONG, now: Date.now(), day: room.day.state,
           ...(Number.isFinite(m.ts) ? { ts: m.ts } : {}) });
         break;
-      case MSG.BYE: try { conn.close(1000, 'bye'); } catch {} break;
+      case MSG.BYE: this.kill(conn, now); try { conn.close(1000, 'bye'); } catch {} break;
       default: break;
     }
   }
@@ -254,6 +259,7 @@ export class Hub {
     conn.uid = uid;
     conn.room = room;
     conn.movedAt = now;
+    conn.dev = m.dev === true;
     room.add(uid, conn, prevState);
     this.hooks.onSeat?.(conn);
   }
@@ -272,6 +278,7 @@ export class Hub {
     if (!uid || room.players.has(uid)) return;
     conn.uid = uid;
     conn.room = room;
+    conn.dev = seat.dev === true;
     room.restore(uid, conn, seat.lastState ?? null, seat.joinedAt || now, !!seat.authority);
   }
 
@@ -295,6 +302,7 @@ export class Hub {
     if (conn.dead) return;
     conn.dead = true;
     conn.deadAt = now;
+    conn.room?.day.cancel();
     this.hooks.onKill?.(conn);
   }
 
@@ -321,6 +329,7 @@ export class Hub {
   deadline() {
     let t = 0;
     const take = (v) => { if (v > 0 && (!t || v < t)) t = v; };
+    take(this.room?.day.state.poll?.until);
     for (const c of this.conns) {
       if (c.dead) { take(c.deadAt + this.o.deadGraceMs); continue; }
       if (!c.room) take(c.openedAt + this.o.helloMs);
@@ -333,6 +342,7 @@ export class Hub {
   // Close whatever is past its deadline. Returns how many were closed.
   // `onDrop(conn)` hears about the dead ones taken off the books.
   expire(now = this.now(), onDrop = null) {
+    this.room?.day.expire(now);
     let n = 0;
     for (const c of [...this.conns]) {
       if (c.dead) {

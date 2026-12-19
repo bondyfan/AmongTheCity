@@ -76,7 +76,12 @@ let free = false, kept = {}, resync = () => {};
  *  aside for the session (kept in storage for the next one). */
 let shared = false;
 let savedClimate = null;
-export function climateSettings() { return shared ? {} : S; }
+let roomClimate = {};
+export function climateSettings() { return shared ? roomClimate : S; }
+export function setRoomSeason(season) {
+  roomClimate = { season };
+  if (shared) resync();
+}
 export function shareWorld() {
   shared = true;
   resetDevTime();
@@ -141,7 +146,7 @@ const el = (tag, cls, html) => {
 };
 
 
-export function initSettings(apply) {
+export function initSettings(apply, proposeDay) {
   load();
   document.head.appendChild(el('style', '', '')).textContent = SETTINGS_CSS;
 
@@ -193,7 +198,7 @@ export function initSettings(apply) {
     refreshers.push(() => {
       const field = row.lastChild;
       field.disabled = shared;
-      if (shared) field.value = 'auto';
+      if (shared) field.value = roomClimate[key] ?? 'auto';
       else if (key === 'season' && S.weather === 'snow') field.value = 'winter';
       field.title = shared ? 'Ve společné hře mají všichni stejné počasí.' : '';
     });
@@ -349,7 +354,7 @@ export function initSettings(apply) {
         syncUI();
       }
       apply(S, 'weather');
-    });
+    }, proposeDay, () => roomClimate.season);
     refreshers.push(devDay.refresh);
     const w = el('div', 'atc-set-grid');
     for (const [k, label, rungs] of WORLD_ROWS) {

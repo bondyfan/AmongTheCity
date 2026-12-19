@@ -50,6 +50,9 @@ export const MSG = {
   EVENT: 'event',   // { ev }      one-shot gameplay event (rocket boom / …)
   SNAP:  'snap',    // { snap }    world snapshot (only the room authority sends)
   META:  'meta',    // { patch }   room-meta patch
+  PROPOSE: 'dayPropose', // { serial, kind: 'time' | 'season', value }
+  VOTE: 'dayVote',       // { id, yes }
+  DAY: 'day',            // server only: { day, result }
   PING:  'ping',    // { }         heartbeat (server replies PONG)
   BYE:   'bye',     // { }         clean leave
 

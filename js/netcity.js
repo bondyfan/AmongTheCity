@@ -47,7 +47,7 @@ export const sameRegion = (o) => rgOf(o) === regionId();
 
 const MSG = {
   HELLO: 'hello', STATE: 'state', EVENT: 'event', SNAP: 'snap', META: 'meta',
-  PING: 'ping', BYE: 'bye',
+  PING: 'ping', BYE: 'bye', DAY: 'day',
   WELCOME: 'welcome', PEER: 'peer', ERROR: 'error', PONG: 'pong',
 };
 
@@ -105,9 +105,10 @@ export const CityNetWS = {
       this._ws = ws;
       const failTimer = setTimeout(() => { if (!settled) { settled = true; try { ws.close(); } catch {} reject(new Error('Server did not respond.')); } }, 8000);
 
-      ws.onopen = () => ws.send(JSON.stringify({ t: MSG.HELLO, uid: admission?.uid ?? this.uid(), want, code, mode, seed }));
+      ws.onopen = () => ws.send(JSON.stringify({ t: MSG.HELLO, uid: admission?.uid ?? this.uid(), want, code, mode, seed, dev: admission?.dev }));
 
       ws.onmessage = (e) => {
+        if (this._ws !== ws) return;
         let m; try { m = JSON.parse(e.data); } catch { return; }
         if (!settled && m.t === MSG.WELCOME) {
           if (admission && (m.uid !== admission.uid || m.world !== admission.world ||
@@ -128,6 +129,7 @@ export const CityNetWS = {
           // disagreement per car and 643 m at worst — i.e. "we don't see the
           // same cars" with no bug anywhere in the traffic code.
           this._syncClock(m.now);
+          this.onDay?.(m.day);
           this.code = m.code;
           this.role = m.role === 'authority' ? 'host' : 'guest';
           this.peers = new Set(Array.isArray(m.peers) ? m.peers : []);
@@ -169,6 +171,7 @@ export const CityNetWS = {
         }
         if (this._ws !== ws) return;    // a socket we already replaced
         this._ws = null;
+        this.onDay?.(null);
         const gone = [...this.peers];
         this.peers = new Set();
         this.partnerUid = null;
@@ -194,7 +197,11 @@ export const CityNetWS = {
       case MSG.STATE: this._handlers.peerState?.(m.from, m.state); break;
       case MSG.EVENT: if (sameRegion(m.ev)) this._handlers.event?.(m.ev); break;
       case MSG.SNAP:  this._handlers.snap?.(m.snap); break;
-      case MSG.PONG: this._syncClock(m.now, m.ts); break;
+      case MSG.DAY: this.onDay?.(m.day, m.result); break;
+      case MSG.PONG:
+        this._syncClock(m.now, m.ts);
+        if (m.day) this.onDay?.(m.day);
+        break;
       case MSG.PEER:
         if (m.event === 'join') { this.peers.add(m.uid); this.partnerUid ??= m.uid; }
         else if (m.event === 'leave') {
@@ -247,6 +254,9 @@ export const CityNetWS = {
   // Local protocol fixtures only. Production requires an account ticket.
   async joinShared() { return this.joinGame(SHARED_ROOM); },
 
+  proposeDay(serial, kind, value) { this._send({ t: 'dayPropose', serial, kind, value }); },
+  voteDay(id, yes) { this._send({ t: 'dayVote', id, yes }); },
+
   onMeta(fn) { this._handlers.meta = fn; },
   updateMeta(patch) { this._send({ t: MSG.META, patch }); return Promise.resolve(); },
 
@@ -283,6 +293,7 @@ export const CityNetWS = {
 
   leave() {
     this._left = true;
+    this.onDay?.(null);
     this._stopPing();
     this._send({ t: MSG.BYE });
     try { this._ws?.close(); } catch {}
@@ -753,6 +764,7 @@ class NetGame {
       wt: +(p.walkT % TAU).toFixed(2),
       veh: this._vehDesc(ctx),
       ...ctx.bikeRoom?.packet(p.bike),
+      ...ctx.waterPlay?.packet(),
       ...(_myName ? { nm: _myName } : {}),
       ...(_myLook ? { ap: _myLook } : {}),
       ...(RG() ? { rg: RG() } : {}),
@@ -866,7 +878,7 @@ class NetGame {
       } else r.cit.group.rotation.set(0, ph, 0);
       r.cit.group.visible = true;
 
-      if (ctx.bikeRoom?.pose(r, dt)) continue;
+      if (ctx.waterPlay?.pose(r, dt) || ctx.bikeRoom?.pose(r, dt)) continue;
       if (seated) {
         // citizen.js has had sitPose since the boarding work landed and the net
         // layer never called it, so every passenger rode bolt upright with his

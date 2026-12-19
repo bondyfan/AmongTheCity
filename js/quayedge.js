@@ -6,7 +6,7 @@
 // (onQuay, stampShaped, used by city.js, geo.js and meshes.js).
 // WORKER SAFE: plain arithmetic over the stamps.
 
-import { STAMP_REGIONS, CELL, regionList, applyStamp } from './terrainstamps.js';
+import { PRAGUE_REGION, CELL, regionList, applyStamp } from './terrainstamps.js';
 import { onWallFlight } from './quayflights.js';
 
 // ---- the drawn ground at a hard edge ------------------------------------------
@@ -33,7 +33,7 @@ const BACK_OFF = 0.15;        // m behind the face (a barrier is drawn 0.06 m th
 const _hard = { d: 0, x: 0, z: 0, nx: 0, nz: 0, s: 0 };
 // the nearest snapping hard edge within `reach` of (x, z) into _hard; false if none
 function nearestHard(x, z, reach) {
-  const R = STAMP_REGIONS[1];
+  const R = PRAGUE_REGION;
   const b = R.box;
   if (x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1) return false;
   const near = regionList(R, x, z);
@@ -84,7 +84,7 @@ const _snap = [0, 0, 0];
 export function quayGroundY(terrain, x, z) {
   const y = terrain.heightAt(x, z);
   if (!onWallFlight(x, z)) return y;
-  const near = regionList(STAMP_REGIONS[1], x, z);
+  const near = regionList(PRAGUE_REGION, x, z);
   if (near) for (const st of near) if (st.quayFloor) return applyStamp(st, x, z, y);
   return y;
 }
@@ -127,7 +127,7 @@ export function stampShaped(terrain, x, z) {
 }
 /** Inside the box of the Prague stamps (quays, ramps, stairs, Vyšehrad)? */
 export function inPragueStamps(x, z) {
-  const b = STAMP_REGIONS[1].box;
+  const b = PRAGUE_REGION.box;
   return x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1;
 }
 /**
@@ -137,7 +137,7 @@ export function inPragueStamps(x, z) {
  */
 export function onQuay(x, z) {
   if (!inPragueStamps(x, z)) return false;
-  const near = regionList(STAMP_REGIONS[1], x, z);
+  const near = regionList(PRAGUE_REGION, x, z);
   if (!near) return false;
   for (let i = 0; i < near.length; i++) {
     const st = near[i];

@@ -258,6 +258,8 @@ const VICTORIA = [makeStamp({
   prof:[[-38,0,0],[-13,0,1],[13,0,1],[38,0,0]], mode:'set',
 })];
 export const STAMP_REGIONS = [VICTORIA, PARDUBICE, PRAHA, ZEHUN, VOLEC, ...AIRPORTS].map((stamps) => indexRegion({ stamps, box: stampsBox(stamps) }));
+// Other regions can be added ahead of Prague without moving its quays.
+export const PRAGUE_REGION = STAMP_REGIONS.find(region => region.stamps === PRAHA);
 for (const st of QUAYS) st.quay = true;
 
 // Inside a region's box, the stamps that can have a say at a point, from a

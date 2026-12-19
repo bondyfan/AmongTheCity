@@ -5,6 +5,17 @@
 // follow the city HUD (slate blue) but the shapes (rounded opt rows, 2-col grid, ✕ in a
 // bordered square) mirror the Woods settings panel players are used to.
 export const SETTINGS_CSS = `
+.atc-vote[open] {
+  display: grid; place-items: center; padding: 14px; box-sizing: border-box;
+  width: 100%; height: 100%; max-width: none; max-height: none;
+  border: none; margin: 0; background: transparent;
+}
+.atc-vote::backdrop { background: rgba(5, 10, 20, .64); }
+.atc-vote strong { display: block; color: #ffbf6a; font-size: 22px; margin-top: 9px; }
+.atc-vote button { min-height: 40px; }
+.atc-vote .atc-pn-body { font-size: 15px; padding-top: 18px; user-select: text; }
+.atc-vote .atc-pn-sub { font-variant-numeric: tabular-nums; }
+#atc-dev-day [hidden] { display: none; }
 /* ---- tabs ---- */
 .atc-set-tabs {
   display: flex; gap: 4px; padding: 0 14px; border-bottom: 1px solid #2a3550;
@@ -31,7 +42,8 @@ export const SETTINGS_CSS = `
 #atc-dev-day .day-fields select { font: 600 16px ui-monospace, monospace; }
 #atc-dev-day button { font-weight: bold; min-height: 32px; white-space: nowrap; }
 #atc-dev-day button:disabled { opacity: .5; cursor: default; }
-#atc-dev-day .day-controls button:first-of-type:not(:disabled) {
+#atc-dev-day .day-controls button:first-of-type:not(:disabled),
+#atc-dev-day[data-mode="shared"] .day-controls button {
   color: #111a27; background: #ffb454; border-color: #ffb454;
 }
 #atc-dev-day .atc-set-note { margin: 0 auto 0 2px; opacity: .8; }

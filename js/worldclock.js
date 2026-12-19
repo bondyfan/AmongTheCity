@@ -121,6 +121,7 @@ export function setEpoch(serverNowMs, rttMs = null) {
   _reanchor(t); _slew(t);
 
   if (serverNowMs == null || !Number.isFinite(serverNowMs)) {
+    roomClock = null;
     _offsetMs = _targetMs = 0; _bestRtt = Infinity; _synced = false;
     return 0;
   }
@@ -193,6 +194,10 @@ export function worldT() {
 // touched, so signals and timetables keep their shared phase underneath.
 // A number 0..1 holds that hour; null gives the day back to the world clock.
 let _todOverride = null;
+let roomClock = null;
+// Rebase the sun and HUD at the instant of approval. Leave network timestamps,
+// physics and traffic schedules on their original monotonic clock.
+export function setRoomClock(clock) { roomClock = clock ?? null; }
 export function overrideTod(tod01) {
   _todOverride = Number.isFinite(tod01) ? tod01 - Math.floor(tod01) : null;
   if (_todOverride !== null) resetDevTime();
@@ -222,7 +227,9 @@ export function automaticTod() {
   if (_todOverride !== null) return _todOverride;
   // todShift: the live region's time zone against the Czech one the shared
   // clock reads (js/regions.js). Victoria is three hours ahead; zero at home.
-  const d = START_TOD + todShift() + worldT() / DAY_LENGTH;
+  const d = todShift() + (_synced && roomClock
+    ? roomClock.minute / 1440 + (nowMs() - roomClock.at) / (DAY_LENGTH * 1000)
+    : START_TOD + worldT() / DAY_LENGTH);
   return d - Math.floor(d);   // frac(), correct for negative d (pre-epoch)
 }
 
@@ -274,6 +281,7 @@ export function offsetMs() { return _offsetMs; }
 
 // Test hook / hard reset — forget the server and re-anchor to this machine.
 export function resetClock() {
+  roomClock = null;
   resetDevTime();
   _monoAnchor = mono();
   _wallAnchor = Date.now();

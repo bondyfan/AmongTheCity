@@ -3,6 +3,10 @@ import { islandTree, islandPlants, gardenTrees, shoreGrove } from './mahe/garden
 import { vergeUV } from './vergefinish.js';
 import { vergeWorks, roadClear } from './mahe/edges.js';
 import { region } from './regions.js';
+import { PUITS_DETAIL } from './liege/puits.js';
+import { shopEdges, inOutremeuse } from './liege/streets.js';
+import { rail as liegeRail } from './liege/details.js';
+const LIEGE = region().id === 'be-liege';
 const MAHE = region().id === 'mahe';
 // ---- Chunk mesh factory: the city's look, one merged mesh at a time ----
 // buildChunkMeshes() turns one 120 m cell of the Pardubice data into as few
@@ -74,6 +78,7 @@ import { wallTone } from './roofdata.js';
 import { facadeAtlas, buildFacadeMaterial, facadeNight } from './facadeatlas.js';
 import { landmarkOf, LandmarkBatch, landmarkBarrier, landmarkClear, SWITCH as LANDMARK_SWITCH } from './landmarks.js';
 import { landmarkExtras, landmarkBridge, inLandmark } from './landmarks.js';
+import { atPotPortal } from './liege/carre-site.js';
 import { landmarkMaterial, landmarkNight } from './landmarksmat.js';
 import { farTemplate, FAR_BOUND_PAD, farBoundPad, treeSpec, treeMatrices, crownColor, mappedTree } from './treeshapes.js';
 import { farTreeMaterials } from './treeshader.js';
@@ -81,7 +86,10 @@ import { treePitsInto } from './treepits.js';
 import { fitTree, TREE_BORDER } from './tree-clearance.js';
 import { riverLevelAt, isPooled, isCulvert } from './riverpools.js';
 import { quayPiece, balustradeInto, embankmentNear, QUAY_MIN } from './quaywall.js';
-import { refineNearWeirs, paintFlow, weirSillsInto } from './weirs.js';
+import { makeWaterMaterial } from './water/inland.js';
+import { paintSurface, FLOW_REACH } from './water/field.js';
+import { dryGroundRects } from './water/banks.js';
+import { refineNearWeirs, weirSillsInto } from './weirs.js';
 import { quaySnap, quayGroundY, GRID_SNAP, stampShaped } from './quayedge.js';
 import { nearestSeg, roadSegs } from './roadsegments.js';
 import { roadCorr, railCorr, floorOf, vergeFaced, kerbedAt, vergeFacesInto, railShouldersInto, edgeNear, shapesGround } from './batter.js';
@@ -100,7 +108,7 @@ import { onMiru } from './miru.js';
 import { mwPainted, motorwayPaint } from './mwpaint.js';
 import { cwOf, osmBarrierReplaced, mwPierStations, BRIDGE_KERB as MW_BRIDGE_KERB, BRIDGE_IN as MW_BRIDGE_IN } from './mwplan.js';
 import { motorwayDressInto } from './mwdress.js';
-import { bridgeParapet, roadsideLevel, wallRoads } from './mwroadside.js';
+import { bridgeFenceSpans, bridgeParapet, roadsideLevel, wallRoads } from './mwroadside.js';
 import { motorwayTallInto } from './mwtall.js';
 import { endsIndex } from './lanes.js';
 import { motorwayVerge, cutRects } from './mwground.js';
@@ -170,233 +178,6 @@ function hashStr(s) {
   let h = 9;
   for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 387420489);
   return h >>> 0;
-}
-
-function makeWaterMaterial() {
-  // Water is deliberately its own draw call. A vertex-coloured Lambert patch
-  // can only ever read as blue asphalt; this surface has moving geometry,
-  // two crossing ripple scales, view-angle reflection and a tight sun glint.
-  return new THREE.ShaderMaterial({
-    // ShaderMaterial does not inject the standard fog uniforms merely because
-    // `fog: true` is set. WebGLRenderer nevertheless tries to refresh them,
-    // so omitting this block crashes on uniforms.fogColor.value before the
-    // first water frame can render.
-    uniforms: THREE.UniformsUtils.merge([
-      THREE.UniformsLib.fog,
-      {
-        uTime: { value: 0 },
-        // Water shows almost no colour of its own — it shows the sky, the sun
-        // and how dark it is. The first version of this shader was handed none
-        // of those: a constant sun direction and constant blues, so the river
-        // lay there at midnight glowing the same turquoise it had at noon, with
-        // a sun glint on it that no sun in the sky could account for. sky.js
-        // already publishes exactly what is needed (sky.sunDir, sky.nightK) and
-        // clouds.js already reads it; main.js now feeds it here too.
-        uSun: { value: new THREE.Vector3(-0.38, 0.82, -0.27) },
-        uNight: { value: 0 },
-        uSky: { value: new THREE.Color(0x9fb6cc) },
-        // The sky's prefiltered reflection map, the same texture every PBR
-        // material in the scene reflects (envmap.js, scene.environment). It
-        // arrives late: SkyEnv.bindWater() sets this and the three CUBEUV
-        // defines after the first bake, and until then the shader below
-        // compiles without ENVMAP_TYPE_CUBE_UV and reflects flat uSky.
-        envMap: { value: null },
-      },
-    ]),
-    fog: true,
-    side: THREE.DoubleSide,
-    // the colour attribute is not a colour here: weirs.js paintFlow packs the
-    // downstream direction into r, g and the weir foam into b
-    vertexColors: true,
-    vertexShader: `
-      uniform float uTime;
-      varying vec3 vWorld;
-      varying vec3 vWaveNormal;
-      varying vec3 vFlow;
-      #include <fog_pars_vertex>
-
-      void main() {
-        vec4 baseWorld = modelMatrix * vec4(position, 1.0);
-        vec3 p = position;
-        float t = uTime;
-        // World coordinates keep the phase continuous across 120 m chunks.
-        // Local coordinates would restart every tile and draw a visible seam
-        // down the middle of a river.
-        //
-        // A RIVER IS NOT AN OCEAN. This field used to run at 12.7 cm amplitude
-        // over 45–55 m wavelengths, which on a 40 m wide river means the whole
-        // surface heaves as one body: Atlantic swell in Pardubice. Shortening
-        // the wavelength here cannot fix it either — the water mesh is
-        // tessellated at 8 m, so nothing under about a 16 m wavelength survives
-        // being sampled at the vertices and it would only alias. So the
-        // geometry keeps a slow shallow breath, 1.8 cm at the crest, and every
-        // ripple you can actually see is done per-pixel below, where the
-        // resolution to carry it exists.
-        float a = baseWorld.x * 0.115 + baseWorld.z * 0.071 + t * 0.55;
-        float b = baseWorld.x * -0.047 + baseWorld.z * 0.132 - t * 0.41;
-        p.y += sin(a) * 0.011 + sin(b) * 0.007;
-
-        float dx = cos(a) * 0.011 * 0.115 + cos(b) * 0.007 * -0.047;
-        float dz = cos(a) * 0.011 * 0.071 + cos(b) * 0.007 * 0.132;
-        vWaveNormal = normalize(mat3(modelMatrix) * vec3(-dx, 1.0, -dz));
-
-        #ifdef USE_COLOR
-          vFlow = vec3(color.rg * 2.0 - 1.0, color.b);
-        #else
-          vFlow = vec3(0.0);
-        #endif
-        vec4 world = modelMatrix * vec4(p, 1.0);
-        vWorld = world.xyz;
-        vec4 mvPosition = viewMatrix * world;
-        gl_Position = projectionMatrix * mvPosition;
-        #include <fog_vertex>
-      }
-    `,
-    fragmentShader: `
-      uniform float uTime;
-      uniform vec3 uSun;
-      uniform float uNight;
-      uniform vec3 uSky;
-      varying vec3 vWorld;
-      varying vec3 vWaveNormal;
-      varying vec3 vFlow;
-      #include <fog_pars_fragment>
-      #ifdef ENVMAP_TYPE_CUBE_UV
-        uniform sampler2D envMap;
-      #endif
-      #include <cube_uv_reflection_fragment>
-
-      // The ripples, per PIXEL, and SMALL. This used to be three crossing
-      // wavelets of 7 m, 5.5 m and 2.8 m with a slope of 4 % each: on the
-      // Vltava, seen from Charles Bridge, that is a sea swell rolling under the
-      // arches. A river in a town is a mirror broken by fine ripples: catspaws
-      // a metre or less across, drifting downstream, in patches where a breeze
-      // touches the surface and glassy in between. Only the SLOPE is wanted, so
-      // the analytic derivative goes straight into the normal; each octave fades
-      // out once a pixel covers its wavelength (it would only alias).
-      float hash21(vec2 q) { return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453); }
-      float vnoise(vec2 q) {
-        vec2 i = floor(q), f = fract(q);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
-                   mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x), u.y);
-      }
-      vec2 wavelet(vec2 p, vec2 k, float w, float a, float px) {
-        float lam = 6.2832 / length(k);
-        float fade = 1.0 - smoothstep(lam * 0.35, lam * 1.1, px);
-        return cos(dot(p, k) + w) * a * k * fade;
-      }
-      vec3 rippleNormal(vec2 p, vec2 flow, float t, float px) {
-        // drift: ripples ride the current (0.35 m/s, a pooled Vltava's pace)
-        vec2 q = p - flow * t * 0.35;
-        // patches of breeze and glassy calm, drifting with the water
-        float gust = smoothstep(0.25, 0.85, vnoise(q * 0.045 + vec2(t * 0.02, -t * 0.015)));
-        float amp = 0.35 + 0.65 * gust;
-        // 2.9 m, 2.1 m, 1.2 m and 0.7 m; the fifth is a long slow undulation
-        // that is NOT a swell: 1 cm over 9.5 m, just enough to bend
-        // reflections the way a current does
-        vec2 k1 = vec2(1.9, 1.1);
-        vec2 k2 = vec2(-1.4, 2.6);
-        vec2 k3 = vec2(4.3, -3.1);
-        vec2 k4 = vec2(-6.8, -5.2);
-        vec2 k5 = vec2(0.52, 0.41);
-        vec2 d = vec2(0.0);
-        d += wavelet(q, k1, t * 2.1, 0.0060, px);
-        d += wavelet(q, k2, -t * 2.6, 0.0042, px);
-        d += wavelet(q, k3, t * 3.9 + sin(q.x * 0.7) * 0.8, 0.0019, px);
-        d += wavelet(q, k4, t * 5.1, 0.0011, px);
-        d += wavelet(q, k5, t * 0.6, 0.010, px);
-        return vec3(-d.x * amp, 1.0, -d.y * amp);
-      }
-
-      void main() {
-        vec3 base = normalize(gl_FrontFacing ? vWaveNormal : -vWaveNormal);
-        float px = max(length(fwidth(vWorld.xz)), 1e-3);
-        vec3 rip = rippleNormal(vWorld.xz, vFlow.xy, uTime, px);
-        vec3 n = normalize(base + vec3(rip.x, 0.0, rip.z));
-        vec3 viewDir = normalize(cameraPosition - vWorld);
-
-        float fresnel = pow(1.0 - max(dot(n, viewDir), 0.0), 5.0);
-        // A lowland Czech river is green-brown and it is MURKY. The turquoise
-        // this used to be belongs to eighteen metres of clear tropical water
-        // over white sand, and it read as a lit sign rather than a river.
-        float bands = sin(vWorld.x * 0.061 + vWorld.z * 0.043 + uTime * 0.31)
-          * sin(vWorld.x * -0.037 + vWorld.z * 0.052 - uTime * 0.22);
-        // (and greener-browner still: the Vltava carries peat from the Šumava)
-        vec3 deep = vec3(0.020, 0.026, 0.019);
-        vec3 body = vec3(0.056, 0.071, 0.048);
-        vec3 colour = mix(deep, body, 0.55 + bands * 0.14);
-
-        // EVERYTHING water shows is borrowed. Its own body darkens with the
-        // day, and what it reflects is the sky's real colour this minute — so
-        // it goes orange at sunset and near-black at midnight for free, instead
-        // of holding one hardcoded blue around the clock.
-        float day = 1.0 - uNight;
-        colour *= 0.055 + 0.945 * day;
-        // WHAT THE SURFACE MIRRORS. This used to be one flat colour (the fog's),
-        // and because a flat colour taken to the physical limit turns a wide
-        // river into a sheet of pale concrete, the reflection was held at 55 %.
-        // It now looks the mirrored ray up in the sky's own reflection map: pale
-        // at the far bank where the ray grazes the horizon, deep blue under
-        // your feet, the sunset band lying across it in the evening, the cloud
-        // deck broken up by the ripples. With something real to reflect, the
-        // Fresnel term can run close to what water actually does.
-        vec3 refl = reflect(-viewDir, n);
-        // a ripple can tip the mirrored ray below the horizon, where the map
-        // holds the ground tone; water facing itself shows sky, so fold it up
-        refl.y = abs(refl.y) + 0.02;
-        #ifdef ENVMAP_TYPE_CUBE_UV
-          vec3 skyRefl = textureCubeUV(envMap, normalize(refl), 0.16).rgb;
-        #else
-          vec3 skyRefl = uSky;
-        #endif
-        // THE BANKS IN THE WATER. A ray that leaves the surface almost level
-        // does not reach the sky at all: it hits the far bank, its trees and
-        // its houses. Reflecting the pale horizon there instead is what made
-        // the far shore dissolve into one white haze with the river. There is
-        // no mirror pass, so the low band reflects a dim shore tone (the sky's
-        // own colour, darkened and greened, so it follows the time of day).
-        vec3 shore = skyRefl * vec3(0.30, 0.34, 0.28);
-        skyRefl = mix(shore, skyRefl, smoothstep(0.035, 0.20, refl.y));
-        colour = mix(colour, skyRefl, clamp(0.03 + fresnel * 0.97, 0.0, 0.88));
-
-        // the sun, and only while there is one above the horizon
-        float above = clamp(uSun.y * 5.0, 0.0, 1.0);
-        vec3 halfDir = normalize(uSun + viewDir);
-        float glint = pow(max(dot(n, halfDir), 0.0), 140.0) * 0.95
-          + pow(max(dot(n, halfDir), 0.0), 30.0) * 0.05;
-        colour += vec3(1.0, 0.93, 0.74) * glint * above;
-        colour += vec3(0.022, 0.032, 0.027) * max(dot(n, uSun), 0.0) * above;
-
-        // white water below a weir: churned foam, broken into flecks that
-        // stream away downstream, lit by the sky (dim at night)
-        if (vFlow.z > 0.01) {
-          vec2 q = vWorld.xz - vFlow.xy * uTime * 1.1;
-          float fleck = vnoise(q * 1.7) * 0.6 + vnoise(q * 4.3 + 7.0) * 0.4;
-          float cover = smoothstep(0.75 - 0.75 * vFlow.z, 0.95 - 0.6 * vFlow.z, fleck);
-          // far off the flecks are smaller than a pixel: show their average,
-          // so the weir still reads as a white line from the next bridge
-          cover = mix(cover, smoothstep(0.1, 0.8, vFlow.z), smoothstep(0.25, 1.2, px));
-          cover *= smoothstep(0.0, 0.2, vFlow.z);
-          vec3 foamCol = vec3(0.80, 0.82, 0.80) * (0.06 + 0.94 * day) + uSky * 0.08;
-          colour = mix(colour, foamCol, cover * 0.92);
-        }
-
-        // and at night the moon does the same trick, faintly, from the other
-        // side of the sky — the one thing that should still catch the eye on
-        // black water
-        vec3 moonDir = normalize(vec3(-uSun.x, abs(uSun.y) + 0.22, -uSun.z));
-        vec3 moonHalf = normalize(moonDir + viewDir);
-        colour += vec3(0.40, 0.46, 0.60)
-          * pow(max(dot(n, moonHalf), 0.0), 110.0) * 0.30 * uNight;
-
-        gl_FragColor = vec4(colour, 1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-        #include <fog_fragment>
-      }
-    `,
-  });
 }
 
 export function makeMaterials() {
@@ -1345,6 +1126,7 @@ function waterSamples(f, terrain) {
  * body's own centre.
  */
 const _wsHit = [];       // scratch: sample offsets in reach of one query
+export { waterLevelAt, clipRingToRect };
 function waterLevelAt(f, x, z, terrain) {
   if (!terrain) return WATER_Y;
   // the Prague Vltava is a staircase of weir-held pools, authored (riverpools.js)
@@ -1422,7 +1204,12 @@ function skirtRing(sink, ring, key, inward, r, g, b, terrain, wyAt, quayRoads, f
         const t0 = Math.max(terrain.heightAt(p0x, p0z) + BANK_TOP, wy + 0.05);
         const t1 = Math.max(terrain.heightAt(p1x, p1z) + BANK_TOP, wy + 0.05);
         // a pooled Prague body's high bank is a built quay (quaywall.js)
-        if (quayRoads && Math.max(t0, t1) - wy > QUAY_MIN) {
+        if (LIEGE && ring.length>30 && inOutremeuse(p0x,p0z)) {
+          sink.at(SURF.paving);
+          quayPiece(sink,p0x,p0z,p1x,p1z,t0,t1,wy,fx,fz,false);
+          if (fine) liegeRail(sink,p0x,p0z,p1x,p1z,t0+.12,t1+.12,false);
+          sink.at(SURF.dirt);
+        } else if (quayRoads && Math.max(t0, t1) - wy > QUAY_MIN) {
           const par = embankmentNear(quayRoads, (p0x + p1x) / 2, (p0z + p1z) / 2,
             Math.max(t0, t1), (x, z) => terrain.heightAt(x, z));
           sink.at(SURF.paving);
@@ -1479,15 +1266,26 @@ function wwBuckets(city) {
   return m;
 }
 
-/** The waterways one chunk draws — the same bucket the builder reads, so a
- *  worker handed only these gets the identical trench. */
-export function waterwaysIn(city, key) { return wwBuckets(city).get(key) ?? null; }
+// Workers need the nearby channel axes even if a wide river's centre
+// lies outside this cell. Trenches still use only their exact bucket.
+export function waterwaysIn(city, key) {
+  const buckets = wwBuckets(city);
+  if (!city.chunkIndex.get(key)?.water?.length) return buckets.get(key) ?? null;
+  const [x,z] = key.split(',').map(Number);
+  const reach = Math.ceil(FLOW_REACH / CHUNK);
+  const lines = new Set(buckets.get(key));
+  for (let i = x-reach; i <= x+reach; i++) for (let j = z-reach; j <= z+reach; j++) {
+    const nearby = buckets.get(i + ',' + j);
+    if (nearby) for (const w of nearby) lines.add(w);
+  }
+  return [...lines];
+}
 
 // One continuous in-chunk piece of a waterway trench: hole ring for the
 // ground carve, sunken surface, and bank walls facing the centreline. End
 // caps only where the stream truly begins/ends — chunk-border cuts stay open
 // so the neighbour's piece continues seamlessly.
-function emitTrench(sink, water, holes, run, hw, x0, z0, x1, z1, kr, kg, kb, cap1, terrain) {
+function emitTrench(sink, water, holes, run, hw, x0, z0, x1, z1, kr, kg, kb, cap1, terrain, stream) {
   const n = run.length, ring = [];
   for (let i = 0; i < n; i++) ring.push([run[i].x + run[i].px * hw, run[i].z + run[i].pz * hw]);
   for (let i = n - 1; i >= 0; i--) ring.push([run[i].x - run[i].px * hw, run[i].z - run[i].pz * hw]);
@@ -1501,7 +1299,7 @@ function emitTrench(sink, water, holes, run, hw, x0, z0, x1, z1, kr, kg, kb, cap
     // it crosses, which drape() produces for free — and which is what lets a
     // brook descend a hillside instead of pooling at one absolute height.
     const g = drape(terrainTess(shapePoly(clip, null, -TRENCH_D, COLORS.water), 8), terrain);
-    if (g) water.push(g);
+    if (g) water.push(paintSurface(g, null, null, [], x0, z0, CHUNK, stream));
   }
   for (let i = 0; i < n - 1; i++) {
     const a = run[i], b = run[i + 1], fx = -(a.px + b.px), fz = -(a.pz + b.pz);
@@ -1534,7 +1332,7 @@ function trenchInto(sink, water, holes, f, cell, x0, z0, x1, z1, kr, kg, kb, ter
   const hw = Math.max(0.5, (f.w ?? 2) / 2);
   let run = null;
   const flush = (cap1) => {
-    if (run && run.length > 1) emitTrench(sink, water, holes, run, hw, x0, z0, x1, z1, kr, kg, kb, cap1, terrain);
+    if (run && run.length > 1) emitTrench(sink, water, holes, run, hw, x0, z0, x1, z1, kr, kg, kb, cap1, terrain, f);
     run = null;
   };
   for (let i = 0; i < q.length - 1; i++) {
@@ -2361,9 +2159,12 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
     return gy === null ? terrain.heightAt(x, z) : gy;
   };
   const cleared = airPavement(f);
-  const surf = cleared ? SURF.asphalt : surfOfRoad(f);
+  // The short approach to the roundabout has its own kerbs and crosswalk.
+  const puits = LIEGE && f.d && f.n==='Rue Puits-en-Sock' && !f.br && hw>=4 && len>15;
+  const setts = LIEGE && (f.n==='Place du Congrès' || f.n==='Rue Roture');
+  const surf = setts ? SURF.cobble : cleared ? SURF.asphalt : surfOfRoad(f);
   sink.at(surf);
-  _c.setHex(COLORS.road[f.t] ?? COLORS.road.residential);
+  _c.setHex(setts ? 0x918e86 : COLORS.road[f.t] ?? COLORS.road.residential);
   const cr = _c.r, cg = _c.g, cb = _c.b;
   _c.setHex(RAILING_COL);
   const lr = _c.r, lg = _c.g, lb = _c.b;
@@ -2590,6 +2391,37 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
       ln[o] = uL; ln[o + 1] = v0; ln[o + 2] = uL; ln[o + 3] = v1; ln[o + 4] = uR; ln[o + 5] = v1;
       ln[o + 6] = uL; ln[o + 7] = v0; ln[o + 8] = uR; ln[o + 9] = v1; ln[o + 10] = uR; ln[o + 11] = v0;
     }
+    if (puits) {
+      // Flush gutters and the white parking strip follow the same chords as
+      // the asphalt. No new raised collision or change to the driving lanes.
+      const end = i === q.length-2 && Math.hypot(bx-3334.6,bz+145698.5)<.15;
+      const strip = (a,b,lift,r,g,bv) => {
+        if (end) {
+          const c = Math.sign(a)*hw;
+          sink.triFacing(ax+pax*a,y0+lift,az+paz*a,bx+pbx*c,y1+lift,bz+pbz*c,
+            ax+pax*b,y0+lift,az+paz*b,0,1,0,r,g,bv);
+          return;
+        }
+        paintQuad(sink,
+          ax+pax*a,y0+lift,az+paz*a,bx+pbx*a,y1+lift,bz+pbz*a,
+          bx+pbx*b,y1+lift,bz+pbz*b,ax+pax*b,y0+lift,az+paz*b,r,g,bv);
+      };
+      for (const side of [-1,1]) {
+        // A single one-way lane. The broad pavement is on the Roture
+        // side, opposite the marked parking bays.
+        const kerb=hw-(side>0 ? 1.48 : .82);
+        sink.at(SURF.paving);
+        strip(hw*side,(kerb+.18)*side,.036,.52,.47,.42);
+        sink.at(SURF.concrete);
+        strip((kerb+.18)*side,kerb*side,.036,.63,.61,.57);
+        strip(kerb*side,(kerb-.12)*side,.023,.14,.13,.12);
+      }
+      if(along[i]>4 && along[i+1]<len-4) {
+        sink.at(SURF.paint);
+        strip(-2.31,-2.21,.028,.76,.73,.62);
+      }
+      sink.at(surf);
+    }
     // A footway lifted onto a kerbed street's level is a slab standing over
     // the ground beside it: give it its two edges, or it is a sheet of paving
     // hovering a hand above the grass.
@@ -2670,6 +2502,10 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
           sink.quad(IX0, k0, IZ0, X0, k0, Z0, X1, k1, Z1, IX1, k1, IZ1, KERB_R * 1.08, KERB_G * 1.08, KERB_B * 1.08);
           sink.quad(IX1, k1, IZ1, X1, k1, Z1, X0, k0, Z0, IX0, k0, IZ0, KERB_R * 1.08, KERB_G * 1.08, KERB_B * 1.08);
           sink.at(surf);
+          continue;
+        }
+        if (LIEGE && inOutremeuse(X0,Z0) && f.d) {
+          liegeRail(sink,X0,Z0,X1,Z1,y0,y1,true);
           continue;
         }
         sink.quad(X0, t0, Z0, X1, t1, Z1, X1, y1, Z1, X0, y0, Z0, pr, pg, pb);
@@ -3883,6 +3719,12 @@ export function buildingWallHex(f) {
   // of the country is just "residential". classify() runs first on purpose: it
   // may stamp f.c (novostavby, offices), and an explicit colour always wins.
   const typ = typologyOf(f, classify(f));
+  if (LIEGE && f.t==='church' && inOutremeuse(...f.o[0]) && !f.c) return (f._wallHex=0x9d6652);
+  if (f._liege && !f.c && typ==='tenement') {
+    // Coloured brick and pale limestone are painted together in the atlas.
+    const tint=[0xfff9ef,0xf2e5d7,0xf8f5f0,0xe6dace];
+    return (f._wallHex = f._liege.variant===3 ? f._liege.color : tint[f._id%4]);
+  }
   const pal = TYPO_WALLS[typ] ?? BUILDING_PALETTES[f.t] ?? BUILDING_PALETTES.default;
   // ...then what the wall is MADE of where a mapper wrote it down (the tile's
   // `bm`: brick, concrete, glass, wood, stone, metal), and only then the palette.
@@ -4095,8 +3937,8 @@ function brandSignage(f, y0, top, brand, cell, trim, sign, marks, sH = 0, over =
   // Under the parapet on a shed; over the ground floor when the shop is only
   // the bottom of a taller building (typology.signBand, shared with pieces.js).
   const { H, yT, yB } = signBand(y0, top, sH, over);
-  for (const e of edges.slice(0, over ? 1 : 2)) {
-    if (e.L < 8 || f._pw?.[e.i]) continue;
+  for (const e of shopEdges(edges,f._liege?.front,over)) {
+    if (f._pw?.[e.i]) continue;
     const [ax, az] = ring[e.i], [bx, bz] = ring[(e.i + 1) % ring.length];
     const ux = (bx - ax) / e.L, uz = (bz - az) / e.L;
     const nx = sgn * uz, nz = -sgn * ux;   // outward, entranceOf's convention
@@ -4197,7 +4039,7 @@ function buildingInto(f, geos, sink, facades, cell, trim, sign, marks, terrain, 
   // nothing written on it.
   const use = classify(f);
   const brand = signBrandOf(f, use);
-  _c.setHex(buildingWallHex(f));
+  _c.setHex(!facades && f._liege && !f.c && !brandOf(f) ? f._liege.color : buildingWallHex(f));
   const wr = _c.r, wg = _c.g, wb = _c.b;
   // What it is BUILT like decides the roof: clay or concrete tile on a pitched
   // house, felt or gravel on a flat block, each in its own colour off a Czech
@@ -4277,7 +4119,7 @@ function buildingInto(f, geos, sink, facades, cell, trim, sign, marks, terrain, 
   // off, and the fascia/totem must match pieces.js regardless of the atlas
   if (brand?.sign !== undefined && sign && trim && marks)
     brandSignage(f, y0, top, brand, cell, trim, sign, marks,
-      Math.min(sp.sH, depth / sp.storeys), signOverGround(use, sp.storeys),
+      Math.min(sp.sH, depth / sp.storeys), f._liege ? sp.storeys>=2 : signOverGround(use, sp.storeys),
       !!brandOf(f) || use === 'supermarket' || use === 'mall');
   // The footing. A plain skirt in the wall colour, darkened, from the floor
   // down past the lowest ground the footprint touches — what a real building
@@ -4491,8 +4333,13 @@ export function buildBuildingsMesh(city, cx, cz, mats) {
     const lm = landmarkOf(f);
     if (lm) {
       (lmBatch ??= new LandmarkBatch()).add(lm, f, mats.terrain ? groundFor(f, mats.terrain) : 0, mats.terrain ?? null, cell.roads,
-        lm.store ? { cell, marks } : null);
+        lm.store || lm.wordmarks ? { cell, marks } : null);
       continue;
+    }
+    if (f._liege?.puits && !mats.shellLod && LANDMARK_SWITCH.on) {
+      const use=classify(f);
+      (lmBatch ??= new LandmarkBatch()).add(PUITS_DETAIL,f,groundFor(f,mats.terrain),mats.terrain,cell.roads,
+        {marks,brand:signBrandOf(f,use),sp:storeyPlan(f,use)});
     }
     if (hidden && hidden.has(f._id)) continue;   // now made of boxes instead
     if (small(f)) continue;
@@ -4502,7 +4349,7 @@ export function buildBuildingsMesh(city, cx, cz, mats) {
   // the landmarks with no footprint of their own (a monument, Charles Bridge):
   // whatever pieces of them this chunk owns
   for (const e of landmarkExtras(cx, cz, CHUNK))
-    (lmBatch ??= new LandmarkBatch()).extra(e, { key, cx, cz, roads: cell.roads, terrain: mats.terrain ?? null, chunkOf: chunkKey });
+    (lmBatch ??= new LandmarkBatch()).extra(e, { key, cx, cz, marks, buildings: cell.buildings, roads: cell.roads, terrain: mats.terrain ?? null, chunkOf: chunkKey });
   const pg = bSink.geo();
   if (pg) bGeos.push(pg);
   const lmGeo = lmBatch?.geo() ?? null;
@@ -5453,7 +5300,7 @@ function barrierInto(sink, f, grid, city, terrain = grid) {
   const r = _c.r, g = _c.g, b = _c.b;
   const balustrade = rasinovoParapet(f);
   const roads = f.k === 'noise' ? wallRoads(city, f) : null;
-  const spans = f.k === 'guard' ? wallRoads(city, f) : null;
+  const spans = f.k === 'guard' ? wallRoads(city, f) : bridgeFenceSpans(city, f);
   const base = (x, z, tx, tz) => roads?.size
     ? roadsideLevel(roads, x, z, tx, tz, grid) : terrain.heightAt(x, z);
   const mark = sink.mark();
@@ -6017,6 +5864,7 @@ function lampSpots(cell, key, x0, z0, x1, z1, terrain, city, raw = false) {
         // outside a shared surface means outside its lay-by too
         const o2 = ped ? off : off + bayAt(r, run + d, -side);
         const lx = px - dz * side * o2, lz = pz + dx * side * o2;
+        if (ped && atPotPortal(lx, lz)) continue;
         if (nearMapped(lx, lz) || lampInRoad(near, r, lx, lz, LAMP_CLEAR) || onPad(lx, lz) || inHouse(lx, lz) || inTram(lx, lz)) continue;
         if (decks.length && underDeck(lx, lz, levelBy(r, run + d, lx, lz), LANTERN_TALL)) continue;
         park.push([lx, lz, rnd(r._id, 40 + nth) * Math.PI * 2]);
@@ -6557,7 +6405,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
   const kr = _c.r, kg = _c.g, kb = _c.b;
   sink.at(SURF.dirt);                 // riverbanks and trench walls are earth
   const bankMark = sink.mark();
-  let quayRoads = null;                         // the 3x3 road list, for quay parapets
+  let quayRoads = null, bridges = null, axes = null;
   for (const f of cell.water) {
     if (!f.o || f.o.length < 3) continue;
     // WHERE THE WATER SITS. On a flat world every surface was WATER_Y, a metre
@@ -6584,8 +6432,10 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
         const a = surf.attributes.position.array;
         for (let i = 0; i < a.length; i += 3) a[i + 1] = wyAt(a[i], a[i + 2]);
         surf.attributes.position.needsUpdate = true;
-        paintFlow(surf, f).userData.flow = true;  // downstream drift and foam for the shader
-        water.push(surf);
+        quayRoads ??= nearRoads(city, cell, cx, cz);
+        bridges ??= quayRoads.filter(r => r.br);
+        axes ??= waterwaysIn(city, key);
+        water.push(paintSurface(surf, f, axes, bridges, x0, z0, CHUNK));
       }
       // islands are land: give them a lid just under the green-fill layer,
       // their outline already grows a skirt facing out into the water below
@@ -6618,6 +6468,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
     sink.at(SURF.dirt);
   }
   if (mats.terrain) sink.fixFrom(bankMark);   // bank skirts resolved absolutely
+  const firstTrench = holes.length;
   const ww = wwBuckets(city).get(key);
   if (ww) for (const f of ww) {
     trenchInto(sink, water, holes, f, cell, x0, z0, x1, z1, kr, kg, kb, mats.terrain);
@@ -6873,7 +6724,9 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
       // plates lean off the corridor bench on any cut slope exactly the same way
       // (never in a motorway's verge: the photo's pale shoulders and cuttings
       // read as paving there, js/mwground.js)
-      const gRects = mats.ground.rectsIn(x0, z0);
+      // Include narrow stream cuts as well as lakes, islands and rivers.
+      for (let i = firstTrench; i < holes.length; i++) wet.push({o: holes[i]});
+      const gRects = dryGroundRects(mats.ground.rectsIn(x0, z0), wet);
       for (const r of gRects.length ? cutRects(gRects, motorwayVerge(cell, cx, cz, city), cx, cz) : gRects) {
         yield;
         plates.push(r);
@@ -7045,12 +6898,8 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
     group.add(terraceMesh);
   }
   if (water.length) {
-    for (const g of water) if (!g.userData.flow) paintFlow(g, null);   // still water
     const waterMesh = new THREE.Mesh(mergeSurfaceGeometries(water), mats.water);
     waterMesh.receiveShadow = true;
-    waterMesh.onBeforeRender = () => {
-      mats.water.uniforms.uTime.value = performance.now() * 0.001;
-    };
     group.add(waterMesh);
   }
   if (flat.length) {

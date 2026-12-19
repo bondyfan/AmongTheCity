@@ -273,3 +273,21 @@ test('story, flight and server clocks take precedence and release without restor
   c.setEpoch(null);
   assert.equal(c.devTimeMode(), 'auto');
 });
+
+test('room time starts at approval, advances for late arrivals and leaves worldT alone', async () => {
+  const a = await client(), b = await client();
+  const now = Date.now();
+  const clock = { minute: 1439, at: now - 2500 };
+  for (const c of [a, b]) {
+    c.setEpoch(now);
+    const before = c.worldT();
+    c.setRoomClock(clock);
+    assert.ok(Math.abs(c.tod() * 1440 - 1.5) < 0.1);
+    assert.ok(Math.abs(c.worldT() - before) < 0.1);
+    c.setEpoch(now, 0);
+    assert.ok(Math.abs(c.skyTod() * 1440 - 1.5) < 0.1);
+    c.setEpoch(null);
+    c.setSoloTime(0.25);
+    assert.ok(Math.abs(c.tod() - 0.25) < 0.0001);
+  }
+});

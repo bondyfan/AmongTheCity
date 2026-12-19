@@ -1,6 +1,7 @@
 // Dev-only controls. Only the open Dev tab needs a ticking readout.
 import { devTimeMode, pauseDevTime, resetDevTime, setDevTime, tod } from './worldclock.js';
-import { region } from './regions.js';
+import { seasonNames } from './dayvote.js';
+import { region, todShift } from './regions.js';
 
 const pad = n => String(n).padStart(2, '0');
 const modes = {
@@ -8,7 +9,7 @@ const modes = {
   shared: 'Společná hra', script: 'Podle scénáře',
 };
 
-export function makeDevDay(el, rows, shared, apply) {
+export function makeDevDay(el, rows, shared, apply, propose, currentSeason) {
   const section = el('section');
   section.id = 'atc-dev-day';
   section.addEventListener('keydown', e => e.stopPropagation());
@@ -48,7 +49,21 @@ export function makeDevDay(el, rows, shared, apply) {
     apply(false);
   });
   const auto = button('Čas podle hry', () => { resetDevTime(); apply(false); });
-  controls.append(fields, pause, auto);
+  const sendTime = el('button', 'atc-set-act', 'Navrhnout čas');
+  sendTime.onclick = () => propose('time', Number(hours.value) * 60 + Number(minutes.value));
+  controls.append(fields, pause, auto, sendTime);
+
+  const seasons = el('div', 'atc-opt day-controls');
+  const season = el('select');
+  season.setAttribute('aria-label', 'Navrhované roční období');
+  for (const [value, name] of Object.entries(seasonNames)) {
+    const option = el('option', '', name);
+    option.value = value;
+    season.append(option);
+  }
+  const sendSeason = el('button', 'atc-set-act', 'Navrhnout období');
+  sendSeason.onclick = () => propose('season', season.value);
+  seasons.append(season, sendSeason);
 
   const grid = el('div', 'atc-set-grid');
   grid.append(...rows);
@@ -56,16 +71,23 @@ export function makeDevDay(el, rows, shared, apply) {
   const note = el('p', 'atc-set-note');
   const reset = button('Vše automaticky', () => { resetDevTime(); apply(true); });
   footer.append(note, reset);
-  section.append(heading, controls, grid, footer);
+  section.append(heading, controls, seasons, grid, footer);
 
+  let lastSeason;
   function refresh() {
     const mode = shared() ? 'shared' : devTimeMode();
-    const m = Math.floor(tod() * 1440 + 1e-6) % 1440;
+    const multi = mode === 'shared';
+    const local = tod() - (multi ? todShift() : 0);
+    const m = Math.floor((local + 1) * 1440 + 1e-6) % 1440;
+    if (multi && lastSeason !== currentSeason()) {
+      lastSeason = currentSeason();
+      season.value = lastSeason ?? 'auto';
+    }
     const h = pad(Math.floor(m / 60)), min = pad(m % 60);
     const time = h + ':' + min;
     if (clock.textContent !== time) clock.textContent = time;
     // Leave an open picker alone while the user is choosing a minute.
-    if (!fields.contains(document.activeElement)) {
+    if (multi ? section.dataset.mode !== mode : !fields.contains(document.activeElement)) {
       if (hours.value !== h) hours.value = h;
       if (minutes.value !== min) minutes.value = min;
     }
@@ -73,10 +95,12 @@ export function makeDevDay(el, rows, shared, apply) {
     section.dataset.mode = mode;
     status.textContent = modes[mode];
     pause.textContent = mode === 'paused' ? 'Spustit čas' : 'Zastavit čas';
-    hours.disabled = minutes.disabled = pause.disabled = mode === 'shared' || mode === 'script';
+    hours.disabled = minutes.disabled = pause.disabled = mode === 'script';
+    pause.hidden = auto.hidden = reset.hidden = grid.hidden = multi;
+    sendTime.hidden = seasons.hidden = !multi;
     auto.disabled = pause.disabled || mode === 'auto';
     reset.disabled = mode === 'shared';
-    note.textContent = mode === 'shared' ? 'Čas i počasí jsou společné pro všechny hráče.'
+    note.textContent = mode === 'shared' ? 'Čas je uveden pro Česko. Odesláním hlasuješ pro změnu. Ostatní mají 30 s na souhlas.'
       : mode === 'script' ? 'Čas teď řídí příběh nebo let.'
       : (region().czech || region().seasonal) ? 'Zastaví se jen denní čas. Změny platí pro tuto hru.'
       : 'Na Mahé se roční období nemění a místo sněhu prší.';
@@ -86,6 +110,10 @@ export function makeDevDay(el, rows, shared, apply) {
   function show(visible) {
     clearInterval(timer);
     if (!visible) return;
+    if (shared()) {
+      lastSeason = null;
+      delete section.dataset.mode;
+    }
     refresh();
     timer = setInterval(refresh, 200);
   }

@@ -13,9 +13,12 @@
 
 import { MSG, META_PATCHABLE, encode, freshMeta, isPlainPayload, isSnapPayload, sendObj, sendRaw } from './protocol.js';
 
+import { RoomDay } from './day.js';
+
 export class Room {
   constructor(code, mode, seed) {
     this.code = code;
+    this.day = new RoomDay(this);
     this.meta = freshMeta(mode, seed);
     this.players = new Map();     // uid -> { uid, ws, lastState, joinedAt }
     this.authorityUid = null;     // first player in, a seat for future world sync
@@ -53,6 +56,7 @@ export class Room {
   // who drops and comes back doesn't blink out of everyone's world for a tick.
   add(uid, ws, prevState = null) {
     this.lastActivity = Date.now();
+    this.day.cancel();
     this.players.set(uid, { uid, ws, lastState: prevState, joinedAt: Date.now() });
     if (!this.authorityUid) this.setAuthority(uid);    // first in holds the seat
     this.meta.state = 'playing';
@@ -75,7 +79,7 @@ export class Room {
       // anchors worldclock.setEpoch() to THIS number instead of its own.
       // Additive, so PROTOCOL_VERSION does not move and an old client that
       // ignores it is exactly as correct as it was yesterday.
-      now: Date.now(),
+      now: Date.now(), day: this.day.state,
       role: uid === this.authorityUid ? 'authority' : 'guest', meta: this.meta,
       peers: others.map((p) => p.uid),
       // avatars on frame one instead of a blank city for ~100 ms (see protocol)
@@ -108,6 +112,7 @@ export class Room {
 
   remove(uid) {
     this.players.delete(uid);
+    this.day.cancel();
     this.lastActivity = Date.now();
     this.broadcast({ t: MSG.PEER, event: 'leave', uid });
     // promote a survivor to the authority seat, oldest joiner first

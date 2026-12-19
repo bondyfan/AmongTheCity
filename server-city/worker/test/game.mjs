@@ -13,7 +13,7 @@ const base = process.env.VITE_ORIGIN || 'http://127.0.0.1:5180';
 const output = process.env.MP_REPORT || mkdtempSync(join(tmpdir(), 'atc-rooms-'));
 assert.equal(new URL(base).hostname, '127.0.0.1');
 
-test('two independent game clients with signed test accounts', { timeout: process.env.MP_FLIGHT ? 600000 : 270000 }, async t => {
+test('two independent game clients with signed test accounts', { timeout: process.env.MP_FLIGHT || process.env.MP_DAY ? 600000 : 270000 }, async t => {
   const keys = await generateKeyPair('RS256');
   const audience = 'atc-test.apps.googleusercontent.com';
   const w = await startWorker({ GOOGLE_CLIENT_ID: audience, LOCAL_OAUTH_JWK: JSON.stringify(await exportJWK(keys.publicKey)),
@@ -55,7 +55,7 @@ test('two independent game clients with signed test accounts', { timeout: proces
       body:'window.google={accounts:{id:{initialize(o){this.cb=o.callback},renderButton(b){const e=document.createElement("button");e.textContent="Test Google";e.onclick=()=>this.cb({credential:'+JSON.stringify(jwt)+'});b.append(e)}}}}' }));
     await p.addInitScript(volume=>localStorage.setItem('atc-settings',JSON.stringify({preset:'low',volume,mouseLook:false,v:2})),process.env.MP_CAR_RIDE ? .8 : 0);
     try {
-      await p.goto(base,{ waitUntil:'domcontentloaded' });
+      await p.goto(process.env.MP_DAY && name === 'Marek' ? base + '/?devmode' : base,{ waitUntil:'domcontentloaded' });
       await p.locator('.atc-multi').click();
       await p.getByText('Test Google').click();
       if (make) {
@@ -100,6 +100,12 @@ test('two independent game clients with signed test accounts', { timeout: proces
   const b=await run('Pavel','relaxed','Pardubice');
   const pair=[a,b];
   await Promise.all(pair.map(p=>p.waitForFunction(()=>__atc.net.remotes.size===1)));
+  if (process.env.MP_DAY) {
+    const { voteDay } = await import('./day-game.mjs');
+    await voteDay(a, b, output);
+    assert.deepEqual(errors, []);
+    return;
+  }
   if(process.env.MP_FLIGHT) {
     const {flyTogether}=await import('../../../tests/flight-game.mjs');
     await flyTogether(pair,output);

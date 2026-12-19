@@ -80,7 +80,7 @@ test('both banks and all arrivals are dry, clear and on the correct map',()=>{
   assert.equal(water.some(f=>inside(2741,-146246,f)),false);
 });
 
-test('matched models replace the original station and two wings, passages stay usable and LOD is cheaper',()=>{
+test('the station, palace and both VITEZ lots match once, passages stay usable and LOD is cheaper',()=>{
   const models = new Map();
   for(const f of buildings) {
     const l=landmarkOf(f);
@@ -88,7 +88,7 @@ test('matched models replace the original station and two wings, passages stay u
     assert.ok(!models.has(l.id));
     models.set(l.id,f);
   }
-  assert.equal(models.size,3);
+  assert.deepEqual([...models.keys()].sort(),['guillemins','palais','palais-provincial','vitez','vitez-salle']);
   const tris = {};
   for(const [key,f] of models) {
     const b=new LandmarkBatch();
@@ -237,4 +237,238 @@ test('Place Nicolaï reports Ans, while the nearby suburb retains its own name',
   assert.equal(at(6787,-148371),'Herstal');
   const original=preparePlaces(raw,REGIONS.cz.placeRadiusLimits ?? {});
   assert.equal(original.find(p=>p.n==='Glain').R,700);
+});
+
+test('Outremeuse street lots keep their outlines, street windows and surveyed levels',async()=>{
+  const {stampLiege,inOutremeuse}=await import('../js/liege/streets.js');
+  const {classify,signBrandOf,buildingPlan}=await import('../js/interiors.js');
+  const {facadeRows,typologyOf,roofOf,edgeRoles}=await import('../js/typology.js');
+  const {shellPieces}=await import('../js/pieces.js');
+  const roads=all('roads');
+  const local=buildings.filter(f=>inOutremeuse(...f.o[0]));
+  const sample=local.map((f,i)=>({...f,_id:i+1}));
+  for(const _ of stampLiege(sample,roads)) {}
+  const fronts=sample.filter(f=>f._liege?.front>=0);
+  assert.ok(fronts.length>1000);
+  assert.ok(fronts.filter(f=>f._liege.shop).length>20);
+  assert.ok(fronts.some(f=>f._liege.modern && f.h>16));
+  const types=new Set();
+  for(const f of fronts) {
+    const orig=local[f._id-1];
+    assert.equal(f.o,orig.o);
+    if(orig.lv || orig.h!==7.4) assert.equal(f.h,orig.h);
+    const use=classify(f),typ=typologyOf(f,use),rows=facadeRows(f,use);
+    if(typ!=='tenement') continue;
+    types.add(f._liege.variant);
+    assert.deepEqual(rows.mid.band,[.22,.80]);
+    assert.ok(Number.isFinite(roofOf(f,typ).hex));
+    if(f._liege.shop) {
+      assert.ok(signBrandOf(f,use)?.label);
+      assert.equal(edgeRoles(f.o,rows)[f._liege.front],1);
+    }
+  }
+  assert.equal(types.size,4);
+  const road={p:[[3320,-145707],[3350,-145707]],n:'Rue Puits-en-Sock',w:9,d:1};
+  const lot={_id:7,t:'yes',h:7.4,r:'gabled',o:[[3325,-145701],[3329,-145701],[3329,-145690],[3325,-145690]]};
+  const batch=[{...lot,u:'bakery'},{...lot,t:'garage'},{...lot,lv:2},{...lot,_liege:null}];
+  for(const _ of stampLiege(batch,[road])) {}
+  const [house,garage,surveyed,override]=batch;
+  assert.equal(garage._liege,undefined);
+  assert.equal(override._liege,null);
+  assert.equal(surveyed.h,7.4);
+  assert.equal(classify(garage),'garage');
+  assert.equal(signBrandOf(house,classify(house)).label,'BOULANGERIE');
+  const plan=buildingPlan(house,[road],batch.slice(0,1),61);
+  assert.equal(plan.rows.street,0);
+  assert.equal(plan.roof.swap,true);
+  assert.ok(shellPieces(plan).every(p=>Number.isFinite(p.y)));
+});
+
+test('Outremeuse skyline and open railings add bounded visual geometry only',async()=>{
+  const {PHOLIEN}=await import('../js/liege/pholien.js');
+  const {rail}=await import('../js/liege/details.js');
+  const batch=new LandmarkBatch();
+  const ctx={key:'church',terrain,chunkOf:()=> 'church',roads:[]};
+  batch.extra(PHOLIEN,{...ctx,key:'next'});
+  assert.equal(batch.sink.pos.length,0);
+  batch.extra(PHOLIEN,ctx);
+  assert.ok(batch.sink.tris>100 && batch.sink.tris<1500);
+  assert.ok(batch.sink.pos.every(Number.isFinite));
+  const q=[],sink={quad:(...p)=>q.push(p)};
+  rail(sink,0,0,8,2,61,62,true);
+  assert.ok(q.length<50 && q.flat().every(Number.isFinite));
+});
+
+test('Liège walking cast is repeatable with a 30/30/40 mix across seeds and a missing-bank fallback',async()=>{
+  const {liegePedestrian}=await import('../js/liege/crowd.js');
+  const {setCatalog,entry}=await import('../js/characters/cast.js');
+  const actors=JSON.parse(read('assets/people/manifest.json')).avatars;
+  const counts={arab:0,black:0,white:0};
+  setCatalog(actors);
+  try {
+    for(let i=0;i<100000;i++) {
+      const arch=['m30','f30','m60','f60','m90'][i%5];
+      const p=liegePedestrian(i,arch);
+      counts[p.group]++;
+      assert.equal(entry(p.avatar).sex,arch[0]);
+      assert.equal(entry(p.avatar).kind,'adult');
+      if(i<50) assert.deepEqual(p,liegePedestrian(i,arch));
+    }
+    for(const [k,n] of Object.entries({arab:30000,black:30000,white:40000}))
+      assert.ok(Math.abs(counts[k]-n)<550,JSON.stringify(counts));
+  } finally {setCatalog([])}
+  const p=liegePedestrian(39,'f30');
+  assert.ok(!p.avatar && p.skin>0);
+});
+
+test('road centre lines across the island and three bridge decks stay clear of houses',async()=>{
+  const {stampLiege,inOutremeuse}=await import('../js/liege/streets.js');
+  const roads=all('roads');
+  const lots=buildings.filter(f=>!f.y && inOutremeuse(...f.o[0])).map((f,i)=>({...f,_id:i+1}));
+  for (const _ of stampLiege(lots,roads)) {}
+  const boxes=lots.map(f=>{
+    const x=f.o.map(p=>p[0]),z=f.o.map(p=>p[1]);
+    return {f,x0:Math.min(...x),x1:Math.max(...x),z0:Math.min(...z),z1:Math.max(...z)};
+  });
+  for (const name of ['Rue Puits-en-Sock','Rue Louis Jamme','Rue Georges Simenon','Quai de Longdoz',
+    'Quai de Gaulle','Place du Congrès','Pont des Arches',"Pont d'Amercœur",'Pont Longdoz']) {
+    const legs=roads.filter(r=>r.d && r.n===name);
+    assert.ok(legs.length,name);
+    for(const {p} of legs) for(let i=1;i<p.length;i++){
+      const [x,z]=p[i-1],[a,b]=p[i],n=Math.max(1,Math.ceil(Math.hypot(a-x,b-z)));
+      const nearby=boxes.filter(o=>o.x0<=Math.max(x,a)&&o.x1>=Math.min(x,a)&&o.z0<=Math.max(z,b)&&o.z1>=Math.min(z,b));
+      for(let j=0;j<=n;j++) {
+        const u=x+(a-x)*j/n,v=z+(b-z)*j/n;
+        assert.ok(!nearby.some(o=>inside(u,v,o.f)),name+' '+u+','+v);
+      }
+    }
+  }
+});
+
+test('pedestrian colour variants preserve shared materials and follow texture streaming',async()=>{
+  const {crowdMaterial}=await import('../js/liege/crowd.js');
+  const material={map:{},clone:()=>({}),customProgramCacheKey:()=> 'near',
+    onBeforeCompile(sh){sh.uniforms.lighting=true}};
+  assert.equal(crowdMaterial(material,0xcb845d,null),material);
+  const tint=crowdMaterial(material,0xcb845d,0x623d2e);
+  assert.equal(tint,crowdMaterial(material,0xcb845d,0x623d2e));
+  assert.notEqual(tint,material);
+  material.map={sharp:true};
+  assert.equal(tint.map,material.map);
+  const sh={uniforms:{},fragmentShader:'#include <map_fragment>'};
+  tint.onBeforeCompile(sh);
+  assert.ok(sh.uniforms.lighting && sh.uniforms.uComplexion.value.every(Number.isFinite));
+  assert.equal(material.customProgramCacheKey(),'near');
+});
+
+test('VITEZ and Roture have separate open entrances, one fitted dining room and a clear way through the block',async()=>{
+  const {vitezFrame}=await import('../js/liege/vitez.js');
+  const F=vitezFrame(null), marks=new Map(), batch=new LandmarkBatch();
+  const near=buildings.filter(f=>f.o.some(([x,z])=>Math.hypot(x-3401,z+145614)<16));
+  const pair=near.filter(f=>landmarkOf(f)?.id.startsWith('vitez'));
+  assert.equal(pair.length,2);
+  for(const f of pair)batch.add(landmarkOf(f),f,66.25,terrain,[],{marks});
+  assert.equal(marks.get('@lg/blade').pos.length,36);
+  for(const name of ['@lg/oval','@lg/roture','@lg/menu','@lg/poster','42'])
+    assert.equal(marks.get(name).pos.length,18);
+  const blocked=(u,v,h=1)=>{
+    const [x,z]=F.xz(u,v);
+    return near.some(f=>landmarkSolids(f)?.some(s=>s.bot<=h&&s.top>=h&&solidHas(s,x,z)) ??
+      (f.h>=h && (f.y??0)<h && inside(x,z,f)));
+  };
+  for(let j=0;j<=115;j++){
+    const v=.9-j*.1;
+    for(const u of [-.32,0,.32]) assert.ok(!blocked(u,v),'gate '+u+' '+v);
+    if(v>=-7)for(const u of [3.4,3.75,4.1]) assert.ok(!blocked(u,v),'door '+u+' '+v);
+  }
+  assert.ok(blocked(0,-5,4) && blocked(1.6,-4,.56) && blocked(6.5,-4,.56));
+  assert.ok(!blocked(3.75,-1,2.1));
+});
+
+test('the three Outremeuse monuments replace only their own street props and belong to one cell',async()=>{
+  const {OUTREMEUSE}=await import('../js/liege/monuments.js');
+  const {inLandmark}=await import('../js/landmarks.js');
+  const chunkOf=(x,z)=>Math.floor(x/120)+','+Math.floor(z/120);
+  for(const e of OUTREMEUSE){
+    const [a,b,c,d]=e.box,x=(a+c)*.5,z=(b+d)*.5;
+    const batch=new LandmarkBatch(),marks=new Map();
+    const ctx={chunkOf,terrain,roads:[],marks};
+    batch.extra(e,{...ctx,key:'outside'});
+    assert.equal(batch.sink.tris,0);
+    for(let i=Math.floor(a/120);i<=Math.floor(c/120);i++)for(let j=Math.floor(b/120);j<=Math.floor(d/120);j++)
+      batch.extra(e,{...ctx,key:i+','+j});
+    assert.ok(batch.sink.tris>80 && batch.sink.tris<4800,e.id+' '+batch.sink.tris);
+    assert.ok(batch.sink.pos.every(Number.isFinite));
+    if(e.id==='puits-guirlandes') continue;
+    assert.ok(inLandmark(null,x,z));
+    assert.ok(!inLandmark(null,x+2,z));
+    assert.equal(marks.size,1);
+    assert.equal([...marks.values()][0].pos.length,18);
+  }
+});
+
+test('Puits-en-Sock dresses the street through the eastern end and leaves other streets alone',async()=>{
+  const {stampLiege}=await import('../js/liege/streets.js');
+  const {PUITS_DETAIL}=await import('../js/liege/puits.js');
+  const {classify,storeyPlan,signBrandOf}=await import('../js/interiors.js');
+  const sample=buildings.filter(f=>Math.hypot(f.o[0][0]-3480,f.o[0][1]+145556)<300).map((f,i)=>({...f,_id:i+1}));
+  for(const _ of stampLiege(sample,all('roads'))) {}
+  const fronts=sample.filter(f=>f._liege?.puits && !landmarkOf(f));
+  const marks=new Map(),batch=new LandmarkBatch();
+  for(const f of fronts){
+    const use=classify(f),brand=signBrandOf(f,use),sp=storeyPlan(f,use);
+    batch.add(PUITS_DETAIL,f,65,terrain,[],{marks,brand,sp});
+  }
+  assert.ok(fronts.length>95 && fronts.some(f=>f.o[0][0]<3360)&&fronts.some(f=>f.o[0][0]>3600));
+  assert.equal(marks.get('@lg/blanchisserie').pos.length,18);
+  assert.ok(marks.has('@lg/cafe') && marks.has('@lg/vitrine'));
+  assert.ok(batch.sink.pos.every(Number.isFinite));
+  assert.ok(batch.sink.tris<fronts.length*200);
+  assert.ok(!sample.find(f=>f.n==='La Charbonnade')._liege.puits);
+});
+
+test('the two decks at the Tchantchès crossing join without a step or a changed far end',async()=>{
+  const {puitsGrade}=await import('../js/liege/tchantches.js');
+  const {roadGradeY,polylineLength}=await import('../js/geo.js');
+  const matches=all('roads').filter(f=>f.n==='Rue Puits-en-Sock' && f.d);
+  const into=matches.find(f=>Math.abs(f.p[0][0]-3360.1)<.1);
+  const out=matches.find(f=>Math.abs(f.p[0][0]-3334.6)<.1);
+  const length=polylineLength(into.p);
+  assert.deepEqual(into.p.at(-1),out.p[0]);
+  assert.ok(Math.abs(roadGradeY(into,length,terrain)-roadGradeY(out,0,terrain))<.001);
+  // Measured grades before the fix, including the corridor's 72.5 cm step.
+  const raw={n:22,ds:length/21,y:Float32Array.from({length:22},(_,i)=>64.551-.603*i/21)};
+  const fixed=puitsGrade(into,raw);
+  assert.equal(fixed.y[0],raw.y[0]);
+  assert.ok(Math.abs(fixed.y[21]-63.123)<.001 && Math.abs(raw.y[21]-63.948)<.001);
+  const cap=roadGradeY(out,0,terrain);
+  for(let s=.25;s<=4.75;s+=.25)assert.ok(Math.abs(roadGradeY(out,s,terrain)-cap)<.021);
+  for(let i=1;i<22;i++)assert.ok(Math.abs(fixed.y[i]-fixed.y[i-1])<.055*raw.ds);
+  assert.equal(puitsGrade(matches.find(f=>f!==into && f!==out),raw),raw);
+});
+
+test('the forecourt covers the two gaps and supports feet and wheels on the rendered triangles',async()=>{
+  const {forecourtY,forecourt}=await import('../js/liege/tchantches.js');
+  const {OUTREMEUSE}=await import('../js/liege/monuments.js');
+  const {CityWorld}=await import('../js/city.js');
+  const world=Object.assign(Object.create(CityWorld.prototype),{
+    city:{chunkIndex:new Map([['27,-1215',{roads:[],paved:[]}]])},
+    terrain,_groundEntries:()=>[]
+  });
+  const b=new LandmarkBatch();
+  b.extra(OUTREMEUSE.find(e=>e.id==='tchantches'),{key:'one',chunkOf:()=> 'one',roads:[],terrain});
+  let count=0;
+  for(let i=0;i<b.sink.pos.length;i+=9){
+    if(b.sink.nrm[i+1]<.98)continue;
+    const [x,y,z,a,h,c,u,v,w]=b.sink.pos.slice(i,i+9);
+    const X=(x+a+u)/3,Z=(z+c+w)/3,H=(y+h+v)/3;
+    if(H>64 || H<63 || H>forecourtY(X,Z)+.08)continue;
+    assert.ok(Math.abs(forecourtY(X,Z)-H)<1e-6);
+    assert.ok(Math.abs(world.heightAt(X,Z)-H)<1e-6);
+    assert.ok(Math.abs(world.surfaceY(X,Z).y-H)<1e-6);
+    count++;
+  }
+  assert.equal(count,2*(forecourt.length-1));
+  for(const [x,z] of [[3325,-145696],[3328,-145693],[3330,-145693]])assert.ok(forecourtY(x,z)>63);
+  for(const [x,z] of [[3334.6,-145698.5],[3323.7,-145684.6],[3326,-145699]])assert.equal(forecourtY(x,z),null);
 });

@@ -48,7 +48,7 @@ export function attachmentOf(conn, room) {
     try { const j = JSON.stringify(seat.lastState); if (j.length <= ATTACH_STATE_CHARS) ls = j; } catch {}
   }
   return {
-    player: conn.player,
+    player: conn.player, dev: conn.dev,
     ip: String(conn.ip || 'unknown').slice(0, 64),
     o: conn.openedAt || 0,
     s: conn.seenAt || 0,
@@ -65,7 +65,7 @@ export function seatFrom(att) {
   let lastState = null;
   if (typeof att.ls === 'string') { try { lastState = JSON.parse(att.ls); } catch {} }
   return {
-    ip: att.ip || 'unknown',
+    dev: att.dev, ip: att.ip || 'unknown',
     openedAt: att.o, seenAt: att.s, movedAt: att.m,
     uid: att.uid || null, joinedAt: att.j, authority: !!att.a, lastState,
   };

@@ -208,6 +208,22 @@ export class Minimap {
     // the manoeuvre arrow over the names: an instruction is never under text
     if (this._taN >= 2) drawTurnArrow(g, this._ta, this._taN, T, this._taW);
     drawCars(g, T, R, cars, px, pz, Math.max(3, 2.3 * dpr));
+    // Pointed hulls show which way the nearby boats face. Only the
+    // turquoise ones are available, passing traffic stays white.
+    if (opts?.boats) for (const b of opts.boats) {
+      const dx=b.x-px, dz=b.z-pz;
+      if (dx*dx+dz*dz>viewR*viewR || dx*dx+dz*dz<1) continue;
+      const m=Math.max(2.4,1.9*dpr);
+      g.save();
+      g.translate(T.cx+k*(T.c*dx-T.s*dz),T.cy+k*(T.s*dx+T.c*dz));
+      g.rotate(rot-b.heading);
+      g.beginPath();
+      g.moveTo(0,-1.9*m); g.lineTo(m,-.48*m); g.lineTo(.8*m,1.45*m);
+      g.lineTo(-.8*m,1.45*m); g.lineTo(-m,-.48*m); g.closePath();
+      g.lineWidth=m*.7; g.strokeStyle='#07273f'; g.stroke();
+      g.fillStyle=b.ai?'#e4edf6':'#52f0dd'; g.fill();
+      g.restore();
+    }
     g.restore();
     const ms = Math.max(3.5, R * 0.055);
     drawMarks(g, T, R, this.markers, px, pz, ms, this._arrow);
