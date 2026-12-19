@@ -7,6 +7,8 @@ import { sanitizeName } from './nickname.js';
 import { whenPeople } from './characters/peopleload.js';
 import { showCreator } from './characters/creator.js';
 import { defaultLook, validLook } from './characters/appearance.js';
+import { REGIONS } from './regions.js';
+import { placeOf } from './startplace.js';
 
 const KEY = 'atc-multiplayer';
 let session = '';
@@ -73,9 +75,23 @@ const worlds = {
   realistic: ['Realistická pravidla', 'Policie, většina aut zamčená a platby za palivo, nákupy i letenky.'],
 };
 
+function canResume(pos) {
+  return pos && Object.hasOwn(REGIONS, pos.rg) && [pos.x, pos.y, pos.z, pos.h, pos.at].every(Number.isFinite);
+}
+
+function positionLabel(pos) {
+  if (!canResume(pos)) return '';
+  let where = REGIONS[pos.rg].name;
+  if (pos.rg === 'cz') {
+    const city = placeOf(pos.x, pos.z);
+    if (Math.hypot(city.x - pos.x, city.z - pos.z) < 5000) where = city.name;
+  }
+  return where + ' · ' + new Date(pos.at).toLocaleString('cs-CZ', { dateStyle: 'short', timeStyle: 'short' });
+}
+
 function lobby() {
   return new Promise(resolve => {
-    let result = null, character = null, status;
+    let result = null, character = null, positions, status;
     const p = makePanel({ title: 'Multiplayer', onClose() {
       window.removeEventListener('focus', restoreFocus);
       p.root.remove();
@@ -119,6 +135,7 @@ function lobby() {
             if (!p.isOpen) return;
             remember(data.session);
             character = data.character;
+            positions = data.positions;
             display();
           } catch (e) { fail(e); }
         }, () => {
@@ -141,7 +158,7 @@ function lobby() {
         b.focus();
         return;
       }
-      page.append(el('p', '', 'Vyber server. Postava je společná, postup má každý server vlastní na tomto zařízení.'));
+      page.append(el('p', '', 'Postavu máš společnou. Každý server si pamatuje vlastní místo návratu.'));
       for (const w of status.worlds) {
         const [label, detail] = worlds[w.id];
         const b = el('button', 'mp-world ' + w.id);
@@ -151,7 +168,7 @@ function lobby() {
           w.players >= w.capacity ? 'Obsazeno' : 'Nedostupný'));
         b.append(top, el('span', '', detail));
         b.disabled = !w.ready;
-        b.onclick = () => done({ world: w.id, character });
+        b.onclick = () => done({ world: w.id, character, lastPlace: positionLabel(positions?.[w.id]) });
         page.append(b);
       }
       const actions = el('div', 'mp-profile');
@@ -167,7 +184,7 @@ function lobby() {
         status = await (await fetch(SERVER_URL + '/health', { cache: 'no-store', signal: AbortSignal.timeout(8000) })).json();
         if (!status.clientId || !status.worlds) throw Error('Přihlášení na server se teprve připravuje.');
         if (session) {
-          try { character = (await request('profile')).character; }
+          try { ({ character, positions } = await request('profile')); }
           catch (e) { if (session) throw e; }
         }
         display();
@@ -222,9 +239,9 @@ export async function chooseMultiplayer() {
           start: 'Uložit postavu' });
         if (look) await request('character', { name, look, version: character?.version });
       } else {
-        const place = await chooseCity(null, null, null, world);
+        const place = await chooseCity(null, null, null, world, pick.lastPlace);
         if (!place) continue;
-        return { mode: 'server', world, start: place.id, version: character.version };
+        return { mode: 'server', world, start: place.id, resume: !!place.resume, version: character.version };
       }
     } catch (e) {
       await confirmPanel({ title: 'Postavu se nepodařilo uložit', text: e.message, yes: 'Zpět', no: 'Zavřít' });
@@ -249,6 +266,8 @@ export async function admission(choice) {
   if (!session || !Object.hasOwn(worlds, choice.world)) throw Error('Přihlas se znovu.');
   if (!await whenPeople(180000)) throw Error('Modely postav se nepodařilo načíst.');
   const result = await request('join', { world: choice.world, version: choice.version });
+  if (choice.resume && !canResume(result.position))
+    throw Error('Poslední místo není dostupné. Vyber prosím město.');
   if (validLook(result.character.look) !== result.character.look)
     throw Error('Model postavy se nepodařilo načíst. Otevři úpravu postavy.');
   return { ...result, world: choice.world };

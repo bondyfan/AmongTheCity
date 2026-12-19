@@ -32,6 +32,12 @@ limits, lanes, PING/PONG, leaving, deadlines). The hosts are thin transports:
   that bearer session for `profile`, `character`, `join`, `logout` and `delete`
   under `/account/`. Migration v2 adds a separate SQLite PlayerProfile object
   per hashed Google subject. Nickname and avatar are shared across worlds.
+  Login and profile return the account's latest position per world. Join
+  returns the selected world's position so a city start can ignore it and an
+  explicit resume can load the correct region, height and heading. The room
+  checkpoints changes from accepted player states every 15 seconds and on
+  disconnect. Deleting the character clears both positions. No route history
+  is retained. The last ground point stays available during flights.
   Browser saves and bags are scoped to public player ID, region and world.
 - `POST /account/join` requires the chosen world and saved character version.
   It issues a single-use ticket for `/ws?world=relaxed` or `/ws?world=realistic`

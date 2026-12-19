@@ -2801,6 +2801,7 @@ async function initDev() {
         const t = setInterval(() => {
           if (!world || !player || game.mode !== 'play') return;
           clearInterval(t);
+          if (career.multiplayerKey() && career.startPoint().saved) return;
           actions.teleport({ x: tx2, z: tz2,
             h: Number.isFinite(th2) ? (th2 * Math.PI) / 180 : 0,
             n: `tp ${tx2}, ${tz2}` });
@@ -4008,7 +4009,7 @@ async function boot() {
       freeCar.request(player.pos, player.heading + beside);
     }
   }
-  if (net && !arrival() && net.remotes.size) {
+  if (net && (!arrival() || arrival()?.carry?.resume) && net.remotes.size) {
     // At a busy spawn, stand alongside a waiting player.
     const taken = (x,z) => [...net.remotes.values()].some(p => (p.x-x)**2+(p.z-z)**2 < 1.15**2);
     if (taken(player.pos.x,player.pos.z)) {
@@ -4656,6 +4657,7 @@ function stepGame(dt) {
       }
     }
     net.update(dt, { scene, flight: flightNow(), player, game, weapons, world, camera, trains, bikeRoom: bikes.room,
+      down: vitals.down(),
       cars: _crashList(), peds, combat, radio });
   }
   bikes.draw(dt, sky.nightK);
@@ -4932,6 +4934,18 @@ async function start() {
     try {
       const account = await admission(choice);
       if (choice.uid && choice.uid !== account.uid) throw Error('Účet se změnil.');
+      if (choice.resume) {
+        const pos = account.position;
+        if (pos.rg !== regionId()) {
+          // Load the other map before opening a socket. Re-read the position
+          // from this account on arrival, just as on an ordinary local join.
+          enterRegion(pos.rg, { ...pos, heading: pos.h }, {
+            resume: true, live: { choice: { ...choice, uid: account.uid } },
+          });
+          return;
+        }
+        choice = { ...choice, position: pos };
+      }
       setOnlineUid(account.uid);
       net = await connectCity(account.character.name, account);
       onlineLook = account.character.look;

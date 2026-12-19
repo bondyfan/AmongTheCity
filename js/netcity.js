@@ -757,6 +757,7 @@ class NetGame {
       ...(_myLook ? { ap: _myLook } : {}),
       ...(RG() ? { rg: RG() } : {}),
       ...ctx.flight?.packet?.(),
+      ...(ctx.down || ctx.flight?.aboard || p.ragdoll || (!p.inCar && p.grounded === false) ? { noReturn: 1 } : {}),
       // the fists are up (js/combat.js): the others draw your guard
       ...(ctx.combat?.stance ? { fs: 1 } : {}),
     }, 0);   // our own 10 Hz gate already throttled; don't double-gate

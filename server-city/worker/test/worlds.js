@@ -4,6 +4,16 @@ import { SignJWT, exportJWK, generateKeyPair } from 'jose';
 import { WebSocket } from 'ws';
 import { startWorker, client, sleep } from './helpers.js';
 
+import { checkpoint } from '../src/checkpoints.js';
+
+test('return points keep only valid ground coordinates', () => {
+  const spot = { x: 100, y: 210, z: -120, h: 1 };
+  assert.deepEqual(checkpoint({ ...spot, nm: 'ignored', veh: { k: 'car' } }), { ...spot, rg: 'cz' });
+  for (const change of [{ rg:'mahe' }, { rg:'constructor' }, { rg:'be-liege' }, { x:Infinity },
+    { z:NaN }, { y:null }, { h:'0' }, { noReturn:1 }, { veh:{ k:'heli' } }, { fly:{ pose:[0] } }])
+    assert.equal(checkpoint({ ...spot, ...change }), null);
+});
+
 test('verified profiles survive restart, tickets are single-use and rooms are isolated', async () => {
   const keys = await generateKeyPair('RS256');
   const audience = 'atc-test.apps.googleusercontent.com';
@@ -88,21 +98,52 @@ test('verified profiles survive restart, tickets are single-use and rooms are is
   assert.equal((await b.c.wait(m=>m.ev?.time===3)).ev.from,a.hello.uid);
   assert.ok(!b.c.msgs.some(m=>m.ev?.type==='street' && m.ev.time!==3));
   assert.ok(!c.c.msgs.some(m=>m.ev?.type==='street'));
+  const initial = { x:120, z:-65, h:0.72, y:211 };
+  const end = { rg:'be-liege', x:2709, z:-146100, y:66, h:1.75 };
+  a.c.send({t:'state', state:initial});
+  await b.c.wait(m => m.state?.x === initial.x);
+  const saved = async (session, world, x) => {
+    for (let n=0; n<50; n++) {
+      const { positions } = await api('profile',session);
+      if (positions[world]?.x === x) return positions[world];
+      await sleep(50);
+    }
+    assert.fail('expected a persisted point in ' + world);
+  };
+  assert.equal((await saved(A.session,'relaxed',initial.x)).rg, 'cz');
+  assert.deepEqual((await api('profile',B.session)).positions, {});
+  a.c.send({t:'state', state:end});
+  const received = await b.c.wait(m => m.state?.x === end.x);
+  assert.ok(!/profile|visit|positions/.test(JSON.stringify(received)));
+  a.c.send({t:'state', state:{...end,x:3000,veh:{k:'jet'}}});
+  await b.c.wait(m => m.state?.x === 3000);
+  await fetch(w.base + '/__test/forget?world=relaxed', { method:'POST' });
   for (const x of [a, b, c]) x.c.ws.close();
+  const finalPoint = await saved(A.session,'relaxed',end.x);
+  assert.deepEqual(finalPoint, { ...end, at: finalPoint.at });
+  assert.ok(finalPoint.at > 0);
   await w.stop();
   w = await startWorker(vars, { persist: w.dir });
   const again = await login('alpha');
   assert.equal(again.character.name, 'Matěj');
   assert.equal(again.character.look, '1-m01-m01');
+  assert.deepEqual(again.positions, { relaxed: finalPoint });
+  assert.equal((await api('join',again.session,{world:'realistic',version:1})).position,null);
+  assert.deepEqual((await api('join',again.session,{world:'relaxed',version:1})).position,finalPoint);
   await api('profile', A.session, {}, 401);
   await api('character', again.session, { name: 'X', look: '1-m03-m03', version: 0 }, 409);
   const d = await join(again.session, 'realistic');
   assert.equal(d.hello.uid, a.hello.uid);
+  d.c.send({t:'state',state:initial});
+  await saved(again.session,'realistic',initial.x);
+  assert.deepEqual((await api('profile',again.session)).positions.relaxed,finalPoint);
   d.c.ws.close();
   await api('logout', again.session);
   await api('profile', again.session, {}, 401);
   const last = await login('alpha');
   await api('delete', last.session);
   await api('profile', last.session, {}, 401);
-  assert.equal((await login('alpha')).character, null);
+  const reset = await login('alpha');
+  assert.equal(reset.character, null);
+  assert.deepEqual(reset.positions, {});
 });

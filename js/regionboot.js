@@ -40,7 +40,7 @@ const placeOf = (r) => ({ id: r.id, name: r.name, to: r.to, at: r.at });
  */
 export function regionStartPoint(careerStart) {
   const r = region(), a = arrival();
-  if (a) {
+  if (a && !a.carry?.resume) {
     // a flight names where it lands ("do Prahy", "do Pardubic"): the career's own place may be the other city
     const landing = ROUTES[a.carry?.flight?.trip?.dir]?.toward ?? null;
     return { x: a.pose.x, z: a.pose.z, heading: a.pose.heading, y: a.pose.y,

@@ -20,6 +20,7 @@
 //     and a peer that ignores our close frame keeps it open and billable.
 // ==========================================================================
 
+import { trackPoint, flushPoint } from './checkpoints.js';
 import { PROTOCOL_VERSION } from '../../protocol.js';
 import { CLOSE, Hub } from '../../hub.js';
 import { IDLE_EVENT_MS, Meter } from './budget.js';
@@ -75,13 +76,13 @@ export class CoopRoom {
       // sets the alarm that runs it
       onSeat: (c) => this.attach(c, true),
       onUnseat: (c) => this.attach(c, true),
-      onKill: (c) => this.attach(c, true),
+      onKill: (c) => { flushPoint(this, c); this.attach(c, true); },
       onAuthority: (prev, next) => {
         for (const uid of [prev, next]) { const c = this.seatConn(uid); if (c) this.attach(c, true); }
       },
       // every accepted state blob goes into the attachment at once: the last
       // one before a quiet spell is exactly the one a wake must not lose
-      onState: (c) => this.attach(c, true),
+      onState: (c, state) => { trackPoint(this, c, state); this.attach(c, true); },
       onSnap: () => { this.dirty.snap = true; },
       onMeta: () => { this.dirty.meta = true; },
     });
@@ -335,8 +336,8 @@ export class CoopRoom {
     this.schedule(now);
   }
 
-  async webSocketClose(ws, code) { this.gone(ws, code); }
-  async webSocketError(ws) { this.gone(ws, 1011); }
+  async webSocketClose(ws, code) { await this.gone(ws, code); }
+  async webSocketError(ws) { await this.gone(ws, 1011); }
 
   gone(ws, code) {
     const now = Date.now();
@@ -345,9 +346,11 @@ export class CoopRoom {
     try { ws.close(code >= 3000 && code < 5000 ? code : 1000, 'closed'); } catch {}
     const conn = this.byWs.get(ws);
     this.byWs.delete(ws);
+    const saving = conn && flushPoint(this, conn);
     if (conn) this.hub.closed(conn);
     this.persist(now, this.hub.conns.size === 0);
     this.schedule(now);
+    return saving;
   }
 
   // ------------------------------------------------------------- health ---

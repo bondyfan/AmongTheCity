@@ -206,6 +206,18 @@ body:has(#atc-menu:not(.atc-menu-out)) #atc-gear { top: 13px; right: 16px; }
 .atc-play-rules:has(:checked) { background: #81dedb14; border-color: #8ce2de; }
 .atc-play-rules:has(:checked) strong { color: #9deee4; }
 .atc-city-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.mp-resume {
+  display: grid; gap: 4px; position: relative; width: 100%; margin: 4px 0 14px;
+  padding: 14px 36px 14px 16px; border: 1px solid #8ce2de; border-radius: 14px;
+  background: linear-gradient(120deg, #a4efdf, #76d2d7); color: #0c3038;
+  text-align: left; font: inherit; font-size: 16px; cursor: pointer;
+}
+.mp-resume small { font-size: 13px; font-weight: 500; }
+.mp-resume:hover { filter: brightness(1.08); }
+.mp-resume::after {
+  content: ''; position: absolute; right: 18px; top: calc(50% - 5px);
+  width: 9px; height: 9px; border: solid currentColor; border-width: 2px 2px 0 0; transform: rotate(45deg);
+}
 .atc-city, .atc-resume-position {
   position: relative; padding: 0; overflow: hidden; border-radius: 14px; cursor: pointer;
   font: inherit; background: #171a30; color: #fff5ea; border: 1px solid #ffffff30; text-align: left;

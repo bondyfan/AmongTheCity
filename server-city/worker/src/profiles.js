@@ -7,6 +7,7 @@ import manifest from '../../../public/assets/people/manifest.json';
 import { setCatalog, entry } from '../../../js/characters/cast.js';
 import { validLook, decodeLook } from '../../../js/characters/appearance.js';
 import { sanitizeName } from '../../../js/nickname.js';
+import { checkpoint } from './checkpoints.js';
 
 setCatalog(manifest.avatars);
 export const WORLDS = ['relaxed', 'realistic'];
@@ -19,6 +20,7 @@ const hash = async input => {
 const keyRE = /^([a-f0-9]{64})\.([a-f0-9]{32})$/;
 const fail = status => ({ status });
 const ok = data => ({ status: 200, ...data });
+const ownProfile = p => ok({ character: p.character, positions: p.positions ?? {} });
 
 export class PlayerProfile extends DurableObject {
   constructor(ctx, env) {
@@ -39,12 +41,12 @@ export class PlayerProfile extends DurableObject {
     p.until = Date.now() + 12 * 3600000;
     delete p.ticket;
     this.save(p);
-    return ok({ character: p.character });
+    return ownProfile(p);
   }
   async account(session, action, data) {
     const p = this.load();
     if (!p || p.session !== session || p.until <= Date.now()) return fail(401);
-    if (action === 'profile') return ok({ character: p.character });
+    if (action === 'profile') return ownProfile(p);
     if (action === 'delete') {
       this.sql.exec('DELETE FROM profile');
       return ok({});
@@ -69,7 +71,7 @@ export class PlayerProfile extends DurableObject {
       if (!p.character || data.version !== p.character.version) return fail(409);
       p.ticket = { secret: data.secret, world: data.world, until: Date.now() + 30000 };
       this.save(p);
-      return ok({ uid: p.uid, character: p.character });
+      return ok({ uid: p.uid, character: p.character, position: p.positions?.[data.world] ?? null });
     }
     return fail(400);
   }
@@ -78,8 +80,21 @@ export class PlayerProfile extends DurableObject {
     if (!p?.ticket || !p.character || p.ticket.secret !== secret || p.ticket.world !== world ||
         p.until <= Date.now() || p.ticket.until <= Date.now()) return null;
     delete p.ticket;
+    const visit = random();
+    (p.visits ??= {})[world] = visit;
     this.save(p);
-    return { uid: p.uid, nm: p.character.name, ap: p.character.look, world };
+    return { uid: p.uid, nm: p.character.name, ap: p.character.look, world, visit };
+  }
+  // Internal room RPC only. Never resurrect a deleted profile or overwrite
+  // a newer connection when an old socket closes late.
+  remember(uid, world, visit, point, at) {
+    const p = this.load();
+    if (!p?.character || p.uid !== uid || !WORLDS.includes(world) || !visit ||
+        p.visits?.[world] !== visit || !Number.isSafeInteger(at) || p.positions?.[world]?.at > at) return;
+    const safe = checkpoint(point);
+    if (!safe) return;
+    (p.positions ??= {})[world] = { ...safe, at };
+    this.save(p);
   }
 }
 
@@ -131,5 +146,6 @@ export async function redeem(req, env, world) {
   const [protocol, ticket, ...rest] = (req.headers.get('Sec-WebSocket-Protocol') || '').split(/,\s*/);
   const m = keyRE.exec(ticket || '');
   if (protocol !== 'atc-v2' || rest.length || !m) return null;
-  return profile(env, m[1]).redeem(await hash(m[2]), world);
+  const player = await profile(env, m[1]).redeem(await hash(m[2]), world);
+  return player && { ...player, profile: m[1] };
 }

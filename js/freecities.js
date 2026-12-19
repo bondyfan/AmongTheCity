@@ -42,7 +42,7 @@ function skyline(id) {
 }
 
 /** Return the start and rules together, or null when the player closes the dialog. */
-export function chooseCity(saved, last, island = null, world = null) {
+export function chooseCity(saved, last, island = null, world = null, lastPlace = '') {
   return new Promise(resolve => {
     let choice = null;
     const title = world ? 'Kde chceš začít?' : island ? 'Volná hra' : 'Vyber město';
@@ -69,6 +69,21 @@ export function chooseCity(saved, last, island = null, world = null) {
     const grid = el('div', 'atc-city-grid');
     const select = id => { choice = { id, realistic: world ? world === 'realistic' : check.checked }; panel.close(); };
     let focus;
+    if (world && lastPlace) {
+      const resume = el('button', 'mp-resume');
+      resume.type = 'button';
+      resume.setAttribute('aria-label', 'Pokračovat na posledním místě');
+      resume.setAttribute('aria-describedby', 'mp-resume-place');
+      const location = el('small', '', lastPlace);
+      location.id = 'mp-resume-place';
+      resume.append(el('strong', '', 'Pokračovat na posledním místě'), location);
+      resume.addEventListener('click', () => {
+        choice = { id: null, resume: true, realistic: world === 'realistic' };
+        panel.close();
+      });
+      panel.body.appendChild(resume);
+      focus = resume;
+    }
     for (const id of island ? [] : Object.keys(skylines)) {
       const city = placeById(id);
       const b = el('button', 'atc-city');

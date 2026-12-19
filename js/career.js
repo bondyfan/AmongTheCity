@@ -118,7 +118,9 @@ export function choose(choice) {
   // the look chosen in the creator lives in localStorage; a save made with one
   // brings it back to a browser that lost it
   if (online) {
-    state.pos = null; // Every lobby choice starts at the selected city's spawn.
+    // Only the explicit return choice uses the authenticated world's position.
+    // City starts and flights must ignore the local career save.
+    state.pos = choice.resume && choice.position?.rg === regionId() ? choice.position : null;
     state.onb.done = true;
   }
   if (!online && state.look && !loadMyLook()) saveMyLook(state.look);
