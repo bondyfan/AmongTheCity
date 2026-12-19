@@ -28,6 +28,7 @@ import { PLAYER_SCALE, WALK } from './config.js';
 import { NameTags } from './nametags.js';
 import { strHash, lookForUid, baseUid, localUid, shortId } from './identity.js';
 import { sanitizeLook, setLookFor } from './characters/appearance.js';
+import { carMix } from './netcaraudio.js';
 import { setEpoch } from './worldclock.js';
 import { groundKick } from './fightpose.js';
 import { MOVES, movePose } from './fightmoves.js';
@@ -695,6 +696,10 @@ class NetGame {
       sp: +(Number.isFinite(v.speed) ? v.speed
         : Math.hypot(num(v.vx, 0), num(v.vz, 0))).toFixed(2),
       st: seat,
+      ...(k === 'car' && seat === 0 && ctx.game?.car === v ? {
+        mix: carMix(v, ctx.radio),
+        ...(Number.isInteger(v.parkIdx) ? { pk: v.parkIdx } : v.pickup ? { pickup: v.pickup } : {}),
+      } : {}),
       // WHOSE car, when it is another player's (js/netride.js): the proxy we
       // ride carries its driver's uid. Receivers seat us in that driver's car
       // by name instead of guessing by distance, and read the seat as taken.

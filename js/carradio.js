@@ -40,15 +40,46 @@ export class CarRadio {
     this.failures = 0;
     this.hidden = false;
     this.offline = false;
+    this.ride = null;
+    this.rideMuted = false;
   }
 
   get station() { return STATIONS[this.index]; }
+
+  // Follow the driver only from a real passenger seat. Remember the local
+  // preset and leave volume and mute under this listener's control.
+  follow(ride) {
+    if (ride !== this.ride) {
+      if (this.ride) this.index = this.ownPreset;
+      if (ride) this.ownPreset = this.index;
+      this.ride = ride;
+      this.stop(true);
+    }
+    if (!ride) return;
+    const channel = ride.station;
+    if (!Number.isInteger(channel) || channel < 1 || channel > STATIONS.length || this.rideMuted) {
+      if (this.car) this.stop(true);
+      return;
+    }
+    if (this.car === ride && this.index === channel - 1) return;
+    this.index = channel - 1;
+    this.car = ride;
+    this.failures = 0;
+    this.retune();
+  }
 
   command(car, key) {
     if (!car || this.hidden) return;
     if (key === 'up' || key === 'down') {
       this.volume = Math.min(100, Math.max(0, this.volume + (key === 'up' ? 5 : -5)));
       if (this.status === 'live' || this.status === 'silent') this.mix.level(this.volume / 100);
+      return;
+    }
+    if (car.proxy) {
+      if (car !== this.ride || key !== 'power' || !car.station) return;
+      if (this.status === 'blocked') return this.connect();
+      this.rideMuted = !this.rideMuted;
+      this.follow(car);
       return;
     }
     if (key === 'power' && this.car === car && this.status !== 'blocked') {

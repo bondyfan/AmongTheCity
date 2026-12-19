@@ -8,16 +8,16 @@ const states = {
   live: 'Živě',
 };
 
-export function radioHud(root, radio, driver, unlock) {
+export function radioHud(root, radio, receiver, unlock) {
   function act(key) {
-    const car = driver();
-    if (!car || !key) return;
+    const car = receiver();
+    if (!car || !key || (car.proxy && (key === 'next' || key === 'prev'))) return;
     unlock();
     radio.command(car, key);
   }
   window.addEventListener('keydown', e => {
     const key = radioKey(e);
-    if (!key || !driver()) return;
+    if (!key || !receiver()) return;
     e.preventDefault();
     act(key);
   });
@@ -39,20 +39,27 @@ export function radioHud(root, radio, driver, unlock) {
   return (car, muted, cabin) => {
     const on = car && radio.car === car;
     const state = !car ? 'hidden' : on ? radio.status : 'off';
-    if (!car && previous === 'hidden') return;
-    const stamp = car ? state + radio.index + '/' + radio.volume + '/' + muted + '/' + cabin : 'hidden';
+    if (!car && !radio.ride && previous === 'hidden') return;
+    const passenger = !!radio.ride;
+    const stamp = car ? state + radio.index + '/' + radio.volume + '/' + muted + '/' + cabin + '/' + passenger
+      : passenger ? 'passenger' : 'hidden';
     if (previous === stamp) return;
     previous = stamp;
     root.classList.toggle('hidden', !car);
     root.dataset.state = state;
+    root.classList.toggle('passenger', passenger);
     if (!car) return;
     root.classList.toggle('compact', cabin);
     power.setAttribute('aria-pressed', String(!!on));
     power.title = state === 'blocked' ? 'Povolit přehrávání (R)'
+      : passenger ? (on ? 'Ztlumit jen pro mě (R)' : 'Poslouchat rádio řidiče (R)')
       : on ? 'Vypnout rádio (R)' : 'Zapnout internetové rádio (R)';
     power.setAttribute('aria-label', power.title);
-    label.textContent = on ? radio.station.name : 'Rádio';
-    status.textContent = state === 'live' && (muted || !radio.volume) ? 'Ztlumeno' : states[state] ?? '';
+    label.textContent = on ? radio.station.name : passenger ? 'Rádio řidiče' : 'Rádio';
+    status.textContent = (passenger && !on) || (state === 'live' && (muted || !radio.volume)) ? 'Ztlumeno'
+      : passenger && state === 'live' ? 'Ladí řidič'
+      : passenger && state === 'retry' ? 'Zkouším znovu'
+      : passenger && state === 'silent' ? 'Bez zvuku' : states[state] ?? '';
     volume.textContent = radio.volume + ' %';
   };
 }

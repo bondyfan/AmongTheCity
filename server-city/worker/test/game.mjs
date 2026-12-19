@@ -53,7 +53,7 @@ test('two independent game clients with signed test accounts', { timeout: 270000
     await p.route('**/server-config.js*', r => r.fulfill({ contentType:'text/javascript',body:'export const SERVER_URL='+JSON.stringify(w.base) }));
     await p.route('https://accounts.google.com/gsi/client', r => r.fulfill({ contentType:'text/javascript',
       body:'window.google={accounts:{id:{initialize(o){this.cb=o.callback},renderButton(b){const e=document.createElement("button");e.textContent="Test Google";e.onclick=()=>this.cb({credential:'+JSON.stringify(jwt)+'});b.append(e)}}}}' }));
-    await p.addInitScript(()=>localStorage.setItem('atc-settings',JSON.stringify({preset:'low',volume:0,mouseLook:false,v:2})));
+    await p.addInitScript(volume=>localStorage.setItem('atc-settings',JSON.stringify({preset:'low',volume,mouseLook:false,v:2})),process.env.MP_CAR_RIDE ? .8 : 0);
     try {
       await p.goto(base,{ waitUntil:'domcontentloaded' });
       await p.locator('.atc-multi').click();
@@ -101,6 +101,12 @@ test('two independent game clients with signed test accounts', { timeout: 270000
   const pair=[a,b];
   await Promise.all(pair.map(p=>p.waitForFunction(()=>__atc.net.remotes.size===1)));
   await sleep(5500);
+  if (process.env.MP_CAR_RIDE) {
+    const { carRide } = await import('./car-ride.mjs');
+    await carRide(a,b,output);
+    assert.deepEqual(errors,[]);
+    return;
+  }
   async function measure(tag) {
     const [x,z]=await a.evaluate(()=>[__atc.player.pos.x,__atc.player.pos.z]);
     // Revisit a recorded turn at a fixed world time despite startup variance.

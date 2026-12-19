@@ -52,6 +52,7 @@ import { initAudio, audioGraph, sfx, sfxOr, sfxAt, setListener, setVolume,
 import { listenerProbe } from './indoor-audio.js';
 import { carStart, carStop, carDrive, carAudioFrame, carAudioState, carHorn } from './caraudio.js';
 import { CarRadio } from './carradio.js';
+import { passengerAudio } from './netcaraudio.js';
 import { radioHud } from './radiohud.js';
 import { underBridgeY } from './roadlevels.js';
 import { makeDriverView, chaseRig } from './driving-view.js';
@@ -145,6 +146,7 @@ import { makeGhostCars } from './netvehicles.js';
 import { StreetRoom } from './streetroom.js';
 import { peersNear, ROOM_PARK_TOD } from './roomview.js';
 import { makeRides } from './netride.js';
+import { CarHandoff, driving } from './netcarhandoff.js';
 import { makeNetCrew } from './netcrew.js';
 import { makeNetUI } from './netui.js';
 // jobs, ownership, stats, the save: the whole gameplay layer hangs off this one
@@ -515,6 +517,7 @@ let skids = null;    // …and the road, remembering what was done to it
 let aimMark = null;  // the ring on the ground where the next rocket would land
 let _aimT = 0;
 const parked = [];      // cars placed by us, enterable RIGHT NOW
+const handoff = new CarHandoff(parked);
 // …and the deterministic spawn fleet, in spawn order, never spliced. `parked`
 // is a working set (a car leaves it when somebody gets in, a stolen taxi joins
 // it when somebody gets out), so its indices are a fact about THIS session and
@@ -802,7 +805,7 @@ function updateCamera(dt) {
     if (c.mesh) {
       camera.position.applyQuaternion(c.mesh.quaternion).add(c.mesh.position);
       c.mesh.userData.cabin?.userData.panel.update(dt,
-        game.car === c ? carAudioState().drivetrain : null,
+        game.car === c || c.proxy ? carAudioState().drivetrain : null,
         minimap, placeFinder?.street, tod(), sky?.nightK, radio.car === c ? radio : null);
     } else {
       camera.position.applyAxisAngle(camera.up, c.heading);
@@ -1441,8 +1444,11 @@ function applyParkVisibility() {
     // hiding it out from under the animation would leave us sliding into a car
     // nobody can see. A double-book that far in is the race the claim admits to.
     const mine = car === game.car || car === player?.inCar || car === player?.boarding?.veh;
-    const claimed = parkHolder(i) !== null && !mine;
-    if (car.mesh.visible !== !claimed) car.mesh.visible = !claimed;
+    const holder = parkHolder(i);
+    const claimed = holder !== null && !mine;
+    // Reserve it immediately but keep drawing it until the replacement
+    // exists. The claim and the first driver packet can arrive frames apart.
+    car.mesh.visible = !claimed || ghosts?.hostOf(holder)?.seat !== 0;
     const at = parked.indexOf(car);
     if (claimed) { if (at >= 0) parked.splice(at, 1); }
     else if (at < 0 && !mine) parked.push(car);
@@ -1550,8 +1556,7 @@ input.onKey('KeyE', () => {
     // where boardVehicle() refuses because inCar is already set — E did
     // nothing at all and the only way out was the console. First person is
     // what made this reachable in practice: it finally gives a passenger a
-    // reason to sit there. No engineStop/speedo here — a passenger never
-    // started either. fpView drops itself once the seat is gone, but say so.
+    // reason to sit there. The passenger mix follows the seat automatically.
     fpView = false;
     hideCarName();
     stepOutOfCar();
@@ -1635,7 +1640,9 @@ input.onKey('KeyE', () => {
       // who sits at the wheel, for his pocket (js/carjack.js driverPid): steal() drops car.ai
       if (Number.isInteger(car.ai?.seed)) car._driverPid = car.ai.seed;
       traffic.steal(car);                // stops driving while we walk up
-      if (net && ref) queueEvent(ref.ghost ? 'steal_g' : 'steal', { key: ref.key, gen: ref.gen });
+      // Send before the next street sample can retire the missing slot.
+      if (net && ref) CityNetWS.sendEvent({ type: ref.ghost ? 'steal_g' : 'steal',
+        key: ref.key, gen: ref.gen, keep: 1 });
     }
     const pi = parked.indexOf(car);
     if (pi >= 0) parked.splice(pi, 1);
@@ -1679,8 +1686,9 @@ input.onKey('KeyE', () => {
         // chase cam a driver does, and 14 m back is a shot of the street with
         // your car somewhere in it. The wheel still owns it from here on.
         camDist = CAM_DIST_MIN;
-        if (s !== 0) return;             // passenger seat: no engine, no speedo
+        if (s !== 0) return;             // the driver alone gets controls and a speedometer
         game.car = car;
+        if (net && !Number.isInteger(car.parkIdx)) car.pickup = [+car.x.toFixed(2), +car.z.toFixed(2)];
         if (service) ambulance.steal(car);
         if (theft) crimeLaw?.report('kradez', car.x, car.z);
         if (meeting?.driving(car)) fpView = true;
@@ -1702,6 +1710,7 @@ input.onKey('KeyE', () => {
       },
       // walked-up-and-it-vanished: a stolen car must stay enterable
       onCancel: () => {
+        if (net && inTraffic) queueEvent('steal_cancel');
         if (service) ambulance.reserve(car,false);
         else if (!parked.includes(car)) parked.push(car);
       },
@@ -2126,10 +2135,12 @@ for (const [digit, slot] of [[1, 0], [2, 1], [3, 2]]) {
   input.onKey('Numpad' + digit, select);
 }
 input.onKey('KeyR', () => { if (handsFree()) footCombat?.reload(); });
-// R only operates the receiver at the wheel. Walking keeps reload.
+// The driver selects a station. A passenger can mute or adjust their own mix.
 const radio = new CarRadio(() => audioGraph(true), regionId() === 'mahe');
+const mixPassenger = passengerAudio({ start: carStart, stop: carStop, drive: carDrive, radio });
+const radioSeat = () => game.car ?? (radio.ride?.station ? radio.ride : null);
 const updateRadio = radioHud($id('radio'), radio, () =>
-  game.mode === 'play' && game.car && !fistsBusy() && !fistsTaken() ? game.car : null, initAudio);
+  game.mode === 'play' && !fistsBusy() && !fistsTaken() ? radioSeat() : null, initAudio);
 function combatInput(dt) {
   if (game.mode !== 'play' || !combat) return;
   const pressed = input.takeLeftPressed();
@@ -2979,7 +2990,7 @@ function updateNightLights(dt) {
 // ---------- HUD ----------
 let hintT = 0;
 function updateHud(dt) {
-  updateRadio(game.car, getSettings().volume === 0, fpView);
+  updateRadio(radioSeat(), getSettings().volume === 0, fpView);
   $id('tod-clock').textContent = todClock(tod());
   if (player.bike) {
     $id('speed-num').textContent = Math.round(player.speed * 3.6);
@@ -4339,14 +4350,16 @@ function stepGame(dt) {
   // always exists — it used to be forwarded by the interiors streamer, so
   // switching interiors off in the settings silently made the whole city play
   // at full volume regardless of distance.
-  const ears = game.car ?? game.heli ?? game.jet ?? player.pos;
+  const passenger = mixPassenger(dt, net && !game.car && !vitals.down() && !arrest && !storyOver
+    ? player.inCar : null, world.city);
+  const ears = game.car ?? passenger ?? game.heli ?? game.jet ?? player.pos;
   camera.getWorldDirection(_earDir);
   const onFoot = ears === player.pos && !trains?.riding && !journey?.aboard && !flightNow()?.aboard;
   setListener(ears.x, ears.z, _earDir.x, _earDir.z,
     soundAt(onFoot ? world : null, ears.x, player.y, ears.z, performance.now()));
   if (radio.car) {
     if (game.heli || game.jet || vitals.down() || arrest || storyOver) radio.stop();
-    else radio.frame(game.car, fpView, camera.position, player.pos, _earDir, doorOpen(radio.car));
+    else radio.frame(game.car ?? passenger, fpView, camera.position, player.pos, _earDir, doorOpen(radio.car));
   }
   // …and the engines of whatever is close enough to pick out of the traffic.
   // The pool takes the nearest few and steals from the furthest, so handing it
@@ -4643,7 +4656,7 @@ function stepGame(dt) {
       }
     }
     net.update(dt, { scene, player, game, weapons, world, camera, trains, bikeRoom: bikes.room,
-      cars: _crashList(), peds, combat });
+      cars: _crashList(), peds, combat, radio });
   }
   bikes.draw(dt, sky.nightK);
 }
@@ -4680,10 +4693,16 @@ function heliAltitude(veh, state) {
 
 function pumpGhosts(dt) {
   if (!ghosts) return;
+  handoff.tick(dt);
   if (net) {
     for (const [uid, r] of net.remotes) {
       const veh = r.state?.veh ?? null;
-      if (veh === _ghostVeh.get(uid)) continue;
+      const previous = _ghostVeh.get(uid);
+      if (veh === previous) continue;
+      if (driving(previous) && !driving(veh)) {
+        handoff.release(uid, ghosts.pose(uid));
+        if (_parkClaims.has(uid)) setParkClaim(uid, _parkClaims.get(uid), false);
+      }
       // The ORIGINAL object is what the dedupe remembers, even when what we
       // hand to sync() is a patched copy — otherwise the patch itself looks
       // like a new packet every frame.
@@ -4691,6 +4710,11 @@ function pumpGhosts(dt) {
       // (with how long the packet has waited for this frame: netcity stamps
       // lastSeen on arrival, off the same clock)
       ghosts.sync(uid, heliAltitude(veh, r.state), (performance.now() - r.lastSeen) / 1000);
+      if (driving(veh) && (!driving(previous) || handoff.waiting.has(uid))) {
+        if (Number.isInteger(veh.pk)) setParkClaim(uid, veh.pk, true);
+        else if (_parkClaims.has(uid)) applyParkVisibility();
+        handoff.swap(uid, veh, ghosts.hostOf(uid)?.car);
+      }
       rides.observe(uid, veh);         // a passenger's packet names his seat (js/netride.js)
     }
     // Reap anyone netcity has already forgotten (a leave, or the 30 s silence
@@ -4711,11 +4735,13 @@ function pumpGhosts(dt) {
       // its spawn bay every time somebody's connection dies.
       const pk = _parkClaims.get(uid);
       if (pk !== undefined) setParkClaim(uid, pk, false);
+      handoff.release(uid, ghosts.pose(uid));
       ghosts.drop(uid);
       rides.forget(uid);
       if (_heliClaims.delete(uid)) applyHeliVisibility();
     }
   } else if (_ghostVeh.size) {
+    handoff.reset(ghosts);
     // the session ended under us — let go of every proxy
     for (const uid of [..._parkClaims.keys()]) setParkClaim(uid, _parkClaims.get(uid), false);
     for (const uid of _ghostVeh.keys()) ghosts.drop(uid);
@@ -4834,18 +4860,15 @@ function onNetEvent(ev) {
     // sign a claim with somebody else's uid) — without it a release could be
     // forged for a car another player is driving.
     case 'park_claim':
-      if (typeof ev.from === 'string') setParkClaim(ev.from, ev.i, !!ev.on);
+      if (typeof ev.from === 'string' && (ev.on || !driving(_ghostVeh.get(ev.from))))
+        setParkClaim(ev.from, ev.i, !!ev.on);
       break;
-    // A peer yanked open the door of an AI car. Our copy of that schedule slot
-    // has to die, or we keep driving a phantom of the car he is now sitting in
-    // — through him, on the road he is on. claimSlot works even for a slot we
-    // never built (he may be beyond our streaming frontier).
     case 'steal':
-      if (typeof ev.key === 'string') traffic?.claimSlot?.(ev.key, Number.isFinite(ev.gen) ? ev.gen : undefined);
-      break;
-    // …or the door of a ghost (see traffic.stealRef): only ever with its generation
     case 'steal_g':
-      if (typeof ev.key === 'string' && Number.isFinite(ev.gen)) traffic?.claimSlot?.(ev.key, ev.gen);
+      handoff.take(ev, traffic);
+      break;
+    case 'steal_cancel':
+      handoff.cancel(ev.from);
       break;
     // A peer is walking up to (or has let go of) a passenger seat in a car
     // somebody drives: js/netride.js keeps the book and validates the fields.
@@ -4926,6 +4949,7 @@ async function start() {
         // every proxy dies with the session; pumpGhosts finishes the job on
         // the next frame once `net` goes null, this covers the socket dropping
         // while the session object is still alive
+        handoff.reset(ghosts);
         for (const uid of [..._parkClaims.keys()]) setParkClaim(uid, _parkClaims.get(uid), false);
         for (const uid of _ghostVeh.keys()) ghosts?.drop(uid);
         _ghostVeh.clear();
@@ -5011,6 +5035,7 @@ window.addEventListener('pagehide', () => {
   // drop the proxies but keep the fleet itself alive: bfcache can restore this
   // page, and a disposed ghost API would be a broken game rather than a lonely
   // one. pumpGhosts sees `net === null` next frame and finishes the cleanup.
+  handoff.reset(ghosts);
   try { for (const uid of [..._parkClaims.keys()]) setParkClaim(uid, _parkClaims.get(uid), false); } catch {}
   for (const uid of _ghostVeh.keys()) { try { ghosts?.drop(uid); } catch {} }
   _ghostVeh.clear();

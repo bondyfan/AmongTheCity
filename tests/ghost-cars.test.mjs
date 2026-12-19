@@ -13,16 +13,7 @@ register(new URL('./three-alias.mjs', import.meta.url));
 
 // A car paints its number plate and its shadow blob on a <canvas>. Nothing
 // here looks at a pixel.
-const ctx2d = new Proxy({}, {
-  get: (_, k) => k === 'measureText' ? () => ({ width: 200 })
-    : k === 'createLinearGradient' || k === 'createRadialGradient'
-      ? () => ({ addColorStop() {} })
-      : k === 'getImageData' ? (x, y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4) })
-        : k === 'canvas' ? { width: 1, height: 1 } : () => {},
-  set: () => true,
-});
-globalThis.document ??= { createElement: () => ({ width: 1, height: 1, style: {},
-  getContext: () => ctx2d, toDataURL: () => '' }) };
+import './car-canvas.mjs';
 
 const THREE = await import('three');
 const { Vehicles } = await import('../js/vehicles.js');

@@ -38,13 +38,16 @@
 #radio small { display: block; font-size: 11px; }
 #radio:is([data-state="retry"], [data-state="blocked"], [data-state="silent"]) small { color: var(--sem-warn); }
 #radio output { text-align: center; width: 40px; }
+#radio.passenger :is([data-radio="prev"], [data-radio="next"]) { display: none; }
 #radio[data-state="off"] { padding: 3px 10px 3px 3px; }
 #radio[data-state="off"] span { min-width: 0; }
 #radio[data-state="off"] button:not([data-radio="power"]),
 #radio[data-state="off"] output { display: none; }
 #radio:not(.hidden) + #car-name { bottom: 208px; }
-#radio.hidden ~ #controls-hint .at-wheel,
-#radio:not(.hidden) ~ #controls-hint .on-foot { display: none; }
+#radio:is(.hidden, .passenger) ~ #controls-hint .at-wheel,
+#radio:not(.passenger) ~ #controls-hint .in-seat,
+#radio.hidden ~ #controls-hint .seat-radio,
+#radio:is(:not(.hidden), .passenger) ~ #controls-hint .on-foot { display: none; }
 /* Keep the in-dash map clear of the controls in the driver's view. */
 #radio.compact:not([data-state="off"]) {
   display: grid;

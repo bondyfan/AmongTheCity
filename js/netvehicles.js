@@ -50,6 +50,7 @@ import { makeCarMesh, seatAnchor as carSeatAnchor, normalizeKind, kindOf } from 
 import { Helicopter, seatAnchor as heliSeatAnchor } from './helicopter.js';
 import { SIT_DROP, seatX } from './seating.js';
 import { follow } from './netride.js';
+import { readCarMix } from './netcaraudio.js';
 
 // ---- tuning --------------------------------------------------------------
 const SMOOTH = 12;      // 1/s — how hard the rendered pose chases the target
@@ -426,6 +427,7 @@ export function makeGhostCars(vehicles) {
       if (r.veh && r.veh.kind !== r.kind) retire(r);
       r.veh ??= proxyOf(r);
       r.veh.mesh = r.mesh; r.veh.color = r.color; r.veh.look = r.look;
+      readCarMix(r.veh, v.mix);
     } else retire(r);
   }
 
