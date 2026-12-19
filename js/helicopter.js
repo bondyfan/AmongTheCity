@@ -317,7 +317,8 @@ export class Helicopter {
     // Only worth asking below the rooftops. world.collide pushes the point out
     // of footprints (and, at river level, out of open water — you can't set
     // down on the Labe either, which is the right answer anyway).
-    if (this.y < COLLIDE_Y) {
+    // Pardubice uses absolute elevations. Its tower cranes reach above the roofs.
+    if (this.y < COLLIDE_Y || world.pernerka?.near(this.x, this.z)) {
       _pt.x = this.x; _pt.z = this.z;
       // aboveY: a rooftop we have already cleared is a landing pad, not a wall.
       // The tolerance has to be POSITIVE, or the moment the skids touch down

@@ -1,0 +1,132 @@
+import * as THREE from 'three';
+import { BASE,C,S,sides } from './plan.js';
+
+// One atlas per visit. All text here is typeset locally, including the fasciae.
+function atlas() {
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=2048;
+  const ctx=canvas.getContext('2d'),slots=new Map();
+  const texture=new THREE.CanvasTexture(canvas);
+  texture.colorSpace=THREE.SRGBColorSpace;
+  texture.anisotropy=4;
+  return {texture,slot(text,bg,ink) {
+    const key=[text,bg,ink].join('/');
+    if(slots.has(key))return slots.get(key);
+    const n=slots.size, x=(n%5)*408,y=Math.floor(n/5)*42;
+    const css=c=>'#'+c.toString(16).padStart(6,'0');
+    ctx.fillStyle=css(bg);ctx.fillRect(x,y,408,42);
+    ctx.font='bold 31px Arial, sans-serif';
+    ctx.fillStyle=css(ink);ctx.textBaseline='middle';ctx.textAlign='center';
+    ctx.fillText(text,x+204,y+22,388);
+    const half=Math.min(199,ctx.measureText(text).width/2+12);
+    const uv=[(x+204-half)/2048,1-(y+40)/2048,(x+204+half)/2048,1-(y+2)/2048];
+    slots.set(key,uv);texture.needsUpdate=true;
+    return uv;
+  }};
+}
+
+export class Batch {
+  constructor(scene,solids) {
+    this.scene=scene;
+    this.solids=solids;
+    this.root=new THREE.Group();
+    this.root.name='Palác Pardubice';
+    this.root.position.set(788.6,BASE,-484.3);
+    this.root.rotation.y=Math.atan2(S,C);
+    scene.add(this.root);
+    this.atlas=atlas();
+    const flags={vertexColors:true,side:THREE.DoubleSide};
+    this.materials={
+      stone:new THREE.MeshLambertMaterial(flags),
+      mirror:new THREE.MeshStandardMaterial({...flags,metalness:.67,roughness:.13,envMapIntensity:1.04}),
+      glass:new THREE.MeshBasicMaterial({...flags,transparent:true,opacity:.22,depthWrite:false,forceSinglePass:true}),
+      in:new THREE.MeshBasicMaterial(flags),
+      light:new THREE.MeshBasicMaterial(flags),
+      sign:new THREE.MeshBasicMaterial({...flags,side:THREE.FrontSide,map:this.atlas.texture}),
+    };
+    this.materials.in.onBeforeCompile=interiorFinish;
+    this.colors=new Map();
+    this.data={};
+  }
+  quad(a,b,c,d,color,m='in',k=1,uv) {
+    const out=this.data[m]??={p:[],c:[],uv:[],i:[]};
+    if(!this.colors.has(color))this.colors.set(color,new THREE.Color(color));
+    const col=this.colors.get(color),i=out.p.length/3;
+    for(const p of [a,b,c,d]) {
+      out.p.push(p[0],p[2],-p[1]);const shade=m==='in' && a[2]!==c[2] && p[2]===a[2] ? k*.72 : k;
+      out.c.push(col.r*shade,col.g*shade,col.b*shade);
+    }
+    out.i.push(i,i+1,i+2,i,i+2,i+3);
+    if(uv)out.uv.push(uv[0],uv[1],uv[2],uv[1],uv[2],uv[3],uv[0],uv[3]);
+  }
+  box(u,v,y,w,d,h,col,m='in',solid=false) {
+    if(w<=0||d<=0||h<=0)return;
+    if(solid)this.solids.add(u,v,y,w,d,h,solid===true?'wall':solid);
+    const a=u-w/2,b=u+w/2,l=v-d/2,r=v+d/2,t=y+h;
+    const p=[a,l,y],q=[b,l,y],s=[b,r,y],z=[a,r,y],P=[a,l,t],Q=[b,l,t],T=[b,r,t],Z=[a,r,t];
+    const lit=m==='in';
+    this.quad(P,Q,T,Z,col,m);
+    this.quad(z,s,q,p,col,m,lit?.79:1);
+    this.quad(p,q,Q,P,col,m,lit?.91:1);
+    this.quad(s,z,Z,T,col,m,lit?.84:1);
+    this.quad(q,s,T,Q,col,m,lit?.74:1);
+    this.quad(z,p,P,Z,col,m,lit?.8:1);
+  }
+  sign(u,v,y,side,w,h,text,bg=0x203248,ink=0xffffff) {
+    const [a,b]=sides[side],uv=this.atlas.slot(text,bg,ink);
+    const len=Math.min(w,h*(uv[2]-uv[0])/(uv[3]-uv[1]));
+    const h2=Math.min(h,len*(uv[3]-uv[1])/(uv[2]-uv[0])*1.34);
+    const p=(s,k)=>[u-b*len*s/2,v+a*len*s/2,y+h2*k/2];
+    this.quad(p(-1,-1),p(1,-1),p(1,1),p(-1,1),0xffffff,'sign',1,uv);
+  }
+  flush(name) {
+    const group=new THREE.Group();group.name=name;
+    for(const [m,o] of Object.entries(this.data)) {
+      const g=new THREE.BufferGeometry();
+      g.setAttribute('position',new THREE.Float32BufferAttribute(o.p,3));
+      g.setAttribute('color',new THREE.Float32BufferAttribute(o.c,3));
+      if(o.uv.length)g.setAttribute('uv',new THREE.Float32BufferAttribute(o.uv,2));
+      g.setIndex(o.i);
+      if(m==='stone'||m==='mirror')g.computeVertexNormals();
+      const mesh=new THREE.Mesh(g,this.materials[m]);
+      mesh.receiveShadow=m==='stone';
+      group.add(mesh);
+    }
+    this.root.add(group);this.data={};
+    return group;
+  }
+  dispose() {
+    this.root.removeFromParent();
+    this.root.traverse(o=>{o.geometry?.dispose();if(o.isInstancedMesh)o.dispose();});
+    this.atlas.texture.dispose();
+    for(const m of Object.values(this.materials))m.dispose();
+  }
+}
+
+// Local metres before the scene rotation. The soft pools are fixed to the
+// lights on the two gallery axes, so a long view doesn't need point lights.
+function interiorFinish(shader) {
+  shader.vertexShader='varying vec3 mallP;\n'+shader.vertexShader.replace(
+    '#include <begin_vertex>','#include <begin_vertex>\nmallP=position;');
+  shader.fragmentShader='varying vec3 mallP;\n'+shader.fragmentShader.replace(
+    '#include <color_fragment>',`#include <color_fragment>
+    vec2 p=vec2(mallP.x,-mallP.z);
+    float h=mod(mallP.y+.07,5.2);
+    float axis=p.y>32. ? p.x-146. : p.y-21.;
+    float t=p.y>32. ? p.y : p.x;
+    float beam=exp(-0.2*pow(abs(abs(axis)-4.),2.));
+    float glow=beam*(.85+.15*cos(t*1.5708));
+    float gain=.73+.22*glow+.07*cos(axis*.39);
+    if(h<.13){
+      vec2 uv=p/1.35;
+      vec2 edge=abs(fract(uv+.5)-.5);
+      vec2 aa=max(fwidth(uv),vec2(.0001));
+      vec2 line=1.-smoothstep(vec2(0.),aa+.008,edge);
+      float tile=fract(sin(dot(floor(uv),vec2(4.21,17.41)))*314.23);
+      gain*=.96+.06*tile-.15*max(line.x,line.y)*max(0.,1.-max(aa.x,aa.y)*4.);
+      gain+=.08*sin(p.x*1.5)*sin(p.y*.54)+.085*glow;
+    }
+    if(h>4.65)gain=.61+.34*glow;
+    diffuseColor.rgb*=vec3(1.,.98,.945)*gain;
+    `);
+}

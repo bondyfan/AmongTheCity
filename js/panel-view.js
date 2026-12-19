@@ -1,3 +1,4 @@
+import { localLight } from './roomlight.js';
 import { shapes, surface } from './panel-surfaces.js';
 // Fixed draw-call cost for the floor being visited. Labels are packed onto
 // one canvas so a long corridor does not need a material per nameplate.
@@ -93,6 +94,7 @@ export class Batch {
           mesh.dispose();
         }
         mesh = this.meshes[key] = new THREE.InstancedMesh(shapes[key] ?? cube, mat[key] ?? finishes()[key] ?? surface(key) ?? paint, arr.length + 8);
+        localLight(mesh.material);
         this.parent.add(mesh);
       }
       mesh.visible = true;

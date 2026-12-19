@@ -34,6 +34,14 @@ function steering(s, type) {
   const { put, block, build } = kit();
   const r = s.wheelR;
   const wheel = wheelParts(type, r);
+  // Opposite points on the leather give the grip path, including the
+  // flattened bottom of the sport wheel. Sample before merging the spokes.
+  const torus = wheel.rim[0], { tubularSegments, radialSegments, tube } = torus.parameters;
+  const p = torus.attributes.position, opposite = radialSegments / 2 * (tubularSegments + 1);
+  const path = [];
+  for (let i=0; i<tubularSegments; i++) {
+    path.push((p.getX(i)+p.getX(i+opposite))/2, (p.getY(i)+p.getY(i+opposite))/2);
+  }
   for (const geo of wheel.rim) put(geo, 0x292a30);
   for (const geo of wheel.pad) put(geo, leather);
   const sports = s.kind === 'bmw' || s.kind === 'roadster';
@@ -57,7 +65,9 @@ function steering(s, type) {
       put(spoke.rotateZ(side*.12), 0x838991);
     }
   }
-  return build();
+  const geometry = build();
+  geometry.userData.grip = { path, tube, type };
+  return geometry;
 }
 
 export function buildDashboard(s, type, wx) {

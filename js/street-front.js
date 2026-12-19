@@ -1,3 +1,6 @@
+import { frontageAccess } from './front-access.js';
+import { dressFloor } from './front-detail.js';
+import { facadeRows, edgeRoles } from './typology.js';
 // Street detail for the economy setting. The existing city mesh still draws
 // the walls and roofs. One instanced draw per building adds everything that
 // sticks out, without allocating a destructible shell or its collision grid.
@@ -30,7 +33,7 @@ function streetDoor(items, door, plan) {
   }
 }
 
-export function streetFront(scene, f, cell, ground) {
+export function streetFront(scene, f, cell, ground, terrain) {
   const p = streetPlan(f, cell?.roads, cell?.buildings, ground);
   const doors = p.block?.entrances ?? (p.entrance ? [p.entrance] : []);
   const items = [];
@@ -38,8 +41,23 @@ export function streetFront(scene, f, cell, ground) {
     p.wallHex = buildingWallHex(f);
     items._seed = p.id;
     items._seq = 0;
-    emitBalconies(items, p);
-    for (const item of items) item.style = 'paint';
+    emitBalconies(items,p,p.rows,true);
+    const count=items.length;
+    for(let i=0;i<count;i++) {
+      items[i].style='paint';
+      if(items[i].dress) for(const box of items[i].dress) {
+        box.style='paint'; items.push(box);
+      }
+    }
+  }
+  p.rows ??= facadeRows(f,p.use);
+  if(p.rows.seed){
+    p.ring=f.o; p.typ=p.rows.typ; p.nova=!!f._nova; p.brand=f._brand;
+    frontageAccess(p,cell,terrain);
+    const roles=edgeRoles(p.ring,p.rows,p.entrance?.i);
+    const add=box=>{box.style='paint';items.push(box)};
+    for(let edge=0;edge<p.ring.length;edge++)
+      for(let fi=0;fi<Math.min(p.storeys,6);fi++) dressFloor(p,edge,roles[edge],fi,add,true);
   }
   for (const door of doors) streetDoor(items, door, p);
   const batch = new Batch(scene);

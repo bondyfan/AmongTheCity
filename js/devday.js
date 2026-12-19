@@ -103,6 +103,7 @@ export function makeDevDay(el, rows, shared, apply, propose, currentSeason) {
     note.textContent = mode === 'shared' ? 'Čas je uveden pro Česko. Odesláním hlasuješ pro změnu. Ostatní mají 30 s na souhlas.'
       : mode === 'script' ? 'Čas teď řídí příběh nebo let.'
       : (region().czech || region().seasonal) ? 'Zastaví se jen denní čas. Změny platí pro tuto hru.'
+      : region().id==='us-cape' ? 'Na Floridě místo sněhu prší.'
       : 'Na Mahé se roční období nemění a místo sněhu prší.';
   }
 

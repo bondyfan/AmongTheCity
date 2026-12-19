@@ -1,3 +1,4 @@
+import { GROUND_DETAIL, NOISE_GLSL, STONE_FLOOR_GLSL } from './groundglsl.js';
 import { WEATHER } from './weather-material.js';
 // ---- landmarksmat.js: the one material every hand-made landmark is drawn with ----
 // No texture and no canvas, so it can be made anywhere (node tests included);
@@ -44,6 +45,7 @@ export function landmarkMaterial() {
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uNight = NIGHT;
     sh.uniforms.uWeather = WEATHER;
+    sh.uniforms.uGroundDetail = GROUND_DETAIL;
     sh.fragmentShader = 'uniform vec4 uWeather;\n' + sh.fragmentShader;
     sh.uniforms.uFlood = FLOOD;
     sh.uniforms.uLmWall = WALL;
@@ -68,6 +70,9 @@ export function landmarkMaterial() {
         uniform vec2 uNight;
         uniform float uFlood;
         uniform float uLmWall;
+        uniform float uGroundDetail;
+        ${NOISE_GLSL}
+        ${STONE_FLOOR_GLSL}
         varying vec3 vLmP;
         varying vec3 vLmN;
         varying vec4 vLmK;
@@ -146,6 +151,8 @@ export function landmarkMaterial() {
             float e = smoothstep(0.0, 0.1 + w, f) * smoothstep(0.0, 0.1 + w, 1.0 - f);
             float fade = 1.0 - smoothstep(0.3, 0.9, w);
             m = mix(0.9, mix(0.5, 0.82 + 0.3 * lmHash(vec2(floor(q), 3.0)), e), fade);
+          } else if (kind == 14.0) {
+            diffuseColor.rgb = atcFlagstones(diffuseColor.rgb, (vLmK.zw-.5)*512., uWeather.xy, uGroundDetail);
           } else if (kind == 13.0) {               // paving slabs and shop floor tiles
             vec2 q = sp / vec2(0.6, 0.6);
             vec2 f = fract(q), w = fwidth(q);
@@ -184,7 +191,7 @@ export function landmarkMaterial() {
           float up = normalize(vLmN).y;
           float lmKind = floor(vLmK.x * 16.0 + 0.5);
           bool isGlass = lmKind == 5.0 || lmKind == 10.0;      // a pane's uv1 is not light
-          float wash = (isGlass ? 0.0 : vLmK.z) * on * uFlood * (1.0 - 0.55 * clamp(up, 0.0, 1.0));
+          float wash = ((isGlass || lmKind == 14.) ? 0.0 : vLmK.z) * on * uFlood * (1.0 - 0.55 * clamp(up, 0.0, 1.0));
           // a lit room: the bars stand dark against it
           lmEmit = diffuseColor.rgb * vec3(1.0, 0.86, 0.62) * wash
             + vec3(1.0, 0.74, 0.42) * (vLmK.y * uNight.y * on * (1.0 - 0.85 * lmBar));
@@ -232,6 +239,6 @@ export function landmarkMaterial() {
         ` + tm.slice(at));
     }
   };
-  mat.customProgramCacheKey = () => 'atc-landmark-v6';
+  mat.customProgramCacheKey = () => 'atc-landmark-v7';
   return (_mat = mat);
 }

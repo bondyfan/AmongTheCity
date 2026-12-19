@@ -25,6 +25,8 @@ export class CarHandoff {
         const ref = traffic.stealRef(car);
         if (!ref || ref.key !== ev.key || ref.gen !== gen) continue;
         this.cancel(ev.from);
+        car.cid='t:'+ref.key+'#g'+gen;
+        car.ignition = 'running';
         traffic.steal(car);
         car.speed = 0;
         unlock(car);
@@ -54,7 +56,11 @@ export class CarHandoff {
   swap(uid, veh, host) {
     if (!host || this.driven.has(uid)) return;
     let car = this.waiting.get(uid)?.car;
-    if (car && car.kind === host.kind && Math.hypot(car.x - veh.x, car.z - veh.z) < 12) {
+    if (!car && typeof veh.cid==='string') {
+      const i=this.parked.findIndex(c=>!c.owned && !Number.isInteger(c.parkIdx) && c.cid===veh.cid && c.kind===host.kind);
+      if (i>=0) car=this.parked.splice(i,1)[0];
+    }
+    if (car && car.kind === host.kind && ((veh.cid && veh.cid===car.cid) || Math.hypot(car.x - veh.x, car.z - veh.z) < 12)) {
       this.waiting.delete(uid);
       setDriver(car, null);
     } else {

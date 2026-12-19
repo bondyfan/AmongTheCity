@@ -137,10 +137,16 @@ export const AO_FRAG = /* glsl */`
         occ += rc * smoothstep(bias, 2.*bias, above)
           * smoothstep(0., bias, Ps.z - sp.z);
       }
-      ao = max(.13, 1.0 - occ / 8.0);
+      // Prefer upward occluders at a recess or soffit. Roll off the
+      // darkest samples instead of multiplying an already deep contact.
+      float up = (uCamWorld * vec4(N,0.)).y;
+      float cavity = occ * .125 * (1. + .28*(1.-smoothstep(-.4,.46,up)));
+      ao = 1. - cavity/(1. + .53*cavity);
     }
     float shade = 1.0;
     if (useCanopy) shade = canopyShade((uCamWorld * vec4(P, 1.0)).xyz);
+    // Give canopy and local depth a shared budget in the composite.
+    shade = max(shade, .39 / max(.39, mix(1.,ao,.82)));
     gl_FragColor = vec4(ao, shade, -P.z, 1.0);
   }`;
 

@@ -51,7 +51,7 @@ export class WaterPlay {
       const d=distance(pos,b);
       if(d>330 || (b.ai && (b.stuck>4 || b.life>95) && d>38)) this.drop(b);
     }
-    if(!this.world.terrain.ready(pos.x,pos.z)) return;
+    if(this.room?.follow || !this.world.terrain.ready(pos.x,pos.z)) return;
     const free=this.boats.filter(b=>!b.ai);
     const spawn=!this.ride && free.length<6 && !free.some(b=>distance(pos,b)<92);
     const pass=this.trafficIn<=0 && !this.boats.some(b=>b.ai);
@@ -60,7 +60,7 @@ export class WaterPlay {
     if(!bank) return;
     if(spawn) {
       for(const b of moorings(this.waters,bank,this.boats,types)) {
-        if(!blockedByBoat([b],pos.x,pos.z)) this.add(b);
+        if(!blockedByBoat([b],pos.x,pos.z) && (!this.room || this.room.canLaunch(b))) this.add(b);
       }
     }
     if(pass) {
@@ -137,11 +137,12 @@ export class WaterPlay {
 
   // A scripted relocation, a respawn or getting off the boat hands the
   // complete body back to walking, including rotation after a swim.
-  reset() {
+  reset(lost=false) {
     if(!this.active) return;
     const p=this.p;
     if(this.ride) {
       const b=this.ride;
+      if (!lost) this.room?.park(b);
       b.speed=b.drift=b.yaw=0; b.moored=true; b.board=null;
     }
     if(this.escape && p.inCar===this.escape.car) p.setInCar(null);
@@ -230,7 +231,7 @@ export class WaterPlay {
     for (const b of this.boats) {
       if(b===this.ride && !b.board) steer(b,dt,-input.moveZ,-input.moveX,input.keys.has('Space'),this.waters,this.boats);
       if(b.ai) {
-        pilot(b,dt,this.waters,this.boats,this.swim?p.pos:null);
+        if (!this.room?.follow || !b.sample) pilot(b,dt,this.waters,this.boats,this.swim?p.pos:null);
         ai=b;
       }
       floatBoat(b,this.waters,t,dt,wind);

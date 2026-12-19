@@ -133,7 +133,7 @@ export class AirportTerminal {
 
   // ---- lifecycle -----------------------------------------------------------------
   /** Stream the shell and show the furnishings only up close. Call every frame. */
-  update(dt, { x, z, nightK = 0 } = {}) {
+  update(dt, { x, z, nightK = 0, peers } = {}) {
     this.clock += dt;
     const dist = Math.hypot(x - AT[0], z - AT[1]);
     if (dist > HIDE_R) {
@@ -157,15 +157,22 @@ export class AirportTerminal {
     if (!this.group) return;
     this.fittings.visible = dist < 410;
     if (Math.abs(nightK - this.nightK) > 0.01) { this.nightK = nightK; this.kit.night(nightK); this.detail.update(nightK); }
-    if (this.fittings.visible) this._doors(dt, x, z);
+    if (this.fittings.visible) this._doors(dt, x, z, peers);
   }
   /** Who is near the automatic doors, and how far each leaf has slid. */
-  _doors(dt, x, z) {
+  _doors(dt, x, z, peers) {
     const t = Math.min(1, dt * DOOR_SPEED);
     for (const d of this.doors) {
       if (d.auto) {
         const w = toWorld(d.u, d.v);
         d.target = Math.hypot(x - w.x, z - w.z) < DOOR_R ? 1 : 0;
+        if (!d.target && peers?.size) for (const r of peers.values()) {
+          if (!r.state || r.state.veh || r.state.fly?.pose || r.state.water || r.state.bike) continue;
+          if (Math.abs(r.y-this.base)<3 && (r.x-w.x)**2+(r.z-w.z)**2 < DOOR_R**2) {
+            d.target = 1;
+            break;
+          }
+        }
       }
       const before = d.k;
       d.k += (d.target - d.k) * t;

@@ -44,6 +44,7 @@ import { makeResolver } from './resolve.js';
 import { addHandProp } from './props.js';
 import { JAW_OPEN, setMouth, startTalk, mouthLevel } from './mouth.js';
 import { makeFist, applyFist } from './fist.js';
+import { makePlant, plant } from './footplant.js';
 import { ACT_LINGER } from './actlayer.js';
 
 import { crowdMaterial } from '../liege/crowd.js';
@@ -148,7 +149,8 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
   let farB = null;
 
   let lastNow = 0, fall = null;
-  const resolve = (frame) => {
+  let feet;
+  const resolve = (frame, scene, camera) => {
     if (st.frame === frame) return;
     st.frame = frame;
     if (fall) return;
@@ -167,6 +169,27 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     if (st.fistW > 0 && performance.now() * 0.001 - st.fistAt < ACT_LINGER) applyFist(av.fist ??= makeFist(av.rig), R.cur, st.fistW);
     figureMatrices(av.rig, R.cur, hip, av.root, fig);
     upload();
+
+    // Leave the driver, physics, hit tests and network pose untouched. The
+    // game exposes the active scene and world even outside developer mode.
+    const host = globalThis.__atc;
+    if (!scene || host?.scene !== scene || !host.world?.interiors?.models || calm || st.far) return;
+    const player = host.player, self = player?.mesh === group;
+    const radius = host.settings?.preset === 'low' ? 7 : 12;
+    const d2 = dist2(mesh,camera);
+    const canPlant = d2 < radius*radius && st.v < 3.9 && R.canFar() &&
+      (R.key === 'idle' || R.key === 'move' || R.key === 'talk') &&
+      (!self || (player.grounded && !player.jumped && !(player.landT >= 0) && !player.bike &&
+        !player.inCar && !player.exiting && !player.boarding && !player.ragdoll && !player.doorAnim &&
+        !player.vault && !player.aimLock && player.held == null && !host.waterPlay?.active && !player.swimming));
+    if (canPlant) {
+      const w = Math.min(1,(radius-Math.sqrt(d2))/2, (3.9-st.v)/.9);
+      const lift = plant(feet ??= makePlant(av),av,mesh,fig,skeleton.boneMatrices,headSk,st,host.world,w);
+      // Visual attachments follow the torso. upload() starts fresh every pose.
+      handL.matrix.elements[13] += lift*s;
+      handR.matrix.elements[13] += lift*s;
+      headS.matrix.elements[13] += lift*s;
+    } else if (feet) feet.at = -1;
   };
   const upload = () => {
     skinMatrices(fig, av.inv, n, skeleton.boneMatrices);
@@ -220,7 +243,7 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
   };
   mesh.onBeforeRender = function (renderer, scene, camera) {
     if (scene.isScene) blobsIn(scene);
-    resolve(renderer.info.render.frame);
+    resolve(renderer.info.render.frame, scene, camera);
     if (wantFar(this, camera)) setFar(true);
   };
   function farBefore(renderer, scene, camera) {

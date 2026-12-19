@@ -36,6 +36,7 @@ import { CARRE } from './liege/carre.js';
 import { OUTREMEUSE } from './liege/monuments.js';
 import { PHOLIEN } from './liege/pholien.js';
 import { FRAGNEE } from './liege/fragnee.js';
+import { indexPaving } from './surface-plan.js';
 import { LIEGE_MODELS } from './liege/models.js';
 import { PORT_MODELS, HALL_CLEAR } from './landmarks-airports.js';
 import { buildLetiste, letisteSolids } from './landmarks-letiste.js';
@@ -70,7 +71,7 @@ import { STORE_LANDMARKS, storeLandmark } from './stores/landmark.js';
 export const LANDMARKS = [
   ...BUILDING_OVERRIDES,
   { id:'kolin-nadrazi', region:'kolin', at:[-38845.33,746.7], area:1545, kind:'train_station', top:4.3, build:buildKolin, solids:kolinSolids },
-  { id: 'zamek', name: 'zámek Pardubice', at: [1462.2, -1021.4], area: 3512, r: 15, top: 13.6, build: buildZamek, solids: zamekSolids, grounds: buildValy },
+  { id: 'zamek', name: 'zámek Pardubice', at: [1462.2, -1021.4], area: 3512, r: 15, top: 13.6, build: buildZamek, solids: zamekSolids, courtPaving: true, grounds: buildValy },
   // the gatehouse in the east rampart: unnamed, the only 80 m2 footprint the road from Příhrádek runs into
   { id: 'zamek-brana', at: [1532.0, -1041.3], area: 81, r: 4, top: 7, build: buildZamekBrana, solids: zamekBranaSolids },
   // no name in OSM: the only 7 400 m2 footprint on the forecourt
@@ -138,6 +139,7 @@ export function indexModels(entries) {
   return { byId, find };
 }
 const { byId: BY_ID, find: modelAt } = indexModels([...LANDMARKS, ...PORT_MODELS, ...LIEGE_MODELS]);
+indexPaving(BY_ID.values(), landmarkOf);
 // a chain store is a landmark made by a generator instead of by hand
 // (js/stores/): recognised by its name and its shape, wherever in the world it is
 for (const l of [...STORE_LANDMARKS, ...townModels]) {

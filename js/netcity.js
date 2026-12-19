@@ -28,6 +28,8 @@ import { PLAYER_SCALE, WALK } from './config.js';
 import { NameTags } from './nametags.js';
 import { strHash, lookForUid, baseUid, localUid, shortId } from './identity.js';
 import { sanitizeLook, setLookFor } from './characters/appearance.js';
+import { poseShooter, weaponPose } from './room-combat.js';
+import { poseProp, readStorePose, seatDrop, storePose } from './stores/peers.js';
 import { carMix } from './netcaraudio.js';
 import { setEpoch } from './worldclock.js';
 import { groundKick } from './fightpose.js';
@@ -583,6 +585,8 @@ class NetGame {
     // path did not, which made the two ends of the same object asymmetric — and
     // it is the network path that runs twenty times an hour on a public server.
     // dispose() detaches itself, so the _scene guard is gone with it.
+    r.prop?.removeFromParent();
+    r.hands?.dispose();
     r.cit?.dispose?.();
     this.tags.remove(uid);      // sprite + material + its share of the texture
     this.remotes.delete(uid);
@@ -709,6 +713,7 @@ class NetGame {
       st: seat,
       ...(k === 'car' && seat === 0 && ctx.game?.car === v ? {
         mix: carMix(v, ctx.radio),
+        ...(v.cid && !v.owned ? {cid:v.cid,y:+num(v.y,0).toFixed(2)} : {}),
         ...(Number.isInteger(v.parkIdx) ? { pk: v.parkIdx } : v.pickup ? { pickup: v.pickup } : {}),
       } : {}),
       // WHOSE car, when it is another player's (js/netride.js): the proxy we
@@ -750,8 +755,12 @@ class NetGame {
     }
     this._lastSent = { t, x, z };
 
+    const house = ctx.world?.interiors?.visit?.house;
+    const shop = ctx.sync && ctx.world?.stores && storePose(ctx.world.stores);
     this.net.sendState({
       x, y, z,
+      ...(shop ? { shop } : {}),
+      ...(house?.ride ? { lift: house.key + ':' + house.ride.id } : {}),
       h: +num(p.heading, 0).toFixed(3),
       // num() and not p.speed.toFixed: a vehicle class without a scalar speed
       // (the helicopter has vx/vy/vz and nothing else) used to make this line
@@ -763,6 +772,7 @@ class NetGame {
       vx: +vx.toFixed(2), vz: +vz.toFixed(2),
       wt: +(p.walkT % TAU).toFixed(2),
       veh: this._vehDesc(ctx),
+      ...(ctx.sync ? {sync:1,gun:weaponPose(ctx.footCombat),door:ctx.door} : {}),
       ...ctx.bikeRoom?.packet(p.bike),
       ...ctx.waterPlay?.packet(),
       ...(_myName ? { nm: _myName } : {}),
@@ -833,6 +843,7 @@ class NetGame {
         r.x = r.ix; r.y = r.iy; r.z = r.iz; r.h = r.ih;
         r.tagY = r.iy + TAG_HEAD_H;
         if (r.cit) r.cit.group.visible = false;
+        if (r.prop) { r.prop.removeFromParent(); r.prop = null; }
         continue;
       }
 
@@ -859,6 +870,22 @@ class NetGame {
           tagY = py + TAG_VEH_H;
         }
       }
+      const house = ctx.world?.interiors?.visit?.house;
+      if (!seated && house?.ride && s.lift === house.key + ':' + house.ride.id &&
+          Math.hypot(px-ctx.player.pos.x,pz-ctx.player.pos.z)<2.2 && Math.abs(py-house.ride.y)<2.5) {
+        py = house.ride.y;
+        tagY = py + TAG_HEAD_H;
+      }
+      const shop = s.shop && ctx.world?.stores && readStorePose(ctx.world.stores,s);
+      if (shop?.seat) {
+        seated = true;
+        py -= seatDrop * shop.amount;
+        tagY = py + TAG_HEAD_H;
+      }
+      if (r.prop && (!shop || shop.kind === 'seat')) {
+        r.prop.removeFromParent();
+        r.prop = null;
+      }
       // the DRAWN pose is the public one — name tags and maps read these
       r.x = px; r.y = py; r.z = pz; r.h = ph; r.tagY = tagY;
 
@@ -878,13 +905,16 @@ class NetGame {
       } else r.cit.group.rotation.set(0, ph, 0);
       r.cit.group.visible = true;
 
+      r.hands?.restore();
+      if (seated || s.water || s.bike || !s.gun) r.hands?.hide();
       if (ctx.waterPlay?.pose(r, dt) || ctx.bikeRoom?.pose(r, dt)) continue;
       if (seated) {
         // citizen.js has had sitPose since the boarding work landed and the net
         // layer never called it, so every passenger rode bolt upright with his
         // head through the roof. walk() only drives rotation.x, so the fold has
         // to be undone by standPose() on the way out or the splay survives.
-        if (!r.seated) { r.seated = true; r.cit.sitPose(1); }
+        if (shop?.seat || !r.seated) r.cit.sitPose(shop?.amount ?? 1);
+        r.seated = true;
         r.speed = 0;
       } else {
         if (r.seated) { r.seated = false; r.cit.standPose(); }
@@ -906,7 +936,9 @@ class NetGame {
         // legs spinning half as fast again as on the sprinter's own screen
         r.cit.walk(r.walkT, Math.min(1.25, r.speed / WALK.jog), 0, r.speed);
         this._fightPose(r, s, now);
+        if (s.gun) poseShooter(r,s.gun,dt,ctx.footCombat?.sounds);
       }
+      if (shop && shop.kind !== 'seat') poseProp(this._scene,r,shop);
     }
   }
 

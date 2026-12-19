@@ -2,7 +2,7 @@
 // several metres into the next cell, even when that cell has no ways at all.
 // Keep these lookups separate from the graph and mesh ownership lists.
 import { CHUNK } from './config.js';
-import { bridgeDeckHeight, roadGradeY } from './geo.js';
+import { chunkKey, JUNCTIONS, bridgeDeckHeight, roadGradeY, junctionHull, clusterHull, junctionDeckY, clusterDeckY, pointInPolygon } from './geo.js';
 import { geomOf } from './corridorgeom.js';
 import { nearestSeg } from './roadsegments.js';
 
@@ -14,7 +14,33 @@ const margin = 16; // widest half carriageway plus a lay-by
 // Flat discs extend a shelf half a road width across the downhill side.
 // Continue the local grade through each disc, for mesh, feet and tyres.
 export function capOffset(r, s, x, z, terrain) {
-  if (!terrain || !(r.rb || r._prof?.bankedEntry)) return 0;
+  if (!terrain) return 0;
+  // A trimmed span no longer draws a full end disc. The landing owns the
+  // area beyond the abutment. Use its grade there for feet and tyres too,
+  // but only on the same storey and only inside the actual landing.
+  if ((r.br || r._abut?.length) && r.d && !r.rb && !r._prof?.bankedEntry) {
+    const end = s < r._len*.5 ? 0 : r._len;
+    const dist = Math.abs(s-end), trim = end ? r._j1 : r._j0;
+    if (dist < trim-.01 && (r.br ? dist <= .01 : r._abut.some(u => Math.abs(u-end)<.01))) {
+      // Endpoint buckets travel with a mesh job, while _pins stay local.
+      // Compare arm identity too, since the same point may have several levels.
+      const pt=end ? r.p.at(-1) : r.p[0];
+      const bucket=JUNCTIONS.get(chunkKey(pt[0],pt[1]));
+      if (!bucket) return 0;
+      for (const node of bucket) {
+        if (node._ring || node._ovl || !node.arms.some(a => a.r===r && Math.abs(a.s-end)<.01)) continue;
+        const cl=node._cluster;
+        const ring=cl ? clusterHull(cl) : junctionHull(node);
+        if (!ring || !pointInPolygon(x,z,ring)) continue;
+        const y=cl ? clusterDeckY(cl,x,z,terrain) : junctionDeckY(node,x,z,terrain);
+        const road=r.br ? bridgeDeckHeight(r,s,terrain) : roadGradeY(r,s,terrain);
+        if (!Number.isFinite(road)) continue;
+        const delta=y+.012-road;
+        if (Math.abs(delta)<.45) return delta;
+      }
+    }
+  }
+  if (!(r.rb || r._prof?.bankedEntry)) return 0;
   const L = r._len ?? geomOf(r).L;
   if (s > 0.01 && s < L - 0.01) return 0;
   const start = s < 0.01, at = start ? 0 : L;

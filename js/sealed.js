@@ -59,7 +59,7 @@ export function isHardWay(r) {
   // the median, the wedge before every slip road and the verge beyond the
   // rail, in square paving. Nobody walks there; a motorway's surroundings are
   // grass and gravel, which is what the unmapped-ground rule already gives.
-  return !!r && r.t !== 'steps' && !hasHighwayVerge(r) && HARD.has(r.s);
+  return !!r && !r.br && r.t !== 'steps' && !hasHighwayVerge(r) && HARD.has(r.s);
 }
 
 // A town square is flat; a hillside laced with footpaths is not. Measured where

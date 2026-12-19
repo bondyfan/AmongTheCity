@@ -182,6 +182,7 @@ import { SITE, SiteIndex, RoadIndex, stopSpot, stopBay, STOP_SPREAD, isFoodVenue
 import { SEAT_H } from './furniture.js';
 import { doorsOf } from './transitbody.js';
 import { landmarkWalks } from './landmarks-walks.js';
+import { indoorWalk } from './palac/plan.js';
 import { sameLevel } from './levelsep.js';
 import { skirtOffset } from './carhull.js';
 
@@ -645,6 +646,7 @@ export class Pedestrians {
       r._plen = total;
       const n = r.p.length;
       const mid = this._along(r, total / 2, _P);
+      if (indoorWalk(mid.x, mid.z) && region().czech) continue;
       r._pmx = mid.x; r._pmz = mid.z;
       r._pid = hash32(q4(r.p[0][0]), q4(r.p[0][1]), q4(r.p[n - 1][0]), q4(r.p[n - 1][1]),
         q4(mid.x), q4(mid.z));
@@ -2376,6 +2378,7 @@ export class Pedestrians {
       }
 
       if (stale) { this._pool.delete(s.key); continue; }
+      if (this.sharedHealth) this.sharedHealth(s);
       if (s.held) continue;                             // corpse's slot, left empty
       if (alive >= cap) continue;
 
@@ -2526,6 +2529,7 @@ export class Pedestrians {
     };
     c.group.position.set(p.x, this._gy(p.x, p.z), p.z);
     s.body = p;
+    p.hp=this.sharedHealth?.(s)??p.hp;
     this.peds.push(p);
     return p;
   }
@@ -2722,6 +2726,7 @@ export class Pedestrians {
     // Being hit ends a mugging: the hands come down before the body does.
     if (p.state === 'held') this.hold(p, false);
 
+    const schedule=p.sch;
     const dmg = blow.dmg > 0 ? blow.dmg : 0;
     const wasDead = p.dead;
     // A corpse has no health left to lose; skipping it here is also what keeps
@@ -2772,6 +2777,7 @@ export class Pedestrians {
     }
 
     // SOUND: body thud (+ scream if fatal) belongs here — subscribe to onPedHit
+    if (schedule && !wasDead) this.sharedHit?.(schedule,p.hp,blow,!p.sch);
     this.onPedHit?.(p, imp);
     if (p.dead && !wasDead) this.onPedKilled?.(p);
 

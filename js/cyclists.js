@@ -355,6 +355,7 @@ export class Cyclists {
         continue;
       }
       if (stale) { this._pool.delete(s.key); continue; }
+      if (this.sharedHealth) this.sharedHealth(s);
       if (over || s.held || alive >= cap || wt < s.skip) continue;
       const p = this._where(s, wt, s.hint);
       const d = dist(p.x - fx, p.z - fz);

@@ -29,7 +29,7 @@ import * as THREE from 'three';
 import { wmsUrl } from './ortho.js';
 import { region } from './regions.js';
 
-const STEP = 80;              // m between patch vertices
+const STEP = region().id === 'mahe' ? 40 : 80;              // m between patch vertices
 const SINK = 2.0;             // m under the pooled minimum (heightAt is smooth between samples)
 const SKIRT = 25;             // m a skirt hangs below a patch edge
 const KEEP_R = 6200;          // m (box) round the player inside which a patch is built
@@ -159,10 +159,26 @@ export class FarTerrain {
     const t0 = performance.now();
     const i = key.indexOf(','), tx = +key.slice(0, i), tz = +key.slice(i + 1);
     const geo = buildPatchGeometry(this.terrain, tx, tz);
-    const mat = new THREE.MeshLambertMaterial({ color: BARE, vertexColors:MAHE, map:MAHE ? ridgeTexture() : null });
+    const mat = this.terrain.farCover?.material.clone() ??
+      new THREE.MeshLambertMaterial({ color: BARE, vertexColors:MAHE, map:MAHE ? ridgeTexture() : null });
     // (the window's edge dissolve is for the streamed world, not for this:
     // heightfog.js atcHandOut)
     mat.defines = { ATC_NO_EDGE: '' };
+    if (MAHE) {
+      // Pooling a minimum over an entire hillside removes ridgelines.
+      // Keep that conservative floor inside the streamed window. Return
+      // to the actual survey outside it, only once the fine ground is gone.
+      mat.onBeforeCompile = shader => {
+        shader.uniforms.uRidgeEdge = THREE.UniformsLib.fog.atcEdge;
+        shader.vertexShader = 'attribute float aSurvey; uniform vec4 uRidgeEdge;\n' +
+          shader.vertexShader.replace('#include <begin_vertex>', `
+            #include <begin_vertex>
+            vec2 q=abs(modelMatrix[3].xz+position.xz-uRidgeEdge.xy);
+            float weight=smoothstep(uRidgeEdge.w+40.,uRidgeEdge.w+155.,max(q.x,q.y));
+            transformed.y=mix(transformed.y,aSurvey,weight);
+          `);
+      };
+    }
     const mesh = new THREE.Mesh(geo, mat);
     mesh.name = 'far-terrain:' + key;
     mesh.matrixAutoUpdate = false;
@@ -244,13 +260,13 @@ export function patchHeights(terrain, tx, tz) {
     for (let k = Math.max(0, cj - r); k <= Math.min(N - 1, cj + r); k++) if (A[k * N + ci] < m) m = A[k * N + ci];
     out[j * n + i] = m - SINK;
   }
-  return { n, step: STEP, h: out };
+  return { n, step: STEP, h: out, survey: MAHE ? H : null };
 }
 
 /** The patch as an indexed geometry about the tile's corner, skirts included. */
 export function buildPatchGeometry(terrain, tx, tz) {
   const T = terrain.tile;
-  const { n, step, h } = patchHeights(terrain, tx, tz);
+  const { n, step, h, survey } = patchHeights(terrain, tx, tz);
   const ring = 4 * (n - 1);                         // edge vertices, once each
   const nv = n * n + ring;
   const pos = new Float32Array(nv * 3), uv = new Float32Array(nv * 2);
@@ -283,11 +299,22 @@ export function buildPatchGeometry(terrain, tx, tz) {
     idx.push(a, a2, b, b, a2, b2, a, b, a2, b, b2, a2);
   }
   const geo = new THREE.BufferGeometry();
+  // A regional land-cover mosaic spans every patch, skirts included.
+  const cover=terrain.farCover;
+  if(cover) for(let i=0;i<nv;i++) {
+    uv[2*i]=(pos[3*i]+tx*T-cover.x0)/cover.span;
+    uv[2*i+1]=1-(pos[3*i+2]+tz*T-cover.z0)/cover.span;
+  }
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   geo.setIndex(nv > 65535 ? new THREE.Uint32BufferAttribute(idx, 1) : new THREE.Uint16BufferAttribute(idx, 1));
   geo.computeVertexNormals();
   if (MAHE) {
+    const ridge = new Float32Array(nv), stride = step/terrain.res;
+    for(let j=0;j<n;j++)for(let i=0;i<n;i++)
+      ridge[j*n+i]=survey[j*stride*terrain.n+i*stride]-.65;
+    for(let k=0;k<ring;k++)ridge[n*n+k]=ridge[edge[k]]-SKIRT;
+    geo.setAttribute('aSurvey',new THREE.BufferAttribute(ridge,1));
     const foliage = new Float32Array(nv*3), normal = geo.attributes.normal;
     const base=new THREE.Color(0x567838), mist=new THREE.Color(0x41695a);
     const stone=new THREE.Color(0x887f72), c=new THREE.Color();
@@ -299,5 +326,6 @@ export function buildPatchGeometry(terrain, tx, tz) {
     geo.setAttribute('color',new THREE.BufferAttribute(foliage,3));
   }
   geo.computeBoundingSphere();
+  if(MAHE)geo.boundingSphere.radius+=150;
   return geo;
 }

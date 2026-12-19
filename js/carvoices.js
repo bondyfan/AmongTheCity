@@ -83,6 +83,13 @@ export class CarVoices {
       f[b + F_COBBLE] = player.cobble ?? 0;
       if (p.dt) {
         drivetrainStep(p.dt, Math.abs(player.speed), player.throttle, dt, player.slip ?? 0);
+        // Brief fast idle after the first firing. The pedal takes over as
+        // soon as it asks for more, in the very same voice and gear.
+        if (player.flare) {
+          const lift = p.K.eng.diesel ? 380 : 660;
+          p.dt.rpm = Math.max(p.dt.rpm, p.dt.B.idle + lift * player.flare);
+          p.dt.load = Math.max(p.dt.load, p.dt.B.idleLoad + .36 * player.flare);
+        }
         f[b + F_RPM] = p.dt.rpm; f[b + F_LOAD] = p.dt.load; f[b + F_CUT] = p.dt.cut;
       } else if (p.td) {
         thrustStep(p.td, Math.abs(player.speed), player.throttle, dt, player.slip ?? 0);

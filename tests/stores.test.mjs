@@ -463,3 +463,50 @@ test("a store's car park fills by day and empties at night, and its bays are the
   assert.ok(STALL.across > 2.3 && STALL.deep > 4.5);
   assert.ok(lidl.site.front.len > 60);
 });
+
+test('shop peers only see the carried prop and nearby seat, and a contested seat preserves the order', async () => {
+  const { storePose, readStorePose } = await import('../js/stores/peers.js');
+  const { StoreWorld } = await import('../js/stores/world.js');
+  const { EatShop } = await import('../js/stores/eating.js');
+  const seat = {i:0,x:12,z:21,face:1};
+  const layout = {kind:'fast',seats:[seat],room:{ax:1,az:0},seed:()=>.1};
+  const rec = {key:42,f:{_id:70},site:{floor:0},base:212,chain:{kind:'fast'},full:{layout,crowds:[]}};
+  const stores = Object.assign(Object.create(StoreWorld.prototype),{
+    uid:'z', peers:new Map(), here:rec, list:[rec], recs:new Map([[70,rec]]), order:new Order(),
+    cart:{store:42,items:['private']}, d:{}, player:{pos:{x:12,z:21},heading:0,_stand(){}},
+  });
+  const shop = rec.full.shop = new EatShop(rec,layout,stores._shopDeps());
+  const order = stores.order;
+  order.add({id:'private',hp:5,kcal:340});
+  order.place(8,727,42);
+  order.state='tray';
+  shop.tray={};
+  shop._sit(seat);
+  const state={shop:storePose(stores),x:12,y:212,z:21};
+  assert.deepEqual(state.shop,[70,'tray',0,0]);
+  assert.equal(readStorePose(stores,state).seat,seat);
+  assert.ok(!readStorePose(stores,{...state,y:220}));
+  assert.ok(!readStorePose(stores,{...state,x:22}));
+  assert.ok(!readStorePose(stores,{...state,shop:[70,'seat',0,105]}));
+  assert.ok(!readStorePose(stores,{...state,veh:{}}));
+  stores.peers.set('a',{state});
+  assert.equal(shop._freeSeat(12,21),null);
+  assert.equal(shop.posePlayer(.1,stores.player),false);
+  assert.equal(order.state,'tray');
+  assert.equal(order.count(),1);
+  assert.equal(order.number,727);
+  assert.deepEqual(storePose(stores),[70,'tray']);
+  stores.peers.clear();
+  assert.equal(shop._freeSeat(12,21),seat);
+  shop.tray=null;
+  rec.chain.kind='market';
+  rec.bb={minX:10,minZ:20,maxX:20,maxZ:30};
+  for (const kind of ['basket','trolley']) {
+    stores.carry={visible:true,kind};
+    rec.dist=0;
+    assert.deepEqual(storePose(stores),[70,kind]);
+    assert.equal(readStorePose(stores,{...state,shop:[70,kind]}).kind,kind);
+  }
+  stores.carry=null;
+  assert.equal(storePose(stores),undefined);
+});

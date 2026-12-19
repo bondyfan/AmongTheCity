@@ -1,3 +1,4 @@
+import { region } from './regions.js';
 import { WEATHER } from './weather-material.js';
 // ---- treeshader.js: what a tree is drawn with --------------------------------
 // Five materials, one set of numbers. The two FAR materials (mats.trunk and
@@ -64,7 +65,10 @@ const F = (x) => x.toFixed(4);
 // gaps give back, but the picture's normal lights it as fully. The spruce's
 // own darkening is baked into its cells (js/treeimpostor.js uNeedle), so it
 // only takes a touch here; the pine's clumped top is baked like a broadleaf.
-const pictureShade = (i) => (i === SP.PINE ? 0.86 : i === SP.SPRUCE ? 0.94 : 1);
+// Thin tropical fronds face the sky. A front-facing picture loses that
+// light, especially where the separate leaflets occupy only part of a texel.
+const pictureShade = (i) => i === SP.PALM && region().id === 'mahe' ? 1.099
+  : (i === SP.PINE ? 0.86 : i === SP.SPRUCE ? 0.94 : 1);
 const _bc = new THREE.Color();
 const glslFloats = (f) => SPECIES.map((S, i) => f(S, i).toFixed(4)).join(', ');
 const TABLES = /* glsl */`
@@ -169,6 +173,7 @@ function leafTexture() {
   return t;
 }
 
+const landscaped = ['mahe','cz'].includes(region().id);
 const PARS_V = /* glsl */`
 uniform vec4 uWeather;
 varying float vDeciduous;
@@ -242,7 +247,17 @@ vec3 tOrgW = ( modelMatrix * vec4( tOrg, 1.0 ) ).xyz;
 		#endif
 		vec4 tCell = uTreeImpCell[ int( tCellI + 0.5 ) ];
 		float tV = mix( tRx, tRy, clamp( length( viewMatrix[ 1 ].xy ), 0.0, 1.0 ) );
-		vec2 tQ = uv * 2.0 - 1.0;
+		#if defined(ATC_STANDS) && defined(USE_INSTANCING)
+          vec3 up = mat3(modelViewMatrix)*instanceMatrix[1].xyz;
+          // Project the vertical support of the crown, including tilt and
+          // foreshortening. Both the centre and the width stay in crown space.
+          float tY = clamp(up.y / max(.001,tRy),-1.,1.);
+          // A narrow spire ends in one tip. Keep that tip in its atlas
+          // row when a small lean would take a pixel off the silhouette.
+          float broad = smoothstep(.31,.52,tRx / max(.001,tRy));
+          tV = mix(tV,sqrt(up.y*up.y + tRx*tRx*(1.-tY*tY)),broad);
+        #endif
+        vec2 tQ = uv * 2.0 - 1.0;
 		vec3 tOff = vec3( tQ.x * tCell.x * tRx, tQ.y * tCell.x * tV, 0.0 );
 		vec3 tSw = treeWind( vec3( tOff.x, tCell.y * tV + tOff.y, 0.0 ), tOrgW, 1.0, 1.0 );
 		// The picture's centre, then toward the eye by half the crown, so the
@@ -253,7 +268,12 @@ vec3 tOrgW = ( modelMatrix * vec4( tOrg, 1.0 ) ).xyz;
 		// trunk (a metre at 60 m, the picture's limbs beside the real stem).
 		// The light's camera is orthographic (projectionMatrix[2][3] is 0 there;
 		// isOrthographic is never uploaded to a depth material).
-		vec3 tC = ( modelViewMatrix * vec4( tOrg, 1.0 ) ).xyz + vec3( 0.0, tCell.y * tV, 0.0 );
+		vec3 tC = ( modelViewMatrix * vec4( tOrg, 1.0 ) ).xyz;
+        #if defined(ATC_STANDS) && defined(USE_INSTANCING)
+          tC += mix(vec3(0.,tV,0.),up,broad)*tCell.y;
+        #else
+          tC.y += tCell.y*tV;
+        #endif
 		float tPush = tCell.x * tRx * 0.5;
 		float tL = max( length( tC ), tPush + 0.5 );
 		bool tOrtho = projectionMatrix[ 2 ][ 3 ] == 0.0;
@@ -337,6 +357,13 @@ vDeciduous = (tSp == 6. || tSp == 7. || tSp == 15.) ? 0. : 1.;
 		vec2 tD = normalize( normal.xz );
 		// sunk 0.3 m (treeshapes.js TRUNK_SINK) so a slope shows no daylight
 		transformed = vec3( tD.x * tR, mix( - TREE_G[ tI ] - 0.3 / tRyB, TREE_TOP[ tI ], uv.x ), tD.y * tR );
+        #ifdef ATC_STANDS
+          // Reuse the middle ring at the bend, keeping both endpoints fixed.
+          if (tSp == 15. && uv.x>.01 && uv.x<.99) {
+            transformed.xz += vec2(.135,.065);
+            transformed.y = -.5* TREE_G[tI];
+          }
+        #endif
 	}
 #endif`;
 
@@ -363,6 +390,10 @@ varying float vDeciduous;
 vec3 leafSeason(vec3 c, float up) {
   // Scattered light lifts the underside. The canopy and its distant
   // impostor share this response so foliage keeps its hue through the swap.
+  #ifdef ATC_STANDS
+    float lum = dot(c,vec3(.27,.62,.11));
+    c = mix(c,vec3(lum),.18) * vec3(1.04,.91,.86);
+  #endif
   float tip = smoothstep(-.32,.82,up);
   c *= mix(vec3(.86,.95,1.08),vec3(1.16,1.04,.89),tip);
   c *= 1.-.14*uWeather.y;
@@ -431,9 +462,11 @@ const COLOR_F = /* glsl */`
 		float tAo = max( 0.0, tT.b - ${F(IMP_LEAF0)} ) * ${F(IMP_AO_MAX / (1 - IMP_LEAF0))} * vTreePick;
 		// the lit tips a little yellower, as the near model's clumps are
 		vec3 tCol = diffuseColor.rgb * tAo;
+    #ifndef ATC_STANDS
     // Keep the distant canopy close to the scanned leaf palette in summer.
     vec3 neutral = vec3(dot(tCol,vec3(.30,.58,.12)));
     tCol = mix(tCol, mix(tCol,neutral,.18)*vec3(.84,.72,.86), vDeciduous*(1.-uWeather.x));
+    #endif
 		tCol = mix( tCol, tCol * vec3( 1.14, 1.06, 0.72 ), smoothstep( 1.05, 1.6, tAo ) * 0.6 );
 		// a limb seen through a gap is in the crown's own shade. The picture is
 		// lit as if nothing shaded it (its shadow is looked up beside it, see
@@ -495,7 +528,31 @@ const COLOR_F = /* glsl */`
 	// would be a balloon. So: one tier per tree, changing hands at the middle
 	// of the band (the fade is per tree, so a tree never shows half of each),
 	// and the leafy edge as a plain cut-out.
-	if ( uCoverage < 0.5 ) treeAlpha = ( vTreeFade < 0.5 ) ? 0.0 : tCut;
+	#ifdef ATC_STANDS
+    if ( vTreeFade < 1.0 && uCoverage >= .5 ) {
+        // The two silhouettes can differ. Hand each pixel over just once,
+        // keeping alpha-to-coverage only for anti-aliasing the outer contour.
+        float sampleK = fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+        #ifdef TREE_NEAR
+          sampleK=1.-sampleK;
+        #endif
+        if(sampleK>vTreeFade) discard;
+        treeAlpha /= max(tSwap,.001);
+    }
+    #endif
+    if ( uCoverage < 0.5 ) {
+        #ifdef ATC_STANDS
+          // Complementary samples also on single-sample framebuffers. The
+          // same pixel is supplied by one representation throughout the swap.
+          float d = fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+          #ifdef TREE_NEAR
+            d=1.-d;
+          #endif
+          treeAlpha = tCut * step(d,vTreeFade);
+        #else
+          treeAlpha = ( vTreeFade < 0.5 ) ? 0.0 : tCut;
+        #endif
+    }
 	if ( treeAlpha < 0.04 ) discard;
 }`;
 
@@ -585,7 +642,7 @@ function patch(kind) {
 }
 
 function dress(mat, kind, defines) {
-  mat.defines = { ...(mat.defines ?? {}), ...defines };
+  mat.defines = { ...(mat.defines ?? {}), ...defines, ...(landscaped ? { ATC_STANDS: 1 } : {}) };
   mat.onBeforeCompile = patch(kind);
   // three keys a program on onBeforeCompile's SOURCE, and the five patches
   // share one: without a key of their own they would share one program too

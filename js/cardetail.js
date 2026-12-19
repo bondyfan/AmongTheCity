@@ -247,6 +247,10 @@ function taillamp(c, xi, xo, yi0, yi1, yo0, yo1, o = {}) {
     null, { mirror: true, eps: 0.0095, h: 0.05, hu: 0.06 }));
 }
 
+// Capture just the 17 warped vertices of each lens once per body family.
+// No extra geometry is attached to parked cars or traffic.
+export const driverLenses = new Map();
+
 // ---- flanks: shut lines, handles, mirrors, sill ---------------------------
 function flanks(c, gh, p = {}) {
   const { S, K } = c;
@@ -314,7 +318,9 @@ function flanks(c, gh, p = {}) {
         for(let i=0;i<16;i++) s.tri(centre,ring[i],ring[(i+1)%16],0,0,1);
       };
       surface(1,.024,M.gloss,0);
+      const first = c.detail.p.length;
       surface(.91,.026,M.mirror,.008);
+      (c.lenses ??= []).push({ first, sg, mx, my, mz, ms });
     }
   }
 }
@@ -780,6 +786,11 @@ function assemble(kind, K, lod, cut) {
     }
   }
   for (const s of [c.paint, c.glass, c.detail, c.head, c.tail, c.brake]) if (s) s.warp(S.warp);
+  if (c.lenses) driverLenses.set(kind, c.lenses.map(({ first, sg, mx, my, mz, ms }) => ({
+    side: sg, mount: { x: mx, y: my, z: mz, scale: ms },
+    beltAt: z => S.edgeAt(z, 7),
+    vertices: c.detail.p.slice(first, first + 17 * 3),
+  })));
   const detail = c.detail.build();
   detail.userData.shotParts = c.shotParts;
   const glass=c.glass?.build()??null;

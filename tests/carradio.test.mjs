@@ -35,7 +35,7 @@ function receiver(t) {
   return { radio, streams, tick: ms => t.mock.timers.tick(ms) };
 }
 
-test('no streaming on entry, power releases the only stream even if a late event arrives', t => {
+test('frames cannot power up a receiver, power releases the only stream even if a late event arrives', t => {
   const { radio, streams, tick } = receiver(t);
   radio.frame(car, true, car, car, dir, 0);
   radio.command(null, 'power');
@@ -54,6 +54,36 @@ test('no streaming on entry, power releases the only stream even if a late event
   tick(90000);
   assert.equal(radio.status, 'off');
   assert.equal(streams.length, 1);
+});
+
+test('driver entry picks a Czech preset once, keeps volume and never restarts after manual power off', t => {
+  const { radio, streams, tick } = receiver(t);
+  const parked = { ...car };
+  radio.index = 3;
+  radio.enter(parked, () => .499);
+  streams[0].onplaying();
+  assert.equal(streams[0].src, STATIONS[0].url);
+  parked.ignition = 'cranking';
+  radio.frame(parked, true, car, car, dir, 0);
+  assert.ok(streams[0].volume < .6);
+  parked.ignition = 'running';
+  radio.frame(parked, true, car, car, dir, 0);
+  assert.equal(streams[0].volume, .6);
+  radio.enter(parked, () => 0);
+  assert.equal(streams.length, 1);
+  radio.command(parked, 'power');
+  tick(100);
+  radio.frame(parked, true, car, car, dir, 0);
+  assert.equal(radio.status, 'off');
+  for (let i = 0; i < 12; i++) radio.command(parked, 'down');
+  radio.enter(car, () => .5);
+  streams[1].onplaying();
+  assert.equal(streams[1].src, STATIONS[1].url);
+  assert.equal(streams[1].volume, 0);
+  radio.enter(car, () => .2);
+  tick(100);
+  assert.ok(streams[1].disposed);
+  assert.equal(streams[2].src, STATIONS[0].url);
 });
 
 test('power starts Fajn rádio, one step tunes Evropa 2, and the presets wrap both ways', t => {
@@ -150,7 +180,7 @@ test('autoplay rejection waits for a new gesture and never reports live', async 
   const { radio, streams, tick } = receiver(t);
   const play = Audio.prototype.play;
   Audio.prototype.play = () => Promise.reject(new DOMException('gesture', 'NotAllowedError'));
-  radio.command(car, 'power');
+  radio.enter(car);
   await Promise.resolve();
   tick(60000);
   assert.equal(radio.status, 'blocked');

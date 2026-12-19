@@ -40,6 +40,8 @@ function valid(a) {
     && a.slice(4).every(v => Number.isFinite(v) && Math.abs(v) < 1e6);
 }
 
+const parkedPacket=o=>[...key(o),round(o.x),round(o.y),round(o.z),round(o.heading),round(o.crank),round(o.pitch)];
+
 export class BikeRoom {
   constructor() {
     this.parked = new Map();
@@ -48,10 +50,24 @@ export class BikeRoom {
     this.next = 0;
   }
 
+  share(changes) {
+    this.changes=changes;
+    changes.register('bike',(id,a)=>valid(a) && a[0]===id,(_,a)=>this.receive(a));
+  }
+
+  receive(a) {
+    if (!valid(a)) return;
+    const [id,rev,type,paint,x,y,z,heading,crank,pitch]=a;
+    if ((this.parked.get(id)?.rev??0)>=rev || this.parked.size>=4096) return;
+    this.parked.set(id,{id,rev,type,paint,x,y,z,heading,crank,pitch,
+      steer:0,roll:-.08,spin:0,scale:.9,lit:false});
+  }
+
   park(b) {
     if (!this.own.includes(b.id)) this.own.push(b.id);
     this.next = this.own.indexOf(b.id);
     this.parked.set(b.id, b);
+    this.changes?.put('bike',b.id,parkedPacket(b));
   }
 
   packet(b) {
@@ -61,25 +77,24 @@ export class BikeRoom {
     if (this.own.length) {
       const o = this.parked.get(this.own[this.next++ % this.own.length]);
       if (o && o !== b && !this.taken.has(o.id))
-        data.bikePark = [...key(o), round(o.x), round(o.y), round(o.z), round(o.heading), round(o.crank), round(o.pitch)];
+        data.bikePark = parkedPacket(o);
     }
     return data;
   }
 
   sync(peers, active, uid) {
+    if (peers && this.changes) for (const [id,r] of this.taken) {
+      if (peers.has(r.uid) || !r.mount) continue;
+      const [,rev,type,paint,pitch,,,crank]=r.mount;
+      const a=[id,rev+1,type,paint,r.x,r.y,r.z,r.h,crank,pitch];
+      if (valid(a)) { this.receive(a); this.changes.put('bike',id,a); }
+    }
     this.taken.clear();
     if (!peers) return false;
     for (const r of peers.values()) {
       if (r.bikePacket === r.state) continue;
       r.bikePacket = r.state;
-      const a = r.state?.bikePark;
-      if (valid(a)) {
-        const [id, rev, type, paint, x, y, z, heading, crank, pitch] = a;
-        if ((this.parked.get(id)?.rev ?? 0) < rev && this.parked.size < 4096) {
-          this.parked.set(id, { id, rev, type, paint, x, y, z, heading, crank, pitch,
-            steer: 0, roll: -0.08, spin: 0, scale: 0.9, lit: false });
-        }
-      }
+      this.receive(r.state?.bikePark);
       const m = r.state?.bike;
       r.mount = !r.state?.veh && valid(m) && m.slice(4, 7).every(v => Math.abs(v) < 1)
         && Math.abs(m[7]) < 7 && m[8] >= 0 && m[8] <= 1 && m[9] >= 0 && m[9] <= 40 ? m : null;

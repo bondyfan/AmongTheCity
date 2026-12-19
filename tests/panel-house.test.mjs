@@ -551,3 +551,117 @@ test('a shallow terrace with only a street frontage keeps its flats and an open 
   assert.equal(house.near(player).d.role, 'lift');
   m.dispose();
 });
+
+const { RoomChanges } = await import('../js/room-changes.js');
+const { shareInteriors } = await import('../js/room-interiors.js');
+
+function connectedBlock(uid, clock) {
+  const block = setup(slab);
+  const { house, sim, visit, p, player, place } = block;
+  const out = [];
+  const room = new RoomChanges({ uid, remotes:new Map(), net:{sendEvent:ev=>out.push({...ev,from:uid})} });
+  sim.windows = {records:new Map()};
+  visit.ledger = house.ledger;
+  visit.house = house;
+  shareInteriors(room,{interiors:sim},clock);
+  const core = p.core;
+  const stand = (fi, depth, offset=0) => {
+    place(core.liftU+offset,p.block.front+depth,fi);
+    visit.pos = player.pos;
+  };
+  stand(0,-1);
+  return { ...block, room, out, stand, cab:house.cabs.get(core), use:act=>house.use(player,act),
+    relay(to) { for (const ev of out.splice(0)) to.room.receive(ev); } };
+}
+
+test('two passengers, landing caller, streaming and a trip with nobody left at the controls', () => {
+  let now=10000;
+  const [a,b,c]=['a','b','c'].map(uid=>connectedBlock(uid,()=>now));
+  b.use('use');
+  b.relay(a);
+  now+=700;
+  for (const client of [a,b]) client.tick(1);
+  a.stand(0,1,-.38);
+  b.stand(0,1,.38);
+  a.use(3);
+  a.relay(b);
+  assert.equal(b.cab.selected,3);
+  a.use('use');
+  now+=720;
+  a.tick(1);
+  a.relay(b);
+  b.tick(1);
+  assert.equal(a.cab.y,b.cab.y);
+  assert.equal(a.player.y,b.player.y);
+  assert.equal(a.house.ride,a.cab);
+  assert.equal(b.house.ride,b.cab);
+  assert.ok(Math.hypot(a.player.pos.x-b.player.pos.x,a.player.pos.z-b.player.pos.z)>.7);
+  const row=[...a.room.rows.values()][0];
+  c.visit.leave();
+  c.sim.models.clear();
+  now+=900;
+  c.room.accept(row,false,true);
+  const restored = new PanelHouse(c.m,c.visit.ledger);
+  a.tick(1);
+  assert.equal(restored.cabs.get(c.p.core).y,a.cab.y);
+  restored.dispose();
+  a.visit.leave();
+  now+=6000;
+  b.tick(1);
+  assert.equal(b.cab.at,3);
+  assert.equal(b.cab.gate,1);
+  assert.equal(b.player.y,b.p.floors[3].y);
+  assert.ok(!b.house.ride);
+  assert.equal(b.out.length,0);
+  a.stand(0,-1);
+  a.visit.step(.01,a.player,a.sim,0);
+  assert.equal(a.cab.at,3);
+  assert.equal(a.cab.gate,1);
+  a.use('use');
+  a.relay(b);
+  now+=1100;
+  a.tick(1);
+  b.tick(1);
+  assert.equal(b.house.ride,b.cab);
+  assert.ok(!a.house.ride);
+  now+=6000;
+  b.tick(1);
+  assert.equal(b.player.y,b.p.floors[0].y);
+  for (const x of [a,b,c]) x.m.dispose();
+});
+
+test('public doors, collisions, reversed swing, cabin light and silent history', () => {
+  let now=500;
+  const [a,b]=['a','b'].map(uid=>connectedBlock(uid,()=>now));
+  const entry=x=>x.house.floor.doors.find(d=>d.role==='entry');
+  const occupied=x=>{
+    const d=entry(x),q=x.point(d.u,d.v);
+    return x.house.occupied(q.x,x.house.floor.y+1,q.z,.1);
+  };
+  assert.ok(occupied(b));
+  a.house.toggle(entry(a));
+  now+=110;
+  a.relay(b);
+  a.tick(1);
+  b.tick(1);
+  assert.equal(b.house.opening(entry(b)),a.house.opening(entry(a)));
+  b.house.toggle(entry(b));
+  b.relay(a);
+  now+=150;
+  a.tick(1);
+  b.tick(1);
+  assert.ok(occupied(a) && occupied(b));
+  b.visit.leave();
+  a.house.toggle(entry(a));
+  a.relay(b);
+  assert.equal(b.house.moves.size,0);
+  assert.ok(!occupied(b));
+  const fixture = {id:'cab'+a.cab.id};
+  a.house.change(fixture).hp=0;
+  a.house.ledger.publish(a.house,fixture);
+  a.relay(b);
+  assert.equal(b.house.read(fixture).hp,0);
+  assert.ok(!b.room.accept(['lift',b.house.key+':V0',90,'a',[0,99,false]]));
+  assert.ok(!b.room.accept(['fixture',b.house.key+':D0.3',91,'a',[1,true,1,now,2]]));
+  for (const x of [a,b]) x.m.dispose();
+});

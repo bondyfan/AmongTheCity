@@ -108,10 +108,11 @@ export class WindowDamage {
     const id=m.f._id;
     let damaged=this.records.get(id);
     if(!damaged) this.records.set(id,damaged=new Map());
-    const key=paneKey(m,frame)+(index==null?'':'#'+index);
+    const key=index==null ? paneKey(m,frame) : paneKey(m,frame)+'#'+index;
     let hits=damaged.get(key);
     if(!hits) damaged.set(key,hits=[]);
     if(hits.length<3) hits.push([(p.x-b.x)*Math.cos(b.yaw)-(p.z-b.z)*Math.sin(b.yaw),p.y-b.y]);
+    this.onDamage?.(id,key,hits);
     return {handled:true,pane:true,glass:b,stage:hits.length,destroyed:display(m,frame,b,hits)};
   }
   restore(m) {
@@ -124,7 +125,7 @@ export class WindowDamage {
       if(hits) display(m,b,b,hits);
       if(b.plain===false) for(let i=0;i<4;i++) {
         const part=damaged.get(key+'#'+i);
-        if(part) display(m,b,sections(b)[i],part);
+        if(part && !sections(b)[i].dead) display(m,b,sections(b)[i],part);
       }
     }
   }

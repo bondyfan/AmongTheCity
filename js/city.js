@@ -35,7 +35,9 @@ import { computeVergeGen } from './streets.js';
 const LAMP_BATCHES = [['lampPosts', 'lampHeads'], ['parkPosts', 'parkHeads'],
   ['mastPosts', 'mastHeads'], ['mast1Posts', 'mast1Heads']];   // (js/mastlamps.js)
 import { Interiors } from './interiorsim.js';
+import { palacPart } from './palac/plan.js';
 import { collideFragnee } from './liege/fragnee.js';
+import { Pernerka } from './pernerka/world.js';
 import { landmarkSolids, solidHas } from './landmarks.js';
 import { Terrain, groundFor } from './terrain.js';
 import { stampShaped, onQuay } from './quayedge.js';
@@ -510,6 +512,7 @@ function waysReach(city, t, nx, nz, T) {
 export class CityWorld {
   constructor(scene, city) {
     this.scene = scene;
+    if (region().czech) this.pernerka = new Pernerka(scene);
     this.city = city;
     this.mats = makeMaterials();
     // v5: the inside of the city. The manager owns which buildings currently
@@ -687,6 +690,7 @@ export class CityWorld {
     // they must keep running even while the chunk streamer has nothing to do)
     this.interiors.update(dt, focus, opts?.onFoot ?? false);
     this.poles?.update(dt);
+    this.pernerka?.update(focus);
     // How fast the focus is actually travelling, eased. Everything below that
     // has to reason about the future — how far to look ahead, how far to
     // prefetch, whether a full-detail cell can be finished before it is
@@ -1920,6 +1924,8 @@ export class CityWorld {
   // `near` — roughly where the asker is; see `levels` above for why a deck over
   // your head is not the ground you are standing on.
   heightAt(x, z, near, rise) {
+    const apron = this.cape?.apronY(x,z);
+    if (apron != null) return apron;
     const ground = this.terrain.heightAt(x, z);
     const cell = surfaceCell(this.city, x, z);
     if (!cell) return ground;
@@ -2145,6 +2151,11 @@ export class CityWorld {
   // that is on the ground, and the answer is then what it would have been
   // without that deck (asked again, because one flyover may cross another).
   walkY(x, z) {
+    const mall = this.interiors?.palac;
+    if (mall?.ready) {
+      const step = mall.floor(x,z,mall.plan.floors[1].y);
+      if (Number.isFinite(step)) return step;
+    }
     const g = this.terrain.heightAt(x, z);
     let y = this.heightAt(x, z, g + 2.6);
     // (nothing more than SNAP_UP over the ground: both hints agree)
@@ -2223,6 +2234,8 @@ export class CityWorld {
     if (air > -Infinity && this.airport.carrying(x, z)) return air;
     const passage = this.stationPassages?.floor(x, z, maxY);
     if (Number.isFinite(passage)) return passage;
+    const mall = this.interiors?.palac?.floor(x,z,maxY);
+    if (Number.isFinite(mall)) return mall;
     // maxY already includes the step the feet can climb.
     let best = this.heightAt(x, z, maxY, 0);
     const roof = this.roofY(x, z, maxY);
@@ -2263,10 +2276,13 @@ export class CityWorld {
   // are inside or beside, so it is skipped. Wrecks are skipped too: their roofs
   // are boxes now, and interiorsim answers for those.
   roofY(x, z, fromY) {
+    const mall = this.interiors?.palac;
+    if (mall?.covered(x,z)) return fromY+.05 >= mall.plan.top ? mall.plan.top : 0;
+    let best = this.cape?.roof(x, z, fromY) ?? 0;
     const cell = this.city.chunkIndex.get(chunkKey(x, z));
-    if (!cell) return 0;
-    let best = 0;
+    if (!cell) return best;
     for (const b of cell.buildings) {
+      if (mall?.ready && palacPart(b)) continue;
       // a hand-made landmark answers with its own solids (js/landmarks.js):
       // the hotel stands 13 m over the station hall it shares a footprint with
       const lm = landmarkSolids(b);
@@ -2375,6 +2391,8 @@ export class CityWorld {
     // (js/levelsep.js). Asked without a level, everything is, as it always was.
     const lv = opts?.y ?? opts?.yLo ?? opts?.aboveY;
     if (collideFragnee(pos, radius, lv)) pushed = true;
+    if (this.pernerka?.collide(pos, radius, lv)) pushed = true;
+    if (this.cape?.collide(pos, radius, lv)) pushed = true;
     if (hulls) {
       // A DRIVEN car's own corner probes (vehicles.js wallPass: it asks with
       // `y`, its wheels' level) keep the two discs they have always met here.
@@ -2554,6 +2572,7 @@ export class CityWorld {
     const cell = this.city.chunkIndex.get(chunkKey(x, z));
     if (!cell) return null;
     for (const b of cell.buildings) {
+      if (this.interiors?.palac?.ready && palacPart(b)) continue;
       const lm = landmarkSolids(b);            // as in roofY: its own solids
       if (lm) {
         const g = this._base(b);

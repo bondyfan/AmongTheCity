@@ -298,6 +298,8 @@ export class KerbParking {
 
   _tend(r, st, pos, occ, virgin) {
     if (st.burned) return;
+    const cid='k:'+Math.round(st.x*100)+','+Math.round(st.z*100);
+    if (!st.car && this.moved?.has(cid)) return;
     // a stall car somebody drove away never comes back this session, and one
     // the player has BOUGHT leaves the books the same way (it is still in
     // `parked`, standing right here, and must not be given back with the street)
@@ -348,6 +350,7 @@ export class KerbParking {
     car._grounded = true;
     car.mesh?.position?.set?.(car.x, car.y, car.z);
     recallParts(this,st.x+','+st.z,car);
+    car.cid=cid;
     car._kerb = st;
     st.car = car;
     this.parked.push(car);
@@ -358,7 +361,7 @@ export class KerbParking {
   _remove(st) {
     const i = this.parked.indexOf(st.car);
     if (i >= 0) this.parked.splice(i, 1);
-    if (st.car.brokenLamps || st.car.flatTyres) rememberParts(this,st.x+','+st.z,st.car);
+    if (st.car.brokenLamps || st.car.flatTyres || st.car.panes) rememberParts(this,st.x+','+st.z,st.car);
     this.vehicles.remove(st.car);
     st.car = null;
     this._count--;

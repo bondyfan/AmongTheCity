@@ -1,3 +1,5 @@
+import { updateRoom } from './roomlight.js';
+import { updateFootings } from './footings.js';
 import { climate, solarDirection, sunHeight } from './climate.js';
 // ---- Sky: the sun's real path over Pardubice, and everything that follows ----
 // The civil date and latitude drive the Czech sun. The prologue and the
@@ -609,6 +611,9 @@ export function updateSky(sky, tod, camera, scene, groundY = camera.position.y -
   sun.shadow.radius = 1.12 + .26 * warm + .6 * cloud;
   sky.warm = warm;        // the grade in postfx.js follows the same curve
   sky.sunI = sunI;
+  const world = globalThis.__atc?.world;
+  updateRoom(world?.interiors?.visit, sky);
+  updateFootings(world, scene, camera);
   // The moon takes over once the sun is 3° under and is fully up by 13°. The
   // sun has been at zero since 2° under, so the light changes sides while it
   // is dark and nothing on screen jumps.

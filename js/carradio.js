@@ -1,6 +1,6 @@
 import { placement, RANGE, speakers } from './radiospeakers.js';
 
-// Direct, listener-initiated MP3 streams. No relays, recordings or prefetch.
+// Direct MP3 streams while using a car. No relays, recordings or prefetch.
 // Fixed output trims soften the measured steps between broadcasters.
 // https://fajnradio.cz/ and https://www.evropa2.cz/live
 // https://oocradio.com/resources
@@ -46,6 +46,23 @@ export class CarRadio {
 
   get station() { return STATIONS[this.index]; }
 
+  // Only a completed driver entry powers up the receiver. No frame polling
+  // can undo a later manual power-off, retune or volume change.
+  enter(car, random = Math.random) {
+    if (!car || car.proxy) return;
+    this.follow(null);
+    const index = random() < .5 ? 0 : 1;
+    if (this.car === car && this.index === index && this.status !== 'blocked' && this.status !== 'parked') return;
+    this.car = car;
+    this.index = index;
+    this.failures = 0;
+    this.retune();
+  }
+
+  setLevel() {
+    if (this.status === 'live' || this.status === 'silent') this.mix?.level(this.volume / 100 * (this.cranking ? .38 : 1));
+  }
+
   // Follow the driver only from a real passenger seat. Remember the local
   // preset and leave volume and mute under this listener's control.
   follow(ride) {
@@ -72,7 +89,7 @@ export class CarRadio {
     if (!car || this.hidden) return;
     if (key === 'up' || key === 'down') {
       this.volume = Math.min(100, Math.max(0, this.volume + (key === 'up' ? 5 : -5)));
-      if (this.status === 'live' || this.status === 'silent') this.mix.level(this.volume / 100);
+      this.setLevel();
       return;
     }
     if (car.proxy) {
@@ -155,7 +172,7 @@ export class CarRadio {
       if (this.attempt !== media) return;
       if (graph.ctx.state !== 'running') return fail();
       this.status = 'live';
-      this.mix.level(this.volume / 100);
+      this.setLevel();
       watch(8000);
     };
     media.onwaiting = () => {
@@ -219,6 +236,11 @@ export class CarRadio {
     if (this.status === 'parked') {
       if (!driving) return;
       this.connect();
+    }
+    const cranking = source.ignition === 'cranking';
+    if (this.cranking !== cranking) {
+      this.cranking = cranking;
+      this.setLevel();
     }
     this.mix?.place(placement(source, driving, inside, driving ? camera : pedestrian, direction, door));
   }

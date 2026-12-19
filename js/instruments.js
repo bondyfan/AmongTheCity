@@ -81,9 +81,10 @@ export function makeInstruments(geometry, car) {
     if (!ev) {
       g.font = '600 13px system-ui'; g.fillStyle = '#c9e3ff';
       dial(g, 94, speed / 240, accent, 240);
-      // A remote passenger and the silent audio path have no engine RPM.
-      if (drive?.rpm != null) {
-        dial(g, 418, drive.rpm / 8000, accent, 8);
+      // The needle wakes up before the first combustion cycle.
+      const rpm = car.ignition === 'off' ? 0 : car.ignition === 'cranking' ? 225 : drive?.rpm;
+      if (rpm != null) {
+        dial(g, 418, rpm / 8000, accent, 8);
         label('× 1000', 418, 169, 16, '#ddeeff');
       } else {
         const heading = (Math.round(-(car.heading || 0) * 180 / Math.PI) % 360 + 360) % 360;

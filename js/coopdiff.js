@@ -17,6 +17,7 @@ export function headingGap(a, b) {
   return Math.abs(d);
 }
 
+const identity = c => c.gen == null ? c.key : c.key.replace(/#g-?\d+$/, '')+'#g'+c.gen;
 const d2 = (a, b) => (a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z);
 
 /**
@@ -31,12 +32,12 @@ export function diffCars(A, B, tol = 2) {
   const tol2 = tol * tol;
   const freeB = new Set(B);
   const byKey = new Map();
-  for (const b of B) if (b.key != null) byKey.set(b.key, b);
+  for (const b of B) if (b.key != null) byKey.set(identity(b), b);
   const out = { a: A.length, b: B.length, same: 0, sameLook: 0, moved: 0, onlyA: [], onlyB: [],
     movedBy: [], pairs: [] };
   const left = [];
   for (const a of A) {
-    const b = a.key != null ? byKey.get(a.key) : null;
+    const b = a.key != null ? byKey.get(identity(a)) : null;
     if (!b || !freeB.has(b)) { left.push(a); continue; }
     freeB.delete(b);
     const d = Math.sqrt(d2(a, b));
@@ -48,6 +49,7 @@ export function diffCars(A, B, tol = 2) {
   // closest pairs first so one stray cannot steal another's partner
   const cand = [];
   for (const a of left) for (const b of freeB) {
+    if (a.key != null && b.key != null) continue;
     const q = d2(a, b);
     if (q <= tol2) cand.push([q, a, b]);
   }

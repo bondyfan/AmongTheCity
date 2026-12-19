@@ -1,3 +1,4 @@
+import { region } from './regions.js';
 // ---- treeimpostor.js: the picture every far tree wears ------------------------
 // The far tier (js/treeshapes.js) draws a crown as one quad facing the eye. This
 // paints it: once, at start-up, every species build's NEAR model is rendered
@@ -62,6 +63,7 @@ const FRAG = /* glsl */`
   uniform vec4 uTreeK2;
   uniform float uFoot;
   uniform float uNeedle;
+  uniform float uFrond;
   uniform vec3 uSeed;
   varying vec3 vN; varying vec3 vG; varying vec3 vCol; varying vec3 vP; varying float vLeaf;
   void main() {
@@ -71,7 +73,7 @@ const FRAG = /* glsl */`
     vec3 n = normalize( vN );
     if ( vLeaf > 0.5 ) {
       float tEdge = abs( normalize( vG ).z ) - ( uTreeK.z + uTreeK.w * ( 1.0 - tB.r ) * ( 0.5 + 0.5 * tA.g ) );
-      if ( tEdge < 0.0 ) discard;
+      if ( uFrond < .5 && tEdge < 0.0 ) discard;
       float f = ( 1.0 + uTreeK2.z * ( tA.r - 0.42 ) ) * ( 1.0 + uTreeK2.w * ( tB.r - 0.4 ) );
       float ao = vCol.g * 1.15 * f;
       // A spruce's tiers. Its vertex shade only runs 0.8 at a rim to 0.55 under
@@ -147,7 +149,7 @@ export function buildImpostors(renderer, cell = 256) {
   });
   const uniforms = {
     uLeafTex: { value: leafNoise() }, uTreeK: TREE_U.uTreeK, uTreeK2: TREE_U.uTreeK2,
-    uFoot: { value: -1 }, uNeedle: { value: 0 }, uSeed: { value: new THREE.Vector3() },
+    uFoot: { value: -1 }, uNeedle: { value: 0 }, uFrond: { value: 0 }, uSeed: { value: new THREE.Vector3() },
   };
   // NoBlending on both: the alpha is data here, and blending would multiply
   // the colour by it a second time
@@ -189,6 +191,7 @@ export function buildImpostors(renderer, cell = 256) {
           cells[k].set(f.half, f.yc, 0, 0);
           cam.left = -f.half; cam.right = f.half; cam.bottom = f.yc - f.half; cam.top = f.yc + f.half;
           cam.updateProjectionMatrix();
+          uniforms.uFrond.value = region().id === 'mahe' && sp === SP.PALM ? 1 : 0;
           uniforms.uFoot.value = f.foot;
           uniforms.uNeedle.value = sp === SP.SPRUCE ? 1 : 0;
           uniforms.uSeed.value.set(k * 3.1, k * 1.7, k * 2.3);

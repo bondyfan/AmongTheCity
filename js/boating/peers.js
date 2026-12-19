@@ -6,7 +6,7 @@ import {clamp,wrap} from './motion.js';
 // stroke phase. Don't save the middle of a river as a return point.
 export function waterPacket(game) {
   const b=game.ride, s=game.swim;
-  if (b) return {water:{id:b.type.id,p:+b.pitch.toFixed(3),r:+b.roll.toFixed(3)},noReturn:1};
+  if (b) return {water:{id:b.type.id,...(b.bid?{bid:b.bid}:{}),p:+b.pitch.toFixed(3),r:+b.roll.toFixed(3)},noReturn:1};
   if (s && !s.climb && !s.fall) return {water:{id:'swim',k:+s.effort.toFixed(2)},noReturn:1};
   return game.active ? {noReturn:1} : null;
 }

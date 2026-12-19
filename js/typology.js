@@ -1,3 +1,5 @@
+import { frontSeed } from './households.js';
+import { regionId } from './regions.js';
 // ---- typology.js: what KIND of Czech building a footprint is ----
 // Pure data. No three.js, no DOM, nothing that cannot run in the mesh worker or
 // in a headless test. Everything in here is a function of the feature (its id,
@@ -173,6 +175,8 @@ export function facadeRows(f, use, office) {
   const mid = row(pick(C.mid));
   const rows = {
     typ, family: famName, variant: v,
+    seed: frontSeed(f, use, famName), region: regionId(),
+    streetEdge: f._liege?.front, customTrim: !!f._liege?.puits,
     mid,
     ground: row(pick(C.ground)),
     top: row(pick(C.top)),

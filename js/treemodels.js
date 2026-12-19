@@ -393,10 +393,15 @@ function islandCanopy(sp, variant) {
     const w = .32 + rand()*.19;
     S.lobe(x,y,z,w,umbrella ? .3 : .47,w,2,rand,.24);
     S.lobe(x*.88,y+.2,z*.88,w*.95,.31,w*.84,1,rand,.23);
-    arms.push([[0,-.8,0,.043],[x*.5,y-.43,z*.5,.029],[x,y,z,.009]]);
+    const fork = -.52 - .55*rand(), elbow = .22 + rand()*.33;
+    arms.push([[0,fork,0,.036],[x*elbow,.51*fork+.49*y,z*elbow,.025],[x,y,z,.008]]);
   }
   S.tube([[0,yg-.1,0,.108],[.025,yg+.42,0,.072],[0,-.8,0,.053],[0,.46,0,.019]],7,dark,bark);
   for(const a of arms) S.tube(a,4,bark,dark);
+  if (!mangrove) for(let j=0;j<5;j++) {
+    const a=j*2.4, x=Math.cos(a), z=Math.sin(a), r=.14+.11*rand();
+    S.tube([[0,yg+.19+rand()*.16,0,.058],[x*r*.65,yg+.026,z*r*.65,.044],[x*r,yg-.13,z*r,.009]],4,bark,dark);
+  }
   if (mangrove) for(let j=0;j<7;j++) {
     const a = j*.897, x = Math.cos(a)*.52, z = Math.sin(a)*.52;
     S.tube([[0,-.56,0,.044],[x*.78,yg+.47,z*.78,.028],[x,yg-.12,z,.019]],4,dark,bark);
@@ -472,6 +477,78 @@ function palm(variant) {
   return g;
 }
 
+function islandPalm(variant) {
+  const sp = SP.PALM, rand = rng(7717 + 41 * variant), S = new Soup(-groundOf(sp)), yg = S.yg;
+  const top = [0, .02, 0];
+  for (let i = 0; i < 6; i++) {
+    const a = i * 2.4, d = .07;
+    S.lobe(Math.cos(a)*d, -.11-rand()*.08, Math.sin(a)*d, .055,.12,.055, 1, rand,.05);
+  }
+  const frondFrom = S.nor.length / 3;
+  // The youngest fronds fold up. Older, wider blades droop further each whorl.
+  // Pairs of separated leaflets share a narrow continuous midrib.
+  const a0 = rand()*6.283;
+  for (let f=0; f<18; f++) {
+    const age = (f+rand()*.78)/18, a = a0 + f*2.39996 + rand()*.28;
+    const ca = Math.cos(a), sa = Math.sin(a);
+    const reach = .41 + .61*Math.sin(age*2.45) + .09*rand();
+    const rise = 1.25 - .91*age + .12*rand();
+    const fall = .21 + 1.33*age + .28*rand(), bend = (rand()-.5)*.37;
+    const span = .095 + .076*Math.sin(age*2.8) + .03*rand();
+    function point(t, across, tip) {
+      const curve = t*t, r = reach*t;
+      const w = bend*curve + across;
+      const y = .02 + rise*Math.sin(1.84*t) - fall*curve - tip;
+      return [ca*r-sa*w, y, sa*r+ca*w];
+    }
+    const N=7;
+    // The central rib has shared vertices. Each pinna has two tips with
+    // different lengths. Two windings, with independent normals.
+    const rib=[];
+    function vertex(v,t,side,shade){
+      const o=S.pos.length/3, dy=rise*1.84*Math.cos(1.84*t)-2*fall*t;
+      const slope=.7*side;
+      const norm=Math.hypot(dy, reach*2.6, slope);
+      for(let face=0;face<2;face++) {
+        const sign=(face?-1:1)/norm;
+        const n=[(-dy*ca-sa*slope)*sign,reach*2.6*sign,(-dy*sa+ca*slope)*sign];
+        S.pos.push(...v); S.geo.push(...n); S.nor.push(...n);
+        const lum=shade*(face?.68:1.04)*(1-.18*age);
+        S.col.push(lum,lum,lum); S.uv.push(.28+.7*t,1);
+      }
+      return o;
+    }
+    for(let i=0;i<=N;i++)rib.push(vertex(point(i/N,0,0),i/N,0,.94));
+    for(let i=0;i<N;i++) {
+      const t=i/N, u=(i+1)/N, w=span*Math.pow(Math.sin(Math.PI*(t+.052)),.66);
+      for(const side of [-1,1]){
+        const l=w*(.83+rand()*.32), d=l*(1.55+rand()*.88);
+        const k=.74+.27*rand(), sweep=.45*l;
+        const v=vertex(point(t+sweep+.013,l*side,d),t,side,k);
+        const q=vertex(point(u+sweep-.021,l*side*.88,d*.89),u,side,k);
+        const p=side>0?rib[i]:rib[i+1],b=side>0?rib[i+1]:rib[i];
+        const e=side>0?v:q,f=side>0?q:v;
+        S.idx.push(p,e,b,b,e,f,p+1,b+1,e+1,b+1,f+1,e+1);
+      }
+    }
+  }
+  const frondTo = S.nor.length / 3;
+  // the stem: ringed grey, thickest at the foot, bowing out under the crown
+  const bark = lin(SPECIES[sp].bark), foot = bark.map((c) => c * 0.82), tau = SPECIES[sp].tau;
+  const pts = [];
+  for (let k = 0; k <= 8; k++) {
+    const t = k / 8, bend = 4*t*(1-t);
+    pts.push([.135 * bend, yg - 0.05 + (top[1] - 0.055 - yg + 0.05) * t, .065 * bend,
+      tau * (k === 0 ? 1.6 : 1.15 - 0.35 * t)]);
+  }
+  S.tube(pts, 7, foot, bark);
+  const g = S.finish(0.55);
+  // the fronds back to foliage: leaf lighting, the instance's crown colour
+  const uv = g.getAttribute('uv'), woodAt = g.getAttribute('position').count - S.nor.length / 3;
+  for (let i = frondFrom; i < frondTo; i++) uv.setY(woodAt + i, 1);
+  return g;
+}
+
 // Woody forks are also baked into the distant billboards.
 export function avenueLinden(variant, sp = SP.LINDEN) {
   return bareTree(sp, variant, !climate.bare);
@@ -526,7 +603,7 @@ export function nearModel(sp, variant) {
     return bareTree(sp, variant);
   if (MAHE && (BROAD[sp] || sp === SP.WILLOW)) return islandCanopy(sp, variant);
   if (BROAD[sp]) return broadleaf(sp, variant);
-  if (sp === SP.PALM) return palm(variant);
+  if (sp === SP.PALM) return MAHE ? islandPalm(variant) : palm(variant);
   if (sp === SP.WILLOW) return willow(variant);
   if (sp === SP.POPLAR) return poplar(variant);
   if (sp === SP.BIRCH) return birch(variant);

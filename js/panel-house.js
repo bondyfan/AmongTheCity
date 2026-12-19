@@ -1,19 +1,27 @@
 import { nearbyFlat, homeDetails } from './panel-home.js';
 import { disposePanel } from './panel-cab.js';
+import { advanceTrip } from './panel-motion.js';
 import { local } from './panel-plan.js';
 import { planToWorld } from './interiors.js';
 import { Batch, signage } from './panel-view.js';
 import { fittings } from './panel-fittings.js';
 import { fixtures } from './panel-fixtures.js';
-import { audioGraph, sfxAt } from './audio.js';
+import { audioGraph, sfxAt, gainAt, panAt } from './audio.js';
 
 const fresh = { hp: 100, open: false, knocks: 0 };
 const level = (i) => (i ? i + '. patro' : 'přízemí');
 const clamp = (v, l, h) => Math.max(l, Math.min(v, h));
-function tones(knock) {
+function tones(knock, source) {
   const audio = audioGraph();
   if (!audio) return;
   const { ctx, master } = audio;
+  const volume = source ? gainAt(1,source.x,source.z,knock?11:16) : 1;
+  if (!volume) return;
+  const pan = source && ctx.createStereoPanner?.();
+  if (pan) {
+    pan.pan.value = panAt(source.x,source.z);
+    pan.connect(master);
+  }
   for (const [i, hz] of (knock ? [154, 135, 156] : [880, 660]).entries()) {
     const t = ctx.currentTime + i * (knock ? 0.163 : 0.23),
       osc = ctx.createOscillator(),
@@ -21,10 +29,10 @@ function tones(knock) {
     osc.type = knock ? 'triangle' : 'sine';
     osc.frequency.setValueAtTime(hz, t);
     if (knock) osc.frequency.exponentialRampToValueAtTime(74, t + 0.06);
-    gain.gain.setValueAtTime(knock ? 0.52 : 0.1, t);
+    gain.gain.setValueAtTime(volume * (knock ? 0.52 : 0.1), t);
     gain.gain.exponentialRampToValueAtTime(0.0001, t + (knock ? 0.143 : 0.53));
     osc.connect(gain);
-    gain.connect(master);
+    gain.connect(pan || master);
     osc.start(t);
     osc.stop(t + 0.6);
   }
@@ -42,6 +50,7 @@ export class PanelHouse {
     this.ledger = ledger;
     this.state = ledger.get(this.key) ?? {};
     this.moves = new Map();
+    this.swings = new Map();
     this.cabs = new Map();
     for (const [i, core] of block.lifts.entries()) {
       const saved = this.state['V' + i];
@@ -57,6 +66,7 @@ export class PanelHouse {
         rider: false,
       });
     }
+    ledger.restoreLifts?.(this);
     this.fixed = new Batch(model.group);
     this.moving = new Batch(model.group);
     this.home = new Batch(model.group);
@@ -131,6 +141,7 @@ export class PanelHouse {
         if (Math.hypot(u - d.u, v - d.v, Math.max(0, Math.abs(y - f.y - 1) - 1)) <= r + d.width * 0.5) {
           this.change(d).hp = 0;
           this.moves.delete(d);
+          this.swings.delete(d);
         }
       }
       for (const l of f.lamps) {
@@ -139,10 +150,12 @@ export class PanelHouse {
     }
     for (const [core, cab] of this.cabs) {
       if (Math.hypot(u - core.liftU, v - core.lift.shaft.v0 - 1) > r + 1) continue;
+      if (cab.disabled) continue;
       cab.disabled = true;
       cab.rider = false;
       cab.to = null;
       if (cab === this.ride) this.ride = null;
+      this.ledger.lift?.(this,cab);
     }
     this.checkSupports();
   }
@@ -152,10 +165,12 @@ export class PanelHouse {
     this.ride = null;
     this.ttl = 0;
     this.moves.clear();
+    this.swings.clear();
     for (const cab of this.cabs.values()) {
+      cab.rider = false;
+      if (this.ledger.lift) continue;
       cab.open = false;
       cab.gate = 0;
-      cab.rider = false;
       cab.to = null;
       cab.selected = cab.at;
       cab.y = this.p.floors[cab.at].y;
@@ -207,6 +222,7 @@ export class PanelHouse {
     if (this.response?.d === d) this.response = null;
     if (s.hp === 0) {
       this.moves.delete(d);
+      this.swings.delete(d);
       for (let i = 0; i < 9; i++) {
         const a = i * 2.4;
         this.m.fx.debris?.spawn(
@@ -222,14 +238,38 @@ export class PanelHouse {
     }
     this.refresh();
     this.relight?.();
+    this.ledger.publish?.(this,d);
     return { handled: true, destroyed: s.hp === 0 };
   }
   toggle(d) {
     const s = this.change(d);
     this.moves.set(d, this.opening(d));
     s.open = !s.open;
+    this.ledger.publish?.(this,d,true);
+    this.sound(d,s.open);
+  }
+  sound(d, open) {
     const q = planToWorld(this.p.fr, d.u, d.v, {});
-    sfxAt(s.open ? 'door_open' : 'door_close', 0.65, q.x, q.z, 14);
+    sfxAt(open ? 'door_open' : 'door_close', 0.65, q.x, q.z, 14);
+  }
+  hear(d, cue, pos, peer) {
+    const q = planToWorld(this.p.fr, d.u, d.v, {});
+    if (Math.hypot(q.x-pos.x,q.z-pos.z)>10 || Math.hypot(q.x-peer.x,q.z-peer.z)>12 ||
+        Math.abs(peer.y-this.floor.y)>2) return;
+    if (cue === 'knock') {
+      if (this.read(d).open || this.response) return;
+      tones(true,q);
+      this.response = { d, t: 0, remote: true };
+      this.say('Klepání na byt ' + d.num + '…', 1);
+    } else {
+      if (this.response?.d === d) this.response = null;
+      this.reply(d,cue);
+    }
+  }
+  reply(d, cue) {
+    if (cue === 'away') this.say('Byt ' + d.num + ' · Nikdo neodpovídá.');
+    if (cue === 'busy') this.say(d.name + ' · „Koho hledáte? Nikoho nečekám.“');
+    if (cue === 'welcome') this.say(d.name + ' · „Dobrý den, co potřebujete?“');
   }
   say(text, time = 2.6) {
     this.message = text;
@@ -296,7 +336,10 @@ export class PanelHouse {
       if (cab.to !== null) return true;
       if (inside) {
         if (typeof action === 'number') {
-          cab.selected = clamp(cab.selected + action, 0, this.p.storeys - 1);
+          const selected = clamp(cab.selected + action, 0, this.p.storeys - 1);
+          if (selected === cab.selected) return true;
+          cab.selected = selected;
+          this.ledger.lift?.(this,cab);
           this.refresh();
         } else if (action === 'use' && cab.selected !== cab.at) {
           cab.rider = true;
@@ -311,6 +354,7 @@ export class PanelHouse {
           cab.to = this.fi;
         }
       }
+      if (action==='use') this.ledger.lift?.(this,cab);
       return true;
     }
     if (action === 'knock' && d.role === 'flat' && !this.read(d).open) {
@@ -319,8 +363,10 @@ export class PanelHouse {
         return true;
       }
       if (this.response) return true;
-      tones(true);
+      tones(true,planToWorld(this.p.fr,d.u,d.v,{}));
       this.change(d).knocks++;
+      this.ledger.publish?.(this,d);
+      this.ledger.signal?.(this,d,'knock');
       this.response = { d, t: 0 };
       this.say('Klepete na byt ' + d.num + '…', 1);
       return true;
@@ -340,12 +386,24 @@ export class PanelHouse {
     let dirty = false;
     for (const [d, a] of this.moves) {
       const open = this.read(d).open;
-      const b = clamp(a + (open ? 1 : -1) * dt * 3.4, 0, 1);
-      if (b === (open ? 1 : 0)) this.moves.delete(d);
-      else this.moves.set(d, b);
+      const swing = this.swings.get(d);
+      const age = swing ? Math.max(0, this.ledger.clock() - swing.t) / 1000 : dt;
+      const b = clamp((swing?.angle ?? a) + (open ? 1 : -1) * age * 3.4, 0, 1);
+      if (b === (open ? 1 : 0)) {
+        this.moves.delete(d);
+        this.swings.delete(d);
+      } else this.moves.set(d, b);
       dirty = true;
     }
     for (const [core, cab] of this.cabs) {
+      if (this.ledger.lift) {
+        if (cab.trip) {
+          if (advanceTrip(this,core,cab,player,this.ledger.clock()) && Math.abs(cab.y-player.y)<1.6)
+            tones(false,planToWorld(this.p.fr,core.liftU,core.lift.shaft.v0+1,{}));
+          dirty = true;
+        }
+        continue;
+      }
       if (cab.to === null && cab.gate === (cab.open ? 1 : 0)) continue;
       const { u, v } = local(this.p.fr, player.pos.x, player.pos.z);
       if (cab.rider) {
@@ -406,15 +464,16 @@ export class PanelHouse {
       }
       if (r.t < 0.85 && r.t + dt >= 0.85) this.say(d.name + ' · „Moment, už jdu!“');
       r.t += dt;
+      if (r.remote) {
+        if (r.t > 7) this.response = null;
+        return;
+      }
       if (r.t > 1.5 && (!o || Math.hypot(o.x - o.tx, o.z - o.tz) < 0.26 || r.t > 5)) {
         const n = this.read(d).knocks;
-        if (!o) this.say('Byt ' + d.num + ' · Nikdo neodpovídá.');
-        else if (n > 2 || (d.num + this.p.block.seed) % 4 === 3)
-          this.say(d.name + ' · „Koho hledáte? Nikoho nečekám.“');
-        else {
-          this.say(d.name + ' · „Dobrý den, co potřebujete?“');
-          this.toggle(d);
-        }
+        const cue = !o ? 'away' : n > 2 || (d.num + this.p.block.seed) % 4 === 3 ? 'busy' : 'welcome';
+        this.reply(d,cue);
+        this.ledger.signal?.(this,d,cue);
+        if (cue === 'welcome' && !this.read(d).open) this.toggle(d);
         if (o) o.wait = 4;
         this.response = null;
       }

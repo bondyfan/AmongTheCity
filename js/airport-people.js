@@ -40,7 +40,7 @@ const LOOK = {
 };
 
 /** One body from a plan entry, standing on the floor at `base` (the floor's height at its place). */
-function makeBody(scene, spec, base) {
+function makeBody(scene, spec, base, world) {
   const uniform = spec.role !== 'passenger';
   const c = makeCitizen({
     archetype: uniform ? (spec.seed & 1 ? 'f30' : 'm30') : archetypeAt(spec.seed / 4294967296).key,
@@ -55,7 +55,7 @@ function makeBody(scene, spec, base) {
   c.group.rotation.y = spec.heading;
   c.group.name = 'airport-' + spec.role;
   scene.add(c.group);
-  venueActor(scene,c,spec.pose==='sit' ? y+DROP : y);
+  venueActor(scene,c,spec.pose==='sit' ? y+DROP : y,world,'airport:'+(spec.seed>>>0));
   if (spec.pose === 'sit') c.sitPose(1, 0);
   else c.walk(0, 0, 0, 0);
   return { c, spec, phase: (spec.seed % 1000) / 1000 * 6.2832 };
@@ -95,7 +95,8 @@ function poseBody(b, t) {
  * (null when it is not there yet).
  */
 class PeopleSet {
-  constructor(scene, specs, anchor, ready, floorAt) {
+  constructor(scene, world, specs, anchor, ready, floorAt) {
+    this.world = world;
     this.scene = scene; this.specs = specs; this.anchor = anchor;
     this.ready = ready; this.floorAt = floorAt;
     this.bodies = null; this.next = 0; this.t = 0;
@@ -115,7 +116,7 @@ class PeopleSet {
       const spec = this.specs[this.next];
       const base = this.floorAt(spec.x, spec.z);
       if (base == null) break;
-      this.bodies.push(makeBody(this.scene, spec, base));
+      this.bodies.push(makeBody(this.scene, spec, base, this.world));
       this.next++;
     }
     for (const b of this.bodies) poseBody(b, this.t);
@@ -132,7 +133,7 @@ class PeopleSet {
  */
 export function airportPeople(scene, world, plan = airportPeoplePlan()) {
   const terminal = () => world.airport?.terminal;
-  const set = new PeopleSet(scene, plan, { x: AT[0], z: AT[1] },
+  const set = new PeopleSet(scene, world, plan, { x: AT[0], z: AT[1] },
     () => !!terminal()?.ready,
     (x, z) => terminal()?.floor(x, z, Infinity) ?? null);
   return {
@@ -152,6 +153,6 @@ export function deskStaff(scene, world, desk) {
     y: 0, heading: h + (i < 3 ? Math.PI : 0), pose: i < 3 ? 'stand' : 'idle',
     role: i < 3 ? 'agent' : 'passenger', seed: (seed + i * 7919) >>> 0,
   }));
-  return new PeopleSet(scene, specs, desk, () => !!world.airport?.concourse,
+  return new PeopleSet(scene, world, specs, desk, () => !!world.airport?.concourse,
     (x,z) => world.airport.concourse.floor(x,z,Infinity));
 }

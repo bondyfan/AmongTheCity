@@ -114,7 +114,8 @@ export class ShowShop {
       const c = this.d.makeCitizen({ archetype: archetypeAt(hashK(seed, 11)).key, seed, prop: null });
       c.group.scale.setScalar(PLAYER_SCALE);
       this.d.scene.add(c.group);
-      venueActor(this.d.scene,c,this.rec.base+this.rec.site.floor+.03);
+      venueActor(this.d.scene,c,this.rec.base+this.rec.site.floor+.03,this.d.world,
+        'store:'+this.rec.f._id+':desk');
       this.adviser = c;
     }
     if (this.adviser.casualty.dead) return;

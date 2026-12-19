@@ -1,3 +1,6 @@
+import { householdBank } from './households.js';
+import { BLIND, DISTANT_HOME } from './home-glass.js';
+import { paintGardens } from './sill-garden.js';
 import { paintMosane } from './liege/masonry.js';
 import { region } from './regions.js';
 import { WEATHER } from './weather-material.js';
@@ -736,8 +739,7 @@ export function facadeAtlas() {
   if (!g || !m) return (_atlas = tiny(237, 235, 228, 0));
   g.fillStyle = '#edebe4'; g.fillRect(0, 0, ATLAS_PX, ATLAS_PX);
   m.fillStyle = '#000'; m.fillRect(0, 0, ATLAS_PX, ATLAS_PX);
-  // (row 0, columns 1 to 5 stay plain: a roof triangle's uv lands there only to
-  // NAME its roofing, and the shader then samples the roof atlas instead)
+  paintGardens(g,m);
   trimCell(g, TRIM_CELL[0] * CW, TRIM_CELL[1] * CH);
   for (const cell of CELL_LIST) {
     const X = cell.ci * CW, Y = cell.ri * CH;
@@ -800,8 +802,13 @@ export function buildFacadeMaterial() {
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, map: atlas });
   const f = (n) => n.toFixed(6);
   const RN = ROOF_GRID * ROOF_GRID;
+  const bank=householdBank(region().id==='mahe');
+  const home=new THREE.DataTexture(bank.bytes,4,121,THREE.RGBAFormat);
+  home.magFilter=home.minFilter=THREE.NearestFilter;
+  home.needsUpdate=true;
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uLit = { value: lit };
+    sh.uniforms.uHome = { value: home };
     sh.uniforms.uNight = NIGHT;
     sh.uniforms.uWeather = WEATHER;
     sh.fragmentShader = 'uniform vec4 uWeather;\n' + sh.fragmentShader;
@@ -814,11 +821,14 @@ export function buildFacadeMaterial() {
         #ifndef USE_UV1
         attribute vec2 uv1;       // three declares it itself when the geometry has one
         #endif
+        varying float vHomeRun;
         varying vec2 vLitUv;
         varying vec3 vRoofP;
         varying vec3 vRoofN;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-        vLitUv = uv1;
+        float code=mod(floor(uv1.y*65535.+.5),256.)-128.;
+        vHomeRun=sign(code)*max(0.,abs(code)-4.);
+        vLitUv = vec2(uv1.x,(floor(uv1.y*256.)+.5)/256.);
         // WORLD space, not the raw attribute. A worker-built chunk arrives with
         // int16 positions normalised to [-1, 1] and its half extent and centre in
         // the mesh transform (geomcodec), a main-thread chunk with float metres
@@ -838,6 +848,9 @@ export function buildFacadeMaterial() {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform sampler2D uLit;
+        uniform sampler2D uHome;
+        varying float vHomeRun;
+        ${BLIND}
         uniform sampler2D uRoof;
         uniform vec2 uNight;
         uniform float uRoofAvg[${RN}];
@@ -896,6 +909,7 @@ export function buildFacadeMaterial() {
             // a wall: followed into its window openings (js/facadefx.js)
             ${FX_MAP}
             tx = fxTex;
+            ${DISTANT_HOME}
             winMask = tx.a * step(fxKind, 0.5);
           }
           diffuseColor.rgb *= tx.rgb;
@@ -909,6 +923,6 @@ export function buildFacadeMaterial() {
           totalEmissiveRadiance += lt.rgb * (winMask * step(lt.a, uNight.x) * uNight.y);
         }`);
   };
-  mat.customProgramCacheKey = () => 'atc-facade-v5';
+  mat.customProgramCacheKey = () => 'atc-facade-homes-v1';
   return (_mat = mat);
 }

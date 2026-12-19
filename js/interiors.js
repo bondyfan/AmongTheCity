@@ -113,15 +113,10 @@ export const USE_LABEL = {
 // building everywhere in Europe — that is the whole point of a Lidl — while
 // Kaufland runs a ~4 200 m² hall carrying about 30 000 lines, and Penny spent
 // 2026 converting its clinical discounter aisles to the warmer "Market Hall"
-// layout. In the centre, Palác Pardubice (AFI Palác) on Masarykovo náměstí is a
-// three-level gallery of 116 units with a Cinema City multiplex under the roof
-// and 600 parking spaces, and the 1974 Obchodní dům Prior beside it — 5 850 m²,
-// the first escalators in Pardubice — had its two upper levels joined into that
-// gallery in the 2022 rebuild, with a grocery store left on the ground floor.
+// layout. Palác Pardubice retains a generic classification for data consumers.
+// Its playable floors, including the former Prior, live in palac/ instead.
 //
-// Sources: palacpardubice.cz and nakupni-centra.com (116 units, Cinema City
-// IMAX, 600 spaces), cs.wikipedia.org "Obchodní dům Prior (Pardubice)"
-// (5 850 m², 1971–74, first escalators, post-2022 layout), retaildetail.eu
+// Sources: retaildetail.eu
 // (Kaufland's standard hall size and range), grocerytradenews.com (Penny's
 // Market Hall refit, 441 Czech stores).
 //
@@ -132,7 +127,7 @@ export const USE_LABEL = {
 // that runs above the entrance — the thing you actually recognise from the road.
 const BRANDS = [
   { re: /(pal[áa]c pardubice|afi pal[áa]c|afi palace)/i, use: 'mall', label: 'Nákupní galerie',
-    storeys: 3, unitW: 9.5, atriumK: 0.52, cinemaTop: true, units: 116,
+    storeys: 3, unitW: 9.5, atriumK: 0.52, cinemaTop: true,
     wall: 0xd8d2c6, sign: 0x1f4f9c },
   { re: /(obchodn[íi] d[uů]m prior|\bprior\b)/i, use: 'mall', label: 'Obchodní dům',
     storeys: 3, unitW: 12, atriumK: 0.34, escalators: true, groundGrocery: true,

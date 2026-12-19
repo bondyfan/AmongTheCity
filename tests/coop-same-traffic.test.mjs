@@ -198,3 +198,51 @@ test('peersNear keeps the peers within reach, nearAny asks about a point, a Trai
   tr.push(500, 7, 7);                       // the clock was stepped back
   assert.equal(tr.at(9999, q).x, 7);
 });
+
+test('one trip survives a timetable refill, a delayed base key and repeated overtime frames', async () => {
+  const {StreetRoom,streetFrame,readStreet}=await import('../js/streetroom.js');
+  const t=new Traffic({roads:gridRoads(),signals:[],onTileLoaded(){}},stubVehicles());
+  const here={x:60,y:0,z:9},s=t.street=new StreetRoom();
+  let time=T0;
+  t.clock=()=>time;
+  t.watchers=[here];
+  t.setViewer({...here,dirX:1,dirZ:0,fovRad:1.19,aspect:1.5,fogFar:634});
+  for(let i=0;i<80;i++) { time+=.05; t.update(.05,here,null); }
+  const car=[...t.cars].find(c=>!c.ai.ghost && !c.ai.ndone && !c.ai.fixed &&
+    Math.hypot(c.x-here.x,c.z-here.z)<220);
+  assert.ok(car);
+  const a=car.ai,base=a.key,gen=a.gen;
+  const frame=streetFrame(here,t,{peds:[]},null,time);
+  const name=base+'#g'+gen;
+  const sameTrip=()=>[...t.cars].filter(c=>c.ai.key.split('#g')[0]===base && c.ai.gen===gen);
+  t._toGhost(a,1);
+  t._refill(base,a,time);
+  const replacement=t._pool.get(base);
+  assert.ok(replacement && replacement!==a);
+  // A local sweep during a gap must not put another copy on the road.
+  const pose=t._nomPose(replacement,time);
+  t._attach(replacement,time,pose);
+  assert.equal(sameTrip().length,1);
+  for (let i=0;i<15;i++) {
+    const row=frame.rows.find(r=>r[1]===base || r[1]===name);
+    row[1]=i%2 ? name : base;
+    s.frame=readStreet(frame,here,time);
+    s.reconcile(t,0,time,here);
+    assert.deepEqual(sameTrip(),[car]);
+    assert.ok(car.ai.motion);
+  }
+  t.claimSlot(base,gen);
+  assert.equal(sameTrip().length,0);
+  assert.ok(!t._liveTrips.has(name));
+});
+
+test('a slow van entering a priority road blocks the lane before its centre crosses',async()=>{
+  const {crossingBlocked}=await import('../js/traffic.js');
+  const car={speed:12,len:4.15,wid:1.8},van={speed:1.2,len:5.2,wid:2};
+  // Two different trips sampled beside the roundabout at (-427,470).
+  const dx=-369.36+354.2,dz=457.66-459.98,fx=-Math.sin(1.17),fz=-Math.cos(1.17);
+  const forward=fx*dx+fz*dz,side=fx*dz-fz*dx;
+  assert.ok(crossingBlocked(car,van,forward,side,-.17-1.17));
+  assert.ok(!crossingBlocked(car,van,forward,side-4,-.17-1.17));
+  assert.ok(!crossingBlocked(car,van,forward,side,0));
+});

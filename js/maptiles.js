@@ -99,6 +99,7 @@ export function gatherTile(city, tx, tz) {
   }
   // waterways are not in the chunk index; few enough to test by bbox
   take(city.waterways ?? [], 'waterways', LINE_PAD, 'p');
+  if (city.chartWater) take(city.chartWater,'water',0,'o');
   for (const k in out) out[k].sort((a, b) => (a._id ?? 0) - (b._id ?? 0));
   return out;
 }

@@ -1,5 +1,6 @@
 import { actors, stepActor } from './npc-impact.js';
 import * as THREE from 'three';
+import { combatEvent } from './room-combat.js';
 import { Armory } from './armory.js';
 import { Hands } from './handguns.js';
 import { ShotFx } from './shot-fx.js';
@@ -57,10 +58,15 @@ export class FootCombat {
 
   // This boom rotates around the right shoulder and looks parallel to the
   // intended shot. Shorten it along the entire segment, even for thin walls.
-  frame(camera, player, yaw, dy, dt) {
+  frame(camera, player, yaw, dy, dt, firstPerson=false) {
     const a = this.arms;
     this.pitch = Math.max(-1.22,Math.min(1.33,this.pitch-dy));
     const pitch = this.pitch+a.kick;
+    if (firstPerson) {
+      this.world.interiors.visit.frame(camera,player,dt,yaw,.16-pitch);
+      this.boom=undefined;
+      return true;
+    }
     const c = Math.cos(yaw), s = Math.sin(yaw);
     const anchor = chest(player);
     anchor.y += .17;
@@ -134,6 +140,9 @@ export class FootCombat {
       hit.paneStage=response.stage;
       hit.glass=response.glass;
     }
+    if (kind==='melee' && this.emit) this.emit(combatEvent(0,
+      pointAt(hit.point,hit.direction,-hit.distance),hit.point,hit,false));
+    if (hit.kind==='car') this.sharedDamage?.(hit.object,hit.pane);
     this.fx.impact(hit,kind === 'melee');
     if (hit.puncture) this.feedback('Prostřelená pneumatika');
     else if (hit.part === 'lamp' && response?.destroyed) this.feedback('Rozbité světlo');
@@ -162,12 +171,17 @@ export class FootCombat {
     if (!tip || muzzle.distanceTo(o) > Math.min(1.45,hit?.distance ?? Infinity))
       muzzle.copy(pointAt(o,dir,Math.min(.6,(hit?.distance ?? 1)*.5)));
     this.sounds.fire(gun, muzzle, !!this.world.interiors?.modelAt?.(o.x,o.z));
-    this.fx.fire(muzzle,end,gun.auto,player.heading);
+    // Keep sound and replication at the avatar. Only the local flash and
+    // tracer use the first-person barrel, and only on this side of cover.
+    const local = this.viewMuzzle?.();
+    const start = local && local.distanceTo(o)<(hit?.distance ?? Infinity) ? local : muzzle;
+    this.fx.fire(start,end,gun.auto,player.heading);
     const human = hit && (hit.kind === 'body' || hit.kind === 'head');
     if (human) {
       const result = combat.bullet(hit,gun.damage,player);
       this.hud.feedback(result === 'down' ? 'Sražen' : hit.kind === 'head' ? 'Zásah hlavy' : 'Zásah','#ff8268');
     } else if (hit) this.surface(hit,'bullet',gun.damage);
+    this.emit?.(combatEvent(a.slot,muzzle,end,hit,this.world.interiors?.modelAt?.(o.x,o.z)));
     if (combat.now >= this.alertAt) {
       combat.peds?.panic(o.x,o.z,38);
       if (!human) this.report('strelba',o.x,o.z);

@@ -5,6 +5,14 @@ import { sleep } from './helpers.js';
 // MP_CAR_RIDE=1, MP_START_SECONDS=30402606. Both browsers enter the same car.
 // Opt in to a real live station with MP_CAR_LIVE=1. The default stays local.
 export async function carRide(a,b,out) {
+  const pair=[a,b];
+  if (!process.env.MP_CAR_LIVE) {
+    // Install both routes before entry. The driver now switches on at the seat.
+    for (const p of pair) await p.route(/^https:\/\/(ice\.abradio\.cz|playerservices\.streamtheworld\.com)\//,route=>route.fulfill({
+      headers:{'Access-Control-Allow-Origin':'*'},contentType:'audio/mpeg',
+      path:new URL('../../../public/assets/loading/prvni-svetlo.mp3',import.meta.url).pathname
+    }));
+  }
   const arrivals = await Promise.all([a,b].map(p=>p.evaluate(()=>{
     const {traffic,player}=__atc;
     return [...traffic.cars].filter(c=>Math.hypot(c.x-player.pos.x,c.z-player.pos.z)<165).map(c=>({
@@ -59,13 +67,6 @@ export async function carRide(a,b,out) {
   assert.ok(passenger.match);
   await b.waitForFunction(()=>__atc.player.inCar?.proxy,null,{timeout:13000});
 
-  const pair=[a,b];
-  if (!process.env.MP_CAR_LIVE) {
-    for(const p of pair) await p.route('https://ice.abradio.cz/fajn128.mp3',route=>route.fulfill({
-      headers:{'Access-Control-Allow-Origin':'*'},contentType:'audio/mpeg',
-      path:new URL('../../../public/assets/loading/prvni-svetlo.mp3',import.meta.url).pathname
-    }));
-  }
   const station = (p,state)=>p.waitForFunction(state=>document.querySelector('#radio').dataset.state===state,state,{timeout:16000});
   const engine = p=>p.evaluate(async()=>{
     const { carAudioState }=await import('/js/caraudio.js');
@@ -88,14 +89,16 @@ export async function carRide(a,b,out) {
     dry.disconnect(probe);
     return peak;
   });
-  await a.keyboard.press('r');
   await Promise.all(pair.map(p=>station(p,'live')));
+  const preset=await a.locator('#radio strong').innerText();
+  assert.ok(['Fajn rádio','Evropa 2'].includes(preset));
+  assert.equal(await a.evaluate(()=>__atc.game.car.ignition),'running');
   await sleep(600);
   await Promise.all(pair.map(async (p,i)=>{
     const radio=await p.locator('#radio strong').innerText(), level=await signal(p);
     const motor=await engine(p);
     console.log('audio',i,JSON.stringify({radio,level,...motor}));
-    assert.equal(radio,'Fajn rádio');
+    assert.equal(radio,preset);
     assert.ok(level>.00001);
     assert.equal(motor.kind,c.kind);
     assert.equal(motor.active,1);
@@ -109,6 +112,9 @@ export async function carRide(a,b,out) {
   await station(b,'live');
   await a.keyboard.press('r');
   await Promise.all([station(a,'off'),station(b,'hidden')]);
+  // The HUD changes on the packet. Let the 85 ms fade and WebAudio
+  // output buffer finish before testing for silence on the dry bus.
+  await sleep(250);
   const quiet=await signal(b);
   console.log('switched off',quiet);
   assert.ok(quiet<.00001);
@@ -130,5 +136,6 @@ export async function carRide(a,b,out) {
   assert.equal((await engine(b)).active,0);
   await a.keyboard.press('e');
   await b.waitForFunction(()=>window.testCar.mesh.visible&&__atc.parked.includes(window.testCar)&&!__atc.ghosts.proxies().length,null,{timeout:10000});
+  await b.waitForFunction(()=>window.testCar.ignition==='running',null,{timeout:4000});
   console.log('passenger engine stopped, street car restored');
 }

@@ -1,3 +1,4 @@
+import { frontageAccess } from './front-access.js';
 // ---- interiorsim.js: which insides exist right now, and who is in them ----
 // 9860 buildings cannot all have geometry. This module is the policy layer that
 // decides which ones do, in TWO TIERS, and throws them away behind the player —
@@ -32,6 +33,8 @@
 // carry real window openings, you can see into the rooms from the street.
 
 import { streetFront } from './street-front.js';
+import { palacPart } from './palac/plan.js';
+import { streamPalac } from './palac/world.js';
 import { PanelVisit } from './panel-visit.js';
 import { PanelHouse } from './panel-house.js';
 import { traceModels } from './interior-ray.js';
@@ -45,6 +48,7 @@ import { BuildingModel, Debris, Dust } from './destructible.js';
 import { buildingWallHex, facadeCells, roofGeometry } from './meshes.js';
 import { WindowDamage, nearOpening } from './window-damage.js';
 import { stepActor } from './npc-impact.js';
+import { pickOutfit } from './wardrobe.js';
 import { makeCitizen } from './citizen.js';
 import { archetypeAt } from './people.js';
 import { sfxAt } from './audio.js';   // safe headless — no-op without an AudioContext
@@ -118,6 +122,7 @@ export class Interiors {
 
   // ---- streaming ---------------------------------------------------------
   update(dt, focus, onFoot) {
+    streamPalac(this, focus);
     this._clock += dt;
     // The listener used to be set from here, on the reasoning that this is the
     // one module handed the focus every frame. It was the wrong owner: turning
@@ -195,7 +200,7 @@ export class Interiors {
         seen.add(f._id);
         if (!hasInterior(f)) continue;
         // a hand-made landmark is one model at every distance: no shell, no rooms
-        if (landmarkOf(f)) continue;
+        if (palacPart(f) || landmarkOf(f)) continue;
         const bb = f._bb ??= bboxOf(f.o);
         const d = bbDist(bb, focus.x, focus.z);
         if (d < shellR) cands.push([d, f]);
@@ -428,6 +433,7 @@ export class Interiors {
     // to solid boxes: the boxes come out the colour the facade already was,
     // with the same window rhythm and the same ground-edge shading.
     plan.wallHex = buildingWallHex(f);
+    frontageAccess(plan,cell,terrain);
     plan.cells = facadeCells(f);      // the atlas cells its facade is painted from
     plan.facades = this.world?.mats?.facades !== false;   // …and whether to use them
     m = new BuildingModel(this.scene, f, plan, this._fx, { shellOnly: true });
@@ -596,7 +602,7 @@ export class Interiors {
         if (terrain?.ready && !terrain.ready(f.o[0][0], f.o[0][1])) continue;
         let front = this.exteriors.get(f._id);
         if (!front) {
-          front = streetFront(this.scene, f, this._cell(f), groundFor(f, terrain));
+          front = streetFront(this.scene, f, this._cell(f), groundFor(f, terrain), terrain);
           this.exteriors.set(f._id, front);
         }
         if (front.panel && seesEntry(front.doors, this.focus)) this._model(f);
@@ -626,7 +632,7 @@ export class Interiors {
   damage(f, x, y, z, r, power = 1) {
     // A landmark has no box model to hole (js/landmarks.js): a protected
     // monument shrugs the blast off rather than turn into a generic block.
-    if (landmarkOf(f)) return 0;
+    if (palacPart(f) || landmarkOf(f)) return 0;
     const m = this.activate(f);          // already carries its shell
     this._flushChunks();                 // …and the facade is already stood down
     if (m.dseq === undefined) m.dseq = ++this._dseq;   // the order it was wrecked in
@@ -675,6 +681,7 @@ export class Interiors {
   // ---- queries for the walk controller ---------------------------------
   /** The activated model whose footprint contains (x,z), or null. */
   modelAt(x, z) {
+    if (this.palac?.covered(x,z)) return this.palac;
     for (const m of this.models.values()) {
       if (bbDist(m.bb, x, z) > 0) continue;
       if (!pointInPolygon(x, z, m.plan.ring)) continue;
@@ -698,6 +705,7 @@ export class Interiors {
 
   /** Is (x,y,z) inside interior geometry? (chase-camera clearance) */
   occupied(x, y, z, pad) {
+    if (this.palac?.solid.occupied(x,y,z,pad)) return true;
     for (const m of this.models.values()) {
       if (bbDist(m.bb, x, z) > (pad ?? 0) + 1) continue;
       if (m.occupied(x, y, z, pad)) return true;
@@ -707,7 +715,7 @@ export class Interiors {
 
   /** Push a {x,z} out of every interior box overlapping [yLo,yHi]. */
   pushOut(pos, radius, yLo, yHi) {
-    let moved = false;
+    let moved = this.palac?.solid.push(pos,radius,yLo,yHi) ?? false;
     for (const m of this.models.values()) {
       if (bbDist(m.bb, pos.x, pos.z) > radius + 2) continue;
       moved = m.pushOut(pos, radius, yLo, yHi) || moved;
@@ -718,7 +726,7 @@ export class Interiors {
   traceImpact(origin, direction, maxDistance) {
     const hit=traceModels(this.models.values(),origin,direction,maxDistance);
     const store=this.world?.stores?.traceImpact?.(origin,direction,hit?.distance??maxDistance);
-    return store ?? hit;
+    return this.palac?.trace(origin,direction,store?.distance??hit?.distance??maxDistance) ?? store ?? hit;
   }
 
   // Distance to the actual opening rectangle, including its floor and edges.
@@ -750,7 +758,7 @@ export class Interiors {
   }
 
   /** Is this building's collision handled by pieces rather than a footprint? */
-  isActive(f) { return this.models.has(f._id); }
+  isActive(f) { return this.models.has(f._id) || !!(this.palac?.ready && palacPart(f)); }
 
   /** HUD: "Bytový dům" / "Nákupní centrum: Palác Pardubice". */
   labelAt(x, z) {
@@ -786,6 +794,7 @@ export class Interiors {
     // stays false here, so walking up to that building later still fills it.
     const f = this.focus;
     if (f && bbDist(m.bb, f.x, f.z) > Math.max(this.drawR, I.activateR) + 40) return;
+    m.roomIndex=0;
     m.populated = true;      // set even for the empty cases — never retried
     m._pop = null;
     // the story may ask for empty houses: { x, z, r } (js/heist.js, round the villa)
@@ -824,23 +833,24 @@ export class Interiors {
 
   _spawnOccupant(m) {
     const plan = m.plan;
-    const fi = (Math.random() * plan.storeys) | 0;
-    const room = pickRoom(plan, fi);
+    const person=this.sharedResidents?.seed(m,m.roomIndex++);
+    const hp=person?this.sharedResidents.health(person.id):100;
+    if (!hp) return;
+    const random=person?.random??Math.random;
+    const fi = (random() * plan.storeys) | 0;
+    const room = pickRoom(plan, fi, random);
     if (!room) return;
-    // Indoors gets the five bodies too: a bank full of identical thirty-
-    // year-old men was the same clone-army problem as the pavement, and the
-    // people in here are LOCAL to this client anyway (see this file's header),
-    // so a plain Math.random draw is correct rather than a shortcut.
-    const c = makeCitizen({ archetype: archetypeAt(Math.random()).key });
+    const archetype=archetypeAt(random()).key;
+    const c=makeCitizen({seed:person?.seed,archetype,outfit:person && pickOutfit(archetype,random)});
     c.group.scale.setScalar(PLAYER_SCALE);
     this.scene.add(c.group);
-    const spot = roomPoint(plan, room);
+    const spot = roomPoint(plan, room, random);
     const o = {
-      model: m, cit:c, hp:100, state:'walk', mesh: c.group, animate: c.walk, dispose: c.dispose, fi,
+      model: m, cit:c, hp, roomId:person?.id, state:'walk', mesh: c.group, animate: c.walk, dispose: c.dispose, fi,
       x: spot.x, z: spot.z, y: plan.floors[fi].y,
-      vy: 0, heading: Math.random() * TWO_PI, walkT: Math.random() * 10,
-      tx: spot.x, tz: spot.z, wait: Math.random() * 3,
-      flee: 0, speed: OCC_SPEED * (0.85 + Math.random() * 0.4),
+      vy: 0, heading: random() * TWO_PI, walkT: random() * 10,
+      tx: spot.x, tz: spot.z, wait: random() * 3,
+      flee: 0, speed: OCC_SPEED * (0.85 + random() * 0.4),
       hang: null,
     };
     c.group.position.set(o.x, o.y, o.z);
@@ -920,6 +930,9 @@ export class Interiors {
         if (o.unit && (this.visit.house?.m !== o.model || o.fi !== this.visit.house.fi)) this._despawn(i);
         continue;
       }
+      if ((!o.unit || this.visit.house?.m===o.model && this.visit.house.fi===o.fi &&
+          this.visit.house.response?.d!==o.unit.door) &&
+          this.sharedResidents?.follow(o,dt)) continue;
       if (o.unit && !o.model.damaged && !o.flee) {
         if (!this.visit.resident(o,dt)) this._despawn(i);
         continue;
@@ -1065,6 +1078,8 @@ export class Interiors {
   }
 
   dispose() {
+    this.palac?.dispose();
+    this.palac = null;
     for (const id of [...this.models.keys()]) this._drop(id);
     for (const id of this.exteriors.keys()) this._dropFront(id);
     this._shellQ = this._demote = null;
@@ -1085,19 +1100,19 @@ function bboxOf(ring) {
 
 // rooms people actually stand in — a void is a hole and a shopfront is glass
 const NO_STAND = new Set(['void', 'corridor']);
-function pickRoom(plan, fi) {
+function pickRoom(plan, fi, random=Math.random) {
   const rooms = plan.floors[fi]?.rooms;
   if (!rooms || !rooms.length) return null;
   for (let tries = 0; tries < 8; tries++) {
-    const r = rooms[(Math.random() * rooms.length) | 0];
+    const r = rooms[(random() * rooms.length) | 0];
     if (NO_STAND.has(r.kind)) continue;
     if ((r.u1 - r.u0) < 1.6 || (r.v1 - r.v0) < 1.6) continue;
     return r;
   }
   return rooms.find((r) => !NO_STAND.has(r.kind)) ?? null;
 }
-function roomPoint(plan, room) {
-  const u = room.u0 + (room.u1 - room.u0) * (0.25 + Math.random() * 0.5);
-  const v = room.v0 + (room.v1 - room.v0) * (0.25 + Math.random() * 0.5);
+function roomPoint(plan, room, random=Math.random) {
+  const u = room.u0 + (room.u1 - room.u0) * (0.25 + random() * 0.5);
+  const v = room.v0 + (room.v1 - room.v0) * (0.25 + random() * 0.5);
   return planToWorld(plan.fr, u, v, { x: 0, z: 0 });
 }

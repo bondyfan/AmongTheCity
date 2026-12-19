@@ -2,10 +2,23 @@
 // the small movement of the head relative to the seat.
 const clamp = (v, limit) => Math.max(-limit, Math.min(limit, v));
 
+// Load optical effects only for a seated camera. The rear target is drawn
+// before the main colour pass, never from inside an object's render callback.
+let optics, loading;
+export function reflectBehind(renderer, scene, camera) {
+  optics?.capture(renderer, scene, camera);
+}
+
 export function makeDriverView() {
   let car, turn = 0, lean = 0, surge = 0, offset = 0;
   const result = {};
   return function headPose(c, dt, drag, auto) {
+    if (c?.mesh?.userData.cabin && !loading) {
+      loading = import('./driver-optics.js').then(m => { optics = m; }).catch(err => {
+        console.warn('Driver optics unavailable', err);
+      });
+    }
+    optics?.seat(c, dt);
     if (!c) { car = null; return; }
     if (car !== c) {
       car = c;

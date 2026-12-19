@@ -443,6 +443,20 @@ const ONCOMING_COS = -0.766;
 const SQUEEZE_GAP = 0.5, SQUEEZE_MAX = 1.1, SQUEEZE_REACH = 14, SQUEEZE_V = 4.5;
 const CROSS_PATIENCE = 3;     // s a driver stands for a car that is itself not moving
 const BLOCK_V = 3;            // m/s: slowed below this by a hull ahead, a car is blocked by it, not by flow
+
+// Priority cannot clear an occupied lane. At a junction the nose of a
+// slow van can already cross the lane while its centre is metres away.
+// Compare the projected width of the crossing vehicle at our arrival.
+export function crossingBlocked(car, other, fwd, lat, turn) {
+  if (other.speed>3 || car.speed<other.speed || Math.abs(Math.cos(turn))>.78) return false;
+  const reach=(car.len??4.6)/2+(other.wid??1.8)/2+.6;
+  if (fwd>reach+car.speed*.35+car.speed**2/(2*BRAKE_SOFT)) return false;
+  const cross=-Math.sin(turn), along=Math.cos(turn);
+  const t=Math.min(1.3,Math.max(0,(fwd-reach)/Math.max(1,car.speed)));
+  const clearance=((car.wid??1.8)+Math.abs(cross)*(other.len??4.6)+Math.abs(along)*(other.wid??1.8))/2;
+  return Math.abs(lat+cross*other.speed*t)<clearance+.12;
+}
+
 // (v8's RAMP_K lived here: a flat surcharge for the time a car loses slowing
 // to a corner. v9's pieceTime() models the accel/brake ramps explicitly, so
 // charging for them a second time is exactly the double-count that made the
@@ -1555,6 +1569,7 @@ export class Traffic {
                                     // shared population lives on this, not on _near
     this._pool = new Map();         // slot key → schedule (with or without a mesh)
     this._mwCells = new Map();      // CELL key -> the motorway pool's pieces (_mwCellAdd)
+    this._liveTrips = new Map();  // one body per slot AND generation, including overtime
     this._standIn = new Map();      // slot key -> the ghost a blockage made of its car (see _drive's lag clamp)
     this._ghosts = new Set();       // v9: cars the schedule has finished with but
                                     // the local player can still see. NOT part of
@@ -3448,6 +3463,8 @@ export class Traffic {
   // Rebuild a visible car before the regular scan gets to its cell. An
   // overtime car gets its own old generation, never the active slot.
   streetSchedule(key,cell,k,gen,wt,old) {
+    const live=this._liveTrips.get(cell+'/'+k+'#g'+gen);
+    if (live) return live;
     const mw = k >= MW_POLICE_K;
     const c = (mw ? this._mwCells : this._cells).get(cell);
     if (!c || cell !== c.ci+','+c.cj || k<0 || k===MW_POLICE_K ||
@@ -3456,7 +3473,7 @@ export class Traffic {
     const t0 = gen*TRIP_T - rnd01(hash32(ss,7))*TRIP_T;
     const base = cell+'/'+k;
     if (wt<t0 || wt>t0+TRIP_T+(old ? GHOST_MAX : 0) ||
-        key !== base+(old ? '#g'+gen : '') || this._pool.get(base)?.stolen) return;
+        key !== base+(old ? '#g'+gen : '') || (this._pool.get(base)?.stolen && this._pool.get(base).gen===gen)) return;
     this._birth(key,c,k,ss,gen,t0,wt);
     const s = this._pool.get(key);
     if (s && old) {
@@ -3616,10 +3633,26 @@ export class Traffic {
         hull = fwd > -4 && fwd < 32 && Math.abs(pose.dx * rz - pose.dz * rx) < TRAFFIC.laneOffsetMax + LAT_GATE + 0.4;
       }
       if (hull) continue;
+      if (this._liveTrips.has(p.key+'#g'+p.gen)) continue;
+      // A late schedule must join the queue in a gap. Its centreline
+      // position can be occupied by another trip stalled on the same lane.
+      if (this.street && p.route[p.ni] && !p.route[p.ni].e.mw) {
+        const half=(VEH.kindOf?.(p.kind)?.len??4.6)/2;
+        const e=p.route[p.ni].e;
+        const lane=MAHE ? islandOffset(e.road) : Math.min(TRAFFIC.laneOffsetK*e.road.w,TRAFFIC.laneOffsetMax);
+        for (const c of this.cars) {
+          if (c.ai?.edge?.road.br!==e.road.br) continue;
+          const rx=c.x-pose.x,rz=c.z-pose.z;
+          if (Math.abs(rx*pose.dx+rz*pose.dz)>half+(c.len??4.6)/2+.35) continue;
+          if (Math.abs(-Math.sin(c.heading)*pose.dx-Math.cos(c.heading)*pose.dz)<.85) continue;
+          if (Math.abs(-rx*pose.dz+rz*pose.dx-lane*SIDE)<1.65) { hull=true;break; }
+        }
+        if (hull) continue;
+      }
       // …and not while this slot's last car is still on the road as a ghost
       // that a blockage made (see the lag clamp in _drive)
       const g = this._standIn.get(p.key);
-      if (g) { if (g.car && this._ghosts.has(g)) continue; this._standIn.delete(p.key); }
+      if (g) { if (g.gen===p.gen && g.car && this._ghosts.has(g)) continue; this._standIn.delete(p.key); }
       this._attach(p, wt, pose);
     }
   }
@@ -3654,7 +3687,8 @@ export class Traffic {
   // rolled over). In a room such a ghost keeps following it into overtime
   // (p.ot, see OT_LEG); one a blockage or a crash made is this client's alone.
   _toGhost(p, sched = 0) {
-    this._pool.delete(p.key);
+    if (p.ghost) return;
+    if (this._pool.get(p.key) === p) this._pool.delete(p.key);
     p.ghost = 1;
     // (only while the hand-over is seamless: a schedule that has already come
     // to rest at a dead end would resume from the past, a street ahead of its car)
@@ -3675,6 +3709,9 @@ export class Traffic {
   _ghostSweep(dt) {
     for (const p of this._ghosts) {
       if (!p.car) { this._ghosts.delete(p); continue; }   // stolen, or hard-capped away
+      // A fresh sample leases this particular trip, even if the local
+      // camera cannot see it. Never tear it down and reconstruct it at 4 Hz.
+      if (this.street?.tracks(p)) continue;
       p.ghostT += dt;
       if (p.ghostT > GHOST_MAX || !this._heldVisible(p)) {
         this._detach(p);
@@ -3696,6 +3733,11 @@ export class Traffic {
   }
 
   _attach(p, wt, pose) {
+    // The local timetable can refill a slot before an overtime car leaves
+    // the street. Both schedules refer to the very same physical trip.
+    const trip = ghostBase(p.key)+'#g'+p.gen;
+    if (this._liveTrips.has(trip)) return;
+    p.trip = trip;
     // paint must be the same on both screens: colour and look are drawn from
     // the slot's own seed (vehicles.js pickCarColor(kind, r), pickCarLook)
     let kind = null, color = 0, look = LOOK_FLEET;   // lines and patrols: washed on a rota
@@ -3748,7 +3790,8 @@ export class Traffic {
       p.stand = 0; p.standT = 0; p.atStop = -1;
       while (p.stand < p.stops.length && p.stops[p.stand].arc < p.sR - 1) p.stand++;
     }
-    recallParts(this,p.key+'|'+p.gen,car);
+    recallParts(this,trip,car);
+    this._liveTrips.set(trip,p);
     car.vK = p.vK;
     car.speed = this._nomV(p);
     // the BODY the driver steers (js/aidriver.js): born on the lane, at the
@@ -3837,7 +3880,8 @@ export class Traffic {
     this.cars.delete(p.car);
     this.patrols.delete(p.car);
     this._sirens.delete(p.car);
-    if (p.car.flatTyres || p.car.brokenLamps) rememberParts(this,p.key+'|'+p.gen,p.car);
+    if (this._liveTrips.get(p.trip)===p) this._liveTrips.delete(p.trip);
+    if (p.car.flatTyres || p.car.brokenLamps || p.car.panes) rememberParts(this,p.trip,p.car);
     this.vehicles.remove(p.car);
     p.car.ai = null;
     p.car = null;
@@ -4024,7 +4068,7 @@ export class Traffic {
       car.z = p.pz + (p.sz - p.pz) * alpha;
       car.y = p.py + (p.sy - p.py) * alpha;
       car.heading = angWrap(p.ph + angWrap(p.sh - p.ph) * alpha);
-      if (this.street?.frame && p.motion) followCar(p,car,wt);
+      if (p.motion && this.street?.tracks(p)) followCar(p,car,wt);
       car.mesh.position.set(car.x, car.y, car.z);
       car.mesh.rotation.y = car.heading;
       // what we rendered, for _absorbHits to tell somebody else's hand by
@@ -4045,7 +4089,7 @@ export class Traffic {
       const p = car.ai;
       if (!p) continue;
       p.px = p.sx; p.pz = p.sz; p.py = p.sy; p.ph = p.sh;
-      if (this.street?.frame && p.motion && T-p.motion.time<0.5 && !p.wreck && !(car._rammedT>0)) continue;
+      if (p.motion && this.street?.tracks(p) && T-p.motion.time<0.5 && (p.motion.impact || (!p.wreck && !(car._rammedT>0)))) continue;
       this._drive(p, dt, T);
     }
   }
@@ -4066,6 +4110,7 @@ export class Traffic {
     // not ours. This is also how a player steals a patrol car and keeps the
     // lights: setSiren() never asked for a schedule.
     this.patrols.delete(car);
+    if (p && this._liveTrips.get(p.trip)===p) this._liveTrips.delete(p.trip);
     car.ai = null;
     if (p) { p.stolen = 1; p.car = null; if (p.ghost) this._ghosts.delete(p); }
     // A ghost's slot was handed back when it became one, and the same
@@ -4565,6 +4610,10 @@ export class Traffic {
         // has ALREADY discarded reach here, so the two rules never fight.
         // Somebody waiting at their give-way line is not a collision course,
         // however their bonnet is pointed: the road with priority drives on.
+        if (this.street && !e.mw && crossingBlocked(car,other,fwd,lat,o.sh-p.sh)) {
+          tgt=0; hard=true; held=true; blocked=true;
+          continue;
+        }
         if (o.ctlHold && !p.ctlHold) continue;
         const d2 = rx * rx + rz * rz;
         const reach = CROSS_R0 + Math.max(car.speed, other.speed) * CROSS_RV;
@@ -4613,7 +4662,7 @@ export class Traffic {
       }
       // (bumper to bumper by the real lengths on a motorway, where a semi is
       // 16.5 m: the town's 3.9 m is two car halves)
-      const gap = e.mw || MAHE ? fwd - ((car.len ?? 4.6) + (other.len ?? 4.6)) / 2 : fwd - 3.9;   // center distance → bumpers
+      const gap = e.mw || MAHE || this.street ? fwd - ((car.len ?? 4.6) + (other.len ?? 4.6)) / 2 : fwd - 3.9;   // center distance → bumpers
       if (fwd < leadD) { leadD = fwd; leader = o; }
       if (gap < TRAFFIC.stopGap) { tgt = 0; hard = true; held = true; }
       else if (e.mw) {
@@ -4878,6 +4927,10 @@ export class Traffic {
     // straight through the leader and through whoever the leader was waiting
     // for (measured: the fastest pedestrian hits left in the city were these).
     if (leader && leader.blk && leadD - 3.9 < TRAFFIC.stopGap + 6) blocked = true;
+    // Never let the catch-up speed override the headway of a real
+    // queue. The next timetable sweep keeps this same trip in the queue.
+    if (this.street && (crossHeld || (leader && leadD<TRAFFIC.stopGap+((car.len??4.6)+(leader.car?.len??4.6))/2+car.speed)))
+      blocked=true;
     p.blk = blocked;
 
     // ---- the horn. A driver pinned under 30 % of what they WANT to do, for

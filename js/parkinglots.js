@@ -334,6 +334,8 @@ export class ParkingLots {
       }
       for (const st of stallsFor(lot)) {
         if (st.burned) continue;
+        const cid='l:'+Math.round(st.x*100)+','+Math.round(st.z*100);
+        if (!st.car && this.moved?.has(cid)) continue;
         // a stall car somebody drove away never comes back this session, and
         // one the player has paid for is off the books the same way: it stays
         // in `parked` (it has not moved), so without the second test the lot
@@ -358,6 +360,7 @@ export class ParkingLots {
             : pickCarColor(kind, rnd(st.x, st.z, 'c'));
           st.car = this.vehicles.add(kind, st.x, st.z, st.h, color);
           recallParts(this,st.x+','+st.z,st.car);
+          st.car.cid=cid;
           st.car._lot = true;
           if (lorry) { st.car._lorry = true; this._lorries++; }
           this.parked.push(st.car);
@@ -371,7 +374,7 @@ export class ParkingLots {
     const i = this.parked.indexOf(st.car);
     if (i >= 0) this.parked.splice(i, 1);
     if (st.car._lorry) this._lorries--;
-    if (st.car.brokenLamps || st.car.flatTyres) rememberParts(this,st.x+','+st.z,st.car);
+    if (st.car.brokenLamps || st.car.flatTyres || st.car.panes) rememberParts(this,st.x+','+st.z,st.car);
     this.vehicles.remove(st.car);
     st.car = null;
     this._count--;

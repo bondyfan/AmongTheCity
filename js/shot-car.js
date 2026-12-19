@@ -230,8 +230,8 @@ export function restoreParts(car,record) {
   for (let i=0;i<(car._tr ? 10 : 4);i++) if (record.flatTyres & (1<<i))
     damageCar({object:car,part:'tyre',index:i});
   if(record.panes) {
-    car.panes=record.panes;
-    for(const pane of Object.values(car.panes)) displayPane(car,pane,own);
+    car.panes={...car.panes,...record.panes};
+    for(const pane of Object.values(record.panes)) displayPane(car,pane,own);
   }
   car.damage = record.damage;
 }

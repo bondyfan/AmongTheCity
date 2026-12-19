@@ -33,6 +33,9 @@ export const DEV_PLACES = [
     n:p.label, region:'be-liege', x:p.x, z:p.z, h:p.heading,
   })),
   { n: 'Liège Airport', region:'be-liege', x:LGG_ENTRANCE.x, z:LGG_ENTRANCE.z, h:LGG_ENTRANCE.heading },
+  ...Object.values(COUNTRIES['us-cape'].spawns).map(p => ({
+    n:p.label, region:'us-cape', x:p.x, z:p.z, h:p.heading, pitch:p.pitch,
+  })),
   { n: 'Pardubice hl. nádraží', x: 25, z: -122, h: Math.PI },
   { n: 'Pardubice, most přes Labe', x: -802, z: -995, h: 0 },
   // on the forecourt of Terminál Jana Kašpara, facing its doors (js/airport-plan.js

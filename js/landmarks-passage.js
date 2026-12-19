@@ -158,7 +158,7 @@ function clipHalf(ring, a, b, c) {
  * stops short of the walls, and the photo ground under the rest is the shadow
  * of the roofs round it).
  */
-export function paveRing(kit, ring, lift = 0.07, cell = 2) {
+export function paveRing(kit, ring, lift = 0.07, cell = 2, frame = null) {
   let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
   for (const [x, z] of ring) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
   // the grid is anchored to the world, so the same ring paves the same way whichever chunk asks
@@ -171,7 +171,11 @@ export function paveRing(kit, ring, lift = 0.07, cell = 2) {
       const v2 = piece.map((p) => new THREE.Vector2(p[0], p[1]));
       if (THREE.ShapeUtils.isClockWise(v2)) v2.reverse();
       const P = (i) => [v2[i].x, floorAt(kit, v2[i].x, v2[i].y, lift), v2[i].y];
-      for (const [i, j, k] of THREE.ShapeUtils.triangulateShape(v2, [])) kit.tri(P(i), P(j), P(k), 0, 1, 0);
+      // Like a window pane, a forecourt owns its uv1. Keep the entrance
+      // axis continuous through every strip, with a 256 m signed range.
+      const uv = frame && v2.map(p => frame.local(p.x,p.y).map(v => .5 + v/512));
+      for (const [i, j, k] of THREE.ShapeUtils.triangulateShape(v2, []))
+        kit.tri(P(i), P(j), P(k), 0, 1, 0, uv?.[i], uv?.[j], uv?.[k]);
     }
   }
 }

@@ -502,11 +502,12 @@ export function surfaceMaterial() {
           ${VERGE_FINISH}
           if (layer == 6. && vUv.y>.004) {
             float edge = min(vAcross,1.-vAcross);
-            gutter = 1.-smoothstep(.009,.058,edge);
-            float contact = 1.-smoothstep(.006,.026,edge);
+            float margin = smoothstep(.004,.25,vUv.y);
+            gutter = (1.-smoothstep(.009,.058,edge))*margin;
+            float contact = (1.-smoothstep(.006,.026,edge))*margin;
             // Runoff at the margin, and the lighter strip of aggregate
             // just inside the gutter, follow bends and lane changes.
-            tone *= 1.-.36*contact-.19*gutter+.06*smoothstep(.04,.08,edge)*(1.-smoothstep(.08,.14,edge));
+            tone *= 1.-.36*contact-.19*gutter+.06*margin*smoothstep(.04,.08,edge)*(1.-smoothstep(.08,.14,edge));
           }
           if (px < .42 && layer > 5.5 && layer < 6.5) {
             // ---- asphalt that has been driven on -----------------------------
@@ -743,7 +744,7 @@ export function surfaceMaterial() {
   };
   // three keys its program cache on this, and two materials with different
   // injected code must not share one
-  mat.customProgramCacheKey = () => 'surfaces-v6';
+  mat.customProgramCacheKey = () => 'surfaces-v7';
   return mat;
 }
 

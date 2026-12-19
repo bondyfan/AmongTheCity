@@ -59,7 +59,7 @@
 // WebGL and no DOM anywhere in the process.
 // ==========================================================================
 
-import { LINES, CONVS, CAST, BY_CAT, castFor, clipId } from './chatterlines.js';
+import { LINES, CONVS, CAST, BY_ID, BY_CAT, castFor, clipId } from './chatterlines.js';
 import { archetypeAt, ARCH_SALT } from './people.js';
 import { worldT, tod } from './worldclock.js';
 import { speakAt, preloadVoices, speakingNow } from './audio.js';
@@ -736,7 +736,15 @@ export class Chatter {
   // people already talking, no generated assets on disk at all) still leaves
   // the line visible. A game checked out without assets/voices is a silent
   // film, not a broken one.
-  _utter(ped, car, audioId, text, mood, v, hold) {
+  _utter(ped, car, audioId, text, mood, v, hold, remote=false) {
+    // Relay only a known line and a scheduled speaker. No text from peers.
+    const street=this.street, speaker=ped?.sch??car?.ai;
+    if (street && speaker && !remote) {
+      const f=street.frame, o=ped??car;
+      if (f?.talk && Math.hypot(o.x-f.x,o.z-f.z)<SPEAK_R) return;
+      if (street.publish && this.pending.length<4)
+        this.pending.push([ped?0:1,car?speaker.trip:speaker.key,speaker.gen,audioId]);
+    }
     const x = ped ? ped.x : car.x, z = ped ? ped.z : car.z;
     const y = (ped?.mesh ?? car?.mesh)?.position.y ?? 0;
     const u = {
@@ -765,6 +773,39 @@ export class Chatter {
         { vol: this.volume, rate: v.pitch });
     }
     return u;
+  }
+
+  share(street,traffic) {
+    this.street=street;
+    this.pending=[];
+    street.chat=this;
+    this.traffic=traffic;
+  }
+
+  hear(lines) {
+    if (!this.enabled || !Array.isArray(lines) || lines.length>4) return;
+    for (const entry of lines) {
+      if (!Array.isArray(entry) || entry.length!==4 || this._live.length>=8) continue;
+      const [driver,key,gen,id]=entry;
+      if (![0,1].includes(driver) || typeof key!=='string' || typeof id!=='string' || id.length>75) continue;
+      const s=driver ? this.traffic._liveTrips.get(key) : this.peds._pool.get(key);
+      if (!s || s.gen!==gen) continue;
+      const actor=driver?s.car:s.body;
+      if (!actor || (!driver && !this._talkable(actor)) ||
+          Math.hypot(actor.x-this._lis.x,actor.z-this._lis.z)>SPEAK_R ||
+          this._live.some(u=>u.ped===actor || u.car===actor)) continue;
+      const v=voiceOf(driver?s.seed:this._pid(actor));
+      let line=BY_ID.get(id);
+      if (line && line.g!=='a' && line.g!==(v.male?'m':'f')) continue;
+      if (!line && !driver) {
+        const match=/^(conv_\w+)_(\d+)$/.exec(id);
+        if (match) line=CONVS.find(c=>c.id===match[1])?.turns[+match[2]];
+      }
+      if (!line) continue;
+      if (!driver) this._cool(actor);
+      this._lineAt.set(id,this._t);
+      this._utter(driver?null:actor,driver?actor:null,id,line.text,line.mood,v,this._hold(line.text),true);
+    }
   }
 
   // -------------------------------------------------------------- helpers ----

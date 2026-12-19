@@ -16,6 +16,21 @@ export function countryPack(id, spec) {
 }
 
 export const COUNTRIES = {
+  'us-cape': countryPack('us-cape', {
+    name:'Space Coast, Florida', to:'na Floridu', at:'na Floridě',
+    origin:{lat:28.60, lon:-80.61}, offset:{x:0,z:-192000},
+    envelope:{latS:28.471,latN:28.729,lonW:-80.757,lonE:-80.463},
+    home:'slc40', separateSave:true, utcOffset:-5,
+    sun:{rise:6.5,set:18.5,peak:64,dip:56}, sea:{level:0},
+    spawns:{
+      slc40:{label:'Florida, SLC-40 · Falcon 9 a Crew Dragon', x:3189.22,z:-187688.47,heading:0},
+      lc39a:{label:'Florida, LC-39A · Falcon Heavy (herní posádka)', x:555.15,z:-192819.89,heading:0},
+      vab:{label:'Florida, Kennedy Space Center · VAB', x:-3814,z:-190247,heading:.73},
+      saturn:{label:'Florida, Saturn Causeway · směr LC-39A', x:-2988.85,z:-190671.13,heading:-1.15732,pitch:.04},
+      beach:{label:'Florida, Playalinda Beach · Atlantik', x:-1941,z:-197820,heading:-1.25,pitch:.04},
+    },
+    hospitals:[{name:'Space Coast',x:3189.22,z:-187688.47}],
+  }),
   'be-liege': countryPack('be-liege', {
     name:'Liège (Belgie)', to:'do Lutychu', at:'v Lutychu',
     // Keep CZ and Mahé's fixed scenery well outside the valley. The outer

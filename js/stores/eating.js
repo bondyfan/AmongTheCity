@@ -9,23 +9,18 @@
 // it heals and it fills, a little with every bite while seated.
 
 import { relaxed } from '../playrules.js';
-import * as THREE from 'three';
+import { trayMesh, seatDrop as DROP } from './peers.js';
 import { registerInterior } from './world.js';
 import { eatLayout } from './eatlayout.js';
 import { menuOf } from './catalog.js';
 import { isOpen } from './chains.js';
 import { driveOf } from './drive.js';
 import { around } from './site.js';
-import { FITTINGS } from './fixgeo.js';
-import { fixtureMaterial } from './fixtures.js';
 import { paid, refused, chime } from './sounds.js';
 import { kc } from '../prices.js';
 
 const R_USE = 1.5, R_SEAT = 1.2, R_DRIVE = 4.2;
 const SIT = 0.9;            // seconds to sit down
-const DROP = 0.425;         // how far the hips come down onto a chair (js/prologue-seat.js)
-let _tray = null;
-
 export class EatShop {
   constructor(rec, layout, d) {
     this.rec = rec; this.layout = layout; this.d = d;
@@ -125,8 +120,7 @@ export class EatShop {
   }
   _collect() {
     this.order.state = 'tray';
-    _tray ??= FITTINGS.tray().build();
-    this.tray = new THREE.Mesh(_tray, fixtureMaterial());
+    this.tray = trayMesh();
     this.d.scene.add(this.tray);
   }
   /** Eat what is left of the order at once (in the car, or walking out with it). */
@@ -154,6 +148,12 @@ export class EatShop {
   posePlayer(dt, p) {
     const s = this.seat;
     if (!s) return false;
+    // Two players may press E before the other seat claim arrives. Keep the
+    // tray, order and payment intact when yielding the chair to the lower uid.
+    if (!this.rising && this.d.yieldSeat?.(this.rec,s.i)) {
+      this.rising = true;
+      this.meal = null;
+    }
     const room = this.layout.room, site = this.rec.site;
     const dirX = room.ax * s.face, dirZ = room.az * s.face;
     const facing = Math.atan2(-dirX, -dirZ);

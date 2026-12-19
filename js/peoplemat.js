@@ -22,13 +22,19 @@
 
 import { lampDirectPatch } from './lampmap.js';
 
-export const PEOPLE_KEY = 'citizen-skywrap-2-lamp';
+export const PEOPLE_KEY = 'citizen-skywrap-3-lamp';
 
 /** The fragment half of the patch, for a shader object three hands to onBeforeCompile. */
 export function peopleLight(sh) {
   sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_begin>', `#include <lights_fragment_begin>
 #if ( NUM_HEMI_LIGHTS > 0 ) && defined( RE_IndirectDiffuse )
-	irradiance += hemisphereLights[ 0 ].skyColor * ( 0.10 + 0.85 * pow( 1.0 - saturate( dot( geometryNormal, geometryViewDir ) ), 3.0 ) );
+  // The hemisphere already tracks sun, weather and reflected ground colour.
+  // Exchange part of the near rim for a broader upward bounce on clothing.
+  float locality = (1.0 - smoothstep(5.0,12.0,length(vViewPosition)));
+  float edgeWrap = pow(1.0 - saturate(dot(geometryNormal,geometryViewDir)),3.0);
+  float lowerWrap = 1.0 - smoothstep(-.7,.7,dot(geometryNormal,hemisphereLights[0].direction));
+  irradiance += hemisphereLights[0].skyColor * (.10 + (.85 - locality*.52)*edgeWrap)
+    + hemisphereLights[0].groundColor * locality * (.15 + .7*lowerWrap);
 #endif`);
   lampDirectPatch(sh);
 }

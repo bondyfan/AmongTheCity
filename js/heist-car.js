@@ -215,6 +215,7 @@ export function villaCar(host, scene, world) {
     // the engine caught: it is his
     start() {
       car.hotwire = false;
+      car.ignition = 'running';
       car._litT = Infinity;
     },
     // On the road the wind takes what lay on it: the faster, the sooner.

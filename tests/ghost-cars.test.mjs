@@ -95,3 +95,56 @@ test('the shadow batch grows for a room full of ghosts', () => {
   vehicles.update(1 / 60);
   assert.equal(vehicles._blobs.count, 300, 'ghosts past the first 256 lost their shadow');
 });
+
+test('a remote puncture depresses the tyre once and follows a replacement mesh',async()=>{
+  const {restoreParts}=await import('../js/shot-car.js');
+  const {ghosts}=rig();
+  ghosts.sync('driver',packet(1,1));
+  const c=ghosts.proxyOf('driver'),old=c.wheels;
+  restoreParts(c,{damage:.12,flatTyres:1,brokenLamps:2});
+  ghosts.update(.1);
+  const height=c.mesh.userData.body.position.y;
+  for(let i=0;i<50;i++)ghosts.update(.05);
+  assert.equal(c.mesh.userData.body.position.y,height);
+  assert.ok(height<0);
+  ghosts.sync('driver',{...packet(1,1),cl:0x336699});
+  ghosts.update(.1);
+  assert.notEqual(c.wheels,old);
+  assert.equal(c.flatTyres,1);
+  assert.equal(c.brokenLamps,2);
+  assert.equal(c.mesh.userData.body.position.y,height);
+  assert.ok(c.wheels[0].position.y<c.wheels[1].position.y);
+  ghosts.dispose();
+});
+
+test('door swing follows a near peer, expires on silence and leaves the local door alone',async()=>{
+  const {RoomChanges}=await import('../js/room-changes.js');
+  const {RoomCars}=await import('../js/room-cars.js');
+  const {setDoor}=await import('../js/cardoor.js');
+  const {vehicles,ghosts}=rig();
+  const c=vehicles.add('octavia',0,0,0,0x227788);
+  c.cid='k:21,23';
+  const peer={state:{door:[c.cid,0,78]},lastSeen:performance.now(),x:0,z:0};
+  const changes=new RoomChanges({remotes:new Map([['peer',peer]])});
+  const player={pos:{x:0,z:0}},sounds=[];
+  const sys=new RoomCars(changes,{game:{},ghosts,player,parked:[c],doorSound:v=>sounds.push(v)});
+  sys.doors();
+  assert.equal(c._door.k,.78);
+  assert.equal(sys.doorPose(),undefined);
+  assert.ok(c.mesh.userData.cabin);
+  sys.doors();
+  peer.lastSeen-=900;
+  sys.doors();
+  assert.equal(c._door,null);
+  assert.equal(c.mesh.userData.cabin,null);
+  assert.deepEqual(sounds,['open','slam']);
+  peer.lastSeen=performance.now();
+  player.doorCar=c;
+  setDoor(c,1,.6);
+  sys.doors();
+  assert.deepEqual(sys.doorPose(),[c.cid,1,60]);
+  c.owned=true;
+  assert.equal(sys.doorPose(),undefined);
+  vehicles.remove(c);
+  ghosts.dispose();
+});

@@ -34,6 +34,8 @@ import { VALY, VALY_FLOOR } from './valyring.js';
 import { NAPLAVKY, FRANTISKU_LANDING, NAPLAVKA_BEFORE, NAPLAVKA_AFTER } from './naplavky.js';
 import { VYSEHRAD } from './vysehraddata.js';
 import { ecoductCuts } from './roadpatches.js';
+import { region } from './regions.js';
+import { excavation } from './pernerka/plan.js';
 
 export const CELL = 8;       // m, the bucket grid that finds a stamp's nearby segments
 
@@ -214,6 +216,7 @@ const PARDUBICE = [
   makeStamp({ pts: [[1556, -1060], [1590, -1052], [1596, -1030], [1594, -1004], [1566, -992], [1556, -996]],
     closed: true, base: 215.8, mode: 'dig', holes: CAUSEWAY,
     prof: [[-400, 0, 1], [-0.001, 0, 1], [6, 0, 0]] }),
+  ...(region().czech ? [makeStamp(excavation)] : []),
 ];
 // PRAGUE: the lower quays of the Vltava and the ramps and stairs down to them
 // (js/naplavky.js). A ramp between two walls is set BEFORE the quay is dug, so

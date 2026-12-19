@@ -58,3 +58,35 @@ export const NOISE_GLSL = `
     float col = floor(st.x * nu + bond * mod(row, 2.0));
     return atcHash(vec2(col, row) + 17.0);
   }`;
+
+// Cut stone outdoors. The layout is in metres relative to the entrance,
+// small enough to preserve a mortar joint even on the far side of the map.
+export const STONE_FLOOR_GLSL = `
+  vec3 atcFlagstones(vec3 base, vec2 st, vec2 weather, float detail) {
+    vec2 q = st / vec2(.94, .64);
+    vec2 w = max(fwidth(q), vec2(.0001));
+    float pixel = max(w.x,w.y);
+    float nearK = 1. - smoothstep(.08,.52,pixel);
+    vec2 edge = abs(fract(q + .5) - .5);
+    vec2 seam = 1. - smoothstep(vec2(.001), vec2(.006,.009) + .62*w, edge);
+    float joint = max(seam.x,seam.y) * nearK;
+    float slab = atcHash(floor(q));
+    float coarse = atcNoise(st * .29);
+    float shade = .91 + .12*(coarse-.5) + .16*(slab-.5)*nearK;
+    if (detail > .5 && pixel < .12) {
+      float chips = atcNoise(st*13.);
+      float grain = atcHash(floor(st*130.));
+      float relief = (chips-.5)*.10 + (grain-.5)*.11;
+      shade += relief * (1.-smoothstep(.012,.12,pixel));
+      shade += .055*nearK*(1.-smoothstep(.01,.033,min(edge.x,edge.y)));
+    }
+    vec3 stone = base * shade * (1. - .43*joint);
+    if (weather.x + weather.y > .001) {
+      float damp = .16 + .28*coarse + .22*joint;
+      stone *= 1. - weather.y*damp;
+      float cleared = smoothstep(.85,2.4,abs(st.x)+.58*(coarse-.5));
+      float cover = mix(.09,.88,cleared) * (.8+.34*coarse);
+      stone = mix(stone,vec3(.75,.81,.89),clamp(cover*weather.x,0.,1.));
+    }
+    return stone;
+  }`;

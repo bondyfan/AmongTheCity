@@ -104,7 +104,7 @@ export function airportLife(o) {
       const player = o.player();
       if (!player) return;
       const p = player.pos;
-      terminal?.update(dt, { x: p.x, z: p.z, nightK });
+      terminal?.update(dt, { x: p.x, z: p.z, nightK, peers: o.net?.()?.remotes });
       if (pending && !flight) {
         // the aircraft is made at the airport it lands at
         const id = ARRIVES[ROUTES[pending.trip?.dir]?.to];

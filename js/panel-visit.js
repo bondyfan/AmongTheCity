@@ -77,6 +77,10 @@ export class PanelVisit {
       this.leave();
       if (h) {
         this.house = h;
+        if (this.ledger.restoreLifts) {
+          this.ledger.restoreLifts(h);
+          h.refresh();
+        }
         h.relight = () => this.illuminate();
       }
     }
@@ -104,6 +108,9 @@ export class PanelVisit {
       if (sim.occupants.some((o) => o.unit === unit)) continue;
       const d = unit.door,
         seed = (h.p.block.seed + Math.imul(d.num, 2654435761)) >>> 0;
+      const roomId=sim.sharedResidents && h.m.f._id+':'+d.id;
+      const hp=sim.sharedResidents?.health(roomId)??100;
+      if (!hp) continue;
       const arch = archetypeAt(seed / 4294967296).key;
       const archetype = /á$/.test(d.name) ? 'f30' : /ovi$|í$/.test(d.name) ? arch : 'm30';
       const c = makeCitizen({ seed, indoors: true, archetype, style: { hat: null, top: 'hoodie' } });
@@ -114,7 +121,7 @@ export class PanelVisit {
       sim.scene.add(c.group);
       sim.occupants.push({
         model: h.m,
-        mesh: c.group, cit:c, hp:100, state:'walk',
+        mesh: c.group, cit:c, hp, roomId, state:'walk',
         animate: c.walk,
         dispose: c.dispose,
         unit,

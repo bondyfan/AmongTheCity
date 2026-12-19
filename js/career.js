@@ -646,7 +646,8 @@ export function use() {
   if (!playable() || !h.player || heistPending()) return false;
   // a chain store with shelves and tills of its own sells its own way (js/stores/)
   if (h.world?.stores?.near(h.player.pos.x, h.player.pos.z)) return false;
-  const v = foodPlaceAt(h.world?.city, h.player.pos.x, h.player.pos.z);
+  const mall = h.world?.interiors?.palac?.food(h.player);
+  const v = mall === undefined ? foodPlaceAt(h.world?.city, h.player.pos.x, h.player.pos.z) : mall;
   if (!v) return false;
   // a chain that is a tenant of a bigger building sells its own goods at its own prices
   if (h.world?.stores?.tenant(v.name)) return true;
@@ -792,7 +793,8 @@ function markSafe(now) {
 function slow(x, z, onFoot, car) {
   discover(progress, h.placeFinder?.town ?? null);
   // (part two's villa is a restaurant on the map; a chain store sells its own way, js/stores/)
-  foodScan(h.world?.city, x, z, onFoot && !heistPending() && !h.world?.stores?.near(x, z));
+  foodScan(h.world?.city, x, z, onFoot && !heistPending() && !h.world?.stores?.near(x, z) &&
+    !h.world?.interiors?.palac?.covered(x,z));
   // the introduction's targets come from the world, so they are found here
   if (onb.needsTarget && !jobs.runner.active) {
     if (onb.name === 'car') {

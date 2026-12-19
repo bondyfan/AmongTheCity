@@ -6,11 +6,13 @@ const REACH = 360, RANGE = 265, LIMIT = 192;
 const q = n => Math.round(n * 100);
 const dist2 = (a,b) => (a.x-b.x)**2 + (a.z-b.z)**2;
 const before = (a,b) => a.joined < b.joined || (a.joined === b.joined && a.uid < b.uid);
-const eligible = p => p && !p.wreck && !p.stolen && !(p.car?._rammedT > 0);
+const trip = (key,gen) => key.replace(/#g-?\d+$/, '')+'#g'+gen;
+const eligible = p => p && !p.stolen;
 
 export function streetFrame(pos, traffic, peds, cyclists, time) {
   const x = Math.round(pos.x), z = Math.round(pos.z);
   const rows = [];
+  const collisions=new Map();
   const speeds = [90,14,27];
   function add(type, s, b, speed, arc) {
     const dx = q(b.x-x), dz = q(b.z-z);
@@ -19,6 +21,7 @@ export function streetFrame(pos, traffic, peds, cyclists, time) {
     const max = speeds[type];
     const row = [type,s.key,s.gen,dx,dz,q(heading),q(Math.min(max,Math.max(-max,speed))),q(arc)];
     if (!type) row.push(q(b.y),s.atStop ?? -1,q(s.standT || 0),s.fixed?.startCall ?? -1);
+    if (!type && (s.wreck || b._rammedT>0)) collisions.set(row,s.wreck?-1:q(b._rammedT));
     rows.push(row);
   }
   for (const b of traffic.cars) if (eligible(b.ai)) add(0,b.ai,b,b.speed,b.ai.sR);
@@ -33,7 +36,9 @@ export function streetFrame(pos, traffic, peds, cyclists, time) {
     radius = Math.max(0, Math.floor(Math.sqrt(d(rows[LIMIT]))/100)-1);
     rows.length = LIMIT;
   }
-  return { type:'street', time, x, z, radius, rows };
+  const frame={type:'street',time,x,z,radius,rows};
+  if (collisions.size) frame.impacts=rows.flatMap((r,i)=>collisions.has(r)?[[i,collisions.get(r)]]:[]);
+  return frame;
 }
 
 export function readStreet(ev, peer, now) {
@@ -41,26 +46,49 @@ export function readStreet(ev, peer, now) {
       !Number.isInteger(ev.x) || !Number.isInteger(ev.z) || !(dist2(peer,ev) < 100**2) ||
       !Number.isInteger(ev.radius) || ev.radius < 0 || ev.radius > RANGE ||
       !Array.isArray(ev.rows) || ev.rows.length > LIMIT) return null;
+  const trips = new Map();
   const sets = [new Map(),new Map(),new Map()];
   for (const a of ev.rows) {
     if (!Array.isArray(a) || a.length !== (a[0]===0 ? 12 : 8)) return null;
     const [type,key,gen,dx,dz,h,v,arc,y,stop,stand,first] = a;
     if (!Number.isInteger(type) || !sets[type] || typeof key !== 'string' || !key || key.length > 72 ||
-        !a.slice(2).every(Number.isSafeInteger) || sets[type].has(key) ||
+        !a.slice(2).every(Number.isSafeInteger) || (sets[type].has(key) && (type || sets[type].get(key).gen!==gen)) ||
         dx*dx+dz*dz > (RANGE*100)**2 || Math.abs(h)>640 || Math.abs(v)>[9000,1400,2700][type] ||
         Math.abs(arc)>2000000 || (type===1 && Math.abs(arc)>6000) ||
         (!type && (Math.abs(y)>400000 || stop < -1 || stop > 500 || first < -1 || first > 500 || stand < 0 || stand > 6000))) return null;
+    if (!type) {
+      const id=trip(key,gen);
+      // Older senders could include the original slot as well as its
+      // overtime alias. Resolve that one conflict without losing the crowd.
+      if (trips.has(id)) {
+        if (key!==id) continue;
+        sets[0].delete(trips.get(id));
+      }
+      trips.set(id,key);
+    }
     sets[type].set(key,{gen,x:ev.x+dx/100,z:ev.z+dz/100,h:h/100,v:v/100,arc:arc/100,
       y:y/100,stop,stand:stand/100,first,time:ev.time});
   }
-  return {sets,x:ev.x,z:ev.z,radius:ev.radius,time:ev.time,from:ev.from};
+  if (Array.isArray(ev.impacts) && ev.impacts.length<=ev.rows.length) {
+    for (const pair of ev.impacts) {
+      if (!Array.isArray(pair)) continue;
+      const [i,t]=pair,a=Number.isInteger(i) && ev.rows[i];
+      if (a?.[0]!==0 || !Number.isInteger(t) || t< -1 || t>600) continue;
+      const m=sets[0].get(a[1]);
+      if (m) m.impact=t;
+    }
+  }
+  return {sets,trips,boats:ev.boats,inside:ev.inside,talk:Array.isArray(ev.talk),x:ev.x,z:ev.z,radius:ev.radius,time:ev.time,from:ev.from};
 }
 
 export class StreetRoom {
   receive(ev,net,now) {
     if (!Number.isFinite(ev.time) || ev.from !== this.source || (this.frame && ev.time <= this.frame.time)) return;
     const frame = readStreet(ev,net.remotes.get(ev.from),now);
-    if (frame) this.frame = frame;
+    if (frame) {
+      this.frame = frame;
+      if (now-frame.time<.6) this.chat?.hear(ev.talk);
+    }
   }
   // Elect by server arrival order, independently in each area. A pair in Brno
   // shares traffic even while the world host is in Pardubice or on Mahé.
@@ -84,7 +112,7 @@ export class StreetRoom {
       !group.some(p => before(p,me) && dist2(p,r)<=REACH**2));
   }
   end(net,pos,traffic,peds,cyclists) {
-    if (!this.publish) return;
+    if (!this.publish) { if (this.chat) this.chat.pending.length=0; return; }
     const time = traffic.now();
     // Send just after each shared quarter-second population update. A
     // free-running timer could report an empty slot just before a rider
@@ -94,11 +122,24 @@ export class StreetRoom {
     if (time >= this.sent && (sweep === this.sentSweep || time-this.sent < 0.16)) return;
     this.sentSweep = sweep;
     this.sent = time;
-    net.net.sendEvent(streetFrame(pos,traffic,peds,cyclists,time));
+    const frame=streetFrame(pos,traffic,peds,cyclists,time);
+    if (this.water) frame.boats=this.water.packet();
+    if (this.residents) {
+      const inside=this.residents.packet(frame.x,frame.z);
+      if (inside.length && (frame.rows.length<155 || JSON.stringify(frame).length<13000)) frame.inside=inside;
+    }
+    if (this.chat?.enabled) frame.talk=this.chat.pending.splice(0);
+    net.net.sendEvent(frame);
+  }
+  tracks(s) {
+    const f=this.frame;
+    return f && f.sets[0].get(f.trips.get(s.trip))===s.motion && !!s.motion;
   }
   covers(type, s, pos) {
     const f = this.frame;
-    return f && !f.sets[type].has(s.key) && dist2(pos,f)<(Math.max(0,f.radius-8))**2;
+    if (!f) return false;
+    const present = type ? f.sets[type].get(s.key)?.gen===s.gen : f.trips.has(s.trip || trip(s.key,s.gen));
+    return !present && dist2(pos,f)<(Math.max(0,f.radius-8))**2;
   }
   // Apply once on receipt, before physics and render. Local simulation keeps
   // running between packets and takes over immediately if the peer leaves.
@@ -108,9 +149,8 @@ export class StreetRoom {
     sys._lastStreet = f;
     const map = f.sets[type];
     const remove = (s,b) => this.covers(type,s,b);
-    const ghosts = type===0 ? new Map() : null;
+
     if (type === 0) {
-      for (const s of sys._ghosts) if (s.fixed) ghosts.set(s.key,s);
       for (const b of sys.cars) {
         const s = b.ai;
         if (!eligible(s)) continue;
@@ -119,10 +159,10 @@ export class StreetRoom {
         if (!s.ghost && map.has(s.key+'#g'+s.gen)) {
           sys._toGhost(s,1);
         }
-        if (remove(s,b)) {
+        if (remove(s,b) && !(b._rammedT>0)) {
           sys._detach(s);
           if (s.ghost) sys._ghosts.delete(s);
-        } else if (s.ghost) ghosts.set(s.key,s);
+        }
       }
     } else {
       const bodies = type===1 ? sys.peds : sys.riders;
@@ -136,7 +176,9 @@ export class StreetRoom {
     let budget = type === 1 ? 18 : 5;
     for (const [key,m] of map) {
       if (dist2(m,pos)>340**2) continue;
-      let s = sys._pool.get(key) || ghosts?.get(key);
+      // Resolve both spellings before considering a birth. In particular
+      // an authority change can turn an overtime key back into a base key.
+      let s = (type===0 && sys._liveTrips.get(trip(key,m.gen))) || sys._pool.get(key);
       if (!s && budget>0) {
         const match = /^(-?\d+,-?\d+)\/(-?\d+)(?:#g(\d+))?$/.exec(key);
         if (!match) continue;
@@ -152,14 +194,19 @@ export class StreetRoom {
         budget--;
       }
       if (!s || s.gen !== m.gen || s.held || s.stolen) continue;
+      if (type && !s.body && sys.sharedHealth) {
+        sys.sharedHealth(s);
+        if (s.held) continue;
+      }
       if (type === 0) {
-        if (!eligible(s) || !s.route?.length || sys._standIn.get(key)?.car) continue;
+        if (!eligible(s) || !s.route?.length) continue;
         s.dead=0;
         if (!s.car) {
           sys._nomTo(s,wt);
           const pose = sys._nomPose(s,wt);
           if (!pose || (!s.ghost && !s.fixed && dist2(pose,m)>400**2)) continue;
           sys._attach(s,wt,pose);
+          if (!s.car) continue;
         }
         if (Math.abs(s.sy-m.y)>40 || (!s.ghost && !s.fixed && dist2(s.car,m)>400**2)) continue;
         const offset = (s.fixed?.startCall ?? -1) - m.first;
@@ -173,6 +220,9 @@ export class StreetRoom {
           s.atStop=m.stop===-1 ? -1 : stop;
           s.standT=m.stand;
         }
+        if (m.impact===-1 && !s.wreck) sys._wreck(s);
+        if (m.impact>0) s.car._rammedT=m.impact/100;
+        else if (s.motion?.impact>0) s.car._rammedT=0;
         s.motion=m;
       } else {
         const b=s.body || sys._attach(s,wt);
@@ -185,7 +235,7 @@ export class StreetRoom {
 
 export function followCar(p,car,wt) {
   const m=p.motion;
-  if (!m || wt-m.time>0.6 || !eligible(p)) return;
+  if (!m || wt-m.time>0.6 || !eligible(p) || (car._rammedT>0 && !m.impact)) return;
   const ds=m.v*Math.max(0,Math.min(0.35,wt-m.time));
   const b=p.body;
   b.x=p.px=p.sx=car.x=m.x-Math.sin(m.h)*ds;

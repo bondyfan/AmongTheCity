@@ -27,15 +27,15 @@ export class WeaponSounds {
       () => actionSound(stage));
   }
 
-  fire(gun, {x,z}, inside) {
+  fire(gun, {x,y,z}, inside, remote=false) {
     // One source per spent round. The bolt-heavy take breaks up long bursts.
     const cycle = gun.auto && (this.alt = !this.alt);
     const name = gun.auto ? (cycle ? 's30_cycle' : 's30_fire') : 'p12_fire';
     const level = gun.auto ? (cycle ? .90 : .61) : .68;
     const rate = jitter();
-    spatialCue(name, level, rate, x,z, 12,420, () => gunshotAt(x,z,level,true), true);
+    spatialCue(name, level, rate, x,z, 12,420, () => gunshotAt(x,z,level,!remote), true,y);
     // Early wall reflection. The street reverb and air loss are in spatialCue.
-    if (inside) handCue(name, level*.19, rate*.93, null, .041);
+    if (inside && !remote) handCue(name, level*.19, rate*.93, null, .041);
   }
 }
 

@@ -1,0 +1,159 @@
+import { H,ring,sides,gates } from './plan.js';
+
+const red=0xc12326, brick=0xbe8761, stone=0xe0dfd9, frame=0x46525c, white=0xfaf9ee;
+const roof=3*H;
+
+// A local strip measured along a wall. Positive offsets always face the street.
+function strip(k,x,z,side) {
+  const [a,b]=sides[side],p=(s,f,y)=>[x+Math.abs(b)*s+a*f,z+Math.abs(a)*s+b*f,y];
+  return {
+    p,
+    box(s,f,y,w,d,h,col,m='stone',solid=false) {
+      const [u,v]=p(s,f,y);k.box(u,v,y,a?d:w,a?w:d,h,col,m,solid);
+    },
+    sign(s,f,y,w,h,t,bg,ink) {
+      const [u,v]=p(s,f,y);k.sign(u,v,y,side,w,h,t,bg,ink);
+    }
+  };
+}
+
+function prior(k,F,len) {
+  const {p,box}=F;
+  box(len/2,0,-1.7,len,.36,roof+1.7,red,'stone',true);
+  for(let n=0;n<3;n++) {
+    const wall=n===1&&len>13, count=Math.ceil(len/(wall?13:4.5)),pitch=len/count;
+    for(let i=0;i<count;i++) {
+      const s=(i+.5)*pitch, y=n*H+(n===2?3:2.52);
+      const w=pitch*.437,h=n===2?1.38:1.96,c=Math.min(.76,w*.38);
+      const pane=(s1,s2,y1,y2,y3,y4,col,m)=>k.quad(p(s1,.23,y1),p(s2,.23,y2),p(s2,.23,y3),p(s1,.23,y4),col,m);
+      const col=wall?brick:0x567282,m=wall?'stone':'mirror';
+      pane(s-w,s+w,y-h+c,y-h+c,y+h-c,y+h-c,col,m);
+      pane(s-w,s+w,y+h-c,y+h-c,y+h,y+h,col,m); // clipped by the corner cheeks below
+      pane(s-w+c,s+w-c,y-h,y-h,y-h+c,y-h+c,col,m);
+      for(const sign of [-1,1]) {
+        const edge=s+w*sign,inner=edge-c*sign;
+        k.quad(p(inner,.23,y-h),p(edge,.23,y-h+c),p(inner,.23,y-h+c),p(inner,.23,y-h),col,m);
+        k.quad(p(inner,.25,y+h),p(edge,.25,y+h-c),p(edge,.25,y+h),p(inner,.25,y+h),red,'stone');
+      }
+      if(wall) {
+        for(let j=-9;j<=9;j++)box(s,.26,y+j*.19,2*w-(Math.abs(j)>6?1:0),.018,.027,0x966347);
+        for(const dh of [-.26,.26])box(s,.32,y+dh,2*w,.2,.11,0x815b49);
+      } else {
+        box(s,.28,y-h,.09,.13,2*h,red);
+        box(s,.28,y+h*.45,w*2,.13,.09,red);
+        box(s,.27,y-h-.07,w*2-c*2,.25,.07,0x86232b);
+      }
+      box(s-w-.16,.19,n*H,.03,.04,H,0x971d20);
+    }
+  }
+}
+
+function curtain(F,start,end,y,top) {
+  const {box}=F,len=end-start,mid=(start+end)/2;
+  box(mid,.06,y,len,.21,top-y,0x44647a,'mirror',true);
+  const bays=Math.ceil(len/2.1);
+  for(let i=0;i<=bays;i++)box(start+i*len/bays,.23,y,.066,.14,top-y,frame);
+  for(let i=y;i<top;i+=2.6)box(mid,.24,i,len,.14,.08,0x8c999d);
+  for(let i=H-.95;i<top;i+=H)if(i>=y)box(mid,.185,i,len,.03,.84,0x223447,'mirror');
+}
+
+function portal(F,s,width,main) {
+  const {box,sign}=F, band=main?red:frame;
+  const w=width+4.8;
+  box(s,1.3,4,w,3.8,main?1.25:.55,band);
+  box(s+width/2+1.92,.98,0,.92,3.2,4.1,band,'stone',true);
+  box(s,1.34,3.94,w-.6,3,.07,0x663739);
+  for(let i=-4;i<=4;i++)box(s+i*(w-1)/9,2.4,3.9,.22,.22,.05,0xffedbe,'light');
+  for(const d of [-1,1]){
+    box(s+d*width*.4,-.17,.04,width*.2,.2,3.65,0x71a1b3,'glass',true);
+    for(const scale of [.3,.5])box(s+d*width*scale,-.17,0,.11,.25,3.7,frame);
+    box(s+d*width*.4,-.17,1.3,width*.2,.27,.12,white);
+  }
+  box(s,-.17,3.65,width,.55,.35,frame);
+  sign(s,3.24,main?4.62:4.28,w-.55,main?1.06:.45,main?'PALÁC PARDUBICE':'PALÁC   /   VSTUP',band,white);
+}
+
+function sidePanel(F,x,r,isCorner,street) {
+  const {box}=F,w=r-x,p=(x+r)/2;
+  if(isCorner){curtain(F,x,r,-1.8,roof);return;}
+  box(p,0,-1.8,w,.38,roof+1.8,stone,'stone',true);
+  const count=Math.ceil(w/4.5);
+  for(let j=0;j<count;j++){
+    const dx=w/count,s=x+(j+.5)*dx;
+    if(street && j%5!==4 && dx>2){
+      box(s,.28,.25,dx-.35,.15,3.65,0x48677a,'mirror');
+      box(s,.38,.28,.08,.08,3.62,frame);
+      box(s,.4,3.35,dx-.3,.2,.11,frame);
+      box(s,.38,.13,dx-.27,.4,.16,0x868783);
+    }
+    box(s-dx*.5,.204,0,.038,.03,roof,0xb1b5b4);
+  }
+  for(let i=0;i<roof;i+=1.3)box(p,.202,i,w,.03,.035,0xadb2b5);
+  box(p,.31,4.43,w,.8,.24,0xadada7);
+  box(p,.38,11.8,w,1.02,.52,0xc0c2be);
+}
+
+export function exterior(k) {
+  ring.forEach(([u,v],i)=>{
+    const [x,z]=ring[(i+1)%ring.length],lo=Math.min(x,u),bottom=Math.min(v,z);
+    const side=x>u?'S':x<u?'N':z>v?'E':'W';
+    const F=strip(k,lo,bottom,side),len=Math.abs(x-u)+Math.abs(z-v);
+    const gate=gates.find(g=>g.side===side&&g.u>=lo&&g.u<=Math.max(u,x)&&g.v>=bottom&&g.v<=Math.max(v,z));
+    const gap=gate&&(gate.u-lo+gate.v-bottom);
+    function run(l,r){
+      if(r<=l)return;
+      const a=lo+(x===u?0:l),b=bottom+(z===v?0:l);
+      if(a<45)prior(k,strip(k,a,b,side),r-l);
+      else {
+        const corner=side==='S'&&a>=140 || side==='E'&&(b<32||b>=119&&b<147);
+        sidePanel(F,l,r,corner,b<1||side==='E'||side==='W'&&a===118);
+      }
+    }
+    const splits=[0,len];
+    if(side==='S'&&lo===59)splits.push(81);
+    if(side==='E'&&u===171&&bottom===0)splits.push(32);
+    if(side==='E'&&u===178)splits.push(9);
+    if(gate)splits.push(gap-gate.width/2,gap+gate.width/2);
+    splits.sort((a,b)=>a-b);
+    for(let j=1;j<splits.length;j++){
+      const l=splits[j-1],r=splits[j];
+      if(gate&&l<gap&&r>gap){
+        curtain(F,l,r,4,roof);
+        portal(F,gap,gate.width,gate===gates[0]);
+      }else run(l,r);
+    }
+    F.box(len/2,.35,roof,len+1.45,lo<45?1:3.7,.48,lo<45?red:0xbabdc0);
+    F.box(len/2,.4,roof+.46,len+1.6,lo<45?1.1:3.9,.15,0x707b85);
+  });
+  const east=strip(k,171,0,'E');
+  east.box(31,.66,-1.4,3.4,1.6,19.5,0xd4d8de);
+  for(let i=0;i<16;i++)east.box(31,1.48,i*1.12,3.4,.05,.04,0xa2adb4);
+  const south=strip(k,0,0,'S');
+  south.box(139,.8,-1.4,3.4,1.7,19.4,0xd9dfe1);
+  for(const [f,x,text,c,w] of [[south,72,'Baťa',0xbd2528,7],[south,87,'dm',0x1e4886,6],
+    [south,104,'KNIHY DOBROVSKÝ',0x2d594d,15],[south,124,'H&M',0xbb1c26,8],
+    [east,48,'DEICHMANN',0x16814f,13],[east,65,'CCC',0x202020,7],[east,91,'CINEMA CITY',0xe66420,15],
+    [east,109,'Dr.Max',0x459738,9],[strip(k,178,0,'E'),169,'INTERSPORT',0x125397,15],
+    [strip(k,126,196,'N'),14,'PALÁC PARDUBICE',0x1862a1,17],[strip(k,126,196,'N'),38,'CINEMA CITY',0xe96019,16]]){
+    f.box(x,.37,7.36,w,.42,2.65,0xf2f2ef);
+    f.sign(x,.62,8.7,w-.2,2.45,text,0xf2f2ef,c);
+  }
+  for(const [f,x] of [[south,12],[strip(k,-9,9,'W'),10]]) {
+    for(let j=-5;j<=5;j+=5)f.box(x+j,-.6,roof,.18,.2,2.9,frame);
+    f.sign(x,-.3,roof+2.35,13,2.9,'TESCO',white,red);
+    for(let j=-2;j<=2;j++)f.box(x+j*2.35,-.3,roof+.82,1.9,.24,.31,0x145599);
+  }
+  south.sign(4,3.28,4.32,7,.54,'ELEMENT GYMS',0x202125,0xc4ed30);
+  for(const {a,b,gate,length,drop} of k.solids.approaches) {
+    const n=Math.ceil(drop/.15);
+    for(let i=0;i<n;i++){
+      const t=length*(i+.5)/n,w=gate.width+3.2,d=length/n;
+      k.box(gate.u+a*t,gate.v+b*t,-2,a?d:w,a?w:d,2-drop*i/n,0xbab6ad,'stone');
+    }
+    for(let j of [-1,1]){
+      const x=gate.u+a*3+b*j*(gate.width/2+1.35),z=gate.v+b*3+a*j*(gate.width/2+1.35);
+      k.box(x,z,-1,.52,.52,1.72,frame,'stone',true);
+      k.box(x,z,.67,.56,.56,.08,white,'light');
+    }
+  }
+}

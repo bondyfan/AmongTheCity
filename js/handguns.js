@@ -36,7 +36,7 @@ function assembly() {
 }
 
 const black = 0x171b20, steel = 0x515e69, dark = 0x303940, bronze = 0xab7849;
-function makeGun(auto) {
+export function makeGun(auto) {
   const root = new THREE.Group(), base = assembly(), slide = assembly(), mag = assembly();
   const length = auto ? .46 : .203, bore = auto ? .085 : .068;
   base.box(black,.039,.123,.052,0,-.013,.002,-.23);
@@ -154,6 +154,16 @@ export class Hands {
   hide() {
     this.current?.root.removeFromParent();
     this.current = null;
+  }
+
+  dispose() {
+    this.hide();
+    for (const model of this.models) model?.root.traverse(o=>{
+      o.geometry?.dispose();
+      o.material?.dispose();
+    });
+    this.models.length=this.saved.length=0;
+    this.body=null;
   }
 
   pose(player, weapon, pitch) {

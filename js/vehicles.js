@@ -60,6 +60,7 @@ import { seatParts, benchParts, cabinVariant, SEATS } from './cabinkit.js';
 import { setCabinLookup } from './carglass.js';
 import { hookScene, setCarInstancing, carInstancingOn, carInstanceStats } from './carinstances.js';
 import { attachTrailer, updateTrailer, updateBlink } from './semitrailer.js';   // round 8: the articulated lorry, indicators
+import { tyreContact } from './wheelshade.js';
 import { pitchOf } from './roadpose.js';
 import { sameLevel, inBand } from './levelsep.js';
 import { discOffsets, hullPushOut, hullReach } from './carhull.js';
@@ -1246,6 +1247,7 @@ export class Vehicles {
         const K = KIND[kind] ?? KIND.octavia;
         _bp.set(x, y + 0.035, z);
         _bs.set(K.wid * 1.42, 1, K.len * 1.16);
+        tyreContact(blobs, this._nb, mesh, _bs, fo);
         blobs.setMatrixAt(this._nb++, _bm.compose(_bp, mesh.quaternion, _bs));
       }
     };
@@ -1560,6 +1562,7 @@ export class Vehicles {
         const sh = Math.max(0, 1 - air * 0.5);
         _bp.set(car.x, car.y - air + 0.035, car.z);
         _bs.set(car.wid * 1.42 * sh, 1, car.len * 1.16 * sh);
+        tyreContact(blobs, nb, m, _bs, fo, car, air);
         blobs.setMatrixAt(nb++, _bm.compose(_bp, m.quaternion, _bs));
       }
       const b = m.userData.body;
@@ -1792,6 +1795,7 @@ function carCarPass(car, others, world) {
           if (sev > 0.4) car._crushR = ((car._crushR ?? 0) + (Math.random() - 0.5) * 0.05);
         }
       }
+      world.roomImpact?.(car,o);
       o._rammedT = 2.5;                // tell the traffic AI it just got hit
     }
   }
@@ -2000,7 +2004,7 @@ export function driveStep(car, ctl, dt, world, others) {
   car.espActive = false;
   car._espBrake = false;
   // Cut power only. Even a wreck, a dry tank or an unwired car can stop.
-  const gas = foot || hb || car.hotwire || car.damage >= 1 ? 0
+  const gas = foot || hb || car.hotwire || car.damage >= 1 || car.ignition === 'off' || car.ignition === 'cranking' ? 0
     : ctl.throttle ? ctl.throttle(car, pedal) : pedal;
   car.impactV = 0; car.impactCos = 0; car.impactWith = null;
   // ---- …and the collisions on theirs ----

@@ -1,3 +1,4 @@
+import { Landscape } from './landscape.js';
 import { climate } from './climate.js';
 // ---- trees.js: the trees near you, and the shade under all of them ----------
 // A chunk draws each of its trees as a picture of its crown on a five-sided
@@ -64,6 +65,8 @@ export function treeQuality(settings) {
 
 export class Trees {
   constructor(scene, world, renderer) {
+    const id = region().id;
+    if (id === 'cz' || id === 'mahe') this.landscape = new Landscape(scene, world, id);
     this.scene = scene; this.world = world; this.renderer = renderer;
     this.root = new THREE.Group();
     this.root.name = 'trees-near';
@@ -124,6 +127,7 @@ export class Trees {
     if (rebuild) this._impPx = 0;
     const q = treeQuality(settings);
     this._impostors(q.impPx);
+    this.landscape?.quality(q.radius, settings?.trees !== false);
     if (!rebuild && q.radius === this.radius && q.cap === this.cap) return;
     this.radius = q.radius; this.cap = q.cap;
     for (const p of this.pools.values()) if (p) { this.root.remove(p); p.geometry.dispose(); p.dispose(); }
@@ -206,22 +210,30 @@ export class Trees {
     // (the bare terrain: this runs every frame and needs no kerbs or bridges)
     const high = !this.ab.near
       || camera.position.y - this.world.terrain.heightAt(ex, ez) > this.radius + 30;
+    const relocated = Math.hypot(ex-this._at.x,ez-this._at.y)>this.radius*2;
+    const stride = this.landscape && this.rNow < this.radius ? 1.4 : MOVE;
     this._age += dt; this._shadeAge += dt;
     if (high) {
       if (this.count) { for (const p of this.pools.values()) if (p) { p.count = 0; p.visible = false; } this.count = 0; }
       this.rNow = 0; this._at.set(1e9, 1e9);
-    } else if (Math.hypot(ex - this._at.x, ez - this._at.y) > MOVE || this._age > 0.35) {
-      this._rebuild(ex, ez);
+    } else if (Math.hypot(ex - this._at.x, ez - this._at.y) > stride || this._age > 0.35) {
+      this._rebuild(ex, ez, stride);
     }
+    // Leave room inside the pool for normal movement between rebuilds.
+    // Contract immediately at the hard budget, recover gradually on exit.
     const u = TREE_U.uTreeNear.value;
-    u.set(ex, ez, this.rNow * BAND, this.rNow);
+    if (this.landscape) {
+      this._soft = relocated ? this.rNow : Math.min(this.rNow, (this._soft ?? this.rNow) + dt * 13);
+      u.set(ex, ez, Math.max(0, this._soft - Math.max(10, this._soft * .3)), this._soft);
+      this.landscape.update(camera, dt, !high && this.ab.impostor);
+    } else u.set(ex, ez, this.rNow * BAND, this.rNow);
     if (this._shadeOn && (Math.hypot(ex - this._shadeAt.x, ez - this._shadeAt.y) > SHADE_MOVE || this._shadeAge > 0.6)) {
       this._drawShade(ex, ez);
     }
     this._shadeOut.strength = (climate.bare ? .21 : .6) * (1 - 0.4 * nightK);
   }
 
-  _rebuild(ex, ez) {
+  _rebuild(ex, ez, stride = MOVE) {
     const R = this.radius + MOVE + 1, bins = this._bins, near = this._near;
     // -- 1: which chunks are in reach, and has anything changed ---------------
     near.length = 0;
@@ -239,7 +251,7 @@ export class Trees {
     const leafy = !!(renderDetail.value && !climate.bare && scans.alpha.value && scans.leaves.value && region().czech);
     sig = (sig*2+Number(leafy))|0;
     // nothing moved and no chunk changed: the pools are still right
-    if (sig === this._sig && Math.hypot(ex - this._at.x, ez - this._at.y) <= MOVE) { this._age = 0; return; }
+    if (sig === this._sig && Math.hypot(ex - this._at.x, ez - this._at.y) <= stride) { this._age = 0; return; }
     this._sig = sig; this._age = 0; this._at.set(ex, ez);
     bins.fill(0);
     for (const group of near) {

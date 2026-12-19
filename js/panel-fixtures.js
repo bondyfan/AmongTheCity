@@ -66,7 +66,7 @@ export function fixtures(house) {
         piece(0, h - 0.049, 0, width, 0.096, 0.092, col);
         piece(0, 0.15, 0, width, 0.3, 0.092, col);
         piece(0, 0.89, 0, width, 0.1, 0.092, col);
-        piece(-s * width * 0.34, 1.1, 0.089, 0.047, 0.55, 0.054, 0xe0dcc5);
+        leaf.grip = piece(-s * width * 0.34, 1.1, 0.089, 0.047, 0.55, 0.054, 0xe0dcc5);
       } else if (lift) {
         piece(0, 1.5, 0.04, 0.16, 0.51, 0.015, dark);
         piece(0, 1.5, 0.05, 0.115, 0.47, 0.012, 0x455657);
@@ -74,7 +74,9 @@ export function fixtures(house) {
         for (const sign of [-1, 1]) {
           piece(0, 1.52, sign * 0.044, 0.043, 0.043, 0.026, dark);
           piece(width * 0.35, 1.02, sign * 0.045, 0.096, 0.249, 0.029, dark);
-          piece(width * 0.307, 1.06, sign * 0.095, 0.18, 0.039, 0.043, 0xe2cc94);
+          const grip = piece(width * 0.307, 1.06, sign * 0.095, 0.18, 0.039, 0.043, 0xe2cc94);
+          if (sign > 0) leaf.grip = grip;
+          else leaf.reverseGrip = grip;
           for (const k of [-1, 1]) piece(k * width * 0.404, 1.02, sign * 0.037, 0.026, 1.82, 0.017, 0x774426);
         }
       }

@@ -175,11 +175,11 @@ export function showMenu(onStart) {
     inner.appendChild(card);
     overlay.appendChild(inner);
 
-    const keys = [['WASD', 'pohyb'], ['E', 'nastoupit'], ['J', 'zakázky'], ['M', 'mapa'], ['C', 'pohled řidiče'], ['H', 'klakson']];
+    const keys = [['WASD', 'pohyb'], ['E', 'nastoupit'], ['J', 'zakázky'], ['M', 'mapa'], ['C', 'změna pohledu'], ['H', 'klakson']];
     overlay.appendChild(el('div', 'atc-menu-foot',
       '<div class="atc-menu-keys">' + keys.map(([k, t]) => `<kbd>${k}</kbd>${t}`).join('<span class="sep">·</span>')
       + '<span class="sep">·</span>nastavení pod ⚙️ vpravo nahoře</div>'
-      + '<div class="atc-menu-credit">Mapová data © přispěvatelé <a style="color:inherit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · <a style="color:inherit" href="data/regions/be-liege/credits.txt" target="_blank" rel="noopener">Liège · Copernicus a licence</a> · Ortofoto, DMR 5G a DMP © ČÚZK · Mapzen, EU-DEM (Copernicus, EU) · Podlažnost © IPR Praha · Postavy © Microsoft (Rocketbox, licence MIT)</div>'));
+      + '<div class="atc-menu-credit">Mapová data © přispěvatelé <a style="color:inherit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · <a style="color:inherit" href="data/regions/be-liege/credits.txt" target="_blank" rel="noopener">Liège · Copernicus a licence</a> · <a style="color:inherit" href="data/regions/us-cape/credits.txt" target="_blank" rel="noopener">Florida · USGS a ESA</a> · Ortofoto, DMR 5G a DMP © ČÚZK · Mapzen, EU-DEM (Copernicus, EU) · Podlažnost © IPR Praha · Postavy © Microsoft (Rocketbox, licence MIT)</div>'));
     document.body.appendChild(overlay);
     const stopScene = startMenuScene(scene);
     const clock = setInterval(tick, 15000);

@@ -1,3 +1,4 @@
+import { noteMiniRing, miniRingGrade } from './mini-roundabout.js';
 import { airPavement, hardRunway, linkRunways, taxiProfile } from './airfield-paving.js';
 import { stampLiege } from './liege/streets.js';
 import { puitsGrade } from './liege/tchantches.js';
@@ -496,6 +497,7 @@ export function roadProfile(way, terrain) {
   if (c && c.terrain === terrain
     && (c.ready || (c.loads === (terrain._loads ?? 0) && corridorFresh(c)))) return c;
   let prof = levelWay(way, terrain, way._pins ?? null);
+  prof = miniRingGrade(way,prof,terrain,surveyOf);
   if (way.t === 'taxiway' || way.t === 'taxilane') prof = taxiProfile(way, prof, terrain, roadGradeY);
   if (way.t === 'motorway_link') prof = fitSlip(way, prof, terrain, _streets, roadProfile);
   if (_streets && prof?.cor && !way.br && !way._dipChain && way.t.endsWith('_link'))
@@ -1638,6 +1640,8 @@ function* indexJunctionsSteps(roads) {
     // quad. No pad, and no trims either — the exit ribbon runs right onto
     // the ring and the overlap is the same asphalt.
     e._ring = e.arms.some((a) => a.r.rb);
+    // Mesh workers get road distances, never the _pins back-references.
+    if (e._ring) for (const a of e.arms) if (!a.r.rb) (a.r._ringAt ??= []).push(a.s);
     if (!e._ring) {
       for (const a of e.arms) {
         if (!a.end) continue;                     // a through-road runs straight on
@@ -1818,6 +1822,7 @@ export function indexRoundabouts(roads) {
       return la > lb + 1e-6 ? a : lb > la + 1e-6 ? b : ((a._id ?? 0) <= (b._id ?? 0) ? a : b);
     });
     owner._isl = [cx, cz, lo - hw];
+    noteMiniRing(ws,cx,cz,R);
   }
 }
 

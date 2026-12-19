@@ -13,9 +13,9 @@ export const LIEGE_MODELS = [
   { id:'fragnee-west',region:'liege',at:[3112.2,-143423.6],area:140,kind:'service',hide:true },
   { id:'fragnee-east',region:'liege',at:[3172.2,-143443.2],area:130,kind:'service',hide:true },
   { id:'guillemins',region:'liege',at:[2217.8,-143819.9],area:25665,kind:'train_station',
-    top:40,grounds:forecourt,build:k=>buildStation(k),solids:stationSolids },
+    top:40,paving:forecourt(),grounds:drawPaving,build:k=>buildStation(k),solids:stationSolids },
   { id:'palais',region:'liege',at:[2787.7,-146243.5],area:7918,kind:'government',
-    top:16,grounds:square,build:k=>buildPalace(k),solids:()=>palaceSolids(false) },
+    top:16,paving:square(),grounds:drawPaving,build:k=>buildPalace(k),solids:()=>palaceSolids(false) },
   { id:'palais-provincial',region:'liege',at:[2695.5,-146242.7],area:2279,kind:'government',
     top:16,build:k=>buildPalace(k,true),solids:()=>palaceSolids(true) },
 ];
@@ -30,13 +30,25 @@ export const LIEGE_FAR = [
 ];
 
 // Leave the four OSM basins and the two lawns open in the paving.
-function forecourt(k) {
-  const F = new Frame(k,...stationAxis);
+function drawPaving(k, feature, model) {
   k.floodFn = null;
-  const slab = (a,b,c,d,shade=0xc9c5bb) => {
-    k.set(shade,K.paving);
-    paveRing(k,F.ring(a,b,c,d),.078,6);
-  };
+  for (const {ring, shade, material, lift, pitch, frame} of model.paving) {
+    k.set(shade, material);
+    paveRing(k, ring, lift, pitch, frame);
+  }
+}
+
+function layout(axis) {
+  const frame = new Frame(null,...axis);
+  const shapes = [];
+  function slab(a,b,c,d,shade=0xc9c5bb, lift=.078, material=K.flagstone) {
+    shapes.push({ring:frame.ring(a,b,c,d), layer:'ground', shade, material, lift, pitch:4, frame});
+  }
+  return {shapes,slab};
+}
+
+function forecourt() {
+  const {shapes,slab} = layout(stationAxis);
   slab(-72,72,35,90);
   slab(-48,-28,90,190);
   slab(-28,-14,90,94);
@@ -46,18 +58,16 @@ function forecourt(k) {
   for (const [a,b] of [[90,98],[115,123],[148,153],[169,174]]) slab(-9,-4.8,a,b);
   slab(-4.8,-3.6,90,190,0x958f85);
   slab(-3.6,38,90,190);
+  return shapes;
 }
 
-function square(k) {
-  const F = new Frame(k,...palaceAxis);
-  k.floodFn = null;
-  k.set(0xafa79a,K.paving);
-  paveRing(k,F.ring(-30,30,-67,-22),.08,4);
-  paveRing(k,F.ring(-2.5,2.5,-22,0),.08,4);
+function square() {
+  const {shapes,slab} = layout(palaceAxis);
+  slab(-30,30,-67,-22,0xafa79a,.08);
+  slab(-2.5,2.5,-22,0,0xafa79a,.08);
   for (let u=-60;u<50;u+=10) {
-    k.set(0xb9b1a6,K.paving);
-    paveRing(k,F.ring(u,u+9.4,0,89),.075,5);
-    k.set(0x7d7770,K.stone);
-    paveRing(k,F.ring(u+9.4,u+10,0,89),.075,5);
+    slab(u,u+9.4,0,89,0xb9b1a6,.075);
+    slab(u+9.4,u+10,0,89,0x7d7770,.075);
   }
+  return shapes;
 }

@@ -115,6 +115,7 @@ export function knock(sys, r, car, shot = null) {
   peds.peds.push(p);
   if (shot) {
     peds.hurt(p,{...shot,launch:true});
+    sys.sharedHit?.(sch,p.hp,shot,true);
     r.hp=p.hp; r.dead=p.dead; r.state=p.state;
     return true;
   }
@@ -132,6 +133,7 @@ export function knock(sys, r, car, shot = null) {
   // driver is not charged with it
   b.by = s > HIT_MIN ? car : null;
   peds.hurt(p, b);
+  sys.sharedHit?.(sch,p.hp,b,true);
   return true;
 }
 

@@ -118,6 +118,7 @@ const TALL = [[LINDEN, 20], [OAK, 22], [MAPLE, 12], [POPLAR, 14], [SPRUCE, 12], 
 // the two low bits of the canopy raster (scripts/mahe/ground.mjs): 0 the
 // coastal plateau, 1 the lowland, 2 the hills above 250 m, 3 the mangrove.
 const TROPIC = region().id === 'mahe';
+const CAPE = region().id === 'us-cape';
 const ISLAND_LEAF = {
   [OAK]:0x39744a, [PLANE]:0x709748, [PALM]:0x80a939, [CHESTNUT]:0x568b3e,
   [MAPLE]:0x40794b, [LINDEN]:0x5b8939, [WILLOW]:0x3e7350, [ASH]:0x52814d,
@@ -208,7 +209,13 @@ const BLOCK = 72, STAND_M = 90;
 export function treeSpec(t, measured, out) {
   const id = t.seed;
   let sp, coherent;
-  if (TROPIC && !t.bush && !(t.tx && taxonClass(t.tx) >= 0)) {
+  if (CAPE && !t.bush) {
+    const stand = cellHash(Math.floor(t.x / 52),Math.floor(t.z / 52),29);
+    coherent = rnd(stand,5);
+    const mix = rnd(id,12) < .57 ? coherent : rnd(id,13);
+    sp = t.h && t.h < 6 ? (mix < .72 ? SHRUB : WILLOW)
+      : mix < .24 ? PALM : mix < .62 ? PINE : OAK;
+  } else if (TROPIC && !t.bush && !(t.tx && taxonClass(t.tx) >= 0)) {
     const m = t.wild ? t.h : measured;
     const zone = m > 0 ? Math.round(m * 4) & 3 : 4;
     const cell = cellHash(Math.floor(t.x / 40), Math.floor(t.z / 40), 91);

@@ -26,6 +26,7 @@ import {
 import { CarVoices } from './carvoices.js';
 import { voiceKey } from './enginekinds.js';
 import { cobbleAt } from './roadsurface.js';
+import { stopStarter } from './starter.js';
 
 const OUT_GAIN = 0.55;           // the worklet against the rest of the mix
 const PROBE_EVERY = 0.1;         // s between looks at the road under the player
@@ -75,11 +76,13 @@ function startVoice() {
     engineStart(kind); onOld = true;
   }
   // stage 1 with a synthesised voice: wait for the worklet rather than start
-  // the old voice and swap a second later. engine_start.mp3 covers the gap.
+  // the old voice and swap a second later.
 }
 
 /** The player took the wheel. kind is the car's runtime kind. */
 export function carStart(k) {
+  if (kind === k) return;
+  if (kind) carStop();
   kind = k; onNew = onOld = false;
   boot();
   startVoice();
@@ -87,6 +90,7 @@ export function carStart(k) {
 
 /** The player left the car, by the door or through the windscreen. */
 export function carStop() {
+  stopStarter();
   kind = null; player = null;
   if (onNew) voices?.playerStop();
   onNew = onOld = false;
@@ -112,7 +116,8 @@ export function carDrive(dt, car, load, gas, hb, city) {
   tireSet(vg, off, forceOld ? 0 : cob);
   roadWindSet(vg);
   skidSet(car.slip01 ?? 0, off);
-  if (onOld) engineSet(v, load);     // carries the duck for the old voice itself
+  pl.flare = car.flare || 0;
+  if (onOld) engineSet(v, Math.max(load, .26 * pl.flare));
   else engineDuck(v);
   let brake = gas < 0 && car.speed > 0.05 ? -gas : gas > 0 && car.speed < -0.05 ? gas : 0;
   if (hb && brake < 0.5) brake = 0.5;
@@ -130,7 +135,7 @@ export function carAudioFrame(dt, traffic, ex, ez, dirX, dirZ, cabin, city) {
   boot();
   const L = Math.hypot(dirX, dirZ) || 1;
   ears.x = ex; ears.z = ez; ears.dx = dirX / L; ears.dz = dirZ / L;
-  const cab = cabin && kind ? 1 : 0;
+  const cab = cabin && (kind || player) ? 1 : 0;
   setCabin(forceOld ? 0 : cab);        // the old game had no cabin at all
   if (stage === 2 && !forceOld) {
     voices.frame(dt, onNew ? player : null, cab, traffic, ears);
@@ -147,9 +152,9 @@ export function carAudioFrame(dt, traffic, ex, ez, dirX, dirZ, cabin, city) {
 // a lorry's. A car has one horn: the same sample each time, at this kind's pitch.
 const HORN_PITCH = { octavia: 1, fabia: 1.06, bmw: 0.95, mercedes: 0.92, tesla: 1.03, roadster: 1.1, van: 0.9 };
 const HEAVY_HORN = new Set(['truck', 'semi', 'bus', 'trolleybus']);
-export function carHorn() {
-  if (HEAVY_HORN.has(kind)) sfx('truck_horn', 0.8, 1);
-  else sfx('car_horn_short', 0.7, HORN_PITCH[kind] ?? 1);
+export function carHorn(model = kind) {
+  if (HEAVY_HORN.has(model)) sfx('truck_horn', 0.8, 1);
+  else sfx('car_horn_short', 0.7, HORN_PITCH[model] ?? 1);
 }
 
 /** For the renderer and for tests: run the old engine voice on purpose. */

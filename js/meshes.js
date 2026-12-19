@@ -1,12 +1,16 @@
+import { balconyEdges, homeRun, sectionOf, withRun } from './households.js';
 import { veranda } from './mahe/veranda.js';
 import { islandTree, islandPlants, gardenTrees, shoreGrove } from './mahe/gardens.js';
 import { vergeUV } from './vergefinish.js';
 import { vergeWorks, roadClear } from './mahe/edges.js';
 import { region } from './regions.js';
+import { inYard, oldFence } from './pernerka/plan.js';
 import { PUITS_DETAIL } from './liege/puits.js';
 import { shopEdges, inOutremeuse } from './liege/streets.js';
 import { rail as liegeRail } from './liege/details.js';
+const CZECH_YARD = region().czech;
 const LIEGE = region().id === 'be-liege';
+const CAPE = region().id === 'us-cape';
 const MAHE = region().id === 'mahe';
 // ---- Chunk mesh factory: the city's look, one merged mesh at a time ----
 // buildChunkMeshes() turns one 120 m cell of the Pardubice data into as few
@@ -66,8 +70,9 @@ import { atlasMark, releaseMark, paintMark, mergeMarks } from './wordmarkatlas.j
 import { BATCH } from './batchflags.js';
 import { tod } from './worldclock.js';
 import { inSquare } from './town-squares.js';
-import { sealedRects, sealedGrid, SEAL_RES } from './sealed.js';
-import { entranceOf, brandOf, signBrandOf, classify, storeyPlan } from './interiors.js';
+import { pavingBed } from './paving-bed.js';
+import { sealedRects, sealedGrid } from './sealed.js';
+import { streetPlan, entranceOf, brandOf, signBrandOf, classify, storeyPlan } from './interiors.js';
 import { INTERIOR } from './config.js';
 import { ATLAS_N, BAYS, WIN_W, cellRect, PIN_U, PIN_V, typologyOf, roofOf, facadeRows,
   edgeRoles, rowFor, trimRect, TYPO_WALLS, PARTY_ROLE, litOf, litRow, litStart, LIT_N, signBand,
@@ -77,6 +82,7 @@ import { praguePlace, praguePlaster, PRAGUE_WALLS } from './praguezone.js';
 import { wallTone } from './roofdata.js';
 import { facadeAtlas, buildFacadeMaterial, facadeNight } from './facadeatlas.js';
 import { landmarkOf, LandmarkBatch, landmarkBarrier, landmarkClear, SWITCH as LANDMARK_SWITCH } from './landmarks.js';
+import { palacPart } from './palac/plan.js';
 import { landmarkExtras, landmarkBridge, inLandmark } from './landmarks.js';
 import { atPotPortal } from './liege/carre-site.js';
 import { landmarkMaterial, landmarkNight } from './landmarksmat.js';
@@ -346,6 +352,7 @@ const MEADOW_SURF = new Set(['meadow', 'grassland', 'heath', 'village_green', 'r
 const HARD_SPORT = new Set(['tennis', 'basketball', 'volleyball', 'handball',
   'athletics', 'hockey', 'multi']);
 const surfOfGreen = (f) => (f.sp && HARD_SPORT.has(f.sp) ? SURF.paving
+  : CAPE && f.t==='beach' ? SURF.gravel
   : WOOD_SURF.has(f.t) ? SURF.forest
   : FARM_SURF.has(f.t) ? SURF.farm
   : MEADOW_SURF.has(f.t) ? SURF.meadow
@@ -504,27 +511,6 @@ function terrainQuad(x0, z0, terrain, hex, y = 0, layer = SURF.grass) {
   g.setIndex(idx);
   g.computeVertexNormals();
   return colorize(g, hex, layer);
-}
-
-// The two grids use different diagonals. Where a chord of the base
-// breaks through the inferred plate, expose the matching stone underneath.
-// The real surveyed grass, water and roads are separate layers above this.
-function squareSubgrade(g,cell,cx,cz,mask) {
-  if(!mask) return;
-  const n=CHUNK/SEAL_RES;
-  const squares=[...new Set(cell.roads.filter(r=>r._square).map(r=>r._square))];
-  const { position:p, surf, color }=g.attributes;
-  for(let i=0;i<p.count;i+=3) {
-    const x=(p.getX(i)+p.getX(i+1)+p.getX(i+2))/3, z=(p.getZ(i)+p.getZ(i+1)+p.getZ(i+2))/3;
-    const s=squares.find(s=>inSquare(s,x,z,3));
-    const ix=Math.floor((x-cx*CHUNK)/SEAL_RES), iz=Math.floor((z-cz*CHUNK)/SEAL_RES);
-    if(!s || !mask[iz*n+ix]) continue;
-    _c.setHex(s.stone ? COLORS.paved.plaza : COLORS.inferred.paving);
-    for(let j=i;j<i+3;j++) {
-      surf.setX(j,s.stone ? SURF.cobble : SURF.paving);
-      color.setXYZ(j,_c.r,_c.g,_c.b);
-    }
-  }
 }
 
 // ---- following the ground along a line -----------------------------------
@@ -834,6 +820,28 @@ function walkAt(fr, d, out) {
 
 // A round road end, following the grade at a banked junction.
 function capDisc(sink, x, y, z, r, cr, cg, cb, way, s, terrain) {
+  // A junction trims a bridge approach, moving its disc onto a hill.
+  // Keep the lip on the very same longitudinal grade as the ribbon.
+  if (terrain && way.d && !way.br && !way.rb && way._abut?.length
+      && s > .05 && s < way._len-.05) {
+    const centre = roadGradeY(way,s,terrain);
+    if (Number.isFinite(centre)) {
+      const near = {};
+      const at = (angle) => {
+        const u=x+Math.cos(angle)*r, v=z+Math.sin(angle)*r;
+        const d=nearestSeg(way,u,v,r+.2,near);
+        const h=Number.isFinite(near.d) && Math.abs(d-s)<r+.4 ? roadGradeY(way,d,terrain) : null;
+        return [u,Number.isFinite(h) ? y+h-centre+capOffset(way,d,u,v,terrain) : y,v];
+      };
+      let a=at(0);
+      for (let k=1; k<=CAP_SEGS; k++) {
+        const b=at(k/CAP_SEGS*Math.PI*2);
+        sink.tri(x,y,z,...b,...a,cr,cg,cb);
+        a=b;
+      }
+      return;
+    }
+  }
   const gx = capOffset(way, s, x + r, z, terrain);
   const gz = capOffset(way, s, x, z + r, terrain);
   for (let k = 0; k < CAP_SEGS; k++) {
@@ -1551,6 +1559,10 @@ function vergeInto(sink, f, vg, terrain, deckAt) {
     run += L;
   }
   want.push(run);
+  if (vg.ends) for (const side of vg.ends) for (const k of side) {
+    const centre=(k+.5)*vg.ds;
+    want.push(centre-.06, centre+.06);
+  }
   for (const z of f._jz ?? []) if (z > 0.05 && z < run - 0.05) want.push(z);
   want.sort((a, b) => a - b);
   const pts = [], at = [];
@@ -1684,6 +1696,14 @@ function roundIslandInto(sink, x, z, R, deck, terrain) {
   for (let k = 0; k < N; k++) {
     const a0 = P(k, R), a1 = P(k + 1, R), b0 = P(k, R - KERB_W), b1 = P(k + 1, R - KERB_W);
     const c0 = P(k, R - apron), c1 = P(k + 1, R - apron);
+    if (small) {
+      // The fitted island uses the smallest radius. Close the crescent
+      // under the kerb where a polygonal ring is wider, below lane paint.
+      const e0 = P(k, R + 1.15), e1 = P(k+1, R + 1.15);
+      const h = deck-.005;
+      sink.at(SURF.asphalt);
+      paintQuad(sink, b0[0],h,b0[1],b1[0],h,b1[1],e1[0],h,e1[1],e0[0],h,e0[1],.11,.105,.1);
+    }
     // kerb face (out toward the carriageway) and stone
     sink.at(SURF.concrete);
     wallQuad4(sink, a0[0], a0[1], a1[0], a1[1], top, top, deck - 0.06, deck - 0.06,
@@ -2300,16 +2320,26 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
   const uL = 0.25 + ((-hw + usable / 2) / laneW) / 16, uR = 0.25 + ((hw + usable / 2) / laneW) / 16;
   const wear0 = WEAR[f.t] ?? 0;
   const zones = f._jz;
+  const ringPins = f._ringAt;
   const wearAt = (d) => {
-    if (!lanesN || !wear0) return 0;
+    if (!lanesN || !wear0 || f.rb) return 0;
+    const s = d + s0;
+    // The end of a lane inside a shared pad is not a gutter. Blend the
+    // side runoff out before the separate road edges meet in the middle.
+    let margin=1;
+    if (ringPins) for (const at of ringPins)
+      margin=Math.min(margin,Math.max(0,(Math.abs(at-s)-hw-3)/3));
     let w = wear0;
     if (zones) {
-      const s = d + s0;
+      for (let k=0;k<zones.length;k+=2) {
+        const d=Math.max(zones[k]-s,s-zones[k+1]);
+        margin=Math.min(margin,Math.max(0,(d-1)/2.5));
+      }
       let near = 1e9;
       for (let k = 0; k < zones.length; k++) near = Math.min(near, Math.abs(s - zones[k]));
       if (near < 18) w += 0.34 * (1 - near / 18);
     }
-    return Math.min(1, w);
+    return Math.min(1, w)*margin;
   };
   const ys = new Float32Array(q.length);      // the deck at every station, for what lies on it
   for (let i = 0; i < q.length; i++) ys[i] = footY ? footY[i] : baseY + elev(along[i], q[i][0], q[i][1]);
@@ -2526,7 +2556,25 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
     // the embankment's own slope, down to the ground drawn beside it, and
     // nothing where the edge lies on a sibling carriageway's deck
     sink.at(SURF.meadow);
-    vergeFacesInto(sink, f, q, per, ys, hw, terrain, edgeNear(city, f, bboxOfLine), stampShaped, faceCol(), kerbedSide);
+    const pads = (f._j0 || f._j1 || f._jz?.length) ? junctionsNear(f) : null;
+    const stitch = pads?.length ? (x,z,y,nx,nz,X,Z,Y,NX,NZ) => {
+      const px = (x+X)*.5, pz = (z+Z)*.5;
+      const pad = inPads(pads,px,pz);
+      if (!pad) return false;
+      const grade = pad.members ? clusterDeckY : junctionDeckY;
+      const deck = (a,b) => grade(pad,a,b,terrain) + LAYER_Y.road;
+      if (Math.abs(deck(px,pz)-(y+Y)*.5) > .32) return false;
+      // A short apron joins the ribbon to its actual pad. Finish just
+      // inside the triangulated deck. Never span a different storey.
+      const ax=x+nx*.46, az=z+nz*.46, bx=X+NX*.46, bz=Z+NZ*.46;
+      const ya=deck(ax,az), yb=deck(bx,bz);
+      if (Math.abs(ya-y)>.4 || Math.abs(yb-Y)>.4) return false;
+      sink.at(surf);
+      paintQuad(sink,x,y,z,X,Y,Z,bx,yb-.035,bz,ax,ya-.035,az,cr,cg,cb);
+      sink.at(SURF.meadow);
+      return true;
+    } : null;
+    vergeFacesInto(sink, f, q, per, ys, hw, terrain, edgeNear(city, f, bboxOfLine), stampShaped, faceCol(), kerbedSide, stitch);
     sink.at(surf);
   }
   if (f._isl && graded) roundIslandInto(sink, f._isl[0], f._isl[1], f._isl[2], ys[0], terrain);
@@ -2689,8 +2737,6 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
   }
   if (mwp || miru || (MAHE && (f.rb || f.w < 5.7))) { /* handled above */ } else if (f.d && (f.w ?? 0) >= 5.5 && DASH_CLASSES.has(f.t)) {
     sink.at(SURF.paint);
-    _c.setHex(COLORS.marking);
-    const mr = _c.r, mg = _c.g, mb = _c.b;
     const js2 = junctionsNear(f);
     // ---- how many lanes this carriageway carries -------------------------
     // OSM's lanes= when tagged, else one lane per ~3.4 m of oneway width. A
@@ -2710,10 +2756,14 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
       for (let k2 = 1; k2 < n; k2++) {
         seps.push({ off: (k2 / n - 0.5) * usable, solid: k2 === (MAHE ? f.lf : f.lb) });
       }
+    } else if (!f.ow && CAPE) {
+      seps.push({off:-.15,solid:true},{off:.15,solid:true});
     } else if (!f.ow) seps.push(0);
     for (const sep of seps) {
       const lo = typeof sep === 'object' ? sep.off : sep;
       const solid = typeof sep === 'object' && sep.solid;
+      _c.setHex(CAPE && solid ? 0xf4bb25 : COLORS.marking);
+      const mr = _c.r, mg = _c.g, mb = _c.b;
       const step = solid ? DASH_LEN : MAHE ? 6 : DASH_LEN + DASH_GAP;
       const m0 = f.rb ? 0.2 : 1.2;
       // a roundabout's 3 m stubs between exits can't fit a full dash — they
@@ -3511,6 +3561,8 @@ function ringFacade(sink, ring, isHole, P, edgeBase = 0) {
     const cols = Math.max(1, Math.round(L / WIN_W)), bayT = 1 / cols;
     const role = isHole ? 0 : P.roles[i];
     const edge = edgeBase + i;
+    const residential = !isHole && role <= 1 && P.rows.seed;
+    const projecting = residential && P.loggias?.some(e=>e.i===i);
     // A party wall (js/partywalls.js): the blank firewall over a lower house,
     // one plain quad from foot to coping. It is built even behind a taller
     // neighbour: each house stands on its own footprint's ground, so on a
@@ -3552,7 +3604,10 @@ function ringFacade(sink, ring, isHole, P, edgeBase = 0) {
         sink.wallLit(ax + ex * a * bayT, az + ez * a * bayT, ax + ex * b * bayT, az + ez * b * bayT,
           yB, yT, fx, fz, uv[0] + ph * du, v0, uv[0] + (ph + b - a) * du, v1,
           P.wr * kB, P.wg * kB, P.wb * kB, P.wr * kT, P.wg * kT, P.wb * kT,
-          l0, dark ? LIT_PIN : l0 + (b - a) / LIT_N, lv);
+          l0, dark ? LIT_PIN : l0 + (b - a) / LIT_N,
+          residential && !store && !dark ? withRun(lv,
+            homeRun(P.rows.seed,i,s,k,sectionOf(ring,i,cols,k,P.entries)),
+            projecting && s>0 && s<P.storeys-1) : lv);
         a = b;
       }
     };
@@ -4086,6 +4141,12 @@ function buildingInto(f, geos, sink, facades, cell, trim, sign, marks, terrain, 
     }
     if (MAHE && ent && trim && !lite && use === 'house' && area<340 && depth<9)
       veranda(trim,f,ent,cell,terrain,y0,depth,[rr,rg,rb]);
+    if (rows.seed && rows.balc && use === 'flats' && !f._nova) {
+      P.loggias = balconyEdges(f.o,P.roles);
+      // Extra addresses only fit long slabs. Reuse the lightweight street
+      // plan there, never generate rooms in a worker.
+      if (ent?.len > 42) P.entries = streetPlan(f,cell?.roads,cell?.buildings,y0).block?.entrances;
+    }
     ringFacade(sink, f.o, false, P);
     if (P.door && P.sH > INTERIOR.entryH + 0.35) doorInto(sink, trim, sign, f.o, P);
     const holes = f.i ?? [];
@@ -4330,6 +4391,7 @@ export function buildBuildingsMesh(city, cx, cz, mats) {
     if (f._home !== key) continue;
     // A landmark is modelled by hand (js/landmarks.js) and is the same model in
     // every tier: never hidden behind a shell, never dropped as small.
+    if (palacPart(f)) continue; // One streamed gallery spans three footprints.
     const lm = landmarkOf(f);
     if (lm) {
       (lmBatch ??= new LandmarkBatch()).add(lm, f, mats.terrain ? groundFor(f, mats.terrain) : 0, mats.terrain ?? null, cell.roads,
@@ -5494,6 +5556,7 @@ function surveyedSign(sg, cell) {
  * crossing plates a zebra adds while it is painted are not listed.
  */
 export function signPerches(city, key, terrain) {
+  if (CAPE) return [];
   const cell = city?.chunkIndex?.get(key), out = [];
   if (!cell || !terrain) return out;
   const stand = standingOn(cell, key, terrain);
@@ -6478,7 +6541,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
   // -- ground: aerial photo when the ortho manager has the tile, flat quad
   // otherwise — both carved with the water holes; a fully flooded cell needs
   // no ground at all (the river surface and its banks are the geometry) --
-  let orthoGround = null, squareMask;
+  let orthoGround = null, bed = null;
   if (!flooded && !roadsOnly) {
     yield;
     orthoGround = mats.ortho?.orthoGroundMesh?.(cx, cz) ?? null;
@@ -6520,10 +6583,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
       // band it cuts is the road's shoulder, which the conform already
       // flattens at the coarser scale.
       if (g && corr.length) g = yield* clampUnderRoadsGen(g, corr, mats.terrain);
-      if (g && cell?.roads?.some(r=>r._square)) {
-        squareMask=sealedGrid(cell,cx,cz,mats.terrain,city);
-        squareSubgrade(g,cell,cx,cz,squareMask);
-      }
+      bed = g;
       if (g) flat.push(g);
     }
   }
@@ -6542,7 +6602,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
   // The trees are gathered HERE, long before they are instanced at the bottom,
   // because the flat sink below wants them: every tree that turns out to stand
   // on paving gets its pit cut into that paving (js/treepits.js).
-  const islandPads = MAHE && scatter ? padsAround(key) : null;
+  const islandPads = (MAHE || CAPE) && scatter ? padsAround(key) : null;
   const onPad = (x,z) => !!inPads(islandPads,x,z);
   const trees = [], plates = [];   // (plates: the sealed rectangles laid below)
   if (scatter) {
@@ -6569,7 +6629,8 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
     let keep = mapped;
     for (let i = mapped; i < trees.length; i++) {
       const t = trees[i];
-      if (MAHE && !islandTree(t, ground, corr, onPad, cell.paved)) continue;
+      if (CZECH_YARD && inYard(t.x,t.z)) continue;
+      if ((MAHE || CAPE) && !islandTree(t, ground, corr, onPad, cell.paved)) continue;
       if (MAHE && !t.wild && !t.bush && ground) {
         const y = ground.heightAt(t.x,t.z);
         const band = y > 250 ? 2 : y > 15 ? 1 : 0;
@@ -6666,6 +6727,12 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
         drv, mats.terrain);
       if (g) flat.push(g);
     }
+    const patches = [], batches = new Map();
+    const addPlate = (rect, hex, layer) => {
+      plates.push(rect);
+      if (!batches.has(layer)) batches.set(layer, {hex, out:[]});
+      patches.push({rect, out:batches.get(layer).out, last:-1});
+    };
     // The classifier's sealed ground, straight off the raster: a handful of
     // merged rectangles per chunk, through the very same tess-and-drape path
     // as every other fill — at LAYER_Y.inferred, under everything OSM said and
@@ -6684,7 +6751,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
       // surface a cell itself, leave it to the classifier
       const ceded = !orthoGround && mats.ground
         ? (x, z) => mats.ground.classAt(x, z) > 0 : null;
-      if (squareMask === undefined) squareMask = sealedGrid(cell, cx, cz, mats.terrain, city);
+      const squareMask = sealedGrid(cell, cx, cz, mats.terrain, city);
       const rects = sealedRects(cell, cx, cz, ceded, mats.terrain, squareMask);
       // …laid in what the paths across it are laid in: setts where most of
       // the walked ways here say sett (Staroměstské, Pernštýnská), slabs
@@ -6693,28 +6760,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
       const settled = rects.length && (cell.roads.some(r=>r._square?.stone) || settSquare(city, cx, cz));
       const plateSurf = settled ? SURF.cobble : SURF.paving;
       const plateHex = settled ? COLORS.paved.plaza : COLORS.inferred.paving;
-      if (rects.length) {
-        // Clamped against `corr` — the SAME wide corridor list the base ground
-        // uses — and not a narrow kerb-only list. The ground inside a corridor
-        // is benched to the deck over w/2 + 4.5 m with a 5 m flare; a plate
-        // clamped only to w/2 + 0.25 keeps raw terrain height across that
-        // bench, and on a road cut into a hillside raw terrain is metres above
-        // it. Measured in Jinonice: 18 % of the derived paving floated, up to
-        // 2.22 m — slabs leaning against the cut like fallen fence panels.
-        for (const r of rects) {
-          yield;
-          plates.push(r);
-          const nearRoad = corr.some(({ bb, hw, flare }) => {
-            const rc = hw + (flare ?? 0);
-            return !(r.x1 < bb[0] - rc || r.x0 > bb[2] + rc || r.z1 < bb[1] - rc || r.z0 > bb[3] + rc);
-          });
-          const g = yield* clampUnderRoadsGen(quayDrape(quayRefine(terrainTess(shapePoly(
-            [[r.x0, r.z0], [r.x1, r.z0], [r.x1, r.z1], [r.x0, r.z1]],
-            null, LAYER_Y.inferred, plateHex, plateSurf),
-          nearRoad ? 3.5 : undefined)), mats.terrain), corr, mats.terrain);
-          if (g) flat.push(g);
-        }
-      }
+      for (const r of rects) addPlate(r, plateHex, plateSurf);
     }
     // …but the classifier's guess at sealed ground stays down under the photo.
     // Unlike a car park it has nothing the photograph gets wrong — it exists
@@ -6728,19 +6774,18 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
       for (let i = firstTrench; i < holes.length; i++) wet.push({o: holes[i]});
       const gRects = dryGroundRects(mats.ground.rectsIn(x0, z0), wet);
       for (const r of gRects.length ? cutRects(gRects, motorwayVerge(cell, cx, cz, city), cx, cz) : gRects) {
-        yield;
-        plates.push(r);
-        const col = r.c === 2 ? COLORS.inferred.asphalt : COLORS.inferred.paving;
-        const sc = r.c === 2 ? SURF.asphalt : SURF.paving;
-        const nearRoad = corr.some(({ bb, hw, flare }) => {
-          const rc = hw + (flare ?? 0);
-          return !(r.x1 < bb[0] - rc || r.x0 > bb[2] + rc || r.z1 < bb[1] - rc || r.z0 > bb[3] + rc);
-        });
-        const g = yield* clampUnderRoadsGen(quayDrape(quayRefine(terrainTess(shapePoly(
-          [[r.x0, r.z0], [r.x1, r.z0], [r.x1, r.z1], [r.x0, r.z1]],
-          null, LAYER_Y.inferred, col, sc), nearRoad ? 3.5 : undefined)), mats.terrain), corr, mats.terrain);
-        if (g) flat.push(g);
+        addPlate(r, r.c === 2 ? COLORS.inferred.asphalt : COLORS.inferred.paving,
+          r.c === 2 ? SURF.asphalt : SURF.paving);
       }
+    }
+    const offset = orthoGround?.userData.localGeom ? orthoGround.position : null;
+    yield* pavingBed(orthoGround?.geometry ?? bed, offset?.x ?? 0, offset?.z ?? 0, x0, z0, patches);
+    for (const [layer, {hex, out}] of batches) {
+      if (!out.length) continue;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(out,3));
+      g.computeVertexNormals();
+      flat.push(colorize(g,hex,layer));
     }
   }
 
@@ -6797,16 +6842,17 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
     const js = junctionsIn(key);
     // The following objects share one contiguous range in the street mesh.
     if (!roadsOnly && cell.signs) for (const sg3 of cell.signs) {
+      if (CAPE && sg3.k!=='stop') continue;
       if (sg3._home === key) signPost(sink, deco, sg3, cell, stand);
     }
     // …and the signs nobody surveyed but the data implies (js/streetsigns.js),
     // with the crossing plates the zebras ask for as they are painted
     const offRoad = (px, pz, r) => onCarriageway(cell, r, px, pz, 0.3);
-    const planned = roadsOnly ? [] : plannedSigns(cell, key, js, offRoad, chunkKey);
+    const planned = roadsOnly || CAPE ? [] : plannedSigns(cell, key, js, offRoad, chunkKey);
     if (!roadsOnly && cell.crossings) for (const cr of cell.crossings) {
       if (cr._home === key) zebraInto(sink, cr, cell, mats.terrain, planned, offRoad);
     }
-    for (const q of planned) signInto(sink, deco, stand, q[0], q[1], q[2], q[3], q[4], q[5]);
+    if (!CAPE) for (const q of planned) signInto(sink, deco, stand, q[0], q[1], q[2], q[3], q[4], q[5]);
     yield;
     // zastávky: the poi list is small and unbucketized — a linear scan per
     // chunk build is cheaper than teaching the index a fourth node layer
@@ -6834,7 +6880,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
     // fences, walls, noise barriers — the lines that divide one plot from the
     // next, and the reason a town stops looking like houses dropped in a field
     if (cell.barriers) for (const b of cell.barriers) {
-      if (b._home === key && !landmarkBarrier(b) && !osmBarrierReplaced(b)) { barrierInto(sink, b, mats.terrain, city, ground); yield; }
+      if (b._home === key && !(CZECH_YARD && oldFence(b)) && !landmarkBarrier(b) && !osmBarrierReplaced(b)) { barrierInto(sink, b, mats.terrain, city, ground); yield; }
     }
     if (!roadsOnly && cell.calming) for (const cm of cell.calming) {
       if (cm._home === key) bumpInto(sink, cm, cell, mats.terrain);

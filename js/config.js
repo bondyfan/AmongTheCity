@@ -166,6 +166,12 @@ export const COLORS = {
 // gardens the land is a deep tropical green on red-brown laterite, never the
 // grey-green of a Czech suburb verge. One number, read by the chunk builder in
 // both the worker and the main thread, which both know the region.
+if (region().id === 'us-cape') {
+  COLORS.groundBase = 0x929452;
+  COLORS.marking = 0xf3f0e2;
+  Object.assign(COLORS.road, {service:0x727370, track:0xbaab8e});
+  COLORS.paved.yard = 0x99958b;
+}
 if (region().id === 'mahe') {
   COLORS.groundBase = 0x72804b;
   COLORS.marking = 0xe7e3cc;

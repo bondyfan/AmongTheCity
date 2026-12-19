@@ -21,8 +21,9 @@
 // flag because the same raster then carries the difference between a mown verge
 // and an unmown meadow, which is most of what stops a field looking like a lawn.
 
+import { eachGroundRing } from './surface-plan.js';
 import { CHUNK, LAYER_Y } from './config.js';
-import { chunkKey, roadGradeY, polylineLength, streetOf } from './geo.js';
+import { chunkKey, bridgeDeckHeight, roadGradeY, polylineLength, streetOf } from './geo.js';
 import { sealedGrid, SEAL_RES, isHardWay } from './sealed.js';
 import { hasHighwayVerge, motorwayVerge, vergeDrops, onMotorwayAsphalt } from './mwground.js';
 
@@ -141,6 +142,12 @@ export class GrassMask {
     for (const p of cell.paved) if (p.o?.length >= 3) fillPolygon(m, x0, z0, p.o, p.i, 0);
     for (const w of cell.water) if (w.o?.length >= 3) fillPolygon(m, x0, z0, w.o, w.i, 0);
     for (const b of cell.buildings) if (b.o?.length >= 3) fillPolygon(m, x0, z0, b.o, b.i, 0);
+    // Geometry and vegetation read the same rings, including the inlaid
+    // stone between slabs. A half-cell diagonal covers off-centre roots.
+    eachGroundRing(this.city, key, ring => {
+      fillPolygon(m, x0, z0, ring, null, 0);
+      stampLine(m, x0, z0, [...ring, ring[0]], 0.78);
+    });
     // …and so does a courtyard that is a paved square, not a lawn: the hole of
     // a footprint holding one of PAVED_COURTS (Prague Castle's 2nd courtyard)
     if (x0 < PAVED_BOX[2] && x0 + CHUNK > PAVED_BOX[0] && z0 < PAVED_BOX[3] && z0 + CHUNK > PAVED_BOX[1]) {
@@ -152,13 +159,17 @@ export class GrassMask {
     // carriageway, js/streets.js: no tufts through the paving)
     for (const r of cell.roads) {
       const hw = (r.w ?? 3) / 2;
+      if (r.br && this.terrain) {
+        stampLine(m, x0, z0, r.p, hw + .6, -1, hw + .6, r, this.terrain);
+        continue;
+      }
       if (r.d && streetOf(r)) stampLine(m, x0, z0, r.p, hw + 2.6, -1, hw);
       else stampLine(m, x0, z0, r.p, hw + .6);
       // The unmarked shoulder is gravel or paving, beyond it the bank
       // grows grass. A mapped lawn already tells us where that starts.
       if (hasHighwayVerge(r) && !r.br) stampLine(m, x0, z0, r.p, hw + 2.6, UNMAPPED);
     }
-    for (const r of cell.rails) stampLine(m, x0, z0, r.p, 2.6);
+    for (const r of cell.rails) stampLine(m, x0, z0, r.p, 2.6, -1, 2.6, r.br ? r : null, this.terrain);
     // THE SHEAR ZONE. The chunk ground inside a road's corridor is benched to
     // the deck — flat over w/2 + 4.5 m, rising back at 55 % over a 5 m flare
     // (meshes.js clampUnderRoadsGen). A blade's height comes from the raw
@@ -318,7 +329,8 @@ const inside = (r, x, z) => {
 const SQUARE_NAME = /náměstí/i, SQUARE_REACH = 45;
 
 /** Clear the cells within hw of a polyline (only those holding `only`, when given). */
-function stampLine(m, x0, z0, pts, hw, only = -1, kerb = hw) {
+function stampLine(m, x0, z0, pts, hw, only = -1, kerb = hw, bridge = null, terrain = null) {
+  let along = 0;
   if (!pts || pts.length < 2) return;
   const hw2 = hw * hw;
   for (let k = 0; k < pts.length - 1; k++) {
@@ -327,6 +339,9 @@ function stampLine(m, x0, z0, pts, hw, only = -1, kerb = hw) {
     const i1 = Math.min(N - 1, Math.ceil((Math.max(ax, bx) + hw - x0) / RES));
     const j0 = Math.max(0, Math.floor((Math.min(az, bz) - hw - z0) / RES));
     const j1 = Math.min(N - 1, Math.ceil((Math.max(az, bz) + hw - z0) / RES));
+    const start = along;
+    const length = bridge && terrain ? Math.hypot(bx-ax,bz-az) : 0;
+    along += length;
     if (i1 < i0 || j1 < j0) continue;
     const dx = bx - ax, dz = bz - az;
     const len2 = dx * dx + dz * dz || 1e-9;
@@ -338,8 +353,12 @@ function stampLine(m, x0, z0, pts, hw, only = -1, kerb = hw) {
         if (t < 0) t = 0; else if (t > 1) t = 1;
         const ex = px - (ax + dx * t), ez = pz - (az + dz * t);
         const d2 = ex * ex + ez * ez, index = j * N + i;
-        if (d2 <= hw2 && m[index] && (only < 0 || m[index] === only))
+        if (d2 <= hw2 && m[index] && (only < 0 || m[index] === only)) {
+          // A span seals the head of the ramp, never a separate lawn below.
+          if (length && bridgeDeckHeight(bridge, start + t*length, terrain)
+            > terrain.heightAt(px,pz) + 1.25) continue;
           m[index] = d2 > kerb * kerb ? VERGE_ONLY : 0;
+        }
       }
     }
   }

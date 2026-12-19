@@ -28,7 +28,7 @@
 // zero-cost distance falloff for the world's one-shots (debris, screams).
 
 import { createAircraftMix } from './airframes/sound.js';
-import { createSpatial } from './spatialsfx.js';
+import { createSpatial, panFor } from './spatialsfx.js';
 
 let ctx = null;      // the one AudioContext (created on first gesture)
 let master = null;   // master gain — setVolume() scales everything at once
@@ -307,6 +307,9 @@ export function setListener(x, z, dx, dz, nextRoom = null) {
 //        50 m   0.81     0.16
 //       110 m   0.58     0.05
 const REF = 10;
+export function panAt(x,z) {
+  return lisSet ? panFor(x-lisX,z-lisZ,lisDx,lisDz) : 0;
+}
 export function gainAt(vol, x, z, maxDist) {
   if (!lisSet) return vol;
   const d = Math.hypot(x - lisX, z - lisZ);
@@ -1765,6 +1768,9 @@ function rubble(t, v) {
 export function warmSounds(names) {
   if (ctx) for (const name of names) loadBuffer(name);
 }
+
+// For time-critical cues which must never play late after a cache miss.
+export function cachedSound(name) { return buffers.get(name); }
 
 export function spatialCue(name, vol, rate, x, z, ref, range, fallback, shot = false, y) {
   if (!ctx || ctx.state !== 'running') return;

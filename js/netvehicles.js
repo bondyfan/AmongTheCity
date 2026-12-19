@@ -51,6 +51,7 @@ import { Helicopter, seatAnchor as heliSeatAnchor } from './helicopter.js';
 import { SIT_DROP, seatX } from './seating.js';
 import { follow } from './netride.js';
 import { readCarMix } from './netcaraudio.js';
+import { updateFlats, restoreParts } from './shot-car.js';
 
 // ---- tuning --------------------------------------------------------------
 const SMOOTH = 12;      // 1/s — how hard the rendered pose chases the target
@@ -87,7 +88,7 @@ const SKIN_MAX = 24;
 const SKIN_KEYS = 256;
 const _skinPool = new Map();   // kind -> [colours already minted for that kind]
 let _skinN = 0;
-function budgetColor(kind, color) {
+export function budgetColor(kind, color) {
   let pool = _skinPool.get(kind);
   if (!pool) _skinPool.set(kind, pool = []);
   if (pool.includes(color)) return color;
@@ -243,6 +244,10 @@ export function makeGhostCars(vehicles) {
     scene?.remove(r.mesh);
     r.heli?.model.release();
     r.mesh.traverse?.((o) => {
+      if (o.userData?.owned || o.userData?.ghostCrack) {
+        o.geometry?.dispose?.();
+        return;
+      }
       if (!o.userData?.ghostOwned) return;
       o.geometry?.dispose?.();
       const m = o.material;
@@ -265,7 +270,7 @@ export function makeGhostCars(vehicles) {
     const K = kindOf(r.kind);
     return { proxy: true, uid: r.uid, kind: r.kind, color: r.color, look: r.look,
       x: r.rx, z: r.rz, y: r.ry, heading: r.rh, speed: 0, len: K.len, wid: K.wid,
-      mesh: r.mesh, seats: [], gone: false, quiet: 0 };
+      mesh: r.mesh, wheels:r.wheels, seats: [], gone: false, quiet: 0 };
   }
   function retire(r) {
     if (r.veh) { r.veh.gone = true; r.veh = null; }
@@ -426,7 +431,16 @@ export function makeGhostCars(vehicles) {
     if (r.k === 'car' && r.mesh && st.seat === 0) {
       if (r.veh && r.veh.kind !== r.kind) retire(r);
       r.veh ??= proxyOf(r);
-      r.veh.mesh = r.mesh; r.veh.color = r.color; r.veh.look = r.look;
+      if (r.veh.mesh !== r.mesh) {
+        const c=r.veh, {damage,panes,flatTyres,brokenLamps}=c;
+        c.mesh=r.mesh;
+        c.wheels=r.wheels;
+        c.glassMarks=null;
+        c.flats=null;
+        c.flatTyres=c.brokenLamps=0;
+        if (flatTyres || brokenLamps || panes) restoreParts(c,{damage,panes,flatTyres,brokenLamps});
+      }
+      r.veh.color = r.color; r.veh.look = r.look;
       readCarMix(r.veh, v.mix);
     } else retire(r);
   }
@@ -537,6 +551,12 @@ export function makeGhostCars(vehicles) {
         if (b) {
           r.roll += (clamp(r.steer * mv * 0.004, -0.05, 0.05) - r.roll) * Math.min(1, dt * 8);
           b.rotation.z = r.roll;
+          if (r.veh?.damage || r.veh?.flats) {
+            // Reset the suspension each frame before applying flat tyres.
+            b.position.y=-.055*Math.min(1,r.veh.damage||0);
+            b.rotation.x=0;
+            if (r.veh.flats) updateFlats(r.veh,b);
+          }
         }
       } else if (r.heli) {
         // rotors: a parked-looking disc over a machine in flight is the one

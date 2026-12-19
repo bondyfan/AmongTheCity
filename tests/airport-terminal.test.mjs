@@ -238,3 +238,35 @@ test('the interior and the fittings are sound boxes of known finishes, in a boun
   assert.equal(signs, 24, `${signs} plates`);
   assert.ok(lights > 0, 'no light pools for the night');
 });
+
+test('a remote pedestrian operates the sliding doors without granting access to a gate', async () => {
+  const { AirportTerminal } = await import('../js/airport-terminal.js');
+  const terminal = new AirportTerminal(null, {});
+  terminal.base = 214;
+  if (!terminal.doors.length) terminal._prepDoors();
+  const door = terminal.doors.find(d => d.auto);
+  const gate = terminal.doors.find(d => !d.auto);
+  const peer = { ...toWorld(door.u,door.v), y:214.2, state:{} };
+  const peers = new Map([['b', peer]]);
+  const step = () => terminal._doors(.21, 1e5, 1e5, peers);
+  step();
+  assert.equal(door.k, 1);
+  peer.y += 6;
+  step();
+  assert.equal(door.k, 0);
+  peer.y -= 6;
+  for (const state of [{veh:{}}, {fly:{pose:[0,0,0,1]}}, {bike:1}]) {
+    peer.state = state;
+    step();
+    assert.equal(door.k, 0);
+  }
+  peer.state = {};
+  Object.assign(peer,toWorld(gate.u,gate.v));
+  step();
+  assert.equal(gate.k, 0);
+  Object.assign(peer,toWorld(door.u,door.v));
+  step();
+  peers.clear();
+  step();
+  assert.equal(door.k, 0);
+});

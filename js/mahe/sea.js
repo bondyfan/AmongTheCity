@@ -18,7 +18,8 @@
 
 import * as THREE from 'three';
 import { sharedGLSL, updateWater, waterUniforms } from '../water/surface.js';
-import { dataUrl } from '../regions.js';
+import { dataUrl, region } from '../regions.js';
+import { unpackBytes } from '../mapcodec.js';
 
 const SIZE = 60000;          // m across: past the camera's far plane in every direction
 const SNAP = 4, CELLS = 82; // 160 m of detail plus one outer row on each side
@@ -35,7 +36,7 @@ export class Sea {
       // the ocean runs to the horizon: it must not take part in the streamed
       // window's edge dissolve (js/heightfog.js), or past the built radius the
       // sea vanished and the far landscape's seabed showed through as land
-      defines: { ATC_NO_EDGE: '' },
+      defines: { ATC_NO_EDGE: '', ...(region().id==='us-cape' ? { ATLANTIC: 1 } : {}) },
       // a hair toward the camera: the beach shelf is 30 cm under the surface,
       // which at a kilometre is inside one depth step without it
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
@@ -64,7 +65,8 @@ export class Sea {
   async _load() {
     try {
       const meta = await (await fetch(dataUrl('sea.json'))).json();
-      const buf = await (await fetch(dataUrl('sea.bin'))).arrayBuffer();
+      const response = await fetch(dataUrl(meta.packed ? 'sea.atg' : 'sea.bin'));
+      const buf = meta.packed ? (await unpackBytes(response)).buffer : await response.arrayBuffer();
       if (this.disposed) return;
       // two channels: depth in decimetres, and the reef crest (scripts/mahe/ground.mjs)
       const tex = new THREE.DataTexture(new Uint8Array(buf, 0, meta.w * meta.h * 2), meta.w, meta.h,
@@ -188,6 +190,11 @@ const SEA_FRAG = /* glsl */`
     vec3 deep = vec3(.003,.032,.082);
     vec3 volume = mix(deep,vec3(.014,.34,.335),exp(-vec3(.32,.213,.13)*path));
     vec3 col = mix(volume,bottom,exp(-vec3(1.48,.46,.39)*path));
+    #ifdef ATLANTIC
+      // Tea-coloured shallow marshes, grey-green surf and a blue shelf.
+      vec3 shelf = mix(vec3(.045,.215,.228),vec3(.008,.045,.099),smoothstep(.6,19.,path));
+      col = mix(vec3(.083,.138,.093),shelf,smoothstep(1.4,4.,depth));
+    #endif
     col *= (.7+.44*patches+.95*slope.y) * (.022+.978*day) * (1.-.55*uCloud);
     float facing = clamp(dot(eye,n),0.,1.);
     float fresnel = .022+.978*pow(1.-facing,5.);
@@ -207,6 +214,13 @@ const SEA_FRAG = /* glsl */`
     float wash = beach * smoothstep(.50,1.03,sin(phase+lace*.92)*.55+.53);
     float foam = smoothstep(.59,.91,lace*.81+wash*.59+surf*.77);
     foam *= clamp(2.*(beach + reef),0.,1.);
+    #ifdef ATLANTIC
+      // Only the open ocean has breaking waves, damp the distant white line.
+      foam *= smoothstep(.01,.17,reef) * (1.-.73*swellFade);
+      // From above resolve the coast between wet and dry cell centres.
+      // At walking and boating distances the terrain defines the bank.
+      if (depth < smoothstep(180.,420.,length(cameraPosition-vWorld))*(.18+.14*patches)) discard;
+    #endif
     foam += contact.z;
     foam += smoothstep(.5,1.,chop.b)*smoothstep(1.04,1.7,uWind)*(1.-shoal)*.48;
     col = mix(col,vec3(.87,.94,.96)*(.027+.96*day)*(1.-.38*uCloud),min(.94,foam));

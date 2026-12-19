@@ -147,7 +147,14 @@ export function vergeAt(r, s, side) {
   if (k < 0) k = 0; else if (k > vg.n - 1) k = vg.n - 1;
   const i = Math.min(vg.n - 2, Math.floor(k)), f = k - i;
   const W = vg.w[side], T = vg.t[side], D = vg.d[side];
-  _vs.w = (W[i] + (W[i + 1] - W[i]) * f) * 0.1;
+  // Stop a footway transversely at the mouth of a roundabout. Mesh
+  // sampling includes both ends of this little bevel (see vergeInto).
+  let widthT=f;
+  if (vg.ends?.[side]?.has(i)) {
+    const half = .06 / vg.ds;
+    widthT = Math.max(0, Math.min(1, (f-.5+half)/(2*half)));
+  }
+  _vs.w = (W[i] + (W[i + 1] - W[i]) * widthT) * 0.1;
   _vs.t = f < 0.5 ? (T[i] || T[i + 1]) : (T[i + 1] || T[i]);
   _vs.drop = (D[i] + (D[i + 1] - D[i]) * f) / 255;
   _vs.u = (f < 0.5 ? vg.u[i] : vg.u[i + 1]) ? 1 : 0;
@@ -177,10 +184,12 @@ export function inZone(r, s) {
  * the pavement stays where it was.
  */
 export function vergeLift(w, drop, x) {
-  if (drop <= 0) return KERB_H;
+  // At a taper the width approaches zero along with the entire lip.
+  const taper = Math.min(1, w / .85);
+  if (drop <= 0) return KERB_H * taper;
   const run = Math.max(w, 1.2);
   const k = x <= 0 ? 1 : x >= run ? 0 : 1 - x / run;
-  return KERB_H - (KERB_H - DROP_LIP) * drop * k;
+  return (KERB_H - (KERB_H - DROP_LIP) * drop * k) * taper;
 }
 
 // ---- built-up ground: is there a building near here? --------------------------
@@ -504,6 +513,45 @@ export function* computeVergeGen(city, r) {
     for (let k = 1; k < n - 1; k++) {
       if (T[k] && T[k - 1] && T[k + 1] && T[k - 1] === T[k + 1] && T[k] !== T[k - 1]) {
         T[k] = T[k - 1]; W[k] = Math.round((W[k - 1] + W[k + 1]) / 2);
+      }
+    }
+  }
+  // At a compact roundabout the space between two exits can be just
+  // one free station. Interpolating to the blocked neighbours creates a
+  // freestanding pair of pointed kerbs across the lanes. Require room
+  // for two transitions. Keep continuous paths and explicit islands.
+  if (r.rb) for (let side=0; side<2; side++) {
+    const w=vg.w[side], t=vg.t[side];
+    for (let i=0; i<n;) {
+      if (!w[i]) { i++; continue; }
+      const begin=i;
+      while (i<n && w[i]) i++;
+      if (begin && i<n && (i-begin)*ds < 2*DROP_REACH) {
+        w.fill(0,begin,i);
+        t.fill(0,begin,i);
+      }
+    }
+  }
+  // Fade a remaining walk to a dropped kerb before it meets the road.
+  // Both the vehicle and pedestrian probes use this same profile.
+  for (let side=0; side<2; side++) {
+    const w=vg.w[side], d=vg.d[side];
+    for (let i=0; i<n; i++) {
+      if ((!r._jz?.length || r.rb) && w[i] && ((i && !w[i-1]) || (i+1<n && !w[i+1]))) d[i]=255;
+    }
+  }
+  if (!r.br && !r.l && !r.rb && vg.ds > .4) {
+    for (const pin of r._pins ?? []) {
+      if (!pin.node._ring || pin.node._ovl) continue;
+      for (let side=0; side<2; side++) {
+        const w=vg.w[side];
+        const from=Math.max(0,Math.floor((pin.s-12)/ds));
+        const to=Math.min(n-1,Math.ceil((pin.s+12)/ds));
+        for (let i=from; i<to; i++) {
+          if (!!w[i] === !!w[i+1]) continue;
+          (vg.ends ??= [new Set(),new Set()])[side].add(i);
+          vg.d[side][i]=vg.d[side][i+1]=255;
+        }
       }
     }
   }

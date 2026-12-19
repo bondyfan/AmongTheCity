@@ -1,0 +1,38 @@
+Among The City / Cape Canaveral
+
+Launch imagery is local to the spaceflight renderer. The still maps below are
+sampled in geographic coordinates (EPSG:4326, west/south/east/north).
+
+launch.jpg, launch-ir.jpg | 2048 x 2048 | -80.71,28.49,-80.49,28.71
+lc39a-bay.jpg, lc39a-ir.jpg | 2048 x 2048 | -80.62413,28.58830,-80.58413,28.62830
+lc39a-pad.jpg | 2048 x 2048 | -80.61053,28.60190,-80.59773,28.61470
+slc40-bay.jpg, slc40-ir.jpg | 2048 x 2048 | -80.59720,28.54200,-80.55720,28.58200
+slc40-pad.jpg | 2048 x 2048 | -80.58360,28.55560,-80.57080,28.56840
+USDA National Agriculture Imagery Program aerial imagery, Florida, via USGS
+The National Map. NAIP public domain orthophotography, natural colour and
+near-infrared (files ending in -ir, zero-based band index 3). The flight
+shader estimates water coverage and replaces offshore no-data with ocean.
+https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer
+
+marble.jpg | 4096 x 2048 | global
+cape.jpg | 1536 x 1280 | -84,26,-78,31
+NASA Earth Observatory, Blue Marble Next Generation, Reto Stöckli, NASA/GSFC.
+NASA GIBS BlueMarble_ShadedRelief_Bathymetry.
+
+night.jpg | 4096 x 2048 | global
+NASA Earth Observatory image by Robert Simmon, using Suomi NPP VIIRS data
+provided courtesy of Chris Elvidge (NOAA National Geophysical Data Center).
+NASA GIBS VIIRS_CityLights_2012.
+https://svs.gsfc.nasa.gov/30028/
+https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi
+
+clouds.jpg | 2048 x 1024 | global
+NASA Earth Observatory, The Blue Marble (2002), cloud composite.
+https://science.nasa.gov/earth/earth-observatory/the-blue-marble-true-color-global-imagery-at-1km-resolution/
+https://assets.science.nasa.gov/content/dam/science/esd/eo/content-feature/bluemarble/images/cloud_combined_2048.jpg
+
+US government Earth observation imagery. See NASA media usage guidance.
+https://www.nasa.gov/nasa-brand-center/images-and-media/
+Vehicle meshes, cockpit, markings, audio, shader and trajectories are original
+game interpretations. SpaceX vehicle names identify their real counterparts.
+No affiliation or endorsement. The crewed Heavy mission is fictional.

@@ -24,6 +24,7 @@ import { buildShellFx, fxNight, ceilAt } from './shellfx.js';
 import { buildFixtures, pushOut } from './fixtures.js';
 import { marketLayout } from './layout.js';
 import { MarketShop, carrierMesh } from './shopping.js';
+import { positionCarrier, readStorePose } from './peers.js';
 import { Cart, Bag, Order } from './cart.js';
 import { StorePanel } from './panels.js';
 import { isOpen, hoursText } from './chains.js';
@@ -32,8 +33,6 @@ import { buildLotPaint } from './lotpaint.js';
 import { watchDisplay } from './showlayout.js';
 
 const SEE = 380, NEAR = 130, SCAN_DT = 0.5;
-// how the arms hold a trolley's handle: js/gait.js HOLD.push
-const PUSH = [0.6, 0.8, 0.02];
 
 /** The kinds of interior, by chain kind: how it is laid out and who runs it for the player. */
 const INTERIORS = { market: { layout: marketLayout, Shop: MarketShop }, hyper: { layout: marketLayout, Shop: MarketShop } };
@@ -84,8 +83,19 @@ export class StoreWorld {
       onPaid: (sum, n) => this.d.onPaid?.(sum, n),
       onAte: (hp, kcal, what) => this.d.onAte?.(hp, kcal, what),
       scanning: () => this.scanning ?? null,
-      seatBusy: (rec, i) => !!rec.full?.crowds.some((c) => c.seatBusy?.(i)),
+      seatBusy: (rec, i) => !!rec.full?.crowds.some((c) => c.seatBusy?.(i)) || this.peerSeat(rec,i),
+      yieldSeat: (rec, i) => this.peerSeat(rec, i, true),
     };
+  }
+
+  peerSeat(rec, index, contested = false) {
+    if (!Number.isInteger(index) || !this.peers?.size) return false;
+    for (const [uid,r] of this.peers) {
+      if (contested && uid >= this.uid) continue;
+      const pose = readStorePose(this,r.state);
+      if (pose?.rec === rec && pose.seat?.i === index) return true;
+    }
+    return false;
   }
 
   _setCarrier(kind, rec) {
@@ -224,6 +234,13 @@ export class StoreWorld {
       let want = open && env.onFoot && dd < 4.2 ? 1 : 0;
       // a showroom's gate opens for a car too, and lets one that is inside out after hours
       if (rec.chain.kind === 'showroom' && env.car && dd < 9 && (open || inRing(rec.f.o, env.car.x, env.car.z))) want = 1;
+      if (!want && this.peers?.size) for (const r of this.peers.values()) {
+        const car=r.state?.veh?.k==='car';
+        if (Math.abs(r.y-rec.base)>5) continue;
+        if (!r.state?.veh && open && (r.x-rec.doorX)**2+(r.z-rec.doorZ)**2<4.2**2 ||
+            car && rec.chain.kind==='showroom' && (r.x-rec.doorX)**2+(r.z-rec.doorZ)**2<81 &&
+              (open || inRing(rec.f.o,r.x,r.z))) { want=1;break; }
+      }
       if (!want && open && rec.full) for (const c of rec.full.crowds) if (c.atDoor?.()) { want = 1; break; }
       if (Math.abs(want - rec.doorK) > 0.001) {
         rec.doorK += (want - rec.doorK) * Math.min(1, dt * 5);
@@ -272,19 +289,7 @@ export class StoreWorld {
       this._setCarrier(null);
       return;
     }
-    const h = p.heading, fx = -Math.sin(h), fz = -Math.cos(h);
-    if (c.kind === 'trolley') {
-      c.position.set(p.pos.x + fx * 0.9, p.y, p.pos.z + fz * 0.9);
-      c.rotation.y = h;
-      const J = p._cit?.parts;
-      if (J?.armL) {
-        J.armL.rotation.set(PUSH[0], 0, -PUSH[2]); J.armR.rotation.set(PUSH[0], 0, PUSH[2]);
-        J.elbowL.rotation.x = PUSH[1]; J.elbowR.rotation.x = PUSH[1];
-      }
-    } else {
-      c.position.set(p.pos.x + fz * -0.34 + fx * 0.08, p.y + 0.62, p.pos.z - fx * -0.34 + fz * 0.08);
-      c.rotation.y = h + Math.PI / 2;
-    }
+    positionCarrier(c,c.kind,p.pos.x,p.y,p.pos.z,p.heading,p._cit?.parts);
   }
 
   // ---- what the rest of the game asks ------------------------------------

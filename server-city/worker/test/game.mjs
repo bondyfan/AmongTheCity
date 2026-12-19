@@ -26,6 +26,55 @@ test('two independent game clients with signed test accounts', { timeout: proces
   async function run(name, world, city, make = true) {
     const p = await browser.newPage({ viewport: { width: 1050, height: 680 } });
     p.setDefaultTimeout(30000);
+    if (process.env.MP_SYNC || process.env.MP_INSIDE) await p.addInitScript(inside=>{
+      window.played=[];
+      window.panning=[];
+      const links=new WeakMap(), connect=AudioNode.prototype.connect;
+      AudioNode.prototype.connect=function(node,...args) {
+        if (!links.has(this)) links.set(this,[]);
+        links.get(this).push(node);
+        return connect.call(this,node,...args);
+      };
+      const names=new WeakMap(),raw=Response.prototype.arrayBuffer;
+      Response.prototype.arrayBuffer=async function() {
+        const data=await raw.call(this);
+        names.set(data,this.url.split('/').pop());
+        return data;
+      };
+      const decode=AudioContext.prototype.decodeAudioData;
+      AudioContext.prototype.decodeAudioData=async function(data,...args) {
+        const result=await decode.call(this,data,...args);
+        names.set(result,names.get(data));
+        return result;
+      };
+      const start=AudioBufferSourceNode.prototype.start;
+      AudioBufferSourceNode.prototype.start=function(...args) {
+        const name=names.get(this.buffer);
+        if (name && (inside ? /^door_(open|close)/ : /^(p12_|s30_|glass_)/).test(name)) {
+          window.played.push(name);
+          let nodes=[this];
+          for(let n=0;n<4;n++) nodes=nodes.flatMap(node=>links.get(node)??[]);
+          const pan=nodes.find(node=>node instanceof StereoPannerNode);
+          if(pan) setTimeout(()=>window.panning.push([name,pan.pan.value]),35);
+        }
+        return start.apply(this,args);
+      };
+    },!!process.env.MP_INSIDE);
+    if ((process.env.MP_SYNC || process.env.MP_INSIDE || process.env.MP_VENUES) && name==='Pavel') await p.addInitScript(()=>{
+      // Delay inbound messages in order, including the clock round trips.
+      window.WebSocket=class extends WebSocket {
+        set onmessage(fn) {
+          super.onmessage=fn && (e=>setTimeout(()=>fn.call(this,e),120));
+        }
+      };
+    });
+    if (process.env.MP_SYNC) p.on('websocket',ws=>{
+      ws.on('framereceived',m=>{
+        const ev=JSON.parse(m.payload).ev;
+        if (ev?.type==='needChanges' || ev?.type==='changes')
+          console.log(name,ev.type,m.payload.length,ev.rows?.map(r=>r[0]));
+      });
+    });
     let logged=false;
     p.on('websocket', ws=>ws.on('framereceived', async msg=>{
       if (logged || !msg.payload.includes('"street"')) return;
@@ -53,7 +102,7 @@ test('two independent game clients with signed test accounts', { timeout: proces
     await p.route('**/server-config.js*', r => r.fulfill({ contentType:'text/javascript',body:'export const SERVER_URL='+JSON.stringify(w.base) }));
     await p.route('https://accounts.google.com/gsi/client', r => r.fulfill({ contentType:'text/javascript',
       body:'window.google={accounts:{id:{initialize(o){this.cb=o.callback},renderButton(b){const e=document.createElement("button");e.textContent="Test Google";e.onclick=()=>this.cb({credential:'+JSON.stringify(jwt)+'});b.append(e)}}}}' }));
-    await p.addInitScript(volume=>localStorage.setItem('atc-settings',JSON.stringify({preset:'low',volume,mouseLook:false,v:2})),process.env.MP_CAR_RIDE ? .8 : 0);
+    await p.addInitScript(volume=>localStorage.setItem('atc-settings',JSON.stringify({preset:'low',volume,mouseLook:false,v:2})),process.env.MP_CAR_RIDE || process.env.MP_SYNC ? .8 : 0);
     try {
       await p.goto(process.env.MP_DAY && name === 'Marek' ? base + '/?devmode' : base,{ waitUntil:'domcontentloaded' });
       await p.locator('.atc-multi').click();
@@ -97,9 +146,36 @@ test('two independent game clients with signed test accounts', { timeout: proces
   }
   const a=await run('Marek','relaxed','Pardubice');
   await sleep(2200);
+  const sync = process.env.MP_SYNC && await import('./sync-game.mjs');
+  if (sync) await sync.enter(a);
   const b=await run('Pavel','relaxed','Pardubice');
   const pair=[a,b];
   await Promise.all(pair.map(p=>p.waitForFunction(()=>__atc.net.remotes.size===1)));
+  if (process.env.MP_VENUES) {
+    await (await import('./venues-game.mjs')).venues(pair,output);
+    assert.deepEqual(errors,[]);
+    return;
+  }
+  if (process.env.MP_INSIDE) {
+    await (await import('./interior-game.mjs')).interiors(pair,output,()=>run('Pavel','relaxed','Pardubice',false));
+    assert.deepEqual(errors,[]);
+    return;
+  }
+  if (process.env.MP_PUBLIC) {
+    await (await import('./public-game.mjs')).publicWorld(pair,output);
+    assert.deepEqual(errors,[]);
+    return;
+  }
+  if (process.env.MP_RING) {
+    await (await import('./roundabout-game.mjs')).verifyRing(pair,output);
+    assert.deepEqual(errors,[]);
+    return;
+  }
+  if (sync) {
+    await sync.verify(a,b,output,()=>run('Pavel','relaxed','Pardubice',false));
+    assert.deepEqual(errors,[]);
+    return;
+  }
   if (process.env.MP_DAY) {
     const { voteDay } = await import('./day-game.mjs');
     await voteDay(a, b, output);

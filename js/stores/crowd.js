@@ -42,11 +42,12 @@ class Crowd {
     }
     return p;
   }
-  _body(seed, prop) {
+  _body(seed, prop, slot) {
     const c = this.d.makeCitizen({ archetype: archetypeAt(hashK(seed, 11)).key, seed: seed >>> 0, prop });
     c.group.scale.setScalar(PLAYER_SCALE);
     this.d.scene.add(c.group);
-    venueActor(this.d.scene,c,this.rec.base+this.rec.site.floor+.03);
+    venueActor(this.d.scene,c,this.rec.base+this.rec.site.floor+.03,this.d.world,
+      'store:'+this.rec.f._id+':'+slot);
     return c;
   }
   _place(c, a, b, y, h) {
@@ -78,7 +79,7 @@ class Crowd {
     for (const s of this.staff) {
       const on = ctx.open && (this.fast || s.i < openTills);
       if (!on) { if (s.c) { s.c.dispose(); s.c = null; } continue; }
-      if (!s.c) { if (made) continue; s.c = this._body(s.seed, null); made = true; }
+      if (!s.c) { if (made) continue; s.c = this._body(s.seed, null, 's'+s.i); made = true; }
       if (s.c.casualty.dead) continue;
       const c = s.c, J = c.parts;
       if (this.fast) {
@@ -123,7 +124,7 @@ class Crowd {
         if (made) continue;
         made = true;
         const seed = (this.rec.key ^ (i * 104729 + v.cycle * 31)) >>> 0;
-        b = this.slots[i] = { c: this._body(seed, this.fast ? null : plan.trolley ? 'pram' : 'bag'), walkT: 0, cycle: v.cycle, carry: null, h: 0 };
+        b = this.slots[i] = { c: this._body(seed, this.fast ? null : plan.trolley ? 'pram' : 'bag', 'v'+i+':'+v.cycle), walkT: 0, cycle: v.cycle, carry: null, h: 0 };
         if (!this.fast) {
           b.carry = carrierMesh(plan.trolley ? 'trolley' : 'basket', this.rec.chain.trolley ?? this.rec.chain.sign.bg);
           this.d.scene.add(b.carry);

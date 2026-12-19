@@ -1,3 +1,4 @@
+import { BLIND } from './home-glass.js';
 // ---- destructible.js: buildings that come apart, Teardown-style ----
 // A BuildingModel owns one building's pieces (pieces.js) and everything that
 // can happen to them: drawing, being walked on, being hit, and falling down.
@@ -115,12 +116,17 @@ function shellMat(atlas, pinU, pinV) {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying float vBounce;')
       .replace('#include <lights_lambert_pars_fragment>', '#include <lights_lambert_pars_fragment>' + FX_PARS)
-      .replace('#include <map_fragment>', 'fxSkip = vBounce;\n' + FX_MAP_FRAGMENT)
+      .replace('#include <map_fragment>', 'fxSkip = vBounce;\n' + FX_MAP_FRAGMENT + `
+        if(vMapUv.y>.875 && vMapUv.x>.25 && vMapUv.x<.75) {
+          if(fxTex.a<.32) discard;
+          fxGlassK=0.;
+          diffuseColor.rgb=fxTex.rgb;
+        }`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
         totalEmissiveRadiance += vec3(${bounce.r.toFixed(5)}, ${bounce.g.toFixed(5)}, ${bounce.b.toFixed(5)}) * vBounce;`)
       .replace('#include <aomap_fragment>', FX_LIGHT + '#include <aomap_fragment>');
   };
-  m.customProgramCacheKey = () => 'atc-shell-fx2';
+  m.customProgramCacheKey = () => 'atc-shell-homes-1';
   return (_shellMat = m);
 }
 
@@ -258,11 +264,11 @@ function mats() {
       Object.assign(sh.uniforms, fxUniforms());
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>',
-          '#include <common>\nattribute vec4 aLit;\nvarying vec4 vLit;\nvarying vec2 vPane;\nvarying float vBlind;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLit = aLit;\nvPane = position.xy + .5;\nvec3 b = fract(instanceMatrix[3].xyz * vec3(.1031,.11369,.13787));\nvBlind=fract(dot(b,b.yzx+19.19));');
+          '#include <common>\nattribute vec4 aLit; attribute float aHome; varying float vHome;\nvarying vec4 vLit;\nvarying vec2 vPane;\nvarying float vBlind;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLit = aLit; vHome = aHome;\nvPane = position.xy + .5;\nvec3 b = fract(instanceMatrix[3].xyz * vec3(.1031,.11369,.13787));\nvBlind=fract(dot(b,b.yzx+19.19));');
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>',
-          '#include <common>\nuniform vec2 uNight;\nvarying vec4 vLit;\nvarying vec2 vPane;\nvarying float vBlind;' + PANE_GLOW_GLSL)
+          '#include <common>\nuniform vec2 uNight;\nvarying vec4 vLit;\nvarying vec2 vPane;\nvarying float vBlind; varying float vHome;' + BLIND + PANE_GLOW_GLSL)
         .replace('#include <lights_lambert_pars_fragment>', '#include <lights_lambert_pars_fragment>' + FX_PARS)
         .replace('#include <color_fragment>', `#include <color_fragment>
           // aLit.a is the switch-on rank; +8 marks a pane with no glazing bars
@@ -299,7 +305,16 @@ function mats() {
           diffuseColor.rgb *= mix(.62, 1., edgeShade) * mix(1.0, 0.42, far);
           diffuseColor.a = mix(diffuseColor.a, 0.94, far);
           diffuseColor.a = mix(diffuseColor.a, 0.9, litOn * min(1.0, uNight.y));
-          if(!insidePane && uPlasterK*uFx.z>.001) {
+          if (vHome<-.5) {
+            // Fixed secondary glazing on a rail, with its own narrow seal.
+            bars=1.-smoothstep(.006,.019,trim);
+            diffuseColor=vec4(vec3(.24,.38,.45), gl_FrontFacing ? .34:.105);
+          } else if(!insidePane && vHome>.5) {
+            vec4 blind=windowFabric(floor(vHome+.5)-1.,vPane,2.*footprint.y);
+            float amount=1.-litOn*clamp(uNight.y,0.,1.);
+            diffuseColor.rgb=mix(diffuseColor.rgb,blind.rgb*edgeShade,amount*.94);
+            diffuseColor.a=mix(diffuseColor.a,mix(.29,.92,blind.a),amount);
+          } else if(!insidePane && uPlasterK*uFx.z>.001) {
             // One blind per pane. The seed belongs to the instance, so the
             // slats never break across a window or slide as the eye moves.
             float blinds = vBlind;
@@ -344,7 +359,7 @@ function mats() {
           // not care how clear the glass is, so that is divided back out.
           if (!insidePane) {
             vec3 gWp = cameraPosition + (-vViewPosition) * mat3(viewMatrix);
-            if (plain>.5 && uPlasterK*uFx.z>.001 && length(vViewPosition)<40.) {
+            if (vHome>=0. && plain>.5 && uPlasterK*uFx.z>.001 && length(vViewPosition)<40.) {
               float spot = smoothstep(.9,1.,cos((vPane.x-.5)*12.)) * exp(-abs(vPane.y-.864)*102.);
               float vinyl = 1.-smoothstep(.006,.011,abs(vPane.y-.386));
               totalEmissiveRadiance += vec3(1.,.83,.57)*(spot*.52+vinyl*.075)*uPlasterK*(1.-bars)*(1.-smoothstep(28.,40.,length(vViewPosition)));
@@ -353,7 +368,7 @@ function mats() {
               * uFx.z * (1.0 - bars) * (1.0 - 0.7 * litOn * min(1.0, uNight.y)) / max(diffuseColor.a, 0.4);
           }`);
     };
-    _glassMat.customProgramCacheKey = () => 'atc-glass-lit-6';
+    _glassMat.customProgramCacheKey = () => 'atc-glass-homes-1';
   }
   return [_solidMat, _glassMat];
 }
@@ -563,7 +578,7 @@ facadeFxApi.merge = (on = true) => {
 };
 
 // The fields one set of a model's meshes lives in (see BuildingModel._meshSet).
-const MESH_FIELDS = ['_solid', '_glass', '_lit', '_sign', '_words', '_wordIdx', '_wCursor',
+const MESH_FIELDS = ['_solid', '_glass', '_lit', '_homeAttr', '_sign', '_words', '_wordIdx', '_wCursor',
   '_shell', '_uvRect'];
 /** Take a set of meshes off its group and free them. */
 function disposeSet(S) {
@@ -676,11 +691,16 @@ export class BuildingModel {
     let j = 0;
     for (const src of [this.pieces, list]) {
       for (let i = 0; i < src.length; i++) {
-        if (!src[i].dead) this._fill(S, src[i], cur);
-        if ((++j & 1023) === 0) {
+        // _fill also writes the fittings attached to the wall or railing.
+        // Keep the entire group together within the per-step budget.
+        const p = src[i], cost = 1 + (p.dress?.length ?? 0);
+        if (j + cost > 1024) {
           yield;
           if (stale()) { disposeSet(S); if (!this.interiorBuilt) { this.interiorBuilt = true; this._add(list); } return; }
+          j = 0;
         }
+        if (!p.dead) this._fill(S, p, cur);
+        j += cost;
       }
     }
     yield;
@@ -735,6 +755,13 @@ export class BuildingModel {
     // in the facade batch on the plain plaster texel whenever there is an atlas
     const pinOK = this.plan.facades !== false && !!this.plan.cells;
     for (const src of more ? [pieces, more] : [pieces]) for (const p of src) {
+      if (p.dress) for(const d of p.dress) {
+        if(d.screen) nG++;
+        else if(pinOK) {
+          d.uv ??= this.plan.cells.pin.concat(this.plan.cells.pin);
+          nF++;
+        } else { d.uv=null; nS++; }
+      }
       if (p.pin && pinOK && !p.uv) p.uv = this.plan.cells.pin.concat(this.plan.cells.pin);
       if (p.uv) nF++;
       else if (p.kind === 'glass') nG++;
@@ -772,6 +799,8 @@ export class BuildingModel {
       ],3));
       S._glass.geometry = pane;
       S._glass.geometry.setAttribute('aLit', S._lit);
+      S._homeAttr = new THREE.InstancedBufferAttribute(new Int16Array(nG), 1);
+      S._glass.geometry.setAttribute('aHome', S._homeAttr);
     }
     S._sign = mk(nB, signMat(), false);
     if (wq) {
@@ -853,6 +882,8 @@ export class BuildingModel {
 
   /** One surviving piece into the set `S` (the model's own, or one being made). */
   _fill(S, p, cur) {
+    // Visual children follow the host through partial damage and unload.
+    if(p.dress) for(const d of p.dress) this._fill(S,d,cur);
     _v.set(p.x, p.y, p.z);
     _q.setFromAxisAngle(_up, p.yaw);
     _s.set(p.hx * 2, p.hy * 2, p.hz * 2);
@@ -875,6 +906,7 @@ export class BuildingModel {
     } else if (p.kind === 'glass') {
       if (S._glass) {
         const i = cur.iG++;
+        S._homeAttr.setX(i,p.screen?-1:p.home||0);
         S._glass.setMatrixAt(i, _m4); S._glass.setColorAt(i, _c);
         // rank 2 never switches on: an unlit pane
         const mask=16*(p.openMask||0);
@@ -915,6 +947,7 @@ export class BuildingModel {
     }
     if (S._uvRect) S._uvRect.needsUpdate = true;
     if (S._lit) S._lit.needsUpdate = true;
+    if (S._homeAttr) S._homeAttr.needsUpdate = true;
     // The undamaged streamed model uploads the shell first. Extending its
     // buffers only appends rooms, so the exact prefix is a free exterior LOD.
     if (this.damaged) {

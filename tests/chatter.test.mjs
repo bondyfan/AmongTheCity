@@ -723,3 +723,22 @@ test('whoever speaks moves their mouth for the length of the line, and stops whe
   assert.equal(ch._live.length, 0);
   assert.equal(told[told.length - 1], 0, 'the line was not cut off');
 });
+
+test('the street source picks one localised line for the same speaker on both clients',()=>{
+  const make=publish=>{
+    const p=fakePed(91),sch=p.sch={key:'0,1/3',gen:42,body:p};
+    const c=new Chatter(stubBubbles(),{peds:{peds:[p],_pool:new Map([[sch.key,sch]])}});
+    c.voiceOn=false;
+    c.share({publish,frame:publish ? null : {talk:true,x:0,z:0}},{});
+    return {p,c};
+  };
+  const a=make(true),b=make(false);
+  assert.ok(a.c._say(a.p,'bang'));
+  b.c._say(b.p,'bang');
+  assert.equal(b.c._live.length,0);
+  b.c.hear([[0,b.p.sch.key,41,a.c.pending[0][3]],[0,b.p.sch.key,42,'unknown']]);
+  assert.equal(b.c._live.length,0);
+  b.c.hear(a.c.pending);
+  assert.equal(b.c._live[0].text,a.c._live[0].text);
+  assert.equal(b.c.pending.length,0);
+});

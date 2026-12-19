@@ -72,6 +72,42 @@ playwright-core entry point if necessary, and run
 used only by the loopback test Worker. Never set test vars in production.
 Two live players need two distinct Google accounts.
 
+### Shared street and vehicle checks
+
+Run the two-browser command above with one scenario per invocation.
+Use a separate existing directory for each `MP_REPORT` to keep the paired
+screenshots. The suffixes `0` and `1` identify Marek and Pavel. Setting
+`MP_START_SECONDS` offsets the epoch in the two disposable pages only.
+
+* `MP_SYNC=1 MP_START_SECONDS=30402606` delays incoming messages to Pavel
+  by 120 ms. It checks a late join during a drive, doors, both directions
+  of fire, spatial sound, glass damage, a fresh login, a change of driver,
+  damage to a driven car, both exit orders and a disconnect.
+* `MP_CAR_RIDE=1 MP_START_SECONDS=30402606` watches the handover one
+  frame at a time and measures engine and radio audio in both contexts.
+* `MP_PUBLIC=1 MP_START_SECONDS=30402606` checks a pedestrian, a bicycle,
+  panel house doors, lift destination, NPC boats and boarding at the river.
+* `MP_INSIDE=1 MP_START_SECONDS=30402606` operates a real panel house from
+  both clients with E, K and the arrow keys. The checks include physical
+  door clearance, a knock and reply, both passengers during ascent and
+  descent, disconnect in transit and restoring the house on a fresh login.
+* `MP_VENUES=1 MP_START_SECONDS=30402606` checks the Lidl trolley, a
+  basket, restaurant tray and chair, and both directions of the automatic
+  doors at Pardubice airport. The harness prepares a local tray without
+  payment and calls the game's impact handler on two public venue actors.
+  Both interior scenarios delay Pavel's incoming frames by 120 ms.
+* `MP_RING=1 MP_ISLAND=2 MP_DENSE=1 MP_START_SECONDS=30402945 MP_RING_SECONDS=30403030.78`
+  samples a busy Pardubice roundabout before and after leaving shared
+  simulation range. Omit `MP_DENSE` for standard traffic. The files
+  `ring.json` and `return.json` include 20 samples per client per phase,
+  duplicate trip keys and pairs of centres closer than two metres.
+  The latter is a diagnostic and cannot detect every body contact.
+
+Clients share changes through the existing event relay. A new client requests
+up to 512 current records from an active peer in its region. After the last
+peer leaves, no server copy of these records remains. Shot effects, speech
+and door animation are transient. Test personal saves separately.
+
 ### Time and season votes
 
 Add `MP_DAY=1` to the two-browser command above to exercise Settings → Dev

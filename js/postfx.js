@@ -1,3 +1,5 @@
+import { reflectBehind } from './driving-view.js';
+import { COVER, COVER_GLSL } from './street-cover.js';
 import { WaterHistory } from './water/reflections.js';
 import { daylight, avenueSun } from './miru-material.js';
 import { climate } from './climate.js';
@@ -171,9 +173,10 @@ const COMPOSITE_FRAG = /* glsl */`
   ${AIR_CLEAR_GLSL}
   ${LAMP_GLSL}
   ${AO_UPSAMPLE_GLSL}
+  ${COVER_GLSL}
   // Project a reflected ray in camera space. Only the wet part of paved
   // ground carries the mask. Short steps near the tyre, longer ones toward
-  // the skyline. A miss keeps the material's sky reflection.
+  // the skyline. Off screen, approximate only the missing roof silhouette.
   vec3 puddle(vec3 c, float depth, float film) {
     vec4 v = uInvProj * vec4(vUv * 2. - 1., depth * 2. - 1., 1.);
     vec3 start = v.xyz / v.w;
@@ -205,7 +208,17 @@ const COMPOSITE_FRAG = /* glsl */`
       }
       travel *= 1.92;
     }
-    return c;
+    // Weather already controls the film mask. Sample the shared, moving
+    // cover in world space so the fall-back follows actual street openings.
+    vec3 origin = worldAt(depth);
+    vec3 ray = mat3(uCamWorld) * dir;
+    float cover = 0.;
+    for (int i=0; i<5; ++i) {
+      vec3 p = origin + ray * (3. + float(i*i)*2.6);
+      vec2 roof = streetCover(p.xz);
+      cover = max(cover, smoothstep(-1.5, 1.5, roof.x-p.y) * smoothstep(-.4,.4,p.y-roof.y));
+    }
+    return c * (1.-.33*cover*film*(1.-smoothstep(27.,55.,-start.z)));
   }
   // three's ACESFilmicToneMapping, verbatim (libs/three.module.js,
   // tonemapping_pars_fragment), so this path and the direct path agree to the
@@ -464,6 +477,7 @@ export class PostFX {
       uDensity: { value: 0.7 }, uDecay: { value: 0.96 }, uAspect: { value: 1.78 },
     });
     this.compositeMat = mat('composite', COMPOSITE_FRAG, {
+      ...COVER,
       tScene: { value: null }, tAO: { value: null }, tBloom: { value: null },
       tDepth: { value: null },
       tRays: { value: null }, rayColor: { value: new THREE.Color(1, 1, 1) },
@@ -581,6 +595,7 @@ export class PostFX {
   //         Strength 0 still places the sun for the lens flare.
   render(scene, camera, opts = {}) {
     const r = this.renderer;
+    reflectBehind(r, scene, camera);
     this._flareFacing = 0;          // recomputed below when the sun is in front
     // before the scene: bake() also takes the pool quads out of it for this frame
     const lamp = opts.lamps?.bake?.(r, camera) ?? null;

@@ -121,6 +121,7 @@ export function displayPane(car,pane,own) {
   for(const {p,n} of pane.hits) {
     const mark=fracture(pane.hits.length===1 ? [[0,0]] : [[0,0],[.008,.003]],.31,.31);
     const normal=new Vector3(...n);
+    if (car.proxy) mark.userData.ghostCrack=true;
     mark.position.set(...p).addScaledVector(normal,.006);
     mark.quaternion.setFromUnitVectors(new Vector3(0,0,1),normal);
     mark.scale.setScalar(.48);

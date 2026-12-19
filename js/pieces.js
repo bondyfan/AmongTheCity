@@ -1,3 +1,5 @@
+import { balconyEdges, codeFor, homeAt } from './households.js';
+import { railFittings, dressFloor } from './front-detail.js';
 // ---- pieces.js: a building as a pile of boxes that happen to be touching ----
 // This is the Teardown trick, and it is the whole reason a missile can take a
 // bite out of a block of flats and leave the staircase hanging in the air.
@@ -412,6 +414,7 @@ function* emitPerimeterGen(out, plan, fi, leaf) {
     // batch and are weak so they never support a damaged building.
     const detail = leaf === 'ext' && streetEdges(plan, rows)?.has(ei);
     let eBudget = plan._sq && !fi ? 56 : 36;
+    const anchors = leaf === 'ext' && rows.seed && roles[ei] <= 2 && fi<=5 ? [] : null;
     const trim = (u, y, w, h, depth, tint) => {
       if (eBudget-- <= 0) return;
       const d = depth*.48;
@@ -459,6 +462,7 @@ function* emitPerimeterGen(out, plan, fi, leaf) {
             const p = push(out, px + sx, (yB + yT) / 2, pz + sz, (u1 - u0) * pw / 2, (yT - yB) / 2,
               thick / 2, yaw, col, leaf, false, 0.92, 1.0);
             p.leaf = leaf;
+            if (anchors) anchors[i] ??= p;
             if (leaf === 'ext') p.pin = true;
           }
           continue;
@@ -479,6 +483,7 @@ function* emitPerimeterGen(out, plan, fi, leaf) {
         // (`plain`: a shop window or a curtain-wall band carries no glazing bars)
         const pane = (p, store, plain = store) => {
           p.leaf = 'ext'; p.lit = litOf(plan, fi, ei, i, store); p.plain = !!plain;
+          if (!p.plain && rows.seed) p.home = 1+homeAt(rows,codeFor(plan,ei,fi,i,n),i).value;
           return p;
         };
         // flat-colour bay piece (no atlas) — the special facade grammars below
@@ -492,6 +497,7 @@ function* emitPerimeterGen(out, plan, fi, leaf) {
           const p = push(out, cx2, (y0 + y1) / 2, cz2, (u1f - u0f) * pw / 2,
             (y1 - y0) / 2, thick / 2, yaw, c2, 'ext', false, lo, hi);
           p.leaf = 'ext';
+          if (anchors) anchors[i] ??= p;
           // `pin`: outer wall with no atlas cell of its own. destructible.js
           // draws it with the facade material on the plain plaster texel, so it
           // is lit like the rest of the wall (the interior batch carries a
@@ -640,6 +646,7 @@ function* emitPerimeterGen(out, plan, fi, leaf) {
           const p = push(out, cx2, (y0 + y1) / 2, cz2, (u1f - u0f) * pw / 2,
             (y1 - y0) / 2, thick / 2, yaw, col, 'ext', false, k * 0.95, k * 1.02);
           p.leaf = 'ext';
+          if (anchors) anchors[i] ??= p;
           // "Textury fasád" reaches the SHELL through here. Everything within
           // the interior draw radius — which is every building the player is
           // close enough to look at — is a shell rather than a chunk mesh, so
@@ -724,6 +731,10 @@ function* emitPerimeterGen(out, plan, fi, leaf) {
       push(out, px + inx * thick * 0.18, (wy0 + wy1) / 2, pz + inz * thick * 0.18,
         pw / 2 - 0.09, winH / 2, 0.03, yaw, 0xa8c4d8, 'glass', true, 0.92, 1.1).leaf = leaf;
     }
+    if (anchors) dressFloor(plan,ei,roles[ei],fi,(item,bay)=>{
+      const host=anchors[bay];
+      if(host) (host.dress??=[]).push(item);
+    });
   }
 }
 
@@ -1406,22 +1417,16 @@ function edgeFrame(ring, sgn, i) {
 // paint instead of appearing beside it. The slab top sits 2 cm under the room
 // floor so the two never share a plane; the rail is `weak`, the first thing a
 // blast throws off, exactly like the atrium railings.
-export function emitBalconies(out, plan, rows = plan.rows) {
+export function emitBalconies(out, plan, rows = plan.rows, cheap = false) {
   if (plan.use !== 'flats' || plan.nova || plan.storeys < 2 || !rows?.balc) return;
   const ring = plan.ring, sgn = polygonArea(ring) > 0 ? 1 : -1;
   const wall = wallHexOf(plan), id = plan.id;
   const railC = RAIL_CS[Math.floor(rnd(plan._cz ? styleSeed(plan) : id, 87) * RAIL_CS.length) % RAIL_CS.length];
   const D = 1.35, W = 2.4;                       // balcony depth and width
   const roles = edgeRoles(ring, rows, plan.entrance?.i);
-  const byLen = [];
-  for (let i = 0; i < ring.length; i++) {
-    const [ax, az] = ring[i], [bx, bz] = ring[(i + 1) % ring.length];
-    if (roles[i] === 0 || roles[i] === 1) byLen.push({ i, L: Math.hypot(bx - ax, bz - az) });
-  }
-  byLen.sort((p, q) => q.L - p.L);
-  for (const ed of byLen.slice(0, 2)) {          // the long facades only
-    if (ed.L < 9) continue;
+  for (const ed of balconyEdges(ring,roles)) {
     const e = edgeFrame(ring, sgn, ed.i);
+    e.i=ed.i;
     const cols = Math.max(1, Math.round(ed.L / 2.7)), pw = ed.L / cols;
     for (let fi = 1; fi < plan.storeys; fi++) {
       // Only where the facade row is the loggia row. The top storey samples
@@ -1448,6 +1453,7 @@ export function emitBalconies(out, plan, rows = plan.rows) {
         const rail = push(out, bx + e.ox * (D - .05), by + 1.025, bz + e.oz * (D - .05),
           W / 2, .035, .064, e.yaw, 0x464649, 'rail', true, .92, 1.04);
         rail.pin = true;
+        railFittings(out[out.length-2],plan,e,fi,k,cols,sgn,cheap);
       }
     }
   }

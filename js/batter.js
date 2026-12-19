@@ -299,7 +299,7 @@ function wallQuad(sink, ax, az, bx, bz, yTa, yTb, yBa, yBb, fx, fz, r, g, b) {
  * perpendiculars and deck levels, hw its half width. `col` = [r, g, b].
  * Replaces the vertical kerb body on every road that is not a kerbed street.
  */
-export function vergeFacesInto(sink, f, q, per, ys, hw, terrain, entries, shaped, col, kerbed = null) {
+export function vergeFacesInto(sink, f, q, per, ys, hw, terrain, entries, shaped, col, kerbed = null, stitch = null) {
   const n = q.length;
   const run = new Float32Array(n * 2), fy = new Float32Array(n * 2), ty = new Float32Array(n * 2);
   const wl = new Uint8Array(n * 2);
@@ -324,6 +324,9 @@ export function vergeFacesInto(sink, f, q, per, ys, hw, terrain, entries, shaped
       const e = s ? 1 : -1;
       const ax = per[i][0] * e, az = per[i][1] * e, bx = per[i + 1][0] * e, bz = per[i + 1][1] * e;
       const X0 = q[i][0] + ax * hw, Z0 = q[i][1] + az * hw, X1 = q[i + 1][0] + bx * hw, Z1 = q[i + 1][1] + bz * hw;
+      // A junction is a third surface distinct from the sibling
+      // centre lines. If it runs under this edge it owns the join.
+      if (stitch && stitch(X0,Z0,ys[i],ax,az,X1,Z1,ys[i+1],bx,bz)) continue;
       const F0x = X0 + ax * run[a], F0z = Z0 + az * run[a], F1x = X1 + bx * run[b], F1z = Z1 + bz * run[b];
       upQuad(sink, X0, ys[i], Z0, X1, ys[i + 1], Z1, F1x, fy[b], F1z, F0x, fy[a], F0z, cr, cg, cb);
       // the toe: into the ground, so no crease of it opens a slit under the face

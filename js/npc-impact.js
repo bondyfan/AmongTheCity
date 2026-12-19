@@ -1,16 +1,31 @@
 // Citizens owned by a venue, not the street schedule. Only register gameplay
 // actors explicitly. The player, remote avatars and movie extras never enter.
 const venues = new WeakMap();
-export function venueActor(scene,cit,floor) {
+export function venueActor(scene,cit,floor,world,roomId) {
   let records = venues.get(scene);
   if (!records) venues.set(scene,records=new Set());
   const mesh=cit.group;
   const p=cit.casualty={cit,mesh,hp:100,state:'walk',floor,
     arch:cit.arch?.key, get x(){return mesh.position.x;},get z(){return mesh.position.z;}};
+  if (roomId) {
+    p.roomId=roomId;
+    restoreActor(p,world?.interiors?.sharedResidents?.health(roomId)??100);
+  }
   records.add(p);
   const dispose=cit.dispose;
   cit.dispose=()=>{ records.delete(p); dispose?.(); };
   return p;
+}
+
+// A streamed visitor who has already died is absent. Never replay a
+// ragdoll, panic response or player penalty for a historical hit.
+export function restoreActor(p,hp) {
+  p.hp=hp;
+  if (!hp) {
+    p.dead=true;
+    p.state='dead';
+    p.mesh.visible=false;
+  }
 }
 
 export function actors(scene) { return venues.get(scene); }
@@ -52,6 +67,7 @@ export function actorSource(world) {
       } else {
         p.cit?.act?.('hitChest',.11,1,'upper');
       }
+      if (p.roomId) world.interiors?.sharedResidents?.hit(p,blow);
       if(!p.flee && world.interiors?.occupants?.includes(p)) world.interiors._panic?.(p.x,p.z,6);
       return true;
     }
