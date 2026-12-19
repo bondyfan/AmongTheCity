@@ -36,16 +36,16 @@ export function checkIn(c) {
   // on the aircraft or about to be: from the cabin door to stepping off at the far end
   const midTrip = (t) => reached(t, 'aboard') && t.state !== 'done';
   const route = () => ROUTES[c.getTrip().dir] ?? routesFrom(c.homeId)[0];
-  const deskTitle = () => c.homeId === 'SEZ' ? 'Letíme domů' : 'Kam letíme?';
+  const deskTitle = () => 'Kam letíme?';
 
   function openList() {
     // (one panel for the page, so its buttons always ask the flight that is here now)
     panel ??= bookingPanel({ money: () => current?.money() ?? 0, onBuy: (d) => current?.buy(d) ?? false });
     current = { money: () => (typeof wallet.money === 'function' ? wallet.money() : 0), buy };
-    panel.open(c.homeId, deskTitle());
+    panel.open(c.homeId, deskTitle(), c.online?.());
   }
   function buy(d) {
-    if (busy(c.getTrip()) || c.storyBusy()) return false;
+    if (busy(c.getTrip()) || c.storyBusy() || ROUTES[d.route]?.home !== c.homeId) return false;
     const r = buyTicket(c.getTrip(), wallet, d.route, tod());
     if (!r.ok) {
       if (r.why === 'money') c.say('Odbavení', lines.noMoney(ROUTES[d.route].fare), 6);
@@ -53,7 +53,7 @@ export function checkIn(c) {
     }
     const t = r.trip;
     c.setTrip(t);
-    c.sold(ROUTES[d.route]);
+    c.sold(ROUTES[d.route], d.shared);
     buyQuick = !!c.passage;
     sched = newSchedule(clock, buyQuick);
     phase = null; missedSaid = false; waitSaid = false;
@@ -96,10 +96,10 @@ export function checkIn(c) {
   /** The E button's label here, or '' when the desks have nothing to offer. */
   function action(at) {
     const trip = c.getTrip();
-    const fare = relaxed ? 'zdarma' : (routesFrom(c.homeId)[0]?.fare ?? 0).toLocaleString('cs-CZ') + ' Kč';
+    const fare = relaxed ? 'zdarma' : 'od ' + Math.min(...routesFrom(c.homeId).map(r => r.fare)).toLocaleString('cs-CZ') + ' Kč';
     if (c.steps?.counterAt(at.x, at.z)) return busy(trip) ? '' : 'Vybrat let (' + fare + ')';
     if (c.steps && trip.state === 'airside' && c.steps.deskAt(at.x, at.z, trip.gate)) return 'Naskenovat palubní vstupenku';
-    if (c.passage?.nearDesk(at)) return trip.state === 'boarding' ? 'Projít na plochu' : busy(trip) ? '' : (c.homeId === 'SEZ' ? 'Letenka domů' : 'Vybrat let') + ' (' + fare + ')';
+    if (c.passage?.nearDesk(at)) return trip.state === 'boarding' ? 'Projít na plochu' : busy(trip) ? '' : 'Vybrat let' + ' (' + fare + ')';
     if (c.passage?.nearAirside(at) && !midTrip(trip)) return 'Projít terminálem ven';
     return '';
   }

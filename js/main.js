@@ -163,9 +163,9 @@ import { airportLife } from './flight-life.js';
 import { AirportLights } from './airport-lights.js';   // runway, approach and taxiway lights after dark
 import { SPAWNS as AIRPORT_SPAWNS } from './airport-plan.js';
 import { PRG_SPAWNS } from './flight-lkpr.js';
-// Pardubice's two spawns for the flight home ('pce-airport', 'pce-arrival') and
-// Prague's ('prg-airport', 'prg-arrival'): every page knows them, so the one on
-// Mahé can send the passenger back to final for 27 or for 24
+import { EBLG } from './flight-lgg.js';
+// Every departure page needs the destination's landing spawn.
+registerSpawns('be-liege', { 'lgg-arrival': EBLG.land });
 registerSpawns('cz', AIRPORT_SPAWNS);
 registerSpawns('cz', PRG_SPAWNS);
 import { hours as storyHours } from './prologue-route.js';
@@ -3511,7 +3511,7 @@ async function boot() {
   world.stationPassages = new StationPassages(scene,world);
   // the airport (the terminal near set, the airliner and the trip) answers world.airport
   // (the region is this page's world; `enter` is the page switch the cruise ends with)
-  airport = airportLife({ scene, world, player: () => player, map: () => worldMap, sky: () => sky, wallet, coop: () => !!net,
+  airport = airportLife({ scene, world, net: () => net, player: () => player, map: () => worldMap, sky: () => sky, wallet, coop: () => !!net,
     storyBusy: () => !!(journey || meeting || heist || storyOver),
     region: { id: regionId(), mahe: REGIONS.mahe.airport, enter: enterRegion } });
   // a flight that was in the air when the page switched: the passenger is back in 14A on final
@@ -4655,7 +4655,7 @@ function stepGame(dt) {
         queueEvent('park_claim', { i: _myParkClaim, on: 1 });
       }
     }
-    net.update(dt, { scene, player, game, weapons, world, camera, trains, bikeRoom: bikes.room,
+    net.update(dt, { scene, flight: flightNow(), player, game, weapons, world, camera, trains, bikeRoom: bikes.room,
       cars: _crashList(), peds, combat, radio });
   }
   bikes.draw(dt, sky.nightK);

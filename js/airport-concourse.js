@@ -1,8 +1,8 @@
 import * as T from 'three';
 import { makeBoards } from './airport-boards.js';
 import { airportKit } from './airport-kit.js';
-import { inHall, PRG } from './airport-halls.js';
-import { ROUTES } from './flight-trip.js';
+import { inHall, PRG, LGG } from './airport-halls.js';
+import { routesFrom } from './flight-trip.js';
 
 const steel = 0x929fa5,
   dark = 0x22303b;
@@ -24,8 +24,8 @@ export function seats(k, x, z, colour) {
 function checkIn(k, p) {
   const cz = p === PRG,
     row = p.row,
-    trim = cz ? 0x284995 : 0x009b9d;
-  const flights = cz ? [ROUTES.prgOut] : [ROUTES.home, ROUTES.homePrg];
+    trim = cz ? 0x284995 : p === LGG ? 0x143457 : 0x009b9d;
+  const flights = routesFrom(cz ? 'LKPR' : p === LGG ? 'EBLG' : 'SEZ');
   for (const x of p.banks) {
     // Suspended workstation canopy with slotted aluminium cladding.
     k.box(x, 3.7, row - 1, 15, 0.8, 3.9, steel);
@@ -37,9 +37,9 @@ function checkIn(k, p) {
       const a = x + i * 2.95,
         open = x === 0 && Math.abs(i) <= 1;
       const no = (cz ? 150 : 1) + (p.banks.indexOf(x) * 5 + i + 2);
-      const f = flights[Math.abs(i) % flights.length];
+      const f = flights[(i + 1 + flights.length) % flights.length];
       // A low scale belt and baggage dividers alongside the counter.
-      k.box(a, 0.5, row, 1.83, 1, 0.87, cz ? 0xcbd1d3 : 0xa56539);
+      k.box(a, 0.5, row, 1.83, 1, 0.87, cz || p === LGG ? 0xcbd1d3 : 0xa56539);
       k.box(a, 1.035, row, 1.94, 0.085, 0.99, dark);
       k.box(a, 0.19, row + 0.44, 1.82, 0.22, 0.038, trim);
       k.box(a, 0.65, row + 0.45, 1.8, 0.035, 0.038, steel);
@@ -68,7 +68,7 @@ function checkIn(k, p) {
         row + 0.28,
         1.3,
         0.82,
-        open ? [f.no, f.to + '   via DXB'] : ['Check-in', cz ? 'Uzavřeno' : 'Closed'],
+        open ? [f.no, f.to + (f.via ? ' via DXB' : '')] : ['Check-in', cz ? 'Uzavřeno' : p === LGG ? 'Fermé' : 'Closed'],
         open ? '#164ba5' : '#1c2a39',
         'white',
         0,
@@ -89,9 +89,8 @@ function checkIn(k, p) {
     }
     const label =
       x === 0
-        ? cz
-          ? '↑   Odbavení   /   Check-in    ·    ATC 750     MAHÉ'
-          : '↑   Check-in     ·     ATC 741   PED     /     751   PRG'
+        ? (cz ? '↑   Odbavení' : '↑   Check-in') + '    ·    ' + flights.map(f => f.to).join('   /   ')
+        : p === LGG ? (x < 0 ? '←   Départs   /   Departures' : 'Arrivées   /   Arrivals   →')
         : cz
           ? x < 0
             ? '←   Přestup   /   Transfer'
@@ -114,7 +113,7 @@ function furnish(k, shell, p) {
     b - a,
     z - d,
     (c, shadow) => {
-      c.fillStyle = cz ? '#64717e' : '#418e8e';
+      c.fillStyle = cz ? '#64717e' : p === LGG ? '#506585' : '#418e8e';
       for (const u of [-3.6, 3.6]) c.fillRect(u, r + 1, 0.18, z - r - 1);
       for (const v of [z - 2, r + 8.8, r - 5, d + 4]) c.fillRect(a, v, b - a, 0.28);
       for (const x of p.banks) {
@@ -124,11 +123,11 @@ function furnish(k, shell, p) {
       for (const x of p.seats) shadow(x, z - 6, 2.9, 1);
       for (const x of p.columns) for (const v of [z - 1, r - 4]) shadow(x, v, 2, 2);
     },
-    cz ? '#b9b8b2' : '#dacfb6'
+    cz || p === LGG ? '#b9b8b2' : '#dacfb6'
   );
   shell.box(centre, -0.69, (z + d) / 2, b - a, 1.36, z - d, 0x67696a);
   checkIn(k, p);
-  for (const x of p.seats) seats(k, x, z - 6, cz ? 0x254677 : 0x22666c);
+  for (const x of p.seats) seats(k, x, z - 6, cz || p === LGG ? 0x254677 : 0x22666c);
   for (const x of p.columns) {
     for (const v of [z - 1, r - 4]) {
       k.post(x, p.ceiling / 2, v, 0.46, p.ceiling, 0xe0e2e0);
@@ -139,7 +138,7 @@ function furnish(k, shell, p) {
   k.windowRun(a, b, r - 6.1, 0, 3.5, 3);
   k.box(centre, 3.69, r - 6.1, b - a, 0.38, 0.28, dark);
   shell.windowRun(a, b, d, 0, p.ceiling, 3);
-  for (const x of [a, b]) {
+  if (p !== LGG) for (const x of [a, b]) {
     const sign = x === a ? 1 : -1;
     shell.box(x, p.ceiling / 2, (z + d) / 2, 0.3, p.ceiling + 1, z - d, cz ? 0x83939b : 0xbc976d);
     for (let v = z - 0.5; v > d; v -= cz ? 1.5 : 0.6)
@@ -152,7 +151,7 @@ function furnish(k, shell, p) {
     seats(k, x, d + 6, 0x355261);
     k.light(x, 4.7, d + 3, 6, 0.12, 0.19, 0xffe3b4);
     k.box(x, 4.7, d + 1.5, 0.075, 0.09, 3, dark);
-    k.sign(x, 3.2, d - 0.18, 3, 0.85, cz ? 'PRAHA   ·   PRG' : 'MAHÉ   ·   SEZ', '#17394d', 'white', Math.PI, 384);
+    k.sign(x, 3.2, d - 0.18, 3, 0.85, cz ? 'PRAHA   ·   PRG' : p === LGG ? 'LIÈGE   ·   LGG' : 'MAHÉ   ·   SEZ', '#17394d', 'white', Math.PI, 384);
   }
 }
 

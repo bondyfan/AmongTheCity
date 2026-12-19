@@ -2,7 +2,7 @@
 // passengers stream together with airportLife. Keep the original features
 // in the spatial index for trees, collisions and the mapped apron exit.
 import { K } from './landmarkskit.js';
-import { PRG, SEZ, wings, hallSolids } from './airport-halls.js';
+import { PRG, SEZ, LGG, wings, hallSolids } from './airport-halls.js';
 
 function terminal(plan, name, at, area, top) {
   return {
@@ -13,6 +13,7 @@ function terminal(plan, name, at, area, top) {
     area,
     top,
     build(kit, f) {
+      if (plan === LGG) return; // glazed on all four sides, no opaque wings
       for (const ring of wings(plan, f.o)) {
         kit.set(plan === PRG ? 0x526576 : 0xe9e3ca, K.panel);
         const rows = [1, 4.2, 7.4, 10.6]
@@ -56,16 +57,18 @@ const pierB = {
 
 export const PORT_MODELS = [
   pierB,
+  { ...terminal(LGG, 'AR.36 - Liege Airport Terminal 1', [-5232, -145922], 8579, 12), r: 22 },
   terminal(PRG, 'Terminál 1', [-106647.24, -8469.05], 36966, 15),
   terminal(SEZ, 'Seychelles International Airport Terminal', [6824.31, -94375.58], 11925, 7.4),
   { id: 'prg-awning', at: [-106618.24, -8435.68], area: 1306, kind: 'roof', hide: true },
   { id: 'sez-awning', at: [6787.83, -94339.93], area: 1009, kind: 'roof', hide: true },
 ];
 
-export const HALL_CLEAR = [PRG, SEZ].map((p) => [...p.point(p.left, -46), ...p.point(p.right, -46), 51]);
+export const HALL_CLEAR = [PRG, SEZ, LGG].map((p) => [...p.point(p.left, -46), ...p.point(p.right, -46), 51]);
 
 // The apron is also free of generated vegetation, including the stairs.
 HALL_CLEAR.push(
+  [...LGG.point(0, -70), ...LGG.point(0, -170), 22],
   [...PRG.point(105, -128), ...PRG.point(105, -314), 50],
   [...PRG.point(153, -297), ...PRG.point(223, -316), 41],
   [...SEZ.point(-40, -80), ...SEZ.point(-40, -198), 46]

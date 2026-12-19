@@ -21,8 +21,10 @@ import { createFlight } from './flight.js';
 import { AirportTerminal } from './airport-terminal.js';
 import { airportHooks } from './airport-hooks.js';
 import { FRAME } from './airport-plan.js';
-import { ROUTES } from './flight-trip.js';
+import { ROUTES, routesFrom } from './flight-trip.js';
 import { seychelles } from './flight-airports.js';
+import { EBLG } from './flight-lgg.js';
+import { lggDesk } from './flight-lggdesk.js';
 import { prague } from './flight-lkpr.js';
 import { sezDesk } from './flight-sezdesk.js';
 import { prgDesk } from './flight-prgdesk.js';
@@ -34,7 +36,7 @@ import { CHUNK } from './config.js';
 
 const NEAR = 2500, FAR = 3500;
 // the airport a route lands at, by its IATA code
-const ARRIVES = { PED: 'LKPD', PRG: 'LKPR', SEZ: 'SEZ' };
+const ARRIVES = { LGG: 'EBLG', PED: 'LKPD', PRG: 'LKPR', SEZ: 'SEZ' };
 
 /**
  * @param o { scene, world, player: () => player, map: () => worldMap, sky: () => sky, wallet, coop: () => bool,
@@ -55,6 +57,7 @@ export function airportLife(o) {
     ? [{ id: 'LKPD', centre: { x: FRAME.x, z: FRAME.z } },
       // (at Prague the way in from the apron is the non-Schengen pier, Prst B, between the stand and Terminal 1)
       ...(prg ? [{ id: 'LKPR', centre: prg.stand, desc: prg, set: prgDesk, terminal: /^Prst B$/ }] : [])]
+    : region.id === 'be-liege' ? [{ id: 'EBLG', centre: EBLG.stand, desc: EBLG, set: lggDesk, airside: EBLG.airside }]
     : sez ? [{ id: 'SEZ', centre: sez.stand, desc: sez, set: sezDesk, terminal: /terminal/i }] : [];
   let flight = null, port = null, boardT = 0, boardKey = '', pending = null, doorT = 0;
 
@@ -62,7 +65,7 @@ export function airportLife(o) {
     port = p;
     flight = createFlight({
       scene, world, player: o.player(), map: o.map(), sky: o.sky(), wallet: o.wallet, terminal, region, coop: o.coop,
-      home: p.id, storyBusy: o.storyBusy,
+      home: p.id, net: o.net, storyBusy: o.storyBusy,
     });
     world.airport.flight = flight;
   }
@@ -76,7 +79,7 @@ export function airportLife(o) {
     if (port?.built && flight) port.built.setBoard(flight.boardRows());
     if (!terminal || !terminal.ready) return;
     const rows = flight?.home === 'LKPD' ? flight.boardRows()
-      : [{ time: 'do 5 min', no: ROUTES.out.no, to: 'Mahé (SEZ)', via: ROUTES.out.via, gate: ROUTES.out.gate, status: 'Odbavení' }];
+      : routesFrom('LKPD').map(r=>({time:'do 5 min', no:r.no, to:r.toName, via:r.via, gate:r.gate, status:'Odbavení'}));
     const key = JSON.stringify(rows);
     if (key !== boardKey) { boardKey = key; terminal.setBoard(rows); }
   }

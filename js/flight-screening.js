@@ -1,11 +1,11 @@
 // Each lane uses metres from the detector, positive towards departures.
 // The X-ray and the passenger have to clear the SAME lane before collection.
 import { LANES, toWorld, toLocal, FRAME } from './airport-plan.js';
-import { PRG, SEZ } from './airport-halls.js';
+import { PRG, SEZ, LGG } from './airport-halls.js';
 
 export function securityPlan(home) {
   const ped = home === 'LKPD',
-    hall = home === 'LKPR' ? PRG : SEZ;
+    hall = home === 'LKPR' ? PRG : home === 'EBLG' ? LGG : SEZ;
   const dir = ped ? 1 : -1;
   const lanes = ped ? LANES : [{ u: 8.55, belt: 10.83, arch: hall.row - 0.6 }];
   const point = (u, v) => {
@@ -18,7 +18,7 @@ export function securityPlan(home) {
     const [u, v] = hall.local(x, z);
     return { u, v };
   };
-  return { lanes, local, point, dir, yaw: ped ? -FRAME.theta : hall.heading, floor: ped ? null : hall.floor };
+  return { home, lanes, local, point, dir, yaw: ped ? -FRAME.theta : hall.heading, floor: ped ? null : hall.floor };
 }
 
 export const SCAN_TIME = 4;

@@ -124,12 +124,12 @@ export function cruiseDeck(scene) {
       if (ratio < 0.65) return;
       clouds(dt, m, sky, T.MathUtils.smoothstep(ratio, 0.65, 0.88), T.MathUtils.smoothstep(ratio, 0.88, 0.997));
     },
-    update(dt, m, sky, horizon, k, out, t) {
+    update(dt, m, sky, horizon, k, out, t, tropical = true) {
       if (!mesh.visible) return;
       mesh.position.set(m.x, m.y - 222, m.z);
       u.track.value.set(-Math.sin(m.heading), -Math.cos(m.heading));
       u.time.value += dt;
-      u.progress.value = out ? k : 1 - k;
+      u.progress.value = !tropical ? k * 0.16 : out ? k : 1 - k;
       if (sky?.sunDir) u.sun.value.copy(sky.sunDir);
       if (horizon) u.horizon.value.copy(horizon);
       const openSky = T.MathUtils.smoothstep(u.progress.value, 0.73, 0.92);

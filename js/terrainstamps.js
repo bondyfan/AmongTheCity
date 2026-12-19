@@ -29,7 +29,7 @@
 // floor and stamped again is still the floor), which is what lets the road
 // pass and the stamps share a surface without knowing about each other.
 
-import { PRG, SEZ, hallStamp } from './airport-halls.js';
+import { PRG, SEZ, LGG, hallStamp } from './airport-halls.js';
 import { VALY, VALY_FLOOR } from './valyring.js';
 import { NAPLAVKY, FRANTISKU_LANDING, NAPLAVKA_BEFORE, NAPLAVKA_AFTER } from './naplavky.js';
 import { VYSEHRAD } from './vysehraddata.js';
@@ -250,7 +250,7 @@ const VOLEC = ECODUCT.filter((s, i) => ecoductCuts()[i].pts[0][0] >= -20000);
 // stays one compare per region everywhere outside them (two cities, 100 km
 // apart: one shared box would cover everything between them).
 const RCELL = 16;            // m, the region grid of indexRegion below
-const AIRPORTS = [PRG, SEZ].map(p => [makeStamp(hallStamp(p))]);
+const AIRPORTS = [PRG, SEZ, LGG].map(p => [makeStamp(hallStamp(p))]);
 // The 20 m height samples include nearby roofs. Grade the two sides of
 // Independence Avenue together so the median and clock stand on one plane.
 const VICTORIA = [makeStamp({

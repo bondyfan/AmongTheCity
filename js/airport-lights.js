@@ -30,7 +30,7 @@ import { EXPOSURE_DAY } from './sky.js';
 import * as PLAN from './airport-plan.js';
 import { LKPR_PLAN } from './flight-lkpr.js';
 import { CHUNK } from './config.js';
-import { lkpdLights, sezLights, lkprLights, lightColour, isDynamic } from './airport-lights-plan.js';
+import { lggLights, lkpdLights, sezLights, lkprLights, lightColour, isDynamic } from './airport-lights-plan.js';
 
 const REACH = 16000;           // m from the runway's middle
 const MAX = 6144;              // instances (Pardubice about 600, Mahé 700, Prague 3 600)
@@ -55,6 +55,7 @@ const half = (a, b) => ({ x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 });
  * roads (how far round it the tile's taxiways are read, 0 for none), build(roads) }.
  */
 export function sitesOf(region, mahe) {
+  if (region === 'be-liege') return [{ id: 'EBLG', centre: { x: -6266, z: -145430 }, roads: 4000, build: lggLights }];
   if (region === 'mahe') {
     const e = mahe?.runway?.ends;
     return e ? [{ id: 'SEZ', centre: half(e['13'], e['31']), roads: 2600, build: (r) => sezLights(mahe, r) }] : [];

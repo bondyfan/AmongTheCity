@@ -1,11 +1,11 @@
 import { seatAt, ROW_Z } from './airliner-layout.js';
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
-const row = seatAt(14, 'A').z - 0.35;
 
 // During cruise the body belongs to the aircraft. Resolve motion against
 // cabin furniture in metres, independent of world terrain, pitch and bank.
-export function aisleWalk() {
+export function aisleWalk(seat = '14A') {
+  const row = seatAt(parseInt(seat), 'A').z - 0.35;
   let x = 0,
     z = row,
     open = false,
@@ -44,7 +44,7 @@ export function aisleWalk() {
       door = 0;
     },
     action() {
-      if (nearSeat()) return 'Sednout si na 14A';
+      if (nearSeat()) return 'Sednout si na ' + seat;
       if (inWC() && !open && !washed) return 'Použít toaletu a umýt si ruce';
       if (byDoor() && !open) return 'Otevřít dveře WC';
       if (byDoor() && x < 0.09 && open) return 'Zavřít dveře WC';

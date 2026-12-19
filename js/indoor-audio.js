@@ -3,7 +3,7 @@
 import { distPointToSegment, pointInPolygon } from './geo.js';
 import { local } from './panel-plan.js';
 import { toWorld } from './airport-plan.js';
-import { PRG, SEZ, inHall } from './airport-halls.js';
+import { PRG, SEZ, LGG, inHall } from './airport-halls.js';
 
 const near = (distance, reach) => Math.max(0, 1 - distance / reach);
 const within = (r, u, v) => r && u >= r.u0 && u <= r.u1 && v >= r.v0 && v <= r.v1;
@@ -109,7 +109,7 @@ function terminal(airport, x, y, z) {
   if (!Number.isFinite(floor) || y < floor - 0.6 || y >= airport.lid(x, z)) return null;
   let opening = 0;
   if (airport.concourse?.covered(x, z)) {
-    const hall = inHall(PRG, x, z) ? PRG : SEZ;
+    const hall = inHall(PRG, x, z) ? PRG : inHall(LGG, x, z) ? LGG : SEZ;
     const [u, v] = hall.local(x, z);
     // Prague has three permanent arches, Mahé an open frontage.
     let gap = Infinity;

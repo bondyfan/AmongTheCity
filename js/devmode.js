@@ -15,6 +15,7 @@
 // panel once, but it is re-created whenever settings.js is edited during a dev
 // session, so the section re-attaches on demand rather than exactly once.
 
+import { LGG_ENTRANCE } from './flight-lgg.js';
 import { COUNTRIES } from './country-packs.js';
 import { CAR_KINDS } from './vehicles.js';
 import { ARMS } from './armory.js';
@@ -31,6 +32,7 @@ export const DEV_PLACES = [
   ...Object.values(COUNTRIES['be-liege'].spawns).map(p => ({
     n:p.label, region:'be-liege', x:p.x, z:p.z, h:p.heading,
   })),
+  { n: 'Liège Airport', region:'be-liege', x:LGG_ENTRANCE.x, z:LGG_ENTRANCE.z, h:LGG_ENTRANCE.heading },
   { n: 'Pardubice hl. nádraží', x: 25, z: -122, h: Math.PI },
   { n: 'Pardubice, most přes Labe', x: -802, z: -995, h: 0 },
   // on the forecourt of Terminál Jana Kašpara, facing its doors (js/airport-plan.js

@@ -125,7 +125,7 @@ export function flightHud() {
       const dep = when ? when.dep : t.depMin == null ? '' : clockText(t.depMin);
       pass.innerHTML = `<header><span>Palubní vstupenka</span><span>${t.no}</span></header>
         <div class="route"><b>${route.from}</b><i>✈</i><b>${route.to}</b></div>
-        <div class="names"><span>${route.fromName}</span><span>přes ${route.via}</span><span>${route.toName}</span></div>
+        <div class="names"><span>${route.fromName}</span><span>${route.via ? 'přes ' + route.via : 'přímo'}</span><span>${route.toName}</span></div>
         <dl><dt>Gate</dt><dt>Nástup</dt><dt>Odlet</dt><dt>Sedadlo</dt>
         <dd>${t.gate}</dd><dd>${board}</dd><dd>${dep}</dd><dd>${t.seat}</dd></dl>
         <div class="state"></div>`;
@@ -139,7 +139,8 @@ export function flightHud() {
       trip.hidden = route === null;
       if (!route) return;
       put(endA, route.fromName);
-      put(endV, route.via);
+      put(endV, route.via || 'Přímý let');
+      stop.hidden = !route.via;
       put(endB, route.toName);
       stop.style.left = (kStop * 100).toFixed(1) + '%';
       plane.style.left = (Math.max(0, Math.min(1, k)) * 100).toFixed(2) + '%';

@@ -7,6 +7,7 @@
 
 import { region } from './regions.js';
 import { SPAWNS } from './airport-plan.js';
+import { EBLG } from './flight-lgg.js';
 import { prague } from './flight-lkpr.js';
 import { REGIONS } from './regions.js';
 import { seychelles } from './flight-airports.js';
@@ -24,6 +25,8 @@ export function airportMarks() {
     cached.push({ x: pce.x, z: pce.z, kind: 'airport', rim: false, label: 'Letiště Pardubice' });
     const prg = prague();
     if (prg?.desk) cached.push({ x: prg.desk.x, z: prg.desk.z, kind: 'airport', rim: false, label: 'Letiště Praha' });
+  } else if (id === 'be-liege') {
+    cached.push({ x: EBLG.desk.x, z: EBLG.desk.z, kind: 'airport', rim: false, label: 'Liège Airport' });
   } else if (id === 'mahe') {
     const sez = seychelles(REGIONS.mahe?.airport);
     if (sez?.desk) cached.push({ x: sez.desk.x, z: sez.desk.z, kind: 'airport', rim: false, label: 'Letiště Mahé' });

@@ -15,43 +15,50 @@
 // the taxi, the take-off) is js/flight.js; this file only knows where the
 // PASSENGER is in it.
 //
-// THE FLIGHTS. Pardubice (PED) or Prague (PRG) to the Seychelles (SEZ) is
-// about 7 800 km: no narrowbody does it in one, and nobody flies it direct, so
-// the trip is sold with a stop in Dubai, about ten hours door to door, as the
-// brief asks. The carrier is invented (the game copies no airline): its code
-// is ATC. Each route names the airport it leaves from (`home`, the id
-// js/flight-life.js builds the aircraft at), where the passenger reappears
-// after the page switch (`spawn`, js/regions.js), the key of its announcements
-// (`pa`, js/flight-announce-lines.js) and the Czech for going there and being
-// there, because Czech declines its place names.
-
+// Keep the original route ids for saved boarding passes and recordings.
 import { charge } from './playrules.js';
 import { PRICE } from './prices.js';
 
-const SEZ_SIDE = { to: 'SEZ', toName: 'Mahé (Seychely)', via: 'Dubaj', tzShift: 3, region: 'mahe', spawn: 'sez-arrival',
-  dest: 'sez', toward: 'na Mahé', at: 'na Mahé', welcome: 'Vítej na Mahé' };
-export const ROUTES = {
-  out: {
-    dir: 'out', no: 'ATC 740', pa: '740', from: 'PED', fromName: 'Pardubice', home: 'LKPD', port: 'Letiště Pardubice',
-    fare: PRICE.flight.mahe, gate: '2', seat: '14A', hours: 10.2, ...SEZ_SIDE,
-  },
-  prgOut: {
-    dir: 'prgOut', no: 'ATC 750', pa: '750', from: 'PRG', fromName: 'Praha', home: 'LKPR', port: 'Letiště Václava Havla Praha',
-    fare: PRICE.flight.mahe, gate: 'B 6', seat: '14A', hours: 10.0, ...SEZ_SIDE,
-  },
-  home: {
-    dir: 'home', no: 'ATC 741', pa: '741', from: 'SEZ', to: 'PED', fromName: 'Mahé', toName: 'Pardubice', home: 'SEZ', port: 'Letiště Mahé',
-    via: 'Dubaj', fare: PRICE.flight.mahe, gate: '1', seat: '14A', hours: 10.6, tzShift: -3, region: 'cz', spawn: 'pce-arrival',
-    dest: 'ped', toward: 'do Pardubic', at: 'v Pardubicích', welcome: 'Vítej doma v Pardubicích',
-  },
-  homePrg: {
-    dir: 'homePrg', no: 'ATC 751', pa: '751', from: 'SEZ', to: 'PRG', fromName: 'Mahé', toName: 'Praha', home: 'SEZ', port: 'Letiště Mahé',
-    via: 'Dubaj', fare: PRICE.flight.mahe, gate: '1', seat: '14A', hours: 10.4, tzShift: -3, region: 'cz', spawn: 'prg-arrival',
-    dest: 'prg', toward: 'do Prahy', at: 'v Praze', welcome: 'Vítej doma v Praze',
-  },
+export const PORTS = {
+  PED: { home:'LKPD', name:'Pardubice', port:'Letiště Pardubice', region:'cz', spawn:'pce-arrival', gate:'2',
+    toward:'do Pardubic', at:'v Pardubicích', country:'Česko' },
+  PRG: { home:'LKPR', name:'Praha', port:'Letiště Václava Havla Praha', region:'cz', spawn:'prg-arrival', gate:'B 6',
+    toward:'do Prahy', at:'v Praze', country:'Česko' },
+  LGG: { home:'EBLG', name:'Liège', port:'Liège Airport', region:'be-liege', spawn:'lgg-arrival', gate:'1',
+    toward:'do Liège', at:'v Liège', country:'Belgie' },
+  SEZ: { home:'SEZ', name:'Mahé', port:'Letiště Mahé', region:'mahe', spawn:'sez-arrival', gate:'1',
+    toward:'na Mahé', at:'na Mahé', country:'Seychely' },
 };
-/** The routes that leave from airport `home` ('LKPD', 'LKPR', 'SEZ'). */
+
+export const ROUTES = {};
+function pair(from, to, no, forward, back, hours, returnHours, fare, bearings) {
+  function leg(a, b, number, dir, duration, bearing) {
+    const src = PORTS[a], dst = PORTS[b];
+    ROUTES[dir] = {
+      dir, no:'ATC ' + number, pa:String(number), from:a, to:b, home:src.home, port:src.port,
+      fromName:src.name, toName:b === 'SEZ' ? 'Mahé (Seychely)' : dst.name,
+      dest:b.toLowerCase(), via:a === 'SEZ' || b === 'SEZ' ? 'Dubaj' : null,
+      fare, gate:src.gate, seat:'14A', hours:duration, tzShift:b === 'SEZ' ? 3 : a === 'SEZ' ? -3 : 0,
+      region:dst.region, spawn:dst.spawn, toward:dst.toward, at:dst.at,
+      welcome:'Vítej ' + (a === 'SEZ' && dst.region === 'cz' ? 'doma ' : '') + dst.at,
+      outbound:-bearing * Math.PI / 180,
+    };
+  }
+  leg(from,to,no,forward,hours,bearings[0]);
+  leg(to,from,no+1,back,returnHours,bearings[1]);
+}
+pair('PED','SEZ',740,'out','home',10.2,10.6,PRICE.flight.mahe,[141,320]);
+pair('PRG','SEZ',750,'prgOut','homePrg',10,10.4,PRICE.flight.mahe,[127,320]);
+pair('LGG','SEZ',760,'lggSez','sezLgg',11,11.4,PRICE.flight.mahe,[112,320]);
+pair('PED','PRG',710,'pedPrg','prgPed',0.5,0.5,PRICE.flight.domestic,[276,96]);
+pair('PED','LGG',720,'pedLgg','lggPed',1.5,1.4,PRICE.flight.belgium,[279,92]);
+pair('PRG','LGG',730,'prgLgg','lggPrg',1.3,1.2,PRICE.flight.belgium,[278,91]);
 export const routesFrom = (home) => Object.values(ROUTES).filter((r) => r.home === home);
+export const flightDuration = r => r.via ? 148 : Math.round(32 + r.hours * 26);
+export function durationLabel(hours) {
+  const m = Math.round(hours * 60);
+  return [m >= 60 && Math.floor(m/60) + ' h', m%60 && (m%60) + ' min'].filter(Boolean).join(' ');
+}
 const ORDER = ['none', 'ticket', 'airside', 'boarding', 'aboard', 'seated', 'flying', 'arrived', 'done'];
 
 export function newTrip() {
@@ -82,7 +89,7 @@ export const clockText = (min) => {
  */
 export function buyTicket(trip, wallet, dir, tod01 = 0) {
   const r = ROUTES[dir];
-  if (!r) return { ok: false, trip, why: 'route' };
+  if (!Object.hasOwn(ROUTES, dir)) return { ok: false, trip, why: 'route' };
   if (trip.state !== 'none' && trip.state !== 'done') {
     return { ok: trip.dir === dir, trip, why: trip.dir === dir ? 'have' : 'busy' };
   }
@@ -137,7 +144,7 @@ export function carryFor(trip, extra = {}) {
  * another version, or does not describe a flight in the air.
  */
 export function tripFromCarry(c) {
-  if (!c || c.v !== CARRY_V || !c.trip || !ROUTES[c.trip.dir]) return null;
+  if (!c || c.v !== CARRY_V || !c.trip || !Object.hasOwn(ROUTES,c.trip.dir)) return null;
   if (c.trip.state !== 'flying') return null;
   const t = newTrip();
   for (const k of Object.keys(t)) if (k in c.trip) t[k] = c.trip[k];

@@ -66,7 +66,7 @@ export function flightSequence(airport, ground, from = null) {
     go('cruise');
   }
   /** Start the far side: on final for `airport`'s landing runway, `dist` metres out. */
-  function arrive(airport, dist = 9000) {
+  function arrive(airport, dist = airport.id === 'EBLG' ? 6200 : 9000) {
     at = airport;
     s.rwLand = runway(airport.land);
     Object.assign(m, onFinal(s.rwLand, dist));
@@ -126,6 +126,7 @@ export function flightSequence(airport, ground, from = null) {
       case 'takeoff':
       case 'climb':
         s.strobe = true; s.landing = m.y - s.rwDep.y < 3000;
+        if (at.id === 'EBLG' && m.onGround) s.rwDep.y = ground(m.x,m.z);
         takeoffStep(m, s.rwDep, at.outbound, dt);
         if (!m.onGround) s.phase = 'climb';
         break;
@@ -133,6 +134,7 @@ export function flightSequence(airport, ground, from = null) {
         break;
       case 'final':
       case 'landing':
+        if (at.id === 'EBLG') s.rwLand.y = m.onGround ? ground(m.x,m.z) : ground(at.land.x,at.land.z);
         landingStep(m, s.rwLand, dt);
         if (m.onGround) s.phase = 'landing';
         if (m.phase === 'vacate') startTaxiIn();

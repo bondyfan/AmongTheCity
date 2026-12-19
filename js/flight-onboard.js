@@ -5,9 +5,10 @@ import { boardingQueue, cabinService } from './flight-crew.js';
 import { STAIRS, STAIRS_FOOT_X } from './airliner-layout.js';
 import { flightCamera } from './flight-camera.js';
 
-export function onboard(plane, player, say, sound) {
-  const cam = flightCamera(),
-    walk = aisleWalk(),
+export function onboard(plane, player, say, sound, seat = '14A') {
+  const row = parseInt(seat);
+  const cam = flightCamera(row),
+    walk = aisleWalk(seat),
     queue = boardingQueue(plane.group);
   let belt = false,
     free = false,
@@ -32,7 +33,7 @@ export function onboard(plane, player, say, sound) {
   function update(dt, seq, cabin, trip, visible, cruise) {
     const { phase, m } = seq;
     time += dt;
-    if (visible && !pieces) pieces = fittings(plane.group);
+    if (visible && !pieces) pieces = fittings(plane.group, row);
     if (phase === 'stand' && ['boarding', 'aboard', 'seated'].includes(trip.state)) {
       const c = Math.cos(m.heading),
         s = Math.sin(m.heading);
@@ -56,7 +57,7 @@ export function onboard(plane, player, say, sound) {
     }
     wasFree = free;
     wasSeated = cabin.seated;
-    if (inCruise && free && !served && !service && cabin.seated && cruise.t > 10) service = cabinService(plane.group);
+    if (inCruise && free && !served && !service && cabin.seated && cruise.t > 10) service = cabinService(plane.group, row);
     if (
       service?.update(dt, cabin.seated, !free || walking, () => {
         served = food = true;
@@ -148,8 +149,8 @@ export function onboard(plane, player, say, sound) {
           ? 'WC · E dveře a umyvadlo'
           : walk.z > 11.55
             ? 'WC · dveře po pravé straně letadla'
-            : 'Řada ' + n + '   ·   14A ' + (n > 14 ? 'vpředu' : n < 14 ? 'vzadu' : 'u okna') + '   ·   WC za řadou 30';
-      return [task, free ? 'WASD chůze · myš rozhlížení' : 'Klesání · vrať se na 14A a připoutej se'];
+            : 'Řada ' + n + '   ·   ' + seat + ' ' + (n > row ? 'vpředu' : n < row ? 'vzadu' : 'u okna') + '   ·   WC za řadou 30';
+      return [task, free ? 'WASD chůze · myš rozhlížení' : 'Klesání · vrať se na ' + seat + ' a připoutej se'];
     }
     if (!cabin.seated)
       return cabin.busy

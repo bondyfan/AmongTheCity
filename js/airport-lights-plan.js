@@ -363,3 +363,14 @@ export function lightColour(L, ex, ey, ez, ly, t, out) {
   out[0] = c[0] * k; out[1] = c[1] * k; out[2] = c[2] * k;
   return out;
 }
+
+import { LGG_RUNWAYS } from './flight-lgg.js';
+export function lggLights(roads = []) {
+  const strips = LGG_RUNWAYS.map((line, i) => ({
+    line, width: 45, centre: i === 0,
+    a: { als: i ? ALS.sals(420) : ALS.cat23(900, true), papi: true, tdz: i ? 0 : 900 },
+    b: { als: ALS.palsCat1(720, true), papi: true },
+  }));
+  const ways = roads.filter(r => r.t === 'taxiway' && r.p?.length > 1 && r.w >= 15);
+  return { centre: mid(strips[0].line), lights: [...strips.flatMap(runwayLights), ...taxiCentreLights(ways, strips)] };
+}

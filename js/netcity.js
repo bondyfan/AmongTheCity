@@ -756,6 +756,7 @@ class NetGame {
       ...(_myName ? { nm: _myName } : {}),
       ...(_myLook ? { ap: _myLook } : {}),
       ...(RG() ? { rg: RG() } : {}),
+      ...ctx.flight?.packet?.(),
       // the fists are up (js/combat.js): the others draw your guard
       ...(ctx.combat?.stance ? { fs: 1 } : {}),
     }, 0);   // our own 10 Hz gate already throttled; don't double-gate
@@ -807,7 +808,8 @@ class NetGame {
       // district, and running it every frame for a peer 5 km away is pure
       // waste. Hysteresis on the band so somebody jogging along the boundary
       // does not strobe in and out.
-      const dx0 = r.ix - ox, dz0 = r.iz - oz;
+      const cabin = s.fly?.pose && ctx.flight?.anchor?.(uid,s.fly);
+      const dx0 = (cabin?.x ?? r.ix) - ox, dz0 = (cabin?.z ?? r.iz) - oz;
       const d2 = dx0 * dx0 + dz0 * dz0;
       const seeIn = Math.max(SEE_MIN, this.showNames ? (this.tags.opt.maxDist || 0) : 0);
       const seeOut = seeIn + SEE_BAND;
@@ -824,7 +826,11 @@ class NetGame {
       // ---- where the body actually goes this frame ----
       let px = r.ix, py = r.iy, pz = r.iz, ph = r.ih;
       let seated = false, tagY = py + TAG_HEAD_H;
-      if (s.veh) {
+      if (cabin) {
+        px = cabin.x; py = cabin.y; pz = cabin.z; ph = cabin.heading;
+        seated = cabin.seated;
+        tagY = py + TAG_HEAD_H;
+      } else if (s.veh) {
         seated = true;
         const a = this.onRemoteVehicle?.(uid, s.veh, r);
         // Every component checked: one NaN in a seat anchor poisons the whole
@@ -853,7 +859,10 @@ class NetGame {
         this._scene.add(r.cit.group);
       }
       r.cit.group.position.set(px, py, pz);
-      r.cit.group.rotation.y = ph;
+      if (cabin?.attitude) {
+        r.cit.group.quaternion.copy(cabin.attitude);
+        r.cit.group.rotateY(cabin.yaw);
+      } else r.cit.group.rotation.set(0, ph, 0);
       r.cit.group.visible = true;
 
       if (ctx.bikeRoom?.pose(r, dt)) continue;

@@ -210,7 +210,7 @@ export function enterRegion(id, spawn, carry = {}, env = globalThis) {
   try { env.sessionStorage?.setItem(ARRIVAL_KEY, JSON.stringify(handover)); } catch { /* private mode */ }
   if (env.location) {
     // A repro coordinate belongs to the old frame, even on a later refresh.
-    env.location.assign(regionHref(id, env.location.href, !!carry.devPlace));
+    env.location.assign(regionHref(id, env.location.href, !!carry.devPlace || !!carry.flight));
   }
   return handover;
 }

@@ -35,17 +35,23 @@ test('the countdown reads as a Czech board would say it', () => {
   assert.equal(countdownText(0), 'nyní');
 });
 
-test('every desk lists real places, and only the Seychelles (or the way home) can be bought', () => {
-  for (const home of ['LKPD', 'LKPR']) {
-    const list = destinationsFrom(home);
-    const open = list.filter((d) => d.open);
-    assert.deepEqual(open.map((d) => d.id), ['sez'], home + ' sells Mahé and nothing else yet');
-    assert.equal(open[0].fare, 20000);
-    assert.ok(list.filter((d) => !d.open).length >= 5, 'the rest of the list says it is coming');
+test('every airport offers the other three, with a matching return flight and fare', () => {
+  const ports = { LKPD:'ped', LKPR:'prg', EBLG:'lgg', SEZ:'sez' };
+  assert.equal(Object.keys(ROUTES).length,12);
+  for (const [home,origin] of Object.entries(ports)) {
+    const list=destinationsFrom(home);
+    const open=list.filter(d=>d.open);
+    assert.deepEqual(open.map(d=>d.id).sort(),Object.values(ports).filter(id=>id!==origin).sort());
+    assert.ok(list.filter(d=>!d.open).length>=5);
+    for(const d of open) {
+      const pair=[d.id,origin];
+      const cost=pair.includes('sez')?20000:pair.includes('lgg')?2400:900;
+      assert.equal(d.fare,cost);
+      assert.equal(!!d.via,pair.includes('sez'));
+      assert.equal(ROUTES[d.route].home,home);
+    }
   }
-  const home = destinationsFrom('SEZ').filter((d) => d.open).map((d) => d.id);
-  assert.deepEqual(home.sort(), ['ped', 'prg'], 'from Mahé you choose Pardubice or Prague');
-  assert.equal(PRICE.flight.mahe, 20000);
+  assert.equal(PRICE.flight.mahe,20000);
 });
 
 test('each route lands where the page switch puts the passenger', () => {
@@ -53,7 +59,8 @@ test('each route lands where the page switch puts the passenger', () => {
   assert.equal(ROUTES.prgOut.spawn, 'sez-arrival');
   assert.equal(ROUTES.home.spawn, 'pce-arrival');
   assert.equal(ROUTES.homePrg.spawn, 'prg-arrival');
-  assert.deepEqual(routesFrom('LKPR').map((r) => r.dir), ['prgOut']);
+  assert.ok(routesFrom('EBLG').every(r=>r.to!=='LGG'));
+  assert.equal(ROUTES.pedLgg.spawn, 'lgg-arrival');
   for (const r of Object.values(ROUTES)) assert.ok(r.pa && r.dest && r.toward && r.home, r.dir + ' has its announcements and its Czech');
 });
 

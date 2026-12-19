@@ -107,13 +107,14 @@ function fakeEnv(href) {
 }
 
 test('a crossing writes the hand-over, keeps the other parameters, and lands once', () => {
-  const env = fakeEnv('https://amongthecity.pages.dev/?devmode&coop=1');
+  const env = fakeEnv('https://amongthecity.pages.dev/?devmode&coop=1&tp=-100,310');
   env.location.owner = env;
   setCarryHook(() => ({ money: 1234 }));
   const h = enterRegion('mahe', 'sez-arrival', { flight: { no: 'OK 7400', tod: 0.6 } }, env);
   setCarryHook(null);
   const u = new URL(env.assigned);
   assert.equal(u.searchParams.get('region'), 'mahe');
+  assert.ok(!u.searchParams.has('tp'), 'departure coordinates must not teleport the passenger back');
   assert.ok(u.searchParams.has('devmode') && u.searchParams.get('coop') === '1');
   assert.deepEqual(h.pose, spawnPose('mahe', 'sez-arrival'));
   assert.equal(h.carry.live.money, 1234);

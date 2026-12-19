@@ -1,11 +1,14 @@
-// Passenger journey from Pardubice or Prague to Mahé and back.
+// Passenger flights between Pardubice, Prague, Liège and Mahé.
 // Airport, boarding, cabin and flight simulation share one trip. A region
 // change passes the ticket, clock, camera and optional skip to the far side.
 
 import { makeAirliner } from './airliner.js';
 import { makeAirstairs } from './airstairs.js';
-import { STAIRS, STAIRS_FOOT_X } from './airliner-layout.js';
-import { newTrip, advance, crewCheck, reached, ROUTES, routesFrom, carryFor, tripFromCarry, skyHour } from './flight-trip.js';
+import { Vector3 } from 'three';
+import { EBLG } from './flight-lgg.js';
+import { flightParty, cabinRows } from './flight-party.js';
+import { AIRLINER, STAIRS, STAIRS_FOOT_X } from './airliner-layout.js';
+import { newTrip, advance, crewCheck, reached, ROUTES, routesFrom, flightDuration, carryFor, tripFromCarry, skyHour } from './flight-trip.js';
 import { flightSequence } from './flight-sequence.js';
 import { LKPD, destinationOf, seychelles } from './flight-airports.js';
 import { prague } from './flight-lkpr.js';
@@ -23,13 +26,13 @@ import { lines, phaseText } from './flight-lines.js';
 import { flightPassengers } from './flight-passengers.js';
 import { apronPath, nextOnApron } from './airport-apron.js';
 import { sezPassage } from './flight-sez.js';
-import { overrideTod, setSoloTime, tod } from './worldclock.js';
+import { nowMs, overrideTod, setSoloTime, tod } from './worldclock.js';
 import { CHUNK } from './config.js';
 import { FRAME as LKPD_HALL } from './airport-plan.js';
 import { chunkKey } from './geo.js';
 
 // A compressed cruise, with a final cabin check before changing regions.
-const DURATION = 148, K_STOP = .56;
+const K_STOP = .56;
 
 /**
  * @param o { scene, world, player, map, sky, wallet, terminal, region, coop, home }
@@ -59,26 +62,48 @@ export function createFlight(o) {
   const homeId = o.home ?? 'LKPD';
   const sez = seychelles(o.region?.mahe, () => roadsNear(o.region?.mahe?.stand));
   const prg = prague((st) => roadsNear(st));
-  const homeAirport = homeId === 'SEZ' && sez ? sez : homeId === 'LKPR' ? prg : LKPD;
+  const homeAirport = homeId === 'SEZ' && sez ? sez : homeId === 'LKPR' ? prg : homeId === 'EBLG' ? EBLG : LKPD;
   const hud = flightHud(), sound = flightSound(), deck = cruiseDeck(scene);
   const pa = flightAnnouncer();
   const steps = homeAirport === LKPD ? terminalSteps() : null;
   let apron = null;
   const sezWay = homeAirport !== LKPD ? sezPassage(player, world, hud, homeAirport, () => map?.setWaypoint?.(null)) : null;
   const plane = makeAirliner(), stairs = makeAirstairs();
+  const passengerPoint = new Vector3();
   plane.group.name = 'Let • dopravní letadlo OK-ATC';
   scene.add(plane.group);
   plane.group.add(stairs.group);
   plane.group.rotation.order = 'YXZ';
   let people;
   const security = securityLane(homeId, scene, o.terminal, sezWay, say);
-  const board = onboard(plane, player, say, sound);
-  const cam = board.camera;
+  let board = onboard(plane, player, say, sound);
+  let cam = board.camera, seat = '14A', party = null, ticks = 0, duration = 148;
+  const online = () => !!o.net?.()?.uid;
+  function assign(name) {
+    trip.seat = name;
+    if (seat === name) return;
+    board.dispose();
+    seat = name;
+    board = onboard(plane, player, say, sound, name);
+    cam = board.camera;
+    cabin = cabinPassenger(player, name);
+  }
   let trip = newTrip(), route = null, dest = null, seq = flightSequence(homeAirport, ground);
   const storyBusy = () => !!o.storyBusy?.();
   const desks = checkIn({ player, wallet, say: (...a) => say(...a), steps, passage: sezWay, terminal: o.terminal, pa, homeId,
-    storyBusy, getTrip: () => trip, setTrip: (t) => { trip = t; },
-    sold(r) { route = r; said.clear(); board.reset(); security.reset(); if (seq.phase !== 'stand') seq = flightSequence(homeAirport, ground, seq.m); } });
+    online, storyBusy, getTrip: () => trip, setTrip: (t) => { trip = t; },
+    sold(r, shared) {
+      route = r;
+      duration = flightDuration(r);
+      ticks = 0;
+      party = shared && online() ? flightParty(o.net(), r.dir, nowMs()) : null;
+      assign(party?.seat ?? r.seat);
+      said.clear();
+      board.reset();
+      security.reset();
+      const departure = Object.assign(Object.create(homeAirport), { outbound:r.outbound });
+      seq = flightSequence(departure, ground, seq.m);
+    } });
   const destOf = (r) => destinationOf(r, o.region?.mahe, roadsNear);
   let cabin = cabinPassenger(player);
   let montage = null, said = new Set(), sayT = 0, guideT = 0, done = 0, depTod = null, arrTod = null;
@@ -125,8 +150,14 @@ export function createFlight(o) {
     return desks.use(player.pos);
   }
 
-  function skip() {
+  function skip(agreed = false) {
+    if (trip.state === 'seated' && party && !party.state.group && board.ready) {
+      party = null;
+      say('Kapitán', 'Pokračuješ samostatně.', 4);
+      return;
+    }
     if (trip.state !== 'flying' || arriving || montage?.handed || seq.phase === 'parked') return;
+    if (party && !agreed) { party.vote(); return; }
     if (['final','landing','taxiIn'].includes(seq.phase)) {
       seq.park();
       waitForGround();
@@ -134,7 +165,7 @@ export function createFlight(o) {
     }
     if (!montage) startMontage(true);
     montage.skip = true;
-    montage.t = DURATION;
+    montage.t = duration;
   }
 
   function startMontage(skip=false) {
@@ -150,31 +181,32 @@ export function createFlight(o) {
   function montageStep(dt) {
     if (montage.handed) return;
     const c=montage;
-    if (!c.descent && c.t >= DURATION-22) {
+    if (!c.descent && c.t >= duration-22) {
       c.descent=true;
       if (!c.skip) say('Kapitán','Připravujeme se na klesání. Vraťte se prosím na svá místa a zapněte si pásy.',8,true);
     }
-    if (c.skip || c.t < DURATION-10 || (cabin.seated && board.belted)) c.t+=dt;
-    const k=Math.min(1,c.t/DURATION);
+    if (c.skip || c.t < duration-10 || (cabin.seated && board.belted &&
+      (!party || nowMs() >= party.state.descentAt))) c.t+=dt;
+    const k=Math.min(1,c.t/duration);
     c.k=k;
-    if (k>=K_STOP && !c.skip) once('dxb',()=>say('Kapitán','Míjíme Dubaj a pokračujeme '+route.toward+'.',5));
+    if (route.via && k>=K_STOP && !c.skip) once('dxb',()=>say('Kapitán','Míjíme Dubaj a pokračujeme '+route.toward+'.',5));
     // Ease the time zone into the sky instead of snapping the sun three hours.
     const blend=Math.max(0,Math.min(1,(k-.36)/.39));
     const hour=depTod+(route.hours*k+route.tzShift*blend*blend*(3-2*blend))/24;
     overrideTod(hour-Math.floor(hour));
     hud.trip(route,k,K_STOP,route.hours*k,skyHour(route,depTod,k));
-    deck.update(dt,seq.m,o.sky,scene.fog?.color,k,route.dest==='sez',c.t);
-    if (c.t>=DURATION && !c.out) {
+    deck.update(dt,seq.m,o.sky,scene.fog?.color,k,route.dest==='sez',c.t,!!route.via);
+    if (c.t>=duration && !c.out) {
       c.out=true;
       hud.veil(true,route.toName,c.skip?'Přílet':lines.approach(route,dest));
     }
-    if (c.t>=DURATION+1.25) { c.handed=true; handOff(); }
+    if (c.t>=duration+1.25) { c.handed=true; handOff(); }
   }
 
   function handOff() {
     const r = route.region;
-    const carry = carryFor(trip, { dep: depTod, arr: arrTod, view: cam.savedView, skip: montage.skip });
-    if (o.region?.enter && !dest.placeholder && r !== o.region.id) {
+    const carry = carryFor(trip, { dep: depTod, arr: arrTod, view: cam.savedView, party:party?.carry(), skip: montage.skip });
+    if (o.region?.enter && !dest.placeholder) {
       // another page: the far side reads this back (resume) and lands us
       o.region.enter(r, route.spawn, { flight: carry });
       return;
@@ -202,11 +234,15 @@ export function createFlight(o) {
   }
   let arriving = 0;
   const groundReady = () => (world.terrain?.ready?.(seq.m.x, seq.m.z) ?? true) && (world.built?.has?.(chunkKey(seq.m.x, seq.m.z)) ?? true);
-  /** The far side of a page switch: put the passenger in 14A on final. */
+  /** The far side of a page switch: put the passenger in the assigned seat on final. */
   function resume(c) {
     const t = tripFromCarry(c);
     if (!t) return false;
     trip = t; route = ROUTES[t.dir]; depTod = c.dep; arrTod = c.arr;
+    duration = flightDuration(route);
+    party = c.party?.group?.uids?.includes(o.net?.()?.uid) ? flightParty(o.net(), t.dir, nowMs(), c.party) : null;
+    ticks = 0;
+    assign(t.seat);
     dest = destOf(route);
     seq = flightSequence(dest.airport, ground);
     land(dest.airport,c.skip);
@@ -218,13 +254,37 @@ export function createFlight(o) {
   }
 
   // ---- every frame ------------------------------------------------------------
+  // The taxi, rotation and rollout use fixed steps against the common
+  // departure timestamp. Different frame rates must not separate the crew.
+  function simulate(dt, now) {
+    if (!party?.start || seq.phase === 'stand' || seq.phase === 'parked') {
+      if (montage) montageStep(dt); else seq.update(dt);
+      return;
+    }
+    const due = Math.floor((now-party.start)*.03);
+    const count = Math.min(300, due-ticks);
+    if (count<=0) return;
+    ticks+=count;
+    if (montage) { montageStep(count/30); return; }
+    for (let i=0;i<count;i++) seq.update(1/30);
+  }
   function update(dt) {
+    const now = nowMs();
+    if (party) {
+      const ready = party.state.leg ? arriving<=0 || groundReady() || arriving<=dt
+        : trip.state === 'seated' && cabin.seated && board.ready;
+      party.update(now, ready, !!montage?.descent && cabin.seated && board.belted, cabin.busy || cabin.seated);
+      if (trip.seat !== party.seat) assign(party.seat);
+      if (party.skipped(now)) skip(true);
+    }
     if (arriving > 0) {
       // behind the black card the aircraft waits on final for the ground to arrive
-      arriving -= dt;
-      if (groundReady() || arriving <= 0) { arriving = 0; hud.veil(false); }
-    } else if (montage) montageStep(dt);
-    else seq.update(dt);
+      arriving = Math.max(.001, arriving-dt);
+      if ((groundReady() || arriving<=.001) && (!party || now >= party.start)) {
+        arriving = 0;
+        hud.veil(false);
+      }
+    } else simulate(dt,now);
     syncPlane(dt);
     poseForCabin();
     const cabinOn = cam.inside && (cabin.aboard() || cabin.busy || board.walking ||
@@ -233,7 +293,8 @@ export function createFlight(o) {
     plane.setCabin(cabinOn, windowView);
     board.update(dt,seq,cabin,trip,cabinOn && !windowView,montage);
     const showPeople = cabinOn && !windowView && reached(trip, 'boarding') && trip.state !== 'done';
-    if (showPeople) people ??= flightPassengers(plane.group, reserved);
+    if (showPeople) people ??= flightPassengers(plane.group,
+      party ? [...reserved, ...cabinRows.map(n=>n+'A')] : [...reserved,seat]);
     people?.show(showPeople);
     const at = player.pos;
     sezWay?.update(dt, apron?.[1] ?? stairsFoot());
@@ -243,18 +304,19 @@ export function createFlight(o) {
     if (trip.state === 'boarding' && cabin.aboard()) {
       trip = advance(trip, 'aboard').trip;
       say('Palubní průvodčí', lines.welcome(trip), 7);
-      pa.say('welcome-' + route.dest, { where: 'cabin' });
+      // Existing cabin audio explicitly mentions Dubai and a ten-hour trip.
+      if (route.via) pa.say('welcome-' + route.dest, { where: 'cabin' });
     }
     if (cabin.crewLine && !cabin.aboard() && nearDoor()) once('crew' + trip.state, () => say('Palubní průvodčí', cabin.crewLine, 6));
     // seated: the doors close and the flight begins
-    if (trip.state === 'seated' && cabin.seated && board.ready && seq.phase === 'stand') {
+    if (trip.state === 'seated' && cabin.seated && board.ready && seq.phase === 'stand' && (!party || now>=party.start)) {
       trip = advance(trip, 'depart').trip;
       seq.begin();
       say('Kapitán', lines.aboard(route), 9, true);
       pa.say('doors', { where: 'cabin' });
       o.terminal?.setGate(trip.gate, false);
     }
-    if (seq.phase === 'taxiOut') once('taxi', () => { say('Palubní rozhlas', lines.taxi, 6); pa.say('takeoff-' + route.dest, { where: 'cabin' }); });
+    if (seq.phase === 'taxiOut') once('taxi', () => { say('Palubní rozhlas', lines.taxi, 6); if (route.via && route.from !== 'LGG') pa.say('takeoff-' + route.dest, { where: 'cabin' }); });
     if (seq.phase === 'climb' && !montage) {
       const ratio = Math.max((seq.m.y - seq.state.rwDep.y) / 900, seq.state.t / 70);
       deck.climb(dt, seq.m, o.sky, ratio);
@@ -286,6 +348,9 @@ export function createFlight(o) {
     trip = advance(trip, 'leave').trip;
     hud.pass(null);
     hud.guide(dest?.placeholder ? 'Letiště Pardubice' : route.toName, lines.welcomeTo(route, dest), lines.welcomeHelp(route, dest));
+    party = null;
+    people?.dispose();
+    people = null;
     done = 8;
     board.reset();
     // the hour the window ended on becomes the world's (solo; co-op keeps the shared clock)
@@ -298,6 +363,7 @@ export function createFlight(o) {
   function refresh() {
     const at = player.pos;
     const info=board.status(cabin,seq.phase,trip);
+    if (info && party && trip.state==='seated') info[0] += '   ·   ' + party.waiting;
     hud.cabin(info,cam.aimed,cabin.seated && cam.lookingDown);
     const showPass=route && !info && !['done','none','flying','arrived'].includes(trip.state);
     hud.pass(showPass?trip:null, route, phaseText(trip,seq.phase), desks.when());
@@ -307,7 +373,8 @@ export function createFlight(o) {
         : security.action(at,trip) || desks.action(at);
     }
     hud.action(action);
-    hud.offer(trip.state==='flying' && seq.phase!=='parked' && !arriving ? 'Přeskočit let' : '');
+    hud.offer(trip.state==='flying' && seq.phase!=='parked' && !arriving ? party?.offer ?? 'Přeskočit let'
+      : party && trip.state==='seated' && !party.state.group && board.ready && party.count>1 ? 'Odletět samostatně' : '');
     if (done > 0) return;
     if (info || montage || (storyBusy() && (trip.state === 'none' || trip.state === 'done'))) { hud.guide('', '', ''); return; }
     const inHall = world.airport?.concourse?.covered(at.x,at.z);
@@ -340,6 +407,26 @@ export function createFlight(o) {
 
   return {
     use, skip, update, resume,
+    packet() {
+      if (!party) return;
+      const fly = { ...party.state };
+      if (cabin.aboard() || board.walking) {
+        const {x,z,heading:h} = seq.m, dx=player.pos.x-x, dz=player.pos.z-z;
+        fly.pose = [+(dx*Math.cos(h)-dz*Math.sin(h)).toFixed(3),
+          +(dx*Math.sin(h)+dz*Math.cos(h)).toFixed(3), +(player.heading-h).toFixed(3), +cabin.seated];
+      }
+      return { fly };
+    },
+    anchor(uid, fly) {
+      const pose = fly?.pose;
+      if (!Array.isArray(pose) || !party?.includes(uid,fly) || pose.length !== 4 ||
+        !pose.every(Number.isFinite) || Math.abs(pose[0])>2 || Math.abs(pose[1])>20) return null;
+      // Match the crew mesh's drop onto the cushion, including bank and pitch.
+      const pos = passengerPoint.set(pose[0], AIRLINER.floorY-(pose[3]===1 ? .28 : 0), pose[1])
+        .applyQuaternion(plane.group.quaternion).add(plane.group.position);
+      return {x:pos.x, y:pos.y, z:pos.z, heading:seq.m.heading+pose[2], seated:pose[3]===1,
+        attitude:plane.group.quaternion, yaw:pose[2]};
+    },
     /** Seychelles: where the terminal's door toward the stand is (js/flight-life.js finds it). */
     setAirside(p) {
       if (!sezWay || sezWay.airside === p) return;
@@ -379,7 +466,7 @@ export function createFlight(o) {
     boardRows() { return desks.boardRows(seq.phase); },
     get home() { return homeId; },
     /** The desk's sale without its list (for a harness): `dir` a key of ROUTES. */
-    book(dir) { return desks.buy({ route: dir }); },
+    book(dir, shared = online()) { return desks.buy({ route: dir, shared }); },
     get schedule() { return desks.schedule; },
     dispose() {
       desks.close();

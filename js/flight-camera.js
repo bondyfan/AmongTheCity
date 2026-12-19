@@ -1,21 +1,21 @@
 import * as T from 'three';
 import { AIRLINER, seatAt, WINDOW } from './airliner-layout.js';
 
-const seat = seatAt(14, 'A'),
-  floor = AIRLINER.floorY;
-const clamp = T.MathUtils.clamp;
-const eye = new T.Vector3(seat.x, floor + 1.205, seat.z + 0.033);
-const target = new T.Vector3(seat.x, floor + 0.65, seat.z - 0.12);
-const buckle = target.clone().sub(eye).normalize();
-const down = Math.asin(buckle.y);
-const port = new T.Vector3(-1.686, floor + WINDOW.centreAbove + 0.012, seat.z - 0.021);
-// A second view forward of the wing keeps the coast clear of the engine.
-const starboard = new T.Vector3(1.686, port.y, seatAt(6, 'F').z);
-const look = new T.Quaternion(),
-  e = new T.Euler(0, 0, 0, 'YXZ'),
-  v = new T.Vector3();
+export function flightCamera(row = 14) {
+  const seat = seatAt(row, 'A'),
+    floor = AIRLINER.floorY;
+  const clamp = T.MathUtils.clamp;
+  const eye = new T.Vector3(seat.x, floor + 1.205, seat.z + 0.033);
+  const target = new T.Vector3(seat.x, floor + 0.65, seat.z - 0.12);
+  const buckle = target.clone().sub(eye).normalize();
+  const down = Math.asin(buckle.y);
+  const port = new T.Vector3(-1.686, floor + WINDOW.centreAbove + 0.012, seat.z - 0.021);
+  // A second view forward of the wing keeps the coast clear of the engine.
+  const starboard = new T.Vector3(1.686, port.y, seatAt(6, 'F').z);
+  const look = new T.Quaternion(),
+    e = new T.Euler(0, 0, 0, 'YXZ'),
+    v = new T.Vector3();
 
-export function flightCamera() {
   let mode = 'seat',
     yaw = 1.56,
     pitch = -0.12,

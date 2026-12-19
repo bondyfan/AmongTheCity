@@ -24,6 +24,12 @@ export const PRG = hall(-106659, -8364, 0.97575, {
   banks: [-36, 0, 36],
   seats: [-45, -23, 23, 45],
 });
+export const LGG = hall(-5205.9, -145896.4, Math.PI / 4, {
+  id: 'lgg', left: -58.8, right: 58.8, front: 0, back: -73.5, row: -23,
+  floor: 182.28, foundation: 182.1, ceiling: 12,
+  columns: [-54, -36, -18, 18, 36, 54], doors: [-36, 0, 36],
+  banks: [-36, 0, 36], seats: [-46, -26, -13, 13, 26, 46],
+});
 export const SEZ = hall(6792.19, -94325.83, -0.6166, {
   id: 'sez',
   left: -33,
@@ -45,8 +51,8 @@ export const SEZ = hall(6792.19, -94325.83, -0.6166, {
 // approaches are levelled with the same stamps on both threads.
 export function hallStamp(p) {
   const { left, right, back, front, floor, point } = p;
-  const z = p === PRG ? -54 : back - 6;
-  const start = p === PRG ? front + 4 : 1;
+  const z = p === PRG ? -54 : p === LGG ? -180 : back - 6;
+  const start = p === PRG ? front + 4 : p === LGG ? 10 : 1;
   return {
     closed: true,
     mode: 'set',
@@ -95,7 +101,7 @@ export function wings(p, ring) {
 export function hallSolids(p, ring, ground = p.foundation) {
   const offset = p.floor - ground;
   const { left, right, front, back, ceiling, row, point } = p;
-  const out = wings(p, ring).map((ring) => ({ ring, top: p === PRG ? 15.45 : 7.85, bot: 0 }));
+  const out = p === LGG ? [] : wings(p, ring).map((ring) => ({ ring, top: p === PRG ? 15.45 : 7.85, bot: 0 }));
   function box(a, b, d, e, top, bot = 0) {
     out.push({
       ring: [point(a, d), point(b, d), point(b, e), point(a, e)],
@@ -130,6 +136,13 @@ export function hallSolids(p, ring, ground = p.foundation) {
     for (const x of p.columns) {
       for (const v of [-4, -17]) box(x - 0.26, x + 0.26, v - 0.26, v + 0.26, 5);
     }
+  if (p === LGG) for (const x of p.doors) {
+    for (const s of [-1, 1]) {
+      const u = x + s * 2.12;
+      box(u - .07, u + .07, -2.7, 0, 3.2);
+      for (const dx of [3, 5]) box(x+s*dx-.1, x+s*dx+.1, 4.9, 5.1, .95);
+    }
+  }
   if (p === PRG) for (let x = -102; x < 137; x += 12) box(x - 0.21, x + 0.21, -8.21, -7.79, 5.3);
   if (p === SEZ) {
     for (const x of p.palms) box(x - 0.75, x + 0.75, -1.19, 0.31, 1);

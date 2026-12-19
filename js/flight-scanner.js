@@ -54,7 +54,7 @@ export function scanner(scene, plan, scan) {
     }
     kit.box(b, 1.47, 0, 0.99, 0.22, 1.69, blue);
     kit.box(x, 2.12, 0, 1.12, 0.19, 0.37, dark);
-    kit.sign(x + 1, 2.65, 0, 3.45, 0.55, 'SECURITY    /    KONTROLA', '#103757', '#fff', dir > 0 ? Math.PI : 0);
+    kit.sign(x + 1, 2.65, 0, 3.45, 0.55, plan.home === 'EBLG' ? 'SÛRETÉ   /   SECURITY' : 'SECURITY    /    KONTROLA', '#103757', '#fff', dir > 0 ? Math.PI : 0);
     kit.sign(
       b,
       1.48,
@@ -75,7 +75,7 @@ export function scanner(scene, plan, scan) {
       -0.62 * dir,
       0.53,
       0.36,
-      ['BAGGAGE', '  ↓  '],
+      [plan.home === 'EBLG' ? 'BAGAGES' : 'BAGGAGE', '  ↓  '],
       '#126673',
       '#fff',
       dir > 0 ? Math.PI : 0,

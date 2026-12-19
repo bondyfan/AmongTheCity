@@ -15,6 +15,7 @@
 import { RUNWAY, LINEUP, TAXI_OUT, TAXI_IN, EXIT_27, STAND } from './airport-plan.js';
 import { headingOf } from './flight-path.js';
 import { taxiNetwork, nearestNode, shortest } from './flight-taxiways.js';
+import { EBLG } from './flight-lgg.js';
 import { prague } from './flight-lkpr.js';
 
 const bearing = (deg) => -deg * Math.PI / 180; // compass bearing → heading (ARCHITECTURE.md)
@@ -116,6 +117,7 @@ export function seychelles(desc, roadsFn = null) {
  * `roadsNear(stand)` gives the mapped taxiways round a stand, as they stream in.
  */
 export function destinationOf(route, mahe = null, roadsNear = null) {
+  if (route.to === 'LGG') return { airport: EBLG, placeholder: false };
   if (route.to === 'PED') return { airport: LKPD, placeholder: false };
   if (route.to === 'PRG') return { airport: prague(roadsNear), placeholder: false };
   const sez = seychelles(mahe, roadsNear && mahe?.stand ? () => roadsNear(mahe.stand) : null);

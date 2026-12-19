@@ -4,8 +4,7 @@ import { screens } from './flight-screens.js';
 import { Bag, boxAt, cylAt } from './airliner-geom.js';
 import { AIRLINER as A, seatAt } from './airliner-layout.js';
 
-const seat = seatAt(14, 'A'),
-  floor = A.floorY;
+const floor = A.floorY;
 const silver = 0xb7c5d0,
   ink = 0x1b2c40,
   white = 0xf3f3ed,
@@ -48,8 +47,8 @@ function lap(group, locked) {
     box(x, 0.118, 0.008, 0.038, 0.003, 0.004, white);
   });
 }
-function meal(group) {
-  const m = kit(group, '14A • oběd', (box, cyl) => {
+function meal(group, seat) {
+  const m = kit(group, 'Oběd', (box, cyl) => {
     box(0, 0, 0, 0.413, 0.023, 0.276, 0xb2bfca);
     box(0, 0.021, 0, 0.387, 0.019, 0.25, ink);
     box(-0.052, 0.043, 0.018, 0.222, 0.035, 0.157, white);
@@ -134,15 +133,16 @@ export function cart(parent) {
   });
 }
 
-export function fittings(parent) {
+export function fittings(parent, row = 14) {
+  const seat = seatAt(row, 'A');
   const group = new T.Group();
   parent.add(group);
   const displays = screens(group);
   const belts = [lap(group, false), lap(group, true)],
-    tray = meal(group),
+    tray = meal(group, seat),
     door = lavatory(group);
   for (const b of belts) b.position.set(seat.x, floor + 0.545, seat.z - 0.12);
-  const legs = kit(group, '14A • klín', (box, cyl, b) => {
+  const legs = kit(group, 'Klín', (box, cyl, b) => {
     for (const s of [-1, 1]) {
       b.add(new T.SphereGeometry(1, 14, 9).scale(0.094, 0.082, 0.243).translate(s * 0.092, 0.04, -0.085), 0x304159);
       box(s * 0.092, -0.161, -0.276, 0.139, 0.371, 0.129, 0x283952);

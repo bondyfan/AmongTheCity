@@ -90,17 +90,17 @@ export function boardingQueue(parent) {
   };
 }
 
-export function cabinService(parent) {
+export function cabinService(parent, number = 14) {
   const trolley = cart(parent);
   const crew = [person(parent, 0, true), person(parent, 1, true)];
-  const row = seatAt(14, 'A').z;
+  const row = seatAt(number, 'A').z;
   let z = -14,
     walk = 0,
     hold = 0,
     served = false;
   return {
     update(dt, seated, returning, offer) {
-      // Service always remains on the forward side of 14A. On getting
+      // Service always remains on the forward side of the assigned seat. On getting
       // up there is a clear path to the lavatory, even mid-service.
       const prev = z;
       const back = returning || hold > 12;
