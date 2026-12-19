@@ -56,6 +56,7 @@ import { radioHud } from './radiohud.js';
 import { underBridgeY } from './roadlevels.js';
 import { makeDriverView, chaseRig } from './driving-view.js';
 import { initSettings, getSettings, shareWorld, climateSettings } from './settings.js';
+import { GameDisplay } from './gamedisplay.js';
 import { initOrtho } from './ortho.js';
 import { GROUND_DETAIL } from './groundglsl.js';
 import { Pedestrians } from './pedestrians.js';
@@ -178,9 +179,13 @@ import './batchflags.js';                                          // __batch: t
 const $id = (id) => document.getElementById(id);
 
 // ---------- renderer / scene ----------
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+// Ask hybrid laptops for the fast adapter. The browser has the final say.
+const renderer = new THREE.WebGLRenderer({ antialias: true, stencil: false, powerPreference: 'high-performance' });
+const display = new GameDisplay(renderer, $id('fps-meter'));
+function resizeDisplay() {
+  display.resize(window.innerWidth, window.innerHeight, window.devicePixelRatio, getSettings().resScale);
+}
+resizeDisplay();
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 setWordmarkRenderer(renderer);
@@ -197,7 +202,7 @@ scene.fog = new THREE.Fog(0xa8b8c8, 180, 900); // sky.js recolors/moves this
 const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 1400);
 
 window.addEventListener('resize', () => {
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  resizeDisplay();
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
 });
@@ -2909,56 +2914,6 @@ function fmtRoadDist(m) {
   return Math.round(m / 10) * 10 + ' m po silnici';
 }
 
-// ---------- FPS meter (Settings → Hra → Zobrazit FPS) ----------
-// Measured on the WALL CLOCK between frames, not on how long render() took:
-// the two differ a lot here, because streaming a chunk or rebuilding the
-// canopy costs time outside the draw call and a render-only figure would
-// happily read 200 FPS through a visible stutter. The 1 % low is the number
-// that actually correlates with "it feels smooth", so it is shown too.
-let _fpsLast = 0, _fpsAvg = 60, _fpsAcc = 0, _fpsFrames = 0;
-const _fpsHist = new Float32Array(120);
-let _fpsHi = 0;
-function tickFpsMeter(now) {
-  const el = $id('fps-meter');
-  if (!el) return;
-  if (!getSettings().showFps) {
-    if (!el.classList.contains('hidden')) el.classList.add('hidden');
-    _fpsLast = 0;
-    return;
-  }
-  el.classList.remove('hidden');
-  if (_fpsLast) {
-    const dtMs = now - _fpsLast;
-    // 250 ms is already four frames at 15 FPS: anything longer is a tab
-    // switch, a boot stall or the OS, not gameplay — and letting one such
-    // frame into the ring pinned the "1 % low" at 1 for two seconds.
-    if (dtMs > 0 && dtMs < 250) {
-      _fpsAvg += (1000 / dtMs - _fpsAvg) * 0.08;   // smooth, no jitter
-      _fpsHist[_fpsHi] = dtMs;
-      _fpsHi = (_fpsHi + 1) % _fpsHist.length;
-    }
-  }
-  _fpsLast = now;
-  _fpsAcc += 1; _fpsFrames += 1;
-  // repaint the DOM ~5x a second: a per-frame textContent write is itself a
-  // measurable cost in a meter whose whole job is not to lie about the cost
-  if (_fpsFrames % 12) return;
-  // 1 % low = the 99th-percentile FRAME TIME over the last ~2 s
-  let worst = 0, filled = 0;
-  for (let i = 0; i < _fpsHist.length; i++) {
-    if (_fpsHist[i] <= 0) continue;
-    filled++;
-    if (_fpsHist[i] > worst) worst = _fpsHist[i];
-  }
-  // only claim a 1 % low once the ring actually holds a second of history —
-  // before that the "worst frame" is just the newest frame
-  const low = filled > 60 && worst > 0 ? Math.round(1000 / worst) : 0;
-  const cls = _fpsAvg >= 50 ? '' : _fpsAvg >= 30 ? 'mid' : 'low';
-  el.innerHTML = `<b class="${cls}">${Math.round(_fpsAvg)}</b> FPS`
-    + `  ·  ${(1000 / Math.max(1, _fpsAvg)).toFixed(1)} ms`
-    + (low ? `  ·  1% low ${low}` : '');
-}
-
 // ---------- night lights ----------
 // Two real headlight cones ride the player's car and switch on with dusk, so
 // driving after dark actually lights the road ahead instead of relying on the
@@ -3413,7 +3368,7 @@ function applySettings(s, key) {
   setVolume(s.volume ?? 0.8);
   const music = $id('loading-music');
   if (music) music.volume = s.volume ?? 0.8;
-  renderer.setPixelRatio(s.resScale === 2 ? Math.min(window.devicePixelRatio, 2) : s.resScale);
+  resizeDisplay();
   if (world) world.viewChunks = s.viewChunks;
   // the ground's street-level detail is one shared uniform: no rebuild, no recompile
   GROUND_DETAIL.value = s.groundDetail === false ? 0 : 1;
@@ -3471,7 +3426,7 @@ function applySettings(s, key) {
     world.mats.ortho = wantOrtho;
     // the motorway sign atlas at half size on the low preset (or any profile
     // rendering under native resolution): 4.9 MB of GPU memory instead of 19.6
-    setMotorwayAtlasScale(world.mats.motorwayDeco, s.preset === 'low' || s.resScale < 1 ? 0.5 : 1);
+    setMotorwayAtlasScale(world.mats.motorwayDeco, s.preset === 'low' || s.resScale === 0.75 ? 0.5 : 1);
     // Facade textures are not a setting any more either — window rhythm IS
     // what tells a panelák from a warehouse, and the toggle only ever reached
     // the chunk meshes anyway, never the shells you actually stand in front
@@ -4134,13 +4089,13 @@ function tick(src) {
     // render ONCE per fire, after every sub-step — rendering inside the
     // sub-step loop turned a throttled hidden tab into 20 draws per second of
     // covered time and froze the main thread solid
-    const r0 = performance.now();
     // The post stack is why night lights read as LIGHT: bloom thresholds at
     // linear 1.0 ("brighter than white") and the lamp/headlight materials are
     // deliberately overbright (and toneMapped:false, so ACES can't squash them
     // back under the bar). Without this pass emissive is just a pale box.
     // God rays ride the same pass at dawn and dusk.
     const gs = getSettings();
+    display.frame(game.mode === 'play' && !document.hidden ? src : null, gs.showFps);
     // motion blur lives in the composite pass, so it needs the post path up —
     // without it in this test, switching bloom AND rays off silently killed the
     // blur too, with the toggle still reading "on"
@@ -4203,12 +4158,6 @@ function tick(src) {
       renderer.render(scene, camera);
     }
     fightHud?.update(camera, combat?.now ?? 0, !!combat?.stance);
-    if (window.__atc) {
-      const ms = performance.now() - r0;
-      window.__atc.frameMs += (ms - window.__atc.frameMs) * 0.1;
-      window.__atc.fps = Math.round(1000 / Math.max(1, ms));
-    }
-    tickFpsMeter(r0);
   } catch (err) {
     showFatal(err);
   }
@@ -5087,7 +5036,8 @@ window.__atc = {
   // the terminal, the airliner and the trip (js/flight-life.js)
   get airport() { return airport; },
   game, input, renderer, scene, camera, stepGame,
-  fps: 0, frameMs: 0,
+  get fps() { return display.fps; },
+  get frameMs() { return display.frameMs; },
   // `cabin` is the graft's live truth, not a copy of fpView: a harness can
   // assert the interior really came off after a wreck or an exit at speed
   cam: () => ({ camDist, camPitch, camYaw, fpView, fpPitch, near: camera.near,

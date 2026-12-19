@@ -231,6 +231,7 @@ body { font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif; user-sele
 
 /* ---- FPS meter (Settings → Hra → Zobrazit FPS) ---- */
 #fps-meter {
+  max-width: calc(100vw - 130px); overflow: hidden; text-overflow: ellipsis;
   position: fixed; top: 8px; left: 10px; z-index: 13; pointer-events: none;
   font: 600 12px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
   color: #cfe3ff; background: rgba(10,16,26,.55);

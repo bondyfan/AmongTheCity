@@ -14,6 +14,7 @@ import { NAME_RANGES } from './nametags.js';
 // traffic, the crowd and the police: fixed outside ?devmode (js/worldsettings.js)
 import { WORLD, WORLD_ROWS, worldValues, storedWorld, forStorage } from './worldsettings.js';
 import { SETTINGS_CSS } from './settingsstyle.js';
+import { AUTO_SCALE } from './gamedisplay.js';
 import { climateChoice } from './climate.js';
 import { resetDevTime } from './worldclock.js';
 import { makeDevDay } from './devday.js';
@@ -280,7 +281,7 @@ export function initSettings(apply) {
   gGrid.append(
     selectRow('preset', '⚡ Kvalita', [['low', 'Nízká (rychlá)'], ['medium', 'Střední'],
       ['high', 'Vysoká'], ['custom', 'Vlastní']], pickPreset),
-    selectRow('resScale', 'Rozlišení obrazu', [[0.75, 'Rychlé (0.75×)'],
+    selectRow('resScale', 'Rozlišení obrazu', [[AUTO_SCALE, 'Auto (60 FPS)'], [0.75, 'Rychlé (0.75×)'],
       [1, 'Normální (1×)'], [2, 'Nativní (ostré)']]),
     ...climateRows(),
     toggleRow('shadows', 'Stíny'),
@@ -316,7 +317,7 @@ export function initSettings(apply) {
   gPage.appendChild(gGrid);
   const hGrid = el('div', 'atc-set-grid');
   hGrid.append(
-    toggleRow('showFps', 'Zobrazit FPS'),
+    toggleRow('showFps', 'Zobrazit FPS, GPU a rozlišení'),
     toggleRow('mouseLook', 'Mouse look (kurzor v okně)'),
     // Co-op: the name over a friend's head, and how far away it survives. The
     // labels are distances in the world's own terms — 120 m is the far side of
@@ -332,6 +333,8 @@ export function initSettings(apply) {
     actionRow('Vzhled postavy', 'Změnit…', 'atc:look'),
   );
   hPage.appendChild(hGrid);
+  gPage.appendChild(el('p', 'atc-set-note', 'Auto při poklesu FPS zkusí snížit rozlišení až na 75 %. '
+    + 'Když to nepomůže, vrátí ostřejší obraz.'));
   gPage.appendChild(el('p', 'atc-set-note', '3D balkony a vchody fungují při každé kvalitě. '
     + 'Bez přednačítání se interiér načte až při příchodu ke dveřím.'));
   gPage.appendChild(el('p', 'atc-set-note', 'Změna pokročilé volby přepne kvalitu na '
