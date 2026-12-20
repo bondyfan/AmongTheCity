@@ -1,24 +1,74 @@
-// The loadout belongs to this play session. Times in game seconds.
+// Times in game seconds. Only purchases follow the career between sessions.
 export const ARMS = [
   null,
   { name: 'Pistole', label: 'P12', mag: 12, stock: 72, reload: 1.24, interval: .22, damage: 34, range: 75, kick: .029 },
   { name: 'Samopal', label: 'S30', mag: 30, stock: 150, reload: 1.83, interval: .096, damage: 25, range: 105, kick: .017, auto: true },
 ];
 
+// Strict slot ids and bounded ammo, including an empty magazine. A missing
+// field (old save) means no purchases, never the developer's full loadout.
+export function readPurchases(rows) {
+  const clean = [];
+  if (Array.isArray(rows)) for (const [slot, gun] of ARMS.entries()) {
+    if (!gun) continue;
+    const row = rows.find(r => r?.slot === slot);
+    if (row && Number.isInteger(row.rounds) && row.rounds >= 0 && row.rounds <= gun.mag
+        && Number.isInteger(row.reserve) && row.reserve >= 0 && row.reserve <= gun.stock)
+      clean.push({ slot, rounds: row.rounds, reserve: row.reserve });
+  }
+  return clean;
+}
+
 export class Armory {
-  constructor(onMechanism) {
+  constructor(onMechanism, sandbox = true) {
     this.onMechanism = onMechanism;
-    this.slot = 0;
-    this.refill();
-    this.cancel();
+    this.sandbox = sandbox;
+    this.restore([]);
   }
 
   get gun() { return ARMS[this.slot]; }
   get ammo() { return this.inventory[this.slot]; }
   get reloadPhase() { return this.reload > 0 ? 1-this.reload/this.gun.reload : 0; }
 
+  owns(slot) { return Number.isInteger(slot) && !!this.inventory[slot]; }
+
+  restore(rows) {
+    this.slot = 0;
+    this.cancel();
+    this.purchased = new Set();
+    this.inventory = ARMS.map(() => null);
+    if (this.sandbox) {
+      // Toggling solo free-play rules reuses the same career save.
+      // Keep paid purchases untouched while the loaned guns are active.
+      this.stored = readPurchases(rows);
+      ARMS.forEach((g, i) => { if (g) this.refillSlot(i); });
+      return;
+    }
+    for (const { slot, rounds, reserve } of readPurchases(rows)) {
+      this.inventory[slot] = { rounds, reserve };
+      this.purchased.add(slot);
+    }
+  }
+
+  snapshot() {
+    if (this.sandbox) return readPurchases(this.stored);
+    return Array.from(this.purchased, slot => ({ slot, ...this.inventory[slot] }));
+  }
+
+  purchase(slot, pay) {
+    if (!Number.isInteger(slot) || !ARMS[slot] || this.owns(slot) || this.paying) return false;
+    this.paying = true;
+    try {
+      if (!pay()) return false;
+      this.refillSlot(slot);
+      this.purchased.add(slot);
+      return true;
+    } finally { this.paying = false; }
+  }
+
   refill() {
-    this.inventory = ARMS.map(g => g && ({ rounds: g.mag, reserve: g.stock }));
+    // Hospital care replaces ammunition only for weapons already owned.
+    this.inventory.forEach((ammo, slot) => { if (ammo) this.refillSlot(slot); });
   }
 
   refillSlot(slot) {
@@ -38,7 +88,7 @@ export class Armory {
   }
 
   equip(slot, held) {
-    if (slot !== 0 && !ARMS[slot]) return;
+    if (slot !== 0 && !this.owns(slot)) return;
     this.cancel(held);
     this.slot = slot;
     this.draw = slot ? .24 : 0;

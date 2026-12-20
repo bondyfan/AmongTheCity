@@ -1,6 +1,7 @@
 import { actors, stepActor } from './npc-impact.js';
 import * as THREE from 'three';
 import { combatEvent } from './room-combat.js';
+import { relaxed } from './playrules.js';
 import { Armory } from './armory.js';
 import { Hands } from './handguns.js';
 import { ShotFx } from './shot-fx.js';
@@ -19,7 +20,7 @@ export class FootCombat {
     this.cars = cars;
     this.report = report;
     this.sounds = new WeaponSounds();
-    this.arms = new Armory((stage,gun) => this.sounds.mechanism(stage,gun));
+    this.arms = new Armory((stage,gun) => this.sounds.mechanism(stage,gun), relaxed);
     this.hands = new Hands();
     this.fx = new ShotFx(scene,world.interiors?.dust);
     this.hud = new WeaponHud();
@@ -38,7 +39,15 @@ export class FootCombat {
     return true;
   }
 
+  restoreWeapons(rows, player) {
+    this.pendingWeapon = null;
+    this.hands.hide();
+    this.arms.restore(rows);
+    player.aimLock = false;
+  }
+
   select(slot, player, input) {
+    if (slot && !this.arms.owns(slot)) return this.hud.feedback('P · Zavolej prodejci zbraní');
     if (slot === this.arms.slot) return;
     if (slot && !this.armed) this.pitch = -.048;
     this.hands.hide();
@@ -161,7 +170,8 @@ export class FootCombat {
       aim.y += r*Math.sin(t);
       aim.normalize();
     }
-    const {hit,dir,end} = shotPath(this.world,camera.position,aim,o,gun.range,this.cars(),combat.targets);
+    const targets = this.pvp ? [...combat.targets,this.pvp] : combat.targets;
+    const {hit,dir,end} = shotPath(this.world,camera.position,aim,o,gun.range,this.cars(),targets);
     this.stats.shots++;
     this.stats.last = hit && { kind:hit.kind, point:hit.point, distance:hit.distance };
     // Visuals may start at the actual barrel only while it is in front of
@@ -177,11 +187,16 @@ export class FootCombat {
     const start = local && local.distanceTo(o)<(hit?.distance ?? Infinity) ? local : muzzle;
     this.fx.fire(start,end,gun.auto,player.heading);
     const human = hit && (hit.kind === 'body' || hit.kind === 'head');
-    if (human) {
+    const peer = human && this.pvp && hit.source===this.pvp;
+    if (human && !peer) {
       const result = combat.bullet(hit,gun.damage,player);
       this.hud.feedback(result === 'down' ? 'Sražen' : hit.kind === 'head' ? 'Zásah hlavy' : 'Zásah','#ff8268');
-    } else if (hit) this.surface(hit,'bullet',gun.damage);
-    this.emit?.(combatEvent(a.slot,muzzle,end,hit,this.world.interiors?.modelAt?.(o.x,o.z)));
+    } else if (hit && !human) this.surface(hit,'bullet',gun.damage);
+    if (this.emit) {
+      const ev = combatEvent(a.slot,muzzle,end,peer ? null : hit,this.world.interiors?.modelAt?.(o.x,o.z));
+      if (peer) this.pvp.attach(ev,hit,o);
+      this.emit(ev);
+    }
     if (combat.now >= this.alertAt) {
       combat.peds?.panic(o.x,o.z,38);
       if (!human) this.report('strelba',o.x,o.z);

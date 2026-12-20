@@ -76,6 +76,7 @@ export class StoreWorld {
       cart: this.cart, bag: this.bag, order: this.order, panel: this.panel, wallet: this.d.wallet, wanted: this.d.wanted,
       vitals: this.d.vitals, toast: this.d.toast, hour: this.d.hour, time: this.d.time, makeCitizen: this.d.makeCitizen,
       cars: this.d.cars,
+      sales: () => this.sales,
       player: () => this.player, scene: this.scene, world: this.world,
       onCarrier: (kind, rec) => this._setCarrier(kind, rec),
       onPick: () => { this.carry?.setCount(this.cart.count()); this.reachT = 0.55; },
@@ -110,6 +111,7 @@ export class StoreWorld {
 
   // ---- streaming ---------------------------------------------------------
   _scan(x, z) {
+    this.sales?.scan(x,z);
     const idx = this.world.city.chunkIndex, terrain = this.world.terrain;
     const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK), cr = Math.ceil(SEE / CHUNK);
     const seen = new Set();
@@ -232,6 +234,8 @@ export class StoreWorld {
       // ---- the sliding door ----
       const dd = Math.hypot(px - rec.doorX, pz - rec.doorZ);
       let want = open && env.onFoot && dd < 4.2 ? 1 : 0;
+      if (!open && rec.chain.kind === 'showroom' && env.onFoot && dd < 4.2 &&
+          (inRing(rec.f.o, px, pz) || (rec.doorK > .5 && dd < 1))) want = 1;
       // a showroom's gate opens for a car too, and lets one that is inside out after hours
       if (rec.chain.kind === 'showroom' && env.car && dd < 9 && (open || inRing(rec.f.o, env.car.x, env.car.z))) want = 1;
       if (!want && this.peers?.size) for (const r of this.peers.values()) {
@@ -257,7 +261,7 @@ export class StoreWorld {
     }
     this.here = here;
     if (here && (env.onFoot || here.full.shop.driveHint)) hint = here.full.shop.hint(px, pz, env) || hint;
-    this._hint = hint;
+    this._hint = this.sales?.hint() || hint;
     this._carry(p, env);
     this._gesture(p, dt, env);
     watchDisplay(env.car, this.d);         // a display car driven off the premises: js/stores/showlayout.js
@@ -385,6 +389,7 @@ export class StoreWorld {
     if (this.panel.isOpen) { this.panel.close(); return; }
     this.panel.bag({
       bag: this.bag,
+      traders: this.traders,
       onEat: (id) => {
         const g = this.bag.eat(id);
         if (!g) return;
@@ -393,5 +398,5 @@ export class StoreWorld {
       },
     });
   }
-  dispose() { for (const rec of [...this.list]) this._drop(rec); this._setCarrier(null); }
+  dispose() { this.sales?.dispose(); for (const rec of [...this.list]) this._drop(rec); this._setCarrier(null); }
 }

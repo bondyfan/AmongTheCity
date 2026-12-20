@@ -18,7 +18,7 @@
 
 import * as wallet from './wallet.js';
 import * as fuel from './fuel.js';
-import { makeCarMesh } from './vehicles.js';
+import { makeCarMesh, carLabel } from './vehicles.js';
 import { restoreParts, repairParts } from './shot-car.js';
 import { carOffer, showroomOffer, repairCost, canisterCost, PRICE } from './prices.js';
 import { hash32 } from './jobgen.js';
@@ -87,11 +87,11 @@ export class Garage {
     // a car still on a showroom's premises is sold new, at the showroom's price (js/stores/showroom.js);
     // one that was driven off them is stolen goods and is priced, or refused, like any other car
     const show = !mine && car._show && !car._show.gone ? showroomOffer(car.kind, damage) : null;
-    const offer = mine ? null : show ?? carOffer(car.kind, this.seedOf(car), damage);
+    const offer = mine || car.rescue || car.story ? null : show ?? carOffer(car.kind, this.seedOf(car), damage);
     const stopped = Math.abs(car.speed ?? 0) < 0.5;
     return {
       car, mine, damage, offer,
-      name: (offer?.name ?? PRICE.cars.find((c) => c.kind === car.kind)?.name ?? 'Vozidlo'),
+      name: offer?.name ?? carLabel(car.kind),
       tradeIn: !mine && this.car ? this.tradeInValue() : 0,
       fuelPct: fuel.frac(car),
       repair: mine ? repairCost(car.damage ?? 0) : 0,
@@ -106,8 +106,30 @@ export class Garage {
   tradeInValue() {
     const c = this.car;
     if (!c) return 0;
-    const o = carOffer(c.kind, this.seedOf(c), Math.min(1, c.damage ?? 0));
+    const damage = Math.min(1, c.damage ?? 0);
+    const o = c.retail ? showroomOffer(c.kind, damage) : carOffer(c.kind, this.seedOf(c), damage);
     return o ? Math.round(o.price * TRADE_IN / 100) * 100 : 0;
+  }
+
+  // Only after a clear bay has been found. Reprice at confirmation and
+  // create the vehicle before paying so a failed placement costs nothing.
+  order(kind, color, look, spot, quoted) {
+    const offer = showroomOffer(kind);
+    if (!offer || !spot || ![spot.x, spot.z, spot.h].every(Number.isFinite)) return null;
+    const total = Math.max(0, offer.price - this.tradeInValue());
+    if (total !== quoted || !wallet.canPay(total)) return null;
+    const car = this.h.vehicles.add(kind, spot.x, spot.z, spot.h, color, look);
+    if (!car) return null;
+    if (!wallet.pay(total, 'auto')) {
+      this.h.vehicles.remove(car);
+      return null;
+    }
+    car.retail = true;
+    car.unlocked = true;
+    fuel.fill(car, Infinity);
+    this.h.parked.push(car);
+    this._adopt(car);
+    return car;
   }
 
   /** Pay and take ownership. False (and nothing changed) when it cannot be done. */
@@ -117,6 +139,7 @@ export class Garage {
     if (Math.abs(car.speed ?? 0) > 1) return false;          // not out of a moving car
     const total = Math.max(0, v.offer.price - v.tradeIn);
     if (!wallet.pay(total, 'auto')) return false;
+    if (car._show && !car._show.gone) car.retail = true;
     this._adopt(car);
     return true;
   }
@@ -129,7 +152,18 @@ export class Garage {
   // holding an owned car lets go of it and stays empty.
   _adopt(car) {
     car._lot = false;
-    if (this.car) this.car.owned = false;
+    if (car._show) car._show.gone = true;
+    const old = this.car;
+    if (old) {
+      old.owned = false;
+      // Only a private delivery is ours to collect. Public stalls, fleet
+      // cars and vehicles somebody is boarding retain their own lifecycle.
+      const i = old.retail ? this.h.parked.indexOf(old) : -1;
+      if (i >= 0 && !old.cid && old !== this.h.game.car && old !== this.h.player?.boarding?.veh) {
+        this.h.parked.splice(i, 1);
+        this.h.vehicles.remove(old);
+      }
+    }
     this.car = car;
     car.owned = true;
   }
@@ -159,6 +193,7 @@ export class Garage {
     const c = this.car;
     if (!c) return null;
     return { kind: c.kind, color: c.color, look: c.look ?? 0, x: c.x, z: c.z, h: c.heading, y: c.y,
+      ...(c.retail ? { retail: true } : {}),
       fuel: fuel.levelOf(c), damage: c.damage ?? 0, seed: this.seedOf(c),
       ...(c.flatTyres ? {flatTyres:c.flatTyres} : {}),
       ...(c.brokenLamps ? {brokenLamps:c.brokenLamps} : {}),
@@ -181,7 +216,7 @@ export class Garage {
     // car is in the way goes; its stall finds it gone and stays empty.
     for (let i = h.parked.length - 1; i >= 0; i--) {
       const c = h.parked[i];
-      if (!c._lot && !c._kerb) continue;
+      if (!c._lot && !c._kerb && !c._show) continue;
       if (!standsIn(s.x, s.z, c.x, c.z, c.heading, s.h)) continue;
       h.parked.splice(i, 1);
       h.vehicles.remove(c);
@@ -202,6 +237,7 @@ export class Garage {
     // nearest its y, and vehicles.add put it on the HIGHEST one (the overpass
     // over the D11 lane it was left in, the deck over a car park under it).
     if (Number.isFinite(s.y)) { car.y = s.y; car._grounded = false; }
+    if (s.retail) car.retail = true;
     car._buySeed = s.seed;
     restoreParts(car,s);
     car.damage = s.damage;

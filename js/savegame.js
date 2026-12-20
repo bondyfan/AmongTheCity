@@ -28,6 +28,8 @@
 import { cleanBuildings } from './building-changes.js';
 import { stops as storyStops } from './prologue-route.js';
 import { sanitizeLook } from './characters/appearance.js';
+import { readPurchases } from './armory.js';
+import { readLsd } from './prism/inventory.js';
 import { isPoint, PART_ONE_END } from './autosave.js';
 
 export const SAVE_KEY = 'atc-save';
@@ -77,6 +79,8 @@ export function blank() {
     // Which autosave point wrote this save ('mission', 'sleep'), or '' for a
     // new game and for a save from before the points existed.
     point: '',
+    guns: [],
+    lsd: 0,
     // Unused train tickets in the phone (js/tickets.js), kept with the money
     // they were bought for: how many of each kind.
     tickets: { os: 0, r: 0 },
@@ -107,6 +111,8 @@ function saneCar(c) {
   if (!p) return null;
   return {
     kind: str(c.kind, 24), color: fin(c.color, 0x8a9096) & 0xffffff,
+    ...(Number.isInteger(c.look) ? { look: c.look & 255 } : {}),
+    ...(c.retail === true ? { retail: true } : {}),
     x: p.x, z: p.z, h: p.h, ...(p.y !== undefined ? { y: p.y } : {}),
     fuel: c.fuel == null ? null : +pos(c.fuel, 500).toFixed(2),
     damage: +pos(c.damage, 1.2).toFixed(3),
@@ -170,6 +176,8 @@ export function sanitize(raw) {
       ? { stars: pos(s.owed.stars, 5) | 0 } : null,
     look: sanitizeLook(s.look),
     point: isPoint(s.point) ? s.point : '',
+    guns: readPurchases(s.guns),
+    lsd: readLsd(s.lsd),
     // 20 is the phone's own limit (js/tickets.js MAX_HELD)
     tickets: { os: pos(tix.os, 20) | 0, r: pos(tix.r, 20) | 0 },
   };

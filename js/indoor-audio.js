@@ -126,6 +126,8 @@ function terminal(airport, x, y, z) {
 
 export function indoorSound(world, x, y, z) {
   if (!world || !Number.isFinite(y)) return null;
+  const club = world.clubs?.roomSound(x,y,z);
+  if (club) return club;
   const shop = world.stores?.at(x, z);
   if (shop) {
     const floor = shop.base + shop.site.floor, lid = world.stores.lid(x, z);

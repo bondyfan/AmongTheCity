@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { FITTINGS, FOOT, MODULE } from './fixgeo.js';
 import { goodsTexture, cellOf, CELLS } from './goodstex.js';
 import { litMaterial, GLOW, ceilAt } from './shellfx.js';
+import { showBoards } from './showboards.js';
 import { DEPT_NAME } from './catalog.js';
 
 let _mat = null;
@@ -156,7 +157,8 @@ export function buildFixtures(site, layout, group) {
     lm.frustumCulled = false; lm.matrixAutoUpdate = false;
     group.add(lm); made.push(lm);
   }
-  const boards = layout.kind === 'market' ? deptBoards(site, layout, group) : null;
+  const boards = layout.kind === 'market' ? deptBoards(site, layout, group)
+    : layout.kind === 'showroom' ? showBoards(site,layout,group,yL) : null;
   return {
     colliders, shotBoxes, lightY: yL,
     dispose() {

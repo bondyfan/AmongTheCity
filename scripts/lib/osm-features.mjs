@@ -5,6 +5,7 @@ import { venueKind, venueName, joinVenues } from './venues.mjs';
 // round 5, real data (docs/TILE-FORMAT.md): tree species, kerb parking, roof
 // tags, the roof colour off the aerial photo, and the public transport routes
 import { treeExtras, parkingSides, roofTags } from './tagdata.mjs';
+import { sportTags } from '../../js/sports/tags.js';
 import { RoofPhoto } from './roofphoto.mjs';
 import { decodePNG } from './png.mjs';
 
@@ -517,16 +518,17 @@ function processAreas(els, select, keep, owns) {
     if (seen.has(k)) continue;
     seen.add(k);
     const eps = AREA_EPS[kind] ?? 1;
+    const sport = kind === 'pitch' ? sportTags(t) : null;
     if (el.type === 'way' && el.geometry) {
       const o = ring(el.geometry);
       if (closed(o) && Math.abs(area(o.slice(0, -1))) > 25 && owns(o[0]))
         out.push({ o: simplifyRing(o.slice(0, -1), eps), t: kind, s: surfaceOf(t) ?? undefined,
-          sp: SPORTS.test(t.sport ?? '') ? t.sport : undefined });
+          ...sport, sp: SPORTS.test(t.sport ?? '') ? t.sport : undefined });
     } else if (el.type === 'relation') {
       for (const poly of assembleRelation(el))
         if (Math.abs(area(poly.o)) > 25 && owns(poly.o[0]))
           out.push({
-            o: simplifyRing(poly.o, eps), t: kind, s: surfaceOf(t) ?? undefined,
+            ...sport, o: simplifyRing(poly.o, eps), t: kind, s: surfaceOf(t) ?? undefined,
             i: poly.i.length ? poly.i.map(r => simplifyRing(r, eps)) : undefined,
           });
     }
@@ -567,9 +569,8 @@ const islandKind = (t) => REGION === 'cz' ? null
 // the greenery that fills a traffic island and the middle of a roundabout. It
 // renders as low shrubs rather than lawn, which is what tells a kept planting
 // apart from a verge somebody mows.
-// what a pitch is FOR — every one of the 1 996 pitches renders as the same
-// green rectangle today, and the tag that tells tennis from football has been
-// sitting in the raw tiles the whole time
+// Keep sp for old consumers. New maps retain the leisure category even on relations.
+export const sportAreas = els => processAreas(els, isGreen, greenKind, () => true).filter(f=>f.t==='pitch');
 const SPORTS = /^(tennis|soccer|football|basketball|volleyball|beachvolleyball|athletics|handball|hockey|multi)$/;
 const greenKind = (t) => islandKind(t) ??
   (t.barrier === 'hedge' || t.natural === 'shrubbery' || t.landuse === 'flowerbed' ? 'bush'

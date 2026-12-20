@@ -109,6 +109,7 @@ export function ticketApp(host) {
   }
 
   function build(body) {
+    order = '';  // switching back from contacts creates a new list
     const where = el('div', 'atc-phone-where');
     place = el('strong');
     lines = el('div', 'ph-lines');

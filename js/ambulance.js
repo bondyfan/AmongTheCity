@@ -541,6 +541,9 @@ export class Ambulance {
     this.peds = opts.peds ?? null;
     this.say = opts.say;
     this.calls = new RescueDispatch(this);
+    // Player calls have their own clock and lifetime. NPC dispatch can
+    // neither exhaust these units nor recover them as civilian patients.
+    this.responses = new Set();
     this.focus = null;
     const h = opts.hospital ?? null;
     this.hx = Number.isFinite(h?.x) ? h.x : HOSPITAL_X;
@@ -607,6 +610,37 @@ export class Ambulance {
 
   request(p) { return this.calls.request(p); }
 
+  roadPoint(edge, s) {
+    const p = poseOn(edge,s,0);
+    const off = laneSide()*Math.min(TRAFFIC.laneOffsetK*(edge.road?.w ?? 6),TRAFFIC.laneOffsetMax);
+    const x = p.x-p.dz*off, z = p.z+p.dx*off;
+    return { x, z, y:this._roadY({edge,s,x,z}) };
+  }
+
+  respond(p, pose) {
+    const car = this._van(pose.x,pose.z,pose.heading);
+    if (!car) return null;
+    car.playerAid = true;
+    const u = { car, playerAid:true, onCall:true, job:{p}, mode:ROLLING };
+    this.responses.add(u);
+    this._beacons(car,true);
+    this._sync();
+    return u;
+  }
+
+  moveResponse(u, pose, dt) {
+    Object.assign(u,pose);
+    u.mode = pose.speed > 0 ? ROLLING : SCENE;
+    this._write(u,dt);
+  }
+
+  withdraw(u) {
+    if (!this.responses.delete(u)) return;
+    u.job = null;
+    this._drop(u);
+    this._sync();
+  }
+
   // Police and ejected drivers have their own short-lived records. Transfer
   // the existing citizen exactly once, after the fall, before the pool reuses it.
   recover(officers, drivers) {
@@ -645,6 +679,7 @@ export class Ambulance {
   }
 
   reserve(car, on) {
+    if (car.playerAid) return false;
     const u = this.units.find(r => r.car === car);
     if (!u) return false;
     u.boarding = on;
@@ -655,6 +690,7 @@ export class Ambulance {
   }
 
   steal(car) {
+    if (car.playerAid) return false;
     const u = this.units.find(r => r.car === car);
     if (!u) return false;
     this._yield(u);
@@ -762,6 +798,10 @@ export class Ambulance {
       const u = this._pool[i];
       if (u.mode === FREE) continue;
       if (u.car) this.cars.push(u.car);
+      this.units.push(u);
+    }
+    for (const u of this.responses) {
+      this.cars.push(u.car);
       this.units.push(u);
     }
   }
@@ -1226,6 +1266,11 @@ export class Ambulance {
       const d = dist(u.x - px, u.z - pz);
       if (d < nd) { nd = d; near = u; }
     }
+    for (const u of this.responses) {
+      if (u.mode !== ROLLING) continue;
+      const d = dist(u.x-px,u.z-pz);
+      if (d < nd) { nd=d; near=u; }
+    }
     if (!near) return;
     this._sirenAt = this._t + SIREN_GAP;
     // sfxAt() takes a playback rate now (the rate IS the difference between the
@@ -1616,6 +1661,7 @@ export class Ambulance {
    * is about to happen to the world would strand them anyway.
    */
   reset() {
+    for (const u of this.responses) this.withdraw(u);
     for (let i = 0; i < POOL_N; i++) this._drop(this._pool[i]);
     this.calls.reset();
     this.units.length = 0;

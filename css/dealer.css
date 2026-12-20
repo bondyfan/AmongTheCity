@@ -1,0 +1,62 @@
+.atc-contacts {
+  display:flex; flex-direction:column; align-items:center;
+  text-align:center; font: 15px/1.45 system-ui,sans-serif; color:#d5e4e6;
+  padding:clamp(8px,4vh,36px) 7px 10px;
+}
+.atc-contacts small {
+  color:#90dcca; font-size:11px; font-weight:700; letter-spacing:2px; text-transform:uppercase;
+}
+.dc-monogram {
+  display:grid; place-items:center; width:86px; height:86px; border-radius:50%;
+  margin:22px 0 12px; background:linear-gradient(145deg,#34786e,#184447);
+  border:1px solid #61a69c; font-size:38px; font-weight:300;
+}
+.atc-contacts strong { color:white; font-size:27px; letter-spacing:-.7px; }
+.atc-contacts button {
+  cursor:pointer; padding:13px 15px; border-radius:30px; border:0;
+  color:#fff; font: 650 15px system-ui,sans-serif; width:90%;
+}
+.atc-contacts button:hover { filter:brightness(1.13); }
+.atc-contacts .dc-dial { background:#65e8b3; color:#103e36; margin-top:32px; }
+.atc-contacts .dc-end { background:#bd4147; margin-top:26px; }
+.atc-contacts .dc-link { background:transparent; color:#bcd3de; font-size:14px; margin-top:5px; }
+.dc-note { margin-top:23px; border-radius:14px; padding:15px; background:#0b1c298f; text-align:left; font-size:14px; }
+.dc-note b { color:#ffd18c; display:block; margin-bottom:6px; }
+body.atc-at-van #hud { visibility:hidden; }
+.atc-pn-back.atc-trunk {
+  align-items:flex-end; padding:0 12px 4vh;
+  background:linear-gradient(transparent 62%,#09131bc7);
+}
+.atc-trunk .atc-pn {
+  width:min(580px,100%); background:rgba(13,25,33,.97); border:1px solid #526872;
+  font-family:system-ui,sans-serif; visibility:hidden;
+}
+.atc-trunk.dv-ready .atc-pn { visibility:visible; }
+.atc-trunk .atc-pn-head { padding:8px 14px; }
+.atc-trunk .atc-pn-head h2 { font-size:16px; }
+.atc-trunk .atc-pn-sub { color:#b6cec9; font-variant-numeric:tabular-nums; }
+.atc-trunk .atc-pn-body { padding:10px 14px 12px; }
+.dv-choices, .dv-controls, .dv-choices button { display:flex; align-items:center; justify-content:space-between; gap:9px; }
+.dv-choices button {
+  background:#1b2b35; color:white; border:1px solid #405461; border-radius:8px;
+  padding:12px; flex:1; font:600 14px system-ui,sans-serif; cursor:pointer;
+}
+.dv-choices button[aria-pressed=true] { border-color:#ffb558; background:#483726; color:#ffdfaa; }
+.dv-choices button:hover { border-color:white; }
+.dv-choices span { font-size:13px; font-weight:400; }
+.dv-controls { margin-top:10px; font-size:13px; color:#c1d0d5; }
+.dv-short { color:#ffc16a; }
+.dv-models {
+  position:fixed; display:flex; top:14%; height:43%; width:min(80vw,115vh);
+  left:50%; transform:translateX(-50%);
+}
+.dv-models button { cursor:pointer; background:none; border:none; width:65%; }
+.dv-models button:first-child { width:35%; }
+@media (max-width:560px), (max-height:560px) {
+  .dv-choices button { flex-direction:column; gap:1px; padding:5px; }
+  .atc-trunk .atc-pn { max-height:45vh; }
+  .atc-pn-back.atc-trunk { padding-bottom:1vh; }
+  .dv-models { top:18%; height:32%; }
+  .dv-controls { font-size:12px; }
+  .dv-controls button { padding:8px; }
+}

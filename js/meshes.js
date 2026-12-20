@@ -89,6 +89,7 @@ import { landmarkMaterial, landmarkNight } from './landmarksmat.js';
 import { farTemplate, FAR_BOUND_PAD, farBoundPad, treeSpec, treeMatrices, crownColor, mappedTree } from './treeshapes.js';
 import { farTreeMaterials } from './treeshader.js';
 import { treePitsInto } from './treepits.js';
+import { sportSurface, fieldGround, mow, trimTrees, sportsInto } from './sports/render.js';
 import { fitTree, TREE_BORDER } from './tree-clearance.js';
 import { riverLevelAt, isPooled, isCulvert } from './riverpools.js';
 import { quayPiece, balustradeInto, embankmentNear, QUAY_MIN } from './quaywall.js';
@@ -4391,7 +4392,7 @@ export function buildBuildingsMesh(city, cx, cz, mats) {
     if (f._home !== key) continue;
     // A landmark is modelled by hand (js/landmarks.js) and is the same model in
     // every tier: never hidden behind a shell, never dropped as small.
-    if (palacPart(f)) continue; // One streamed gallery spans three footprints.
+    if (f.musicHall || palacPart(f)) continue; // These have dedicated shells.
     const lm = landmarkOf(f);
     if (lm) {
       (lmBatch ??= new LandmarkBatch()).add(lm, f, mats.terrain ? groundFor(f, mats.terrain) : 0, mats.terrain ?? null, cell.roads,
@@ -6646,6 +6647,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
       if (!twin && !landmarkClear(t.x, t.z) && !inRailway(rails, platforms, t.x, t.z)) trees[keep++] = t;   // nor in a landmark's doorway
     }
     trees.length = keep;
+    trimTrees(trees, cell.green);
   }
   // the surface model's reading at a mapped tree: a street lime is as tall as
   // it was measured, not as tall as a dice roll (0 where there is no raster)
@@ -6672,7 +6674,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
       : COLORS.green[f.t] ?? (WOOD_TYPES.has(f.t) ? COLORS.green.wood : COLORS.green.grass));
     const polyKinds = [
       [cell.green, LAYER_Y.green, greenOf, surfOfGreen,
-        () => !orthoGround],
+        f => !f.point && (!orthoGround || !!sportSurface(f))],
       [cell.paved, LAYER_Y.paved,
         (f) => COLORS.paved[f.t] ?? COLORS.paved.plaza, surfOfPaved,
         (f) => !orthoGround || f.t === 'parking' || laidUnderPhoto(f)],
@@ -6721,10 +6723,14 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
       const drv = drvFor(fb);
       const nearRoad = drv.some(({ bb, hw }) =>
         !(fb[2] < bb[0] - hw || fb[0] > bb[2] + hw || fb[3] < bb[1] - hw || fb[1] > bb[3] + hw));
+      const field = sportSurface(f);
+      const fill = field ? shapePoly(f.o, f.i, .082, field[0], SURF[field[1]])
+        : shapePoly(f.o, f.i, y, pick(f), kind(f));
       const g = yield* clampUnderRoadsGen(
-        quayDrape(quayRefine(terrainTess(shapePoly(f.o, f.i, y, pick(f), kind(f)), nearRoad ? 3.5 : undefined)),
-          mats.terrain),
+        quayDrape(quayRefine(terrainTess(fill, f._sport ? 2.5 : nearRoad ? 3.5 : undefined)),
+          f._sport && field ? fieldGround(ground) : mats.terrain),
         drv, mats.terrain);
+      if (g && field) mow(g, f);
       if (g) flat.push(g);
     }
     const patches = [], batches = new Map();
@@ -6835,6 +6841,11 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
   // them too and they do not pop in at the full ring's edge (js/mwtall.js)
   if (!roadsOnly) motorwayTallInto(sink, cell, key, mats.terrain);
 
+  // A far goal can be over 175 m from the centre of its owner chunk.
+  // Keep the entire field visible while its solid posts are loaded.
+  const hexRGB = (hex) => { _c.setHex(hex); return [_c.r, _c.g, _c.b]; };
+  if (!shell && !roadsOnly) yield* sportsInto(sink, cell.green, key, ground, hexRGB, SURF.paint, group.userData);
+
   // Only short street details may follow this mark. Long ribbons, pylons,
   // noise barriers and bridges keep their full extent in the distance.
   const streetEnd = sink.mark() / 3;
@@ -6864,7 +6875,6 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
     }
     yield;
     // …and everything else a Czech street has standing on it (js/furniture.js)
-    const hexRGB = (hex) => { _c.setHex(hex); return [_c.r, _c.g, _c.b]; };
     const rndAt = (x, z, i) => rnd(Math.abs(Math.round(x * 7 + z * 13)) + i * 9176, i);
     if (MAHE && scatter && trees.length) {
       sink.at(SURF.concrete);

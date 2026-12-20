@@ -21,6 +21,9 @@ export const MARK_COLOR = {
   courier: '#ff9d5c',
   taxi: '#ffd21a',
   car: '#8fe3a0',
+  showroom: '#54e3d3',
+  club: '#ff84bc',
+  prism: '#f065ff',
   fuel: '#7fb6ff',
   goal: '#cfe0ff',
   airport: '#b9a4ff',
@@ -35,10 +38,34 @@ export function drawMark(g, kind, sx, sy, s) {
   // the pump's drop is the smallest shape here: a full-weight outline eats it
   g.lineWidth = Math.max(1, s * (kind === 'fuel' ? 0.18 : 0.3));
   g.beginPath();
-  if (kind === 'courier') {
+  if (kind === 'prism') {
+    for (let i=0; i<8; i++) {
+      const r=s*(i%2 ? .54 : 1.28), a=i*TAU/8;
+      g.lineTo(sx+Math.cos(a)*r, sy+Math.sin(a)*r);
+    }
+    g.closePath();
+  } else if (kind === 'club') {
+    g.save();
+    g.arc(sx, sy, s * 1.36, 0, TAU);
+    g.fill(); g.stroke();
+    g.fillStyle = DARK;
+    g.font = 'bold ' + s*2.35 + 'px Arial';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText('♫', sx, sy);
+    g.restore();
+    return;
+  } else if (kind === 'courier') {
     g.rect(sx - s * 0.85, sy - s * 0.85, s * 1.7, s * 1.7);
   } else if (kind === 'taxi') {
     g.arc(sx, sy, s, 0, TAU);
+  } else if (kind === 'showroom') {
+    g.moveTo(sx - s * 1.3, sy + s * 0.8);
+    g.lineTo(sx - s * 1.3, sy);
+    g.lineTo(sx - s * 0.65, sy - s);
+    g.lineTo(sx + s * 0.65, sy - s);
+    g.lineTo(sx + s * 1.3, sy);
+    g.lineTo(sx + s * 1.3, sy + s * 0.8);
+    g.closePath();
   } else if (kind === 'car') {
     // a little house-shaped pentagon: "this one is home"
     g.moveTo(sx, sy - s * 1.15);
@@ -62,7 +89,12 @@ export function drawMark(g, kind, sx, sy, s) {
   }
   g.fill();
   g.stroke();
-  if (kind === 'taxi' || kind === 'goal' || kind === 'story') {          // the dark eye: a marker, not a dot
+  if (kind === 'showroom') {
+    g.fillStyle = DARK;
+    g.fillRect(sx - s * 0.8, sy, s * 0.5, s * 0.4);
+    g.fillRect(sx + s * 0.3, sy, s * 0.5, s * 0.4);
+  }
+  if (kind === 'taxi' || kind === 'goal' || kind === 'story' || kind === 'prism') {
     g.beginPath();
     g.arc(sx, sy, s * 0.34, 0, TAU);
     g.fillStyle = DARK;

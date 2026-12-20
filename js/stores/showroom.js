@@ -1,6 +1,6 @@
 import { venueActor } from '../npc-impact.js';
 // ---- stores/showroom.js: a car showroom the player can walk into ----
-// Main thread. The inside of a maker's own store (js/stores/chains.js kind
+// Main thread. The inside of an Autosalon (js/stores/chains.js kind
 // 'showroom'): cars standing on the floor, a card by each, the advisers' desk.
 //
 // THE DISPLAY CARS are ordinary vehicles in main.js's `parked` list, left open:
@@ -22,6 +22,8 @@ import { hashK } from './site.js';
 import { FINISH, packLook } from '../carlook.js';
 import { archetypeAt } from '../people.js';
 import { PLAYER_SCALE } from '../config.js';
+import { standsIn } from '../parkinglots.js';
+import { fill } from '../fuel.js';
 import { showroomOffer, kc } from '../prices.js';
 
 const R_CAR = 3.4, R_SPEC = 1.3;
@@ -46,9 +48,11 @@ export class ShowShop {
   _park(st) {
     const C = this.d.cars;
     if (!C || TAKEN.has(st.id)) return;
+    if (C.parked.some(c => c.owned && standsIn(c.x,c.z,st.x,st.z,st.heading,c.heading))) return;
     // showroom paint: full gloss, not a speck on it
     const car = C.add(st.kind, st.x, st.z, st.heading, st.color, packLook(FINISH.GLOSS, 0, st.slot & 7, false));
     car.unlocked = true;                         // (js/carlocks.js) a display car is open
+    fill(car, Infinity);
     car._grounded = true;
     car._show = { o: this.rec.f.o, id: st.id, name: st.name, gone: false };
     C.parked.push(car);
@@ -76,13 +80,18 @@ export class ShowShop {
     return null;
   }
 
+  specName(x,z) {
+    const sp = this._nearSpec(x,z);
+    return sp && this.layout.stands[sp.slot].name;
+  }
+
   hint(x, z, env) {
     const drv = env?.car;
     if (drv?._show && !drv._show.gone && !drv.owned)
       return relaxed ? 'Vystavený vůz · B převzít zdarma' : 'Vystavený vůz · B koupit za ' + this._price(drv) + ' · když s ním odjedeš, jde po tobě policie';
     if (!env?.onFoot) return '';
-    const sp = this._nearSpec(x, z);
-    if (sp) return 'E · technické údaje';
+    const name = this.specName(x,z);
+    if (name) return 'E · nabídka vozů · ' + name;
     const e = this._nearCar(x, z);
     if (e) return 'E nasednout · ' + (e.car.owned ? '' : relaxed ? 'B převzít zdarma · ' : 'B koupit za ' + this._price(e.car) + ' · ') + e.st.name;
     return '';
@@ -95,7 +104,8 @@ export class ShowShop {
     const sp = this._nearSpec(x, z);
     if (!sp) return false;
     const st = this.layout.stands[sp.slot];
-    this.d.toast(st.name, { icon: '⚡', sub: st.spec + ' · ' + (relaxed ? 'zdarma' : kc(showroomOffer(st.kind)?.price ?? 0)) });
+    if (this.d.sales?.()?.open(st.kind)) return true;
+    this.d.toast(st.name, { icon: '🚗', sub: relaxed ? 'zdarma' : kc(showroomOffer(st.kind)?.price ?? 0) });
     return true;
   }
 
@@ -103,7 +113,7 @@ export class ShowShop {
     const open = isOpen(this.rec.chain, this.d.hour());
     if (inside && !this.greeted && open) {
       this.greeted = true;
-      this.d.toast('Tesla Centrum Praha', { icon: '⚡', sub: 'Do vystavených vozů si můžeš sednout.' });
+      this.d.toast('Autosalon', { icon: '🚗', sub: 'B · všechny vozy a barvy. Do vystavených aut můžeš nasednout.' });
     }
     // ---- the adviser behind the desk ----
     const st = this.layout.staff[0];

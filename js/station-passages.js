@@ -30,7 +30,7 @@ function cutMaterial(s, source) {
     const axis = 'vec2(' + s.c.toFixed(8) + ',' + s.s.toFixed(8) + ')';
     const n = (value) => value.toFixed(2);
     const check = s.flights
-      .map(({ span: r }) => `(u>${n(r.u0 - 0.01)} && u<${n(r.u1 + 0.01)} && v>${n(r.v0 - 0.01)} && v<${n(r.v1 + 0.01)})`)
+      .map(({ span: r, below }) => `(${below ? 'stationPoint.y<stationTop-'+n(below)+' && ' : ''}u>${n(r.u0 - 0.01)} && u<${n(r.u1 + 0.01)} && v>${n(r.v0 - 0.01)} && v<${n(r.v1 + 0.01)})`)
       .join(' || ');
     const box = s.under;
     shader.fragmentShader =
@@ -110,9 +110,12 @@ export class StationPassages {
     // only the chunks a stair mouth can lie in: within reach of the underground
     const x = (cx + 0.5) * chunk,
       z = (cz + 0.5) * chunk,
-      s = group && this.stations.find((st) => inRect(st.under, local(st, x, z).u, local(st, x, z).v, chunk * 1.5));
+      cut = this.world.clubs?.cut,
+      stair = cut && Math.abs(x-cut.x)<chunk/2+64 && Math.abs(z-cut.z)<chunk/2+64 ? cut : null,
+      s = group && (stair ?? this.stations.find((st) => inRect(st.under, local(st, x, z).u, local(st, x, z).v, chunk * 1.5)));
     if (!s) return;
     group.traverse((o) => {
+      if (stair && o.name === 'terraces') return;
       if (!o.isMesh || o.isInstancedMesh || !o.material || o.material.isShaderMaterial) return;
       o.material = Array.isArray(o.material)
         ? o.material.map((m) => cutMaterial(s, m))

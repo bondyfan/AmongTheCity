@@ -78,6 +78,7 @@ export function speakers({ ctx, dry }, media, rightHandDrive, trim) {
 
   let previous;
   return {
+    input,
     hasSignal() {
       meter.getFloatTimeDomainData(samples);
       return samples.some(v => Math.abs(v) > .001);

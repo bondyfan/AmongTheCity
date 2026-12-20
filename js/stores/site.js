@@ -11,16 +11,10 @@
 // the front; the origin is the middle of the footprint's box in those axes.
 
 import { entranceOf } from '../interiors.js';
+import { storeKey } from './showtags.js';
+export { storeKey };
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
-
-/** A stable integer for one store: its footprint's first corner, to the decimetre. */
-export function storeKey(f) {
-  const p = f.o[0];
-  let h = (Math.round(p[0] * 10) * 73856093) ^ (Math.round(p[1] * 10) * 19349663);
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  return (h ^ (h >>> 16)) >>> 0;
-}
 
 /** 0..1 from a store key and a salt, the same on every machine. */
 export function hashK(key, salt) {

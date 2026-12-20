@@ -218,7 +218,7 @@ export class CarRadio {
     else if (this.car && this.status !== 'parked' && this.status !== 'blocked') this.connect();
   }
 
-  frame(driving, inside, camera, pedestrian, direction, door) {
+  frame(driving, inside, camera, pedestrian, direction, door, room) {
     const source = this.car;
     if (!source || this.hidden) return;
     if ((driving && source !== driving) || source.mesh?.parent === null || source.mesh?.visible === false) {
@@ -227,6 +227,12 @@ export class CarRadio {
     }
     // Stop spending bandwidth out of earshot. Re-entering retunes to live.
     if (!driving && Math.hypot(source.x - pedestrian.x, source.z - pedestrian.z) >= RANGE) {
+      // The club still uses this decoded Evropa 2 feed. Silence the car
+      // speakers until the last listener releases it.
+      if (this.mix?.club) {
+        this.mix.place({ cabin: 0, outside: 0, cutoff: 1250, pan: 0 });
+        return;
+      }
       if (this.status !== 'parked') {
         this.release();
         this.status = 'parked';
@@ -242,7 +248,13 @@ export class CarRadio {
       this.cranking = cranking;
       this.setLevel();
     }
-    this.mix?.place(placement(source, driving, inside, driving ? camera : pedestrian, direction, door));
+    if (!this.mix) return;
+    const sound = placement(source, driving, inside, driving ? camera : pedestrian, direction, door);
+    if (!driving && room?.club) {
+      sound.outside *= room.gain;
+      sound.cutoff = Math.min(sound.cutoff, room.hz);
+    }
+    this.mix.place(sound);
   }
 
   stop(immediate = false) {

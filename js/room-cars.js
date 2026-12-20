@@ -29,7 +29,6 @@ export class RoomCars {
     this.swings=new Map();
     this.dirty=true;
     this.painted=new WeakMap();
-    this.seq=0;
     changes.register('park',(id,a)=>validId(id) && (a.length===0 ||
       (a.length===7 || a.length===8 && mask(a[7],1)) && kind(a[0]) &&
       mask(a[1],0xffffff) && mask(a[2],255) && a.slice(3).every(x=>scalar(x,1e6)) &&
@@ -85,8 +84,16 @@ export class RoomCars {
   }
   start(c) {
     if (c.owned || c.story || c.rescue) return;
-    c.cid=carId(c) || 'u:'+this.changes.net.uid+':'+(++this.seq);
+    // A previous login's cars may still be parked in this room when the
+    // same account reconnects, even before its first snapshot arrives.
+    c.cid=carId(c) || 'u:'+crypto.getRandomValues(new Uint32Array(3)).join('-');
     this.reserve(c.cid);
+  }
+  spawn(c) {
+    // A dev car exists before anyone takes the wheel. Publish its actual
+    // paint, trim and ground position through the normal parked-car record.
+    this.start(c);
+    this.park(c);
   }
   drive(uid,v,proxy) {
     if (!validId(v.cid) || !proxy) return;

@@ -309,7 +309,10 @@ test('every train is wired to the tickets, the phone has a key, and nothing says
   assert.ok(!/_paid/.test(main), 'the charge at the express door is gone');
   assert.match(main, /tickets\.update\(dt, trains\.riding, \(\) => trains\.alight\(\)\)/);
   assert.match(main, /input\.onKey\('KeyL'/);
-  assert.match(fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8'), /<b>L<\/b> mobil/);
+  assert.match(main, /input\.onKey\('KeyP'/);
+  const controls = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(controls, /<b>L<\/b> jízdenky/);
+  assert.match(controls, /<b>P<\/b> mobil/);
   for (const f of ['tickets.js', 'phone.js', 'phone-tickets.js']) {
     assert.ok(!fs.readFileSync(new URL('../js/' + f, import.meta.url), 'utf8').includes(String.fromCharCode(0x2014)), f);
   }

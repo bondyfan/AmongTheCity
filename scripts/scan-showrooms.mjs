@@ -1,0 +1,141 @@
+// Scan the shipped game map. No network, tile edits or game build.
+// node scripts/scan-showrooms.mjs [--write] from the repository root.
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import { showroomTerrain } from './showroom-terrain.mjs';
+import { _setRegionForTest } from '../js/regions.js';
+import { decodeMap } from '../js/mapcodec.js';
+import { handoverSpot } from '../js/stores/showdelivery.js';
+import { footprintClear } from '../js/parkspot.js';
+import { chainById, standalone } from '../js/stores/chains.js';
+import { sellsCars } from '../js/stores/showtags.js';
+import { storeKey, inRing, makeSite } from '../js/stores/site.js';
+import { pickShowFront, ringDist, showLayout } from '../js/stores/showlayout.js';
+
+const chain = chainById('autosalon');
+const root = 'public/data/regions/';
+const fmt = n => Math.round(n * 10) / 10;
+const results = {};
+const near = (a,b) => Math.hypot(a[0]-b[0], a[1]-b[1]);
+
+// Limit the obstacle checks to the immediate surroundings of each sale.
+function surroundings(t, [x,z], range) {
+  const local = ([a,b]) => Math.abs(a-x) < range && Math.abs(b-z) < range;
+  const cell = {};
+  for (const layer of ['buildings','water','barriers','roads','rails','trees','furniture','signs']) {
+    cell[layer] = (t[layer] ?? []).filter(f => {
+      const p = f.o ?? f.p ?? f;
+      return Array.isArray(p[0]) ? p.some(local) : local(p);
+    });
+  }
+  return { ...cell, chunkIndex: { get: () => cell, has: () => true }, pois: t.pois };
+}
+
+function location(t, f, terrain, verify = false) {
+  const city = surroundings(t, f.o?.[0] ?? f.p, 100 + (f.o ? Math.max(...f.o.map(p => near(p, f.o[0]))) : 0));
+  const fences = city.barriers.filter(b => b.p?.length >= 4 && near(b.p[0],b.p.at(-1)) < .2);
+  const outside = (x,z) => !fences.some(b => inRing(b.p,x,z));
+  const clear = (x,z) => terrain.ready(fmt(x),fmt(z)) && outside(x,z) && footprintClear(city,x,z,0,1,1,{rails:true,paths:false})
+    && (!verify || bay(city,f,point(x,z),terrain));
+  const point = (x,z) => f.o ? [fmt(x),fmt(z),storeKey(f)] : [fmt(x),fmt(z)];
+  // Above a two-metre fall the shop's foundation can no longer keep
+  // the tiled floor above the hillside. Retain the original building.
+  const span = f.o && terrain.underRing(f.o);
+  if (!verify && f.o && span.hi-span.lo <= 2.05 && standalone(f,chain)) {
+    const front = pickShowFront(f,chain,{ buildings:city.buildings, clearExit(site) {
+      // Clear space from the gate to the first several metres of road.
+      const [x,z] = site.dw(0,3.8);
+      return terrain.ready(x,z) && outside(x,z) && footprintClear(city,x,z,Math.atan2(site.nx,site.nz),6.6,2.6,{lanes:false,rails:true})
+        && showLayout(site).stands.length > 0;
+    }});
+    if (front >= 0) {
+      const s = makeSite(f,chain,front);
+      return [...s.dw(0,1.8).map(fmt),storeKey(f),front];
+    }
+  }
+  // Existing frontage for mixed-use or too small buildings. A standalone
+  // sales point on an open lot can also have no footprint at all.
+  const ring = f.o ?? city.buildings.find(b => b.o && inRing(b.o,...f.p))?.o;
+  const edges = (ring ?? []).map((a,i) => {
+    const b = ring[(i+1)%ring.length], len = near(a,b) || 1;
+    return { x:(a[0]+b[0])/2, z:(a[1]+b[1])/2, dx:(b[1]-a[1])/len, dz:(a[0]-b[0])/len, len };
+  }).sort((a,b) => b.len-a.len);
+  if (f.p && clear(...f.p)) return point(...f.p);
+  for (const r of (verify ? [6,10,16,24,3] : [1.6,2.8,4,6])) for (const e of edges) for (const sign of [-1,1]) {
+    const x=e.x+sign*r*e.dx, z=e.z+sign*r*e.dz;
+    if (clear(x,z)) return point(x,z);
+  }
+  const [x,z] = f.p ?? f.o[0];
+  for (let r=verify?6:1;r<160;r+=verify?5:2) for (let i=0;i<24;i++) {
+    const a=x+r*Math.sin(i*Math.PI/12), b=z+r*Math.cos(i*Math.PI/12);
+    if (clear(a,b)) return point(a,b);
+  }
+  throw Error('No accessible point near '+[x,z]);
+}
+
+// Survey the static map with the actual parking and door checks.
+// The game also checks the live surface, trees, vehicles and other players.
+function bay(city,f,row,terrain) {
+  const [x,z,key,front]=row;
+  const list=[];
+  if (front!=null) {
+    const site=makeSite(f,chain,front);
+    list.push({key,site,doorX:site.door.x,doorZ:site.door.z});
+  }
+  const walkY=(x,z)=>terrain.heightAt(x,z);
+  const world={city,terrain,stores:{list},walkY,surfaceY:(x,z)=>({y:walkY(x,z)})};
+  const h={world,vehicles:{cars:[]},player:{pos:{x,z},heading:0}};
+  return handoverSpot(h,{x,z,key});
+}
+
+function survey(t,f,terrain) {
+  const row = location(t,f,terrain);
+  if (bay(surroundings(t,row,80),f,row,terrain)) return row;
+  const alternate = location(t,f,terrain,true);
+  console.log('Moved for delivery',row,alternate);
+  return alternate;
+}
+
+for (const region of readdirSync(root).sort()) {
+  _setRegionForTest(region);
+  const terrain = showroomTerrain(root,region);
+  const dir = root+region+'/tiles/';
+  const buildings=[], venues=[];
+  let raw=0;
+  for (const file of readdirSync(dir).sort()) {
+    if (!/\.(atc|json)$/.test(file)) continue;
+    const bytes=readFileSync(dir+file);
+    const t=file.endsWith('.atc') ? decodeMap(gunzipSync(bytes)) : JSON.parse(bytes);
+    for (const f of t.buildings ?? []) {
+      if (process.env.SHOW_SAMPLES && f.u?.includes(';') && f.u.split(';').includes('car')) console.log(f.u, f.n);
+      if (f.u!=='car') continue;
+      raw++;
+      if (sellsCars(f)) buildings.push({f,row:survey(t,f,terrain)});
+    }
+    for (const f of t.venues ?? []) {
+      if (f.t!=='car') continue;
+      raw++;
+      if (sellsCars(f,f.t)) venues.push({f,row:survey(t,f,terrain)});
+    }
+  }
+  // A sales floor can have several brands at different points inside.
+  // Compare across tile boundaries too. Keep distinct neighbouring lots.
+  const unique=[];
+  for (const {f,row} of [...buildings,...venues]) {
+    if (f.p && buildings.some(({f:b}) => inRing(b.o,...f.p)
+        || ringDist(b.o,...f.p) < (f.n && b.n===f.n ? 12 : 2))) continue;
+    if (unique.some(q=>near(q,row)<5)) continue;
+    unique.push(row);
+  }
+  results[region]=unique;
+  console.log(region, {raw,excluded:raw-buildings.length-venues.length,duplicates:buildings.length+venues.length-unique.length,
+    stores:unique.length,halls:unique.filter(row=>row.length===4).length,points:unique.filter(row=>row.length===2).length});
+  if (process.env.SHOW_SAMPLES) for (const {f,row} of [...buildings,...venues])
+    if (/Olfin|TRENDCARS|BARTH|Tesla Prague|Freds Garage|^Autobazar$/.test(f.n)) console.log(f.n,row);
+}
+
+const file='js/stores/showplaces-data.js';
+const code='// scripts/scan-showrooms.mjs. Rows: x, z, optional building key, optional gate edge.\nexport default {\n'+
+  Object.entries(results).map(([id,rows])=>'  '+JSON.stringify(id)+': [\n'+rows.map(r=>'    '+JSON.stringify(r)+',').join('\n')+'\n  ],').join('\n')+'\n};\n';
+if (process.argv.includes('--write')) writeFileSync(file,code);
+else if (readFileSync(file,'utf8')!==code) throw Error('Showroom coordinates changed');

@@ -71,7 +71,7 @@ export class JobBoard {
     for (const j of offers) if (!active || j.id !== active.id) body.appendChild(row(j, cb));
     const note = el('p', 'atc-pn-note');
     // trusted markup: key names only
-    note.innerHTML = '<kbd>J</kbd> zakázky · <kbd>P</kbd> přehled a úspěchy · <kbd>B</kbd> koupit nebo opravit auto · '
+    note.innerHTML = '<kbd>J</kbd> zakázky · <kbd>G</kbd> přehled a úspěchy · <kbd>B</kbd> koupit nebo opravit auto · '
       + 'u restaurace <kbd>E</kbd> jídlo · u pumpy drž <kbd>F</kbd>';
     body.appendChild(note);
     if (!this.panel.isOpen) { this.panel.open(); this._onOpen?.(); }

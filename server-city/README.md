@@ -83,8 +83,26 @@ screenshots. The suffixes `0` and `1` identify Marek and Pavel. Setting
   by 120 ms. It checks a late join during a drive, doors, both directions
   of fire, spatial sound, glass damage, a fresh login, a change of driver,
   damage to a driven car, both exit orders and a disconnect.
+* `MP_PVP=1 MP_START_SECONDS=30402606` uses the same 120 ms delay. It checks
+  pistol and SMG fire, a miss, ammunition, armour, the driver's side window,
+  a fatal shot each way, replay after revival and region and world isolation.
+  Run `node --test tests/room-pvp.test.mjs` for additional cover, range,
+  delayed delivery and three-hit building window checks.
+* `MP_AID=1 MP_START_SECONDS=30402606` checks waiting, H at 10 m and
+  10.001 m, a caller leaving and returning, the ambulance's approach and
+  both medics, a pedestrian call and hospital respawn. The clock runs in
+  real time with a fixed dispatch draw to leave time for the second login.
+  Use `MP_AID=resume` to reload the patient in the realistic world and
+  check the original ETA, on-site revival and single hospital fee after
+  pressing H twice on a second fall.
+  Run `node --test tests/room-aid.test.mjs` for the 30 and 70 s endpoints,
+  patient reconnect, competing calls and H during treatment.
 * `MP_CAR_RIDE=1 MP_START_SECONDS=30402606` watches the handover one
   frame at a time and measures engine and radio audio in both contexts.
+* `MP_DEV_CAR=1 MP_START_SECONDS=30402606` clicks Spawnout in Marek's
+  Dev tab. Pavel plays without Dev Mode and receives messages 120 ms late.
+  Check the unoccupied car, Marek's fresh login and second spawn, then
+  Pavel taking the first car, driving it and getting out.
 * `MP_PUBLIC=1 MP_START_SECONDS=30402606` checks a pedestrian, a bicycle,
   panel house doors, lift destination, NPC boats and boarding at the river.
 * `MP_INSIDE=1 MP_START_SECONDS=30402606` operates a real panel house from
@@ -107,6 +125,13 @@ Clients share changes through the existing event relay. A new client requests
 up to 512 current records from an active peer in its region. After the last
 peer leaves, no server copy of these records remains. Shot effects, speech
 and door animation are transient. Test personal saves separately.
+
+Player hits travel with the existing `shot` event. Both clients must publish
+a current `pvp` pose timestamp. The shooter traces the drawn avatar, and the
+target checks the sender, weapon, range, pose history and local cover before
+applying damage. A directed `pvp-hit` confirms it to the shooter. The relay
+stamps identities and isolates worlds. It does not simulate shots or enforce
+ammunition. Older clients still play shot effects without taking damage.
 
 ### Time and season votes
 

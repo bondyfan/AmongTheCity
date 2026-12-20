@@ -13,7 +13,7 @@ const base = process.env.VITE_ORIGIN || 'http://127.0.0.1:5180';
 const output = process.env.MP_REPORT || mkdtempSync(join(tmpdir(), 'atc-rooms-'));
 assert.equal(new URL(base).hostname, '127.0.0.1');
 
-test('two independent game clients with signed test accounts', { timeout: process.env.MP_FLIGHT || process.env.MP_DAY ? 600000 : 270000 }, async t => {
+test('two independent game clients with signed test accounts', { timeout: process.env.MP_FLIGHT || process.env.MP_DAY || process.env.MP_SHOWROOM ? 600000 : 270000 }, async t => {
   const keys = await generateKeyPair('RS256');
   const audience = 'atc-test.apps.googleusercontent.com';
   const w = await startWorker({ GOOGLE_CLIENT_ID: audience, LOCAL_OAUTH_JWK: JSON.stringify(await exportJWK(keys.publicKey)),
@@ -26,6 +26,7 @@ test('two independent game clients with signed test accounts', { timeout: proces
   async function run(name, world, city, make = true) {
     const p = await browser.newPage({ viewport: { width: 1050, height: 680 } });
     p.setDefaultTimeout(30000);
+    if (process.env.MP_SHOWROOM) p.setDefaultNavigationTimeout(145000);
     if (process.env.MP_SYNC || process.env.MP_INSIDE) await p.addInitScript(inside=>{
       window.played=[];
       window.panning=[];
@@ -60,7 +61,7 @@ test('two independent game clients with signed test accounts', { timeout: proces
         return start.apply(this,args);
       };
     },!!process.env.MP_INSIDE);
-    if ((process.env.MP_SYNC || process.env.MP_INSIDE || process.env.MP_VENUES) && name==='Pavel') await p.addInitScript(()=>{
+    if ((process.env.MP_SYNC || process.env.MP_INSIDE || process.env.MP_VENUES || process.env.MP_DEV_CAR || process.env.MP_PVP) && name==='Pavel') await p.addInitScript(()=>{
       // Delay inbound messages in order, including the clock round trips.
       window.WebSocket=class extends WebSocket {
         set onmessage(fn) {
@@ -104,7 +105,7 @@ test('two independent game clients with signed test accounts', { timeout: proces
       body:'window.google={accounts:{id:{initialize(o){this.cb=o.callback},renderButton(b){const e=document.createElement("button");e.textContent="Test Google";e.onclick=()=>this.cb({credential:'+JSON.stringify(jwt)+'});b.append(e)}}}}' }));
     await p.addInitScript(volume=>localStorage.setItem('atc-settings',JSON.stringify({preset:'low',volume,mouseLook:false,v:2})),process.env.MP_CAR_RIDE || process.env.MP_SYNC ? .8 : 0);
     try {
-      await p.goto(process.env.MP_DAY && name === 'Marek' ? base + '/?devmode' : base,{ waitUntil:'domcontentloaded' });
+      await p.goto((process.env.MP_DAY || process.env.MP_DEV_CAR) && name === 'Marek' ? base + '/?devmode' : base,{ waitUntil:'domcontentloaded' });
       await p.locator('.atc-multi').click();
       await p.getByText('Test Google').click();
       if (make) {
@@ -144,6 +145,25 @@ test('two independent game clients with signed test accounts', { timeout: proces
       await p.screenshot({path:join(output,'failure.jpg')}); throw e;
     }
   }
+  if (process.env.MP_SHOWROOM) {
+    const { showroomRoom } = await import('../../../tests/showroom-room.mjs');
+    await showroomRoom(await run('Marek','realistic','Pardubice'),await run('Pavel','realistic','Pardubice'),output);
+    assert.deepEqual(errors,[]);
+    return;
+  }
+  if (process.env.MP_AID==='resume') {
+    const patient=await run('Marek','realistic','Pardubice');
+    const helper=await run('Pavel','realistic','Pardubice');
+    await (await import('./aid-game.mjs')).resumePatient(patient,helper,output);
+    assert.deepEqual(errors,[]);
+    return;
+  }
+  if (process.env.MP_DEALER) {
+    const { together } = await import('../../../tests/dealer-room.mjs');
+    await together(await run('Marek','realistic','Pardubice'),await run('Pavel','realistic','Pardubice'),output);
+    assert.deepEqual(errors,[]);
+    return;
+  }
   const a=await run('Marek','relaxed','Pardubice');
   await sleep(2200);
   const sync = process.env.MP_SYNC && await import('./sync-game.mjs');
@@ -151,6 +171,21 @@ test('two independent game clients with signed test accounts', { timeout: proces
   const b=await run('Pavel','relaxed','Pardubice');
   const pair=[a,b];
   await Promise.all(pair.map(p=>p.waitForFunction(()=>__atc.net.remotes.size===1)));
+  if (process.env.MP_AID) {
+    await (await import('./aid-game.mjs')).aid(pair,output,()=>run('Pavel','relaxed','Pardubice',false));
+    assert.deepEqual(errors,[]);
+    return;
+  }
+  if (process.env.MP_PVP) {
+    await (await import('./pvp-game.mjs')).pvp(pair,output,world=>run('Pavel',world,'Pardubice',false));
+    assert.deepEqual(errors,[]);
+    return;
+  }
+  if (process.env.MP_DEV_CAR) {
+    await (await import('./dev-car-game.mjs')).devCar(pair,output,name=>run(name,'relaxed','Pardubice',false));
+    assert.deepEqual(errors,[]);
+    return;
+  }
   if (process.env.MP_VENUES) {
     await (await import('./venues-game.mjs')).venues(pair,output);
     assert.deepEqual(errors,[]);

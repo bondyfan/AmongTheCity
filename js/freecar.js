@@ -25,10 +25,11 @@ function level(terrain, x, z, h) {
 // Prefer the driver's door facing the player, in view and within E range.
 // A pedestrian square can have paths across it. Never relax the road,
 // wall, water, rail or obstacle checks to make the search succeed.
-export function loanSpot(world, at, cars) {
+export function loanSpot(world, at, cars, accept = null) {
   const { city, terrain, poles } = world;
+  const left = region().drive === 'left';
   const nearby = [];
-  const levelAt = MAHE && world.surfaceY ?
+  const levelAt = left && world.surfaceY ?
     {heightAt:(x,z)=>world.surfaceY(x,z,terrain?.heightAt(x,z)).y} : null;
   for (const c of cars) {
     if (Math.hypot(c.x - at.x, c.z - at.z) < 55) nearby.push(c);
@@ -39,10 +40,10 @@ export function loanSpot(world, at, cars) {
       const x = at.x + Math.cos(h) * r, z = at.z - Math.sin(h) * r;
       if (nearby.some(c => Math.hypot(c.x - x, c.z - z) < 3 + (c.len ?? 5) / 2)) continue;
       if (poles?.near(x, z, 2.9).length) continue;
-      if (MAHE && world.trunksNear?.(x,z,2.85,undefined,[])) continue;
+      if (left && world.trunksNear?.(x,z,2.85,undefined,[])) continue;
       for (const turn of (r < 4 ? straight : turns)) {
-        const facing = h + turn + (MAHE ? Math.PI : 0);
-        if (MAHE && (terrain?.heightAt?.(x,z) < .95 ||
+        const facing = h + turn + (left ? Math.PI : 0);
+        if (left && (terrain?.heightAt?.(x,z) < .95 ||
           (world.footing && !level(world.footing,x,z,facing)) ||
           (levelAt && (!level(levelAt,x,z,facing) ||
             Math.abs(levelAt.heightAt(x,z)-world.walkY(x,z)) > .24)))) continue;
@@ -50,8 +51,9 @@ export function loanSpot(world, at, cars) {
         if (!footprintClear(city, x, z, facing, 5, 2.2, opts)) continue;
         // Room to open the driver's door and to pull forward out of the bay.
         const s = Math.sin(facing), c = Math.cos(facing);
-        if (!footprintClear(city, x - (MAHE ? -1 : 1) * 1.65 * c, z + (MAHE ? -1 : 1) * 1.65 * s, facing, 1, 0.85, { lanes: false })) continue;
+        if (!footprintClear(city, x - (left ? -1 : 1) * 1.65 * c, z + (left ? -1 : 1) * 1.65 * s, facing, 1, 0.85, { lanes: false })) continue;
         if (!footprintClear(city, x - 3.3 * s, z - 3.3 * c, facing, 1.8, 1.95, { lanes: false })) continue;
+        if (accept && !accept(x, z, facing)) continue;
         return { x, z, h: facing };
       }
     }

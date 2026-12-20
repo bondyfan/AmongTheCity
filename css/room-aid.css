@@ -1,0 +1,36 @@
+#room-aid {
+  position: fixed;
+  z-index: 31;
+  bottom: max(4vh, 16px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(360px, 85vw);
+  box-sizing: border-box;
+  padding: 13px 22px;
+  pointer-events: none;
+  border-radius: 9px;
+  border-top: 3px solid #ff7464;
+  background: rgba(14, 17, 24, .93);
+  box-shadow: 0 4px 20px #0005;
+  color: #fff;
+  text-align: center;
+  font: 500 14px/1.4 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+#room-aid[data-sent=yes] { border-color: #54debd; }
+#room-aid strong { display: block; font-size: 19px; }
+#room-aid span { display: block; text-wrap: balance; margin-top: 3px; color: #cfd7e5; }
+#room-aid div { margin-top: 11px; }
+#room-aid kbd {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #f7f9fc;
+  color: #151920;
+  font: 800 14px system-ui, sans-serif;
+}
+
+body:has(#room-aid:not([hidden])) #controls-hint,
+body:has(#room-aid[data-role=patient]:not([hidden])) #action-hint { display: none; }

@@ -28,40 +28,18 @@ function arches(g, cx, cy, w, h, colour) {
   g.stroke();
 }
 
-// the maker's T: a shallow arc over a bar whose stem runs down to a point
-function teslaT(g, cx, cy, s, colour) {
-  const w = s * 0.98, top = cy - s / 2;
-  g.fillStyle = colour;
-  g.beginPath();
-  g.moveTo(cx - w / 2, top + s * 0.105);
-  g.quadraticCurveTo(cx, top - s * 0.075, cx + w / 2, top + s * 0.105);
-  g.lineTo(cx + w * 0.455, top + s * 0.165);
-  g.quadraticCurveTo(cx, top + s * 0.005, cx - w * 0.455, top + s * 0.165);
-  g.closePath(); g.fill();
-  g.beginPath();
-  g.moveTo(cx - w * 0.44, top + s * 0.215);
-  g.quadraticCurveTo(cx, top + s * 0.065, cx + w * 0.44, top + s * 0.215);
-  g.lineTo(cx + w * 0.37, top + s * 0.33);
-  g.quadraticCurveTo(cx + w * 0.2, top + s * 0.245, cx + s * 0.085, top + s * 0.265);
-  g.lineTo(cx, top + s);
-  g.lineTo(cx - s * 0.085, top + s * 0.265);
-  g.quadraticCurveTo(cx - w * 0.2, top + s * 0.245, cx - w * 0.37, top + s * 0.33);
-  g.closePath(); g.fill();
-}
-// a name in wide capitals, letter by letter (the maker's own type is wider than any system face)
-function spaced(g, text, cx, cy, size, gap, colour) {
-  g.fillStyle = colour; g.font = `bold ${size}px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
-  const x0 = cx - gap * (text.length - 1) / 2;
-  for (let i = 0; i < text.length; i++) {
-    g.save(); g.translate(x0 + i * gap, cy); g.scale(1.25, 0.82); g.fillText(text[i], 0, 0); g.restore();
-  }
-}
-
 const TILE = {
-  tesla(g) {
+  autosalon(g) {
+    // A front view on the roadside pylon, also legible at a distance.
     g.fillStyle = '#191a1c'; g.fillRect(0, 0, 256, 256);
-    teslaT(g, 128, 104, 150, '#e82127');
-    spaced(g, 'TESLA', 128, 216, 34, 40, '#ffffff');
+    g.strokeStyle = '#54dbc9'; g.lineWidth = 9; g.lineJoin = 'round';
+    g.beginPath();
+    for (const [x,y] of [[47,154],[47,117],[67,98],[85,62],[171,62],[189,98],[209,117],[209,154]]) g.lineTo(x,y);
+    g.closePath(); g.stroke();
+    g.fillStyle = '#fff';
+    g.fillRect(65,118,32,10); g.fillRect(159,118,32,10);
+    mid(g); fitFont(g, 'Autosalon', 218, 44);
+    g.fillText('Autosalon', 128, 208);
   },
   lidl(g) {
     g.fillStyle = '#0050aa'; g.fillRect(0, 0, 256, 256);
@@ -118,10 +96,6 @@ const TILE = {
 };
 
 const BAND = {
-  tesla(g) {
-    g.fillStyle = '#191a1c'; g.fillRect(0, 0, 1024, 256);
-    spaced(g, 'TESLA', 512, 134, 150, 176, '#ffffff');
-  },
   albert(g) {
     g.fillStyle = '#0072bc'; g.fillRect(0, 0, 1024, 256);
     g.fillStyle = '#ffffff'; mid(g);

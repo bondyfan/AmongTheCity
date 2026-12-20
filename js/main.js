@@ -54,6 +54,7 @@ import { initAudio, audioGraph, sfx, sfxOr, sfxAt, setListener, setVolume,
   aircraftAudio,
   ambientStart, nearbyTrafficHum } from './audio.js';
 import { listenerProbe } from './indoor-audio.js';
+import { MusicClubs } from './clubs/world.js';
 import { carStart, carStop, carDrive, carAudioFrame, carAudioState, carHorn } from './caraudio.js';
 import { bindIgnition, takeWheel, releaseWheel, turnKey, ignitionStep, ignitionHint } from './ignition.js';
 import { playStarter, prepareStarter } from './starter.js';
@@ -117,6 +118,8 @@ import { Trains } from './trains.js';
 import { trainPassengers } from './trainpeople.js';
 import { tickets, sayText } from './tickets.js';
 import { makePhone } from './phone.js';
+import { Dealer } from './dealer.js';
+import { StreetTraders } from './prism/street.js';
 import { anyPanelOpen } from './panel.js';
 import { ticketApp } from './phone-tickets.js';
 import { Express, screenFade } from './express.js';
@@ -160,8 +163,11 @@ import { shareResidents } from './room-residents.js';
 import { sharePeople } from './room-people.js';
 import { shareInteriors } from './room-interiors.js';
 import { RoomChanges } from './room-changes.js';
+import { RoomAid } from './room-aid.js';
+import { aidHud } from './room-aid-hud.js';
 import { RoomCars } from './room-cars.js';
 import { hearShot } from './room-combat.js';
+import { RoomPvp } from './room-pvp.js';
 import { CarHandoff, driving } from './netcarhandoff.js';
 import { makeNetCrew } from './netcrew.js';
 import { makeNetUI } from './netui.js';
@@ -528,7 +534,8 @@ let worldMap = null;   // the full-region map on M, and the waypoint it owns
 let trains = null;     // České dráhy on the real 532 km network
 let trainPeople = null; // who sits in the one near the player (js/trainpeople.js)
 let express = null;    // the R train Pardubice - Praha on top of them (js/express.js)
-let phone = null, ticketScreen = null;   // the player's phone and its ticket screen (js/phone.js, key L)
+let phone = null, ticketScreen = null, dealer = null;
+let traders = null;
 let weapons = null;  // the rocket pod under that machine, and what it does to walls
 let streaks = null;  // the air, showing itself past 100 km/h
 let skids = null;    // …and the road, remembering what was done to it
@@ -536,7 +543,7 @@ let aimMark = null;  // the ring on the ground where the next rocket would land
 let _aimT = 0;
 const parked = [];      // cars placed by us, enterable RIGHT NOW
 const handoff = new CarHandoff(parked);
-let changes=null, roomCars=null;
+let changes=null, roomCars=null, roomAid=null;
 // …and the deterministic spawn fleet, in spawn order, never spliced. `parked`
 // is a working set (a car leaves it when somebody gets in, a stolen taxi joins
 // it when somebody gets out), so its indices are a fact about THIS session and
@@ -736,6 +743,12 @@ function updateCamera(dt) {
     _filmed = true;
     return;
   }
+  if (dealer?.open) {
+    fpHideSelf(true);
+    applyLens(.25,dealer.frame(camera),.05);
+    camInit = false;
+    return;
+  }
   // The film has just handed the camera back: the boom starts behind him,
   // looking the way he is turned (towards the station), not where it was left.
   if (_filmed) { _filmed = false; camYaw = player.heading; camInit = false; }
@@ -804,7 +817,7 @@ function updateCamera(dt) {
     // Pitch zero in this view corresponds to the normal walking camera.
     armTravel = travelView.select(player, waterPlay, !!trains?.riding && !walkingFrame);
     if (armTravel) camYaw = travelView.frame(camera, player, camYaw, camPitch);
-    else home.frame(camera, player, dt, camYaw, camPitch);
+    else home.frame(camera, player, dt, camYaw, world.clubs?.look(player,camYaw,camPitch) ?? camPitch);
     camInit = false;
     applyLens(dt, 75, .075);
     return;
@@ -955,7 +968,8 @@ function updateCamera(dt) {
   // bug. The helicopter was already excluded; the jet was not, and the jet is
   // the one that crosses a block every fifth of a second.
   const flying = !!(game.heli || game.jet);
-  const enclosed = !flying && !game.car && (journey?.aboard || !!trains?.riding || flightNow()?.aboard || world.stationPassages?.inside(tx, tz, player.y));
+  const enclosed = !flying && !game.car && (journey?.aboard || !!trains?.riding || flightNow()?.aboard ||
+    world.clubs?.inside(tx,tz,player.y) || world.stationPassages?.inside(tx, tz, player.y));
   // (a car is only ever under a store's roof in a showroom, and is looked at from inside it too)
   const inShop = !flying && !!world.stores?.covered(tx, tz);
   const inTerminal = !flying && !game.car && !!world.airport?.covered(tx, tz);
@@ -1297,7 +1311,7 @@ function nearestEnterableCar() {
     if (d < bd && Math.abs(c.speed) < 3) { bd = d; best = c; }
   }
   if (ambulance) for (const c of ambulance.cars) {
-    if (!sameLevel(py,c.y) || Math.abs(c.speed)>=3) continue;
+    if (c.playerAid || !sameLevel(py,c.y) || Math.abs(c.speed)>=3) continue;
     const d = Math.hypot(c.x-px,c.z-pz);
     if (d<bd) { bd = d; best = c; }
   }
@@ -1315,7 +1329,7 @@ function nearestEnterableCar() {
 // M opens the region map. It does not pause anything — the city keeps
 // streaming and the traffic keeps driving underneath it.
 input.onKey('KeyM', () => {
-  if (game.mode !== 'play' || !worldMap) return;
+  if (game.mode !== 'play' || !worldMap || dealer?.open || phone?.isOpen) return;
   const open = worldMap.toggle();
   document.body.dataset.panelOpen = open ? '1' : '';
   if (open && input.locked) document.exitPointerLock();
@@ -1520,16 +1534,17 @@ input.onKey('KeyT', () => {
   if (!journey && !meeting && !heist && flightNow()?.busy) { flightNow().skip(); return; }
   if (journey) journey.skip(); else (meeting ?? heist)?.skip();
 });
-// L takes the phone out (js/phone.js): the tickets for the trains. Not while
-// the campaign plays a scene (it has its own phone), and never over the map
-// or the settings.
-input.onKey('KeyL', () => {
-  if (game.mode !== 'play' || !phone || storyOver || arrest || vitals.down()) return;
-  if (phone.isOpen) { phone.close(); return; }
+// The story keeps its own phone. L remains a direct shortcut to tickets.
+function showPhone(screen) {
+  if (game.mode !== 'play' || !phone || !screen || storyOver || arrest || vitals.down() || spaceflight?.active) return;
+  if (phone.isOpen && phone.screen===screen) { phone.close(); return; }
   if (journey || meeting || heist) { ui_hint('Mobil teď nech v kapse'); return; }
-  if (document.body.dataset.panelOpen && !anyPanelOpen()) return;
-  phone.show(ticketScreen);
-});
+  if (worldMap?.open || (document.body.dataset.panelOpen && !anyPanelOpen())) return;
+  input.cancelCombat();
+  phone.show(screen);
+}
+input.onKey('KeyL', () => showPhone(ticketScreen));
+input.onKey('KeyP', () => showPhone(dealer?.screen));
 input.onKey('KeyN', () => {
   if (game.mode !== 'play' || !trains?.riding || trains.riding.halted) return;
   express?.skip(screenFade);
@@ -1564,6 +1579,7 @@ function atSelene() {
 
 input.onKey('KeyE', () => {
   if (game.mode !== 'play' || worldMap?.open) return;
+  if (phone?.isOpen || dealer?.open) return;
   if (player.ragdoll) return;      // flying through the air is not a door
   if (arrest) return;              // in handcuffs
   if (waterPlay?.active) { if (!fistsTaken() && !fistsBusy()) waterPlay.use(); return; }
@@ -1576,6 +1592,8 @@ input.onKey('KeyE', () => {
   if (journey?.use()) return;
   if (meeting?.use(player)) return;
   if (heist?.use()) return;
+  if (handsFree() && dealer?.use()) return;
+  if (handsFree() && traders?.talk()) return;
   if (spaceflight && handsFree() && spaceflight.board()) return;
   if (atSelene()) {
     player.speed = 0;
@@ -1583,6 +1601,8 @@ input.onKey('KeyE', () => {
   }
   // a counter, the gate, seat 14A, getting up (js/flight.js)
   if (!game.car && !player.inCar && flightNow()?.use()) return;
+  // The upstairs shop and street vehicles share the cellar's map coordinates.
+  if (!game.car && !player.inCar && world.clubs?.inside(player.pos.x,player.pos.z,player.y)) return;
   // a shelf, a till, a kiosk, a seat: whatever the store the player is in offers
   if (world.stores?.use({ car: game.car, onFoot: !game.car && !player.inCar })) return;
   if (panelAction('use')) return;
@@ -2079,6 +2099,8 @@ input.onKey('KeyI', () => {
   world?.stores?.openBag();
 });
 input.onKey('KeyH', () => {
+  if (game.mode==='play' && roomAid && !visiting() && !spaceflight?.active &&
+      (vitals.down() || !fistsBusy()) && roomAid.press()) return;
   if (game.mode === 'play' && player?.bike && !fistsBusy() && !fistsTaken()) { bikes.sound.ring(); return; }
   if (game.mode !== 'play' || !game.car || _hornCd > 0) return;
   _hornCd = 0.45;                  // hold the key down, get one beep, not forty
@@ -2227,11 +2249,12 @@ function fistsTaken() {
 function fistsBusy() {
   return !!(worldMap?.open || document.body.dataset.panelOpen);
 }
-function handsFree() {
+function walkingNow() {
   return game.mode === 'play' && walkingFrame && !waterPlay?.active && !game.car && !game.heli && !game.jet && !trains?.riding
     && !player.inCar && !player.boarding && !player.exiting && !player.ragdoll && !player.held
-    && !player.vault && !player.doorAnim && !fistsTaken() && !fistsBusy();
+    && !player.vault && !player.doorAnim && !fistsTaken();
 }
+function handsFree() { return walkingNow() && !fistsBusy(); }
 for (const [digit, slot] of [[1, 0], [2, 1], [3, 2]]) {
   const select = () => { if (handsFree()) footCombat?.select(slot, player, input); };
   input.onKey('Digit' + digit, select);
@@ -2508,6 +2531,7 @@ function _blastList(foot = false) {
   if (ambulance) for (const c of ambulance.cars) out.push(c);
   if (police) for (const u of police.units) if (u.car) out.push(u.car);
   // a tram in reach of a rocket in flight is something it hits (js/trams.js crashInto)
+  if (foot) dealer?.hulls(c => out.push(c));
   if (foot && net) out.push(...ghosts.proxies());
   if (foot || weapons?.live?.length) cityLife?.trams?.crashInto(out, player.pos.x, player.pos.z, foot ? 120 : 600);
   return out;
@@ -2890,6 +2914,7 @@ async function initDev() {
         const car = vehicles.add(kind, pos.x, pos.z, h + Math.PI);   // (colour and look: the kind's own odds)
         unlock(car);                     // a dev spawn is for driving
         parked.push(car);
+        roomCars?.spawn(car);
         ui_hint?.('🚗 ' + kind);
       },
       // Money for testing paid things (the flight to Mahé). An ordinary
@@ -3164,6 +3189,14 @@ function updateHud(dt) {
     const waterHint = waterPlay?.active || handsFree() ? waterPlay?.hint() : '';
     const padHint = spaceflight && handsFree() && spaceflight.hint();
     if (_hintHold > 0) { _hintHold -= 0.2; }
+    else if (dealer?.near && handsFree()) {
+      hint.innerHTML = '<kbd>E</kbd> Roman · Otevřít kufr';
+      hint.classList.remove('hidden');
+    }
+    else if (traders?.near && handsFree()) {
+      hint.innerHTML = '<kbd>E</kbd> Pouliční dealer · LSD';
+      hint.classList.remove('hidden');
+    }
     else if (padHint) {
       hint.innerHTML = padHint;
       hint.classList.remove('hidden');
@@ -3260,7 +3293,8 @@ function updateHud(dt) {
       // and it tells you what you just walked into
       const inside = world?.interiors?.labelAt(player.pos.x, player.pos.z);
       const car = nearestEnterableCar();
-      const homeHint = world?.interiors?.visit.house?.hint(player) ?? world?.interiors?.palac?.hint(player);
+      const clubHint = world?.clubs?.hint(player);
+      const homeHint = clubHint ?? world?.interiors?.visit.house?.hint(player) ?? world?.interiors?.palac?.hint(player);
       if (homeHint) {
         hint.textContent = homeHint;
         hint.classList.remove('hidden');
@@ -3297,9 +3331,9 @@ function updateHud(dt) {
         if (v) { hint.textContent = `🏪 ${v.n}`; hint.classList.remove('hidden'); }
         else hint.classList.add('hidden');
       }
-      career.footHint(hint, inside ? null : car);   // E at a food counter, B at a car
+      if (!clubHint) career.footHint(hint, inside ? null : car);   // E at a food counter, B at a car
       // a chain store has the last word on what E does at its shelves and tills
-      const shopHint = world?.stores?.hint();
+      const shopHint = !clubHint && world?.stores?.hint();
       if (shopHint) { hint.innerHTML = shopHint; hint.classList.remove('hidden'); }
       // a handle you have already tried says so instead of offering it again
       if (car && !inside && car._lockTried && isLocked(car) && parked.includes(car))
@@ -3652,6 +3686,7 @@ async function boot() {
   world = new CityWorld(scene, city);
   career.restoreBuildings(world);
   world.stationPassages = new StationPassages(scene,world);
+  if (regionId() === 'cz') world.clubs = new MusicClubs(scene,world);
   // the airport (the terminal near set, the airliner and the trip) answers world.airport
   // (the region is this page's world; `enter` is the page switch the cruise ends with)
   airport = airportLife({ scene, world, net: () => net, player: () => player, map: () => worldMap, sky: () => sky, wallet, coop: () => !!net,
@@ -3749,6 +3784,7 @@ async function boot() {
       if (dx * dx + dz * dz > 900) return;                    // 30 m is plenty on foot
       _hulls.push(c);
     };
+    dealer?.hulls(push);
     for (const c of parked) push(c);
     if (traffic) for (const c of traffic.cars) push(c);
     if (ambulance) for (const c of ambulance.cars) push(c);
@@ -4019,6 +4055,15 @@ async function boot() {
   footCombat = new FootCombat({ scene, world, combat, cars: () => _blastList(true),
     report: (kind, x, z) => crimeLaw?.report(kind, x, z) });
   footCombat.viewMuzzle = () => armFoot && firstPerson.indoor.muzzle(camera);
+  traders = new StreetTraders({ scene, world, player, wallet, input, hint: ui_hint,
+    cars: () => _blastList(true),
+    allowed: () => walkingNow() && !journey && !meeting && !heist && !visiting() && !spaceflight?.active });
+  world.stores.traders = minimap.traders = worldMap.traders = traders;
+  dealer = new Dealer({scene, world, player, foot:footCombat, map:worldMap, phone, tickets:ticketScreen,
+    cars:() => _blastList(true).filter(c => c !== game.car && c !== player.inCar),
+    input, walking:walkingNow,
+    blocked:() => game.mode!=='play' || journey || meeting || heist || storyOver || arrest ||
+      vitals.down() || spaceflight?.active || flightNow()?.cabinBusy || visiting()});
   if (net) {
     changes=new RoomChanges(net);
     shareInteriors(changes,world);
@@ -4034,6 +4079,8 @@ async function boot() {
     parkingLots.moved=roomCars.moved;
     world.roomImpact=(driver,c)=>{ if (driver===game.car) roomCars.impact(c); };
     footCombat.emit=ev=>CityNetWS.sendEvent(ev);
+    footCombat.pvp=new RoomPvp(net,footCombat,vitals,()=>game.mode==='play' && !visiting() &&
+      !spaceflight?.active && !flightNow()?.cabinBusy && !trains?.riding && !storyOver);
     footCombat.sharedDamage=(c,pane)=>roomCars.damage(c,pane);
   }
   // the other players see your punches: the move goes to the room
@@ -4096,12 +4143,23 @@ async function boot() {
 
   // ---- the body, the wallet and the tank ----
   statusbar.init();
+  if (net) roomAid=new RoomAid({
+    net,player,vitals,service:ambulance,hospital,show:aidHud(),
+    send:(uid,id)=>net.callAid(peerContext(),uid,id),
+    revive() {
+      player.endRagdoll();
+      vitals.revive();
+      statusbar.hideBanner();
+      ui_hint('Záchranáři tě oživili');
+    },
+  });
   // SEJMUT. Deliberately NOT a game.mode change: main.js gates the whole
   // postprocess pass on mode === 'play' (see wantPost), so a 'wasted' mode
   // would switch off bloom, god rays and — at night — the emissive street
   // lamps, for the length of the death card. vitals.down() is a flag; the
   // world keeps running underneath it and only INPUT is taken away.
   vitals.onDown((cause) => {
+    traders?.close();
     statusbar.banner('SEJMUT', 'wasted');
     // Shot on his knees: the death owns him, not the arrest (js/arrest-card.js).
     // Else the arrest would step the down body back to the last save, and the
@@ -4132,7 +4190,7 @@ async function boot() {
     // The two half-finished animations have to go with it: dying mid-walk-up
     // to a door, or mid-slide out of one, leaves a state machine that will
     // keep driving `pos` after the respawn has moved it.
-    if (player.boarding?.veh?.rescue) player.cancelBoarding();
+    if (player.boarding && (roomAid || player.boarding.veh?.rescue)) player.cancelBoarding();
     player.boarding = null;
     player.exiting = null;
     if (player.ragdoll) player.ragdoll.stay = true;   // killed by the landing: stays down
@@ -4153,27 +4211,41 @@ async function boot() {
       setTimeout(() => { if (game.mode === 'play' && vitals.down()) failStory('death'); }, 2200);
       return;
     }
+    if (roomAid && !visiting() && !spaceflight?.active) {
+      if (game.heli) { claimHeli(game.heli,false); game.heli=null; }
+      if (game.jet) { game.jet.throttle=0; game.jet=null; }
+      if (player.bike) bikes.leave();
+      waterPlay.reset();
+      const shop=world.stores?.here?.full?.shop;
+      if (shop?.seat) shop.seat=null;
+      player.lieDown();
+      roomAid.down();
+      statusbar.banner('SEJMUT');
+      return;
+    }
     setTimeout(() => {
       if (game.mode !== 'play') return;
       // a campaign that came up meanwhile has its own way back: no bed, no fee
       if (inStory()) { if (vitals.down()) failStory('death'); return; }
-      player.endRagdoll();
-      // the hospital of the city you fell in (config.js HOSPITALS)
-      const hosp = nearestHospital(player.pos.x, player.pos.z);
-      player.pos.x = hosp.x;
-      player.pos.z = hosp.z;
-      player.y = world?.terrain?.heightAt?.(hosp.x, hosp.z) ?? player.y;
-      // The fee is charged even when you cannot afford it — pay() is atomic and
-      // refuses, so a broke player wakes up owing nothing rather than in debt.
-      // Being unable to pay is not a reason to be kept dead.
-      wallet.pay(PRICE.hospital.fee, 'nemocnice');
-      vitals.revive();
-      freeCar?.request(player.pos, player.heading);
-      footCombat.arms.refill();
-      statusbar.hideBanner();
-      camInit = false;      // the boom re-seats behind the body at the new spot
+      hospital();
     }, 4000);
   });
+
+  function hospital() {
+    if (!vitals.down()) return;
+    player.endRagdoll();
+    const hosp = nearestHospital(player.pos.x, player.pos.z);
+    player.pos.x = hosp.x;
+    player.pos.z = hosp.z;
+    player.y = world?.terrain?.heightAt?.(hosp.x, hosp.z) ?? player.y;
+    // A failed payment must never keep someone dead.
+    wallet.pay(PRICE.hospital.fee, 'nemocnice');
+    vitals.revive();
+    freeCar?.request(player.pos, player.heading);
+    footCombat.arms.refill();
+    statusbar.hideBanner();
+    camInit = false;
+  }
 
   const chapter = career.activeStory();
   if (chapter && chapter !== 'done' && chapter !== 'forecourt') {
@@ -4204,6 +4276,7 @@ async function boot() {
   }
   career.attach(careerHost());
   game.mode = 'play';
+  if (!arrival() || arrival()?.carry?.resume) roomAid?.resume();
   // builds pace themselves from here on — during boot the queue must drain
   // flat out; in play each build is sliced over frames, so the cooldown only
   // spaces chunk starts (breathing room, not hitch-hiding)
@@ -4268,6 +4341,7 @@ function tick(src) {
   }
   try {
     const elapsed = clock.getDelta();
+    if (game.mode !== 'play' || spaceflight?.active || visiting()) traders?.close();
     let remaining = Math.min(elapsed, fromInterval ? 1.0 : 0.05);
     if (spaceflight?.active) {
       // Keep the walkable position for saves and peers. Flight has its own metre frame.
@@ -4319,6 +4393,7 @@ function tick(src) {
     // people whose shadow cannot reach the view cast none (js/citizen.js); this is
     // the radius round the camera inside which everyone still casts
     if (renderer.shadowMap.needsUpdate) cullPeopleShadows(camera, gs.shadowRes >= 4096 ? 60 : 45, scene.userData.shadowSlope);
+    traders?.vision.begin(renderer, scene, camera, player);
     if (wantPost && postfx) {
       // the A/B (js/lookab.js): the old post stack draws the frame instead
       // while it is switched in, with the same options
@@ -4368,6 +4443,8 @@ function tick(src) {
     fightHud?.update(camera, combat?.now ?? 0, !!combat?.stance);
   } catch (err) {
     showFatal(err);
+  } finally {
+    traders?.vision.finish();
   }
 }
 
@@ -4430,6 +4507,7 @@ function stepGame(dt) {
   // interior streamer: rooms only matter to somebody who can walk into them,
   // and building them for a car doing 130 km/h would be a hitch for nothing.
   world.stationPassages.update(player.pos.x,player.pos.z,sky?.nightK ?? 0);
+  world.clubs?.update(player.pos.x,player.pos.z);
   if (regionId() === 'be-liege') updateFront(scene, world, player.pos, sky?.nightK ?? 0);
   cape?.updateCape(player.pos, sky?.nightK ?? 0);
   world.stationPassages.advanceEscalator(dt,player);
@@ -4577,11 +4655,13 @@ function stepGame(dt) {
   const ears = game.car ?? passenger ?? game.heli ?? game.jet ?? player.pos;
   camera.getWorldDirection(_earDir);
   const onFoot = ears === player.pos && !trains?.riding && !journey?.aboard && !flightNow()?.aboard;
-  setListener(ears.x, ears.z, _earDir.x, _earDir.z,
-    soundAt(onFoot ? world : null, ears.x, player.y, ears.z, performance.now()));
+  world.clubs?.animate(dt,player,_earDir,onFoot && !player.inCar && !vitals.down() && !arrest &&
+    !storyOver && getSettings().volume > 0,radio);
+  const listeningRoom = soundAt(onFoot ? world : null, ears.x, player.y, ears.z, performance.now());
+  setListener(ears.x, ears.z, _earDir.x, _earDir.z, listeningRoom);
   if (radio.car) {
     if (game.heli || game.jet || vitals.down() || arrest || storyOver) radio.stop();
-    else radio.frame(game.car ?? passenger, fpView, camera.position, player.pos, _earDir, doorOpen(radio.car));
+    else radio.frame(game.car ?? passenger, fpView, camera.position, player.pos, _earDir, doorOpen(radio.car), listeningRoom);
   }
   // …and the engines of whatever is close enough to pick out of the traffic.
   // The pool takes the nearest few and steals from the furthest, so handing it
@@ -4735,6 +4815,8 @@ function stepGame(dt) {
   // getting out and back in cannot bridge a strip across the gap.
   skids?.update(dt, game.car ?? null, world);
 
+  dealer?.step(dt,sky.nightK,net?.remotes);
+  traders?.step(dt);
   updateCamera(dt);
   aircraftAudio(game.jet ?? game.heli, fpView, camera, net?.remotes, jetBraking);
   // The city talks AFTER the camera, and that is not a preference. Bubbles are
@@ -4767,6 +4849,7 @@ function stepGame(dt) {
   const sheltered = (climate.rain + climate.flakes > .01) && (
     journey?.aboard || trains?.riding || flightNow()?.aboard
     || world.stationPassages?.inside(eye.x, eye.z, eye.y)
+    || world.clubs?.inside(player.pos.x,player.pos.z,player.y)
     || (!airFlier() && (world.stores?.covered(eye.x, eye.z) || world.airport?.covered(eye.x, eye.z))));
   trackSteps(player, !waterPlay.active && !player.bike && !game.car && !game.heli && !game.jet && !trains?.riding && !sheltered, sky.time);
   updateMist(scene,sky,eye,traffic?.cars,game.car,getSettings().preset !== 'low' && !sheltered);
@@ -4810,6 +4893,7 @@ function stepGame(dt) {
   roadLaw?.update(dt, game.mode === 'play' ? game.car : null);
   ambulance?.recover(police?.officers.out, carjack?.out);
   ambulance?.update(dt, _polCtx);
+  roomAid?.tick(dt);
   combatInput(dt);
   firstPerson.step(dt, scene, camera, player, armSeat && fpVehicle(), armSeat,
     armFoot, world.interiors, combat, footCombat, armTravel && travelView);
@@ -4883,10 +4967,14 @@ function stepGame(dt) {
   bikes.draw(dt, sky.nightK);
 }
 
+function peerContext() {
+  return { scene, flight: flightNow(), player, game, weapons, world, camera, trains, bikeRoom: bikes.room, waterPlay,
+    sync:!!changes,door:roomCars?.doorPose(),footCombat,down:vitals.down(),aid:roomAid?.mine,
+    van:dealer?.packet,
+    cars: _crashList(), peds, combat, radio };
+}
 function updatePeers(dt) {
-  net.update(dt, { scene, flight: flightNow(), player, game, weapons, world, camera, trains, bikeRoom: bikes.room, waterPlay,
-    sync:!!changes,door:roomCars?.doorPose(),footCombat,down: vitals.down(),
-    cars: _crashList(), peds, combat, radio });
+  net.update(dt, peerContext());
 }
 
 // ---------- the peers' vehicles, one frame's worth ------------------------
@@ -5055,9 +5143,14 @@ function installEventHandler() {
   const prev = CityNetWS._handlers?.event ?? null;
   CityNetWS.onEvent((ev) => {
     if (ev?.type === 'local-party') return visitMessage(ev);
+    if (ev?.type === 'callAid') return roomAid?.receive(ev);
     if (ev?.type==='shunt') return roomCars?.shunt(ev,net?.remotes.get(ev.from));
     if (ev?.type==='panel') return world?.interiors?.visit.ledger.hear?.(ev);
-    if (ev?.type==='shot') return hearShot(ev,net?.remotes.get(ev.from),footCombat,player);
+    if (ev?.type==='pvp-hit') return footCombat?.pvp?.confirm(ev);
+    if (ev?.type==='shot') {
+      if (ev.pvp && !footCombat?.pvp?.receive(ev,player)) return;
+      return hearShot(ev,net?.remotes.get(ev.from),footCombat,player);
+    }
     if (['change','changes','needChanges'].includes(ev?.type)) return changes?.receive(ev);
     if (ev?.type === 'street') {
       if (traffic && net) streetRoom.receive(ev,net,traffic.now());
@@ -5199,6 +5292,7 @@ async function start() {
       net.onRemoteVehicle = remoteSeatAnchor;
       net.onStatus((s) => ui.setStatus(s));
       net.onClose((info) => {
+        roomAid?.leave(info?.replaced);
         // A dead socket used to change NOTHING on screen: the avatars simply
         // stopped moving and the player carried on driving round a city they
         // believed was shared. Now it says so, and keeps saying so.
@@ -5274,7 +5368,9 @@ async function start() {
 // on the bfcache path too, where beforeunload simply never runs. Guarded and
 // nulled: single player has no `net`, and a second pagehide must not resend.
 window.addEventListener('pagehide', () => {
+  traders?.clear();
   if (!net) return;
+  roomAid?.leave();
   const n = net; net = null;
   // Let go of our helicopter on the way out, so the machine is not left locked
   // to a uid that will never speak again. It rides in the same BYE flush.
@@ -5347,11 +5443,14 @@ window.__atc = {
   vitals, wallet, fuel, statusbar, wanted,
   get combat() { return combat; },
   get footCombat() { return footCombat; },
+  get dealer() { return dealer; },
+  get traders() { return traders; },
   get fightFx() { return fightFx; },
   get fightHud() { return fightHud; },
   get police() { return police; },
   get roadWorks() { return roadWorks; },
   get ambulance() { return ambulance; },
+  get roomAid() { return roomAid; },
   get roadLaw() { return roadLaw; },
   get crimeLaw() { return crimeLaw; },
   get carjack() { return carjack; },
@@ -5393,7 +5492,7 @@ window.__atc = {
 // attach time would hold the nulls forever.
 function careerHost() {
   return {
-    game, input, scene, parked, parkedFleet,
+    game, input, scene, parked, parkedFleet, footCombat,
     get loanCar() { return freeCar?.car; },
     get world() { return world; }, get player() { return player; },
     get vehicles() { return vehicles; }, get traffic() { return traffic; },

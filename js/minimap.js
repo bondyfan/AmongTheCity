@@ -227,6 +227,7 @@ export class Minimap {
     g.restore();
     const ms = Math.max(3.5, R * 0.055);
     drawMarks(g, T, R, this.markers, px, pz, ms, this._arrow);
+    drawMarks(g, T, R, this.traders?.marks, px, pz, ms * 1.12, this._arrow);
     if (peers) drawPeers(g, T, R, peers, px, pz, this._arrow, this._pfont);
     if (this.waypoint) drawWaypoint(g, T, R, this.waypoint, px, pz, this._arrow);
     const body = opts && Number.isFinite(opts.body) ? opts.body : rot;

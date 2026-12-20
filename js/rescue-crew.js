@@ -89,7 +89,7 @@ export class RescueCrew {
     this.phase = phase;
     for (const actor of this.actors) actor.route = null;
     this.time = 0;
-    if (message) this.service.announce(this.p,message);
+    if (message && !this.u.playerAid) this.service.announce(this.p,message);
   }
 
   approach(a, dest, dt, speed, face) {
@@ -226,6 +226,7 @@ export class RescueCrew {
         attend(b,helping ? 1 : ease((t-.3)*2),.12*Math.sin(t*3));
         if (!helping && t>2.6) this.go('aid','Záchranáři poskytují první pomoc');
         if (helping && t>5.4) {
+          if (this.u.playerAid) return true;
           if (p.dead) {
             this.u.job.confirmed = true;
             this.go('return','Úmrtí potvrzeno. Přijede pohřební služba.');

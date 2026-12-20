@@ -1,3 +1,5 @@
+import { markShowroom, markSalesPoint } from './stores/showplaces.js';
+import { clubFootprint } from './clubs/plan.js';
 import { noteMiniRing, miniRingGrade } from './mini-roundabout.js';
 import { airPavement, hardRunway, linkRunways, taxiProfile } from './airfield-paving.js';
 import { stampLiege } from './liege/streets.js';
@@ -8,6 +10,8 @@ const MAHE = region().id === 'mahe';
 import { clockRing, islandWidth } from './mahe/roads.js';
 import { readMap } from './mapcodec.js';
 import { nearbyTiles } from './map-index.js';
+import { restoreSports } from './sports/tags.js';
+import { planSports } from './sports/plan.js';
 // ---- City data: loading, spatial index, geometry helpers ----
 // Everything the game knows about the world comes through here. loadCity()
 // speaks BOTH data dialects: the legacy single-city JSON (pardubice.json,
@@ -2654,6 +2658,8 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   // Open canopies at the two station entrances are mapped as roof outlines
   // without min_height. Keep their cover overhead and the doors beneath clear.
   for (const b of buildings) {
+    if (b.n === 'Bio market' || b.n === 'Žlutý pes') clubFootprint(b);
+    if (b.u === 'car') markShowroom(b);
     if (b.t !== 'roof' || b.y || !b.o?.length) continue;
     const [x,z] = b.o[0];
     if (Math.hypot(x+38850,z-739)<125 || Math.hypot(x-16,z+70)<130) b.y = Math.max(2.8,b.h-0.4);
@@ -2680,6 +2686,7 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   const heavy = { buildings, trees };
   if (heavyOnly) {
     mergeStage(city.chunkIndex, stage);
+    yield* planSports([], city.chunkIndex, stage, touched);
     appendAll(city.buildings, buildings);
     appendAll(city.trees, trees);
     return { roads: [], signals: [], heavy };
@@ -2749,11 +2756,17 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   // flat list: the only question anyone asks of it is "what stands HERE", and
   // the flat list holds every tile not yet deep-evicted (evictDeep), so a
   // linear scan would be the size of everywhere the session has been lately.
+  for (const v of data.venues ?? []) if (v.t === 'car') markSalesPoint(v);
   const venues = (data.venues ?? []).map((v) => ({ p: [v.p], t: v.t, n: v.n, b: v.b, _id: ++next }));
   yield* bucketizeSteps(stage, venues, 'venues', touched);
   // fences and walls are POLYLINES: one owner chunk per line, like a road
   const barriers = stamp(data.barriers);
   yield* bucketizeSteps(stage, barriers, 'barriers', touched);
+  // Assign any extra OSM point ids last so existing ids stay stable.
+  if (data.playPoints?.length) {
+    yield* bucketizeSteps(stage, stamp(data.playPoints), 'green', touched);
+    appendAll(green, data.playPoints);
+  }
   yield;
 
   // ---- the tile lands: the index first, then what reads it -----------------
@@ -2762,6 +2775,7 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   // re-queued once the tile is through, CityWorld's listener)
   mergeStage(city.chunkIndex, stage);
   yield;
+  yield* planSports(green, city.chunkIndex, stage, touched);
   if (landJ) yield* landJ();
   // Neighbours may have arrived while a retained tile was absent from the
   // spatial index. Reconcile both arrival orders; existing pairs are deduplicated.
@@ -2909,6 +2923,9 @@ export async function loadCity(url) {
 
   // ---- manifest mode: the world starts empty and streams in ----
   const T = data.tile;
+  const sports = data.region && /\/manifest\.json$/.test(url)
+    ? fetch(url.replace(/manifest\.json$/, 'sports.json')).then(r=>r.ok ? r.json() : null).catch(()=>null)
+    : null;
   // state: 0 idle / 1 loading / 2 indexed / 3 slim (buildings + trees evicted,
   // everything else still resident). A failed fetch rolls back to its previous
   // state so the next ensureTiles pass retries — the network hiccuped, or the
@@ -2964,6 +2981,7 @@ export async function loadCity(url) {
       const res = await fetch(t.f); // f is app-root-relative, like CITY_DATA_URL
       if (!res.ok) throw new Error(`tile ${t.tx},${t.tz}: HTTP ${res.status}`);
       const payload = await readMap(res, t.f);
+      if (sports && back !== 3) restoreSports(payload, (await sports)?.tiles?.[t.tx+'_'+t.tz]);
       if (data.format === 'ATC1' && (payload.tx !== t.tx || payload.tz !== t.tz))
         throw Error('Incorrect tile '+t.f);
       // Measured on a Prague tile: 6.5 MB, 55 ms to parse and 47 ms to index —

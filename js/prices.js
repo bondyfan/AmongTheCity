@@ -138,6 +138,7 @@ const BRANDS = [
 
 // ---- the table ------------------------------------------------------------
 export const PRICE = deepFreeze({
+  lsd: 420,
   fuel: {
     base: FUEL_PRICE,
     brands: BRANDS,
@@ -228,16 +229,19 @@ export const PRICE = deepFreeze({
     { kind: 'tesla', name: 'Tesla Model 3', price: 120000, note: 'baterie na 88 %' },
   ],
 
-  // ---- a maker's showroom (js/stores/showroom.js) ---------------------------
-  // New cars at list, sold only off the showroom floor. NOT part of the ladder
-  // above: a Roadster met in the street is somebody's and is not for sale, and
-  // the lock-up below stays the long goal of the used-car column. The Model 3
-  // new is about two and a half used ones; the Roadster is the one number in
-  // this file a player is not meant to reach by delivering parcels.
-  showroom: {
-    tesla: { name: 'Tesla Model 3 Performance', price: 289000, note: 'nový vůz z autosalonu' },
-    roadster: { name: 'Tesla Roadster', price: 990000, note: 'nový vůz z autosalonu' },
-  },
+  // New passenger cars. A street encounter still uses the separate used list.
+  showroom: Object.fromEntries([
+    ['miniHatch', 'Městský hatchback', 335_000],
+    ['fabia', 'Škoda Fabia', 399_900],
+    ['octavia', 'Škoda Octavia', 609_900],
+    ['compactSUV', 'Kompaktní SUV', 618_000],
+    ['octaviaCombi', 'Škoda Octavia Combi', 639_900],
+    ['short4x4', 'Terénní 4×4', 850_000],
+    ['bmw', 'BMW řady 3', 1_270_100],
+    ['tesla', 'Tesla Model 3 Performance', 1_500_000],
+    ['mercedes', 'Mercedes-Benz třídy E', 1_500_400],
+    ['roadster', 'Tesla Roadster', 8_000_000],
+  ].map(([kind, name, price]) => [kind, { name, price, note: 'nový vůz z autosalonu' }])),
 
   // A bent car is 1 700 of mechanical work; a scraped one is 700 of paint;
   // most cars that reach a garage in this game are both, which is where the
@@ -339,8 +343,8 @@ export function carOffer(kind, seed = 0, damage = 0) {
  * carOffer's answer, so the car panel prints it the same way.
  */
 export function showroomOffer(kind, damage = 0) {
+  if (!Object.hasOwn(PRICE.showroom, kind)) return null;
   const row = PRICE.showroom[kind];
-  if (!row) return null;
   const dmg = Math.min(1, Math.max(0, Number.isFinite(damage) ? damage : 0));
   return { kind, name: row.name, note: row.note, list: row.price, cond: 1,
     price: Math.round(row.price * (1 - 0.4 * dmg) / 100) * 100 };

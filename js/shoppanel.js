@@ -6,6 +6,7 @@
 
 import { charge, relaxed } from './playrules.js';
 import { makePanel, el } from './panel.js';
+import { fuelTypeOf } from './fuel.js';
 import { PRICE, kc } from './prices.js';
 
 function payRow(icon, title, line, price, label, can, onClick, cost = true) {
@@ -88,10 +89,12 @@ export class CarPanel {
   _draw() {
     const v = this._view, body = this.panel.body, have = this.money();
     body.textContent = '';
-    this.panel.setTitle(v.mine ? 'TVOJE AUTO' : 'KOUPIT AUTO');
+    const display = v.car._show && !v.car._show.gone;
+    this.panel.setTitle(v.mine ? 'TVOJE AUTO' : display ? 'Autosalon' : 'KOUPIT AUTO');
+    const electric = fuelTypeOf(v.car.kind) === 'elektro';
     this.panel.sub.textContent = kc(have);
     // no-break spaces: "81" and "%" must not end up on two lines
-    const state = 'stav ' + Math.round((1 - Math.min(1, v.damage)) * 100) + '\u00a0% · nádrž '
+    const state = 'stav ' + Math.round((1 - Math.min(1, v.damage)) * 100) + (electric ? '\u00a0% · baterie ' : '\u00a0% · nádrž ')
       + Math.round(v.fuelPct * 100) + '\u00a0%';
     if (v.mine) {
       body.appendChild(payRow('🚗', v.name, state, null, null, false, null));

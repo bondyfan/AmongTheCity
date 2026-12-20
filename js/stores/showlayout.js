@@ -16,13 +16,25 @@ import { relaxed } from '../playrules.js';
 import { makeSite, shopRect, inRing, hashK } from './site.js';
 import { roomOf } from './layout.js';
 
-/** Length and width of what stands on the floor (js/vehicles.js KIND). */
+import { PRICE } from '../prices.js';
+import { profiles } from '../mahe/fleet.js';
+
+// Dimensions are checked against the actual meshes by the catalogue test.
+// Keep the mesh worker independent of the WebGL vehicle factory.
+const model = (kind, len, wid, color) => ({ len, wid, color, name: PRICE.showroom[kind].name });
 export const SHOW_CARS = {
-  roadster: { len: 4.56, wid: 2.0, name: 'Tesla Roadster', color: 0xa61c26,
-    spec: '0–100 km/h asi za 1 s · až 400 km/h · trysky na stlačený plyn' },
-  tesla: { len: 4.72, wid: 1.85, name: 'Tesla Model 3 Performance', color: 0xe9eae5,
-    spec: '0–100 km/h za 3,1 s · pohon všech kol · dojezd 528 km' },
+  octaviaCombi: model('octaviaCombi', 4.69, 1.83, 0x34678c),
+  bmw: model('bmw', 4.7, 1.86, 0x435063),
+  roadster: model('roadster', 4.56, 2, 0xa61c26),
+  tesla: model('tesla', 4.72, 1.85, 0xe9eae5),
+  fabia: model('fabia', 4.1, 1.74, 0x227ab4),
+  short4x4: model('short4x4', profiles.short4x4.len, profiles.short4x4.wid, 0xd8872d),
+  mercedes: model('mercedes', 4.9, 1.86, 0xb9bec6),
+  miniHatch: model('miniHatch', profiles.miniHatch.len, profiles.miniHatch.wid, 0xab2731),
+  compactSUV: model('compactSUV', profiles.compactSUV.len, profiles.compactSUV.wid, 0x427365),
+  octavia: model('octavia', 4.69, 1.83, 0xb64331),
 };
+const kinds = Object.keys(SHOW_CARS);
 /** Metres past the walls a display car may be rolled before it counts as taken. */
 export const LOT_PAD = 9;
 /** What driving one away costs (js/wanted.js STAR_AT: 45 is the second star). */
@@ -47,6 +59,7 @@ export function pickShowFront(f, chain, src) {
     if (r.v1 < dv - 1.2 || du - w / 2 < r.u0 || du + w / 2 > r.u1) continue;
     const D = r.v1 - r.v0, W = r.u1 - r.u0;
     if (D < SHOW_CARS.roadster.len + 0.9) continue;    // a car, nose to the gate
+    if (src?.clearExit && !src.clearExit(site)) continue;
     const s = Math.min(W, 30) * Math.min(D, 12);
     if (s > bestS + 1e-6) { bestS = s; best = i; }
   }
@@ -58,18 +71,21 @@ export const headingOf = (dx, dz) => Math.atan2(-dx, -dz);
 
 /**
  * showLayout(site) -> { kind: 'showroom', room, fixtures, points, stands, staff }
- *   stands[]  { slot, kind, id, a, b, x, z, heading, color, name, spec }
+ *   stands[]  { slot, kind, id, a, b, x, z, heading, color, name }
  *             `id` names the car for the whole session: store key and slot
  *   points[]  { kind: 'spec', slot, a, b, x, z } the stand E reads the card on
  */
 export function showLayout(site) {
-  const room = roomOf(site), { W, D, bd } = room, cars = site.chain.show?.cars ?? [];
+  const room = roomOf(site), { W, D, bd } = room;
+  const start = Math.floor(hashK(site.key, 145) * kinds.length);
+  const slots = W >= 30 && D >= 10 ? site.chain.show.slots : Math.min(2, site.chain.show.slots);
+  const cars = Array.from({ length: slots }, (_, i) => kinds[(start + i) % kinds.length]);
   const fixtures = [], points = [], stands = [], staff = [];
   const fx = (t, a, b, along, len, o) => { const f = { t, a, b, along, len, ...o }; fixtures.push(f); return f; };
   const out = headingOf(site.nx, site.nz);
   const stand = (kind, a, b, turn) => {
     const [x, z] = room.at(a, b), C = SHOW_CARS[kind], slot = stands.length;
-    stands.push({ slot, kind, id: site.key + ':' + slot, a, b, x, z, heading: out + turn, color: C.color, name: C.name, spec: C.spec });
+    stands.push({ slot, kind, id: site.key + ':' + slot, a, b, x, z, heading: out + turn, color: C.color, name: C.name });
     return slot;
   };
   // the first car stands behind the gate, nose out: it is the one that can leave
@@ -84,7 +100,9 @@ export function showLayout(site) {
     const k = Math.ceil(i / 2), s = i === 0 ? 0 : (i % 2 ? side : -side);
     const b = bd + s * k * 4.4;
     if (b < C.wid / 2 + 0.9 || b > W - C.wid / 2 - 0.9) return;
-    const slot = stand(kind, a, b, -s * 0.2);
+    // A turned car needs more depth at its outer bumper.
+    const turn = D > C.len + 2 ? -s * 0.2 : 0;
+    const slot = stand(kind, a, b, turn);
     used.push(b);
     // its card: a slim stand by the front wing, on the side away from the gate
     const sb = b + (s || -side) * (C.wid / 2 + 0.95), sa = Math.max(0.7, a - C.len / 2 + 0.6);

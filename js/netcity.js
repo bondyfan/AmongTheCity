@@ -733,6 +733,13 @@ class NetGame {
   // needs no server change — whereas HELLO is parsed field by field and would
   // have needed a redeploy. The same is true of the fatter `veh`: it is inside
   // the blob, so no relay redeploy for that either.
+  callAid(ctx, uid, id) {
+    // Same socket, ordered frames. The receiver checks the caller's actual
+    // pose at the key press, without rounding across the 10 m boundary.
+    this._sendState({...ctx,calling:true});
+    this.net.sendEvent({type:'callAid',id},uid);
+  }
+
   _sendState(ctx, t = nowMs()) {
     const p = ctx.player;
     const x = +p.pos.x.toFixed(2), y = +(p.y ?? 0).toFixed(2), z = +p.pos.z.toFixed(2);
@@ -756,10 +763,12 @@ class NetGame {
     this._lastSent = { t, x, z };
 
     const house = ctx.world?.interiors?.visit?.house;
-    const shop = ctx.sync && ctx.world?.stores && storePose(ctx.world.stores);
+    const shop = !ctx.down && ctx.sync && ctx.world?.stores && storePose(ctx.world.stores);
     this.net.sendState({
-      x, y, z,
+      ...(ctx.aid || ctx.calling ? {x:p.pos.x,y:p.y,z:p.pos.z} : {x,y,z}),
+      ...(ctx.down ? {down:1,aid:ctx.aid} : {}),
       ...(shop ? { shop } : {}),
+      ...(ctx.van ? {van:ctx.van} : {}),
       ...(house?.ride ? { lift: house.key + ':' + house.ride.id } : {}),
       h: +num(p.heading, 0).toFixed(3),
       // num() and not p.speed.toFixed: a vehicle class without a scalar speed
@@ -772,6 +781,7 @@ class NetGame {
       vx: +vx.toFixed(2), vz: +vz.toFixed(2),
       wt: +(p.walkT % TAU).toFixed(2),
       veh: this._vehDesc(ctx),
+      pvp: ctx.footCombat?.pvp?.sample(p),
       ...(ctx.sync ? {sync:1,gun:weaponPose(ctx.footCombat),door:ctx.door} : {}),
       ...ctx.bikeRoom?.packet(p.bike),
       ...ctx.waterPlay?.packet(),
@@ -805,6 +815,12 @@ class NetGame {
       if (now - r.lastSeen > REAP_MS) { this._drop(uid); continue; }
       const s = r.state;
       if (!s) continue;
+      const down=!!(s.down && s.aid && Number.isFinite(s.y));
+      if (r.down && !down && r.cit) {
+        r.cit.group.rotation.order='XYZ';
+        r.cit.standPose();
+      }
+      r.down=down;
 
       // ---- dead-reckoned target ----
       const age = Math.min(EXTRAP_MAX_S, (now - r.lastSeen) / 1000 + LEAD_S);
@@ -906,6 +922,18 @@ class NetGame {
       r.cit.group.visible = true;
 
       r.hands?.restore();
+      if (down) {
+        r.hands?.hide();
+        const h=num(s.h,0), hip=.92*PLAYER_SCALE;
+        r.speed=0;
+        r.seated=false;
+        r.x=r.ix=s.x; r.y=r.iy=s.y; r.z=r.iz=s.z;
+        r.tagY=s.y+.7;
+        r.cit.group.position.set(s.x-hip*Math.sin(h),s.y+.16,s.z-hip*Math.cos(h));
+        r.cit.group.rotation.set(Math.PI/2,h,0,'YXZ');
+        r.cit.ragdollPose();
+        continue;
+      }
       if (seated || s.water || s.bike || !s.gun) r.hands?.hide();
       if (ctx.waterPlay?.pose(r, dt) || ctx.bikeRoom?.pose(r, dt)) continue;
       if (seated) {

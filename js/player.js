@@ -401,6 +401,9 @@ export class Player {
     // the three cases fall out of one query: it is above me but within a step
     // (climb), it is right under me (stand), or it is further down (fall).
     const support = world.supportY(this.pos.x, this.pos.z, this.y + INTERIOR.stepUp);
+    // Keep feet on the continuous stair slope even at a run.
+    if (this.grounded && this.vy === 0 && Math.abs(support-this.y) <= INTERIOR.stepUp &&
+        world.clubs?.stairs(this.pos.x, this.pos.z, this.y)) this.y = support;
     // (a body on its way UP is doing neither of the first two: it left the
     // ground on purpose, and the ground may not take it back until it falls)
     if (this.vy <= 0 && support > this.y + 0.002 && support <= this.y + INTERIOR.stepUp) {
@@ -821,6 +824,18 @@ export class Player {
     this._cit.ragdollPose();
     this._ragPlace();
     return true;
+  }
+
+  // Keep the patient at the same point until the owner ends the incident.
+  // Replace a moving ragdoll even if a fatal hit came from its own step.
+  lieDown() {
+    const y = this.ragdoll?.gy ?? this.y;
+    this.ragdoll = null;
+    this.tumble(0,0,0);
+    Object.assign(this.ragdoll,{ phase:'lie', stay:true, pitch:Math.PI/2,
+      roll:0, y:y+.16, gy:y });
+    this.mesh.visible = true;
+    this._ragPlace();
   }
 
   // whatever door we had open is let go of (thrown out, torn down)

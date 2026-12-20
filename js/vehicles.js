@@ -553,10 +553,10 @@ export const CAR_KINDS = ['octavia', 'fabia', 'bmw', 'mercedes', 'tesla', 'van',
 // Legacy kind names — main.js's spawn list and pre-v4 saves still say sedan/
 // hatch/kombi/suv. They resolve to the closest modern silhouette at every
 // door into this module, so an old save gets an Octavia, not a crash.
-if (MAHE) {
-  Object.assign(KIND, profiles);
-  CAR_KINDS.push(...Object.keys(profiles));
-}
+// Owned and remote cars can be any retail model. Regional spawn pools stay local.
+Object.assign(KIND, profiles);
+export const VEHICLE_KINDS = Object.freeze(Object.keys(KIND));
+if (MAHE) CAR_KINDS.push(...Object.keys(profiles));
 const ALIAS = { sedan: 'octavia', hatch: 'fabia', kombi: 'octavia', suv: 'bmw' };
 const kindOf = (k) => KIND[k] ?? KIND[ALIAS[k]] ?? KIND.octavia;
 
@@ -602,11 +602,11 @@ const CAR_LABELS = {
 // the car, and one confused argument would otherwise print "Vozidlo" forever
 // with nothing to debug. Unknown kinds fall back rather than throw — the HUD
 // flashing a generic name beats a boarding handler dying mid-animation.
-if (MAHE) Object.assign(CAR_LABELS, {
+Object.assign(CAR_LABELS, {
   miniHatch: ['Městský hatchback', '1.0 · předokolka'],
   compactSUV: ['Kompaktní SUV', '1.6 · pohon všech kol'],
   short4x4: ['Terénní 4×4', 'krátký rozvor · pohon všech kol'],
-  bus: ['Ostrovní autobus', 'Mahé'],
+  ...(MAHE ? { bus: ['Ostrovní autobus', 'Mahé'] } : {}),
 });
 const _labelPair = (k) => {
   const s = typeof k === 'string' ? k : k?.kind;

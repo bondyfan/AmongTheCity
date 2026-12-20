@@ -8,6 +8,7 @@
 import { relaxed } from '../playrules.js';
 import { makePanel, el } from '../panel.js';
 import { kc } from '../prices.js';
+import { DURATION } from '../prism/inventory.js';
 
 const money = (p) => (Math.abs(p - Math.round(p)) < 0.005 ? kc(Math.round(p)) : p.toFixed(2).replace('.', ',') + ' Kč');
 
@@ -89,16 +90,33 @@ export class StorePanel {
 
   /** The bag: v = { bag, onEat(id) }. */
   bag(v) {
+    const fx = v.traders?.vision;
+    if (fx) fx.onChange = () => this.redraw();
     this._show('TAŠKA S NÁKUPEM', () => {
       const body = this.panel.body, list = v.bag.list();
       body.textContent = '';
-      this.panel.sub.textContent = v.bag.count() + ' ks';
-      if (!list.length) body.appendChild(el('p', 'atc-pn-note', 'Taška je prázdná. Co koupíš v obchodě, najdeš tady a můžeš to sníst kdykoli.'));
+      const pocket = v.traders?.pocket;
+      const count = v.bag.count() + (pocket?.count ?? 0);
+      this.panel.sub.textContent = count + ' ks';
+      if (!count && !pocket?.active) body.appendChild(el('p', 'atc-pn-note', 'Taška je prázdná. Co koupíš v obchodě, najdeš tady a můžeš to sníst kdykoli.'));
+      if (pocket?.active) {
+        body.appendChild(row('✧', 'LSD · vidiny', '9 změnit intenzitu · 0 ukončit', null, [
+          [fx.soft ? 'Zesílit' : 'Ztlumit', true, () => fx.toggle()],
+          ['Ukončit', true, () => { fx.end(); this.close(); }],
+        ]));
+      }
+      if (pocket?.count) {
+        const item = row('✧', 'LSD × ' + pocket.count, 'Dočasné vidiny · ' + DURATION + ' s · lze ukončit', null,
+          [['Použít', !pocket.active && v.traders.allowed(), () => {
+            if (this.isOpen && body.contains(item) && v.traders.useItem()) this.close();
+          }]]);
+        body.appendChild(item);
+      }
       for (const { good, n } of list)
         body.appendChild(row(good.icon, good.name + (n > 1 ? ' ' + n + '×' : ''), '+' + good.hp + ' zdraví · +' + good.kcal + ' sytost', null,
           [[/drinks|beer/.test(good.dept) || good.id === 'mleko' ? 'Vypít' : 'Sníst', true, () => { v.onEat(good.id); this._draw(); }]]));
       if (list.length) body.appendChild(el('p', 'atc-pn-note', 'Jídlo z tašky léčí a sytí stejně jako u pultu.'));
-    });
+    }, () => { if (fx) fx.onChange = null; });
   }
 
   /** The order screen: v = { title, menu, order, have(), note, onPay() }. */

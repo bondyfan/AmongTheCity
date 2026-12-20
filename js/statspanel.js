@@ -1,4 +1,4 @@
-// ---- Stats and achievements (P) ----
+// ---- Stats and achievements (G) ----
 // Progress you can see: the numbers, the achievements (earned ones lit, the
 // rest dimmed with what they ask for) and the parts of town discovered so far.
 // Reads a Progress (js/progress.js) and draws it; owns no state of its own.

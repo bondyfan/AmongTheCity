@@ -204,6 +204,7 @@ const tradeSign = (u) =>
   : /^(office|bank|post_office|school|kindergarten|library|townhall|museum|hotel)$/.test(u ?? '') ? null
   : u ? 'shop' : null;
 export function signBrandOf(f, use) {
+  if (f._counter) return { label: f.n, sign: 0x17252f, trim: 0xffffff, fg: 0xffffff };
   if (isTamTam(f) || isPotDor(f)) return null; // Lettering in the Le Carré batch.
   const b = brandOf(f);
   if (b) return b;
@@ -273,7 +274,8 @@ export function classify(f) {
   // Housing that OSM explicitly typed as housing keeps its use; the trade still
   // reaches the street through signBrandOf, which reads `u` on its own.
   const housing = TYPE_USE[f.t] === 'flats' || TYPE_USE[f.t] === 'house';
-  if (f.u && !housing) {
+  if (f._counter && !housing) use = 'office';
+  else if (f.u && !housing) {
     if (/^(mall|department_store)$/.test(f.u)) use = 'mall';
     else if (/^(supermarket|hypermarket|wholesale|doityourself|hardware|furniture|car)$/.test(f.u)) use = 'supermarket';
     else if (/^(school|college|university|kindergarten)$/.test(f.u)) use = 'school';
@@ -1108,9 +1110,9 @@ export function buildingPlan(f, roads, neighbours, ground = 0) {
     // `brand` drives the LOOK (wall colour, cladding, storey rules) and must
     // stay a real chain; `sign` is only what goes over the door, so retail
     // that no chain claims still gets lettering.
-    use, label: brand?.label ?? USE_LABEL[use] ?? 'Budova', brand,
+    use, label: f._counter && use === 'office' ? f.n : brand?.label ?? USE_LABEL[use] ?? 'Budova', brand,
     sign: signBrandOf(f, use),
-    id: f._id, name: f.n ?? null, _cz: f._cz, _sq: f._sq,
+    id: f._id, name: f._counter ? null : f.n ?? null, _cz: f._cz, _sq: f._sq,
     fr, ring, holes: f.i ?? null, area,
     y0, sH, storeys, top: y0 + total, usable, ground,
     pal: INTERIOR_PALETTES[use] ?? INTERIOR_PALETTES.civic,

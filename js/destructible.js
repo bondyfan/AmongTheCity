@@ -172,7 +172,7 @@ function wordmarkMat(text, bg = 0xffffff, fg = 0x1c1c1c) {
   g.strokeStyle = _c.getStyle();
   g.lineWidth = 8;
   g.strokeRect(4, 4, 1016, 248);
-  const word = String(text).toUpperCase();
+  const word = text === 'Autosalon' ? text : String(text).toUpperCase();
   g.fillStyle = css(fg);
   g.textAlign = 'center';
   g.textBaseline = 'middle';

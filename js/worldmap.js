@@ -1,3 +1,4 @@
+import { showPlaces } from './stores/showplaces.js';
 import { mapResource } from './mapcodec.js';
 // ---- WorldMap: the whole region on one screen (M) ----
 // The HUD minimap answers "what is around the next corner"; this answers
@@ -32,7 +33,7 @@ import { mapResource } from './mapcodec.js';
 import { COLORS, CHUNK } from './config.js';
 import { drawMark, MARK_COLOR } from './mapmarks.js';
 import { drawNavRoute } from './maproute.js';
-import { mapUrl } from './regions.js';
+import { mapUrl, region } from './regions.js';
 
 const PLACES_URL = mapUrl('places');      // the live region's files
 const OVERVIEW_URL = mapUrl('overview');
@@ -541,6 +542,9 @@ export class WorldMap {
           ${this._key(MARK_COLOR.courier, 'Rozvoz')}
           ${this._key(MARK_COLOR.taxi, 'Taxi')}
           ${this._key(MARK_COLOR.car, 'Tvoje auto')}
+          ${this._key(MARK_COLOR.showroom, 'Autosalon')}
+          ${region().id === 'cz' ? this._key(MARK_COLOR.club, 'Hudební klub') : ''}
+          ${this._key(MARK_COLOR.prism, '✧ Dealer LSD')}
           ${this._key(MARK_COLOR.fuel, 'Pumpa')}
           <!-- "dvojklik na hráče" used to mean YOURSELF, which stopped being an
                unambiguous phrase the moment other players appeared on the map. -->
@@ -1801,13 +1805,32 @@ export class WorldMap {
       }
     }
 
+    // City scale and closer. Labels need street-level zoom in dense clusters.
+    if (k >= .045 * dpr) {
+      const last = [];
+      for (const m of showPlaces().places) {
+        const sx = W / 2 + (m.x - this.cx) * k, sy = H / 2 + (m.z - this.cz) * k;
+        if (sx < 0 || sx > W || sy < 0 || sy > H) continue;
+        drawMark(g, m.kind, sx, sy, 6 * dpr);
+        if (k < .21 * dpr || last.some(p => Math.abs(p.x-sx)<86*dpr && Math.abs(p.y-sy)<17*dpr)) continue;
+        last.push({ x:sx, y:sy });
+        g.font = this._pfont; g.textAlign = 'left'; g.textBaseline = 'middle';
+        g.strokeStyle = 'rgba(14,18,26,.92)'; g.lineWidth = 3*dpr;
+        g.strokeText(m.label, sx + 10*dpr, sy);
+        g.fillStyle = MARK_COLOR.showroom;
+        g.fillText(m.label, sx + 10*dpr, sy);
+      }
+    }
     // gameplay marks: under the flag, so a job's own destination (which IS the
     // flag) is never hidden by the offer mark it started as
+    this.traders?.drawMap(g, this.cx, this.cz, W, H, k, dpr, this._pfont);
     const marks = this.markers;
     if (marks) {
       const ms = 5.2 * dpr;
       for (let i = 0; i < marks.length; i++) {
         const m = marks[i];
+        if (m.kind === 'showroom') continue; // already drawn from the regional index
+        if (m.kind === 'club' && k < .045 * dpr) continue;
         const sx = W / 2 + (m.x - this.cx) * k, sy = H / 2 + (m.z - this.cz) * k;
         if (sx > -20 && sx < W + 20 && sy > -20 && sy < H + 20) {
           drawMark(g, m.kind, sx, sy, ms);

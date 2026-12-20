@@ -43,6 +43,9 @@ import { Progress } from './progress.js';
 import { Onboarding } from './onboarding.js';
 import { CareerJobs } from './careerjobs.js';
 import { Garage } from './garage.js';
+import { ShowSales } from './stores/showsales.js';
+import { showPlaces } from './stores/showplaces.js';
+import { carLabel } from './vehicles.js';
 import { foodPlaceAt, nearestStop, FOOD_TYPES } from './jobplaces.js';
 import { StatsPanel } from './statspanel.js';
 import { FoodPanel, CarPanel, energyOf } from './shoppanel.js';
@@ -58,6 +61,7 @@ import { start as heistStart } from './heist-route.js';
 import { retry } from './story-retry.js';
 import { region, regionId, regionKey, arrival } from './regions.js';
 import { airportMarks } from './airport-marks.js';
+import { MARKS as clubMarks } from './clubs/plan.js';
 import { PARTS, partOf } from './campaignparts.js';
 
 let store = browserStore();
@@ -374,6 +378,15 @@ export function attach(host) {
   Object.assign(tips, state.onb.tips);
   played = state.played;
   garage = new Garage(h);
+  if (h.world?.stores) {
+    h.world.stores.sales = new ShowSales(h, garage, wallet, () => applied && playable() && !storyRunning(), car => {
+      progress.bump('carsBought');
+      const p = h.player.pos;
+      rebuildMarks(p.x,p.z);
+      const metres = Math.round(Math.hypot(car.x-p.x,car.z-p.z));
+      toast(carLabel(car), { icon:'🚗', kind:'good', sub:'Tvoje auto čeká venku · ' + metres + ' m · E nasednout' });
+    });
+  }
   jobs = new CareerJobs(h, progress, () => { trackT = 0; });
   // In free play the jobs are the missions. The payout listener runs first.
   if (freeroam && solo) jobs.runner.on(type => {
@@ -406,13 +419,13 @@ export function attach(host) {
 
   const key = (code, fn) => h.input.onKey(code, () => { if (playable()) fn(); });
   key('KeyJ', () => jobs.toggleBoard());
-  key('KeyP', () => (statsPanel.isOpen ? statsPanel.close() : openStats()));
+  key('KeyG', () => (statsPanel.isOpen ? statsPanel.close() : openStats()));
   key('KeyB', () => (carPanel.isOpen ? carPanel.close() : openCar()));
   key('KeyX', () => {
     if (onb.done || anyPanelOpen()) return;
     onb.skip();
     jobs.guide(null);
-    toast('Úvod přeskočen', { icon: '⏭️', sub: 'J zakázky · P přehled · M mapa' });
+    toast('Úvod přeskočen', { icon: '⏭️', sub: 'J zakázky · G přehled · M mapa' });
   });
 
   // Money out is a statistic whoever spent it; a fill-up is counted once per
@@ -497,6 +510,8 @@ function apply() {
   const s = state;
   if (s.savedAt > 0) {
     wallet.setMoney(s.money);
+    h.footCombat?.restoreWeapons(s.guns, h.player);
+    h.world?.stores?.traders?.pocket.restore(s.lsd);
     tickets.restore(s.tickets);
     vitals.restore(s.vitals);
     garage.restore(s.car, solo);
@@ -536,6 +551,8 @@ function apply() {
 export function live() {
   return {
     money: wallet.money(),
+    lsd: h?.world?.stores?.traders?.pocket.count ?? 0,
+    guns: h?.footCombat?.arms.snapshot() ?? [],
     vitals: { hp: vitals.hp(), armour: vitals.armour(), energy: vitals.energy() },
     wanted: { heat: wanted.heat(), crime: wanted.lastCrime() },
     choice: { mode: solo ? 'single' : 'server', start: startPick, freeroam, ...online, realistic: (freeroam || !solo) && !relaxed },
@@ -543,6 +560,8 @@ export function live() {
 }
 function applyLive(l) {
   if (Number.isFinite(l.money)) wallet.setMoney(l.money);
+  h.footCombat?.restoreWeapons(l.guns, h.player);
+  h.world?.stores?.traders?.pocket.restore(l.lsd);
   if (l.vitals) vitals.restore(l.vitals);
   wanted.clear();
   if (l.wanted?.heat > 0) wanted.add(l.wanted.heat, l.wanted.crime);
@@ -559,6 +578,8 @@ function snapshot() {
   }
   return {
     money: wallet.money(),
+    guns: h?.footCombat?.arms.snapshot() ?? [],
+    lsd: h?.world?.stores?.traders?.pocket.count ?? 0,
     tickets: tickets.snapshot(),
     buildings: changedHouses(houses, state.buildings, regionId()),
     prologue: state.prologue,
@@ -616,6 +637,8 @@ export function reloadLast() {
   const s = store.load().state;
   if (!(s?.savedAt > 0) || !s.pos || (s.pos.rg ?? 'cz') !== regionId()) return null;
   wallet.setMoney(s.money);
+  h.footCombat?.restoreWeapons(s.guns, h.player);
+  h.world?.stores?.traders?.pocket.restore(s.lsd);
   tickets.restore(s.tickets);
   vitals.restore(s.vitals);
   try { jobs.load(s.jobs); } catch { /* an older save's board: keep the live one */ }
@@ -656,6 +679,7 @@ export function use() {
 }
 
 function openCar() {
+  if (h.world?.stores?.sales?.open()) return;
   const p = h.player;
   const car = garage.carAt(p.pos.x, p.pos.z);
   if (car?.story) return;
@@ -666,7 +690,7 @@ function openCar() {
 function openStats() {
   const c = garage.car;
   statsPanel.show({ progress, played, money: wallet.money(),
-    car: c ? PRICE.cars.find((r) => r.kind === c.kind)?.name ?? 'ano' : null });
+    car: c ? carLabel(c) : null });
 }
 
 /** The pedal. A dry tank coasts: no drive forward or back, brakes untouched. */
@@ -744,7 +768,7 @@ export function update(dt) {
           toast('Jsi na místě  +' + kc(e.reward), { icon: '📍', kind: 'good', sub: 'Tady se dá najíst: vystup a stiskni E' });
         }
       } else if (e.type === 'finished') {
-        toast('Úvod máš za sebou', { icon: '🎓', kind: 'good', sub: 'P přehled a úspěchy · B koupit auto · M mapa' });
+        toast('Úvod máš za sebou', { icon: '🎓', kind: 'good', sub: 'G přehled a úspěchy · B koupit auto · M mapa' });
       }
     }
   }
@@ -834,11 +858,13 @@ function introView(x, z) {
 function rebuildMarks(x, z) {
   jobs.refresh();
   marks.length = 0;
+  for (const p of showPlaces().places) if (Math.abs(p.x-x)<800 && Math.abs(p.z-z)<800) marks.push(p);
   for (const p of pumps) if (Math.abs(p.x - x) < 6000 && Math.abs(p.z - z) < 6000)
     marks.push({ x: p.x, z: p.z, kind: 'fuel', rim: false });
   jobs.marks(marks);
   // the airports the flight leaves from (js/airport-marks.js)
   for (const m of airportMarks()) marks.push(m);
+  if (region().id === 'cz') marks.push(...clubMarks);
   // the part of the campaign that waits at its start (js/campaignparts.js)
   const next = nextPart();
   if (next) marks.push({ x: next.at.x, z: next.at.z, kind: 'story', rim: true, label: next.title });

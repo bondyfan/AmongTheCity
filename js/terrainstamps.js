@@ -35,6 +35,7 @@ import { NAPLAVKY, FRANTISKU_LANDING, NAPLAVKA_BEFORE, NAPLAVKA_AFTER } from './
 import { VYSEHRAD } from './vysehraddata.js';
 import { ecoductCuts } from './roadpatches.js';
 import { region } from './regions.js';
+import { victoriaShowroom } from './stores/showground.js';
 import { excavation } from './pernerka/plan.js';
 
 export const CELL = 8;       // m, the bucket grid that finds a stamp's nearby segments
@@ -260,6 +261,7 @@ const VICTORIA = [makeStamp({
   pts:[[253,-99651],[272,-99651],[328,-99651]], base:[7.35,7.23,6.1],
   prof:[[-38,0,0],[-13,0,1],[13,0,1],[38,0,0]], mode:'set',
 })];
+if (region().id === 'mahe') VICTORIA.push(makeStamp(victoriaShowroom));
 export const STAMP_REGIONS = [VICTORIA, PARDUBICE, PRAHA, ZEHUN, VOLEC, ...AIRPORTS].map((stamps) => indexRegion({ stamps, box: stampsBox(stamps) }));
 // Other regions can be added ahead of Prague without moving its quays.
 export const PRAGUE_REGION = STAMP_REGIONS.find(region => region.stamps === PRAHA);

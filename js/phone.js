@@ -8,7 +8,7 @@
 // The game does not stop under it. That is the point of buying a ticket on a
 // phone: the train leaves while he is still looking at the screen.
 //
-// One screen for now (the tickets, js/phone-tickets.js). A screen is
+// Contacts (P) and tickets (L) share one panel. A screen is
 // { title, build(body), refresh(), key(digit) }.
 
 import { makePanel, el } from './panel.js';
@@ -21,7 +21,7 @@ const TICK = 400;      // ms between refreshes of an open screen
  */
 export function makePhone({ clock = () => '' } = {}) {
   let screen = null, timer = 0;
-  const panel = makePanel({ title: 'Mobil', narrow: true, onClose: () => { clearInterval(timer); timer = 0; } });
+  const panel = makePanel({ title: 'Mobil', narrow: true, onClose: () => { screen?.leave?.(); clearInterval(timer); timer = 0; } });
   panel.root.classList.add('atc-phone-back');
   panel.card.classList.add('atc-phone');
   // the status bar over the app: the hour, the speaker slot, the signal
@@ -49,10 +49,11 @@ export function makePhone({ clock = () => '' } = {}) {
     refresh,
     show(next) {
       if (next && next !== screen) {
+        screen?.leave?.();
         screen = next;
         panel.body.textContent = '';
         screen.build(panel.body);
-      }
+      } else if (!panel.isOpen) screen?.enter?.();
       if (screen) panel.setTitle(screen.title);
       panel.open();
       refresh();

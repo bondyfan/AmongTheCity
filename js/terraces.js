@@ -79,11 +79,12 @@ function venuesOf(cell, key, chunkOf) {
   const out = [];
   for (const v of cell.venues ?? []) {
     const p = v.p?.[0];
+    if (v.n === 'Prostě Bar' && p?.[0] === 1174.9 && p[1] === -523.1) continue;
     if (p && EAT.has(v.t) && chunkOf(p[0], p[1]) === key) out.push([p[0], p[1]]);
   }
   for (const f of cell.buildings ?? []) {
     if (!f.u || !EAT.has(f.u) || !f.o?.length) continue;
-    if (isTamTam(f)) continue;
+    if (isTamTam(f) || f.musicHall) continue;
     let sx = 0, sz = 0;
     for (const q of f.o) { sx += q[0]; sz += q[1]; }
     const x = sx / f.o.length, z = sz / f.o.length;

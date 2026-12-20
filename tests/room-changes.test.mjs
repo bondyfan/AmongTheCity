@@ -289,3 +289,61 @@ test('venue health follows only the matching visit, never a later shopper, job o
   assert.equal(a.changes.events.length,0);
   assert.ok(!a.changes.accept(['resident','job:5',9,'b',[0,0,0,0]]));
 });
+
+test('Dev Mode publishes an unlocked parked car before boarding, including for a fresh login',async()=>{
+  const {CAR_KINDS}=await import('../js/vehicles.js');
+  const make=(uid,peer)=>{
+    const changes=room(uid,peer);
+    const parked=[];
+    const vehicles={add:(kind,x,z,h,color,look)=>({kind,color,look,mesh:{rotation:{},position:{set(){}}}})};
+    const cars=new RoomCars(changes,{game:{},player:{pos:{x:0,z:0}},parked,vehicles,
+      traffic:{cars:[],claimSlot(){assert.fail('spawn claimed a traffic slot');}},ghosts:{proxies:()=>[]}});
+    return {changes,cars,parked};
+  };
+  const host=make('a','b'),guest=make('b','a');
+  const spawn=(client,kind,x)=>{
+    const c={kind,x,y:221.3,z:-129,heading:Math.PI*2+.6,color:0x913acd,look:116,unlocked:true,
+      mesh:{rotation:{},position:{set(){}}}};
+    client.parked.push(c);
+    client.cars.spawn(c);
+    client.cars.tick(1);
+    return c;
+  };
+  for (const [i,k] of [...CAR_KINDS,'roadster'].entries()) {
+    const c=spawn(host,k,i*10);
+    assert.equal(host.changes.events.length,1);
+    const ev=host.changes.events.shift();
+    assert.equal(ev.row[0],'park');
+    assert.equal(ev.row[1],c.cid);
+    guest.changes.receive(ev);
+    guest.changes.receive(ev);
+    guest.cars.tick(1);
+    const other=guest.parked.filter(p=>p.cid===c.cid);
+    assert.equal(other.length,1);
+    const p=other[0];
+    assert.deepEqual([p.kind,p.color,p.look,p.x,p.y,p.z,p.heading,p.unlocked],
+      [k,c.color,c.look,c.x,c.y,c.z,.6,true]);
+    guest.cars.start(p);
+    assert.equal(p.cid,c.cid);
+  }
+  assert.equal(guest.changes.events.length,0);
+  assert.equal(guest.parked.length,host.parked.length);
+  const back=make('a','b');
+  // A new car created before the first snapshot cannot overwrite the one
+  // from that account's previous visit, even with the same model and paint.
+  const second=spawn(back,host.parked[0].kind,-10);
+  back.changes.asked='b';
+  back.changes.receive({type:'changes',from:'b',rows:[...guest.changes.rows.values()]});
+  back.cars.tick(1);
+  assert.notEqual(second.cid,host.parked[0].cid);
+  assert.equal(back.parked.length,host.parked.length+1);
+  assert.equal(new Set(back.parked.map(c=>c.cid)).size,back.parked.length);
+  assert.equal(back.changes.events.length,1);
+  for (const flag of ['story','owned','rescue']) {
+    const privateCar={...second,[flag]:true};
+    delete privateCar.cid;
+    back.cars.spawn(privateCar);
+    assert.equal(privateCar.cid,undefined);
+  }
+  assert.equal(back.changes.events.length,1);
+});

@@ -26,6 +26,7 @@ import { railGradeY } from './geo.js';
 import { takeMeshPool, prewarmMeshPool } from './meshpool.js';
 import { Poles } from './poles.js';
 import { TreeSolids, crownFold } from './treesolid.js';
+import { sportCollision } from './sports/solid.js';
 import { farCrownExtent } from './treeshapes.js';
 import { barrierCollide } from './mwsolid.js';
 import { quayStairY, isQuayStairWay, quayStairsCollide } from './quayflights.js';
@@ -2232,6 +2233,8 @@ export class CityWorld {
     // the airliner's cabin its floor alone, like the campaign's coach
     const air = this.airport?.floor(x, z, maxY) ?? -Infinity;
     if (air > -Infinity && this.airport.carrying(x, z)) return air;
+    const club = this.clubs?.floor(x, z, maxY);
+    if (Number.isFinite(club)) return club;
     const passage = this.stationPassages?.floor(x, z, maxY);
     if (Number.isFinite(passage)) return passage;
     const mall = this.interiors?.palac?.floor(x,z,maxY);
@@ -2371,6 +2374,10 @@ export class CityWorld {
   // and (once shot at) holes. Cars and the helicopter never pass it, so for
   // them a building stays the impenetrable footprint it always was.
   collide(pos, radius, opts) {
+    if (opts?.interior && this.clubs?.near) {
+      const clubHit = this.clubs.collide(pos, radius, opts);
+      if (clubHit != null) return clubHit;
+    }
     if (opts?.interior && this.stationPassages?.contain(pos, opts.aboveY - 0.3, radius)) return true;
     let pushed = this.storyCoach?.collide(pos, radius, opts) ?? false;
     if (opts?.interior && this.storyCoach?.carrying(pos.x, pos.z)) return pushed;
@@ -2459,6 +2466,7 @@ export class CityWorld {
     }
     const cell = this.city.chunkIndex.get(chunkKey(pos.x, pos.z));
     if (!cell) return pushed;
+    if (opts && sportCollision(this.built, cell.green, pos, radius, opts.yLo ?? lv)) pushed = true;
     const walker = !!opts?.interior;
     if (walker) {
       pushed = this.interiors.pushOut(pos, radius,
@@ -2778,6 +2786,7 @@ export class CityWorld {
     }                                                 // door trim and signs
     const [cx, cz] = key.split(',').map(Number);
     const m = buildBuildingsMesh(this.city, cx, cz, this.mats);
+    if (m && this.clubs) this.stationPassages?.cut(m, cx, cz, CHUNK);
     // the group is chunk-local now (meshes.js rebase), and this batch was built
     // in world coordinates like every other — shift it into the same frame or
     // the rebuilt buildings land a chunk-centre away from their street

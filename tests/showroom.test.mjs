@@ -1,4 +1,4 @@
-// The Tesla showroom (js/stores/showlayout.js, showroom.js), on the footprint the
+// An Autosalon (js/stores/showlayout.js, showroom.js), on the footprint the
 // map really has for it: "Tesla Prague" at V Oblouku 727, Průhonice, tile -18_0.
 // What could go wrong and would not show in a screenshot taken today:
 //   · the gate is cut into a wall with no room behind it, so no car can stand
@@ -49,11 +49,11 @@ function showroom() {
 test('the map has the showroom, and only a car showroom of that name is one', () => {
   assert.ok(RAW, 'tile -18_0 no longer holds "Tesla Prague"');
   assert.equal(RAW.u, 'car');
-  const c = chainOfName('Tesla Prague');
-  assert.equal(c?.id, 'tesla');
+  const c = chainOfName('Autosalon');
+  assert.equal(c?.id, 'autosalon');
   assert.equal(c.kind, 'showroom');
   assert.ok(standalone(RAW, c));
-  assert.equal(storeChain(copy(RAW))?.id, 'tesla');
+  assert.equal(storeChain(copy(RAW))?.id, 'autosalon');
   // the same name on a workshop, a pharmacy or a bowling alley is not a showroom
   assert.ok(!standalone({ ...RAW, u: 'car_repair' }, c), 'a service centre is not rebuilt');
   assert.ok(!standalone({ ...RAW, u: undefined }, c));
@@ -152,26 +152,26 @@ test('the floor is the same whether the chunk was built here first or in the wor
 test('the showroom builds sound geometry with its signs, and its marks are drawn', () => {
   const { f, cell, chain } = showroom();
   const l = landmarkOf(f), batch = new LandmarkBatch(), marks = new Map();
-  assert.ok(l?.store && l.chain.id === 'tesla');
+  assert.ok(l?.store && l.chain.id === 'autosalon');
   batch.add(l, f, 221, null, cell.roads, { cell, marks });
   const g = batch.geo();
   const P = g.attributes.position;
   for (let i = 0; i < P.count; i++) assert.ok(Number.isFinite(P.getX(i) + P.getY(i) + P.getZ(i)));
   assert.ok(P.count / 3 > 300 && P.count / 3 < 6000, `${P.count / 3} triangles`);
   const labels = [...marks.keys()].sort();
-  assert.deepEqual(labels, ['@tesla/band', '@tesla/hours', '@tesla/sq']);
-  assert.ok(marks.get('@tesla/band').pos.length / 18 >= 2, 'the name is on one wall only');
+  assert.deepEqual(labels, ['@autosalon/band', '@autosalon/hours', '@autosalon/sq']);
+  assert.ok(marks.get('@autosalon/band').pos.length / 18 >= 2, 'the name is on one wall only');
   // the painter knows both marks in both styles (a recording canvas: what matters is that it draws)
   const calls = [];
   const ctx = new Proxy({}, { get: (t, k) => (k in t ? t[k] : (...a) => { calls.push(k); return { width: 10 }; }), set: (t, k, v) => { t[k] = v; return true; } });
   const was = SIGN_STYLE.logos;
   for (const style of ['drawn', 'plain']) for (const v of ['sq', 'band', 'hours']) {
     SIGN_STYLE.logos = style; calls.length = 0;
-    assert.equal(paintStoreSign(ctx, null, '@tesla/' + v, 0, 0, 256, 256), true);
+    assert.equal(paintStoreSign(ctx, null, '@autosalon/' + v, 0, 0, 256, 256), true);
     assert.ok(calls.includes('fillRect') && (calls.includes('fillText') || calls.includes('fill')), `${style} ${v} drew nothing`);
   }
   SIGN_STYLE.logos = was;
-  assert.equal(chain.sign.text, 'TESLA');
+  assert.equal(chain.sign.text, 'Autosalon');
 });
 
 test('the chunk with the showroom comes back from the worker the same as it is built here', () => {
@@ -196,13 +196,13 @@ test('the chunk with the showroom comes back from the worker the same as it is b
   const wordmark = new THREE.MeshBasicMaterial();
   mats.brandMat = () => wordmark;
   const world = { city, terrain, canopy: null, ground: null, mats, wordmark, cell };
-  assert.ok(cell.buildings.some((f) => landmarkOf(f)?.chain?.id === 'tesla'), 'the chunk holds no showroom');
+  assert.ok(cell.buildings.some((f) => landmarkOf(f)?.chain?.id === 'autosalon'), 'the chunk holds no showroom');
   pinStores(cell);
   const got = chunkSpec(world, cx, cz, 'full', { terrain: new Map(), canopy: new Map() });
   assert.ok(got, 'chunkSpec refused the chunk');
   const { reply } = handleMessage(makeWorkerState(), { t: 'build', id: 1, spec: structuredClone(got.spec, { transfer: got.transfer }) });
   assert.equal(reply.t, 'done', `the worker failed the chunk: ${reply.error}`);
-  assert.ok(Object.keys(reply.brands).some((k) => k === 'brand:@tesla/band'), 'the sign was not named on the wire');
+  assert.ok(Object.keys(reply.brands).some((k) => k === 'brand:@autosalon/band'), 'the sign was not named on the wire');
   const decMats = { ...mats, codecMats: {} };
   for (const k of Object.keys(reply.brands)) decMats.codecMats[k] = wordmark;
   const back = decode(reply.payload, decMats);
@@ -298,7 +298,7 @@ test('the display cars are the game\'s own parked cars, and a stand does not ref
     parked.map((c) => [c.kind, c.x, c.z, c.heading, c.color, c.look, c._show.id]));
   // the hint tells a driver what driving off will cost, and a walker what E does
   const roadster = parked[0];
-  assert.match(shop.hint(roadster.x + 2, roadster.z, { onFoot: true }), /^E nasednout · B koupit za 990.000.Kč · Tesla Roadster$/);
+  assert.match(shop.hint(roadster.x + 2, roadster.z, { onFoot: true }), /^E nasednout · B koupit za 8.000.000.Kč · Tesla Roadster$/);
   assert.match(shop.hint(roadster.x, roadster.z, { onFoot: false, car: roadster }), /policie/);
   const spec = layout.points.find((p) => p.kind === 'spec');
   assert.equal(shop.use(spec.x, spec.z, { onFoot: true }), true, 'E at a card does nothing');
@@ -331,7 +331,7 @@ test('a display car is sold new at the showroom\'s price, and a bought one is th
   assert.equal(showroomOffer('roadster').price, PRICE.showroom.roadster.price);
   assert.equal(showroomOffer('roadster').cond, 1);
   assert.ok(showroomOffer('roadster', 1).price < PRICE.showroom.roadster.price, 'a wrecked display car costs list');
-  assert.equal(showroomOffer('fabia'), null);
+  assert.equal(showroomOffer('van'), null);
   assert.ok(PRICE.showroom.tesla.price > PRICE.cars.find((c) => c.kind === 'tesla').price, 'a new Model 3 is cheaper than a used one');
   assert.ok(PRICE.showroom.roadster.price > PRICE.showroom.tesla.price);
   // the used-car ladder is untouched: a Roadster met in the street is still not for sale
