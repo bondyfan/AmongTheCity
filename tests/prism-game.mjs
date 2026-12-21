@@ -7,36 +7,7 @@ import { writeFileSync } from 'node:fs';
 export async function playPrism(p,output,small=false) {
   const town=small?'Ostřešany':'Pardubice', id=small?'575437-0':'555134-0';
   const shot=async label=>p.screenshot({path:join(output,town+'-'+label+'.jpg'),quality:92,timeout:180000});
-  await p.evaluate(async id=>{
-    const A=window.__atc, S=A.traders;
-    S.vision.soft=false;
-    const r=[...S.index.cells.values()].flat().find(r=>r.id===id);
-    const {x,z}=r;
-    await A.world.city.ensureTiles(x,z);
-    Object.assign(A.player.pos,{x,z});
-    A.player.y=A.world.surfaceY(x,z).y;
-    A.player.vy=0;
-    window.goToTrader=()=>{
-      const a=S.actors.get(id);
-      if(!a) return false;
-      const p=A.player;
-      for(const angle of [0,Math.PI,1.57,-1.57]){
-        const yaw=a.heading+angle;
-        p.pos.x=a.x+Math.sin(yaw)*2.2;
-        p.pos.z=a.z+Math.cos(yaw)*2.2;
-        p.y=A.world.surfaceY(p.pos.x,p.pos.z).y;
-        p.heading=yaw;
-        A.input.dragX=(A.cam().camYaw-yaw)/.004;
-        A.input.dragY=(.11-A.cam().camPitch)/.004;
-        if(S.canReach(a,3.3)) return true;
-      }
-    };
-    window.tap=code=>{
-      for(const type of ['keydown','keyup']) document.body.dispatchEvent(new KeyboardEvent(type,{bubbles:true,code,key:code==='Escape'?code:code.slice(-1)}));
-    };
-  },id);
-  await p.waitForFunction(()=>goToTrader(),null,{timeout:240000});
-  await p.waitForTimeout(3000);
+  await reachTrader(p,id);
   const proof=await p.evaluate(id=>{
     const A=__atc,S=A.traders,a=S.actors.get(id);
     return {name:a.route.name,id,pos:[a.x,a.z],body:[a.body.group.position.x,a.body.group.position.z],
@@ -160,4 +131,37 @@ export async function playPrism(p,output,small=false) {
   assert.equal(effect.soft,true);
   for (const role of ['road','sky','stone','mobile']) assert.ok(effect.roles[role],role);
   return result;
+}
+
+export async function reachTrader(p,id) {
+  await p.evaluate(async id=>{
+    const A=window.__atc, S=A.traders;
+    S.vision.soft=false;
+    const r=[...S.index.cells.values()].flat().find(r=>r.id===id);
+    const {x,z}=r;
+    await A.world.city.ensureTiles(x,z);
+    Object.assign(A.player.pos,{x,z});
+    A.player.y=A.world.surfaceY(x,z).y;
+    A.player.vy=0;
+    window.goToTrader=()=>{
+      const a=S.actors.get(id);
+      if(!a) return false;
+      const p=A.player;
+      for(const angle of [0,Math.PI,1.57,-1.57]){
+        const yaw=a.heading+angle;
+        p.pos.x=a.x+Math.sin(yaw)*2.2;
+        p.pos.z=a.z+Math.cos(yaw)*2.2;
+        p.y=A.world.surfaceY(p.pos.x,p.pos.z).y;
+        p.heading=yaw;
+        A.input.dragX=(A.cam().camYaw-yaw)/.004;
+        A.input.dragY=(.11-A.cam().camPitch)/.004;
+        if(S.canReach(a,3.3)) return true;
+      }
+    };
+    window.tap=code=>{
+      for(const type of ['keydown','keyup']) document.body.dispatchEvent(new KeyboardEvent(type,{bubbles:true,code,key:code==='Escape'?code:code.slice(-1)}));
+    };
+  },id);
+  await p.waitForFunction(()=>goToTrader(),null,{timeout:240000});
+  await p.waitForTimeout(3000);
 }

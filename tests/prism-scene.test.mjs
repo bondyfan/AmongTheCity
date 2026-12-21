@@ -67,9 +67,19 @@ test('stream across the two municipalities, confirm the marks, buy, use and clea
     street.step(.02);
     const balance=wallet.money();
     assert.ok(street.talk());
+    const at=street.time;
+    const frozen=pose(a.route,at+30);
+    assert.deepEqual([frozen.x,frozen.z,frozen.speed],[a.x,a.z,0]);
+    street.time+=30;
     const stale=street.panel.body.find('Koupit 1 ks');
     street.panel.close();
+    const resumed=pose(a.route,street.time);
+    assert.deepEqual([resumed.x,resumed.z],[a.x,a.z]);
+    assert.equal(a.route.pausedAt,undefined);
+    street.shared=true;
     assert.ok(street.talk());
+    assert.equal(a.route.pausedAt,undefined);
+    street.shared=false;
     stale.onclick();
     assert.equal(wallet.money(),balance);
     const accept=street.panel.body.find('Koupit 1 ks');
@@ -218,4 +228,80 @@ test('first frames spread material preparation, preserve the origin and ignore s
   pass.dispose();
   assert.equal(renderer.renderBufferDirect,direct);
   assert.equal(pass.variants.size,0);
+});
+
+test('the giant uses two distinct roofs and releases all scene resources',async()=>{
+  const {Colossus}=await import('../js/prism/colossus.js');
+  const player={pos:{x:12,z:21},y:7};
+  const scene=new THREE.Scene();
+  const world={roofY:(x,z)=>x<0?22:31};
+  const pole=new THREE.Vector3(0,.35,-1).normalize();
+  const giant=new Colossus(scene,world,player,pole,0);
+  giant.step(14,1,false,player);
+  const palms=g=>g.hands.map(h=>Math.round(h.palm.getWorldPosition(new THREE.Vector3()).y));
+  assert.deepEqual(palms(giant),[22,31]);
+  assert.ok(giant.hands.every(h=>h.palm.name==='Roof hand'));
+  const anchor=giant.frame.position.clone();
+  player.pos.x+=40;
+  giant.step(22,.6,true,player);
+  assert.ok(giant.frame.position.equals(anchor));
+  let count=0,disposed=0;
+  giant.frame.traverse(m=>{
+    if(!m.isMesh)return;
+    count++;
+    for(const n of m.geometry.attributes.position.array)assert.ok(Number.isFinite(n));
+    m.geometry.addEventListener('dispose',()=>disposed++);
+    m.material.addEventListener('dispose',()=>disposed++);
+  });
+  assert.ok(count>=9);
+  giant.dispose();
+  assert.equal(scene.children.length,0);
+  assert.equal(disposed,2*count);
+  player.pos.x=12;
+  const last=new Colossus(scene,world,player,pole,2);
+  last.step(14,1,false,player);
+  assert.ok(last.frame.scale.x>giant.frame.scale.x);
+  assert.deepEqual(palms(last),[22,31]);
+  last.dispose();
+  const inland=new Colossus(scene,{roofY:()=>0},player,pole,1);
+  assert.ok(inland.hands.every(h=>h.palm.name==='Reaching hand'));
+  inland.dispose();
+});
+
+test('the handover stays in frame and releases its hands, cue and marker',async()=>{
+  const {makeCitizen}=await import('../js/citizen.js');
+  const {Exchange}=await import('../js/prism/exchange.js');
+  for(const archetype of ['f30','m30']){
+    const body=makeCitizen({seed:761,archetype});
+    const actor={body,pin:{visible:true},x:31,z:48,heading:.55};
+    body.group.scale.setScalar(.9);
+    body.group.position.set(actor.x,217,actor.z);
+    const player={pos:{x:30,z:49},_cit:body};
+    const camera=new THREE.PerspectiveCamera(54,16/9,.036,1000);
+    const exchange=new Exchange(actor,player,4);
+    let stops=0;
+    exchange.stopSound=()=>stops++;
+    const slip=new THREE.Vector3();
+    const last=new THREE.Vector3();
+    for(let i=0;i<120;i++) {
+      const t=i/60;
+      exchange.frame(t);
+      camera.fov=exchange.camera(camera);
+      camera.updateProjectionMatrix();camera.updateMatrixWorld();
+      exchange.slip.getWorldPosition(slip);
+      if(i)assert.ok(last.distanceTo(slip)<.065);
+      last.copy(slip);
+      if(t>=.75 && t<=1.36) {
+        slip.project(camera);
+        assert.ok(Math.abs(slip.x)<.65 && Math.abs(slip.y)<.8 && slip.z<1);
+      }
+    }
+    assert.equal(actor.pin.visible,false);
+    exchange.dispose();
+    assert.equal(stops,1);
+    assert.equal(exchange.root.parent,null);
+    assert.equal(actor.pin.visible,true);
+    assert.equal(body.group.rotation.y,.55);
+    body.dispose();
+  }
 });

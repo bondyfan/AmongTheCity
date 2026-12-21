@@ -28,6 +28,7 @@ function prepare(route) {
 export function pose(route, time, out={}) {
   if(!route.along) prepare(route);
   const {seed,points,along,length,period}=route;
+  time=(route.pausedAt??time)-(route.pauseTotal??0);
   const phase=time/period+draw(seed,73)*64;
   const leg=Math.floor(phase), t=(phase-leg)*period;
   const start=turn(seed,leg,length), end=turn(seed,leg+1,length);
@@ -43,7 +44,7 @@ export function pose(route, time, out={}) {
   const f=(s-along[i-1])/(along[i]-along[i-1] || 1);
   out.x=x+dx*f; out.z=z+dz*f;
   out.heading=Math.atan2(-dx*Math.sign(speed),-dz*Math.sign(speed));
-  out.speed=Math.abs(speed)*Math.min(1,u/ramp,left/ramp);
+  out.speed=route.pausedAt!=null ? 0 : Math.abs(speed)*Math.min(1,u/ramp,left/ramp);
   out.stride=s*1.6*Math.sign(speed);
   out.kind='prism';
   return out;

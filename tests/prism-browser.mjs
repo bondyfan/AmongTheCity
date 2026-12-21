@@ -27,21 +27,25 @@ try {
   });
   p.setDefaultTimeout(480000);
   await p.addInitScript(()=>localStorage.setItem('atc-settings',JSON.stringify({
-    preset:'low',mouseLook:false,volume:0,weather:'clear',season:'summer',v:2
+    preset:'low',mouseLook:false,volume:.7,weather:'clear',season:'summer',v:2
   })));
   await p.goto(server.resolvedUrls.local[0]+'?devmode',{waitUntil:'domcontentloaded'});
-  await p.waitForSelector('.atc-mode.free',{state:'attached'});
-  await p.evaluate(()=>{
-    document.querySelector('.atc-mode.free').click();
-    document.querySelector('.atc-cities input').click();
-    [...document.querySelectorAll('.atc-city')].find(e=>e.textContent.trim()==='Pardubice').click();
-  });
-  await p.waitForFunction(()=>window.__atc?.game.mode==='play' && !!__atc.traders?.index,null,{polling:1000,timeout:1200000});
+  await p.locator('.atc-mode.free').click();
+  await p.locator('.atc-cities input').check();
+  await p.getByRole('button',{name:'Pardubice',exact:true}).click();
+  console.log('Pardubice');
+  p.on('response',r=>{if(/prism.json|paper_exchange/.test(r.url()))console.log('asset',r.status(),r.url());});
+  await p.waitForFunction(()=>window.__atc?.game.mode==='play' && !!__atc.traders?.index,null,{polling:1000,timeout:540000});
+  console.log('play');
   await p.evaluate(async()=>{
     const wc=await import('/js/worldclock.js');
     wc.overrideTod(13/24);wc.overrideSky(13/24);
   });
-  for(const small of [false,true]) await playPrism(p,output,small);
+  if(process.env.PRISM_LEVELS) {
+    const {checkLevels}=await import('./prism-levels.mjs');
+    try { await checkLevels(p,output); }
+    catch(e){await p.screenshot({path:join(output,'error.jpg'),timeout:6000}).catch(()=>{});throw e;}
+  } else for(const small of [false,true]) await playPrism(p,output,small);
   if(process.env.PRISM_REALTIME) await natural(p);
   assert.deepEqual(errors,[]);
   console.log('OK');

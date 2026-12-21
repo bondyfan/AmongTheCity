@@ -8,7 +8,8 @@
 import { relaxed } from '../playrules.js';
 import { makePanel, el } from '../panel.js';
 import { kc } from '../prices.js';
-import { DURATION } from '../prism/inventory.js';
+import { LEVELS } from '../prism/inventory.js';
+import { levelPicker } from '../prism/choice.js';
 
 const money = (p) => (Math.abs(p - Math.round(p)) < 0.005 ? kc(Math.round(p)) : p.toFixed(2).replace('.', ',') + ' Kč');
 
@@ -100,17 +101,19 @@ export class StorePanel {
       this.panel.sub.textContent = count + ' ks';
       if (!count && !pocket?.active) body.appendChild(el('p', 'atc-pn-note', 'Taška je prázdná. Co koupíš v obchodě, najdeš tady a můžeš to sníst kdykoli.'));
       if (pocket?.active) {
-        body.appendChild(row('✧', 'LSD · vidiny', '9 změnit intenzitu · 0 ukončit', null, [
+        body.appendChild(row('✧', 'LSD · '+LEVELS[pocket.level-1], '9 změnit intenzitu · 0 ukončit', null, [
           [fx.soft ? 'Zesílit' : 'Ztlumit', true, () => fx.toggle()],
           ['Ukončit', true, () => { fx.end(); this.close(); }],
         ]));
       }
       if (pocket?.count) {
-        const item = row('✧', 'LSD × ' + pocket.count, 'Dočasné vidiny · ' + DURATION + ' s · lze ukončit', null,
+        let level = 1;
+        const item = row('✧', 'LSD × ' + pocket.count, 'Vyber úroveň vidin', null,
           [['Použít', !pocket.active && v.traders.allowed(), () => {
-            if (this.isOpen && body.contains(item) && v.traders.useItem()) this.close();
+            if (this.isOpen && body.contains(item) && v.traders.useItem(level)) this.close();
           }]]);
         body.appendChild(item);
+        if (!pocket.active) body.appendChild(levelPicker(n => { level = n; }));
       }
       for (const { good, n } of list)
         body.appendChild(row(good.icon, good.name + (n > 1 ? ' ' + n + '×' : ''), '+' + good.hp + ' zdraví · +' + good.kcal + ' sytost', null,

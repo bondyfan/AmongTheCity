@@ -50,7 +50,7 @@ import { trackSteps, updateMist } from './miru-weather.js';
 import { updateMiru, miruLight } from './miru-material.js';
 import { makeSky, updateSky, todClock, EXPOSURE_DAY } from './sky.js';
 import { Minimap } from './minimap.js';
-import { initAudio, audioGraph, sfx, sfxOr, sfxAt, setListener, setVolume,
+import { initAudio, audioGraph, handCue, warmSounds, sfx, sfxOr, sfxAt, setListener, setVolume,
   aircraftAudio,
   ambientStart, nearbyTrafficHum } from './audio.js';
 import { listenerProbe } from './indoor-audio.js';
@@ -741,6 +741,12 @@ function updateCamera(dt) {
     camNear = camera.near;
     camInit = false;
     _filmed = true;
+    return;
+  }
+  if (traders?.exchange && !dealer?.open) {
+    fpHideSelf(true);
+    applyLens(.25,traders.exchange.camera(camera),.036);
+    camInit = false;
     return;
   }
   if (dealer?.open) {
@@ -3182,7 +3188,11 @@ function updateHud(dt) {
   }
   // action hint, re-checked a few times a second
   hintT -= dt;
-  if (hintT <= 0) {
+  if (traders?.exchange) {
+    // Nearby entrances and vehicles share this slot with the receipt.
+    $id('action-hint').classList.add('hidden');
+    hintT = 0;
+  } else if (hintT <= 0) {
     hintT = 0.2;
     const hint = $id('action-hint');
     const bikeHint = player.bike || canTakeBike() ? bikes.hint() : '';
@@ -4055,7 +4065,9 @@ async function boot() {
   footCombat = new FootCombat({ scene, world, combat, cars: () => _blastList(true),
     report: (kind, x, z) => crimeLaw?.report(kind, x, z) });
   footCombat.viewMuzzle = () => armFoot && firstPerson.indoor.muzzle(camera);
-  traders = new StreetTraders({ scene, world, player, wallet, input, hint: ui_hint,
+  traders = new StreetTraders({ shared: !!net, scene, world, player, wallet, input, hint: ui_hint,
+    sound: { prepare: () => warmSounds(['paper_exchange']),
+      play: () => handCue('paper_exchange', .84, 1, () => sfx('fight_swing_2', .2, .78)) },
     cars: () => _blastList(true),
     allowed: () => walkingNow() && !journey && !meeting && !heist && !visiting() && !spaceflight?.active });
   world.stores.traders = minimap.traders = worldMap.traders = traders;

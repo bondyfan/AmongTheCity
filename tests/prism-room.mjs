@@ -55,9 +55,10 @@ test('street dealer location is shared, payment and vision stay on one client',a
       console.log('two peers',x,z,one.size,'max difference (m)',max);
       assert.ok(max<.2);
     }
-    assert.ok(a.pocket.offer()());
-    assert.ok(a.pocket.use(10));
-    assert.deepEqual([a.wallet.money(),a.pocket.active,b.wallet.money(),b.pocket.active],[2080,true,2500,false]);
+    assert.ok(a.pocket.offer()(3));
+    assert.ok(a.pocket.use(10,3));
+    assert.deepEqual([a.wallet.money(),a.pocket.active,a.pocket.level,a.pocket.count],[1240,true,3,2]);
+    assert.deepEqual([b.wallet.money(),b.pocket.active,b.pocket.level,b.pocket.count],[2500,false,1,0]);
     return;
   }
   const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');

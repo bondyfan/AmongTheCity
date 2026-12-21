@@ -37,6 +37,10 @@ const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'asset
 // bodge at runtime, since a wrap-around click in a bed that plays forever is
 // the single most noticeable artefact in the whole mix.
 const SOUNDS = [
+  ['paper_exchange', 'Quiet natural game foley. Jacket sleeve rises, then two palms meet at 0.95 seconds '
+    + 'with a soft brush and a tiny folded paper slip crinkles twice between fingertips. Hands draw apart. '
+    + 'Intimate, dry, crisp studio recording. No voice, cash register, music or ambience.', 2,
+    { model_id: 'eleven_text_to_sound_v3' }],
   ['door_open',    'car door opening, quick mechanical latch click, exterior', 0.7],
   ['door_close',   'car door closing with a solid thunk', 0.8],
   ['engine_start', 'compact car engine starting, short crank then idle', 1.8],
@@ -396,8 +400,8 @@ async function gen([name, text, duration, extra]) {
   // body once: a 10 s ambience we have to crossfade ourselves still beats an
   // empty assets folder. Only client-side rejections retry — a 5xx is the
   // service being down and hammering it again helps nobody.
-  if (!res.ok && extra && res.status >= 400 && res.status < 500) {
-    const why = (await res.text()).slice(0, 160);
+  if (!res.ok && extra && (res.status === 400 || res.status === 422)) {
+    const why = (await res.text()).replaceAll(KEY, "[redacted]").slice(0, 160);
     console.warn(`${name}: ${res.status} with {${Object.keys(extra)}} — retry plain · ${why}`);
     res = await post(base);
   }
@@ -414,6 +418,9 @@ const only = (process.argv.slice(2).join(',') || process.env.ONLY || '')
 const wanted = only.length ? SOUNDS.filter(([n]) => only.some(o => n.includes(o))) : SOUNDS;
 if (only.length) console.log(`filter: ${only.join(', ')} → ${wanted.length} sound(s)`);
 for (const s of wanted) {
-  try { await gen(s); } catch (e) { console.error(String(e.message || e)); }
+  try { await gen(s); } catch (e) {
+    console.error(String(e.message || e).replaceAll(KEY, '[redacted]'));
+    process.exitCode = 1;
+  }
 }
 console.log('done.');

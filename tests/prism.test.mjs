@@ -104,3 +104,33 @@ test('soft onset, plateau and fade have no steps at either boundary',()=>{
   assert.equal(strength(DURATION+1),0);
   for(let t=0;t<=DURATION;t+=.05) assert.ok(Math.abs(strength(t+.05)-strength(t))<.007);
 });
+
+test('multi-buy is all or nothing even for invalid input, stale callbacks and free play',()=>{
+  try {
+    setPlayRules({mode:'single',freeroam:true,realistic:true});
+    const p=new Pocket(wallet);
+    wallet.setMoney(3*PRICE.lsd);
+    const buy=p.offer();
+    for(const n of [0,-5,2.4,NaN,'2',10,4]) assert.equal(buy(n),false);
+    assert.deepEqual([p.count,wallet.money()],[0,3*PRICE.lsd]);
+    assert.ok(buy(3));
+    assert.equal(buy(1),false);
+    assert.deepEqual([p.count,wallet.money()],[3,0]);
+    setPlayRules({mode:'single',freeroam:true});
+    assert.equal(p.offer()(7),false);
+    assert.ok(p.offer()(6));
+    assert.deepEqual([p.count,wallet.money()],[9,0]);
+    assert.equal(p.offer()(1),false);
+    const saved=parse(serialize({lsd:p.count})).state;
+    p.restore(saved.lsd);
+    assert.equal(p.count,9);
+    for(const level of [0,1.1,'2',4,NaN]) assert.equal(p.use(100,level),false);
+    for(const level of [1,2,3]){
+      assert.ok(p.use(100,level));
+      assert.equal(p.use(101,1),false);
+      assert.equal(p.level,level);
+      assert.equal(p.count,9-level);
+      p.end();
+    }
+  } finally {setPlayRules({});}
+});

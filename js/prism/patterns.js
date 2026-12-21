@@ -1,7 +1,10 @@
+import { vortex } from './skies.js';
+
 // Local images live on the geometry. Only the sky uses a direction as its UV.
 // Keep the undeformed coordinates so the pattern stretches with the mesh.
 const clock = `
-uniform float prismTime, prismPower;
+uniform float prismTime, prismPower, prismTier;
+uniform vec3 prismPole;
 uniform vec3 prismOrigin;
 `;
 const both = clock + `
@@ -41,6 +44,14 @@ const movement = `
       bend.xz += level * vec2(.107*sin(.29*h+drift*1.5+a), .085*cos(.32*h+swell*1.8-a));
       bend.y += level * (.109*swell + .083*drift);
     #endif
+    if(prismTier>1.5) {
+      float kP = prismTier>2.5 ? .66 : 1.;
+      vec2 relP = p.xz - (cameraPosition-prismOrigin).xz;
+      float waveP = sin(.4*length(relP)-a*2.3);
+      bend *= 1.+kP*.64;
+      bend.xz += vec2(-relP.y,relP.x)*(.0048*h*kP*sin(a+.18*h));
+      bend.y += kP*(.28+min(h,10.)*.19)*waveP;
+    }
     vec3 shift = mat3(viewMatrix)*bend * prismPower * (1.-smoothstep(68.,175.,d));
     mvPosition.xyz += shift;
     gl_Position += projectionMatrix * vec4(shift,0.);
@@ -202,6 +213,19 @@ const finish = `
     #endif
   #endif
   float vivid = prismPower*(1.-smoothstep(30.,106.,distP));
+  if(prismTier>1.5) {
+    float waveP = sin(length(p.xz)*1.24+2.1*sin(p.y*.59+a)+a*2.);
+    float seamP = .022/(.038+abs(waveP));
+    float lumaP = dot(vision,vec3(.25,.62,.13));
+    if(prismTier<2.5) {
+      vec3 hueP = .55+.45*cos(vec3(0.,2.1,4.2)+waveP*2.4+sin(.83*a)*3.);
+      vision = vision*.68 + hueP*(seamP + .96*lumaP);
+    } else {
+      vec3 ashP = mix(vec3(.056,.067,.145),vec3(.36,.43,.54),smoothstep(.09,.85,lumaP));
+      vision = ashP*(.43+.75*lumaP) + vision*.18 + vec3(1.,.2,.045)*seamP;
+    }
+    vivid = prismPower*(1.-smoothstep(54.,149.,distP));
+  }
   outgoingLight = mix(outgoingLight,vision,vivid);
 }
 `;
@@ -220,6 +244,7 @@ const heavens = `
   vec3 night = vec3(.046,.018,.145)+col*vec3(.18,.115,.27);
   night += glow*(.23+.46*band+.105*silk) + starField(dir,px)*2.65;
   col = mix(col,night,prismPower*(.56+.42*smoothstep(-.03,.22,dir.y)));
+  ${vortex}
 }
 #endif
 `;
@@ -231,7 +256,8 @@ export function weave(shader, role, uniforms) {
   const pixel=sky?'gl_FragColor = vec4(col, 1.0);':river?'gl_FragColor = vec4(colour,1.);':'#include <opaque_fragment>';
   if(!fs.includes(pixel) || (!sky && !vs.includes(vertex))) return;
   Object.assign(shader.uniforms,{
-    prismPower:uniforms.power,prismTime:uniforms.t,prismOrigin:uniforms.origin
+    prismPower:uniforms.power,prismTime:uniforms.t,prismOrigin:uniforms.origin,
+    prismTier:uniforms.tier??{value:1},prismPole:uniforms.pole??{value:[0,0,-1]}
   });
   if(sky) {
     shader.fragmentShader=clock+fs.replace(pixel,heavens+pixel);

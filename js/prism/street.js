@@ -7,11 +7,11 @@ import { region, regionId } from '../regions.js';
 import { worldT } from '../worldclock.js';
 import { segment, trace } from '../foot-trace.js';
 import { drawMark, MARK_COLOR } from '../mapmarks.js';
-import { makePanel, el } from '../panel.js';
-import { PRICE, kc } from '../prices.js';
-import { charge } from '../playrules.js';
+import { makePanel } from '../panel.js';
+import { offerPanel } from './choice.js';
+import { Exchange } from './exchange.js';
 import { RouteIndex, pose } from './routes.js';
-import { Pocket, DURATION } from './inventory.js';
+import { Pocket, LEVELS } from './inventory.js';
 import { Vision } from './vision.js';
 
 function pinMaterial() {
@@ -24,13 +24,13 @@ function pinMaterial() {
 }
 
 export class StreetTraders {
-  constructor({scene, world, player, wallet, input, allowed, hint, cars}) {
-    Object.assign(this,{scene,world,player,wallet,allowed,hint,cars});
+  constructor({scene, world, player, wallet, input, allowed, hint, cars, sound, shared=false}) {
+    Object.assign(this,{scene,world,player,wallet,allowed,hint,cars,sound,shared});
     this.pocket=new Pocket(wallet);
-    this.vision=new Vision(this.pocket);
+    this.vision=new Vision(this.pocket,world);
     this.actors=new Map();
     this.marks=[];
-    this.panel=makePanel({title:'Pouliční dealer',narrow:true,onClose:()=>{this.offer=null;}});
+    this.panel=makePanel({title:'Pouliční dealer',narrow:true,onClose:()=>{this.offer=null;if(!this.exchange) this.resumeRoute();}});
     input.onKey('Digit9',()=>this.vision.toggle());
     input.onKey('Digit0',()=>this.vision.end());
     if(['cz','be-liege','mahe'].includes(regionId())) this.load();
@@ -44,7 +44,20 @@ export class StreetTraders {
       this.index=new RouteIndex(await r.json());
     } catch(e) { console.warn('Street routes unavailable',e); }
   }
+  resumeRoute() {
+    const route=this.held;
+    if(!route) return;
+    route.pauseTotal=(route.pauseTotal??0)+Math.max(0,this.time-route.pausedAt);
+    delete route.pausedAt;
+    this.held=null;
+  }
+  stopExchange() {
+    this.exchange?.dispose();
+    this.exchange=null;
+    if(!this.offer) this.resumeRoute();
+  }
   close() {
+    this.stopExchange();
     this.panel.close();
     this.vision.end();
   }
@@ -56,6 +69,7 @@ export class StreetTraders {
     this.near=null;
   }
   remove(a) {
+    if(this.exchange?.actor===a) this.stopExchange();
     this.scene.remove(a.body.group);
     a.body.dispose();
     this.actors.delete(a.route.id);
@@ -100,12 +114,22 @@ export class StreetTraders {
       a.heading+=Math.atan2(Math.sin(delta),Math.cos(delta))*(1-Math.exp(-dt*10));
       group.rotation.y=a.heading;
       group.position.set(a.x,this.world.surfaceY(a.x,a.z).y,a.z);
-      a.body.walk(mark.stride,mark.speed/1.4,0,mark.speed);
-      a.pin.visible=d<48;
+      if(this.held===route) {
+        a.body.standPose();
+        group.rotation.y=Math.atan2(a.x-x,a.z-z);
+      } else a.body.walk(mark.stride,mark.speed/1.4,0,mark.speed);
+      a.pin.visible=d<48 && this.held!==route;
       a.pin.scale.setScalar(.38+d*.018);
       if(d<closest && d<=3.3 && this.canReach(a,3.3)) {this.near=a;closest=d;}
     });
     for(const a of this.actors.values()) if(a.time!==time) this.remove(a);
+    if(this.exchange) {
+      const t=(performance.now()-this.exchange.started)/1000;
+      if(t>=2.12) this.hint(this.exchange.receipt);
+      if(t>=2.12 || !this.allowed() || document.body.dataset.panelOpen ||
+          !this.canReach(this.exchange.actor,12)) this.stopExchange();
+      else this.exchange.frame(t);
+    }
     if(this.offer && !this.canReach(this.offer,8)) this.panel.close();
   }
   // World map queries the same schedule beyond the body radius. Skip the
@@ -134,36 +158,35 @@ export class StreetTraders {
   }
   talk() {
     if(!this.canReach(this.near,3.3)) return false;
+    this.stopExchange();
     const who=this.offer=this.near;
+    // Keep the shared clock authoritative for other clients.
+    if(!this.shared) {
+      this.held=who.route;
+      this.held.pausedAt=this.time;
+    }
     const {panel,pocket,wallet}=this;
-    const price=charge(PRICE.lsd);
     const buy=pocket.offer();
-    panel.sub.textContent=kc(wallet.money());
-    const art=el('div','','✧');
-    art.style.cssText='font:44px/1.3 system-ui;text-align:center;border-radius:12px;color:#ffe8fc;background:radial-gradient(ellipse at 70% 150%,#247880,transparent 58%),linear-gradient(115deg,#51205d,#221634 45%,#2f2456)';
-    const title=el('h3','','LSD  ·  '+(price?kc(price):'Zdarma'));
-    title.style.marginTop='12px';
-    const note=el('p','atc-pn-note','Dočasné vidiny ve hře na '+DURATION+' s. Použití najdeš v tašce pod I.');
-    const actions=el('div','atc-pn-actions');
-    const btn=el('button','atc-btn','Koupit 1 ks');
-    btn.disabled=pocket.full || !wallet.canPay(price);
-    if(pocket.full) note.textContent='V tašce už máš maximum.';
-    else if(btn.disabled) note.textContent='Chybí ti '+kc(price-wallet.money())+'.';
-    btn.onclick=()=>{
-      if(!panel.isOpen || !panel.body.contains(btn) || this.offer!==who || !this.canReach(who,8)) return;
-      if(!buy()) { note.textContent='Nákup se nezdařil.'; return; }
+    this.sound?.prepare();
+    offerPanel(panel,pocket,wallet,n=>{
+      if(this.offer!==who || !this.canReach(who,8) || !buy(n)) return false;
+      const receipt='LSD × '+n+' v tašce · I otevřít';
+      if(this.player._cit) {
+        this.exchange=new Exchange(who,this.player,n);
+        this.exchange.stopSound=this.sound?.play();
+        this.exchange.receipt=receipt;
+      } else this.hint(receipt);
       panel.close();
-      this.hint('LSD je v tašce · I otevřít');
-    };
-    actions.append(btn);
-    panel.body.replaceChildren(art,title,note,actions);
+      return true;
+    });
     panel.open();
     return true;
   }
-  useItem() {
+  useItem(level=1) {
     if(!this.allowed()) { this.hint('Položku můžeš použít pěšky.'); return false; }
-    if(!this.pocket.use(performance.now()/1000)) return false;
-    this.hint('✧ Vidiny začínají');
+    if(!this.pocket.use(performance.now()/1000,level)) return false;
+    this.stopExchange();
+    this.hint('✧ '+LEVELS[level-1]+(level===3?' · Podívej se nad střechy':''));
     return true;
   }
 }
