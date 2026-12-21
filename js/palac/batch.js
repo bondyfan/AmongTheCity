@@ -1,5 +1,8 @@
 import * as THREE from 'three';
+import { finishesByName,lighting } from './lighting.js';
 import { BASE,C,S,sides } from './plan.js';
+
+const interior={in:'hall',light:'strip',glass:'pane',sign:'lettering'};
 
 // One atlas per visit. All text here is typeset locally, including the fasciae.
 function atlas() {
@@ -44,33 +47,46 @@ export class Batch {
       light:new THREE.MeshBasicMaterial(flags),
       sign:new THREE.MeshBasicMaterial({...flags,side:THREE.FrontSide,map:this.atlas.texture}),
     };
-    this.materials.in.onBeforeCompile=interiorFinish;
+    this.lighting=lighting(this);
+    this.materials.in.onBeforeCompile=shader=>interiorFinish(shader,this.lighting.power);
     this.colors=new Map();
     this.data={};
   }
   quad(a,b,c,d,color,m='in',k=1,uv) {
+    const coat=finishesByName[m]??0;
+    if(coat)m='in';
     const out=this.data[m]??={p:[],c:[],uv:[],i:[]};
     if(!this.colors.has(color))this.colors.set(color,new THREE.Color(color));
     const col=this.colors.get(color),i=out.p.length/3;
     for(const p of [a,b,c,d]) {
-      out.p.push(p[0],p[2],-p[1]);const shade=m==='in' && a[2]!==c[2] && p[2]===a[2] ? k*.72 : k;
+      out.p.push(p[0],p[2],-p[1]);const shade=!coat && m==='in' && a[2]!==c[2] && p[2]===a[2] ? k*.72 : k;
       out.c.push(col.r*shade,col.g*shade,col.b*shade);
     }
     out.i.push(i,i+1,i+2,i,i+2,i+3);
-    if(uv)out.uv.push(uv[0],uv[1],uv[2],uv[1],uv[2],uv[3],uv[0],uv[3]);
+    if(coat===finishesByName.pillar){
+      // Interpolate the angular coordinate around the twelve-sided column.
+      const i=uv[0];
+      out.uv.push(coat,i,coat,i+1,coat,i+1,coat,i);
+    }else if(m==='in')out.uv.push(coat,0,coat,0,coat,0,coat,0);
+    else if(uv)out.uv.push(uv[0],uv[1],uv[2],uv[1],uv[2],uv[3],uv[0],uv[3]);
   }
   box(u,v,y,w,d,h,col,m='in',solid=false) {
     if(w<=0||d<=0||h<=0)return;
     if(solid)this.solids.add(u,v,y,w,d,h,solid===true?'wall':solid);
     const a=u-w/2,b=u+w/2,l=v-d/2,r=v+d/2,t=y+h;
     const p=[a,l,y],q=[b,l,y],s=[b,r,y],z=[a,r,y],P=[a,l,t],Q=[b,l,t],T=[b,r,t],Z=[a,r,t];
-    const lit=m==='in';
+    const fixture=m==='lamp'||m==='garage'||m==='tunnel'?m:null;
+    const start=fixture?this.lighting.fixtures.mark():0;
+    if(fixture)m='light';
     this.quad(P,Q,T,Z,col,m);
+    if(m==='tile')m='in';
+    const lit=m==='in';
     this.quad(z,s,q,p,col,m,lit?.79:1);
     this.quad(p,q,Q,P,col,m,lit?.91:1);
     this.quad(s,z,Z,T,col,m,lit?.84:1);
     this.quad(q,s,T,Q,col,m,lit?.74:1);
     this.quad(z,p,P,Z,col,m,lit?.8:1);
+    if(fixture)this.lighting.fixtures.lamp(fixture,u,v,y,w,d,h,start);
   }
   sign(u,v,y,side,w,h,text,bg=0x203248,ink=0xffffff) {
     const [a,b]=sides[side],uv=this.atlas.slot(text,bg,ink);
@@ -79,16 +95,20 @@ export class Batch {
     const p=(s,k)=>[u-b*len*s/2,v+a*len*s/2,y+h2*k/2];
     this.quad(p(-1,-1),p(1,-1),p(1,1),p(-1,1),0xffffff,'sign',1,uv);
   }
-  flush(name) {
+  flush(name,level=-1,shops=false) {
     const group=new THREE.Group();group.name=name;
     for(const [m,o] of Object.entries(this.data)) {
       const g=new THREE.BufferGeometry();
       g.setAttribute('position',new THREE.Float32BufferAttribute(o.p,3));
       g.setAttribute('color',new THREE.Float32BufferAttribute(o.c,3));
-      if(o.uv.length)g.setAttribute('uv',new THREE.Float32BufferAttribute(o.uv,2));
+      if(m==='light'||m==='coco')this.lighting.fixtures.flush(m,g.attributes.color);
+      if(o.uv.length)g.setAttribute('uv',m==='in'?new THREE.Uint8BufferAttribute(o.uv,2):new THREE.Float32BufferAttribute(o.uv,2));
       g.setIndex(o.i);
       if(m==='stone'||m==='mirror')g.computeVertexNormals();
-      const mesh=new THREE.Mesh(g,this.materials[m]);
+      const key=level>=0&&!(level===3&&m==='sign')?(interior[m]??m):m;
+      const mesh=new THREE.Mesh(g,this.materials[key]);
+      if(level>=0)this.lighting.mirror.include(g,m,shops);
+      if(m==='tile')mesh.onBeforeRender=this.lighting.mirror.render;
       mesh.receiveShadow=m==='stone';
       group.add(mesh);
     }
@@ -98,6 +118,7 @@ export class Batch {
   dispose() {
     this.root.removeFromParent();
     this.root.traverse(o=>{o.geometry?.dispose();if(o.isInstancedMesh)o.dispose();});
+    this.lighting.dispose();
     this.atlas.texture.dispose();
     for(const m of Object.values(this.materials))m.dispose();
   }
@@ -105,10 +126,11 @@ export class Batch {
 
 // Local metres before the scene rotation. The soft pools are fixed to the
 // lights on the two gallery axes, so a long view doesn't need point lights.
-function interiorFinish(shader) {
+function interiorFinish(shader,power) {
+  shader.uniforms.mallPower=power;
   shader.vertexShader='varying vec3 mallP;\n'+shader.vertexShader.replace(
     '#include <begin_vertex>','#include <begin_vertex>\nmallP=position;');
-  shader.fragmentShader='varying vec3 mallP;\n'+shader.fragmentShader.replace(
+  shader.fragmentShader='uniform sampler2D mallPower;\nvarying vec3 mallP;\n'+shader.fragmentShader.replace(
     '#include <color_fragment>',`#include <color_fragment>
     vec2 p=vec2(mallP.x,-mallP.z);
     float h=mod(mallP.y+.07,5.2);
@@ -127,6 +149,18 @@ function interiorFinish(shader) {
       gain+=.08*sin(p.x*1.5)*sin(p.y*.54)+.085*glow;
     }
     if(h>4.65)gain=.61+.34*glow;
+    if(mallP.y<0. && p.y>=0. && p.y<199.){
+      vec2 bay=floor(p/8.);
+      vec2 delta=p-(bay*8.+4.);
+      float power=texture2D(mallPower,(bay+vec2(.5,196.5))/vec2(64.,224.)).r;
+      if(p.y>145.99){
+        float segment=floor(p.y*.25+.5);
+        vec2 pair=texture2D(mallPower,vec2(segment+.5,215.5)/vec2(64.,224.)).rg;
+        power=p.x<131.4?pair.x:pair.y;
+        delta=vec2(abs(p.x-131.4)-2.6,p.y-segment*4.)*1.7;
+      }
+      gain*=1.-.62*(1.-power)*(1.-smoothstep(.3,4.,length(delta)));
+    }
     diffuseColor.rgb*=vec3(1.,.98,.945)*gain;
     `);
 }

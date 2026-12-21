@@ -21,6 +21,7 @@
 
 export const POINTS = Object.freeze({
   clothing: Object.freeze({ sub: 'Šatník a peněženka' }),
+  haircut: Object.freeze({ sub: 'Nový účes' }),
   mission: Object.freeze({ sub: 'Mise splněna' }),
   sleep: Object.freeze({ sub: 'Vyspal ses doma' }),
 });

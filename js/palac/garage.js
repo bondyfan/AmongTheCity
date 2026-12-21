@@ -25,19 +25,21 @@ const reserved=(u,v,w,d)=>keep.some(overlaps(u,v,w,d));
 
 // Floor gloss follows the rows of ceiling fixtures. No shadow or reflection
 // pass, and the same batched geometry is used on low graphics.
-function finish(shader) {
+function finish(shader,power) {
+  shader.uniforms.mallPower=power;
   shader.vertexShader='varying vec3 parkP;\n'+shader.vertexShader.replace('#include <begin_vertex>',
     '#include <begin_vertex>\nparkP=position;');
-  shader.fragmentShader='varying vec3 parkP;\n'+shader.fragmentShader.replace('#include <color_fragment>',`
+  shader.fragmentShader='uniform sampler2D mallPower;\nvarying vec3 parkP;\n'+shader.fragmentShader.replace('#include <color_fragment>',`
     #include <color_fragment>
     vec2 p=vec2(parkP.x,-parkP.z);
     vec2 d=abs(mod(p,8.)-4.);
-    float glow=exp(-dot(d,d)*.11);
+    float live=texture2D(mallPower,(floor(p/8.)+vec2(.5,196.5))/vec2(64.,224.)).r;
+    float glow=exp(-dot(d,d)*.11)*live;
     float grain=fract(52.982*fract(dot(p,vec2(23.175,97.213))));
     vec2 seam=abs(mod(p+.012,4.)-.012);
     float joint=1.-smoothstep(.007,.03+fwidth(p.x)+fwidth(p.y),min(seam.x,seam.y));
     diffuseColor.rgb*=.64+.35*glow+.09*grain-.16*joint;
-    diffuseColor.rgb+=vec3(.17,.18,.18)*exp(-d.x*d.x*.8-d.y*d.y*2.);
+    diffuseColor.rgb+=vec3(.17,.18,.18)*exp(-d.x*d.x*.8-d.y*d.y*2.)*live;
   `);
 }
 
@@ -155,7 +157,7 @@ function ceiling(k){
       k.box(x,v-.61,y+3.03,c-a,.09,.1,0x8f3930);
       for(let u=Math.ceil((a-4)/8)*8+4;u<c;u+=8){
         k.box(u,v,y+2.83,2.66,.35,.12,0xd6d6d3);
-        k.box(u,v,y+2.795,2.48,.24,.04,0xfffdee,'light');
+        k.box(u,v,y+2.795,2.48,.24,.04,0xfffdee,'garage');
         k.box(u,v-1.02,y+2.75,.17,.13,.12,(u+v)%24?0x43f38a:0xfe3232,'light');
       }
     }
@@ -170,7 +172,7 @@ export function fitGarage(k){
   const ink=0x233349,exit=0x15704e;
   if(k.materials){
     k.materials.resin=k.materials.in.clone();
-    k.materials.resin.onBeforeCompile=finish;
+    k.materials.resin.onBeforeCompile=shader=>finish(shader,k.lighting.power);
     for(const [a,b,c,d] of parking)k.quad([a,b,y+.008],[c,b,y+.008],[c,d,y+.008],[a,d,y+.008],0x99978f,'resin');
   }
   const wall=(u,v,w,d)=>k.box(u,v,y,w,d,3.54,0xd3cfc5,'in',true);

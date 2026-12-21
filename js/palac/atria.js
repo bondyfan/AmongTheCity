@@ -10,6 +10,7 @@ export const roofLights=[[41,23,57,50],[59,15.2,134,25.9],[141,34.8,154,117],[13
 // angles of the cut for the comb, so neither rail crosses a moving lane.
 export function drum(k,level) {
   const y=level*H,roof=level===3;
+  const lights=k.lighting?.fixtures;
   const mid=Math.atan2(diagonal.dv,diagonal.du),da=Math.asin(diagonal.r/r);
   const angles=Array.from({length:64},(_,i)=>i*Math.PI/32);
   if(level===1){
@@ -26,13 +27,20 @@ export function drum(k,level) {
     const edge=(t,h)=>p(t,radius(t),h);
     const rim=(bottom,top,c,mat,d=r)=>k.quad(p(a,d,bottom),p(b,d,bottom),p(b,d,top),p(a,d,top),c,mat);
     const strip=(h,d,e,c,mat)=>k.quad(p(a,d,h),p(b,d,h),p(b,e,h),p(a,e,h),c,mat);
-    k.quad(edge(a,0),edge(b,0),corner(b,0),corner(a,0),roof?0xb7b9b5:0xf5efe4,roof?'stone':'in');
+    k.quad(edge(a,0),edge(b,0),corner(b,0),corner(a,0),roof?0xb7b9b5:0xf5efe4,roof?'stone':'tile');
     k.quad(edge(a,-.46),edge(b,-.46),corner(b,-.46),corner(a,-.46),0xf3efe7);
+    const sector=pass?null:lights?.ring(level-1,Math.floor(m*32/Math.PI),...p(m,r+1.25,-.49));
     if(!pass){
-      strip(-.48,r,r+2.25,0xa98166);
+      strip(-.48,r,r+2.25,0xa98166,'oak');
+      const start=lights?.mark();
       strip(-.49,r+.21,r+.33,light,'light');
       strip(-.49,r+2.2,r+2.28,light,'light');
-      if(i%2===0)k.box(...p(m,r+1.35,-.52),.14,.14,.05,light,'light');
+      if(sector){
+        lights.bind(sector,start);
+        for(const [d,w] of [[r+.27,.13],[r+2.24,.09]])
+          lights.segment(sector,p(a,d,-.5),p(b,d,-.5),w,.02);
+      }
+      if(i%2===0)k.box(...p(m,r+1.35,-.52),.14,.14,.05,light,'lamp');
     }
     if(roof){
       k.quad(p(a,r,0),p(b,r,0),p(b,0,.26),p(a,0,.26),0xa3dafa,'glass');
@@ -41,11 +49,16 @@ export function drum(k,level) {
     }
     if(pass)continue;
     rim(-.58,.04,white);
+    const start=lights?.mark();
     rim(-.51,-.42,light,'light',r-.02);
     rim(.03,1.08,glass,'glass');
-    rim(1.05,1.13,gold);
-    strip(1.13,r-.05,r+.05,gold);
+    rim(1.05,1.13,gold,'brass');
+    strip(1.13,r-.05,r+.05,gold,'brass');
     strip(-.5,r,r+.16,light,'light');
+    if(sector){
+      lights.bind(sector,start);
+      lights.segment(sector,p(a,r+.04,-.515),p(b,r+.04,-.515),.26,.096);
+    }
     const [x,z]=p(m,r*Math.cos((b-a)/2),0);
     k.solids.add(x,z,y-.48,2*r*Math.sin((b-a)/2),.09,1.61,'wall',-Math.sin(m),Math.cos(m));
     if(i%2===0)k.box(...p(b,r,.03),.033,.033,1.04,0x899498);
@@ -76,13 +89,13 @@ export function railings(k,{box:[a,b,c,d],flight:f,level}) {
     const x=vertical?fixed:(start+end)/2,z=vertical?(start+end)/2:fixed;
     const w=vertical?.08:length,h=vertical?length:.08;
     k.box(x,z,y-.46,w+.1,h+.1,.5,white);
-    k.box(x,z,y-.4,w+.13,h+.13,.066,light,'light');
+    k.box(x,z,y-.4,w+.13,h+.13,.066,light,'lamp');
     if(a>=171||a===22||level===2&&!f&&b<119){
       k.box(x,z,y,w+.1,h+.1,H-.46,white,'in',true);
       return;
     }
     k.box(x,z,y,w,h,1.08,glass,'glass',true);
-    k.box(x,z,y+1.06,w+.04,h+.04,.08,gold);
+    k.box(x,z,y+1.06,w+.04,h+.04,.08,gold,'brass');
     const count=Math.ceil(length/2);
     for(let i=0;i<=count;i++)k.box(x+w*(i/count-.5),z+h*(i/count-.5),y,.038,.038,1.09,0x829098);
   }
@@ -122,7 +135,14 @@ export function returns(k,n){
       const face=(h,t,col,m)=>k.quad(at(0,h),at(1,h),at(1,t),at(0,t),col,m);
       face(0,.35,c);
       face(.35,3.38,0x93bacd,'glass');
+      const lights=k.lighting?.fixtures,start=lights?.mark();
       face(3.38,3.47,light,'light');
+      if(lights){
+        const [i,j,h]=at(.5,3.38),item=lights.add('trim',i,j,h);
+        lights.segment(item,at(0,3.38),at(1,3.38),.1,.09);
+        lights.bind(item,start);
+        lights.pool(item,i,j,n,Math.abs(x-u),Math.abs(z-v));
+      }
       face(3.47,4.35,c);
       face(4.35,H-.46,white);
       k.quad(at(0,.35),at(1,.35),[...anchor,y+.35],[...anchor,y+.35],0xd0a47b);
@@ -165,10 +185,22 @@ export function lounge(k){
   }
   for(const x of [158.5,164.5])for(const z of [125,139]){
     // Suspended light shades over the food court, visible from the loft.
+    const lights=k.lighting?.fixtures,start=lights?.mark();
+    const item=lights?.add('shade',x,z,2*H-.8);
     for(let j=0;j<12;j++){
       const pt=(i,d,h)=>[x+d*Math.cos(i*Math.PI/6),z+d*Math.sin(i*Math.PI/6),2*H+h];
+      lights?.segment(item,pt(j,1.29,.6),pt(j+1,1.29,.6),.04,2.4);
+      for(const h of [-.8,3])for(let i=0;i<5;i++){
+        const d=.81+.48*(h<0?i+.5:4.5-i)/5,dy=(h<0?1.4:1.74)/5;
+        lights?.segment(item,pt(j,d,h+i*dy),pt(j+1,d,h+i*dy),.12,dy);
+      }
       for(const [a,b,r,s] of [[-.8,.6,.81,1.29],[.6,3,1.29,1.29],[3,4.74,1.29,.81]])
         k.quad(pt(j,r,a),pt(j+1,r,a),pt(j+1,s,b),pt(j,s,b),0xffbd9d,'light',.85+.14*Math.cos(j*.53));
+    }
+    if(item){
+      lights.bind(item,start);
+      lights.pool(item,x,z,2,2.6,2.6);
+      lights.pool(item,x,z,1,1.8,1.8);
     }
   }
 }

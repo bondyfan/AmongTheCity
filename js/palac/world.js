@@ -7,6 +7,7 @@ import { deck,hall } from './gallery.js';
 import { shop } from './shops.js';
 import { units } from './units.js';
 import { Visitors } from './visitors.js';
+import { Salon } from './coco/service.js';
 import { Solids,stops,place,garage } from './physics.js';
 import { driveY,garageView,approachContact } from './garage-plan.js';
 import { ramp,moveArms } from './garage-ramp.js';
@@ -46,9 +47,10 @@ class Palac {
     const road=(x,z)=>world.surfaceY(x,z).y;
     this.solid.ramps((x,z)=>world.heightAt(x,z),road);
     this.k=new Batch(scene,this.solid);
+    this.salon=new Salon(this.k);
     exterior(this.k);
     deck(this.k,3);
-    this.k.flush('Plášť');
+    this.k.flush('Plášť',3);
     ramp(this.k,road);
     this.k.flush('Vjezd z nábřeží');
     this.todo=new Map();
@@ -61,7 +63,7 @@ class Palac {
     if(!this.ready&&d<245){
       for(const level of [0,1,2,-1]){
         hall(this.k,level);
-        const group=this.k.flush(levelName(level));
+        const group=this.k.flush(levelName(level),level);
         this.sections.push({level,group});
         for(const t of units.filter(t=>t.level===level)){
           const id=level*10+zone(t);
@@ -75,7 +77,7 @@ class Palac {
       const colors=new Float32Array(3*normal.count);
       for(let j=0;j<normal.count;j++)colors.fill(normal.getY(j)>.9?1:.56,j*3,j*3+3);
       tread.setAttribute('color',new THREE.BufferAttribute(colors,3));
-      this.belts=new THREE.InstancedMesh(tread,this.k.materials.in,flights.filter(f=>!f.stairs).length*160);
+      this.belts=new THREE.InstancedMesh(tread,this.k.materials.hall,flights.filter(f=>!f.stairs).length*160);
       this.belts.frustumCulled=false;
       this.belts.name='Eskalátory';
       this.k.root.add(this.belts);
@@ -88,7 +90,8 @@ class Palac {
       const next=this.todo.has(id)?id:this.todo.keys().next().value;
       const row=this.todo.get(next);
       for(const t of row)shop(this.k,t,detail);
-      this.sections.push({level:row[0].level,group:this.k.flush('Pasáž '+next)});
+      this.sections.push({level:row[0].level,group:this.k.flush('Pasáž '+next,row[0].level,true)});
+      if(!this.todo.size)this.k.lighting.complete();
       this.todo.delete(next);
     }
     const showGarage=this.downstairs||(v>140&&v<255&&u>111&&u<152)||
@@ -96,6 +99,7 @@ class Palac {
     for(const {level,group} of this.sections)group.visible=d<260 && (level>=0||showGarage);
     this.belts.visible=d<145;
     if(d>75&&this.visitors.people.size)this.visitors.dispose();
+    if(d>75&&this.salon.staff.length)this.salon.dispose();
   }
   covered(x,z) {
     if(!this.ready||distance(x,z))return false;
@@ -127,6 +131,7 @@ class Palac {
     if(!s)return null;
     const {t,lift,n}=s;
     const name=lift?'Výtah':t?.name??'Palác Pardubice';
+    if(t?.id===181&&this.salon.staff.length)return name+'   ·   '+this.salon.hint(p);
     const action=lift?'E · vybrat patro':t&&dining(t)?'E · nakoupit':t?.id==='infostanek-palac-pardubice'?'E · obchody':'';
     return [name,levelName(n),action].filter(Boolean).join('   ·   ');
   }
@@ -181,6 +186,8 @@ class Palac {
     moveArms(this,dt,ride);
     this.visitors.step(dt,this.k.scene,u,v,(p.y-BASE)/H,this.detail);
     this.k.materials.in.color.setScalar(1-.17*night);
+    if(!this.todo.size)this.salon.step(dt,p);
+    this.k.lighting.update(night,this.detail);
     this.phase=(this.phase+dt*1.3)%1;
     const mat=new THREE.Matrix4(),col=this.belts.instanceColor?null:new THREE.Color();
     let i=0;
@@ -212,5 +219,5 @@ class Palac {
     this.belts.count=i;this.belts.instanceMatrix.needsUpdate=true;
     if(col)this.belts.instanceColor.needsUpdate=true;
   }
-  dispose(){this.panel?.close();this.visitors.dispose();this.k.dispose();}
+  dispose(){this.panel?.close();this.salon.dispose();this.visitors.dispose();this.k.dispose();}
 }

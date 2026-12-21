@@ -28,7 +28,7 @@ import { makeCitizen } from './citizen.js';
 import { PLAYER_SCALE, WALK } from './config.js';
 import { NameTags } from './nametags.js';
 import { strHash, lookForUid, baseUid, localUid, shortId } from './identity.js';
-import { sanitizeLook, setLookFor } from './characters/appearance.js';
+import { sanitizeLook, decodeLook, withCut, setLookFor } from './characters/appearance.js';
 import { poseShooter, weaponPose } from './room-combat.js';
 import { poseProp, readStorePose, seatDrop, storePose } from './stores/peers.js';
 import { carMix } from './netcaraudio.js';
@@ -554,6 +554,7 @@ class NetGame {
     // their look: kept by the person (the base uid), and a body already built
     // in the old one is retired so the next frame builds the new
     const changed = setOutfit(baseUid(uid),s.wear);
+    if (typeof s.cut === 'string') s = { ...s, ap: withCut(s.ap, s.cut) };
     const newFace = typeof s.ap === 'string' && s.ap.length < 40 && setLookFor(baseUid(uid), s.ap);
     if ((changed || newFace) && r.cit) {
       r.cit.dispose();
@@ -791,6 +792,7 @@ class NetGame {
       ...(_myName ? { nm: _myName } : {}),
       wear: outfitFor(p.baseUid) || undefined,
       ...(_myLook ? { ap: _myLook } : {}),
+      cut: decodeLook(_myLook)?.cut ?? '',
       ...(RG() ? { rg: RG() } : {}),
       ...ctx.flight?.packet?.(),
       ...(ctx.down || ctx.flight?.aboard || p.ragdoll || (!p.inCar && p.grounded === false) ? { noReturn: 1 } : {}),

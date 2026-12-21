@@ -9,9 +9,12 @@ export function flight(k,f) {
   const across=(a,b,q,w,h,col,m)=>face([a,q-w/2,h],[b,q-w/2,h],[b,q+w/2,h],[a,q+w/2,h],col,m);
   const side=(a,b,q,h,top,col,m)=>face([a,q,h],[b,q,h],[b,q,top],[a,q,top],col,m);
   const n=stairs?31:Math.ceil(len/.4),step=len/n;
+  const lights=k.lighting?.fixtures;
+  // The continuous LEDs on the two cheeks have independent drivers.
+  const strips=lights&&!stairs?[-r,r].map(q=>lights.add('belt',...pt(len/2,q,-.06))):null;
   for(let i=0;i<n;i++){
     const a=i*step,b=a+step,t=(a+b)/2;
-    across(a,b,0,r*2,-.55,0x899397);
+    across(a,b,0,r*2,-.55,0x899397,'brushed');
     if(stairs){
       const h=rise(f,t),low=h-rise(f,a),high=h-rise(f,b);
       face([a,-r,low],[a,r,low],[b,r,high],[b,-r,high],0xd2ccc1);
@@ -23,14 +26,26 @@ export function flight(k,f) {
       side(a,b,q,.03,1.03,0x87b2bc,'glass');
       side(a,b,q,1,1.09,0x1d2123);
       across(a,b,q,.125,1.09,0x181b1e);
-      side(a,b,q,-.55,.09,0x46525b);
-      across(a,b,q,.15,.09,0x9ea5a8);
+      side(a,b,q,-.55,.09,0x46525b,'brushed');
+      across(a,b,q,.15,.09,0x9ea5a8,'brushed');
       if(!stairs&&q){
         const edge=q+Math.sign(q)*.018;
+        const start=lights?.mark();
         side(a,b,edge,-.08,-.035,0xf5ebca,'light');
+        if(strips){
+          const item=strips[q<0?0:1];
+          lights.bind(item,start);
+          // The cheek's solid extends 55 mm each way. Place the thin
+          // target on its visible outer face, following the incline.
+          const lip=q+Math.sign(q)*.059;
+          for(let j=0;j<4;j++){
+            const l=a+j*step/4;
+            lights.segment(item,pt(l,lip,-.085),pt(l+step/4,lip,-.085),.02,.06+rise(f,l+step/4)-rise(f,l));
+          }
+        }
         if(f.id===154){
           const lo=i%2?-.51:-.13,hi=i%2?-.13:-.51;
-          face([a,edge,lo],[b,edge,hi],[b,edge,hi+.06],[a,edge,lo+.06],0xb8c3c4);
+          face([a,edge,lo],[b,edge,hi],[b,edge,hi+.06],[a,edge,lo+.06],0xb8c3c4,'brass');
         }
       }
     }

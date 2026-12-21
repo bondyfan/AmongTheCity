@@ -276,6 +276,11 @@ async function loadRoster() {
   return { ready };
 }
 
+export async function updateHaircut(name, version, look) {
+  const result = await request('character', { name, version, look });
+  return result.character;
+}
+
 export async function admission(choice) {
   if (!session || !Object.hasOwn(worlds, choice.world)) throw Error('Přihlas se znovu.');
   if (!await whenPeople(180000)) throw Error('Modely postav se nepodařilo načíst.');

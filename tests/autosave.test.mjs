@@ -233,8 +233,8 @@ test('the campaign writes nothing before its end, and its end is the mission poi
   assert.deepEqual([onDisk().pos.x, onDisk().pos.z], [2400, -900]);
 });
 
-test('autosave after a mission, sleep or confirmed clothing change', async () => {
-  assert.deepEqual(Object.keys(POINTS), ['clothing', 'mission', 'sleep']);
+test('autosave after a mission, sleep, outfit change or confirmed haircut', async () => {
+  assert.deepEqual(Object.keys(POINTS), ['clothing', 'haircut', 'mission', 'sleep']);
   for (const p of Object.keys(POINTS)) {
     assert.equal(isPoint(p), true);
     const n = notice(p);
@@ -409,4 +409,53 @@ test('winter integration pauses on load or menu, warms up in a car or room, and 
     run(180);
     assert.equal(vitals.hp(),hp);
   } finally {globalThis.document=old;climate.bare=bare;}
+});
+
+test('a haircut commits together with the solo save or the versioned profile',async()=>{
+  disk.clear();
+  const {readFileSync}=await import('node:fs');
+  const {setCatalog}=await import('../js/characters/cast.js');
+  const {saveMyLook,loadMyLook}=await import('../js/characters/appearance.js');
+  setCatalog(JSON.parse(readFileSync(new URL('../public/assets/people/manifest.json',import.meta.url))).avatars);
+  const {c,h}=await session({mode:'single',freeroam:true});
+  h.player.canReskin=()=>true;
+  saveMyLook('1-m01-m01');
+  disk.set(FREE_SAVE_KEY,JSON.stringify({v:9999}));
+  assert.equal(await c.saveHaircut('2-m01-m01-wave'),false);
+  assert.equal(loadMyLook(),'1-m01-m01');
+  assert.equal(JSON.parse(disk.get(FREE_SAVE_KEY)).v,9999);
+  disk.delete(FREE_SAVE_KEY);
+  const solo=await session({mode:'single',freeroam:true});
+  solo.h.player.canReskin=()=>true;
+  assert.equal(await solo.c.saveHaircut('2-m01-m01-wave'),true);
+  const save=JSON.parse(disk.get(FREE_SAVE_KEY));
+  assert.equal(save.look,'2-m01-m01-wave');
+  assert.equal(save.point,'haircut');
+  const net=await session({mode:'server',uid:'p1',world:'relaxed',version:7});
+  net.h.player.canReskin=()=>true;
+  await assert.rejects(net.c.saveHaircut('2-f01-f01-crop',async()=>{throw Error('conflict');}),/conflict/);
+  assert.equal(net.c.live().choice.version,7);
+  assert.equal(await net.c.saveHaircut('2-f01-f01-crop',async(version,look)=>{
+    assert.equal(version,7);
+    assert.equal(look,'2-f01-f01-crop');
+    return {version:8,look};
+  }),true);
+  assert.equal(net.c.live().choice.version,8);
+  assert.equal(loadMyLook(),save.look);
+  assert.deepEqual(JSON.parse(disk.get(FREE_SAVE_KEY)),save);
+});
+
+test('a returning customer can use the salon once the saved deck is present',async()=>{
+  disk.clear();
+  disk.set(FREE_SAVE_KEY,JSON.stringify({v:3,point:'haircut',savedAt:1234,
+    pos:{x:929.54,z:-518.5,y:226.76,h:1.76},look:'2-m01-m01-wave'}));
+  const {c,h}=await session({mode:'single',freeroam:true});
+  h.player.canReskin=()=>true;
+  h.world.interiors={palac:{covered:()=>true,floor:()=>221.56}};
+  c.update(1/60);
+  assert.equal(c.canDress(),false);
+  h.world.interiors.palac.floor=()=>226.76;
+  c.update(1/60);
+  assert.equal(c.canDress(),true);
+  assert.equal(h.player.y,226.76);
 });

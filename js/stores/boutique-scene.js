@@ -188,8 +188,8 @@ export function boutiqueScene(renderer, player, name) {
   const av = player._cit.avatar,
     head = player._cit.headAvatar;
   const clerk = avatars().find((a) => a !== av && a.kind === 'adult' && a.sex === 'f');
-  function human(av, head, worn, x, z, yaw) {
-    const actor = makeHuman(av, { height: av.height, indoors: true, worn }, { near: true, seed: 0.37, head });
+  function human(av, head, worn, x, z, yaw, cut) {
+    const actor = makeHuman(av, { height: av.height, indoors: true, worn, cut }, { near: true, seed: 0.37, head });
     actor.group.position.set(x, 0.023, z);
     actor.group.rotation.y = yaw;
     actor.group.traverse((o) => {
@@ -207,7 +207,7 @@ export function boutiqueScene(renderer, player, name) {
     render(dt, s, sidebar, turn) {
       if (!actor || actor.worn !== s.shown) {
         actor?.dispose();
-        actor = human(av, head, s.shown, s.x, s.z, s.yaw);
+        actor = human(av, head, s.shown, s.x, s.z, s.yaw, player._cit.cut);
       }
       actor.group.position.set(s.x, 0.023, s.z);
       actor.group.rotation.y = s.yaw + turn;

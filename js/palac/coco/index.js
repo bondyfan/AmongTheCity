@@ -61,8 +61,8 @@ function storefront(k,g){
   box(-.67,1.907,2.786,.159,.014,.043,white,led);
 }
 
-function ceiling(g){
-  const {box,bar,cylinder,detail}=g;
+function ceiling(g,k){
+  const {box,bar,cylinder,detail,point}=g,lights=k.lighting?.fixtures;
   for(let i=0;i<11;i++)box(0,2.77+i*.652,4.024,7.74,.07,.121,charcoal);
   box(.1,6.239,3.712,.671,6.88,.313,0x24252a);
   box(1.238,2.972,3.712,2.92,.351,.313,charcoal);
@@ -71,10 +71,17 @@ function ceiling(g){
     box(2.42*s,5.98,3.769,.062,6.96,.071,black);
     for(let j=0;j<5;j++){
       cylinder(3.43*s,3.1+j*1.45,3.502,.078,.256,black);
+      const start=k.data?.coco.c.length;
       cylinder(3.43*s,3.1+j*1.45,3.489,.065,.016,0xfff0dc,led);
+      if(lights){
+        const [u,v,y]=point([3.43*s,3.1+j*1.45,3.489]);
+        const spot=lights.salonSpot(s,j,u,v,y);
+        lights.box(spot,u,v,y,.14,.14,.017);
+        lights.bind(spot,start,'coco');
+      }
     }
     // Shared edges are emitted once, even where three cells meet.
-    const seen=new Set();
+    const seen=new Set(),panel=lights?.salon(s,...point([2.55*s,5.56,2.901]));
     for(let i=-1;i<=1;i++)for(let j=-3;j<=3;j++){
       const x=2.55*s+i*.735,z=5.56+(j+Math.abs(i)*.5)*.49*Math.sqrt(3);
       if(Math.abs(z-5.56)>2.34)continue;
@@ -85,7 +92,12 @@ function ceiling(g){
         if(seen.has(key))continue;
         seen.add(key);
         if(detail)bar(p,q,2.944,.056,.031,0x747881,steel);
+        const start=k.data?.coco.c.length;
         bar(p,q,2.901,.049,.045,white,led);
+        if(panel){
+          lights.segment(panel,point([...p,2.901]),point([...q,2.901]),.056,.045);
+          lights.bind(panel,start,'coco');
+        }
       }
       if(i===0)box(x+.49,z,2.945,.013,.013,1.15,nickel,steel);
     }
@@ -114,7 +126,7 @@ export function coco(k,front,y,detail){
   materials(k,front,y);
   const g=studio(k,front,y,detail);
   storefront(k,g);
-  ceiling(g);
+  ceiling(g,k);
   rear(g);
   reception(g);
   for(const s of [-1,1]){

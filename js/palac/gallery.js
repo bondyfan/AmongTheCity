@@ -25,19 +25,20 @@ export function deck(k,level) {
   for(const h of holes)pieces=pieces.flatMap(r=>cut(r,h));
   for(const [u,v,x,z] of pieces) {
     const w=x-u,d=z-v,a=u+w/2,b=v+d/2;
-    k.box(a,b,y-.46,w,d,.46,roof?0xb7b9b5:level<0?0x888781:cream,roof?'stone':'in','slab');
+    if(level>0)k.lighting?.fixtures.ceiling(level-1,u,v,x,z);
+    k.box(a,b,y-.46,w,d,.46,roof?0xb7b9b5:level<0?0x888781:cream,roof?'stone':level<0?'in':'tile','slab');
     if(level>0)k.quad([u,v,y-.465],[x,v,y-.465],[x,z,y-.465],[u,z,y-.465],0xf3efe7);
     if(roof||level<0)continue;
     // Inlaid stone runners and the shadows along the shopfronts.
     const vertical=v>=51&&u>=118;
     for(let i=0;i<Math.floor((vertical?d:w)/2);i++) {
       const t=2*i+1;
-      k.box(vertical?a:u+t,vertical?v+t:b,y,vertical?w:.025,vertical?.025:d,.008,0xcac1b6);
+      k.box(vertical?a:u+t,vertical?v+t:b,y,vertical?w:.025,vertical?.025:d,.008,0xcac1b6,'tile');
     }
     const bands=vertical?[141,143,148,150]:[16,18,23,25];
     for(const n of bands) {
       if(n<=(vertical?u:v)+.25||n>=(vertical?x:z)-.25)continue;
-      k.box(vertical?n:a,vertical?b:n,y+.009,vertical?.48:w,vertical?d:.48,.007,n%2?0xa78a73:0xc9ac91);
+      k.box(vertical?n:a,vertical?b:n,y+.009,vertical?.48:w,vertical?d:.48,.007,n%2?0xa78a73:0xc9ac91,'tile');
     }
   }
   if(level>0)drum(k,level);
@@ -117,7 +118,7 @@ export function hall(k,n) {
       for(const x of [170,174])seating(k,x,132+i*4,y);
     }
     for(const x of [136,139,142,145,148,151,154,157,160,163]){
-      k.box(x,169.7,y+4.6,2.95,.24,.1,0xf33b2c,'light');
+      k.box(x,169.7,y+4.6,2.95,.24,.1,0xf33b2c,'lamp');
     }
   }
   if(n<2) {
@@ -130,14 +131,14 @@ export function hall(k,n) {
     k.solids.add(u,v,y,.52,.52,H-.46);
     for(let i=0;i<12;i++){
       const p=(j,h)=>[u+.3*Math.cos(j*Math.PI/6),v+.3*Math.sin(j*Math.PI/6),y+h];
-      k.quad(p(i,0),p(i+1,0),p(i+1,H-.46),p(i,H-.46),whiteMetal,'in',.9+.1*Math.cos(i*Math.PI/6));
+      k.quad(p(i,0),p(i+1,0),p(i+1,H-.46),p(i,H-.46),whiteMetal,'pillar',1,[i]);
     }
   }
   // Short fixtures along both edges leave the atria open all the way to the sky.
   for(let v=36;v<116;v+=4)for(const u of [142,154])
-    if(!openAt(n+1,u,v)&&!openAt(n,u,v))k.box(u,v,y+4.67,.24,2.82,.065,light,'light');
+    if(!openAt(n+1,u,v)&&!openAt(n,u,v))k.box(u,v,y+4.67,.24,2.82,.065,light,'lamp');
   for(let u=10;u<134;u+=4)for(const v of [15.3,26.8])
-    if(!openAt(n+1,u,v)&&!openAt(n,u,v))k.box(u,v,y+4.67,2.9,.26,.065,light,'light');
+    if(!openAt(n+1,u,v)&&!openAt(n,u,v))k.box(u,v,y+4.67,2.9,.26,.065,light,'lamp');
   const benches=[[[53,35],[138,125],[159,142]],[[79,20],[100,20],[143.1,46],[143.1,72],[143.1,106]],[[136,60],[156,82]]];
   for(const [u,v] of benches[n]) {
     k.box(u,v,y,.69,2.4,.44,0x965c38,'in',true);

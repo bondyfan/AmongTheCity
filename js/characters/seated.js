@@ -41,14 +41,14 @@ export function whoIs(key) {
     const id = avatarForRole(name, 7, 'm');
     return id ? { body: id, head: null, driver: true } : null;
   }
-  const m = /^([^+]+)\+([^:]+):([dp])(?::(\d{1,4}))?$/.exec(key);
+  const m = /^([^+]+)\+([^:]+):([dp])(?::(\d{1,4}))?(?::([a-z]{1,8}))?$/.exec(key);
   if (!m || !avatar(m[1])) return null;
-  return { body: m[1], head: m[2] !== m[1] && avatar(m[2]) ? m[2] : null, driver: m[3] === 'd', ...(m[4] ? {worn:Number(m[4])} : {}) };
+  return { body: m[1], head: m[2] !== m[1] && avatar(m[2]) ? m[2] : null, driver: m[3] === 'd', ...(m[4] ? {worn:Number(m[4])} : {}), ...(m[5] && {cut:m[5]}) };
 }
 
-function draw(row, av, head, driver, worn) {
+function seatedBody(av, head, driver, worn, cut) {
   const H = Math.min(1.84, Math.max(1.62, av.height));
-  const c = makeHuman(av, { height: H, worn }, { near: true, seed: 0.37, calm: true, head, sharp: false });
+  const c = makeHuman(av, { height: H, worn, cut }, { near: true, seed: 0.37, calm: true, head, sharp: false });
   c.group.scale.setScalar(PLAYER_SCALE);
   c.group.position.set(0, -SIT_DROP, 0);                   // the cushion top is the bottom of the picture
   c.sitPose(1, 1);
@@ -58,6 +58,11 @@ function draw(row, av, head, driver, worn) {
     p.armL.rotation.set(0.30, 0, 0.10); p.armR.rotation.set(0.30, 0, -0.10);
     p.elbowL.rotation.x = 1.05; p.elbowR.rotation.x = 1.05;
   }
+  return c;
+}
+
+function draw(row, av, head, driver, worn, cut) {
+  const c = seatedBody(av, head, driver, worn, cut);
   scene.add(c.group);
   scene.updateMatrixWorld(true);
   // Pose it now. A body is posed by the render hook of its main mesh, and a
@@ -122,7 +127,7 @@ function bake(row, key, again) {
   const w = whoIs(key), av = w && avatar(w.body);
   if (!av) return false;
   const head = w.head ? avatar(w.head) : null;
-  draw(row, av, head, w.driver,w.worn);
+  draw(row, av, head, w.driver, w.worn, w.cut);
   masks[row] = null;
   // Somebody with a name is looked at from close by: once their sharp texture
   // is in, the pictures are taken again. The stock drivers make do with what

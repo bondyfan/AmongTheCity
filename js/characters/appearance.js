@@ -1,9 +1,7 @@
 // ---- appearance.js: a player's look as one short code ---------------------------
 //
-// What the character creator produces, what the save and localStorage keep,
-// and what rides in the co-op state packet: '1-<head>-<body>', the catalogue
-// ids of the head (face and hair) and of the body (build and clothes) the
-// player picked, behind a version digit. Twelve characters or so.
+// The original style stays byte-for-byte v1. A custom haircut adds a
+// fourth field in v2 without changing either of the two catalogue ids.
 //
 // Pure: no three, no DOM beyond a guarded localStorage. A code is only ever
 // trusted as far as the catalogue confirms it: an id this build does not have
@@ -11,21 +9,37 @@
 
 import { catalog, entry, pool, strHash } from './cast.js';
 
-export const LOOK_VERSION = '1';
+export const LOOK_VERSION = '2';
 export const LOOK_KEY = 'atc-look';
-const SHAPE = /^1-([a-z0-9_]{1,12})-([a-z0-9_]{1,12})$/;
+export const FREE_LOOK_KEY = 'atc-look-free';
+let slot = LOOK_KEY;
+export const cuts = Object.freeze({ crop: 'Krátká ofina', wave: 'Vlna na stranu', crest: 'Vysoké číro' });
+const SHAPE = /^([12])-([a-z0-9_]{1,12})-([a-z0-9_]{1,12})(?:-([a-z]{1,8}))?$/;
 
 /** { head, body } to a code. */
 export function encodeLook(look) {
   const body = String(look?.body ?? ''), head = String(look?.head ?? body);
-  const code = `${LOOK_VERSION}-${head}-${body}`;
-  return SHAPE.test(code) ? code : '';
+  const cut = look?.cut;
+  if (cut != null && (typeof cut !== 'string' || !Object.hasOwn(cuts, cut))) return '';
+  const code = cut ? `${LOOK_VERSION}-${head}-${body}-${cut}` : `1-${head}-${body}`;
+  return decodeLook(code) ? code : '';
 }
 
 /** A code to { head, body }, or null when it is not one. Nothing is checked against the catalogue. */
 export function decodeLook(code) {
-  const m = typeof code === 'string' ? SHAPE.exec(code) : null;
-  return m ? { head: m[1], body: m[2] } : null;
+  const m = typeof code === 'string' && code.length < 40 && SHAPE.exec(code);
+  if (!m) return null;
+  const [, version, head, body, cut] = m;
+  if (version === '1') return cut ? null : { head, body };
+  return cut && Object.hasOwn(cuts, cut) ? { head, body, cut } : null;
+}
+
+// An authenticated room supplies the original face and body on every packet.
+// Only an explicitly supported cosmetic may change on a live connection.
+export function withCut(code, cut) {
+  const d = decodeLook(code);
+  if (!d || (cut !== '' && (typeof cut !== 'string' || !Object.hasOwn(cuts, cut)))) return code;
+  return encodeLook({ ...d, cut: cut || null });
 }
 
 /** The string as a well-formed code, or ''. Use on anything off the wire or out of storage. */
@@ -45,7 +59,7 @@ export function validLook(code) {
   const b = entry(d.body);
   if (!wearable(b)) return null;
   const h = entry(d.head);
-  return encodeLook({ body: b.id, head: wearable(h) && fits(h, b) ? h.id : b.id });
+  return encodeLook({ body: b.id, head: wearable(h) && fits(h, b) ? h.id : b.id, cut: d.cut });
 }
 
 /** The look a uid gets before its player has chosen one. */
@@ -90,7 +104,7 @@ export function describeLook(code) {
   const v = validLook(code), d = v && decodeLook(v);
   if (!d) return null;
   const body = entry(d.body), head = entry(d.head);
-  return { sex: body.sex, tone: body.tone ?? 0, style: body.style ?? 'casual', head, body };
+  return { sex: body.sex, tone: body.tone ?? 0, style: body.style ?? 'casual', head, body, ...(d.cut && { cut: d.cut }) };
 }
 
 // ---- who has chosen what -------------------------------------------------------
@@ -115,12 +129,21 @@ export function lookOf(uid) {
   return decodeLook(validLook(lookCodeFor(uid)) ?? defaultLook(uid));
 }
 
-export function loadMyLook() {
-  try { return sanitizeLook(globalThis.localStorage?.getItem(LOOK_KEY) ?? ''); } catch { return ''; }
+// A pre-split free game can recover its own save or inherit the old v1
+// creator choice. Never copy a new campaign haircut into a different slot.
+export function selectLookSlot(free, saved) {
+  slot = free ? FREE_LOOK_KEY : LOOK_KEY;
+  if (loadMyLook()) return;
+  const legacy = free && loadMyLook(LOOK_KEY);
+  if (saved) saveMyLook(saved);
+  else if (legacy && legacy.startsWith('1-')) saveMyLook(legacy);
 }
-export function saveMyLook(code) {
+export function loadMyLook(key = slot) {
+  try { return sanitizeLook(globalThis.localStorage?.getItem(key) ?? ''); } catch { return ''; }
+}
+export function saveMyLook(code, key = slot) {
   const c = sanitizeLook(code);
-  try { if (c) globalThis.localStorage?.setItem(LOOK_KEY, c); else globalThis.localStorage?.removeItem(LOOK_KEY); } catch { /* private mode */ }
+  try { if (c) globalThis.localStorage?.setItem(key, c); else globalThis.localStorage?.removeItem(key); } catch { /* private mode */ }
   return c;
 }
 

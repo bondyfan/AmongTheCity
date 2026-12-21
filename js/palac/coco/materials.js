@@ -8,6 +8,7 @@ varying float finish;
 export function materials(k,{u,v,a,b,width,depth},y) {
   if(!k.materials)return;
   const setup=shader=>{
+    shader.uniforms.mallPower=k.lighting.power;
     shader.uniforms.unitOrigin={value:[u,y,-v]};
     shader.uniforms.unitFrame={value:[a,b,8/width,10/depth]};
     shader.vertexShader=varyings+`
@@ -32,6 +33,10 @@ export function materials(k,{u,v,a,b,width,depth},y) {
 }
 
 const surfaces=`
+uniform sampler2D mallPower;
+float panelPower(float x){
+  return texture2D(mallPower,vec2(x<0. ? .5 : 1.5,216.5)/vec2(64.,224.)).r;
+}
 float fleck(vec2 p){
   vec3 q=fract(p.xyx*vec3(.1031,.103,.0973));
   q+=dot(q,q.yzx+33.33);
@@ -55,7 +60,7 @@ float honey(vec2 p){
   vec2 a=mod(q+stepSize*.5,stepSize)-stepSize*.5,b=mod(q,stepSize)-stepSize*.5;
   vec2 uv=abs(dot(a,a)<dot(b,b)?a:b);
   float d=abs(max(dot(uv,vec2(.866,.5)),uv.y)-.42435);
-  return 1.-smoothstep(.012,.036,d);
+  return (1.-smoothstep(.012,.036,d))*panelPower(p.x);
 }
 // Analytic room reflected by the vertical mirrors. The reflected sight
 // line hits the opposite wall, glazing, column, floor or lighting first.
@@ -105,7 +110,7 @@ vec4 coat(vec4 base){
   float rim=1.-abs(dot(eye,n));
   float x=abs(p.x),z=p.y,h=p.z;
   vec2 row=vec2(x-2.55,(z-5.65)*.32);
-  float lamp=pool(row*.78);
+  float lamp=pool(row*.78)*panelPower(p.x);
   vec3 rgb=base.rgb;
   if(finish>5.5&&finish<6.5)return vec4(rgb*(abs(h-2.93)<.06?2.45:1.),1.);
   if(finish>7.5&&finish<8.5){
@@ -135,6 +140,11 @@ vec4 coat(vec4 base){
   }
   float sparkle=pow(max(0.,r.z),8.)+.7*pow(max(0.,-r.y),9.);
   float light=.61+.22*n.z+.17*n.x+.73*lamp+.25*pool(vec2(x*.74,(z-4.1)*.86));
+  if(x>2.65){
+    float j=clamp(floor((z-3.1)/1.45+.5),0.,4.);
+    float live=texture2D(mallPower,vec2(p.x<0. ? .5 : 1.5,217.5+j)/vec2(64.,224.)).r;
+    light*=1.-.53*(1.-live)*pool(vec2(x-3.43,z-3.1-j*1.45)*2.7);
+  }
   if(finish>2.5&&finish<3.5){
     vec2 uv=p.xz*vec2(3.34,6.68);
     uv.x+=.5*mod(floor(uv.y),2.);

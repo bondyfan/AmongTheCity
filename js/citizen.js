@@ -105,7 +105,8 @@ function humanFor(look, faceDetail) {
   const uid = look.uid != null ? baseUid(look.uid) : null;
   const seed = look.seed != null ? look.seed >>> 0
     : uid != null ? strHash(uid) : (Math.random() * 0x100000000) >>> 0;
-  const cast = castFor(look, seed, uid != null ? lookOf(uid) : null);
+  const choice = uid != null ? lookOf(uid) : null;
+  const cast = castFor(look, seed, choice);
   const av = cast && avatar(cast.body);
   if (!av) return null;
   try {
@@ -113,7 +114,8 @@ function humanFor(look, faceDetail) {
     // their joints are posed by hand, and tags and seats were measured on an adult
     const own = uid != null || faceDetail;
     const height = own ? Math.min(1.84, Math.max(1.62, av.height)) : Math.min(1.94, Math.max(1.2, av.height));
-    return makeHuman(av, { ...look, worn: uid != null ? outfitFor(uid) : 0, height: look.height ?? height }, { near: own, seed: (seed % 100003) / 100003, unit: uid != null ? 5.6 : 1.4,
+    const cut = choice?.body === av.id && choice.head === (cast.head ?? av.id) ? choice.cut : null;
+    return makeHuman(av, { ...look, cut, worn: uid != null ? outfitFor(uid) : 0, height: look.height ?? height }, { near: own, seed: (seed % 100003) / 100003, unit: uid != null ? 5.6 : 1.4,
       head: cast.head ? avatar(cast.head) : null });
   } catch (e) {
     console.warn('[people] ' + av.id + ' could not be built, drawing the plain figure', e);

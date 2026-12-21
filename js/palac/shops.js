@@ -15,7 +15,7 @@ export function shop(k,t,detail=true) {
   }
   const sign=(z,h,width,height,label,bg=color,fg=white)=>k.sign(u-a*z,v-b*z,y+h,side,width,height,label,bg,fg);
   const palette=i=>colors[Math.abs(i+name.length)%colors.length];
-  const lit=(x,z,w,h)=>B(x,z,h,w,.19,.055,0xfff5dc,'light');
+  const lit=(x,z,w,h)=>B(x,z,h,w,.19,.055,0xfff5dc,'lamp');
   if(kind==='play'){
     for(let i of [-1,1])B(i*1.5,4,-1,.21,.21,4,0xe17036,'stone',true);
     B(0,4,2.77,3.3,.24,.2,0xdfb146,'stone');
@@ -39,8 +39,8 @@ export function shop(k,t,detail=true) {
       B(.11,-.04,1.15,.32,.08,.28,dark);
       sign(-.06,2,w,.39,name);
     }else{
-      B(0,d/2,0,w,d,1.02,color,'in',true);
-      B(0,d/2,1.02,w+.07,d+.07,.11,wood);
+      B(0,d/2,0,w,d,1.02,color,kind==='stand'?'walnut':'in',true);
+      B(0,d/2,1.02,w+.07,d+.07,.11,wood,'walnut');
       B(0,d*.64,1.15,w*.85,.6,.47,0x8dd3de,'glass');
       for(let i=-2;i<=2;i++)B(i*w*.16,d*.55,1.14,w*.09,.36,.25,palette(i));
       B(w*.36,d*.81,1.1,.07,.07,1.23,steel);
@@ -54,7 +54,7 @@ export function shop(k,t,detail=true) {
   const base=cinema?0x231e27:kind==='cafe'?0x735142:fashion?0xc6aa8e:0xd9d3c8;
   const gap=Math.min(w-.72,Math.max(2.3,Math.min(w*.5,cinema||kind==='market'?8:5.7)));
   const door=(w-gap)/2;
-  B(0,d/2,.017,w-.1,d-.1,.02,base);
+  B(0,d/2,.017,w-.1,d-.1,.02,base,t.level<0?'in':'tile');
   B(0,d-.1,0,w-.16,.16,4.72,cinema?dark:0xe9e4dc,'in',true);
   B(0,d-.22,.38,w-.4,.09,2.95,cinema?0x632023:color);
   for(const s of [-1,1]){

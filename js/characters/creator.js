@@ -114,7 +114,8 @@ export async function showCreator({ code = myLook(), modal = false, commit = tru
       if (!styles.includes(S.style)) S.style = styles[0];
       S.body = first(O.bodies(S.sex, S.tone, S.style), S.body);
     };
-    const codeNow = () => encodeLook({ head: S.head ?? S.body, body: S.body });
+    const lookNow = () => ({ head: S.head ?? S.body, body: S.body, cut: S.head === at.head?.id ? at.cut : null });
+    const codeNow = () => encodeLook(lookNow());
 
     const pill = (box, items, cur, pick, aria) => {
       box.textContent = '';
@@ -165,7 +166,7 @@ export async function showCreator({ code = myLook(), modal = false, commit = tru
       grid(headBox, O.heads(S.sex, S.tone), S.head, 'face', (id) => { S.head = id; paint('face'); }, 'Obličej');
       pill(styleBox, O.styles(S.sex, S.tone).map((s) => [s, styleName(s)]), S.style, (v) => { S.style = v; S.body = null; paint(); }, 'Styl oblečení');
       grid(bodyBox, O.bodies(S.sex, S.tone, S.style), S.body, 'body', (id) => { S.body = id; paint(); }, 'Oblečení');
-      stage.setLook({ head: S.head, body: S.body });
+      stage.setLook(lookNow());
       stage.focus(focus);
     };
     paint();

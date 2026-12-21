@@ -41,7 +41,7 @@ import { PRICE, kc } from './prices.js';
 import { automaticTod, setSoloTime } from './worldclock.js';
 import { browserStore, blank, FREE_SAVE_KEY, SAVE_KEY } from './savegame.js';
 import { isPoint, notice, PART_ONE_END } from './autosave.js';
-import { loadMyLook, saveMyLook } from './characters/appearance.js';
+import { loadMyLook, saveMyLook, lookCodeFor, selectLookSlot, validLook } from './characters/appearance.js';
 import { Progress } from './progress.js';
 import { Onboarding } from './onboarding.js';
 import { JobBeacon } from './jobworld.js';
@@ -133,7 +133,7 @@ export function choose(choice) {
     state.pos = choice.resume && choice.position?.rg === regionId() ? choice.position : null;
     state.onb.done = true;
   }
-  if (!online && state.look && !loadMyLook()) saveMyLook(state.look);
+  if (!online) selectLookSlot(freeroam, state.look);
   if (freeroam) state.onb.done = true;
   let story = freeroam ? null : storyStart(solo, startPick, state.prologue, res.reason === 'empty');
   if (!story && choice?.campaign && campaignHere()) story = 'bridge';
@@ -365,12 +365,18 @@ function standSaved(dt) {
     return;
   }
   ps.t += dt;
-  if (!groundReady(world, ps.x, ps.z) && ps.t < STAND_WAIT) {
+  // A loaded Palác deck supports a returning customer independently of
+  // the terrain tile beneath it. Only trust a match at the saved height.
+  const mall = world.interiors?.palac;
+  const deck = Number.isFinite(ps.y) && mall?.covered?.(ps.x, ps.z)
+    ? mall.floor(ps.x, ps.z, ps.y + .3) : NaN;
+  const onDeck = Math.abs(deck - ps.y) < .05;
+  if (!onDeck && !groundReady(world, ps.x, ps.z) && ps.t < STAND_WAIT) {
     if (Number.isFinite(ps.y)) p.y = ps.y;
     p.vy = 0;
     return;
   }
-  p.y = standY(world, ps.x, ps.z, ps.y);
+  p.y = onDeck ? deck : standY(world, ps.x, ps.z, ps.y);
   p.vy = 0; p.grounded = true;
   pendingStand = null;
 }
@@ -596,7 +602,7 @@ function snapshot() {
     onb: { ...onb.toJSON(), tips },
     wanted: { heat: wanted.heat(), crime: wanted.lastCrime() },
     owed: null,
-    look: online ? null : loadMyLook(),
+    look: online ? null : lookCodeFor(outfitOwner()) || loadMyLook(),
   };
 }
 
@@ -613,12 +619,12 @@ export function autosave(point) {
 }
 // `held`: a story still running holds the write back. The end of part one
 // passes only partOneRunning() (false by then): part two is not running.
-function write(point, held) {
+function write(point, held, changes) {
   if (!isPoint(point) || !applied || !h || vitals.down() || held) return false;
   // where you stand NOW: a mission's end may have just put you somewhere
   // (part one stands you at Vašek's door), and update() has not seen it yet
   markSafe(true);
-  const ok = store.save({ ...snapshot(), point });
+  const ok = store.save({ ...snapshot(), ...changes, point });
   if (ok) {
     const n = notice(point);
     toast(n.text, { icon: n.icon, sub: n.sub, ms: n.ms });
@@ -660,6 +666,21 @@ export const closet = () => state.wardrobe[relaxed ? 'free' : 'paid'];
 export const dressingReady = () => applied && !pendingStand && !storyRunning() && !vitals.down() && h?.game.mode === 'play';
 export const canDress = () => dressingReady() && !h.game.car && !h.game.heli && !h.game.jet &&
   !h.trains?.riding && h.player.canReskin?.();
+
+// Stage the cut in the same write as progress. Publish it only after that
+// write succeeds. Online appearance belongs to the versioned profile.
+export async function saveHaircut(code, updateProfile) {
+  if (!canDress() || !code || validLook(code) !== code) return false;
+  if (online) {
+    const character = await updateProfile(online.version, code);
+    if (character.look !== code) return false;
+    online.version = character.version;
+  } else {
+    if (!write('haircut', storyRunning(), { look: code })) return false;
+    saveMyLook(code);
+  }
+  return true;
+}
 
 // Wardrobe changes are explicit autosave points. Save the payment and the
 // purchase together. If the browser rejects the save, restore both.

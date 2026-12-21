@@ -59,7 +59,7 @@ export function ramp(k,sample) {
       strip(-W,W,v,1,3.18,0x64666a);
       if(v%4===0){
         k.box(mid,v,y+2.99,2*W,.27,.15,0x55595b);
-        for(const x of [-2.6,2.6])k.box(mid+x,v,y+2.92,1.92,.17,.07,0xfff9db,'light');
+        for(const x of [-2.6,2.6])k.box(mid+x,v,y+2.92,1.92,.17,.07,0xfff9db,'tunnel');
       }
     }
     if(v%16===8)for(const d of [-1,1]){

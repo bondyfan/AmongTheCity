@@ -136,7 +136,7 @@ import { showMenu } from './menu.js';
 import { initSeated } from './characters/seated.js';
 import { loadPeople, whenPeople } from './characters/peopleload.js';   // modelled people, fetched while the menu is up
 import { showCreator, myLook } from './characters/creator.js';
-import { loadMyLook, setLookFor, validLook } from './characters/appearance.js';
+import { loadMyLook, setLookFor, validLook, decodeLook } from './characters/appearance.js';
 import { connectCity, queueEvent, getPlayerName, setPlayerLook, CityNetWS } from './netcity.js';
 import { closeNotice, connectNotice } from './netnotice.js';
 // ---- the co-op wave, wired in here and nowhere else ----
@@ -155,7 +155,7 @@ import { Cyclists } from './cyclists.js';
 import { inKerbStall } from './kerbparking.js';
 import { parkSpots } from './parkspot.js';
 import { FreeCar } from './freecar.js';
-import { admission, restoreAccount } from './multiplayer.js';
+import { admission, restoreAccount, updateHaircut } from './multiplayer.js';
 import { isDevMode, onDevModeChange } from './devaccess.js';
 import { installDayVote } from './dayvote.js';
 import { localUid, strHash, baseId, setOnlineUid } from './identity.js';
@@ -734,6 +734,13 @@ function updateCamera(dt) {
   armFoot = false;
   armTravel = false;
   const drag = input.takeDrag();
+  const appointment = world?.interiors?.palac?.salon.visit;
+  if (appointment) {
+    fpHideSelf(false);
+    applyLens(.25, appointment.frame(camera,dt), .04);
+    camInit = false;
+    return;
+  }
   // the story's films: the opening and the train (journey), then Vašek's table (meeting)
   if ((journey ?? meeting ?? heist)?.frameCamera?.(camera, dt, drag)) {
     fpHideSelf(false);
@@ -1637,6 +1644,7 @@ input.onKey('KeyE', () => {
   if (world.stores?.use({ car: game.car, onFoot: !game.car && !player.inCar })) return;
   if (!game.car && world.interiors?.epee?.use(player)) return;
   if (panelAction('use')) return;
+  if (handsFree() && world.interiors?.palac?.salon.use(player, barberHost)) return;
   if (!game.car && !player.inCar && !game.heli && !game.jet && world.interiors?.palac?.use(player)) return;
   if (canTakeBike() && bikes.use()) return;
   if (handsFree() && waterPlay?.use()) return;
@@ -4712,7 +4720,7 @@ function stepGame(dt) {
     bikes.move(dt, input);
   } else if (!journey?.posePlayer(dt) && !meeting?.posePlayer?.(dt) && !heist?.posePlayer(dt) && !trains?.posePlayer(dt)
       && !flightNow()?.posePlayer(dt, input)) {
-    if (!world.stores?.posePlayer(dt, player) && !world.interiors?.epee?.pose(dt, player)) {
+    if (!world.interiors?.palac?.salon.visit?.pose(dt) && !world.stores?.posePlayer(dt, player) && !world.interiors?.epee?.pose(dt, player)) {
       walkingFrame = true;
       player.update(dt, { input, camYaw, world });
       if (!fistsTaken() && waterPlay.walkIn()) walkingFrame = false;
@@ -5306,9 +5314,27 @@ function onNetEvent(ev) {
   }
 }
 
-// The local player's look, told to everything that draws or sends it: the
-// registry every body is built from (js/characters/appearance.js) and the
-// state packet (js/netcity.js).
+let profileName = '', savingCut = false;
+const barberHost = {
+  available: () => !savingCut && !fistsTaken() && career.canDress(),
+  unavailable: () => ui.toast('Teď se nemůžeš nechat ostříhat.', 'info'),
+  async commit(code) {
+    savingCut = true;
+    try {
+      if (!await career.saveHaircut(code, (version, look) => updateHaircut(profileName, version, look))) {
+        ui.toast('Účes se nepodařilo uložit.', 'error');
+        return;
+      }
+      wearLook(code);
+      player._cit.haircut?.(decodeLook(code).cut);
+      if (profileName) ui.toast('Účes uložen na účtu.', 'info');
+    } catch (e) {
+      ui.toast(e.message || 'Účes se nepodařilo uložit.', 'error');
+    } finally { savingCut = false; }
+  },
+};
+
+// Publish the same look to the character registry and the multiplayer packet.
 function wearLook(code) {
   if (!code) return;
   setLookFor(baseId(), code);
@@ -5380,6 +5406,7 @@ async function start() {
       setOnlineUid(account.uid);
       net = await connectCity(account.character.name, account);
       onlineLook = account.character.look;
+      profileName = account.character.name;
       choice = { ...choice, uid: account.uid, name: account.character.name, world: CityNetWS.code,
         realistic: CityNetWS.code === 'realistic', version: account.character.version };
       net.onRemoteVehicle = remoteSeatAnchor;

@@ -22,7 +22,7 @@
 // (main.js renames it "…do Prahy…" when the game begins in Prague).
 //
 // Multiplayer collects a nickname with the authenticated character.
-import { saveMyLook } from './characters/appearance.js';
+import { saveMyLook, FREE_LOOK_KEY } from './characters/appearance.js';
 import { startHealthPoll } from './menuhealth.js';
 import { browserStore, fmtPlayed, FREE_SAVE_KEY } from './savegame.js';
 import { confirmPanel, anyPanelOpen } from './panel.js';
@@ -231,6 +231,7 @@ export function showMenu(onStart) {
           yes: 'Smazat a začít znovu', no: 'Zpět', danger: true });
         if (!yes || closed) { trigger.focus(); return; }
         freeStore.clear();
+        saveMyLook('', FREE_LOOK_KEY);
         try { localStorage.removeItem(regionKey(FREE_BAG_KEY)); } catch {}
       }
       if (choice.id) saveStart(choice.id);

@@ -21,7 +21,7 @@ function lights(scene) {
 function person(look) {
   const av = look && avatar(look.body);
   if (!av) return null;
-  return makeHuman(av, { height: av.height, indoors:true, worn:look.worn }, { near: true, seed: 0.37, head: look.head ? avatar(look.head) : null });
+  return makeHuman(av, { height: av.height, indoors:true, worn:look.worn, cut: look.cut }, { near: true, seed: 0.37, head: look.head ? avatar(look.head) : null });
 }
 
 /**

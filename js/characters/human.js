@@ -4,6 +4,7 @@ import { makeScarf } from './winterwear.js';
 import { jointsOf, fallingPose } from './fall-pose.js';
 import { climate } from '../climate.js';
 import { winterWear } from './winterwear.js';
+import { styleHair } from './hair.js';
 // ---- human.js: a downloaded person behind the citizen's interface ----------
 //
 // makeHuman() returns exactly what js/citizen.js makeCitizen() returns (group,
@@ -147,7 +148,24 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     if (wantSharp) retainHi(head);
   }
 
-  const wearer = headMesh ?? mesh, uncovered = wearer.geometry;
+  const wearer = headMesh ?? mesh, original = wearer.geometry;
+  let uncovered = original, hair = null, fitting = false, cut = null;
+  function haircut(next, preview = false) {
+    fitting = preview;
+    if (next !== cut) {
+      hair?.removeFromParent();
+      cut = next || null;
+      hair = cut && styleHair(mixed ? head : av, wearer, cut);
+      if (hair) group.add(hair);
+      uncovered = hair?.userData.base ?? original;
+      wearer.geometry = uncovered;
+    }
+    if (winter && fitting) {
+      winter.visible = false;
+      wearer.geometry = uncovered;
+    }
+    if (hair) hair.visible = !winter?.visible && !st.far;
+  }
   const capped = winter && partGeometry(mixed ? head : av, mixed ? 'cappedHead' : 'capped');
   const st = { calm, kind: 'idle', phase: seed, lastT: NaN, v: 0, sitK: 1, moveK: 0, far: false, frame: -1, t: 0, seed: (seed * 1e6) | 0,
     act: null, actOn: false, fistW: 0, fistAt: 0 };
@@ -211,8 +229,9 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     R.socket(fig, SLOT.handL, s, handL); R.socket(fig, SLOT.handR, s, handR);
     R.socket(fig, SLOT.head, s, headS);
     if (winter) {
-      winter.visible = !st.far && (!!clothes.hat || (climate.bare && st.kind !== 'sit'));
+      winter.visible = !fitting && !st.far && (!!clothes.hat || (climate.bare && st.kind !== 'sit'));
       wearer.geometry = winter.visible && capped ? capped : uncovered;
+      if (hair) hair.visible = !winter.visible && !st.far;
     }
   };
 
@@ -231,6 +250,7 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
       group.add(farB.mesh);
     }
     mesh.visible = !far;
+    if (hair) hair.visible = !far && !winter?.visible;
     if (winter && far) winter.visible = false;
     if (carried) carried.visible = !far;       // nobody sees a phone at sixty metres
     if (farB) farB.mesh.visible = far;
@@ -322,15 +342,16 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     R.base(moving || st.moveK > 0.5 ? 'move' : 'idle');
   };
   const standPose = () => { P.standPose(); if (hold) { gait.hold(); P.stamp(); } st.lastT = NaN; R.base('idle'); };
-  const sitPose = (kk = 1, car = 1) => {
+  const sitPose = (kk = 1, car = 1, steady = false) => {
     P.sitPose(kk, car);
     if (prop === 'phone' && hold && car < 0.5) { gait.hold(); P.stamp(); }
     st.sitK = kk; st.lastT = NaN;
     // a car seat is the game's own pose (the wheel, the pedals); a bench has a recording
-    R.base(car >= 0.5 ? 'proc' : 'sit');
+    R.base(steady || car >= 0.5 ? 'proc' : 'sit');
   };
   const ragdollPose = () => { P.ragdollPose(); st.lastT = NaN; R.base('proc'); };
   standPose();
+  if (look.cut) haircut(look.cut);
   // A body begins FAR unless it is one that never is: most people are born out
   // of sight, and a far body asks for no sharp texture and no pose. The first
   // frame it is drawn within reach it turns near, as any far body does.
@@ -352,6 +373,7 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
   const kHead = av.height / 1.78;
   return {
     group, walk, sitPose, ragdollPose, standPose, dispose, joints, beginFall, releaseFall,
+    haircut, get cut() { return cut; },
     punchPose: P.punchPose, kickPose: P.kickPose, aimPose: P.aimPose, handsPose: P.handsPose,
     look: { jacket: look.jacket ?? m.top ?? 0x4a5560, pants: look.pants ?? m.bottom ?? 0x2f3540, skin: complexion ?? m.skin ?? 0xd9a066, hair: m.hair ?? 0x3a2a1a },
     outfit: { arch: look.archetype ?? null, role: look.role ?? null, prop, propTint: look.propTint ?? null, avatar: av.id, fem: av.sex === 'f' },
