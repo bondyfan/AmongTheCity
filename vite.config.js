@@ -1,6 +1,11 @@
 import { resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { copyPublicFiles } from './scripts/lib/publish-data.mjs';
 import { defineConfig } from 'vite';
+
+// Stamp the document and its small public version file together. Even a tab
+// opened before a deployment and joining multiplayer later knows its version.
+const release = { id: process.env.CF_PAGES_COMMIT_SHA || randomUUID(), stamp: Date.now() };
 
 export default defineConfig({
   server: { port: 5180 },
@@ -8,6 +13,17 @@ export default defineConfig({
   // is copied to dist/assets/ verbatim and the two must not share a folder.
   build: { assetsDir: 'bundle', copyPublicDir: false },
   plugins: [{
+    name: 'atc-release',
+    apply: 'build',
+    transformIndexHtml() {
+      return [{ tag: 'meta', attrs: {
+        name: 'atc-release', content: release.id, 'data-stamp': String(release.stamp),
+      } }];
+    },
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'atc-release.json', source: JSON.stringify(release) });
+    },
+  }, {
     name: 'atc-public-data',
     apply: 'build',
     writeBundle({dir}) { copyPublicFiles(resolve(__dirname,'public'),dir); },

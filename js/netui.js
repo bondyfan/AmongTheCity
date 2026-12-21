@@ -7,12 +7,13 @@
 // server doesn't work". A multiplayer client that cannot say "you are alone
 // now" is worse than a single-player one, because it lies by omission.
 //
-// Three surfaces, one module:
+// The co-op HUD:
 //   • a toast stack   — transient: joins, leaves, connection events
 //   • a status row    — permanent: "hraješ jako <name>" with a dot in YOUR
 //                       jacket colour, plus an online LED and a head count
 //   • a banner        — a loud, persistent strip while the connection is down,
 //                       and a short green one when it comes back
+//   • a release notice with a player-controlled refresh while connected
 //
 // The colour dot is deliberately more than decoration: it is the visual unit
 // test for identity. The dot, your own avatar's jacket and the jacket your
@@ -30,6 +31,7 @@
 // than onto a canvas.
 
 import { cleanName } from './nametags.js';
+import { watchRelease } from './release-watch.js';
 
 // How long a toast of each kind stays up. Bad news lingers; a friend joining
 // does not need six seconds of the player's attention.
@@ -131,6 +133,25 @@ const CSS_TEXT = `
   animation: atcNetBlink 1.1s steps(1, end) infinite;
 }
 .atc-net-net.off { color: #ffb3a8; }
+.atc-net-update {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
+  max-width: 100%; padding: 10px 12px; box-sizing: border-box;
+  color: #f4f8ff; background: rgba(10,18,30,.94); border-radius: 12px;
+  border: 1px solid #679bcb88; box-shadow: 0 4px 16px #0005;
+  font: 700 14px/1.3 system-ui, sans-serif;
+}
+.atc-net-update small { display: block; margin-top: 2px; color: #c5d6e8; font: 500 12px/1.4 system-ui, sans-serif; }
+.atc-net-update button {
+  pointer-events: auto; cursor: pointer; border: 0; border-radius: 8px;
+  background: #a3d8ff; color: #0a233a; padding: 9px 13px; font: 700 13px system-ui, sans-serif;
+}
+.atc-net-update button:hover, .atc-net-update button:focus-visible { background: white; }
+@media (max-width: 760px), (max-height: 540px) {
+  .atc-net-update {
+    position: fixed; top: max(12px, env(safe-area-inset-top)); left: 12px;
+    max-width: min(360px, calc(100vw - 146px)); gap: 6px 12px;
+  }
+}
 /* the loud one: only while the socket is actually down */
 #atc-net-banner {
   position: fixed; top: 44px; left: 50%; transform: translateX(-50%);
@@ -231,6 +252,37 @@ export function makeNetUI(opts = {}) {
 
   let dead = false;
   let online = undefined;                          // undefined = never reported yet
+  let stopWatching, update;
+  function offerUpdate() {
+    if (dead || !online || update) return;
+    update = el('div', 'atc-net-update');
+    const message = el('div', '', 'Nová verze hry');
+    message.setAttribute('role', 'status');
+    const hint = el('small');
+    const describe = () => {
+      hint.textContent = document.pointerLockElement
+        ? 'Uvolni kurzor klávesou Esc a obnov stránku.'
+        : 'Pro aktualizaci obnov stránku.';
+    };
+    describe();
+    document.addEventListener('pointerlockchange', describe);
+    stopWatching = () => document.removeEventListener('pointerlockchange', describe);
+    message.append(hint);
+    const button = el('button', '', 'Obnovit stránku');
+    button.type = 'button';
+    button.addEventListener('keydown', e => {
+      if (e.key === ' ' || e.key === 'Enter') e.stopPropagation();
+    });
+    button.addEventListener('click', () => window.location.reload());
+    update.append(message, button);
+    root.insertBefore(update, row);
+  }
+  function endWatch() {
+    stopWatching?.();
+    stopWatching = null;
+    update?.remove();
+    update = null;
+  }
   let known = new Map();                           // peer key -> display label
   let selfName = '';
 
@@ -395,6 +447,8 @@ export function makeNetUI(opts = {}) {
     if (!('online' in s)) return;
     const was = online;
     online = s.online;
+    if (!online) endWatch();
+    else if (!was) stopWatching = watchRelease(offerUpdate);
     if (online === null || online === undefined) {
       netBox.classList.add('atc-net-hide');
       hideBanner();
@@ -432,6 +486,7 @@ export function makeNetUI(opts = {}) {
 
   function dispose() {
     dead = true;
+    endWatch();
     for (const t of timers) clearTimeout(t);
     timers.clear();
     hideBanner();

@@ -24,6 +24,11 @@ startu a po oživení u nemocnice čeká odemčená modrá Škoda Octavia.
 Kampaň a multiplayer používají původní uloženou hru. Volná hra ukládá
 postup samostatně, například při potvrzení změny oblečení. Mapu otevře klávesa M.
 
+V multiplayeru se při vydání nové verze objeví upozornění **Nová verze hry**.
+Jakmile se ti to hodí, klikni na **Obnovit stránku** a znovu se připoj.
+Pokud myší ovládáš kameru, uvolni kurzor klávesou **Esc**. Hra stránku
+sama neobnovuje.
+
 ## Mapová data
 
 Hotová data jsou v `public/data/regions/cz/`. Není potřeba nic importovat
