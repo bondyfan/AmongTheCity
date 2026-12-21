@@ -125,16 +125,19 @@ export function makeRoom(sys,p,near,dt) {
   }
   const fx=-Math.sin(p.sh), fz=-Math.cos(p.sh);
   if (!p.reverse) {
-    let jam=false;
+    let jam=false, tight=false;
     for (const o of near) {
       if (!o.route || Math.abs(o.body.speed)>0.3 || (o.sx-p.sx)*fx+(o.sz-p.sz)*fz<0 ||
           Math.cos(p.sh-o.sh)>0.95) continue;
       const gap=bodyGap(p.sx,p.sz,p.sh,b.len,b.wid,o.sx,o.sz,o.sh,o.body.len,o.body.wid);
-      if (gap<0.95) { jam=true; break; }
+      // Closely spaced junctions can trap turning drivers between two
+      // stop lines. Only give these turns extra room to back out.
+      const short = Math.min(p.edge.len, o.edge.len) < 50;
+      if (gap < (short ? 0.95 : 0.42)) { jam=true; tight=short; break; }
     }
     p.boxed=jam ? (p.boxed || 0)+dt : 0;
     if (p.boxed<1.2+(p.seed&7)*0.18) return;
-    p.reverse=3;
+    p.reverse=tight ? 3 : 2;
     p.boxed=0;
   }
   const rear=b.len/2+1;
