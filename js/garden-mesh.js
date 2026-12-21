@@ -1,0 +1,219 @@
+// One indexed batch plus optional foliage per address. Work relative to the door so even the
+// narrow metalwork keeps its shape in distant regional coordinate frames.
+import { bloom as flower, sprays } from './brozanska-ultra/gardens/plants.js';
+import { Mesh } from 'three';
+import { Batch, paint, pos, shift } from './brozanska-ultra/gardens/geometry.js';
+import { hash32, rng } from './seeded.js';
+
+const dark = paint(0x2d3536), zinc = paint(0x898e89), brass = paint(0xbd965b);
+const palettes = {
+  // Posts, coping, infill, foliage, blooms
+  cz: [
+    [0xafa38d,0xd4c6a9,0x527560,0x61843e,0xf78591],
+    [0xb9896b,0xb7a695,0x82594a,0x81934d,0xffd596],
+    [0xa59c91,0xccc6b7,0x936748,0x557638,0xd7b5eb],
+    [0x999488,0xb5b3aa,0x42494e,0x6a8738,0xeb5778],
+  ],
+  brick: [
+    [0x965c44,0xb7b2a7,0x364238,0x547038,0xffadd3],
+    [0xb27860,0xcac1b2,0x3c4651,0x7f913b,0xe29d88],
+  ],
+  coast: [
+    [0xdac6a7,0xf2e5ce,0xe2d6bf,0x408030,0xff653f],
+    [0xbdaf9a,0xe4ddca,0x38766c,0x458745,0xf05599],
+  ],
+};
+
+function panel(batch,a,b,style) {
+  const {kind,high,infill,stone,cap,random,detail} = style;
+  const length = Math.hypot(b.x-a.x,b.z-a.z);
+  const x = (b.x-a.x)/length, z = (b.z-a.z)/length;
+  const at = (u,h,v=0) => pos(a.x+x*u+z*v, a.y+(b.y-a.y)*u/length+h, a.z+z*u-x*v);
+  const bar = (h,w,t,color,v=0) => batch.beam(at(.06,h,v),at(length-.06,h,v),w,t,color);
+  bar(-.08,.176,.64,stone);
+  bar(.25,.201,.055,cap);
+  if (kind === 1) {
+    // Oiled boards with a small air gap on a recessed steel frame.
+    for (const u of [.14,length-.14]) batch.box(at(u,(high+.26)/2),.052,high-.26,.052,dark);
+    const count = detail ? 6 : 5, step = (high-.3)/count;
+    for (let j=0; j<count; j++) bar(.3+(j+.5)*step,.045,step-.031,paint(infill,.75+random()*.42));
+    return;
+  }
+  const iron = kind === 2;
+  for (const h of [.405,high-.16]) bar(h,.049,.051,dark,iron ? 0 : .033);
+  const n = Math.max(2,Math.round((length-.15)/(iron ? .145 : .164)));
+  for (let i=0; i<n; i++) {
+    const t = (i+.5)/n, u = .09 + (length-.18)*t;
+    const top = high + (iron ? 0 : .096*Math.sin(Math.PI*t));
+    const w = iron ? .028 : (length-.18)/n*.60;
+    const tint = paint(infill,.82+random()*.3);
+    batch.beam(at(u-w/2,(top+.305)/2),at(u+w/2,(top+.305)/2),.034,top-.305,tint);
+    if (!detail) continue;
+    if (iron) {
+      batch.box(at(u,high-.035),.05,.044,.05,zinc);
+      batch.box(at(u,high+.035),.006,.08,.006,tint,7);
+    } else {
+      batch.beam(at(u-w*.34,top+.018),at(u+w*.34,top+.018),.027,.036,tint,1.42);
+    }
+  }
+}
+
+function boundary(batch,plan,point,style) {
+  const {high,stone,cap,infill,detail} = style;
+  const enamel = paint(infill,.78);
+  const seen = new Set();
+  for (const pair of plan.sections) {
+    const [a,b] = pair.map(point);
+    panel(batch,a,b,style);
+    const v = b.clone().sub(a);
+    v.y = 0;
+    v.normalize();
+    for (const p of [a,b]) {
+      const key = Math.round(p.x*100)+','+Math.round(p.z*100);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const pier = (h,w,t,color,taper) => {
+        const c = shift(p,0,h,0);
+        batch.beam(c.clone().addScaledVector(v,-w/2),c.addScaledVector(v,w/2),w,t,color,taper);
+      };
+      pier((high-.12)/2,.217,high+.32,stone);
+      if (detail) {
+        pier(.206,.235,.12,cap);
+        pier(high+.08,.225,.043,dark);
+      }
+      pier(high+.14,.29,.082,cap);
+      pier(high+.204,.163,.052,cap,1.69);
+    }
+  }
+  if (!plan.gate) return;
+  const [a,b] = plan.gate.map(point);
+  const at = (t,h) => shift(a.clone().lerp(b,t),0,h,0);
+  for (const h of [.285,high-.075]) {
+    batch.beam(at(.06,h),at(1,h),.055,.052,enamel);
+    batch.rod(at(.097,h-.063),at(.097,h+.063),.039,.039,zinc,6,true);
+  }
+  for (let i=0; i<=9; i++) {
+    const t = .097+.10*i, r = i%9 ? .014 : .031;
+    batch.rod(at(t,.245),at(t,high-.027),r,r,enamel,5,true);
+  }
+  batch.rod(at(.097,.284),at(1,high-.074),.016,.016,enamel,5);
+  batch.box(at(.98,.86),.089,.172,.089,dark);
+  batch.beam(at(.855,.9),at(.98,.9),.145,.021,brass);
+  // A small letter box with a recessed slot and an enamel rain lip.
+  const along = pos(plan.nz,0,-plan.nx);
+  const box = (h,w,t,offset,depth,color) => {
+    const c = shift(a,plan.nx*offset,h,plan.nz*offset);
+    batch.beam(c.clone().addScaledVector(along,-w/2),c.addScaledVector(along,w/2),depth,t,color);
+  };
+  box(.886,.337,.336,.152,.134,enamel);
+  box(1.065,.366,.036,.158,.162,dark);
+  box(.98,.267,.029,.223,.014,dark);
+  box(.839,.163,.058,.222,.011,paint(0xe5dcc2));
+}
+
+function pathRows(batch,rows,point,random) {
+  let prev;
+  for (const row of rows) {
+    const next = row.map(point);
+    if (prev) for (let j=0; j<2; ++j) {
+      const a=prev[j], b=prev[j+1], c=next[j+1], d=next[j];
+      const mid=a.clone().lerp(c,.5);
+      const inset=p=>p.clone().lerp(mid,.023);
+      batch.slab(inset(a),inset(d),inset(c),inset(b),.122,paint(0xc8bcac,.82+random()*.22));
+    }
+    prev=next;
+  }
+}
+
+// Irregular rings keep the silhouette legible without a material or
+// alpha-tested sprite per plant. Shade the lower leaves into the soil.
+function crown(batch,p,w,h,color,random,sides) {
+  const top = shift(p,0,h,0), foot = shift(p,0,-.31*h,0);
+  const lower=[], upper=[];
+  for (let i=0;i<sides;i++) {
+    const a=2*Math.PI*i/sides, r=w*(.78+random()*.21);
+    const x=r*Math.cos(a), z=r*Math.sin(a);
+    lower.push(shift(p,x,h*.26,z));
+    upper.push(shift(p,x*.76,h*(.63+.22*random()),z*.76));
+  }
+  for (let i=0;i<sides;i++) {
+    const j=(i+1)%sides;
+    batch.face(foot,lower[i],lower[j],null,paint(color,.49),.42);
+    batch.face(lower[j],lower[i],upper[i],upper[j],paint(color,.64+.33*random()),.53);
+    batch.face(upper[j],upper[i],top,null,paint(color,.88+.41*random()));
+  }
+}
+
+function plant(batch,p,i,style,buds) {
+  const {leaf,bloom,detail,coast,seed} = style;
+  const random = rng(seed+i*173), petals = rng(seed+i*7);
+  const h = (coast ? 1.32 : 1.14)+random()*.9;
+  const color = i%3===0 ? (coast ? 0x578431 : 0x728a3f) : leaf;
+  // A shaded core under the outer sprays keeps small leaves legible
+  // against the sky. All tiers have the same silhouette and bloom colour.
+  crown(batch,p,.33,h*.78,color,random,7);
+  for (let j=0;j<9;j++) {
+    const a=j*2.4, r=.19+random()*.1;
+    const x=r*Math.sin(a), z=r*Math.cos(a);
+    const y=h*(.12+random()*.39);
+    const b=shift(p,x,y,z), height=.23+(h-y)*.34;
+    crown(batch,b,.194,height,color,random,5);
+    const end=shift(b,0,height,0);
+    if (detail) {
+      // The same leaves as the surveyed front gardens, instanced together.
+      for (let k=0;k<6;k++) {
+        const angle=a+k*2.4;
+        const tip=shift(b,.098*Math.sin(angle),height*(k/6+.08),.098*Math.cos(angle));
+        const dir=pos(Math.sin(angle),.32+k*.16,Math.cos(angle)).normalize();
+        buds.push({p:tip,dir,size:coast ? .96 : .82,color:paint(color,.66+k*.16)});
+      }
+    }
+    if (j%2 || i%3===1) continue;
+    const tint = j%6 ? bloom : 0xffe6ce;
+    if (!detail) {
+      crown(batch,end,.104,.12,tint,petals,5);
+      continue;
+    }
+    const stalk = paint(0x637039);
+    for (let k=0;k<3;k++) {
+      const t=k*2.4;
+      const tip=shift(end,.078*Math.sin(t),.13+.036*k,.078*Math.cos(t));
+      batch.rod(shift(end,0,-.12,0),tip,.008,.004,stalk,3);
+      flower(batch,tip,tint,petals,coast ? .098 : .081);
+    }
+  }
+}
+
+export function gardenMesh(id,plan,region,detail,material,foliage) {
+  const seed = hash32(region+'/garden/'+id), random = rng(seed);
+  const coast = region==='mahe' || region==='us-cape';
+  const choices = coast ? palettes.coast : region==='be-liege' ? palettes.brick : palettes.cz;
+  const [base,top,infill,leaf,bloom] = choices[seed%choices.length];
+  const high = (coast ? .94 : 1.035) + random()*.23;
+  const style = {seed,detail,random,coast,infill,leaf,bloom,high,kind:(seed>>>7)%3,stone:paint(base),cap:paint(top)};
+  const batch = new Batch(), d = plan.door;
+  const point = p => pos(p.x-d.x,p.y,p.z-d.z);
+  pathRows(batch,plan.path,point,random);
+  const pathCount = batch.indices.length;
+  boundary(batch,plan,point,style);
+  const bareCount = batch.indices.length;
+  const buds = [];
+  plan.beds.forEach((p,i)=>plant(batch,point(p),i,style,buds));
+  const geometry = batch.finish();
+  geometry.deleteAttribute('uv');
+  const mesh = new Mesh(geometry,material);
+  mesh.name = 'garden:'+id;
+  mesh.position.set(d.x,0,d.z);
+  mesh.updateMatrix();
+  mesh.matrixAutoUpdate = false;
+  mesh.receiveShadow = true;
+  mesh.castShadow = detail;
+  let leaves;
+  if (buds.length) {
+    const { shapes, skin } = foliage();
+    leaves = sprays({buds,rand:random},shapes,skin);
+    leaves.geometry = shapes.distant;
+    mesh.add(leaves);
+  }
+  return { mesh, leaves, pathCount, bareCount, high, coast };
+}

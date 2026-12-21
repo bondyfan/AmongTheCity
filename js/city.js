@@ -24,6 +24,7 @@ import { makeMaterials, buildChunkMeshes, buildChunkMeshesGen, buildBuildingsMes
 import { streetPull } from './footslab.js';
 import { railGradeY } from './geo.js';
 import { takeMeshPool, prewarmMeshPool } from './meshpool.js';
+import { GardenStream } from './garden-stream.js';
 import { Poles } from './poles.js';
 import { TreeSolids, crownFold } from './treesolid.js';
 import { sportCollision } from './sports/solid.js';
@@ -549,6 +550,7 @@ export class CityWorld {
     this.ground.onTileLoaded(() => this._dropGuessedChunks());
     this.interiors = new Interiors(scene, city, this);
     this.mats.hidden = this.interiors.hidden;
+    this.gardens = new GardenStream(this, region().id);
     // Street lamps are collidable, fellable objects rather than scenery. The
     // manager outlives every chunk: it is what remembers, across rebuilds and
     // across the whole session, which masts are lying in the road.
@@ -690,6 +692,7 @@ export class CityWorld {
     // interiors stream on their own schedule (they only matter on foot, and
     // they must keep running even while the chunk streamer has nothing to do)
     this.interiors.update(dt, focus, opts?.onFoot ?? false);
+    this.gardens?.step(focus);
     this.poles?.update(dt);
     this.pernerka?.update(focus);
     // How fast the focus is actually travelling, eased. Everything below that
@@ -2359,7 +2362,8 @@ export class CityWorld {
 
   /** Tree trunks within `reach` of (x, z) at level y, as [x, z, r] triples in `out`: how many. */
   trunksNear(x, z, reach, y, out) {
-    const n = this.trunks?.near(x, z, reach, y, out) ?? 0;
+    let n = this.trunks?.near(x, z, reach, y, out) ?? 0;
+    if (this.gardens) n = this.gardens.contacts.appendPosts(x, z, reach, y, out, n);
     return this.gardenContacts?.appendPosts(x, z, reach, y, out, n) ?? n;
   }
 
@@ -2452,6 +2456,7 @@ export class CityWorld {
     // A LAMP MAST IS SOLID. It is instanced geometry, so it never went near
     // the footprint tests below — you drove through seven metres of steel.
     pushed = this.poles?.collide(pos, radius, lv) || pushed;
+    if (this.gardens) pushed = this.gardens.contacts.collide(pos, radius, opts) || pushed;
     if (this.gardenContacts) pushed = this.gardenContacts.collide(pos, radius, opts) || pushed;
     // A TREE TRUNK IS SOLID TOO (js/treesolid.js), to whoever says who is asking:
     // somebody on foot, a body thrown out, a helicopter's skids. A driven car's

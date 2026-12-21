@@ -1,0 +1,191 @@
+import { shoots } from './brozanska-ultra/gardens/plants.js';
+import { DoubleSide, MeshLambertMaterial } from 'three';
+import { climate } from './climate.js';
+import { GardenContacts } from './brozanska-ultra/contacts.js';
+import { gardenHouse, gardenPlan } from './garden-plan.js';
+import { gardenMesh } from './garden-mesh.js';
+
+// Independent of shell streaming: the economy preset has doors, but no
+// full models until a player approaches them. All tiers use the same plan.
+export class GardenStream {
+  contacts = new GardenContacts();
+  material = new MeshLambertMaterial({vertexColors:true});
+  live = new Map();
+  manual = new Set();
+  paved = new Set();
+  queue = [];
+  rejected = new WeakSet();
+  revision = 0;
+
+  constructor(world,region) {
+    this.world = world;
+    this.region = region;
+  }
+
+  foliage = () => this.leafKit ??= {
+    shapes:shoots(),
+    skin:{leaves:new MeshLambertMaterial({vertexColors:true,side:DoubleSide})},
+  };
+
+  scan(candidates,interiors) {
+    const low = !interiors.prefetch, far = interiors.drawR > 200;
+    const range = low ? 64 : far ? 108 : 85;
+    const budget = low ? 18 : far ? 38 : 28;
+    const keep = new Set();
+    if (interiors.focus) {
+      this.x = interiors.focus.x;
+      this.z = interiors.focus.z;
+    }
+    this.ranks = new Map();
+    this.queue.length = 0;
+    for (const [distance,f] of candidates) {
+      if (distance > range+12 || keep.size >= budget) break;
+      const id = f._id, current = this.live.get(id);
+      if ((distance > range && !current) || this.rejected.has(f) || !gardenHouse(f) ||
+          interiors.models.get(id)?.damaged || this.world.stores?.recs?.has(id)) continue;
+      if (current && current.f !== f) this.drop(id);
+      const detail = !low && distance < (far ? 46 : 32) + (current?.detail ? 8 : 0);
+      this.ranks.set(id, distance);
+      if (this.live.has(id)) {
+        keep.add(id);
+        if (current.leaves) current.leaves.geometry = distance < 10 ? this.leafKit.shapes.near : this.leafKit.shapes.distant;
+      }
+      if (!this.live.has(id) || detail!==current.detail) this.queue.push({id,f,detail});
+    }
+    for (const id of this.live.keys()) if (!keep.has(id)) this.drop(id);
+    this.budget = budget;
+    this.queue.reverse();
+  }
+
+  step(focus) {
+    // A warp can precede the next quarter-second neighbourhood scan.
+    if (focus && Math.hypot(focus.x-this.x,focus.z-this.z) > 60) {
+      this.queue.length = 0;
+      for (const id of this.live.keys()) this.drop(id);
+      return;
+    }
+    // At most one new draw per frame. A costly survey yields before the
+    // mesh. Missing map / height data is retried on the next nearby scan.
+    const end = performance.now()+1.1;
+    while (this.queue.length) {
+      const job = this.queue.pop();
+      const {id,f,detail} = job, old = this.live.get(id);
+      let evict;
+      if (!old && this.live.size >= this.budget) {
+        let far = this.ranks.get(id);
+        for (const other of this.live.keys()) {
+          if (this.ranks.get(other) > far) {
+            far = this.ranks.get(other);
+            evict = other;
+          }
+        }
+        if (evict === undefined) continue;
+      }
+      if (!old && this.world.built && !this.world.built.get(f._home)) continue;
+      const plan = old?.plan ?? job.plan ?? gardenPlan(this.world,f,this.region);
+      if (plan === false) this.rejected.add(f);
+      if (plan) {
+        if (performance.now() >= end && !job.plan) {
+          this.queue.push({...job,plan});
+          break;
+        }
+        const item = { f,plan,detail,...gardenMesh(id,plan,this.region,detail,this.material,this.foliage) };
+        if (evict !== undefined) this.drop(evict);
+        // Detail changes do not move any post or blade of grass.
+        if (old) {
+          this.releaseMesh(old);
+          this.range(item);
+          item.remove = old.remove;
+          if (item.remove) this.world.scene.add(item.mesh);
+        } else if (!this.manual.has(id)) this.attach(item);
+        this.live.set(id,item);
+        break;
+      }
+      if (performance.now() >= end) break;
+    }
+    if (this.bare !== climate.bare) {
+      this.bare = climate.bare;
+      for (const item of this.live.values()) this.range(item);
+    }
+  }
+
+  range(item) {
+    const {mesh,f,pathCount,bareCount,coast} = item;
+    const start = this.paved.has(f._id) ? pathCount : 0;
+    const end = climate.bare && !coast ? bareCount : mesh.geometry.index.count;
+    if (item.leaves) item.leaves.visible = end > bareCount;
+    mesh.geometry.setDrawRange(start,end-start);
+  }
+
+  attach(item) {
+    const {mesh,plan,high} = item;
+    const remove = item.remove = [], posts = new Set();
+    for (const [a,b] of plan.sections) {
+      remove.push(this.contacts.segment(a.x,a.z,b.x,b.z,.108,Math.min(a.y,b.y)-.19,Math.max(a.y,b.y)+high+.13,posts));
+    }
+    if (plan.gate) {
+      const [a,b] = plan.gate;
+      remove.push(this.contacts.segment(a.x,a.z,b.x,b.z,.047,a.y+.15,a.y+high,posts));
+    }
+    if (plan.path.length) {
+      const path = plan.path, vector = p=>[p.x,p.y,p.z];
+      const [a,,b] = path[0].map(vector), [d,,c] = path.at(-1).map(vector);
+      // A footprint for grass only. Preserve the existing walking surface.
+      remove.push(this.contacts.triangle(a,b,c),this.contacts.triangle(a,c,d));
+      if (this.ranks.get(item.f._id)<40) this.revision++;
+    }
+    this.range(item);
+    this.world.scene.add(mesh);
+  }
+
+  detach(item) {
+    if (!item.remove) return;
+    item.mesh.removeFromParent();
+    for (const remove of item.remove) remove();
+    item.remove = null;
+    if (item.plan.path.length && (this.ranks.get(item.f._id) ?? 0)<40) this.revision++;
+  }
+
+  // The hand-drawn Ultra gardens arrive independently, one at a time.
+  // Change ownership synchronously, including each garden's solid shapes.
+  surveyed(id,active) {
+    const item = this.live.get(id);
+    if (active) {
+      this.manual.add(id);
+      if (item) this.detach(item);
+    } else if (this.manual.delete(id) && item) this.attach(item);
+  }
+
+  // A local Ultra facade can supply more detailed paving inside our gate.
+  paving(id,active) {
+    if (active) this.paved.add(id);
+    else this.paved.delete(id);
+    const item = this.live.get(id);
+    if (item) this.range(item);
+  }
+
+  releaseMesh(item) {
+    item.mesh.removeFromParent();
+    item.mesh.geometry.dispose();
+    item.leaves?.dispose();
+  }
+
+  drop(id) {
+    const item = this.live.get(id);
+    this.detach(item);
+    this.releaseMesh(item);
+    this.live.delete(id);
+  }
+
+  dispose() {
+    for (const id of this.live.keys()) this.drop(id);
+    this.queue.length = 0;
+    this.ranks?.clear();
+    this.manual.clear();
+    this.paved.clear();
+    this.material.dispose();
+    this.leafKit?.shapes.near.dispose();
+    this.leafKit?.shapes.distant.dispose();
+    this.leafKit?.skin.leaves.dispose();
+  }
+}

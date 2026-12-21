@@ -210,6 +210,7 @@ export class Interiors {
       }
     }
     cands.sort((a, b) => a[0] - b[0]);
+    this.world.gardens?.scan(cands, this);
 
     const keep = new Set();
     const full = new Set();
@@ -1091,6 +1092,7 @@ export class Interiors {
   }
 
   dispose() {
+    this.world.gardens?.dispose();
     this.palac?.dispose();
     this.palac = null;
     for (const id of [...this.models.keys()]) this._drop(id);

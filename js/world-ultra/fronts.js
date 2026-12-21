@@ -147,6 +147,8 @@ function dress(model,ctx,region,materials,profiles,air,roofs) {
   const mesh=home?.details ?? details, cover=roof?.material;
   ctx.windows?.receive(source);
   if (mesh) ctx.windows?.receive(mesh.material);
+  const paving=(home?.garden ?? garden)?.paving;
+  if (paving) ctx.world.gardens?.paving(p.id,true);
   if (mesh) mesh.userData.frontage=home?.garden ?? garden;
   let leaves=true;
   return {
@@ -169,6 +171,7 @@ function dress(model,ctx,region,materials,profiles,air,roofs) {
       coating?.update(frame.world.interiors.models);
     },
     release() {
+      if (paving) ctx.world.gardens?.paving(p.id,false);
       coating?.dispose();
       home?.release();
       restore?.();

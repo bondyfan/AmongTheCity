@@ -280,6 +280,11 @@ export class Grass {
     // blocks. The request is a flag of its own now, and it is honoured once
     // the mask has nothing left queued — which is also what stops it from
     // spinning: each retry can only be triggered by a queue that has drained.
+    const revision = this.world?.gardens?.revision;
+    if (revision !== this._gardenRevision) {
+      this._gardenRevision = revision;
+      this._needRefill = true;
+    }
     if (this._needRefill && !this.mask.queue.length && !this.layers.some(L => L.pending)) {
       this._needRefill = false;
       this._at = null;
@@ -375,7 +380,7 @@ export class Grass {
       const cm = this.mask.heightAt(x, z, raised);
       if (cm < 0) { P.missed = true; continue; }        // mask not rasterised yet
       if (cm === 0) continue;                           // tarmac, roof, water
-      if (this.localPaving?.(x, z)) continue;
+      if (this.localPaving?.(x, z) || this.world.gardens?.contacts.floor(x,z,Infinity) > -Infinity) continue;
       if (P.n >= P.cap) return;
       // NO thinning towards the rim any more. It used to hide the hard edge of
       // the disc, but it was keyed to the ring's own centre — so the same

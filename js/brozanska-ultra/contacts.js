@@ -32,7 +32,7 @@ export class GardenContacts {
     return this.segment(x, z, x, z, radius, bottom, top);
   }
 
-  segment(x, z, bx, bz, radius, bottom, top) {
+  segment(x, z, bx, bz, radius, bottom, top, uniquePosts) {
     const dx = bx - x, dz = bz - z;
     const lengthSq = dx * dx + dz * dz;
     const wall = { x, z, dx, dz, lengthSq, radius, bottom, top,
@@ -42,13 +42,21 @@ export class GardenContacts {
     // The full car hull tests slim posts and ends. A pair of corner
     // probes alone could straddle a trunk or the end of a run of fence.
     this.maxRadius = Math.max(this.maxRadius, radius);
-    const post = (x,z) => insert(this.posts, { x, z, radius, bottom, top,
-      left: x, right: x, back: z, front: z }, 0);
+    const post = (x,z) => {
+      // Adjacent panels of one removable plot share their end posts.
+      if (uniquePosts) {
+        const key = Math.round(x*100) + ',' + Math.round(z*100);
+        if (uniquePosts.has(key)) return;
+        uniquePosts.add(key);
+      }
+      return insert(this.posts, { x, z, radius, bottom, top,
+        left: x, right: x, back: z, front: z }, 0);
+    };
     const start = post(x,z);
     const end = lengthSq ? post(bx,bz) : null;
     return () => {
       remove();
-      start();
+      start?.();
       end?.();
     };
   }

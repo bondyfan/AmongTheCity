@@ -225,7 +225,7 @@ export function shrub(lot, x, z, h, r, leaf) {
   if (h > 0.9) lot.post(root, r * 0.35, root.y, root.y + h * 0.72);
 }
 
-function bloom(mesh, p, hex, rand, size) {
+export function bloom(mesh, p, hex, rand, size) {
   const axis = offset(rand() * turn, 0.6 + rand(), 1).normalize();
   const u = axis.clone().cross(up).normalize(),
     v = axis.clone().cross(u);

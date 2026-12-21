@@ -1,3 +1,4 @@
+import { yellowLimit, greenLimit, bendLimit } from './garden-limits.js';
 import { Group, Mesh } from 'three';
 import { rng } from '../seeded.js';
 import { angle, Batch, site, streetPoint, worldPoint } from './gardens/geometry.js';
@@ -14,16 +15,10 @@ const blues = [0xa693d1, 0xfffaf3, 0xe6984c, 0x7d80b7];
 // each house open. The short wicket paths end on the lawn. The longer
 // paved walks use the live entry planes and the height of each threshold.
 function yellow(lot, plan) {
-  const { anchor, run, gate } = boundary(lot, 1);
+  const fence = boundary(lot, 1);
   const x = approach(lot, plan);
   const wicket = 5.94;
-  gate(wicket, 0.737, -1, true);
-  gate(x, 0.941, 1);
-  run(anchor(3.21, 6.81), anchor(3.21));
-  run(anchor(3.21), anchor(wicket - 0.737));
-  run(anchor(wicket + 0.737), anchor(x - 0.941));
-  run(anchor(x + 0.941), anchor(25.15));
-  run(anchor(25.15), anchor(25.15, 2.88));
+  yellowLimit(fence, x, wicket);
   wicketPath(lot, wicket, 1);
   wheelieBin(lot, 19.5, 8.03);
   border(lot, 3.54, 4.76, 1, blues);
@@ -44,14 +39,10 @@ function yellow(lot, plan) {
 
 function green(lot, plan) {
   serviceCabinet(lot, plan);
-  const { anchor, run, gate } = boundary(lot, -1, true);
+  const fence = boundary(lot, -1, true);
   // The cut floor recedes beyond .61 m on the hinge side of this door.
   approach(lot, plan, 0.78);
-  gate(19.05, 0.796, 1, true);
-  run(anchor(17.39, 1.89), anchor(17.39));
-  run(anchor(17.39), anchor(18.254));
-  run(anchor(19.846), anchor(24.67));
-  run(anchor(24.67), anchor(24.67, 4.82));
+  greenLimit(fence);
   wicketPath(lot, 19.05, -1);
   border(lot, 20.22, 24.41, -1, blues);
   shrub(lot, 17.94, -7.2, 0.91, 0.38, 0x658442);
@@ -63,14 +54,9 @@ function green(lot, plan) {
 }
 
 function bend(lot, plan) {
-  const { anchor, run, gate } = boundary(lot, 1);
+  const fence = boundary(lot, 1);
   const x = approach(lot, plan, 0.91);
-  gate(x, 0.95, -1, true);
-  run(anchor(46.32, 6.01), anchor(46.32));
-  run(anchor(46.32), anchor(50.25));
-  run(anchor(50.25), anchor(x - 0.95));
-  run(anchor(x + 0.95), anchor(57.1, 0.31));
-  run(anchor(57.1, 0.31), anchor(61.1, 0.69));
+  bendLimit(fence, x);
   const garden = planter(lot, 46.67, 51.29, 7.49, 7.94, 1.85);
   const hedge = planter(lot, 55.37, 60.03, 5.66, 4.36, 1.42);
   border(garden, 46.76, 52.21, 1, pinks);
@@ -111,6 +97,7 @@ function plant({ world, contacts, group }, plan, draw, shapes, skin) {
   const count = leaves.count;
   const butterfly = lot.perches.length > 5 ? visitor(node, lot.perches, skin.flowers) : null;
   const clear = lot.clear;
+  world.gardens?.surveyed(plan.id,true);
   node.add(leaves);
   group.add(node);
   node.updateMatrix();
@@ -132,6 +119,7 @@ function plant({ world, contacts, group }, plan, draw, shapes, skin) {
     dispose() {
       node.removeFromParent();
       clear();
+      world.gardens?.surveyed(plan.id,false);
       butterfly?.dispose();
       for (const mesh of Object.values(batches)) mesh.geometry.dispose();
       leaves.dispose();
