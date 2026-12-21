@@ -85,16 +85,8 @@
 //   longer than 0.12 s (the same floor vehicles.js:1845 uses to decide the
 //   springs made a thump) and now it is not.
 //
-//   JET — vertical only, and this one is a limitation stated out loud rather
-//   than a design. aircraft.js has NO lateral collision model whatsoever: the
-//   Gripen flies through buildings, and its horizontal velocity is steered by a
-//   lag filter that can swing the vector by tens of m/s in a step with nothing
-//   touched (AOA_LIFT, aircraft.js:424), so there is neither anything to bill
-//   nor a safe way to bill it. What it does have is a touchdown — `y <= ground`
-//   at aircraft.js:472 — and the sink rate at that moment is the honest number.
-//   That covers the case the brief cares about: augering a Gripen in at 690 m/s
-//   carries hundreds of m/s of sink and is instantly fatal, rather than costing
-//   nothing while a kerb strike costs 18 HP.
+//   JET. A bank or a turn alone can change the velocity vector sharply.
+//   Bill the speed lost at confirmed contacts and the sink rate at touchdown.
 //
 // WHAT I COULD NOT REACH, said loudly. vehicles.js computes the exact scalar
 // this module wants — `const impact = …` at vehicles.js:1701 — and then throws
@@ -259,7 +251,7 @@ const _reviveFns = [];
 // from being billed as collisions.
 const RIDE_NONE = 0, RIDE_CAR = 1, RIDE_HELI = 2, RIDE_JET = 3;
 
-const _ride = { veh: null, kind: RIDE_NONE, vx: 0, vy: 0, vz: 0, air: 0, y: 0 };
+const _ride = { veh: null, kind: RIDE_NONE, impact: null, vx: 0, vy: 0, vz: 0, air: 0, y: 0 };
 const _foot = { valid: false, grounded: true, vy: 0, y: 0 };
 const _s = { vx: 0, vy: 0, vz: 0, air: 0, y: 0 };   // scratch for one reading
 const _noCtx = Object.freeze({});
@@ -304,7 +296,7 @@ function readRide(veh, kind) {
     _s.vx = nz(veh.vx); _s.vy = nz(veh.vy); _s.vz = nz(veh.vz);
     _s.air = veh.airborne ? 1 : 0;
   } else {
-    // Jet: vertical only. aircraft.js has no lateral collision model at all.
+    // The flight model supplies obstacle impacts directly.
     _s.vx = 0; _s.vz = 0; _s.vy = nz(veh.vy);
     _s.air = veh.airborne ? 1 : 0;
   }
@@ -316,11 +308,12 @@ function readRide(veh, kind) {
 /** _s → _ride, tagged with the identity it came from. */
 function keepRide(veh, kind) {
   _ride.veh = veh; _ride.kind = kind;
+  _ride.impact = kind === RIDE_JET ? veh.impact : null;
   _ride.vx = _s.vx; _ride.vy = _s.vy; _ride.vz = _s.vz;
   _ride.air = _s.air; _ride.y = _s.y;
 }
 
-function forgetRide() { _ride.veh = null; _ride.kind = RIDE_NONE; }
+function forgetRide() { _ride.veh = null; _ride.kind = RIDE_NONE; _ride.impact = null; }
 
 // ---- the two rules -------------------------------------------------------
 
@@ -357,7 +350,9 @@ function trackRide(veh, kind, dt) {
       if (d > 0) damage(d, C_LAND);
     }
   } else if (kind === RIDE_JET) {
-    if (_ride.air > 0 && _s.air <= 0 && _ride.y - _s.y > DROP_EPS) {
+    if (veh.impact) {
+      if (veh.impact !== _ride.impact) damage(curve(veh.impact.speed, AIR_FREE, AIR_FATAL), C_CRASH);
+    } else if (_ride.air > 0 && _s.air <= 0 && _ride.y - _s.y > DROP_EPS) {
       const d = curve(-_ride.vy, AIR_FREE, AIR_FATAL);
       if (d > 0) damage(d, C_CRASH);
     }

@@ -33,7 +33,9 @@ export const TRUNK_MIN = 0.13, TRUNK_MAX = 0.7;
 // stem the species table describes at breast height.
 const FLARE = 1.15;
 const PAD = 1;                  // m past a chunk's edge a query still asks that chunk
-const STRIDE = 5;               // x, z, radius, foot height, how tall the stem stands
+const STEM = 5;                 // x, z, radius, foot height, how tall the stem stands
+const STRIDE = STEM + 4;        // grid also stores crown centre x/z and horizontal/vertical radii
+const CROWN_REACH = 16;         // surveyed radius up to 12 m plus lean (treeshapes.js)
 
 /**
  * How much a worker-built batch scaled its template down (js/trees.js
@@ -61,8 +63,9 @@ export function trunkRadius(sp, rx) {
  *   fold   crownFold() of the batch's template
  *   gx, gy, gz   where the chunk's group stands
  */
-export function decodeTrunks(a, col, n, fold, gx, gy, gz) {
-  const out = new Float32Array(n * STRIDE);
+export function decodeTrunks(a, col, n, fold, gx, gy, gz, crowns = false) {
+  const stride = crowns ? STRIDE : STEM;
+  const out = new Float32Array(n * stride);
   const k = 1 / (fold || 1), f = col instanceof Float32Array ? 255 : 1;
   let m = 0;
   for (let i = 0; i < n; i++) {
@@ -75,15 +78,21 @@ export function decodeTrunks(a, col, n, fold, gx, gy, gz) {
     // the foot: the crown's centre taken groundOf() crown radii down its own axis
     const g = groundOf(sp) * k;
     const ux = a[o + 4] * g, uy = a[o + 5] * g, uz = a[o + 6] * g;
-    const w = m * STRIDE;
+    const w = m * stride;
     out[w] = gx + a[o + 12] - ux;
     out[w + 1] = gz + a[o + 14] - uz;
     out[w + 2] = r;
     out[w + 3] = gy + a[o + 13] - uy;
     out[w + 4] = Math.max(1.5, uy);                      // the stem runs to the crown's centre
+    if (crowns) {
+      out[w + 5] = gx + a[o + 12];
+      out[w + 6] = gz + a[o + 14];
+      out[w + 7] = rx;
+      out[w + 8] = Math.hypot(a[o + 4], a[o + 5], a[o + 6]) * k;
+    }
     m++;
   }
-  return m === n ? out : out.subarray(0, m * STRIDE);
+  return m === n ? out : out.subarray(0, m * stride);
 }
 
 // Sort decoded trunks into an 8 m grid over their own bounds (a counting sort:
@@ -139,7 +148,7 @@ export class TreeSolids {
     if (!rec) return null;
     if (!rec.grid) {
       const s = rec.src;
-      rec.grid = gridOf(decodeTrunks(s.a, s.col, s.n, s.fold, s.gx, s.gy, s.gz));
+      rec.grid = gridOf(decodeTrunks(s.a, s.col, s.n, s.fold, s.gx, s.gy, s.gz, true));
       rec.src = null;           // the batch's arrays are the chunk's again
     }
     return rec.grid.n ? rec.grid : null;
@@ -152,6 +161,15 @@ export class TreeSolids {
    * and returns how many.
    */
   near(x, z, reach, y, out) {
+    return this._scan(x, z, reach, y, out, null);
+  }
+
+  // Aircraft need the full tree. Use the same grid and lifetime as the trunk.
+  visitTrees(x, z, reach, visit) {
+    this._scan(x, z, reach + CROWN_REACH, undefined, null, visit);
+  }
+
+  _scan(x, z, reach, y, out, visit) {
     let m = 0;
     const C = this.chunk, R = reach + TRUNK_MAX;
     const i0 = Math.floor((x - R - PAD) / C), i1 = Math.floor((x + R + PAD) / C);
@@ -166,6 +184,10 @@ export class TreeSolids {
         for (let t = g.start[c]; t < g.start[c + 1]; t++) {
           const w = t * STRIDE, dx = d[w] - x, dz = d[w + 1] - z, rr = reach + d[w + 2];
           if (dx * dx + dz * dz > rr * rr) continue;
+          if (visit) {
+            visit(d[w], d[w+1], d[w+2], d[w+3], d[w+4], d[w+5], d[w+6], d[w+7], d[w+8]);
+            continue;
+          }
           if (y !== undefined && !inBand(y, d[w + 3], d[w + 4])) continue;
           out[m * 3] = d[w]; out[m * 3 + 1] = d[w + 1]; out[m * 3 + 2] = d[w + 2];
           m++;

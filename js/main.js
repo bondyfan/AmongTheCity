@@ -42,7 +42,7 @@ import { Carjack } from './carjack.js';
 import { setDriver, setPassenger, doorOpen } from './cardoor.js';
 import { isLocked, unlock } from './carlocks.js';
 import { carControls } from './carcontrol.js';
-import { Vehicles, driveStep, lampMats, carLabel, carSubtitle, eyeAnchor,
+import { Vehicles, driveStep, kindOf, lampMats, carLabel, carSubtitle, eyeAnchor,
   attachCabin, detachCabin, setVehicleEventSink, pickCarColor } from './vehicles.js';
 import { Traffic } from './traffic.js';
 import { RoadWorks } from './mwworksmesh.js';
@@ -56,7 +56,7 @@ import { BrozanskaUltra } from './brozanska-ultra.js';
 import { makeSky, updateSky, todClock, EXPOSURE_DAY } from './sky.js';
 import { Minimap } from './minimap.js';
 import { initAudio, audioGraph, handCue, warmSounds, sfx, sfxOr, sfxAt, setListener, setVolume,
-  aircraftAudio,
+  aircraftAudio, crash,
   ambientStart, nearbyTrafficHum } from './audio.js';
 import { listenerProbe } from './indoor-audio.js';
 import { MusicClubs } from './clubs/world.js';
@@ -3810,6 +3810,22 @@ async function boot() {
     },
   });
   traffic = new Traffic(city, vehicles, world);
+  // The full fleet includes parked and scripted vehicles. Peers and tram
+  // sections have their own registries and only contribute collision shapes.
+  world.jetVehicles = () => {
+    const out = [...vehicles.cars, ...helis, ...fighters];
+    if (net) out.push(...ghosts.proxies());
+    dealer?.hulls(c => out.push(c));
+    cityLife?.trams?.crashInto(out, player.pos.x, player.pos.z, 65);
+    return out;
+  };
+  world.vehicleHeight = (kind) => {
+    const { cargo, green, hull } = kindOf(kind);
+    let top = cargo ? cargo.y + cargo.h : 0;
+    for (const row of hull.sts) top = Math.max(top, row[2]);
+    if (green) for (const row of green.sts) top = Math.max(top, row[2]);
+    return top;
+  };
   if (relaxed) traffic.patrolP = 0;
   roadWorks = new RoadWorks(scene, world);   // the D11's roadworks zones, drawn (js/mwworks.js)
   // world.collide() pushes anything on foot out of these. Every hull in the
@@ -4238,6 +4254,7 @@ async function boot() {
     player.boarding = null;
     player.exiting = null;
     if (player.ragdoll) player.ragdoll.stay = true;   // killed by the landing: stays down
+    if (game.jet && !roomAid) { game.jet.throttle = jetThrottle = 0; game.jet = null; }
     if (player.inCar) player.setInCar(null);
     // …and a train hides the avatar outright (trains.js:1004) rather than
     // parenting it, so that one is a visibility flag and not a seat.
@@ -4636,6 +4653,19 @@ function stepGame(dt) {
       throttle: jetThrottle,
       brake: k.has('Space') ? 1 : 0,
     }, world);
+    if (jet.impact) {
+      jetThrottle = 0;
+      const { x, y, z, speed, car } = jet.impact;
+      if (speed > 1) crash(Math.min(1, speed / 18));
+      if (speed > 5) world.crashDebris(x, y, z, 0x8c979f,
+        Math.min(16, Math.ceil(speed)), Math.min(20, speed * .45));
+      if (speed > 1 && vehicles.cars.has(car) && !isGhostCar(car)) {
+        if (speed > 5) car.damage = Math.min(1.2, (car.damage ?? 0) + Math.min(1, speed / 32));
+        car._rammedT = 2.5;
+        car.speed = 0;
+        roomCars?.impact(car);
+      }
+    }
     player.update(dt, { input, camYaw, world });   // stays glued to the cockpit
     // aircraft.js owns "am I supersonic" so the bang and the vapour cone are
     // one event; this just plays the bang. Loud, because it is competing with

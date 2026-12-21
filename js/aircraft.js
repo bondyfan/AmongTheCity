@@ -35,8 +35,9 @@
 //   brake +1 = wheel brakes (ground) / airbrake (in flight)
 //
 // Allocation discipline matches the rest of the engine: geometry and materials
-// are built once and shared by every airframe; update() touches only scalars.
+// are built once and shared by every airframe. Collision probes are reused.
 
+import { fighterImpact } from './aircraft-impact.js';
 import { gripen } from './airframes/gripen.js';
 import * as THREE from 'three';
 
@@ -137,6 +138,9 @@ export class Fighter {
     this._burner = m.burner;
     this._shock = m.shock;
     this._vapour = m.vapour;
+    this._previous = {};
+    this._supported = false;
+    this.impact = null;
     this.shockT = 0;                   // seconds left of the vapour cone
     this.gLoad = 0;                    // how hard the wing is working, 0..1
 
@@ -172,6 +176,10 @@ export class Fighter {
   // which keeps this testable against a stub.
   update(dt, ctl, world) {
     dt = Math.min(dt, 1 / 20);         // a tab-return spike must not teleport us
+    this.impact = null;
+    const prev = this._previous;
+    prev.x = this.x; prev.y = this.y; prev.z = this.z;
+    prev.pitch = this.pitch; prev.roll = this.roll; prev.heading = this.heading;
     const pIn = clamp(ctl?.pitch ?? 0, -1, 1);
     const rIn = clamp(ctl?.roll ?? 0, -1, 1);
     const yIn = clamp(ctl?.yaw ?? 0, -1, 1);
@@ -192,6 +200,13 @@ export class Fighter {
     if (!this.airborne) accel -= ROLL_FRICTION + brake * BRAKE_DECEL;
     else accel -= brake * AIRBRAKE;
     this.speed = clamp(this.speed + accel * dt, 0, V_MAX);
+
+    // A jet resting on an obstacle can be exited. Once it moves, gravity
+    // resumes and the next sweep finds the surface underneath it again.
+    if (this._supported && this.speed > 0) {
+      this._supported = false;
+      this.airborne = true;
+    }
 
     // ---- control authority ------------------------------------------------
     // Nothing works standing still; everything works at combat speed. Squared
@@ -299,6 +314,35 @@ export class Fighter {
     this.z += -Math.cos(this.heading) * cp * this.speed * dt;
     this.y += this.vy * dt;
 
+    // Ignore parked aircraft being re-seated as elevation tiles arrive.
+    // Test before touchdown can erase the sink rate or flatten the attitude.
+    if (world && (ctl || this.airborne || this.speed) && Math.min(this.y, prev.y) < ground + 600) {
+      if (!this.airborne && !this._supported) this.y = ground;
+      const hit = fighterImpact(prev, this, world, dt);
+      if (hit) {
+        const travel = Math.hypot(this.x-prev.x, this.y-prev.y, this.z-prev.z);
+        const t = Math.max(0, hit.t - .04 / Math.max(.04, travel));
+        this.x = prev.x + (this.x-prev.x)*t;
+        this.y = prev.y + (this.y-prev.y)*t;
+        this.z = prev.z + (this.z-prev.z)*t;
+        this.heading = prev.heading + angWrap(this.heading-prev.heading)*t;
+        this.roll = prev.roll + angWrap(this.roll-prev.roll)*t;
+        this.pitch = prev.pitch + (this.pitch-prev.pitch)*t;
+        const v = hit.car?.speed || 0, h = hit.car?.heading || 0;
+        hit.speed = Math.hypot(this.speed * cp - v * Math.cos(h-this.heading),
+          v * Math.sin(h-this.heading), this.vy);
+        // After the initial strike a stalled jet falls. A second contact
+        // directly under it (e.g. a roof) must let the pilot climb out.
+        if (this.airborne && this.speed < .1 && this.vy < 0 && this.y > ground) {
+          this._supported = true;
+          this.airborne = false;
+        }
+        this.impact = hit;
+        this.speed = this.throttle = this.vy = this.shockT = this.gLoad = 0;
+        this.justWentSupersonic = this._supersonic = false;
+      }
+    }
+
     if (this.airborne) {
       if (this.y <= ground) {          // touchdown (or a very bad landing)
         this.y = ground;
@@ -308,7 +352,7 @@ export class Fighter {
         // arriving fast and steep scrubs speed off; a greaser keeps it
         this.speed *= this.speed > V_ROTATE * 1.6 ? 0.72 : 0.94;
       }
-    } else {
+    } else if (!this._supported) {
       this.y = ground;
     }
 
