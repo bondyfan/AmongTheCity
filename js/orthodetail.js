@@ -119,15 +119,21 @@ const FRAG = `
       }
     }
     diffuseColor *= sampledDiffuseColor;
-    diffuseColor.rgb *= vec3(1. + uWeather.z * atcGrassK * .45, 1. + uWeather.w * atcGrassK * .16, 1.) * (1. - .18 * uWeather.y);
-    if (uWeather.x > .001) {
-      float pattern = texture2D(uBanks, vGroundXZ / 24.).r;
-      float blanket = mix(.56 + .42 * smoothstep(.28, .55, pattern), .97, atcGrassK)
-        * smoothstep(.0, .56 + .48 * (1. - pattern), uWeather.x);
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.81, .865, .916) * (.78 + .28 * pattern), blanket);
-      atcNearK *= 1. - .86 * blanket;
-    }
-  #endif`;
+  #else
+    // A pending or failed photo can leave this material on a live chunk.
+    // Give the exposed bed the same grass grain as the non-photo terrain.
+    atcGrassK = 1.;
+    vec3 grass = texture(uDetailAlb, vec3(vGroundXZ / @SG@, @LG@.0)).rgb;
+    diffuseColor.rgb *= grass * 2. * (.82 + .36 * atcNoise(vGroundXZ * .033));
+  #endif
+  diffuseColor.rgb *= vec3(1. + uWeather.z * atcGrassK * .45, 1. + uWeather.w * atcGrassK * .16, 1.) * (1. - .18 * uWeather.y);
+  if (uWeather.x > .001) {
+    float pattern = texture2D(uBanks, vGroundXZ / 24.).r;
+    float blanket = mix(.56 + .42 * smoothstep(.28, .55, pattern), .97, atcGrassK)
+      * smoothstep(.0, .56 + .48 * (1. - pattern), uWeather.x);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.81, .865, .916) * (.78 + .28 * pattern), blanket);
+    atcNearK *= 1. - .86 * blanket;
+  }`;
 
 // The relief, after three has worked out the plain normal. Same tangent frame
 // as js/surfaces.js (screen derivatives of the world position: the ground is

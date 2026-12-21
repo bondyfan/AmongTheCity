@@ -1,0 +1,119 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { register } from 'node:module';
+import './car-canvas.mjs';
+register(new URL('./three-alias.mjs', import.meta.url));
+
+const THREE=await import('three');
+const { attachCabin,detachCabin,cabinSpec,VEHICLE_KINDS }=await import('../js/vehicles.js');
+const { seat }=await import('../js/driver-optics.js');
+const { windscreen }=await import('../js/driver-rain.js');
+const { climate }=await import('../js/climate.js');
+const { dashboardMaterial }=await import('../js/dashboard.js');
+
+function ride(kind) {
+  const mesh=new THREE.Group();
+  mesh.userData.body=new THREE.Group();
+  mesh.add(mesh.userData.body);
+  const car={kind,mesh,speed:0};
+  attachCabin(car);
+  return car;
+}
+
+test('pane meets both pillars and the cowl, including raked and upright windscreens',()=>{
+  try {
+    for(const kind of VEHICLE_KINDS) {
+      const car=ride(kind),s=cabinSpec(kind);
+      seat(car,.016);
+      const screen=car.mesh.getObjectByName('Driver rain');
+      const p=screen.geometry.attributes.position, u=screen.material.uniforms;
+      assert.equal(screen.parent,car.mesh.userData.cabin);
+      assert.equal(screen.visible,true);
+      assert.equal(screen.material.depthWrite,false);
+      assert.equal(screen.material.depthTest,true);
+      assert.equal(u.amount.value,0);
+      assert.equal(u.dash.value.x,screen.parent.userData.steering.position.x);
+      for(let i=0;i<4;i++){
+        const foot=s.g ? Math.max(s.iwF+.017,s.pillarX) : s.pillarX;
+        const expected=new THREE.Vector3((i%2 ? 1 : -1)*(i<2 ? foot : s.pillarX),
+          i<2 ? s.scrY : s.roofY, i<2 ? s.cowlZ : s.hdrZ);
+        assert.ok(expected.distanceTo(new THREE.Vector3().fromBufferAttribute(p,i))<1e-6,kind);
+      }
+      const up=new THREE.Vector3(0,s.roofY-s.scrY,s.hdrZ-s.cowlZ);
+      assert.ok(Math.abs(up.dot(u.normalIn.value))<1e-6);
+      assert.ok(Math.abs(up.length()-u.pane.value.x)<1e-6);
+      let pieces=0;
+      screen.parent.traverse(m=>{
+        if(m.material!==dashboardMaterial)return;
+        pieces++;
+        const a=m.geometry.attributes;
+        for(const name of ['position','uv','pbr','normal']){
+          assert.equal(a[name].count,a.position.count);
+          assert.ok(a[name].array.every(Number.isFinite),kind+' '+name);
+        }
+        assert.ok(new Set(a.pbr.array).size>4,kind);
+      });
+      assert.equal(pieces,4);
+      detachCabin(car);
+    }
+  } finally {seat(null)}
+});
+
+test('sweep count advances at rest and in motion, rain off completes and parks the blades',()=>{
+  const rain=climate.rain;
+  const screen=windscreen(cabinSpec('octavia')), car={speed:0};
+  const u=screen.mesh.material.uniforms;
+  try {
+    climate.rain=1;
+    for(const [low,speed] of [[false,0],[true,32]]){
+      car.speed=speed;
+      const start=u.cycle.value+u.phase.value;
+      for(let i=0;i<160;i++)screen.update(.05,car,low);
+      const distance=u.cycle.value+u.phase.value-start;
+      assert.ok(Math.abs(distance-(speed ? .59 : .45)*8)<1e-6);
+      assert.equal(u.low.value,+low);
+      assert.equal(u.amount.value,1);
+    }
+    for(let i=0;i<100 && (u.phase.value<.1||u.phase.value>.2);i++)screen.update(.05,car,true);
+    assert.ok(u.phase.value<=.2);
+    climate.rain=0;
+    const lap=u.cycle.value;
+    screen.update(.05,car,true);
+    assert.ok(u.phase.value<.3 && u.amount.value<1 && u.amount.value>0);
+    for(let i=0;i<50;i++)screen.update(.05,car,true);
+    assert.equal(u.phase.value,1);
+    assert.equal(u.amount.value,0);
+    assert.equal(u.cycle.value,lap);
+    assert.ok(screen.mesh.visible);
+    climate.rain=1;
+    screen.update(.05,car,false);
+    assert.equal(u.cycle.value,lap+1);
+    assert.ok(u.amount.value>0 && u.amount.value<1);
+  } finally {climate.rain=rain}
+});
+
+test('switching seats releases the old glass and lenses without disposing shared door trim',()=>{
+  const a=ride('octavia'), b=ride('van');
+  try {
+    seat(a,.05);
+    const pane=a.mesh.getObjectByName('Driver rain');
+    const card=a.mesh.userData.cabin.userData.doorCards[0];
+    const trim=card.getObjectByName('Driver door trim').geometry;
+    let disposed=0;
+    for(const obj of [pane.geometry,pane.material]) obj.addEventListener('dispose',()=>disposed++);
+    seat(a,.05);
+    assert.equal(a.mesh.getObjectByName('Driver rain'),pane);
+    seat(b,.05);
+    assert.equal(disposed,2);
+    assert.ok(!a.mesh.getObjectByName('Driver lens -1'));
+    assert.equal(card.children.length,0);
+    assert.ok(b.mesh.getObjectByName('Driver rain'));
+    detachCabin(b);
+    assert.ok(!b.mesh.getObjectByName('Driver lens -1'));
+    seat(a,.05);
+    assert.equal(card.getObjectByName('Driver door trim').geometry,trim);
+    seat(null);
+    assert.ok(!a.mesh.getObjectByName('Driver rain'));
+    assert.equal(card.children.length,0);
+  } finally {seat(null)}
+});

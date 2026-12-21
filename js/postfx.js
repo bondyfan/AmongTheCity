@@ -129,7 +129,10 @@ const BLOOM_BLUR = /* glsl */`
     gl_FragColor = vec4(c, 1.0);
   }`;
 
-const COMPOSITE_FRAG = /* glsl */`
+// Optional, scene-local light transport. The layer owns the additional
+// material and targets. Other profiles keep their original shader and taps.
+export const streetLighting = new WeakMap();
+export const compositeFragment = (street = '') => /* glsl */`
   uniform sampler2D tScene;
   uniform sampler2D tAO;
   uniform sampler2D tBloom;
@@ -174,6 +177,7 @@ const COMPOSITE_FRAG = /* glsl */`
   ${LAMP_GLSL}
   ${AO_UPSAMPLE_GLSL}
   ${COVER_GLSL}
+  ${street}
   // Project a reflected ray in camera space. Only the wet part of paved
   // ground carries the mask. Short steps near the tyre, longer ones toward
   // the skyline. Off screen, approximate only the missing roof silhouette.
@@ -313,9 +317,17 @@ const COMPOSITE_FRAG = /* glsl */`
     // occlusion upsample, street light)
     float sceneD = 1.0;
     bool hasFilm = uStreetWet > .35 && surface.a > 1.06;
-    if (useAO || useLamp || hasFilm || uAvenue.x > .001) sceneD = texture2D(tDepth, vUv).x;
-    vec3 world = vec3(0.);
-    if (useLamp || uAvenue.x>.001) world = worldAt(sceneD);
+    #ifdef STREET_BOUNCE
+      sceneD = texture2D(tDepth, vUv).x;
+      vec3 world = worldAt(sceneD);
+      vec3 dx = dFdx(world), dy = dFdy(world);
+      float fill = 0.;
+      if (sceneD < .99999) fill = streetBounce(c, world, dx, dy);
+    #else
+      if (useAO || useLamp || hasFilm || uAvenue.x > .001) sceneD = texture2D(tDepth, vUv).x;
+      vec3 world = vec3(0.);
+      if (useLamp || uAvenue.x>.001) world = worldAt(sceneD);
+    #endif
     if (uAvenue.x>.001 && sceneD<.99999) {
       float dist = atcViewDepth(sceneD);
       vec3 p = world;
@@ -342,6 +354,11 @@ const COMPOSITE_FRAG = /* glsl */`
     if (useAO && sceneD < 0.9999) {
       // R ambient occlusion, G canopy shade, both 1 where open (postao.js)
       vec2 ac = atcAoUpsample(atcViewDepth(sceneD));
+      #ifdef STREET_BOUNCE
+        // The extra sky and leaf transmission already account for part of
+        // the missing light under crowns. Keep creases and ground contact.
+        ac.y = mix(ac.y, 1., fill * .64);
+      #endif
       float ao = mix(1.0, ac.x, aoStrength);       // scale the occlusion amount
       ao = max(ao, aoFloor);                       // deepest allowed darkening
       // shade pools under tree crowns and deepens where many crowns overlap
@@ -476,7 +493,7 @@ export class PostFX {
       tDepth: { value: null }, uSunUv: { value: new THREE.Vector2(0.5, 0.5) },
       uDensity: { value: 0.7 }, uDecay: { value: 0.96 }, uAspect: { value: 1.78 },
     });
-    this.compositeMat = mat('composite', COMPOSITE_FRAG, {
+    this.compositeMat = mat('composite', compositeFragment(), {
       ...COVER,
       tScene: { value: null }, tAO: { value: null }, tBloom: { value: null },
       tDepth: { value: null },
@@ -724,13 +741,16 @@ export class PostFX {
       }
     }
     c.uAvenue.value.set(daylight.value, avenueSun.time, avenueSun.day, Math.max(climate.cloud,climate.fog));
-    if (c.useLamp.value || climate.wet > .35 || daylight.value > .001) {
+    const street = streetLighting.get(scene);
+    if (street || c.useLamp.value || climate.wet > .35 || daylight.value > .001) {
       c.uInvProj.value.copy(camera.projectionMatrixInverse);
       c.uCamWorld.value.copy(camera.matrixWorld);
       c.uCamPos.value.setFromMatrixPosition(camera.matrixWorld);
     }
     c.tDepth.value = this.rtScene.depthTexture;
-    this._pass(this.compositeMat, null);
+    const composite = street?.prepare(this, cp) ?? this.compositeMat;
+    this._pass(composite, null);
+    if (street) this.quad.material = this.compositeMat;
   }
 
   dispose() {

@@ -83,6 +83,12 @@ test('someone who deliberately chose "low" keeps low', async () => {
   assert.equal(S.grass, false, 'forced 3D grass onto a low-end machine');
 });
 
+test('Ultra persists as a distinct profile with High as the base outside the avenue', async () => {
+  const high = await loadWith({ preset: 'high', volume: .36 });
+  const ultra = await loadWith({ preset: 'ultra', volume: .36, shadowRes: 1024, ortho: false });
+  assert.deepStrictEqual(ultra, { ...high, preset: 'ultra' });
+});
+
 test('a named preset still takes the current table, not the stored numbers', async () => {
   // the reason the 'custom' branch is the only one that needs a stamp
   const S = await loadWith({ preset: 'medium', ao: false, ortho: false, traffic: 1 });

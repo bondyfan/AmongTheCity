@@ -55,7 +55,7 @@ export function showBoards(site, layout, group, ceiling) {
     const a=Math.min(r.v1,v+2.93), b=Math.max(r.v0,v-2.93);
     quad(0,[u-1.6,y,a],[u+1.6,y,a],[u+1.6,y,b],[u-1.6,y,b]);
   }
-  if (layout.staff.length && D >= 9) board(r.u0+layout.staff[0].b,r.v0+1,rows-1,SHOW_NAME);
+  if (layout.staff.length && D >= 9) board(r.u0+layout.staff[0].b,r.v1-layout.staff[0].a,rows-1,SHOW_NAME);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;

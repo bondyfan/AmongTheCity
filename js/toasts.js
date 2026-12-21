@@ -1,5 +1,5 @@
 // ---- Toasts: one line for every reward and event ----
-// "Zakázka hotová +480 Kč", "Objeveno: Polabiny", "🏆 Taxikář". A short stack
+// "Objeveno: Polabiny", "🏆 Za volantem". A short stack
 // on the right rail (#toasts in index.html, styled in css/style.css) that
 // fills from the top and empties itself. Nothing here is interactive and the
 // whole layer is click-through, so a toast can never eat a click meant for the
@@ -8,7 +8,7 @@
 // EVERY STRING GOES IN AS textContent. Half of what gets announced is a name
 // off the map (a venue, a district) and none of it is markup.
 //
-// The queue exists because events arrive in bursts: finishing a job can pay,
+// The queue exists because events arrive in bursts: completing the introduction can pay,
 // unlock an achievement and discover a district in the same frame, and four
 // cards landing at once is unreadable. At most MAX are on screen; the rest
 // wait their turn, and an identical message already showing is not repeated.

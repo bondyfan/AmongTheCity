@@ -5,11 +5,11 @@ import { footprintClear } from '../parkspot.js';
 
 // Reuse the game's full car, door and pull-out tests. For a sale keep the
 // entrance free, include peers and avoid placing a car on the deck overhead.
-export function handoverSpot(h, place) {
+export function handoverSpot(h, place, replacing = null) {
   const { world, player, vehicles } = h;
   const { x, z } = place;
   if (!tilesReady(world.city, x, z, 52) || !world.terrain.ready(x, z)) return null;
-  const obstacles = [...vehicles.cars];
+  const obstacles = [...vehicles.cars].filter(c=>c!==replacing);
   for (const r of world.stores.peers?.values() ?? []) {
     obstacles.push({ x:r.x, z:r.z, len:r.state?.veh ? 6 : 0 });
   }

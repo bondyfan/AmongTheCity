@@ -1,7 +1,4 @@
-// ---- Dev tools: teleports and a car spawner, behind ?devmode ----
-//
-// Off unless the URL says so, so a normal player can never trip over it and a
-// build needs no separate flavour: `?devmode` on the address is the whole gate.
+// ---- Dev tools: explicit URL opt-in or a verified developer session ----
 //
 // It APPENDS to the settings panel rather than living in settings.js, and that
 // is deliberate. settings.js owns the player's real preferences — things that
@@ -22,7 +19,8 @@ import { ARMS } from './armory.js';
 import { DEV_QUICK, DEV_MONEY_WHY, parseDevAmount, quickLabel } from './devmoney.js';
 import { kc } from './prices.js';
 
-export const isDevMode = () => /(^|[?&])devmode(=|&|$)/.test(location.search);
+import { isDevMode } from './devaccess.js';
+export { isDevMode };
 
 // Every teleport is a real place, converted from its lat/lon through the same
 // origin the tile pipeline uses (Pardubice hlavní nádraží). The station entry
@@ -178,7 +176,8 @@ function mountPose(actions, host) {
   // and a readout that goes blank the moment you alt-tab is exactly the readout
   // you wanted to read. Ten hertz is plenty for numbers a human types out.
   let last = null;
-  setInterval(() => {
+  const timer = setInterval(() => {
+    if (!txt.isConnected) return clearInterval(timer);
     last = actions.pose?.() ?? null;
     txt.textContent = poseBlock(last);
   }, 100);
@@ -287,7 +286,8 @@ function mountMoney(actions, host) {
 
   // The balance line keeps up with spending elsewhere (a ticket bought with
   // the panel shut, a pump), on a timer for the same reason as the pose.
-  setInterval(() => {
+  const timer = setInterval(() => {
+    if (!msg.isConnected) return clearInterval(timer);
     if (holdUntil && performance.now() < holdUntil) return;
     if (holdUntil) say('');
     const b = balance();
@@ -312,7 +312,7 @@ export function initDevMode(actions) {
   injectCss();
 
   const attach = () => {
-    // settings.js gives the dev tools a TAB of their own behind ?devmode; older
+    // settings.js gives the dev tools a tab of their own; older
     // markup without tabs still works, the tools just land at the bottom of the
     // one page there is.
     const body = document.querySelector('#atc-set .atc-set-page[data-tab="dev"]')
@@ -327,7 +327,7 @@ export function initDevMode(actions) {
 
     const h = document.createElement('h3');
     h.className = 'atc-set-h3 atc-dev-h3';
-    h.textContent = '🛠 Dev (?devmode)';
+    h.textContent = '🛠 Dev';
     body.appendChild(h);
 
     const grid = document.createElement('div');

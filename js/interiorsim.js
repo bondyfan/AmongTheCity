@@ -1,4 +1,6 @@
 import { frontageAccess } from './front-access.js';
+import { streamCafe } from './epee/index.js';
+import { EPEE_ID } from './epee/site.js';
 // ---- interiorsim.js: which insides exist right now, and who is in them ----
 // 9860 buildings cannot all have geometry. This module is the policy layer that
 // decides which ones do, in TWO TIERS, and throws them away behind the player —
@@ -134,6 +136,7 @@ export class Interiors {
     // this building", which weapons.js and _pruneWrecks both need.
     (this.focus ??= { x: 0, z: 0 }).x = focus.x;
     this.focus.z = focus.z;
+    streamCafe(this,focus,dt);
     this.debris.update(dt);
     this.dust.update(dt);
     // wrecks keep coming down for a few seconds after the hit
@@ -224,6 +227,15 @@ export class Interiors {
       this._wantFull(f, true);
     }
     if (!this.prefetch) {
+      // The terrace starts five metres in front of this doorway. Show it
+      // from across the promenade even with street-only streaming.
+      if (onFoot) {
+        const cafe = cands.find(([, f]) => f._id === EPEE_ID);
+        if (cafe && !full.has(EPEE_ID) && cafe[0] < (this.models.has(EPEE_ID) ? 39 : 30)) {
+          full.add(EPEE_ID);
+          this._wantFull(cafe[1], true);
+        }
+      }
       this._streamStreet(cands, full, focus, onFoot, shellR);
       return;
     }
@@ -556,6 +568,7 @@ export class Interiors {
     for (let i = this.occupants.length - 1; i >= 0; i--)
       if (this.occupants[i].model === m) this._despawn(i);
     if (m.house && this.visit.house === m.house) this.visit.leave();
+    if (m.epee) m.epee.dispose();
     this.hidden.delete(id);
     this._dirtyChunk(m.f);
     m.dispose();
@@ -717,7 +730,7 @@ export class Interiors {
   pushOut(pos, radius, yLo, yHi) {
     let moved = this.palac?.solid.push(pos,radius,yLo,yHi) ?? false;
     for (const m of this.models.values()) {
-      if (bbDist(m.bb, pos.x, pos.z) > radius + 2) continue;
+      if (bbDist(m.bb, pos.x, pos.z) > radius + (m.epee ? 6 : 2)) continue;
       moved = m.pushOut(pos, radius, yLo, yHi) || moved;
     }
     return moved;

@@ -34,18 +34,16 @@ export function resetShowrooms() { TAKEN.clear(); }
 
 const heading = (dx, dz) => Math.atan2(-dx, -dz);
 
-export class ShowShop {
-  constructor(rec, layout, d) {
-    this.rec = rec; this.layout = layout; this.d = d;
-    this.driveHint = true;                       // it has a word for somebody at the wheel too
-    this.cars = [];                              // { st, car }
-    this.adviser = null;
-    this.greeted = false;
-    for (const st of layout.stands) this._park(st);
+// Shared lifecycle for indoor plinths and outdoor parking rows.
+export class DisplayCars {
+  constructor(stands,d,outline) {
+    this.d = d;
+    this.cars = [];
+    for (const st of stands) this._park(st,st.outline ?? outline);
   }
 
   /** Stand a display car on its stand, unless it was taken earlier this session. */
-  _park(st) {
+  _park(st,outline) {
     const C = this.d.cars;
     if (!C || TAKEN.has(st.id)) return;
     if (C.parked.some(c => c.owned && standsIn(c.x,c.z,st.x,st.z,st.heading,c.heading))) return;
@@ -54,7 +52,7 @@ export class ShowShop {
     car.unlocked = true;                         // (js/carlocks.js) a display car is open
     fill(car, Infinity);
     car._grounded = true;
-    car._show = { o: this.rec.f.o, id: st.id, name: st.name, gone: false };
+    car._show = { o: outline, id: st.id, name: st.name, gone: false };
     C.parked.push(car);
     this.cars.push({ st, car });
   }
@@ -64,6 +62,42 @@ export class ShowShop {
     const C = this.d.cars, c = e.car;
     return C.parked.includes(c) && !c.owned && C.driving() !== c && C.riding() !== c
       && Math.hypot(c.x - e.st.x, c.z - e.st.z) < 0.8;
+  }
+
+  // The tightest urban lots can have just one usable handover bay.
+  // Never take a car that someone is using or one they already own.
+  replaceable() {
+    return this.cars.find(e=>this._onStand(e))?.car;
+  }
+  release(car) {
+    const i=this.cars.findIndex(e=>e.car===car);
+    if (i<0 || !this._onStand(this.cars[i])) return;
+    this.cars.splice(i,1);
+    const C=this.d.cars;
+    C.parked.splice(C.parked.indexOf(car),1);
+    C.remove(car);
+  }
+
+  dispose() {
+    const C = this.d.cars;
+    for (const e of this.cars) {
+      if (this._onStand(e)) {
+        C.parked.splice(C.parked.indexOf(e.car), 1);
+        C.remove(e.car);
+      } else TAKEN.add(e.st.id);                 // driven, bought or shunted: it is gone from the stand
+    }
+    this.cars.length = 0;
+  }
+}
+
+export class ShowShop extends DisplayCars {
+  constructor(rec,layout,d) {
+    super(layout.stands,d,rec.f.o);
+    this.rec=rec;
+    this.layout=layout;
+    this.driveHint=true;
+    this.adviser=null;
+    this.greeted=false;
   }
 
   _nearCar(x, z) {
@@ -118,7 +152,7 @@ export class ShowShop {
     // ---- the adviser behind the desk ----
     const st = this.layout.staff[0];
     if (!st || !this.d.makeCitizen) return;
-    if (!open) { this.adviser?.dispose(); this.adviser = null; return; }
+    if (!open || !isOpen(this.rec.chain.show.adviser, this.d.hour())) { this.adviser?.dispose(); this.adviser = null; return; }
     if (!this.adviser) {
       const seed = (this.rec.key ^ 0x51ed) >>> 0;
       const c = this.d.makeCitizen({ archetype: archetypeAt(hashK(seed, 11)).key, seed, prop: null });
@@ -137,14 +171,7 @@ export class ShowShop {
   }
 
   dispose() {
-    const C = this.d.cars;
-    for (const e of this.cars) {
-      if (this._onStand(e)) {
-        C.parked.splice(C.parked.indexOf(e.car), 1);
-        C.remove(e.car);
-      } else TAKEN.add(e.st.id);                 // driven, bought or shunted: it is gone from the stand
-    }
-    this.cars.length = 0;
+    super.dispose();
     this.adviser?.dispose();
     this.adviser = null;
   }

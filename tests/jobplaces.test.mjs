@@ -1,11 +1,10 @@
-// The named world as jobs see it: which places exist, where a car can stop
+// The named world: which places exist, where a car can stop
 // for each of them, and whether the player is standing at a food counter.
 // A hand-built city: one street, one yard, three buildings, a few venues.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { collectPlaces, resolveStop, foodPlaceAt, nearestStop, snapStopToRoute, FOOD_TYPES } from '../js/jobplaces.js';
-import { generateJobs } from '../js/jobgen.js';
 import { CHUNK } from '../js/config.js';
 
 function city() {
@@ -79,16 +78,8 @@ test('a stop is the nearest drivable road, and its street is the address', () =>
   // now: the street is 8 m wide, so the car's middle is 2.75 m off the centre.)
   assert.deepEqual([pub.x, pub.z], [50, 2.8]);
   assert.equal(pub.street, 'Sladkovského');
-  // the fare is on the pub's side, behind the kerb: off the 4 m of carriageway
-  assert.equal(pub.wx, 50);
-  assert.ok(pub.wz > 4.9 && pub.wz < 6, `the fare waits at z ${pub.wz}`);
-  // a place the map put on the asphalt itself still gets a fare on the pavement
-  const mid = resolveStop(c, { x: 70, z: 1 });
-  assert.ok(Math.abs(mid.wz) > 4.9, `a fare on the carriageway (z ${mid.wz})`);
-  assert.ok(Math.abs(mid.z) <= 2.8 && Math.sign(mid.z) === Math.sign(mid.wz), 'car and fare on one side');
-  // …and never on the asphalt of the yard that joins there
-  const corner = resolveStop(c, { x: 101, z: 9 });
-  assert.ok(Math.abs(corner.wx - 100) >= 2.3 || corner.wz < 0, `the fare stands in the yard mouth (${corner.wx}, ${corner.wz})`);
+  assert.equal(resolveStop(c, { x: 70, z: 1 }).z, 2.8);
+  assert.equal(resolveStop(c, { x: 70, z: -1 }).z, -2.8);
   // the footway 10 m from the door is nearer than the street and is not a road
   assert.notEqual(pub.z, 30);
 });
@@ -137,26 +128,6 @@ test('the nearest reachable place of a kind, inside a distance band', () => {
   assert.equal(nearestStop(c, -300, 0, new Set(['cinema']), 0, 900), null);
 });
 
-test('the generator and the collector agree: a real board from a real map', () => {
-  const c = city();
-  const places = collectPlaces(c, 0, 0, 1000);
-  // one kind at a time: on a street this short the two kinds compete for the
-  // same handful of places, which is the fixture's size and not a rule
-  for (const counts of [{ courier: 2, taxi: 0 }, { courier: 0, taxi: 1 }]) {
-    const run = () => generateJobs({ places, origin: { x: 0, z: 0 }, day: '2026-11-10',
-      counts, resolve: (p) => resolveStop(c, p) });
-    const jobs = run();
-    assert.ok(jobs.length >= 1, `no ${counts.taxi ? 'taxi' : 'courier'} job on a street with nine named places`);
-    assert.deepEqual(run(), jobs);
-    for (const j of jobs) {
-      assert.equal(j.from.street, 'Sladkovského');
-      assert.notEqual(j.to.name, 'Samota', 'a job ends somewhere no road reaches');
-      assert.notEqual(j.to.type, 'bus_stop');
-      assert.ok(Number.isFinite(j.from.wx) && Number.isFinite(j.to.wz), 'no kerb point for the fare');
-    }
-  }
-});
-
 // ---- the stop follows the GPS line ----------------------------------------
 // The yard stop of the florist is the case from the real map: the navigator
 // will not drive into the yard and ends its route on the street 52 m away.
@@ -166,15 +137,12 @@ const navTo = (t, end, partial = false) => ({
 
 test('a stop moves to where the route really ends, once, kerb on the place side', () => {
   const c = city();
-  const t = { name: 'Květiny Jarmila', x: 100, z: 52, wx: 103.4, wz: 52, street: null };
+  const t = { name: 'Květiny Jarmila', x: 100, z: 52, street: null };
   assert.equal(snapStopToRoute(t, navTo(t, [100, 0]), c), true);
   // (changed on purpose, as above: at the end of the line, pulled in to the kerb)
   assert.deepEqual([t.x, t.z], [100, 2.8]);
   assert.ok(Math.hypot(t.x - 100, t.z) < 6, 'still within an arrival of where the GPS line ends');
   assert.equal(t.street, 'Sladkovského', 'the address is the street the stop is on now');
-  // (the line ends in the mouth of the yard, so the fare waits a few steps along the kerb from it)
-  assert.ok(t.wz > 4.9 && Math.abs(t.wx - 100) >= 2.4 && Math.abs(t.wx - 100) < 8,
-    `the fare is behind the kerb on the shop's side, out of the yard mouth (${t.wx}, ${t.wz})`);
   assert.equal(t.snap, 1);
   // a second route that ends somewhere else does not drag the stop about
   assert.equal(snapStopToRoute(t, navTo(t, [160, 0]), c), false);
@@ -183,19 +151,19 @@ test('a stop moves to where the route really ends, once, kerb on the place side'
 
 test('a stop the route already reaches is left alone and not asked again', () => {
   const c = city();
-  const t = { name: 'Pekařství Kabát', x: -10, z: 0, wx: -10, wz: 5.4, street: 'Sladkovského' };
+  const t = { name: 'Pekařství Kabát', x: -10, z: 0, street: 'Sladkovského' };
   assert.equal(snapStopToRoute(t, navTo(t, [-10.4, 0.2]), c), false);
-  assert.deepEqual([t.x, t.z, t.wz], [-10, 0, 5.4]);
+  assert.deepEqual([t.x, t.z], [-10, 0]);
   assert.equal(t.snap, 1);
 });
 
 test('no route, somebody else\'s route and a far partial route decide nothing', () => {
   const c = city();
-  const fresh = () => ({ name: 'Květiny Jarmila', x: 100, z: 52, wx: 103.4, wz: 52, street: null });
+  const fresh = () => ({ name: 'Květiny Jarmila', x: 100, z: 52, street: null });
   let t = fresh();
   assert.equal(snapStopToRoute(t, { destination: { x: 100, z: 52 }, route: null, partial: false }, c), false);
   assert.equal(snapStopToRoute(t, null, c), false);
-  // the player's own pin: the route on screen is not the job's
+  // the player's own pin: the route on screen is not the introduction's
   assert.equal(snapStopToRoute(t, { destination: { x: 0, z: 0 }, route: [[-300, 0], [0, 0]], partial: false }, c), false);
   // tiles still streaming: the line stops a kilometre short, so ask again later
   assert.equal(snapStopToRoute(t, navTo(t, [-900, 0], true), c), false);

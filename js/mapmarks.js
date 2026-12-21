@@ -1,27 +1,13 @@
 // ---- Map marks: the gameplay glyphs both maps draw ----
-// The HUD minimap and the region map show the same things (job offers, your
-// car, the pumps), and "the orange square" has to be the same orange square on
-// both or a glance at one tells you nothing about the other. So the glyphs are
-// drawn by one function, and each map only decides WHERE.
-//
-// A mark is { x, z, kind, rim? }:
-//   kind  'courier' | 'taxi' | 'car' | 'fuel' | 'goal' | 'airport' | 'story'
-//   rim   true = when it is off the minimap window, pin a chevron to the rim
-//         on its bearing (your own car wants this, forty job offers do not)
-//
-// Shapes differ as well as colours, so the marks survive a colour-blind
-// reader and a 150 px phone minimap: square parcel, round fare, pentagon car,
-// small drop for fuel, ring for the introduction's goal, a diamond with an
-// eye for the start of the campaign's next part (js/campaignparts.js).
+// Both maps share these shapes and colours. A rim mark points to an offscreen target.
 
 const TAU = Math.PI * 2;
 const DARK = 'rgba(14,18,26,0.92)';
 
 export const MARK_COLOR = {
-  courier: '#ff9d5c',
-  taxi: '#ffd21a',
   car: '#8fe3a0',
   showroom: '#54e3d3',
+  clothing: '#ff9aca',
   club: '#ff84bc',
   prism: '#f065ff',
   fuel: '#7fb6ff',
@@ -54,10 +40,10 @@ export function drawMark(g, kind, sx, sy, s) {
     g.fillText('♫', sx, sy);
     g.restore();
     return;
-  } else if (kind === 'courier') {
-    g.rect(sx - s * 0.85, sy - s * 0.85, s * 1.7, s * 1.7);
-  } else if (kind === 'taxi') {
-    g.arc(sx, sy, s, 0, TAU);
+  } else if (kind === 'clothing') {
+    for(const [x,y] of [[-.4,-1.2],[0,-.8],[.4,-1.2],[1.45,-.66],[1.15,.06],[.76,-.1],[.76,1.15],[-.76,1.15],[-.76,-.1],[-1.15,.06],[-1.45,-.66]])
+      g.lineTo(sx+x*s,sy+y*s);
+    g.closePath();
   } else if (kind === 'showroom') {
     g.moveTo(sx - s * 1.3, sy + s * 0.8);
     g.lineTo(sx - s * 1.3, sy);
@@ -94,7 +80,7 @@ export function drawMark(g, kind, sx, sy, s) {
     g.fillRect(sx - s * 0.8, sy, s * 0.5, s * 0.4);
     g.fillRect(sx + s * 0.3, sy, s * 0.5, s * 0.4);
   }
-  if (kind === 'taxi' || kind === 'goal' || kind === 'story' || kind === 'prism') {
+  if (kind === 'goal' || kind === 'story' || kind === 'prism') {
     g.beginPath();
     g.arc(sx, sy, s * 0.34, 0, TAU);
     g.fillStyle = DARK;

@@ -22,7 +22,7 @@ pro celé hraní včetně letů mezi regiony. V obou případech na tebe při
 startu a po oživení u nemocnice čeká odemčená modrá Škoda Octavia.
 
 Kampaň a multiplayer používají původní uloženou hru. Volná hra ukládá
-postup samostatně po dokončení zakázky. Mapu otevře klávesa M.
+postup samostatně, například při potvrzení změny oblečení. Mapu otevře klávesa M.
 
 ## Mapová data
 

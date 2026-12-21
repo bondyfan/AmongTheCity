@@ -745,10 +745,26 @@ export function updateSky(sky, tod, camera, scene, groundY = camera.position.y -
   if (sky._held.lengthSq() < 0.5 || sky._held.dot(_ld) < SHADOW_STEP_COS) sky._held.copy(_ld);
   const ld = sky._held;
   scene.userData.shadowSlope = Math.hypot(ld.x, ld.z) / ld.y;
-  const half = shadowHalf(sun.shadow.mapSize.x);
+  sky._shadowGround = groundY;
+  placeShadow(sky, camera, sky._streetFocus ?? 0);
+}
+
+// Keep the same solar direction, texel snapping and depth pass when the
+// avenue uses a tighter box. Reposition immediately on a quality change,
+// even if the game clock is paused and updateSky hasn't run again yet.
+export function focusStreetShadow(sky, camera, focus) {
+  if ((sky._streetFocus ?? 0) === focus) return;
+  sky._streetFocus = focus;
+  if (sky._shadowGround != null) placeShadow(sky, camera, focus);
+}
+
+function placeShadow(sky, camera, focus) {
+  const { sun, _held: ld, _shadowGround: groundY } = sky;
+  const half = THREE.MathUtils.lerp(shadowHalf(sun.shadow.mapSize.x), 34, focus);
   const sc = sun.shadow.camera;
   if (sky._half !== half) {
     sky._half = half;
+    sun.shadow.normalBias = THREE.MathUtils.lerp(.105, .027, focus);
     sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half;
     sc.far = SHADOW_DIST + half * 1.5 + 60;
     sc.updateProjectionMatrix();
@@ -759,8 +775,9 @@ export function updateSky(sky, tod, camera, scene, groundY = camera.position.y -
   _up.crossVectors(ld, _rt);
   camera.getWorldDirection(_fw);
   const fl = Math.hypot(_fw.x, _fw.z) || 1;
-  const cx = camera.position.x + (_fw.x / fl) * half * SHADOW_LEAD;
-  const cz = camera.position.z + (_fw.z / fl) * half * SHADOW_LEAD;
+  const lead = SHADOW_LEAD + .19 * focus;
+  const cx = camera.position.x + (_fw.x / fl) * half * lead;
+  const cz = camera.position.z + (_fw.z / fl) * half * lead;
   const texel = (half * 2) / sun.shadow.mapSize.x;
   const a = Math.round((cx * _rt.x + groundY * _rt.y + cz * _rt.z) / texel) * texel;
   const b = Math.round((cx * _up.x + groundY * _up.y + cz * _up.z) / texel) * texel;

@@ -1,9 +1,3 @@
-import { venueActor } from './npc-impact.js';
-// ---- Job world: what a job looks like out in the street ----
-// Two things, both local to this client (a job is the local player's own, like
-// the wallet): the BEACON that says "stop here", and the FARE standing at the
-// kerb waiting for a taxi.
-//
 // The beacon is one mesh pair, built once and moved, never rebuilt: a flat
 // ring the size of a parking space on the road, and a thin column of light
 // over it that can be picked out from three streets away when the GPS line is
@@ -12,8 +6,6 @@ import { venueActor } from './npc-impact.js';
 // translucent colour does both where an emissive would bloom into a flare.
 
 import * as THREE from 'three';
-import { makeCitizen } from './citizen.js';
-import { PLAYER_SCALE } from './config.js';
 import { MARK_COLOR } from './mapmarks.js';
 
 const RING_R = 4.2;          // m: outer radius of the ground ring
@@ -52,7 +44,7 @@ export class JobBeacon {
 
   get on() { return this._on; }
 
-  /** Put the beacon at a target of `kind` ('courier' | 'taxi' | 'goal'), or
+  /** Put the beacon at the target, or
    *  take it away with null. */
   set(target, kind = 'goal') {
     if (!target) {
@@ -93,65 +85,5 @@ export class JobBeacon {
     const p = 1 + 0.06 * Math.sin(this._t * 3.2);
     this.ring.scale.set(p, 1, p);
     this.colM.opacity = (0.26 + 0.07 * Math.sin(this._t * 3.2)) * (1 - 0.35 * this._night);
-  }
-}
-
-// ---- the fare --------------------------------------------------------------
-// One citizen from the same factory the crowd uses, standing at the kerb. NOT
-// a pedestrian: pedestrians.js never hears about them, so they cannot be run
-// over, cannot panic and cannot be left behind as an immortal body. They exist
-// from "job accepted" to "got in", and again for a few seconds after being
-// dropped off, and this class is the only thing that can create or remove one.
-const ARCHS = ['m30', 'f30', 'm60', 'f60', 'm90'];
-
-export class JobFare {
-  constructor(scene) {
-    this.scene = scene;
-    this.c = null;
-    this._gone = 0;          // s until a dropped-off fare is removed (0 = stays)
-    this._t = 0;
-  }
-
-  /** Stand a fare at (x, z) facing `heading`. `seed` picks the body. */
-  show(x, z, heading, world, seed = 0, linger = 0) {
-    this.hide();
-    let c;
-    try { c = makeCitizen({ archetype: ARCHS[(seed >>> 0) % ARCHS.length], seed: seed >>> 0 }); }
-    catch { c = makeCitizen(); }             // an unknown archetype key must not cost the job
-    c.group.scale.setScalar(PLAYER_SCALE);
-    const y = world?.footing?.heightAt?.(x, z) ?? world?.heightAt?.(x, z) ?? 0;
-    c.group.position.set(x, y, z);
-    c.group.rotation.y = heading;
-    c.standPose?.();
-    this.scene.add(c.group);
-    venueActor(this.scene,c);
-    this.c = c;
-    this._gone = linger;
-    this._x = x; this._z = z; this._world = world; this._yT = 0;
-  }
-
-  hide() {
-    if (!this.c) return;
-    this.scene.remove(this.c.group);
-    try { this.c.dispose?.(); } catch { /* shared assets: nothing to free */ }
-    this.c = null;
-  }
-
-  get visible() { return !!this.c; }
-
-  update(dt) {
-    if (!this.c) return;
-    // same late-terrain rule as the beacon
-    this._yT -= dt;
-    if (this._yT <= 0 && !this.c.casualty.dead) {
-      this._yT = 0.7;
-      const w = this._world;
-      const y = w?.footing?.heightAt?.(this._x, this._z) ?? w?.heightAt?.(this._x, this._z);
-      if (Number.isFinite(y)) this.c.group.position.y = y;
-    }
-    if (this._gone > 0) {
-      this._gone -= dt;
-      if (this._gone <= 0) this.hide();
-    }
   }
 }

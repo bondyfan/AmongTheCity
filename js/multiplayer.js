@@ -1,33 +1,35 @@
 // Google credentials only travel to the login endpoint. The tab keeps an
 // opaque game session so a flight between regions can reconnect to its world.
 import { SERVER_URL } from '../server-config.js';
+import { isDevMode, setAccountDevMode } from './devaccess.js';
 import { makePanel, confirmPanel, el } from './panel.js';
 import { chooseCity } from './freecities.js';
 import { sanitizeName } from './nickname.js';
 import { whenPeople } from './characters/peopleload.js';
 import { showCreator } from './characters/creator.js';
-import { defaultLook, validLook } from './characters/appearance.js';
+import { newPlayerLook, validLook } from './characters/appearance.js';
 import { REGIONS } from './regions.js';
 import { placeOf } from './startplace.js';
 
 const KEY = 'atc-multiplayer';
 let session = '';
 try { session = sessionStorage.getItem(KEY) || ''; } catch {}
-function remember(value) {
+function remember(value, profile) {
   session = value;
+  setAccountDevMode(profile?.devModeMs);
   try {
     if (value) sessionStorage.setItem(KEY, value);
     else sessionStorage.removeItem(KEY);
   } catch {}
 }
 
-async function request(action, data = {}, credential = session) {
+async function request(action, body = {}, credential = session) {
   const res = await fetch(SERVER_URL + '/account/' + action, {
     method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(15000),
     headers: { Authorization: 'Bearer ' + credential, 'Content-Type': 'application/json' },
-    body: JSON.stringify(data),
+    body: JSON.stringify(body),
   });
-  if (res.status === 401) remember('');
+  if (res.status === 401 && credential === session) remember('');
   if (!res.ok) {
     const errors = {
       401: 'Přihlášení vypršelo. Přihlas se prosím znovu.',
@@ -38,7 +40,18 @@ async function request(action, data = {}, credential = session) {
     };
     throw new Error(errors[res.status] || 'Server teď neodpovídá.');
   }
-  return res.json();
+  const data = await res.json();
+  if (action === 'profile' || action === 'join') {
+    if (credential !== session) throw new Error('Účet se změnil. Otevři multiplayer znovu.');
+    setAccountDevMode(data.devModeMs);
+  }
+  return data;
+}
+
+// Restore the tab's existing session without holding up single-player boot.
+// Opening the lobby also retries if the server is temporarily unreachable.
+export function restoreAccount() {
+  if (session && SERVER_URL) return request('profile').catch(() => {});
 }
 
 let gis;
@@ -133,7 +146,7 @@ function lobby() {
           try {
             const data = await request('login', {}, response.credential);
             if (!p.isOpen) return;
-            remember(data.session);
+            remember(data.session, data);
             character = data.character;
             positions = data.positions;
             display();
@@ -146,8 +159,9 @@ function lobby() {
       }
       const row = el('div', 'mp-profile');
       const signOut = link('Odhlásit se', async () => {
-        try { await request('logout'); } catch { /* clear the tab even offline */ }
-        remember(''); character = null; display();
+        const old = session;
+        remember(''); character = null; positions = {}; display();
+        try { await request('logout', {}, old); } catch { /* already cleared locally */ }
       });
       row.append(el('strong', '', character?.name || 'Nová postava'), signOut);
       page.append(row);
@@ -235,7 +249,7 @@ export async function chooseMultiplayer() {
         if (!name) continue;
         const { ready } = await loadRoster();
         if (!ready) continue;
-        const look = await showCreator({ code: character?.look || defaultLook(name), modal: true, commit: false,
+        const look = await showCreator({ code: character?.look || newPlayerLook(name), modal: true, commit: false,
           start: 'Uložit postavu' });
         if (look) await request('character', { name, look, version: character?.version });
       } else {
@@ -270,5 +284,5 @@ export async function admission(choice) {
     throw Error('Poslední místo není dostupné. Vyber prosím město.');
   if (validLook(result.character.look) !== result.character.look)
     throw Error('Model postavy se nepodařilo načíst. Otevři úpravu postavy.');
-  return { ...result, world: choice.world, dev: new URLSearchParams(location.search).has('devmode') };
+  return { ...result, world: choice.world, dev: isDevMode() };
 }

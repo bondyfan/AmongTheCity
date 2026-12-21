@@ -34,11 +34,8 @@ export class StatsPanel {
     const grid = el('div', 'atc-stat-grid');
     grid.append(
       tile(kc(money), 'na účtu'),
-      tile(kc(s.earned), 'vyděláno prací'),
+      tile(kc(s.earned), 'celkem vyděláno'),
       tile(kc(s.spent), 'utraceno'),
-      tile(String(s.jobsCourier), 'doručených zásilek'),
-      tile(String(s.jobsTaxi), 'odvezených zákazníků'),
-      tile(kc(s.bestPay), 'nejlepší zakázka'),
       tile(km(s.driveM), 'za volantem'),
       tile(km(s.walkM), 'pěšky'),
       tile(car ?? 'žádné', 'tvoje auto'),

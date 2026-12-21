@@ -1,3 +1,4 @@
+import { dealerBayAt } from './stores/showplaces.js';
 import { region } from './regions.js';
 const MAHE = region().id === 'mahe';
 import { localCars } from './mahe/fleet.js';
@@ -349,7 +350,7 @@ export class ParkingLots {
         if (want) {
           // Leave both door approaches free during the station handover.
           if (reserved && Math.hypot(st.x - reserved.x, st.z - reserved.z) < 5) continue;
-          if (this._count >= GLOBAL_CAP) continue;
+          if (this._count >= GLOBAL_CAP || (st.dealer ??= dealerBayAt(st.x,st.z))) continue;
           if (lot._townLot && (dd<5 || !(st.clear ??= footprintClear(this.city,st.x,st.z,st.h)))) continue;
           if (lorry && this._lorries >= LORRY_GLOBAL) continue;
           // the player's own car is standing here (left where it was bought,

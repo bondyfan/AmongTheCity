@@ -104,6 +104,12 @@ export function paintStoreSign(g, brand, label, ox, oy, w, h) {
       g.fillStyle = css(chain.sign.bg); g.fillRect(0, 0, 256, 256);
       if (!drawTile(g, chain.id)) tile(g, chain);
     } else tile(g, chain);
+  } else if (k.variant === 'entry') {
+    g.setTransform(w/1024,0,0,h/256,ox,oy);
+    g.fillStyle = '#1e2b37'; g.fillRect(0,0,1024,256);
+    g.fillStyle = '#ffffff'; g.font = 'bold 184px ' + FONT;
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText('VSTUP',512,139);
   } else if (k.variant === 'hours') { g.setTransform(w / 205, 0, 0, h / 256, ox, oy); hours(g, chain); }
   else { g.setTransform(w / 1024, 0, 0, h / 256, ox, oy); if (!drawn || !drawBand(g, chain.id)) band(g, chain); }
   g.restore();

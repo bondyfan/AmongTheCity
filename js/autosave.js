@@ -7,6 +7,7 @@
 // to the street where somebody closed the tab.
 //
 // The points, and what the notice under "Uloženo" says at each:
+//   clothing a confirmed purchase or change of outfit, including payment
 //   mission  a mission has been completed (js/career.js checkpointStory, and
 //            whatever ends the next missions calls autosave('mission'))
 //   sleep    the player has slept in a flat of his own ("i když budeme spát,
@@ -19,6 +20,7 @@
 // Pure: no DOM, no game. js/career.js does the writing.
 
 export const POINTS = Object.freeze({
+  clothing: Object.freeze({ sub: 'Šatník a peněženka' }),
   mission: Object.freeze({ sub: 'Mise splněna' }),
   sleep: Object.freeze({ sub: 'Vyspal ses doma' }),
 });

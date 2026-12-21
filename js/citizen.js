@@ -1,3 +1,4 @@
+import { outfitFor } from './characters/clothes.js';
 // ---- Citizens: the people of Pardubice ----
 //
 // v3. Version 1 was eleven boxes and the owner's word for it was "Minecraft".
@@ -112,7 +113,7 @@ function humanFor(look, faceDetail) {
     // their joints are posed by hand, and tags and seats were measured on an adult
     const own = uid != null || faceDetail;
     const height = own ? Math.min(1.84, Math.max(1.62, av.height)) : Math.min(1.94, Math.max(1.2, av.height));
-    return makeHuman(av, { ...look, height: look.height ?? height }, { near: own, seed: (seed % 100003) / 100003, unit: uid != null ? 5.6 : 1.4,
+    return makeHuman(av, { ...look, worn: uid != null ? outfitFor(uid) : 0, height: look.height ?? height }, { near: own, seed: (seed % 100003) / 100003, unit: uid != null ? 5.6 : 1.4,
       head: cast.head ? avatar(cast.head) : null });
   } catch (e) {
     console.warn('[people] ' + av.id + ' could not be built, drawing the plain figure', e);

@@ -207,7 +207,10 @@ export function makeResolver(av, J, st, hold) {
       const cycle = now * (1.24 + (st.seed % 37) * .013) + st.seed;
       const chest = rig.slotBone[SLOT.chest], head = rig.slotBone[SLOT.head];
       if (chest >= 0) {
-        const a = .006 * Math.sin(cycle);
+        // Short bursts of shivering build gradually. Stay off the legs and
+        // the physics driver, and never blend into a weapon or seat pose.
+        const tremor = st.chill ? .015 * st.chill * Math.sin(now * 37) * Math.max(0, Math.sin(now * 3.2)) : 0;
+        const a = .006 * Math.sin(cycle) + tremor;
         _a.fromArray(cur, chest * 4).multiply(_b.set(Math.sin(a), 0, 0, Math.cos(a))).toArray(cur, chest * 4);
       }
       if (head >= 0) {

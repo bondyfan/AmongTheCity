@@ -1,3 +1,7 @@
+import { scanClothingSigns } from './stores/clothing-signs.js';
+import { clothingPlaces, seller } from './stores/clothing.js';
+import { baseId as outfitOwner } from './identity.js';
+import { readWardrobe, setOutfit, garments, togglePiece } from './characters/clothes.js';
 import { changedHouses, restoreHouses } from './building-changes.js';
 // ---- Career: something to do, and a reason to come back ----
 // The integrator for the gameplay layer. main.js calls seven small hooks and
@@ -12,13 +16,12 @@ import { changedHouses, restoreHouses } from './building-changes.js';
 //   career.footHint(el, car)         the on-foot action hint, for food and B
 //
 // What lives where:
-//   jobs        js/careerjobs.js (board, runner, beacon, fare, pay)
 //   ownership   js/garage.js
 //   the numbers js/progress.js, js/onboarding.js, js/savegame.js (all pure)
-//   screens     js/jobboard.js, js/statspanel.js, js/shoppanel.js, js/tracker.js,
+//   screens     js/statspanel.js, js/shoppanel.js, js/tracker.js,
 //               js/toasts.js (and js/careertips.js decides when to raise one)
 //
-// EVERYTHING HERE IS THE LOCAL PLAYER'S. Money, jobs, the owned car, the
+// EVERYTHING HERE IS THE LOCAL PLAYER'S. Money, the owned car, the
 // stats and the save are never sent to the server and never read from a peer,
 // so co-op is the same game with other people in it.
 //
@@ -41,18 +44,17 @@ import { isPoint, notice, PART_ONE_END } from './autosave.js';
 import { loadMyLook, saveMyLook } from './characters/appearance.js';
 import { Progress } from './progress.js';
 import { Onboarding } from './onboarding.js';
-import { CareerJobs } from './careerjobs.js';
+import { JobBeacon } from './jobworld.js';
 import { Garage } from './garage.js';
 import { ShowSales } from './stores/showsales.js';
 import { showPlaces } from './stores/showplaces.js';
 import { carLabel } from './vehicles.js';
-import { foodPlaceAt, nearestStop, FOOD_TYPES } from './jobplaces.js';
+import { foodPlaceAt, nearestStop, snapStopToRoute, FOOD_TYPES } from './jobplaces.js';
 import { StatsPanel } from './statspanel.js';
 import { FoodPanel, CarPanel, energyOf } from './shoppanel.js';
 import { anyPanelOpen } from './panel.js';
 import { setObjective } from './tracker.js';
 import { toast } from './toasts.js';
-import { fmtDist } from './jobmath.js';
 import { discover, contextTips, payAwards, food, foodScan } from './careertips.js';
 import { startPoint as pickStart } from './startplace.js';
 import { standY, groundReady, motorwaySave } from './savespot.js';
@@ -81,7 +83,7 @@ export function restoreBuildings(world) {
 }
 let freeroam = false;
 export const isFreePlay = () => freeroam;
-let progress = null, onb = null, jobs = null, garage = null;
+let progress = null, onb = null, introBeacon = null, introPin = null, garage = null;
 let statsPanel = null, foodPanel = null, carPanel = null;
 let applied = false;           // the save has been put into the live game
 let played = 0, slowT = 0, markT = 0, trackT = 0;
@@ -98,7 +100,7 @@ let unsavedTold = false;       // "nothing is being saved" has been said (once i
 const tips = {};
 const marks = [];              // the one array both maps read
 const pumps = [];              // fuel POIs seen so far: { x, z }
-const onbCtx = { dt: 0, x: 0, z: 0, onFoot: false, inCar: false, walkedM: 0, boardOpen: false };
+const onbCtx = { dt: 0, x: 0, z: 0, onFoot: false, inCar: false, walkedM: 0 };
 
 // ---- before the world exists ------------------------------------------------
 
@@ -115,6 +117,10 @@ export function choose(choice) {
   store = browserStore(regionKey(multiplayerKey() || (freeroam ? FREE_SAVE_KEY : SAVE_KEY)));
   const res = store.load();
   state = res.state;
+  const carried = arrival()?.carry?.live;
+  if (carried?.wardrobe && carried.choice?.uid === choice.uid && carried.choice?.world === choice.world)
+    state.wardrobe = readWardrobe(carried.wardrobe);
+  setOutfit(outfitOwner(), closet().worn);
   // A position belongs to the region it was taken in (js/regions.js): Mahé's
   // metres are not Pardubice's. Another region's spot is dropped, the rest of
   // the career (money, car, stats) comes along.
@@ -387,14 +393,8 @@ export function attach(host) {
       toast(carLabel(car), { icon:'🚗', kind:'good', sub:'Tvoje auto čeká venku · ' + metres + ' m · E nasednout' });
     });
   }
-  jobs = new CareerJobs(h, progress, () => { trackT = 0; });
-  // In free play the jobs are the missions. The payout listener runs first.
-  if (freeroam && solo) jobs.runner.on(type => {
-    if (type !== 'done') return;
-    payAwards(progress); // Save the job and its achievements together.
-    autosave('mission');
-  });
-  jobs.load(state.jobs);
+  introBeacon = new JobBeacon(h.scene);
+  introPin = null;
   statsPanel = new StatsPanel();
   foodPanel = new FoodPanel({ onBuy: buyFood, money: wallet.money });
   carPanel = new CarPanel({ money: wallet.money,
@@ -418,14 +418,13 @@ export function attach(host) {
     } });
 
   const key = (code, fn) => h.input.onKey(code, () => { if (playable()) fn(); });
-  key('KeyJ', () => jobs.toggleBoard());
   key('KeyG', () => (statsPanel.isOpen ? statsPanel.close() : openStats()));
   key('KeyB', () => (carPanel.isOpen ? carPanel.close() : openCar()));
   key('KeyX', () => {
     if (onb.done || anyPanelOpen()) return;
     onb.skip();
-    jobs.guide(null);
-    toast('Úvod přeskočen', { icon: '⏭️', sub: 'J zakázky · G přehled · M mapa' });
+    guideIntro(null);
+    toast('Úvod přeskočen', { icon: '⏭️', sub: 'G přehled · M mapa' });
   });
 
   // Money out is a statistic whoever spent it; a fill-up is counted once per
@@ -466,7 +465,7 @@ export function attach(host) {
 }
 
 // Keys only act in play, and never under somebody else's modal (the settings
-// panel, the map): J behind the map would open a board nobody can see.
+// panel or the map).
 function playable() {
   if (!h || h.game.mode !== 'play' || vitals.down()) return false;
   return !document.body.dataset.panelOpen || anyPanelOpen();
@@ -550,6 +549,7 @@ function apply() {
 // boots straight into play. main.js hands this to regions.setCarryHook.
 export function live() {
   return {
+    wardrobe: readWardrobe(state.wardrobe),
     money: wallet.money(),
     lsd: h?.world?.stores?.traders?.pocket.count ?? 0,
     guns: h?.footCombat?.arms.snapshot() ?? [],
@@ -577,6 +577,7 @@ function snapshot() {
     car.x = carStop.cx; car.z = carStop.cz; car.h = carStop.h;
   }
   return {
+    wardrobe: readWardrobe(state.wardrobe),
     money: wallet.money(),
     guns: h?.footCombat?.arms.snapshot() ?? [],
     lsd: h?.world?.stores?.traders?.pocket.count ?? 0,
@@ -592,7 +593,6 @@ function snapshot() {
     vitals: { hp: vitals.hp(), armour: vitals.armour(), energy: vitals.energy() },
     car,
     stats: progress.stats, ach: progress.unlocked,
-    jobs: jobs.snapshot(),
     onb: { ...onb.toJSON(), tips },
     wanted: { heat: wanted.heat(), crime: wanted.lastCrime() },
     owed: null,
@@ -627,8 +627,8 @@ function write(point, held) {
 }
 
 /**
- * Arrested: the game goes back to what was last written to disk. Money, body
- * and the job board are read back, the player stands where the save stood
+ * Arrested: the game goes back to what was last written to disk. Money and health
+ * are read back, the player stands where the save stood
  * them, and the record is clean. Returns the saved spot, or null when there is
  * nothing to go back to (then nothing was touched).
  */
@@ -636,12 +636,13 @@ export function reloadLast() {
   if (!applied || !h || storyRunning()) return null;
   const s = store.load().state;
   if (!(s?.savedAt > 0) || !s.pos || (s.pos.rg ?? 'cz') !== regionId()) return null;
+  state.wardrobe = readWardrobe(s.wardrobe);
+  if (setOutfit(outfitOwner(), closet().worn)) h.player.reskin?.();
   wallet.setMoney(s.money);
   h.footCombat?.restoreWeapons(s.guns, h.player);
   h.world?.stores?.traders?.pocket.restore(s.lsd);
   tickets.restore(s.tickets);
   vitals.restore(s.vitals);
-  try { jobs.load(s.jobs); } catch { /* an older save's board: keep the live one */ }
   wanted.clear();
   const p = h.player;
   p.pos.x = s.pos.x; p.pos.z = s.pos.z;
@@ -654,6 +655,33 @@ export function reloadLast() {
 }
 
 // ---- verbs ----------------------------------------------------------------------
+
+export const closet = () => state.wardrobe[relaxed ? 'free' : 'paid'];
+export const dressingReady = () => applied && !pendingStand && !storyRunning() && !vitals.down() && h?.game.mode === 'play';
+export const canDress = () => dressingReady() && !h.game.car && !h.game.heli && !h.game.jet &&
+  !h.trains?.riding && h.player.canReskin?.();
+
+// Wardrobe changes are explicit autosave points. Save the payment and the
+// purchase together. If the browser rejects the save, restore both.
+export function dress(g,fitting) {
+  if (!canDress() || !garments.includes(g)) return 'Teď se nemůžeš převléct.';
+  const c=closet(), previous={...c}, balance=wallet.money();
+  if (!(c.owned & g.bit)) {
+    if (!fitting?.shop || fitting.phase !== 'pose' || fitting.shown !== togglePiece(c.worn,g) ||
+        fitting.shop !== seller(h.player,h.world)) return 'Vyzkoušej si oblečení v kabince prodejny.';
+    if (!wallet.pay(g.price,'oblečení')) return 'Nemáš dost peněz.';
+    c.owned |= g.bit;
+  }
+  c.worn=togglePiece(c.worn,g);
+  if (!autosave('clothing')) {
+    Object.assign(c,previous);
+    if (wallet.money()!==balance) wallet.setMoney(balance);
+    return 'Šatník se nepodařilo uložit. Platba byla zrušena.';
+  }
+  setOutfit(outfitOwner(),c.worn);
+  h.player.reskin();
+  return '';
+}
 
 function buyFood(plate) {
   if (vitals.down() || !wallet.pay(plate.price, 'jídlo')) return false;
@@ -670,7 +698,7 @@ export function use() {
   // a chain store with shelves and tills of its own sells its own way (js/stores/)
   if (h.world?.stores?.near(h.player.pos.x, h.player.pos.z)) return false;
   const mall = h.world?.interiors?.palac?.food(h.player);
-  const v = mall === undefined ? foodPlaceAt(h.world?.city, h.player.pos.x, h.player.pos.z) : mall;
+  const v = mall === undefined ? foodPlaceAt(h.world?.city, h.player.pos.x, h.player.pos.z, undefined, h.player.y) : mall;
   if (!v) return false;
   // a chain that is a tenant of a bigger building sells its own goods at its own prices
   if (h.world?.stores?.tenant(v.name)) return true;
@@ -751,17 +779,19 @@ export function update(dt) {
   lastX = x; lastZ = z;
   markSafe(false);
 
-  jobs.update(dt);
-
   // the introduction
   if (!onb.done) {
     const c = onbCtx;
     c.dt = dt; c.x = x; c.z = z; c.onFoot = onFoot; c.inCar = !!car;
-    c.walkedM = onFoot ? moved : 0; c.boardOpen = jobs.boardOpened;
+    introBeacon.update(dt, h.world, h.sky?.nightK ?? 0);
+    const target = onb.target;
+    if (onb.name === 'drive' && target && !target.snap && snapStopToRoute(target, h.navigation, h.world?.city))
+      guideIntro(target, true);
+    c.walkedM = onFoot ? moved : 0;
     const ev = onb.update(c);
     for (const e of ev) {
       if (e.type === 'step') {
-        jobs.guide(null);
+        guideIntro(null);
         if (e.reward > 0) {
           wallet.earn(e.reward, 'odměna');
           progress.addEarned(e.reward);
@@ -778,10 +808,8 @@ export function update(dt) {
   markT -= dt;
   if (markT <= 0) { markT = 1; rebuildMarks(x, z); }
 
-  // One card, one owner: a running job outranks the introduction. Rebuilt a
-  // few times a second, not per frame: its fastest field is a clock in seconds.
   trackT -= dt;
-  if (trackT <= 0) { trackT = 0.15; setObjective(jobs.view() ?? introView(x, z)); }
+  if (trackT <= 0) { trackT = 0.15; setObjective(introView(x, z)); }
 
 }
 
@@ -818,29 +846,46 @@ function slow(x, z, onFoot, car) {
   discover(progress, h.placeFinder?.town ?? null);
   // (part two's villa is a restaurant on the map; a chain store sells its own way, js/stores/)
   foodScan(h.world?.city, x, z, onFoot && !heistPending() && !h.world?.stores?.near(x, z) &&
-    !h.world?.interiors?.palac?.covered(x,z));
+    !h.world?.interiors?.palac?.covered(x,z), h.player?.y);
   // the introduction's targets come from the world, so they are found here
-  if (onb.needsTarget && !jobs.runner.active) {
+  if (onb.needsTarget) {
     if (onb.name === 'car') {
       let best = null, bd = 80;
       for (const c of h.parked) {
         const d = Math.hypot(c.x - x, c.z - z);
         if (d < bd) { bd = d; best = c; }
       }
-      if (best) { onb.setTarget({ x: best.x, z: best.z, name: 'Zaparkované auto opodál' }); jobs.guide(onb.target, false); }
+      if (best) { onb.setTarget({ x: best.x, z: best.z, name: 'Zaparkované auto opodál' }); guideIntro(onb.target, false); }
     } else {
       const t = nearestStop(h.world?.city, x, z, FOOD_TYPES, 220, 900);
       if (t) {
         if (t.street && t.street !== t.name) t.name += ', ' + t.street;
-        onb.setTarget(t); jobs.guide(t, true);
+        onb.setTarget(t); guideIntro(t, true);
       }
     }
   }
-  // a job borrowed the beacon and has given it back: point at the lesson again
-  if (!onb.done && onb.target && !jobs.runner.active && !jobs.beacon.on)
-    jobs.guide(onb.target, onb.name === 'drive');
   contextTips(tips, car);
   payAwards(progress);
+}
+
+// Only clear a waypoint placed by the introduction. Keep the player's own pin.
+function guideIntro(target, route = false) {
+  introBeacon.set(target);
+  const map = h.worldMap;
+  if (!map) return;
+  if (route && target) {
+    map.setWaypoint(target.x, target.z);
+    introPin = map.waypoint;
+  } else {
+    if (introPin && map.waypoint === introPin) map.setWaypoint(null);
+    introPin = null;
+  }
+}
+
+function fmtDist(m) {
+  if (!(m >= 0)) return '';
+  if (m < 950) return Math.round(m / 10) * 10 + ' m';
+  return (m / 1000).toFixed(1).replace('.', ',') + ' km';
 }
 
 function introView(x, z) {
@@ -849,19 +894,19 @@ function introView(x, z) {
   const t = v.target;
   return { cls: 'intro', icon: v.icon, title: v.title + '  ' + v.step + '/' + v.of,
     where: v.where ?? '', dist: t ? fmtDist(Math.hypot(t.x - x, t.z - z)) : '',
-    time: '', pay: v.reward ? '+' + kc(v.reward) : '',
+    pay: v.reward ? '+' + kc(v.reward) : '',
     keys: v.keys + ' · <kbd>X</kbd> přeskočit úvod' };
 }
 
 // The marks both maps draw. One array, emptied and refilled once a second: the
 // maps hold it by reference, so nothing is handed over per frame.
 function rebuildMarks(x, z) {
-  jobs.refresh();
   marks.length = 0;
+  scanClothingSigns(h,x,z);
+  for (const p of clothingPlaces()) if (Math.abs(p.x-x)<800 && Math.abs(p.z-z)<800) marks.push(p);
   for (const p of showPlaces().places) if (Math.abs(p.x-x)<800 && Math.abs(p.z-z)<800) marks.push(p);
   for (const p of pumps) if (Math.abs(p.x - x) < 6000 && Math.abs(p.z - z) < 6000)
     marks.push({ x: p.x, z: p.z, kind: 'fuel', rim: false });
-  jobs.marks(marks);
   // the airports the flight leaves from (js/airport-marks.js)
   for (const m of airportMarks()) marks.push(m);
   if (region().id === 'cz') marks.push(...clubMarks);
@@ -877,7 +922,7 @@ function rebuildMarks(x, z) {
 
 /** For the console and a harness: the live pieces. */
 export const debug = {
-  get progress() { return progress; }, get jobs() { return jobs; },
+  get progress() { return progress; },
   get garage() { return garage; }, get onboarding() { return onb; },
   get marks() { return marks; }, get state() { return state; }, get store() { return store; }, snapshot, autosave,
 };

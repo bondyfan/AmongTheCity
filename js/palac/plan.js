@@ -43,27 +43,67 @@ export const gates = [
 ];
 export const lifts = [
   {u:165,v:29,levels:[-1,0,1,2]},
-  {u:122,v:136,levels:[-1,0,1,2]},
-  {u:56,v:47,levels:[-1,0,1]},
+  {u:121,v:136.1,levels:[-1,0,1]},
+  {u:59.9,v:48.6,levels:[-1,0,1]},
+  {u:139.9,v:167.8,levels:[1,2]},
   {u:4,v:6,levels:[0,2]},
 ];
-// Lower end first. A through atrium has clear walkways on both sides.
+// The circular cut has a flat chord at the upper comb of 154/246.
+export const rotunda={u:150.2,v:23.3,r:8.15};
+const chord=Math.sqrt(rotunda.r**2-1.7**2)/Math.sqrt(5);
+// Lower end first. IDs on the two levels in the centre's public plan.
 export const flights = [
-  [0,49,34,49,48], [0,83,19.5,98,19.5], [0,143,23,157,23],
-  [0,146,126,146,140], [0,145.8,91,145.8,102,true],
-  [1,151.8,148,151.8,161], [1,162.6,13,162.6,25,true]
-].map(([level,u,v,x,z,stairs=false])=>{
-  const du=+(x>u),dv=1-du,r=stairs?1.18:1.9,len=x-u+z-v;
-  return {level,u,v,du,dv,r,len,stairs,box:[u-dv*r,v-du*r,x+dv*r,z+du*r]};
+  [144,244,0,49.9,33.7,49.9,48.6,1.7],
+  [147,245,0,97.6,19,82.2,19,1.65],
+  [154,246,0,rotunda.u+2*chord,rotunda.v-chord,rotunda.u-2*chord,rotunda.v+chord,1.7],
+  [166,247,0,146.4,124.6,146.4,141.4,1.75],
+  [259,278,1,151.1,146.9,151.1,157.2,1.8],
+  [378,379,0,167.75,22,167.75,30.9,.85,true],
+  [379,383,1,169.6,30.9,169.6,22,.85,true],
+].map(([id,upper,level,u,v,x,z,r,stairs=false])=>{
+  const len=Math.hypot(x-u,z-v),du=(x-u)/len,dv=(z-v)/len;
+  const a=Math.abs(dv)*r,b=Math.abs(du)*r;
+  const box=[Math.min(u,x)-a,Math.min(v,z)-b,Math.max(u,x)+a,Math.max(v,z)+b];
+  return {id,upper,level,u,v,du,dv,r,len,stairs,box};
 });
-export function along(f,u,v) {
-  return f.du ? [u-f.u, v-f.v] : [v-f.v, u-f.u];
+// q is positive on the right, looking uphill, including on the diagonal.
+export function onFlight(f,t,q=0) {
+  return [f.u+f.du*t+f.dv*q,f.v+f.dv*t-f.du*q];
 }
+export function along(f,u,v) {
+  return [(u-f.u)*f.du+(v-f.v)*f.dv,(u-f.u)*f.dv-(v-f.v)*f.du];
+}
+export function rise(f,t) {
+  const flat=f.stairs?0:Math.min(1.35,(f.len-9)/2);
+  return H*Math.max(0,Math.min(1,(t-flat)/(f.len-2*flat)));
+}
+// First-floor bridges interrupt the long openings at the cross aisles.
+// Second floor: the barrel lights run over the gallery, not over Prior.
 export const voids = [
-  [1,61,19,75,22.6], [1,105,19,121,22.6],
-  [1,144,38,151,53], [1,144,59,151,80], [1,144,107,151,120],
-  [2,142,36,153,119], [2,137,16,155,26], [2,135,138,148,149],
+  [1,41.4,24,55.8,30.1], [1,61,18.1,78,24.3], [1,103,18.1,134.5,24.3],
+  [1,144,35,151.1,53], [1,144,57,151.1,81], [1,144,85,151.1,101],
+  [1,144,105,151.1,116], [1,139,121,142.8,139.5],
+  [2,41,23,57,50], [2,59,15.2,134,25.9], [2,141,34.8,154,117],
+  [2,137,120,168,143.5],
+  // Starbucks projects further east than the floors above. Upper Prior
+  // steps back at the service corner of Element, behind its end wall.
+  [1,171,119,177,129],[2,171,119,177,129],[2,22,57,27,63],
 ];
+// The rail continues past the moving stairs on both sides of the Prior
+// bridge and on the north side of the bookshop opening.
+const wells={
+  144:[41.4,33,55.8,48.6],
+  147:[82.2,17.35,98,24.3],
+  166:[144.65,122,150.5,141.4],
+};
+export const openings=voids.map(([level,...box])=>({level,box})).concat(
+  flights.filter(f=>f.id!==154).map(f=>({level:f.level+1,box:wells[f.id]??f.box,flight:f})));
+export const diagonal=flights.find(f=>f.id===154);
+export function openAt(level,u,v) {
+  if(level>0 && (u-rotunda.u)**2+(v-rotunda.v)**2<rotunda.r**2 &&
+    (level!==1 || along(diagonal,u,v)[0]<diagonal.len))return true;
+  return openings.some(o=>o.level===level&&u>=o.box[0]&&u<=o.box[2]&&v>=o.box[1]&&v<=o.box[3]);
+}
 export const levelName = n=>['−1 · Garáže','Přízemí','1. patro','2. patro'][n+1];
 
 export function front(t) {
@@ -79,9 +119,9 @@ export const dining = t=>['market','cafe','food','kiosk','sushi','bakery'].inclu
 
 // Floor, start, end. These paths are checked against the actual furniture.
 export const walks=[
-  [0,48,19,64,19],[0,62,24.8,96,24.8],[0,100,18,138,18],[0,120,24.7,140,24.7],
-  [0,144,12,164,12],[0,148.2,34,148.2,79],[0,143.6,39,143.6,84],
-  [0,148.2,96,148.2,124],[0,45.8,31,45.8,47],[0,128,146.8,169,146.8],
-  [1,65,25.6,110,25.6],[1,141.9,41,141.9,53],[1,153,41,153,96],
-  [1,153,107,153,134],[1,132,146,165,146],[2,143,163,162,163]
+  [0,48,19,64,19],[0,62,23.7,96,23.7],[0,100,18.7,137,18.7],[0,120,24,137,24],
+  [0,145,12,164,12],[0,148.1,34,148.1,79],[0,142.7,39,142.7,84],
+  [0,148.1,96,148.1,120],[0,46.4,31,46.4,47],[0,128,146,169,146],
+  [1,65,26,110,26],[1,142,41,142,99],[1,153,41,153,96],
+  [1,153,107,153,134],[1,132,145.6,165,145.6],[2,143,163,162,163]
 ];

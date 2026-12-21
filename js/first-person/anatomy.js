@@ -373,9 +373,9 @@ export function seatedBody() {
       if (cit === body) return;
       body = cit;
       const attr = geo.attributes.color;
-      tint.set(cit.avatar?.meta?.top ?? cit.look.jacket ?? 0x455469);
+      tint.set(cit.clothes?.coat?.color ?? cit.clothes?.tee?.color ?? cit.avatar?.meta?.top ?? cit.look.jacket ?? 0x455469);
       for (let i = 0; i < attr.count; i++) {
-        if (i === chest.length * 32) tint.set(cit.avatar?.meta?.bottom ?? cit.look.pants ?? 0x353943);
+        if (i === chest.length * 32) tint.set(cit.clothes?.legs?.color ?? cit.avatar?.meta?.bottom ?? cit.look.pants ?? 0x353943);
         const q = shade[3 * i];
         attr.setXYZ(i, tint.r * q, tint.g * q, tint.b * q);
       }

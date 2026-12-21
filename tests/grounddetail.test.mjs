@@ -55,6 +55,25 @@ test('the photo material takes the detail, the relief and the switch', () => {
   assert.equal(mat.onBeforeCompile, before);
 });
 
+test('a pending or failed orthophoto still carries ground texture and snow', () => {
+  const mat = orthoDetail(new THREE.MeshLambertMaterial());
+  const sh = compile(mat, 'lambert');
+  // Follow the no-map path of the injected fragment, including nested
+  // conditionals in the photographic branch.
+  const fragment = sh.fragmentShader.split('float atcNearK')[1].split('#include <color_fragment>')[0];
+  let depth = 0, fallback = '';
+  for (const line of fragment.split('\n')) {
+    if (/^\s*#if/.test(line)) depth++;
+    else if (/^\s*#else/.test(line) && depth === 1) depth = -1;
+    else if (/^\s*#endif/.test(line)) depth = depth < 0 ? 0 : depth - 1;
+    else if (depth <= 0) fallback += line;
+  }
+  assert.doesNotMatch(fallback, /vMapUv/);
+  assert.match(fallback, /texture\(uDetailAlb/);
+  assert.match(fallback, /texture2D\(uBanks/);
+  assert.match(fallback, /mix\(diffuseColor\.rgb,.*blanket\)/);
+});
+
 test('the street material calls the detail it declares, behind the switch', () => {
   const sh = compile(surfaceMaterial(), 'standard');
   assert.match(sh.fragmentShader, /vec3 atcStreetDetail\(/, 'detail function not declared');

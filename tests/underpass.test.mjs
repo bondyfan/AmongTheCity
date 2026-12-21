@@ -33,6 +33,45 @@ for (const tz of [-1, 0]) {
 }
 const town = worldOf(city, terrain);
 
+test('Kyjevská: keep both lanes of Kapitána Jaroše below the girders in both directions', () => {
+  const cx = 2404.09, cz = 24.25;
+  for (const dir of [-1, 1]) {
+    const lower = car(cx - dir * 24, cz + dir * 2.4, 224, -dir * Math.PI / 2);
+    const upper = car(cx - dir * 4.74, cz - dir * 23.53, 230, -Math.atan2(dir * 58.9, -dir * 292.4));
+    for (const c of [upper, lower]) c.y = town.heightAt(c.x, c.z, c.y);
+    let under = 0;
+    for (let frame = 0; frame < 230; frame++) {
+      for (const [c, other] of [[lower, upper], [upper, lower]]) {
+        const old = c.y;
+        driveStep(c, coast, dt, town, [other]);
+        assert.ok(Math.abs(c.y - old) < .25, 'changed decks');
+        assert.equal(c.impactV, 0);
+      }
+      if (Math.abs(lower.x - cx) < 3) {
+        const gap = town.heightAt(lower.x, lower.z) - lower.y;
+        assert.ok(gap > 5.1, 'insufficient clearance: ' + gap);
+        under++;
+      }
+    }
+    assert.ok(under > 10 && dir * (lower.x - cx) > 20 && dir * (upper.z - cz) > 20);
+  }
+});
+
+test('Kyjevská: the mapped bridge railing must not create a fence across the lower road', async () => {
+  const { bridgeFenceSpans, bridgeParapet } = await import('../js/mwroadside.js');
+  const f = city.barriers.find(b => b.p.some(([x,z]) => x === 2414.2 && z === 43.5));
+  assert.ok(f?.se);
+  const spans = bridgeFenceSpans(city, f);
+  assert.ok(spans?.size);
+  for (let z = 18; z < 31; z++) {
+    const x = 2414.2 + (z - 43.5) * 7.8 / 38.8;
+    assert.ok(bridgeParapet(spans, x, z, .197, .98));
+    assert.ok(!bridgeParapet(spans, x, z, 1, 0));
+    assert.ok(!bridgeParapet(spans, x + 5, z, .197, .98));
+  }
+  assert.equal(bridgeFenceSpans(city, { ...f, h: 2.5 }), null);
+});
+
 test('Pardubice: the outer wheels can cross the kerb under both flyovers', () => {
   // 17. listopadu below Hlaváčova, S. K. Neumanna below Kapitána Jaroše.
   // The lower ribbon ends under the car for a few metres at both shoulders.

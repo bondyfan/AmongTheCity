@@ -51,6 +51,7 @@ import { INTERIOR, ROOF_DARKEN, WALL_AO } from './config.js';
 import { planToWorld } from './interiors.js';
 import { shopEdges } from './liege/streets.js';
 import { isTamTam } from './liege/carre-site.js';
+import { frontage as cafeFront } from './epee/site.js';
 import { rowFor, edgeRoles, BAY_PITCH, NOVA_WINDOW, litPane, NOVA_RAIL, signBand, signOverGround, hasParapet,
   cellRect, trimRect, TRIM_BANDS, BAYS } from './typology.js';
 import { glassDepth } from './typologycells.js';
@@ -412,7 +413,9 @@ function* emitPerimeterGen(out, plan, fi, leaf) {
     const secondary = primaryDoor && plan.block?.entrances.slice(1).map(e => ({ ...primaryDoor, c:L*e.t }));
     // Limit trim per elevation and floor. All pieces join the existing
     // batch and are weak so they never support a damaged building.
-    const detail = leaf === 'ext' && streetEdges(plan, rows)?.has(ei);
+    const cafe = plan.epee && !fi && ei === 1;
+    if (cafe && leaf === 'ext') cafeFront(out,plan,push);
+    const detail = !cafe && leaf === 'ext' && streetEdges(plan, rows)?.has(ei);
     let eBudget = plan._sq && !fi ? 56 : 36;
     const anchors = leaf === 'ext' && rows.seed && roles[ei] <= 2 && fi<=5 ? [] : null;
     const trim = (u, y, w, h, depth, tint) => {
@@ -438,6 +441,7 @@ function* emitPerimeterGen(out, plan, fi, leaf) {
     const portalHalf = portalC === null ? 0 : clamp(L * 0.22, 3.5, 8);
 
     for (let i = 0; i < n; i++) {
+      if (cafe && (leaf !== 'ext' || i >= 2)) continue;
       const s = (i + 0.5) * pw;
       const px = a[0] + ux * s + inx * off, pz = a[1] + uz * s + inz * off;
       let yB = base, yT = base + wallH;

@@ -172,3 +172,10 @@ test('a key names somebody of the bank, or nobody', () => {
   assert.equal(whoIs('nobody+nobody:d'), null);
   assert.equal(whoIs(null), null);
 });
+
+test('driver and passenger portraits follow the active clothes',()=>{
+  const [av]=installDummies();
+  const key=S.seatKey({human:true,avatar:av,worn:128+512},'d');
+  assert.equal(whoIs(key).worn,640);
+  assert.notEqual(key,S.seatKey({human:true,avatar:av},'d'));
+});

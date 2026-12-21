@@ -60,7 +60,8 @@ test('the map has the showroom, and only a car showroom of that name is one', ()
   assert.equal(chainOfName('Nová Tesla'), null);
   assert.equal(chainOfName('Lékárna Tesla Pardubice'), null);
   assert.equal(chainOfName('Kuželna TJ Tesla Pardubice'), null);
-  assert.ok(isOpen(c, 12) && !isOpen(c, 3));
+  assert.ok(isOpen(c, 12) && isOpen(c, 3));
+  assert.ok(isOpen(c.show.adviser, 12) && !isOpen(c.show.adviser, 3));
 });
 
 test('the gate is in the wall with room behind it, never the one the hall stands against', () => {
@@ -159,13 +160,13 @@ test('the showroom builds sound geometry with its signs, and its marks are drawn
   for (let i = 0; i < P.count; i++) assert.ok(Number.isFinite(P.getX(i) + P.getY(i) + P.getZ(i)));
   assert.ok(P.count / 3 > 300 && P.count / 3 < 6000, `${P.count / 3} triangles`);
   const labels = [...marks.keys()].sort();
-  assert.deepEqual(labels, ['@autosalon/band', '@autosalon/hours', '@autosalon/sq']);
+  assert.deepEqual(labels, ['@autosalon/band', '@autosalon/entry', '@autosalon/hours', '@autosalon/sq']);
   assert.ok(marks.get('@autosalon/band').pos.length / 18 >= 2, 'the name is on one wall only');
   // the painter knows both marks in both styles (a recording canvas: what matters is that it draws)
   const calls = [];
   const ctx = new Proxy({}, { get: (t, k) => (k in t ? t[k] : (...a) => { calls.push(k); return { width: 10 }; }), set: (t, k, v) => { t[k] = v; return true; } });
   const was = SIGN_STYLE.logos;
-  for (const style of ['drawn', 'plain']) for (const v of ['sq', 'band', 'hours']) {
+  for (const style of ['drawn', 'plain']) for (const v of ['sq', 'band', 'entry', 'hours']) {
     SIGN_STYLE.logos = style; calls.length = 0;
     assert.equal(paintStoreSign(ctx, null, '@autosalon/' + v, 0, 0, 256, 256), true);
     assert.ok(calls.includes('fillRect') && (calls.includes('fillText') || calls.includes('fill')), `${style} ${v} drew nothing`);

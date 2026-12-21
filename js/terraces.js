@@ -23,6 +23,7 @@ import { bicycle } from './miru-props.js';
 import { pointInPolygon } from './geo.js';
 import { at, box, part, drum, post, bar } from './propkit.js';
 import { isTamTam } from './liege/carre-site.js';
+import { isEpee } from './epee/site.js';
 
 const EAT = new Set(['cafe', 'restaurant', 'pub', 'bar', 'ice_cream', 'coffee', 'pastry',
   'confectionery', 'tea', 'biergarten']);
@@ -84,7 +85,7 @@ function venuesOf(cell, key, chunkOf) {
   }
   for (const f of cell.buildings ?? []) {
     if (!f.u || !EAT.has(f.u) || !f.o?.length) continue;
-    if (isTamTam(f) || f.musicHall) continue;
+    if (isTamTam(f) || f.musicHall || isEpee(f)) continue;
     let sx = 0, sz = 0;
     for (const q of f.o) { sx += q[0]; sz += q[1]; }
     const x = sx / f.o.length, z = sz / f.o.length;

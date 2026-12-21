@@ -1479,27 +1479,6 @@ test('a pistol, a repair and a garage sit where the header puts them', () => {
     'the hospital fee alone empties the wallet, so dying is a save-reload');
 });
 
-// A delivery is the floor: always available, never fast. If it ever cost more
-// in fuel than it paid, the one route back for a player who has spent their
-// last koruna would be a trap.
-test('a delivery always pays more than the petrol it burns', () => {
-  const km = 4;
-  const fare = PRICE.job.delivery.base + PRICE.job.delivery.perKm * km;
-  for (const kind of CAR_KINDS) {
-    const c = tank(kind, 41);
-    F.fill(c, Infinity);
-    c.vGround = 25;
-    const before = F.levelOf(c);
-    const dt = 0.1, step = 25 * dt;
-    for (let m = 0; m < km * 1000; m += step) F.burn(c, dt);
-    const spent = (before - F.levelOf(c)) * FUEL_PRICE[F.fuelTypeOf(kind)];
-    assert.ok(spent < fare * 0.35,
-      `${kind}: a ${km} km run burns ${spent.toFixed(0)} Kč against a ${fare} Kč fare`);
-  }
-  assert.ok(fare / PRICE.job.mission.first > 0.25 && fare / PRICE.job.mission.first < 0.6,
-    `a delivery is ${(fare / PRICE.job.mission.first).toFixed(2)} of a mission — it is not a floor`);
-});
-
 // The whole loop, once, with real numbers, because a ratio can be right while
 // the plumbing between two modules is not.
 test('filling a Fabia at a real pump moves exactly the right money', () => {

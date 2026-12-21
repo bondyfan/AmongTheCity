@@ -1,7 +1,9 @@
+import { dealerBayAt, dealerSites } from './stores/showplaces.js';
 import { balconyEdges, homeRun, sectionOf, withRun } from './households.js';
 import { veranda } from './mahe/veranda.js';
 import { islandTree, islandPlants, gardenTrees, shoreGrove } from './mahe/gardens.js';
 import { vergeUV } from './vergefinish.js';
+import { crossingGrade } from './world-ultra/markings.js';
 import { vergeWorks, roadClear } from './mahe/edges.js';
 import { region } from './regions.js';
 import { inYard, oldFence } from './pernerka/plan.js';
@@ -4562,6 +4564,16 @@ function zebraInto(sink, cr, cell, terrain, signsOut = null, offRoad = null) {
     }
   }
   sink.fixFrom(mark);
+  if (!road.br && !road._runway) {
+    crossingGrade(sink, mark, x, z, ux, uz, (px, pz, offset) => {
+      const base = roadGradeY(road, s0 + offset, terrain);
+      if (!Number.isFinite(base)) return null;
+      const stripe = base + LAYER_Y.marking + .02;
+      if (!pad) return stripe;
+      const deck = pad.members ? clusterDeckY(pad, px, pz, terrain) : junctionDeckY(pad, px, pz, terrain);
+      return Math.max(stripe, deck + LAYER_Y.road + .012 + .035 + MARK);
+    });
+  }
   // …and the refuge island the stripes were kept clear of. This call used to
   // sit at the tail of wireSpan(), where `island` does not exist — so every
   // chunk carrying a power line threw ReferenceError and stopped building
@@ -5398,11 +5410,22 @@ function barrierInto(sink, f, grid, city, terrain = grid) {
         balustradeInto(sink, x0, z0, x1, z1, h0, h1, -uz, ux);
       }
       // both faces, so a fence reads from the garden as well as from the street
+      const fenceStart = sink.ln?.length;
       for (const e of [1, -1]) {
         sink.quad(x0 + px2 * e, g0, z0 + pz2 * e, x1 + px2 * e, g1, z1 + pz2 * e,
           x1 + px2 * e, h1, z1 + pz2 * e, x0 + px2 * e, h0, z0 + pz2 * e, r, g, b);
         sink.quad(x0 + px2 * e, h0, z0 + pz2 * e, x1 + px2 * e, h1, z1 + pz2 * e,
           x1 + px2 * e, g1, z1 + pz2 * e, x0 + px2 * e, g0, z0 + pz2 * e, r, g, b);
+      }
+      // Tag the existing two faces, preserving all mapped gaps, posts
+      // and the exact footprint. The cap keeps the original finish.
+      if (f.k === 'fence' && !f._rim && !f.se && sink.ln) {
+        for (let j=fenceStart; j<sink.ln.length; j+=2) {
+          const i=j/2*3;
+          const run = (sink.pos[i]-ax)*ux + (sink.pos[i+2]-az)*uz;
+          sink.ln[j] = Math.max(0, (run - Math.floor(t0*L/16)*16)/32);
+          sink.ln[j+1] = sink.pos[i+1] > (g0+g1+H)/2 ? 1 : .6;
+        }
       }
       // and a cap, so the top is not a paper edge seen from above
       sink.quad(x0 - px2, h0, z0 - pz2, x1 - px2, h1, z1 - pz2,
@@ -6627,9 +6650,11 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
     // the railway: a wood's polygon can run across a line as easily as the raster
     const [rails, platforms] = railwayOf(cell);
     const sacred=cell.buildings.filter(b=>b.t==='church' && b._sq).map(b=>bboxOfRing(b));
+    const dealers = dealerSites(cx,cz);
     let keep = mapped;
     for (let i = mapped; i < trees.length; i++) {
       const t = trees[i];
+      if (dealers && dealerBayAt(t.x,t.z,dealers)) continue;
       if (CZECH_YARD && inYard(t.x,t.z)) continue;
       if ((MAHE || CAPE) && !islandTree(t, ground, corr, onPad, cell.paved)) continue;
       if (MAHE && !t.wild && !t.bush && ground) {
@@ -6672,9 +6697,20 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
     // paint. With trees switched off the honest wood green comes back.
     const greenOf = (f) => (scatter && WOOD_TYPES.has(f.t) ? FOREST_FLOOR
       : COLORS.green[f.t] ?? (WOOD_TYPES.has(f.t) ? COLORS.green.wood : COLORS.green.grass));
+    // Keep a mapped street lawn's vector outline even with aerial imagery.
+    // Large fields stay photographic, since their home chunk may be far away.
+    const drawGreen = f => {
+      if (f.point || !f.o || f.o.length < 3) return false;
+      if (!orthoGround || sportSurface(f)) return true;
+      if (f.t !== 'grass') return false;
+      // Area / diagonal estimates width even on a diagonal verge. Only
+      // override the photo for strips about three terrain samples wide.
+      const [l, t, r, b] = bboxOfRing(f);
+      const span = Math.hypot(r - l, b - t);
+      return span <= 2 * CHUNK && Math.abs(polygonArea(f.o)) <= 12 * span;
+    };
     const polyKinds = [
-      [cell.green, LAYER_Y.green, greenOf, surfOfGreen,
-        f => !f.point && (!orthoGround || !!sportSurface(f))],
+      [cell.green, LAYER_Y.green, greenOf, surfOfGreen, drawGreen],
       [cell.paved, LAYER_Y.paved,
         (f) => COLORS.paved[f.t] ?? COLORS.paved.plaza, surfOfPaved,
         (f) => !orthoGround || f.t === 'parking' || laidUnderPhoto(f)],
@@ -6737,7 +6773,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
     const addPlate = (rect, hex, layer) => {
       plates.push(rect);
       if (!batches.has(layer)) batches.set(layer, {hex, out:[]});
-      patches.push({rect, out:batches.get(layer).out, last:-1});
+      patches.push({rect, layer, out:batches.get(layer).out});
     };
     // The classifier's sealed ground, straight off the raster: a handful of
     // merged rectangles per chunk, through the very same tess-and-drape path
@@ -6757,7 +6793,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
       // surface a cell itself, leave it to the classifier
       const ceded = !orthoGround && mats.ground
         ? (x, z) => mats.ground.classAt(x, z) > 0 : null;
-      const squareMask = sealedGrid(cell, cx, cz, mats.terrain, city);
+      const squareMask = sealedGrid(cell, cx, cz, mats.terrain, city, drawGreen);
       const rects = sealedRects(cell, cx, cz, ceded, mats.terrain, squareMask);
       // …laid in what the paths across it are laid in: setts where most of
       // the walked ways here say sett (Staroměstské, Pernštýnská), slabs

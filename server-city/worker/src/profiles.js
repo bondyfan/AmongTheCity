@@ -20,7 +20,10 @@ const hash = async input => {
 const keyRE = /^([a-f0-9]{64})\.([a-f0-9]{32})$/;
 const fail = status => ({ status });
 const ok = data => ({ status: 200, ...data });
-const ownProfile = p => ok({ character: p.character, positions: p.positions ?? {} });
+// Only the signed-in tab gets this hint. Keep it out of tickets, public
+// characters and socket attachments. A subsequent login decides it anew.
+const devAccess = p => p.autoDev === true ? { devModeMs: Math.max(0, p.until - Date.now()) } : {};
+const ownProfile = p => ok({ character: p.character, positions: p.positions ?? {}, ...devAccess(p) });
 
 export class PlayerProfile extends DurableObject {
   constructor(ctx, env) {
@@ -35,9 +38,10 @@ export class PlayerProfile extends DurableObject {
   save(p) {
     this.sql.exec('INSERT OR REPLACE INTO profile(id,data) VALUES(1,?)', JSON.stringify(p));
   }
-  signIn(secretHash) {
+  signIn(secretHash, autoDev = false) {
     const p = this.load() || { uid: 'p' + random(), character: null };
     p.session = secretHash;
+    p.autoDev = autoDev;
     p.until = Date.now() + 12 * 3600000;
     delete p.ticket;
     this.save(p);
@@ -53,6 +57,7 @@ export class PlayerProfile extends DurableObject {
     }
     if (action === 'logout') {
       delete p.session;
+      delete p.autoDev;
       delete p.ticket;
       this.save(p);
       return ok({});
@@ -71,7 +76,7 @@ export class PlayerProfile extends DurableObject {
       if (!p.character || data.version !== p.character.version) return fail(409);
       p.ticket = { secret: data.secret, world: data.world, until: Date.now() + 30000 };
       this.save(p);
-      return ok({ uid: p.uid, character: p.character, position: p.positions?.[data.world] ?? null });
+      return ok({ uid: p.uid, character: p.character, position: p.positions?.[data.world] ?? null, ...devAccess(p) });
     }
     return fail(400);
   }
@@ -121,10 +126,12 @@ export async function account(req, env, action) {
     } catch { return fail(401); }
     if (!payload.sub || typeof payload.sub !== 'string' ||
         (payload.azp && payload.azp !== env.GOOGLE_CLIENT_ID)) return fail(401);
-    if (payload.email_verified !== true || !/^[^@\s]+@(?:gmail|googlemail)\.com$/i.test(payload.email)) return fail(403);
+    if (payload.email_verified !== true || typeof payload.email !== 'string' ||
+        !/^[^@\s]+@(?:gmail|googlemail)\.com$/i.test(payload.email)) return fail(403);
     const id = await hash('among-the-city:google:' + payload.sub);
     const secret = random();
-    const res = await profile(env, id).signIn(await hash(secret));
+    const autoDev = !!env.DEV_ACCOUNT_EMAIL && payload.email.toLowerCase() === env.DEV_ACCOUNT_EMAIL.toLowerCase();
+    const res = await profile(env, id).signIn(await hash(secret), autoDev);
     return { ...res, session: id + '.' + secret };
   }
   const m = keyRE.exec(token);

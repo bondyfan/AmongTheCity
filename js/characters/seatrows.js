@@ -46,7 +46,7 @@ export const isStock = (key) => typeof key === 'string' && key.charCodeAt(0) ===
  */
 export function seatKey(cit, role = 'd') {
   const av = cit?.human ? cit.avatar : null;
-  return av ? av.id + '+' + (cit.headAvatar?.id ?? av.id) + ':' + role : null;
+  return av ? av.id + '+' + (cit.headAvatar?.id ?? av.id) + ':' + role + (cit.worn ? ':'+cit.worn : '') : null;
 }
 
 /**

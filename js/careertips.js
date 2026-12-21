@@ -47,8 +47,8 @@ export function contextTips(tips, car) {
 // map: it is escaped, because the hint element takes markup.
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const food = { name: null, html: '' };
-export function foodScan(city, x, z, onFoot) {
-  const v = onFoot ? foodPlaceAt(city, x, z) : null;
+export function foodScan(city, x, z, onFoot, y) {
+  const v = onFoot ? foodPlaceAt(city, x, z, undefined, y) : null;
   const name = v?.name ?? null;
   if (name === food.name) return;
   food.name = name;

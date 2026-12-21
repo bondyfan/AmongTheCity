@@ -71,12 +71,15 @@ export function makeArms(root) {
       body = cit;
       const meta = cit.avatar?.meta,
         look = cit.look;
-      skin.color.set(look.skin ?? 0xd49b78);
-      cloth.color.set(meta?.top ?? look.jacket ?? 0x455469);
+      skin.color.set(meta?.skin ?? look.skin ?? 0xd49b78);
+      cloth.color.set(cit.clothes?.coat?.color ?? cit.clothes?.tee?.color ?? cit.avatar?.meta?.top ?? look.jacket ?? 0x455469);
       skin.emissive.copy(skin.color);
       cloth.emissive.copy(cloth.color);
       const size = THREE.MathUtils.clamp((cit.headTop || 1.77) / 1.77, 0.9, 1.08);
-      for (const arm of arms) arm.size = size;
+      for (const arm of arms) {
+        arm.size = size;
+        arm.fore.material = cit.clothes?.tee && !cit.clothes.coat ? skin : cloth;
+      }
     },
   };
 }

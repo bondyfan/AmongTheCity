@@ -225,6 +225,14 @@ export class Grass {
     this._at = null;                // either way, the next update starts fresh
   }
 
+  // Temporary ground detail can cover gaps in the map. Finish any pending
+  // ring first, then refill it without invalidating the city's grass masks.
+  setLocalPaving(contains) {
+    if (this.localPaving === contains) return;
+    this.localPaving = contains;
+    this._needRefill = true;
+  }
+
   /**
    * A region tile landing changes what the ground under us is made of — but
    * only inside that tile. Passing the tile through means a wood arriving
@@ -367,6 +375,7 @@ export class Grass {
       const cm = this.mask.heightAt(x, z, raised);
       if (cm < 0) { P.missed = true; continue; }        // mask not rasterised yet
       if (cm === 0) continue;                           // tarmac, roof, water
+      if (this.localPaving?.(x, z)) continue;
       if (P.n >= P.cap) return;
       // NO thinning towards the rim any more. It used to hide the hard edge of
       // the disc, but it was keyed to the ring's own centre — so the same

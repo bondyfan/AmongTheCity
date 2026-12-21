@@ -46,11 +46,11 @@ test('a played game round-trips through the store', () => {
   assert.equal(s.car.parkIdx, 3);
   assert.equal(s.car.fuel, 21.34);
   assert.deepEqual(s.stats.districts, ['Zelené Předměstí', 'Polabiny']);
-  assert.deepEqual(s.jobs.done, ['c1', 't2']);
+  assert.equal('jobs' in s, false);
   assert.deepEqual(s.onb, { step: 2, done: false, tips: { fuel: 1 } });
   assert.equal(store.has(), true);
   // (pos added in round 7: the menu's Pardubice / Praha toggle shows the save's city)
-  assert.deepEqual(store.summary(), { money: 8450, played: 4321, savedAt: 1234567, car: 'fabia', jobs: 4,
+  assert.deepEqual(store.summary(), { money: 8450, played: 4321, savedAt: 1234567, car: 'fabia',
     pos: { x: 1690, z: -780.3, h: 1.235 } });
   // and saving what was loaded changes nothing
   assert.equal(serialize(s), st.m.get(SAVE_KEY));
@@ -103,7 +103,7 @@ test('every field is sanitised: a hand-edited save cannot poison the game', () =
   assert.equal(s.car, null, 'a car parked outside the world survived');
   assert.deepEqual(s.stats, { walkM: 12, districts: ['A', 'B'] });
   assert.deepEqual(s.ach, { volant: 5 });
-  assert.deepEqual(s.jobs, { day: '', shift: 0, done: [], active: null });
+  assert.equal('jobs' in s, false);
   assert.deepEqual(s.onb, { step: 0, done: false, tips: {} });
   assert.equal(sanitize({ money: 1e15 }).money, 999999999);
   for (const junk of [null, undefined, 5, 'x', []]) assert.deepEqual(sanitize(junk), blank());
@@ -125,7 +125,7 @@ test('old versions migrate up the chain one step at a time', () => {
   const v1 = parse(JSON.stringify({ v: 1, money: 5000, pos: { x: 1, z: 2, h: 0 },
     vitals: { hp: 80, armour: 10 }, stats: { driveM: 4000 }, jobsDone: 7 }));
   assert.equal(v1.ok, true);
-  assert.equal(v1.state.stats.jobsCourier, 7, 'the old job counter was dropped');
+  assert.equal('jobsCourier' in v1.state.stats, false);
   assert.equal(v1.state.stats.driveM, 4000);
   assert.equal(v1.state.onb.done, true, 'a returning player was sent through the introduction');
   assert.equal(v1.state.vitals.armour, 10);

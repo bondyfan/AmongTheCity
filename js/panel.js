@@ -1,5 +1,5 @@
 // ---- Panel: the one modal every gameplay screen is built on ----
-// The job board, the stats, the food menu, the car dealer and the "new game?"
+// The stats, the food menu, the car dealer and the "new game?"
 // question are all the same object: a titled card on a dimmed backdrop. The
 // rules for such a thing are written once, here:
 //

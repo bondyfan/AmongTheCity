@@ -1,0 +1,154 @@
+import { sameLevel } from './levelsep.js';
+
+const BUFFER = 0.2;
+const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
+
+// Signed separating distance on the four body axes. Positive means the
+// rectangles are disjoint, including when a long tail swings across a lane.
+export function bodyGap(x, z, h, len, wid, ox, oz, oh, olen, owid) {
+  const dx = ox - x, dz = oz - z;
+  const s = Math.sin(h), c = Math.cos(h), u = Math.sin(oh), v = Math.cos(oh);
+  const a = Math.abs(s*u + c*v), b = Math.abs(s*v - c*u);
+  return Math.max(
+    Math.abs(dx*s + dz*c) - (len + a*olen + b*owid)/2,
+    Math.abs(dx*c - dz*s) - (wid + b*olen + a*owid)/2,
+    Math.abs(dx*u + dz*v) - (olen + a*len + b*wid)/2,
+    Math.abs(dx*v - dz*u) - (owid + b*len + a*wid)/2);
+}
+
+export function occupied(sys, p, x, z, h, len, wid, y, speed=0) {
+  // The nominal pose is on a straight segment. A car materialising
+  // inside a tight curve would start at cruising speed with zero lock.
+  const leg=p.route[p.ri];
+  if (speed>0 && !p.edge.mw && !p.fixed &&
+      ((leg.turnIn>0.6 && p.s<len/2+5) ||
+       (leg.turnOut>0.6 && p.edge.len-p.s<len/2+speed*speed/10))) return true;
+  for (const c of sys.cars) {
+    const o = c.ai;
+    if (!o || o === p || Math.abs(o.sx-x)>65 || Math.abs(o.sz-z)>65 || !sameLevel(y,o.sy)) continue;
+    const gap=bodyGap(x,z,h,len,wid,o.sx,o.sz,o.sh,c.len,c.wid);
+    if (gap < BUFFER) return true;
+    // Do not insert a new body inside a moving driver's stopping distance.
+    const dx=o.sx-x, dz=o.sz-z;
+    if (speed<=0 || p.edge.mw) continue;
+    // Never start mid-turn in the middle of someone else's crossing.
+    const node=p.edge.len-p.s<len/2+5 ? p.edge.b : p.s<len/2+5 ? p.edge.a : null;
+    if (node?.deg>=3 && o.edge!==p.edge && (o.edge.b===node || o.edge.a===node) &&
+        dx*dx+dz*dz<(12+c.speed)**2) return true;
+    const cos=Math.cos(h-o.sh);
+    if (Math.abs(cos)<0.85) {
+      // A schedule can also arrive right across another lane. Defer
+      // admission if the two bodies would meet before either can react.
+      const vx=Math.sin(h)*speed-Math.sin(o.sh)*c.speed;
+      const vz=Math.cos(h)*speed-Math.cos(o.sh)*c.speed;
+      const t=Math.max(0,Math.min(1.5,-(dx*vx+dz*vz)/(vx*vx+vz*vz)));
+      if (bodyGap(x,z,h,len,wid,o.sx+t*vx,o.sz+t*vz,o.sh,c.len,c.wid)<1) return true;
+    } else if (cos>0 && Math.abs(Math.cos(h)*dx-Math.sin(h)*dz)<(wid+c.wid)/2+0.25) {
+      const ahead=Math.sin(h)*dx+Math.cos(h)*dz<0;
+      const v=ahead ? speed : c.speed, lead=ahead ? c.speed : speed;
+      if (gap<2.5+v*1.1+Math.max(0,v*v-lead*lead)/10) return true;
+    }
+  }
+  for (const c of sys.parkedHulls ?? []) {
+    if (Math.abs(c.x-x)>20 || Math.abs(c.z-z)>20 || !sameLevel(y,c.y)) continue;
+    if (bodyGap(x,z,h,len,wid,c.x,c.z,c.heading,c.len,c.wid) < BUFFER) return true;
+  }
+  return false;
+}
+
+// _step commits one driver at a time. Earlier drivers already checked their
+// path against this stationary car. Check the joint interpolated path now,
+// treating later drivers as stationary until their own turn. Sample spacing
+// bounds relative corner travel to less than the clearance reserve.
+function conflicts(p, ox, oz, oh, x, z, h, len, wid) {
+  const b = p.body;
+  const dx = b.x-p.sx, dz = b.z-p.sz, dh = wrap(b.heading-p.sh);
+  const rx = x-ox, rz = z-oz, rh = wrap(h-oh);
+  const travel = Math.hypot(dx-rx,dz-rz) + Math.abs(dh)*(b.len+b.wid)/2 + Math.abs(rh)*(len+wid)/2;
+  const start = bodyGap(p.sx,p.sz,p.sh,b.len,b.wid,ox,oz,oh,len,wid);
+  if (start > BUFFER+travel) return false;
+  // At walking pace leave room to inch past a corner that is swinging
+  // away. Fast approaches always have the full braking reserve.
+  const buffer = travel<0.08 && Math.abs(b.speed)<1.6 ? 0.09 : BUFFER;
+  const steps = Math.max(1,Math.ceil(travel/0.14));
+  // An external impact can leave less room. Allow a separating move.
+  const floor = Math.min(buffer,start);
+  for (let i=1; i<=steps; i++) {
+    const t = i/steps;
+    if (bodyGap(p.sx+t*dx,p.sz+t*dz,p.sh+t*dh,b.len,b.wid,
+      ox+t*rx,oz+t*rz,oh+t*rh,len,wid) < floor-1e-7) return true;
+  }
+  return false;
+}
+
+export function holdIfBlocked(sys, p, near) {
+  const parked = sys.parkedHulls;
+  let stop = false;
+  for (const o of near) {
+    if (conflicts(p,o.px,o.pz,o.ph,o.sx,o.sz,o.sh,o.body.len,o.body.wid)) {
+      stop = true;
+      break;
+    }
+  }
+  if (!stop && parked) for (const c of parked) {
+    if (Math.abs(c.x-p.sx)>22 || Math.abs(c.z-p.sz)>22 || !sameLevel(p.sy,c.y)) continue;
+    if (conflicts(p,c.x,c.z,c.heading,c.x,c.z,c.heading,c.len,c.wid)) {
+      stop = true;
+      break;
+    }
+  }
+  // The walker we are passing can step into the bypass after we signalled.
+  // Keep the body guard active even while the lane controller ignores them.
+  if (!stop && p.pass?.moving) {
+    const a=sys._obst;
+    for (let i=0;i<a.length;i+=4) {
+      if (sys._footIds[i]==null || !sameLevel(p.sy,a[i+3])) continue;
+      if (conflicts(p,a[i],a[i+1],0,a[i],a[i+1],0,1.1,1.1)) { stop=true; break; }
+    }
+  }
+  if (stop) {
+    const b = p.body;
+    b.x=p.sx; b.z=p.sz; b.heading=p.sh;
+    b.speed=b._lat=b.yaw=b.kappa=0;
+  }
+  return stop;
+}
+
+// A short, guarded reverse gives a driver already boxed in at a junction
+// space to finish turning. Only the nose facing an obstruction backs up.
+// Keep the route cursor: the driver will regain these metres before it moves.
+export function makeRoom(sys,p,near,dt) {
+  const b=p.body;
+  if (p.pass || p.footWait || p.edge.mw || p.atStop>=0 || b.speed>0.3) {
+    p.boxed=p.reverse=0;
+    return;
+  }
+  const fx=-Math.sin(p.sh), fz=-Math.cos(p.sh);
+  if (!p.reverse) {
+    let jam=false;
+    for (const o of near) {
+      if (!o.route || Math.abs(o.body.speed)>0.3 || (o.sx-p.sx)*fx+(o.sz-p.sz)*fz<0 ||
+          Math.cos(p.sh-o.sh)>0.95) continue;
+      const gap=bodyGap(p.sx,p.sz,p.sh,b.len,b.wid,o.sx,o.sz,o.sh,o.body.len,o.body.wid);
+      if (gap<0.95) { jam=true; break; }
+    }
+    p.boxed=jam ? (p.boxed || 0)+dt : 0;
+    if (p.boxed<1.2+(p.seed&7)*0.18) return;
+    p.reverse=3;
+    p.boxed=0;
+  }
+  const rear=b.len/2+1;
+  function behind(x,z,y) {
+    const d=(p.sx-x)*fx+(p.sz-z)*fz;
+    return d>0 && d<rear+2 && Math.abs((x-p.sx)*fz-(z-p.sz)*fx)<b.wid/2+1 && sameLevel(p.sy,y);
+  }
+  for (const group of [sys.people,sys.walkers]) if (group)
+    for (const w of group) if (behind(w.x,w.z,w.y)) { p.reverse=0; return; }
+  for (let i=0;i<sys._obst.length;i+=4)
+    if (behind(sys._obst[i],sys._obst[i+1],sys._obst[i+3])) { p.reverse=0; return; }
+  const d=Math.min(p.reverse,dt*Math.min(1.1,Math.sqrt(4*p.reverse),Math.abs(b.speed)+dt*2));
+  b.x=p.sx-fx*d; b.z=p.sz-fz*d; b.heading=p.sh;
+  b.speed=-d/dt; b.steer=b.kappa=b._lat=b.yaw=0;
+  p.reverse-=d;
+  return true;
+}

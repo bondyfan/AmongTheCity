@@ -8,7 +8,9 @@ import { shop } from './shops.js';
 import { units } from './units.js';
 import { Visitors } from './visitors.js';
 import { Solids,stops,place,garage } from './physics.js';
-import { BASE,C,S,H,local,worldAt,inside,ring,flights,along,levelName,dining } from './plan.js';
+import { driveY,garageView,approachContact } from './garage-plan.js';
+import { ramp,moveArms } from './garage-ramp.js';
+import { BASE,C,S,H,local,worldAt,inside,ring,flights,along,rise,levelName,dining } from './plan.js';
 
 const bb={minX:758,maxX:966,minZ:-720,maxZ:-475};
 const distance=(x,z)=>Math.max(0,bb.minX-x,x-bb.maxX,bb.minZ-z,z-bb.maxZ);
@@ -32,7 +34,7 @@ export function streamPalac(sim,focus) {
 
 class Palac {
   constructor(scene,world) {
-    this.bb=bb;
+    this.bb={...bb,minZ:-806};
     this.f={_id:'palac-pardubice'};
     this.plan={name:'Palác Pardubice',label:'Nákupní galerie',use:'mall',sH:H,y0:BASE-H,top:BASE+3*H,
       fr:{cx:788.6,cz:-484.3,ux:C,uz:-S,vx:-S,vz:-C},
@@ -41,11 +43,14 @@ class Palac {
       })};
     this.visitors=new Visitors();
     this.solid=new Solids();
-    this.solid.ramps((x,z)=>world.heightAt(x,z));
+    const road=(x,z)=>world.surfaceY(x,z).y;
+    this.solid.ramps((x,z)=>world.heightAt(x,z),road);
     this.k=new Batch(scene,this.solid);
     exterior(this.k);
     deck(this.k,3);
     this.k.flush('Plášť');
+    ramp(this.k,road);
+    this.k.flush('Vjezd z nábřeží');
     this.todo=new Map();
     this.sections=[];
     this.phase=0;
@@ -64,7 +69,13 @@ class Palac {
           this.todo.get(id).push(t);
         }
       }
-      this.belts=new THREE.InstancedMesh(new THREE.BoxGeometry(),this.k.materials.in,flights.filter(f=>!f.stairs).length*160);
+      // The shared interior material multiplies vertex and instance colours.
+      // Supply the missing base attribute and darken just the risers.
+      const tread=new THREE.BoxGeometry(),normal=tread.attributes.normal;
+      const colors=new Float32Array(3*normal.count);
+      for(let j=0;j<normal.count;j++)colors.fill(normal.getY(j)>.9?1:.56,j*3,j*3+3);
+      tread.setAttribute('color',new THREE.BufferAttribute(colors,3));
+      this.belts=new THREE.InstancedMesh(tread,this.k.materials.in,flights.filter(f=>!f.stairs).length*160);
       this.belts.frustumCulled=false;
       this.belts.name='Eskalátory';
       this.k.root.add(this.belts);
@@ -80,7 +91,9 @@ class Palac {
       this.sections.push({level:row[0].level,group:this.k.flush('Pasáž '+next)});
       this.todo.delete(next);
     }
-    for(const {level,group} of this.sections)group.visible=d<260 && (level>=0||this.downstairs);
+    const showGarage=this.downstairs||(v>140&&v<255&&u>111&&u<152)||
+      flights.some(f=>f.level===-1&&Math.hypot(u-f.u,v-f.v)<35);
+    for(const {level,group} of this.sections)group.visible=d<260 && (level>=0||showGarage);
     this.belts.visible=d<145;
     if(d>75&&this.visitors.people.size)this.visitors.dispose();
   }
@@ -90,8 +103,17 @@ class Palac {
     return inside(u,v);
   }
   floor(x,z,maxY) {
-    if(!this.ready||distance(x,z)>6)return -Infinity;
+    if(!this.ready||distance(x,z)>82)return -Infinity;
     return this.solid.floor(x,z,maxY);
+  }
+  driveY(x,z,y) {
+    if(this.ready)return driveY(x,z,y,this.solid.street);
+  }
+  approachContact(x,z) {return this.ready&&approachContact(x,z);}
+  garageView(x,z,y) {return this.ready&&garageView(x,z,y);}
+  cameraY(x,z,y,near) {
+    const deck=this.driveY(x,z,near)??near;
+    return Math.max(deck+.42,Math.min(y,deck+2.24));
   }
   trace(o,d,max) {return traceModels([this],o,d,max);}
   spot(p) {
@@ -122,8 +144,12 @@ class Palac {
       onClose:()=>{panel.root.remove();this.panel=null;}});
     if(lift) {
       for(const n of lift.levels.slice().reverse()){
-        const btn=el('button','atc-btn',levelName(n)+'   ·   '+(lift.u===4?(n?'Element Gyms':'Palackého'):
-          ['Parkování','Tesco','Obchody a gastro','Cinema City'][n+1]));
+        const directions=lift.u===4?['','Palackého','','Element Gyms']:
+          lift.v>150?['','','Myšákovo / gastro','Cinema City']:
+          lift.u<80?['Parkování','Tesco','DATART / SPARKYS']:
+          lift.v>100?['Parkování','H&M / park','Burger King']:
+          ['Parkování','Masarykovo náměstí','COCO / Costa','PANORAMA Caffe'];
+        const btn=el('button','atc-btn',levelName(n)+'   ·   '+directions[n+1]);
         btn.disabled=n===s.n;
         btn.style.cssText='display:block;width:100%;margin:8px 0';
         btn.onclick=()=>{
@@ -150,10 +176,12 @@ class Palac {
   advance(dt,p,night) {
     if(!this.ready||!this.belts.visible)return;
     const {u,v}=local(p.pos.x,p.pos.z);
-    this.downstairs=p.y<BASE-2&&garage(u,v);
+    const ride=p.inCar;
+    this.downstairs=ride?garageView(ride.x,ride.z,ride.y):p.y<BASE-2&&garage(u,v);
+    moveArms(this,dt,ride);
     this.visitors.step(dt,this.k.scene,u,v,(p.y-BASE)/H,this.detail);
     this.k.materials.in.color.setScalar(1-.17*night);
-    this.phase=(this.phase+dt*1.04)%1;
+    this.phase=(this.phase+dt*1.3)%1;
     const mat=new THREE.Matrix4(),col=this.belts.instanceColor?null:new THREE.Color();
     let i=0;
     for(const f of flights){
@@ -162,12 +190,13 @@ class Palac {
       const n=40,len=f.len/n;
       for(const dir of [-1,1]){
         for(let j=0;j<n;j++){
-          const a=(j+(dir>0?this.phase:1-this.phase))/n,off=dir*f.r/2;
-          const x=f.u+f.du*a*f.len+off*f.dv,z=f.v+f.dv*a*f.len+off*f.du;
+          const a=(j+(dir>0?this.phase:1-this.phase))*len,off=dir*f.r/2;
+          const x=f.u+f.du*a+off*f.dv,z=f.v+f.dv*a-off*f.du,h=H*f.level+rise(f,a);
           for(const trim of [false,true]){
             const l=trim?.038:len+.01;
-            mat.makeScale(f.du?l:f.r-.16,trim?.02:.23,f.dv?l:f.r-.16);
-            mat.setPosition(x-(trim?f.du*len*.44:0),H*(f.level+a)-(trim?0:.119),-z+(trim?f.dv*len*.44:0));
+            const w=f.r-.15;
+            mat.set(f.du*l,0,f.dv*w,0, 0,trim?.02:.23,0,0, -f.dv*l,0,f.du*w,0, 0,0,0,1);
+            mat.setPosition(x-(trim?f.du*len*.44:0),h-(trim?0:.119),-z+(trim?f.dv*len*.44:0));
             this.belts.setMatrixAt(i,mat);
             if(col)this.belts.setColorAt(i,col.setHex(trim?0xeabc4a:0x535f68));
             i++;
@@ -175,8 +204,8 @@ class Palac {
         }
       }
       if(p.grounded&&!p.inCar&&!p.ragdoll&&t>0&&t<f.len&&Math.abs(q)<f.r&&
-        Math.abs(p.y-BASE-H*(f.level+t/f.len))<.38){
-        const step=Math.sign(q)*len*dt*1.04;
+        Math.abs(p.y-BASE-H*f.level-rise(f,t))<.38){
+        const step=Math.sign(q)*len*dt*1.3;
         Object.assign(p.pos,worldAt(u+f.du*step,v+f.dv*step));
       }
     }

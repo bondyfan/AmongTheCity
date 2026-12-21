@@ -849,10 +849,7 @@ html, body { overscroll-behavior: none; touch-action: none; }
   font: 500 13px/1.35 "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
 }
 #fps-meter:not(.hidden) ~ #objective { top: calc(58px + env(safe-area-inset-top, 0px)); }
-#objective.taxi { border-left-color: #ffd21a; }
-#objective.courier { border-left-color: #ff9d5c; }
 #objective.intro { border-left-color: var(--sem-cool); }
-#objective.urgent { border-left-color: var(--sem-bad); }
 #objective .ob-head { display: flex; align-items: baseline; gap: 7px; }
 #objective .ob-icon { font-size: 14px; flex: none; }
 #objective .ob-title { font-weight: 700; font-size: 14px; letter-spacing: 0.2px; flex: 1; min-width: 0; }
@@ -869,16 +866,14 @@ html, body { overscroll-behavior: none; touch-action: none; }
   font-variant-numeric: tabular-nums; font-weight: 700; font-size: 15px;
 }
 #objective .ob-dist { color: var(--sem-warn); }
-#objective .ob-time { color: #f2f5fb; }
-#objective.urgent .ob-time { color: var(--sem-bad); animation: hpPulse 0.7s ease-in-out infinite; }
 #objective .ob-keys { margin-top: 6px; font-size: 12px; color: #aab6cc; line-height: 1.7; }
 #objective .ob-keys kbd {
   background: #26304a; border-radius: 4px; padding: 1px 6px; margin: 0 1px;
   font-family: inherit; font-size: 11.5px; color: #cfe0ff;
 }
 #objective .ob-pay:empty, #objective .ob-where:empty, #objective .ob-keys:empty,
-#objective .ob-dist:empty, #objective .ob-time:empty { display: none; }
-#objective .ob-row:has(.ob-dist:empty):has(.ob-time:empty) { display: none; }
+#objective .ob-dist:empty { display: none; }
+#objective .ob-row:has(.ob-dist:empty) { display: none; }
 
 /* ---- toasts ----
    A short stack on the right rail, under the settings gear. Each one is an
@@ -1023,7 +1018,7 @@ html, body { overscroll-behavior: none; touch-action: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .atc-toast, .atc-toast.out { animation-duration: 0.01s; }
-  .vt-en.low > i, #objective.urgent .ob-time { animation: none; }
+  .vt-en.low > i { animation: none; }
 }
 
 .journey-hud { position:fixed; inset:0; z-index:16; pointer-events:none; color:#fff5df; font:500 15px/1.4 system-ui,sans-serif; text-shadow:0 1px 4px #111; }
@@ -1522,4 +1517,90 @@ html, body { overscroll-behavior: none; touch-action: none; }
 }
 @media (max-width: 820px) {
   #action-hint.bike-controls { bottom: auto; top: 54px; max-width: 90vw; }
+}
+
+/* Clothing */
+.atc-pn.atc-fitting { width:min(820px,100%); background:#121e2c; border:1px solid #516179; }
+.atc-fitting .atc-pn-body { display:grid; grid-template-columns:42% 1fr; gap:18px; padding:16px; }
+.fit-view { position:relative; border-radius:12px; background:radial-gradient(ellipse at 48% 39%,#697889,#324253 63%,#223043); min-height:400px; }
+.fit-view canvas { position:absolute; inset:0; width:100%; height:100%; touch-action:none; cursor:grab; }
+.fit-view small { position:absolute; inset:auto 0 12px; text-align:center; pointer-events:none; }
+.fit-right { min-width:0; display:flex; flex-direction:column; gap:12px; }
+.atc-fitting button { cursor:pointer; font:inherit; border:0; border-radius:9px; color:inherit; }
+.fit-tabs,.fit-list { display:flex; gap:5px; flex-wrap:wrap; }
+.fit-tabs button { font-size:14px; padding:9px 10px; background:#223345; }
+.fit-tabs button[aria-pressed=true] { color:#102337; background:#bde8ed; }
+.fit-list { flex-direction:column; }
+.fit-piece { display:flex; padding:15px 12px; align-items:center; gap:10px; background:#1b2c3f; }
+.fit-piece small { margin-left:auto; color:#bcd3ec; }
+.fit-piece i { width:21px; height:21px; border:1px solid #ffffff5e; border-radius:50%; }
+.fit-piece:hover,.fit-tabs button:hover { background:#34475c; }
+.fit-piece[aria-pressed=true] { box-shadow:inset 0 0 0 1px #98dee0; background:#294557; }
+.fit-status { margin-top:auto; }
+.atc-fitting .fit-buy { color:#092933; background:#8de1d6; padding:15px 8px; font-weight:bold; }
+.atc-fitting .fit-buy:disabled { background:#314256; color:#cbdbf4; cursor:default; }
+.fit-foot { font-size:13px; color:#b7c8dc; }
+.atc-tailor,.atc-chill { position:fixed; z-index:26; left:50%; transform:translateX(-50%); border:1px solid #ecb4d7; color:#fff; background:#221727e8; font:bold 15px system-ui; padding:10px 18px; border-radius:10px; }
+.atc-tailor { bottom:16%; cursor:pointer; }
+.atc-chill { top:13%; pointer-events:none; border-color:#93dffe; background:linear-gradient(to right,#93dffe var(--cold),transparent 0) bottom left/100% 3px no-repeat,#092437e6; }
+@media(max-width:660px) {
+  .atc-fitting .atc-pn-body { grid-template-columns:1fr; padding:9px; gap:10px; }
+  .fit-view { min-height:30vh; }
+  .fit-view small { text-align:right; right:6px; font-size:10px; }
+  .fit-tabs button,.fit-piece { font-size:13px; padding:8px; }
+  .atc-chill,.atc-tailor { width:76%; font-size:12px; text-align:center; }
+}
+
+/* Clothing shops use the city canvas, with the wardrobe beside the live mirror. */
+.atc-boutique {
+  width:100%;height:100%;max-width:none;max-height:none;inset:0;
+  margin:0;padding:0;border:none;background:#231d1b;color:#fff;overflow:hidden;
+  font:500 15px/1.35 system-ui,sans-serif;
+}
+.atc-boutique canvas,.bt-veil,.bt-guide {position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+.bt-guide {background:linear-gradient(180deg,#100b0855,transparent 19%,transparent 80%,#150f0a66);pointer-events:none}
+.bt-guide button,.bt-card button {font:inherit;cursor:pointer;color:inherit;border:none}
+.bt-guide button {pointer-events:auto;background:#201b18ed;padding:13px 22px;border-radius:26px;box-shadow:0 6px 24px #29170739}
+.bt-place,.bt-help,.bt-exit,.bt-action {position:absolute}
+.bt-place {left:4%;top:4%;font-size:clamp(23px,3vw,39px);font-weight:850;letter-spacing:-.04em;text-shadow:0 2px 15px #271a11a6}
+.bt-help {left:4%;bottom:6%;text-shadow:0 1px 5px #000;font-weight:700}
+.bt-exit {top:4%;right:3%}
+.bt-guide .bt-action {bottom:5%;left:50%;transform:translateX(-50%);white-space:nowrap;font-weight:700;background:#fff9ed;color:#2c231c}
+.bt-guide button:enabled:hover,.bt-card .fit-buy:enabled:hover {background:#ffe0a6;color:#231c1a}
+.bt-card {
+  position:absolute;right:2.6%;top:50%;transform:translateY(-50%);background:#201c1aef;
+  backdrop-filter:blur(16px);border:1px solid #fff3;border-radius:18px;box-shadow:0 16px 70px #10080255;
+  padding:clamp(14px,1.6vw,27px);width:clamp(325px,32vw,460px);max-height:93%;overflow:auto;
+  display:flex;flex-direction:column;gap:14px;touch-action:pan-y;
+}
+.bt-card header,.bt-turn {display:flex;align-items:center;gap:9px}
+.bt-card header {color:#edd3b3}
+.bt-card header b {font-weight:850;margin-right:auto;font-size:17px}
+.bt-card .bt-close {font-size:24px;line-height:1;width:31px;height:31px;border-radius:50%;background:#fff2}
+.bt-card h2 {font-size:clamp(21px,2vw,29px);font-weight:650;letter-spacing:-.035em}
+.bt-card .fit-tabs button {padding:8px 10px;font-size:13px;border-radius:18px}
+.bt-card .fit-tabs button,.bt-card .fit-piece,.bt-turn button {background:#ffffff10}
+.bt-card .fit-tabs button[aria-pressed=true],.bt-card .fit-buy:enabled {background:#ffdfaf;color:#322213}
+.bt-card .fit-piece {font-size:14px;padding:13px 10px}
+.bt-card .fit-piece small {color:#efe2d3}
+.bt-card .fit-piece[aria-pressed=true] {background:#c8995930;box-shadow:inset 0 0 0 1px #fac988}
+.bt-card .fit-piece:enabled:hover,.bt-card .fit-tabs button:enabled:hover,.bt-turn button:enabled:hover {background:#ffffff2e;color:white}
+.bt-card button:disabled {cursor:default}
+.bt-card .fit-buy:disabled {background:#ffffff13;color:#ded7cb}
+.bt-turn button,.bt-back {flex:1;padding:9px;font-size:13px}
+.bt-back {background:none}
+.bt-card .fit-status {font-size:14px;color:#efcfaa}
+@media (max-width:689px) and (orientation:portrait) {
+  .bt-card {inset:auto 0 0;transform:none;width:100%;max-height:49%;border-radius:16px 16px 0 0;gap:7px;padding:10px 13px}
+  .bt-card h2,.bt-help {display:none}
+  .bt-card .fit-tabs button,.bt-card .fit-piece,.bt-card .bt-back,.bt-turn button,.bt-card .fit-buy {padding:7px;font-size:12px}
+  .bt-card .fit-list {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .bt-card .fit-piece {flex-wrap:wrap;gap:4px}
+  .bt-card .fit-piece i {width:13px;height:13px}
+  .bt-guide .bt-exit {padding:10px 14px}
+}
+@media (max-height:620px) and (orientation:landscape) {
+  .bt-card {gap:6px;padding:10px;width:min(42%,355px)}
+  .bt-card .fit-tabs button,.bt-card .fit-piece,.bt-turn button,.bt-card .fit-buy {padding:6px;font-size:12px}
+  .bt-card h2,.bt-help {display:none}
 }

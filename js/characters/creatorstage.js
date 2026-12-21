@@ -21,13 +21,13 @@ function lights(scene) {
 function person(look) {
   const av = look && avatar(look.body);
   if (!av) return null;
-  return makeHuman(av, { height: av.height }, { near: true, seed: 0.37, head: look.head ? avatar(look.head) : null });
+  return makeHuman(av, { height: av.height, indoors:true, worn:look.worn }, { near: true, seed: 0.37, head: look.head ? avatar(look.head) : null });
 }
 
 /**
  * makeStage(canvas) -> { setLook(look), focus('body' | 'face'), thumb(id, mode), dispose() }
  */
-export function makeStage(canvas) {
+export function makeStage(canvas, fitting = false) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -60,10 +60,10 @@ export function makeStage(canvas) {
   scene.add(turn);
 
   let cur = null, yaw = 0.42, vel = 0, drag = null, raf = 0, dead = false, focus = 'body', f = 0, lastT = 0;
-  const cam = { y: 0.95, d: 5.2 };
+  const cam = { y: 0.95, d: fitting ? 4.3 : 5.2 };
   const want = () => {
     const h = cur?.avatar.height ?? 1.75;
-    return focus === 'face' ? { y: h - 0.12, d: 1.55 } : { y: h * 0.53, d: h * 2.95 };
+    return focus === 'face' ? { y: h - 0.12, d: 1.55 } : { y: h * 0.53, d: h * (fitting ? 2.4 : 2.95) };
   };
   const place = () => { camera.position.set(0, cam.y + 0.08, -cam.d); camera.lookAt(0, cam.y, 0); };
 

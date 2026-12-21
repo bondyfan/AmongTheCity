@@ -1,9 +1,6 @@
 // ---- stores/dressshow.js: what stands on and in front of a car showroom ----
-// WORKER SAFE (called from js/stores/dress.js on both threads). A maker's own
-// store is a quiet box: a dark band with the name in it over the gate, the
-// same name on the walls that can be seen from the road, one pylon with the
-// mark, the hours by the gate and a short row of charging posts. No canopy
-// and no trolleys: the floor inside is the shop window.
+// WORKER SAFE (called from js/stores/dress.js on both threads). Frame the clear
+// opening independently of the fascia and the translucent sliding leaves.
 
 import { K } from '../landmarkskit.js';
 import { signBrand, signAspect, signQuad } from './signs.js';
@@ -17,6 +14,23 @@ export function dressShow(kit, F, site, ctx) {
 
   // ---- the paving out of the gate: level with the floor, down to the ground ----
   apron(kit, F, site);
+
+  // The cantilever clears both sliding leaves and the centre driving lane.
+  const half = site.door.w/2, top = site.floor+2.78;
+  kit.set(0x1e2b37, K.metal);
+  F.box(-half-.84,half+.84,.04,2.52,top,top+.58);
+  for (const sign of [-1,1]) {
+    const u = sign*(half+.21);
+    kit.set(0x263542, K.metal);
+    F.box(u-.18,u+.18,.08,.51,site.floor,top);
+    kit.set(0x57f7de, K.metal);
+    F.box(u-.056,u+.056,.51,.54,site.floor+.09,top);
+    F.box(u-.056,u+.056,.51,2.52,top-.045,top);
+  }
+  kit.set(0x57f7de, K.metal);
+  F.box(-half-.85,half+.85,2.52,2.55,top,top+.065);
+  const [ex,ez]=site.dw(0,2.56);
+  signQuad(ctx?.marks,signBrand(chain,'entry'),ex,ez,kit.ground+top+.325,2,.49,site.nx,site.nz);
 
   // ---- the name: in the band over the gate, and on every long wall that is not the back ----
   const yc = site.hF - (A.bandH ?? 1.2) / 2;

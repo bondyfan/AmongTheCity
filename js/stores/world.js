@@ -111,7 +111,6 @@ export class StoreWorld {
 
   // ---- streaming ---------------------------------------------------------
   _scan(x, z) {
-    this.sales?.scan(x,z);
     const idx = this.world.city.chunkIndex, terrain = this.world.terrain;
     const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK), cr = Math.ceil(SEE / CHUNK);
     const seen = new Set();
@@ -143,13 +142,14 @@ export class StoreWorld {
       if (rec.full && rec.dist > NEAR + 40) this._strip(rec);
       else if (!rec.full && !built && rec.dist < NEAR) { this._furnish(rec); built = true; }
     }
+    this.sales?.scan(x,z);
   }
   _make(f, chain, cell) {
     const site = siteOf(f, chain, cell), base = groundFor(f, this.world.terrain);
     const fx = buildShellFx(site, base);
     this.scene.add(fx.group);
     // the bays of its car park, as the parked cars stand in them
-    const paint = buildLotPaint(f, (x, z) => this.world.heightAt(x, z));
+    const paint = chain.kind === 'showroom' ? null : buildLotPaint(f, (x, z) => this.world.heightAt(x, z));
     if (paint) this.scene.add(paint);
     const rec = { f, chain, site, base, key: site.key, bb: bbOf(f.o), fx, paint, full: null, doorK: 0, dist: 0,
       doorX: site.door.x, doorZ: site.door.z };
@@ -233,17 +233,13 @@ export class StoreWorld {
       }
       // ---- the sliding door ----
       const dd = Math.hypot(px - rec.doorX, pz - rec.doorZ);
-      let want = open && env.onFoot && dd < 4.2 ? 1 : 0;
-      if (!open && rec.chain.kind === 'showroom' && env.onFoot && dd < 4.2 &&
-          (inRing(rec.f.o, px, pz) || (rec.doorK > .5 && dd < 1))) want = 1;
-      // a showroom's gate opens for a car too, and lets one that is inside out after hours
-      if (rec.chain.kind === 'showroom' && env.car && dd < 9 && (open || inRing(rec.f.o, env.car.x, env.car.z))) want = 1;
-      if (!want && this.peers?.size) for (const r of this.peers.values()) {
-        const car=r.state?.veh?.k==='car';
+      const dealer = rec.chain.kind === 'showroom';
+      const walkRange = dealer ? 14 : 4.2;
+      let want = open && ((env.onFoot && dd < walkRange) || (dealer && env.car && dd < 14)) ? 1 : 0;
+      if (!want && open && this.peers?.size) for (const r of this.peers.values()) {
         if (Math.abs(r.y-rec.base)>5) continue;
-        if (!r.state?.veh && open && (r.x-rec.doorX)**2+(r.z-rec.doorZ)**2<4.2**2 ||
-            car && rec.chain.kind==='showroom' && (r.x-rec.doorX)**2+(r.z-rec.doorZ)**2<81 &&
-              (open || inRing(rec.f.o,r.x,r.z))) { want=1;break; }
+        const range = r.state?.veh ? (dealer && r.state.veh.k==='car' ? 14 : 0) : walkRange;
+        if ((r.x-rec.doorX)**2+(r.z-rec.doorZ)**2 < range**2) { want=1;break; }
       }
       if (!want && open && rec.full) for (const c of rec.full.crowds) if (c.atDoor?.()) { want = 1; break; }
       if (Math.abs(want - rec.doorK) > 0.001) {
@@ -320,10 +316,17 @@ export class StoreWorld {
   }
   /** What a CAR's wheels stand on at a showroom: its floor and the apron out of its gate (js/city.js surfaceY). */
   deck(x, z) {
-    if (!this.shows) return null;
-    const rec = this.at(x, z);
-    if (rec) return rec.chain.kind === 'showroom' ? rec.base + rec.site.floor + 0.03 : null;
-    return this._apron(x, z, Infinity, 'showroom');
+    if (this.shows) {
+      const rec = this.at(x, z);
+      if (rec) return rec.chain.kind === 'showroom' ? rec.base + rec.site.floor + 0.03 : null;
+      const ramp = this._apron(x, z, Infinity, 'showroom');
+      if (ramp != null) return ramp;
+    }
+    if (this.sales?.lots?.size) for (const lot of this.sales.lots.values()) {
+      const y = lot.deck(x,z);
+      if (y != null) return y;
+    }
+    return null;
   }
   /** Under a store's roof (the camera is kept short and low: js/main.js). */
   covered(x, z) { return !!this.at(x, z); }

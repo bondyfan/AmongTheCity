@@ -48,6 +48,7 @@ const SHADE_CAP = 9000;     // crowns in the map
 const BINS = 128;
 
 const _m = new THREE.Matrix4(), _c = new THREE.Color();
+const standing = (a, i) => !!(a[i] || a[i+1] || a[i+2]);
 
 /** What a quality tier buys: metres of full models, and how many of them. */
 export function treeQuality(settings) {
@@ -77,6 +78,8 @@ export class Trees {
     this.depthCrown = treeDepthMaterial('crown');
     this.depthTrunk = treeDepthMaterial('trunk');
     this.pools = new Map();           // species * 2 + variant → InstancedMesh
+    this.lindens = [];                // replaceable tail of the avenue's near batches
+    this.lindenDetail = false;
     this.info = new WeakMap();        // chunk group → { crown, trunk, fold } | null
     this.radius = 58; this.cap = 240;
     this.rNow = 0;                    // the radius the shader is using
@@ -132,6 +135,7 @@ export class Trees {
     this.radius = q.radius; this.cap = q.cap;
     for (const p of this.pools.values()) if (p) { this.root.remove(p); p.geometry.dispose(); p.dispose(); }
     this.pools.clear();
+    this.lindens.length = 0;
     this._at.set(1e9, 1e9);
   }
 
@@ -214,6 +218,7 @@ export class Trees {
     const stride = this.landscape && this.rNow < this.radius ? 1.4 : MOVE;
     this._age += dt; this._shadeAge += dt;
     if (high) {
+      this.lindens.length = 0;
       if (this.count) { for (const p of this.pools.values()) if (p) { p.count = 0; p.visible = false; } this.count = 0; }
       this.rNow = 0; this._at.set(1e9, 1e9);
     } else if (Math.hypot(ex - this._at.x, ez - this._at.y) > stride || this._age > 0.35) {
@@ -245,7 +250,7 @@ export class Trees {
       const t = this._treesOf(group);
       if (!t) continue;
       near.push(group);
-      sig = (sig * 31 + t.crown.id + t.crown.count) | 0;
+      sig = (sig * 31 + t.crown.id + t.crown.count + t.crown.instanceMatrix.version) | 0;
     }
     // Rebuild once when streamed cutouts arrive, even while stationary.
     const leafy = !!(renderDetail.value && !climate.bare && scans.alpha.value && scans.leaves.value && region().czech);
@@ -259,6 +264,7 @@ export class Trees {
       const a = t.crown.instanceMatrix.array, n = t.crown.count;
       const ca = t.crown.instanceColor.array, f = ca instanceof Float32Array ? 255 : 1;
       for (let i = 0; i < n; i++) {
+        if (!standing(a, i*16)) continue;
         const d = Math.hypot(gx + a[i * 16 + 12] - ex, gz + a[i * 16 + 14] - ez);
         if (d >= R) continue;
         // a shrub never becomes a model, so it must not spend the budget either:
@@ -282,6 +288,7 @@ export class Trees {
     this.root.position.set(ax, 0, az);
     this.root.updateMatrixWorld(true);
     let total = 0, detailed = 0;
+    this.lindens.length = 0;
 
     for (const group of near) {
       const t = this.info.get(group), gx = group.position.x, gy = group.position.y, gz = group.position.z;
@@ -289,6 +296,7 @@ export class Trees {
       const col = t.crown.instanceColor, ca = col.array, bytes = !(ca instanceof Float32Array);
       for (let i = 0; i < n; i++) {
         const o = i * 16;
+        if (!standing(a, o)) continue;
         const distance = Math.hypot(gx + a[o + 12] - ex, gz + a[o + 14] - ez);
         if (distance >= reach) continue;
         const r8 = bytes ? ca[i * 3] : Math.round(ca[i * 3] * 255), g8 = bytes ? ca[i * 3 + 1] : Math.round(ca[i * 3 + 1] * 255),
@@ -296,8 +304,9 @@ export class Trees {
         const sp = tagSpecies(r8, b8);
         if (sp === SP.SHRUB) continue;
         const key = sp * 2 + tagVariant(g8);
+        const avenue = sp === SP.LINDEN && onMiru(gx + a[o+12], gz + a[o+14], 14);
         const spray = leafy && detailed < 32 && sp !== SP.SPRUCE && sp !== SP.PINE && sp !== SP.PALM &&
-          sp !== SP.POPLAR && (distance < 55 || (sp === SP.LINDEN && onMiru(gx + a[o+12], gz + a[o+14], 14)));
+          sp !== SP.POPLAR && (distance < 55 || avenue);
         if (spray) detailed++;
         const p = this._pool((spray ? 64 : 0) + key);
         if (!p || p.count >= p.instanceMatrix.count) continue;
@@ -305,18 +314,54 @@ export class Trees {
         for (let j = 0; j < 12; j++) e[j] = a[o + j] * k;
         e[3] = e[7] = e[11] = 0;
         e[12] = gx + a[o + 12] - ax; e[13] = gy + a[o + 13]; e[14] = gz + a[o + 14] - az; e[15] = 1;
+        if (avenue && this.lindenDetail) {
+          this.lindens.push({ pool: p, matrix: _m.clone(), color: new THREE.Color().setRGB(r8 / 255, g8 / 255, b8 / 255),
+            source: t.crown, index: i, replaced: false });
+          continue;
+        }
         const at = p.count++;
         p.setMatrixAt(at, _m);
         p.setColorAt(at, _c.setRGB(r8 / 255, g8 / 255, b8 / 255));
         total++;
       }
     }
+    for (const tree of this.lindens) tree.start = tree.pool.count;
+    if (this.lindens.length) this.drawLindens();
     for (const p of this.pools.values()) {
       if (!p) continue;
       p.visible = p.count > 0;
       if (p.count) { p.instanceMatrix.needsUpdate = true; p.instanceColor.needsUpdate = true; }
     }
-    this.count = total;
+    this.count = total + this.lindens.length;
+  }
+
+  setLindenDetail(enabled) {
+    if (this.lindenDetail === enabled) return;
+    this.lindenDetail = enabled;
+    if (enabled) {
+      // Collect on the next normal update, even if the viewer stands still.
+      this._sig = null;
+      this._age = 1;
+    } else {
+      for (const tree of this.lindens) tree.replaced = false;
+      this.drawLindens();
+      this.lindens.length = 0;
+    }
+  }
+
+  // Repack only the short tail, including after an Ultra -> High switch.
+  // The chunk matrices (collision, shade, streaming and far LOD) stay intact.
+  drawLindens() {
+    for (const tree of this.lindens) tree.pool.count = tree.start;
+    for (const { pool, replaced, matrix, color, source, index } of this.lindens) {
+      if (!replaced && source.parent?.visible && source.visible && index < source.count &&
+          standing(source.instanceMatrix.array, index*16) && pool.count < pool.instanceMatrix.count) {
+        pool.setMatrixAt(pool.count, matrix);
+        pool.setColorAt(pool.count++, color);
+      }
+      pool.visible = pool.count > 0;
+      pool.instanceMatrix.needsUpdate = pool.instanceColor.needsUpdate = true;
+    }
   }
 
   // ---- the shade map --------------------------------------------------------
@@ -400,6 +445,7 @@ export class Trees {
       const ca = t.crown.instanceColor.array, bytes = !(ca instanceof Float32Array);
       for (let i = 0; i < cnt && n < SHADE_CAP; i++) {
         const o = i * 16, x = gx + a[o + 12], z = gz + a[o + 14];
+        if (!standing(a, o)) continue;
         if (Math.abs(x - ex) > half + 8 || Math.abs(z - ez) > half + 8) continue;
         const rx = Math.hypot(a[o], a[o + 1], a[o + 2]) * k, ry = Math.hypot(a[o + 4], a[o + 5], a[o + 6]) * k;
         const r8 = bytes ? ca[i * 3] : Math.round(ca[i * 3] * 255), b8 = bytes ? ca[i * 3 + 2] : Math.round(ca[i * 3 + 2] * 255);

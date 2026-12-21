@@ -1,3 +1,6 @@
+import { layers } from './clothes.js';
+import { fabric } from './fabric.js';
+import { makeScarf } from './winterwear.js';
 import { jointsOf, fallingPose } from './fall-pose.js';
 import { climate } from '../climate.js';
 import { winterWear } from './winterwear.js';
@@ -48,6 +51,7 @@ import { makePlant, plant } from './footplant.js';
 import { ACT_LINGER } from './actlayer.js';
 
 import { crowdMaterial } from '../liege/crowd.js';
+const EMPTY_LAYERS = Object.freeze({});
 const TAU = Math.PI * 2;
 const _pg = {};
 const _jq = new THREE.Quaternion(), _ja = new THREE.Quaternion(), _jv = new THREE.Vector3();
@@ -103,6 +107,9 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
   const complexion = look.crowd && av.hiUrl ? look.skin : null;
   const mesh = new THREE.SkinnedMesh(mixed ? bg : av.geometry,
     crowdMaterial(av.material,av.meta?.skin,complexion));
+  const clothes=look.worn ? layers(look.worn) : EMPTY_LAYERS;
+  const tailored=look.worn && fabric(av,clothes);
+  if (tailored) mesh.material=tailored;
   const skeleton = skeletonFor(av);
   mesh.bindMode = 'detached';
   mesh.bind(skeleton, new THREE.Matrix4());
@@ -120,7 +127,10 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
   const carried = addHandProp(handR, prop, look.propTint, H / 1.78);
   const headS = socket();                        // what is worn on the head follows the drawn skull (js/heist-mask.js)
 
-  const winter = calm || look.indoors || look.role === 'police' ? null : winterWear(H, seed);
+  const automatic = look.uid == null && !calm && !look.indoors && look.role !== 'police';
+  const winter = clothes.hat || automatic ? winterWear(H,seed,clothes.hat?.color) : null;
+  const scarf = clothes.scarf && makeScarf(av,skeleton,clothes,s);
+  if (scarf) group.add(scarf);
   if (winter) headS.add(winter);
   let headMesh = null, headSk = null, headMap = null;
   if (mixed) {
@@ -201,7 +211,7 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     R.socket(fig, SLOT.handL, s, handL); R.socket(fig, SLOT.handR, s, handR);
     R.socket(fig, SLOT.head, s, headS);
     if (winter) {
-      winter.visible = climate.bare && !st.far && st.kind !== 'sit';
+      winter.visible = !st.far && (!!clothes.hat || (climate.bare && st.kind !== 'sit'));
       wearer.geometry = winter.visible && capped ? capped : uncovered;
     }
   };
@@ -242,6 +252,7 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     return dist2(o, camera) > lim * lim;
   };
   mesh.onBeforeRender = function (renderer, scene, camera) {
+    if (tailored) tailored.map=av.material.map;
     if (scene.isScene) blobsIn(scene);
     resolve(renderer.info.render.frame, scene, camera);
     if (wantFar(this, camera)) setFar(true);
@@ -331,6 +342,8 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     removeBlob(shade);
     claim(false);
     if (headSk) { headSk.dispose(); if (wantSharp) releaseHi(head); }
+    if (tailored) tailored.dispose();
+    if (scarf) scarf.geometry.dispose();
     skeleton.dispose();
     farB?.dispose();
     body.clear(); group.clear();
@@ -343,7 +356,7 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     look: { jacket: look.jacket ?? m.top ?? 0x4a5560, pants: look.pants ?? m.bottom ?? 0x2f3540, skin: complexion ?? m.skin ?? 0xd9a066, hair: m.hair ?? 0x3a2a1a },
     outfit: { arch: look.archetype ?? null, role: look.role ?? null, prop, propTint: look.propTint ?? null, avatar: av.id, fem: av.sex === 'f' },
     prop, hold, arch: { key: look.archetype ?? (av.sex === 'f' ? 'f30' : 'm30'), sex: av.sex, h: H },
-    headTop: H, avatar: av, headAvatar: head && head !== av ? head : av, human: true,
+    clothes, worn:look.worn ?? 0, headTop: H, avatar: av, headAvatar: head && head !== av ? head : av, human: true,
     // where the eyes and the lips are, in the head joint's own frame: the
     // campaign aims a camera at them (js/prologue-actor.js). The face itself
     // is the model's texture; nothing is drawn from these.

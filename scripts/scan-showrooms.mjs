@@ -2,12 +2,14 @@
 // node scripts/scan-showrooms.mjs [--write] from the repository root.
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
+import { displayRows } from './showroom-lots.mjs';
 import { showroomTerrain } from './showroom-terrain.mjs';
 import { _setRegionForTest } from '../js/regions.js';
 import { decodeMap } from '../js/mapcodec.js';
 import { handoverSpot } from '../js/stores/showdelivery.js';
 import { footprintClear } from '../js/parkspot.js';
 import { chainById, standalone } from '../js/stores/chains.js';
+import { carParcel, openDriveway } from '../js/stores/showgates.js';
 import { sellsCars } from '../js/stores/showtags.js';
 import { storeKey, inRing, makeSite } from '../js/stores/site.js';
 import { pickShowFront, ringDist, showLayout } from '../js/stores/showlayout.js';
@@ -31,6 +33,14 @@ function surroundings(t, [x,z], range) {
   return { ...cell, chunkIndex: { get: () => cell, has: () => true }, pois: t.pois };
 }
 
+function access(city,site) {
+  const barriers = openDriveway(city.barriers,site);
+  if (barriers===city.barriers) return city;
+  const cell = { ...city, barriers };
+  cell.chunkIndex = { get:()=>cell, has:()=>true };
+  return cell;
+}
+
 function location(t, f, terrain, verify = false) {
   const city = surroundings(t, f.o?.[0] ?? f.p, 100 + (f.o ? Math.max(...f.o.map(p => near(p, f.o[0]))) : 0));
   const fences = city.barriers.filter(b => b.p?.length >= 4 && near(b.p[0],b.p.at(-1)) < .2);
@@ -45,7 +55,9 @@ function location(t, f, terrain, verify = false) {
     const front = pickShowFront(f,chain,{ buildings:city.buildings, clearExit(site) {
       // Clear space from the gate to the first several metres of road.
       const [x,z] = site.dw(0,3.8);
-      return terrain.ready(x,z) && outside(x,z) && footprintClear(city,x,z,Math.atan2(site.nx,site.nz),6.6,2.6,{lanes:false,rails:true})
+      const yard = access(city,site);
+      return terrain.ready(x,z) && (outside(x,z) || fences.every(b => !inRing(b.p,x,z) || !yard.barriers.includes(b)))
+        && footprintClear(yard,x,z,Math.atan2(site.nx,site.nz),6.6,3.4,{lanes:false,rails:true})
         && showLayout(site).stands.length > 0;
     }});
     if (front >= 0) {
@@ -80,6 +92,7 @@ function bay(city,f,row,terrain) {
   const list=[];
   if (front!=null) {
     const site=makeSite(f,chain,front);
+    city = access(city,site);
     list.push({key,site,doorX:site.door.x,doorZ:site.door.z});
   }
   const walkY=(x,z)=>terrain.heightAt(x,z);
@@ -89,11 +102,17 @@ function bay(city,f,row,terrain) {
 }
 
 function survey(t,f,terrain) {
-  const row = location(t,f,terrain);
-  if (bay(surroundings(t,row,80),f,row,terrain)) return row;
-  const alternate = location(t,f,terrain,true);
-  console.log('Moved for delivery',row,alternate);
-  return alternate;
+  let row = location(t,f,terrain);
+  let city=surroundings(t,row,100);
+  let spot=bay(city,f,row,terrain);
+  if (!spot) {
+    row=location(t,f,terrain,true);
+    city=surroundings(t,row,100);
+    spot=bay(city,f,row,terrain);
+  }
+  const site=row[3]==null ? null : makeSite(f,chain,row[3]);
+  row.lot=displayRows(site ? access(city,site) : city, terrain, f, row, site, spot);
+  return row;
 }
 
 for (const region of readdirSync(root).sort()) {
@@ -106,6 +125,14 @@ for (const region of readdirSync(root).sort()) {
     if (!/\.(atc|json)$/.test(file)) continue;
     const bytes=readFileSync(dir+file);
     const t=file.endsWith('.atc') ? decodeMap(gunzipSync(bytes)) : JSON.parse(bytes);
+    const lots = (t.buildings ?? []).filter(carParcel);
+    if (lots.length) {
+      t.buildings=t.buildings.filter(b=>!carParcel(b));
+      for (const lot of lots) {
+        if (t.buildings.some(b=>sellsCars(b) && b.o.some(p=>inRing(lot.o,...p)))) continue;
+        (t.venues ??= []).push({ t:'car', p:lot.o[0], n:lot.n });
+      }
+    }
     for (const f of t.buildings ?? []) {
       if (process.env.SHOW_SAMPLES && f.u?.includes(';') && f.u.split(';').includes('car')) console.log(f.u, f.n);
       if (f.u!=='car') continue;
@@ -127,7 +154,10 @@ for (const region of readdirSync(root).sort()) {
     if (unique.some(q=>near(q,row)<5)) continue;
     unique.push(row);
   }
-  results[region]=unique;
+  results[region]=unique.map(r=>[r[0],r[1],r[2]??null,r[3]??null,r.lot]);
+  const count = r => r.lot.filter((v,i)=>i>0 && i%3===0 && v).length;
+  console.log('Outdoor stock',region,unique.filter(r=>count(r)).length,'large',unique.filter(r=>count(r)>=8).length,
+    'empty counters',unique.filter(r=>!count(r) && r[3]==null).length);
   console.log(region, {raw,excluded:raw-buildings.length-venues.length,duplicates:buildings.length+venues.length-unique.length,
     stores:unique.length,halls:unique.filter(row=>row.length===4).length,points:unique.filter(row=>row.length===2).length});
   if (process.env.SHOW_SAMPLES) for (const {f,row} of [...buildings,...venues])
@@ -135,7 +165,7 @@ for (const region of readdirSync(root).sort()) {
 }
 
 const file='js/stores/showplaces-data.js';
-const code='// scripts/scan-showrooms.mjs. Rows: x, z, optional building key, optional gate edge.\nexport default {\n'+
+const code='// scripts/scan-showrooms.mjs. Rows: x, z, building key, gate edge, [angle * 1e4, ...(u dm, v dm, facing)].\nexport default {\n'+
   Object.entries(results).map(([id,rows])=>'  '+JSON.stringify(id)+': [\n'+rows.map(r=>'    '+JSON.stringify(r)+',').join('\n')+'\n  ],').join('\n')+'\n};\n';
 if (process.argv.includes('--write')) writeFileSync(file,code);
 else if (readFileSync(file,'utf8')!==code) throw Error('Showroom coordinates changed');

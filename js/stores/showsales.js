@@ -1,3 +1,5 @@
+import { forecourt } from './showlot.js';
+import { tilesReady } from '../startplace.js';
 import * as THREE from 'three';
 import { chainById, isOpen, hoursText } from './chains.js';
 import { showPlaces } from './showplaces.js';
@@ -22,7 +24,7 @@ function counterMaterial() {
   g.font = '32px Arial'; g.fillText(hoursText(chain),256,151);
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
-  return new THREE.SpriteMaterial({ map, toneMapped:false });
+  return new THREE.MeshBasicMaterial({ map, toneMapped:false });
 }
 
 export class ShowSales {
@@ -34,6 +36,7 @@ export class ShowSales {
     this.sold = sold;
     this.near = [];
     this.signs = new Map();
+    this.lots = new Map();
     this.stores = host.world.stores;
   }
 
@@ -43,17 +46,25 @@ export class ShowSales {
       sign.removeFromParent();
       this.signs.delete(p);
     }
+    for (const [p,lot] of this.lots) if (!this.near.includes(p)) {
+      lot.dispose();
+      this.lots.delete(p);
+    }
     for (const p of this.near) {
+      if (!this.lots.has(p) && this.h.world.terrain.ready(p.x,p.z) &&
+          tilesReady(this.h.world.city,p.x,p.z,52)) this.lots.set(p,forecourt(this.h,p));
       if (p.front != null || !this.h.world.terrain.ready(p.x,p.z)) continue;
       let sign = this.signs.get(p);
       if (!sign) {
         this.material ??= counterMaterial();
-        this.post ??= new THREE.Mesh(new THREE.BoxGeometry(.13,2.1,.13),new THREE.MeshStandardMaterial({color:0x273440}));
+        this.post ??= new THREE.Mesh(new THREE.BoxGeometry(.23,3.8,.23),new THREE.MeshStandardMaterial({color:0x273440}));
+        this.board ??= new THREE.BoxGeometry(3.2,1.2,.23);
         sign = new THREE.Group();
-        const face = new THREE.Sprite(this.material), post = this.post.clone();
-        face.scale.set(3.2,1.2,1);
-        face.position.y = 2.65;
-        post.position.y = 1;
+        const post = this.post.clone(), edge=post.material;
+        const face = new THREE.Mesh(this.board,[edge,edge,edge,edge,this.material,this.material]);
+        face.position.y = 4.12;
+        post.position.y = 1.77;
+        sign.rotation.y = p.lot[0]/10000;
         sign.add(post,face);
         this.h.scene.add(sign);
         this.signs.set(p,sign);
@@ -81,6 +92,12 @@ export class ShowSales {
     for (const place of this.near) {
       const d = distance(p.pos,place);
       if (d < best && sameLevel(p.y,this.h.world.walkY(place.x,place.z))) {
+        at = place; best = d;
+      }
+    }
+    for (const [place,lot] of this.lots) for (const st of lot.bays) {
+      const d = distance(p.pos,st);
+      if (d < best && sameLevel(p.y,this.h.world.walkY(st.x,st.z))) {
         at = place; best = d;
       }
     }
@@ -114,10 +131,14 @@ export class ShowSales {
       closed: () => { this.panel = this.active = null; },
       purchase: (kind,color,look,quote) => {
         if (this.current() !== place || !isOpen(chain,this.stores.d.hour())) return 'Prodej už není dostupný.';
-        const spot = handoverSpot(this.h,place);
+        let spot = handoverSpot(this.h,place);
+        const row = this.lots.get(place)?.shop;
+        const replace = !spot && row?.replaceable();
+        if (replace) spot = handoverSpot(this.h,place,replace);
         if (!spot) return 'Před prodejnou není volné místo. Zkus to za chvíli.';
         const bought = this.garage.order(kind,color,look,spot,quote);
         if (!bought) return 'Nákup se nezdařil. Zkontroluj zůstatek a cenu.';
+        if (replace) row.release(replace);
         this.sold(bought);
         return '';
       },
@@ -129,6 +150,9 @@ export class ShowSales {
     this.panel?.close();
     for (const sign of this.signs.values()) sign.removeFromParent();
     this.signs.clear();
+    for (const lot of this.lots.values()) lot.dispose();
+    this.lots.clear();
+    this.board?.dispose();
     this.post?.geometry.dispose();
     this.post?.material.dispose();
     this.material?.map.dispose();

@@ -1793,6 +1793,13 @@ export class CityWorld {
   }
 
   surfaceY(x, z, near, track) {
+    const parking = this.interiors?.palac?.driveY(x,z,near);
+    if (parking != null) {
+      if (track) Object.assign(track,{x,z,y:parking,span:null,station:0});
+      _surf.y = parking;
+      _surf.road = true;
+      return _surf;
+    }
     // At most a kerb plus a steep approach over the distance travelled.
     // After a teleport, a jump or the first placement use the given height.
     const ds = track ? Math.hypot(x - track.x, z - track.z) : Infinity;
@@ -2241,6 +2248,8 @@ export class CityWorld {
     if (Number.isFinite(mall)) return mall;
     // maxY already includes the step the feet can climb.
     let best = this.heightAt(x, z, maxY, 0);
+    const path = this.gardenContacts?.floor(x, z, maxY);
+    if (path > best) best = path;
     const roof = this.roofY(x, z, maxY);
     if (roof > best) best = roof;
     // the floor of a chain store (js/stores/world.js): a slab over its own ground
@@ -2349,7 +2358,10 @@ export class CityWorld {
   }
 
   /** Tree trunks within `reach` of (x, z) at level y, as [x, z, r] triples in `out`: how many. */
-  trunksNear(x, z, reach, y, out) { return this.trunks?.near(x, z, reach, y, out) ?? 0; }
+  trunksNear(x, z, reach, y, out) {
+    const n = this.trunks?.near(x, z, reach, y, out) ?? 0;
+    return this.gardenContacts?.appendPosts(x, z, reach, y, out, n) ?? n;
+  }
 
   crashDebris(x, y, z, color, n, energy) {
     const d = this.interiors?.debris;
@@ -2440,6 +2452,7 @@ export class CityWorld {
     // A LAMP MAST IS SOLID. It is instanced geometry, so it never went near
     // the footprint tests below — you drove through seven metres of steel.
     pushed = this.poles?.collide(pos, radius, lv) || pushed;
+    if (this.gardenContacts) pushed = this.gardenContacts.collide(pos, radius, opts) || pushed;
     // A TREE TRUNK IS SOLID TOO (js/treesolid.js), to whoever says who is asking:
     // somebody on foot, a body thrown out, a helicopter's skids. A driven car's
     // own corner probes are left out, like the exact hulls above: four discs
@@ -2468,6 +2481,10 @@ export class CityWorld {
     if (!cell) return pushed;
     if (opts && sportCollision(this.built, cell.green, pos, radius, opts.yLo ?? lv)) pushed = true;
     const walker = !!opts?.interior;
+    const mall = this.interiors?.palac;
+    const garageCar = !walker && lv != null && mall &&
+      (mall.driveY(pos.x,pos.z,lv) != null || mall.approachContact(pos.x,pos.z));
+    if (garageCar) pushed = mall.solid.pushVehicle(pos,radius,lv,opts.profile) || pushed;
     if (walker) {
       pushed = this.interiors.pushOut(pos, radius,
         opts.yLo ?? 0, opts.yHi ?? 1.8) || pushed;
@@ -2496,6 +2513,7 @@ export class CityWorld {
       if (b.y > 0.5) continue; // skyway/arch: walk under it
       if (above !== undefined && this._top(b) <= above) continue;
       if (walker && this.interiors.isActive(b)) continue;   // its boxes did it
+      if (garageCar && palacPart(b)) continue;
       pushed = this._pushOutOfPoly(pos, radius, b.o, b.i, true) || pushed;
     }
     // Water only exists at ground level — ON A BRIDGE the point stands x,z

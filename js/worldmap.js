@@ -1,3 +1,4 @@
+import { clothingPlaces } from './stores/clothing.js';
 import { showPlaces } from './stores/showplaces.js';
 import { mapResource } from './mapcodec.js';
 // ---- WorldMap: the whole region on one screen (M) ----
@@ -331,7 +332,7 @@ export class WorldMap {
     this.city = city;
     this.minimap = minimap;
     this.waypoint = null;         // {x,z} | null — main.js drives the HUD arrow
-    // Gameplay marks (job offers, your car, pumps), by reference from
+    // Gameplay marks (your car, pumps), by reference from
     // js/career.js. Same array the minimap reads, same glyphs (js/mapmarks.js).
     this.markers = null;
     this.nav = null;              // js/navigation.js: the route still ahead (setRoute)
@@ -539,10 +540,9 @@ export class WorldMap {
           ${this._key(css(COLORS.rail, 1.6), 'Železnice')}
           ${this._key(BLD_FILL, 'Zástavba')}
           ${this._key(PEER_FALLBACK, 'Hráči')}
-          ${this._key(MARK_COLOR.courier, 'Rozvoz')}
-          ${this._key(MARK_COLOR.taxi, 'Taxi')}
           ${this._key(MARK_COLOR.car, 'Tvoje auto')}
           ${this._key(MARK_COLOR.showroom, 'Autosalon')}
+          ${this._key(MARK_COLOR.clothing, 'Oblečení')}
           ${region().id === 'cz' ? this._key(MARK_COLOR.club, 'Hudební klub') : ''}
           ${this._key(MARK_COLOR.prism, '✧ Dealer LSD')}
           ${this._key(MARK_COLOR.fuel, 'Pumpa')}
@@ -996,10 +996,7 @@ export class WorldMap {
     return best;
   }
 
-  // The public door to the flag, for code that is not a click on this canvas:
-  // a job sets its destination here, and navigation, the GPS line, the compass
-  // and both maps follow exactly as they do for a pin the player dropped.
-  // A job's destination is a place, so chasing a friend stops.
+  // Setting a destination from outside the map also stops following a friend.
   setWaypoint(x, z) {
     if (this.followUid) this.stopFollow();
     this._setWaypoint(x, z);
@@ -1808,7 +1805,7 @@ export class WorldMap {
     // City scale and closer. Labels need street-level zoom in dense clusters.
     if (k >= .045 * dpr) {
       const last = [];
-      for (const m of showPlaces().places) {
+      for (const group of [showPlaces().places,clothingPlaces()]) for (const m of group) {
         const sx = W / 2 + (m.x - this.cx) * k, sy = H / 2 + (m.z - this.cz) * k;
         if (sx < 0 || sx > W || sy < 0 || sy > H) continue;
         drawMark(g, m.kind, sx, sy, 6 * dpr);
@@ -1817,19 +1814,18 @@ export class WorldMap {
         g.font = this._pfont; g.textAlign = 'left'; g.textBaseline = 'middle';
         g.strokeStyle = 'rgba(14,18,26,.92)'; g.lineWidth = 3*dpr;
         g.strokeText(m.label, sx + 10*dpr, sy);
-        g.fillStyle = MARK_COLOR.showroom;
+        g.fillStyle = MARK_COLOR[m.kind];
         g.fillText(m.label, sx + 10*dpr, sy);
       }
     }
-    // gameplay marks: under the flag, so a job's own destination (which IS the
-    // flag) is never hidden by the offer mark it started as
+    // Draw gameplay marks under the waypoint flag.
     this.traders?.drawMap(g, this.cx, this.cz, W, H, k, dpr, this._pfont);
     const marks = this.markers;
     if (marks) {
       const ms = 5.2 * dpr;
       for (let i = 0; i < marks.length; i++) {
         const m = marks[i];
-        if (m.kind === 'showroom') continue; // already drawn from the regional index
+        if (m.kind === 'showroom' || m.kind === 'clothing') continue; // already drawn from the regional index
         if (m.kind === 'club' && k < .045 * dpr) continue;
         const sx = W / 2 + (m.x - this.cx) * k, sy = H / 2 + (m.z - this.cz) * k;
         if (sx > -20 && sx < W + 20 && sy > -20 && sy < H + 20) {

@@ -4,7 +4,7 @@
 //   a mission's end writes, says "Uloženo", and a reload stands you THERE,
 //   not where you were when the tab was closed;
 //   the campaign writes nothing before its end, and its end is a point;
-//   'sleep' is a point already (for the flat that comes later), nothing else is;
+//   'sleep' is a point already (for the flat that comes later), as is a completed clothing change;
 //   a save from before the points forgets where the tab was closed.
 import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
@@ -50,7 +50,7 @@ const wallet = await import('../js/wallet.js');
 const vitals = await import('../js/vitals.js');
 const wanted = await import('../js/wanted.js');
 
-const host = () => ({ game: { mode: 'play', car: null }, input: { onKey() {} }, parked: [], parkedFleet: [],
+const host = () => ({ game: { mode: 'play', car: null }, input: { keys: new Set(), onKey(code) { this.keys.add(code); } }, parked: [], parkedFleet: [],
   player: { pos: { x: 10, z: 20 }, heading: 0, y: 0, grounded: true }, world: { city: { pois: [], paved: [] } },
   vehicles: { add: (kind, x, z, heading, color) => ({ kind, x, z, heading, color }), remove() {} } });
 const onDisk = () => JSON.parse(disk.get(SAVE_KEY));
@@ -63,6 +63,9 @@ async function session(choice = { mode: 'single' }) {
   const h = host();
   const sp = c.startPoint();
   await c.spawn(h.player, {});
+  h.minimap = {};
+  h.worldMap = {};
+  h.world.city.pois.push({ t: 'fuel', p: [h.player.pos.x, h.player.pos.z] });
   c.attach(h);
   flushToasts();
   said.length = 0;
@@ -73,7 +76,7 @@ const play = (c, h, s, walk = 0) => {
   for (let i = 0; i < s * 60; i++) { h.player.pos.x += walk / 60; c.update(1 / 60); }
 };
 
-test('free play skips the story and saves completed jobs separately, including after a region handover', async () => {
+test('free play skips the story and saves separately, including after a region handover', async () => {
   disk.clear();
   const campaign = JSON.stringify({ v: 3, savedAt: 1234, money: 65000, point: 'mission',
     prologue: 'done', pos: { x: -95668, z: -6192, h: 0 } });
@@ -84,21 +87,13 @@ test('free play skips the story and saves completed jobs separately, including a
   assert.equal(c.nextPart(), null);
   assert.ok(c.debug.onboarding.done);
   assert.equal(c.debug.store.key, FREE_SAVE_KEY);
-  const { runner, beacon } = c.debug.jobs;
-  beacon.set = () => {};
-  const from = { x: sp.x, z: sp.z, name: 'Start' }, to = { x: sp.x + 800, z: sp.z, name: 'Cíl' };
-  const money = wallet.money();
-  runner.accept({ id: 'test1', kind: 'courier', from, to, distM: 800, what: 'balík' });
-  runner.update({ ...from, dt: 1 });
   assert.equal(disk.has(FREE_SAVE_KEY), false);
-  Object.assign(h.player.pos, { x: to.x, z: to.z });
-  runner.update({ ...to, dt: 1 });
-  assert.ok(wallet.money() > money);
+  const to = { x: sp.x + 800, z: sp.z };
+  Object.assign(h.player.pos, to);
+  assert.ok(c.autosave('clothing'));
   const roam = JSON.parse(disk.get(FREE_SAVE_KEY));
   assert.equal(roam.money, wallet.money());
-  assert.ok(roam.ach.vyplata);
-  assert.equal(roam.jobs.active, null);
-  assert.ok(roam.jobs.done.includes('test1'));
+  assert.equal('jobs' in roam, false);
   assert.equal(disk.get(SAVE_KEY), campaign);
   const resume = await session(c.live().choice);
   assert.equal(resume.sp.x, to.x);
@@ -110,6 +105,29 @@ test('free play skips the story and saves completed jobs separately, including a
   assert.equal(story.c.nextPart().id, 'part2');
   assert.equal(wallet.money(), 65000);
   assert.equal(disk.get(SAVE_KEY), campaign);
+});
+
+test('old jobs cannot resume or mark either map, while pumps and story progress remain', async () => {
+  const { MARK_COLOR } = await import('../js/mapmarks.js');
+  for (const kind of ['taxi', 'courier', 'haul']) {
+    disk.clear();
+    disk.set(SAVE_KEY, JSON.stringify({ v: 3, savedAt: 1234, money: 65000,
+      prologue: 'done', pos: { x: 254.5, z: -103.6, h: 0 }, onb: { step: 3 },
+      jobs: { active: { state: 'toPickup', job: { id: 'legacy', kind,
+        from: { x: 254, z: -104 }, to: { x: 800, z: 100 }, distM: 600 } } } }));
+    const { c, h } = await session();
+    play(c, h, 2);
+    assert.ok(c.debug.onboarding.done);
+    assert.equal(c.nextPart().id, 'part2');
+    assert.equal(wallet.money(), 65000);
+    assert.equal(h.input.keys.has('KeyJ'), false);
+    assert.equal('jobs' in c.debug.snapshot(), false);
+    assert.equal(kind in MARK_COLOR, false);
+    for (const map of [h.minimap, h.worldMap]) {
+      assert.ok(map.markers.some(m => m.kind === 'fuel'));
+      assert.ok(!map.markers.some(m => ['taxi', 'courier', 'haul'].includes(m.kind)));
+    }
+  }
 });
 
 test('free-play rules survive a region handover, but a fresh choice defaults to relaxed even on a wanted save', async () => {
@@ -215,8 +233,8 @@ test('the campaign writes nothing before its end, and its end is the mission poi
   assert.deepEqual([onDisk().pos.x, onDisk().pos.z], [2400, -900]);
 });
 
-test('the points: a mission and a night in your own flat, nothing else', async () => {
-  assert.deepEqual(Object.keys(POINTS), ['mission', 'sleep']);
+test('autosave after a mission, sleep or confirmed clothing change', async () => {
+  assert.deepEqual(Object.keys(POINTS), ['clothing', 'mission', 'sleep']);
   for (const p of Object.keys(POINTS)) {
     assert.equal(isPoint(p), true);
     const n = notice(p);
@@ -264,4 +282,131 @@ test('a save from before the points forgets where the tab was closed, and keeps 
   const { doorAt } = await import('../js/prologue-house.js');
   const door = doorAt(0, -1.8);
   assert.ok(Math.abs(door.x - PART_ONE_END.x) < 1e-9 && Math.abs(door.z - PART_ONE_END.z) < 1e-9, JSON.stringify(door));
+});
+
+// Take the same route as the on-screen purchase, including the closed curtain.
+import { fittingWalk } from '../js/stores/fitting-walk.js';
+import { seller } from '../js/stores/clothing.js';
+import { togglePiece } from '../js/characters/clothes.js';
+
+function tryAndBuy(c,h,piece) {
+  Object.assign(h.player.pos,{x:1645.4,z:880});
+  h.world.walkY=()=>h.player.y;
+  const shop=seller(h.player,h.world);
+  assert.equal(shop.name,'KiK');
+  const worn=c.closet().worn, visit=fittingWalk(worn,shop);
+  const wait=phase=>{
+    for(let i=0;i<120 && visit.phase!==phase;i++)visit.step(.05);
+    assert.equal(visit.phase,phase);
+  };
+  wait('walk');
+  assert.match(c.dress(piece,visit),/kabince/);
+  visit.guide();
+  for(let i=0;i<110&&visit.walking;i++)visit.step(.05);
+  visit.use();
+  wait('pose');
+  assert.ok(visit.tryOn(togglePiece(worn,piece)));
+  visit.step(.05);
+  assert.match(c.dress(piece,visit),/kabince/);
+  wait('pose');
+  return c.dress(piece,visit);
+}
+
+test('outfits and payments persist together, independently per owner and ruleset',async()=>{
+  disk.clear();
+  const {garments}=await import('../js/characters/clothes.js');
+  const coat=garments[7], scarf=garments[10];
+  const choice={mode:'single',freeroam:true,realistic:true,start:'pardubice'};
+  const {c,h}=await session(choice);
+  Object.assign(h.player,{canReskin:()=>true,reskin(){}});
+  assert.ok(c.dress(coat,false));
+  assert.match(c.dress(coat,true),/kabince/);
+  wallet.setMoney(10);
+  assert.ok(tryAndBuy(c,h,coat));
+  assert.equal(wallet.money(),10);
+  assert.equal(c.closet().owned,0);
+  wallet.setMoney(1500);
+  assert.equal(tryAndBuy(c,h,coat),'');
+  assert.equal(tryAndBuy(c,h,scarf),'');
+  assert.equal(c.dress(coat,false),'');
+  assert.equal(wallet.money(),1500-coat.price-scarf.price);
+  const loaded=await session(choice);
+  assert.deepEqual(loaded.c.closet(),{owned:coat.bit|scarf.bit,worn:scarf.bit});
+  assert.equal(wallet.money(),1500-coat.price-scarf.price);
+  const free=await session({...choice,realistic:false});
+  assert.equal(free.c.closet().owned,0);
+  play(free.c,free.h,1,1);
+  Object.assign(free.h.player,{canReskin:()=>true,reskin(){}});
+  assert.equal(tryAndBuy(free.c,free.h,garments[2]),'');
+  assert.equal(wallet.money(),1500-coat.price-scarf.price);
+  assert.equal((await session(choice)).c.closet().owned,coat.bit|scarf.bit);
+  const mp={mode:'server',world:'realistic',uid:'p1'};
+  const online=await session(mp);
+  Object.assign(online.h.player,{canReskin:()=>true,reskin(){}});
+  assert.equal(tryAndBuy(online.c,online.h,coat),'');
+  assert.equal((await session({...mp,uid:'p2'})).c.closet().owned,0);
+  assert.equal((await session(mp)).c.closet().worn,coat.bit);
+});
+
+test('a failed clothing save keeps the purchase and payment out of the game',async()=>{
+  disk.clear();
+  const {garments}=await import('../js/characters/clothes.js');
+  const {c,h}=await session({mode:'single',freeroam:true,realistic:true});
+  Object.assign(h.player,{canReskin:()=>true,reskin(){assert.fail('unexpected reskin');}});
+  disk.set(FREE_SAVE_KEY,JSON.stringify({v:9999}));
+  const balance=wallet.money();
+  assert.match(tryAndBuy(c,h,garments[0]),/zrušena/);
+  assert.deepEqual(c.closet(),{owned:0,worn:0});
+  assert.equal(wallet.money(),balance);
+  assert.equal(JSON.parse(disk.get(FREE_SAVE_KEY)).v,9999);
+});
+
+test('winter integration pauses on load or menu, warms up in a car or room, and resumes outdoors',async()=>{
+  disk.clear();
+  const c=await import('../js/career.js');
+  const {climate}=await import('../js/climate.js');
+  const {winterStep}=await import('../js/characters/winter.js');
+  const h=host();
+  h.player._cit={human:true};
+  h.player.canReskin=()=>true;
+  h.world.interiors={modelAt:()=>null};
+  c.choose({mode:'single',freeroam:true,realistic:true});
+  h.minimap = {};
+  h.worldMap = {};
+  h.world.city.pois.push({ t: 'fuel', p: [h.player.pos.x, h.player.pos.z] });
+  c.attach(h);
+  c.update(.05);
+  const old=globalThis.document, bare=climate.bare;
+  let loading=true;
+  const badges=[];
+  globalThis.document={body:{append:el=>badges.push(el)},getElementById:()=>loading,
+    createElement:()=>({setAttribute(){},style:{getPropertyValue(){},setProperty(){}}})};
+  try {
+    vitals.restore({hp:100,energy:100,armour:50});
+    climate.bare=true;
+    const run=(seconds,paused=false,car=null)=>{
+      for(let i=0;i<seconds*20;i++)winterStep(.05,h.player,h.world,paused,car);
+    };
+    run(130);
+    loading=false;
+    run(130,true);
+    run(130,false,{kind:'sedan'});
+    h.world.interiors.modelAt=()=>({});
+    run(130);
+    assert.equal(vitals.hp(),100);
+    h.world.interiors.modelAt=()=>null;
+    run(22);
+    assert.equal(badges[1].hidden,false);
+    assert.match(badges[1].textContent,/Je ti zima/);
+    run(95);
+    const hp=vitals.hp();
+    assert.ok(hp<100);
+    run(30,false,{kind:'sedan'});
+    assert.equal(vitals.hp(),hp);
+    assert.equal(badges[1].hidden,true);
+    run(10);
+    climate.bare=false;
+    run(180);
+    assert.equal(vitals.hp(),hp);
+  } finally {globalThis.document=old;climate.bare=bare;}
 });

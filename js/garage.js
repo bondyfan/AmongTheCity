@@ -21,7 +21,7 @@ import * as fuel from './fuel.js';
 import { makeCarMesh, carLabel } from './vehicles.js';
 import { restoreParts, repairParts } from './shot-car.js';
 import { carOffer, showroomOffer, repairCost, canisterCost, PRICE } from './prices.js';
-import { hash32 } from './jobgen.js';
+import { hash32 } from './seeded.js';
 import { standsIn } from './parkinglots.js';
 
 const REACH = 5.5;                // m: "next to" a car, for B

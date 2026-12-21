@@ -80,7 +80,7 @@ test('three real Pardubice locations, one Olfin sales point and no brand leakage
 });
 
 test('regional index has distinct targets and includes outdoor points', () => {
-  for (const [region,n] of Object.entries({cz:791,'be-liege':79,mahe:1,'us-cape':0})) {
+  for (const [region,n] of Object.entries({cz:793,'be-liege':79,mahe:1,'us-cape':0})) {
     const { places,buildings } = showPlaces(region);
     assert.equal(places.length,n);
     assert.equal(buildings.size,places.filter(p=>p.key!=null).length);

@@ -261,30 +261,12 @@ export const PRICE = deepFreeze({
   // here so the ratios in the header stay true; the shape of the walk between
   // them belongs to whoever writes the missions.
   //
-  // Delivery is the floor: always available, never fast. Base 240 plus 42 a
-  // kilometre makes a typical 4 km run about 410 Kč against roughly 13 Kč of
-  // petrol burnt, so three runs are one early mission. It exists so a player
-  // who has crashed their last car and spent their last koruna still has a way
-  // back that is not mugging pensioners.
-  //
   // A pocket is 40 Kč far more often than it is 900. `fat` is the share of
   // people carrying real cash — a pensioner on the way to pay the sloučenka in
   // cash, against a student with a card and forty korun for the tram.
   job: {
     mission: { first: 850, min: 800, max: 3000 },
-    delivery: { base: 240, perKm: 42, bonus: 150 },
-    // The long haul to Prague (js/haul.js): the delivery rate over 118 km of
-    // road is 5 192 Kč gross, about the town rate per hour of driving; the
-    // bonus for arriving with half the clock left is bigger because the clock
-    // is long. Fuel (about 9 l, 340 Kč in an Octavia) is the driver's.
-    haul: { bonus: 600 },
     pocket: { min: 40, max: 900, fat: 0.06 },
-    // The taxi is the delivery's calmer sibling (js/jobs.js): it needs a car,
-    // it has no stopwatch, and it pays the metres. A 4 km fare is 490 Kč
-    // against the courier's 408 plus bonus, and `smooth` is the share added on
-    // top for a ride nobody had to hold on through, so the best taxi run beats
-    // the best courier run by about a fifth and a rough one loses to it.
-    taxi: { flag: 110, perKm: 95, smooth: 0.4 },
   },
 
   // The express to Prague (js/express.js): a 2nd class single Pardubice hl.n.

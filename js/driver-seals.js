@@ -69,12 +69,32 @@ export function cabinSeals(s, faces, car) {
       quad(v[5],v[2],v[3],v[4],soft);
     }
     quad(end[0],end[1],end[2],end[7],seal);
+    // Contoured pillar cap over the rectangular structural post. The cross
+    // section is measured along the glass normal, just inside the headliner.
+    const dy=s.roofY-top,dz=s.hdrZ-z,len=Math.hypot(dy,dz);
+    const depth=s.g ? .046 : .070;
+    function cap(t){
+      const offset=depth+.008;
+      const strip=(x,d)=>at(foot+(s.pillarX-foot)*t+x,top+dy*t-dz*d/len,z+dz*t+dy*d/len);
+      return [
+        strip(-.027,.007),strip(-.030,offset-.008),strip(-.030,offset+.001),
+        strip(-.028,offset+.007),strip(-.025,offset+.009),
+        strip(-.022,offset+.010),strip(-.020,offset+.009),
+        strip(-.017,offset+.012),strip(.008,offset+.014),
+        strip(.018,offset+.012),strip(.023,offset+.008),strip(.026,offset),strip(.022,.007)
+      ];
+    }
+    const toe=cap(0), head=cap(1);
+    bridge(toe,head,[seal,recess,soft,edge,0x737983,0x32353a,0x626671,0x656974,
+      0x585e67,edge,soft,seal]);
+    for(const row of [toe,head]){
+      for(let i=1;i<row.length-1;i++) tri(row[0],row[i],row[i+1],soft);
+    }
     if(!mount)continue;
     const {x:mx,y:my,z:mz,scale:k}=mount;
     // A tapered sail from the pillar to the actual mirror bracket. The
     // inner and outer lips overlap the door cap and the moving socket.
-    const rake=Math.hypot(s.roofY-top,s.hdrZ-z);
-    const t=Math.min(.30,Math.max(.09,(mz-z-.09*k)/(s.hdrZ-z)),.245/rake);
+    const t=Math.min(.30,Math.max(.09,(mz-z-.09*k)/(s.hdrZ-z)),.245/len);
     const crestX=foot+(s.pillarX-foot)*t;
     const crestY=top+(s.roofY-top)*t;
     const crestZ=z+(s.hdrZ-z)*t;
@@ -98,6 +118,20 @@ export function cabinSeals(s, faces, car) {
       quad(v[0],v[1],v[2],v[6],soft);
       quad(v[6],v[2],v[3],v[4],soft);
       tri(v[6],v[4],v[5],soft);
+    }
+    // Small tweeter recessed in the triangular mirror sail.
+    const sx=rim-.006, sy=y+.043, sz=mz-.006*k;
+    const ring=(radius,dx,i)=>at(sx+dx,sy+Math.cos(i*Math.PI/12)*radius,sz+Math.sin(i*Math.PI/12)*radius);
+    const speaker=.028*Math.min(k,1.08);
+    for(let i=0;i<24;i++){
+      quad(ring(speaker,.020,i),ring(speaker,.020,i+1),ring(speaker,0,i+1),ring(speaker,0,i),seal);
+      quad(ring(speaker,0,i),ring(speaker,0,i+1),ring(speaker*.90,-.002,i+1),ring(speaker*.90,-.002,i),0x8e959d);
+      tri(ring(speaker*.9,-.002,i),ring(speaker*.9,-.002,i+1),at(sx-.002,sy,sz),recess);
+    }
+    for(let i=-5;i<=5;i++){
+      const l=speaker*Math.sqrt(.71-i*i*.0225);
+      const h=sy+i*speaker*.15;
+      quad(at(sx-.003,h,sz-l),at(sx-.003,h,sz+l),at(sx-.003,h+.0016,sz+l),at(sx-.003,h+.0016,sz-l),edge);
     }
     // Longitudinal window seal, flush with the top of the door trim.
     const sill=d=>{

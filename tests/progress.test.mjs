@@ -23,26 +23,13 @@ test('achievements fire once, at their threshold, in the order they come true', 
   assert.deepEqual(ids(p.check()), ['volant']);
 });
 
-test('jobs feed the counters the achievements read', () => {
-  const p = new Progress();
-  p.jobDone('courier', 420, { timeLeftS: 60, limitS: 200 });
-  assert.equal(p.stats.jobsCourier, 1);
-  assert.equal(p.stats.earned, 420);
-  assert.equal(p.stats.bestPay, 420);
-  assert.equal(p.stats.tightRuns, 0);
-  assert.deepEqual(ids(p.check()), ['vyplata']);
-  p.jobDone('courier', 300, { timeLeftS: 5, limitS: 200 });
-  assert.deepEqual(ids(p.check()), ['chvile'], 'a delivery with 5 s left was not a close one');
-  p.jobDone('taxi', 500, { smooth: 0.8 });
-  assert.equal(p.stats.smoothRides, 0);
-  p.jobDone('taxi', 700, { smooth: 1 });
-  assert.equal(p.stats.bestPay, 700);
-  assert.deepEqual(ids(p.check()), ['maslo']);
-  for (let i = 0; i < 3; i++) p.jobDone('courier', 100, {});
-  assert.deepEqual(ids(p.check()), ['kuryr']);
-  p.jobFailed();
-  assert.equal(p.stats.jobsFailed, 1);
-  assert.equal(p.jobs, 7);
+test('legacy job achievements and counters retire without clawing back earnings', () => {
+  const p = new Progress({ jobsTaxi: 7, jobsCourier: 12, earned: 9800, walkM: 320 },
+    { taxikar: 42, kuryr: 42, vyplata: 42, kroky: 100 });
+  assert.deepEqual(p.unlocked, { kroky: 100 });
+  assert.equal(p.stats.earned, 9800);
+  assert.equal('jobsTaxi' in p.stats || 'jobsCourier' in p.stats, false);
+  assert.deepEqual(p.check(), []);
 });
 
 test('districts are discovered once each, by name', () => {
@@ -107,9 +94,9 @@ test('the achievement table is well formed', () => {
 
 // ---- the introduction -------------------------------------------------------
 
-const octx = (o = {}) => ({ dt: 0.1, x: 0, z: 0, onFoot: true, inCar: false, walkedM: 0, boardOpen: false, ...o });
+const octx = (o = {}) => ({ dt: 0.1, x: 0, z: 0, onFoot: true, inCar: false, walkedM: 0, ...o });
 
-test('the introduction walks through its four steps by playing', () => {
+test('the introduction walks through its three steps by playing', () => {
   const o = new Onboarding();
   assert.equal(o.name, 'walk');
   assert.equal(o.view().step, 1);
@@ -132,10 +119,7 @@ test('the introduction walks through its four steps by playing', () => {
   o.update(octx({ inCar: true, x: 200 }));
   assert.equal(o.name, 'drive');
   const arrive = o.update(octx({ inCar: true, x: 390 }));
-  assert.deepEqual(arrive, [{ type: 'step', was: 'drive', reward: DRIVE_REWARD }]);
-  assert.equal(o.name, 'board');
-  const fin = o.update(octx({ boardOpen: true }));
-  assert.deepEqual(fin.map((e) => e.type), ['step', 'finished']);
+  assert.deepEqual(arrive, [{ type: 'step', was: 'drive', reward: DRIVE_REWARD }, { type: 'finished' }]);
   assert.equal(o.done, true);
   assert.equal(o.view(), null);
   assert.deepEqual(o.update(octx()), []);
@@ -149,8 +133,8 @@ test('getting straight into a car skips the walking hint; no target skips the dr
   assert.equal(o.name, 'drive');
   let ev = [];
   for (let t = 0; t < 7 && o.name === 'drive'; t += 0.1) ev = [...o.update(octx({ inCar: true }))];
-  assert.equal(o.name, 'board', 'the introduction hung waiting for a target');
-  assert.deepEqual(ev, [{ type: 'step', was: 'drive', reward: 0 }]);
+  assert.equal(o.done, true, 'the introduction hung waiting for a target');
+  assert.deepEqual(ev, [{ type: 'step', was: 'drive', reward: 0 }, { type: 'finished' }]);
 });
 
 test('skip ends it, and the save resumes at the right step', () => {
@@ -164,7 +148,8 @@ test('skip ends it, and the save resumes at the right step', () => {
   assert.equal(new Onboarding({ step: 99 }).done, true);
   assert.equal(new Onboarding({ step: -4 }).name, 'walk');
   assert.equal(new Onboarding({ step: 1, done: true }).view(), null);
-  assert.equal(STEPS.length, 4);
+  assert.equal(STEPS.length, 3);
+  assert.equal(new Onboarding({ step: 3, done: false }).done, true);
 });
 
 // ---- hunger -----------------------------------------------------------------

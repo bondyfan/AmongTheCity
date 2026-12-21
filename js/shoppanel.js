@@ -8,6 +8,7 @@ import { charge, relaxed } from './playrules.js';
 import { makePanel, el } from './panel.js';
 import { fuelTypeOf } from './fuel.js';
 import { PRICE, kc } from './prices.js';
+import { brunch } from './epee/menu.js';
 
 function payRow(icon, title, line, price, label, can, onClick, cost = true) {
   const r = el('div', 'atc-pn-row');
@@ -55,7 +56,7 @@ export class FoodPanel {
     body.textContent = '';
     this.panel.sub.textContent = kc(have);
     // a petrol station's till has its own short menu (jobplaces.foodPlaceAt)
-    const menu = this._venue?.menu === 'shop' ? PRICE.shop : PRICE.food;
+    const menu = this._venue?.menu === 'epee' ? brunch : this._venue?.menu === 'shop' ? PRICE.shop : PRICE.food;
     for (const plate of menu) {
       body.appendChild(payRow(FOOD_ICON[plate.id] ?? '🍴', plate.name,
         '+' + plate.hp + ' zdraví · +' + energyOf(plate) + ' sytost',

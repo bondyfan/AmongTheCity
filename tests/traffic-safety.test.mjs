@@ -1,0 +1,277 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { register } from 'node:module';
+import { stubVehicles } from './flow-harness.mjs';
+register(new URL('./three-alias.mjs',import.meta.url));
+const { Group } = await import('three');
+const { updateBlink } = await import('../js/semitrailer.js');
+const { setEpoch,resetClock } = await import('../js/worldclock.js');
+const { WORLD_EPOCH_MS } = await import('../js/config.js');
+const { Traffic } = await import('../js/traffic.js');
+const { kindOf } = await import('../js/vehicles.js');
+const { bodyGap } = await import('../js/traffic-clearance.js');
+const { streetFrame, readStreet, followCar } = await import('../js/streetroom.js');
+
+function street(width=9, bend=false, crossing=false) {
+  const vehicles=stubVehicles(), add=vehicles.add;
+  vehicles.add=function(kind,...args) {
+    const c=add.call(this,kind,...args);
+    c.len=kindOf(kind).len; c.wid=kindOf(kind).wid;
+    return c;
+  };
+  const road={t:'primary',w:width,d:1,v:50,p:bend ? [[0,100],[0,0],[400,0]] : [[0,100],[0,-500]]};
+  const roads=[road];
+  if (crossing) roads.push({...road,p:[[-100,0],[500,0]]});
+  const t=new Traffic({roads,signals:[],onTileLoaded(){}},vehicles);
+  let now=100;
+  t.clock=()=>now;
+  t._simT=now;
+  t.maxCars=0;
+  t._scanT=Infinity;
+  t.actors=[];
+  const forward=t.edges.find(e=>e.fdz<0);
+  function put(kind,z,speed=12,e=forward) {
+    const startS=100-z;
+    const route=[{e,base:-startS,turnIn:0,turnOut:0}];
+    let len=e.len-startS;
+    if (crossing) {
+      // The graph builder splits the roads at their common junction.
+      // Keep both trips going through it and exercise unsignalled priority.
+      const next=e.b.out.find(o=>o.fdx*e.ldx+o.fdz*e.ldz>0.99);
+      e.sig=null;
+      route.push({e:next,base:len,turnIn:0,turnOut:0});
+      len+=next.len;
+    }
+    const p=t._fixed({key:kind+t.cars.size,kind,seed:t.cars.size+1,t0:100,tEnd:300,vK:1,
+      route,startS,len,stops:[]});
+    p.stops=null;
+    t._nomTo(p,now);
+    t._attach(p,now,t._nomPose(p,now));
+    if (p.car) p.body.speed=p.car.speed=speed;
+    return p;
+  }
+  function tick(dt=0.05) { now+=dt; t.update(dt,{x:10,y:0,z:0},null); }
+  return {t,put,tick};
+}
+
+const player = () => ({x:2.1,z:0,y:0,footId:'p'});
+const gap = (a,b) => bodyGap(a.x,a.z,a.heading,a.len,a.wid,b.x,b.z,b.heading,b.len,b.wid);
+function stationary(t,c) {
+  const p={px:c.x,pz:c.z,ph:c.heading,py:c.y,sx:c.x,sz:c.z,sh:c.heading,sy:c.y,body:c,edge:{},seed:3,car:c};
+  c.ai=p;
+  c.mesh={position:{set(){}},rotation:{}};
+  t.cars.add(c);
+  const drive=t._drive;
+  t._drive=function(s,...args) { if(s!==p) drive.call(this,s,...args); };
+  return c;
+}
+
+for(const hz of [60,5]) test('van and queue behind a stopped bus at '+hz+' fps',()=>{
+  const {t,put,tick}=street();
+  const bus=stationary(t,{x:2.1,y:0,z:0,len:12.2,wid:2.55,heading:0,speed:0});
+  assert.equal(put('van',6).car,null);
+  const a=put('van',55,16), b=put('octavia',88,16);
+  let min=Infinity;
+  for(let i=0;i<24*hz;i++) {
+    tick(1/hz);
+    min=Math.min(min,gap(a.car,bus),gap(a.car,b.car));
+    assert.equal(a.pass,null);
+    assert.equal(b.pass,null);
+  }
+  console.log('queue',hz,'fps, min gap',min);
+  assert.ok(min>1.5 && min<3);
+  assert.ok(a.car.speed<0.1 && b.car.speed<0.1);
+  t.cars.delete(bus);
+  for(let i=0;i<4*hz;i++) tick(1/hz);
+  assert.ok(a.sz<0 && b.car.speed>2);
+});
+
+test('crossing bus tail remains solid past patience, bridge is clear',()=>{
+  for (const y of [0,6]) {
+    const {t,put,tick}=street();
+    const c=stationary(t,{x:7,y,z:0,len:11,wid:2.5,heading:Math.PI/2,speed:0});
+    const p=put('van',40);
+    p.crsT=10;
+    let min=Infinity;
+    for(let i=0;i<75;i++) {tick(0.2);min=Math.min(min,gap(p.car,c));}
+    console.log('crossing',y,'m elevation, min planar gap',min);
+    if (!y) assert.ok(min>=0.19 && p.sz>0 && p.car.speed<0.1);
+    else assert.ok(p.sz< -20);
+  }
+});
+
+test('a rounded 90 degree bend slows the approach and releases on exit',()=>{
+  for (const kind of ['octavia','bus']) {
+    const {tick,put}=street(9,true);
+    const p=put(kind,55,14);
+    let h=0,turn=0,apex=0,entry=0;
+    for(let i=0;i<450;i++) {
+      tick();
+      if (p.sz>=10 && p.sz<11) entry=p.car.speed;
+      if (p.sh< -0.5 && p.sh> -1.05) apex=Math.max(apex,p.car.speed);
+      turn=Math.max(turn,Math.abs(p.sh-h)*20);
+      h=p.sh;
+    }
+    console.log(kind,{entry,apex,turn,exit:p.car.speed});
+    assert.ok(entry>0 && entry<10 && apex>1 && apex<6);
+    assert.ok(turn<1.2 && p.car.speed>10 && p.sx>45);
+  }
+});
+
+test('stationary player, signal before departure, clearance and return',()=>{
+  const {t,put,tick}=street();
+  const p=put('van',42), walker=player();
+  t.actors=[walker];
+  p.car.mesh=new Group();
+  function checkLights(left,right) {
+    try {
+      resetClock();
+      setEpoch(WORLD_EPOCH_MS+100);
+      updateBlink(p.car);
+      assert.equal(p.car._bl.L[0].visible,left);
+      assert.equal(p.car._bl.R[0].visible,right);
+      resetClock();
+      setEpoch(WORLD_EPOCH_MS+500);
+      updateBlink(p.car);
+      assert.ok(!p.car._bl.L[0].visible && !p.car._bl.R[0].visible);
+    } finally { resetClock(); }
+  }
+  let stop,signal,move,back,off,min=Infinity;
+  for(let i=0;i<620;i++) {
+    tick();
+    const s=i/20, c=p.car;
+    if (c.speed<0.05) stop??=s;
+    if (c.blink===-1) signal??=s;
+    if (signal && c.speed>0.1) move??=s;
+    if (c.blink===1) back??=s;
+    if (back && !c.blink) off??=s;
+    min=Math.min(min,bodyGap(c.x,c.z,c.heading,c.len,c.wid,walker.x,walker.z,0,0.6,0.6));
+    if (signal && !back) assert.equal(c.blink,-1);
+    if (move && !off) assert.ok(c.speed<=3);
+    if (i===455) checkLights(false,true);
+    if (i===580) checkLights(false,false);
+    if (i===305) {
+      checkLights(true,false);
+      const pos={x:0,z:0};
+      const f=streetFrame(pos,t,{peds:[]},null,8);
+      const m=readStreet(f,pos,8).sets[0].get(p.key), peer={};
+      assert.equal(m.gen,p.gen);
+      followCar({motion:m,body:{}},peer,8);
+      assert.equal(peer.blink,-1);
+    }
+  }
+  console.log({stop,signal,move,back,off,min});
+  assert.ok(signal-stop>=9.9 && signal-stop<=10.2);
+  assert.ok(move-signal>=1.3 && move<back && back<off);
+  assert.ok(min>0.3 && Math.abs(p.sx-2.1)<0.15 && p.sz< -25);
+  assert.equal(p.car.blink,0);
+});
+
+test('departure, red light, bus dwell and narrow road never authorize passing',()=>{
+  for (const reason of ['left','red','dwell','narrow','car']) {
+    const {t,put,tick}=street(reason==='narrow' ? 4.5 : 9);
+    const p=put('van',42);
+    t.actors=[{...player(),x:p.sx}];
+    if (reason==='car') t.actors[0].footId=null;
+    for(let i=0;i<400;i++) {
+      if(i===140) {
+        if (reason==='left') t.actors=[];
+        if (reason==='red') { p.nt=107; p.nwait=40; }
+        if (reason==='dwell') { p.stops=[{arc:p.sR,dwell:40}]; p.standT=-30; }
+      }
+      tick();
+      assert.ok(!p.car.blink,reason);
+    }
+    if(reason==='left') assert.ok(p.sz<0 && !p.footWait);
+    else assert.ok(p.sz>0 && p.car.speed<0.1,reason);
+  }
+});
+
+test('oncoming traffic and people prevent departure, then retry',()=>{
+  const {t,put,tick}=street();
+  const p=put('van',42);
+  t.actors=[player()];
+  const oncoming=stationary(t,{x:-1.6,y:0,z:-60,len:4.7,wid:1.9,heading:Math.PI,speed:12});
+  for(let i=0;i<370;i++) {tick();assert.ok(!p.car.blink);}
+  t.cars.delete(oncoming);
+  t.people=[{x:0,y:0,z:-3}];
+  for(let i=0;i<50;i++) {tick();assert.ok(!p.car.blink);}
+  t.people=[];
+  for(let i=0;i<20;i++) tick();
+  assert.equal(p.car.blink,-1);
+  t.parkedHulls=[{x:0,z:-4,y:0,len:5,wid:2,heading:0}];
+  tick();
+  assert.equal(p.car.blink,0);
+  assert.ok(p.car.speed<0.01);
+  t.parkedHulls=[];
+  for(let i=0;i<320;i++) tick();
+  assert.ok(p.sz< -20 && !p.pass);
+});
+
+test('turning bus cannot sweep through a stopped van at low frame rate',()=>{
+  const {t,put,tick}=street(9,true);
+  const c=stationary(t,{x:10,y:0,z:2.1,len:5.2,wid:2.1,heading:-Math.PI/2,speed:0});
+  const p=put('bus',55,14);
+  let min=Infinity,turn=0;
+  for(let i=0;i<80;i++) {
+    tick(0.2);
+    min=Math.min(min,gap(p.car,c));
+    turn=Math.max(turn,Math.abs(p.sh));
+  }
+  console.log('blocked turn',{min,turn});
+  assert.ok(min>0 && min<4 && turn>0.25 && p.car.speed<0.3);
+  t.cars.delete(c);
+  for(let i=0;i<80;i++) tick(0.2);
+  assert.ok(p.sx>45);
+});
+
+test('walker crossing back into the bypass stops the van',()=>{
+  const {t,put,tick}=street();
+  const p=put('van',42), w=player();
+  t.actors=[w];
+  for(let i=0;i<350;i++) tick();
+  assert.ok(p.pass?.moving);
+  w.x=0;
+  for(let i=0;i<100;i++) {
+    tick();
+    assert.ok(bodyGap(p.sx,p.sz,p.sh,p.car.len,p.car.wid,w.x,w.z,0,0.6,0.6)>0.25);
+  }
+  assert.ok(p.car.speed<0.1 && p.sz>0);
+  t.actors=[];
+  for(let i=0;i<300;i++) tick();
+  assert.ok(p.sz< -20 && !p.pass);
+});
+
+test('right bypass signals on the right, then on the left when rejoining',()=>{
+  const {t,put,tick}=street(15);
+  const p=put('van',42);
+  t.actors=[{...player(),x:p.sx}];
+  t.parkedHulls=[{x:-1.6,z:-2,y:0,len:5,wid:2,heading:0}];
+  const home=p.sx;
+  let outbound,returning,shift=0;
+  for(let i=0;i<620;i++) {
+    tick();
+    if (p.car.blink>0) outbound??=i;
+    if (p.car.blink<0) returning??=i;
+    shift=Math.max(shift,p.sx-home);
+  }
+  console.log({home,outbound,returning,shift,x:p.sx,z:p.sz,wait:p.footWait});
+  assert.ok(outbound>250 && returning>outbound && shift>1.8);
+  assert.ok(Math.abs(p.sx-home)<0.15 && p.sz< -20 && !p.car.blink);
+});
+
+test('two moving NPCs at a crossing yield and both continue',()=>{
+  const {t,put,tick}=street(9,false,true);
+  const a=put('van',42,13), b=put('bus',38,13,t.edges.find(e=>e.fdx>0));
+  const refs=[t.stealRef(a.car),t.stealRef(b.car)];
+  let min=Infinity;
+  for(let i=0;i<80;i++) {
+    tick(0.2);
+    min=Math.min(min,gap(a.car,b.car));
+    assert.deepEqual(t.stealRef(a.car),refs[0]);
+    assert.deepEqual(t.stealRef(b.car),refs[1]);
+  }
+  console.log('moving crossing',min,a.sz,b.sx);
+  assert.ok(min>0 && min<12);
+  assert.ok(a.sz< -20 && b.sx>20);
+});

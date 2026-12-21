@@ -1,3 +1,4 @@
+import { dealerBayAt, dealerSites } from './stores/showplaces.js';
 import * as THREE from 'three';
 import { pointInPolygon } from './geo.js';
 import { nearestSeg } from './roadsegments.js';
@@ -53,6 +54,7 @@ export function* understory(world,x0,z0,size,island,low) {
   const shrubs=[], sprouts=[];
   if(!c||(!island&&climate.bare)||c.buildings.length>10)return {shrubs,sprouts};
   const ways=neighbourhood(city,i,j), hit={};
+  const dealers=dealerSites(i,j);
   const grid=3,N=size/grid;
   for(let b=0;b<N;b++){
     for(let a=0;a<N;a++){
@@ -75,6 +77,7 @@ export function* understory(world,x0,z0,size,island,low) {
       const rate=island ? (.23+.31*dense+.26*edge+.22*slope) * (.44+patch)
         : (.46*edge+.17*dense+(verge?.67:0))*Math.max(0,patch*1.72-.19);
       if(rnd(id,4)>rate || (!island&&!verge&&dense===0))continue;
+      if(dealers && dealerBayAt(x,z,dealers))continue;
       if(c.buildings.some(p=>inside(p,x,z)) || c.water.some(p=>inside(p,x,z)) ||
         c.paved.some(p=>inside(p,x,z)))continue;
       const ground=world.surfaceY(x,z,h);

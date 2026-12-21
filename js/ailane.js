@@ -344,7 +344,7 @@ export function projectArc(route, i, arc0, x, z, h, ahead, back = 1) {
  * turn at aLat is sqrt(aLat R). The cap is the braking envelope
  * v^2 = vc^2 + 2 b d, d to where the rounding begins.
  */
-export function curveCap(route, i, arc, reach, aLat, brake, off = 0, r0 = 5, lockR = r0) {
+export function curveCap(route, i, arc, reach, aLat, brake, off = 0, r0 = 5, lockR = r0, preview = 0) {
   off *= SIDE;   // (the lane cornerAt rounds is laneAt's, so it is mirrored the same way)
   let cap = Infinity, lastS = NaN;
   const hi = arc + reach;
@@ -372,7 +372,7 @@ export function curveCap(route, i, arc, reach, aLat, brake, off = 0, r0 = 5, loc
       // as traffic.js does on a motorway: the walk is for corners the vehicle
       // cannot steer, not for ones rounded tighter than a 300 m radius)
       if (c.cut && c.R < lockR * TIGHT_K) v = TIGHT_V;
-      const d = c.aS - arc;
+      const d = c.aS - arc - preview;
       const vc = d > 0 ? Math.sqrt(v * v + 2 * brake * d) : v;
       if (vc < cap) cap = vc;
     }

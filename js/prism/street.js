@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { PLAYER_SCALE } from '../config.js';
 import { makeCitizen } from '../citizen.js';
 import { pickOutfit } from '../wardrobe.js';
-import { rng } from '../jobgen.js';
+import { rng } from '../seeded.js';
 import { region, regionId } from '../regions.js';
 import { worldT } from '../worldclock.js';
 import { segment, trace } from '../foot-trace.js';

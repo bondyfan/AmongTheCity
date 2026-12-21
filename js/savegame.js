@@ -1,7 +1,8 @@
+import { readWardrobe } from './characters/clothes.js';
 // ---- Save game: one versioned blob in localStorage ----
 // What survives a reload: money, where you stood, how long you have played,
-// the car you own and where you left it, the body, the stats, the job you had
-// taken and how far through the introduction you are. All of it as it was at
+// the car you own and where you left it, the body, the stats
+// and how far through the introduction you are. All of it as it was at
 // the last AUTOSAVE POINT (js/autosave.js): the game is written only there,
 // never while it is played and never on the way out.
 //
@@ -62,7 +63,6 @@ export function blank() {
     car: null,                 // { kind, color, x, z, h, y?, fuel, damage, seed, parkIdx }
     stats: {},                 // js/progress.js owns the shape
     ach: {},                   // id → unix ms it was earned
-    jobs: { day: '', shift: 0, done: [], active: null },
     onb: { step: 0, done: false, tips: {} },
     // The police do not forget you over a reload: js/wanted.js's heat and the
     // noun of what it is for. Without it F5 was a free pardon.
@@ -71,12 +71,13 @@ export function blank() {
     // (and the police, per star) have not been paid yet, and loading this save
     // is what pays them. null in every other save.
     owed: null,                // { stars } or null
+    wardrobe: readWardrobe(),
     // Who the player chose to be (js/characters/appearance.js): a short code,
     // '' until the character creator has been through. Also kept in
     // localStorage, which is what free roam and co-op read; the save's copy
     // brings it back when that storage was cleared.
     look: '',
-    // Which autosave point wrote this save ('mission', 'sleep'), or '' for a
+    // Which autosave point wrote this save ('mission', 'sleep', 'clothing'), or '' for a
     // new game and for a save from before the points existed.
     point: '',
     guns: [],
@@ -126,7 +127,7 @@ function saneCar(c) {
 /** Whatever came in, a well-formed current-version state comes out. */
 export function sanitize(raw) {
   const s = obj(raw), b = blank();
-  const vit = obj(s.vitals), jobs = obj(s.jobs), onb = obj(s.onb);
+  const vit = obj(s.vitals), onb = obj(s.onb);
   const stats = {};
   for (const [k, v] of Object.entries(obj(s.stats))) {
     if (typeof v === 'number' && Number.isFinite(v)) stats[str(k, 32)] = v;
@@ -164,16 +165,12 @@ export function sanitize(raw) {
     },
     car: saneCar(s.car),
     stats, ach,
-    jobs: {
-      day: str(jobs.day, 12), shift: pos(jobs.shift, 1e6) | 0,
-      done: (Array.isArray(jobs.done) ? jobs.done : []).filter((e) => typeof e === 'string').slice(-200),
-      active: jobs.active && typeof jobs.active === 'object' ? jobs.active : null,
-    },
     onb: { step: pos(onb.step, 99) | 0, done: !!onb.done, tips },
     // 260 is wanted.js's own ceiling (HEAT_MAX): a hand-edited blob cannot bank more
     wanted: { heat: +pos(wanted.heat, 260).toFixed(1), crime: str(wanted.crime, 40) },
     owed: s.owed && typeof s.owed === 'object' && !Array.isArray(s.owed)
       ? { stars: pos(s.owed.stars, 5) | 0 } : null,
+    wardrobe: readWardrobe(s.wardrobe),
     look: sanitizeLook(s.look),
     point: isPoint(s.point) ? s.point : '',
     guns: readPurchases(s.guns),
@@ -200,18 +197,13 @@ export const MIGRATIONS = {
     v: 1, money: s.money,
     pos: Number.isFinite(s.x) && Number.isFinite(s.z) ? { x: s.x, z: s.z, h: s.heading ?? 0 } : null,
     vitals: { hp: s.hp ?? 100, armour: 0 },
-    stats: {}, jobsDone: 0,
+    stats: {},
   }),
-  // v1 to v2: hunger arrived (vitals.energy), the single job counter became the
-  // jobs record, and the introduction got its own state. A v1 player has by
-  // definition already played, so they are not walked through it again.
+  // Older players already know the controls. Skip the introduction.
   1: (s) => {
-    const { jobsDone, ...rest } = s;
     return {
-      ...rest, v: 2,
+      ...s, v: 2,
       vitals: { ...obj(s.vitals), energy: 100 },
-      stats: { ...obj(s.stats), jobsCourier: fin(jobsDone, 0) },
-      jobs: { day: '', shift: 0, done: [], active: null },
       onb: { step: 0, done: true, tips: {} },
     };
   },
@@ -318,7 +310,7 @@ export function makeStore(storage, key = SAVE_KEY) {
       const s = res.state;
       // pos: which city the save is in, so the menu's place toggle can show it
       return { money: s.money, played: s.played, savedAt: s.savedAt, car: s.car?.kind ?? null,
-        ...(s.prologue ? { prologue: s.prologue } : {}), jobs: fin(s.stats.jobsCourier, 0) + fin(s.stats.jobsTaxi, 0), pos: s.pos };
+        ...(s.prologue ? { prologue: s.prologue } : {}), pos: s.pos };
     },
   };
 }

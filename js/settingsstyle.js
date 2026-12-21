@@ -108,6 +108,8 @@ export const SETTINGS_CSS = `
   margin: 12px 0 8px;
 }
 .atc-set-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; }
+.atc-set-ultra { grid-column: 1 / -1; margin: 0 2px; padding-left: 10px;
+  border-left: 2px solid #ffb454; color: #cfe0f5; font-size: 13px; line-height: 1.45; }
 .atc-opt {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 10px 13px; border-radius: 10px; cursor: pointer;

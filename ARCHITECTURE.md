@@ -1943,10 +1943,8 @@ that the five round 8 packages build on. Read them, never re-derive them.
   counter (`shopAt`, jobplaces.foodPlaceAt, `PRICE.shop`) all read it.
   `sites()` / `siteNear()` (REST plus the exit 35 bay) tell the parking lots
   a services lorry park (`lotClass`: 'lorry', 'service', 'town').
-* **The long run and the train** (`js/haul.js`, `js/express.js`,
-  `js/expressroute.js`, `js/railstitch.js`). A 'haul' job runs between two baked depots once per
-  GAME day per direction (`gameDay`), timed by `jobmath.haulLimitS` (not the
-  town's half-hour cap). "R Pardubice – Praha" leaves Pardubice hl.n. every
+* **The train** (`js/express.js`, `js/expressroute.js`, `js/railstitch.js`).
+  "R Pardubice – Praha" leaves Pardubice hl.n. every
   game hour (a pure function of worldT and station names), calls only at
   `EXPRESS_STOPS` (`train.only`), charges `PRICE.train.ticket` on boarding,
   and N skips a rider to the next station (`train.hold`, tiles awaited, the

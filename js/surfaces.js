@@ -385,7 +385,10 @@ export function surfaceMaterial() {
   });
   mat.defines = { ...(mat.defines || {}), USE_UV: '' };
   if (MAHE) mat.defines.ATC_MAHE = 1;
-  mat.onBeforeCompile = (shader) => {
+  // Passage cutouts and the local avenue finish reuse this hook on their
+  // own materials. Keep each program's uniforms on its actual receiver.
+  mat.userData.streetSurface = true;
+  mat.onBeforeCompile = function (shader) {
     weatherGround(shader);
     streetScans(shader);
     Object.assign(shader.uniforms,trackUniforms,townUniforms);
@@ -740,7 +743,7 @@ export function surfaceMaterial() {
             normal = normalize(mat3(T, B, N) * mapN);
           }
         }`);
-    mat.userData.shader = shader;
+    this.userData.shader = shader;
   };
   // three keys its program cache on this, and two materials with different
   // injected code must not share one

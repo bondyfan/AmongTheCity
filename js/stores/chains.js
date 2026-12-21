@@ -33,7 +33,7 @@ const market = (o) => ({ kind: 'market', minA: 520, maxA: 9000, hours: [7, 21], 
 const hyper = (o) => ({ kind: 'hyper', minA: 2400, maxA: 60000, hours: [7, 22], ...o });
 const fast = (o) => ({ kind: 'fast', minA: 150, maxA: 1400, hours: [6, 24], ...o });
 // a car showroom: a glass box with cars standing in it (js/stores/showroom.js)
-const showroom = (o) => ({ kind: 'showroom', minA: 150, maxA: 6000, hours: [9, 20], ...o });
+const showroom = (o) => ({ kind: 'showroom', minA: 150, maxA: 6000, hours: [0, 24], ...o });
 
 export const CHAINS = [
   market({ id: 'lidl', re: /^lidl\b/i, label: 'Lidl',
@@ -103,7 +103,7 @@ export const CHAINS = [
     arch: { style: 'box', hF: 6.2, hB: 6.2, ceil: 3.95, glassF: 0.94, glassS: 0, glassAll: true, wall: 0xf3f3f1, base: 0x2b2d30,
       band: 0x191a1c, bandH: 1.3, frame: 0x1f2124, roof: 0x8f9498, canopy: 0x191a1c, door: 'centre', doorW: 5.2 },
     sign: { bg: 0x191a1c, fg: 0xffffff, accent: 0x54dbc9, text: SHOW_NAME, square: true, rule: 0x54dbc9 },
-    show: { slots: 3 } }),
+    show: { slots: 3, adviser: { hours: [9, 20] } } }),
 ];
 
 const BY_ID = new Map(CHAINS.map((c) => [c.id, c]));

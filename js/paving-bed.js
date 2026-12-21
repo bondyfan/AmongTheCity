@@ -1,17 +1,76 @@
-// Lay a set of disjoint paving rectangles on the triangles that will actually
-// be drawn, after the road cuts and water holes. A clipped vertex stays on the
-// plane of its parent. No independent height samples or alternative diagonals.
+// The two classifiers describe areas in 2 m and 4 m cells. Drawing their
+// rectangles literally exposes both grids, particularly along diagonal lawns.
+// Reconstruct continuous material weights and cut their contours on the
+// actual bed triangles, after the road cuts and water holes.
 import { CHUNK, LAYER_Y } from './config.js';
+import { SEAL_RES } from './sealed.js';
 
-function split(poly, axis, bound, sign) {
+const N = CHUNK / SEAL_RES;
+const clamp = i => Math.max(0, Math.min(N - 1, i));
+// Matching edge cells should produce the same contour regardless of
+// the second row of cells inside either chunk.
+const neighbour = (i, offset) => clamp(i === 0 || i === N ? i : i + offset);
+
+function coverage(patches, x0, z0) {
+  // One channel per batch (paving, setts, asphalt), plus the bare bed.
+  const outputs = [null], layers = [0], cells = new Uint8Array(N * N);
+  for (const {rect:r, layer, out} of patches) {
+    let id = outputs.indexOf(out);
+    if (id < 0) {
+      id = outputs.push(out) - 1;
+      layers.push(layer);
+    }
+    const left = (r.x0 - x0) / SEAL_RES, right = (r.x1 - x0) / SEAL_RES;
+    for (let j = (r.z0 - z0) / SEAL_RES; j < (r.z1 - z0) / SEAL_RES; j++)
+      cells.fill(id, j*N + left, j*N + right);
+  }
+
+  // At each grid intersection average the four adjacent cells, with a
+  // smaller contribution from their neighbours. Extend the edge cells so
+  // a continuous square doesn't acquire a bare border at every chunk.
+  const stride = N + 1, count = outputs.length;
+  const weights = new Uint8Array(stride * stride * count);
+  const tap = [1, 3, 3, 1];
+  for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) {
+    const k = (j*stride + i) * count;
+    for (let v = 0; v < 4; v++) {
+      const row = neighbour(j, v-2) * N;
+      for (let u = 0; u < 4; u++)
+        weights[k + cells[row + neighbour(i, u-2)]] += tap[u] * tap[v];
+    }
+  }
+
+  function sample(x, y, z) {
+    const u = Math.max(0, Math.min(N, (x-x0)/SEAL_RES));
+    const v = Math.max(0, Math.min(N, (z-z0)/SEAL_RES));
+    const i = clamp(Math.floor(u)), j = clamp(Math.floor(v));
+    const dx = u-i, dz = v-j;
+    const p = [x, y, z];
+    let best = -1;
+    for (let id = 0; id < count; id++) {
+      const a = (j*stride+i)*count + id, b = a + stride*count;
+      // Batch order varies by chunk. Break ties with the stable surface
+      // number so both sides of a seam choose the same material.
+      const w = (weights[a]*(1-dx) + weights[a+count]*dx)*(1-dz)
+        + (weights[b]*(1-dx) + weights[b+count]*dx)*dz - layers[id]*.001;
+      p.push(w);
+      if (w > best) { best = w; p.id = id; }
+    }
+    return p;
+  }
+  return { outputs, sample };
+}
+
+// Clip against w[id] >= w[other]. Interpolate the height and all weights
+// with the same t, including where three materials meet.
+function clip(poly, id, other) {
   const out = [];
-  let a = poly[poly.length - 1], da = sign * (a[axis] - bound);
+  let a = poly[poly.length-1], da = a[3+id] - a[3+other];
   for (const b of poly) {
-    const db = sign * (b[axis] - bound);
+    const db = b[3+id] - b[3+other];
     if (da * db < 0) {
-      const t = da / (da - db);
-      const v = [a[0] + (b[0]-a[0])*t, a[1] + (b[1]-a[1])*t, a[2] + (b[2]-a[2])*t];
-      v[axis] = bound;
+      const t = da / (da - db), v = [];
+      for (let k = 0; k < a.length; k++) v.push(a[k] + (b[k]-a[k])*t);
       out.push(v);
     }
     if (db >= 0) out.push(b);
@@ -20,49 +79,35 @@ function split(poly, axis, bound, sign) {
   return out;
 }
 
-// The bins are local to this generator and hold only the rectangles.
-// Cost is bounded by the base mesh and the number of edges it crosses.
+function emit(out, a, b, c) {
+  if (out) out.push(a[0],a[1],a[2], b[0],b[1],b[2], c[0],c[1],c[2]);
+}
+
+function contour(outputs, a, b, c) {
+  if (a.id === b.id && a.id === c.id) return emit(outputs[a.id], a, b, c);
+  for (let id = 1; id < outputs.length; id++) {
+    let poly = [a,b,c];
+    for (let k = 0; k < outputs.length && poly.length; k++)
+      if (id !== k) poly = clip(poly, id, k);
+    for (let i = 2; i < poly.length; i++) emit(outputs[id], poly[0], poly[i-1], poly[i]);
+  }
+}
+
 export function* pavingBed(base, ox, oz, x0, z0, patches) {
   if (!base || !patches.length) return;
-  const step = 8, n = Math.ceil(CHUNK / step);
-  const bins = new Array(n*n);
-  const bin = a => Math.max(0, Math.min(n-1, Math.floor(a/step)));
-  for (const item of patches) {
-    const {rect:r} = item;
-    for (let j=bin(r.z0-z0); j<=bin(r.z1-z0); j++)
-      for (let i=bin(r.x0-x0); i<=bin(r.x1-x0); i++) (bins[j*n+i] ??= []).push(item);
-  }
+  const { outputs, sample } = coverage(patches, x0, z0);
   const p = base.attributes.position, idx = base.index?.array;
-  const size = idx?.length ?? p.count, dy = LAYER_Y.inferred;
-  for (let k=0; k<size; k+=3) {
+  const vertices = new Array(p.count);
+  function vertex(k) {
+    const i = idx ? idx[k] : k;
+    return vertices[i] ??= sample(p.getX(i)+ox, p.getY(i)+LAYER_Y.inferred, p.getZ(i)+oz);
+  }
+  const size = idx?.length ?? p.count;
+  for (let k = 0; k < size; k += 3) {
     if (k % 768 === 0) yield;
-    const a=idx ? idx[k] : k, b=idx ? idx[k+1] : k+1, c=idx ? idx[k+2] : k+2;
-    const ax=p.getX(a)+ox, bx=p.getX(b)+ox, cx=p.getX(c)+ox;
-    const az=p.getZ(a)+oz, bz=p.getZ(b)+oz, cz=p.getZ(c)+oz;
-    const l=Math.min(ax,bx,cx), h=Math.max(ax,bx,cx), t=Math.min(az,bz,cz), u=Math.max(az,bz,cz);
+    const a = vertex(k), b = vertex(k+1), c = vertex(k+2);
     // Ignore any vertical wall or folded back face along a quay.
-    if ((bz-az)*(cx-ax)-(bx-ax)*(cz-az) <= 1e-8) continue;
-    const i0=bin(l-x0), i1=bin(h-x0), j0=bin(t-z0), j1=bin(u-z0);
-    for (let j=j0; j<=j1; j++) for (let i=i0; i<=i1; i++) {
-      const list=bins[j*n+i];
-      if (!list) continue;
-      for (const item of list) {
-        if (item.last === k) continue;
-        item.last = k;
-        const {rect:r, out} = item;
-        if (l>=r.x1 || h<=r.x0 || t>=r.z1 || u<=r.z0) continue;
-        const ay=p.getY(a)+dy, by=p.getY(b)+dy, cy=p.getY(c)+dy;
-        if (l>=r.x0 && h<=r.x1 && t>=r.z0 && u<=r.z1) {
-          out.push(ax,ay,az,bx,by,bz,cx,cy,cz);
-          continue;
-        }
-        let poly=[[ax,ay,az],[bx,by,bz],[cx,cy,cz]];
-        if (l<r.x0) poly=split(poly,0,r.x0,1);
-        if (h>r.x1 && poly.length) poly=split(poly,0,r.x1,-1);
-        if (t<r.z0 && poly.length) poly=split(poly,2,r.z0,1);
-        if (u>r.z1 && poly.length) poly=split(poly,2,r.z1,-1);
-        for (let v=2; v<poly.length; v++) out.push(...poly[0],...poly[v-1],...poly[v]);
-      }
-    }
+    if ((b[2]-a[2])*(c[0]-a[0]) - (b[0]-a[0])*(c[2]-a[2]) <= 1e-8) continue;
+    contour(outputs, a, b, c);
   }
 }

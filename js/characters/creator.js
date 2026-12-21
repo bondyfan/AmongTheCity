@@ -18,7 +18,7 @@
 import { MENU_CSS } from '../menustyle.js';
 import { CREATOR_CSS } from './creatorstyle.js';
 import { peopleReady } from './avatars.js';
-import { creatorOptions, describeLook, encodeLook, validLook, defaultLook, loadMyLook, saveMyLook, setLookFor, styleName } from './appearance.js';
+import { creatorOptions, describeLook, encodeLook, validLook, newPlayerLook, loadMyLook, saveMyLook, setLookFor, styleName } from './appearance.js';
 import { baseId } from '../identity.js';
 
 const TONES = [0xf3d2b3, 0xdba878, 0xb07a4f, 0x6e4a30];
@@ -38,7 +38,7 @@ function css(id, text) {
 
 /** The code the local player wears right now (their choice, or the default for their uid). */
 export function myLook() {
-  return validLook(loadMyLook()) ?? defaultLook(baseId());
+  return validLook(loadMyLook()) ?? newPlayerLook(baseId());
 }
 
 /** Keep a choice: storage, and the registry every body is built from. */
@@ -66,7 +66,7 @@ export async function showCreator({ code = myLook(), modal = false, commit = tru
   css('atc-creator-css', CREATOR_CSS);
 
   return new Promise((resolve) => {
-    const at = describeLook(code) ?? describeLook(defaultLook(baseId())) ?? {};
+    const at = describeLook(code) ?? describeLook(newPlayerLook(baseId())) ?? {};
     const S = { sex: at.sex ?? O.sexes[0], tone: at.tone ?? 0, style: at.style ?? 'casual', head: at.head?.id ?? null, body: at.body?.id ?? null };
 
     const root = el('div'); root.id = 'atc-creator';

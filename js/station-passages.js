@@ -3,6 +3,7 @@ import { definitions, prepare, local, worldAt, landing, floorAt, deckAt, nearest
 import { makeBelts } from './station-belts.js';
 import { kolinPassage } from './station-kolin.js';
 import { pardubiceStation } from './pardubice-station.js';
+import { garageCut } from './palac/garage-plan.js';
 
 // The underpasses of Kolín and Pardubice: what is drawn, what is walked on,
 // what holds a walker in, and the holes the stair mouths leave in the ground.
@@ -53,6 +54,7 @@ export class StationPassages {
   constructor(scene, world) {
     this.scene = scene;
     this.world = world;
+    this.parkingCut = garageCut();
     this.stations = definitions.map((d) => ({ ...prepare(d), materials: new WeakMap(), ceiling: { value: 0 } }));
   }
   nearby(x, z, reach = 95) {
@@ -110,7 +112,8 @@ export class StationPassages {
     // only the chunks a stair mouth can lie in: within reach of the underground
     const x = (cx + 0.5) * chunk,
       z = (cz + 0.5) * chunk,
-      cut = this.world.clubs?.cut,
+      ramp = this.parkingCut,
+      cut = Math.abs(x-ramp.x)<chunk/2+64 && Math.abs(z-ramp.z)<chunk/2+64 ? ramp : this.world.clubs?.cut,
       stair = cut && Math.abs(x-cut.x)<chunk/2+64 && Math.abs(z-cut.z)<chunk/2+64 ? cut : null,
       s = group && (stair ?? this.stations.find((st) => inRect(st.under, local(st, x, z).u, local(st, x, z).v, chunk * 1.5)));
     if (!s) return;

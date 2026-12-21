@@ -87,7 +87,11 @@ function sync(mesh, scene, camera) {
   let n = 0;
   for (const rec of live) {
     const {group, mesh:body} = rec, p = group.position, r = group.rotation;
-    if (group.parent !== scene || !group.visible || body.userData.far || !body.visible ||
+    // A layer with an identity transform can own walkers in world coordinates.
+    // Ignore detached layers and local poses inside vehicles and buildings.
+    const parent = group.parent;
+    if (parent !== scene && !(parent?.parent === scene && parent.visible && parent.userData.worldSpaceContacts)) continue;
+    if (!group.visible || body.userData.far || !body.visible ||
         Math.abs(r.x)>.35 || Math.abs(r.z)>.35 || n>=MAX) continue;
     const d2 = eye.distanceToSquared(p);
     if (d2 > 62*62) continue;

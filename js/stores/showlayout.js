@@ -78,7 +78,8 @@ export const headingOf = (dx, dz) => Math.atan2(-dx, -dz);
 export function showLayout(site) {
   const room = roomOf(site), { W, D, bd } = room;
   const start = Math.floor(hashK(site.key, 145) * kinds.length);
-  const slots = W >= 30 && D >= 10 ? site.chain.show.slots : Math.min(2, site.chain.show.slots);
+  const gallery = W >= 30 && D >= 15;
+  const slots = gallery ? 5 : W >= 30 && D >= 10 ? site.chain.show.slots : Math.min(2, site.chain.show.slots);
   const cars = Array.from({ length: slots }, (_, i) => kinds[(start + i) % kinds.length]);
   const fixtures = [], points = [], stands = [], staff = [];
   const fx = (t, a, b, along, len, o) => { const f = { t, a, b, along, len, ...o }; fixtures.push(f); return f; };
@@ -94,7 +95,9 @@ export function showLayout(site) {
   cars.forEach((kind, i) => {
     const C = SHOW_CARS[kind];
     if (!C) return;
-    const a = Math.min(D - C.len / 2 - 0.45, C.len / 2 + 1.2);
+    // Set the hero car back so an arriving pedestrian sees both sides.
+    const inset = gallery ? (i===0 ? 4.65 : i>2 ? 3 : 1.3) : D>=10 && i===0 ? 2.8 : 1.2;
+    const a = Math.min(D - C.len / 2 - 0.45, C.len / 2 + inset);
     if (a < C.len / 2 + 0.3) return;                   // the room is too shallow for it
     // every other car a bay further along, on alternate sides, turned a little to the gate
     const k = Math.ceil(i / 2), s = i === 0 ? 0 : (i % 2 ? side : -side);
@@ -107,12 +110,22 @@ export function showLayout(site) {
     // its card: a slim stand by the front wing, on the side away from the gate
     const sb = b + (s || -side) * (C.wid / 2 + 0.95), sa = Math.max(0.7, a - C.len / 2 + 0.6);
     if (sb > 0.4 && sb < W - 0.4) {
-      fx('stand', sa, sb, 'b', 0.4, { single: true });
+      fx('stand', sa, sb, 'b', 0.4, { single: true, yaw:0 });
       const [x, z] = room.at(sa - 0.55, sb);
       points.push({ kind: 'spec', slot, a: sa - 0.55, b: sb, x, z });
     }
   });
-  // the advisers' desk at the back, in the longest stretch of floor no car stands on
+  // A timber sample wall, paint chips and a consultation table behind
+  // the window displays. Keep the centreline and the front stands clear.
+  if (gallery) for (const sign of [-1,1]) {
+    const b = bd+sign*7.5;
+    if (b<3 || b>W-3) continue;
+    const a = Math.min(D-2,14);
+    fx('samples',a,b,'b',4.4,{single:true,yaw:0});
+    fx('table4',a-2.65,b,'b',1.2,{single:true});
+    for (const d of [-1,1]) fx('chair',a-2.65,b+d*1.03,'b',.4,{single:true,yaw:-d*Math.PI/2});
+  }
+  // Bring reception into view even on a deep workshop footprint.
   const edges = [0, ...used.sort((p, q) => p - q), W];
   let g0 = 0, g1 = 0;
   for (let i = 0; i + 1 < edges.length; i++) {
@@ -121,9 +134,11 @@ export function showLayout(site) {
   }
   if (g1 - g0 >= 2.0) {
     const len = g1 - g0 >= 3.2 ? 2.6 : 1.3, db = (g0 + g1) / 2;
-    fx('desk', D - 0.75, db, 'b', len);
-    const [x, z] = room.at(D - 1.75, db);
-    staff.push({ a: D - 1.75, b: db, x, z, role: 'adviser' });
+    const a = gallery ? 10.3 : D-.75;
+    fx('desk', a, db, 'b', len,{yaw:0});
+    const seat = gallery ? a+1 : a-1;
+    const [x, z] = room.at(seat, db);
+    staff.push({ a: seat, b: db, x, z, role: 'adviser' });
   }
   return { kind: 'showroom', room, fixtures, points, stands, staff, lane: { c: bd, b0: bd - 2.6, b1: bd + 2.6 },
     key: site.key, seed: (s) => hashK(site.key, s) };

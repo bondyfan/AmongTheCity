@@ -35,6 +35,7 @@ import { panelFront, panelPlan } from './panel-plan.js';
 import { liegeSign } from './liege/streets.js';
 import { isSelene } from './varin/site.js';
 import { isTamTam, isPotDor, POT_PORTAL } from './liege/carre-site.js';
+import { isEpee, cafeFloor, door as cafeDoor, world as cafePoint } from './epee/site.js';
 import { region } from './regions.js';
 import { INTERIOR, INTERIOR_PALETTES } from './config.js';
 import { typologyOf, roofOf, facadeRows, litOf } from './typology.js';
@@ -59,7 +60,7 @@ const pickOf = (arr, id, salt) => arr[Math.floor(rnd(id, salt) * arr.length) % a
 // to plain `yes`, but nobody calls a block of flats "Kaufland".
 const NAME_RULES = [
   [/\b(kaufland|lidl|albert|billa|penny|tesco|globus|interspar|spar|makro|norma|coop|flop)\b/i, 'supermarket'],
-  [/(hornbach|hobby|obi|baumax|bauhaus|mountfield|asko|sconto|jysk|autosalon|autocentrum)/i, 'supermarket'],
+  [/(hornbach|hobby|obi|baumax|bauhaus|mountfield|asko|sconto|jysk)/i, 'supermarket'],
   [/(nákupní|nakupni|obchodní (dům|centrum)|obchodni (dum|centrum)|galerie|arkád|arkad|palác|palac|palace|forum|fórum|atrium|\boc\b|\bod\b)/i, 'mall'],
   [/(škol|skol|gymnázi|gymnazi|univerzit|fakult|učiliš|ucilis|konzervatoř|mateřsk|matersk|internát|internat)/i, 'school'],
   [/(nemocnic|poliklinik|klinik|ordinac|zdravotn|lékařsk|lekarsk|hospic)/i, 'hospital'],
@@ -204,6 +205,7 @@ const tradeSign = (u) =>
   : /^(office|bank|post_office|school|kindergarten|library|townhall|museum|hotel)$/.test(u ?? '') ? null
   : u ? 'shop' : null;
 export function signBrandOf(f, use) {
+  if (isEpee(f)) return null;
   if (f._counter) return { label: f.n, sign: 0x17252f, trim: 0xffffff, fg: 0xffffff };
   if (isTamTam(f) || isPotDor(f)) return null; // Lettering in the Le Carré batch.
   const b = brandOf(f);
@@ -274,10 +276,10 @@ export function classify(f) {
   // Housing that OSM explicitly typed as housing keeps its use; the trade still
   // reaches the street through signBrandOf, which reads `u` on its own.
   const housing = TYPE_USE[f.t] === 'flats' || TYPE_USE[f.t] === 'house';
-  if (f._counter && !housing) use = 'office';
+  if (!housing && (f._counter || f.u === 'car' || /autosalon|autocentrum/i.test(f.n))) use = 'office';
   else if (f.u && !housing) {
     if (/^(mall|department_store)$/.test(f.u)) use = 'mall';
-    else if (/^(supermarket|hypermarket|wholesale|doityourself|hardware|furniture|car)$/.test(f.u)) use = 'supermarket';
+    else if (/^(supermarket|hypermarket|wholesale|doityourself|hardware|furniture)$/.test(f.u)) use = 'supermarket';
     else if (/^(school|college|university|kindergarten)$/.test(f.u)) use = 'school';
     else if (/^(hospital|clinic|doctors)$/.test(f.u)) use = 'hospital';
     else if (/^(hotel|hostel|guest_house)$/.test(f.u)) use = 'hotel';
@@ -425,6 +427,10 @@ export function entranceOf(f, roads, neighbours) {
     nx: out * (bz - az) / L, nz: -out * (bx - ax) / L,
     t: 0.5, w,                        // t = 0..1 centre param along the edge
   });
+  if (isEpee(f)) {
+    const [x,z]=ring[1], [a,b]=ring[2], L=Math.hypot(a-x,b-z);
+    return (f._ent={...mk(1,x,z,a,b,L,2), ...cafePoint(cafeDoor,0), t:1-cafeDoor/L});
+  }
   if (isPotDor(f)) {
     const [x,z]=ring[1], [a,b]=ring[2], L=Math.hypot(a-x,b-z);
     const t=.5-POT_PORTAL/L;
@@ -576,7 +582,7 @@ function subdivide(r, seed, salt, minSide, minArea, depth, rooms, walls, h) {
 // a lift strongly prefers a candidate with room for its shaft beside the
 // stair, landing side, so one lobby serves both doors.
 const LIFT_W = 1.9, LIFT_D = 2.1;         // výtah shaft, u × v
-function placeCore(fr, seed, sH, inside, ent, needLift) {
+function placeCore(fr, seed, sH, inside, ent, needLift, fixedV) {
   const steps = Math.max(6, Math.round(sH / I.stepRise));
   const runL = steps * I.stepGo;
   const W = I.coreW;
@@ -592,7 +598,7 @@ function placeCore(fr, seed, sH, inside, ent, needLift) {
 
   // v: hug a long wall (a stairwell is a wall thing), else straddle the centre
   const vSide = rnd(seed, 91) < 0.5 ? -1 : 1;
-  const vCand = fr.hv * 2 < W + 4 ? [-W / 2]
+  const vCand = fixedV != null ? [fixedV] : fr.hv * 2 < W + 4 ? [-W / 2]
     : [vSide > 0 ? fr.hv - 0.5 - W : -fr.hv + 0.5,
        vSide > 0 ? -fr.hv + 0.5 : fr.hv - 0.5 - W,
        -W / 2];
@@ -1137,6 +1143,11 @@ export function buildingPlan(f, roads, neighbours, ground = 0) {
 
   // the facade rows the shell is cut from (and the far mesh is painted from)
   plan.rows = facadeRows(f, use, plan.officeVar);
+  if (isEpee(f)) {
+    plan.epee = true;
+    plan.label = 'Epeé Café';
+    plan.name = plan.sign = null;
+  }
   if (isPanel(f, plan) && panelPlan(plan)) return (f._plan = plan);
 
   // Multi-storey buildings need a way up or their upper floors are a lie.
@@ -1157,8 +1168,9 @@ export function buildingPlan(f, roads, neighbours, ground = 0) {
       u: (e.x - fr.cx) * fr.ux + (e.z - fr.cz) * fr.uz,
       v: (e.x - fr.cx) * fr.vx + (e.z - fr.cz) * fr.vz,
     } : null;
+    // Keep the residential stair and lift in the deep rear wing at no. 98.
     plan.core = placeCore(fr, f._id, sH, inside, entUV,
-      use === 'flats' && storeys >= 4);       // ≥4 storeys of flats want a výtah
+      use === 'flats' && storeys >= 4, plan.epee ? -4.25 : undefined);
     if (plan.core) plan.lift = plan.core.lift ?? null;
     else {
       // Tiny lots have no room for a stair core. Keep the inaccessible
@@ -1177,7 +1189,8 @@ export function buildingPlan(f, roads, neighbours, ground = 0) {
     const floor = { y: y0 + fi * sH + (fi === 0 ? I.groundLift : 0),
       walls: [], rooms: [], open: [], rails: [], props: [] };
     let L;
-    if (use === 'mall') L = mallLayout(f, plan, fi);
+    if (plan.epee && !fi) L = cafeFloor(plan);
+    else if (use === 'mall') L = mallLayout(f, plan, fi);
     else if (openUse || (use === 'shop' && fi === 0 && storeys === 1)) L = openLayout(f, plan, fi, use);
     else if (use === 'house') L = houseLayout(f, plan, fi);
     else if (use === 'hotel' && fi === 0) L = openLayout(f, plan, fi, 'shop');   // lobby

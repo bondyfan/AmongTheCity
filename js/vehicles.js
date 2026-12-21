@@ -1828,6 +1828,7 @@ function polePass(car, world) {
 // contact, not a force field.
 const _wallOpts = { y: 0 };
 function wallPass(car, world) {
+  _wallOpts.profile = kindOf(car.kind); // overhead clearance at the Palác entrance
   _wallOpts.waterEntry = car.seats?.[0]?.inCar === car;
   const h = car.heading;
   const fx = -Math.sin(h), fz = -Math.cos(h);

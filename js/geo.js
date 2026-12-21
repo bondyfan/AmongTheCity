@@ -1,3 +1,6 @@
+import { carParcel, openDriveway } from './stores/showgates.js';
+import { makeSite } from './stores/site.js';
+import { chainById } from './stores/chains.js';
 import { markShowroom, markSalesPoint } from './stores/showplaces.js';
 import { clubFootprint } from './clubs/plan.js';
 import { noteMiniRing, miniRingGrade } from './mini-roundabout.js';
@@ -31,7 +34,7 @@ import { servicesInto } from './d11services.js';
 import { CHUNK, BRIDGE_Y, BRIDGE_RAMP } from './config.js';
 import { junctionOutline, indexBays, computeVerge, finishJunction, roadRank } from './streets.js';
 import { bayAt, WALK_W } from './streets.js';
-import { stitchStructures, stitchStructuresSteps, deckNodeLevel } from './underpass.js';
+import { stitchStructures, stitchStructuresSteps, deckNodeLevel, ROAD_OVER_ROAD } from './underpass.js';
 import { releaseStructures } from './underpassrelease.js';
 import { workTurn as workTurnOn, queueJob as queueJobOn, guarded, addAllSteps, compactSteps, RELEASE_STATS } from './tilework.js';
 import { onQuay } from './quayedge.js';
@@ -1249,12 +1252,7 @@ export function bridgeDeckHeight(way, dist, terrain) {
     // fixed ends, with its ground and crossing clearance floors. Climbing
     // the full difference in the last two fifths made a near-vertical wall.
     const steepBanks = way.d && way._ap0 && way._ap1 && Math.abs(end - start) > 0.12 * total;
-    if (!foot && (deck > Math.max(start, end) + 0.3 || steepBanks)) {
-      const L = way._len ?? polylineLength(way.p);
-      way._chain = { total: L, members: [way], headWay: way, headEnd: 0, tailWay: way, tailEnd: way.p.length - 1 };
-      way._chainOff = 0; way._chainRev = false;
-      return bridgeDeckHeight(way, dist, terrain);
-    }
+    const needsGrade = deck > Math.max(start, end) + 0.3 || steepBanks;
     const rampFor = (rise) => (foot
       ? Math.min(total * 0.3, Math.max(3, Math.abs(rise) / 0.5))
       : Math.min(total * 0.4, Math.max(BRIDGE_RAMP, Math.abs(rise) / BRIDGE_GRADE)));
@@ -1273,6 +1271,15 @@ export function bridgeDeckHeight(way, dist, terrain) {
     // grades the approaches arrive with, where nothing under it asks for more.
     else if (!foot && deck <= Math.max(start, end) + 0.01 && Math.abs(end - start) > 0.05
       && Math.abs(end - start) / BRIDGE_GRADE > total * 0.4 && Math.abs(end - start) <= 0.12 * total) profile.whole = true;
+    // Stitching can dissolve a single-span chain. A high bank alone does
+    // not guarantee headroom: the grade can already be several metres
+    // lower where it crosses a street (Kyjevská over Kapitána Jaroše).
+    if (!foot && (needsGrade || (way.d && need !== null &&
+        crossCones(way, terrain).some(c => spanHeight(profile, total, c.s) < c.y - 0.01)))) {
+      way._chain = { total, members: [way], headWay: way, headEnd: 0, tailWay: way, tailEnd: way.p.length - 1 };
+      way._chainOff = 0; way._chainRev = false;
+      return bridgeDeckHeight(way, dist, terrain);
+    }
     // Terrain answers 0 while a height tile is still on the way. Remember the
     // profile only after both approaches are authoritative; the arriving tile
     // then rebuilds the chunk and gets a fresh, correct level.
@@ -1283,7 +1290,10 @@ export function bridgeDeckHeight(way, dist, terrain) {
     if (!profile.ready) terrain.missed = true;
   }
 
-  const d = Math.max(0, Math.min(total, dist));
+  return spanHeight(profile, total, Math.max(0, Math.min(total, dist)));
+}
+
+function spanHeight(profile, total, d) {
   if (profile.linear) return profile.start + (profile.end - profile.start) * (d / total);
   if (profile.whole) return hermite(profile.start, profile.m0 ?? 0, profile.end, profile.m1 ?? 0, total, d);
   // The ramps are cubic (Hermite): they leave the bank on the grade the
@@ -1989,9 +1999,11 @@ export function clusterDeckY(cl, x, z, terrain) {
 // electrified track), 4.5 m over a road is the signed minimum.
 // A path is not a road: demanding 4.5 m over a footway turned a five-metre
 // flight of steps that happens to cross one into a bridge on a 4.5 m bank.
-const CLEAR_RAIL = 5.6, CLEAR_ROAD = 4.5, CLEAR_FOOT = 2.6;
+const CLEAR_RAIL = 5.6, CLEAR_FOOT = 2.6;
 const FOOT_TYPES = new Set(['footway', 'cycleway', 'path', 'steps', 'pedestrian', 'track']);
-const clearanceOver = (f) => (FOOT_TYPES.has(f.t) ? CLEAR_FOOT : CLEAR_ROAD);
+// Include the road deck and its girders, just as a lowered street does
+// in underpass.js. Headroom is measured to the underside.
+const clearanceOver = (f) => (FOOT_TYPES.has(f.t) ? CLEAR_FOOT : ROAD_OVER_ROAD);
 
 /** Where two segments cross, or null. Endpoints touching does not count. */
 function segCross(ax, az, bx, bz, cx, cz, dx, dz) {
@@ -2002,6 +2014,21 @@ function segCross(ax, az, bx, bz, cx, cz, dx, dz) {
   const u = ((cx - ax) * rz - (cz - az) * rx) / den;
   if (t <= 0.001 || t >= 0.999 || u <= 0.001 || u >= 0.999) return null;
   return [ax + rx * t, az + rz * t];
+}
+
+// A raised roundabout can cross two carriageways on the same bank.
+// The terrain beside the lower lanes can already include embankment
+// fill. Reserve deck depth once above the pair, with at least 4.5 m
+// of headroom over the higher sample.
+function crossingHeight(way, c, terrain) {
+  const ground = terrain.heightAt(c.x, c.z);
+  if (!way.rb || c.clear !== ROAD_OVER_ROAD) return ground + c.clear;
+  let lower = ground;
+  for (const other of way._cross) {
+    if (other !== c && other.clear === c.clear && Math.hypot(c.x - other.x, c.z - other.z) < 18)
+      lower = Math.min(lower, terrain.heightAt(other.x, other.z));
+  }
+  return Math.max(ground + 4.5, lower + ROAD_OVER_ROAD);
 }
 
 export function indexBridgeCrossings(roads, rails) {
@@ -2164,7 +2191,7 @@ export function crossCones(way, terrain) {
       }
       const mLen = m._len ?? polylineLength(m.p);
       const local = ch ? (m._chainRev ? mLen - sAt : sAt) : sAt;
-      out.push({ s: (ch ? m._chainOff : 0) + local, y: terrain.heightAt(c.x, c.z) + c.clear, x: c.x, z: c.z });
+      out.push({ s: (ch ? m._chainOff : 0) + local, y: crossingHeight(m, c, terrain), x: c.x, z: c.z });
     }
   }
   return out;
@@ -2185,7 +2212,7 @@ export function bridgeClearance(way, terrain) {
   if (!way?._cross || !terrain) return null;
   let need = null;
   for (const c of way._cross) {
-    const y = terrain.heightAt(c.x, c.z) + c.clear;
+    const y = crossingHeight(way, c, terrain);
     if (need === null || y > need) need = y;
   }
   return need;
@@ -2654,12 +2681,16 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   const stamp = (list) => { for (const f of list ?? []) f._id = ++next; return list ?? []; };
   const stage = new Map();
   let landJ = null;            // indexJunctions' landing half, run when the roads land
-  const buildings = stamp(data.buildings);
+  const buildings = stamp(data.buildings).filter(b => !carParcel(b));
+  const driveways = [];
   // Open canopies at the two station entrances are mapped as roof outlines
   // without min_height. Keep their cover overhead and the doors beneath clear.
   for (const b of buildings) {
     if (b.n === 'Bio market' || b.n === 'Žlutý pes') clubFootprint(b);
-    if (b.u === 'car') markShowroom(b);
+    if (b.u === 'car') {
+      markShowroom(b);
+      if (b._sf != null) driveways.push(makeSite(b,chainById('autosalon'),b._sf));
+    }
     if (b.t !== 'roof' || b.y || !b.o?.length) continue;
     const [x,z] = b.o[0];
     if (Math.hypot(x+38850,z-739)<125 || Math.hypot(x-16,z+70)<130) b.y = Math.max(2.8,b.h-0.4);
@@ -2760,7 +2791,8 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   const venues = (data.venues ?? []).map((v) => ({ p: [v.p], t: v.t, n: v.n, b: v.b, _id: ++next }));
   yield* bucketizeSteps(stage, venues, 'venues', touched);
   // fences and walls are POLYLINES: one owner chunk per line, like a road
-  const barriers = stamp(data.barriers);
+  let barriers = stamp(data.barriers);
+  for (const site of driveways) barriers = openDriveway(barriers, site);
   yield* bucketizeSteps(stage, barriers, 'barriers', touched);
   // Assign any extra OSM point ids last so existing ids stay stable.
   if (data.playPoints?.length) {

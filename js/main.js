@@ -30,6 +30,8 @@ import { makeCitizen } from './citizen.js';
 import './stores/crowd.js';
 import './stores/eating.js';
 import './stores/showroom.js';
+import { openCloset, winterStep, warmShop } from './characters/winter.js';
+import { enterBoutique, shopping, shopFrame } from './stores/boutique.js';
 import { climate, sampleClimate } from './climate.js';
 import { climateTimeMs, worldT } from './worldclock.js';
 import { CityWorld } from './city.js';
@@ -48,6 +50,9 @@ import { updateStreetLight } from './street-light.js';
 import { updateFrontages } from './miru-reflections.js';
 import { trackSteps, updateMist } from './miru-weather.js';
 import { updateMiru, miruLight } from './miru-material.js';
+import { MiruUltra } from './miru-ultra.js';
+import { WorldUltra } from './world-ultra.js';
+import { BrozanskaUltra } from './brozanska-ultra.js';
 import { makeSky, updateSky, todClock, EXPOSURE_DAY } from './sky.js';
 import { Minimap } from './minimap.js';
 import { initAudio, audioGraph, handCue, warmSounds, sfx, sfxOr, sfxAt, setListener, setVolume,
@@ -150,10 +155,11 @@ import { Cyclists } from './cyclists.js';
 import { inKerbStall } from './kerbparking.js';
 import { parkSpots } from './parkspot.js';
 import { FreeCar } from './freecar.js';
-import { admission } from './multiplayer.js';
+import { admission, restoreAccount } from './multiplayer.js';
+import { isDevMode, onDevModeChange } from './devaccess.js';
 import { installDayVote } from './dayvote.js';
 import { localUid, strHash, baseId, setOnlineUid } from './identity.js';
-import { hash32 } from './jobgen.js';
+import { hash32 } from './seeded.js';
 import { makeGhostCars } from './netvehicles.js';
 import { StreetRoom } from './streetroom.js';
 import { peersNear, ROOM_PARK_TOD } from './roomview.js';
@@ -171,7 +177,7 @@ import { RoomPvp } from './room-pvp.js';
 import { CarHandoff, driving } from './netcarhandoff.js';
 import { makeNetCrew } from './netcrew.js';
 import { makeNetUI } from './netui.js';
-// jobs, ownership, stats, the save: the whole gameplay layer hangs off this one
+// ownership, stats, the save: the whole gameplay layer hangs off this one
 // module (js/career.js lists the hooks main.js calls, and why there are so few)
 import * as career from './career.js';
 import { meetVasek } from './prologue-parking.js';
@@ -219,6 +225,8 @@ renderer.toneMappingExposure = EXPOSURE_DAY;   // sky.js drives it from here on 
 $id('game').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
+const miruDetails = new MiruUltra(), brozanskaDetails = new BrozanskaUltra();
+const localDetails = [new WorldUltra(miruDetails, brozanskaDetails), miruDetails, brozanskaDetails];
 // the world origin never moves, and hidden subtrees are not multiplied out
 // every frame: js/scenegraph.js (9 ms of a Prague frame, measured)
 installSceneGraphPolicy(scene);
@@ -324,7 +332,7 @@ async function journeyFactory() {
 // was until the part's own end.
 async function startCampaign(part) {
   // (not in handcuffs either: the arrest steps back to the last save, and would
-  // take the replay's money, tickets and jobs back with it a moment before it starts)
+  // take the replay's money and tickets back with it a moment before it starts)
   if (game.mode !== 'play' || net || storyOver || arrest || journey || meeting || heist || vitals.down()) return false;
   if (!career.canStart(part)) return false;
   if (game.heli || game.jet) { ui_hint('Nejdřív přistaň a vystup'); return false; }
@@ -824,6 +832,7 @@ function updateCamera(dt) {
     armTravel = travelView.select(player, waterPlay, !!trains?.riding && !walkingFrame);
     if (armTravel) camYaw = travelView.frame(camera, player, camYaw, camPitch);
     else home.frame(camera, player, dt, camYaw, world.clubs?.look(player,camYaw,camPitch) ?? camPitch);
+    if (home && world.interiors.epee?.seated) camera.position.y -= world.interiors.epee.drop;
     camInit = false;
     applyLens(dt, 75, .075);
     return;
@@ -979,12 +988,14 @@ function updateCamera(dt) {
   // (a car is only ever under a store's roof in a showroom, and is looked at from inside it too)
   const inShop = !flying && !!world.stores?.covered(tx, tz);
   const inTerminal = !flying && !game.car && !!world.airport?.covered(tx, tz);
-  const indoors = enclosed || inShop || inTerminal || (!flying && !game.car && (!!world.interiors?.modelAt(tx, tz) || !!world.stationPassages?.covered(tx, tz)));
-  if (indoors) dist = Math.min(dist, enclosed ? 0.85 : 3.4);
+  const parking = !flying && world.interiors?.palac?.garageView(tx,tz,game.car?.y ?? player.y);
+  const indoors = parking || enclosed || inShop || inTerminal || (!flying && !game.car && (!!world.interiors?.modelAt(tx, tz) || !!world.stationPassages?.covered(tx, tz)));
+  if (indoors) dist = Math.min(dist, parking && game.car ? 6.4 : enclosed ? 0.85 : 3.4);
   const flat = Math.cos(pitch) * dist;
   let px = tx + Math.sin(camYaw) * flat;
   let pz = tz + Math.cos(camYaw) * flat;
   let py = ty + height * (indoors ? 0.25 : 1) * hk + Math.sin(pitch) * dist;
+  if (parking) py = world.interiors.palac.cameraY(px,pz,py,game.car?.y ?? player.y);
   if (home?.inside) py = underEntrance(home.house, px, py, pz);
   // under a station canopy the lens stays under it too (js/station-passages.js lid)
   if (indoors && !enclosed) {
@@ -1011,7 +1022,7 @@ function updateCamera(dt) {
   // (in a chain store the walls are the store's own: js/stores/world.js outside)
   const camHit = (x, y, z, pad) => world.interiors?.occupied(x, y, z, pad) || (inShop && world.stores.outside(tx, tz, x, z))
     || (inTerminal && world.airport.outside(tx, tz, x, z));
-  if (home?.inside || (indoors && world.interiors?.palac?.covered(tx,tz))) {
+  if (parking || home?.inside || (indoors && world.interiors?.palac?.covered(tx,tz))) {
     const delta = new THREE.Vector3(px-tx,py-ty,pz-tz);
     const length = delta.length();
     const wall = world.interiors.traceImpact({x:tx,y:ty,z:tz}, delta.normalize(), length+.16);
@@ -1056,6 +1067,7 @@ function updateCamera(dt) {
   // other half of the zoom-pop. The camera pays a hitch back over the next
   // few frames instead of all at once.
   camSmooth.lerp(want, Math.min(1, Math.min(dt, 0.045) * 9));
+  if (parking) camSmooth.y = world.interiors.palac.cameraY(camSmooth.x,camSmooth.z,camSmooth.y,game.car?.y ?? player.y);
   if (home?.inside) camSmooth.y = underEntrance(home.house, camSmooth.x, camSmooth.y, camSmooth.z);
   if (!flying && !indoors) camSmooth.y = underBridgeY(world, tx, ty, tz, camSmooth);
   camera.position.copy(camSmooth);
@@ -1549,6 +1561,17 @@ function showPhone(screen) {
   input.cancelCombat();
   phone.show(screen);
 }
+function showCloset() {
+  if (game.mode==='play' && !fistsBusy() && !phone?.isOpen && !dealer?.open && !fistsTaken() && !visiting() && !spaceflight?.active)
+    openCloset(player,world,input,(msg,type)=>ui.toast(msg,type));
+}
+function enterClothingStore() {
+  return handsFree() && !phone?.isOpen && !dealer?.open && !visiting() && !spaceflight?.active &&
+    enterBoutique(player,world,input,renderer,(msg,type)=>ui.toast(msg,type),warmShop);
+}
+window.addEventListener('atc:clothing-door',enterClothingStore);
+input.onKey('KeyY',showCloset);
+window.addEventListener('atc:closet',showCloset);
 input.onKey('KeyL', () => showPhone(ticketScreen));
 input.onKey('KeyP', () => showPhone(dealer?.screen));
 input.onKey('KeyN', () => {
@@ -1598,6 +1621,7 @@ input.onKey('KeyE', () => {
   if (journey?.use()) return;
   if (meeting?.use(player)) return;
   if (heist?.use()) return;
+  if (enterClothingStore()) return;
   if (handsFree() && dealer?.use()) return;
   if (handsFree() && traders?.talk()) return;
   if (spaceflight && handsFree() && spaceflight.board()) return;
@@ -1611,6 +1635,7 @@ input.onKey('KeyE', () => {
   if (!game.car && !player.inCar && world.clubs?.inside(player.pos.x,player.pos.z,player.y)) return;
   // a shelf, a till, a kiosk, a seat: whatever the store the player is in offers
   if (world.stores?.use({ car: game.car, onFoot: !game.car && !player.inCar })) return;
+  if (!game.car && world.interiors?.epee?.use(player)) return;
   if (panelAction('use')) return;
   if (!game.car && !player.inCar && !game.heli && !game.jet && world.interiors?.palac?.use(player)) return;
   if (canTakeBike() && bikes.use()) return;
@@ -2604,10 +2629,11 @@ const _watchers = [];
 const streetRoom = new StreetRoom();
 // (`y`: the height they stand at. The traffic of another level, the street
 // under the bridge you are on, does not brake for you: js/levelsep.js.)
-function pushActor(x, z, half, y) {
+function pushActor(x, z, half, y, footId = null) {
   if (!Number.isFinite(x) || !Number.isFinite(z)) return;
   const a = _actorPool[_actors.length] ??= { x: 0, z: 0, half: 0, y: NaN };
   a.x = x; a.z = z; a.half = half; a.y = Number.isFinite(y) ? y : NaN;
+  a.footId = footId;
   _actors.push(a);
 }
 function updateActors() {
@@ -2622,7 +2648,7 @@ function updateActors() {
   // whole flight path. Fliers are not on the road; nobody's are.
   const flying = !!(game.heli || game.jet || player.inCar?.airborne);
   if (game.car) pushActor(game.car.x, game.car.z, 3.9, game.car.y);
-  else if (!flying) pushActor(player.pos.x, player.pos.z, 2.3, player.y);
+  else if (!flying) pushActor(player.pos.x, player.pos.z, 2.3, player.y, net?.uid ?? 'me');
   if (!net) return _actors;
   for (const [uid, r] of net.remotes) {
     const p = ghosts?.pose(uid);
@@ -2639,7 +2665,8 @@ function updateActors() {
     if (vk === 'heli' || vk === 'jet') continue;
     if (p && !p.riding) {
       if (p.kind !== 'heli') pushActor(p.x, p.z, 3.9, p.y);
-    } else if (!p) pushActor(r.x, r.z, 2.3, r.y);
+    } else if (!p && !vk) pushActor(r.x, r.z, 2.3, r.y, uid);
+    else if (!p) pushActor(r.x, r.z, 3.9, r.y);
   }
   return _actors;
 }
@@ -2651,10 +2678,12 @@ function updateActors() {
 // only exist near the player anyway, so a farther obstacle brakes nobody).
 function updateBlockers() {
   _blockers.length = 0;
+  _parkedHulls.length = 0;
   const px = player.pos.x, pz = player.pos.z;
   for (const c of parked) {
     const dx = c.x - px, dz = c.z - pz;
     if (dx * dx + dz * dz > 400 * 400) continue;
+    _parkedHulls.push(c);
     if (inKerbStall(c)) continue;   // at the kerb, out of the lane: traffic steers round (traffic.kerbOf)
     _blockers.push({ x: c.x, z: c.z, half: (c.len ?? 4.4) / 2 + 0.35, y: c.y });
   }
@@ -2662,7 +2691,7 @@ function updateBlockers() {
   if (police) for (const b of police.blockers) _blockers.push(b);   // a stopped unit, officers on foot
   return _blockers;
 }
-const _blockers = [];
+const _blockers = [], _parkedHulls = [];
 const _hulls = [];
 
 // ---------- horizon: how far the world is built, and where the haze sits ----
@@ -2814,12 +2843,10 @@ function updateHorizon(dt) {
   }
 }
 
-// ---------- dev tools (?devmode) ----------
-// Loaded lazily and only when the URL asks, so a normal session never pays for
-// it and a missing file can never take the boot down.
+// ---------- dev tools ----------
 async function initDev() {
   try {
-    const { initDevMode, isDevMode } = await import('./devmode.js');
+    const { initDevMode } = await import('./devmode.js');
     if (!isDevMode()) return;
     const actions = {
       teleport(p) {
@@ -2946,6 +2973,7 @@ async function initDev() {
       const [tx2, tz2, th2] = tpArg.split(',').map(Number);
       if (Number.isFinite(tx2) && Number.isFinite(tz2)) {
         const t = setInterval(() => {
+          if (!isDevMode()) return clearInterval(t);
           if (!world || !player || game.mode !== 'play') return;
           clearInterval(t);
           if (career.multiplayerKey() && career.startPoint().saved) return;
@@ -3343,7 +3371,7 @@ function updateHud(dt) {
       }
       if (!clubHint) career.footHint(hint, inside ? null : car);   // E at a food counter, B at a car
       // a chain store has the last word on what E does at its shelves and tills
-      const shopHint = !clubHint && world?.stores?.hint();
+      const shopHint = !clubHint && (world?.stores?.hint() || world?.interiors?.epee?.hint(player));
       if (shopHint) { hint.innerHTML = shopHint; hint.classList.remove('hidden'); }
       // a handle you have already tried says so instead of offering it again
       if (car && !inside && car._lockTried && isLocked(car) && parked.includes(car))
@@ -3561,6 +3589,7 @@ function refreshClimate() {
 }
 
 function applySettings(s, key) {
+  if (s.preset !== 'ultra') for (const local of localDetails) local.dispose();
   if (key === 'season' || key === 'weather') { refreshClimate(); return; }
   // cheap, always-safe knobs first
   setVolume(s.volume ?? 0.8);
@@ -3689,9 +3718,9 @@ async function boot() {
     }
   }
   // (?devmode&stores=off: every chain store is the generic building it was, for a before and after)
-  if (/(^|[?&])devmode(=|&|$)/.test(location.search) && /[?&]stores=off(&|$)/.test(location.search)) STORES.on = false;
+  if (isDevMode() && /[?&]stores=off(&|$)/.test(location.search)) STORES.on = false;
   // (?devmode&signs=plain: the chains' names in type instead of their drawn marks, to compare)
-  if (/(^|[?&])devmode(=|&|$)/.test(location.search) && /[?&]signs=plain(&|$)/.test(location.search)) SIGN_STYLE.logos = 'plain';
+  if (isDevMode() && /[?&]signs=plain(&|$)/.test(location.search)) SIGN_STYLE.logos = 'plain';
   setStoreCity(city);
   world = new CityWorld(scene, city);
   career.restoreBuildings(world);
@@ -4091,7 +4120,7 @@ async function boot() {
     parkingLots.moved=roomCars.moved;
     world.roomImpact=(driver,c)=>{ if (driver===game.car) roomCars.impact(c); };
     footCombat.emit=ev=>CityNetWS.sendEvent(ev);
-    footCombat.pvp=new RoomPvp(net,footCombat,vitals,()=>game.mode==='play' && !visiting() &&
+    footCombat.pvp=new RoomPvp(net,footCombat,vitals,()=>game.mode==='play' && !visiting() && !shopping() &&
       !spaceflight?.active && !flightNow()?.cabinBusy && !trains?.riding && !storyOver);
     footCombat.sharedDamage=(c,pane)=>roomCars.damage(c,pane);
   }
@@ -4353,8 +4382,13 @@ function tick(src) {
   }
   try {
     const elapsed = clock.getDelta();
-    if (game.mode !== 'play' || spaceflight?.active || visiting()) traders?.close();
+    if (game.mode !== 'play' || spaceflight?.active || visiting() || shopping()) traders?.close();
     let remaining = Math.min(elapsed, fromInterval ? 1.0 : 0.05);
+    if (shopping()) {
+      if (net) updatePeers(remaining);
+      if (!fromInterval && !document.hidden) shopFrame(Math.min(elapsed, .1));
+      return;
+    }
     if (spaceflight?.active) {
       // Keep the walkable position for saves and peers. Flight has its own metre frame.
       if (net) updatePeers(remaining);
@@ -4389,6 +4423,13 @@ function tick(src) {
     // God rays ride the same pass at dawn and dusk.
     const gs = getSettings();
     display.frame(game.mode === 'play' && !document.hidden ? src : null, gs.showFps);
+    if (gs.preset === 'ultra' && game.mode === 'play' && !fromInterval && !document.hidden) {
+      const frame = {
+        scene, world, player, camera, sky, renderer, peds, trees, grass, traffic, game, settings: gs, climate,
+        dt: Math.min(elapsed, .05), now: performance.now(),
+      };
+      for (const local of localDetails) local.update(frame);
+    }
     // motion blur lives in the composite pass, so it needs the post path up —
     // without it in this test, switching bloom AND rays off silently killed the
     // blur too, with the toggle still reading "on"
@@ -4638,7 +4679,7 @@ function stepGame(dt) {
     bikes.move(dt, input);
   } else if (!journey?.posePlayer(dt) && !meeting?.posePlayer?.(dt) && !heist?.posePlayer(dt) && !trains?.posePlayer(dt)
       && !flightNow()?.posePlayer(dt, input)) {
-    if (!world.stores?.posePlayer(dt, player)) {
+    if (!world.stores?.posePlayer(dt, player) && !world.interiors?.epee?.pose(dt, player)) {
       walkingFrame = true;
       player.update(dt, { input, camYaw, world });
       if (!fistsTaken() && waterPlay.walkIn()) walkingFrame = false;
@@ -4727,6 +4768,8 @@ function stepGame(dt) {
     if (cyclists) cyclists.street = streetRoom;
   }
   traffic.blockers = updateBlockers();
+  traffic.parkedHulls = _parkedHulls;
+  traffic.people = peds?.peds;
   cyclists?.blockInto(traffic.blockers);   // riders out in a lane are hulls the traffic waits behind
   cityLife?.trams?.blockInto(traffic.blockers);   // …and so is a tram, on its rail or in the street (js/tramyield.js)
   traffic.update(dt, player.pos, game.car);
@@ -4861,6 +4904,7 @@ function stepGame(dt) {
   const sheltered = (climate.rain + climate.flakes > .01) && (
     journey?.aboard || trains?.riding || flightNow()?.aboard
     || world.stationPassages?.inside(eye.x, eye.z, eye.y)
+    || world.interiors?.palac?.garageView(eye.x,eye.z,game.car?.y ?? player.y) && world.interiors.palac.covered(eye.x,eye.z)
     || world.clubs?.inside(player.pos.x,player.pos.z,player.y)
     || (!airFlier() && (world.stores?.covered(eye.x, eye.z) || world.airport?.covered(eye.x, eye.z))));
   trackSteps(player, !waterPlay.active && !player.bike && !game.car && !game.heli && !game.jet && !trains?.riding && !sheltered, sky.time);
@@ -4919,6 +4963,8 @@ function stepGame(dt) {
   if (game.car?.ignition === 'running') fuel.burn(game.car, dt);
   pumpStep(dt);
   career.update(dt);
+  winterStep(dt,player,world,game.mode!=='play' || fistsBusy() || fistsTaken() || phone?.isOpen || dealer?.open,
+    game.car || player.inCar || game.heli || game.jet || trains?.riding || flightNow()?.aboard || journey?.aboard);
   // Wait until the garage has restored any purchased car before choosing a bay.
   if (freeCar?.pending && !vitals.down()) {
     const car = freeCar.update(dt);
@@ -5258,7 +5304,9 @@ async function start() {
     if (net && world) refreshClimate();
   }, message => ui?.toast(message, 'info'));
   initSettings(applySettings, proposeDay);
-  initDev();                 // ?devmode only — attaches to that panel
+  onDevModeChange(enabled => { if (enabled) initDev(); });
+  if (isDevMode()) initDev();
+  restoreAccount();
   // Begin from the local clock while the menu is open. Multiplayer replaces
   // this with the server epoch; single player is phased to 06:00 below.
   setEpoch(null);
@@ -5269,7 +5317,7 @@ async function start() {
   // (?devmode&people=dummy puts the crash-test figures of js/characters/dummy.js
   // in its place: the whole path, creator to crowd, without one downloaded file)
   // …and ?devmode&people=off leaves the bank out, for a before and after on one machine in one hour
-  const devPeople = /(^|[?&])devmode(=|&|$)/.test(location.search) ? /[?&]people=(dummy|off)(&|$)/.exec(location.search)?.[1] : null;
+  const devPeople = isDevMode() ? /[?&]people=(dummy|off)(&|$)/.exec(location.search)?.[1] : null;
   if (devPeople === 'dummy') (await import('./characters/dummy.js')).installDummies({ many: true });
   else if (devPeople !== 'off') loadPeople();
   const music = $id('loading-music');
@@ -5498,7 +5546,7 @@ window.__atc = {
 };
 
 // ---------- the gameplay layer's view of the game ----------
-// js/career.js (jobs, the owned car, stats, the save) gets the live objects
+// js/career.js (the owned car, stats, the save) gets the live objects
 // through this and through nothing else: getters, because half of them are
 // `let`s that are null until boot() has built them, and a snapshot taken at
 // attach time would hold the nulls forever.

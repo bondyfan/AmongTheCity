@@ -1,4 +1,4 @@
-// ---- Job places: the named world, as jobs see it ----
+// ---- Named places for food and the introduction ----
 // Reads the city data the tiles already carry and answers three questions:
 //
 //   collectPlaces   every NAMED place around a point (venue points, named
@@ -7,16 +7,13 @@
 //                   nearest point on a drivable road, and that road's name
 //   foodPlaceAt     is the player standing at somewhere that sells food
 //
-// No three.js and no DOM: it only walks `city` (js/geo.js), so the generator
-// in js/jobgen.js stays pure and this file can be exercised with a hand-built
-// chunk index (tests/jobplaces.test.mjs).
-//
 // NOTHING IS INVENTED HERE. A place is offered only if the map names it, and
 // its "address" is the name of the real street its stop point lies on.
 
 import { CHUNK } from './config.js';
 import { shopAt } from './pumps.js';
 import { pumpBrand } from './prices.js';
+import { isEpee, atCounter } from './epee/site.js';
 
 const key = (cx, cz) => cx + ',' + cz;
 
@@ -42,7 +39,7 @@ function place(type, name, x, z) {
 
 /**
  * Every named place within `radius` of (x, z). Walks the flat per-city arrays
- * once: this runs when the board is opened, not per frame, and a few tens of
+ * once when looking for a destination. A few tens of
  * thousands of distance tests are a millisecond.
  */
 export function collectPlaces(city, x, z, radius) {
@@ -70,7 +67,7 @@ export function collectPlaces(city, x, z, radius) {
   return out;
 }
 
-// A road a job may end on: drivable, at ground level, and not a slip road
+// A road suitable for a stop: drivable, at ground level, and not a slip road
 // where stopping would be the last thing you did.
 function stoppable(r) {
   if (r.d !== 1 || !r.p || r.p.length < 2 || r.br) return false;
@@ -117,71 +114,22 @@ export function resolveStop(city, p) {
     }
   }
   if (!bRoad || best > STOP_R) return null;
-  const k = kerbSide(city, bRoad, bx, bz, bex, bez, p.x, p.z);
-  return { x: k.x, z: k.z, wx: k.wx, wz: k.wz, street: bRoad.n ?? (nameD < 140 ? name : null) };
+  const k = kerbSide(bRoad, bx, bz, bex, bez, p.x, p.z);
+  return { x: k.x, z: k.z, street: bRoad.n ?? (nameD < 140 ? name : null) };
 }
 
 // ---- pull in to the kerb ----------------------------------------------------
-// A stop used to be the point on the road's CENTRELINE nearest the place. A
-// car that stops there stands astride both lanes with the traffic coming at it
-// from either side (the taxi pick-up where the AI rammed the player's van), and
-// "the kerb beside it" was measured towards the place and "never past it", so
-// where the map's point for a shop lies on the asphalt the fare stood on the
-// asphalt too. Now the car stops IN THE LANE AGAINST THE KERB on the place's
-// side, and the fare stands behind that kerb, on the pavement, and on nobody
-// else's carriageway either.
+// Place the car in the lane beside the destination, clear of oncoming traffic.
 const KERB_IN = 1.25;              // m from the carriageway edge to the stopped car's centreline
 const SIDE_MAX = 4.5;              // m off the centreline at most (under SNAP_MIN: the GPS line still ends at the stop)
-const FARE_OUT = [1.3, 2.4, 3.6];  // m behind the carriageway edge the fare stands, nearest first
-const FARE_ALONG = [0, 3.5, -3.5, 7, -7];   // m along the kerb from the car, tried in this order
-
-/** Is (x, z) on the asphalt of a drivable way other than `own`? */
-function onCarriageway(city, x, z, own) {
-  const idx = city?.chunkIndex;
-  if (!idx) return false;
-  const cell = idx.get(key(Math.floor(x / CHUNK), Math.floor(z / CHUNK)));
-  for (const r of cell?.roads ?? []) {
-    if (r === own || r.d !== 1 || r.br || !r.p) continue;
-    const reach = (r.w ?? 6) / 2 + 0.4;
-    for (let i = 1; i < r.p.length; i++) {
-      const x1 = r.p[i - 1][0], z1 = r.p[i - 1][1], ex = r.p[i][0] - x1, ez = r.p[i][1] - z1;
-      const L = ex * ex + ez * ez;
-      let t = L ? ((x - x1) * ex + (z - z1) * ez) / L : 0;
-      t = t < 0 ? 0 : t > 1 ? 1 : t;
-      if (Math.hypot(x1 + t * ex - x, z1 + t * ez - z) < reach) return true;
-    }
-  }
-  return false;
-}
-
-/**
- * The kerb-side stop on way `r` abreast of its centreline point (qx, qz), where
- * the way runs (ex, ez), on the side (px, pz) is on: { x, z } for the car and
- * { wx, wz } for whoever waits. A place the map put on the centreline itself
- * gets the right-hand kerb of the way's own direction.
- */
-function kerbSide(city, r, qx, qz, ex, ez, px, pz) {
+function kerbSide(r, qx, qz, ex, ez, px, pz) {
   const L = Math.hypot(ex, ez) || 1;
   const nx = -ez / L, nz = ex / L;                       // right of the way's direction
   const lat = (px - qx) * nx + (pz - qz) * nz;
   const side = lat < -0.05 ? -1 : 1;
   const hw = (r.w ?? 6) / 2;
   const inn = Math.max(0, Math.min(SIDE_MAX, hw - KERB_IN));
-  let wx = qx + nx * side * (hw + FARE_OUT[0]), wz = qz + nz * side * (hw + FARE_OUT[0]);
-  // abreast of the car if that is pavement; otherwise a few steps along the
-  // kerb (the mouth of a yard or a side street is asphalt however far back
-  // from the kerb one stands)
-  search:
-  for (const along of FARE_ALONG) {
-    for (const out of FARE_OUT) {
-      const x = qx + (ex / L) * along + nx * side * (hw + out), z = qz + (ez / L) * along + nz * side * (hw + out);
-      if (onCarriageway(city, x, z, r)) continue;
-      wx = x; wz = z;
-      break search;
-    }
-  }
-  return { x: +(qx + nx * side * inn).toFixed(1), z: +(qz + nz * side * inn).toFixed(1),
-    wx: +wx.toFixed(1), wz: +wz.toFixed(1) };
+  return { x: +(qx + nx * side * inn).toFixed(1), z: +(qz + nz * side * inn).toFixed(1) };
 }
 
 /** The stoppable way whose centreline passes within `maxD` of (x, z): { r, qx, qz, ex, ez } or null. */
@@ -218,15 +166,13 @@ function roadUnder(city, x, z, maxD) {
 //
 // So once the route to a stop exists, the stop moves to the route's end, once.
 // `nav` is anything shaped like navigation.js ({ destination, route, partial });
-// `t` is a job's from/to (or the introduction's target) and is changed in
-// place. `snap` rides in it (and so in the save): the move is never redone.
+// `t` is the introduction's target and is changed in
+// place. `snap` is set on it: the move is never redone.
 // A partial route is believed only when it already ends close by, because one
 // that stops a kilometre short is tiles still streaming, not an answer.
-// Returns true when the stop moved (the caller re-aims marker, flag and fare).
+// Returns true when the stop moved (the caller re-aims marker and flag).
 const SNAP_MIN = 6;                // m: a route ending this close is at the stop
 const SNAP_MAX = 160;              // m: further than this is not the same address
-const KERB_OUT = 4.4;              // m from the centreline to where a fare stands
-
 export function snapStopToRoute(t, nav, city) {
   const nd = nav?.destination, route = nav?.route;
   if (!t || t.snap || !nd || !route || route.length < 2) return false;
@@ -237,21 +183,16 @@ export function snapStopToRoute(t, nav, city) {
   t.snap = 1;
   if (gap < SNAP_MIN) return false;
   // the kerb stays on the place's own side: aim at where it was
-  const ax = t.wx ?? t.x, az = t.wz ?? t.z;
-  const kx = ax - end[0], kz = az - end[1], kd = Math.hypot(kx, kz);
   const under = roadUnder(city, end[0], end[1], 3);
   if (under) {
     // the end of the line is on a street: pull in to its kerb, as resolveStop does
-    const k = kerbSide(city, under.r, under.qx, under.qz, under.ex, under.ez, ax, az);
-    t.x = k.x; t.z = k.z; t.wx = k.wx; t.wz = k.wz;
+    const k = kerbSide(under.r, under.qx, under.qz, under.ex, under.ez, t.x, t.z);
+    t.x = k.x; t.z = k.z;
     // the address is the street the stop is on now, when the map names it
     if (under.r.n) t.street = under.r.n;
     return true;
   }
   t.x = +end[0].toFixed(1); t.z = +end[1].toFixed(1);
-  const out = Math.min(kd, KERB_OUT);
-  t.wx = kd > 0.01 ? +(t.x + kx / kd * out).toFixed(1) : t.x;
-  t.wz = kd > 0.01 ? +(t.z + kz / kd * out).toFixed(1) : t.z;
   return true;
 }
 
@@ -275,7 +216,7 @@ function distToRing(o, x, z) {
  * eatery whose own building they are inside of or standing against. Returns
  * { name, type } or null. Reads one 3x3 of chunks.
  */
-export function foodPlaceAt(city, x, z, maxD = 7) {
+export function foodPlaceAt(city, x, z, maxD = 7, y) {
   const idx = city?.chunkIndex;
   if (!idx) return null;
   const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK);
@@ -291,10 +232,12 @@ export function foodPlaceAt(city, x, z, maxD = 7) {
     }
     for (const b of cell.buildings ?? []) {
       if (!b.n || !FOOD_TYPES.has(b.u) || !b.o?.length) continue;
+      if (isEpee(b) && (!atCounter(x,z) || (y != null && !(Math.abs(y-b._plan?.floors?.[0]?.y)<.7)))) continue;
       const d = distToRing(b.o, x, z);
       if (d < best) { best = d; hit = b; }
     }
   }
+  if (hit && isEpee(hit)) return { name: 'Epeé Café', type: 'cafe', menu:'epee' };
   if (hit) return { name: hit.n, type: hit.t && FOOD_TYPES.has(hit.t) ? hit.t : hit.u };
   // No eatery here: maybe a petrol station's shop (round 8). Three of the D11
   // services sides have no restaurant at all, and every Czech forecourt sells

@@ -408,6 +408,13 @@ export function hpMax() { return HP_MAX; }
 export function armour() { return _armour; }
 export function down() { return _down; }
 
+// Cold acts on health directly. Body armour is for impacts.
+export function chill(n) {
+  if (_down || !Number.isFinite(n) || n<=0) return;
+  _calmAt=_now+REGEN_CALM;
+  _hp=Math.max(Math.min(_hp,20),_hp-n);
+}
+
 /**
  * Take `n` HP off the body, armour first. `cause` is a short Czech noun that
  * rides along to the onDown listeners; anything is accepted, nothing is parsed.

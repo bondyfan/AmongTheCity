@@ -56,6 +56,12 @@ export function defaultLook(uid) {
   return encodeLook({ body: b.id, head: b.id });
 }
 
+// Only a new player starts male. Leave the uid-based fallback for strangers intact.
+export function newPlayerLook(uid) {
+  const men = catalog().filter(a => wearable(a) && a.sex === 'm' && a.head !== false);
+  return men.length ? encodeLook({body:men[strHash(uid)%men.length].id}) : defaultLook(uid);
+}
+
 const STYLE_NAMES = { casual: 'Ležérní', smart: 'Elegantní', sport: 'Sportovní', work: 'Pracovní', party: 'Večerní' };
 const STYLE_ORDER = ['casual', 'sport', 'smart', 'party', 'work'];
 export const styleName = (s) => STYLE_NAMES[s] ?? s;

@@ -2,23 +2,41 @@
 // A wall crossing the road below the bridge keeps its own ground height.
 import { nearestOnWay, pointOn } from './corridorgeom.js';
 import { deckY } from './mwplan.js';
+import { CHUNK } from './config.js';
 
 export const WALL_REACH = 16;
 
-// A railing on a cycle bridge can be mapped as a low, see-through fence.
-// The deck already supplies the railing. Drawing another on the ground
-// puts a wall across the river. Use the same 3x3 neighbourhood in workers.
+// Road bridge railings are also mapped as see-through fences, often
+// without a height. The deck supplies its own railing above the street.
+function possibleRailing(wall) {
+  return wall.k === 'fence' && wall.se && (wall.h == null || wall.h <= 1.4);
+}
+
 export function bridgeFenceSpans(city, wall) {
-  if (wall.k !== 'fence' || !wall.se || !(wall.h <= 1.4) || !wall._home) return null;
-  const [x,z] = wall._home.split(',').map(Number);
+  if (!possibleRailing(wall) || !wall._home) return null;
+  const [x, z] = wall._home.split(',').map(Number);
   const spans = new Set();
-  for (let i=x-1;i<=x+1;i++) for (let j=z-1;j<=z+1;j++) {
-    const cell = city.chunkIndex.get(i+','+j);
+  const visit = key => {
+    const cell = city.chunkIndex.get(key);
     for (const r of cell?.roads ?? []) {
-      if (r.br && (r.t === 'cycleway' || r.t === 'footway' || r.t === 'path')) spans.add(r);
+      if (!r.br) continue;
+      if (r.t === 'cycleway' || r.t === 'footway' || r.t === 'path') {
+        if (wall.h <= 1.4) spans.add(r);
+      } else if (r.d) spans.add(r);
     }
-  }
+  };
+  for (let i = x - 1; i <= x + 1; i++) for (let j = z - 1; j <= z + 1; j++) visit(i + ',' + j);
+  if (longRailing(wall)) wallRoadCells(wall, new Set(), city).forEach(visit);
   return spans;
+}
+
+// Short fences fit the regular 3x3 chunk neighbourhood. For longer ones
+// send only additional cells containing a bridge to the meshing worker.
+export function longRailing(wall) {
+  if (!possibleRailing(wall) || !wall._home) return false;
+  const [x, z] = wall._home.split(',').map(Number);
+  const cx = (x + .5) * CHUNK, cz = (z + .5) * CHUNK, edge = 1.5 * CHUNK - WALL_REACH;
+  return wall.p.some(([u, v]) => Math.abs(u - cx) >= edge || Math.abs(v - cz) >= edge);
 }
 
 // A bridge ribbon already owns the guard rail along each edge. Match by
@@ -61,12 +79,13 @@ export function wallRoadCells(wall, keys, city) {
     const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / step));
     for (let k = 0; k <= n; k++) {
       const a = x + dx * k / n, b = z + dz * k / n, r = WALL_REACH + step / 2;
-      for (let cx = Math.floor((a - r) / 120); cx <= Math.floor((a + r) / 120); cx++)
-        for (let cz = Math.floor((b - r) / 120); cz <= Math.floor((b + r) / 120); cz++) {
+      for (let cx = Math.floor((a - r) / CHUNK); cx <= Math.floor((a + r) / CHUNK); cx++)
+        for (let cz = Math.floor((b - r) / CHUNK); cz <= Math.floor((b + r) / CHUNK); cz++) {
           const key = cx + ',' + cz;
           // A long guard can cross many cells. Only ship extra cells
           // to the worker where an actual bridge can supply its rail.
           if (city && wall.k === 'guard' && !city.chunkIndex.get(key)?.roads.some(r => r.br && r.d)) continue;
+          if (city && wall.k === 'fence' && !city.chunkIndex.get(key)?.roads.some(r => r.br)) continue;
           keys.add(key);
         }
     }

@@ -4,7 +4,7 @@
 // keeps modules in their own files). main.js calls initSettings(apply) once; each change is
 // persisted to localStorage AND pushed through apply(settings, changedKey), so toggles take
 // effect live without a reload. Preset semantics copy the Woods panel players already know:
-// picking Low/Medium/High stamps all graphics keys at once, and touching any advanced field
+// picking a named preset stamps all graphics keys at once, and touching any advanced field
 // forks the dropdown to "Vlastní" (custom) so the label never lies about what's on screen.
 
 // The name-tag range ladder comes FROM nametags.js rather than being retyped
@@ -18,6 +18,7 @@ import { AUTO_SCALE } from './gamedisplay.js';
 import { climateChoice } from './climate.js';
 import { resetDevTime } from './worldclock.js';
 import { makeDevDay } from './devday.js';
+import { isDevMode, onDevModeChange } from './devaccess.js';
 
 const LS_KEY = 'atc-settings';
 
@@ -43,6 +44,9 @@ const PRESETS = {
             ao: true,  interiors: true, buildingR: 280, mblur: true, flare: true,
             tramMasts: true, cloudDist: 'far', facadeFx: true, groundDetail: true },
 };
+// Ultra spends its extra budget on local detail, keeping High's resolution
+// and streaming distances. Don't pull in more of the world on every machine.
+PRESETS.ultra = { ...PRESETS.high };
 const GFX_KEYS = Object.keys(PRESETS.medium);
 
 // Bumped when a default changes in a way a saved profile would otherwise hide.
@@ -69,8 +73,7 @@ const DEFAULTS = { preset: 'medium', ...PRESETS.medium, season: 'auto', weather:
 let S = { ...DEFAULTS };
 export function getSettings() { return S; }
 // May this session run on a developer's own traffic, crowd and police? Only
-// behind ?devmode and never in co-op (shareWorld). `kept` is what storage held.
-const devmode = () => /(^|[?&])devmode(=|&|$)/.test(globalThis.location?.search ?? '');
+// in Dev and never in co-op (shareWorld). `kept` is what storage held.
 let free = false, kept = {}, resync = () => {};
 /** Co-op: those three numbers are everybody's, so a ?devmode choice is set
  *  aside for the session (kept in storage for the next one). */
@@ -95,12 +98,12 @@ export function shareWorld() {
 // Merge the saved blob over defaults, but only keys we know and only matching types — an
 // old or hand-edited localStorage entry must never punch a hole in the settings object.
 function load() {
-  free = devmode();
+  free = isDevMode() && !shared;
   try {
     const saved = JSON.parse(localStorage.getItem(LS_KEY) || '{}');
     for (const k of Object.keys(DEFAULTS))
       if (typeof saved[k] === typeof DEFAULTS[k]) S[k] = saved[k];
-    if (!['low', 'medium', 'high', 'custom'].includes(S.preset)) S.preset = 'custom';
+    if (!Object.hasOwn(PRESETS, S.preset)) S.preset = 'custom';
     // A named preset is the SOURCE OF TRUTH, not a label over stale numbers:
     // when the preset table itself changes between versions (traffic doubled,
     // buildingR added), a profile saved as "medium" must get the new medium —
@@ -158,7 +161,7 @@ export function initSettings(apply, proposeDay) {
   function change(key, value) {
     S[key] = value;
     // any hand-tuned graphics value forks the preset — the dropdown flips to "Vlastní" so
-    // Low/Medium/High never claims to describe a mix the player invented themselves
+    // a named preset never claims to describe a mix the player invented themselves
     if (GFX_KEYS.includes(key)) S.preset = 'custom';
     save(); syncUI(); apply(S, key);
   }
@@ -283,11 +286,14 @@ export function initSettings(apply, proposeDay) {
   const hPage = page('game', 'Hra');
   page('story', 'Kampaně');
   const gGrid = el('div', 'atc-set-grid');
+  const ultraNote = el('p', 'atc-set-ultra', 'Ultra ve všech regionech zpřesňuje okolní ulice, domy, světlo a postavy. Podle mapy a volného místa přidává detaily střech a předzahrádek. Při poklesu plynulosti přepni na Vysokou.');
+  refreshers.push(() => { ultraNote.hidden = S.preset !== 'ultra'; });
   gGrid.append(
     selectRow('preset', '⚡ Kvalita', [['low', 'Nízká (rychlá)'], ['medium', 'Střední'],
-      ['high', 'Vysoká'], ['custom', 'Vlastní']], pickPreset),
+      ['high', 'Vysoká'], ['ultra', 'Ultra'], ['custom', 'Vlastní']], pickPreset),
     selectRow('resScale', 'Rozlišení obrazu', [[AUTO_SCALE, 'Auto (60 FPS)'], [0.75, 'Rychlé (0.75×)'],
       [1, 'Normální (1×)'], [2, 'Nativní (ostré)']]),
+    ultraNote,
     ...climateRows(),
     toggleRow('shadows', 'Stíny'),
     selectRow('shadowRes', 'Rozlišení stínů', [[1024, '1024 (rychlé)'], [2048, '2048'],
@@ -335,6 +341,7 @@ export function initSettings(apply, proposeDay) {
       [NAME_RANGES[1], 'Střední (400 m)'], [NAME_RANGES[2], 'Daleko (900 m)'],
       [NAME_RANGES[3], 'Přes celé město (2 km)']]),
     sliderRow('volume', 'Hlasitost'),
+    actionRow('Šatník', 'Otevřít', 'atc:closet'),
     actionRow('Vzhled postavy', 'Změnit…', 'atc:look'),
   );
   hPage.appendChild(hGrid);
@@ -344,10 +351,10 @@ export function initSettings(apply, proposeDay) {
     + 'Bez přednačítání se interiér načte až při příchodu ke dveřím.'));
   gPage.appendChild(el('p', 'atc-set-note', 'Změna pokročilé volby přepne kvalitu na '
     + '„Vlastní“. Největší dopad na plynulost mají rozlišení obrazu, stíny a dohlednost.'));
-  // The dev page exists only behind ?devmode; devmode.js fills it with the
-  // teleports and spawners. Traffic, the crowd and the police live here and
-  // nowhere else, and a co-op session greys them out (shareWorld).
-  if (devmode()) {
+  // Login may arrive after the settings panel was built. Keep the regular
+  // tabs and their listeners intact across changes of account.
+  const regularRows = refreshers.length;
+  function addDevTab() {
     devDay = makeDevDay(el, climateRows(), () => shared, resetClimate => {
       if (resetClimate) {
         S.season = S.weather = 'auto';
@@ -362,8 +369,37 @@ export function initSettings(apply, proposeDay) {
       refreshers.push(() => { sel.disabled = !free; });
     }
     page('dev', '🛠 Dev').append(devDay.section, el('h3', 'atc-set-h3', 'Provoz a lidé'), w, el('p', 'atc-set-note',
-      'Mimo ?devmode a v co-opu platí pevně: hustota provozu běžná, chodci rušno, policejní hlídky běžně.'));
+      'V multiplayeru mají všichni stejnou hustotu provozu, počet chodců a policejních hlídek.'));
   }
+  if (isDevMode()) addDevTab();
+  onDevModeChange(enabled => {
+    if (enabled === !!pages.dev) return;
+    if (free) kept = storedWorld(S);
+    free = enabled && !shared;
+    Object.assign(S, worldValues(kept, free));
+    if (enabled) {
+      if (free) {
+        savedClimate = { season: S.season, weather: S.weather };
+        if (S.weather === 'snow') S.season = 'winter';
+      }
+      addDevTab();
+    } else {
+      if (pages.dev.classList.contains('on')) showTab('gfx');
+      devDay.show(false);
+      devDay = null;
+      pages.dev.remove();
+      delete pages.dev;
+      tabs.querySelector('[data-tab="dev"]').remove();
+      refreshers.length = regularRows;
+      if (!shared) {
+        resetDevTime();
+        Object.assign(S, savedClimate);
+        savedClimate = null;
+      }
+    }
+    syncUI();
+    if (!shared) apply(S);
+  });
   panel.append(head, tabs, body);
   showTab('gfx');
 

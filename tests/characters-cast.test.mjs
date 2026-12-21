@@ -128,7 +128,7 @@ test('the co-op layer sends the look and trusts nothing it receives', () => {
   // in: a string of sane length goes through setLookFor (which sanitises), keyed by the PERSON
   assert.match(net, /typeof s\.ap === 'string' && s\.ap\.length < 40 && setLookFor\(baseUid\(uid\), s\.ap\)/);
   // and a body already built in the old look is retired
-  assert.match(net, /setLookFor\(baseUid\(uid\), s\.ap\) && r\.cit\) \{\s*r\.cit\.dispose\(\);\s*r\.cit = null;/);
+  assert.match(net, /\(changed \|\| newFace\) && r\.cit\) \{\s*r\.cit\.dispose\(\);\s*r\.cit = null;/);
 });
 
 test('the player and every peer are cast by uid; a pedestrian by its shared seed', () => {
@@ -142,4 +142,14 @@ test('a new campaign opens the creator once; a new game forgets the look', () =>
   assert.match(main, /if \(opening && !validLook\(loadMyLook\(\)\)\) \{\s*music\.pause\(\);\s*await showCreator\(\);\s*playLoadingMusic\(\);\s*\}/);
   assert.match(main, /wearLook\(myLook\(\)\);/);
   assert.match(menu, /store\.clear\(\);\s*saveMyLook\(''\);/);
+});
+
+test('a fresh player starts male without restricting strangers or changing saved women',()=>{
+  const sexes=new Set();
+  for(let i=0;i<100;i++){
+    assert.equal(A.describeLook(A.newPlayerLook('uid'+i)).sex,'m');
+    sexes.add(A.describeLook(A.defaultLook('uid'+i)).sex);
+  }
+  assert.equal(sexes.size,2);
+  assert.equal(A.validLook('1-f01-f01'),'1-f01-f01');
 });

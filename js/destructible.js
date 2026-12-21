@@ -1111,7 +1111,7 @@ export class BuildingModel {
       const push = (arr, dynamic = false) => {
         for (const i of arr) {
           const p = dynamic ? i : this.pieces[i];
-          if (p.dead || p.kind === 'glass') continue;
+          if (p.dead || (p.kind === 'glass' && (!p.epeePane || p.openMask))) continue;
           if (p.top <= yLo || p.bot >= yHi) continue;
           // A foot contacts a short tread later than the shoulders would.
           // Keep the full body radius for walls, rails and head clearance.
@@ -1140,6 +1140,7 @@ export class BuildingModel {
       };
       this._cellsAround(pos.x, pos.z, radius + 0.6, push);
       if (this.house) push(this.house.solids, true);
+      if (this.epee) push(this.epee.solids, true);
       if (!hit) break;
     }
     return moved;

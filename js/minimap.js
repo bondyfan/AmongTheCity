@@ -57,7 +57,7 @@ export class Minimap {
     this.g = canvas.getContext('2d');
     this.city = city;
     this.waypoint = null;            // {x,z} mirrored from the world map, or null
-    // Gameplay marks (job offers, your car, pumps): owned and rewritten in
+    // Gameplay marks (your car, pumps): owned and rewritten in
     // place by js/career.js, read here by reference every frame.
     this.markers = null;
     this.nav = null;                 // js/navigation.js, for the route (setRoute)

@@ -200,7 +200,7 @@ export function makeSite(f, chain, front) {
   const site = { key, chain, ring, sgn, ux, uz, nx, nz, ox, oz, hu, hv, edges, front: fe, along, door, segs,
     hF, hB, topAt, glassTop, local, world, dw, uL, uR, side,
     // read live: the fall across the footprint is only known once its height map has arrived
-    get floor() { return floorRel(f); } };
+    get floor() { return floorRel(f) + (chain.kind === 'showroom' ? .12 : 0); } };
   site.spots = spotsOf(site);
   return site;
 }

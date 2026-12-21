@@ -37,8 +37,8 @@
 
 export const AI = {
   WHEELBASE: 0.6,     // x len, the same ratio vehicles.js uses
-  A_LAT: 4.2,         // m/s2 a driver is willing to corner at (under a third of the grip)
-  A_LAT_BIG: 2.8,     // ...and a bus or a lorry, with people standing or a load on
+  A_LAT: 3.15,         // m/s2 a driver is willing to corner at (under a third of the grip)
+  A_LAT_BIG: 2.15,     // ...and a bus or a lorry, with people standing or a load on
   KAPPA_RATE: 0.9,    // 1/m per s: how fast the far model may change its curvature
   LOCK: 0.62,         // rad of front wheel at a standstill (config CAR.steerMax)
   LOCK_K: 0.026,      // its falloff per km/h (config CAR.steerSpeedK)…

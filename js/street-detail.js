@@ -32,7 +32,7 @@ export function streetDetail(group, eye, range) {
 }
 
 export function updateStreetDetail(world, eye, far, tier) {
-  const range = Math.min(tier === 'high' ? 385 : tier === 'low' ? 210 : 270, Math.max(175, far * .86));
+  const range = Math.min(tier === 'high' || tier === 'ultra' ? 385 : tier === 'low' ? 210 : 270, Math.max(175, far * .86));
   const last = world.streetFocus;
   if (last && Math.abs(last.x - eye.x) + Math.abs(last.z - eye.z) < 8 && Math.abs(last.range - range) < 12) return;
   world.streetFocus = { x: eye.x, z: eye.z, range };

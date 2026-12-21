@@ -41,6 +41,7 @@ const KEY = (x, z) => Math.round(x * 50) + ',' + Math.round(z * 50);
 const UNDER_NEAR = 45;      // m from a crossing to a way mapped underground that makes it an underpass
 const CLEAR_ROAD = 4.5, CLEAR_FOOT = 2.6;   // geo.js's headroom, the same numbers
 const DECK_DEPTH = { rail: 1.3, road: 1.0 };   // structure under the running surface
+export const ROAD_OVER_ROAD = CLEAR_ROAD + DECK_DEPTH.road;
 const FOOT = new Set(['footway', 'cycleway', 'path', 'steps', 'pedestrian', 'track']);
 const SLIP = /_link$/;      // motorway_link, secondary_link...: a slip road
 

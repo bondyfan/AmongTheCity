@@ -11,6 +11,9 @@ const center=new THREE.Vector4(), step=new THREE.Vector4();
 export const townUniforms={
   uTownField:{value:null}, uTownOrigin:{value:center}, uFoot:{value:step},
 };
+// An optional local light layer can paint wall reflectance from the very
+// same clipped, damage-aware footprints, without scanning city chunks twice.
+export const wallPalettes = new WeakMap();
 let ctx, checked=-Infinity, refreshed=-Infinity, lastCount=-1, lastDamage=0;
 export function updateStreetLight(world,eye,player,now) {
   const pos=player?.pos;
@@ -18,7 +21,8 @@ export function updateStreetLight(world,eye,player,now) {
   if (pos && player.grounded && !player.inCar) step.set(pos.x,player.y,pos.z,1);
   if (!renderDetail.value || !world?.city?.chunkIndex) {center.w=0; return;}
   const x=32*Math.round(eye.x/32),z=32*Math.round(eye.z/32);
-  const shift=!center.w||x!==center.x||z!==center.z;
+  const palette=wallPalettes.get(world);
+  const shift=!center.w||x!==center.x||z!==center.z||palette?.dirty;
   if(!shift && now-checked<750) return;
   if(shift && center.w && Math.hypot(x-center.x,z-center.z)<64 && now-refreshed<450) return;
   checked=now;
@@ -80,7 +84,7 @@ export function updateStreetLight(world,eye,player,now) {
       shape.closePath();
     }
     walls.addPath(shape);
-    footprints.push([shape,encode(g+(b.h||7)),encode(g)]);
+    footprints.push([shape,encode(g+(b.h||7)),encode(g),b]);
   }
   ctx.lineJoin='round';
   // Lay down the falloff once per patch. Bilinear filtering at a quarter
@@ -104,6 +108,7 @@ export function updateStreetLight(world,eye,player,now) {
     ctx.fill(shape,'evenodd');
   }
   townUniforms.uTownField.value.needsUpdate=true;
+  palette?.paint(footprints,center,SPAN);
 }
 
 export const FIELD = /* glsl */ `

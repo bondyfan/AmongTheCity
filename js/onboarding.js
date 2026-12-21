@@ -1,18 +1,17 @@
 // ---- Onboarding: the first two minutes ----
-// Four short steps, each shown in the objective tracker while it is the thing
+// Three short steps, each shown in the objective tracker while it is the thing
 // to do and gone the moment it is done. Nothing here is modal and nothing
 // waits for a click: every step completes by PLAYING (walk, get in, drive
-// there, open the board), and X skips the lot at any time.
+// there), and X skips the lot at any time.
 //
 //   walk   move and look around          → done after a few metres on foot
 //   car    get into the car by the kerb  → marker on the car, done when seated
 //   drive  drive to a named place nearby → marker + GPS line, pays a reward
-//   board  open the job board (J)        → done when the panel opens
 //
 // Pure state: js/career.js supplies the facts each step asks about and draws
 // what `view()` describes. The step index is what the save keeps.
 
-export const STEPS = ['walk', 'car', 'drive', 'board'];
+export const STEPS = ['walk', 'car', 'drive'];
 export const DRIVE_REWARD = 300;
 const WALK_M = 12;             // m on foot before the walking hint has done its job
 const ARRIVE_M = 16;           // m from the drive target that counts as there
@@ -27,8 +26,6 @@ const TEXT = {
     keys: 'Dojdi k autu a stiskni <kbd>E</kbd>. Zaparkovaná bývají zamčená: <kbd>B</kbd> koupit' },
   drive: { icon: '📍', title: 'Dojeď ke značce',
     keys: '<kbd>W</kbd> plyn · <kbd>S</kbd> brzda · po zastavení znovu <kbd>S</kbd> zpátečka · <kbd>Mezerník</kbd> ruční brzda · <kbd>M</kbd> mapa' },
-  board: { icon: '💼', title: 'Najdi si práci',
-    keys: 'Stiskni <kbd>J</kbd> a vyber si zakázku' },
 };
 
 export class Onboarding {
@@ -71,7 +68,7 @@ export class Onboarding {
   }
 
   /**
-   * ctx = { dt, x, z, onFoot, inCar, walkedM (this step's delta), boardOpen }
+   * ctx = { dt, x, z, onFoot, inCar, walkedM (this step's delta) }
    * Returns the events of this step (a reused array: read it, do not keep it).
    */
   update(ctx) {
@@ -92,8 +89,6 @@ export class Onboarding {
         this._wait += ctx.dt;
         if (this._wait > TARGET_WAIT) this._next(false);
       } else if (Math.hypot(this.target.x - ctx.x, this.target.z - ctx.z) < ARRIVE_M) this._next();
-    } else if (name === 'board') {
-      if (ctx.boardOpen) this._next();
     }
     return ev;
   }

@@ -12,7 +12,7 @@ const eligible = p => p && !p.stolen;
 export function streetFrame(pos, traffic, peds, cyclists, time) {
   const x = Math.round(pos.x), z = Math.round(pos.z);
   const rows = [];
-  const collisions=new Map();
+  const collisions=new Map(), indicators=new Map();
   const speeds = [90,14,27];
   function add(type, s, b, speed, arc) {
     const dx = q(b.x-x), dz = q(b.z-z);
@@ -22,6 +22,7 @@ export function streetFrame(pos, traffic, peds, cyclists, time) {
     const row = [type,s.key,s.gen,dx,dz,q(heading),q(Math.min(max,Math.max(-max,speed))),q(arc)];
     if (!type) row.push(q(b.y),s.atStop ?? -1,q(s.standT || 0),s.fixed?.startCall ?? -1);
     if (!type && (s.wreck || b._rammedT>0)) collisions.set(row,s.wreck?-1:q(b._rammedT));
+    if (!type && b.blink) indicators.set(row,b.blink);
     rows.push(row);
   }
   for (const b of traffic.cars) if (eligible(b.ai)) add(0,b.ai,b,b.speed,b.ai.sR);
@@ -37,6 +38,7 @@ export function streetFrame(pos, traffic, peds, cyclists, time) {
     rows.length = LIMIT;
   }
   const frame={type:'street',time,x,z,radius,rows};
+  if (indicators.size) frame.indicators=rows.flatMap((r,i)=>indicators.has(r)?[[i,indicators.get(r)]]:[]);
   if (collisions.size) frame.impacts=rows.flatMap((r,i)=>collisions.has(r)?[[i,collisions.get(r)]]:[]);
   return frame;
 }
@@ -68,6 +70,15 @@ export function readStreet(ev, peer, now) {
     }
     sets[type].set(key,{gen,x:ev.x+dx/100,z:ev.z+dz/100,h:h/100,v:v/100,arc:arc/100,
       y:y/100,stop,stand:stand/100,first,time:ev.time});
+  }
+  if (Array.isArray(ev.indicators) && ev.indicators.length<=ev.rows.length) {
+    for (const pair of ev.indicators) {
+      if (!Array.isArray(pair)) continue;
+      const [i,side]=pair,a=Number.isInteger(i) && ev.rows[i];
+      if (a?.[0]!==0 || (side!==1 && side!==-1)) continue;
+      const m=sets[0].get(a[1]);
+      if (m && m.gen===a[2]) m.blink=side;
+    }
   }
   if (Array.isArray(ev.impacts) && ev.impacts.length<=ev.rows.length) {
     for (const pair of ev.impacts) {
@@ -205,7 +216,7 @@ export class StreetRoom {
           sys._nomTo(s,wt);
           const pose = sys._nomPose(s,wt);
           if (!pose || (!s.ghost && !s.fixed && dist2(pose,m)>400**2)) continue;
-          sys._attach(s,wt,pose);
+          sys._attach(s,wt,pose,m);
           if (!s.car) continue;
         }
         if (Math.abs(s.sy-m.y)>40 || (!s.ghost && !s.fixed && dist2(s.car,m)>400**2)) continue;
@@ -223,6 +234,7 @@ export class StreetRoom {
         if (m.impact===-1 && !s.wreck) sys._wreck(s);
         if (m.impact>0) s.car._rammedT=m.impact/100;
         else if (s.motion?.impact>0) s.car._rammedT=0;
+        s.pass=s.footWait=null;
         s.motion=m;
       } else {
         const b=s.body || sys._attach(s,wt);
@@ -242,5 +254,6 @@ export function followCar(p,car,wt) {
   b.z=p.pz=p.sz=car.z=m.z-Math.cos(m.h)*ds;
   p.py=p.sy=car.y=m.y;
   b.heading=p.ph=p.sh=car.heading=m.h;
+  car.blink=m.blink ?? 0;
   b.speed=car.speed=m.v;
 }

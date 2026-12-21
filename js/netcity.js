@@ -1,3 +1,4 @@
+import { outfitFor, setOutfit } from './characters/clothes.js';
 // ---- CityNetWS + NetGame: the dedicated-server transport and what it shows ----
 // Two layers in one module, both ported from AmongTheWoods rather than invented:
 //
@@ -552,7 +553,9 @@ class NetGame {
     }
     // their look: kept by the person (the base uid), and a body already built
     // in the old one is retired so the next frame builds the new
-    if (typeof s.ap === 'string' && s.ap.length < 40 && setLookFor(baseUid(uid), s.ap) && r.cit) {
+    const changed = setOutfit(baseUid(uid),s.wear);
+    const newFace = typeof s.ap === 'string' && s.ap.length < 40 && setLookFor(baseUid(uid), s.ap);
+    if ((changed || newFace) && r.cit) {
       r.cit.dispose();
       r.cit = null;
     }
@@ -786,6 +789,7 @@ class NetGame {
       ...ctx.bikeRoom?.packet(p.bike),
       ...ctx.waterPlay?.packet(),
       ...(_myName ? { nm: _myName } : {}),
+      wear: outfitFor(p.baseUid) || undefined,
       ...(_myLook ? { ap: _myLook } : {}),
       ...(RG() ? { rg: RG() } : {}),
       ...ctx.flight?.packet?.(),

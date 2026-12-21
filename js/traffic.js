@@ -377,6 +377,9 @@ import { horn } from './audio.js';   // safe headless — no-ops without an Audi
 import { worldT } from './worldclock.js';
 import { flatDrag } from './flat-tyres.js';
 import { rememberParts, recallParts } from './shot-car.js';
+import { footRoom, passSpeed, passFoot } from './traffic-pass.js';
+import { occupied, holdIfBlocked, makeRoom } from './traffic-clearance.js';
+import { SEMI_LEN, SEMI_WID } from './semitrailer.js';
 import { followCar } from './streetroom.js';
 import { nearAny, Trail, roomFocus } from './roomview.js';
 import { laneSide } from './regions.js';
@@ -440,7 +443,7 @@ const STRAIGHT = Math.PI / 6; // ±30° reads as "carrying straight on"
 // conflict, and where the street is too narrow for both, each pulls over
 // (SQUEEZE_GAP between flanks, at most SQUEEZE_MAX each) and slows to pass.
 const ONCOMING_COS = -0.766;
-const SQUEEZE_GAP = 0.5, SQUEEZE_MAX = 1.1, SQUEEZE_REACH = 14, SQUEEZE_V = 4.5;
+const SQUEEZE_GAP = 0.5, SQUEEZE_MAX = 1.1, SQUEEZE_REACH = 23, SQUEEZE_V = 4.5;
 const CROSS_PATIENCE = 3;     // s a driver stands for a car that is itself not moving
 const BLOCK_V = 3;            // m/s: slowed below this by a hull ahead, a car is blocked by it, not by flow
 
@@ -493,7 +496,6 @@ const SCHED_GAP0 = 1.0, SCHED_GAP_T = 0.3; // m + s×v the body keeps behind its
 const ARRIVE_V = 0.8;          // m/s the last metres to a stop are crept at, not coasted
 const LOST_R = 6;                     // m off its lane past which a body is looked for afresh along its route
 const OFF_LANE = 0.7, OFF_LANE_V = 4.5;   // m off the lane at which a car slows, and to what (see _drive)
-const HAUL_SNAP = 25;         // m past LAG_MAX at which an unseen car is put back on its schedule
 const RAM_LOST = 1.35;        // rad (77°) off its lane after a shunt: the driver gives up, a wreck
 const RAM_WIDE = 4.5;         // m off its lane after a shunt: likewise
 const FAST_EDGE = 50 / 3.6;   // commercial traffic only bothers with ≥50 km/h roads
@@ -1581,6 +1583,9 @@ export class Traffic {
     this._wt = 0;
     this._px = 0; this._pz = 0;
     this._densK = 1;
+    this._footIds = [];
+    this._nearCars = [];
+    this._byX = [];
     this._obst = [];                // scratch: things a car must not drive into
     this._sirens = new Set();       // cars whose light bar is currently flashing.
                                     // Kept apart from `patrols` on purpose: a unit
@@ -1712,6 +1717,9 @@ export class Traffic {
    * (120 s) it is noise.
    */
   _heldVisible(p) {
+    // Keep an impacted driver around while they regain their lane, even
+    // when the impact took place behind the camera.
+    if (p.recoverUntil > this._t) return true;
     if (this._visible(p.sx, p.sz)) { p._seenT = this._t ?? 0; return true; }
     return (this._t ?? 0) - (p._seenT ?? -1e9) < LOOK_BACK;
   }
@@ -3636,21 +3644,6 @@ export class Traffic {
       if (this._liveTrips.has(p.key+'#g'+p.gen)) continue;
       // A late schedule must join the queue in a gap. Its centreline
       // position can be occupied by another trip stalled on the same lane.
-      if (this.street && p.route[p.ni] && !p.route[p.ni].e.mw) {
-        const half=(VEH.kindOf?.(p.kind)?.len??4.6)/2;
-        const e=p.route[p.ni].e;
-        const lane=MAHE ? islandOffset(e.road) : Math.min(TRAFFIC.laneOffsetK*e.road.w,TRAFFIC.laneOffsetMax);
-        for (const c of this.cars) {
-          if (c.ai?.edge?.road.br!==e.road.br) continue;
-          const rx=c.x-pose.x,rz=c.z-pose.z;
-          if (Math.abs(rx*pose.dx+rz*pose.dz)>half+(c.len??4.6)/2+.35) continue;
-          if (Math.abs(-Math.sin(c.heading)*pose.dx-Math.cos(c.heading)*pose.dz)<.85) continue;
-          if (Math.abs(-rx*pose.dz+rz*pose.dx-lane*SIDE)<1.65) { hull=true;break; }
-        }
-        if (hull) continue;
-      }
-      // …and not while this slot's last car is still on the road as a ghost
-      // that a blockage made (see the lag clamp in _drive)
       const g = this._standIn.get(p.key);
       if (g) { if (g.gen===p.gen && g.car && this._ghosts.has(g)) continue; this._standIn.delete(p.key); }
       this._attach(p, wt, pose);
@@ -3713,7 +3706,7 @@ export class Traffic {
       // camera cannot see it. Never tear it down and reconstruct it at 4 Hz.
       if (this.street?.tracks(p)) continue;
       p.ghostT += dt;
-      if (p.ghostT > GHOST_MAX || !this._heldVisible(p)) {
+      if (p.ghostT > GHOST_MAX || (!p.pass && !p.footWait && !this._heldVisible(p))) {
         this._detach(p);
         this._ghosts.delete(p);
       }
@@ -3732,7 +3725,7 @@ export class Traffic {
     return poseAt(st.e, s, 0);
   }
 
-  _attach(p, wt, pose) {
+  _attach(p, wt, pose, remote = null) {
     // The local timetable can refill a slot before an overtime car leaves
     // the street. Both schedules refer to the very same physical trip.
     const trip = ghostBase(p.key)+'#g'+p.gen;
@@ -3783,6 +3776,14 @@ export class Traffic {
     p.sy = p.py = bridgeY + LAYER_Y.road;
     // the grade it lies along, off the same road (js/roadpose.js)
     p.sg = e.offSign * deckSlope(e.road, e.off0 + e.offSign * p.s, this.world?.terrain);
+    // Check the actual lane and kind before allocating a mesh. A remote
+    // trip is placed by its authority, which may be far behind the timetable.
+    const spec = VEH.kindOf?.(p.police ? PATROL_KIND : kind);
+    const len = spec?.trailer ? SEMI_LEN : spec?.len ?? 4.6;
+    const wid = spec?.trailer ? SEMI_WID : spec?.wid ?? 1.8;
+    if (!remote && occupied(this,p,p.sx,p.sz,heading,len,wid,p.sy,this._nomV(p))) return;
+    p.pass = p.footWait = null;
+    p.reverse = p.boxed = 0;
     const car = p.police ? this._buildPatrol(p.sx, p.sz, heading)
       : this.vehicles.add(kind, p.sx, p.sz, heading, color, look);
     if (p.stops) {
@@ -4022,12 +4023,15 @@ export class Traffic {
     // obstacle list: every player in the room if main.js provides one (see
     // this.actors), else just ours. Cars brake for these at any orientation —
     // parked across the road IS a wall.
-    this._obst.length = 0;
-    if (this.actors && this.actors.length) {
+    this._obst.length = this._footIds.length = 0;
+    if (this.actors) {
       for (const a of this.actors)
-        if (Number.isFinite(a?.x) && Number.isFinite(a?.z))
+        if (Number.isFinite(a?.x) && Number.isFinite(a?.z)) {
+          this._footIds[this._obst.length] = a.footId;
           this._obst.push(a.x, a.z, a.half ?? 3.9, a.y ?? NaN);
+        }
     } else {
+      if (!playerCar) this._footIds[0] = 'me';
       this._obst.push(playerCar ? playerCar.x : playerPos.x,
         playerCar ? playerCar.z : playerPos.z, playerCar ? 3.9 : 2.3,
         (playerCar ? playerCar.y : playerPos.y) ?? NaN);
@@ -4054,6 +4058,7 @@ export class Traffic {
     const grid = Math.floor(wt / SIM_DT) * SIM_DT;
     let n = Math.round((grid - this._simT) / SIM_DT);
     if (!(n >= 0)) { this._simT = grid; n = 0; }             // clock stepped back
+    this._clockJump = n * SIM_DT > 10;
     if (n > SIM_MAX_STEPS) { this._simT = grid - SIM_MAX_STEPS * SIM_DT; n = SIM_MAX_STEPS; }
     for (let i = 0; i < n; i++) {
       this._simT += SIM_DT;
@@ -4085,10 +4090,18 @@ export class Traffic {
   _step(dt, T) {
     this._hornPool = Math.min(HONK_POOL, this._hornPool + HONK_RATE * dt);
     this._ctlBudget = CTL_CHUNKS_PER_STEP;
+    const byX = this._byX;
+    byX.length = 0;
     for (const car of this.cars) {
       const p = car.ai;
       if (!p) continue;
       p.px = p.sx; p.pz = p.sz; p.py = p.sy; p.ph = p.sh;
+      byX.push(p);
+    }
+    byX.sort((a,b)=>a.px-b.px);
+    for (const car of this.cars) {
+      const p = car.ai;
+      if (!p) continue;
       if (p.motion && this.street?.tracks(p) && T-p.motion.time<0.5 && (p.motion.impact || (!p.wreck && !(car._rammedT>0)))) continue;
       this._drive(p, dt, T);
     }
@@ -4213,6 +4226,7 @@ export class Traffic {
         this.onHonk?.(car.x, car.z);
       }
     }
+    p.recoverUntil=this._t+12;
     car._rammedT -= dt;
     p.ramAge = (p.ramAge ?? 0) + dt;
     this._freeBody(p, dt, p.ramAge > 0.35 ? 0.55 : 0);
@@ -4344,16 +4358,26 @@ export class Traffic {
   }
 
   // Put the body on its lane at route arc `arc`, at rest in yaw and slide, with
-  // no interpolation from where it was. Only ever where nobody can see it (the
-  // lag clamp's last resort).
+  // no interpolation. Only used for a lost body outside every view.
   _snapBody(p, arc) {
     const b = p.body;
     const lp = laneAt(p.route, p.ri, 0, arc, p.laneOff, lanePt, p.body.r0);
+    const st = p.route[lp.i], e = st.e, d = e.off0 + e.offSign*(arc-st.base);
+    const y = (e.road.br ? bridgeDeckHeight(e.road,d,this.world?.terrain)
+      : roadGradeY(e.road,d,this.world?.terrain) ?? this._groundAt(lp.x,lp.z)) + LAYER_Y.road;
+    if (this._visible(lp.x, lp.z)) return false;
+    for (let i=0; i<this._obst.length; i+=OBST_N) {
+      if (sameLevel(y,this._obst[i+3]) &&
+          Math.hypot(lp.x-this._obst[i],lp.z-this._obst[i+1]) < b.len/2 + this._obst[i+2]) return false;
+    }
+    if (occupied(this,p,lp.x,lp.z,Math.atan2(-lp.dx,-lp.dz),b.len,b.wid,y)) return false;
+    p.py = p.sy = y;
     b.x = p.px = p.sx = lp.x; b.z = p.pz = p.sz = lp.z;
     b.heading = p.ph = p.sh = Math.atan2(-lp.dx, -lp.dz);
     b.yaw = 0; b._lat = 0; b.kappa = 0;
     p.tI = lp.i; p.tSeg = lp.seg;
     p.bArc = arc; p.fArc = undefined;
+    return true;
   }
 
   // Before the steps: what somebody else did to our cars since the last
@@ -4578,12 +4602,63 @@ export class Traffic {
     let blocked = false;
     // (a motorway driver reads the road several seconds ahead, not 22 m: at
     // 130 km/h that was 0.6 s and every leader an emergency)
-    const look2 = e.mw ? Math.max(TRAFFIC.lookAhead, MW_LOOK_T * car.speed + 12) : TRAFFIC.lookAhead;
-    for (const other of this.cars) {
-      const o = other.ai;
-      if (!o || o === p) continue;
+    // Decide who can enter before either nose reaches the box. A stopped
+    // pair touching at the centre cannot resolve priority by waiting.
+    const junction = !e.mw && e.b.deg>=3 && p.next && dEnd<50;
+    const stopLine = dEnd-car.len/2-Math.max(5.5,e.road.w/2+1.5);
+    let junctionWait=false;
+    const turning = junction && e.ldx*p.next.fdx + e.ldz*p.next.fdz < 0.94;
+    const near = this._nearCars;
+    near.length = 0;
+    const look2 = Math.max(TRAFFIC.lookAhead, e.mw ? MW_LOOK_T * car.speed + 12 : car.speed**2/(2*BRAKE) + 18);
+    const range = Math.max(junction ? 64 : 24, look2+8);
+    // The initial x coordinates are fixed for the entire step. Include
+    // five metres on either side for a driver already moved this tick.
+    const byX = this._byX;
+    let lo=0, hi=byX.length;
+    while (lo<hi) {
+      const mid=(lo+hi)>>1;
+      if (byX[mid].px<p.sx-range-5) lo=mid+1;
+      else hi=mid;
+    }
+    for (let j=lo; j<byX.length; j++) {
+      const o=byX[j];
+      if (o.px>p.sx+range+5) break;
+      if (o===p) continue;
+      const other=o.car;
       const rx = o.sx - p.sx, rz = o.sz - p.sz;
+      if (Math.abs(rx)>range || Math.abs(rz)>range) continue;
+      if (Math.abs(rx)<24 && Math.abs(rz)<24 && sameLevel(p.sy,o.sy,Math.min(12,Math.abs(rx)+Math.abs(rz))))
+        near.push(o);
       const fwd = rx * fx + rz * fz;
+      if (junction && stopLine>=-0.8 && stopLine<car.speed**2/(2*BRAKE)+4 && Math.abs(rx)<64 && Math.abs(rz)<64 &&
+          o.edge!==e && !o.edge.mw && sameLevel(p.sy,o.sy)) {
+        const approaching=o.edge.b===e.b;
+        const leaving=o.edge.a===e.b;
+        const distance=approaching ? o.edge.len-o.s : leaving ? o.s : Infinity;
+        const aligned=Math.abs(fx*Math.sin(o.sh)+fz*Math.cos(o.sh))>0.94;
+        const otherTurns=approaching && o.next &&
+          o.edge.ldx*o.next.fdx+o.edge.ldz*o.next.fdz<0.94;
+        if ((turning || otherTurns || !aligned) && distance<50) {
+          const line=distance-other.len/2-Math.max(5.5,o.edge.road.w/2+1.5);
+          const eta=stopLine/Math.max(3,car.speed), theirEta=line/Math.max(3,other.speed);
+          // A driver waiting behind a stop line has not taken the box.
+          const exit=distance+Math.min(0.9,eta)*Math.max(0,other.speed-1);
+          // On very short links the front and back can be in two
+          // different junctions. Keep the actual hull guard for these
+          // instead of reserving both intersections indefinitely.
+          const inside=distance<other.len/2+2 && Math.min(e.len,o.edge.len)>car.len+other.len+12;
+          const committed=inside || (line< -0.8 && other.speed>0.45 && (!leaving || exit<other.len/2+3));
+          const first=theirEta<eta-0.1 || (Math.abs(theirEta-eta)<=0.1 && (p.seed>>>0)<(o.seed>>>0));
+          if (committed || (approaching && !o.ctlHold && !(o.nwait>0) && first && theirEta<1.6 && other.speed>0.6)) {
+            junctionWait=true;
+            const crawl=!inside && (p.junctionT||0)>4 ? BODY_V : 0;
+            tgt=Math.min(tgt,Math.sqrt(crawl*crawl+2*BRAKE*Math.max(0,stopLine-0.3)));
+            held=blocked=true;
+            if (stopLine<car.speed**2/(2*BRAKE_SOFT)+0.4) hard=true;
+          }
+        }
+      }
       if (fwd <= 0 || fwd > look2) continue;
       // ON ANOTHER LEVEL it is neither a leader nor a crossing conflict: the
       // traffic on the deck overhead, the street under this bridge. Read on
@@ -4591,7 +4666,7 @@ export class Traffic {
       // everything that crossed over it (js/levelsep.js).
       if (!sameLevel(p.sy, o.sy, fwd)) continue;
       const lat = fx * rz - fz * rx;
-      if (Math.abs(lat) > LAT_GATE || Math.abs(angWrap(o.sh - p.sh)) > HEAD_GATE) {
+      if (Math.abs(lat) > Math.max(LAT_GATE, (car.wid+other.wid)/2 + 0.15) || Math.abs(angWrap(o.sh - p.sh)) > HEAD_GATE) {
         // A carriageway has no level crossing: whatever a car on one meets
         // that is not on the motorway is on a bridge over it or a road beside
         // it (and the other way round).
@@ -4610,8 +4685,13 @@ export class Traffic {
         // has ALREADY discarded reach here, so the two rules never fight.
         // Somebody waiting at their give-way line is not a collision course,
         // however their bonnet is pointed: the road with priority drives on.
-        if (this.street && !e.mw && crossingBlocked(car,other,fwd,lat,o.sh-p.sh)) {
-          tgt=0; hard=true; held=true; blocked=true;
+        if (!e.mw && crossingBlocked(car,other,fwd,lat,o.sh-p.sh)) {
+          // A stopped car can be clear of the actual curved path. Probe
+          // slowly after yielding, still subject to the swept body check.
+          const probe = other.speed<0.5 && p.crsT>=CROSS_PATIENCE &&
+            Math.abs(lat)>(car.wid+Math.abs(Math.sin(o.sh-p.sh))*other.len)/2;
+          tgt=Math.min(tgt,probe ? BODY_V : 0);
+          hard=true; held=true; blocked=true; crossHeld=true;
           continue;
         }
         if (o.ctlHold && !p.ctlHold) continue;
@@ -4621,7 +4701,11 @@ export class Traffic {
         if (fx * ofx + fz * ofz < ONCOMING_COS) {
           // the other lane of this street: make room if there is none, no more
           if (fwd < SQUEEZE_REACH) {
-            const need = ((car.wid ?? 1.8) + (other.wid ?? 1.8)) / 2 + SQUEEZE_GAP - Math.abs(lat);
+            const need = (car.wid + other.wid)/2 + SQUEEZE_GAP - Math.abs(lat);
+            if (!e.mw && Math.abs(lat)<3.2 && e.road.w<6) {
+              squeeze=SQUEEZE_MAX;
+              tgt=Math.min(tgt,SQUEEZE_V);
+            }
             if (need > 0.1) {
               if (need / 2 > squeeze) squeeze = need / 2 > SQUEEZE_MAX ? SQUEEZE_MAX : need / 2;
               if (tgt > SQUEEZE_V) tgt = SQUEEZE_V;
@@ -4660,9 +4744,9 @@ export class Traffic {
         }
         continue;
       }
-      // (bumper to bumper by the real lengths on a motorway, where a semi is
-      // 16.5 m: the town's 3.9 m is two car halves)
-      const gap = e.mw || MAHE || this.street ? fwd - ((car.len ?? 4.6) + (other.len ?? 4.6)) / 2 : fwd - 3.9;   // center distance → bumpers
+      // Project the whole leader onto our lane, including a turning tail.
+      const angle = o.sh - p.sh;
+      const gap = fwd - (car.len + Math.abs(Math.cos(angle))*other.len + Math.abs(Math.sin(angle))*other.wid)/2;   // center distance → bumpers
       if (fwd < leadD) { leadD = fwd; leader = o; }
       if (gap < TRAFFIC.stopGap) { tgt = 0; hard = true; held = true; }
       else if (e.mw) {
@@ -4674,8 +4758,14 @@ export class Traffic {
         const safe = Math.sqrt(vL * vL + 2 * BRAKE * (gap - TRAFFIC.stopGap));
         if (fv > safe) fv = safe;
         if (fv < tgt) { tgt = fv; held = true; }
-      } else { const fv = (gap - TRAFFIC.stopGap) / 2;         // gap/2s rule
-             if (fv < tgt) { tgt = fv; held = true; } }
+      } else {
+        const room = gap - TRAFFIC.stopGap;
+        // Roll away together in a queue. Reach full headway by 30 km/h.
+        const headway = Math.min(1.1,0.6+car.speed*0.06) + (car.len>6 ? 0.3 : 0);
+        const fv = Math.min(Math.sqrt(other.speed**2+2*BRAKE*room),
+          Math.max(0,other.speed+(room-car.speed*headway)));
+        if (fv < tgt) { tgt=fv; held=true; }
+      }
     }
     // A STANDING HULL IS SEEN FROM AS FAR AS IT TAKES TO STOP FOR IT. The
     // leader rule's 22 m is enough behind something that is moving; behind a
@@ -4685,7 +4775,9 @@ export class Traffic {
     // how far ahead a hull is looked for. And the corridor is as wide as the
     // vehicle: a bus is 35 cm wider each side than the car LAT_GATE was cut
     // for, and scraped along what a car passed with a hand to spare.
-    const obstReach = Math.max(TRAFFIC.lookAhead, 2 * car.speed + 10);
+    p.junctionT = junctionWait && car.speed<1.5 ? (p.junctionT||0)+dt : 0;
+    let foot = -1, footDist = Infinity;
+    const obstReach = Math.max(TRAFFIC.lookAhead, 2 * car.speed + 10, e.mw ? 0 : car.speed**2/(2*BRAKE) + 22);
     const obstGate = LAT_GATE + Math.max(0, ((car.wid ?? 1.8) - 1.8) / 2);
     const obstLong = Math.max(0, ((car.len ?? 4.6) - 4.6) / 2);
     for (let i = 0; i < this._obst.length; i += OBST_N) {
@@ -4697,6 +4789,13 @@ export class Traffic {
       // the bridge is no wall to the street under it)
       if (!sameLevel(p.sy, this._obst[i + 3], fwd)) continue;
       // (obstLong: the 3.9 m is two car halves; a bus has three metres more nose)
+      if (!e.mw && this._footIds[i]!=null) {
+        if (p.pass?.moving && p.pass.id===this._footIds[i]) continue;
+        if (fwd>car.len/2+2 && this._pathTo(p,this._obst[i],this._obst[i+1],
+            car.wid/2+0.7,obstReach,p.laneOff*SIDE)<0) continue;
+        if (fwd<footDist) { foot=i; footDist=fwd; }
+        continue;
+      }
       const gap = fwd - this._obst[i + 2] - obstLong;
       if (gap < TRAFFIC.stopGap) { tgt = 0; hard = true; held = true; blocked = true; }
       else if (e.mw && i === 0 && !this.actors?.length && this._pvx !== undefined) {
@@ -4926,11 +5025,26 @@ export class Traffic {
     // follower, merely "held by flow", was hauled forward by the LAG_MAX clamp
     // straight through the leader and through whoever the leader was waiting
     // for (measured: the fastest pedestrian hits left in the city were these).
-    if (leader && leader.blk && leadD - 3.9 < TRAFFIC.stopGap + 6) blocked = true;
-    // Never let the catch-up speed override the headway of a real
-    // queue. The next timetable sweep keeps this same trip in the queue.
-    if (this.street && (crossHeld || (leader && leadD<TRAFFIC.stopGap+((car.len??4.6)+(leader.car?.len??4.6))/2+car.speed)))
-      blocked=true;
+    if (leader && leadD < (car.len + leader.body.len)/2 + TRAFFIC.stopGap + Math.max(6,car.speed))
+      blocked = true;
+    if (crossHeld) blocked = true;
+    if (foot>=0 || p.footWait || p.pass) {
+      const room = footDist-half-footRoom(car.len);
+      const canPass = !e.mw && room<0.6 && !held && !blocked && !sigHeld && !ctlHold &&
+        !yielding && p.atStop<0 && tgt>0 && !squeeze;
+      const cap = passSpeed(this,p,foot,canPass,dt);
+      if (cap<Infinity) {
+        tgt=Math.min(tgt,cap);
+        if (!cap) hard=true;
+        blocked=true;
+      }
+      if (foot>=0 && (!p.pass?.moving || p.pass.id!==this._footIds[foot])) {
+        const v=room<=0.3 ? 0 : Math.min(room*1.3,Math.sqrt(2*BRAKE*(room-0.3)));
+        if (v<tgt) { tgt=v; held=true; }
+        if (room<car.speed**2/(2*BRAKE_SOFT)+0.4) hard=true;
+        blocked=true;
+      }
+    }
     p.blk = blocked;
 
     // ---- the horn. A driver pinned under 30 % of what they WANT to do, for
@@ -4983,7 +5097,7 @@ export class Traffic {
     // pavement, and a car hugging the edge round a bend clipped whoever was
     // standing at the kerb waiting to cross.
     let offTgt = MAHE ? islandOffset(re.road, car.wid) : Math.max(0, Math.min(TRAFFIC.laneOffsetK * re.road.w, TRAFFIC.laneOffsetMax,
-      re.road.w / 2 - (car.wid ?? 1.8) / 2 - 0.5));
+      re.road.w / 2 - (car.wid ?? 1.8) / 2 - (re.road.w<6 ? 0.24 : 0.5)));
     // Cars parked along this kerb (js/kerbparking.js): drive round them, as
     // one does, a door's width off their flanks. Only the direction whose
     // right-hand kerb they stand at moves over; the other lane is as it was.
@@ -4994,7 +5108,7 @@ export class Traffic {
     // back out as the taper closes. Where there is no bay it stops in the lane,
     // as buses do.
     let bay = 0;
-    if (p.stops) {
+    if (p.stops?.length) {
       const st = p.stops[Math.min(p.nstop, p.stops.length - 1)], sp = p.nstop > 0 ? p.stops[p.nstop - 1] : null;
       if (Math.abs(st.arc - p.sR) < 19 || (sp && Math.abs(sp.arc - p.sR) < 19))
         bay = bayAt(re.road, re.off0 + re.offSign * p.s, -re.offSign * SIDE) * 0.9;
@@ -5012,7 +5126,7 @@ export class Traffic {
     // smooth function of shared time (the lane change is its cosine ramp),
     // and so is the indicator
     if (re.mw) { p.laneOff = laneOffset(p, p.ri, p.s, T); car.blink = blinkOf(p, T); }
-    else if (car.blink) car.blink = 0;
+    else car.blink = p.pass ? (p.pass.d >= p.pass.back-3 ? -p.pass.side : p.pass.side) : 0;
 
     // ---- v11: pedals and wheel, then the schedule. Until v10 this was a rail:
     // the speed was integrated straight into an arc, and the arc WAS the car.
@@ -5023,10 +5137,8 @@ export class Traffic {
     //     lets the car slow to the schedule's own speed by the schedule's arc
     //     (v^2 = vn^2 + 2 b d), so it comes to rest at the schedule's red light
     //     on its own brakes rather than being stopped dead by a clamp;
-    //   · never more than LAG_MAX behind: inside HAUL_W of the clamp the target
-    //     is FLOORED above the schedule's speed (unless a hull is in the way,
-    //     which ghosts the car exactly as before), and a car that still falls
-    //     past it is put back on its schedule only where nobody can see that;
+    //   · catch up on a clear road within the speed and corner limits.
+    //     Beyond LAG_MAX the body continues independently of the clock.
     //   · when pinned at the schedule the envelope hands it the schedule's own
     //     speed, so the wheels and the engine hum match what it is doing.
     const b = p.body;
@@ -5052,11 +5164,11 @@ export class Traffic {
         if (es < tgt) tgt = es;
       }
     }
-    if (sched && !blocked && lag > LAG_MAX - HAUL_W) {
+    if (sched && !blocked && !held && !sigHeld && !ctlHold && !(p.atStop >= 0) && !squeeze && lag > LAG_MAX - HAUL_W) {
       let hv = nomV + (lag - (LAG_MAX - HAUL_W)) * HAUL_K;
       // (on a motorway the haul is the catch-up's own few km/h over desire at
       // most: a lag there is paid off over a minute, not at 168 km/h)
-      if (hv > ceil) hv = ceil;
+      hv = Math.min(hv,ceil,desire*catchK);
       tgt = Math.max(tgt, hv);
     }
     // (a carriageway's vertices are rounded for a motorway radius, not the
@@ -5067,8 +5179,15 @@ export class Traffic {
     // slip at 30 km/h; the segments' own room still keeps a loop honest)
     b.r0 = !e.mw || (p.next && !p.next.mw) ? b.r0c ?? b.r0 : e.mw === 1 ? MW_R0 : MW_LINK_R0;
     // the turn ahead, at the speed the tyres allow with a comfortable margin
-    const aLat = (car.len ?? 4.6) > 6 ? AI.A_LAT_BIG : AI.A_LAT;
-    const cc = curveCap(p.route, p.ri, bArc, look + 20, aLat, BRAKE, p.laneOff, b.r0, b.r0c ?? b.r0);
+    const aLat = e.mw || !b.phys ? (b.len>6 ? 2.8 : 4.2) : b.len>6 ? AI.A_LAT_BIG : AI.A_LAT;
+    // Slow down before the front axle reaches the bend, keep the cap
+    // through the apex and unwind the steering before accelerating out.
+    const decel = e.mw || !b.phys ? BRAKE : b.len > 6 ? 2.7 : 3.6;
+    const preview = e.mw || !b.phys ? 0 : b.len*0.27 + car.speed*0.18;
+    const reach = Math.max(look + 20, car.speed**2/(2*decel) + preview + 8);
+    const cc = curveCap(p.route, p.ri, bArc, reach, aLat, decel, p.laneOff, b.r0, b.r0c ?? b.r0, preview);
+    if (!e.mw && b.phys && Math.abs(b.kappa)>0.02)
+      tgt = Math.min(tgt, Math.sqrt(aLat / Math.abs(b.kappa)));
     if (cc < tgt) tgt = cc;
     const v0 = b.speed;
     // the wheel: the front axle onto the lane (aidriver stanley), the lane's
@@ -5078,6 +5197,7 @@ export class Traffic {
     const g0 = (p.fArc > bArc - 1 && p.fArc < bArc + fa + 6) ? p.fArc : bArc + fa;
     const ft = laneFoot(p.route, p.tI ?? p.ri, p.tSeg ?? 0, g0, ax, az, p.laneOff, b.r0, lanePt, bArc - 1, bArc + fa + 3);
     p.fArc = ft.arc; p.tI = ft.i; p.tSeg = ft.seg;
+    if (p.pass?.moving) passFoot(p.pass,ft);
     const sw = stanley(b, ft, v0);
     // OFF ITS LANE, A CAR CREEPS. A corner tighter than the vehicle can steer
     // (OSM draws some service-road bends at two metres) or the way back from a
@@ -5096,7 +5216,7 @@ export class Traffic {
       p.bArc = a > p.sR ? a : p.sR; p.fArc = undefined;
       const lp = laneAt(p.route, p.ri, 0, p.bArc, p.laneOff, lanePt, b.r0);
       const away = dist(b.x - lp.x, b.z - lp.z);
-      if (away > LOST_R && !this._heldVisible(p)) { this._snapBody(p, p.bArc); offL = 0; }
+      if (away > LOST_R && !this._heldVisible(p) && this._snapBody(p, p.bArc)) offL = 0;
       // still off where it was found (somebody is watching, so it may not be
       // put back): it keeps creeping. Zeroing this let a lost car drive on at
       // full speed across the pavement it had already run onto.
@@ -5123,11 +5243,13 @@ export class Traffic {
     // that: the two share the pose, the speed and the curvature, so a car
     // crossing the line changes nothing anyone could see.
     const dP = dist(b.x - this._px, b.z - this._pz);
-    if (VEH.tyreStep && dP < PHYS_R + (b.phys ? PHYS_HYST : 0)) {
+    if (makeRoom(this,p,near,dt)) {
+      blocked=p.blk=true;
+    } else if (VEH.tyreStep && dP < PHYS_R + (b.phys ? PHYS_HYST : 0)) {
       if (!b.phys) { b.yaw = -v0 * (b.kappa ?? 0); b._lat = 0; b.phys = true; }
       const K = VEH.kindOf(car.kind);
       pedalFor(aW, v0, K, CAR_CFG.brake);
-      const ds = AI.STEER_RATE * dt;
+      const ds = (e.mw ? AI.STEER_RATE : (b.len>6 ? 1.45 : 2.1) / (1 + v0*0.04)) * dt;
       b.steer += sw - b.steer > ds ? ds : sw - b.steer < -ds ? -ds : sw - b.steer;
       const h = dt / PHYS_SUB, gas = pedal.gas, hb = pedal.hb;
       for (let i = 0; i < PHYS_SUB; i++) VEH.tyreStep(b, K, gas, hb, h);
@@ -5139,6 +5261,10 @@ export class Traffic {
     }
     if (car.flats) flatDrag(b,car.flats,dt);
     b.heading = angWrap(b.heading);
+    if (holdIfBlocked(this,p,near)) {
+      p.reverse=0;
+      blocked=p.blk=true;
+    }
     car.speed = b.speed;
     car.steer = b.steer;
     // where along the lane the body has got to: forward only, never past the
@@ -5149,6 +5275,13 @@ export class Traffic {
     p.bArc = arc;
     if (arc > Snom) arc = Snom;
     if (arc < p.sR) arc = p.sR;
+    // After a suspended tab resumes, recover an unseen timetable trip
+    // only in a clear slot. Regular queues still drive every metre.
+    if (this._clockJump && p.fixed && p.stops && !p.ghost && !blocked && !p.pass &&
+        arc < Snom - LAG_MAX && !this._heldVisible(p)) {
+      const resume = Snom - (LAG_MAX - HAUL_W);
+      if (this._snapBody(p, resume)) arc = resume;
+    }
     if (sched && arc < Snom - LAG_MAX) {
       // Fallen behind past the clamp. NOT dragged through a hull: that is what
       // the clamp used to do: eleven seconds after you left your car in the
@@ -5162,19 +5295,12 @@ export class Traffic {
       // hands the slot back; the slot's schedule is minted afresh by the next
       // scan and runs on, shared as ever, and takes no mesh while this car is
       // still standing here.)
-      // A car that is free to drive is floored up to its schedule above; one
-      // that still fell HAUL_SNAP past the clamp (a body that cannot keep up)
-      // is put back on its schedule where nobody can see it, and is let go as
-      // a ghost where somebody can: a car may not jump in front of the player.
-      if (blocked || (arc < Snom - LAG_MAX - HAUL_SNAP && this._heldVisible(p))) {
-        // (an overtime ghost held up like this is let off its schedule too)
-        if (p.ghost) p.ot = 0;
-        else { this._standIn.set(p.key, p); this._toGhost(p); }
-      } else if (arc < Snom - LAG_MAX - HAUL_SNAP) {
-        // (just inside the haul band, so the floor does not have to drag it
-        // the last metres and it does not stand at the clamp's very edge)
-        arc = Snom - (LAG_MAX - HAUL_W);
-        this._snapBody(p, arc);
+      // Never reposition a late body to make up lost time. Keep driving
+      // the same trip, including its generation, under the overtime rule.
+      if (p.ghost) p.ot = 0;
+      else {
+        this._standIn.set(p.key,p);
+        this._toGhost(p);
       }
     }
     this._setRendered(p, arc);

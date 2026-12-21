@@ -67,7 +67,7 @@ export function updateWater(mat, time, sky, fog, climate, preset) {
   mat.userData.drawn = false;
   u.uTime.value = time;
   u.uWaves.value = waveTexture();
-  u.uQuality.value = preset === 'low' ? 0 : preset === 'high' ? 2 : 1;
+  u.uQuality.value = preset === 'low' ? 0 : (preset === 'high' || preset === 'ultra') ? 2 : 1;
   u.uTrace.value = u.uQuality.value && mat.userData.fresh ? 1 : 0;
   mat.userData.fresh = false;
   u.uRain.value = climate.rain;

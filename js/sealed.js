@@ -131,7 +131,7 @@ function sweep(src, dst, r, wantMax) {
  * Returns an N×N Uint8Array (1 = sealed), or null when the chunk holds no hard
  * ways at all — the common case in open country, and worth not allocating for.
  */
-export function sealedGrid(cell, cx, cz, terrain = null, city) {
+export function sealedGrid(cell, cx, cz, terrain = null, city, drawGreen = null) {
   if (!cell) return null;
   const x0 = cx * CHUNK, z0 = cz * CHUNK;
   const hard = [];
@@ -165,11 +165,12 @@ export function sealedGrid(cell, cx, cz, terrain = null, city) {
   // WHERE THE MAP SPOKE, THE MAP WINS. The closing does not know a lawn from a
   // forecourt — it only knows the ground is enclosed by paving — so a green in
   // the middle of a square, a pond, a building footprint, all come back out. The
-  // layering hides most of this anyway (a green fill outranks the inferred layer
-  // by a centimetre), but only while the green fill is DRAWN, and under the
-  // aerial photo it is not. Subtracting here means both readers of this grid,
-  // the renderer and the grass, get the same answer under either setting.
-  for (const f of cell.green ?? []) if (f.o?.length >= 3) clearPolygon(closed, x0, z0, f.o, f.i);
+  // renderer can run paving under a drawn lawn: its higher, exact outline
+  // cuts the edge. Also cutting a coarse hole here exposed strips of the
+  // base between the two outlines. The grass mask still excludes all lawns.
+  for (const f of cell.green ?? []) {
+    if (f.o?.length >= 3 && !drawGreen?.(f)) clearPolygon(closed, x0, z0, f.o, f.i);
+  }
   for (const f of cell.water ?? []) if (f.o?.length >= 3) clearPolygon(closed, x0, z0, f.o, f.i);
   for (const f of cell.buildings ?? []) if (f.o?.length >= 3) clearPolygon(closed, x0, z0, f.o, f.i);
 

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { decodeMap } from '../js/mapcodec.js';
 import { Solids,garage,place,stops } from '../js/palac/physics.js';
-import { H,BASE,worldAt,inside,flights,approach,island,gates,sides,palacPart,indoorWalk,walks } from '../js/palac/plan.js';
+import { H,BASE,worldAt,inside,flights,onFlight,approach,island,gates,sides,palacPart,indoorWalk,walks } from '../js/palac/plan.js';
 import { units } from '../js/palac/units.js';
 import { hall,deck } from '../js/palac/gallery.js';
 import { exterior } from '../js/palac/facade.js';
@@ -83,6 +83,12 @@ test('Continuous routes to fronts, through shop doors, to lifts and exits',()=>{
       }
       assert.equal(place(...approach(t,.65),n),t);
     }
+    for(const f of flights){
+      for(const q of f.stairs?[0]:[-f.r/2,f.r/2]){
+        if(f.level===n)check('boarding '+f.id,...onFlight(f,-1,q));
+        if(f.level+1===n)check('landing '+f.upper,...onFlight(f,f.len+1,q));
+      }
+    }
     for(const l of stops.filter(l=>l.level===n&&l.u!==4))check('lift',l.u,l.v-2.5);
     if(!n)for(const g of gates.slice(0,-1)){
       const [a,b]=sides[g.side];
@@ -112,7 +118,7 @@ test('All six street thresholds and all seven flights work in both directions',(
       let y=BASE+(dir===1?f.level:f.level+1)*H;
       for(let i=-1;i<=f.len+1;i+=.2){
         const t=dir===1?i:f.len-i,q=f.stairs?0:dir*.9;
-        y=step(f.u+f.du*t+f.dv*q,f.v+f.dv*t+f.du*q,y);
+        y=step(...onFlight(f,t,q),y);
       }
       assert.equal(y,BASE+(dir===1?f.level+1:f.level)*H);
     }
@@ -120,10 +126,10 @@ test('All six street thresholds and all seven flights work in both directions',(
 });
 
 test('Shop windows block the player and camera. Adjacent level stays independent',()=>{
-  const p=worldAt(44,30);
+  const p=worldAt(45,31.5);
   assert.ok(s.occupied(p.x,BASE+1.5,p.z,.18));
   assert.ok(s.push(p,.38,BASE+.49,BASE+1.72));
-  assert.ok(passable(44,30,1));
+  assert.ok(passable(45,31.5,1));
   assert.equal(place(20,40,0)?.name,'Tesco');
   assert.equal(place(20,40,1)?.name,'SPARKYS');
   assert.equal(place(20,40,2)?.name,'Element Gyms');
@@ -131,7 +137,7 @@ test('Shop windows block the player and camera. Adjacent level stays independent
 
 test('Unbounded impact rays stop at the gallery glass, including in the former connector',async()=>{
   const {traceModels}=await import('../js/interior-ray.js');
-  const start=worldAt(45.8,30),end=worldAt(44,30);
+  const start=worldAt(46.8,31.5),end=worldAt(45,31.5);
   const model={bb:{minX:758,maxX:966,minZ:-720,maxZ:-475},tracePieces:s.tracePieces.bind(s)};
   const ray={x:(end.x-start.x)/1.8,z:(end.z-start.z)/1.8,y:0};
   const hit=traceModels([model],{...start,y:BASE+1.5},ray,Infinity);

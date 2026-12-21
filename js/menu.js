@@ -175,7 +175,7 @@ export function showMenu(onStart) {
     inner.appendChild(card);
     overlay.appendChild(inner);
 
-    const keys = [['WASD', 'pohyb'], ['E', 'nastoupit'], ['J', 'zakázky'], ['M', 'mapa'], ['C', 'změna pohledu'], ['H', 'klakson']];
+    const keys = [['WASD', 'pohyb'], ['E', 'nastoupit'], ['M', 'mapa'], ['C', 'změna pohledu'], ['H', 'klakson']];
     overlay.appendChild(el('div', 'atc-menu-foot',
       '<div class="atc-menu-keys">' + keys.map(([k, t]) => `<kbd>${k}</kbd>${t}`).join('<span class="sep">·</span>')
       + '<span class="sep">·</span>nastavení pod ⚙️ vpravo nahoře</div>'

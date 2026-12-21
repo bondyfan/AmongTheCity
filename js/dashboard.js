@@ -5,29 +5,81 @@ import { wheelParts, roundBox } from './cabinkit.js';
 import { Soup } from './carbody.js';
 import { panelGeometry } from './instruments.js';
 
-const leather = 0x363941, rubber = 0x141619, gloss = 0x0c1016, chrome = 0xc3cbd2;
-const materials = new Map();
-function material(hex) {
-  if (!materials.has(hex)) {
-    const c = new THREE.Color(hex);
-    materials.set(hex, { c: c.toArray(), r: .55, m: 0 });
-  }
-  return materials.get(hex);
+import { finish, dashboardMaterial, WOOD, BACKLIT } from './dashboard-finish.js';
+export { dashboardMaterial };
+
+const leather=finish(0x383b42,.73), rubber=finish(0x12151c,.85), gloss=finish(0x0c1016,.19);
+const chrome=finish(0xc3cbd2,.29,.69), satin=finish(0x8e99a5,.41,.53);
+const grip=finish(0x323236,.65), key=finish(0x34383b,.45);
+const lit=hex=>finish(hex,.41,0,BACKLIT), icon=lit(0xe4f0fe);
+const plain=new Map();
+function material(colour){
+  if(typeof colour==='object')return colour;
+  if(!plain.has(colour))plain.set(colour,finish(colour));
+  return plain.get(colour);
 }
-export const dashboardMaterial = new THREE.MeshStandardMaterial({
-  vertexColors: true, roughness: .53, metalness: .14, envMapIntensity: .7, emissive: 0x090b0d,
-});
 
 function kit() {
-  const soup = new Soup(true);
+  const soup = new Soup(true),uv=[];
   function put(g, colour, x = 0, y = 0, z = 0, tilt = 0) {
     if (tilt) g.rotateX(-tilt);
-    soup.add(g.translate(x,y,z), material(colour));
+    const mat=material(colour);
+    soup.add(g.translate(x,y,z), mat);
+    if(colour===grip) uv.push(...g.attributes.uv.array);
+    else for(let i=0;i<g.attributes.position.count;i++) uv.push(mat.pattern,0);
   }
   function block(colour, w,h,d, x,y,z, r = 0, tilt = 0) {
     put(r ? roundBox(w,h,d,r) : new THREE.BoxGeometry(w,h,d), colour, x,y,z,tilt);
   }
-  return { put, block, build: () => soup.build() };
+  function build(){
+    const geo=soup.build();
+    geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+    return geo;
+  }
+  return { put, block, build };
+}
+
+// Parent to the door cards, so the extra trim disappears with the closed
+// card when the game swaps in a moving door. Geometry shares its lifetime.
+const doorTrim=new WeakMap();
+export function fitDoorTrim(root,s) {
+  const fitted=[];
+  root.userData.doorCards.forEach((card,i)=>{
+    if(!card)return;
+    let geometry=doorTrim.get(card.geometry);
+    if(!geometry){
+      const side=i ? 1 : -1;
+      const {block,build}=kit();
+      const x=side*(s.dwHi-.044), y=s.beltY, a=s.dashZ+.035;
+      const end=Math.min(s.bpillarZ-.036,s.seatZ+.26);
+      const len=end-a, z=(end+a)*.5;
+      block(leather,.044,.116,len,x,y-.061,z,.019);
+      block(gloss,.007,.034,len-.024,x-side*.021,y-.051,z,.003);
+      block(satin,.006,.010,len-.029,x-side*.024,y-.045,z,.002);
+      block(0x69717a,.004,.002,len-.031,x-side*.024,y-.071,z);
+      // Recess the release forward of the elbow and below the window cap.
+      const handle=a+Math.min(.24,len*.32);
+      block(rubber,.018,.065,.201,x-side*.021,y-.085,handle,.009);
+      block(gloss,.013,.047,.18,x-side*.026,y-.085,handle,.006);
+      block(chrome,.019,.016,.129,x-side*.030,y-.081,handle,.007,.07);
+      block(satin,.022,.028,.027,x-side*.030,y-.086,handle-.063,.006);
+      const rest=s.sillY-.080, pad=side*(s.dw-.115);
+      block(leather,.110,.057,.48,pad,rest,s.seatZ-.058,.022);
+      block(gloss,.067,.009,.124,pad,rest+.030,s.seatZ-.212,.004);
+      for(const row of [-1,1]) for(const col of [-1,1]){
+        const bx=pad+col*.014,bz=s.seatZ-.212+row*.025;
+        block(key,.022,.010,.038,bx,rest+.036,bz,.004);
+        block(satin,.017,.002,.004,bx,rest+.041,bz+.012);
+      }
+      geometry=build();
+      doorTrim.set(card.geometry,geometry);
+    }
+    const mesh=new THREE.Mesh(geometry,dashboardMaterial);
+    mesh.name='Driver door trim';
+    card.add(mesh);
+    fitted.push(mesh);
+  });
+  return fitted;
 }
 
 function steering(s, type) {
@@ -42,27 +94,46 @@ function steering(s, type) {
   for (let i=0; i<tubularSegments; i++) {
     path.push((p.getX(i)+p.getX(i+opposite))/2, (p.getY(i)+p.getY(i+opposite))/2);
   }
-  for (const geo of wheel.rim) put(geo, 0x292a30);
+  for (const geo of wheel.rim) put(geo, geo===torus ? grip : leather);
   for (const geo of wheel.pad) put(geo, leather);
   const sports = s.kind === 'bmw' || s.kind === 'roadster';
   const tesla = s.kind === 'tesla' || s.kind === 'roadster';
+  // Raised horn pad, a recessed badge surround and its satin return.
+  const padZ=type===2 ? .028 : .0255;
+  put(new THREE.CircleGeometry(.033,40),gloss,0,0,padZ);
+  put(new THREE.TorusGeometry(.032,.0017,6,40),satin,0,0,padZ+.001);
+  if(type!==2) {
+    put(new THREE.TorusGeometry(r*.305,.0014,6,48),rubber,0,0,.025);
+    put(new THREE.TorusGeometry(r*.318,.0016,6,48),satin,0,0,.022);
+    block(gloss,.033,r*.53,.012,0,-r*.54,.014,.005);
+  }
   if (sports) block(0xf04838, .014,.045,.045, 0,r,0, .005);
   for (const side of [-1,1]) {
     const x = side*r*.585, y = type === 2 ? .022 : 0;
-    block(0x9ca5b0, .098,.046,.026, x,y-.004,.013,.012);
+    block(satin, .098,.048,.026, x,y-.003,.013,.012);
     block(gloss, .093,.04,.021, x,y,.02,.009);
+    block(chrome,.066,.0016,.002,x,y-.018,.028);
     if (tesla) {
-      put(new THREE.CylinderGeometry(.011,.011,.021,12).rotateZ(Math.PI / 2), 0x72787d, x,y,.03);
+      put(new THREE.CylinderGeometry(.011,.011,.021,12).rotateZ(Math.PI / 2), satin, x,y,.03);
+      for(let i=-2;i<=2;i++) block(gloss,.022,.001,.001,x,y+i*.003,.041-i*i*.0005);
     } else {
       for (let i=-1; i<=1; i++) {
-        block(0x46494f,.023,.024,.009,x+.027*i,y,.031,.004);
-        block(0xffffff,.011,.002,.003,x+.027*i,y,.036);
-        if (!i) block(0xffffff,.002,.011,.003,x,y,.036);
+        const kx=x+.026*i;
+        block(key,.024,.026,.009,kx,y,.031,.004);
+        if(i===0) {
+          if(side<0) put(new THREE.TorusGeometry(.0045,.0011,5,16),icon,kx,y,.036);
+          else for(let j=-1;j<=1;j++) block(icon,.010,.0014,.002,kx,y+j*.0035,.036);
+        } else if(side<0){
+          block(icon,.010,.0017,.002,kx,y,.036);
+          if(i>0) block(icon,.0017,.010,.002,kx,y,.036);
+        } else for(const j of [-1,1]){
+          put(new THREE.BoxGeometry(.007,.0018,.002).rotateZ(-i*j*.73),icon,kx,y+j*.0022,.036);
+        }
       }
     }
     if (type !== 2) {
       const spoke = new THREE.BoxGeometry(.012, r*.55, .013).translate(.018*side,-r*.535,.015);
-      put(spoke.rotateZ(side*.12), 0x838991);
+      put(spoke.rotateZ(side*.12), satin);
     }
   }
   const geometry = build();
@@ -75,13 +146,20 @@ export function buildDashboard(s, type, wx) {
   const { kind, beltY:y, dashZ:z, cowlZ, iwF:w } = s;
   const electric = kind === 'tesla' || kind === 'roadster', sport = kind === 'bmw';
   const luxury = kind === 'mercedes', small = kind === 'fabia';
-  const accent = luxury ? 0x90adff : sport ? 0xef5526 : electric ? 0xd7e9f4 : 0x63c7b5;
-  const inlay = electric ? (kind === 'roadster' ? 0x4c5258 : 0xb58d66)
-    : luxury ? 0x745144 : sport ? 0x666f79 : 0x858d95;
+  const accent=lit(luxury ? 0x90adff : sport ? 0xef5526 : electric ? 0xd7e9f4 : 0x63c7b5);
+  const inlay=luxury||kind==='tesla' ? finish(luxury ? 0x745144 : 0xb58d66,.4,0,WOOD)
+    : sport||electric ? finish(0x626e79,.34,.56) : satin;
   const depth = z-cowlZ;
   // Padded brow, undercut fascia, a thin metal return and recessed slots.
   block(leather,2*w,.215,depth+.025,0,y-.123,z-depth/2,.027);
-  block(0x484b50,2*w-.005,.048,depth+.035,0,y-.026,z-depth/2,.016);
+  block(finish(0x44484e,.76),2*w-.005,.048,depth+.035,0,y-.026,z-depth/2,.016);
+  // French seam on the padded brow, set back from the ventilation slots.
+  const seamZ=z-.010;
+  block(rubber,w*2-.034,.002,.004,0,y-.002,seamZ);
+  const thread=finish(sport ? 0xb4573d : luxury ? 0xbfa990 : 0x858892,.78);
+  const count=Math.floor((w-.03)/.011);
+  const stitches=new THREE.PlaneGeometry(.006,.0016).rotateX(-Math.PI/2);
+  for(let i=-count;i<=count;i++) put(stitches.clone(),thread,i*.011,y-.0002,seamZ+.004);
   block(inlay,2*w-.018,electric ? .046 : .031,.019,0,y-.074,z+.017,.006);
   block(chrome,2*w-.018,.004,.009,0,y-.096,z+.025);
   block(accent,2*w-.024,.004,.005,0,y-.052,z+.026);
@@ -101,21 +179,47 @@ export function buildDashboard(s, type, wx) {
         block(chrome,.032,.009,.01,x,y-.092,z+.049);
       }
     }
-    block(rubber,.225,.005,.028,side*w*.58,y-.001,cowlZ+.065);
+    const vx=side*w*.58,vz=cowlZ+.061;
+    block(satin,.235,.005,.032,vx,y-.001,vz,.002);
+    block(gloss,.23,.004,.029,vx,y+.0005,vz,.0015);
+    for(let i=-9;i<=9;i++)block(key,.002,.003,.026,vx+i*.011,y+.002,vz);
+    block(0x42464a,.22,.002,.002,vx,y+.003,vz);
+    // Moulded demister outlets and rubber surrounds at both corners.
+    if(depth>.12) {
+      const px=side*(w-.089), pz=z-.063;
+      put(new THREE.CylinderGeometry(.040,.042,.006,24),rubber,px,y,pz);
+      put(new THREE.TorusGeometry(.039,.0018,5,28),satin,px,y+.003,pz,Math.PI/2);
+      for(let i=-4;i<=4;i++)block(key,.065-i*i*.0025,.002,.003,px,y+.004,pz+i*.007);
+    }
     // Stalks behind the wheel, clear of the display.
     put(new THREE.CylinderGeometry(.011,.014,.15,9).rotateZ(Math.PI/2),leather,wx+side*.111,s.wheelY-.019,s.wheelZ-.074);
     block(rubber,.069,.032,.036,wx+side*.172,s.wheelY-.019,s.wheelZ-.074,.01);
   }
+  // Recessed glove compartment, with a bright catch under the inlay.
+  const span=w-.217, gx=-Math.sign(wx)*(.178+span/2);
+  block(rubber,span,.128,.018,gx,y-.167,z+.018,.008);
+  block(leather,span-.009,.12,.021,gx,y-.168,z+.019,.009);
+  block(gloss,.106,.026,.008,gx,y-.134,z+.031,.004);
+  block(satin,.085,.007,.006,gx,y-.127,z+.036,.002);
   function panel(x,cy,cz,pw,ph,tilt,centre) {
     const loc = (d) => [x,cy-Math.sin(tilt)*d,cz-Math.cos(tilt)*d];
-    block(0x767d85,pw+.023,ph+.025,.026,...loc(.019),.011,tilt);
+    block(satin,pw+.023,ph+.025,.026,...loc(.019),.011,tilt);
     block(gloss,pw+.019,ph+.021,.018,...loc(.011),.008,tilt);
     panels.push({x,y:cy,z:cz,w:pw,h:ph,tilt,centre});
   }
   if (!electric) {
     const width = Math.min(.302, (w-Math.abs(wx)-.022)*2);
     panel(wx,y-.054,z+.069,width,.135,.29,false);
-    if (!sport) block(leather,width+.053,.028,.096,wx,y+.038,z+.03,.013,.1);
+    // Deep, radiused binnacle; keep its forward lip above the dial faces.
+    const top=y+.034;
+    block(rubber,width+.043,.016,.111,wx,top,z+.029,.007,.08);
+    block(leather,width+.056,.027,.106,wx,top+.011,z+.024,.013,.08);
+    block(satin,width+.017,.002,.004,wx,top-.003,z+.085);
+    for(const side of [-1,1]){
+      const x=wx+side*(width/2+.016);
+      block(leather,.020,.073,.080,x,y+.002,z+.03,.009);
+      block(rubber,.008,.075,.014,x,y-.002,z+.068,.004);
+    }
   }
   const screenW = electric ? .365 : sport ? .33 : small ? .246 : .29;
   const screenH = electric ? .222 : luxury ? .22 : .154;
@@ -126,11 +230,46 @@ export function buildDashboard(s, type, wx) {
     block(gloss,screenW,.048,.036,0,by,z+.091,.012);
     for(const side of [-1,1]){
       const x = side*(screenW/2-.032);
-      put(new THREE.CylinderGeometry(.021,.021,.023,24).rotateX(Math.PI/2),chrome,x,by,z+.12);
-      put(new THREE.CircleGeometry(.018,24),rubber,x,by,z+.132);
+      put(new THREE.CylinderGeometry(.022,.022,.021,32).rotateX(Math.PI/2),rubber,x,by,z+.12);
+      put(new THREE.TorusGeometry(.020,.002,6,32),chrome,x,by,z+.131);
+      put(new THREE.CircleGeometry(.018,32),key,x,by,z+.132);
+      for(let i=0;i<24;i++) {
+        const a=i*Math.PI/12;
+        put(new THREE.BoxGeometry(.0015,.0015,.015).translate(.022,0,0).rotateZ(a),satin,x,by,z+.12);
+      }
       block(accent,.003,.008,.003,x,by+.012,z+.133);
     }
-    for(let i=-2;i<=2;i++) block(i===0 ? 0xe34938 : 0xa2adb7,.014,.005,.004,i*.027,by,z+.112);
+    for(let i=-2;i<=2;i++) {
+      const x=i*.027;
+      block(key,.025,.023,.008,x,by,z+.111,.003);
+      if(i) block(icon,.008,.0018,.002,x,by,z+.116);
+      else for(let k=0;k<3;k++){
+        put(new THREE.BoxGeometry(.012,.002,.002).translate(0,-.0035,0).rotateZ(k*Math.PI*2/3),
+          lit(0xf43a29),x,by,z+.116);
+      }
+    }
+  }
+  // Tie the stack into the tunnel. Leave the existing shifter stem inside
+  // a stepped leather boot and keep the electric console clear.
+  const floor=s.floorY+.24, cz=z+.24;
+  const cw=Math.min(.32,w*.42);
+  block(leather,cw,.066,.542,0,floor-.006,z+.354,.024);
+  block(gloss,cw-.046,.012,.444,0,floor+.026,z+.354,.005);
+  for(const side of [-1,1]){
+    block(satin,.006,.006,.43,side*(cw/2-.022),floor+.030,z+.354,.002);
+    block(leather,.026,(y-floor-.19),.084,side*(cw/2-.019),(y+floor-.19)/2,z+.076,.012);
+  }
+  if(!electric){
+    block(satin,.141,.014,.15,0,floor+.036,cz,.006);
+    block(rubber,.129,.014,.139,0,floor+.043,cz,.006);
+    put(new THREE.CylinderGeometry(.036,.065,.067,12),leather,0,floor+.077,cz);
+    block(leather,.068,.063,.071,0,floor+.126,cz,.027);
+    block(satin,.050,.008,.052,0,floor+.155,cz,.004);
+    block(gloss,.043,.007,.045,0,floor+.158,cz,.003);
+  }
+  for(const d of [.413,.523]){
+    put(new THREE.CylinderGeometry(.052,.055,.01,24),rubber,0,floor+.034,z+d);
+    put(new THREE.TorusGeometry(.051,.003,6,32),satin,0,floor+.039,z+d,Math.PI/2);
   }
   return { fascia: build(), instruments: panelGeometry(panels), steering: steering(s,type), wx };
 }
