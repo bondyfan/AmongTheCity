@@ -7,6 +7,7 @@ import { Fragments } from './fragments.js';
 import { exterior } from './facade.js';
 import { deck,hall } from './gallery.js';
 import { shop } from './shops.js';
+import { dressNearby } from './fashion/stock.js';
 import { units } from './units.js';
 import { Visitors } from './visitors.js';
 import { Salon } from './coco/service.js';
@@ -198,6 +199,7 @@ class Palac {
     this.k.fittings.debris.step(dt);
     if(!this.todo.size)this.visitors.step(dt,this.k.scene,u,v,(p.y-BASE)/H,this.detail);
     if(!this.todo.size)this.salon.step(dt,p);
+    dressNearby(this.k,u,v,(p.y-BASE)/H);
     this.k.materials.in.color.setScalar(1-.17*night);
     this.k.lighting.update(night,this.detail);
     this.phase=(this.phase+dt*1.3)%1;
