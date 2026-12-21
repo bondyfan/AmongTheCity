@@ -32,7 +32,7 @@ import { BLIND } from './home-glass.js';
 
 import { plumeTexture } from './blast-fx.js';
 import { cutRoof, tornEdges } from './breach.js';
-import { releasePanels, stepCollapse } from './collapse.js';
+import { releasePanels, shedRoof, stepCollapse } from './collapse.js';
 import { clearCracks } from './window-damage.js';
 import * as THREE from 'three';
 import { DESTRUCTION, INTERIOR } from './config.js';
@@ -1371,7 +1371,7 @@ export class BuildingModel {
     // the next one — the cascade is what makes a collapse read as a collapse
     // instead of a single subtraction.
     this.settle = fell ? 3.4 : .18;
-    this._fractureT = .065;
+    this._fractureT = this._gap && this._fall && this._roof?.visible ? .54 : .065;
     this._settleT = 0.22;
     this._dirty = true;
     this.sync();
@@ -1468,6 +1468,7 @@ export class BuildingModel {
   _fracture() {
     const gap = this._gap;
     if (gap && this._roof) {
+      shedRoof(this);
       if (!this.pieces.some(p => p.kind === 'roof' && !p.dead)) this.dropRoof();
       else cutRoof(this._roof, (gap.minX+gap.maxX)/2, (gap.minZ+gap.maxZ)/2,
         Math.max(gap.maxX-gap.minX, gap.maxZ-gap.minZ)*.51);
@@ -1480,10 +1481,10 @@ export class BuildingModel {
   // costs nothing at all once the dust has settled (`settle` runs out and the
   // solver is never touched again until the next rocket).
   update(dt) {
+    if (this._fractureT > 0 && (this._fractureT -= dt) <= 0) this._fracture();
     if (this._fall) stepCollapse(this, dt);
     if (this.settle <= 0) return;
     this.settle -= dt;
-    if (this._fractureT > 0 && (this._fractureT -= dt) <= 0) this._fracture();
     if ((this._settleT -= dt) > 0) return;
     this._settleT = 0.24;
     const fell = this._collapse();

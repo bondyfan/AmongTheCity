@@ -74,7 +74,9 @@ test('storeys detach in sequence and the same large panels persist beyond the fl
   m.blast(632.63,228.37,-197.95,MISSILE.blast);
   const mesh = m._rubble, n = mesh.count;
   const height = d => mesh.instanceMatrix.array[d.slot*16+13];
-  const plate = level => m._fall.moving.find(d=>d.level===level && !d.pitch && d.w>1 && d.l>1);
+  const plate = level => m._fall.moving.find(d=>!d.roof && d.level===level && !d.pitch && d.w>1 && d.l>1);
+  const skin = m._roof.geometry;
+  const roof = m._fall.moving.filter(d=>d.roof);
   const lower = plate(1), upper = plate(4);
   assert.ok(lower && upper && n>100);
   assert.ok(m._fall.moving.some(d=>d.pitch && d.w*d.l>2));
@@ -85,7 +87,11 @@ test('storeys detach in sequence and the same large panels persist beyond the fl
       m.fx.debris.update(1/60);
     }
   };
-  tick(36);
+  tick(18);
+  assert.equal(m._roof.geometry,skin);
+  tick(18);
+  assert.notEqual(m._roof.geometry,skin);
+  assert.ok(roof.some(d=>d.pitch>0 && height(d)>m.plan.top));
   assert.ok(height(lower)<lower.y-.05);
   assert.ok(Math.abs(height(upper)-upper.y)<.01);
   tick(54);

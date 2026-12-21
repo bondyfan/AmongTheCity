@@ -86,7 +86,7 @@ export function cutRoof(mesh, x, z, radius) {
 
 // A bounded batch of broken masonry and splinters attached to surviving
 // panels. Coordinates are relative to the actual edge facing the breach.
-const limit = 800;
+const limit = 1040;
 const mat = new THREE.Matrix4(), tint = new THREE.Color();
 export function tornEdges(model, geometry, material) {
   const lip = model._roof?.userData.brokenLip ?? [];
@@ -106,6 +106,11 @@ export function tornEdges(model, geometry, material) {
     mesh.setMatrixAt(count,mat);
     mesh.setColorAt(count++,tint.setHex(beam ? 0x51341d : 0x764535));
   }
+  // Facades precede floor tiles in the model. Share the budget across all
+  // surviving edges so the first wall cannot consume the entire batch.
+  let weight = 0, allowance = 0;
+  for (const p of model.pieces) if (!p.dead && p.cut) weight += p.kind==='ext' ? 2 : 1;
+  const share = (limit-count)/Math.max(1,weight);
   for (let i = 0; i < model.pieces.length && count < limit; i++) {
     const p = model.pieces[i];
     if (p.dead || !p.cut) continue;
@@ -116,19 +121,22 @@ export function tornEdges(model, geometry, material) {
     const vertical = !slab && Math.abs(dy) > Math.abs(u);
     let seed = i * 31 + 79;
     const rnd = () => ((seed = Math.imul(seed,1664525) + 1013904223 | 0) >>> 0) / 4294967296;
-    const n = Math.min(20, Math.ceil(8 * (vertical || slab ? p.hx : p.hy)) + 2);
+    allowance += share*(slab ? 1 : 2);
+    const n = Math.min(20, Math.floor(allowance), Math.ceil(8 * (vertical || slab ? p.hx : p.hy)) + 2);
+    allowance -= n;
     for (let j = 0; j < n && count < limit; j++) {
       const t = 2 * (j + rnd()) / n - 1;
       const along = slab && Math.abs(v) > Math.abs(u);
       const a = (vertical || along ? t : Math.sign(u)) * p.hx;
       const b = (slab ? (along ? Math.sign(v) : t) : rnd() * 2 - 1) * p.hz;
       const h = (slab ? rnd()*2-1 : vertical ? Math.sign(dy) : t) * p.hy;
-      const beam = slab && j%5 === 0;
-      mat.makeRotationY(p.yaw).multiply(tilt.makeRotationX((rnd()-.55)*1.25));
-      mat.scale(size.set(.15+rnd()*.38, beam ? .07 : .08+rnd()*.19, beam ? .9+rnd() : .19+rnd()*.28));
+      const beam = slab && (i+j)%4 === 0;
+      mat.makeRotationY(p.yaw+(slab && !along ? Math.PI/2 : 0)).multiply(tilt.makeRotationX((rnd()-.55)*1.25));
+      mat.scale(size.set(beam ? .11 : .23+rnd()*.51, beam ? .075 : .1+rnd()*.21,
+        beam ? .9+rnd() : .26+rnd()*.42));
       mat.setPosition(p.x+c*a+s*b, p.y+h, p.z-s*a+c*b);
       mesh.setMatrixAt(count, mat);
-      tint.setHex(beam ? 0x594334 : slab ? 0x786d5e : j%3 ? 0x985e43 : p.col);
+      tint.setHex(beam ? 0x594334 : slab ? 0x857867 : j%3 ? 0x9b7057 : p.col);
       mesh.setColorAt(count++, tint.multiplyScalar(.36+rnd()*.65));
     }
   }

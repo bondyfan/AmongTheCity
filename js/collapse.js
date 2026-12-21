@@ -113,6 +113,7 @@ export function releasePanels(m, ids, count, hit) {
       spin:(rand()-.5)*(wall?1.6:1.04), twist:(rand()-.5)*1.5,
       lean:(rand()-.5)*.8, rest:(rand()-.5)*.68,
       surface:null, landed:false, check:p.bot-.08, outer, split:0,
+      roof: p.kind==='roof' && !!m._roof?.visible,
     };
     w.slots[slot] = d;
     w.moving.push(d);
@@ -124,6 +125,40 @@ export function releasePanels(m, ids, count, hit) {
     w.mesh.count = Math.min(CAPACITY,w.mesh.count+1);
   }
   w.mesh.instanceColor.needsUpdate = w.mesh.instanceMatrix.needsUpdate = true;
+}
+
+// The sloping roof is a separate skin over the flat structural deck.
+// When the deck gives way, put its falling pieces on that actual slope.
+// Bound both loops even when a detailed roof has been clipped many times.
+export function shedRoof(m) {
+  const w = m._fall;
+  if (!w) return;
+  const { position, normal } = m._roof.geometry.attributes;
+  const ray = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0,-1,0));
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  const point = new THREE.Vector3();
+  let total = 0;
+  for (const d of w.moving) {
+    if (!d.roof) continue;
+    d.roof = false;
+    d.age = Math.min(d.age,0);
+    if (++total > 48 || !normal) continue;
+    ray.origin.set(d.x,d.y+24,d.z);
+    for (let i=0;i<Math.min(position.count,1536);i+=3) {
+      const ny = normal.getY(i);
+      if (ny<.35 || ny>.998) continue;
+      if (!ray.intersectTriangle(a.fromBufferAttribute(position,i),b.fromBufferAttribute(position,i+1),
+        c.fromBufferAttribute(position,i+2),false,point) || point.y<d.y) continue;
+      d.y = point.y;
+      d.yaw = Math.atan2(normal.getX(i),normal.getZ(i));
+      d.pitch = Math.acos(ny);
+      d.l = Math.min(4.2,d.l/ny);
+      w.mesh.setColorAt(d.slot,tint.setHex(0xb9b1aa));
+      w.mesh.instanceColor.needsUpdate = true;
+      place(w.mesh,d,d.x,d.y,d.z,d.pitch,d.yaw,0);
+      break;
+    }
+  }
 }
 
 function removeMoving(w,d) {
@@ -162,7 +197,7 @@ function breakEdges(m,w,d,base,pile) {
   const mesh = w.chips;
   if (mesh.count === CHIP_LIMIT) return;
   d.first = mesh.count;
-  d.last = mesh.count = Math.min(CHIP_LIMIT,mesh.count+(d.outer ? 13 : 3));
+  d.last = mesh.count = Math.min(CHIP_LIMIT,mesh.count+(d.outer ? 11 : 1));
   d.base = base;
   d.pile = pile;
   d.split = (d.outer ? .24 : .08) + .25*Math.abs(d.spin);
@@ -246,7 +281,7 @@ export function stepCollapse(m,dt) {
     if ((w.smokeTime -= dt)<=0) {
       const {x,y,z} = w.vent, t = w.smokeLeft;
       m.fx.dust.puff(x+Math.sin(t*7),y-.7,z+Math.cos(t*5)*1.45,
-        2.1,10,7.8,.82+t*.045,t>2?0x352d2a:0x282320,.75,1.75,.28);
+        2.1,10,7.8,.64+t*.075,t>2?0x403834:0x302a27,.91,1.75,.28);
       w.smokeTime = .15;
     }
   }
@@ -257,7 +292,7 @@ export function stepCollapse(m,dt) {
     const d = moving[i];
     if (d.landed && d.surface?.dead) loseSupport(d);
     const t = d.age += dt;
-    if (t<=0) continue;
+    if (t<=0 || (d.roof && m._roof && m._gap && m._fractureT>0)) continue;
     const x = d.x+d.vx*t, z = d.z+d.vz*t;
     const y = d.y+d.vy*t-4.905*t*t;
     if (!d.landed) {
