@@ -544,7 +544,7 @@ export function buildHull(S, o) {
 const _a = [0, 0, 0], _b = [0, 0, 0], _c = [0, 0, 0], _d = [0, 0, 0], _e = [0, 0, 0];
 let DRAPE_DEBUG = false;
 export function setDrapeDebug(on) { DRAPE_DEBUG = !!on; }
-export function drape(soup, S, view, poly, mat, o = {}) {
+export function drape(soup, S, view, poly, mat, o = {}, pane = null) {
   const pr = S.proj[view];
   const eps = o.eps ?? 0.004, h = o.h ?? 0.07, gate = o.gate ?? 0;
   const sides = o.mirror ? [1, -1] : [o.flip ? -1 : 1];
@@ -583,6 +583,12 @@ export function drape(soup, S, view, poly, mat, o = {}) {
   let wMax = 0;
   for (const s of spans) wMax = Math.max(wMax, s[1] - s[0]);
   const cols = Math.max(1, Math.ceil(wMax / (o.hu ?? h)));
+  if (pane) {
+    // The two detail levels sample the same outline at unequal intervals.
+    // Keep its coordinates before the shell is curved, mirrored and dented.
+    pane.stride = cols + 1;
+    pane.rows = lines.map(v => (v - lines[0]) / (lines[lines.length - 1] - lines[0]));
+  }
   const D = 0.012;
   for (const sg of sides) {
     const base = soup.base();
@@ -619,7 +625,6 @@ export function drape(soup, S, view, poly, mat, o = {}) {
       soup.quad(ids[r][c], ids[r][c + 1], ids[r + 1][c + 1], ids[r + 1][c], q[c * 3], q[c * 3 + 1], q[c * 3 + 2]);
     }
   }
-  return cols + 1; // vertices per scanline, including both edges
 }
 
 // ---- outline helpers: everything draped is one of these --------------------

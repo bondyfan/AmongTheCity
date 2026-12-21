@@ -104,16 +104,15 @@ export function clearVehicleCracks(car) {
 // on. Keep that screen and flag just this opening (zero environment gain).
 // The two sides of a mirrored patch share a range but never a triangle.
 function openWindow(car,part,pane,own) {
-  const {start,end,view,stride}=part.geometry.userData.panes[pane.i];
+  const {start,end,view,stride,rows}=part.geometry.userData.panes[pane.i];
   const {position,cpbr,duv}=own(car,part).attributes;
   // The pane has no decal. Its unused UVs can follow the tapered frame,
   // even where the glass is curved or a collision has bent the body.
-  const rows=(end-start)/stride/(view==='side' ? 2 : 1);
   for(let i=start;i<end;i++) {
     if(view==='side' && Math.sign(position.getX(i))!==pane.sign) continue;
     cpbr.setXYZ(i,1,0,0);
-    const col=(i-start)%stride, row=Math.floor((i-start)/stride)%rows;
-    duv.setXY(i,col/(stride-1),row/(rows-1));
+    const col=(i-start)%stride, row=Math.floor((i-start)/stride)%rows.length;
+    duv.setXY(i,col/(stride-1),rows[row]);
   }
   cpbr.needsUpdate=true;
   duv.needsUpdate=true;

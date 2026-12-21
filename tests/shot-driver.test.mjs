@@ -266,6 +266,39 @@ test('both levels of detail keep their own opening and the opposite pane remains
   }
 });
 
+test('a restored windscreen keeps its broken edges until repair at both detail levels',async()=>{
+  const {restoreParts}=await import('../js/shot-car.js');
+  const {straighten}=await import('../js/garage.js');
+  const fleet=new Vehicles(new Scene());
+  const add=()=>fleet.add('octavia',14,7,.6,0x535550);
+  const c=add(),peer=add(),healthy=add(),{x,y}=seat(c);
+  const front=()=>aim(c,x,y+.7);
+  open(c,front);
+  restoreParts(peer,{panes:structuredClone(c.panes),damage:c.damage});
+  for(const key of ['body','far']) {
+    const g=peer.mesh.userData.carState[key].geometry;
+    const pane=g.userData.panes[0];
+    checkRim(g,pane,1);
+    checkRim(healthy.mesh.userData.carState[key].geometry,pane,0);
+    // The thin rows at the edge of the roof are closer together. The
+    // fracture must keep its size across different mesh resolutions.
+    const bottom=g.attributes.position.getZ(pane.start);
+    const top=g.attributes.position.getZ(pane.end-pane.stride);
+    for(let i=pane.start;i<pane.end;i+=pane.stride) {
+      const z=g.attributes.position.getZ(i);
+      const expected=(z-bottom)/(top-bottom);
+      assert.ok(Math.abs(g.attributes.duv.getY(i)-expected)<.003);
+    }
+  }
+  straighten(peer);
+  for(const key of ['body','far']) {
+    const g=peer.mesh.userData.carState[key].geometry;
+    checkRim(g,g.userData.panes[0],0);
+  }
+  assert.equal(aim(peer,x,y+.7).part,'glass');
+  for(const car of [c,peer,healthy]) fleet.remove(car);
+});
+
 test('sight and shoulder share one portrait but the shoulder cannot bypass metal or cover',()=>{
   const {traffic:t}=street();
   const c=target(t),{x,y,z}=seat(c),st=c.mesh.userData.carState;

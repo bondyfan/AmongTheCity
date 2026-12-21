@@ -62,14 +62,15 @@ export const GLASS_FRAG_DECL = /* glsl */`
     if (min(d.x,d.y) > .19) return cabin;
     float along = d.x < d.y ? uv.y + step(.5,uv.x)*3. : uv.x*2. + step(.5,uv.y)*4. + 9.;
     float depth = min(d.x,d.y);
-    float t = along + .35 * depth;
+    float t = along + .22 * depth;
     float peak = cabCut(t * 19.);
     float edge = .013 + .105 * peak * peak + .038 * (cabCut(t * 66.) - .36);
     edge += .05 * (1. - smoothstep(.0,.21,max(d.x,d.y)));
     if (depth > edge) return cabin;
-    float a = (along + depth * 1.3) * 24., b = (along - depth * .78) * 39.;
+    float a = (along + depth * 1.3) * 24. + cabCut(along * 17.);
+    float b = (along - depth * .78) * 39. + cabCut(a * 1.5);
     float facet = cabChip(floor(a) + 57. * floor(b));
-    float seam = min(abs(fract(a) - .5), abs(fract(b) - .5));
+    float seam = min(abs(fract(a + .5) - .5), abs(fract(b + .5) - .5));
     float glint = max(1. - smoothstep(.001,.006,edge - depth), .64 * (1. - smoothstep(.0,.055,seam)));
     vec3 glass = mix(cabin * .5, vec3(.34,.55,.63), .14 + .66 * facet * facet);
     return mix(glass, vec3(.79,.95,1.), glint);
