@@ -54,16 +54,16 @@ export function plumeBurst(dust, x, y, z, r, ground) {
   for (let i = 0; i < 17; i++) {
     const a = i * 2.4, dx = Math.cos(a), dz = Math.sin(a);
     const s = 1 + Math.random()*2, speed = 4 + Math.random()*7;
-    dust.puff(x+dx*s, y+Math.random()*4-2, z+dz*s, 2.7, r*1.22, 2.3+Math.random(),
-      .68, i%3 ? 0xb5a798 : 0x74675f, dx*speed, Math.random()*4-1, dz*speed);
+    dust.puff(x+dx*s, y+Math.random()*4-2, z+dz*s, 3.5, r*1.53, 3.2+Math.random(),
+      .88, i%3 ? 0xaf9985 : 0x62544b, dx*speed, Math.random()*4-1, dz*speed);
   }
   for (let i = 0; i < 10; i++) {
     dust.puff(x+Math.random()*3-1.5, y+i*.27, z+Math.random()*3-1.5,
-      1.5, 6+i*.53, 5+i*.32, .94, i%2 ? 0x242123 : 0x423e3a,
-      Math.random()*2-.8, .75+i*.32, Math.random()*1.7-.85);
+      1.8, 8+i*.65, 6+i*.21, .98, i%2 ? 0x241e1b : 0x484039,
+      Math.random()*3-.95, .75+i*.24, Math.random()*2.2-1.1);
   }
   if (y-ground < r*1.5) for (let i = 0; i < 9; i++) {
     const a = i*2.4, dx = Math.cos(a), dz = Math.sin(a);
-    dust.puff(x+dx*2, ground+.4, z+dz*2, 1, 8, 3.8, .6, 0xc3b6a7, dx*7, -.1, dz*7);
+    dust.puff(x+dx*2, ground+.4, z+dz*2, 1, 10, 4.1, .77, 0xb8a693, dx*7, -.1, dz*7);
   }
 }

@@ -68,6 +68,66 @@ test('the flight hint and a cold replay produce identical colliders and survivin
   assert.equal(a.hits,2);
 });
 
+test('storeys detach in sequence and the same large panels persist beyond the flight of small debris', t => {
+  const m = tenement(t);
+  m.fx.dust = new Dust(m.scene);
+  m.blast(632.63,228.37,-197.95,MISSILE.blast);
+  const mesh = m._rubble, n = mesh.count;
+  const height = d => mesh.instanceMatrix.array[d.slot*16+13];
+  const plate = level => m._fall.moving.find(d=>d.level===level && !d.pitch && d.w>1 && d.l>1);
+  const lower = plate(1), upper = plate(4);
+  assert.ok(lower && upper && n>100);
+  assert.ok(m._fall.moving.some(d=>d.pitch && d.w*d.l>2));
+  const tick = frames => {
+    for (let i=0;i<frames;i++) {
+      m.update(1/60);
+      m.fx.dust.update(1/60);
+      m.fx.debris.update(1/60);
+    }
+  };
+  tick(36);
+  assert.ok(height(lower)<lower.y-.05);
+  assert.ok(Math.abs(height(upper)-upper.y)<.01);
+  tick(54);
+  assert.ok(height(upper)<upper.y-.3);
+  assert.ok(m.fx.dust.slots.some(p=>p.live && p.t<.15 && p.y<224));
+  tick(180);
+  assert.equal(m._fall,null);
+  assert.ok(height(upper)<upper.y-3);
+  assert.ok(m._wreck.piles.size>10);
+  assert.ok(m.fx.dust.slots.some(p=>p.live));
+  const version = mesh.instanceMatrix.version;
+  tick(1000);
+  assert.equal(m.fx.debris.mesh.count,0);
+  assert.equal(m.fx.dust.slots.filter(p=>p.live).length,0);
+  assert.equal(mesh.count,n);
+  assert.equal(mesh.instanceMatrix.version,version);
+  assert.ok(mesh.instanceMatrix.array.every(Number.isFinite));
+});
+
+test('overlapping impacts retain falling panels and release rubble when its deck is removed', t => {
+  const m = tenement(t);
+  m.blast(632.63,228.37,-197.95,MISSILE.blast);
+  for (let i=0;i<80;i++) m.update(.05);
+  const retained = [...m._wreck.resting].find(d=>d.bed>223);
+  assert.ok(retained);
+  const mesh = m._rubble;
+  m.blast(retained.endX,retained.bed,retained.endZ,2);
+  m.update(.016);
+  assert.ok(retained.active && !retained.landed);
+  const inFlight = m._fall.moving.length;
+  m.blast(632.5,228,-176,8);
+  assert.ok(m._fall.moving.length>inFlight);
+  m.blast(633,229,-218,12);
+  assert.equal(mesh,m._rubble);
+  assert.ok(mesh.count<=mesh.instanceMatrix.count);
+  assert.equal(new Set(m._fall.moving.map(d=>d.slot)).size,m._fall.moving.length);
+  for (let i=0;i<200;i++) m.update(.05);
+  assert.equal(m._fall,null);
+  assert.ok(mesh.instanceMatrix.array.every(Number.isFinite));
+  assert.ok([...m._wreck.resting].every(d=>!d.surface.dead));
+});
+
 test('one multi-building impact only remeshes the affected home once', () => {
   const dirty = new Set(['0,0','2,2']), calls = [];
   const buildings = [1,2].map(_id => ({_id,_home:'0,0',o:[[0,0],[4,0],[4,5],[0,5]],h:10}));

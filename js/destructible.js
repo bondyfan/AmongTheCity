@@ -31,7 +31,8 @@ import { BLIND } from './home-glass.js';
 // the hole is not special-cased anywhere, the panels that were there are gone.
 
 import { plumeTexture } from './blast-fx.js';
-import { cutRoof, tornEdges, settleRubble } from './breach.js';
+import { cutRoof, tornEdges } from './breach.js';
+import { releasePanels, stepCollapse } from './collapse.js';
 import { clearCracks } from './window-damage.js';
 import * as THREE from 'three';
 import { DESTRUCTION, INTERIOR } from './config.js';
@@ -1319,7 +1320,7 @@ export class BuildingModel {
     const outer = r * 1.62;
     const touched = new Set();
     this._cellsAround(x, z, outer + 2, (arr) => { for (const i of arr) touched.add(i); });
-    const killed = [], walls = [];
+    const killed = [];
     let nGlass = 0;                              // shattered panes → glass_break cue
     for (const i of touched) {
       const p = this.pieces[i];
@@ -1333,7 +1334,6 @@ export class BuildingModel {
       if (d <= reach) {
         killed.push(i);
         if (p.kind === 'glass') nGlass++;
-        if (p.kind === 'ext' && walls.length < 256) walls.push(p);
       } else if (d <= outer) {
         const rim = d - reach;
         p.k *= rim < 1.4 ? .33 + rim*.22 : D.crackDarken;
@@ -1341,12 +1341,9 @@ export class BuildingModel {
         this._dirty = true;
       }
     }
-    // Every hit removes every intersected collider. Sample the whole volume
-    // for the visual pool so one large room cannot evict every other fragment.
-    if (walls.length && this.fx.debris?.mesh) {
-      this._fall = { walls, t: 0, i: 0, size: Math.min(440, walls.length*4), seed: this.hits*97 };
-    }
-    const stride = Math.max(1, killed.length / 460);
+    releasePanels(this, killed, killed.length, {x,y,z,r});
+    // Glass, furnishings and fast splinters use the transient city pool.
+    const stride = Math.max(1, killed.length / 340);
     let next = 0;
     for (let k = 0; k < killed.length; k++) {
       const emit = k >= next;
@@ -1452,6 +1449,7 @@ export class BuildingModel {
     doomed.sort((a, b) => this.pieces[a].bot - this.pieces[b].bot);
     const WAVE = Math.max(60, Math.min(D.collapseMax, Math.ceil(doomed.length / 5)));
     const take = Math.min(doomed.length, WAVE);
+    releasePanels(this, doomed, take, null);
     for (let k = 0; k < take; k++) this._destroy(doomed[k], 0, 0, 0, 1, 0, false);
     // dust rolls off the front of the wave, not off every chunk
     if (this.fx.dust) for (let k = 0; k < take; k += 26) {
@@ -1477,7 +1475,7 @@ export class BuildingModel {
   // costs nothing at all once the dust has settled (`settle` runs out and the
   // solver is never touched again until the next rocket).
   update(dt) {
-    if (this._fall) settleRubble(this, dt);
+    if (this._fall) stepCollapse(this, dt);
     if (this.settle <= 0) return;
     this.settle -= dt;
     if (this._fractureT > 0 && (this._fractureT -= dt) <= 0) this._fracture();
@@ -1511,7 +1509,7 @@ export class BuildingModel {
     _models.delete(this);
     this._edges?.dispose();
     this._rubble?.dispose();
-    this._fall = null;
+    this._fall = this._wreck = this._rubble = null;
     this.dropRoof();
     this.scene.remove(this.group);
     disposeSet(this);
