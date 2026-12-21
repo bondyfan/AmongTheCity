@@ -219,6 +219,25 @@ test('a shot through the glass of a pursuing patrol ends driving and deployment'
   assert.equal(c.pursuit,null);
 });
 
+// Broken edges are drawn in the window's own coordinates. They reach
+// all four corners, while intact glass has no decal or edge coordinates.
+function checkRim(g,pane,sign) {
+  const {duv,position}=g.attributes;
+  const corners=new Set();
+  for(let j=pane.start;j<pane.end;j++) {
+    const u=duv.getX(j), v=duv.getY(j);
+    if (!sign || (pane.view==='side' && Math.sign(position.getX(j))!==sign)) {
+      assert.equal(u,0);
+      assert.equal(v,0);
+      continue;
+    }
+    assert.ok(u>=0 && u<=1 && v>=0 && v<=1);
+    assert.equal(duv.getZ(j),0);
+    if (Number.isInteger(u) && Number.isInteger(v)) corners.add(u+2*v);
+  }
+  if (sign) assert.equal(corners.size,4);
+}
+
 test('both levels of detail keep their own opening and the opposite pane remains solid',()=>{
   const fleet=new Vehicles(new Scene());
   for(const kind of new Set([...CAR_KINDS,'roadster'])) {
@@ -235,6 +254,7 @@ test('both levels of detail keep their own opening and the opposite pane remains
       const st=c.mesh.userData.carState;
       const g=(far ? st.far : st.body).geometry;
       for(const [i,pane] of g.userData.panes.entries()) {
+        checkRim(g,pane,i===0 ? 1 : 0);
         for(let j=pane.start;j<pane.end;j++)
           assert.equal(g.attributes.cpbr.getZ(j)===0,i===0,kind);
       }
@@ -387,6 +407,9 @@ test('the driver is exposed only from the broken side and the intact side still 
     open(c,()=>side(-1));
     for (const far of [false,true,false]) {
       setCarLod(c.mesh,far);
+      const st=c.mesh.userData.carState;
+      const g=(far ? st.far : st.body).geometry;
+      checkRim(g,g.userData.panes[Object.values(c.panes)[0].i],-1);
       assert.equal(side(-1).kind,'head');
       assert.equal(side(1).part,'glass');
       assert.equal(aim(c,z-.02,y+.23,-1).material,'metal');

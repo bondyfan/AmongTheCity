@@ -47,6 +47,34 @@ export const GLASS_FRAG_DECL = /* glsl */`
   uniform sampler2D uCabFallen;
   uniform vec2 uCabPose;
 
+  // The seal holds uneven pieces after the centre of a pane has gone.
+  // Two scales of angular cuts give the broken edge long splinters and chips.
+  float cabChip(float i) {
+    float p = fract(i * .1031);
+    p *= p + 33.33;
+    return fract(p * (p + p));
+  }
+  float cabCut(float x) {
+    return mix(cabChip(floor(x)), cabChip(floor(x) + 1.), fract(x));
+  }
+  vec3 cabShards(vec3 cabin, vec2 uv) {
+    vec2 d = min(uv, 1. - uv) * vec2(2., 1.);
+    if (min(d.x,d.y) > .19) return cabin;
+    float along = d.x < d.y ? uv.y + step(.5,uv.x)*3. : uv.x*2. + step(.5,uv.y)*4. + 9.;
+    float depth = min(d.x,d.y);
+    float t = along + .35 * depth;
+    float peak = cabCut(t * 19.);
+    float edge = .013 + .105 * peak * peak + .038 * (cabCut(t * 66.) - .36);
+    edge += .05 * (1. - smoothstep(.0,.21,max(d.x,d.y)));
+    if (depth > edge) return cabin;
+    float a = (along + depth * 1.3) * 24., b = (along - depth * .78) * 39.;
+    float facet = cabChip(floor(a) + 57. * floor(b));
+    float seam = min(abs(fract(a) - .5), abs(fract(b) - .5));
+    float glint = max(1. - smoothstep(.001,.006,edge - depth), .64 * (1. - smoothstep(.0,.055,seam)));
+    vec3 glass = mix(cabin * .5, vec3(.34,.55,.63), .14 + .66 * facet * facet);
+    return mix(glass, vec3(.79,.95,1.), glint);
+  }
+
   // 1 inside the door's outline, drawn in side view
   float doorIn(vec3 p) {
     if (p.x * uDoorC.x < uDoorC.y) return 0.0;
@@ -231,7 +259,8 @@ export const glassFrag = (LIT) => /* glsl */`
   if ((vPbr.z > 2.0 || opening) && uCabC.w > 0.5 && uDoorC.z < 1.5) {
     // uCabD.w: 0 empty, 1 stock driver with lamps, 2 named driver, 3 fallen driver
     diffuseColor.rgb = cabinSeen(vObj, normalize(vObj - vCamO), max(${LIT}, uCabD.w - 1.0) * uCabD.w, uCarNight);
-    if (!opening) diffuseColor.rgb *= vec3(.51, .60, .65) * (1. - .56 * smoothstep(uCabB.w + .15, uCabB.w + .58, vObj.z));
+    if (opening) diffuseColor.rgb = cabShards(diffuseColor.rgb, vDuv.xy);
+    else diffuseColor.rgb *= vec3(.51, .60, .65) * (1. - .56 * smoothstep(uCabB.w + .15, uCabB.w + .58, vObj.z));
   }`;
 
 // ---- the numbers --------------------------------------------------------------

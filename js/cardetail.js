@@ -107,11 +107,11 @@ function context(K, S, lod) {
   c.put = (soup, view, poly, mat, o = {}) => {
     if (!soup) return;
     const start = soup.p.length / 3;
-    drape(soup, S, view, poly, mat, o2(view, poly, o));
+    const stride = drape(soup, S, view, poly, mat, o2(view, poly, o));
     // Passenger cars draw the same panes in both dresses. In the far
     // dress the glass is interleaved with the trim instead of a separate soup.
     if (soup===c.glass || (lod && K.green && mat===M.glassFar))
-      c.panes.push({view,start,end:soup.p.length/3,poly});
+      c.panes.push({view,start,end:soup.p.length/3,poly,stride});
     if (soup !== c.detail) return;
     const kind = o.shotPart ?? (mat === M.lens ? 'head' : mat === M.glassFar ? 'glass' : null);
     if (kind) c.shotParts.push([start, soup.p.length / 3, kind]);

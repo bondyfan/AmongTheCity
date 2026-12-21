@@ -619,6 +619,7 @@ export function drape(soup, S, view, poly, mat, o = {}) {
       soup.quad(ids[r][c], ids[r][c + 1], ids[r + 1][c + 1], ids[r + 1][c], q[c * 3], q[c * 3 + 1], q[c * 3 + 2]);
     }
   }
+  return cols + 1; // vertices per scanline, including both edges
 }
 
 // ---- outline helpers: everything draped is one of these --------------------
