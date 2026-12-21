@@ -5,6 +5,7 @@ import { Batch } from './batch.js';
 import { exterior } from './facade.js';
 import { deck,hall } from './gallery.js';
 import { shop } from './shops.js';
+import { dressNearby } from './fashion/stock.js';
 import { units } from './units.js';
 import { Visitors } from './visitors.js';
 import { Solids,stops,place,garage } from './physics.js';
@@ -180,6 +181,7 @@ class Palac {
     this.downstairs=ride?garageView(ride.x,ride.z,ride.y):p.y<BASE-2&&garage(u,v);
     moveArms(this,dt,ride);
     this.visitors.step(dt,this.k.scene,u,v,(p.y-BASE)/H,this.detail);
+    dressNearby(this.k,u,v,(p.y-BASE)/H);
     this.k.materials.in.color.setScalar(1-.17*night);
     this.phase=(this.phase+dt*1.3)%1;
     const mat=new THREE.Matrix4(),col=this.belts.instanceColor?null:new THREE.Color();
