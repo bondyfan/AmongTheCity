@@ -2,9 +2,10 @@ import * as THREE from 'three';
 
 // Detached masonry keeps its own slot from the moment the wall opens until
 // the repair. Only the moving subset needs positions or work each frame.
-const CAPACITY = 1440, PER_WAVE = 640, CELL = 1.55;
+const CAPACITY = 1440, PER_WAVE = 640, CHIP_LIMIT = 2400, CELL = 1.55;
 const matrix = new THREE.Matrix4(), angles = new THREE.Euler();
-const size = new THREE.Vector3(), tint = new THREE.Color();
+const size = new THREE.Vector3(), tint = new THREE.Color(), ash = new THREE.Color();
+const stone = [0x977662, 0x71645b, 0x9c9284, 0xb9a797, 0x806956, 0x9e6248];
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 let plate;
 
@@ -12,8 +13,8 @@ let plate;
 // broad faces and a chipped, darker aggregate layer on the exposed edges.
 function plateGeometry() {
   if (plate) return plate;
-  const rim = [[-.5,-.32],[-.37,-.5],[.12,-.47],[.41,-.5],[.49,-.21],
-    [.45,.17],[.5,.38],[.21,.49],[-.26,.46],[-.48,.33]];
+  const rim = [[-.5,-.22],[-.21,-.5],[.12,-.41],[.38,-.47],[.49,-.21],
+    [.35,.05],[.45,.31],[.05,.49],[-.26,.37],[-.48,.33]];
   const top = rim.map(([x,z],i) => [x,.5-.08*(i%3),z]);
   const base = rim.map(([x,z],i) => [x*(i%2?.91:1),-.5,z*(i%3?1:.82)]);
   const pos = [], colors = [];
@@ -45,15 +46,16 @@ function createWreck(m) {
   return { mesh, moving:[], slots:[], resting:new Set(), piles:new Map(), cursor:0, dustTime:0, smokeTime:0 };
 }
 
-function place(mesh, d, x,y,z, pitch,yaw,roll) {
+function place(mesh, d, x,y,z, pitch,yaw,roll, split=0) {
   matrix.makeRotationFromEuler(angles.set(pitch,yaw,roll,'YXZ'));
-  matrix.scale(size.set(d.w,d.h,d.l));
+  matrix.scale(size.set(d.w*(1-split),d.h,d.l*(1-.65*split)));
   matrix.setPosition(x,y,z);
   mesh.setMatrixAt(d.slot,matrix);
 }
 
-function structural(p) {
+function structural(p, ground) {
   if (p.weak || p.hx*p.hy*p.hz < .004) return false;
+  if (p.kind === 'floor' && p.top < ground+.5) return false;
   return p.kind === 'ext' || p.kind === 'wall' || p.kind === 'floor' ||
     p.kind === 'ceil' || p.kind === 'roof' || p.kind === 'stair';
 }
@@ -67,7 +69,7 @@ export function releasePanels(m, ids, count, hit) {
   let seed = (m.f._id ^ Math.imul(m.hits,3779) ^ ids[0]) | 0;
   const rand = () => ((seed = Math.imul(seed,1664525)+1013904223 | 0) >>> 0) / 4294967296;
   let eligible = 0;
-  for (let i=0;i<count;i++) if (structural(m.pieces[ids[i]])) eligible++;
+  for (let i=0;i<count;i++) if (structural(m.pieces[ids[i]],ground)) eligible++;
   if (!eligible) return;
   const w = m._wreck ??= createWreck(m);
   m._fall = w;
@@ -81,7 +83,7 @@ export function releasePanels(m, ids, count, hit) {
   let next = 0, index = 0;
   for (let i=0;i<count;i++) {
     const p = m.pieces[ids[i]];
-    if (!structural(p) || index++ < next) continue;
+    if (!structural(p,ground) || index++ < next) continue;
     next += stride;
     const slot = w.cursor++ % CAPACITY;
     const old = w.slots[slot];
@@ -110,12 +112,13 @@ export function releasePanels(m, ids, count, hit) {
       vy:outer ? kick*2.6 : -.35,
       spin:(rand()-.5)*(wall?1.6:1.04), twist:(rand()-.5)*1.5,
       lean:(rand()-.5)*.8, rest:(rand()-.5)*.68,
-      surface:null, landed:false, check:p.bot-.08,
+      surface:null, landed:false, check:p.bot-.08, outer, split:0,
     };
     w.slots[slot] = d;
     w.moving.push(d);
-    const col = deck ? (rand()<.48?0x655141:0x85756b) : outer && rand()<.36 ? 0x9e5940 : p.col;
-    tint.setHex(col).multiplyScalar((.54+rand()*.38)*p.k);
+    const col = deck ? 0x655141 : p.col;
+    tint.setHex(col).lerp(ash.setHex(stone[Math.floor(rand()*stone.length)]),.62+rand()*.31);
+    tint.multiplyScalar((.55+rand()*.48)*p.k);
     w.mesh.setColorAt(slot,tint);
     place(w.mesh,d,d.x,d.y,d.z,d.pitch,d.yaw,0);
     w.mesh.count = Math.min(CAPACITY,w.mesh.count+1);
@@ -138,10 +141,54 @@ function deckBelow(m,d,x,z,y) {
   m._cellsAround(x,z,0, ids => {
     for (const id of ids) {
       const p = m.pieces[id];
-      if (p.dead || p.kind !== 'floor' || p.top>limit || p.top<=d.check) continue;
+      if (p.dead || p.kind !== 'floor' || p.top>limit || p.top<=d.check || p.top<m.plan.y0+.5) continue;
       if (m.constructor._over(p,x,z)) d.surface = p;
     }
   });
+}
+
+// Ground impacts break off a skirt of smaller pieces. They share the parent's
+// brief settling interval and one draw call, without another physics list.
+function breakEdges(m,w,d,base,pile) {
+  if (!w.chips) {
+    const { geometry, material } = m.fx.debris.mesh;
+    const chips = w.chips = new THREE.InstancedMesh(geometry,material,CHIP_LIMIT);
+    chips.count = 0;
+    chips.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    chips.receiveShadow = true;
+    chips.boundingSphere = m._sphere;
+    m.group.add(chips);
+  }
+  const mesh = w.chips;
+  if (mesh.count === CHIP_LIMIT) return;
+  d.first = mesh.count;
+  d.last = mesh.count = Math.min(CHIP_LIMIT,mesh.count+(d.outer ? 13 : 3));
+  d.base = base;
+  d.pile = pile;
+  d.split = (d.outer ? .24 : .08) + .25*Math.abs(d.spin);
+  for (let j=d.first;j<d.last;j++) {
+    tint.setHex(stone[(j*5+d.slot)%stone.length]).multiplyScalar(.43+.1*(j%9));
+    mesh.setColorAt(j,tint);
+  }
+  mesh.instanceColor.needsUpdate = true;
+}
+
+function scatterChips(mesh,d,u,ease) {
+  let seed = d.first*911+d.slot*31+91;
+  const rand = () => ((seed = Math.imul(seed,1664525)+1013904223 | 0) >>> 0) / 4294967296;
+  for (let j=d.first;j<d.last;j++) {
+    const a = rand()*6.28, near = j===d.first;
+    const r = near ? .14 : .34+rand()*(d.outer ? 1.96 : .9);
+    const width = near ? Math.min(1.7,d.w*.88) : .11+.84*rand()**2;
+    const h = near ? Math.min(.95,d.h*.65+d.pile) : width*(.33+rand()*.56);
+    const len = near ? Math.min(1.9,d.l) : width*(.53+rand()*.94);
+    const y = d.base+h*.37+(near ? 0 : d.pile*Math.max(0,1-r));
+    const bounce = (1-u)*(d.bed-y)+4*u*(1-u)*(.07+rand()*.33);
+    matrix.makeRotationFromEuler(angles.set(rand()-.5+1-u,a+u,rand()-.5,'YXZ'));
+    matrix.scale(size.set(width,h,len));
+    matrix.setPosition(d.endX+Math.cos(a)*r*ease,y+bounce,d.endZ+Math.sin(a)*r*ease);
+    mesh.setMatrixAt(j,matrix);
+  }
 }
 
 function contact(m,w,d,x,y,z,t) {
@@ -152,10 +199,11 @@ function contact(m,w,d,x,y,z,t) {
   if (bottom > (d.surface?.top ?? m.plan.y0)) return;
   const base = d.surface?.top ?? m.fx.debris.groundY(x,z);
   if (bottom > base) return;
-  d.bed = base + pile + thickness*.46;
+  d.bed = base + pile + thickness*.38;
   if (!d.surface && w.piles.size < CAPACITY) {
-    const gain = Math.min(thickness,1.3*d.w*d.l*d.h/(CELL*CELL));
-    w.piles.set(cell,Math.min(3.3,pile+gain));
+    const gain = Math.min(thickness*.9,d.w*d.l*d.h/(CELL*CELL));
+    w.piles.set(cell,Math.min(2.85,pile+gain));
+    breakEdges(m,w,d,base,pile);
   }
   d.landed = true;
   d.contact = t;
@@ -170,20 +218,24 @@ function contact(m,w,d,x,y,z,t) {
   }
 }
 
+function loseSupport(d) {
+  d.x = d.endX; d.z = d.endZ; d.y = d.bed;
+  d.check = d.surface.bot;
+  d.yaw += d.twist*d.contact;
+  d.pitch = d.rest;
+  d.age = d.vy = 0;
+  d.vx *= .2; d.vz *= .2;
+  d.surface = null;
+  d.active = true; d.landed = false;
+}
+
 export function stepCollapse(m,dt) {
   const w = m._fall;
   if (w.recheck) {
     for (const d of w.resting) {
       if (!d.surface.dead) continue;
       w.resting.delete(d);
-      d.x = d.endX; d.z = d.endZ; d.y = d.bed;
-      d.check = d.surface.bot;
-      d.yaw += d.twist*d.contact;
-      d.pitch = d.rest;
-      d.age = d.vy = 0;
-      d.vx *= .2; d.vz *= .2;
-      d.surface = null;
-      d.active = true; d.landed = false;
+      loseSupport(d);
       d.i = w.moving.push(d)-1;
     }
     w.recheck = false;
@@ -194,14 +246,17 @@ export function stepCollapse(m,dt) {
     if ((w.smokeTime -= dt)<=0) {
       const {x,y,z} = w.vent, t = w.smokeLeft;
       m.fx.dust.puff(x+Math.sin(t*7),y-.7,z+Math.cos(t*5)*1.45,
-        2.4,9,6,.45+t*.13,t>2?0x302a27:0x49403b,.75,1.95,.28);
+        2.1,10,7.8,.82+t*.045,t>2?0x352d2a:0x282320,.75,1.75,.28);
       w.smokeTime = .15;
     }
   }
   const moving = w.moving;
+  let chipsDirty = false;
   if (moving.length) w.mesh.instanceMatrix.needsUpdate = true;
   for (let i=moving.length-1;i>=0;i--) {
-    const d = moving[i], t = d.age += dt;
+    const d = moving[i];
+    if (d.landed && d.surface?.dead) loseSupport(d);
+    const t = d.age += dt;
     if (t<=0) continue;
     const x = d.x+d.vx*t, z = d.z+d.vz*t;
     const y = d.y+d.vy*t-4.905*t*t;
@@ -216,12 +271,17 @@ export function stepCollapse(m,dt) {
     const pitch = d.pitch*Math.max(0,1-flight*.78)+d.spin*flight;
     const roll = d.lean*Math.min(1,flight);
     place(w.mesh,d,d.landed?d.endX:x,d.landed ? d.bed+.13*Math.sin(u*Math.PI) : y,
-      d.landed?d.endZ:z, pitch+(d.rest-pitch)*ease, d.yaw+d.twist*flight, roll*(1-.83*ease));
+      d.landed?d.endZ:z, pitch+(d.rest-pitch)*ease, d.yaw+d.twist*flight, roll*(1-.83*ease),d.split*ease);
+    if (d.split) {
+      scatterChips(w.chips,d,u,ease);
+      chipsDirty = true;
+    }
     if (u===1) {
       if (d.surface) w.resting.add(d);
       else w.slots[d.slot] = null;
       removeMoving(w,d);
     }
   }
+  if (chipsDirty) w.chips.instanceMatrix.needsUpdate = true;
   if (!moving.length && !(w.smokeLeft>0 && m.fx.dust)) m._fall = null;
 }

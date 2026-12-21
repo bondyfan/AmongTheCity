@@ -96,13 +96,34 @@ test('storeys detach in sequence and the same large panels persist beyond the fl
   assert.ok(height(upper)<upper.y-3);
   assert.ok(m._wreck.piles.size>10);
   assert.ok(m.fx.dust.slots.some(p=>p.live));
+  const chips = m._wreck.chips;
+  assert.ok(chips.count > n && chips.count <= chips.instanceMatrix.count);
+  assert.ok(chips.instanceMatrix.array.every(Number.isFinite));
+  const chipVersion = chips.instanceMatrix.version;
   const version = mesh.instanceMatrix.version;
   tick(1000);
   assert.equal(m.fx.debris.mesh.count,0);
   assert.equal(m.fx.dust.slots.filter(p=>p.live).length,0);
   assert.equal(mesh.count,n);
   assert.equal(mesh.instanceMatrix.version,version);
+  assert.equal(chips.instanceMatrix.version,chipVersion);
   assert.ok(mesh.instanceMatrix.array.every(Number.isFinite));
+});
+
+test('a follow-up blast can break the supporting slab during the landing bounce', t => {
+  const m = tenement(t);
+  m.blast(632.63,228.37,-197.95,MISSILE.blast);
+  let d;
+  for (let i=0;i<180 && !d;i++) {
+    m.update(1/60);
+    d = m._fall?.moving.find(p=>p.landed && p.surface && p.bed>223);
+  }
+  assert.ok(d);
+  const support = d.surface;
+  m.blast(d.endX,d.bed,d.endZ,2);
+  assert.ok(support.dead);
+  m.update(1/60);
+  assert.ok(d.active && !d.landed && d.surface !== support);
 });
 
 test('overlapping impacts retain falling panels and release rubble when its deck is removed', t => {
@@ -126,6 +147,11 @@ test('overlapping impacts retain falling panels and release rubble when its deck
   assert.equal(m._fall,null);
   assert.ok(mesh.instanceMatrix.array.every(Number.isFinite));
   assert.ok([...m._wreck.resting].every(d=>!d.surface.dead));
+  const chips = m._wreck.chips;
+  assert.ok(chips.count<=chips.instanceMatrix.count);
+  let disposed = false;
+  chips.addEventListener('dispose',()=>{disposed = true;});
+  t.after(()=>assert.ok(disposed));
 });
 
 test('one multi-building impact only remeshes the affected home once', () => {
@@ -180,6 +206,15 @@ test('dust has space for impact after a long flight and is fully reusable', () =
   assert.ok(active().every(p=>p.s.visible && p.m.opacity>0));
   for (let i=0;i<480;i++) dust.update(1/60);
   assert.equal(active().length,0);
+});
+
+test('a second exhaust trail can replace faded smoke in a full pool', () => {
+  const dust = new Dust(new THREE.Scene());
+  for (let i=0;i<dust.slots.length;i++) dust.puff(i,0,0,1,3,2,.8,0x444444);
+  dust.update(1.2);
+  exhaust(dust,{x:0,y:8,z:0,trail:0},24,8,0);
+  assert.ok(dust.slots.filter(p=>p.live && p.y===8).length>24);
+  assert.equal(dust.slots.filter(p=>p.live).length,dust.slots.length);
 });
 
 test('evacuees update at distance and regain normal detail one at a time up close', () => {

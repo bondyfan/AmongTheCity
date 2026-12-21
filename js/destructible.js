@@ -549,9 +549,14 @@ export class Dust {
 
   puff(x, y, z, r0, r1, life, alpha, col, vx, vy, vz, trail = false) {
     const limit = this.slots.length - (trail ? 64 : 0);
+    let slot = -1, faintest = .25;
     for (let i = 0; i < limit; i++) {
       const p = this.slots[i];
-      if (p.live) continue;
+      if (!p.live) { slot = i; break; }
+      if (p.m.opacity < faintest) { slot = i; faintest = p.m.opacity; }
+    }
+    if (slot >= 0) {
+      const p = this.slots[slot];
       p.live = true; p.t = 0; p.life = life;
       p.x = x; p.y = y; p.z = z;
       p.vx = vx ?? (Math.random() - 0.5) * 2;
@@ -1336,8 +1341,8 @@ export class BuildingModel {
         if (p.kind === 'glass') nGlass++;
       } else if (d <= outer) {
         const rim = d - reach;
-        p.k *= rim < 1.4 ? .33 + rim*.22 : D.crackDarken;
-        if (rim <= 1.4 && ['ext','floor','ceil','roof'].includes(p.kind)) p.cut = { x, y, z };
+        p.k *= rim < 1.8 ? .26 + rim*.21 : D.crackDarken;
+        if (rim <= 1.8 && ['ext','floor','ceil','roof'].includes(p.kind)) p.cut = { x, y, z };
         this._dirty = true;
       }
     }
@@ -1375,7 +1380,7 @@ export class BuildingModel {
     if (dust) {
       for (let i = 0; i < 9; i++)
         dust.puff(x + (Math.random() - 0.5) * r, y + (Math.random() - 0.3) * r,
-          z + (Math.random() - 0.5) * r, r * 0.5, r * 2.6, 2.2 + Math.random() * 1.8,
+          z + (Math.random() - 0.5) * r, r * 0.19, r * 2.6, 2.2 + Math.random() * 1.8,
           0.5, 0x8f877c);
     }
     return killed.length + fell;
@@ -1509,6 +1514,7 @@ export class BuildingModel {
     _models.delete(this);
     this._edges?.dispose();
     this._rubble?.dispose();
+    this._wreck?.chips?.dispose();
     this._fall = this._wreck = this._rubble = null;
     this.dropRoof();
     this.scene.remove(this.group);

@@ -318,9 +318,9 @@ export class Weapons {
     if (!remote || dist < REMOTE_FX_R) {
       this._fireball(x, y, z, 5.2, 10, .22);
       for (let i = 0; i < 7; i++) {
-        const a = i * 2.4, d = .6 + Math.random() * 1.45;
+        const a = i * 2.4, d = 1.35 + Math.random() * 1.6;
         this._fireball(x + Math.sin(a) * d, y + Math.random() * 3 - 1, z + Math.cos(a) * d,
-          1.5 + Math.random(), 4 + Math.random() * 4, .29 + Math.random() * .31);
+          2.6 + Math.random(), 5 + Math.random() * 4, .29 + Math.random() * .31);
       }
       // Short-lived incandescent chips. Place the initial scatter in 3D
       // so some are occluded by surviving walls even on the first frame.
@@ -423,8 +423,8 @@ export class Weapons {
     }
     f.s.position.set(f.x, f.y + u * 2.2, f.z);
     f.s.scale.set(r, r, 1);
-    const hot = (1-u) ** 4;
-    f.m.color.setRGB(.86 + 4*hot, .15 + 1.45*hot, .025 + .52*hot);
+    const hot = (1-u) ** 3;
+    f.m.color.setRGB(1.3 + 5*hot, .15 + 1.65*hot, .025 + .52*hot);
     f.m.opacity = (1-u) ** 1.4;
   }
   _fxStep(dt) {
