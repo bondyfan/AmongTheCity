@@ -132,7 +132,7 @@ export class PanelHouse {
     this.show(this.fi, this.detail, this.inTransit, true);
     this.relight?.();
   }
-  blast(x, y, z, r) {
+  blast(x, y, z, r, time) {
     const { u, v } = local(this.p.fr, x, z);
     this.response = null;
     for (const f of this.p.floors) {
@@ -140,12 +140,16 @@ export class PanelHouse {
       for (const d of f.doors) {
         if (Math.hypot(u - d.u, v - d.v, Math.max(0, Math.abs(y - f.y - 1) - 1)) <= r + d.width * 0.5) {
           this.change(d).hp = 0;
+          this.ledger.damaged?.(this,d,time);
           this.moves.delete(d);
           this.swings.delete(d);
         }
       }
       for (const l of f.lamps) {
-        if (Math.hypot(u - l.u, v - l.v, y - f.y - f.h + 0.12) <= r + 0.38) this.change(l).hp = 0;
+        if (Math.hypot(u - l.u, v - l.v, y - f.y - f.h + 0.12) <= r + 0.38) {
+          this.change(l).hp = 0;
+          this.ledger.damaged?.(this,l,time);
+        }
       }
     }
     for (const [core, cab] of this.cabs) {
@@ -155,6 +159,7 @@ export class PanelHouse {
       cab.rider = false;
       cab.to = null;
       if (cab === this.ride) this.ride = null;
+      this.ledger.damaged?.(this,cab,time);
       this.ledger.lift?.(this,cab);
     }
     this.checkSupports();
@@ -238,6 +243,7 @@ export class PanelHouse {
     }
     this.refresh();
     this.relight?.();
+    this.ledger.damaged?.(this,d);
     this.ledger.publish?.(this,d);
     return { handled: true, destroyed: s.hp === 0 };
   }

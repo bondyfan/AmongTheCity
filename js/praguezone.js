@@ -12,7 +12,7 @@
 // so the old-town test is soft: a 70 m margin where a per-building hash
 // decides, which reads as a town growing into its suburb, not as a seam.
 
-import { rnd } from './typology.js';
+import { rnd } from './typologycells.js';
 
 const X = (lon) => (lon - 15.7560881) * 71648.6;
 const Z = (lat) => -(lat - 50.0317084) * 111230.7;

@@ -12,6 +12,7 @@
 
 import * as THREE from 'three';
 import { makeHuman } from './human.js';
+import { FALL_CENTRE, FALL_WIDTH, updateFallenDrivers } from './fallen-driver.js';
 import { avatar, peopleReady, retainHi, releaseHi } from './avatars.js';
 import { pool, avatarForRole } from './cast.js';
 import { VIEWS, ROWS, TILE_W, TILE_H, FRAME_W, FRAME_H, AHEAD, ELEV, viewAzimuth, tileRect, setBaker, redrawSeat,
@@ -99,6 +100,46 @@ function draw(row, av, head, driver, worn, cut) {
     scene.remove(c.group);
     c.dispose();
   }
+}
+
+function driverBody(key) {
+  const w = whoIs(key), av = w && avatar(w.body);
+  return av && seatedBody(av, null, true);
+}
+
+const centre = new THREE.Vector3();
+let fallCamera;
+function drawDriver(f, az) {
+  const c = f.body;
+  const target = f.target ??= new THREE.WebGLRenderTarget(160, 130);
+  f.portrait.value = target.texture;
+  const view = fallCamera ??= new THREE.OrthographicCamera(-FALL_WIDTH/2, FALL_WIDTH/2, FRAME_H/2, -FRAME_H/2, .1, DIST*2);
+  centre.set(f.side * FALL_CENTRE, FRAME_H / 2, 0);
+  view.position.set(Math.sin(az) * Math.cos(ELEV), Math.sin(ELEV), Math.cos(az) * Math.cos(ELEV))
+    .multiplyScalar(DIST).add(centre);
+  view.lookAt(centre);
+  const prev = R.getRenderTarget(), alpha = R.getClearAlpha(), auto = R.autoClear;
+  R.getClearColor(_col);
+  try {
+    c.group.position.set(0, -SIT_DROP, 0);
+    c.pose();
+    scene.add(c.group);
+    for (const o of [...scene.children]) if (!keep.has(o) && o !== c.group) scene.remove(o);
+    R.autoClear = false;
+    R.setClearColor(0, 0);
+    R.setRenderTarget(target);
+    R.clear(true, true, false);
+    R.render(scene, view);
+  } finally {
+    scene.remove(c.group);
+    R.setRenderTarget(prev);
+    R.setClearColor(_col, alpha);
+    R.autoClear = auto;
+  }
+}
+
+export function updateSeated(dt, camera) {
+  updateFallenDrivers(dt, camera, R && driverBody, drawDriver);
 }
 
 // Read just the requested 96 x 128 view on the first shot into that seat.

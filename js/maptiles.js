@@ -84,6 +84,7 @@ export function gatherTile(city, tx, tz) {
       take(cell.paved, 'paved', 0, 'o');
       take(cell.green, 'green', 0, 'o');
       take(cell.water, 'water', 0, 'o');
+      if (cell.pools) take(cell.pools, 'water', 0, 'o');
       take(cell.buildings, 'buildings', 0, 'o');
       take(cell.rails, 'rails', LINE_PAD, 'p');
       take(cell.roads, 'roads', LINE_PAD, 'p');
@@ -143,7 +144,7 @@ export function paintTile(g, city, tx, tz, ppm) {
   g.fill();
   for (const f of L.paved) if (f.t === 'apron' || f.t === 'runway') poly(f, MAP.apron);
   for (const f of L.green) poly(f, greenFill(f.t));
-  for (const f of L.water) poly(f, MAP.water);
+  for (const f of L.water) if (!f.pool) poly(f, MAP.water);
   g.strokeStyle = MAP.water;
   for (const f of L.waterways) {
     g.beginPath();
@@ -164,6 +165,8 @@ export function paintTile(g, city, tx, tz, ppm) {
       g.stroke();
     }
   }
+  // Show mapped basins even inside a building or a courtyard.
+  for (const f of L.water) if (f.pool) poly(f, f.outdoor ? '#45bbd5' : '#6898b9');
   // rails: a thin grey thread
   if (L.rails.length) {
     g.beginPath();

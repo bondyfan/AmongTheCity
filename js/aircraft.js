@@ -185,7 +185,7 @@ export class Fighter {
     const yIn = clamp(ctl?.yaw ?? 0, -1, 1);
     const brake = clamp(ctl?.brake ?? 0, 0, 1);
     // throttle is a lever, not a button: it takes about a second to swing
-    const want = clamp(ctl?.throttle ?? 0, 0, 1);
+    const want = this.damage>=1 ? 0 : clamp(ctl?.throttle ?? 0, 0, 1);
     this.throttle += clamp(want - this.throttle, -dt * 1.6, dt * 1.6);
 
     const ground = (world?.heightAt?.(this.x, this.z) ?? 0) + GEAR_H;

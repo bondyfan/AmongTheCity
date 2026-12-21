@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from '../libs/BufferGeometryUtils.js';
 import { makeCitizen } from './citizen.js';
 import { paintMatFor, glassMat, makeContactShadows } from './carpaint.js';
+import { ARMS } from './armory.js';
 import { makeGun } from './handguns.js';
 import { offset } from './dealer-place.js';
 
@@ -17,6 +18,7 @@ function section(parent, tint, glow = 0, metalness = .2) {
   return {
     box:(w,h,d,...args) => add(new THREE.BoxGeometry(w,h,d),...args),
     disc:(r,d,...args) => add(new THREE.CylinderGeometry(r,r,d,24),...args),
+    taper:(a,b,d,...args) => add(new THREE.CylinderGeometry(a,b,d,24),...args),
     finish() {
       const geometry = mergeGeometries(parts);
       parts.forEach(g => g.dispose());
@@ -121,6 +123,27 @@ function vanBody(root, hatch) {
   for (const s of [panel,seal,window,plate]) s.finish();
 }
 
+function spares(parent) {
+  const box=new THREE.Group();
+  parent.add(box);
+  const body=section(box,0x596441,.24), band=section(box,0xe5a34b,.3,.5), base=section(box,0x232731,.32);
+  for(let i=0;i<5;i++){
+    const z=(i-2)*.116;
+    const tube=(part,r,d,x)=>part.disc(r,d,x,.052,z,0,-Math.PI/2);
+    tube(body,.028,.33,.31);
+    tube(base,.033,.066,.136);
+    for(const j of [-1,1]) base.box(.073,.008,.024,.159,.052,z+j*.036);
+    tube(base,.034,.015,.42);
+    body.taper(.048,.028,.065,.457,.052,z,0,-Math.PI/2);
+    tube(body,.048,.077,.527);
+    tube(band,.049,.016,.543);
+    body.taper(.009,.048,.102,.616,.052,z,0,-Math.PI/2);
+    tube(base,.009,.022,.67);
+  }
+  for(const s of [body,band,base]) s.finish();
+  return box;
+}
+
 function cargo(root) {
   const rack = new THREE.Group();
   rack.position.set(0,.944,1.80);
@@ -135,24 +158,41 @@ function cargo(root) {
     light.box(.025,.84,.025,.78*s,1.36,2.166);
     for (const edge of [-1,1]) brass.box(.115,.029,.056,s*.55,.018,.32*edge);
   }
-  frame.box(.04,.06,.65,-.224,-.006,0);
-  lining.box(.493,.027,.64,-.49,-.011,0);
-  lining.box(.94,.027,.64,.267,-.011,0);
-  for (let i=0;i<8;i++) brass.disc(.014,.083,-.622+i*.036,.024,.219,Math.PI/2);
+  frame.box(.04,.06,.65,0,-.006,0);
+  for(const sign of [-1,1]) lining.box(.72,.027,.64,sign*.38,-.011,0);
+  const rounds=section(rack,0xe4a24e,.54,.45);
+  for (let i=0;i<8;i++) rounds.disc(.014,.083,-.622+i*.036,.024,.219,Math.PI/2);
+  const bullets=rounds.finish();
+  const rockets=spares(rack);
   for (const s of [frame,lining,brass,light]) s.finish();
-  const slots = [];
-  for (const auto of [false,true]) {
-    const model = makeGun(auto).root;
-    model.rotation.set(-Math.PI/2,-Math.PI/2,0);
-    model.position.set(auto ? .164 : -.578,.044,auto ? 0 : -.047);
-    model.scale.setScalar(auto ? .96 : 1.41);
-    model.traverse(o => { if (o.material) o.material.emissive.setHex(0x151b21); });
-    rack.add(model);
+  const accents=[-1,1].map(s=>{
     const accent = section(rack,0xffab43,1.45);
-    accent.box(auto ? .92 : .48,.016,.018,auto ? .267 : -.49,.031,.326);
-    slots.push(accent.finish());
-  }
-  return slots;
+    accent.box(.696,.016,.018,s*.38,.031,.326);
+    return accent.finish();
+  });
+  const slots=new Map();
+  return selection=>{
+    const first=1+2*Math.floor((Math.max(1,selection)-1)/2);
+    rockets.visible=!!ARMS[first]?.rocket;
+    bullets.visible=!rockets.visible;
+    for(const [id,m] of slots) m.visible=id===first || id===first+1;
+    accents.forEach((accent,i)=>{
+      const id=first+i, gun=ARMS[id];
+      accent.visible=id===selection;
+      if (!gun || slots.has(id)) return;
+      const model=makeGun(gun).root;
+      model.rotation.set(-Math.PI/2,-Math.PI/2,0);
+      const bounds=new THREE.Box3().setFromObject(model);
+      const center=bounds.getCenter(new THREE.Vector3()), size=bounds.getSize(new THREE.Vector3());
+      const scale=Math.min(1.7,.657/size.x,.5/size.z);
+      model.scale.setScalar(scale);
+      model.position.set(i ? .38:-.38,.014,-.02).addScaledVector(center,-scale);
+      model.position.y=.008-bounds.min.y*scale;
+      model.traverse(o=>{ if(o.material)o.material.emissive.setHex(0x151b21); });
+      slots.set(id,model);
+      rack.add(model);
+    });
+  };
 }
 
 export function dealerVan(scene, p) {
@@ -178,7 +218,8 @@ export function dealerVan(scene, p) {
   shade.setMatrixAt(0,new THREE.Matrix4().makeScale(3.12,1,6).setPosition(0,.08,0));
   shade.count=1;
   root.add(shade);
-  const slots = cargo(root);
+  const display = cargo(root);
+  display(0);
   const seller = makeCitizen({archetype:'m30',seed:714,height:1.81},{faceDetail:true});
   seller.group.name = 'dealer';
   seller.group.position.set(-1.16,0,2.52);
@@ -203,7 +244,7 @@ export function dealerVan(scene, p) {
       armR.rotation.x += k*(1+lift*1.45);
       elbowR.rotation.x += k*.45;
       seller.group.rotation.y = -2.13+.65*k;
-      slots.forEach((s,i) => { s.visible = i+1===selection; });
+      display(selection);
     },
     frame(camera, zoom) {
       const eye = offset(p,-.46*(1-zoom),4.6-1.42*zoom);

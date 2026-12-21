@@ -112,8 +112,35 @@ export class WindowDamage {
     let hits=damaged.get(key);
     if(!hits) damaged.set(key,hits=[]);
     if(hits.length<3) hits.push([(p.x-b.x)*Math.cos(b.yaw)-(p.z-b.z)*Math.sin(b.yaw),p.y-b.y]);
-    this.onDamage?.(id,key,hits);
+    this.onDamage?.(id,key,hits,p);
     return {handled:true,pane:true,glass:b,stage:hits.length,destroyed:display(m,frame,b,hits)};
+  }
+  repair(id,key,m) {
+    const records=this.records.get(id);
+    if (!records?.delete(key)) return;
+    if (!records.size) this.records.delete(id);
+    if (!m) return;
+    const [base,index]=String(key).split('#');
+    const frame=m.pieces.find(b=>b.kind==='glass' && String(paneKey(m,b))===base);
+    if (!frame) return;
+    const b=index==null?frame:frame.sections?.[Number(index)];
+    if (!b) return;
+    clearCracks(b);
+    if (!b.dead) return;
+    if (m.store) { m.repairPane(b); return; }
+    if (b.bit) {
+      b.dead=false;
+      frame.openMask&=~b.bit;
+    } else {
+      if (!b.shotOut) return; // Structural damage is rebuilt with the building.
+      b.dead=b.shotOut=false;
+      m.alive++;
+      if (m.interiorBuilt && m._exteriorCounts && m.pieces.indexOf(b)<m.shellPieces) m._exteriorCounts[2]++;
+    }
+    const hidden=m.roomsHidden;
+    m._dirty=true;
+    m.sync();
+    if (hidden) m.showRooms(false);
   }
   restore(m) {
     const damaged=this.records.get(m.f._id);

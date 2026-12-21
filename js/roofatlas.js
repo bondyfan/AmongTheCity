@@ -16,6 +16,7 @@
 
 import * as THREE from 'three';
 import { ROOF_STYLES, roofIndex, rnd } from './typology.js';
+import { paintPantiles } from './roof-clay.js';
 
 export const ROOF_GRID = 4, ROOF_CELL = 256, ROOF_PX = ROOF_GRID * ROOF_CELL;
 // each cell keeps an 8 px gutter a side; the pattern is periodic over the inner
@@ -52,7 +53,33 @@ function paint(style, seed) {
     }
   };
   c.fillStyle = '#d6d2cc'; c.fillRect(0, 0, RP, RP);
-  if (style === 'tile' || style === 'slate' || style === 'ctile') {
+  if (style === 'pantile') {
+    paintPantiles(c, RP, R);
+  } else if (style === 'stack') {
+    // Fine cracks in the lime wash follow the masonry underneath.
+    for (let j = 0; j < 6; j++) for (let i = -1; i < 3; i++) {
+      const x = (i + .5*(j%2))*RP/3, y = j*RP/6;
+      const tone = 191 + R(50+j*3+(i+3)%3)*33;
+      c.fillStyle = css(tone,tone*.98,tone*.95);
+      c.fillRect(x,y,RP/3,RP/6);
+      c.fillStyle = 'rgba(80,67,61,.33)';
+      c.fillRect(x,y,RP/3,1.3);
+      c.fillRect(x,y,1,RP/6);
+    }
+    grit(7400,.16);
+    blotch(28,.29);
+  } else if (style === 'barrel') {
+    const w = RP / 8;
+    for (let k = 0; k < 8; k++) {
+      const tone = 164 + R(45 + k) * 62;
+      c.fillStyle = css(tone, tone*.98, tone*.96);
+      c.fillRect(k*w, 0, w, RP);
+      c.fillStyle = '#6f6159'; c.fillRect(k*w, 0, 3, RP);
+      c.fillStyle = '#f7e9d8'; c.fillRect(k*w+w-3, 0, 3, RP);
+    }
+    grit(1800, .13);
+    blotch(8, .14);
+  } else if (style === 'tile' || style === 'slate' || style === 'ctile') {
     // courses: a pantile is 12 to the 4 m and rolled, a concrete tile is flat
     // and a little wider, slate is thin and square
     const rows = style === 'tile' ? 8 : style === 'ctile' ? 10 : 10;

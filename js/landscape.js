@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { distant, standMaterial, standMesh } from './woodland.js';
 import { understory, leafGeometry, leafMaterial, updateLeaves } from './understory.js';
 import { climate } from './climate.js';
+import { CHUNK } from './config.js';
 
 const NEAR=120, FAR=480;
 const dist=(x,z,x0,z0,size)=>Math.hypot(Math.max(0,x0-x,x-x0-size),Math.max(0,z0-z,z-z0-size));
@@ -19,6 +20,22 @@ export class Landscape {
     this.leaf=leafGeometry(this.island);
     this.patches=new Map();this.todo=[];this.job=null;
     this.x=this.z=Infinity;this.age=1;this.lastMs=0;
+    world.city?.onTileLoaded?.(({cells,roads})=>{
+      if(roads?.length && cells?.size)this.roadsArrived(cells);
+    });
+  }
+  // The horizon has no chunk group to swap. Its canopy raster may arrive
+  // before the vectors. Also cancel a generator paused halfway across a patch.
+  roadsArrived(cells) {
+    const touches=p=>{
+      const i=p.x/CHUNK,j=p.z/CHUNK,n=p.size/CHUNK;
+      for(let x=i-1;x<=i+n;x++)for(let z=j-1;z<=j+n;z++)
+        if(cells.has(x+','+z))return true;
+      return false;
+    };
+    for(const p of this.patches.values())if(touches(p))this.release(p);
+    if(this.job && touches(this.job))this.job=this.iter=null;
+    this.age=1;
   }
   quality(radius,on) {
     const low=radius<35;

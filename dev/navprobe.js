@@ -38,6 +38,7 @@ const N = {
     const before = new Set(a.vehicles.cars);
     btn.previousElementSibling.value = kind;
     btn.click();
+    document.querySelector('#spawn-tools [data-key="Enter"]')?.click();
     for (let i = 0; i < 5; i++) a.stepGame(1 / 60);
     const car = [...a.vehicles.cars].find((c) => !before.has(c));
     if (!car) return 'no car spawned';

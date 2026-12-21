@@ -40,6 +40,9 @@ export const ROOF_STYLES = {
   glass:    { col: 3, row: 1, m: 4.8 },   // patent glazing, and solar panels
   membrane: { col: 4, row: 1, m: 8.0 },   // pale welded sheet on a flat roof
   grass:    { col: 5, row: 1, m: 6.0 },   // a sedum roof
+  pantile:  { col: 1, row: 2, m: 3.6 },   // interlocking fired clay, aligned rolls
+  barrel:   { col: 2, row: 2, m: 3.6 },   // eight overlapping caps per repeat
+  stack:    { col: 3, row: 2, m: 1.8 },   // weathered chimney render
 };
 /** A style's cell in the roof atlas, which is also what the shader decodes. */
 export const roofIndex = (style) => {

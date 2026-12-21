@@ -1,4 +1,5 @@
 import { C,S,BASE,H,local,worldAt,inside,flights,along,gates,sides,openAt,rise,lifts,front,island } from './plan.js';
+import { forecourt } from './forecourt.js';
 import { units } from './units.js';
 import { garage,grade,inRamp,threshold,streetLevels,apron } from './garage-plan.js';
 
@@ -26,6 +27,11 @@ export class Solids {
   approaches=[];
   add(u,v,y,w,d,h,kind='wall',du=1,dv=0) {
     const box={u,v,y,w:w/2,d:d/2,top:y+h,kind,du,dv};
+    if(this.fixture){
+      box.fixture=this.fixture;
+      box.kind=this.fixture.kind==='glass'?'glass':'prop';
+      this.fixture.boxes.push(box);
+    }
     // Index the enclosing rectangle, but collide and raycast in the frame
     // of the actual glass pane, including the circular balcony and its comb.
     if(dv) [w,d]=[Math.abs(w*du)+Math.abs(d*dv),Math.abs(w*dv)+Math.abs(d*du)];
@@ -36,6 +42,22 @@ export class Solids {
         this.cells.get(k).push(box);
       }
     return box;
+  }
+  // The fall solver needs nearby contacts, including intact shop windows.
+  // Its floor height is supplied separately by the visitor's deck.
+  fallBoxes(x,y,z,add) {
+    const {u,v}=local(x,z);
+    if(u< -14||u>184||v< -5||v>201)return;
+    const seen=new Set();
+    for(let i=Math.floor((u-4)/6);i<=Math.floor((u+4)/6);i++)
+      for(let j=Math.floor((v-4)/6);j<=Math.floor((v+4)/6);j++)
+        for(const b of this.cells.get(i*128+j)??[]){
+          if(seen.has(b)||b.raised||b.rayOnly||b.kind==='slab'||b.fixture?.hidden||
+             b.y>y-BASE+2.7||b.top<y-BASE-.4)continue;
+          seen.add(b);
+          add({...worldAt(b.u,b.v),y:BASE+(b.top+b.y)/2,hx:b.w,hy:(b.top-b.y)/2,hz:b.d,
+            yaw:Math.atan2(S,C)+Math.atan2(b.dv,b.du),kind:'wall',get dead(){return b.fixture?.hidden||b.raised;}});
+        }
   }
   pushVehicle(pos,r,lo,profile) {
     const {u,v}=local(pos.x,pos.z);
@@ -54,7 +76,7 @@ export class Solids {
     if(!list) return false;
     let hit=false;
     for(let pass=0;pass<2;pass++) for(const b of list) {
-      if(b.kind==='slab'||b.top<=lo-BASE||b.y>=hi-BASE||b.kind==='kerb'&&!vehicle||b.raised)continue;
+      if(b.rayOnly||b.fixture?.hidden||b.kind==='slab'||b.top<=lo-BASE||b.y>=hi-BASE||b.kind==='kerb'&&!vehicle||b.raised)continue;
       const x=(u-b.u)*b.du+(v-b.v)*b.dv,z=(v-b.v)*b.du-(u-b.u)*b.dv;
       const a=b.w+r-Math.abs(x),c=b.d+r-Math.abs(z);
       if(a<=0||c<=0)continue;
@@ -76,7 +98,7 @@ export class Solids {
   }
   occupied(x,y,z,pad=0) {
     const {u,v}=local(x,z);
-    return this.cells.get(key(u,v))?.some(b=>!b.raised&&Math.abs((u-b.u)*b.du+(v-b.v)*b.dv)<b.w+pad &&
+    return this.cells.get(key(u,v))?.some(b=>!b.raised&&!b.fixture?.hidden&&Math.abs((u-b.u)*b.du+(v-b.v)*b.dv)<b.w+pad &&
       Math.abs((v-b.v)*b.du-(u-b.u)*b.dv)<b.d+pad &&
       y-BASE>b.y-pad && y-BASE<b.top+pad) ?? false;
   }
@@ -94,14 +116,23 @@ export class Solids {
       max=Math.min(max,Math.max(a,b));
     }
     if(!Number.isFinite(max)||start>max)return;
+    const y0=o.y-BASE+d.y*start,y1=o.y-BASE+d.y*max;
+    const low=Math.min(y0,y1)-1e-7,high=Math.max(y0,y1)+1e-7;
     const seen=new Set();
     for(let i=start;i<max+2;i+=2) {
       const t=Math.min(max,i),x=u+t*du,z=v+t*dv;
       if(x< -14||x>184||z< -10||z>295)continue;
-      for(const b of this.cells.get(key(x,z))??[]) if(!b.raised&&!seen.has(b)){
+      for(const b of this.cells.get(key(x,z))??[]) if(!b.raised&&!b.fixture?.hidden&&!seen.has(b)){
         seen.add(b);
-        test({...worldAt(b.u,b.v),y:BASE+(b.top+b.y)/2,hx:b.w,hy:(b.top-b.y)/2,hz:b.d,
-          yaw:Math.atan2(S,C)+Math.atan2(b.dv,b.du),kind:b.kind});
+        // Most products in a cell are on other floors or beside the ray.
+        // Reject them before allocating world boxes or running the slab test.
+        if(b.top<low||b.y>high)continue;
+        const cross=(b.u-u)*dv-(b.v-v)*du;
+        if(Math.abs(cross)>b.w*Math.abs(b.du*dv-b.dv*du)+b.d*Math.abs(b.dv*dv+b.du*du)+1e-7)continue;
+        // Shot effects scatter shards along the local X axis of the pane.
+        const turn=b.kind==='glass'&&b.w<b.d;
+        test({...worldAt(b.u,b.v),y:BASE+(b.top+b.y)/2,hx:turn?b.d:b.w,hy:(b.top-b.y)/2,hz:turn?b.w:b.d,
+          yaw:Math.atan2(S,C)+Math.atan2(b.dv,b.du)+(turn?Math.PI/2:0),kind:b.kind,hitFixture:b.fixture?.hit});
       }
     }
   }
@@ -111,6 +142,8 @@ export class Solids {
     if(inRamp(u,v)&&(v>threshold||maxY<BASE-2))return grade(v,this.street,u);
     if(maxY<BASE-2&&garage(u,v)&&!inside(u,v))return BASE-H;
     if(!inside(u,v)) {
+      const plaza=this.plaza?.height(u,v);
+      if(Number.isFinite(plaza))return plaza;
       for(const {a,b,gate,drop,length} of this.approaches) {
         const dx=u-gate.u,dz=v-gate.v,t=dx*a+dz*b;
         if(t>=0&&t<length&&Math.abs(dx*b-dz*a)<gate.width/2+1.6) {
@@ -140,6 +173,7 @@ export class Solids {
   }
   ramps(sample,road=sample) {
     this.street=streetLevels(road);
+    this.plaza=forecourt(sample);
     for(const gate of gates) {
       const [a,b]=sides[gate.side],length=5.5;
       const p=worldAt(gate.u+a*length,gate.v+b*length);

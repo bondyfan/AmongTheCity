@@ -30,6 +30,8 @@ import { BLIND } from './home-glass.js';
 // module boundary. That is also what makes a blown-out wall walkable for free —
 // the hole is not special-cased anywhere, the panels that were there are gone.
 
+import { plumeTexture } from './blast-fx.js';
+import { cutRoof, tornEdges, settleRubble } from './breach.js';
 import { clearCracks } from './window-damage.js';
 import * as THREE from 'three';
 import { DESTRUCTION, INTERIOR } from './config.js';
@@ -408,7 +410,16 @@ export class Debris {
   constructor(scene, groundY) {
     this.groundY = groundY ?? (() => 0);
     this.max = D.debrisMax;
-    this.mesh = new THREE.InstancedMesh(unitBox(), mats()[0], this.max);
+    const shard = unitBox().clone();
+    const pos = shard.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+      pos.setXYZ(i, x * (.88 + y*.52 - z*.25), y + x*z*.55, z * (.82 - x*.49));
+    }
+    shard.computeVertexNormals();
+    this.mesh = new THREE.InstancedMesh(shard, mats()[0], this.max);
+    this.mesh.setColorAt(0, _c);
+    this.cursor = 0;
     this.mesh.frustumCulled = false;             // instances live in world space
     this.mesh.castShadow = true;
     this.mesh.count = 0;
@@ -418,35 +429,66 @@ export class Debris {
   }
 
   spawn(p, vx, vy, vz, spin) {
-    if (this.list.length >= this.max) {
-      // budget full: recycle the oldest sleeper rather than dropping the cue —
-      // a collapse must never silently stop producing rubble
-      let oldest = -1, bestT = Infinity;
-      for (let i = 0; i < this.list.length; i++) {
-        const d = this.list[i];
-        if (d.sleep && d.t < bestT) { bestT = d.t; oldest = i; }
+    // Keep insertion bounded even when several entire floors lose support.
+    // Probe a short run for a sleeper, then replace in circular order.
+    let index = this.list.length;
+    if (index >= this.max) {
+      index = this.cursor;
+      for (let j = 0; j < 8; j++) {
+        const k = (this.cursor + j) % this.max;
+        if (this.list[k].sleep) { index = k; break; }
       }
-      if (oldest < 0) return;
-      this.list.splice(oldest, 1);
+      this.cursor = (index + 1) % this.max;
     }
-    const hx = Math.min(p.hx, 1.5), hy = Math.min(p.hy, 1.5), hz = Math.min(p.hz, 1.5);
-    this.list.push({
+    const glass = p.kind === 'glass';
+    const scale = glass ? .18 : .18 + Math.random() ** 2 * .7;
+    const hx = Math.min(p.hx, .85) * scale, hy = Math.min(p.hy, .53) * scale;
+    const hz = Math.min(p.hz, .74) * scale;
+    this.list[index] = {
       x: p.x, y: p.y, z: p.z, hx, hy, hz,
       vx, vy, vz,
-      rx: p.yaw * 0.0, ry: p.yaw, rz: 0,
+      rx: 0, ry: p.yaw, rz: 0,
       wx: (Math.random() - 0.5) * spin, wy: (Math.random() - 0.5) * spin,
       wz: (Math.random() - 0.5) * spin,
-      col: p.col, k: p.k, life: D.debrisLife * (0.7 + Math.random() * 0.6),
+      col: p.kind === 'ext' && index%3 === 0 ? 0x965039 : p.col,
+      k: p.k * (.42 + Math.random()*.52), life: D.debrisLife * (0.7 + Math.random() * 0.6),
       t: 0, sleep: false, gy: this.groundY(p.x, p.z),
-    });
+    };
+    // The impact can come after the debris update. Include the new pieces
+    // in the flash itself, before the next physics step.
+    this._writeShard(index, this.list[index]);
+    this.mesh.count = this.list.length;
+    this.mesh.instanceMatrix.needsUpdate = this.mesh.instanceColor.needsUpdate = true;
+  }
+
+  _writeShard(i, d) {
+    const fade = Math.min(1, d.life / 1.6);
+    _v.set(d.x, d.y, d.z);
+    _q.setFromEuler(_eul.set(d.rx, d.ry, d.rz));
+    _s.set(d.hx * 2 * fade, d.hy * 2 * fade, d.hz * 2 * fade);
+    _m4.compose(_v, _q, _s);
+    this.mesh.setMatrixAt(i, _m4);
+    _c.setHex(d.col).multiplyScalar(d.k * 0.9);
+    this.mesh.setColorAt(i, _c);
   }
 
   update(dt) {
+    if (!this.list.length && !this.mesh.count) return;
     const g = D.gravity * dt;
     for (let i = this.list.length - 1; i >= 0; i--) {
       const d = this.list[i];
       d.t += dt;
-      if ((d.life -= dt) <= 0) { this.list.splice(i, 1); continue; }
+      if ((d.life -= dt) <= 0) {
+        const last = this.list.pop();
+        if (i < this.list.length) {
+          this.list[i] = last;
+          this.mesh.getMatrixAt(this.list.length, _m4);
+          this.mesh.setMatrixAt(i, _m4);
+          this.mesh.getColorAt(this.list.length, _c);
+          this.mesh.setColorAt(i, _c);
+        }
+        continue;
+      }
       if (!d.sleep) {
         d.vy -= g;
         d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
@@ -466,22 +508,15 @@ export class Debris {
               d.sleep = true;
               // rubble lies flat — snap the tumble off so a settled pile does
               // not look like a frozen mid-air explosion
-              d.rx = Math.round(d.rx / (Math.PI / 2)) * (Math.PI / 2);
-              d.rz = Math.round(d.rz / (Math.PI / 2)) * (Math.PI / 2);
+              d.rx = d.hz < d.hy && d.hz < d.hx ? Math.PI/2 : 0;
+              d.rz = d.hx < d.hy && !d.rx ? Math.PI/2 : 0;
+              d.y = this.groundY(d.x, d.z) + Math.min(d.hx, d.hy, d.hz);
               d.wx = d.wy = d.wz = 0;
             }
           }
         }
       }
-      // the last 1.6 s shrinks the chunk away instead of popping it
-      const fade = d.life < 1.6 ? d.life / 1.6 : 1;
-      _v.set(d.x, d.y, d.z);
-      _q.setFromEuler(_eul.set(d.rx, d.ry, d.rz));
-      _s.set(d.hx * 2 * fade, d.hy * 2 * fade, d.hz * 2 * fade);
-      _m4.compose(_v, _q, _s);
-      this.mesh.setMatrixAt(i, _m4);
-      _c.setHex(d.col).multiplyScalar(d.k * 0.9);
-      this.mesh.setColorAt(i, _c);
+      this._writeShard(i, d);
     }
     this.mesh.count = this.list.length;
     this.mesh.instanceMatrix.needsUpdate = true;
@@ -491,25 +526,10 @@ export class Debris {
 const _eul = new THREE.Euler();
 
 // ---- dust ----------------------------------------------------------------
-// Soft sprites, pooled. Opacity is per-material in three, so each slot owns
-// its own SpriteMaterial — 120 of them, allocated once, reused forever.
-function puffTexture() {
-  const S = 48, R = S / 2, data = new Uint8Array(S * S * 4);
-  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-    const u = Math.hypot(x + 0.5 - R, y + 0.5 - R) / R;
-    const a = u >= 1 ? 0 : Math.pow(1 - u, 1.9);
-    const i = (y * S + x) * 4;
-    data[i] = data[i + 1] = data[i + 2] = 255;
-    data[i + 3] = Math.round(a * 255);
-  }
-  const t = new THREE.DataTexture(data, S, S);
-  t.needsUpdate = true;
-  return t;
-}
-
+// Reuse the same texture and slots for smoke, exhaust and dust.
 export class Dust {
   constructor(scene) {
-    const tex = puffTexture();
+    const tex = plumeTexture();
     this.slots = [];
     this.group = new THREE.Group();
     this.group.matrixAutoUpdate = false;
@@ -526,8 +546,10 @@ export class Dust {
     scene.add(this.group);
   }
 
-  puff(x, y, z, r0, r1, life, alpha, col, vx, vy, vz) {
-    for (const p of this.slots) {
+  puff(x, y, z, r0, r1, life, alpha, col, vx, vy, vz, trail = false) {
+    const limit = this.slots.length - (trail ? 64 : 0);
+    for (let i = 0; i < limit; i++) {
+      const p = this.slots[i];
       if (p.live) continue;
       p.live = true; p.t = 0; p.life = life;
       p.x = x; p.y = y; p.z = z;
@@ -536,6 +558,10 @@ export class Dust {
       p.vz = vz ?? (Math.random() - 0.5) * 2;
       p.r0 = r0; p.r1 = r1; p.a0 = alpha; p.col = col ?? 0x9a938a;
       p.s.visible = true;
+      p.s.position.set(x, y, z);
+      p.s.scale.set(r0, r0, 1);
+      p.m.rotation = Math.random() * Math.PI * 2;
+      p.m.opacity = alpha;
       p.m.color.setHex(p.col);
       return;
     }
@@ -553,6 +579,7 @@ export class Dust {
       const r = p.r0 + (p.r1 - p.r0) * Math.sqrt(u);
       p.s.position.set(p.x, p.y, p.z);
       p.s.scale.set(r, r, 1);
+      p.m.rotation += dt * (.25 + p.vx * .08);
       p.m.opacity = p.a0 * (1 - u) * (1 - u);
     }
   }
@@ -981,8 +1008,7 @@ export class BuildingModel {
    * The pitched roof, as one mesh rather than as a pile of boxes. A gable made
    * of tiles would be a staircase; this is the same geometry the chunk mesh
    * builds, handed over so the shell that REPLACES that mesh does not throw the
-   * roof away with it. Removed the moment the building takes damage — a wrecked
-   * house with an immaculate roof floating over it is worse than a flat one.
+   * roof away with it. Lost deck panels tear the skin above them.
    */
   addRoof(geo) {
     if (this._roof || !geo) return;
@@ -1282,9 +1308,7 @@ export class BuildingModel {
    * pieces just outside is scorched; then the support solver drops whatever is
    * no longer connected to the ground. Returns the number of pieces lost.
    */
-  blast(x, y, z, r, power = 1) {
-    // the roof comes off first, before anything under it can be reached
-    this.dropRoof();
+  blast(x, y, z, r, power = 1, time) {
     // a rocket must always reveal rooms — a shell-tier building grows its
     // inside on the same frame the hole is made, never a hollow box
     this.ensureInterior();
@@ -1295,7 +1319,7 @@ export class BuildingModel {
     const outer = r * 1.62;
     const touched = new Set();
     this._cellsAround(x, z, outer + 2, (arr) => { for (const i of arr) touched.add(i); });
-    const killed = [];
+    const killed = [], walls = [];
     let nGlass = 0;                              // shattered panes → glass_break cue
     for (const i of touched) {
       const p = this.pieces[i];
@@ -1306,15 +1330,31 @@ export class BuildingModel {
       const dy = Math.max(0, Math.abs(y - p.y) - p.hy);
       const d = Math.hypot(dx, dy, dz);
       const reach = r * (p.weak ? 1.45 : 1);
-      if (d <= reach) { killed.push(i); if (p.kind === 'glass') nGlass++; }
-      else if (d <= outer) {
-        p.k *= D.crackDarken;                    // scorched but standing
+      if (d <= reach) {
+        killed.push(i);
+        if (p.kind === 'glass') nGlass++;
+        if (p.kind === 'ext' && walls.length < 256) walls.push(p);
+      } else if (d <= outer) {
+        const rim = d - reach;
+        p.k *= rim < 1.4 ? .33 + rim*.22 : D.crackDarken;
+        if (rim <= 1.4 && ['ext','floor','ceil','roof'].includes(p.kind)) p.cut = { x, y, z };
         this._dirty = true;
       }
     }
-    for (const i of killed) this._destroy(i, x, y, z, r, power, true);
+    // Every hit removes every intersected collider. Sample the whole volume
+    // for the visual pool so one large room cannot evict every other fragment.
+    if (walls.length && this.fx.debris?.mesh) {
+      this._fall = { walls, t: 0, i: 0, size: Math.min(440, walls.length*4), seed: this.hits*97 };
+    }
+    const stride = Math.max(1, killed.length / 460);
+    let next = 0;
+    for (let k = 0; k < killed.length; k++) {
+      const emit = k >= next;
+      if (emit) next += stride;
+      this._destroy(killed[k], x, y, z, r, power, true, emit);
+    }
     const fell = this._collapse();
-    this.house?.blast(x, y, z, r);
+    this.house?.blast(x, y, z, r, time);
     // the SOUND of it (distance-attenuated one-shots, no-ops without files):
     // a real debris load crashes, a shower of panes shatters, and a big first
     // wave means the whole structure is going — the sustained rumble. The
@@ -1328,7 +1368,8 @@ export class BuildingModel {
     // time. Losing a wall exposes the tip of a slab, which fails, which exposes
     // the next one — the cascade is what makes a collapse read as a collapse
     // instead of a single subtraction.
-    this.settle = 3.4;
+    this.settle = fell ? 3.4 : .18;
+    this._fractureT = .065;
     this._settleT = 0.22;
     this._dirty = true;
     this.sync();
@@ -1351,6 +1392,7 @@ export class BuildingModel {
     if (i < 0) return false;
     const hidden = this.roomsHidden;
     if (this.interiorBuilt && this._exteriorCounts && i < this.shellPieces) this._exteriorCounts[2]--;
+    piece.shotOut = true;
     this._destroy(i,0,0,0,1,0,false,false);
     this._dirty = true;
     this.sync();
@@ -1364,6 +1406,13 @@ export class BuildingModel {
     const p = this.pieces[i];
     if (p.dead) return;
     if (p.cracks || p.sections) clearCracks(p);
+    if (p.kind === 'roof' && this._roof) {
+      const gap = this._gap ??= { minX: Infinity, minZ: Infinity, maxX: -Infinity, maxZ: -Infinity };
+      gap.minX = Math.min(gap.minX, p.x-p.ax);
+      gap.maxX = Math.max(gap.maxX, p.x+p.ax);
+      gap.minZ = Math.min(gap.minZ, p.z-p.az);
+      gap.maxZ = Math.max(gap.maxZ, p.z+p.az);
+    }
     p.dead = true;
     this.alive--;
     const debris = this.fx.debris;
@@ -1374,9 +1423,9 @@ export class BuildingModel {
       dx /= d; dy /= d; dz /= d;
       // closer to the centre = harder throw; add a lift so the pile does not
       // just slide along the floor
-      const f = (1 - Math.min(1, d / (r * 1.3))) * (10 + 16 * power);
+      const f = (1 - Math.min(1, d / (r * 1.3))) * (5 + 13 * power) * (.25 + Math.random()*.85);
       debris.spawn(p, dx * f + (Math.random() - 0.5) * 3,
-        dy * f * 0.75 + 4 + Math.random() * 5,
+        dy * f * .62 + 1 + Math.random() * 5,
         dz * f + (Math.random() - 0.5) * 3, 7);
     } else {
       debris.spawn(p, (Math.random() - 0.5) * 1.6, -0.4,
@@ -1399,7 +1448,7 @@ export class BuildingModel {
     const seen = this._support();
     const doomed = [];
     for (let i = 0; i < n; i++) if (!this.pieces[i].dead && !seen[i]) doomed.push(i);
-    if (!doomed.length) return 0;
+    if (!doomed.length) { this.settle = 0; return 0; }
     doomed.sort((a, b) => this.pieces[a].bot - this.pieces[b].bot);
     const WAVE = Math.max(60, Math.min(D.collapseMax, Math.ceil(doomed.length / 5)));
     const take = Math.min(doomed.length, WAVE);
@@ -1413,18 +1462,32 @@ export class BuildingModel {
     return take;
   }
 
+  _fracture() {
+    const gap = this._gap;
+    if (gap && this._roof) {
+      if (!this.pieces.some(p => p.kind === 'roof' && !p.dead)) this.dropRoof();
+      else cutRoof(this._roof, (gap.minX+gap.maxX)/2, (gap.minZ+gap.maxZ)/2,
+        Math.max(gap.maxX-gap.minX, gap.maxZ-gap.minZ)*.51);
+      this._gap = null;
+    }
+    if (this.fx.debris?.mesh) tornEdges(this, this.fx.debris.mesh.geometry, mats()[0]);
+  }
+
   // Progressive collapse. Called every frame by interiorsim for damaged models;
   // costs nothing at all once the dust has settled (`settle` runs out and the
   // solver is never touched again until the next rocket).
   update(dt) {
+    if (this._fall) settleRubble(this, dt);
     if (this.settle <= 0) return;
     this.settle -= dt;
+    if (this._fractureT > 0 && (this._fractureT -= dt) <= 0) this._fracture();
     if ((this._settleT -= dt) > 0) return;
     this._settleT = 0.24;
     const fell = this._collapse();
     if (fell > 0) {
       this.settle = Math.max(this.settle, 1.3);   // it is still coming down
       this.house?.checkSupports();
+      this._fractureT = .065;
       this._dirty = true;
       this.sync();
       // a wave that is really a collapse sounds like one — sfxAt's per-name
@@ -1446,6 +1509,9 @@ export class BuildingModel {
     if (this.hasCracks) for (const b of this.pieces) clearCracks(b);
     this.house?.dispose();
     _models.delete(this);
+    this._edges?.dispose();
+    this._rubble?.dispose();
+    this._fall = null;
     this.dropRoof();
     this.scene.remove(this.group);
     disposeSet(this);

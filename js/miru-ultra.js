@@ -1,5 +1,6 @@
 import { Group } from 'three';
 import { regionId } from './regions.js';
+import { streetQuality } from './street-quality.js';
 
 // Each module owns one group and any temporary changes it makes to the city.
 // Load only on approach. Keeping the imports explicit also supports native ESM.
@@ -44,7 +45,7 @@ export class LocalUltra {
   }
 
   update(frame) {
-    const weight = frame.settings.preset === 'ultra' && regionId() === 'cz'
+    const weight = streetQuality(frame.settings) && regionId() === 'cz'
       ? this.weightAt(frame.camera.position) : 0;
     if (!weight) { this.dispose(); return; }
     const previous = this.slots?.[0]?.ctx;

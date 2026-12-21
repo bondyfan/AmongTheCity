@@ -34,7 +34,7 @@ class Input {
     window.addEventListener('keydown', (e) => {
       // Space is the keyboard attack button — stop it scrolling the page
       if (e.code === 'Space' && !/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) e.preventDefault();
-      if (e.repeat) return;
+      if (e.repeat || this.suspended?.()) return;
       // ⌘-anything is a browser shortcut, never a game key — and macOS does
       // not deliver keyup while ⌘ is held, so tracking the key at all would
       // leave it stuck down (⌘A used to walk the player left forever).
@@ -62,7 +62,7 @@ class Input {
       this.mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
       // RPG mode: hold right button and drag to steer/look (WoW style).
       // With mouse-look ON and the pointer locked, EVERY mouse move steers.
-      if (this.rpgMode && (this.mouse.right || (this.mouseLook && this.locked))) {
+      if (!this.suspended?.() && this.rpgMode && (this.mouse.right || (this.mouseLook && this.locked))) {
         this.dragX += e.movementX || 0;
         this.dragY += e.movementY || 0;
       }
@@ -108,7 +108,7 @@ class Input {
       else if (e.key === '0')             { e.preventDefault(); this.zoomHome = true; }
     }, { passive: false });
     window.addEventListener('mousedown', (e) => {
-      if (e.target.closest('button, .panel, .spell-slot, #minimap')) return; // don't attack through UI
+      if (this.suspended?.() || e.target.closest('button, .panel, .spell-slot, #minimap')) return; // don't attack through UI
       if (e.button === 0) { this.mouse.left = true; this.leftPressed = true; }
       if (e.button === 2) this.mouse.right = true;
     });

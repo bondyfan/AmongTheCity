@@ -8,7 +8,8 @@ export function shareInteriors(changes,world,clock=nowMs) {
   const sim=world.interiors;
   if (!sim?.windows) return;
   const windows=sim.windows;
-  windows.onDamage=(id,key,hits)=>changes.put('window',id+':'+key,hits.map(([x,y])=>[x,y]));
+  windows.onDamage=(id,key,hits,pos)=>changes.put('window',id+':'+key,hits.map(([x,y])=>[x,y]),
+    pos && world.repairs?.stamp(pos));
   changes.register('window',(key,hits)=>/^\d{1,15}:(?:door\d+|[-\d/]+)(?:#[0-3])?$/.test(key) &&
     hits.length>=1 && hits.length<=3 && hits.every(a=>Array.isArray(a) && a.length===2 &&
       a.every(n=>Number.isFinite(n) && Math.abs(n)<100)),(key,hits)=>{
@@ -33,7 +34,8 @@ export function shareInteriors(changes,world,clock=nowMs) {
       house.swings.set(d,{t,angle});
       value.push(t,angle);
     }
-    changes.put('fixture',house.key+':'+d.id,value);
+    const key=house.key+':'+d.id;
+    changes.put('fixture',key,value,world.repairs?.timing('fixture',key));
   };
   ledger.lift=(h,c)=>{
     const now=clock();
@@ -41,7 +43,8 @@ export function shareInteriors(changes,world,clock=nowMs) {
     setTrip(h,c,order,now,true);
     h.state[c.id]=c.to??c.at;
     h.save();
-    changes.put('lift',h.key+':'+c.id,order);
+    const key=h.key+':'+c.id;
+    changes.put('lift',key,order,world.repairs?.timing('lift',key));
   };
   ledger.restoreLifts=h=>{
     for (const c of h.cabs.values()) {

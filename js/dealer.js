@@ -6,7 +6,7 @@ import { distance, findMeeting, walkClear } from './dealer-place.js';
 import { dealerVan } from './dealer-van.js';
 import { contacts, trunkPanel } from './dealer-ui.js';
 
-const PRICE = [null, 1400, 3600];
+const PRICE = ARMS.map(g=>g?.price);
 const smooth = x => x<=0 ? 0 : x>=1 ? 1 : x*x*(3-2*x);
 
 // The meeting is an ephemeral public scene, like a passenger. Its owner
@@ -88,7 +88,8 @@ export class Dealer {
   use() {
     if (this.open || !this.valid()) return false;
     this.input.cancelCombat();
-    this.selection = this.arms.owns(1) && !this.arms.owns(2) ? 2 : 1;
+    this.selection = ARMS.findIndex((g,i)=>g && !this.arms.owns(i));
+    if(this.selection<1) this.selection=1;
     this.elapsed = 0;
     this.shop.open();
     sfx('door_open',.7);

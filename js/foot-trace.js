@@ -59,6 +59,7 @@ function masonry(world, o, d, limit) {
   const fallback = !world.interiors?.traceImpact;
   function solid(t) {
     const x = o.x+d.x*t, y = o.y+d.y*t, z = o.z+d.z*t;
+    if (world.antiStrike?.solid(x,y,z)) return 'wall';
     const building = world.buildingHitAt?.(x,y,z);
     if (building) {
       const store=world.stores?.recs?.get(building._id);
@@ -90,7 +91,7 @@ function masonry(world, o, d, limit) {
   }
 }
 
-export function trace(world, o, d, range, cars = [], targets = [], eye = o) {
+export function trace(world, o, d, range, cars = [], targets = [], eye = o, hunting = false) {
   if (!(range > 0) || !Number.isFinite(range + d.x + d.y + d.z)) return null;
   let best = null, max = range;
   const offer = (t, kind, object, source) => {
@@ -98,6 +99,8 @@ export function trace(world, o, d, range, cars = [], targets = [], eye = o) {
     max = t;
     best = { distance: t, kind, object, source };
   };
+  const rock=world.forest?.trace(o,d,max);
+  if (rock) offer(rock.distance,'rock',rock.object);
   const piece = world.interiors?.traceImpact?.(o, d, max);
   if (piece) offer(piece.distance, piece.kind, piece, 'interiors');
   for (const car of cars) {
@@ -125,7 +128,7 @@ export function trace(world, o, d, range, cars = [], targets = [], eye = o) {
     const stride = Math.min(12, 1/(Math.abs(d.y)+.001));
     for (let start=0; start<max; start+=stride) {
       const r = Math.min(stride,max-start)/2, q = pointAt(o,d,start+r);
-      const n = world.trunksNear(q.x,q.z,r+.2,q.y,trunks);
+      const n = world.trunksNear(q.x,q.z,r+.2,q.y,trunks,false);
       for (let i=0; i<n*3; i+=3) offer(cylinder(o,d,trunks[i],trunks[i+1],trunks[i+2]),'tree');
     }
   }
@@ -138,6 +141,16 @@ export function trace(world, o, d, range, cars = [], targets = [], eye = o) {
       person(p,src);
       return false;
     });
+  }
+  // Only ranged weapons enable hunting. A walking bird cannot
+  // block a punch, a conversation ray or a foot placement.
+  if (hunting) for (const kind of ['bird','wildlife']) {
+    const source=kind==='bird' ? world.birds : world.wildlife;
+    const animal=source?.trace(o,d,max);
+    if(animal && animal.distance<max) {
+      offer(animal.distance,kind,animal.object,source);
+      best.part=animal.part;
+    }
   }
   const ground = groundRay(world,o,d,max);
   if (ground && (!best || ground.distance < max)) { best = ground; max = ground.distance; }
@@ -154,10 +167,10 @@ export function trace(world, o, d, range, cars = [], targets = [], eye = o) {
 // Resolve the crosshair first, then trace from the torso to that point.
 // Starting behind the gun prevents a protruding muzzle bypassing close cover.
 export function shotPath(world, eye, view, shoulder, range, cars, targets) {
-  const sight = trace(world, eye, view, range+4, cars, targets);
+  const sight = trace(world, eye, view, range+4, cars, targets, eye, true);
   const goal = sight?.point ?? pointAt(eye,view,range+4);
   const { dir, length } = segment(shoulder, goal);
-  const hit = trace(world,shoulder,dir,Math.min(range,length+.025),cars,targets,eye);
+  const hit = trace(world,shoulder,dir,Math.min(range,length+.025),cars,targets,eye,true);
   return { hit, dir, end: hit?.point ?? pointAt(shoulder,dir,Math.min(range,length)) };
 }
 
@@ -166,7 +179,11 @@ export function applySurface(world, hit, kind, damage) {
     return world.interiors?.applyImpact?.(hit.object, { kind, damage, direction: hit.direction });
   }
   if (kind === 'bullet' && hit?.kind === 'car' && !hit.object.tram && !hit.object.ghost) {
-    if (hit.apply) return hit.apply(hit);
+    if (hit.apply) {
+      const result=hit.apply(hit);
+      world.carRepairs?.hit(hit.object);
+      return result;
+    }
     hit.object.damage = Math.min(1.2,(hit.object.damage ?? 0)+.016);
   }
 }

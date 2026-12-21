@@ -45,6 +45,7 @@ import { railFittings, dressFloor } from './front-detail.js';
 
 import { panelSlab, panelStairs } from './panel-structure.js';
 import { streetEdges, dressEdge, dressWindow } from './czech-fronts.js';
+import { pragueNear } from './prague-relief.js';
 import { styleSeed, district, OLD, shoppingStreet } from './czech-districts.js';
 import { pointInPolygon, polygonArea, distPointToSegment } from './geo.js';
 import { INTERIOR, ROOF_DARKEN, WALL_AO } from './config.js';
@@ -417,7 +418,9 @@ function* emitPerimeterGen(out, plan, fi, leaf) {
     if (cafe && leaf === 'ext') cafeFront(out,plan,push);
     const detail = !cafe && leaf === 'ext' && streetEdges(plan, rows)?.has(ei);
     let eBudget = plan._sq && !fi ? 56 : 36;
-    const anchors = leaf === 'ext' && rows.seed && roles[ei] <= 2 && fi<=5 ? [] : null;
+    const relief = leaf==='ext' && rows.prague && !plan.brand && !cafe && plan.facades!==false &&
+      (rows.prague.kind==='tower' || roles[ei]<=2 && (detail || roles[ei]===2 && rows.prague.kind==='slab'));
+    const anchors = relief || (leaf === 'ext' && rows.seed && roles[ei] <= 2 && fi<=5) ? [] : null;
     const trim = (u, y, w, h, depth, tint) => {
       if (eBudget-- <= 0) return;
       const d = depth*.48;
@@ -739,6 +742,7 @@ function* emitPerimeterGen(out, plan, fi, leaf) {
       const host=anchors[bay];
       if(host) (host.dress??=[]).push(item);
     });
+    if (relief) pragueNear(plan,ei,roles[ei],fi,detail,n,anchors,sgn);
   }
 }
 

@@ -1,3 +1,4 @@
+import { outside } from './varin/backdrop.js';
 import { clothingPlaces } from './stores/clothing.js';
 import { showPlaces } from './stores/showplaces.js';
 import { mapResource } from './mapcodec.js';
@@ -32,6 +33,7 @@ import { mapResource } from './mapcodec.js';
 // camera underneath.
 
 import { COLORS, CHUNK } from './config.js';
+import { HALL } from './anti-strike/hall-site.js';
 import { drawMark, MARK_COLOR } from './mapmarks.js';
 import { drawNavRoute } from './maproute.js';
 import { mapUrl, region } from './regions.js';
@@ -171,8 +173,7 @@ const ROAD_ORDER = ['steps', 'path', 'footway', 'cycleway', 'track', 'pedestrian
 // the dot here, the dot on the minimap, the name over their head and the
 // figure you can see through the windscreen are one colour by construction.
 const PEER_FALLBACK = '#7fd8ff';
-// CSS px kept clear of the canvas edge, where an off-view peer's chevron is
-// pinned. Shared by the drawing and the hit test — see _peerScreen.
+// Keep off-screen player markers inside the map.
 const PEER_INSET = 14;
 // A colour off the wire goes straight into a canvas fillStyle, and an
 // unparsable one does NOT throw — it silently keeps whatever fill was set
@@ -300,12 +301,13 @@ const CSS_TEXT = `
   border-bottom: 1px solid rgba(255,255,255,0.12);
 }
 .atc-map-head h2 { margin: 0; font-size: 17px; letter-spacing: 2px; }
-.atc-map-stat { margin-left: auto; font-size: 13px; opacity: 0.72; white-space: nowrap; }
-.atc-map-close {
+.atc-map-stat { margin-left: auto; font-size: 13px; opacity: 0.72; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.atc-map-center, .atc-map-close {
   width: 30px; height: 30px; border-radius: 8px; cursor: pointer; font-size: 15px;
   background: none; border: 1px solid rgba(255,255,255,0.3); color: inherit;
 }
-.atc-map-close:hover { background: rgba(255,255,255,0.1); }
+.atc-map-center { width: auto; padding: 0 10px; white-space: nowrap; }
+.atc-map-center:hover, .atc-map-close:hover { background: rgba(255,255,255,0.1); }
 .atc-map-body { padding: 12px 12px 4px; display: flex; justify-content: center; }
 #atc-map canvas {
   display: block; border-radius: 10px; touch-action: none; cursor: grab;
@@ -320,7 +322,11 @@ const CSS_TEXT = `
 .atc-map-sw { width: 15px; height: 9px; border-radius: 2px; border: 1px solid rgba(0,0,0,0.45); }
 .atc-map-hint { margin-left: auto; opacity: 0.62; }
 .atc-map-hint b { color: #cfe0ff; font-weight: bold; }
-@media (max-width: 720px) { .atc-map-hint { margin-left: 0; } }
+@media (max-width: 720px) {
+  .atc-map-hint { margin-left: 0; }
+  .atc-map-head h2 { display: none; }
+  .atc-map-stat { margin: 0 auto 0 0; }
+}
 `;
 
 export class WorldMap {
@@ -348,6 +354,8 @@ export class WorldMap {
     // Reused by _peerScreen — the peer loop runs every frame the map is open
     // and must not allocate a point object per peer per frame.
     this._ps = { sx: 0, sy: 0, off: false };
+    this._peerLabels = [];
+    this._labelCount = 0;
     this.places = [];             // filled asynchronously; [] = no labels, fine
     this.ov = null;               // …and the world base layer; null = streamed only
     this._ovBmp = null;           // …rasterised once (see _overviewBitmap)
@@ -409,7 +417,6 @@ export class WorldMap {
     // changes. _fk starts null rather than '' so the very first _status()
     // cannot compare equal to "not following anybody" and skip its paint.
     this._zr = -1; this._dr = -1; this._pr = -1; this._fk = null;
-    this._followBefore = null;    // the chase a double-click has to put back
 
     this._buildDom();
     loadPlaces().then(list => { this.places = list; if (this._open) this._schedule(0); });
@@ -458,6 +465,8 @@ export class WorldMap {
       // frame of delay is enough for the empty panel to appear first.
       this._schedule(16);
     } else {
+      this._endDrag();
+      this._labelCount = 0;
       this.root.classList.remove('atc-open');
       delete document.body.dataset.panelOpen;
       clearTimeout(this._rt); this._rt = 0;
@@ -476,7 +485,7 @@ export class WorldMap {
   // synchronous), so the caller is free to hand over one array it rewrites
   // every frame — this module allocates nothing for it. Omit it and the map
   // behaves exactly as it did in single player.
-  update(player, car, heli, peers = null) {
+  update(player, car, heli, peers = null, connected = 0, away = 0) {
     const roster = Array.isArray(peers) && peers.length ? peers : null;
     // Chasing a friend has to keep working with the map CLOSED — that is the
     // whole point of it, since the map is shut while you actually drive there.
@@ -490,6 +499,8 @@ export class WorldMap {
     if (this.followUid && Array.isArray(peers)) this._followPeer(roster);
     if (!this._open) { this._peers = null; return; }
     this._peers = roster;
+    this._away = away;
+    this._missing = Math.max(0, connected - away - (roster?.length ?? 0));
     if (car) { this._px = car.x; this._pz = car.z; this._ph = car.heading; }
     else if (player) {
       this._px = player.pos.x; this._pz = player.pos.z; this._ph = player.heading;
@@ -530,6 +541,8 @@ export class WorldMap {
         <div class="atc-map-head">
           <h2>MAPA REGIONU</h2>
           <span class="atc-map-stat"></span>
+          ${region().id === 'cz' ? '<button class="atc-map-center atc-map-arena" title="Navigovat k hale v Pískové Lhotě">Anti Strike</button>' : ''}
+          <button class="atc-map-center" title="Vycentrovat mapu na vlastní polohu">Na mě</button>
           <button class="atc-map-close" title="Zavřít (Esc)">✕</button>
         </div>
         <div class="atc-map-body"><canvas></canvas></div>
@@ -546,11 +559,8 @@ export class WorldMap {
           ${region().id === 'cz' ? this._key(MARK_COLOR.club, 'Hudební klub') : ''}
           ${this._key(MARK_COLOR.prism, '✧ Dealer LSD')}
           ${this._key(MARK_COLOR.fuel, 'Pumpa')}
-          <!-- "dvojklik na hráče" used to mean YOURSELF, which stopped being an
-               unambiguous phrase the moment other players appeared on the map. -->
           <span class="atc-map-hint"><b>táhni</b> posun · <b>kolečko</b> přiblížení ·
-            <b>klik</b> cíl cesty · <b>klik na kamaráda</b> sledovat ·
-            <b>pravý klik</b> zrušit · <b>dvojklik</b> na sebe ·
+            <b>klik</b> cíl · <b>klik na hráče</b> sledovat · <b>další klik</b> zrušit ·
             <b>M</b>/<b>Esc</b> zavřít</span>
         </div>
       </div>`;
@@ -560,14 +570,22 @@ export class WorldMap {
     this.stat = root.querySelector('.atc-map-stat');
     this.cv = root.querySelector('canvas');
     this.g = this.cv.getContext('2d', { alpha: false });
+    outside(root, el => el === root, () => this.toggle(false));
+    root.querySelector('.atc-map-center:not(.atc-map-arena)').addEventListener('click', () => this._centerOnPlayer());
+    root.querySelector('.atc-map-arena')?.addEventListener('click', () => {
+      this.setWaypoint(HALL.door.x,HALL.door.z);
+      this.cx=HALL.door.x;
+      this.cz=HALL.door.z;
+    });
     root.querySelector('.atc-map-close').addEventListener('click', () => this.toggle(false));
 
     const cv = this.cv;
     cv.addEventListener('pointerdown', e => this._onDown(e));
     cv.addEventListener('pointermove', e => this._onMove(e));
     cv.addEventListener('pointerup', e => this._onUp(e));
-    cv.addEventListener('pointercancel', () => this._endDrag());
-    cv.addEventListener('dblclick', e => this._onDbl(e));
+    cv.addEventListener('pointercancel', e => {
+      if (e.pointerId === this._dragId) this._endDrag();
+    });
     cv.addEventListener('contextmenu', e => e.preventDefault());
     // passive:false — we must preventDefault or the page (and the game camera)
     // scrolls with us; stopPropagation keeps input.js out of it entirely.
@@ -806,10 +824,9 @@ export class WorldMap {
 
   _onDown(e) {
     e.stopPropagation();
-    // right = zrušit cíl. Stop the chase FIRST: clearing only the flag would
-    // let _followPeer put it straight back on the next frame.
-    if (e.button === 2) { this.stopFollow(); this._setWaypoint(null); return; }
-    if (e.button !== 0) return;
+    if (e.button === 2) { this.setWaypoint(null); return; }
+    if (e.button !== 0 || this._dragging) return;
+    this._dragId = e.pointerId;
     e.preventDefault();
     const r = this.cv.getBoundingClientRect();
     this._pxPerCss = this.cv.width / Math.max(1, r.width);
@@ -821,7 +838,7 @@ export class WorldMap {
   }
 
   _onMove(e) {
-    if (!this._dragging) return;
+    if (!this._dragging || e.pointerId !== this._dragId) return;
     const k = this.k0 * this.zoom;
     if (!k) return;
     const dx = (e.clientX - this._dragX) * this._pxPerCss;
@@ -837,59 +854,38 @@ export class WorldMap {
   }
 
   _onUp(e) {
-    if (!this._dragging) return;
+    if (!this._dragging || e.pointerId !== this._dragId) return;
     const moved = this._dragMoved;
     this._endDrag();
     e.stopPropagation();
     if (moved > 5 * this._dpr) return;         // that was a pan, not a click
     const k = this.k0 * this.zoom;
     if (!k) return;
-    const wx = this.cx + (this._evX(e) - this.cv.width / 2) / k;
-    const wz = this.cz + (this._evY(e) - this.cv.height / 2) / k;
-    // Remember what the waypoint was BEFORE this click, but only when the
-    // click starts a fresh gesture — a double-click sends two clicks and its
-    // undo (see _onDbl) must restore the state from before the first of them.
-    const now = performance.now();
-    if (now - (this._lastClickT ?? -1e9) > 400) {
-      this._wpBefore = this.waypoint;
-      this._followBefore = this.followUid;
+    const sx = this._evX(e), sy = this._evY(e);
+    const hit = this._peerHit(sx, sy);
+    if (!hit && region().id==='cz' && Math.hypot(sx-this.cv.width/2-(HALL.door.x-this.cx)*k,
+        sy-this.cv.height/2-(HALL.door.z-this.cz)*k) < 14*this._dpr && this.waypoint?.x!==HALL.door.x) {
+      this.setWaypoint(HALL.door.x,HALL.door.z);
+      return;
     }
-    this._lastClickT = now;
-    // A click that landed on a friend means "take me to THEM", and them is a
-    // moving target — anywhere else is an ordinary flag on the ground.
-    const hit = this._peerHit(this._evX(e), this._evY(e));
-    this.stopFollow();
+    // A direct selection of another player takes priority over a fixed pin.
+    if (this.waypoint && (!hit || hit.uid === this.followUid)) {
+      this.setWaypoint(null);
+      return;
+    }
     if (hit) {
       this.followUid = hit.uid;
       this.followName = typeof hit.name === 'string' ? hit.name : '';
       this._setWaypoint(hit.x, hit.z);
     } else {
-      this._setWaypoint(wx, wz);
+      this.setWaypoint(this.cx + (sx - this.cv.width / 2) / k, this.cz + (sy - this.cv.height / 2) / k);
     }
   }
 
   _endDrag() {
     this._dragging = false;
+    this._dragId = null;
     this.cv.classList.remove('atc-drag');
-  }
-
-  // Double-click recentres on the player. Its first click already dropped a
-  // waypoint (clicks are answered instantly — a 250 ms wait to see whether a
-  // second one arrives would make every single click feel broken), so undo it
-  // here instead of delaying the common case.
-  _onDbl(e) {
-    e.stopPropagation();
-    e.preventDefault();
-    const before = this._wpBefore ?? null;
-    this.stopFollow();
-    this._setWaypoint(before ? before.x : null, before ? before.z : 0);
-    // …and restore the chase the first click cancelled, so a double-click on
-    // empty map does not quietly stop you following a friend.
-    if (this._followBefore) {
-      this.followUid = this._followBefore;
-      this.followName = '';        // refreshed by the next _followPeer
-    }
-    this._centerOnPlayer();
   }
 
   // Wheel zoom ANCHORED ON THE CURSOR: the world point under the pointer must
@@ -923,20 +919,11 @@ export class WorldMap {
     let p = null;
     if (roster) for (const q of roster) if (q && q.uid === this.followUid) { p = q; break; }
     if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.z)) {
-      // They are not in a roster the caller DID report, i.e. they left. Stop
-      // chasing — but LEAVE the flag where they were last seen. Deleting the
-      // player's destination out from under them is worse than a stale one,
-      // and "last seen here" is still the only lead there is.
-      this.stopFollow();
+      this.setWaypoint(null);
       return;
     }
     if (typeof p.name === 'string') this.followName = p.name;
-    const wp = this.waypoint;
-    // Only when they have actually moved: _setWaypoint REPLACES the object
-    // (the minimap holds it by reference and a mutation would be invisible to
-    // it), so an ungated follow allocates a waypoint every frame for a peer
-    // who is standing still.
-    if (wp && Math.abs(wp.x - p.x) < 1.5 && Math.abs(wp.z - p.z) < 1.5) return;
+    if (this.waypoint?.x === p.x && this.waypoint?.z === p.z) return;
     this._setWaypoint(p.x, p.z);
   }
 
@@ -953,10 +940,7 @@ export class WorldMap {
     this.followName = '';
   }
 
-  // Where a peer's ICON sits on the canvas — the dot when they are inside the
-  // view, the clamped rim chevron when they are not. One function so the hit
-  // test can never disagree with what was drawn: a chevron you can see and
-  // cannot click is worse than no chevron. Writes into a reused point.
+  // Marker position including peers beyond the current viewport.
   _peerScreen(p, W, H, k, inset) {
     const o = this._ps;
     let sx = W / 2 + (p.x - this.cx) * k, sy = H / 2 + (p.z - this.cz) * k;
@@ -981,6 +965,13 @@ export class WorldMap {
   _peerHit(sx, sy) {
     const peers = this._peers;
     if (!peers) return null;
+    // Hit the last painted name as well as the actual map position. Resolve
+    // by uid against the live roster in case the peer moved during the click.
+    for (let i = this._labelCount - 1; i >= 0; i--) {
+      const b = this._peerLabels[i];
+      if (sx >= b.x && sx <= b.x + b.w && sy >= b.y && sy <= b.y + b.h)
+        return peers.find(p => p.uid === b.uid) ?? null;
+    }
     const k = this.k0 * this.zoom;
     if (!k) return null;
     const W = this.cv.width, H = this.cv.height;
@@ -1002,7 +993,7 @@ export class WorldMap {
     this._setWaypoint(x, z);
   }
 
-  /** The route source, the same navigation the HUD disc draws from. */
+  /** The route source, shared with the in-car display. */
   setRoute(nav) { this.nav = nav || null; }
 
   _setWaypoint(x, z) {
@@ -1756,8 +1747,7 @@ export class WorldMap {
     const hasP = px !== undefined;
     const wp = this.waypoint;
 
-    // the route still ahead, the satnav blue the HUD disc and the road use;
-    // nothing of what is already driven
+    // Preview the remaining itinerary while planning on the region map.
     let routed = 0;
     if (wp && this.nav) {
       const T = this._navT;
@@ -1870,6 +1860,7 @@ export class WorldMap {
 
     // co-op players, under our own arrow (ours is the one that must never be
     // covered) but over everything else on the map
+    this._labelCount = 0;
     if (this._peers) this._drawPeers(g, W, H, k);
 
     // the player: a heading arrow on a soft halo. North stays up, so the arrow
@@ -1899,93 +1890,72 @@ export class WorldMap {
     g.restore();
   }
 
-  // Co-op players, drawn the way the helicopter is (dark outline pass, icon
-  // over it) so they read as chrome and not as map data. Two states, and the
-  // second one is the one that matters in a 134 km world: a peer who is not on
-  // the visible rectangle becomes a chevron clamped to the canvas edge on the
-  // bearing to them, with the distance beside it — otherwise a friend two
-  // villages away is simply absent from the only navigation the game has, and
-  // zooming out to find them means losing the detail you zoomed in for.
+  // At region zoom a few metres can be less than one pixel. Keep the
+  // real dot and offset its clickable label, even at a shared spawn.
   _drawPeers(g, W, H, k) {
-    const dpr = this._dpr;
-    const inset = PEER_INSET * dpr;
-    const px = this._px, pz = this._pz, hasP = px !== undefined;
-    g.textAlign = 'center';
-    g.textBaseline = 'alphabetic';
-    g.lineJoin = 'round';
+    const dpr = this._dpr, inset = PEER_INSET * dpr;
+    const px = this._px, pz = this._pz;
+    const selfX = W / 2 + (px - this.cx) * k, selfY = H / 2 + (pz - this.cz) * k;
+    g.save();
+    g.textAlign = 'left';
+    g.textBaseline = 'middle';
     g.font = this._pfont;
     for (const p of this._peers) {
-      if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.z)) continue;
+      if (!p?.uid || !Number.isFinite(p.x) || !Number.isFinite(p.z)) continue;
       const s = this._peerScreen(p, W, H, k, inset);
       if (!s) continue;
-      const sx = s.sx, sy = s.sy;
-      const col = peerCss(p.color);
-      const chased = !!p.uid && p.uid === this.followUid;
-      const name = typeof p.name === 'string' ? p.name.slice(0, 14) : '';
-      if (s.off) {
-        const a = 7 * dpr;
-        g.save();
-        g.translate(sx, sy);
-        // local +x points at the peer: the chevron is aimed along the bearing
-        g.rotate(Math.atan2(sy - H / 2, sx - W / 2));
-        g.beginPath();
-        g.moveTo(a, 0);
-        g.lineTo(-a * 0.6, a * 0.72);
-        g.lineTo(-a * 0.2, 0);
-        g.lineTo(-a * 0.6, -a * 0.72);
-        g.closePath();
-        g.lineWidth = 3.4 * dpr;
-        g.strokeStyle = chased ? WP_COLOR : 'rgba(8,11,16,0.85)';
-        g.stroke();
-        g.fillStyle = col;
-        g.fill();
-        g.restore();
-        continue;
+      const {sx, sy} = s;
+      const col = peerCss(p.color), selected = p.uid === this.followUid;
+      const name = typeof p.name === 'string' && p.name ? p.name.slice(0, 14) : 'Hráč';
+      const dist = Math.hypot(p.x - px, p.z - pz);
+      const label = name + (Number.isFinite(dist)
+        ? dist >= 1000 ? '  ' + (dist / 1000).toFixed(1) + ' km' : '  ' + Math.round(dist) + ' m'
+        : '');
+      const w = Math.min(W - 4*dpr, g.measureText(label).width + 28*dpr), h = 22*dpr;
+      const x = clamp(sx-w/2, 2*dpr, W-w-2*dpr);
+      // Stack neighbouring labels above and below their pins. The short
+      // leader keeps the exact position visible when someone moves.
+      const offset = Math.hypot(sx-selfX, sy-selfY) < 25*dpr ? 38*dpr : 15*dpr;
+      let y;
+      for (let j = 0; j <= this._labelCount * 2 + 1; j++) {
+        const rise = offset + Math.floor(j/2) * (h + 3*dpr);
+        y = clamp(j % 2 ? sy+rise : sy-rise-h, 2*dpr, H-h-2*dpr);
+        let busy = false;
+        for (let i=0; i<this._labelCount; i++) {
+          const b = this._peerLabels[i];
+          if (x < b.x+b.w && b.x < x+w && Math.abs(y-b.y) < h+2*dpr) { busy=true; break; }
+        }
+        if (!busy) break;
       }
-      const r = 5 * dpr;
+      const box = this._peerLabels[this._labelCount++] ??= {};
+      box.x=x; box.y=y; box.w=w; box.h=h; box.uid=p.uid;
+      const edge = selected ? WP_COLOR : '#d4e5f3';
+      g.strokeStyle = edge;
+      g.lineWidth = 1.4*dpr;
       g.beginPath();
-      g.arc(sx, sy, r * 1.9, 0, TAU);
-      g.fillStyle = 'rgba(10,14,20,0.35)';       // halo, so a dot over a white
-      g.fill();                                  // building still reads as a marker
-      // the chase ring, in the waypoint's own yellow: the flag on the ground
-      // and the person it is stuck to are the same destination, and they have
-      // to look like it
-      if (chased) {
-        g.beginPath();
-        g.arc(sx, sy, r * 2.5, 0, TAU);
-        g.lineWidth = 2.2 * dpr;
-        g.strokeStyle = WP_COLOR;
-        g.stroke();
-      }
+      g.moveTo(sx, sy);
+      g.lineTo(clamp(sx, x+8*dpr, x+w-8*dpr), y+h/2);
+      g.stroke();
       g.beginPath();
-      g.arc(sx, sy, r, 0, TAU);
+      g.roundRect(x, y, w, h, 7*dpr);
+      g.fillStyle = '#0a121efa';
+      g.fill();
+      g.lineWidth = (selected ? 2 : 1)*dpr;
+      g.stroke();
+      g.fillStyle = edge;
+      g.fillText(label, x+19*dpr, y+h/2, w-23*dpr);
+      g.beginPath();
+      g.arc(x+10*dpr, y+h/2, 4*dpr, 0, TAU);
       g.fillStyle = col;
       g.fill();
-      g.lineWidth = 1.8 * dpr;
-      g.strokeStyle = 'rgba(8,11,16,0.9)';
+      g.beginPath();
+      g.arc(sx, sy, 5*dpr, 0, TAU);
+      g.fill();
+      g.lineWidth = 2*dpr;
+      g.strokeStyle = selected ? WP_COLOR : '#09121d';
       g.stroke();
-      if (!name) continue;
-      // The nickname arrives already filtered — netcity.sanitizeName runs on
-      // receive, and it is the same body as nametags.clean. This module does
-      // NOT re-run it: importing nametags.cleanName would drag three.js into a
-      // canvas-only module that is otherwise headless-testable, and a fourth
-      // hand-copied regex is exactly the drift nametags warns about. It goes
-      // to strokeText, never to innerHTML.
-      //
-      // name above the dot, plus how far away they are — the number is what
-      // turns "there they are" into "I can get there"
-      let label = name;
-      if (hasP) {
-        const d = Math.hypot(p.x - px, p.z - pz);
-        label += d >= 1000 ? '  ' + (d / 1000).toFixed(1) + ' km' : '  ' + Math.round(d) + ' m';
-      }
-      const ty2 = sy - r - 4 * dpr;
-      g.lineWidth = 3.2 * dpr;
-      g.strokeStyle = 'rgba(8,11,16,0.88)';
-      g.strokeText(label, sx, ty2);
-      g.fillStyle = '#f2f5fb';
-      g.fillText(label, sx, ty2);
     }
+    g.restore();
   }
 
   // Head line: zoom and the distance to the waypoint. Both are rebuilt ONLY
@@ -1995,13 +1965,13 @@ export class WorldMap {
     const zr = Math.round(this.zoom * 10);
     let dr = -1;
     if (this.waypoint && this._px !== undefined)
-      dr = Math.round(Math.hypot(this.waypoint.x - this._px, this.waypoint.z - this._pz) / 10);
+      dr = Math.round(Math.hypot(this.waypoint.x - this._px, this.waypoint.z - this._pz));
     const pn = this._peers ? this._peers.length : 0;
     // The chase is part of the memo key, or picking a friend to follow would
     // leave the head line advertising the previous destination until the
     // distance happened to tick over.
     const fk = (this.followUid ? this.followUid + '|' + this.followName : '')
-      + (this._noDetail ? '|nd' : '');
+      + (this._noDetail ? '|nd' : '') + '|' + this._away + '|' + this._missing;
     if (zr === this._zr && dr === this._dr && pn === this._pr && fk === this._fk) return;
     this._zr = zr; this._dr = dr; this._pr = pn; this._fk = fk;
     // A multiplier stopped being a readable number the moment the ceiling
@@ -2012,10 +1982,10 @@ export class WorldMap {
       ? (vw >= 1000 ? (vw / 1000).toFixed(1) + ' km' : Math.round(vw) + ' m') + ' napříč'
       : 'vykresluji mapu…';
     if (dr >= 0) {
-      const m = dr * 10;
+      const m = dr;
       // While chasing, the destination has a name — "cíl 2.4 km" says nothing
       // about the fact that the 2.4 km is walking away from you.
-      txt += ' · ' + (this.followUid ? 'sleduješ ' + (this.followName || 'hráče') + ' ' : 'cíl ')
+      txt += ' · ' + (this.followUid ? 'sleduješ · ' + (this.followName || 'hráč') + ' ' : 'cíl ')
         + (m >= 1000 ? (m / 1000).toFixed(1) + ' km' : m + ' m');
     }
     // The world streams around the PLAYER, not around the map view: a town
@@ -2027,6 +1997,8 @@ export class WorldMap {
     // the head count belongs on the map itself: this is where a player looks
     // to find out where everyone is, so it is also where "everyone" is counted
     if (pn > 0) txt += ' · ' + czPlayers(pn) + ' na mapě';
+    if (this._away) txt += ' · v jiném regionu ' + this._away;
+    if (this._missing) txt += ' · čekám na polohu (' + this._missing + ')';
     this.stat.textContent = txt;
   }
 }

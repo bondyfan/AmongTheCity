@@ -33,7 +33,7 @@ export class BoatRoom {
     const g=this.game;
     if (this.riders.has(id) || g.ride?.bid===id || Math.hypot(g.p.pos.x-x,g.p.pos.z-z)>330) return;
     const w=g.waters.at(x,z);
-    if (!w) return;
+    if (!w || w.pool) return;
     let b=g.boats.find(o=>boatId(o)===id);
     if (!b) {
       if (g.boats.length>=24) return;

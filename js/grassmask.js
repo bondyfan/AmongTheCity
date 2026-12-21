@@ -141,6 +141,10 @@ export class GrassMask {
     //    a tuft standing in the tarmac is worse than a bare verge.
     for (const p of cell.paved) if (p.o?.length >= 3) fillPolygon(m, x0, z0, p.o, p.i, 0);
     for (const w of cell.water) if (w.o?.length >= 3) fillPolygon(m, x0, z0, w.o, w.i, 0);
+    for (const w of cell.pools ?? []) if (w.outdoor) {
+      fillPolygon(m, x0, z0, w.o, w.i, 0);
+      stampLine(m, x0, z0, [...w.o, w.o[0]], .8);
+    }
     for (const b of cell.buildings) if (b.o?.length >= 3) fillPolygon(m, x0, z0, b.o, b.i, 0);
     // Geometry and vegetation read the same rings, including the inlaid
     // stone between slabs. A half-cell diagonal covers off-centre roots.

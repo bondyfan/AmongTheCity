@@ -28,6 +28,10 @@
 // import. Everything it writes is a plain object, array or typed array, because
 // chunkspec.js copies these across the worker boundary as they stand.
 
+import { tramKerb } from './tram-kerb.js';
+import { pavedGap } from './prague-pavement.js';
+import { CHUNK as CH } from './config.js';
+
 // ---- dimensions (metres) ----
 export const KERB_H = 0.12;     // pavement top above the carriageway (ČSN: 100-120 mm)
 export const KERB_W = 0.22;     // the kerb stone itself
@@ -60,7 +64,6 @@ const RANK = {
 };
 export const roadRank = (r) => RANK[r?.t] ?? 0;
 
-const CH = 120;                 // chunk size; config.CHUNK, restated so this stays import-free
 
 function ptSeg(x, z, ax, az, bx, bz) {
   const ex = bx - ax, ez = bz - az, L2 = ex * ex + ez * ez || 1e-9;
@@ -314,13 +317,13 @@ export function indexBays(city, pois) {
 
 // A detached footway normally suggests a grass verge. Within a paved
 // square the space up to it is a single pavement unless a lawn was mapped.
-function squarePavement(city, r, x, z) {
+function stonePavement(city, r, x, z, nx, nz, width) {
   const sq = r._square;
-  if (!sq) return false;
-  for (const [a,b,L] of sq.edges) {
+  const cell = city.chunkIndex.get(Math.floor(x/CH)+','+Math.floor(z/CH));
+  if (!sq && !pavedGap(cell,x,z,nx,nz,width)) return false;
+  if (sq) for (const [a,b,L] of sq.edges) {
     if ((b[0]-a[0])*(z-a[1])-(b[1]-a[1])*(x-a[0]) < -5*L) return false;
   }
-  const cell = city.chunkIndex.get(Math.floor(x/CH)+','+Math.floor(z/CH));
   const inside = ring => {
     let hit = false;
     for (let i=0, j=ring.length-1; i<ring.length; j=i++) {
@@ -493,7 +496,7 @@ export function* computeVergeGen(city, r) {
             vg.t[side][k] = 1;
             vg.w[side][k] = Math.round(Math.max(WALK_W, (D === Infinity ? 0 : D) + 0.3) * 10);
           } else {
-            vg.t[side][k] = squarePavement(city,r,ex+px*D*.5,ez+pz*D*.5) ? 1 : 2;
+            vg.t[side][k] = stonePavement(city,r,ex+px*D*.5,ez+pz*D*.5,px,pz,D) ? 1 : 2;
             vg.w[side][k] = Math.round((D + 0.2) * 10);
           }
         }
@@ -515,6 +518,17 @@ export function* computeVergeGen(city, r) {
         T[k] = T[k - 1]; W[k] = Math.round((W[k - 1] + W[k + 1]) / 2);
       }
     }
+  }
+  // Clip after smoothing. A neutral sample between two clear ones may
+  // actually be the point where a curved tram track crosses the kerb.
+  for (let k=0; k<n; k++) for (let side=0; side<2; side++) {
+    const w=vg.w[side];
+    if (!w[k]) continue;
+    const e=side ? 1 : -1, nx=st[k*4+3]*e, nz=-st[k*4+2]*e;
+    const off=hw+bayAt(r,k*ds,e);
+    const room=tramKerb(city,r,st[k*4]+nx*off,st[k*4+1]+nz*off,nx,nz,w[k]/10,ds*.55);
+    if (room<w[k]/10) w[k]=Math.floor(room*10);
+    if (!w[k]) vg.t[side][k]=0;
   }
   // At a compact roundabout the space between two exits can be just
   // one free station. Interpolating to the blocked neighbours creates a
@@ -668,14 +682,14 @@ export function finishJunction(city, o, verge) {
       if (!lg.ctl && roadRank(lg.r) >= 2 && roadRank(lg.r) < top && lg.hw >= 2.4) lg.ctl = 'give';
     }
   }
-  kerbSpec(o);
+  kerbSpec(o,city);
 }
 
 /**
  * Give every outline piece of a junction its kerb: per point, the band width,
  * surface and drop read off the verge of the way that point runs along.
  */
-export function kerbSpec(o) {
+export function kerbSpec(o,city) {
   for (const pc of o._edge ?? []) {
     const m = pc.p.length / 8;
     const w = new Array(m), t = new Array(m), d = new Array(m);
@@ -687,9 +701,15 @@ export function kerbSpec(o) {
       // where the ribbon band is absent for a reason of its own (another
       // carriageway under it), the corner still wants a pavement to wrap it
       w[i] = on ? (v.w > 0.3 ? v.w : WALK_W) : 0;
-      t[i] = on ? (v.w > 0.3 ? v.t : 1) : 0;
+      if (on && city) {
+        const k=i*8, p=pc.p;
+        const gap=j=>Math.hypot(p[k]-p[j],p[k+1]-p[j+1]);
+        const span=Math.max(i ? gap(k-8) : 0, i+1<m ? gap(k+8) : 0);
+        w[i]=tramKerb(city,lg.r,p[k],p[k+1],p[k+2],p[k+3],w[i],Math.min(3,span*.55));
+      }
+      t[i] = w[i] ? (v.w > 0.3 ? v.t : 1) : 0;
       d[i] = on ? v.drop : 0;
-      if (on) any = true;
+      if (w[i]) any = true;
     }
     // a corner turns on PAVING: a strip of lawn squeezed round a kerb radius is
     // not something anybody builds

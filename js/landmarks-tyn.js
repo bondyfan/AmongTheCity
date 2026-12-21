@@ -13,8 +13,9 @@
 
 import { K } from './landmarkskit.js';
 import { Frame } from './landmarksframe.js';
-import { rect, GOLD } from './landmarks-parts.js';
 import { gothicHelmet, slateNeedle, SLATE_DK } from './landmarks-gothic.js';
+import { tynTower } from './landmarks-tyn-stone.js';
+import { tynGable } from './landmarks-tyn-gable.js';
 
 const O = [-95531.99, -6227.90], N = [-0.954, 0.301];
 const frame = (kit) => new Frame(kit, O[0], O[1], N[0], N[1]);
@@ -42,31 +43,13 @@ export function buildTyn(kit, f) {
   kit.set(STONE, K.stone);
   const gm = (TOWERS[0][1] + TOWERS[1][0]) / 2;   // the gable's middle
   F.slab([[-17.8 - 0.4, H], [12.5 + 0.4, H], [(-17.8 + 12.5) / 2, RIDGE + 0.4]], WEST - 0.5, WEST);
-  const S = F.sub(gm, WEST);
-  kit.set(STONE_DK, K.stone);
-  S.slab([[-2.2, 24], [2.2, 24], [2.2, 33], [0, 35.5], [-2.2, 33]], 0, 0.2);
-  kit.set(GOLD, K.metal);
-  S.slab([[-0.9, 25.2], [0.9, 25.2], [0.7, 28.5], [1.0, 30.6], [0.5, 31.6], [0.35, 32.4], [0, 32.8], [-0.35, 32.4], [-0.5, 31.6], [-1.0, 30.6], [-0.7, 28.5]], 0.2, 0.45);
-  S.slab(rect(-1.3, 32.7, 1.3, 33.0), 0.2, 0.45);
-  // the great west window under it
-  kit.set(0x23292f, K.glassDark);
-  S.slab([[-1.8, 9], [1.8, 9], [1.8, 18.5], [0, 21.5], [-1.8, 18.5]], 0, 0.06);
+  tynGable(F.sub(gm, WEST + 1.55));
 
   // ---- the towers: square shafts to the gallery, then the helmets
   for (const [i, [u0, u1]] of TOWERS.entries()) {
     const hu = (u1 - u0) / 2, hv = (TV1 - TV0) / 2, uc = (u0 + u1) / 2, vc = (TV0 + TV1) / 2;
     const T = F.sub(uc, vc);
-    const lan = (y, h, w) => ({ y, h, w, arch: 2, hex: PANE, glow: 0.12, rev: 0.35 });
-    const face = { cols: 2, inset: 1.6, rows: [lan(24, 4.2, 1.2), lan(31, 4.2, 1.2), lan(39, 5.5, 1.5)], seed: 80 + i };
-    kit.set(STONE, K.stone);
-    T.box(-hu, hu, -hv, hv, H - 2, GAL - 0.9, { f: face, b: face, l: face, r: face }, false);
-    // buttresses up the corners, stepping back twice
-    kit.set(STONE_DK, K.stone);
-    for (const su of [-1, 1]) for (const sv of [-1, 1]) {
-      const cu = su * hu, cv = sv * hv;
-      T.box(cu - (su > 0 ? 0.2 : 1.1), cu + (su > 0 ? 1.1 : 0.2), cv - (sv > 0 ? 0.2 : 1.1), cv + (sv > 0 ? 1.1 : 0.2), 0, 30, null, true);
-      T.box(cu - (su > 0 ? 0.2 : 0.6), cu + (su > 0 ? 0.6 : 0.2), cv - (sv > 0 ? 0.2 : 0.6), cv + (sv > 0 ? 0.6 : 0.2), 30, GAL - 1.2, null, true);
-    }
+    tynTower(T, hu, hv, H - 2, GAL, i);
     gothicHelmet(kit, F, uc, vc, hu, hv, GAL, EAVES, {
       over: 0.6, stone: STONE, roofHex: 0x26292e, rise: PEAK, tip: TIP, turretR: 0.85, turretTop: 63, lucarnes: 2,
     });
@@ -79,57 +62,18 @@ export function buildTyn(kit, f) {
   }
 }
 
-const SCHOOL = [[-16.4, -7.0, 0xe2d6bb], [-7.0, 2.8, 0xd6c49d]];
-const ARCADE = 2.55;
-function piers(u0, u1, emit) {
-  const pitch = (u1 - u0 - .8) / 3;
-  let from = u0;
-  for (let i = 0; i < 3; i++) {
-    const centre = u0 + .4 + pitch * (i + .5);
-    emit(from, centre - 1.25);
-    from = centre + 1.25;
-  }
-  emit(from, u1);
-}
+import { schoolHouse } from './landmarks-tynska-skola.js';
+import { BACK, PIERS, PIER_BACK, schoolArcade } from './landmarks-tynska-arcade.js';
+const SCHOOL = [[-16.4, -7, 0xeee4d5], [-7, 2.8, 0xe7d9c6]];
+const FRONT = 58.3;
 
-/** The Týn school before the church: an arcade on the square, two ornamental gables over it. */
 export function buildTynskaSkola(kit) {
-  const F = frame(kit);
-  kit.floodFn = (x, y) => (y < 14 ? 0.45 : 0.25);
-  const front = 58.3, v0 = 43.7, E = 13.2;
-  const houses = SCHOOL;
-  for (const [i, [u0, u1, hex]] of houses.entries()) {
-    kit.set(hex, K.plaster);
-    const rows = [{ y: 5.0, h: 2.1, w: 1.2, glow: 0.4, hex: PANE }, { y: 9.0, h: 2.1, w: 1.2, glow: 0.4, hex: PANE }];
-    F.box(u0, u1, v0, front, 0, E, {
-      f: { cols: 3, inset: 0.4, rows: [{ y: 0, h: 3.6, w: 2.5, arch: 2, hex: 0x373231, rev: ARCADE, glow: .82, nx: 3, ny: 2 }, ...rows], seed: 90 + i },
-      l: i === 0 ? { pitch: 3, inset: 1, rows, seed: 92 } : false, r: i === 1 ? { pitch: 3, inset: 1, rows, seed: 93 } : false, b: true,
-    }, false);
-    kit.set(0xb9a98e, K.stone);
-    piers(u0, u1, (a, b) => {
-      F.box(a, b, front - .03, front + .09, .04, 1.72);
-      F.box(a - .06, b + .06, front - .02, front + .16, 1.72, 1.84);
-      F.box(a - .045, b + .045, front - .02, front + .13, .02, .38);
-    });
-    F.box(u0, u1, front - .02, front + .2, 4.12, 4.30, null, true, true);
-    for (let col = 0; col < 3; col++) {
-      const centre = u0 + .4 + (col + .5) * (u1 - u0 - .8) / 3;
-      for (const y of [5, 9]) F.box(centre - .76, centre + .76, front - .02, front + .17, y - .12, y, null, true, true);
-    }
-    kit.set(0x9c4a36, K.tile);
-    F.roof(u0, u1, v0, front - 0.4, E, E + 6, { alongV: true, over: 0.25, gableHex: hex });
-    // the gable: stepped in the Venetian manner, crowned with little pinnacles
-    const um = (u0 + u1) / 2, w = (u1 - u0) / 2;
-    kit.set(hex, K.plaster);
-    F.slab([[u0, E], [u1, E], [u1, E + 2.3], [um + w * 0.62, E + 2.3], [um + w * 0.62, E + 4.6], [um + w * 0.3, E + 4.6],
-      [um + w * 0.3, E + 7.4], [um - w * 0.3, E + 7.4], [um - w * 0.3, E + 4.6], [um - w * 0.62, E + 4.6], [um - w * 0.62, E + 2.3], [u0, E + 2.3]], front - 0.45, front);
-    const S = F.sub(um, front);
-    kit.set(0xcfc3a6, K.stone);
-    for (const [u, y] of [[-w, E + 2.3], [w, E + 2.3], [-w * 0.62, E + 4.6], [w * 0.62, E + 4.6], [-w * 0.3, E + 7.4], [w * 0.3, E + 7.4]])
-      S.slab([[u - 0.18, y], [u + 0.18, y], [u, y + 1.2]], -0.3, 0.05);
-    kit.set(PANE, K.glass);
-    S.slab([[-0.5, E + 3.0], [0.5, E + 3.0], [0.5, E + 4.2], [0, E + 4.6], [-0.5, E + 4.2]], 0, 0.04);
-  }
+  const F = frame(kit), street = F.sub(0, FRONT), v0 = 43.7;
+  kit.floodFn = (x, y, z) => street.local(x, z)[1] < -.45 ? .12 : .39;
+  schoolArcade(street);
+  kit.floodFn = (x, y) => y < 14 ? .42 : .25;
+  for (const [i, [a, b, hex]] of SCHOOL.entries())
+    schoolHouse(street.sub((a + b) / 2, 0), i, (b - a) / 2, FRONT - v0, hex);
   // the lower houses behind, against the church
   kit.set(0xd2c3a3, K.plaster);
   F.box(-18.3, -5.6, 30.5, v0, 0, 9.5, { l: { pitch: 3, inset: 1, rows: [{ y: 1, h: 2, w: 1.1, glow: 0.3, hex: PANE }, { y: 5.2, h: 2, w: 1.1, glow: 0.3, hex: PANE }], seed: 95 }, f: false }, false);
@@ -143,13 +87,14 @@ export function tynSolids(f) {
     ...TOWERS.map(([u0, u1]) => ({ ring: ring(u0, u1, TV0, TV1), holes: null, top: GAL - 1, bot: 0 }))];
 }
 export function skolaSolids() {
-  const back = 58.3 - ARCADE;
-  const solids = [
-    { ring: ring(-16.4, 2.8, 43.7, back), holes: null, top: 13.2, bot: 0 },
-    { ring: ring(-16.4, 2.8, back, 58.3), holes: null, top: 13.2, bot: 2.72 },
+  const back = FRONT + BACK, left = SCHOOL[0][0], right = SCHOOL[1][1];
+  return [
+    { ring: ring(left, right, 43.7, back), holes: null, top: 13.2, bot: 0 },
+    { ring: ring(left, right, back, FRONT), holes: null, top: 13.2, bot: 2.72 },
     { ring: ring(-18.3, -5.6, 30.5, 43.7), holes: null, top: 9.5, bot: 0 },
+    { ring: ring(right - .07, right, back, FRONT + PIER_BACK), holes: null, top: 2.72, bot: 0 },
+    ...PIERS.map(([l, r]) => ({
+      ring: ring(l - .06, r + .06, FRONT + PIER_BACK - .06, FRONT + .16), holes: null, top: 2.72, bot: 0,
+    })),
   ];
-  for (const [a, b] of SCHOOL) piers(a, b, (l, r) =>
-    solids.push({ ring: ring(l, r, back, 58.4), holes: null, top: 2.72, bot: 0 }));
-  return solids;
 }

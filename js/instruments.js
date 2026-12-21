@@ -50,6 +50,7 @@ function dial(g, x, fraction, colour, max) {
 export function makeInstruments(geometry, car) {
   const cv = document.createElement('canvas'), chart = document.createElement('canvas');
   cv.width = 1024; cv.height = 224;
+  chart.width = 300; chart.height = 224;
   const g = cv.getContext('2d');
   const map = new THREE.CanvasTexture(cv);
   map.colorSpace = THREE.SRGBColorSpace;
@@ -69,9 +70,9 @@ export function makeInstruments(geometry, car) {
     if (elapsed < 1 / 15 && speed === previous) return;
     previous = speed;
     elapsed %= 1 / 15;
-    if (radar && mapTime >= .2) {
-      hasMap = !!radar.snapshot(chart);
-      mapTime %= .2;
+    if (radar && mapTime >= .1) {
+      hasMap = radar.drawDashboard(chart, car);
+      mapTime %= .1;
     }
     const gear = car.speed < -.1 ? 'R' : speed ? 'D' + (drive?.gear != null ? drive.gear + 1 : '') : 'P';
     const minutes = Math.floor((hour ?? 0) * 1440) % 1440;
@@ -98,24 +99,16 @@ export function makeInstruments(geometry, car) {
       label(name, 256, 204, 16, accent);
     }
     g.fillStyle = '#101b26'; g.fillRect(514, 0, 508, 224);
-    if (hasMap) {
-      // Take the centre rectangle, leaving the circular HUD rim on the HUD.
-      const w = chart.width;
-      g.drawImage(chart, w*.12, w*.22, w*.76, w*.56, 725, 0, 300, 224);
-    }
-    g.fillStyle = accent; g.fillRect(534, 48, 166, 3);
-    label(name, 617, 26, 19, '#ccdcea', 600, 170);
-    label(ev ? speed : time, 617, 102, ev ? 77 : 48, '#ffffff', 550, 170);
-    label(ev ? gear + '    km/h' : 'NAVIGACE', 617, 153, 21, accent);
-    label(street || (ev ? time : gear), 617, 193, 21, '#dde9f4', 500, 177);
-    if (radio) {
-      // The top strip stays readable even when the bottom of the map is
-      // below the wheel. Share the existing atlas, including its refresh cap.
-      g.fillStyle = '#08121bf5'; g.fillRect(725, 0, 299, 68);
-      g.fillStyle = accent; g.fillRect(725, 65, 299, 3);
-      label(radio.station.name, 838, 33, 38, '#ffffff', 700, 204);
-      label(radio.status === 'live' ? radio.volume + '%' : '…', 978, 34, 24, accent, 650, 66);
-    }
+    if (hasMap) g.drawImage(chart, 724, 0);
+    g.fillStyle = accent; g.fillRect(530, 54, 177, 3);
+    const station = radio ? radio.station.name + (radio.status === 'live' ? '  ' + radio.volume + '%' : ' …') : name;
+    label(station, 618, 29, 22, '#ccdcea', 600, 183);
+    const turn = radar?.waypoint && radar.nav?.nextTurn;
+    const instruction = turn && (turn.dir === 'left' || turn.dir === 'right') && turn.dist < 1000
+      ? (turn.dir === 'left' ? '↰ ' : '↱ ') + Math.round(turn.dist) + ' m' : '';
+    label(ev ? speed : instruction || time, 618, 105, ev ? 74 : 47, '#ffffff', 600, 182);
+    label(ev ? gear + '    km/h' : instruction ? time : 'NAVIGACE', 618, 153, 21, accent);
+    label(street || (ev ? time : gear), 618, 193, 21, '#dde9f4', 500, 177);
     mat.color.setScalar(1 - night * .54);
     map.needsUpdate = true;
   }

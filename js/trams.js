@@ -94,7 +94,13 @@ export class Trams {
   // Heights are sampled every Y_STEP metres of the line's path the first time a
   // tram needs them, from the same surface the walkers stand on (the tram panel
   // is LAYER_Y.road + 0.03 over the street deck, js/city.js heightAt), and kept.
-  yAt = (line, a) => {
+  yAt = (line, a, contact = null) => {
+    // Close-up parts supply a scratch path pose. Align it to the rendered
+    // track and read the current grade even after a junction has reloaded.
+    if (contact && this.groundY) {
+      const y = this.groundY(contact.x, contact.z, contact);
+      if (Number.isFinite(y)) return y;
+    }
     const g = line.g;
     if (a < 0) a = 0; else if (a > line.P.L) a = line.P.L;
     const u = a / Y_STEP, i = Math.floor(u), f = u - i;

@@ -152,7 +152,9 @@ test('the glass reads the crew\'s own vector, and the shader knows the atlas it 
   assert.ok(src.includes('/ ' + S.FRAME_W + ' + 0.5') && src.includes('/ ' + S.FRAME_H + ')'), 'a picture is FRAME_W by FRAME_H metres');
   assert.ok(!src.includes('undefined') && !src.includes('NaN'));
   // the plain figure stays for a driver with no picture
-  assert.match(src, /driver > 0\.5 && uCabP\.x < -0\.5/);
+  assert.match(src, /driver > 0\.5 && \(uCabD\.w > 2\.5 \? uCabPose\.y < \.5 : uCabP\.x < -0\.5\)/);
+  assert.equal(none.uCabFallen.value, null);
+  assert.equal(none.uCabPose.value.x, 0);
   // a stock driver is there while the lamps burn, somebody named always
   assert.ok(G.glassFrag('uLit').includes('max(uLit, uCabD.w - 1.0) * uCabD.w'));
 });

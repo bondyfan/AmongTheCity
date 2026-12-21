@@ -44,6 +44,9 @@ a testy popisuje [národní mapa](docs/COUNTRY-MAPS.md).
   ze 17. 12. 2026. Okrajové dlaždice zahrnují i přesah zdrojového výřezu.
 - Podkladová data © ČÚZK, DMR 5G, DMP a Ortofoto ČR. Ortofoto se načítá
   samostatně přes WMS podle nastavení hráče.
+- [Bazény v české mapě](docs/POOLS.md) kombinují výřez OpenStreetMap
+  z 20. 12. 2026, ZABAGED® a vybrané obrysy z Ortofota ČR u Brozan.
+  © ČÚZK, 2026, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 - Výšky v okrajových mezerách pocházejí z [Mapzen Terrain Tiles](https://registry.opendata.aws/terrain-tiles/)
   (18. 12. 2026). Evropská data byla vytvořena s využitím dat a informací
   programu Copernicus financovaného Evropskou unií (EU-DEM). Rakouský model

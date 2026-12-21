@@ -14,10 +14,9 @@
 // integrator walks the segment in ~1.2 m bites and tests each one against the
 // terrain and the building index. The first hit wins.
 //
-// The blast itself is four things layered, because one of them alone always
-// reads as a decal: a flash (real PointLight, so the street lights up), an
-// expanding fireball, a ground shockwave ring, and a lot of dust — plus the
-// actual destruction, which city.js routes into the building's box model.
+// A point light illuminates the street as the fireball expands, smoke rises
+// and dust spreads along the ground. CityWorld routes the hit to each
+// building's structural model.
 //
 // Multiplayer sees the SAME explosion in every client, so detonate() is written
 // to be replayable: `onDetonate` reports a local blast the instant it happens
@@ -26,8 +25,11 @@
 // local camera or shouting into the local headphones.
 
 import * as THREE from 'three';
+import { blastVehicles, hullDistance } from './rocket-impact.js';
+import { plumeTexture, plumeBurst, exhaust } from './blast-fx.js';
 import { MISSILE } from './config.js';
-import { missileLaunch, explosion, sfx, sfxAt } from './audio.js';
+import { missileLaunch, explosion, sfx, sfxAt, spatialCue } from './audio.js';
+import { cityAcoustics } from './shot-space.js';
 
 const M = MISSILE;
 const STEP = 1.2;                 // m — collision sub-step along the path
@@ -61,7 +63,7 @@ function rocketAssets() {
     tip: new THREE.MeshLambertMaterial({ color: 0x8a2b20 }),
     // the motor: overbright + toneMapped:false so the bloom pass bites, the
     // same trick the street lamps and headlights use
-    flame: new THREE.MeshBasicMaterial({ color: 0xffc46a, toneMapped: false }),
+    flame: new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 2.4, .75), toneMapped: false }),
   };
   return [_geo, _mat];
 }
@@ -71,29 +73,16 @@ function makeRocket() {
   const grp = new THREE.Group();
   grp.add(new THREE.Mesh(g.body, m.skin), new THREE.Mesh(g.nose, m.tip));
   for (const f of g.fins) grp.add(new THREE.Mesh(f, m.skin));
-  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.9, 6), m.flame);
-  flame.rotation.x = -Math.PI / 2;                // cone points −z; we want +z
-  flame.position.z = 0.95;
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(.115, 1.35, 7), m.flame);
+  flame.rotation.x = Math.PI / 2;
+  flame.position.z = 1.18;
   grp.add(flame);
   grp.visible = false;
   return { grp, flame };
 }
 
-// fireball / shockwave sprites — a tiny dedicated pool, because these want
-// additive-ish blending and a different fade curve from the grey dust
-function fireTexture() {
-  const S = 64, R = S / 2, d = new Uint8Array(S * S * 4);
-  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-    const u = Math.hypot(x + 0.5 - R, y + 0.5 - R) / R;
-    const a = u >= 1 ? 0 : Math.pow(1 - u, 1.3);
-    const i = (y * S + x) * 4;
-    d[i] = 255; d[i + 1] = 236; d[i + 2] = 210;
-    d[i + 3] = Math.round(a * 255);
-  }
-  const t = new THREE.DataTexture(d, S, S);
-  t.needsUpdate = true;
-  return t;
-}
+const FLASH = .31;
+const PEAK = 375;
 
 export class Weapons {
   /**
@@ -111,6 +100,7 @@ export class Weapons {
     this.reload = 0;
     this.shake = 0;                 // main.js reads this into the camera
     this.live = [];
+    this.blastIds = new Set();
     this.pool = [];
     for (let i = 0; i < POOL; i++) {
       const r = makeRocket();
@@ -120,9 +110,9 @@ export class Weapons {
     // blast sprites. NOT `this.fire` — an own property of that name would
     // shadow the fire() method on the prototype, and the trigger would
     // silently stop being callable.
-    const tex = fireTexture();
+    const tex = plumeTexture();
     this.balls = [];
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 32; i++) {
       const m = new THREE.SpriteMaterial({ map: tex, transparent: true,
         depthWrite: false, opacity: 0, toneMapped: false });
       const s = new THREE.Sprite(m);
@@ -130,20 +120,19 @@ export class Weapons {
       scene.add(s);
       this.balls.push({ s, m, t: 0, life: 0, r0: 1, r1: 4, x: 0, y: 0, z: 0 });
     }
-    // shockwave rings, laid flat on whatever they went off above
-    const ringGeo = new THREE.RingGeometry(0.55, 1, 32).rotateX(-Math.PI / 2);
-    this.rings = [];
-    for (let i = 0; i < 4; i++) {
-      const m = new THREE.MeshBasicMaterial({ color: 0xffd9a0, transparent: true,
-        opacity: 0, side: THREE.DoubleSide, depthWrite: false, toneMapped: false });
-      const mesh = new THREE.Mesh(ringGeo, m);
-      mesh.visible = false;
-      scene.add(mesh);
-      this.rings.push({ mesh, m, t: 0, life: 0, r: 1 });
-    }
-    this.light = new THREE.PointLight(0xffb060, 0, 90, 1.7);
-    this.light.visible = false;
+    // Three keys every lit program on the visible light count. Keep the
+    // slot stable even at rest, otherwise a first impact stalls the whole city.
+    this.light = new THREE.PointLight(0xffaf62, 0, 90, 1.7);
     scene.add(this.light);
+    // Include the two cold effects in the scene's initial material pass.
+    // Each shares the real buffers, covers zero pixels and retires once.
+    for (const sample of [this.pool[0].flame.clone(), this.balls[0].s.clone()]) {
+      sample.frustumCulled = false;
+      sample.scale.setScalar(0);
+      sample.visible = true;
+      sample.onAfterRender = () => sample.removeFromParent();
+      scene.add(sample);
+    }
     this._lightT = 0;
     // Detonation subscribers. Multiplayer used to POLL `live` and infer a blast
     // from a missile that had left the array — which is a whole frame late, and
@@ -173,6 +162,17 @@ export class Weapons {
 
   get ready() { return this.cool <= 0 && this.reload <= 0 && this.ammo > 0; }
 
+  // The reticle looks along the actual next rail. Previewing never switches it.
+  pod(src) {
+    const h=src.heading, pitch=(src.pitch ?? 0)-.055, cp=Math.cos(pitch);
+    const dx=-Math.sin(h)*cp, dz=-Math.cos(h)*cp, dy=Math.sin(pitch);
+    const rail=this._side ? -1.05 : 1.05;
+    return {
+      x:src.x+Math.cos(h)*rail+dx*1.6, y:src.y-.35+dy*1.6, z:src.z-Math.sin(h)*rail+dz*1.6,
+      vx:(src.vx??0)+dx*M.v0, vy:(src.vy??0)+dy*M.v0, vz:(src.vz??0)+dz*M.v0,
+    };
+  }
+
   /**
    * fire(src) — src = { x, y, z, heading, pitch, vx, vz }.
    * Rockets leave alternate sides of the pod and inherit the machine's own
@@ -186,23 +186,34 @@ export class Weapons {
     this.ammo--;
     this.cool = M.cool;
     if (this.ammo <= 0) this.reload = M.reload;
-    const h = src.heading, p = (src.pitch ?? 0) - 0.055;   // pod sits nose-down
-    const cp = Math.cos(p);
-    const dx = -Math.sin(h) * cp, dz = -Math.cos(h) * cp, dy = Math.sin(p);
-    // alternate rails: right of dir(h) is (cos h, −sin h)
-    const side = (this._side = !this._side) ? 1 : -1;
-    const ox = Math.cos(h) * 1.05 * side, oz = -Math.sin(h) * 1.05 * side;
-    const m = {
-      slot,
-      x: src.x + ox + dx * 1.6, y: src.y - 0.35 + dy * 1.6, z: src.z + oz + dz * 1.6,
-      vx: (src.vx ?? 0) + dx * M.v0, vy: (src.vy ?? 0) + dy * M.v0, vz: (src.vz ?? 0) + dz * M.v0,
-      t: 0, trail: 0,
-    };
+    const m={...this.pod(src),slot,pilot:src.pilot,t:0,trail:0};
+    // Prediction is only a furnishing hint. The live sweep still decides
+    // whether anything is hit and the exact coordinates replicated to peers.
+    if (this.world.prepareBlast) {
+      const forecast = this.aimPoint(src, null, 36);
+      if (forecast) this.world.prepareBlast(forecast, M.blast);
+    }
+    this._side=!this._side;
+    slot.grp.position.set(m.x,m.y,m.z);
     slot.grp.visible = true;
     this.live.push(m);
     missileLaunch?.();
-    sfx?.('rocket_launch', 0.85);   // sample layered over the synth whoosh; no-ops if absent
+    spatialCue('rocket_launch',.85,1,m.x,m.z,14,450,null,true,m.y,cityAcoustics(this.world,m));
     this.shake = Math.max(this.shake, 0.18);
+    return true;
+  }
+
+  // The foot armory owns its single shot and reload. The projectile pool,
+  // collision sweep, blast, repairs and replication belong to the city.
+  launch(origin,dir) {
+    const slot = this.pool.find(r=>!r.grp.visible);
+    if (!slot) return false;
+    const {x,y,z}=origin;
+    slot.grp.position.set(x,y,z);
+    slot.grp.visible=true;
+    this.live.push({slot,x,y,z,vx:dir.x*M.v0,vy:dir.y*M.v0,vz:dir.z*M.v0,t:0,trail:0,foot:true});
+    missileLaunch?.();
+    this.shake=Math.max(this.shake,.13);
     return true;
   }
 
@@ -224,14 +235,8 @@ export class Weapons {
       }
       m.vy -= M.gravity * dt;
       const nx = m.x + m.vx * dt, ny = m.y + m.vy * dt, nz = m.z + m.vz * dt;
-      const hit = this._trace(m.x, m.y, m.z, nx, ny, nz, ctx);
-      // smoke trail: one puff every few metres of travel, drifting and greying
-      m.trail += Math.hypot(nx - m.x, ny - m.y, nz - m.z);
-      if (m.trail > 6 && this.fx.dust) {
-        m.trail = 0;
-        this.fx.dust.puff(m.x, m.y, m.z, 0.8, 5.5, 1.5, 0.32, 0xb9b3ab,
-          (Math.random() - 0.5) * 1.2, 0.4, (Math.random() - 0.5) * 1.2);
-      }
+      const hit = this._trace(m.x, m.y, m.z, nx, ny, nz, ctx, m.foot ? null : m.pilot ?? ctx?.pilot, m.foot);
+      exhaust(this.fx.dust, m, hit?.x ?? nx, hit?.y ?? ny, hit?.z ?? nz);
       if (hit) {
         this.detonate(hit.x, hit.y, hit.z, hit.b, ctx);
         m.slot.grp.visible = false;
@@ -252,18 +257,21 @@ export class Weapons {
       g.rotation.set(0, 0, 0);
       g.rotation.y = Math.atan2(-m.vx, -m.vz);
       g.rotateX(Math.atan2(m.vy, flat));
-      m.slot.flame.scale.setScalar(0.75 + Math.random() * 0.55);
+      m.slot.flame.scale.y = .8 + Math.random() * .4;
+      m.slot.flame.position.z = .5 + .675 * m.slot.flame.scale.y;
     }
   }
 
   // Walk one frame's path in STEP-sized bites; return the first thing hit.
-  _trace(x0, y0, z0, x1, y1, z1, ctx) {
+  _trace(x0, y0, z0, x1, y1, z1, ctx, pilot, foot) {
     const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
     const L = Math.hypot(dx, dy, dz);
-    const n = Math.max(1, Math.ceil(L / STEP));
+    const n = Math.max(1, Math.ceil(L / (foot ? .32 : STEP)));
+    const surface=L>0 && this.world.interiors?.traceImpact?.({x:x0,y:y0,z:z0},{x:dx/L,y:dy/L,z:dz/L},L);
     for (let i = 1; i <= n; i++) {
       const t = i / n;
       const x = x0 + dx * t, y = y0 + dy * t, z = z0 + dz * t;
+      if (surface && surface.distance<=t*L) return {...surface.point,b:null};
       const b = this.world.buildingHitAt?.(x, y, z);
       if (b) return { x, y, z, b };
       // A building already made of boxes is no longer in the footprint index —
@@ -271,15 +279,13 @@ export class Weapons {
       // behave: it hits whatever is still standing and flies clean through the
       // hole the first one made, instead of either passing through the whole
       // wreck or detonating on a footprint that is no longer there.
-      if (this.world.solidAt?.(x, y, z)) return { x, y, z, b: null };
+      if (this.world.solidAt?.(x, y, z) || this.world.antiStrike?.solid(x,y,z) ||
+          this.world.forest?.solid(x,y,z)) return { x, y, z, b: null };
       if (y <= this.world.heightAt(x, z)) return { x, y: this.world.heightAt(x, z), z, b: null };
       if (ctx?.cars) {
         for (const c of ctx.cars) {
-          if (Math.abs(c.x - x) > 2.6 || Math.abs(c.z - z) > 2.6) continue;
-          // (a stand-in with no mesh, a tram section, says where it stands and how tall it is)
-          const cy = c.mesh?.position.y ?? c.y ?? 0;
-          if (y > cy + (c.tallY ?? 2.2) || y < cy - 0.4) continue;
-          return { x, y, z, b: null };
+          if (c===pilot || Math.abs(c.x-x)>18 || Math.abs(c.z-z)>18) continue;
+          if (hullDistance(c,x,y,z)<.14) return {x,y,z,b:null};
         }
       }
     }
@@ -302,29 +308,35 @@ export class Weapons {
   detonate(x, y, z, b, ctx, opts) {
     const r = M.blast;
     const remote = opts?.remote === true;
+    if (remote && opts.id && this.blastIds.has(opts.id)) return;
     const gy = this.world.heightAt(x, z);
     // How far the local ear/eye is from this blast. interiorsim owns the focus
     // (it is the module that feeds audio's listener), so it is the one honest
     // source available here; without it, treat a remote blast as mid-distance.
     const foc = remote ? this.world.interiors?.focus : null;
     const dist = foc ? Math.hypot(foc.x - x, foc.z - z) : (remote ? 260 : 0);
-    // fireball + rings + light
     if (!remote || dist < REMOTE_FX_R) {
-      for (let i = 0; i < 4; i++) this._fireball(x + (Math.random() - 0.5) * r * 0.5,
-        y + (Math.random() - 0.4) * r * 0.5, z + (Math.random() - 0.5) * r * 0.5,
-        r * (0.35 + Math.random() * 0.3), r * (1.3 + Math.random() * 0.9),
-        0.42 + Math.random() * 0.35);
-      this._ring(x, Math.max(gy + 0.1, y - r * 0.6), z, r * 3.4);
-      if (this.fx.dust) for (let i = 0; i < 7; i++)
-        this.fx.dust.puff(x + (Math.random() - 0.5) * r, y + Math.random() * r * 0.7,
-          z + (Math.random() - 0.5) * r, r * 0.4, r * 2.4, 2.6 + Math.random() * 2,
-          0.42, 0x6e6660);
+      this._fireball(x, y, z, 5.2, 10, .22);
+      for (let i = 0; i < 7; i++) {
+        const a = i * 2.4, d = .6 + Math.random() * 1.45;
+        this._fireball(x + Math.sin(a) * d, y + Math.random() * 3 - 1, z + Math.cos(a) * d,
+          1.5 + Math.random(), 4 + Math.random() * 4, .29 + Math.random() * .31);
+      }
+      // Short-lived incandescent chips. Place the initial scatter in 3D
+      // so some are occluded by surviving walls even on the first frame.
+      for (let i = 0; i < 19; i++) {
+        const a = i * 2.4, d = 2 + Math.random()*2.2;
+        const chip = this._fireball(x, y, z, .24, .085, .17 + Math.random()*.32);
+        if (!chip) break;
+        chip.kick = { x:Math.cos(a)*d, y:(Math.random()-.39)*7, z:Math.sin(a)*d };
+        this._heat(chip, 0);
+      }
+      plumeBurst(this.fx.dust, x, y, z, r, gy);
     }
     if (!remote || dist < REMOTE_LIGHT_R) {
-      this.light.position.set(x, y + 1.5, z);
-      this.light.intensity = 260;
-      this.light.visible = true;
-      this._lightT = 0.28;
+      this.light.position.set(x, y + .5, z);
+      this.light.intensity = PEAK;
+      this._lightT = FLASH;
     }
     if (remote) {
       // `explosion()` is the synth blast and has no panner and no fallback in
@@ -348,26 +360,15 @@ export class Weapons {
     // it — it never read `b` anyway, the sphere finds its own targets.
     // `hit` comes back carrying its id (minted by the city when we did not pass
     // one), which is what the subscribers below hand to the network.
-    const hit = { x, y, z, r, ...(opts?.id ? { id: opts.id } : {}) };
+    const hit = { x, y, z, r, ...(opts?.id ? { id: opts.id } : {}), ...(opts?.born!=null ? {born:opts.born} : {}) };
     if (this.world.applyHit) this.world.applyHit(hit);
     else this.world.damageBuilding?.(b, x, y, z, r);
 
-    // traffic gets thrown about. Cars carry a scalar speed along their heading,
-    // so the shove becomes "spun and flung down your own axis", which at these
-    // magnitudes reads exactly like being swatted.
-    if (ctx?.cars) for (const c of ctx.cars) {
-      // (a sphere, not a column: a blast under a bridge does not throw the
-      // traffic on the deck about, nor one on the deck the street below)
-      const d = Math.hypot(c.x - x, (c.y ?? y) + 0.7 - y, c.z - z);
-      if (d > r * 2.2) continue;
-      const k = 1 - d / (r * 2.2);
-      const away = Math.atan2(-(c.x - x), -(c.z - z));
-      let rel = away - c.heading;
-      rel = Math.atan2(Math.sin(rel), Math.cos(rel));
-      c.speed = (c.speed ?? 0) - Math.cos(rel) * 26 * k;
-      c.heading += (Math.random() - 0.5) * 1.4 * k;
-      c._rammedT = Math.max(c._rammedT ?? 0, 2.6);
+    if (hit.id) {
+      this.blastIds.add(hit.id);
+      if (this.blastIds.size>512) this.blastIds.delete(this.blastIds.values().next().value);
     }
+    blastVehicles(ctx?.cars,hit,remote,this.fx.damage);
     ctx?.peds?.panic?.(x, z, r * 5);
 
     // …and only now, with the world already changed, tell the network. A
@@ -382,19 +383,15 @@ export class Weapons {
    * Same integrator as update(), coarser steps, no side effects. Cheap enough
    * to run a few times a second for the reticle.
    */
-  aimPoint(src) {
-    const h = src.heading, p = (src.pitch ?? 0) - 0.055, cp = Math.cos(p);
-    let x = src.x, y = src.y - 0.35, z = src.z;
-    let vx = (src.vx ?? 0) - Math.sin(h) * cp * M.v0;
-    let vy = (src.vy ?? 0) + Math.sin(p) * M.v0;
-    let vz = (src.vz ?? 0) - Math.cos(h) * cp * M.v0;
+  aimPoint(src,ctx,steps = 120) {
+    let {x,y,z,vx,vy,vz}=this.pod(src);
     const dt = 1 / 30;
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < steps; i++) {
       const sp = Math.hypot(vx, vy, vz) || 1;
       if (sp < M.vmax) { const a = M.accel * dt; vx += vx / sp * a; vy += vy / sp * a; vz += vz / sp * a; }
       vy -= M.gravity * dt;
       const nx = x + vx * dt, ny = y + vy * dt, nz = z + vz * dt;
-      const hit = this._trace(x, y, z, nx, ny, nz, null);
+      const hit = this._trace(x, y, z, nx, ny, nz, ctx, src.pilot);
       if (hit) return hit;
       x = nx; y = ny; z = nz;
       if (y < -20) return null;
@@ -407,14 +404,28 @@ export class Weapons {
     const f = this.balls.find((s) => !s.s.visible);
     if (!f) return;
     f.x = x; f.y = y; f.z = z; f.r0 = r0; f.r1 = r1; f.life = life; f.t = 0;
+    f.kick = null;
     f.s.visible = true;
+    f.m.rotation = Math.random() * Math.PI * 2;
+    this._heat(f, 0);
+    return f;
   }
-  _ring(x, y, z, r) {
-    const g = this.rings.find((s) => !s.mesh.visible);
-    if (!g) return;
-    g.mesh.position.set(x, y, z);
-    g.r = r; g.life = 0.55; g.t = 0;
-    g.mesh.visible = true;
+
+  _heat(f, u) {
+    const r = f.r0 + (f.r1 - f.r0) * Math.sqrt(u);
+    if (f.kick) {
+      const k = 1 + 2.2*u;
+      f.s.position.set(f.x + f.kick.x*k, f.y + f.kick.y*k - 4.9*f.t*f.t, f.z + f.kick.z*k);
+      f.s.scale.set(r, r, 1);
+      f.m.color.setRGB(8, 2.1-u, .3);
+      f.m.opacity = 1-u;
+      return;
+    }
+    f.s.position.set(f.x, f.y + u * 2.2, f.z);
+    f.s.scale.set(r, r, 1);
+    const hot = (1-u) ** 4;
+    f.m.color.setRGB(.86 + 4*hot, .15 + 1.45*hot, .025 + .52*hot);
+    f.m.opacity = (1-u) ** 1.4;
   }
   _fxStep(dt) {
     for (const f of this.balls) {
@@ -422,26 +433,11 @@ export class Weapons {
       f.t += dt;
       const u = f.t / f.life;
       if (u >= 1) { f.s.visible = false; continue; }
-      const r = f.r0 + (f.r1 - f.r0) * Math.sqrt(u);
-      f.s.position.set(f.x, f.y + u * 2.2, f.z);
-      f.s.scale.set(r, r, 1);
-      // white-hot → orange → soot, the way a real fireball actually cools
-      f.m.color.setRGB(1, 0.86 - u * 0.66, 0.66 - u * 0.62);
-      f.m.opacity = (1 - u) * (u < 0.12 ? u / 0.12 : 1);
-    }
-    for (const g of this.rings) {
-      if (!g.mesh.visible) continue;
-      g.t += dt;
-      const u = g.t / g.life;
-      if (u >= 1) { g.mesh.visible = false; continue; }
-      const s = 0.6 + g.r * u;
-      g.mesh.scale.set(s, 1, s);
-      g.m.opacity = (1 - u) * 0.75;
+      this._heat(f, u);
     }
     if (this._lightT > 0) {
-      this._lightT -= dt;
-      this.light.intensity = Math.max(0, 260 * (this._lightT / 0.28));
-      if (this._lightT <= 0) this.light.visible = false;
+      this._lightT = Math.max(0, this._lightT - dt);
+      this.light.intensity = PEAK * (this._lightT / FLASH) ** 2;
     }
   }
 }

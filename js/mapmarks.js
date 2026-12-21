@@ -9,6 +9,7 @@ export const MARK_COLOR = {
   showroom: '#54e3d3',
   clothing: '#ff9aca',
   club: '#ff84bc',
+  arena: '#ff9149',
   prism: '#f065ff',
   fuel: '#7fb6ff',
   goal: '#cfe0ff',
@@ -24,6 +25,16 @@ export function drawMark(g, kind, sx, sy, s) {
   // the pump's drop is the smallest shape here: a full-weight outline eats it
   g.lineWidth = Math.max(1, s * (kind === 'fuel' ? 0.18 : 0.3));
   g.beginPath();
+  if (kind === 'arena') {
+    g.arc(sx,sy,s*1.35,0,TAU);
+    g.fill(); g.stroke();
+    g.beginPath();
+    g.arc(sx,sy,s*.74,0,TAU);
+    g.moveTo(sx-s*.34,sy); g.lineTo(sx+s*.34,sy);
+    g.moveTo(sx,sy-s*.34); g.lineTo(sx,sy+s*.34);
+    g.stroke();
+    return;
+  }
   if (kind === 'prism') {
     for (let i=0; i<8; i++) {
       const r=s*(i%2 ? .54 : 1.28), a=i*TAU/8;

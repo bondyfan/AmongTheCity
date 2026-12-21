@@ -153,7 +153,7 @@ export class StoreWorld {
     if (paint) this.scene.add(paint);
     const rec = { f, chain, site, base, key: site.key, bb: bbOf(f.o), fx, paint, full: null, doorK: 0, dist: 0,
       doorX: site.door.x, doorZ: site.door.z };
-    Object.assign(rec,{store:true,group:fx.group,pieces:fx.boxes,breakPane:fx.breakPane,
+    Object.assign(rec,{store:true,group:fx.group,pieces:fx.boxes,breakPane:fx.breakPane,repairPane:fx.repairPane,
       tracePieces(o,d,max,test) {
         for(const b of fx.boxes) test(b);
         for(const b of rec.full?.fit?.shotBoxes??[]) test(b);

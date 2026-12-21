@@ -1,4 +1,5 @@
 import { H,rotunda,diagonal } from './plan.js';
+import { fittings } from './fittings.js';
 
 const glass=0x9fc8d0,gold=0xc69661,white=0xf2eee6,light=0xffecc9;
 const {u,v,r}=rotunda;
@@ -127,14 +128,13 @@ export function skylight(k,[a,b,c,d]) {
 // Display returns follow the chamfers on the plan. Their backs meet the
 // rectangular fitted shop modules, so there is no walkable pocket between.
 export function returns(k,n){
-  const y=n*H;
+  const y=n*H,part=fittings(k,'bay'+n);
   function bay(path,anchor,c) {
     for(let i=1;i<path.length;i++){
       const [x,z]=path[i-1],[u,v]=path[i],l=Math.hypot(u-x,v-z);
       const at=(s,h)=>[x+(u-x)*s,z+(v-z)*s,y+h];
       const face=(h,t,col,m)=>k.quad(at(0,h),at(1,h),at(1,t),at(0,t),col,m);
       face(0,.35,c);
-      face(.35,3.38,0x93bacd,'glass');
       const lights=k.lighting?.fixtures,start=lights?.mark();
       face(3.38,3.47,light,'light');
       if(lights){
@@ -147,42 +147,51 @@ export function returns(k,n){
       face(4.35,H-.46,white);
       k.quad(at(0,.35),at(1,.35),[...anchor,y+.35],[...anchor,y+.35],0xd0a47b);
       k.quad(at(0,3.38),at(1,3.38),[...anchor,y+3.38],[...anchor,y+3.38],white);
-      k.solids.add((x+u)/2,(z+v)/2,y,l,.085,H-.46,'wall',(u-x)/l,(v-z)/l);
-      for(let j=0;j<Math.ceil(l/1.65);j++){
-        const [a,b]=at(j/Math.ceil(l/1.65),0);
-        k.box(a,b,y+.35,.05,.05,3.03,0x4e5659);
+      const count=Math.ceil(l/1.65);
+      const solid=(t,h,length,height)=>k.solids.add(...at(t,h),length,.085,height,'wall',(u-x)/l,(v-z)/l);
+      solid(.5,0,l,.35);
+      solid(.5,3.38,l,H-.46-3.38);
+      for(let j=0;j<count;j++){
+        const a=j/count,b=(j+1)/count;
+        k.box(...at(a,.35),.05,.05,3.03,0x4e5659);
+        k.solids.add(...at(a,.35),.05,.05,3.03,'rail',(u-x)/l,(v-z)/l);
+        part(anchor[0]+'.'+i+'.'+j,()=>{
+          k.quad(at(a,.35),at(b,.35),at(b,3.38),at(a,3.38),0x93bacd,'glass');
+          solid((a+b)/2,.35,l/count,3.03);
+        },'glass');
       }
     }
   }
   if(n===0){
     bay([[135.3,26.8],[136.3,28.8],[138.1,30.6],[140.4,31.9],[141.5,32.3],[141.5,37.5]],[135.3,37.5],0x18181a);
-    for(let j=0;j<6;j++){
-      k.box(136.1+j*.82,35.9,y+.36,.66,.68,1.52-j%2*.5,j%2?0x252229:0xeee7d9);
-      k.box(136.1+j*.82,35.9,y+1.88-j%2*.5,.35,.3,.44,j%3?0xb46265:0xc7954b);
-    }
+    for(let j=0;j<6;j++)part('stand'+j,()=>{
+      k.box(136.1+j*.82,35.9,y+.36,.66,.68,1.52-j%2*.5,j%2?0x252229:0xeee7d9,'in',true);
+      part('item',()=>k.box(136.1+j*.82,35.9,y+1.88-j%2*.5,.35,.3,.44,j%3?0xb46265:0xc7954b));
+    },'shelf');
     k.sign(141.56,34.9,y+3.9,'E',4.7,.68,'S E P H O R A',0x18181a);
   }else if(n===1){
     bay([[139,31.6],[140.3,32.4],[140.3,38]],[139,38],0x232125);
     k.sign(140.36,35.2,y+3.9,'E',4.8,.72,'Intimissimi',0x232125);
     bay([[154.8,33.7],[154.8,31.4],[156.9,29.9],[158.7,27.8],[161.2,27.8],[161.2,33.7]],[161.2,33.7],0x243e37);
     k.sign(159.95,27.72,y+3.93,'S',2.4,.68,'VERMONT',0x243e37);
-    for(let j=0;j<3;j++){
-      k.box(156.4+j*2,32.8,y+.36,1.45,.8,.42,0xcaad85);
-      k.box(156.4+j*2,32.8,y+.78,.58,.35,1.3,[0x2d3e61,0xaf7251,0x585a41][j]);
-    }
+    for(let j=0;j<3;j++)part('stand'+j,()=>{
+      k.box(156.4+j*2,32.8,y+.36,1.45,.8,.42,0xcaad85,'in',true);
+      part('item',()=>k.box(156.4+j*2,32.8,y+.78,.58,.35,1.3,[0x2d3e61,0xaf7251,0x585a41][j]));
+    },'shelf');
   }
 }
 
 export function lounge(k){
+  const part=fittings(k,'lounge');
   // Red upholstered seats on the ring looking into the main atrium.
-  for(const a of [.28,.5,1.9,2.1,2.32,3.53,3.75,5.75,5.95]){
+  for(const a of [.28,.5,1.9,2.1,2.32,3.53,3.75,5.75,5.95])part(a,()=>{
     const x=u+9.65*Math.cos(a),z=v+9.65*Math.sin(a),y=H*2;
     k.box(x,z,y,1.13,1.05,.46,0x972939,'in',true);
     for(let j=-4;j<=4;j++){
       const t=a+j*.38;
       k.box(x+.55*Math.cos(t),z+.55*Math.sin(t),y+.45,.25,.25,.53,0xb33c46);
     }
-  }
+  });
   for(const x of [158.5,164.5])for(const z of [125,139]){
     // Suspended light shades over the food court, visible from the loft.
     const lights=k.lighting?.fixtures,start=lights?.mark();

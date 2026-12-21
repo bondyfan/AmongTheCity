@@ -18,7 +18,7 @@ import { startFall } from './npc-impact.js';
 //             collar lets go (his cuffing clock starts again).
 //     ko      the hook, or a blow at KO_HP: flat on his back (Hit_Knockback),
 //             a few seconds on the tarmac, up again (LayToIdle), then straight
-//             back to it: the arrest below three stars, the pistol from three.
+//             back to it, following the current arrest or shooting orders.
 //     dead    no health left: he falls the same way and is laid out for good
 //             ('down', the state a run-over officer is in), and his unit is
 //             one man short. combat.js reports the killing; nothing here

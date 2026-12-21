@@ -91,8 +91,21 @@ export function trunkPanel(dealer) {
   const choices = el('div','dv-choices'), controls = el('div','dv-controls');
   const info = el('span'), confirm = button('',() => dealer.take(),'atc-btn');
   const markers = [], tabs = [];
-  const models = el('div','dv-models');
+  const models = el('div','dv-models'), nav=el('div','dv-nav');
+  const list=el('select');
+  list.setAttribute('aria-label','Katalog zbraní');
+  const turn=dir=>{
+    if(!dealer.ready)return;
+    const pages=Math.ceil((ARMS.length-1)/2);
+    dealer.selection=1+2*((Math.floor((dealer.selection-1)/2)+dir+pages)%pages);
+    refresh();
+  };
+  nav.append(button('‹',()=>turn(-1)),list,button('›',()=>turn(1)));
+  nav.firstChild.setAttribute('aria-label','Předchozí dvojice');
+  nav.lastChild.setAttribute('aria-label','Další dvojice');
+  list.addEventListener('change',()=>{ if (dealer.ready) { dealer.selection=Number(list.value); refresh(); } });
   for (const [i,g] of ARMS.entries()) if (g) {
+    list.add(new Option(g.name+' '+g.label+' · '+kc(g.price),String(i)));
     const select = () => { if (dealer.ready) { dealer.selection=i; refresh(); } };
     const tab = button(g.name+' '+g.label,select);
     tab.append(el('span'));
@@ -104,18 +117,24 @@ export function trunkPanel(dealer) {
     tabs.push(tab);
   }
   controls.append(info,confirm);
-  panel.body.append(choices,controls);
+  panel.body.append(nav,choices,controls);
   panel.card.append(models);
   let last;
   function refresh() {
     const {selection, ready, arms, balance} = dealer;
-    const key = [selection,ready,balance,arms.owns(1),arms.owns(2)].join('/');
+    const first=1+2*Math.floor((selection-1)/2);
+    const key = [selection,ready,balance,arms.owns(first),arms.owns(first+1)].join('/');
     if (key===last) return;
     last = key;
+    list.value=String(selection);
+    list.disabled=!ready;
     panel.root.classList.toggle('dv-ready',ready);
     panel.sub.textContent = 'Peněženka  '+kc(balance);
     tabs.forEach((b,i) => {
-      const slot = i+1, offer = dealer.offer(slot);
+      const slot=i+1;
+      markers[i].hidden=b.hidden=slot!==first && slot!==first+1;
+      if(b.hidden)return;
+      const offer=dealer.offer(slot);
       b.lastChild.textContent = offer.owned ? 'Ve výbavě' : kc(offer.price);
       b.setAttribute('aria-pressed',String(selection===slot));
       markers[i].disabled = b.disabled = !ready;
@@ -124,7 +143,7 @@ export function trunkPanel(dealer) {
     confirm.disabled = !ready || !offer.can;
     confirm.textContent = offer.owned ? 'Vzít do ruky' : 'Koupit za '+kc(offer.price);
     info.textContent = !offer.can ? 'Chybí ti '+kc(offer.price-balance)
-      : 'Náboje  '+offer.rounds+' + '+offer.reserve+'  ·  Klávesa '+(selection+1);
+      : (gun.rocket ? 'Rakety  ' : 'Náboje  ')+offer.rounds+' + '+offer.reserve+'  ·  Klávesa '+gun.key+(gun.scope?'  ·  '+gun.scope.join('× / ')+'×':'');
     info.classList.toggle('dv-short',!offer.can);
   }
   return {
@@ -132,6 +151,7 @@ export function trunkPanel(dealer) {
     open() {
       document.body.classList.add('atc-at-van');
       panel.open();
+      last=null;
       refresh();
     },
   };

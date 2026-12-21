@@ -8,12 +8,14 @@
 
 import { K } from './landmarkskit.js';
 import { circle, rect, GOLD } from './landmarks-parts.js';
+import { TYN_SLATE, tynHelmet, tynNeedle } from './landmarks-tyn-spires.js';
 
 export const SLATE = 0x3a3d43, SLATE_DK = 0x2c2f34, SANDSTONE = 0xa29379, SANDSTONE_DK = 0x7d715f,
   BRONZE = 0x3d4a3f, LEAD = 0x5b6066;
 
 /** A slate needle on an eight-sided turret (the corner turrets of a gallery). */
 export function slateNeedle(kit, x, z, y0, shaft, r, tip, hex = SLATE, ball = true) {
+  if (hex === TYN_SLATE && ball) return tynNeedle(kit, x, z, y0, shaft, r, tip);
   kit.set(hex, K.slate);
   kit.lathe(x, z, [[r, y0], [r, y0 + shaft], [r * 1.25, y0 + shaft + 0.15], [r * 0.18, tip - 0.4], [0, tip]], 8, Math.PI / 8);
   if (!ball) return;
@@ -50,6 +52,7 @@ export function gothicHelmet(kit, F, u, v, hu, hv, yG, yR, o = {}) {
   kit.set(stone, K.stone);
   const door = { cols: 1, rows: [{ y: 0.1, h: 2.0, w: 0.9, arch: 2, hex: 0x221a14, kind: K.wood }] };
   S.box(-hu + 0.15, hu - 0.15, -hv + 0.15, hv - 0.15, yG, yR, { f: door, b: door, l: door, r: door }, false);
+  if (roof === TYN_SLATE) return tynHelmet(kit, S, hu, hv, yG, yR, o);
   // the helmet: a little eave, then the steep pyramid
   kit.set(roof, K.slate);
   const eu = hu + 0.25, ev = hv + 0.25, top = o.rise ?? yR + (hu + hv) * 2.1;

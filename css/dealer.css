@@ -50,8 +50,16 @@ body.atc-at-van #hud { visibility:hidden; }
   position:fixed; display:flex; top:14%; height:43%; width:min(80vw,115vh);
   left:50%; transform:translateX(-50%);
 }
-.dv-models button { cursor:pointer; background:none; border:none; width:65%; }
-.dv-models button:first-child { width:35%; }
+.dv-models button { cursor:pointer; background:none; border:none; width:50%; }
+.dv-models [hidden], .dv-choices [hidden] { display:none; }
+.dv-nav { display:flex; gap:8px; margin-bottom:8px; }
+.dv-nav button,.dv-nav select {
+  color:#e4e9ec; border:1px solid #405461; border-radius:7px; background:#192c38; cursor:pointer;
+  font:600 14px system-ui,sans-serif; min-height:32px;
+}
+.dv-nav button { width:42px; font-size:19px; }
+.dv-nav select { min-width:0; flex:1; padding-inline:10px; }
+.dv-nav button:hover { color:#ffb558; border-color:#ffb558; }
 @media (max-width:560px), (max-height:560px) {
   .dv-choices button { flex-direction:column; gap:1px; padding:5px; }
   .atc-trunk .atc-pn { max-height:45vh; }

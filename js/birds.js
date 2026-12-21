@@ -29,6 +29,8 @@ import { MODE, makeBird, launch, stepBird, routeTo, routeAway, routeHop } from '
 import { roofTopAt } from './birdperches.js';
 import { scanStep } from './birdscan.js';
 import { BirdSky } from './birdsky.js';
+import { BirdHunt, traceBirds, FALL_ROWS } from './birdhunt.js';
+import { PATTERN } from './birdfeathers.js';
 import { sfxAt } from './audio.js';
 
 const ON_R = 105, OFF_R = 140;          // a flock gets its rows inside ON_R and keeps them to OFF_R
@@ -46,13 +48,14 @@ export class Birds {
    */
   constructor(scene, env) {
     this.scene = scene; this.env = env;
-    const { mesh, flap } = makeBirdMesh(BIRD_MAX);
-    this.mesh = mesh; this.flap = flap;
+    const { mesh, flap, kind } = makeBirdMesh(BIRD_MAX);
+    this.mesh = mesh; this.flap = flap; this.kind = kind;
     scene.add(mesh);
     this.live = [];                 // every bird with a row, in row order
     this.flocks = new Map();        // id -> flock
     this.chunks = new Map();        // key -> { t, ids: [], spares: [] }
     this.sky = new BirdSky(this, env);
+    this.hunt = new BirdHunt(this);
     this.enabled = true;
     this.density = 1;               // 0..2, a local taste like the crowd slider
     this._t = 0; this._scanT = 0; this._actT = 0; this._threatT = 0; this._soundT = 0;
@@ -64,9 +67,13 @@ export class Birds {
 
   // ---- rows ----------------------------------------------------------------
   _add(b, sp, tint) {
+    if (!b.fall && this.hunt.removed.has(b.id)) { b.down = true; b.mode = MODE.GONE; }
+    b.tint = tint;
     b.row = this.live.length; b.sp = sp; b.dirty = true;
     this.live.push(b);
     this.mesh.setColorAt(b.row, _c.setHex(tint));
+    this.kind.setX(b.row, PATTERN[sp.key] * (b.fall ? -1 : 1));
+    this.kind.needsUpdate = true;
     this.mesh.instanceColor.needsUpdate = true;
     return b;
   }
@@ -77,14 +84,26 @@ export class Birds {
       this.live[b.row] = last;
       this.mesh.getColorAt(this.live.length, _c);
       this.mesh.setColorAt(last.row, _c);
+      this.kind.setX(last.row, this.kind.getX(this.live.length));
+      this.kind.needsUpdate = true;
       this.mesh.instanceColor.needsUpdate = true;
     }
     b.row = -1;
   }
   _write(b) {
-    const sp = b.sp, s = b.mode === MODE.GONE ? 0 : sp.size;       // (a bird that has left keeps its row until the flock is released)
+    if (b.mode === MODE.GONE) {
+      // The flock still owns the hidden row, even across a map reload.
+      this.mesh.setMatrixAt(b.row, _m.makeScale(0, 0, 0));
+      return;
+    }
+    const sp = b.sp, s = sp.size;
     _e.set(b.pitch - REST_TILT * 0.9 * b.spread, b.yaw, b.bank);
     _m.compose(_p.set(b.x, b.y, b.z), _q.setFromEuler(_e), _s.set(s * (1 + (sp.wing - 1) * b.spread), s, s * (0.9 + 0.1 * sp.wing)));
+    if (b.fall) {
+      // Falling birds rotate about the breast, no longer about their feet.
+      const m = _m.elements;
+      m[12] -= .108 * m[4]; m[13] -= .108 * m[5]; m[14] -= .108 * m[6];
+    }
     this.mesh.setMatrixAt(b.row, _m);
     const a = this.flap.array, o = b.row * 4;
     a[o] = b.phase; a[o + 1] = b.spread; a[o + 2] = b.mode === MODE.SEAT ? (b.pecks ? 1 : 0) : b.amp; a[o + 3] = b.seed;
@@ -106,7 +125,7 @@ export class Birds {
 
   // ---- rows for the flocks in range --------------------------------------------
   _activate(view, fx, fz) {
-    const room = BIRD_MAX - SKY_ROWS;
+    const room = BIRD_MAX - SKY_ROWS - FALL_ROWS;
     for (const f of this.flocks.values()) {
       const dx = f.x - fx, dz = f.z - fz, d2 = dx * dx + dz * dz;
       if (f.birds) {
@@ -129,6 +148,7 @@ export class Birds {
     const seats = seatsFor(f.cand, f.species, f.n, f.seed, this.groundY), tints = f.sp.tints;
     f.birds = seats.map((st, i) => {
       const b = makeBird(st, rnd01(hash32(f.seed, i, 5)));
+      b.id = 'f:' + f.seed + ':' + i;
       b.pecks = f.cand.kind === KIND.GROUND;
       return this._add(b, f.sp, tints[hash32(f.seed, i, 6) % tints.length]);
     });
@@ -139,6 +159,7 @@ export class Birds {
   /** Everything within r of a bang takes off (js/main.js chains this onto peds.panic). */
   scare(x, z, r = 30) {
     const R = Math.max(55, r * 2.4);
+    this.sky.scare(x, z, R);
     for (const f of this.flocks.values()) {
       if (f.state !== 'sit') continue;
       const d = Math.hypot(f.x - x, f.z - z);
@@ -164,7 +185,8 @@ export class Birds {
   }
 
   _flushFlock(f, tx, tz, hard, leave = false, wait = 0) {
-    const b0 = f.birds[0];
+    const b0 = f.birds.find(b => !b.down);
+    if (!b0) { f.state = 'leaving'; return; }
     let ax = f.x - tx, az = f.z - tz;
     const L = Math.hypot(ax, az);
     if (L < 0.01) { const a = rnd01(hash32(f.seed, this._t | 0)) * 6.283; ax = Math.cos(a); az = Math.sin(a); } else { ax /= L; az /= L; }
@@ -200,6 +222,7 @@ export class Birds {
     }
     const seats = dest ? seatsFor(dest, f.species, f.n, hash32(f.seed, h), this.groundY) : null;
     f.birds.forEach((b, i) => {
+      if (b.down) return;
       // the nearest to the threat goes first, and the rest follow it up
       const near = Math.hypot(b.x - tx, b.z - tz);
       launch(b, ax, az, { pts, seat: seats ? seats[i] : null },
@@ -300,6 +323,7 @@ export class Birds {
    */
   update(dt, focus, view = null, threats = null) {
     this.mesh.visible = this.enabled;
+    if (this.hunt.fx.mesh) this.hunt.fx.mesh.visible = this.enabled && this.hunt.fx.mesh.count > 0;
     if (!this.enabled) return;
     this._t += dt;
     birdClock.value = this._t;
@@ -308,11 +332,15 @@ export class Birds {
     if ((this._actT -= dt) <= 0) { this._actT = 0.25; this._activate(view, focus.x, focus.z); this._roam(dt, focus); }
     if (threats && (this._threatT -= dt) <= 0) { this._threatT = 0.1; this._threats(threats); }
     this.sky.update(dt, focus);
+    this.hunt.update(dt, focus);
 
     let dirty = false;
     for (let i = 0; i < this.live.length; i++) {
       const b = this.live[i];
-      if (b.sky) { this._write(b); dirty = true; continue; }
+      if (b.sky || b.fall) {
+        if (b.sky || b.dirty) { this._write(b); b.dirty = false; dirty = true; }
+        continue;
+      }
       const was = b.mode;
       if (stepBird(b, dt, b.sp) || b.dirty || was !== b.mode) { this._write(b); b.dirty = false; dirty = true; }
     }
@@ -326,9 +354,10 @@ export class Birds {
     for (const f of this.flocks.values()) {
       if (f.away > 0) { f.away -= 0.25; continue; }
       if (!f.birds) continue;
+      if (f.birds.every(b => b.down)) f.state = 'leaving';
       if (f.calm > 0) f.calm -= 0.25;
       if (f.state === 'air') {
-        if (f.birds.every((b) => b.mode === MODE.SEAT)) f.state = 'sit';
+        if (f.birds.every((b) => b.down || b.mode === MODE.SEAT)) f.state = 'sit';
       } else if (f.state === 'leaving') {
         if (f.birds.every((b) => b.mode === MODE.GONE)) {
           this._release(f);
@@ -344,10 +373,17 @@ export class Birds {
   }
 
   get count() { return this.live.length; }
+  trace(o, d, max) { return traceBirds(this, o, d, max); }
+  hit(b, d) { return this.hunt.hit(b, d); }
+  remote(p) { return this.hunt.apply(p); }
+  name(species) { return this.hunt.name(species); }
 
   dispose() {
     this.scene.remove(this.mesh);
     this.mesh.geometry.dispose();
+    this.mesh.dispose();
+    this.hunt.fx.dispose();
+    this.hunt.falls.clear(); this.hunt.removed.clear(); this.sky.flights.clear(); this.sky.raptors.clear();
     this.live.length = 0; this.flocks.clear(); this.chunks.clear();
   }
 }

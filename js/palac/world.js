@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { makePanel,el } from '../panel.js';
 import { traceModels } from '../interior-ray.js';
 import { Batch } from './batch.js';
+import { Fittings } from './fittings.js';
+import { Fragments } from './fragments.js';
 import { exterior } from './facade.js';
 import { deck,hall } from './gallery.js';
 import { shop } from './shops.js';
@@ -42,12 +44,15 @@ class Palac {
       floors:[-1,0,1,2].map(n=>({y:BASE+n*H})),ring:ring.map(([u,v])=>{
         const {x,z}=worldAt(u,v);return [x,z];
       })};
-    this.visitors=new Visitors();
     this.solid=new Solids();
+    this.visitors=new Visitors(world,this.solid);
     const road=(x,z)=>world.surfaceY(x,z).y;
     this.solid.ramps((x,z)=>world.heightAt(x,z),road);
-    this.k=new Batch(scene,this.solid);
+    this.k=new Batch(scene,this.solid,world);
+    this.k.fittings=new Fittings(this.k,world.repairs,new Fragments());
     this.salon=new Salon(this.k);
+    this.lights=this.k.lighting.fixtures;
+    this.lights.connect(this,world.repairs);
     exterior(this.k);
     deck(this.k,3);
     this.k.flush('Plášť',3);
@@ -91,14 +96,15 @@ class Palac {
       const row=this.todo.get(next);
       for(const t of row)shop(this.k,t,detail);
       this.sections.push({level:row[0].level,group:this.k.flush('Pasáž '+next,row[0].level,true)});
-      if(!this.todo.size)this.k.lighting.complete();
       this.todo.delete(next);
+      if(!this.todo.size)this.k.fittings.finish();
+      if(!this.todo.size)this.k.lighting.complete();
     }
     const showGarage=this.downstairs||(v>140&&v<255&&u>111&&u<152)||
       flights.some(f=>f.level===-1&&Math.hypot(u-f.u,v-f.v)<35);
     for(const {level,group} of this.sections)group.visible=d<260 && (level>=0||showGarage);
     this.belts.visible=d<145;
-    if(d>75&&this.visitors.people.size)this.visitors.dispose();
+    if(d>75&&this.visitors.people.size)this.visitors.unload();
     if(d>75&&this.salon.staff.length)this.salon.dispose();
   }
   covered(x,z) {
@@ -119,7 +125,11 @@ class Palac {
     const deck=this.driveY(x,z,near)??near;
     return Math.max(deck+.42,Math.min(y,deck+2.24));
   }
-  trace(o,d,max) {return traceModels([this],o,d,max);}
+  trace(o,d,max) {
+    const piece=traceModels([this],o,d,max);
+    const lamp=this.lights.trace(o,d,piece?.distance??max);
+    return lamp&&(!piece||lamp.distance<piece.distance)?lamp:piece;
+  }
   spot(p) {
     if(!p||!this.covered(p.pos.x,p.pos.z)||p.y>=BASE+H*3-.1)return null;
     const {u,v}=local(p.pos.x,p.pos.z),n=Math.round((p.y-BASE)/H);
@@ -179,14 +189,16 @@ class Palac {
     return true;
   }
   advance(dt,p,night) {
+    this.k.street.night.value=night;
     if(!this.ready||!this.belts.visible)return;
     const {u,v}=local(p.pos.x,p.pos.z);
     const ride=p.inCar;
     this.downstairs=ride?garageView(ride.x,ride.z,ride.y):p.y<BASE-2&&garage(u,v);
     moveArms(this,dt,ride);
-    this.visitors.step(dt,this.k.scene,u,v,(p.y-BASE)/H,this.detail);
-    this.k.materials.in.color.setScalar(1-.17*night);
+    this.k.fittings.debris.step(dt);
+    if(!this.todo.size)this.visitors.step(dt,this.k.scene,u,v,(p.y-BASE)/H,this.detail);
     if(!this.todo.size)this.salon.step(dt,p);
+    this.k.materials.in.color.setScalar(1-.17*night);
     this.k.lighting.update(night,this.detail);
     this.phase=(this.phase+dt*1.3)%1;
     const mat=new THREE.Matrix4(),col=this.belts.instanceColor?null:new THREE.Color();
@@ -219,5 +231,5 @@ class Palac {
     this.belts.count=i;this.belts.instanceMatrix.needsUpdate=true;
     if(col)this.belts.instanceColor.needsUpdate=true;
   }
-  dispose(){this.panel?.close();this.salon.dispose();this.visitors.dispose();this.k.dispose();}
+  dispose(){this.panel?.close();this.salon.dispose();this.visitors.dispose();this.k.fittings.dispose();this.k.dispose();}
 }

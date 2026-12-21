@@ -33,3 +33,38 @@
 #foot-sight.contact i { height: 10px; }
 #foot-sight:not(.contact) i { background: white; }
 #foot-feedback { transform: translate(-50%,34px); font: 680 12px system-ui; letter-spacing: .035em; white-space: nowrap; }
+#foot-scope {
+  position: absolute; inset: 0; overflow: hidden; pointer-events: none;
+  background: radial-gradient(circle closest-side,transparent 58%,#10202812 75%,#060b1360 87%,#02070c 93%);
+}
+#foot-scope div {
+  position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:90vmin; height:90vmin;
+  border-radius:50%; box-shadow:0 0 0 .45vmin #23303a,0 0 0 120vmax #03080c,inset 0 0 1.7vmin 1.2vmin #000b;
+}
+#foot-scope i {
+  position:absolute; left:50%; bottom:50%; width:1px; height:49%; transform-origin:50% 100%;
+  transform:translateX(-50%) rotate(var(--angle,0deg));
+  background:linear-gradient(to top,transparent 1%,#0d1318 1.1%);
+  box-shadow:1px 0 #fff3;
+}
+#foot-scope i::before, #foot-scope i::after {
+  content:""; position:absolute; left:50%; transform:translateX(-50%); width:5px; height:62%; background:#0b0f14;
+}
+#foot-scope i::after {
+  width:9px; top:65%; height:30%;
+  background:repeating-linear-gradient(transparent 0 calc(20% - 1.5px),#14191c calc(20% - 1.5px) 20%);
+}
+#foot-scope i:nth-child(2) { --angle:90deg; }
+#foot-scope i:nth-child(3) { --angle:180deg; }
+#foot-scope i:nth-child(4) { --angle:270deg; }
+#foot-scope div::after {
+  content:""; position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
+  width:4px; height:4px; background:#ff4d25; border-radius:50%; box-shadow:0 0 4px #a00;
+}
+#foot-scope span {
+  position:absolute; right:22%; bottom:22%; font:600 clamp(10px,1.3vmin,16px) system-ui;
+  color:#fff; background:#101923a8; border-radius:4px; padding:4px 8px; max-width:24%;
+}
+#hud:has(> #foot-scope:not([hidden])) > :not(#foot-scope, #foot-sight, #foot-ammo, #foot-feedback) {
+  visibility: hidden;
+}

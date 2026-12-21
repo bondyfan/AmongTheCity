@@ -14,8 +14,7 @@ import { startFall, carBlow } from './npc-impact.js';
 //           re-chosen once a second as you move, so they keep the car between.
 //   aim     the pistol comes up over 0.35 s (aimPose). Nothing is fired until
 //           it has been up for the tier's `react` (0.65 to 1.25 s) plus up to
-//           0.4 s more: THE TELEGRAPH. The first time a unit raises its guns
-//           the game says so in words ("Policie! Stůj, nebo střelím!").
+//           0.4 s more. All weapons share the pursuit's two warnings.
 //   fire    bursts of two or three rounds, then a pause scaled by the tier's
 //           rate. Only with a clear line (police.js's building test) and only
 //           inside FIRE_R. Every round is a js/copfire.js trace.
@@ -23,8 +22,8 @@ import { startFall, carBlow } from './npc-impact.js';
 //           and shot at on the move (with the moving scatter penalty).
 //   back    you drove off, or got too far: they run back, get in, and the
 //           unit drives again.
-//   seize   below three stars (the tier's `lethal` is false) there is no cover
-//           and no pistol at all: they run straight at you, to the driver's
+//   seize   at one star, before firing is authorised, or on compliance
+//           at any level, they run straight at you, to the driver's
 //           door if you sit in a car. A man on foot who keeps moving with one
 //           of them on him is brought down (onTackle); hold still for a second
 //           with one beside you, or sit in a stopped car with one at the door,
@@ -46,11 +45,13 @@ import { startFall, carBlow } from './npc-impact.js';
 
 import * as THREE from 'three';
 import { makeCitizen } from './citizen.js';
-import { FIRE_R } from './policetune.js';
+import { FIRE_R, MAX_OFFICERS } from './policetune.js';
+import { fleeing } from './police-orders.js';
+import { equipOfficer } from './police-gear.js';
 import { sameLevel } from './levelsep.js';
 import { COP_HP, copFistStep, copFistClear } from './copfists.js';
 
-const POOL_N = 10;              // 5 units × 2 officers, the most there can be
+const POOL_N = MAX_OFFICERS;
 const EXIT_T = 0.6;
 const WALK_V = 2.4;             // m/s to cover
 const RUN_V = 4.6;              // m/s back to the car, or after you
@@ -107,14 +108,18 @@ function gunMesh() {
 
 function defaultBody() {
   const c = makeCitizen({ archetype: Math.random() < 0.2 ? 'f30' : 'm30', role: 'police' });
-  try { c.parts?.handR?.add(gunMesh()); } catch (e) { /* headless: no gun, no matter */ }
+  if (c.parts?.handR) {
+    c.servicePistol = gunMesh();
+    c.servicePistol.visible = false;
+    c.parts.handR.add(c.servicePistol);
+  }
   return c;
 }
 
 export class Officers {
   /**
    * { scene, gunfire, groundAt(x, z), los(ax, az, bx, bz), blocked(x, z),
-   *   makeBody(), say(text), wanted, rnd }. All optional; a test passes stubs.
+   *   makeBody(), wanted, rnd }. All optional; a test passes stubs.
    */
   constructor(opts = {}) {
     this.scene = opts.scene ?? null;
@@ -123,7 +128,6 @@ export class Officers {
     this.los = opts.los ?? null;
     this.blocked = opts.blocked ?? null;
     this.makeBody = opts.makeBody ?? (this.scene ? defaultBody : null);
-    this.say = opts.say ?? null;
     this.onArrest = opts.onArrest ?? null;   // fn(officer): hands laid on a still player
     this.onTackle = opts.onTackle ?? null;   // fn(officer): a runner brought down
     this.wanted = opts.wanted ?? null;
@@ -213,6 +217,7 @@ export class Officers {
       r.coverAt = 0; r.sightAt = 0; r.sees = false; r.cuffT = 0; r.tackleAt = 0;
       r.hp = COP_HP; r.fist = null; r.gen++;     // a new man in a pooled record
       r.body = this._takeBody();
+      if (r.body) equipOfficer(r.body, u.kind ?? 'patrol');
       this._pose(r, 0);
       made++;
     }
@@ -352,7 +357,7 @@ export class Officers {
       goX = car.x + rx * off * side + fx * 0.35; goZ = car.z + rz * off * side + fz * 0.35;
       v = RUN_V;
       if (dist(goX - r.x, goZ - r.z) < 0.6) { this._free(r); return; }
-    } else if (tier && tier.lethal === false) {
+    } else if (!tier?.lethal || ctx.canFire !== true || !fleeing(ctx)) {
       // ---- they want him alive: straight at him, hands free ----
       r.state = 'seize';
       let tx = px, tz = pz;
@@ -370,15 +375,15 @@ export class Officers {
         goX = tx; goZ = tz;
         v = dT > 4 ? SEIZE_V : Math.min(SEIZE_V, Math.max(WALK_V, pcar ? 0 : (ctx.pspeed || 0) + 1.6));
       }
-      const still = pcar ? Math.abs(pcar.speed ?? 0) < 1.5 : (ctx.lying || ctx.pspeed < 1.2);
-      if (dT < SEIZE_R && !ctx.down) {
+      const still = !fleeing(ctx);
+      if (dT < SEIZE_R && !ctx.down && sameLevel(r.y, ctx.py)) {
         if (!still && !pcar && this.onTackle && t >= r.tackleAt) { r.tackleAt = t + TACKLE_CD; this.onTackle(r); }
         r.cuffT = still ? r.cuffT + dt : Math.max(0, r.cuffT - dt * 2);
         if (r.cuffT >= (pcar ? CUFF_CAR_T : CUFF_T)) { r.cuffT = 0; this.onArrest?.(r); }
       } else r.cuffT = Math.max(0, r.cuffT - dt);
-      const u = r.unit;
-      if (u && !u.warned && dP < 30) { u.warned = true; this.say?.(pcar ? 'Policie! Vystupte z vozu!' : 'Policie! Stůjte!'); }
     } else {
+      r.cuffT = 0;
+      if (r.state === 'seize') r.state = 'cover';
       // cover, or on foot after you
       if (ctx.onFoot && dCarP > CHASE_START) r.state = 'chase';
       else if (r.state === 'chase' && dCarP < CHASE_START - 6) r.state = 'cover';
@@ -400,8 +405,23 @@ export class Officers {
     let moved = 0;
     if (v > 0 && md > 0.05) {
       const step = Math.min(md, v * dt);
-      const nx = r.x + mx / md * step, nz = r.z + mz / md * step;
-      if (!this._blocked(nx, nz)) { r.x = nx; r.z = nz; moved = step; }
+      let nx = r.x + mx / md * step, nz = r.z + mz / md * step;
+      // Give a crowd of officers room to form a ring instead of stacking
+      // every body on the same spot in front of the driver.
+      if (r.state === 'seize') {
+        for (const o of this._rec) {
+          if (o.free || o === r || o.state === 'down' || !sameLevel(r.y, o.y)) continue;
+          const dx = nx - o.x, dz = nz - o.z;
+          if (dx * dx + dz * dz >= 0.64) continue;
+          const gap = dist(dx, dz) || 0.01;
+          const push = Math.min(step, 0.8 - gap) / gap;
+          nx += dx * push; nz += dz * push;
+        }
+      }
+      if (!this._blocked(nx, nz)) {
+        moved = dist(nx - r.x, nz - r.z);
+        r.x = nx; r.z = nz;
+      }
     }
     r.speed = dt > 0 ? moved / dt : 0;
     r.walkT += moved * 1.6;
@@ -409,7 +429,7 @@ export class Officers {
 
     // ---- facing: towards you while aiming, else where the feet go ---------
     let want = r.heading;
-    if (wantAim || r.state === 'exit') want = Math.atan2(-(px - r.x), -(pz - r.z));
+    if (wantAim || r.state === 'exit' || (r.state === 'seize' && dP < 3)) want = Math.atan2(-(px - r.x), -(pz - r.z));
     else if (moved > 0) want = Math.atan2(-mx, -mz);
     r.heading = angWrap(r.heading + angWrap(want - r.heading) * Math.min(1, TURN * dt));
 
@@ -421,17 +441,15 @@ export class Officers {
       r.sightAt = t + SIGHT_DT;
       r.sees = !this.los || this.los(r.x, r.z, px, pz, dP);
     }
-    const aimNow = wantAim && r.sees;
+    const aimNow = wantAim && r.sees && sameLevel(r.y, ctx.py, dP);
     r.aimK += (aimNow ? AIM_IN : -AIM_IN) * dt;
     if (r.aimK < 0) r.aimK = 0; else if (r.aimK > 1) r.aimK = 1;
-    if (!aimNow) { if (r.aimK <= 0) r.nextShot = 0; }
+    if (!aimNow) r.nextShot = 0;
     else if (r.aimK >= 0.95) {
       if (r.nextShot === 0) {
         // THE TELEGRAPH: the gun is up and has been seen before anything flies
         r.nextShot = t + tier.react + this.rnd() * 0.4;
         r.burst = 2 + (this.rnd() < 0.4 ? 1 : 0);
-        const u = r.unit;
-        if (u && !u.warned) { u.warned = true; this.say?.('Policie! Stůj, nebo střelím!'); }
       } else if (t >= r.nextShot && dP < FIRE_R) this._fire(r, ctx, tier);
     }
     this._pose(r, dt);
@@ -446,7 +464,7 @@ export class Officers {
     let tgt = null;
     if (ctx.onFoot) { _foot.x = ctx.px; _foot.z = ctx.pz; _foot.y = ctx.py; _foot.speed = ctx.pspeed; tgt = _foot; }
     else if (ctx.pcar) { _carT.car = ctx.pcar; _carT.speed = Math.abs(ctx.pcar.speed ?? 0); tgt = _carT; }
-    if (g && tgt) g.shoot(sx, sy, sz, tgt, r.speed > 0.3, tier.acc, tier.dmg);
+    if (g && tgt && !g.vitals?.down?.()) g.shoot(sx, sy, sz, tgt, r.speed > 0.3, tier.acc, tier.dmg);
     r.burst--;
     if (r.burst > 0) r.nextShot = this._t + 0.3 + this.rnd() * 0.2;
     else {
@@ -489,6 +507,7 @@ export class Officers {
     b.group.rotation.y = r.heading;
     const run = r.speed > 3 ? 1 : 0;
     b.walk?.(r.walkT, Math.min(1.3, r.speed / 1.4), run, r.speed);
+    if (b.servicePistol) b.servicePistol.visible = r.aimK > 0;
     if (r.aimK > 0) b.aimPose?.(r.aimK, 0);
   }
 

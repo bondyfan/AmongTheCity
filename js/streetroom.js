@@ -221,7 +221,12 @@ export class StreetRoom {
         }
         if (Math.abs(s.sy-m.y)>40 || (!s.ghost && !s.fixed && dist2(s.car,m)>400**2)) continue;
         // A pre-hit motion sample must not drive a newly driverless car.
-        if (s.car.driver?.dead && m.impact!==-1) continue;
+        if (s.car.driver?.dead) {
+          if (m.impact!==-1) continue;
+          // The sender already simulated the pedal. Never replay it when
+          // this peer takes over motion after the sender leaves.
+          s.car.driver.gasTime=0;
+        }
         const offset = (s.fixed?.startCall ?? -1) - m.first;
         const stop = m.stop-offset;
         if (!offset) sys._setRendered(s,m.arc);

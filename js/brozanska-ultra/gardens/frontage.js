@@ -107,6 +107,7 @@ export function boundary(lot, side, red = false) {
     const key = [p.x.toFixed(2), p.z.toFixed(2)].join();
     if (seen.has(key)) return;
     seen.add(key);
+    const finish = lot.beginFence?.(p,p,'post');
     const h = high + (square ? 0.157 : 0.044),
       bottom = lot.ground(p.x, p.z) - 0.07;
     if (square) {
@@ -118,8 +119,10 @@ export function boundary(lot, side, red = false) {
       metal.rod(shift(p, 0, h - 0.006, 0), shift(p, 0, h + 0.023, 0), 0.035, 0.03, dark, 8, true);
     }
     lot.post(p, square ? 0.056 : 0.032, bottom, p.y + h + 0.03);
+    finish?.();
   }
   function panel(a, b) {
+    const finish = lot.beginFence?.(a,b,red ? 'iron' : 'wire');
     const len = Math.hypot(b.x - a.x, b.z - a.z);
     const at = (u, h) => shift(a.clone().lerp(b, u / len), 0, h, 0);
     stone.beam(at(0, -0.176), at(len, -0.176), 0.165, 0.674, paint(red ? 0x897569 : 0xa59884), 1, 0.25);
@@ -140,6 +143,7 @@ export function boundary(lot, side, red = false) {
     }
     lot.segment(a, b, 0.099, Math.min(a.y, b.y) - 0.51, Math.max(a.y, b.y) + 0.21);
     lot.segment(a, b, 0.018, Math.min(a.y, b.y) + 0.21, Math.max(a.y, b.y) + high);
+    finish?.();
   }
   function run(a, b) {
     const n = Math.ceil(a.distanceTo(b) / 2.23);
@@ -159,6 +163,7 @@ export function boundary(lot, side, red = false) {
     post(q, true);
     const length = 2 * half - 0.14;
     const at = (u, h) => shift(p, hinge * (0.05 + u * 0.104), h, side * (0.056 + u * 0.9946));
+    const finish = lot.beginFence?.(p,at(length,0),'gate');
     for (const h of [0.242, high - 0.128]) {
       metal.box(shift(p, hinge * 0.024, h, side * 0.056), 0.078, 0.041, 0.086, zinc);
       metal.rod(at(0, h - 0.048), at(0, h + 0.05), 0.026, 0.026, black, 8, true);
@@ -180,6 +185,7 @@ export function boundary(lot, side, red = false) {
       B = at(length, 0);
     lot.segment(A, B, 0.027, p.y + 0.1, p.y + high + 0.055);
     if (mail) mailbox(lot, p, hinge, side, enamel);
+    finish?.();
   }
   return { anchor, run, gate };
 }

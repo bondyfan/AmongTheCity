@@ -3,6 +3,8 @@ import { chunkKey, pointInPolygon, distPointToSegment, bridgeDeckHeight } from '
 import { clipRingToRect, waterwaysIn, waterLevelAt } from '../meshes.js';
 import { riverFlowAt, isPooled, WEIRS, crestDist } from '../riverpools.js';
 import { channels, crossings, FLOW_REACH } from '../water/field.js';
+import { MAX_POOL_STEP, poolLevel } from '../pools/level.js';
+import { nearPool } from '../pools/catalog.js';
 
 const ocean = Symbol('ocean');
 const clamp = x => Math.max(0, Math.min(1,x));
@@ -77,6 +79,10 @@ export class Waters {
   }
 
   at(x,z) {
+    const pools = this.world.city.chunkIndex.get(chunkKey(x,z))?.pools;
+    if (pools) for (const p of pools) {
+      if (nearPool(p,x,z) && pointInPolygon(x,z,p.o) && !p.i?.some(h=>pointInPolygon(x,z,h))) return p;
+    }
     const local = this.local(x,z);
     if (local) for (const p of local.parts) {
       if (pointInPolygon(x,z,p.o) && !p.i?.some(h=>pointInPolygon(x,z,h))) return p.f;
@@ -87,6 +93,7 @@ export class Waters {
   }
 
   level(w,x,z) {
+    if (w?.pool) return poolLevel(w,this.world.terrain);
     return w===ocean ? 0 : waterLevelAt(w,x,z,this.world.terrain);
   }
 
@@ -120,8 +127,9 @@ export class Waters {
   entry(x,z,y) {
     if (!this.world.terrain.ready(x,z)) return null;
     const w = this.at(x,z);
-    if (!w || this.deck(x,z,y)) return null;
+    if (!w || (!w.pool && this.deck(x,z,y))) return null;
     const level = this.level(w,x,z);
+    if (w.pool && (y>level+.45 || y<level-MAX_POOL_STEP-.25)) return null;
     // Keep tunnels, station passages and other underground floors dry.
     if (this.world.stationPassages?.inside(x,z,y)) return null;
     // The existing carved riverbed can be several metres below its pool.
@@ -132,6 +140,7 @@ export class Waters {
 
   clear(x,z,w,pad=.4) {
     if (this.at(x,z)!==w) return false;
+    if (w?.pool) return true;
     if (w===ocean && this.rocks) {
       const cell=this.rocks.get(chunkKey(x,z));
       if(cell) for(const [cx,cz,r] of cell)
@@ -183,7 +192,7 @@ export class Waters {
   }
 
   flow(w,x,z) {
-    if (!w || w===ocean) return {fx:0,fz:0};
+    if (!w || w===ocean || w.pool) return {fx:0,fz:0};
     const out=riverFlowAt(w,x,z,{});
     if (out.fx || out.fz) return out;
     const local=this.local(x,z);

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { doorContact, shopping } from './contact.js';
-import { makeGun } from '../handguns.js';
+import { makeGun, animateGun } from '../handguns.js';
 import { linkArm, pose } from './arms.js';
 
 const { smoothstep, clamp, lerp } = THREE.MathUtils;
@@ -77,19 +77,19 @@ function bare(arm, state, combat, interiors, camera) {
 
 function armed(arms, state, weapon, model, interiors, camera) {
   const { root, magazine, moving } = model;
-  const auto = !!weapon.gun.auto,
+  const long = model.long,
     k = weapon.reloadPhase;
   const dip = Math.sin(k * Math.PI),
     zoom = weapon.zoom * (1 - dip);
   const draw = weapon.draw / 0.24,
     recoil = Math.min(1, weapon.kick * 34);
   const sway = state.walk * (1 - zoom * 0.86);
-  const depth = auto ? 0.32 : 0.461;
-  const sight = auto ? 0.226 : 0.102;
+  const depth = long ? 0.32 : 0.461;
+  const sight = model.sight;
   root.position.set(
-    (0.119 + Number(auto) * 0.024) * (1 - zoom) + state.stride * sway * 0.018,
+    (0.119 + Number(long) * 0.024) * (1 - zoom) + state.stride * sway * 0.018,
     -sight -
-      (auto ? 0.011 : 0.07) * (1 - zoom) +
+      (long ? 0.011 : 0.07) * (1 - zoom) +
       state.breath +
       sway * 0.011 * Math.cos(state.phase * 2) -
       draw * 0.18,
@@ -110,11 +110,7 @@ function armed(arms, state, weapon, model, interiors, camera) {
     const safe = clearance(interiors, camera, tip, 0.036);
     root.position.addScaledVector(tip, safe - 1);
   }
-  const rack = Math.max(0, 1 - Math.abs(k - 0.85) / 0.095);
-  moving.position.z = rack * (auto ? 0.055 : 0.032) + (auto ? 0 : recoil * 0.03);
-  const travel = Math.min(1, k / 0.32, Math.max(0, (0.64 - k) / 0.14));
-  magazine.position.y = -(auto ? 0.23 : 0.16) * travel;
-  magazine.rotation.z = dip * 0.23;
+  const rack = animateGun(model,weapon,recoil);
 
   for (const arm of arms) {
     const { side, hand } = arm;
@@ -124,12 +120,12 @@ function armed(arms, state, weapon, model, interiors, camera) {
       pose(arm, 0, 0, 0, 1);
     } else {
       const hold = smoothstep(k, 0, 0.15) * (1 - smoothstep(k, 0.59, 0.78));
-      hand.position.set(auto ? -0.012 : -0.017, auto ? 0.012 : -0.032, auto ? -0.288 : -0.039);
-      offset.set(-0.018, magazine.position.y - (auto ? 0.09 : 0.075), auto ? -0.133 : 0.015);
+      hand.position.set(long ? -0.012 : -0.017, long ? 0.012 : -0.032, long ? -model.grip+(weapon.gun.pump ? moving.position.z : 0) : -0.039);
+      offset.set(-0.018, magazine.position.y - (long ? 0.09 : 0.075), model.magZ ?? 0.015);
       hand.position.lerp(offset, hold);
-      offset.set(-0.023, auto ? 0.085 : 0.067, moving.position.z - 0.015);
+      offset.set(-0.023, long ? 0.085 : 0.067, moving.position.z - 0.015);
       hand.position.lerp(offset, rack);
-      hand.rotation.set(auto ? -0.05 : -0.16, -0.16 - rack * 0.38, (auto ? -0.93 : -0.29) * (1 - hold) - rack * 0.79);
+      hand.rotation.set(long ? -0.05 : -0.16, -0.16 - rack * 0.38, (long ? -0.93 : -0.29) * (1 - hold) - rack * 0.79);
       const release = smoothstep(dip, 0.32, 0.95) * (1 - hold);
       pose(arm, 0, 1 - release, release);
     }
@@ -188,7 +184,7 @@ export class Indoor {
     this.guard += (Number(combat.stance) - this.guard) * (1 - Math.exp(-dt * (combat.stance ? 21 : 8)));
     this.block += (Number(combat._blocking) - this.block) * (1 - Math.exp(-dt * 19));
     if (weapon.gun) {
-      const model = (this.models[weapon.slot] ??= makeGun(!!weapon.gun.auto));
+      const model = (this.models[weapon.slot] ??= makeGun(weapon.gun));
       if (this.model !== model) {
         this.hideWeapon();
         this.model = model;

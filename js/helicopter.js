@@ -202,7 +202,7 @@ export class Helicopter {
     // at idle once we're sat on the ground with the lever down. Spin-down is
     // much slower than spin-up because that is what a heavy disc does, and it
     // means a bounced landing doesn't cost a full 3 s restart.
-    const want = (this.airborne || lift > 0.01) ? ROTOR_MAX : this.seats?.[0] ? ROTOR_IDLE : 0;
+    const want = this.damage>=1 ? 0 : (this.airborne || lift > 0.01) ? ROTOR_MAX : this.seats?.[0] ? ROTOR_IDLE : 0;
     const rate = want > this.rotorSpeed ? SPIN_UP : SPIN_DOWN;
     this.rotorSpeed += clamp(want - this.rotorSpeed, -rate * dt, rate * dt);
     const frac = this.rotorSpeed / ROTOR_MAX;

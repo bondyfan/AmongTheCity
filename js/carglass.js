@@ -27,6 +27,7 @@
 
 import * as THREE from 'three';
 import { seatAtlas, VIEWS, ROWS, TILE_W, TILE_H, FRAME_W, FRAME_H, AHEAD, BACK } from './characters/seatrows.js';
+import { FALL_CENTRE, FALL_WIDTH } from './characters/fallen-driver.js';
 
 const F = (x) => (Number.isInteger(x) ? x + '.0' : String(x));
 
@@ -43,6 +44,8 @@ export const GLASS_FRAG_DECL = /* glsl */`
   uniform vec4 uDoorA, uDoorB, uDoorC;
   uniform vec4 uCabA, uCabB, uCabC, uCabW, uCabS, uCabD, uCabP;
   uniform sampler2D uCabPeople;
+  uniform sampler2D uCabFallen;
+  uniform vec2 uCabPose;
 
   // 1 inside the door's outline, drawn in side view
   float doorIn(vec3 p) {
@@ -85,11 +88,18 @@ export const GLASS_FRAG_DECL = /* glsl */`
     den = abs(den) < 1e-4 ? 1e-4 : den;
     float tt = ((c.x - ro.x) * d.x + (c.z - ro.z) * d.y) / den;
     vec3 p = ro + rd * tt;
-    vec2 q = vec2(((p.x - c.x) * d.y - (p.z - c.z) * d.x) / ${F(FRAME_W)} + 0.5, (p.y - c.y) / ${F(FRAME_H)});
+    float lateral = (p.x - c.x) * d.y - (p.z - c.z) * d.x;
+    vec2 q = vec2(lateral / ${F(FRAME_W)} + 0.5, (p.y - c.y) / ${F(FRAME_H)});
     float view = mod(floor(atan(d.x, d.y) / 6.2831853 * ${F(VIEWS)} + 0.5), ${F(VIEWS)});
     // half a texel in from the picture's edge, so a neighbour never bleeds in
     vec2 in0 = vec2(${F(0.5 / TILE_W)}, ${F(0.5 / TILE_H)});
-    vec4 px = texture2D(uCabPeople, (vec2(view, row) + clamp(q, in0, 1.0 - in0)) / vec2(${F(VIEWS)}, ${F(ROWS)}));
+    vec4 px;
+    if (row < 0.0) {
+      q.x = lateral / ${F(FALL_WIDTH)} + .5;
+      px = texture2D(uCabFallen, q);
+    } else {
+      px = texture2D(uCabPeople, (vec2(view, row) + clamp(q, in0, 1.0 - in0)) / vec2(${F(VIEWS)}, ${F(ROWS)}));
+    }
     if (tt > 0.0 && tt < t && q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0 && px.a > 0.5) {
       t = tt; alb = px.rgb / px.a; n = vec3(0.196, 0.853, -0.441);    // lit already: straight at the cabin's light
     }
@@ -148,8 +158,14 @@ export const GLASS_FRAG_DECL = /* glsl */`
         }
       }
       // the plain figure, for a driver nobody has a picture of
-      if (driver > 0.5 && uCabP.x < -0.5) {
+      if (driver > 0.5 && (uCabD.w > 2.5 ? uCabPose.y < .5 : uCabP.x < -0.5)) {
         float bx = sign(uCabW.x) * sx;
+        // The untextured driver folds about the hips in the same direction.
+        float a = -sign(bx) * .75 * uCabPose.x;
+        mat2 lean = mat2(cos(a), sin(a), -sin(a), cos(a));
+        vec2 hips = vec2(bx, cy + .10);
+        ro.xy = hips + lean * (ro.xy - hips);
+        rd.xy = lean * rd.xy;
         CAB_TRY(vec3(bx, cy + 0.32, sz + 0.20), vec3(min(0.19, hw * 0.85), 0.29, 0.10), uCabD.rgb)
         // the head: skin where it faces the screen, hair behind
         {
@@ -160,7 +176,9 @@ export const GLASS_FRAG_DECL = /* glsl */`
       ro = keepO; rd = keepD;
     }
     // ---- the people: the driver while the car is driven, a passenger whenever there is one
-    if (driver > 0.5 && uCabP.x > -0.5) cabPerson(ro, rd, vec3(sign(uCabW.x) * sx, cy, sz + ${F(BACK - AHEAD)}), uCabP.x, t, n, alb);
+    if (uCabD.w > 2.5) {
+      if (uCabPose.y > .5) cabPerson(ro, rd, vec3(sign(uCabW.x) * (sx - ${F(FALL_CENTRE)}), cy, sz), -1.0, t, n, alb);
+    } else if (driver > 0.5 && uCabP.x > -0.5) cabPerson(ro, rd, vec3(sign(uCabW.x) * sx, cy, sz + ${F(BACK - AHEAD)}), uCabP.x, t, n, alb);
     if (uCabP.y > -0.5) cabPerson(ro, rd, vec3(-sign(uCabW.x) * sx, cy, sz + ${F(BACK - AHEAD)}), uCabP.y, t, n, alb);
     // ---- the steering wheel: a ring, a boss and three spokes in a raked plane
     if (uCabW.w > 0.0) {
@@ -211,7 +229,7 @@ export const glassFrag = (LIT) => /* glsl */`
   // An opening keeps the same view into the cabin without tint or reflections.
   bool opening = vPbr.z < .01;
   if ((vPbr.z > 2.0 || opening) && uCabC.w > 0.5 && uDoorC.z < 1.5) {
-    // uCabD.w: 0 nobody at the wheel, 1 the stock driver (there while the lamps burn), 2 somebody named (there, lamps or no lamps)
+    // uCabD.w: 0 empty, 1 stock driver with lamps, 2 named driver, 3 fallen driver
     diffuseColor.rgb = cabinSeen(vObj, normalize(vObj - vCamO), max(${LIT}, uCabD.w - 1.0) * uCabD.w, uCarNight);
     if (!opening) diffuseColor.rgb *= vec3(.51, .60, .65) * (1. - .56 * smoothstep(uCabB.w + .15, uCabB.w + .58, vObj.z));
   }`;
@@ -252,5 +270,6 @@ export function glassUniforms(key, hex, door = null, tint = null) {
     uCabW: V4(cab?.W ?? ZERO), uCabS: V4(cab?.S ?? ZERO), uCabD: V4(tint?.D ?? DRIVER),
     // whose pictures (js/carcrew.js): the vector is the crew's own, kept right as rows are drawn
     uCabP: { value: tint?.P ?? NO_PICTURE }, uCabPeople: seatAtlas,
+    uCabPose: { value: tint?.pose ?? new THREE.Vector2() }, uCabFallen: tint?.portrait ?? {value:null},
   };
 }

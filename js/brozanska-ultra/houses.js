@@ -4,6 +4,7 @@ import { dressRoof } from './houses/roof.js';
 import { dressFront } from './houses/front.js';
 import { courses, tileProfile } from './houses/tiles.js';
 import { pavementEntry } from './pavement-entry.js';
+import { streetQuality } from '../street-quality.js';
 
 // Individual surveyed lots on Brozanská. Keep the warm and cool limestone
 // families of the original wall palette used by the local light probes.
@@ -99,7 +100,7 @@ export function createLayer(ctx) {
       if (disposed) return;
       const {world,camera,weight,settings,climate} = frame;
       const models = world.interiors?.models;
-      const enabled = weight>0 && settings.preset==='ultra';
+      const enabled = weight>0 && streetQuality(settings);
       materials.climate(climate);
       let nearest, range = Infinity;
       for (const [id,style] of lots) {

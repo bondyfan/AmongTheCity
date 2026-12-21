@@ -34,6 +34,8 @@
 
 import { distPointToSegment } from './geo.js';
 import { horn } from './audio.js';
+import { vehicleLimit } from './policetune.js';
+import { blockedMove } from './police-clearance.js';
 
 export const FREE_IN = 30;      // m: closer than this, in sight, a unit leaves the rail
 export const FREE_OUT = 62;     // m: further than this it goes back
@@ -74,6 +76,7 @@ export function wantsFree(u, P, d) {
 export function enterFree(u, P, t, tier) {
   u.mode = 'free';
   u.freeAt = t;
+  u.contact = null;
   u.blindAt = t;
   u.wallT = 0;
   const relA = (u.x - P.x) * P.fx + (u.z - P.z) * P.fz;
@@ -113,15 +116,15 @@ export function freeStep(pol, u, dt, P, tier) {
 
   const relA = (u.x - P.x) * P.fx + (u.z - P.z) * P.fz;
   const relL = (u.x - P.x) * P.rx + (u.z - P.z) * P.rz;
-  const vmax = tier ? tier.vmax : 42;
+  const vmax = vehicleLimit(u.kind, tier ? tier.vmax : 42);
 
   // ---- transitions ---------------------------------------------------
   if (P.slow && u.sub !== 'stop') setSub(u, 'stop', t);
   else if (!P.slow && u.sub === 'stop' && P.speed > 5) setSub(u, 'follow', t);
   if (u.sub === 'block' && relA < -5) setSub(u, 'follow', t);
-  if (u.sub === 'follow' && tier && tier.ram && !P.onFoot && t >= u.ramCdAt
+  if (u.sub === 'follow' && u.kind !== 'tank' && tier && tier.ram && !P.onFoot && t >= u.ramCdAt
     && t >= pol._ramGateAt && t - u.subAt > TELL_T && relA < -4 && relA > -FOLLOW_GAP - 8 && Math.abs(relL) < 2.5) {
-    if (tier.pit && P.speed > 9 && pol.rnd() < 0.55) {
+    if (tier.pit && u.kind !== 'army' && P.speed > 9 && pol.rnd() < 0.55) {
       u.pitSide = pol.rnd() < 0.5 ? -1 : 1;
       setSub(u, 'pitAlign', t);
     } else {
@@ -148,12 +151,13 @@ export function freeStep(pol, u, dt, P, tier) {
     case 'stop': {
       // each unit pulls up on its own bearing round you, so two cars do not
       // aim for the same spot and end up inside each other
-      const k = d > 0.5 ? STOP_GAP / d : 0;
+      const gap = u.kind === 'tank' ? 19 : STOP_GAP + Math.max(0, u.role - 2) * 1.8;
+      const k = d > 0.5 ? gap / d : 0;
       const rot = u.role === 0 ? 0 : (u.role & 1 ? 0.8 : -0.8) * Math.ceil(u.role / 2);
       const c = Math.cos(rot), sn = Math.sin(rot);
       const ox = -dx * k, oz = -dz * k;
       ax = P.x + ox * c - oz * sn; az = P.z + ox * sn + oz * c;
-      vt = clamp((d - STOP_GAP) * 0.9, 0, 14);
+      vt = clamp((d - gap) * 0.9, 0, 14);
       // a man on foot: brake hard where you are and let the crew go after him
       if (P.onFoot && d < 16) vt = 0;
       break;
@@ -201,9 +205,10 @@ export function freeStep(pol, u, dt, P, tier) {
       if (o === u || o.free || !o.car) continue;
       const rx = o.x - u.x, rz = o.z - u.z;
       const fwd = rx * hf + rz * hz;
-      if (fwd <= 0 || fwd > 9) continue;
-      if (Math.abs(hf * rz - hz * rx) > 2.4) continue;
-      const cap = Math.max(0, (fwd - 5) * 1.6);
+      if (fwd <= 0 || fwd > 11) continue;
+      if (Math.abs(hf * rz - hz * rx) > ((car.wid ?? 1.8) + (o.car.wid ?? 1.8)) / 2 + 0.6) continue;
+      const gap = ((car.len ?? 4.6) + (o.car.len ?? 4.6)) / 2 + 0.4;
+      const cap = Math.max(0, (fwd - gap) * 1.6);
       if (cap < vt) vt = cap;
     }
   }
@@ -228,9 +233,14 @@ export function freeStep(pol, u, dt, P, tier) {
     if (u.wallT > WALL_T) return false;
   } else u.wallT = 0;
 
-  u.x += fx * u.speed * dt;
-  u.z += fz * u.speed * dt;
-  u.y = pol._freeY(u, P);
+  const x = u.x + fx * u.speed * dt, z = u.z + fz * u.speed * dt;
+  if (blockedMove(pol, car, x, z, u.heading)) {
+    u.speed = 0;
+    u.heading = car.heading;
+  } else {
+    u.x = x; u.z = z;
+  }
+  u.y = pol._freeY(u);
   car.x = u.x; car.z = u.z; car.y = u.y;
   car.steer = clamp(err * 0.8, -0.6, 0.6);
   car.heading = u.heading;

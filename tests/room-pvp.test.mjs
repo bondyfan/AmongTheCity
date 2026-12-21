@@ -247,3 +247,15 @@ test('target-side cover vetoes a hit without breaking its glass or allowing a re
   assert.equal(b.take(ev),false);
   assert.equal(b.vitals.hp(),100);
 });
+
+test('scoped rifles use the shared damage table, overcounted pellets and rocket hitscan are ignored',async()=>{
+  const {a,b}=await pair();
+  a.foot.arms.equip(3,false);
+  a.publish(b);
+  const shot=a.fire();
+  assert.equal(shot.slot,3);
+  assert.equal(b.take({...shot,slot:19}),false);
+  assert.equal(b.take({...shot,pvp:{...shot.pvp,hits:2}}),false);
+  assert.ok(b.take(shot));
+  assert.ok(b.vitals.down());
+});

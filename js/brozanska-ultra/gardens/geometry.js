@@ -120,6 +120,12 @@ export class Batch {
 // The same corners feed the support surface and the two triangles we draw.
 export function site(world, contacts) {
   const remove = [];
+  function reusable(add) {
+    let drop=add();
+    const clear=()=>{ drop?.(); drop=null; };
+    clear.restore=()=>{ drop ??= add(); };
+    remove.push(clear);
+  }
   function ground(x, z, paving = false) {
     const [X, , Z] = worldPoint({ x, z });
     const h = world.terrain.heightAt(X, Z);
@@ -127,14 +133,35 @@ export function site(world, contacts) {
   }
   return {
     ground,
+    // Sample ownership while the surveyed garden is batched. The same
+    // piece can contain masonry, enamel, wire and several collision shapes.
+    beginFence(a, b, kind) {
+      const start = remove.length;
+      const names = ['stone','metal','wire'];
+      const first = names.map(name => this[name].indices.length);
+      const point = p => {
+        const [x,y,z] = worldPoint(p);
+        return {x,y,z};
+      };
+      return () => {
+        const spans = [];
+        names.forEach((name,i) => {
+          const end = this[name].indices.length;
+          if (end > first[i]) spans.push({name,start:first[i],end});
+        });
+        const drops = remove.slice(start);
+        (this.parts ??= []).push({a:point(a),b:point(b),kind,spans,clear:()=>drops.forEach(drop=>drop()),
+          restore:()=>drops.forEach(drop=>drop.restore?.())});
+      };
+    },
     segment(a, b, r, lo, hi) {
       const [x, , z] = worldPoint(a),
         [bx, , bz] = worldPoint(b);
-      remove.push(contacts.segment(x, z, bx, bz, r, lo, hi));
+      reusable(()=>contacts.segment(x, z, bx, bz, r, lo, hi));
     },
     post(a, r, lo, hi) {
       const [x, , z] = worldPoint(a);
-      remove.push(contacts.disc(x, z, r, lo, hi));
+      reusable(()=>contacts.disc(x, z, r, lo, hi));
     },
     support(a, b, d, e) {
       const A = worldPoint(a),

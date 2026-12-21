@@ -18,6 +18,7 @@ import { K } from './landmarkskit.js';
 import { Frame, fitFrame } from './landmarksframe.js';
 import { rect, GOLD } from './landmarks-parts.js';
 import { gothicHelmet, figureOutline, SLATE } from './landmarks-gothic.js';
+import { gate, towerFront, walk } from './landmarks-otbt.js';
 import { paving } from './landmarks-passage.js';
 
 const STONE = 0x8e8474, STONE_LT = 0xa79d8a, STONE_DK = 0x6d655a, PANE = 0x2a3038;
@@ -32,48 +33,41 @@ const OT = { u0: -6.9, u1: 4.4, pu: -1.5, pw: 5.2, ph: 9.6, H: 30.5 };
 export function buildOtbt(kit, f) {
   const { F, hv } = fitFrame(kit, f.o, OT_HINT[0], OT_HINT[1]);
   kit.floodFn = (x, y) => (y < OT.H ? 0.95 - 0.2 * (y / OT.H) : 0.75);
-  const { u0, u1, pu, pw, ph, H } = OT, uc = (u0 + u1) / 2, hu = (u1 - u0) / 2;
-  const T = F.sub(uc, 0);
-  const off = pu - uc;                        // the passage, in the tower's own frame
-  const slit = (y) => ({ y, h: 2.0, w: 0.8, arch: 2, hex: PANE, glow: 0.1, rev: 0.3 });
-  kit.set(STONE, K.stone);
-  // the two faces with the passage: the opening is offset, so each face is a
-  // wallGrid of its own on either side of the arch
-  const face = (side) => {
-    const s = side === 'f' ? 1 : -1, v = s * hv;
-    const a = F.xz(u0, v), b = F.xz(u1, v), c0 = F.xz(pu - pw / 2, v), c1 = F.xz(pu + pw / 2, v);
-    const [nx, nz] = F.dir(0, s);
-    const L = side === 'f' ? [a, c0] : [c1, b], R = side === 'f' ? [c1, b] : [a, c0];
-    kit.wallGrid(L[0], L[1], 0, H, nx, nz, { cols: 1, rows: [slit(16), slit(23)], seed: 1 });
-    kit.wallGrid(R[0], R[1], 0, H, nx, nz, { cols: 1, rows: [slit(16), slit(23)], seed: 2 });
-    const m0 = side === 'f' ? c0 : c1, m1 = side === 'f' ? c1 : c0;
-    kit.wallGrid(m0, m1, 0, H, nx, nz, { cols: 1, rows: [{ y: 0, h: ph, w: pw - 0.02, arch: 2, open: true }, slit(20.5)], seed: 3 });
-  };
-  face('f'); face('b');
+  const { u0, u1, pu, ph, H } = OT, uc = (u0 + u1) / 2, hu = (u1 - u0) / 2;
+  const T = F.sub(uc, 0), off = pu - uc;
+  const S = T.sub(0, -hv, 0, Math.PI);  // the city face, looking east
+  towerFront(T.sub(0, hv), hu, off, OT, true);
+  towerFront(S, hu, -off, OT, false);
+  gate(F, hv, OT, 0x857560);
+
+  const slit = (y) => ({ y, h: 2.0, w: 0.8, arch: 2, hex: PANE, dark: true, glow: 0.1, rev: 0.4 });
+  kit.set(0x80715f, K.stone);
   const side = { cols: 2, inset: 2, rows: [slit(12), slit(19), slit(25)], seed: 4 };
   T.face('l', -hu, hu, -hv, hv, 0, H, side);
   T.face('r', -hu, hu, -hv, hv, 0, H, side);
-  kit.set(STONE_DK, K.stone);
-  F.tunnel(pu, pw, -hv, hv, ph, 2);
   // the stair turret on the south side
-  kit.set(STONE, K.stone);
+  kit.set(0x80715f, K.stone);
   F.box(u1, 6.9, -1.25, 1.6, 0, 24, { l: false, r: { cols: 1, rows: [slit(8), slit(15)], seed: 5 } }, false);
+  kit.set(STONE_DK, K.stone);
+  F.box(u1, 7.04, -1.37, 1.72, 23.65, 24, { l: false }, false, true);
   kit.set(SLATE, K.slate);
+  F.flat(u1, 7.1, -1.4, 1.75, 24, false);
   F.pyramid(u1 - 0.1, 7.1, -1.4, 1.75, 24, 27.5);
-  // the passage floor, laid on the ground as it rises from the deck to the town
-  if (kit.terrain) { kit.set(0x8a857b, K.stone); paving(kit, F, pu - pw / 2, pu + pw / 2, -hv, hv, 0.05); }
 
   // ---- the sculpture of the east face (b, toward the Old Town)
-  const S = F.sub(uc, -hv, 0, Math.PI);       // its front looks east; u runs the other way
-  const su = -off;                             // the passage centre, in S
-  kit.set(STONE_LT, K.stone);
-  S.slab(rect(-hu + 0.4, ph + 0.6, hu - 0.4, ph + 1.0), 0, 0.3);
+  const su = -off;
+  kit.set(STONE_DK, K.stone);
+  S.slab(rect(su - 4.1, ph + 1.82, su + 4.1, ph + 3), 0, 0.11);
   // the row of the coats of arms of the lands of the Crown
   const arms = [0xb32b25, 0xe0c24a, 0x2b4f9a, 0xb32b25, 0xd9d4c4, 0x2b4f9a, 0xe0c24a, 0xb32b25];
   for (let i = 0; i < arms.length; i++) {
     const u = su - 3.5 + i;
+    const shield = (w) => [[u - w, ph + 2.41 + w * 1.25], [u + w, ph + 2.41 + w * 1.25],
+      [u + w, ph + 2.25], [u, ph + 2.41 - w * 1.25], [u - w, ph + 2.25]];
+    kit.set(STONE_LT, K.stone);
+    S.slab(shield(0.41), 0.1, 0.21);
     kit.set(arms[i], K.metal);
-    S.slab([[u - 0.35, ph + 1.4], [u + 0.35, ph + 1.4], [u + 0.35, ph + 2.0], [u, ph + 2.35], [u - 0.35, ph + 2.0]], 0.05, 0.15);
+    S.slab(shield(0.34), 0.21, 0.26);
   }
   // the gallery of the patrons: St Vitus on the bridge, the two kings seated beside
   kit.set(STONE_DK, K.stone);
@@ -86,11 +80,13 @@ export function buildOtbt(kit, f) {
   }
   // the patron saints under the gallery: St Adalbert and St Sigismund
   kit.set(0x948a77, K.stone);
-  for (const u of [-4.1, 4.1]) S.slab(figureOutline(su + u, ph + 8.4, 2.4), 0, 0.35);
+  for (const u of [-4.1, 4.1]) S.slab(figureOutline(su + u, ph + 9.1, 2.4), 0, 0.35);
 
+  const roofTop = 44.5;
   gothicHelmet(kit, F, uc, 0, hu, hv, H, H + 1.6, {
-    over: 0.6, stone: STONE, rise: 44.5, tip: 47, turretR: 0.75, turretTop: 39.5, lucarnes: 1,
+    over: 0.6, stone: 0x40372f, rise: roofTop, tip: 47, turretR: 0.75, turretTop: 39.5, lucarnes: 0, parapet: false,
   });
+  walk(T, hu, hv, H, roofTop);
 }
 
 /** Beside the passage, and over it from the crown of the arch. */

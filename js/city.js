@@ -25,9 +25,13 @@ import { streetPull } from './footslab.js';
 import { railGradeY } from './geo.js';
 import { takeMeshPool, prewarmMeshPool } from './meshpool.js';
 import { GardenStream } from './garden-stream.js';
+import { WorldRepairs } from './world-repairs.js';
 import { Poles } from './poles.js';
 import { TreeSolids, crownFold } from './treesolid.js';
+import { treeRoads, trimRoadBatch } from './tree-roads.js';
 import { sportCollision } from './sports/solid.js';
+import { MAX_POOL_STEP, poolLevel } from './pools/level.js';
+import { nearPool } from './pools/catalog.js';
 import { farCrownExtent } from './treeshapes.js';
 import { barrierCollide } from './mwsolid.js';
 import { quayStairY, isQuayStairWay, quayStairsCollide } from './quayflights.js';
@@ -513,6 +517,7 @@ function waysReach(city, t, nx, nz, T) {
 
 export class CityWorld {
   constructor(scene, city) {
+    this.repairs = new WorldRepairs();
     this.scene = scene;
     if (region().czech) this.pernerka = new Pernerka(scene);
     this.city = city;
@@ -554,7 +559,7 @@ export class CityWorld {
     // Street lamps are collidable, fellable objects rather than scenery. The
     // manager outlives every chunk: it is what remembers, across rebuilds and
     // across the whole session, which masts are lying in the road.
-    this.poles = new Poles(scene);
+    this.poles = new Poles(scene,this.repairs);
     this.poles.groundAt = (x, z) => this.walkY(x, z);
     // …and so is a tree trunk (js/treesolid.js): read off each chunk's own tree
     // batch, never fellable, forgotten with its chunk
@@ -651,7 +656,7 @@ export class CityWorld {
     this._initHits();
     city.onTileLoaded?.((t) => {
       this._requeueCells(t.cells);
-      this._recheckTreeBorders(t.cells);
+      this._recheckTreeBorders(t.cells, t.roads?.length > 0);
       this._tileIn(t, true); this._flushHits();
       // the waterway buckets were built from whatever tiles existed at the
       // FIRST chunk build — a brook indexed later never got its trench
@@ -692,7 +697,7 @@ export class CityWorld {
     // interiors stream on their own schedule (they only matter on foot, and
     // they must keep running even while the chunk streamer has nothing to do)
     this.interiors.update(dt, focus, opts?.onFoot ?? false);
-    this.gardens?.step(focus);
+    this.gardens?.step(focus,dt);
     this.poles?.update(dt);
     this.pernerka?.update(focus);
     // How fast the focus is actually travelling, eased. Everything below that
@@ -1300,6 +1305,10 @@ export class CityWorld {
       if (inf.stale) this._requeueCells([key]);
       return;
     }
+    // A worker can finish after a rocket has replaced the facade with
+    // individual panels. Never show its old wall over the open rooms.
+    if (group && inf.refreshBuildings && lod !== 'ground')
+      this._replaceBuildings(group, cx, cz, lod);
     this.stationPassages?.cut(group,cx,cz,CHUNK);
     const prev = this.built.get(key);            // rebuilt / upgraded in place
     if (prev) { this.scene.remove(prev); shed(prev); }
@@ -1312,7 +1321,7 @@ export class CityWorld {
     // with every pole upright again, and poles.js is what remembers which of
     // them are lying in the road.
     this._registerPoles(key, group);
-    this._registerTrees(key, group);
+    this._registerTrees(key, group, inf.checkTreeRoads);
     this._detail.set(key, lod);
     // …and whatever made it stale has now been answered. Anything that marks
     // it again below re-adds it, which is the ONLY way back into the set.
@@ -1343,7 +1352,7 @@ export class CityWorld {
     // moment it lands: a height tile it guessed against ARRIVED mid-build
     // (the guessed-chunk sweep consumed that arrival before this chunk
     // registered its guess, so it would wait forever); a region tile added
-    // features / interiors re-meshed this cell while it was in flight
+    // features to this cell while it was in flight
     // (`stale`); or a canopy/ground raster landed mid-build — those record
     // no tile list, so the terrain check cannot see them. The raster case
     // retries ONCE per cell (the miss may be a neighbour tile that will
@@ -1643,22 +1652,32 @@ export class CityWorld {
     if (gone.length) this._dropCells(gone);
   }
 
-  // A building in a newly loaded tile can reach the crown of a tree in
-  // another tile without the footprint ever touching that tree's cell.
+  // A building can reach a crown and a wide road can cover a trunk in
+  // a neighbouring chunk without its centreline ever entering that cell.
   // Visit only live batches and pending builds, never the whole tile.
-  _recheckTreeBorders(cells) {
+  _recheckTreeBorders(cells, newRoads = true) {
     if (!cells?.size || this.mats.trees === false) return;
     const stale = [];
     const check = key => {
-      if (cells.has(key)) return;
       const [x, z] = key.split(',').map(Number);
-      for (let i = x - 1; i <= x + 1; i++) for (let j = z - 1; j <= z + 1; j++) {
+      const own = cells.has(key);
+      let dirty = own;
+      for (let i = x - 1; !dirty && i <= x + 1; i++) for (let j = z - 1; j <= z + 1; j++) {
         const k = i + ',' + j;
-        if (cells.has(k) && this.city.chunkIndex.get(k)?.buildings?.length) {
-          stale.push(key);
-          return;
+        if (!cells.has(k)) continue;
+        const neighbour = this.city.chunkIndex.get(k);
+        if (neighbour?.buildings?.length || neighbour?.roads?.length) {
+          dirty = true;
+          break;
         }
       }
+      if (!dirty) return;
+      if (!own) stale.push(key); // the tile listener already queued its own cells
+      if (!newRoads) return;
+      const flight = this._inflight.get(key);
+      if (flight) flight.checkTreeRoads = true;
+      const group = this.built.get(key);
+      if (group?.children && this.trunks.recs.has(key)) this._registerTrees(key, group, true);
     };
     for (const key of this.trunks.recs.keys()) check(key);
     for (const key of this._inflight.keys()) if (!this.trunks.recs.has(key)) check(key);
@@ -2262,6 +2281,8 @@ export class CityWorld {
     if (threshold > best) best = threshold;
     if (coach > best) best = coach;
     if (air > best) best = air;
+    const hall = this.antiStrike?.floor(x,z,maxY);
+    if (hall > best) best=hall;
     const inside = this.interiors.supportY(x, z, maxY);
     return inside > best ? inside : best;
   }
@@ -2346,24 +2367,36 @@ export class CityWorld {
    * the first time something comes near. Found by its material, as js/trees.js
    * finds it, so a chunk meshed in the worker and one meshed here are the same.
    */
-  _registerTrees(key, group) {
+  _registerTrees(key, group, checkRoads = false) {
     if (!this.trunks) return;          // (a world built without its constructor: the tests)
     let crown = null;
     if (group) for (const o of group.children) {
       if (o.isInstancedMesh && o.material === this.mats.crown && o.instanceColor) { crown = o; break; }
     }
     if (!crown) { this.trunks?.unregister(key); return; }
-    this.trunks?.register(key, {
+    const src = {
       a: crown.instanceMatrix.array, col: crown.instanceColor.array, n: crown.count,
       fold: crownFold(crown.geometry.getAttribute('position'), farCrownExtent()),
       gx: group.position.x, gy: group.position.y, gz: group.position.z,
-    });
+    };
+    if (checkRoads) {
+      const [cx, cz] = key.split(',').map(Number);
+      const plan = treeRoads(this.city, cx, cz);
+      const count = plan ? trimRoadBatch(plan, src, this.terrain) : src.n;
+      if (count < src.n) {
+        crown.count = src.n = count;
+        crown.instanceMatrix.needsUpdate = crown.instanceColor.needsUpdate = true;
+        this.treeCuts = (this.treeCuts ?? 0) + 1;
+      }
+    }
+    this.trunks.register(key, src);
   }
 
   /** Tree trunks within `reach` of (x, z) at level y, as [x, z, r] triples in `out`: how many. */
-  trunksNear(x, z, reach, y, out) {
+  trunksNear(x, z, reach, y, out, includeRocks = true) {
     let n = this.trunks?.near(x, z, reach, y, out) ?? 0;
     if (this.gardens) n = this.gardens.contacts.appendPosts(x, z, reach, y, out, n);
+    if (includeRocks && this.forest) n = this.forest.append(x,z,reach,y,out,n);
     return this.gardenContacts?.appendPosts(x, z, reach, y, out, n) ?? n;
   }
 
@@ -2379,7 +2412,7 @@ export class CityWorld {
   }
 
   /** Is there destructible-model geometry at this point? (rocket impacts) */
-  solidAt(x, y, z) { return this.interiors.occupied(x, y, z, 0.12); }
+  solidAt(x, y, z) { return this.antiStrike?.solid(x,y,z) || this.interiors.occupied(x, y, z, 0.12); }
 
   // Push a {x,z} point out of building footprints and open water. Returns
   // true if it moved. radius = how fat the collider is (player 0.38, car
@@ -2396,6 +2429,7 @@ export class CityWorld {
     }
     if (opts?.interior && this.stationPassages?.contain(pos, opts.aboveY - 0.3, radius)) return true;
     let pushed = this.storyCoach?.collide(pos, radius, opts) ?? false;
+    if (this.antiStrike?.collide(pos,radius,opts)) pushed=true;
     if (opts?.interior && this.storyCoach?.carrying(pos.x, pos.z)) return pushed;
     if (this.rideDeck?.collide(pos, radius, opts)) pushed = true;
     if (opts?.interior && this.rideDeck?.carrying(pos.x, pos.z)) return pushed;
@@ -2465,7 +2499,10 @@ export class CityWorld {
     // vehicles.js wallPass meets the trunks with the whole body instead. And a
     // caller with no opts at all (a spawn point nudged clear of walls) is not
     // a body: where a car is parked must not depend on which chunks have loaded.
-    if (opts && !(opts.y !== undefined && !opts.interior)) pushed = this.trunks?.collide(pos, radius, lv) || pushed;
+    if (opts && !(opts.y !== undefined && !opts.interior)) {
+      pushed = this.trunks?.collide(pos, radius, lv) || pushed;
+      pushed = this.forest?.collide(pos,radius,lv) || pushed;
+    }
     // the D11's median barrier and guard rails (js/mwsolid.js, the mesher's own plan)
     pushed = barrierCollide(this, pos, radius, opts) || pushed;
     // …and so are the D11 gantry legs and sign posts (js/mwsolids.js), never fellable
@@ -2485,6 +2522,21 @@ export class CityWorld {
     const cell = this.city.chunkIndex.get(chunkKey(pos.x, pos.z));
     if (!cell) return pushed;
     if (opts && sportCollision(this.built, cell.green, pos, radius, opts.yLo ?? lv)) pushed = true;
+    // Swimmers can step across the rim. Vehicles and pedestrians stay outside.
+    if (cell.pools?.length) {
+      for (const pool of cell.pools) {
+        if (!nearPool(pool,pos.x,pos.z,radius)) continue;
+        if (opts?.waterEntry && opts.interior) {
+          const feet = opts.aboveY != null ? opts.aboveY - .3 : lv;
+          if (feet == null || poolLevel(pool,this.terrain)-feet <= MAX_POOL_STEP) continue;
+        }
+        if (lv != null && this.terrain) {
+          const ground = this.terrain.heightAt(pos.x, pos.z);
+          if (lv < ground - .6 || (lv > ground + 1.1 && lv > poolLevel(pool,this.terrain) + .25)) continue;
+        }
+        pushed = this._pushOutOfPoly(pos, radius, pool.o, pool.i, true) || pushed;
+      }
+    }
     const walker = !!opts?.interior;
     const mall = this.interiors?.palac;
     const garageCar = !walker && lv != null && mall &&
@@ -2699,13 +2751,24 @@ export class CityWorld {
     if (!id) { id = this.hitOrigin + ':' + (++this._hitSeq); try { hit.id = id; } catch {} }
     if (this._hitIds.has(id)) return false;
     const rec = { x, y, z, r, id };
+    if (this.repairs) {
+      rec.born = hit.born === undefined ? this.repairs.stamp(rec).born : hit.born;
+      rec.away = hit.away ?? null;
+      if (!this.repairs.fresh(rec)) return false;
+      try { hit.born = rec.born; } catch {}
+      this.repairs.track('blast',id,rec,()=>{
+        this.hitLog = this.hitLog.filter(h=>h!==rec);
+        this._pendingHits = this._pendingHits.filter(h=>h!==rec);
+        this.hitLogChanged = true;
+      },rec);
+    }
     this._rememberHit(rec);
     if (!this._hitReady(x, z)) {
       this._pendingHits.push(rec);
       if (this._pendingHits.length > PENDING_HITS_MAX) this._pendingHits.shift();
       return false;
     }
-    this.damageBuilding(null, x, y, z, r);
+    this.damageBuilding(null, x, y, z, r, this.repairs && rec);
     return true;
   }
 
@@ -2736,7 +2799,7 @@ export class CityWorld {
     if (!this._pendingHits.length) return;
     const still = [];
     for (const h of this._pendingHits) {
-      if (this._hitReady(h.x, h.z)) this.damageBuilding(null, h.x, h.y, h.z, h.r);
+      if (this._hitReady(h.x, h.z)) this.damageBuilding(null, h.x, h.y, h.z, h.r, this.repairs && h);
       else still.push(h);
     }
     this._pendingHits = still;
@@ -2753,7 +2816,19 @@ export class CityWorld {
    * (vehicles.js) uses it because chipping plaster is not worth a packet.
    * Anything a second player should also see goes through applyHit().
    */
-  damageBuilding(hit, x, y, z, r) {
+  damageBuilding(hit, x, y, z, r, time) {
+    const changed = new Set();
+    for (const [, b] of this._blastTargets(x, y, z, r))
+      this.interiors.damage(b, x, y, z, r, 1, time, changed);
+    for (const key of changed) this._rebuildBuildings(key);
+  }
+
+  prepareBlast({ x, y, z }, r) {
+    for (const [, b] of this._blastTargets(x, y, z, r))
+      this.interiors.prepareRooms(b);
+  }
+
+  _blastTargets(x, y, z, r) {
     const seen = new Set();
     const targets = [];
     const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK);
@@ -2776,11 +2851,7 @@ export class CityWorld {
       }
     }
     targets.sort((a, b) => a[0] - b[0]);
-    let n = 0;
-    for (const [, b] of targets) {
-      if (n++ >= 4) break;                 // a blast that reaches five buildings
-      this.interiors.damage(b, x, y, z, r); // is a blast in an alley — cap it
-    }
+    return targets.slice(0, 4);
   }
 
   /** Stop drawing one building in its chunk mesh (its boxes take over). */
@@ -2792,24 +2863,25 @@ export class CityWorld {
   // ground, roads, lamps, trees — is untouched, which is what makes promoting
   // a building to boxes a sub-millisecond event instead of a chunk rebuild.
   _rebuildBuildings(key) {
-    // a build of this very chunk may be in flight, and it may already have
-    // read `hidden` (a worker was handed a copy of it at dispatch) — whatever
-    // we patch below lives in the OLD group and dies at the swap. Mark the
-    // flight stale so the finalize re-queues the chunk and the rebuild reads
-    // the set as it is then; the patch still goes ahead so the interim frames
-    // look right.
+    // The active group and its pending replacement both need the new
+    // hidden set. No need to queue another build of the terrain and roads.
     const flying = this._inflight?.get(key);
-    if (flying) flying.stale = true;
+    if (flying) flying.refreshBuildings = true;
     const group = this.built.get(key);
     if (!group) return;
+    const [cx, cz] = key.split(',').map(Number);
+    this._replaceBuildings(group, cx, cz, this._detail?.get(key), true);
+  }
+
+  _replaceBuildings(group, cx, cz, lod, active = false) {
     const old = group.getObjectByName('buildings');
     if (old) {
-      group.remove(old);
-      shed(old);   // it is a Group: walls,
-    }                                                 // door trim and signs
-    const [cx, cz] = key.split(',').map(Number);
-    const m = buildBuildingsMesh(this.city, cx, cz, this.mats);
-    if (m && this.clubs) this.stationPassages?.cut(m, cx, cz, CHUNK);
+      old.removeFromParent();
+      shed(old);
+    }
+    const mats = lod === 'shell' ? { ...this.mats, facades: false, shellLod: true } : this.mats;
+    const m = buildBuildingsMesh(this.city, cx, cz, mats);
+    if (m && active && this.clubs) this.stationPassages?.cut(m, cx, cz, CHUNK);
     // the group is chunk-local now (meshes.js rebase), and this batch was built
     // in world coordinates like every other — shift it into the same frame or
     // the rebuilt buildings land a chunk-centre away from their street

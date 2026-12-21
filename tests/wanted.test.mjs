@@ -996,3 +996,21 @@ test('the default export and the named exports are the same bindings', () => {
   W.add('zabiti');
   assert.equal(detached(), 2, 'a detached method lost its binding');
 });
+
+test('only an aircraft with visual contact inside lock range keeps the pursuit alive', () => {
+  fresh();
+  W.add(240);
+  const ctx = scene([]);
+  const heli = cop(60, 0, true);
+  ctx.police.air = { sees: true, units: [heli] };
+  advance(4, ctx);
+  assert.equal(W.seen(), true);
+  heli.x = LOCK_R + 1;
+  advance(4, ctx);
+  assert.equal(W.seen(), false);
+  heli.x = 1;
+  heli.sees = false;
+  advance(4, ctx);
+  assert.equal(W.seen(), false);
+  assert.equal(W.searching(), true);
+});

@@ -26,6 +26,7 @@ const MAHE = region().id === 'mahe';
 
 import * as THREE from 'three';
 import { crewOf, roleCrew } from './carcrew.js';
+import { fallenDriver } from './characters/fallen-driver.js';
 import { carShape, attachCabin, cabinTrimMat } from './vehicles.js';
 import { bodyMatFor } from './carbodymat.js';
 import { setCarState } from './carmesh.js';
@@ -182,7 +183,11 @@ export function setDoor(car, seat, k) {
 function crewChanged(car) {
   const group = car?.mesh, st = group?.userData?.carState;
   if (!st) return;
-  st.tint = st.driver === undefined && !st.passenger ? null : crewOf(st.born, st.driver, st.passenger ?? null);
+  if (st.fallen) {
+    const {id, D, pose, portrait} = st.fallen;
+    const crew = crewOf(st.born, undefined, st.passenger);
+    st.tint = {id:id + crew.id, D, P:crew.P, pose, portrait, dKey:crew.dKey};
+  } else st.tint = st.driver === undefined && !st.passenger ? null : crewOf(st.born, st.driver, st.passenger ?? null);
   setCarState(group, st.lit, st.brake);
 }
 /**
@@ -191,11 +196,24 @@ function crewChanged(car) {
  * seat whatever the lamps say, undefined to go back to the rule every other
  * car follows (a car with its lamps on has its stock driver).
  */
-export function setDriver(car, who) {
+export function setDriver(car, who, settled = false) {
   const st = car?.mesh?.userData?.carState;
   if (!st) return;
+  if (st.fallen && who === st.driver) return;
+  st.fallen?.release();
+  st.fallen = who?.dead ? fallenDriver(car, settled) : null;
   st.driver = who;
   crewChanged(car);
+}
+
+// The open door and the glass share this one body. Only a deliberate
+// pull at the door transfers it to the street.
+export function takeFallenDriver(car) {
+  const st = car.mesh.userData.carState;
+  const body = st?.fallen?.release(true);
+  if (st) st.fallen = null;
+  setDriver(car, null);
+  return body;
 }
 /** cit: the citizen in the other front seat, or null when they have got out. */
 export function setPassenger(car, cit) {

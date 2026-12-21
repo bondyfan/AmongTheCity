@@ -295,3 +295,22 @@ test('glass opens one side at a time, follows the car and leaves the shared hull
   assert.equal(c.panes,null);
   fleet.remove(c); fleet.remove(twin);
 });
+
+test('forest collision uses the Octavia windscreen, cracks then breaks only that car',async()=>{
+  const {strikeVehicle}=await import('../js/wildlife/road.js');
+  const c=add(),peer=add();
+  const a={species:'roe',heading:1,scale:1};
+  c.speed=13;
+  const hit=strikeVehicle(a,c,{front:true,speed:13,offset:.12});
+  assert.ok(hit.pane);
+  const pane=c.panes[hit.pane.key];
+  assert.equal(pane.hits.length,1);
+  assert.ok(pane.hits[0].n.every(Number.isFinite));
+  assert.ok(pane.hits[0].p[2]<0);
+  assert.ok(c.glassMarks.size);
+  c.speed=32;
+  strikeVehicle({...a,species:'stag'},c,{front:true,speed:32,offset:.19});
+  assert.equal(pane.hits.length,3);
+  assert.ok(!peer.panes);
+  assert.equal(c.glassMarks.size,0);
+});

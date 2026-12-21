@@ -11,12 +11,14 @@
   <link rel="stylesheet" href="css/loading.css">
   <link rel="stylesheet" href="css/foot-arms.css">
   <link rel="stylesheet" href="css/dealer.css">
+  <link rel="stylesheet" href="css/coco.css">
+  <link rel="stylesheet" href="css/anti-strike-hall.css">
+  <link rel="stylesheet" href="css/anti-strike-match.css">
   <link rel="stylesheet" href="css/prism.css">
   <link rel="stylesheet" href="css/room-aid.css">
   <script type="importmap">
     { "imports": { "three": "./libs/three.module.js" } }
   </script>
-  <link rel="stylesheet" href="css/coco.css">
 </head>
 <body>
   <div id="game"></div>
@@ -114,13 +116,6 @@
          display:none — main.js only adds/removes .show so the fade runs. -->
     <div id="car-name"><span class="cn-name"></span><span class="cn-sub"></span></div>
     <div id="action-hint" class="hidden"></div>
-    <!-- waypoint compass: an arrow that turns toward the map marker, with the
-         distance under it. Rotation comes from a CSS var main.js writes. -->
-    <div id="waypoint-hud" class="hidden"><span class="wp-arrow">➤</span><span class="wp-dist"></span></div>
-    <!-- the trip: how long until we get there and how far it is BY ROAD. The
-         compass above shows the straight line, which is the wrong number the
-         moment there is a river or a motorway junction between you and the pin
-         (main.js fills both from navigation.js). -->
     <div id="nav-hud" class="hidden"><span class="nv-eta"></span><span class="nv-dist"></span></div>
     <div id="pod" class="hidden"></div>
     <!-- Fuel gauge, one rail under the speedo: how fast you are going and how

@@ -23,6 +23,12 @@ export function makeWaterMaterial() {
         #else
           vBank = vec3(32.,0.,0.);
         #endif
+        // (1,1) lies outside the encoded unit disk of river velocities.
+        if (color.r>.98 && color.g>.98) {
+          flow = vec2(0.);
+          vFlow = vec3(0.);
+          vBank = vec3(5.,0.,-1.);
+        }
         float a = baseWorld.x * 0.115 + baseWorld.z * 0.071 + uTime*.55;
         float b = baseWorld.x * -0.047 + baseWorld.z * 0.132 - uTime*.41;
         float scale = smoothstep(0.,5.,vBank.x)*mix(.25,1.,length(flow));
@@ -40,7 +46,7 @@ export function makeWaterMaterial() {
         float fade = 1.-smoothstep(1.3,3.14,px*length(k));
         return normalize(k)*cos(dot(p,k)-phase)*fade;
       }
-      vec3 rippleNormal(vec2 p, float t, float pixel, float river, float gust, out float froth) {
+      vec3 rippleNormal(vec2 p, float t, float pixel, float river, float gust, float quay, out float froth) {
         vec2 k1 = vec2(1.87, 0.83);
         vec2 k2 = vec2(3.43, -1.72);
         vec2 k3 = vec2(5.52, 4.24);
@@ -53,14 +59,18 @@ export function makeWaterMaterial() {
                       + wavelet(p,k3,t*4.82+bend,pixel)*.46;
         // A broad wind sea and a finer, oblique capillary layer.
         vec4 moving = drift(p*.067-vec2(.027,.009)*t,speed*.067,t);
-        vec2 slope = (moving.rg-.5)*.177;
+        float margin = quay*(1.-smoothstep(.25,6.,vBank.x));
+        vec2 slope = (moving.rg-.5)*(.177-.092*margin);
         mat2 turn = mat2(.854,.52,-.52,.854);
         vec2 small = turn*p*.248 - vec2(.085,.028)*t;
         if (uQuality>.5) {
-          slope += (drift(small,turn*speed*.248,t).rg-.5)*turn*.106;
+          slope += (drift(small,turn*speed*.248,t).rg-.5)*turn*(.106+.05*margin);
         }
         float rough = mix(.49,1.,river) * (.44+1.05*gust) * uWind + wake*.92 + .67*vFlow.z;
-        slope = (slope + longWave*.010)*rough + rainRings(p,t,pixel);
+        // Keep the longer wind waves across the current. Under the wall
+        // the finer ripples take over, without an extra texture lookup.
+        slope += longWave*(.010+.009*quay-.008*margin);
+        slope = slope*mix(rough,max(.7*uWind,rough*.88),quay) + rainRings(p,t,pixel);
         froth = moving.b;
         return normalize(vec3(-slope.x,1.,-slope.y));
       }
@@ -71,14 +81,16 @@ export function makeWaterMaterial() {
         float river = smoothstep(.025,.24,length(vFlow.xy));
         float gust = smoothstep(.14,.84,grain(p*.0032-vec2(.005,.0018)*uTime));
         float froth;
-        vec3 n = rippleNormal(p,uTime,pixel,river,gust,froth);
+        vec2 delta = (p-vec2(-96325.,-6070.))/vec2(255.,212.);
+        float quay = step(0.,vBank.z)*(1.-smoothstep(.55,1.,dot(delta,delta)));
+        vec3 n = rippleNormal(p,uTime,pixel,river,gust,quay,froth);
         vec3 contact = surfaceContact(p,froth);
         n = normalize(n + vec3(contact.x,0.,contact.y));
         vec3 eye = normalize(cameraPosition-vWorld);
         float facing = clamp(dot(n,eye),0.,1.);
         float day = 1.-uNight;
         float bank = vBank.x;
-        float shade = vBank.z;
+        float shade = max(0.,vBank.z);
         // The survey measures the surface. Infer optical depth from the
         // uncut shoreline, including island holes. Keep the bed virtual.
         float depth = .06 + min(3.4,bank*mix(.24,.34,river));
@@ -91,13 +103,27 @@ export function makeWaterMaterial() {
         vec3 body = vec3(0.048, 0.064, 0.043);
         vec3 colour = mix(vec3(.020,.044,.032),body,river)*(.72+.50*silt);
         colour = mix(colour,bottom,exp(-path*vec3(1.92,1.42,1.81)));
+        if (vBank.z < 0.) {
+          // A submerged ceramic grid seen through the moving surface.
+          // Fade before the joints become subpixel at helicopter distance.
+          vec2 uv = fract(bed*3.);
+          vec2 edge = min(uv,1.-uv);
+          float joint = 1.-smoothstep(.006,.026+pixel,min(edge.x,edge.y));
+          float caustic = pow(max(0.,1.-abs(n.x+n.z)*8.),3.);
+          colour = mix(vec3(.035,.57,.72),vec3(.008,.22,.38),smoothstep(1.,3.,path));
+          colour += vec3(.19,.21,.17)*(.56*joint+.38*caustic)*(1.-smoothstep(.02,.17,pixel));
+        }
         colour *= 0.038 + 0.962 * day;
         colour *= (.78+.22*smoothstep(0.,3.2,bank))*(1.-.55*shade);
-        vec3 mirror = reflection(vWorld,eye,n,1.);
+        vec3 mirror = reflection(vWorld,eye,normalize(mix(n,vec3(0.,1.,0.),.24*quay)),1.,quay);
         float fresnel = .024+.976*pow(1.-facing,5.);
-        float spec = min(.91,fresnel+.066*day);
+        float spec = min(.91,fresnel*(1.+.28*quay)+(.066+.052*quay)*day);
+        // A ray starting inside the first stride can only see the sky.
+        // Let the submerged stones show through instead of a bright seam.
+        spec *= 1.-.91*quay*(1.-smoothstep(.28,1.6,bank));
         colour = mix(colour,mirror,spec);
         colour += sparkle(n,eye,pixel)*(1.-shade*.94);
+        colour *= 1.-.52*quay*(1.-smoothstep(.12,1.95,bank));
         // Churn below the surveyed weirs. In a wake only occasional crests break.
         float cover = smoothstep(.89-.92*vFlow.z,1.1-.84*vFlow.z,froth)
                     * smoothstep(.005,.33,vFlow.z);

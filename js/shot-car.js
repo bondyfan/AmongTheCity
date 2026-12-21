@@ -88,6 +88,12 @@ export function traceCar(car, o, d, limit, eye) {
     }
     hits.length = 0;
   }
+  // The replacement hull, its moving barrel and tracks are all opaque.
+  // Never trace a hidden patrol window or the driver of the donor model.
+  if (car.armourModel) {
+    car.armourModel.traverseVisible(m => test(m));
+    return best;
+  }
   const dress = lod.far_ ? lod.far : lod.near;
   for (const m of dress.children) test(m);
   if (!lod.far_) {
@@ -104,7 +110,7 @@ export function traceCar(car, o, d, limit, eye) {
 
 // Copy on first damage. dentCar uses the same ownership flag. A damaged
 // wheel or distant shell leaves its shared pool, never its healthy peers.
-function own(car,m) {
+export function own(car,m) {
   if (!m.userData.owned) {
     soloPart(car.mesh,m,true);
     const original = m.geometry;
@@ -193,7 +199,7 @@ export function updateFlats(car, body) {
   for (const w of car.wheels) if (w.visible && w.userData.rubber) flatten(w);
 }
 
-function damageCar(hit) {
+export function damageCar(hit) {
   const {object:car,part,index} = hit;
   if (hit.pane) {
     const panes=car.panes??={};
@@ -239,7 +245,7 @@ export function rememberParts(owner,id,car) {
     map.set(id,{driverHp:0});
     return;
   }
-  map.set(id,{kind:car.kind,panes:car.panes,flatTyres:car.flatTyres,brokenLamps:car.brokenLamps,damage:car.damage,
+  map.set(id,{kind:car.kind,repairRecord:car.repairRecord,panes:car.panes,flatTyres:car.flatTyres,brokenLamps:car.brokenLamps,damage:car.damage,
     driverHp:car.driver?.hp});
 }
 
@@ -248,6 +254,8 @@ export function recallParts(owner,id,car) {
   if (!record) return;
   map.delete(id);
   if (record.kind === car.kind) {
+    if (record.repairRecord?.fixed) return record.driverHp;
+    if (record.repairRecord) car.repairRecord=record.repairRecord;
     restoreParts(car, record);
     return record.driverHp;
   }
@@ -267,7 +275,7 @@ export function restoreParts(car,record) {
 }
 
 export function repairParts(car) {
-  if (!car.flatTyres && !car.brokenLamps && !car.panes) return;
+  if (!car.flatTyres && !car.brokenLamps && !car.panes && !car.mesh?.userData?.shotMeshes?.length) return;
   clearVehicleCracks(car);
   car.panes=null;
   const u = car.mesh.userData;

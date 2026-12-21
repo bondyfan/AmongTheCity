@@ -1,4 +1,5 @@
 import { yellowLimit, greenLimit, bendLimit } from './garden-limits.js';
+import { streetQuality } from '../street-quality.js';
 import { Group, Mesh } from 'three';
 import { rng } from '../seeded.js';
 import { angle, Batch, site, streetPoint, worldPoint } from './gardens/geometry.js';
@@ -98,6 +99,9 @@ function plant({ world, contacts, group }, plan, draw, shapes, skin) {
   const butterfly = lot.perches.length > 5 ? visitor(node, lot.perches, skin.flowers) : null;
   const clear = lot.clear;
   world.gardens?.surveyed(plan.id,true);
+  const parts = lot.parts ?? [];
+  for (const part of parts) for (const span of part.spans) span.mesh = batches[span.name];
+  world.gardens?.fences?.mount(plan.id,parts);
   node.add(leaves);
   group.add(node);
   node.updateMatrix();
@@ -119,6 +123,7 @@ function plant({ world, contacts, group }, plan, draw, shapes, skin) {
     dispose() {
       node.removeFromParent();
       clear();
+      world.gardens?.fences?.unmount(plan.id,parts);
       world.gardens?.surveyed(plan.id,false);
       butterfly?.dispose();
       for (const mesh of Object.values(batches)) mesh.geometry.dispose();
@@ -151,7 +156,7 @@ export function createLayer(ctx) {
         let garden = live.get(id);
         const model = world.interiors?.models.get(id);
         const plan =
-          frame.weight > 0 && frame.settings.preset === 'ultra' && model?.shelled && !model.damaged && model.plan;
+          frame.weight > 0 && streetQuality(frame.settings) && model?.shelled && !model.damaged && model.plan;
         if (garden && plan !== garden.plan) {
           garden.dispose();
           garden = null;

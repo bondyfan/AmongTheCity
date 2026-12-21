@@ -24,7 +24,7 @@ const palettes = {
   ],
 };
 
-function panel(batch,a,b,style) {
+function panel(batch,a,b,style,joints) {
   const {kind,high,infill,stone,cap,random,detail} = style;
   const length = Math.hypot(b.x-a.x,b.z-a.z);
   const x = (b.x-a.x)/length, z = (b.z-a.z)/length;
@@ -32,17 +32,22 @@ function panel(batch,a,b,style) {
   const bar = (h,w,t,color,v=0) => batch.beam(at(.06,h,v),at(length-.06,h,v),w,t,color);
   bar(-.08,.176,.64,stone);
   bar(.25,.201,.055,cap);
+  joints.push(batch.indices.length);
   if (kind === 1) {
     // Oiled boards with a small air gap on a recessed steel frame.
     for (const u of [.14,length-.14]) batch.box(at(u,(high+.26)/2),.052,high-.26,.052,dark);
     const count = detail ? 6 : 5, step = (high-.3)/count;
-    for (let j=0; j<count; j++) bar(.3+(j+.5)*step,.045,step-.031,paint(infill,.75+random()*.42));
+    for (let j=0; j<count; j++) {
+      if (j && j%2===0) joints.push(batch.indices.length);
+      bar(.3+(j+.5)*step,.045,step-.031,paint(infill,.75+random()*.42));
+    }
     return;
   }
   const iron = kind === 2;
   for (const h of [.405,high-.16]) bar(h,.049,.051,dark,iron ? 0 : .033);
   const n = Math.max(2,Math.round((length-.15)/(iron ? .145 : .164)));
   for (let i=0; i<n; i++) {
+    if (!iron && i && i%4===0) joints.push(batch.indices.length);
     const t = (i+.5)/n, u = .09 + (length-.18)*t;
     const top = high + (iron ? 0 : .096*Math.sin(Math.PI*t));
     const w = iron ? .028 : (length-.18)/n*.60;
@@ -62,9 +67,18 @@ function boundary(batch,plan,point,style) {
   const {high,stone,cap,infill,detail} = style;
   const enamel = paint(infill,.78);
   const seen = new Set();
+  const parts = [];
+  let first = batch.indices.length;
+  function record(a,b,kind) {
+    parts.push({a,b,kind,spans:[{start:first,end:batch.indices.length}]});
+    first = batch.indices.length;
+  }
   for (const pair of plan.sections) {
     const [a,b] = pair.map(point);
-    panel(batch,a,b,style);
+    const joints=[];
+    panel(batch,a,b,style,joints);
+    record(...pair,style.kind===2 ? 'iron' : 'wood');
+    parts.at(-1).joints=joints;
     const v = b.clone().sub(a);
     v.y = 0;
     v.normalize();
@@ -83,9 +97,11 @@ function boundary(batch,plan,point,style) {
       }
       pier(high+.14,.29,.082,cap);
       pier(high+.204,.163,.052,cap,1.69);
+      const base = p===a ? pair[0] : pair[1];
+      record(base,base,'pier');
     }
   }
-  if (!plan.gate) return;
+  if (!plan.gate) return parts;
   const [a,b] = plan.gate.map(point);
   const at = (t,h) => shift(a.clone().lerp(b,t),0,h,0);
   for (const h of [.285,high-.075]) {
@@ -109,6 +125,8 @@ function boundary(batch,plan,point,style) {
   box(1.065,.366,.036,.158,.162,dark);
   box(.98,.267,.029,.223,.014,dark);
   box(.839,.163,.058,.222,.011,paint(0xe5dcc2));
+  record(...plan.gate,'gate');
+  return parts;
 }
 
 function pathRows(batch,rows,point,random) {
@@ -195,10 +213,14 @@ export function gardenMesh(id,plan,region,detail,material,foliage) {
   const point = p => pos(p.x-d.x,p.y,p.z-d.z);
   pathRows(batch,plan.path,point,random);
   const pathCount = batch.indices.length;
-  boundary(batch,plan,point,style);
+  const parts = boundary(batch,plan,point,style);
   const bareCount = batch.indices.length;
   const buds = [];
-  plan.beds.forEach((p,i)=>plant(batch,point(p),i,style,buds));
+  const shrubs = plan.beds.map((p,i)=>{
+    const first = batch.positions.length/3;
+    plant(batch,point(p),i,style,buds);
+    return {p,first,end:batch.positions.length/3};
+  });
   const geometry = batch.finish();
   geometry.deleteAttribute('uv');
   const mesh = new Mesh(geometry,material);
@@ -215,5 +237,6 @@ export function gardenMesh(id,plan,region,detail,material,foliage) {
     leaves.geometry = shapes.distant;
     mesh.add(leaves);
   }
-  return { mesh, leaves, pathCount, bareCount, high, coast };
+  for (const part of parts) part.spans[0].mesh = mesh;
+  return { mesh, leaves, pathCount, bareCount, high, coast, parts, shrubs };
 }

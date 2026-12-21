@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
-import { Armory } from '../js/armory.js';
+import { ARMS, Armory } from '../js/armory.js';
 import { trace, shotPath, applySurface, pointAt } from '../js/foot-trace.js';
 import { Combat } from '../js/combat.js';
 register(new URL('./three-alias.mjs',import.meta.url));
@@ -188,7 +188,7 @@ test('dev weapon grant fills just the selected slot and rejects invalid choices'
   a.ammo.rounds = 0;
   a.inventory[2].reserve = 1;
   assert.ok(a.startReload());
-  for (const slot of [0, -1, 3, 1.5, '1', NaN]) assert.equal(a.refillSlot(slot), false);
+  for (const slot of [0, -1, ARMS.length, 1.5, '1', NaN]) assert.equal(a.refillSlot(slot), false);
   assert.equal(a.ammo.rounds, 0);
   assert.ok(a.refillSlot(1));
   assert.deepEqual(a.ammo, { rounds: 12, reserve: 72 });

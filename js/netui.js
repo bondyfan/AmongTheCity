@@ -72,17 +72,14 @@ function czPlayers(n) {
 }
 
 const CSS_TEXT = `
-/* The stack lives above the minimap on the left rail: the right rail already
-   carries the speedo, the rocket pod and the vehicle name card, and the top
-   centre is the location banner. 246px clears the 220px minimap plus its
-   16px inset; the phone breakpoint tracks the 150px minimap in style.css. */
+/* Leave a row for the town and street above the radar. */
 #atc-net {
-  position: fixed; left: 16px; bottom: 246px; z-index: 14; pointer-events: none;
+  position: fixed; left: 16px; bottom: calc(var(--radar-size, 220px) + 62px); z-index: 14; pointer-events: none;
   display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
   max-width: min(52vw, 360px);
   font-family: 'Trebuchet MS', 'Segoe UI', system-ui, sans-serif;
 }
-@media (max-width: 760px) { #atc-net { bottom: 176px; max-width: 74vw; } }
+@media (max-width: 760px) { #atc-net { max-width: 74vw; } }
 .atc-net-hide { display: none !important; }
 .atc-net-toasts { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
 .atc-net-toast {

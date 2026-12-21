@@ -37,6 +37,7 @@ import { weatherGround } from './weather-material.js';
 import * as THREE from '../libs/three.module.js';
 import { NOISE_GLSL, WRAP_GLSL, GROUND_DETAIL } from './groundglsl.js';
 import { STREET_DETAIL_GLSL } from './streetdetail.js';
+import { PRAGUE_ROAD_VERTEX, PRAGUE_ROAD_GLSL } from './prague-road-finish.js';
 
 // ---- the classes -----------------------------------------------------------
 // Layer indices into the texture arrays. The order is the order they are
@@ -389,6 +390,7 @@ export function surfaceMaterial() {
   // own materials. Keep each program's uniforms on its actual receiver.
   mat.userData.streetSurface = true;
   mat.onBeforeCompile = function (shader) {
+    this.defaultAttributeValues = { uv1: [0, 0] };
     weatherGround(shader);
     streetScans(shader);
     Object.assign(shader.uniforms,trackUniforms,townUniforms);
@@ -400,6 +402,10 @@ export function surfaceMaterial() {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
         attribute float surf;
+        #ifndef USE_UV1
+          attribute vec2 uv1;
+        #endif
+        varying vec3 vPragueRoad;
         varying float vSurf;
         varying float vAcross;
         varying vec2 vWorldXZ;
@@ -410,6 +416,7 @@ export function surfaceMaterial() {
         // Split the two edge vertices at the first lane centre. A narrow
         // service road can be narrower than the minimum lane width.
         vAcross = step(.25 + .5/16.,uv.x);
+        ${PRAGUE_ROAD_VERTEX}
         vec4 atcWorld = modelMatrix * vec4(position, 1.0);
         // (wrapped: see js/groundglsl.js, the textures were a mosaic in Prague)
         vWorldXZ = atcWrapXZ(position);
@@ -451,6 +458,7 @@ export function surfaceMaterial() {
           return sqrt(d2) - sqrt(d1);
         }
         ${STREET_DETAIL_GLSL}
+        ${PRAGUE_ROAD_GLSL}
 `)
       .replace('#include <map_fragment>', `
         // what the surface detail below hands on to the roughness and the
@@ -459,6 +467,7 @@ export function surfaceMaterial() {
         float atcSmooth = 0.0;
         float gutter = 0.;
         float atcBump = 1.0;
+        bool pragueFinish = vPragueRoad.z > .5 && uGroundDetail > .5;
         // Where the texture is looked up. The ground is mapped straight down,
         // which is right for ground and a smear on anything that stands up: a
         // kerb face has ONE world (x, z) all the way down it, so the map drew
@@ -531,6 +540,7 @@ export function surfaceMaterial() {
             tone *= 1. + nearRoad * (.24*(chips.r-.5) + .43*(chips.g-.5));
             float fresh = smoothstep(.89,.94,pn+.075*(chips.r-.5)) * nearRoad;
             float old = (1.0 - smoothstep(0.32, 0.43, pn)) * nearRoad;
+            if (pragueFinish) { fresh *= .21; old *= .43; }
             // (deeper with the street-level detail on: at 16 % a repair was
             // lost from the chase camera, seen in the game)
             tone *= 1.0 - (0.16 + 0.08 * uGroundDetail) * fresh + 0.10 * old;
@@ -541,7 +551,7 @@ export function surfaceMaterial() {
             // could only shimmer.
             vec2 fw = fwidth(w);
             float pxMin = min(fw.x, fw.y);
-            if (px < 0.075) {
+            if (px < 0.075 && !pragueFinish) {
               // (and only in runs: a crack starts and stops, where a closed
               // net of them is dried mud)
               float gone = smoothstep(0.60, 0.74, atcNoise(w * 0.021 + 9.3)) * (1.0 - fresh)
@@ -629,6 +639,8 @@ export function surfaceMaterial() {
           rock = max(vec3(.019),(rock-.12)*1.26+.12);
           diffuseColor.rgb = mix(diffuseColor.rgb,(rock*1.42+.012)*(.74+.54*sand)*worn, setts*.96);
         }
+        if (pragueFinish)
+          prgStreet(diffuseColor.rgb, atcSmooth, atcBump, vUv, length(vViewPosition));
         #ifdef ATC_MAHE
           // The local height field runs through the water line. Transition
           // through damp coral sand into dry shell grit and the dune fringe.
@@ -747,7 +759,7 @@ export function surfaceMaterial() {
   };
   // three keys its program cache on this, and two materials with different
   // injected code must not share one
-  mat.customProgramCacheKey = () => 'surfaces-v7';
+  mat.customProgramCacheKey = () => 'surfaces-v8';
   return mat;
 }
 

@@ -12,8 +12,8 @@ import { city, dist } from './heist-route.js';
 //     not cool: they know which car it is. Nothing at the car said so.
 //   * a car with no plates at all, to a patrol that gets a good look at it.
 //   * the roadblock at the end of 17. listopadu that Vašek rings about.
-// Two stars is an arrest, not a shooting (js/policetune.js); the arrest itself
-// is the game's own.
+// At two stars an escaping driver can draw fire after both warnings.
+// Stopping still leads to the game's ordinary arrest.
 const KNOWN_FOR = 150; // seconds a known plate can run before they have him
 
 export function manhunt({ host, scene, world, traffic, talk, car }) {

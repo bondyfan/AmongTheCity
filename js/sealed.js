@@ -28,6 +28,8 @@
 // The caller enforces the second one; see grassmask.js.
 
 import { inSquare } from './town-squares.js';
+import { streetWall } from './prague-pavement.js';
+import { inPrague } from './praguezone.js';
 import { CHUNK } from './config.js';
 import { hasHighwayVerge, motorwayVerge } from './mwground.js';
 
@@ -139,7 +141,12 @@ export function sealedGrid(cell, cx, cz, terrain = null, city, drawGreen = null)
   // One path across a corner seals nothing: a closing needs a network to close.
   const squares = new Set();
   for (const r of hard) if (r._square) squares.add(r._square);
-  if (hard.length < 3 && !squares.size) return null;
+  // An isolated living street may have no mapped sidewalk. Bound the
+  // infill by BOTH the hard way and an adjoining wall before applying
+  // the existing bank, water and garden exclusions.
+  const fronts = hard.length && cell.buildings?.length && inPrague(x0+CHUNK/2,z0+CHUNK/2)
+    ? cell.buildings.filter(streetWall) : [];
+  if (hard.length < 3 && !squares.size && !fronts.length) return null;
 
   const g = new Uint8Array(W * W);
   for (const r of hard) thickLine(g, x0, z0, r.p, (r.w ?? 2) / 2 + 0.6);
@@ -153,7 +160,31 @@ export function sealedGrid(cell, cx, cz, terrain = null, city, drawGreen = null)
   const grown = new Uint8Array(W * W);
   sweep(g, grown, CLOSE, true);
   const closed = new Uint8Array(W * W);
-  sweep(grown, closed, CLOSE, false);
+  if (hard.length>=3 || squares.size) sweep(grown, closed, CLOSE, false);
+  let lip, street;
+  if (fronts.length) {
+    lip = new Uint8Array(W*W);
+    street = new Uint8Array(W*W);
+    const along = new Uint8Array(W*W), walls = new Uint8Array(W*W);
+    for (const r of hard) {
+      if (r.tun || r.rb || r.l || !/^(living_street|pedestrian|residential|tertiary|secondary|unclassified|footway)$/.test(r.t)) continue;
+      thickLine(along,x0,z0,r.p,(r.w??2)/2+(r.d ? 4.7 : 2.7));
+      if(r.t==='living_street')thickLine(street,x0,z0,r.p,(r.w??2)/2+4);
+    }
+    for(const f of fronts) {
+      for(let j=0;j<f.o.length;j++) {
+        if(f._pw?.[j])continue;
+        const a=f.o[j],b=f.o[(j+1)%f.o.length];
+        if((a[0]-b[0])**2+(a[1]-b[1])**2<4)continue;
+        thickLine(walls,x0,z0,[a,b],4.6);
+        thickLine(lip,x0,z0,[a,b],SEAL_RES*Math.SQRT1_2);
+      }
+    }
+    for(let k=0;k<closed.length;k++) {
+      if(along[k] && walls[k])closed[k]=1;
+      else {lip[k]=0; street[k]=0;}
+    }
+  }
 
   for (const sq of squares) {
     for(let j=0; j<N; j++) for(let i=0; i<N; i++) {
@@ -168,11 +199,15 @@ export function sealedGrid(cell, cx, cz, terrain = null, city, drawGreen = null)
   // renderer can run paving under a drawn lawn: its higher, exact outline
   // cuts the edge. Also cutting a coarse hole here exposed strips of the
   // base between the two outlines. The grass mask still excludes all lawns.
+  for (const f of cell.buildings ?? []) if (f.o?.length >= 3) clearPolygon(closed, x0, z0, f.o, f.i);
+  // A 2 m cell whose centre is behind the facade can still have a
+  // visible corner on the street. Let that row tuck beneath the sill.
+  // The mapped lawn, river and motorway exclusions still win.
+  if(lip) for(let i=0;i<closed.length;i++) if(lip[i])closed[i]=1;
   for (const f of cell.green ?? []) {
     if (f.o?.length >= 3 && !drawGreen?.(f)) clearPolygon(closed, x0, z0, f.o, f.i);
   }
   for (const f of cell.water ?? []) if (f.o?.length >= 3) clearPolygon(closed, x0, z0, f.o, f.i);
-  for (const f of cell.buildings ?? []) if (f.o?.length >= 3) clearPolygon(closed, x0, z0, f.o, f.i);
 
   // Crop the margin away and report only this chunk's own cells — dropping any
   // cell on ground too steep to be a square. Gating on the cropped cells keeps
@@ -192,7 +227,8 @@ export function sealedGrid(cell, cx, cz, terrain = null, city, drawGreen = null)
         const px = x0 + (i + 0.5) * SEAL_RES, pz = z0 + (j + 0.5) * SEAL_RES;
         const gx = (terrain.heightAt(px + SEAL_RES, pz) - terrain.heightAt(px - SEAL_RES, pz)) / (2 * SEAL_RES);
         const gz = (terrain.heightAt(px, pz + SEAL_RES) - terrain.heightAt(px, pz - SEAL_RES)) / (2 * SEAL_RES);
-        if (gx * gx + gz * gz > SLOPE_MAX * SLOPE_MAX) v = 0;
+        const slope=street?.[(j+PAD)*W+i+PAD] ? .18 : SLOPE_MAX;
+        if (gx * gx + gz * gz > slope * slope) v = 0;
       }
       out[j * N + i] = v;
       any += v;

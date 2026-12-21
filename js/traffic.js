@@ -1007,6 +1007,9 @@ function hash32(a, b = 0, c = 0, d = 0, e = 0, f = 0) {
 // 0..1 with 24 bits of mantissa — plenty for "which of eight paints", and the
 // division by a power of two is exact.
 const rnd01 = (h) => (h >>> 8) / 16777216;
+// One draw per trip. Peers must agree without replaying the shot or
+// rolling again on every physics step.
+export const pedalTrapped = (seed, gen) => rnd01(hash32(seed,gen,0x50454441)) < .20;
 // quantise a coordinate to 25 cm for hashing. Two clients that built the same
 // geometry from the same tile agree exactly; the quantisation only has to
 // survive the float noise of a running centroid.
@@ -1495,7 +1498,7 @@ export class Traffic {
     this.vehicles = vehicles;
     const hurt = (driver, {dmg}) => {
       if (!this.driverHealth(driver.car, driver.hp - dmg, driver)) return false;
-      this.sharedDriverHit?.(driver.car);
+      if (driver.car.ai) this.sharedDriverHit?.(driver.car);
       return true;
     };
     this.drivers = { hurt };
@@ -2568,10 +2571,14 @@ export class Traffic {
     const sg = this._sigBatch.pole(px, this._kerbAt(px, pz), pz, Math.atan2(dx, dz));
     sg.x = x; sg.z = z; sg.b = Math.abs(dz) >= Math.abs(dx) ? 0 : 1;
     // …and it is an OBJECT: solid to drive against, felled above 12 km/h, and
-    // it stays down for the session — the lights are the schedule's, so a
+    // while it is down the lights follow their schedule, so a
     // junction with its mast in the gutter still cycles and cars still stop.
     const up = this.world?.poles?.registerOne?.(
-      'sig', px, sg.mesh.position.y, pz, () => this._sigBatch.fell(sg), 'signal', sg.mesh.rotation.y);
+      'sig', px, sg.mesh.position.y, pz, () => this._sigBatch.fell(sg), 'signal', sg.mesh.rotation.y, null, () => {
+        if (!group.poles.includes(sg)) return false;
+        sg._down=false;
+        if (group.visible) this._sigBatch._show(sg);
+      });
     if (up === false) sg._down = true;        // felled earlier this session
     group.add(sg);
     return sg;
@@ -3819,7 +3826,7 @@ export class Traffic {
     p.driverSource = p.police ? this.patrolDrivers : this.drivers;
     this.cars.add(car);
     if (p.police) this.patrols.add(car);
-    if (hp < 100) this.driverHealth(car,hp);
+    if (hp < 100) this.driverHealth(car,hp,undefined,true);
   }
 
   // The one place in the program that knows what a police car looks like, so
@@ -4291,7 +4298,7 @@ export class Traffic {
 
   // Only the confirmed bullet, a restored trip or its peer can change HP.
   // The trip still owns the rolling hull, but no longer steers or speaks.
-  driverHealth(car, hp, driver) {
+  driverHealth(car, hp, driver, settled = false) {
     if (!hasTrafficDriver(car)) return false;
     driver ??= driverOf(car);
     if (!(hp < driver.hp)) return false;
@@ -4301,12 +4308,36 @@ export class Traffic {
     driver.dead = true;
     car._shoutAt = Infinity;
     car._driverIn = false;
-    setDriver(car,null);
+    setDriver(car,driver,settled);
     this.patrols.delete(car);
+    const owner = car.ai ?? car.pursuit;
+    driver.gasTime = !settled && pedalTrapped(owner.seed,owner.gen) ? 2 : 0;
+    if (car.pursuit) {
+      car.pursuit.loseDriver();
+      return true;
+    }
     const p = car.ai;
     p.pass = p.footWait = p.motion = null;
     this._wreck(p);
     return true;
+  }
+
+  // No lane following, steering target or recovery. Use the same swept
+  // contacts as a driven car, including other vehicles and roadside walls.
+  rollDriverless(car, dt) {
+    const d = car.driver;
+    if (car._rammedT > 0) {
+      d.gasTime = 0;
+      car._rammedT = Math.max(0,car._rammedT - dt);
+    }
+    if (!d.gasTime && Math.abs(car.speed) + Math.abs(car._lat) < .06 && !car.air) {
+      car.speed = car._lat = car.yaw = car.steer = 0;
+      car._serviceBrake = 0;
+      return;
+    }
+    const world = this.world?.collide ? this.world : {collide:()=>false, heightAt:()=>car.y};
+    VEH.driveStep(car, {gas:d.gasTime ? 1 : 0, steer:0, both:!d.gasTime}, dt, world, this.vehicles.cars);
+    d.gasTime = car.impactV > 0 || car.damage >= 1 ? 0 : Math.max(0,d.gasTime - dt);
   }
 
   // A car that will not drive on. It leaves the shared population (the slot
@@ -4468,6 +4499,16 @@ export class Traffic {
   _drive(p, dt, T) {
     const car = p.car;
     if (!car) return;
+    if (car.driver?.dead) {
+      const b = p.body;
+      car.x = p.sx; car.z = p.sz; car.y = p.sy; car.heading = p.sh;
+      car.speed = b.speed; car._lat = b._lat; car.yaw = b.yaw;
+      this.rollDriverless(car,dt);
+      p.sx = b.x = car.x; p.sz = b.z = car.z; p.sy = car.y;
+      p.sh = b.heading = car.heading; b.speed = car.speed;
+      b._lat = car._lat; b.yaw = car.yaw; b.steer = car.steer;
+      return;
+    }
     if (car._rammedT > 0) { this._rammedStep(p, dt); return; } // AI suspended
     if (p.wreck) { this._freeBody(p, dt, 1); return; }          // nobody at the wheel
 

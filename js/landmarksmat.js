@@ -77,6 +77,7 @@ export function landmarkMaterial() {
         varying vec3 vLmN;
         varying vec4 vLmK;
         float lmBar;
+        float lmRow;
         vec3 lmEmit;
         float lmHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float lmNoise(vec2 p) {
@@ -109,7 +110,28 @@ export function landmarkMaterial() {
           vec2 sp = vec2(dot(vLmP.xz, hd),
             sl > 0.17 ? vLmP.y / sl : dot(vLmP.xz, vec2(-hd.y, hd.x)));
           float m = 1.0;
-          if (kind == 1.0) {                       // clay tile, lapped courses
+          lmRow = 0.;
+          if (kind <= 1. && vLmK.w > .75) {
+            // The Old Town's distant parcels only. No ordinary facade or
+            // landmark gives way to these. Keep their feet lost in the air.
+            #if defined( USE_FOG ) && defined( ATC_FOG_PARS ) && !defined( FOG_EXP2 )
+              float d = length(vAtcRay.xz) / max(fogFar, 1.);
+              if (d < .68 || d > 2.45 || cameraPosition.y > 320.) discard;
+              lmRow = smoothstep(.68, .87, d) * (1. - smoothstep(.94, 2.45, d))
+                * (1. - smoothstep(250., 320., cameraPosition.y))
+                * smoothstep(190., 213., vLmP.y);
+              if (lmRow <= .001) discard;
+              if (kind == 0.) {
+                vec2 bay = vec2(dot(vLmP.xz - vec2(-95500., -6200.), hd), sp.y) / vec2(3.2, 3.6);
+                vec2 w = fwidth(bay);
+                vec2 edges = smoothstep(vec2(.18, .27), vec2(.18, .27) + w, abs(fract(bay) - .5));
+                float window = (1. - edges.x) * (1. - edges.y);
+                m = .88 - .38 * window * (1. - smoothstep(.3, .7, max(w.x, w.y)));
+              }
+            #else
+              discard;
+            #endif
+          } else if (kind == 1.0) {                // clay tile, lapped courses
             vec3 t = lmBond(sp, vec2(0.24, 0.33), 0.012);
             float lap = 0.82 + 0.18 * smoothstep(0.0, 0.5, fract(sp.y / 0.33));
             m = mix(0.93, (0.8 + 0.34 * t.x) * lap * mix(0.72, 1.0, t.y), t.z);
@@ -127,8 +149,25 @@ export function landmarkMaterial() {
             m = mix(1.0, 0.8, (1.0 - smoothstep(0.0, 0.04 + fw, seam)) * (1.0 - smoothstep(0.2, 0.7, fw)));
             m *= 0.86 + 0.28 * lmNoise(vec2(sp.x * 2.3, sp.y * 0.35));
           } else if (kind == 6.0) {                // slate
-            vec3 t = lmBond(sp, vec2(0.3, 0.2), 0.008);
-            m = mix(0.95, (0.84 + 0.26 * t.x) * mix(0.7, 1.0, t.y), t.z);
+            if (vLmK.w > .25) {
+              // Measure the pixel BEFORE staggering courses. A half-slate
+              // jump across a row is not a change of viewing distance.
+              vec2 p = vec2(dot(vLmP.xz - vec2(-95532., -6228.), hd), sp.y);
+              vec2 q = p / vec2(.31, .224), w = fwidth(q);
+              q.x += .5 * mod(floor(q.y), 2.);
+              vec2 f = fract(q);
+              float lip = f.y - .24 * smoothstep(.21, .5, abs(f.x - .5));
+              float lap = smoothstep(-.05, .46, lip);
+              float glint = 1. - smoothstep(.0, .065 + w.y*.38, abs(lip - .105));
+              float seam = smoothstep(.01, .032 + w.x*.5, min(f.x, 1.-f.x));
+              float tone = .74 + .51 * lmHash(floor(q));
+              float fade = 1. - smoothstep(.28, .81, max(w.x, w.y));
+              m = mix(.91, tone * (.57 + .49*lap + .47*glint) * mix(.86, 1., seam), fade);
+              m *= .84 + .32 * lmNoise(p * vec2(.85, .36));
+            } else {
+              vec3 t = lmBond(sp, vec2(.3, .2), .008);
+              m = mix(.95, (.84 + .26*t.x) * mix(.7, 1., t.y), t.z);
+            }
           } else if (kind == 9.0) {                // ceramic cladding, stack bond
             vec2 q = sp / vec2(0.3, 0.15);
             vec2 f = fract(q), w = fwidth(q);
@@ -199,6 +238,29 @@ export function landmarkMaterial() {
           // by day a pane shows the sky whichever way it faces; a Lambert wall
           // in its own shade would leave every north window a black hole
           if (isGlass) totalEmissiveRadiance += vec3(0.30, 0.38, 0.47) * (0.3 * (1.0 - on) * (1.0 - lmBar));
+          #if defined( USE_FOG ) && defined( ATC_FOG_PARS )
+          // Týn. Broad reflected sky on slate and its folded lead hips,
+          // warmer and tighter on the gilded finials. Keep this in the air
+          // of the surface, outside the floodlight's fog compensation.
+          if ((lmKind == 6. || lmKind == 8.) && vLmK.w > .25) {
+            vec3 n = normalize(vLmN), eye = normalize(-vAtcRay);
+            vec3 ray = reflect(-eye, n);
+            float edge = 1. - clamp(dot(n, eye), 0., 1.);
+            float sky = smoothstep(-.18, .66, ray.y);
+            float sun = max(dot(ray, atcFogSun.xyz), 0.);
+            float day = atcFogSun.w * (1. - on);
+            if (vLmK.w > .75) {
+              totalEmissiveRadiance += vec3(1., .57, .105) * day
+                * (.105 + .32 * sky + 1.8 * pow(sun, 14.));
+            } else {
+              float lead = lmKind == 8. ? 1. : 0.;
+              float sheen = (.18 + .6*sky + edge*edge) * (1. + .85*uWeather.y + lead);
+              vec3 light = vec3(.017, .024, .034) * sheen
+                + atcFogTint.rgb * (.055 + .19*lead) * pow(sun, 18.);
+              totalEmissiveRadiance += light * day * (1. - .75*uWeather.x*smoothstep(.37,.79,n.y));
+            }
+          }
+          #endif
         }`);
     // THE FOG, with a wall of its own and the light carried through it.
     // heightfog.js puts the mix at the head of the tone-mapping chunk; here
@@ -219,6 +281,8 @@ export function landmarkMaterial() {
         #if defined( USE_FOG ) && defined( ATC_FOG_PARS )
           #define ATC_FOG_DONE
           if ( atcFogAir.w > 0.5 ) {
+            bool lmTyn = all(lessThan(abs(vLmP.xz - vec2(-95532., -6228.)), vec2(37., 30.)));
+            bool lmPowder = all(lessThan(abs(vLmP.xz - vec2(-95173., -6178.)), vec2(12.)));
             #ifdef FOG_EXP2
               float lmWall = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth * 0.4 );
             #else
@@ -231,6 +295,17 @@ export function landmarkMaterial() {
             float lmCol = abs( lmDy ) > 0.001 ? ( 1.0 - exp( - lmDy ) ) / lmDy : 1.0;
             float lmHaze = 1.0 - exp( - pow( lmK, atcFogAir.z ) * min( lmThin * lmCol, 1.6 ) );
             float lmA = clamp( 1.0 - ( 1.0 - lmWall ) * ( 1.0 - lmHaze ), 0.0, 1.0 );
+            if (lmRow > 0.) lmA = 1. - (1. - lmA) * lmRow * .78;
+            #ifndef FOG_EXP2
+              // At both detail levels, lose the lower walls with the city.
+              // Only the upper storeys and slate stand above the roof haze.
+              if (lmTyn || lmPowder) {
+                float depth = length(vAtcRay.xz) / max(fogFar * uLmWall, 1.);
+                float high = smoothstep(202., 238., vLmP.y);
+                float veil = mix(.99, lmTyn ? .34 : .48, high);
+                lmA = mix(lmA, 1., veil * smoothstep(.48, 1.07, depth));
+              }
+            #endif
             float lmB = min( lmA, 0.95 );
             gl_FragColor.rgb += lmEmit * ( 0.66 * lmB / ( 1.0 - lmB ) );
             gl_FragColor.rgb = mix( gl_FragColor.rgb, atcFogColour(), lmA );
@@ -239,6 +314,6 @@ export function landmarkMaterial() {
         ` + tm.slice(at));
     }
   };
-  mat.customProgramCacheKey = () => 'atc-landmark-v7';
+  mat.customProgramCacheKey = () => 'atc-landmark-v8';
   return (_mat = mat);
 }

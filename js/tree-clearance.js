@@ -18,7 +18,7 @@ export function treeReach(s) {
   return radius(s) + 1.4 * s.h * Math.sin(s.lean) + wind(s);
 }
 
-function ringDistance(ring, x, z, best) {
+export function ringDistance(ring, x, z, best) {
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const a = ring[j], b = ring[i];
     best = Math.min(best, distPointToSegment(x, z, a[0], a[1], b[0], b[1], null));

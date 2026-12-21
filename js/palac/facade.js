@@ -1,4 +1,6 @@
 import { H,ring,sides,gates } from './plan.js';
+import { corner,mainDoor,stairTower,shopBays,mark } from './frontage.js';
+import { fittings } from './fittings.js';
 
 const red=0xc12326, brick=0xbe8761, stone=0xe0dfd9, frame=0x46525c, white=0xfaf9ee;
 const roof=3*H;
@@ -7,7 +9,7 @@ const roof=3*H;
 function strip(k,x,z,side) {
   const [a,b]=sides[side],p=(s,f,y)=>[x+Math.abs(b)*s+a*f,z+Math.abs(a)*s+b*f,y];
   return {
-    p,
+    p,k,side,
     box(s,f,y,w,d,h,col,m='stone',solid=false) {
       const [u,v]=p(s,f,y);k.box(u,v,y,a?d:w,a?w:d,h,col,m,solid);
     },
@@ -57,20 +59,22 @@ function curtain(F,start,end,y,top) {
   for(let i=H-.95;i<top;i+=H)if(i>=y)box(mid,.185,i,len,.03,.84,0x223447,'mirror');
 }
 
-function portal(F,s,width,main) {
-  const {box,sign}=F, band=main?red:frame;
+function portal(F,s,width,part) {
+  const {box,sign}=F, band=frame;
   const w=width+4.8;
-  box(s,1.3,4,w,3.8,main?1.25:.55,band);
+  box(s,1.3,4,w,3.8,.55,band);
   box(s+width/2+1.92,.98,0,.92,3.2,4.1,band,'stone',true);
   box(s,1.34,3.94,w-.6,3,.07,0x663739);
-  for(let i=-4;i<=4;i++)box(s+i*(w-1)/9,2.4,3.9,.22,.22,.05,0xffedbe,'light');
+  for(let i=-4;i<=4;i++)box(s+i*(w-1)/9,2.4,3.9,.22,.22,.05,0xffedbe,'lamp');
   for(const d of [-1,1]){
-    box(s+d*width*.4,-.17,.04,width*.2,.2,3.65,0x71a1b3,'glass',true);
-    for(const scale of [.3,.5])box(s+d*width*scale,-.17,0,.11,.25,3.7,frame);
-    box(s+d*width*.4,-.17,1.3,width*.2,.27,.12,white);
+    part(d,()=>{
+      box(s+d*width*.4,-.17,.04,width*.2,.2,3.65,0x71a1b3,'glass',true);
+      box(s+d*width*.4,-.17,1.3,width*.2,.27,.12,white);
+    },'glass');
+    for(const scale of [.3,.5])box(s+d*width*scale,-.17,0,.11,.25,3.7,frame,'stone',true);
   }
   box(s,-.17,3.65,width,.55,.35,frame);
-  sign(s,3.24,main?4.62:4.28,w-.55,main?1.06:.45,main?'PALÁC PARDUBICE':'PALÁC   /   VSTUP',band,white);
+  sign(s,3.24,4.28,w-.55,.45,'PALÁC   /   VSTUP',band,white);
 }
 
 function sidePanel(F,x,r,isCorner,street) {
@@ -100,40 +104,57 @@ export function exterior(k) {
     const F=strip(k,lo,bottom,side),len=Math.abs(x-u)+Math.abs(z-v);
     const gate=gates.find(g=>g.side===side&&g.u>=lo&&g.u<=Math.max(u,x)&&g.v>=bottom&&g.v<=Math.max(v,z));
     const gap=gate&&(gate.u-lo+gate.v-bottom);
-    function run(l,r){
-      if(r<=l)return;
-      const a=lo+(x===u?0:l),b=bottom+(z===v?0:l);
-      if(a<45)prior(k,strip(k,a,b,side),r-l);
-      else {
-        const corner=side==='S'&&a>=140 || side==='E'&&(b<32||b>=119&&b<147);
-        sidePanel(F,l,r,corner,b<1||side==='E'||side==='W'&&a===118);
+    if(gate===gates[0]){
+      corner(F,0,22.2,gate);
+      mainDoor(F,gate,fittings(k,'gate'+gate.side+'.'+gate.u+'.'+gate.v));
+      stairTower(F,v=>strip(k,0,v,'S'));
+      shopBays(F,26.42,len);
+    }else if(side==='S'&&lo===59){
+      shopBays(F,0,len-11.1);
+      corner(F,len-11.1,len);
+    }else{
+      function run(l,r){
+        if(r<=l)return;
+        const a=lo+(x===u?0:l),b=bottom+(z===v?0:l);
+        if(a<45)prior(k,strip(k,a,b,side),r-l);
+        else {
+          const corner=side==='E'&&(b<32||b>=119&&b<147);
+          sidePanel(F,l,r,corner,b<1||side==='E'||side==='W'&&a===118);
+        }
+      }
+      const splits=[0,len];
+      if(side==='E'&&u===178)splits.push(9);
+      if(gate)splits.push(gap-gate.width/2,gap+gate.width/2);
+      splits.sort((a,b)=>a-b);
+      for(let j=1;j<splits.length;j++){
+        const l=splits[j-1],r=splits[j];
+        if(gate&&l<gap&&r>gap){
+          curtain(F,l,r,4,roof);
+          portal(F,gap,gate.width,fittings(k,'gate'+gate.side+'.'+gate.u+'.'+gate.v));
+        }else run(l,r);
       }
     }
-    const splits=[0,len];
-    if(side==='S'&&lo===59)splits.push(81);
-    if(side==='E'&&u===171&&bottom===0)splits.push(32);
-    if(side==='E'&&u===178)splits.push(9);
-    if(gate)splits.push(gap-gate.width/2,gap+gate.width/2);
-    splits.sort((a,b)=>a-b);
-    for(let j=1;j<splits.length;j++){
-      const l=splits[j-1],r=splits[j];
-      if(gate&&l<gap&&r>gap){
-        curtain(F,l,r,4,roof);
-        portal(F,gap,gate.width,gate===gates[0]);
-      }else run(l,r);
+    // Meet both eaves at a square mitre. The fin continues past the roof.
+    function cornice(l,r){
+      F.box((l+r)/2,.35,roof,r-l,3.7,.32,0xbabdc0);
+      F.box((l+r)/2,.4,roof+.31,r-l,3.9,.13,0x707b85);
     }
-    F.box(len/2,.35,roof,len+1.45,lo<45?1:3.7,.48,lo<45?red:0xbabdc0);
-    F.box(len/2,.4,roof+.46,len+1.6,lo<45?1.1:3.9,.15,0x707b85);
+    if(gate===gates[0]){
+      cornice(-2.35,22.18);
+      cornice(26.47,len+.725);
+    }else if(side==='S'&&lo===59)cornice(-.725,len-1.55);
+    else {
+      F.box(len/2,.35,roof,len+1.45,lo<45?1:3.7,.48,lo<45?red:0xbabdc0);
+      F.box(len/2,.4,roof+.46,len+1.6,lo<45?1.1:3.9,.15,0x707b85);
+    }
   });
   const east=strip(k,171,0,'E');
-  east.box(31,.66,-1.4,3.4,1.6,19.5,0xd4d8de);
-  for(let i=0;i<16;i++)east.box(31,1.48,i*1.12,3.4,.05,.04,0xa2adb4);
   const south=strip(k,0,0,'S');
-  south.box(139,.8,-1.4,3.4,1.7,19.4,0xd9dfe1);
-  for(const [f,x,text,c,w] of [[south,72,'Baťa',0xbd2528,7],[south,87,'dm',0x1e4886,6],
-    [south,104,'KNIHY DOBROVSKÝ',0x2d594d,15],[south,124,'H&M',0xbb1c26,8],
-    [east,48,'DEICHMANN',0x16814f,13],[east,65,'CCC',0x202020,7],[east,91,'CINEMA CITY',0xe66420,15],
-    [east,109,'Dr.Max',0x459738,9],[strip(k,178,0,'E'),169,'INTERSPORT',0x125397,15],
+  for(const [f,x,width,slot] of [
+    [east,36,13,2],[east,49,6.6,3],[east,64,7.3,4],[east,80,10,5],[east,97,5,6],
+    [south,149,5,6],[south,139,4.7,7],[south,119,6.6,3],[south,86,11,2]
+  ])mark(f,x,1.11,8.5,width,1.78,slot);
+  for(const [f,x,text,c,w] of [[strip(k,178,0,'E'),169,'INTERSPORT',0x125397,15],
     [strip(k,126,196,'N'),14,'PALÁC PARDUBICE',0x1862a1,17],[strip(k,126,196,'N'),38,'CINEMA CITY',0xe96019,16]]){
     f.box(x,.37,7.36,w,.42,2.65,0xf2f2ef);
     f.sign(x,.62,8.7,w-.2,2.45,text,0xf2f2ef,c);
@@ -144,7 +165,9 @@ export function exterior(k) {
     for(let j=-2;j<=2;j++)f.box(x+j*2.35,-.3,roof+.82,1.9,.24,.31,0x145599);
   }
   south.sign(4,3.28,4.32,7,.54,'ELEMENT GYMS',0x202125,0xc4ed30);
+  k.solids.plaza?.draw(k);
   for(const {a,b,gate,length,drop} of k.solids.approaches) {
+    if(gate===gates[0])continue;
     const n=Math.ceil(drop/.15);
     for(let i=0;i<n;i++){
       const t=length*(i+.5)/n,w=gate.width+3.2,d=length/n;

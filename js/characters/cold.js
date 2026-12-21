@@ -33,6 +33,7 @@ export function coldStep(state, dt, bits, winter, sheltered, paused) {
 export function indoors(p, w) {
   const { x, z } = p.pos;
   return !!(
+    w.antiStrike?.inside ||
     w.stores?.covered(x, z) ||
     w.airport?.covered(x, z) ||
     w.clubs?.inside(x, z, p.y) ||

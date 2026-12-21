@@ -1,4 +1,5 @@
 import { clamp,ease,wrap } from './motion.js';
+import { MAX_POOL_STEP } from '../pools/level.js';
 
 const tau=2*Math.PI;
 const smooth=k=>k*k*(3-2*k);
@@ -60,13 +61,13 @@ export function stand(p,x,z,y) {
 
 // Look beyond the water edge for solid footing, then ask normal collision
 // to validate the landing. No warping through a building or onto a bridge.
-export function landing(waters,x,z,h,level,reach=1.1) {
+export function landing(waters,x,z,h,level,reach=1.1,fromPool=false) {
   for(const off of [0,.28,-.28,.6,-.6]) {
     const point=forward({x,z},h+off,reach);
     if(waters.at(point.x,point.z) || !waters.world.terrain.ready(point.x,point.z)) continue;
     const ground=waters.world.terrain.heightAt(point.x,point.z);
     const y=waters.world.supportY(point.x,point.z,ground+.45);
-    if(y<level-.85 || y>level+4.5) continue;
+    if(y<level-(fromPool?MAX_POOL_STEP+.65:.85) || y>level+4.5) continue;
     const q={...point};
     waters.world.collide(q,.38,{interior:true,yLo:y+.19,yHi:y+1.58,aboveY:y+.3});
     if (Math.hypot(q.x-point.x,q.z-point.z)>.32 || waters.at(q.x,q.z)) continue;
@@ -132,7 +133,7 @@ export function swimStep(a,p,input,yaw,dt,t,waters,fx,boats) {
   if(waters.clear(x,z,a.w,.23) && !blockedByBoat(boats,x,z)) {
     pos.x=x; pos.z=z;
   } else if (m && !waters.at(x,z)) {
-    const to=landing(waters,x,z,Math.atan2(-dx,-dz),a.level);
+    const to=landing(waters,x,z,Math.atan2(-dx,-dz),a.level,1.1,a.w.pool);
     if(to && !blockedByBoat(boats,to.x,to.z)) {
       a.climb={...pos,y:p.y,to,k:0,duration:.64+Math.max(0,to.y-a.level)*.29};
       return true;

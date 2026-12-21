@@ -14,7 +14,7 @@
 
 import { LGG_ENTRANCE } from './flight-lgg.js';
 import { COUNTRIES } from './country-packs.js';
-import { CAR_KINDS } from './vehicles.js';
+import { spawnKinds } from './spawn-space.js';
 import { ARMS } from './armory.js';
 import { DEV_QUICK, DEV_MONEY_WHY, parseDevAmount, quickLabel } from './devmoney.js';
 import { kc } from './prices.js';
@@ -298,7 +298,7 @@ function mountMoney(actions, host) {
 /**
  * actions: {
  *   teleport(place) — place is one of DEV_PLACES
- *   spawnCar(kind)  — kind is a CAR_KINDS entry
+ *   spawnCar(kind, title) starts placement and returns whether it opened
  *   pose()          — { x, y, z, lat, lon, headingDeg, pitchDeg, tile, chunk,
  *                       ride, place } for the readout
  *   addMoney(n)     : earn n whole koruna; → the new balance, or null when
@@ -342,7 +342,7 @@ export function initDevMode(actions) {
       grid.appendChild(b);
     }
 
-    // car spawner: pick a kind, drop it on the road in front of you
+    // Choose a model here, then position it on the street.
     const row = document.createElement('div');
     row.className = 'atc-dev-row';
     const sel = document.createElement('select');
@@ -350,7 +350,7 @@ export function initDevMode(actions) {
     // The flying machines ride the same dropdown: they are vehicles you walk up
     // to and press E on, exactly like a car, so a separate control would be a
     // second way to say one thing.
-    for (const k of [...CAR_KINDS, 'roadster', 'heli', 'gripen']) {
+    for (const k of spawnKinds) {
       const o = document.createElement('option');
       o.value = k;
       o.textContent = KIND_LABEL[k] ?? k;
@@ -360,7 +360,11 @@ export function initDevMode(actions) {
     spawn.type = 'button';
     spawn.className = 'atc-dev-btn';
     spawn.textContent = 'Spawnout';
-    spawn.addEventListener('click', () => actions.spawnCar?.(sel.value));
+    spawn.title = 'Zobrazit náhled umístění';
+    spawn.addEventListener('click', () => {
+      if (actions.spawnCar?.(sel.value, sel.selectedOptions[0].textContent))
+        window.dispatchEvent(new Event('atc:close-settings'));
+    });
     row.append(sel, spawn);
     grid.appendChild(row);
 

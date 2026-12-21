@@ -1,4 +1,4 @@
-import { ARMS } from './armory.js';
+import { ARMS, validGun } from './armory.js';
 import { Line3, Vector3 } from '../libs/three.module.js';
 import { segment, trace } from './foot-trace.js';
 import { nowMs } from './worldclock.js';
@@ -78,11 +78,11 @@ export class RoomPvp {
     }
   }
 
-  attach(ev,hit,origin) {
+  attach(ev,hit,origin,hits=1) {
     const r = hit.object.peer, time = Math.round(this.clock()), id = ++this.sequence;
     ev.pvp = {id,time,world:this.net.net.code,joined:this.net.net.joined,
       target:r.uid,entered:r.state.joined,sample:r.state.pvp,zone:hit.kind,
-      origin:[origin.x,origin.y,origin.z]};
+      origin:[origin.x,origin.y,origin.z],...(hits>1 ? {hits} : {})};
     this.pending.set(id,{r,time,hit});
   }
 
@@ -95,7 +95,8 @@ export class RoomPvp {
         ev.from===net.uid || !here(s) || !here(ev) ||
         p.world!==net.net.code || !Number.isSafeInteger(p.joined) || p.joined!==s.joined ||
         !fresh(p.time,now) || !fresh(s.pvp,p.time) || !fresh(p.sample,p.time) ||
-        !Number.isSafeInteger(p.id) || p.id<1 || ![1,2].includes(ev.slot) ||
+        !Number.isSafeInteger(p.id) || p.id<1 || !validGun(ev.slot) || ARMS[ev.slot].rocket ||
+        !Number.isInteger(p.hits??1) || (p.hits??1)<1 || (p.hits??1)>(ARMS[ev.slot].pellets??1) ||
         !Array.isArray(s.gun) || s.gun[0]!==ev.slot || s.veh || ev.mat ||
         !['body','head'].includes(p.zone) || !vector(p.origin) || !vector(ev.start) || !vector(ev.end)) return false;
     const last = this.seen.get(r);
@@ -114,7 +115,7 @@ export class RoomPvp {
     let cars = foot.cars();
     if (player.inCar && !cars.includes(player.inCar)) cars = [...cars,player.inCar];
     if (trace(foot.world,start,dir,length-.002,cars)) return false;
-    vitals.damage(p.zone==='head' ? vitals.hpMax() : gun.damage,'postřelení');
+    vitals.damage(p.zone==='head' ? vitals.hpMax() : gun.damage*(p.hits??1),'postřelení');
     net.net.sendEvent({type:'pvp-hit',id:p.id,joined:p.joined,down:vitals.down()},ev.from);
     return true;
   }

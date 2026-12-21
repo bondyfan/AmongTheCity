@@ -217,6 +217,13 @@ export class Trees {
     const relocated = Math.hypot(ex-this._at.x,ez-this._at.y)>this.radius*2;
     const stride = this.landscape && this.rNow < this.radius ? 1.4 : MOVE;
     this._age += dt; this._shadeAge += dt;
+    if (this.treeCuts !== this.world.treeCuts) {
+      // One removed instance and one buffer version increment can cancel
+      // in the pool signature. Refresh even when the camera is stationary.
+      this.treeCuts = this.world.treeCuts;
+      this._sig = this._shadeSig = null;
+      this._age = this._shadeAge = 1;
+    }
     if (high) {
       this.lindens.length = 0;
       if (this.count) { for (const p of this.pools.values()) if (p) { p.count = 0; p.visible = false; } this.count = 0; }

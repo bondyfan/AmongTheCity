@@ -3,6 +3,7 @@ import { flight } from './vertical.js';
 import { square,drum,railings,roofLights,skylight,returns,lounge } from './atria.js';
 import { parking } from './garage-plan.js';
 import { fitGarage } from './garage.js';
+import { fittings } from './fittings.js';
 
 const cream=0xf5efe4, metal=0x5c656b, light=0xfff7dc, ink=0x253345;
 const slabs=[[0,0,45,9],[45,2,59,9],[59,0,171,9],[-9,9,171,51],[-9,51,59,54],
@@ -48,15 +49,19 @@ export function deck(k,level) {
 const whiteMetal=0xf5f7f8;
 
 function seating(k,u,v,y) {
-  k.box(u,v,y,.16,.16,.72,metal,'in',true);
-  k.box(u,v,y+.72,1.15,.84,.09,0xb78050,'in',true);
-  for(const side of [-1,1]){
+  const part=fittings(k,'dining'+Math.round(y/H)+'.'+u+'.'+v);
+  part('table',()=>{
+    k.box(u,v,y,.16,.16,.72,metal,'in',true);
+    k.box(u,v,y+.72,1.15,.84,.09,0xb78050,'in',true);
+  });
+  for(const side of [-1,1])part('chair'+side,()=>{
     k.box(u,v+side*.92,y,.44,.44,.47,0x8c644a,'in',true);
     k.box(u,v+side*1.1,y+.42,.48,.1,.56,0xa55535,'in',true);
-  }
+  });
 }
 export function hall(k,n) {
   const y=n*H;
+  const part=fittings(k,'hall'+n);
   deck(k,n);
   const wall=(x,z,w,d,c=cream)=>k.box(x,z,y,w,d,H-.46,c,'in',true);
   function board(u,v,side,text,w=6,reverse) {
@@ -81,9 +86,11 @@ export function hall(k,n) {
   returns(k,n);
   if(!n) {
     for(const [u,v,name,col] of [[168,139.5,'Air Bank',0x69a332],[79.6,21,'Fio banka',0x126b56],[140,121,'Fio banka',0x126b56]]) {
-      k.box(u,v,y,1.2,.72,2.1,col,'in',true);
-      k.box(u,v+.4,y+.94,.75,.13,.61,ink);
-      k.sign(u,v+.41,y+1.85,'N',1.18,.38,name,col);
+      part('atm'+u,()=>{
+        k.box(u,v,y,1.2,.72,2.1,col,'in',true);
+        k.box(u,v+.4,y+.94,.75,.13,.61,ink);
+        k.sign(u,v+.41,y+1.85,'N',1.18,.38,name,col);
+      });
     }
     k.box(172,28,-1.7,.83,1.38,2.83,0x69a332,'stone',true);
     k.box(172.45,28,-.08,.14,.82,.59,ink);
@@ -141,9 +148,13 @@ export function hall(k,n) {
     if(!openAt(n+1,u,v)&&!openAt(n,u,v))k.box(u,v,y+4.67,2.9,.26,.065,light,'lamp');
   const benches=[[[53,35],[138,125],[159,142]],[[79,20],[100,20],[143.1,46],[143.1,72],[143.1,106]],[[136,60],[156,82]]];
   for(const [u,v] of benches[n]) {
-    k.box(u,v,y,.69,2.4,.44,0x965c38,'in',true);
-    k.box(u,v,y+.43,.8,2.5,.09,0xcf945b);
-    k.box(u,v+1.65,y,.74,.74,.72,cream,'in',true);
-    for(let j=0;j<3;j++)k.box(u+.15*(j-1),v+1.65,y+.7,.35,.47,1.05-.35*Math.abs(j-1),j===1?0x4e7535:0x719f46);
+    part('bench'+u+'.'+v,()=>{
+      k.box(u,v,y,.69,2.4,.44,0x965c38,'in',true);
+      k.box(u,v,y+.43,.8,2.5,.09,0xcf945b);
+    });
+    part('planter'+u+'.'+v,()=>{
+      k.box(u,v+1.65,y,.74,.74,.72,cream,'in',true);
+      for(let j=0;j<3;j++)k.box(u+.15*(j-1),v+1.65,y+.7,.35,.47,1.05-.35*Math.abs(j-1),j===1?0x4e7535:0x719f46);
+    });
   }
 }

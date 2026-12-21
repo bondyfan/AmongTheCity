@@ -4,6 +4,7 @@ import { climate } from './climate.js';
 import { GardenContacts } from './brozanska-ultra/contacts.js';
 import { gardenHouse, gardenPlan } from './garden-plan.js';
 import { gardenMesh } from './garden-mesh.js';
+import { FenceBreaks } from './fence-breaks.js';
 
 // Independent of shell streaming: the economy preset has doors, but no
 // full models until a player approaches them. All tiers use the same plan.
@@ -20,6 +21,7 @@ export class GardenStream {
   constructor(world,region) {
     this.world = world;
     this.region = region;
+    this.fences = new FenceBreaks(world);
   }
 
   foliage = () => this.leafKit ??= {
@@ -57,7 +59,8 @@ export class GardenStream {
     this.queue.reverse();
   }
 
-  step(focus) {
+  step(focus,dt) {
+    this.fences.step(dt,focus);
     // A warp can precede the next quarter-second neighbourhood scan.
     if (focus && Math.hypot(focus.x-this.x,focus.z-this.z) > 60) {
       this.queue.length = 0;
@@ -93,10 +96,15 @@ export class GardenStream {
         if (evict !== undefined) this.drop(evict);
         // Detail changes do not move any post or blade of grass.
         if (old) {
+          const visible = !!old.remove;
+          if (visible) this.unmountFence(old);
           this.releaseMesh(old);
           this.range(item);
           item.remove = old.remove;
-          if (item.remove) this.world.scene.add(item.mesh);
+          if (visible) {
+            this.mountFence(item);
+            this.world.scene.add(item.mesh);
+          }
         } else if (!this.manual.has(id)) this.attach(item);
         this.live.set(id,item);
         break;
@@ -117,16 +125,35 @@ export class GardenStream {
     mesh.geometry.setDrawRange(start,end-start);
   }
 
+  mountFence(item) {
+    const {parts,f,high}=item;
+    this.fences.mount(f._id,parts,item);
+    for (const piece of parts) if (!piece.broken) this.mountPiece(piece,high);
+  }
+
+  mountPiece(piece,high) {
+    const {a,b,kind} = piece;
+    const lo = Math.min(a.y,b.y)-.19, hi = Math.max(a.y,b.y)+high+.13;
+    if (kind === 'pier') piece.clear = this.contacts.disc(a.x,a.z,.108,lo,hi);
+    else if (kind === 'gate') {
+      const wall = this.contacts.segment(a.x,a.z,b.x,b.z,.047,a.y+.15,a.y+high,false);
+      const tip = this.contacts.disc(b.x,b.z,.047,a.y+.15,a.y+high);
+      piece.clear = () => { wall(); tip(); };
+    } else piece.clear = this.contacts.segment(a.x,a.z,b.x,b.z,.108,lo,hi,false);
+  }
+
+  unmountFence({parts,f}) {
+    this.fences.unmount(f._id,parts);
+    for (const p of parts) {
+      p.clear?.();
+      p.clear = null;
+    }
+  }
+
   attach(item) {
-    const {mesh,plan,high} = item;
-    const remove = item.remove = [], posts = new Set();
-    for (const [a,b] of plan.sections) {
-      remove.push(this.contacts.segment(a.x,a.z,b.x,b.z,.108,Math.min(a.y,b.y)-.19,Math.max(a.y,b.y)+high+.13,posts));
-    }
-    if (plan.gate) {
-      const [a,b] = plan.gate;
-      remove.push(this.contacts.segment(a.x,a.z,b.x,b.z,.047,a.y+.15,a.y+high,posts));
-    }
+    const {mesh,plan} = item;
+    const remove = item.remove = [];
+    this.mountFence(item);
     if (plan.path.length) {
       const path = plan.path, vector = p=>[p.x,p.y,p.z];
       const [a,,b] = path[0].map(vector), [d,,c] = path.at(-1).map(vector);
@@ -141,6 +168,7 @@ export class GardenStream {
   detach(item) {
     if (!item.remove) return;
     item.mesh.removeFromParent();
+    this.unmountFence(item);
     for (const remove of item.remove) remove();
     item.remove = null;
     if (item.plan.path.length && (this.ranks.get(item.f._id) ?? 0)<40) this.revision++;
@@ -183,6 +211,7 @@ export class GardenStream {
     this.ranks?.clear();
     this.manual.clear();
     this.paved.clear();
+    this.fences.dispose();
     this.material.dispose();
     this.leafKit?.shapes.near.dispose();
     this.leafKit?.shapes.distant.dispose();

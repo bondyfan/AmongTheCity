@@ -1,7 +1,7 @@
 // ---- the HUD disc: crisp tiles, a turning map, the route ahead ------------------
 // Frank, 25 Nov 2026: "Minimapa je teďka taková rozmazaná, hnusná." The disc
 // is now painted per chunk cell at its real resolution (js/maptiles.js),
-// turns with the camera, zooms with speed and draws the route still ahead.
+// turns with the camera and shares its tiles with the in-car navigator.
 import test from 'node:test';
 import assert from 'node:assert';
 
@@ -182,7 +182,7 @@ test('lane offsets ride along the route, one per point', () => {
 });
 
 // ---- the whole disc, headless -------------------------------------------------------
-test('the disc draws tiles, the route ahead and the turn arrow without throwing', () => {
+test('only the vehicle display paints the route and turn on the shared tiles', () => {
   const roads = [
     { d: 1, t: 'secondary', w: 10, n: 'Hlavní', p: [[0, 0], [0, -300]] },
     { d: 1, t: 'residential', w: 7, n: 'Boční', p: [[0, -150], [200, -150]] },
@@ -193,6 +193,7 @@ test('the disc draws tiles, the route ahead and the turn arrow without throwing'
   const mm = new Minimap(canvas, city);
   const route = [[0, 0], [0, -150], [200, -150]];
   const cum = new Float64Array([0, 150, 350]);
+  mm.setWaypoint({x:200, z:-150});
   mm.setRoute({ route, routeCum: cum, routeS: 70, routeI: 0, nextTurn: { dist: 80, dir: 'right' } });
   for (let i = 0; i < 30; i++) mm.update(0, -70, 0, [{ x: 5, z: -90 }], null, { body: 0, speed: 14 });
   assert.ok(mm.tiles.tiles.size > 0, 'tiles were painted');
@@ -204,16 +205,25 @@ test('the disc draws tiles, the route ahead and the turn arrow without throwing'
   const copiesAfter = mm.win.copies;
   mm.update(0, -71, 0.2, [], null, { body: 0, speed: 14 });
   assert.equal(mm.win.copies, copiesAfter, 'a metre and a turn later nothing is copied again');
-  // the route: glow, edge, blue, core; then the white arrow
-  const strokes = log.filter((e) => e[0] === 'stroke').map((e) => e[1]);
-  assert.ok(strokes.includes('#2f8cff'), 'the route blue was stroked');
-  // (only the turn arrow's shaft is STROKED white; the player arrow is filled)
-  assert.ok(strokes.includes('#ffffff'), 'the turn arrow was drawn');
+  const strokes = () => log.filter(e => e[0] === 'stroke').map(e => e[1]);
+  assert.ok(!strokes().includes('#2f8cff'), 'no blue road on the HUD');
+  assert.ok(log.some(e => e[0] === 'fill' && e[3] === '#ffd21a'), 'the selected bearing stays on the HUD');
+  const chart = { width: 300, height: 224, getContext: () => recCtx(log) };
+  log.length = 0;
+  assert.ok(mm.drawDashboard(chart, { x: 0, z: -70, heading: 0 }));
+  assert.ok(strokes().includes('#2f8cff'), 'the road is blue on the dashboard');
+  assert.ok(strokes().includes('#ffffff'), 'the turn arrow is drawn');
+  assert.deepEqual(log.find(e => e[0] === 'translate')[4], [150, 172]);
+  assert.equal(log.find(e => e[0] === 'rotate')[4][0], 0, 'vehicle heading is independent of the camera');
+  mm.setWaypoint(null);
+  log.length = 0;
+  mm.drawDashboard(chart, { x: 0, z: -70, heading: 0 });
+  assert.ok(!strokes().includes('#2f8cff'), 'a cleared pin immediately hides the old route');
   // backing store follows CSS size × DPR (no window here: DPR 1, size 220)
   assert.equal(canvas.width, 220);
 });
 
-test('nothing of the route behind the car reaches the disc', () => {
+test('nothing of the route behind the car reaches the dashboard', () => {
   const city = cityOf([]);
   const log = [];
   const canvas = { width: 200, height: 200, getContext: () => recCtx(log) };
@@ -223,10 +233,13 @@ test('nothing of the route behind the car reaches the disc', () => {
   mm.setRoute({ route, routeCum: new Float64Array([0, 400]), routeS: 100, routeI: 0, nextTurn: null });
   log.length = 0;
   mm.update(0, -100, 0, [], null, null);
-  // heading 0 = north up, so the car sits at the centre and "behind" is BELOW it
+  mm.setWaypoint({x:0, z:-400});
+  log.length = 0;
+  mm.drawDashboard({ width: 300, height: 224, getContext: () => recCtx(log) },
+    { x: 0, z: -100, heading: 0 });
   const pts = log.filter((e) => e[0] === 'moveTo' || e[0] === 'lineTo').map((e) => e[4]);
-  const cy = 100;
-  const routePts = pts.filter((p) => Math.abs(p[0] - 100) < 0.01);   // on the route's screen column
+  const cy = 172;
+  const routePts = pts.filter((p) => Math.abs(p[0] - 150) < 0.01);   // on the route's screen column
   assert.ok(routePts.length > 0);
   for (const p of routePts) assert.ok(p[1] <= cy + 0.01, `a route point at y ${p[1]} is behind the car`);
 });

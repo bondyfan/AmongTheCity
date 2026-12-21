@@ -41,7 +41,9 @@ function portrait(o, d, row, eye) {
 }
 
 export function hasTrafficDriver(car) {
-  return !!car.ai && car.ai.car===car && !car.ai.stolen && !car.seats?.[0] &&
+  const owner = car.ai ?? car.pursuit;
+  return !!owner && owner.car===car && !owner.stolen && !owner.dead &&
+    !owner.free && !car.armourModel && !car.seats?.[0] &&
     !car.owned && !car.story && !car.rescue && !car.proxy && !car.ghost &&
     !car.driver?.dead && car.mesh?.userData?.carState?.driver===undefined;
 }
@@ -50,7 +52,7 @@ export function hasTrafficDriver(car) {
 // confirmed hit needs a persistent actor for health, witnesses and the HUD.
 export function driverOf(car) {
   return car.driver ?? {
-    car, mesh:car.mesh, pid:car.ai.seed, hp:100, dead:false,
+    car, mesh:car.mesh, pid:(car.ai ?? car.pursuit).seed, hp:100, dead:false,
     get x() { return car.x; }, get z() { return car.z; },
   };
 }
@@ -73,5 +75,5 @@ export function traceDriver(car, origin, direction, entry, limit, eye = origin) 
   camera.z -= u.uCabB.value.w + BACK - AHEAD;
   const hit = row < 0 ? plain(o,d,seat.z) : portrait(o,d,row,camera);
   if (hit && hit.distance > entry && hit.distance <= limit)
-    return { ...hit, object:driverOf(car), source:car.ai.driverSource };
+    return { ...hit, object:driverOf(car), source:(car.ai ?? car.pursuit).driverSource };
 }

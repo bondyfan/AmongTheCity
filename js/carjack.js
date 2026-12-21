@@ -27,7 +27,7 @@ import { startFall, carBlow } from './npc-impact.js';
 // own ragdolls: nothing here is on the wire.
 
 import { makeCitizen } from './citizen.js';
-import { stockDriverOf } from './cardoor.js';
+import { stockDriverOf, takeFallenDriver } from './cardoor.js';
 import { whoIs } from './characters/seated.js';
 import { PLAYER_SCALE, CHUNK, WALK, INTERIOR } from './config.js';
 import { launchBody, stepBody, feetFor } from './ejection.js';
@@ -77,6 +77,7 @@ export class Carjack {
    * seat: where they sat, in the car's frame. Returns the record.
    */
   throwOut(car, side, seat) {
+    if (car.driver?.dead) return;
     while (this.out.length >= MAX) this._drop(0);
     const body = car._victim ?? this.makeBody(car);
     car._victim = null;
@@ -108,7 +109,7 @@ export class Carjack {
    * The body rides the car's own body group and is the one throwOut() throws.
    */
   seat(car, seat) {
-    if (car._victim || !car.mesh) return;
+    if (car.driver?.dead || car._victim || !car.mesh) return;
     const body = this.makeBody(car);
     body.group.scale.setScalar(PLAYER_SCALE);
     (car.mesh.userData?.body ?? car.mesh).add(body.group);
@@ -116,6 +117,28 @@ export class Carjack {
     body.group.rotation.set(0, 0, 0);
     body.sitPose?.(1);
     car._victim = body;
+  }
+
+  // Only on a deliberate takeover. Keep the actual seated body and its
+  // pose. Never create a live victim, voice, witness or second crime.
+  removeFallen(car) {
+    if (!car.driver?.dead) return;
+    const pid = car.driver.pid;
+    const body = takeFallenDriver(car);
+    car.driver = null;
+    if (!body) return;
+    while (this.out.length >= MAX) this._drop(0);
+    const side = car._door?.spec?.side ?? -1, h = car.heading;
+    const dx = side * Math.cos(h), dz = -side * Math.sin(h);
+    const x = car.x + dx * (car.wid / 2 + .25), z = car.z + dz * (car.wid / 2 + .25);
+    const y = car.y ?? 0;
+    this.scene?.add(body.group);
+    body.group.position.set(x,y+.48-SIT_DROP,z);
+    body.group.rotation.set(0,h,0);
+    const r = {body,mesh:body.group,x,y,z,heading:h,pid};
+    this._kill(r, {vx:dx,vy:0,vz:dz});
+    this.out.push(r);
+    return r;
   }
 
   /**

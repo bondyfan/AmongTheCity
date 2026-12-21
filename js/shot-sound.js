@@ -1,4 +1,6 @@
-import { audioGraph, bulletHitAt, gunshotAt, handCue, spatialCue, warmSounds } from './audio.js';
+import { cityAcoustics, spaceAt } from './shot-space.js';
+import { soundId } from './armory.js';
+import { listenerPoint, audioGraph, bulletHitAt, gunshotAt, handCue, spatialCue, warmSounds } from './audio.js';
 
 const impacts = {
   glass: ['glass_break', .24, 1.24], metal: ['hit_metal', .53, 1],
@@ -10,32 +12,52 @@ const impacts = {
 const mix = { p12: {out:.95, in:.74, ready:.92}, s30: {out:.75, in:.95, ready:.56} };
 const jitter = () => .96 + Math.random()*.08;
 
+const report = g => g.rocket ? 'rocket_launch' : 'atc_'+soundId(g);
+const mechanism = g => g.key===2 ? 'p12' : 's30';
+
 export class WeaponSounds {
+  constructor(world) { this.world=world; }
+
   draw(gun) {
-    const id = gun.label.toLowerCase();
-    warmSounds([id+'_fire', id+'_out', id+'_in', id+'_ready', 'hit_flat', 'tyre_leak',
+    const id = mechanism(gun);
+    warmSounds([report(gun), id+'_out', id+'_in', id+'_ready', 'hit_flat', 'tyre_leak',
       ...new Set(Object.values(impacts).map(v => v[0]))]);
-    if (gun.auto) warmSounds(['s30_cycle']);
   }
 
   mechanism(stage, gun) {
     this.stop?.();
     this.stop = null;
     if (stage === 'cancel') return;
-    const id = gun.label.toLowerCase();
-    this.stop = handCue(id+'_'+stage, mix[id][stage], stage === 'ready' && !gun.auto ? 1.15 : jitter(),
-      () => actionSound(stage));
+    const id = mechanism(gun);
+    if (stage==='cycle') stage='ready';
+    const rate = gun.rocket ? .66 : gun.bolt ? .81 : gun.pump ? .95 : gun.key===2 ? 1.12 : gun.key===3 ? 1.06 : .9;
+    this.stop = handCue(id+'_'+stage, mix[id][stage], rate*jitter(), () => actionSound(stage));
   }
 
-  fire(gun, {x,y,z}, inside, remote=false) {
-    // One source per spent round. The bolt-heavy take breaks up long bursts.
-    const cycle = gun.auto && (this.alt = !this.alt);
-    const name = gun.auto ? (cycle ? 's30_cycle' : 's30_fire') : 'p12_fire';
-    const level = gun.auto ? (cycle ? .90 : .61) : .68;
-    const rate = jitter();
-    spatialCue(name, level, rate, x,z, 12,420, () => gunshotAt(x,z,level,!remote), true,y);
-    // Early wall reflection. The street reverb and air loss are in spatialCue.
-    if (inside && !remote) handCue(name, level*.19, rate*.93, null, .041);
+  arena(gun,dx,dy,dz,origin,cover,yaw=0) {
+    const space=spaceAt(origin,cover,true,true);
+    space.arena=true;
+    const c=Math.cos(yaw),s=Math.sin(yaw);
+    for (const tap of space.taps) {
+      const {x,y,z}=tap.dir;
+      const offset=listenerPoint(c*x-s*z,y,s*x+c*z), ear=listenerPoint(0,0,0);
+      tap.dir={x:offset.x-ear.x,y,z:offset.z-ear.z};
+    }
+    this.fire(gun,listenerPoint(dx,dy,dz),true,!!(dx || dy || dz),space);
+  }
+
+  cannon(x,y,z) {
+    if (!audioGraph()) return;
+    spatialCue('explosion_big',1.22,.84,x,z,19,450,()=>gunshotAt(x,z,1.15,false),
+      true,y,cityAcoustics(this.world,{x,y,z}));
+  }
+
+  fire(gun, {x,y,z}, inside, remote=false, space) {
+    const name=report(gun), rate=.978+Math.random()*.044;
+    const level=gun.rocket || gun.bolt ? .97 : gun.auto ? .65 : .8;
+    if (!audioGraph()) return;
+    space ??= cityAcoustics(this.world,{x,y,z},inside);
+    spatialCue(name,level,rate,x,z,12,420,() => gunshotAt(x,z,level,!remote),true,y,space);
   }
 }
 

@@ -142,13 +142,14 @@ body { font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif; user-sele
 /* The HUD disc is two layers in the same box (js/minimap.js). #minimap-map,
    injected under the canvas, holds the map picture that the compositor moves,
    turns and zooms with a CSS transform; #minimap is the transparent canvas on
-   top with the route, traffic, names and the arrow. The canvas backing store
+   top with traffic, names and the direction arrow. The canvas backing store
    follows this CSS size times the device pixel ratio, so the size MUST be set
    here: without it the canvas would take its pixel size as its CSS size and
    double on a Retina screen. */
+:root { --radar-size: 220px; }
 #minimap, #minimap-map {
   position: absolute; left: 16px; bottom: 16px; border-radius: 50%;
-  width: 220px; height: 220px;
+  width: var(--radar-size); height: var(--radar-size);
 }
 #minimap { background: transparent; }
 #minimap-map {
@@ -180,29 +181,13 @@ body { font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif; user-sele
 
 @media (max-width: 760px) {
   #controls-hint { display: none; }
-  #minimap, #minimap-map { width: 150px; height: 150px; }
+  :root { --radar-size: 150px; }
   /* a phone frame is half the width — a 21px name plus a tracked-out subtitle
      would run into the middle of the screen */
   #car-name .cn-name { font-size: 17px; }
   #car-name .cn-sub { font-size: 10px; letter-spacing: 1.1px; }
 }
 
-
-/* ---- waypoint compass (world map marker) ---- */
-#waypoint-hud {
-  position: fixed; left: 50%; top: 12px; transform: translateX(-50%);
-  display: flex; flex-direction: column; align-items: center; gap: 2px;
-  pointer-events: none; z-index: 12;
-  font: 600 13px/1 system-ui, sans-serif; color: #e8eef6;
-  text-shadow: 0 1px 3px rgba(0,0,0,.85);
-}
-#waypoint-hud .wp-arrow {
-  font-size: 26px; line-height: 1; color: #ffd166;
-  /* the arrow glyph points right, so −90° puts 0 rad at "straight ahead" */
-  transform: rotate(calc(var(--wp-rot, 0deg) - 90deg));
-  filter: drop-shadow(0 1px 3px rgba(0,0,0,.9));
-}
-#waypoint-hud.hidden { display: none; }
 
 /* ---- trip readout: time left, then the distance BY ROAD ----
    Bottom centre is the one strip of HUD nothing else claims — the minimap owns
@@ -255,7 +240,7 @@ html, body { overscroll-behavior: none; touch-action: none; }
 
 /* ---- where am I: town + street, bottom-left above the minimap ---- */
 #place-hud {
-  position: fixed; left: 14px; bottom: 210px; z-index: 12; pointer-events: none;
+  position: fixed; left: 16px; bottom: calc(var(--radar-size) + 22px); z-index: 12; pointer-events: none;
   display: flex; flex-direction: column; gap: 1px;
   text-shadow: 0 1px 4px rgba(0,0,0,.9);
 }
@@ -1604,3 +1589,27 @@ html, body { overscroll-behavior: none; touch-action: none; }
   .bt-card .fit-tabs button,.bt-card .fit-piece,.bt-turn button,.bt-card .fit-buy {padding:6px;font-size:12px}
   .bt-card h2,.bt-help {display:none}
 }
+
+/* Live vehicle placement. Keep the centre of the street clear for the model. */
+#spawn-tools {
+  position: fixed; top: max(14px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+  z-index: 45; background: rgba(10,18,26,.93); color: #fff; padding: 11px 14px;
+  border: 1px solid #ffffff30; border-radius: 16px; box-shadow: 0 6px 24px #0005;
+  font: 600 14px/1.35 system-ui, sans-serif; pointer-events: auto;
+  width: min(390px, calc(100vw - 24px)); box-sizing: border-box;
+}
+#spawn-tools > div { display: flex; gap: 5px; align-items: center; justify-content: space-between; }
+#spawn-tools [role=status] { color: #60efb3; font-size: 13px; text-align: right; }
+#spawn-tools[data-blocked="1"] [role=status] { color: #ff8994; }
+#spawn-tools .spawn-controls { margin: 9px 0 7px; }
+#spawn-tools button {
+  border-radius: 9px; border: 1px solid #ffffff20; background: #ffffff12; color: white;
+  padding: 0; min-width: 32px; height: 36px; font: 600 18px system-ui; cursor: pointer;
+}
+#spawn-tools button:hover { background: #ffffff28; }
+#spawn-tools [data-key=Enter] { flex: 1; background: #56e8ac; color: #092d23; font-size: 14px; }
+#spawn-tools [data-key=Enter]:disabled { background: #ffffff10; color: #abb3bd; cursor: default; }
+#spawn-tools kbd { font: 600 11px system-ui; opacity: .8; }
+#spawn-tools small { display: block; color: #ccd5dc; font-weight: 500; text-align: center; }
+#spawn-tools .spawn-distance { min-width: 36px; text-align: center; font-variant-numeric: tabular-nums; }
+@media (max-width: 390px) { #spawn-tools kbd { display: none; } }

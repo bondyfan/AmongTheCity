@@ -8,9 +8,12 @@ import {RoomChanges} from '../js/room-changes.js';
 import {StreetRoom,readStreet,streetFrame} from '../js/streetroom.js';
 
 register(new URL('./three-alias.mjs',import.meta.url));
-const {Vector3,Scene}=await import('three');
+const {Vector3,Scene,Group}=await import('three');
 const {Vehicles,cabinGlass,CAR_KINDS,setCarLod}=await import('../js/vehicles.js');
-const {Traffic}=await import('../js/traffic.js');
+const {Traffic,pedalTrapped}=await import('../js/traffic.js');
+const {Police}=await import('../js/police.js');
+const {Carjack}=await import('../js/carjack.js');
+const {updateFallenDrivers}=await import('../js/characters/fallen-driver.js');
 const {setDriver}=await import('../js/cardoor.js');
 const {RoomCars}=await import('../js/room-cars.js');
 const {setBaker}=await import('../js/characters/seatrows.js');
@@ -60,7 +63,7 @@ function target(t) {
   return c;
 }
 
-test('the moving hull keeps its cabin, the bullet tests the seat and an uncrewed car rolls to a stop',()=>{
+test('the moving hull keeps its cabin, the driver slumps and the car rolls to a stop',()=>{
   const {traffic:t,tick}=street();
   const c=target(t),{x,y}=seat(c);
   const front=()=>aim(c,x,y+.70);
@@ -86,8 +89,15 @@ test('the moving hull keeps its cabin, the bullet tests the seat and an uncrewed
   assert.equal(c.driver.hp,0);
   assert.deepEqual(crimes,['postreleni','zabiti']);
   assert.ok(c.ai.wreck && c.ai.ghost);
-  assert.equal(st.driver,null);
-  assert.equal(st.far.material.userData.glassU.uCabD.value.w,0);
+  assert.equal(st.driver,c.driver);
+  assert.equal(st.fallen.dKey,st.born.dKey);
+  assert.equal(st.fallen.pose.x,0);
+  const camera={position:c.mesh.position};
+  updateFallenDrivers(.3,camera);
+  assert.ok(st.fallen.pose.x>0 && st.fallen.pose.x<1);
+  updateFallenDrivers(.6,camera);
+  assert.equal(st.fallen.pose.x,1);
+  assert.equal(st.far.material.userData.glassU.uCabD.value.w,3);
   assert.equal(front().kind,'car');
   const p=c.ai, z0=c.z, x0=c.x;
   for(let i=0;i<120;i++) t._drive(p,1/30,t.now());
@@ -96,7 +106,117 @@ test('the moving hull keeps its cabin, the bullet tests the seat and an uncrewed
   assert.ok(t.cars.has(c));
   t.steal(c);
   assert.ok(!c.ai && !c._driverIn);
+  const scene=new Scene();
+  const jack=new Carjack({scene,makeBody:()=>assert.fail('never replace the dead driver')});
+  jack.seat(c,{});
+  jack.throwOut(c,-1,{});
+  assert.equal(jack.out.length,0);
+  assert.equal(st.fallen.dKey,st.born.dKey);
+  const pid=c.driver.pid;
+  const sitting=st.fallen.body={group:new Group()};
+  const r=jack.removeFallen(c);
+  assert.equal(r.pid,pid);
+  assert.equal(r.body,sitting);
+  assert.equal(r.body.group.parent,scene);
+  assert.ok(r.dead && r.hp===0);
+  jack.removeFallen(c);
+  assert.equal(jack.out.length,1);
+  assert.equal(st.driver,null);
+  assert.equal(st.fallen,null);
+  assert.equal(c.driver,null);
   assert.equal(front().kind,'car');
+});
+
+test('the pedal outcome is shared per trip, a fifth of trips, and stops on a real wall',()=>{
+  const {traffic:t,fleet}=street();
+  const yes=Array.from({length:10000},(_,i)=>pedalTrapped(i,1)).filter(Boolean);
+  assert.ok(yes.length>1850 && yes.length<2150);
+  const c=fleet.add('octavia',0,0,0,0x444444);
+  const p={car:c,ghost:1,gen:1,seed:0};
+  c.ai=p;
+  while (!pedalTrapped(p.seed,1)) p.seed++;
+  t.world={heightAt:()=>0,collide(point,r) {
+    if(point.z-r>=-7) return false;
+    point.z=-7+r;
+    return true;
+  }};
+  t.vehicles={cars:new Set([c])};
+  t.driverHealth(c,0);
+  assert.ok(c.driver.gasTime);
+  let peak=0, impact=0;
+  for(let i=0;i<180;i++) {
+    t.rollDriverless(c,1/60);
+    peak=Math.max(peak,c.speed);
+    if(c.impactV>0) {
+      impact=Math.max(impact,c.impactV);
+      assert.equal(c.driver.gasTime,0);
+    }
+  }
+  assert.ok(peak>4 && impact>4);
+  assert.ok(c.z>-6 && c.z<-3);
+  assert.equal(c.speed,0);
+  assert.equal(t.driverHealth(c,0),false);
+  fleet.remove(c);
+});
+
+test('a trapped pedal releases on open road and a restored wreck never accelerates',()=>{
+  const {traffic:t,fleet}=street();
+  const c=fleet.add('octavia',800,800,0,0x444444);
+  let seed=0;
+  while (!pedalTrapped(seed,1)) seed++;
+  c.ai={car:c,ghost:1,gen:1,seed};
+  t.driverHealth(c,0);
+  for(let i=0;i<60;i++) t.rollDriverless(c,1/60);
+  assert.ok(c.speed>4 && c.driver.gasTime>0);
+  for(let i=0;i<61;i++) t.rollDriverless(c,1/60);
+  assert.equal(c.driver.gasTime,0);
+  const z=c.z;
+  for(let i=0;i<240;i++) t.rollDriverless(c,1/60);
+  assert.ok(c.z<z);
+  assert.equal(c.speed,0);
+  const copy=fleet.add('octavia',900,900,0,0x444444);
+  copy.ai={car:copy,ghost:1,gen:1,seed};
+  t.driverHealth(copy,0,undefined,true);
+  t.rollDriverless(copy,1/60);
+  assert.equal(copy.driver.gasTime,0);
+  assert.equal(copy.speed,0);
+  assert.equal(copy.mesh.userData.carState.fallen.pose.x,1);
+  fleet.remove(c);
+  fleet.remove(copy);
+});
+
+test('a shot through the glass of a pursuing patrol ends driving and deployment',()=>{
+  const {traffic:t,fleet}=street();
+  const police=new Police({traffic:t,vehicles:fleet,wanted:{stars:1}});
+  police._recruit(0,0,0);
+  police._sync();
+  const u=police.units[0],c=u.car;
+  assert.equal(c.ai,null);
+  assert.equal(c.pursuit,u);
+  const {x,y}=seat(c);
+  const head=()=>aim(c,x,y+.7);
+  open(c,head);
+  const combat=new Combat(),crimes=[];
+  combat.onCrime(k=>crimes.push(k));
+  c.speed=u.speed=12;
+  assert.equal(combat.bullet(head(),25,{pos:{x:1,z:0}}),'down');
+  assert.ok(u.dead && u.release && !u.sees);
+  assert.ok(!police.units.includes(u) && police.cars.includes(c));
+  assert.deepEqual(crimes,['zabiti_policisty']);
+  const tick=()=>police._drive(u,1/30,80,40,0,0,true,true,police.tier);
+  for(let i=0;i<180;i++) tick();
+  assert.equal(c.speed,0);
+  const stopped=[c.x,c.z,c.y];
+  for(let i=0;i<90;i++) {
+    police.P.y=stopped[2]+Math.sin(i/90*Math.PI);
+    tick();
+    assert.equal(c.mesh.position.y,stopped[2]);
+  }
+  assert.deepEqual([c.x,c.z,c.y],stopped);
+  assert.equal(police.officers.count(u),0);
+  assert.equal(c.mesh.userData.carState.fallen.dKey,'@police');
+  police._drop(u);
+  assert.equal(c.pursuit,null);
 });
 
 test('both levels of detail keep their own opening and the opposite pane remains solid',()=>{
@@ -245,9 +365,11 @@ test('two peers can shoot through the same window and agree on the stopped car',
   relay(a,b);
   streetRoom.reconcile(b.traffic,0,now,remote);
   assert.equal(remote.ai.motion,null,'a delayed driving sample cannot restart the car');
+  remote.driver.gasTime=1;
   streetRoom.frame=frame();
   streetRoom.reconcile(b.traffic,0,now,remote);
   assert.equal(remote.ai.motion.impact,-1,'wreck motion continues to be shared');
+  assert.equal(remote.driver.gasTime,0,'a motion handover cannot fire the pedal a second time');
   for(const [sys,c] of [[a,local],[b,remote]]) {
     assert.ok(c.ai.wreck && c.driver.dead);
     for(let i=0;i<120;i++) sys.traffic._drive(c.ai,1/30,sys.traffic.now());

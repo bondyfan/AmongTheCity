@@ -12,6 +12,7 @@ function boxesAround(world, x,y,z) {
     if (Math.hypot(b.x-x,b.z-z) > 4 + b.hx+b.hz) return;
     local.add(b);
   }
+  world?.interiors?.palac?.solid?.fallBoxes?.(x,y,z,add);
   for (const m of world?.interiors?.models?.values() ?? []) {
     const b = m.bb;
     if (b && (x<b.minX-4 || x>b.maxX+4 || z<b.minZ-4 || z>b.maxZ+4)) continue;

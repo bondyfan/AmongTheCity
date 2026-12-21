@@ -3,11 +3,14 @@ import {black,nickel,enamel,steel,leather,quilt,mirror} from './geometry.js';
 const graphite=0x26272c,hide=0x191920;
 const products=[0xf1eddd,0x413737,0xb47438,0x242531,0x577e91,0x876052,0xe5d6b7,0x392937,0xb84c38];
 
-function bottle({cylinder,detail},x,z,h,i){
+function bottle({cylinder,detail,part,target},x,z,h,i,key){
   const n=i%products.length,l=[.16,.11,.13,.19,.085][n%5],r=l<.12?.041:.029;
-  cylinder(x,z,h,r,l,products[n],0,6);
-  cylinder(x,z,h+l,l<.12?r:.016,l<.12?.014:.032,n%2?nickel:black,steel,6);
-  if(detail)cylinder(x,z,h+l*.25,r+.001,l*.37,n%2?0xd4c9a9:0x343038,0,6);
+  part('bottle'+key,()=>{
+    target(x,z,r*2,r*2,l+.025,h);
+    cylinder(x,z,h,r,l,products[n],0,detail?6:4);
+    cylinder(x,z,h+l,l<.12?r:.016,l<.12?.014:.032,n%2?nickel:black,steel,detail?6:4);
+    if(detail)cylinder(x,z,h+l*.25,r+.001,l*.37,n%2?0xd4c9a9:0x343038,0,6);
+  });
 }
 
 function fern({spin,face,detail},x,z,h){
@@ -66,7 +69,7 @@ function trolley(g,s,z,i){
     box(x-s*.29,z,.18+n*.127,.019,.53,.115,graphite);
     box(x-s*.312,z,.266+n*.127,.035,.417,.018,nickel,steel);
   }
-  for(let j=0;j<(detail?4:2);j++)bottle(g,x+s*.2,z-.18+j*.109,.89,i+j);
+  for(let j=0;j<4;j++)bottle(g,x+s*.2,z-.18+j*.109,.89,i+j,j);
   if(!detail)return;
   // Clippers with foil heads, comb and shears on the top tray.
   for(const a of [-1,1]){
@@ -82,16 +85,31 @@ function trolley(g,s,z,i){
 }
 
 export function station(g,s,z,i){
-  const {box,face,detail,bar}=g;
-  chair(g,s,z);
+  const {box,face,bar}=g;
+  g.part('chair'+i,()=>chair(g,s,z));
   box(s*3.812,z,.194,.071,1.023,2.13,0x0b0c10);
   const v=(q,h)=>[s*3.773,z+q,h];
-  face(v(-.492,.217),v(.492,.217),v(.492,2.304),v(-.492,2.304),enamel,mirror);
-  box(s*3.619,z,.89,.325,1.025,.058,0x17181c,0,true);
-  box(s*3.453,z,.915,.012,1.021,.014,0x737781,steel);
-  for(let j=0;j<(detail?4:2);j++)bottle(g,s*3.613,z-.411+j*.098,.95,i+j*2);
+  g.part('mirror'+i,()=>{
+    g.target(s*3.773,z,.009,.984,2.087,.217);
+    face(v(-.492,.217),v(.492,.217),v(.492,2.304),v(-.492,2.304),enamel,mirror);
+  },'glass');
+  g.part('shelf'+i,()=>{
+    box(s*3.619,z,.89,.325,1.025,.058,0x17181c,0,true);
+    box(s*3.453,z,.915,.012,1.021,.014,0x737781,steel);
+    for(let j=0;j<4;j++)bottle(g,s*3.613,z-.411+j*.098,.95,i+j*2,j);
+  },'shelf');
   const side=z+.789;
-  trolley(g,s,side,i);
+  g.part('trolley'+i,()=>trolley(g,s,side,i),'shelf');
+  g.part('rack'+i,()=>rack(g,s,side,i),'shelf');
+  g.part('clipper'+i,()=>{
+    g.target(s*3.59,side,.14,.18,.093,1.412);
+    bar([s*3.568,side-.085],[s*3.621,side+.07],1.412,.086,.093,graphite);
+    box(s*3.59,side,1.493,.051,.035,.083,black);
+  });
+}
+
+function rack(g,s,side,i){
+  const {box,detail}=g;
   // Fine black wire product rack between the tall mirrors.
   for(const dir of [-1,1]){
     box(s*3.648,side+.226*dir,1.566,.013,.012,.732,black);
@@ -99,12 +117,11 @@ export function station(g,s,z,i){
   }
   for(const y of [1.563,1.926,2.281]){
     box(s*3.738,side,y,.201,.47,.026,black);
-    if(y<2.2)for(let j=0;j<(detail?3:1);j++)bottle(g,s*3.715,side-.119+j*.111,y+.027,i+j+(y>1.8?4:2));
+    if(y<2.2)for(let j=0;j<3;j++)bottle(g,s*3.715,side-.119+j*.111,y+.027,i+j+(y>1.8?4:2),y+'.'+j);
   }
   if(detail){
     fern(g,s*3.713,side,2.31);
-    bar([s*3.568,side-.085],[s*3.621,side+.07],1.412,.086,.093,graphite);
-    box(s*3.59,side,1.493,.051,.035,.083,black);
+    g.target(s*3.713,side,.21,.21,.38,2.31);
   }
 }
 
@@ -126,24 +143,23 @@ export function wash(g,x){
   pad(x,z-.257,.972,.226,.098,.069,black);
   cylinder(x+.18,z+.156,.937,.026,.188,nickel,steel,8);
   box(x+.18,z+.097,1.087,.038,.157,.041,nickel,steel);
-  if(detail){
-    for(let j=0;j<3;j++)bottle(g,x-.32+j*.098,z+.388,.99,j+4);
-    box(x,z+.413,.945,.81,.19,.044,black);
-  }
+  for(let j=0;j<3;j++)bottle(g,x-.32+j*.098,z+.388,.99,j+4,j);
+  box(x,z+.413,.945,.81,.19,.044,black);
 }
 
-export function reception(g){
-  const {box,spin,pad,solid,detail}=g;
+function circularRack(g){
+  const {box,spin,solid,detail}=g;
   const z=4.7;
-  solid(0,z,.912,.91,4.14);
+  solid(0,z,.65,.65,4.14);
   spin(0,z,[[.365,.025],[.365,4.19]],0xc3b39f,0,detail?24:14);
   for(let i=0;i<9;i++){
     const y=.32+i*.382;
     spin(0,z,[[.367,y],[.51,y],[.51,y+.026],[.367,y+.026]],black,0,detail?24:14);
-    if(i>0&&i<6)for(let j=0;j<(detail?12:5);j++){
-      const a=j*(detail?.356:.8)-2;
+    g.target(0,z,.91,.91,.026,y);
+    if(i>0&&i<6)for(let j=0;j<12;j++){
+      const a=j*.356-2;
       if((j+2*i)%6===1)continue;
-      bottle(g,.44*Math.sin(a),z-.44*Math.cos(a),y+.03,i*2+j);
+      bottle(g,.44*Math.sin(a),z-.44*Math.cos(a),y+.03,i*2+j,i+'.'+j);
     }
   }
   for(let i=0;i<8;i++){
@@ -151,6 +167,9 @@ export function reception(g){
     box(.49*Math.sin(a),z-.49*Math.cos(a),.04,.023,.023,3.54,black);
   }
   if(detail)for(const x of [-.26,0,.26])fern(g,x,z-.396,2.65);
+}
+
+function desk({box}){
   // Black reception desk with a silver all-in-one display facing the staff.
   box(-.161,3.54,.035,1.301,.562,.931,0x1c1a1c,0,true);
   box(-.161,3.54,.966,1.352,.611,.056,0x38363b,steel);
@@ -160,12 +179,18 @@ export function reception(g){
   box(.109,3.556,1.147,.526,.044,.323,0xb9b9b9);
   box(.109,3.581,1.18,.505,.01,.275,0x141923);
   box(-.615,3.39,1.026,.129,.19,.064,black);
-  for(const s of [-1,1]){
+}
+
+export function reception(g){
+  const {box,pad,solid,part}=g;
+  part('round',()=>circularRack(g),'shelf');
+  part('desk',()=>desk(g),'shelf');
+  for(const s of [-1,1])part('waiting'+s,()=>{
     const x=s*.669;
     solid(x,5.395,.747,.764,1.067);
     box(x,5.395,.131,.625,.644,.246,black);
     pad(x,5.395,.37,.681,.681,.14,graphite);
     pad(x-s*.312,5.395,.419,.672,.648,.146,black,s,quilt);
     for(const a of [-1,1])pad(x,5.395+a*.34,.334,.661,.123,.374,black);
-  }
+  });
 }

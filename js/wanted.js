@@ -405,6 +405,14 @@ function anyEyesOn(c) {
   const px = c.x, pz = c.z;
   if (!Number.isFinite(px) || !Number.isFinite(pz)) return false;   // cannot judge
 
+  // Aircraft must actually see you. Passing over your hiding place cannot
+  // reveal you by proximity, as a patrol on the street would.
+  if (src.air?.sees) {
+    for (const u of src.air.units) {
+      if (u.sees && (u.x - px) ** 2 + (u.z - pz) ** 2 <= LOCK_R ** 2) return true;
+    }
+  }
+
   let r = c.onFoot === false ? SEE_R_CAR : SEE_R_FOOT;
   // Optional and currently unset by anybody: the day interiors publishes "the
   // player is inside a building", this turns the one acknowledged cost of the

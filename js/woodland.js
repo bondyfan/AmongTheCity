@@ -3,6 +3,8 @@
 import * as THREE from 'three';
 import { TREE_U, IMP_COLS, IMP_ROWS, IMP_LEAF0, IMP_AO_MAX } from './treeshader.js';
 import { SP, rnd, treeSpec, crownColor } from './treeshapes.js';
+import { CHUNK } from './config.js';
+import { treeRoads, inTreeRoad } from './tree-roads.js';
 
 export function seed(i,j) {
   let a = Math.imul(i,0x27d4eb2d) ^ Math.imul(j,0x165667b1);
@@ -124,6 +126,7 @@ export function standMesh(items,material,x0,z0,size) {
 export function* distant(world,x0,z0,size,island,step) {
   const {terrain,canopy}=world;
   const out=[], spec={}, color=new THREE.Color();
+  const plans=new Map(), stand={stand:true};
   const N=size/step,neutral=new THREE.Color(.073,.128,.057);
   for(let j=0;j<N;j++) {
     for(let i=0;i<N;i++) {
@@ -138,7 +141,8 @@ export function* distant(world,x0,z0,size,island,step) {
       if(!trees)continue;
       const y=terrain.heightAt(x,z);
       if(island && y<1.35)continue;
-      const cell=world.city.chunkIndex.get(Math.floor(x/120)+','+Math.floor(z/120));
+      const cx=Math.floor(x/CHUNK),cz=Math.floor(z/CHUNK),key=cx+','+cz;
+      const cell=world.city.chunkIndex.get(key);
       if(cell?.buildings?.length>5 || cell?.roads?.some(r=>r._runway))continue;
       const slope=Math.min(1,Math.abs(terrain.heightAt(x+7,z)-y)/7);
       treeSpec({seed:id,x,z,wild:true,forest:true,h},h,spec);
@@ -149,6 +153,12 @@ export function* distant(world,x0,z0,size,island,step) {
       const sp=spec.sp===SP.PALM?SP.CHESTNUT:spec.sp;
       const height=spec.h*(.83+.24*rnd(id,8))*(1-slope*.13);
       const radius=Math.min(.94*step, spec.rx*.52+step*(.15+.088*trees)*(.86+.31*rnd(id,6)));
+      if(!plans.has(key))plans.set(key,treeRoads(world.city,cx,cz));
+      const plan=plans.get(key);
+      if(plan){
+        stand.x=x;stand.z=z;stand.height=height;stand.radius=radius;stand.base=y-1.6;
+        if(inTreeRoad(plan,stand,spec,terrain,terrain))continue;
+      }
       const shade=(.77+.22*rnd(id,2))*(1-.24*slope);
       color.lerp(neutral,.6).multiplyScalar(shade);
       color.b+=.019;

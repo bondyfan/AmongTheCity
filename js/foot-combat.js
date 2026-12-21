@@ -19,14 +19,14 @@ export class FootCombat {
     if (combat.peds) combat.peds.world = world;
     this.cars = cars;
     this.report = report;
-    this.sounds = new WeaponSounds();
+    this.sounds = new WeaponSounds(world);
     this.arms = new Armory((stage,gun) => this.sounds.mechanism(stage,gun), relaxed);
     this.hands = new Hands();
     this.fx = new ShotFx(scene,world.interiors?.dust);
     this.hud = new WeaponHud();
     this.alertAt = 0;
     this.pitch = 0;
-    this.stats = { shots:0, blows:0, last:null };
+    this.stats = { shots:0, blows:0, last:null, hunted:0 };
     combat.impacts = this;
   }
   get armed() { return !!this.arms.gun; }
@@ -57,7 +57,7 @@ export class FootCombat {
     input.cancelCombat();
     if (aiming) input.mouse.right = true;
     player.aimLock = !!slot;
-    this.hud.feedback(slot ? this.arms.gun.name : 'Pěsti');
+    this.hud.feedback(slot ? this.arms.gun.name+' '+this.arms.gun.label : 'Pěsti');
     if (slot) this.sounds?.draw(this.arms.gun);
     actionSound('equip');
   }
@@ -89,7 +89,7 @@ export class FootCombat {
     for (let t=.14; t<=boom+.14; t+=.18) {
       const q = pointAt(anchor,offset,t);
       if (this.world.buildingHitAt?.(q.x,q.y,q.z) ||
-          this.world.interiors?.occupied?.(q.x,q.y,q.z,.085) ||
+          this.world.antiStrike?.solid(q.x,q.y,q.z) || this.world.interiors?.occupied?.(q.x,q.y,q.z,.085) ||
           this.world.terrain.heightAt(q.x,q.z) > q.y-.19) {
         boom = Math.max(0,t-.2);
         break;
@@ -164,14 +164,54 @@ export class FootCombat {
     const a = this.arms, gun = a.gun, o = chest(player), combat = this.combat;
     camera.getWorldDirection(aim);
     if (spread > .001) {
-      const r = spread*.016*(1-.64*a.zoom)*Math.sqrt(Math.random()), t = Math.random()*Math.PI*2;
+      const r = spread*.016*(1-.64*a.zoom)*Math.sqrt(Math.random())/a.magnification, t = Math.random()*Math.PI*2;
       aim.x += Math.cos(player.heading)*r*Math.cos(t);
       aim.z -= Math.sin(player.heading)*r*Math.cos(t);
       aim.y += r*Math.sin(t);
       aim.normalize();
     }
     const targets = this.pvp ? [...combat.targets,this.pvp] : combat.targets;
-    const {hit,dir,end} = shotPath(this.world,camera.position,aim,o,gun.range,this.cars(),targets);
+    const cars=this.cars();
+    const path = shotPath(this.world,camera.position,aim,o,gun.range,cars,targets);
+    // Launch from behind the muzzle so a nearby wall cannot be bypassed.
+    // The pod integration takes over from here, never a second bullet hit.
+    if (gun.rocket && !this.launch?.(o,path.dir)) {
+      a.ammo.rounds++;
+      a.cooldown=a.kick=0;
+      return;
+    }
+    const paths=[path];
+    if (gun.pellets) {
+      const turn=Math.random()*Math.PI*2;
+      for(let i=1;i<gun.pellets;i++) {
+        const t=turn+i*2.4, r=.055*(1-.31*a.zoom)*Math.sqrt(i/gun.pellets);
+        const dir=aim.clone();
+        dir.x+=Math.cos(player.heading)*r*Math.cos(t);
+        dir.z-=Math.sin(player.heading)*r*Math.cos(t);
+        dir.y+=r*Math.sin(t);
+        paths.push(shotPath(this.world,camera.position,dir.normalize(),o,gun.range,cars,targets));
+      }
+    }
+    const person=h=>h && (h.kind==='head' || h.kind==='body');
+    // Keep a single event and trigger sound, and one injury per character.
+    const people=new Map(), animals=new Map(), surfaces=[];
+    if (!gun.rocket) for (const p of paths) {
+      const h=p.hit;
+      if(person(h)) {
+        const key=h.object.peer ?? h.object;
+        const row=people.get(key) ?? {path:p,hits:0};
+        if(h.kind==='head') row.path=p;
+        row.hits++;
+        people.set(key,row);
+      } else if(h?.kind==='bird' || h?.kind==='wildlife') {
+        const row=animals.get(h.object) ?? {hit:h,hits:0};
+        if(h.part==='head') row.hit=h;
+        row.hits++;
+        animals.set(h.object,row);
+      } else if(h) surfaces.push(p);
+    }
+    const primary=[...people.values()].find(r=>r.path.hit.source===this.pvp) ?? people.values().next().value;
+    const {hit,dir,end}=primary?.path ?? surfaces[0] ?? path;
     this.stats.shots++;
     this.stats.last = hit && { kind:hit.kind, point:hit.point, distance:hit.distance };
     // Visuals may start at the actual barrel only while it is in front of
@@ -180,21 +220,35 @@ export class FootCombat {
     if (tip) tip.getWorldPosition(muzzle);
     if (!tip || muzzle.distanceTo(o) > Math.min(1.45,hit?.distance ?? Infinity))
       muzzle.copy(pointAt(o,dir,Math.min(.6,(hit?.distance ?? 1)*.5)));
-    this.sounds.fire(gun, muzzle, !!this.world.interiors?.modelAt?.(o.x,o.z));
+    const model=this.world.interiors?.modelAt?.(o.x,o.z);
+    const inside=!!model && (!model.plan || o.y>=model.plan.y0 && o.y<model.plan.top);
+    this.sounds.fire(gun, muzzle, inside);
     // Keep sound and replication at the avatar. Only the local flash and
     // tracer use the first-person barrel, and only on this side of cover.
     const local = this.viewMuzzle?.();
     const start = local && local.distanceTo(o)<(hit?.distance ?? Infinity) ? local : muzzle;
-    this.fx.fire(start,end,gun.auto,player.heading);
-    const human = hit && (hit.kind === 'body' || hit.kind === 'head');
-    const peer = human && this.pvp && hit.source===this.pvp;
-    if (human && !peer) {
-      const result = combat.bullet(hit,gun.damage,player);
-      this.hud.feedback(result === 'down' ? 'Sražen' : hit.kind === 'head' ? 'Zásah hlavy' : 'Zásah','#ff8268');
-    } else if (hit && !human) this.surface(hit,'bullet',gun.damage);
+    if (!gun.rocket) this.fx.fire(start,end,gun.key!==2,player.heading);
+    this.world.interiors?.palac?.visitors?.panic(o);
+    const human=!!primary, peer=human && this.pvp && hit.source===this.pvp;
+    for(const {path:p,hits} of people.values()) {
+      if(this.pvp && p.hit.source===this.pvp) continue;
+      const result=combat.bullet(p.hit,gun.damage*hits,player);
+      this.hud.feedback(result==='down' ? 'Sražen' : p.hit.kind==='head' ? 'Zásah hlavy' : 'Zásah','#ff8268');
+    }
+    for (const p of surfaces) this.surface(p.hit,'bullet',gun.damage);
+    for(const {hit:h,hits} of animals.values()) {
+      const row=h.source.hit(h.object,h.direction,gun.damage*hits,h.part);
+      if(!row) continue;
+      const name=h.source.name(row.species);
+      if(h.kind==='bird' || !row.hp) {
+        this.stats.hunted++;
+        this.hud.feedback(name+' · '+Math.round(h.distance)+' m · Úlovky '+this.stats.hunted,'#ffe5a7');
+      } else this.hud.feedback(name+' · Zásah','#ffe5a7');
+      this.emit?.({type:'hunt',kind:h.kind,row});
+    }
     if (this.emit) {
-      const ev = combatEvent(a.slot,muzzle,end,peer ? null : hit,this.world.interiors?.modelAt?.(o.x,o.z));
-      if (peer) this.pvp.attach(ev,hit,o);
+      const ev=combatEvent(a.slot,muzzle,end,peer || gun.rocket || animals.has(hit?.object) ? null : hit,inside);
+      if (peer) this.pvp.attach(ev,hit,o,primary.hits);
       this.emit(ev);
     }
     if (combat.now >= this.alertAt) {

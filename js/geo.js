@@ -15,6 +15,7 @@ import { readMap } from './mapcodec.js';
 import { nearbyTiles } from './map-index.js';
 import { restoreSports } from './sports/tags.js';
 import { planSports } from './sports/plan.js';
+import { readPools } from './pools/catalog.js';
 // ---- City data: loading, spatial index, geometry helpers ----
 // Everything the game knows about the world comes through here. loadCity()
 // speaks BOTH data dialects: the legacy single-city JSON (pardubice.json,
@@ -2538,7 +2539,7 @@ function forEachCellOf(f, fn) {
 const NONE = Object.freeze([]);
 const newCell = () => ({ buildings: NONE, roads: NONE, rails: NONE, water: NONE, green: NONE,
   paved: NONE, trees: NONE, signs: NONE, crossings: NONE, power: NONE, furniture: NONE,
-  calming: NONE, barriers: NONE, venues: NONE });
+  calming: NONE, barriers: NONE, venues: NONE, pools: NONE });
 const CELL_KINDS = Object.keys(newCell());
 function cellPut(index, key, kind, f, touched) {
   let cell = index.get(key);
@@ -2799,6 +2800,9 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
     yield* bucketizeSteps(stage, stamp(data.playPoints), 'green', touched);
     appendAll(green, data.playPoints);
   }
+  // Keep the new IDs behind every existing layer, including play points.
+  const pools = stamp(data.pools);
+  yield* bucketizeSteps(stage, pools, 'pools', touched);
   yield;
 
   // ---- the tile lands: the index first, then what reads it -----------------
@@ -2835,7 +2839,7 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   appendAll(city.barriers, barriers);
   // everything this tile filed outside its heavy half, for evictDeep
   const res = { roads, rails, water, green, paved, signs, crossings, power, furniture,
-    calming, venues, barriers, waterways: data.waterways ?? [] };
+    calming, venues, barriers, pools, waterways: data.waterways ?? [] };
   // (not filed in the index, so not a kind evictDeep visits: what the graphs
   // built from this tile's lights is released with them, see RELEASE_GRAPHS)
   Object.defineProperty(res, 'signals', { value: kept ? (kept.signals ?? []) : signals, enumerable: false });
@@ -2958,6 +2962,9 @@ export async function loadCity(url) {
   const sports = data.region && /\/manifest\.json$/.test(url)
     ? fetch(url.replace(/manifest\.json$/, 'sports.json')).then(r=>r.ok ? r.json() : null).catch(()=>null)
     : null;
+  const poolCatalog = data.region === 'cz' && /\/manifest\.json$/.test(url)
+    ? fetch(url.replace(/manifest\.json$/, 'pools.json')).then(r=>r.ok ? r.json() : null).catch(()=>null)
+    : null;
   // state: 0 idle / 1 loading / 2 indexed / 3 slim (buildings + trees evicted,
   // everything else still resident). A failed fetch rolls back to its previous
   // state so the next ensureTiles pass retries — the network hiccuped, or the
@@ -3014,6 +3021,7 @@ export async function loadCity(url) {
       if (!res.ok) throw new Error(`tile ${t.tx},${t.tz}: HTTP ${res.status}`);
       const payload = await readMap(res, t.f);
       if (sports && back !== 3) restoreSports(payload, (await sports)?.tiles?.[t.tx+'_'+t.tz]);
+      if (poolCatalog && back !== 3) payload.pools = readPools((await poolCatalog)?.tiles?.[t.tx+'_'+t.tz]);
       if (data.format === 'ATC1' && (payload.tx !== t.tx || payload.tz !== t.tz))
         throw Error('Incorrect tile '+t.f);
       // Measured on a Prague tile: 6.5 MB, 55 ms to parse and 47 ms to index —

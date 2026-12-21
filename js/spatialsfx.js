@@ -101,13 +101,13 @@ export function pickVoice(voices, g) {
  * master), `verb()` returns the shared reverb input or null. Listener state is
  * handed in per frame by audio.js, which owns it.
  */
-export function createSpatial(ctx, out, verb) {
+export function createSpatial(ctx, out, verb, count=VOICES, scatter) {
   const voices = [];
   const L = { x: 0, z: 0, fx: 0, fz: -1, set: false };
   let lastT = -1, room = null;
 
   function build() {
-    for (let i = 0; i < VOICES; i++) {
+    for (let i = 0; i < count; i++) {
       const g = ctx.createGain(); g.gain.value = 0;
       const lp = ctx.createBiquadFilter();
       lp.type = 'lowpass'; lp.frequency.value = LP_NEAR; lp.Q.value = 0.5;
@@ -181,7 +181,7 @@ export function createSpatial(ctx, out, verb) {
      * `ref` its close radius and `maxD` its range. Returns false when it was
      * dropped (out of range, or every voice busy with something louder).
      */
-    play(buf, vol, rate, x, z, ref, maxD, place = null, y) {
+    play(buf, vol, rate, x, z, ref, maxD, place = null, y, space) {
       if (!voices.length) build();
       const dx = x - L.x, dz = z - L.z;
       const d = L.set ? Math.sqrt(dx * dx + dz * dz) : 0;
@@ -207,6 +207,7 @@ export function createSpatial(ctx, out, verb) {
       v.place = place; v.y = y; v.room = room; v.outside = outside;
       v.x = x; v.z = z; v.ref = ref; v.maxD = maxD; v.vol = vol;
       aim(v, t, true);
+      if (space && scatter) scatter(ctx,out,env,space,g0/vol,v.lp.frequency.value,dx,dz,L.fx,L.fz);
       src.onended = () => { src.disconnect(); env.disconnect(); release(v, src); };
       // it was pressed now; it reaches you when the sound has come this far
       src.start(t + (L.set ? d / SOUND_MS : 0));

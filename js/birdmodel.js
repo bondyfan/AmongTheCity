@@ -1,9 +1,5 @@
 // ---- birdmodel.js: one bird, drawn two hundred times in one call -------------
-// Every bird in the world is an instance of ONE small mesh (about 70
-// triangles): a body, a head, a beak, a tail and two wings. Species differ by
-// the instance's scale and colour only (js/birdkinds.js), so a pigeon, a
-// sparrow, a crow and a gull share the draw call.
-//
+// Distinct silhouettes, bills and feather patterns in one instanced draw.
 // THE WINGS MOVE IN THE VERTEX SHADER. Each wing vertex knows which side it is
 // on and how far out along the span it sits (`aWing`); each instance says where
 // in the beat it is, how far the wings are open and how deep the beat is
@@ -16,116 +12,143 @@
 // the origin. Lengths are a town pigeon's (33 cm bill to tail, 66 cm across).
 
 import * as THREE from 'three';
-import { mergeGeometries } from '../libs/BufferGeometryUtils.js';
+import { plumeGeometry, ROOT_X, ROOT_Y, ROOT_Z } from './birdfeathers.js';
 
 /** Instances the one mesh holds: perched, flying and passing overhead together. */
-export const BIRD_MAX = 420;
+export const BIRD_MAX = 444;
 
-// where a wing is hinged, in the bird's own frame (the shader needs the same)
-const ROOT_X = 0.04, ROOT_Y = 0.132, ROOT_Z = -0.022;
 /** How far a standing bird carries its chest up, radians: in the air the owner levels it out by this much. */
 export const REST_TILT = 0.42;
 
-// grey per part: the instance colour is multiplied in, so this is the PATTERN
-// (a darker head, dark primaries, a dark bill) and the colour is the species
-function part(geo, shade) {
-  const g = geo.index ? geo.toNonIndexed() : geo;
-  const n = g.attributes.position.count;
-  const col = new Float32Array(n * 3), wing = new Float32Array(n * 2);
-  for (let i = 0; i < n; i++) col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = shade;
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  g.setAttribute('aWing', new THREE.BufferAttribute(wing, 2));
-  g.deleteAttribute('uv');
-  return g;
-}
-
-function ball(rx, ry, rz, x, y, z, shade, tilt = 0, ws = 6, hs = 4) {
-  const g = new THREE.SphereGeometry(1, ws, hs).scale(rx, ry, rz);
-  if (tilt) g.rotateX(tilt);
-  return part(g.translate(x, y, z), shade);
-}
-
-// One wing as three stations (root, wrist, tip) of a flat sheet, two quads.
-// side: -1 the bird's left (x < 0), +1 its right.
-function wing(side) {
-  const st = [
-    // [x out from the root, leading z, trailing z, shade]
-    [0.0, -0.062, 0.062, 0.92],
-    [0.15, -0.058, 0.070, 0.80],
-    [0.31, 0.012, 0.058, 0.50],
-  ];
-  const pos = [], col = [], aw = [], nor = [];
-  const v = (i, lead) => {
-    const s = st[i];
-    pos.push(side * (ROOT_X + s[0]), ROOT_Y, ROOT_Z + (lead ? s[1] : s[2]));
-    col.push(s[3], s[3], s[3]);
-    aw.push(side, s[0] / 0.31);
-    nor.push(0, 1, 0);
-  };
-  for (let i = 0; i < 2; i++) {
-    // two triangles a quad, wound to face up on both sides of the bird
-    const q = side > 0 ? [[i, 1], [i, 0], [i + 1, 0], [i, 1], [i + 1, 0], [i + 1, 1]]
-      : [[i, 1], [i + 1, 0], [i, 0], [i, 1], [i + 1, 1], [i + 1, 0]];
-    for (const [k, lead] of q) v(k, lead);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  g.setAttribute('aWing', new THREE.Float32BufferAttribute(aw, 2));
-  return g;
-}
-
-function tail() {
-  // a short fan behind the body, a little below its line
-  const p = [0, 0.088, 0.062, -0.03, 0.046, 0.158, 0.03, 0.046, 0.158];
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
-  return part(g, 0.62);
-}
-
 let _geo = null;
-/** The shared bird geometry (position, normal, color, aWing). */
 export function birdGeometry() {
-  if (_geo) return _geo;
-  const parts = [
-    ball(0.048, 0.050, 0.092, 0, 0.108, 0.0, 1.0, REST_TILT),       // body: chest up, tail down
-    ball(0.027, 0.040, 0.027, 0, 0.158, -0.056, 0.9, 0, 5, 3),      // neck
-    ball(0.028, 0.028, 0.033, 0, 0.192, -0.070, 0.78, 0, 5, 3),     // head
-    part(new THREE.ConeGeometry(0.010, 0.032, 4).rotateX(-Math.PI / 2).translate(0, 0.188, -0.112), 0.30),
-    part(new THREE.BoxGeometry(0.008, 0.06, 0.008).translate(-0.02, 0.03, 0.006), 0.42),   // legs
-    part(new THREE.BoxGeometry(0.008, 0.06, 0.008).translate(0.02, 0.03, 0.006), 0.42),
-    tail(), wing(-1), wing(1),
-  ];
-  _geo = mergeGeometries(parts, false);
-  _geo.computeBoundingSphere();
+  if (!_geo) {
+    _geo = plumeGeometry();
+    _geo.computeBoundingSphere();
+  }
   return _geo;
 }
 
 /** The clock the perched birds peck by: one uniform for every bird. */
 export const birdClock = { value: 0 };
 
+// Species index is negative in the fall. The material and its geometry stay
+// the same when a bird is shot, including while its flock is out of sight.
+const MARKS = /* glsl */`
+varying vec3 vBirdPoint;
+varying vec2 vBirdMarks;
+`;
+
+const PLUMAGE = /* glsl */`
+{
+  float k = abs(iKind);
+  float zone = aWing.z;
+  bool talons = k >= 5.;
+  vBirdPoint = position;
+  vBirdMarks = vec2(k, zone);
+  if (zone == 0.) {
+    float underside = 1. - smoothstep(.065, .135, position.y + position.z * .42);
+    if (k == 5.) vColor = mix(vColor, vec3(.71,.64,.52), underside);
+    if (k == 2.) vColor = mix(vColor, vec3(.43,.32,.2), underside);
+    if (k == 1.) vColor *= 1. + underside * .36;
+    float head = smoothstep(.16, .19, position.y);
+    float collar = smoothstep(.12, .17, position.y-position.z*.09)*(1.-head);
+    if (k == 1.) {
+      vColor *= mix(vec3(1.), vec3(.31,.78,.62), collar);
+      vColor *= 1. - head*.38;
+    }
+    if (k == 2. || k == 5.) vColor *= 1.+.62*collar-.55*head;
+    if (k == 6.) vColor *= 1.+(collar+head)*vec3(1.4,.97,.48);
+  } else if (zone == 3. || zone == 4.) {
+    if (talons || k == 4.) vColor = color * vec3(.93,.42,.055);
+    else if (k == 1. && zone == 4.) vColor = color * vec3(.49,.12,.08);
+    else vColor *= .32;
+    if (talons && position.z < -.12) vColor = vec3(.018,.014,.013);
+  } else if (zone == 6.) {
+    if (k == 4.) vColor *= aWing.y > .7 ? .05 : .72;
+    if (k == 5.) vColor *= vec3(.83,.94,1.15);
+  } else if (zone == 7. && k == 6.) vColor = color * vec3(1.,.96,.89);
+  else if (zone == 8.) vColor = iKind < 0. || k == 3. ? vec3(.012) : vec3(.88,.34,.05);
+  else if (zone == 9.) vColor = vec3(.006);
+}
+`;
+
+const BARS = /* glsl */`
+{
+  float k = vBirdMarks.x, zone = vBirdMarks.y;
+  vec3 p = vBirdPoint;
+  if (k == 5. && zone < .5 && p.y + p.z * .42 < .10) {
+    // Narrow, curved chest barring. Fade before sub-pixel lines alias.
+    float stripe = (p.z - .39*p.y + abs(p.x)*.5)*75.;
+    float cover = smoothstep(.27,.44,abs(fract(stripe)-.5));
+    diffuseColor.rgb *= 1. - .67 * cover * (1.-smoothstep(.15,.55,fwidth(stripe)));
+  }
+  if (k == 5. && zone < .5 && p.y > .18) {
+    float brow = abs(p.y-.199+p.z*.083);
+    diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.85,.78,.62),1.-smoothstep(.002,.004,brow));
+  }
+  if (abs(zone-6.) < .1) {
+    float along = abs(p.x) - p.z * .16;
+    float feather = along * 65.;
+    float v = p.z + .006 * pow(abs(fract(feather)-.5)*2., 2.);
+    float grain = abs(fract(v * 48.) - .5);
+    float layered = smoothstep(.34,.48,grain) + .4*smoothstep(.35,.5,abs(fract(feather)-.5));
+    diffuseColor.rgb *= 1.09 - .29 * layered * (1.-smoothstep(.11,.5,fwidth(feather)));
+    if (along < .21) diffuseColor.rgb *= 1. + .24*smoothstep(.04,.21,along);
+  }
+  if (abs(zone-6.) < .1 && k == 1.) {
+    float u = abs(p.x) - p.z * .35;
+    float bar = min(abs(u-.144),abs(u-.19));
+    diffuseColor.rgb *= .25 + .75 * smoothstep(.005,.011,bar);
+  }
+  if (k == 5. && zone > 5.5 && zone < 7.5) {
+    float u = zone < 6.5 ? abs(p.x)*17. - p.z*4. : p.z*32.;
+    diffuseColor.rgb *= .59 + .41 * smoothstep(.08,.26,abs(fract(u)-.5));
+  }
+}
+`;
+
 const WING_GLSL = /* glsl */`
 {
   float bSpread = iFlap.y;
+  if (aWing.z == 0. || aWing.z == 3. || aWing.z >= 8.) {
+    // The neck extends forwards in flight and relaxes in the fall.
+    float ahead = aWing.z == 0. ? smoothstep(.124,.178,position.y) : 1.;
+    float extend = max(iKind < 0. ? .76 : 0., bSpread);
+    transformed.y -= .038 * ahead * extend;
+    transformed.z -= .04 * ahead * extend;
+  }
+  if (aWing.z == 4.) {
+    // Tuck feet up against the underside in flight.
+    float tucked = iKind < 0. ? 1. : smoothstep(0., .5, bSpread);
+    transformed.y += max(0., .073 - transformed.y) * tucked;
+    transformed.z += .029 * tucked;
+  }
+  if (aWing.z == 3. && transformed.z < -.12 && abs(iKind) >= 5.) transformed.y -= .012;
+  if (aWing.z == 7.) {
+    transformed.x *= .86 + .58 * bSpread;
+    if (abs(iKind) == 5.) transformed.z += max(0., transformed.z-.07)*.23;
+  }
   if ( aWing.x != 0.0 ) {
     float bs = aWing.x, bspan = aWing.y;
+    if (iKind < 0.) bSpread *= bs < 0. ? .42 : 1.;
     vec3 broot = vec3( bs * ${ROOT_X.toFixed(3)}, ${ROOT_Y.toFixed(3)}, ${ROOT_Z.toFixed(3)} );
     vec3 brel = transformed - broot;
+    if (abs(iKind) >= 5.) brel.z *= 1.21;
+    if (abs(iKind) == 4.) brel.z += bspan*bspan*.036;
     // closed: the wing lies back along the flank, its tip over the tail
-    brel.x *= mix( 0.10, 1.0, bSpread );
-    brel.z += ( 1.0 - bSpread ) * bspan * 0.075;
-    brel.y -= ( 1.0 - bSpread ) * ( bspan * 0.050 + ( brel.z + 0.06 ) * 0.30 );
+    vec3 fold = vec3(bs*(.012 + .021*sin(bspan*3.14) - .019*bspan),
+                    .008 - .076*bspan - .47*brel.z, -.016 + .157*bspan + .24*brel.z);
+    brel = mix(fold,brel,bSpread);
     // open: the beat, the outer wing trailing the inner one by a little
     float ba = ( iFlap.z * sin( iFlap.x - bspan * 0.9 ) + 0.10 ) * bSpread * ( 0.55 + 0.75 * bspan );
     float bc = cos( ba ), bn = sin( ba ) * bs;
     transformed = broot + vec3( brel.x * bc - brel.y * bn, brel.x * bn + brel.y * bc, brel.z );
   }
-  if ( bSpread < 0.5 && iFlap.z > 0.5 ) {
+  if ( iKind > 0. && bSpread == 0. && iFlap.z > 0.5 ) {
     // on the ground: two quick pecks now and then, tipping about the feet
     float bk = fract( uBirdT * 0.23 + iFlap.w );
-    float bp = bk < 0.16 ? pow( sin( bk * 39.27 ), 2.0 ) * 0.72 * ( 1.0 - bSpread * 2.0 ) : 0.0;
+    float bp = bk < 0.16 ? pow( abs(sin( bk * 39.27 )), 2.0 ) * 0.72 : 0.0;
     float pc = cos( bp ), ps = sin( bp );
     transformed = vec3( transformed.x, transformed.y * pc + transformed.z * ps, transformed.z * pc - transformed.y * ps );
   }
@@ -139,10 +162,13 @@ export function birdMaterial() {
   _mat.onBeforeCompile = (sh) => {
     sh.uniforms.uBirdT = birdClock;
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 aWing;\nattribute vec4 iFlap;\nuniform float uBirdT;')
+      .replace('#include <common>', '#include <common>\nattribute vec3 aWing;\nattribute vec4 iFlap;\nattribute float iKind;\nuniform float uBirdT;' + MARKS)
+      .replace('#include <color_vertex>', '#include <color_vertex>\n' + PLUMAGE)
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + WING_GLSL);
+    sh.fragmentShader = MARKS + sh.fragmentShader
+      .replace('#include <color_fragment>', '#include <color_fragment>\n' + BARS);
   };
-  _mat.customProgramCacheKey = () => 'atc-bird-3';
+  _mat.customProgramCacheKey = () => 'atc-bird-4';
   return _mat;
 }
 
@@ -156,6 +182,9 @@ export function makeBirdMesh(max = BIRD_MAX) {
   const flap = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4);
   flap.setUsage(THREE.DynamicDrawUsage);
   geo.setAttribute('iFlap', flap);
+  const kind = new THREE.InstancedBufferAttribute(new Float32Array(max), 1);
+  kind.setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute('iKind', kind);
   const mesh = new THREE.InstancedMesh(geo, birdMaterial(), max);
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.setColorAt(0, new THREE.Color(1, 1, 1));       // allocates instanceColor
@@ -164,7 +193,7 @@ export function makeBirdMesh(max = BIRD_MAX) {
   mesh.receiveShadow = false;
   mesh.count = 0;
   mesh.name = 'ptáci';
-  return { mesh, flap };
+  return { mesh, flap, kind };
 }
 
 export function disposeBirdAssets() {

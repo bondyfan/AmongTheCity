@@ -238,10 +238,21 @@ export function buildShellFx(site, base) {
       if(b.leaf) b.leaf.children[0].visible=false;
       else {
         const pos=glazing.geometry.attributes.position;
+        b.intact=pos.array.slice(b.windowId*18,b.windowId*18+18);
         pos.array.fill(0,b.windowId*18,b.windowId*18+18);
         pos.needsUpdate=true;
       }
       return true;
+    },
+    repairPane(b) {
+      b.dead=false;
+      if (b.leaf) b.leaf.children[0].visible=true;
+      else if (b.intact) {
+        const pos=glazing.geometry.attributes.position;
+        pos.array.set(b.intact,b.windowId*18);
+        pos.needsUpdate=true;
+        delete b.intact;
+      }
     },
     mats: { wallMat, floorMat, ceilMat },
     dispose() {

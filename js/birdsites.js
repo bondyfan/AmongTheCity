@@ -22,7 +22,7 @@
 export const KIND = Object.freeze({ GROUND: 1, LAMP: 2, SIGN: 3, WIRE: 4, ROOF: 5, POST: 6 });
 
 /**
- * The four birds. size: scale against the pigeon the mesh is modelled as (a
+ * size: scale against the pigeon the mesh is modelled as (a
  * fifth over life size on purpose: a bird on a lamp has to read from a car);
  * wing: extra span; hz/amp: wingbeat; cruise: m/s; nerve: how far off a threat
  * is noticed (x the base radius); bound: sparrows fly in bursts with the wings
@@ -37,6 +37,10 @@ export const SPECIES = Object.freeze({
     tints: [0x16171a, 0x1c1c20, 0x121316, 0x23242a] },
   gull: { key: 'gull', size: 1.55, wing: 1.38, hz: 3.3, amp: 0.8, cruise: 10.5, accel: 10, nerve: 1.3, bound: 0, glide: 0.75,
     tints: [0xe9e8e3, 0xdcdcd8, 0xf2f1ec] },
+  hawk: { key: 'hawk', size: 1.95, wing: 1.06, hz: 3.8, amp: 0.85, cruise: 11.5, accel: 14, nerve: 2, bound: 0, glide: 0.72,
+    tints: [0x65594d, 0x645d56, 0x756451] },
+  eagle: { key: 'eagle', size: 2.95, wing: 1.31, hz: 2.5, amp: 0.71, cruise: 13, accel: 10, nerve: 2, bound: 0, glide: 0.9,
+    tints: [0x48392c, 0x4f3e30] },
 });
 
 export const BIRD_SEED = 0x51b1d5;

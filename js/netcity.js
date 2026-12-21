@@ -620,6 +620,7 @@ class NetGame {
       x: +h.x.toFixed(1), y: +h.y.toFixed(1), z: +h.z.toFixed(1),
       ...(Number.isFinite(h.r) ? { r: +h.r.toFixed(1) } : {}),
       ...(h.id ? { id: h.id } : {}),
+      ...(h.born!=null ? { born:h.born } : {}),
     })) ?? null;
   }
 
@@ -645,8 +646,8 @@ class NetGame {
       // authority's snapshot the next time somebody joins, and city.applyHit
       // de-dupes on exactly this field.
       ctx.weapons.detonate(ev.x, ev.y, ev.z, null,
-        { cars: ctx.cars, peds: ctx.peds },
-        { remote: true, ...(ev.id ? { id: ev.id } : {}) });
+        { cars: ctx.blastCars?.() ?? ctx.cars, peds: ctx.peds },
+        { remote: true, ...(ev.id ? { id: ev.id } : {}), ...(ev.born!=null ? {born:ev.born} : {}) });
     }
   }
 
@@ -706,6 +707,7 @@ class NetGame {
       // (main.js used to patch this back in from state.y — that patch is now a
       // no-op, which is what it said it wanted to become.)
       ...(flying ? { y: +num(v.y, p.y ?? 0).toFixed(2) } : {}),
+      ...(flying && v.spawnLife && seat===0 ? {cid:v.cid} : {}),
       h: +num(v.heading, p.heading).toFixed(3),
       // The helicopter has no scalar speed at all, so this used to ship a flat
       // zero for every flight — which switches OFF the receiver's dead
@@ -785,6 +787,7 @@ class NetGame {
       vx: +vx.toFixed(2), vz: +vz.toFixed(2),
       wt: +(p.walkT % TAU).toFixed(2),
       veh: this._vehDesc(ctx),
+      ...(p.boarding?.veh?.spawnLife ? {boarding:p.boarding.veh.cid} : {}),
       pvp: ctx.footCombat?.pvp?.sample(p),
       ...(ctx.sync ? {sync:1,gun:weaponPose(ctx.footCombat),door:ctx.door} : {}),
       ...ctx.bikeRoom?.packet(p.bike),

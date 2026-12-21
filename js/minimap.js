@@ -1,7 +1,7 @@
 // ---- Minimap: the HUD disc, crisp, turning with the camera ----------------------
 // What it shows: the streets around you painted like a modern satnav (dark
 // ground, the network graded by class, water, parks, buildings up close), the
-// route still ahead of you in blue with an arrow at the next turn, traffic,
+// direction to a chosen destination, traffic,
 // gameplay marks, friends, the flag, and you.
 //
 // Why it is crisp now (it was a blur): the map is painted per 120 m chunk cell
@@ -12,7 +12,7 @@
 // Two layers. The map picture sits in a div (#minimap-map) under the canvas
 // and is moved, turned and zoomed by a CSS transform, so the compositor does
 // that per frame, not the main thread. The canvas (#minimap) is transparent
-// and carries only what changes every frame: the route ahead, traffic, marks,
+// and carries only what changes every frame: traffic, marks,
 // friends, names, the arrow and the rim.
 //
 // How it turns: the disc is heading-up. The camera's yaw is up, the map rotates
@@ -24,7 +24,7 @@
 // How it zooms: the view radius follows speed (mapstyle.viewRadiusFor), eased,
 // so at a crawl you see the doors and at 130 km/h the next junction.
 //
-// Cost per frame: one style write, one route path stroked four times, a
+// Cost per frame: one style write, a
 // handful of dots and up to four names. Painting tiles happens inside a time
 // budget (a fraction of a millisecond driving, more only when the disc would
 // otherwise show a hole).
@@ -36,7 +36,7 @@ import { StreetLabels } from './minimaplabels.js';
 import { sliceAhead, blendStart, visibleCount } from './routeahead.js';
 import { strokeRoute, drawTurnArrow } from './maproute.js';
 import {
-  drawCars, drawMarks, drawPeers, drawWaypoint, drawPlayerArrow, drawRim,
+  drawCars, drawMarks, drawPeers, drawWaypoint, drawPlayerArrow, drawRim, toDisc, WP_COLOR,
 } from './minimapchrome.js';
 
 const TAU = Math.PI * 2;
@@ -92,7 +92,8 @@ export class Minimap {
       this._layer = layer;
     }
     this._last = { px: 0, pz: 0, rot: 0, k: 1 };    // for snapshot()
-    this._taN = 0; this._taW = 0;                   // the turn arrow's slice, this frame
+    this._dashboard = {};
+    this._pin = {};
     // one transform record, rewritten each frame (see minimapchrome.js)
     this._T = { cx: 0, cy: 0, k: 1, c: 1, s: 0, ox: 0, oz: 0, rot: 0 };
     this._sl = { x: new Float64Array(SL_MAX), z: new Float64Array(SL_MAX), s: new Float64Array(SL_MAX) };
@@ -200,13 +201,9 @@ export class Minimap {
     g.beginPath();
     g.arc(T.cx, T.cy, R, 0, TAU);
     g.clip();
-    // ---- the route ahead, under everything that is navigation chrome ----
-    this._drawRoute(g, T, R, px, pz, viewR, dpr);
     // ---- street names, traffic; then marks, friends, the flag, you ----
     this.labels.scan(px, pz, viewR);
     this.labels.draw(g, T, R, this._sfont, this._sfs, this._arrow * 1.3, true);
-    // the manoeuvre arrow over the names: an instruction is never under text
-    if (this._taN >= 2) drawTurnArrow(g, this._ta, this._taN, T, this._taW);
     drawCars(g, T, R, cars, px, pz, Math.max(3, 2.3 * dpr));
     // Pointed hulls show which way the nearby boats face. Only the
     // turquoise ones are available, passing traffic stays white.
@@ -259,11 +256,36 @@ export class Minimap {
     return c;
   }
 
-  // The road still ahead, from where navigation has you along it: nothing
-  // behind the car, bent out of the arrow over the first metres, cut where it
-  // has left the disc for good, and the next manoeuvre as a white arrow.
-  _drawRoute(g, T, R, px, pz, viewR, dpr) {
-    this._taN = 0;
+  // Share the raster tiles with the HUD. The dashboard follows the vehicle
+  // even when the driver looks sideways, with most of the view ahead.
+  drawDashboard(chart, car) {
+    if (!this._W || !this.win.cv.width) return false;
+    const g = chart.getContext('2d'), w = chart.width, h = chart.height;
+    const T = this._dashboard, rot = car.heading || 0;
+    T.ox = car.x; T.oz = car.z;
+    T.cx = w / 2; T.cy = Math.round(h * .77);
+    T.k = h * .88 / this._viewR;
+    T.c = Math.cos(rot); T.s = Math.sin(rot);
+    g.fillStyle = '#171d25';
+    g.fillRect(0, 0, w, h);
+    this.win.drawInto(g, T.ox, T.oz, rot, T.k, T.cx, T.cy);
+    if (this.waypoint) {
+      this._drawRoute(g, T, Math.hypot(T.cx, T.cy) / T.k);
+      const pin = toDisc(T, this.waypoint.x - T.ox, this.waypoint.z - T.oz, this._pin);
+      g.beginPath();
+      g.arc(T.cx + pin.x, T.cy + pin.y, 10, 0, TAU);
+      g.lineWidth = 4;
+      g.strokeStyle = '#141a21';
+      g.stroke();
+      g.fillStyle = WP_COLOR;
+      g.fill();
+    }
+    drawPlayerArrow(g, T, 23, 0, null);
+    return true;
+  }
+
+  _drawRoute(g, T, viewR) {
+    const px = T.ox, pz = T.oz;
     const nav = this.nav;
     const route = nav?.route, cum = nav?.routeCum;
     if (!route || !cum || cum.length !== route.length) return;
@@ -273,16 +295,14 @@ export class Minimap {
     if (n < 2) return;
     blendStart(sl, n, px - sl.x[0], pz - sl.z[0], BLEND_M);
     n = visibleCount(sl, n, px, pz, viewR * 1.15, viewR);
-    // (drawn inside the disc clip update() holds)
-    const w = Math.max(3 * dpr, R * 0.05);
+    const w = 11;
     strokeRoute(g, sl, n, T, w);
     const turn = nav.nextTurn;
     if (turn && turn.dist > 3 && turn.dist < viewR * 1.2 && (turn.dir === 'left' || turn.dir === 'right')) {
-      const back = 30 * dpr / T.k, fwd = 26 * dpr / T.k;
+      const back = 30 / T.k, fwd = 26 / T.k;
       const sT = s0 + turn.dist;
       const m = sliceAhead(route, cum, Math.max(s0, sT - back), back + fwd, this._ta, TA_MAX, 0, nav.routeI ?? 0);
-      // drawn by update() after the street names
-      if (m >= 2) { this._taN = m; this._taW = Math.max(2.2 * dpr, w * 0.62); }
+      if (m >= 2) drawTurnArrow(g, this._ta, m, T, w * .62);
     }
   }
 }

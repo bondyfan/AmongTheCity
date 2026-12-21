@@ -1,0 +1,223 @@
+// Five-star air support. Dispatch gets one position on escalation. After that
+// the pilots share only sightings and fly past the last fix when contact breaks.
+import { makeGunship, gunMuzzle } from './airframes/gunship.js';
+import { rotorSound } from './airframes/patrol-rotor.js';
+import { fleeing } from './police-orders.js';
+
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
+const SEARCH_TIME = 9;
+const VISUAL_RANGE = 155;
+const FIRE_RANGE = 96;
+const BURST = 6;
+const ROUND_GAP = 0.155;
+
+export class PoliceAir {
+  constructor({ scene, city, groundAt, gunfire, los, rnd = Math.random } = {}) {
+    this.scene = scene;
+    this.city = city;
+    this.groundAt = groundAt;
+    this.gunfire = gunfire;
+    this.los = los;
+    this.rnd = rnd;
+    this.units = [];
+    this.sees = false;
+    this.dispatched = false;
+  }
+
+  update(dt, ctx) {
+    if (ctx?.tier?.stars !== 5 || ctx.down || !Number.isFinite(ctx.px) || !Number.isFinite(ctx.pz)) {
+      if (this.dispatched) this.reset();
+      return;
+    }
+    if (!(dt > 0) || !Number.isFinite(dt)) return;
+    dt = Math.min(dt, 0.1);
+    if (!this.units.length) {
+      // No new wave at the fugitive's actual location after the search expires.
+      if (this.dispatched && !ctx.seen) return;
+      this._fix(ctx);
+      const h = (ctx.pcar?.heading ?? this.rnd() * Math.PI * 2) + (this.rnd() - 0.5) * 0.6;
+      this._launch(1, h + 0.58, 158);
+      this._launch(-1, h - 0.94, 285);
+      this.dispatched = true;
+      this.cooldown = 0;
+    }
+    this.cooldown -= dt;
+    this.lost += dt;
+    if (ctx.seen) this._fix(ctx);
+    this.sees = false;
+    for (const u of this.units) {
+      this._fly(u, dt);
+      this._engage(u, ctx, dt);
+      if (u.sees) this.sees = true;
+      u.model?.update(u, dt, ctx);
+      u.audio?.update(u, ctx, dt);
+    }
+    if (this.lost > SEARCH_TIME) this._standDown();
+  }
+
+  _fix(ctx) {
+    this.tx = ctx.px;
+    this.tz = ctx.pz;
+    this.ty = Number.isFinite(ctx.py) ? ctx.py : 0;
+    this.speed = Number.isFinite(ctx.pspeed) ? Math.abs(ctx.pspeed) : 0;
+    this.lost = 0;
+  }
+
+  _launch(side, bearing, range) {
+    const x = this.tx - Math.sin(bearing) * range;
+    const z = this.tz - Math.cos(bearing) * range;
+    const lane = side === 1 ? 0 : 14;
+    const u = {
+      x, z, y: Math.max(this.ty + 56, this._roof(x, z) + 10) + lane,
+      heading: wrap(bearing + Math.PI), side, lane, sees: false,
+      pitch: -0.08, roll: 0, speed: 37, away: 0, rounds: 0,
+      scan: 0, checkHeight: 0, aim: 0, fired: false, gap: 0,
+    };
+    if (this.scene?.add) {
+      u.model = makeGunship(this.scene);
+      u.audio = rotorSound(side);
+    }
+    this.units.push(u);
+  }
+
+  _roof(x, z) {
+    const city = this.city;
+    try {
+      const g = city?.terrain?.heightAt?.(x, z) ?? this.groundAt?.(x, z);
+      const roof = city?.roofY?.(x, z, Infinity);
+      return Math.max(Number.isFinite(g) ? g : this.ty, Number.isFinite(roof) ? roof : -Infinity);
+    } catch {
+      return this.ty; // The next chunk may not yet have its building index.
+    }
+  }
+
+  _fly(u, dt) {
+    const dx = this.tx - u.x, dz = this.tz - u.z;
+    const d = Math.hypot(dx, dz);
+    const error = wrap(Math.atan2(-dx, -dz) - u.heading);
+    // Keep forward momentum through the overflight. Climb, peel to opposite
+    // sides, then bank into the next run. Do not swivel to fire backwards.
+    if (!u.away && d < 24) {
+      u.away = 2.5;
+      u.rounds = 0;
+    }
+    const turn = u.away > 0 ? u.side * 0.23 : clamp(error * 1.8, -1.02, 1.02);
+    const diving = !u.away && Math.abs(error) < 0.85 && d < 146;
+    const cruise = clamp(35 + this.speed * 0.63, 35, 60);
+    u.speed += (cruise * (1 - 0.35 * Math.abs(turn)) - u.speed) * dt;
+    u.heading = wrap(u.heading + turn * dt);
+    const vx = -Math.sin(u.heading) * u.speed, vz = -Math.cos(u.heading) * u.speed;
+    u.x += vx * dt;
+    u.z += vz * dt;
+
+    // Absolute heights in the Czech terrain model. Look ahead while banking
+    // so the run pulls up for a tower, even when the street drops away.
+    u.checkHeight -= dt;
+    if (u.checkHeight <= 0) {
+      u.checkHeight = 0.16;
+      u.floor = this._roof(u.x, u.z) + 8;
+      u.clearance = Math.max(u.floor, this._roof(u.x + vx, u.z + vz) + 10);
+    }
+    const altitude = this.ty + (diving ? 35 : 57);
+    const goal = Math.max(altitude, u.clearance) + u.lane;
+    u.y = Math.max(u.floor, u.y + clamp(goal - u.y, -9, 12) * dt);
+    u.roll += (turn * 0.48 - u.roll) * 3 * dt;
+    u.pitch += ((u.away ? 0.15 : diving ? -0.19 : -0.055) - u.pitch) * 3 * dt;
+    if (u.away > 0) {
+      u.away = Math.max(0, u.away - dt);
+      if (!u.away) u.fired = false;
+    }
+  }
+
+  _clear(x, z, ctx, firing) {
+    try {
+      return this._trace(x, z, ctx, firing);
+    } catch {
+      // Unlike road navigation, a missing city index cannot authorize fire.
+      return false;
+    }
+  }
+
+  _trace(x, z, ctx, firing) {
+    const { px, py, pz } = ctx;
+    const d = Math.hypot(px - x, pz - z);
+    const city = this.city;
+    if (this.los && !this.los(x, z, px, pz, d)) return false;
+    // The ground LOS test skips endpoints and samples at street scale.
+    // Check overpasses and interiors, then tighten the spacing at the gun.
+    if (city?.supportY?.(px, pz, py + 100) > py + 1.6) return false;
+    if (!city?.buildingAt) return true;
+    if (city.buildingAt(px, pz)) return false;
+    if (firing || !this.los) {
+      const n = Math.ceil(d / (firing ? 1.6 : 5));
+      for (let i = 1; i <= n; i++) {
+        const f = i / n;
+        if (city.buildingAt(px + (x - px) * f, pz + (z - pz) * f)) return false;
+      }
+    }
+    return true;
+  }
+
+  _engage(u, ctx, dt) {
+    const dx = ctx.px - u.x, dz = ctx.pz - u.z;
+    const d = Math.hypot(dx, dz);
+    const ahead = -dx * Math.sin(u.heading) - dz * Math.cos(u.heading);
+    u.scan -= dt;
+    if (u.away || d > VISUAL_RANGE || ahead < d * 0.2 || !(ctx.onFoot || ctx.pcar)) {
+      u.sees = false;
+      u.scan = 0;
+    } else if (u.scan <= 0) {
+      u.scan = 0.12;
+      u.sees = this._clear(u.x, u.z, ctx, false);
+      if (u.sees) this._fix(ctx);
+    }
+    u.gap -= dt;
+    if (!u.sees || ctx.canFire !== true || !fleeing(ctx) ||
+        !Number.isFinite(ctx.py) || ahead < d * 0.87 || d < 24 || d > 132 || !this.gunfire) {
+      u.aim = u.rounds = 0;
+      return;
+    }
+    u.aim += dt;
+    if (u.aim < 0.42 || d > FIRE_RANGE || u.gap > 0) return;
+    if (!u.rounds) {
+      if (u.fired || this.cooldown > 0) return;
+      u.fired = true;
+      u.rounds = BURST;
+      this.cooldown = 2.8;
+    }
+    // A cached sighting never authorizes a shot after the player ducks away.
+    const { x: sx, y: sy, z: sz } = gunMuzzle(u);
+    if (!this._clear(sx, sz, ctx, true)) {
+      u.sees = false;
+      u.aim = u.rounds = 0;
+      return;
+    }
+    const target = ctx.pcar
+      ? { foot: false, car: ctx.pcar, speed: ctx.pspeed }
+      : { foot: true, x: ctx.px, y: ctx.py, z: ctx.pz, speed: ctx.pspeed };
+    // Stabilised mount, short burst. Use the same scatter, impacts, armour
+    // and vehicle damage path as ground officers.
+    this.gunfire.shoot(sx, sy, sz, target, true, 3.2, 1);
+    u.rounds--;
+    u.gap = ROUND_GAP;
+  }
+
+  _standDown() {
+    for (const u of this.units) {
+      u.model?.dispose();
+      u.audio?.dispose();
+    }
+    this.units.length = 0;
+    this.sees = false;
+  }
+
+  reset() {
+    this._standDown();
+    this.dispatched = false;
+  }
+
+  dispose() {
+    this.reset();
+  }
+}

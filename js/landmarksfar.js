@@ -81,7 +81,9 @@ function kneeMaterial(dither) {
       .replace('float lmK = length( vAtcRay ) * atcFogAir.x;', `float lmD = length( vAtcRay );
             float lmK = min( lmD, uLmKnee.x + ( lmD - uLmKnee.x ) * uLmKnee.y ) * atcFogAir.x;`)
       .replace('float lmR = fogFar * uLmWall;', dither ? `float lmNear = fogFar * uLmWall;
-              float lmIn = smoothstep( lmNear * 0.70, lmNear * 0.90, vFogDepth );
+              // Match the horizontal cutoff even at the edge of a wide view.
+              float lmDepth = lmTyn || lmPowder ? length(vAtcRay.xz) : vFogDepth;
+              float lmIn = smoothstep( lmNear * 0.70, lmNear * 0.90, lmDepth );
               float lmIgn = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
               if ( lmIgn >= lmIn ) discard;
               float lmR = uLmFar;` : 'float lmR = uLmFar;');
@@ -142,8 +144,15 @@ export class FarSkyline {
       this.group.add(m);
       // the chunks the near model may live in
       const keys = new Set();
-      const [x0, z0, x1, z1] = e.box;
-      for (let x = x0; x <= x1 + 119; x += 120) for (let z = z0; z <= z1 + 119; z += 120) keys.add(chunkKey(Math.min(x, x1), Math.min(z, z1)));
+      // Roof groups have no near landmark of their own. Never switch
+      // churches or shop meshes in the chunks underneath those groups.
+      // Only the first footprint vertex owns Týn. Its school across the
+      // chunk boundary can arrive earlier and cannot stand in for it.
+      if (e.home) keys.add(chunkKey(...e.home));
+      else if (!e.distantOnly) {
+        const [x0, z0, x1, z1] = e.box;
+        for (let x = x0; x <= x1 + 119; x += 120) for (let z = z0; z <= z1 + 119; z += 120) keys.add(chunkKey(Math.min(x, x1), Math.min(z, z1)));
+      }
       this.items.push({ e, mesh: m, keys: [...keys] });
     }
   }
@@ -199,7 +208,9 @@ export class FarSkyline {
         const g = built.get(k);
         if (!g) continue;
         let lm = this._lm.get(g);
-        if (lm === undefined || (lm && !lm.parent)) {    // a re-meshed batch is a new mesh
+        // CityWorld._rebuildBuildings replaces the buildings group in place.
+        // Its old mesh still has a parent but is no longer in this chunk.
+        if (lm === undefined || (lm && lm.parent !== g && lm.parent?.parent !== g)) {
           lm = null;
           g.traverse((o) => { if (o.isMesh && (o.material === lmMat || o.material === nearMat)) lm = o; });
           if (lm) lm.material = nearMat;     // the silhouette's air (farNearMaterial)

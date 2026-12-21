@@ -2334,16 +2334,28 @@ hora) has something to stand on. Small modules round `js/player.js`:
 * **Carjacking** (`js/carjack.js`): the driver leaves through the door as a
   ragdoll, lies, gets up, runs. `witnessed()` is the rule: a person or a lit
   window within 100 m makes it `prepadeni`, two stars at once.
-* **Arrest** (`js/policetune.js lethal`, `js/policecops.js` 'seize'): below
-  three stars nobody shoots. Officers run at the player (to the driver's door
-  of a stopped car), bring a runner down (`onTackle`), and arrest one who holds
+* **Police response** (`js/policetune.js`, `js/police.js`). One star sends
+  one patrol. Two sends two cars with partners. Three adds three tactical
+  vans, four adds two military carriers and five adds two tracked tanks
+  and two gunships. Crews deploy from stopped vehicles except tanks. The
+  roster keeps each unit's type until it leaves. When a vehicle leaves
+  the road graph it follows its own wheel contact, including on bridges.
+* **Warnings and surrender** (`js/police-orders.js`). The whole pursuit
+  shares one spoken Czech command, with separate recordings for drivers
+  and pedestrians. Officers never shoot at one star. From two stars, 3.1 s
+  of observed flight triggers a final warning, followed by at least 3.4 s
+  to comply. Stopping suppresses all weapons immediately. A sustained stop
+  resets the warning clock. Ground weapons and helicopter passes use
+  `js/copfire.js`. Aircraft break off after nine seconds without contact.
+* **Arrest** (`js/policecops.js`). At every level officers approach the
+  player (the driver's door of a stopped car), bring a runner down (`onTackle`), and arrest one who holds
   still (`onArrest`). main.js `busted()` kneels the player (`player.held`),
   shows ZATČEN and steps back to the last save (`career.reloadLast`); in the
   campaign, which is not saved, it is the campaign's own restart.
   The card's clock is `js/arrest-card.js` (`arrestCard`, `arrestStep`,
   `arrestLift`; `pumpArrest` only does what each step does). **SEJMUT
-  overrides ZATČEN**: a death on his knees (police gunfire does not ask about
-  handcuffs) drops the arrest at once, in the death handler (`dropArrest`) and
+  overrides ZATČEN**. A death during arrest drops the arrest at once
+  in the death handler (`dropArrest`) and
   again in the clock, so the death owns the body: the hospital in free roam,
   the restart in the campaign. Before 25 Nov 2026 the arrest ran on, stepped
   the down body back to the last save, and the hospital then moved it again
@@ -2992,7 +3004,7 @@ before its hold point (`traffic.js sigStop`, the point the AI stops at, a couple
 short of the paint); 3 m past it at over 2 m/s while `traffic.lightOf(e)` is 2 (the AI's own
 phase on the shared clock), with police within 50 m: `cervena`. A traffic offence tops the
 heat up to 30, inside the first star (18 to 45), never past it, so it is one star however
-often, kept fresh, and nobody shoots below three (`policetune.js`). An 8 s cooldown per
+often, kept fresh, and nobody shoots at one star (`policetune.js`). An 8 s cooldown per
 offence. Local state like the rest of the wanted level.
 
 **The search** (`js/wanted.js`, 25 Nov 2026, Frank: "když mě nevidí, tak ať ta hvězdička bliká
@@ -3644,7 +3656,7 @@ ElevenLabs, a little blood, and the health of the person you hit.
   a kill `zabiti_policisty`) and no pocket (`noPocket`). A jab or a cross makes
   him reel for half a second and let go of your collar; the hook or a blow to
   25 HP floors him, and he gets up after about three seconds and goes back to
-  the arrest (below three stars) or the pistol. With no health left he is laid
+  the arrest or, if the player keeps fleeing after both warnings, his pistol. With no health left he is laid
   out as `'down'`, like a man run over. His record carries `hp`, `fist` and a
   `gen` (the pool hands the record to the next officer as a new man).
   `policecops.js` remembers how many men each unit's car carries (`_crew`):

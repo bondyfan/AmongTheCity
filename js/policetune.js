@@ -5,20 +5,9 @@
 // escalation and the gunfire's fairness can be asserted in `node --test`
 // without a world (tests/police.test.mjs).
 //
-// THE LADDER. One star is a patrol that follows you and, if you stop, gets out
-// with a pistol. Two stars add a second car that is allowed to shunt you from
-// behind. Three stars add a third car that drives AHEAD of you (aims at where
-// you will be in a few seconds, so the greedy router brings it down a parallel
-// street and it arrives in front: a box), and the tail cars may PIT you. Four
-// and five raise the ceiling speed and shorten every reaction: the rubber band
-// is wider, rams come sooner, the shooting is quicker and a little better.
-//
-// NOBODY SHOOTS BELOW THREE STARS (`lethal`). At one and two stars the police
-// want you alive: the cars close in and box you (from two stars the second car
-// goes ahead to block the road), the officers get out with their hands free,
-// run at you and lay hands on you. Stand still beside one, or sit in a stopped
-// car with one at the door, and you are arrested (js/policecops.js). The
-// pistols come out at three.
+// Each tier retains the earlier vehicles and adds specialists. Lethal means
+// eligible only after both warnings and only during observed flight. The
+// order clock in police-orders.js applies to every weapon at once.
 //
 // THE BAND'S NEAR END (`near`, metres) is where the rubber band stops
 // helping. At one star it is police.js's original 40 m: a single patrol sits
@@ -41,8 +30,8 @@
 //   SIG_MOVE 0.030 rad  added while the SHOOTER walks or runs.
 //   SIG_TV   0.0045 rad per m/s of the TARGET's speed (lead error). A man
 //                       sprinting at 6 m/s adds 0.027; a car at 20 m/s adds
-//                       0.09, so a moving car is mostly safe from a pistol and
-//                       a car that has stopped is not.
+//                       0.09, making a fast car a harder target. Stopping
+//                       ends fire before the next aim calculation.
 //
 // Each tier divides the sum by its `acc`, so five stars shoot 30 % tighter,
 // never perfectly. Before the first shot there is always a raised pistol on
@@ -53,19 +42,32 @@
  *  builds its own table rather than editing the game's. */
 export const TIERS = Object.freeze([
   null,
-  Object.freeze({ stars: 1, units: 1, near: 40, band: 2.2, vmax: 42, ram: false, pit: false, box: false, lethal: false,
+  Object.freeze({ stars: 1, units: 1, dispatch: 2.2, near: 40, band: 2.2, vmax: 42, ram: false, pit: false, box: false, lethal: false,
     cops: 1, rate: 0.55, acc: 0.85, react: 1.25, ramCd: 0, ramClose: 0, dmg: 0.85 }),
-  Object.freeze({ stars: 2, units: 2, near: 14, band: 2.2, vmax: 42, ram: true, pit: false, box: true, lethal: false,
+  Object.freeze({ stars: 2, units: 2, dispatch: 2.2, near: 14, band: 2.2, vmax: 42, ram: true, pit: false, box: true, lethal: true,
     cops: 2, rate: 0.7, acc: 1.0, react: 1.0, ramCd: 6.5, ramClose: 5.5, dmg: 1.0 }),
-  Object.freeze({ stars: 3, units: 3, near: 12, band: 2.35, vmax: 44, ram: true, pit: true, box: true, lethal: true,
+  Object.freeze({ stars: 3, units: 5, dispatch: 1.45, near: 12, band: 2.35, vmax: 44, ram: true, pit: true, box: true, lethal: true,
     cops: 2, rate: 0.8, acc: 1.05, react: 0.9, ramCd: 5.0, ramClose: 6.5, dmg: 1.0 }),
-  Object.freeze({ stars: 4, units: 4, near: 10, band: 2.6, vmax: 48, ram: true, pit: true, box: true, lethal: true,
+  Object.freeze({ stars: 4, units: 7, dispatch: 1.15, near: 10, band: 2.6, vmax: 48, ram: true, pit: true, box: true, lethal: true,
     cops: 2, rate: 1.0, acc: 1.2, react: 0.75, ramCd: 3.8, ramClose: 8, dmg: 1.1 }),
-  Object.freeze({ stars: 5, units: 5, near: 10, band: 2.8, vmax: 52, ram: true, pit: true, box: true, lethal: true,
+  Object.freeze({ stars: 5, units: 9, dispatch: 1.0, near: 10, band: 2.8, vmax: 52, ram: true, pit: true, box: true, lethal: true,
     cops: 2, rate: 1.15, acc: 1.3, react: 0.65, ramCd: 3.0, ramClose: 9, dmg: 1.2 }),
 ]);
 
-export const MAX_UNITS = 5;
+// Stable slots prevent a patrol from turning into a tank in front of you.
+// On a jump straight to five, send the specialists early in the response.
+export const FLEET = Object.freeze([
+  'patrol', 'patrol', 'tactical', 'tactical', 'tactical', 'army', 'army', 'tank', 'tank',
+]);
+export const DISPATCH_ORDER = Object.freeze([0, 7, 5, 2, 8, 6, 3, 1, 4]);
+export const MAX_UNITS = FLEET.length;
+export const MAX_OFFICERS = FLEET.filter(kind => kind !== 'tank').length * 2;
+export function vehicleLimit(kind, vmax) {
+  if (kind === 'tank') return Math.min(20, vmax);
+  if (kind === 'army') return Math.min(34, vmax);
+  if (kind === 'tactical') return Math.min(40, vmax);
+  return vmax;
+}
 
 // Round 8, the D11. The tier ceilings above are town numbers (151 to 187
 // km/h), and a player cruising the motorway at 180 could not be caught below

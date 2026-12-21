@@ -37,8 +37,8 @@
 //
 // ONE STAR, NO MORE. A traffic offence tops the heat up to STAR_CAP (inside
 // the first star's band, js/wanted.js STAR_AT 18..45) and never past it: a
-// police unit comes for you and nobody shoots (js/policetune.js: nothing is
-// fired below three stars). Speeding past three patrols in a row is still one
+// police unit comes for you and nobody shoots at one star (js/policetune.js).
+// Speeding past three patrols in a row is still one
 // star, kept fresh. Already wanted for worse, it adds nothing.
 //
 // LOCAL STATE ONLY. Like the whole wanted level, this is about what YOU did on

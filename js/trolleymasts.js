@@ -88,6 +88,19 @@ export class TrolleyMasts {
     this.poles = world?.poles ?? null;
     this.cells = new Map();       // chunk key -> { group, mesh, masts }
     this.dead = new Map();        // trolley way -> [way arc of each felled mast's station]
+    this.offline=new Map();
+    world?.repairs?.watch('pole',(id,data)=>{
+      if (data!==null) return;
+      const station=this.offline.get(id);
+      if (!station) return;
+      this.offline.delete(id);
+      const {f,s,key}=station;
+      const remaining=this.dead.get(f)?.filter(v=>Math.abs(v-s)>=.5);
+      if (remaining?.length) this.dead.set(f,remaining);
+      else this.dead.delete(f);
+      this._drop(key);
+      this._t=0;
+    });
     this._t = 0;
     this._mat = null;
     this.deadAt = (road, D) => deadOn(this.dead.get(road), D);
@@ -99,7 +112,8 @@ export class TrolleyMasts {
     return (this._mat ??= new THREE.MeshLambertMaterial({ vertexColors: true }));
   }
 
-  _kill(f, s) {
+  _kill(f, s, x, z, key) {
+    if (this.world?.repairs) this.offline.set(Math.round(x*10)+','+Math.round(z*10),{f,s,key});
     let l = this.dead.get(f);
     if (!l) this.dead.set(f, l = []);
     if (!l.some((v) => Math.abs(v - s) < 0.5)) l.push(s);
@@ -107,7 +121,7 @@ export class TrolleyMasts {
 
   _plant(key, group) {
     const owners = [], plan = trolleyPlan(this.city, key, owners);
-    const rec = { group, mesh: null, masts: [] };
+    const rec = { key, group, mesh: null, masts: [] };
     this.cells.set(key, rec);
     if (!plan.length) return;
     const terrain = this.world.terrain, poles = this.poles;
@@ -116,7 +130,7 @@ export class TrolleyMasts {
     for (let k = 0; k < plan.length; k++) {
       const m = plan[k], f = owners[k], x = m[0], z = m[1];
       // knocked down earlier this session: it stays down, and so does its wire
-      if (poles?.isFelled(x, z)) { this._kill(f, m[7]); continue; }
+      if (poles?.isFelled(x, z)) { this._kill(f, m[7], x, z, key); continue; }
       // (a mast on a bridge stands on the edge of the deck, as the chunk stood it)
       const g = f.br ? bridgeDeckHeight(f, m[7], terrain) + LAYER_Y.road
         : this.world.walkY?.(x, z) ?? terrain.heightAt(x, z);
@@ -146,7 +160,7 @@ export class TrolleyMasts {
 
   // poles.js took this mast down: out of the cell's mesh, and its wire is dead
   _felled(rec, ms) {
-    this._kill(ms.f, ms.m[7]);
+    this._kill(ms.f, ms.m[7], ms.x, ms.z, rec.key);
     const mesh = rec.mesh;
     if (!mesh) return;
     const pos = mesh.geometry.attributes.position, a = pos.array;
@@ -195,5 +209,6 @@ export class TrolleyMasts {
   clear() {
     for (const key of [...this.cells.keys()]) this._drop(key);
     this.dead.clear();
+    this.offline.clear();
   }
 }

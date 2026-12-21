@@ -154,7 +154,7 @@ test('Low, detailed and surveyed versions have one owner, one shared path and no
   assert.equal(c.posts.size+c.walls.size+c.paths.size,0);
 });
 
-test('car hull strikes the generated fence and passes through an actual driveway',t=>{
+test('a slow car stops against the fence and a fast car clears a mapped driveway without damage',t=>{
   const {world,cell,scan} = fixture(t);
   cell.roads.push({p:[[55.5,40],[55.5,55]],d:1,t:'service',w:3});
   scan();
@@ -166,16 +166,17 @@ test('car hull strikes the generated fence and passes through an actual driveway
   assert.ok(world.trunksNear(64,43.42,2,0,[])>0);
   for (const x of [64,55.5]) {
     const {len,wid}=kindOf('fabia');
-    const car={kind:'fabia',len,wid,x,z:30,heading:Math.PI,speed:14,steer:0,_lat:0,
+    const car={kind:'fabia',len,wid,x,z:x===64?39:30,heading:Math.PI,speed:x===64?2:14,steer:0,_lat:0,
       yaw:0,offroad:0,y:0,mesh:{userData:{}}};
     let impact=0;
     for (let i=0;i<120;i++) {
-      driveStep(car,{gas:.45,steer:0,brake:false},1/60,world,null);
+      driveStep(car,{gas:x===64?.08:.45,steer:0,brake:false},1/60,world,null);
       impact=Math.max(impact,car.impactV??0);
       if (x===64) assert.ok(car.z+len/2<43.48);
     }
-    if (x===64) assert.ok(impact>5);
+    if (x===64) assert.ok(impact>1);
     else assert.ok(!impact && car.z>54);
+    assert.equal(world.gardens.fences.damaged.size,0);
   }
 });
 
@@ -232,4 +233,82 @@ test('surveyed gates remain aligned with the three original openings on the lowe
       assert.equal(c.collide({x:px,z:pz},.38),false);
     }
   }
+});
+
+test('a fast impact tears a local opening, spends kinetic energy and leaves no hidden solid after streaming',t=>{
+  const {world,stream,sim,scan,f}=fixture(t);
+  const item=scan(), fences=stream.fences;
+  const {len,wid}=kindOf('fabia');
+  Object.assign(world,{trunksNear:CityWorld.prototype.trunksNear,
+    heightAt:()=>0,surfaceY:()=>({y:0,road:true}),collide:(p,r,o)=>stream.contacts.collide(p,r,o)});
+  const car={kind:'fabia',len,wid,x:64,z:37,heading:Math.PI,speed:19,steer:0,_lat:0,
+    yaw:0,offroad:0,y:0,mesh:{userData:{}}};
+  let hit=false;
+  for (let i=0;i<42;i++) {
+    driveStep(car,{gas:0,steer:0,brake:false},1/60,world,null);
+    if (car.impactWith==='fence') {
+      hit=true;
+      assert.ok(car.speed>6&&car.speed<19);
+      assert.ok(car.damage>0&&car.damage<.3);
+      assert.ok(car.impactV<9);
+    }
+    fences.step(1/60,{x:64,z:44});
+  }
+  assert.ok(hit && car.z>46);
+  assert.ok(fences.damaged.get(f._id).length>0);
+  assert.ok(fences.fragments.live.length>0&&fences.fragments.live.length<=36);
+  const first=item.parts.find(p=>p.broken).spans[0];
+  assert.ok(first.mesh.geometry.index.array.slice(first.start,first.end).every(x=>x===0));
+  const check=()=>{
+    assert.ok(!world.collide({x:64,z:43.42},.39));
+    assert.ok(world.collide({x:56,z:43.42},.39));
+  };
+  check();
+  sim.prefetch=false;
+  scan();
+  check();
+  scan([]);
+  assert.equal(fences.active.size,0);
+  scan();
+  check();
+  for(let i=0;i<140;i++) fences.step(.1,{x:64,z:44});
+  assert.equal(fences.fragments.live.length,0);
+  assert.equal(world.scene.children.length,1);
+});
+
+test('wrong height, travelling parallel, and a retreating vehicle cannot take a panel with them',t=>{
+  const {stream,scan}=fixture(t);
+  scan();
+  const c={len:4,wid:1.75,x:64,z:41.25,y:0,heading:Math.PI,speed:18};
+  for(const delta of [{y:5},{y:-6},{speed:-18},{air:true},{heading:Math.PI/2,z:42.12,x:63.5}]) {
+    assert.equal(stream.fences.strike({...c,...delta},1.4,1.9),undefined);
+  }
+  assert.equal(stream.fences.damaged.size,0);
+});
+
+test('same impact speed, more mass can shear the same supports, energy and yaw balance',t=>{
+  const {stream,scan}=fixture(t);
+  scan();
+  const c={len:4,wid:1.75,x:64,z:41.25,y:0,heading:Math.PI,speed:6};
+  assert.equal(stream.fences.strike({...c},1,1.9),undefined);
+  const heavier={...c};
+  const hit=stream.fences.strike(heavier,4,1.9);
+  assert.ok(hit && hit.cost>0);
+  const change=.5*4*(6**2-heavier.speed**2-heavier._lat**2-1.9*heavier.yaw**2);
+  assert.ok(Math.abs(change-hit.cost)<1e-6);
+  assert.ok(Math.abs(heavier.yaw)>.001);
+});
+
+test('reverse gear strikes from the rear and a broken fence stays open across detail changes',t=>{
+  const {stream,scan,sim}=fixture(t);
+  scan();
+  const c={len:4,wid:1.75,x:64,z:41.25,y:0,heading:0,speed:-13};
+  const hit=stream.fences.strike(c,1.45,1.9);
+  assert.ok(hit && c.speed>-13 && c.speed<0);
+  assert.ok(!stream.contacts.collide({x:64,z:43.42},.37));
+  sim.prefetch=false;
+  scan();
+  assert.ok(!stream.contacts.collide({x:64,z:43.42},.37));
+  stream.step({x:700,z:0},.016);
+  assert.equal(stream.fences.fragments.live.length,0);
 });

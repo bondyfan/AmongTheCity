@@ -54,13 +54,23 @@ const key10 = (x, z) => `${Math.round(x * 10)},${Math.round(z * 10)}`;
 const cellKey = (x, z) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
 
 export class Poles {
-  constructor(scene) {
+  constructor(scene, repairs) {
+    this.repairs=repairs;
+    this.hidden=new Map();
     this.scene = scene;
     this.grid = new Map();        // cell key → array of standing poles
     this.felled = new Set();      // key10 of every pole knocked down this session
     this.falling = [];            // the handful in motion or lying
     this.groundAt = null;         // (x, z) => what a free-standing pole stands on, if the owner knows
     this._mat = null;
+    repairs?.watch('pole',(id,data,pos)=>{
+      if (key10(pos.x,pos.z)!==id) return;
+      if (data===null) { this.restore(id); return; }
+      if (data!==true || this.felled.has(id)) return;
+      this.felled.add(id);
+      const p=this.near(pos.x,pos.z,.2).find(p=>p.id===id);
+      if (p) this.hide(p);
+    });
   }
 
   /**
@@ -85,14 +95,15 @@ export class Poles {
     for (let i = 0; i < spots.length; i++) {
       const [x, z, rot = 0] = spots[i];
       const id = key10(x, z);
+      const y = ys?.[i] ?? (terrain ? terrain.heightAt(x, z) : 0);
+      const p = { x, y, z, id, key, i, posts, heads, kind, rot };
       if (this.felled.has(id)) {
+        this.saveLamp(p);
         // rebuilt while it was lying in the road: it does not stand up again
         hideInstance(posts, i); hideInstance(heads, i);
         gone++;
         continue;
       }
-      const y = ys?.[i] ?? (terrain ? terrain.heightAt(x, z) : 0);
-      const p = { x, y, z, id, key, i, posts, heads, kind, rot };
       const ck = cellKey(x, z);
       let arr = this.grid.get(ck);
       if (!arr) this.grid.set(ck, arr = []);
@@ -115,15 +126,19 @@ export class Poles {
    * one a different length): { geo, mat }, the geometry built about the foot
    * and owned by the pole, so it is disposed when the felled mast is retired.
    */
-  registerOne(key, x, y, z, hide, kind = 'signal', rot = 0, look = null) {
+  registerOne(key, x, y, z, hide, kind = 'signal', rot = 0, look = null, show = null) {
     const id = key10(x, z);
-    if (this.felled.has(id)) return false;
+    const p={x,y,z,id,key,hide,kind,rot,look,show};
+    if (this.felled.has(id)) {
+      if (this.repairs && show) this.hidden.set(id,p);
+      return false;
+    }
     const ck = cellKey(x, z);
     let arr = this.grid.get(ck);
     if (!arr) this.grid.set(ck, arr = []);
     // a re-delivered tile re-creates its junctions: same pole, same spot —
     // one collider, not a phantom twin that survives the felling
-    if (!arr.some((p) => p.id === id)) arr.push({ x, y, z, id, key, hide, kind, rot, look });
+    if (!arr.some((p) => p.id === id)) arr.push(p);
     return true;
   }
 
@@ -132,6 +147,7 @@ export class Poles {
 
   /** A chunk went away: its standing poles go with it. The felled set does not. */
   unregister(key) {
+    for (const [id,p] of this.hidden) if (p.key===key) this.hidden.delete(id);
     for (const [ck, arr] of this.grid) {
       const keep = arr.filter((p) => p.key !== key);
       if (keep.length === arr.length) continue;
@@ -215,14 +231,43 @@ export class Poles {
   }
 
   /** Knock this one down, pushed along (dx, dz). */
-  fell(p, dx, dz, speed = 8) {
-    if (this.felled.has(p.id)) return;
-    this.felled.add(p.id);
+  saveLamp(p) {
+    if (!this.repairs) return;
+    const copies=[];
+    for (const mesh of [p.posts,p.heads]) if (mesh && p.i<mesh.count) {
+      const matrix=new THREE.Matrix4();
+      mesh.getMatrixAt(p.i,matrix);
+      copies.push([mesh,matrix]);
+    }
+    p.show=()=>{
+      for (const [mesh,matrix] of copies) {
+        mesh.setMatrixAt(p.i,matrix);
+        mesh.instanceMatrix.needsUpdate=true;
+      }
+    };
+    this.hidden.set(p.id,p);
+  }
+
+  restore(id) {
+    this.felled.delete(id);
+    const p=this.hidden.get(id);
+    if (!p) return;
+    this.hidden.delete(id);
+    if (p.show()===false) return;
+    const key=cellKey(p.x,p.z);
+    if (!this.grid.has(key)) this.grid.set(key,[]);
+    this.grid.get(key).push(p);
+    if (p.posts) delete p.show;
+  }
+
+  hide(p) {
     // out of the standing world — a batch row zeroes its matrix, a
     // free-standing pole brought its own way to disappear
     if (p.hide) {
+      if (this.repairs && p.show) this.hidden.set(p.id,p);
       p.hide();
     } else {
+      this.saveLamp(p);
       hideInstance(p.posts, p.i); hideInstance(p.heads, p.i);
       p.posts.instanceMatrix.needsUpdate = true;
       p.heads.instanceMatrix.needsUpdate = true;
@@ -235,6 +280,13 @@ export class Poles {
       if (at >= 0) arr.splice(at, 1);
       if (!arr.length) this.grid.delete(ck);
     }
+  }
+
+  fell(p, dx, dz, speed = 8) {
+    if (this.felled.has(p.id)) return;
+    this.felled.add(p.id);
+    this.hide(p);
+    this.repairs?.set('pole',p.id,p,true);
     // …and into the world as a real, falling object
     const mesh = new THREE.Mesh(
       p.look ? p.look.geo : p.kind === 'signal' ? signalGeom() : lampFallGeom(LAMP_KINDS.includes(p.kind) ? p.kind : 'street'),
@@ -311,6 +363,7 @@ export class Poles {
     this.falling.length = 0;
     this.grid.clear();
     this.felled.clear();
+    this.hidden.clear();
   }
 }
 

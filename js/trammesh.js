@@ -15,84 +15,25 @@
 // Frames as js/trambody.js says: origin midway between the section's two
 // bogies, nose towards -z, door side +x, y up from the rail panel.
 
-import * as THREE from 'three';
-import { TRAM_BODY, WIRE_H, sectionSpan } from './trambody.js';
+import { TRAM_BODY, sectionSpan } from './trambody.js';
+import { C, MAT_PAINT, MAT_GLASS, Soup } from './tramgeometry.js';
+import { cab, sides, rooftop } from './tramtrim.js';
 
-export const MAT_PAINT = 0, MAT_GLASS = 1, MAT_LAMP = 2;
-
-const C = {
-  red: 0xc4161c, white: 0xebe8e1, cream: 0xeadcb2, roof: 0xbfc3c6, dark: 0x26282b,
-  metal: 0x55595e, bogie: 0x1c1d1f, door: 0x3a3f44, head: 0xfff4dc, tail: 0xff2010, bellows: 0x1e1f21,
-};
-const _col = new THREE.Color();
-
-// ---- a bucketed triangle soup: flat normals, vertex colours, one bucket per material
-class Soup {
-  constructor() { this.b = [[], [], []].map(() => ({ p: [], c: [] })); }
-  tri(m, a, b, c, hex) {
-    _col.setHex(hex);
-    const B = this.b[m];
-    B.p.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
-    for (let i = 0; i < 3; i++) B.c.push(_col.r, _col.g, _col.b);
-  }
-  // a quad a-b-c-d counter-clockwise seen from outside
-  quad(m, a, b, c, d, hex) { this.tri(m, a, b, c, hex); this.tri(m, a, c, d, hex); }
-  // an axis-aligned box, every face out
-  box(m, x0, x1, y0, y1, z0, z1, hex) {
-    const v = (x, y, z) => [x, y, z];
-    this.quad(m, v(x1, y0, z0), v(x1, y1, z0), v(x1, y1, z1), v(x1, y0, z1), hex);   // +x
-    this.quad(m, v(x0, y0, z1), v(x0, y1, z1), v(x0, y1, z0), v(x0, y0, z0), hex);   // -x
-    this.quad(m, v(x0, y1, z0), v(x0, y1, z1), v(x1, y1, z1), v(x1, y1, z0), hex);   // +y
-    this.quad(m, v(x0, y0, z1), v(x1, y0, z1), v(x1, y1, z1), v(x0, y1, z1), hex);   // +z
-    this.quad(m, v(x1, y0, z0), v(x0, y0, z0), v(x0, y1, z0), v(x1, y1, z0), hex);   // -z
-  }
-  // a square bar of half-thickness r from point a to point b
-  bar(m, a, b, r, hex) {
-    const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-    const L = Math.hypot(d[0], d[1], d[2]) || 1;
-    d[0] /= L; d[1] /= L; d[2] /= L;
-    let u = Math.abs(d[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
-    let s = [d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]];
-    const sl = Math.hypot(s[0], s[1], s[2]); s = s.map((q) => q / sl * r);
-    u = [d[1] * s[2] - d[2] * s[1], d[2] * s[0] - d[0] * s[2], d[0] * s[1] - d[1] * s[0]].map((q) => q / r * r);
-    const P = (p, i, j) => [p[0] + s[0] * i + u[0] * j, p[1] + s[1] * i + u[1] * j, p[2] + s[2] * i + u[2] * j];
-    const corners = [[1, 1], [-1, 1], [-1, -1], [1, -1]];
-    for (let k = 0; k < 4; k++) {
-      const [i0, j0] = corners[k], [i1, j1] = corners[(k + 1) % 4];
-      this.quad(m, P(a, i0, j0), P(a, i1, j1), P(b, i1, j1), P(b, i0, j0), hex);
-      this.quad(m, P(a, i0, j0), P(b, i0, j0), P(b, i1, j1), P(a, i1, j1), hex);   // both faces: a bar is seen from any side
-    }
-  }
-  geometry() {
-    const pos = [], col = [], g = new THREE.BufferGeometry();
-    let start = 0;
-    for (let m = 0; m < 3; m++) {
-      const B = this.b[m];
-      for (const q of B.p) pos.push(q);
-      for (const q of B.c) col.push(q);
-      const n = B.p.length / 3;
-      g.addGroup(start, n, m);
-      start += n;
-    }
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    g.computeVertexNormals();          // non-indexed: one flat normal per face
-    g.computeBoundingSphere();
-    return g;
-  }
-}
+export { MAT_GLASS, MAT_PAINT, MAT_LAMP } from './tramgeometry.js';
 
 // ---- the cross-sections --------------------------------------------------------------
 // [x, y, band]: the right half bottom to top; the band colours the strip from
 // this vertex to the next. The left half is the mirror.
 function profileOf(body) {
   if (body === '15T') {
-    return [[1.2, 0.24, 'red'], [1.23, 1.02, 'glass'], [1.19, 2.46, 'white'],
-      [1.12, 2.86, 'roof'], [0.8, 3.12, 'roof'], [0, 3.2, null]];
+    return [[1.14,.233,'dark'], [1.209,.322,'red'], [1.23,1.04,'glass'], [1.19,2.46,'dark'],
+      [1.178,2.555,'white'], [1.142,2.837,'red'], [1.09,2.926,'roof'], [.81,3.126,'roof'], [0,3.2,null]];
   }
-  return [[1.22, 0.5, 'red'], [1.25, 1.42, 'cream'], [1.25, 1.6, 'glass'],
-    [1.21, 2.56, 'cream'], [1.1, 2.82, 'roof'], [0.72, 3.0, 'roof'], [0, 3.06, null]];
+  return [[1.122,.49,'red'], [1.205,.654,'red'], [1.25,1.324,'cream'], [1.25,1.52,'glass'],
+    [1.217,2.474,'cream'], [1.174,2.691,'cream'], [1.088,2.796,'red'], [1.038,2.848,'roof'],
+    [.88,2.949,'roof'], [.596,3.021,'roof'], [0,3.06,null]];
 }
+const sillOf = (body) => body==='T3' ? 1.324 : 1.04;
 const bandMat = (b) => (b === 'glass' ? MAT_GLASS : MAT_PAINT);
 const bandHex = (b, body) => (b === 'glass' ? 0x9aa4ab : b === 'white' ? (body === 'T3' ? C.cream : C.white) : C[b] ?? C.dark);
 
@@ -101,7 +42,7 @@ const bandHex = (b, body) => (b === 'glass' ? 0x9aa4ab : b === 'white' ? (body =
 // windscreen leans back; the T3's rounded front hardly does).
 const NOSE = {
   '15T': [{ u: 0, k: 0.84, r: 0.32, t: 0.16 }, { u: 0.3, k: 0.92, r: 0.16, t: 0.08 }, { u: 0.8, k: 0.98, r: 0.03, t: 0.02 }, { u: 1.5, k: 1, r: 0 }],
-  T3: [{ u: 0, k: 0.52, r: 0.08 }, { u: 0.16, k: 0.72, r: 0.05 }, { u: 0.45, k: 0.88, r: 0.02 }, { u: 0.9, k: 0.97, r: 0 }, { u: 1.5, k: 1, r: 0 }],
+  T3: [{ u: 0, k: 0.59, r: 0.104 }, { u: 0.09, k: 0.73, r: 0.071 }, { u: 0.244, k: 0.845, r: 0.038 }, { u: 0.456, k: 0.922, r: 0.014 }, { u: 0.9, k: 0.97, r: 0 }, { u: 1.5, k: 1, r: 0 }],
 };
 const TAIL15 = [{ u: 0, k: 0.84, r: 0.12 }, { u: 0.3, k: 0.93, r: 0.05 }, { u: 0.8, k: 0.98, r: 0 }, { u: 1.4, k: 1, r: 0 }];
 
@@ -152,11 +93,11 @@ export function sectionGeometry(type) {
   const B = TRAM_BODY[body];
   const sec = B.sections.find((s) => s.type === type);
   const { mid, front, back } = sectionSpan(body, sec);
-  const prof = profileOf(body), sill = prof[1][1];
+  const prof = profileOf(body), sill = sillOf(body);
   const S = new Soup();
   const atFront = sec.z0 === 0, atBack = sec.z1 === B.len;
-  // the body ends 0.22 m short of a joint, where the bellows takes over
-  const zf = atFront ? front : front + 0.22, zb = atBack ? back : back - 0.22;
+  // the body ends 0.32 m short of a joint, where the bellows takes over
+  const zf = atFront ? front : front + 0.32, zb = atBack ? back : back - 0.32;
   const rings = [];
   if (atFront) for (const r of endRings(prof, NOSE[body], zf, -1, sill)) rings.push(r);
   else rings.push(ring(prof, zf, 1, 0, 1, sill));
@@ -165,81 +106,24 @@ export function sectionGeometry(type) {
   for (let i = 0; i < rings.length - 1; i++) sweep(S, prof, rings[i], rings[i + 1], body);
   cap(S, prof, rings[0], -1, body);
   cap(S, prof, rings[rings.length - 1], 1, body);
-  // ---- bellows at a joint: a dark concertina reaching to the joint plane
-  const bell = (z0, z1) => {
-    const k = 0.94, bp = prof.map(([x, y]) => [x, y]);
-    const r0 = ring(bp, z0, k, 0, 1, sill), r1 = ring(bp, z1, k, 0, 1, sill);
-    const m = r0.length;
-    for (let i = 0; i < m - 1; i++) S.quad(MAT_PAINT, r0[i], r0[i + 1], r1[i + 1], r1[i], C.bellows);
-    cap(S, prof.map(([x, y]) => [x, y, 'dark']), z1 > z0 ? r1 : r0, z1 > z0 ? 1 : -1, body);
-  };
-  if (!atFront) bell(zf, front);
-  if (!atBack) bell(zb, back);
-  // ---- doors on the right: a glazed leaf pair standing a hand proud of the side
-  const halfAt = (y) => (y < sill ? prof[0][0] + (prof[1][0] - prof[0][0]) * (y - prof[0][1]) / (sill - prof[0][1]) : prof[1][0]);
-  const dW = body === '15T' ? 1.3 : 1.25, dY0 = body === '15T' ? 0.3 : 0.55, dY1 = body === '15T' ? 2.3 : 2.4;
-  for (const dz of B.doors) {
-    if (dz < sec.z0 + 0.8 || dz > sec.z1 - 0.8) continue;
-    const z = dz - mid, x = Math.max(halfAt(dY0), halfAt(dY1)) + 0.012;
-    S.quad(MAT_PAINT, [x, dY0 - 0.04, z + dW / 2 + 0.05], [x, dY0 - 0.04, z - dW / 2 - 0.05], [x, dY1 + 0.05, z - dW / 2 - 0.05], [x, dY1 + 0.05, z + dW / 2 + 0.05], C.door);
-    for (const s of [-1, 1]) {
-      const za = z + s * 0.02, zc = z + s * (dW / 2 - 0.04);
-      const p = [x + 0.004, dY0 + 0.05], q = [x + 0.004, dY1 - 0.05];
-      const [z0, z1] = s > 0 ? [zc, za] : [za, zc];
-      S.quad(MAT_GLASS, [p[0], p[1], z0], [p[0], p[1], z1], [q[0], q[1], z1], [q[0], q[1], z0], 0x8a949b);
+  // Overlap the two half gaiters so the outside of a bend stays closed.
+  function bell(z, dir) {
+    const p = [[1.17,.302,'dark'], [1.17,2.694,'dark'], [.997,2.944,'dark'], [0,2.944,null]];
+    let prev = ring(p,z,1,0,1,sill);
+    for (let j=1; j<=12; j++) {
+      const next = ring(p,z+dir*j*.045,j%2 ? .94 : .99,0,1,sill);
+      sweep(S,p,dir>0?prev:next,dir>0?next:prev,body);
+      prev = next;
     }
+    cap(S,p,prev,dir,body);
   }
-  // ---- window pillars over the glass band, both sides: the T3's cream
-  // frames between its big windows, the 15T's slim black ones
-  const gi = prof.findIndex((q) => q[2] === 'glass');
-  const g0 = prof[gi], g1 = prof[gi + 1];
-  const pw = body === '15T' ? 0.07 : 0.11, step = body === '15T' ? 1.55 : 1.3;
-  const pHex = body === '15T' ? 0x121416 : C.cream;
-  const zA = zf + (atFront ? 1.5 : 0.3), zB = zb - (atBack ? 1.4 : 0.3);
-  const nP = Math.max(1, Math.round((zB - zA) / step));
-  for (let k = 0; k <= nP; k++) {
-    const z = zA + (zB - zA) * k / nP;
-    for (const side of [1, -1]) {
-      // no pillar across a door
-      if (side > 0 && B.doors.some((dz) => Math.abs(dz - mid - z) < dW / 2 + 0.1)) continue;
-      const xa = side * (g0[0] + 0.006), xb = side * (g1[0] + 0.006);
-      const a = [xa, g0[1], z - pw], b = [xa, g0[1], z + pw], c = [xb, g1[1], z + pw], d = [xb, g1[1], z - pw];
-      if (side > 0) S.quad(MAT_PAINT, b, a, d, c, pHex); else S.quad(MAT_PAINT, a, b, c, d, pHex);
-    }
-  }
-  // ---- roof equipment: converter and cooling boxes, light grey
-  const roofY = prof[prof.length - 1][1];
-  if (type === 'A' || type === 'C') S.box(MAT_PAINT, -0.75, 0.75, roofY - 0.08, roofY + 0.28, -2.6, 2.6, C.roof);
-  if (type === 'T') S.box(MAT_PAINT, -0.6, 0.6, roofY - 0.06, roofY + 0.2, 2.2, 4.6, C.metal);
-  // ---- the pantograph, raised to the wire: a single arm (js/trambody.js WIRE_H)
-  if (B.pantograph.section === B.sections.indexOf(sec)) {
-    const z = B.pantograph.at - mid, y0 = roofY + 0.06;
-    S.box(MAT_PAINT, -0.7, 0.7, y0, y0 + 0.16, z - 1.1, z + 1.1, C.metal);       // base frame on insulators
-    const hinge = [0, y0 + 0.28, z + 0.85], knee = [0, (y0 + WIRE_H) / 2 + 0.15, z - 0.7], head = [0, WIRE_H - 0.12, z + 0.2];
-    S.bar(MAT_PAINT, [-0.25, hinge[1], hinge[2]], knee, 0.035, C.dark);
-    S.bar(MAT_PAINT, [0.25, hinge[1], hinge[2]], knee, 0.035, C.dark);
-    S.bar(MAT_PAINT, knee, head, 0.028, C.dark);
-    S.bar(MAT_PAINT, [-0.42, head[1], head[2]], [0.42, head[1], head[2]], 0.03, C.dark);
-    // the collector strip: 1.6 m across, touching the wire
-    S.box(MAT_PAINT, -0.8, 0.8, WIRE_H - 0.07, WIRE_H - 0.01, head[2] - 0.06, head[2] + 0.06, C.metal);
-    for (const s of [-1, 1]) S.bar(MAT_PAINT, [s * 0.8, WIRE_H - 0.04, head[2]], [s * 1.0, WIRE_H - 0.22, head[2]], 0.02, C.metal);
-  }
-  // ---- running gear under the skirt
-  const b0 = B.bogies[sec.b0] - mid, b1 = B.bogies[sec.b1] - mid;
-  const gearTop = body === '15T' ? 0.36 : 0.66;
-  for (const bz of [b0, b1]) S.box(MAT_PAINT, -0.95, 0.95, 0.02, gearTop, bz - 1.0, bz + 1.0, C.bogie);
-  // ---- lamps: head lamps low on a nose, tail lamps on a tail
-  const lampY = body === '15T' ? 0.72 : 0.95;
-  const lamp = (z, out, hex, x0) => {
-    for (const s of [-1, 1]) {
-      const xa = s * x0, xb = s * (x0 + 0.24);
-      const [xl, xr] = out < 0 ? [Math.max(xa, xb), Math.min(xa, xb)] : [Math.min(xa, xb), Math.max(xa, xb)];
-      S.quad(MAT_LAMP, [xl, lampY - 0.07, z], [xr, lampY - 0.07, z], [xr, lampY + 0.07, z], [xl, lampY + 0.07, z], hex);
-    }
-  };
-  const wF = prof[0][0] * (atFront ? NOSE[body][0].k : 1);
-  if (atFront) lamp(front - 0.012, -1, C.head, wF - 0.45);
-  if (atBack) lamp(back + 0.012, 1, C.tail, wF - 0.45);
+  const classic = body==='T3';
+  if (!atFront) bell(zf,-1);
+  else cab(S,classic,front,-1,NOSE[body][0].r,sill,classic ? .729 : 1.021);
+  if (!atBack) bell(zb,1);
+  else cab(S,classic,back,1,(classic ? NOSE.T3 : TAIL15)[0].r,sill,classic ? .729 : 1.021);
+  sides(S,B,sec,mid,zf,zb,classic);
+  rooftop(S,B,sec,classic);
   return S.geometry();
 }
 
@@ -248,7 +132,7 @@ export function sectionGeometry(type) {
  * them: { sec, x, y, z, ry, rx, w, h } for 'front', 'side' and 'rear'.
  */
 export function signFrames(body) {
-  const B = TRAM_BODY[body], sg = B.sign, prof = profileOf(body), sill = prof[1][1];
+  const B = TRAM_BODY[body], sg = B.sign, prof = profileOf(body), sill = sillOf(body);
   const first = B.sections[0], last = B.sections[B.sections.length - 1];
   const sf = sectionSpan(body, first), sl = sectionSpan(body, last);
   const rake = (body === '15T' ? NOSE['15T'][0].r : NOSE.T3[0].r);
@@ -268,11 +152,12 @@ export const SECTION_TYPES = ['A', 'B', 'C', 'T'];
  * The FAR body (js/tramdraw.js, beyond the near ring): one section as the bare
  * loft of the 15T profile, a metre long (z -0.5..0.5) so a single geometry
  * stretched by the instance matrix stands for every section of every body.
- * 42 triangles where the near section has 200 to 460: the livery bands, the
- * glass band (lit at night like the near one) and the caps, nothing else.
+ * Only the livery bands, glazing and caps survive at this distance.
  */
 export function farGeometry() {
-  const prof = profileOf('15T'), sill = prof[1][1], S = new Soup();
+  const prof = [[1.2,.24,'red'], [1.23,1.02,'glass'], [1.19,2.46,'white'],
+    [1.12,2.86,'roof'], [.8,3.12,'roof'], [0,3.2,null]];
+  const sill = prof[1][1], S = new Soup();
   const ra = ring(prof, -0.5, 1, 0, 1, sill), rb = ring(prof, 0.5, 1, 0, 1, sill);
   sweep(S, prof, ra, rb, '15T');
   cap(S, prof, ra, -1, '15T');

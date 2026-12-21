@@ -11,6 +11,7 @@ export class WeaponHud {
       document.getElementById(parent).appendChild(el);
       return el;
     };
+    this.scope = add('hud','foot-scope','<div><i></i><i></i><i></i><i></i><span></span></div>');
     this.panel = add('hud','foot-ammo','<small></small><div><b></b> <span></span></div><i></i><strong></strong>');
     this.reticle = add('hud','foot-sight','<i></i><i></i><i></i><i></i><b></b>');
     this.note = add('hud','foot-feedback','');
@@ -26,24 +27,30 @@ export class WeaponHud {
     this.life -= dt;
     this.mark -= dt;
     const gun = available && a.gun;
-    const mode = gun ? 'gun' : !available ? 'off' : stance ? 'fists' : 'walk';
+    const mode = gun ? (gun.scope ? 'scope' : 'gun') : !available ? 'off' : stance ? 'fists' : 'walk';
     if (mode !== this.mode) {
       this.mode = mode;
-      this.controls.innerHTML = mode === 'gun'
-        ? '<b>Pravé</b> mířit · <b>Levé</b> střílet · <b>R</b> přebít · <b>2</b> pistole · <b>3</b> samopal · <b>1</b> schovat'
+      this.controls.innerHTML = gun
+        ? '<b>Pravé</b> mířit · <b>Levé</b> střílet · <b>R</b> přebít · <b>2–8</b> přepínat zbraně · <b>1</b> schovat'
         : mode === 'fists'
-          ? '<b>Levé 3×</b> kombinace · <b>Q</b> hák · <b>V</b> kryt · <b>Shift</b> sprint · <b>2 / 3</b> zbraně'
-          : mode === 'walk' ? this.original + ' · <b>2 / 3</b> zbraně' : this.original;
-      this.panel.hidden = this.reticle.hidden = !gun;
+          ? '<b>Levé 3×</b> kombinace · <b>Q</b> hák · <b>V</b> kryt · <b>Shift</b> sprint · <b>2–8</b> zbraně'
+          : mode === 'walk' ? this.original + ' · <b>2–8</b> zbraně' : this.original;
+      this.panel.hidden = !gun;
     }
     this.note.hidden = !available || this.life <= 0;
     if (!this.note.hidden) this.note.style.opacity = Math.min(1,this.life*4);
+    this.scope.hidden = !gun || !a.scoped;
+    this.reticle.hidden = !gun || a.scoped && this.mark<=0;
     if (!gun) return;
+    if (a.scoped && this.scopeKey!==gun.label+a.magnification) {
+      this.scopeKey=gun.label+a.magnification;
+      this.scope.querySelector('span').textContent = a.magnification+'×'+(gun.scope.length>1 ? '  ·  Kolečko mění přiblížení' : '');
+    }
     const {rounds,reserve} = a.ammo;
     const key = [gun.label,rounds,reserve,!!a.reload].join('/');
     if (key !== this.key) {
       this.key = key;
-      this.panel.querySelector('small').textContent = gun.name + ' ' + gun.label;
+      this.panel.querySelector('small').textContent = gun.key+'  ·  '+gun.name+' '+gun.label;
       this.panel.querySelector('b').textContent = String(rounds).padStart(2,'0');
       this.panel.querySelector('span').textContent = '/ ' + reserve;
       this.panel.querySelector('strong').textContent = a.reload ? 'Přebíjím' : !rounds ? reserve ? 'R  Přebít' : 'Bez nábojů' : '';

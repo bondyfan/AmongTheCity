@@ -31,17 +31,21 @@ function storefront(k,g){
       lightbox(k,g,jamb,post);
       continue;
     }
-    partition(p,q,i===3?.137:.055,3.87);
     if(i===3){
+      partition(p,q,.137,3.87);
       bar(p,q,0,.137,3.85,charcoal);
       for(let j=0;j<24;j++){
         const [x,z]=at((j+.5)/24,0);
         box(x,z,.1,.132,.132,3.68,black,steel);
       }
     }else{
-      face(at(0,.115),at(1,.115),at(1,3.85),at(0,3.85),0xffffff,pane);
-      const [x,z]=at(.5,0);
-      box(x,z,.085,.014,.014,3.759,0x949ca2,steel);
+      partition(p,q,.107,.116);
+      g.part('front'+i,()=>{
+        partition(p,q,.055,3.735,.115);
+        face(at(0,.115),at(1,.115),at(1,3.85),at(0,3.85),0xffffff,pane);
+        const [x,z]=at(.5,0);
+        box(x,z,.085,.014,.014,3.759,0x949ca2,steel);
+      },'glass');
     }
     bar(p,q,0,.107,.116,0x101116);
   }
@@ -112,14 +116,16 @@ function rear(g){
   box(-2.828,9.805,.03,1.015,.103,2.243,black);
   box(-2.828,9.739,.03,.924,.034,2.161,0x333843);
   box(-2.5,9.702,.994,.145,.05,.024,nickel,steel);
-  for(const x of [-.84,.84])wash(g,x);
-  box(2.745,9.566,.03,1.313,.481,1.032,black,0,true);
-  box(2.745,9.566,1.059,1.371,.488,.052,0x535152);
-  for(let i=0;i<5;i++){
-    box(2.447,9.54,1.117+.066*i,.49,.332,.063,i%2?0x56545a:0x35343a);
-  }
-  box(2.73,9.741,1.855,1.467,.074,.84,black);
-  box(2.73,9.699,1.893,1.397,.017,.767,0x202534,steel);
+  for(const x of [-.84,.84])g.part('wash'+x,()=>wash(g,x));
+  g.part('cabinet',()=>{
+    box(2.745,9.566,.03,1.313,.481,1.032,black,0,true);
+    box(2.745,9.566,1.059,1.371,.488,.052,0x535152);
+    for(let i=0;i<5;i++)box(2.447,9.54,1.117+.066*i,.49,.332,.063,i%2?0x56545a:0x35343a);
+  },'shelf');
+  g.part('screen',()=>{
+    box(2.73,9.741,1.855,1.467,.074,.84,black);
+    box(2.73,9.699,1.893,1.397,.017,.767,0x202534,steel);
+  });
 }
 
 export function coco(k,front,y,detail){

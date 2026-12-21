@@ -3,9 +3,8 @@
 // and CSS is injected from here so index.html and style.css stay untouched (the v2 contract
 // keeps modules in their own files). main.js calls initSettings(apply) once; each change is
 // persisted to localStorage AND pushed through apply(settings, changedKey), so toggles take
-// effect live without a reload. Preset semantics copy the Woods panel players already know:
-// picking a named preset stamps all graphics keys at once, and touching any advanced field
-// forks the dropdown to "Vlastní" (custom) so the label never lies about what's on screen.
+// effect live without a reload. Quality sets scene features. The resolution
+// of the render buffer is an independent choice on every profile.
 
 // The name-tag range ladder comes FROM nametags.js rather than being retyped
 // here: this panel is the only thing that moves that number, and two lists
@@ -15,6 +14,7 @@ import { NAME_RANGES } from './nametags.js';
 import { WORLD, WORLD_ROWS, worldValues, storedWorld, forStorage } from './worldsettings.js';
 import { SETTINGS_CSS } from './settingsstyle.js';
 import { AUTO_SCALE } from './gamedisplay.js';
+import { streetQuality } from './street-quality.js';
 import { climateChoice } from './climate.js';
 import { resetDevTime } from './worldclock.js';
 import { makeDevDay } from './devday.js';
@@ -31,23 +31,24 @@ const LS_KEY = 'atc-settings';
 // SSAO is a full-screen pass and the photo is a texture fetch per cell, which
 // is exactly what the low preset exists to skip.
 const PRESETS = {
-  low:    { shadows: false, shadowRes: 1024, resScale: 0.75, viewChunks: 3,
+  low:    { shadows: false, shadowRes: 1024, streetDetails: false, viewChunks: 3,
             ortho: false, facades: false, trees: true, grass: false, bloom: false, rays: false,
             ao: false, interiors: false, buildingR: 80, mblur: false, flare: false,
             tramMasts: false, cloudDist: 'medium', facadeFx: false, groundDetail: false },
-  medium: { shadows: true,  shadowRes: 2048, resScale: 1,    viewChunks: 4,
+  medium: { shadows: true,  shadowRes: 2048, streetDetails: false, viewChunks: 4,
             ortho: true,  facades: true,  trees: true, grass: true, bloom: true,  rays: true,
             ao: true,  interiors: true, buildingR: 160, mblur: true, flare: true,
             tramMasts: true, cloudDist: 'medium', facadeFx: true, groundDetail: true },
-  high:   { shadows: true,  shadowRes: 4096, resScale: 2,    viewChunks: 6,
+  high:   { shadows: true,  shadowRes: 4096, streetDetails: true, viewChunks: 6,
             ortho: true,  facades: true,  trees: true, grass: true, bloom: true,  rays: true,
             ao: true,  interiors: true, buildingR: 280, mblur: true, flare: true,
             tramMasts: true, cloudDist: 'far', facadeFx: true, groundDetail: true },
 };
-// Ultra spends its extra budget on local detail, keeping High's resolution
-// and streaming distances. Don't pull in more of the world on every machine.
+// Same features. Ultra extends the near facade budget in street-quality.js.
 PRESETS.ultra = { ...PRESETS.high };
 const GFX_KEYS = Object.keys(PRESETS.medium);
+const RESOLUTIONS = [[AUTO_SCALE, 'Auto (cíl 60 FPS)'], [.75, '75 % (rychlé)'],
+  [1, '100 % (1×)'], [2, 'Nativní (až 2×)']];
 
 // Bumped when a default changes in a way a saved profile would otherwise hide.
 // Applied ONCE, and only to a 'custom' profile — a named preset already gets the
@@ -65,7 +66,7 @@ const NEW_ON = ['ao', 'ortho', 'grass'];
 // the voices and not the bubbles; somebody in an office wants neither and
 // still wants the city. `chatter` is the master (off = the crowd goes back to
 // being scenery), the other two only say how a line is delivered.
-const DEFAULTS = { preset: 'medium', ...PRESETS.medium, season: 'auto', weather: 'auto', mouseLook: true, volume: 0.8,
+const DEFAULTS = { preset: 'medium', ...PRESETS.medium, resScale: 1, season: 'auto', weather: 'auto', mouseLook: true, volume: 0.8,
   showFps: false, showNames: true, nameDist: NAME_RANGES[1],
   chatter: true, chatBubbles: true, chatVoice: true, ...WORLD };
 
@@ -120,6 +121,18 @@ function load() {
     if (!(saved.v >= SCHEMA) && S.preset === 'custom') {
       for (const k of NEW_ON) S[k] = true;
     }
+    if (S.preset === 'custom') {
+      // Old High and Ultra saves looked identical once the scale change
+      // had overwritten their name. Recover their common features only
+      // for an exact match, keeping any explicit individual switches.
+      const oldHigh = saved.streetDetails === undefined &&
+        GFX_KEYS.every(k => k === 'streetDetails' || saved[k] === PRESETS.high[k]);
+      if (oldHigh) S.streetDetails = true;
+      S.customBase = Object.hasOwn(PRESETS, saved.customBase) ? saved.customBase : oldHigh ? 'high' : 'medium';
+    }
+    if (!RESOLUTIONS.some(([value]) => value === saved.resScale)) {
+      S.resScale = S.preset === 'low' ? .75 : PRESETS[S.preset]?.streetDetails ? 2 : 1;
+    }
     S.v = SCHEMA;
     // A range that is not one of the offered steps (an old build, a hand-edited
     // blob) would leave the <select> showing nothing and the value unreachable
@@ -158,16 +171,22 @@ export function initSettings(apply, proposeDay) {
   const refreshers = [];
   const syncUI = () => { for (const f of refreshers) f(); };
 
+  function customize() {
+    if (S.preset !== 'custom') S.customBase = S.preset;
+    S.preset = 'custom';
+  }
   function change(key, value) {
+    if (GFX_KEYS.includes(key)) customize();
     S[key] = value;
-    // any hand-tuned graphics value forks the preset — the dropdown flips to "Vlastní" so
-    // a named preset never claims to describe a mix the player invented themselves
-    if (GFX_KEYS.includes(key)) S.preset = 'custom';
     save(); syncUI(); apply(S, key);
   }
   function pickPreset(name) {
-    S.preset = name;
-    if (PRESETS[name]) Object.assign(S, PRESETS[name]); // 'custom' keeps current values
+    if (name === 'custom') customize();
+    else {
+      delete S.customBase;
+      S.preset = name;
+      Object.assign(S, PRESETS[name]);
+    }
     save(); syncUI(); apply(S, 'preset');
   }
 
@@ -176,6 +195,7 @@ export function initSettings(apply, proposeDay) {
   function selectRow(key, label, options, onPick) {
     const row = el('label', 'atc-opt', `<span class="atc-opt-label">${label}</span>`);
     const sel = el('select');
+    sel.name = key;
     for (const [v, text] of options) {
       const o = el('option', '', ''); o.value = String(v); o.textContent = text;
       sel.appendChild(o);
@@ -218,6 +238,7 @@ export function initSettings(apply, proposeDay) {
   function toggleRow(key, label) {
     const row = el('label', 'atc-opt', `<span class="atc-opt-label">${label}</span>`);
     const cb = el('input'); cb.type = 'checkbox';
+    cb.name = key;
     cb.addEventListener('change', () => change(key, cb.checked));
     refreshers.push(() => { cb.checked = S[key]; });
     row.appendChild(cb);
@@ -286,44 +307,47 @@ export function initSettings(apply, proposeDay) {
   const hPage = page('game', 'Hra');
   page('story', 'Kampaně');
   const gGrid = el('div', 'atc-set-grid');
-  const ultraNote = el('p', 'atc-set-ultra', 'Ultra ve všech regionech zpřesňuje okolní ulice, domy, světlo a postavy. Podle mapy a volného místa přidává detaily střech a předzahrádek. Při poklesu plynulosti přepni na Vysokou.');
-  refreshers.push(() => { ultraNote.hidden = S.preset !== 'ultra'; });
+  const heading = title => el('h3', 'atc-set-h3', title);
+  const detailNote = el('p', 'atc-set-ultra');
+  const shadowSize = selectRow('shadowRes', 'Rozlišení stínů', [[1024, '1024 (rychlé)'],
+    [2048, '2048'], [4096, '4096 (ostré)']]);
+  refreshers.push(() => {
+    const tier = streetQuality(S);
+    detailNote.textContent = tier
+      ? 'Fasády, střechy, předzahrádky a povrchy ulic podle místních dat. Detaily domů se načítají do '
+        + tier.enter + ' m, nejvýš pro ' + tier.limit + ' domů najednou.'
+      : 'Vysoká přidává detailní fasády, střechy, předzahrádky a povrchy ulic. Ultra načítá detaily domů i ve větší vzdálenosti.';
+    shadowSize.lastChild.disabled = !S.shadows;
+  });
   gGrid.append(
-    selectRow('preset', '⚡ Kvalita', [['low', 'Nízká (rychlá)'], ['medium', 'Střední'],
+    selectRow('preset', 'Kvalita grafiky', [['low', 'Nízká (rychlá)'], ['medium', 'Střední'],
       ['high', 'Vysoká'], ['ultra', 'Ultra'], ['custom', 'Vlastní']], pickPreset),
-    selectRow('resScale', 'Rozlišení obrazu', [[AUTO_SCALE, 'Auto (60 FPS)'], [0.75, 'Rychlé (0.75×)'],
-      [1, 'Normální (1×)'], [2, 'Nativní (ostré)']]),
-    ultraNote,
-    ...climateRows(),
-    toggleRow('shadows', 'Stíny'),
-    selectRow('shadowRes', 'Rozlišení stínů', [[1024, '1024 (rychlé)'], [2048, '2048'],
-      [4096, '4096 (ostré)']]),
+    selectRow('resScale', 'Rozlišení obrazu', RESOLUTIONS),
+    el('p', 'atc-set-scale', 'Rozlišení mění ostrost obrazu. Kvalita a detaily zůstanou stejné.'),
+    heading('Město a krajina'),
+    toggleRow('streetDetails', 'Detailní ulice a domy'),
+    toggleRow('facadeFx', 'Hloubka oken a patina fasád'),
+    detailNote,
     selectRow('viewChunks', 'Dohlednost', [[3, 'Krátká'], [4, 'Střední'],
       [5, 'Daleká'], [6, 'Nejdelší']]),
-    // how far out the box shells (real window reveals, brand signage) exist —
-    // this is what keeps a Kaufland reading KAUFLAND from across the car park
-    // Clouds sit 1.1–2.4 km above the ground, so the whole sky is in view from
-    // anywhere — this is the one draw distance you can always see the effect of.
-    // The whole field is one draw call now (clouds.js); what a longer range
-    // costs is fill, not draws.
+    selectRow('buildingR', 'Dohlednost 3D budov', [[80, '80 m'],
+      [160, '160 m'], [280, '280 m'], [450, '450 m']]),
     selectRow('cloudDist', 'Dohlednost mraků', [['medium', 'Střední'],
       ['far', 'Daleko'], ['furthest', 'Nejdál']]),
-    selectRow('buildingR', 'Dohlednost detailů budov', [[80, 'Krátká'],
-      [160, 'Střední'], [280, 'Daleká'], [450, 'Extrémní']]),
+    toggleRow('interiors', 'Přednačítat interiéry'),
     toggleRow('ortho', 'Letecký podklad (ČÚZK)'),
-    // street-level detail on the ground (js/groundglsl.js): shader arithmetic
-    // and a few texture reads per ground pixel, no draw call; off on low
     toggleRow('groundDetail', 'Detail povrchů zblízka'),
     toggleRow('grass', 'Tráva (3D stébla)'),
-    toggleRow('ao', 'Ambient occlusion (stíny v koutech)'),
-    // window reveals, ledge shadows, grime and sky in the glass on every wall
-    // (js/facadefx.js): no draw call, only pixel shading, so off on Low
-    toggleRow('facadeFx', 'Hloubka oken a patina fasád'),
-    toggleRow('bloom', 'Bloom (záře světel)'),
+    toggleRow('ao', 'Stíny v koutech (AO)'),
+    heading('Světlo a efekty'),
+    toggleRow('shadows', 'Vržené stíny'),
+    shadowSize,
+    toggleRow('bloom', 'Záře světel'),
     toggleRow('rays', 'Sluneční paprsky'),
-    toggleRow('mblur', 'Motion blur (rozmaz při rychlosti)'),
-    toggleRow('flare', 'Lens flare (odlesky od slunce)'),
-    toggleRow('interiors', 'Načítat interiéry s předstihem'),
+    toggleRow('flare', 'Odlesky slunce'),
+    toggleRow('mblur', 'Rozmazání při pohybu'),
+    heading('Prostředí'),
+    ...climateRows(),
   );
   gPage.appendChild(gGrid);
   const hGrid = el('div', 'atc-set-grid');
@@ -349,8 +373,8 @@ export function initSettings(apply, proposeDay) {
     + 'Když to nepomůže, vrátí ostřejší obraz.'));
   gPage.appendChild(el('p', 'atc-set-note', '3D balkony a vchody fungují při každé kvalitě. '
     + 'Bez přednačítání se interiér načte až při příchodu ke dveřím.'));
-  gPage.appendChild(el('p', 'atc-set-note', 'Změna pokročilé volby přepne kvalitu na '
-    + '„Vlastní“. Největší dopad na plynulost mají rozlišení obrazu, stíny a dohlednost.'));
+  gPage.appendChild(el('p', 'atc-set-note', 'Ruční změny detailů a efektů se uloží jako „Vlastní“. '
+    + 'Zvolená kvalita nemění rozlišení obrazu.'));
   // Login may arrive after the settings panel was built. Keep the regular
   // tabs and their listeners intact across changes of account.
   const regularRows = refreshers.length;
@@ -439,6 +463,7 @@ export function initSettings(apply, proposeDay) {
   gear.addEventListener('click', () =>
     panel.classList.contains('atc-open') ? closePanel() : openPanel());
   closeBtn.addEventListener('click', closePanel);
+  window.addEventListener('atc:close-settings', closePanel);
 
   // Escape closes the panel — capture phase + stopPropagation so the game's own key
   // handling never sees the press that dismissed a modal. While pointer-locked the browser

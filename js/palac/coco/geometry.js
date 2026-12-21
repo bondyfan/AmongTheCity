@@ -1,3 +1,5 @@
+import { fittings } from '../fittings.js';
+
 // Design coordinates (across, into the shop, up). Only this adapter knows
 // the mall frame. Physical boxes and the local lighting use the same frame.
 export const paint=0, steel=1, leather=2, tiles=3, stone=4, mirror=5, led=6, wall=7, pane=8, quilt=9;
@@ -9,12 +11,15 @@ export function studio(k,{u,v,a,b,width,depth},y,detail) {
   const point=([x,z,h])=>[u-b*x*sx-a*z*sz,v+a*x*sx-b*z*sz,y+h];
   function solid(x,z,w,d,h,base=0){
     const [U,V]=point([x,z,0]);
-    k.solids.add(U,V,y+base,a?d*sz:w*sx,a?w*sx:d*sz,h);
+    return k.solids.add(U,V,y+base,a?d*sz:w*sx,a?w*sx:d*sz,h);
   }
-  function partition(left,right,thickness,height){
+  function target(...args){
+    if(k.solids.fixture)solid(...args).rayOnly=true;
+  }
+  function partition(left,right,thickness,height,base=0){
     const [x,z]=point([...left,0]),[i,j]=point([...right,0]);
     const len=Math.hypot(i-x,j-z);
-    k.solids.add((x+i)/2,(z+j)/2,y,len,thickness,height,'wall',(i-x)/len,(j-z)/len);
+    k.solids.add((x+i)/2,(z+j)/2,y+base,len,thickness,height,'wall',(i-x)/len,(j-z)/len);
   }
   // Flat tag in UV.x selects a finish in the single shop batch.
   function face(p,q,r,s,c,m=paint,gain=1){
@@ -35,6 +40,7 @@ export function studio(k,{u,v,a,b,width,depth},y,detail) {
     const i=x-w/2,j=x+w/2,p=z-d/2,q=z+d/2;
     block([[i,p,h],[j,p,h],[j,q,h],[i,q,h]],l,c,m);
     if(hit)solid(x,z,w,d,l,h);
+    else target(x,z,w,d,l,h);
   }
   function bar([x,z],[u,v],h,t,l,c,m){
     const f=t/(2*Math.hypot(u-x,v-z)),a=(v-z)*f,b=(x-u)*f;
@@ -73,5 +79,5 @@ export function studio(k,{u,v,a,b,width,depth},y,detail) {
       prev=loop;
     }
   }
-  return {point,face,bar,box,spin,pad,cylinder,solid,partition,detail};
+  return {point,face,bar,box,spin,pad,cylinder,solid,partition,detail,target,part:fittings(k,181)};
 }

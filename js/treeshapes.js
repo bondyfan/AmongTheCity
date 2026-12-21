@@ -180,8 +180,14 @@ export const taxonClass = (tx) => TAXON_CLASS[tx] ?? -1;
  */
 export function mappedTree(f) {
   const p = f.p[0];
+  // The Křižovnické náměstí bank is narrower than a canopy raster cell.
+  // Give its isolated trees spreading crowns in both tiers. Keep explicit
+  // survey dimensions, seasonal foliage and the normal building clearance.
+  let spread = 0, height = 0;
+  if (p[0] === -96245.7 && p[1] === -6043.2) { spread = 7.9; height = 7.7; }
+  if (p[0] === -96190.1 && p[1] === -6088.5) { spread = 6.4; height = 8.6; }
   return { x: p[0], z: p[1], seed: f._id, forest: false,
-    tx: p[2] | 0, th: +p[3] || 0, tc: +p[4] || 0, tg: +p[5] || 0 };
+    tx: p[2] | 0, th: +p[3] || height, tc: +p[4] || spread, tg: +p[5] || 0 };
 }
 
 // What a surveyor can have written and what is a typing error: a "tree" under

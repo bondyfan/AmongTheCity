@@ -1,4 +1,5 @@
 import { Vector3 } from 'three';
+import { streetQuality } from '../street-quality.js';
 import { district, OLD, SUBURB } from '../czech-districts.js';
 import { hash32 } from '../seeded.js';
 import { landmarkOf } from '../landmarks.js';
@@ -43,7 +44,7 @@ function style(p,seed) {
 // Apartments, shopfronts and regional architecture keep their own atlas,
 // mouldings, balconies and entrances. Weather only structural wall boxes.
 // Work in a local frame, so the aggregate also holds up in distant regions.
-function renderWall(shell,p,seed,weather,grain,region) {
+function renderWall(shell,p,seed,weather,grain,region,fade) {
   const source=shell.material, mat=source.clone();
   const panel=p.typ==='panel', brick=p.rows.family==='brick' || region==='be-liege';
   mat.name='world-ultra:wall';
@@ -51,7 +52,7 @@ function renderWall(shell,p,seed,weather,grain,region) {
   mat.onBeforeCompile=(sh,renderer)=>{
     source.onBeforeCompile.call(mat,sh,renderer);
     Object.assign(sh.uniforms,{
-      uFleck:{value:grain},uAir:{value:weather},
+      uFleck:{value:grain},uAir:{value:weather},uFacadeFade:fade,
       uStreetWall:{value:[p.fr.cx,p.y0,p.fr.cz,p.sH]},
       uPanelSize:{value:[panel?1:0,brick?1:0,(seed%193)/193,p.top-p.y0]},
     });
@@ -60,12 +61,12 @@ function renderWall(shell,p,seed,weather,grain,region) {
       vec3 site=(instanceMatrix*vec4(position,1.)).xyz-uStreetWall.xyz;
       vCoat=vec4(site,step(.265,length(instanceMatrix[2].xyz))*step(-.5,aUvRect.x));`);
     sh.fragmentShader=`varying vec4 vCoat; uniform sampler2D uFleck;
-      uniform vec4 uStreetWall,uPanelSize; uniform vec3 uAir;\n`+sh.fragmentShader.replace(
+      uniform vec4 uStreetWall,uPanelSize; uniform vec3 uAir; uniform float uFacadeFade;\n`+sh.fragmentShader.replace(
       '#include <normal_fragment_maps>',`#include <normal_fragment_maps>
       vec3 outward=normal*mat3(viewMatrix);
       vec2 uv=vec2(dot(vCoat.xz,vec2(-outward.z,outward.x)),vCoat.y);
       uv.x+=uPanelSize.z*2.;
-      float reach=1.-smoothstep(27.,62.,length(vViewPosition));
+      float reach=1.-smoothstep(27.,uFacadeFade,length(vViewPosition));
       if(vCoat.w>.5 && fxSkip<.5 && fxGlassK<.12 && abs(outward.y)<.2 && reach>0.) {
         vec3 chips=texture2D(uFleck,uv*.92).rgb-.5;
         float age=texture2D(uFleck,uv*.018).r-.5;
@@ -139,7 +140,7 @@ function dress(model,ctx,region,materials,profiles,air,roofs) {
       details=batch.mesh(finish,'returns:'+p.id);
       ctx.group.add(details);
     }
-    restore=renderWall(shell,p,seed,air,materials.grain,region);
+    restore=renderWall(shell,p,seed,air,materials.grain,region,ctx.facadeFade);
     restoreRoof=roofFinish(roof,roofs,materials.grain,air);
   }
   const coating=glaze(model,reflectors(edges),ctx.world,air);
@@ -193,23 +194,41 @@ function distance(m,c) {
 }
 
 export function fronts(ctx,region) {
+  const site={...ctx,facadeFade:{value:0}};
   const materials=houseMaterials(), profiles=new Map(), roofs=new Map(), air=new Vector3(), active=new Map();
   const candidates=[], allowed=new WeakMap();
-  let next=0, lastX=Infinity,lastZ=Infinity;
+  let next=0, lastX=Infinity,lastZ=Infinity, quality;
   return {
     update(frame) {
       const {world,camera,climate,now}=frame;
+      const tier=streetQuality(frame.settings);
+      if (quality!==tier) {
+        quality=tier;
+        next=0;
+        candidates.length=0;
+        site.facadeFade.value=tier?.fade ?? 0;
+      }
       const models=world.interiors?.models, c=camera.position;
       materials.climate(climate);
       air.set(climate.wet,climate.snow,1-(frame.sky?.nightK??0));
       for (const [id,entry] of active) {
         const m=models?.get(id);
         const d=m ? distance(m,c) : Infinity;
-        if (d>67 || !entry.valid(m) || world.stores?.recs?.has(id)) {
+        if (!tier || d>tier.exit || !entry.valid(m) || world.stores?.recs?.has(id)) {
           entry.release();
           active.delete(id);
           next=0;
         } else entry.update(d,frame);
+      }
+      if (!tier) return;
+      // On a live downgrade keep the nearest houses, including their glass
+      // and shadow bindings. Release only the excess from the wider tier.
+      if (active.size>tier.limit) {
+        const nearest=[...active.values()].sort((a,b)=>a.range-b.range || a.model.plan.id-b.model.plan.id);
+        for (const entry of nearest.slice(tier.limit)) {
+          active.delete(entry.model.plan.id);
+          entry.release();
+        }
       }
       // Scan the simulation's streamed models, never the region. Refresh
       // earlier when travelling, and finish the closest facade first.
@@ -222,7 +241,7 @@ export function fronts(ctx,region) {
           if (active.has(id) || world.stores?.recs?.has(id) || m.damaged || !m.shelled || !m.group.parent ||
               !m._shell?.geometry.attributes.aUvRect || !m.plan) continue;
           const d=distance(m,c);
-          if (!(d<55)) continue;
+          if (!(d<tier.enter)) continue;
           if (!allowed.has(m)) allowed.set(m,ordinary(m,region));
           if (!allowed.get(m) || !ready(world.city,m.plan.fr.cx,m.plan.fr.cz,90)) continue;
           candidates.push({id,d});
@@ -235,8 +254,8 @@ export function fronts(ctx,region) {
         if (!m?.shelled || m.damaged || !m.group.parent || !m._shell?.geometry.attributes.aUvRect ||
             active.has(id) || world.stores?.recs?.has(id) || !ordinary(m,region)) continue;
         const d=distance(m,c);
-        if (!(d<55)) continue;
-        if (active.size>=28) {
+        if (!(d<tier.enter)) continue;
+        if (active.size>=tier.limit) {
           let far=d+7, victim;
           for (const entry of active.values()) {
             const range=distance(entry.model,c);
@@ -246,7 +265,7 @@ export function fronts(ctx,region) {
           active.delete(victim.model.plan.id);
           victim.release();
         }
-        const item=dress(m,ctx,region,materials,profiles,air,roofs);
+        const item=dress(m,site,region,materials,profiles,air,roofs);
         active.set(id,item);
         item.update(d,frame);
         if (item.home) break;

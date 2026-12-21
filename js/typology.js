@@ -22,6 +22,7 @@ import { regionId } from './regions.js';
 import { district, shoppingStreet, styleSeed, OLD, ESTATE } from './czech-districts.js';
 import { wallFamily } from './roofdata.js';
 import { praguePlace } from './praguezone.js';
+import { pragueProfile } from './prague-fronts.js';
 import { blockCorner } from './partywalls.js';
 import { rnd, cellRect, TRIM_BANDS, FAMILIES, CELL_OF, PANEL_BALC, HOUSE_BLANK } from './typologycells.js';
 import { shapeOf, levelsOf, pitchedTag, zoneRnd } from './typologyshape.js';
@@ -157,6 +158,7 @@ export const hasShopfront = (f, use) =>
  */
 export function facadeRows(f, use, office) {
   const typ = typologyOf(f, use);
+  const region=regionId(), prague=pragueProfile(f,typ,region);
   let famName = typ === 'office' ? (office === 'grid' ? 'officeGrid' : 'officeBands')
     : (FAMILY_OF[typ] ?? 'block');
   // A tagged wall material repaints the facade where one family IS that
@@ -164,6 +166,7 @@ export function facadeRows(f, use, office) {
   // a hall stays sheet and a church stays a church whatever it is built of,
   // and an office already wears its curtain wall.
   const wf = wallFamily(f);
+  if (prague?.kind==='tower') famName='church';
   if (wf && !f._liege && typ !== 'office' && !FAMILIES[famName].solid) famName = wf;
   const F = FAMILIES[famName], C = CELL_OF[famName];
   const v = Math.floor(rnd(styleSeed(f), 9) * 4096);
@@ -175,7 +178,7 @@ export function facadeRows(f, use, office) {
   const mid = row(pick(C.mid));
   const rows = {
     typ, family: famName, variant: v,
-    seed: frontSeed(f, use, famName), region: regionId(),
+    seed: frontSeed(f, use, famName), region, prague,
     streetEdge: f._liege?.front, customTrim: !!f._liege?.puits,
     mid,
     ground: row(pick(C.ground)),

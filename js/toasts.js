@@ -81,7 +81,12 @@ export function toast(text, opts = {}) {
   if (!text) return;
   const key = text + '|' + (opts.sub ?? '');
   if (_live.some((l) => l.key === key) || _queue.some((q) => q.key === key)) return;
-  _queue.push({ text: String(text), key, ...opts });
+  // Timed police orders must reach a player with muted sound before the
+  // response window closes, even when reward messages fill the stack.
+  if (opts.urgent) {
+    if (_live.length >= MAX) _live.shift().el.remove();
+    show({ text: String(text), key, ...opts });
+  } else _queue.push({ text: String(text), key, ...opts });
   if (_queue.length > 12) _queue.shift();      // a runaway caller must not grow this forever
   if (!_timer) pump();
 }

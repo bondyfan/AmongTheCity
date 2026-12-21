@@ -24,6 +24,7 @@ export function vicinity(city, x, z, radius = 20) {
     for (let j=Math.floor((z-radius)/CHUNK);j<=Math.floor((z+radius)/CHUNK);j++) {
       const cell = city.chunkIndex?.get(i+','+j);
       if (cell) for (const layer of layers) for (const f of cell[layer] ?? []) local[layer].add(f);
+      if (cell?.pools) for (const pool of cell.pools) if (pool.outdoor) local.water.add(pool);
     }
   return local;
 }

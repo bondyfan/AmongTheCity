@@ -166,9 +166,24 @@ test('a blast far out of sight does not spend the local FX pools', () => {
   const { w } = mkWeapons();
   w.detonate(9000, 5, 9000, null, null, { remote: true });
   assert.equal(w.balls.some((b) => b.s.visible), false);
-  assert.equal(w.light.visible, false, 'a 90 m light 12 km away is a stolen slot');
+  assert.equal(w.light.intensity, 0, 'a 90 m light 12 km away is a stolen slot');
   w.detonate(10, 5, 10, null, null, { remote: true });
   assert.ok(w.balls.some((b) => b.s.visible), 'a blast down the street is fully drawn');
+});
+
+test('a flash lights the very first frame without changing the shader light count', () => {
+  const { w } = mkWeapons();
+  const count = () => w.scene.children.filter(c => c.isPointLight && c.visible).length;
+  assert.equal(count(), 1);
+  assert.equal(w.light.intensity, 0);
+  w.detonate(8, 6, 12, null, null);
+  assert.equal(count(), 1);
+  assert.ok(w.light.intensity > 0);
+  assert.ok(w.balls.some(b => b.s.visible && b.m.opacity > 0 && b.s.position.x === 8));
+  for (let i = 0; i < 60; i++) w.update(1 / 60);
+  assert.equal(count(), 1);
+  assert.equal(w.light.intensity, 0);
+  assert.ok(w.balls.every(b => !b.s.visible));
 });
 
 test('a throwing subscriber cannot half-explode the rocket', () => {

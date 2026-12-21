@@ -68,6 +68,7 @@ export function actorSource(world) {
         p.cit?.act?.('hitChest',.11,1,'upper');
       }
       if (p.roomId) world.interiors?.sharedResidents?.hit(p,blow);
+      if (!blow.remote) p.onHurt?.(blow);
       if(!p.flee && world.interiors?.occupants?.includes(p)) world.interiors._panic?.(p.x,p.z,6);
       return true;
     }

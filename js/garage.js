@@ -19,6 +19,7 @@
 import * as wallet from './wallet.js';
 import * as fuel from './fuel.js';
 import { makeCarMesh, carLabel } from './vehicles.js';
+import { straightenFrame } from './crumple.js';
 import { restoreParts, repairParts } from './shot-car.js';
 import { carOffer, showroomOffer, repairCost, canisterCost, PRICE } from './prices.js';
 import { hash32 } from './seeded.js';
@@ -29,6 +30,7 @@ const TRADE_IN = 0.5;             // share of its own price the old car fetches
 
 /** Damage to zero and the dented shell replaced (a repair, or a story car put back). */
 export function straighten(car) {
+  straightenFrame(car);
   repairParts(car);
   car.damage = 0;
   // dentCar() bends a private CLONE of each hull's geometry and nothing bends

@@ -120,7 +120,7 @@ export class CrimeLaw {
       callers = [];
       if (rule.victim && victim && this.alive(victim)) callers.push(victim);
       if (rule.call) {
-        const ws = this.witnesses(x, z, CALLER_R, victim) ?? [];
+        const ws = victim?.venueWitnesses?.(CALLER_R) ?? this.witnesses(x, z, CALLER_R, victim) ?? [];
         for (const w of ws) if (w && w !== victim && this.alive(w)) callers.push(w);
       }
     }

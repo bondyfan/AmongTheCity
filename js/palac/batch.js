@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { finishesByName,lighting } from './lighting.js';
+import { lettering,paving } from './street-finishes.js';
+import { streetGlass } from './street-glass.js';
 import { BASE,C,S,sides } from './plan.js';
 
 const interior={in:'hall',light:'strip',glass:'pane',sign:'lettering'};
@@ -29,7 +31,7 @@ function atlas() {
 }
 
 export class Batch {
-  constructor(scene,solids) {
+  constructor(scene,solids,world) {
     this.scene=scene;
     this.solids=solids;
     this.root=new THREE.Group();
@@ -40,6 +42,8 @@ export class Batch {
     this.atlas=atlas();
     const flags={vertexColors:true,side:THREE.DoubleSide};
     this.materials={
+      brand:lettering(),paving:paving(),
+      enamel:new THREE.MeshStandardMaterial({...flags,metalness:.22,roughness:.34,emissive:0x0b0c28}),
       stone:new THREE.MeshLambertMaterial(flags),
       mirror:new THREE.MeshStandardMaterial({...flags,metalness:.67,roughness:.13,envMapIntensity:1.04}),
       glass:new THREE.MeshBasicMaterial({...flags,transparent:true,opacity:.22,depthWrite:false,forceSinglePass:true}),
@@ -47,6 +51,7 @@ export class Batch {
       light:new THREE.MeshBasicMaterial(flags),
       sign:new THREE.MeshBasicMaterial({...flags,side:THREE.FrontSide,map:this.atlas.texture}),
     };
+    this.street=streetGlass(this,world);
     this.lighting=lighting(this);
     this.materials.in.onBeforeCompile=shader=>interiorFinish(shader,this.lighting.power);
     this.colors=new Map();
@@ -58,6 +63,7 @@ export class Batch {
     const out=this.data[m]??={p:[],c:[],uv:[],i:[]};
     if(!this.colors.has(color))this.colors.set(color,new THREE.Color(color));
     const col=this.colors.get(color),i=out.p.length/3;
+    this.fittings?.record(out,out.p.length,color);
     for(const p of [a,b,c,d]) {
       out.p.push(p[0],p[2],-p[1]);const shade=!coat && m==='in' && a[2]!==c[2] && p[2]===a[2] ? k*.72 : k;
       out.c.push(col.r*shade,col.g*shade,col.b*shade);
@@ -73,6 +79,7 @@ export class Batch {
   box(u,v,y,w,d,h,col,m='in',solid=false) {
     if(w<=0||d<=0||h<=0)return;
     if(solid)this.solids.add(u,v,y,w,d,h,solid===true?'wall':solid);
+    else if(this.solids.fixture)this.solids.add(u,v,y,w,d,h).rayOnly=true;
     const a=u-w/2,b=u+w/2,l=v-d/2,r=v+d/2,t=y+h;
     const p=[a,l,y],q=[b,l,y],s=[b,r,y],z=[a,r,y],P=[a,l,t],Q=[b,l,t],T=[b,r,t],Z=[a,r,t];
     const fixture=m==='lamp'||m==='garage'||m==='tunnel'?m:null;
@@ -104,12 +111,21 @@ export class Batch {
       if(m==='light'||m==='coco')this.lighting.fixtures.flush(m,g.attributes.color);
       if(o.uv.length)g.setAttribute('uv',m==='in'?new THREE.Uint8BufferAttribute(o.uv,2):new THREE.Float32BufferAttribute(o.uv,2));
       g.setIndex(o.i);
-      if(m==='stone'||m==='mirror')g.computeVertexNormals();
+      if(m==='stone'||m==='mirror'||m==='paving'||m==='enamel')g.computeVertexNormals();
       const key=level>=0&&!(level===3&&m==='sign')?(interior[m]??m):m;
       const mesh=new THREE.Mesh(g,this.materials[key]);
       if(level>=0)this.lighting.mirror.include(g,m,shops);
+      this.fittings?.bind(o,g.attributes.position,group);
       if(m==='tile')mesh.onBeforeRender=this.lighting.mirror.render;
-      mesh.receiveShadow=m==='stone';
+      if(m==='streetGlass'){
+        // Draw the far side before interior glazing and the near side last.
+        const back=new THREE.Mesh(g,this.materials.streetBack);
+        back.renderOrder=-2;
+        group.add(back);
+        mesh.renderOrder=2;
+        mesh.onBeforeRender=this.street.render;
+      }
+      mesh.receiveShadow=m==='stone'||m==='paving';
       group.add(mesh);
     }
     this.root.add(group);this.data={};
@@ -119,6 +135,8 @@ export class Batch {
     this.root.removeFromParent();
     this.root.traverse(o=>{o.geometry?.dispose();if(o.isInstancedMesh)o.dispose();});
     this.lighting.dispose();
+    this.street.dispose();
+    this.materials.brand.map.dispose();
     this.atlas.texture.dispose();
     for(const m of Object.values(this.materials))m.dispose();
   }

@@ -7,18 +7,24 @@ export async function devCar(pair,out,rejoin) {
   const both=(cb,...args)=>Promise.all(pair.map((p,i)=>p.evaluate(cb,[i,...args])));
   const [a,b]=pair;
   assert.equal(await b.locator('#atc-dev-grid').count(),0);
-  const target=await a.evaluate(()=>{
+  const targets=await a.evaluate(async()=>{
     const {player,world,parked,traffic}=__atc;
+    const {spawnPose,spawnBlock}=await import('/js/spawn-space.js');
+    const found=[];
     for (let r=0;r<75;r+=4) for (let n=0;n<16;n++) {
       const x=player.pos.x+r*Math.sin(n*.4),z=player.pos.z-7+r*Math.cos(n*.4);
       const q={x,z};
       world.collide(q,5);
       if (Math.hypot(x-q.x,z-q.z)>.1 ||
           [...parked,...traffic.cars].some(c=>Math.hypot(c.x-x,c.z-z)<9)) continue;
-      return {x,z};
+      if (found.some(o=>Math.hypot(x-o.x,z-o.z)<10) ||
+          spawnBlock(__atc,spawnPose(world,'roadster',x,z,Math.PI))) continue;
+      found.push({x,z});
+      if (found.length===2) return found;
     }
   });
-  assert.ok(target);
+  assert.ok(targets);
+  const [target,second]=targets;
   const face=async(p,x,z,focus)=>p.evaluate(({x,z,focus})=>{
     const A=__atc,P=A.player;
     P.pos.x=x; P.pos.z=z; P.y=A.world.surfaceY(x,z).y;
@@ -33,7 +39,13 @@ export async function devCar(pair,out,rejoin) {
     const grid=p.locator('#atc-dev-grid');
     await grid.getByLabel('Vozidlo').selectOption(kind);
     await grid.getByText('Spawnout',{exact:true}).click();
-    await p.keyboard.press('Escape');
+    const hud=p.locator('#spawn-tools');
+    await hud.waitFor();
+    assert.ok(!await p.locator('#atc-set.atc-open').count());
+    await hud.locator('[data-key=Enter]:enabled').waitFor({timeout:6000});
+    await p.screenshot({path:join(out,'preview.jpg')});
+    await p.keyboard.press('Enter');
+    await hud.waitFor({state:'detached',timeout:6500});
   };
   const views=async(tag,target,kind)=>{
     const rows=await both(([,target,kind])=>{
@@ -63,15 +75,40 @@ export async function devCar(pair,out,rejoin) {
   const car=rows[0][0];
   const visible=(p,id)=>p.waitForFunction(id=>__atc.parked.some(c=>c.cid===id &&
     c.mesh.visible && c.mesh.parent && c.unlocked),id);
+  // The damage clock must survive the shooter's departure and a fresh join.
+  const pane=await a.evaluate(()=>{
+    const {interiors:sim,repairs}=__atc.world;
+    for (const m of sim.models.values()) {
+      const glass=m.pieces.find(b=>b.kind==='glass' && !b.dead);
+      if (!glass) continue;
+      const section=glass.plain===false?0:undefined;
+      for (let i=0;i<3;i++) sim.windows.hit(m,glass,glass,section);
+      const key=[...repairs.entries.keys()].find(k=>k.startsWith('window|'+m.f._id+':'));
+      if (key) return {key,born:repairs.entries.get(key).time.born};
+    }
+  });
+  assert.ok(pane);
+  const damaged=(p)=>p.waitForFunction(({key,born})=>__atc.world.repairs.entries.get(key)?.time.born===born,
+    pane,{timeout:10000});
+  await damaged(b);
   await a.close();
   await b.waitForFunction(()=>!__atc.net.remotes.size);
   await visible(b,car.id);
   const back=pair[0]=await rejoin('Marek');
   await face(back,target.x,target.z+7,target);
   await visible(back,car.id);
+  await damaged(back);
+  assert.deepEqual(await both(([,pane])=>{
+    const {repairs,interiors}=__atc.world;
+    const [building,part]=pane.key.slice(7).split(':');
+    const before=interiors.windows.records.get(Number(building))?.get(part)?.length;
+    repairs.entries.get(pane.key).time.born-=1800001;
+    repairs.tick(__atc.player.pos,__atc.net.remotes,repairs.clock()+300);
+    return [before,!!interiors.windows.records.get(Number(building))?.has(part),repairs.changes.rows.has(pane.key)];
+  },pane),[[3,false,false],[3,false,false]]);
+  console.log('Window repaired on both clients after rejoin');
   const restored=await views('rejoin',target,car.kind);
   assert.deepEqual(restored,rows);
-  const second={x:target.x+10,z:target.z};
   await face(back,second.x,second.z+7,second);
   await sleep(550);
   await spawn(back,car.kind);
@@ -122,4 +159,5 @@ export async function devCar(pair,out,rejoin) {
   assert.equal(after[0][0].id,car.id);
   assert.deepEqual(await views('untouched',second,car.kind),more);
   await shot('exit');
+  if (process.env.MP_REPAIRS) await (await import('./repair-game.mjs')).repairGame(pair);
 }

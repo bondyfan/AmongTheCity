@@ -1,0 +1,156 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { register } from 'node:module';
+register(new URL('./three-alias.mjs', import.meta.url));
+
+const THREE = await import('three');
+const { BuildingModel, Debris, Dust } = await import('../js/destructible.js');
+const { Interiors } = await import('../js/interiorsim.js');
+const { buildingPlan } = await import('../js/interiors.js');
+const { roofGeometry, buildingWallHex } = await import('../js/meshes.js');
+const { traceModels } = await import('../js/interior-ray.js');
+const { CityWorld } = await import('../js/city.js');
+const { exhaust, plumeBurst } = await import('../js/blast-fx.js');
+const { MISSILE } = await import('../js/config.js');
+globalThis.document ??= {createElement:()=>({getContext:()=>null})};
+
+function tenement(t) {
+  // The same ordinary four-storey house used in the helicopter replay.
+  const f = { _id:141562714, _home:'5,-2', h:13.6, lv:4, t:'residential', r:'gabled',
+    o:[[633,-222.2],[642.7,-222],[643.2,-222],[643.1,-214.8],[642.9,-199.9],
+       [642.8,-189.8],[642.6,-172.5],[632.4,-172.7],[632.5,-189.8]] };
+  const scene = new THREE.Scene();
+  const plan = buildingPlan(f, [], [], 220);
+  plan.facades = false;
+  plan.wallHex = buildingWallHex(f);
+  const debris = new Debris(scene, () => 220);
+  const m = new BuildingModel(scene, f, plan, {debris}, {shellOnly:true});
+  m.bb = {minX:632.4,maxX:643.2,minZ:-222.2,maxZ:-172.5};
+  m.addShell();
+  m.addRoof(roofGeometry(f, plan.top, plan.wallHex));
+  t.after(() => m.dispose());
+  return m;
+}
+
+test('the flight hint and a cold replay produce identical colliders and surviving pieces', t => {
+  const a = tenement(t), b = tenement(t);
+  const sim = Object.assign(Object.create(Interiors.prototype), {models:new Map([[a.f._id,a]])});
+  sim.prepareRooms(a.f);
+  sim.prepareRooms(a.f);
+  assert.equal(sim._approach.size, 1);
+  sim._stepApproach(Infinity);
+  assert.ok(a.interiorBuilt && !a.damaged && !a.populated);
+  assert.equal(sim._approach.size, 0);
+  const ray = () => traceModels([a], {x:620,y:228.37,z:-197.95}, {x:1,y:0,z:0}, 16);
+  assert.ok(ray());
+  const roof = a._roof.geometry;
+  for (const m of [a,b]) {
+    const n = m.blast(632.63,228.37,-197.95,MISSILE.blast);
+    assert.ok(n > 0 && m.alive > 0);
+    for (let i=0;i<240;i++) m.update(1/60);
+    assert.equal(m.settle <= 0, true);
+    assert.ok(m._edges.count > 0);
+    assert.ok(m._rubble.count > 0 && !m._fall);
+    const attrs = m._roof.geometry.attributes;
+    assert.ok(attrs.position.count > 0);
+    for (const attr of Object.values(attrs)) {
+      assert.equal(attr.count, attrs.position.count);
+      assert.ok(attr.array.every(Number.isFinite));
+    }
+  }
+  assert.notEqual(a._roof.geometry, roof);
+  assert.equal(ray(), null);
+  const state = m => m.pieces.map(p => [p.dead,p.k]);
+  assert.deepEqual(state(a),state(b));
+  const alive = a.alive;
+  a.blast(642.4,227.6,-200.05,MISSILE.blast);
+  assert.ok(a.alive < alive);
+  assert.equal(a.hits,2);
+});
+
+test('one multi-building impact only remeshes the affected home once', () => {
+  const dirty = new Set(['0,0','2,2']), calls = [];
+  const buildings = [1,2].map(_id => ({_id,_home:'0,0',o:[[0,0],[4,0],[4,5],[0,5]],h:10}));
+  const world = Object.assign(Object.create(CityWorld.prototype), {
+    city:{chunkIndex:new Map([['0,0',{buildings}]])}, _base:()=>0,
+    _rebuildBuildings:key=>calls.push(key)
+  });
+  const targets = [];
+  world.interiors = Object.assign(Object.create(Interiors.prototype), {
+    _dirty:dirty, _dseq:0, world, _panic(){}, _pruneWrecks(){},
+    activate(f){dirty.add(f._home);return {blast(){targets.push(f._id);return 1;}};}
+  });
+  world.damageBuilding(null,2,4,0,9.5);
+  assert.deepEqual(targets,[1,2]);
+  assert.deepEqual(calls,['0,0']);
+  assert.deepEqual([...dirty],['2,2']);
+});
+
+test('a chunk dispatched before demolition cannot put the old facade back over the hole', () => {
+  const key = '0,0';
+  const inf = {key, cx:0, cz:0, lod:'full', hadTerrain:true};
+  const group = new THREE.Group();
+  const facade = new THREE.Group();
+  facade.name = 'buildings';
+  group.add(facade);
+  const world = Object.assign(Object.create(CityWorld.prototype), {
+    scene:new THREE.Scene(), built:new Map(), _inflight:new Map([[key,inf]]),
+    _detail:new Map(), _stale:new Set(), _px:new Map(), _hadTerrain:new Map(), _missBy:new Map(),
+    _registerPoles(){}, _registerTrees(){},
+    city:{chunkIndex:new Map([[key,{buildings:[{_home:key,_id:1}]}]])},
+    mats:{hidden:new Set([1])}
+  });
+  world._rebuildBuildings(key);
+  world._inflight.delete(key);
+  world._finalizeBuild(inf,group,0,0,3,false,false);
+  assert.equal(world.built.get(key),group);
+  assert.equal(facade.parent,null);
+  assert.equal(group.getObjectByName('buildings'),undefined);
+  assert.ok(!inf.stale);
+});
+
+test('dust has space for impact after a long flight and is fully reusable', () => {
+  const dust = new Dust(new THREE.Scene());
+  exhaust(dust,{x:0,y:8,z:0,trail:0},180,8,0);
+  const active = () => dust.slots.filter(p=>p.live);
+  const count = active().length;
+  assert.ok(count > 20);
+  plumeBurst(dust,180,8,0,9.5,0);
+  assert.ok(active().length >= count+30);
+  assert.ok(active().every(p=>p.s.visible && p.m.opacity>0));
+  for (let i=0;i<480;i++) dust.update(1/60);
+  assert.equal(active().length,0);
+});
+
+test('evacuees update at distance and regain normal detail one at a time up close', () => {
+  const model = {f:{_id:1}}, calls = [];
+  let steps = 0;
+  const sim = Object.assign(Object.create(Interiors.prototype), {
+    models:new Map([[1,model]]), focus:{x:80,z:0},
+    occupants:[0,1].map(x=>({model, x, z:0, crowdLod:true, cit:{setLod:v=>calls.push(v)}})),
+    sharedResidents:{follow(){steps++;return true;}}
+  });
+  sim._occupantStep(.02);
+  assert.equal(steps,2);
+  assert.equal(calls.length,0);
+  sim.focus.x = 5;
+  sim._occupantStep(.02);
+  sim._occupantStep(.02);
+  assert.deepEqual(calls,[null]);
+  sim._occupantStep(.08);
+  assert.deepEqual(calls,[null,null]);
+  assert.equal(steps,8);
+});
+
+test('a saturated debris pool still shows new impacts and retires all fragments', () => {
+  const debris = new Debris(new THREE.Scene());
+  for (let i=0;i<debris.max*3;i++) {
+    debris.spawn({x:i,y:6,z:0,hx:.6,hy:.4,hz:.1,k:1,col:0xabcdef,yaw:0},2,3,1,1);
+  }
+  assert.equal(debris.mesh.count,debris.max);
+  debris.update(.016);
+  assert.equal(debris.mesh.count,debris.max);
+  assert.ok(debris.list.every(d=>d.x>=debris.max*2));
+  for(let i=0;i<400;i++) debris.update(.05);
+  assert.equal(debris.mesh.count,0);
+});

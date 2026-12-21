@@ -51,12 +51,14 @@ import { bridgeDeckHeight, bridgeElevation, polygonArea, pointInPolygon, chunkKe
   clustersIn, clusterHull, clusterDeckY, streetOf,
   GRADE_CUT } from './geo.js';
 import { JUNCTIONS, CLUSTERS, railGradeY } from './geo.js';
-import { WIRE_H } from './trambody.js';
+import { WIRE_H, TRAM_UP } from './trambody.js';
+import { pragueTramInto } from './tramtrack.js';
 import { KERB_H, KERB_W, FOOT_LIFT, vergeAt, vergeLift, inZone, bayAt, roadRank, cornerLift, cornerLevel } from './streets.js';
 import { groundFor, fallFor } from './terrain.js';
 import { runwayInto } from './runway.js';
 import { airPavement, beyondThreshold } from './airfield-paving.js';
 import { SURF, surfaceMaterial } from './surfaces.js';
+import { ROAD_FINISH, pragueStreet, streetQuad, streetCoordinates, utilityCut } from './prague-streets.js';
 import { furnitureInto } from './furniture.js';
 import { lampGeoms } from './streetlamps.js';
 import { mastKind, mastsAlong } from './mastlamps.js';
@@ -80,7 +82,9 @@ import { ATLAS_N, BAYS, WIN_W, cellRect, PIN_U, PIN_V, typologyOf, roofOf, facad
   edgeRoles, rowFor, trimRect, TYPO_WALLS, PARTY_ROLE, litOf, litRow, litStart, LIT_N, signBand,
   signOverGround, roofPin, hasParapet, PARAPET_H } from './typology.js';
 import { roofInto, roofCap, parapetInto, linRGB } from './roofs.js';
-import { praguePlace, praguePlaster, PRAGUE_WALLS } from './praguezone.js';
+import { praguePlace, praguePlaster, PRAGUE_WALLS, oldTownK, inPrague } from './praguezone.js';
+import { pragueProfile } from './prague-fronts.js';
+import { pragueFar } from './prague-relief.js';
 import { wallTone } from './roofdata.js';
 import { facadeAtlas, buildFacadeMaterial, facadeNight } from './facadeatlas.js';
 import { landmarkOf, LandmarkBatch, landmarkBarrier, landmarkClear, SWITCH as LANDMARK_SWITCH } from './landmarks.js';
@@ -92,7 +96,9 @@ import { farTemplate, FAR_BOUND_PAD, farBoundPad, treeSpec, treeMatrices, crownC
 import { farTreeMaterials } from './treeshader.js';
 import { treePitsInto } from './treepits.js';
 import { sportSurface, fieldGround, mow, trimTrees, sportsInto } from './sports/render.js';
+import { poolsInto } from './pools/render.js';
 import { fitTree, TREE_BORDER } from './tree-clearance.js';
+import { treeRoads, inTreeRoad, vergeTree } from './tree-roads.js';
 import { riverLevelAt, isPooled, isCulvert } from './riverpools.js';
 import { quayPiece, balustradeInto, embankmentNear, QUAY_MIN } from './quaywall.js';
 import { makeWaterMaterial } from './water/inland.js';
@@ -1503,7 +1509,10 @@ function kerbRun(sink, A, B, t, terrain, c, start, end) {
   let bandFlip;
   if (t === 2) { sink.at(SURF.grass); bandFlip = paintQuad(sink, a1x, ya1, a1z, b1x, yb1, b1z, b2x, yb2, b2z, a2x, ya2, a2z, c.gr, c.gg, c.gb); }
   else { sink.at(SURF.pavers); bandFlip = paintQuad(sink, a1x, ya1, a1z, b1x, yb1, b1z, b2x, yb2, b2z, a2x, ya2, a2z, c.wr, c.wg, c.wb); }
-  if (!MAHE) vergeUV(sink.ln, start, end, .5, .5 + Math.min(8, (wa+wb-ka-kb)*.5)/16, false, bandFlip);
+  if (!MAHE) {
+    const mosaic=t===1 && (oldTownK(A.x,A.z)>.4 || (wa+wb>4.5 && inPrague(A.x,A.z)));
+    vergeUV(sink.ln, start, end, .5, .5 + Math.min(8, (wa+wb-ka-kb)*.5)/16, false, bandFlip, mosaic);
+  }
   // …and the back edge. The band stands a foot over the ground it was laid on
   // (the deck's 20 cm of build-up plus the kerb), and closing it with a
   // vertical edge left a 30 cm cliff along the back of every pavement in town.
@@ -2186,6 +2195,7 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
   const puits = LIEGE && f.d && f.n==='Rue Puits-en-Sock' && !f.br && hw>=4 && len>15;
   const setts = LIEGE && (f.n==='Place du Congrès' || f.n==='Rue Roture');
   const surf = setts ? SURF.cobble : cleared ? SURF.asphalt : surfOfRoad(f);
+  const street = !cleared && pragueStreet(f, surf, SURF, region().id);
   sink.at(surf);
   _c.setHex(setts ? 0x918e86 : COLORS.road[f.t] ?? COLORS.road.residential);
   const cr = _c.r, cg = _c.g, cb = _c.b;
@@ -2416,6 +2426,7 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
     sink.quad(
       ax - pax * hw, y0, az - paz * hw, bx - pbx * hw, y1, bz - pbz * hw,
       bx + pbx * hw, y1, bz + pbz * hw, ax + pax * hw, y0, az + paz * hw, cr, cg, cb);
+    if (street) streetQuad(sink, street, hw, fr, i);
     if (cleared && ln) {
       for (let j = ln.length - 11; j < ln.length; j += 2) ln[j] = -.5;
     } else if (lanesN && ln) {
@@ -2656,6 +2667,7 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
         const off = (rnd(seed, 300 + k) < 0.5 ? -1 : 1) * Math.min(hw - 1.2, laneW * (0.5 + (rnd(seed, 500 + k) - 0.5) * 0.3));
         const x = _WA.x + _WA.dz * off, z = _WA.z - _WA.dx * off;
         if (onCarriageway(cell, f, x, z, 0.4)) continue;       // somebody else's asphalt lies over it
+        if (street) utilityCut(sink.at(surf), street, _WA, s, off, hw, yAt, false);
         lidInto(sink, x, yAt(s) + 0.006, z, 0.3);
       }
       for (let s = 5 + rnd(seed, 73) * 20, k = 0; s < len - 4; s += 24 + rnd(seed, 90 + k) * 12, k++) {
@@ -2664,6 +2676,7 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
         if (inZone(f, sFull) || !v.u || v.w < 0.3 || v.drop > 0.3 || bayAt(f, sFull, e) > 0.05) continue;
         walkAt(fr, s, _WA);
         const off = (hw - 0.26) * e;
+        if (street) utilityCut(sink.at(surf), street, _WA, s, off, hw, yAt, true);
         grateInto(sink, _WA.x + _WA.dz * off, yAt(s) + 0.006, _WA.z - _WA.dx * off, _WA.dx, _WA.dz);
       }
     }
@@ -2691,7 +2704,9 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
     motorwayPaint(sink, f, fr, { cell, city, js: junctionsNear(f), inPads, yAt, mark: MARK,
       col: [_c.r, _c.g, _c.b], s0, endsAt: endsIndex(cell.roads) });
   }
-  if ((!MAHE || f.w >= 6) && !mwp && !miru && f.d && (f.w ?? 0) >= EDGE_MIN_W && EDGE_CLASSES.has(f.t)) {
+  const sharedStone = f.t==='living_street' && street &&
+    (street.finish===ROAD_FINISH.oldGranite || street.finish===ROAD_FINISH.granite || street.finish===ROAD_FINISH.paving);
+  if ((!MAHE || f.w >= 6) && !mwp && !miru && !sharedStone && f.d && (f.w ?? 0) >= EDGE_MIN_W && EDGE_CLASSES.has(f.t)) {
     sink.at(SURF.paint);
     _c.setHex(COLORS.marking);
     const er = _c.r, eg = _c.g, eb = _c.b;
@@ -2738,7 +2753,10 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
       }
     }
   }
-  if (mwp || miru || (MAHE && (f.rb || f.w < 5.7))) { /* handled above */ } else if (f.d && (f.w ?? 0) >= 5.5 && DASH_CLASSES.has(f.t)) {
+  // Avoid inventing a dashed centreline down a narrow historic lane.
+  const oldLane = street?.finish === ROAD_FINISH.oldGranite && f.t === 'residential' &&
+    (f.ln ?? 1) === 1 && !(f.lf && f.lb) && f.w <= 8;
+  if (mwp || miru || oldLane || (MAHE && (f.rb || f.w < 5.7))) { /* handled above */ } else if (f.d && (f.w ?? 0) >= 5.5 && DASH_CLASSES.has(f.t)) {
     sink.at(SURF.paint);
     const js2 = junctionsNear(f);
     // ---- how many lanes this carriageway carries -------------------------
@@ -3218,7 +3236,7 @@ function taxiPaint(sink, fr, yAt, city) {
 //
 // The rail HEAD stays at LAYER_Y.rail + 0.04: trains.js stands its wheels there.
 const BED_HW = 1.35, BED_FOOT = 2.25;          // ballast: half width of the top, of the foot
-const TRAM_HW = 1.2, TRAM_UP = 0.03;           // tram panel: half width, lift over the road deck
+const TRAM_HW = 1.2;                           // tram panel half width
 const TRAM_WIRE_H = WIRE_H;                    // contact wire over the panel (js/trambody.js)
 function railWay(sink, f, terrain, cell, masts = true, city = null) {
   const railBridge = !!f.br && !!terrain;
@@ -3268,6 +3286,11 @@ function railWay(sink, f, terrain, cell, masts = true, city = null) {
     }
   };
   if (tram) {
+    if (pragueTramInto(sink, f, fr, g, base, cell, city, railMark >= 0)) {
+      if (railMark >= 0 && cell && masts) tramMastsInto(sink, f, fr, g, base, terrain, cell);
+      if (railMark >= 0) sink.fixFrom(railMark);
+      return;
+    }
     sink.at(SURF.concrete);
     _c.setHex(0x7d7c78);
     const br2 = _c.r, bg2 = _c.g, bb2 = _c.b;
@@ -3790,11 +3813,12 @@ export function buildingWallHex(f) {
   // their saturation: the jitter's greying is what made the city read beige.
   const prague = !f.c && praguePlaster(typ, !!f.r && f.r !== 'flat') && praguePlace(f);
   const pal2 = prague ? PRAGUE_WALLS : districtPalette(f, typ) ?? pal;
+  const local = !f.c && !f.bm && !brand && f._cz ? pragueProfile(f,typ,region().id) : null;
   // (the sections of one panel slab share one colour: js/partywalls.js names
   // the slab, and its name is what the pick and the jitter are hashed from)
   const cid = !f._cz && typ === 'panel' && f._slab ? f._slab : styleSeed(f);
   const hex = f.c ? parseInt(f.c.slice(1), 16)
-    : wallTone(f, rnd(cid, 0)) ?? pal2[Math.floor(rnd(cid, 0) * pal2.length)];
+    : wallTone(f, rnd(cid, 0)) ?? local?.wall ?? pal2[Math.floor(rnd(cid, 0) * pal2.length)];
   _c.setHex(hex);
   if (!f.n && !f.c && !f.bm) _c.offsetHSL((rnd(cid, 1) - 0.5) * 0.02, prague ? 0 : -0.06 * rnd(cid, 2),
     (rnd(cid, 3) - 0.5) * 0.07);
@@ -4151,6 +4175,7 @@ function buildingInto(f, geos, sink, facades, cell, trim, sign, marks, terrain, 
       if (ent?.len > 42) P.entries = streetPlan(f,cell?.roads,cell?.buildings,y0).block?.entrances;
     }
     ringFacade(sink, f.o, false, P);
+    if (!lite && rows.prague && !brandOf(f)) pragueFar(sink,f,P);
     if (P.door && P.sH > INTERIOR.entryH + 0.35) doorInto(sink, trim, sign, f.o, P);
     const holes = f.i ?? [];
     for (let k = 0; k < holes.length; k++)
@@ -6102,11 +6127,8 @@ function woodedGreen(f) {
 // can never fight over a cell. Only the GATE differs: measured height instead
 // of point-in-polygon.
 //
-// The raster does not know a spruce from a chimney, so four things are excluded
-// by hand. Buildings, because a house is eight metres tall and reads exactly
-// like a tree. Roads, because a trunk in the carriageway is worse than a
-// missing wood. Water. And anything a green polygon already covers, because
-// scatterForest has planted it.
+// The raster also sees roofs, water and the trees scatterForest has already
+// planted. Road clearance runs after all sources have their actual sizes.
 const CANOPY_MIN = 3.5;                   // m — a hedge, and below that a bush
 // …and nothing grows on an airfield's paving: runways, taxiways, aprons
 const AEROWAYS = new Set(['runway', 'taxiway', 'taxilane']);
@@ -6155,7 +6177,7 @@ function scatterCanopy(cell, x0, z0, x1, z1, waters, canopy, out) {
   const greens = (cell.green ?? []).filter(woodedGreen);
   // (a runway and its taxiways are roads nobody drives, d 0, and the raster of
   // Mahé reads trees on the reclaimed land under SEZ: they are cleared like roads)
-  const roads = (cell.roads ?? []).filter((r) => r.d || AEROWAYS.has(r.t));
+  const roads = (cell.roads ?? []).filter((r) => AEROWAYS.has(r.t));
   const aprons = (cell.paved ?? []).filter((p) => p.t === 'apron' && p.o?.length > 2);
   const [rails, platforms] = railwayOf(cell);
   const gi0 = Math.floor(x0 / FOREST_STEP), gj0 = Math.floor(z0 / FOREST_STEP);
@@ -6629,11 +6651,13 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
   const islandPads = (MAHE || CAPE) && scatter ? padsAround(key) : null;
   const onPad = (x,z) => !!inPads(islandPads,x,z);
   const trees = [], plates = [];   // (plates: the sealed rectangles laid below)
+  if (cell.pools) for (const pool of cell.pools) if (pool.outdoor) wet.push(pool);
   if (scatter) {
     yield;
     // (with whatever the tile says the tree IS: species, height, crown, girth;
     // a landmark's clear zone, such as the gate arch, keeps its trees out)
-    for (const t of cell.trees) if (t._home === key && !landmarkClear(t.p[0][0], t.p[0][1]))
+    for (const t of cell.trees) if (t._home === key && !landmarkClear(t.p[0][0], t.p[0][1])
+        && !(cell.pools?.length && inWater(t.p[0][0], t.p[0][1], cell.pools)))
       trees.push(mappedTree(t));
     const mapped = trees.length;
     for (const f of cell.green) {
@@ -6680,12 +6704,29 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
   const specOf = (t) => t.fitted ?? treeSpec(t, t.h || !measured ? 0 : measured.heightAt(t.x, t.z), _spec);
   if (trees.length) {
     const houses = treeHouses(city, cx, cz, x0, z0, x1, z1);
-    if (houses.length) {
+    const roads = treeRoads(city, cx, cz);
+    if (houses.length || roads) {
+      let railway;
       let keep = 0;
       for (let i = 0; i < trees.length; i++) {
         if (i && i % 128 === 0) yield;
         const t = trees[i];
-        if (fitTree(t, specOf(t), houses)) trees[keep++] = t;
+        const spec = specOf(t);
+        if (houses.length && !fitTree(t, spec, houses)) continue;
+        if (roads && inTreeRoad(roads, t, t.fitted ?? spec, mats.terrain, ground)) {
+          if (t.tx === undefined) continue;  // only individually mapped trees
+          const moved = vergeTree(roads, t);
+          if (!moved) continue;
+          const { x, z } = moved;
+          if (landmarkClear(x,z) || inWater(x,z,wet) || inRailway(...(railway ??= railwayOf(cell)), x,z)) continue;
+          if (trees.some(other => other !== t && Math.hypot(x-other.x,z-other.z) < FOREST_TWIN)) continue;
+          const newSpec = specOf(moved);
+          if (!fitTree(moved, newSpec, houses) ||
+              inTreeRoad(roads, moved, moved.fitted ?? newSpec, mats.terrain, ground)) continue;
+          trees[keep++] = moved;
+          continue;
+        }
+        trees[keep++] = t;
       }
       trees.length = keep;
     }
@@ -6881,6 +6922,8 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
   // Keep the entire field visible while its solid posts are loaded.
   const hexRGB = (hex) => { _c.setHex(hex); return [_c.r, _c.g, _c.b]; };
   if (!shell && !roadsOnly) yield* sportsInto(sink, cell.green, key, ground, hexRGB, SURF.paint, group.userData);
+  if (!roadsOnly && cell.pools?.length)
+    yield* poolsInto(sink, water, cell.pools, key, mats.terrain, hexRGB, shapePoly, shell);
 
   // Only short street details may follow this mark. Long ribbons, pylons,
   // noise barriers and bridges keep their full extent in the distance.
@@ -6946,6 +6989,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
   // world: shadow mapping was on, the sun tracked the camera, and nothing at
   // street level threw a shadow ("stíny vůbec nefungují").
   if (sg) {
+    if (sink.pragueRoads) sg.setAttribute('uv1', new THREE.BufferAttribute(streetCoordinates(sink), 2));
     const sinkMesh = new THREE.Mesh(drape(sg, ground, sink.fixed), mats.flat);
     sinkMesh.userData.streetEnd = streetEnd;
     sinkMesh.castShadow = true;

@@ -10,10 +10,12 @@
 
 import { polygonArea } from './geo.js';
 import { shapeOf, roofFurniture, roofPin, PIN_U, PIN_V } from './typology.js';
-import { roofCapHoled, hasCourtyard } from './roofholes.js';
+import { roofCapHoled, hasCourtyard, simplifyRing } from './roofholes.js';
 import { praguePlace } from './praguezone.js';
 import { roofGrammar, insetRingVar, capFactors, wearsGrammar, mansardFits } from './roofgrammar.js';
 import { skylights, ridgeRoof, monoRoof } from './roofridge.js';
+import { pragueClay, firedClay, ridgeTrim, chimney, windowOnSlope } from './prague-roof.js';
+import { palaceWings } from './prague-mansard.js';
 
 const lin = (v) => { const s = v / 255; return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
 /** 0xrrggbb (sRGB) -> [r, g, b] in linear light, what a vertex colour holds */
@@ -244,9 +246,10 @@ export function parapetInto(sink, ring, topY, h, t, wall) {
  * Returns true when a pitched roof now covers the building.
  */
 export function roofInto(sink, f, typ, roof, topY, wallRGB, storeys, opts) {
-  const S = shapeOf(f), rr = linRGB(roof.hex);
+  const S = shapeOf(f), clay = pragueClay(f, roof);
+  const rr = clay ? firedClay(linRGB(roof.hex)) : linRGB(roof.hex);
   let fr = null, capRise = 0, cap = null;
-  const pin = roofPin(roof.style);
+  const pin = roofPin(clay ? 'pantile' : roof.style);
   sink.pinTo?.(pin[0], pin[1]);
   // the tagged geometry, when the tile carries any (typology.roofOf)
   const tag = roof.rise || roof.attic || roof.low || roof.swap || roof.flip || roof.steep || roof.old
@@ -264,6 +267,13 @@ export function roofInto(sink, f, typ, roof, topY, wallRGB, storeys, opts) {
       cap = { dormers: !opts?.bare && !!roof.steep && !!roof.attic && wearsGrammar(f, typ) };
       capRise = roofCap(sink, f.o, topY, S.area, rr[0], rr[1], rr[2], roof.ov, !!opts?.soffit, tag,
         capFactors(f), wallRGB, cap);
+      // Short facade jogs can fold even the shallowest inset. Retry
+      // without them on solid, surveyed gables such as U Kamenného beránka.
+      if (!capRise && clay && !f.i?.length && f.r === 'gabled' && f.o.length < 80) {
+        const simple = simplifyRing(f.o, .72);
+        if (!ringSelfIntersects(simple))
+          capRise = roofCap(sink, simple, topY, S.area, ...rr, roof.ov, !!opts?.soffit, tag);
+      }
     }
   } else if (roof.shape === 'mono') {
     fr = monoRoof(sink, S, topY, roof.ov, rr, wallRGB, tag);
@@ -275,11 +285,23 @@ export function roofInto(sink, f, typ, roof, topY, wallRGB, storeys, opts) {
   sink.pinTo?.(PIN_U, PIN_V);
   const pitched = roof.shape !== 'flat';
   const built = pitched && !!(fr || capRise);
+  const wings = clay && capRise && palaceWings(sink, f, roof, topY, capRise, rr, opts, boxInto);
   // the Prague tenement's cornice, dormers and corner turret (roofgrammar.js)
   if (!opts?.bare) roofGrammar(sink, f, typ, roof, topY, wallRGB, built ? fr : null, rr, storeys,
     capRise && cap?.dormers ? cap : null);
   // a pitched roof that could not be built leaves the caller's flat deck showing
-  if ((pitched && !built) || opts?.bare) return built;
+  if ((pitched && !built) || opts?.bare || wings) return built;
+  const finishClay = clay && opts?.soffit;
+  if (finishClay && fr && !fr.mono) {
+    ridgeTrim(sink, fr, rr, wallRGB, Math.min(roof.ov, .3));
+    // Wide, shallow gables on the riverfront have no room for dormers.
+    // Keep lights below the stacks, clear of mapped attic windows.
+    if (!fr.hipped && !roof.attic && fr.tan < .55 && fr.hw > 6 && fr.A > 10) {
+      const n = Math.min(5, Math.round(fr.A / 4));
+      for (const side of [-1, 1]) for (let i = 0; i < n; ++i)
+        windowOnSlope(sink, fr, ((i + .5) / n - .5) * 1.76 * fr.A, side * fr.hw * .64);
+    }
+  }
   // Folded metal gutters on the two long eaves of a near ridge roof.
   if (opts?.soffit && fr?.W2 && fr.A > 1.6) {
     for (const side of [-1, 1]) {
@@ -307,6 +329,10 @@ export function roofInto(sink, f, typ, roof, topY, wallRGB, storeys, opts) {
         }
         base -= 0.35;
         top = fr.yE + fr.R2 + 0.45;
+      }
+      if (finishClay) {
+        chimney(sink, boxInto, fr, x, z, S.ux, S.uz, fr ? base - .32 : base, top, it.hex === 0x8a5644);
+        continue;
       }
       boxInto(sink, x, z, S.ux, S.uz, it.w / 2, it.d / 2, base, top, it.hex);
       if (f._sq && opts?.soffit) {

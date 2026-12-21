@@ -25,9 +25,11 @@
 // round 7 survey, scratch piers2.mjs).
 
 import { K } from './landmarkskit.js';
+import { WIDTH as W, HALF_PIER as T2, RIVER_END, TIP } from './landmarks-karluv-contact.js';
+import { LIP, FOOT, abutment, cutwaters, shade, voussoir } from './landmarks-karluv-masonry.js';
 import { bridgeDeckHeight } from './geo.js';
 import { GOLD } from './landmarks-parts.js';
-import { figure } from './landmarks-gothic.js';
+import { bridgeSculpture } from './landmarks-karluv-statues.js';
 
 // the centre line from the east face of the Old Town tower to the west end:
 // every vertex of the tile's bridge ways, because the real bridge bends (it
@@ -44,15 +46,11 @@ for (let i = 1; i < AXIS.length; i++) CUM.push(CUM[i - 1] + Math.hypot(AXIS[i][0
 export const PIERS = [36.5, 67.6, 97.2, 128.7, 159.6, 190.4, 221.5, 252.5, 283.4, 313.4, 345.3, 377.3, 408.2, 439.6, 468.2];
 const S0 = CUM[END0], S1 = CUM[END1];         // the two abutments: the bridge ends
 const SUPPORTS = [S0, ...PIERS, S1];
-const W = 5.0;                                 // half width to the outer face (the tile's 10 m way)
 const PT = 0.45;                               // parapet thickness
 const PH = 1.05;                               // parapet height over the deck
-const T2 = 4.0;                                // half a pier's thickness along the bridge
-const FOOT = 182;                              // piers go down to here: meets any water level
 const SPRING = 185.6;                          // the arches spring here
-const RIVER_END = 330;                         // past this the piers stand on Kampa (no icebreakers)
 
-const STONE = 0xb3a68d, STONE_DK = 0x958a73, STONE_WET = 0x6e6656, COPING = 0xc2b69c,
+const STONE = 0xb9a68b, STONE_DK = 0x877557, STONE_WET = 0x584f41, COPING = 0xc2b69c,
   STATUE = 0x3b3833, WOOD = 0x3a2d22, IRON = 0x1e1f21;
 
 /** Point, unit tangent and left normal of the centre line at station s. */
@@ -93,13 +91,12 @@ function archOf(j, deckMid) {
   const half = (b - a) / 2, mid = (a + b) / 2;
   const rise = Math.max(1.2, deckMid - 1.25 - SPRING);
   const R = (half * half + rise * rise) / (2 * rise);
-  return { a, b, mid, y: (s) => SPRING + rise - R + Math.sqrt(Math.max(0, R * R - (s - mid) * (s - mid))) };
+  return { a, b, mid, R, cy: SPRING + rise - R, y: (s) => SPRING + rise - R + Math.sqrt(Math.max(0, R * R - (s - mid) * (s - mid))) };
 }
 
-/** The stations along [a, b] a strip is cut at: every `step` metres and at every bend of the axis. */
-function stations(a, b, step) {
+/** Divide a strip into n sections and also cut at every bend of the axis. */
+function stations(a, b, n) {
   const out = [a];
-  const n = Math.max(1, Math.ceil((b - a) / step));
   for (let i = 1; i < n; i++) out.push(a + (b - a) * i / n);
   for (let i = 1; i < CUM.length - 1; i++) if (CUM[i] > a + 0.05 && CUM[i] < b - 0.05) out.push(CUM[i]);
   out.push(b);
@@ -108,24 +105,31 @@ function stations(a, b, step) {
 
 /** The parapet, its coping and the cornice under it, on both sides from station a to b. */
 function parapet(kit, ctx, a, b) {
-  const st = stations(a, b, 6);
+  const st = stations(a, b, 2);
   const D = st.map((s) => { const p = at(s, 0, 0); return deckAt(ctx, p[0], p[2], 191); });
   for (const e of [-1, 1]) {
     for (let i = 0; i + 1 < st.length; i++) {
       const s0 = st[i], s1 = st[i + 1], d0 = D[i], d1 = D[i + 1];
       const [, , , , nx0, nz0] = axisAt((s0 + s1) / 2);
       const fx = nx0 * e, fz = nz0 * e;
+      // Close both returns on the sloping coping. Darken the recessed
+      // courses under it and the feet of the balustrade on the walkway.
+      const strip = (u, y, v, h, face, up) => kit.quad(
+        at(s0,e*u,d0+y), at(s1,e*u,d1+y), at(s1,e*v,d1+h), at(s0,e*v,d0+h), fx*face,up,fz*face);
+      const start = kit.s.col.length;
       kit.set(STONE, K.stone);
-      // outer face down to the cornice, inner face, and the coping on top
-      kit.quad(at(s0, e * W, d0 - 0.25), at(s1, e * W, d1 - 0.25), at(s1, e * W, d1 + PH), at(s0, e * W, d0 + PH), fx, 0, fz);
-      kit.quad(at(s0, e * (W - PT), d0 - 0.05), at(s1, e * (W - PT), d1 - 0.05), at(s1, e * (W - PT), d1 + PH), at(s0, e * (W - PT), d0 + PH), -fx, 0, -fz);
+      strip(W,-.25,W,PH-.19,1,0);
+      strip(W-PT,-.12,W-PT,PH-.19,-1,0);
+      shade(kit,start,(x,y) => y < Math.min(d0,d1)+.32 ? .51 : .85);
       kit.set(COPING, K.stone);
-      kit.quad(at(s0, e * (W + 0.06), d0 + PH), at(s1, e * (W + 0.06), d1 + PH), at(s1, e * (W - PT - 0.06), d1 + PH + 0.08), at(s0, e * (W - PT - 0.06), d0 + PH + 0.08), 0, 1, 0);
+      strip(W,PH-.19,W+.057,PH+.04,1,0);
+      strip(W-PT,PH-.19,W-PT-.057,PH+.08,-1,0);
+      strip(W+.057,PH+.04,W-PT-.057,PH+.08,0,1);
       // the cornice: a course standing out 18 cm under the parapet
       kit.set(STONE_DK, K.stone);
-      kit.quad(at(s0, e * (W + 0.18), d0 - 0.6), at(s1, e * (W + 0.18), d1 - 0.6), at(s1, e * (W + 0.18), d1 - 0.25), at(s0, e * (W + 0.18), d0 - 0.25), fx, 0, fz);
-      kit.quad(at(s0, e * W, d0 - 0.25), at(s1, e * W, d1 - 0.25), at(s1, e * (W + 0.18), d1 - 0.25), at(s0, e * (W + 0.18), d0 - 0.25), 0, 1, 0);
-      kit.quad(at(s0, e * W, d0 - 0.6), at(s1, e * W, d1 - 0.6), at(s1, e * (W + 0.18), d1 - 0.6), at(s0, e * (W + 0.18), d0 - 0.6), 0, -1, 0);
+      strip(W+.18,-.6,W+.18,-.25,1,0);
+      strip(W,-.25,W+.18,-.25,0,1);
+      strip(W,-.6,W+.18,-.6,0,-1);
     }
   }
 }
@@ -134,23 +138,27 @@ function parapet(kit, ctx, a, b) {
 function arch(kit, ctx, j) {
   const pm = at((SUPPORTS[j] + SUPPORTS[j + 1]) / 2, 0, 0);
   const A = archOf(j, deckAt(ctx, pm[0], pm[2], 191));
-  const st = stations(A.a, A.b, (A.b - A.a) / 10);
+  const st = stations(A.a, A.b, A.a < RIVER_END ? 16 : 10);
   const D = st.map((s) => { const p = at(s, 0, 0); return deckAt(ctx, p[0], p[2], 191); });
   for (let i = 0; i + 1 < st.length; i++) {
     const s0 = st[i], s1 = st[i + 1], y0 = A.y(s0), y1 = A.y(s1);
     const [, , dx, dz, nx, nz] = axisAt((s0 + s1) / 2);
     for (const e of [-1, 1]) {
+      const start = kit.s.col.length;
       kit.set(STONE, K.stone);
-      kit.quad(at(s0, e * W, y0), at(s1, e * W, y1), at(s1, e * W, D[i + 1] - 0.6), at(s0, e * W, D[i] - 0.6), nx * e, 0, nz * e);
-      // the arch ring: voussoirs a shade darker, standing proud of the face
-      kit.set(STONE_DK, K.stone);
-      kit.quad(at(s0, e * (W + 0.12), y0), at(s1, e * (W + 0.12), y1), at(s1, e * (W + 0.12), y1 + 0.75), at(s0, e * (W + 0.12), y0 + 0.75), nx * e, 0, nz * e);
-      kit.quad(at(s0, e * W, y0), at(s1, e * W, y1), at(s1, e * (W + 0.12), y1), at(s0, e * (W + 0.12), y0), 0, -1, 0);
+      kit.quad(at(s0,e*W,y0), at(s1,e*W,y1), at(s1,e*W,D[i+1]-.5), at(s0,e*W,D[i]-.5), nx*e,0,nz*e);
+      shade(kit,start,(x,y) => y===y0 || y===y1 ? .97 : .52);
+      voussoir(kit,A,s0,s1,e,at,nx*e,nz*e,j*32+i);
     }
-    // the soffit, darker with the damp, facing down and along the slope
-    const sl = (y1 - y0) / (s1 - s0);
-    kit.set(STONE_WET, K.stone);
-    kit.quad(at(s0, -W, y0), at(s1, -W, y1), at(s1, W, y1), at(s0, W, y0), dx * sl, -1, dz * sl);
+    const sl = (y1-y0)/(s1-s0);
+    kit.set(STONE_WET,K.stone);
+    const start = kit.s.col.length;
+    kit.quad(at(s0,-W-LIP,y0),at(s1,-W-LIP,y1),at(s1,W+LIP,y1),at(s0,W+LIP,y0),dx*sl,-1,dz*sl);
+    shade(kit,start,() => i%2 ? .76 : 1);
+  }
+  if (j === 0) {
+    const [,,dx,dz] = axisAt(S0);
+    abutment(kit,at,S0,D[0],dx,dz);
   }
 }
 
@@ -159,68 +167,37 @@ function pier(kit, ctx, i) {
   const s = PIERS[i], p = at(s, 0, 0), deck = deckAt(ctx, p[0], p[2], 191);
   const [, , dx, dz, nx, nz] = axisAt(s);
   const a = s - T2, b = s + T2;
-  kit.set(STONE, K.stone);
+  kit.set(0xa29278, K.stone);
   for (const e of [-1, 1]) {
     // the outer face over the pier, from the foot to the cornice
-    kit.quad(at(a, e * W, FOOT), at(b, e * W, FOOT), at(b, e * W, deck - 0.6), at(a, e * W, deck - 0.6), nx * e, 0, nz * e);
+    kit.quad(at(a, e * W, FOOT), at(b, e * W, FOOT), at(b, e * W, deck - 0.47), at(a, e * W, deck - 0.47), nx * e, 0, nz * e);
   }
   // the faces toward the arches, up to where the arches spring
   kit.quad(at(a, -W, FOOT), at(a, W, FOOT), at(a, W, SPRING + 0.05), at(a, -W, SPRING + 0.05), -dx, 0, -dz);
   kit.quad(at(b, -W, FOOT), at(b, W, FOOT), at(b, W, SPRING + 0.05), at(b, -W, SPRING + 0.05), dx, 0, dz);
-  // the cutwaters: pointed prisms, capped by a steep stone hood against the face
-  const top = SPRING + 2.3, reach = 4.4;
-  for (const e of [-1, 1]) {
-    const A = at(a, e * W, 0), B = at(b, e * W, 0), C = at(s, e * (W + reach), 0);
-    const P = (q, y) => [q[0], y, q[2]];
-    kit.set(STONE_DK, K.stone);
-    kit.quad(P(A, FOOT), P(C, FOOT), P(C, top), P(A, top), e * nx - dx, 0, e * nz - dz);
-    kit.quad(P(C, FOOT), P(B, FOOT), P(B, top), P(C, top), e * nx + dx, 0, e * nz + dz);
-    const H = at(s, e * W, top + 2.6);
-    kit.set(STONE, K.stone);
-    kit.tri(P(A, top), P(C, top), H, e * nx - dx, 1, e * nz - dz);
-    kit.tri(P(C, top), P(B, top), H, e * nx + dx, 1, e * nz + dz);
-    // upstream (the south side, e = -1) a wooden icebreaker on the river piers
-    if (e < 0 && s < RIVER_END) {
-      const I = at(s, e * (W + reach + 3.2), 0), A2 = at(s - 1.4, e * (W + reach + 0.2), 0), B2 = at(s + 1.4, e * (W + reach + 0.2), 0);
-      kit.set(WOOD, K.wood);
-      kit.quad(P(A2, FOOT), P(I, FOOT), P(I, SPRING + 0.9), P(A2, SPRING + 0.9), e * nx - dx, 0, e * nz - dz);
-      kit.quad(P(I, FOOT), P(B2, FOOT), P(B2, SPRING + 0.9), P(I, SPRING + 0.9), e * nx + dx, 0, e * nz + dz);
-      kit.tri(P(A2, SPRING + 0.9), P(I, SPRING + 0.9), P(B2, SPRING + 0.9), 0, 1, 0);
+  cutwaters(kit, ctx.roads, at, s, i, axisAt(s), deck);
+  // Upstream timber icebreaker. Taper the top of the original wedge into
+  // four sloping beams and leave its footprint and maximum height unchanged.
+  if (s < RIVER_END) {
+    const tip = at(s,-TIP-3.2,SPRING+.54);
+    const back = k => at(s+.7*k,-TIP-.2,SPRING+.9-.07*Math.abs(k));
+    for (const sign of [-1,1]) {
+      const end = back(sign*2);
+      kit.set(0x513e2c,K.wood);
+      kit.quad(at(s+sign*1.4,-TIP-.2,FOOT),at(s,-TIP-3.2,FOOT),tip,end,
+        sign*dx-nx,0,sign*dz-nz);
+      kit.set(WOOD,K.wood);
+      kit.tri(back(0),back(sign),tip,0,1,0);
+      kit.set(0x65523a,K.wood);
+      kit.tri(back(sign),end,tip,0,1,0);
     }
   }
-  // the statues: a plinth on the parapet, and the saint (or the group) on it
+  // The statues face the walkway. Keep the centre of each plinth over its pier.
   const was = kit.floodFn;
   kit.floodFn = () => 0.9;
   for (const e of [-1, 1]) {
-    const c = at(s, e * (W - 0.3), 0), yb = deck + PH;
-    const o = (u, v) => [c[0] + dx * u + nx * e * v, c[2] + dz * u + nz * e * v];
-    kit.set(STONE_DK, K.stone);
-    const ring = [o(-0.85, -0.55), o(0.85, -0.55), o(0.85, 0.75), o(-0.85, 0.75)];
-    for (let k = 0; k < 4; k++) {
-      const q0 = ring[k], q1 = ring[(k + 1) % 4], mx = (q0[0] + q1[0]) / 2 - c[0], mz = (q0[1] + q1[1]) / 2 - c[2];
-      kit.wall(q0, q1, yb - 0.2, yb + 1.9, mx, mz);
-    }
-    kit.set(COPING, K.stone);
-    kit.cap(ring, null, yb + 1.9, true);
-    // which saint: a hash of the pier and side keeps the line varied and fixed
-    const k = (i * 2 + (e > 0 ? 1 : 0)) % 5;
-    const [fx, fz] = o(0, 0.1);
-    figure(kit, fx, fz, yb + 1.9, k === 1 ? 2.2 : 2.7, STATUE, K.stone, i * 0.7 + e);
-    if (k === 0 || k === 3) {
-      // a group: a second, smaller figure beside the first
-      const [gx, gz] = o(0.55, 0.25);
-      figure(kit, gx, gz, yb + 1.9, 1.7, STATUE, K.stone, i);
-    }
-    if (k === 2) {
-      // St John of Nepomuk and his like carry a cross; gilt stars round the head
-      kit.set(IRON, K.metal);
-      kit.lathe(fx - dx * 0.45, fz - dz * 0.45, [[0.05, yb + 1.9], [0.05, yb + 4.6], [0, yb + 4.6]], 4);
-      kit.set(GOLD, K.metal);
-      for (let q = 0; q < 5; q++) {
-        const ang = q * 1.2566;
-        kit.lathe(fx + Math.cos(ang) * 0.32, fz + Math.sin(ang) * 0.32, [[0, yb + 4.75], [0.07, yb + 4.82], [0, yb + 4.89]], 4);
-      }
-    }
+    const centre = at(s, e * (W - 0.2), deck + PH);
+    bridgeSculpture(kit, centre, -e * dx, -e * dz, i, e, STATUE, GOLD);
   }
   kit.floodFn = was;
 }
@@ -231,12 +208,12 @@ function lantern(kit, ctx, s) {
   for (const e of [-1, 1]) {
     const c = at(s, e * (W - PT / 2), 0), y = deck + PH + 0.08;
     kit.set(IRON, K.metal);
-    kit.lathe(c[0], c[2], [[0.14, y], [0.1, y + 0.4], [0.06, y + 0.5], [0.06, y + 2.6], [0.12, y + 2.7]], 6);
+    kit.lathe(c[0], c[2], [[0.16, y], [0.09, y + 0.44], [0.064, y + 2.53], [0.19, y + 2.7]], 4, .785);
     kit.set(0xf3dcaa, K.metal);
     kit.gl = 1;
-    kit.lathe(c[0], c[2], [[0.17, y + 2.7], [0.24, y + 3.25], [0.2, y + 3.3]], 6);
+    kit.lathe(c[0], c[2], [[0.19, y + 2.7], [0.29, y + 3.3]], 4, .785);
     kit.set(IRON, K.metal);
-    kit.lathe(c[0], c[2], [[0.27, y + 3.3], [0.06, y + 3.6], [0, y + 3.75]], 6);
+    kit.lathe(c[0], c[2], [[0.34, y + 3.3], [0.078, y + 3.55], [0, y + 3.75]], 4, .785);
   }
 }
 

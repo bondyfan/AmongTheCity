@@ -94,8 +94,7 @@ export function drawMarks(g, T, R, marks, px, pz, ms, a) {
   }
 }
 
-/** Co-op players: a dot in their jacket colour with the name under it inside
- *  the disc, a chevron on the rim on their bearing outside it. */
+/** Nearby players keep their name and colour. Only a selected target gets a bearing. */
 export function drawPeers(g, T, R, peers, px, pz, a, font) {
   const rim = R - a * 0.95;
   g.save();
@@ -109,6 +108,17 @@ export function drawPeers(g, T, R, peers, px, pz, a, font) {
     g.lineWidth = 1.4;
     if (d < rim) {
       const r = Math.max(2.6, a * 0.42);
+      if (d < a * 1.9) {
+        // Keep a close neighbour out from under our own arrow.
+        const x = _o.x, y = _o.y;
+        _o.x = d ? x * a * 1.9 / d : a * 1.9;
+        _o.y = d ? y * a * 1.9 / d : 0;
+        g.beginPath();
+        g.moveTo(T.cx + x, T.cy + y);
+        g.lineTo(T.cx + _o.x, T.cy + _o.y);
+        g.strokeStyle = col;
+        g.stroke();
+      }
       g.beginPath();
       g.arc(T.cx + _o.x, T.cy + _o.y, r, 0, TAU);
       g.fillStyle = col;
@@ -119,28 +129,30 @@ export function drawPeers(g, T, R, peers, px, pz, a, font) {
       if (name) {
         g.font = font;
         g.textAlign = 'center';
-        g.textBaseline = 'top';
+        const below = _o.y >= 0;
+        const nameY = T.cy + _o.y + (below ? 1 : -1) * (r + 1.5);
+        g.textBaseline = below ? 'top' : 'bottom';
         g.lineWidth = 3;
         g.strokeStyle = 'rgba(8,11,16,0.9)';
-        g.strokeText(name, T.cx + _o.x, T.cy + _o.y + r + 1.5);
+        g.strokeText(name, T.cx + _o.x, nameY);
         g.fillStyle = '#f2f5fb';
-        g.fillText(name, T.cx + _o.x, T.cy + _o.y + r + 1.5);
+        g.fillText(name, T.cx + _o.x, nameY);
       }
-    } else {
-      rimChevron(g, T, _o.x, _o.y, rim, a * 0.72, col, 'rgba(10,14,20,0.9)');
     }
   }
   g.restore();
 }
 
-/** The flag: a yellow diamond on its spot, or a chevron on the rim. */
+/** Keep the bearing visible as the destination enters the disc. */
 export function drawWaypoint(g, T, R, wp, px, pz, a) {
   toDisc(T, wp.x - px, wp.z - pz, _o);
   const d = Math.hypot(_o.x, _o.y);
   g.save();
   clipDisc(g, T, R);
   g.lineWidth = 1.2;
-  if (d < R - a * 0.9) {
+  const north = d > 0 && (_o.x * T.s - _o.y * T.c) > d * .97;
+  const rim = R - a * (north ? 2.65 : 1.05);
+  if (d < rim - a * 1.2) {
     const s = a * 0.72, x = T.cx + _o.x, y = T.cy + _o.y;
     g.beginPath();
     g.moveTo(x, y - s);
@@ -156,8 +168,9 @@ export function drawWaypoint(g, T, R, wp, px, pz, a) {
     g.arc(x, y, Math.max(1, s * 0.26), 0, TAU);
     g.fillStyle = 'rgba(38,30,4,0.9)';
     g.fill();
-  } else {
-    rimChevron(g, T, _o.x, _o.y, R - a * 0.95, a * 0.8, WP_COLOR, 'rgba(38,30,4,0.9)');
+  }
+  if (d > 0) {
+    rimChevron(g, T, _o.x, _o.y, rim, a * 0.95, WP_COLOR, 'rgba(38,30,4,0.9)');
   }
   g.restore();
 }

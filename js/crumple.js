@@ -1,0 +1,136 @@
+// Permanent deformation in the car's local frame. Rest coordinates keep
+// separate layers of the same panel together across successive impacts.
+import { damageCar, own } from './shot-car.js';
+
+const rest = new WeakMap();
+const clamp = (x,lo,hi) => Math.min(hi,Math.max(lo,x));
+function falloff(d) {
+  const t=clamp(1-d,0,1);
+  return t*t*(3-2*t);
+}
+
+// Dissipated work = F_yield * x + 1/2 k * x². Use tonnes and kJ.
+// Flexible obstacles transmit only a fraction of their fracture work.
+export function crushDepth(work,side=false) {
+  const yieldForce=side ? 104 : 66, stiffness=side ? 1000 : 490;
+  return Math.min(side ? .34 : .82,(Math.sqrt(yieldForce**2+2*stiffness*work)-yieldForce)/stiffness);
+}
+
+export function dentCar(car,wx,wy,wz,nx,nz,depth,width=0) {
+  const hulls=car.mesh?.userData?.hulls;
+  if (!hulls?.length || !(depth>.01)) return;
+  const c=Math.cos(car.heading),s=Math.sin(car.heading);
+  const x=wx-car.x, z=wz-car.z;
+  const lx=c*x-s*z, lz=s*x+c*z, ly=clamp(wy-car.y,.15,1.4);
+  const norm=Math.hypot(nx,nz);
+  if (!norm || !Number.isFinite(lx+ly+lz)) return;
+  const u=(c*nx-s*nz)/norm, v=(s*nx+c*nz)/norm;
+  const side=Math.abs(u)>.71;
+  const max=side ? .34 : Math.min(.95,car.len*.22);
+  const reach=side ? .72 : .85+Math.min(.8,depth*1.35);
+  const radius=.49+depth*.95;
+  const state=car.mesh.userData.carState;
+  for (const mesh of state?.far ? [...hulls,state.far] : hulls) {
+    if (!mesh?.geometry) continue;
+    const g=own(car,mesh), pos=g.attributes.position;
+    let base=rest.get(g);
+    // Cutting a pane can append new rim vertices between two impacts.
+    if (!base || base.length!==pos.array.length) {
+      const enlarged=pos.array.slice();
+      if (base) enlarged.set(base.subarray(0,enlarged.length));
+      rest.set(g,base=enlarged);
+    }
+    let touched=false;
+    for (let i=0;i<pos.count;i++) {
+      const px=base[3*i], py=base[3*i+1], pz=base[3*i+2];
+      const dx=px-lx,dz=pz-lz;
+      const along=dx*u+dz*v, across=dx*v-dz*u;
+      const r=Math.max(0,Math.abs(across)-width);
+      if (r>=radius || along>reach || along<-.62) continue;
+      const envelope=falloff(r/radius)*falloff(Math.max(0,along)/reach)*falloff(Math.abs(py-ly)/(side?.93:1.28));
+      if (!envelope) continue;
+      // The sill and passenger cell resist collapse. The long panels above
+      // the engine buckle upwards while the bumper folds under the nose.
+      const cell=falloff(Math.abs(pz)/(car.len*.43));
+      const crush=(1-.74*cell)*(py<.18 ? .61 : 1);
+      const ox=pos.getX(i)-px, oz=pos.getZ(i)-pz;
+      const room=Math.max(0,max*crush-Math.hypot(ox,oz));
+      const k=Math.min(room,depth*envelope*crush);
+      if (!k) continue;
+      const ridge=Math.sin(9*along+1.9*across+2*py);
+      const fold=clamp((py-.48)*1.3,-.24,.5)*(.66+.56*ridge);
+      const flare=clamp(across*1.7,-1,1)*.14*ridge;
+      pos.setXYZ(i,px+ox+k*(u+v*flare),
+        clamp(pos.getY(i)+k*fold,Math.max(.018,py-.22),py+.35),pz+oz+k*(v-u*flare));
+      touched=true;
+    }
+    if (touched) {
+      pos.needsUpdate=true;
+      g.computeVertexNormals();
+      g.computeBoundingSphere();
+      if (g.boundingBox) g.computeBoundingBox();
+    }
+  }
+  if (!car.wheels?.length || !car.mesh.userData.lod) return;
+  const sag=car.crush ??= {toe:[0,0,0,0],bent:[0,0,0,0],mounts:car.wheels.map(w=>[w.position.x,w.position.z]),power:0};
+  if (lz<-car.len*.32) sag.power=clamp(sag.power+Math.max(0,depth-.22)*.86,0,.78);
+  for (let i=0;i<Math.min(4,car.wheels.length);i++) {
+    const [x0,z0]=sag.mounts[i], sign=(i&1)?1:-1;
+    const dist=Math.hypot(Math.max(0,Math.abs((x0-lx)*v-(z0-lz)*u)-width),(x0-lx)*u+(z0-lz)*v);
+    const load=depth*falloff(dist/(1.28+depth));
+    if (load>.042) {
+      const w=car.wheels[i];
+      sag.bent[i]=clamp(sag.bent[i]+load*.68,0,.32);
+      sag.toe[i]=sign*sag.bent[i]*.54;
+      w.position.x=x0-sign*sag.bent[i]*.29;
+      w.position.z=z0-Math.sign(z0)*sag.bent[i]*.78;
+      w.rotation.z=sign*sag.bent[i]*.58;
+      if (load>.265) damageCar({object:car,part:'tyre',index:i});
+    }
+    const lampZ=(i<2?-1:1)*car.len*.5;
+    if (depth>.195 && Math.abs(lampZ-lz)<.76 && Math.abs(lx-x0)<width+.68)
+      damageCar({object:car,part:'lamp',index:i});
+  }
+  const b=sag.bent;
+  car._crushR=(b[0]+b[2]-b[1]-b[3])*.105;
+  if (depth>(side ? .22 : .48)) crackPane(car,side,lx,lz);
+}
+
+// Find a hit on the actual glass surface nearest the buckled pillar.
+// The laminated screen cracks but stays in the car after a collision.
+function crackPane(car,side,x,z) {
+  const glass=car.mesh.userData.lod.near.children.find(m=>m.geometry?.userData.panes);
+  if (!glass) return;
+  const g=glass.geometry, {position,normal}=g.attributes;
+  const sign=Math.sign(side ? x : z), face=side ? 'side' : z<0 ? 'front' : 'rear';
+  let best=Infinity, hit;
+  for (const [i,pane] of g.userData.panes.entries()) {
+    // Raked windscreens use a top projection on most passenger cars.
+    const raked=!side && pane.view==='top';
+    if (pane.view!==face && !raked) continue;
+    for (let j=pane.start;j<pane.end;j++) {
+      const px=position.getX(j), py=position.getY(j), pz=position.getZ(j);
+      if (Math.sign(side ? px : pz)!==sign) continue;
+      const d=(px-x)**2+(pz-z)**2+(py-.9)**2;
+      if (d>=best) continue;
+      best=d;
+      const planeSign=raked ? 1 : sign;
+      hit={object:car,pane:{i,sign:planeSign,key:i+'/'+planeSign},
+        localHit:{p:[px,py,pz],n:[normal.getX(j),normal.getY(j),normal.getZ(j)]}};
+    }
+  }
+  if (hit && best<4 && (car.panes?.[hit.pane.key]?.hits.length??0)<(face==='front'?2:3)) damageCar(hit);
+}
+
+export function straightenFrame(car) {
+  const frame=car.crush;
+  if (frame) for (const [i,[x,z]] of frame.mounts.entries()) {
+    const w=car.wheels[i];
+    w.position.x=x;
+    w.position.z=z;
+    w.rotation.z=0;
+    w.rotation.y=i<2 ? -car.steer : 0;
+  }
+  car._crushR=0;
+  delete car.crush;
+}

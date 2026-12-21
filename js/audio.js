@@ -28,6 +28,7 @@
 // zero-cost distance falloff for the world's one-shots (debris, screams).
 
 import { createAircraftMix } from './airframes/sound.js';
+import { scatter } from './shot-space.js';
 import { createSpatial, panFor } from './spatialsfx.js';
 
 let ctx = null;      // the one AudioContext (created on first gesture)
@@ -291,7 +292,7 @@ export function setListener(x, z, dx, dz, nextRoom = null) {
   }
   // the sounding positioned voices follow the ears (turn, walk, drive away)
   spatial?.listener(lisX, lisZ, lisDx, lisDz, room);
-  gunfire?.listener(lisX, lisZ, lisDx, lisDz);
+  gunfire?.listener(lisX, lisZ, lisDx, lisDz, room);
 }
 
 // Sound pressure falls as 1/r, not linearly. The old linear taper made a car
@@ -1772,17 +1773,23 @@ export function warmSounds(names) {
 // For time-critical cues which must never play late after a cache miss.
 export function cachedSound(name) { return buffers.get(name); }
 
-export function spatialCue(name, vol, rate, x, z, ref, range, fallback, shot = false, y) {
+// Private matches render in a separate coordinate system. Rotate a camera
+// offset into the current city listener frame without moving city ambience.
+export function listenerPoint(dx,dy,dz) {
+  return {x:lisX-dx*lisDz-dz*lisDx, y:dy, z:lisZ+dx*lisDx-dz*lisDz};
+}
+
+export function spatialCue(name, vol, rate, x, z, ref, range, fallback, shot = false, y, space) {
   if (!ctx || ctx.state !== 'running') return;
   const buf = buffers.get(name);
   if (!buf) { loadBuffer(name); fallback?.(); return; }
   // Reserve the gun's voices so a burst cannot drown out its own next
   // shot by filling the street pool with impacts and traffic.
   if (shot && !gunfire) {
-    gunfire = createSpatial(ctx, master, verbBus);
-    if (lisSet) gunfire.listener(lisX, lisZ, lisDx, lisDz);
+    gunfire = createSpatial(ctx, master, null, 16, scatter);
+    if (lisSet) gunfire.listener(lisX, lisZ, lisDx, lisDz, room);
   }
-  (shot ? gunfire : spat()).play(buf, vol, rate, x, z, ref, range, null, y);
+  (shot ? gunfire : spat()).play(buf, vol, rate, x, z, ref, range, space?.arena ? 'local' : null, y, space);
 }
 
 // Local mechanical foley. Keep a handle only for the current gesture.

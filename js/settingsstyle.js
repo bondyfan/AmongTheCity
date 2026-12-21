@@ -108,6 +108,22 @@ export const SETTINGS_CSS = `
   margin: 12px 0 8px;
 }
 .atc-set-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; }
+.atc-set-page[data-tab="gfx"] .atc-set-grid { gap: 8px; }
+.atc-set-grid > .atc-set-h3 {
+  display: flex; grid-column: 1 / -1; align-items: center; gap: 12px;
+  margin: 10px 2px 2px; color: #ffbf78; opacity: 1; font-size: 12px; letter-spacing: 1.4px;
+}
+.atc-set-grid > .atc-set-h3::after { content: ''; flex: 1; height: 1px; background: #39475d; }
+.atc-set-scale { grid-column: 1 / -1; margin: 0 2px; color: #bacade; font-size: 13px; line-height: 1.4; }
+.atc-set-page[data-tab="gfx"] .atc-opt { gap: 7px; padding: 8px 11px; }
+.atc-set-page[data-tab="gfx"] .atc-opt:nth-child(-n+2) {
+  background: #263248; border-color: #445675; padding-block: 12px;
+}
+.atc-set-page[data-tab="gfx"] select { max-width: 57%; padding-inline: 5px; }
+.atc-set-page[data-tab="gfx"] input { flex-shrink: 0; }
+.atc-set-grid .atc-opt:has(select:disabled) { opacity: .63; cursor: default; }
+.atc-set-grid .atc-opt:focus-within { border-color: #ffb454; }
+.atc-set-grid .atc-opt:has(select:disabled) select { opacity: 1; }
 .atc-set-ultra { grid-column: 1 / -1; margin: 0 2px; padding-left: 10px;
   border-left: 2px solid #ffb454; color: #cfe0f5; font-size: 13px; line-height: 1.45; }
 .atc-opt {

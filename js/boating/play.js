@@ -167,7 +167,7 @@ export class WaterPlay {
 
   driveIn(c) {
     const w=this.waters.entry(c.x,c.z,c.y);
-    if(!w) return false;
+    if(!w || w.pool) return false;
     const level=this.waters.level(w,c.x,c.z);
     if(c.air && c.y>level+.48) return false;
     const sign=c.speed<0?-1:1;

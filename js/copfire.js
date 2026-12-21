@@ -36,7 +36,9 @@ import {
   HIT_FOOT, HIT_CABIN, CABIN_P,
 } from './policetune.js';
 import * as VITALS from './vitals.js';
-import { gunshotAt, bulletHitAt } from './audio.js';
+import { WeaponSounds } from './shot-sound.js';
+import { ARMS } from './armory.js';
+import { bulletHitAt } from './audio.js';
 
 const WALL_STEP = 3.5;          // m between building samples along a shot
 const WALL_MAX = 24;            // never more samples than this per shot
@@ -101,6 +103,7 @@ export class Gunfire {
   constructor(opts = {}) {
     this.scene = opts.scene ?? null;
     this.city = opts.city ?? null;
+    this.sounds = new WeaponSounds(this.city);
     this.vitals = opts.vitals ?? VITALS;
     this.rnd = typeof opts.rnd === 'function' ? opts.rnd : Math.random;
     /** Counters for tests and the dev overlay. */
@@ -119,7 +122,7 @@ export class Gunfire {
    * `dmgK` the tier's damage factor. Returns 'foot' | 'cabin' | 'car' |
    * 'wall' | 'miss'.
    */
-  shoot(sx, sy, sz, tgt, moving, acc = 1, dmgK = 1) {
+  shoot(sx, sy, sz, tgt, moving, acc = 1, dmgK = 1, cannon = false) {
     if (!tgt) return 'miss';
     const foot = !!tgt.foot;
     const car = foot ? null : tgt.car;
@@ -155,22 +158,24 @@ export class Gunfire {
     const st = this.stats;
     st.shots++;
     const ex = sx + dx * end, ey = sy + dy * end, ez = sz + dz * end;
-    gunshotAt(sx, sz, 1);
+    if (cannon) this.sounds.cannon(sx,sy,sz);
+    else this.sounds.fire(ARMS[1],{x:sx,y:sy,z:sz},false,true);
     if (kind === 'foot') {
       st.hitFoot++;
       this._hurt(HIT_FOOT, dmgK);
       bulletHitAt(ex, ez, false, 0.8);
     } else if (kind === 'car') {
       st.hitCar++;
-      car.damage = Math.min(1.2, (car.damage ?? 0) + 0.012);
+      car.damage = Math.min(1.2, (car.damage ?? 0) + (cannon ? 0.28 : 0.012));
       bulletHitAt(ex, ez, true, 1);
-      if (this.rnd() < CABIN_P) { kind = 'cabin'; st.hitCabin++; this._hurt(HIT_CABIN, dmgK); }
+      if (this.rnd() < (cannon ? 0.65 : CABIN_P)) { kind = 'cabin'; st.hitCabin++; this._hurt(HIT_CABIN, dmgK); }
     } else if (kind === 'wall') {
       st.wall++;
       bulletHitAt(ex, ez, false, 0.7);
     } else st.miss++;
     this._tracer(sx, sy, sz, ex, ey, ez, end);
-    this._flash(sx, sy, sz);
+    this._flash(sx, sy, sz, cannon ? 3.5 : 0.55);
+    if (cannon && kind !== 'miss') this._flash(ex, ey, ez, 2.4);
     return kind;
   }
 
@@ -263,12 +268,13 @@ export class Gunfire {
     r.L = L; r.t = 0; r.life = L / TRACER_V + 0.06;
   }
 
-  _flash(x, y, z) {
+  _flash(x, y, z, size) {
     if (!this._built) return;
     let f = null;
     for (let i = 0; i < this._fl.length && !f; i++) if (this._fl[i].t <= 0) f = this._fl[i];
     if (!f) f = this._fl[0];
-    f.t = FLASH_T;
+    f.t = f.duration = size > 1 ? 0.15 : FLASH_T;
+    f.s.scale.setScalar(size);
     f.s.position.set(x, y, z);
     f.s.material.rotation = this.rnd() * Math.PI;
     f.sm.opacity = 1;
@@ -305,7 +311,7 @@ export class Gunfire {
       const f = this._fl[i];
       if (f.t <= 0) continue;
       f.t -= dt;
-      if (f.t <= 0) { f.s.visible = false; f.sm.opacity = 0; } else f.sm.opacity = f.t / FLASH_T;
+      if (f.t <= 0) { f.s.visible = false; f.sm.opacity = 0; } else f.sm.opacity = f.t / f.duration;
     }
   }
 
@@ -315,6 +321,7 @@ export class Gunfire {
       this._lines.geometry.dispose();
       this._lines.material.dispose();
     }
+    this._fl[0]?.sm.map.dispose();
     for (const f of this._fl) { f.s.parent?.remove(f.s); f.sm.dispose(); }
     this._fl.length = 0; this._tr.length = 0; this._built = false;
   }

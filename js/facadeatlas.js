@@ -34,6 +34,7 @@ import * as THREE from 'three';
 import { ATLAS_N, ATLAS_M, ATLAS_PX, BAYS, CELL_LIST, FAMILIES, ROOF_ROWS, TRIM_CELL,
   PANEL_BALC, NOVA_RAIL, HOUSE_BLANK, LIT_N, litTexel, rnd } from './typology.js';
 import { roofAtlas, ROOF_GRID, ROOF_CELL, ROOF_PX, ROOF_GUT } from './roofatlas.js';
+import { clayMap, clayLight } from './roof-clay.js';
 import { fxUniforms, FX_PARS, FX_MAP, FX_LIGHT, syncFacadeFx } from './facadefx.js';
 
 const CW = ATLAS_PX / ATLAS_N, CH = ATLAS_PX / ATLAS_M, BAY = CW / BAYS;
@@ -838,6 +839,11 @@ export function buildFacadeMaterial() {
         // The dequant scale is uniform, so the normal needs no inverse transpose
         // (the fragment normalises it).
         vRoofP = (modelMatrix * vec4(position, 1.0)).xyz;
+        // The clay and ridge cells (third roof band) share a fixed local
+        // origin. Interpolating a 95 km offset loses centimetres at a
+        // time and makes the rolls sparkle when the camera moves.
+        if (floor((1.-uv.y)*${f(ATLAS_M * ROOF_ROWS)}) == 2. && uv.x >= .125 && uv.x < .375)
+          vRoofP.xz -= vec2(-96000., -6100.);
         // The normal picks the direction the courses run in, and world
         // coordinates give it a lever kilometres long: the codec's int8 normal
         // is up to 0.3 degrees off the float one, which three kilometres from
@@ -873,9 +879,13 @@ export function buildFacadeMaterial() {
             mix(roofHash(i + vec2(0.0, 1.0)), roofHash(i + vec2(1.0, 1.0)), w.x), w.y);
         }`)
       .replace('#include <lights_lambert_pars_fragment>', '#include <lights_lambert_pars_fragment>' + FX_PARS)
-      .replace('#include <aomap_fragment>', FX_LIGHT + '#include <aomap_fragment>')
+      .replace('#include <aomap_fragment>', FX_LIGHT + clayLight + '#include <aomap_fragment>')
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        if (glaze > 0.) normal = normalize(normal + mat3(viewMatrix) * claySlope);`)
       .replace('#include <map_fragment>', `
         float winMask = 0.0, snowRoof = 0.0;
+        float glaze = 0.;
+        vec3 claySlope = vec3(0.);
         vec3 fxDPx = -dFdx(vViewPosition), fxDPy = -dFdy(vViewPosition);
         vec2 fxDUx = dFdx(vMapUv), fxDUy = dFdy(vMapUv);
         {
@@ -903,6 +913,7 @@ export function buildFacadeMaterial() {
             tx = textureGrad(uRoof, org + fract(t) * inner, gx, gy);
             float lod = 0.5 * log2(max(dot(gx, gx), dot(gy, gy)) * ${f(ROOF_PX * ROOF_PX)} + 1e-8);
             tx.rgb = mix(tx.rgb, vec3(uRoofAvg[ri]), smoothstep(2.45, 3.85, lod)) / uRoofAvg[ri];
+            ${clayMap}
             tx.rgb *= 0.855 + 0.20 * roofWeather(vRoofP.xz * 0.17 + vRoofP.y * 0.13)
               + 0.09 * roofWeather(vRoofP.zx * 0.61);
           } else {
@@ -923,6 +934,6 @@ export function buildFacadeMaterial() {
           totalEmissiveRadiance += lt.rgb * (winMask * step(lt.a, uNight.x) * uNight.y);
         }`);
   };
-  mat.customProgramCacheKey = () => 'atc-facade-homes-v1';
+  mat.customProgramCacheKey = () => 'atc-facade-homes-clay-v2';
   return (_mat = mat);
 }

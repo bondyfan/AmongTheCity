@@ -45,9 +45,11 @@ import { chunkKey, pointInPolygon } from './geo.js';
 import { groundFor } from './terrain.js';
 import { CHUNK, INTERIOR, PLAYER_SCALE } from './config.js';
 import { buildingPlan, hasInterior, streetPlan, planToWorld } from './interiors.js';
+import { pickRoom, residentSpot } from './resident-spot.js';
 import { landmarkOf } from './landmarks.js';
 import { BuildingModel, Debris, Dust } from './destructible.js';
 import { buildingWallHex, facadeCells, roofGeometry } from './meshes.js';
+import { installInteriorRepairs } from './interior-repairs.js';
 import { WindowDamage, nearOpening } from './window-damage.js';
 import { stepActor } from './npc-impact.js';
 import { pickOutfit } from './wardrobe.js';
@@ -112,6 +114,7 @@ export class Interiors {
     this.dust = new Dust(scene);
     this.occupants = [];
     this.visit = new PanelVisit(scene);
+    installInteriorRepairs(this);
     this._scanT = 0;
     this._clock = 0;
     /** Where the LOCAL player is, refreshed every frame by update(). Anything
@@ -142,7 +145,7 @@ export class Interiors {
     // wrecks keep coming down for a few seconds after the hit
     const promenade = onMiru(focus.x, focus.z, 26);
     for (const m of this.models.values()) {
-      if (m.settle > 0) m.update(dt);
+      if (m.settle > 0 || m._fall) m.update(dt);
       if (m.house && m.plan?.block && this._scanT <= dt)
         m.house.street(seesEntry(m.plan.block.entrances, focus, m.house.lobby));
       if (!m.interiorBuilt || (!promenade && !m.roomsHidden)) continue;
@@ -172,7 +175,8 @@ export class Interiors {
     // Rooms are a thing of being on foot: boarding a car stops the work at
     // once (whatever was half worked out is asked for again another day).
     if (!onFoot) { if (this._fullJob || this._fullQ?.length) { this._fullQ = null; this._fullPending?.clear(); this._fullJob = null; } }
-    else if (performance.now() - t0 < 1.5) this._stepFullQ(t0 + FULL_SLICE_MS);
+    if (this._approach?.size) this._stepApproach(t0 + 1.6);
+    else if (onFoot && performance.now() - t0 < 1.5) this._stepFullQ(t0 + FULL_SLICE_MS);
     this._stepPopQ(performance.now() + POP_SLICE_MS);
     this._scanT -= dt;
     if (this._scanT > 0) return;
@@ -492,14 +496,35 @@ export class Interiors {
    *  enable flag — a missile hit must always produce an inside to look into.
    *  The upgrade only ADDS pieces under the standing shell, so from the street
    *  nothing appears to happen. */
-  activate(f) {
+  activate(f, gradual = false) {
     const m = this._model(f, true);
+    if (!m) return null;
     m.ensureInterior();
-    // whoever asked needs the people this frame (a blast panics them): the
-    // residents come in at once, and so do any who were still on their way
-    if (!m.populated) this._populate(m, true);
-    else if (m._pop) { const job = m._pop; m._pop = null; while (job.left-- > 0) this._spawnOccupant(m); }
+    if (!m.populated) this._populate(m, !gradual);
+    else if (m._pop && !gradual) { const job = m._pop; m._pop = null; while (job.left-- > 0) this._spawnOccupant(m); }
     return m;
+  }
+
+  // Only work on shells already streamed in. A poor prediction must never
+  // promote a footprint, spawn residents or mark the building damaged.
+  prepareRooms(f) {
+    const m = this.models.get(f._id);
+    if (!m || m.interiorBuilt || this._fullJob?.m === m) return;
+    const jobs = this._approach ??= new Map();
+    if (jobs.size >= 4 || jobs.has(m)) return;
+    jobs.set(m, m.ensureInteriorGen());
+  }
+
+  _stepApproach(end) {
+    for (const [m, steps] of this._approach) {
+      if (this.models.get(m.f._id) === m && !m.interiorBuilt) {
+        while (performance.now() < end) {
+          if (steps.next().done) { this._approach.delete(m); break; }
+        }
+        return;
+      }
+      this._approach.delete(m);
+    }
   }
 
   // ---- full interiors, a few milliseconds a frame ---------------------------
@@ -511,7 +536,7 @@ export class Interiors {
   // street nothing changes while this runs; a player who walks in through the
   // door in the half second a big building takes finds the floor arrive under
   // him rather than the game stopping. A rocket never waits for any of this:
-  // damage() goes through activate(), which builds everything at once.
+  // damage() immediately completes any rooms still missing at contact.
   _wantFull(f, first) {
     const m = this.models.get(f._id);
     if (m?.interiorBuilt) { if (!m.populated) this._populate(m); return; }
@@ -566,6 +591,7 @@ export class Interiors {
   _drop(id) {
     const m = this.models.get(id);
     if (!m) return;
+    this._approach?.delete(m);
     for (let i = this.occupants.length - 1; i >= 0; i--)
       if (this.occupants[i].model === m) this._despawn(i);
     if (m.house && this.visit.house === m.house) this.visit.leave();
@@ -626,8 +652,7 @@ export class Interiors {
   }
 
   // …and the chunks those builds and drops dirtied re-mesh at the same
-  // cadence. damage() still flushes everything at once — a rocket hit must
-  // show this frame, and rockets are rare.
+  // cadence. A blast flushes only its own affected chunks.
   _drainChunks(n) {
     if (!this._dirty?.size) return;
     for (const key of this._dirty) {
@@ -643,20 +668,37 @@ export class Interiors {
    * First hit promotes the building out of the chunk mesh so its own boxes can
    * be holed; every hit afterwards is just another blast on the same model.
    */
-  damage(f, x, y, z, r, power = 1) {
+  damage(f, x, y, z, r, power = 1, time, changed) {
     // A landmark has no box model to hole (js/landmarks.js): a protected
     // monument shrugs the blast off rather than turn into a generic block.
     if (palacPart(f) || landmarkOf(f)) return 0;
-    const m = this.activate(f);          // already carries its shell
-    this._flushChunks();                 // …and the facade is already stood down
+    const m = this.activate(f, true);
+    if (!m) return 0;
+    this._approach?.delete(m);
+    if (this._dirty?.delete(f._home)) {
+      if (changed) changed.add(f._home);
+      else this.world._rebuildBuildings?.(f._home);
+    }
+    if (m._pop) m._pop.alert = { x, z, r: r * 4.5 };
     if (m.dseq === undefined) m.dseq = ++this._dseq;   // the order it was wrecked in
-    const lost = m.blast(x, y, z, r, power);
+    const lost = m.blast(x, y, z, r, power, time);
+    const id = f._id;
+    this.world?.repairs?.track('building',id,{x,z},()=>this.rebuild(id),time);
     this._panic(x, z, r * 4.5);
     this._pruneWrecks();
     return lost;
   }
 
-  // Wrecks are kept for the session, but not without limit. Past the cap the
+  rebuild(id) {
+    const m=this.models.get(id);
+    if (!m?.damaged) return;
+    const f=m.f, nearby=this.focus && bbDist(m.bb,this.focus.x,this.focus.z)<I.activateR;
+    this._drop(id);
+    if (nearby) this.activate(f);
+    this._flushChunks();
+  }
+
+  // Wrecks have an additional memory cap. Past the cap the
   // ones that go back are the ones wrecked EARLIEST — and never one anybody
   // could be looking at.
   //
@@ -762,8 +804,10 @@ export class Interiors {
 
   applyImpact(hit, {kind,damage,direction} = {}) {
     const m = hit?.model;
-    if (!m || (m.store ? this.world.stores.recs : this.models).get(m.f._id) !== m || !(damage > 0) || !Number.isFinite(damage)
+    if (!m || !(damage > 0) || !Number.isFinite(damage)
       || (kind !== 'bullet' && kind !== 'melee') || hit.box?.dead) return {handled:false,destroyed:false};
+    if (m === this.palac && hit.box?.hitFixture) return hit.box.hitFixture(hit);
+    if ((m.store ? this.world.stores.recs : this.models).get(m.f._id) !== m) return {handled:false,destroyed:false};
     if (hit.kind === 'solid') {
       if (kind==='bullet' && hit.box?.kind==='glass') return this.windows.hit(m,hit.box,hit.point,hit.section);
       return {handled:true,destroyed:false};
@@ -855,10 +899,12 @@ export class Interiors {
     const room = pickRoom(plan, fi, random);
     if (!room) return;
     const archetype=archetypeAt(random()).key;
-    const c=makeCitizen({seed:person?.seed,archetype,outfit:person && pickOutfit(archetype,random)});
+    const outfit = person && pickOutfit(archetype, random);
+    const spot = residentSpot(m, fi, room, random);
+    if (!spot) return;
+    const c=makeCitizen({seed:person?.seed,archetype,outfit});
     c.group.scale.setScalar(PLAYER_SCALE);
     this.scene.add(c.group);
-    const spot = roomPoint(plan, room, random);
     const o = {
       model: m, cit:c, hp, roomId:person?.id, state:'walk', mesh: c.group, animate: c.walk, dispose: c.dispose, fi,
       x: spot.x, z: spot.z, y: plan.floors[fi].y,
@@ -869,6 +915,17 @@ export class Interiors {
     };
     c.group.position.set(o.x, o.y, o.z);
     this.occupants.push(o);
+    const alert = m._pop?.alert;
+    if (alert) {
+      // The first near draw of a whole block can upload a dozen 1792px
+      // atlases at once. Evacuees start on the shared crowd atlas. They
+      // still run, fall and collide on the same step as other residents.
+      if (c.setLod && c.headAvatar === c.avatar) {
+        c.setLod('far');
+        o.crowdLod = true;
+      }
+      this._evacuate(o, alert.x, alert.z, alert.r);
+    }
   }
 
   _despawn(i) {
@@ -895,32 +952,30 @@ export class Interiors {
     for (let n = 1 + ((Math.random() * 2) | 0), i = 0; i < n; i++)
       setTimeout(() => sfxAt?.(Math.random() < 0.5 ? 'scream_female' : 'scream_male',
         0.75, x, z, 260, 0.25), Math.random() * 600);
-    for (const o of this.occupants) {
-      if (o.dead) continue;
-      const d = Math.hypot(o.x - x, o.z - z);
-      if (d > r) continue;
-      if (o.hang) { o.hang.t = Math.min(o.hang.t, 0.6); o.hang.climb = false; continue; }
-      o.flee = 9 + Math.random() * 5;
-      o.speed = 1.25 + Math.random() * 0.6;      // everybody runs at their own pace
-      // Ground floor makes for the street; anyone upstairs makes for the
-      // staircase, because that is the only way down that exists. A third of
-      // them scatter first — a crowd that all picks the same door and walks
-      // there in a neat line is not a panic.
-      const plan = o.model.plan, core = plan.core, e = plan.entrance;
-      const scatter = Math.random() < 0.34;
-      if (scatter) {
-        const a = Math.atan2(o.z - z, o.x - x) + (Math.random() - 0.5);
-        o.tx = o.x + Math.cos(a) * 14; o.tz = o.z + Math.sin(a) * 14;
-      } else if (o.fi > 0 && core) {
-        planToWorld(plan.fr, (core.land.u0 + core.land.u1) / 2,
-          (core.land.v0 + core.land.v1) / 2, _w);
-        o.tx = _w.x; o.tz = _w.z;
-      } else if (e) {
-        o.tx = e.x + e.nx * 5; o.tz = e.z + e.nz * 5;
-      }
-    }
-    // and the street outside empties too
+    for (const o of this.occupants) this._evacuate(o, x, z, r);
     this.onPanic?.(x, z, r);
+  }
+
+  _evacuate(o, x, z, r) {
+    if (o.dead || Math.hypot(o.x - x, o.z - z) > r) return;
+    if (o.hang) { o.hang.t = Math.min(o.hang.t, 0.6); o.hang.climb = false; return; }
+    o.flee = 9 + Math.random() * 5;
+    o.speed = 1.25 + Math.random() * 0.6;      // everybody runs at their own pace
+    // Ground floor makes for the street; anyone upstairs makes for the
+    // staircase, because that is the only way down that exists. A third
+    // scatter first so they do not all line up at the same door.
+    const plan = o.model.plan, core = plan.core, e = plan.entrance;
+    const scatter = Math.random() < 0.34;
+    if (scatter) {
+      const a = Math.atan2(o.z - z, o.x - x) + (Math.random() - 0.5);
+      o.tx = o.x + Math.cos(a) * 14; o.tz = o.z + Math.sin(a) * 14;
+    } else if (o.fi > 0 && core) {
+      planToWorld(plan.fr, (core.land.u0 + core.land.u1) / 2,
+        (core.land.v0 + core.land.v1) / 2, _w);
+      o.tx = _w.x; o.tz = _w.z;
+    } else if (e) {
+      o.tx = e.x + e.nx * 5; o.tz = e.z + e.nz * 5;
+    }
   }
 
   _occupantStep(dt) {
@@ -936,9 +991,15 @@ export class Interiors {
     // that has been hit, still asks every frame: that is where a floor can go.
     const tick = this._occTick = ((this._occTick ?? 0) + 1) & 1023;
     const fo = this.focus;
+    this._detailDelay = Math.max(0, (this._detailDelay ?? 0) - dt);
     for (let i = this.occupants.length - 1; i >= 0; i--) {
       const o = this.occupants[i];
       if (!this.models.has(o.model.f._id)) { this._despawn(i); continue; }
+      if (o.crowdLod && fo && !this._detailDelay && Math.hypot(fo.x-o.x, fo.z-o.z) < 32) {
+        o.cit.setLod(null);
+        o.crowdLod = false;
+        this._detailDelay = .09;
+      }
       if (o.dead) {
         stepActor(o,dt);
         if (o.unit && (this.visit.house?.m !== o.model || o.fi !== this.visit.house.fi)) this._despawn(i);
@@ -1000,9 +1061,8 @@ export class Interiors {
       if (d < 0.55) {
         if (o.flee > 0) { this._despawn(i); continue; }   // reached the stairs
         if ((o.wait -= dt) <= 0) {
-          const room = pickRoom(plan, o.fi);
-          if (room) {
-            const spot = roomPoint(plan, room);
+          const spot = residentSpot(o.model, o.fi, pickRoom(plan, o.fi));
+          if (spot) {
             o.tx = spot.x; o.tz = spot.z;
             o.chk = true;                          // a new way to go: look before the first step
           }
@@ -1019,8 +1079,8 @@ export class Interiors {
           const ax = o.x + (dx / d) * Math.min(d, sp * 4), az = o.z + (dz / d) * Math.min(d, sp * 4);
           if (o.model.supportY(nx2, nz2, o.y + 0.4) < o.y - 0.6
             || o.model.supportY(ax, az, o.y + 0.4) < o.y - 0.6) {
-            const room = pickRoom(o.model.plan, o.fi);
-            if (room) { const spot = roomPoint(o.model.plan, room); o.tx = spot.x; o.tz = spot.z; }
+            const spot = residentSpot(o.model, o.fi, pickRoom(plan, o.fi));
+            o.tx = spot?.x ?? o.x; o.tz = spot?.z ?? o.z;
             continue;
           }
         }
@@ -1111,23 +1171,4 @@ function bboxOf(ring) {
     if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
   }
   return { minX, maxX, minZ, maxZ };
-}
-
-// rooms people actually stand in — a void is a hole and a shopfront is glass
-const NO_STAND = new Set(['void', 'corridor']);
-function pickRoom(plan, fi, random=Math.random) {
-  const rooms = plan.floors[fi]?.rooms;
-  if (!rooms || !rooms.length) return null;
-  for (let tries = 0; tries < 8; tries++) {
-    const r = rooms[(random() * rooms.length) | 0];
-    if (NO_STAND.has(r.kind)) continue;
-    if ((r.u1 - r.u0) < 1.6 || (r.v1 - r.v0) < 1.6) continue;
-    return r;
-  }
-  return rooms.find((r) => !NO_STAND.has(r.kind)) ?? null;
-}
-function roomPoint(plan, room, random=Math.random) {
-  const u = room.u0 + (room.u1 - room.u0) * (0.25 + random() * 0.5);
-  const v = room.v0 + (room.v1 - room.v0) * (0.25 + random() * 0.5);
-  return planToWorld(plan.fr, u, v, { x: 0, z: 0 });
 }

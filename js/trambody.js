@@ -20,6 +20,11 @@
 // coupled pair 1.0 m apart.
 
 export const WIRE_H = 5.6;            // m: contact wire over the rail panel (js/meshes.js railWay draws it there)
+export const TRAM_UP = 0.03;          // panel over the carriageway, as in CityWorld.heightAt
+export const TRACK_HALF = 1.435 / 2;  // centres of the running bands
+export const RUNNING_Y = 0.008;       // polished top over the infill
+export const WHEEL_R = 0.31;
+export const AXLE_OFFSET = 0.82;      // either side of a bogie pivot
 
 export const TRAM_BODY = {
   '15T': {

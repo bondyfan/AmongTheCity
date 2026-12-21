@@ -4,8 +4,8 @@
 // section rides on its two bogies, so a 15T's three sections follow the rail
 // through a curve and the joints between them never open, and every section of
 // every tram is one instance of its type's InstancedMesh (js/trammesh.js):
-// four section types, three materials, twelve draws for the whole fleet in
-// sight, plus one for all their displays (js/tramsign.js).
+// four section types with shared materials, plus three instanced batches
+// for the moving gear and one for the displays (js/tramsign.js).
 //
 // Night: the glass is lit from inside (a warm emissive), the head and tail
 // lamps are turned up. No per-frame allocation: every matrix and point is
@@ -21,6 +21,7 @@ import * as THREE from 'three';
 import { TRAM_BODY, consistOf, sectionSpan } from './trambody.js';
 import { sectionGeometry, signFrames, farGeometry, SECTION_TYPES, MAT_PAINT, MAT_GLASS, MAT_LAMP } from './trammesh.js';
 import { TramGlow } from './tramglow.js';
+import { TramGear } from './tramgear.js';
 import { TramSigns, SIGN_NUM_U } from './tramsign.js';
 import { pathAtExt } from './tramlines.js';
 
@@ -39,8 +40,9 @@ export class TramDraw {
   constructor(scene) {
     this.scene = scene;
     this.paint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.12, envMapIntensity: 0.9 });
-    this.glass = new THREE.MeshStandardMaterial({ color: 0x1b2329, roughness: 0.06, metalness: 0.75, envMapIntensity: 1.6,
-      emissive: 0xffc982, emissiveIntensity: 0 });
+    this.glass = new THREE.MeshStandardMaterial({ color: 0x263c48, roughness: 0.13, metalness: 0.48, envMapIntensity: 1.15,
+      transparent: true, opacity: .73, depthWrite: false, emissive: 0xffc982, emissiveIntensity: 0 });
+    this.gear = new TramGear(scene, this.paint, MAX_PER_TYPE);
     this.lamp = new THREE.MeshBasicMaterial({ vertexColors: true });
     const mats = [];
     mats[MAT_PAINT] = this.paint; mats[MAT_GLASS] = this.glass; mats[MAT_LAMP] = this.lamp;
@@ -69,7 +71,10 @@ export class TramDraw {
       this._signs[body] = out;
     }
     // the far body: one loft for every section, scaled to it
-    const far = new THREE.InstancedMesh(farGeometry(), mats, MAX_FAR);
+    this.farGlass = this.glass.clone();
+    this.farGlass.transparent = false;
+    this.farGlass.depthWrite = true;
+    const far = new THREE.InstancedMesh(farGeometry(), [this.paint, this.farGlass, this.lamp], MAX_FAR);
     far.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     far.count = 0;
     far.castShadow = false; far.receiveShadow = false;
@@ -90,11 +95,12 @@ export class TramDraw {
     this.glow = new TramGlow(scene);
     this._n = new Int32Array(SECTION_TYPES.length);
     // the bogie points of the consist being posed: x, y, z per bogie
-    this._bog = new Float32Array(3 * 8);
+    this._bog = new Float64Array(3 * 8);
     this.visible = true;
   }
 
   begin() {
+    this.gear.begin();
     this._n.fill(0);
     this._nFar = 0;
     this.signs.begin();
@@ -117,7 +123,8 @@ export class TramDraw {
       for (let b = 0; b < nb; b++) {
         const a = s - car.off - B.bogies[b];
         pathAtExt(P, a, _at);
-        bog[b * 3] = _at.x; bog[b * 3 + 1] = yAt(line, a); bog[b * 3 + 2] = _at.z;
+        const y = yAt(line, a, far ? null : _at);
+        bog[b * 3] = _at.x; bog[b * 3 + 1] = y; bog[b * 3 + 2] = _at.z;
       }
       const signs = this._signs[car.body];
       for (let k = 0; k < B.sections.length; k++) {
@@ -142,6 +149,10 @@ export class TramDraw {
         }
         _m.toArray(im.instanceMatrix.array, this._n[ti] * 16);
         this._n[ti]++;
+        // A Jacobs bogie belongs to both sections but only has two axles.
+        if (k === 0) this.gear.bogie(line, s - car.off - B.bogies[sec.b0], yAt);
+        this.gear.bogie(line, s - car.off - B.bogies[sec.b1], yAt);
+        if (k === B.pantograph.section) this.gear.collector(car.body, _m, line, s - car.off, yAt);
         // the displays this section carries
         if (row >= 0) {
           for (const part of PARTS) {
@@ -190,6 +201,7 @@ export class TramDraw {
   }
 
   end(nightK) {
+    this.gear.end(this.visible);
     this.far.count = this.visible ? this._nFar : 0;
     this.far.instanceMatrix.needsUpdate = true;
     if (this._glow || this.glow.n) { if (!this._glow) this.glow.n = 0; this.glow.end(); }
@@ -205,13 +217,19 @@ export class TramDraw {
     // (the night exposure opens nearly three times, js/sky.js: a little goes a
     // long way. At 0.06 the glow clipped to the cream of a T3's body and its
     // windows vanished into the paint; at 0.03 they stay warm amber glass)
-    this.glass.emissiveIntensity = 0.03 * k;
+    this.farGlass.emissiveIntensity = this.glass.emissiveIntensity = 0.03 * k;
     const l = 0.75 + 1.6 * k;
     if (Math.abs(this.lamp.color.r - l) > 0.01) this.lamp.color.setScalar(l);
   }
 
   dispose() {
-    for (const im of this.meshes) { this.scene.remove(im); im.geometry.dispose(); }
-    this.scene.remove(this.signs.mesh);
+    this.gear.dispose();
+    for (const im of [...this.meshes, this.far, this.signs.mesh, this.glow.mesh]) {
+      if (!im) continue;
+      this.scene.remove(im); im.geometry.dispose(); im.dispose();
+    }
+    this.signs.tex.dispose(); this.signs.mat.dispose();
+    this.glow.mesh?.material.dispose();
+    this.paint.dispose(); this.glass.dispose(); this.farGlass.dispose(); this.lamp.dispose();
   }
 }

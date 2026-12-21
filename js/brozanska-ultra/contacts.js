@@ -43,6 +43,7 @@ export class GardenContacts {
     // probes alone could straddle a trunk or the end of a run of fence.
     this.maxRadius = Math.max(this.maxRadius, radius);
     const post = (x,z) => {
+      if (uniquePosts === false) return; // independent breakable piers own the probes
       // Adjacent panels of one removable plot share their end posts.
       if (uniquePosts) {
         const key = Math.round(x*100) + ',' + Math.round(z*100);

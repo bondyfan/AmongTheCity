@@ -11,6 +11,7 @@ import { buildOtbt, otbtSolids, buildMlst, mlstSolids, buildJudita, juditaSolids
 import { buildKarluv, KARLUV_BOX, KARLUV_ZONES } from './landmarks-karluv.js';
 import { buildPrasna, prasnaSolids, buildPrasnaSpoj, buildObecniDum, obecniSolids, buildMarkyza } from './landmarks-prasna.js';
 import { MLYN_KOLO_EXTRA } from './landmarks-certovka.js';
+import { VLTAVA_BANK } from './landmarks-vltava.js';
 
 const P = 'praha';
 
@@ -47,6 +48,7 @@ export const LANDMARKS_OLD = [
 export const EXTRAS_OLD = [
   { id: 'hus', region: P, box: [HUS[0] - 10, HUS[1] - 10, HUS[0] + 10, HUS[1] + 10], build: buildHus },
   { id: 'karluv-most', region: P, box: KARLUV_BOX, build: buildKarluv },
+  VLTAVA_BANK,
   // the Velkopřevorský mlýn's wheel on the Čertovka (js/landmarks-certovka.js)
   MLYN_KOLO_EXTRA,
 ];

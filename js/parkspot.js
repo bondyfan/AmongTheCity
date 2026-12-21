@@ -62,7 +62,7 @@ export function footprintClear(city, x, z, h, len = CAR_LEN, wid = CAR_WID, opts
     const a = -hl + (len * i) / na, c = -hw + (wid * j) / nw;
     pts.push(x + fx * a + rx * c, z + fz * a + rz * c);
   }
-  const R = hl + 3;
+  const R = (opts?.clearance ? Math.hypot(hl, hw) : hl) + 3;
   const c0 = Math.floor((x - R) / CHUNK), c1 = Math.floor((x + R) / CHUNK);
   const d0 = Math.floor((z - R) / CHUNK), d1 = Math.floor((z + R) / CHUNK);
   const seen = new Set();
@@ -70,7 +70,7 @@ export function footprintClear(city, x, z, h, len = CAR_LEN, wid = CAR_WID, opts
     const cell = idx.get(ci + ',' + cj);
     if (!cell) continue;
     for (const b of cell.buildings ?? []) {
-      if (seen.has(b) || !b.o || b.y > 0.5) continue;      // (an arch overhead is not in the way)
+      if (seen.has(b) || !b.o || b.y > (opts?.clearance ?? 0.5)) continue;
       seen.add(b);
       for (let i = 0; i < pts.length; i += 2) if (inPoly(pts[i], pts[i + 1], b.o)) return false;
       // …and no wall through it or within a hand of it (a thin kiosk between two lattice points)
@@ -91,7 +91,8 @@ export function footprintClear(city, x, z, h, len = CAR_LEN, wid = CAR_WID, opts
       for (let i = 1; i < f.p.length; i++) {
         const ax = f.p[i - 1][0], az = f.p[i - 1][1], bx = f.p[i][0], bz = f.p[i][1];
         const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.5));
-        for (let k = 0; k <= n; k++) if (within(ax + (bx - ax) * k / n, az + (bz - az) * k / n, 0.2)) return false;
+        const gap = opts?.clearance ? WALL_GAP : 0.2;
+        for (let k = 0; k <= n; k++) if (within(ax + (bx - ax) * k / n, az + (bz - az) * k / n, gap)) return false;
       }
     }
     for (const f of cell.furniture ?? []) {

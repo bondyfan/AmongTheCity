@@ -163,7 +163,7 @@ function split(runs, ground, custom) {
   const sections = [];
   for (const [a,b] of runs) {
     const length = distance(a,b);
-    const count = Math.ceil(length / 2.12);
+    const count = Math.ceil(length / (custom ? 2.23 : 2.12));
     let previous = ground(a);
     for (let i=1; i<=count; i++) {
       const p = ground(mix(a,b,i/count));
