@@ -1,5 +1,6 @@
 import { H,front,island } from './plan.js';
 import { coco } from './coco/index.js';
+import { retail } from './retail/index.js';
 
 const steel=0x46525c,wood=0xb48561,white=0xfaf7ef,dark=0x262730;
 const colors=[0xc84230,0x6a97ae,0xeab455,0x40655b,0xede1cf,0x673a46,0x282e3a];
@@ -7,6 +8,7 @@ const colors=[0xc84230,0x6a97ae,0xeab455,0x40655b,0xede1cf,0x673a46,0x282e3a];
 export function shop(k,t,detail=true) {
   const {kind,id,name,side,color}=t;
   if(id===181)return coco(k,front(t),H*t.level,detail);
+  if(retail(k,t,detail))return;
   const {u,v,a,b,width:w,depth:d}=front(t);
   const y=H*t.level;
   // x runs right as seen from the aisle, z runs into the shop.
