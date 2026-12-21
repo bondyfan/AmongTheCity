@@ -1,8 +1,6 @@
 import { BufferAttribute, Vector3 } from 'three';
 import { fracture } from './window-damage.js';
 
-// The paint and black surround continue under the glass in the shared
-// hull. Clip all three layers of this car only, leaving both pillars intact.
 // Work in the projection used by cardetail, restricted to this side.
 const axes={side:[2,1,0], top:[0,2,1], front:[0,1,2], rear:[0,1,2]};
 
@@ -12,11 +10,12 @@ export function carPane(car,point,anchor,index) {
   const panes=near.geometry.userData.panes;
   const xyz=point.toArray();
   for(let i=0;i<panes.length;i++) {
-    const {view,start,end,poly}=panes[i];
+    const {view,poly}=panes[i];
     const [u,v,w]=axes[view];
     const sign=Math.sign(xyz[w]);
-    if(anchor===near) {
-      if(index<start || index>=end) continue;
+    const range=anchor.geometry.userData.panes?.[i];
+    if(range) {
+      if(index<range.start || index>=range.end) continue;
     } else {
       if(view==='front' && sign>0 || view==='rear' && sign<0 ||
         view==='side' && Math.abs(point.x)<.45 || view==='top' && point.y<.78) continue;
@@ -31,6 +30,7 @@ export function carPane(car,point,anchor,index) {
   }
 }
 
+// For shells without a simulated cabin, cut the paint and surround too.
 // Convex polygon subtraction. Keep the outside of each half-plane, then
 // clip the remainder by the next. New rim vertices interpolate all the
 // original attributes. Existing lamp and wheel index ranges stay valid.
@@ -100,6 +100,19 @@ export function clearVehicleCracks(car) {
   car.glassMarks=null;
 }
 
+// The glass triangles are also the screen the body shader draws the cabin
+// on. Keep that screen and flag just this opening (zero environment gain).
+// The two sides of a mirrored patch share a range but never a triangle.
+function openWindow(car,part,pane,own) {
+  const {start,end,view}=part.geometry.userData.panes[pane.i];
+  const {position,cpbr}=own(car,part).attributes;
+  for(let i=start;i<end;i++) {
+    if(view==='side' && Math.sign(position.getX(i))!==pane.sign) continue;
+    cpbr.setXYZ(i,1,0,0);
+  }
+  cpbr.needsUpdate=true;
+}
+
 export function displayPane(car,pane,own) {
   const {lod}=car.mesh.userData;
   const m=lod.near.children.find(m=>m.geometry?.userData.panes);
@@ -112,6 +125,12 @@ export function displayPane(car,pane,own) {
   }
   marks.delete(pane.key);
   if(pane.hits.length===3) {
+    const state=car.mesh.userData.carState;
+    if(state?.body.material.userData.glassU?.uCabC.value.w && state.far.geometry.userData.panes?.[pane.i]) {
+      openWindow(car,state.body,pane,own);
+      openWindow(car,state.far,pane,own);
+      return;
+    }
     for(const group of [lod.near,lod.far]) for(const part of group.children) {
       if(part.geometry?.index && !part.userData.shotPart?.match(/head|tail|brake/)) cut(own(car,part),info,pane.sign);
     }

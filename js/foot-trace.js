@@ -90,7 +90,7 @@ function masonry(world, o, d, limit) {
   }
 }
 
-export function trace(world, o, d, range, cars = [], targets = []) {
+export function trace(world, o, d, range, cars = [], targets = [], eye = o) {
   if (!(range > 0) || !Number.isFinite(range + d.x + d.y + d.z)) return null;
   let best = null, max = range;
   const offer = (t, kind, object, source) => {
@@ -104,10 +104,10 @@ export function trace(world, o, d, range, cars = [], targets = []) {
     if (car.mesh?.visible === false || car.ghost) continue;
     const test = car.mesh?.userData?.traceCar;
     if (test) {
-      const part = test(car,o,d,max);
+      const part = test(car,o,d,max,eye);
       if (part && (!best || part.distance < max)) {
         max = part.distance;
-        best = {...part,kind:'car',object:car};
+        best = part.kind === 'head' || part.kind === 'body' ? part : {...part,kind:'car',object:car};
       }
     } else offer(vehicle(o, d, car, max), 'car', car);
   }
@@ -157,7 +157,7 @@ export function shotPath(world, eye, view, shoulder, range, cars, targets) {
   const sight = trace(world, eye, view, range+4, cars, targets);
   const goal = sight?.point ?? pointAt(eye,view,range+4);
   const { dir, length } = segment(shoulder, goal);
-  const hit = trace(world,shoulder,dir,Math.min(range,length+.025),cars,targets);
+  const hit = trace(world,shoulder,dir,Math.min(range,length+.025),cars,targets,eye);
   return { hit, dir, end: hit?.point ?? pointAt(shoulder,dir,Math.min(range,length)) };
 }
 

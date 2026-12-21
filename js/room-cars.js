@@ -29,6 +29,17 @@ export class RoomCars {
     this.swings=new Map();
     this.dirty=true;
     this.painted=new WeakMap();
+    // A traffic trip keeps its generation when it becomes a wreck. Never
+    // apply the driver's health to a parked copy or to the player taking it.
+    if (this.traffic) {
+      this.traffic.sharedDriverHit = c => changes.put('driver','t:'+c.ai.trip,[c.driver.hp]);
+      this.traffic.sharedDriverHealth = trip => changes.rows.get('driver|t:'+trip)?.[4][0];
+      changes.register('driver',(id,a)=>trafficId.test(id) && !id.startsWith('t:bus:') &&
+        a.length===1 && mask(a[0],99),(id,[hp])=>{
+        const c=this.traffic._liveTrips?.get(id.slice(2))?.car;
+        if (c) this.traffic.driverHealth(c,hp);
+      },(a,b)=>[Math.min(a[0],b[0])]);
+    }
     changes.register('park',(id,a)=>validId(id) && (a.length===0 ||
       (a.length===7 || a.length===8 && mask(a[7],1)) && kind(a[0]) &&
       mask(a[1],0xffffff) && mask(a[2],255) && a.slice(3).every(x=>scalar(x,1e6)) &&

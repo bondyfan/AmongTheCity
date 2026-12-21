@@ -2,6 +2,7 @@ import { carPane, displayPane, clearVehicleCracks } from './vehicle-panes.js';
 import * as THREE from 'three';
 import { soloPart } from './carinstances.js';
 import { flatBody, puncture } from './flat-tyres.js';
+import { traceDriver } from './shot-driver.js';
 
 const ray = new THREE.Raycaster(), hits = [], local = new THREE.Vector3();
 const ranges = m => m.geometry.userData.shotParts ?? [];
@@ -27,7 +28,7 @@ function corner(type, x, kind) {
   return (type === 'head' ? 0 : 2) + Number(x >= 0);
 }
 
-export function traceCar(car, o, d, limit) {
+export function traceCar(car, o, d, limit, eye) {
   const root = car.mesh, {lod,carState} = root.userData;
   const dx = root.position.x-o.x, dz = root.position.z-o.z;
   const r = car._tr ? 18 : (car.len ?? 5)*.55+1.6;
@@ -38,7 +39,7 @@ export function traceCar(car, o, d, limit) {
   ray.ray.origin.copy(o);
   ray.ray.direction.copy(d);
   ray.far = limit;
-  let best;
+  let best, entry = Infinity;
   function test(m, wheel = -1) {
     if (!m.visible || !m.isMesh) return;
     hits.length = 0;
@@ -47,6 +48,12 @@ export function traceCar(car, o, d, limit) {
     if (car.panes && wheel<0) m.material.side=THREE.DoubleSide;
     try { m.raycast(ray,hits); } finally { m.material.side=side; }
     hits.sort((a,b)=>a.distance-b.distance);
+    // The paint shell and the black surround immediately under a window
+    // are not armour. Ignore only their coincident intersections, on entry
+    // or exit, and only if this ray actually crossed an open pane.
+    const cpbr=m.geometry.attributes.cpbr;
+    const openings=car.panes && (m===carState?.body || m===carState?.far)
+      ? hits.filter(h=>cpbr.getZ(h.face.a)===0) : null;
     for (const h of hits) {
       if (h.distance>limit || (best && h.distance>best.distance+.042)) continue;
       const [type,i] = partOf(m,h.face.a,wheel);
@@ -55,6 +62,16 @@ export function traceCar(car, o, d, limit) {
         const leaf = m === carState.leaf;
         if (leaf && (!inDoor(carState.door,local) || type === 'glass')) continue;
         if (m === carState.body && inDoor(carState.door,local)) continue;
+      }
+      if (openings?.length) {
+        if (cpbr.getZ(h.face.a)===0) {
+          entry = Math.min(entry,h.distance);
+          continue;
+        }
+        // A coarse far hull can lie over 12 cm behind its raked screen
+        // along the ray. Only ignore faces following that same surface.
+        if (!type && openings.some(p=>Math.abs(p.distance-h.distance) < (lod.far_ ? .18 : .042)
+          && p.face.normal.dot(h.face.normal) > .75)) continue;
       }
       // From inside an opening the backing can come just before the pane.
       if(best && h.distance>best.distance && (type!=='glass'||best.part!=='body')) continue;
@@ -78,6 +95,10 @@ export function traceCar(car, o, d, limit) {
     if (carState?.leaf) test(carState.leaf);
   }
   if (car._tr) for (const m of car._tr.grp.children) test(m);
+  if (entry < (best?.distance ?? limit)) {
+    const driver = traceDriver(car,o,d,entry,best?.distance ?? limit,eye);
+    if (driver) return driver;
+  }
   return best;
 }
 
@@ -207,20 +228,29 @@ function damageCar(hit) {
 }
 
 // A streamed slot may lose its mesh but the same vehicle can return. Keep
-// only two masks and the damage value, never a mesh or a driver reference.
+// the damage and health values, never a mesh or a driver reference.
 const history = new WeakMap();
+export const driverLost = (owner,id) => history.get(owner)?.get(id)?.driverHp === 0;
 export function rememberParts(owner,id,car) {
-  if (!car.flatTyres && !car.brokenLamps && !car.panes) return;
+  if (!car.flatTyres && !car.brokenLamps && !car.panes && !car.driver) return;
   let map = history.get(owner);
   if (!map) history.set(owner,map=new Map());
-  map.set(id,{kind:car.kind,panes:car.panes,flatTyres:car.flatTyres,brokenLamps:car.brokenLamps,damage:car.damage});
+  if (car.driver?.dead) {
+    map.set(id,{driverHp:0});
+    return;
+  }
+  map.set(id,{kind:car.kind,panes:car.panes,flatTyres:car.flatTyres,brokenLamps:car.brokenLamps,damage:car.damage,
+    driverHp:car.driver?.hp});
 }
 
 export function recallParts(owner,id,car) {
   const map = history.get(owner), record = map?.get(id);
   if (!record) return;
   map.delete(id);
-  if (record.kind === car.kind) restoreParts(car, record);
+  if (record.kind === car.kind) {
+    restoreParts(car, record);
+    return record.driverHp;
+  }
 }
 
 export function restoreParts(car,record) {

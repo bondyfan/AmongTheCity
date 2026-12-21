@@ -847,7 +847,7 @@ export class Police {
       let best = null, bestScore = Infinity;
       for (const c of cars) {
         const p = c.ai;
-        if (!p || !p.edge || !p.edge.pts) continue;   // not traffic's to lend
+        if (!p || !p.edge || !p.edge.pts || c.driver?.dead) continue;   // not traffic's to lend
         if (!PATROL_KINDS.has(c.kind)) continue;
         const d = dist(c.x - px, c.z - pz);
         if (d > PICK_MAX) continue;

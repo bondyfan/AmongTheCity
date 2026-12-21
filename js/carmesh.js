@@ -187,12 +187,11 @@ export function setCarState(group, lit, brake) {
   if (s.lit === lit && s.brake === brake && s.doorShown === door && s.tintShown === tint) return;
   const mat = bodyMatFor(s.key, s.hex, s.decal, lit, brake, door, tint);
   s.body.material = mat;
-  s.doorShown = door; s.tintShown = tint;
   if (s.leaf) s.leaf.material = bodyMatFor(s.key, s.hex, s.decal, lit, false, s.leafDoor);
-  if (s.lit !== lit) {
-    // the distance dress has no brake element; only the lamps reach it
-    s.far.material = bodyMatFor(s.key, s.hex, s.decal, lit, false, null, s.born ?? null);
-    paintInstance(s.hex, lit, s.paint, s.look);
-  }
+  // A damaged distance dress draws on its own and can show an open window.
+  if (s.lit !== lit || s.tintShown !== tint)
+    s.far.material = bodyMatFor(s.key, s.hex, s.decal, lit, false, null, tint);
+  if (s.lit !== lit) paintInstance(s.hex, lit, s.paint, s.look);
+  s.doorShown = door; s.tintShown = tint;
   s.lit = lit; s.brake = brake;
 }

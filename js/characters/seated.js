@@ -96,12 +96,34 @@ function draw(row, av, head, driver, worn) {
   }
 }
 
+// Read just the requested 96 x 128 view on the first shot into that seat.
+// All cars with the same driver share it. No readback in the render loop.
+const masks = [];
+function sample(row, view, u, v) {
+  const views = masks[row] ??= [];
+  let mask = views[view];
+  if (!mask) {
+    const rgba = new Uint8Array(TILE_W * TILE_H * 4);
+    R.readRenderTargetPixels(rt, ...tileRect(row, view), rgba);
+    const alpha = new Uint8Array(TILE_W * TILE_H);
+    let top = 0;
+    for (let i = 0; i < alpha.length; i++) {
+      alpha[i] = rgba[i * 4 + 3];
+      if (alpha[i] > 127) top = Math.floor(i / TILE_W);
+    }
+    mask = views[view] = { alpha, neck: top - .23 * TILE_H / FRAME_H };
+  }
+  const y = Math.floor(v * TILE_H), x = Math.floor(u * TILE_W);
+  if (mask.alpha[y * TILE_W + x] > 127) return y >= mask.neck ? 'head' : 'body';
+}
+
 function bake(row, key, again) {
   if (!R) return false;
   const w = whoIs(key), av = w && avatar(w.body);
   if (!av) return false;
   const head = w.head ? avatar(w.head) : null;
   draw(row, av, head, w.driver,w.worn);
+  masks[row] = null;
   // Somebody with a name is looked at from close by: once their sharp texture
   // is in, the pictures are taken again. The stock drivers make do with what
   // is loaded, so a street of traffic downloads nothing.
@@ -140,7 +162,7 @@ export function initSeated(renderer) {
   R.setRenderTarget(rt); R.setClearColor(0x000000, 0); R.clear(true, true, false);
   R.setRenderTarget(prev); R.setClearColor(_col, alpha);
   seatAtlas.value = rt.texture;
-  setBaker(bake);
+  setBaker(bake, sample);
   return true;
 }
 

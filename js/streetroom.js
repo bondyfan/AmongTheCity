@@ -220,6 +220,8 @@ export class StreetRoom {
           if (!s.car) continue;
         }
         if (Math.abs(s.sy-m.y)>40 || (!s.ghost && !s.fixed && dist2(s.car,m)>400**2)) continue;
+        // A pre-hit motion sample must not drive a newly driverless car.
+        if (s.car.driver?.dead && m.impact!==-1) continue;
         const offset = (s.fixed?.startCall ?? -1) - m.first;
         const stop = m.stop-offset;
         if (!offset) sys._setRendered(s,m.arc);

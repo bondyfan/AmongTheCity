@@ -95,7 +95,8 @@ export class Carjack {
     body.group.rotation.order = 'YXZ';
     body.ragdollPose();
     const r = { body, st, t: 0, phase: 'thrown', x: st.x, z: st.z, y: st.gy, heading: st.yaw, walkT: 0, lay: null,
-      hp: HP, dead: false, state: 'rag', mesh: body.group, pid: driverPid(car), arch: body.arch?.key ?? 'm30' };
+      hp: car.driver?.hp ?? HP, dead: false, state: 'rag', mesh: body.group, pid: driverPid(car), arch: body.arch?.key ?? 'm30' };
+    car.driver = null;
     this.out.push(r);
     this._place(r);
     return r;
@@ -270,7 +271,7 @@ export function witnessed(x, z, ctx) {
   const R = WITNESS_R, R2 = R * R;
   try { if (ctx.peds?.nearest?.(x, z, R, (p) => !p.dead)) return 'person'; } catch { /* no crowd */ }
   if (ctx.cars) for (const c of ctx.cars) {
-    if (!c.ai) continue;
+    if (!c.ai || c.driver?.dead) continue;
     const dx = c.x - x, dz = c.z - z;
     if (dx * dx + dz * dz < R2) return 'person';
   }

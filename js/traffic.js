@@ -366,7 +366,8 @@ import { LAYER_Y } from './config.js';
 // import of something a stale vehicles.js doesn't have is a hard link error —
 // the typeof check below degrades to CAR_COLORS instead
 import * as VEH from './vehicles.js';
-import { setCrewRole } from './cardoor.js';
+import { setCrewRole, setDriver } from './cardoor.js';
+import { driverOf, hasTrafficDriver } from './shot-driver.js';
 import { LOOK_FLEET } from './carlook.js';
 import { CAR as CAR_CFG } from './config.js';
 import { AI, cornerR, stanley, pedal, pedalFor, kinStep, ramImpulse } from './aidriver.js';
@@ -376,7 +377,7 @@ import { laneTick, laneOffset, blinkOf, bodyLane, bodyAdopt } from './mwlanes.js
 import { horn } from './audio.js';   // safe headless — no-ops without an AudioContext
 import { worldT } from './worldclock.js';
 import { flatDrag } from './flat-tyres.js';
-import { rememberParts, recallParts } from './shot-car.js';
+import { rememberParts, recallParts, driverLost } from './shot-car.js';
 import { footRoom, passSpeed, passFoot } from './traffic-pass.js';
 import { occupied, holdIfBlocked, makeRoom } from './traffic-clearance.js';
 import { SEMI_LEN, SEMI_WID } from './semitrailer.js';
@@ -1492,6 +1493,13 @@ export class Traffic {
   constructor(city, vehicles, world = null) {
     this.city = city;
     this.vehicles = vehicles;
+    const hurt = (driver, {dmg}) => {
+      if (!this.driverHealth(driver.car, driver.hp - dmg, driver)) return false;
+      this.sharedDriverHit?.(driver.car);
+      return true;
+    };
+    this.drivers = { hurt };
+    this.patrolDrivers = { hurt, crimes:{ fight:'napadeni_policisty', kill:'zabiti_policisty' } };
     // Only for the ground: the AI writes car poses directly and has to put them
     // on the terrain itself. Optional so the traffic tests can keep handing in
     // a bare { roads: [...] } city with no world at all.
@@ -3729,7 +3737,9 @@ export class Traffic {
     // The local timetable can refill a slot before an overtime car leaves
     // the street. Both schedules refer to the very same physical trip.
     const trip = ghostBase(p.key)+'#g'+p.gen;
-    if (this._liveTrips.has(trip)) return;
+    if (this._liveTrips.has(trip) || driverLost(this,trip)) return;
+    const sharedHp = this.sharedDriverHealth?.(trip);
+    if (sharedHp === 0 && remote?.impact !== -1) return;
     p.trip = trip;
     // paint must be the same on both screens: colour and look are drawn from
     // the slot's own seed (vehicles.js pickCarColor(kind, r), pickCarLook)
@@ -3791,7 +3801,7 @@ export class Traffic {
       p.stand = 0; p.standT = 0; p.atStop = -1;
       while (p.stand < p.stops.length && p.stops[p.stand].arc < p.sR - 1) p.stand++;
     }
-    recallParts(this,trip,car);
+    const hp = Math.min(recallParts(this,trip,car) ?? 100, sharedHp ?? 100);
     this._liveTrips.set(trip,p);
     car.vK = p.vK;
     car.speed = this._nomV(p);
@@ -3806,8 +3816,10 @@ export class Traffic {
     car.mesh.position.set(p.sx, p.sy, p.sz);
     car.mesh.rotation.y = heading;
     p.car = car;
+    p.driverSource = p.police ? this.patrolDrivers : this.drivers;
     this.cars.add(car);
     if (p.police) this.patrols.add(car);
+    if (hp < 100) this.driverHealth(car,hp);
   }
 
   // The one place in the program that knows what a police car looks like, so
@@ -3882,7 +3894,7 @@ export class Traffic {
     this.patrols.delete(p.car);
     this._sirens.delete(p.car);
     if (this._liveTrips.get(p.trip)===p) this._liveTrips.delete(p.trip);
-    if (p.car.flatTyres || p.car.brokenLamps || p.car.panes) rememberParts(this,p.trip,p.car);
+    rememberParts(this,p.trip,p.car);
     this.vehicles.remove(p.car);
     p.car.ai = null;
     p.car = null;
@@ -4275,6 +4287,26 @@ export class Traffic {
     p.sx = b.x; p.sz = b.z; p.sh = b.heading;
     car.speed = b.speed;
     car.steer = b.steer;
+  }
+
+  // Only the confirmed bullet, a restored trip or its peer can change HP.
+  // The trip still owns the rolling hull, but no longer steers or speaks.
+  driverHealth(car, hp, driver) {
+    if (!hasTrafficDriver(car)) return false;
+    driver ??= driverOf(car);
+    if (!(hp < driver.hp)) return false;
+    car.driver = driver;
+    driver.hp = Math.max(0,hp);
+    if (driver.hp) return true;
+    driver.dead = true;
+    car._shoutAt = Infinity;
+    car._driverIn = false;
+    setDriver(car,null);
+    this.patrols.delete(car);
+    const p = car.ai;
+    p.pass = p.footWait = p.motion = null;
+    this._wreck(p);
+    return true;
   }
 
   // A car that will not drive on. It leaves the shared population (the slot

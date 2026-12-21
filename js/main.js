@@ -1754,7 +1754,10 @@ input.onKey('KeyE', () => {
     // hands off the wheel): then the door is opened on a person, and they
     // come out of it first. They stay in the seat, lamps on, for as long as
     // the walk-up takes or is given up; `_driverIn` remembers them.
-    if (inTraffic && car.ai && !car.police && !car.rescue) { car._driverIn = true; car._litT = Infinity; unlock(car); }
+    if (inTraffic && car.ai && !car.police && !car.rescue) {
+      if (!car.driver?.dead) { car._driverIn = true; car._litT = Infinity; }
+      unlock(car);
+    }
     if (inTraffic) {
       car.ignition = 'running';
       // The slot key has to be read BEFORE steal(), which nulls car.ai and
@@ -4162,7 +4165,7 @@ async function boot() {
     vitals,                 // SEJMUT hangs up every pending call (the hospital settles the stars)
     toast: policeToast,
     policeAt: (x, z, r) => policeNear(x, z, r, traffic, police),
-    alive: (w) => !!w && !w.dead && (isCar(w) ? !!w.ai : true),
+    alive: (w) => !!w && !w.dead && (isCar(w) ? !!w.ai && !w.driver?.dead : true),
     witnesses: (x, z, r, victim) => {
       const out = [], r2 = r * r;
       for (const p of peds?.peds ?? []) {
@@ -4171,7 +4174,7 @@ async function boot() {
         if (dx * dx + dz * dz <= r2) out.push(p);
       }
       if (traffic) for (const c of traffic.cars) {
-        if (!c.ai || c === game.car) continue;
+        if (!c.ai || c.driver?.dead || c === game.car) continue;
         const dx = c.x - x, dz = c.z - z;
         if (dx * dx + dz * dz <= r2) out.push(c);
       }

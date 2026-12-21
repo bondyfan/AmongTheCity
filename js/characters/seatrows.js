@@ -35,7 +35,7 @@ const TAU = Math.PI * 2;
 const rows = new Array(ROWS).fill(null);
 const stamp = new Float64Array(ROWS);
 const binds = new Map();          // key -> [{ v, c }]
-let baker = null, tick = 0;
+let baker = null, coverage = null, tick = 0;
 
 export const isStock = (key) => typeof key === 'string' && key.charCodeAt(0) === 64;
 
@@ -119,11 +119,15 @@ export function touchSeat(key) {
  * cannot (nobody of that name). Setting it draws everybody already bound;
  * null forgets every picture.
  */
-export function setBaker(fn) {
+export function setBaker(fn, sample = null) {
   baker = fn;
+  coverage = sample;
   if (!fn) { rows.fill(null); for (const k of binds.keys()) tell(k, -1); return; }
   for (const k of binds.keys()) tell(k, claim(k));
 }
+
+// A point on a seated portrait, in the same frame as carglass.cabPerson.
+export const seatHit = (row, view, u, v) => coverage?.(row, view, u, v);
 
 /** Take a person's pictures again in the row they hold (their sharp texture came in). */
 export function redrawSeat(key) {
@@ -135,4 +139,4 @@ export function redrawSeat(key) {
 export const rowOf = (key) => rows.indexOf(key);
 export const seatStats = () => ({ rows: rows.slice(), bound: binds.size, drawn: rows.filter(Boolean).length });
 /** Tests only. */
-export function resetSeats() { rows.fill(null); stamp.fill(0); binds.clear(); baker = null; tick = 0; seatAtlas.value = null; }
+export function resetSeats() { rows.fill(null); stamp.fill(0); binds.clear(); baker = coverage = null; tick = 0; seatAtlas.value = null; }

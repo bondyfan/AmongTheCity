@@ -150,7 +150,7 @@ export const GLASS_FRAG_DECL = /* glsl */`
       // the plain figure, for a driver nobody has a picture of
       if (driver > 0.5 && uCabP.x < -0.5) {
         float bx = sign(uCabW.x) * sx;
-        CAB_TRY(vec3(bx, cy + 0.30, sz + 0.20), vec3(min(0.19, hw * 0.85), 0.27, 0.10), uCabD.rgb)
+        CAB_TRY(vec3(bx, cy + 0.32, sz + 0.20), vec3(min(0.19, hw * 0.85), 0.29, 0.10), uCabD.rgb)
         // the head: skin where it faces the screen, hair behind
         {
           vec3 nn; float tt = cabBall(ro, rd, vec3(bx, cy + 0.72, sz + 0.20), vec3(0.10, 0.12, 0.11), nn);
@@ -205,13 +205,16 @@ export const glassFrag = (LIT) => /* glsl */`
     if (uDoorC.z < 1.5 ? din > 0.5 : din < 0.5) discard;
     // the leaf's own pane is simply clear: an open door is looked THROUGH, and
     // a dark sheet mirroring the street was the wrong thing to see there
-    if (uDoorC.z > 1.5 && vPbr.z > 2.0) discard;
+    if (uDoorC.z > 1.5 && (vPbr.z > 2.0 || vPbr.z < .01)) discard;
   }
   // glass is the one part whose environment gain is above 2 (carmerge.js PART)
-  if (vPbr.z > 2.0 && uCabC.w > 0.5 && uDoorC.z < 1.5)
+  // An opening keeps the same view into the cabin without tint or reflections.
+  bool opening = vPbr.z < .01;
+  if ((vPbr.z > 2.0 || opening) && uCabC.w > 0.5 && uDoorC.z < 1.5) {
     // uCabD.w: 0 nobody at the wheel, 1 the stock driver (there while the lamps burn), 2 somebody named (there, lamps or no lamps)
-    diffuseColor.rgb = cabinSeen(vObj, normalize(vObj - vCamO), max(${LIT}, uCabD.w - 1.0) * uCabD.w, uCarNight)
-      * vec3(.51, .60, .65) * (1. - .56 * smoothstep(uCabB.w + .15, uCabB.w + .58, vObj.z));`;
+    diffuseColor.rgb = cabinSeen(vObj, normalize(vObj - vCamO), max(${LIT}, uCabD.w - 1.0) * uCabD.w, uCarNight);
+    if (!opening) diffuseColor.rgb *= vec3(.51, .60, .65) * (1. - .56 * smoothstep(uCabB.w + .15, uCabB.w + .58, vObj.z));
+  }`;
 
 // ---- the numbers --------------------------------------------------------------
 // vehicles.js owns the cabin's dimensions and registers the reader here (it
