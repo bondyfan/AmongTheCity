@@ -7,9 +7,10 @@ import {fashionWindow,garmentRack,stockGarments,fittingRooms} from './apparel.js
 import {beautyWindow,beautyRack,stockBeauty} from './cosmetics.js';
 import {jewelWindow,counter,kiosk} from './jewellery.js';
 import {merchandise} from './stock.js';
+import {studio} from '../retail/fixtures.js';
 
 function racks(g,shoes,beauty){
-  const {w,d,p}=g,stock=[];
+  const {w,d,p}=g;
   const wide=p.layout==='warehouse'||p.layout==='gallery';
   const space=wide?2.66:2.93;
   const columns=w<5.55?0:Math.max(1,Math.floor((w/2-.41)/space));
@@ -23,28 +24,28 @@ function racks(g,shoes,beauty){
     const x=s*(Math.min(1.69,w/2-1.15)+col*space);
     const length=Math.min(span-.63,wide?3.48:p.layout==='islands'?2.04:2.74);
     const z=start+span*j+length/2+(s>0&&p.layout==='islands'?.44:0);
-    // A recessed shadow at the foot of each gondola seats it on the floor.
-    const footprint=(a,b)=>[x+a*.493,z+b*length*.512,.032];
-    g.face(footprint(-1,-1),footprint(1,-1),footprint(1,1),footprint(-1,1),p.floor,0,.59);
-    if(shoes&&col===0&&((j===0&&s<0)||(j===1&&s>0&&p.id===84))){
-      fitting(g,x,z+.18);
-    }else if(p.id===84&&col===1&&s===1&&j===0){
-      bags(g,x,z,length,i);
-    }else if(shoes){
-      shoeRack(g,x,z,length,i);
-      stock.push([x,z,length,i]);
-    }else if(beauty){
-      beautyRack(g,x,z,length,i);
-      stock.push([x,z,length,i]);
-    }else{
-      const table=p.range!=='gown'&&(i%4===1||p.layout==='islands'&&i%2===0);
-      garmentRack(g,x,z,length,i,table);
-      if(!table)stock.push([x,z,length,i]);
-    }
+    g.part('rack'+i,()=>{
+      // A recessed shadow at the foot of each gondola seats it on the floor.
+      const footprint=(a,b)=>[x+a*.493,z+b*length*.512,.032];
+      g.face(footprint(-1,-1),footprint(1,-1),footprint(1,1),footprint(-1,1),p.floor,0,.59);
+      if(shoes&&col===0&&((j===0&&s<0)||(j===1&&s>0&&p.id===84))){
+        fitting(g,x,z+.18);
+      }else if(p.id===84&&col===1&&s===1&&j===0){
+        bags(g,x,z,length,i);
+      }else if(shoes){
+        shoeRack(g,x,z,length,i);
+        merchandise(g,x,z,false,stockShoes,length,i);
+      }else if(beauty){
+        beautyRack(g,x,z,length,i);
+        merchandise(g,x,z,false,stockBeauty,length,i);
+      }else{
+        const table=p.range!=='gown'&&(i%4===1||p.layout==='islands'&&i%2===0);
+        garmentRack(g,x,z,length,i,table);
+        if(!table)merchandise(g,x,z,false,stockGarments,length,i);
+      }
+    },'shelf');
     i++;
   }
-  const draw=shoes?stockShoes:beauty?stockBeauty:stockGarments;
-  for(const [x,z,l,i] of stock)merchandise(g,x,z,false,draw,l,i);
 }
 
 function signature(g){
@@ -70,13 +71,21 @@ export function fashionShop(k,t,detail){
   if(!profile)return false;
   const g=room(k,t,profile,detail);
   if(profile.portal==='kiosk'){
-    kiosk(g);
+    g.part('island',()=>kiosk(g),'shelf');
     return true;
   }
   const shoes=profile.range==='shoe',beauty=t.kind==='beauty',jewel=t.kind==='jewel';
   interior(g);
   lighting(g);
   frontage(g,jewel?jewelWindow:shoes?shoeWindow:beauty?beautyWindow:fashionWindow);
+  // dm belongs to both catalogues. Use its cosmetics displays with the
+  // drugstore's department signs and one shared shell and doorway.
+  if(t.id===90){
+    const {label,brand}=studio(k,t,detail);
+    label(brand,0,g.d-1,2.1,3.9,.72,0);
+    ['VLASY','ÚKLID','DĚTI','HYGIENA'].forEach((key,i)=>
+      label(key,(i-1.5)*2.45,3.1,2.86,2.16,.47));
+  }
   if(jewel){
     counter(g,0,Math.min(5,g.d*.64),Math.min(5.2,g.w*.72));
   }else{

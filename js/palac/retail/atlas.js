@@ -86,6 +86,7 @@ export function sheet(k){
     const m=k.materials.retail=k.materials.sign.clone();
     m.map=map;m.addEventListener('dispose',()=>map.dispose());
     m.userData.prints=items;
+    k.lighting?.shop(m,'retail');
   }
   return k.materials.retail.userData.prints;
 }

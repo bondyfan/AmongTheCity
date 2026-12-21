@@ -1,5 +1,6 @@
 import {H,front} from '../plan.js';
 import {lettering} from './printing.js';
+import {shopParts} from '../shop-parts.js';
 
 export const paint=0, timber=1, metal=2, fabric=3, tile=4, glow=5, mirror=6, plank=7, hide=8;
 export const milk=0xfff8ea, coal=0x20232a, gold=0xe9bd76, steel=0xbfc7cc;
@@ -28,7 +29,7 @@ function materials(k){
       float m=floor(surfaceId+.5);
       vec2 grid=cos(bayPos.xz*vec2(1.78,2.12));
       float pool=.5+.25*(grid.x+grid.y);
-      float light=.77+.17*N.y+.10*N.z+.07*N.x+.38*pool*pool;
+      float light=.89+.12*N.y+.08*N.z+.06*N.x;
       light*=.74+.26*smoothstep(0.,.54,h);
       vec3 R=reflect(-V,N);
       vec3 shine=vec3(0.);
@@ -63,6 +64,7 @@ function materials(k){
       diffuseColor.rgb=diffuseColor.rgb*light*vec3(1.,.987,.96)+shine;
     `);
   };
+  k.lighting?.shop(mat,'boutique');
 }
 
 // Local metres from the shopfront, x right, z towards the stockroom, h up.
@@ -77,10 +79,7 @@ export function room(k,t,p,detail){
   function glass(A,B,C,D){
     k.quad(point(A),point(B),point(C),point(D),0xbadbe7,'glass',.86);
   }
-  function solid(x,z,h,width,depth,height){
-    const [U,V,Y]=point([x,z,h]);
-    k.solids.add(U,V,Y,a?depth:width,a?width:depth,height);
-  }
+  const parts=shopParts(k,t),solid=parts.solid;
   function join(bottom,top,color,m){
     for(let i=0;i<bottom.length;i++){
       const j=(i+1)%bottom.length;
@@ -126,5 +125,5 @@ export function room(k,t,p,detail){
     k.quad(at(-1,-1),at(1,-1),at(1,1),at(-1,1),0xffffff,'fashionPrint',1,uv);
   }
   const color=i=>p.stock[(i+p.stock.length)%p.stock.length];
-  return {k,p,t,w,d,detail,face,point,solid,glass,join,box,lathe,rod,sign,color};
+  return {k,p,t,w,d,detail,face,point,...parts,glass,join,box,lathe,rod,sign,color};
 }

@@ -5,17 +5,17 @@ import {lettering} from './printing.js';
 // Match the existing door opening, jambs, threshold, and glazing planes.
 // The portal can recess the display but never moves the door into the aisle.
 export function frontage(g,display){
-  const {w,p,box,glass,sign,solid}=g;
+  const {w,p,box,sign}=g;
   const gap=Math.min(w-.72,Math.max(2.3,Math.min(w*.5,5.7)));
   const bay=(w-gap)/2,portal=p.portal;
   const framed=portal==='frame'||portal==='monument';
   const height=portal==='tailor'?3.64:portal==='blade'?3.49:3.42;
-  box(0,.201,height,w-.07,.39,4.73-height,p.panel);
+  box(0,.201,height,w-.07,.39,4.73-height,p.panel,0,true);
   // Painted lightbox behind the locally typeset name.
   const nameWidth=Math.min(w-.48,portal==='monument'?9.85:8.28);
   box(0,.044,height+.038,w-.13,.14,4.63-height,p.panel,glow);
   sign(0,-.032,(height+4.67)/2,nameWidth,Math.min(1.11,4.61-height));
-  box(0,.096,height-.043,w-.11,.16,.04,milk,glow);
+  g.lamp(0,.018,height-.043,w-.11,.065,milk,.04);
   if(portal==='band'||portal==='script'){
     box(0,.035,height-.119,w-.09,.11,.066,p.accent,glow);
     if(p.id===90||p.id===205)box(0,.028,height-.172,w-.12,.085,.052,0xb42130);
@@ -24,10 +24,8 @@ export function frontage(g,display){
     const x=s*(gap/2+bay*.5),edge=s*(w/2-.16),post=s*gap/2;
     box(edge,.14,0,.3,.28,4.73,p.panel,portal==='slats'?timber:metal,true);
     box(post,.11,0,.095,.15,3.46,framed?p.accent:steel,metal,true);
-    solid(x,.12,.17,bay,.055,3.28);
-    glass([x-bay/2,.12,.17],[x+bay/2,.12,.17],[x+bay/2,.12,height],[x-bay/2,.12,height]);
-    box(x,.12,0,bay,.19,.17,p.fixture,metal);
-    for(let i=2;i<bay;i+=2)box(s*(gap/2+i),.12,.15,.029,.12,height-.15,steel,metal);
+    g.panes(s,gap,bay,height,pos=>box(pos,.12,.15,.029,.12,height-.15,steel,metal,true));
+    box(x,.12,0,bay,.19,.17,p.fixture,metal,true);
     if(portal==='stripes'){
       for(let i=0;i<13;i++)box(edge-s*.066,.042,.17+i*.25,.42,.101,.251,i%2?milk:coal);
       box(post,.032,.15,.116,.06,3.25,p.panel);
@@ -92,19 +90,20 @@ export function interior(g){
     const n=Math.ceil(d/3.8);
     for(let i=0;i<n;i++){
       const z=(i+.5)*d/n;
-      if(wood&&detail&&i%2===0){
-        g.lathe(x,z,3.938,[[0,.104],[.27,.104]],p.panel,metal,8);
-        g.lathe(x,z,3.937,[[0,.098],[0,0]],milk,glow,8);
-      }else box(x,z,4.145,dark?.32:.152,wood?.63:2.05,.067,milk,glow);
+      if(wood&&i%2===0){
+        if(detail)g.lathe(x,z,3.938,[[0,.104],[.27,.104]],p.panel,metal,8);
+        g.lamp(x,z,3.937,.18,.18,milk);
+      }else g.lamp(x,z,4.145,dark?.32:.152,wood?.63:2.05,milk,.067);
     }
   }
+  if(tracks%2===0)for(let z=1;z<d-1;z+=4)g.lamp(0,z,4.25,w*.42,.16,milk);
   if(p.layout==='street'||p.layout==='warehouse'){
     const strip=Math.min(w*.17,1.6);
     for(const s of [-1,1])box(s*strip,d/2,.029,.046,d-.44,.004,p.accent);
   }
   for(const s of [-1,1]){
     const x=s*w*.31;
-    box(x,1.22,3.67,w*.33,.18,.063,milk,glow);
+    g.lamp(x,1.22,3.67,w*.33,.18,milk,.063);
     box(x,1.22,3.731,w*.33,.26,.117,p.fixture);
   }
 }

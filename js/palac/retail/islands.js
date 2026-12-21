@@ -30,10 +30,10 @@ export function islandShop(g){
   box(0,d*.76,2.36,w,.175,.52,bg,'light');
   label(g.brand,0,d*.76-.104,2.414,w-.16,.411);
   label(g.brand,0,d*.76+.104,2.414,w-.16,.411,2);
-  box(0,d*.76,2.316,w-.08,.153,.047,warm,'light');
+  g.lamp(0,d*.76,2.316,w-.08,.153,warm,.047);
   const z=d*.326;
   if(fit==='cheese'||fit==='donuts'||fit==='nuts'){
-    box(0,z,1.111,w-.213,.92,.493,0x9bc6cf,'glass');
+    g.part('case',()=>box(0,z,1.111,w-.213,.92,.493,0x9bc6cf,'glass',true),'glass');
     for(let i=-2;i<=2;i++){
       const x=i*(w-.38)/5;
       if(fit==='nuts'){
@@ -42,17 +42,21 @@ export function islandShop(g){
         if(detail)round(x,z+.62,1.11,.161,.611,i%2?0x945832:0xd3ac6c);
       }else if(fit==='cheese'){
         const h=.134+(i+2)*.039;
-        round(x,z,1.118,.229,h,i%2?0xe7a236:0xb83a2b);
-        round(x,z,1.115+h,.211,.018,0xffdc8d);
+        g.part('item'+i,()=>{
+          g.hit(x,z,1.118,.43,.43,h);
+          round(x,z,1.118,.229,h,i%2?0xe7a236:0xb83a2b);
+          round(x,z,1.115+h,.211,.018,0xffdc8d);
+        });
       }else for(const j of directions){
         round(x,z+j*.2,1.124,.163,.081,0xd4904a);
         round(x,z+j*.2,1.205,.157,.047,[0x66312b,0xf39da8,0xffde89][Math.abs(i)]);
         round(x,z+j*.2,1.252,.047,.007,walnut);
       }
-      box(x,z-.45,1.13,.165,.037,.094,white);
+      box(x,z-.45,1.11,.165,.037,.055,white);
     }
-    till(g,0,d*.72,1.11);
+    till(g,w*.27,d*.72,1.11);
   }else if(sweet){
+    g.part('case',()=>box(0,z-.19,1.11,w-.18,.032,.46,0x9bc6cf,'glass',true),'glass');
     const bubble=fit==='boba'||fit==='foam';
     const n=Math.floor(w/.46);
     for(let j=0;j<n-1;j++){
@@ -79,6 +83,7 @@ export function islandShop(g){
     }
     till(g,w*.35,z,1.11);
   }else if(fit==='info'||fit==='mbank'||fit==='sportDesk'){
+    g.part('case',()=>box(-w*.177,z-.012,1.31,1.267,.154,.69,0x9bc6cf,'glass',true),'glass');
     if(fit==='mbank')for(let i=0;i<5;i++)box(w*(i-2)/5,-.027,.18,w*.198,.047,.109,
       [0xf6a809,0xcb171c,0x151619,0x379d48,0x248bc1][i]);
     const key=fit==='info'?'directory':fit==='sportDesk'?'board':'console';
@@ -107,7 +112,7 @@ export function islandShop(g){
       }
     }
     if(!tech)label('18+',0,d*.76-.1,1.64,.52,.32);
-    box(0,z,1.11,w-.267,.621,.539,0x90cbe2,'glass');
+    g.part('case',()=>box(0,z,1.11,w-.267,.621,.539,0x90cbe2,'glass',true),'glass');
   }
 }
 

@@ -116,9 +116,15 @@ export function personal(g){
       panel('glasses',x-s*.318,a,.629,2.832,1.584,-s);
       box(x,a,2.243,.697,2.913,.052,0xeef9ff,'light');
     }
-    const y=counter(g,s*2.36,1.558,1.541,trim,white,.926);
-    box(s*2.36,1.558,y,1.436,.698,.493,0x99bfce,'glass');
-    panel('glasses',s*2.36,1.213,y+.067,1.369,.384);
+    g.part(s<0?'counter':'counterRight',()=>{
+      const x=s*2.36,z=1.558,y=counter(g,x,z,1.541,trim,white,.926);
+      g.part('case',()=>box(x,z,y,1.436,.698,.493,0x99bfce,'glass',true),'glass');
+      for(let i=-1;i<=1;i++)g.part('item'+i,()=>{
+        const a=x+i*.438;
+        g.hit(a,z,y+.025,.38,.28,.21);
+        panel('glasses',a,z-.141,y+.025,.38,.21);
+      });
+    },'shelf');
   }
   desk(g,0,z,w*.45,bg);
   if(focal){

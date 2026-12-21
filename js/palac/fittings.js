@@ -110,6 +110,7 @@ export class Fittings {
     const hidden=piece.broken||!!piece.parent?.hidden;
     if(piece.hidden===hidden)return;
     piece.hidden=hidden;
+    if(piece.stockCells)for(const cell of piece.stockCells)cell.dirty=true;
     for(const span of piece.spans)hide(span,hidden);
     for(const child of piece.children??[])this.refresh(child);
   }

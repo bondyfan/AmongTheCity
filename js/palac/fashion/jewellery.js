@@ -43,12 +43,19 @@ function casework(g,x,z,w,d,y){
   box(x,z,.031,w-.04,d-.04,y-.031,p.fixture,timber,true);
   box(x,z,y,w,d,.06,p.panel,fabric);
   const l=x-w/2,r=x+w/2,f=z-d/2,b=z+d/2,H=y+.576;
-  g.solid(x,z,y,w,d,.586);
-  glass([l,f,H],[r,f,H],[r,b,H],[l,b,H]);
+  g.part(g.p.portal==='kiosk'?'case':'case'+x,()=>{
+    g.solid(x,f+.016,y,w,.032,.586);
+    g.solid(x,b-.016,y,w,.032,.586);
+    for(const side of [l,r])g.solid(side,z,y,.032,d,.586);
+    glass([l,f,H],[r,f,H],[r,b,H],[l,b,H]);
+    for(const s of [-1,1]){
+      const Z=z+s*d/2,X=x+s*w/2;
+      glass([l,Z,y],[r,Z,y],[r,Z,H],[l,Z,H]);
+      glass([X,f,y],[X,b,y],[X,b,H],[X,f,H]);
+    }
+  },'glass');
   for(const s of [-1,1]){
     const Z=z+s*d/2,X=x+s*w/2;
-    glass([l,Z,y],[r,Z,y],[r,Z,H],[l,Z,H]);
-    glass([X,f,y],[X,b,y],[X,b,H],[X,f,H]);
     box(x,Z,H,w,.023,.02,p.accent,metal);
     box(X,z,H,.023,d,.02,p.accent,metal);
     box(x,Z,H-.014,w,.013,.014,milk,glow);

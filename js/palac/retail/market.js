@@ -109,13 +109,49 @@ function chill(g,s,z,key){
   }
 }
 
+// Open shelving with two printed faces per removable section. The original
+// row and bay IDs keep a repair independent of the chosen graphics quality.
+function groceryRack(g,s,i,j,x,z,key){
+  const {box,part,panel,solid}=g;
+  const paint=0x586979;
+  part('rack'+s+'.'+i+'.'+(9+5*j),()=>{
+    box(x,z,0,.87,4.34,.27,paint,'in',true);
+    for(const dir of directions){
+      solid(x,z+dir*2.14,.27,.87,.06,1.57);
+      if(g.detail)box(x,z+dir*2.14,.27,.87,.06,1.57,paint);
+      panel(key,x,z+dir*2.175,.28,.84,1.54,dir===1?2:0);
+    }
+    for(let row=0;row<3;row++){
+      const y=.27+row*.55;
+      solid(x,z,y,.92,4.25,.056);
+      g.strip(x,z,y+.056,.92,4.25,white);
+      for(const dir of directions){
+        const a=x+dir*.46;
+        g.face([a,z-2.125,y],[a,z+2.125,y],[a,z+2.125,y+.056],[a,z-2.125,y+.056],white);
+      }
+      for(let m=0;m<4;m++)part('item'+row+'.'+m,()=>{
+        const centre=z+(m-1.5)*1.045;
+        solid(x,centre,y+.06,.84,1.033,.41).rayOnly=true;
+        for(const dir of directions)panel(key,x+dir*.42,centre,y+.06,1.033,.41,dir);
+      });
+    }
+    solid(x,z,1.84,.91,4.35,.055);
+    g.strip(x,z,1.895,.91,4.35,paint);
+    if(g.detail){
+      g.box(x,z-2.21,1.766,.81,.06,.09,blue);
+      for(const dir of directions)for(let q=0;q<3;q++)
+        g.box(x+.477*dir,z-1.25+q*1.24,.703,.025,.29,.098,q===1?0xffcc32:white);
+    }
+  },'shelf');
+}
+
 export function supermarket(g){
   const {box,strip,label,panel,detail}=g;
   const aisles=['01   Cereálie','02   Těstoviny','03   Konzervy','04   Sladkosti',
     '05   Voda','06   Limonády','07   Káva a čaj','08   Víno'];
   const keys=['grain','pasta','pantry','crisps','water','soda','coffee','wine'];
   for(const s of directions){
-    for(let i=0;i<3;i++)checkout(g,s,i);
+    for(let i=0;i<3;i++)g.part('checkout'+s+'.'+i,()=>checkout(g,s,i),'shelf');
     banner(g,s*6.6,4.91,5.85,s<0?'POKLADNY':'Samoobslužné pokladny',blue,3.28);
     // Basket nests either side of the uninterrupted central route.
     box(s*2.46,1.61,0,.74,.87,.74,blue,'in',true);
@@ -127,12 +163,7 @@ export function supermarket(g){
       banner(g,x,18.8,2.25,aisles[index],blue,2.53);
       for(let j=0;j<5;j++){
         const z=21.45+6*j;
-        rack(g,x,z,4.34,keys[index],1.84,.87,0x586979);
-        if(detail){
-          box(x,z-2.21,1.766,.81,.06,.09,blue);
-          for(const dir of directions)for(let q=0;q<3;q++)
-            box(x+.477*dir,z-1.25+q*1.24,.703,.025,.29,.098,q===1?0xffcc32:white);
-        }
+        groceryRack(g,s,i,j,x,z,keys[index]);
       }
     }
   }

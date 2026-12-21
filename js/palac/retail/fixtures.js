@@ -1,6 +1,7 @@
 import { front,H } from '../plan.js';
 import { sheet,style } from './atlas.js';
 import { stock } from './art.js';
+import { shopParts } from '../shop-parts.js';
 
 export const coal=0x292b30, steel=0x9aa8ae, white=0xfffaf0, oak=0xc08b59, walnut=0x765042;
 export const warm=0xffebbc,cold=0xe6f9ff;
@@ -63,7 +64,7 @@ export function studio(k,t,detail){
   }
   const label=(key,x,z,y,w,h,turn=0)=>panel(key,x,z,y,w,h,turn,true);
   const gap=Math.min(w-.72,Math.max(2.3,Math.min(w*.5,['market','cinema'].includes(t.kind)?8:5.7)));
-  return {box,face,round,panel,strip,top,hit,label,w,d,gap,t,detail,...style(t),brand:'brand'+t.id,lineKey:'line'+t.id};
+  return {box,face,round,panel,strip,top,hit,label,w,d,gap,t,detail,...shopParts(k,t),...style(t),brand:'brand'+t.id,lineKey:'line'+t.id};
 }
 
 export function till(g,x,z,y,accent=g.trim){
@@ -82,7 +83,7 @@ export function light(g,x,z,y,r,c,glow=warm){
   box(x,z,y+.2,.023,.023,4.48-y,c);
   if(detail)round(x,z,y,r,.23,c,r*.52);
   else box(x,z,y,r*1.65,r*1.65,.23,c);
-  box(x,z,y-.021,r*1.28,r*1.28,.028,glow,'light');
+  g.lamp(x,z,y-.021,r*1.28,r*1.28,glow,.028);
 }
 export function plant(g,x,z,y,r=.2,c=0xf1e4cf){
   g.round(x,z,y,r*.72,r*1.7,c,r);
@@ -101,6 +102,10 @@ export function counter(g,x,z,w,body=g.bg,cap=white,y=.97,d=.8){
 // Merchandise wraps both faces and the end cap. A single collider covers
 // the full rack regardless of the number of shelf lips on the active LOD.
 export function rack(g,x,z,l,key,h=1.64,width=.79,back=coal){
+  const keyId='rack'+Math.round(x*100)+'.'+Math.round(z*100);
+  g.part(keyId,()=>stockedRack(g,x,z,l,key,h,width,back),'shelf');
+}
+function stockedRack(g,x,z,l,key,h,width,back){
   const {box,panel,strip,detail}=g;
   strip(x,z,.041,width+.18,l+.18,0x999084);
   box(x,z,0,width,l,h,back,'in',true);

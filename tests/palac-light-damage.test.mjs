@@ -8,7 +8,7 @@ import { RoomChanges } from '../js/room-changes.js';
 import { shotPath,applySurface,segment } from '../js/foot-trace.js';
 
 register(new URL('./three-alias.mjs',import.meta.url));
-const {Scene}=await import('three');
+const {Scene,ShaderLib}=await import('three');
 const {Interiors}=await import('../js/interiorsim.js');
 const {streamPalac}=await import('../js/palac/world.js');
 const up={x:0,y:1,z:0};
@@ -47,6 +47,30 @@ function start(repairs,detail=true,load=true){
   };
   return {sim,stream,shoot,trace,dispose:()=>sim.palac?.dispose()};
 }
+
+test('Fashion, grocery signs and the arcade share the same live light atlas and exposure',t=>{
+  const s=start(undefined,true);
+  t.after(s.dispose);
+  const {materials,lighting}=s.sim.palac.k;
+  const shaders=['hall','boutique','fashionPrint','retail'].map(name=>{
+    const shader={...ShaderLib.basic,uniforms:{}};
+    materials[name].onBeforeCompile(shader);
+    return shader;
+  });
+  lighting.update(.81,true);
+  const shared=shaders[0].uniforms;
+  assert.ok(shared.mallLights.value.image.width>1);
+  for(const shader of shaders.slice(1)){
+    assert.ok(shader.uniforms.mallLights===shared.mallLights);
+    assert.ok(shader.uniforms.mallPower===shared.mallPower);
+    assert.equal(shader.uniforms.mallNight.value,.81);
+    assert.match(shader.fragmentShader,/lightAt\(shopP\.xy,level\)/);
+    assert.match(shader.fragmentShader,/diffuseColor\.rgb\*=bounce/);
+  }
+  for(const [u,v,n] of [[65.75,25.3,0],[45,40.3,0],[160,148.1,1]]){
+    assert.ok(lighting.lamps.some(p=>p.n===n&&Math.hypot(u-p.u,v-p.v)<.2));
+  }
+});
 
 test('Changing one footprint restores overlapping light at the atlas seam, leaving the other channels intact',()=>{
   const lamps=[{u:140,v:65.9,w:1.75,d:.11,n:1,id:'a'},{u:142,v:66.6,w:.8,d:.11,n:1,id:'b'},

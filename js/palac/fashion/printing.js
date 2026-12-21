@@ -27,6 +27,7 @@ export function lettering(k,p,part){
     const mat=k.materials.fashionPrint=k.materials.sign.clone();
     mat.map=map;
     mat.side=k.materials.light.side;
+    k.lighting?.shop(mat,'fashionPrint');
     mat.addEventListener('dispose',()=>map.dispose());
   }
   const i=ids.indexOf(p.id),x=i%4*512,y=Math.floor(i/4)*88;

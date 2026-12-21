@@ -10,6 +10,7 @@ register(new URL('./three-alias.mjs',import.meta.url));
 const {Scene}=await import('three');
 const {Interiors}=await import('../js/interiorsim.js');
 const {streamPalac}=await import('../js/palac/world.js');
+const {dressNearby}=await import('../js/palac/fashion/stock.js');
 const {shotPath,applySurface}=await import('../js/foot-trace.js');
 const focus=worldAt(46,31),far=worldAt(3000,30);
 const shot={kind:'bullet',damage:30};
@@ -88,6 +89,20 @@ test('All shopfronts, corner displays, showcases and mirrors have individually h
     assert.equal(result.stage,3);
     assert.notEqual(c.sim.traceImpact(...ray)?.box.hitFixture,p.hit);
   }
+});
+
+test('Shoes in streamed cells disappear with the rack and come back after repair',t=>{
+  const c=start(t),k=c.sim.palac.k,rack=c.get('84.rack1');
+  const fill=()=>{for(let i=0;i<60;i++)dressNearby(k,65.75,29.3,0);};
+  const count=()=>[...rack.stockCells].reduce((n,cell)=>n+cell.group.children.reduce(
+    (total,m)=>total+m.geometry.attributes.position.count,0),0);
+  fill();
+  const before=count();
+  k.fittings.change(rack,true);fill();
+  assert.ok(count()<before&&collapsed(rack));
+  k.fittings.change(rack,false);fill();
+  assert.equal(count(),before);
+  assert.ok(!collapsed(rack));
 });
 
 test('A showcase protects the merchandise, and bottles are separate targets even without a repair service',t=>{

@@ -16,7 +16,11 @@ export function merchandise(g,x,z,display,draw,...args){
   cell.v=Math.min(cell.v,v);cell.back=Math.max(cell.back,v);
   // An adjacent zone can finish streaming after this cell's first flush.
   if(cell.group)release(cell);
-  cell.items.push(()=>draw(g,x,z,...args));
+  // The permanent shelf owns these close-up products. Rebuild only its
+  // affected cells on damage or repair, without retaining disposed buffers.
+  const owner=g.k.solids.fixture;
+  if(owner)(owner.stockCells??=new Set()).add(cell);
+  cell.items.push(()=>{if(!owner?.hidden)draw(g,x,z,...args);});
 }
 
 function release(cell){
@@ -32,6 +36,10 @@ export function dressNearby(k,u,v,level){
   let nearest,dist=Infinity;
   for(const cell of k.boutiques.values()){
     const d=Math.max(cell.u-u,u-cell.right,cell.v-v,v-cell.back,Math.abs(level-cell.level)*16);
+    if(cell.dirty){
+      if(cell.group)release(cell);
+      cell.dirty=false;
+    }
     if(cell.group){
       cell.group.visible=d<=cell.radius+1;
       if(d>cell.radius+8)release(cell);

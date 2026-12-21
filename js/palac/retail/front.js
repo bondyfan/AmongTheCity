@@ -13,7 +13,7 @@ export function frontRoom(g){
   const wall=dim?0x373439:timber?0xeee1ca:0xf2f1ef,frame=dim||timber?coal:steel;
   const floor=dim?0x776d68:timber?0xc69d77:food?0xc4b29c:0xe4e1d9;
   const lamp=timber||food?warm:cold,door=(w-gap)/2;
-  strip(0,d/2,.035,w-.1,d-.12,floor);
+  strip(0,d/2,.035,w-.1,d-.12,floor,timber?'walnut':g.t.level<0?'in':'tile');
   strip(0,d/2,4.69,w-.2,d-.21,dim||food?coal:timber?0xc3a987:0xe3e6e6);
   if(timber&&detail){
     for(let i=.55;i<w-.2;i+=.55)strip(i-w/2,d/2,.038,.017,d-.38,0x916641);
@@ -23,11 +23,11 @@ export function frontRoom(g){
   label(g.lineKey,0,d-.247,2.93,w-.64,.5);
   for(const s of directions){
     box(s*(w/2-.095),d/2,0,.15,d-.03,4.74,wall,'in',true);
-    box(s*(w/2-.16),.14,0,.3,.28,4.73,timber?walnut:trim,'in',true);
+    const jamb=Math.min(.3,door*.4);
+    box(s*(w/2-jamb/2),.14,0,jamb,.28,4.73,timber?walnut:trim,'in',true);
     box(s*gap/2,.11,0,.095,.15,3.46,frame,'in',true);
-    box(s*(w+gap)/4,.12,.17,door,.055,3.28,0x98c9d4,'glass',true);
-    box(s*(w+gap)/4,.12,0,door,.19,.17,frame);
-    for(let i=2;i<door;i+=2)box(s*(gap/2+i),.12,.15,.041,.1,3.33,frame);
+    g.panes(s,gap,door,3.45,x=>box(x,.12,.15,.041,.1,3.33,frame,'in',true));
+    box(s*(w+gap)/4,.12,0,door,.19,.17,frame,'in',true);
     if(door>.84){
       box(s*(gap/2+.14),.08,.17,.145,.21,3.26,timber?oak:trim);
       box(s*(gap/2+.14),-.035,.21,.029,.023,3.2,lamp,'light');
@@ -37,12 +37,12 @@ export function frontRoom(g){
     box(s*(w/2-.2),d/2,3.56,.054,d-.6,.1,trim);
   }
   const span=wide?Math.min(11,w-.48):Math.max(1.5,w-.6);
-  box(0,.15,3.42,w-.09,.4,1.32,timber?walnut:dim?coal:white);
+  box(0,.15,3.42,w-.09,.4,1.32,timber?walnut:dim?coal:white,'in',true);
   if(timber&&detail)for(let i=.32;i<w-.16;i+=.35)box(i-w/2,-.092,3.44,.12,.087,1.23,oak);
   const h=wide?1.06:food?.95:.84;
   box(0,.008,3.48,span,.38,h+.06,bg,'light');
   label(brand,0,-.199,3.51,fit==='design'?w-5.25:span-.14,h);
-  strip(0,.055,3.413,w-.31,.3,lamp,'light');
+  g.lamp(0,.055,3.38,w-.31,.3,lamp);
   if(fit==='market'){
     for(let i=-2;i<=2;i++)box(i*.84,-.206,3.515,.6,.035,.057,trim,'light');
     for(const s of directions){
@@ -75,7 +75,7 @@ export function frontRoom(g){
     for(let i=0;i<n;i++){
       const x=w*((i+.5)/n-.5);
       box(x,d/2,4.46,.21,d-1.3,.118,frame);
-      for(let j=0;j<d-2;j+=5.3)strip(x,1.1+j+Math.min(4.8,d-j-2)/2,4.45,.17,Math.min(4.8,d-j-2),lamp,'light');
+      for(let j=0;j<d-2;j+=5.3)g.lamp(x,1.1+j+Math.min(4.8,d-j-2)/2,4.45,.17,Math.min(4.8,d-j-2),lamp);
     }
-  }else for(let z=1.1;z<d-.6;z+=3.45)box(0,z,4.51,w*.79,.14,.08,lamp,'light');
+  }else for(let z=1.1;z<d-.6;z+=3.45)g.lamp(0,z,4.51,w*.79,.14,lamp);
 }

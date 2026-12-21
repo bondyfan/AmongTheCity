@@ -96,6 +96,38 @@ function decorate(material,uniforms,key,fragment){
   };
 }
 
+// Keep the shops' own textures, leather, fabric and metal response. Sample
+// the same floor atlas as the arcade after those details have been applied.
+function shopFinish(material,uniforms,key){
+  const finish=material.onBeforeCompile;
+  material.customProgramCacheKey=()=> 'palac-shops-'+key;
+  material.onBeforeCompile=shader=>{
+    finish.call(material,shader);
+    Object.assign(shader.uniforms,uniforms);
+    const position='varying vec3 shopP;\n';
+    shader.vertexShader=position+shader.vertexShader.replace('#include <begin_vertex>',`
+      #include <begin_vertex>
+      shopP=vec3(position.x,-position.z,position.y);
+    `);
+    shader.fragmentShader=position+common+shader.fragmentShader.replace('#include <alphamap_fragment>',`
+      #include <alphamap_fragment>
+      float level=floor((shopP.z+.07)/storey);
+      float elevation=shopP.z-level*storey;
+      vec4 field=lightAt(shopP.xy,level);
+      vec3 normalShop=unitVector(cross(dFdx(shopP),dFdy(shopP)));
+      float edge=1.-.44*field.r*exp(-max(0.,elevation)*2.8);
+      float sky=(1.-mallNight)*(.14+.24*field.b);
+      vec3 bounce=vec3(.31,.28,.26)+sky+vec3(1.,.844,.677)*field.g*.81;
+      float fixture=downlight(shopP.xy,level);
+      bounce*=.83+.17*fixture;
+      bounce*=edge*(.92+.08*normalShop.z);
+      ${key==='boutique'?'if(abs(surfaceId-5.)<.5)bounce=vec3(1.72,1.51,1.27);':
+        'bounce=mix(bounce,vec3(1.33),smoothstep(3.12,3.54,elevation));'}
+      diffuseColor.rgb*=bounce*exp2(-1.54*mallNight);
+    `);
+  };
+}
+
 export function lighting(batch) {
   const materials=batch.materials,lamps=[];
   const map=new THREE.DataTexture(new Uint8Array(4),1,1);
@@ -128,6 +160,7 @@ export function lighting(batch) {
   materials.lettering=materials.sign.clone();
   return {
     lamps,mirror,fixtures,power,
+    shop:(material,key)=>shopFinish(material,uniforms,key),
     complete(){
       fixtures.finish();
       const boxes=new Set();

@@ -17,7 +17,10 @@ const groups={
 export function retail(k,t,detail){
   if(!tenants[t.id])return false;
   const g=studio(k,t,detail);
-  if(island(t))islandShop(g);
+  if(island(t)){
+    if(t.kind==='play')islandShop(g);
+    else g.part('island',()=>islandShop(g),'shelf');
+  }
   else{
     frontRoom(g);
     const decorate=g.fit==='playroom'?playroom:groups[t.kind]??merchandise;

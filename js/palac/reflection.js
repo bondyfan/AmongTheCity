@@ -15,7 +15,7 @@ export function floorMirror(batch,uniforms) {
   function paint(type) {
     if(surfaces.has(type))return surfaces.get(type);
     const mat=new THREE.ShaderMaterial({
-      uniforms:{plane,night,letters:{value:batch.atlas.texture}},
+      uniforms:{plane,night,letters:{value:batch.materials[type]?.map??batch.atlas.texture}},
       side:THREE.DoubleSide,vertexColors:true,
       vertexShader:`
         varying vec3 tint;
@@ -35,7 +35,7 @@ export function floorMirror(batch,uniforms) {
         uniform float plane,night;
         void main(){
           if(altitude<plane+.055)discard;
-          vec3 c=${type==='sign'?'texture2D(letters,st).rgb*1.35':
+          vec3 c=${['sign','retail','fashionPrint'].includes(type)?'texture2D(letters,st).rgb*1.35':
             type==='light'?'tint*vec3(5.,3.55,2.)':'tint*vec3(.54,.46,.39)'};
           gl_FragColor=vec4(sqrt(c)*.42,1.);
         }`,
@@ -44,8 +44,8 @@ export function floorMirror(batch,uniforms) {
     return mat;
   }
   function include(geometry,type,shop) {
-    if(!['in','stone','mirror','sign','light','coco'].includes(type))return;
-    if(shop&&(type==='in'||type==='coco')){
+    if(!['in','stone','mirror','sign','light','coco','boutique','fashionPrint','retail'].includes(type))return;
+    if(shop&&(type==='in'||type==='coco'||type==='boutique')){
       // Omit individual shoes, hangers and other small stock. Reuse
       // vertex buffers and only keep an index of the larger faces.
       const indices=[],p=geometry.attributes.position.array;
