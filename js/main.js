@@ -1,3 +1,4 @@
+import { initWebApp } from './webapp.js';
 import { MOBILE, markStart } from './mobile.js';
 import { installTouch, touchHint } from './touch.js';
 import { enterHouse, visiting, visitFrame, visitMessage } from './varin/visit.js';
@@ -3514,6 +3515,10 @@ renderer.domElement.addEventListener('click', () => {
 });
 window.addEventListener('pointerdown', initAudio, {capture: true, once: true});
 window.addEventListener('keydown', initAudio, {capture: true, once: true});
+// iOS can require a completed tap to resume audio after an interruption.
+if (MOBILE) window.addEventListener('touchend', () => {
+  if (!audioGraph()) initAudio();
+}, {capture: true, passive: true});
 
 // ---------- settings → engine application ----------
 let orthoMgr = null;
@@ -5393,6 +5398,7 @@ async function start() {
     if (net && world) refreshClimate();
   }, message => ui?.toast(message, 'info'));
   initSettings(applySettings, proposeDay);
+  initWebApp();
   onDevModeChange(enabled => { if (enabled) initDev(); });
   if (isDevMode()) initDev();
   restoreAccount();

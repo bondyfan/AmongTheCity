@@ -9,7 +9,8 @@ html.mobile {
   --key: clamp(49px, 12.5vmin, 60px);
   -webkit-touch-callout: none;
 }
-html.mobile, .mobile body { touch-action: manipulation; }
+html.mobile, .mobile body, .mobile :is(.panel, .atc-set-body, .atc-pn-body, [data-scroll]) { touch-action: pan-x pan-y; }
+html.mobile body :is(input, select, textarea):focus { font-size: max(16px, 1em); }
 .mobile #game canvas, .touch-controls { touch-action: none; }
 .mobile .loading-scene:not(.loading-platform), .mobile #controls-hint,
 .mobile #place-hud, .mobile #location-name, .mobile #car-name, .mobile #car-model { display: none; }

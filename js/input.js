@@ -69,43 +69,17 @@ class Input {
     document.addEventListener('pointerlockchange', () => {
       this.locked = !!document.pointerLockElement;
     });
-    // The wheel is the CAMERA's, not the browser's. This listener has to be
-    // NON-passive to say so: a passive one cannot preventDefault, which is why
-    // ctrl+wheel (and a trackpad pinch, which Chrome reports as exactly that)
-    // was zooming the whole page instead of the game. Anything inside a
-    // scrollable panel keeps its native scroll — the settings body scrolls,
-    // the world does not.
+    // Only a plain wheel moves the camera. The page-wide guard in
+    // viewport.js owns pinch gestures, including those over scrollable UI.
     const SCROLLS = '.panel, .atc-set-body, #atc-set, [data-scroll]';
     window.addEventListener('wheel', (e) => {
-      if (e.target.closest?.(SCROLLS)) return;  // real UI scrolling, hands off
-      e.preventDefault();                       // no page zoom, no rubber-band
-      // A trackpad pinch arrives as ctrl+wheel. Refusing the PAGE zoom is the
-      // point; refusing the gesture is not — pinch is the most natural "bring
-      // the camera closer" there is, so it feeds the boom like everything else,
-      // just on its own scale (pinch deltas are ~10× finer than wheel notches).
-      this.wheelSteps += e.ctrlKey ? e.deltaY * 0.1 : notches(e);
-    }, { passive: false });
-    // Safari sends pinches as gesture events instead of ctrl+wheel. Same deal:
-    // the page must not zoom, the camera must. e.scale is cumulative for the
-    // gesture, so the per-event ratio is what moves the boom.
-    let gScale = 1;
-    window.addEventListener('gesturestart', (e) => { e.preventDefault(); gScale = 1; },
-      { passive: false });
-    window.addEventListener('gesturechange', (e) => {
+      if (e.ctrlKey || e.metaKey || e.target.closest?.(SCROLLS)) return;
       e.preventDefault();
-      if (e.scale > 0 && gScale > 0) this.wheelSteps += Math.log(gScale / e.scale) * 12;
-      gScale = e.scale;
+      this.wheelSteps += notches(e);
     }, { passive: false });
-    window.addEventListener('gestureend', (e) => e.preventDefault(), { passive: false });
-    // ctrl/⌘ with +/− is the keyboard route to the same intent, and ⌘0 the
-    // "put it back" — all three would zoom the browser, so they get refused and
-    // handed to the camera instead. Doing nothing at all reads as a dead key.
     window.addEventListener('keydown', (e) => {
-      if (!(e.ctrlKey || e.metaKey)) return;
-      if (e.key === '+' || e.key === '=') { e.preventDefault(); this.wheelSteps -= 1; }
-      else if (e.key === '-')             { e.preventDefault(); this.wheelSteps += 1; }
-      else if (e.key === '0')             { e.preventDefault(); this.zoomHome = true; }
-    }, { passive: false });
+      if ((e.ctrlKey || e.metaKey) && e.key === '0') this.zoomHome = true;
+    });
     window.addEventListener('mousedown', (e) => {
       if (this.suspended?.() || e.target.closest('button, .panel, .spell-slot, #minimap')) return; // don't attack through UI
       if (e.button === 0) { this.mouse.left = true; this.leftPressed = true; }

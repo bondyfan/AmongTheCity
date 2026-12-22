@@ -1,0 +1,19 @@
+{
+  "id": "/",
+  "name": "Among The City",
+  "short_name": "AmongTheCity",
+  "description": "Projdi se skutečnými ulicemi, nasedni do auta nebo objev příběh ve městě.",
+  "lang": "cs",
+  "start_url": "/",
+  "scope": "/",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "background_color": "#0a0c1a",
+  "theme_color": "#0a0c1a",
+  "categories": ["games"],
+  "icons": [
+    { "src": "/icons/city-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/city-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/city-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

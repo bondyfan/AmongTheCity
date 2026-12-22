@@ -1,4 +1,5 @@
 import { MOBILE, RECOVERY } from './mobile.js';
+import { fullscreenControl } from './webapp.js';
 // ---- Settings: the ⚙️ panel — presets, advanced graphics, game options ----
 // Woods-style options panel rebuilt for the city, fully self-contained: every bit of DOM
 // and CSS is injected from here so index.html and style.css stay untouched (the v2 contract
@@ -289,6 +290,8 @@ export function initSettings(apply, proposeDay) {
   // without it hovering over the game.
   const panel = el('div'); panel.id = 'atc-set';
   const head = el('div', 'atc-set-head', '<h2>Nastavení</h2>');
+  const fullscreen = fullscreenControl();
+  if (fullscreen) head.appendChild(fullscreen);
   const closeBtn = el('button', 'atc-set-close', '✕');
   head.appendChild(closeBtn);
   const tabs = el('div', 'atc-set-tabs');

@@ -1,4 +1,5 @@
 import { MOBILE, RECOVERY } from './mobile.js';
+import { appMenuActions } from './webapp.js';
 // ---- Main menu: the screen before Pardubice ----
 // Fully self-contained like js/settings.js: every bit of DOM and CSS is
 // injected from here, index.html and style.css stay untouched. main.js calls
@@ -102,7 +103,7 @@ export function showMenu(onStart) {
       chip.lastChild.textContent = region().name + (hm ? ' · ' + hm : '');
     };
     tick();
-    overlay.appendChild(chip);
+    overlay.append(chip, appMenuActions());
 
     const inner = el('div', 'atc-menu-inner');
     inner.appendChild(el('div', 'atc-menu-kicker', region().czech ? 'Otevřený svět · skutečné ulice' : region().name));

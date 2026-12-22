@@ -1,10 +1,11 @@
 import { radioKey } from './carradio.js';
+import { MOBILE } from './mobile.js';
 
 const states = {
   loading: 'Ladím…',
   retry: 'Výpadek · zkus jinou stanici',
   silent: 'Bez zvuku · přelaď',
-  blocked: 'Stiskni R pro poslech',
+  blocked: MOBILE ? 'Klepni na zapnutí' : 'Stiskni R pro poslech',
   live: 'Živě',
 };
 

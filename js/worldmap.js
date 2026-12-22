@@ -898,6 +898,7 @@ export class WorldMap {
   // after, so the new centre is wx − (sx − W/2)/k'.
   _onWheel(e) {
     e.preventDefault();
+    if (e.ctrlKey || e.metaKey) return;
     e.stopPropagation();
     // deltaMode 1 = lines (Firefox); normalise to something pixel-ish first
     const dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);

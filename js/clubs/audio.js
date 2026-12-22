@@ -38,7 +38,7 @@ export function clubMix({ctx,dry}, media, tap=null) {
     n.gain.value=db;
     return n;
   }
-  const input=tap ?? own(ctx.createMediaElementSource(media));
+  const input=tap ?? own(media.output ?? ctx.createMediaElementSource(media));
   const high=filter('highpass',34);
   const low=filter('lowpass',85);
   const full=gain(), centre=gain(), wet=gain(), out=gain(), level=gain();

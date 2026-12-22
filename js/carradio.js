@@ -1,4 +1,6 @@
 import { placement, RANGE, speakers } from './radiospeakers.js';
+import { MOBILE } from './mobile.js';
+import { RadioStream } from './radiostream.js';
 
 // Direct MP3 streams while using a car. No relays, recordings or prefetch.
 // Fixed output trims soften the measured steps between broadcasters.
@@ -7,7 +9,9 @@ import { placement, RANGE, speakers } from './radiospeakers.js';
 // https://www.omeradio.com/public/about/how-to-listen
 export const STATIONS = [
   { name: 'Fajn rádio', url: 'https://ice.abradio.cz/fajn128.mp3', trim: .65 },
-  { name: 'Evropa 2', url: 'https://playerservices.streamtheworld.com/api/livestream-redirect/EVROPA2.mp3', trim: .6 },
+  // The iPhone endpoint ends the initial response after a 32 KiB probe.
+  // The continuation request carries the live broadcast.
+  { name: 'Evropa 2', url: 'https://playerservices.streamtheworld.com/api/livestream-redirect/EVROPA2.mp3', trim: .6, liveOffset: 32768 },
   { name: 'OOC Radio', url: 'https://radio.oocradio.com/', trim: .44 },
   { name: 'OME Radio', url: 'https://nexus.omeradio.com/listen/omeradio/radio.mp3', trim: .70 },
 ];
@@ -118,9 +122,12 @@ export class CarRadio {
     if (!media) return;
     this.media = null;
     media.onplaying = media.ontimeupdate = media.onwaiting = media.onerror = media.onended = null;
-    media.pause();
-    media.removeAttribute('src');
-    media.load();
+    if (media instanceof RadioStream) media.close();
+    else {
+      media.pause();
+      media.removeAttribute('src');
+      media.load();
+    }
     this.mix?.dispose();
     this.mix = null;
   }
@@ -147,11 +154,12 @@ export class CarRadio {
     this.status = 'loading';
     const graph = this.graph();
     if (!graph) { this.status = 'blocked'; return; }
-    const media = this.attempt = this.media = new Audio();
-    // Require CORS up front. An opaque stream would "play" but produce
-    // permanent silence through createMediaElementSource.
-    media.crossOrigin = 'anonymous';
-    media.preload = 'none';
+    const media = this.attempt = this.media = MOBILE ? new RadioStream(graph.ctx, this.station.liveOffset) : new Audio();
+    if (!MOBILE) {
+      // Opaque streams are silent through createMediaElementSource.
+      media.crossOrigin = 'anonymous';
+      media.preload = 'none';
+    }
     const fail = (error) => {
       if (this.attempt !== media) return;
       this.release();

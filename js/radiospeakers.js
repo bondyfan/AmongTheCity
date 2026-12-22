@@ -42,7 +42,7 @@ export function speakers({ ctx, dry }, media, rightHandDrive, trim) {
     n.delayTime.value = seconds;
     return n;
   }
-  const input = track(ctx.createMediaElementSource(media));
+  const input = track(media.output ?? ctx.createMediaElementSource(media));
   // Sample the signal before any user volume or distance loss. A station
   // can keep the MP3 clock running through dead air.
   const meter = track(ctx.createAnalyser());

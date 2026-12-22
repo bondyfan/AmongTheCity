@@ -69,7 +69,7 @@ export function initAudio() {
   }
   // we are called FROM user gestures, so resume() is legal here (and a no-op
   // once running) — this is the whole trick that satisfies autoplay policy
-  if (ctx.state === 'suspended') ctx.resume().then(ambBuild).catch(() => {});
+  if (ctx.state === 'suspended' || ctx.state === 'interrupted') ctx.resume().then(ambBuild).catch(() => {});
   else if (ctx.state === 'running') ambBuild();
   // ...and THAT is why ambBuild is called from here: main boots the ambience
   // during load, long before the first click, so the wish is remembered and

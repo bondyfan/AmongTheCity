@@ -1,0 +1,41 @@
+.atc-app-actions {
+  position: absolute; z-index: 3; display: flex; gap: 7px;
+  top: calc(13px + env(safe-area-inset-top)); right: calc(62px + env(safe-area-inset-right));
+}
+.atc-app-actions button, .atc-set-head .atc-fullscreen {
+  font: 600 13px/1.2 system-ui,sans-serif; display: inline-flex; gap: 8px; align-items: center;
+  justify-content: center; padding: 0 12px; min-height: 38px; min-width: 38px; border-radius: 11px;
+  color: #fff3e1; background: #101525bd; border: 1px solid #ffffff35; cursor: pointer;
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+}
+.atc-app-actions [hidden], .atc-set-head .atc-fullscreen[hidden] { display: none; }
+.atc-install svg, .atc-fullscreen svg { width: 18px; height: 18px; color: #ffd098; }
+.atc-fullscreen[aria-pressed="true"] svg { color: #83eed9; }
+.atc-app-actions button:hover, .atc-set-head .atc-fullscreen:hover { background: #27314c; }
+.atc-set-head .atc-fullscreen { margin-left: auto; }
+.atc-set-head .atc-fullscreen:not([hidden]) + .atc-set-close { margin-left: 10px; }
+.atc-install-steps { padding-left: 1.4em; margin: 0; line-height: 1.45; }
+.atc-install-steps li { padding-left: 5px; margin-bottom: 12px; }
+.atc-install-steps li::marker { color: #ffc183; font-weight: bold; }
+.atc-installed-icon { display: flex; align-items: center; gap: 14px; padding-top: 6px; font-size: 15px; }
+.atc-installed-icon img { width: 54px; height: 54px; border-radius: 12px; }
+html.mobile body:has(#atc-menu:not(.atc-menu-out)) #atc-gear {
+  top: calc(13px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right));
+}
+.mobile #atc-menu .atc-menu-chip {
+  top: calc(16px + env(safe-area-inset-top)); left: calc(16px + env(safe-area-inset-left));
+}
+.mobile #atc-menu .atc-menu-inner {
+  padding-top: calc(60px + env(safe-area-inset-top)); padding-bottom: max(14px, env(safe-area-inset-bottom));
+}
+@media (max-width: 1090px) {
+  .atc-app-actions .atc-fullscreen span { display: none; }
+  .atc-app-actions .atc-fullscreen { padding: 0; }
+}
+@media (max-width: 430px) {
+  .atc-set-head .atc-fullscreen span { display: none; }
+  .atc-set-head .atc-fullscreen { padding: 0; }
+}
+@media (max-width: 380px) {
+  .mobile #atc-menu .atc-menu-chip { display: none; }
+}
