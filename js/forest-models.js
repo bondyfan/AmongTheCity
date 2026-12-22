@@ -80,8 +80,9 @@ export function rockMaterial() {
       float fleck = smoothstep(.74,.82,fine.x+.19*(grain.x-.5));
       tone = mix(tone,vec3(.37,.40,.245),fleck*.52);
       tone *= 1.-uWeather.y*.25;
-      float frost = smoothstep(.06,.68,slope+.77*(noise-.5))*uWeather.x;
-      tone = mix(tone,vec3(.68,.75,.80)*(.93+.14*fine.y),frost);
+      float up = dot(normalize(vNormal),viewMatrix[1].xyz);
+      float frost = smoothstep(.09,.36,up)*smoothstep(.15,.64,up+.77*(noise-.5))*uWeather.x;
+      tone = mix(tone,vec3(.76,.815,.88)*(.83+.16*grain.r+.14*fine.y),frost);
       diffuseColor.rgb = tone*(.56+.56*smoothstep(-.04,.47,vSlab.y));
     `);
   };
@@ -162,7 +163,8 @@ export function fernMaterial() {
       #include <color_fragment>
       float straw=max(.76*uWeather.z,uWeather.x);
       diffuseColor.rgb*=mix(vec3(1.+.18*uWeather.w,1.,1.),vec3(1.5,.57,.45),straw);
-      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.62,.67,.67),.36*uWeather.x);
+      float up=dot(normalize(vNormal),viewMatrix[1].xyz)*(gl_FrontFacing ? 1. : -1.);
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.62,.67,.71),.58*uWeather.x*smoothstep(.15,.86,up));
     `);
   };
   return mat;
@@ -182,7 +184,7 @@ export function shadowMaterial() {
       #include <color_fragment>
       vec2 grain=texture2D(uBanks,vContact*.94).rg;
       float edge=dot(vContact,vContact)+.21*(grain.r-.5);
-      diffuseColor.a*=(1.-smoothstep(.20,.98,edge))*(.84+.35*grain.g)*(1.-.39*uWeather.x);
+      diffuseColor.a*=(1.-smoothstep(.20,.98,edge))*(.84+.35*grain.g)*(1.+.17*uWeather.x);
     `);
   };
   return mat;

@@ -52,7 +52,8 @@ export function* understory(world,x0,z0,size,island,low) {
   const i=Math.floor(x0/120),j=Math.floor(z0/120);
   const c=city.chunkIndex.get(i+','+j);
   const shrubs=[], sprouts=[];
-  if(!c||(!island&&climate.bare)||c.buildings.length>10)return {shrubs,sprouts};
+  const winter=!island && climate.bare;
+  if(!c||c.buildings.length>10)return {shrubs,sprouts};
   const ways=neighbourhood(city,i,j), hit={};
   const dealers=dealerSites(i,j);
   const grid=3,N=size/grid;
@@ -62,7 +63,11 @@ export function* understory(world,x0,z0,size,island,low) {
       const x=x0+(a+.09+.82*rnd(id,1))*grid,z=z0+(b+.09+.82*rnd(id,2))*grid;
       const h=terrain.heightAt(x,z);
       if(island&&h<1.6)continue;
+      // Keep sparse evergreen regeneration along existing woodland edges.
+      // Reject most sites before the more expensive clearance and mesh work.
+      if(winter && rnd(id,26)>(low ? .18 : .31))continue;
       const dense=cover(canopy,x,z)/6;
+      if(winter && dense<.32)continue;
       const code=clearance(ways,x,z,hit);
       if(code<0)continue;
       const gap=code%40;
@@ -82,6 +87,16 @@ export function* understory(world,x0,z0,size,island,low) {
         c.paved.some(p=>inside(p,x,z)))continue;
       const ground=world.surfaceY(x,z,h);
       if(ground.road || Math.abs(h-ground.y)>2)continue;
+      if(winter) {
+        // The spruce atlas includes only its boughs. Sink the bottom fringe
+        // into the slope and keep even the widest tips clear of the road.
+        const height=(.95+2.35*rnd(id,9))*(.79+.41*patch);
+        const radius=Math.min(.57*(gap-1.85),height*(.16+.08*rnd(id,8)));
+        const light=.64+.43*rnd(id,14);
+        shrubs.push(x-x0,ground.y-.08-radius*slope, z-z0, height,radius,
+          2*SP.SPRUCE+(id&1),0,.031*light,.082*light,.034*light);
+        continue;
+      }
       const high=gap>5 && dense>.22 && rnd(id,7)<.21;
       const zone=Math.round(canopy.heightAt(x,z)*4)&3;
       let height=high?2.1+rnd(id,9)*2.1: .44+1.26*rnd(id,11);

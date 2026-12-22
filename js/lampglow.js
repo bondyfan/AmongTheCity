@@ -1,6 +1,7 @@
 // Shared glow for lamps. The post path adds light in linear space and
 // the direct path adds it to the tone-mapped canvas. Fog attenuates both.
 import * as THREE from 'three';
+import { climate } from './climate.js';
 
 export function glowMaterial({ range, size, floorPx = 1.1, defines }) {
   return new THREE.ShaderMaterial({
@@ -8,6 +9,7 @@ export function glowMaterial({ range, size, floorPx = 1.1, defines }) {
     uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
       uOn: { value: 0 }, uDirect: { value: 0 }, uLevel: { value: 1 }, uNear: { value: 0 },
       uFloorPx: { value: floorPx }, uGive: { value: 1 }, uFlare: { value: 1 },
+      uScatter: { get value() { return Math.min(1, climate.flakes + .82 * climate.fog + .22 * climate.rain); } },
       uRange: { value: range }, uPx: { value: 0.001 }, uSize: { value: size } },
     fog: true, transparent: true, depthWrite: false, depthTest: true,
     blending: THREE.AdditiveBlending,
@@ -23,6 +25,8 @@ const GLOW_VERT = /* glsl */`
   uniform float uGive;      // 1: what the floor adds in area it gives back in brightness
   #ifdef STREET_LENS
     varying float vResolved;
+    varying vec2 vScatter;
+    uniform float uScatter, uFlare;
   #endif
   #ifdef ATC_GROUND
     // js/airport-lights.js: lamps a few decimetres over a runway, seen from
@@ -65,6 +69,14 @@ const GLOW_VERT = /* glsl */`
     float fade = 1.0 - smoothstep(uRange * 0.80, uRange, rangeD);
     if (uNear > 0.0) fade *= smoothstep(uNear * 0.80, uNear, depth);
     vK = fade * mix(1.0, min(1.0, (radius * radius) / (size * size) * 3.0), uGive);
+    #ifdef STREET_LENS
+      // Extend the same depth-tested quad only for nearby lights in a
+      // shower. Preserve the angular size and energy of its central lens.
+      float mist = uScatter * uFlare * vResolved * (1. - smoothstep(55., 125., depth));
+      float spread = 1. + min(6., 86. * pixel / size) * mist;
+      vScatter = vec2(spread, mist);
+      size *= spread;
+    #endif
     #ifdef ATC_GROUND
       // A lamp on the ground seen from far off is a quad many metres across
       // whose lower half is under the paving in front of it, so it is drawn
@@ -95,9 +107,8 @@ const GLOW_FRAG = /* glsl */`
   uniform float uDirect;
   #ifdef STREET_LENS
     uniform float uFlare;
-  #endif
-  #ifdef STREET_LENS
     varying float vResolved;
+    varying vec2 vScatter;
   #endif
   varying vec2 vP;
   varying vec3 vCol;
@@ -109,9 +120,13 @@ const GLOW_FRAG = /* glsl */`
     #ifdef STREET_LENS
       // Keep an unresolved lamp visible. As the head resolves, its lens
       // glint has a tight core and a faint horizontal diffraction tail.
-      float core = exp2(-mix(9.0, 50.0, vResolved) * dot(vP, vP));
-      float ray = exp2(-6.0 * abs(vP.x) - 40.0 * abs(vP.y));
-      float g = (core + vResolved * uFlare * (0.36 * ray + 0.055 * exp2(-6.0*r*r))) * edge;
+      vec2 lens = vP * vScatter.x;
+      float core = exp2(-mix(9.0, 50.0, vResolved) * dot(lens, lens));
+      float ray = exp2(-6.0 * abs(lens.x) - 40.0 * abs(lens.y));
+      float g = core + vResolved * uFlare * (0.36 * ray + 0.055 * exp2(-6.0*dot(lens,lens)));
+      // A soft halo and faint horizontal streak through the wet air.
+      g += vScatter.y * (.085 * exp2(-6.5*r*r) + .11 * exp2(-4.2*abs(vP.x) - 80.*abs(vP.y)));
+      g *= edge;
     #else
       float g = exp(-r * r * 5.5) * edge;
     #endif

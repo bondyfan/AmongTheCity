@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { cabinMaterial } from './cabin-light.js';
 
 // The cabin stays level with the eye. The shell moves on its suspension.
 // Span their joint with one small, vertex-coloured mesh on the seated car.
@@ -160,6 +161,7 @@ export function cabinSeals(s, faces, car) {
   const mesh=new THREE.Mesh(g,new THREE.MeshLambertMaterial({
     vertexColors:true,side:THREE.DoubleSide,emissive:0x101216,flatShading:true
   }));
+  cabinMaterial(mesh.material);
   mesh.name='Driver seals';
   mesh.frustumCulled=false;
   const old=new THREE.Matrix4().makeScale(0,0,0),p=new THREE.Vector3();

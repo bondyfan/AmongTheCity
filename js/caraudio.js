@@ -113,9 +113,10 @@ export function carDrive(dt, car, load, gas, hb, city) {
   const off = car.offroad ?? 0;
   if ((probeT -= dt) <= 0) { probeT = PROBE_EVERY; cobT = off > 0.5 ? 0 : cobbleAt(city, car.x, car.z); }
   cob += (cobT - cob) * Math.min(1, dt * 9);
-  tireSet(vg, off, forceOld ? 0 : cob);
+  // The wheel contacts are resolved once, after the passenger pose is known.
+  pl.rolling = car.air > 0 ? 0 : vg;
+  pl.offroad = off;
   roadWindSet(vg);
-  skidSet(car.slip01 ?? 0, off);
   pl.flare = car.flare || 0;
   if (onOld) engineSet(v, Math.max(load, .26 * pl.flare));
   else engineDuck(v);
@@ -131,12 +132,17 @@ export function carDrive(dt, car, load, gas, hb, city) {
  *   traffic  [{ id, kind, x, z, speed, load }] near the ears, or null to hush it
  *   cabin    true while the camera sits in the driver's seat
  */
-export function carAudioFrame(dt, traffic, ex, ez, dirX, dirZ, cabin, city) {
+export function carAudioFrame(dt, traffic, ex, ez, dirX, dirZ, cabin, city, snow = 0) {
   boot();
   const L = Math.hypot(dirX, dirZ) || 1;
   ears.x = ex; ears.z = ez; ears.dx = dirX / L; ears.dz = dirZ / L;
   const cab = cabin && (kind || player) ? 1 : 0;
   setCabin(forceOld ? 0 : cab);        // the old game had no cabin at all
+  if (player) {
+    pl.cobble *= 1 - snow;
+    tireSet(pl.rolling, pl.offroad, forceOld ? 0 : pl.cobble, snow, pl.slip);
+    skidSet(pl.rolling ? pl.slip : 0, pl.offroad);
+  }
   if (stage === 2 && !forceOld) {
     voices.frame(dt, onNew ? player : null, cab, traffic, ears);
     // one voiced car a frame is asked what it is driving on: every car is

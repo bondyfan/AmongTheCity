@@ -228,6 +228,21 @@ test('the name is parsed like everything else off the wire', () => {
 });
 
 // ---- the wire: what a passenger tells the room ------------------------------------
+test('Golf IV driver keeps its own body, paint and dimensions on the other client', () => {
+  const { ghosts } = rig();
+  const c = { kind:'golf4', color:0x384f79, look:16, x:3, z:6, heading:.7, speed:14 };
+  const packet = net._vehDesc({ player:{ inCar:c, seat:0, pos:c, heading:c.heading } });
+  assert.equal(packet.kd,'golf4');
+  try {
+    ghosts.sync(DRIVER,packet);
+    ghosts.update(DT);
+    const remote=ghosts.proxyOf(DRIVER);
+    assert.ok(remote.mesh);
+    assert.deepEqual([remote.kind, remote.color, remote.look, remote.len, remote.wid],
+      [c.kind, c.color, c.look, 4.15, 1.74]);
+  } finally { ghosts.dispose(); }
+});
+
 test('a passenger in a peer\'s car names the driver; a driver and a local car name nobody', () => {
   const proxy = { proxy: true, uid: DRIVER, kind: 'tesla', color: 0x112233, look: 3, x: 5, z: 6, heading: 1, speed: 12 };
   const p = { pos: { x: 5, z: 6 }, heading: 1, y: 0, inCar: proxy, seat: 1 };

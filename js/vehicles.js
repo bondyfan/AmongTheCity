@@ -1,6 +1,7 @@
 import { region } from './regions.js';
 const MAHE = region().id === 'mahe';
 import { profiles, localPaint } from './mahe/fleet.js';
+import { golf4, volkswagenBadge } from './golf4.js';
 // ---- Vehicles: the cars + arcade drive physics (v6: real sheet metal) ----
 // Cars are the city's second citizens: traffic.js marches a swarm of them
 // along the road graph (setting x/z/heading/speed directly) and the player
@@ -56,6 +57,7 @@ import { BODY_U } from './carbodymat.js';
 import { dressCar, bindCar, setCarState, carMergeOn, sweepCarMats } from './carmesh.js';
 import { mix32, pickColor, lookFromSeed, seedAt } from './carlook.js';
 import { seatX as seatedX } from './seating.js';
+import { cabinMaterial } from './cabin-light.js';
 import { buildDashboard, dashboardMaterial } from './dashboard.js';
 import { makeInstruments } from './instruments.js';
 import { seatParts, benchParts, cabinVariant, SEATS } from './cabinkit.js';
@@ -192,6 +194,8 @@ function drawBadge(brand) {
     x.strokeStyle = green; x.lineWidth = 2.5; x.lineCap = 'round';
     x.beginPath(); x.moveTo(65.5, 39.3); x.quadraticCurveTo(57, 29, 44.5, 18.3); x.stroke();
     x.beginPath(); x.moveTo(47.5, 49.0); x.quadraticCurveTo(37, 42, 22.5, 35.5); x.stroke();
+  } else if (brand === 'vw') {
+    volkswagenBadge(x, disc, ring);
   } else if (brand === 'bmw') {
     disc(60, '#111417');
     const q = ['#e8edf2', '#2e6cb5'];   // alternating quadrants, boundaries at 12/3/6/9
@@ -343,6 +347,7 @@ function decalTexFor(kind, colorHex, look = 0) {
 // model starts from; mass is tonnes-ish and only its RATIOS matter. Physics
 // reads len/wid off the car, so a bus really is a wall on wheels.
 const KIND = {
+  golf4,
   // Škoda Octavia IV liftback, to the real car's drawing (4.69 x 1.83 x 1.47 m,
   // wheelbase 2.686): long overhangs at both ends, so the axles sit well inside
   // the body (the stations run from -2.24 to +2.44 round wheels at +-1.343),
@@ -551,7 +556,7 @@ KIND.octaviaCombi = {
 };
 // spawn code rolls from this — traffic.js picks BY NAME from its own pools
 // (indexing broke the day the roster was renamed, so never rely on order)
-export const CAR_KINDS = ['octavia', 'fabia', 'bmw', 'mercedes', 'tesla', 'van', 'truck', 'bus', 'octaviaCombi'];
+export const CAR_KINDS = ['octavia', 'fabia', 'bmw', 'mercedes', 'tesla', 'van', 'truck', 'bus', 'octaviaCombi', 'golf4'];
 // Legacy kind names — main.js's spawn list and pre-v4 saves still say sedan/
 // hatch/kombi/suv. They resolve to the closest modern silhouette at every
 // door into this module, so an old save gets an Octavia, not a crash.
@@ -587,6 +592,7 @@ export function normalizeKind(k) {
 // engine trim the accel curve would immediately contradict (this Octavia
 // pulls 0–100 in 5.7 s, which no badge on a real one would justify).
 const CAR_LABELS = {
+  golf4:    ['Volkswagen Golf IV', '2002 · 1.6 · pětidveřový hatchback · předokolka'],
   octaviaCombi: ['Škoda Octavia Combi', 'kombi · předokolka'],
   octavia:  ['Škoda Octavia', 'liftback · předokolka'],
   fabia:    ['Škoda Fabia', 'hatchback · předokolka'],
@@ -2329,21 +2335,17 @@ export function eyeAnchor(car, i = 0) {
 //    cabin. A bus gets a wide dash 1.83 m up because its slab hull says so; a
 //    BMW gets a low one at 0.83 m for the same reason.
 
-// The interior is unlit — the city has a sun and a hemisphere and no cabin
-// lamp — so a pure Lambert dash reads as a black hole under the roof. Each
-// material carries a small emissive floor instead: enough to keep the SHAPE
-// legible from inside, far too little to glow in a chase-cam shot. The
-// headliner is deliberately the lightest surface in here, the way real ones
-// are, so the ceiling never becomes the void the player is staring into.
-const trimMat = new THREE.MeshLambertMaterial({ color: 0x33373e, emissive: 0x15181c });
-const linerMat = new THREE.MeshLambertMaterial({ color: 0x767c84, emissive: 0x2b3037 });
-const seatMat = new THREE.MeshLambertMaterial({ color: 0x424650, emissive: 0x17191e });
-const rimMat = new THREE.MeshLambertMaterial({ color: 0x1a1c21, emissive: 0x0b0c0e });
-// upholstery: one Lambert per colour of js/cabinkit.js SEATS, made on first use
+// A small emissive floor keeps shaded trim legible by day. The occupied
+// cabin uses the glass apertures and local illumination after dusk.
+const trim = (color, emissive) => cabinMaterial(new THREE.MeshLambertMaterial({ color, emissive }));
+const trimMat = trim(0x33373e, 0x15181c);
+const linerMat = trim(0x767c84, 0x2b3037);
+const seatMat = trim(0x424650, 0x17191e);
+const rimMat = trim(0x1a1c21, 0x0b0c0e);
 const _seatMats = [];
 function seatMatFor(i) {
   const row = SEATS[i] ?? SEATS[0];
-  return _seatMats[i] ?? (_seatMats[i] = new THREE.MeshLambertMaterial({ color: row[1], emissive: row[2] }));
+  return _seatMats[i] ??= trim(row[1], row[2]);
 }
 // name → material, in the order the meshes get added (one draw call each)
 const CABIN_MATS = [['trim', trimMat], ['liner', linerMat], ['seat', seatMat],
@@ -2415,7 +2417,8 @@ function cabinSpec(kind) {
   // copy of it.
   const dwHi = (cutZ ? cutZ.xIn
     : spanMin(cowlZ, backZ, (z) => hullHalfAt(K, z, beltY)) - 0.04) - 0.02;
-  const wheelZ = seat.z - (g ? CAB_REACH : CAB_REACH_CO);
+  // Keep the rim clear of the gauges even with a short, upright windscreen.
+  const wheelZ = g ? Math.max(seat.z - CAB_REACH, cowlZ + .29) : seat.z - CAB_REACH_CO;
   // Above the beltline the greenhouse trapezoid is the limit, not the hull:
   // its TOP width is the tightest line anything up there has to clear, which
   // is why the A- and B-pillar trims share it.
@@ -2662,6 +2665,7 @@ export function attachCabin(car) {
   steering.rotation.x = -cab.spec.rake;
   steering.position.set(cab.wx, cab.spec.wheelY, cab.spec.wheelZ);
   const panel = makeInstruments(cab.instruments, car);
+  g.userData.spec = cab.spec;
   g.userData.panel = panel;
   g.userData.steering = steering;
   g.add(new THREE.Mesh(cab.fascia, dashboardMaterial), steering, panel.mesh);

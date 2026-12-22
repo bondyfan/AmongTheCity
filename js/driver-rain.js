@@ -5,12 +5,16 @@ import { climate } from './climate.js';
 import { sunDirOf } from './sky.js';
 import { skyTod } from './worldclock.js';
 import { glassGLSL } from './driver-glass.js';
+import { glazingLights } from './cabin-light.js';
 
 const stroke = .59;
 const drops = /* glsl */`
   ${COVER_GLSL}
-  uniform float seconds, amount, phase, cycle, speed, reach, halfWidth, low, slush;
+  uniform float seconds, amount, slush, phase, cycle, speed, reach, halfWidth, low;
   uniform vec3 uCarSky[3];
+  uniform vec4 uCabLights[2], uCabinBounds;
+  uniform vec3 uCabTint[2];
+  uniform mat4 uCabinLocal;
   varying vec2 st;
   varying vec3 surface;
   vec3 hash(vec2 p){
@@ -36,13 +40,14 @@ const drops = /* glsl */`
     float sweep=rest+arc*(.5-.5*cos(s*6.2831853));
     float d=(a-sweep)*r;
     float span=1.-smoothstep(.989,1.,r);
-    float joint=band(r-.53,.036,.009);
-    float rail=smoothstep(.15,.23,r)*(1.-smoothstep(.85,1.,r));
-    float lip=.006+.005*rail+.003*joint;
-    float blade=span*band(d,lip-.001,.003);
-    w.blade=max(w.blade,blade);
-    // A continuous rubber edge below the narrow spring steel spine.
-    w.metal=max(w.metal,blade*(.066*rail*band(d+.003,.0009,.002)+.048*joint));
+    // The cranked arm meets the middle of the flexible blade at a clip.
+    float joint=band(r-.56,.037,.005);
+    float lip=.007+.006*joint+.002*band(abs(r-.56)-.234,.015,.006);
+    float blade=span*smoothstep(.117,.128,r)*band(d,lip,.002);
+    float offset=d+.026*max(0.,1.-abs(r-.29)/.27);
+    float arm=(1.-smoothstep(.55,.57,r))*band(offset,.009+.011*(1.-smoothstep(.08,.27,r)),.002);
+    w.blade=max(w.blade,max(blade,arm));
+    w.metal=max(w.metal,blade*(.20*band(d+.005,.001,.002)+.11*joint)+arm*.12*band(offset+.006,.001,.002));
     if(amount<=0.) return;
 
     float outTime=acos(1.-2.*clamp((a-rest)/arc,0.,1.))*stroke/6.2831853;
@@ -127,10 +132,34 @@ const drops = /* glsl */`
     vec3 light=uCarSky[1]*vec3(1.2,1.2,1.14)+.028;
     vec2 a=vec2(0.);
     if(amount>0.){
+      // Reuse the two visible lamps that also light the dashboard. Beads
+      // catch a narrow highlight when seen against an approaching light.
+      if(uCabinBounds.w>0. && shelter<.5) {
+        vec3 local=(uCabinLocal*vec4(surface,1.)).xyz;
+        vec3 ray=normalize(localRay);
+        for(int i=0;i<2;++i) {
+          vec4 lamp=uCabLights[i];
+          if(lamp.w<=0.) continue;
+          vec3 dir=normalize(lamp.xyz-local);
+          float facing=max(0.,dot(ray,dir));
+          float glow=.12+.74*pow(facing,22.);
+          light+=uCabTint[i]*(glow*lamp.w*uCabinBounds.w);
+        }
+      }
       vec2 uv=(p-w.push)*reach;
       a=layer(uv,36.,.58,w,1.);
       a+=layer(uv+vec2(.074,.05),72.,.64,w,0.);
       if(low<.5) a+=layer(uv+vec2(.51,.28),135.,.48,w,0.)*.65;
+      if(slush>0.) {
+        // Meltwater and flakes collect outside the swept arcs. Leave the
+        // driver a clear view until the next grains land behind the blades.
+        float margin=max(st.y/pane.x,abs(p.x)/halfWidth);
+        float edge=smoothstep(.62,.95,margin);
+        float fresh=smoothstep(.04,.62,w.age);
+        a*=mix(1.,.15+.27*fresh+.61*edge,slush);
+        vec2 crystals=layer(uv+vec2(.22,.14),26.,.36+.36*edge,w,0.);
+        a+=slush*vec2(crystals.x,crystals.y+crystals.x*.64)*(.25+.86*edge)*fresh;
+      }
       // Fine radial differences in blade pressure leave curved streaks.
       float lines=hash(vec2(floor(w.radius*221.),mod(w.pass,4096.))).x;
       float film=(.017+.043*lines*lines)*exp(-w.age*(15.+lines*7.));
@@ -140,7 +169,7 @@ const drops = /* glsl */`
     vec3 water=light*(.045+a.y*1.3/max(.001,a.x));
     float opacity=mix(glass.a,1.,wet);
     vec3 col=mix(glass.rgb*glass.a,water,wet)/opacity;
-    col=mix(col,vec3(.006,.009,.012)+light*w.metal,w.blade);
+    col=mix(col,vec3(.004,.006,.008)*(1.-.91*uCarNight)+light*w.metal,w.blade);
     gl_FragColor=vec4(col,mix(opacity,.99,w.blade));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -157,7 +186,7 @@ export function windscreen(spec, driverX=-spec.seatX) {
   for(const s of [-1,1]) pos.push(s*pillarX,roofY,hdrZ);
   g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
   g.setIndex([0,1,2,2,1,3]);
-  const u={...COVER,...U, base:{value:scrY},
+  const u={...COVER,...U,...glazingLights, base:{value:scrY},
     pane:{value:new THREE.Vector3(height,foot,pillarX)},
     dash:{value:new THREE.Vector4(driverX,scrY-beltY,dashZ-cowlZ,iwF)},
     electric:{value:+(kind==='tesla'||kind==='roadster')},
@@ -187,19 +216,19 @@ export function windscreen(spec, driverX=-spec.seatX) {
     const sun=sunDirOf(skyTod(),u.sunlight.value);
     u.direct.value=THREE.MathUtils.smoothstep(sun.y,-.02,.16)*(1-climate.cloud);
     u.low.value=+low;
-    // Falling snow wets the glass. Snow already on the ground does not.
-    const precipitation=Math.min(1,climate.rain+climate.flakes);
-    const rain=precipitation>.012 ? precipitation : 0;
-    const frozen=rain ? climate.flakes/(climate.rain+climate.flakes) : 0;
-    u.slush.value=THREE.MathUtils.clamp(frozen,u.slush.value-dt*2,u.slush.value+dt*2);
+    const rain=climate.rain>.012 ? climate.rain : 0;
+    const flakes=climate.flakes>.012 ? climate.flakes : 0;
     const k=Math.min(1,Math.abs(car.speed)/32);
     u.speed.value=k;
-    const wet=Math.min(1,1.25*rain)*(1-.18*u.slush.value);
+    const wet=Math.min(1,1.25*rain+flakes*(.54+.43*k));
+    const frozen=wet ? flakes/(rain+flakes) : 0;
+    u.slush.value=THREE.MathUtils.clamp(frozen,u.slush.value-dt*2,u.slush.value+dt*2);
     u.amount.value=THREE.MathUtils.clamp(wet,u.amount.value-dt*.86,u.amount.value+dt*2.7);
     // Finish the return stroke and park when the shower ends.
-    if(rain || u.phase.value<stroke){
+    if(wet || u.phase.value<stroke){
       u.seconds.value+=dt;
-      const phase=u.phase.value+dt*(rain ? .17+.28*rain+.14*k : .48);
+      const rate=rain ? .17+.28*rain+.14*k : .09+.16*flakes+.18*k;
+      const phase=u.phase.value+dt*(wet ? rate : .48);
       u.cycle.value=(u.cycle.value+Math.floor(phase))%1024;
       u.phase.value=phase%1;
     } else if(!u.amount.value) u.phase.value=1;

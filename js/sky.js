@@ -89,15 +89,10 @@ const nightAtHour = h =>
 // the horizon a touch less white: through the tone curve's shoulder the old
 // pair came out as a washed, nearly white sky over every street.)
 const DAY_SKY = { horizon: new THREE.Color(0xabc8e0), zenith: new THREE.Color(0x22599f) };
-// NIGHT IS BLUE, NOT BLACK. A clear night under a moon is a deep blue you can
-// see shapes against; pure black is what a monitor shows when nothing was lit.
-// The horizon carries a trace of warmth: a town's own glow in its own haze.
-// (These look tiny. They are seen through the night exposure below, which
-// multiplies everything by about two and a half.)
-// (Round 11: a fifth brighter and bluer overhead, so the roofline stands
-// against the sky at midnight instead of merging with it.)
-const NIGHT_SKY = { horizon: new THREE.Color().setRGB(0.0140, 0.0150, 0.0230),
-                    zenith: new THREE.Color().setRGB(0.0036, 0.0060, 0.0150) };
+// Keep the skyline a little lighter than a roof. Haze and the reflection
+// bake both use this palette, so a distant snow field fades into the dark.
+const NIGHT_SKY = { horizon: new THREE.Color().setRGB(.0027, .0031, .0045),
+                    zenith: new THREE.Color().setRGB(.0008, .0013, .0026) };
 // sunset: warm haze along the horizon, pink-violet in the sky above it. The
 // band across the AIR is what actually reads as a sunset; sun colour alone
 // barely registers when most of the frame is facades and asphalt
@@ -107,28 +102,11 @@ const SUNSET_FOG = new THREE.Color(0xe08c4a), SUNSET_SKY = new THREE.Color(0x9c5
 const GOLDEN_TOP = 30;
 const SUN_DAY = new THREE.Color(1.0, 0.933, 0.836);
 const SUN_LOW = new THREE.Color(1.0, 0.49, 0.22);
-// ---- the moon as a light ----
-// The dome has always drawn a moon opposite the sun. It lit nothing: after
-// dark the scene had a 3.5 % ambient and that was all, which is a black
-// screen with glowing lamp heads in it. The ONE DirectionalLight now changes
-// hands at dusk. It is the sun while the sun is up, it is dark for the degree
-// or so in which the sun crosses the horizon, and then it comes back from the
-// opposite side as a dim blue key, with the same shadow map. Still one light,
-// still one shadow pass, and a night with form in it.
-const MOON_COL = new THREE.Color().setRGB(0.60, 0.72, 1.0);
-// The moon is the JUNIOR partner on the ground, on purpose: the town's light
-// at night is the lamps (lightpools.js), and a moon strong enough to compete
-// with them flattens every pool. A sixth of the ambient's weight still gives
-// walls a lit side and a dark side.
-const MOON_I = 0.085;
-// The day's fill was 0.74 of a nearly white sky, and open shade came out at a
-// quarter of the sunlit ground in the SCENE and at a tenth of it on screen,
-// once the tone curve's toe had had its share: a lawn under a tree was black
-// at noon. A clear sky gives more than that and gives it BLUE, which is what
-// makes a shadow read as shade and not as a hole (the colour is in updateSky).
-// (The night's 0.14 and the moon's 0.10 came down a seventh when the toe of the
-// tone curve was opened, heightfog.js lookGLSL: that lift does the work the
-// extra light was doing, and roofs were turning red at midnight.)
+// The moon retains the sun's shadow map. At midnight it models the lit
+// side of a trunk without filling the whole forest with blue light.
+const MOON_COL = new THREE.Color().setRGB(.69, .79, 1.0);
+const MOON_I = .018;
+const HEMI_NIGHT = .013;
 // (Round 11, LOOK: 0.98 became 0.70, and the sun 1.8 became 2.25. With the
 // old pair open shade got a third of the light of the sunlit pavement beside
 // it, and a city at noon read as one flat grey: nothing told you where the sun
@@ -143,14 +121,13 @@ const MOON_I = 0.085;
 // One object, not constants, so the pair can be retuned on a live page by eye
 // (__atc.sky.light) the way heightfog.js HAZE is; `bounce` is BOUNCE below.
 export const LIGHT = { hemiDay: 0.88, sunI: 3.12, bounce: 0.56 };
-const HEMI_NIGHT = 0.12;
 // The fill's SKY colour follows the sky: clear blue by day, the lavender of
 // the sunset sky through the golden hour, moonlit blue at night. Its GROUND
 // colour is light thrown back up off the sunlit streets (BOUNCE below), warm
 // because paving and brick are, on top of a dim grey base for the night.
 const HEMI_SKY_DAY = new THREE.Color().setRGB(0.68, 0.815, 1.0);
 const HEMI_SKY_GOLD = new THREE.Color().setRGB(0.92, 0.70, 0.74);
-const HEMI_SKY_NIGHT = new THREE.Color().setRGB(0.53, 0.65, 0.94);
+const HEMI_SKY_NIGHT = new THREE.Color().setRGB(.61, .71, .90);
 const BOUNCE_TINT = new THREE.Color().setRGB(1.0, 0.86, 0.70);
 // BOUNCE (LIGHT.bounce): half of what a 19 % street really sends back up. The
 // full share lights the underside of everything as brightly as the sky does
@@ -173,16 +150,8 @@ const AIR_UP = 0.3, AIR_K = 0.6;
 // peak of the afterglow band, linear (see updateSky)
 const AFTERGLOW = 0.22;
 // ---- exposure: the eye adapts, so the camera does ----
-// The night's light levels above are honest: a fifth of the day's ambient, a
-// moon at a twentieth of the sun. Shown through the DAY exposure they land in
-// the toe of the tone curve, where the filmic fit crushes everything under
-// about 2 % to black, and the street really was black again, moon or no moon.
-// The answer is not to lie about the light (an ambient bright enough to
-// survive the curve is what once made the lamps pointless) but to do what an
-// eye or a camera does after dusk: open up. The exposure climbs geometrically
-// with the same night curve everything else follows. Lamp pools, headlights
-// and lit windows keep their RATIO to the moonlit street, which is the thing
-// that makes them read as light.
+// This is the base exposure for both render paths. Change illumination
+// in the rig above so local sources retain their colour after dark.
 // The day value replaces the old 1.08: with the tone curve now applied on
 // every path, 1.08 put the whole frame a stop too high and washed it out.
 // (0.82 for a while: with the fuller sky fill above and the opened toe in
@@ -333,8 +302,8 @@ const SKY_FRAG = /* glsl */`
       float den = cfbm(cuv * 1.1) * 0.72 + cfbm(cuv * 3.1 + 40.0) * 0.28;
       cov = smoothstep(0.54, 0.72, den + .32 * uStorm) * smoothstep(0.015, 0.14, h) * uCloudAmt;
       float thick = smoothstep(.47, .89, den + .12 * uStorm);
-      vec3 cLight = mix(vec3(0.014, 0.018, 0.030), vec3(1.08, 1.06, 1.02), uDay);
-      vec3 cShade = mix(vec3(0.004, 0.005, 0.010), vec3(0.72, 0.76, 0.84), uDay);
+      vec3 cLight = mix(vec3(.004, .005, .008), vec3(1.08, 1.06, 1.02), uDay);
+      vec3 cShade = mix(vec3(.001, .0015, .003), vec3(0.72, 0.76, 0.84), uDay);
       vec3 cloudCol = mix(cLight, cShade, thick) * (1. - .32 * uStorm);
       cloudCol *= mix(.48 + .52 * uDay, 1., uDay);
       // silver lining: cloud edges facing the sun catch its color
@@ -581,16 +550,11 @@ export function updateSky(sky, tod, camera, scene, groundY = camera.position.y -
   const sunElev = Math.asin(Math.max(-1, Math.min(1, dir.y))) * 180 / Math.PI;
 
   // ---- ambient ----
-  // The ambient is the sky's own light and nothing else. By day it is the
-  // blue bowl; at night it is a deep blue fifth of that, which is a moonlit
-  // field: a kerb, a silhouette, the shape of a street. It is NOT the town's
-  // lighting. That belongs to the lamps (lightpools.js draws their pools on
-  // the road), and an ambient bright enough to stand in for them is what once
-  // made the lamps pointless. The old floor of 3.5 % was the other mistake:
-  // with no pools and no moon it left a black screen.
-  const ab = LOOK_AB.light;          // false: the old rig, see OLD
+  // Snow reflects incident light. At night the small extra bounce
+  // disappears under a thick cloud layer along with most of the moon.
+  const ab = LOOK_AB.light;
   const hemiDay = ab ? (TROPICAL ? .82 : LIGHT.hemiDay) : OLD.hemiDay;
-  hemi.intensity = (hemiDay + .36 * snow + .34 * cloud) * (1 - nightK) + (HEMI_NIGHT + .025 * snow) * nightK;
+  hemi.intensity = (hemiDay + .36 * snow + .34 * cloud) * (1 - nightK) + (HEMI_NIGHT + .0018 * snow) * (1 - .34 * cloud) * nightK;
   // A low sun still illuminates the sky after a street falls into shadow.
   hemi.intensity *= 1 + .21 * day * (TROPICAL ? 1 : 1 - smooth01(dir.y * 1.7)) * (1 - cloud);
   // (its colours are set below, once the sun and the golden hour are known)
@@ -623,7 +587,7 @@ export function updateSky(sky, tod, camera, scene, groundY = camera.position.y -
   if (moonUp) {
     sky.lightDir.copy(dir).negate();
     sun.color.copy(MOON_COL);
-    sun.intensity = MOON_I * moonK * (1 - .7 * cloud);
+    sun.intensity = MOON_I * moonK * (1 - .88 * cloud);
   } else {
     sky.lightDir.copy(dir);
     sun.color.copy(sky.sunColor);
@@ -691,7 +655,7 @@ export function updateSky(sky, tod, camera, scene, groundY = camera.position.y -
     // is heightfog.js's exponential and begins at your feet
     scene.fog.near = scene.fog.far * FOG_WALL_START;
   }
-  const uDay = (1 - nightK * .978) * (1 - .75 * cloud);   // sun + bright clouds fade out at night
+  const uDay = (1 - nightK * .997) * (1 - .75 * cloud);   // sun + bright clouds fade out at night
   _deepC.copy(_horC).lerp(_zenC, AIR_UP);
   const deepK = LOOK_AB.air ? (AIR_K + .27 * snow + .22 * fog) * (1 - 0.6 * nightK) : 0;
   setAirFog(_horC, dir, sky.sunColor, uDay, scene.fog.far ?? FOG_DAY_FAR, groundY, after,
@@ -710,7 +674,7 @@ export function updateSky(sky, tod, camera, scene, groundY = camera.position.y -
   u.uSunDir.value.copy(dir);
   u.uSunColor.value.copy(sky.sunColor); // disc, cloud lining and halo all read it
   u.uTime.value = sky.time;
-  u.uDay.value = (1 - nightK) + .022 * nightK;
+  u.uDay.value = (1 - nightK) + .003 * nightK;
   u.uStorm.value = cloud;
   u.uMoon.value = nightK * (1 - cloud);            // …and the moon takes over as they go
   u.uCloudAmt.value = sky.cloudAmt * (.65 + .35 * cloud);

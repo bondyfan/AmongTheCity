@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { CHUNK } from './config.js';
-import { groundOf } from './treeshapes.js';
+import { groundOf, SP } from './treeshapes.js';
 import { U } from './carpaint.js';
+import { climate } from './climate.js';
+import { rutFade } from './snow-ruts.js';
 
 // A dedicated scene. No recursion, original callbacks, shadow casters, post,
 // distant interiors or new streaming requests. Borrow buffers for one draw.
@@ -10,6 +12,15 @@ const FAR = 72;
 const vertexShader = /* glsl */`
   varying vec3 vTint;
   varying vec3 vPoint;
+  uniform float snow;
+  #ifdef TRACKS
+    attribute float laid;
+    uniform float uRutTime;
+    varying float vTrack;
+  #endif
+  #if !defined(CAR) && !defined(USE_INSTANCING)
+    attribute float surf;
+  #endif
   #ifdef CAR
     attribute vec4 cfx;
     attribute vec4 cpbr;
@@ -31,6 +42,22 @@ const vertexShader = /* glsl */`
       vTint += vec3(.56,.49,.39)*cfx.y + vec3(.26,.002,.001)*cfx.z;
     #endif
     vec3 normalW = normalize(mat3(modelMatrix)*n);
+    #ifdef TRACKS
+      // Alpha in the target holds depth. Fade the tread into the snow
+      // colour before writing it and clip the transparent edges.
+      vTrack = color.a * (${rutFade});
+      vTint = mix(vec3(.75,.82,.90), vTint*.74, vTrack);
+    #elif !defined(CAR)
+      // The rear view has its own simplified materials. Carry the snow
+      // line across the mirror without sampling the terrain textures.
+      #ifdef USE_INSTANCING
+        float bank = .79 * smoothstep(.08,.72,normal.y);
+      #else
+        float bank = surf < 5.5 ? .92 : (abs(surf-6.) < .5 ? .11 : .48);
+        bank *= 1. - step(10.5, surf);
+      #endif
+      vTint = mix(vTint,vec3(.75,.82,.90),snow * bank * smoothstep(.16,.88,normalW.y));
+    #endif
     vTint *= .61 + .34*max(0.,dot(normalW,vec3(.35,.8,.42)));
     vPoint = (modelViewMatrix*p).xyz;
     gl_Position = projectionMatrix * vec4(vPoint,1.);
@@ -38,24 +65,34 @@ const vertexShader = /* glsl */`
 const fragmentShader = /* glsl */`
   varying vec3 vTint, vPoint;
   uniform vec3 uCarSky[3];
+  #ifdef TRACKS
+    varying float vTrack;
+  #endif
   void main() {
+    #ifdef TRACKS
+      if (vTrack < .08) discard;
+    #endif
     gl_FragColor = vec4(vTint*(.035 + 1.65*uCarSky[1].rgb), clamp(length(vPoint)/72.,.005,.995));
   }`;
 
 function material(car) {
-  return new THREE.ShaderMaterial({
+  const m = new THREE.ShaderMaterial({
     vertexShader, fragmentShader, vertexColors: true, side: THREE.DoubleSide,
-    uniforms: { uCarSky: U.uCarSky, paint: { value: new THREE.Color() } },
+    uniforms: { uCarSky: U.uCarSky, paint: { value: new THREE.Color() }, snow: { value: 0 } },
     defines: car ? { CAR: 1 } : {},
   });
+  m.defaultAttributeValues.surf = [11]; // borrowed wheels have no terrain layer
+  return m;
 }
 
 export function rearCamera() {
   const view = new THREE.PerspectiveCamera(36, 2.28, .18, FAR);
-  const target = new THREE.WebGLRenderTarget(256,128,{generateMipmaps:false,stencilBuffer:false});
+  const targets = [];
   const scene = new THREE.Scene();
   scene.matrixWorldAutoUpdate = false;
-  const flat = material(false), pool = [], cars = [];
+  const flat = material(false), tracks = material(false), pool = [], cars = [];
+  tracks.defines.TRACKS = 1;
+  tracks.uniforms.uRutTime = { value: 0 };
   const frustum = new THREE.Frustum(), vp = new THREE.Matrix4(), aim = new THREE.Vector3();
   const centre = new THREE.Sphere(new THREE.Vector3(), 4);
   const crownGeo = new THREE.SphereGeometry(1,6,4);
@@ -75,7 +112,7 @@ export function rearCamera() {
   function borrow(src,mat) {
     if (!src?.visible || !src.geometry.attributes.color) return;
     const geo = src.geometry;
-    const n = (geo.index || geo.attributes.position).count/3;
+    const n = Math.min(geo.drawRange.count,(geo.index || geo.attributes.position).count)/3;
     if (triangles+n > 180000 || end>=52) return;
     if (!pool[end]) {
       const o = new THREE.Mesh(geo,mat);
@@ -97,7 +134,6 @@ export function rearCamera() {
       instance.premultiply(batch.matrixWorld);
       centre.center.setFromMatrixPosition(instance);
       if (!frustum.intersectsSphere(centre)) continue;
-      crowns.setMatrixAt(crowns.count,instance);
       // Worker buffers contain normalized bytes. getColorAt reads raw bytes.
       colour.fromBufferAttribute(batch.instanceColor,i);
       const species=((Math.round(colour.r*255)&3)<<2)|(Math.round(colour.b*255)&3);
@@ -105,10 +141,22 @@ export function rearCamera() {
       const h=groundOf(species)*extent.y;
       stem.makeScale(1,h,1).setPosition(centre.center.x,centre.center.y-h*.5,centre.center.z);
       trunks.setMatrixAt(crowns.count,stem);
+      if (climate.bare) {
+        if (species===SP.PINE || species===SP.SPRUCE) {
+          colour.multiplyScalar(.47);
+        } else if (species!==SP.PALM) {
+          // Narrow, dark wood instead of billows of summer foliage.
+          instance.scale(extent.set(.26,.84,.26));
+          colour.copy(bark);
+        }
+      }
+      crowns.setMatrixAt(crowns.count,instance);
       crowns.setColorAt(crowns.count++,colour);
     }
   }
-  function render(r,world,car,eye,dir,stats) {
+  function render(r,world,car,eye,dir,stats,slot=0) {
+    const target = targets[slot] ??= new THREE.WebGLRenderTarget(256,128,{generateMipmaps:false,stencilBuffer:false});
+    flat.uniforms.snow.value = climate.snow;
     view.position.copy(eye);
     view.lookAt(aim.copy(eye).add(dir));
     view.updateMatrixWorld();
@@ -117,6 +165,11 @@ export function rearCamera() {
     // Read the individual vehicle transforms, including pooled wheels.
     // The main camera's draw list deliberately omits those behind it.
     for(const obj of world.children) {
+      if (obj.visible && obj.userData.rutClock) {
+        tracks.uniforms.uRutTime.value = obj.userData.rutClock.value;
+        borrow(obj,tracks);
+        continue;
+      }
       const state = obj.userData.carState;
       if (!state || !obj.visible || obj===car.mesh || vehicles>=12) continue;
       if (obj.position.distanceToSquared(eye)>FAR*FAR) continue;
@@ -168,8 +221,9 @@ export function rearCamera() {
     return target.texture;
   }
   return {render,dispose(){
-    target.dispose();
+    for (const target of targets) target?.dispose();
     flat.dispose();
+    tracks.dispose();
     for(const m of cars) m.dispose();
     trunks.dispose();
     wood.dispose();

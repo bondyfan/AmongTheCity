@@ -1,0 +1,150 @@
+// The glass uses the seated camera's existing rear target. Only the occupied
+// car needs a mirror head or the two-axis suspension underneath it.
+import * as THREE from 'three';
+import { Soup, rrect } from './carbody.js';
+import { roundBox } from './cabinkit.js';
+import { cabinMaterial } from './cabin-light.js';
+import { finish } from './dashboard-finish.js';
+import { lens } from './driver-mirror.js';
+
+const clamp = (x,k) => Math.min(k,Math.max(-k,x));
+const num = x => Number.isFinite(x) ? x : 0;
+
+// The card's centre of mass hangs 7 cm below the pin. Positive pitch
+// carries it toward the windscreen, positive roll toward the passenger
+// side in a left-hand-drive car. Integrate in the moving car frame.
+export function pineSwing() {
+  let prevX, prevZ, prevY, prevSpeed, prevLat, prevHeading, vertical = 0;
+  let pitchRate = 0, rollRate = 0, spin = 0;
+  const angles = { pitch:0, roll:0, twist:0 };
+  return (car,dt) => {
+    const x = num(car.x), z = num(car.z), speed = num(car.speed), lat = num(car._lat);
+    const y = num(car.mesh?.position.y ?? car.y) + num(car._heave), heading = num(car.heading);
+    const reset = prevX == null || !(dt > 0 && dt < .25) ||
+      Math.hypot(x-prevX,z-prevZ) > 2 + dt*(Math.abs(speed)+18) || Math.abs(y-prevY)>1.2;
+    if (reset) {
+      pitchRate = rollRate = spin = vertical = 0;
+      angles.pitch = angles.roll = angles.twist = 0;
+    } else {
+      // Passenger proxies carry the heading but no yaw rate.
+      const dh=heading-prevHeading;
+      const yaw = num(car.yaw ?? clamp(Math.atan2(Math.sin(dh),Math.cos(dh))/dt,2.4));
+      // A bump kicks the card at its off-centre eyelet and changes the
+      // effective gravity. Reject the steady climb on a smooth slope.
+      const rise = clamp((y-prevY)/dt,3);
+      const bump = clamp((rise-vertical)/dt,14);
+      vertical += (rise-vertical)*(1-Math.exp(-22*dt));
+      const fore = clamp((speed-prevSpeed)/dt + lat*yaw,12);
+      const across = clamp(speed*yaw - (lat-prevLat)/dt,11);
+      const gx = across - 9.81*num(car._gr) + .17*bump;
+      const gz = -fore - 9.81*num(car._gp) + .24*bump;
+      const gravity = 9.81 + .48*bump;
+      const n = Math.ceil(dt*120), h = dt/n;
+      for(let i=0;i<n;i++) {
+        const {pitch,roll,twist} = angles;
+        pitchRate += h*((gz*Math.cos(pitch)-gravity*Math.sin(pitch))/.073 - 5.2*pitchRate);
+        rollRate += h*((gx*Math.cos(roll)-gravity*Math.sin(roll))/.073 - 4.7*rollRate);
+        spin += h*(1.9*rollRate - pitchRate + .65*bump - 3.2*spin - 24*twist);
+        angles.pitch = clamp(pitch+h*pitchRate,.88);
+        angles.roll = clamp(roll+h*rollRate,1.02);
+        angles.twist = clamp(twist+h*spin,.65);
+        if(Math.abs(angles.pitch)===.88) pitchRate=0;
+        if(Math.abs(angles.roll)===1.02) rollRate=0;
+        if(Math.abs(angles.twist)===.65) spin=0;
+      }
+    }
+    prevX=x; prevZ=z; prevY=y; prevSpeed=speed; prevLat=lat; prevHeading=heading;
+    return angles;
+  };
+}
+
+const black=finish(0x17181a), rubber=finish(0x303136), thread=finish(0x685e48);
+function rod(soup, a,b, radius, mat) {
+  const d=b.clone().sub(a);
+  const g=new THREE.CylinderGeometry(radius,radius,d.length(),8);
+  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),d.normalize()));
+  soup.add(g.translate((a.x+b.x)/2,(a.y+b.y)/2,(a.z+b.z)/2),mat);
+}
+
+let card;
+function pineCard() {
+  if(card) return card;
+  const tree = new THREE.Shape();
+  tree.moveTo(0,0);
+  tree.quadraticCurveTo(.002,0,.003,-.002);
+  const boughs = [[12,13,6],[16,23,9],[20,35,11],[24,49,6]];
+  for(const [w,h,neck] of boughs) {
+    tree.lineTo(w*.001,-h*.001);
+    tree.lineTo(neck*.001,(3-h)*.001);
+  }
+  tree.lineTo(.005,-.054); tree.lineTo(.009,-.055);
+  tree.lineTo(.009,-.059); tree.lineTo(-.009,-.059);
+  tree.lineTo(-.009,-.055); tree.lineTo(-.005,-.054);
+  for(const [w,h,neck] of boughs.reverse()) {
+    tree.lineTo(-neck*.001,(3-h)*.001);
+    tree.lineTo(-w*.001,-h*.001);
+  }
+  tree.lineTo(-.003,-.002);
+  tree.quadraticCurveTo(-.002,0,0,0);
+  const hole = new THREE.Path();
+  hole.absarc(0,-.004,.00165,0,2*Math.PI,true);
+  tree.holes.push(hole);
+  const s=new Soup(true);
+  s.add(new THREE.ExtrudeGeometry(tree,{depth:.0026,curveSegments:5,bevelSegments:1,
+    bevelSize:.00035,bevelThickness:.00035}).translate(0,-.037,-.0013),finish(0x0d402e));
+  s.add(new THREE.TorusGeometry(.0018,.00043,5,12).translate(0,-.041,.0015),thread);
+  for(const sign of [-1,1]) {
+    const end=new THREE.Vector3(0,-.041,sign*.0017);
+    rod(s,new THREE.Vector3(sign*.003,0,0),end,.00057,thread);
+    rod(s,end,new THREE.Vector3(0,-.041,0),.00057,thread);
+    // Faded chevrons printed on both faces.
+    for(let i=0;i<3;i++) {
+      s.add(new THREE.BoxGeometry(.012,.0013,.00032).rotateZ(sign*.52)
+        .translate(-sign*.005,-.068-i*.004,sign*.00172),finish(0x819672));
+    }
+  }
+  card=s.build();
+  return card;
+}
+
+const polymer=cabinMaterial(new THREE.MeshStandardMaterial({vertexColors:true,roughness:.72}));
+export function cabinMirror(s,wx,car) {
+  const side=Math.sign(wx), yaw=side*.28, c=Math.cos(yaw), sn=Math.sin(yaw);
+  const x=side*.113, y=s.eyeY+.102;
+  const glassZ=h=>s.cowlZ+(h-s.scrY)*(s.hdrZ-s.cowlZ)/(s.roofY-s.scrY);
+  const z=glassZ(y+.026)+.046;
+  const local=(u,v,d)=>new THREE.Vector3(x+c*u+sn*d,y+v,z-sn*u+c*d);
+  const frame=new Soup(true);
+  const part=(g,u,v,d,mat)=>{
+    const p=local(u,v,d);
+    frame.add(g.rotateY(yaw).translate(p.x,p.y,p.z),mat);
+  };
+  part(roundBox(.181,.05,.023,.010),0,0,0,black);
+  part(roundBox(.164,.038,.007,.003),0,0,.009,rubber);
+  part(roundBox(.022,.008,.016,.003),0,-.027,0,black);
+  const pad=new THREE.Vector3(x-side*.024,y+.051,glassZ(y+.051)+.002);
+  const slope=Math.atan2(s.hdrZ-s.cowlZ,s.roofY-s.scrY);
+  frame.add(roundBox(.033,.043,.012,.005).rotateX(slope).translate(pad.x,pad.y,pad.z),black);
+  rod(frame,local(0,.01,-.007),pad,.007,rubber);
+  const mesh=new THREE.Mesh(frame.build(),polymer);
+  mesh.name='Interior mirror';
+  const vertices=local(0,0,.0116).toArray(), texCoords=[.5,.5];
+  for (const [u,v] of rrect(-.083,-.0195,.083,.0195,.007,3)) {
+    vertices.push(...local(u,v,.0116).toArray());
+    texCoords.push(.5+u/.166,.5+v/.078);
+  }
+  const glass=lens({vertices,side:0,texCoords},car);
+  const pine=new THREE.Mesh(pineCard(),polymer);
+  pine.name='Hanging pine';
+  pine.position.copy(local(0,-.029,0));
+  const motion=pineSwing();
+  mesh.add(glass.mesh,pine);
+  return {mesh,glass,update(dt){
+    const {pitch,roll,twist}=motion(car,dt);
+    pine.rotation.set(pitch,side*.35+twist,roll,'ZXY');
+  },dispose(){
+    mesh.removeFromParent();
+    mesh.geometry.dispose();
+    // Seat release disposes all lenses. Material and card are shared.
+  }};
+}

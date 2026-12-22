@@ -1,7 +1,8 @@
 // One shared species atlas. The distant sample represents the outline of
 // a stand (including the dark understory), never a collidable trunk.
 import * as THREE from 'three';
-import { TREE_U, IMP_COLS, IMP_ROWS, IMP_LEAF0, IMP_AO_MAX } from './treeshader.js';
+import { TREE_U, IMP_COLS, IMP_ROWS, IMP_LEAF0, IMP_WOOD1, IMP_AO_MAX } from './treeshader.js';
+import { TREE_SNOW } from './tree-snow.js';
 import { SP, rnd, treeSpec, crownColor } from './treeshapes.js';
 import { CHUNK } from './config.js';
 import { treeRoads, inTreeRoad } from './tree-roads.js';
@@ -67,6 +68,7 @@ export function standMaterial(uniforms, horizon) {
       uniform float uTreeImpLod;
       uniform vec4 uWeather;
       vec3 woodNormal;
+      ${TREE_SNOW}
     ` + shader.fragmentShader.replace('#include <color_fragment>',`
       vec2 tc = vStand.xy;
       vec2 px = tc*vec2(textureSize(uTreeImp,0));
@@ -89,7 +91,15 @@ export function standMaterial(uniforms, horizon) {
       float density = max(0.,packedTree.b-${IMP_LEAF0})*${IMP_AO_MAX/(1-IMP_LEAF0)};
       float light = mix(clamp(density,.48,1.3),.43,foot)*mix(.48,1.09,smoothstep(.12,.79,vLocal.y));
       vec3 leaf=mix(vWood,vWood.g*vec3(1.35,.76,.14),uWeather.z*vStand.z);
-      diffuseColor.rgb=mix(leaf*light*(1.-uWeather.y*.18),vec3(.67,.74,.8),uWeather.x*smoothstep(.44,.9,vLocal.y));
+      diffuseColor.rgb=leaf*light*(1.-uWeather.y*.18);
+      if (uWeather.x > .001) {
+        float foliage=smoothstep(${IMP_WOOD1},${IMP_LEAF0},packedTree.b);
+        float shade=mix(.65,density,foliage);
+        float shelf=min(1.,packedTree.b/${IMP_WOOD1});
+        float loadK=treeLoad(foliage,woodNormal.y,shelf,shade,uWeather.x);
+        // Never coat the synthetic fill below the distant tree line.
+        diffuseColor.rgb=treePowder(diffuseColor.rgb,loadK*(1.-foot),shade,uWeather.x);
+      }
     `).replace('#include <normal_fragment_begin>',`
        #include <normal_fragment_begin>
        normal=${horizon?'normalize(mix(woodNormal,vec3(0.,.26,.97),.52))':'woodNormal'};

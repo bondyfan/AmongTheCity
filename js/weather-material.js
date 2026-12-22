@@ -9,11 +9,12 @@ export const WEATHER = {
 };
 
 // Filtered, tileable value noise. 24 metres divides the 4800 m ortho tiles.
-// Red holds banks and puddles, green is the smaller grains of snow.
+// R and G keep the original banks and grit. BA carry the downhill vector
+// of the same field, so the mips also filter the relief seen at grazing angles.
 let relief;
 export function weatherGround(shader) {
   if (!relief) {
-    const n = 256, data = new Uint8Array(n * n * 2);
+    const n = 256, data = new Uint8Array(n * n * 4);
     let seed = 41;
     const random = () => ((seed = Math.imul(1664525, seed) + 1013904223 | 0) >>> 0) / 4294967296;
     const noise = Float32Array.from({ length: n * n }, random);
@@ -28,8 +29,18 @@ export function weatherGround(shader) {
     for (let y = 0, k = 0; y < n; y++) for (let x = 0; x < n; x++) {
       data[k++] = 255 * (.55 * tap(x, y, 32) + .29 * tap(x, y, 8) + .16 * tap(x, y, 2));
       data[k++] = 255 * random();
+      k += 2;
     }
-    relief = new THREE.DataTexture(data, n, n, THREE.RGFormat);
+    const height = (x, y) => {
+      const i = 4 * (((y + n) % n) * n + (x + n) % n);
+      return data[i] + .065 * data[i + 1];
+    };
+    const encode = d => Math.max(0, Math.min(255, Math.round(128 + 2.4 * d)));
+    for (let y = 0, k = 0; y < n; y++) for (let x = 0; x < n; x++, k += 4) {
+      data[k + 2] = encode(height(x - 1, y) - height(x + 1, y));
+      data[k + 3] = encode(height(x, y - 1) - height(x, y + 1));
+    }
+    relief = new THREE.DataTexture(data, n, n, THREE.RGBAFormat);
     relief.wrapS = relief.wrapT = THREE.RepeatWrapping;
     relief.generateMipmaps = true;
     relief.minFilter = THREE.LinearMipmapLinearFilter;

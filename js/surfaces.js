@@ -35,7 +35,7 @@ import { weatherGround } from './weather-material.js';
 // any zoom, under any bridge.
 
 import * as THREE from '../libs/three.module.js';
-import { NOISE_GLSL, WRAP_GLSL, GROUND_DETAIL } from './groundglsl.js';
+import { NOISE_GLSL, WRAP_GLSL, GROUND_DETAIL, SNOW_GLSL, SNOW_NORMAL } from './groundglsl.js';
 import { STREET_DETAIL_GLSL } from './streetdetail.js';
 import { PRAGUE_ROAD_VERTEX, PRAGUE_ROAD_GLSL } from './prague-road-finish.js';
 
@@ -439,6 +439,7 @@ export function surfaceMaterial() {
         uniform float uGroundDetail;
         // atcHash / atcNoise / atcUnit: js/groundglsl.js
         ${NOISE_GLSL}
+        ${SNOW_GLSL}
         // A second, very slow noise that multiplies the albedo. Without it a
         // texture repeating every few metres beats into a visible grid the
         // moment you get above the rooftops — this is 30 m across and costs
@@ -660,16 +661,18 @@ export function surfaceMaterial() {
           }
         #endif
         float snowK = 0.0, wetK = 0.0, filmK = 0.0;
+        vec2 snowSlope = vec2(0.);
         {
           float materialId = floor(vSurf + .5);
           if (materialId < 4.5) diffuseColor.rgb *= vec3(1.0 + .48*uWeather.z, 1.0 + .12*uWeather.w, 1.0 - .28*uWeather.z);
           if (uWeather.x + uWeather.y > .001) {
             float up = inverseTransformDirection(normalize(vNormal), viewMatrix).y;
             float cover = smoothstep(.48, .93, up);
-            vec2 field = texture2D(uBanks, vWorldXZ / 24.).rg;
+            vec4 bank = texture2D(uBanks, vWorldXZ / 24.);
             // Decouple the small and large puddles. Both periods divide
             // the 4800 m origin wrap, so neither breaks at the tile edge.
-            field = mix(field,texture2D(uBanks,vWorldXZ.yx / 8.).rg,.28);
+            vec4 ripple = texture2D(uBanks, vWorldXZ.yx / 8.);
+            vec2 field = mix(bank.rg, ripple.rg, .28);
             float grit = dot(field, vec2(.82, .18));
             float drift = .25 + .735 * smoothstep(.24, .51, grit);
             if (materialId < 4.5) drift = .94 + .055 * field.r;
@@ -687,6 +690,8 @@ export function surfaceMaterial() {
               drift = mix(drift, (.08 + .9 * cleared) * (.44+.56*footpath) + .38 * (grit-.26), stoneK);
             }
             if (materialId == 10.) drift *= .56;
+            // Brozanská inserts its worn tracks just before the snowK assignment.
+            drift = clamp(drift, 0., 1.);
             snowK = drift * cover * smoothstep(.0, .56 + .48 * (1. - grit), uWeather.x);
             if (stoneK > .01 && snowK > .01)
               snowK *= 1.-.63*bootPrint((cameraPosition-vViewPosition*mat3(viewMatrix)).xz);
@@ -700,8 +705,12 @@ export function surfaceMaterial() {
               diffuseColor.rgb += vec3(.145)*ring*wetK;
               filmK *= 1.-.75*ring;
             }
-            vec3 powder = vec3(.81, .865, .916) * (.78 + .23 * field.r + .08 * field.g);
-            diffuseColor.rgb = mix(diffuseColor.rgb * (1. - .48 * wetK), powder, snowK);
+            diffuseColor.rgb *= 1. - .48 * wetK;
+            if (uWeather.x > .001) {
+              vec3 powder = atcPowder(vWorldXZ, bank, ripple, snowSlope);
+              snowSlope *= snowK;
+              diffuseColor.rgb = mix(diffuseColor.rgb, powder, snowK);
+            }
             atcBump *= (1. - .82 * snowK) * (1. - wetK * puddle);
           }
         }
@@ -754,7 +763,8 @@ export function surfaceMaterial() {
             vec3 B = -normalize(cross(N, T));
             normal = normalize(mat3(T, B, N) * mapN);
           }
-        }`);
+        }
+        ${SNOW_NORMAL}`);
     this.userData.shader = shader;
   };
   // three keys its program cache on this, and two materials with different

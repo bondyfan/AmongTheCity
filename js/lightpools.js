@@ -53,7 +53,10 @@
 // felled mast leaves the registry, so its pool goes out within half a second.
 
 import * as THREE from 'three';
-import { LampMap, SHAPES_GLSL, BEND_GLSL, LAMP_DIRECT_U } from './lampmap.js';
+import { headlightShadows, HEADLIGHT_U, LAMP_OFFSET } from './headlight-shadow.js';
+import { COVER } from './street-cover.js';
+import { updateCabinLight } from './cabin-light.js';
+import { LampMap, SHAPES_GLSL, BEND_GLSL, LAMP_DIRECT_U, SOURCE_VERTEX, OCCLUSION_GLSL } from './lampmap.js';
 import { glowMaterial } from './lampglow.js';
 import { FarLights } from './farlights.js';
 import { addLandmarkLamps } from './landmarklamps.js';
@@ -95,7 +98,7 @@ const CHECK_T = 0.5;              // s between looks at the registry
 //           tarmac's. At 0.26 (paving) every pool was a cream wash on that path
 //   glow    brightness of the sprite at a lamp head
 //   far     brightness of the far field's points (farlights.js)
-export const TUNE = { level: 0.85, beam: 0.62, knee: 0.6, lit: 1.3, top: 8.5, sun: 0.45,
+export const TUNE = { level: 0.85, beam: 0.91, knee: 0.6, lit: 1.3, top: 8.5, sun: 0.45,
   wall: 0.55, soft: 1.0, direct: 0.11, glow: 0.42, far: 0.78,
   beamKnee: 0.5, leaf: 1.0, mapDirect: 512 };
 // Two kinds of lighting, by district rather than by lamp (a street does not
@@ -104,7 +107,7 @@ export const TUNE = { level: 0.85, beam: 0.62, knee: 0.6, lit: 1.3, top: 8.5, su
 const SODIUM = [1.0, 0.56, 0.21], LED = [1.0, 0.80, 0.56];
 // Headlight fans (their footprint: js/poolspot.js).
 const BEAM_MAX = 96, BEAM_RANGE = 190;
-const BEAM_COL = [0.95, 0.90, 0.74];
+const BEAM_COL = [1.0, 0.94, 0.83];
 // One look at the road ahead per car every BEAM_EVERY frames, not every frame.
 const BEAM_EVERY = 6;
 // A fan is a strip, not a quad: BEAM_SEGS spans along its length, so that it
@@ -121,6 +124,7 @@ const POOL_VERT = /* glsl */`
     attribute vec2 aBend;    // m: the road over the fan's chord at its two inner nodes (js/poolspot.js)
     ${BEND_GLSL}
   #endif
+  ${SOURCE_VERTEX}
   #include <fog_pars_vertex>
   void main() {
     vP = position.xz;
@@ -129,6 +133,7 @@ const POOL_VERT = /* glsl */`
     #ifdef ATC_BEAM
       world.y += beamBend(aBend, position.z);
     #endif
+    lightRay(world.xyz);
     vec3 centre = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
     vFade = 1.0 - smoothstep(uRange * 0.76, uRange, distance(centre.xz, cameraPosition.xz));
     vec4 mvPosition = viewMatrix * world;
@@ -143,12 +148,16 @@ const POOL_FRAG = /* glsl */`
   varying float vFade;
   #include <fog_pars_fragment>
   ${SHAPES_GLSL}
+  #define ATC_LIFTED_STRIP
+  ${OCCLUSION_GLSL}
   void main() {
     #ifdef ATC_BEAM
     float e = beamShape(vP);
     #else
     float e = poolShape(vP);
     #endif
+    if (e < .0001 || vFade < .0001) discard;
+    e *= visibilityAtGround();
     // what the fog has already taken from the ground it must take from the
     // light on it too, or a distant pool makes the haze itself glow
     float clear = 1.0;
@@ -190,10 +199,14 @@ export class LightPools {
       fog: true, transparent: false, depthWrite: false, depthTest: true,
       side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
     });
+    this.heads = new THREE.InstancedBufferAttribute(new Float32Array(MAX * 3), 3);
+    pg.setAttribute('aHead', this.heads);
     this.pools = new THREE.InstancedMesh(pg, this.poolMat, MAX);
 
     // ---- beams: the pool shader with a different footprint, own uniforms
     this.beamMat = this.poolMat.clone();
+    Object.assign(this.poolMat.uniforms, COVER);
+    Object.assign(this.beamMat.uniforms, COVER, HEADLIGHT_U);
     this.beamMat.defines = { ATC_BEAM: '' };
     this.beamMat.uniforms.uRange.value = BEAM_RANGE;
     // (a strip along its length, with two more numbers per fan: how far the
@@ -203,6 +216,8 @@ export class LightPools {
     this.bend = new THREE.InstancedBufferAttribute(new Float32Array(BEAM_MAX * 2), 2);
     this.bend.setUsage(THREE.DynamicDrawUsage);
     bg.setAttribute('aBend', this.bend);
+    this.drive = new THREE.InstancedBufferAttribute(new Float32Array(BEAM_MAX * 2), 2);
+    bg.setAttribute('aDrive', this.drive);
     this.beams = new THREE.InstancedMesh(bg, this.beamMat, BEAM_MAX);
 
     // ---- glows: camera-facing quads at the lamp heads
@@ -264,7 +279,7 @@ export class LightPools {
    *          mesh }): the traffic set. `own` is the car being driven, which
    *          has usually left that set.
    */
-  update(dt, camera, world, sky, viewH, cars = null, own = null, flare = true) {
+  update(dt, camera, world, sky, viewH, cars = null, own = null, flare = true, cabin = own, blockers = cars) {
     const nightK = sky?.nightK ?? 0;
     // the lamps come up through dusk: nothing at 20 % of the way to night,
     // everything by 60 %
@@ -275,6 +290,8 @@ export class LightPools {
     this._on = on;
     this._sky = sky;
     if (on <= 0.002 || !poles) {
+      updateCabinLight(cabin, world, nightK);
+      headlightShadows(world, null);
       this.pools.visible = this.glows.visible = this.beams.visible = false;
       this.far.update(dt, camera, world, 0, 0, 0);
       this._on = 0;
@@ -317,6 +334,8 @@ export class LightPools {
       }
     }
 
+    updateCabinLight(cabin, world, nightK, this.pools, this.glows);
+
     // ---- per-frame: a uniform or two each, nothing else ----
     this.poolMat.uniforms.uOn.value = on;
     this.poolMat.uniforms.uLevel.value = TUNE.level * TUNE.direct;
@@ -335,6 +354,14 @@ export class LightPools {
     let k = 0;
     this._frame = (this._frame + 1) | 0;
     if (own) k = this._beam(k, own, cx, cz, world);
+    const driver = k && nightK > .3 ? own : null;
+    headlightShadows(world, driver, blockers);
+    const left = driver && !(driver.brokenLamps & 1) ? 1 : 0;
+    const right = driver && !(driver.brokenLamps & 2) ? 1 : 0;
+    if (left !== this.drive.getX(0) || right !== this.drive.getY(0)) {
+      this.drive.setXY(0, left, right);
+      this.drive.needsUpdate = true;
+    }
     if (cars) for (const c of cars) { if (c !== own && k < BEAM_MAX) k = this._beam(k, c, cx, cz, world); }
     this.beams.count = k;
     this.beams.visible = k > 0;
@@ -441,7 +468,7 @@ export class LightPools {
     // surviving cone in both the direct pass and the wet-road light map.
     const side = broken === 1 ? 1 : broken === 2 ? -1 : 0;
     const span = BEAM_WIDE * (side ? .59 : 1);
-    const offset = side*.64;
+    const offset = side*LAMP_OFFSET;
     _m.set(
       _x.x * span, _y.x, _z.x * half, c.x + fx * mid + _x.x * offset,
       _x.y * span, _y.y, _z.y * half, y + f[5] + 0.004 * BEAM_NOSE + (slope + 0.004) * half,
@@ -485,6 +512,11 @@ export class LightPools {
       this.pools.setMatrixAt(k, _m);
       this.pools.setColorAt(k++, _c.setRGB(.62, .39, .21));
     }
+    for (let i=0; i<k; i++) {
+      const m = (i<heads ? this.glows : this.pools).instanceMatrix.array, j = 16*i+12;
+      this.heads.setXYZ(i, m[j], m[j+1]+(i<heads ? 0 : 2.4), m[j+2]);
+    }
+    this.heads.needsUpdate = true;
     this.count = k;
     for (const m of [this.pools, this.glows]) {
       m.count = m === this.pools ? k : heads;
@@ -529,7 +561,7 @@ export function playerHeadlights(scene) {
   const target = new THREE.Object3D();
   target.position.z = -1;
   function lamp() {
-    const light = new THREE.SpotLight(0xfff0cc, 0, 55, 0.55, 0.45, 1.4);
+    const light = new THREE.SpotLight(0xfff2db, 0, 55, 0.55, 0.45, 1.4);
     light.target = target;
     return light;
   }
@@ -540,6 +572,7 @@ export function playerHeadlights(scene) {
     const broken = car?.brokenLamps & 3;
     if (!car || nightK <= 0.3 || broken === 3) {
       left.intensity = right.intensity = 0;
+      COVER.uBeamSource.value.z = 0;
       return false;
     }
     // Compensate for the sky's higher night exposure. The starter briefly
@@ -550,11 +583,12 @@ export function playerHeadlights(scene) {
     right.intensity = broken & 2 ? 0 : level;
 
     const sin = Math.sin(car.heading), cos = Math.cos(car.heading);
-    const x = car.x - sin * 1.9, z = car.z - cos * 1.9;
+    const x = car.x - sin * BEAM_NOSE, z = car.z - cos * BEAM_NOSE;
     const y = (car.mesh?.position.y ?? 0) + 0.75;
-    left.position.set(x - cos * 0.62, y, z + sin * 0.62);
-    right.position.set(x + cos * 0.62, y, z - sin * 0.62);
-    target.position.set(car.x - sin * 26, y - 2.2, car.z - cos * 26);
+    left.position.set(x - cos * LAMP_OFFSET, y, z + sin * LAMP_OFFSET);
+    right.position.set(x + cos * LAMP_OFFSET, y, z - sin * LAMP_OFFSET);
+    target.position.set(car.x - sin * 26, y - 2.2 + 24 * Math.sin(car._gp ?? 0), car.z - cos * 26);
+    COVER.uBeamSource.value.set(y, (target.position.y-y)/(26-BEAM_NOSE), (left.intensity+right.intensity)/Math.PI);
     target.updateMatrixWorld();
     return true;
   };

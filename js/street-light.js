@@ -7,6 +7,30 @@ import { renderDetail } from './miru-material.js';
 
 const SPAN=192, PX=768;
 const trunks=[];
+let rootStamp, lastRoots, lastCuts;
+
+// One soft contact stamp for both planted rows and the generated forest.
+// The collision grid supplies actual roots, including lean, cuts and road
+// trimming. Reuse the ground field's red channel and its existing texture read.
+function paintRoots(ctx,n) {
+  if (!n) return;
+  if (!rootStamp) {
+    rootStamp=document.createElement('canvas');
+    rootStamp.width=rootStamp.height=32;
+    const brush=rootStamp.getContext('2d');
+    const fade=brush.createRadialGradient(16,16,0,16,16,16);
+    fade.addColorStop(0,'rgb(255,0,0)');
+    fade.addColorStop(.24,'rgba(230,0,0,.98)');
+    fade.addColorStop(.48,'rgba(132,0,0,.63)');
+    fade.addColorStop(1,'rgba(60,0,0,0)');
+    brush.fillStyle=fade;
+    brush.fillRect(0,0,32,32);
+  }
+  for(let i=0;i<3*n;i+=3) {
+    const r=.49+3.1*trunks[i+2];
+    ctx.drawImage(rootStamp,trunks[i]-r,trunks[i+1]-r,2*r,2*r);
+  }
+}
 const center=new THREE.Vector4(), step=new THREE.Vector4();
 export const townUniforms={
   uTownField:{value:null}, uTownOrigin:{value:center}, uFoot:{value:step},
@@ -22,7 +46,7 @@ export function updateStreetLight(world,eye,player,now) {
   if (!renderDetail.value || !world?.city?.chunkIndex) {center.w=0; return;}
   const x=32*Math.round(eye.x/32),z=32*Math.round(eye.z/32);
   const palette=wallPalettes.get(world);
-  const shift=!center.w||x!==center.x||z!==center.z||palette?.dirty;
+  const shift=!center.w||x!==center.x||z!==center.z||palette?.dirty||world.treeCuts!==lastCuts;
   if(!shift && now-checked<750) return;
   if(shift && center.w && Math.hypot(x-center.x,z-center.z)<64 && now-refreshed<450) return;
   checked=now;
@@ -40,20 +64,13 @@ export function updateStreetLight(world,eye,player,now) {
       for(const f of cell.furniture??[]) {
         if(f.p?.[0] && Math.abs(f.p[0][0]-x)<97 && Math.abs(f.p[0][1]-z)<97) props.add(f);
       }
-      // Only a surviving mapped tree casts a contact shadow. Use the same
-      // root position as collision, including the worker's float rounding.
-      for(const f of cell.trees??[]) {
-        const [px,pz]=f.p[0];
-        if(Math.abs(px-x)>=97 || Math.abs(pz-z)>=97) continue;
-        const n=world.trunksNear?.(px,pz,.05,undefined,trunks) ?? 0;
-        for(let k=0;k<n;k++) if(Math.abs(trunks[3*k]-px)<.05 && Math.abs(trunks[3*k+1]-pz)<.05) {
-          props.add(f);
-          break;
-        }
-      }
     }
+  const n=world.trunks?.near(x,z,98,undefined,trunks) ?? 0;
+  let roots=n;
+  // A streamed replacement can keep the count but move a trunk.
+  for(let i=0;i<n*3;i++) roots=(Math.imul(roots,31)+Math.round(trunks[i]*32))|0;
   const count=buildings.size*4096+props.size;
-  if(!shift && count===lastCount && damage===lastDamage) return;
+  if(!shift && count===lastCount && damage===lastDamage && roots===lastRoots) return;
   if(!ctx) {
     const canvas=document.createElement('canvas');
     canvas.width=canvas.height=PX;
@@ -66,6 +83,7 @@ export function updateStreetLight(world,eye,player,now) {
     townUniforms.uTownField.value=texture;
   }
   refreshed=now;lastCount=count;lastDamage=damage;
+  lastRoots=roots;lastCuts=world.treeCuts;
   const k=PX/SPAN, y=world.terrain.heightAt(x,z);
   center.set(x,y,z,1/SPAN);
   ctx.setTransform(1,0,0,1,0,0);
@@ -103,6 +121,7 @@ export function updateStreetLight(world,eye,player,now) {
     ctx.fillStyle=gradient;
     ctx.fillRect(px-radius,pz-radius,radius*2,radius*2);
   }
+  paintRoots(ctx,n);
   for(const [shape,roof,base] of footprints) {
     ctx.fillStyle='rgb(184,'+roof+','+base+')';
     ctx.fill(shape,'evenodd');

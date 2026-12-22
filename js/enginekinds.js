@@ -14,6 +14,14 @@
 // stop; `loud` is how far the voice carries when the budget ranks traffic.
 
 export const ENGINE_KINDS = {
+  // Naturally aspirated four and a long fifth gear.
+  golf4: {
+    eng: { cyl: 4, idle: 820, redline: 6200, exL: 2.25, tailL: .74, boomF: 116,
+      mufLo: 305, mufHi: 2100, turbo: 0, bov: 0, intake: .63, knock: .09, mech: .24 },
+    box: { idle: 820, redline: 6200, kph: [8.2, 14.6, 21.7, 28.7, 35.6],
+      up: [2100, 5950], shift: .34, launch: 2150 },
+    vmax: 53, accel: 5.25, loud: .96,
+  },
   // 1.5 TSI four, seven-speed twin clutch: the Czech default, and the yardstick
   octavia: {
     eng: { cyl: 4, idle: 800, redline: 6400, exL: 2.4, mufLo: 300, mufHi: 2300,

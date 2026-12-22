@@ -1,11 +1,12 @@
 // A single small atlas for the active cabin. The instrument panel occupies
 // the left half, the in-dash map the right. No extra scene or camera pass.
 import * as THREE from 'three';
+import { classicCabin, classicGauges, gaugeDrive } from './classic-gauges.js';
 
 const TAU = 2 * Math.PI;
 const themes = {
   octavia: ['OCTAVIA', '#60f2bc'], octaviaCombi: ['OCTAVIA   COMBI', '#60f2bc'],
-  fabia: ['FABIA', '#bfff73'], bmw: ['BMW    3', '#ff7047'],
+  bmw: ['BMW    3', '#ff7047'],
   mercedes: ['E-KLASSE', '#72caff'], tesla: ['MODEL  3', '#58baff'], roadster: ['ROADSTER', '#f65044'],
 };
 
@@ -59,18 +60,20 @@ export function makeInstruments(geometry, car) {
   const mesh = new THREE.Mesh(geometry, mat);
   const [name, accent] = themes[car.kind] ?? ['TRIP', '#ffad46'];
   const ev = car.kind === 'tesla' || car.kind === 'roadster';
+  const classic = classicCabin(car.kind) ? gaugeDrive(car) : null;
   const label = (str, x, y, size, colour, weight = 600, width = 480) => {
     g.font = weight + ' ' + size + 'px system-ui, sans-serif';
     g.fillStyle = colour; g.fillText(str, x, y, width);
   };
   let elapsed = 1, mapTime = 1, hasMap = false, previous = -1;
   function update(dt, drive, radar, street, hour, night = 0, radio = null) {
+    if (classic) drive = classic(drive,dt);
     elapsed += dt; mapTime += dt;
     const speed = Math.round((car.vGround ?? Math.abs(car.speed || 0)) * 3.6);
     if (elapsed < 1 / 15 && speed === previous) return;
     previous = speed;
     elapsed %= 1 / 15;
-    if (radar && mapTime >= .1) {
+    if (!classic && radar && mapTime >= .1) {
       hasMap = radar.drawDashboard(chart, car);
       mapTime %= .1;
     }
@@ -78,6 +81,12 @@ export function makeInstruments(geometry, car) {
     const minutes = Math.floor((hour ?? 0) * 1440) % 1440;
     const time = String(Math.floor(minutes / 60)).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0');
     g.textAlign = 'center'; g.textBaseline = 'middle';
+    if (classic) {
+      classicGauges(g,car,drive,time,radio,radar);
+      mat.color.setScalar(car.ignition === 'off' ? .06 : 1 - night * .22);
+      map.needsUpdate = true;
+      return;
+    }
     g.fillStyle = '#070c12'; g.fillRect(0, 0, cv.width, cv.height);
     if (!ev) {
       g.font = '600 13px system-ui'; g.fillStyle = '#c9e3ff';

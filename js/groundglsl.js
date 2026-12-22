@@ -31,6 +31,31 @@ export const WRAP_GLSL = `
     return mod(modelMatrix[3].xz, 4800.0) + (modelMatrix * vec4(local, 0.0)).xz;
   }`;
 
+// Keep coverage separate: road clearing, foot traffic and slope belong to
+// the surface. The two materials meet at verges, so sample the exact same
+// snow in world metres. The rotated 3 m repeat wraps by (960,1280) tiles.
+export const SNOW_GLSL = /* glsl */ `
+  vec3 atcPowder(vec2 p, vec4 bank, vec4 ripple, out vec2 slope) {
+    const mat2 turn = mat2(.6, .8, -.8, .6);
+    const vec2 zero = vec2(128. / 255.);
+    vec4 dust = texture2D(uBanks, turn * p / 3.);
+    // BA is the slope in texture axes, so undo each rotation or reflection.
+    slope = .136 * (bank.ba - zero) + .106 * (ripple.ab - zero)
+          + .083 * ((dust.ba - zero) * turn);
+    float ridge = .61 * bank.r + .39 * ripple.r;
+    float hollow = 1. - smoothstep(.19, .48, ridge + .16 * (dust.r - .5));
+    float grain = .18 * (dust.r - .5) + .15 * (ripple.g - .5) + .19 * (dust.g - .5);
+    // Recesses have less reflected light and a slightly cooler tint. This
+    // is albedo, still shaded by the lamps, the headlights and the forest.
+    return vec3(.79, .845, .904) * clamp(.82 + .25 * ridge + grain, .62, 1.08)
+         * (1. - vec3(.26, .21, .155) * hollow);
+  }`;
+
+export const SNOW_NORMAL = /* glsl */ `
+  if (uWeather.x > .001) {
+    normal = normalize(normal + mat3(viewMatrix) * vec3(snowSlope.x, 0., snowSlope.y));
+  }`;
+
 // ---- noise -----------------------------------------------------------------
 // Lattice hash on coordinates wrapped to 4096 first: every lattice point is a
 // small exact integer wherever it is, so the pattern does not come out in bands.

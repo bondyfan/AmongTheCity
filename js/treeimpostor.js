@@ -11,10 +11,10 @@ import { region } from './regions.js';
 //   rg  the model's normal, seen from the front (x right, y up): the quad faces
 //       the eye, so this IS the view-space normal and the sun lands on the
 //       right side of the crown whichever way you look at it
-//   b   the shade, leaves from IMP_LEAF0 up and wood up to IMP_WOOD1: for
-//       leaves the baked creases and underside (the vertex colour) times the
-//       clumps of the near shader's noise, 0..IMP_AO_MAX; for a limb seen
-//       through a gap, how dark. The gap between the two ranges is what a
+//   b   leaves from IMP_LEAF0 up and wood up to IMP_WOOD1: for leaves the
+//       baked creases and underside times the clumps of the near shader's
+//       noise, 0..IMP_AO_MAX. For wood the fraction exposed to snowfall.
+//       The gap between the two ranges is what a
 //       texel half leaf and half wood falls into, and it is drawn half of each
 //   a   coverage: the lobes' ragged edge the near shader eats out of them
 // The leaf colour itself is the instance colour, so species, lightness and
@@ -40,6 +40,7 @@ import * as THREE from 'three';
 import { SPECIES, SP } from './treeshapes.js';
 import { nearModel, shrubModel } from './treemodels.js';
 import { TREE_U, IMP_COLS, IMP_ROWS, IMP_AO_MAX, IMP_LEAF0, IMP_WOOD1, leafNoise } from './treeshader.js';
+import { BRANCH_EXPOSURE } from './tree-snow.js';
 
 const MARGIN = 1.08;       // room round the foliage, so mips do not bleed cells
 const M_PER_UNIT = 3.6;    // metres in a crown radius, for the noise scale
@@ -63,38 +64,36 @@ const FRAG = /* glsl */`
   uniform vec4 uTreeK2;
   uniform float uFoot;
   uniform float uNeedle;
+  uniform float uAspect;
   uniform float uFrond;
   uniform vec3 uSeed;
   varying vec3 vN; varying vec3 vG; varying vec3 vCol; varying vec3 vP; varying float vLeaf;
+  ${BRANCH_EXPOSURE}
   void main() {
     vec3 p = vP * ${M_PER_UNIT.toFixed(2)} + uSeed;
     vec2 tA = texture( uLeafTex, p * uTreeK2.x ).rg;
     vec2 tB = texture( uLeafTex, p * uTreeK2.y + 0.37 ).rg;
     vec3 n = normalize( vN );
+    // The model is in unit crown space. Match the near tier's inverse
+    // scale on the normal (especially for narrow, tall species).
+    vec3 geo = normalize(vG * vec3(1., uAspect, 1.));
     if ( vLeaf > 0.5 ) {
-      float tEdge = abs( normalize( vG ).z ) - ( uTreeK.z + uTreeK.w * ( 1.0 - tB.r ) * ( 0.5 + 0.5 * tA.g ) );
+      float tEdge = abs( geo.z ) - ( uTreeK.z + uTreeK.w * ( 1.0 - tB.r ) * ( 0.5 + 0.5 * tA.g ) );
       if ( uFrond < .5 && tEdge < 0.0 ) discard;
       float f = ( 1.0 + uTreeK2.z * ( tA.r - 0.42 ) ) * ( 1.0 + uTreeK2.w * ( tB.r - 0.4 ) );
       float ao = vCol.g * 1.15 * f;
-      // A spruce's tiers. Its vertex shade only runs 0.8 at a rim to 0.55 under
-      // the next one, and from the side the rims are nearly all you see: baked
-      // as it was, the cone came out one flat pale shade (lit whole by the
-      // picture's normal, it read mint at street distance). Stretched, the
-      // band under every bough goes dark, and the front of each skirt, where
-      // the eye looks into the needles, is darker than the tips at its sides.
-      // About 0.7 of the old mean, which is what the dark old cone had.
+      // Shade the inside of a spruce more than its exposed side tips.
       if ( uNeedle > 0.5 ) {
         float side = clamp( abs( n.x ) / 0.88, 0.0, 1.0 );
-        ao = 1.15 * f * ( 0.25 + 1.5 * max( vCol.g - 0.5, 0.0 ) ) * mix( 0.78, 1.0, side );
+        ao *= mix( .84, 1., side );
       }
+      if (uFrond < .5) n.y = needleSlope(uNeedle > .5 ? n.y : geo.y, tA, tB);
       gl_FragColor = vec4( n.xy * 0.5 + 0.5, ${IMP_LEAF0.toFixed(2)} + ${(1 - IMP_LEAF0).toFixed(2)} * clamp( ao / ${IMP_AO_MAX.toFixed(2)}, 0.0, 1.0 ), 1.0 );
     } else {
       // the trunk under the crown is the far template's own
       if ( vP.y < uFoot ) discard;
-      float l = dot( vCol, vec3( 0.3, 0.59, 0.11 ) );
-      // (bark against the darker twigs: what is not leaf only needs to say
-      // how dark it is next to the species' own bark, which the shader has)
-      gl_FragColor = vec4( n.xy * 0.5 + 0.5, ${IMP_WOOD1.toFixed(2)} * clamp( 0.5 + l, 0.0, 1.0 ), 1.0 );
+      float shelf = barkShelf(geo.y, tA, tB);
+      gl_FragColor = vec4( geo.xy * 0.5 + 0.5, ${IMP_WOOD1.toFixed(2)} * shelf, 1.0 );
     }
   }`;
 
@@ -119,7 +118,11 @@ export function impostorFrame(geo) {
     w = Math.max(w, Math.abs(p.getX(i)), Math.abs(p.getZ(i)));
     lo = Math.min(lo, p.getY(i)); hi = Math.max(hi, p.getY(i));
   }
-  if (!Number.isFinite(lo)) return { half: 1.16, yc: 0, foot: -.76 };
+  // Bare forks start as low as -.91 on a poplar. Include the whole join.
+  if (!Number.isFinite(lo)) {
+    const fork = geo.userData.fork;
+    return { half: 1.16, yc: 0, foot: (fork?.y ?? -.91) - .05, xc: fork?.x ?? 0 };
+  }
   const half = Math.max(w, (hi - lo) / 2) * MARGIN, yc = (hi + lo) / 2;
   // The wood is cut a fifth of the way UP the foliage: everything under that is
   // the far template's own trunk, which runs to the crown's centre behind the
@@ -149,7 +152,7 @@ export function buildImpostors(renderer, cell = 256) {
   });
   const uniforms = {
     uLeafTex: { value: leafNoise() }, uTreeK: TREE_U.uTreeK, uTreeK2: TREE_U.uTreeK2,
-    uFoot: { value: -1 }, uNeedle: { value: 0 }, uFrond: { value: 0 }, uSeed: { value: new THREE.Vector3() },
+    uFoot: { value: -1 }, uNeedle: { value: 0 }, uAspect: { value: 1 }, uFrond: { value: 0 }, uSeed: { value: new THREE.Vector3() },
   };
   // NoBlending on both: the alpha is data here, and blending would multiply
   // the colour by it a second time
@@ -189,11 +192,13 @@ export function buildImpostors(renderer, cell = 256) {
         try {
           const k = sp * 2 + v, f = impostorFrame(geo);
           cells[k].set(f.half, f.yc, 0, 0);
-          cam.left = -f.half; cam.right = f.half; cam.bottom = f.yc - f.half; cam.top = f.yc + f.half;
+          cam.left = (f.xc ?? 0) - f.half; cam.right = (f.xc ?? 0) + f.half;
+          cam.bottom = f.yc - f.half; cam.top = f.yc + f.half;
           cam.updateProjectionMatrix();
           uniforms.uFrond.value = region().id === 'mahe' && sp === SP.PALM ? 1 : 0;
           uniforms.uFoot.value = f.foot;
           uniforms.uNeedle.value = sp === SP.SPRUCE ? 1 : 0;
+          uniforms.uAspect.value = (SPECIES[sp].a[0] + SPECIES[sp].a[1]) * .5;
           uniforms.uSeed.value.set(k * 3.1, k * 1.7, k * 2.3);
           mesh.geometry = geo;
           renderer.setRenderTarget(big);

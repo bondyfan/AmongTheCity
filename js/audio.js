@@ -30,6 +30,7 @@
 import { createAircraftMix } from './airframes/sound.js';
 import { scatter } from './shot-space.js';
 import { createSpatial, panFor } from './spatialsfx.js';
+import { SnowRoll } from './snow-audio.js';
 
 let ctx = null;      // the one AudioContext (created on first gesture)
 let master = null;   // master gain — setVolume() scales everything at once
@@ -788,6 +789,9 @@ const ENG_KINDS = {
   octavia: { cyl: 4, alpha: 70, beta: 10, rpmIdle: 780, rpmMax: 6200, vmax: 64,
     exL: 3.6, combG: 0.55, knock: 0.012, turbo: 0, drive: 2.9, pops: 0,
     peak1: 120, peak2: 560, cutLo: 430, cutHi: 4600, vol: 0.22, intake: 0.075 },
+  golf4: { cyl: 4, alpha: 72, beta: 11, rpmIdle: 820, rpmMax: 6200, vmax: 53,
+    exL: 3.3, combG: 0.53, knock: 0.014, turbo: 0, drive: 2.8, pops: 0,
+    peak1: 116, peak2: 535, cutLo: 430, cutHi: 4400, vol: 0.22, intake: 0.088 },
   // Fabia IV 1.0 TSI really is a THREE — root order 1.5, so the odd
   // half-orders carry real energy and it thrums unevenly on purpose
   fabia: { cyl: 3, alpha: 75, beta: 11, rpmIdle: 800, rpmMax: 6000, vmax: 56,
@@ -1988,6 +1992,8 @@ const ROLL = {
 const ROLL_ASPH = [['roll_asph_low', 8], ['roll_asph_mid', 24], ['roll_asph_high', 46]];
 const ROLL_DIRT = [['roll_dirt_low', 7], ['roll_dirt_high', 20]];
 let rollA = null, rollD = null, rollV = -1, rollO = -1, rollS = 1;
+const snowRoll = new SnowRoll();
+let rubber = 1;
 
 /**
  * speed in METRES PER SECOND (engineSet and roadWindSet were converted for the
@@ -1995,16 +2001,20 @@ let rollA = null, rollD = null, rollV = -1, rollO = -1, rollS = 1;
  * dividing by a top speed it had to guess is how the engine ended up frozen at
  * redline). offroad01 is driveStep's own eased 0..1.
  */
-export function tireSet(speedMS, offroad01 = 0, cobble01 = 0) {
+export function tireSet(speedMS, offroad01 = 0, cobble01 = 0, snow = 0, slip = 0) {
   if (!ctx || ctx.state !== 'running') return;
   const v = Math.abs(speedMS) || 0;
   const o = offroad01 < 0 ? 0 : offroad01 > 1 ? 1 : offroad01;
   // On setts the smooth hiss of tarmac gives way to the knocking that
   // caraudio.js synthesises; folded into the level so the gate below sees it.
   const sett = 1 - 0.4 * (cobble01 > 0 ? (cobble01 < 1 ? cobble01 : 1) : 0);
+  snowRoll.set(ctx, master, v, snow, slip);
+  const dry = 1 - Math.sqrt(Math.min(1, Math.max(0, snow)));
   // Change gate: this is called every frame and every setTargetAtTime is a
   // scheduled event the audio thread has to walk.
-  if (Math.abs(v - rollV) < 0.05 && Math.abs(o - rollO) < 0.02 && sett === rollS) return;
+  if (Math.abs(v - rollV) < 0.05 && Math.abs(o - rollO) < 0.02 && sett === rollS &&
+      Math.abs(dry - rubber) < .012) return;
+  rubber = dry;
   rollV = v; rollO = o; rollS = sett;
   if (!rollA) {
     if (v < ROLL.gate) return;                   // parked: build nothing
@@ -2013,7 +2023,7 @@ export function tireSet(speedMS, offroad01 = 0, cobble01 = 0) {
   }
   const t = ctx.currentTime;
   const on = Math.min(1, Math.max(0, (v - ROLL.gate) / ROLL.rise));
-  const env = ROLL.vol * on
+  const env = ROLL.vol * on * dry
     * (ROLL.floor + (1 - ROLL.floor) * Math.min(1, v / ROLL.full));
   // equal power across the surface too — a kerb hop crosses this in 0.3 s and
   // a linear pair would dip on the way over
@@ -2070,7 +2080,7 @@ function skidBuild(name, bp0) {
  */
 export function skidSet(slip01, offroad01 = 0) {
   if (!ctx || ctx.state !== 'running') return;
-  const s = slip01 < 0 ? 0 : slip01 > 1 ? 1 : slip01;
+  const s = Math.min(1, Math.max(0, slip01)) * rubber;
   const o = offroad01 < 0 ? 0 : offroad01 > 1 ? 1 : offroad01;
   if (Math.abs(s - skidS) < 0.01 && Math.abs(o - skidO) < 0.02) return;
   skidS = s; skidO = o;
@@ -2103,8 +2113,8 @@ export function skidSet(slip01, offroad01 = 0) {
 /** The two transients the loops cannot supply. A loop faded up from zero has
  *  no attack, and the entire bite of a slide is in its first 200 ms: the chirp
  *  when the tyres let go, the bark when the handbrake locks the rear. */
-export function skidChirp(vol = 1) { sfx('skid_chirp', 0.55 * vol, 0.94 + Math.random() * 0.12); }
-export function skidBark(vol = 1) { sfx('skid_bark', 0.7 * vol, 0.96 + Math.random() * 0.08); }
+export function skidChirp(vol = 1) { sfx('skid_chirp', 0.55 * vol * rubber, 0.94 + Math.random() * 0.12); }
+export function skidBark(vol = 1) { sfx('skid_bark', 0.7 * vol * rubber, 0.96 + Math.random() * 0.08); }
 
 /** Getting out, or a crash ending the slide: kill it now, not over the ramp. */
 export function skidStop() {
@@ -2410,7 +2420,9 @@ export function roadWindStop() {
  *  gone, and three separate calls at three separate call sites is how one of
  *  them ends up still howling in the pause screen. */
 export function carAudioStop() {
+  snowRoll.stop(ctx);
   tireSet(0, 0);
+  rubber = 1;
   roadWindStop();
   skidStop();
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { cabinMaterial } from '../cabin-light.js';
 import { handGeometry, sleeveGeometry, WRIST } from './anatomy.js';
 
 const to = new THREE.Vector3(),
@@ -53,6 +54,8 @@ export function makeArms(root) {
   const skin = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.74 });
   const cloth = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94 });
   // A small ambient floor keeps the silhouette legible in unlit rooms.
+  cabinMaterial(skin);
+  cabinMaterial(cloth);
   skin.emissiveIntensity = 0.08;
   cloth.emissiveIntensity = 0.06;
   const arms = [-1, 1].map((side) => {

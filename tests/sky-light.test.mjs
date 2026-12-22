@@ -37,7 +37,7 @@ test('at night the one light is the moon: up, dim, blue, and not the sun', () =>
   updateSky(sky, MIDNIGHT, cam, scene, 221);
   assert.ok(sky.sunDir.y < -0.5, 'the sun is not under the horizon at midnight');
   assert.ok(sky.lightDir.y > 0.5, 'the light did not move to the moon side');
-  assert.ok(sky.sun.intensity > 0.03 && sky.sun.intensity < sunI / 8,
+  assert.ok(sky.sun.intensity > .01 && sky.sun.intensity < sunI / 100,
     `moonlight is ${sky.sun.intensity}: it has to exist and stay far under the sun`);
   assert.ok(sky.sun.color.b > sky.sun.color.r, 'moonlight is not blue');
   // what main.js feeds god rays and the lens flare: the SUN's own level
@@ -66,9 +66,9 @@ test('the camera opens up at night and the ambient never goes to nothing', () =>
   updateSky(sky, MIDNIGHT, cam, scene, 221);
   assert.ok(Math.abs(sky.exposure - EXPOSURE_NIGHT) < 1e-9);
   assert.ok(EXPOSURE_NIGHT > EXPOSURE_DAY * 2, 'the night exposure does not open up');
-  // a moonlit street, seen: ambient × exposure must stay a real fraction of day
+  // Keep a little shape in snow, with over four stops between night fill and day.
   const seen = (sky.hemi.intensity * sky.exposure) / (dayAmb * EXPOSURE_DAY);
-  assert.ok(seen > 0.35 && seen < 0.9, `night ambient reads as ${(seen * 100).toFixed(0)} % of day`);
+  assert.ok(seen > .02 && seen < .0625, `night ambient reads as ${(seen * 100).toFixed(0)} % of day`);
   // …and it climbs monotonically through dusk: no dip, no flash
   let last = 0;
   for (let h = 12; h <= 24; h += 0.05) {

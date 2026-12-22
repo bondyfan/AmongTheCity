@@ -2,6 +2,7 @@
 // +X through the back of the hand. The wheel passes through the origin.
 // Every pose uses the same rings, including the nail beds and joint folds.
 import * as THREE from 'three';
+import { cabinMaterial } from '../cabin-light.js';
 
 export const WRIST = new THREE.Vector3(0.012, -0.006, 0.078);
 
@@ -364,6 +365,7 @@ export function seatedBody() {
   const geo = shape.finish();
   const shade = geo.attributes.color.array.slice();
   const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.98 }));
+  cabinMaterial(mesh.material);
   const tint = new THREE.Color();
   let body;
   return {

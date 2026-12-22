@@ -1,3 +1,5 @@
+import { HEADLIGHT_U, HEADLIGHT_GLSL, LAMP_OFFSET } from './headlight-shadow.js';
+import { CABIN_VOLUME } from './cabin-light.js';
 import { COVER, COVER_GLSL } from './street-cover.js';
 // ---- lampmap.js: street light as a map of the ground, not as paint on it ----
 // The first two versions of the lamp pools were quads lying on the road, blended
@@ -31,7 +33,8 @@ import { COVER, COVER_GLSL } from './street-cover.js';
 // pixel in a pass that was running anyway. No light is added to any material,
 // so nothing recompiles and the cost does not grow with the number of lamps.
 //
-// What it cannot do: cast a shadow (a wall does not stop the light).
+// The local cover field blocks through-wall light. The driven car also
+// projects moving silhouettes from each headlight (headlight-shadow.js).
 //
 // TWO MAPS. Lamp pools and headlight fans used to share one texture, and the
 // shoulder that keeps six pools from going to milk was applied to their SUM: a
@@ -75,13 +78,69 @@ export const SHAPES_GLSL = /* glsl */`
     float r2 = dot(p, p);
     return (1.0 - smoothstep(0.50, 1.0, sqrt(r2))) / pow(1.0 + r2 * 3.4, 1.5);
   }
-  // a headlight fan: t runs 0 at the bumper to 1 at the far end, the fan opens
-  // as it goes, is brightest a third of the way out and has no edge
+  // Dipped beams overlap in the distance. A broad, soft verge falls away
+  // faster than the two cores. Keep the centre bright beyond the bonnet.
   float beamShape(vec2 p) {
-    float t = 0.5 - p.y * 0.5;
-    float w = p.x / (0.22 + 0.78 * t);
-    float e = smoothstep(0.0, 0.10, t) * pow(max(1.0 - t, 0.0), 1.6) * exp(-w * w * 3.2);
-    return e * (1.0 - smoothstep(0.75, 1.0, abs(p.x)));
+    float t = .5-.5*p.y;
+    float w = p.x/(.25+.75*t);
+    float core = (abs(p.x)-.083)/(.125+.56*t);
+    float spread = .66*exp2(-2.2*w*w)+.34*exp2(-2.9*core*core);
+    return spread*smoothstep(0.,.075,t)*(1.-smoothstep(.19,1.,t))
+      *(1.-smoothstep(.78,1.,abs(p.x)));
+  }`;
+
+// Both the direct strips and the baked maps trace from the source towards
+// the receiving point. A strip runs from +1 at the bumper to -1 at its tip.
+export const SOURCE_VERTEX = /* glsl */`
+  varying vec3 vSurface, vSource;
+  #ifdef ATC_BEAM
+    attribute vec2 aDrive;
+    varying vec2 vDrive;
+  #else
+    attribute vec3 aHead;
+  #endif
+  void lightRay(vec3 p) {
+    vSurface = p;
+    #ifdef ATC_BEAM
+      vSource = (instanceMatrix * vec4(0.,0.,1.,1.)).xyz + vec3(0.,.60,0.);
+      vDrive = aDrive;
+    #else
+      vSource = aHead;
+    #endif
+  }`;
+
+export const OCCLUSION_GLSL = /* glsl */`
+  ${COVER_GLSL}
+  varying vec3 vSurface, vSource;
+  #ifdef ATC_BEAM
+    ${HEADLIGHT_GLSL}
+    varying vec2 vDrive;
+  #endif
+  float visibilityAtGround() {
+    #ifdef ATC_BEAM
+      // The local profile includes buildings. Avoid the coarser roof test
+      // for this fan, especially on slopes and roads under bridges.
+      if (vDrive.x+vDrive.y>0.) {
+        vec2 p = atcLightPlane(vSurface.xz);
+        #ifdef ATC_LIFTED_STRIP
+          // On low the strip clears kerbs. Follow the eye ray down to
+          // the road before querying a shadow, or feet get a bright band.
+          float lift = .14+.004*p.y;
+          vec3 ray = vSurface-cameraPosition;
+          p = atcLightPlane(vSurface.xz+ray.xz*(lift/max(.25,-ray.y)));
+          p.y += .68;
+        #endif
+        vec2 reach = vec2(atcVisible(p.x+${LAMP_OFFSET},p.y,0),atcVisible(p.x-${LAMP_OFFSET},p.y,1));
+        return dot(reach,vDrive)/(vDrive.x+vDrive.y);
+      }
+    #endif
+    if (uCoverArea.z<=0. || distance(vSurface.xz,uCoverArea.xy)>112.) return 1.;
+    for (int i=1;i<=5;i++) {
+      vec3 p = mix(vSource,vSurface,float(i)/5.5);
+      vec2 cover = streetCover(p.xz);
+      if (cover.x>p.y && cover.y<p.y+.35) return 0.;
+    }
+    return 1.;
   }`;
 
 const MAP_VERT = /* glsl */`
@@ -89,8 +148,7 @@ const MAP_VERT = /* glsl */`
   uniform vec3 uEye;        // the camera the frame is drawn from
   uniform float uRange;
   varying vec2 vP;
-  varying vec4 vCoverRay;
-  varying float vGround;
+  ${SOURCE_VERTEX}
   varying vec3 vCol;
   varying float vFade;
   varying float vH;
@@ -107,10 +165,9 @@ const MAP_VERT = /* glsl */`
     #endif
     vec3 centre = (instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
     #ifdef ATC_BEAM
-      centre = (instanceMatrix * vec4(0., 0., -1., 1.)).xyz;
+      centre = (instanceMatrix * vec4(0., 0., 1., 1.)).xyz;
     #endif
-    vCoverRay = vec4(centre.xz, world.xz);
-    vGround = world.y;
+    lightRay(world.xyz);
     vFade = 1.0 - smoothstep(uRange * 0.76, uRange, distance(centre.xz, uEye.xz));
     // the height of the lit plane rides in alpha, relative to the ground under
     // the camera and offset so that 0 can mean "nothing here" (a half float
@@ -119,9 +176,7 @@ const MAP_VERT = /* glsl */`
     gl_Position = vec4((world.x - uMap.x) * uMap.z, (world.z - uMap.y) * uMap.z, 0.0, 1.0);
   }`;
 const MAP_FRAG = /* glsl */`
-  ${COVER_GLSL}
-  varying vec4 vCoverRay;
-  varying float vGround;
+  ${OCCLUSION_GLSL}
   uniform float uOn;
   uniform float uLevel;
   varying vec2 vP;
@@ -136,19 +191,12 @@ const MAP_FRAG = /* glsl */`
     float e = poolShape(vP);
     #endif
     if (e <= .0001 || vFade <= .0001) discard;
-    // Leave the receiving facade lit. Test the open segment to the source.
-    if (distance(vCoverRay.zw, uCoverArea.xy) < 112.) {
-      for (int i = 1; i <= 5; i++) {
-        float s = float(i) / 5.5;
-        vec2 cover = streetCover(mix(vCoverRay.xy, vCoverRay.zw, s));
-        #ifdef ATC_BEAM
-          float y = vGround + .55;
-        #else
-          float y = vGround + 6. * (1. - s);
-        #endif
-        if (cover.x > y && cover.y < y + .4) discard;
-      }
-    }
+    e *= visibilityAtGround();
+    // At a shadow edge the ground plane still exists. Keeping its height
+    // lets the RGB interpolate instead of blending alpha with the void.
+    #ifndef ATC_BEAM
+      if (e <= .0001) discard;
+    #endif
     gl_FragColor = vec4(vCol * (e * uOn * uLevel * vFade), vH);
   }`;
 
@@ -190,7 +238,7 @@ export class LampMap {
     const mat = (beam, r) => new THREE.ShaderMaterial({
       vertexShader: MAP_VERT, fragmentShader: MAP_FRAG,
       defines: beam ? { ATC_BEAM: '' } : {},
-      uniforms: { ...COVER, uMap: { value: new THREE.Vector4() }, uEye: { value: new THREE.Vector3() },
+      uniforms: { ...COVER, ...HEADLIGHT_U, uMap: { value: new THREE.Vector4() }, uEye: { value: new THREE.Vector3() },
         uRange: { value: r }, uOn: { value: 0 }, uLevel: { value: 1 } },
       depthTest: false, depthWrite: false, side: THREE.DoubleSide, transparent: true,
       forceSinglePass: true, // flat quads with additive blending
@@ -297,6 +345,9 @@ export class LampMap {
 // ambient WITHOUT the moon, its albedo comes out whole, and the pool fills the
 // shadow the way a lamp does.
 export const LAMP_GLSL = /* glsl */`
+  ${CABIN_VOLUME}
+  uniform vec4 uDrivenBeam;
+  uniform vec3 uBeamSource;   // headlight height, pitch and summed intensity / pi
   uniform float uStreetWet;
   uniform sampler2D tLamp;
   uniform sampler2D tBeam;
@@ -355,9 +406,19 @@ export const LAMP_GLSL = /* glsl */`
   // wdx, wdy: the screen-space derivatives of world, taken by the caller
   // OUTSIDE any branch (a derivative inside one is undefined)
   vec3 lampLight(vec3 c, vec3 world, vec3 wdx, vec3 wdy, vec3 ray, float camY) {
+    // The cabin has already traced these lights through its own windows.
+    // Reconstructing its albedo here would also turn the dials into lamps.
+    if (uCabinBounds.w>0.) {
+      vec3 p = (uCabinLocal*vec4(world,1.)).xyz;
+      // Include both door mirrors. Their lens already depicts another view.
+      if (inCabin(p) || (p.y>0. && inCabin(p*vec3(.69,1.,1.)))) return vec3(0.);
+    }
     float hp, hb;
     vec4 mp = atcLampTap(tLamp, (world.xz - uLampMap.xy) * uLampMap.z + 0.5, world.y, uLampMap.w, hp);
     vec4 mb = atcLampTap(tBeam, (world.xz - uBeamMap.xy) * uBeamMap.z + 0.5, world.y, uLampMap.w, hb);
+    // The projected low beam dies just above the road. Using the full
+    // lamppost height lights the canopy and silhouettes droplets on glass.
+    mb.a *= 1.0 - smoothstep(.72, 2.35, hb);
     float Lp = max(mp.r, max(mp.g, mp.b)), Lb = max(mb.r, max(mb.g, mb.b));
     if (Lp * mp.a + Lb * mb.a < 0.0005) return vec3(0.0);
     // Light sums, eyes do not: where six pools meet, the sum is several lamps'
@@ -365,7 +426,6 @@ export const LAMP_GLSL = /* glsl */`
     // keeps one lamp's pool as it is and bends the pile-up. The fans have a
     // shoulder of their OWN: bent together with the pools, a headlight on a
     // lit street added a sliver and could not be seen.
-    vec3 light = mp.rgb * (mp.a / (1.0 + Lp * uLampShape.x)) + mb.rgb * (mb.a / (1.0 + Lb * uLampShape.w));
     // The map knows how much light reaches the GROUND. A wall stands edge on
     // to a lamp over the road and takes a fraction of it; which way a surface
     // faces comes from how its world position changes across the pixel. At a
@@ -376,6 +436,15 @@ export const LAMP_GLSL = /* glsl */`
     n = nl > 1e-12 ? n / nl : vec3(0.0, 1.0, 0.0);
     if (dot(n, ray) > 0.0) n = -n;
     float up = abs(n.y);
+    // On the driven car only, upright surfaces already have both spots.
+    // Recovering their albedo from a spot-lit trunk draws a pale ring at
+    // the cut-off. Reserve the projection for the ground in this cone.
+    vec3 d = world-vec3(uDrivenBeam.x,uBeamSource.x,uDrivenBeam.y);
+    float forward = dot(d.xz,vec2(uDrivenBeam.w,-uDrivenBeam.z));
+    if (forward>0. && forward<39. && abs(dot(d.xz,uDrivenBeam.zw))<2.6+.21*forward) {
+      mb.a *= smoothstep(.5,.91,up)*(1.-smoothstep(.22,.72,hb));
+    }
+    vec3 light = mp.rgb * (mp.a / (1.0 + Lp * uLampShape.x)) + mb.rgb * (mb.a / (1.0 + Lb * uLampShape.w));
     float jump = smoothstep(0.03, 0.06, max(length(wdx), length(wdy)) / max(length(ray), 0.5));
     float face = mix(uLampSurf.x, 1.0, max(smoothstep(0.35, 0.85, up), jump));
     n = normalize(mix(n, vec3(0.0, 1.0, 0.0), jump));
@@ -389,6 +458,17 @@ export const LAMP_GLSL = /* glsl */`
         vec3 M = uSunCol * ndl;
         amb *= (H + M * atcSunLit(world, n)) / (H + M);
       }
+    }
+    // At a crossing the illuminated face of a trunk already contains the
+    // spots. Account for that irradiance in the albedo estimate too. Using
+    // moonlight alone here creates a bright ring around the beam cutoff.
+    if (forward>0. && forward<55. && mp.a*Lp>.001 && up<.98) {
+      float dist = max(1.,length(d));
+      float slope = uBeamSource.y;
+      float gate = 1.-smoothstep(.14,.29,d.y/forward-slope);
+      float cone = smoothstep(.853,.955,(forward+slope*d.y)*inversesqrt(1.+slope*slope)/dist);
+      float facing = max(0.,dot(n,-d)/dist)*(1.-smoothstep(.58,.98,up));
+      amb += vec3(1.,.89,.71)*(gate*cone*facing*uBeamSource.z/pow(dist,1.4));
     }
     // The surface, recovered from the frame: colour over ambient, per channel,
     // so a red car is lit red. A pixel much brighter than a white wall could be
@@ -438,14 +518,14 @@ export const LAMP_DIRECT_GLSL = /* glsl */`
   uniform vec4 uLampDMap;
   uniform vec4 uBeamDMap;
   uniform vec4 uLampDK;
-  vec3 atcLampDirectTap(sampler2D map, vec3 where, vec3 world, float cut) {
+  vec3 atcLampDirectTap(sampler2D map, vec3 where, vec3 world, float cut, vec2 height) {
     vec2 uv = (world.xz - where.xy) * where.z + 0.5;
     vec2 e = abs(uv - 0.5);
     float em = max(e.x, e.y);
     if (em >= 0.5) return vec3(0.0);
     vec4 m = texture2D(map, uv);
     float h = world.y - (m.a - 32.0 + uLampDMap.w);
-    float reach = (1.0 - smoothstep(1.8, uLampDK.z, h)) * smoothstep(-2.6, -0.7, h)
+    float reach = (1.0 - smoothstep(height.x, height.y, h)) * smoothstep(-2.6, -0.7, h)
       * mix(1.0, step(0.0, h), cut) * (1.0 - smoothstep(0.44, 0.5, em));
     return m.rgb * (reach / (1.0 + max(m.r, max(m.g, m.b)) * uLampDK.y));
   }
@@ -453,7 +533,8 @@ export const LAMP_DIRECT_GLSL = /* glsl */`
   // SENDS BACK, with the pale end held as the composite holds it (lampmap.js
   // LAMP_GLSL): tarmac keeps all of its light, a white shirt about half.
   vec3 atcLampDirect(vec3 world, float up, float cut, vec3 alb) {
-    vec3 sum = atcLampDirectTap(tLampD, uLampDMap.xyz, world, cut) + atcLampDirectTap(tBeamD, uBeamDMap.xyz, world, cut);
+    vec3 sum = atcLampDirectTap(tLampD, uLampDMap.xyz, world, cut, vec2(1.8,uLampDK.z))
+             + atcLampDirectTap(tBeamD, uBeamDMap.xyz, world, cut, vec2(.72,2.35));
     return sum * alb / (1.0 + alb * uBeamDMap.w) * mix(uLampDK.w, 1.0, smoothstep(0.35, 0.85, up));
   }`;
 

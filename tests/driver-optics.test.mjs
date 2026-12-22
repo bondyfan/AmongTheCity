@@ -118,7 +118,7 @@ test('switching seats releases the old glass and lenses without disposing shared
   } finally {seat(null)}
 });
 
-test('falling snow runs the blades in sync with rain, settled snow stays dry',()=>{
+test('snow wipes follow driving speed, mixed rain changes cadence, settled snow stays dry',()=>{
   const {rain,flakes,snow}=climate;
   const screen=windscreen(cabinSpec('roadster')), car={speed:8};
   const u=screen.mesh.material.uniforms;
@@ -129,14 +129,15 @@ test('falling snow runs the blades in sync with rain, settled snow stays dry',()
     climate.flakes=1;
     for(let i=0;i<36;i++)screen.update(1/30,car,false);
     assert.equal(u.slush.value,1);
-    assert.ok(u.amount.value>.7);
+    assert.ok(Math.abs(u.amount.value-(.54+.43*car.speed/32))<1e-6);
     assert.equal(u.cycle.value,1);
-    const rate=.45+.14*car.speed/32;
-    assert.ok(Math.abs(u.phase.value-1.2*rate)<1e-6);
+    const snowRate=.09+.16+.18*car.speed/32;
+    assert.ok(Math.abs(u.phase.value-1.2*snowRate)<1e-6);
     Object.assign(climate,{rain:.4,flakes:.6});
     for(let i=0;i<12;i++)screen.update(1/30,car,true);
     assert.equal(u.slush.value,.6);
-    assert.ok(Math.abs(u.phase.value-1.6*rate)<1e-6);
+    const rainRate=.17+.28*climate.rain+.14*car.speed/32;
+    assert.ok(Math.abs(u.phase.value-(1.2*snowRate+.4*rainRate))<1e-6);
     Object.assign(climate,{rain:0,flakes:0});
     for(let i=0;i<64;i++)screen.update(1/30,car,false);
     assert.deepEqual([u.amount.value,u.slush.value,u.phase.value],[0,0,1]);

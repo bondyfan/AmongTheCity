@@ -258,33 +258,47 @@ function birch(variant) {
 // over the one below, drawn as one turned profile whose rim waves in and out.
 function spruce(variant) {
   const sp = SP.SPRUCE, rand = rng(1907 + 43 * variant), yg = -groundOf(sp);
-  const TIERS = 8, SEG = 10, Y0 = -0.80, RISE = 1.80 / TIERS;
+  const TIERS = 8, SEG = 16, Y0 = -0.80, RISE = 1.80 / TIERS;
   const pos = [], nor = [], col = [], uv = [], idx = [];
-  const ring = (y, r, shade, wave, ph, wob) => {
+  // An irregular drooping fringe, a rounded shoulder facing the sky and a
+  // recess under the next set of boughs. All three follow the same fingers.
+  // The authored pitch doubles as exposure in both the atlas and near mesh.
+  const ring = (y, r, shade, pitch, wave, ph, wob) => {
     for (let s = 0; s < SEG; s++) {
-      const a = s / SEG * 6.283, k = 1 + wave * (Math.sin(5 * a + ph) * 0.7 + Math.sin(3 * a + ph * 1.7) * 0.4);
+      const a = s / SEG * 2 * Math.PI;
+      const finger = Math.sin(6 * a + ph) * .64 + Math.sin(3 * a + ph * 1.7) * .36;
+      const k = 1 + wave * finger;
       const x = Math.cos(a) * r * k, z = Math.sin(a) * r * k;
-      pos.push(x, y + wob * Math.sin(2 * a + ph), z);
-      // a cone's normal: outward and a little up, the same all the way round a tier
-      nor.push(Math.cos(a) * 0.88, 0.47, Math.sin(a) * 0.88);
-      col.push(shade * 0.96, shade, shade * 0.94); uv.push(1, 1);
+      pos.push(x, y + wob * (.48 * Math.sin(2 * a + ph) - .72 * finger), z);
+      const up = pitch + wave * finger, side = Math.sqrt(1 - up * up);
+      nor.push(Math.cos(a) * side, up, Math.sin(a) * side);
+      const light = shade * (1 + wave * finger * .47);
+      col.push(light * 0.96, light, light * 0.94); uv.push(1, 1);
     }
   };
-  ring(Y0 - 0.03, 0.06, 0.45, 0, 0, 0);
+  ring(Y0 - 0.03, 0.06, 0.34, -.65, 0, 0, 0);
   for (let i = 0; i < TIERS; i++) {
     const t = i / TIERS, y = Y0 + i * RISE, R = 1.38 * Math.pow(1 - t, 0.9) + 0.05, ph = rand() * 6.283;
     // the rim hangs below where the skirt starts, and the skirt climbs to ABOVE
     // the next rim: each tier overlaps the one over it, as drooping boughs do
-    ring(y - 0.07, R, 0.80 + 0.20 * t, 0.17, ph, 0.02);
-    ring(y + RISE * 1.08, R * 0.34, 0.52 + 0.2 * t, 0.06, ph, 0);
+    ring(y - .07, R, .59 + .18 * t, -.18, .21, ph, .053);
+    ring(y + .005, R * .83, .83 + .09 * t, .56, .19, ph, .04);
+    ring(y + RISE * 1.08, R * .34, .36 + .20 * t, -.11, .08, ph, .012);
   }
-  ring(1.04, 0.012, 1.0, 0, 0, 0);
+  ring(1.04, .012, 1., .82, 0, 0, 0);
   const rows = pos.length / 3 / SEG;
   for (let j = 0; j < rows - 1; j++) for (let s = 0; s < SEG; s++) {
     const a = j * SEG + s, b = j * SEG + (s + 1) % SEG, c = a + SEG, d = b + SEG;
     idx.push(a, c, b, b, c, d);
   }
   const P = new Float32Array(pos), geoN = smoothNormals(P, idx);
+  // Area-weighted normals turn almost straight down at the rolled edge.
+  // Retain a radial component there so the alpha test cannot cut off a tier.
+  for (let i = 0; i < geoN.length; i += 3) {
+    const x = geoN[i] + nor[i], y = geoN[i+1] + nor[i+1], z = geoN[i+2] + nor[i+2];
+    const l = Math.hypot(x, y, z) || 1;
+    geoN[i] = x/l; geoN[i+1] = y/l; geoN[i+2] = z/l;
+  }
   // the stem, appended by hand: this model has no Soup
   const S = new Soup(yg), bark = lin(SPECIES[sp].bark), tau = SPECIES[sp].tau;
   S.tube([[0, yg - 0.02, 0, tau * 1.7], [0, yg + 0.06, 0, tau], [0, 0.2, 0, tau * 0.35]], 7, bark, bark);
@@ -315,6 +329,16 @@ function pine(variant) {
     tips.push([Math.cos(a) * d * 0.7, y - 0.12, Math.sin(a) * d * 0.7]);
   }
   S.lobe((rand() - 0.5) * 0.3, 0.60, (rand() - 0.5) * 0.3, 0.40, 0.28, 0.40, 2, rand, 0.15);
+  // Short needle fans on the outer forks break the flat canopy into shelves
+  // visible from below. A separate seed leaves the existing wood in place.
+  const fan = rng(739 + 201 * variant);
+  for (const [x, y, z] of tips) {
+    const side = fan() < .5 ? 1 : -1;
+    S.lobe(1.47*x - .37*z*side, y - .12, 1.47*z + .37*x*side,
+      .35, .141, .34, 2, fan, .19);
+    S.lobe(1.04*x + .25*z*side, y - .28, 1.04*z - .25*x*side,
+      .29, .132, .30, 2, fan, .19);
+  }
   const foot = lin(0x6e6157), fox = lin(SPECIES[sp].bark), tau = SPECIES[sp].tau, yg = S.yg;
   const bx = (rand() - 0.5) * 0.3, bz = (rand() - 0.5) * 0.3;
   S.tube([[0, yg - 0.05, 0, tau * 1.5], [0, yg + 0.2, 0, tau * 1.05], [bx * 0.4, yg * 0.55, bz * 0.4, tau * 0.9],
@@ -594,7 +618,11 @@ function bareTree(sp, variant, foliage = false) {
     branch(a[0] + (b[0] - a[0]) * f, y, a[2] + (b[2] - a[2]) * f, i * 2.4 + variant * .92,
       span, Math.min(1 - y, lift * (1 - .3 * k)), tau * (.48 - .23 * k), 2);
   }
-  return foliage ? addSprays(S.finish(),tips,rand) : S.finish();
+  const tree = S.finish();
+  if (foliage) return addSprays(tree,tips,rand);
+  // Align the atlas with the first fork, where it meets the far trunk.
+  tree.userData.fork = { x: kink, y: start };
+  return tree;
 }
 
 /** The near model of a species: 0 or 1 for the two builds of it. Cached by the caller. */

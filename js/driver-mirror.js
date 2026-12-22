@@ -13,7 +13,7 @@ const frag = /* glsl */`
   uniform sampler2D rear;
   uniform bool live;
   uniform vec4 nearCar[4], carTint[4];
-  uniform float storm;
+  uniform float storm, snow;
   // Alpha holds depth. Interpolate coverage separately to keep the empty
   // black clear colour from outlining branches, poles and roof edges.
   vec4 rearTap(vec2 uv) {
@@ -39,7 +39,8 @@ const frag = /* glsl */`
     sky = mix(sky, uCarSky[1]*vec3(.68,.67,.67),storm*.92);
     vec3 light = uCarSky[1]*(1.-.39*storm);
     float ground = ray.y<-.001 ? (1.1/-ray.y) : 150.;
-    vec3 col = mix(.29*light,sky,smoothstep(-.044,.007,ray.y));
+    vec3 groundTint = mix(vec3(.29),vec3(.72,.79,.86),snow);
+    vec3 col = mix(groundTint*light,sky,smoothstep(-.044,.007,ray.y));
     float stopAt = min(ground,95.);
     if (!live && ground<70.) {
       vec2 p=eye.xz+ray.xz*ground;
@@ -109,12 +110,12 @@ const frag = /* glsl */`
     #include <colorspace_fragment>
   }`;
 
-export function lens({vertices,side}, car) {
+export function lens({vertices,side,texCoords}, car) {
   const pos = new Float32Array(vertices);
-  const uv = [.5,.5], ix=[];
+  const uv = texCoords ?? [.5,.5], ix=[];
   for(let i=0;i<16;i++){
     const a=i*Math.PI/8;
-    uv.push(.5+.5*Math.cos(a),.5+.5*Math.sin(a));
+    if(!texCoords) uv.push(.5+.5*Math.cos(a),.5+.5*Math.sin(a));
     ix.push(0,i+1,1+(i+1)%16);
   }
   for(let i=2;i<pos.length;i+=3) pos[i]+=.002;
@@ -124,7 +125,7 @@ export function lens({vertices,side}, car) {
   g.setIndex(ix);
   const rows=()=>({value:Array.from({length:4},()=>new THREE.Vector4(0,0,0,0))});
   const u={...COVER,...U, eye:{value:new THREE.Vector3()}, back:{value:new THREE.Vector3()},
-    nearCar:rows(), carTint:rows(), rear:{value:null}, live:{value:false}, storm:{value:0}};
+    nearCar:rows(), carTint:rows(), rear:{value:null}, live:{value:false}, storm:{value:0}, snow:{value:0}};
   const m=new THREE.ShaderMaterial({uniforms:u,fragmentShader:frag,vertexShader:`
     varying vec2 vUV;
     void main(){vUV=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}
@@ -137,7 +138,8 @@ export function lens({vertices,side}, car) {
   function pose() {
     u.eye.value.fromArray(pos).applyMatrix4(mesh.matrixWorld);
     u.back.value.set(.31*side,-.068,1).transformDirection(mesh.matrixWorld);
-    u.storm.value=climate.rain;
+    u.storm.value=climate.rain+.74*climate.flakes;
+    u.snow.value=climate.snow;
   }
   mesh.onBeforeRender=(renderer,scene)=>{
     pose();

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { cabinMaterial } from './cabin-light.js';
 import { U } from './carpaint.js';
 
 // The fascia and rotating wheel each stay one draw. Soup carries the finish
@@ -69,3 +70,4 @@ dashboardMaterial.onBeforeCompile=sh=>{
       if(abs(rim.x - float(${BACKLIT}))<.5) totalEmissiveRadiance+=diffuseColor.rgb*(.25+.55*uCarNight);
     `);
 };
+cabinMaterial(dashboardMaterial, true);

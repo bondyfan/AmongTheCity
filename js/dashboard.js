@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import { wheelParts, roundBox } from './cabinkit.js';
 import { Soup } from './carbody.js';
 import { panelGeometry } from './instruments.js';
+import { classicCabin } from './classic-gauges.js';
+import { classicDashboard } from './classic-dashboard.js';
 
 import { finish, dashboardMaterial, WOOD, BACKLIT } from './dashboard-finish.js';
 export { dashboardMaterial };
@@ -110,6 +112,11 @@ function steering(s, type) {
   if (sports) block(0xf04838, .014,.045,.045, 0,r,0, .005);
   for (const side of [-1,1]) {
     const x = side*r*.585, y = type === 2 ? .022 : 0;
+    if (classicCabin(s.kind)) {
+      block(rubber,.059,.03,.01,x,y,.012,.005);
+      block(grip,.054,.025,.009,x,y,.016,.004);
+      continue;
+    }
     block(satin, .098,.048,.026, x,y-.003,.013,.012);
     block(gloss, .093,.04,.021, x,y,.02,.009);
     block(chrome,.066,.0016,.002,x,y-.018,.028);
@@ -142,10 +149,15 @@ function steering(s, type) {
 }
 
 export function buildDashboard(s, type, wx) {
-  const { put, block, build } = kit(), panels = [];
+  const parts = kit(), panels = [];
+  if (classicCabin(s.kind)) {
+    const fascia = classicDashboard(s,wx,parts,panels);
+    return { fascia, instruments: panelGeometry(panels), steering: steering(s,type), wx };
+  }
+  const { put, block, build } = parts;
   const { kind, beltY:y, dashZ:z, cowlZ, iwF:w } = s;
   const electric = kind === 'tesla' || kind === 'roadster', sport = kind === 'bmw';
-  const luxury = kind === 'mercedes', small = kind === 'fabia';
+  const luxury = kind === 'mercedes';
   const accent=lit(luxury ? 0x90adff : sport ? 0xef5526 : electric ? 0xd7e9f4 : 0x63c7b5);
   const inlay=luxury||kind==='tesla' ? finish(luxury ? 0x745144 : 0xb58d66,.4,0,WOOD)
     : sport||electric ? finish(0x626e79,.34,.56) : satin;
@@ -168,7 +180,7 @@ export function buildDashboard(s, type, wx) {
   for (const side of [-1,1]) {
     const x = side*(w-.094);
     if (!electric) {
-      if (luxury || small) {
+      if (luxury) {
         put(new THREE.TorusGeometry(.051,.005,6,36),chrome,x,y-.088,z+.037);
         put(new THREE.CircleGeometry(.051,32),gloss,x,y-.088,z+.035);
         for (let i=0;i<8;i++) put(new THREE.BoxGeometry(.043,.006,.007).translate(.026,0,0).rotateZ(i*Math.PI/4),0x6a6c72,x,y-.088,z+.04);
@@ -221,7 +233,7 @@ export function buildDashboard(s, type, wx) {
       block(rubber,.008,.075,.014,x,y-.002,z+.068,.004);
     }
   }
-  const screenW = electric ? .365 : sport ? .33 : small ? .246 : .29;
+  const screenW = electric ? .365 : sport ? .33 : .29;
   const screenH = electric ? .222 : luxury ? .22 : .154;
   const screenY = y - (electric ? .055 : sport ? .054 : .086);
   panel(0, screenY,z+(electric ? .119 : .094),screenW,screenH,.215,true);

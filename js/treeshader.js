@@ -1,5 +1,6 @@
 import { region } from './regions.js';
 import { WEATHER } from './weather-material.js';
+import { BRANCH_EXPOSURE, TREE_SNOW } from './tree-snow.js';
 // ---- treeshader.js: what a tree is drawn with --------------------------------
 // Five materials, one set of numbers. The two FAR materials (mats.trunk and
 // mats.crown, built in makeMaterials) draw every tree a chunk carries; the NEAR
@@ -71,8 +72,9 @@ const pictureShade = (i) => i === SP.PALM && region().id === 'mahe' ? 1.099
   : (i === SP.PINE ? 0.86 : i === SP.SPRUCE ? 0.94 : 1);
 const _bc = new THREE.Color();
 const glslFloats = (f) => SPECIES.map((S, i) => f(S, i).toFixed(4)).join(', ');
+const GROUND = /* glsl */`
+const float TREE_G[ ${SPECIES.length} ] = float[]( ${glslFloats((S, i) => groundOf(i))} );`;
 const TABLES = /* glsl */`
-const float TREE_G[ ${SPECIES.length} ] = float[]( ${glslFloats((S, i) => groundOf(i))} );
 const float TREE_TAU[ ${SPECIES.length} ] = float[]( ${glslFloats((S) => S.tau)} );
 const float TREE_TOP[ ${SPECIES.length} ] = float[]( ${glslFloats((S, i) => (i === SP.SPRUCE || i === SP.POPLAR ? 0.6 : 0))} );
 const float TREE_PICK[ ${SPECIES.length} ] = float[]( ${glslFloats((S, i) => pictureShade(i))} );
@@ -181,10 +183,13 @@ uniform vec4 uTreeWind;
 uniform vec4 uTreeNear;
 varying vec3 vTreePos;
 varying float vTreeFade;
+varying float vStemHeight;
+${GROUND}
 #ifdef TREE_NEAR
 	attribute vec3 aGeoN;
 	varying vec3 vTreeN;
 	varying float vTreeLeaf;
+	varying vec2 vBough;
 #endif
 #ifdef TREE_CROWN
 	uniform vec4 uTreeImpCell[ ${IMP_COLS * IMP_ROWS} ];
@@ -246,19 +251,17 @@ vec3 tOrgW = ( modelMatrix * vec4( tOrg, 1.0 ) ).xyz;
 			float tRy = 1.0;
 		#endif
 		vec4 tCell = uTreeImpCell[ int( tCellI + 0.5 ) ];
-		float tV = mix( tRx, tRy, clamp( length( viewMatrix[ 1 ].xy ), 0.0, 1.0 ) );
-		#if defined(ATC_STANDS) && defined(USE_INSTANCING)
-          vec3 up = mat3(modelViewMatrix)*instanceMatrix[1].xyz;
-          // Project the vertical support of the crown, including tilt and
-          // foreshortening. Both the centre and the width stay in crown space.
-          float tY = clamp(up.y / max(.001,tRy),-1.,1.);
-          // A narrow spire ends in one tip. Keep that tip in its atlas
-          // row when a small lean would take a pixel off the silhouette.
-          float broad = smoothstep(.31,.52,tRx / max(.001,tRy));
-          tV = mix(tV,sqrt(up.y*up.y + tRx*tRx*(1.-tY*tY)),broad);
-        #endif
-        vec2 tQ = uv * 2.0 - 1.0;
-		vec3 tOff = vec3( tQ.x * tCell.x * tRx, tQ.y * tCell.x * tV, 0.0 );
+		float tSide = clamp(length(viewMatrix[1].xy), 0., 1.);
+		float tV = mix(tRx, tRy, tSide);
+		vec3 axis = vec3(0., tV, 0.);
+		#ifdef USE_INSTANCING
+			// Follow the real trunk in depth too. A pitched camera otherwise
+			// separates bare forks from their stems at the sides of the screen.
+			// From above, keep a broad silhouette for the canopy and its shadow.
+			axis = mix(axis, mat3(modelViewMatrix)*instanceMatrix[1].xyz, smoothstep(.55, .95, tSide));
+		#endif
+		vec2 tQ = uv * 2.0 - 1.0;
+		vec3 tOff = (vec3(tQ.x*tRx, 0., 0.) + tQ.y*axis) * tCell.x;
 		vec3 tSw = treeWind( vec3( tOff.x, tCell.y * tV + tOff.y, 0.0 ), tOrgW, 1.0, 1.0 );
 		// The picture's centre, then toward the eye by half the crown, so the
 		// trunk inside it is behind the leaves and shows only through the gaps.
@@ -269,11 +272,7 @@ vec3 tOrgW = ( modelMatrix * vec4( tOrg, 1.0 ) ).xyz;
 		// The light's camera is orthographic (projectionMatrix[2][3] is 0 there;
 		// isOrthographic is never uploaded to a depth material).
 		vec3 tC = ( modelViewMatrix * vec4( tOrg, 1.0 ) ).xyz;
-        #if defined(ATC_STANDS) && defined(USE_INSTANCING)
-          tC += mix(vec3(0.,tV,0.),up,broad)*tCell.y;
-        #else
-          tC.y += tCell.y*tV;
-        #endif
+		tC += axis * tCell.y;
 		float tPush = tCell.x * tRx * 0.5;
 		float tL = max( length( tC ), tPush + 0.5 );
 		bool tOrtho = projectionMatrix[ 2 ][ 3 ] == 0.0;
@@ -305,6 +304,11 @@ float tFade = clamp( ( distance( tOrgW.xz, uTreeNear.xy ) - uTreeNear.z ) / max(
 	vTreeFade = tFade;
 	// a different patch of the noise for every tree, or an avenue is a stencil
 	vTreePos = tRel + fract( tOrgW.xzx * vec3( 0.137, 0.291, 0.073 ) ) * 19.0;
+	// Measured up the actual trunk, including the sunk portion and lean.
+	vStemHeight = transformed.y + TREE_G[int(tSp + .5)];
+	#ifdef USE_INSTANCING
+		vStemHeight *= length(instanceMatrix[1].xyz);
+	#endif
 	if ( tFade <= 0.0 ) gl_Position = vec4( 2.0, 2.0, 2.0, 1.0 );
 	#ifdef TREE_NEAR
 		vec3 tN = aGeoN;
@@ -315,6 +319,7 @@ float tFade = clamp( ( distance( tOrgW.xz, uTreeNear.xy ) - uTreeNear.z ) / max(
 		#endif
 		vTreeN = normalize( normalMatrix * tN );
 		vTreeLeaf = tSp == 15. ? 2. * uv.y : uv.y;
+		vBough = vec2(color.g, tSp == ${SP.SPRUCE}. ? normal.y : -2.);
 	#endif
 #endif`;
 
@@ -341,6 +346,14 @@ float tSp = 0.0;
   tSp = mod(bytes.r, 4.) * 4. + mod(bytes.b, 4.);
 #endif
 vDeciduous = (tSp == 6. || tSp == 7. || tSp == 15.) ? 0. : 1.;
+#ifdef TREE_NEAR
+	// A shallow lip along the top of a limb gives the snow thickness at
+	// driving height. The depth pass uses this same displaced silhouette.
+	if (uv.y < .5 && uWeather.x > .001) {
+		float support = smoothstep(.19, .74, aGeoN.y);
+		transformed.y += .005 * support * uWeather.x;
+	}
+#endif
 #ifdef TREE_CROWN
 	tSp = treeSpecies();
 	float tCellI = tSp * 2.0 + treeVariant();
@@ -353,7 +366,7 @@ vDeciduous = (tSp == 6. || tSp == 7. || tSp == 15.) ? 0. : 1.;
 		#else
 			float tRyB = 1.0;
 		#endif
-		float tR = uv.y * (1.45 - .41 * uWeather.x * vDeciduous) * TREE_TAU[ tI ];
+		float tR = uv.y * 1.45 * TREE_TAU[ tI ];
 		vec2 tD = normalize( normal.xz );
 		// sunk 0.3 m (treeshapes.js TRUNK_SINK) so a slope shows no daylight
 		transformed = vec3( tD.x * tR, mix( - TREE_G[ tI ] - 0.3 / tRyB, TREE_TOP[ tI ], uv.x ), tD.y * tR );
@@ -400,7 +413,16 @@ vec3 leafSeason(vec3 c, float up) {
   float gold = smoothstep(.18, .64, c.r / max(.002, c.g));
   vec3 fall = vec3(2.55, .46 + .74 * gold, .13) * c.g;
   c = mix(c, fall, uWeather.z * vDeciduous) * vec3(1. + .17*uWeather.w, 1. + .22*uWeather.w, 1.);
-  return mix(c, vec3(.68, .75, .82), smoothstep(.06, .82, up) * .92 * uWeather.x);
+  return c;
+}
+${BRANCH_EXPOSURE}
+${TREE_SNOW}
+varying float vStemHeight;
+float barkLight(vec2 grain) {
+  float root = smoothstep(-.05, .94, vStemHeight + .28 * (grain.g - .5));
+  float bark = .54 + .47 * grain.g + .32 * smoothstep(.16, .64, grain.r);
+  float grooves = bark * (1. - .49 * (1. - root));
+  return grooves * (1. - .12 * uWeather.y);
 }
 uniform mediump sampler3D uLeafTex;
 uniform vec4 uTreeK;
@@ -411,6 +433,7 @@ uniform float uCoverage;
 #ifdef TREE_NEAR
 	varying vec3 vTreeN;
 	varying float vTreeLeaf;
+	varying vec2 vBough;
 #endif
 #ifdef TREE_CROWN
 	${IMP_FETCH}
@@ -432,7 +455,7 @@ const COLOR_F = /* glsl */`
 	float tSwap = clamp( vTreeFade * 2.0, 0.0, 1.0 );
 	if ( tSwap < 1.0 ) {
 		float tIgn = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
-		tSwap = clamp( tSwap + ( tIgn - 0.5 ) * 0.125, 0.0, 1.0 );
+		tSwap = uCoverage < .5 ? step(tIgn, tSwap) : clamp( tSwap + ( tIgn - 0.5 ) * 0.125, 0.0, 1.0 );
 	}
 	// the cut-out every tier falls back to without multisampling (below)
 	float tCut = 1.0;
@@ -472,17 +495,24 @@ const COLOR_F = /* glsl */`
 		// lit as if nothing shaded it (its shadow is looked up beside it, see
 		// WORLDPOS_V) while the real trunk under it sits in the crown's shadow:
 		// at the 0.4..0.75 it was, every limb was paler than the stem it grew from
-		vec3 tWood = vTreeBark * ( 0.14 + .26 * uWeather.x * vDeciduous + ${F(0.34 / IMP_WOOD1)} * min( tT.b, ${F(IMP_WOOD1)} ) );
+		float shelf = min(1., tT.b / ${F(IMP_WOOD1)});
+		vec3 tWood = vTreeBark * (.32 + .07 * shelf + .17 * uWeather.x * vDeciduous);
 		diffuseColor.rgb = mix( tWood, leafSeason(tCol, tImpN.y), tPx );
 		treeThru = tPx;
+		if (uWeather.x > .001) {
+			float shade = mix(.65, tAo, tPx);
+			float loadK = treeLoad(tPx, tImpN.y, shelf, shade, uWeather.x);
+			diffuseColor.rgb = treePowder(diffuseColor.rgb, loadK, shade, uWeather.x);
+			treeThru *= 1. - loadK;
+		}
 		// the edge sharpened to a pixel at any mip, then softened by coverage
 		float tAc = treeImpCover( tS.a, tLod ) * (1. + .24 * uWeather.x * vDeciduous);
 		float tA2c = clamp( ( tAc - 0.5 ) / max( fwidth( tAc ), 0.0001 ) + 0.5, 0.0, 1.0 );
 		treeAlpha = tA2c * tSwap;
 		tCut = step( 0.5, tAc );
 	} else {
-		float tBk = texture( uLeafTex, vTreePos * vec3( 0.42, 0.045, 0.42 ) ).g;
-		diffuseColor.rgb *= mix( 0.74, 1.16, tBk );
+		vec2 tBk = texture( uLeafTex, vTreePos * vec3( .79, .103, .79 ) ).rg;
+		diffuseColor.rgb *= barkLight(tBk);
 		treeAlpha = tSwap;
 	}
 	#else
@@ -494,20 +524,34 @@ const COLOR_F = /* glsl */`
 		vec3 tNv = vec3( 0.0, 0.0, 1.0 );
 	#endif
 	// bark: streaks that run up the trunk
-	float tBk = texture( uLeafTex, vTreePos * vec3( 0.42, 0.045, 0.42 ) ).g;
-	vec3 tBark = diffuseColor.rgb * mix( 0.74, 1.16, tBk );
+	vec2 tBk = texture( uLeafTex, vTreePos * vec3( .79, .103, .79 ) ).rg;
+	vec3 tBark = diffuseColor.rgb * barkLight(tBk);
 	#ifdef TREE_NEAR
 		vec2 tA = texture( uLeafTex, vTreePos * uTreeK2.x ).rg;
 		vec2 tB = texture( uLeafTex, vTreePos * uTreeK2.y + 0.37 ).rg;
 		// clumps of foliage, lit and shaded, the lit ones a little yellower
-		vec3 tCol = diffuseColor.rgb * ( 1.0 + uTreeK2.z * ( tA.r - 0.42 ) ) * ( 1.0 + uTreeK2.w * ( tB.r - 0.4 ) );
+		float tClumps = ( 1.0 + uTreeK2.z * ( tA.r - 0.42 ) ) * ( 1.0 + uTreeK2.w * ( tB.r - 0.4 ) );
+		vec3 tCol = diffuseColor.rgb * tClumps;
 		tCol = mix( tCol, tCol * vec3( 1.32, 1.12, 0.74 ), tA.r * tB.r * 0.6 );
 		// The near model bakes its creases and its underside into the vertex
 		// colour (treemodels.js), about a seventh darker on average than the
 		// picture of the same tree: a visible step across the swap band.
-		tCol = leafSeason(tCol * (1.15 + .42*(tB.g-.5)), inverseTransformDirection(tNv, viewMatrix).y + tA.g * .25 - .14);
+		float tUp = dot(tNv, viewMatrix[1].xyz);
+		tCol = leafSeason(tCol * (1.15 + .42*(tB.g-.5)), tUp + tA.g * .25 - .14);
 		diffuseColor.rgb = mix( tBark, tCol, tLeaf );
 		treeThru = tLeaf;
+		if (uWeather.x > .001 && vTreeLeaf <= 1.) {
+			// A spruce's rim, shoulder and shaded fold have distinct pitches.
+			// Elsewhere the local lobe normal is the snow-bearing surface.
+			float up = vBough.y > -1. ? vBough.y : tUp;
+			float slope = needleSlope(up, tA, tB);
+			float shelf = barkShelf(tUp, tA, tB);
+			float ao = vBough.x * 1.15 * tClumps;
+			float shade = mix(.65, ao, tLeaf);
+			float loadK = treeLoad(tLeaf, slope, shelf, shade, uWeather.x);
+			diffuseColor.rgb = treePowder(diffuseColor.rgb, loadK, shade, uWeather.x);
+			treeThru *= 1. - loadK;
+		}
 		// the ragged edge: where a lobe turns away from the eye the leaves thin
 		// out, by the same noise, so no silhouette is a smooth arc
 		float tNdv = abs( dot( tNv, normalize( vViewPosition ) ) );
@@ -523,36 +567,15 @@ const COLOR_F = /* glsl */`
 		treeAlpha = tSwap;
 	#endif
 	#endif
-	// NO MULTISAMPLING (js/coverage.js): the alpha above would simply be
-	// ignored, both tiers would stand whole across the band and every crown
-	// would be a balloon. So: one tier per tree, changing hands at the middle
-	// of the band (the fade is per tree, so a tree never shows half of each),
-	// and the leafy edge as a plain cut-out.
-	#ifdef ATC_STANDS
-    if ( vTreeFade < 1.0 && uCoverage >= .5 ) {
-        // The two silhouettes can differ. Hand each pixel over just once,
-        // keeping alpha-to-coverage only for anti-aliasing the outer contour.
-        float sampleK = fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
-        #ifdef TREE_NEAR
-          sampleK=1.-sampleK;
-        #endif
-        if(sampleK>vTreeFade) discard;
-        treeAlpha /= max(tSwap,.001);
-    }
-    #endif
-    if ( uCoverage < 0.5 ) {
-        #ifdef ATC_STANDS
-          // Complementary samples also on single-sample framebuffers. The
-          // same pixel is supplied by one representation throughout the swap.
-          float d = fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
-          #ifdef TREE_NEAR
-            d=1.-d;
-          #endif
-          treeAlpha = tCut * step(d,vTreeFade);
-        #else
-          treeAlpha = ( vTreeFade < 0.5 ) ? 0.0 : tCut;
-        #endif
-    }
+	// Without multisampling use a plain cut-out. Keep one tier solid at
+	// every distance, even if the two outlines disagree at a given pixel.
+	if ( uCoverage < 0.5 ) {
+		#ifdef ATC_STANDS
+			treeAlpha = tCut * tSwap;
+		#else
+			treeAlpha = ( vTreeFade < 0.5 ) ? 0.0 : tCut;
+		#endif
+	}
 	if ( treeAlpha < 0.04 ) discard;
 }`;
 

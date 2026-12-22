@@ -107,6 +107,7 @@ import { toast as policeToast } from './toasts.js';
 import { Ambulance } from './ambulance.js';
 import { ChatBubbles } from './chatbubbles.js';
 import { PostFX, gradeFor } from './postfx.js';
+import { EyeExposure } from './exposure.js';
 import { LOOK_AB } from './lookab.js';
 import { setCoverage } from './coverage.js';
 import { shadowDue, shadowPressure } from './shadowpace.js';
@@ -241,6 +242,7 @@ if (MOBILE) {
   });
 }
 const display = new GameDisplay(renderer, $id('fps-meter'));
+const eyeExposure = new EyeExposure();
 function resizeDisplay() {
   display.resize(window.innerWidth, window.innerHeight, window.devicePixelRatio, getSettings().resScale);
 }
@@ -3332,7 +3334,9 @@ function updateHud(dt) {
       }
       const ignition = ignitionHint(c);
       if (ignition) hint.innerHTML = ignition + ' · ' + hint.innerHTML;
-      hint.classList.toggle('hidden', !ignition && Math.abs((c ?? player.inCar).speed) > 1.5);
+      // The bottom controls already show E. Keep the dials clear at a stop.
+      const onDials = fpView && !MOBILE && !pump;
+      hint.classList.toggle('hidden', !ignition && (onDials || Math.abs((c ?? player.inCar).speed) > 1.5));
     } else {
       // on foot the hint doubles as a sign over the door: walk into a building
       // and it tells you what you just walked into
@@ -4499,6 +4503,7 @@ function tick(src) {
     // the radius round the camera inside which everyone still casts
     if (renderer.shadowMap.needsUpdate) cullPeopleShadows(camera, gs.shadowRes >= 4096 ? 60 : 45, scene.userData.shadowSlope);
     traders?.vision.begin(renderer, scene, camera, player);
+    if (game.mode === 'play' && sky) eyeExposure.begin(renderer, sky, world, camera, elapsed);
     if (wantPost && postfx) {
       // the A/B (js/lookab.js): the old post stack draws the frame instead
       // while it is switched in, with the same options
@@ -4553,6 +4558,7 @@ function tick(src) {
   } catch (err) {
     showFatal(err);
   } finally {
+    eyeExposure.end(renderer);
     traders?.vision.finish();
   }
 }
@@ -4775,6 +4781,9 @@ function stepGame(dt) {
   // at full volume regardless of distance.
   const passenger = mixPassenger(dt, net && !game.car && !vitals.down() && !arrest && !storyOver
     ? player.inCar : null, world.city);
+  // The same wheel contacts drive the ruts, spray and sound. Keep ageing
+  // the marks on foot and break the tracks when changing cars.
+  const tyreSnow = skids?.update(dt, game.car ?? passenger, world);
   const ears = game.car ?? passenger ?? game.heli ?? game.jet ?? player.pos;
   camera.getWorldDirection(_earDir);
   const onFoot = ears === player.pos && !trains?.riding && !journey?.aboard && !flightNow()?.aboard;
@@ -4813,8 +4822,8 @@ function stepGame(dt) {
       const dx = tr.x - ears.x, dz = tr.z - ears.z;
       if (dx * dx + dz * dz < VOICE_SCAN2) _voiceCars.push({ id: tr, kind: 'tram', x: tr.x, z: tr.z, speed: Math.abs(tr.v ?? 0) });
     }
-    carAudioFrame(dt, _voiceCars, ears.x, ears.z, _earDir.x, _earDir.z, fpView, world.city);
-  } else carAudioFrame(dt, null, ears.x, ears.z, _earDir.x, _earDir.z, fpView, world.city);
+    carAudioFrame(dt, _voiceCars, ears.x, ears.z, _earDir.x, _earDir.z, fpView, world.city, tyreSnow);
+  } else carAudioFrame(dt, null, ears.x, ears.z, _earDir.x, _earDir.z, fpView, world.city, tyreSnow);
   vehicles.update(dt);
   // The peers' cars move BEFORE anything that reads them this frame: the AI
   // traffic brakes for them (traffic.actors), the seat resolver hangs remote
@@ -4936,11 +4945,6 @@ function stepGame(dt) {
   } else {
     streaks?.update(dt, 0, 0, 0, 0, 0, 0);
   }
-  // Rubber on the road. Fed the car or nothing at all — on foot it still has to
-  // be stepped, because the marks already down keep ageing whether or not
-  // anybody is driving, and it is what breaks every wheel's track so that
-  // getting out and back in cannot bridge a strip across the gap.
-  skids?.update(dt, game.car ?? null, world);
 
   antiStrike?.update(dt);
   dealer?.step(dt,sky.nightK,net?.remotes);
@@ -4983,8 +4987,8 @@ function stepGame(dt) {
     || (!airFlier() && (world.stores?.covered(eye.x, eye.z) || world.airport?.covered(eye.x, eye.z))));
   trackSteps(player, !waterPlay.active && !player.bike && !game.car && !game.heli && !game.jet && !trains?.riding && !sheltered, sky.time);
   updateMist(scene,sky,eye,traffic?.cars,game.car,getSettings().preset !== 'low' && !sheltered);
-  updatePrecipitation(scene, sky, getSettings().preset === 'low', sheltered);
-  lightPools?.update(dt, camera, world, sky, renderer.domElement.height, traffic?.cars, game.car, getSettings().flare !== false);
+  updatePrecipitation(scene, sky, getSettings().preset === 'low', sheltered, lightPools, game.car);
+  lightPools?.update(dt, camera, world, sky, renderer.domElement.height, traffic?.cars, game.car, getSettings().flare !== false, _cabinCar, vehicles?.cars);
   updateOldTown(scene, world, eye, sky.nightK, lightPools, dt, !MOBILE && getSettings().preset !== 'low');
   airportLights?.update(dt, camera, world, sky, renderer.domElement.height, airFlier());
   updateHud(dt);

@@ -33,6 +33,7 @@ export const SHOW_CARS = {
   miniHatch: model('miniHatch', profiles.miniHatch.len, profiles.miniHatch.wid, 0xab2731),
   compactSUV: model('compactSUV', profiles.compactSUV.len, profiles.compactSUV.wid, 0x427365),
   octavia: model('octavia', 4.69, 1.83, 0xb64331),
+  golf4: model('golf4', 4.15, 1.74, 0x384f79),
 };
 const kinds = Object.keys(SHOW_CARS);
 /** Metres past the walls a display car may be rolled before it counts as taken. */

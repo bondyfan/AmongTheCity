@@ -34,7 +34,7 @@ import { weatherGround } from './weather-material.js';
 // photo pixel. No geometry, no draw call, one program shared by every
 // supertile (the cache key is fixed). GROUND_DETAIL turns it off.
 
-import { NOISE_GLSL, WRAP_GLSL, GROUND_DETAIL } from './groundglsl.js';
+import { NOISE_GLSL, WRAP_GLSL, GROUND_DETAIL, SNOW_GLSL, SNOW_NORMAL } from './groundglsl.js';
 import { surfaceTextures, SURF } from './surfaces.js';
 import { ORTHO } from './config.js';
 
@@ -127,11 +127,19 @@ const FRAG = `
     diffuseColor.rgb *= grass * 2. * (.82 + .36 * atcNoise(vGroundXZ * .033));
   #endif
   diffuseColor.rgb *= vec3(1. + uWeather.z * atcGrassK * .45, 1. + uWeather.w * atcGrassK * .16, 1.) * (1. - .18 * uWeather.y);
+  vec2 snowSlope = vec2(0.);
   if (uWeather.x > .001) {
-    float pattern = texture2D(uBanks, vGroundXZ / 24.).r;
+    vec4 bank = texture2D(uBanks, vGroundXZ / 24.);
+    vec4 ripple = texture2D(uBanks, vGroundXZ.yx / 8.);
+    float pattern = bank.r;
     float blanket = mix(.56 + .42 * smoothstep(.28, .55, pattern), .97, atcGrassK)
       * smoothstep(.0, .56 + .48 * (1. - pattern), uWeather.x);
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.81, .865, .916) * (.78 + .28 * pattern), blanket);
+    #ifndef FLAT_SHADED
+      blanket *= smoothstep(.48, .93, dot(normalize(vNormal), viewMatrix[1].xyz));
+    #endif
+    vec3 powder = atcPowder(vGroundXZ, bank, ripple, snowSlope);
+    diffuseColor.rgb = mix(diffuseColor.rgb, powder, blanket);
+    snowSlope *= blanket;
     atcNearK *= 1. - .86 * blanket;
   }`;
 
@@ -159,7 +167,8 @@ const NORMAL = `
       normal = normalize(mat3(T, B, N) * mapN);
     }
   }
-  #endif`;
+  #endif
+  ${SNOW_NORMAL}`;
 
 const fill = (src, tx) => src
   .replaceAll('@TILE@', ORTHO.tile.toFixed(1))
@@ -198,7 +207,8 @@ export function orthoDetail(mat) {
         uniform float uGroundDetail;
         varying vec2 vGroundXZ;
         varying float vGroundY;
-        ${NOISE_GLSL}`)
+        ${NOISE_GLSL}
+        ${SNOW_GLSL}`)
       .replace('#include <map_fragment>', frag + `
         if (uMiru > .001) {
           vec2 pos = (cameraPosition - vViewPosition * mat3(viewMatrix)).xz;

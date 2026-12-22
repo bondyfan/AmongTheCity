@@ -1,0 +1,156 @@
+import * as THREE from 'three';
+import { lampDirectPatch } from './lampmap.js';
+
+// One cross section in tyre half-widths. A compressed bed, dark shoulders,
+// tipped snow at the lips and an irregular feather back onto the ground.
+// [lateral offset, ridge height, shading, normal tilt, opacity]
+const PROFILE = [
+  [-1.85, 0, .74, -.14, 0], [-1.24, 1, 1.12, -.46, .92],
+  [-.96, .31, .48, .85, .96], [-.81, 0, .21, .22, .94],
+  [-.48, 0, .37, 0, .83], [.48, 0, .37, 0, .83],
+  [.81, 0, .21, -.22, .94], [.96, .31, .48, -.85, .96],
+  [1.24, 1, 1.12, .46, .92], [1.85, 0, .74, .14, 0],
+];
+const CAP = 2048, N = PROFILE.length, STRIDE = 13, ROW = STRIDE * N;
+const FADE = 150;
+export const rutFade = `1. - smoothstep(${FADE - 35}., ${FADE}., uRutTime - laid)`;
+
+// V-shaped tread blocks, longitudinal ribs and granular edges. Mipmaps
+// average the fine cuts gracefully at chase-camera distances.
+function tread() {
+  const size = 128, data = new Uint8Array(size * size * 4);
+  for (let j = 0, i = 0; j < size; j++) for (let k = 0; k < size; k++) {
+    const x = Math.abs((k + .5) / size - .5) * 3.7;
+    const tooth = (j / size * 6 + 2 - x * 1.14 + (x > .47 ? .21 : 0)) % 1;
+    const groove = x < .051 || Math.abs(x - .47) < .053 || tooth < .21;
+    const powder = x > .97;
+    const t = (powder ? .8 : groove ? .98 : .61) + (Math.random() - .5) * (powder ? .36 : .23);
+    data[i++] = data[i++] = data[i++] = Math.min(255, t * 255);
+    data[i++] = 255;
+  }
+  const map = new THREE.DataTexture(data, size, size);
+  map.wrapT = THREE.RepeatWrapping;
+  map.generateMipmaps = true;
+  map.minFilter = THREE.LinearMipmapLinearFilter;
+  map.magFilter = THREE.LinearFilter;
+  map.needsUpdate = true;
+  return map;
+}
+
+export class SnowRuts {
+  constructor(scene) {
+    const geometry = new THREE.BufferGeometry();
+    this.data = new THREE.InterleavedBuffer(new Float32Array(CAP * ROW * 2), STRIDE)
+      .setUsage(THREE.DynamicDrawUsage);
+    for (const [name, size, offset] of [
+      ['position', 3, 0], ['normal', 3, 3], ['uv', 2, 6], ['color', 4, 8], ['laid', 1, 12],
+    ]) geometry.setAttribute(name, new THREE.InterleavedBufferAttribute(this.data, size, offset));
+    const indices = new Uint16Array(CAP * (N-1) * 6);
+    for (let i = 0, k = 0; i < CAP; i++) for (let j = 0; j < N-1; j++) {
+      const a = i * 2 * N + j;
+      indices[k++] = a; indices[k++] = a+1; indices[k++] = a+N+1;
+      indices[k++] = a; indices[k++] = a+N+1; indices[k++] = a+N;
+    }
+    geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+    const material = new THREE.MeshStandardMaterial({
+      map: tread(), vertexColors: true, roughness: .86,
+      transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1,
+      polygonOffsetUnits: -2,
+    });
+    this.clock = { value: 0 };
+    material.customProgramCacheKey = () => 'snow-ruts-v1';
+    material.onBeforeCompile = shader => {
+      lampDirectPatch(shader);
+      shader.uniforms.uRutTime = this.clock;
+      shader.vertexShader = 'attribute float laid; uniform float uRutTime;\n' +
+        shader.vertexShader.replace('#include <color_vertex>', `#include <color_vertex>
+          vColor.a *= ${rutFade};`);
+    };
+    this.mesh = new THREE.Mesh(geometry, material);
+    this.mesh.name = 'snow-ruts';
+    this.mesh.userData.rutClock = this.clock;
+    this.mesh.frustumCulled = false;
+    this.mesh.receiveShadow = true;
+    this.mesh.renderOrder = 2;
+    this.serial = 0;
+    this.clear();
+    scene.add(this.mesh);
+  }
+
+  clear() {
+    this.serial += CAP;
+    this.count = this.head = this.clock.value = this.last = 0;
+    this.mesh.geometry.setDrawRange(0, 0);
+    this.mesh.visible = false;
+  }
+
+  age(dt) {
+    this.clock.value += dt;
+    if (this.count && this.clock.value - this.last > FADE) this.clear();
+  }
+
+  row(offset, p, px, pz, width, distance, slip) {
+    const data = this.data.array;
+    const depth = Math.sqrt(p.depth);
+    const slope = px*p.sx + pz*p.sz;
+    const ridge = (.026 + .031 * Math.random() + .022 * slip) * depth;
+    for (const [lateral, rise, tint, tilt, opacity] of PROFILE) {
+      const bank = Math.abs(lateral) > 1;
+      const wobble = bank ? .82 + .36 * Math.random() : 1;
+      const d = width * lateral * wobble;
+      const shade = tint * (bank ? .84 + .23 * depth : .18 + .82 * depth);
+      data[offset++] = p.x + px*d;
+      data[offset++] = p.y + .014 + slope*d + rise * ridge * wobble;
+      data[offset++] = p.z + pz*d;
+      data[offset++] = -p.sx + px*tilt*depth;
+      data[offset++] = 1;
+      data[offset++] = -p.sz + pz*tilt*depth;
+      data[offset++] = .5 + lateral / 3.7;
+      data[offset++] = distance / .48;
+      data[offset++] = shade * .8;
+      data[offset++] = shade * .88;
+      data[offset++] = shade * .99;
+      data[offset++] = opacity * Math.min(1, depth * 1.32);
+      data[offset++] = this.clock.value;
+    }
+  }
+
+  // Reuse every vertex of the previous profile, including normal, UV and
+  // ragged lip. A new perpendicular at both ends leaves cracks on a bend.
+  add(chain, from, to, dx, dz, distance, width, slip) {
+    const px = -dz / distance, pz = dx / distance;
+    const offset = this.head * ROW * 2;
+    const data = this.data.array;
+    if (chain.end != null && this.serial - chain.serial < CAP &&
+        this.clock.value - chain.time < FADE - 35 && px*chain.px + pz*chain.pz > .3) {
+      data.copyWithin(offset, chain.end, chain.end + ROW);
+    } else {
+      chain.length = 0;
+      this.row(offset, from, px, pz, width, 0, slip);
+    }
+    chain.length += distance;
+    chain.end = offset + ROW; chain.px = px; chain.pz = pz;
+    chain.serial = ++this.serial; chain.time = this.clock.value;
+    this.row(chain.end, to, px, pz, width, chain.length, slip);
+
+    // One contiguous partial upload, two when the ring wraps. Multiple
+    // physics steps can run before a draw (or without a renderer in tests).
+    const ranges = this.data.updateRanges, tail = ranges.at(-1);
+    if (tail && tail.start + tail.count === offset) tail.count += 2 * ROW;
+    else if (ranges.length < 2) this.data.addUpdateRange(offset, 2 * ROW);
+    else { this.data.clearUpdateRanges(); this.data.addUpdateRange(0, data.length); }
+    this.data.needsUpdate = true;
+    this.head = (this.head + 1) % CAP;
+    this.count = Math.min(CAP, this.count + 1);
+    this.last = this.clock.value;
+    this.mesh.geometry.setDrawRange(0, this.count * (N-1) * 6);
+    this.mesh.visible = true;
+  }
+
+  dispose() {
+    this.mesh.removeFromParent();
+    this.mesh.geometry.dispose();
+    this.mesh.material.map.dispose();
+    this.mesh.material.dispose();
+  }
+}

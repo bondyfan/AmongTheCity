@@ -152,8 +152,7 @@ test('nothing in the game can write to a price', () => {
 // — prices.js imports nothing, so a typo here is a car nobody can buy and a
 // lookup that comes back undefined. truck and bus are absent deliberately.
 test('every car you can buy is a car the game can build', () => {
-  // (9 since 20 Nov 2026: the Octavia Combi is a kind of its own and is for sale)
-  assert.equal(CAR_KINDS.length, 9, `parsed ${CAR_KINDS.length} kinds out of vehicles.js, wanted 9`);
+  assert.equal(CAR_KINDS.length, 10, `parsed ${CAR_KINDS.length} kinds out of vehicles.js, wanted 10`);
   const kinds = PRICE.cars.map((c) => c.kind);
   assert.equal(new Set(kinds).size, kinds.length, 'the ladder lists a kind twice');
   for (const k of kinds) assert.ok(CAR_KINDS.includes(k), `PRICE.cars sells "${k}", which vehicles.js cannot build`);
@@ -1008,16 +1007,11 @@ test('revive() voids every sample, so the teleport home is not a second crash', 
 // FUEL — what a car takes, how full it was, and how far it goes
 // ==========================================================================
 
-// The eight tanks are all different sizes, and that is what makes this test
-// possible: a kind that fell down the unknown-kind fallback would come back
-// with the Octavia's 50 litres and collide with the Octavia. Eight distinct
-// tanks proves eight distinct rows.
-// (nine since 20 Nov 2026: the Octavia Combi is a kind of its own)
-test('all nine car kinds have a tank of their own', () => {
-  assert.equal(CAR_KINDS.length, 9, `parsed ${CAR_KINDS.length} kinds out of vehicles.js`);
-  const tanks = CAR_KINDS.map((k) => F.tankOf(k));
-  assert.equal(new Set(tanks).size, 9, 'two kinds share a tank size: one of them fell down the fallback');
-  for (const t of tanks) assert.ok(Number.isFinite(t) && t > 0, `a tank of ${t}`);
+// Golf and Combi both take 55 litres. Check actual capacities to catch fallback.
+test('all car kinds have their own tank spec', () => {
+  const expected = { octavia:50, fabia:45, bmw:60, mercedes:66, van:70, truck:300,
+    bus:250, tesla:80, octaviaCombi:55, golf4:55 };
+  assert.deepEqual(Object.fromEntries(CAR_KINDS.map(k => [k, F.tankOf(k)])), expected);
 });
 
 // The classification is derived by hand from ENG_KINDS in js/audio.js and
@@ -1026,7 +1020,7 @@ test('all nine car kinds have a tank of their own', () => {
 // takes benzín at the pump is the small lie a player notices once.
 test('every kind takes what it sounds like', () => {
   const WANT = {
-    octavia: 'benzin', fabia: 'benzin', bmw: 'benzin', mercedes: 'benzin',
+    octavia: 'benzin', fabia: 'benzin', golf4: 'benzin', bmw: 'benzin', mercedes: 'benzin',
     van: 'nafta', truck: 'nafta', bus: 'nafta', tesla: 'elektro', octaviaCombi: 'benzin',
   };
   for (const k of CAR_KINDS) {
@@ -1366,6 +1360,7 @@ test('dry() and frac() agree with the tank, and a corrupt tank cannot bend a nee
 // ==========================================================================
 
 const RANGE_KM = {
+  golf4:    [610,  745],
   //          low   high    design figure (tank ÷ per100 × 100)
   octavia:  [600,  720],    // 658 — 50 L at 7.6
   octaviaCombi: [630, 765], // 696: 55 L at 7.9

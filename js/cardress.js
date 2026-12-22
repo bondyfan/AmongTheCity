@@ -17,8 +17,10 @@
 // No brand marks are drawn here: a kind's badge is vehicles.js's (KIND.brand, badgeF, badgeR).
 
 import { rect, rrect } from './carbody.js';
+import { dressGolf, golfStyle } from './golf4.js';
 
 export const STYLE_NEW = {
+  golf4: golfStyle,
   octavia: {
     wheel: 'five', sweepF: 0.177, sweepR: 0.08,
     sts: [[-2.243, 0.27, 0.68, 0.70], [-2.17, 0.21, 0.76, 0.86], [-1.85, 0.18, 0.825, 0.945],
@@ -72,6 +74,7 @@ function octaviaFace(c, T) {
 }
 
 export const DRESS_NEW = {
+  golf4: dressGolf,
   // Škoda Octavia IV liftback
   octavia(c, T) {
     const { M } = T;

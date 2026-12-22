@@ -47,7 +47,7 @@ import { kerbRows, rowPlace, rowNose, kerbPose, procSide, ROLL, ON_KERB, PARALLE
 export { KERB_INTRUDES } from './kerbrows.js';
 
 const ROADSTER_STALLS = 1 / 500;
-const KINDS = SIDE < 0 ? localCars : ['octaviaCombi', 'fabia', 'fabia', 'octavia', 'bmw', 'mercedes', 'tesla', 'octaviaCombi', 'van'];
+const KINDS = SIDE < 0 ? localCars : ['octaviaCombi', 'fabia', 'golf4', 'octavia', 'bmw', 'mercedes', 'tesla', 'octaviaCombi', 'van'];
 const CH = 120;                 // chunk size (config.CHUNK)
 const PITCH = 6.3;              // m between stall centres: a car and a gap to get out of
 const CAR_HALF = 2.4;           // m of kerb a stall needs either side of its centre

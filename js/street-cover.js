@@ -6,7 +6,15 @@ import { CHUNK } from './config.js';
 // Leave courtyards open and raised buildings open underneath.
 const SIDE = 240, PX = 480;
 const area = new THREE.Vector4(0, 0, 0, 0);
-export const COVER = { uCover: { value: null }, uCoverArea: { value: area } };
+// The occupied cabin is a moving enclosure, too small for a texel of roof
+// cover. Share its oriented box with the street light composite.
+export const COVER = {
+  uCover: { value: null }, uCoverArea: { value: area },
+  uDrivenBeam: { value: new Float32Array(4) },
+  uBeamSource: { value: new THREE.Vector3() },
+  uCabinLocal: { value: new THREE.Matrix4() },
+  uCabinBounds: { value: new THREE.Vector4(0,0,0,0) },
+};
 export const COVER_GLSL = /* glsl */`
   uniform sampler2D uCover;
   uniform vec4 uCoverArea;

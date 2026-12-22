@@ -221,6 +221,7 @@ export const PRICE = deepFreeze({
   // save up for rather than a number you pass on the way to the next one.
   cars: [
     { kind: 'fabia', name: 'Škoda Fabia', price: 18000, note: '15 let, STK do jara' },
+    { kind: 'golf4', name: 'Volkswagen Golf IV', price: 26500, note: 'rok 2002, 1.6, pět dveří' },
     { kind: 'octavia', name: 'Škoda Octavia', price: 46000, note: 'nájezd 240 tis.' },
     { kind: 'octaviaCombi', name: 'Škoda Octavia Combi', price: 52000, note: 'kombi po rodině, tažné' },
     { kind: 'van', name: 'Dodávka', price: 62000, note: 'ex-firemní, bez oken' },
@@ -229,8 +230,9 @@ export const PRICE = deepFreeze({
     { kind: 'tesla', name: 'Tesla Model 3', price: 120000, note: 'baterie na 88 %' },
   ],
 
-  // New passenger cars. A street encounter still uses the separate used list.
+  // Dealer catalogue. A street encounter still uses the separate used list.
   showroom: Object.fromEntries([
+    ['golf4', 'Volkswagen Golf IV', 74_900, 'po renovaci, rok 2002'],
     ['miniHatch', 'Městský hatchback', 335_000],
     ['fabia', 'Škoda Fabia', 399_900],
     ['octavia', 'Škoda Octavia', 609_900],
@@ -241,7 +243,7 @@ export const PRICE = deepFreeze({
     ['tesla', 'Tesla Model 3 Performance', 1_500_000],
     ['mercedes', 'Mercedes-Benz třídy E', 1_500_400],
     ['roadster', 'Tesla Roadster', 8_000_000],
-  ].map(([kind, name, price]) => [kind, { name, price, note: 'nový vůz z autosalonu' }])),
+  ].map(([kind, name, price, note = 'nový vůz z autosalonu']) => [kind, { name, price, note }])),
 
   // A bent car is 1 700 of mechanical work; a scraped one is 700 of paint;
   // most cars that reach a garage in this game are both, which is where the

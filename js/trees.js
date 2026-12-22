@@ -242,7 +242,10 @@ export class Trees {
     if (this._shadeOn && (Math.hypot(ex - this._shadeAt.x, ez - this._shadeAt.y) > SHADE_MOVE || this._shadeAge > 0.6)) {
       this._drawShade(ex, ez);
     }
-    this._shadeOut.strength = (climate.bare ? .21 : .6) * (1 - 0.4 * nightK);
+    // Bare forks still screen the sky, and snow closes the gaps in needled
+    // crowns. The existing density map already accounts for overlapping trees.
+    const cover = climate.snow;
+    this._shadeOut.strength = (climate.bare ? .21 + .34 * cover : .6) * (1 - (.4 - .23 * cover) * nightK);
   }
 
   _rebuild(ex, ez, stride = MOVE) {
@@ -430,6 +433,10 @@ export class Trees {
 
   _drawShade(ex, ez) {
     if (!this._shade) this._initShade();
+    // Re-centre by whole texels so tree shade stays put while driving.
+    const step = SHADE_SIZE / SHADE_PX;
+    ex = Math.round(ex / step) * step;
+    ez = Math.round(ez / step) * step;
     const S = this._shade, half = SHADE_SIZE / 2, d = S.disc.array, tp = S.top.array, near = this._near;
     // which chunks reach into the map, and is it the same set as last time
     near.length = 0;

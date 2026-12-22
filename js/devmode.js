@@ -76,6 +76,7 @@ export const DEV_PLACES = [
 // up — it just shows up under its own id until it is named here.
 const KIND_LABEL = {
   octavia: 'Škoda Octavia', fabia: 'Škoda Fabia', bmw: 'BMW',
+  golf4: 'Volkswagen Golf IV (2002)',
   mercedes: 'Mercedes', tesla: 'Tesla Model 3', van: 'Dodávka',
   octaviaCombi: 'Škoda Octavia Combi', roadster: 'Tesla Roadster',
   truck: 'Náklaďák', bus: 'Autobus',

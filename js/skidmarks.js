@@ -25,6 +25,8 @@
 
 import * as THREE from 'three';
 import { SLIP_MARK } from './vehicles.js';
+import { climate } from './climate.js';
+import { SnowTyres } from './snow-tyres.js';
 
 const QUADS = 2400;           // ring size: 4 wheels × 600 segments each
 const SEG = 0.34;             // m of travel per quad — finer than this and a
@@ -122,10 +124,18 @@ export class SkidMarks {
   update(dt, car, world) {
     this._t += dt;
     if (dt > 0) this._fade(dt);
+    if (this._car !== car) { this._lift(); this._car = car; }
+    if (!this.snow && climate.snow > .05 && car) this.snow = new SnowTyres(this.mesh.parent);
+    const cover = this.snow?.update(dt, car, world, climate.snow) ?? 0;
+    this._rubber(car, world);
+    return cover;
+  }
+
+  _rubber(car, world) {
     if (!car) { this._lift(); return; }
     // Wheels off the ground leave nothing, and a strip drawn across a landing
     // would join two points the car never travelled between.
-    if ((car.air ?? 0) > 0.02) { this._lift(); return; }
+    if ((car.air ?? 0) > 0) { this._lift(); return; }
     const slipF = car.slipF ?? 0, slipR = car.slipR ?? 0;
     if (slipF < SLIP_MARK && slipR < SLIP_MARK) { this._lift(); return; }
 
@@ -139,7 +149,9 @@ export class SkidMarks {
       const slip = front ? slipF : slipR;
       // Each wheel decides for itself: on the handbrake the rears are dragging
       // hard while the fronts are still gripping, and only the rears paint.
-      if (slip < SLIP_MARK) { this._live[i] = false; this._edge[i] = false; continue; }
+      if (slip < SLIP_MARK || (this.snow?.mask & (1 << i))) {
+        this._live[i] = false; this._edge[i] = false; continue;
+      }
       const of = front ? hl : -hl, os = (i & 1) ? hw : -hw;
       const x = car.x + fx * of + rx * os;
       const z = car.z + fz * of + rz * os;
@@ -254,6 +266,7 @@ export class SkidMarks {
   }
 
   dispose() {
+    this.snow?.dispose();
     this.mesh.parent?.remove(this.mesh);
     this._geo.dispose();
     this.mesh.material.dispose();
