@@ -378,7 +378,7 @@ import { horn } from './audio.js';   // safe headless — no-ops without an Audi
 import { worldT } from './worldclock.js';
 import { flatDrag } from './flat-tyres.js';
 import { rememberParts, recallParts, driverLost } from './shot-car.js';
-import { footRoom, passSpeed, passFoot } from './traffic-pass.js';
+import { addTarget, approachRoom, passSpeed, passFoot } from './traffic-pass.js';
 import { occupied, holdIfBlocked, makeRoom } from './traffic-clearance.js';
 import { SEMI_LEN, SEMI_WID } from './semitrailer.js';
 import { followCar } from './streetroom.js';
@@ -1595,7 +1595,8 @@ export class Traffic {
     this._wt = 0;
     this._px = 0; this._pz = 0;
     this._densK = 1;
-    this._footIds = [];
+    this._targets = [];
+    this._targetPool = [];
     this._nearCars = [];
     this._byX = [];
     this._obst = [];                // scratch: things a car must not drive into
@@ -4043,15 +4044,16 @@ export class Traffic {
     // obstacle list: every player in the room if main.js provides one (see
     // this.actors), else just ours. Cars brake for these at any orientation —
     // parked across the road IS a wall.
-    this._obst.length = this._footIds.length = 0;
+    this._obst.length = this._targets.length = 0;
     if (this.actors) {
       for (const a of this.actors)
         if (Number.isFinite(a?.x) && Number.isFinite(a?.z)) {
-          this._footIds[this._obst.length] = a.footId;
+          if (a.footId != null || a.passId != null || a.len && a.wid)
+            addTarget(this, a, a.passId ?? a.footId ?? a, a.footId != null);
           this._obst.push(a.x, a.z, a.half ?? 3.9, a.y ?? NaN);
         }
     } else {
-      if (!playerCar) this._footIds[0] = 'me';
+      addTarget(this, playerCar ?? playerPos, playerCar ?? 'me', !playerCar);
       this._obst.push(playerCar ? playerCar.x : playerPos.x,
         playerCar ? playerCar.z : playerPos.z, playerCar ? 3.9 : 2.3,
         (playerCar ? playerCar.y : playerPos.y) ?? NaN);
@@ -4061,8 +4063,10 @@ export class Traffic {
     // the queue, whoever left it there.
     if (this.blockers) {
       for (const b of this.blockers)
-        if (Number.isFinite(b?.x) && Number.isFinite(b?.z))
+        if (Number.isFinite(b?.x) && Number.isFinite(b?.z)) {
+          if (!b.tram) addTarget(this, b.hull ?? b, b.hull ?? b.passId ?? b.id ?? b);
           this._obst.push(b.x, b.z, b.half ?? 2.6, b.y ?? NaN);
+        }
     }
 
     // (v11) a car that has just been hit, or lies wrecked, is a hull too: it
@@ -4071,7 +4075,10 @@ export class Traffic {
     this._absorbHits(playerCar);
     for (const car of this.cars) {
       const p = car.ai;
-      if (p && (p.wreck || car._rammedT > 0)) this._obst.push(car.x, car.z, (car.len ?? 4.6) / 2 + 2, car.y ?? NaN);
+      if (p && (p.wreck || car.driver?.dead || car._rammedT > 0)) {
+        if (p.wreck || car.driver?.dead) addTarget(this, car, car);
+        this._obst.push(car.x, car.z, (car.len ?? 4.6) / 2 + 2, car.y ?? NaN);
+      }
     }
 
     // ---- fixed steps on a SHARED grid ----
@@ -4704,6 +4711,9 @@ export class Traffic {
       if (Math.abs(rx)>range || Math.abs(rz)>range) continue;
       if (Math.abs(rx)<24 && Math.abs(rz)<24 && sameLevel(p.sy,o.sy,Math.min(12,Math.abs(rx)+Math.abs(rz))))
         near.push(o);
+      // Wrecks already have a physical obstacle below. Retain the swept
+      // guard above but do not also treat them as normal queuing traffic.
+      if (!e.mw && (o.wreck || other.driver?.dead)) continue;
       const fwd = rx * fx + rz * fz;
       if (junction && stopLine>=-0.8 && stopLine<car.speed**2/(2*BRAKE)+4 && Math.abs(rx)<64 && Math.abs(rz)<64 &&
           o.edge!==e && !o.edge.mw && sameLevel(p.sy,o.sy)) {
@@ -4850,7 +4860,7 @@ export class Traffic {
     // vehicle: a bus is 35 cm wider each side than the car LAT_GATE was cut
     // for, and scraped along what a car passed with a hand to spare.
     p.junctionT = junctionWait && car.speed<1.5 ? (p.junctionT||0)+dt : 0;
-    let foot = -1, footDist = Infinity;
+    let target = -1, room = Infinity;
     const obstReach = Math.max(TRAFFIC.lookAhead, 2 * car.speed + 10, e.mw ? 0 : car.speed**2/(2*BRAKE) + 22);
     const obstGate = LAT_GATE + Math.max(0, ((car.wid ?? 1.8) - 1.8) / 2);
     const obstLong = Math.max(0, ((car.len ?? 4.6) - 4.6) / 2);
@@ -4858,18 +4868,16 @@ export class Traffic {
       const rx = this._obst[i] - p.sx, rz = this._obst[i + 1] - p.sz;
       const fwd = rx * fx + rz * fz;
       if (fwd <= 0 || fwd > obstReach) continue;
-      if (Math.abs(fx * rz - fz * rx) > obstGate) continue;
-      // (a hull on another level, where it said its height: the player on
-      // the bridge is no wall to the street under it)
+      const lat = Math.abs(fx * rz - fz * rx);
+      const obj = !e.mw && this._targets[i];
       if (!sameLevel(p.sy, this._obst[i + 3], fwd)) continue;
-      // (obstLong: the 3.9 m is two car halves; a bus has three metres more nose)
-      if (!e.mw && this._footIds[i]!=null) {
-        if (p.pass?.moving && p.pass.id===this._footIds[i]) continue;
-        if (fwd>car.len/2+2 && this._pathTo(p,this._obst[i],this._obst[i+1],
-            car.wid/2+0.7,obstReach,p.laneOff*SIDE)<0) continue;
-        if (fwd<footDist) { foot=i; footDist=fwd; }
+      if (obj) {
+        if (p.pass?.moving && p.pass.id === obj.id) continue;
+        const margin = approachRoom(this, obj, p, lat, fwd, obstReach);
+        if (margin < room) { target = i; room = margin; }
         continue;
       }
+      if (lat > obstGate) continue;
       const gap = fwd - this._obst[i + 2] - obstLong;
       if (gap < TRAFFIC.stopGap) { tgt = 0; hard = true; held = true; blocked = true; }
       else if (e.mw && i === 0 && !this.actors?.length && this._pvx !== undefined) {
@@ -5102,17 +5110,16 @@ export class Traffic {
     if (leader && leadD < (car.len + leader.body.len)/2 + TRAFFIC.stopGap + Math.max(6,car.speed))
       blocked = true;
     if (crossHeld) blocked = true;
-    if (foot>=0 || p.footWait || p.pass) {
-      const room = footDist-half-footRoom(car.len);
-      const canPass = !e.mw && room<0.6 && !held && !blocked && !sigHeld && !ctlHold &&
+    if (target>=0 || p.footWait || p.pass) {
+      const canPass = !e.mw && !held && !blocked && !sigHeld && !ctlHold &&
         !yielding && p.atStop<0 && tgt>0 && !squeeze;
-      const cap = passSpeed(this,p,foot,canPass,dt);
+      const cap = passSpeed(this,p,room<0.6 ? target : -1,canPass,dt);
       if (cap<Infinity) {
         tgt=Math.min(tgt,cap);
         if (!cap) hard=true;
         blocked=true;
       }
-      if (foot>=0 && (!p.pass?.moving || p.pass.id!==this._footIds[foot])) {
+      if (target>=0 && (!p.pass?.moving || p.pass.id!==this._targets[target].id)) {
         const v=room<=0.3 ? 0 : Math.min(room*1.3,Math.sqrt(2*BRAKE*(room-0.3)));
         if (v<tgt) { tgt=v; held=true; }
         if (room<car.speed**2/(2*BRAKE_SOFT)+0.4) hard=true;

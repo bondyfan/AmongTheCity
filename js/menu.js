@@ -24,16 +24,19 @@ import { appMenuActions } from './webapp.js';
 // (main.js renames it "…do Prahy…" when the game begins in Prague).
 //
 // Multiplayer collects a nickname with the authenticated character.
-import { saveMyLook, FREE_LOOK_KEY } from './characters/appearance.js';
+import { saveMyLook, LOOK_KEY, FREE_LOOK_KEY } from './characters/appearance.js';
 import { startHealthPoll } from './menuhealth.js';
-import { browserStore, fmtPlayed, FREE_SAVE_KEY } from './savegame.js';
+import { fmtPlayed, FREE_SAVE_KEY } from './savegame.js';
 import { confirmPanel, anyPanelOpen } from './panel.js';
 import { kc } from './prices.js';
 import { FREE_BAG_KEY } from './playrules.js';
 import { chooseCity } from './freecities.js';
 import { MENU_CSS } from './menustyle.js';
 import { startMenuScene } from './menubg.js';
-import { chooseMultiplayer } from './multiplayer.js';
+import { account, accountNotice, onAccountChange } from './account.js';
+import { soloStore, soloKey } from './account-saves.js';
+import { SERVER_URL } from '../server-config.js';
+import { chooseMultiplayer, openAccount } from './multiplayer.js';
 import { region, regionHref, regionKey } from './regions.js';
 import { placeOf, placeById } from './startplace.js';
 
@@ -131,8 +134,7 @@ export function showMenu(onStart) {
     const card = el('div', 'atc-menu-card');
 
     const czech = region().czech;
-    const store = browserStore();
-    const freeStore = browserStore(regionKey(FREE_SAVE_KEY));
+    let store, freeStore;
     const savedCity = (sum) => sum?.pos && (sum.pos.rg ?? 'cz') === 'cz'
       ? placeOf(sum.pos.x, sum.pos.z).id : null;
 
@@ -152,6 +154,8 @@ export function showMenu(onStart) {
     const freshFree = el('button', 'atc-menu-new', 'Nová volná hra');
     resets.append(fresh, freshFree);
     function paintModes() {
+      store = soloStore();
+      freeStore = soloStore(regionKey(FREE_SAVE_KEY));
       const story = store.summary(), roam = freeStore.summary();
       const progress = (sum) => 'Pokračovat · ' + fmtPlayed(sum.played) + ' · ' + kc(sum.money);
       single.lastChild.textContent = story?.prologue === 'done' ? progress(story)
@@ -163,20 +167,52 @@ export function showMenu(onStart) {
     fresh.type = freshFree.type = 'button';
     fresh.addEventListener('click', async () => {
       if (closed || anyPanelOpen()) return;
+      const owner = account()?.uid;
       const yes = await confirmPanel({ title: 'Nová kampaň',
         text: 'Smazat postup kampaně včetně peněz, auta a statistik? Volná hra zůstane uložená.',
         yes: 'Smazat a začít znovu', no: 'Zpět', danger: true });
-      if (!yes || closed) { fresh.focus(); return; }
+      if (!yes || closed || owner !== account()?.uid) { fresh.focus(); return; }
       store.clear();
-      saveMyLook('');
+      saveMyLook('', soloKey(LOOK_KEY));
       single.click();
     });
-    paintModes();
-
     const multi = el('button', 'atc-menu-btn atc-multi',
       'Multiplayer<small class="atc-mp-status">Hledám server…</small>');
     multi.disabled = true;
     card.append(modes, resets, multi);
+    const user = el('button', 'atc-account', modeIcon(
+      '<circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a7 5 0 0 1 14 0v1"/>'));
+    user.type = 'button';
+    user.setAttribute('aria-haspopup','dialog');
+    const label = el('strong'), detail = el('small');
+    const copy = el('span');
+    copy.append(label, detail);
+    user.append(copy, el('i', '', modeIcon('<path d="m9 6 6 6-6 6"/>')));
+    if (SERVER_URL) card.append(user);
+    function paintAccount() {
+      const a = account();
+      const loading = a === undefined && !!SERVER_URL;
+      single.disabled = free.disabled = fresh.disabled = freshFree.disabled = user.disabled = loading;
+      user.classList.toggle('signed', !!a);
+      label.textContent = loading ? 'Načítám účet…' : a ? a.character?.name || 'Přihlášeno přes Google' : 'Přihlásit přes Google';
+      detail.textContent = accountNotice() || (loading ? '' : a
+        ? (a.devModeMs ? 'Dev Mode · ' : '') + 'Ukládání na účet · Spravovat'
+        : 'Volitelné. Doporučujeme pro ukládání hry na účet.');
+      paintModes();
+    }
+    const unsubscribe = onAccountChange(paintAccount);
+    paintAccount();
+    user.onclick = async () => {
+      if (closed || joining || anyPanelOpen()) return;
+      joining = true;
+      overlay.inert = true;
+      try { await openAccount(); }
+      finally {
+        overlay.inert = false;
+        joining = false;
+        if (!closed) { paintAccount(); user.focus(); }
+      }
+    };
     inner.appendChild(card);
     overlay.appendChild(inner);
 
@@ -214,6 +250,7 @@ export function showMenu(onStart) {
       // means startPoint keeps that position and the campaign stays available.
       const start = freeChoice?.id ?? null;
       closed = true;
+      unsubscribe();
       stopPoll();
       clearInterval(clock);
       if (cover) cover.style.visibility = coverVis;   // spinner covers the boot
@@ -225,19 +262,20 @@ export function showMenu(onStart) {
     single.addEventListener('click', () => pick('single'));
     async function playFree(reset) {
       if (closed || anyPanelOpen()) return;
+      const owner = account()?.uid;
       const trigger = reset ? freshFree : free;
       const saved = reset ? null : savedCity(freeStore.summary());
       const choice = await chooseCity(saved, loadStart(), czech ? null : region());
-      if (closed || !choice) { trigger.focus(); return; }
+      if (closed || !choice || owner !== account()?.uid) { trigger.focus(); return; }
       // Never discard a save when dismissing either step.
       if (reset) {
         const yes = await confirmPanel({ title: 'Nová volná hra',
           text: 'Smazat postup volné hry včetně peněz, auta a statistik? Kampaň zůstane uložená.',
           yes: 'Smazat a začít znovu', no: 'Zpět', danger: true });
-        if (!yes || closed) { trigger.focus(); return; }
+        if (!yes || closed || owner !== account()?.uid) { trigger.focus(); return; }
         freeStore.clear();
-        saveMyLook('', FREE_LOOK_KEY);
-        try { localStorage.removeItem(regionKey(FREE_BAG_KEY)); } catch {}
+        saveMyLook('', soloKey(FREE_LOOK_KEY));
+        try { localStorage.removeItem(regionKey(soloKey(FREE_BAG_KEY))); } catch {}
       }
       if (choice.id) saveStart(choice.id);
       pick('single', choice);
@@ -246,7 +284,9 @@ export function showMenu(onStart) {
     freshFree.addEventListener('click', () => playFree(true));
     if (czech && location.hash === '#kampan') {
       history.replaceState(history.state, '', location.pathname + location.search);
-      single.click();
+      if (single.disabled) {
+        const ready = onAccountChange(() => { ready(); if (!closed) single.click(); });
+      } else single.click();
     }
     let joining = false;
     multi.addEventListener('click', async () => {

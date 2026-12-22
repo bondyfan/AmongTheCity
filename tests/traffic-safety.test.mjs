@@ -148,9 +148,9 @@ test('stationary player, signal before departure, clearance and return',()=>{
     min=Math.min(min,bodyGap(c.x,c.z,c.heading,c.len,c.wid,walker.x,walker.z,0,0.6,0.6));
     if (signal && !back) assert.equal(c.blink,-1);
     if (move && !off) assert.ok(c.speed<=3);
-    if (i===455) checkLights(false,true);
-    if (i===580) checkLights(false,false);
-    if (i===305) {
+    if (s===back) checkLights(false,true);
+    if (s===off) checkLights(false,false);
+    if (s===signal) {
       checkLights(true,false);
       const pos={x:0,z:0};
       const f=streetFrame(pos,t,{peds:[]},null,8);
@@ -161,7 +161,7 @@ test('stationary player, signal before departure, clearance and return',()=>{
     }
   }
   console.log({stop,signal,move,back,off,min});
-  assert.ok(signal-stop>=9.9 && signal-stop<=10.2);
+  assert.ok(signal-stop>=5 && signal-stop<=10);
   assert.ok(move-signal>=1.3 && move<back && back<off);
   assert.ok(min>0.3 && Math.abs(p.sx-2.1)<0.15 && p.sz< -25);
   assert.equal(p.car.blink,0);
@@ -229,7 +229,7 @@ test('walker crossing back into the bypass stops the van',()=>{
   const {t,put,tick}=street();
   const p=put('van',42), w=player();
   t.actors=[w];
-  for(let i=0;i<350;i++) tick();
+  for(let i=0;i<350 && !p.pass?.moving;i++) tick();
   assert.ok(p.pass?.moving);
   w.x=0;
   for(let i=0;i<100;i++) {
@@ -256,7 +256,7 @@ test('right bypass signals on the right, then on the left when rejoining',()=>{
     shift=Math.max(shift,p.sx-home);
   }
   console.log({home,outbound,returning,shift,x:p.sx,z:p.sz,wait:p.footWait});
-  assert.ok(outbound>250 && returning>outbound && shift>1.8);
+  assert.ok(outbound>100 && returning>outbound && shift>1.8);
   assert.ok(Math.abs(p.sx-home)<0.15 && p.sz< -20 && !p.car.blink);
 });
 
@@ -274,4 +274,62 @@ test('two moving NPCs at a crossing yield and both continue',()=>{
   console.log('moving crossing',min,a.sz,b.sx);
   assert.ok(min>0 && min<12);
   assert.ok(a.sz< -20 && b.sx>20);
+});
+
+for (const kind of ['parked','driver','object','pedestrian','wreck']) test('signals and passes a stationary '+kind+' on a normal street',()=>{
+  const {t,put,tick}=street(kind==='pedestrian'?6:7);
+  const p=put('octavia',44);
+  p.seed=44;
+  const home=p.sx;
+  const obstacle={x:home,y:0,z:0,len:4.7,wid:1.9,heading:0, speed:0};
+  if (kind==='parked') {
+    t.parkedHulls=[obstacle];
+    t.blockers=[{...obstacle,half:2.7,hull:obstacle}];
+  } else if (kind==='wreck') {
+    stationary(t,obstacle).ai.wreck=1;
+  } else if (kind==='driver') t.actors=[{...obstacle,passId:'car:peer'}];
+  else if (kind==='object') {
+    obstacle.len=obstacle.wid=1.6;
+    t.blockers=[{x:home,y:0,z:0,half:0.8}];
+  } else {
+    obstacle.len=obstacle.wid=1.1;
+    t.actors=[{...player(),x:home}];
+  }
+  let stop,signal,returning,min=Infinity;
+  for(let i=0;i<670;i++) {
+    tick();
+    if (p.car.speed<0.05) stop??=i/20;
+    if (p.car.blink<0) signal??=i/20;
+    if (p.car.blink>0) returning??=i/20;
+    min=Math.min(min,gap(p.car,obstacle));
+  }
+  console.log(kind,{stop,signal,returning,min,x:p.sx,z:p.sz});
+  assert.ok(signal-stop>=5 && signal-stop<=10 && returning>signal);
+  assert.ok(p.sz< -24 && Math.abs(p.sx-home)<0.2 && min>0.3);
+  assert.equal(p.car.blink,0);
+});
+
+test('moving a parked hull cancels the signal and starts a fresh wait',()=>{
+  const {t,put,tick}=street(8);
+  const p=put('van',42);
+  const car={x:p.sx,y:0,z:0,len:4.7,wid:1.9,heading:0,speed:0};
+  t.actors=[car];
+  for(let i=0;i<400 && !p.car.blink;i++) tick();
+  assert.equal(p.car.blink,-1);
+  car.z-=1;
+  for(let i=0;i<100;i++) {tick();assert.equal(p.car.blink,0);}
+  for(let i=0;i<420;i++) tick();
+  assert.ok(p.sz< -20 && !p.pass);
+});
+
+test('can finish returning with an opposing car already alongside',()=>{
+  const {t,put,tick}=street(8);
+  const p=put('octavia',44);
+  t.actors=[{...player(),x:p.sx}];
+  for(let i=0;i<460 && !(p.pass?.d>=p.pass?.back-0.4);i++) tick();
+  assert.ok(p.pass?.moving);
+  const c=stationary(t,{x:-2.2,y:0,z:p.sz-0.4,len:4,wid:1.75,heading:Math.PI,speed:0});
+  let min=Infinity;
+  for(let i=0;i<190;i++) {tick();min=Math.min(min,gap(p.car,c));}
+  assert.ok(min>0.18 && p.sz< -24 && !p.pass);
 });

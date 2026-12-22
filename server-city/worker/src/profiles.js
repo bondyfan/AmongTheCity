@@ -7,6 +7,8 @@ import manifest from '../../../public/assets/people/manifest.json';
 import { setCatalog, entry } from '../../../js/characters/cast.js';
 import { validLook, decodeLook } from '../../../js/characters/appearance.js';
 import { sanitizeName } from '../../../js/nickname.js';
+import { parse, SAVE_VERSION } from '../../../js/savegame.js';
+import { sessionSeconds } from '../../account-proxy.js';
 import { checkpoint } from './checkpoints.js';
 
 setCatalog(manifest.avatars);
@@ -22,14 +24,16 @@ const fail = status => ({ status });
 const ok = data => ({ status: 200, ...data });
 // Only the signed-in tab gets this hint. Keep it out of tickets, public
 // characters and socket attachments. A subsequent login decides it anew.
-const devAccess = p => p.autoDev === true ? { devModeMs: Math.max(0, p.until - Date.now()) } : {};
-const ownProfile = p => ok({ character: p.character, positions: p.positions ?? {}, ...devAccess(p) });
+const devAccess = p => p.autoDev === true ? { devModeMs: Math.min(12 * 3600000, Math.max(0, p.until - Date.now())) } : {};
+const slotRE = /^atc-save(?:-free)?(?:-us-cape|-be-liege)?$/;
+const revisionRE = /^[a-f0-9-]{36}$/;
 
 export class PlayerProfile extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     this.sql.exec('CREATE TABLE IF NOT EXISTS profile (id INTEGER PRIMARY KEY, data TEXT NOT NULL)');
+    this.sql.exec('CREATE TABLE IF NOT EXISTS saves (slot TEXT PRIMARY KEY, revision TEXT NOT NULL, data TEXT)');
   }
   load() {
     const row = this.sql.exec('SELECT data FROM profile WHERE id=1').toArray()[0];
@@ -38,20 +42,54 @@ export class PlayerProfile extends DurableObject {
   save(p) {
     this.sql.exec('INSERT OR REPLACE INTO profile(id,data) VALUES(1,?)', JSON.stringify(p));
   }
+  ownProfile(p) {
+    const saves = {};
+    for (const { slot, revision, data } of this.sql.exec('SELECT * FROM saves'))
+      saves[slot] = { revision, state: data ? JSON.parse(data) : null };
+    return ok({ uid: p.uid, character: p.character, positions: p.positions ?? {}, saves, ...devAccess(p) });
+  }
+  // Synchronous compare and swap. Keep a revision on reset so an old tab
+  // cannot resurrect a cleared campaign. Retrying the same write is safe.
+  saveGame(p, { uid, slot, base, revision, state }) {
+    if (uid !== p.uid || typeof slot !== 'string' || !slotRE.test(slot) ||
+        typeof revision !== 'string' || !revisionRE.test(revision)) return fail(422);
+    const current = this.sql.exec('SELECT revision FROM saves WHERE slot=?', slot).toArray()[0]?.revision ?? null;
+    if (current === revision) return ok({ revision });
+    if (current !== base) return fail(409);
+    let json = null;
+    if (state !== null) {
+      if (state?.v !== SAVE_VERSION || !Number.isSafeInteger(state.savedAt) || state.savedAt <= 0) return fail(422);
+      const clean = parse(JSON.stringify(state));
+      if (!clean.ok) return fail(422);
+      json = JSON.stringify(clean.state);
+    }
+    this.sql.exec('INSERT OR REPLACE INTO saves(slot,revision,data) VALUES(?,?,?)',slot,revision,json);
+    return ok({ revision });
+  }
   signIn(secretHash, autoDev = false) {
     const p = this.load() || { uid: 'p' + random(), character: null };
     p.session = secretHash;
     p.autoDev = autoDev;
-    p.until = Date.now() + 12 * 3600000;
+    p.until = Date.now() + sessionSeconds * 1000;
     delete p.ticket;
     this.save(p);
-    return ownProfile(p);
+    return this.ownProfile(p);
   }
   async account(session, action, data) {
     const p = this.load();
     if (!p || p.session !== session || p.until <= Date.now()) return fail(401);
-    if (action === 'profile') return ownProfile(p);
+    if (action === 'profile') {
+      p.until = Date.now() + sessionSeconds * 1000;
+      this.save(p);
+      return this.ownProfile(p);
+    }
+    if (data.uid !== undefined && data.uid !== p.uid) return fail(409);
+    if (action === 'save') return this.saveGame(p, data);
     if (action === 'delete') {
+      // Older game tabs only asked to delete a multiplayer character.
+      if (data.uid !== p.uid && this.sql.exec('SELECT 1 FROM saves WHERE data IS NOT NULL LIMIT 1').toArray().length)
+        return fail(409);
+      this.sql.exec('DELETE FROM saves');
       this.sql.exec('DELETE FROM profile');
       return ok({});
     }
@@ -137,7 +175,7 @@ export async function account(req, env, action) {
   const m = keyRE.exec(token);
   if (!m) return fail(401);
   const len = Number(req.headers.get('content-length'));
-  if (!Number.isInteger(len) || len <= 0 || len > 1024) return fail(400);
+  if (!Number.isInteger(len) || len <= 0 || len > (action === 'save' ? 1048576 : 1024)) return fail(400);
   const data = await req.json().catch(() => null);
   if (!data || typeof data !== 'object') return fail(400);
   const secret = random();

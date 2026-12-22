@@ -1,7 +1,7 @@
-// Google credentials only travel to the login endpoint. The tab keeps an
-// opaque game session so a flight between regions can reconnect to its world.
 import { SERVER_URL } from '../server-config.js';
-import { isDevMode, setAccountDevMode } from './devaccess.js';
+import { account, request, restoreAccount } from './account.js';
+import { guestCopies } from './account-saves.js';
+import { isDevMode } from './devaccess.js';
 import { makePanel, confirmPanel, el } from './panel.js';
 import { chooseCity } from './freecities.js';
 import { sanitizeName } from './nickname.js';
@@ -10,49 +10,6 @@ import { showCreator } from './characters/creator.js';
 import { newPlayerLook, validLook } from './characters/appearance.js';
 import { REGIONS } from './regions.js';
 import { placeOf } from './startplace.js';
-
-const KEY = 'atc-multiplayer';
-let session = '';
-try { session = sessionStorage.getItem(KEY) || ''; } catch {}
-function remember(value, profile) {
-  session = value;
-  setAccountDevMode(profile?.devModeMs);
-  try {
-    if (value) sessionStorage.setItem(KEY, value);
-    else sessionStorage.removeItem(KEY);
-  } catch {}
-}
-
-async function request(action, body = {}, credential = session) {
-  const res = await fetch(SERVER_URL + '/account/' + action, {
-    method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(15000),
-    headers: { Authorization: 'Bearer ' + credential, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (res.status === 401 && credential === session) remember('');
-  if (!res.ok) {
-    const errors = {
-      401: 'Přihlášení vypršelo. Přihlas se prosím znovu.',
-      403: 'Použij ověřený účet Gmail.',
-      409: 'Postava se změnila v jiné kartě. Otevři multiplayer znovu.',
-      422: 'Zkontroluj přezdívku a vzhled postavy.',
-      429: 'Příliš mnoho pokusů. Zkus to za minutu.',
-    };
-    throw new Error(errors[res.status] || 'Server teď neodpovídá.');
-  }
-  const data = await res.json();
-  if (action === 'profile' || action === 'join') {
-    if (credential !== session) throw new Error('Účet se změnil. Otevři multiplayer znovu.');
-    setAccountDevMode(data.devModeMs);
-  }
-  return data;
-}
-
-// Restore the tab's existing session without holding up single-player boot.
-// Opening the lobby also retries if the server is temporarily unreachable.
-export function restoreAccount() {
-  if (session && SERVER_URL) return request('profile').catch(() => {});
-}
 
 let gis;
 async function googleButton(box, clientId, callback, onClick) {
@@ -102,10 +59,26 @@ function positionLabel(pos) {
   return where + ' · ' + new Date(pos.at).toLocaleString('cs-CZ', { dateStyle: 'short', timeStyle: 'short' });
 }
 
-function lobby() {
+async function deleteAccount() {
+  const uid = account()?.uid;
+  if (!uid) return;
+  if (await confirmPanel({ title: 'Smazat herní účet?', text: 'Smažeš uloženou kampaň, volnou hru i postavu na obou serverech. Tuto akci nelze vrátit.',
+    yes: 'Smazat účet', no: 'Zpět', danger: true })) await request('delete', { uid });
+}
+
+export async function openAccount() {
+  const choice = await lobby(true);
+  if (choice?.action === 'delete') {
+    try { await deleteAccount(); }
+    catch (e) { await confirmPanel({ title: 'Účet se nepodařilo smazat', text:e.message, yes:'Zpět', no:'Zavřít' }); }
+  }
+}
+
+function lobby(accountOnly = false) {
   return new Promise(resolve => {
     let result = null, character = null, positions, status;
-    const p = makePanel({ title: 'Multiplayer', onClose() {
+    const title = accountOnly ? 'Herní účet' : 'Multiplayer';
+    const p = makePanel({ title, onClose() {
       window.removeEventListener('focus', restoreFocus);
       p.root.remove();
       resolve(result);
@@ -119,7 +92,7 @@ function lobby() {
     }
     window.addEventListener('focus', restoreFocus);
     p.root.classList.add('atc-cities', 'atc-lobby');
-    p.card.setAttribute('aria-label', 'Multiplayer');
+    p.card.setAttribute('aria-label', title);
     const page = el('div', 'mp-page'), note = el('div', 'mp-note');
     note.setAttribute('role', 'status');
     const privacy = el('a', 'mp-link', 'Soukromí a údaje hráčů');
@@ -135,10 +108,13 @@ function lobby() {
       if (!p.isOpen) return;
       page.replaceChildren();
       note.textContent = '';
-      if (!session) {
+      if (!account()) {
         const google = el('div', 'mp-google');
-        page.append(el('strong', '', 'Přihlas se ke své postavě'), el('p', '',
-          'Pro oba servery stačí jeden účet Gmail. Ostatní uvidí jen tvou přezdívku a herní postavu.'), google);
+        page.append(el('strong', '', accountOnly ? 'Pokračuj i na jiném zařízení' : 'Přihlas se ke své postavě'),
+          el('p', '', accountOnly
+            ? 'Přes Gmail se ti kampaň a volná hra uloží na účet při každém automatickém uložení. Na tomhle zařízení zůstaneš přihlášený.'
+            : 'Pro oba servery stačí jeden účet Gmail. Ostatní uvidí jen tvou přezdívku a herní postavu.'), google);
+        if (accountOnly) page.append(link('Hrát jako host', () => done(null)));
         googleButton(google, status.clientId, async response => {
           if (!p.isOpen || !google.isConnected) return;
           google.replaceChildren();
@@ -146,7 +122,7 @@ function lobby() {
           try {
             const data = await request('login', {}, response.credential);
             if (!p.isOpen) return;
-            remember(data.session, data);
+            if (accountOnly && !guestCopies().length) return done(true);
             character = data.character;
             positions = data.positions;
             display();
@@ -159,12 +135,29 @@ function lobby() {
       }
       const row = el('div', 'mp-profile');
       const signOut = link('Odhlásit se', async () => {
-        const old = session;
-        remember(''); character = null; positions = {}; display();
-        try { await request('logout', {}, old); } catch { /* already cleared locally */ }
+        signOut.disabled = true;
+        try {
+          await request('logout');
+          if (accountOnly) return done(null);
+          character = null; positions = {}; display();
+        } catch (e) { fail(e); }
       });
-      row.append(el('strong', '', character?.name || 'Nová postava'), signOut);
+      row.append(el('strong', '', character?.name || (accountOnly ? 'Přihlášeno přes Google' : 'Nová postava')), signOut);
       page.append(row);
+      if (accountOnly) {
+        page.append(el('p', '', 'Kampaň a volná hra se ukládají zvlášť. Jako host máš v tomto prohlížeči vlastní postup.'));
+        for (const { label, copy } of guestCopies()) {
+          page.append(link('Zkopírovat ' + label + ' hosta na účet', () => {
+            if (copy()) display();
+            else note.textContent = 'Kopii se nepodařilo uložit.';
+          }));
+        }
+        const back = el('button', 'atc-menu-btn primary', 'Zpět do hry');
+        back.onclick = () => done(true);
+        page.append(back, link('Smazat herní účet', () => done({ action: 'delete' })));
+        back.focus();
+        return;
+      }
       if (!character) {
         const b = el('button', 'atc-menu-btn primary', 'Vytvořit postavu');
         b.onclick = () => done({ action: 'edit' });
@@ -187,20 +180,20 @@ function lobby() {
       }
       const actions = el('div', 'mp-profile');
       actions.append(link('Upravit postavu', () => done({ action: 'edit', character })),
-        link('Smazat postavu', () => done({ action: 'delete' })));
+        link('Smazat herní účet', () => done({ action: 'delete' })));
       page.append(actions);
       page.querySelector('.mp-world:enabled')?.focus();
     }
     async function init() {
       page.replaceChildren();
-      note.textContent = 'Načítám servery…';
+      note.textContent = accountOnly ? 'Načítám účet…' : 'Načítám servery…';
       try {
-        status = await (await fetch(SERVER_URL + '/health', { cache: 'no-store', signal: AbortSignal.timeout(8000) })).json();
-        if (!status.clientId || !status.worlds) throw Error('Přihlášení na server se teprve připravuje.');
-        if (session) {
-          try { ({ character, positions } = await request('profile')); }
-          catch (e) { if (session) throw e; }
+        if (account() === undefined || !accountOnly) await restoreAccount();
+        if (!accountOnly || !account()) {
+          status = await (await fetch(SERVER_URL + '/health', { cache: 'no-store', signal: AbortSignal.timeout(8000) })).json();
+          if (!status.clientId || !status.worlds) throw Error('Přihlášení na server se teprve připravuje.');
         }
+        if (account()) ({ character, positions } = account());
         display();
       } catch (e) { fail(e); }
     }
@@ -240,10 +233,7 @@ export async function chooseMultiplayer() {
     const { character, action, world } = pick;
     try {
       if (action === 'delete') {
-        if (await confirmPanel({ title: 'Smazat postavu?', text: 'Přijdeš o postavu na obou serverech. Tuto akci nelze vrátit.',
-          yes: 'Smazat', no: 'Zpět', danger: true })) {
-          await request('delete'); remember('');
-        }
+        await deleteAccount();
       } else if (action === 'edit') {
         const name = await nickname(character);
         if (!name) continue;
@@ -282,7 +272,7 @@ export async function updateHaircut(name, version, look) {
 }
 
 export async function admission(choice) {
-  if (!session || !Object.hasOwn(worlds, choice.world)) throw Error('Přihlas se znovu.');
+  if (!account() || !Object.hasOwn(worlds, choice.world)) throw Error('Přihlas se znovu.');
   if (!await whenPeople(180000)) throw Error('Modely postav se nepodařilo načíst.');
   const result = await request('join', { world: choice.world, version: choice.version });
   if (choice.resume && !canResume(result.position))

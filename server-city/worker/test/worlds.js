@@ -67,6 +67,19 @@ test('verified profiles survive restart, tickets are single-use and rooms are is
   assert.equal((await login('delta')).devModeMs, undefined);
   await api('profile', other.session, {}, 401);
   assert.equal(A.character, null);
+  const slot = 'atc-save';
+  const save = { uid: A.uid, slot, revision: crypto.randomUUID(), base:null,
+    state:{ v:3, point:'mission', savedAt:Date.now(), money:4521, stats:{km:7}, privateData:'ignored' } };
+  await api('save', B.session, save, 409);
+  await api('save', A.session, {...save, slot:'__proto__'}, 422);
+  await api('save', A.session, {...save, state:{v:77}}, 422);
+  await api('save', A.session, save);
+  await api('save', A.session, save);
+  await api('save', A.session, {...save, revision:crypto.randomUUID()},409);
+  await api('save', A.session, {...save, slot:'atc-save-free',revision:crypto.randomUUID()});
+  const free = (await api('profile',A.session)).saves['atc-save-free'];
+  await api('save', A.session, {...save, slot:'atc-save-free', base:free.revision,revision:crypto.randomUUID(),state:null});
+  assert.deepEqual((await api('profile',B.session)).saves,{});
   await api('join', A.session, { world: 'relaxed' }, 409);
   for (const [name, look] of [['  ', '1-m01-m01'], ['Petr', '1-bad-bad']]) {
     await api('character', A.session, { name, look }, 422);
@@ -138,6 +151,9 @@ test('verified profiles survive restart, tickets are single-use and rooms are is
   await w.stop();
   w = await startWorker(vars, { persist: w.dir });
   const again = await login('alpha');
+  assert.equal(again.saves[slot].state.money,4521);
+  assert.equal(again.saves[slot].state.privateData,undefined);
+  assert.equal(again.saves['atc-save-free'].state,null);
   assert.equal(again.character.name, 'Matěj');
   assert.equal(again.character.look, '1-m01-m01');
   assert.deepEqual(again.positions, { relaxed: finalPoint });
@@ -154,9 +170,11 @@ test('verified profiles survive restart, tickets are single-use and rooms are is
   await api('logout', again.session);
   await api('profile', again.session, {}, 401);
   const last = await login('alpha');
-  await api('delete', last.session);
+  await api('delete', last.session, {}, 409);
+  await api('delete', last.session, {uid:last.uid});
   await api('profile', last.session, {}, 401);
   const reset = await login('alpha');
   assert.equal(reset.character, null);
+  assert.deepEqual(reset.saves, {});
   assert.deepEqual(reset.positions, {});
 });

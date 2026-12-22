@@ -162,7 +162,9 @@ import { Cyclists } from './cyclists.js';
 import { inKerbStall } from './kerbparking.js';
 import { parkSpots } from './parkspot.js';
 import { FreeCar } from './freecar.js';
-import { admission, restoreAccount, updateHaircut } from './multiplayer.js';
+import { restoreAccount, onAccountChange, accountNotice } from './account.js';
+import { soloKey } from './account-saves.js';
+import { admission, updateHaircut } from './multiplayer.js';
 import { isDevMode, onDevModeChange } from './devaccess.js';
 import { installDayVote } from './dayvote.js';
 import { localUid, strHash, baseId, setOnlineUid } from './identity.js';
@@ -2698,11 +2700,19 @@ const _watchers = [];
 const streetRoom = new StreetRoom();
 // (`y`: the height they stand at. The traffic of another level, the street
 // under the bridge you are on, does not brake for you: js/levelsep.js.)
-function pushActor(x, z, half, y, footId = null) {
+function pushActor(x, z, half, y, footId = null, vehicle = null, driver = null) {
   if (!Number.isFinite(x) || !Number.isFinite(z)) return;
   const a = _actorPool[_actors.length] ??= { x: 0, z: 0, half: 0, y: NaN };
   a.x = x; a.z = z; a.half = half; a.y = Number.isFinite(y) ? y : NaN;
   a.footId = footId;
+  a.passId = vehicle ? 'car:' + driver : footId;
+  if (vehicle) {
+    const model = kindOf(vehicle.kind);
+    a.heading = vehicle.heading;
+    a.speed = vehicle.speed;
+    a.len = vehicle.len ?? model.len;
+    a.wid = vehicle.wid ?? model.wid;
+  } else a.len = a.wid = 0;
   _actors.push(a);
 }
 function updateActors() {
@@ -2716,7 +2726,7 @@ function updateActors() {
   // player takes off, and the traffic on both screens stops agreeing along the
   // whole flight path. Fliers are not on the road; nobody's are.
   const flying = !!(game.heli || game.jet || player.inCar?.airborne);
-  if (game.car) pushActor(game.car.x, game.car.z, 3.9, game.car.y);
+  if (game.car) pushActor(game.car.x, game.car.z, 3.9, game.car.y, null, game.car, net?.uid ?? 'me');
   else if (!flying) pushActor(player.pos.x, player.pos.z, 2.3, player.y, net?.uid ?? 'me');
   if (!net) return _actors;
   for (const [uid, r] of net.remotes) {
@@ -2733,7 +2743,7 @@ function updateActors() {
     const vk = r.state?.veh?.k;
     if (vk === 'heli' || vk === 'jet') continue;
     if (p && !p.riding) {
-      if (p.kind !== 'heli') pushActor(p.x, p.z, 3.9, p.y);
+      if (p.kind !== 'heli') pushActor(p.x, p.z, 3.9, p.y, null, p, uid);
     } else if (!p && !vk) pushActor(r.x, r.z, 2.3, r.y, uid);
     else if (!p) pushActor(r.x, r.z, 3.9, r.y);
   }
@@ -2754,7 +2764,7 @@ function updateBlockers() {
     if (dx * dx + dz * dz > 400 * 400) continue;
     _parkedHulls.push(c);
     if (inKerbStall(c)) continue;   // at the kerb, out of the lane: traffic steers round (traffic.kerbOf)
-    _blockers.push({ x: c.x, z: c.z, half: (c.len ?? 4.4) / 2 + 0.35, y: c.y });
+    _blockers.push({ x: c.x, z: c.z, half: (c.len ?? 4.4) / 2 + 0.35, y: c.y, hull: c });
   }
   if (ambulance) for (const c of ambulance.cars) _blockers.push(c);
   if (police) for (const b of police.blockers) _blockers.push(b);   // a stopped unit, officers on foot
@@ -3681,7 +3691,7 @@ async function boot() {
   // the chain stores: glass, doors, fittings, people and shopping near the player
   world.stores = new StoreWorld(scene, world, {
     wallet, vitals, wanted, toast: policeToast, storage: globalThis.localStorage ?? null,
-    bagKey: regionKey(career.multiplayerKey() ? career.multiplayerKey() + '-bag' : career.isFreePlay() ? FREE_BAG_KEY : 'atc-bag'),
+    bagKey: regionKey(career.multiplayerKey() ? career.multiplayerKey() + '-bag' : soloKey(career.isFreePlay() ? FREE_BAG_KEY : 'atc-bag')),
     hour: () => tod() * 24, time: () => worldT(), makeCitizen,
     // a showroom's display cars are the game's own vehicles, in the same `parked` list as every other
     cars: { add: (...a) => vehicles.add(...a), remove: (c) => vehicles.remove(c), parked,
@@ -5401,7 +5411,8 @@ async function start() {
   initWebApp();
   onDevModeChange(enabled => { if (enabled) initDev(); });
   if (isDevMode()) initDev();
-  restoreAccount();
+  const restoring = restoreAccount();
+  onAccountChange(() => { if (accountNotice() && game.mode === 'play') ui?.toast(accountNotice(), 'error'); });
   // Begin from the local clock while the menu is open. Multiplayer replaces
   // this with the server epoch; single player is phased to 06:00 below.
   setEpoch(null);
@@ -5421,7 +5432,9 @@ async function start() {
     music.play().catch(() => {}); // Audio availability never blocks entering the city.
   };
   // (a flight from another region lands in play: the menu was answered there)
-  let choice = arrivalChoice() ?? await showMenu(playLoadingMusic);
+  let choice = arrivalChoice();
+  if (choice) await restoring;
+  else choice = await showMenu(playLoadingMusic);
   let onlineLook = '';
   while (choice.mode === 'server') {
     try {

@@ -102,8 +102,9 @@ export function holdIfBlocked(sys, p, near) {
   if (!stop && p.pass?.moving) {
     const a=sys._obst;
     for (let i=0;i<a.length;i+=4) {
-      if (sys._footIds[i]==null || !sameLevel(p.sy,a[i+3])) continue;
-      if (conflicts(p,a[i],a[i+1],0,a[i],a[i+1],0,1.1,1.1)) { stop=true; break; }
+      const t=sys._targets[i];
+      if (!t || !sameLevel(p.sy,a[i+3])) continue;
+      if (conflicts(p,a[i],a[i+1],t.h,a[i],a[i+1],t.h,t.len,t.wid)) { stop=true; break; }
     }
   }
   if (stop) {

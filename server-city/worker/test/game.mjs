@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SignJWT, exportJWK, generateKeyPair } from 'jose';
-import { startWorker, sleep } from './helpers.js';
+import { localAccounts, startWorker, sleep } from './helpers.js';
 import { diffCars } from '../../../js/coopdiff.js';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -100,6 +100,7 @@ test('two independent game clients with signed test accounts', { timeout: proces
       assert.notEqual(body,original);
       await route.fulfill({response,body});
     });
+    await localAccounts(p, w.base);
     await p.route('**/server-config.js*', r => r.fulfill({ contentType:'text/javascript',body:'export const SERVER_URL='+JSON.stringify(w.base) }));
     await p.route('https://accounts.google.com/gsi/client', r => r.fulfill({ contentType:'text/javascript',
       body:'window.google={accounts:{id:{initialize(o){this.cb=o.callback},renderButton(b){const e=document.createElement("button");e.textContent="Test Google";e.onclick=()=>this.cb({credential:'+JSON.stringify(jwt)+'});b.append(e)}}}}' }));

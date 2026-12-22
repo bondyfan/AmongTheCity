@@ -264,6 +264,23 @@ body:has(#atc-menu:not(.atc-menu-out)) #atc-gear { top: 13px; right: 16px; }
   font-size: 16px; letter-spacing: .3px; margin-bottom: 0; padding: 13px 16px;
 }
 .atc-multi .atc-mp-status { font-size: 12px; text-align: right; margin: 0; }
+.atc-account {
+  display: flex; width: 100%; gap: 12px; align-items: center; padding: 11px 12px; margin: 10px 0 0;
+  text-align: left; font: inherit; color: #fff3e0; cursor: pointer; border-radius: 14px;
+  background: #10152a66; border: 1px solid #ffffff25;
+}
+.atc-account:not(:disabled):hover { background: #ffffff19; }
+.atc-account:focus-visible { outline: 2px solid #ffc27a; outline-offset: 3px; }
+.atc-account > svg { width: 34px; flex: none; padding: 6px; background: #ffffff12; border-radius: 50%; }
+.atc-account.signed > svg { color: #97f1dc; background: #66efcd20; }
+.atc-account strong, .atc-account small { display: block; }
+.atc-account strong { font-size: 15px; }
+.atc-account small { margin-top: 3px; font-size: 12px; line-height: 1.35; color: #dedbe3; }
+.atc-account i { width: 18px; flex: none; margin-left: auto; opacity: .8; }
+.atc-account svg { display: block; }
+@media (max-width: 420px) {
+  .atc-menu-chip { left: 10px; font-size: 10px; letter-spacing: 1px; gap: 5px; padding: 8px; }
+}
 @media (max-width: 480px) {
   .atc-menu-card { padding: 13px; }
   .atc-modes, .atc-resets { gap: 8px; }
@@ -297,7 +314,7 @@ body:has(#atc-menu:not(.atc-menu-out)) #atc-gear { top: 13px; right: 16px; }
   .atc-menu-sub { margin-bottom: 22px; }
   .atc-menu-inner { padding-bottom: 56px; }
 }
-@media (max-height: 730px) {
+@media (max-height: 790px) {
   #atc-menu { overflow-y: auto; touch-action: pan-y; }
   .atc-menu-inner { height: auto; min-height: 100%; padding: 48px 12px 20px; }
   .atc-menu-foot { position: relative; bottom: auto; padding: 0 15px 12px; }

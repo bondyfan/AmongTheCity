@@ -131,10 +131,11 @@ export function lookOf(uid) {
 
 // A pre-split free game can recover its own save or inherit the old v1
 // creator choice. Never copy a new campaign haircut into a different slot.
-export function selectLookSlot(free, saved) {
-  slot = free ? FREE_LOOK_KEY : LOOK_KEY;
+export function selectLookSlot(free, saved, scoped = key => key) {
+  slot = scoped(free ? FREE_LOOK_KEY : LOOK_KEY);
+  if (saved && slot !== (free ? FREE_LOOK_KEY : LOOK_KEY)) return saveMyLook(saved);
   if (loadMyLook()) return;
-  const legacy = free && loadMyLook(LOOK_KEY);
+  const legacy = free && loadMyLook(scoped(LOOK_KEY));
   if (saved) saveMyLook(saved);
   else if (legacy && legacy.startsWith('1-')) saveMyLook(legacy);
 }

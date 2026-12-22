@@ -22,7 +22,7 @@ import { changedHouses, restoreHouses } from './building-changes.js';
 //               js/toasts.js (and js/careertips.js decides when to raise one)
 //
 // EVERYTHING HERE IS THE LOCAL PLAYER'S. Money, the owned car, the
-// stats and the save are never sent to the server and never read from a peer,
+// online stats and the save stay on this device and are never read from a peer,
 // so co-op is the same game with other people in it.
 //
 // THE GAME IS WRITTEN ONLY AT AUTOSAVE POINTS (Frank, 20 Nov 2026: "To se musí
@@ -39,6 +39,7 @@ import * as fuel from './fuel.js';
 import * as wanted from './wanted.js';
 import { PRICE, kc } from './prices.js';
 import { automaticTod, setSoloTime } from './worldclock.js';
+import { soloKey, soloStore } from './account-saves.js';
 import { browserStore, blank, FREE_SAVE_KEY, SAVE_KEY } from './savegame.js';
 import { isPoint, notice, PART_ONE_END } from './autosave.js';
 import { loadMyLook, saveMyLook, lookCodeFor, selectLookSlot, validLook } from './characters/appearance.js';
@@ -115,7 +116,8 @@ export function choose(choice) {
   setPlayRules(choice);
   if (relaxed) wanted.clear();
   // Keep the paid and free economies separate, including across accounts.
-  store = browserStore(regionKey(multiplayerKey() || (freeroam ? FREE_SAVE_KEY : SAVE_KEY)));
+  store = online ? browserStore(regionKey(multiplayerKey()))
+    : soloStore(regionKey(freeroam ? FREE_SAVE_KEY : SAVE_KEY));
   const res = store.load();
   state = res.state;
   const carried = arrival()?.carry?.live;
@@ -134,7 +136,7 @@ export function choose(choice) {
     state.pos = choice.resume && choice.position?.rg === regionId() ? choice.position : null;
     state.onb.done = true;
   }
-  if (!online) selectLookSlot(freeroam, state.look);
+  if (!online) selectLookSlot(freeroam, state.look, soloKey);
   if (freeroam) state.onb.done = true;
   let story = freeroam ? null : storyStart(solo, startPick, state.prologue, res.reason === 'empty');
   if (!story && choice?.campaign && campaignHere()) story = 'bridge';

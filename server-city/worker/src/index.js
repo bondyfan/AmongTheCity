@@ -134,7 +134,7 @@ export default {
         players: worlds.reduce((n, w) => n + (w.players || 0), 0) }));
     }
 
-    const route = /^\/account\/(login|profile|character|logout|join|delete)$/.exec(url.pathname);
+    const route = /^\/account\/(login|profile|save|character|logout|join|delete)$/.exec(url.pathname);
     if (route) {
       if (request.method !== 'POST') return reply('{}', 405);
       if (!allowUpgrade(env, 'account:' + ip)) return reply('{}', 429);

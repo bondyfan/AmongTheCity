@@ -28,9 +28,11 @@ limits, lanes, PING/PONG, leaving, deadlines). The hosts are thin transports:
 - `GET /health` returns the public Google web client ID, aggregate availability
   and `worlds` including per-world capacity, player count and availability.
 - `POST /account/login` verifies a signed Google ID token for a verified Gmail
-  account. The client keeps a 12-hour game session in sessionStorage. Use
-  that bearer session for `profile`, `character`, `join`, `logout` and `delete`
-  under `/account/`. Migration v2 adds a separate SQLite PlayerProfile object
+  account. The browser uses same-origin POSTs under `/account/`. Pages Functions
+  and the Vite middleware exchange a Secure, HttpOnly cookie for the Worker's
+  bearer credential. A profile check renews the 90-day session. A new login
+  replaces it. The private Dev flag is renewed separately, never exposed to peers.
+  Migration v2 adds a separate SQLite PlayerProfile object
   per hashed Google subject. Nickname and avatar are shared across worlds.
   Login and profile return the account's latest position per world. Join
   returns the selected world's position so a city start can ignore it and an
@@ -38,7 +40,12 @@ limits, lanes, PING/PONG, leaving, deadlines). The hosts are thin transports:
   checkpoints changes from accepted player states every 15 seconds and on
   disconnect. Deleting the character clears both positions. No route history
   is retained. The last ground point stays available during flights.
-  Browser saves and bags are scoped to public player ID, region and world.
+  Multiplayer browser saves and bags are scoped to player ID, region and world.
+- Optional sign-in also provides solo campaign and free play saves through
+  `POST /account/save`. The client sends the authenticated uid, slot, previous
+  revision, unique new revision and the checkpoint state (null for reset).
+  Conflicting writes return 409. A failed transfer stays queued locally.
+  Guest saves remain separate. Deleting the account also deletes solo saves.
 - `POST /account/join` requires the chosen world and saved character version.
   It issues a single-use ticket for `/ws?world=relaxed` or `/ws?world=realistic`
   with subprotocols `atc-v2` and the ticket. Redeem within 30 seconds.

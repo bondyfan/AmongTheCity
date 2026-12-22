@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
-import { startWorker, sleep } from '../server-city/worker/test/helpers.js';
+import { localAccounts, startWorker, sleep } from '../server-city/worker/test/helpers.js';
 
 const base = new URL(process.env.VITE_ORIGIN || 'http://127.0.0.1:5180');
 assert.equal(base.hostname, '127.0.0.1');
@@ -55,6 +55,7 @@ test('Rue Varin, three visitors, two consenting players and one bystander', {tim
     });
     // Suppress unrelated dev-server reloads in this test context only.
     await p.routeWebSocket('ws://'+base.host+'/**',()=>{});
+    await localAccounts(p, w.base);
     await p.route('**/server-config.js*',r=>r.fulfill({contentType:'text/javascript',
       body:'export const SERVER_URL='+JSON.stringify(w.base)}));
     await p.addInitScript(({name,session,offset})=>{

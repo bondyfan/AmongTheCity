@@ -243,3 +243,17 @@ export function boot() {
 
 let roomSeq = 0;
 export const roomId = (tag) => `${tag}${++roomSeq}`.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16);
+
+// A browser-side override of server-config.js does not change the Vite
+// middleware. Send these test requests through Pages logic to loopback too.
+export async function localAccounts(page, base) {
+  if (new URL(base).hostname !== '127.0.0.1') throw Error('Expected test Worker');
+  const { accountProxy } = await import('../../account-proxy.js');
+  await page.route('**/account/*', async route => {
+    const req = route.request();
+    const response = await accountProxy(new Request(req.url(), {
+      method:req.method(), headers:await req.allHeaders(), body:req.postDataBuffer(),
+    }), new URL(req.url()).pathname.split('/').pop(), base);
+    await route.fulfill({ status:response.status, headers:Object.fromEntries(response.headers), body:await response.text() });
+  });
+}
