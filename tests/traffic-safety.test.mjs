@@ -23,7 +23,7 @@ function street(width=9, bend=false, crossing=false, cuts=[]) {
   if (bend==='exit') road.p=[[0,100],[0,-11.17],[160,-201.85]];
   const points=[100,...cuts,-500];
   const roads=cuts.length ? points.slice(1).map((z,i)=>({...road,p:[[0,points[i]],[0,z]]})) : [road];
-  if (crossing) roads.push({...road,p:[[-100,0],[500,0]]});
+  if (crossing) roads.push({...road,p:crossing===true ? [[-100,0],[500,0]] : crossing});
   const t=new Traffic({roads,signals:[],onTileLoaded(){}},vehicles);
   let now=100;
   t.clock=()=>now;
@@ -36,7 +36,7 @@ function street(width=9, bend=false, crossing=false, cuts=[]) {
     const startS=(e.fdz>0 ? 500 : 100)-z;
     const route=[{e,base:-startS,turnIn:0,turnOut:0}];
     let len=e.len-startS;
-    for (let i=0;i<cuts.length+Number(crossing);i++) {
+    for (let i=0;i<cuts.length+Number(!!crossing);i++) {
       // The graph builder splits the roads at their common junction.
       // Keep both trips going through it and exercise unsignalled priority.
       const next=e.b.out.find(o=>o.fdx*e.ldx+o.fdz*e.ldz>0.99);
@@ -507,4 +507,22 @@ test('indicate through a wait and a turn off a wide road onto a narrow side road
     assert.ok(turning && side*p.sx>19);
     assert.equal(p.car.blink,0);
   }
+});
+
+test('an inside turn beyond 90 degrees picks up the exit before steering into opposing traffic',()=>{
+  const {put,tick}=street(10.5,false,[[-100,-50],[0,0],[500,250]]);
+  const p=put('octaviaCombi',35,9);
+  const turn=p.edge.b.out.find(e=>e.fdx>0.6);
+  turn.sig=null;
+  p.next=p.route[1].e=turn;
+  p.routeEnd=p.routeM=p.route[1].base+turn.len;
+  p.route[0].turnOut=p.route[1].turnIn=Math.acos(-turn.fdz);
+  for(let i=0;i<320;i++) {
+    tick();
+    if(p.sx>9) {
+      assert.ok(p.edge===turn);
+      assert.ok(p.sz*turn.fdx-p.sx*turn.fdz>p.car.wid/2);
+    }
+  }
+  assert.ok(p.sx>30 && p.car.speed>5);
 });
