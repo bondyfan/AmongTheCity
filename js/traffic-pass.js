@@ -1,6 +1,7 @@
 import { laneAt, laneFoot } from './ailane.js';
 import { sameLevel } from './levelsep.js';
 import { laneSide } from './regions.js';
+import { bodyGap } from './traffic-clearance.js';
 
 const SIDE = laneSide();
 const INDICATE = 1.4, SPEED = 2.8;
@@ -36,51 +37,97 @@ export function approachRoom(sys, obj, p, lat, fwd, reach) {
   return fwd - b.len/2 - long - runUp(b.len);
 }
 
-// Reserve a gently curving stretch through the return, with extra room for the
-// corners of the body while it is angled. Never plan through a junction.
+// The map cuts even a straight main road into short edges at side streets.
+// Follow the driver's actual route until the rear can be back in lane.
+function continuousRoad(sys,p,arc,reach,fx,fz,shift) {
+  const end = arc + reach, lane = p.laneOff*SIDE;
+  if (end > p.routeEnd || p.stops?.some(st=>st.arc>=arc-2 && st.arc<end)) return false;
+  for (let i=p.ri; i<p.route.length; i++) {
+    const {e,base} = p.route[i];
+    if (e.mw || e.road.rb) return false;
+    const line = base + e.sigStop;
+    if (e.sig && line>=arc-1 && line<end+p.body.len/2) return false;
+    if (base+e.len<end+20 && sys._ctlOf(e)) {
+      const stop=base+e.len-(e.ctlBack ?? 0);
+      if (stop>=arc-1 && stop<end+p.body.len/2) return false;
+    }
+    const kerb = sys.kerbOf?.(e.road);
+    const edge = e.road.w/2 - p.body.wid/2 - 0.25;
+    for (const offset of [lane,lane+shift]) {
+      const intrusion = kerb === -e.offSign*Math.sign(offset) ? sys.kerbIntrudes : 0;
+      if (Math.abs(offset)>edge-intrusion) return false;
+    }
+    for (let k=i===p.ri?p.seg:0; k<e.pts.length-1 && base+e.cum[k]<end; k++) {
+      const a=e.pts[k], c=e.pts[k+1], d=e.cum[k+1]-e.cum[k];
+      if ((c[0]-a[0])*fx+(c[1]-a[1])*fz<0.989*d) return false;
+    }
+    if (base+e.len>=end) return true;
+  }
+  return false;
+}
+
 function plan(sys, p, w, side) {
-  const b = p.body, e = p.edge;
-  const fx = -Math.sin(p.sh), fz = -Math.cos(p.sh);
-  const guess = (w.x-p.sx)*fx + (w.z-p.sz)*fz;
+  const b = p.body;
+  const guess = -(w.x-p.sx)*Math.sin(p.sh) - (w.z-p.sz)*Math.cos(p.sh);
   const arc = p.bArc ?? p.sR;
   const point = laneFoot(p.route,p.ri,p.seg,arc+guess,w.x,w.z,p.laneOff,b.r0,{});
+  const {dx:fx,dz:fz}=point;
   const ahead = point.arc-arc;
   const { long, wide } = bounds(w,Math.atan2(-point.dx,-point.dz));
   const shift = (w.z-point.z)*point.dx - (w.x-point.x)*point.dz + side*(b.wid/2 + wide + 0.7);
   const out = ahead - long - b.len/2 - 0.6;
-  if (out < Math.max(5.4,b.len*0.9) || shift*side < 0.3 || Math.abs(shift)>out*0.43) return;
-  const back = ahead + long + b.len/2 + 3;
-  const end = back + out;
-  const reach = end + b.len/2 + 3;
-  if (e.len-p.s < reach || p.routeEnd-p.sR < reach || e.road.rb ||
-      (e.sig && e.sigStop>=p.s-1 && e.sigStop-p.s<reach) ||
-      p.stops?.some(st=>st.arc>=p.sR-2 && st.arc-p.sR<reach)) return;
-  const kerb = sys.kerbOf?.(e.road);
-  const slack = b.wid/2 + 0.25 + Math.abs(shift)*b.len*0.35/out;
-  // The maximum yaw occurs mid-shift. At either end the car is straight.
-  const edge = e.road.w/2 - b.wid/2 - 0.25;
-  const lane = p.laneOff*SIDE;
-  for (const offset of [lane,lane+shift]) {
-    const intrusion = kerb === -e.offSign*Math.sign(offset) ? sys.kerbIntrudes : 0;
-    if (Math.abs(offset)>edge-intrusion) return;
+  const lateral = (p.sz-point.z)*fx-(p.sx-point.x)*fz;
+  const tight = out < Math.max(7.5,b.len*1.1) || Math.abs(shift)>out*0.43;
+  if (shift*side < 0.3 || out<2.5 || (tight && (b.len>5.5 || Math.abs(shift-lateral)>out*0.72))) return;
+  let back = ahead + long + b.len/2 + 3;
+  let end = back + Math.max(7,out);
+  if (!continuousRoad(sys,p,arc,end+b.len/2+3,fx,fz,shift)) {
+    // At a turn just beyond the obstruction, rejoin at walking pace
+    // before steering into the next road.
+    back-=1.5;
+    end=back+Math.max(4.5,b.len);
+    if (!continuousRoad(sys,p,arc,end,fx,fz,shift)) return;
   }
-  for (let k=p.seg; k<e.pts.length-1 && e.cum[k]-p.s<reach; k++) {
-    const a=e.pts[k], c=e.pts[k+1], d=e.cum[k+1]-e.cum[k];
-    if (((c[0]-a[0])*fx+(c[1]-a[1])*fz)<0.989*d) return;
-  }
-  let lo=0, hi=0;
-  for (let d=0; d<=reach; d+=2) {
+  const slack = b.wid/2 + 0.25 + Math.abs(shift)*b.len*0.35/Math.max(6,out);
+  let lo=Infinity, hi=-Infinity;
+  for (let d=0; d<=end; d+=2) {
     laneAt(p.route,p.ri,p.seg,arc+d,p.laneOff,point,b.r0);
     const r=(point.z-p.sz)*fx-(point.x-p.sx)*fz;
     lo=Math.min(lo,r); hi=Math.max(hi,r);
   }
-  return {x:p.sx,z:p.sz,fx,fz,arc,side,shift,out,back,end,id:w.id,hull:w.hull,signal:0,
-    lo:lo+Math.min(0,shift)-slack,hi:hi+Math.max(0,shift)+slack};
+  return {x:p.sx,z:p.sz,fx,fz,arc,side,shift,out,back,end,tight,id:w.id,hull:w.hull,signal:0,
+    lo:Math.min(0,lo+Math.min(0,shift))-slack,hi:Math.max(0,hi+Math.max(0,shift))+slack};
+}
+
+// A kerbside car beside the obstruction can be in the bounding box but
+// well outside the curved path. Check the planned poses only on a hit.
+function parkedInPath(p,m,d,x,z,h,len,wid) {
+  const b=p.body;
+  if (bodyGap(p.sx,p.sz,p.sh,b.len,b.wid,x,z,h,len,wid)<0.25) return true;
+  const pt={};
+  for (let s=d; s<m.end+1; s+=0.75) {
+    laneAt(p.route,p.ri,p.seg,m.arc+s,p.laneOff,pt,b.r0);
+    pt.arc=m.arc+s;
+    passFoot(m,pt);
+    if (bodyGap(pt.x,pt.z,Math.atan2(-pt.dx,-pt.dz),b.len,b.wid,x,z,h,len,wid)<0.6) return true;
+  }
+  return false;
+}
+
+// Oncoming drivers can see a manoeuvre already in progress. Give the
+// passing driver space to rejoin instead of both braking nose to nose.
+export function passYieldGap(p,m) {
+  const x=p.sx-m.x,z=p.sz-m.z;
+  const along=x*m.fx+z*m.fz;
+  if (along<m.end || Math.sin(p.sh)*m.fx+Math.cos(p.sh)*m.fz<0.96) return Infinity;
+  const r=z*m.fx-x*m.fz;
+  if (r+p.body.wid/2<m.lo || r-p.body.wid/2>m.hi) return Infinity;
+  return along-m.end-p.body.len/2-5;
 }
 
 // Project each obstacle onto the proposed corridor, including approaching
 // traffic for the time it will take to get the whole car back into its lane.
-function clear(sys,p,m,d) {
+function clear(sys,p,m,d,indicating=false) {
   const tail = d-p.body.len/2-0.6, nose = m.end+p.body.len/2+1;
   const horizon = (m.end-d)/SPEED + 2 + Math.max(0,INDICATE-m.signal);
   function overlaps(x,z,y,long,wide,v=0) {
@@ -89,26 +136,38 @@ function clear(sys,p,m,d) {
     return u+long>=tail && u-long+Math.min(0,v)*horizon<=nose &&
       r+wide>=m.lo && r-wide<=m.hi && sameLevel(p.sy,y,Math.min(14,Math.abs(u-d)));
   }
-  function vehicle(c,x,z,y,h,speed) {
+  function vehicle(c,x,z,y,h,speed,parked=false) {
     const a=-Math.sin(h)*m.fx-Math.cos(h)*m.fz;
     const b=Math.abs(Math.sin(h)*m.fz-Math.cos(h)*m.fx);
+    // Signal intent while a moving car in the other lane goes by.
+    // Departure still requires the entire corridor to be clear.
+    if (indicating && c.ai?.route && a< -0.8 && speed>1 &&
+        (x-m.x)*m.fx+(z-m.z)*m.fz<24 &&
+        Math.abs((z-p.sz)*m.fx-(x-p.sx)*m.fz)>(p.body.wid+c.wid)/2+0.5) return false;
+    // A distant AI can slow down for a committed pass. Never assume
+    // that a player, parked vehicle or close oncoming driver will yield.
+    if (c.ai?.route && !c.ai.motion && !c.ai.edge.mw && a< -0.96 && !c.ai.pass) {
+      const gap=passYieldGap(c.ai,m);
+      if (gap<Infinity && gap>=(m.moving ? 0 : Math.max(4*speed,speed*speed/8+4))) return false;
+    }
     // Once level with the return taper, leave the opposing lane free.
     // Two parallel cars already abreast need only their actual widths here.
     if (d>=m.back-0.5 && a< -0.99 && ((x-p.sx)*m.fx+(z-p.sz)*m.fz)<(c.len+p.body.len)/2 &&
         m.side*((z-p.sz)*m.fx-(x-p.sx)*m.fz)>(c.wid+b*c.len+p.body.wid)/2+0.18) return false;
     return overlaps(x,z,y,(Math.abs(a)*c.len+b*c.wid)/2,
-      (Math.abs(a)*c.wid+b*c.len)/2+0.4,speed*a);
+      (Math.abs(a)*c.wid+b*c.len)/2+0.4,speed*a) &&
+      (!parked || parkedInPath(p,m,d,x,z,h,c.len,c.wid));
   }
   for (const c of sys.cars) {
     const o=c.ai;
     if (o && o!==p && c!==m.hull && vehicle(c,o.sx,o.sz,o.sy,o.sh,c.speed)) return false;
   }
   for (const c of sys.parkedHulls ?? [])
-    if (c!==m.hull && vehicle(c,c.x,c.z,c.y,c.heading,0)) return false;
+    if (c!==m.hull && vehicle(c,c.x,c.z,c.y,c.heading,0,true)) return false;
   for (let i=0; i<sys._obst.length; i+=4) {
     const t=sys._targets[i], a=sys._obst;
     if (t?.id===m.id) continue;
-    if (t ? vehicle(t,a[i],a[i+1],a[i+3],t.h,t.speed)
+    if (t ? vehicle(t,a[i],a[i+1],a[i+3],t.h,t.speed,!t.speed && !!t.hull.len)
           : overlaps(a[i],a[i+1],a[i+3],a[i+2],1.5)) return false;
   }
   for (const group of [sys.people,sys.walkers]) if (group)
@@ -140,13 +199,12 @@ export function passSpeed(sys,p,index,allowed,dt) {
       w.retry=0.4;
       for (const side of [-SIDE,SIDE]) {
         const candidate=plan(sys,p,w,side);
-        if (candidate && clear(sys,p,candidate,0)) { m=p.pass=candidate; break; }
+        if (candidate && clear(sys,p,candidate,0,true)) { m=p.pass=candidate; break; }
       }
       if (!m) return 0;
-    }
-    if (!clear(sys,p,m,0)) { p.pass=null; return 0; }
+    } else if (!clear(sys,p,m,0,true)) { p.pass=null; return 0; }
     m.signal+=dt;
-    if (m.signal<INDICATE) return 0;
+    if (m.signal<INDICATE || !clear(sys,p,m,0)) return 0;
     m.moving=true;
     p.footWait=null;
   }
@@ -154,7 +212,7 @@ export function passSpeed(sys,p,index,allowed,dt) {
   if (d>=m.end+1) { p.pass=null; return Infinity; }
   m.d=d;
   if (!clear(sys,p,m,d)) return 0;
-  return SPEED;
+  return (m.tight && d<m.out+2) || (m.end-m.back<7 && d>=m.back-2) ? 1.4 : SPEED;
 }
 
 // Shift the existing front-axle reference along a cosine taper. Its tangent
@@ -162,8 +220,11 @@ export function passSpeed(sys,p,index,allowed,dt) {
 export function passFoot(m,ft) {
   const d=ft.arc-m.arc;
   const returning=d>=m.back;
-  const u=Math.max(0,Math.min(1,(returning ? m.end-d : d)/m.out));
-  const k=Math.PI/m.out, a=Math.PI*u;
+  // With little run-up after turning, pre-steer towards the offset
+  // lane at rest. A short cosine would unwind the wheel too early.
+  const span=returning ? m.end-m.back : m.out;
+  const u=m.tight && !returning ? 1 : Math.max(0,Math.min(1,(returning ? m.end-d : d)/span));
+  const k=Math.PI/span, a=Math.PI*u;
   const r=m.shift*0.5*(1-Math.cos(a));
   const slope=m.shift*0.5*k*Math.sin(a)*(returning ? -1 : 1);
   const scale=1/Math.sqrt(1+slope*slope);

@@ -379,7 +379,7 @@ import { horn } from './audio.js';   // safe headless — no-ops without an Audi
 import { worldT } from './worldclock.js';
 import { flatDrag } from './flat-tyres.js';
 import { rememberParts, recallParts, driverLost } from './shot-car.js';
-import { addTarget, approachRoom, passSpeed, passFoot } from './traffic-pass.js';
+import { addTarget, approachRoom, passSpeed, passFoot, passYieldGap } from './traffic-pass.js';
 import { occupied, holdIfBlocked, makeRoom } from './traffic-clearance.js';
 import { SEMI_LEN, SEMI_WID } from './semitrailer.js';
 import { followCar } from './streetroom.js';
@@ -1600,6 +1600,7 @@ export class Traffic {
     this._targetPool = [];
     this._nearCars = [];
     this._byX = [];
+    this._passing = [];
     this._obst = [];                // scratch: things a car must not drive into
     this._sirens = new Set();       // cars whose light bar is currently flashing.
                                     // Kept apart from `patrols` on purpose: a unit
@@ -4121,11 +4122,13 @@ export class Traffic {
     this._ctlBudget = CTL_CHUNKS_PER_STEP;
     const byX = this._byX;
     byX.length = 0;
+    this._passing.length = 0;
     for (const car of this.cars) {
       const p = car.ai;
       if (!p) continue;
       p.px = p.sx; p.pz = p.sz; p.py = p.sy; p.ph = p.sh;
       byX.push(p);
+      if (p.pass?.moving) this._passing.push(p);
     }
     byX.sort((a,b)=>a.px-b.px);
     for (const car of this.cars) {
@@ -4683,6 +4686,15 @@ export class Traffic {
     // …and whether a PHYSICAL hull is in the way, which is a different thing
     // from being held by flow: flow resolves itself, a parked car does not.
     let blocked = false;
+    let passHeld = false;
+    if (!e.mw) for (const o of this._passing) {
+      if (!o.pass || o===p || !sameLevel(p.sy,o.sy)) continue;
+      const gap=passYieldGap(p,o.pass);
+      if (gap<car.speed**2/(2*BRAKE)+4 && gap>=-4) {
+        tgt=Math.min(tgt,Math.sqrt(2*BRAKE*Math.max(0,gap-1)));
+        passHeld=held=blocked=true;
+      }
+    }
     // (a motorway driver reads the road several seconds ahead, not 22 m: at
     // 130 km/h that was 0.6 s and every leader an emergency)
     // Decide who can enter before either nose reaches the box. A stopped
@@ -4733,7 +4745,10 @@ export class Traffic {
           // On very short links the front and back can be in two
           // different junctions. Keep the actual hull guard for these
           // instead of reserving both intersections indefinitely.
-          const inside=distance<other.len/2+2 && Math.min(e.len,o.edge.len)>car.len+other.len+12;
+          // A car waiting for the opposite lane to clear cannot reserve
+          // the junction against the very driver it is waiting for.
+          const waiting=other.speed<0.1 && o.footWait && aligned;
+          const inside=!waiting && distance<other.len/2+2 && Math.min(e.len,o.edge.len)>car.len+other.len+12;
           const committed=inside || (line< -0.8 && other.speed>0.45 && (!leaving || exit<other.len/2+3));
           const first=theirEta<eta-0.1 || (Math.abs(theirEta-eta)<=0.1 && (p.seed>>>0)<(o.seed>>>0));
           if (committed || (approaching && !o.ctlHold && !(o.nwait>0) && first && theirEta<1.6 && other.speed>0.6)) {
@@ -5144,7 +5159,7 @@ export class Traffic {
     // everyone pinned behind a car that is itself waiting for a reason inherits
     // that reason (_sigQ, one frame late — good enough).
     // …and so does standing for somebody on a zebra, or at a give-way line.
-    p.sigQ = sigHeld || yielding || ctlHold === 1 || (leader ? !!leader.sigQ : false);
+    p.sigQ = sigHeld || yielding || ctlHold === 1 || passHeld || !!p.footWait || !!p.pass || !!leader?.sigQ;
     if (held && !p.sigQ && car.speed < desire * HONK_FRAC) p.heldT += dt;
     else p.heldT = 0;
     if (p.heldT > HONK_HELD && car._hornCd <= 0 && this._hornPool >= 1 &&
@@ -5280,7 +5295,7 @@ export class Traffic {
     const g0 = (p.fArc > bArc - 1 && p.fArc < bArc + fa + 6) ? p.fArc : bArc + fa;
     const ft = laneFoot(p.route, p.tI ?? p.ri, p.tSeg ?? 0, g0, ax, az, p.laneOff, b.r0, lanePt, bArc - 1, bArc + fa + 3);
     p.fArc = ft.arc; p.tI = ft.i; p.tSeg = ft.seg;
-    if (p.pass?.moving) passFoot(p.pass,ft);
+    if (p.pass?.moving || p.pass?.tight) passFoot(p.pass,ft);
     const sw = stanley(b, ft, v0);
     // OFF ITS LANE, A CAR CREEPS. A corner tighter than the vehicle can steer
     // (OSM draws some service-road bends at two metres) or the way back from a

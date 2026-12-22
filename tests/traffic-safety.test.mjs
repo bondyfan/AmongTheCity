@@ -12,7 +12,7 @@ const { kindOf } = await import('../js/vehicles.js');
 const { bodyGap } = await import('../js/traffic-clearance.js');
 const { streetFrame, readStreet, followCar } = await import('../js/streetroom.js');
 
-function street(width=9, bend=false, crossing=false) {
+function street(width=9, bend=false, crossing=false, cuts=[]) {
   const vehicles=stubVehicles(), add=vehicles.add;
   vehicles.add=function(kind,...args) {
     const c=add.call(this,kind,...args);
@@ -20,7 +20,9 @@ function street(width=9, bend=false, crossing=false) {
     return c;
   };
   const road={t:'primary',w:width,d:1,v:50,p:bend ? [[0,100],[0,0],[400,0]] : [[0,100],[0,-500]]};
-  const roads=[road];
+  if (bend==='exit') road.p=[[0,100],[0,-11.17],[160,-201.85]];
+  const points=[100,...cuts,-500];
+  const roads=cuts.length ? points.slice(1).map((z,i)=>({...road,p:[[0,points[i]],[0,z]]})) : [road];
   if (crossing) roads.push({...road,p:[[-100,0],[500,0]]});
   const t=new Traffic({roads,signals:[],onTileLoaded(){}},vehicles);
   let now=100;
@@ -31,16 +33,17 @@ function street(width=9, bend=false, crossing=false) {
   t.actors=[];
   const forward=t.edges.find(e=>e.fdz<0);
   function put(kind,z,speed=12,e=forward) {
-    const startS=100-z;
+    const startS=(e.fdz>0 ? 500 : 100)-z;
     const route=[{e,base:-startS,turnIn:0,turnOut:0}];
     let len=e.len-startS;
-    if (crossing) {
+    for (let i=0;i<cuts.length+Number(crossing);i++) {
       // The graph builder splits the roads at their common junction.
       // Keep both trips going through it and exercise unsignalled priority.
       const next=e.b.out.find(o=>o.fdx*e.ldx+o.fdz*e.ldz>0.99);
       e.sig=null;
       route.push({e:next,base:len,turnIn:0,turnOut:0});
       len+=next.len;
+      e=next;
     }
     const p=t._fixed({key:kind+t.cars.size,kind,seed:t.cars.size+1,t0:100,tEnd:300,vK:1,
       route,startS,len,stops:[]});
@@ -332,4 +335,100 @@ test('can finish returning with an opposing car already alongside',()=>{
   let min=Infinity;
   for(let i=0;i<190;i++) {tick();min=Math.min(min,gap(p.car,c));}
   assert.ok(min>0.18 && p.sz< -24 && !p.pass);
+});
+
+// Hradecká at Sportovní, straightened into local coordinates. The middle
+// link is just 22.34 m long. The driver stops on the link before it.
+for (const foot of [true,false]) test('Hradecká queue passes a standing '+(foot?'walker':'car')+' across short links',()=>{
+  const {t,put,tick}=street(9.5,false,false,[11.17,-11.17,-59.19]);
+  const cars=[put('octavia',45),put('fabia',67),put('octaviaCombi',89)];
+  const target=foot ? {...player(),len:1.1,wid:1.1,heading:0} :
+    {x:2.1,z:0,y:0,len:4.7,wid:1.9,heading:0,passId:'car:me',speed:0};
+  t.actors=[target];
+  let horns=0, min=Infinity, stop, signal;
+  const passed=new Set();
+  t.onHonk=()=>horns++;
+  for (let i=0; i<1300 && passed.size<3; i++) {
+    tick();
+    for (const p of cars) {
+      if (passed.has(p)) continue;
+      if (p===cars[0]) {
+        if (p.car.speed<0.05) stop??=i/20;
+        if (p.car.blink<0) signal??=i/20;
+      }
+      min=Math.min(min,gap(p.car,target));
+      if (p.sz< -22 && !p.pass && !p.car.blink && Math.abs(p.sx-2.1)<0.2) passed.add(p);
+    }
+  }
+  assert.ok(signal-stop>=5 && signal-stop<=10);
+  assert.equal(passed.size,3);
+  assert.ok(min>0.25);
+  assert.equal(horns,0);
+});
+
+test('a short link does not hide a narrowing, signal or give-way line',()=>{
+  for (const reason of ['width','red','give']) {
+    const {t,put,tick}=street(9.5,false,false,[11.17,-11.17]);
+    const p=put('octavia',45);
+    const e=p.route[1].e;
+    if (reason==='width') e.road.w=4;
+    if (reason==='red') { e.sig={}; e.sigStop=9; }
+    if (reason==='give') p.edge.ctl=1;
+    t.actors=[player()];
+    for (let i=0;i<440;i++) {
+      tick();
+      assert.ok(!p.car.blink,reason);
+    }
+    assert.ok(p.sz>10 && p.car.speed<0.1);
+  }
+});
+
+test('a car still angled from entering the road has room to steer before the next turn',()=>{
+  const {t,put,tick}=street(9.5,'exit');
+  const p=put('fabia',8.35,0);
+  // Start just past the first junction, 1.74 m left of the lane centre.
+  p.px=p.body.x=p.sx=p.car.x=p.sx-1.74;
+  p.ph=p.body.heading=p.sh=p.car.heading=-0.52;
+  const car={x:2.1,z:0,y:0,len:4.7,wid:1.9,heading:0,speed:0,passId:'me'};
+  t.actors=[car];
+  let min=Infinity,signal;
+  for (let i=0;i<600;i++) {
+    tick();
+    if (p.car.blink<0) signal??=i/20;
+    min=Math.min(min,gap(p.car,car));
+  }
+  assert.ok(signal>=5 && signal<=10);
+  assert.ok(min>0.25 && p.sz< -13 && !p.pass);
+});
+
+test('a car at the kerb beside the player leaves the left side free',()=>{
+  const {t,put,tick}=street(7);
+  const p=put('octavia',45);
+  const parked={x:3.85,z:2,y:0,len:4,wid:1.85,heading:0};
+  t.parkedHulls=[parked];
+  t.actors=[{...player(),x:p.sx}];
+  let min=Infinity;
+  for(let i=0;i<580;i++) {
+    tick();
+    min=Math.min(min,gap(p.car,parked));
+  }
+  assert.ok(min>0.2 && p.sz< -20 && !p.pass);
+});
+
+test('an approaching driver slows for an ongoing pass, then both drive on',()=>{
+  const {t,put,tick}=street(9.5);
+  const p=put('octavia',45);
+  t.actors=[player()];
+  for(let i=0;i<360 && !p.pass?.moving;i++) tick();
+  assert.ok(p.pass?.moving);
+  const other=put('fabia',90,13,t.edges.find(e=>e.fdz>0));
+  let min=Infinity, slowed=false;
+  for (let i=0;i<420;i++) {
+    tick();
+    if (other.car.speed<3) slowed=true;
+    min=Math.min(min,gap(p.car,other.car));
+    if (other.sz>20 && p.sz< -20) break;
+  }
+  assert.ok(slowed && min>0.2);
+  assert.ok(!p.pass && other.sz>20 && p.sz< -20);
 });
