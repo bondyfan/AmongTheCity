@@ -69,13 +69,13 @@ export const AIRLINER = {
   wingTipChord: 1.5,
   sharkletHeight: 2.0, // winglet height above the wingtip
 
-  // the engines: pylons at x = ±5.75, nacelle 4.4 m long and 2.0 m across,
+  // the engines: pylons at x = ±5.75, nacelle 4.4 m long and 2.26 m across,
   // its underside 0.55 m off the ground
   engineX: 5.75,
-  engineY: 1.55,
+  engineY: 1.68,
   engineZ: -2.0,
   nacelleLength: 4.4,
-  nacelleDiameter: 2.0,
+  nacelleDiameter: 2.26,
 
   // the fin: root leading edge at z = 9.5 on the fuselage, swept 35 degrees
   finRootLeadingZ: 9.5,
@@ -250,7 +250,17 @@ export function skinSection(z) {
     const t = Math.min(1, (z - L.tailConeZ) / (L.tailZ - L.tailConeZ));
     yc += L.tailUpsweep * t * t;
   }
-  const b = L.fuselageHalfHeight * Math.sqrt(Math.max(0, a / L.fuselageHalfWidth));
+  // Lower the radome and round the windscreen shoulder. The fourth-root
+  // section of the old nose stayed almost full height up to the last ring.
+  const ratio = a / L.fuselageHalfWidth;
+  const nose = Math.min(1, Math.max(0, (L.noseCylinderZ - z) / (L.noseCylinderZ - L.noseZ)));
+  yc -= .59 * nose * nose;
+  // Taper the underside ahead of the tail cone for rotation clearance,
+  // leaving the passenger cabin crown where it was.
+  const rear = Math.min(1, Math.max(0, (z - 7) / 8));
+  const lift = .62 * rear * rear * (3 - 2 * rear);
+  yc += lift;
+  const b = L.fuselageHalfHeight * (nose ? ratio : Math.sqrt(ratio)) - lift;
   return { a, b, yc };
 }
 
@@ -376,3 +386,11 @@ export function push(lx, lz, r = WALKER_R) {
   if (_s.x === lx && _s.z === lz) return null;
   return { x: _s.x, z: _s.z };
 }
+
+// how far each passenger has his shade down: most up for the take-off (the crew
+// ask for that), a few half, the odd one shut, the same every flight
+export const shadeOf = (row, s) => {
+  if ((row === 14 && s < 0) || (row === 6 && s > 0)) return 0; // the two window views
+  const h = Math.abs(Math.sin(row * 12.9898 + s * 78.233) * 43758.5453) % 1;
+  return h < 0.62 ? 0 : h < 0.88 ? 0.5 : 1;
+};

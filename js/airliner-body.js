@@ -10,13 +10,17 @@
 // swing open. Windows are dark quads laid on the skin just outside it.
 
 import * as THREE from 'three';
-import { AIRLINER as A, DOOR_L1, WINDOW, skinSection, skinHalfWidth } from './airliner-layout.js';
-import { PAINT, tube, boxAt } from './airliner-geom.js';
+import { AIRLINER as A, DOOR_L1, WINDOW, shadeOf, skinSection, skinHalfWidth } from './airliner-layout.js';
+import { PAINT, tube } from './airliner-geom.js';
+import { COAT } from './airliner-finish.js';
 
-// Stations along z: every 0.4 m, plus the door's two edges so the cut is clean.
+const SEGMENTS = 56;
+
+// Concentrate rings at high curvature, including the door edges for a flush cut.
 export const BODY_STATIONS = (() => {
   const zs = [];
-  for (let z = A.noseZ; z < A.tailZ; z += 0.4) zs.push(z);
+  for (let i = 0; i < 21; i++) zs.push(A.noseZ + (A.noseCylinderZ - A.noseZ) * (i / 21) ** 2);
+  for (let z = A.noseCylinderZ; z < A.tailZ; z += z < 7 ? 1 : .4) zs.push(z);
   zs.push(A.tailZ, DOOR_L1.z - DOOR_L1.w / 2, DOOR_L1.z + DOOR_L1.w / 2);
   zs.sort((p, q) => p - q);
   return zs.filter((z, i) => i === 0 || z - zs[i - 1] > 1e-6);
@@ -29,21 +33,13 @@ function skipDoor(zc, xc, yc) {
     yc > DOOR_L1.sill - 0.03 && yc < DOOR_L1.sill + DOOR_L1.h + 0.03;
 }
 
-// Paint by height: white crown, light grey below the window line, a slim navy
-// cheatline at the window bottoms. Evaluated per vertex.
-export function fuselagePaint(x, y) {
-  if (y > 3.64 && y < 3.82) return 0x28a6b0;
-  if (y > 3.87 && y < 4.15) return PAINT.navy;
-  if (y < 2.6) return PAINT.belly;
-  return PAINT.white;
+// The same section and ring spacing close the gap when L1 is latched.
+function shell(zs, skip) {
+  return tube(zs, (z) => ({ xc:0, ...skinSection(z) }), SEGMENTS, skip);
 }
 
-/** The fuselage tube, with the door cut out. Painted by fuselagePaint. */
 export function fuselageGeometry() {
-  return tube(BODY_STATIONS, (z) => {
-    const s = skinSection(z);
-    return { xc: 0, yc: s.yc, a: s.a, b: s.b };
-  }, 40, skipDoor);
+  return shell(BODY_STATIONS, skipDoor);
 }
 
 // A point on the skin at longitudinal z and ellipse angle th (0 = right side,
@@ -75,57 +71,61 @@ function quadGeom(p) {
   return g;
 }
 
-// One passenger window on one side (side = +1 right, -1 left) at row z. The
-// window's corners are placed on the skin's own ellipse, so it lies on the curve.
-function sideWindowAt(z, side, rim = false) {
-  const s = skinSection(z), mid = A.floorY + WINDOW.centreAbove;
-  const w = WINDOW.width * .42 + (rim ? .018 : 0), h = WINDOW.height * .44 + (rim ? .018 : 0);
-  const at = (t, r) => {
-    const y = mid + h * Math.sin(t) * r;
-    const x = (s.a + (rim ? .018 : .027)) * Math.sqrt(1 - ((y - s.yc) / s.b) ** 2);
-    return [side*x, y, z + side * w * Math.cos(t) * r];
+// A rounded rectangle on the skin. Follow each station individually, as the
+// rear windows run into the upsweep. FrontSide keeps the view clear from 14A.
+function windowPane(z, side, rim) {
+  const pos = [], mid = A.floorY + WINDOW.centreAbove;
+  const w = WINDOW.width * .435 + (rim ? .031 : 0);
+  const h = WINDOW.height * .44 + (rim ? .031 : 0);
+  const corner = (i, radius) => {
+    const a = i * Math.PI / 8;
+    const arc = v => Math.sign(v) * Math.pow(Math.abs(v), .66);
+    const y = mid + h * radius * arc(Math.sin(a));
+    const at = z + side * w * radius * arc(Math.cos(a));
+    const s = skinSection(at);
+    const x = s.a * Math.sqrt(1 - ((y - s.yc) / s.b) ** 2);
+    return [side * (x + (rim ? .016 : .029)), y, at];
   };
-  const pos = [];
-  for (let i=0; i<20; i++) {
-    const a = i * Math.PI/10, b = (i+1) * Math.PI/10;
-    pos.push(...at(0,0), ...at(b,1), ...at(a,1));
-  }
+  for (let i = 0; i < 16; i++) pos.push(...corner(0,0), ...corner(i+1,1), ...corner(i,1));
   const g = new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
   g.computeVertexNormals();
   return g;
 }
 
-/** The glass: a window per passenger row on both sides, the cockpit side windows
- *  and the windscreen across the top front of the nose. Poured into `dark`. */
+// Windscreen to sliding windows in continuous (z, angle) coordinates. Both
+// the rubber gasket and the inset glass follow the compound curvature.
+const PANES = [
+  [[-19.69,1.55],[-18.66,.594],[-17.95,.99],[-18.48,1.54]],
+  [[-18.61,.59],[-17.85,.518],[-17.53,.897],[-17.90,.98]],
+  [[-17.81,.508],[-17.12,.483],[-17.29,.818],[-17.49,.89]],
+];
+
 export function addGlass(dark, rowZ) {
-  for (const z of rowZ) {
-    for (const side of [-1,1]) dark.add(sideWindowAt(z, side, true), PAINT.frame);
-    dark.add(sideWindowAt(z, 1), PAINT.glass);
-    dark.add(sideWindowAt(z, -1), PAINT.glass);
-  }
-  // The cockpit glass lies on the most curved part of the airframe: one flat
-  // quad across it sank into the skin in its middle and showed only its edges
-  // (a black bracket on each cheek). So each pane is a small grid of quads that
-  // follows the skin: the two windscreens on the forward slope of the nose, the
-  // sliding side window and the one behind it on each side.
-  const top = Math.PI / 2;
-  const patch = (z0, z1, th0, th1) => {
-    const NZ = 3, NT = 6;
-    for (let i = 0; i < NZ; i++)
-      for (let j = 0; j < NT; j++) {
-        const za = z0 + (z1 - z0) * i / NZ, zb = z0 + (z1 - z0) * (i + 1) / NZ;
-        const ta = th0 + (th1 - th0) * j / NT, tb = th0 + (th1 - th0) * (j + 1) / NT;
-        dark.add(quadGeom([skinPoint(za, ta, 0.035), skinPoint(za, tb, 0.035), skinPoint(zb, tb, 0.035), skinPoint(zb, ta, 0.035)]),
-          PAINT.glass);
+  for (const side of [-1,1]) {
+    for (const [index,z] of rowZ.entries()) {
+      dark.part(windowPane(z,side,true), 0xa8afb4, COAT.metal);
+      const shade = shadeOf(index+1,side);
+      const mid = A.floorY + WINDOW.centreAbove;
+      const tint = (_,y) => shade && y >= mid + (.5-shade)*WINDOW.height ? 0x536273 : PAINT.glass;
+      dark.part(windowPane(z,side,false), tint, COAT.glass);
+    }
+    for (const corners of PANES) {
+      for (const frame of [true,false]) {
+        const at = (u,v) => {
+          if (!frame) { u = .038 + u*.924; v = .066 + v*.868; }
+          const interp = k => (1-v)*((1-u)*corners[0][k]+u*corners[1][k])
+            + v*((1-u)*corners[3][k]+u*corners[2][k]);
+          const theta = interp(1);
+          return skinPoint(interp(0),side===1 ? theta : Math.PI-theta,frame ? .024 : .039);
+        };
+        for (let i = 0; i < 8; i++) for (let j = 0; j < 3; j++) {
+          const u = i/8, v = j/3, a = (i+1)/8, b = (j+1)/3;
+          const g = quadGeom([at(u,v),at(a,v),at(a,b),at(u,b)]);
+          dark.part(g, frame ? 0x1d2b37 : 0x091727, frame ? COAT.metal : COAT.glass);
+        }
       }
-  };
-  patch(-19.2, -18.45, top - 0.62, top - 0.04); // windscreen, right
-  patch(-19.2, -18.45, top + 0.04, top + 0.62); // windscreen, left
-  for (const sg of [1, -1]) {
-    const a = sg > 0 ? 0.32 : Math.PI - 0.92, b = sg > 0 ? 0.92 : Math.PI - 0.32;
-    patch(-18.4, -17.75, a, b);                  // the sliding side window
-    patch(-17.65, -17.15, sg > 0 ? 0.42 : Math.PI - 0.86, sg > 0 ? 0.86 : Math.PI - 0.42); // the one behind it
+    }
   }
 }
 
@@ -133,7 +133,7 @@ export function addGlass(dark, rowZ) {
 export function tailCapGeometry() {
   const s = skinSection(A.tailZ);
   const pos = [];
-  const seg = 40;
+  const seg = SEGMENTS;
   for (let j = 0; j < seg; j++) {
     const t0 = (j / seg) * Math.PI * 2, t1 = ((j + 1) / seg) * Math.PI * 2;
     pos.push(0, s.yc, A.tailZ,
@@ -149,8 +149,8 @@ export function tailCapGeometry() {
 /** The L1 door panel in a frame whose origin is its forward hinge, on the skin's
  *  line, running aft to +z. rotation.y of the mesh swings it out. */
 export function doorGeometry() {
-  const w = DOOR_L1.w, h = DOOR_L1.h;
-  return boxAt(0, DOOR_L1.sill + h / 2, w / 2, 0.06, h, w);
+  const zs = BODY_STATIONS.filter(z => Math.abs(z-DOOR_L1.z) < DOOR_L1.w/2 + .001);
+  return shell(zs, (...args) => !skipDoor(...args)).translate(-DOOR_HINGE.x,0,-DOOR_HINGE.z);
 }
 
 /** Where the door's hinge sits in plane-local metres: just outside the skin. */

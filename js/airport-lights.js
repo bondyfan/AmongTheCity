@@ -11,7 +11,8 @@
 // both). Never THREE.Light objects: changing the light count recompiles every
 // material in the scene.
 //
-// What runs: nothing by day, nothing far from the airport. Within REACH of
+// The glow pass sleeps by day. Near LKPD, one batch of light housings
+// remains visible in daylight too. Within REACH of
 // the runway's middle (the camera, or the airliner flying near it) and from
 // dusk on, the mesh is shown; once a frame the few hundred lights whose
 // colour depends on the eye or the clock are rewritten (the thresholds and
@@ -26,6 +27,7 @@
 // lights itself is turned down by as much as the exposure opens up).
 
 import * as THREE from 'three';
+import { runwayFixtures } from './airport-fixtures.js';
 import { EXPOSURE_DAY } from './sky.js';
 import * as PLAN from './airport-plan.js';
 import { LKPR_PLAN } from './flight-lkpr.js';
@@ -72,6 +74,8 @@ export class AirportLights {
   constructor(scene, { region, mahe = null, sea = null }) {
     this.scene = scene;
     this.sites = sitesOf(region, mahe);
+    this.pardubice = this.sites.find(site => site.id === 'LKPD');
+    this.fixtures = null;
     this.site = null;           // the one whose lights the mesh holds
     this.sea = sea;
     this.mesh = null;
@@ -125,6 +129,16 @@ export class AirportLights {
   update(dt, camera, world, sky, viewH, plane = null) {
     const m = this.mesh;
     if (!m) return;
+    if (this.pardubice) {
+      const { x, z } = this.pardubice.centre;
+      const near = Math.hypot(camera.position.x-x, camera.position.z-z) < 1980;
+      if (near && !this.fixtures) {
+        this.fixtures = runwayFixtures();
+        this.scene.add(this.fixtures.mesh);
+      }
+      if (this.fixtures) this.fixtures.mesh.visible = near;
+      if (near) this.fixtures.ground(world?.terrain);
+    }
     const nightK = sky?.nightK ?? 0;
     let on = (nightK - 0.08) / 0.3;
     on = on < 0 ? 0 : on > 1 ? 1 : on * on * (3 - 2 * on);
@@ -242,6 +256,8 @@ export class AirportLights {
 
   dispose() {
     if (!this.mesh) return;
+    this.fixtures?.dispose();
+    this.fixtures = null;
     this.scene.remove(this.mesh);
     this.mesh.geometry.dispose();
     this.mesh.material.dispose();

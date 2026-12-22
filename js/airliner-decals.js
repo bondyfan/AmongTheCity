@@ -30,16 +30,16 @@ export function makeAtlas() {
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.fillText('OK-ATC', 256, 64);
-  g.font = 'italic 900 90px Arial';
+  g.font = 'italic 900 100px Arial';
   g.fillText('ATC AIR', 256, 199);
   // the wave: three white strokes in the lower-left square (canvas y 256..512)
   g.strokeStyle = '#ffffff';
-  g.lineWidth = 26;
+  g.lineWidth = 22;
   g.lineCap = 'round';
   for (let k = 0; k < 3; k++) {
     g.beginPath();
     for (let x = 30; x <= 226; x += 4) {
-      const y = 360 + k * 62 + 24 * Math.sin(((x - 30) / 196) * Math.PI * 2.5 + k * 0.6);
+      const y = 323 + k * 59 + 20 * Math.sin(((x - 30) / 196) * Math.PI * 2.2);
       if (x === 30) g.moveTo(x, y);
       else g.lineTo(x, y);
     }
@@ -65,7 +65,7 @@ function plane(o, X, Y, w, h, uv, lift = 0.012) {
   const m = new THREE.Matrix4().makeBasis(
     new THREE.Vector3(...X), new THREE.Vector3(...Y), new THREE.Vector3(...n));
   m.setPosition(o[0] + n[0] * lift, o[1] + n[1] * lift, o[2] + n[2] * lift);
-  const g = new THREE.PlaneGeometry(w, h).applyMatrix4(m);
+  const g = new THREE.PlaneGeometry(w, h, 6, 6).applyMatrix4(m);
   const uvs = g.attributes.uv;
   for (let i = 0; i < uvs.count; i++) {
     uvs.setXY(i, uv[0] + uvs.getX(i) * (uv[1] - uv[0]), uv[2] + uvs.getY(i) * (uv[3] - uv[2]));
@@ -78,19 +78,21 @@ export function decalGeometry() {
   const parts = [];
   const TOP = (x) => A.wingRootY + x * Math.tan(A.wingDihedralDeg * Math.PI / 180);
   // registration on the rear fuselage, both sides, reading from outside
-  const yReg = 3.82, zReg = 9.2;
-  parts.push(plane([skinX(zReg, yReg), yReg, zReg], [0, 0, -1], [0, 1, 0], 3.6, 0.5, UV_REG));
-  parts.push(plane([-skinX(zReg, yReg), yReg, zReg], [0, 0, 1], [0, 1, 0], 3.6, 0.5, UV_REG));
-  for(const s of [-1,1]) {
-    const y=3.33, z=-8.65;
-    parts.push(plane([s*skinX(z,y),y,z],[0,0,-s],[0,1,0],5.9,1.08,UV_NAME));
+  for(const side of [-1,1]) {
+    for(const [z,y,w,h,uv] of [[9.27,3.54,3.26,.53,UV_REG],[-8.75,3.28,6.42,1.17,UV_NAME]]) {
+      const g = plane([0,y,z],[0,0,-side],[0,1,0],w,h,uv);
+      const p = g.attributes.position;
+      for(let i=0;i<p.count;i++) p.setX(i,side*(skinX(p.getZ(i),p.getY(i))+.019));
+      g.computeVertexNormals();
+      parts.push(g);
+    }
   }
   // registration under the left wing, reading along the span
-  parts.push(plane([-8.0, TOP(8.0) - 0.3, 3.1], [1, 0, 0], [0, 0, 1], 2.4, 0.4, UV_REG));
+  parts.push(plane([-8.0, TOP(8.0) - 0.367, 3.1], [1, 0, 0], [0, 0, 1], 2.4, 0.4, UV_REG));
   // the wave on the fin, both sides
-  const zF = 13.95, yF = 8.2;
-  parts.push(plane([0.16, yF, zF], [0, 0, -1], [0, 1, 0], 2.0, 2.0, UV_WAVE));
-  parts.push(plane([-0.16, yF, zF], [0, 0, 1], [0, 1, 0], 2.0, 2.0, UV_WAVE));
+  const zF = 13.94, yF = 8.46;
+  parts.push(plane([0.16, yF, zF], [0, 0, -1], [0, 1, 0], 2.73, 2.44, UV_WAVE));
+  parts.push(plane([-0.16, yF, zF], [0, 0, 1], [0, 1, 0], 2.73, 2.44, UV_WAVE));
 
   // merge: non-indexed triangles with position, normal and uv
   const pos = [], nrm = [], uv = [];
@@ -117,7 +119,8 @@ export function decalMaterial(atlas) {
     map: atlas,
     color: atlas ? 0xffffff : PAINT.navy,
     transparent: true,
-    alphaTest: 0.5,
+    alphaTest: 0.04,
+    depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,

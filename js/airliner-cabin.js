@@ -13,7 +13,7 @@
 // cruise without touching the scene's lights.
 
 import * as THREE from 'three';
-import { AIRLINER as A, DOOR_L1, WINDOW, BLOCKS, ROW_Z, skinHalfWidth, skinSection } from './airliner-layout.js';
+import { AIRLINER as A, DOOR_L1, WINDOW, BLOCKS, ROW_Z, shadeOf, skinHalfWidth, skinSection } from './airliner-layout.js';
 import { DOOR_HINGE } from './airliner-body.js';
 import { Bag, boxAt } from './airliner-geom.js';
 import { portTrim, rowSigns, lockers } from './airliner-trim.js';
@@ -85,13 +85,6 @@ function shade(bag, s, z, k) {
   const ym = y1 - Math.max(0.024, WINDOW.height * k);
   bag.add(boxAt(s * (innerHalf(z) - 0.018), (ym + y1) / 2, z, 0.012, y1 - ym, WINDOW.width + 0.02), C.shade);
 }
-// how far each passenger has his shade down: most up for the take-off (the crew
-// ask for that), a few half, the odd one shut, the same every flight
-const shadeOf = (row, s) => {
-  if ((row === 14 && s < 0) || (row === 6 && s > 0)) return 0; // the two window views
-  const h = Math.abs(Math.sin(row * 12.9898 + s * 78.233) * 43758.5453) % 1;
-  return h < 0.62 ? 0 : h < 0.88 ? 0.5 : 1;
-};
 
 // Floor and ceiling in 0.5 m slabs, so each follows the lining's taper in the nose.
 function floorAndCeiling(bag) {

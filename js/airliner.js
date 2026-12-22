@@ -14,27 +14,27 @@
 
 import * as THREE from 'three';
 import { AIRLINER as A, FLAPS, ROW_Z } from './airliner-layout.js';
-import { Bag, PAINT } from './airliner-geom.js';
-import { fuselageGeometry, fuselagePaint, addGlass, tailCapGeometry, doorGeometry, DOOR_HINGE } from './airliner-body.js';
-import { addAirframe, nacelleGeometry } from './airliner-wings.js';
-import { addEngineDark, fanGeometry, fanPosition, addGear } from './airliner-engines.js';
+import { PAINT } from './airliner-geom.js';
+import { Exterior, COAT, exteriorMaterial } from './airliner-finish.js';
+import { fuselageGeometry, addGlass, tailCapGeometry, doorGeometry, DOOR_HINGE } from './airliner-body.js';
+import { addAirframe } from './airliner-wings.js';
+import { addEngine, fanGeometry, fanPosition, addGear, foldGear } from './airliner-engines.js';
 import { decalGeometry, decalMaterial, makeAtlas, makeGlowTexture } from './airliner-decals.js';
 import { buildCabin } from './airliner-cabin.js';
 
 const DOOR_OPEN = 1.45; // rad: the L1 door swings about 83 degrees out
-const GEAR_LIFT = 0.6; // m the gear slides up into the belly as it retracts
-const FAN_MAX = 22; // rad/s at full N1; with 14 blades the spin stays forward at 60 fps
-const LIGHT_N = 9; // lamps: nav red, nav green, tail white, beacon top, beacon belly,
-// strobe left, strobe right, landing left, landing right
+const FAN_MAX = 8; // rad/s at full N1; with 22 blades the spin stays forward at 60 fps
+const LIGHT_N = 10; // lamps: nav red, nav green, tail white, beacon top, beacon belly,
+// strobe left, strobe right, landing left, landing right, nose gear
 
 // Light positions, plane-local. The nav lamps sit at the wingtips, the tail lamp
 // at the end of the cone, the beacons on the crown and the belly, the strobes just
 // outside the nav lamps, the landing lights on the wing roots' leading edges.
 const LIGHT_AT = [
-  [-A.wingHalfSpan, 4.5, 6.0], [A.wingHalfSpan, 4.5, 6.0], [0, 5.0, 16.9],
+  [-17.79, 4.43, 5.53], [17.79, 4.43, 5.53], [0, 5.0, 16.9],
   [0, A.fuselageTopY + 0.15, 1.0], [0, A.fuselageBottomY - 0.1, 1.0],
   [-A.wingHalfSpan, 4.5, 7.2], [A.wingHalfSpan, 4.5, 7.2],
-  [-2.2, 2.45, -2.4], [2.2, 2.45, -2.4],
+  [-2.46, 2.91, -1.5], [2.46, 2.91, -1.5], [0, .946, A.noseGearZ-.225],
 ];
 
 export function makeAirliner() {
@@ -42,38 +42,30 @@ export function makeAirliner() {
   group.rotation.order = 'YXZ';
 
   // ---- the paint: one merged buffer, vertex coloured -----------------------
-  const body = new Bag();
-  body.add(fuselageGeometry(), fuselagePaint);
+  const body = new Exterior();
+  body.part(fuselageGeometry(), PAINT.white, COAT.skin);
   body.add(tailCapGeometry(), PAINT.white);
   const panels = addAirframe(body);
-  for (const side of [-1,1]) body.add(nacelleGeometry(side), (x,y,z) => {
-    const d=z-A.engineZ;
-    if (d < -1.94 || d > 1.84) return PAINT.steel;
-    if (d < -1.64) return PAINT.navy;
-    if (d < -1.44) return 0x32adb6;
-    if (Math.abs(d-.4) < .06 || Math.abs(d+.6)<.06) return 0x8997a2;
-    return PAINT.white;
-  });
+  for (const side of [-1,1]) addEngine(body, side);
   const bodyGeom = body.build();
   // the rest pose of the control surfaces' vertices, and the live array they move in
   const bodyPos = bodyGeom.attributes.position;
   const restPos = Float32Array.from(bodyPos.array);
-  const paintMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const bodyNormal = bodyGeom.attributes.normal;
+  const restNormal = Float32Array.from(bodyNormal.array);
+  const paintMat = exteriorMaterial();
   const bodyMesh = new THREE.Mesh(bodyGeom, paintMat);
   group.add(bodyMesh);
 
   // ---- the dark things: glass, intakes, nozzles, fans -----------------------
-  const dark = new Bag();
+  const dark = new Exterior();
   addGlass(dark, ROW_Z);
-  addEngineDark(dark, 1);
-  addEngineDark(dark, -1);
-  const trimMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  group.add(new THREE.Mesh(dark.build(), trimMat));
+  group.add(new THREE.Mesh(dark.build(), paintMat));
 
   // the fan, built once and shared by both engines; each engine has its own mesh
-  const fanGeom = fanGeometry(new Bag()).build();
+  const fanGeom = fanGeometry(new Exterior()).build();
   const fans = [1, -1].map((side) => {
-    const m = new THREE.Mesh(fanGeom, trimMat);
+    const m = new THREE.Mesh(fanGeom, paintMat);
     const p = fanPosition(side);
     m.position.set(p.x, p.y, p.z);
     m.rotation.order = 'XYZ';
@@ -87,13 +79,15 @@ export function makeAirliner() {
   group.add(decalMesh);
 
   // ---- the gear -------------------------------------------------------------
-  const gearBag = addGear(new Bag());
+  const legs = [];
+  const gearBag = addGear(new Exterior(), legs);
   const gear = new THREE.Mesh(gearBag.build(), paintMat);
   group.add(gear);
+  const fold = foldGear(gear.geometry, legs);
 
   // ---- the L1 door, hinged on its forward edge -------------------------------
-  const doorBag = new Bag();
-  doorBag.add(doorGeometry(), PAINT.white);
+  const doorBag = new Exterior();
+  doorBag.part(doorGeometry(), PAINT.white, COAT.door);
   const door = new THREE.Mesh(doorBag.build(), paintMat);
   door.position.set(DOOR_HINGE.x, DOOR_HINGE.y, DOOR_HINGE.z);
   group.add(door);
@@ -116,6 +110,7 @@ export function makeAirliner() {
   group.add(lamps);
   // A low-flying aircraft needs a shadow on the runway.
   bodyMesh.castShadow = gear.castShadow = door.castShadow = true;
+  bodyMesh.receiveShadow = gear.receiveShadow = door.receiveShadow = true;
 
   // ---- state -----------------------------------------------------------------
   let cabin = null;
@@ -143,9 +138,16 @@ export function makeAirliner() {
         arr[i] = px + rx * c + cx * s + hx * d * oc;
         arr[i + 1] = py + ry * c + cy * s + hy * d * oc;
         arr[i + 2] = pz + rz * c + cz * s + hz * d * oc;
+        const x = restNormal[i], y = restNormal[i+1], z = restNormal[i+2];
+        const dn = hx*x + hy*y + hz*z;
+        bodyNormal.setXYZ(v,
+          x*c + (hy*z-hz*y)*s + hx*dn*oc,
+          y*c + (hz*x-hx*z)*s + hy*dn*oc,
+          z*c + (hx*y-hy*x)*s + hz*dn*oc);
       }
     }
     bodyPos.needsUpdate = true;
+    bodyNormal.needsUpdate = true;
   }
 
   function writeLamps(now, L) {
@@ -172,6 +174,8 @@ export function makeAirliner() {
     const land = L.landing ? 0.9 : 0;
     set(7, land, land * 0.95, land * 0.8);
     set(8, land, land * 0.95, land * 0.8);
+    const taxi = gearK > .995 ? land : 0;
+    set(9,taxi,taxi*.93,taxi*.78);
     lampColAttr.needsUpdate = true;
   }
 
@@ -190,9 +194,11 @@ export function makeAirliner() {
 
     /** The gear: 1 is down and locked, 0 is up and hidden in the belly. */
     setGear(k) {
-      gearK = Math.max(0, Math.min(1, k));
+      const next = Math.max(0, Math.min(1, k));
+      if (next === gearK) return;
+      gearK = next;
       gear.visible = gearK > 0.02;
-      gear.position.y = (1 - gearK) * GEAR_LIFT;
+      if (gear.visible) fold(1-gearK);
     },
 
     /** Flaps and slats: 0 retracted, 1 full. Only writes the buffer on a change. */
