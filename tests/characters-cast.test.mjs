@@ -141,7 +141,8 @@ test('a new campaign opens the creator once; a new game forgets the look', () =>
   const main = src('main.js'), menu = src('menu.js');
   assert.match(main, /if \(opening && !validLook\(loadMyLook\(\)\)\) \{\s*music\.pause\(\);\s*await showCreator\(\);\s*playLoadingMusic\(\);\s*\}/);
   assert.match(main, /wearLook\(myLook\(\)\);/);
-  assert.match(menu, /store\.clear\(\);\s*saveMyLook\(''\);/);
+  assert.match(menu, /store\.clear\(\);\s*saveMyLook\('', soloKey\(LOOK_KEY\)\);/);
+  assert.match(menu, /freeStore\.clear\(\);\s*saveMyLook\('', soloKey\(FREE_LOOK_KEY\)\);/);
 });
 
 test('a fresh player starts male without restricting strangers or changing saved women',()=>{
