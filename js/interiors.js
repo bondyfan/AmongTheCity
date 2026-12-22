@@ -582,7 +582,7 @@ function subdivide(r, seed, salt, minSide, minArea, depth, rooms, walls, h) {
 // a lift strongly prefers a candidate with room for its shaft beside the
 // stair, landing side, so one lobby serves both doors.
 const LIFT_W = 1.9, LIFT_D = 2.1;         // výtah shaft, u × v
-function placeCore(fr, seed, sH, inside, ent, needLift, fixedV) {
+function placeCore(fr, seed, sH, inside, ent, needLift, fixedV, centred = false) {
   const steps = Math.max(6, Math.round(sH / I.stepRise));
   const runL = steps * I.stepGo;
   const W = I.coreW;
@@ -595,6 +595,8 @@ function placeCore(fr, seed, sH, inside, ent, needLift, fixedV) {
   const uLo = -fr.hu + 0.55, uHi = fr.hu - 0.55 - runL, uMid = -runL / 2;
   const uCand = mid ? [uMid, uLo, uHi] : [uLo, uMid, uHi];
   for (let k = 1; k <= 7; k++) uCand.push(uLo + (k / 8) * (uHi - uLo));
+
+  if (centred) uCand.unshift(ent.u - runL / 2);
 
   // v: hug a long wall (a stairwell is a wall thing), else straddle the centre
   const vSide = rnd(seed, 91) < 0.5 ? -1 : 1;
@@ -1169,7 +1171,16 @@ export function buildingPlan(f, roads, neighbours, ground = 0) {
       v: (e.x - fr.cx) * fr.vx + (e.z - fr.cz) * fr.vz,
     } : null;
     // Keep the residential stair and lift in the deep rear wing at no. 98.
-    plan.core = placeCore(fr, f._id, sH, inside, entUV,
+    // The street-side lift here used to overlap the entrance by 1.7 m.
+    // Put the landing across the transverse hall, facing the street.
+    const rear = f._id === 141562714 && use === 'flats' && e?.i === 8 &&
+      Math.abs(fr.hv - 5.183) < .02 && Math.abs(sH - 3.275) < .02;
+    if (rear) {
+      plan.core = placeCore(fr, f._id, sH, inside, entUV, true, -fr.hv + .5, true);
+      const shaft = plan.core?.shaft;
+      plan.arcade = !!shaft && Math.abs((shaft.u0 + shaft.u1) / 2 - entUV.u) < .01;
+    }
+    plan.core ??= placeCore(fr, f._id, sH, inside, entUV,
       use === 'flats' && storeys >= 4, plan.epee ? -4.25 : undefined);
     if (plan.core) plan.lift = plan.core.lift ?? null;
     else {
@@ -1220,13 +1231,17 @@ export function buildingPlan(f, roads, neighbours, ground = 0) {
         doorOnV1 ? [gapAt(rw(s), 0.5, 1.2)] : [], 'core'));
       floor.walls.push(wall(s.u0, s.v0, s.u0, s.v1, wallH, [], 'core'));
       floor.walls.push(wall(s.u1, s.v0, s.u1, s.v1, wallH, [], 'core'));
-      floor.rails.push(run);                  // guard the stair well
+      if (fi === 0 && plan.arcade) {
+        const opening = floor.walls.at(-3);
+        opening.gaps = [gapAt(rw(s), .5, 4.62)];
+        opening.lintel = 2.54;
+      } else floor.rails.push(run);                  // guard the stair well
       if (fi < storeys - 1) {
         // alternate the climb direction per level: the top of one flight is
         // the bottom of the next, so the shaft reads as one continuous
         // switchback instead of a stack of unrelated ramps
         floor.stair = { rect: run, steps: plan.core.steps, dir: fi % 2 === 0 ? 1 : -1,
-          axis: 'u', y0: floor.y, y1: floor.y + sH };
+          axis: 'u', y0: floor.y, y1: plan.arcade ? plan.floors[fi+1].y : floor.y + sH };
       }
     }
   }

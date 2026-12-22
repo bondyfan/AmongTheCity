@@ -128,7 +128,7 @@ export function lights(root,p,H) {
     const m=new T.MeshBasicMaterial({color,transparent:true,opacity:.09,blending:T.AdditiveBlending,depthWrite:false});
     m.onBeforeCompile=shader=>{
       shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
-        diffuseColor.a*=.15+.85*pow(vUv.y,1.45);
+        diffuseColor.a*=.15+.85*pow(clamp(vUv.y,0.,1.),1.45);
         #include <opaque_fragment>`);
     };
     m.defines={USE_UV:1};

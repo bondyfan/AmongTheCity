@@ -1,12 +1,12 @@
 // ---- streetlife.js: the small life of a street, in one place ------------------
 // Birds (js/birds.js), the dogs people walk (js/dogs.js) and the prams they
-// push (js/pedpropdraw.js). main.js builds this once, next to the crowd, and
+// push (js/street-life-prams.js). main.js builds this once, next to the crowd, and
 // calls update() once a frame after the crowd has moved; that is the whole
 // wiring. The bag in a hand and the phone at an ear need none: they are part
 // of the walker's own mesh (js/bodyextras.js).
 //
-// WHAT IT COSTS: four draw calls in all (birds, dogs, leads, prams), whatever
-// the number of animals, and a few hundredths of a millisecond of script.
+// Birds, dogs, leads, prams and their spinning wheels each use one batch.
+// In rain, fabric and handles add two more batches.
 //
 // SHARED / LOCAL, for co-op:
 //   shared  where flocks live and which birds they are; the flocks passing
@@ -17,9 +17,10 @@
 // `__atc.life.birds.enabled = false` (and .dogs, .prams) switches a part off
 // in a running game, for an A/B of the frame time.
 
+import { StreetCrowd } from './street-life.js';
 import { Birds } from './birds.js';
 import { Dogs } from './dogs.js';
-import { Prams } from './pedpropdraw.js';
+import { StreetPrams } from './street-life-prams.js';
 import { signPerches } from './meshes.js';
 import { tod, worldT } from './worldclock.js';
 
@@ -27,6 +28,7 @@ export class StreetLife {
   /** @param o { city, world, peds } */
   constructor(scene, { city, world, peds }) {
     this.peds = peds;
+    this.crowd = new StreetCrowd(scene, world);
     const signs = new Map();           // chunk key -> its sign tops, worked out once
     this.birds = new Birds(scene, {
       city, world, sites: peds?.sites ?? null,
@@ -43,7 +45,7 @@ export class StreetLife {
     });
     // a dog stands on what its owner walks on
     this.dogs = new Dogs(scene, { groundY: (x, z) => (peds?.terrain ? peds.terrain.heightAt(x, z) : 0) });
-    this.prams = new Prams(scene);
+    this.prams = new StreetPrams(scene, world);
     this._threat = { x: 0, z: 0, speed: 0, inCar: false, cars: null, car: null, peds: null };
     this._lx = NaN; this._lz = 0;
     // a new tile can move a sign's kerb: let its chunks be worked out again
@@ -73,7 +75,8 @@ export class StreetLife {
     this.birds.update(dt, focus, view, th);
     this.dogs.update(dt, list, focus);
     this.prams.update(list);
+    this.crowd.update(dt, focus, list);
   }
 
-  dispose() { this.birds.dispose(); this.dogs.dispose(); this.prams.dispose(); }
+  dispose() { this.birds.dispose(); this.dogs.dispose(); this.prams.dispose(); this.crowd.dispose(); }
 }

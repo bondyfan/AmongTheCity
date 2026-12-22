@@ -1,3 +1,4 @@
+import { dressArcade } from './tenement-hall.js';
 import { frontageAccess } from './front-access.js';
 import { streamCafe } from './epee/index.js';
 import { EPEE_ID } from './epee/site.js';
@@ -466,6 +467,7 @@ export class Interiors {
     // building IS, never what it looks like. The facade quads in the chunk mesh
     // step aside for as long as this model exists.
     m.addShell();
+    if (plan.arcade && m.alive) m.arcade = dressArcade(m);
     this.windows.restore(m);
     // ---- only hide what you actually replaced -----------------------------
     // addShell sets `shelled` whether or not it produced anything, and
@@ -752,7 +754,7 @@ export class Interiors {
   supportY(x, z, maxY) {
     let best = -Infinity;
     for (const m of this.models.values()) {
-      if (bbDist(m.bb, x, z) > 1) continue;
+      if (bbDist(m.bb, x, z) > (m.plan.arcade ? 4.4 : 1)) continue;
       const y = m.supportY(x, z, maxY);
       if (y > best) best = y;
     }

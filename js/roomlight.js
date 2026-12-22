@@ -65,6 +65,9 @@ export function localLight(mat) {
   mat.customProgramCacheKey=()=>key+'-room-field-v1';
   mat.onBeforeCompile=function(sh,renderer) {
     old.call(this,sh,renderer);
+    // A cached facade material may already carry this hook through a copy.
+    // Install the declarations and the call only once per shader source.
+    if (sh.fragmentShader.includes('void shadeFlat(')) return;
     Object.assign(sh.uniforms,U);
     sh.fragmentShader=sh.fragmentShader.replace('void main() {',pars+'\nvoid main() {')
       .replace('#include <opaque_fragment>',`

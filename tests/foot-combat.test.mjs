@@ -219,3 +219,36 @@ test('dev selection waits for foot controls and never treats the settings click 
   frame(true, false);
   assert.equal(a.slot, 0);
 });
+
+test('Scoped long guns rise to the face, preserving the unscoped grip and stance', async t=>{
+  const {makeCitizen}=await import('../js/citizen.js');
+  const {Hands}=await import('../js/handguns.js');
+  const body=makeCitizen({uid:'probe-m',archetype:'m30'}),hands=new Hands();
+  t.after(()=>{hands.dispose();body.dispose();});
+  function grip(slot,zoom){
+    hands.restore();
+    hands.pose({_cit:body},{slot,gun:ARMS[slot],kick:0,zoom,draw:0,reloadPhase:0},0);
+    body.group.updateMatrixWorld(true);
+    const {root}=hands.current;
+    return root.getWorldPosition(root.position.clone());
+  }
+  for(const slot of [3,4]){
+    const low=grip(slot,0), half=grip(slot,.5), eye=grip(slot,1);
+    assert.ok(eye.y>half.y&&half.y>low.y);
+    assert.ok(eye.x<half.x&&half.x<low.x);
+    assert.ok(eye.z>half.z&&half.z>low.z);
+    assert.ok(low.distanceTo(grip(5,0))<1e-6);
+  }
+  for(const slot of [1,5])assert.ok(Math.abs(grip(slot,1).x-grip(slot,0).x)<1e-6);
+});
+
+test('the local casing stays outside the scope while the tracer and muzzle flash remain', async () => {
+  const { Scene, Vector3 } = await import('three');
+  const { ShotFx } = await import('../js/shot-fx.js');
+  const effects = new ShotFx(new Scene());
+  const start = new Vector3(0,1.4,-1), end = new Vector3(0,1,-62);
+  effects.fire(start,end,true,0,true);
+  assert.deepEqual(effects.pool.map(r=>r.ttl),[.065,.065]);
+  effects.fire(start,end,true,0);
+  assert.deepEqual(effects.pool.slice(2).map(r=>r.ttl),[.065,.065,.46]);
+});

@@ -44,7 +44,7 @@ import { region } from './regions.js';
 // under a sun nearly overhead, js/regions.js)
 const SUN = region().sun;
 const TROPICAL = region().id === 'mahe';
-const LAGOON_SKY = TROPICAL ? { zenith: new THREE.Color(0x278ed0), horizon: new THREE.Color(0xbde2ef) } : null;
+const LAGOON_SKY = TROPICAL ? { zenith: new THREE.Color(0x0263db), horizon: new THREE.Color(0x4ab6f6) } : null;
 const SUNRISE = SUN.rise, SUNSET = SUN.set, SUN_PEAK = SUN.peak; // hours, hours, degrees
 // How far under the horizon the sun stands at solar midnight. The night half
 // of the path used to mirror the day half (75 degrees down), and since the
@@ -198,8 +198,8 @@ const FOG_DAY_FAR = 900, FOG_NIGHT_FAR = 640;
 // the wall: on the D11 at noon 3 % haze at 2 km, a third at 4 km, the wall
 // from 3.6 to 5.5 km over the far land. At fogOpen 0 every number below is
 // exactly what it always was (tests/sky-light.test.mjs).
-const OPEN_DAY_FAR = 5500, OPEN_NIGHT_FAR = 3600;
-const OPEN_DAY_VIS = 6000, OPEN_NIGHT_VIS = 3800;
+const OPEN_DAY_FAR = TROPICAL ? 8600 : 5500, OPEN_NIGHT_FAR = 3600;
+const OPEN_DAY_VIS = TROPICAL ? 10900 : 6000, OPEN_NIGHT_VIS = 3800;
 
 // ---- the shadow box ----
 // Half-width of the ortho shadow frustum, by map size, so a texel stays near
@@ -315,7 +315,7 @@ const SKY_FRAG = /* glsl */`
     // taken here, outside every branch: a derivative inside one is undefined
     float px = length(fwidth(dir));
     float h = clamp(dir.y, -1.0, 1.0);
-    float t = pow(1.0 - max(h, 0.0), 1.8);
+    float t = pow(1.0 - max(h, 0.0), ${TROPICAL ? "3.8" : "1.8"});
     // Below the horizon the dome is simply the horizon colour. It is only ever
     // seen past the edge of the streamed world, and the fog there IS this
     // colour, so the ground runs out into it without a line.
@@ -352,7 +352,7 @@ const SKY_FRAG = /* glsl */`
       air = mix(air * (1.22 + .18*sunDot), air * vec3(.51,.81,1.14), clear);
       air *= mix(vec3(1.),uSunColor,.46*sunDot*(1.-clear));
       float k = smoothstep(.01,.15,h)*uMiruSky*uDay*(1.-uStorm*.90);
-      col = mix(col, air + .028*uHorizon, k*.79);
+      col = mix(col, air + .028*uHorizon, k*${TROPICAL ? ".20" : ".79"});
       // Integrate density in four altitude slices of a drifting lower bank.
       // The sun-facing edge is thinner and warmer than the shaded base.
       if (h>.045 && uStorm>.04) {
@@ -600,7 +600,7 @@ export function updateSky(sky, tod, camera, scene, groundY = camera.position.y -
   // the ~4° around it, like the disc sinking in: it must still rake warm light
   // down the streets AT sunset, not switch off a degree early
   const above = Math.max(0, Math.min(1, (sunElev + 2) / 4));
-  const sunI = (ab ? (TROPICAL ? 2.4 : LIGHT.sunI) : OLD.sunI) * (1 - 0.94 * nightK) * above * Math.max(0, 1 - cloud * 1.04 - .09 * snow);
+  const sunI = (ab ? (TROPICAL ? 3.08 : LIGHT.sunI) : OLD.sunI) * (1 - 0.94 * nightK) * above * Math.max(0, 1 - cloud * 1.04 - .09 * snow);
   // GOLDEN HOUR, driven purely by how low the sun hangs: neutral warm-white
   // high up, deepening through amber to sunset orange at the horizon. Not
   // gated by nightK: that would cancel the warmth exactly when the sun sits
@@ -662,6 +662,15 @@ export function updateSky(sky, tod, camera, scene, groundY = camera.position.y -
   const daySky = LAGOON_SKY ?? (ab ? DAY_SKY : OLD.day), nightSky = ab ? NIGHT_SKY : OLD.night;
   _horC.copy(daySky.horizon).lerp(WINTER_AIR, snow).lerp(STORM, .56 * cloud).lerp(SUNSET_FOG, glowK * 0.75).lerp(nightSky.horizon, nightK);
   _zenC.copy(daySky.zenith).lerp(WINTER_BLUE, snow).lerp(STORM, cloud).lerp(SUNSET_SKY, glowK * 0.62).lerp(nightSky.zenith, nightK);
+  const oldTown = 1 - smooth01((Math.hypot(camera.position.x + 95620, camera.position.z + 6180) - 138) / 180);
+  if (oldTown > 0) {
+    const twilight = nightK * oldTown;
+    hemi.intensity *= 1 + .82 * twilight;
+    _horC.r *= 1 + .13 * twilight;
+    _horC.g *= 1 + .48 * twilight;
+    _horC.b *= 1 + 1.22 * twilight;
+    _zenC.b *= 1 + .72 * twilight;
+  }
   if (!scene.fog) scene.fog = new THREE.Fog(0, 600, FOG_DAY_FAR);
   // The stock uniform is still fed: a material that never heard of
   // heightfog.js falls back to it, and main.js reads it for the apron.

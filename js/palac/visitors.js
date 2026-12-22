@@ -109,7 +109,10 @@ export class Visitors {
   create(s,scene) {
     const seed=s.seed+(s.generation||0);
     const prop=seed%9<3?'bag':seed%9===4?'phone':null;
-    const c=makeCitizen({seed,archetype:archetypeAt(seed*.618034%1).key,prop,propTint:bags[seed%bags.length]});
+    const staff=s.route.key.startsWith('dispensary');
+    const c=makeCitizen(staff
+      ? {seed,archetype:'f30',avatar:s.route.key==='dispensary0'?'mf01':'f05',jacket:0xf9fafb,indoors:true}
+      : {seed,archetype:archetypeAt(seed*.618034%1).key,prop,propTint:bags[seed%bags.length]});
     c.group.scale.setScalar(PLAYER_SCALE);
     scene.add(c.group);
     const p=venueActor(scene,c,s.floor,this.world);
@@ -151,7 +154,8 @@ export class Visitors {
       s.rank=dist+floorGap*430-(citizen?80:0);
       s.speed=prev!=null && dt>0?Math.min(4.5,Math.abs(s.arc-prev)/dt):s.route.speed;
       const sign=prev!=null && s.arc<prev?-1:1;
-      if(s.speed>.03||!citizen){s.du=sign*s.leg.du;s.dv=sign*s.leg.dv;}
+      if(s.speed<=.03 && s.leg.face)[s.du,s.dv]=s.leg.face;
+      else if(s.speed>.03||!citizen){s.du=sign*s.leg.du;s.dv=sign*s.leg.dv;}
       visible.push(s);
     }
     visible.sort((a,b)=>a.rank-b.rank);

@@ -51,6 +51,7 @@ import { worldT } from './worldclock.js';
 import { hourAt, isWeekend, crowdK } from './dayrhythm.js';
 import { hash32, rnd01, RoadIndex } from './crowdsites.js';
 import { nightKOf } from './sky.js';
+import { rideOrigins, pickOrigins } from './street-life-cycling.js';
 import { CycleNet } from './cyclenet.js';
 import { planAt, planPose } from './cycleplan.js';
 import { BikeFleet } from './bikefleet.js';
@@ -142,7 +143,7 @@ export class Cyclists {
   _ingest(roads) {
     if (!roads) return;
     if (this._ownDrive) for (const r of roads) if (r.d && r.p && r.p.length > 1 && !this._drv.has(r)) { this._drv.add(r); this.drive.add(r); }
-    for (const w of this.net.add(roads)) {
+    for (const w of rideOrigins(this.net, roads)) {
       const ci = Math.floor(w.mx / PCELL), cj = Math.floor(w.mz / PCELL), key = ci + ',' + cj;
       let c = this._cells.get(key);
       if (!c) { this._cells.set(key, c = { ci, cj, ways: [], len: 0, sorted: null, keys: null }); this._order = null; }
@@ -170,10 +171,7 @@ export class Cyclists {
   // differed in the last bit. Where that bit decided between seven slots and
   // eight, one of them had a rider the other did not.
   _sort(c) {
-    c.sorted = c.ways.slice().sort(cmpWay);
-    let len = 0;
-    for (const w of c.sorted) len += w.len;
-    c.len = len;
+    pickOrigins(c, cmpWay, MPW);
   }
 
   // Mint one rider's whole trip from hash32(cell, slot, generation) (js/cyclistmint.js).

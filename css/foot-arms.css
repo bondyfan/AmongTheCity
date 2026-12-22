@@ -34,32 +34,40 @@
 #foot-sight:not(.contact) i { background: white; }
 #foot-feedback { transform: translate(-50%,34px); font: 680 12px system-ui; letter-spacing: .035em; white-space: nowrap; }
 #foot-scope {
-  position: absolute; inset: 0; overflow: hidden; pointer-events: none;
-  background: radial-gradient(circle closest-side,transparent 58%,#10202812 75%,#060b1360 87%,#02070c 93%);
+  position:absolute; inset:0; overflow:hidden; pointer-events:none;
+  background:radial-gradient(circle closest-side,transparent 46%,#0d1d2c12 68%,#08223038 80%,#091727a0 87%,#02070c 90%);
 }
 #foot-scope div {
   position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:90vmin; height:90vmin;
-  border-radius:50%; box-shadow:0 0 0 .45vmin #23303a,0 0 0 120vmax #03080c,inset 0 0 1.7vmin 1.2vmin #000b;
+  border-radius:50%;
+  box-shadow:inset 0 0 1.48vmin .83vmin #000b,
+    0 0 0 .185vmin #131c22,0 0 0 .556vmin #03070a,0 0 0 .741vmin #2c3439,
+    0 0 0 1.204vmin #10141a,0 0 0 1.296vmin #1a2328,0 0 0 2.13vmin #090e12,
+    0 0 0 2.315vmin #171e22,0 0 0 120vmax #030609;
 }
 #foot-scope i {
-  position:absolute; left:50%; bottom:50%; width:1px; height:49%; transform-origin:50% 100%;
+  position:absolute; left:50%; bottom:50%; width:max(1px,.185vmin); height:49%; transform-origin:50% 100%;
   transform:translateX(-50%) rotate(var(--angle,0deg));
   background:linear-gradient(to top,transparent 1%,#0d1318 1.1%);
-  box-shadow:1px 0 #fff3;
+  box-shadow:1px 0 #ffffff35;
 }
 #foot-scope i::before, #foot-scope i::after {
-  content:""; position:absolute; left:50%; transform:translateX(-50%); width:5px; height:62%; background:#0b0f14;
+  content:""; position:absolute; left:50%; transform:translateX(-50%); width:max(3px,.556vmin); height:62%; background:#0b0f14;
+}
+#foot-scope i::before {
+  clip-path:polygon(0 0,100% 0,100% 96%,63% 100%,37% 100%,0 96%);
 }
 #foot-scope i::after {
-  width:9px; top:65%; height:30%;
-  background:repeating-linear-gradient(transparent 0 calc(20% - 1.5px),#14191c calc(20% - 1.5px) 20%);
+  width:max(7px,1.389vmin); top:64%; height:33%;
+  background:repeating-linear-gradient(transparent 0 calc(16.6667% - max(1px,.185vmin)),#090e11 calc(16.6667% - max(1px,.185vmin)) 16.6667%);
 }
 #foot-scope i:nth-child(2) { --angle:90deg; }
 #foot-scope i:nth-child(3) { --angle:180deg; }
 #foot-scope i:nth-child(4) { --angle:270deg; }
 #foot-scope div::after {
   content:""; position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
-  width:4px; height:4px; background:#ff4d25; border-radius:50%; box-shadow:0 0 4px #a00;
+  width:max(3px,.556vmin); height:max(3px,.556vmin); background:#ff4d25; border-radius:50%;
+  box-shadow:0 0 2px 1px #701208,0 0 7px #fb4119;
 }
 #foot-scope span {
   position:absolute; right:22%; bottom:22%; font:600 clamp(10px,1.3vmin,16px) system-ui;

@@ -187,8 +187,8 @@ const SEA_FRAG = /* glsl */`
       float light = grain(bed*.19+vec2(.012,.017)*t+chop.rg*.075);
       bottom *= .87+.35*smoothstep(.35,.52,light)*(1.-smoothstep(.53,.69,light));
     }
-    vec3 deep = vec3(.003,.032,.082);
-    vec3 volume = mix(deep,vec3(.014,.34,.335),exp(-vec3(.32,.213,.13)*path));
+    vec3 deep = vec3(.002,.063,.197);
+    vec3 volume = mix(deep,vec3(.003,.62,.62),exp(-vec3(.32,.154,.095)*path));
     vec3 col = mix(volume,bottom,exp(-vec3(1.48,.46,.39)*path));
     #ifdef ATLANTIC
       // Tea-coloured shallow marshes, grey-green surf and a blue shelf.
@@ -199,7 +199,11 @@ const SEA_FRAG = /* glsl */`
     float facing = clamp(dot(eye,n),0.,1.);
     float fresnel = .022+.978*pow(1.-facing,5.);
     vec3 mirror = reflection(vWorld,eye,n,0.);
-    col = mix(col,mirror,min(.85,fresnel+.027));
+    #ifdef ATLANTIC
+      col = mix(col,mirror,min(.85,fresnel+.027));
+    #else
+      col = mix(col,mirror,min(.46,fresnel*.43+.015));
+    #endif
     col += sparkle(n,eye,pixel);
 
     // Coral heads sit in relatively quiet water. Only the exposed rim
@@ -224,7 +228,11 @@ const SEA_FRAG = /* glsl */`
     foam += contact.z;
     foam += smoothstep(.5,1.,chop.b)*smoothstep(1.04,1.7,uWind)*(1.-shoal)*.48;
     col = mix(col,vec3(.87,.94,.96)*(.027+.96*day)*(1.-.38*uCloud),min(.94,foam));
-    if (depth <= .001) discard;
+    if(depth<=.001) discard;
+    #ifndef ATLANTIC
+    float rim = (1.-smoothstep(.15,.55,depth)) * smoothstep(80.,290.,length(cameraPosition-vWorld));
+    col=mix(col,vec3(1.,.951,.793)*(.02+.98*day),rim*.89);
+    #endif
     gl_FragColor = vec4(col,1.);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>

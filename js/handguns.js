@@ -108,12 +108,16 @@ export class Hands {
     j.chest.rotation.y *= .15;
     gripQ.setFromEuler(tilt.set(angle,0,dip*.52,'YXZ'));
     const scale = (body.headTop ?? 1.77)/1.77;
-    const depth = (long ? .26 : .44)*scale-dip*.09-recoil*.04;
-    const x = long ? .14 : .088;
+    // Bring a telescopic sight up to the face with both wrists. Keep
+    // the same support spacing as the stock seats against the shoulder.
+    const cheek = weapon.gun.scope && long ? weapon.zoom*(1-dip) : 0;
+    const raise = .068*cheek*scale;
+    const depth = (long ? .26-.037*cheek : .44)*scale-dip*.09-recoil*.04;
+    const x = long ? .14-.055*cheek : .088;
     tilt.set(angle,0,0);
-    target.set(x,.04,-depth).applyEuler(tilt);
+    target.set(x,.04+raise,-depth).applyEuler(tilt);
     reach(j.armR,j.elbowR,1,target,handQ.multiplyQuaternions(gripQ,this.right));
-    target.set(x-.058-dip*.05,(long ? .026 : .013)-dip*.23,-depth-(long ? Math.min(.205,model.grip-.07) : .034)).applyEuler(tilt);
+    target.set(x-.058-dip*.05,(long ? .026+raise : .013)-dip*.23,-depth-(long ? Math.min(.205,model.grip-.07) : .034)).applyEuler(tilt);
     reach(j.armL,j.elbowL,-1,target,handQ.multiplyQuaternions(gripQ,this.left));
     if (this.current !== model) { this.hide(); this.current = model; }
     const {root} = model;

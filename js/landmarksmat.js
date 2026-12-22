@@ -143,6 +143,10 @@ export function landmarkMaterial() {
             vec3 t = lmBond(sp, vec2(0.86, 0.43), 0.012);
             m = mix(0.97, mix(0.8, 0.9 + 0.18 * t.x, t.y), t.z);
             m *= 0.94 + 0.12 * lmNoise(sp * 1.7);
+            if (distance(vLmP.xz,vec2(-95681.,-6155.)) < 45.) {
+              m *= mix(.96,mix(.62,.81+.49*t.x,t.y),t.z)
+                * (.76+.45*lmNoise(sp*3.1)) * (.72+.59*lmNoise(sp*.53));
+            }
           } else if (kind == 4.0) {                // patinated copper sheet
             float seam = abs(fract(sp.x / 0.62) - 0.5);
             float fw = fwidth(sp.x / 0.62);
@@ -234,6 +238,21 @@ export function landmarkMaterial() {
           // a lit room: the bars stand dark against it
           lmEmit = diffuseColor.rgb * vec3(1.0, 0.86, 0.62) * wash
             + vec3(1.0, 0.74, 0.42) * (vLmK.y * uNight.y * on * (1.0 - 0.85 * lmBar));
+          if (distance(vLmP.xz,vec2(-95620.,-6180.)) < 149.) {
+            vec2 local = vLmP.xz + vec2(95681.,6155.);
+            vec2 corner = abs(mat2(.917,.399,-.399,.917)*local);
+            float rim = smoothstep(3.,5.6,min(corner.x,corner.y));
+            float height = vLmP.y-192.;
+            float strength = 1.25+.24*sin(height*.39)+rim*.83;
+            if (length(local)>10.) strength = .68+.41*cos(local.x*1.05+local.y*.37)+.33*max(0.,1.-height*.06);
+            if (lmKind==1.) strength*=.27;
+            if (lmKind==6.) strength*=.27;
+            if (lmKind==8. && vLmK.w>.75) strength=3.9;
+            lmEmit *= vec3(1.31,.838,.469)*max(.12,strength);
+            if(vLmK.y>1.)lmEmit+=vec3(2.2,1.05,.19)*on;
+            // Keep the shaded tower legible at sunset.
+            if(length(local)<11. && lmKind==3.)lmEmit+=diffuseColor.rgb*vec3(.26,.177,.083)*(1.-on);
+          }
           totalEmissiveRadiance += lmEmit;
           // by day a pane shows the sky whichever way it faces; a Lambert wall
           // in its own shade would leave every north window a black hole
@@ -306,6 +325,13 @@ export function landmarkMaterial() {
                 lmA = mix(lmA, 1., veil * smoothstep(.48, 1.07, depth));
               }
             #endif
+            if (atcEdge.w>0. && distance(cameraPosition.xz,vec2(-95620.,-6180.))<230.) {
+              if (lmRow>0.) discard;
+              lmA=min(lmA,.26+.36*smoothstep(520.,2000.,length(vAtcRay)));
+              if (length(vAtcRay)>240. && abs(vLmN.y)<.22) {
+                gl_FragColor.rgb+=vec3(.049,.018,.004)*uNight.x;
+              }
+            }
             float lmB = min( lmA, 0.95 );
             gl_FragColor.rgb += lmEmit * ( 0.66 * lmB / ( 1.0 - lmB ) );
             gl_FragColor.rgb = mix( gl_FragColor.rgb, atcFogColour(), lmA );

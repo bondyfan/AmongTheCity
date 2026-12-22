@@ -1171,6 +1171,7 @@ export class BuildingModel {
         }
       };
       this._cellsAround(pos.x, pos.z, radius + 0.6, push);
+      if (this.arcade) push(this.arcade.solids, true);
       if (this.house) push(this.house.solids, true);
       if (this.epee) push(this.epee.solids, true);
       if (!hit) break;
@@ -1356,6 +1357,10 @@ export class BuildingModel {
       this._destroy(killed[k], x, y, z, r, power, true, emit);
     }
     const fell = this._collapse();
+    if (this.arcade && (fell || this.arcade.overlaps(x, y, z, outer))) {
+      this.arcade.dispose();
+      this.arcade = null;
+    }
     this.house?.blast(x, y, z, r, time);
     // the SOUND of it (distance-attenuated one-shots, no-ops without files):
     // a real debris load crashes, a shower of panes shatters, and a big first
@@ -1511,6 +1516,7 @@ export class BuildingModel {
 
   dispose() {
     if (this.hasCracks) for (const b of this.pieces) clearCracks(b);
+    this.arcade?.dispose();
     this.house?.dispose();
     _models.delete(this);
     this._edges?.dispose();

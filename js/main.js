@@ -1,3 +1,4 @@
+import { updateOldTown } from './old-town.js';
 import { initWebApp } from './webapp.js';
 import { MOBILE, markStart } from './mobile.js';
 import { installTouch, touchHint } from './touch.js';
@@ -2881,7 +2882,10 @@ function updateHorizon(dt) {
   // (an island, js/regions.js, is always open: Morne Seychellois stands over
   // every street in Victoria, and fogging it out at the edge of town was a
   // town with no mountain behind it)
-  const farK = MOBILE || flier || praha || gs.farLand === false ? 0
+  // The mapped ocean extends beyond the flight rings. Keep the distant
+  // islands on the same horizon as the ocean throughout the SEZ approach.
+  const islandFlight = regionId() === 'mahe' && !!airFlier();
+  const farK = MOBILE || (flier && !islandFlight) || praha || gs.farLand === false ? 0
     : region().sea ? 1 : Math.min(1, Math.max(0, (open - 0.55) / 0.4));
   // (eased: openness eases by itself, but crossing into Prague's skyline or
   // taking off switches farK at once, and the wall would jump kilometres; a
@@ -2893,6 +2897,7 @@ function updateHorizon(dt) {
   if (Math.abs(fogWant - _fogOpen) < 1e-3) _fogOpen = fogWant;
   sky.fogOpen = _fogOpen;
   const farOn = sky.fogOpen > 0.001;
+  if (islandFlight && farOn) world.terrain.ensure(eye.x, eye.z, 8600);
   if (farTerrain) farTerrain.photos = gs.ortho !== false && region().ortho;
   farTerrain?.update(eye.x, eye.z, farOn, renderer, fogWant > 0);
   const er = world.edgeR ?? radius;
@@ -4980,6 +4985,7 @@ function stepGame(dt) {
   updateMist(scene,sky,eye,traffic?.cars,game.car,getSettings().preset !== 'low' && !sheltered);
   updatePrecipitation(scene, sky, getSettings().preset === 'low', sheltered);
   lightPools?.update(dt, camera, world, sky, renderer.domElement.height, traffic?.cars, game.car, getSettings().flare !== false);
+  updateOldTown(scene, world, eye, sky.nightK, lightPools, dt, !MOBILE && getSettings().preset !== 'low');
   airportLights?.update(dt, camera, world, sky, renderer.domElement.height, airFlier());
   updateHud(dt);
 

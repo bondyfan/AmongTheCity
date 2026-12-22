@@ -4,7 +4,7 @@ import { white,oak,walnut,coal,steel,directions,bays,rack,counter,wallStock,plan
 // feature on the opposite side. Distinct sizes and displays use the actual bay.
 const ranges={
   tea:['tea','coffee','tea'],wine:['wine','wine','wine'],sportFood:['whey','cooler','whey'],
-  drugstore:['soap','clean','baby','soap'],pharmacy:['meds','vitamins','meds'],
+  drugstore:['soap','clean','baby','soap'],
   books:['books','kids','novels'],paper:['paper','pens','paper'],games:['games','books','kids'],
   toys:['toys','games','kids','toys'],discount:['towels','bowls','fabric','home'],
   design:['paper','bowls','games','home'],decor:['home','wax','bowls'],candles:['wax','home'],
@@ -95,7 +95,7 @@ function windowProduct(g,x,z,y,s){
       }
       break;
     case 'linen':cloth(g,x,z,y,0x9f737d);break;
-    case 'pharmacy':case 'drugstore':
+    case 'drugstore':
       for(let i=-1;i<=1;i++)bottle(g,x+i*.218,z,y,i%2?white:trim);
       break;
     default:bottle(g,x,z,y,0x3e543a);
@@ -167,24 +167,18 @@ function toyshop(g){
   for(const s of directions)till(g,s*3.8,42.14,counter(g,s*3.8,42.14,3.66,g.bg));
 }
 function health(g,keys){
-  const {w,d,fit,trim,box}=g,rx=fit==='pharmacy';
+  const {w,d,trim}=g;
   bays(g,keys,1.42,4.82,d-5.81);
   for(let i=0;i<4;i++){
     const x=(i-1.5)*2.644;
-    department(g,x,4.02,rx?i<2?'RECEPTY':'VOLNÝ PRODEJ':['HYGIENA','DĚTI','VLASY','ÚKLID'][i]);
+    department(g,x,4.02,['HYGIENA','DĚTI','VLASY','ÚKLID'][i]);
   }
   for(const s of directions){
     const x=s*w*.206,z=d-3.57;
     const y=counter(g,x,z,w*.351,white,trim);
     till(g,x,z,y);
-    if(rx){
-      box(x+.65*s,z,y,.055,.65,.66,0x9bbaca,'glass');
-      box(x,z-.432,.39,.518,.046,.17,0x69a636);
-      box(x,z-.434,.231,.17,.048,.518,0x69a636);
-    }else{
-      const a=counter(g,x,3.1,1.5,g.bg,white,.69,1.194);
-      for(let j=-1;j<=1;j++)bottle(g,x+j*.38,3.11,a,j?trim:white);
-    }
+    const a=counter(g,x,3.1,1.5,g.bg,white,.69,1.194);
+    for(let j=-1;j<=1;j++)bottle(g,x+j*.38,3.11,a,j?trim:white);
   }
 }
 function bedding(g){
@@ -223,7 +217,7 @@ export function merchandise(g){
   wallStock(g,keys);
   if(fit==='books')return bookstore(g);
   if(fit==='toys')return toyshop(g);
-  if(fit==='pharmacy'||fit==='drugstore')return health(g,keys);
+  if(fit==='drugstore')return health(g,keys);
   if(fit==='linen')return bedding(g);
   const narrow=w<5.4,depth=d-(narrow?3.71:4.21);
   if(narrow){

@@ -2,7 +2,7 @@ import { coal,steel,white,oak,walnut,warm,cold,directions,light } from './fixtur
 
 const wood=new Set(['wine','tea','roast','lounge','coffee','espresso','bar','candles','specialty','books','decor','bakery','flowers','sushi','indian','pho']);
 const dark=new Set(['cinema','gym','gaming','privacy','grill','wok','sportFood','sushi','bar','wine','studio']);
-const open=new Set(['market','electro','books','toys','discount','drugstore','pharmacy','cinema','gym','hall']);
+const open=new Set(['market','electro','books','toys','discount','drugstore','cinema','gym','hall']);
 const dining=new Set(['burger','mexican','grill','indian','pho','chicken','czech','wok','sushi']);
 
 // Keep the existing door clearances and all four jambs. A run of mullions
@@ -48,11 +48,6 @@ export function frontRoom(g){
     for(const s of directions){
       box(s*8.98,-.05,3.63,6.7,.12,.65,trim);
       label(s===-1?'POKLADNY':'VSTUP',s*8.98,-.13,3.72,5,.45);
-    }
-  }else if(fit==='pharmacy'){
-    for(const s of directions){
-      box(s*4,-.224,3.8,.72,.08,.25,0x43b840,'light');
-      box(s*4,-.227,3.57,.25,.08,.72,0x43b840,'light');
     }
   }else if(fit==='drugstore'){
     box(0,-.205,3.46,6,.05,.074,0xec352a,'light');

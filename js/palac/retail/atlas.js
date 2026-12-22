@@ -1,3 +1,4 @@
+import { pharmacyLabels,fascia,products,shelf } from './pharmacy-print.js';
 import { menus,menu } from './menus.js';
 import { units } from '../units.js';
 import { tenants } from './catalog.js';
@@ -57,20 +58,24 @@ export function printSheet(ctx){
     const font=['wine','candles','lounge','market','books','tea','indian','espresso'].includes(fit)?
       'bold 36px Georgia, serif': ['hair','bakery','chicken','dhl'].includes(fit)?
       'italic bold 37px Arial':'bold 35px Arial';
-    label('brand'+t.id,title,bg,fg,true,font);
+    if(fit!=='pharmacy')label('brand'+t.id,title,bg,fg,true,font);
     label('line'+t.id,line,bg,fg);
   }
   for(const [name,bg=ink] of sections)label(name,name,bg,paper);
-  for(const key of [...Object.keys(stock),...graphics,...Object.keys(menus)]){
+  pharmacyLabels(label);
+  for(const key of [...Object.keys(stock),...graphics,...Object.keys(menus),...products]){
     const n=panels++;
     slot(key,n%8*256,1032+Math.floor(n/8)*101,256,101,c=>{
+      if(products.includes(key))return shelf(c,products.indexOf(key));
       c.scale(1,101/120);
       if(stock[key])drawStock(c,stock[key]);
       else if(menus[key])menu(c,key);
       else drawGraphic(c,key);
     });
   }
-  if(large>88||small>168||panels>80)throw Error('Palác print sheet overflow');
+  // Reserve the last three cells for the main entrance lettering.
+  slot('brand131',1280,1941,768,101,fascia,5.72);
+  if(large>88||small>168||panels>77)throw Error('Palác print sheet overflow');
   return items;
 }
 

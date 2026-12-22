@@ -9,7 +9,7 @@ import { glassGLSL } from './driver-glass.js';
 const stroke = .59;
 const drops = /* glsl */`
   ${COVER_GLSL}
-  uniform float seconds, amount, phase, cycle, speed, reach, halfWidth, low;
+  uniform float seconds, amount, phase, cycle, speed, reach, halfWidth, low, slush;
   uniform vec3 uCarSky[3];
   varying vec2 st;
   varying vec3 surface;
@@ -36,11 +36,13 @@ const drops = /* glsl */`
     float sweep=rest+arc*(.5-.5*cos(s*6.2831853));
     float d=(a-sweep)*r;
     float span=1.-smoothstep(.989,1.,r);
-    float joint=band(r-.514,.048,.009);
-    float lip=.007+.004*smoothstep(.04,.25,r)+.004*joint;
+    float joint=band(r-.53,.036,.009);
+    float rail=smoothstep(.15,.23,r)*(1.-smoothstep(.85,1.,r));
+    float lip=.006+.005*rail+.003*joint;
     float blade=span*band(d,lip-.001,.003);
     w.blade=max(w.blade,blade);
-    w.metal=max(w.metal,blade*(.27*band(d+.005,.001,.003)+.13*joint));
+    // A continuous rubber edge below the narrow spring steel spine.
+    w.metal=max(w.metal,blade*(.066*rail*band(d+.003,.0009,.002)+.048*joint));
     if(amount<=0.) return;
 
     float outTime=acos(1.-2.*clamp((a-rest)/arc,0.,1.))*stroke/6.2831853;
@@ -64,12 +66,12 @@ const drops = /* glsl */`
     float ridge=hash(vec2(floor(r*108.),cycle)).x;
     float caught=move*span*(1.-smoothstep(.0,.046,abs(front)))*step(0.,front);
     w.push+=vec2(-p.y,p.x)/max(.01,r)*dir*caught*.012;
-    w.water+=move*span*band(front-.004,.001+ridge*.004,.004)*(.26+.60*ridge);
+    w.water+=move*span*band(front-.003,.0006+ridge*.002,.002)*(.13+.45*ridge);
     // Droplets deposited outside the sweep stay pinned until the tip
     // returns. Work in arc length so the bead does not jump at cycle wrap.
     vec3 drop=hash(vec2(floor(a*116.),mod(lap,1024.)));
     float tip=band(r-.999-.006*drop.x,.001,.005)*step(rest,a)*step(a,rest+arc);
-    w.water+=tip*(.10+.42*drop.y)*smoothstep(.30,.65,drop.z);
+    w.water+=tip*(.06+.21*drop.y)*smoothstep(.51,.84,drop.z);
   }
 
   vec2 layer(vec2 p,float scale,float density,Wipe w,float running) {
@@ -83,16 +85,22 @@ const drops = /* glsl */`
     bool swept=w.age<1.;
     float generation=swept ? mod(w.pass,4096.) : floor(t);
     vec3 h=hash(id+vec2(1.71,3.83)*generation);
-    float onset=.042+h.z*h.z*.51;
-    float grow=swept ? smoothstep(onset,onset+.048,w.age)
+    // Let water return after the rubber passes. Keep a clear wake on
+    // both strokes, even when the frame step straddles the reversal.
+    float onset=.165+h.z*h.z*.39;
+    float grow=swept ? smoothstep(onset,onset+.078,w.age)
                      : smoothstep(0.,.11,life)*(1.-smoothstep(.88,1.,life));
-    float fall=running*smoothstep(.34,.95,swept ? w.age : life)*(.34-.18*speed);
+    // Snow sticks first and melts into a bead on the warm pane.
+    // Its position and removal use the very same pass as liquid water.
+    float ice=slush*(1.-smoothstep(.0,.32,swept ? w.age-onset : life));
+    float fall=running*(1.-ice)*smoothstep(.34,.95,swept ? w.age : life)*(.34-.18*speed);
     vec2 j=(h.xy-.5)*vec2(.62,.39);
     vec2 q=fract(g)-.5-j+vec2(.018*sin(h.x*71.+fall*28.),fall-.14*running);
     float radius=(.041+.123*h.y*h.y)*(.63+.37*grow);
     q.y*=1.-.36*fall;
     q.x+=q.y*(h.z-.5)*.24;
-    float dist=length(q);
+    radius*=1.+ice*.38;
+    float dist=length(q)*(1.+ice*.11*sin(q.x*57.)*sin(q.y*42.));
     float aa=clamp(.65*fwidth(dist),.006,.095);
     float mask=1.-smoothstep(radius-aa,radius+aa,dist);
     float seen=step(fract(h.y*13.+h.x),density)*grow;
@@ -102,7 +110,8 @@ const drops = /* glsl */`
     float lens=smoothstep(.04,.68,-n.y);
     float trail=(1.-smoothstep(.0,.031,abs(q.x)))*step(.0,q.y)*step(q.y,fall);
     float white=mask*(.47*lens+.87*sparkle+.18*rim)+.13*trail;
-    return seen*vec2(mask*.62+.17*trail,white);
+    white=mix(white,.87*mask,ice);
+    return seen*vec2(mask*(.62+.23*ice)+.17*trail,white);
   }
 
   void main(){
@@ -124,7 +133,7 @@ const drops = /* glsl */`
       if(low<.5) a+=layer(uv+vec2(.51,.28),135.,.48,w,0.)*.65;
       // Fine radial differences in blade pressure leave curved streaks.
       float lines=hash(vec2(floor(w.radius*221.),mod(w.pass,4096.))).x;
-      float film=(.035+.096*lines*lines)*exp(-w.age*(12.+lines*7.));
+      float film=(.017+.043*lines*lines)*exp(-w.age*(15.+lines*7.));
       a+=vec2(film+w.water,film*.58+w.water*.93);
     }
     float wet=clamp(a.x,0.,.89)*amount*(1.-shelter);
@@ -155,7 +164,7 @@ export function windscreen(spec, driverX=-spec.seatX) {
     normalIn:{value:new THREE.Vector3(0,-dz/height,dy/height)},
     sunlight:{value:new THREE.Vector3()},direct:{value:0},
     seconds:{value:0}, phase:{value:1},cycle:{value:0},
-    reach:{value:reach}, halfWidth:{value:foot/reach}, amount:{value:0},speed:{value:0},low:{value:0}};
+    reach:{value:reach}, halfWidth:{value:foot/reach}, amount:{value:0},slush:{value:0},speed:{value:0},low:{value:0}};
   const m=new THREE.ShaderMaterial({
     uniforms:u,transparent:true,depthWrite:false,fragmentShader:drops,
     vertexShader:`
@@ -178,10 +187,14 @@ export function windscreen(spec, driverX=-spec.seatX) {
     const sun=sunDirOf(skyTod(),u.sunlight.value);
     u.direct.value=THREE.MathUtils.smoothstep(sun.y,-.02,.16)*(1-climate.cloud);
     u.low.value=+low;
-    const rain=climate.rain>.012 ? climate.rain : 0;
+    // Falling snow wets the glass. Snow already on the ground does not.
+    const precipitation=Math.min(1,climate.rain+climate.flakes);
+    const rain=precipitation>.012 ? precipitation : 0;
+    const frozen=rain ? climate.flakes/(climate.rain+climate.flakes) : 0;
+    u.slush.value=THREE.MathUtils.clamp(frozen,u.slush.value-dt*2,u.slush.value+dt*2);
     const k=Math.min(1,Math.abs(car.speed)/32);
     u.speed.value=k;
-    const wet=Math.min(1,1.25*rain);
+    const wet=Math.min(1,1.25*rain)*(1-.18*u.slush.value);
     u.amount.value=THREE.MathUtils.clamp(wet,u.amount.value-dt*.86,u.amount.value+dt*2.7);
     // Finish the return stroke and park when the shower ends.
     if(rain || u.phase.value<stroke){

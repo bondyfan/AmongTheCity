@@ -132,6 +132,7 @@ const BLOOM_BLUR = /* glsl */`
 // Optional, scene-local light transport. The layer owns the additional
 // material and targets. Other profiles keep their original shader and taps.
 export const streetLighting = new WeakMap();
+export const nightLighting = new WeakMap();
 export const compositeFragment = (street = '') => /* glsl */`
   uniform sampler2D tScene;
   uniform sampler2D tAO;
@@ -748,9 +749,10 @@ export class PostFX {
       c.uCamPos.value.setFromMatrixPosition(camera.matrixWorld);
     }
     c.tDepth.value = this.rtScene.depthTexture;
-    const composite = street?.prepare(this, cp) ?? this.compositeMat;
+    const night = nightLighting.get(scene);
+    const composite = street?.prepare(this, cp) ?? night?.prepare(this) ?? this.compositeMat;
     this._pass(composite, null);
-    if (street) this.quad.material = this.compositeMat;
+    if (street || night) this.quad.material = this.compositeMat;
   }
 
   dispose() {

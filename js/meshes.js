@@ -1,3 +1,4 @@
+import { gardenPlanting, lawnWear } from './pardubice-court.js';
 import { dealerBayAt, dealerSites } from './stores/showplaces.js';
 import { balconyEdges, homeRun, sectionOf, withRun } from './households.js';
 import { veranda } from './mahe/veranda.js';
@@ -6644,6 +6645,13 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
   // parkinglots.js parks its own cars on top of them. Two cars to a bay, one of
   // them a smear, and no asphalt anywhere between. A surface the player drives
   // and parks on has to be a real surface, so this one is worth the photograph.
+  const innerGarden = CZECH_YARD && cx === 4 && cz === -2 && !shell && !roadsOnly;
+  if (innerGarden && !orthoGround) {
+    for (const {ring,hex} of lawnWear()) {
+      const path = shapePoly(ring, null, .068, hex, SURF.grass);
+      if (path) flat.push(drape(terrainTess(path, 1.4), mats.terrain));
+    }
+  }
   const scatter = mats.trees !== false && !shell && !roadsOnly;
   // The trees are gathered HERE, long before they are instanced at the bottom,
   // because the flat sink below wants them: every tree that turns out to stand
@@ -6659,6 +6667,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
     for (const t of cell.trees) if (t._home === key && !landmarkClear(t.p[0][0], t.p[0][1])
         && !(cell.pools?.length && inWater(t.p[0][0], t.p[0][1], cell.pools)))
       trees.push(mappedTree(t));
+    if (innerGarden) gardenPlanting(trees);
     const mapped = trees.length;
     for (const f of cell.green) {
       scatterForest(f, x0, z0, x1, z1, wet, trees);

@@ -497,23 +497,25 @@ export class LightPools {
   _put(k, s) {
     // pool: columns are (along the road) × length, the plane's normal,
     // (across the road) × width; translation is the pool's centre
+    const old = Math.hypot(s.x + 95620, s.z + 6180) < 144 && s.pl === PARK_POOL;
+    const spread = old ? 2.45 : 1;
     _x.set(s.ax, s.slope, s.az).normalize();
     _z.set(-s.az, 0, s.ax);                  // along × +Y, flat
     _y.crossVectors(_z, _x);
     _m.set(
-      _x.x * s.pl, _y.x, _z.x * s.pw, s.x,
-      _x.y * s.pl, _y.y, _z.y * s.pw, s.y,
-      _x.z * s.pl, _y.z, _z.z * s.pw, s.z,
+      _x.x * s.pl * spread, _y.x, _z.x * s.pw * spread, s.x,
+      _x.y * s.pl * spread, _y.y, _z.y * s.pw * spread, s.y,
+      _x.z * s.pl * spread, _y.z, _z.z * s.pw * spread, s.z,
       0, 0, 0, 1);
     this.pools.setMatrixAt(k, _m);
     _m.makeTranslation(s.hx, s.hy, s.hz);
     this.glows.setMatrixAt(k, _m);
-    const t = s.tint ?? (s.led ? LED : SODIUM);
+    const t = old ? [1,.455,.12] : s.tint ?? (s.led ? LED : SODIUM);
     // a park lantern is a smaller lamp on a lower post: at a street
     // column's output the ground at its foot was a white spot
-    const v = s.var * (s.pl === PARK_POOL ? 0.7 : 1);
+    const v = old ? .086 : s.var * (s.pl === PARK_POOL ? 0.7 : 1);
     this.pools.setColorAt(k, _c.setRGB(t[0] * v, t[1] * v, t[2] * v));
-    this.glows.setColorAt(k, _c.setRGB(t[0], t[1], t[2]));
+    this.glows.setColorAt(k, _c.setRGB(t[0], t[1], t[2]).multiplyScalar(old ? 6 : 1));
     return k + 1;
   }
 }

@@ -114,6 +114,8 @@ export function makeAirliner() {
   const lamps = new THREE.Points(lampGeom, lampMat);
   lamps.frustumCulled = false;
   group.add(lamps);
+  // A low-flying aircraft needs a shadow on the runway.
+  bodyMesh.castShadow = gear.castShadow = door.castShadow = true;
 
   // ---- state -----------------------------------------------------------------
   let cabin = null;

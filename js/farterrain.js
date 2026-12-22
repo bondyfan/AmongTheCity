@@ -32,7 +32,7 @@ import { region } from './regions.js';
 const STEP = region().id === 'mahe' ? 40 : 80;              // m between patch vertices
 const SINK = 2.0;             // m under the pooled minimum (heightAt is smooth between samples)
 const SKIRT = 25;             // m a skirt hangs below a patch edge
-const KEEP_R = 6200;          // m (box) round the player inside which a patch is built
+const KEEP_R = region().id === 'mahe' ? 8600 : 6200;          // m (box) round the player inside which a patch is built
 const DROP_R = 9000;          // …and past which it is disposed
 const PX = 512;               // photo pixels a tile
 const PHOTOS_AT_ONCE = 2;    // far photo requests in flight at most

@@ -45,6 +45,7 @@ import { palacPart } from './palac/plan.js';
 import { collideFragnee } from './liege/fragnee.js';
 import { Pernerka } from './pernerka/world.js';
 import { landmarkSolids, solidHas } from './landmarks.js';
+import { isOldBridgeWay } from './landmarks-praha.js';
 import { Terrain, groundFor } from './terrain.js';
 import { stampShaped, onQuay } from './quayedge.js';
 import { roadSegs, segmentNear, nearestSeg } from './roadsegments.js';
@@ -97,6 +98,13 @@ const RUSH_FILL = 110;
 const MARK_SWEEP_S = 8;
 
 const _closest = { x: 0, z: 0, t: 0 };
+
+// Match the paved ribbon on Charles Bridge for feet and both bicycle wheels.
+// Keep the span datum untouched for the arches, water and the path below.
+function bridgeSurfaceLift(r) {
+  if (r.d || airPavement(r)) return LAYER_Y.road;
+  return isOldBridgeWay(r) ? LAYER_Y.footway : 0;
+}
 
 const _surf = { y: 0, road: false };   // surfaceY's reusable answer
 const _pull = { w: 0, t: 0 };          // _footPull's
@@ -2045,7 +2053,7 @@ export class CityWorld {
           const along = segs[i + 5] + _closest.t * segs[i + 4];
           if (br) {
             levels.add(bridgeDeckHeight(r, along, this.terrain) + capOffset(r, along, x, z, this.terrain)
-              + (r.d || airPavement(r) ? LAYER_Y.road : 0));
+              + bridgeSurfaceLift(r));
             continue;
           }
           const gy = roadGradeY(r, along, this.terrain);
@@ -2214,7 +2222,7 @@ export class CityWorld {
         for (let i = 0; i < r.p.length - 1; i++) {
           const ax = r.p[i][0], az = r.p[i][1], bx = r.p[i + 1][0], bz = r.p[i + 1][1];
           if (distPointToSegment(x, z, ax, az, bx, bz, _closest) < reach
-            && Math.abs(bridgeDeckHeight(r, dist + Math.hypot(_closest.x - ax, _closest.z - az), this.terrain) + (!pass && r.d ? LAYER_Y.road : 0) - y) < 1e-3) {
+            && Math.abs(bridgeDeckHeight(r, dist + Math.hypot(_closest.x - ax, _closest.z - az), this.terrain) + (pass ? 0 : bridgeSurfaceLift(r)) - y) < 1e-3) {
             return pass || r.d ? 2 : 1;
           }
           dist += Math.hypot(bx - ax, bz - az);

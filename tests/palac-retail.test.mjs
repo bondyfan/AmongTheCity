@@ -111,3 +111,18 @@ for(const detail of [false,true])test('Tesco has cross aisles, checkout lanes, s
   }
   assert.equal(place(15,40.3,0),t);
 });
+
+for(const detail of [false,true])test('Dr.Max has four dispensing desks, a clear aisle and a separate skincare window, detail '+detail,()=>{
+  const t=units.find(t=>t.id===131), m=emit(t,detail);
+  assert.equal(t.level,0);
+  for(const key of ['Volný prodej','Výdej na recept','dermo','skin','VICHY','BIODERMA',
+    'PRVNÍ POMOC','rxMark','rxBlue','rxGold','rxClean'])assert.ok(m.has(key),key);
+  for(let z=-1;z<=5.74;z+=.2)assert.equal(m.blocked(-1.3,z),false,'approach '+z);
+  for(const x of [-3.78,-1.34,1.1,3.54]){
+    assert.equal(m.blocked(x,5.68),false,'customer '+x);
+    assert.equal(m.blocked(x,6.72),true,'counter '+x);
+    assert.equal(m.blocked(x,7.68),false,'dispenser '+x);
+  }
+  assert.ok(m.blocked(3.47,1.09));
+  assert.ok(m.blocked(-3.31,2.88));
+});

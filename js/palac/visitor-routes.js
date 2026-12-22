@@ -15,9 +15,9 @@ function route(key,level,count,speed,points) {
   const legs=[];
   let length=0,duration=0;
   for(let i=0;i<points.length;i++){
-    const [u,v,wait=0]=points[i], [x,z]=points[(i+1)%points.length];
+    const [u,v,wait=0,face]=points[i], [x,z]=points[(i+1)%points.length];
     const d=Math.hypot(x-u,z-v);
-    legs.push({u,v,du:(x-u)/d,dv:(z-v)/d,start:length,end:length+d,arrive:duration,depart:duration+wait});
+    legs.push({u,v,face,du:(x-u)/d,dv:(z-v)/d,start:length,end:length+d,arrive:duration,depart:duration+wait});
     length+=d;
     duration+=wait+d/speed;
   }
@@ -51,6 +51,11 @@ route('beauty',0,9,1.23,[
   [100,18.1],...visit(45,5),[114,18.1],...visit(47,4),[127.8,18.1],
   [136.6,18.1],[137.6,23.1],...visit(94,5),[114,23.5],...visit(90,9),[101,23.5]
 ]);
+// Walk to the inner edge of the landing, where the forecourt is level.
+route('foyer',0,7,1.27,[
+  [171.84,9.52],[168.12,9.42],[164.3,8.52],[163.17,7.44,2.4],[157.92,8.57],
+  [157.66,10.92],[162.12,11.44],[168.24,11.32],[171.84,11.22],[171.96,10.44]
+]);
 route('square',0,11,1.37,[
   [169.5,10,2],[157.5,10.6],...visit(52,5),[144,11.3],[144,14.7],[139.7,15],
   [138,20.5],[140,24],[143,27.5],[149,27],[155,24.5],[158,21.8],
@@ -71,6 +76,21 @@ route('fashion',0,7,1.16,[
   [143.4,102.2],[148.4,102.2],...visit(127,6,4,-1),[148.4,86],
   ...visit(125,3.8,6,-1),[147.6,76],[147,73.2]
 ]);
+// From the arcade through the left door, past the vitamin display and
+// back via the skincare shelves. Staff stay behind the dispensing desks.
+const pharmacy=(x,z,wait=0,face)=>[149.1+z,117.3-x,wait,face];
+route('pharmacy',0,6,1.09,[
+  pharmacy(-4.2,-1.7),pharmacy(-1.92,-1.42),pharmacy(-1.81,1.72),pharmacy(-1.76,3.89),
+  pharmacy(-1.37,5.66,5.5,[1,0]),pharmacy(-.48,4.6),pharmacy(2.07,4.56),pharmacy(4.21,4.54,3,[0,-1]),
+  pharmacy(3.2,3.43),pharmacy(1.37,2.52),pharmacy(-.45,1.13),pharmacy(-.48,-1.36),
+  pharmacy(1.85,-1.75),pharmacy(3.68,-1.69),pharmacy(5.43,-1.53),pharmacy(4.81,-.83),
+  pharmacy(2.12,-.83),pharmacy(.12,-.91),pharmacy(-1.85,-3.91),pharmacy(-3.92,-3.43)
+]);
+for(const [i,x] of [-1.34,3.54].entries()){
+  route('dispensary'+i,0,1,.76,[
+    pharmacy(x,7.68,9+i*2,[-1,0]),pharmacy(x-1.24,8.31,1.6,[1,0]),pharmacy(x,8.32)
+  ]);
+}
 route('park',0,10,1.26,[
   [119.5,143.7,2],[132,144.1],[160.7,144.6],[176.7,142.4,2],[173,145.5],
   ...visit(109,9,4),[150,146.5],...visit(108,11,5),[130,145.8],[122,145.3]

@@ -1266,6 +1266,7 @@ function furnish(out, plan, floor, room, fi) {
       break;
     }
     case 'lobby': {
+      if (plan.arcade) break;
       // the zádveří: a bank of mailboxes along one wall — the first thing
       // every resident sees — and the house noticeboard beside the door
       const alongU2 = w >= d;
@@ -1362,6 +1363,24 @@ export function* interiorPiecesGen(plan) {
       panelStairs(out, plan, floor, push);
       yield;
       continue;
+    }
+    if (!fi && plan.arcade) {
+      const e = plan.entrance, y = floor.y;
+      // Lay paving across the grass verge up to the raised public footway.
+      for (let i=0;i<10;i++) {
+        const d=1.046+i*.34, top=y-.20+i*.053;
+        for (let k=-2;k<=2;k++) {
+          const u=k*.397;
+          push(out,e.x+e.nx*d+e.nz*u,top-.33,e.z+e.nz*d-e.nx*u,
+            .197,.33,.169,plan.fr.yaw,Math.abs(k)===2?0x858074:0xa69f92,
+            'stair',false,.955,1.04);
+        }
+      }
+      // Two real stone treads cover the gap between the footpath and slab.
+      for (const [d,top,depth] of [[.66,-.16,.43],[-.28,0,1.45]]) {
+        push(out,e.x+e.nx*d,y+top-.28,e.z+e.nz*d,1.025,.28,depth/2,
+          plan.fr.yaw,0x948b7c,'stair',false);
+      }
     }
     if (floor.stair) emitStair(out, plan, floor.stair, pal.trim);
     for (const r of floor.rails) emitRail(out, plan, r, floor.y, pal.trim);

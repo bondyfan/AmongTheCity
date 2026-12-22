@@ -15,6 +15,8 @@
 // constant (the hall's own rectangle, front to the square, bearing 156 deg):
 // the parts meet where the real ones meet whatever vertex a ring starts at.
 
+import { eastElevation, northWing } from './old-town-tower.js';
+import { TYN_SLATE } from './landmarks-tyn-spires.js';
 import { K } from './landmarkskit.js';
 import { Frame } from './landmarksframe.js';
 import { rect, circle, GOLD, COPPER } from './landmarks-parts.js';
@@ -40,20 +42,15 @@ export function buildRadniceVez(kit) {
   const front = { cols: 2, inset: 2.2, rows: upper, seed: 11 };
   const side = { cols: 2, inset: 2.2, rows: [win(9), win(15), ...upper], seed: 12 };
   kit.set(STONE, K.stone);
-  T.box(-hu, hu, -hv, hv, 0, GALLERY - 0.9, { f: front, b: { cols: 1, rows: upper.slice(1) }, l: side, r: { cols: 2, inset: 2.2, rows: upper.slice(1), seed: 13 } }, false);
+  T.box(-hu, hu, -hv, hv, 0, GALLERY - 0.9, { f: front, b: { cols: 1, rows: upper.slice(1) }, l: side, r: true }, false);
   // string courses: the tower is three storeys of stone
   kit.set(STONE_LT, K.stone);
   for (const y of [16.6, 28.8]) T.box(-hu - 0.12, hu + 0.12, -hv - 0.12, hv + 0.12, y, y + 0.35, null, true, true);
   // the clock of the tower itself, high on the east face, toward the square
-  const C = T.sub(hu, 0, 0, Math.PI / 2);
-  kit.set(GOLD, K.metal); C.slab(circle(0, 34.6, 1.45, 20), 0, 0.08);
-  kit.set(0x20304a, K.metal); C.slab(circle(0, 34.6, 1.25, 20), 0.08, 0.12);
-  kit.set(GOLD, K.metal);
-  C.slab(rect(-0.06, 34.6, 0.06, 35.6), 0.12, 0.15);
-  C.slab([[0, 34.55], [0.06, 34.65], [0.7, 34.2], [0.64, 34.1]], 0.12, 0.15);
+  eastElevation(T, hu, hv);
   // ---- gallery, turrets and helmet
   gothicHelmet(kit, F, TUC, vc, hu, hv, GALLERY, EAVES, {
-    over: 0.75, stone: STONE, rise: PEAK, tip: TIP, turretR: 0.8, turretTop: 55.5, lucarnes: 1,
+    over: 0.75, roofHex: TYN_SLATE, stone: STONE, rise: PEAK, tip: TIP, turretR: 0.8, turretTop: 55.5, lucarnes: 1,
   });
 }
 
@@ -167,6 +164,22 @@ export function buildRadnice(kit) {
     F.box(u0, u1, vf - 0.05, vf + 0.3, H - 0.4, H, null, true, true);
     kit.set(TILE, K.tile);
     F.roof(u0, u1, vb, vf, H, H + rise, { over: 0.3, gableHex: hex });
+    // Rear elevation seen across the trees from the square.
+    const B = F.sub((u0 + u1) / 2, vb, 0, Math.PI);
+    const half = (u1 - u0) / 2;
+    kit.set(0xe5ccac,K.stone);
+    for(const y of [3.8, H-.47]) B.box(-half,half,-.05,.27,y,y+.24,null,true,true);
+    for(const s of [-1,1]) B.box(s*half-.15,s*half+.15,-.08,.16,.28,H-.27);
+    for(let i=0;i<Math.floor(half/2.5);i++){
+      const u=(i-(Math.floor(half/2.5)-1)*.5)*3.9;
+      kit.set(0x554435,K.wood);
+      B.box(u-.67,u+.67,-4.26,-1.47,H+.49,H+2.35);
+      kit.set(0x302a23,K.wood);
+      kit.gl=.17;
+      B.slab(rect(u-.44,H+1.14,u+.44,H+2.1),-1.48,-1.41);
+      kit.set(0x61362a,K.tile);
+      B.roof(u-.79,u+.79,-4.4,-1.36,H+2.35,H+3.09,{alongV:true,hip0:1.6,gableHex:hex});
+    }
     if (ground === 'window') {
       // the Renaissance window of 1520 and its inscription band
       const S = F.sub((u0 + u1) / 2, vf);
@@ -186,6 +199,7 @@ export function buildRadnice(kit) {
   kit.set(0xb0a690, K.plaster);
   const wing = { pitch: 2.8, inset: 0.8, rows: [{ y: 4.6, h: 2, w: 1.2, glow: 0.35, hex: PANE }, { y: 8.8, h: 2, w: 1.2, glow: 0.35, hex: PANE }], seed: 70 };
   F.box(19.2, 33.9, -5.8, TV0, 0, 15, { b: wing, l: false, r: { ...wing, seed: 71 }, f: true }, false);
+  northWing(F);
   kit.set(TILE, K.tile);
   F.roof(19.2, 33.9, -5.8, TV0, 15, 19.5, { over: 0.3, hip1: 3.3, gableHex: 0xb0a690 });
 }

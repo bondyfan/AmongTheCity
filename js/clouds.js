@@ -33,6 +33,7 @@
 //   const clouds = new Clouds(scene);
 //   clouds.update(dt, camera, sunDir, nightK);   // sunDir + nightK from sky.js
 
+import { region } from './regions.js';
 import { daylight } from './miru-material.js';
 import * as THREE from 'three';
 
@@ -121,8 +122,9 @@ const WIND = { x: 2.7, z: 0.95 };// prevailing westerly, drifting east-southeast
 // horizon sky that is ALSO pale grey-blue — measured as very nearly the same
 // value, so the field rendered correctly and still read as "no clouds". Tops
 // now sit clearly above the sky's brightness and undersides clearly below it.
-const LIT = new THREE.Color(0.98, 0.97, 0.94);   // sun-facing cauliflower tops
-const SHADE = new THREE.Color(0.26, 0.31, 0.44); // grey-blue undersides
+const tropical = region().id === 'mahe';
+const LIT = tropical ? new THREE.Color(1.65, 1.61, 1.57) : new THREE.Color(0.98, 0.97, 0.94);   // sun-facing cauliflower tops
+const SHADE = tropical ? new THREE.Color(0.49, 0.63, 0.88) : new THREE.Color(0.26, 0.31, 0.44); // grey-blue undersides
 const LIT_W = new THREE.Color(0.99, 0.60, 0.33); // golden hour: lit sides go amber
 const SHADE_W = new THREE.Color(0.34, 0.27, 0.38);
 // night: barely-there moonlit grey. Small numbers, because sky.js opens the
@@ -520,7 +522,7 @@ export class Clouds {
         const o = n * 10;
         tmp[o] = cx + px; tmp[o + 1] = cy + py; tmp[o + 2] = cz + pz; tmp[o + 3] = p.r * 2;
         tmp[o + 4] = sr + (lr - sr) * k; tmp[o + 5] = sg + (lg - sg) * k;
-        tmp[o + 6] = sb + (lb - sb) * k; tmp[o + 7] = alpha * (1 - .86 * daylight.value * (1 - cloud));
+        tmp[o + 6] = sb + (lb - sb) * k; tmp[o + 7] = alpha * (1 - (tropical ? .09 : .86) * daylight.value * (1 - cloud));
         tmp[o + 8] = p.cr; tmp[o + 9] = p.sr;
         // bucket 0 is the FARTHEST, so ascending bucket order is draw order
         const b = (BUCKETS - 1) - Math.min(BUCKETS - 1, (d * toBucket) | 0);

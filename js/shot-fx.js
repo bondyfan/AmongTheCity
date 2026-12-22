@@ -83,7 +83,7 @@ export class ShotFx {
     return r;
   }
 
-  fire(start,end,auto,yaw) {
+  fire(start,end,auto,yaw,scoped=false) {
     const dir = new THREE.Vector3().subVectors(end,start), len = dir.length();
     if (len < .025) return;
     dir.normalize();
@@ -94,6 +94,8 @@ export class ShotFx {
     const flash = this.spawn(dot,start,0xffa52f,.065,true).m;
     flash.scale.set(.062,.21,.062);
     flash.quaternion.copy(line.quaternion);
+    // The local casing is behind the objective. Only the tracer and muzzle flash enter the scope.
+    if (scoped) return;
     const shell = this.spawn(brass,start,0xe3aa52,.46);
     shell.m.position.addScaledVector(dir,auto ? -.48 : -.15);
     shell.m.scale.setScalar(1);
