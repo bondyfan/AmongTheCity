@@ -5388,12 +5388,14 @@ export class Traffic {
     // where along the lane the body has got to: forward only, never past the
     // schedule (a few centimetres of overshoot on the brakes is the body's,
     // the arc the rest of this file reasons with is the schedule's)
-    // On the inside of a turn past 90 degrees the closest point jumps
+    // A turn past 90 degrees or two closely spaced junctions
+    // can move the closest centreline point on an inside bend
     // from metres before the junction to metres beyond it. If the search
     // ends on the approach, the wheel keeps steering back into the corner.
     // Once facing the exit allow that leg too, up to its next junction.
     let ahead = Math.abs(b.speed) * dt * 2 + 2.5;
-    if (turning && dEnd < 10 && e.ldx * p.next.fdx + e.ldz * p.next.fdz < 0 &&
+    if (turning && dEnd < 10 && (Math.min(e.len, p.next.len) < 20 ||
+        e.ldx * p.next.fdx + e.ldz * p.next.fdz < 0) &&
         (e.ldx * p.next.fdz - e.ldz * p.next.fdx) * SIDE > 0.3) {
       const along = fx * e.ldx + fz * e.ldz;
       const out = fx * p.next.fdx + fz * p.next.fdz;

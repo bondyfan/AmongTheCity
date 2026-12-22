@@ -48,10 +48,21 @@ const SKINS = [0xe2e3df, 0xe2e3df, 0xd3d6d8, 0x2f5597, 0xa8291f, 0x9aa0a6, 0x3d6
 const boxG = (w, h, l, x, y, z) => { const g = new THREE.BoxGeometry(w, h, l); g.translate(x, y, z); return g; };
 
 let _amber = null;
-const amberMat = () => (_amber ??= new THREE.MeshBasicMaterial({
-  color: new THREE.Color(0xff8a00).multiplyScalar(3.2), toneMapped: false,
-  polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
-}));
+function amberMat() {
+  if (_amber) return _amber;
+  _amber = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(0xff8a00).multiplyScalar(3.2), toneMapped: false,
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
+  });
+  // Match the instanced lamp's depth (carbodymat.js, rung 2, pull 1.6e-4).
+  // Pull along the view ray so the strip stays on the same pixels. Without
+  // this the distant lens hides the amber despite its smaller camera distance.
+  _amber.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      gl_Position = projectionMatrix * vec4(mvPosition.xyz * (1.0 - 3.2e-4), 1.0);`);
+  };
+  return _amber;
+}
 let _marker = null;
 const markerMat = () => (_marker ??= new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff7a10).multiplyScalar(1.4), toneMapped: false }));
 
