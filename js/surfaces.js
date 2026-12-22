@@ -4,6 +4,8 @@ import { VERGE_FINISH } from './vergefinish.js';
 import { trackUniforms, TRACKS } from './miru-weather.js';
 import { townUniforms, FIELD, CONTACT } from './street-light.js';
 import { streetScans, STONE_ZONE, STONE } from './miru-material.js';
+import { climate } from './climate.js';
+import { PUDDLES, hasPuddles } from './puddles.js';
 import { weatherGround } from './weather-material.js';
 // ---- the ground, made rather than photographed --------------------------
 // Until now the world's floor was an aerial photograph, and a photograph has
@@ -396,6 +398,8 @@ export function surfaceMaterial() {
   mat.onBeforeCompile = function (shader) {
     this.defaultAttributeValues = { uv1: [0, 0] };
     weatherGround(shader);
+    shader.uniforms.uStandingWater = { get value() { return hasPuddles(climate); } };
+    shader.uniforms.uDropRate = { get value() { return climate.rain; } };
     Object.assign(shader.uniforms,woodlandUniforms);
     streetScans(shader);
     Object.assign(shader.uniforms,trackUniforms,townUniforms);
@@ -444,6 +448,7 @@ export function surfaceMaterial() {
         uniform float uGroundDetail;
         // atcHash / atcNoise / atcUnit: js/groundglsl.js
         ${NOISE_GLSL}
+        ${PUDDLES}
         ${SNOW_GLSL}
         ${WOOD_GLSL}
         // A second, very slow noise that multiplies the albedo. Without it a
@@ -669,7 +674,8 @@ export function surfaceMaterial() {
         float snowK = 0.0, wetK = 0.0, filmK = 0.0;
         vec2 woodSlope;
         woodlandFloor(diffuseColor.rgb, vWorldXZ, vViewPosition * mat3(viewMatrix), (vSurf < 2.5 && stoneK < .01) ? uGroundDetail : 0., woodSlope);
-        vec2 snowSlope = vec2(0.);
+        vec2 snowSlope = vec2(0.), waterSlope = vec2(0.);
+        float waterPixel = max(fwidth(vWorldXZ.x), fwidth(vWorldXZ.y));
         {
           float materialId = floor(vSurf + .5);
           if (materialId < 4.5) diffuseColor.rgb *= vec3(1.0 + .48*uWeather.z, 1.0 + .12*uWeather.w, 1.0 - .28*uWeather.z);
@@ -704,14 +710,19 @@ export function surfaceMaterial() {
             if (stoneK > .01 && snowK > .01)
               snowK *= 1.-.63*bootPrint((cameraPosition-vViewPosition*mat3(viewMatrix)).xz);
             float paved = step(5.5, materialId);
-            float puddle = smoothstep(.54, .69, field.r + .18 * (uWeather.y - .8) + .075*gutter);
+            float puddle = uStandingWater && paved > 0. && materialId != 10.
+              ? standingWater(vWorldXZ, bank.r, ripple.r, gutter, uWeather.y) : 0.;
             if (materialId == 6. && vUv.y < -.25) puddle *= .48;
             wetK = paved * cover * (1. - snowK) * uWeather.y * (.54 + .46 * puddle);
             filmK = wetK * puddle * smoothstep(.96, .998, up);
-            if (stoneK > .01 && filmK > .05 && length(vViewPosition)<21.) {
-              float ring = rainRipples(pavingST);
-              diffuseColor.rgb += vec3(.145)*ring*wetK;
-              filmK *= 1.-.75*ring;
+            if (uDropRate > .01 && filmK > .04 && waterPixel < .065) {
+              vec3 wave = dropWave(vWorldXZ * 1.5, uStep.w * 1.33, waterPixel * 1.5);
+              if (waterPixel < .044)
+                wave += .78 * dropWave(vWorldXZ.yx * 2.125 + 17.3, uStep.w * 1.79, waterPixel * 2.125).yxz;
+              waterSlope = .14 * wave.xy * filmK;
+              diffuseColor.rgb = max(vec3(0.), diffuseColor.rgb +
+                vec3(.31,.38,.43) * (max(0.,wave.z) + .27*min(0.,wave.z)) * filmK);
+              filmK *= 1. - .73 * min(1.,abs(wave.z));
             }
             diffuseColor.rgb *= 1. - .48 * wetK;
             if (uWeather.x > .001) {
@@ -772,13 +783,14 @@ export function surfaceMaterial() {
             normal = normalize(mat3(T, B, N) * mapN);
           }
         }
+        if (uDropRate > .01) normal = normalize(normal + mat3(viewMatrix) * vec3(waterSlope.x, 0., waterSlope.y));
         ${WOOD_NORMAL}
   ${SNOW_NORMAL}`);
     this.userData.shader = shader;
   };
   // three keys its program cache on this, and two materials with different
   // injected code must not share one
-  mat.customProgramCacheKey = () => 'surfaces-v8';
+  mat.customProgramCacheKey = () => 'surfaces-v9';
   return mat;
 }
 

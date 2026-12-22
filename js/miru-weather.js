@@ -27,13 +27,6 @@ export const TRACKS = /* glsl */ `
     }
     return stamp;
   }
-  float rainRipples(vec2 p) {
-    vec2 g = p*1.52;
-    float seed = fract(sin(dot(floor(g),vec2(77.8,19.1)))*8123.);
-    vec2 delta = fract(g)-.5 + .31*vec2(seed-.5,fract(seed*7.)-.5);
-    float t = fract(uStep.w*1.91+seed);
-    return exp(-abs(length(delta)-t*.31)*77.)*(1.-t);
-  }
 `;
 
 export function trackSteps(p, enabled, time) {
@@ -62,7 +55,7 @@ export function trackSteps(p, enabled, time) {
   prevZ = z;
 }
 
-// One point batch for condensation and tyre mist near the player. Positions
+// One point batch for cold-weather exhaust near the player. Positions
 // are renewed every tick instead of leaving trails behind a respawned car.
 function makeSpray(scene) {
   const g = new THREE.BufferGeometry();
@@ -98,7 +91,7 @@ function makeSpray(scene) {
 }
 
 export function updateMist(scene, sky, eye, cars, own, enabled) {
-  if (!enabled || !onMiru(eye.x, eye.z, 19) || climate.snow + climate.rain < 0.05) {
+  if (!enabled || !onMiru(eye.x, eye.z, 19) || climate.snow <= .3) {
     if (sky.spray) sky.spray.visible = false;
     return;
   }
@@ -117,22 +110,19 @@ export function updateMist(scene, sky, eye, cars, own, enabled) {
       Math.abs(eye.x - car.x) + Math.abs(eye.z - car.z) > 31
     )
       return;
-    const speed = Math.abs(car.speed || 0),
-      tail = climate.snow > 0.3;
-    if (!tail && speed < 4) return;
     const sx = Math.sin(car.heading),
       sz = Math.cos(car.heading);
     for (let i = 0; i < 18 && n < position.count; i++) {
-      const a = (sky.time * (tail ? 1.42 : 3.1) + i * 0.38197) % 1;
-      const side = tail ? 0.52 : (i % 2 ? 1 : -1) * (0.78 + a * 0.34);
-      const back = (tail ? 2.16 : 1.28) + a * (tail ? 0.72 : 1.5 + speed * 0.04);
+      const a = (sky.time * 1.42 + i * 0.38197) % 1;
+      const side = 0.52;
+      const back = 2.16 + a * .72;
       position.setXYZ(
         n,
         car.x + sx * back + sz * side + 0.14 * a,
-        car.y + 0.14 + a * (tail ? 0.64 : 0.3),
+        car.y + 0.14 + a * .64,
         car.z + sz * back - sx * side + 0.09 * Math.sin(i * 81) * a,
       );
-      mist.setXY(n++, 48 + 169 * a, 0.085 * (1 - a) * (tail ? climate.snow : climate.rain));
+      mist.setXY(n++, 48 + 169 * a, 0.085 * (1 - a) * climate.snow);
     }
   }
   emit(own);

@@ -37,6 +37,18 @@ const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'asset
 // bodge at runtime, since a wrap-around click in a bed that plays forever is
 // the single most noticeable artefact in the whole mix.
 const SOUNDS = [
+  // Rain is mixed at the listener. Keep engines, wipers and traffic out
+  // of these stems. Each tyre recording starts at contact, no approach.
+  ['rain_street', 'Immersive stereo field recording standing outdoors on an empty city street in steady rain. Thousands of soft individual drops splattering on wet asphalt close to the microphone, a diffuse wide patter on pavement further away, a few larger bright splats. Continuous even natural rainfall only, no thunder, wind, cars, voices or music. Seamless loop.', 16, { loop: true }],
+  ['rain_glass', 'Close up indoor recording of steady rain splattering against the windshield glass. Realistic rainfall ambience with little wet splats of heavier raindrops close in front. Rain only.', 11, { loop: true }],
+  ['rain_roof', 'Rain on the roof of a car from inside. Relaxing field recording of a rain shower, constant soft background wash of rain with many gentle dull raindrop taps on the roof overhead, immersive stereo.', 13, { loop: true }],
+  ['rain_body', 'Steady light rainfall on a sheet metal awning from underneath. Distinct little plinks and soft resonant pitter patter, relaxing natural rain ambience. Rain only.', 9, { loop: true }],
+  ['puddle_light1', 'A single car tire rolling slowly through a small shallow puddle, quick soft wet slap then a short fizz of water droplets on asphalt. Starts immediately. Close isolated realistic foley, no engine sound or background.', .85],
+  ['puddle_light2', 'One small splash of water kicked sideways by a rolling rubber tire on wet pavement. Instant liquid squish and light scattering of tiny spatters that die away quickly. Single close dry studio sound effect, water only.', .8],
+  ['puddle_mid1', 'Car tire suddenly cuts through a puddle at street speed. One sharp water splash followed by a swishing fan of droplets spraying the wheel arch and falling on wet asphalt, quick decay. Isolated exterior close-up water foley, immediate start. No engine or traffic.', 1.15],
+  ['puddle_mid2', 'Tire splash through shallow puddle, quick sudden burst of fine spraying water on pavement, soft hiss trailing off, isolated realistic sound effect.', 1.1],
+  ['puddle_heavy1', 'Powerful single burst of water as a fast car tire plows through a deep puddle. Sudden loud bassy splash right at the start, an explosive wide rush of white water and scattered droplets raining back down on asphalt. Close isolated cinematic water foley only. No engine, no traffic.', 1.55],
+  ['puddle_heavy2', 'Car driving through a large deep puddle at high speed, powerful prolonged splash of water, spraying into a long foamy hiss and fading away. Realistic vehicle pass by sound effect.', 1.4],
   ['paper_exchange', 'Quiet natural game foley. Jacket sleeve rises, then two palms meet at 0.95 seconds '
     + 'with a soft brush and a tiny folded paper slip crinkles twice between fingertips. Hands draw apart. '
     + 'Intimate, dry, crisp studio recording. No voice, cash register, music or ambience.', 2,

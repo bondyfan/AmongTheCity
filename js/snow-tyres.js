@@ -1,3 +1,4 @@
+import { wheelPoint } from './ground-contact.js';
 import { SnowContact } from './snow-contact.js';
 import { SnowRuts } from './snow-ruts.js';
 import { SnowSpray } from './snow-spray.js';
@@ -61,7 +62,6 @@ export class SnowTyres {
     // Project the wheel centres to the contact plane, in the vehicle's
     // YXZ rotation order. Body sway and suspension shake do not move a tyre.
     const rx = Math.cos(car.heading), rz = -Math.sin(car.heading);
-    const pitch = car._gp || 0, roll = car._gr || 0;
     const forward = rz * dx - rx * dz;
     if (Math.abs(forward) > distance * .25) this.reverse = forward < 0;
     this.surface.prepare(world, car.x, car.z, dt);
@@ -69,13 +69,8 @@ export class SnowTyres {
     for (let i = 0; i < 4; i++) {
       const w = this.wheels[i], side = i & 1 ? 1 : -1;
       const front = i < 2;
-      const wheel = car.wheels?.[i]?.position;
-      const ox = wheel?.x ?? side * car.wid * .42;
-      const oz = wheel?.z ?? (front ? -1 : 1) * car.len * .3;
-      const right = ox * Math.cos(roll);
-      const back = oz * Math.cos(pitch) + ox * Math.sin(roll) * Math.sin(pitch);
-      const x = car.x + rx * right - rz * back;
-      const z = car.z + rz * right + rx * back;
+      wheelPoint(w.next, car, i, rx, rz);
+      const { x, z } = w.next;
       const x0 = w.prev.x, z0 = w.prev.z;
       const travel = reset ? 0 : Math.hypot(x - x0, z - z0);
       const steps = Math.max(1, Math.ceil(travel / .41));

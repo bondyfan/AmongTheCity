@@ -12,7 +12,7 @@ export const WEATHER = {
 // R and G keep the original banks and grit. BA carry the downhill vector
 // of the same field, so the mips also filter the relief seen at grazing angles.
 let relief;
-export function weatherGround(shader) {
+function bankTexture() {
   if (!relief) {
     const n = 256, data = new Uint8Array(n * n * 4);
     let seed = 41;
@@ -47,7 +47,23 @@ export function weatherGround(shader) {
     relief.magFilter = THREE.LinearFilter;
     relief.needsUpdate = true;
   }
-  shader.uniforms.uBanks = { value: relief };
+  return relief;
+}
+
+export function weatherGround(shader) {
+  shader.uniforms.uBanks = { value: bankTexture() };
   shader.uniforms.uWeather = WEATHER;
   shader.fragmentShader = 'uniform sampler2D uBanks;\nuniform vec4 uWeather;\n' + shader.fragmentShader;
+}
+
+// The ground shader samples the same texel centres and wraps on both axes.
+export function weatherField(x, z, channel = 0) {
+  const banks = bankTexture().image;
+  const { data, width: n } = banks, stride = data.length / (n*n);
+  const u = x * n - .5, v = z * n - .5, i = Math.floor(u), j = Math.floor(v);
+  const a = i & (n - 1), b = (i + 1) & (n - 1);
+  const c = (j & (n - 1)) * n, d = ((j + 1) & (n - 1)) * n;
+  const s = u - i, t = v - j;
+  return ((data[(a+c)*stride+channel]*(1-s) + data[(b+c)*stride+channel]*s)*(1-t)
+    + (data[(a+d)*stride+channel]*(1-s) + data[(b+d)*stride+channel]*s)*t) / 255;
 }

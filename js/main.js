@@ -52,6 +52,9 @@ import { Traffic } from './traffic.js';
 import { RoadWorks } from './mwworksmesh.js';
 import { updateStreetLight } from './street-light.js';
 import { updateFrontages } from './miru-reflections.js';
+import { hasPuddles } from './puddles.js';
+import { rainAudio } from './rain-audio.js';
+import { RainTyres } from './rain-tyres.js';
 import { trackSteps, updateMist } from './miru-weather.js';
 import { updateMiru, miruLight } from './miru-material.js';
 import { MiruUltra } from './miru-ultra.js';
@@ -555,6 +558,7 @@ const _overVltava = (x, z) => { const l = poolLevelAt(x, z); return l !== null &
 const openness = new Openness();  // how open the view is here (js/openness.js)
 const _earDir = new THREE.Vector3();
 const soundAt = listenerProbe();
+let rainTyres;
 const _voiceCars = [];            // reused every frame — the pool never keeps it
 const _noTrams = [];
 const VOICE_SCAN2 = 140 * 140;    // m² — wider than the pool's own 95 m cutoff,
@@ -4432,6 +4436,7 @@ function tick(src) {
       roomCars.tick(elapsed);
     }
     let remaining = Math.min(elapsed, fromInterval ? 1.0 : 0.05);
+    if (antiStrike?.match?.active || shopping() || spaceflight?.active || visiting()) rainAudio(0, false);
     if (antiStrike?.match?.active) {
       roomCars?.tick(elapsed);
       if (net) updatePeers(remaining);
@@ -4985,6 +4990,11 @@ function stepGame(dt) {
     || world.interiors?.palac?.garageView(eye.x,eye.z,game.car?.y ?? player.y) && world.interiors.palac.covered(eye.x,eye.z)
     || world.clubs?.inside(player.pos.x,player.pos.z,player.y)
     || (!airFlier() && (world.stores?.covered(eye.x, eye.z) || world.airport?.covered(eye.x, eye.z))));
+  const liquid = hasPuddles(climate);
+  const rainCar = game.car ?? passenger;
+  rainAudio(climate.rain, liquid, rainCar, fpView, sheltered && !listeningRoom);
+  if (liquid && !rainTyres) rainTyres = new RainTyres(scene);
+  rainTyres?.update(dt, world, eye, rainCar, traffic?.cars, liquid ? climate : null, getSettings().preset === 'low');
   trackSteps(player, !waterPlay.active && !player.bike && !game.car && !game.heli && !game.jet && !trains?.riding && !sheltered, sky.time);
   updateMist(scene,sky,eye,traffic?.cars,game.car,getSettings().preset !== 'low' && !sheltered);
   updatePrecipitation(scene, sky, getSettings().preset === 'low', sheltered, lightPools, game.car);
