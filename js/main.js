@@ -2897,7 +2897,7 @@ function updateHorizon(dt) {
   if (Math.abs(fogWant - _fogOpen) < 1e-3) _fogOpen = fogWant;
   sky.fogOpen = _fogOpen;
   const farOn = sky.fogOpen > 0.001;
-  if (islandFlight && farOn) world.terrain.ensure(eye.x, eye.z, 8600);
+  world.islandFlightHorizon = islandFlight && farOn;
   if (farTerrain) farTerrain.photos = gs.ortho !== false && region().ortho;
   farTerrain?.update(eye.x, eye.z, farOn, renderer, fogWant > 0);
   const er = world.edgeR ?? radius;

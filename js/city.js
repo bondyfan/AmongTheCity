@@ -759,7 +759,10 @@ export class CityWorld {
       // …and the ground under them. Reach is generous because a height map is
       // 116 KB against a feature tile's several megabytes, and terrain that
       // arrives late means a chunk gets built flat and then rebuilt.
-      this.terrain.ensure(ax, az, Math.max(6000, reach));
+      // Include the full visible coastline without pruning and fetching it
+      // again with two different radii each frame during the approach.
+      if (this.islandFlightHorizon) this.terrain.ensure(focus.x, focus.z, Math.max(8600, reach + lead));
+      else this.terrain.ensure(ax, az, Math.max(6000, reach));
       // Earthworks: one tile per pass, so a bake never stalls a frame. A tile
       // that gains roads later (its data tile arriving after its height map)
       // is re-marked below and re-baked from the pristine survey.
