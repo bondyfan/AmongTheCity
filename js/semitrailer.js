@@ -166,33 +166,28 @@ export function updateTrailer(car, dt) {
 }
 
 // ---- indicators ------------------------------------------------------------
-// One merged geometry per side and vehicle size (front and rear lamp), cached;
-// for a semi the rear lamps are a second pair on the trailer.
-const _bgeo = new Map();
-function blinkGeo(len, wid, y, side, front, rear) {
-  const key = `${len}|${wid}|${y}|${side}|${front}|${rear}`;
-  let g = _bgeo.get(key);
-  if (g) return g;
-  const s = new Soup(), x = side * (wid / 2 - 0.13);
-  if (front) s.add(boxG(0.20, 0.09, 0.05, x, y, -len / 2 - 0.01));
-  if (rear) s.add(boxG(0.20, 0.09, 0.05, x, y, len / 2 + 0.01));
-  _bgeo.set(key, g = s.build());
-  return g;
-}
-const lampY = (car) => (car.len > 6 ? 0.95 : 0.72);
+// Both ends are drawn on the body itself, so roll, pitch and the tractor
+// offset move the indicators with their lenses. Mirror one geometry per LOD.
+let trailerIndicator;
 function makeBlink(car) {
-  const m = car.mesh, out = { L: [], R: [] };
-  const add = (parent, geo, side, z = 0) => {
-    const o = new THREE.Mesh(geo, amberMat());
-    o.position.z = z; o.visible = false; o.matrixAutoUpdate = false; o.updateMatrix();
-    parent.add(o); (side < 0 ? out.L : out.R).push(o);
-  };
+  const { body, indicator } = car.mesh.userData;
+  const out = { L: [], R: [] };
+  function add(parent, geo, side) {
+    const o = geo ? new THREE.Mesh(geo, amberMat()) : new THREE.Group();
+    o.scale.x = side;
+    o.visible = false;
+    o.renderOrder = 1;
+    o.matrixAutoUpdate = false;
+    o.updateMatrix();
+    parent.add(o);
+    (side < 0 ? out.L : out.R).push(o);
+  }
   for (const side of [-1, 1]) {
+    add(body ?? car.mesh, indicator?.near, side);
     if (car._tr) {
-      // tractor nose; trailer tail
-      add(m, blinkGeo(SEMI_LEN, 2.5, 0.95, side, true, false), side);
-      add(car._tr.grp, blinkGeo(T_LEN, T_W, 0.95, side, false, true), side, T_FRONT + T_LEN / 2);
-    } else add(m, blinkGeo(car.len, car.wid, lampY(car), side, true, true), side);
+      trailerIndicator ??= boxG(.18, .135, .006, 1, .95, T_FRONT + T_LEN + .067);
+      add(car._tr.grp, trailerIndicator, side);
+    }
   }
   return out;
 }
@@ -208,6 +203,11 @@ export function updateBlink(car) {
   // 1.5 Hz, from the shared clock: every screen's indicator is lit together
   const on = b !== 0 && (worldT() * 1.5) % 1 < 0.5;
   const l = on && b < 0, r = on && b > 0;
+  const { lod, indicator } = car.mesh.userData;
+  if (on && indicator) {
+    const lamp = (l ? L.L : L.R)[0];
+    lamp.geometry = lod.far_ ? indicator.far : indicator.near;
+  }
   if (L.L[0].visible !== l) for (const o of L.L) o.visible = l;
   if (L.R[0].visible !== r) for (const o of L.R) o.visible = r;
 }

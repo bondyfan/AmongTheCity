@@ -380,6 +380,7 @@ import { worldT } from './worldclock.js';
 import { flatDrag } from './flat-tyres.js';
 import { rememberParts, recallParts, driverLost } from './shot-car.js';
 import { addTarget, approachRoom, passSpeed, passFoot, passYieldGap } from './traffic-pass.js';
+import { turnSignal } from './traffic-turn.js';
 import { occupied, holdIfBlocked, makeRoom } from './traffic-clearance.js';
 import { SEMI_LEN, SEMI_WID } from './semitrailer.js';
 import { followCar } from './streetroom.js';
@@ -3804,7 +3805,7 @@ export class Traffic {
     const len = spec?.trailer ? SEMI_LEN : spec?.len ?? 4.6;
     const wid = spec?.trailer ? SEMI_WID : spec?.wid ?? 1.8;
     if (!remote && occupied(this,p,p.sx,p.sz,heading,len,wid,p.sy,this._nomV(p))) return;
-    p.pass = p.footWait = null;
+    p.turn = p.pass = p.footWait = null;
     p.reverse = p.boxed = 0;
     const car = p.police ? this._buildPatrol(p.sx, p.sz, heading)
       : this.vehicles.add(kind, p.sx, p.sz, heading, color, look);
@@ -4822,6 +4823,16 @@ export class Traffic {
           const px = p.sx + fx * vs * CROSS_T, pz = p.sz + fz * vs * CROSS_T;
           const qx = o.sx + ofx * vo * CROSS_T, qz = o.sz + ofz * vo * CROSS_T;
           if ((px - qx) ** 2 + (pz - qz) ** 2 < CROSS_CLEAR * CROSS_CLEAR) {
+            // Parallel traffic in a bus bay or the next lane can be inside
+            // the crossing radius for seconds. Check both ends of the
+            // predicted interval against the whole vehicle, including yaw.
+            const along = fx * ofx + fz * ofz;
+            if (!e.mw && along > 0.98 && !turning) {
+              const across = fx * ofz - fz * ofx;
+              const width = (car.wid + along * other.wid + Math.abs(across) * other.len) / 2;
+              const endLat = lat + across * vo * CROSS_T;
+              if (Math.min(Math.abs(lat), Math.sign(lat) * endLat) > width + 0.25) continue;
+            }
             // Give way to the right — but "to the right" is not antisymmetric
             // between two cars on different headings, and both reading the
             // other as being on their LEFT is exactly the case where neither
@@ -5196,6 +5207,14 @@ export class Traffic {
     // standing at the kerb waiting to cross.
     let offTgt = MAHE ? islandOffset(re.road, car.wid) : Math.max(0, Math.min(TRAFFIC.laneOffsetK * re.road.w, TRAFFIC.laneOffsetMax,
       re.road.w / 2 - (car.wid ?? 1.8) / 2 - (re.road.w<6 ? 0.24 : 0.5)));
+    // Set up an inside turn for the width of the exit before steering.
+    // Carrying a wide approach's offset into a narrow side road puts the
+    // target beyond its kerb and can fold the corner back on itself.
+    if (!re.mw && p.next && dEnd < 20 && p.next.road.w < re.road.w &&
+        (re.ldx * p.next.fdz - re.ldz * p.next.fdx) * SIDE > 0.3) {
+      const room = Math.max(0, p.next.road.w / 2 - car.wid / 2 - 0.4);
+      offTgt -= Math.max(0, offTgt - room) * Math.min(1, (20 - dEnd) / 10);
+    }
     // Cars parked along this kerb (js/kerbparking.js): drive round them, as
     // one does, a door's width off their flanks. Only the direction whose
     // right-hand kerb they stand at moves over; the other lane is as it was.
@@ -5224,7 +5243,8 @@ export class Traffic {
     // smooth function of shared time (the lane change is its cosine ramp),
     // and so is the indicator
     if (re.mw) { p.laneOff = laneOffset(p, p.ri, p.s, T); car.blink = blinkOf(p, T); }
-    else car.blink = p.pass ? (p.pass.d >= p.pass.back-3 ? -p.pass.side : p.pass.side) : 0;
+    else if (p.pass) car.blink = p.pass.d >= p.pass.back-3 ? -p.pass.side : p.pass.side;
+    else car.blink = turnSignal(this, p);
 
     // ---- v11: pedals and wheel, then the schedule. Until v10 this was a rail:
     // the speed was integrated straight into an arc, and the arc WAS the car.
@@ -5368,7 +5388,17 @@ export class Traffic {
     // where along the lane the body has got to: forward only, never past the
     // schedule (a few centimetres of overshoot on the brakes is the body's,
     // the arc the rest of this file reasons with is the schedule's)
-    let arc = projectArc(p.route, p.ri, bArc, b.x, b.z, b.heading, Math.abs(b.speed) * dt * 2 + 2.5, 0.5);
+    // On the inside of a sharp turn the closest centreline point jumps
+    // from metres before the junction to metres beyond it. If the search
+    // ends on the approach, the wheel keeps steering back into the corner.
+    // Once facing the exit allow that leg too, up to its next junction.
+    let ahead = Math.abs(b.speed) * dt * 2 + 2.5;
+    if (turning && dEnd < 10 && (e.ldx * p.next.fdz - e.ldz * p.next.fdx) * SIDE > 0.3) {
+      const along = fx * e.ldx + fz * e.ldz;
+      const out = fx * p.next.fdx + fz * p.next.fdz;
+      if (out > along) ahead = Math.max(ahead, dEnd + Math.min(p.next.len, 10));
+    }
+    let arc = projectArc(p.route, p.ri, bArc, b.x, b.z, b.heading, ahead, 0.5);
     if (arc < bArc) arc = bArc;
     p.bArc = arc;
     if (arc > Snom) arc = Snom;

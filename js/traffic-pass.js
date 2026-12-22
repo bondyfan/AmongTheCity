@@ -99,9 +99,10 @@ function plan(sys, p, w, side) {
     lo:Math.min(0,lo+Math.min(0,shift))-slack,hi:Math.max(0,hi+Math.max(0,shift))+slack};
 }
 
-// A kerbside car beside the obstruction can be in the bounding box but
-// well outside the curved path. Check the planned poses only on a hit.
-function parkedInPath(p,m,d,x,z,h,len,wid) {
+// The rectangular envelope spans BOTH lanes for the whole manoeuvre.
+// A stationary vehicle can be in that box but clear of the return taper.
+// Check the remaining curved path only on a hit, including the actual pose.
+function inPassPath(p,m,d,x,z,h,len,wid) {
   const b=p.body;
   if (bodyGap(p.sx,p.sz,p.sh,b.len,b.wid,x,z,h,len,wid)<0.25) return true;
   const pt={};
@@ -154,9 +155,13 @@ function clear(sys,p,m,d,indicating=false) {
     // Two parallel cars already abreast need only their actual widths here.
     if (d>=m.back-0.5 && a< -0.99 && ((x-p.sx)*m.fx+(z-p.sz)*m.fz)<(c.len+p.body.len)/2 &&
         m.side*((z-p.sz)*m.fx-(x-p.sx)*m.fz)>(c.wid+b*c.len+p.body.wid)/2+0.18) return false;
-    return overlaps(x,z,y,(Math.abs(a)*c.len+b*c.wid)/2,
-      (Math.abs(a)*c.wid+b*c.len)/2+0.4,speed*a) &&
-      (!parked || parkedInPath(p,m,d,x,z,h,c.len,c.wid));
+    if (!overlaps(x,z,y,(Math.abs(a)*c.len+b*c.wid)/2,
+        (Math.abs(a)*c.wid+b*c.len)/2+0.4,speed*a)) return false;
+    // Keep moving traffic's full prediction and recheck every step.
+    // Once committed we can finish merging in front of a stopped bus
+    // if the nose, tail and all remaining poses have room.
+    const stopped = m.moving && c.ai && Math.abs(speed)<0.05;
+    return !(parked || stopped) || inPassPath(p,m,d,x,z,h,c.len,c.wid);
   }
   for (const c of sys.cars) {
     const o=c.ai;

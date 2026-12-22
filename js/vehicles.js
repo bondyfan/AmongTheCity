@@ -1188,6 +1188,7 @@ export function makeCarMesh(colorHex, kind = 'octavia', look = 0) {
   group.userData.body = body;
   group.userData.wheelR = K.wheelR;
   group.userData.lod = { near, far, wheels, far_: false };
+  group.userData.indicator = { near: g.near.indicator, far: g.far.indicator };
   group.userData.brake = dress.brake;
   group.userData.carState = dress.state;
   bindCar(group, dress);

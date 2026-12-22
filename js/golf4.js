@@ -71,6 +71,8 @@ export function dressGolf(c, T) {
     });
     c.put(c.head,'front',ellipse(x,.622,r*.56,r*.56,c.lod?8:14),null,{...pair,eps:.017,gate:1});
   }
+  c.put(c.indicator,'front',ellipse(.716,.608,c.lod ? .031 : .017,.035,10),null,{eps:.019});
+  c.put(c.indicator,'rear',rect(.503,.742,.757,.791),null,{eps:.013});
   c.d('front',ellipse(.716,.608,.016,.034,10),M.amber,{...pair,eps:.013,shotPart:'head'});
 
   // Three horizontal colours, a separate brake filament and a hatch pull.

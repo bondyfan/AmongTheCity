@@ -53,7 +53,7 @@ export function passengerLamp(c, M, rear) {
   }
   function strip(soup, mat, a,b,lo,hi,lift,gate=0) {
     const stops = [a, ...[.5,1,1.5,1.78,1.9,2,2.06,2.14,2.32,2.56,2.78].filter(v=>v>a && v<b), b];
-    for (const sign of [-1,1]) {
+    for (const sign of soup === c.indicator ? [1] : [-1,1]) {
       let prev;
       for(const t of stops) {
         const vertex = (f) => {
@@ -66,6 +66,9 @@ export function passengerLamp(c, M, rear) {
       }
     }
   }
+  // Same warped lens as the running lights, including the return on the wing.
+  // Build just the right side. The other side mirrors this shared geometry.
+  strip(c.indicator,null,1.04,2.77,rear ? .49 : .32,rear ? .69 : .67,.0255);
   const start = c.detail.p.length / 3;
   strip(c.detail,M.gloss,0,3,0,1,.016);
   strip(c.detail,rear ? lower : jewel,.045,2.96,.069,.937,.019);

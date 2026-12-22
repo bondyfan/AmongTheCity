@@ -87,7 +87,7 @@ function context(K, S, lod) {
   const c = {
     K, S, lod, shotParts: [], panes: [],
     paint: new Soup(), glass: lod ? null : new Soup(), detail: new Soup(true),
-    head: new Soup(), tail: new Soup(), brake: lod ? null : new Soup(),
+    head: new Soup(), tail: new Soup(), indicator: new Soup(), brake: lod ? null : new Soup(),
   };
   c.head.g = []; c.tail.g = [];
   const E = lod ? 0.022 : 0;
@@ -219,8 +219,21 @@ function greenhouse(c, p = {}) {
 // A quad in front elevation: inner edge at xi spanning yi0..yi1, outer edge at
 // xo spanning yo0..yo1 (the outer end wraps the bumper corner by itself, since
 // the projection follows the body). Housing first, then the light signature.
+// On the coarse hull match the luminous insert's tessellation exactly.
+// A smaller patch can cut through it where the cluster wraps the corner.
+function indicator(c, view, xi, xo, yi0, yi1, yo0, yo1) {
+  const corner = (t, h) => {
+    const bottom = yi0 + (yo0 - yi0) * t;
+    const top = yi1 + (yo1 - yi1) * t;
+    return [xi + (xo - xi) * t, bottom + (top - bottom) * h];
+  };
+  const h = .56, l = h - Math.min(.35, .115 / (yo1 - yo0));
+  c.put(c.indicator, view, [corner(.42,l),corner(.94,l),corner(.94,h),corner(.42,h)], null,
+    { eps: .012, h: .05, hu: .06 });
+}
 function headlamp(c, xi, xo, yi0, yi1, yo0, yo1, o = {}) {
   if (passengerLamp(c, M, false)) return;
+  if (!c.lod) indicator(c, 'front', xi, xo, yi0, yi1, yo0, yo1);
   const quad = (a) => [[xi + a, yi0 + a], [xo - a, yo0 + a], [xo - a, yo1 - a], [xi + a, yi1 - a]];
   c.d('front', quad(0), M.lens, { mirror: true, eps: 0.004, h: 0.05, hu: 0.065 });
   // daytime running strip along one edge
@@ -237,17 +250,26 @@ function headlamp(c, xi, xo, yi0, yi1, yo0, yo1, o = {}) {
       c.put(c.head, 'front', ellipse(xi + (xo - xi) * f, ym(f), rad, rad, 10), null, { mirror: true, eps: 0.0075, gate: 1, h: 0.04, hu: 0.04 });
     }
   });
-  if (c.lod) c.put(c.head, 'front', quad(0.012), null, { mirror: true, eps: 0.0075, gate: 1 });
+  if (c.lod) {
+    const lens = quad(0.012);
+    c.put(c.head, 'front', lens, null, { mirror: true, eps: 0.0075, gate: 1 });
+    c.put(c.indicator, 'front', lens, null, { eps: .011 });
+  }
 }
 function taillamp(c, xi, xo, yi0, yi1, yo0, yo1, o = {}) {
   if (passengerLamp(c, M, true)) return;
+  if (!c.lod) indicator(c, 'rear', xi, xo, yi0, yi1, yo0, yo1);
   const quad = (a, b = a) => [[xi + b, yi0 + a], [xo - b, yo0 + a], [xo - b, yo1 - a], [xi + b, yi1 - a]];
   c.d('rear', quad(0), M.ruby, { shotPart: 'tail', mirror: true, eps: 0.004, h: 0.05, hu: 0.065 });
   // night signature: a band along the top of the cluster
   const t = o.t ?? Math.max(0.026, (Math.min(yi1 - yi0, yo1 - yo0)) * 0.38);
   c.put(c.tail, 'rear', [[xi + 0.012, yi1 - 0.008 - t], [xo - 0.012, yo1 - 0.008 - t], [xo - 0.012, yo1 - 0.008], [xi + 0.012, yi1 - 0.008]],
     null, { mirror: true, eps: 0.0075, gate: 0.9, h: 0.05, hu: 0.06 });
-  if (c.lod) c.put(c.tail, 'rear', quad(0.01), null, { mirror: true, eps: 0.0075, gate: 0.9 });
+  if (c.lod) {
+    const lens = quad(0.01);
+    c.put(c.tail, 'rear', lens, null, { mirror: true, eps: 0.0075, gate: 0.9 });
+    c.put(c.indicator, 'rear', lens, null, { eps: .011 });
+  }
   // brake element: the lower half of the cluster, hidden until the car slows
   c.near(() => c.put(c.brake, 'rear', [[xi + 0.02, yi0 + 0.012], [xo - 0.02, yo0 + 0.012], [xo - 0.02, (yo0 + yo1) / 2 + 0.004], [xi + 0.02, (yi0 + yi1) / 2 + 0.004]],
     null, { mirror: true, eps: 0.0095, h: 0.05, hu: 0.06 }));
@@ -496,6 +518,7 @@ DRESS.truck = (c) => {
   D.add(box(1.0, 0.34, cg.l + 0.5, 0, 0.70, cg.z - 0.2), M.dark);                // rails
   D.add(box(cg.w + 0.02, 0.07, cg.l + 0.02, 0, cg.y + 0.035, cg.z), M.satin);    // floor rail
   const rz = bz + cg.l;
+  c.indicator.add(box(0.10, 0.085, 0.006, 0.885, 0.78, rz + 0.087));
   if (!c.lod) {
     for (const sg of [1, -1]) {
       D.add(box(0.05, cg.h, 0.05, sg * (cg.w / 2), cg.y + cg.h / 2, rz - 0.01), M.satin);       // rear corner posts
@@ -791,7 +814,7 @@ function assemble(kind, K, lod, cut) {
       for (let k = 0; k < ix.length; k++) c.detail.i.push(off + ix[k]);
     }
   }
-  for (const s of [c.paint, c.glass, c.detail, c.head, c.tail, c.brake]) if (s) s.warp(S.warp);
+  for (const s of [c.paint, c.glass, c.detail, c.head, c.tail, c.brake, c.indicator]) if (s) s.warp(S.warp);
   if (c.lenses) driverLenses.set(kind, c.lenses.map(({ first, sg, mx, my, mz, ms }) => ({
     side: sg, mount: { x: mx, y: my, z: mz, scale: ms },
     beltAt: z => S.edgeAt(z, 7),
@@ -805,7 +828,7 @@ function assemble(kind, K, lod, cut) {
   return {
     S, wx, W, design,
     paint: c.paint.build(), glass, detail,
-    head: c.head.build(), tail: c.tail.build(), brake: c.brake ? c.brake.build() : null,
+    indicator: c.indicator.build(), head: c.head.build(), tail: c.tail.build(), brake: c.brake ? c.brake.build() : null,
   };
 }
 

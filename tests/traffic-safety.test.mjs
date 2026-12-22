@@ -432,3 +432,79 @@ test('an approaching driver slows for an ongoing pass, then both drive on',()=>{
   assert.ok(slowed && min>0.2);
   assert.ok(!p.pass && other.sz>20 && p.sz< -20);
 });
+
+test('a bus in the adjacent lane is not a crossing from the right',()=>{
+  for (const side of [-1,1]) {
+    const {t,put,tick}=street(13);
+    const p=put('octaviaCombi',42);
+    const bus=stationary(t,{x:p.sx+side*3.1,y:0,z:0,len:12.2,wid:2.55,heading:0,speed:0});
+    for(let i=0;i<130;i++) {
+      tick();
+      assert.ok(gap(p.car,bus)>0.8);
+      assert.ok(p.car.speed>8);
+    }
+    assert.ok(p.sz< -20);
+  }
+});
+
+test('returning after a pass checks the remaining path past a stopped bus',()=>{
+  for (const distance of [16,22]) {
+    const {t,put,tick}=street(10.5);
+    const p=put('octaviaCombi',42);
+    const car={x:p.sx,y:0,z:0,len:4.7,wid:1.9,heading:0,speed:0,passId:'me'};
+    t.actors=[car];
+    for(let i=0;i<500 && !(p.pass && p.pass.d>p.pass.back-2);i++) tick();
+    assert.ok(p.pass?.moving);
+    assert.equal(p.car.blink,1);
+    const bus=stationary(t,{x:-2.1,y:0,z:-distance,len:12.2,wid:2.55,heading:Math.PI,speed:0});
+    for(let i=0;i<150;i++){
+      tick();
+      assert.ok(gap(p.car,bus)>0.3 && gap(p.car,car)>0.3);
+    }
+    if(distance===16) {
+      assert.ok(p.pass && p.car.speed<0.05);
+      t.cars.delete(bus);
+      for(let i=0;i<20;i++) tick();
+      assert.ok(p.car.speed>1);
+      for(let i=0;i<130;i++) tick();
+    }
+    assert.ok(!p.pass && p.sz< -25 && p.car.speed>6);
+    assert.equal(p.car.blink,0);
+  }
+});
+
+test('indicate through a wait and a turn off a wide road onto a narrow side road',()=>{
+  for(const side of [-1,1]){
+    const {t,put,tick}=street(10.5,false,true);
+    const p=put('octaviaCombi',48,10);
+    const turn=p.edge.b.out.find(e=>e.fdx*side>0.99);
+    turn.road.w=4.8;
+    turn.road.t='service';
+    turn.sig=null;
+    p.next=p.route[1].e=turn;
+    p.routeEnd=p.routeM=p.route[1].base+turn.len;
+    p.route[0].turnOut=p.route[1].turnIn=Math.PI/2;
+    const queue=stationary(t,{x:p.sx,z:4,y:0,len:4.6,wid:1.8,heading:0,speed:0});
+    let lead, stopped=0;
+    for(let i=0;i<280;i++){
+      tick();
+      if(p.car.blink) lead??=p.sz;
+      if(p.car.speed<0.1) stopped++;
+      if(lead) assert.equal(p.car.blink,side);
+    }
+    assert.ok(lead>16 && stopped>20);
+    assert.ok(p.sz>8 && gap(p.car,queue)>1);
+    t.cars.delete(queue);
+    let turning=false;
+    for(let i=0;i<230;i++){
+      tick();
+      assert.ok(-side*p.sh> -0.25,'steers towards the correct exit');
+      if(Math.abs(p.sh)>.35 && Math.abs(p.sh)<1) {
+        turning=true;
+        assert.equal(p.car.blink,side);
+      }
+    }
+    assert.ok(turning && side*p.sx>19);
+    assert.equal(p.car.blink,0);
+  }
+});
