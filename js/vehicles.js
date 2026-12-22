@@ -50,7 +50,8 @@ export { dentCar };
 import { flatDrag } from './flat-tyres.js';
 import { clearVehicleCracks } from './vehicle-panes.js';
 import { updateFlats } from './shot-car.js';
-import { detailMat, headMat, tailMat, brakeMat, carNight, makeContactShadows } from './carpaint.js';
+import { detailMat, headMat, tailMat, brakeMat, carNight, makeContactShadows, U as carUniforms } from './carpaint.js';
+import { RearSpill } from './rear-spill.js';
 import { buildCar } from './cardetail.js';
 import { ATLAS, mergedBodies } from './carmerge.js';
 import { BODY_U } from './carbodymat.js';
@@ -1253,6 +1254,7 @@ export class Vehicles {
       const blobs = this._blobs;
       if (blobs && mesh.visible && this._nb < blobs.userData.capacity) {
         const K = KIND[kind] ?? KIND.octavia;
+        this._rear?.add(mesh,K);
         _bp.set(x, y + 0.035, z);
         _bs.set(K.wid * 1.42, 1, K.len * 1.16);
         tyreContact(blobs, this._nb, mesh, _bs, fo);
@@ -1340,6 +1342,9 @@ export class Vehicles {
       this.scene.add(blobs = this._blobs = makeContactShadows(Math.max(want + 64, blobs.userData.capacity * 2)));
     }
     const fo = this.focus, force = this.forceLod;
+    const night = carUniforms.uCarNight.value;
+    if (night && want && !this._rear && this.scene?.add) this._rear = new RearSpill(this.scene);
+    this._rear?.begin(night,fo);
     for (const car of this.cars) {
       const m = car.mesh;
       // ---- level of detail ----
@@ -1584,12 +1589,14 @@ export class Vehicles {
       if (car.flats) updateFlats(car,b);
       if (car._tr) updateTrailer(car, dt);
       if (car.blink || car._bl) updateBlink(car);
+      if (night) this._rear?.add(m,car);
     }
     if (this.ghosts?.eachCar) {
       this._nb = nb;
       this.ghosts.eachCar(this._ghostCar);
       nb = this._nb;
     }
+    this._rear?.finish();
     if (blobs) {
       blobs.count = nb;
       blobs.instanceMatrix.needsUpdate = true;
