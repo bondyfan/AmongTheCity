@@ -108,7 +108,7 @@ import { PostFX, gradeFor } from './postfx.js';
 import { LOOK_AB } from './lookab.js';
 import { setCoverage } from './coverage.js';
 import { shadowDue, shadowPressure } from './shadowpace.js';
-import { LightPools, nightBeams, nightLevels } from './lightpools.js';
+import { LightPools, playerHeadlights, nightLevels } from './lightpools.js';
 import { FarSkyline, inSkyline } from './landmarksfar.js';
 import { FarTerrain } from './farterrain.js';
 import { FarLandLights } from './farlightsland.js';
@@ -3122,14 +3122,8 @@ function fmtRoadDist(m) {
 }
 
 // ---------- night lights ----------
-// Two real headlight cones ride the player's car and switch on with dusk, so
-// driving after dark actually lights the road ahead instead of relying on the
-// (unlit) emissive lamp boxes. Only the player gets real lights — 120 traffic
-// cars with spotlights would melt the shadow budget; their emissive lamps read
-// fine as distant points.
-let _beamL = null, _beamR = null, _beamsOn = false;
+const updateHeadlights = playerHeadlights(scene);
 const mwRetro = new MwRetro(scene);   // the D11 delineators in the player's beams (js/mwretro.js)
-const _beamTarget = new THREE.Object3D();
 function updateNightLights(dt) {
   // how dark it is, read off the sun the sky module already computes
   // sky.js publishes the authoritative night curve — deriving it from
@@ -3149,43 +3143,9 @@ function updateNightLights(dt) {
   }
   lampMats.night?.(nightK);   // cars: projectors, tail clusters and paint reflections follow the dusk
   nightLevels(world?.mats, lampMats, nightK, sky?.exposure ?? EXPOSURE_DAY, EXPOSURE_DAY);   // glow levels under the night exposure
-  const want = !!game.car && nightK > 0.3;
-  if (want && !_beamL) {
-    const mk = () => {
-      const s = new THREE.SpotLight(0xfff0cc, 3.2, 55, 0.55, 0.45, 1.4);
-      s.castShadow = false; // the beams light the road; shadows stay on the sun
-      scene.add(s);
-      return s;
-    };
-    _beamL = mk(); _beamR = mk();
-    scene.add(_beamTarget);
-    _beamL.target = _beamTarget; _beamR.target = _beamTarget;
-  }
-  if (_beamL) {
-    nightBeams(_beamL, _beamR, sky?.exposure ?? EXPOSURE_DAY, EXPOSURE_DAY);
-    // The starter draws down the battery. Only this car's beams dip.
-    if (game.car?.ignition === 'cranking') {
-      _beamL.intensity *= .57;
-      _beamR.intensity *= .57;
-    }
-    const broken = game.car?.brokenLamps ?? 0;
-    _beamL.visible = want && !(broken & 1);
-    _beamR.visible = want && !(broken & 2);
-    _beamsOn = _beamL.visible || _beamR.visible;
-    if (want) {
-      const c = game.car;
-      const fx = -Math.sin(c.heading), fz = -Math.cos(c.heading);
-      const rx = Math.cos(c.heading), rz = -Math.sin(c.heading);
-      const y = (c.mesh?.position.y ?? 0) + 0.75;
-      _beamL.position.set(c.x + fx * 1.9 - rx * 0.62, y, c.z + fz * 1.9 - rz * 0.62);
-      _beamR.position.set(c.x + fx * 1.9 + rx * 0.62, y, c.z + fz * 1.9 + rz * 0.62);
-      // aim well down the road, dipped slightly toward the tarmac
-      _beamTarget.position.set(c.x + fx * 26, y - 2.2, c.z + fz * 26);
-      _beamTarget.updateMatrixWorld();
-    }
-  }
+  const beamsOn = updateHeadlights(game.car, nightK, sky?.exposure ?? EXPOSURE_DAY, EXPOSURE_DAY);
   mwRetro.attach(lightPools);
-  mwRetro.update(world, game.car, _beamsOn, (game.car?.mesh?.position.y ?? 0) + 0.75);
+  mwRetro.update(world, game.car, beamsOn, (game.car?.mesh?.position.y ?? 0) + 0.75);
 }
 
 // ---------- HUD ----------

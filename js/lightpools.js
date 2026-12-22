@@ -19,7 +19,7 @@
 //      the player's included. It is the ONLY headlight on the road: Vehicles
 //      used to lay a second additive quad under every AI car, and the two
 //      together burnt a cream streak thirty metres long in front of each one.
-//      (The two SpotLights main.js gives the player's car light walls and the
+//      (The two SpotLights on the player's car light walls and the
 //      backs of other cars. They cannot light the road: a lamp 75 cm up meets
 //      tarmac 15 m ahead at three degrees.) Cars move, so these few dozen
 //      instances ARE rewritten every frame.
@@ -518,16 +518,45 @@ export class LightPools {
   }
 }
 
-// ---- the player's headlights, under a night exposure ----
-// main.js builds two SpotLights for the car being driven, at an intensity that
-// was chosen under the day exposure. sky.js opens the exposure up after dark,
-// which would make the beams two and a half times brighter than they were
-// tuned to be and burn the road ahead out to white. This keeps what the
-// player sees constant: called once a frame from updateNightLights.
-// 22, where main.js builds them at 3.2: at 3.2 a wall eight metres ahead got a
-// hundredth of the light a street lamp puts on the road under it. The fans
-// above light the ROAD; these are for everything standing up in front of you.
+// The road is lit by the fans above. These two cones light walls, cars
+// and people ahead of the driver. Three includes the number of visible
+// spotlights in its program cache keys. Keep both in the scene from the
+// first render, even in daylight, and switch them by intensity only.
 const BEAM_BASE = 22;
+export function playerHeadlights(scene) {
+  const target = new THREE.Object3D();
+  target.position.z = -1;
+  function lamp() {
+    const light = new THREE.SpotLight(0xfff0cc, 0, 55, 0.55, 0.45, 1.4);
+    light.target = target;
+    return light;
+  }
+  const left = lamp(), right = lamp();
+  scene.add(left, right, target);
+
+  return (car, nightK, exposure, dayExposure) => {
+    const broken = car?.brokenLamps & 3;
+    if (!car || nightK <= 0.3 || broken === 3) {
+      left.intensity = right.intensity = 0;
+      return false;
+    }
+    // Compensate for the sky's higher night exposure. The starter briefly
+    // draws down the battery, without permanently dimming the next frame.
+    const level = BEAM_BASE * Math.pow(dayExposure / Math.max(0.1, exposure), 0.8)
+      * (car.ignition === 'cranking' ? 0.57 : 1);
+    left.intensity = broken & 1 ? 0 : level;
+    right.intensity = broken & 2 ? 0 : level;
+
+    const sin = Math.sin(car.heading), cos = Math.cos(car.heading);
+    const x = car.x - sin * 1.9, z = car.z - cos * 1.9;
+    const y = (car.mesh?.position.y ?? 0) + 0.75;
+    left.position.set(x - cos * 0.62, y, z + sin * 0.62);
+    right.position.set(x + cos * 0.62, y, z - sin * 0.62);
+    target.position.set(car.x - sin * 26, y - 2.2, car.z - cos * 26);
+    target.updateMatrixWorld();
+    return true;
+  };
+}
 
 // ---- everything that glows, under a night exposure ----
 // The same problem as the beams, for every emissive main.js drives by hand.
@@ -560,11 +589,4 @@ export function nightLevels(mats, lampMats, nightK, exposure, dayExposure) {
     b.color.copy(b.userData.day).multiplyScalar(0.25 + 0.75 * hold);
   }
   if (mats?.doorSign) mats.doorSign.color.setScalar(Math.pow(dayExposure / Math.max(0.1, exposure), SIGN_POW));
-}
-export function nightBeams(a, b, exposure, dayExposure) {
-  if (!a || !b) return;
-  // not the full ratio: against a brighter night a beam should still gain a
-  // little, or it stops reading as the brightest thing on the road
-  const k = BEAM_BASE * Math.pow(dayExposure / Math.max(0.1, exposure), 0.8);
-  a.intensity = b.intensity = k;
 }

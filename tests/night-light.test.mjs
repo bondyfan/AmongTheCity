@@ -11,7 +11,7 @@ register(new URL('./three-alias.mjs', import.meta.url));
 const THREE = await import('three');
 const { LampMap, LAMP_GLSL, LAMP_DIRECT_GLSL, LAMP_DIRECT_WORLD, LAMP_DIRECT_U, lampDirectPatch, BEAM_SIZE, BEAM_COVER }
   = await import('../js/lampmap.js');
-const { LightPools, TUNE } = await import('../js/lightpools.js');
+const { LightPools, TUNE, playerHeadlights } = await import('../js/lightpools.js');
 const { bubbleDim } = await import('../js/chatbubbles.js');
 const { PANE_GLOW_GLSL } = await import('../js/facadeatlas.js');
 
@@ -35,6 +35,62 @@ const sky = (nightK) => ({ nightK, hemi: { color: new THREE.Color(0.45, 0.58, 0.
 const mast = (x, z) => ({ x, y: 220, z, i: 0, kind: 'street', posts: { userData: { spots: [x, z, 0] } } });
 const world = (poles) => ({ poles: { grid: new Map([['k', poles]]) }, terrain: { heightAt: () => 220 } });
 const car = { x: 0, z: 0, heading: 0, mesh: { position: { y: 220.2 } } };
+
+test('boarding, dusk, engine start and lamp damage keep the same two visible spotlight slots', () => {
+  const scene = new THREE.Scene();
+  const update = playerHeadlights(scene);
+  const spots = () => {
+    const lights = [];
+    scene.traverseVisible(o => { if (o.isSpotLight) lights.push(o); });
+    return lights;
+  };
+  const [left, right] = spots();
+  assert.equal(spots().length, 2);
+  assert.equal(left.intensity + right.intensity, 0);
+  assert.equal(left.target, right.target);
+  assert.equal(left.target.parent, scene);
+  assert.ok(!left.castShadow && !right.castShadow);
+  const day = .86, exposure = 2.5;
+  const level = 22 * Math.pow(day / exposure, .8);
+  function check(driver, night, l, r) {
+    assert.equal(update(driver, night, exposure, day), l + r > 0);
+    const lights = spots();
+    assert.equal(lights.length, 2);
+    assert.equal(lights[0], left);
+    assert.equal(lights[1], right);
+    assert.equal(left.intensity, l);
+    assert.equal(right.intensity, r);
+  }
+  check(null, 1, 0, 0);
+  check(car, .3, 0, 0);
+  check(car, .31, level, level);
+  for (let frame = 0; frame < 3; frame++)
+    check({ ...car, ignition:'cranking' }, 1, level * .57, level * .57);
+  check({ ...car, ignition:'running' }, 1, level, level);
+  check({ ...car, brokenLamps:1 }, 1, 0, level);
+  check({ ...car, brokenLamps:2 }, 1, level, 0);
+  check({ ...car, brokenLamps:3 }, 1, 0, 0);
+  check(car, 1, level, level);
+  check(null, 1, 0, 0);
+  check(car, 1, level, level);
+  check(car, 0, 0, 0);
+});
+
+test('headlights follow a different car after exit and aim down the road', () => {
+  const scene = new THREE.Scene();
+  const update = playerHeadlights(scene);
+  const [left, right] = scene.children.filter(o => o.isSpotLight);
+  update(car, 1, .86, .86);
+  assert.equal(left.intensity, 22);
+  assert.ok(left.position.distanceTo(new THREE.Vector3(-.62, 220.95, -1.9)) < 1e-8);
+  assert.ok(right.position.distanceTo(new THREE.Vector3(.62, 220.95, -1.9)) < 1e-8);
+  update(null, 1, .86, .86);
+  update({ ...car, x:100, z:-10, heading:Math.PI / 2 }, 1, .86, .86);
+  assert.ok(left.position.distanceTo(new THREE.Vector3(98.1, 220.95, -9.38)) < 1e-8);
+  assert.ok(right.position.distanceTo(new THREE.Vector3(98.1, 220.95, -10.62)) < 1e-8);
+  const aim = new THREE.Vector3().setFromMatrixPosition(left.target.matrixWorld);
+  assert.ok(aim.distanceTo(new THREE.Vector3(74, 218.75, -10)) < 1e-8);
+});
 
 test('switching the street-lamp flare keeps the lamps and their road lighting on', () => {
   const lp = new LightPools(new THREE.Scene());
