@@ -1,3 +1,4 @@
+import { MOBILE } from '../mobile.js';
 // ---- creatorstage.js: the turntable the creator shows the body on --------------
 // A small three.js scene of its own: one person on a lit floor, turned by
 // dragging. It runs before the game's renderer exists (the creator opens from
@@ -28,12 +29,12 @@ function person(look) {
  * makeStage(canvas) -> { setLook(look), focus('body' | 'face'), thumb(id, mode), dispose() }
  */
 export function makeStage(canvas, fitting = false) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !MOBILE, alpha: true });
+  renderer.setPixelRatio(MOBILE ? 1 : Math.min(2, window.devicePixelRatio || 1));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.95;
-  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.enabled = !MOBILE;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   const scene = new THREE.Scene();
   const key = lights(scene);
@@ -98,7 +99,7 @@ export function makeStage(canvas, fitting = false) {
     if (!av) return '';
     if (!tr) {
       const c = document.createElement('canvas');
-      tr = new THREE.WebGLRenderer({ canvas: c, antialias: true, alpha: false, preserveDrawingBuffer: true });
+      tr = new THREE.WebGLRenderer({ canvas: c, antialias: !MOBILE, alpha: false, preserveDrawingBuffer: true });
       tr.outputColorSpace = THREE.SRGBColorSpace; tr.toneMapping = THREE.ACESFilmicToneMapping; tr.toneMappingExposure = 0.95;
       tscene = new THREE.Scene(); tscene.background = new THREE.Color(0x1d2140); lights(tscene);
       tcam = new THREE.PerspectiveCamera(26, w / h, 0.1, 30);

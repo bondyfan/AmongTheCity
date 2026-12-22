@@ -1,3 +1,4 @@
+import { MOBILE } from '../mobile.js';
 // ---- peopleload.js: fetch the people bank ---------------------------------------
 //
 // public/assets/people/manifest.json lists the modelled people (one .glb each:
@@ -19,7 +20,7 @@ import { setCatalog } from './cast.js';
 import { readClipFile } from './rawclips.js';
 
 export const PEOPLE_BASE = 'assets/people/';
-const PARALLEL = 6;
+const PARALLEL = MOBILE ? 2 : 6;
 
 let _loading = null;
 let _stats = { state: 'idle', avatars: 0, total: 0, clips: 0, ms: 0, failed: [] };
@@ -98,7 +99,8 @@ async function loadAvatar(loader, base, m, e, farTex) {
     scene: g.scene, parts, farMesh: far, material: materialFor(tile, 'people-near-1'), farMaterial: materialFor(tile, 'people-far-0'),
     faces: e.faces ?? m.faces ?? '+z' });
   av.tile = tile;
-  av.hiUrl = e.atlas ?? null;
+  // On phones keep the shared atlas for the crowd and creator thumbnails.
+  av.hiUrl = MOBILE && tile ? null : e.atlas ?? null;
   return av;
 }
 

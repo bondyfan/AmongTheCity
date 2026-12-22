@@ -45,8 +45,7 @@ class Input {
       // must not fire the one-shot bindings: Ctrl+C is copy, and it was
       // flipping the camera into the driver's seat.
       if (e.ctrlKey && !e.code.startsWith('Control')) return;
-      const h = this.keyHandlers.get(e.code);
-      if (h) h();
+      this.trigger(e.code);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => {
@@ -124,6 +123,8 @@ class Input {
 
   onKey(code, fn) { this.keyHandlers.set(code, fn); }
 
+  trigger(code) { this.keyHandlers.get(code)?.(); }
+
   get moveX() {
     if (this.touch.active) return this.touch.mx;
     return (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -
@@ -162,6 +163,8 @@ class Input {
   }
 
   cancelCombat() {
+    this.touchAttack = false;
+    this.touchBlock = false;
     this.mouse.left = false;
     this.mouse.right = false;
     this.leftPressed = false;

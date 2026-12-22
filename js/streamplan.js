@@ -93,6 +93,12 @@ const clamp01 = (t) => (t < 0 ? 0 : t > 1 ? 1 : t);
  */
 export function planRings(speed, agl, base = 6) {
   const climb = clamp01((agl ?? 0) / FULL_ALT);
+  // A phone's ground view must not grow into the laptop's 41 x 41
+  // window on takeoff. Spend the extra range on cheaper ground cells.
+  if (base <= 2) return {
+    view: base, shell: Math.round(2 * Math.sqrt(climb)),
+    far: Math.min(4, Math.max(Math.round(4 * climb), Math.round(speed / CHUNK))),
+  };
   // THE LOW PRESET FLIES TOO. The air window was one size for every machine:
   // hover at 300 m and the low preset's three rings became the same 21 × 21
   // full-detail cells inside a 69 × 69 window that the high preset gets,

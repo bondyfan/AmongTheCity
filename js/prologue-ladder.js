@@ -95,7 +95,8 @@ export function roofWalk(world, player, input) {
     pose(dt) {
       if (state !== 'ladder') return false;
       const keys = input.keys;
-      const move = (keys.has('KeyS') || keys.has('ArrowDown') ? -DOWN : 0) + (keys.has('KeyW') || keys.has('ArrowUp') ? UP : 0);
+      const move = input.touch?.active ? -input.touch.mz * (input.touch.mz > 0 ? DOWN : UP)
+        : (keys.has('KeyS') || keys.has('ArrowDown') ? -DOWN : 0) + (keys.has('KeyW') || keys.has('ArrowUp') ? UP : 0);
       height = Math.min(top + 0.3 - foot, height + move * dt);
       phase += Math.abs(move) * dt * 2.6;
       const p = world2(LADDER.x, LADDER.z - 0.16);

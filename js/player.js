@@ -316,7 +316,8 @@ export class Player {
     }
 
     // --- Space: a jump, or a vault over what stands in the way (js/leap.js) ---
-    const space = input.keys.has('Space');
+    const space = input.keys.has('Space') || !!input.touch?.jump;
+    if (input.touch?.jump) input.touch.jump = false;
     if (space && !this._spaceWas && this.grounded && this.landT < 0) {
       this._spaceWas = true;
       if (leap(this, world) === 'vault') return;
@@ -346,7 +347,7 @@ export class Player {
       && (input.keys.has('ShiftLeft') || input.keys.has('ShiftRight'));
     const pace = this._pace(dt, shift, moving);
     const top = this.aimLock ? AIM_SPEED : pace;
-    const target = moving ? top : 0;
+    const target = moving ? top * Math.min(1, wl) : 0;
     const dv = WALK.accel * dt;
     this.speed = this.speed < target
       ? Math.min(target, this.speed + dv)

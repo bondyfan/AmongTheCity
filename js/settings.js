@@ -1,3 +1,4 @@
+import { MOBILE, RECOVERY } from './mobile.js';
 // ---- Settings: the ⚙️ panel — presets, advanced graphics, game options ----
 // Woods-style options panel rebuilt for the city, fully self-contained: every bit of DOM
 // and CSS is injected from here so index.html and style.css stay untouched (the v2 contract
@@ -20,7 +21,7 @@ import { resetDevTime } from './worldclock.js';
 import { makeDevDay } from './devday.js';
 import { isDevMode, onDevModeChange } from './devaccess.js';
 
-const LS_KEY = 'atc-settings';
+const LS_KEY = MOBILE ? 'atc-settings-mobile' : 'atc-settings';
 
 // The graphics keys a preset owns. mouseLook and volume are personal preferences, not
 // performance knobs — presets leave them alone and changing them never forks to custom.
@@ -46,6 +47,7 @@ const PRESETS = {
 };
 // Same features. Ultra extends the near facade budget in street-quality.js.
 PRESETS.ultra = { ...PRESETS.high };
+if (MOBILE) PRESETS.low.viewChunks = 2;
 const GFX_KEYS = Object.keys(PRESETS.medium);
 const RESOLUTIONS = [[AUTO_SCALE, 'Auto (cíl 60 FPS)'], [.75, '75 % (rychlé)'],
   [1, '100 % (1×)'], [2, 'Nativní (až 2×)']];
@@ -71,7 +73,9 @@ const DEFAULTS = { preset: 'medium', ...PRESETS.medium, resScale: 1, season: 'au
   chatter: true, chatBubbles: true, chatVoice: true, ...WORLD };
 
 // The live settings object — handed out by reference so main can keep one pointer to it.
-let S = { ...DEFAULTS };
+let S = MOBILE
+  ? { ...DEFAULTS, preset: 'low', ...PRESETS.low, resScale: .75, mouseLook: false }
+  : { ...DEFAULTS };
 export function getSettings() { return S; }
 // May this session run on a developer's own traffic, crowd and police? Only
 // in Dev and never in co-op (shareWorld). `kept` is what storage held.
@@ -101,7 +105,14 @@ export function shareWorld() {
 function load() {
   free = isDevMode() && !shared;
   try {
-    const saved = JSON.parse(localStorage.getItem(LS_KEY) || '{}');
+    const raw = localStorage.getItem(LS_KEY);
+    const saved = JSON.parse(raw || '{}');
+    // Keep personal choices on upgrade without importing desktop graphics.
+    if (MOBILE && !raw) {
+      const previous = JSON.parse(localStorage.getItem('atc-settings') || '{}');
+      for (const k of ['volume', 'showFps', 'showNames', 'nameDist', 'chatter', 'chatBubbles', 'chatVoice', 'season', 'weather'])
+        saved[k] = previous[k];
+    }
     for (const k of Object.keys(DEFAULTS))
       if (typeof saved[k] === typeof DEFAULTS[k]) S[k] = saved[k];
     if (!Object.hasOwn(PRESETS, S.preset)) S.preset = 'custom';
@@ -144,6 +155,7 @@ function load() {
     kept = storedWorld(saved);
     Object.assign(S, worldValues(saved, free));
   } catch { /* corrupt blob → keep defaults */ }
+  if (RECOVERY) Object.assign(S, PRESETS.low, { preset: 'low', resScale: .75, viewChunks: 1 });
   // Keep Dev previews out of a regular player's saved graphics preferences.
   if (free) {
     savedClimate = { season: S.season, weather: S.weather };
@@ -320,7 +332,7 @@ export function initSettings(apply, proposeDay) {
     shadowSize.lastChild.disabled = !S.shadows;
   });
   gGrid.append(
-    selectRow('preset', 'Kvalita grafiky', [['low', 'Nízká (rychlá)'], ['medium', 'Střední'],
+    selectRow('preset', 'Kvalita grafiky', [['low', MOBILE ? 'Mobilní' : 'Nízká (rychlá)'], ['medium', 'Střední'],
       ['high', 'Vysoká'], ['ultra', 'Ultra'], ['custom', 'Vlastní']], pickPreset),
     selectRow('resScale', 'Rozlišení obrazu', RESOLUTIONS),
     el('p', 'atc-set-scale', 'Rozlišení mění ostrost obrazu. Kvalita a detaily zůstanou stejné.'),
@@ -328,7 +340,7 @@ export function initSettings(apply, proposeDay) {
     toggleRow('streetDetails', 'Detailní ulice a domy'),
     toggleRow('facadeFx', 'Hloubka oken a patina fasád'),
     detailNote,
-    selectRow('viewChunks', 'Dohlednost', [[3, 'Krátká'], [4, 'Střední'],
+    selectRow('viewChunks', 'Dohlednost', [...(MOBILE ? [[1, 'Úsporná'], [2, 'Mobilní']] : []), [3, 'Krátká'], [4, 'Střední'],
       [5, 'Daleká'], [6, 'Nejdelší']]),
     selectRow('buildingR', 'Dohlednost 3D budov', [[80, '80 m'],
       [160, '160 m'], [280, '280 m'], [450, '450 m']]),
@@ -353,7 +365,7 @@ export function initSettings(apply, proposeDay) {
   const hGrid = el('div', 'atc-set-grid');
   hGrid.append(
     toggleRow('showFps', 'Zobrazit FPS, GPU a rozlišení'),
-    toggleRow('mouseLook', 'Mouse look (kurzor v okně)'),
+    ...(MOBILE ? [] : [toggleRow('mouseLook', 'Mouse look (kurzor v okně)')]),
     // Co-op: the name over a friend's head, and how far away it survives. The
     // labels are distances in the world's own terms — 120 m is the far side of
     // a square, 2 km is the next village.

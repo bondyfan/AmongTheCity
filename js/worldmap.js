@@ -1,3 +1,4 @@
+import { MOBILE } from './mobile.js';
 import { outside } from './varin/backdrop.js';
 import { clothingPlaces } from './stores/clothing.js';
 import { showPlaces } from './stores/showplaces.js';
@@ -77,7 +78,7 @@ const CELL_MAX = 40000;      // ≈ a 24 km window at CHUNK = 120 m
 // motorway web, the rivers, the built-up blocks) are geometry and stay crisp at
 // any scale. So past this ratio the base layer is drawn, not blitted.
 const OV_SHARP = 1.5;
-const OV_PX = 4096;          // long side of the cached base-layer raster
+const OV_PX = MOBILE ? 1536 : 4096;          // long side of the cached base-layer raster
 // The base layer is immutable — a file, loaded once, never streamed — so it can
 // afford its own spatial index, and the vector path is then as cheap as the
 // live layers' chunk walk. Cells are coarse because its features are: a
@@ -90,7 +91,7 @@ const OV_CELL_MAX = 1600;    // cells before the flat scan is the cheaper answer
 const OV_VEC_MAX = 26000;    // m of bitmap window
 // Bitmap budget. 4096 px is the safe texture-ish ceiling for a 2D canvas on
 // weak GPUs; the pixel cap is the memory one (9 Mpx ≈ 36 MB of backing store).
-const OFF_MAX_SIDE = 4096;
+const OFF_MAX_SIDE = MOBILE ? 1536 : 4096;
 const OFF_MAX_PX = 9.0e6;
 const OFF_PAD = 1.5;         // bitmap covers this much more world than the view
 const OFF_MARGIN = 300;      // m of blank kept past the region edge in the bitmap
@@ -540,6 +541,7 @@ export class WorldMap {
       <div class="atc-map-frame">
         <div class="atc-map-head">
           <h2>MAPA REGIONU</h2>
+          ${MOBILE ? '<button class="map-scale" data-factor="0.5" aria-label="Oddálit">−</button><button class="map-scale" data-factor="2" aria-label="Přiblížit">+</button>' : ''}
           <span class="atc-map-stat"></span>
           ${region().id === 'cz' ? '<button class="atc-map-center atc-map-arena" title="Navigovat k hale v Pískové Lhotě">Anti Strike</button>' : ''}
           <button class="atc-map-center" title="Vycentrovat mapu na vlastní polohu">Na mě</button>
@@ -580,6 +582,9 @@ export class WorldMap {
     root.querySelector('.atc-map-close').addEventListener('click', () => this.toggle(false));
 
     const cv = this.cv;
+    for (const b of root.querySelectorAll('.map-scale')) {
+      b.onclick = () => this._zoomAt(cv.width / 2, cv.height / 2, Number(b.dataset.factor));
+    }
     cv.addEventListener('pointerdown', e => this._onDown(e));
     cv.addEventListener('pointermove', e => this._onMove(e));
     cv.addEventListener('pointerup', e => this._onUp(e));
@@ -621,7 +626,7 @@ export class WorldMap {
     const rw = this.rx1 - this.rx0, rh = this.rz1 - this.rz0;
     const asp = clamp(rw / rh, ASPECT_MIN, ASPECT_MAX);
     const availW = Math.max(240, window.innerWidth * 0.92 - 28);
-    const availH = Math.max(200, window.innerHeight * 0.92 - 148); // head + foot + padding
+    const availH = Math.max(200, window.innerHeight * 0.92 - (MOBILE ? 88 : 148)); // head + foot + padding
     const w = Math.min(availW, availH * asp), h = w / asp;
     // The frame would otherwise be as wide as its widest child — the legend
     // row — which leaves a tall narrow region floating in dead panel. Drive
@@ -629,7 +634,7 @@ export class WorldMap {
     // still has somewhere to wrap to.
     this.frame.style.width = Math.round(Math.min(window.innerWidth * 0.96,
       Math.max(w + 24, 540))) + 'px';
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, MOBILE ? 1.25 : 2);
     const cw = Math.round(w * dpr), ch = Math.round(h * dpr);
     const cv = this.cv;
     cv.style.width = Math.round(w) + 'px';
@@ -894,15 +899,18 @@ export class WorldMap {
   _onWheel(e) {
     e.preventDefault();
     e.stopPropagation();
-    const cv = this.cv;
-    const sx = this._evX(e), sy = this._evY(e);
     // deltaMode 1 = lines (Firefox); normalise to something pixel-ish first
     const dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
+    this._zoomAt(this._evX(e), this._evY(e), Math.exp(-dy * 0.0016));
+  }
+
+  _zoomAt(sx, sy, factor) {
+    const cv = this.cv;
     const kOld = this.k0 * this.zoom;
     if (!kOld) return;
     const wx = this.cx + (sx - cv.width / 2) / kOld;
     const wz = this.cz + (sy - cv.height / 2) / kOld;
-    const zoom = clamp(this.zoom * Math.exp(-dy * 0.0016), ZOOM_MIN, this._zoomMax());
+    const zoom = clamp(this.zoom * factor, ZOOM_MIN, this._zoomMax());
     if (zoom === this.zoom) return;
     this.zoom = zoom;
     const kNew = this.k0 * this.zoom;

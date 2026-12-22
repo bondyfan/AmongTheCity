@@ -1,0 +1,140 @@
+/* The screen edges move with Safari's toolbars and the device cutout. */
+html.mobile {
+  --edge-l: calc(env(safe-area-inset-left, 0px) + 14px);
+  --edge-r: calc(env(safe-area-inset-right, 0px) + 14px);
+  --edge-t: calc(env(safe-area-inset-top, 0px) + 10px);
+  --edge-b: calc(env(safe-area-inset-bottom, 0px) + 16px);
+  --radar-size: clamp(86px, 24vmin, 122px);
+  --stick: clamp(110px, 30vmin, 142px);
+  --key: clamp(49px, 12.5vmin, 60px);
+  -webkit-touch-callout: none;
+}
+html.mobile, .mobile body { touch-action: manipulation; }
+.mobile #game canvas, .touch-controls { touch-action: none; }
+.mobile .loading-scene:not(.loading-platform), .mobile #controls-hint,
+.mobile #place-hud, .mobile #location-name, .mobile #car-name, .mobile #car-model { display: none; }
+.mobile .loading-platform img { animation: none; }
+.mobile #minimap, .mobile #minimap-map {
+  top: var(--edge-t); left: var(--edge-l); bottom: auto; pointer-events: none;
+}
+.mobile #status-hud { right: calc(var(--edge-r) + 48px); top: var(--edge-t); gap: 2px; }
+.mobile #money .mn-val { font-size: 17px; }
+.mobile #vitals { --vt-w: 94px; }
+.mobile body #atc-gear { top: var(--edge-t); right: var(--edge-r); }
+.mobile #fps-meter { left: calc(var(--edge-l) + var(--radar-size) + 8px); top: var(--edge-t); }
+.mobile #objective, .mobile .journey-heading {
+  top: var(--edge-t); left: calc(var(--edge-l) + var(--radar-size) + 10px);
+  max-width: min(36vw, 320px); padding: 6px 10px;
+}
+.mobile .journey-heading strong { font-size: 15px; }
+.mobile .journey-heading span, .mobile .journey-heading small { font-size: 11px; }
+.mobile #objective .ob-keys { display: none; }
+.mobile #action-hint, .mobile:not(:has(.story-cinema)) .journey-caption {
+  bottom: var(--edge-b); width: max-content; max-width: min(41vw, 430px);
+  text-align: center; padding: 7px 10px; font-size: 12px; line-height: 1.65;
+}
+.mobile .journey-caption p { font-size: 14px; }
+.mobile #speedo {
+  left: 50%; right: auto; transform: translateX(-50%); bottom: calc(var(--edge-b) + 48px);
+  align-items: center; white-space: nowrap;
+}
+.mobile #speedo #speed-num { font-size: 26px; }
+.mobile #fuel { width: 96px; right: var(--edge-r); bottom: calc(var(--edge-b) + 2 * var(--key) + 24px); }
+.mobile #radio { top: var(--edge-t); bottom: auto; left: 50%; right: auto; transform: translateX(-50%); }
+.mobile #atc-net { left: var(--edge-l); bottom: calc(var(--edge-b) + var(--stick) + 8px); }
+.mobile #toasts { max-width: min(45vw, 360px); }
+.mobile #atc-creator { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.mobile #atc-creator .atc-cr-card { min-height: 0; max-height: 100%; }
+.mobile .atc-cr-list { touch-action: pan-y; }
+
+.touch-controls { position: absolute; inset: 0; pointer-events: none; z-index: 18; }
+.touch-controls button, .touch-pad {
+  -webkit-tap-highlight-color: transparent; appearance: none; pointer-events: auto; touch-action: none;
+  border: 1px solid #fff6; border-radius: 50%; color: #fffaf0;
+  background: linear-gradient(155deg,#253344b5,#0c131ece);
+  box-shadow: inset 0 1px 2px #fff3, 0 2px 6px #0003;
+}
+.touch-controls button {
+  width: var(--key); height: var(--key); display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 1px; font: 650 11px/1.1 system-ui,sans-serif;
+}
+.touch-controls svg { width: 22px; height: 22px; }
+.touch-controls button.pressed, .touch-controls button:active { background: #d5934bdb; color: #141622; }
+.touch-pad {
+  position: absolute; left: var(--edge-l); bottom: var(--edge-b);
+  width: var(--stick); height: var(--stick); display: grid; place-items: center;
+  background: radial-gradient(circle,#121c2630 38%,#0b17295e 39%,#0b172946 65%,#0b172987 66%);
+}
+.touch-pad i {
+  width: 42%; aspect-ratio: 1; background: linear-gradient(145deg,#fffef2ce,#c0cfe074);
+  border: 1px solid #fffc; box-shadow: 0 2px 6px #0004; border-radius: 50%; pointer-events: none;
+}
+.touch-pad.running i { background: #ffbf78; }
+.touch-actions {
+  position: absolute; right: var(--edge-r); bottom: var(--edge-b); display: grid;
+  grid-template-columns: repeat(2, var(--key)); gap: 10px;
+}
+.touch-controls [data-control="KeyE"] {
+  grid-column: 2; background: linear-gradient(150deg,#ffdaa1,#f3a05d); border-color: #ffe2b7; color: #251a12;
+}
+.touch-controls [data-control="KeyE"].pressed { background: #fff6de; }
+.touch-tools { position: absolute; top: calc(var(--edge-t) + 45px); right: var(--edge-r); display: grid; gap: 6px; }
+.touch-tools button { width: 42px; height: 42px; border-radius: 14px; }
+.touch-tools span { display: none; }
+.touch-controls [data-control="KeyM"] {
+  position: absolute; left: var(--edge-l); top: var(--edge-t);
+  width: var(--radar-size); height: var(--radar-size); background: transparent; border: 0; box-shadow: none;
+}
+.touch-controls [data-control="KeyM"] span {
+  position: absolute; bottom: -6px; padding: 3px 9px; border-radius: 12px; background: #101927db;
+}
+.touch-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(110px,1fr)); gap: 8px; }
+.touch-grid button { min-height: 44px; margin: 0; font-size: 13px; padding: 6px; }
+@media (orientation: portrait) {
+  .mobile #objective, .mobile .journey-heading {
+    top: calc(var(--edge-t) + var(--radar-size) + 18px); left: var(--edge-l); max-width: 77vw;
+  }
+  .mobile #action-hint, .mobile:not(:has(.story-cinema)) .journey-caption {
+    bottom: calc(var(--edge-b) + var(--stick) + 46px); max-width: 85vw;
+  }
+  .mobile #radio { top: calc(var(--edge-t) + var(--radar-size) + 48px); }
+  .mobile #speedo { bottom: calc(var(--edge-b) + 4px); }
+  .mobile #fuel { bottom: calc(var(--edge-b) + var(--stick) + 5px); }
+  .mobile #fps-meter { top: calc(var(--edge-t) + 85px); font-size: 10px; }
+}
+@media (max-height: 410px) {
+  .mobile #atc-creator .atc-cr-side { padding: 6px; }
+  .mobile #atc-creator .atc-cr-kicker, .mobile #atc-creator .atc-cr-sub { display: none; }
+  .mobile #atc-creator .atc-cr-card { padding: 9px 14px; }
+  .mobile #atc-creator .atc-cr-label { margin: 4px 0 3px 4px; }
+  .mobile #atc-creator .atc-cr-title { font-size: 19px; margin-bottom: 0; }
+  .mobile #atc-creator .atc-cr-foot { margin-top: 6px; }
+  .mobile #atc-creator .atc-cr-stage { flex: 1; }
+  .mobile #atc-creator { flex-direction: row; }
+  .touch-controls:is([data-mode="jet"],[data-mode="heli"]) .touch-actions { grid-template-columns: repeat(3,var(--key)); }
+  .touch-controls:is([data-mode="jet"],[data-mode="heli"]) [data-control="KeyE"] { grid-column: auto; }
+}
+.mobile #foot-ammo { right: calc(var(--edge-r) + var(--key) * 2 + 24px); bottom: var(--edge-b); }
+.mobile #atc-map .atc-map-head { padding: 6px; gap: 5px; }
+.mobile #atc-map .atc-map-foot { overflow-x: auto; flex-wrap: nowrap; padding: 4px 8px; flex: none; touch-action: pan-x; }
+.mobile #atc-map .atc-map-key { flex: none; white-space: nowrap; font-size: 11px; }
+.mobile #atc-map .atc-map-body { padding: 4px; }
+.mobile #atc-map .atc-map-hint, .mobile #atc-map h2 { display: none; }
+.mobile #atc-map button { min-width: 38px; height: 39px; padding: 0 6px; flex: none; }
+.mobile .map-scale { border: 1px solid #fff4; border-radius: 8px; color: inherit; background: #ffffff10; font-size: 20px; }
+.mobile .atc-map-frame { max-width: calc(100vw - var(--edge-l) - var(--edge-r)); }
+.mobile .journey-timer { top: calc(var(--edge-t) + 60px); right: calc(var(--edge-r) + 50px); padding: 4px 8px; }
+.mobile body:not(.story-cinema) .journey-hud .journey-skip { right: calc(var(--edge-r) + var(--key) * 2 + 30px); bottom: var(--edge-b); font-size: 12px; }
+.mobile body:not(.story-cinema) .journey-hud:has(button:not([hidden])) .journey-caption { bottom: calc(var(--edge-b) + 51px); }
+@media (orientation: portrait) {
+  .mobile #foot-ammo { bottom: calc(var(--edge-b) + var(--stick) + 6px); right: var(--edge-r); }
+  .mobile body:not(.story-cinema) .journey-hud > button { bottom: calc(var(--edge-b) + var(--stick) + 10px); }
+  .mobile body:not(.story-cinema) .journey-hud:has(button:not([hidden])) .journey-caption { bottom: calc(var(--edge-b) + var(--stick) + 62px); }
+}
+.graphics-notice {
+  position: fixed; left: 50%; top: var(--edge-t); transform: translateX(-50%); z-index: 99;
+  width: min(440px, 85vw); padding: 14px; background: #101927ef; border-radius: 12px;
+  color: #fff3e0; text-align: center; font: 600 14px/1.45 system-ui,sans-serif;
+}
+.mobile .atc-menu-sub { letter-spacing: .04em; font-size: 13px; padding-inline: 12px; }
+.mobile .atc-menu-keys { display: none; }

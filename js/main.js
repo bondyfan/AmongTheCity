@@ -1,3 +1,5 @@
+import { MOBILE, markStart } from './mobile.js';
+import { installTouch, touchHint } from './touch.js';
 import { enterHouse, visiting, visitFrame, visitMessage } from './varin/visit.js';
 import { byDoor, updateFront } from './varin/street.js';
 import { localCars } from './mahe/fleet.js';
@@ -215,7 +217,25 @@ const $id = (id) => document.getElementById(id);
 
 // ---------- renderer / scene ----------
 // Ask hybrid laptops for the fast adapter. The browser has the final say.
-const renderer = new THREE.WebGLRenderer({ antialias: true, stencil: false, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ antialias: !MOBILE, stencil: false, powerPreference: 'high-performance' });
+if (MOBILE) document.documentElement.classList.add('mobile');
+let touchControls, clearStart;
+let graphicsLost = false;
+if (MOBILE) {
+  const notice = document.createElement('div');
+  notice.className = 'graphics-notice';
+  notice.setAttribute('role', 'status');
+  notice.textContent = 'Prohlížeč přerušil vykreslování hry. Čekám na obnovení grafiky…';
+  renderer.domElement.addEventListener('webglcontextlost', event => {
+    event.preventDefault();
+    graphicsLost = true;
+    document.body.append(notice);
+  });
+  renderer.domElement.addEventListener('webglcontextrestored', () => {
+    graphicsLost = false;
+    notice.remove();
+  });
+}
 const display = new GameDisplay(renderer, $id('fps-meter'));
 function resizeDisplay() {
   display.resize(window.innerWidth, window.innerHeight, window.devicePixelRatio, getSettings().resScale);
@@ -1746,7 +1766,7 @@ input.onKey('KeyE', () => {
         jetThrottle = 0;               // every flight starts at idle
         jetWasAir = false; jetBraking = false;
         $id('speedo').classList.remove('hidden');
-        ui_hint('W = tah (Shift forsáž) · ↓ vzlet · ←→ náklon · mezerník brzdy');
+        ui_hint(MOBILE ? 'Přidej tah a po rozjezdu přitáhni páčku k sobě' : 'W = tah (Shift forsáž) · ↓ vzlet · ←→ náklon · mezerník brzdy');
       },
     });
   } else {
@@ -2352,7 +2372,7 @@ function combatInput(dt) {
   // the first time the fists go up, say what the keys are (Czech: it is UI)
   if (!_fightTold && combat.stance) {
     _fightTold = true;
-    ui_hint('Levé tlačítko udeří nebo kopne do ležícího · Q hák · V kryt · Shift konec');
+    ui_hint(MOBILE ? 'Úder pro útok · Podrž Kryt pro obranu' : 'Levé tlačítko udeří nebo kopne do ležícího · Q hák · V kryt · Shift konec');
   }
 }
 // Q: the heavy punch, the hook straight away (GTA's alternate attack). An edge,
@@ -2850,7 +2870,7 @@ function updateHorizon(dt) {
   // (an island, js/regions.js, is always open: Morne Seychellois stands over
   // every street in Victoria, and fogging it out at the edge of town was a
   // town with no mountain behind it)
-  const farK = flier || praha || gs.farLand === false ? 0
+  const farK = MOBILE || flier || praha || gs.farLand === false ? 0
     : region().sea ? 1 : Math.min(1, Math.max(0, (open - 0.55) / 0.4));
   // (eased: openness eases by itself, but crossing into Prague's skyline or
   // taking off switches farK at once, and the wall would jump kilometres; a
@@ -3171,6 +3191,9 @@ function updateNightLights(dt) {
 // ---------- HUD ----------
 let hintT = 0;
 function updateHud(dt) {
+  touchControls?.(game.jet ? 'jet' : game.heli ? 'heli' : game.car ? 'car'
+    : player.bike || waterPlay?.ride ? 'ride' : player.inCar ? 'seat'
+    : footCombat.armed ? 'armed' : 'foot');
   updateRadio(radioSeat(), getSettings().volume === 0, fpView);
   $id('tod-clock').textContent = todClock(tod());
   if (waterPlay?.ride) {
@@ -3277,13 +3300,17 @@ function updateHud(dt) {
       hint.classList.remove('hidden');
     }
     else if (game.heli) {
-      hint.innerHTML = game.heli.airborne
+      hint.innerHTML = MOBILE
+        ? (game.heli.airborne ? 'Páčka pro směr letu · Výš a Níž pro výšku' : 'Pro vzlet podrž Výš')
+        : game.heli.airborne
         ? '<kbd>↑</kbd><kbd>↓</kbd> stoupání · <kbd>WASD</kbd> let · <kbd>←</kbd><kbd>→</kbd> otáčení · <kbd>V</kbd> raketa'
         : '<kbd>E</kbd> vystoupit · <kbd>↑</kbd> vzlet · <kbd>V</kbd> raketa';
       hint.classList.remove('hidden');
     }
     else if (game.jet) {
-      hint.innerHTML = game.jet.airborne
+      hint.innerHTML = MOBILE
+        ? (game.jet.airborne ? 'Páčka pro náklon a stoupání · Tah + pro zrychlení' : 'Přidej tah a po rozjezdu přitáhni páčku k sobě')
+        : game.jet.airborne
         ? '<kbd>W</kbd><kbd>S</kbd> tah · <kbd>Shift</kbd> forsáž · <kbd>↓</kbd> nahoru · <kbd>↑</kbd> dolů · <kbd>←</kbd><kbd>→</kbd> náklon'
         : '<kbd>E</kbd> vystoupit · <kbd>W</kbd> tah · <kbd>↓</kbd> vzlet po rozjezdu';
       hint.classList.remove('hidden');
@@ -3381,6 +3408,7 @@ function updateHud(dt) {
       if (car && !inside && car._lockTried && isLocked(car) && parked.includes(car))
         hint.innerHTML = hint.innerHTML.replace('<kbd>E</kbd> nastoupit', '🔒 zamčeno');
     }
+    if (MOBILE && !hint.classList.contains('hidden')) touchHint(hint, !!(game.car || player.inCar || player.bike || waterPlay?.ride));
   }
   // rocket readout: rounds left, or the reload bar
   const pod = $id('pod');
@@ -3515,7 +3543,7 @@ renderer.domElement.addEventListener('click', () => {
   chatter?.preload();
   if (game.mode !== 'play') return;
   if (document.body.dataset.panelOpen || placement?.view) return;
-  if (getSettings().mouseLook && !input.locked) {
+  if (!MOBILE && getSettings().mouseLook && !input.locked && renderer.domElement.requestPointerLock) {
     renderer.domElement.requestPointerLock();
     // Swallow THIS press. input.js sets leftPressed on a window-level mousedown
     // (input.js:112), so the very click that acquires pointer lock also arrives
@@ -4062,12 +4090,14 @@ async function boot() {
   await new Promise((resolve, reject) => {
     const warm = () => {
       try {
-        for (let i = 0; i < 6; i++) world.update(1 / 60, player.pos);
+        for (let i = 0; i < (MOBILE ? 2 : 6); i++) world.update(1 / 60, player.pos);
         if (label && (warmFrames & 7) === 0) {
           const { built, total } = world.bootProgress(player.pos);
           label.textContent = `${arriveLine(sp, arriveText)} ${Math.min(99, Math.round(built / total * 100))} %`;
         }
-        if (world.readyFull(player.pos, regionId() === 'be-liege') || ++warmFrames > 1500) resolve();
+        // A smaller streamed area can leave the far end of a road outside
+        // the survey. Accept its applied grade only after all grids settle.
+        if (world.readyFull(player.pos, MOBILE || regionId() === 'be-liege') || ++warmFrames > 1500) resolve();
         else setTimeout(warm, 0); // setTimeout, not rAF — hidden tabs still boot
       } catch (err) { reject(err); }
     };
@@ -4338,6 +4368,11 @@ async function boot() {
   // flat out; in play each build is sliced over frames, so the cooldown only
   // spaces chunk starts (breathing room, not hitch-hiding)
   world.buildCooldownMs = 60;
+  if (MOBILE) touchControls = installTouch({
+    hud: $id('hud'), canvas: renderer.domElement, input, ignition: ignitionKey, arms: footCombat.arms,
+    blocked: () => graphicsLost || fistsBusy() || visiting() || shopping() || spaceflight?.active
+      || document.body.classList.contains('story-cinema') || storyOver || arrest,
+  });
   $id('hud').classList.remove('hidden');
   const ov = $id('enter-overlay');
   ov.classList.add('fade');
@@ -4366,7 +4401,9 @@ const clock = new THREE.Clock();
 // silent black screen)
 let _lastRaf = 0;
 setInterval(() => {
-  if (document.hidden || performance.now() - _lastRaf > 500) tick('interval');
+  if (MOBILE) {
+    if (document.hidden && net) tick('interval');
+  } else if (document.hidden || performance.now() - _lastRaf > 500) tick('interval');
 }, 66);
 
 // A dead game must never be a silent black screen: the first exception the
@@ -4398,6 +4435,7 @@ function tick(src) {
   }
   try {
     const elapsed = clock.getDelta();
+    if (graphicsLost && !net) return;
     if (placement?.view && (!placement.ctx.allowed() || document.body.dataset.panelOpen)) placement.cancel();
     if (game.mode==='play' && world?.repairs && player) {
       world.carRepairs?.update(world.repairs.clock());
@@ -4444,6 +4482,7 @@ function tick(src) {
     }
     // A region transfer is covered by the loading screen. Do not send the
     // partially streamed city to the GPU while its road profiles settle.
+    if (MOBILE && (game.mode === 'boot' || document.hidden || graphicsLost)) return;
     if (game.mode === 'boot' && (regionId() === 'be-liege' || arrival()?.carry?.devPlace)) return;
     // render ONCE per fire, after every sub-step — rendering inside the
     // sub-step loop turned a throttled hidden tab into 20 draws per second of
@@ -4527,6 +4566,10 @@ function tick(src) {
       renderer.render(scene, camera);
     }
     fightHud?.update(camera, combat?.now ?? 0, !!combat?.stance);
+    if (clearStart && game.mode === 'play') {
+      setTimeout(clearStart, 45000);
+      clearStart = null;
+    }
   } catch (err) {
     showFatal(err);
   } finally {
@@ -4659,8 +4702,8 @@ function stepGame(dt) {
     if (k.has('ShiftLeft') || k.has('ShiftRight')) jetThrottle = 1;
     jet.update(dt, {
       // aircraft.js takes pitch +1 = nose UP, so ArrowDown is the +1
-      pitch: (k.has('ArrowDown') ? 1 : 0) - (k.has('ArrowUp') ? 1 : 0),
-      roll:  (k.has('ArrowRight') ? 1 : 0) - (k.has('ArrowLeft') ? 1 : 0),
+      pitch: input.touch.active ? input.touch.mz : (k.has('ArrowDown') ? 1 : 0) - (k.has('ArrowUp') ? 1 : 0),
+      roll:  input.touch.active ? input.touch.mx : (k.has('ArrowRight') ? 1 : 0) - (k.has('ArrowLeft') ? 1 : 0),
       // A/D stay useful: the rudder in the air, the nosewheel on the ground
       yaw:   (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0),
       throttle: jetThrottle,
@@ -4700,8 +4743,8 @@ function stepGame(dt) {
       // helicopter.js: pitch +1 = stick FORWARD (nose down, accelerate along
       // the heading). W must therefore be +1 — it was mapped to −1, which
       // flew the machine backwards.
-      pitch: (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0),
-      roll:  (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0),
+      pitch: input.touch.active ? -input.touch.mz : (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0),
+      roll:  input.touch.active ? input.touch.mx : (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0),
       yaw:   (k.has('ArrowRight') ? 1 : 0) - (k.has('ArrowLeft') ? 1 : 0),
       lift:  (k.has('ArrowUp') ? 1 : 0) - (k.has('ArrowDown') ? 1 : 0),
     };
@@ -5022,7 +5065,7 @@ function stepGame(dt) {
     if (car) {
       const d = Math.hypot(car.x - player.pos.x, car.z - player.pos.z);
       policeToast(regionId() === 'mahe' ? carLabel(car) : 'Modrá Škoda Octavia', { icon: '🚙', kind: 'good', ms: 7500,
-        sub: d < 3.4 ? 'Odemčeno · plná nádrž · E u dveří auta'
+        sub: d < 3.4 ? (MOBILE ? 'U dveří auta klepni na Akce' : 'Odemčeno · plná nádrž · E u dveří auta')
           : 'Odemčeno · plná nádrž · ' + Math.round(d) + ' m od tebe' });
     }
   }
@@ -5405,7 +5448,7 @@ async function start() {
   // …and ?devmode&people=off leaves the bank out, for a before and after on one machine in one hour
   const devPeople = isDevMode() ? /[?&]people=(dummy|off)(&|$)/.exec(location.search)?.[1] : null;
   if (devPeople === 'dummy') (await import('./characters/dummy.js')).installDummies({ many: true });
-  else if (devPeople !== 'off') loadPeople();
+  else if (devPeople !== 'off' && !MOBILE) loadPeople();
   const music = $id('loading-music');
   const playLoadingMusic = () => {
     music.volume = getSettings().volume ?? 0.8;
@@ -5504,6 +5547,7 @@ async function start() {
     }
     if (onlineLook) wearLook(onlineLook); else wearLook(myLook());
   }
+  if (MOBILE) clearStart = markStart(window);
   await boot();
   if (!net) setSoloTime(openingHour);
 }
@@ -5546,6 +5590,7 @@ window.addEventListener('pagehide', () => {
 });
 
 start().catch(err => {
+  clearStart?.();
   $id('loading-music')?.pause();
   journey?.dispose(); journey = null;
   $id('enter-overlay').style.visibility = '';

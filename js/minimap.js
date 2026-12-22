@@ -1,3 +1,4 @@
+import { MOBILE } from './mobile.js';
 // ---- Minimap: the HUD disc, crisp, turning with the camera ----------------------
 // What it shows: the streets around you painted like a modern satnav (dark
 // ground, the network graded by class, water, parks, buildings up close), the
@@ -46,7 +47,7 @@ const PAINT_HOLE = 6;      // …and when the disc would show a hole
 const SL_MAX = 512;        // route points per frame, at most
 const TA_MAX = 64;
 const BLEND_M = 28;        // m over which the line bends from the arrow onto the route
-const DPR_MAX = 2;
+const DPR_MAX = MOBILE ? 1.5 : 2;
 
 const dprNow = () => Math.min(DPR_MAX, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);
 const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());

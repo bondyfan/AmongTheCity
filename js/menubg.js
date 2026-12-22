@@ -1,3 +1,4 @@
+import { MOBILE } from './mobile.js';
 // ---- Main menu backdrop: Pardubice at dusk, drawn in code ----
 // The menu is the first thing a player sees, before a single tile has loaded,
 // so it cannot borrow the three.js world: there is no renderer yet and the city
@@ -310,7 +311,7 @@ function drawCar(g, x, y, s, hue, dir) {
  */
 export function startMenuScene(canvas) {
   const ctx = canvas.getContext('2d');
-  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const still = MOBILE || matchMedia('(prefers-reduced-motion: reduce)').matches;
   let W = 0, H = 0, dpr = 1, raf = 0, alive = true, L = null, stars = [], clouds = [];
   let px = 0, py = 0, tx = 0, ty = 0;
   const t0 = performance.now();
@@ -320,7 +321,7 @@ export function startMenuScene(canvas) {
     // steps by a size scaled from H, so a zero would never end. Floor it.
     W = Math.max(320, canvas.clientWidth || innerWidth || 0);
     H = Math.max(240, canvas.clientHeight || innerHeight || 0);
-    dpr = Math.min(2, devicePixelRatio || 1);
+    dpr = MOBILE ? 1 : Math.min(2, devicePixelRatio || 1);
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
     const ground = H * 0.74, street = H * 0.86;
     L = { sky: paintSky(W, H, dpr), far: paintFar(W, H, dpr, ground * 0.985), town: paintTown(W, H, dpr, ground),
@@ -390,5 +391,10 @@ export function startMenuScene(canvas) {
     cancelAnimationFrame(raf);
     removeEventListener('pointermove', onMove);
     removeEventListener('resize', onResize);
+    if (MOBILE) {
+      // Return the backing stores before the city starts allocating textures.
+      for (const layer of [L.sky, L.far, L.town, L.road, L.shade]) layer.c.width = 0;
+      canvas.width = 0;
+    }
   };
 }

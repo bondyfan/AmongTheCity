@@ -67,23 +67,29 @@ export function bindIgnition(target, driver, pumpAt, start) {
   const hold = 350;
   let pending = null;
   const cancel = () => { pending = null; };
+  function press(now) {
+    const car = driver();
+    if (!car || car.hotwire || car.ignition === 'cranking') return;
+    if (Math.abs(car.speed) <= .6 && pumpAt(car.x, car.z)) pending = { car, at: now };
+    else start(car);
+  }
+  function release(now) {
+    if (!pending) return;
+    const { car, at } = pending;
+    cancel();
+    if (car === driver() && now - at < hold) start(car);
+  }
   target.addEventListener('keydown', e => {
     if (e.code !== 'KeyF' || e.repeat || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey ||
         e.isComposing || e.target?.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target?.tagName)) return;
-    const car = driver();
-    if (!car || car.hotwire || car.ignition === 'cranking') return;
-    if (Math.abs(car.speed) <= .6 && pumpAt(car.x, car.z)) pending = { car, at: e.timeStamp };
-    else start(car);
+    press(e.timeStamp);
   });
   target.addEventListener('keyup', e => {
-    if (e.code !== 'KeyF' || !pending) return;
-    const { car, at } = pending;
-    cancel();
-    if (car === driver() && e.timeStamp - at < hold) start(car);
+    if (e.code === 'KeyF') release(e.timeStamp);
   });
   target.addEventListener('blur', cancel);
   return {
-    cancel,
+    press, release, cancel,
     filling(now) {
       if (!pending) return false;
       if (driver() !== pending.car || Math.abs(pending.car.speed) > .6) cancel();

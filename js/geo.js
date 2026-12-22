@@ -1,3 +1,4 @@
+import { MOBILE } from './mobile.js';
 import { carParcel, openDriveway } from './stores/showgates.js';
 import { makeSite } from './stores/site.js';
 import { chainById } from './stores/chains.js';
@@ -50,7 +51,10 @@ import { fitCrossingPanels, indexTileCrossings } from './levelxing.js';
 // how far ahead of the focus a tile starts loading. View streams ±600 m, so
 // 2600 m of headroom means even 130 km/h driving gives a fetch ~55 s before
 // its chunks could enter view — tiles are indexed long before they're seen.
-const TILE_REACH = 2600;
+// On a phone the default view is 240 m. A kilometre still leaves over
+// 18 seconds to fetch the next tile at 130 km/h. A shorter retention
+// distance must still cover the aircraft lead (up to one 4800 m tile).
+const TILE_REACH = MOBILE ? 1100 : 2600;
 // …and how far behind it gives its buildings back. The world reaches Prague
 // now: driving the D11 end to end crosses ~50 tiles, and holding every
 // building of every one of them would be about a gigabyte of live objects on a
@@ -59,7 +63,7 @@ const TILE_REACH = 2600;
 // and once its whole footprint is that far away the rest goes too (evictDeep in
 // loadCity), all but the ways, rails, pois, signals and car parks, which the
 // session's graphs hold for good.
-const EVICT_REACH = 9000;
+const EVICT_REACH = MOBILE ? 5600 : 9000;
 // A deep-evicted tile also takes back what the session's GRAPHS built from its
 // ways (city.onTileReleased): the traffic edges, nodes and lights, the route
 // planner's graph, the cycle net, the walkers' paths and sites. Those were 323
@@ -3015,11 +3019,21 @@ export async function loadCity(url) {
     const dz = Math.max(b[1] - z, 0, z - b[3]);
     return dx * dx + dz * dz;
   };
+  // Keep the downloads parallel. On a phone expand one compressed tile at
+  // a time so a junction does not hold four unpacked buffers during boot.
+  let decodeTail = Promise.resolve();
+  function decodeTile(res, file) {
+    if (!MOBILE) return readMap(res, file);
+    const tile = decodeTail.then(() => readMap(res, file));
+    // Drop the decoded value and let the next file run even after a failure.
+    decodeTail = tile.then(() => {}, () => {});
+    return tile;
+  }
   const loadTile = async (t, back) => {
     try {
       const res = await fetch(t.f); // f is app-root-relative, like CITY_DATA_URL
       if (!res.ok) throw new Error(`tile ${t.tx},${t.tz}: HTTP ${res.status}`);
-      const payload = await readMap(res, t.f);
+      const payload = await decodeTile(res, t.f);
       if (sports && back !== 3) restoreSports(payload, (await sports)?.tiles?.[t.tx+'_'+t.tz]);
       if (poolCatalog && back !== 3) payload.pools = readPools((await poolCatalog)?.tiles?.[t.tx+'_'+t.tz]);
       if (data.format === 'ATC1' && (payload.tx !== t.tx || payload.tz !== t.tz))

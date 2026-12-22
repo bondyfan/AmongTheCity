@@ -1,3 +1,4 @@
+import { MOBILE, RECOVERY } from './mobile.js';
 // ---- Main menu: the screen before Pardubice ----
 // Fully self-contained like js/settings.js: every bit of DOM and CSS is
 // injected from here, index.html and style.css stay untouched. main.js calls
@@ -122,6 +123,9 @@ export function showMenu(onStart) {
     }
     inner.appendChild(title);
     const subtitle = el('div', 'atc-menu-sub', region().name);
+    if (MOBILE) subtitle.textContent = RECOVERY
+      ? 'Minulý start se přerušil. Zkusíme kratší dohled.'
+      : 'Páčka vlevo · Pohled tažením po scéně';
     inner.appendChild(subtitle);
     const card = el('div', 'atc-menu-card');
 

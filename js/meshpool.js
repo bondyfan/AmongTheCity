@@ -1,3 +1,4 @@
+import { MOBILE } from './mobile.js';
 // ---- the mesher pool: chunks built somewhere that is not the frame ----------
 // js/meshworker.js does the work; this is the main-thread half. Its whole job
 // is to keep the frame's share of a chunk down to three small things —
@@ -29,7 +30,7 @@ import { BATCH } from './batchflags.js';
 import { regionId } from './regions.js';
 
 /** Hard ceiling on workers. Past four the queue is never the bottleneck. */
-const MAX_WORKERS = 4;
+const MAX_WORKERS = MOBILE ? 1 : 4;
 // A build that has not answered in this long is treated as lost and rebuilt
 // synchronously. Nothing should ever hit it — it exists so a worker that dies
 // silently costs one chunk instead of leaving a hole in the world forever.
@@ -280,7 +281,7 @@ let warm = null;
 
 /** Start the workers now. Safe to call anywhere: a no-op where there is no Worker. */
 export function prewarmMeshPool() {
-  if (warm || typeof Worker === 'undefined' || typeof window === 'undefined') return;
+  if (MOBILE || warm || typeof Worker === 'undefined' || typeof window === 'undefined') return;
   warm = makeMeshPool();
 }
 
