@@ -97,12 +97,15 @@ export class Waters {
     return w===ocean ? 0 : waterLevelAt(w,x,z,this.world.terrain);
   }
 
-  wave(w,x,z,t) {
+  wave(w,x,z,t,wind=1) {
     if (w===ocean) {
       const u=this.sea.uniforms;
       return u.uQuality.value ? swell(x,z,t,coast(this.sea,x,z),u.uWind.value) : 0;
     }
-    return .007*Math.sin(x*.115+z*.071+t*.55)+.004*Math.sin(-x*.047+z*.132-t*.41);
+    const swellY=.007*Math.sin(x*.115+z*.071+t*.55)+.004*Math.sin(-x*.047+z*.132-t*.41);
+    if(w?.pool)return .25*swellY;
+    // The same two wind waves as the local, finely subdivided surface.
+    return swellY+wind*(.029*Math.sin(.73*x+.91*z-3.45*t)+.018*Math.sin(-1.35*x+.47*z-3.98*t));
   }
 
   // The inferred ground classification can say "paving" for a whole river.

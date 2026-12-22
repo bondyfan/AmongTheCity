@@ -234,7 +234,7 @@ export class WaterPlay {
         if (!this.room?.follow || !b.sample) pilot(b,dt,this.waters,this.boats,this.swim?p.pos:null);
         ai=b;
       }
-      floatBoat(b,this.waters,t,dt,wind);
+      floatBoat(b,this.waters,t,dt,wind,this.fx.wake);
     }
     if(this.ride) {
       const b=this.ride, r=b.board;

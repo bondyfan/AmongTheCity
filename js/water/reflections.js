@@ -76,7 +76,11 @@ export const reflectionGLSL = /* glsl */`
   // crossing. Discard foreground occluders, water itself and offscreen hits.
   vec3 reflectedScene(vec3 p, vec3 ray, vec3 sky, float quay) {
     if (uTrace < .5 || ray.y > .78) return sky;
-    vec4 origin = uLastClip * vec4(p-uLastEye,1.);
+    vec3 last=p-uLastEye;
+    #ifdef INLAND
+      last.xz=vLocal-(uLastEye.xz-originXZ());
+    #endif
+    vec4 origin = uLastClip * vec4(last,1.);
     vec4 dir = uLastClip * vec4(ray,0.);
     if (origin.w < .1 || origin.w > 420. || dir.w < .08) return sky;
     // Concentrate the same nine steps on the first row of houses. At a
@@ -88,15 +92,14 @@ export const reflectionGLSL = /* glsl */`
       vec4 clip = origin + dir*travel;
       vec2 uv = clip.xy*(.5/clip.w)+.5;
       if (any(greaterThan(abs(uv-.5),vec2(.5)))) break;
-      // Never interpolate depths during traversal. Only filter the resolved
-      // colour at the quay, so a moving ray can slide between history pixels.
+      // Traverse against discrete depths. Filter the final colour continuously,
+      // so even an oblique ray can move by fractions of a history pixel.
       float d = texelFetch(uHistory,min(ivec2(uv*vec2(size)),size-1),0).a;
       if (d < clip.w && d > origin.w + .15) {
         float hit = (d-origin.w)/dir.w;
         clip = origin + dir*hit;
         uv = clip.xy*(.5/clip.w)+.5;
-        vec2 centre = (floor(uv*vec2(size))+.5)/vec2(size);
-        vec4 tap = texture2D(uHistory,mix(centre,uv,quay));
+        vec4 tap = textureLod(uHistory,uv,0.);
         float err = abs(tap.a-d)/max(1.,d);
         float height = (p.y-uLastEye.y + hit*ray.y)*tap.a/d + (uLastEye.y-p.y);
         float visibility = smoothstep(.015,.18,height)*(1.-smoothstep(.06,.32,err));

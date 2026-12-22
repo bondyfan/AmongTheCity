@@ -1,12 +1,14 @@
 import * as THREE from 'three';
+import { localGLSL } from './breakers.js';
 import { sharedGLSL, waterUniforms } from './surface.js';
 
 export function makeWaterMaterial() {
   return new THREE.ShaderMaterial({
     name: 'Inland water', fog: true, side: THREE.DoubleSide, vertexColors: true,
-    uniforms: waterUniforms(),
+    uniforms: waterUniforms(), defines:{INLAND:1},
     vertexShader: /* glsl */`
-      uniform float uTime;
+      uniform float uTime,uWind;
+      ${localGLSL}
       attribute float surf;
       varying vec3 vWorld, vFlow, vBank;
       #include <fog_pars_vertex>
@@ -33,8 +35,21 @@ export function makeWaterMaterial() {
         float b = baseWorld.x * -0.047 + baseWorld.z * 0.132 - uTime*.41;
         float scale = smoothstep(0.,5.,vBank.x)*mix(.25,1.,length(flow));
         p.y += scale*(sin(a) * 0.007 + sin(b) * 0.004);
+        vec2 anchor=originXZ();
+        vLocal=(mat3(modelMatrix)*position).xz+(modelMatrix[3].xz-anchor);
+        if(uWakeBox.w>0.) {
+          vec2 rel=vLocal-(uWakeBox.xy-anchor);
+          float detail=1.-smoothstep(8.5,11.8,length(rel));
+          if(detail>0.) {
+            float wave=(texture2D(uWake,wakeUV(rel)).a*255.-128.)/512.;
+            vec2 phase=windPhase(vLocal,uTime);
+            p.y+=uWakeBox.w*detail*(wave+dot(sin(phase),vec2(.029,.018))*uWind);
+          }
+        }
         vWorld = p.xyz;
         vec4 mvPosition = viewMatrix*p;
+        // Avoid cancellation of the camera and model translations at 96 km.
+        mvPosition.xyz=(modelViewMatrix*vec4(position,1.)).xyz+viewMatrix[1].xyz*(p.y-baseWorld.y);
         gl_Position = projectionMatrix*mvPosition;
         #include <fog_vertex>
       }`,
@@ -44,7 +59,7 @@ export function makeWaterMaterial() {
 
       vec2 wavelet(vec2 p, vec2 k, float phase, float px) {
         float fade = 1.-smoothstep(1.3,3.14,px*length(k));
-        return normalize(k)*cos(dot(p,k)-phase)*fade;
+        return normalize(k)*cos(dot(p,k)+mod(dot(originXZ(),k),6.283185307)-phase)*fade;
       }
       vec3 rippleNormal(vec2 p, float t, float pixel, float river, float gust, float quay, out float froth) {
         vec2 k1 = vec2(1.87, 0.83);
@@ -58,47 +73,50 @@ export function makeWaterMaterial() {
                       + wavelet(p,k2,t*3.47-bend,pixel)*.72
                       + wavelet(p,k3,t*4.82+bend,pixel)*.46;
         // A broad wind sea and a finer, oblique capillary layer.
-        vec4 moving = drift(p*.067-vec2(.027,.009)*t,speed*.067,t);
+        vec4 moving = drift(p*.067+fract(originXZ()*.067)-vec2(.027,.009)*t,speed*.067,t);
         float margin = quay*(1.-smoothstep(.25,6.,vBank.x));
         vec2 slope = (moving.rg-.5)*(.177-.092*margin);
         mat2 turn = mat2(.854,.52,-.52,.854);
-        vec2 small = turn*p*.248 - vec2(.085,.028)*t;
+        vec2 small = turn*p*.248 + fract(turn*originXZ()*.248) - vec2(.085,.028)*t;
         if (uQuality>.5) {
           slope += (drift(small,turn*speed*.248,t).rg-.5)*turn*(.106+.05*margin);
         }
         float rough = mix(.49,1.,river) * (.44+1.05*gust) * uWind + wake*.92 + .67*vFlow.z;
         // Keep the longer wind waves across the current. Under the wall
         // the finer ripples take over, without an extra texture lookup.
-        slope += longWave*(.010+.009*quay-.008*margin);
+        slope += longWave*(.013+.011*quay-.009*margin);
+        vec2 crest=cos(windPhase(p,t));
+        slope += (.48+.52*river)*(1.-smoothstep(.42,2.,pixel))*
+          (vec2(.02117,.02639)*crest.x+vec2(-.0243,.00846)*crest.y);
         slope = slope*mix(rough,max(.7*uWind,rough*.88),quay) + rainRings(p,t,pixel);
         froth = moving.b;
         return normalize(vec3(-slope.x,1.,-slope.y));
       }
 
       void main() {
-        vec2 p = vWorld.xz;
+        vec2 p = vLocal;
         float pixel = max(.001,length(fwidth(p)));
         float river = smoothstep(.025,.24,length(vFlow.xy));
-        float gust = smoothstep(.14,.84,grain(p*.0032-vec2(.005,.0018)*uTime));
+        float gust = smoothstep(.14,.84,grain(p*.0032+fract(originXZ()*.0032)-vec2(.005,.0018)*uTime));
         float froth;
-        vec2 delta = (p-vec2(-96325.,-6070.))/vec2(255.,212.);
+        vec2 delta = (vWorld.xz-vec2(-96325.,-6070.))/vec2(255.,212.);
         float quay = step(0.,vBank.z)*(1.-smoothstep(.55,1.,dot(delta,delta)));
         vec3 n = rippleNormal(p,uTime,pixel,river,gust,quay,froth);
-        vec3 contact = surfaceContact(p,froth);
+        vec3 contact = surfaceContact(vWorld.xz,froth);
         n = normalize(n + vec3(contact.x,0.,contact.y));
-        vec3 eye = normalize(cameraPosition-vWorld);
+        vec3 eye = normalize(vec3(cameraPosition.xz-originXZ()-p,cameraPosition.y-vWorld.y).xzy);
         float facing = clamp(dot(n,eye),0.,1.);
         float day = 1.-uNight;
-        float bank = vBank.x;
-        float shade = max(0.,vBank.z);
+        float bank = clamp(vBank.x,0.,32.);
+        float shade = clamp(vBank.z,0.,1.);
         // The survey measures the surface. Infer optical depth from the
         // uncut shoreline, including island holes. Keep the bed virtual.
         float depth = .06 + min(3.4,bank*mix(.24,.34,river));
         vec3 under = refract(-eye,n,.7502);
         float path = depth/max(.45,-under.y);
         vec2 bed = p+under.xz*path;
-        float silt = grain(bed*.012);
-        float sand = grain(bed*.36);
+        float silt = grain(bed*.012+fract(originXZ()*.012));
+        float sand = grain(bed*.36+fract(originXZ()*.36));
         vec3 bottom = mix(vec3(.045,.037,.021),vec3(.18,.134,.077),sand);
         vec3 body = vec3(0.048, 0.064, 0.043);
         vec3 colour = mix(vec3(.020,.044,.032),body,river)*(.72+.50*silt);
@@ -115,7 +133,9 @@ export function makeWaterMaterial() {
         }
         colour *= 0.038 + 0.962 * day;
         colour *= (.78+.22*smoothstep(0.,3.2,bank))*(1.-.55*shade);
-        vec3 mirror = reflection(vWorld,eye,normalize(mix(n,vec3(0.,1.,0.),.24*quay)),1.,quay);
+        vec3 mirror = reflection(vWorld,eye,normalize(mix(n,vec3(0.,1.,0.),.17*quay)),1.,quay);
+        float foamShade = clamp(.83+.25*dot(n,uSun)+.18*(froth-.5),.55,1.08);
+        colour += vec3(.034,.12,.105)*contact.z*day;
         float fresnel = .024+.976*pow(1.-facing,5.);
         float spec = min(.91,fresnel*(1.+.28*quay)+(.066+.052*quay)*day);
         // A ray starting inside the first stride can only see the sky.
@@ -129,7 +149,11 @@ export function makeWaterMaterial() {
                     * smoothstep(.005,.33,vFlow.z);
         cover += river*vBank.y*.40*smoothstep(.57,.98,froth);
         cover += contact.z;
-        colour = mix(colour,vec3(.82,.86,.84)*(.045+.91*day)*(1.-.57*shade),min(.96,cover));
+        colour = mix(colour,vec3(.79,.88,.86)*foamShade*(.045+.91*day)*(1.-.57*shade),min(.96,cover));
+        // A non-finite reflection can poison an entire bloom tile and then
+        // feed back through history. Preserve the solar lobe (peak < 9).
+        if(!all(lessThanEqual(abs(colour),vec3(12.))))
+          colour=mix(body*(.038+.962*day),uSky,.22);
         gl_FragColor = vec4(colour,1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>

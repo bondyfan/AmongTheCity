@@ -70,17 +70,23 @@ export function steer(b,dt,throttle,helm,brake,waters,others) {
   }
 }
 
-export function floatBoat(b,waters,t,dt,wind) {
+export function floatBoat(b,waters,t,dt,wind,wake=null) {
   const {x,z,heading:h,type,w}=b;
   const s=Math.sin(h),c=Math.cos(h), half=type.len*.38, side=type.beam*.42;
-  const sample=(a,r)=>waters.wave(w,x-s*a+c*r,z-c*a-s*r,t);
+  const sample=(a,r)=>{
+    const px=x-s*a+c*r,pz=z-c*a-s*r;
+    // Average over the waterplane below. Discount the hull's own pressure
+    // field but let nearby boats bob at the arrival of the diverging wave.
+    const disturbed=wake?.boat && wake.boat.w===w ? wake.elevation(px,pz)*(wake.boat===b ? .18 : 1) : 0;
+    return waters.wave(w,px,pz,t,wind)+disturbed;
+  };
   const bow=sample(half,0), stern=sample(-half,0);
   const port=sample(0,-side), starboard=sample(0,side);
   const k=Math.min(1,Math.abs(b.speed)/type.speed);
-  const phase=x*.32+z*.51+t*2.35;
-  const lift=.25*(bow+stern+port+starboard)+.014*Math.sin(phase)*wind+.079*k;
-  const pitch=(bow-stern)/(2*half)+.008*wind*Math.cos(phase)+.072*k;
-  const roll=(starboard-port)/(2*side)+.022*wind*Math.sin(phase*.63)+clamp(b.yaw*b.speed*.029,-.19,.19);
+  const planing=k*k*(3-2*k);
+  const lift=.25*(bow+stern+port+starboard)+.085*planing;
+  const pitch=(bow-stern)/(2*half)+.076*planing*Math.sign(b.speed);
+  const roll=(starboard-port)/(2*side)+clamp(b.yaw*b.speed*.029,-.19,.19);
   const n=Math.ceil(dt*60);
   for(let i=0;i<n;i++) {
     b.vy+=((lift-b.heave)*58-b.vy*10)*dt/n;

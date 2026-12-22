@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { breakersGLSL } from './breakers.js';
 import { reflectionGLSL } from './reflections.js';
 
 let spectrum;
@@ -47,6 +48,7 @@ export function waterUniforms(extra = {}) {
     uTime: {value:0}, uRain: {value:0}, uWind: {value:1}, uCloud: {value:0},
     uSun: {value:new THREE.Vector3(0,1,0)}, uNight: {value:0},
     uSky: {value:new THREE.Color(0x9fb6cc)}, envMap: {value:null},
+    uWake: {value:null}, uWakeBox: {value:new THREE.Vector4(0,0,0,0)},
     uWaves: {value:null}, uQuality: {value:1},
     uContact: {value:new THREE.Vector4(0,0,0,0)}, uPassing: {value:new THREE.Vector4(0,0,0,0)},
     uImpact: {value:new THREE.Vector4(0,0,0,0)},
@@ -89,6 +91,7 @@ export const sharedGLSL = /* glsl */`
   uniform vec4 uContact, uPassing, uImpact;
   varying vec3 vWorld;
   #include <fog_pars_fragment>
+  ${breakersGLSL}
   ${reflectionGLSL}
 
   float grain(vec2 p) { return texture2D(uWaves,p).a; }
@@ -115,7 +118,9 @@ export const sharedGLSL = /* glsl */`
     return vec3((vec2(back.y,-back.x)*sign(side)-back*.32)*wave*band*.23,foam)*fade*k;
   }
   vec3 surfaceContact(vec2 p,float fleck) {
-    vec3 outFlow=bowWave(p,uContact,fleck)+bowWave(p,uPassing,fleck);
+    vec3 outFlow=bowWave(p,uPassing,fleck);
+    if(uWakeBox.z>0.) outFlow+=breakingWake(p,uContact);
+    if(uContact.w<0.) outFlow+=bowWave(p,uContact,fleck);
     if (uImpact.w>0.) {
       vec2 d=p-uImpact.xy;
       float r=length(d), t=uImpact.z, k=uImpact.w;
