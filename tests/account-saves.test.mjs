@@ -80,3 +80,24 @@ test('the Pages account route refuses cross-origin requests and treats an empty 
   assert.equal((await ask('join')).status,401);
   assert.deepEqual(await (await ask('profile')).json(),{});
 });
+
+test('Pages calls the bound Worker and returns its game session only as a cookie',async()=>{
+  const { onRequestPost } = await import('../functions/account/[action].js');
+  const origin='https://game.example';
+  const session='a'.repeat(64)+'.'+'b'.repeat(32);
+  const request = new Request(origin+'/account/login',{ method:'POST',body:'{}',
+    headers:{Origin:origin,Authorization:'Bearer example','Content-Type':'application/json'} });
+  let calls=0;
+  const response = await onRequestPost({request,params:{action:'login'},env:{GAME_ACCOUNTS:{
+    async fetch(req) {
+      calls++;
+      assert.equal(new URL(req.url).pathname,'/account/login');
+      assert.equal(req.headers.get('Authorization'),'Bearer example');
+      assert.equal(req.headers.get('Cookie'),null);
+      return Response.json({uid:'a',session});
+    },
+  }}});
+  assert.equal(calls,1);
+  assert.deepEqual(await response.json(),{uid:'a'});
+  assert.match(response.headers.get('Set-Cookie'),/HttpOnly; Secure; SameSite=Strict/);
+});

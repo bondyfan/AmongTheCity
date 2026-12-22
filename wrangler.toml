@@ -1,0 +1,8 @@
+name = "amongthecity"
+pages_build_output_dir = "dist"
+compatibility_date = "2026-07-25"
+
+# Same-account calls from Pages to the game Worker use a service binding.
+[[services]]
+binding = "GAME_ACCOUNTS"
+service = "among-the-city-coop"

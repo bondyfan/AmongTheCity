@@ -10,7 +10,7 @@ const reply = (data, status, value) => {
   return new Response(JSON.stringify(data), { status, headers });
 };
 
-export async function accountProxy(request, action, server) {
+export async function accountProxy(request, action, server, worker) {
   if (request.method !== 'POST' || request.headers.get('Origin') !== new URL(request.url).origin ||
       request.headers.get('Content-Type') !== 'application/json') return reply({}, 403);
   if (!/^(login|profile|save|character|join|logout|delete)$/.test(action)) return reply({}, 404);
@@ -27,10 +27,13 @@ export async function accountProxy(request, action, server) {
     if (Number(request.headers.get('Content-Length')) > limit) return reply({}, 413);
     const body = await request.arrayBuffer();
     if (body.byteLength > limit) return reply({}, 413);
-    const res = await fetch(server + '/account/' + action, {
-      method: 'POST', redirect: 'error', body,
-      headers: { Authorization: 'Bearer '+key, 'Content-Type': 'application/json' },
+    const headers = { Authorization: 'Bearer '+key, 'Content-Type': 'application/json' };
+    const ip = request.headers.get('CF-Connecting-IP');
+    if (worker && ip) headers['CF-Connecting-IP'] = ip;
+    const upstream = new Request(server + '/account/' + action, {
+      method:'POST', redirect:'manual', headers, body,
     });
+    const res = worker ? await worker.fetch(upstream) : await fetch(upstream);
     const { session, ...data } = await res.json();
     if (action === 'logout' && res.status !== 409) return reply({}, 200, '');
     if (action === 'delete' && res.ok) return reply({}, res.status, '');
