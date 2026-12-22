@@ -159,6 +159,7 @@ export class MusicClubs {
       return;
     }
     if(!close && (q.v>0 || Math.abs(q.u)>7)) {
+      s.guests?.shadows?.reset();
       if(s.guests) for(const a of s.guests.people) a.c.group.visible=false;
       return;
     }

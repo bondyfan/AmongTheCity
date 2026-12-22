@@ -1,5 +1,8 @@
 import * as T from 'three';
 import { BAR, STAIR, rise } from './plan.js';
+import { lobby, wings } from './hall.js';
+import { finish } from './hall-light.js';
+import { type } from './hall-print.js';
 import { studio, sign, lights } from './materials.js';
 
 const dark=0x221f30,steel=0x9494a9,brass=0xf5ae58,oak=0xad6445,red=0x9a2644;
@@ -40,14 +43,14 @@ function lounge({box,cyl},b) {
   }
 }
 
-function counter({box,cyl},b,H) {
+function counter({box,cyl},b,H,bar) {
   const {u,v,d,sign:s}=b;
   const x=u+s*1.57;
   box(u,.48,v,.67,.96,d,oak,3);
   box(u,1.02,v,.91,.12,d+.06,0x482337);
   box(u-s*.394,.92,v,.035,.038,d,cream,1);
   box(u-s*.41,.18,v,.048,.045,d,brass);
-  for(let i=-10;i<=10;i++) box(u-s*.35,.52,v+i*d/21,.03,.77,.025,brass);
+  for(let i=-10;i<=10;i++) box(u-s*.35,.52,v+i*d/21,.03,.77,.025,bar?brass:0x552512);
   box(x+s*.18,1.36,v,.09,2.7,d,0x291e34);
   for(let k=0;k<4;k++) {
     const y=.96+k*.48;
@@ -64,9 +67,19 @@ function counter({box,cyl},b,H) {
   for(let i=-2;i<=2;i++) {
     const z=v+i*.99;
     cyl(u,H/2+1.12,z,.016,H-2.23,.016,steel);
-    cyl(u,2.23,z,.36,.19,.36,brass);
+    if(bar) cyl(u,2.23,z,.36,.19,.36,brass);
+    else {
+      for(let j=0;j<5;j++) cyl(u,2.171+.033*j,z,.37-.056*j,.041,.37-.056*j,0x231e21,finish.metal);
+      cyl(u,2.141,z,.373,.02,.373,brass,finish.metal);
+      cyl(u,2.336,z,.089,.111,.089,dark);
+    }
     cyl(u,2.126,z,.31,.043,.31,cream,1);
-    cyl(u,1.17,z,.097,.18,.097,0xcacada);
+    if(bar) cyl(u,1.17,z,.097,.18,.097,0xcacada);
+    else {
+      cyl(u,1.087,z,.125,.01,.125,0x221f21);
+      cyl(u,1.164,z,.076,.148,.076,0xa15913);
+      cyl(u,1.242,z,.08,.019,.08,0xffdda7);
+    }
   }
   box(u,1.27,v+.28,.08,.36,.51,steel);
   for(let k=-1;k<=1;k++) {
@@ -108,15 +121,18 @@ function stage(root,kit,p,H) {
     cyl(.74*s,y+1.18,z,.09,.025,.09,col,1);
     for(let j=0;j<6;j++) box(s*(.055+.055*j),y+1.12,z,.028,.05,.15,j%3?cream:ice,1);
   }
-  for(let i=-15;i<=15;i++) box(i*.081,y+.53,z-.39,.052,.23+.37*Math.abs(Math.sin(i*.65)),.03,i%3?col:ice,1);
-  sign(root,bar?'PROSTĚ':'ŽLUTÝ PES',bar?'T A N Č Í R N A':'M U S I C    C L U B    /    P A R D U B I C E',
-    0,bar?2.48:3.35,p.end-(bar?.27:.49),bar?3.5:5.5,bar?.95:1.55,bar?'#ff8cc4':'#ffce37');
+  for(let i=-15;i<=15;i++) {
+    if(bar) box(i*.081,y+.53,z-.39,.052,.23+.37*Math.abs(Math.sin(i*.65)),.03,i%3?col:ice,1);
+    else box(i*.081,y+.53,z-.39,.055,.56,.03,i<0?0x5ca7ff:0xff6934,finish.meter);
+  }
+  if(bar) sign(root,'PROSTĚ','T A N Č Í R N A',0,2.48,p.end-.27,3.5,.95,'#ff8cc4');
+  else type(root,'ŽLUTÝ PES',0,3.41,p.end-.49,5.47,1.26,.68);
   for(const v of [p.stage-.65,p.stage-5.7]) {
     for(const s of sides) box(0,H-.1,v+s*.14,7,.055,.05,steel);
     for(let i=-16;i<=16;i++) box(i*.21,H-.1,v,.024,.024,.34,steel,0,0,i%2?.59:-.59);
     for(let i=-1;i<=1;i++) {
       cyl(i*2.65,H-.23,v,.32,.28,.32,dark);
-      cyl(i*2.65,H-.375,v,.24,.055,.24,i===0?cream:i<0?col:ice,1);
+      cyl(i*2.65,H-.375,v,.24,.055,.24,bar?(i===0?cream:i<0?col:ice):[0x477aff,0x7432ae,0xff2043][i+1],1);
     }
   }
 }
@@ -155,35 +171,32 @@ export function interior(root,p,plan,clock) {
   const kit=studio(root,p,clock), {box,cyl}=kit;
   const bar=p===BAR,{start,H}=plan, w=p.width;
   const mid=(p.end+start)/2,d=p.end-start;
-  box(0,-.071,mid,2*w,.14,d+.03,bar?0x664451:0x634637,4);
+  box(0,-.071,mid,2*w,.14,d+.03,bar?0x664451:0x57494b,4);
   box(0,H+.05,mid,2*w,.12,d+.04,0x211c28);
   for(const b of plan.blocks) {
-    if(b.kind==='counter' && b.w<1 || b.kind==='seat'||b.kind==='table'||b.kind==='stage') continue;
+    if(b.kind==='leaf'||b.kind==='counter' && b.w<1 || b.kind==='seat'||b.kind==='table'||b.kind==='stage') continue;
     if(b.kind==='stack') {speakers(kit,b);continue;}
     const brick=b.kind!=='counter';
     box(b.u,b.y+b.h/2,b.v,b.w,b.h,b.d,brick?(bar?0x854555:0x924d37):oak,brick?2:3);
   }
-  for(const b of plan.bars) counter(kit,b,H);
+  for(const b of plan.bars) counter(kit,b,H,bar);
   for(const b of plan.seats) lounge(kit,b);
-  if(bar) stair(kit,root);
-  for(const s of sides) {
-    box(s*1.52,1.25,p.gate,.135,2.52,.38,dark);
-    box(s*1.46,1.25,p.gate-.2,.039,2.53,.042,bar?pink:gold,1);
-    box(s*(w-.16),.15,mid,.052,.048,d,bar?pink:ice,1);
-    box(s*(w-.16),H-.16,mid,.052,.048,d,bar?pink:gold,1);
-    if(bar) {
-      for(let i=0;i<9;i++) box(s*(1.84+i*.6),1.25,p.gate-.14,.065,2.5,.1,brass);
-    }
-    for(let v=start+1.2;v<p.end;v+=2) {
-      const x=s*(w-.36);
-      box(x,H-.28,v,.19,.5,.21,dark);
-      cyl(x,H-.53,v,.15,.06,.15,cream,1);
-    }
-  }
-  box(0,2.48,p.gate-.195,3.04,.04,.04,bar?pink:gold,1);
-  sign(root,bar?'TANČÍRNA':'SÁL','',0,2.8,p.gate-.16,2.38,.49,bar?'#ff99bb':'#ffc660');
-  sign(root,'VÝCHOD ↑','',0,2.78,p.gate+.16,1.65,.45,'#96ffd7',0);
   if(bar) {
+    stair(kit,root);
+    for(const s of sides) {
+      box(s*1.52,1.25,p.gate,.135,2.52,.38,dark);
+      box(s*1.46,1.25,p.gate-.2,.039,2.53,.042,pink,1);
+      box(s*(w-.16),.15,mid,.052,.048,d,pink,1);
+      box(s*(w-.16),H-.16,mid,.052,.048,d,pink,1);
+      for(let i=0;i<9;i++) box(s*(1.84+i*.6),1.25,p.gate-.14,.065,2.5,.1,brass);
+      for(let v=start+1.2;v<p.end;v+=2) {
+        const x=s*(w-.36);
+        box(x,H-.28,v,.19,.5,.21,dark);
+        cyl(x,H-.53,v,.15,.06,.15,cream,1);
+      }
+    }
+    box(0,2.48,p.gate-.195,3.04,.04,.04,pink,1);
+    sign(root,'TANČÍRNA','',0,2.8,p.gate-.16,2.38,.49,'#ff99bb');
     sign(root,'SALONEK','',-5.68,2.47,start+.2,2.45,.49,'#ffd9a1',0);
     for(const u of [-2.32,2.32]) {
       for(const v of [9.5,12.7]) {
@@ -193,12 +206,14 @@ export function interior(root,p,plan,clock) {
       }
     }
   } else {
-    for(let i=0;i<7;i++) {
+    for(let i=1;i<7;i++) {
       box(0,H-.19,1+i*3,2*w,.24,.19,0x4b3743);
-      box(0,H-.32,1+i*3,2*w,.027,.053,i%2?ice:gold,1);
+      box(0,H-.32,1+i*3,2*w,.027,.053,steel);
     }
-    for(const s of sides) sign(root,'ŽLUTÝ PES','K E   K O U P A L I Š T I   6 2',s*2.5,1.6,3.84,1.77,1.61,'#ffc450');
+    wings(kit,H);
+    lobby(root,kit,plan.blocks.find(b=>b.kind==='table'));
   }
+  sign(root,'VÝCHOD ↑','',0,2.78,p.gate+.16,1.65,.45,'#96ffd7',0);
   stage(root,kit,p,H);
   kit.finish();
   return lights(root,p,H);

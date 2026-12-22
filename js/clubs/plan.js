@@ -83,6 +83,8 @@ export function layout(p) {
     booth(1,17.56); booth(1,21.04);
     box(-3.98,10.36,.18,5.8,0,H,'screen');
   } else {
+    for(const s of [-1,1]) box(s*1.196,.58,.34,1.22,0,2.46,'leaf');
+    box(-1.91,2.935,.66,.66,0,1.08,'table');
     counter(1,8.1,5.55);
     booth(-1,6.23); booth(-1,9.46);
   }

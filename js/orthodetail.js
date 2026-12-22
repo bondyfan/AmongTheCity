@@ -34,7 +34,8 @@ import { weatherGround } from './weather-material.js';
 // photo pixel. No geometry, no draw call, one program shared by every
 // supertile (the cache key is fixed). GROUND_DETAIL turns it off.
 
-import { NOISE_GLSL, WRAP_GLSL, GROUND_DETAIL, SNOW_GLSL, SNOW_NORMAL } from './groundglsl.js';
+import { woodlandUniforms } from './forest-litter.js';
+import { WOOD_GLSL, WOOD_NORMAL, NOISE_GLSL, WRAP_GLSL, GROUND_DETAIL, SNOW_GLSL, SNOW_NORMAL } from './groundglsl.js';
 import { surfaceTextures, SURF } from './surfaces.js';
 import { ORTHO } from './config.js';
 
@@ -127,6 +128,8 @@ const FRAG = `
     diffuseColor.rgb *= grass * 2. * (.82 + .36 * atcNoise(vGroundXZ * .033));
   #endif
   diffuseColor.rgb *= vec3(1. + uWeather.z * atcGrassK * .45, 1. + uWeather.w * atcGrassK * .16, 1.) * (1. - .18 * uWeather.y);
+  vec2 woodSlope;
+  woodlandFloor(diffuseColor.rgb, vGroundXZ, vViewPosition * mat3(viewMatrix), uGroundDetail, woodSlope);
   vec2 snowSlope = vec2(0.);
   if (uWeather.x > .001) {
     vec4 bank = texture2D(uBanks, vGroundXZ / 24.);
@@ -168,6 +171,7 @@ const NORMAL = `
     }
   }
   #endif
+  ${WOOD_NORMAL}
   ${SNOW_NORMAL}`;
 
 const fill = (src, tx) => src
@@ -186,6 +190,7 @@ export function orthoDetail(mat) {
   const frag = fill(FRAG, tx), nrm = fill(NORMAL, tx);
   mat.onBeforeCompile = (shader) => {
     weatherGround(shader);
+    Object.assign(shader.uniforms,woodlandUniforms);
     Object.assign(shader.uniforms, townUniforms);
     shader.uniforms.uDetailAlb = { value: tx.albedo };
     shader.uniforms.uDetailNrm = { value: tx.normal };
@@ -208,7 +213,8 @@ export function orthoDetail(mat) {
         varying vec2 vGroundXZ;
         varying float vGroundY;
         ${NOISE_GLSL}
-        ${SNOW_GLSL}`)
+        ${SNOW_GLSL}
+        ${WOOD_GLSL}`)
       .replace('#include <map_fragment>', frag + `
         if (uMiru > .001) {
           vec2 pos = (cameraPosition - vViewPosition * mat3(viewMatrix)).xz;

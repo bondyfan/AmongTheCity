@@ -35,7 +35,8 @@ import { weatherGround } from './weather-material.js';
 // any zoom, under any bridge.
 
 import * as THREE from '../libs/three.module.js';
-import { NOISE_GLSL, WRAP_GLSL, GROUND_DETAIL, SNOW_GLSL, SNOW_NORMAL } from './groundglsl.js';
+import { litterTile, woodlandUniforms } from './forest-litter.js';
+import { WOOD_GLSL, WOOD_NORMAL, NOISE_GLSL, WRAP_GLSL, GROUND_DETAIL, SNOW_GLSL, SNOW_NORMAL } from './groundglsl.js';
 import { STREET_DETAIL_GLSL } from './streetdetail.js';
 import { PRAGUE_ROAD_VERTEX, PRAGUE_ROAD_GLSL } from './prague-road-finish.js';
 
@@ -298,6 +299,9 @@ let _albedo = null, _normal = null, _built = false;
 function build() {
   if (_built) return;
   _built = true;
+  // Pay once with the other terrain tiles, before the first drive
+  // into a wood. Workers never invoke this material factory.
+  if (region().id === 'cz') woodlandUniforms.uLitter.value ??= litterTile();
   const n = RES * RES;
   const alb = new Uint8Array(n * 4 * SURF_COUNT);
   const nrm = new Uint8Array(n * 4 * SURF_COUNT);
@@ -392,6 +396,7 @@ export function surfaceMaterial() {
   mat.onBeforeCompile = function (shader) {
     this.defaultAttributeValues = { uv1: [0, 0] };
     weatherGround(shader);
+    Object.assign(shader.uniforms,woodlandUniforms);
     streetScans(shader);
     Object.assign(shader.uniforms,trackUniforms,townUniforms);
     shader.uniforms.uAlbedo = { value: _albedo };
@@ -440,6 +445,7 @@ export function surfaceMaterial() {
         // atcHash / atcNoise / atcUnit: js/groundglsl.js
         ${NOISE_GLSL}
         ${SNOW_GLSL}
+        ${WOOD_GLSL}
         // A second, very slow noise that multiplies the albedo. Without it a
         // texture repeating every few metres beats into a visible grid the
         // moment you get above the rooftops — this is 30 m across and costs
@@ -661,6 +667,8 @@ export function surfaceMaterial() {
           }
         #endif
         float snowK = 0.0, wetK = 0.0, filmK = 0.0;
+        vec2 woodSlope;
+        woodlandFloor(diffuseColor.rgb, vWorldXZ, vViewPosition * mat3(viewMatrix), (vSurf < 2.5 && stoneK < .01) ? uGroundDetail : 0., woodSlope);
         vec2 snowSlope = vec2(0.);
         {
           float materialId = floor(vSurf + .5);
@@ -764,7 +772,8 @@ export function surfaceMaterial() {
             normal = normalize(mat3(T, B, N) * mapN);
           }
         }
-        ${SNOW_NORMAL}`);
+        ${WOOD_NORMAL}
+  ${SNOW_NORMAL}`);
     this.userData.shader = shader;
   };
   // three keys its program cache on this, and two materials with different

@@ -35,7 +35,8 @@
 import * as THREE from '../libs/three.module.js';
 import { LAYER_Y } from './config.js';
 import { vergeHeights } from './vergegrass.js';
-import { GrassMask } from './grassmask.js';
+import { climate } from './climate.js';
+import { GrassMask, WOOD_GRASS } from './grassmask.js';
 import { region } from './regions.js';
 // the lowest ground grass grows on: anywhere in Czechia, above the beach on an island
 const SHORE_Y = region().sea ? 0.8 : -Infinity;
@@ -280,6 +281,10 @@ export class Grass {
     // blocks. The request is a flag of its own now, and it is honoured once
     // the mask has nothing left queued — which is also what stops it from
     // spinning: each retry can only be triggered by a queue that has drained.
+    if (this._autumn !== climate.autumn) {
+      this._autumn = climate.autumn;
+      this._needRefill = true;
+    }
     const revision = this.world?.gardens?.revision;
     if (revision !== this._gardenRevision) {
       this._gardenRevision = revision;
@@ -380,6 +385,15 @@ export class Grass {
       const cm = this.mask.heightAt(x, z, raised);
       if (cm < 0) { P.missed = true; continue; }        // mask not rasterised yet
       if (cm === 0) continue;                           // tarmac, roof, water
+      // Under trees the light reaches the floor in islands. Keep the same
+      // clearings across ring refills and both blade densities.
+      const wood = cm === WOOD_GRASS;
+      let gap = 1;
+      if (wood) {
+        gap = .46 + .27*Math.sin(.94*x+.32*z) + .22*Math.sin(1.38*z-.34*x)
+          + .15*Math.sin(2.26*x+1.79*z);
+        if (rnd(i,j,17) > .06 + .78*gap*gap) continue;
+      }
       if (this.localPaving?.(x, z) || this.world.gardens?.contacts.floor(x,z,Infinity) > -Infinity) continue;
       if (P.n >= P.cap) return;
       // NO thinning towards the rim any more. It used to hide the hard edge of
@@ -391,7 +405,7 @@ export class Grass {
       // The mask's byte IS the height in centimetres — a verge, a lawn and a
       // meadow differ by how tall they are, which is the whole of the
       // difference. The layer only says what fraction of it it draws.
-      const h = (cm / 100) * L.hMul * (0.72 + 0.56 * rnd(i, j, 4));
+      const h = (cm / 100) * L.hMul * (wood ? .36 + .70*gap + .59*rnd(i,j,4) : .72 + .56*rnd(i,j,4));
       const y = raised ? verge - .008 : terrain.heightAt(x, z) + LAYER_Y.green;
       // (an island region, js/regions.js: nothing grows on the beach or the seabed)
       if (y < SHORE_Y) continue;
@@ -424,6 +438,12 @@ export class Grass {
         dark * (1.02 - 0.10 * dry),
         dark * (0.92 - 0.40 * dry),
       );
+      if (wood) {
+        const straw = climate.autumn * (.38 + 1.15*dry);
+        this._c.r *= .82 + 1.46*straw;
+        this._c.g *= .81 - .11*straw;
+        this._c.b *= .69 - .13*straw;
+      }
       P.cols[slot * 3] = this._c.r;
       P.cols[slot * 3 + 1] = this._c.g;
       P.cols[slot * 3 + 2] = this._c.b;

@@ -185,3 +185,22 @@ test('bullets hit the actual armour above the former patrol roof, even at far LO
     assert.ok(!traceCar(car, from, dir, 20));
   }
 });
+
+test('the patrol halo follows the lit lamp and stops with the siren', t => {
+  const { car, traffic } = patrol(t);
+  const bar = car._cop;
+  assert.equal(bar.glow, undefined);
+  traffic.setSiren(car, true);
+  traffic._tickSirens(.01);
+  const halo = bar.glow;
+  assert.ok(halo.visible && halo.material.depthTest && !halo.material.depthWrite);
+  assert.equal(halo.position.x, bar.l.position.x);
+  traffic._tickSirens(.25);
+  assert.equal(halo.position.x, bar.r.position.x);
+  traffic.setSiren(car, false);
+  assert.equal(halo.visible, false);
+  traffic.setSiren(car, true);
+  traffic._tickSirens(.51);
+  assert.equal(bar.glow, halo);
+  assert.ok(halo.visible);
+});

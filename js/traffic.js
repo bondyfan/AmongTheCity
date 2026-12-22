@@ -355,6 +355,7 @@ import { islandOffset, islandYield } from './mahe/roads.js';
 // ==========================================================================
 
 import * as THREE from 'three';
+import { syncPatrolHalo } from './patrol-halo.js';
 import { TRAFFIC, CAR_COLORS } from './config.js';
 import { bridgeDeckHeight, distPointToSegment, roadGradeY, junctionsIn, clustersIn, junctionHull, clusterHull, pointInPolygon } from './geo.js';
 import { deckSlope, surfaceLift } from './roadpose.js';
@@ -2826,6 +2827,7 @@ export class Traffic {
       c.st = st;
       c.l.material = st === 1 ? A.on : A.off;
       c.r.material = st === 2 ? A.on : A.off;
+      syncPatrolHalo(c);
     }
   }
 
@@ -2845,7 +2847,7 @@ export class Traffic {
     if (!c) return;
     if (on) { this._sirens.add(car); return; }
     this._sirens.delete(car);
-    if (c.st) { const A = copAssets(); c.l.material = A.off; c.r.material = A.off; c.st = 0; }
+    if (c.st) { const A = copAssets(); c.l.material = A.off; c.r.material = A.off; c.st = 0; syncPatrolHalo(c); }
   }
 
   /**

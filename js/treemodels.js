@@ -1,5 +1,6 @@
 import { region } from './regions.js';
 const MAHE = region().id === 'mahe';
+const CZECH = region().id === 'cz';
 import { addSprays } from './miru-trees.js';
 import { climate } from './climate.js';
 // ---- treemodels.js: the trees you stand under ---------------------------------
@@ -154,6 +155,19 @@ class Soup {
   }
 }
 
+// Fluted bases and receding buttress roots, inside the existing tree
+// footprint. Use a separate stream so adding roots never moves a leaf.
+function roots(S,tau,bark,dark,phase) {
+  const rand=rng(317+Math.floor(phase*10000));
+  for (let i=0;i<5;i++) {
+    const a=phase+i*2.4+.34*rand(), c=Math.cos(a), s=Math.sin(a);
+    const reach=tau*(1.9+1.23*rand());
+    S.tube([[.46*tau*c,S.yg+.07+.09*rand(),.46*tau*s,.53*tau],
+      [1.12*tau*c,S.yg+.015,1.12*tau*s,.46*tau],
+      [reach*c-.26*s*tau,S.yg-.025,reach*s+.26*c*tau,.12*tau]],4,bark,dark);
+  }
+}
+
 // ---- the trunk every broadleaf shares -----------------------------------------
 // Root flare, a slight bend, a fork low in the crown and limbs out to the
 // masses of leaves they carry. `tips` are the points the limbs reach for.
@@ -167,7 +181,21 @@ function woodInto(S, sp, rand, forkY, tips, leaderTo) {
   ], 8, bark, bark);
   S.tube([[bx, forkY - 0.02, bz, tau * 0.66], [bx * 0.6 + leaderTo[0] * 0.4, (forkY + leaderTo[1]) / 2, bz * 0.6 + leaderTo[2] * 0.4, tau * 0.46],
     [leaderTo[0], leaderTo[1], leaderTo[2], tau * 0.16]], 6, bark, dark);
+  if (CZECH) roots(S,tau,bark,dark,11*bx+9*bz);
   for (const t of tips) {
+    if (CZECH) {
+      // Asymmetric leaders with a lateral fork below each leaf cluster.
+      const ax=t[0]-bx, az=t[2]-bz, lift=t[1]-forkY;
+      const side=rand()<.5?-1:1, bend=side*(.06+.23*rand());
+      const mx=bx+ax*.62+az*bend, mz=bz+az*.62-ax*bend;
+      const my=forkY+lift*(.14+.27*rand());
+      S.tube([[bx,forkY-.025,bz,tau*.53],[mx,my,mz,tau*.32],
+        [t[0],t[1],t[2],tau*.12]],5,bark,dark);
+      const x=mx+ax*.46-az*side*.54, z=mz+az*.46+ax*side*.54;
+      S.tube([[mx,my,mz,tau*.21],[x,my+.035,z,tau*.12],
+        [x+ax*.48,my+.14+rand()*.16,z+az*.39,.002]],3,bark,dark);
+      continue;
+    }
     const mx = bx + (t[0] - bx) * 0.5, mz = bz + (t[2] - bz) * 0.5, my = forkY + (t[1] - forkY) * 0.36;
     S.tube([[bx, forkY - 0.03, bz, tau * 0.56], [mx, my, mz, tau * 0.38], [t[0], t[1], t[2], tau * 0.13]], 5, bark, dark);
   }
@@ -589,12 +617,18 @@ function bareTree(sp, variant, foliage = false) {
   const stem = [[0, S.yg - .05, 0, tau * 1.55], [0, S.yg + .08, 0, tau],
     [kink * .4, (S.yg + start) * .5, 0, tau * .89], [kink, start, 0, tau * .80],
     [.02, .06, .02, tau * .55], [-.05, .54, .06, tau * .26], [.06, .98, .015, .003]];
+  if (foliage) {
+    // Offset the lower forks in both axes while keeping the foot fixed.
+    stem[2][2]=.04*(variant?1:-1);
+    stem[3][2]=.07*(variant?1:-1);
+    stem[3][1]-=.075;
+  }
   S.tube(stem, 7, bark, dark);
 
   function branch(x, y, z, angle, span, lift, r, depth) {
     const a = angle + .24 * (rand() - .5), b = a + rand() * .8 - .4;
     const mx = x + span * .47 * Math.cos(a), mz = z + span * .47 * Math.sin(a);
-    const my = y + lift * (.33 + rand() * .24);
+    const my = y + lift * (foliage ? .10 + rand() * .48 : .33 + rand() * .24);
     const ex = mx + span * .53 * Math.cos(b), ez = mz + span * .53 * Math.sin(b), ey = y + lift;
     S.tube([[x, y, z, r], [mx, my, mz, r * .65], [ex, ey, ez, r * (depth ? .31 : .035)]],
       depth === 2 ? 4 : 3, bark, dark);
@@ -616,8 +650,9 @@ function bareTree(sp, variant, foliage = false) {
     const span = (.43 + rand() * .29) * (1 - .55 * k * k) * (sp === SP.WILLOW ? 1.12 : 1);
     const lift = sp === SP.WILLOW && i < 6 ? -.16 : .28 + rand() * .42;
     branch(a[0] + (b[0] - a[0]) * f, y, a[2] + (b[2] - a[2]) * f, i * 2.4 + variant * .92,
-      span, Math.min(1 - y, lift * (1 - .3 * k)), tau * (.48 - .23 * k), 2);
+      span, Math.min(1 - y, lift * (1 - .3 * k)), tau * (.48 - .23 * k) * (foliage ? .76 : 1), 2);
   }
+  if (foliage) roots(S,tau,bark,dark,variant*1.6+sp);
   const tree = S.finish();
   if (foliage) return addSprays(tree,tips,rand);
   // Align the atlas with the first fork, where it meets the far trunk.

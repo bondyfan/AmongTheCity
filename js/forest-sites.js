@@ -1,3 +1,4 @@
+import { fillPolygon, stampLine } from './grassmask.js';
 // A world lattice gives overlapping map polygons and neighbouring clients
 // the same sites. Clip large floodplain rings once per streamed cell.
 import { CHUNK, LAYER_Y } from './config.js';
@@ -124,4 +125,20 @@ export function forestSites(world,cx,cz) {
     sites.push({x,z,rocks,ferns});
   }
   return sites;
+}
+
+// An orthophoto sees the tree tops, so take the ground classification
+// from the polygons that also produced the trunks. Clip before scanning
+// so large woods cost only the crossings in this cell.
+export function woodMask(city,cx,cz) {
+  const x=cx*CHUNK,z=cz*CHUNK,box=[x,z,x+CHUNK,z+CHUNK];
+  const cell=city.chunkIndex.get(cx+','+cz);
+  const woods=clipped(cell.green.filter(forest),box);
+  if(!woods.length)return;
+  const mask=new Uint8Array(CHUNK*CHUNK);
+  for(const g of woods)fillPolygon(mask,x,z,g.o,g.i,255);
+  const {lines,hard}=neighbours(city,cx,cz,box);
+  for(const g of hard)fillPolygon(mask,x,z,g.o,g.i,0);
+  for(const {p,w} of lines)stampLine(mask,x,z,p,w);
+  return mask;
 }

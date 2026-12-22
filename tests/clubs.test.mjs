@@ -72,6 +72,25 @@ test('both sides of stair rails, baffles, booth tables, stage and counters are s
   }
 });
 
+test('Žlutý pes has two solid open leaves, a high table and space for two walkers',()=>{
+  const {blocks}=layout(DOG);
+  assert.equal(blocks.filter(b=>b.kind==='leaf').length,2);
+  assert.equal(blocks.filter(b=>b.kind==='table').length,1);
+  assert.ok(!layout(BAR).blocks.some(b=>b.kind==='leaf'||b.kind==='table'));
+  for(const s of [-1,1]) {
+    const hand={u:s*.86,v:1.04};
+    assert.ok(push(blocks,hand,.38,.1,1.8));
+    assert.ok(Math.abs(hand.u)<.68);
+    for(let i=-16;i<=96;i++) {
+      const centre={u:s*.46,v:i*.05};
+      assert.equal(push(blocks,centre,.38,0,1.83),false);
+    }
+  }
+  const guest={u:-1.55,v:2.96};
+  assert.ok(push(blocks,guest,.38,0,1.83));
+  assert.ok(guest.u> -1.21);
+});
+
 test('actual walking controller and indoor view, street to stage and back',async t=>{
   // Only the two districts of the real tile. Keep all mapped obstacles within reach.
   const data={...tile};
@@ -108,6 +127,15 @@ test('actual walking controller and indoor view, street to stage and back',async
     const site=world.clubs.near;
     assert.equal(site.p,p);
     if(p===DOG) {
+      for(const root of [site.front,site.room]) {
+        const batch=root.children.find(m=>m.geometry?.attributes.surface);
+        assert.ok(batch,'missing architecture');
+        batch.geometry.computeBoundingSphere();
+        assert.ok(Number.isFinite(batch.geometry.boundingSphere.radius));
+      }
+      const finishes=new Set(site.front.children.find(m=>m.geometry?.attributes.surface).geometry.attributes.surface.array);
+      const {finish}=await import('../js/clubs/hall-light.js');
+      for(const style of [finish.door,finish.metal,finish.mat,finish.glass,finish.bulb]) assert.ok(finishes.has(style));
       for(let v=0;v<=p.end;v+=.25) for(const u of [-p.width,0,p.width]) {
         const {x,z}=p.at(u,v);
         assert.ok(site.base>world.terrain.heightAt(x,z)+.04,'hall floor clears the hillside');
@@ -138,6 +166,12 @@ test('actual walking controller and indoor view, street to stage and back',async
       if(dir===1) {
         for(let i=0;i<20;i++)world.clubs.animate(.05,player,{x:p.s,z:p.c},false,{});
         const {people}=site.guests;
+        if(p===DOG) {
+          const friends=people.filter(a=>a.role==='talk'&&a.v<DOG.gate);
+          assert.equal(friends.length,2);
+          assert.ok(friends.every(({u,v})=>u< -1.22 && v>1.6));
+          assert.ok(friends[0].h*friends[1].h<0);
+        }
         const dancers=people.filter(a=>a.role==='dance');
         assert.equal(dancers.length,16);
         assert.equal(new Set(dancers.map(a=>a.style)).size,5);
@@ -154,7 +188,10 @@ test('actual walking controller and indoor view, street to stage and back',async
     assert.ok(back<-9.9 && change<.17 && indoorChange<.164);
     assert.ok(!indoorSpace(world,player));
     player._cit.dispose();
+    const shadow=site.room.children.find(m=>m.isInstancedMesh);
+    if(p===DOG) assert.ok(shadow?.count>0);
     world.clubs.update(p.x+100,p.z);
+    if(shadow) assert.ok(!shadow.parent);
     assert.ok(!site.guests && !site.room.visible);
   }
 });

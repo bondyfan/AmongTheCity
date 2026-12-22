@@ -179,6 +179,7 @@ const landscaped = ['mahe','cz'].includes(region().id);
 const PARS_V = /* glsl */`
 uniform vec4 uWeather;
 varying float vDeciduous;
+varying float vRipeness;
 uniform vec4 uTreeWind;
 uniform vec4 uTreeNear;
 varying vec3 vTreePos;
@@ -235,6 +236,8 @@ float tRx = 1.0;
 #endif
 vec3 tRel = mvPosition.xyz - tOrg;
 vec3 tOrgW = ( modelMatrix * vec4( tOrg, 1.0 ) ).xyz;
+// One stable autumn phase in both tiers, independent of the camera.
+vRipeness = fract(dot(tOrgW.xz,vec2(.373,.163)));
 #ifdef TREE_NEAR
 	mvPosition.xyz += treeWind( tRel, tOrgW, uv.x, uv.y );
 	mvPosition = modelViewMatrix * mvPosition;
@@ -400,6 +403,7 @@ const IMP_FETCH = /* glsl */`
 const PARS_F = /* glsl */`
 uniform vec4 uWeather;
 varying float vDeciduous;
+varying float vRipeness;
 vec3 leafSeason(vec3 c, float up) {
   // Scattered light lifts the underside. The canopy and its distant
   // impostor share this response so foliage keeps its hue through the swap.
@@ -412,6 +416,12 @@ vec3 leafSeason(vec3 c, float up) {
   c *= 1.-.14*uWeather.y;
   float gold = smoothstep(.18, .64, c.r / max(.002, c.g));
   vec3 fall = vec3(2.55, .46 + .74 * gold, .13) * c.g;
+  #ifdef ATC_CZECH_WOOD
+    // A few sheltered crowns hold on to their olive green longer.
+    float ochre = smoothstep(.18,.92,vRipeness);
+    fall *= mix(vec3(.82,.48,.64),vec3(1.13,1.33,1.2),ochre);
+    fall = mix(c,fall,.28+.72*smoothstep(.04,.31,vRipeness));
+  #endif
   c = mix(c, fall, uWeather.z * vDeciduous) * vec3(1. + .17*uWeather.w, 1. + .22*uWeather.w, 1.);
   return c;
 }
@@ -523,12 +533,35 @@ const COLOR_F = /* glsl */`
 		float tLeaf = 0.0;
 		vec3 tNv = vec3( 0.0, 0.0, 1.0 );
 	#endif
+	#ifdef ATC_LEAF_SPRAYS
+	// Scanned leaves already have a cutout and pigment. Skip the four
+	// 3D noise lookups on every overlapping spray in a dense crown.
+	if (vSpray.x >= 0.) {
+		vec3 spray = texture2D(uSprays,vSpray).rgb;
+		diffuseColor.rgb = leafSeason(spray*vColor.rgb*vec3(16.,8.3,23.),dot(tNv,viewMatrix[1].xyz));
+		treeThru = .64;
+		treeAlpha = tSwap;
+		tCut = 1.;
+	} else
+	#endif
+	{
 	// bark: streaks that run up the trunk
 	vec2 tBk = texture( uLeafTex, vTreePos * vec3( .79, .103, .79 ) ).rg;
 	vec3 tBark = diffuseColor.rgb * barkLight(tBk);
 	#ifdef TREE_NEAR
 		vec2 tA = texture( uLeafTex, vTreePos * uTreeK2.x ).rg;
 		vec2 tB = texture( uLeafTex, vTreePos * uTreeK2.y + 0.37 ).rg;
+		#ifdef ATC_CZECH_WOOD
+		// Narrow vertical fissures cross the wider ridges of the bark.
+		// Read one extra mip-filtered field for both bark and leaf detail.
+		vec3 tScale = mix(vec3(5.8,1.21,5.8),vec3(2.35),tLeaf);
+		vec2 grain = texture(uLeafTex, vTreePos*tScale).rg;
+		float crack = smoothstep(.25,.55,grain.x+.3*tBk.x-.125);
+		float bark = .58+.64*crack+.72*(grain.y-.5)+.43*tBk.y;
+		float moss = 1.-smoothstep(.055,.54,vStemHeight+.36*(tA.g-.5)+.31*(grain.r-.5));
+		tBark = mix(tBark,tBark*vec3(.99,.93,.87)*bark,1.-uWeather.x);
+		tBark = mix(tBark,vec3(.075,.102,.026)*bark,moss*(1.-uWeather.x)*.88);
+		#endif
 		// clumps of foliage, lit and shaded, the lit ones a little yellower
 		float tClumps = ( 1.0 + uTreeK2.z * ( tA.r - 0.42 ) ) * ( 1.0 + uTreeK2.w * ( tB.r - 0.4 ) );
 		vec3 tCol = diffuseColor.rgb * tClumps;
@@ -538,6 +571,11 @@ const COLOR_F = /* glsl */`
 		// picture of the same tree: a visible step across the swap band.
 		float tUp = dot(tNv, viewMatrix[1].xyz);
 		tCol = leafSeason(tCol * (1.15 + .42*(tB.g-.5)), tUp + tA.g * .25 - .14);
+		#ifdef ATC_CZECH_WOOD
+		float deciduous = vDeciduous*(1.-uWeather.x);
+		float cut = grain.r+.27*grain.g+.47*tB.g+.32*tA.r;
+		tCol *= 1.+deciduous*clamp(1.27*(cut-.89),-.45,.55);
+		#endif
 		diffuseColor.rgb = mix( tBark, tCol, tLeaf );
 		treeThru = tLeaf;
 		if (uWeather.x > .001 && vTreeLeaf <= 1.) {
@@ -556,6 +594,11 @@ const COLOR_F = /* glsl */`
 		// out, by the same noise, so no silhouette is a smooth arc
 		float tNdv = abs( dot( tNv, normalize( vViewPosition ) ) );
 		float tEdge = tNdv - ( uTreeK.z + uTreeK.w * ( 1.0 - tB.r ) * ( 0.5 + 0.5 * tA.g ) );
+		#ifdef ATC_CZECH_WOOD
+		// Cut glints of sky through the face as well as the silhouette.
+		tEdge += deciduous * (.21*(cut-.94) - .10 - .11*uWeather.z);
+		tEdge = min(tEdge,cut + 1. - deciduous*(1.56+.12*uWeather.z));
+		#endif
 		float tA2c = clamp( tEdge / max( fwidth( tEdge ), 0.0001 ) + 0.5, 0.0, 1.0 );
 		// A palm already has individual two-sided blades. Clipping them
 		// like the edge of a solid crown would erase the whole frond.
@@ -566,6 +609,7 @@ const COLOR_F = /* glsl */`
 		diffuseColor.rgb = tBark;
 		treeAlpha = tSwap;
 	#endif
+	}
 	#endif
 	// Without multisampling use a plain cut-out. Keep one tier solid at
 	// every distance, even if the two outlines disagree at a given pixel.
@@ -592,6 +636,11 @@ const LIGHTS_F = /* glsl */`
 #if NUM_DIR_LIGHTS > 0
 {
 	float tThru = treeThru;
+	#ifdef ATC_CZECH_WOOD
+	// Scattered sky light between trunks. Keep night and snow unchanged.
+	float air = smoothstep(13.,103.,length(vViewPosition))*(1.-uWeather.x);
+	reflectedLight.indirectDiffuse += directionalLights[0].color*vec3(.012,.012,.014)*air;
+	#endif
 	// NOT shadowed, on purpose: the shadow map would call the far side of a
 	// crown "in shadow" of its own near side, which is exactly the light this
 	// is. Wood gets a share too: the light a crown scatters down its own trunk,
@@ -666,6 +715,7 @@ function patch(kind) {
 
 function dress(mat, kind, defines) {
   mat.defines = { ...(mat.defines ?? {}), ...defines, ...(landscaped ? { ATC_STANDS: 1 } : {}) };
+  if (region().id === 'cz') mat.defines.ATC_CZECH_WOOD = 1;
   mat.onBeforeCompile = patch(kind);
   // three keys a program on onBeforeCompile's SOURCE, and the five patches
   // share one: without a key of their own they would share one program too

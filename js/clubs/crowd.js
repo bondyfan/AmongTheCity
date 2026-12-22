@@ -1,3 +1,4 @@
+import { castShadows } from './hall.js';
 import { makeCitizen } from '../citizen.js';
 import { PLAYER_SCALE } from '../config.js';
 import { BAR, clamp } from './plan.js';
@@ -21,14 +22,14 @@ function guests(p,plan) {
     [-1.22,10.6,-2.9],[.97,10.55,2.55],[-2.4,11.6,-2.57],[-.82,12.1,2.6],
     [1.3,12,-2.95],[2.8,12.7,2.42],[-3.5,13.43,-2.74],[-1.96,13.3,-2.5],
     [-.86,14.1,-2.84],[1.12,13.88,3.01],[2.54,14.4,2.7],[3.77,14.04,2.49],
-    [-2.9,15.55,-2.93],[-1.3,15.93,-3],[1.05,15.55,3.05],[2.44,15.95,2.7],
+    [-2.06,15.55,-2.93],[-.75,16.18,-3],[.78,15.69,3.05],[2.09,16.34,2.7],
   ];
   for (const [u,v,h] of dancers) place('dance',bar?u:u*.79,v,h);
   place('dj',0,p.end-.55,0,bar?0:.72);
   for(const {sign:s,v,u} of plan.bars) {
     place('staff',u+1.02*s,v,s*PI/2);
     for(const offset of [-1.7,-.45,1.46])
-      place('talk',u-.87*s,v+offset,-s*PI/2+offset*.19);
+      place('talk',u-(bar?.87:.944)*s,v+offset,-s*PI/2+offset*.19);
   }
   for(const {sign:s,u,v} of plan.seats) {
     place('sit',u-s*.18,v-.64,s*PI/2+s*.72,-.31);
@@ -38,6 +39,9 @@ function guests(p,plan) {
   if(bar) {
     place('talk',-2.95,12.3,-2.61);
     place('talk',-2.24,13.4,.74);
+  } else {
+    place('talk',-1.337,2.79,1.78);
+    place('talk',-2.454,2.618,-1.936);
   }
   return list;
 }
@@ -53,14 +57,20 @@ function dress(g,i,bar) {
   // Keep the high resolution wardrobe texture, but give each person the
   // coloured stage wash, including when daytime sunlight is above the cellar.
   const source=mesh.material, mat=mesh.material=source.clone();
-  mat.customProgramCacheKey=()=> 'dance-floor-'+source.type;
+  mat.customProgramCacheKey=()=> 'dance-floor-'+source.type+(bar?'':'-dog');
   mat.onBeforeCompile=shader=>{
     shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
       float edge = 1.0 - clamp(dot(normal,normalize(vViewPosition)),0.0,1.0);
       vec3 wash = totalEmissiveRadiance;
+      ${bar?`
       outgoingLight = min(outgoingLight*.38, diffuseColor.rgb*.52)
         + diffuseColor.rgb*wash*(.5+.25*normal.y+.38*normal.x)
         + wash*edge*edge*.18;
+      `:`
+      outgoingLight = min(outgoingLight*.081, diffuseColor.rgb*.068)
+        + diffuseColor.rgb*wash*(.15+.117*normal.y+.07*normal.x)
+        + wash*pow(edge,3.)*.126;
+      `}
       #ifdef TONE_MAPPING
         outgoingLight /= max(1., toneMappingExposure*1.22);
       #endif
@@ -100,8 +110,9 @@ function dance(j,q,b,style,pulse) {
 
 export function crowd(root,p,plan) {
   const bar=p===BAR, people=[], queue=guests(p,plan);
+  const shadows=bar?null:castShadows(root,queue.length);
   return {
-    people,
+    people,shadows,
     step(t,beat,pulse,listener) {
       // Amortise rig setup and texture requests at the entrance.
       for(let n=0;n<2 && people.length<queue.length;n++) {
@@ -110,6 +121,7 @@ export function crowd(root,p,plan) {
         // The shared contact-shadow pass expects world-space citizens.
         root.parent.add(a.c.group);
       }
+      shadows?.reset();
       for(const a of people) {
         const {c,phase:q,role,mat}=a, j=c.parts;
         let {u,v,h}=a;
@@ -124,6 +136,12 @@ export function crowd(root,p,plan) {
           v+=2.05*(1-cos(cycle));
           h=PI*(.5+.5*Math.tanh(6*sin(cycle)));
           c.walk(3.28*(1-cos(cycle)),.66,0,.86*Math.abs(sin(cycle)));
+          // Own the pose on the raised slab. An unposed gait samples
+          // pavement through this floor and can sink to the knees.
+          if(!bar) {
+            j.head.rotation.y+=.21*cos(cycle)+.18;
+            j.head.rotation.x+=.097+.048*sin(slow);
+          }
         } else if(role==='sit') {
           c.sitPose(1,0);
           j.head.rotation.y=.36*sin(slow);
@@ -138,8 +156,9 @@ export function crowd(root,p,plan) {
             const reach=.5+.5*sin(slow*1.68);
             if(role==='staff') v+=1.38*sin(slow*.6);
             j.head.rotation.set(work?-.18:.07*cos(slow*3),.4*sin(slow),0);
-            j.armR.rotation.x=work?.75+.29*reach:.14+.33*reach;
-            j.elbowR.rotation.x=work?.4+.26*reach:.39+1.22*reach;
+            const counterGuest=!bar&&role==='talk'&&v>p.gate;
+            j.armR.rotation.x=work?.75+.29*reach:counterGuest?.1+.086*reach:.14+.33*reach;
+            j.elbowR.rotation.x=work?.4+.26*reach:counterGuest?1.53+.48*reach:.39+1.22*reach;
             j.armL.rotation.x=work?.9-.26*reach:.1;
             j.elbowL.rotation.x=.45+.21*cos(slow);
             j.torso.rotation.y=.18*cos(slow);
@@ -153,16 +172,25 @@ export function crowd(root,p,plan) {
           u+=du*k;v+=dv*k;
         }
         c.group.visible=d>.29;
+        if(c.group.visible && role!=='sit' && role!=='dj') shadows?.add(u,v,role==='dance');
         const {x,z}=p.at(u,v);
         c.group.position.set(x,root.position.y+a.y,z);
         c.group.rotation.y=p.angle+h;
         mat.map=a.source.map;
         const sweep=.5+.5*sin(t*.97+u*.88+v);
-        if(v<p.gate) mat.emissive.setRGB(1.38,.75,.45);
-        else mat.emissive.setRGB((bar?1.6:1.5)*sweep+.35,bar?.29+.25*pulse:.69+.36*pulse,1.87-1.42*sweep);
+        if(!bar) {
+          if(v<p.gate) mat.emissive.setRGB(.98,.295,.081);
+          else if(v<10 && u>0) mat.emissive.setRGB(1.02,.37,.11+.24*sweep);
+          else {
+            const hot=clamp(.48+.28*u+.31*(sweep-.5)),k=role==='dj'?4.5:1.15+.36*pulse;
+            mat.emissive.setRGB((.067+hot)*k,.049+.12*(1-hot),(.13+.96*(1-hot))*k);
+          }
+        } else if(v<p.gate) mat.emissive.setRGB(1.38,.75,.45);
+        else mat.emissive.setRGB(1.6*sweep+.35,.29+.25*pulse,1.87-1.42*sweep);
       }
     },
     dispose() {
+      shadows?.dispose();
       for(const {c,mat} of people) { mat.dispose(); c.dispose(); }
       people.length=0;
     },

@@ -21,6 +21,7 @@
 // flag because the same raster then carries the difference between a mown verge
 // and an unmown meadow, which is most of what stops a field looking like a lawn.
 
+import { region } from './regions.js';
 import { eachGroundRing } from './surface-plan.js';
 import { CHUNK, LAYER_Y } from './config.js';
 import { chunkKey, bridgeDeckHeight, roadGradeY, polylineLength, streetOf } from './geo.js';
@@ -39,6 +40,8 @@ const N = CHUNK / RES;                // 120 cells a side
 const VERGE_ONLY = 255;
 const UNMAPPED = 13;                  // ground nobody mapped, kept short
 const MOWN = 17;                      // a park, a garden, a verge
+export const WOOD_GRASS = 23;         // grass in openings between trees
+const czech = region().id === 'cz';
 const MEADOW = 48;                    // left to grow
 
 const MEADOW_TYPES = new Set(['meadow', 'grassland', 'heath', 'scrub', 'village_green']);
@@ -132,7 +135,8 @@ export class GrassMask {
     // 2. Green polygons say how tall, and two of them say "none".
     for (const g of cell.green) {
       if (!g.o || g.o.length < 3) continue;
-      const h = BARE_GREEN.has(g.t) ? 0 : MEADOW_TYPES.has(g.t) ? MEADOW : MOWN;
+      const h = BARE_GREEN.has(g.t) ? 0 : MEADOW_TYPES.has(g.t) ? MEADOW
+        : czech && (g.t === 'forest' || g.t === 'wood') ? WOOD_GRASS : MOWN;
       fillPolygon(m, x0, z0, g.o, g.i, h);
     }
 
@@ -285,7 +289,7 @@ function shearLine(m, x0, z0, r, hw, terrain) {
 }
 
 /** Even-odd scanline fill of a ring with holes, at the row centres. */
-function fillPolygon(m, x0, z0, outer, holes, value) {
+export function fillPolygon(m, x0, z0, outer, holes, value) {
   let jz0 = Infinity, jz1 = -Infinity;
   for (const [, z] of outer) { if (z < jz0) jz0 = z; if (z > jz1) jz1 = z; }
   let j0 = Math.max(0, Math.floor((jz0 - z0) / RES));
@@ -333,7 +337,7 @@ const inside = (r, x, z) => {
 const SQUARE_NAME = /náměstí/i, SQUARE_REACH = 45;
 
 /** Clear the cells within hw of a polyline (only those holding `only`, when given). */
-function stampLine(m, x0, z0, pts, hw, only = -1, kerb = hw, bridge = null, terrain = null) {
+export function stampLine(m, x0, z0, pts, hw, only = -1, kerb = hw, bridge = null, terrain = null) {
   let along = 0;
   if (!pts || pts.length < 2) return;
   const hw2 = hw * hw;

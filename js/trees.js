@@ -46,6 +46,7 @@ const SHADE_PX = 256;
 const SHADE_MOVE = 24;      // m of travel before the shade map is redrawn
 const SHADE_CAP = 9000;     // crowns in the map
 const BINS = 128;
+const spraySpecies = sp => sp !== SP.SPRUCE && sp !== SP.PINE && sp !== SP.PALM && sp !== SP.POPLAR;
 
 const _m = new THREE.Matrix4(), _c = new THREE.Color();
 const standing = (a, i) => !!(a[i] || a[i+1] || a[i+2]);
@@ -87,6 +88,7 @@ export class Trees {
     this._at = new THREE.Vector2(1e9, 1e9);
     this._age = 0; this._sig = -1;
     this._bins = new Uint16Array(BINS);
+    this._sprayBins = new Uint16Array(BINS);
     this._near = [];
     this._shade = null;
     this._shadeAt = new THREE.Vector2(1e9, 1e9);
@@ -269,6 +271,7 @@ export class Trees {
     if (sig === this._sig && Math.hypot(ex - this._at.x, ez - this._at.y) <= stride) { this._age = 0; return; }
     this._sig = sig; this._age = 0; this._at.set(ex, ez);
     bins.fill(0);
+    this._sprayBins.fill(0);
     for (const group of near) {
       const t = this.info.get(group), gx = group.position.x, gz = group.position.z;
       const a = t.crown.instanceMatrix.array, n = t.crown.count;
@@ -279,8 +282,11 @@ export class Trees {
         if (d >= R) continue;
         // a shrub never becomes a model, so it must not spend the budget either:
         // a planted roundabout would otherwise pull the radius in round itself
-        if (tagSpecies(Math.round(ca[i * 3] * f), Math.round(ca[i * 3 + 2] * f)) === SP.SHRUB) continue;
-        bins[Math.min(BINS - 1, Math.floor(d / R * BINS))]++;
+        const sp = tagSpecies(Math.round(ca[i * 3] * f), Math.round(ca[i * 3 + 2] * f));
+        if (sp === SP.SHRUB) continue;
+        const bin = Math.min(BINS - 1, Math.floor(d / R * BINS));
+        bins[bin]++;
+        if (leafy && spraySpecies(sp)) this._sprayBins[bin]++;
       }
     }
     // -- 2: the radius the budget can afford ---------------------------------
@@ -297,6 +303,15 @@ export class Trees {
     const ax = Math.round(ex / 16) * 16, az = Math.round(ez / 16) * 16;
     this.root.position.set(ax, 0, az);
     this.root.updateMatrixWorld(true);
+    // Keep the 32 cutout trees close to the eye. A distant streamed
+    // chunk could otherwise claim every slot before the nearest trunks.
+    let sprayReach = 55;
+    if (leafy) {
+      for (let b=0,n=0; b<BINS; b++) {
+        n += this._sprayBins[b];
+        if (n >= 32) { sprayReach = Math.min(55,(b+1)*R/BINS); break; }
+      }
+    }
     let total = 0, detailed = 0;
     this.lindens.length = 0;
 
@@ -315,8 +330,8 @@ export class Trees {
         if (sp === SP.SHRUB) continue;
         const key = sp * 2 + tagVariant(g8);
         const avenue = sp === SP.LINDEN && onMiru(gx + a[o+12], gz + a[o+14], 14);
-        const spray = leafy && detailed < 32 && sp !== SP.SPRUCE && sp !== SP.PINE && sp !== SP.PALM &&
-          sp !== SP.POPLAR && (distance < 55 || avenue);
+        const spray = leafy && detailed < 32 && spraySpecies(sp) &&
+          (distance < sprayReach || avenue);
         if (spray) detailed++;
         const p = this._pool((spray ? 64 : 0) + key);
         if (!p || p.count >= p.instanceMatrix.count) continue;

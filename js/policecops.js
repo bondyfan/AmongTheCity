@@ -1,3 +1,4 @@
+import { aroundCar, coverPlan, coverPose, coverHit, crossesCar } from './police-cover.js';
 import { startFall, carBlow } from './npc-impact.js';
 // ==========================================================================
 // Policecops: the officers who get out of a stopped patrol car.
@@ -9,9 +10,8 @@ import { startFall, carBlow } from './npc-impact.js';
 // WHAT THEY DO, in order, and every step is something the player can see:
 //
 //   exit    0.6 s beside the door, turning towards you.
-//   cover   walk round to the side of the car AWAY from you and stand at the
-//           wing or the boot: the car is between you and them. The spot is
-//           re-chosen once a second as you move, so they keep the car between.
+//   cover   round the car, crouch on the far side, peek over a low wing
+//           or step past a corner. Return after each burst and when hit.
 //   aim     the pistol comes up over 0.35 s (aimPose). Nothing is fired until
 //           it has been up for the tier's `react` (0.65 to 1.25 s) plus up to
 //           0.4 s more. All weapons share the pursuit's two warnings.
@@ -46,7 +46,7 @@ import { startFall, carBlow } from './npc-impact.js';
 import * as THREE from 'three';
 import { makeCitizen } from './citizen.js';
 import { clearWounds } from './characters/wounds.js';
-import { FIRE_R, MAX_OFFICERS } from './policetune.js';
+import { FIRE_R, MAX_OFFICERS, FOOT_CY, CAR_CY } from './policetune.js';
 import { fleeing } from './police-orders.js';
 import { equipOfficer } from './police-gear.js';
 import { sameLevel } from './levelsep.js';
@@ -58,7 +58,7 @@ const WALK_V = 2.4;             // m/s to cover
 const RUN_V = 4.6;              // m/s back to the car, or after you
 const TURN = 6;                 // 1/s heading smoothing
 const AIM_IN = 1 / 0.35;        // aim blend per second
-const COVER_DT = 1.0;           // s between cover re-picks
+const COVER_DT = 0.28;           // s between cover re-picks
 const SIGHT_DT = 0.3;           // s between line tests per officer
 const CHASE_START = 24;         // m from the car past which a player on foot is followed
 const CHASE_SHOOT = 30;         // m: inside this, with sight, a chasing officer stands and fires
@@ -128,6 +128,7 @@ export class Officers {
     this.groundAt = opts.groundAt ?? null;
     this.los = opts.los ?? null;
     this.blocked = opts.blocked ?? null;
+    this._solid = (x,z) => this._blocked(x,z);
     this.makeBody = opts.makeBody ?? (this.scene ? defaultBody : null);
     this.onArrest = opts.onArrest ?? null;   // fn(officer): hands laid on a still player
     this.onTackle = opts.onTackle ?? null;   // fn(officer): a runner brought down
@@ -150,7 +151,8 @@ export class Officers {
     return {
       free: true, unit: null, body: null, slot: 0, x: 0, z: 0, y: 0, heading: 0,
       state: '', stAt: 0, aimK: 0, nextShot: 0, burst: 0, walkT: 0, speed: 0,
-      cx: 0, cz: 0, coverAt: 0, sightAt: 0, sees: false, cuffT: 0, tackleAt: 0,
+      plan: null, phase: '', duck: 0, lean: 0, kick: 0, coverAt: 0, useEdge: false, restUntil: 0,
+      sightAt: 0, sees: false, cuffT: 0, tackleAt: 0,
       hp: COP_HP, fist: null, gen: 0,
     };
   }
@@ -215,6 +217,8 @@ export class Officers {
       r.y = this._ground(r.x, r.z, car.y ?? 0);
       r.heading = h; r.state = 'exit'; r.stAt = this._t + EXIT_T + k * 0.25;
       r.aimK = 0; r.nextShot = 0; r.burst = 0; r.speed = 0; r.walkT = this.rnd() * 6;
+      r.plan = null; r.phase = ''; r.useEdge = false;
+      r.duck = r.lean = r.kick = r.restUntil = 0;
       r.coverAt = 0; r.sightAt = 0; r.sees = false; r.cuffT = 0; r.tackleAt = 0;
       r.hp = COP_HP; r.fist = null; r.gen++;     // a new man in a pooled record
       r.body = this._takeBody();
@@ -307,6 +311,9 @@ export class Officers {
       if (r.state === 'down') continue;
       this._runOver(r, ctx);
       if (r.state === 'down') { copFistClear(r); continue; }   // the car wins over a fist
+      if (r.fist) {
+        r.phase = 'return'; r.duck = r.lean = r.kick = 0;
+      }
       if (r.fist && copFistStep(r, this._t, dt, ctx, (x, z) => this._blocked(x, z))) continue;
       this._step(r, dt, ctx, tier, car);
     }
@@ -349,7 +356,7 @@ export class Officers {
     }
 
     let goX = r.x, goZ = r.z, v = 0;
-    let wantAim = false;
+    let wantAim = false, low = 0, lean = 0;
     if (r.state === 'exit') {
       if (t >= r.stAt) r.state = 'cover';
     } else if (r.state === 'back') {
@@ -387,22 +394,40 @@ export class Officers {
       r.cuffT = 0;
       if (r.state === 'seize') r.state = 'cover';
       // cover, or on foot after you
-      if (ctx.onFoot && dCarP > CHASE_START) r.state = 'chase';
-      else if (r.state === 'chase' && dCarP < CHASE_START - 6) r.state = 'cover';
-      if (r.state === 'chase') {
+      if ((ctx.onFoot && dCarP > CHASE_START) || dCarP < 3.5) r.state = 'chase';
+      else if (r.state === 'chase' && dCarP >= 4 && dCarP < CHASE_START - 6) r.state = 'cover';
+      const spot = r.state === 'cover' ? this._cover(r, car, px, pz) : null;
+      if (!spot) {
+        // If a wall rules out both positions, keep pursuing in the open.
         // Run to get in range, then STOP and shoot: a policeman firing on the
         // run hits nothing and looks like it. Out of range the gun stays down.
-        if (r.sees && dP < CHASE_SHOOT) v = 0;
-        else if (dP > CHASE_HOLD) { goX = px; goZ = pz; v = dP > CHASE_SHOOT + 10 ? RUN_V : WALK_V; }
+        const behindCar = crossesCar(car,r,{x:px,z:pz});
+        if ((behindCar || !r.sees || dP >= CHASE_SHOOT) && (dP > CHASE_HOLD || behindCar)) {
+          goX = px; goZ = pz; v = dP > CHASE_SHOOT + 10 ? RUN_V : WALK_V;
+        }
+        wantAim = v < RUN_V && !behindCar;
       } else {
-        if (t >= r.coverAt) { r.coverAt = t + COVER_DT; this._cover(r, car, px, pz); }
-        goX = r.cx; goZ = r.cz;
-        if (dist(goX - r.x, goZ - r.z) > 0.3) v = WALK_V;
+        goX = spot.x; goZ = spot.z;
+        const remaining = dist(goX-r.x,goZ-r.z);
+        const peeking = r.phase === 'peek';
+        if (remaining > .08) v = remaining > 1.6 ? RUN_V : WALK_V;
+        if (v !== RUN_V) low = peeking ? Math.min(1,.17+remaining) : 1-remaining*.38;
+        if (peeking) {
+          wantAim = remaining < .46;
+          lean = r.plan.lean*.14*r.aimK;
+        }
       }
-      wantAim = !!tier && !ctx.down && dP < FIRE_R + 10 && !(r.state === 'chase' && v >= RUN_V);
+      wantAim = wantAim && dP < FIRE_R + 10;
     }
 
     // ---- feet ----------------------------------------------------------
+    if (r.state !== 'cover') {
+      r.plan = null; r.phase = ''; r.coverAt = 0; r.useEdge = false;
+    }
+    if (v > 0) {
+      const waypoint = aroundCar(car,r,{x:goX,z:goZ},this._solid);
+      goX = waypoint.x; goZ = waypoint.z;
+    }
     const mx = goX - r.x, mz = goZ - r.z, md = dist(mx, mz);
     let moved = 0;
     if (v > 0 && md > 0.05) {
@@ -420,7 +445,8 @@ export class Officers {
           nx += dx * push; nz += dz * push;
         }
       }
-      if (!this._blocked(nx, nz)) {
+      const to = { x: nx, z: nz };
+      if (!this._blocked(nx, nz) && (!crossesCar(car,to,to,.2) || crossesCar(car,r,r,.2))) {
         moved = dist(nx - r.x, nz - r.z);
         r.x = nx; r.z = nz;
       }
@@ -431,14 +457,17 @@ export class Officers {
 
     // ---- facing: towards you while aiming, else where the feet go ---------
     let want = r.heading;
-    if (wantAim || r.state === 'exit' || (r.state === 'seize' && dP < 3)) want = Math.atan2(-(px - r.x), -(pz - r.z));
+    if (wantAim || (r.plan && v < RUN_V) || r.state === 'exit' || (r.state === 'seize' && dP < 3)) want = Math.atan2(-(px - r.x), -(pz - r.z));
     else if (moved > 0) want = Math.atan2(-mx, -mz);
     r.heading = angWrap(r.heading + angWrap(want - r.heading) * Math.min(1, TURN * dt));
 
     // ---- sight and the gun ----------------------------------------------
     // (an officer running you down has you in sight as much as one aiming)
+    r.duck += Math.max(-dt*3.2, Math.min(dt*4, low-r.duck));
+    r.lean += (lean-r.lean)*Math.min(1,dt*10);
+    r.kick = Math.max(0,r.kick-dt*6);
     const look = wantAim || r.state === 'seize';
-    if (!look) r.sees = false;
+    if (!look) { r.sees = false; r.sightAt = 0; }
     else if (t >= r.sightAt) {
       r.sightAt = t + SIGHT_DT;
       r.sees = !this.los || this.los(r.x, r.z, px, pz, dP);
@@ -446,13 +475,17 @@ export class Officers {
     const aimNow = wantAim && r.sees && sameLevel(r.y, ctx.py, dP);
     r.aimK += (aimNow ? AIM_IN : -AIM_IN) * dt;
     if (r.aimK < 0) r.aimK = 0; else if (r.aimK > 1) r.aimK = 1;
-    if (!aimNow) r.nextShot = 0;
-    else if (r.aimK >= 0.95) {
+    if (!aimNow) {
+      r.nextShot = 0;
+      if (wantAim && r.plan && !r.sees) r.phase = 'return';
+    } else if (r.aimK >= 0.95) {
       if (r.nextShot === 0) {
         // THE TELEGRAPH: the gun is up and has been seen before anything flies
         r.nextShot = t + tier.react + this.rnd() * 0.4;
         r.burst = 2 + (this.rnd() < 0.4 ? 1 : 0);
-      } else if (t >= r.nextShot && dP < FIRE_R) this._fire(r, ctx, tier);
+      } else if (t >= r.nextShot && dP < FIRE_R && (!r.plan || (r.duck < .3 && !v))) {
+        this._fire(r, ctx, tier);
+      }
     }
     this._pose(r, dt);
   }
@@ -462,39 +495,66 @@ export class Officers {
     const h = r.heading;
     const fx = -Math.sin(h), fz = -Math.cos(h);
     const sx = r.x + fx * GUN_FWD - fz * 0.12, sz = r.z + fz * GUN_FWD + fx * 0.12;
-    const sy = r.y + GUN_Y;
+    const origin = _tip.set(sx,r.y+GUN_Y-r.duck*.48,sz);
+    // The hand socket tracks the last displayed pose, including the lean.
+    if (r.body?.servicePistol?.isObject3D && r.body.servicePistol.visible && !r.body.state?.far) {
+      const tip = r.body.servicePistol.localToWorld(_muzzle.set(0,-.215,.03));
+      if (tip.distanceToSquared(origin) < .25) origin.copy(tip);
+    }
+    const centre = ctx.onFoot ? (ctx.py ?? r.y) + FOOT_CY : (ctx.pcar.y ?? r.y) + CAR_CY;
+    const dir = _dir.set(ctx.px, centre, ctx.pz).sub(origin);
+    const length = dir.length();
+    const car = r.unit.car;
+    // Check from behind the muzzle too, before a long reach can bypass
+    // the edge of a window or the rear pillar.
+    dir.normalize();
+    const shoulder = _shoulder.copy(origin).addScaledVector(dir,-GUN_FWD);
+    if (coverHit(car,shoulder,dir,length+GUN_FWD) < length+GUN_FWD ||
+        (this.los && !this.los(origin.x,origin.z,ctx.px,ctx.pz,length))) {
+      // A low bonnet may work on level ground but not on a slope.
+      if (r.plan?.over) r.useEdge = true;
+      r.coverAt = r.nextShot = 0; r.phase = 'return';
+      return;
+    }
     let tgt = null;
     if (ctx.onFoot) { _foot.x = ctx.px; _foot.z = ctx.pz; _foot.y = ctx.py; _foot.speed = ctx.pspeed; tgt = _foot; }
     else if (ctx.pcar) { _carT.car = ctx.pcar; _carT.speed = Math.abs(ctx.pcar.speed ?? 0); tgt = _carT; }
-    if (g && tgt && !g.vitals?.down?.()) g.shoot(sx, sy, sz, tgt, r.speed > 0.3, tier.acc, tier.dmg);
+    if (g && tgt && !g.vitals?.down?.()) g.shoot(origin.x, origin.y, origin.z, tgt, r.speed > 0.3, tier.acc, tier.dmg, false, car);
+    r.kick = 1;
     r.burst--;
     if (r.burst > 0) r.nextShot = this._t + 0.3 + this.rnd() * 0.2;
-    else {
+    else if (r.plan) {
+      r.phase = 'return';
+      r.restUntil = this._t + (.72 + this.rnd()*.55)/tier.rate;
+      r.nextShot = 0;
+    } else {
       r.burst = 2 + (this.rnd() < 0.4 ? 1 : 0);
       r.nextShot = this._t + (1.0 + this.rnd() * 0.9) / tier.rate;
     }
   }
 
-  // The car between you and him: the flank or the end of the car that faces
-  // away from you, the driver at the front, the partner at the back.
   _cover(r, car, px, pz) {
-    const h = car.heading ?? 0;
-    const fx = -Math.sin(h), fz = -Math.cos(h), rx = -fz, rz = fx;
-    let nx = car.x - px, nz = car.z - pz;
-    const L = dist(nx, nz) || 1; nx /= L; nz /= L;
-    const along = nx * fx + nz * fz, across = nx * rx + nz * rz;
-    const hl = (car.len ?? 4.4) / 2, hw = (car.wid ?? 1.8) / 2;
-    const k = r.slot === 0 ? 1 : -1;
-    if (Math.abs(across) >= Math.abs(along) * 0.8) {
-      const s = across >= 0 ? 1 : -1;
-      r.cx = car.x + rx * s * (hw + 0.8) + fx * k * (hl * 0.55);
-      r.cz = car.z + rz * s * (hw + 0.8) + fz * k * (hl * 0.55);
-    } else {
-      const s = along >= 0 ? 1 : -1;
-      r.cx = car.x + fx * s * (hl + 0.8) + rx * k * (hw * 0.6);
-      r.cz = car.z + fz * s * (hl + 0.8) + rz * k * (hw * 0.6);
+    const t = this._t;
+    if (t >= r.coverAt) {
+      r.coverAt = t + COVER_DT;
+      const plan = coverPlan(car,r,px,pz,this._solid);
+      const changed = !!plan !== !!r.plan || (plan && (
+        plan.side !== r.plan.side || plan.sign !== r.plan.sign ||
+        dist(plan.hide.x-r.plan.hide.x, plan.hide.z-r.plan.hide.z) > .6));
+      if (changed) {
+        r.phase = plan ? 'return' : '';
+        r.nextShot = 0;
+      }
+      r.plan = plan;
     }
-    if (this._blocked(r.cx, r.cz)) { r.cx = r.x; r.cz = r.z; }
+    const plan = r.plan;
+    if (!plan) return null;
+    if (r.phase === 'return' && dist(plan.hide.x-r.x,plan.hide.z-r.z) < .12) {
+      r.phase = 'hide';
+      r.restUntil = Math.max(r.restUntil,t+.38+r.slot*.23);
+    }
+    if (r.phase === 'hide' && t >= r.restUntil) r.phase = 'peek';
+    return r.phase === 'peek' ? plan.peek : plan.hide;
   }
 
   _blocked(x, z) {
@@ -509,8 +569,13 @@ export class Officers {
     b.group.rotation.y = r.heading;
     const run = r.speed > 3 ? 1 : 0;
     b.walk?.(r.walkT, Math.min(1.3, r.speed / 1.4), run, r.speed);
-    if (b.servicePistol) b.servicePistol.visible = r.aimK > 0;
-    if (r.aimK > 0) b.aimPose?.(r.aimK, 0);
+    const ready = Math.max(r.aimK, r.duck*.62);
+    if (b.servicePistol) b.servicePistol.visible = ready > 0;
+    if (ready > 0) {
+      b.aimPose?.(ready, .24*r.kick+.44*r.duck-.1);
+      coverPose(b,r);
+      b.fist?.(ready);
+    }
   }
 
   dispose() {
@@ -520,6 +585,8 @@ export class Officers {
   }
 }
 
+const _tip = new THREE.Vector3(), _muzzle = new THREE.Vector3();
+const _dir = new THREE.Vector3(), _shoulder = new THREE.Vector3();
 const _foot = { foot: true, x: 0, y: 0, z: 0, speed: 0 };
 const _carT = { foot: false, car: null, speed: 0 };
 

@@ -115,3 +115,41 @@ export const STONE_FLOOR_GLSL = `
     }
     return stone;
   }`;
+
+// Pigment, folds and the diffuse light from gaps all follow world metres.
+// Fade using eye distance, independent of which streaming cell is central.
+export const WOOD_GLSL = /* glsl */ `
+  uniform sampler2D uLitter, uWoodMask;
+  uniform vec3 uWoodCentre;
+  void woodlandFloor(inout vec3 base, vec2 p, vec3 ray, float enabled, out vec2 slope) {
+    slope=vec2(0.);
+    vec2 dx=dFdx(p),dy=dFdy(p);
+    if(uWoodCentre.z==0. || enabled<.5 || uWeather.x>.995) return;
+    float dist=length(ray);
+    if(dist>112.) return;
+    vec2 st=(cameraPosition.xz-uWoodCentre.xy-ray.xz)*uWoodCentre.z+.5;
+    float wood=textureLod(uWoodMask,st,0.).r;
+    if(wood<.002)return;
+    const mat2 turn=mat2(.6,.8,-.8,.6);
+    vec4 a=textureGrad(uLitter,p/3.,dx/3.,dy/3.);
+    vec4 b=textureGrad(uLitter,turn*p/4.,turn*dx/4.,turn*dy/4.);
+    float bank=atcNoise(p*.24);
+    float soil=atcNoise(p*1.17);
+    float k=smoothstep(.26,.72,.56*bank+.44*soil);
+    vec2 leaf=mix(a.rg,b.rg,k);
+    float pigment=leaf.g+.17*(bank-.5);
+    float fall=uWeather.z;
+    vec3 litter=mix(vec3(.127,.094,.069),vec3(.32,.176,.085),
+      smoothstep(.27,.75,pigment)*(.49+.51*fall));
+    float clump=.45*atcNoise(p*.53+18.)+.31*soil+.24*b.r;
+    float moss=smoothstep(.46+.06*fall,.63+.07*fall,clump);
+    vec3 bed=mix(litter,vec3(.106,.132,.052),moss);
+    float light=.76+.65*bank+.36*soil+.27*smoothstep(18.,58.,dist);
+    float speck=mix(.26+3.45*leaf.r,.65+1.50*leaf.r,moss);
+    float cover=wood*(1.-smoothstep(74.,112.,dist))*(1.-smoothstep(15.,52.,abs(ray.y)));
+    base=mix(base,bed*speck*light*(1.-.32*uWeather.y),cover);
+    slope=mix(a.ba-.5,(b.ba-.5)*turn,k)*.96*cover*(1.-uWeather.x);
+  }`;
+export const WOOD_NORMAL = /* glsl */ `
+  if(dot(woodSlope,woodSlope)>.000001)
+    normal=normalize(normal+mat3(viewMatrix)*vec3(woodSlope.x,0.,woodSlope.y));`;

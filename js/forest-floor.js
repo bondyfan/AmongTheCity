@@ -2,7 +2,10 @@ import * as T from 'three';
 import { CHUNK } from './config.js';
 import { rnd } from './treeshapes.js';
 import { inBand } from './levelsep.js';
-import { forestSites } from './forest-sites.js';
+import { climate } from './climate.js';
+import { brushMaterial, brushModel, eachBrush } from './forest-brush.js';
+import { WoodlandMap } from './forest-litter.js';
+import { forestSites, woodMask } from './forest-sites.js';
 import { rockMaterial, rockModel, fernMaterial, fernModel, shadowMaterial } from './forest-models.js';
 
 const REACH=158, STEP=6, SOLID=.35;
@@ -72,6 +75,7 @@ export class ForestFloor {
     this.scene=scene;
     this.world=world;
     this.cells=new Map();
+    this.woodland=new WoodlandMap();
     this.rocks=[];
     this.batches=[];
     this.x=this.z=Infinity;
@@ -88,7 +92,8 @@ export class ForestFloor {
   update({x,z}) {
     const {built,city,terrain}=this.world;
     if (!Number.isFinite(x+z)) return;
-    let changed=(this.x-x)**2+(this.z-z)**2>STEP**2;
+    let changed=(this.x-x)**2+(this.z-z)**2>STEP**2 || this.bare!==climate.bare;
+    this.bare=climate.bare;
     const ring=REACH+STEP;
     const x0=Math.floor((x-ring)/CHUNK), x1=Math.floor((x+ring)/CHUNK);
     const z0=Math.floor((z-ring)/CHUNK), z1=Math.floor((z+ring)/CHUNK);
@@ -96,7 +101,7 @@ export class ForestFloor {
       if (cell.cx<x0 || cell.cz<z0 || cell.cx>x1 || cell.cz>z1 ||
           cell.group!==built.get(key) || cell.loaded!==city.chunkIndex.get(key)) {
         this.cells.delete(key);
-        if (cell.sites.length) changed=true;
+        if (cell.sites.length||cell.wood) changed=true;
       }
     }
     // Nearest missing cell first, one woodland per step. No geometry,
@@ -118,10 +123,12 @@ export class ForestFloor {
       next={key,cx,cz,loaded,group};
     }
     if (next) {
+      next.wood=woodMask(city,next.cx,next.cz);
       next.sites=forestSites(this.world,next.cx,next.cz);
       this.cells.set(next.key,next);
-      if (next.sites.length) changed=true;
+      if (next.sites.length||next.wood) changed=true;
     }
+    this.woodland.update(this.cells,x,z);
     if (!changed) return;
     this.x=x; this.z=z;
     this.rocks.length=0;
@@ -151,6 +158,12 @@ export class ForestFloor {
       }
     }
     for (const batch of this.batches) upload(batch);
+    if(this.brush)this.brush.count=0;
+    if(!this.bare) eachBrush(this.cells,terrain,x,z,(site,tint)=>{
+      this.brush??=batch(this.scene,brushModel(),brushMaterial(),'brush');
+      instance(this.brush,matrixOf(matrix,site),colour.setScalar(tint));
+    });
+    if(this.brush)upload(this.brush);
   }
 
   append(x,z,reach,y,out,n=0) {
@@ -218,6 +231,8 @@ export class ForestFloor {
 
   dispose() {
     const materials=new Set();
+    if(this.brush) this.batches.push(this.brush);
+    this.brush=null;
     for (const mesh of this.batches) {
       mesh.removeFromParent();
       mesh.dispose();
@@ -227,5 +242,6 @@ export class ForestFloor {
     for (const material of materials) material.dispose();
     this.batches.length=this.rocks.length=0;
     this.cells.clear();
+    this.woodland.dispose();
   }
 }

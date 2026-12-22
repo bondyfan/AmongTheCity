@@ -30,6 +30,7 @@
 // police, your bullets. Math.random is allowed here; a test injects `rnd`.
 // ==========================================================================
 
+import { coverHit } from './police-cover.js';
 import * as THREE from 'three';
 import {
   aimSigma, gauss, FOOT_R, FOOT_H, FOOT_CY, CAR_CY, CAR_H,
@@ -122,7 +123,7 @@ export class Gunfire {
    * `dmgK` the tier's damage factor. Returns 'foot' | 'cabin' | 'car' |
    * 'wall' | 'miss'.
    */
-  shoot(sx, sy, sz, tgt, moving, acc = 1, dmgK = 1, cannon = false) {
+  shoot(sx, sy, sz, tgt, moving, acc = 1, dmgK = 1, cannon = false, cover = null) {
     if (!tgt) return 'miss';
     const foot = !!tgt.foot;
     const car = foot ? null : tgt.car;
@@ -149,6 +150,11 @@ export class Gunfire {
     // a wall in between stops it, whether it would have hit or not
     const w = this._wall(sx, sz, dx, dz, end);
     if (w > 0) { kind = 'wall'; end = w; }
+    // A round thrown low by scatter can still clip the patrol car.
+    if (cover) {
+      const stop = coverHit(cover, { x: sx, y: sy, z: sz }, { x: dx, y: dy, z: dz }, end);
+      if (stop < end) { kind = 'wall'; end = stop; }
+    }
     // the ground stops a low miss too: a flat plane at the target's feet
     if (kind === 'miss' && dy < 0) {
       const tg = (by - sy) / dy;

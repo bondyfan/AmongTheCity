@@ -13,7 +13,14 @@ export function addSprays(wood, tips, rand) {
     grow = new THREE.Vector3(),
     n = new THREE.Vector3();
   for (const [x, y, z] of tips) {
+    // Keep four of the original seven sprays at each tip. Advance the
+    // same seed for discarded sprays to preserve the measured clearances
+    // against bridges and balconies of every species and variant.
     for (let i = 0; i < 7; i++) {
+      if (i >= 4) {
+        for (let j = 0; j < 9; j++) rand();
+        continue;
+      }
       const o = arrays.position.length / 3,
         a = rand() * 6.283,
         b = rand() * 2 - 1;
@@ -35,7 +42,9 @@ export function addSprays(wood, tips, rand) {
         const light = 0.81 + n.y * 0.34 + rand() * 0.17;
         arrays.color.push(light, light, light);
         arrays.uv.push(0.92 + v * 0.08, 1);
-        uv.push(alt ? 0.01 + u * 0.36 : 0.41 + u * 0.335, alt ? 0.035 + v * 0.64 : 0.016 + v * 0.55);
+        // The lower right quadrant is solid backing in both scans.
+        // Sample the intact fork above it, occasionally mirrored.
+        uv.push(.52 + (alt ? u : 1-u) * .325, .397 + v * .57);
       }
       idx.push(o, o + 1, o + 2, o + 1, o + 3, o + 2);
     }
@@ -54,6 +63,7 @@ export function addSprays(wood, tips, rand) {
 export function sprayMaterial(mat, depth = false) {
   const patch = mat.onBeforeCompile;
   mat.side = THREE.DoubleSide;
+  mat.defines.ATC_LEAF_SPRAYS = 1;
   mat.customProgramCacheKey = () => (depth ? 'miru-linden-depth' : 'miru-linden');
   mat.onBeforeCompile = (shader) => {
     patch(shader);
@@ -71,19 +81,6 @@ export function sprayMaterial(mat, depth = false) {
       if(vSpray.x>=0. && texture2D(uCutout,vSpray).g<.41) discard;
     `,
       );
-    if (!depth)
-      shader.fragmentShader = shader.fragmentShader
-        .replace('float tEdge = tNdv -', 'float tEdge = 2. -')
-        .replace(
-          'treeThru = tLeaf;',
-          `
-        if(vSpray.x>=0.) {
-          vec3 spray = texture2D(uSprays,vSpray).rgb;
-          diffuseColor.rgb = leafSeason(spray * vColor.rgb * vec3(16.,7.1,23.),tNv.y);
-        }
-        treeThru = tLeaf*.64;
-      `,
-        );
   };
   return mat;
 }

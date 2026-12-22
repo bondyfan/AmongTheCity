@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { hallLight } from './hall-light.js';
 import { BAR } from './plan.js';
 
 // One indexed batch per room for the architecture and all the tiny fittings.
@@ -35,14 +36,16 @@ export function studio(root,p,clock) {
       const varying='varying vec3 clubP,clubN; varying float finish;\n';
       shader.vertexShader=varying+'attribute float surface;\n'+shader.vertexShader.replace('#include <begin_vertex>',
         '#include <begin_vertex>\n clubP=position; clubN=normal; finish=surface;');
-      shader.fragmentShader=varying+'uniform vec2 clubTime;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`
+      shader.fragmentShader=varying+'uniform vec2 clubTime;\n'+shader.fragmentShader;
+      if(p!==BAR) return hallLight(shader);
+      shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
         vec3 n=normalize(clubN), p=clubP;
         float t=clubTime.x, beat=clubTime.y;
         vec2 uv=abs(n.y)>.7?p.xz:vec2(abs(n.z)>.7?p.x:p.z,p.y);
         float grain=fract(52.982*fract(dot(uv,vec2(23.27,81.89))));
         float hall=smoothstep(${p.gate-1}.0,${p.gate+1}.0,p.z);
-        vec3 ruby=${p===BAR?'vec3(1.65,.115,.48)':'vec3(1.68,.56,.11)'};
-        vec3 blue=${p===BAR?'vec3(.11,.47,1.66)':'vec3(.08,.81,1.23)'};
+        vec3 ruby=vec3(1.65,.115,.48);
+        vec3 blue=vec3(.11,.47,1.66);
         vec3 warm=vec3(1.37,.68,.35);
         float wash=.5+.5*sin(p.z*1.52+p.x*.72+t*.63);
         vec3 hue=mix(blue,ruby,wash);
@@ -120,16 +123,27 @@ export function sign(root,title,sub,x,y,z,w,h,ink,yaw=Math.PI,back='#140f1b') {
 export function lights(root,p,H) {
   const beams=[];
   const bar=p===BAR;
-  const colors=bar?[0xff267f,0x6588ff,0xa63cff,0x21ccff]:[0xffac37,0x49ffdd,0xff653b,0x4ab4ff];
+  const colors=bar?[0xff267f,0x6588ff,0xa63cff,0x21ccff]:[0x2556ff,0x8c279d,0xff0c2e,0x2a5bff];
   const cone=new T.CylinderGeometry(.05,1,1,28,1,true);
   cone.translate(0,-.5,0);
   for(let i=0;i<6;i++) {
-    const color=colors[i%4];
+    const color=colors[bar?i%4:i%3];
     const m=new T.MeshBasicMaterial({color,transparent:true,opacity:.09,blending:T.AdditiveBlending,depthWrite:false});
+    m.customProgramCacheKey=()=>bar?'club-cone':'hall-cone';
     m.onBeforeCompile=shader=>{
       shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
         diffuseColor.a*=.15+.85*pow(clamp(vUv.y,0.,1.),1.45);
+        ${bar?'':`
+          float facing=abs(dot(normalize(shaftN),normalize(shaftV)));
+          diffuseColor.a*=pow(smoothstep(.0,.88,facing),1.55);
+        `}
         #include <opaque_fragment>`);
+      if(!bar){
+        shader.vertexShader='varying vec3 shaftN,shaftV;\n'+shader.vertexShader.replace('#include <project_vertex>',`
+          #include <project_vertex>
+          shaftN=normalMatrix*normal;shaftV=-mvPosition.xyz;`);
+        shader.fragmentShader='varying vec3 shaftN,shaftV;\n'+shader.fragmentShader;
+      }
     };
     m.defines={USE_UV:1};
     const b=new T.Mesh(cone,m);
@@ -141,8 +155,9 @@ export function lights(root,p,H) {
       const b=beams[i];
       b.rotation.x=(i<3?.6:-.32)+.28*sin(time*.54+i);
       b.rotation.z=(1-i%3)*.51+.31*cos(time*.77+i);
-      b.scale.set(.84,(H-.28)/(cos(b.rotation.x)*cos(b.rotation.z)),.84);
-      b.material.opacity=.102+.055*pulse;
+      const radius=bar?.84:1.13;
+      b.scale.set(radius,(H-.28)/(cos(b.rotation.x)*cos(b.rotation.z)),radius);
+      b.material.opacity=bar?.102+.055*pulse:(i%3===1?.049:.161)+.09*pulse;
     }
   };
 }
