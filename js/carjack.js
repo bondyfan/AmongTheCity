@@ -27,7 +27,7 @@ import { startFall, carBlow } from './npc-impact.js';
 // own ragdolls: nothing here is on the wire.
 
 import { makeCitizen } from './citizen.js';
-import { stockDriverOf, takeFallenDriver } from './cardoor.js';
+import { stockDriverOf, takeFallenDriver, takeInjuredDriver } from './cardoor.js';
 import { whoIs } from './characters/seated.js';
 import { PLAYER_SCALE, CHUNK, WALK, INTERIOR } from './config.js';
 import { launchBody, stepBody, feetFor } from './ejection.js';
@@ -79,7 +79,7 @@ export class Carjack {
   throwOut(car, side, seat) {
     if (car.driver?.dead) return;
     while (this.out.length >= MAX) this._drop(0);
-    const body = car._victim ?? this.makeBody(car);
+    const body = car._victim ?? takeInjuredDriver(car) ?? this.makeBody(car);
     car._victim = null;
     body.group.scale.setScalar(PLAYER_SCALE);
     body.group.rotation.set(0, 0, 0);
@@ -110,7 +110,7 @@ export class Carjack {
    */
   seat(car, seat) {
     if (car.driver?.dead || car._victim || !car.mesh) return;
-    const body = this.makeBody(car);
+    const body = takeInjuredDriver(car) ?? this.makeBody(car);
     body.group.scale.setScalar(PLAYER_SCALE);
     (car.mesh.userData?.body ?? car.mesh).add(body.group);
     body.group.position.set(seatX(seat.x), seat.y - SIT_DROP, seat.z);

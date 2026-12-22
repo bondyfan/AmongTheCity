@@ -337,6 +337,32 @@ test('sight and shoulder share one portrait but the shoulder cannot bypass metal
   } finally {setBaker(null)}
 });
 
+test('a private wounded portrait keeps the stock hit mask and follows the driver into the slump',()=>{
+  const {traffic:t}=street();
+  const c=target(t),{x,y}=seat(c),st=c.mesh.userData.carState;
+  const combat=new Combat();
+  setBaker(()=>true,(row,view,u,v)=>v>.67?'head':'body');
+  try {
+    open(c,()=>aim(c,x,y+.70));
+    const body=aim(c,x,y+.55);
+    assert.ok(!st.injured);
+    assert.equal(combat.bullet(body,25,{pos:c}),'body');
+    const f=st.injured;
+    assert.equal(st.driver,undefined);
+    assert.equal(f.hits.length,1);
+    assert.ok(!f.hits[0].head && f.hits[0].view===8 && Math.abs(f.hits[0].u-.5)<.01);
+    updateFallenDrivers(1,{position:c.mesh.position});
+    assert.equal(f.t,0);
+    assert.equal(combat.bullet(aim(c,x,y+.70),25,{pos:c}),'down');
+    assert.equal(st.fallen,f);
+    assert.equal(st.injured,null);
+    assert.deepEqual(f.hits.map(h=>h.head),[false,true]);
+    setDriver(c,undefined);
+    assert.equal(f.materials.size,0);
+    assert.equal(st.fallen,null);
+  } finally {setBaker(null)}
+});
+
 test('one trip keeps wounds on reattach and the next generation starts healthy',()=>{
   const {traffic:t}=street();
   const c=target(t),p=c.ai,{x,y}=seat(c);

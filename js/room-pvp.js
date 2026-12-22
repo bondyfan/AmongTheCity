@@ -83,7 +83,11 @@ export class RoomPvp {
     ev.pvp = {id,time,world:this.net.net.code,joined:this.net.net.joined,
       target:r.uid,entered:r.state.joined,sample:r.state.pvp,zone:hit.kind,
       origin:[origin.x,origin.y,origin.z],...(hits>1 ? {hits} : {})};
-    this.pending.set(id,{r,time,hit});
+    // Keep the impact in the avatar's frame while the other client checks it.
+    const mesh = hit.object.mesh;
+    const local = mesh.worldToLocal(new Vector3().copy(hit.point));
+    const dir = new Vector3().copy(hit.direction).transformDirection(mesh.matrixWorld.clone().invert());
+    this.pending.set(id,{r,time,hit,local,dir});
   }
 
   // WebSocket preserves order. Consume each serial once per sender session,
@@ -125,9 +129,14 @@ export class RoomPvp {
     if (!p || !here(ev) || ev.joined!==this.net.net.joined || this.clock()-p.time>2200 ||
         p.r!==this.net.remotes.get(ev.from) || typeof ev.down!=='boolean') return;
     this.pending.delete(ev.id);
-    const {point:q,direction:d,kind} = p.hit;
+    const {point:q,kind,object} = p.hit;
     this.foot.hud.feedback(ev.down ? 'Sražen' : kind==='head' ? 'Zásah hlavy' : 'Zásah','#ff8268');
-    this.foot.combat.fx?.blood?.(q.x,q.y,q.z,d.x,d.z,.65);
+    if (object.mesh===p.r.cit?.group) {
+      const point = object.mesh.localToWorld(p.local);
+      const direction = p.dir.transformDirection(object.mesh.matrixWorld);
+      this.foot.combat.fx?.blood?.(point.x,point.y,point.z,direction.x,direction.z,1,
+        {...p.hit,point,direction});
+    }
     this.foot.report(ev.down ? 'zabiti' : 'postreleni',q.x,q.z);
   }
 }

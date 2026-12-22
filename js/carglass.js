@@ -206,7 +206,9 @@ export const GLASS_FRAG_DECL = /* glsl */`
     }
     // ---- the people: the driver while the car is driven, a passenger whenever there is one
     if (uCabD.w > 2.5) {
-      if (uCabPose.y > .5) cabPerson(ro, rd, vec3(sign(uCabW.x) * (sx - ${F(FALL_CENTRE)}), cy, sz), -1.0, t, n, alb);
+      vec3 pivot = uCabPose.y > 1.5 ? vec3(sign(uCabW.x) * sx, cy, sz + ${F(BACK - AHEAD)})
+        : vec3(sign(uCabW.x) * (sx - ${F(FALL_CENTRE)}), cy, sz);
+      if (uCabPose.y > .5) cabPerson(ro, rd, pivot, -1.0, t, n, alb);
     } else if (driver > 0.5 && uCabP.x > -0.5) cabPerson(ro, rd, vec3(sign(uCabW.x) * sx, cy, sz + ${F(BACK - AHEAD)}), uCabP.x, t, n, alb);
     if (uCabP.y > -0.5) cabPerson(ro, rd, vec3(-sign(uCabW.x) * sx, cy, sz + ${F(BACK - AHEAD)}), uCabP.y, t, n, alb);
     // ---- the steering wheel: a ring, a boss and three spokes in a raked plane
@@ -258,7 +260,7 @@ export const glassFrag = (LIT) => /* glsl */`
   // An opening keeps the same view into the cabin without tint or reflections.
   bool opening = vPbr.z < .01;
   if ((vPbr.z > 2.0 || opening) && uCabC.w > 0.5 && uDoorC.z < 1.5) {
-    // uCabD.w: 0 empty, 1 stock driver with lamps, 2 named driver, 3 fallen driver
+    // uCabD.w: 0 empty, 1 stock driver with lamps, 2 named driver, 3 private portrait
     diffuseColor.rgb = cabinSeen(vObj, normalize(vObj - vCamO), max(${LIT}, uCabD.w - 1.0) * uCabD.w, uCarNight);
     if (opening) diffuseColor.rgb = cabShards(diffuseColor.rgb, vDuv.xy);
     else diffuseColor.rgb *= vec3(.51, .60, .65) * (1. - .56 * smoothstep(uCabB.w + .15, uCabB.w + .58, vObj.z));

@@ -183,10 +183,11 @@ export function setDoor(car, seat, k) {
 function crewChanged(car) {
   const group = car?.mesh, st = group?.userData?.carState;
   if (!st) return;
-  if (st.fallen) {
-    const {id, D, pose, portrait} = st.fallen;
+  const figure = st.fallen ?? st.injured;
+  if (figure) {
+    const {id, D, pose, portrait, materials} = figure;
     const crew = crewOf(st.born, undefined, st.passenger);
-    st.tint = {id:id + crew.id, D, P:crew.P, pose, portrait, dKey:crew.dKey};
+    st.tint = {id:id + crew.id, D, P:crew.P, pose, portrait, materials, dKey:crew.dKey};
   } else st.tint = st.driver === undefined && !st.passenger ? null : crewOf(st.born, st.driver, st.passenger ?? null);
   setCarState(group, st.lit, st.brake);
 }
@@ -201,9 +202,31 @@ export function setDriver(car, who, settled = false) {
   if (!st) return;
   if (st.fallen && who === st.driver) return;
   st.fallen?.release();
-  st.fallen = who?.dead ? fallenDriver(car, settled) : null;
+  if (!who?.dead) st.injured?.release();
+  st.fallen = who?.dead ? st.injured ?? fallenDriver(car, settled) : null;
+  st.injured = null;
   st.driver = who;
   crewChanged(car);
+}
+
+// Keep the stock silhouette for hit tests. Only this car gets a private
+// portrait, and the same body can then slump or leave through the door.
+export function woundDriver(car, seat) {
+  const st = car.mesh.userData.carState;
+  if (!st.fallen && !st.injured) {
+    st.injured = fallenDriver(car, false);
+    crewChanged(car);
+  }
+  (st.fallen ?? st.injured).hits.push(seat);
+}
+
+export function takeInjuredDriver(car) {
+  const st = car.mesh?.userData?.carState;
+  if (!st?.injured) return;
+  const body = st.injured.release(true);
+  st.injured = null;
+  crewChanged(car);
+  return body;
 }
 
 // The open door and the glass share this one body. Only a deliberate

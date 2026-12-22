@@ -25,6 +25,7 @@ import { outfitFor, setOutfit } from './characters/clothes.js';
 
 import { SERVER_URL } from '../server-config.js';
 import { makeCitizen } from './citizen.js';
+import { clearWounds } from './characters/wounds.js';
 import { PLAYER_SCALE, WALK } from './config.js';
 import { NameTags } from './nametags.js';
 import { strHash, lookForUid, baseUid, localUid, shortId } from './identity.js';
@@ -826,6 +827,7 @@ class NetGame {
       if (!s) continue;
       const down=!!(s.down && s.aid && Number.isFinite(s.y));
       if (r.down && !down && r.cit) {
+        clearWounds(r.cit.group);
         r.cit.group.rotation.order='XYZ';
         r.cit.standPose();
       }

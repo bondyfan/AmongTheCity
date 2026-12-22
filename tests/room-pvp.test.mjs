@@ -89,6 +89,22 @@ test('armour, reciprocal gunfire, body damage and exactly one ordinary down',asy
   assert.equal(b.fire().pvp,undefined);
 });
 
+test('only an acknowledged shot leaves a mark and it follows a moving peer',async()=>{
+  const {a,b}=await pair();
+  const hits=[];
+  a.foot.combat.fx.blood=(x,y,z,dx,dz,k,hit)=>hits.push(hit);
+  const ev=a.fire();
+  assert.ok(b.take(ev));
+  const mesh=a.net.remotes.get('b').cit.group;
+  mesh.position.x+=1.2;
+  assert.equal(hits.length,0);
+  a.foot.pvp.confirm(b.sent[0]);
+  a.foot.pvp.confirm(b.sent[0]);
+  assert.equal(hits.length,1);
+  assert.equal(hits[0].object.mesh,mesh);
+  assert.ok(Math.abs(hits[0].point.x-ev.end[0]-1.2)<.001);
+});
+
 test('head hit kills, a delayed different shot cannot wound a revived player',async()=>{
   const {a,b,clock}=await pair();
   const head=a.fire(1.61);

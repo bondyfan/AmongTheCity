@@ -13,8 +13,8 @@ let plate;
 // broad faces and a chipped, darker aggregate layer on the exposed edges.
 function plateGeometry() {
   if (plate) return plate;
-  const rim = [[-.5,-.22],[-.21,-.5],[.12,-.41],[.38,-.47],[.49,-.21],
-    [.35,.05],[.45,.31],[.05,.49],[-.26,.37],[-.48,.33]];
+  const rim = [[-.5,-.44],[-.28,-.5],[.11,-.46],[.18,-.34],[.49,-.37],
+    [.46,.08],[.5,.46],[-.13,.49],[-.21,.27],[-.48,.32]];
   const top = rim.map(([x,z],i) => [x,.5-.08*(i%3),z]);
   const base = rim.map(([x,z],i) => [x*(i%2?.91:1),-.5,z*(i%3?1:.82)]);
   const pos = [], colors = [];
@@ -48,7 +48,9 @@ function createWreck(m) {
 
 function place(mesh, d, x,y,z, pitch,yaw,roll, split=0) {
   matrix.makeRotationFromEuler(angles.set(pitch,yaw,roll,'YXZ'));
-  matrix.scale(size.set(d.w*(1-split),d.h,d.l*(1-.65*split)));
+  // Half turns vary the chipped corner without mirroring the face normals.
+  const sign = d.slot%2 ? -1 : 1;
+  matrix.scale(size.set(sign*d.w*(1-split),d.h,sign*d.l*(1-.65*split)));
   matrix.setPosition(x,y,z);
   mesh.setMatrixAt(d.slot,matrix);
 }
@@ -137,7 +139,7 @@ export function shedRoof(m) {
   const ray = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0,-1,0));
   const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
   const point = new THREE.Vector3();
-  let total = 0;
+  let total = 0, plumes = 0;
   for (const d of w.moving) {
     if (!d.roof) continue;
     d.roof = false;
@@ -153,7 +155,18 @@ export function shedRoof(m) {
       d.yaw = Math.atan2(normal.getX(i),normal.getZ(i));
       d.pitch = Math.acos(ny);
       d.l = Math.min(4.2,d.l/ny);
-      w.mesh.setColorAt(d.slot,tint.setHex(0xb9b1aa));
+      // Start slipping as the skin tears. The ridge follows the eaves,
+      // with a short spray of tile dust above the main cloud.
+      d.age = -Math.min(.22,(point.y-m.plan.top)*.055+Math.abs(d.lean)*.1);
+      d.vy = -1.2+d.spin*1.7;
+      d.vx += normal.getX(i)*1.6;
+      d.vz += normal.getZ(i)*1.6;
+      d.spin *= 2.2;
+      d.twist *= 1.6;
+      if (m.fx.dust && plumes++ < 10) {
+        m.fx.dust.puff(d.x,d.y+.24,d.z,1.9,6.2,2.4,.74,0xc0b4a7,d.vx,1.2,d.vz);
+      }
+      w.mesh.setColorAt(d.slot,tint.setHex(0xb9b1aa).multiplyScalar(.82+d.lean*.42));
       w.mesh.instanceColor.needsUpdate = true;
       place(w.mesh,d,d.x,d.y,d.z,d.pitch,d.yaw,0);
       break;

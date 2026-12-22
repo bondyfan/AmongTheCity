@@ -12,7 +12,8 @@
 
 import * as THREE from 'three';
 import { makeHuman } from './human.js';
-import { FALL_CENTRE, FALL_WIDTH, updateFallenDrivers } from './fallen-driver.js';
+import { FALL_CENTRE, FALL_WIDTH, slumpPose, updateFallenDrivers } from './fallen-driver.js';
+import { wound } from './wounds.js';
 import { avatar, peopleReady, retainHi, releaseHi } from './avatars.js';
 import { pool, avatarForRole } from './cast.js';
 import { VIEWS, ROWS, TILE_W, TILE_H, FRAME_W, FRAME_H, AHEAD, ELEV, viewAzimuth, tileRect, setBaker, redrawSeat,
@@ -109,12 +110,31 @@ function driverBody(key) {
 
 const centre = new THREE.Vector3();
 let fallCamera;
+// Invert the same orthographic view that supplied the silhouette. Project
+// onto the seated pose before folding the skeleton, even for a lethal hit.
+function markDriver(f) {
+  const c = f.body;
+  c.group.removeFromParent();
+  c.sitPose(1,1);
+  c.pose();
+  const ce = Math.cos(ELEV), se = Math.sin(ELEV);
+  for (const {view,u,v,head} of f.hits) {
+    const az = viewAzimuth(view), nx = Math.sin(az), nz = Math.cos(az);
+    const x = (u-.5)*FRAME_W, y = (v-.5)*FRAME_H;
+    const point = {x:x*nz-y*nx*se, y:T.y+y*ce, z:T.z-x*nx-y*nz*se};
+    wound(c.group,point,{x:-nx*ce,y:-se,z:-nz*ce},head);
+  }
+  f.hits.length = 0;
+  if (f === f.st.fallen) slumpPose(c,f.t,f.side);
+}
+
 function drawDriver(f, az) {
   const c = f.body;
   const target = f.target ??= new THREE.WebGLRenderTarget(160, 130);
   f.portrait.value = target.texture;
   const view = fallCamera ??= new THREE.OrthographicCamera(-FALL_WIDTH/2, FALL_WIDTH/2, FRAME_H/2, -FRAME_H/2, .1, DIST*2);
-  centre.set(f.side * FALL_CENTRE, FRAME_H / 2, 0);
+  if (f === f.st.injured) centre.copy(T);
+  else centre.set(f.side * FALL_CENTRE, FRAME_H / 2, 0);
   view.position.set(Math.sin(az) * Math.cos(ELEV), Math.sin(ELEV), Math.cos(az) * Math.cos(ELEV))
     .multiplyScalar(DIST).add(centre);
   view.lookAt(centre);
@@ -122,6 +142,7 @@ function drawDriver(f, az) {
   R.getClearColor(_col);
   try {
     c.group.position.set(0, -SIT_DROP, 0);
+    if (f.hits.length) markDriver(f);
     c.pose();
     scene.add(c.group);
     for (const o of [...scene.children]) if (!keep.has(o) && o !== c.group) scene.remove(o);

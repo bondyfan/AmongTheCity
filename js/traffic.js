@@ -366,7 +366,7 @@ import { LAYER_Y } from './config.js';
 // import of something a stale vehicles.js doesn't have is a hard link error —
 // the typeof check below degrades to CAR_COLORS instead
 import * as VEH from './vehicles.js';
-import { setCrewRole, setDriver } from './cardoor.js';
+import { setCrewRole, setDriver, woundDriver } from './cardoor.js';
 import { driverOf, hasTrafficDriver } from './shot-driver.js';
 import { LOOK_FLEET } from './carlook.js';
 import { CAR as CAR_CFG } from './config.js';
@@ -1496,8 +1496,9 @@ export class Traffic {
   constructor(city, vehicles, world = null) {
     this.city = city;
     this.vehicles = vehicles;
-    const hurt = (driver, {dmg}) => {
+    const hurt = (driver, {dmg,seat}) => {
       if (!this.driverHealth(driver.car, driver.hp - dmg, driver)) return false;
+      if (seat) woundDriver(driver.car,seat);
       if (driver.car.ai) this.sharedDriverHit?.(driver.car);
       return true;
     };

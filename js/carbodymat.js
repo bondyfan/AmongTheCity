@@ -307,8 +307,10 @@ export const bodyMatCount = () => _mats.size;
 // `tint` ({ id, D }) is who the glass shows at the wheel (js/carglass.js).
 export function bodyMatFor(key, hex, decal, lit = true, brake = false, door = null, tint = null) {
   const k = key + '|' + (lit ? 1 : 0) + (brake ? 1 : 0) + (door ? '|' + door.id : '') + (tint ? '|' + tint.id : '');
-  let m = _mats.get(k);
-  if (!m) _mats.set(k, m = build({ key, hex, decal, lit, brake, door, tint }));
+  // A private driver's texture and uniforms only live with that driver.
+  const cache = tint?.materials ?? _mats;
+  let m = cache.get(k);
+  if (!m) cache.set(k, m = build({ key, hex, decal, lit, brake, door, tint }));
   return m;
 }
 

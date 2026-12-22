@@ -1,8 +1,9 @@
-// A traffic driver who dies stays in this car. The ordinary seated atlas is
-// shared, so the moving pose gets a private portrait of the same skeleton.
+// An injured or dead driver stays in this car. The ordinary seated atlas is
+// shared, so the wounded body gets a private portrait of the same skeleton.
 // At rest it only needs another draw when the viewing direction changes.
 import { Vector2, Vector3 } from 'three';
 import { SIT_DROP } from '../seating.js';
+import { AHEAD, BACK, viewAzimuth, viewIndex } from './seatrows.js';
 
 const occupied = new Set();
 const eye = new Vector3();
@@ -39,12 +40,14 @@ export function fallenDriver(car, settled) {
   const x = -side * u.uCabC.value.x, y = u.uCabC.value.y, z = u.uCabB.value.w;
   const f = {
     id:'fallen:' + mesh.id, dKey:st.born.dKey, D:[...st.born.D.slice(0,3),3],
-    pose:new Vector2(settled ? 1 : 0, 0), portrait:{value:null},
+    pose:new Vector2(settled ? 1 : 0, 0), portrait:{value:null}, hits:[], materials:new Map(),
     mesh, st, x, y, z, side, t:settled ? FALL_TIME : 0,
     release(take = false) {
       occupied.delete(f);
       mesh.removeEventListener('removed', dispose);
       f.target?.dispose();
+      for (const m of f.materials.values()) m.dispose();
+      f.materials.clear();
       f.portrait.value = null;
       const body = f.body;
       f.body = f.target = null;
@@ -63,8 +66,9 @@ export function fallenDriver(car, settled) {
 export function updateFallenDrivers(dt, camera, make, draw) {
   for (const f of occupied) {
     const {mesh, st, side, x, y, z} = f;
-    const moving = f.t < FALL_TIME;
-    f.t = Math.min(FALL_TIME, f.t + dt);
+    const upright = f === st.injured;
+    const moving = !upright && f.t < FALL_TIME;
+    if (moving) f.t = Math.min(FALL_TIME, f.t + dt);
     if (!mesh.visible || mesh.position.distanceToSquared(camera.position) > 85 * 85) {
       if (moving) f.pose.x = slumpPose(null, f.t, side);
       continue;
@@ -74,16 +78,17 @@ export function updateFallenDrivers(dt, camera, make, draw) {
       f.drawnAt = -1;
     }
     const body = f.body;
-    const changed = moving || f.drawnAt !== f.t;
-    if (changed) f.pose.x = slumpPose(body, f.t, side);
+    const changed = moving || f.drawnAt !== f.t || f.hits.length > 0;
+    if (changed && !upright) f.pose.x = slumpPose(body, f.t, side);
     f.drawnAt = f.t;
     if (!body) continue;
     const p = st.body.worldToLocal(eye.copy(camera.position));
-    const az = Math.atan2(p.x - x - side * FALL_CENTRE, p.z - z);
+    const az = upright ? viewAzimuth(viewIndex(p.x-x,p.z-z-BACK+AHEAD))
+      : Math.atan2(p.x - x - side * FALL_CENTRE, p.z - z);
     if (changed || f.az == null || Math.abs(az - f.az) > .045) {
       draw(f, az);
       f.az = az;
-      f.pose.y = 1;
+      f.pose.y = upright ? 2 : 1;
     }
     // When the door opens the real cabin replaces the view in that window.
     if (st.door && !body.group.parent) {

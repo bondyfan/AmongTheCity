@@ -3,15 +3,14 @@
 // Frank, 25 Nov 2026: "je tam trošku i krev". A solid punch throws a small
 // spray from where it landed (a head, a ribcage) along the blow; a jab only a
 // fleck or two. What reaches the ground is already js/pedestrians.js's
-// business (its pooled stains: a split lip on a cross or a hook, a bigger one
-// under the head of somebody knocked flat), so this file draws only the
-// second the drops are in the air.
+// business. Confirmed bullet hits also leave a mark on the moving skin.
 //
 // Cheap on purpose: ONE Points object for the whole game, a pool of POOL
 // drops written in place, gravity and nothing else. While no drop is flying
 // the object is invisible and update() returns after one comparison.
 
 import * as THREE from 'three';
+import { wound } from './characters/wounds.js';
 
 const POOL = 64;
 const G = 9.8;
@@ -35,7 +34,14 @@ export class FightFx {
       this._attr.setUsage(THREE.DynamicDrawUsage);
       g.setAttribute('position', this._attr);
       g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e9);   // never culled by a stale sphere
-      const m = new THREE.PointsMaterial({ color: 0x6e0a0a, size: SIZE, sizeAttenuation: true, depthWrite: false });
+      const rgba = new Uint8Array(16*16*4);
+      for (let i=0;i<256;i++) {
+        if (Math.hypot((i%16-7.5)*1.3, (i>>4)-7.5)<7.5) rgba.fill(255,i*4,i*4+4);
+      }
+      const map = new THREE.DataTexture(rgba,16,16);
+      map.magFilter = THREE.LinearFilter;
+      map.needsUpdate = true;
+      const m = new THREE.PointsMaterial({ map, alphaTest:.45, color:0x930a12, size:SIZE, sizeAttenuation:true, depthWrite:false });
       this.points = new THREE.Points(g, m);
       this.points.frustumCulled = false;
       this.points.visible = false;
@@ -45,20 +51,26 @@ export class FightFx {
   }
 
   /** A spray at (x, y, z) along (dx, dz); k 1 for a solid punch, 0.5 a jab. */
-  blood(x, y, z, dx, dz, k = 1) {
+  blood(x, y, z, dx, dz, k = 1, hit = null) {
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return;
-    const n = Math.round(3 + 7 * Math.max(0, Math.min(1, k)));
+    if (hit && !hit.seat) {
+      const p=hit.object;
+      const body=p.cit ?? p.body ?? p.r?.body ?? p.c;
+      wound(body?.group ?? p.mesh,hit.point,hit.direction,hit.kind==='head');
+    }
+    const n = hit ? 17 : Math.round(3 + 7 * Math.max(0, Math.min(1, k)));
     for (let i = 0; i < n; i++) {
       const j = this._next; this._next = (j + 1) % POOL;
       if (!(this._life[j] > 0)) this._live++;
-      const o = j * 3, s = 1.2 + Math.random() * 2.2;
+      // Some drops return towards the shooter so a torso cannot hide the hit.
+      const o = j * 3, s = hit && i%3 ? -.55-Math.random()*1.25 : 1.2 + Math.random() * 2.2;
       this._pos[o] = x + (Math.random() - 0.5) * 0.08;
       this._pos[o + 1] = y + (Math.random() - 0.5) * 0.08;
       this._pos[o + 2] = z + (Math.random() - 0.5) * 0.08;
       this._vel[o] = (dx || 0) * s + (Math.random() - 0.5) * 1.4;
       this._vel[o + 1] = 0.4 + Math.random() * 1.8;
       this._vel[o + 2] = (dz || 0) * s + (Math.random() - 0.5) * 1.4;
-      this._life[j] = LIFE * (0.6 + Math.random() * 0.4);
+      this._life[j] = hit ? .16 + Math.random()*.27 : LIFE * (0.6 + Math.random() * 0.4);
       this._floor[j] = y - 1.75;
     }
     if (this.points) this.points.visible = true;
@@ -89,6 +101,7 @@ export class FightFx {
     if (!this.points) return;
     this.scene?.remove(this.points);
     this.points.geometry.dispose();
+    this.points.material.map.dispose();
     this.points.material.dispose();
     this.points = null;
   }

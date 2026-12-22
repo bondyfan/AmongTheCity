@@ -45,6 +45,7 @@ import { startFall, carBlow } from './npc-impact.js';
 
 import * as THREE from 'three';
 import { makeCitizen } from './citizen.js';
+import { clearWounds } from './characters/wounds.js';
 import { FIRE_R, MAX_OFFICERS } from './policetune.js';
 import { fleeing } from './police-orders.js';
 import { equipOfficer } from './police-gear.js';
@@ -251,6 +252,7 @@ export class Officers {
     r.body?.releaseFall?.();
     copFistClear(r);
     if (r.body) {
+      clearWounds(r.body.group);
       r.body.group.visible = false;
       r.body.standPose?.();
       r.body.group.rotation.set(0, 0, 0);

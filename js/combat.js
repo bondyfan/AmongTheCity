@@ -123,7 +123,7 @@ export class Combat {
    *   wallet   earn() is all we use
    *   audio    sfxAt() is all we use
    *   vitals   damage(n, cause) when somebody hits the player back
-   *   fx       blood(x, y, z, dx, dz, k): drops in the air (js/fightfx.js)
+   *   fx       blood(x, y, z, dx, dz, k, hit): drops and bullet marks (js/fightfx.js)
    *   hud      foe(p, now): the health bar over whoever you hit (js/fighthud.js)
    */
   constructor({ peds, targets, chatter, wallet, audio, vitals, fx, hud } = {}) {
@@ -567,13 +567,13 @@ export class Combat {
     const { object: p, source, direction: d, point } = hit;
     const head = hit.kind === 'head', x = p.x, z = p.z;
     const move = { key: 'bullet', hit: head ? 'hitHead' : 'hitChest' };
-    if (p.dead || p.carried) return;
+    if (p.dead || p.carried || !(damage > 0)) return;
     if (head) damage = Number.isFinite(p.hp) && p.hp > 0 ? p.hp : 100;
     const ko = !p.cit?.beginFall && (p.cit?.actDur?.('hitBack') ?? 0) > 0;
     if (source.hurt(p, { dmg: damage, cause: 'postřelení', by: 'bullet', ko, world:this.impacts?.world,
-      vx: d.x*2, vy: .6, vz: d.z*2, blood: .25, panic: 0 }) === false) return;
+      vx: d.x*2, vy: .6, vz: d.z*2, blood: .25, panic: 0, seat:hit.seat }) === false) return;
     const killed = !!p.dead || p.hp <= 0;
-    this.fx?.blood?.(point.x, point.y, point.z, d.x, d.z, .65);
+    this.fx?.blood?.(point.x, point.y, point.z, d.x, d.z, 1, hit);
     this.sfx.grunt(p.arch?.[0] !== 'f', x, z, .8);
     this.hud?.foe?.(p, this._now);
     const crime = killed ? source.crimes?.kill ?? CRIME_KILL : source.crimes?.fight ?? 'postreleni';

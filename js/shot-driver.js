@@ -36,8 +36,9 @@ function portrait(o, d, row, eye) {
   ray.at(distance,point);
   const u = (point.x*nz - point.z*nx)/FRAME_W + .5, v = point.y/FRAME_H;
   if (!(u>0 && u<1 && v>0 && v<1)) return;
-  const kind = seatHit(row,viewIndex(nx,nz),u,v);
-  if (kind) return {distance,kind};
+  const view = viewIndex(nx,nz);
+  const kind = seatHit(row,view,u,v);
+  if (kind) return {distance,kind,seat:{view,u,v,head:kind==='head'}};
 }
 
 export function hasTrafficDriver(car) {
