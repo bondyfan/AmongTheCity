@@ -80,9 +80,9 @@ const glass = /* glsl */`
 
 // Install once when making a material. The switches have their own emissive
 // ink and the instrument atlas is a separate unlit mesh.
-export function cabinMaterial(mat, switches = false) {
+export function cabinMaterial(mat, switches = false, windowPaper = false) {
   const prior = mat.onBeforeCompile, key = mat.customProgramCacheKey();
-  mat.customProgramCacheKey = () => (switches ? 'cab-switches|' : 'cab-light|') + key;
+  mat.customProgramCacheKey = () => (windowPaper ? 'cab-paper|' : switches ? 'cab-switches|' : 'cab-light|') + key;
   mat.onBeforeCompile = function(sh, renderer) {
     prior.call(this, sh, renderer);
     Object.assign(sh.uniforms, lamps);
@@ -93,7 +93,8 @@ export function cabinMaterial(mat, switches = false) {
           vec3 pos = cameraPosition - vViewPosition*mat3(viewMatrix);
           vec3 p = (uCabinLocal*vec4(pos,1.)).xyz;
           if (inCabin(p)) outgoingLight = mix(outgoingLight,
-            cabLight(p,normal,vViewPosition,diffuseColor.rgb),uCabinBounds.w);
+            cabLight(p,normal,vViewPosition,diffuseColor.rgb)
+              ${windowPaper ? '+ reflectedLight.indirectDiffuse * .82' : ''},uCabinBounds.w);
         }
         #include <opaque_fragment>`);
   };

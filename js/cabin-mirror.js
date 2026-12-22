@@ -58,7 +58,7 @@ export function pineSwing() {
   };
 }
 
-const black=finish(0x17181a), rubber=finish(0x303136), thread=finish(0x685e48);
+const black=finish(0x17181a), rubber=finish(0x303136), thread=finish(0xc8bc9c);
 function rod(soup, a,b, radius, mat) {
   const d=b.clone().sub(a);
   const g=new THREE.CylinderGeometry(radius,radius,d.length(),8);
@@ -91,22 +91,43 @@ function pineCard() {
   tree.holes.push(hole);
   const s=new Soup(true);
   s.add(new THREE.ExtrudeGeometry(tree,{depth:.0026,curveSegments:5,bevelSegments:1,
-    bevelSize:.00035,bevelThickness:.00035}).translate(0,-.037,-.0013),finish(0x0d402e));
+    bevelSize:.00035,bevelThickness:.00035}).translate(0,-.037,-.0013),finish(0xefe1b4));
   s.add(new THREE.TorusGeometry(.0018,.00043,5,12).translate(0,-.041,.0015),thread);
+  // Leave the pale cut edge of the card exposed around the two inked faces.
+  // Stop the ink below the eyelet so the string still passes through the hole.
+  const ink=new THREE.Shape();
+  ink.moveTo(0,-.006);
+  const lobes=[[8,11,3],[12,21,6],[16,33,8],[20,47,3]];
+  for(const [w,h,n] of lobes){
+    ink.lineTo(w*.001,-h*.001);
+    ink.lineTo(n*.001,(3-h)*.001);
+  }
+  ink.lineTo(0,-.052);
+  for(const [w,h,n] of lobes.reverse()){
+    ink.lineTo(-n*.001,(3-h)*.001);
+    ink.lineTo(-w*.001,-h*.001);
+  }
+  ink.closePath();
+  const forest=finish(0x126147),gold=finish(0xffbd54);
   for(const sign of [-1,1]) {
+    const turn=sign>0 ? 0 : Math.PI;
+    s.add(new THREE.ShapeGeometry(ink).rotateY(turn).translate(0,-.037,sign*.00176),forest);
+    s.add(new THREE.BoxGeometry(.012,.002,.00025).translate(0,-.094,sign*.00174),gold);
     const end=new THREE.Vector3(0,-.041,sign*.0017);
-    rod(s,new THREE.Vector3(sign*.003,0,0),end,.00057,thread);
+    rod(s,new THREE.Vector3(sign*.003,0,0),end,.00072,thread);
     rod(s,end,new THREE.Vector3(0,-.041,0),.00057,thread);
-    // Faded chevrons printed on both faces.
+    // Gold and cream chevrons printed on both faces.
     for(let i=0;i<3;i++) {
-      s.add(new THREE.BoxGeometry(.012,.0013,.00032).rotateZ(sign*.52)
-        .translate(-sign*.005,-.068-i*.004,sign*.00172),finish(0x819672));
+      s.add(new THREE.BoxGeometry(.012,.00165,.00032).rotateZ(sign*.52)
+        .translate(-sign*.005,-.068-i*.004,sign*.00199),i===1?gold:finish(0xfff4cd));
     }
   }
   card=s.build();
   return card;
 }
 
+// The card hangs against the window, above the dashboard's shade.
+const paper=cabinMaterial(new THREE.MeshStandardMaterial({vertexColors:true,roughness:.93}),false,true);
 const polymer=cabinMaterial(new THREE.MeshStandardMaterial({vertexColors:true,roughness:.72}));
 export function cabinMirror(s,wx,car) {
   const side=Math.sign(wx), yaw=side*.28, c=Math.cos(yaw), sn=Math.sin(yaw);
@@ -134,7 +155,7 @@ export function cabinMirror(s,wx,car) {
     texCoords.push(.5+u/.166,.5+v/.078);
   }
   const glass=lens({vertices,side:0,texCoords},car);
-  const pine=new THREE.Mesh(pineCard(),polymer);
+  const pine=new THREE.Mesh(pineCard(),paper);
   pine.name='Hanging pine';
   pine.position.copy(local(0,-.029,0));
   const motion=pineSwing();

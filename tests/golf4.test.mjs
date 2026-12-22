@@ -115,6 +115,13 @@ test('mirror and 3D pendant are in the windscreen, remain attached, and release 
       const lens=root.getObjectByName('Driver lens 0');
       assert.ok(lens && tree,kind);
       assert.equal(tree.parent,lens.parent);
+      assert.ok(tree.material.vertexColors && tree.material.roughness > .9);
+      const ink=tree.geometry.getAttribute('color');
+      const lit=new Set();
+      for(let j=0;j<ink.count;j++) {
+        if(ink.getX(j)>.9 && ink.getY(j)>.4) lit.add(Math.sign(tree.geometry.attributes.position.getZ(j)));
+      }
+      assert.ok(lit.has(1) && lit.has(-1),'highlights on both sides of the card');
       tree.geometry.computeBoundingBox();
       const size=tree.geometry.boundingBox.getSize(new THREE.Vector3());
       assert.ok(size.x>.04 && size.y>.08 && size.z>.003);
