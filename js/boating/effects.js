@@ -117,7 +117,7 @@ export class Splashes {
       const vy=(.5+Math.random()**1.65*(wake?2.16:3.26))*k;
       const r=back+age*v;
       this.drops.push({x:b.x+s*r+c*width,z:b.z+c*r-s*width,
-        y:b.y-b.heave+(wake ? .015 : .086),dx:-s*f+c*out,dz:-c*f-s*out,r:0,v:1,vy,
+        y:b.y-b.heave-back*(b.grade??0)+(wake ? .015 : .086),dx:-s*f+c*out,dz:-c*f-s*out,r:0,v:1,vy,
         size:(.006+.024*Math.random()**2)*k,t:age-dt,jet:true});
     }
   }

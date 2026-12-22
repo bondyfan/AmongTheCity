@@ -82,6 +82,25 @@ export function floatBoat(b,waters,t,dt,wind,wake=null) {
   };
   const bow=sample(half,0), stern=sample(-half,0);
   const port=sample(0,-side), starboard=sample(0,side);
+  // The mapped level can step between two shore samples. Fit the support
+  // line along the entire keel so that the bow starts down the gradient
+  // before the stern leaves the higher reach. Keep the wind response
+  // separate: the boat follows a river slope even in a dead calm.
+  let mean=waters.level(w,x,z),grade=0;
+  if(!b.moored && typeof w!=='symbol') {
+    const dx=type.len/6;
+    for(let i=1;i<=3;i++) {
+      const fore=waters.level(w,x-s*i*dx,z-c*i*dx);
+      const aft=waters.level(w,x+s*i*dx,z+c*i*dx);
+      mean+=fore+aft;
+      grade+=i*(fore-aft);
+    }
+    mean/=7;
+    grade=clamp(grade/(28*dx),-.20,.20);
+  }
+  if(b.waterline==null || Math.abs(mean-b.waterline)>1.5)b.waterline=mean;
+  b.waterline=ease(b.waterline,mean,19,dt);
+  b.grade=ease(b.grade??0,grade,19,dt);
   const k=Math.min(1,Math.abs(b.speed)/type.speed);
   const planing=k*k*(3-2*k);
   const lift=.25*(bow+stern+port+starboard)+.085*planing;
@@ -92,8 +111,10 @@ export function floatBoat(b,waters,t,dt,wind,wake=null) {
     b.vy+=((lift-b.heave)*58-b.vy*10)*dt/n;
     b.heave+=b.vy*dt/n;
   }
-  b.pitch=ease(b.pitch,pitch,5,dt); b.roll=ease(b.roll,roll,5.6,dt);
-  b.y=waters.level(w,x,z)+b.heave;
+  b.trim=ease(b.trim??0,pitch,5,dt);
+  b.pitch=b.trim+b.grade;
+  b.roll=ease(b.roll,roll,5.6,dt);
+  b.y=b.waterline+b.heave;
   b.mesh.position.set(x,b.y,z);
   b.mesh.rotation.set(b.pitch,h,b.roll,'YXZ');
 }

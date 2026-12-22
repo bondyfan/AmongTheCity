@@ -137,3 +137,22 @@ test('detail respects the packed river triangle, interpolates the bank and relea
   assert.equal(mesh.geometry,g);
   assert.equal(released,1);
 });
+
+test('the transom stays supported when the bow passes a step in the sampled river level',()=>{
+  const b=craft(types[1],{},0,6,0);
+  b.moored=false;
+  b.mesh=new T.Group();
+  b.speed=16;
+  const water={level:(_,x,z)=>z>0?185.52:184.79,wave:()=>0};
+  for(let i=0;i<30;i++) {
+    const prev=b.y;
+    b.z-=b.speed/30;
+    floatBoat(b,water,i/30,1/30,1);
+    if(prev!=null)assert.ok(Math.abs(b.y-prev)<.13);
+    if(Math.abs(b.z)<.5) {
+      assert.ok(b.pitch<0);
+      assert.ok(b.y-3*b.pitch+.45>185.52);
+    }
+  }
+  assert.ok(Math.abs(b.waterline-184.79)<.01);
+});
