@@ -91,6 +91,7 @@ export const WEIRS = WEIR_DEFS.map((w) => {
 // rebuilt and a key stops matching, the body silently falls back to the
 // generic level (the old look), never to a wrong pool.
 const BODIES = [
+  { x: -93221.3, z: -8853.8, n: 631, kind: 'main' },     // CZ region tile -20_-2.atc water[41]
   { x: -93221.3, z: -8853.8, n: 632, kind: 'main' },     // tile -20_-2 water[42], 28 islands
   { x: -96347.8, z: -2261.9, n: 94, kind: 'south' },     // tile -21_-1 water[32], above Vyšehrad
   { x: -96648.1, z: -5792.4, n: 56, kind: 'certovka' },  // tile -21_-2 water[42]
