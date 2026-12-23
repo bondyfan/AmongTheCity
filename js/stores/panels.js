@@ -5,6 +5,8 @@
 // is ever up. They are views: taking, paying and eating are the caller's
 // callbacks, which answer true when the thing went through.
 
+import { arches } from './logodraw.js';
+import { photo } from './mcdonalds/products.js';
 import { relaxed } from '../playrules.js';
 import { makePanel, el } from '../panel.js';
 import { kc } from '../prices.js';
@@ -45,6 +47,7 @@ export class StorePanel {
   redraw() { if (this.panel.isOpen) this._draw?.(); }
   _show(title, draw, onClose = null) {
     this._draw = draw; this._onClose = onClose;
+    this.panel.card.classList.remove('mc-menu');
     this.panel.setTitle(title);
     draw();
     if (!this.panel.isOpen) this.panel.open();
@@ -128,20 +131,31 @@ export class StorePanel {
       const body = this.panel.body;
       body.textContent = '';
       this.panel.sub.textContent = kc(v.have());
+      const mc = v.chainId === 'mcdonalds';
       let sec = null;
       for (const d of v.menu) {
         if (d.sec !== sec) { sec = d.sec; const h = el('p', 'atc-pn-note', sec.toUpperCase()); h.style.margin = '12px 2px 4px'; body.appendChild(h); }
         const n = v.order.lines.get(d.id)?.n ?? 0;
-        body.appendChild(row(d.icon, d.name + (n ? ' ' + n + '×' : ''), '+' + d.hp + ' zdraví · +' + d.kcal + ' sytost', relaxed ? 'Zdarma' : kc(d.price), [
+        const line = row(d.icon, d.name + (n ? ' ' + n + '×' : ''), '+' + d.hp + ' zdraví · +' + d.kcal + ' sytost', relaxed ? 'Zdarma' : kc(d.price), [
           ['−', n > 0, () => { v.order.remove(d.id); this._draw(); }],
           ['Přidat', true, () => { v.order.add(d); this._draw(); }],
-        ]));
+        ]);
+        if (mc) photo(line.firstElementChild, d.id);
+        body.appendChild(line);
       }
       const total = v.order.total();
       body.appendChild(row('🧾', 'Objednávka', v.order.count() ? v.order.count() + ' položek' : 'Zatím nic', relaxed ? 'Zdarma' : kc(total),
         [[relaxed ? 'Potvrdit' : v.payLabel ?? 'Objednat a zaplatit', v.order.count() > 0 && (relaxed || v.have() >= total), () => { if (v.onPay()) this.close(); }]]));
       body.appendChild(el('p', 'atc-pn-note', v.note));
     }, v.onClose);
+    if (v.chainId === 'mcdonalds') {
+      const card = this.panel.card, mark = el('canvas', 'mc-logo');
+      card.classList.add('mc-menu');
+      mark.width = 100;
+      mark.height = 88;
+      arches(mark.getContext('2d'), 50, 45, 80, 68, '#ffbc0d');
+      card.querySelector('h2').prepend(mark);
+    }
   }
 }
 

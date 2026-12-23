@@ -133,6 +133,7 @@ function meter(world, camera, eye, sun) {
   eye.loss = 0;
   if (clubs?.inside(x, z, y)) {
     const { p, base, plan } = clubs.near;
+    if (clubs.near.terrace?.(x,z,y)) return 0;
     volume(p.x + p.s * p.end / 2, p.z + p.c * p.end / 2, p.width, p.end / 2,
       p.c, -p.s, base, base + p.drop + plan.H);
     return enclosed(eye, 1.45 + .6 * sun);

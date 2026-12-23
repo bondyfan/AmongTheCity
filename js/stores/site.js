@@ -134,8 +134,18 @@ export function makeSite(f, chain, front) {
 
   // ---- heights ----
   const hF = A.hF, hB = A.hB ?? A.hF;
+  // groundFor puts the foundation 20% of the rise above the low edge,
+  // up to 1.2 m. Keep the dining room above the high edge even on a steep
+  // site, and carry its doorway, signs and roof up with the finished floor.
+  const diningRoom = chain.id === 'mcdonalds';
+  const floor = () => {
+    if (!diningRoom) return floorRel(f);
+    const fall = f._gfall ?? 0;
+    return fall - Math.min(fall*.2,1.2) + .06;
+  };
+  const raised = () => diningRoom ? Math.max(0, floor() - .30) : 0;
   const topAt = (x, z) => {
-    if (hF === hB) return hF;
+    if (hF === hB) return hF + raised();
     const v = (x - ox) * nx + (z - oz) * nz;
     return hB + (hF - hB) * clamp((v + hv) / Math.max(1, 2 * hv), 0, 1);
   };
@@ -198,9 +208,10 @@ export function makeSite(f, chain, front) {
   // the side of the door with more front to it: where the trolleys stand
   const side = uR >= -uL ? 1 : -1;
   const site = { key, chain, ring, sgn, ux, uz, nx, nz, ox, oz, hu, hv, edges, front: fe, along, door, segs,
-    hF, hB, topAt, glassTop, local, world, dw, uL, uR, side,
+    get hF() { return hF + raised(); }, get hB() { return hB + raised(); },
+    get glassTop() { return glassTop + raised(); }, topAt, local, world, dw, uL, uR, side,
     // read live: the fall across the footprint is only known once its height map has arrived
-    get floor() { return floorRel(f) + (chain.kind === 'showroom' ? .12 : 0); } };
+    get floor() { return floor() + (chain.kind === 'showroom' ? .12 : 0); } };
   site.spots = spotsOf(site);
   return site;
 }
@@ -225,7 +236,7 @@ export function spotsOf(site) {
   if (A.style === 'hall') {
     const far = bay ? b0 + bayLen + 0.6 : w / 2 + 1.4, near = Math.min(w / 2 + 1.4, (s > 0 ? -site.uL : site.uR));
     canopy = { u0: s > 0 ? -near : -far, u1: s > 0 ? far : near, d: 3.7, y: 3.45 };
-  } else if (fast) canopy = { u0: -w / 2 - 0.7, u1: w / 2 + 0.7, d: 1.5, y: 2.85 };
+  } else if (fast) canopy = { u0: -w / 2 - 0.7, u1: w / 2 + 0.7, d: 1.5, get y() { return 2.85 + (site.hF - A.hF); } };
   else canopy = { u0: -w / 2 - 2.2, u1: w / 2 + 2.2, d: 2.9, y: 3.2 };
   // the pylon stands off the corner the door is further from
   const far = -site.uL > site.uR ? site.uL - 2.2 : site.uR + 2.2;

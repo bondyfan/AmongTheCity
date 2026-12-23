@@ -6,7 +6,7 @@ const iron=0x241e22,gold=0xb58443,leaf=0x812031,wood=0x733828;
 const {door,metal,mat,glass,bulb}=finish;
 const sides=[-1,1],half=Math.PI/2;
 
-function cage({box,cyl},x,y,z) {
+export function cage({box,cyl},x,y,z) {
   // Wall rose, bent arm and a bulb protected by wire hoops.
   cyl(x,y+.13,z+.16,.17,.052,.17,iron,metal,half);
   cyl(x,y+.167,z+.077,.037,.19,.037,iron,metal,half);
@@ -81,7 +81,6 @@ export function lobby(root,kit,table) {
     box(1.534*s,1.235,4,.098,2.47,.461,iron,metal);
     box(1.592*s,1.236,3.794,.041,2.47,.079,gold,metal);
     box(2.538*s,.087,3.841,1.923,.174,.071,iron);
-    cage(kit,s*1.721,2.87,3.63);
     cyl(s*1.721,3.293,3.817,.024,.529,.024,iron,metal);
     for(const h of [2.974,3.46]) box(s*1.721,h,3.829,.049,.028,.096,iron,metal);
     for(const y of [2.608,3.021]) {

@@ -454,7 +454,10 @@ export class Interiors {
     frontageAccess(plan,cell,terrain);
     plan.cells = facadeCells(f);      // the atlas cells its facade is painted from
     plan.facades = this.world?.mats?.facades !== false;   // …and whether to use them
-    m = new BuildingModel(this.scene, f, plan, this._fx, { shellOnly: true });
+    const restaurant = plan.use === 'restaurant' && this.world?.stores?.restaurantSite?.(f, plan);
+    const modelPlan = restaurant ? { ...plan, storeFittings: true } : plan;
+    m = new BuildingModel(this.scene, f, modelPlan, this._fx, { shellOnly: true });
+    if (restaurant) m.restaurantSite = restaurant;
     m.bb = f._bb ??= bboxOf(f.o);
     if (plan.block) m.house = new PanelHouse(m, this.visit.ledger, seesEntry(plan.block.entrances, this.focus));
     m.lastTouch = this._clock;
@@ -862,6 +865,10 @@ export class Interiors {
     const quiet = this.keepOut;
     m.quiet = !!quiet && bbDist(m.bb, quiet.x, quiet.z) < quiet.r;
     if (m.quiet || m.house) return;
+    if (m.restaurantSite) {
+      this.world.stores.furnishRestaurant(m);
+      return;
+    }
     const plan = m.plan;
     let n = Math.min(plan.occupants, MAX_OCCUPANTS - this.occupants.length);
     if (n <= 0 || plan.use === 'garage' || plan.use === 'parking') return;

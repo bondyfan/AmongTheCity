@@ -105,3 +105,37 @@ Pro kontrolu spusť z kořene repozitáře
 `node --max-old-space-size=4096 --test tests/town-squares.test.mjs tests/czech-districts.test.mjs`.
 Testy používají skutečnou dlaždici Chrudimi a kontrolují i přenos dat
 mezi vlákny a přednost ručních modelů v Pardubicích.
+
+## Osvětlení přístupného interiéru
+
+Využij standardní generátor. Nová adresa ani značka nepotřebuje vlastní
+seznam světel v hlavní smyčce hry.
+
+- Klub prochází přes `clubs/decor.js` a `clubs/materials.js`. Rozměry,
+  bránu, pódium, pulty a lampy bere z plánu. Volitelná `palette` mění
+  barvy parketu a paprsků. Stejné osvětlení a stíny dostanou i návštěvníci.
+- Obchod, restaurace a autosalon přes `stores/shellfx.js` dostanou světla
+  už s obálkou. Při načtení vybavení předá `stores/world.js` půdorysy
+  překážek a při zavření ztlumí konkrétní provozovnu.
+- McDonald’s se vybaví podle řetězce a rozměrů místnosti. Pavilon i jídelna
+  v městské budově používají [stejný interiér](../js/stores/mcdonalds/restaurant.js)
+  a [plán](../js/stores/eatlayout.js) pro kolize, pohyb obsluhy a objednávky.
+  V domě bez jídelny se zobrazí jen nabídka prodejního místa. Ceny pocházejí
+  z herního katalogu. Po přidání jídla doplň [obrázek](../js/stores/mcdonalds/products.js)
+  a ověř [testy poboček](../tests/mcdonalds.test.mjs).
+- Veřejné budovy z mapy používají `BuildingModel`. Při načtení místností
+  získá každé patro vlastní část světelné mapy. Při poškození se přepočítá
+  podle zbývajících dílů. Byty, rodinné domy, kostely, garáže, parkovací
+  domy a průmyslové objekty si ponechávají své materiály.
+
+U vlastního modelu mimo tyto generátory připoj materiály přes
+[`indoorMaterial`](../js/indoor-light/core.js). Vstupem je klíč typu
+materiálu společný pro všechny adresy, uniformy místnosti a funkce pro
+úpravu shaderu. Model poskytne lokální souřadnice v metrech.
+[`field.js`](../js/indoor-light/field.js) počítá zastínění u překážek,
+světelné stopy lamp a světlo z oken. Kanály RGBA odpovídají zastínění,
+lampám, dennímu světlu a stínům schodišť. Mapa běžné místnosti vzniká
+v `roomField`, na GPU ji posílá `bindField`. Při uvolnění místnosti uvolni
+i texturu. [Palác](../js/palac/lighting.js) ukazuje napojení vlastního
+atria a rozbitných světel. [Testy výchozího osvětlení](../tests/indoor-light.test.mjs)
+pokrývají také nový klub a novou značku bez zvláštního nastavení.

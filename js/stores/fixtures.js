@@ -1,15 +1,16 @@
 // ---- stores/fixtures.js: a store's fittings as a handful of draw calls ----
 // Main thread only. Takes the layout (js/stores/layout.js or eatlayout.js) and
 // stands it in the store's own group: one InstancedMesh per kind of fitting,
-// every instance showing its own cell of the goods sheet, plus the light
-// strips under the ceiling and the department boards over the aisles. Also
+// every instance showing its own cell of the goods sheet, plus the
+// department boards over the aisles. Also
 // answers what a walker bumps into: every fitting is a box in the store's own
 // axes, so the push-out is two subtractions.
 
 import * as THREE from 'three';
 import { FITTINGS, FOOT, MODULE } from './fixgeo.js';
 import { goodsTexture, cellOf, CELLS } from './goodstex.js';
-import { litMaterial, GLOW, ceilAt } from './shellfx.js';
+import { restaurant } from './mcdonalds/restaurant.js';
+import { litMaterial, ceilAt } from './shellfx.js';
 import { showBoards } from './showboards.js';
 import { DEPT_NAME } from './catalog.js';
 
@@ -64,10 +65,13 @@ function lookOf(f, i) {
 }
 
 /**
- * buildFixtures(site, layout, group) -> { colliders, dispose() }
+ * buildFixtures(site, layout, group, lighting) -> { colliders, dispose() }
  * Fittings are placed in the store group's own frame: X = u, Z = v.
  */
-export function buildFixtures(site, layout, group) {
+export function buildFixtures(site, layout, group, lighting) {
+  if (site.chain.id === 'mcdonalds' && layout.kind === 'fast' && lighting) {
+    return restaurant(site, layout, group, lighting, ceilAt(site,0)-site.floor-.04);
+  }
   const { r } = layout.room, fl = site.floor + 0.03;
   const byType = new Map();
   const colliders = [], shotBoxes=[];
@@ -115,7 +119,7 @@ export function buildFixtures(site, layout, group) {
       colliders.push([u - 0.35, u + 0.25, v - 1.6, v + 1.6], [u - 1.05, u - 0.35, v - 0.2, v + 1.2]);
     }
   }
-  const mat = fixtureMaterial(), made = [];
+  const mat = lighting ? lighting.fixture(fixtureMaterial()) : fixtureMaterial(), made = [];
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), S = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0);
   for (const [t, list] of byType) {
     const geo = geoOf(t).clone();              // its own instance attributes
@@ -146,25 +150,14 @@ export function buildFixtures(site, layout, group) {
     group.add(mesh); made.push(mesh);
   }
 
-  // ---- light strips under the ceiling, in rows over the aisles ----
-  const { W, D } = layout.room;
-  const yL = Math.min(ceilAt(site, r.v0), ceilAt(site, r.v1), 5.2) - 0.3;
-  const strips = [];
-  if (layout.kind !== 'showroom') {
-    for (let b = 1.6; b < W - 1; b += 3.3) for (let a = 1.5; a < D - 1.2; a += 2.4) strips.push([r.u0 + b, r.v1 - a - 0.9]);
-  }
-  if (strips.length) {
-    const lm = new THREE.InstancedMesh(new THREE.BoxGeometry(0.2, 0.06, 1.8), GLOW, strips.length);
-    strips.forEach(([u, v], i) => lm.setMatrixAt(i, M.makeTranslation(u, yL, v)));
-    lm.frustumCulled = false; lm.matrixAutoUpdate = false;
-    group.add(lm); made.push(lm);
-  }
+  // The recessed strip pattern is part of the shared ceiling material.
   const boards = layout.kind === 'market' ? deptBoards(site, layout, group)
     : layout.kind === 'showroom' ? showBoards(site,layout,group) : null;
   return {
-    colliders, shotBoxes, lightY: yL,
+    colliders, shotBoxes,
     dispose() {
       for (const m of made) { m.removeFromParent(); m.geometry.dispose(); m.dispose(); }
+      if (lighting) mat.dispose();
       boards?.dispose();
     },
   };

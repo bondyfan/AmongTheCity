@@ -1,3 +1,4 @@
+import { dimmer,indoorMaterial,lightTexture } from '../indoor-light/core.js';
 import * as THREE from 'three';
 import { C,S,H,rotunda } from './plan.js';
 import { bake,relight,width,height } from './irradiance.js';
@@ -27,17 +28,6 @@ const common=`
   const vec3 amber=vec3(1.,.715,.435);
   vec3 unitVector(vec3 a){return a*inversesqrt(max(dot(a,a),1.e-24));}
   float sq(float x){return x*x;}
-  float noise(vec2 p){
-    vec3 a=fract(p.xyx*vec3(.1031,.103,.0973));
-    a+=dot(a,a.yzx+33.33);
-    return fract((a.x+a.y)*a.z);
-  }
-  float grain(vec2 p){
-    vec2 i=floor(p),f=fract(p);
-    f=f*f*(3.-2.*f);
-    return mix(mix(noise(i),noise(i+vec2(1,0)),f.x),
-               mix(noise(i+vec2(0,1)),noise(i+1.),f.x),f.y);
-  }
   vec4 lightAt(vec2 p,float level){
     vec2 q=p+vec2(11.,2.);
     if(q.y>=68.)q=vec2(q.y+126.,q.x-120.);
@@ -67,9 +57,7 @@ const common=`
 `;
 
 function decorate(material,uniforms,key,fragment){
-  material.customProgramCacheKey=()=> 'palac-'+key;
-  material.onBeforeCompile=shader=>{
-    Object.assign(shader.uniforms,uniforms);
+  indoorMaterial(material,'gallery-'+key,uniforms,shader=>{
     shader.vertexShader=varyings+shader.vertexShader.replace('#include <begin_vertex>',`
       #include <begin_vertex>
       vec3 pos=position;
@@ -91,19 +79,15 @@ function decorate(material,uniforms,key,fragment){
       vec3 n=unitVector(cross(dFdx(mallP),dFdy(mallP)));
       vec3 eye=unitVector(mallEye);
       diffuseColor=finish(diffuseColor,mallP,n,eye,reflect(eye,n));
-      diffuseColor.rgb*=exp2(-1.54*mallNight);
+      diffuseColor.rgb*=indoorDim(mallNight);
     `);
-  };
+  });
 }
 
 // Keep the shops' own textures, leather, fabric and metal response. Sample
 // the same floor atlas as the arcade after those details have been applied.
 function shopFinish(material,uniforms,key){
-  const finish=material.onBeforeCompile;
-  material.customProgramCacheKey=()=> 'palac-shops-'+key;
-  material.onBeforeCompile=shader=>{
-    finish.call(material,shader);
-    Object.assign(shader.uniforms,uniforms);
+  indoorMaterial(material,'shop-'+key,uniforms,shader=>{
     const position='varying vec3 shopP;\n';
     shader.vertexShader=position+shader.vertexShader.replace('#include <begin_vertex>',`
       #include <begin_vertex>
@@ -116,16 +100,15 @@ function shopFinish(material,uniforms,key){
       vec4 field=lightAt(shopP.xy,level);
       vec3 normalShop=unitVector(cross(dFdx(shopP),dFdy(shopP)));
       float edge=1.-.44*field.r*exp(-max(0.,elevation)*2.8);
-      float sky=(1.-mallNight)*(.14+.24*field.b);
-      vec3 bounce=vec3(.31,.28,.26)+sky+vec3(1.,.844,.677)*field.g*.81;
+      vec3 bounce=indoorBounce(vec3(1.,.844,.677),field,1.-mallNight);
       float fixture=downlight(shopP.xy,level);
       bounce*=.83+.17*fixture;
       bounce*=edge*(.92+.08*normalShop.z);
       ${key==='boutique'?'if(abs(surfaceId-5.)<.5)bounce=vec3(1.72,1.51,1.27);':
         'bounce=mix(bounce,vec3(1.33),smoothstep(3.12,3.54,elevation));'}
-      diffuseColor.rgb*=bounce*exp2(-1.54*mallNight);
+      diffuseColor.rgb*=bounce*indoorDim(mallNight);
     `);
-  };
+  });
 }
 
 export function lighting(batch) {
@@ -172,9 +155,7 @@ export function lighting(batch) {
         worker=null;
         if(fixtures.closed)return;
         for(const lamp of lamps)if(fixtures.items.get(lamp.id)?.off)relight(data,lamps,lamp,fixtures.items);
-        const tex=new THREE.DataTexture(data,width,height);
-        tex.minFilter=tex.magFilter=THREE.LinearFilter;
-        tex.needsUpdate=true;
+        const tex=lightTexture(data,width,height);
         uniforms.mallLights.value.dispose();
         uniforms.mallLights.value=tex;
       }
@@ -193,7 +174,7 @@ export function lighting(batch) {
       uniforms.mallDetail.value=!!detail;
       // The outdoor iris opens from .86 to 2.5 at night. Keep the electric
       // fittings at a constant apparent brightness as daylight disappears.
-      const k=Math.pow(.86/2.5,night);
+      const k=dimmer(night);
       materials.strip.color.setRGB(3.41,2.36,1.52).multiplyScalar(k);
       materials.lettering.color.setScalar(1.28*k);
       if(sun){

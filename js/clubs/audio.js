@@ -2,6 +2,7 @@ import { CarRadio, STATIONS } from '../carradio.js';
 import { audioGraph, initAudio } from '../audio.js';
 import { clamp } from './plan.js';
 import { transmission } from './acoustics.js';
+import { worldT } from '../worldclock.js';
 
 const channel=STATIONS.findIndex(s=>s.name==='Evropa 2');
 const station=STATIONS[channel];
@@ -126,9 +127,37 @@ export class ClubSound {
     this.tap=this.shared=null;
   }
   stop(now=false) {
+    this.endTrack();
     this.untap();
     if(this.rx.car || now) this.rx.stop(now);
     this.place=null;
+  }
+  endTrack() {
+    if(!this.deck)return;
+    const {source,mix}=this.deck;
+    source.stop();
+    mix.dispose();
+    this.deck=null;
+  }
+  playTrack(site,y,next,dt) {
+    const audio=audioGraph();
+    if(!audio)return 0;
+    const index=site.track(y);
+    if(index!==this.deck?.index) {
+      this.endTrack();
+      this.untap();
+      if(this.rx.car)this.rx.stop(true);
+      const source=audio.ctx.createBufferSource();
+      source.buffer=site.record(audio.ctx,index);
+      source.loop=true;
+      const mix=clubMix(audio,null,source);
+      mix.level(.8);
+      const time=worldT(),len=source.buffer.duration;
+      source.start(0,(time%len+len)%len);
+      this.deck={index,source,mix};
+    }
+    this.deck.mix.place(next);
+    return this.deck.mix.pulse(dt);
   }
   update(site,player,dir,enabled,car,dt) {
     const rx=this.rx;
@@ -138,12 +167,14 @@ export class ClubSound {
     const inside=site.inside(x,z,player.y);
     const range=Math.hypot(u,v,player.y-base-p.drop);
     if(!inside && range>(this.place?39:34)) { this.stop(); return 0; }
-    const next=transmission(p,u,v,inside);
+    const next=site.transmission?.(u,v,player.y,inside)??transmission(p,u,v,inside);
     if(!inside) next.gain*=clamp(1-Math.abs(player.y-base-p.drop)/6);
-    const src=p.at(0,next.source);
+    const src=p.at(next.sourceU??0,next.source);
     const dx=src.x-x,dz=src.z-z;
     next.pan=(dz*dir.x-dx*dir.z)/Math.max(2,Math.hypot(dx,dz))*(.64-.55*next.width);
     this.place=next;
+    if(site.track)return this.playTrack(site,player.y,next,dt);
+    this.endTrack();
     const feed=car.car && car.station===station && car.mix?.input && car.mix;
     if(this.tap && this.tap!==feed) this.untap();
     if(feed && !this.tap) {

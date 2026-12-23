@@ -37,7 +37,8 @@ function apron(model, x, z, max) {
 
 export function contactFloor(world, x, z, y) {
   const max = y + .46;
-  let inside = -Infinity;
+  // Standalone shops and their entrance ramps sit above the terrain mesh.
+  let inside = world.stores?.floor?.(x, z, max) ?? -Infinity;
   for (const m of world.interiors.models.values()) {
     const b = m.bb;
     if (x < b.minX - 1.6 || x > b.maxX + 1.6 || z < b.minZ - 1.6 || z > b.maxZ + 1.6) continue;

@@ -16,7 +16,7 @@ export function tenantPanel(sw, name) {
   const menu = fast ? menuOf(chain.id)
     : GOODS.filter((g) => g.keep !== false).map((g) => ({ ...g, price: priceAt(chain.id, g), sec: DEPT_NAME[g.dept] }));
   sw.panel.menu({
-    title: chain.label.toUpperCase(), menu, order: o, have: () => sw.d.wallet.money(),
+    chainId: chain.id, title: chain.label.toUpperCase(), menu, order: o, have: () => sw.d.wallet.money(),
     payLabel: fast ? 'Objednat a zaplatit' : 'Zaplatit',
     note: fast ? 'Najíš se hned u pultu.' : 'Nákup půjde do tašky. Klávesou I ji otevřeš a můžeš jíst.',
     onPay: () => {

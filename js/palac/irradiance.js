@@ -1,3 +1,4 @@
+import { sq,dist,pool,contact,daylight } from '../indoor-light/field.js';
 import { H,flights,along,rise,openings,rotunda } from './plan.js';
 
 // One bilinear lookup per surface. Each storey uses one strip of the
@@ -40,10 +41,6 @@ function painter(data,clip) {
     }
   };
 }
-const sq=x=>x*x;
-const dist=(x,z,w,d)=>sq(Math.max(0,Math.abs(x)-w))+sq(Math.max(0,Math.abs(z)-d));
-const pool=(paint,{n,u,v,w,d})=>paint(n,u,v,w,d,4,1,(x,z)=>Math.exp(-.32*dist(x,z,w,d)));
-
 // The atlas stores the strongest fitting at each texel. Restore overlapping
 // neighbours in the changed footprint without touching daylight or shadows.
 export function relight(data,lamps,changed,items){
@@ -62,17 +59,13 @@ export function bake(boxes,lamps) {
   for(const box of boxes){
     const {u,v,y,w,d,top,kind,du,dv}=box,n=Math.round(y/H);
     if(kind!=='wall'||n<0||n>2||Math.abs(y-H*n)>.18||top-y<.1)continue;
-    const high=top-y>1.8;
-    paint(n,u,v,w*Math.abs(du)+d*Math.abs(dv),w*Math.abs(dv)+d*Math.abs(du),high?1.7:.94,0,(x,z)=>{
-      const r=dist(x*du+z*dv,z*du-x*dv,w,d);
-      return .68/(1+38*r)+.28/(1+(high?2.8:7)*r);
-    });
+    contact(paint,{u,v,w,d,du,dv},n,top-y>1.8);
   }
   for(const lamp of lamps)pool(paint,lamp);
   for(const {level,box:[a,b,c,d]} of openings){
     if(level<1||level>2)continue;
     const w=(c-a)/2,l=(d-b)/2;
-    paint(level-1,a+w,b+l,w,l,6,2,(x,z)=>Math.exp(-.12*dist(x,z,w,l)));
+    daylight(paint,{u:a+w,v:b+l,w,d:l},level-1);
   }
   const {u,v,r}=rotunda;
   for(let n=0;n<3;n++)paint(n,u,v,r,r,6,2,(x,z)=>

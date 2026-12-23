@@ -1,7 +1,7 @@
 import { MOBILE } from './mobile.js';
 import { carParcel, openDriveway } from './stores/showgates.js';
 import { makeSite } from './stores/site.js';
-import { chainById } from './stores/chains.js';
+import { chainById, storeChain } from './stores/chains.js';
 import { markShowroom, markSalesPoint } from './stores/showplaces.js';
 import { clubFootprint } from './clubs/plan.js';
 import { noteMiniRing, miniRingGrade } from './mini-roundabout.js';
@@ -2688,17 +2688,31 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   let landJ = null;            // indexJunctions' landing half, run when the roads land
   const buildings = stamp(data.buildings).filter(b => !carParcel(b));
   const driveways = [];
+  const fastFood = [];
+  const covers = [];
   // Open canopies at the two station entrances are mapped as roof outlines
   // without min_height. Keep their cover overhead and the doors beneath clear.
   for (const b of buildings) {
-    if (b.n === 'Bio market' || b.n === 'Žlutý pes') clubFootprint(b);
+    if (b.n === 'Bio market' || b.n === 'Žlutý pes' || b.n === 'Desirred') clubFootprint(b);
     if (b.u === 'car') {
       markShowroom(b);
       if (b._sf != null) driveways.push(makeSite(b,chainById('autosalon'),b._sf));
     }
+    if (b.u === 'fast_food' && storeChain(b)?.id === 'mcdonalds') fastFood.push(b);
     if (b.t !== 'roof' || b.y || !b.o?.length) continue;
+    covers.push(b);
     const [x,z] = b.o[0];
     if (Math.hypot(x+38850,z-739)<125 || Math.hypot(x-16,z+70)<130) b.y = Math.max(2.8,b.h-0.4);
+  }
+  // A mapped canopy enclosing a restaurant is an overhead cover. A solid
+  // building at ground level here would put its walls through the dining room.
+  for (const shop of fastFood) for (const cover of covers) {
+    if (cover.y || !(cover.h <= 7) || Math.abs(shop.o[0][0]-cover.o[0][0]) > 120 ||
+        Math.abs(shop.o[0][1]-cover.o[0][1]) > 120) continue;
+    const inside = shop.o.filter(([x,z]) => pointInPolygon(x,z,cover.o));
+    if (inside.length < shop.o.length*.6) continue;
+    cover.y = 7.6;
+    cover.h = cover.y+.4;
   }
   // The campaign's villa (js/heist.js) is the map's "Perníková chaloupka" under
   // Kunětická hora, and nobody has been in it for half a year (Frank, 21 Nov

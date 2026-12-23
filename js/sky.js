@@ -1,3 +1,4 @@
+import { EXPOSURE_DAY, EXPOSURE_NIGHT, indoorNight } from './indoor-light/core.js';
 import { updateRoom } from './roomlight.js';
 import { updateFootings } from './footings.js';
 import { climate, solarDirection, sunHeight } from './climate.js';
@@ -156,7 +157,7 @@ const AFTERGLOW = 0.22;
 // every path, 1.08 put the whole frame a stop too high and washed it out.
 // (0.82 for a while: with the fuller sky fill above and the opened toe in
 // heightfog.js, 0.86 puts sunlit paving where a summer noon has it.)
-export const EXPOSURE_DAY = 0.86, EXPOSURE_NIGHT = 2.5;
+export { EXPOSURE_DAY, EXPOSURE_NIGHT };
 // The wall that hides the streamed edge. Generous by day; pulled in a little at
 // night, where it costs nothing visually (it is the colour of the night) and
 // keeps the number of actors that have to exist down.
@@ -526,6 +527,7 @@ export function updateSky(sky, tod, camera, scene, groundY = camera.position.y -
 
   const dir = sunDirOf(tod, sky.sunDir);
   const nightK = nightAtHour((((tod % 1) + 1) % 1) * 24);
+  indoorNight.value = nightK;
   sky.nightK = nightK; // published for clouds.js & co, see the header note
   // one exposure for both render paths: the direct path reads it off the
   // renderer, and the post composite reads the renderer too

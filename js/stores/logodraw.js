@@ -19,7 +19,7 @@ const fitFont = (g, text, wide, max, style = 'bold') => {
 const mid = (g) => { g.textAlign = 'center'; g.textBaseline = 'middle'; };
 
 // the golden arches: two tall arcs side by side, drawn as strokes
-function arches(g, cx, cy, w, h, colour) {
+export function arches(g, cx, cy, w, h, colour) {
   g.strokeStyle = colour; g.lineWidth = w * 0.13; g.lineCap = 'butt'; g.lineJoin = 'round';
   g.beginPath();
   g.moveTo(cx - w / 2, cy + h / 2);

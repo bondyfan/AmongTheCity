@@ -18,6 +18,7 @@ const MODULE = 1.3;
 export function eatLayout(site) {
   const room = roomOf(site), { W, D, bd } = room, E = site.chain.eat ?? {};
   const fixtures = [], points = [], seats = [], staff = [];
+  const mc = site.chain.id === 'mcdonalds';
   const fx = (t, a, b, along, len, o) => { const f = { t, a, b, along, len, ...o }; fixtures.push(f); return f; };
   const pt = (kind, a, b, o) => { const [x, z] = room.at(a, b); const p = { kind, a, b, x, z, ...o }; points.push(p); return p; };
 
@@ -44,28 +45,39 @@ export function eatLayout(site) {
   }
   for (let i = 0; i < 2; i++) {
     const b = cb - cLen / 4 + i * cLen / 2, [x, z] = room.at(D - 1.35, b);
-    staff.push({ a: D - 1.35, b, x, z, role: 'kitchen' });
+    staff.push({ a: D - 1.35, b, x, z, role: 'kitchen', travel: mc ? Math.min(1.2,cLen/4-.32) : 1.2 });
   }
 
   // ---- kiosks inside the door, either side of the way in ----
-  const aK = Math.min(3.0, aC * 0.35);
+  const shallow = mc && aC < 3.9;
+  const narrow = mc && W < 6.6;
+  const aK = shallow ? 1.12 : Math.min(3.0, aC * 0.35);
+  // Very shallow, wide buildings have space beside the tills instead of in front.
+  const offsets = shallow ? [1,-1].map(s => cb - bd + s * (cLen / 2 + 1.2)) : [1.7,-1.7,3,-3,4.3,-4.3];
   let nK = 0;
-  for (const off of [1.7, -1.7, 3.0, -3.0, 4.3, -4.3]) {
+  for (const off of offsets) {
     if (nK >= (E.kiosks ?? 3)) break;
     const b = bd + off;
-    if (b < 0.9 || b > W - 0.9 || aC < 6) continue;
+    const margin = narrow ? .62 : .9;
+    if (b < margin || b > W - margin || (mc ? aC < 2.26 : aC < 6)) continue;
     fx('kiosk', aK, b, 'b', 0.6, { single: true });
     pt('kiosk', aK - 0.85, b, { i: nK });
     pt('kiosk', aK + 0.85, b, { i: nK });
     nK++;
   }
-  fx('bin', 0.75, bd + (bd > W / 2 ? -1 : 1) * 2.4, 'b', 0.7, { single: true });
+  const binB = bd + (bd > W / 2 ? -1 : 1) * 2.4;
+  if (!mc || (aK > 2.36 && binB > .45 && binB < W - .45))
+    fx('bin', 0.75, binB, 'b', 0.7, { single: true });
 
   // ---- tables: a grid over the floor, the way from the door to the counter kept clear ----
-  const a0 = 1.7, a1 = aC - 2.3;
+  const a0 = shallow ? 1.16 : 1.7, a1 = aC - (shallow ? 1.2 : 2.3);
+  const start = narrow ? .87 : 1.5;
+  const rowStep = mc ? Math.max(2.35, (a1-a0)/6) : 2.35;
+  const tableStep = narrow ? Math.max(2.1,W-2*start) : mc ? Math.max(2.6,(W-2*start)/10) : 2.6;
   let ti = 0;
-  for (let a = a0; a <= a1 + 0.01; a += 2.35) for (let b = 1.5; b <= W - 1.5 + 0.01; b += 2.6) {
-    if (Math.abs(b - bd) < 2.0) continue;                              // the way in
+  for (let a = a0; a <= a1 + 0.01; a += rowStep) for (let b = start; b <= W - start + 0.01; b += tableStep) {
+    if (shallow && Math.abs(b - cb) < cLen / 2 + 2.5) continue;
+    if (Math.abs(b - bd) < (narrow ? 1.48 : 2.0)) continue;                              // the way in
     if (a < aK + 1.9 && Math.abs(b - bd) < 5.4 && nK) continue;        // the kiosks' floor
     fx('table4', a, b, 'b', 1.2, { single: true });
     for (const [da, db] of [[-0.72, -0.3], [-0.72, 0.3], [0.72, -0.3], [0.72, 0.3]]) {

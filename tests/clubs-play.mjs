@@ -1,5 +1,5 @@
 // Local Chrome regression. Set PLAYWRIGHT_MODULE to the path to playwright-core/index.mjs.
-import { CLUBS } from '../js/clubs/plan.js';
+import { CLUBS, MARKS } from '../js/clubs/plan.js';
 import { createServer } from 'vite';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -80,7 +80,7 @@ try {
         return map.markers.filter(m=>m.kind==='club').map(m=>m.label);
       });
       console.log('club markers',names);
-      assert.deepEqual(names,CLUBS.map(c=>c.label));
+      assert.deepEqual(names,MARKS.map(c=>c.label));
       await shot('map');
       await p.keyboard.press('m');
       await p.waitForFunction(()=>!A.worldMap.open);

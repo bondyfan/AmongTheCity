@@ -28,6 +28,7 @@ import { positionCarrier, readStorePose } from './peers.js';
 import { Cart, Bag, Order } from './cart.js';
 import { StorePanel } from './panels.js';
 import { isOpen, hoursText } from './chains.js';
+import { embeddedRoom, embeddedSite } from './mcdonalds/embedded.js';
 import { tenantPanel } from './tenant.js';
 import { buildLotPaint } from './lotpaint.js';
 import { watchDisplay } from './showlayout.js';
@@ -110,6 +111,18 @@ export class StoreWorld {
     this.scene.add(this.carry);
   }
 
+  restaurantSite(f, plan) {
+    return this.enabled && INTERIORS.fast ? embeddedSite(f, plan) : null;
+  }
+  furnishRestaurant(model) {
+    if (model.detachStore || model.damaged || !this.enabled) return;
+    const rec = embeddedRoom(model);
+    this.recs.set(rec.f._id, rec);
+    this.list.push(rec);
+    model.detachStore = () => this._drop(rec);
+    this._furnish(rec);
+  }
+
   // ---- streaming ---------------------------------------------------------
   _scan(x, z) {
     const idx = this.world.city.chunkIndex, terrain = this.world.terrain;
@@ -135,7 +148,7 @@ export class StoreWorld {
     }
     for (const rec of [...this.list]) {
       rec.dist = bbDist(rec.bb, x, z);
-      if (!seen.has(rec.f._id) && (rec.dist > SEE + 60 || !this.enabled)) this._drop(rec);
+      if (!rec.embedded && !seen.has(rec.f._id) && (rec.dist > SEE + 60 || !this.enabled)) this._drop(rec);
     }
     // the fittings of whatever is near, one store a scan (a build is a few milliseconds)
     let built = false;
@@ -172,7 +185,8 @@ export class StoreWorld {
     const def = INTERIORS[rec.chain.kind];
     if (!def) return;
     const layout = def.layout(rec.site, rec);
-    const fit = buildFixtures(rec.site, layout, rec.fx.group);
+    const fit = buildFixtures(rec.site, layout, rec.fx.group, rec.fx.lighting);
+    rec.fx.lighting.furnish(fit.colliders);
     const d = this._shopDeps();
     const shop = new def.Shop(rec, layout, d);
     const crowds = _crowds.map((make) => make(rec, layout, d)).filter(Boolean);
@@ -184,10 +198,12 @@ export class StoreWorld {
     rec.full.shop.dispose();
     for (const c of rec.full.crowds) c.dispose();
     rec.full.fit.dispose();
+    rec.fx.lighting.furnish();
     rec.full = null;
   }
   _drop(rec) {
     this._strip(rec);
+    if (rec.embedded) rec.embedded.detachStore = null;
     rec.fx.dispose();
     if (rec.paint) { rec.paint.removeFromParent(); rec.paint.geometry.dispose(); }
     this.recs.delete(rec.f._id);
@@ -201,7 +217,7 @@ export class StoreWorld {
     for (const rec of this.list) {
       const b = rec.bb;
       if (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) continue;
-      if (inRing(rec.f.o, x, z)) return rec;
+      if (inRing(rec.f.o, x, z) && !rec.site.holes?.some(ring => inRing(ring, x, z))) return rec;
     }
     return null;
   }
@@ -223,13 +239,14 @@ export class StoreWorld {
     const px = p.pos.x, pz = p.pos.z;
     let here = null, hint = '', dealerNear = null;
     for (const rec of this.list) {
+      if (rec.embedded) rec.fx.group.visible = !rec.embedded.roomsHidden;
       if (rec.dist > NEAR + 60) continue;
       rec.dist = bbDist(rec.bb, env.x, env.z);
       const open = isOpen(rec.chain, hour);
       if (open !== rec.open) {
         // shut for the night: the room keeps a quarter of its light
         rec.open = open;
-        for (const m of Object.values(rec.fx.mats)) m.userData.closed = !open;
+        rec.fx.lighting.setOpen(open);
         fxNight(env.nightK ?? 0, true);
       }
       // ---- the sliding door ----
@@ -244,15 +261,16 @@ export class StoreWorld {
         if ((r.x-rec.doorX)**2+(r.z-rec.doorZ)**2 < range**2) { want=1;break; }
       }
       if (!want && open && rec.full) for (const c of rec.full.crowds) if (c.atDoor?.()) { want = 1; break; }
-      if (Math.abs(want - rec.doorK) > 0.001) {
+      if (!rec.embedded && Math.abs(want - rec.doorK) > 0.001) {
         rec.doorK += (want - rec.doorK) * Math.min(1, dt * 5);
         rec.fx.setDoor(rec.doorK);
       }
       if (!open && env.onFoot && dd < 3.5) hint = 'Zavřeno · otevřeno ' + hoursText(rec.chain);
       if (rec.full) {
-        const inside = env.onFoot && inRing(rec.f.o, px, pz);
+        const inside = env.onFoot && inRing(rec.f.o, px, pz) && !rec.site.holes?.some(ring => inRing(ring, px, pz));
         for (const c of rec.full.crowds) c.update(dt, { px, pz, inside, hour, open, env });
         rec.full.shop.update(dt, px, pz, inside, env);
+        rec.full.fit.updateOrder?.(this.order,this.d.time());
         // (a driver is "at" a restaurant from its order post, which stands well off the walls)
         if (rec.dist < (env.onFoot ? 14 : 30) && (!here || rec.dist < here.dist)) here = rec;
       }
@@ -308,6 +326,7 @@ export class StoreWorld {
   /** The apron before a door: the ramp the mesh draws (js/stores/site.js apronOf). */
   _apron(x, z, maxY, kind) {
     for (const r of this.list) {
+      if (r.embedded) continue;
       const dx = x - r.doorX, dz = z - r.doorZ;
       if (dx * dx + dz * dz > 400 || (kind && r.chain.kind !== kind)) continue;
       const s = r.site, terrain = this.world.terrain;
@@ -356,7 +375,7 @@ export class StoreWorld {
       const b = rec.bb;
       if (pos.x < b.minX - 2 || pos.x > b.maxX + 2 || pos.z < b.minZ - 2 || pos.z > b.maxZ + 2) continue;
       const lv = opts?.aboveY ?? opts?.y;
-      if (lv !== undefined && lv > rec.base + 2.6) continue;        // on the roof
+      if (lv !== undefined && lv > rec.base + Math.max(2.6, rec.site.floor + 1.3)) continue;        // on the roof
       const site = rec.site;
       let [u, v] = site.local(pos.x, pos.z), moved = false;
       if (rec.doorK < 0.5) {

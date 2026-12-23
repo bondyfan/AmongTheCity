@@ -30,6 +30,7 @@ import { BLIND } from './home-glass.js';
 // module boundary. That is also what makes a blown-out wall walkable for free —
 // the hole is not special-cased anywhere, the panels that were there are gone.
 
+import { buildingLighting } from './indoor-light/building.js';
 import { plumeTexture } from './blast-fx.js';
 import { cutRoof, tornEdges } from './breach.js';
 import { releasePanels, shedRoof, stepCollapse } from './collapse.js';
@@ -612,9 +613,10 @@ facadeFxApi.merge = (on = true) => {
 
 // The fields one set of a model's meshes lives in (see BuildingModel._meshSet).
 const MESH_FIELDS = ['_solid', '_glass', '_lit', '_homeAttr', '_sign', '_words', '_wordIdx', '_wCursor',
-  '_shell', '_uvRect'];
+  '_shell', '_uvRect', '_roomLighting'];
 /** Take a set of meshes off its group and free them. */
 function disposeSet(S) {
+  S._roomLighting?.dispose();
   for (const m of [S._solid, S._glass, S._shell, S._sign, ...(S._words ?? [])]) {
     if (!m) continue;
     m.parent?.remove(m);
@@ -852,6 +854,7 @@ export class BuildingModel {
       S._shell.geometry = unitBox().clone();   // per-model, it carries aUvRect
       S._shell.geometry.setAttribute('aUvRect', S._uvRect);
     }
+    if (this.interiorBuilt || more) S._roomLighting = buildingLighting(S, this.plan);
     return S;
   }
 
@@ -908,6 +911,7 @@ export class BuildingModel {
     this._dirty = false;
     this._ver++;                         // see ensureInteriorGen
     const cur = { iS: 0, iG: 0, iF: 0, iB: 0 };
+    this._roomLighting?.clear();
     if (this._wCursor) this._wCursor.fill(0);
     for (const p of this.pieces) if (!p.dead) this._fill(this, p, cur);
     this._finish(this, cur);
@@ -915,6 +919,7 @@ export class BuildingModel {
 
   /** One surviving piece into the set `S` (the model's own, or one being made). */
   _fill(S, p, cur) {
+    S._roomLighting?.paint(p);
     // Visual children follow the host through partial damage and unload.
     if(p.dress) for(const d of p.dress) this._fill(S,d,cur);
     _v.set(p.x, p.y, p.z);
@@ -933,6 +938,7 @@ export class BuildingModel {
     if (p.uv) {
       if (S._shell) {
         const i = cur.iF++;
+        if (!S._solid) S._roomLighting?.stamp(i, p);
         S._shell.setMatrixAt(i, _m4); S._shell.setColorAt(i, _c);
         S._uvRect.setXYZW(i, p.uv[0], p.uv[1], p.uv[2], p.uv[3]);
       }
@@ -956,9 +962,11 @@ export class BuildingModel {
       else if (S._sign) { const i = cur.iB++; S._sign.setMatrixAt(i, _m4); S._sign.setColorAt(i, _c); }
     } else if (S._solid) {
       const i = cur.iS++;
+      S._roomLighting?.stamp(i, p);
       S._solid.setMatrixAt(i, _m4); S._solid.setColorAt(i, _c);
     } else if (S._shell) {
       const i = cur.iF++;
+      S._roomLighting?.stamp(i, p);
       _c.r *= PIN_INV[0]; _c.g *= PIN_INV[1]; _c.b *= PIN_INV[2];
       S._shell.setMatrixAt(i, _m4); S._shell.setColorAt(i, _c);
       S._uvRect.setXYZW(i, BOUNCE_RECT, BOUNCE_RECT, BOUNCE_RECT, BOUNCE_RECT);
@@ -978,6 +986,7 @@ export class BuildingModel {
       S._words[i].count = S._wCursor[i];
       S._words[i].instanceMatrix.needsUpdate = true;
     }
+    S._roomLighting?.refresh();
     if (S._uvRect) S._uvRect.needsUpdate = true;
     if (S._lit) S._lit.needsUpdate = true;
     if (S._homeAttr) S._homeAttr.needsUpdate = true;
@@ -1326,6 +1335,7 @@ export class BuildingModel {
     this.addShell();
     this.showRooms(true);
     this.damaged = true;
+    this.detachStore?.();
     this.hits++;
     const outer = r * 1.62;
     const touched = new Set();
@@ -1520,6 +1530,7 @@ export class BuildingModel {
 
   dispose() {
     if (this.hasCracks) for (const b of this.pieces) clearCracks(b);
+    this.detachStore?.();
     this.arcade?.dispose();
     this.house?.dispose();
     _models.delete(this);

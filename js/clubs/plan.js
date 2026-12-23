@@ -1,3 +1,5 @@
+import { dance } from './palette.js';
+import { DOOR, notch } from './duplex/plan.js';
 // The local +v axis points through the street door. +u runs along the facade.
 // Anchors lie on the surveyed front edges of the two CZ footprints in 0_-1.
 function site(label, x, z, angle, drop, width, end, gate, stage) {
@@ -10,6 +12,7 @@ function site(label, x, z, angle, drop, width, end, gate, stage) {
 }
 
 export const BAR = site('Prostě Bar',1173.85,-524.51,Math.atan2(3.4,8.4),4.86,7.5,26,15,24.5);
+BAR.palette=dance;
 // The narrow end of the long wing faces the junction on Ke Koupališti.
 export const DOG = site('Žlutý pes',1368.15,-1975.35,Math.atan2(2.55,-35),0,3.55,20.8,4,17.4);
 export const approachLength = p => p === BAR ? 2.4 : 7;
@@ -17,7 +20,11 @@ export const approachLength = p => p === BAR ? 2.4 : 7;
 // The street apron meets the raised floor over its whole seven-metre run.
 export const threshold = p => p === BAR ? .09 : .46;
 export const CLUBS = [BAR,DOG];
+// The roof has its own stacked floor solver. CLUBS contains the single
+// storey rooms handled by layout() below.
+export const DUPLEX=site('DupleX Praha',-95255.42,-5639.52,Math.atan2(7.1,-7),0,20,39,12,28);
 export const MARKS = CLUBS.map(p=>({...p.at(0,-1),kind:'club',label:p.label}));
+MARKS.push({...DUPLEX.at(DOOR,-1),kind:'club',label:DUPLEX.label});
 export const STAIR = {start:.72,end:7.44,count:27,half:1.28};
 export const clamp = x => Math.max(0,Math.min(1,x));
 export function rise(p,v) {
@@ -27,6 +34,7 @@ export function rise(p,v) {
 // Leave the other ground-floor businesses and the rest of the block to the
 // street generator. Recess just the stair bay, capped by our own bay above.
 export function clubFootprint(f) {
+  if(f.n==='Desirred')return notch(f);
   const a=f.o?.[0];
   if (!a) return;
   if (f.n==='Žlutý pes' && Math.hypot(a[0]-1346.3,a[1]+2007.6)<.2) {
@@ -47,7 +55,7 @@ export function clubFootprint(f) {
 // are centre, size, bottom and height, relative to the dance floor.
 export function layout(p) {
   const bar=p===BAR, H=bar?3.16:4.65, start=bar?STAIR.end:0;
-  const blocks=[], bars=[], seats=[];
+  const blocks=[], bars=[], seats=[], lamps=[];
   function box(u,v,w,d,y,h,kind) {
     const b={u,v,w,d,y,h,kind};
     blocks.push(b);
@@ -77,6 +85,7 @@ export function layout(p) {
     box(u-sign*.53,v,2.02,2.74,0,1.06,'seat');
   }
   if(bar) {
+    for(const u of [-2.32,2.32])for(const v of [9.5,12.7])lamps.push({u,v,w:.2,d:.2});
     counter(1,11.2,5.5);
     counter(-1,20.45,5.7);
     booth(-1,9.42); booth(-1,12.65);
@@ -88,7 +97,7 @@ export function layout(p) {
     counter(1,8.1,5.55);
     booth(-1,6.23); booth(-1,9.46);
   }
-  return {blocks,bars,seats,H,start};
+  return {blocks,bars,seats,lamps,H,start};
 }
 
 export function contains(p,u,v) {

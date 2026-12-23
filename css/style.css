@@ -941,6 +941,22 @@ html, body { overscroll-behavior: none; touch-action: none; }
   border-radius: 10px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12);
 }
 .atc-pn-row.active { border-color: #ffb454; background: rgba(255,180,84,0.08); }
+.atc-pn.mc-menu { color: #1c2721; background: #f5f4f1; border-color: #00563e; }
+.mc-menu .atc-pn-head { background: #00563e; color: white; border-radius: 13px 13px 0 0; border-bottom: 4px solid #ffbc0d; }
+.mc-menu .mc-logo { vertical-align: middle; width: 31px; margin-right: 10px; }
+.mc-menu .atc-pn-head .atc-pn-sub { color: #fff; }
+.mc-menu .atc-pn-row { background: white; border-color: #dedfdc; }
+.mc-menu .atc-pn-note { font-weight: 700; color: #00563e; }
+.mc-menu .atc-pn-row .pr-pay.cost { color: #00563e; }
+.mc-menu .atc-pn-row .pr-line { color: #56605a; }
+.mc-menu .atc-btn { background: #ffbc0d; color: #161a17; }
+.mc-menu .atc-pn-row .pr-icon.mc-photo { width: 58px; height: 58px; }
+.atc-phone .mc-menu .atc-pn-row .pr-icon.mc-photo { width: 38px; height: 38px; }
+@media (max-width: 450px) {
+  .mc-menu .atc-pn-row { flex-wrap: wrap; gap: 7px; }
+  .mc-menu .pr-main { min-width: 105px; }
+  .mc-menu .pr-side { margin-left: auto; }
+}
 .atc-pn-row .pr-icon { font-size: 22px; flex: none; width: 28px; text-align: center; }
 .atc-pn-row .pr-main { flex: 1; min-width: 0; }
 .atc-pn-row .pr-title { font-weight: 700; font-size: 14.5px; }

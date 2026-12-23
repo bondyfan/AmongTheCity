@@ -21,7 +21,14 @@ const A_TILL0 = 2.9, A_TILL1 = 6.7, A_AISLE0 = 9.5;
 
 /** The room and its two axes: (a, b) to the world and back. */
 export function roomOf(site) {
-  const r = shopRect(site, 0.45);
+  const r = { ...shopRect(site, 0.45) };
+  // Stay on the street side of any inner courtyard of a host building.
+  for (const hole of site.holes ?? []) {
+    const points = hole.map(p => site.local(...p));
+    if (points.every(([u]) => u < r.u0) || points.every(([u]) => u > r.u1)) continue;
+    const back = Math.min(...points.map(p => p[1]));
+    if (back < r.v1) r.v0 = Math.max(r.v0, ...points.map(p => p[1] + .45));
+  }
   const W = r.u1 - r.u0, D = r.v1 - r.v0;
   const at = (a, b) => site.world(r.u0 + b, r.v1 - a);
   const from = (x, z) => { const [u, v] = site.local(x, z); return [r.v1 - v, u - r.u0]; };

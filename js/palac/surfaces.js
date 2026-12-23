@@ -35,7 +35,7 @@ vec3 sheen(vec2 p,vec3 r,float y,float fleck) {
   }
   // No second view on low. Intersect the reflected ray with the soffit,
   // fitting map and roof in plan space.
-  vec2 q=p+r.xy*(4.7/r.z);
+  vec2 q=indoorReflection(p,r.xy,r.z,4.7);
   float e=ledge(q)*ringPower(q,y/storey);
   vec2 sky=p+r.xy*((3.*storey-y)/r.z)-centre;
   float dome=1.-smoothstep(7.7,8.2,length(sky));
@@ -54,13 +54,13 @@ vec4 finish(vec4 base,vec3 pos,vec3 n,vec3 eye,vec3 r){
   vec2 gap=1.-smoothstep(vec2(.001),.006+aa,edge);
   float joint=max(gap.x,gap.y)*(1.-smoothstep(.025,.16,max(aa.x,aa.y)));
   vec2 seed=floor(q);
-  float tile=noise(seed);
-  float mottling=grain(p*2.7+tile*8.);
-  float fleck=grain(p*15.+mottling);
+  float tile=indoorHash(seed);
+  float mottling=indoorGrain(p*2.7+tile*8.);
+  float fleck=indoorGrain(p*15.+mottling);
   float vein=abs(sin(p.x*.9-p.y*1.6+tile*6.+mottling*3.+fleck*.64));
   float mineral=.89+.09*tile+.116*(mottling-.5)+.086*fleck-.082*exp(-vein*12.);
   vec3 slab=base.rgb*mineral;
-  float occlusion=(1.-.84*light.r)*(1.-.91*light.a);
+  float occlusion=indoorContact(light);
   float pool=ring(p,radius+1.3,2.1)*ringPower(p,level);
   vec3 illumination=vec3(.151,.118,.098)+day*(.076+vec3(.19,.168,.146)*light.b);
   illumination+=amber*(.34*light.g+.145*pool);
@@ -96,7 +96,7 @@ vec4 finish(vec4 base,vec3 pos,vec3 n,vec3 eye,vec3 r){
   if(coating>.5&&coating<1.5){
     float angle=atan(delta.y,delta.x);
     vec2 uv=vec2(d*43.,angle*16.);
-    float wood=grain(uv)+.42*grain(uv*2.7)+.09*sin(d*212.+grain(uv)*5.);
+    float wood=indoorGrain(uv)+.42*indoorGrain(uv*2.7)+.09*sin(d*212.+indoorGrain(uv)*5.);
     float t=abs(fract(angle*5.09296+.5)-.5);
     float spot=exp(-sq((d-radius-1.35)*2.8)-sq((t-.25)*6.))*light.g;
     float led=(ring(p,radius+.26,.71)+ring(p,radius+2.23,.56))*circuit;
@@ -107,7 +107,7 @@ vec4 finish(vec4 base,vec3 pos,vec3 n,vec3 eye,vec3 r){
     // coordinates keep the brushed grain attached as the view rotates.
     vec2 axis=vec2(-.894427,.447214);
     float t=dot(delta,axis);
-    float brush=grain(vec2(t*4.,(dot(p,axis.yx*vec2(-1.,1.))+.38*pos.z)*128.));
+    float brush=indoorGrain(vec2(t*4.,(dot(p,axis.yx*vec2(-1.,1.))+.38*pos.z)*128.));
     float l=t+dot(r.xy,axis)*4.;
     float spec=pow(max(0.,cos(l*1.72)),6.)+.51*pow(max(0.,sin(l*2.71)),18.);
     float gloss=.113+.33*rim+.55*spec+.29*sq(r.z)+.38*ring(p+r.xy*6.,radius,1.36);
@@ -125,7 +125,7 @@ vec4 finish(vec4 base,vec3 pos,vec3 n,vec3 eye,vec3 r){
     if(h<.13)rgb*=vec3(.31,.28,.25);
     return vec4(rgb*contact,1.);
   }
-  if(coating>4.5&&coating<5.5)c*=.75+.43*grain(vec2((p.x+p.y)*61.,h*3.));
+  if(coating>4.5&&coating<5.5)c*=.75+.43*indoorGrain(vec2((p.x+p.y)*61.,h*3.));
   if(coating>5.5){
     float ridge=abs(fract((p.x+p.y)*84.)-.5);
     return vec4(c*(.47+.35*n.z+.41*rim+.12*ridge)+.045*rim,1.);

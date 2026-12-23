@@ -118,10 +118,11 @@ export function dressFast(kit, F, site, ctx, f = ctx?.f) {
   // ---- the fin: a tall slab beside the door carrying the sign ----
   const s = sp.side, fu0 = s > 0 ? w / 2 + 1.0 : -(w / 2 + 2.3), fu1 = fu0 + 1.3;
   if (fu0 > site.uL + 0.2 && fu1 < site.uR - 0.2) {
+    const finH = Math.max(A.finH, site.hF + .5);
     kit.set(A.fin, A.finKind ?? K.metal);
-    F.box(fu0, fu1, -0.1, 0.55, -0.3, A.finH);
+    F.box(fu0, fu1, -0.1, 0.55, -0.3, finH);
     const [x, z] = site.dw((fu0 + fu1) / 2, 0.57);
-    signQuad(ctx?.marks, signBrand(chain, 'sq'), x, z, kit.ground + A.finH - 0.85, 1.1, 1.1, site.nx, site.nz);
+    signQuad(ctx?.marks, signBrand(chain, 'sq'), x, z, kit.ground + finH - 0.85, 1.1, 1.1, site.nx, site.nz);
   }
   // KFC's red stripes down the front wall, either side of the glass
   if (A.stripes) {

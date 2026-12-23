@@ -16,6 +16,7 @@ import { marketPlan, fastPlan, at, visit, slotCount, slotsOut, tillsOpen } from 
 import { carrierMesh } from './props.js';
 import { archetypeAt } from '../people.js';
 import { hashK } from './site.js';
+import { crewCap } from './mcdonalds/uniform.js';
 import { PLAYER_SCALE } from '../config.js';
 
 const DROP = 0.425;                    // hips down onto a chair (js/prologue-seat.js)
@@ -43,7 +44,13 @@ class Crowd {
     return p;
   }
   _body(seed, prop, slot) {
-    const c = this.d.makeCitizen({ archetype: archetypeAt(hashK(seed, 11)).key, seed: seed >>> 0, prop });
+    const mc = this.rec.chain?.id === 'mcdonalds';
+    const crew = mc && slot.startsWith('s') ? {
+      indoors:true, avatar:['m07','f13','m11','f15','m12'][Number(slot.slice(1))%5],
+      jacket:0x303636, pants:0x1b2020, style:{top:'tee',hat:'cap'},
+    } : mc ? {indoors:true} : null;
+    const c = this.d.makeCitizen({ ...crew, archetype: archetypeAt(hashK(seed, 11)).key, seed: seed >>> 0, prop });
+    if (crew?.avatar && c.parts?.headS) c.cap = crewCap(c);
     c.group.scale.setScalar(PLAYER_SCALE);
     this.d.scene.add(c.group);
     venueActor(this.d.scene,c,this.rec.base+this.rec.site.floor+.03,this.d.world,
@@ -52,6 +59,7 @@ class Crowd {
   }
   _place(c, a, b, y, h) {
     const [x, z] = this.layout.room.at(a, b);
+    if (c.cap) c.cap.visible = !c.parts.cluster.userData.far;
     c.group.position.set(x, y, z);
     c.group.rotation.y = h;
     return [x, z];
@@ -85,7 +93,8 @@ class Crowd {
       if (this.fast) {
         const st = s.st;
         // the kitchen hands walk between the grill and the pass; the counter staff stand
-        const sway = st.role === 'kitchen' ? Math.sin(now * 0.35 + s.i * 2) * 1.2 : 0;
+        const radius = st.travel ?? 1.2;
+        const sway = st.role === 'kitchen' ? Math.sin(now * 0.35 + s.i * 2) * radius : 0;
         this._place(c, st.a, st.b + sway, floor, this._h(-1, 0));
         if (st.role === 'kitchen' && Math.abs(Math.cos(now * 0.35 + s.i * 2)) > 0.25) {
           s.walkT = (s.walkT ?? 0) + Math.abs(Math.cos(now * 0.35 + s.i * 2)) * 0.42 * dt * 1.6;

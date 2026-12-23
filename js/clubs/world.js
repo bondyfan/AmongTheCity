@@ -7,6 +7,7 @@ import { ClubSound } from './audio.js';
 import { interior } from './decor.js';
 import { exterior } from './street.js';
 import { crowd } from './crowd.js';
+import { Duplex } from './duplex/world.js';
 
 function roomGroup(parent,p,base) {
   const root=new T.Group();
@@ -38,6 +39,7 @@ export class MusicClubs {
     this.sites=CLUBS.map(site);
     this.sound=new ClubSound();
     this.clock={value:new T.Vector2()};
+    this.duplex=new Duplex(scene,world,this.clock);
     const span={u0:-1.33,u1:1.33,v0:.1,v1:7.65};
     // Same rotated cutout as the station staircases. It clips every ground
     // batch, including orthophotos, through the existing fragment shader.
@@ -49,7 +51,7 @@ export class MusicClubs {
   }
 
   update(x,z) {
-    this.near=null;
+    this.near=this.duplex.update(x,z)?this.duplex:null;
     for(const s of this.sites) {
       const {p,plan}=s;
       const d=Math.hypot(x-p.x,z-p.z);
@@ -85,8 +87,10 @@ export class MusicClubs {
   }
 
   inside(x,z,y) { return this.near?.inside(x,z,y) ?? false; }
+  use(player) { return this.near===this.duplex && this.duplex.use(player); }
   hint({pos,y}) {
     const s=this.near;
+    if(s===this.duplex)return s.hint({pos,y});
     if(!s?.inside(pos.x,pos.z,y)) return null;
     const rx=this.sound.rx;
     const text=rx.status==='blocked'?'Kliknutím zapneš zvuk':
@@ -97,6 +101,7 @@ export class MusicClubs {
   floor(x,z,maxY) {
     const s=this.near;
     if(!s) return;
+    if(s===this.duplex)return s.floor(x,z,maxY);
     const {p,base}=s, {u,v}=p.local(x,z), top=base+p.drop;
     const feet=maxY-INTERIOR.stepUp;
     if(v<0 && v>=-s.apron && Math.abs(u)<1.39 && Math.abs(feet-top)<1.55)
@@ -104,11 +109,12 @@ export class MusicClubs {
     if(s.inside(x,z,feet)) return base+rise(p,v);
   }
   stairs(x,z,y) {
+    if(this.near===this.duplex)return this.duplex.stairs(x,z,y);
     if(this.near?.p!==BAR || !this.inside(x,z,y)) return false;
     return BAR.local(x,z).v<STAIR.end+.4;
   }
   look({pos,y},yaw,pitch) {
-    if(!this.stairs(pos.x,pos.z,y)) return pitch;
+    if(this.near===this.duplex||!this.stairs(pos.x,pos.z,y)) return pitch;
     const {v}=BAR.local(pos.x,pos.z);
     // Let the view follow the slope when walking straight in either direction.
     // Yield to a deliberate look up/down and leave the saved pitch untouched.
@@ -122,6 +128,7 @@ export class MusicClubs {
   collide(pos,r,opts) {
     const s=this.near;
     if(!s || !Number.isFinite(opts.aboveY)) return null;
+    if(s===this.duplex)return s.collide(pos,r,opts);
     const {p,base,plan}=s;
     const q=p.local(pos.x,pos.z);
     const y=opts.aboveY-.3;
@@ -135,6 +142,7 @@ export class MusicClubs {
   roomSound(x,y,z) {
     const s=this.near;
     if(!s?.inside(x,z,y)) return null;
+    if(s.terrace?.(x,z,y))return null;
     const {u,v}=s.p.local(x,z);
     return {...envelope(s.p,u,v),club:true,inside:(a,b,c)=>s.inside(a,c,b??s.base)};
   }
@@ -143,6 +151,7 @@ export class MusicClubs {
     if(!s && !this.sound.place) return;
     const pulse=this.sound.update(s,player,dir,enabled,car,dt);
     if(!s) return;
+    if(s===this.duplex)return s.animate(worldT(),dt,player,pulse);
     const {p,room,plan}=s;
     const {x,z}=player.pos;
     const q=p.local(x,z);

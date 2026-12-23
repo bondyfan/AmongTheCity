@@ -1209,6 +1209,7 @@ function furnish(out, plan, floor, room, fi) {
       break;
     }
     case 'diner': {
+      if (fi === 0 && plan.storeFittings) break;
       if (fi === 0 && isTamTam(plan)) break; // Bamboo seating in the landmark batch.
       // counter across the back, self-order kiosks by the door, tables in rows
       prop(out, plan, room, fy, 'counter', 0.5, 0.9, 0, seed + 700, Math.min(2.4, w / 4));

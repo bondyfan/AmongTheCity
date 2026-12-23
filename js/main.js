@@ -817,7 +817,8 @@ function updateCamera(dt) {
   if (drag.x || drag.y) _lastLookT = performance.now() * 0.001;
   const home = world.interiors?.visit;
   const travelling = player.bike || waterPlay?.active || trains?.riding;
-  const eyeOnFoot = canUseFootView() && footView.update(!travelling && indoorSpace(world, player));
+  const venue = world.clubs?.duplex;
+  const eyeOnFoot = canUseFootView() && !venue?.dancing && (!!venue?.ride || footView.update(!travelling && indoorSpace(world, player)));
   if (!eyeOnFoot) travelView.reset();
   if (footCombat?.armed && handsFree()) {
     const arms=footCombat.arms;
@@ -1038,7 +1039,8 @@ function updateCamera(dt) {
   const inTerminal = !flying && !game.car && !!world.airport?.covered(tx, tz);
   const parking = !flying && world.interiors?.palac?.garageView(tx,tz,game.car?.y ?? player.y);
   const indoors = parking || enclosed || inShop || inTerminal || (!flying && !game.car && (!!world.interiors?.modelAt(tx, tz) || !!world.stationPassages?.covered(tx, tz)));
-  if (indoors) dist = Math.min(dist, parking && game.car ? 6.4 : enclosed ? 0.85 : 3.4);
+  if (venue?.dancing) dist = venue.danceView(player, camYaw);
+  else if (indoors) dist = Math.min(dist, parking && game.car ? 6.4 : enclosed ? 0.85 : 3.4);
   const flat = Math.cos(pitch) * dist;
   let px = tx + Math.sin(camYaw) * flat;
   let pz = tz + Math.cos(camYaw) * flat;
@@ -1686,6 +1688,7 @@ input.onKey('KeyE', () => {
   }
   // a counter, the gate, seat 14A, getting up (js/flight.js)
   if (!game.car && !player.inCar && flightNow()?.use()) return;
+  if (!game.car && !player.inCar && !game.heli && !game.jet && world.clubs?.use(player)) return;
   // The upstairs shop and street vehicles share the cellar's map coordinates.
   if (!game.car && !player.inCar && world.clubs?.inside(player.pos.x,player.pos.z,player.y)) return;
   // a shelf, a till, a kiosk, a seat: whatever the store the player is in offers
@@ -4721,7 +4724,7 @@ function stepGame(dt) {
     if (!world.interiors?.palac?.salon.visit?.pose(dt) && !world.stores?.posePlayer(dt, player) && !world.interiors?.epee?.pose(dt, player)) {
       walkingFrame = true;
       if (antiStrike?.open) player.speed = 0;
-      else player.update(dt, { input, camYaw, world });
+      else if (!world.clubs?.duplex.carry(dt,player)) player.update(dt, { input, camYaw, world });
       if (!fistsTaken() && waterPlay.walkIn()) walkingFrame = false;
     }
   }

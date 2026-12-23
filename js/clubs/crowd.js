@@ -1,3 +1,4 @@
+import { palette } from './palette.js';
 import { castShadows } from './hall.js';
 import { makeCitizen } from '../citizen.js';
 import { PLAYER_SCALE } from '../config.js';
@@ -57,20 +58,14 @@ function dress(g,i,bar) {
   // Keep the high resolution wardrobe texture, but give each person the
   // coloured stage wash, including when daytime sunlight is above the cellar.
   const source=mesh.material, mat=mesh.material=source.clone();
-  mat.customProgramCacheKey=()=> 'dance-floor-'+source.type+(bar?'':'-dog');
+  mat.customProgramCacheKey=()=> 'dance-floor-'+source.type;
   mat.onBeforeCompile=shader=>{
     shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
       float edge = 1.0 - clamp(dot(normal,normalize(vViewPosition)),0.0,1.0);
       vec3 wash = totalEmissiveRadiance;
-      ${bar?`
-      outgoingLight = min(outgoingLight*.38, diffuseColor.rgb*.52)
-        + diffuseColor.rgb*wash*(.5+.25*normal.y+.38*normal.x)
-        + wash*edge*edge*.18;
-      `:`
       outgoingLight = min(outgoingLight*.081, diffuseColor.rgb*.068)
         + diffuseColor.rgb*wash*(.15+.117*normal.y+.07*normal.x)
         + wash*pow(edge,3.)*.126;
-      `}
       #ifdef TONE_MAPPING
         outgoingLight /= max(1., toneMappingExposure*1.22);
       #endif
@@ -79,7 +74,7 @@ function dress(g,i,bar) {
   return {...g,c,source,mat,phase:(seed%913)/913*PI*2,style:i%5,seed};
 }
 
-function dance(j,q,b,style,pulse) {
+export function dance(j,q,b,style,pulse) {
   const half=b*.5+q, beat=b+.43*sin(q), lift=.5+.5*sin(beat), step=sin(half);
   const energy=1+.1*pulse;
   // Weight transfers onto the extended leg as the other heel comes up.
@@ -109,8 +104,9 @@ function dance(j,q,b,style,pulse) {
 }
 
 export function crowd(root,p,plan) {
-  const bar=p===BAR, people=[], queue=guests(p,plan);
-  const shadows=bar?null:castShadows(root,queue.length);
+  const bar=p===BAR, people=[], queue=plan.guests??guests(p,plan);
+  const shadows=castShadows(root,queue.length);
+  const {left,right}=palette(p);
   return {
     people,shadows,
     step(t,beat,pulse,listener) {
@@ -121,11 +117,11 @@ export function crowd(root,p,plan) {
         // The shared contact-shadow pass expects world-space citizens.
         root.parent.add(a.c.group);
       }
-      shadows?.reset();
+      shadows.reset();
       for(const a of people) {
         const {c,phase:q,role,mat}=a, j=c.parts;
         let {u,v,h}=a;
-        if((bar && listener.v<1) || (listener.v<p.gate && v>p.gate &&
+        if((bar && listener.v<1) || (!plan.guests && listener.v<p.gate && v>p.gate &&
             Math.abs(u+(listener.u-u)*(v-p.gate)/(v-listener.v))>2.12)) {
           c.group.visible=false;
           continue;
@@ -172,25 +168,24 @@ export function crowd(root,p,plan) {
           u+=du*k;v+=dv*k;
         }
         c.group.visible=d>.29;
-        if(c.group.visible && role!=='sit' && role!=='dj') shadows?.add(u,v,role==='dance');
+        if(c.group.visible && role!=='sit' && role!=='dj') shadows.add(u,v,role==='dance');
         const {x,z}=p.at(u,v);
         c.group.position.set(x,root.position.y+a.y,z);
         c.group.rotation.y=p.angle+h;
         mat.map=a.source.map;
         const sweep=.5+.5*sin(t*.97+u*.88+v);
-        if(!bar) {
-          if(v<p.gate) mat.emissive.setRGB(.98,.295,.081);
-          else if(v<10 && u>0) mat.emissive.setRGB(1.02,.37,.11+.24*sweep);
-          else {
-            const hot=clamp(.48+.28*u+.31*(sweep-.5)),k=role==='dj'?4.5:1.15+.36*pulse;
-            mat.emissive.setRGB((.067+hot)*k,.049+.12*(1-hot),(.13+.96*(1-hot))*k);
-          }
-        } else if(v<p.gate) mat.emissive.setRGB(1.38,.75,.45);
-        else mat.emissive.setRGB(1.6*sweep+.35,.29+.25*pulse,1.87-1.42*sweep);
+        const byCounter=plan.bars.some(b=>Math.abs(u-b.u)<1.55 && Math.abs(v-b.v)<b.d/2+.1);
+        if(byCounter) mat.emissive.setRGB(1.02,.37,.11+.24*sweep);
+        else if(v<p.gate) mat.emissive.setRGB(.98,.295,.081);
+        else {
+          const hot=clamp(.48+.28*u+.31*(sweep-.5)),k=role==='dj'?4.5:1.15+.36*pulse;
+          mat.emissive.setRGB((.03+left[0]*(1-hot)+right[0]*hot)*k,
+            .035+left[1]*(1-hot)+right[1]*hot,(.04+right[2]*hot+left[2]*(1-hot))*k);
+        }
       }
     },
     dispose() {
-      shadows?.dispose();
+      shadows.dispose();
       for(const {c,mat} of people) { mat.dispose(); c.dispose(); }
       people.length=0;
     },

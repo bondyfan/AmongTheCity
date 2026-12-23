@@ -101,7 +101,7 @@ export class EatShop {
   _menu(drive) {
     const o = this.order, chain = this.rec.chain;
     this.d.panel.menu({
-      title: chain.label.toUpperCase() + (drive ? ' · Z AUTA' : ''),
+      chainId: chain.id, title: chain.label.toUpperCase() + (drive ? ' · Z AUTA' : ''),
       menu: menuOf(chain.id), order: o, have: () => this.d.wallet.money(),
       note: drive ? 'Zaplatíš hned. Jídlo dostaneš u výdejního okénka.' : 'Zaplatíš hned. Až bude číslo na obrazovce, vyzvedni si tác u pultu.',
       onPay: () => {
