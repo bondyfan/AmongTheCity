@@ -1,6 +1,7 @@
 import { WEATHER } from './weather-material.js';
 import { FRONTAGE, reflectionU } from './miru-reflections.js';
 import { COVER, COVER_GLSL } from './street-cover.js';
+import { dealerUniforms, paintGLSL } from './stores/showlight.js';
 // ---- carbodymat.js: one material for the whole car ---------------------------
 // The geometry from carmerge.js carries, per vertex, what each part is made of.
 // This is the one MeshPhysicalMaterial that reads it, so a car is a single draw:
@@ -162,7 +163,7 @@ function build(opt) {
   const glassU = inst ? null : glassUniforms(opt.key ?? '', opt.hex, opt.door ?? null, opt.tint ?? null);
   m.userData.glassU = glassU;
   m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, BODY_U, COVER, reflectionU, { uWeather: WEATHER });
+    Object.assign(sh.uniforms, BODY_U, COVER, reflectionU, dealerUniforms, { uWeather: WEATHER });
     sh.uniforms.uCarSky = U.uCarSky;
     sh.uniforms.uCarNight = U.uCarNight;
     sh.uniforms.uLit = uLit;
@@ -200,6 +201,7 @@ function build(opt) {
         ${decal ? 'uniform sampler2D uDecal;' : ''}
         ${SKY_GLSL}
         ${CITY_GLSL}
+        ${paintGLSL}
         ${DIRT_GLSL}`)
       // cPaint: how much of this fragment is lacquered paint. 1 on the paint,
       // 0 on trim, glass and lamps, and on a decal the clear part of its texel.
@@ -266,6 +268,11 @@ function build(opt) {
             clearcoatRadiance *= coat;
             clearcoatRadiance = clearcoatRadiance * (1.0 - 0.88 * cc)
               + vec3(1.0, 0.72, 0.42) * uCarNight * carWindows(cd) * cc * 0.12;
+            if (dealerGate.w > .0) {
+              vec3 point = cameraPosition - vViewPosition*mat3(viewMatrix);
+              showroomBounce(point,rd,diffuseColor.rgb,1.-material.clearcoatRoughness,
+                step(2.,vPbr.z),uCarNight,radiance,clearcoatRadiance,totalEmissiveRadiance);
+            }
           #endif
         }`)
       // the lamps were toneMapped: false; keep them out of the curve on the
@@ -276,7 +283,7 @@ function build(opt) {
         #endif`);
     lampDirectPatch(sh);
   };
-  m.customProgramCacheKey = () => 'carbody5|' + (inst ? 'i' : 'c') + (decal ? 'd' : '');
+  m.customProgramCacheKey = () => 'carbody6|' + (inst ? 'i' : 'c') + (decal ? 'd' : '');
   return m;
 }
 

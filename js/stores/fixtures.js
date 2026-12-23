@@ -150,7 +150,9 @@ export function buildFixtures(site, layout, group) {
   const { W, D } = layout.room;
   const yL = Math.min(ceilAt(site, r.v0), ceilAt(site, r.v1), 5.2) - 0.3;
   const strips = [];
-  for (let b = 1.6; b < W - 1; b += 3.3) for (let a = 1.5; a < D - 1.2; a += 2.4) strips.push([r.u0 + b, r.v1 - a - 0.9]);
+  if (layout.kind !== 'showroom') {
+    for (let b = 1.6; b < W - 1; b += 3.3) for (let a = 1.5; a < D - 1.2; a += 2.4) strips.push([r.u0 + b, r.v1 - a - 0.9]);
+  }
   if (strips.length) {
     const lm = new THREE.InstancedMesh(new THREE.BoxGeometry(0.2, 0.06, 1.8), GLOW, strips.length);
     strips.forEach(([u, v], i) => lm.setMatrixAt(i, M.makeTranslation(u, yL, v)));
@@ -158,7 +160,7 @@ export function buildFixtures(site, layout, group) {
     group.add(lm); made.push(lm);
   }
   const boards = layout.kind === 'market' ? deptBoards(site, layout, group)
-    : layout.kind === 'showroom' ? showBoards(site,layout,group,yL) : null;
+    : layout.kind === 'showroom' ? showBoards(site,layout,group) : null;
   return {
     colliders, shotBoxes, lightY: yL,
     dispose() {

@@ -31,6 +31,7 @@ import { isOpen, hoursText } from './chains.js';
 import { tenantPanel } from './tenant.js';
 import { buildLotPaint } from './lotpaint.js';
 import { watchDisplay } from './showlayout.js';
+import { dealerFocus } from './showlight.js';
 
 const SEE = 380, NEAR = 130, SCAN_DT = 0.5;
 
@@ -220,7 +221,7 @@ export class StoreWorld {
     if (this._scanT <= 0) { this._scanT = SCAN_DT; this._scan(env.x, env.z); }
     const hour = this.d.hour(), p = env.player;
     const px = p.pos.x, pz = p.pos.z;
-    let here = null, hint = '';
+    let here = null, hint = '', dealerNear = null;
     for (const rec of this.list) {
       if (rec.dist > NEAR + 60) continue;
       rec.dist = bbDist(rec.bb, env.x, env.z);
@@ -234,6 +235,7 @@ export class StoreWorld {
       // ---- the sliding door ----
       const dd = Math.hypot(px - rec.doorX, pz - rec.doorZ);
       const dealer = rec.chain.kind === 'showroom';
+      if (dealer && rec.full && rec.dist < 40 && (!dealerNear || rec.dist < dealerNear.dist)) dealerNear = rec;
       const walkRange = dealer ? 14 : 4.2;
       let want = open && ((env.onFoot && dd < walkRange) || (dealer && env.car && dd < 14)) ? 1 : 0;
       if (!want && open && this.peers?.size) for (const r of this.peers.values()) {
@@ -255,6 +257,7 @@ export class StoreWorld {
         if (rec.dist < (env.onFoot ? 14 : 30) && (!here || rec.dist < here.dist)) here = rec;
       }
     }
+    dealerFocus(dealerNear, dealerNear ? ceilAt(dealerNear.site,0)-.01 : 0);
     this.here = here;
     if (here && (env.onFoot || here.full.shop.driveHint)) hint = here.full.shop.hint(px, pz, env) || hint;
     this._hint = this.sales?.hint() || hint;
@@ -401,5 +404,5 @@ export class StoreWorld {
       },
     });
   }
-  dispose() { this.sales?.dispose(); for (const rec of [...this.list]) this._drop(rec); this._setCarrier(null); }
+  dispose() { dealerFocus(null); this.sales?.dispose(); for (const rec of [...this.list]) this._drop(rec); this._setCarrier(null); }
 }

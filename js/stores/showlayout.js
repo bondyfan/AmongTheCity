@@ -113,7 +113,7 @@ export function showLayout(site) {
     // its card: a slim stand by the front wing, on the side away from the gate
     const sb = b + (s || -side) * (C.wid / 2 + 0.95), sa = Math.max(0.7, a - C.len / 2 + 0.6);
     if (sb > 0.4 && sb < W - 0.4) {
-      fx('stand', sa, sb, 'b', 0.4, { single: true, yaw:0 });
+      fx('stand', sa, sb, 'b', 0.4, { single: true, yaw:0, slot });
       const [x, z] = room.at(sa - 0.55, sb);
       points.push({ kind: 'spec', slot, a: sa - 0.55, b: sb, x, z });
     }
@@ -127,6 +127,17 @@ export function showLayout(site) {
     fx('samples',a,b,'b',4.4,{single:true,yaw:0});
     fx('table4',a-2.65,b,'b',1.2,{single:true});
     for (const d of [-1,1]) fx('chair',a-2.65,b+d*1.03,'b',.4,{single:true,yaw:-d*Math.PI/2});
+  }
+  // Deep dealerships often occupy a whole workshop. Separate a customer
+  // area from that empty expanse, leaving passages on both sides.
+  if (gallery && D >= 18 && bd >= 6 && W-bd >= 6) {
+    fx('lounge',15,bd,'b',6.6,{single:true,yaw:0});
+    for (const side of [-1,1]) {
+      fx('planter',14.3,bd+side*3.35,'b',.52,{single:true,yaw:0});
+      if (bd+side*12.3>1 && bd+side*12.3<W-1) {
+        fx('planter',13.5,bd+side*10.4,'b',.52,{single:true,yaw:0});
+      }
+    }
   }
   // Bring reception into view even on a deep workshop footprint.
   const edges = [0, ...used.sort((p, q) => p - q), W];

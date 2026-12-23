@@ -13,9 +13,11 @@ import * as THREE from 'three';
 import { EXPOSURE_DAY, EXPOSURE_NIGHT } from '../sky.js';
 import { clearCracks } from '../window-damage.js';
 import { DOOR_H, mullions } from './build.js';
+import { showroomSurfaces } from './showlight.js';
 
 const LIT = new Set();          // every material that lights itself, for the night dimmer
 let _night = -1;
+const shopExposure = { value: 1 };
 
 /**
  * A surface under shop lighting: most of its colour is emitted, so it reads
@@ -37,6 +39,7 @@ export function fxNight(k, force = false) {
   if (!force && Math.abs(k - _night) < 0.01) return;
   _night = k;
   const dim = Math.pow(EXPOSURE_DAY / EXPOSURE_NIGHT, k);
+  shopExposure.value = dim;
   for (const m of LIT) m.emissive.setHex(m.userData.hex).multiplyScalar(m.userData.lit * (m.userData.closed ? 0.25 : 1) * dim);
   GLOW.color.setScalar(dim);
 }
@@ -166,7 +169,8 @@ export function buildShellFx(site, base) {
   }
   const glazing=panes.length ? add(quadGeo(panes), glassMaterial(), 3) : null;
   const fast = site.chain.kind === 'fast';
-  const wallMat = litMaterial(fast ? 0xe6dccb : 0xe4e5e2, 0.4);
+  const showroom = site.chain.kind === 'showroom' ? showroomSurfaces(site,ceilAt(site,0)-.01,shopExposure) : null;
+  const wallMat = showroom?.wallMat ?? litMaterial(fast ? 0xe6dccb : 0xe4e5e2, 0.4);
   add(quadGeo(walls), wallMat);
 
   // ---- floor and ceiling over the footprint ----
@@ -190,8 +194,8 @@ export function buildShellFx(site, base) {
     g.computeVertexNormals();
     return g;
   };
-  const floorMat = litMaterial(0xffffff, 0.34, { map: tileTexture(fast) });
-  const ceilMat = litMaterial(site.hF === site.hB ? 0xdfe0dd : 0xcfd3d5, 0.42);
+  const floorMat = showroom?.floorMat ?? litMaterial(0xffffff, 0.34, { map: tileTexture(fast) });
+  const ceilMat = showroom?.ceilMat ?? litMaterial(site.hF === site.hB ? 0xdfe0dd : 0xcfd3d5, 0.42);
   add(lid(() => fl + 0.03, true), floorMat);
   add(lid((v) => ceilAt(site, v) - 0.01, false), ceilMat);
 

@@ -25,6 +25,7 @@ import { PLAYER_SCALE } from '../config.js';
 import { standsIn } from '../parkinglots.js';
 import { fill } from '../fuel.js';
 import { showroomOffer, kc } from '../prices.js';
+import { trackDisplays } from './showlight.js';
 
 const R_CAR = 3.4, R_SPEC = 1.3;
 /** Stands whose car has been taken this session: store key and slot. */
@@ -144,6 +145,7 @@ export class ShowShop extends DisplayCars {
   }
 
   update(dt, x, z, inside, env) {
+    trackDisplays(this.rec,this.cars);
     const open = isOpen(this.rec.chain, this.d.hour());
     if (inside && !this.greeted && open) {
       this.greeted = true;
@@ -171,6 +173,7 @@ export class ShowShop extends DisplayCars {
   }
 
   dispose() {
+    trackDisplays(this.rec,[]);
     super.dispose();
     this.adviser?.dispose();
     this.adviser = null;
