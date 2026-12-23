@@ -25,6 +25,7 @@
 
 import * as THREE from 'three';
 import { SLIP_MARK } from './vehicles.js';
+import { U as carUniforms } from './carpaint.js';
 import { climate } from './climate.js';
 import { SnowTyres } from './snow-tyres.js';
 
@@ -81,6 +82,21 @@ export class SkidMarks {
       toneMapped: false,        // …and ACES would lift near-black into grey
       side: THREE.DoubleSide,   // seen from a flyover it is still a skid mark
     }));
+    // At night even the unlit rubber colour exceeds the brightness of
+    // moonlit asphalt. Darken the actual road underneath, so its grain,
+    // stripes and lamp response survive. Feather across each tyre.
+    this.mesh.material.onBeforeCompile = shader => {
+      shader.uniforms.uCarNight = carUniforms.uCarNight;
+      shader.vertexShader = 'varying float vTyreSide;\n' + shader.vertexShader
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          // Each indexed quad stores left, right, right, left.
+          int corner = gl_VertexID & 3;
+          vTyreSide = corner == 0 || corner == 3 ? -1. : 1.;`);
+      shader.fragmentShader = 'uniform float uCarNight; varying float vTyreSide;\n' + shader.fragmentShader
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          diffuseColor.rgb *= 1. - uCarNight;
+          diffuseColor.a *= (1. - .35 * uCarNight) * (1. - smoothstep(.44,1.,abs(vTyreSide)));`);
+    };
     this.mesh.name = 'skidmarks';   // findable from the console; the scene is
                                     // full of vertex-coloured meshes and
                                     // fishing for one by vertex count picks a

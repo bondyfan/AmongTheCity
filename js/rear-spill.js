@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { LAMP_DIRECT_GLSL, LAMP_DIRECT_U } from './lampmap.js';
+
+export const rearSpillByScene = new WeakMap();
 
 // Two small pools per vehicle in one draw. Keep the falloff in metres:
 // the headlight map's 75 cm texels would make the two lamps shimmer together.
@@ -12,33 +15,49 @@ export class RearSpill {
     const geo = new THREE.PlaneGeometry(4.6, 4).rotateX(-Math.PI/2).translate(0,0,1.3);
     const material = new THREE.ShaderMaterial({
       transparent:true, depthWrite:false,
-      // The composite stores the wet-road mask above 1 in destination
-      // alpha. Adding light must not create a puddle under every car.
-      blending:THREE.CustomBlending, blendSrc:THREE.OneFactor, blendDst:THREE.OneFactor,
+      uniforms: { ...LAMP_DIRECT_U, uLate: { value:false }, uSceneDepth: { value:null } },
+      // Screen blend leaves highlights and road paint headroom. Keep the
+      // destination alpha (including the wet film in offscreen views).
+      blending:THREE.CustomBlending, blendSrc:THREE.OneMinusDstColorFactor, blendDst:THREE.OneFactor,
       blendSrcAlpha:THREE.ZeroFactor, blendDstAlpha:THREE.OneFactor,
       polygonOffset:true, polygonOffsetFactor:-2, polygonOffsetUnits:-2,
       vertexShader: `
         varying vec2 ground;
-        varying vec3 power;
+        varying vec3 power, world;
         void main() {
           ground = position.xz;
           power = instanceColor;
-          gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position,1.);
+          world = (modelMatrix * instanceMatrix * vec4(position,1.)).xyz;
+          gl_Position = projectionMatrix * viewMatrix * vec4(world,1.);
         }`,
       fragmentShader: `
+        ${LAMP_DIRECT_GLSL}
+        uniform bool uLate;
+        uniform sampler2D uSceneDepth;
         varying vec2 ground;
-        varying vec3 power;
+        varying vec3 power, world;
         void main() {
+          if (uLate && gl_FragCoord.z > texelFetch(uSceneDepth, ivec2(gl_FragCoord.xy), 0).r) discard;
           // The bumper cuts off most of the light under the car. A soft
           // fan opens out behind the lens, with a little diffuse bounce.
           float z = ground.y;
-          float spread = .54 + .31 * max(0.,z);
-          vec2 p = vec2(ground.x/spread, (z-.34)/1.14);
+          float spread = .39 + .23 * max(0.,z);
+          vec2 p = vec2(ground.x/spread, (z-.32)/.87);
           float cone = exp2(-1.6*dot(p,p));
-          float bounce = exp2(-1.45*dot(ground,ground));
-          float falloff = (.76*cone + .24*bounce) * smoothstep(-.65,.22,z);
-          gl_FragColor = vec4(power*falloff,1.);
-          #include <colorspace_fragment>
+          float bounce = exp2(-2.2*dot(ground,ground));
+          float falloff = (.80*cone + .20*bounce) * smoothstep(-.54,.18,z);
+          if (falloff < .001) discard;
+
+          // Both paths publish this frame's occluded, height-aware maps.
+          // Attenuate each road point continuously as it enters a pool.
+          float light = 0.;
+          if (uLampDMap.z > 0.) {
+            vec3 street = atcLampDirectTap(tLampD, uLampDMap.xyz, world, 0., vec2(1.8,uLampDK.z));
+            vec3 beams = atcLampDirectTap(tBeamD, uBeamDMap.xyz, world, 0., vec2(.72,2.35));
+            light = dot(street + beams, vec3(.2126,.7152,.0722));
+          }
+          gl_FragColor = linearToOutputTexel(vec4(power,1.));
+          gl_FragColor.rgb *= falloff / (1. + 8. * light);
         }`,
     });
     const mesh = this.mesh = new THREE.InstancedMesh(geo,material,CAPACITY);
@@ -50,6 +69,7 @@ export class RearSpill {
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
     scene.add(mesh);
+    rearSpillByScene.set(scene,mesh);
   }
 
   begin(night,focus) {

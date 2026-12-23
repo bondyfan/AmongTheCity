@@ -7,6 +7,8 @@ const THREE = await import('three');
 const { PostFX, compositeFragment } = await import('../js/postfx.js');
 const { lampCoverage, LAMP_GROUND_ALPHA } = await import('../js/lamp-receiver.js');
 const { updatePrecipitation } = await import('../js/precipitation.js');
+const { RearSpill } = await import('../js/rear-spill.js');
+const { LAMP_DIRECT_U } = await import('../js/lampmap.js');
 const { surfaceMaterial } = await import('../js/surfaces.js');
 const { climate } = await import('../js/climate.js');
 
@@ -69,6 +71,49 @@ test('failed draws restore weather, the shared surface mask and the renderer', t
     assert.equal(renderer.autoClear, true);
     assert.equal(drops.visible, true);
     assert.equal(lampCoverage.value, false);
+    assert.equal(u.uLate.value, false);
+    assert.equal(u.uSceneDepth.value, null);
+  }
+});
+
+test('tail lamps never enter albedo recovery and use this frame’s depth and light maps before rain', t => {
+  const { calls, draw, renderer, scene, drops, post } = frame(t);
+  const rear = new RearSpill(scene);
+  const root = new THREE.Group();
+  root.userData.carState = { lit: true, brake: true };
+  rear.begin(1, null);
+  rear.add(root, { len: 4.7, wid: 1.8 });
+  rear.finish();
+  const mesh = rear.mesh, u = mesh.material.uniforms;
+  t.after(() => { mesh.geometry.dispose(); mesh.material.dispose(); mesh.dispose(); });
+  assert.equal(mesh.count, 2);
+  assert.equal(u.tLampD, LAMP_DIRECT_U.tLampD);
+  assert.equal(u.tBeamD, LAMP_DIRECT_U.tBeamD);
+  assert.equal(mesh.material.blendSrc, THREE.OneMinusDstColorFactor);
+  const render = renderer.render;
+  renderer.render = function (object) {
+    if (object === scene) calls.push(['road', mesh.visible]);
+    if (object === mesh) {
+      assert.equal(this.target, null);
+      assert.equal(this.autoClear, false);
+      assert.equal(u.uSceneDepth.value, post.rtScene.depthTexture);
+      calls.push(['rear', mesh.visible, u.uLate.value]);
+    }
+    render.call(this, object);
+  };
+  draw();
+  assert.deepEqual(calls.splice(0), [
+    ['road', false], ['scene', false, true], ['composite'],
+    ['rear', true, true], ['particles', true, true],
+  ]);
+  draw(false);
+  assert.deepEqual(calls.splice(0), [['road', true], ['scene', true, false], ['composite']]);
+  for (const fail of [scene, mesh, drops]) {
+    renderer.fail = fail;
+    assert.throws(draw, /render failed/);
+    assert.equal(renderer.autoClear, true);
+    assert.equal(mesh.visible, true);
+    assert.equal(drops.visible, true);
     assert.equal(u.uLate.value, false);
     assert.equal(u.uSceneDepth.value, null);
   }

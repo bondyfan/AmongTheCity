@@ -59,9 +59,25 @@ import * as THREE from 'three';
 import { AIR_CLEAR_GLSL, airFogUniforms, lookGLSL, LOOK } from './heightfog.js';
 import { LAMP_GLSL } from './lampmap.js';
 import { lampCoverage, LAMP_RECEIVER_GLSL } from './lamp-receiver.js';
-import { precipitationByScene, drawLitPrecipitation } from './precipitation.js';
+import { precipitationByScene } from './precipitation.js';
+import { rearSpillByScene } from './rear-spill.js';
 import { AO_FRAG, AO_UPSAMPLE_GLSL, aoKernel } from './postao.js';
 import { LOOK_AB } from './lookab.js';
+
+// Draw each overlay once, over the lit surface. Its original depth
+// test lives on the scene target, so compare against its resolved depth.
+function drawLitOverlay(renderer, mesh, camera, depth) {
+  const u = mesh.material.uniforms, clear = renderer.autoClear;
+  renderer.autoClear = false;
+  u.uLate.value = true;
+  u.uSceneDepth.value = depth;
+  try { renderer.render(mesh, camera); }
+  finally {
+    renderer.autoClear = clear;
+    u.uLate.value = false;
+    u.uSceneDepth.value = null;
+  }
+}
 
 const QUAD_VERT = /* glsl */`
   varying vec2 vUv;
@@ -640,7 +656,11 @@ export class PostFX {
     // before the scene: bake() also takes the pool quads out of it for this frame
     const lamp = opts.lamps?.bake?.(r, camera) ?? null;
     r.setRenderTarget(this.rtScene);
-    // Keep scattering out of the colour used to recover surface albedo.
+    // Recover albedo from the unlit road. Adding tail lights here would
+    // dye the asphalt red and trip the emissive cutoff in lampLight.
+    const rear = lamp && rearSpillByScene.get(scene);
+    const lateRear = rear?.visible;
+    if (lateRear) rear.visible = false;
     const drops = lamp && precipitationByScene.get(scene);
     const lateDrops = drops?.visible;
     if (lateDrops) drops.visible = false;
@@ -648,6 +668,7 @@ export class PostFX {
     try { r.render(scene, camera); }
     finally {
       lampCoverage.value = false;
+      if (lateRear) rear.visible = true;
       if (lateDrops) drops.visible = true;
     }
     if (opts.water?.userData.drawn || opts.sea?.userData.drawn) {
@@ -797,7 +818,8 @@ export class PostFX {
       this._pass(composite, null);
     }
     this.quad.material = this.compositeMat;
-    if (lateDrops) drawLitPrecipitation(r, drops, camera, this.rtScene.depthTexture);
+    if (lateRear) drawLitOverlay(r, rear, camera, this.rtScene.depthTexture);
+    if (lateDrops) drawLitOverlay(r, drops, camera, this.rtScene.depthTexture);
   }
 
   dispose() {

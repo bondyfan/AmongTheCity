@@ -4,21 +4,6 @@ import { COVER, COVER_GLSL } from './street-cover.js';
 
 export const precipitationByScene = new WeakMap();
 
-// Draw the same points once, over the lit surface. Their original depth
-// test lives on the scene target, so compare against its resolved depth.
-export function drawLitPrecipitation(renderer, drops, camera, depth) {
-  const u = drops.material.uniforms, clear = renderer.autoClear;
-  renderer.autoClear = false;
-  u.uLate.value = true;
-  u.uSceneDepth.value = depth;
-  try { renderer.render(drops, camera); }
-  finally {
-    renderer.autoClear = clear;
-    u.uLate.value = false;
-    u.uSceneDepth.value = null;
-  }
-}
-
 function particles(scene, pools) {
   const coords = new Float32Array(10500 * 3);
   let seed = 22;

@@ -109,3 +109,27 @@ test('a remote vehicle uses the same lamp pool and leaves no light when removed'
   ghosts.dispose();
   assert.equal(step().count,2);
 });
+
+test('skid smoke and exhaust follow night ambient without changing daytime colours or opacity',t=>{
+  const {v,c,step}=street(t);
+  const puffs=[];
+  v.dust={puff(...args){puffs.push({alpha:args[6],hex:args[7]})}};
+  v.smokeAmbient=new T.Color(.002,.0022,.0028);
+  c.speed=10;c.slip01=.6;
+  const sample=night=>{
+    lampMats.night(night);
+    c._tsT=c._smokeT=0;
+    step();
+    return puffs.splice(0);
+  };
+  const rain=sample(1);
+  v.smokeAmbient.setRGB(.003,.0036,.0045);
+  const clear=sample(1), day=sample(0);
+  assert.deepEqual(day.map(p=>p.hex),[0xb9bcc2,0xb9bcc2,0x9a9894]);
+  for (const [i,p] of day.entries()) {
+    assert.equal(rain[i].alpha,p.alpha);
+    const r=new T.Color(rain[i].hex), brighter=new T.Color(clear[i].hex);
+    assert.ok(r.r>0 && r.r<=.002 && r.b<=.0028);
+    assert.ok(brighter.r>r.r && brighter.b>r.b);
+  }
+});

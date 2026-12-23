@@ -3995,6 +3995,7 @@ async function boot() {
   // vehicles borrow the shared dust pool for exhaust + wreck smoke, and the
   // focus so only machines near the player breathe visible puffs
   vehicles.dust = world.interiors.dust;
+  vehicles.smokeAmbient = lightPools.amb;
 
   placeFleets(city);
   // …and the other city's, the moment its tiles are all in (js/startplace.js)

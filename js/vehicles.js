@@ -1231,6 +1231,15 @@ if (typeof window !== 'undefined') {
 }
 
 // ---- Vehicles: owns every car mesh in the scene, animates the dressing ----
+// The lamp composite recovers albedo from the ambient-lit frame. Feeding
+// it daytime sprite colours at night makes faint smoke cut out the lamp.
+const smokeLight = new THREE.Color(), smokeTint = new THREE.Color();
+function smokeColor(hex, ambient, night) {
+  if (!ambient || !night) return hex;
+  smokeLight.setScalar(1).lerp(ambient, night);
+  return smokeTint.setHex(hex).multiply(smokeLight).getHex();
+}
+
 export class Vehicles {
   constructor(scene) {
     this.scene = scene;
@@ -1505,7 +1514,7 @@ export class Vehicles {
                 car.z - fz4 * car.len * 0.32 + rz4 * sgn * car.wid * 0.48,
                 0.18, 0.9 + k * 1.1, 1.1, 0.28 + 0.3 * k,
                 // burnt rubber is grey-blue; a slide on dirt throws dust
-                soft ? 0xa2907a : 0xb9bcc2,
+                smokeColor(soft ? 0xa2907a : 0xb9bcc2, this.smokeAmbient, night),
                 -fx4 * 1.6 + rx4 * sgn * 0.7, 0.7 + k, -fz4 * 1.6 + rz4 * sgn * 0.7);
             }
           }
@@ -1543,7 +1552,7 @@ export class Vehicles {
             car._smokeT = 0.5 + Math.random() * 0.3;
             // out of the tailpipe: low, behind, drifting with the car's wake
             this.dust.puff(car.x - fx2 * car.len * 0.48, car.y + 0.28, car.z - fz2 * car.len * 0.48,
-              0.14, 0.75, 1.0, 0.15, 0x9a9894,
+              0.14, 0.75, 1.0, 0.15, smokeColor(0x9a9894, this.smokeAmbient, night),
               -fx2 * 0.8, 0.35, -fz2 * 0.8);
           } else car._smokeT = 0.3;
         }
