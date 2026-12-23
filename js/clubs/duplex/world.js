@@ -60,15 +60,21 @@ export class Duplex {
       entry(f.root,f.p,this.clock,f.plan,this.rise);
       f.plan.guests=guests(f.plan);
     }
-    if(d>=80) {
-      this.ride?.close();this.ride=null;
-      this.dancing=false;
-      for(const f of this.floors) {
-        if(f.root)f.root.visible=false;
-        f.crowd?.dispose();f.crowd=null;
-      }
-    }
+    if(d>=80)this.deactivate();
     return d<80;
+  }
+  deactivate() {
+    this.ride?.close();this.ride=null;
+    this.dancing=false;
+    for(const f of this.floors) {
+      if(f.root)f.root.visible=false;
+      f.crowd?.dispose();f.crowd=null;
+    }
+  }
+  distance(x,z,y) {
+    // The local origin lies far from both the front door and the decks.
+    if(this.ride || this.inside(x,z,y??this.base))return 0;
+    return hypot(x-door.x,z-door.z);
   }
   owns(q,y,pad=0) {
     if(this.ride&&abs(q.u-this.ride.u)<1.9&&q.v>3&&q.v<12&&y>=-.7&&y<27)return true;
@@ -204,8 +210,7 @@ export class Duplex {
         inside&&(!this.ride||i===2)&&(i===j||i>=3&&j>=3);
       if(!active) {
         if(f.crowd) {
-          f.crowd.shadows.reset();
-          for(const a of f.crowd.people)a.c.group.visible=false;
+          f.crowd.hide();
           if(!inside||!i||Math.abs(i-j)>1){f.crowd.dispose();f.crowd=null;}
         }
         if(seen)lightFloor(f,t,energy,q);

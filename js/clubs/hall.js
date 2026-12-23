@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { DOG } from './plan.js';
 import { finish } from './hall-light.js';
 import { bills, type } from './hall-print.js';
 
@@ -21,7 +22,7 @@ export function cage({box,cyl},x,y,z) {
   cyl(x,y-.153,z,.173,.027,.173,iron,metal);
 }
 
-export function portal(root,kit,rise,apron) {
+export function portal(root,kit,rise,apron,p) {
   const {box,cyl}=kit,posters=[];
   const pitch=-Math.atan2(rise,apron);
   box(0,-rise/2-.078,-apron/2,2.78,.16,Math.hypot(apron,rise)+.04,0x524440,4,pitch);
@@ -63,30 +64,31 @@ export function portal(root,kit,rise,apron) {
     for(const z of [.044,.574,1.087])for(const h of [.072,.319])
       cyl(s*1.13,h,z,.016,.009,.016,iron,metal,0,0,half);
   }
-  bills(root,posters);
+  if(p===DOG)bills(root,posters);
+  else for(const s of sides)type(root,'LIVE',s*2.39,1.17,-.27,1.62,.65,.51);
   box(0,2.546,-.195,3.02,.16,.41,iron,metal);
   box(0,2.712,-.541,5.72,.24,1.43,iron,metal);
   for(let i=-3;i<=3;i++) box(i*.78,2.565,-.586,.055,.083,1.31,iron,metal);
   for(const z of [-1.23,-.83,-.44]) box(0,2.557,z,5.72,.072,.077,iron,metal);
   box(0,2.553,-1.272,5.68,.016,.018,gold,metal);
   box(0,3.627,-.46,5.63,1.39,.32,iron,metal);
-  type(root,'ŽLUTÝ PES',0,3.61,-.63,5.36,1.31,.608);
+  type(root,p.label.toLocaleUpperCase('cs'),0,3.61,-.63,5.36,1.31,.608);
   for(const y of [2.993,4.259]) box(0,y,-.63,5.51,.026,.027,gold,metal);
   for(const s of sides) box(s*2.74,3.63,-.63,.023,1.25,.027,gold,metal);
 }
 
-export function lobby(root,kit,table) {
+export function lobby(root,kit,table,p) {
   const {box,cyl}=kit;
   for(const s of sides) {
     box(1.534*s,1.235,4,.098,2.47,.461,iron,metal);
     box(1.592*s,1.236,3.794,.041,2.47,.079,gold,metal);
-    box(2.538*s,.087,3.841,1.923,.174,.071,iron);
+    box((p.width+1.526)*.5*s,.087,3.841,p.width-1.627,.174,.071,iron);
     cyl(s*1.721,3.293,3.817,.024,.529,.024,iron,metal);
     for(const h of [2.974,3.46]) box(s*1.721,h,3.829,.049,.028,.096,iron,metal);
     for(const y of [2.608,3.021]) {
       cyl(s*1.041,y,3.762,.026,.02,.026,gold,metal,half);
     }
-    box(s*3.411,.091,2,.079,.18,4,iron);
+    box(s*(p.width-.139),.091,2,.079,.18,4,iron);
     box(s*2.645,1.617,3.83,.953,1.32,.081,iron);
   }
   box(0,2.49,4,3.19,.102,.456,iron,metal);
@@ -95,13 +97,13 @@ export function lobby(root,kit,table) {
   box(0,2.814,3.797,2.174,.449,.047,iron);
   type(root,'S Á L',0,2.82,3.759,2.11,.437,.786);
   // Exposed service run, repeated joists and recessed ceiling.
-  box(0,3.673,2,6.91,.182,3.85,iron);
-  cyl(0,3.48,3.793,.036,6.86,.036,iron,metal,0,0,half);
+  box(0,3.673,2,p.width*2-.19,.182,3.85,iron);
+  cyl(0,3.48,3.793,.036,p.width*2-.24,.036,iron,metal,0,0,half);
   for(let i=0;i<5;i++){
-    box(0,3.504,.185+i*.887,6.89,.183,.081,iron,metal);
-    box(0,3.411,.185+i*.887,6.89,.021,.141,iron,metal);
+    box(0,3.504,.185+i*.887,p.width*2-.21,.183,.081,iron,metal);
+    box(0,3.411,.185+i*.887,p.width*2-.21,.021,.141,iron,metal);
   }
-  bills(root,[[2,1.99,1.575,3.756,.727,1.25,-.046,.76],[0,2.72,1.62,3.743,.768,1.19,.054,.5],
+  if(p===DOG)bills(root,[[2,1.99,1.575,3.756,.727,1.25,-.046,.76],[0,2.72,1.62,3.743,.768,1.19,.054,.5],
     [1,-2.62,1.72,3.736,.78,1.051,-.052,.5],[3,-1.963,1.875,3.73,.65,.959,.019,.78],
     [0,-1.896,1.071,3.719,.57,.621,-.046,.33]]);
   const {u,v}=table;
@@ -118,29 +120,29 @@ export function lobby(root,kit,table) {
 
 // A rhythm of old load-bearing iron ribs, acoustic slats and footlights
 // gives the side walls some depth even when the moving spots face away.
-export function wings({box,cyl},H) {
+export function wings({box,cyl},H,p) {
   for(const s of sides) {
-    for(let i=0;i<5;i++){
+    for(let i=0;5.61+3*i<p.stage+1;i++){
       const z=5.61+3*i;
-      box(s*3.377,H/2,z,.113,H,.188,iron,metal);
+      box(s*(p.width-.173),H/2,z,.113,H,.188,iron,metal);
       for(const y of [.27,2.52,H-.46]) {
-        box(s*3.313,y,z,.027,.207,.228,iron,metal);
-        for(const v of [-1,1]) cyl(s*3.293,y,z+.077*v,.031,.023,.031,gold,metal,0,0,half);
+        box(s*(p.width-.237),y,z,.027,.207,.228,iron,metal);
+        for(const v of [-1,1]) cyl(s*(p.width-.257),y,z+.077*v,.031,.023,.031,gold,metal,0,0,half);
       }
     }
-    for(const z of [11.61,14.61]) {
-      box(s*3.405,1.12,z+1.5,.057,2.22,2.794,iron);
-      for(let j=0;j<20;j++) box(s*3.358,1.09,z+.194+.137*j,.058,2.14,.083,wood,3);
-      box(s*3.347,2.23,z+1.5,.141,.069,2.8,iron,metal);
-      box(s*3.325,2.181,z+1.5,.032,.016,2.7,s>0?0xab2037:0x364fb9,1);
+    for(let z=11.61;z<p.stage-.8;z+=3) {
+      box(s*(p.width-.145),1.12,z+1.5,.057,2.22,2.794,iron);
+      for(let j=0;j<20;j++) box(s*(p.width-.192),1.09,z+.194+.137*j,.058,2.14,.083,wood,3);
+      box(s*(p.width-.203),2.23,z+1.5,.141,.069,2.8,iron,metal);
+      box(s*(p.width-.225),2.181,z+1.5,.032,.016,2.7,s>0?0xab2037:0x364fb9,1);
     }
     for(let i=0;i<5;i++) {
       const x=s*(.38+i*.42);
-      cyl(x,4.212,18.994,.205,.28,.205,iron,metal,1.16);
-      cyl(x,4.143,18.853,.164,.035,.164,i%2?0xa64615:s>0?0xff113c:0x375aff,1,1.16);
+      cyl(x,4.212,p.end-1.806,.205,.28,.205,iron,metal,1.16);
+      cyl(x,4.143,p.end-1.947,.164,.035,.164,i%2?0xa64615:s>0?0xff113c:0x375aff,1,1.16);
     }
   }
-  box(0,4.39,19.01,4.72,.123,.114,iron,metal);
+  box(0,4.39,p.end-1.79,4.72,.123,.114,iron,metal);
 }
 
 // Long soft shadows cast towards the entrance by the stage spots. The

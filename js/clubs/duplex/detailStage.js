@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { head, truss } from './detailRig.js';
+import { head, truss } from '../detailRig.js';
 
 const dark=0x1b1821,gunmetal=0x353140,bronze=0xad7951,amber=0xffac53;
 const {PI}=Math;

@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { sign, lights as hallLights } from '../materials.js';
+import { sign } from '../materials.js';
 import { stage } from './plan.js';
 import { danceBeams, stageGlow } from './lightBeams.js';
 
@@ -7,7 +7,7 @@ const stages=new WeakMap();
 
 export function lights(rig,p,rigH) {
   const i=stages.get(rig.parent);
-  return i===2||i===3?danceBeams(rig,rigH,i):hallLights(rig,p,rigH);
+  return danceBeams(rig,rigH,i,p.palette);
 }
 
 // Narrow fans over the crowd. All rays of a bank are transformed together,

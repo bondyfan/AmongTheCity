@@ -5,6 +5,8 @@ poblíž křižovatky s Jindřišskou. Vejdi mezi sloupky a u jednoho ze dvou
 výtahů stiskni E. Z 6. patra se stejnou klávesou vrátíš na ulici. Na
 parketu E zapne nebo vypne tanec, u baru nabídne džus. Pohyb tanec ukončí.
 
+[Společné funkce klubů a postup přidání dalšího sálu](CLUBS.md)
+
 ## Podklady a hranice rekonstrukce
 
 - V [plánu provozovatele](https://www.duplex.cz/map/) jsou tři sály.

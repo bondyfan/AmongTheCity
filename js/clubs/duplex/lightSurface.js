@@ -1,5 +1,5 @@
 import { fieldGLSL } from '../../indoor-light/core.js';
-import { spotGLSL } from './lightBeams.js';
+import { spotGLSL, crowdGLSL } from '../beams.js';
 import { DOOR, stage } from './plan.js';
 
 const common=/* glsl */`
@@ -131,13 +131,8 @@ const floorMirror=/* glsl */`
 `;
 
 const stone=/* glsl */`
-  uniform sampler2D dxStone,dxPeople;
-  uniform vec4 dxZone;
-  float crowdAt(vec2 pos){
-    vec2 uv=(pos-dxZone.xy)*dxZone.zw;
-    vec2 edge=min(uv,1.-uv);
-    return texture2D(dxPeople,uv).r*smoothstep(0.,.05,min(edge.x,edge.y));
-  }
+  uniform sampler2D dxStone;
+  ${crowdGLSL}
   vec3 floorLight(vec3 p,vec3 eye,vec3 n,vec3 base,vec3 fine,vec3 grain,float edge) {
     float apron=1.-smoothstep(-.12,.01,p.z);
     vec2 tile=p.xz*mix(1.52,9.3,apron);

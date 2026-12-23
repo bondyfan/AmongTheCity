@@ -2693,7 +2693,7 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   // Open canopies at the two station entrances are mapped as roof outlines
   // without min_height. Keep their cover overhead and the doors beneath clear.
   for (const b of buildings) {
-    if (b.n === 'Bio market' || b.n === 'Žlutý pes' || b.n === 'Desirred') clubFootprint(b);
+    if (b.n) clubFootprint(b);
     if (b.u === 'car') {
       markShowroom(b);
       if (b._sf != null) driveways.push(makeSite(b,chainById('autosalon'),b._sf));

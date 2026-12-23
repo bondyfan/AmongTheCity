@@ -157,5 +157,7 @@ export function planFor(i) {
       rail(flight.u,i===1?16:25,2.3,.12);
     }
   }
-  return {H,blocks,bars,seats,lamps,i};
+  return {H,blocks,bars,seats,lamps,i,
+    sharedStage:i===1,entrance:i===0?{u:DOOR,gap:1.98}:null,
+    well:i>=2?stair:null,openAir:a=>outdoor(i,a)};
 }

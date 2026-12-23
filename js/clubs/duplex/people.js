@@ -1,11 +1,8 @@
 import { DOOR, stage, stair } from './plan.js';
-import { mix32 } from '../../characters/cast.js';
+import { audience, dancers, face, social } from '../guests.js';
 
 const {PI,sin,cos,hypot,atan2,abs}=Math;
-const women=['fp02','f04','f11','f15','f01','bf03','f09','f05','f14','f03','f13'];
-const men=['m12','m04','bm02','m01','m11','m08','m20','m07','m06','bm01'];
 const distance=(a,b)=>hypot(a.u-b.u,a.v-b.v);
-const face=(a,b)=>atan2(a.u-b.u,a.v-b.v);
 
 // Friends turn inwards in twos and threes on both sides of the ropes.
 function entrance(plan,add) {
@@ -34,48 +31,8 @@ function entrance(plan,add) {
   }
 }
 
-function social(plan,add) {
-  for(const {u,v,sign:s,d} of plan.bars) {
-    const long=d>7;
-    // Leave a service gap in front of the taps. The ends have room for a
-    // conversation, with one guest leaning on the bar and one turned out.
-    for(const k of long?[-1,1]:[1]) {
-      add('staff',u+s*.94,v+(long?k*d*.24:0),s*PI/2);
-    }
-    for(const k of [-1,1]) {
-      const z=v+k*(d/2-.62);
-      const a=add('talk',u-s*.91,z,-s*PI/2+k*s*.37);
-      a.order=true;
-      if(d<5)continue;
-      const b=add('talk',u-s*1.35,z-k*.85,0);
-      b.h=face(b,a);
-      a.h=face(a,b)-s*k*.72;
-      b.drink=k>0;
-      b.chat=a.chat=u+z;
-      b.turn=PI;
-      if(long) {
-        const c=add('talk',u-s*.91,z-k*2.08,-s*PI/2-.15*k);
-        c.order=true;
-      }
-    }
-  }
-  for(const {u,v,sign:s} of plan.seats) {
-    for(const k of [-1,1]) {
-      const a=add('sit',u-s*.18,v+k*.57,s*(PI/2-k*.37),-.31);
-      a.chat=u+v;
-      a.turn=-s*k*PI/2;
-    }
-  }
-  for(const b of plan.blocks)if(b.kind==='cocktail') {
-    const front=b.v<4;
-    const a=add('talk',b.u-(front?0:1.04),b.v+(front?.99:0),0);
-    const c=add('talk',b.u-(front?.97:.42),b.v+(front?.01:1),0);
-    a.h=face(a,c)+.29;
-    c.h=face(c,a)-.29;
-    a.chat=c.chat=b.u+b.v;
-    a.turn=PI;
-    c.drink=true;
-  }
+function hosts(plan,add) {
+  social(plan,add);
   if(plan.i===2)add('host',-11.65,8.59,PI);
   if(plan.i===4)for(let k=0;k<6;k++) {
     add('watch',1.14+k*1.42,22.54+.15*sin(k*2),.36*sin(k));
@@ -101,12 +58,7 @@ function floor(plan,list,add,random) {
     }
     return true;
   };
-  const dancer=(pt,h)=>{
-    const a=add('dance',pt.u,pt.v,h);
-    a.style=Math.floor(random()*7);
-    a.rate=random()<.26?.5:random()<.16?1.5:1;
-    return a;
-  };
+  const {dancer,couple}=dancers(list,add,random);
   for(let n=0;n<2400 && list.length<start+count;n++) {
     const paired=list.length<start+pairs*2;
     const depth=2.58+random()*(i===2?8.53:7.98);
@@ -117,12 +69,7 @@ function floor(plan,list,add,random) {
       const yaw=random()*2*PI,r=.96+.14*random();
       const b={u:a.u-r*sin(yaw),v:a.v-r*cos(yaw)};
       if(!clear(b)||abs(b.u-x)>width+.24||abs(b.v-z)>11.28)continue;
-      const first=dancer(a,yaw),second=dancer(b,yaw+PI);
-      first.pair=second.pair=(list.length-start)/2;
-      first.lead=1;second.lead=-1;
-      first.sync=second.sync=random()*2*PI;
-      second.rate=first.rate;
-      second.style=(first.style+1+Math.floor(random()*6))%7;
+      couple(a,b,yaw);
     } else {
       const h=atan2((a.u-x)*.74,a.v-z);
       dancer(a,h+(random()-.5)*(depth>7?2.54:1.22));
@@ -131,54 +78,20 @@ function floor(plan,list,add,random) {
 }
 
 export function guests(plan) {
-  const list=[];
-  let seed=812+plan.i*391;
-  const random=()=> (seed=mix32(seed))/4294967296;
-  function add(role,u,v,h,y=0) {
-    const a={role,u,v,h,y};
-    list.push(a);
-    return a;
-  }
-  if(!plan.i)entrance(plan,add);
-  else {
-    social(plan,add);
-    if(stage[plan.i])floor(plan,list,add,random);
-    for(const {u,v,sign:s,d} of plan.bars)if(d>7) {
-      const a=add('talk',u-s*1.04,v+1.01,-s*PI/2);
-      const b=add('talk',u-s*1.92,v+1.51,0);
-      a.h=face(a,b)-.56*s;
-      b.h=face(b,a);
-      a.turn=PI;
-      a.chat=b.chat=u+v;
-      a.drink=true;
-    }
-  }
-  for(const [index,a] of list.entries()) {
-    a.seed=mix32(index+1,plan.i);
-    a.phase=random()*PI*2;
-    // Break up runs of similar silhouettes among the solo dancers.
-    let bias=0;
-    if(a.role==='dance'&&!a.lead)for(let k=0;k<index;k++) {
-      const b=list[k];
-      if(b.role==='dance' && distance(a,b)<2.06)bias+=b.avatar.includes('f')?-1:1;
-    }
-    const female=a.lead?a.lead>0:random()<.54+.19*bias;
-    const bank=female?women:men;
-    const pick=Math.floor(random()*bank.length);
-    // Keep repeated outfits away from one another, including seated guests.
-    if(!a.avatar) {
-      let best=-1;
-      for(let n=0;n<bank.length;n++) {
-        const avatar=bank[(pick+n)%bank.length];
-        if(!plan.i && avatar==='bm01')continue;
-        let nearest=Infinity;
-        for(let k=0;k<index;k++)if(list[k].avatar===avatar)
-          nearest=Math.min(nearest,distance(a,list[k]));
-        if(nearest>best){a.avatar=avatar;best=nearest;}
-        if(best>4.5)break;
+  return audience(plan.i,(list,add,random)=>{
+    if(!plan.i)entrance(plan,add);
+    else {
+      hosts(plan,add);
+      if(stage[plan.i])floor(plan,list,add,random);
+      for(const {u,v,sign:s,d} of plan.bars)if(d>7) {
+        const a=add('talk',u-s*1.04,v+1.01,-s*PI/2);
+        const b=add('talk',u-s*1.92,v+1.51,0);
+        a.h=face(a,b)-.56*s;
+        b.h=face(b,a);
+        a.turn=PI;
+        a.chat=b.chat=u+v;
+        a.drink=true;
       }
     }
-    a.height=a.role==='guard'?1.97:(a.avatar.includes('f')?1.66:1.74)+.18*random();
-  }
-  return list;
+  },plan.i===0);
 }

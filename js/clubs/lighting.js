@@ -1,11 +1,12 @@
 import * as T from 'three';
 import { bindField,indoorMaterial } from '../indoor-light/core.js';
 import { roomField,contact,pool } from '../indoor-light/field.js';
+import { attachShow } from './hall-show.js';
 import { hallLight } from './hall-light.js';
 import { STAIR } from './plan.js';
 import { palette } from './palette.js';
 
-export function clubMaterial(mat,p,plan,clock) {
+export function clubMaterial(mat,p,plan,clock,root=mat) {
   const field=roomField(-p.width,-1,p.width,p.end);
   for(const b of plan?.blocks??[]) {
     if(b.y>.1 || b.kind==='stairs')continue;
@@ -24,12 +25,14 @@ export function clubMaterial(mat,p,plan,clock) {
     clubStairs:{value:new T.Vector2(STAIR.start,STAIR.end)},
     clubLeft:{value:new T.Vector3(...left)},clubRight:{value:new T.Vector3(...right)}
   };
+  const show=!!plan?.floor||!!plan?.sharedStage;
+  if(show)attachShow(root,mat,p,uniforms);
   mat.addEventListener('dispose',()=>uniforms.indoorAtlas.value.dispose());
-  return indoorMaterial(mat,'club',uniforms,shader=>{
+  return indoorMaterial(mat,show?'club-stage':'club',uniforms,shader=>{
     const varying='varying vec3 clubP,clubN; varying float finish;\n';
     shader.vertexShader=varying+'attribute float surface;\n'+shader.vertexShader.replace('#include <begin_vertex>',
       '#include <begin_vertex>\n clubP=position; clubN=normal; finish=surface;');
     shader.fragmentShader=varying+'uniform vec2 clubTime;\n'+shader.fragmentShader;
-    hallLight(shader);
+    hallLight(shader,show);
   });
 }

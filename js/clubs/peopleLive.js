@@ -1,8 +1,8 @@
-import { MOBILE } from '../../mobile.js';
-import { untrackBody } from '../../peopleshadows.js';
-import { castShadows } from '../hall.js';
-import { push } from '../plan.js';
-import { DOOR, outdoor, stair } from './plan.js';
+import { MOBILE } from '../mobile.js';
+import { untrackBody } from '../peopleshadows.js';
+import { castShadows } from './hall.js';
+import { push } from './plan.js';
+import { palette } from './palette.js';
 import { poseGuest } from './dance.js';
 import { tumblers } from './peopleDrinks.js';
 
@@ -33,15 +33,18 @@ function clearPath(plan,nearby,listener,dt) {
       if(d<.001)a.u+=Math.sign(s)*.86;
     }
     if(abs(a.u-a.homeU)+abs(a.v-a.homeV)<.001)continue;
-    if(!plan.i) {
-      const s=Math.sign(a.homeU-DOOR);
-      a.u=DOOR+s*max(1.98,s*(a.u-DOOR));
-      a.v=min(-.91,a.v);
+    if(plan.entrance) {
+      const {u:door,gap,edge=Infinity,depth=Infinity}=plan.entrance;
+      const s=Math.sign(a.homeU-door);
+      a.u=door+s*min(edge,max(gap,s*(a.u-door)));
+      a.v=max(-depth,min(-.91,a.v));
     } else {
       push(plan.blocks,a,.34,0,1.8);
+      const stair=plan.well;
+      if(!stair)continue;
       const x=a.u-stair.u,z=a.v-stair.v,r=hypot(x,z);
-      if(plan.i>=2&&r<stair.outer+.45) {
-        const f=(stair.outer+.45)/r;
+      if(r<stair.outer+.45) {
+        const f=(stair.outer+.45)/max(.001,r);
         a.u=stair.u+x*f;a.v=stair.v+z*f;
       }
     }
@@ -54,8 +57,8 @@ function prepare(a,plan) {
   a.movable=a.role==='dance'||a.role==='talk'||a.role==='watch';
   // Zero blend gives the neutral procedural base. Keep it for the lifetime
   // of this rig so a recorded idle cannot reset a hand, hip or ankle.
-  c.sitPose(a.role==='sit'?1:0,0,true);
-  if(plan.i&&!outdoor(plan.i,a)) {
+  if(!a.travel)c.sitPose(a.role==='sit'?1:0,0,true);
+  if(!plan.entrance&&!plan.openAir?.(a)) {
     untrackBody(mesh);
     mesh.castShadow=false;
   }
@@ -85,11 +88,15 @@ function animate(a,t,beat,pulse,du,dv,d) {
   const tick=Math.floor(t*fps+a.phase);
   if(far && tick===a.tick)return;
   a.tick=tick;
-  poseGuest(a,t,beat,pulse,du,dv,d);
+  if(a.travel) {
+    const cycle=t*.42+a.phase;
+    c.walk(3.28*(1-cos(cycle)),.66,0,.86*abs(sin(cycle)));
+    c.parts.head.rotation.y+=.21*cos(cycle)+.18;
+  } else poseGuest(a,t,beat,pulse,du,dv,d);
   a.dirty=true;
 }
 
-export function duplexCrowd(root,p,plan,dress) {
+export function liveCrowd(root,p,plan,dress) {
   const people=[],nearby=[],queue=plan.guests.slice();
   const shadows=castShadows(root,queue.length);
   let last,drinks;
@@ -103,7 +110,7 @@ export function duplexCrowd(root,p,plan,dress) {
       }
       const limit=MOBILE?3:5;
       for(let n=0;n<limit&&people.length<queue.length;n++) {
-        const i=people.length,a=dress(queue[i],i,false);
+        const i=people.length,a=dress(queue[i],i);
         prepare(a,plan);
         if(a.drink)a.glass=(drinks??=tumblers()).give(a.c);
         people.push(a);
@@ -119,30 +126,41 @@ export function duplexCrowd(root,p,plan,dress) {
       clearPath(plan,nearby,listener,dt);
       shadows.reset();
       for(const a of people) {
+        if(a.travel) {
+          const cycle=t*.42+a.phase;
+          a.v=a.homeV+.5*a.travel*(1-cos(cycle));
+          a.h=Math.PI*(.5+.5*Math.tanh(6*sin(cycle)));
+          const sep=a.u-listener.u;
+          a.u=a.homeU+Math.sign(a.homeU)*.15*max(0,1-abs(a.v-listener.v))*max(0,1-abs(sep));
+        }
         const {c,u,v,role,mat}=a;
         const du=u-listener.u,dv=v-listener.v,d=hypot(du,dv);
-        c.group.visible=d>.29;
+        c.group.visible=d>.29 && (!plan.visible || plan.visible(a,listener));
         if(!c.group.visible)continue;
         if(a.glass)a.glass.visible=d<10;
         animate(a,t,beat,pulse,du,dv,d);
         const {x,z}=p.at(u,v);
-        const moved=!plan.i && (u!==a.homeU||v!==a.homeV);
+        const moved=plan.entrance && (u!==a.homeU||v!==a.homeV);
         const y=moved&&plan.streetY?plan.streetY(u,v):a.y;
         c.group.position.set(x,root.position.y+y,z);
         c.group.rotation.y=p.angle+a.h;
         // Outside, the shared citizen shadow follows the measured slope.
-        if(plan.i&&role!=='sit'&&role!=='dj')shadows.add(u,v,role==='dance');
+        if(!plan.entrance&&role!=='sit'&&role!=='dj')shadows.add(u,v,role==='dance');
         mat.map=a.source.map;
         const k=.74+.24*pulse+.12*sin(t+u)*cos(v);
-        if(!plan.i || role==='staff' || a.order)mat.emissive.setRGB(1,.52,.33);
+        if(plan.entrance || role==='staff' || a.order)mat.emissive.setRGB(1,.52,.33);
         else if(role==='dj')mat.emissive.setRGB(2.4,1.45,.84);
         else {
-          const {left,right}=p.palette;
+          const {left,right}=palette(p);
           const m=.5+.38*sin(t*.9+u*.44+v*.49);
           mat.emissive.setRGB(k*(.1+left[0]*(1-m)+right[0]*m),
             k*(.09+left[1]*(1-m)+right[1]*m),k*(.12+left[2]*(1-m)+right[2]*m));
         }
       }
+    },
+    hide() {
+      shadows.reset();
+      for(const a of people)a.c.group.visible=false;
     },
     dispose() {
       shadows.dispose();

@@ -4,7 +4,10 @@ import { cage, lobby, wings } from './hall.js';
 import { palette } from './palette.js';
 import { finish } from './hall-light.js';
 import { type } from './hall-print.js';
-import { studio, sign, lights } from './materials.js';
+import { studio, sign } from './materials.js';
+import { head, truss } from './detailRig.js';
+import { rigLayout } from './beams.js';
+import { hallShow } from './hall-show.js';
 
 const dark=0x221f30,steel=0x9494a9,brass=0xf5ae58,oak=0xad6445,red=0x9a2644;
 const pink=0xff4c94,gold=0xffba39,ice=0x47dafa,cream=0xffdca2;
@@ -48,7 +51,7 @@ export function counter({box,cyl},b,H,bar) {
   const {u,v,d,sign:s}=b;
   const x=u+s*1.57;
   box(u,.48,v,.67,.96,d,oak,3);
-  box(u,1.02,v,.91,.12,d+.06,0x482337);
+  box(u,1.02,v,.91,.12,d+.06,0x482337,finish.metal);
   box(u-s*.394,.92,v,.035,.038,d,cream,1);
   box(u-s*.41,.18,v,.048,.045,d,brass);
   for(let i=-10;i<=10;i++) box(u-s*.35,.52,v+i*d/21,.03,.77,.025,bar?brass:0x552512);
@@ -82,7 +85,18 @@ export function counter({box,cyl},b,H,bar) {
       cyl(u,1.242,z,.08,.019,.08,0xffdda7);
     }
   }
-  box(u,1.27,v+.28,.08,.36,.51,steel);
+  // Brass rail with brackets, under-counter reflections and a tray of glasses.
+  cyl(u-s*.52,.24,v,.047,d-.29,.047,brass,finish.metal,PI/2);
+  for(const j of [-1,0,1]) {
+    const z=v+j*(d*.5-.27);
+    box(u-s*.39,.24,z,.28,.036,.054,brass,finish.metal);
+    for(let k=0;k<3;k++) {
+      const vz=z+(k-1)*.142;
+      cyl(u+s*.2,1.15,vz,.086,.14,.086,steel,finish.metal);
+      cyl(u+s*.2,1.214,vz,.089,.009,.089,cream,1);
+    }
+  }
+  box(u,1.27,v+.28,.08,.36,.51,steel,finish.metal);
   for(let k=-1;k<=1;k++) {
     box(u-s*.11,1.4,v+.28+k*.18,.22,.037,.04,brass);
     cyl(u-s*.18,1.51,v+.28+k*.18,.048,.21,.048,dark);
@@ -127,13 +141,28 @@ function stage(root,kit,p,H) {
     else box(i*.081,y+.53,z-.39,.055,.56,.03,i<0?0x5ca7ff:0xff6934,finish.meter);
   }
   if(bar) sign(root,'PROSTĚ','T A N Č Í R N A',0,2.48,p.end-.27,3.5,.95,'#ff8cc4');
-  else type(root,'ŽLUTÝ PES',0,3.41,p.end-.49,5.47,1.26,.68);
-  for(const v of [p.stage-.65,p.stage-5.7]) {
-    for(const s of sides) box(0,H-.1,v+s*.14,7,.055,.05,steel);
-    for(let i=-16;i<=16;i++) box(i*.21,H-.1,v,.024,.024,.34,steel,0,0,i%2?.59:-.59);
-    for(let i=-1;i<=1;i++) {
-      cyl(i*2.65,H-.23,v,.32,.28,.32,dark);
-      cyl(i*2.65,H-.375,v,.24,.055,.24,palette(p).beams[i+1],1);
+  else type(root,p.label.toLocaleUpperCase('cs'),0,3.41,p.end-.49,5.47,1.26,.68);
+  const rig=rigLayout(p,H);
+  for(const lamp of rig) {
+    if(!lamp.side)truss(kit,0,H-.105,lamp.z,Math.min(p.width*2-.48,8.6),16,.148,steel);
+    head(kit,lamp.x,lamp.y,lamp.z,lamp.color);
+  }
+  // Diffusers alternate with dark acoustic baffles, kept off the lenses.
+  const length=p.stage-Math.max(p.gate+1,p.stage-9.6);
+  for(const s of sides) {
+    const x=(p.width-.48)*s;
+    cyl(x,H-.28,p.stage-length/2,.27,length,.27,0x443746,finish.metal,PI/2);
+    for(let i=0;i<8;i++) {
+      const z=p.stage-length*(i+.5)/8;
+      cyl(x,H-.28,z,.31,.05,.31,steel,finish.metal,PI/2);
+      const u=s*(p.width-1.25);
+      box(u,H-.046,z,.325,.075,length/8-.12,0x372334,finish.metal);
+      box(u,H-.092,z,.034,.023,length/8-.24,i%3?palette(p).beams[s+1]:cream,1);
+    }
+    for(let j=0;j<4;j++) {
+      const z=p.stage-.24-(j+.5)*length/4;
+      box(s*(p.width-.19),H-.67,z,.248,.42,.36,dark,finish.metal);
+      box(s*(p.width-.19),H-.9,z,.19,.037,.27,cream,1);
     }
   }
 }
@@ -206,15 +235,15 @@ export function interior(root,p,plan,clock) {
       cyl(u,2.4,v,.42,.04,.42,cream,1);
     }
   } else {
-    for(let i=1;i<7;i++) {
+    for(let i=1;i<(p.end-1)/3;i++) {
       box(0,H-.19,1+i*3,2*w,.24,.19,0x4b3743);
       box(0,H-.32,1+i*3,2*w,.027,.053,steel);
     }
-    wings(kit,H);
-    lobby(root,kit,plan.blocks.find(b=>b.kind==='table'));
+    wings(kit,H,p);
+    lobby(root,kit,plan.blocks.find(b=>b.kind==='table'),p);
   }
   sign(root,'VÝCHOD ↑','',0,2.78,p.gate+.16,1.65,.45,'#96ffd7',0);
   stage(root,kit,p,H);
   kit.finish();
-  return lights(root,p,H);
+  return hallShow(root,p,H);
 }

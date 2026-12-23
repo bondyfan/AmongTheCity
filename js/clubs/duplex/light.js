@@ -1,8 +1,10 @@
 import * as T from 'three';
 import { bindField, indoorMaterial, indoorNight } from '../../indoor-light/core.js';
 import { contact, pool, roomField } from '../../indoor-light/field.js';
+import { updateShow } from '../hall-show.js';
 import { DOOR, stage } from './plan.js';
-import { entranceBeams, stageSpots } from './lightBeams.js';
+import { entranceBeams } from './lightBeams.js';
+import { stageSpots, silhouettes } from '../beams.js';
 import { lightGLSL, shadeArchitecture } from './lightSurface.js';
 
 const floors=new WeakMap(),dressed=new WeakSet();
@@ -23,27 +25,6 @@ function stoneMap() {
   return tex;
 }
 
-// A small moving occupancy mask, separate from the static bounce map.
-// Reflecting two heights through this mask breaks up the LED reflections
-// behind guests without drawing the character meshes a second time.
-function silhouettes(main) {
-  const n=128, data=new Uint8Array(n*n);
-  const texture=new T.DataTexture(data,n,n,T.RedFormat);
-  texture.minFilter=texture.magFilter=T.LinearFilter;
-  texture.needsUpdate=true;
-  const zone=main?new T.Vector4(-10,9,1/25,1/25):new T.Vector4(DOOR-6,-6,1/12,1/12);
-  const r=n*zone.z*.31;
-  function add(u,v) {
-    const x=(u-zone.x)*zone.z*n-.5,z=(v-zone.y)*zone.w*n-.5;
-    for(let i=Math.max(0,Math.floor(z-r));i<=Math.min(n-1,z+r);i++)
-      for(let j=Math.max(0,Math.floor(x-r));j<=Math.min(n-1,x+r);j++){
-        const value=Math.min(255,372*(1.-((x-j)**2+(z-i)**2)/(r*r)));
-        if(value>data[i*n+j])data[i*n+j]=value;
-      }
-  }
-  return {texture,zone,add,clear:()=>data.fill(0)};
-}
-
 export function duplexMaterial(root,mat,plan,clock) {
   const {i}=plan,main=i!==0;
   const field=main?roomField(-20,0,20,40):roomField(DOOR-6,-6,DOOR+6,7,1,16);
@@ -57,7 +38,7 @@ export function duplexMaterial(root,mat,plan,clock) {
     pool(field.paint,{u:u-1.24*sign,v,w:.18,d:.87,power:.79});
   for(const b of plan.blocks)if(b.kind==='cocktail')
     pool(field.paint,{u:b.u,v:b.v,w:.2,d:.2,power:.9});
-  const mask=silhouettes(main),stone=stoneMap();
+  const mask=main?silhouettes(-10,9,25):silhouettes(DOOR-6,-6,12),stone=stoneMap();
   const uniforms={
     ...bindField(field),dxClock:clock,dxNight:indoorNight,...(main?stageSpots(root):{}),
     dxStone:{value:stone},dxPeople:{value:mask.texture},dxZone:{value:mask.zone},
@@ -165,7 +146,7 @@ function glass(root,{i,main,uniforms}) {
 
 export function lightFloor(f,t,energy,q) {
   const state=floors.get(f.root);
-  if(!state)return;
+  if(!state)return updateShow(f.root,q,f.crowd);
   const {main,mask,lamp,entry}=state;
   if(!state.ready){
     glass(f.root,state);

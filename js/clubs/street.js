@@ -1,10 +1,11 @@
 import * as T from 'three';
-import { approachLength, BAR } from './plan.js';
+import { approachLength, BAR, DOG } from './plan.js';
 import { portal } from './hall.js';
+import { finish } from './hall-light.js';
 import { studio, sign } from './materials.js';
 
 export function exterior(root,p,clock,rise) {
-  const kit=studio(root,p,clock),{box}=kit;
+  const kit=studio(root,p,clock),{box,cyl}=kit;
   const bar=p===BAR, dark=0x171723;
   const y=p.drop;
   const marquee=y+(bar?3.29:3.72);
@@ -42,21 +43,40 @@ export function exterior(root,p,clock,rise) {
   } else {
     // The angled service wing follows the rest of the mapped L behind the
     // stage. The street-facing hall has a separate roof and a clear portal.
-    const wing=new T.Shape();
-    const points=[[-3.67,20.78],[3.63,20.78],[3.62,26.96],[24.14,30.58],[22.52,40.02],[-3.69,35.41]];
-    for(const [i,[u,v]] of points.entries()) wing[i?'lineTo':'moveTo'](u,-v);
-    const shell=new T.Mesh(new T.ExtrudeGeometry(wing,{depth:5,bevelEnabled:false}),
-      new T.MeshLambertMaterial({color:0x9a6548}));
-    shell.rotation.x=-PI/2; shell.position.y=-1;
-    root.add(shell);
-    box(0,4.75,10.38,7.63,.31,21.4,dark,5);
+    if(p===DOG){
+      const wing=new T.Shape();
+      const points=[[-3.67,20.78],[3.63,20.78],[3.62,26.96],[24.14,30.58],[22.52,40.02],[-3.69,35.41]];
+      for(const [i,[u,v]] of points.entries()) wing[i?'lineTo':'moveTo'](u,-v);
+      const shell=new T.Mesh(new T.ExtrudeGeometry(wing,{depth:5,bevelEnabled:false}),
+        new T.MeshLambertMaterial({color:0x9a6548}));
+      shell.rotation.x=-PI/2; shell.position.y=-1;
+      root.add(shell);
+    } else box(0,1.78,p.end+.12,p.width*2+.3,5.63,.22,0x654342,5);
+    const w=p.width;
+    box(0,4.75,p.end/2,2*w+.53,.31,p.end+.6,dark,5);
     for(const s of [-1,1]) {
-      box(s*3.63,1.78,10.4,.15,5.63,20.82,0x955f45,5);
-      box(s*2.52,1.78,-.01,2.36,5.63,.19,0xad6d4e,5);
-      for(let j=0;j<7;j++) box(s*3.74,1.8,1+j*3,.16,5.84,.23,0x41343e,5);
+      box(s*(w+.08),1.78,p.end/2,.15,5.63,p.end+.02,0x955f45,5);
+      box(s*(w+1.49)/2,1.78,-.01,w-1.19,5.63,.19,0xad6d4e,5);
+      for(let j=0;1+j*3<p.end;j++) box(s*(w+.19),1.8,1+j*3,.16,5.84,.23,0x41343e,5);
     }
-    box(0,3.64,-.07,7.37,1.96,.28,dark,5);
-    portal(root,kit,rise,approachLength(p));
+    box(0,3.64,-.07,2*w+.27,1.96,.28,dark,5);
+    portal(root,kit,rise,approachLength(p),p);
+  }
+  // Recessed entrance lamps and a pair of fluted metal jambs. Keep every
+  // fitting outside the walking envelope or above a standing player.
+  const rim=bar?0xed7797:0xf5a34d;
+  for(const s of [-1,1]) {
+    const x=s*(bar?1.46:1.415);
+    for(let j=-1;j<=1;j++)
+      cyl(x+j*.046,y+1.26,-.651,.032,2.5,.032,0xbd9867,finish.metal);
+    for(const z of [-.54,-1.03]) {
+      cyl(s*1.04,y+2.508,z,.226,.069,.226,0x44343c,finish.metal);
+      cyl(s*1.04,y+2.467,z,.167,.019,.167,0xffd691,finish.bulb);
+    }
+    const w=bar?1.73:2.86;
+    for(const sign of [-1,1])
+      box(w*s,marquee+sign*.44,-.541,.062,.047,.31,rim,finish.metal);
+    box(s*(bar?1.62:2.65),y+2.51,-.935,.047,.044,.66,rim,1);
   }
   const blade=bar?-1.98:-3.15;
   box(blade,marquee,-.76,.18,1.08,2.4,dark);

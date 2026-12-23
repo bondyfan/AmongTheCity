@@ -1,3 +1,4 @@
+import { washGLSL, mirrorGLSL } from './hall-show.js';
 import { fieldGLSL } from '../indoor-light/core.js';
 import * as T from 'three';
 
@@ -23,7 +24,7 @@ function grainMap() {
 
 export const finish={door:6,metal:7,mat:8,glass:9,bulb:10,meter:11};
 
-export function hallLight(shader) {
+export function hallLight(shader,show) {
   shader.uniforms.patina={value:grainMap()};
   shader.vertexShader='varying vec3 eyeRay;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
     #include <begin_vertex>
@@ -40,6 +41,7 @@ export function hallLight(shader) {
       vec2 r=delta/size;
       return exp(-dot(r,r));
     }
+    ${show?washGLSL+mirrorGLSL:''}
   `+shader.fragmentShader.replace('#include <opaque_fragment>',`
     vec3 n=normalize(clubN),p=clubP,eye=normalize(eyeRay);
     vec2 uv=abs(n.y)>.7?p.xz:vec2(abs(n.z)>.7?p.x:p.z,p.y);
@@ -70,7 +72,16 @@ export function hallLight(shader) {
     vec3 fill=vec3(.036,.026,.057)+amber*(.064+6.4*pool+1.1*street+1.04*bar+.32*cove);
     fill+=stair*(vec3(.20,.086,.055)+ruby*(.16+.1*cos(5.61*p.z))+
       amber*(.87*exp(-4.*abs(y-.29))+.61*exp(-3.*abs(y-2.53))));
-    fill+=hall*wash*(.2+.22*pulse+.12*sweep);
+    fill+=hall*wash*(.33+.27*pulse+.12*sweep);
+    float arch=falloff(vec3(p.x*.62,(y-2.56)*1.3,(p.z+.78)*1.4));
+    float ledge=falloff(vec3((abs(p.x)-1.12)*2.,(y-.7)*.78,(p.z+1.)*.9));
+    vec3 marquee=mix(amber,ruby,step(.1,drop)*.72);
+    fill+=marquee*(2.45*arch+.94*ledge);
+    ${show?`
+      vec3 spots=spotColour(p,n);
+      fill+=spots*2.7+hall*(.083+.19*max(0.,n.y))*mix(amber,wash,.55);
+      fill+=vec3(.58,.42,.31)*falloff(vec3(p.x*.38,(y-1.6)*.92,(p.z-stage)*.55));
+    `:''}
     if(finish>1.5 && finish<2.5) {
       // Broken edges, pale recessed mortar, individual fired faces.
       vec2 b=(uv+.004*wear.xy+.006*clouds.xy+.002*grit.yz)*vec2(3.77,10.65);
@@ -116,6 +127,11 @@ export function hallLight(shader) {
       neon+=wash*(.085+.52*streak(spot,vec2(.95,1.6))+.29*pow(.5+.5*cos(r.x*2.7+r.y+sweep),5.));
       float sideLight=streak(vec2(abs(r.x)-.933,r.y-1.43),vec2(.118,1.97));
       vec3 glint=amber*(brass*.63+spill*.26+.052*bar+.198*sideLight)+dance*neon*.37;
+      glint+=marquee*.31*ledge;
+      ${show?`
+        glint+=hall*(.49*stageMirror(p,eye,bend*2.6)+.28*spots);
+        glint*=1.-.7*crowdAt(p.xz-eye.xz*.72/max(.18,eye.y));
+      `:''}
       glint*=indoorContact(field);
       glint*=.45+.55*smoothstep(.06,.68,p.z+1.);
       lit*=(.48+.38*id+.35*rough)*indoorContact(field);
@@ -124,7 +140,8 @@ export function hallLight(shader) {
       lit+=.009*amber*smoothstep(.982,.998,fract(tile.y));
     }
     if(finish>.5 && finish<1.5) lit=base*(.55+.13*pulse);
-    if(finish>4.5 && finish<5.5) lit=base*(.17+.115*n.y+.038*n.x+.054*rough);
+    if(finish>4.5 && finish<5.5) lit=base*(.17+.115*n.y+.038*n.x+.054*rough)
+      +marquee*arch*(.12+.45*base);
     if(finish>5.5 && finish<7.5) {
       float fibre=texture2D(patina,uv*vec2(1.,.015)).g;
       float fleck=smoothstep(.78,.96,grit.x+wear.y*.77+clouds.x*.61);
@@ -155,6 +172,13 @@ export function hallLight(shader) {
       float on=step(floor(segment),floor(13.*amplitude));
       lit=base*(.034+.62*on)*(.24+.76*smoothstep(.04,.34,fract(segment)));
     }
+    ${show?`
+      float metalLike=step(6.5,finish)*(1.-step(7.5,finish));
+      vec3 reflection=reflect(-eye,n);
+      lit+=metalLike*(spots*.28+wash*hall*(.071+.18*edge));
+      lit+=hall*wash*(.021+.049*edge)*max(0.,-n.y);
+      lit+=metalLike*amber*.41*pow(max(0.,reflection.y),11.);
+    `:''}
     #ifdef TONE_MAPPING
       lit/=max(1.,toneMappingExposure*1.06);
     #endif

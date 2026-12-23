@@ -44,7 +44,7 @@ test('both clubs and an unlisted club inherit the same program, shafts and conta
   const programs=new Set();
   for(const p of [BAR,DOG,{...DOG,label:'Test',width:4.7,gate:6,stage:19,end:22}]){
     const room=new T.Group(),plan=layout(p),clock={value:new T.Vector2()};
-    const mat=clubMaterial(new T.MeshBasicMaterial(),p,plan,clock);
+    const mat=clubMaterial(new T.MeshBasicMaterial(),p,plan,clock,room);
     const sh=program(mat);
     programs.add(mat.customProgramCacheKey());
     assert.match(sh.fragmentShader,/indoorContact\(field\)/);
@@ -56,8 +56,17 @@ test('both clubs and an unlisted club inherit the same program, shafts and conta
     assert.ok(guests.shadows);
     guests.dispose();
     lights(room,p,plan.H)(2,.5);
-    assert.equal(room.children.length,6);
-    for(const beam of room.children)assert.equal(beam.material.customProgramCacheKey(),'hall-cone');
+    assert.equal(room.children.length,2);
+    const beam=room.children.find(m=>m.geometry.type==='CylinderGeometry');
+    assert.ok(room.children.every(m=>m.isInstancedMesh&&m.count===6));
+    for(let i=0;i<6;i++) {
+      const matrix=new T.Matrix4();
+      beam.getMatrixAt(i,matrix);
+      const point=y=>new T.Vector3(0,y,0).applyMatrix4(matrix);
+      assert.ok(point(0).distanceTo(sh.uniforms.dxSource.value[i])<1e-5);
+      assert.ok(point(-1).distanceTo(sh.uniforms.dxHit.value[i])<1e-5);
+    }
+    assert.match(sh.fragmentShader,/stageMirror/);
     let disposed=0;
     atlas.addEventListener('dispose',()=>disposed++);
     mat.dispose();

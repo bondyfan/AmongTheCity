@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { DOOR } from './plan.js';
 import { posters } from './detailBrand.js';
-import { head, truss } from './detailRig.js';
+import { head, truss } from '../detailRig.js';
 
 const {PI,cos,sin,hypot}=Math;
 const iron=0x332935,black=0x15141c,brass=0xc28b46,polished=0xcdd1da;

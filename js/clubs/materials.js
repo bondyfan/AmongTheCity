@@ -2,7 +2,7 @@ import * as T from 'three';
 import { clubMaterial } from './lighting.js';
 import { DUPLEX } from './plan.js';
 import { duplexMaterial } from './duplex/light.js';
-import { palette } from './palette.js';
+export { lights } from './beams.js';
 
 // One indexed batch per room for the architecture and all the tiny fittings.
 // Bake metre-space positions into the batch so that tiled surfaces and the
@@ -34,7 +34,7 @@ export function studio(root,p,clock,plan) {
     const mat=new T.MeshBasicMaterial({vertexColors:true});
     if(p.local===DUPLEX.local && (plan?.i===0||plan?.i===2||plan?.i===3))
       duplexMaterial(root,mat,plan,clock);
-    else clubMaterial(mat,p,plan,clock);
+    else clubMaterial(mat,p,plan,clock,root);
     root.add(new T.Mesh(g,mat));
     cylGeo.dispose(); boxGeo.dispose();
   }
@@ -68,41 +68,3 @@ export function sign(root,title,sub,x,y,z,w,h,ink,yaw=Math.PI,back='#140f1b') {
   mesh.rotation.y=yaw;
   root.add(mesh);
 }
-
-export function lights(root,p,H) {
-  const beams=[];
-  const colors=palette(p).beams;
-  const cone=new T.CylinderGeometry(.05,1,1,28,1,true);
-  cone.translate(0,-.5,0);
-  for(let i=0;i<6;i++) {
-    const color=colors[i%colors.length];
-    const m=new T.MeshBasicMaterial({color,transparent:true,opacity:.09,blending:T.AdditiveBlending,depthWrite:false});
-    m.customProgramCacheKey=()=> 'hall-cone';
-    m.onBeforeCompile=shader=>{
-      shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
-        diffuseColor.a*=.15+.85*pow(clamp(vUv.y,0.,1.),1.45);
-        float facing=abs(dot(normalize(shaftN),normalize(shaftV)));
-        diffuseColor.a*=pow(smoothstep(.0,.88,facing),1.55);
-        #include <opaque_fragment>`);
-      shader.vertexShader='varying vec3 shaftN,shaftV;\n'+shader.vertexShader.replace('#include <project_vertex>',`
-          #include <project_vertex>
-          shaftN=normalMatrix*normal;shaftV=-mvPosition.xyz;`);
-      shader.fragmentShader='varying vec3 shaftN,shaftV;\n'+shader.fragmentShader;
-    };
-    m.defines={USE_UV:1};
-    const b=new T.Mesh(cone,m);
-    b.position.set((i%3-1)*2.65,H-.29,p.stage-(i<3?.65:5.7));
-    root.add(b); beams.push(b);
-  }
-  return (time,pulse)=>{
-    for(let i=0;i<beams.length;i++) {
-      const b=beams[i];
-      b.rotation.x=(i<3?.6:-.32)+.28*sin(time*.54+i);
-      b.rotation.z=(1-i%3)*.51+.31*cos(time*.77+i);
-      const radius=Math.min(1.13,H*.267);
-      b.scale.set(radius,(H-.28)/(cos(b.rotation.x)*cos(b.rotation.z)),radius);
-      b.material.opacity=(i%3===1?.049:.161)+.09*pulse;
-    }
-  };
-}
-const {sin,cos}=Math;

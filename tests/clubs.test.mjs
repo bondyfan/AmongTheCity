@@ -93,12 +93,13 @@ test('Žlutý pes has two solid open leaves, a high table and space for two walk
 
 test('actual walking controller and indoor view, street to stage and back',async t=>{
   // Only the two districts of the real tile. Keep all mapped obstacles within reach.
+  const pardubice=[BAR,DOG];
   const data={...tile};
   for(const [k,list] of Object.entries(tile)) if(Array.isArray(list)) {
     data[k]=list.filter(f=>{
       let path=f.p||f.o||f;
       if(!Array.isArray(path[0])) path=[path];
-      return path.some(([x,z])=>CLUBS.some(p=>Math.hypot(x-p.x,z-p.z)<140));
+      return path.some(([x,z])=>pardubice.some(p=>Math.hypot(x-p.x,z-p.z)<140));
     });
   }
   const city=await loadCity('data:application/json,'+encodeURIComponent(JSON.stringify(data)));
@@ -111,7 +112,7 @@ test('actual walking controller and indoor view, street to stage and back',async
   t.after(()=>{globalThis.window=win;globalThis.document=doc});
   world.clubs=new MusicClubs(scene,world);
   const camera=new PerspectiveCamera();
-  for(const p of CLUBS) {
+  for(const p of pardubice) {
     const start=p.at(0,-10.4), heading=p.angle-Math.PI;
     const player=new Player(scene,start.x,start.z,heading,'club-walker');
     player.y=world.heightAt(start.x,start.z);
@@ -173,9 +174,16 @@ test('actual walking controller and indoor view, street to stage and back',async
           assert.ok(friends[0].h*friends[1].h<0);
         }
         const dancers=people.filter(a=>a.role==='dance');
-        assert.equal(dancers.length,16);
-        assert.equal(new Set(dancers.map(a=>a.style)).size,5);
+        assert.ok(dancers.length>=(p===DOG?20:36));
+        assert.ok(dancers.filter(a=>a.lead===1).length>=3);
+        assert.equal(new Set(dancers.map(a=>a.rate)).size,3);
+        assert.equal(new Set(dancers.map(a=>a.style)).size,7);
         assert.ok(people.every(a=>a.c.headTop>1.45));
+        assert.match(world.clubs.hint(player),/E  tančit/);
+        assert.ok(world.clubs.use(player)&&world.clubs.dancing);
+        assert.match(world.clubs.hint(player),/přestat tančit/);
+        assert.ok(world.clubs.danceView(player,heading)>0);
+        assert.ok(world.clubs.use(player)&&!world.clubs.dancing);
         site.guests.step(31,1,.62,{u:0,v:p.stage-2});
         const heads=dancers.map(a=>a.c.parts.head.rotation.x);
         site.guests.step(31.3,4,.34,{u:0,v:p.stage-2});
@@ -188,7 +196,7 @@ test('actual walking controller and indoor view, street to stage and back',async
     assert.ok(back<-9.9 && change<.17 && indoorChange<.164);
     assert.ok(!indoorSpace(world,player));
     player._cit.dispose();
-    const shadow=site.room.children.find(m=>m.isInstancedMesh);
+    const shadow=site.room.children.find(m=>m.isInstancedMesh&&m.material.color?.getHex()===0x100710);
     if(p===DOG) assert.ok(shadow?.count>0);
     world.clubs.update(p.x+100,p.z);
     if(shadow) assert.ok(!shadow.parent);

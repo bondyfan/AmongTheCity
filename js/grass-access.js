@@ -15,9 +15,9 @@ export class GrassAccess {
 
   update(world,x,z) {
     const interiors = world?.interiors;
-    if (!interiors) return false;
+    const walks = world?.clubs?.walkways;
     let n=0, changed=false;
-    for (const list of [interiors.models, interiors.exteriors]) {
+    for (const list of [interiors?.models, interiors?.exteriors, walks]) {
       if (!list) continue;
       for (const model of list.values()) {
         const plan = model.plan;

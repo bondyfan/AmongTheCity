@@ -27,7 +27,7 @@ export function tumblers() {
     give(c) {
       const glass=new T.Mesh(shape,mat),wrist=c.parts.handR;
       glass.position.set(.13,1.23,-.36);
-      glass.name='DupleX / tumbler';
+      glass.name='Club / tumbler';
       // The citizen populates the hand socket during its opaque pass.
       // Follow this frame's palm but keep the tumbler upright in gravity.
       glass.onBeforeRender=()=>{

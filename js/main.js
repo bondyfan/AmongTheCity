@@ -817,7 +817,7 @@ function updateCamera(dt) {
   if (drag.x || drag.y) _lastLookT = performance.now() * 0.001;
   const home = world.interiors?.visit;
   const travelling = player.bike || waterPlay?.active || trains?.riding;
-  const venue = world.clubs?.duplex;
+  const venue = world.clubs;
   const eyeOnFoot = canUseFootView() && !venue?.dancing && (!!venue?.ride || footView.update(!travelling && indoorSpace(world, player)));
   if (!eyeOnFoot) travelView.reset();
   if (footCombat?.armed && handsFree()) {
@@ -4593,7 +4593,7 @@ function stepGame(dt) {
   // interior streamer: rooms only matter to somebody who can walk into them,
   // and building them for a car doing 130 km/h would be a hitch for nothing.
   world.stationPassages.update(player.pos.x,player.pos.z,sky?.nightK ?? 0);
-  world.clubs?.update(player.pos.x,player.pos.z);
+  world.clubs?.update(player.pos.x,player.pos.z,player.y);
   if (regionId() === 'be-liege') updateFront(scene, world, player.pos, sky?.nightK ?? 0);
   cape?.updateCape(player.pos, sky?.nightK ?? 0);
   world.stationPassages.advanceEscalator(dt,player);

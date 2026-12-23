@@ -11,15 +11,39 @@ function site(label, x, z, angle, drop, width, end, gate, stage) {
   };
 }
 
+// A freestanding music hall with a clear approach, a sound lobby, a
+// sheltered bar and a raised stage. Width is the full interior span in m.
+// Larger sites gain usable floor, never extra copies of the bar or the band.
+export function createClub({label,x,z,angle,width=9,length=23,bpm=124,palette,footprint}) {
+  if(!label?.trim()||![x,z,angle,width,length,bpm].every(Number.isFinite)
+      ||width<7.1||length<20.8||bpm<=0)throw new RangeError('Invalid club site or too small for the hall layout');
+  if(footprint && (!footprint.name||!Number.isFinite(footprint.x)||!Number.isFinite(footprint.z)))
+    throw new TypeError('Expected mapped building name and first vertex');
+  if(palette && ![palette.left,palette.right,palette.beams].every(v=>v?.length===3&&v.every(Number.isFinite)))
+    throw new TypeError('Expected three lamp colours and two RGB colours');
+  return {...site(label,x,z,angle,0,width/2,length,4,length-3.4),palette,bpm,footprint};
+}
+
 export const BAR = site('Prostě Bar',1173.85,-524.51,Math.atan2(3.4,8.4),4.86,7.5,26,15,24.5);
 BAR.palette=dance;
+BAR.bpm=116;
 // The narrow end of the long wing faces the junction on Ke Koupališti.
-export const DOG = site('Žlutý pes',1368.15,-1975.35,Math.atan2(2.55,-35),0,3.55,20.8,4,17.4);
+export const DOG = createClub({label:'Žlutý pes',x:1368.15,z:-1975.35,angle:Math.atan2(2.55,-35),
+  width:7.1,length:20.8,bpm:128,footprint:{name:'Žlutý pes',x:1346.3,z:-2007.6}});
 export const approachLength = p => p === BAR ? 2.4 : 7;
-// Terrain at the uphill side of the hall rises 38 cm above the doorway.
-// The street apron meets the raised floor over its whole seven-metre run.
 export const threshold = p => p === BAR ? .09 : .46;
 export const CLUBS = [BAR,DOG];
+// A mapped hall replaces its own building, including when a chain shares
+// a name. Match the first surveyed vertex as well as the name.
+export function hallIndex(clubs) {
+  const anchors=new Map();
+  for(const {footprint} of clubs)if(footprint) {
+    if(!anchors.has(footprint.name))anchors.set(footprint.name,[]);
+    anchors.get(footprint.name).push(footprint);
+  }
+  return anchors;
+}
+const mapped=hallIndex(CLUBS);
 // The roof has its own stacked floor solver. CLUBS contains the single
 // storey rooms handled by layout() below.
 export const DUPLEX=site('DupleX Praha',-95255.42,-5639.52,Math.atan2(7.1,-7),0,20,39,12,28);
@@ -33,11 +57,11 @@ export function rise(p,v) {
 
 // Leave the other ground-floor businesses and the rest of the block to the
 // street generator. Recess just the stair bay, capped by our own bay above.
-export function clubFootprint(f) {
+export function clubFootprint(f,index=mapped) {
   if(f.n==='Desirred')return notch(f);
   const a=f.o?.[0];
   if (!a) return;
-  if (f.n==='Žlutý pes' && Math.hypot(a[0]-1346.3,a[1]+2007.6)<.2) {
+  if (index.get(f.n)?.some(pt=>Math.hypot(a[0]-pt.x,a[1]-pt.z)<.2)) {
     f.sealed=1;
     f.musicHall=true;
   }
@@ -97,7 +121,18 @@ export function layout(p) {
     counter(1,8.1,5.55);
     booth(-1,6.23); booth(-1,9.46);
   }
-  return {blocks,bars,seats,lamps,H,start};
+  // Reserve the bar approach and a continuous central path. Both dancing
+  // prompts and guest placement use this same rectangle.
+  const from=bar?p.gate+1.1:bars[0].v+bars[0].d/2+.545;
+  const floor={from,to:p.stage-.77,
+    half:Math.min(p.width-.63,bar?4.12:6.25)};
+  const seed=Math.round(p.x*97+p.z*31);
+  return {blocks,bars,seats,lamps,H,start,floor,seed,compact:p.width<4.2,
+    visible(a,q) {
+      if(bar && q.v<1)return false;
+      if(q.v>=p.gate || a.v<=p.gate)return true;
+      return Math.abs(a.u+(q.u-a.u)*(a.v-p.gate)/(a.v-q.v))<2.12;
+    }};
 }
 
 export function contains(p,u,v) {
