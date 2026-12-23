@@ -2,7 +2,8 @@ import { palette } from './palette.js';
 import { castShadows } from './hall.js';
 import { makeCitizen } from '../citizen.js';
 import { PLAYER_SCALE } from '../config.js';
-import { BAR, clamp } from './plan.js';
+import { BAR, DUPLEX, clamp } from './plan.js';
+import { duplexCrowd } from './duplex/peopleLive.js';
 
 const {sin,cos,PI}=Math;
 const cast=['fp02','m06','f04','m12','f15','m08','f01','m04','f11','m11','f13','bm02','f03',
@@ -48,10 +49,10 @@ function guests(p,plan) {
 }
 
 function dress(g,i,bar) {
-  const avatar=cast[(i+(bar?0:7))%cast.length];
-  const seed=Math.imul(i+(bar?61:38),2654435761)>>>0;
+  const avatar=g.avatar??cast[(i+(bar?0:7))%cast.length];
+  const seed=g.seed??(Math.imul(i+(bar?61:38),2654435761)>>>0);
   const c=makeCitizen({seed,avatar,indoors:true,archetype:avatar.includes('f')?'f30':'m30',
-    height:1.64+.21*((seed%71)/70)}, {faceDetail:true});
+    height:g.height??1.64+.21*((seed%71)/70)}, {faceDetail:true});
   c.group.scale.setScalar(PLAYER_SCALE);
   c.group.name='club-'+g.role;
   const mesh=c.parts.cluster;
@@ -71,7 +72,7 @@ function dress(g,i,bar) {
       #endif
       #include <opaque_fragment>`);
   };
-  return {...g,c,source,mat,phase:(seed%913)/913*PI*2,style:i%5,seed};
+  return {phase:(seed%913)/913*PI*2,style:i%5,...g,c,source,mat,seed};
 }
 
 export function dance(j,q,b,style,pulse) {
@@ -104,6 +105,7 @@ export function dance(j,q,b,style,pulse) {
 }
 
 export function crowd(root,p,plan) {
+  if(p.label===DUPLEX.label && plan.guests)return duplexCrowd(root,p,plan,dress);
   const bar=p===BAR, people=[], queue=plan.guests??guests(p,plan);
   const shadows=castShadows(root,queue.length);
   const {left,right}=palette(p);

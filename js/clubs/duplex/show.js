@@ -1,14 +1,23 @@
 import * as T from 'three';
-import { sign } from '../materials.js';
+import { sign, lights as hallLights } from '../materials.js';
 import { stage } from './plan.js';
+import { danceBeams, stageGlow } from './lightBeams.js';
+
+const stages=new WeakMap();
+
+export function lights(rig,p,rigH) {
+  const i=stages.get(rig.parent);
+  return i===2||i===3?danceBeams(rig,rigH,i):hallLights(rig,p,rigH);
+}
 
 // Narrow fans over the crowd. All rays of a bank are transformed together,
 // with a soft core and falloff along their length. Keep them below the
 // balcony and above the heads of dancers.
 export function lasers(root,i) {
+  if(i===2)return stageGlow(root);
   const [x,z]=stage[i];
   const geom=new T.BufferGeometry(),pos=[],uv=[];
-  const n=i===1?10:17;
+  const n=i===1?10:7;
   for(let j=0;j<n;j++){
     const dx=(2*j/(n-1)-1)*5.85;
     for(const [a,b] of [[0,0],[1,1],[0,1],[0,0],[1,0],[1,1]]) {
@@ -20,7 +29,7 @@ export function lasers(root,i) {
   geom.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
   const banks=[];
   for(const s of [-1,1]){
-    const mat=new T.MeshBasicMaterial({color:i===1?0xff5322:i===2?0x37ff96:0x42caff,
+    const mat=new T.MeshBasicMaterial({color:i===1?0xff5322:s===1?0x2269ff:0x9a3aff,
       blending:T.AdditiveBlending,depthWrite:false,transparent:true,side:T.DoubleSide});
     mat.forceSinglePass=true;
     mat.defines={USE_UV:1};
@@ -41,13 +50,15 @@ export function lasers(root,i) {
       m.rotation.set(.021+.024*Math.cos(time*.76+j), (i===3?0:Math.PI)
         +side*(i===3?-1:1)*(.21+.125*Math.sin(time*.49)),
         .061*side*Math.sin(time*1.12),'YXZ');
-      m.material.opacity=(.54+.34*Math.sin(time*.81)+.21*pulse);
+      m.material.opacity=i===1?.54+.34*Math.sin(time*.81)+.21*pulse:
+        .18+.12*Math.sin(time*1.17+j)+.13*pulse;
     }
   };
 }
 
 export function fittings(root,{box,cyl},plan) {
   const {i,H}=plan,metal=0xa09375,iron=0x32313c;
+  stages.set(root,i);
   if(i===2) {
     // Cloakroom at the end of the arrival lobby.
     box(-11.56,1.98,7.36,6.45,3.96,.28,iron);
@@ -104,6 +115,7 @@ export function fittings(root,{box,cyl},plan) {
       cyl(x+5.25*s,y,z-6,.37,11.9,.37,iron,7,Math.PI/2);
       for(let j=0;j<12;j++)cyl(x+s*5.25,y,z-j,.393,.069,.393,metal,7,Math.PI/2);
     }
+    if(i===2)return;
     for(let k=-4;k<=4;k++)for(let j=0;j<12;j++) {
       const h=y+.031*Math.sin(j*37+k);
       box(x+k,h,z-.96*j,.989,.076,.946,j%2?0x512845:0x294457,5);

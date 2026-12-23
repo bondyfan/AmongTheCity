@@ -1,16 +1,19 @@
 import * as T from 'three';
-import { studio, sign, lights } from '../materials.js';
+import { studio, sign } from '../materials.js';
 import { counter } from '../decor.js';
 import { panels, buildWalls } from './architecture.js';
-import { stage, outdoor } from './plan.js';
-import { fittings, lasers } from './show.js';
+import { stage } from './plan.js';
+import { mainBars, lounge } from './detailBar.js';
+import { logo } from './detailBrand.js';
+import { ribbons, stacks, canopy, stageRig } from './detailStage.js';
+import { lights, fittings, lasers } from './show.js';
 
 const dark=0x262533,chrome=0xabbccc,amber=0xff9944,ice=0x69fcff;
 const {PI}=Math;
 export const palettes=[
   null,
   {left:[1,.089,.009],right:[.83,.012,.33],beams:[0xff3111,0xfd9824,0xff0263]},
-  {left:[.012,.73,.85],right:[.93,.034,.36],beams:[0x1afaff,0x71a1ff,0xff1378]},
+  {left:[1,.34,.052],right:[.23,.058,.48],beams:[0xffcd86,0xffecd4,0xffaa52]},
   {left:[.034,.13,1],right:[.67,.019,1],beams:[0x218bff,0x3e31ff,0xb50dfe]},
 ];
 palettes.push(palettes[3]);
@@ -23,10 +26,11 @@ function video(root,clock,i,x,y,z,w,h,yaw) {
   mat.customProgramCacheKey=()=> 'duplex-wall';
   mat.onBeforeCompile=shader=>{
     shader.uniforms.showTime=clock;
+    shader.uniforms.rearPanel={value:i===3&&h>2?1:0};
     shader.uniforms.programme={value:i};
     shader.uniforms.hueA={value:new T.Vector3(...palettes[i].left)};
     shader.uniforms.hueB={value:new T.Vector3(...palettes[i].right)};
-    shader.fragmentShader='uniform vec2 showTime;uniform float programme;uniform vec3 hueA,hueB;\n'+shader.fragmentShader.replace(
+    shader.fragmentShader='uniform vec2 showTime;uniform float programme,rearPanel;uniform vec3 hueA,hueB;\n'+shader.fragmentShader.replace(
       '#include <opaque_fragment>',`
       float t=showTime.x;
       vec2 p=(vUv-.5)*vec2(2.7,1.);
@@ -38,10 +42,6 @@ function video(root,clock,i,x,y,z,w,h,yaw) {
         float h=.22+.09*speed+.09*cos(x*2.15+t*4.)+.24*showTime.y;
         trail=(1.-smoothstep(h,h+.025,abs(vUv.y-.5)))
           *step(.12,fract(vUv.x*68.))*step(.15,fract(vUv.y*28.));
-      }else if(programme<2.5){
-        float tunnel=log(.03+r)*3.2-t*1.27+.26*cos(a*6.+t);
-        speed=sin(5.*a-1.6*t+r*7.);
-        trail=pow(.5+.5*cos(tunnel*5.+speed*1.2),9.);
       }else{
         float diamond=abs(p.x)*.58+abs(p.y);
         speed=sin(13.*diamond+t*3.);
@@ -51,31 +51,16 @@ function video(root,clock,i,x,y,z,w,h,yaw) {
       float grid=1.-.19*cos(vUv.x*1360.)*cos(vUv.y*645.);
       outgoingLight=(.034+trail*(1.+showTime.y)+.27*speed*speed)*colour*grid
         +vec3(.8,.9,1.)*pow(trail,8.)*(programme<1.5?.055:.49);
+      float logoMask=(1.-smoothstep(.259,.39,abs(vUv.x-.5)))*smoothstep(.59,.7,vUv.y);
+      outgoingLight*=1.-rearPanel*logoMask*.93;
       #include <opaque_fragment>`);
   };
   const screen=new T.Mesh(new T.PlaneGeometry(w,h),mat);
   screen.rotation.y=yaw;screen.position.set(x,y,z);root.add(screen);
 }
 
-function stageLetters(root,x,y,z,yaw) {
-  const c=document.createElement('canvas');
-  c.width=1024;c.height=192;
-  const ctx=c.getContext('2d');
-  ctx.shadowColor='#080012';ctx.shadowBlur=22;
-  ctx.fillStyle='#ffedb2';ctx.font='bold 143px Arial';
-  ctx.fillText('D U P L E',95,140,670);
-  ctx.fillStyle='#ffc329';ctx.font='900 203px Arial';ctx.fillText('X',784,169);
-  const map=new T.CanvasTexture(c);
-  map.colorSpace=T.SRGBColorSpace;
-  const letters=new T.Mesh(new T.PlaneGeometry(5.1,.96),
-    new T.MeshBasicMaterial({map,transparent:true,depthWrite:false}));
-  letters.position.set(x,y,z);
-  letters.rotation.y=yaw;
-  root.add(letters);
-}
-
 function booth({box,cyl},{u,v,sign:s},i) {
-  const glow=i===2?ice:i===3?0xff9639:0xff306a;
+  const glow=i===3?0xff9639:0xff306a;
   box(u,.2,v,.97,.4,2.64,dark,7);
   box(u+s*.39,.74,v,.26,.88,2.64,dark);
   for(let j=-3;j<=3;j++){
@@ -85,7 +70,7 @@ function booth({box,cyl},{u,v,sign:s},i) {
   }
   for(const d of [-1,1])box(u,.64,v+d*1.27,1,.46,.12,dark);
   for(const y of [.123,1.176])box(u+s*(y<1?-.49:.25),y,v,.063,.034,2.63,glow,1);
-  if(i===2 || i===3 && s<0){
+  if(i===3 && s<0){
     // Padded returns flank the tulip tables. A hanging rope closes the
     // aisle side without extending beyond the physical booth footprint.
     for(const d of [-1,1]) {
@@ -121,7 +106,8 @@ function booth({box,cyl},{u,v,sign:s},i) {
   }
 }
 
-function decks(root,{box,cyl},plan,p,clock) {
+function decks(root,kit,plan,p,clock) {
+  const {box,cyl}=kit;
   const {i,H}=plan,[x,z]=stage[i];
   const s=i===3?-1:1, yaw=s===1?PI:0;
   const [left,,right]=p.palette.beams;
@@ -131,23 +117,31 @@ function decks(root,{box,cyl},plan,p,clock) {
   box(x,.99,z-.61*s,4.87,1.12,.99,0x171724,7);
   box(x,1.56,z-.61*s,5.08,.085,1.12,chrome,7);
   box(x,H/2,z+1.79*s,6.6,H,.11,dark);
-  video(root,clock,i,x,(H+.54)/2,z+s*1.7,6.43,H-.64,yaw);
-  stageLetters(root,x,H-.64,z+s*1.66,yaw);
-  video(root,clock,i,x,.99,z-s*1.12,4.81,1.02,yaw);
-  sign(root,'D U P L E X','',x,1.01,z-s*1.143,2.2,.43,'#fffaff',yaw);
+  if(i===2){
+    ribbons(root,clock,x,2.184,z+1.7,6.43,3.376,false);
+    ribbons(root,clock,x,.99,z-1.12,4.81,1.02,true);
+    logo(root,x,3.02,z+1.62,3.04);
+  }else{
+    video(root,clock,i,x,(H+.54)/2,z+s*1.7,6.43,H-.64,yaw);
+    logo(root,x,H-(i===3?.94:.64),z+s*1.62,3.42,yaw);
+    video(root,clock,i,x,.99,z-s*1.12,4.81,1.02,yaw);
+  }
+  if(i>=2)stacks(kit,x,z,i===3);
   for(const d of [-1,1]) {
-    const k=x+d*3.23;
-    box(k,1.67,z,1,2.64,1,dark);
-    for(let j=0;j<3;j++){
-      const y=.86+j*.81;
-      cyl(k,y,z-s*.51,.69,.07,.69,chrome,7,PI/2);
-      cyl(k,y,z-s*.57,.63,.091,.63,0x11111a,0,PI/2);
-      cyl(k,y,z-s*.63,.26,.055,.26,0x54505a,7,PI/2);
-    }
-    for(let j=0;j<8;j++){
-      const y=.66+j*.397;
-      box(x+d*2.88,y,z+s*1.42,.325,.325,.33,j%2?left:right,1);
-      box(x+d*2.88,y,z+s*1.239,.235,.235,.05,dark);
+    if(i===1){
+      const k=x+d*3.23;
+      box(k,1.67,z,1,2.64,1,dark);
+      for(let j=0;j<3;j++){
+        const y=.86+j*.81;
+        cyl(k,y,z-s*.51,.69,.07,.69,chrome,7,PI/2);
+        cyl(k,y,z-s*.57,.63,.091,.63,0x11111a,0,PI/2);
+        cyl(k,y,z-s*.63,.26,.055,.26,0x54505a,7,PI/2);
+      }
+      for(let j=0;j<8;j++){
+        const y=.66+j*.397;
+        box(x+d*2.88,y,z+s*1.42,.325,.325,.33,j%2?left:right,1);
+        box(x+d*2.88,y,z+s*1.239,.235,.235,.05,dark);
+      }
     }
     for(let j=0;j<2;j++) {
       const u=x+d*(.78+j*.84);
@@ -162,8 +156,9 @@ function decks(root,{box,cyl},plan,p,clock) {
   rig.position.set(x,0,z);if(i===3)rig.rotation.y=PI;
   root.add(rig);
   const rigH=i===3?6.6:H-.32;
-  for(let j=0;j<4;j++) {
-    const v=z-s*(.65+j*2.53),h=i===3&&j===0?H:rigH;
+  if(i>=2)stageRig(kit,x,z,rigH,i===3?H:0);
+  else for(let j=0;j<4;j++) {
+    const v=z-s*(.65+j*2.53),h=rigH;
     for(const n of [-1,1])box(x,h-.16,v+n*.16,10.8,.069,.07,chrome,7);
     for(let n=-20;n<=20;n++)box(x+n*.26,h-.16,v,.026,.026,.41,chrome,7,0,n%2?.69:-.69);
     for(let d=-2;d<=2;d++){
@@ -185,8 +180,8 @@ function ceiling({box,cyl},i,H) {
       for(const d of [-1,1])box(3+d*3,H-.325,z,5.15,.048,.045,j%2?0x9034ff:ice,1,0,d*.19);
     }
   }
-  if(i===2||i===1){
-    const x=i===2?4:2;
+  if(i===1){
+    const x=2;
     for(let j=0;j<8;j++){
       const z=10+j*3;
       box(x,H-.1,z,17.1,.19,.172,ironColor,7);
@@ -206,50 +201,22 @@ export function room(root,p,plan,clock) {
   const glass=panels(root,new T.MeshBasicMaterial({transparent:true,opacity:.115,depthWrite:false}));
   buildWalls(root,kit,glass,plan);
   glass.finish();
-  ceiling(kit,i,H);
+  if(i===2)canopy(kit,H);
+  else ceiling(kit,i,H);
   const mirrors=fittings(root,kit,plan);
-  for(const bar of plan.bars)counter(kit,bar,H,true);
-  for(const b of plan.seats)booth(kit,b,i);
   if(i===2) {
+    mainBars(root,kit,plan.bars);
+    for(const b of plan.seats)lounge(kit,b);
     sign(root,'EDM  ↑      /      URBAN  ↓','',-11.81,3.28,15.41,3.97,.45,'#adfaff');
     sign(root,'←   MAINSTREAM','',-17.35,2.74,14.4,3.15,.47,'#ffa36e');
     sign(root,'TERASA','',11.01,2.85,7.22,2.27,.39,'#ffdea2',0);
     sign(root,'VÝTAHY    ↓    EXIT','',-17.38,2.94,9.43,3.19,.47,'#8df1bc',0);
-    sign(root,'M A I N S T R E A M','',4,3.66,26.26,4.75,.41,'#89ffe8');
+  }else{
+    for(const bar of plan.bars)counter(kit,bar,H,true);
+    for(const b of plan.seats)booth(kit,b,i);
   }
   if(i===3)sign(root,'T E R R A C E','',-8.91,2.77,18.55,2.6,.41,'#ffd891',PI/2);
   const animate=stage[i]?decks(root,kit,plan,p,clock):null;
   kit.finish();
   return (time,pulse)=>{animate?.(time,pulse);mirrors?.(time);};
-}
-
-export function guests(plan) {
-  const {i}=plan,list=[];
-  const place=(role,u,v,h=0,y=0)=>list.push({role,u,v,h,y});
-  if(stage[i]) {
-    const [x,z]=stage[i],s=i===3?-1:1;
-    place('dj',x,z+.27*s,s>0?0:PI,.595);
-    for(let j=0;j<5;j++)for(let k=-3;k<=3;k++){
-      const u=x+k*1.22+.33*Math.sin(j*8+k),v=z-s*(3.25+j*1.26+.32*Math.cos(j+k*3));
-      if((j+2*k)%6===1||Math.hypot(u+3,v-18)<4.1)continue;
-      place('dance',u,v,(s>0?PI:0)+.7*Math.sin(k*7+j*3));
-    }
-  }
-  for(const {u,v,sign:s} of plan.bars){
-    place('staff',u+s,v,s*PI/2);
-    for(const d of [-1,1])place('talk',u-s*1.2,v+d*.9,-s*PI/2+d*.47);
-  }
-  for(const {u,v,sign:s} of plan.seats)
-    for(const d of [-1,1])place('sit',u-s*.18,v+d*.62,s*PI/2+d*.36,-.31);
-  for(const b of plan.blocks)if(b.kind==='cocktail'&&outdoor(i,b)){
-    const side=b.v<4;
-    place('talk',b.u-(side?0:1.04),b.v+(side?1.04:0),side?.2:-PI/2);
-    place('talk',b.u-(side?.97:.42),b.v+(side?.01:1),side?-1.57:1.1);
-  }
-  if(i===2)place('host',-11.65,8.59,PI);
-  if(i===4)for(let j=0;j<5;j++) {
-    place('talk',1+j*1.6,22.48,.11*j);
-    place('talk',-.4+j*1.6,9.74,PI-.16*j);
-  }
-  return list;
 }

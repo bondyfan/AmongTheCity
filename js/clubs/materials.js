@@ -1,5 +1,7 @@
 import * as T from 'three';
 import { clubMaterial } from './lighting.js';
+import { DUPLEX } from './plan.js';
+import { duplexMaterial } from './duplex/light.js';
 import { palette } from './palette.js';
 
 // One indexed batch per room for the architecture and all the tiny fittings.
@@ -30,7 +32,9 @@ export function studio(root,p,clock,plan) {
       g.setAttribute(name,new T.Float32BufferAttribute(arr,size));
     g.setIndex(idx);
     const mat=new T.MeshBasicMaterial({vertexColors:true});
-    clubMaterial(mat,p,plan,clock);
+    if(p.local===DUPLEX.local && (plan?.i===0||plan?.i===2||plan?.i===3))
+      duplexMaterial(root,mat,plan,clock);
+    else clubMaterial(mat,p,plan,clock);
     root.add(new T.Mesh(g,mat));
     cylGeo.dispose(); boxGeo.dispose();
   }

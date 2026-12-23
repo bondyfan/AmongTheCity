@@ -4,7 +4,9 @@ import { eat } from '../../vitals.js';
 import { DUPLEX as p, push, clamp } from '../plan.js';
 import { crowd, dance } from '../crowd.js';
 import { entry, shell } from './architecture.js';
-import { guests, palettes, room } from './rooms.js';
+import { palettes, room } from './rooms.js';
+import { guests } from './people.js';
+import { lightFloor } from './light.js';
 import { Ride } from './lift.js';
 import { tempos, instrumental } from './music.js';
 import {
@@ -49,14 +51,14 @@ export class Duplex {
       this.rise=this.base-this.world.heightAt(toe.x,toe.z);
       const f=this.floors[0];
       f.root=this.group(0);
+      // Queue and stanchions share the pavement height on both sides of the ramp.
+      f.plan.rise=this.rise;
+      f.plan.streetY=(u,v)=>{
+        const pt=p.at(u,v);
+        return this.world.heightAt(pt.x,pt.z)-this.base;
+      };
       entry(f.root,f.p,this.clock,f.plan,this.rise);
-      f.plan.guests=[
-        {role:'talk',u:DOOR+1.07,v:-.54,h:.65,y:0},
-        {role:'talk',u:DOOR+2.32,v:-1.49,h:2.5,y:-.09},
-        {role:'talk',u:DOOR+2.53,v:-2.47,h:.35,y:-.09},
-        {role:'talk',u:DOOR-1.11,v:-2.13,h:2.9,y:-.09},
-        {role:'talk',u:DOOR-.72,v:-3.57,h:-.56,y:-.09},
-      ];
+      f.plan.guests=guests(f.plan);
     }
     if(d>=80) {
       this.ride?.close();this.ride=null;
@@ -206,11 +208,13 @@ export class Duplex {
           for(const a of f.crowd.people)a.c.group.visible=false;
           if(!inside||!i||Math.abs(i-j)>1){f.crowd.dispose();f.crowd=null;}
         }
+        if(seen)lightFloor(f,t,energy,q);
         continue;
       }
       const beat=t*Math.PI*tempos[Math.min(j,3)||2]/30;
       f.crowd??=crowd(f.root,f.p,f.plan);
       f.crowd.step(t,beat,energy,q);
+      lightFloor(f,t,energy,q);
       if(this.dancing&&i===j&&player._cit?.parts?.kneeL) dance(player._cit.parts,0,beat,0,energy);
     }
   }

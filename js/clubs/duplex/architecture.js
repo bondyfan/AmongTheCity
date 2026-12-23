@@ -2,11 +2,13 @@ import * as T from 'three';
 import { studio, sign } from '../materials.js';
 import { DOOR, LIFTS, levels, bounds, stair, flight, atrium } from './plan.js';
 import { landing } from './lift.js';
+import { marquee } from './detailBrand.js';
+import { foyer } from './detailEntry.js';
 
 const {PI,cos,sin}=Math;
 const iron=0x323441, bronze=0xae8059, limestone=0xd6cfc0;
 const ice=0x96edff, warm=0xffbc62, plum=0xff297b;
-const white=0xfff8ea, blue=0x5297ba;
+const white=0xfff8ea;
 
 // Flat and glazed panels of a single finish share geometry and a draw call.
 export function panels(root,material) {
@@ -26,28 +28,22 @@ export function panels(root,material) {
   return place;
 }
 
-export function logo(root,x,y,z,w,yaw=PI) {
-  const canvas=document.createElement('canvas');
-  canvas.width=1024;canvas.height=312;
-  const g=canvas.getContext('2d');
-  g.fillStyle='#0c0910';g.fillRect(0,0,1024,312);
-  g.textAlign='center';g.fillStyle='#fff9f3';g.shadowBlur=15;g.shadowColor='#fed4b2';
-  g.font='bold 175px Arial';g.fillText('D U P L E',445,182,740);
-  g.shadowColor='#ffd424';g.fillStyle='#ffdb63';
-  g.font='900 265px Arial';g.fillText('X',902,245);
-  g.font='bold 49px Arial';g.fillText('T H E   R O O F T O P   C L U B',445,257,709);
-  const map=new T.CanvasTexture(canvas);
-  map.colorSpace=T.SRGBColorSpace;map.anisotropy=4;
-  const m=new T.Mesh(new T.PlaneGeometry(w,w*312/1024),new T.MeshBasicMaterial({map}));
-  m.position.set(x,y,z);m.rotation.y=yaw;root.add(m);
-}
-
 // Only the opening in the eastern bay and the roof replace stock geometry.
 // The street sign and the skyline stay visible outside interior draw range.
 export function shell(root) {
   const panel=panels(root,new T.MeshLambertMaterial());
   const trim=panels(root,new T.MeshBasicMaterial());
   panel(DOOR,11.42,2.78,4.52,15.92,5.52,limestone);
+  // Sills, reveals and narrow bronze mullions of the recessed entrance bay.
+  for(const s of [-1,1]){
+    for(let i=0;i<4;i++){
+      const y=5.81+i*3.54;
+      for(const d of [-1,1])
+        panel(DOOR+s*1.04+d*.876,y,-.178,.052,2.51,.062,bronze);
+      panel(DOOR+s*1.04,y-.941,-.178,1.8,.038,.057,bronze);
+      panel(DOOR+s*1.04,y,-.177,.027,2.51,.046,iron);
+    }
+  }
   for(let i=0;i<4;i++) {
     const y=5.81+i*3.54;
     for(const s of [-1,1]) {
@@ -79,15 +75,17 @@ export function shell(root) {
     trim(2.5,y-.08,6.73,23.57,.046,.032,plum);
     trim(14.23,y-.08,16.5,.044,.046,19.4,plum);
   }
-  panel(DOOR,3.53,-.42,4.41,1.39,.76,iron);
-  logo(root,DOOR,3.53,-.81,4.32);
+  panel(DOOR,3.81,-.066,4.49,1.431,.236,iron);
+  marquee(root,DOOR);
   for(const s of [-1,1]) {
-    const x=DOOR+s*1.7;
-    panel(x,1.42,-.22,.55,2.85,.99,0x261921);
-    trim(x+s*.254,1.42,-.725,.036,2.85,.034,warm);
+    const x=DOOR+s*1.75;
+    panel(x,1.4,.15,.65,3,.34,iron);
+    panel(x,2.97,.1,.79,.34,.49,iron);
+    panel(x,1.38,.331,.61,2.97,.04,0x211c22);
   }
+  panel(DOOR,3.3,.14,4.47,.36,.38,iron);
   panel.finish();trim.finish();
-  sign(root,'DUPLEX','T H E    R O O F T O P    C L U B',2.5,32.06,6.48,7.8,1.42,'#fff6ee');
+  sign(root,'DUPLEX','T H E    R O O F T O P    V E N U E',2.5,32.06,6.48,7.8,1.42,'#fff6ee');
   const proxy=panels(root,new T.MeshBasicMaterial());
   proxy(2.5,31.61,16.5,23,7.53,19,0x242143);
   proxy(-2.75,25.79,22.99,33.5,4,32,0x222334);
@@ -101,61 +99,45 @@ export function shell(root) {
 }
 
 function lifts(root,{box,cyl},i) {
-  const s=i?1:-1,z=i?9.12:5.82;
+  const s=i?1:-1,z=i?9.12:5.82,face=z+s*.292,H=i?4:3.09;
   root.userData.leaves=LIFTS.map(x=>landing(root,x,!i));
-  box(DOOR,2.89,z,4.12,1.56,.12,0xda7248,2);
+  // Bring the jambs in front of the sliding leaves, leaving a pocket in
+  // the stone on each side so the open door disappears into the wall.
+  box(DOOR,(H+2.112)/2,z,4.1,H-2.112,.524,0x6f4329,2);
   for(const d of [-1,0,1]) {
-    const w=d?.59:1.12,x=DOOR+d*1.755;
-    box(x,1.06,z,w,2.12,.12,0xda7248,2);
-    box(x,.602,z+s*.09,w,1.2,.085,blue);
+    const w=d?.55:1.099,x=DOOR+d*1.725;
+    box(x,1.056,z,w,2.112,.524,0x6f4329,2);
+    box(x,.133,face,w,.266,.069,iron,7);
+    box(x,.267,face+s*.039,w,.018,.021,bronze,7);
   }
-  box(DOOR,-.04,z-s*.51,4.1,.08,1.26,iron);
+  box(DOOR,-.046,z-s*.51,4.1,.092,1.26,iron);
+  box(DOOR,H-.12,face,3.86,.037,.04,warm,1);
+  box(DOOR,1.144,face,.169,.324,.069,bronze,7);
+  box(DOOR,1.144,face+s*.04,.133,.281,.02,iron,9);
+  cyl(DOOR,1.144,face+s*.063,.081,.017,.081,ice,1,PI/2);
+  cyl(DOOR,1.144,face+s*.074,.058,.013,.058,iron,7,PI/2);
   for(const x of LIFTS) {
     for(const d of [-1,1]) {
-      box(x+d*.5,1.04,z-s*.39,.115,2.14,1.29,bronze,7);
+      box(x+d*.502,1.073,face,.109,2.146,.146,bronze,7);
+      box(x+d*.451,1.061,face+s*.076,.012,2.12,.025,warm,1);
+      box(x+d*.565,1.086,face,.022,2.172,.092,iron,7);
     }
-    box(x+.695,1.11,z+s*.162,.14,.35,.052,iron,7);
-    cyl(x+.695,1.1,z+s*.2,.069,.02,.069,ice,1,PI/2);
-    sign(root,i?'6  ↓':'0  ↑','',x,2.41,z+s*.14,.38,.175,'#8defff',i?0:PI);
-    box(x,3.12,z+s*.16,1.2,.06,.04,0xffcf84,1);
+    box(x,2.155,face,1.151,.107,.166,bronze,7);
+    box(x,2.207,face+s*.086,1.16,.024,.022,warm,1);
+    box(x,.011,face,1.08,.021,.229,bronze,7);
+    box(x,2.331,face,.478,.189,.101,iron,7);
+    sign(root,i?'6  ↓':'0  ↑','',x,2.331,face+s*.055,.43,.144,'#aadfff',i?0:PI,'#080710');
   }
 }
+
 export function entry(root,p,clock,plan,rise) {
-  const kit=studio(root,p,clock,plan),{box,cyl}=kit;
-  box(DOOR,-.08,3,4.14,.16,6.04,0x6d6060,4);
-  box(DOOR,-rise/2-.078,-1.2,2.85,.16,Math.hypot(2.4,rise),0x6d6060,4,-Math.atan2(rise,2.4));
-  box(DOOR,3.2,3,4.1,.18,6.14,iron);
-  for(const s of [-1,1]) {
-    const x=DOOR+s*2;
-    for(const v of [-.9,-2.5,-4.1]){
-      cyl(DOOR+s*1.52,.045,v,.31,.09,.31,chromeColor,7);
-      cyl(DOOR+s*1.52,.46,v,.056,.89,.056,chromeColor,7);
-      cyl(DOOR+s*1.52,.94,v,.102,.127,.102,warm,7);
-      if(v< -1)box(DOOR+s*1.52,.86,v+.8,.038,.068,1.6,0xc52748,5);
-    }
-    box(x,1.62,3,.14,3.3,6.1,0xc28361,2);
-    for(let j=0;j<5;j++) {
-      const y=.43+.51*j;
-      box(x-s*.14,y,3.64,.24,.046,3,blue);
-      box(x-s*.22,y+.033,3.64,.04,.027,3,ice,1);
-      for(let n=0;n<10;n++){
-        const z=2.35+n*.28;
-        cyl(x-s*.145,y+.14,z,.111,.24,.111,n%3?0x36554c:bronze,7);
-        cyl(x-s*.145,y+.3,z,.054,.1,.054,bronze,7);
-        cyl(x-s*.145,y+.15,z,.116,.08,.116,0xffce95,5);
-      }
-    }
-    for(let j=0;j<4;j++)cyl(DOOR+s*.91,3.08,.78+j*1.37,.19,.075,.19,warm,10);
-    box(DOOR+s*1.355,1.34,.59,.09,2.67,1.32,iron,7);
-    for(let j=0;j<9;j++)for(const d of [-1,1])
-      box(DOOR+s*1.69+d*.069,.17+.29*j,-.765,.164,.022,.02,white,1,0,0,-d*.37);
-  }
+  const kit=studio(root,p,clock,plan);
+  const glass=panels(root,new T.MeshBasicMaterial({transparent:true,opacity:.22,depthWrite:false}));
+  foyer(root,kit,glass,plan,rise);
+  glass.finish();
   lifts(root,kit,0);
-  sign(root,'M A I N S T R E A M     /     E D M','',DOOR,2.56,-.52,2.84,.39,'#fff3dc',PI,'#492468');
-  sign(root,'DUPLEX','6    ↑    M A I N S T R E A M     /     7    E D M',DOOR,2.89,5.51,2.6,.41,'#ffecce');
   kit.finish();
 }
-const chromeColor=0xccae83;
 
 function slabs({box},i) {
   const [l,r,a,b]=bounds[i];
@@ -167,7 +149,7 @@ function slabs({box},i) {
   const zs=[a,b,...holes.flatMap(h=>h.slice(2))].sort((a,b)=>a-b);
   function slab(x,X,z,Z) {
     if(X-x<.001||Z-z<.001)return;
-    box((x+X)/2,-.102,(z+Z)/2,X-x,.204,Z-z,i===2?0x755052:0x454052,4);
+    box((x+X)/2,-.102,(z+Z)/2,X-x,.204,Z-z,i===2?0x49404c:0x454052,4);
   }
   for(let j=1;j<zs.length;j++) {
     const z=zs[j-1],Z=zs[j],mid=(z+Z)/2;
@@ -239,7 +221,21 @@ export function buildWalls(root,kit,glass,plan) {
       glass(u,h/2,v,dx||.038,h,dz||.038,0x647990);
       for(let j=0;j<=n;j++)box(u+dx*(j/n-.5),h/2,v+dz*(j/n-.5),.068,h,.068,iron,7);
       for(const y of [.07,h-.055])box(u,y,v,w+.04,.089,d+.04,bronze,7);
-      if(!tall)box(u,.15,v,w,.036,d,i===2?warm:ice,1);
+      if(!tall){
+        box(u,.15,v,w,.036,d,i===2?warm:i===4?0x526bd1:ice,1);
+        if(i===4){
+          // Capped glass over the double-height EDM floor, with floor shoes
+          // and paired brackets for each pane. No change to the guard line.
+          cyl(u,h+.015,v,.056,Math.max(w,d),.056,0x89768d,7,dx?0:PI/2,0,dx?PI/2:0);
+          for(let j=0;j<n;j++)for(const a of [.12,.88]){
+            const k=(j+a)/n-.5;
+            box(u+dx*k,.184,v+dz*k,.086,.127,.086,iron,7);
+            box(u+dx*k,1.128,v+dz*k,.056,.06,.056,bronze,7);
+          }
+          box(u,-.093,v,w+.052,.158,d+.052,0x241d37,7);
+          box(u,-.147,v,w+.065,.018,d+.065,0x5545ae,1);
+        }
+      }
       continue;
     }
     if(kind==='cocktail') {
