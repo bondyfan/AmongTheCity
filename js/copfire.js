@@ -9,13 +9,9 @@
 // resolved path at TRACER_V (well under the real 360 m/s, so the eye can
 // follow it), and stops where the round stopped.
 //
-// HOW IT IS RESOLVED, and why it is cheap. js/combat.js's header killed a
-// player hitscan on cost: a 110 m trace walked in 1.2 m bites against the
-// chunk index is 92 queries a shot. This one is analytic against the only
-// target that matters (the player: a vertical cylinder on foot, the car's
-// oriented box in a car) and samples the building index every WALL_STEP m only
-// up to that distance, capped at WALL_MAX samples. A police shot is at most a
-// few a second for the whole force, never spammed by the player.
+// Test a clear line before firing, then check the scattered ray against
+// the same obstacles as the player's gun. The target is a vertical
+// cylinder on foot or the oriented box of the occupied vehicle.
 //
 // The scatter is js/policetune.js's Gaussian angle on yaw and on pitch, the
 // same distribution its hitChance() integrates, so the hit rate a test
@@ -30,6 +26,7 @@
 // police, your bullets. Math.random is allowed here; a test injects `rnd`.
 // ==========================================================================
 
+import { trace } from './foot-trace.js';
 import { coverHit } from './police-cover.js';
 import * as THREE from 'three';
 import {
@@ -41,9 +38,8 @@ import { WeaponSounds } from './shot-sound.js';
 import { ARMS } from './armory.js';
 import { bulletHitAt } from './audio.js';
 
-const WALL_STEP = 3.5;          // m between building samples along a shot
-const WALL_MAX = 24;            // never more samples than this per shot
-const WALL_SKIP = 1.2;          // m of muzzle the wall test ignores (cover)
+const WALL_STEP = 0.4;          // m between building samples along a shot
+const WALL_MAX = 300;            // never more samples than this per shot
 const OVERSHOOT = 45;           // m a miss flies on past its target
 const TRACER_V = 210;           // m/s the drawn streak travels
 const TRACER_L = 6;             // m of streak
@@ -54,14 +50,15 @@ const CAUSE = 'postřelení';
 
 const _hit = { t: 0, kind: '' };
 
-// Ray (o + d·t) against a vertical cylinder; writes the entry t or returns
-// false. y-range checked at the entry point.
+// The muzzle can already be inside the hit volume after a cancelled
+// arrest. Entry is then at zero distance. Only a negative value is a miss.
 function rayCylinder(ox, oy, oz, dx, dy, dz, cx, cz, r, y0, y1, tMax) {
   const fx = ox - cx, fz = oz - cz;
+  const c = fx * fx + fz * fz - r * r;
+  if (c <= 0 && oy >= y0 && oy <= y1) return 0;
   const a = dx * dx + dz * dz;
   if (a < 1e-9) return -1;
   const b = 2 * (fx * dx + fz * dz);
-  const c = fx * fx + fz * fz - r * r;
   const disc = b * b - 4 * a * c;
   if (disc < 0) return -1;
   const t = (-b - Math.sqrt(disc)) / (2 * a);
@@ -92,7 +89,7 @@ function rayCarBox(ox, oy, oz, dx, dy, dz, car, y0, tMax) {
   if (!slab(oa, da, -hl, hl)) return -1;
   if (!slab(ob, db, -hw, hw)) return -1;
   if (!slab(oyl, dy, 0.25, CAR_H)) return -1;
-  return t0 > 0 ? t0 : -1;
+  return t0;
 }
 
 export class Gunfire {
@@ -109,7 +106,7 @@ export class Gunfire {
     this.rnd = typeof opts.rnd === 'function' ? opts.rnd : Math.random;
     /** Counters for tests and the dev overlay. */
     this.stats = { shots: 0, hitFoot: 0, hitCar: 0, hitCabin: 0, wall: 0, miss: 0, dmg: 0 };
-    this._wallOff = false;
+    this.cars = opts.cars;
     this._tr = [];
     this._fl = [];
     this._built = false;
@@ -121,9 +118,9 @@ export class Gunfire {
    *   { foot: false, car, speed }              a car (y from car.y)
    * `moving` is whether the shooter is walking; `acc` the tier's accuracy;
    * `dmgK` the tier's damage factor. Returns 'foot' | 'cabin' | 'car' |
-   * 'wall' | 'miss'.
+   * 'wall' | 'miss' | 'blocked'. A blocked lane costs no round.
    */
-  shoot(sx, sy, sz, tgt, moving, acc = 1, dmgK = 1, cannon = false, cover = null) {
+  shoot(sx, sy, sz, tgt, moving, acc = 1, dmgK = 1, cannon = false, cover = null, { shooter = cover, shoulder } = {}) {
     if (!tgt) return 'miss';
     const foot = !!tgt.foot;
     const car = foot ? null : tgt.car;
@@ -133,7 +130,15 @@ export class Gunfire {
     const cy = by + (foot ? FOOT_CY : CAR_CY);
     let dx = cx - sx, dy = cy - sy, dz = cz - sz;
     const d = Math.hypot(dx, dy, dz);
-    if (!(d > 0.3)) return 'miss';
+    if (!(d > 1e-6)) return 'blocked';
+    // Check the intended shot before committing a round. A second trace
+    // below stops a scattered round that would clip a different obstacle.
+    const cars = this.cars?.().filter(c => c !== shooter && c !== car) ?? [];
+    const origin = { x:sx, y:sy, z:sz };
+    const aim = { x:dx/d, y:dy/d, z:dz/d };
+    // A close wall or door can be between the officer and the muzzle.
+    const lane = shoulder ? d + Math.hypot(sx-shoulder.x, sy-shoulder.y, sz-shoulder.z) : d;
+    if (this._obstacle(shoulder ?? origin, aim, lane, cars) < lane) return 'blocked';
     // the aim, thrown off by the Gaussian angle on both axes
     const sig = aimSigma(moving, tgt.speed ?? 0, acc);
     const yaw = Math.atan2(dx, dz) + gauss(this.rnd) * sig;
@@ -145,11 +150,11 @@ export class Gunfire {
     let t = foot
       ? rayCylinder(sx, sy, sz, dx, dy, dz, cx, cz, FOOT_R, by, by + FOOT_H, tMax)
       : rayCarBox(sx, sy, sz, dx, dy, dz, car, by, tMax);
-    let kind = t > 0 ? (foot ? 'foot' : 'car') : 'miss';
-    let end = t > 0 ? t : tMax;
+    let kind = t >= 0 ? (foot ? 'foot' : 'car') : 'miss';
+    let end = t >= 0 ? t : tMax;
     // a wall in between stops it, whether it would have hit or not
-    const w = this._wall(sx, sz, dx, dz, end);
-    if (w > 0) { kind = 'wall'; end = w; }
+    const w = this._obstacle(origin, { x:dx, y:dy, z:dz }, end, cars);
+    if (w < end) { kind = 'wall'; end = w; }
     // A round thrown low by scatter can still clip the patrol car.
     if (cover) {
       const stop = coverHit(cover, { x: sx, y: sy, z: sz }, { x: dx, y: dy, z: dz }, end);
@@ -194,28 +199,23 @@ export class Gunfire {
     v.damage(n, CAUSE);
   }
 
-  // First building sample along the shot, or −1. Footprint only (buildingAt
-  // has no height), which is the honest answer for a pistol fired at chest
-  // height down a street: the round does not clear a roof.
-  _wall(sx, sz, dx, dz, tEnd) {
+  _obstacle(origin, dir, limit, cars) {
     const city = this.city;
-    if (this._wallOff || !city || typeof city.buildingAt !== 'function') return -1;
-    const h = Math.hypot(dx, dz);
-    if (h < 1e-6) return -1;
-    const span = tEnd * h;
-    let n = Math.ceil((span - WALL_SKIP) / WALL_STEP);
-    if (n > WALL_MAX) n = WALL_MAX;
+    if (!city && !cars.length) return Infinity;
     try {
-      for (let i = 0; i < n; i++) {
-        const s = WALL_SKIP + (span - WALL_SKIP) * (i + 0.5) / n;
-        const t = s / h;
-        if (city.buildingAt(sx + dx * t, sz + dz * t)) return t;
+      // The same query used by player weapons, including doors, barriers,
+      // glass, passing cars, terrain and bridge decks. Never apply damage.
+      const hit = trace(city ?? {}, origin, dir, limit, cars);
+      if (hit) return hit.distance;
+      if (city?.buildingAt && !city.buildingHitAt) {
+        const n = Math.min(WALL_MAX, Math.ceil(limit/WALL_STEP));
+        for (let i=1; i<=n; i++) {
+          const t = limit*(i-.5)/n;
+          if (city.buildingAt(origin.x+dir.x*t, origin.z+dir.z*t)) return t;
+        }
       }
-    } catch (err) {
-      this._wallOff = true;
-      console.warn('[copfire] wall test disabled:', err);
-    }
-    return -1;
+      return Infinity;
+    } catch { return 0; }
   }
 
   // ---------------------------------------------------------------- look --

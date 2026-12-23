@@ -2,6 +2,23 @@ import * as THREE from 'three';
 import { climate } from './climate.js';
 import { COVER, COVER_GLSL } from './street-cover.js';
 
+export const precipitationByScene = new WeakMap();
+
+// Draw the same points once, over the lit surface. Their original depth
+// test lives on the scene target, so compare against its resolved depth.
+export function drawLitPrecipitation(renderer, drops, camera, depth) {
+  const u = drops.material.uniforms, clear = renderer.autoClear;
+  renderer.autoClear = false;
+  u.uLate.value = true;
+  u.uSceneDepth.value = depth;
+  try { renderer.render(drops, camera); }
+  finally {
+    renderer.autoClear = clear;
+    u.uLate.value = false;
+    u.uSceneDepth.value = null;
+  }
+}
+
 function particles(scene, pools) {
   const coords = new Float32Array(10500 * 3);
   let seed = 22;
@@ -17,6 +34,7 @@ function particles(scene, pools) {
       ...COVER, uTick: { value: 0 }, uLight: { value: 1 }, uRain: { value: 0 },
       uVelocity: { value: new THREE.Vector2() }, uScale: { value: 1 },
       uLamp: { value: null }, uBeam: { value: null },
+      uLate: { value: false }, uSceneDepth: { value: null },
       uPools: { value: new THREE.Vector4() }, uBeams: { value: new THREE.Vector3() },
     },
     vertexShader: `
@@ -70,9 +88,12 @@ function particles(scene, pools) {
         opacityK *= 1. - .58 * stretch;
       }`,
     fragmentShader: `
+      uniform bool uLate;
+      uniform sampler2D uSceneDepth;
       varying float opacityK;
       varying vec3 fall, radiance;
       void main() {
+        if (uLate && gl_FragCoord.z > texelFetch(uSceneDepth, ivec2(gl_FragCoord.xy), 0).r) discard;
         vec2 p = gl_PointCoord - .5;
         p -= fall.xy * dot(p, fall.xy) * fall.z;
         float a = 1. - smoothstep(.065, .5, length(p) / (1. - fall.z));
@@ -102,6 +123,7 @@ function particles(scene, pools) {
     }
   };
   scene.add(drops);
+  precipitationByScene.set(scene, drops);
   return drops;
 }
 

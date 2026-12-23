@@ -1,3 +1,4 @@
+import { validTarget } from './police-orders.js';
 import { sameLevel } from './levelsep.js';
 import { updateVehicle } from './police-gear.js';
 
@@ -14,7 +15,7 @@ export function stepVehicleWeapons(police, dt, ctx) {
       tracking ? ctx.pz : c.z - Math.cos(c.heading) * 20, tracking ? ctx.py : c.y);
     const dx = ctx.px - c.x, dz = ctx.pz - c.z;
     const range = Math.hypot(dx, dz);
-    if (!tracking || !ctx.canFire || u.mode === 'parked' || police.vitals?.down?.()
+    if (!tracking || !ctx.canFire || !validTarget(ctx) || u.mode === 'parked' || police.vitals?.down?.()
       || (tank ? ctx.tier.stars !== 5 || range < 12 || range > 95 || muzzle?.ready === false
         : !ctx.pcar || range < 5 || range > 36 || police.officers.dead(u) > 0)
       || !sameLevel(c.y, ctx.py, range)) {
@@ -22,7 +23,7 @@ export function stepVehicleWeapons(police, dt, ctx) {
       continue;
     }
     u.aimTime += dt;
-    if (u.aimTime < ctx.tier.react || ctx.t < u.nextShot) continue;
+    if ((ctx.tier.stars === 2 && u.aimTime < ctx.tier.react) || ctx.t < u.nextShot) continue;
     if (!police._los(c.x, c.z, ctx.px, ctx.pz, range)) continue;
 
     const target = ctx.pcar ? { car: ctx.pcar, speed: ctx.pspeed }
@@ -31,14 +32,16 @@ export function stepVehicleWeapons(police, dt, ctx) {
     if (tank) {
       // The meshless simulation uses the same firing point along the bore.
       const m = muzzle ?? { x: c.x + dx / range * 4, y: (c.y ?? 0) + 2.2, z: c.z + dz / range * 4 };
-      police.gunfire.shoot(m.x, m.y, m.z, target, false, 4.8, 3.8, true);
+      const hit = police.gunfire.shoot(m.x, m.y, m.z, target, false, 4.8, 3.8, true, null, { shooter:c });
+      if (hit === 'blocked') { u.nextShot = ctx.t + .2; continue; }
       u.nextShot = ctx.t + 4.2 + police.rnd() * 1.4;
       police.stats.cannonShots++;
     } else {
       const rx = Math.cos(c.heading), rz = -Math.sin(c.heading);
       const side = Math.sign(dx * rx + dz * rz) * (c.wid ?? 1.8) * 0.5;
-      police.gunfire.shoot(c.x + rx * side, (c.y ?? 0) + 1.25, c.z + rz * side,
-        target, true, t.acc, t.dmg);
+      const hit = police.gunfire.shoot(c.x + rx * side, (c.y ?? 0) + 1.25, c.z + rz * side,
+        target, true, t.acc, t.dmg, false, null, { shooter:c });
+      if (hit === 'blocked') { u.nextShot = ctx.t + .2; continue; }
       u.nextShot = ctx.t + (1.1 + police.rnd() * 0.8) / t.rate;
       police.stats.passengerShots++;
     }

@@ -54,6 +54,7 @@ export function hasTrafficDriver(car) {
 export function driverOf(car) {
   return car.driver ?? {
     car, mesh:car.mesh, pid:(car.ai ?? car.pursuit).seed, hp:100, dead:false,
+    casualty: car.crewIds?.[0],
     get x() { return car.x; }, get z() { return car.z; },
   };
 }

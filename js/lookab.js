@@ -24,6 +24,7 @@ export const LOOK_AB = {
   air: true,
   curve: true,
   grade: true,
+  bounce: true, // diffuse return from lit streets at night
   post: true,
   // the legacy PostFX instance, built by dev/postfx-legacy.js install(); main.js
   // draws through it while `post` is false

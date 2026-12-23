@@ -2340,18 +2340,21 @@ hora) has something to stand on. Small modules round `js/player.js`:
   and two gunships. Crews deploy from stopped vehicles except tanks. The
   roster keeps each unit's type until it leaves. When a vehicle leaves
   the road graph it follows its own wheel contact, including on bridges.
-* **Warnings and surrender** (`js/police-orders.js`). The whole pursuit
-  shares one spoken Czech command, with separate recordings for drivers
-  and pedestrians. Officers never shoot at one star. From two stars, 3.1 s
-  of observed flight triggers a final warning, followed by at least 3.4 s
-  to comply. Stopping suppresses all weapons immediately. A sustained stop
-  resets the warning clock. Ground weapons and helicopter passes use
-  `js/copfire.js`. Aircraft break off after nine seconds without contact.
-* **Arrest** (`js/policecops.js`). At every level officers approach the
+* **Warnings and surrender** (`js/police-orders.js`). At one star the police
+  order a driver or pedestrian to stop and never shoot. At two, the first
+  contact triggers “Zastavte, nebo budeme střílet!” and gives the player
+  at least 3.4 s to comply. Fleeing or continuing to shoot permits return
+  fire. Losing contact for 2.5 s resets the warning. At three through five
+  stars officers engage on sight even if the player stands still. A pending
+  warning is cancelled. Ground weapons and helicopter passes check the
+  firing line in `js/copfire.js`. Aircraft break off after nine seconds
+  without contact.
+* **Arrest** (`js/policecops.js`). At one or two stars officers approach the
   player (the driver's door of a stopped car), bring a runner down (`onTackle`), and arrest one who holds
   still (`onArrest`). main.js `busted()` kneels the player (`player.held`),
   shows ZATČEN and steps back to the last save (`career.reloadLast`); in the
-  campaign, which is not saved, it is the campaign's own restart.
+  campaign, which is not saved, it is the campaign's own restart. Escalating
+  to three stars cancels an arrest before the transfer starts.
   The card's clock is `js/arrest-card.js` (`arrestCard`, `arrestStep`,
   `arrestLift`; `pumpArrest` only does what each step does). **SEJMUT
   overrides ZATČEN**. A death during arrest drops the arrest at once
@@ -3007,10 +3010,17 @@ heat up to 30, inside the first star (18 to 45), never past it, so it is one sta
 often, kept fresh, and nobody shoots at one star (`policetune.js`). An 8 s cooldown per
 offence. Local state like the rest of the wanted level.
 
+**Escalation** (`js/wanted.js`). The five thresholds are 18, 45, 80, 200
+and 240 heat. Five also requires twelve distinct reported casualties in
+one pursuit. Repeated injuries and late witness calls on the same person
+only raise the charge to the most serious outcome. A wounded officer who
+dies costs 80 total. A save carries the count but no references to actors.
+Legacy saves start with zero known casualties.
+
 **The search** (`js/wanted.js`, 25 Nov 2026, Frank: "když mě nevidí, tak ať ta hvězdička bliká
 a do minuty ať se ztratí"). Stars no longer wear off one at a time. While a unit sees you
-(its own `sees` from police.js's building test out to 150 m, or anything within 22 m; a unit
-that publishes no `sees` by the old street radius) they are solid. `SEEN_HOLD` (2 s) after the
+the stars are solid. Each unit's `sees` flag is trusted up to 150 m. Only units without
+a sight test use the street radius. `SEEN_HOLD` (2 s) after the
 last sighting or the last crime (a crime is a report) they blink (`searching()`, `#wanted.lost`,
 a hard beacon blink; dimmed under reduced motion), and `LOST_T` (60 s) of that clears every
 star at once with one edge down. A sighting makes them solid and the next search starts from

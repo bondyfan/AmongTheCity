@@ -137,6 +137,7 @@ export class RoomPvp {
       this.foot.combat.fx?.blood?.(point.x,point.y,point.z,direction.x,direction.z,1,
         {...p.hit,point,direction});
     }
-    this.foot.report(ev.down ? 'zabiti' : 'postreleni',q.x,q.z);
+    // Count the same peer once without turning them into a local NPC caller.
+    this.foot.report(ev.down ? 'zabiti' : 'postreleni',q.x,q.z,null,p.r);
   }
 }

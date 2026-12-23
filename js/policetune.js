@@ -6,7 +6,7 @@
 // without a world (tests/police.test.mjs).
 //
 // Each tier retains the earlier vehicles and adds specialists. Lethal means
-// eligible only after both warnings and only during observed flight. The
+// eligible after a warning at two stars and on sight above two. The
 // order clock in police-orders.js applies to every weapon at once.
 //
 // THE BAND'S NEAR END (`near`, metres) is where the rubber band stops
@@ -30,12 +30,10 @@
 //   SIG_MOVE 0.030 rad  added while the SHOOTER walks or runs.
 //   SIG_TV   0.0045 rad per m/s of the TARGET's speed (lead error). A man
 //                       sprinting at 6 m/s adds 0.027; a car at 20 m/s adds
-//                       0.09, making a fast car a harder target. Stopping
-//                       ends fire before the next aim calculation.
+//                       0.09, making a fast car a harder target.
 //
 // Each tier divides the sum by its `acc`, so five stars shoot 30 % tighter,
-// never perfectly. Before the first shot there is always a raised pistol on
-// screen for `react` seconds (plus a random 0 to 0.4 s): the telegraph.
+// never perfectly. Only two stars add a reaction delay after raising the gun.
 // ==========================================================================
 
 /** Tier records, index = stars. Frozen: a caller that wants other numbers

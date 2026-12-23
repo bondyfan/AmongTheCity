@@ -3,8 +3,8 @@
 //
 // One patrol tries to arrest. Two can box and ram. Three adds tactical
 // units, four brings military vehicles, five adds tanks and two gunships.
-// One set of orders governs the whole pursuit: from two stars, fire only
-// after two warnings and only at a player who continues to flee.
+// One star is arrest only. At two, warn before firing at a player who
+// resists. At three and above a clear shot takes priority over arrest.
 //
 // The numbers per star are js/policetune.js. The last thirty metres (follow,
 // ram, PIT, pull up, block) are js/policeram.js: there a unit leaves its rail
@@ -156,7 +156,6 @@
 // js/wanted.js owns the heat. This module owns one fact and publishes it:
 // whether a unit CURRENTLY HAS YOU. A unit has you when
 //
-//   · you are within SEE_NEAR (22 m) — that close, nothing is hidden, or
 //   · you are within SEE_R (170 m) AND no building stands on the straight line
 //     between you.
 //
@@ -312,7 +311,7 @@ const SPAWN_MIN = 170, SPAWN_MAX = 330, SPAWN_IDEAL = 230;
 const SPAWN_SEEN_PEN = 90;      // m of score a road you can see costs
 const DEPLOY_R = 26;            // m: a unit stopped this near a stopped player parks
 const DEPLOY_SLOW_T = 0.8;      // s the player must have been stopped first
-const FOOT_DEPLOY_R = 120;      // m: on foot off the road, the crew walks from this far
+const FOOT_DEPLOY_R = 120;      // m: the crew can walk to an off-road target from here
 const FOOT_STALL_T = 2.5;       // s of not closing before a unit gives up on the lane
 const LEAVE_T = 1.5;            // s a parked unit waits after its crew is back in
 
@@ -360,17 +359,10 @@ const cornerSpeed = (ang) => Math.max(2.2, Math.sqrt(31.5 / Math.max(ang, 0.06))
 // the BUILDING TEST below, which is the mechanic we want doing the work: you
 // break sight by turning a corner, not by inching out to 96 m.
 const SEE_R = 170;
-const SEE_NEAR = 22;            // …and this close nothing is hidden
 const SEE_DT = 0.22;            // s between line-of-sight tests (≈4.5 Hz). The
                                 // test is the only expensive thing in the file.
-const LOS_STEP = 9;             // m between building samples along the sight
-                                // line. Nine rather than seven so the longer
-                                // radius costs no more calls than the short one
-                                // used to: a footprint narrower than 9 m along
-                                // the line can be threaded, and a sight line
-                                // that only clips a corner was a judgement call
-                                // either way.
-const LOS_MAX = 20;             // …and never more samples than this
+const LOS_STEP = 1;             // m between building samples on short sight lines
+const LOS_MAX = 90;             // cap distant scans, check actual shots in 3D
 const LOSE_T = 9;               // s of nobody having you before the pursuit is
                                 // cold. Long enough that ducking behind one bus
                                 // is not an escape, short enough that a real
@@ -524,7 +516,7 @@ export class Police {
     const city = this.city;
     this._groundAt = city && typeof city.walkY === 'function' ? (x, z) => city.walkY(x, z)
       : (city?.footing?.heightAt ? (x, z) => city.footing.heightAt(x, z) : null);
-    this.gunfire = new Gunfire({ scene: this.scene, city, vitals: this.vitals, rnd: this.rnd });
+    this.gunfire = new Gunfire({ scene: this.scene, city, cars: opts.cars, vitals: this.vitals, rnd: this.rnd });
     this.orders = new PoliceOrders(opts.say);
     this.air = new PoliceAir({
       scene: this.scene, city, gunfire: this.gunfire, groundAt: this._groundAt, rnd: this.rnd,
@@ -532,7 +524,7 @@ export class Police {
     });
     this.officers = new Officers({
       scene: this.scene, gunfire: this.gunfire, groundAt: this._groundAt,
-      los: (ax, az, bx, bz, d) => d <= SEE_NEAR * 0.5 || this._los(ax, az, bx, bz, d),
+      los: (ax, az, bx, bz, d) => this._los(ax, az, bx, bz, d),
       blocked: (x, z) => this._blocked(x, z),
       makeBody: opts.makeBody, wanted: this.wanted, rnd: this.rnd,
       onArrest: opts.onArrest ?? null, onTackle: opts.onTackle ?? null,
@@ -766,7 +758,7 @@ export class Police {
   // contact within loudspeaker range. Foot patrols can outrun their cars.
   _inContact(P) {
     if (this.tier?.stars === 5 && this.air.sees) return true;
-    const range = P.car ? 88 : 62;
+    const range = this.tier.stars >= 3 ? SEE_R : P.car ? 88 : 62;
     for (const u of this._pool) {
       if (u.free || u.release || !u.sees) continue;
       if (dist(u.x - P.x, u.z - P.z) <= range) return true;
@@ -1017,7 +1009,7 @@ export class Police {
       if (this._t >= u.sightAt) {
         u.sightAt = this._t + SEE_DT;
         const d = dist(u.x - px, u.z - pz);
-        u.sees = d <= SEE_NEAR || (d <= SEE_R && this._los(u.x, u.z, px, pz, d));
+        u.sees = d <= SEE_R && this._los(u.x, u.z, px, pz, d);
         if (u.sees) u.seenAt = this._t;
       }
       if (u.sees) any = true;
@@ -1025,31 +1017,18 @@ export class Police {
     this.sees = any;
   }
 
-  // Is the straight line clear of architecture? Samples every LOS_STEP metres,
-  // exclusive of both ends (a unit standing in a gateway must not blind
-  // itself). A missing city, a city without buildingAt, or an unstreamed chunk
-  // all answer "clear" — see the header on which direction it is cheap to be
-  // wrong in.
+  // Check nearby corners too. The full 3D shot trace runs separately
+  // at the muzzle, including the interiors and cars in the firing lane.
   _los(ax, az, bx, bz, d) {
     const city = this.city;
-    if (this._losOff || !city || typeof city.buildingAt !== 'function') return true;
-    let n = Math.ceil(d / LOS_STEP);
-    if (n > LOS_MAX) n = LOS_MAX;
-    // The try is not decoration. buildingAt reaches through `city.chunkIndex`,
-    // which a partially-built or hand-made city may not have, and a TypeError
-    // raised inside stepGame does not merely lose a sight test — js/vitals.js's
-    // header has the case where one of those froze the renderer on its last
-    // drawn frame, every frame. One failure switches the test off for the
-    // session and the pursuit falls back to plain distance.
+    if (!city?.buildingAt) return true;
+    const n = Math.min(LOS_MAX, Math.max(2, Math.ceil(d / LOS_STEP)));
     try {
-      for (let i = 1; i < n; i++) {
+      for (let i = 1; i <= n; i++) {
         const t = i / n;
         if (city.buildingAt(ax + (bx - ax) * t, az + (bz - az) * t)) return false;
       }
-    } catch (err) {
-      this._losOff = true;
-      console.warn('[police] line of sight disabled:', err);
-    }
+    } catch { return false; }
     return true;
   }
 
@@ -1176,11 +1155,10 @@ export class Police {
 
     // ---- arrived: there is nothing left to chase --------------------------
     let arrived = chase && slow && dPlayer < ARRIVE_R;
-    // A man on foot off the carriageway (a forecourt, a park, a yard): the
-    // lane never gets nearer than it is. Once a unit that can see him has
-    // stopped closing for FOOT_STALL_T it pulls up where it is and the crew
-    // goes the rest of the way on foot.
-    if (chase && onFoot && u.sees && dPlayer < FOOT_DEPLOY_R) {
+    // The nearest lane may end well short of a pedestrian or parked car.
+    // If the crew can see the target but has stopped getting closer, park
+    // on the road and cover the remaining distance on foot.
+    if (chase && slow && u.kind !== 'tank' && u.sees && dPlayer < FOOT_DEPLOY_R) {
       if (dPlayer < u.bestD - 2) { u.bestD = dPlayer; u.bestAt = this._t; }
       else if (this._t - u.bestAt > FOOT_STALL_T) { arrived = true; u.stall = true; }
     } else { u.bestD = Infinity; u.bestAt = this._t; u.stall = false; }

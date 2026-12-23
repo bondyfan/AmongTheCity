@@ -83,9 +83,14 @@ export const SHAPES_GLSL = /* glsl */`
   float beamShape(vec2 p) {
     float t = .5-.5*p.y;
     float w = p.x/(.25+.75*t);
-    float core = (abs(p.x)-.083)/(.125+.56*t);
-    float spread = .66*exp2(-2.2*w*w)+.34*exp2(-2.9*core*core);
-    return spread*smoothstep(0.,.075,t)*(1.-smoothstep(.19,1.,t))
+    // Sum two smooth lobes. Picking the nearer lamp with abs(x) cut a
+    // crease down the centre which crawled as it passed between texels.
+    vec2 core = (p.x+vec2(-.083,.083))/(.125+.56*t);
+    vec2 pair = exp2(-2.9*core*core);
+    float spread = .66*exp2(-2.2*w*w)+.17*(pair.x+pair.y);
+    // Round the foot and let it rise from zero before the first bright row.
+    float foot = t-.16*p.x*p.x*(1.-t);
+    return spread*smoothstep(0.,.095,foot)*(1.-smoothstep(.19,1.,t))
       *(1.-smoothstep(.78,1.,abs(p.x)));
   }`;
 
@@ -115,6 +120,19 @@ export const OCCLUSION_GLSL = /* glsl */`
   #ifdef ATC_BEAM
     ${HEADLIGHT_GLSL}
     varying vec2 vDrive;
+    #ifndef ATC_LIFTED_STRIP
+      uniform float uBeamTexel;
+    #endif
+    float beamVisibility(float x, float z, int slot) {
+      #ifdef ATC_LIFTED_STRIP
+        return atcVisible(x,z,slot);
+      #else
+        // Integrate visibility across the footprint, never the depths.
+        // A thin pole can cover part of a texel even when its centre misses.
+        float r = .25*uBeamTexel;
+        return .5*(atcVisible(x-r,z,slot)+atcVisible(x+r,z,slot));
+      #endif
+    }
   #endif
   float visibilityAtGround() {
     #ifdef ATC_BEAM
@@ -130,7 +148,7 @@ export const OCCLUSION_GLSL = /* glsl */`
           p = atcLightPlane(vSurface.xz+ray.xz*(lift/max(.25,-ray.y)));
           p.y += .68;
         #endif
-        vec2 reach = vec2(atcVisible(p.x+${LAMP_OFFSET},p.y,0),atcVisible(p.x-${LAMP_OFFSET},p.y,1));
+        vec2 reach = vec2(beamVisibility(p.x+${LAMP_OFFSET},p.y,0),beamVisibility(p.x-${LAMP_OFFSET},p.y,1));
         return dot(reach,vDrive)/(vDrive.x+vDrive.y);
       }
     #endif
@@ -201,9 +219,9 @@ const MAP_FRAG = /* glsl */`
   }`;
 
 const SIZE = 1024;
-// the fans' own map: they fade out 190 m from the camera, so 384 m of ground
-// at 512 texels draws a fan's edge finer than the pools' map ever did
-export const BEAM_SIZE = 512, BEAM_COVER = 384;
+// Keep the full traffic range. The composite sees 37.5 cm samples and
+// the direct path draws its strips at screen resolution as before.
+export const BEAM_SIZE = 1024, BEAM_COVER = 384;
 
 // ---- what a material needs to light itself from the maps (direct path) ----
 // ONE set of objects, shared by every patched program: three uploads a uniform
@@ -234,7 +252,7 @@ export class LampMap {
       minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
     });
     this.rt = target(size);
-    this.rtBeam = target(BEAM_SIZE);
+    this.rtBeam = target(Math.min(size, BEAM_SIZE));
     const mat = (beam, r) => new THREE.ShaderMaterial({
       vertexShader: MAP_VERT, fragmentShader: MAP_FRAG,
       defines: beam ? { ATC_BEAM: '' } : {},
@@ -258,6 +276,7 @@ export class LampMap {
     };
     this.poolMat = mat(false, range);
     this.beamMat = mat(true, beamRange);
+    this.beamMat.uniforms.uBeamTexel = { value: BEAM_COVER / this.rtBeam.width };
     this.pools = twin(pools, this.poolMat);
     this.beams = twin(beams, this.beamMat);
     this._src = [pools, beams];
@@ -280,7 +299,7 @@ export class LampMap {
    *  texels of its own, so a lamp's light never crawls across the road as the
    *  camera moves. */
   bake(renderer, camera, cover, baseY, on, level, beamLevel) {
-    const o = this.out, texel = cover / this.size, btexel = BEAM_COVER / BEAM_SIZE;
+    const o = this.out, texel = cover / this.size, btexel = this.beamMat.uniforms.uBeamTexel.value;
     o.size = cover; o.baseY = baseY; o.on = on;
     o.cx = Math.round(camera.position.x / texel) * texel;
     o.cz = Math.round(camera.position.z / texel) * texel;
@@ -435,7 +454,12 @@ export const LAMP_GLSL = /* glsl */`
     float nl = length(n);
     n = nl > 1e-12 ? n / nl : vec3(0.0, 1.0, 0.0);
     if (dot(n, ray) > 0.0) n = -n;
-    float up = abs(n.y);
+    // A subpixel sliver may have no same-surface neighbour on either
+    // side. Reject that normal before the headlight and albedo gates too.
+    float jump = smoothstep(0.03, 0.06, max(length(wdx), length(wdy)) / max(length(ray), 0.5));
+    float up = mix(abs(n.y), 1.0, jump);
+    n = mix(n, vec3(0., 1., 0.), jump);
+    n *= inversesqrt(max(dot(n,n), 1e-12));
     // On the driven car only, upright surfaces already have both spots.
     // Recovering their albedo from a spot-lit trunk draws a pale ring at
     // the cut-off. Reserve the projection for the ground in this cone.
@@ -445,9 +469,7 @@ export const LAMP_GLSL = /* glsl */`
       mb.a *= smoothstep(.5,.91,up)*(1.-smoothstep(.22,.72,hb));
     }
     vec3 light = mp.rgb * (mp.a / (1.0 + Lp * uLampShape.x)) + mb.rgb * (mb.a / (1.0 + Lb * uLampShape.w));
-    float jump = smoothstep(0.03, 0.06, max(length(wdx), length(wdy)) / max(length(ray), 0.5));
-    float face = mix(uLampSurf.x, 1.0, max(smoothstep(0.35, 0.85, up), jump));
-    n = normalize(mix(n, vec3(0.0, 1.0, 0.0), jump));
+    float face = mix(uLampSurf.x, 1.0, smoothstep(0.35, 0.85, up));
     // The ambient this pixel was lit with: all of it in the open, the
     // hemisphere's share alone where the moon (or the last sun) is shadowed.
     vec3 amb = uLampAmb;

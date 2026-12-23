@@ -17,6 +17,7 @@ const { Combat, pocketOf } = await import('../js/combat.js');
 const { Officers } = await import('../js/policecops.js');
 const { CopTargets, COP_HP, copBody } = await import('../js/copfists.js');
 const { driverPid } = await import('../js/carjack.js');
+const { driverOf } = await import('../js/shot-driver.js');
 const { MOVES } = await import('../js/fightmoves.js');
 
 // the lengths of the real recordings (fight.bin on a Rocketbox body)
@@ -37,7 +38,7 @@ function copBodyStub() {
   };
 }
 
-const SEIZE = Object.freeze({ lethal: false, cops: 1, react: 1, rate: 1, acc: 0.5, dmg: 10 });
+const SEIZE = Object.freeze({ stars: 1, lethal: false, cops: 1, react: 1, rate: 1, acc: 0.5, dmg: 10 });
 const X = 300, Z = 300, RING = 0.9;
 
 // One officer standing at (X, Z), out of a parked unit, and a player an arm's
@@ -209,6 +210,10 @@ test('a two-man crew with one man dead still has a driver, and can put him out a
   const unit = { car: { x: X, z: Z, y: 0, heading: 0, wid: 1.8, len: 4.4 } };
   assert.equal(O.deploy(unit, 2), 2);
   const [a, b] = O._rec.filter((q) => !q.free && q.unit === unit);
+  const partner = b.casualty;
+  assert.notEqual(a.casualty, partner);
+  unit.car.pursuit = unit;
+  assert.equal(driverOf(unit.car).casualty, a.casualty);
   const cops = new CopTargets(O);
   // A is punched dead
   cops.hurt(copBody(a), { dmg: 999 });
@@ -221,6 +226,7 @@ test('a two-man crew with one man dead still has a driver, and can put him out a
   const cc = { t: 0, px: X + 40, pz: Z, py: 0, pcar: null, onFoot: true, pspeed: 0, tier: SEIZE, down: false };
   for (let i = 0; i < 600 && !b.free; i++) { cc.t += 1 / 60; O.update(1 / 60, cc); }
   assert.equal(b.free, true, 'the partner never got back in');
+  assert.equal(driverOf(unit.car).casualty, partner);
   assert.equal(O.allIn(unit), true);
   assert.equal(O.allDown(unit), false, 'a man at the wheel read as nobody left');
   assert.equal(O.count(unit), 0, 'a dead man counted as an officer on the street');
@@ -231,6 +237,7 @@ test('a two-man crew with one man dead still has a driver, and can put him out a
   assert.equal(O.deploy(unit, 2), 0, 'a second deploy while he is out');
   // and when he dies too, nobody is left to drive it
   const c = O._rec.find((q) => !q.free && q.unit === unit && q.state !== 'down');
+  assert.equal(copBody(c).casualty, partner);
   cops.hurt(copBody(c), { dmg: 999 });
   assert.equal(O.allDown(unit), true, 'a car whose whole crew is dead still has a driver');
   assert.equal(O.deploy(unit, 2), 0, 'a dead crew got out again');

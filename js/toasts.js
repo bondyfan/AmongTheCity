@@ -53,6 +53,7 @@ function show(t) {
   el.appendChild(text);
   r.appendChild(el);
   _live.push({ el, key: t.key, until: performance.now() + (t.ms ?? LIFE) });
+  return el;
 }
 
 // One timer for the whole stack rather than one per toast: a setTimeout each
@@ -83,12 +84,18 @@ export function toast(text, opts = {}) {
   if (_live.some((l) => l.key === key) || _queue.some((q) => q.key === key)) return;
   // Timed police orders must reach a player with muted sound before the
   // response window closes, even when reward messages fill the stack.
+  let urgent;
   if (opts.urgent) {
     if (_live.length >= MAX) _live.shift().el.remove();
-    show({ text: String(text), key, ...opts });
+    urgent = show({ text: String(text), key, ...opts });
   } else _queue.push({ text: String(text), key, ...opts });
   if (_queue.length > 12) _queue.shift();      // a runaway caller must not grow this forever
   if (!_timer) pump();
+  if (urgent) return () => {
+    const index = _live.findIndex(l => l.el === urgent);
+    if (index >= 0) _live.splice(index, 1);
+    urgent.remove();
+  };
 }
 
 /** For a harness: what is on screen right now. */

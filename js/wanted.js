@@ -2,116 +2,13 @@ import { relaxed } from './playrules.js';
 // ==========================================================================
 // Wanted — heat, stars, and being seen
 //
-// WHAT THIS IS. One scalar, `heat`, and five thresholds on it. Crimes push the
-// scalar up in discrete lumps; time pulls it down continuously, but ONLY while
-// nobody is looking at you. That is the whole model, and every interesting
-// decision in this file is about the three words "while nobody is looking".
-//
-// The feature this pays for is not the star icon. It is the moment where you
-// have run two streets, you are stood in a doorway off Sladkovského, and you
-// are watching a number you cannot see tick down while a Škoda with a light bar
-// goes past the end of the road. A wanted level that only counts crimes is a
-// score; a wanted level that decays under a condition you can influence is a
-// game. So the condition has to be legible, and it has to be one the player can
-// actually work against — which is why the failure modes below are all failures
-// of LEGIBILITY rather than of arithmetic.
-//
-// ── WHY THERE IS NO LINE OF SIGHT, SAID OUT LOUD ───────────────────────────
-//
-// The obvious design is "the police can see you if a ray from a police car to
-// your chest is unobstructed". It is not implemented here, and it is not an
-// omission. Three separate things kill it and any one of them is enough:
-//
-//   1. THE INTERFACE DOES NOT CONTAIN THE WORLD. update(dt, ctx) is handed
-//      { x, z, onFoot, car, police }. There is no city, no chunk index, no
-//      collision world in it, and widening that ctx is a change to a contract
-//      that seven files are being written against at once. A module cannot
-//      raycast geometry it was never given.
-//
-//   2. THE ONE RAYCAST WE COULD HAVE BORROWED IS BLIND EXACTLY WHERE IT MATTERS.
-//      city.buildingHitAt(x, y, z) is the height-aware footprint test the
-//      rocket uses, and js/city.js:1395 says `if (this.interiors.hidden.has(
-//      b._id)) continue;`. js/interiorsim.js:341 puts EVERY building it has
-//      given a shell to into that set — and it shells everything inside
-//      INTERIOR.drawR, 160 m by default and 80–450 m off the "Dohlednost budov"
-//      settings knob. So the entire radius over which a policeman could
-//      plausibly recognise you is the exact radius in which buildingHitAt
-//      returns null through four floors of brick. An LOS test built on it does
-//      not merely have a bug; it is a check that always passes, which is the
-//      single worst thing a gating condition can be. It would have shipped
-//      looking like a feature and behaving like a constant.
-//
-//   3. THE OTHER CANDIDATE IS THE WRONG SHAPE AND ALLOCATES. city.buildingAt(
-//      x, z) does not consult `hidden`, so a ray marched through it would at
-//      least see walls — but it is a FOOTPRINT test with no height (it stops
-//      sight through a bridge deck and an arcade), and its inner test is
-//      `(b.i ?? []).some(h => …)`, a closure and possibly an array literal per
-//      building per sample. A 60 m ray at 4 m steps is fifteen chunk lookups
-//      and a hundred-odd closures per query, on a path that has to be free.
-//      "Nothing that runs every second may allocate" is not negotiable for a
-//      test whose answer would still be wrong about bridges.
-//
-// So seeing you is a matter of RANGE and of THE PURSUIT'S OWN STATE, and the
-// radius is doing the honest work of an abstraction rather than pretending to
-// be optics. SEE_R is picked against the actual street grid this city is built
-// on, not against eyesight: Pardubice blocks run 40–80 m and its streets 10–25 m
-// wide, so 62 m on foot is "this street and the mouth of the next one" and
-// 88 m in a car is the same judgement widened for a thing that is four metres
-// long, painted, and making a noise. On top of that a unit may publish its own
-// `sees` flag — police.js knows whether it has locked on to you and that is
-// real information — but it is trusted only out to LOCK_R, 150 m. A pursuit
-// module that set `sees = true` at spawn would otherwise make heat undecayable
-// from half a kilometre away, and a wanted level you cannot lose is worse than
-// one you lose too easily.
-//
-// SINCE 25 NOV 2026 A UNIT THAT SAYS IS BELIEVED BOTH WAYS. police.js runs a
-// real building test for every pursuit car about 4.5 times a second (its
-// _sight / _los, SEE_R 170 m) and its officers on foot report through their
-// unit. So a unit that publishes a boolean `sees` sees you when it says so
-// (out to LOCK_R) and also when it is within NEAR_R (22 m, police.js SEE_NEAR:
-// that close nothing is hidden), and NOT merely because it is within the
-// street radius: otherwise a car parked round the corner from you would hold
-// your stars solid through a wall, and turning a corner is how you lose them.
-// A unit that publishes nothing is judged by the radius alone, as before.
-//
-// THE COST OF THIS CHOICE, stated rather than hidden: standing inside a shop
-// with a patrol car outside the window counts as seen. The day something
-// publishes "the player is indoors", ctx.inside below turns that from a bug
-// into a mechanic; until then it is one line that reads a field nobody sets.
-//
-// ── ONE DEAD PEDESTRIAN IS ONE CRIME ───────────────────────────────────────
-//
-// js/pedestrians.js fires BOTH callbacks on a lethal hit — _launch does
-// `this.onPedHit?.(p, s)` and then `if (p.dead && !wasDead) this.onPedKilled?.(p)`
-// in consecutive lines (pedestrians.js:1193-1194), and the combat refactor moves
-// those same two calls into hurt(), so a fatal PUNCH will fire the pair too, on
-// top of the 'rvacka' that combat.onCrime already reports. Wire each callback to
-// its own add() and one corpse buys three rungs of the ladder.
-//
-// THE DE-DUPLICATION LIVES HERE, in add(), and it lives here for a reason that
-// is not convenience: this module is the only one that sees every crime from
-// every source. pedestrians.js cannot fix it — it does not know combat.js
-// exists. main.js could fix it at the wiring, but only for the two callbacks it
-// happens to be wiring today, and the next source (a bullet, a Skoda, a
-// grenade) would re-open it silently. A rule that has to be re-applied at each
-// call site is a rule that will be missed at one of them.
-//
-// The rule: crimes arriving within COINCIDE (0.4 s) of the first one are ONE
-// INCIDENT, and an incident is charged at the MAXIMUM of its crimes, never the
-// sum. Charging is incremental — each arrival pays only max(0, its heat − the
-// incident's peak so far) — so heat never dips, the order of the callbacks does
-// not matter, and the label ends up on the most serious thing you did. Hit then
-// kill charges 34 then 18: fifty, which is `zabití`, once. Kill then hit
-// charges 52 then nothing. A punch that kills charges rvačka, then the
-// difference up to zabití, and stops.
-//
-// The window does NOT extend on each arrival, deliberately. Extending it would
-// let a car dragging through a crowd merge a whole massacre into one charge;
-// not extending means the pair that fires inside a single call is merged (which
-// is the bug) while two people you run over a second apart are two crimes
-// (which is the truth). 0.4 s is comfortably over main.js's 50 ms step clamp
-// and comfortably under any two things a human does on purpose.
-//
+// Four thresholds depend on heat alone. Five also requires twelve different
+// reported casualties during this search. Repeated damage to one person,
+// late calls and a later fatality can only upgrade that person's charge.
+// The short incident window still merges callbacks without an identity.
+// A patrol's own sight flag takes precedence over proximity, even nearby.
+// Units with no sight test use the radius fallback.
+
 // ── THE SEARCH: A STAR THAT BLINKS, AND A MINUTE TO GET AWAY ───────────────
 //
 // Frank, 25 Nov 2026: "kdyz mě policajt honí, tak ať je tam ta hvězdička a vidí
@@ -219,9 +116,7 @@ import { relaxed } from './playrules.js';
 // ---- the crimes, and what each is worth ----------------------------------
 // Czech nouns because they end up on the HUD next to the stars. Lower case: the
 // caller capitalises if its typography wants that. The heat column is tuned
-// against STAR_AT below and the four sample escapes in the header — read them
-// together, because moving one number without the other silently re-tunes the
-// whole ladder.
+// against STAR_AT below.
 //
 //   rvacka   22  one punch is a nuisance: one star, and so is the second (44,
 //                still under 45). The THIRD is two stars — a scuffle is one
@@ -237,8 +132,7 @@ import { relaxed } from './playrules.js';
 //   ujeti    18  never happens alone — it lands on top of a srazeni, and
 //                34 + 18 = 52 is the point: stop and it is one star, drive
 //                away and it is two. That is a whole mechanic for one row.
-//   zabiti   52  a killing is two stars on the spot. Four of them is exactly
-//                208, over the five-star line: a spree of four is the maximum.
+//   zabiti   52  one killing is two stars, four bring military support.
 //   naraz    50  ramming a police car is very nearly a killing, and it is the
 //                one crime you can commit against a stationary patrol with a
 //                clean record.
@@ -299,14 +193,11 @@ const UNKNOWN_HEAT = CRIMES.rvacka.heat;
 const _warned = new Set();
 
 // ---- the ladder ----------------------------------------------------------
-// Heat needed for n stars. The widths (18, 27, 35, 50, 70) grow because the
-// crimes that reach the upper bands are themselves worth more — four killings
-// is 208 and lands exactly on five — and because a flat ladder would have made
-// the fifth star as easy to reach as the second.
-const STAR_AT = Object.freeze([0, 18, 45, 80, 130, 200]);
-// Above this nothing accumulates. Without a cap, ten minutes of rampage banks
-// an hour of decay and the escape stops being a thing you play — it becomes a
-// thing you wait out. 260 is thirty seconds of margin over five stars.
+// Four kills or three lethal attacks on police bring military support.
+// The fifth threshold also requires a large number of distinct victims.
+const STAR_AT = Object.freeze([0, 18, 45, 80, 200, 240]);
+export const MAX_WANTED_VICTIMS = 12;
+const INJURIES = new Set(['postreleni', 'srazeni', 'zabiti', 'napadeni_policisty', 'zabiti_policisty']);
 const HEAT_MAX = 260;
 
 const HYST = 0.18;        // a star is lost 18 % of its band BELOW where it was won
@@ -318,7 +209,6 @@ const SEE_R_FOOT = 62;    // m — see the street-grid argument in the header
 const SEE_R_CAR = 88;     // m — a car is bigger, louder, and on their road
 const INSIDE_K = 0.35;    // × the radius when ctx.inside says you are indoors
 const LOCK_R = 150;       // m — how far a unit's own `sees` flag is believed
-const NEAR_R = 22;        // m, police.js SEE_NEAR: this close nothing is hidden
 const SIGHT_HZ = 4;       // scans/s: SEEN_HOLD is 8 samples wide, so nothing is missed
 const SIGHT_DT = 1 / SIGHT_HZ;
 
@@ -342,6 +232,9 @@ let _heardAt = 0;         // deadline: a fresh report holds the stars solid unti
 let _scanAt = 0;          // deadline: next sight scan
 let _incAt = 0;           // deadline: the open incident closes at this
 let _incHeat = 0;         // the peak already charged inside the open incident
+let _incPeople = 0;
+let _victims = 0;
+let _injuries = new WeakMap();
 let _crime = '';          // Czech noun of the most serious recent charge
 
 const _starFns = [];
@@ -357,7 +250,7 @@ function ladder(h, prev) {
   let s = prev < 0 ? 0 : prev > 5 ? 5 : prev;
   while (s < 5 && h >= STAR_AT[s + 1]) s++;
   while (s > 0 && h < DROP_AT[s]) s--;
-  return s;
+  return _victims < MAX_WANTED_VICTIMS ? Math.min(s, 4) : s;
 }
 
 /** A listener that throws must not take the wanted system with it. vitals.js
@@ -405,8 +298,7 @@ function anyEyesOn(c) {
   const px = c.x, pz = c.z;
   if (!Number.isFinite(px) || !Number.isFinite(pz)) return false;   // cannot judge
 
-  // Aircraft must actually see you. Passing over your hiding place cannot
-  // reveal you by proximity, as a patrol on the street would.
+  // Aircraft must actually see you. Flying over a hiding place is not enough.
   if (src.air?.sees) {
     for (const u of src.air.units) {
       if (u.sees && (u.x - px) ** 2 + (u.z - pz) ** 2 <= LOCK_R ** 2) return true;
@@ -445,11 +337,11 @@ function eyes(u, px, pz, r2, lock2) {
   const d2 = dx * dx + dz * dz;
   if (!(d2 >= 0)) return false;             // NaN from an unreadable unit
   // a unit that ran its own sight test is believed (see the header, 25 Nov 2026)
-  if (typeof u.sees === 'boolean') return d2 <= NEAR_R * NEAR_R || (u.sees && d2 <= lock2);
+  if (typeof u.sees === 'boolean') return u.sees && d2 <= lock2;
   return d2 <= r2;
 }
 
-let _rAmt = 0, _rNoun = '';
+let _rAmt = 0, _rNoun = '', _rKey;
 
 /**
  * Work out what this call is charging and what to call it. Deliberately
@@ -490,6 +382,7 @@ function resolve(a, b) {
 
   _rAmt = amt > 0 ? amt : 0;
   _rNoun = row ? row.noun : label;
+  _rKey = row?.key;
 }
 
 // ---- public --------------------------------------------------------------
@@ -500,6 +393,23 @@ export function heat() { return _heat; }
 
 /** 0..5. The number the HUD draws and the number police.js acts on. */
 export function stars() { return _stars; }
+export function victims() { return _victims; }
+
+// A reload recreates all actors. Carry the count, never live scene objects.
+// Old saves have no reliable casualty history and cannot infer it from heat.
+export function snapshot() {
+  return { heat:_heat, crime:_crime, victims:_victims };
+}
+
+export function restore(record) {
+  clear();
+  if (relaxed || !Number.isFinite(record?.heat) || record.heat <= 0) return;
+  _heat = Math.min(HEAT_MAX, record.heat);
+  _crime = typeof record.crime === 'string' ? record.crime : '';
+  if (Number.isInteger(record.victims)) _victims = Math.max(0, Math.min(MAX_WANTED_VICTIMS, record.victims));
+  _heardAt = _now + SEEN_HOLD;
+  relevel();
+}
 
 /** How far through the CURRENT star you are, 0..1 — for a HUD that wants to
  *  show the next star filling rather than just the icons. Pinned at 1 on five,
@@ -507,7 +417,8 @@ export function stars() { return _stars; }
 export function frac() {
   if (_stars >= 5) return 1;
   const lo = STAR_AT[_stars], hi = STAR_AT[_stars + 1];
-  const f = (_heat - lo) / (hi - lo);
+  const raw = (_heat - lo) / (hi - lo);
+  const f = _stars === 4 ? Math.min(raw, _victims / MAX_WANTED_VICTIMS) : raw;
   return f > 0 ? (f < 1 ? f : 1) : 0;
 }
 
@@ -542,31 +453,38 @@ export function searchLeft() {
  * CRIMES.zabiti.noun)` all do the same thing and none of them can be spelled
  * into a silent no-op.
  *
- * Returns the heat actually charged, which is 0 for an echo of an incident
- * already paid for — see ONE DEAD PEDESTRIAN IS ONE CRIME. Callers may ignore
- * it; tests should not.
+ * The optional victim links repeated reports of the same injury.
+ * Returns the additional charge, zero for a duplicate.
  */
-export function add(n, crime) {
+export function add(n, crime, victim = null) {
   if (relaxed) return 0;
   resolve(n, crime);
   let amt = _rAmt;
   const noun = _rNoun;
   if (!(amt > 0)) return 0;
 
-  if (_now < _incAt) {
-    // Inside the open incident: this is the same event arriving down a second
-    // callback. Pay the ESCALATION only, and never anything for a lesser or
-    // equal echo. Charging the difference rather than replacing means heat is
-    // monotonic through the merge — a dip, however brief, would cross a drop
-    // threshold and fire a spurious onStars edge.
-    const up = amt - _incHeat;
-    if (up <= 0) return 0;
-    _incHeat = amt;
-    amt = up;
-  } else {
-    _incAt = _now + COINCIDE;       // NOT extended by later arrivals — see header
-    _incHeat = _rAmt;
+  if (_now >= _incAt) {
+    _incAt = _now + COINCIDE;
+    _incHeat = _incPeople = 0;
   }
+  const who = victim?.casualty ?? victim;
+  if (who && typeof who === 'object' && INJURIES.has(_rKey)) {
+    const paid = _injuries.get(who) ?? 0;
+    if (paid >= amt) return 0;
+    _injuries.set(who, amt);
+    if (!paid) _victims = Math.min(MAX_WANTED_VICTIMS, _victims + 1);
+    // Two people struck together are still two people. A later upgrade
+    // charges only the difference, even when a witness phones much later.
+    _incPeople += amt - paid;
+    amt = _incPeople;
+  }
+  if (amt <= _incHeat) {
+    relevel(); // a new casualty can unlock five even at the heat cap
+    return 0;
+  }
+  const peak = amt;
+  amt -= _incHeat;
+  _incHeat = peak;
   if (noun) _crime = noun;          // the label follows the heaviest charge
 
   _heat += amt;
@@ -623,7 +541,8 @@ export function clear() {
   _seenAt = 0;
   _heardAt = 0;
   _incAt = 0;
-  _incHeat = 0;
+  _incHeat = _incPeople = _victims = 0;
+  _injuries = new WeakMap();
   _crime = '';
   relevel();
 }
@@ -652,4 +571,4 @@ export function onStars(fn) { if (typeof fn === 'function') _starFns.push(fn); }
 // wants an object and `import * as wanted` and `import wanted from` should not be
 // a decision anybody has to get right. Every function above is module-level and
 // closes over nothing, so neither form can lose its binding.
-export default { CRIMES, heat, stars, frac, lastCrime, seen, searching, searchLeft, add, update, clear, reset, onStars };
+export default { CRIMES, heat, stars, victims, snapshot, restore, frac, lastCrime, seen, searching, searchLeft, add, update, clear, reset, onStars };

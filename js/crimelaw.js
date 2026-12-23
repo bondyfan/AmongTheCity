@@ -108,7 +108,7 @@ export class CrimeLaw {
    * any (who may ring it in, and who is never his own witness). Returns how
    * it went: 'now', 'call', 'none' or 'free' (self-defence).
    */
-  report(kind, x, z, victim = null) {
+  report(kind, x, z, victim = null, identity = victim) {
     // the dead commit no crimes: the car you died in rolling on into somebody
     // is not a call that should wait for you at the hospital
     if (this.vitals?.down?.()) return 'none';
@@ -125,9 +125,9 @@ export class CrimeLaw {
       }
     }
     const v = verdict(rule, saw, callers ? callers.length : 0);
-    if (v === 'now') this.wanted?.add(kind);
+    if (v === 'now') this.wanted?.add(kind, undefined, identity);
     else if (v === 'call') {
-      this.calls.push({ kind, due: this._t + CALL_T, callers });
+      this.calls.push({ kind, identity, due: this._t + CALL_T, callers });
       const say = SAY_CALL[kind] && callers[0] === victim ? SAY_CALL[kind] : 'Svědek volá policii';
       this.toast?.(say, { icon: '📞', kind: 'warn', ms: 3000 });
     }
@@ -143,7 +143,7 @@ export class CrimeLaw {
       this.calls.splice(i, 1);
       let anyone = false;
       for (const w of c.callers) if (this.alive(w)) { anyone = true; break; }
-      if (anyone) this.wanted?.add(c.kind);
+      if (anyone) this.wanted?.add(c.kind, undefined, c.identity);
     }
   }
 

@@ -2,7 +2,7 @@
 // the pilots share only sightings and fly past the last fix when contact breaks.
 import { makeGunship, gunMuzzle } from './airframes/gunship.js';
 import { rotorSound } from './airframes/patrol-rotor.js';
-import { fleeing } from './police-orders.js';
+import { validTarget } from './police-orders.js';
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
@@ -144,8 +144,7 @@ export class PoliceAir {
     const d = Math.hypot(px - x, pz - z);
     const city = this.city;
     if (this.los && !this.los(x, z, px, pz, d)) return false;
-    // The ground LOS test skips endpoints and samples at street scale.
-    // Check overpasses and interiors, then tighten the spacing at the gun.
+    // Check overpasses and interiors and trace again at the gun.
     if (city?.supportY?.(px, pz, py + 100) > py + 1.6) return false;
     if (!city?.buildingAt) return true;
     if (city.buildingAt(px, pz)) return false;
@@ -173,7 +172,7 @@ export class PoliceAir {
       if (u.sees) this._fix(ctx);
     }
     u.gap -= dt;
-    if (!u.sees || ctx.canFire !== true || !fleeing(ctx) ||
+    if (!u.sees || ctx.canFire !== true || !validTarget(ctx) || this.gunfire?.vitals?.down?.() ||
         !Number.isFinite(ctx.py) || ahead < d * 0.87 || d < 24 || d > 132 || !this.gunfire) {
       u.aim = u.rounds = 0;
       return;
@@ -198,7 +197,10 @@ export class PoliceAir {
       : { foot: true, x: ctx.px, y: ctx.py, z: ctx.pz, speed: ctx.pspeed };
     // Stabilised mount, short burst. Use the same scatter, impacts, armour
     // and vehicle damage path as ground officers.
-    this.gunfire.shoot(sx, sy, sz, target, true, 3.2, 1);
+    if (this.gunfire.shoot(sx, sy, sz, target, true, 3.2, 1) === 'blocked') {
+      u.aim = u.rounds = 0;
+      return;
+    }
     u.rounds--;
     u.gap = ROUND_GAP;
   }

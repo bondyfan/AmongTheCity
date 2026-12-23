@@ -18,66 +18,59 @@ function pursuit() {
   return { ctx, orders, spoken, step };
 }
 
-test('warnings need observed movement, and a real stop cancels clearance at all levels', () => {
-  for (const stars of [2,3,4,5]) {
-    const { ctx, spoken, step } = pursuit();
-    ctx.tier = tierFor(stars);
-    ctx.pspeed = 0;
-    assert.equal(step(8), false);
-    assert.deepEqual(spoken, ['voice_police_stop']);
-    ctx.pspeed = 3.5;
-    assert.equal(step(3.2), false);
-    assert.deepEqual(spoken, ['voice_police_stop','voice_police_last_warning']);
-    assert.equal(step(3), false);
-    assert.equal(step(1), true);
-    ctx.pspeed = 0;
-    assert.equal(step(1), false);
-    ctx.pspeed = 4;
-    assert.equal(step(6), false);
-    assert.equal(spoken.length, 3);
-    assert.equal(step(1), true);
-    ctx.lying = true;
-    assert.equal(step(1), false);
-    ctx.lying = false;
-    assert.equal(step(2), false);
+test('one star never threatens, two warn immediately then require disobedience', () => {
+  for (const car of [false,true]) {
+    const {ctx,step,spoken,orders} = pursuit();
+    if (car) Object.assign(ctx,{onFoot:false,pcar:{}});
+    ctx.tier=tierFor(1);
+    assert.equal(step(10),false);
+    assert.deepEqual(spoken,[car?'voice_police_stop_car':'voice_police_stop']);
+    ctx.tier=tierFor(2);
+    assert.equal(step(3.3),false);
+    assert.equal(spoken.at(-1),'voice_police_last_warning');
+    assert.equal(step(.3),true);
+    ctx.pspeed=0;
+    assert.equal(step(1),false);
+    orders.fired();
+    assert.equal(step(1),true);
+    assert.equal(step(1,false),false);
+    assert.equal(step(2),false);
+    assert.equal(spoken.length,2);
   }
 });
 
-test('a quick handover between patrols keeps the first order but restarts the flight clock', () => {
-  const { step, spoken } = pursuit();
-  assert.equal(step(2.5), false);
-  assert.equal(step(3, false), false);
-  assert.equal(step(3), false);
-  assert.deepEqual(spoken, ['voice_police_stop']);
-  assert.equal(step(.2), false);
-  assert.deepEqual(spoken, ['voice_police_stop', 'voice_police_last_warning']);
-  assert.equal(step(3), false);
-  assert.equal(step(.5), true);
-});
-
-test('loss of sight, entering a car, a downgrade, death or losing all stars stop fire', () => {
-  const { ctx, step, spoken } = pursuit();
-  assert.equal(step(8), true);
-  assert.equal(step(4, false), false);
-  assert.equal(step(5), false);
-  assert.equal(step(2), true);
-  assert.equal(spoken.filter(c => c === 'voice_police_stop').length, 2);
-  ctx.onFoot = false; ctx.pcar = { speed: -9 }; ctx.pspeed = 9;
-  assert.equal(step(6), false);
-  assert.equal(spoken.at(-2), 'voice_police_stop_car');
-  assert.equal(step(1), true);
-  ctx.tier = tierFor(1);
-  assert.equal(step(10), false);
-  ctx.tier = tierFor(5);
-  assert.equal(step(6), false);
-  assert.equal(step(1), true);
-  ctx.down = true;
-  assert.equal(step(1), false);
-  ctx.down = false;
-  assert.equal(step(6), false);
-  assert.equal(step(1), true);
-  ctx.tier = null;
-  assert.equal(step(1), false);
+test('escalation cancels the voice, downgrade and prolonged loss require a fresh warning', () => {
+  const {ctx,step,orders} = pursuit();
+  const lines=[];
+  let cancelled=0;
+  orders.say=text=>{lines.push(text);return ()=>cancelled++;};
+  ctx.pspeed=0;
+  assert.equal(step(.1),false);
+  assert.deepEqual(lines,['Zastavte, nebo budeme střílet!']);
+  for (const stars of [3,4,5]) {
+    ctx.tier=tierFor(stars);
+    assert.equal(step(1/60),true);
+    assert.equal(cancelled,1);
+    assert.equal(orders.voiceLeft,0);
+    assert.equal(step(4,false),false);
+    assert.equal(step(1/60),true);
+    for(const field of ['lying','down']) {
+      ctx[field]=true;
+      assert.equal(step(1),false);
+      ctx[field]=false;
+    }
+  }
+  assert.equal(lines.length,1);
+  ctx.tier=tierFor(2);ctx.pspeed=5;
+  assert.equal(step(3.2),false);
+  assert.equal(step(1),true);
+  assert.equal(step(3,false),false);
+  assert.equal(step(3.2),false);
+  assert.equal(step(1),true);
+  assert.equal(lines.length,3);
+  ctx.tier=null;
+  assert.equal(step(1),false);
+  assert.equal(orders.order,null);
 });
 
 test('the three spoken Czech commands have distinct local audio assets', async () => {

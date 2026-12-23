@@ -2046,24 +2046,25 @@ function tackled() {
 // pokračuje od posledního autosaveu aktuálně"; the cell comes later). In the
 // campaign, where nothing is saved, it is the campaign's own restart.
 function busted() {
-  if (arrest || storyOver || game.mode !== 'play' || vitals.down() || game.heli || game.jet) return;
+  if (wanted.stars() >= 3 || arrest || storyOver || game.mode !== 'play' || vitals.down() || game.heli || game.jet) return;
   if (game.car) { game.car.speed = 0; leaveCar(); }
   else if (player.inCar) { fpView = false; hideCarName(); stepOutOfCar(); }
   if (player.boarding) player.cancelBoarding();
   if (player.ragdoll) player.ragdoll.stay = true;      // face down stays face down
   player.held = 0;
   if (!police?.orders.voiceLeft) sfxOr('voice_police_hands', null, 0.9);
-  setTimeout(() => sfxOr('handcuffs', null, 0.9), 700);
+  const cuffs = setTimeout(() => sfxOr('handcuffs', null, 0.9), 700);
   const veil = document.createElement('div');
   veil.className = 'busted-card';
   veil.innerHTML = '<div><strong>ZATČEN</strong><span></span></div>';
   document.body.append(veil);
-  arrest = arrestCard({ veil });
+  arrest = arrestCard({ veil, cuffs });
 }
 // Let go of him and take the card away: the campaign's restart, or a death on
 // his knees, owns the body from here.
 function dropArrest() {
   if (!arrest) return;
+  clearTimeout(arrest.cuffs);
   arrest.veil.remove();
   arrest = null;
   player.held = null;
@@ -3870,11 +3871,8 @@ async function boot() {
     if (v > 3) sfxAt(voiceOf(p.pid ?? 0).male ? 'scream_male' : 'scream_female',
       Math.min(1, 0.5 + v * 0.05), p.x, p.z, 180, 0.25);
     chatter?.pedHit(p, v);
-    // ONE DEAD PEDESTRIAN IS ONE CRIME. pedestrians.js fires BOTH hooks on a
-    // lethal hit — onPedHit and then onPedKilled — and charging heat in each
-    // would bill 34 + 52 for one body. wanted.js merges them itself: a second
-    // charge inside its COINCIDE window pays only the ESCALATION, so
-    // hit-then-kill costs 52 and not 86.
+    // Both hooks run on a lethal hit. Pass the person through both reports
+    // so wanted.js charges 52 total even if witnesses call at different times.
     //
     // ONLY A VEHICLE, THOUGH. hurt() is now the door for FISTS as well, so this
     // hook fires on every punch too — and combat.js has already charged that
@@ -4064,7 +4062,8 @@ async function boot() {
   combat = new Combat({ peds, targets: [peds, carjack, cyclists, new CopTargets(() => police?.officers)], chatter, wallet,
     audio: { sfxAt }, vitals, fx: fightFx, hud: fightHud });
   footCombat = new FootCombat({ scene, world, combat, cars: () => _blastList(true),
-    report: (kind, x, z) => crimeLaw?.report(kind, x, z) });
+    report: (...args) => crimeLaw?.report(...args) });
+  footCombat.onShot = () => police?.orders.fired();
   footCombat.launch = (origin,dir) => weapons.launch(origin,dir);
   if (regionId()==='cz') {
     world.antiStrike = antiStrike = createHall({scene, world, player, getNet:()=>net, input,
@@ -4123,10 +4122,11 @@ async function boot() {
     // file already, so the shouting comes for free.
     peds.panic(x, z, 18);
   });
-  if (!relaxed) police = new Police({ traffic, vehicles, wanted, city: world, scene,
+  if (!relaxed) police = new Police({ traffic, vehicles, wanted, city: world, scene, cars: () => _blastList(true),
     say: (text, cue) => {
-      policeToast(text, { icon: '🚓', kind: 'warn', ms: 3000, urgent: true });
-      sfxOr(cue, null, 0.95);
+      const remove = policeToast(text, { icon: '🚓', kind: 'warn', ms: 3000, urgent: true });
+      const stop = handCue(cue, 0.95, 1);
+      return () => { stop?.(); remove?.(); };
     },
     onArrest: () => busted(), onTackle: () => tackled() });
   // (another region's own hospitals, js/regions.js: Pardubice is 7 800 km from Mahé)
@@ -4991,6 +4991,11 @@ function stepGame(dt) {
   if (!relaxed) wanted.update(dt, _wntCtx);
   _polCtx.x = _eyes.x; _polCtx.z = _eyes.z; _polCtx.car = game.car;
   _polCtx.onFoot = _vitCtx.onFoot; _polCtx.y = game.car ? NaN : player.y;
+  // A delayed witness may escalate the pursuit during the arrest animation.
+  if (arrest && !arrest.moved && wanted.stars() >= 3) {
+    dropArrest();
+    if (player.ragdoll) player.ragdoll.stay = false;
+  }
   _polCtx.lying = !!player.ragdoll || !!arrest;
   police?.update(dt, _polCtx);
   roadLaw?.update(dt, game.mode === 'play' ? game.car : null);

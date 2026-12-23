@@ -50,7 +50,7 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 /** What a fist reads off an officer: live getters over his pooled record. */
 class CopBody {
-  constructor(r) { this.r = r; this.gen = r.gen; this._stub = { position: { x: 0, y: 0, z: 0 }, parent: null }; }
+  constructor(r) { this.r = r; this.gen = r.gen; this.casualty = r.casualty; this._stub = { position: { x: 0, y: 0, z: 0 }, parent: null }; }
   get gone() { return this.r.free || this.r.gen !== this.gen; }
   get x() { return this.r.x; }
   get z() { return this.r.z; }

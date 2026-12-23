@@ -527,7 +527,7 @@ function apply() {
     if (s.pos) h.camReset?.();
     // still wanted for what you did before the reload (the star edge this
     // raises is what sends the police out again)
-    if (s.wanted.heat > 0) wanted.add(s.wanted.heat, s.wanted.crime);
+    if (s.wanted.heat > 0) wanted.restore(s.wanted);
     if (s.owed && !relaxed) settleOwed(s.owed.stars);
     else if (activeStory() !== 'forecourt' && !arrival() && !storyRunning()) toast('Vítej zpět', { icon: '💾', sub: kc(s.money) + ' · pokračuješ od posledního uložení', ms: 7000 });
   }
@@ -563,7 +563,7 @@ export function live() {
     lsd: h?.world?.stores?.traders?.pocket.count ?? 0,
     guns: h?.footCombat?.arms.snapshot() ?? [],
     vitals: { hp: vitals.hp(), armour: vitals.armour(), energy: vitals.energy() },
-    wanted: { heat: wanted.heat(), crime: wanted.lastCrime() },
+    wanted: wanted.snapshot(),
     choice: { mode: solo ? 'single' : 'server', start: startPick, freeroam, ...online, realistic: (freeroam || !solo) && !relaxed },
   };
 }
@@ -573,7 +573,7 @@ function applyLive(l) {
   h.world?.stores?.traders?.pocket.restore(l.lsd);
   if (l.vitals) vitals.restore(l.vitals);
   wanted.clear();
-  if (l.wanted?.heat > 0) wanted.add(l.wanted.heat, l.wanted.crime);
+  if (l.wanted?.heat > 0) wanted.restore(l.wanted);
 }
 
 // ---- saving -------------------------------------------------------------------
@@ -603,7 +603,7 @@ function snapshot() {
     car,
     stats: progress.stats, ach: progress.unlocked,
     onb: { ...onb.toJSON(), tips },
-    wanted: { heat: wanted.heat(), crime: wanted.lastCrime() },
+    wanted: wanted.snapshot(),
     owed: null,
     look: online ? null : lookCodeFor(outfitOwner()) || loadMyLook(),
   };

@@ -213,6 +213,7 @@ export class FootCombat {
     const primary=[...people.values()].find(r=>r.path.hit.source===this.pvp) ?? people.values().next().value;
     const {hit,dir,end}=primary?.path ?? surfaces[0] ?? path;
     this.stats.shots++;
+    this.onShot?.();
     this.stats.last = hit && { kind:hit.kind, point:hit.point, distance:hit.distance };
     // Visuals may start at the actual barrel only while it is in front of
     // the shoulder and behind the impact. Never draw through close cover.

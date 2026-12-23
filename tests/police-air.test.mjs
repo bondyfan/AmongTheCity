@@ -82,8 +82,8 @@ test('both helicopters make staggered, bounded strafing runs and break off befor
   assert.ok(shots.every(s => s.y > 260));
 });
 
-test('standstill, ragdoll, aircraft, death and absent or false firing permission all inhibit fire', () => {
-  for (const patch of [{ pspeed: 0 }, { lying: true }, { onFoot: false },
+test('ragdoll, aircraft, death and absent or false firing permission all inhibit fire', () => {
+  for (const patch of [{ lying: true }, { onFoot: false },
     { down: true }, { canFire: undefined }, { canFire: false }, { canFire: 1 }]) {
     const { ctx, shots, run } = flight();
     Object.assign(ctx, patch);
@@ -92,8 +92,8 @@ test('standstill, ragdoll, aircraft, death and absent or false firing permission
   }
 });
 
-test('each round requires a fresh clear path and continued flight by the player', () => {
-  for (const stop of ['stop', 'withdraw', 'cover', 'roof', 'los', 'wall', 'death']) {
+test('each round requires a fresh clear path and a valid target', () => {
+  for (const stop of ['withdraw', 'cover', 'roof', 'los', 'wall', 'death']) {
     let hidden = false;
     const { shots, ctx, run, step } = flight({
       los: () => !(hidden && stop === 'los'),
@@ -110,7 +110,6 @@ test('each round requires a fresh clear path and continued flight by the player'
     while (!shots.length && ctx.t < 6) step();
     assert.equal(shots.length, 1);
     hidden = true;
-    if (stop === 'stop') ctx.pspeed = 0;
     if (stop === 'withdraw') ctx.canFire = false;
     if (stop === 'death') ctx.down = true;
     run(9);
@@ -151,9 +150,10 @@ test('losing sight leaves a finite search at the last fix, no tracking or automa
   assert.equal(air.units.length, 2);
 });
 
-test('the first airborne burst follows both shared warnings, even with no patrol in sight', async () => {
+test('aircraft fire at a stationary player without a warning or patrol in sight', async () => {
   const { PoliceOrders } = await import('../js/police-orders.js');
   const { air, ctx, shots, step } = flight();
+  ctx.pspeed = 0;
   const warnings = [];
   const orders = new PoliceOrders((text, cue) => warnings.push({ t: ctx.t, cue }));
   ctx.seen = false;
@@ -161,8 +161,8 @@ test('the first airborne burst follows both shared warnings, even with no patrol
     ctx.canFire = orders.update(1 / 60, ctx, air.sees);
     step();
   }
-  assert.deepEqual(warnings.map(w => w.cue), ['voice_police_stop', 'voice_police_last_warning']);
-  assert.ok(shots.length && shots[0].t > warnings[1].t + 3);
+  assert.deepEqual(warnings, []);
+  assert.ok(shots.length && shots[0].t < 4);
 });
 
 test('a bridge deck provides cover below but leaves an open street and the upper road exposed', async () => {

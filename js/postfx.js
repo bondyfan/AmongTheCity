@@ -1,6 +1,7 @@
 import { PISTOL_FOCUS_GLSL, PistolLens } from './first-person/pistol-focus.js';
 import { reflectBehind } from './driving-view.js';
 import { COVER, COVER_GLSL } from './street-cover.js';
+import { NightBounce, NIGHT_BOUNCE_GLSL, bounceStrength } from './night-bounce.js';
 import { WaterHistory } from './water/reflections.js';
 import { daylight, avenueSun } from './miru-material.js';
 import { climate } from './climate.js';
@@ -57,6 +58,8 @@ import { climate } from './climate.js';
 import * as THREE from 'three';
 import { AIR_CLEAR_GLSL, airFogUniforms, lookGLSL, LOOK } from './heightfog.js';
 import { LAMP_GLSL } from './lampmap.js';
+import { lampCoverage, LAMP_RECEIVER_GLSL } from './lamp-receiver.js';
+import { precipitationByScene, drawLitPrecipitation } from './precipitation.js';
 import { AO_FRAG, AO_UPSAMPLE_GLSL, aoKernel } from './postao.js';
 import { LOOK_AB } from './lookab.js';
 
@@ -179,8 +182,10 @@ export const compositeFragment = (street = '') => /* glsl */`
   ${AIR_CLEAR_GLSL}
   ${LAMP_GLSL}
   ${AO_UPSAMPLE_GLSL}
+  ${LAMP_RECEIVER_GLSL}
   ${PISTOL_FOCUS_GLSL}
   ${COVER_GLSL}
+  ${NIGHT_BOUNCE_GLSL}
   ${street}
   // Project a reflected ray in camera space. Only the wet part of paved
   // ground carries the mask. Short steps near the tyre, longer ones toward
@@ -358,7 +363,13 @@ export const compositeFragment = (street = '') => /* glsl */`
     if (useLamp) {
       vec3 wdx = dFdx(world), wdy = dFdy(world);
       if (surface.a < 0.) lamp = pistolLamp(c, world, surface.a);
-      else if (!lampShaded && sceneD < 0.9999) lamp = lampLight(c, world, wdx, wdy, world - uCamPos, uCamPos.y);
+      else if (!lampShaded && sceneD < 0.9999) {
+        receiverTangents(sceneD, world - uCamPos, surface.a, wdx, wdy);
+        lamp = lampLight(c, world, wdx, wdy, world - uCamPos, uCamPos.y);
+        lamp = resolveLampEdge(surface.a, lamp, world);
+      }
+      if (!lampShaded && surface.a >= 0. && sceneD < .9999)
+        lamp += nightBounceLight(c, world, wdx, wdy, lamp);
     }
     if (useAO && sceneD < 0.9999) {
       // R ambient occlusion, G canopy shade, both 1 where open (postao.js)
@@ -520,6 +531,7 @@ export class PostFX {
       aoStrength: { value: 0.25 }, aoFloor: { value: 0.30 }, bloomStrength: { value: 0.55 },
       useAO: { value: false },
       useLamp: { value: false }, tLamp: { value: null },
+      tNightBounce: { value: null }, uNightBounce: { value: new THREE.Vector4(0,0,0,0) },
       uLampMap: { value: new THREE.Vector4() }, uLampAmb: { value: new THREE.Color(0.02, 0.03, 0.04) },
       uStreetWet: { get value() { return climate.wet; } },
       uLampShape: { value: new THREE.Vector4(0.55, 1.3, 8.5, 0.5) },
@@ -628,7 +640,16 @@ export class PostFX {
     // before the scene: bake() also takes the pool quads out of it for this frame
     const lamp = opts.lamps?.bake?.(r, camera) ?? null;
     r.setRenderTarget(this.rtScene);
-    r.render(scene, camera);
+    // Keep scattering out of the colour used to recover surface albedo.
+    const drops = lamp && precipitationByScene.get(scene);
+    const lateDrops = drops?.visible;
+    if (lateDrops) drops.visible = false;
+    lampCoverage.value = !!lamp && this.rtScene.samples > 1;
+    try { r.render(scene, camera); }
+    finally {
+      lampCoverage.value = false;
+      if (lateDrops) drops.visible = true;
+    }
     if (opts.water?.userData.drawn || opts.sea?.userData.drawn) {
       this.waterHistory ??= new WaterHistory();
       this.waterHistory.capture(this, camera, opts.water, opts.sea);
@@ -762,6 +783,12 @@ export class PostFX {
     c.tDepth.value = this.rtScene.depthTexture;
     const night = nightLighting.get(scene);
     const composite = street?.prepare(this, cp) ?? night?.prepare(this) ?? this.compositeMat;
+    c.uNightBounce.value.w = 0;
+    const bounce = lamp && this.ab.bounce ? bounceStrength(opts.lamps, composite, climate.snow) : 0;
+    if (bounce > .001) {
+      this.nightBounce ??= new NightBounce(this);
+      this.nightBounce.draw(this, camera.position, bounce);
+    }
     if (c.uPistolFocus.value > .001) {
       this.pistolLens ??= new PistolLens(this);
       this.pistolLens.render(this, composite, opts.focusDt);
@@ -770,11 +797,13 @@ export class PostFX {
       this._pass(composite, null);
     }
     this.quad.material = this.compositeMat;
+    if (lateDrops) drawLitPrecipitation(r, drops, camera, this.rtScene.depthTexture);
   }
 
   dispose() {
     for (const rt of [this.rtScene, this.rtAO, this.rtA, this.rtB, this.rtRay]) rt.dispose();
     this.waterHistory?.dispose();
+    this.nightBounce?.dispose();
     this.pistolLens?.dispose();
     this.rtScene.depthTexture?.dispose();
   }

@@ -3,9 +3,10 @@ const MAHE = region().id === 'mahe';
 import { VERGE_FINISH } from './vergefinish.js';
 import { trackUniforms, TRACKS } from './miru-weather.js';
 import { townUniforms, FIELD, CONTACT } from './street-light.js';
-import { streetScans, STONE_ZONE, STONE } from './miru-material.js';
+import { avenueSun, streetScans, STONE_ZONE, STONE } from './miru-material.js';
 import { climate } from './climate.js';
 import { PUDDLES, hasPuddles } from './puddles.js';
+import { lampCoverage, LAMP_GROUND_ALPHA } from './lamp-receiver.js';
 import { GRASS_GROUND } from './grass-colour.js';
 import { weatherGround } from './weather-material.js';
 // ---- the ground, made rather than photographed --------------------------
@@ -400,7 +401,9 @@ export function surfaceMaterial() {
     this.defaultAttributeValues = { uv1: [0, 0] };
     weatherGround(shader);
     shader.uniforms.uStandingWater = { get value() { return hasPuddles(climate); } };
+    shader.uniforms.uLampCoverage = lampCoverage;
     shader.uniforms.uDropRate = { get value() { return climate.rain; } };
+    shader.uniforms.uSnowNight = { get value() { return 1 - avenueSun.day; } };
     Object.assign(shader.uniforms,woodlandUniforms);
     streetScans(shader);
     Object.assign(shader.uniforms,trackUniforms,townUniforms);
@@ -447,6 +450,8 @@ export function surfaceMaterial() {
         varying float vWorldY;
 
         uniform float uGroundDetail;
+        uniform bool uLampCoverage;
+        uniform float uSnowNight;
         // atcHash / atcNoise / atcUnit: js/groundglsl.js
         ${NOISE_GLSL}
         ${GRASS_GROUND}
@@ -741,7 +746,15 @@ export function surfaceMaterial() {
               // raised path. Let the darker grains break up that sheen.
               if (materialId == 4. || materialId == 5.) powder *= .88 + .08 * field.r;
               snowSlope *= snowK;
-              diffuseColor.rgb = mix(diffuseColor.rgb, powder, snowK);
+              // Thin slush on a ploughed lane reflects much less of a
+              // grazing headlight than fresh powder. Leave actual coverage,
+              // tyre contact, snow banks and the daylight material intact.
+              float scatter = snowK;
+              if (materialId == 6. && stoneK < .01) {
+                float slush = smoothstep(.3, .9, uSnowNight) * (1. - smoothstep(.56, .8, snowK));
+                scatter *= 1. - .82 * slush;
+              }
+              diffuseColor.rgb = mix(diffuseColor.rgb, powder, scatter);
             }
             atcBump *= (1. - .82 * snowK) * (1. - wetK * puddle);
           }
@@ -764,7 +777,11 @@ export function surfaceMaterial() {
       // The HDR target preserves alpha above one. The final pass can reuse
       // that spare range as a puddle mask, with no second geometry pass.
       .replace('#include <opaque_fragment>', `#include <opaque_fragment>
-        gl_FragColor.a += filmK;`)
+        gl_FragColor.a += filmK;
+        // Mark level ground. MSAA then gives the fraction covered
+        // by the object above it. Keep the existing puddle channel intact.
+        if (uLampCoverage && filmK == 0. && dot(viewMatrix[1].xyz, normalize(vNormal)) > .95)
+          gl_FragColor.a = ${LAMP_GROUND_ALPHA};`)
       .replace('#include <normal_fragment_maps>', `
         {
           vec3 mapN = stoneNormal.xyz * 2.0 - 1.0;
@@ -803,7 +820,7 @@ export function surfaceMaterial() {
   };
   // three keys its program cache on this, and two materials with different
   // injected code must not share one
-  mat.customProgramCacheKey = () => 'surfaces-v9';
+  mat.customProgramCacheKey = () => 'surfaces-v10';
   return mat;
 }
 

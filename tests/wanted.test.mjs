@@ -89,7 +89,6 @@ const HEAT_MAX = konst('HEAT_MAX');
 const HYST = konst('HYST');
 const SEEN_HOLD = konst('SEEN_HOLD');
 const LOST_T = konst('LOST_T');
-const NEAR_R = konst('NEAR_R');
 const COINCIDE = konst('COINCIDE');
 const SEE_R_FOOT = konst('SEE_R_FOOT');
 const SEE_R_CAR = konst('SEE_R_CAR');
@@ -203,8 +202,8 @@ test('every crime is a row with a Czech noun and a price', () => {
   assert.throws(() => { W.CRIMES.rvacka = null; }, TypeError, 'the crime table is writable');
 });
 
-test('a star is won exactly at its threshold and not a point before', () => {
-  for (let s = 1; s <= 5; s++) {
+test('heat alone grants the first four stars but can never grant five', () => {
+  for (let s = 1; s <= 4; s++) {
     fresh();
     W.add(STAR_AT[s] - 0.001);
     assert.equal(W.stars(), s - 1, `${STAR_AT[s] - 0.001} heat already reads ${s} stars`);
@@ -215,12 +214,12 @@ test('a star is won exactly at its threshold and not a point before', () => {
   // …and nothing above the top of the ladder exists.
   fresh();
   W.add(1e9);
-  assert.equal(W.stars(), 5);
+  assert.equal(W.stars(), 4);
   assert.equal(W.heat(), HEAT_MAX, 'the cap did not hold against an absurd charge');
   advance(1);
   W.add(1e9);
   assert.equal(W.heat(), HEAT_MAX, 'ten minutes of rampage banks an hour of decay');
-  assert.equal(W.stars(), 5);
+  assert.equal(W.stars(), 4);
 });
 
 // Frank, 25 Nov 2026: a star that blinks and, a minute later, is gone. Not one
@@ -229,7 +228,7 @@ test('a star is won exactly at its threshold and not a point before', () => {
 test('stars do not wear off one by one: unseen, they hold, then all go at once', () => {
   for (let s = 1; s <= 5; s++) {
     fresh();
-    W.add(STAR_AT[s] + 0.5);
+    W.restore({heat:STAR_AT[s] + 0.5, victims:s === 5 ? 12 : 0});
     const h = W.heat();
     advance(SEARCH - 1);
     assert.equal(W.stars(), s, `${s} stars wore down to ${W.stars()} during the search`);
@@ -260,8 +259,8 @@ test('the sentences the crime table was tuned to hand down', () => {
   assert.equal(seq('srazeni', 'srazeni'), 2);
   assert.equal(seq('zabiti'), 2, 'a killing is not two stars on the spot');
   assert.equal(seq('naraz'), 2, 'ramming a patrol car off a clean record is not two stars');
-  assert.equal(seq('zabiti', 'zabiti', 'zabiti'), 4);
-  assert.equal(seq('zabiti', 'zabiti', 'zabiti', 'zabiti'), 5, 'a spree of four is not the maximum');
+  assert.equal(seq('zabiti', 'zabiti', 'zabiti'), 3);
+  assert.equal(seq('zabiti', 'zabiti', 'zabiti', 'zabiti'), 4);
 });
 
 // ==========================================================================
@@ -382,7 +381,7 @@ test('a lump that crosses two thresholds is a single edge', () => {
   // and the same on the way down: a failed search clears five stars in one
   // edge, which is what the pursuit spawner wants to hear (stand down, once).
   fresh();
-  W.add(STAR_AT[5]);
+  W.restore({heat:STAR_AT[5], victims:12});
   LOG.length = 0;
   timeUntil(() => W.stars() === 0, null, 900);
   assert.deepEqual(LOG, [[0, 5]], 'five stars coming home was not one edge');
@@ -396,7 +395,7 @@ test('nothing clears while they can see you, however long you sit there', () => 
   fresh();
   W.add('zabiti');
   const h = W.heat();
-  const ctx = scene([cop(5, 5)]);
+  const ctx = scene([cop(5, 5, true)]);
   advance(600, ctx);
   assert.equal(W.heat(), h, `ten minutes under a patrol's nose bled ${(h - W.heat()).toFixed(2)} heat`);
   assert.equal(W.stars(), 2);
@@ -430,7 +429,7 @@ test('a report holds the stars solid for its hold, then the search runs its minu
 test('the sighting is a latch, not an instant, and finding you again stops the search', () => {
   fresh();
   W.add('zabiti');
-  const near = cop(5, 5);
+  const near = cop(5, 5, true);
   const ctx = scene([near]);
   advance(SEEN_HOLD + 5, ctx);
   assert.equal(W.searching(), false, 'the stars blinked with a patrol alongside');
@@ -493,8 +492,7 @@ test('they see further from a car than from the pavement, and a unit that looked
   // A unit that looked and could not see you (a wall between) does not see
   // you just because it is in the street radius…
   assert.equal(at(cop(40, 0, false), { onFoot: false }), false, 'a unit round the corner sees you through the wall');
-  // …except right up close, where nothing is hidden,
-  assert.equal(at(cop(NEAR_R - 0.5, 0, false), {}), true, `a unit ${NEAR_R - 0.5} m away cannot see you`);
+  assert.equal(at(cop(5, 0, false), {}), false, 'a wall still blocks sight at five metres');
   // …and one that says it has you is believed out to LOCK_R, never further.
   assert.equal(at(cop(LOCK_R - 5, 0, true), {}), true, `a locked-on unit at ${LOCK_R - 5} m is not believed`);
   assert.equal(at(cop(LOCK_R + 5, 0, true), {}), false, `a locked-on unit at ${LOCK_R + 5} m is believed: a wanted level you cannot lose`);
@@ -521,13 +519,13 @@ test('every police shape main.js can hand over is read, and junk in it is skippe
     advance(1, ctx);
     return W.seen();
   };
-  const near = cop(5, 5), far = cop(4000, 4000);
+  const near = cop(5, 5, true), far = cop(4000, 4000);
 
   assert.equal(sees({ units: [near] }), true, 'the module shape was not read');
   assert.equal(sees([near]), true, 'the bare list shape was not read');
   assert.equal(sees(new Set([near])), true, 'a Set of units was not iterated');
   assert.equal(sees({ units: new Set([near]) }), true);
-  assert.equal(sees({ units: [copCar(5, 5)] }), true, 'a record wrapping a car was not read');
+  assert.equal(sees({ units: [copCar(5, 5, true)] }), true, 'a record wrapping a car was not read');
   assert.equal(sees([far]), false);
 
   // Nothing to see is not a reason to throw, and neither is rubbish in the list.
@@ -638,7 +636,7 @@ test('nothing that is not money-shaped can poison the scalar', () => {
     fresh();
     for (const n of [1e12, 1e300, Number.MAX_VALUE]) { W.add(n); advance(COINCIDE * 2); }
     assert.equal(W.heat(), HEAT_MAX);
-    assert.equal(W.stars(), 5);
+    assert.equal(W.stars(), 4);
   } finally {
     console.warn = warn;
   }
@@ -761,7 +759,7 @@ test('clear() stands the pursuit down through the edge it was raised on', () => 
 test('reset() takes the clock with it, and the sight scan comes back with it', () => {
   fresh();
   W.add('zabiti');
-  const ctx = scene([cop(5, 5)]);
+  const ctx = scene([cop(5, 5, true)]);
   advance(120, ctx);
   assert.equal(W.seen(), true);
   assert.equal(W.stars(), 2);
@@ -795,7 +793,7 @@ test('frac fills the current star and never runs backwards', () => {
   W.add(STAR_AT[1] / 2);
   assert.ok(Math.abs(W.frac() - 0.5) < 1e-9, `half of the first band reads ${W.frac()}`);
   fresh();
-  W.add(STAR_AT[5]);
+  W.restore({heat:STAR_AT[5], victims:12});
   assert.equal(W.frac(), 1, 'there is something above five stars to fill towards');
 
   // Through the search the bar holds still: heat does not bleed any more, so
@@ -917,7 +915,7 @@ test('the ladder invariant, the monotonicity and the edges survive a long shuffl
       // The anchored ladder: rising uses STAR_AT, falling uses DROP_AT, and the
       // gap between them IS the hysteresis. Outside that gap the star is wrong.
       if (s > 0) assert.ok(h >= DROP_AT[s] - 1e-9, `step ${i}: ${s} stars held at ${h}, under the drop line ${DROP_AT[s]}`);
-      if (s < 5) assert.ok(h < STAR_AT[s + 1] + 1e-9, `step ${i}: only ${s} stars at ${h}`);
+      if (s < 4) assert.ok(h < STAR_AT[s + 1] + 1e-9, `step ${i}: only ${s} stars at ${h}`);
       const f = W.frac();
       assert.ok(f >= 0 && f <= 1, `step ${i}: frac ${f}`);
 

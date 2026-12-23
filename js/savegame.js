@@ -1,3 +1,4 @@
+import { MAX_WANTED_VICTIMS } from './wanted.js';
 import { readWardrobe } from './characters/clothes.js';
 // ---- Save game: one versioned blob in localStorage ----
 // What survives a reload: money, where you stood, how long you have played,
@@ -167,7 +168,8 @@ export function sanitize(raw) {
     stats, ach,
     onb: { step: pos(onb.step, 99) | 0, done: !!onb.done, tips },
     // 260 is wanted.js's own ceiling (HEAT_MAX): a hand-edited blob cannot bank more
-    wanted: { heat: +pos(wanted.heat, 260).toFixed(1), crime: str(wanted.crime, 40) },
+    wanted: { heat: +pos(wanted.heat, 260).toFixed(1), crime: str(wanted.crime, 40),
+      ...(wanted.heat > 0 && pos(wanted.victims) >= 1 ? { victims: Math.floor(pos(wanted.victims, MAX_WANTED_VICTIMS)) } : {}) },
     owed: s.owed && typeof s.owed === 'object' && !Array.isArray(s.owed)
       ? { stars: pos(s.owed.stars, 5) | 0 } : null,
     wardrobe: readWardrobe(s.wardrobe),
