@@ -7,6 +7,9 @@ import { panelGeometry } from './instruments.js';
 import { classicCabin } from './classic-gauges.js';
 import { roadsterDoor, roadsterDash, roadsterYoke } from './roadster-cabin.js';
 import { classicDashboard } from './classic-dashboard.js';
+import { octaviaCabin } from './octavia-display.js';
+import { octaviaDash, octaviaDoor } from './octavia-cabin.js';
+import { octaviaWheel } from './octavia-wheel.js';
 
 import { finish, dashboardMaterial, WOOD, BACKLIT } from './dashboard-finish.js';
 export { dashboardMaterial };
@@ -48,9 +51,15 @@ function kit(soup = new Soup(true), uv = [], frame = null) {
 const doorTrim=new WeakMap();
 export function fitDoorTrim(root,s) {
   const fitted=[];
+  // The wheel has its own raised metal roundel over the shared decal.
+  if(octaviaCabin(s.kind) && root.userData.badge)root.userData.badge.visible=false;
   root.userData.doorCards.forEach((card,i)=>{
     if(!card)return;
     let geometry=doorTrim.get(card.geometry);
+    if(!geometry && octaviaCabin(s.kind)){
+      geometry=octaviaDoor(s,i ? 1 : -1,kit());
+      doorTrim.set(card.geometry,geometry);
+    }
     if(!geometry && s.kind==='roadster'){
       geometry=roadsterDoor(s,i ? 1 : -1,kit());
       doorTrim.set(card.geometry,geometry);
@@ -163,6 +172,11 @@ function steering(s, type, fixedHub = null) {
 
 export function buildDashboard(s, type, wx) {
   const parts = kit(), panels = [];
+  if (octaviaCabin(s.kind)) {
+    octaviaDash(s,wx,parts,panels);
+    return { fascia:parts.build(), instruments:panelGeometry(panels),
+      steering:octaviaWheel(kit(),s.wheelR,grip), wx };
+  }
   if (s.kind==='roadster') {
     const panel=roadsterDash(s,wx,parts);
     return { fascia:parts.build(), instruments:panelGeometry([panel]), steering:roadsterYoke(kit(),s.wheelR,type), wx };

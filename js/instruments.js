@@ -2,12 +2,12 @@
 // the left half, the in-dash map the right. No extra scene or camera pass.
 import * as THREE from 'three';
 import { roadsterDisplay } from './roadster-display.js';
+import { octaviaCabin, octaviaDisplay } from './octavia-display.js';
 import { classicCabin, classicGauges, gaugeDrive } from './classic-gauges.js';
 
 const TAU = 2 * Math.PI;
 const themes = {
   picasso: ['C4 PICASSO', '#b9f4ed'],
-  octavia: ['OCTAVIA', '#60f2bc'], octaviaCombi: ['OCTAVIA   COMBI', '#60f2bc'],
   bmw: ['BMW    3', '#ff7047'],
   mercedes: ['E-KLASSE', '#72caff'], tesla: ['MODEL  3', '#58baff'],
 };
@@ -63,6 +63,8 @@ export function makeInstruments(geometry, car) {
   const [name, accent] = themes[car.kind] ?? ['TRIP', '#ffad46'];
   const ev = car.kind === 'tesla';
   const roadster = car.kind === 'roadster' ? roadsterDisplay(g,car) : null;
+  const octavia = octaviaCabin(car.kind) ? octaviaDisplay(g,car) : null;
+  if(octavia) { chart.width=286; chart.height=180; }
   const classic = classicCabin(car.kind) ? gaugeDrive(car) : null;
   const label = (str, x, y, size, colour, weight = 600, width = 480) => {
     g.font = weight + ' ' + size + 'px system-ui, sans-serif';
@@ -71,6 +73,7 @@ export function makeInstruments(geometry, car) {
   let elapsed = 1, mapTime = 1, hasMap = false, previous = -1;
   function update(dt, drive, radar, street, hour, night = 0, radio = null) {
     roadster?.step(dt,drive);
+    if(octavia) drive=octavia.step(drive,dt);
     if (classic) drive = classic(drive,dt);
     elapsed += dt; mapTime += dt;
     const speed = Math.round((car.vGround ?? Math.abs(car.speed || 0)) * 3.6);
@@ -85,6 +88,12 @@ export function makeInstruments(geometry, car) {
     const minutes = Math.floor((hour ?? 0) * 1440) % 1440;
     const time = String(Math.floor(minutes / 60)).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0');
     g.textAlign = 'center'; g.textBaseline = 'middle';
+    if (octavia) {
+      octavia.draw(drive,speed,gear,time,hasMap ? chart : null,radar,street,radio);
+      mat.color.setScalar(car.ignition === 'off' ? .26 : 1 - night * .39);
+      map.needsUpdate = true;
+      return;
+    }
     if (roadster) {
       roadster.draw(speed,time,hasMap ? chart : null,radar,street,radio);
       mat.color.setScalar(1 - night * .39);

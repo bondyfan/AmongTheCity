@@ -2559,8 +2559,12 @@ function buildCabin(kind, wheelType = 0) {
   }
 
   // A separate padded fascia leaves clearance between the glass and the rim.
-  B(d.trim, iwF * 2, Math.max(0.12, beltY - 0.26 - floorY - 0.06), 0.05,
-    0, (floorY + 0.06 + beltY - 0.20) / 2, dashZ + 0.02);
+  // Both Octavias have a recessed footwell and shaped knee panels in
+  // octavia-cabin.js. Retain the full firewall at the scuttle for every car.
+  if (kind !== 'octavia' && kind !== 'octaviaCombi') {
+    B(d.trim, iwF * 2, Math.max(0.12, beltY - 0.26 - floorY - 0.06), 0.05,
+      0, (floorY + 0.06 + beltY - 0.20) / 2, dashZ + 0.02);
+  }
   const cw = Math.min(0.34, iwF * 0.44);
 
   // ---- centre tunnel + shifter -------------------------------------------
