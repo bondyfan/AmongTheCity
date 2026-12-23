@@ -64,9 +64,9 @@ const TESLA = [
   [0xe9eae5, 9, 'white'], [0x17191d, 5, 'black'], [0x3b3e43, 5, 'grey'], [0x8a9096, 3, 'silver'],
   [0x1b3a66, 4, 'blue'], [0xa61c26, 3, 'red'], [0x5a0f1c, 1, 'red'],
 ];
-const ROADSTER = [
-  [0xeceee9, 10, 'white'], [0x17191d, 2, 'black'], [0xa61c26, 2, 'red'], [0x8a9096, 1.5, 'silver'], [0x3b3e43, 1.5, 'grey'],
-];
+// Tesla's 15 October 2026 presentation, Ano White. In-game sRGB match.
+export const ROADSTER_WHITE = 0xeceee9;
+const ROADSTER = [[ROADSTER_WHITE, 1, 'white']];
 const VAN = [
   [0xdcdcd6, 20, 'white'], [0xe8e8e3, 12, 'white'], [0xc4c9cf, 6, 'silver'], [0xa3a8ae, 4, 'silver'], [0x6f747a, 3, 'grey'],
   [0x3d4046, 2, 'grey'], [0x15171a, 2, 'black'], [0x3a63a8, 3, 'blue'], [0x1f3048, 2, 'blue'], [0xb8433a, 2.5, 'red'],

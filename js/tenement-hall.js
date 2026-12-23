@@ -3,6 +3,60 @@ import { hallBatch } from './hall-surface.js';
 const bronze=0xb58342, brass=0xdfb675, black=0x252928, enamel=0x3e5550, oak=0x6d4029;
 const ivory=0xefe3ca, sand=0xc6b79e, stone=0x998e7c, sage=0x7d998a, inlay=0x344c47;
 
+// Ordinary thresholds use the actual opening and reveal of the streamed
+// house. Nothing from the large vaulted passage below is assumed to fit.
+export function entryJoinery(plan, finish, clearHeight, items, leaves) {
+  const e = plan.entrance;
+  if (!e || e.w < 1.6 || e.len < e.w + .35 || clearHeight < 2.12) return;
+  const yaw = Math.atan2(e.nx, e.nz), floor = plan.floors[0].y;
+  const at = (u, d) => ({x:e.x + u * e.nz - d * e.nx, z:e.z - u * e.nx - d * e.nz});
+  const put = (u, y, d, w, h, depth, col, style) => {
+    items.push({...at(u, d), y:floor+y, hx:w/2, hy:h/2, hz:depth/2, col, style, yaw});
+  };
+  const {historic, house, modern, wood, ink} = finish;
+  const h = Math.min(2.4, clearHeight - .025);
+  const top = Math.min(h-.088, house ? 2.08 : 2.15), half = e.w/2;
+  const colour = modern ? ink : wood, frame = modern ? 'entryMetal' : 'veneer';
+  const hardware = historic ? brass : 0xbfc6bf;
+  put(0,.009,.245,e.w,.022,.49,0xafa596,'entryStone');
+  put(0,.022,.052,e.w,.012,.044,hardware,'brushed');
+  put(0,h-.038,.234,e.w,.076,.409,colour,frame);
+  if (h - top > .17) {
+    put(0,top+.035,.162,e.w-.09,.07,.15,colour,frame);
+    put(0,(h+top)/2,.155,e.w-.12,h-top-.14,.018,0xc0d3ce,'entryGlass');
+    const n = historic ? 4 : 2;
+    for (let i=1;i<n;i++) put(e.w*i/n-half,(h+top)/2,.145,.034,h-top-.12,.06,colour,frame);
+  }
+  for (const side of [-1,1]) {
+    const x = side * (half-.028);
+    put(x,h/2,.247,.067,h,.48,colour,frame);
+    put(x-side*.038,top/2,.09,.019,top,.046,hardware,'brushed');
+    // Both leaves are parked open, just inside the reveal. Check the
+    // recess at a skewed corner before projecting into the room.
+    const mid = side*(half-.105), length = half-.078, back = .11+length;
+    const tip = at(mid,back);
+    if (!plan._foot(tip.x,tip.z,.075)) continue;
+    const d = .11 + length/2, kick = house ? .80 : historic ? .65 : .26;
+    const leaf = (y, z, height, depth, tint=colour, style=frame, width=.071) =>
+      put(mid,y,z,width,height,depth,tint,style);
+    for (const z of [.154,back-.044]) leaf(top/2,z,top-.036,.088);
+    leaf(.064,d,.093,length-.16);
+    leaf(top-.064,d,.093,length-.16);
+    leaf(kick,d,.082,length-.16);
+    leaf((kick+.07)/2,d,kick-.15,length-.16,colour,frame,.042);
+    leaf((top+kick-.07)/2,d,top-kick-.15,length-.16,0xb6c9c4,'entryGlass',.014);
+    if (historic) {
+      for (const z of [d-length*.145,d+length*.145]) leaf((top+kick-.07)/2,z,top-kick-.15,.025);
+      leaf((kick+.07)/2,d,kick-.25,length-.27,0x97633e,'veneer',.058);
+    }
+    const grip = mid-side*.094;
+    for (const y of [.96,1.27]) put(mid-side*.065,y,back-.107,.095,.026,.037,hardware,'brushed');
+    put(grip,1.115,back-.107,.03,.35,.03,hardware,'entryPull');
+    leaves.push({...at(mid,d),y:floor+top/2,hx:.041,hy:top/2,hz:length/2,
+      yaw,bot:floor,top:floor+top,kind:'prop'});
+  }
+}
+
 // Everything is measured from the finished threshold. Depth increases inwards.
 function entry({box,orb,rod}) {
   for(const s of [-1,1]){

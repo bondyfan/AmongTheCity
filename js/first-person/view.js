@@ -83,7 +83,7 @@ export class FirstPerson {
     if (!parent) return;
     this.time += dt;
     this.rig ??= makeArms(root);
-    this.rig.dress(player._cit);
+    this.rig.dress(player._cit, !travel && !cabin && foot.arms.gun?.key === 2);
     const { arms } = this.rig;
     if (travel) {
       travel.pose(root, arms);

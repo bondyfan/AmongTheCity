@@ -7,7 +7,7 @@ import { venueActor } from '../npc-impact.js';
 // E gets into one, B buys it new at the showroom's price (js/prices.js
 // PRICE.showroom, through js/garage.js), and the gate opens for it. Which car stands on which stand is a function of the store's
 // key and the stand's slot (js/stores/showlayout.js), so two co-op players see
-// the same red Roadster behind the same gate without a word on the wire. Like
+// the same white Roadster behind the same gate without a word on the wire. Like
 // a car at the kerb (js/kerbparking.js), one that somebody drove away does not
 // come back this session, and each client keeps that to itself.
 //

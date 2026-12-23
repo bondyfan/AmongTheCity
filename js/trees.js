@@ -1,4 +1,5 @@
 import { Landscape } from './landscape.js';
+import { treeRange } from './settings-distance.js';
 import { climate } from './climate.js';
 // ---- trees.js: the trees near you, and the shade under all of them ----------
 // A chunk draws each of its trees as a picture of its crown on a five-sided
@@ -40,12 +41,12 @@ import { worldPhase } from './worldclock.js';
 
 const CHUNK_HALF = 60;      // half of config.CHUNK: a chunk group sits at its centre
 const MOVE = 3;             // m the camera may travel before the near set is redrawn
-const BAND = 0.8;           // the swap starts at this share of the radius
+const SPRAYS = 32;          // textured leaf clusters in the inner transition
 const SHADE_SIZE = 384;     // m across the shade map
 const SHADE_PX = 256;
 const SHADE_MOVE = 24;      // m of travel before the shade map is redrawn
 const SHADE_CAP = 9000;     // crowns in the map
-const BINS = 128;
+const BINS = 512;          // sub-metre transitions even at the largest radius
 const spraySpecies = sp => sp !== SP.SPRUCE && sp !== SP.PINE && sp !== SP.PALM && sp !== SP.POPLAR;
 
 const _m = new THREE.Matrix4(), _c = new THREE.Color();
@@ -53,16 +54,21 @@ const standing = (a, i) => !!(a[i] || a[i+1] || a[i+2]);
 
 /** What a quality tier buys: metres of full models, and how many of them. */
 export function treeQuality(settings) {
-  // The detail radius rides the tier's own "how far is detail drawn" number
-  // (buildingR: 80 / 160 / 280 on low / medium / high) rather than a knob of
-  // its own: a third of it is 27, 54 and 95 m of real trees.
-  const r = Math.max(24, Math.min(96, (settings?.buildingR ?? 160) * 0.34));
-  // impPx: pixels across one cell of the far tier's picture atlas. 256 is a
-  // crown 43 m away at full size; the low preset's far tier starts at 27 m
-  // but its pictures are seen at 0.75 resolution and without MSAA, and half
-  // the size is a quarter of the 11 MB.
-  return { radius: r, cap: Math.round(r * r * 0.068),     // 50, 201, 616
-    impPx: (settings?.buildingR ?? 160) <= 100 ? 128 : 256 };
+  const radius = treeRange(settings);
+  // Keep the old forest budgets through High. Above that, grow linearly
+  // instead of submitting more than 3,000 full models on the largest setting.
+  const cap = Math.round(radius <= 96 ? radius * radius * .068 : 627 + (radius - 96) * 6);
+  return { radius, cap, impPx: radius < 35 ? 128 : 256 };
+}
+
+// Exclude the whole first bin that would overrun the pool. Selecting part
+// of that bin would make a streamed chunk displace arbitrary nearby trees.
+function withinBudget(bins, radius, limit) {
+  for (let b = 0, count = 0; b < bins.length; b++) {
+    count += bins[b];
+    if (count > limit) return b * radius / bins.length;
+  }
+  return radius;
 }
 
 export class Trees {
@@ -180,8 +186,8 @@ export class Trees {
     }
     if (!geo) { this.pools.set(key, null); return null; }
     // every pool can hold the whole budget: a spruce wood is all one species
-    const size = this.cap + 16;
-    p = new THREE.InstancedMesh(geo, spray ? this.sprays : this.mat, spray ? 32 : size);
+    const size = spray ? SPRAYS : this.cap + 16;
+    p = new THREE.InstancedMesh(geo, spray ? this.sprays : this.mat, size);
     p.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(size * 3), 3);
     p.count = 0;
     // instances are placed round the camera, never round the mesh's own origin
@@ -210,14 +216,18 @@ export class Trees {
     // frame it arrives: three's default one would draw the template as it
     // stands, a 2 x 2 card at the crown with a matchstick under it. The
     // groups are remembered, so after the first sight this is a lookup each.
-    for (const group of this.world.built.values()) if (group && !this.info.has(group)) this._treesOf(group);
     const ex = camera.position.x, ez = camera.position.z;
+    for (const group of this.world.built.values()) if (group && !this.info.has(group)) {
+      // Include new crowns in the same frame the shared far shader hides them.
+      if (this._treesOf(group) && Math.abs(group.position.x - ex) < this.radius + 80 &&
+          Math.abs(group.position.z - ez) < this.radius + 80) this._age = 1;
+    }
     // from a helicopter no tree is near: skip the whole tier
     // (the bare terrain: this runs every frame and needs no kerbs or bridges)
-    const high = !this.ab.near
-      || camera.position.y - this.world.terrain.heightAt(ex, ez) > this.radius + 30;
+    const height = camera.position.y - this.world.terrain.heightAt(ex, ez);
+    const high = !this.ab.near || height > this.radius + 30;
     const relocated = Math.hypot(ex-this._at.x,ez-this._at.y)>this.radius*2;
-    const stride = this.landscape && this.rNow < this.radius ? 1.4 : MOVE;
+    const stride = this.rNow < this.radius || this.sprayReach ? 1.4 : MOVE;
     this._age += dt; this._shadeAge += dt;
     if (this.treeCuts !== this.world.treeCuts) {
       // One removed instance and one buffer version increment can cancel
@@ -236,11 +246,15 @@ export class Trees {
     // Leave room inside the pool for normal movement between rebuilds.
     // Contract immediately at the hard budget, recover gradually on exit.
     const u = TREE_U.uTreeNear.value;
-    if (this.landscape) {
-      this._soft = relocated ? this.rNow : Math.min(this.rNow, (this._soft ?? this.rNow) + dt * 13);
-      u.set(ex, ez, Math.max(0, this._soft - Math.max(10, this._soft * .3)), this._soft);
-      this.landscape.update(camera, dt, !high && this.ab.impostor);
-    } else u.set(ex, ez, this.rNow * BAND, this.rNow);
+    this._soft = relocated ? this.rNow : Math.min(this.rNow, (this._soft ?? this.rNow) + dt * 18);
+    const lift = THREE.MathUtils.smoothstep(height, this.radius * .65, this.radius + 30);
+    const edge = this._soft * (1 - lift);
+    u.set(ex, ez, Math.max(0, edge - Math.max(10, edge * .3)), edge);
+    const leaves = TREE_U.uTreeSpray.value;
+    const reach = Math.min(this.sprayReach || 0, u.z);
+    const end = relocated ? reach : Math.min(reach, leaves.y + dt * 16);
+    leaves.set(Math.max(0, end - 14), end);
+    this.landscape?.update(camera, dt, !high && this.ab.impostor);
     if (this._shadeOn && (Math.hypot(ex - this._shadeAt.x, ez - this._shadeAt.y) > SHADE_MOVE || this._shadeAge > 0.6)) {
       this._drawShade(ex, ez);
     }
@@ -290,11 +304,7 @@ export class Trees {
       }
     }
     // -- 2: the radius the budget can afford ---------------------------------
-    let reach = R, sum = 0;
-    for (let b = 0; b < BINS; b++) {
-      sum += bins[b];
-      if (sum > this.cap) { reach = b / BINS * R; break; }
-    }
+    const reach = withinBudget(bins, R, this.cap);
     this.rNow = Math.max(0, Math.min(this.radius, reach - MOVE - 1));
     // -- 3: fill the pools ----------------------------------------------------
     for (const p of this.pools.values()) if (p) p.count = 0;
@@ -303,16 +313,10 @@ export class Trees {
     const ax = Math.round(ex / 16) * 16, az = Math.round(ez / 16) * 16;
     this.root.position.set(ax, 0, az);
     this.root.updateMatrixWorld(true);
-    // Keep the 32 cutout trees close to the eye. A distant streamed
-    // chunk could otherwise claim every slot before the nearest trunks.
-    let sprayReach = 55;
-    if (leafy) {
-      for (let b=0,n=0; b<BINS; b++) {
-        n += this._sprayBins[b];
-        if (n >= 32) { sprayReach = Math.min(55,(b+1)*R/BINS); break; }
-      }
-    }
-    let total = 0, detailed = 0;
+    const sprayLimit = 55 + Math.max(0, this.radius - 96) * .25;
+    const sprayReach = leafy ? Math.min(sprayLimit + MOVE + 1, withinBudget(this._sprayBins, R, SPRAYS)) : 0;
+    this.sprayReach = Math.max(0, sprayReach - MOVE - 1);
+    let total = 0;
     this.lindens.length = 0;
 
     for (const group of near) {
@@ -330,10 +334,7 @@ export class Trees {
         if (sp === SP.SHRUB) continue;
         const key = sp * 2 + tagVariant(g8);
         const avenue = sp === SP.LINDEN && onMiru(gx + a[o+12], gz + a[o+14], 14);
-        const spray = leafy && detailed < 32 && spraySpecies(sp) &&
-          (distance < sprayReach || avenue);
-        if (spray) detailed++;
-        const p = this._pool((spray ? 64 : 0) + key);
+        const p = this._pool(key);
         if (!p || p.count >= p.instanceMatrix.count) continue;
         const e = _m.elements;
         for (let j = 0; j < 12; j++) e[j] = a[o + j] * k;
@@ -347,6 +348,13 @@ export class Trees {
         const at = p.count++;
         p.setMatrixAt(at, _m);
         p.setColorAt(at, _c.setRGB(r8 / 255, g8 / 255, b8 / 255));
+        // Same transform, two silhouettes. The shader blends them during
+        // motion, including frames between CPU updates of the near set.
+        if (distance < sprayReach && spraySpecies(sp)) {
+          const sprays = this._pool(64 + key);
+          sprays.setMatrixAt(sprays.count, _m);
+          sprays.setColorAt(sprays.count++, _c);
+        }
         total++;
       }
     }
@@ -363,11 +371,9 @@ export class Trees {
   setLindenDetail(enabled) {
     if (this.lindenDetail === enabled) return;
     this.lindenDetail = enabled;
-    if (enabled) {
-      // Collect on the next normal update, even if the viewer stands still.
-      this._sig = null;
-      this._age = 1;
-    } else {
+    this._sig = null;
+    this._age = 1;
+    if (!enabled) {
       for (const tree of this.lindens) tree.replaced = false;
       this.drawLindens();
       this.lindens.length = 0;
@@ -515,7 +521,7 @@ export class Trees {
       shadow: { calls: 0, tris: 0 }, radius: +this.rNow.toFixed(1),
     };
     const tris = (o) => (o.geometry.index ? o.geometry.index.count : o.geometry.getAttribute('position').count) / 3 * o.count;
-    const kind = (m) => (m === mats.crown || m === mats.trunk ? out.far : m === this.mat ? out.near : null);
+    const kind = (m) => (m === mats.crown || m === mats.trunk ? out.far : m === this.mat || m === this.sprays ? out.near : null);
     if (!camera) return out;
     r.render(this.scene, camera);
     const list = r.renderLists.get(this.scene, 0);

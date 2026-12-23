@@ -1061,6 +1061,7 @@ export class BuildingModel {
   // Walk only the portion of the grid inside the model bounds. A steep or
   // infinite ray must cost no more than a walk along the house diagonal.
   tracePieces(o, d, limit, test) {
+    if (this.entryLeaves && !this.damaged) for (const leaf of this.entryLeaves) test(leaf);
     const b = this.bb;
     let lo = 0, hi = limit;
     for (const [pos, v, min, max] of [[o.x,d.x,b.minX-4,b.maxX+4],
@@ -1116,6 +1117,8 @@ export class BuildingModel {
   // and floor slabs, not just walls.
   occupied(x, y, z, pad = 0) {
     if (this.house?.occupied(x,y,z,pad)) return true;
+    if (this.entryLeaves && !this.damaged) for (const leaf of this.entryLeaves)
+      if (y >= leaf.bot-pad && y <= leaf.top+pad && BuildingModel._over(leaf,x,z)) return true;
     let hit = false;
     this._cellsAround(x, z, pad + 0.1, (arr) => {
       if (hit) return;
@@ -1172,6 +1175,7 @@ export class BuildingModel {
       };
       this._cellsAround(pos.x, pos.z, radius + 0.6, push);
       if (this.arcade) push(this.arcade.solids, true);
+      if (this.entryLeaves && !this.damaged) push(this.entryLeaves, true);
       if (this.house) push(this.house.solids, true);
       if (this.epee) push(this.epee.solids, true);
       if (!hit) break;

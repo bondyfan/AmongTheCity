@@ -172,6 +172,8 @@ export class PanelHouse {
     this.moves.clear();
     this.swings.clear();
     for (const cab of this.cabs.values()) {
+      // Do not retain a reflection target for every previously visited block.
+      disposePanel(cab);
       cab.rider = false;
       if (this.ledger.lift) continue;
       cab.open = false;

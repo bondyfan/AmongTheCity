@@ -25,7 +25,7 @@ const { carId } = await import('../js/room-cars.js');
 test('every vehicle profile has an explicit passenger or excluded classification', () => {
   const excluded = ['bus','trolleybus','truck','semi','van'];
   const passenger = VEHICLE_KINDS.filter(k=>!excluded.includes(k)).sort();
-  assert.equal(passenger.length,11);
+  assert.equal(passenger.length,12);
   assert.equal(showroomOffer('golf4').note,'po renovaci, rok 2002');
   assert.equal(showroomOffer('tesla').price,1_500_000);
   assert.equal(showroomOffer('roadster').price,8_000_000);

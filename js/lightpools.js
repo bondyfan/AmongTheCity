@@ -295,7 +295,8 @@ export class LightPools {
       this.pools.visible = this.glows.visible = this.beams.visible = false;
       this.far.update(dt, camera, world, 0, 0, 0);
       this._on = 0;
-      LAMP_DIRECT_U.uLampDK.value.x = 0;      // by day no material reads the maps
+      LAMP_DIRECT_U.uLampDK.value.x = 0;
+      LAMP_DIRECT_U.uLampDMap.value.z = 0;    // by day no material reads the maps
       return;
     }
     // The ambient the frame is lit with: what a white, level surface sends
@@ -367,7 +368,10 @@ export class LightPools {
     this.beams.visible = k > 0;
     if (k > 0) this.beams.instanceMatrix.needsUpdate = this.bend.needsUpdate = true;
     // nothing to bake from: the maps on the GPU are a place left behind
-    if (!show && k === 0) LAMP_DIRECT_U.uLampDK.value.x = 0;
+    if (!show && k === 0) {
+      LAMP_DIRECT_U.uLampDK.value.x = 0;
+      LAMP_DIRECT_U.uLampDMap.value.z = 0;
+    }
   }
 
   /**
@@ -379,9 +383,8 @@ export class LightPools {
   bake(renderer, camera) {
     if (this._on <= 0.002) return null;
     this.pools.visible = this.beams.visible = false;
-    // the composite lights everything from here on: no material adds its own
-    LAMP_DIRECT_U.uLampDK.value.x = 0;
     const o = this._bakeMaps(renderer, camera, 1024);
+    this._shareMaps(o, false);
     o.amb.copy(this.amb);
     o.knee = TUNE.knee; o.lit = TUNE.lit; o.top = TUNE.top;
     o.wall = TUNE.wall; o.soft = TUNE.soft;
@@ -417,13 +420,19 @@ export class LightPools {
   _bakeDirect(renderer, camera) {
     if (this._baking || this._on <= 0.002 || renderer.getRenderTarget() !== null) return;
     this._baking = true;
-    const o = this._bakeMaps(renderer, camera, TUNE.mapDirect);
+    this._shareMaps(this._bakeMaps(renderer, camera, TUNE.mapDirect), true);
+    this._baking = false;
+  }
+
+  // Keep the normal direct-path switch off during post. Materials that
+  // explicitly handle both paths can test the map scale and mark their
+  // own pixels as already lit in the HDR target.
+  _shareMaps(o, direct) {
     const u = LAMP_DIRECT_U;
     u.tLampD.value = o.tex; u.tBeamD.value = o.beamTex;
     u.uLampDMap.value.set(o.cx, o.cz, 1 / o.size, o.baseY);
     u.uBeamDMap.value.set(o.bx, o.bz, 1 / o.beamSize, TUNE.soft);
-    u.uLampDK.value.set(1, TUNE.knee, TUNE.top, TUNE.wall);
-    this._baking = false;
+    u.uLampDK.value.set(+direct, TUNE.knee, TUNE.top, TUNE.wall);
   }
 
   // one car's fan: a strip from its bumper out along its nose, lying on the

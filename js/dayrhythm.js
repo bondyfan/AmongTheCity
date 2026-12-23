@@ -1,7 +1,7 @@
 // ---- the shape of a day ------------------------------------------------------
 // How many people are out, as a function of the SHARED clock and of nothing
 // else. The crowd used to be the same size at 03:00 as at noon while the
-// traffic beside it ran a 24x curve (main.js TRAFFIC_HOURS), so the night
+// traffic beside it ran a 24x curve (TRAFFIC_HOURS), so the night
 // streets were full of walkers and empty of cars. The two now tell one story:
 // a rush toward work and school before eight, a lunch bump, the afternoon peak,
 // an evening that gathers round the places that serve food and drink, and a
@@ -40,7 +40,18 @@ const VENUE_WEEKEND = [
   [0, 0.55], [1.5, 0.30], [3, 0.08], [6, 0.04], [9, 0.40], [12.5, 0.95],
   [15, 0.80], [18, 0.90], [20, 1.0], [22.5, 1.0], [24, 0.55],
 ];
-// What the weekend does to the traffic curve main.js already owns: the two
+// Shared time, independent of the player's current street. Road length and
+// nearby buildings determine how this density is distributed over cells.
+const TRAFFIC_HOURS = [
+  [0, 0.16], [3, 0.06], [5, 0.22], [7, 0.95], [8, 1.15], [10, 0.72],
+  [12, 0.80], [14, 0.85], [16, 1.45], [17, 1.35], [19, 0.75],
+  [21, 0.42], [23, 0.22], [24, 0.16],
+];
+export function trafficTimeK(t01) {
+  return curve(TRAFFIC_HOURS, (t01 ?? 0) * 24);
+}
+
+// What the weekend does to the traffic curve: the two
 // commuter peaks flatten, the late evening picks up.
 const TRAFFIC_WEEKEND = [
   [0, 1.5], [3, 1.3], [5, 0.7], [8, 0.5], [10, 0.9], [13, 1.05], [16, 0.7],

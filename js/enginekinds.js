@@ -14,6 +14,15 @@
 // stop; `loud` is how far the voice carries when the budget ranks traffic.
 
 export const ENGINE_KINDS = {
+  // 1.6 HDi, five long ratios and a quiet turbo over the diesel clatter.
+  picasso: {
+    eng: { cyl: 4, diesel: 1, idle: 790, redline: 4600, exL: 2.85, mufLo: 260, mufHi: 1550,
+      rise: [1.18, .38], decay: 3.6, knock: .16, mech: .26, turbo: .42, turboF: [2400, 6200],
+      intake: .32, roar: .36, cov: [.1, .03], vol: .94 },
+    box: { idle: 790, redline: 4600, kph: [8.6, 16.4, 25.8, 35.6, 45.4], up: [1750, 4150],
+      down: [1050, 2450], shift: .36, fall: 3300, rise: 5100, launch: 1650 },
+    vmax: 50, accel: 3.64, loud: .98,
+  },
   // Naturally aspirated four and a long fifth gear.
   golf4: {
     eng: { cyl: 4, idle: 820, redline: 6200, exL: 2.25, tailL: .74, boomF: 116,

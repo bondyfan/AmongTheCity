@@ -4,7 +4,7 @@ import { register } from 'node:module';
 import './car-canvas.mjs';
 register(new URL('./three-alias.mjs', import.meta.url));
 
-const { Scene, PerspectiveCamera } = await import('three');
+const { Scene, PerspectiveCamera, Matrix4, Vector3 } = await import('three');
 const { climate } = await import('../js/climate.js');
 const { windscreen } = await import('../js/driver-rain.js');
 const { cabinSpec, Vehicles, attachCabin, eyeAnchor, detachCabin } = await import('../js/vehicles.js');
@@ -19,6 +19,28 @@ function weather(t, flakes) {
   t.after(() => Object.assign(climate, previous));
   Object.assign(climate, { rain: 0, snow: 1, flakes });
 }
+
+test('the contact shadow clears a level track on a cross slope without lifting the car', t => {
+  weather(t, .6);
+  const fleet = new Vehicles(new Scene());
+  const matrix = new Matrix4();
+  for (const kind of ['golf4', 'octavia', 'van']) {
+    const car = fleet.add(kind, 0, 0, 0, 0x014680);
+    // At the cut end of a path one side is still on the raised deck.
+    car._gr = .044;
+    car.offroad = 1;
+    fleet.update(1/60);
+    fleet._blobs.getMatrixAt(0,matrix);
+    const wheel = new Vector3(-.3,0,0).applyMatrix4(matrix);
+    assert.ok(wheel.y > .05, kind);
+    assert.equal(car.mesh.position.y, 0);
+    car.offroad = 0;
+    fleet.update(1/60);
+    fleet._blobs.getMatrixAt(0,matrix);
+    assert.ok(Math.abs(matrix.elements[13]-.035) < .001);
+    fleet.remove(car);
+  }
+});
 
 test('street lamp scatter follows moving weather independently of snow cover', t => {
   weather(t, 0);

@@ -27,6 +27,7 @@
 // lights itself is turned down by as much as the exposure opens up).
 
 import * as THREE from 'three';
+import { airfield } from './airport-ground.js';
 import { runwayFixtures } from './airport-fixtures.js';
 import { EXPOSURE_DAY } from './sky.js';
 import * as PLAN from './airport-plan.js';
@@ -75,6 +76,7 @@ export class AirportLights {
     this.scene = scene;
     this.sites = sitesOf(region, mahe);
     this.pardubice = this.sites.find(site => site.id === 'LKPD');
+    this.field = this.pardubice ? airfield(scene) : null;
     this.fixtures = null;
     this.site = null;           // the one whose lights the mesh holds
     this.sea = sea;
@@ -137,7 +139,10 @@ export class AirportLights {
         this.scene.add(this.fixtures.mesh);
       }
       if (this.fixtures) this.fixtures.mesh.visible = near;
-      if (near) this.fixtures.ground(world?.terrain);
+      if (near) {
+        this.fixtures.ground(world?.terrain);
+        this.field.update(camera.position, world);
+      } else this.field.dispose();
     }
     const nightK = sky?.nightK ?? 0;
     let on = (nightK - 0.08) / 0.3;
@@ -256,6 +261,7 @@ export class AirportLights {
 
   dispose() {
     if (!this.mesh) return;
+    this.field?.dispose();
     this.fixtures?.dispose();
     this.fixtures = null;
     this.scene.remove(this.mesh);

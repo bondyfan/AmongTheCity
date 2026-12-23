@@ -38,7 +38,7 @@ import { EPEE_ID } from './epee/site.js';
 import { streetFront } from './street-front.js';
 import { palacPart } from './palac/plan.js';
 import { streamPalac } from './palac/world.js';
-import { PanelVisit } from './panel-visit.js';
+import { InteriorVisit } from './interior-visit.js';
 import { PanelHouse } from './panel-house.js';
 import { traceModels } from './interior-ray.js';
 import { onMiru } from './miru.js';
@@ -114,7 +114,7 @@ export class Interiors {
     this.debris = new Debris(scene, (x, z) => world.heightAt(x, z));
     this.dust = new Dust(scene);
     this.occupants = [];
-    this.visit = new PanelVisit(scene);
+    this.visit = new InteriorVisit(scene);
     installInteriorRepairs(this);
     this._scanT = 0;
     this._clock = 0;
@@ -596,7 +596,8 @@ export class Interiors {
     this._approach?.delete(m);
     for (let i = this.occupants.length - 1; i >= 0; i--)
       if (this.occupants[i].model === m) this._despawn(i);
-    if (m.house && this.visit.house === m.house) this.visit.leave();
+    if (m.house && this.visit?.house === m.house) this.visit.leave();
+    if (this.visit?.rooms?.model === m) this.visit.releaseRooms();
     if (m.epee) m.epee.dispose();
     this.hidden.delete(id);
     this._dirtyChunk(m.f);

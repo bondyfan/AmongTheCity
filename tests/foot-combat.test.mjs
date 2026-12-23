@@ -252,3 +252,29 @@ test('the local casing stays outside the scope while the tracer and muzzle flash
   effects.fire(start,end,true,0);
   assert.deepEqual(effects.pool.slice(2).map(r=>r.ttl),[.065,.065,.46]);
 });
+
+test('only the local pistol uses a feathered forward flash and the next pooled shot resets its materials', async () => {
+  const { Scene, Vector3 } = await import('three');
+  const { ShotFx } = await import('../js/shot-fx.js');
+  const effects = new ShotFx(new Scene());
+  const start = new Vector3(.1, 1.4, -.7), end = new Vector3(0, 1.5, -12);
+  effects.fire(start, end, false, 0, false, true);
+  const [line, flash, shell] = effects.pool;
+  const dir = end.clone().sub(start).normalize();
+  const { color, position } = flash.m.geometry.attributes;
+  assert.equal(color.itemSize, 4);
+  assert.equal(color.getW(0), 1);
+  assert.equal(color.getW(color.count - 1), 0);
+  for (let i = 0; i < position.count; i++) {
+    const p = new Vector3().fromBufferAttribute(position, i).applyQuaternion(flash.m.quaternion);
+    assert.ok(p.dot(dir) > 0);
+  }
+  assert.ok(line.m.position.distanceTo(start.clone().lerp(end, .5)) < 1e-8);
+  const p = shell.m.position.clone();
+  effects.update(.06);
+  assert.ok(!flash.m.visible && shell.m.visible && shell.m.position.x > p.x);
+  effects.cursor = 0;
+  effects.fire(start, end, false, 0);
+  assert.ok(!flash.m.material.vertexColors && !shell.m.material.vertexColors);
+  assert.equal(flash.ttl, .065);
+});

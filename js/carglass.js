@@ -46,6 +46,7 @@ export const GLASS_FRAG_DECL = /* glsl */`
   uniform sampler2D uCabPeople;
   uniform sampler2D uCabFallen;
   uniform vec2 uCabPose;
+  uniform bool uRoadster;
 
   // The seal holds uneven pieces after the centre of a pane has gone.
   // Two scales of angular cuts give the broken edge long splinters and chips.
@@ -176,8 +177,15 @@ export const GLASS_FRAG_DECL = /* glsl */`
       vec3 keepO = ro, keepD = rd; ro = so; rd = sd;
       for (int i = 0; i < 2; i++) {
         float x = i == 0 ? -sx : sx;
-        CAB_TRY(vec3(x, cy + 0.27, sz + 0.30), vec3(hw * 0.95, 0.29, 0.055), seat)
-        CAB_BALL(vec3(x, cy + 0.65, sz + 0.285), vec3(hw * 0.56, 0.10, 0.06), seat * 0.92)
+        if (uRoadster) {
+          CAB_TRY(vec3(x, cy+.34, sz+.19), vec3(hw*.83,.28,.053), seat*.81)
+          CAB_BALL(vec3(x, cy+.587, sz+.2), vec3(hw*.84,.195,.061), seat)
+          CAB_TRY(vec3(x, cy+.624, sz+.12), vec3(.082,.022,.03), trim)
+          CAB_BALL(vec3(x, cy+.688, sz+.12), vec3(.085,.061,.041), seat)
+        } else {
+          CAB_TRY(vec3(x, cy + 0.27, sz + 0.30), vec3(hw * 0.95, 0.29, 0.055), seat)
+          CAB_BALL(vec3(x, cy + 0.65, sz + 0.285), vec3(hw * 0.56, 0.10, 0.06), seat * 0.92)
+        }
       }
       if (rear > 0.01) {
         CAB_TRY(vec3(0.0, cy + 0.26, sz + 1.15), vec3(rear, 0.28, 0.06), seat)
@@ -220,7 +228,13 @@ export const GLASS_FRAG_DECL = /* glsl */`
         float u = q.x, v = dot(q, vec3(0.0, cos(RAKE), -sin(RAKE))), r = length(vec2(u, v)), R = uCabW.w;
         float on = step(abs(r - R), R * 0.13) + step(r, R * 0.30)
           + step(r, R) * (step(abs(v), R * 0.09) + step(abs(u), R * 0.09) * step(v, 0.0));
-        if (on > 0.0) { t = tw; n = wn * -sign(den); alb = vec3(0.016); }
+        if (uRoadster) {
+          vec2 grip = abs(vec2(abs(u)-.117,v)) - vec2(.036,.054);
+          float d = length(max(grip,vec2(0.))) + min(max(grip.x,grip.y),0.);
+          on = step(abs(d-.021),.012) + step(abs(v),.026)*step(abs(u),R)
+            + step(abs(v),.065)*step(abs(u),.067);
+        }
+        if (on > 0.0) { t = tw; n = wn * -sign(den); alb = uRoadster && abs(u)>.15 ? seat : vec3(0.016); }
       }
     }
     // Raised seams and an inset strip of upholstery on each front seat.
@@ -263,7 +277,7 @@ export const glassFrag = (LIT) => /* glsl */`
     // uCabD.w: 0 empty, 1 stock driver with lamps, 2 named driver, 3 private portrait
     diffuseColor.rgb = cabinSeen(vObj, normalize(vObj - vCamO), max(${LIT}, uCabD.w - 1.0) * uCabD.w, uCarNight);
     if (opening) diffuseColor.rgb = cabShards(diffuseColor.rgb, vDuv.xy);
-    else diffuseColor.rgb *= vec3(.51, .60, .65) * (1. - .56 * smoothstep(uCabB.w + .15, uCabB.w + .58, vObj.z));
+    else diffuseColor.rgb *= (uRoadster ? vec3(.265,.178,.117) : vec3(.51,.60,.65)) * (1. - .56 * smoothstep(uCabB.w + .15, uCabB.w + .58, vObj.z));
   }`;
 
 // ---- the numbers --------------------------------------------------------------
@@ -298,6 +312,7 @@ export function glassUniforms(key, hex, door = null, tint = null) {
   try { cab = _cabin ? _cabin(kind, hex) : null; } catch { cab = null; }
   return {
     uDoorA: V4(door?.A ?? ZERO), uDoorB: V4(door?.B ?? ZERO), uDoorC: V4(door?.C ?? ZERO),
+    uRoadster: { value: kind === 'roadster' },
     uCabA: V4(cab?.A ?? ZERO), uCabB: V4(cab?.B ?? ZERO), uCabC: V4(cab?.C ?? ZERO),
     uCabW: V4(cab?.W ?? ZERO), uCabS: V4(cab?.S ?? ZERO), uCabD: V4(tint?.D ?? DRIVER),
     // whose pictures (js/carcrew.js): the vector is the crew's own, kept right as rows are drawn

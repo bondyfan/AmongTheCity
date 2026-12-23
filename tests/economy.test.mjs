@@ -152,7 +152,7 @@ test('nothing in the game can write to a price', () => {
 // — prices.js imports nothing, so a typo here is a car nobody can buy and a
 // lookup that comes back undefined. truck and bus are absent deliberately.
 test('every car you can buy is a car the game can build', () => {
-  assert.equal(CAR_KINDS.length, 10, `parsed ${CAR_KINDS.length} kinds out of vehicles.js, wanted 10`);
+  assert.equal(CAR_KINDS.length, 11, `parsed ${CAR_KINDS.length} kinds out of vehicles.js, wanted 11`);
   const kinds = PRICE.cars.map((c) => c.kind);
   assert.equal(new Set(kinds).size, kinds.length, 'the ladder lists a kind twice');
   for (const k of kinds) assert.ok(CAR_KINDS.includes(k), `PRICE.cars sells "${k}", which vehicles.js cannot build`);
@@ -1010,7 +1010,7 @@ test('revive() voids every sample, so the teleport home is not a second crash', 
 // Golf and Combi both take 55 litres. Check actual capacities to catch fallback.
 test('all car kinds have their own tank spec', () => {
   const expected = { octavia:50, fabia:45, bmw:60, mercedes:66, van:70, truck:300,
-    bus:250, tesla:80, octaviaCombi:55, golf4:55 };
+    bus:250, tesla:80, octaviaCombi:55, golf4:55, picasso:60 };
   assert.deepEqual(Object.fromEntries(CAR_KINDS.map(k => [k, F.tankOf(k)])), expected);
 });
 
@@ -1021,7 +1021,7 @@ test('all car kinds have their own tank spec', () => {
 test('every kind takes what it sounds like', () => {
   const WANT = {
     octavia: 'benzin', fabia: 'benzin', golf4: 'benzin', bmw: 'benzin', mercedes: 'benzin',
-    van: 'nafta', truck: 'nafta', bus: 'nafta', tesla: 'elektro', octaviaCombi: 'benzin',
+    van: 'nafta', truck: 'nafta', bus: 'nafta', tesla: 'elektro', octaviaCombi: 'benzin', picasso: 'nafta',
   };
   for (const k of CAR_KINDS) {
     assert.ok(WANT[k], `vehicles.js has a kind "${k}" this test has never heard of`);
@@ -1360,6 +1360,7 @@ test('dry() and frac() agree with the tank, and a corrupt tank cannot bend a nee
 // ==========================================================================
 
 const RANGE_KM = {
+  picasso:  [850, 1030],
   golf4:    [610,  745],
   //          low   high    design figure (tank ÷ per100 × 100)
   octavia:  [600,  720],    // 658 — 50 L at 7.6

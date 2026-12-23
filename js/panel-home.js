@@ -56,7 +56,7 @@ export function homeDetails(house, unit) {
   const windows = unit.windows;
   const wall = (lo, hi, bottom, top) => {
     if (hi - lo > 0.01 && top > bottom)
-      put((lo + hi) / 2, (top + bottom) / 2, depth - 0.012, hi - lo, top - bottom, 0.028, 0xf3eddd);
+      put((lo + hi) / 2, (top + bottom) / 2, depth - 0.012, hi - lo, top - bottom, 0.028, 0xf3eddd, 'plaster');
   };
   let at = -r + 0.08;
   for (const { left, right, base, top, reach } of windows) {
@@ -73,7 +73,8 @@ export function homeDetails(house, unit) {
       put(x, top + 0.014, z, w, 0.032, reach + 0.02, 0xe7ddcc);
     }
     for (const u of [left, right]) put(u, (top + base) / 2, depth - 0.025, 0.058, top - base, 0.09, ivory);
-    put(x, base, depth - 0.05, w + 0.09, 0.044, 0.145, ivory);
+    put(x, base, depth - 0.05, w + 0.09, 0.044, 0.145, ivory, 'enamel');
+    put(x, base - .052, depth - .028, w + .13, .097, .003, 0x41382f, 'contact');
     put(x, top, depth - 0.02, w + 0.05, 0.063, 0.073, ivory);
     if (w < 0.64) continue;
     const rail = Math.min(floor.h - 0.09, top + 0.127);
@@ -90,13 +91,15 @@ export function homeDetails(house, unit) {
   }
   if (windows.length) wall(at, r - 0.08, 0, floor.h);
   for (const s of [-1, 1]) {
-    put((r - 0.088) * s, 0.073, depth / 2, 0.035, 0.115, depth - 0.18, oak);
+    put((r - 0.088) * s, 0.073, depth / 2, 0.035, 0.115, depth - 0.18, oak, 'veneer');
+    shade((r - .113) * s, .022, depth / 2, .22, depth - .18);
     put((r - 0.091) * s, floor.h - 0.051, depth / 2, 0.04, 0.094, depth - 0.17, ivory);
   }
   // Framed landscape on the side wall, above the sofa and clear of windows.
   if (r > 1.75) {
     const mid = depth - 1.14, size = Math.min(1.37, depth * 0.36);
-    put(r - 0.1, 1.63, mid, 0.054, 0.85, size, dark);
+    put(r - .079, 1.593, mid, .004, .98, size + .14, 0x3f3021, 'contact');
+    put(r - 0.1, 1.63, mid, 0.054, 0.85, size, dark, 'veneer');
     put(r - 0.132, 1.63, mid, 0.019, 0.785, size - 0.07, ivory);
     put(r - 0.146, 1.63, mid, 0.016, 0.66, size - 0.19, 0xffffff, k % 2 ? 'print' : 'lake');
   }

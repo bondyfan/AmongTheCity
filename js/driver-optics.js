@@ -5,19 +5,18 @@ import { getSettings } from './settings.js';
 import { lens } from './driver-mirror.js';
 import { fitDoorTrim } from './dashboard.js';
 import { windscreen } from './driver-rain.js';
-import { cabinSeals } from './driver-seals.js';
 import { rearCamera } from './driver-rear.js';
 import { cabinMirror } from './cabin-mirror.js';
 import { classicCabin } from './classic-gauges.js';
 
-let current, cabin, seals, rain, trim=[], mirrors=[], rear, selected, next=0;
+let current, cabin, rain, trim=[], mirrors=[], rear, selected, next=0;
 let interior, nextInside=0;
 const point=new THREE.Vector3();
 const vp=new THREE.Matrix4();
 
 function release() {
   cabin?.removeEventListener('removed', release);
-  for(const item of [...mirrors,rain,seals]) if(item) {
+  for(const item of [...mirrors,rain]) if(item) {
     item.mesh.removeFromParent();
     item.mesh.geometry.dispose();
     item.mesh.material.dispose();
@@ -28,7 +27,7 @@ function release() {
   trim=[];
   rear?.dispose();
   nextInside=next=0;
-  selected=rear=seals=rain=cabin=current=null;
+  selected=rear=rain=cabin=current=null;
   mirrors=[];
 }
 
@@ -42,16 +41,15 @@ export function seat(car,dt) {
     const faces=driverLenses.get(car.kind) ?? [];
     const spec=cabinSpec(car.kind);
     trim=fitDoorTrim(root,spec);
-    seals=cabinSeals(spec,faces,car);
     mirrors=faces.map(f=>lens(f,car));
     for (const l of mirrors) car.mesh.userData.body.add(l.mesh);
-    if(classicCabin(car.kind)) {
+    if(classicCabin(car.kind) || car.kind==='roadster') {
       interior=cabinMirror(spec,root.userData.steering.position.x,car);
       root.add(interior.mesh);
       mirrors.push(interior.glass);
     }
     rain=windscreen(spec,root.userData.steering.position.x);
-    root.add(rain.mesh,seals.mesh);
+    root.add(rain.mesh);
     root.addEventListener('removed', release);
   }
   const preset=getSettings().preset;
@@ -61,8 +59,7 @@ export function seat(car,dt) {
     nextInside=next=0;
     rear=selected=null;
   }
-  seals?.update();
-  interior?.update(dt);
+  interior?.update?.(dt);
   rain?.update(dt,car,preset==='low');
 }
 

@@ -49,6 +49,7 @@ import { clearWounds } from './characters/wounds.js';
 import { FIRE_R, MAX_OFFICERS, FOOT_CY, CAR_CY } from './policetune.js';
 import { fleeing } from './police-orders.js';
 import { equipOfficer } from './police-gear.js';
+import { fitPatrol } from './police-surface.js';
 import { sameLevel } from './levelsep.js';
 import { COP_HP, copFistStep, copFistClear } from './copfists.js';
 
@@ -223,6 +224,7 @@ export class Officers {
       r.hp = COP_HP; r.fist = null; r.gen++;     // a new man in a pooled record
       r.body = this._takeBody();
       if (r.body) equipOfficer(r.body, u.kind ?? 'patrol');
+      r.body?.patrol?.assign(car);
       this._pose(r, 0);
       made++;
     }
@@ -257,6 +259,7 @@ export class Officers {
     copFistClear(r);
     if (r.body) {
       clearWounds(r.body.group);
+      r.body.patrol?.assign(null);
       r.body.group.visible = false;
       r.body.standPose?.();
       r.body.group.rotation.set(0, 0, 0);
@@ -299,6 +302,13 @@ export class Officers {
       if (r.free) continue;
       const u = r.unit, car = u?.car;
       if (!car) { this._free(r); continue; }
+      // Creating three.js resources consumes random UUIDs. Wait until
+      // deployment has picked the whole crew and their starting strides.
+      if (this.makeBody === defaultBody && r.body && r.body.patrol === undefined &&
+          (u.kind ?? 'patrol') === 'patrol') {
+        r.body.patrol = fitPatrol(r.body);
+        r.body.patrol?.assign(car);
+      }
       this.out.push(r);
       if (r.fall) {
         const done=r.fall(dt);
@@ -312,9 +322,18 @@ export class Officers {
       this._runOver(r, ctx);
       if (r.state === 'down') { copFistClear(r); continue; }   // the car wins over a fist
       if (r.fist) {
-        r.phase = 'return'; r.duck = r.lean = r.kick = 0;
+        const recoil = r.fist.mode === 'stun' && r.plan;
+        r.phase = 'return';
+        r.kick = 0;
+        r.lean = recoil ? r.lean * Math.max(0, 1-dt*12) : 0;
+        r.duck = recoil ? Math.max(r.duck, Math.min(.78, r.duck + dt*2.8)) : 0;
+        if (copFistStep(r, this._t, dt, ctx, (x, z) => this._blocked(x, z))) {
+          // The hit clip owns the upper body. Keep the bent knees under
+          // it instead of standing up for the duration of the flinch.
+          if (recoil && r.body) coverPose(r.body, r);
+          continue;
+        }
       }
-      if (r.fist && copFistStep(r, this._t, dt, ctx, (x, z) => this._blocked(x, z))) continue;
       this._step(r, dt, ctx, tier, car);
     }
   }
@@ -411,7 +430,7 @@ export class Officers {
         const remaining = dist(goX-r.x,goZ-r.z);
         const peeking = r.phase === 'peek';
         if (remaining > .08) v = remaining > 1.6 ? RUN_V : WALK_V;
-        if (v !== RUN_V) low = peeking ? Math.min(1,.17+remaining) : 1-remaining*.38;
+        if (v !== RUN_V) low = peeking ? Math.min(1,.17+remaining) : Math.max(.68,1-remaining*.38);
         if (peeking) {
           wantAim = remaining < .46;
           lean = r.plan.lean*.14*r.aimK;
@@ -569,10 +588,18 @@ export class Officers {
     b.group.rotation.y = r.heading;
     const run = r.speed > 3 ? 1 : 0;
     b.walk?.(r.walkT, Math.min(1.3, r.speed / 1.4), run, r.speed);
-    const ready = Math.max(r.aimK, r.duck*.62);
+    // Keep both hands together at chest height between peeks. Lower the
+    // upper arms and fold the elbows, then extend into the normal aim.
+    const ready = Math.max(r.aimK, Math.min(1,r.duck*4));
+    const guard = r.plan ? Math.max(0,1-r.aimK/.9) : 0;
     if (b.servicePistol) b.servicePistol.visible = ready > 0;
+    // A zero blend also releases the shoulder angles left over from aiming.
+    b.aimPose?.(ready, .24*r.kick+.44*r.duck-.1-.91*guard);
     if (ready > 0) {
-      b.aimPose?.(ready, .24*r.kick+.44*r.duck-.1);
+      if (guard && b.parts?.elbowR && b.parts.elbowL) {
+        b.parts.elbowR.rotation.x += .69*guard*ready;
+        b.parts.elbowL.rotation.x += .69*guard*ready;
+      }
       coverPose(b,r);
       b.fist?.(ready);
     }
@@ -580,7 +607,10 @@ export class Officers {
 
   dispose() {
     this.reset();
-    for (const b of this._bodies) b.dispose?.();
+    for (const b of this._bodies) {
+      b.patrol?.dispose();
+      b.dispose?.();
+    }
     this._bodies.length = 0;
   }
 }

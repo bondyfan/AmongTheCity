@@ -222,6 +222,7 @@ export const PRICE = deepFreeze({
   cars: [
     { kind: 'fabia', name: 'Škoda Fabia', price: 18000, note: '15 let, STK do jara' },
     { kind: 'golf4', name: 'Volkswagen Golf IV', price: 26500, note: 'rok 2002, 1.6, pět dveří' },
+    { kind: 'picasso', name: 'Citroën Grand C4 Picasso', price: 38500, note: 'rok 2009, 1.6 HDi, sedm míst' },
     { kind: 'octavia', name: 'Škoda Octavia', price: 46000, note: 'nájezd 240 tis.' },
     { kind: 'octaviaCombi', name: 'Škoda Octavia Combi', price: 52000, note: 'kombi po rodině, tažné' },
     { kind: 'van', name: 'Dodávka', price: 62000, note: 'ex-firemní, bez oken' },
@@ -233,6 +234,7 @@ export const PRICE = deepFreeze({
   // Dealer catalogue. A street encounter still uses the separate used list.
   showroom: Object.fromEntries([
     ['golf4', 'Volkswagen Golf IV', 74_900, 'po renovaci, rok 2002'],
+    ['picasso', 'Citroën Grand C4 Picasso', 99_900, 'po renovaci, rok 2009, 1.6 HDi'],
     ['miniHatch', 'Městský hatchback', 335_000],
     ['fabia', 'Škoda Fabia', 399_900],
     ['octavia', 'Škoda Octavia', 609_900],

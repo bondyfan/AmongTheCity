@@ -228,20 +228,22 @@ test('the name is parsed like everything else off the wire', () => {
 });
 
 // ---- the wire: what a passenger tells the room ------------------------------------
-test('Golf IV driver keeps its own body, paint and dimensions on the other client', () => {
-  const { ghosts } = rig();
-  const c = { kind:'golf4', color:0x384f79, look:16, x:3, z:6, heading:.7, speed:14 };
-  const packet = net._vehDesc({ player:{ inCar:c, seat:0, pos:c, heading:c.heading } });
-  assert.equal(packet.kd,'golf4');
-  try {
-    ghosts.sync(DRIVER,packet);
-    ghosts.update(DT);
-    const remote=ghosts.proxyOf(DRIVER);
-    assert.ok(remote.mesh);
-    assert.deepEqual([remote.kind, remote.color, remote.look, remote.len, remote.wid],
-      [c.kind, c.color, c.look, 4.15, 1.74]);
-  } finally { ghosts.dispose(); }
-});
+for (const [kind,len,wid] of [['golf4',4.15,1.74],['picasso',4.59,1.83]]) {
+  test(kind+' driver keeps its own body, paint and dimensions on the other client', () => {
+    const { ghosts } = rig();
+    const c = { kind, color:0x384f79, look:16, x:3, z:6, heading:.7, speed:14 };
+    const packet = net._vehDesc({ player:{ inCar:c, seat:0, pos:c, heading:c.heading } });
+    assert.equal(packet.kd,kind);
+    try {
+      ghosts.sync(DRIVER,packet);
+      ghosts.update(DT);
+      const remote=ghosts.proxyOf(DRIVER);
+      assert.ok(remote.mesh);
+      assert.deepEqual([remote.kind, remote.color, remote.look, remote.len, remote.wid],
+        [c.kind, c.color, c.look, len, wid]);
+    } finally { ghosts.dispose(); }
+  });
+}
 
 test('a passenger in a peer\'s car names the driver; a driver and a local car name nobody', () => {
   const proxy = { proxy: true, uid: DRIVER, kind: 'tesla', color: 0x112233, look: 3, x: 5, z: 6, heading: 1, speed: 12 };
@@ -311,6 +313,25 @@ for (const [kd, creep] of [['octavia', 0], ['octavia', 1.5], ['tesla', 0], ['roa
     assert.ok(!s.car.seats[0], 'the passenger is written into the driver\'s seat');
   });
 }
+
+test('Grand Picasso passengers can enter and leave all six seats, including the centre seat', () => {
+  for (let seat=1; seat<7; seat++) {
+    const s = session('picasso');
+    try {
+      for (let i=1; i<seat; i++) s.rides.observe('rider'+i, { k:'car', st:i, ho:DRIVER });
+      assert.equal(s.rides.seatFor(s.car),seat);
+      assert.ok(s.player.boardVehicle(s.car,seat));
+      assert.ok(s.run(15,()=>s.player.inCar===s.car), 'boarding seat '+seat);
+      assert.equal(s.player.seat,seat);
+      assert.ok(inside(s.player.mesh,s.car.mesh));
+      if (seat===6) assert.equal(s.player.mesh.position.x,0);
+      assert.ok(s.player.beginExit());
+      assert.ok(s.run(5,()=>!s.player.exiting && !s.player.doorAnim));
+      assert.ok(Math.abs(s.player.pos.x-s.car.x)>s.car.wid/2);
+      assert.ok(!s.car.seats[seat]);
+    } finally { s.ghosts.dispose(); }
+  }
+});
 
 test('a two-seater with its passenger seat taken is full, and says who has it', () => {
   const s = session('roadster');

@@ -2,7 +2,7 @@
 // from the church floor, including the sills of the upper storeys.
 import { K, hash2 } from './landmarkskit.js';
 
-const ROCK = 0xb9a68b, TRIM = 0xd4c09c, SOOT = 0x594d41;
+const ROCK = 0xb49675, TRIM = 0xe7bf8e, SOOT = 0x453731;
 const SIDES = [-1, 1];
 
 function panel(F, a, b, y0, y1, depth = 0) {
@@ -35,6 +35,8 @@ function lancet(F, sill, spring, tip, radius, profile, back, segments = 4) {
       } else {
         k.set(stone, K.stone);
         for (let j = 0; j <= segments; j++) {
+          if (j && stone === TRIM) k.set(j === segments ? 0xf3d2a3 :
+            (j % 2 ? 0xb99974 : TRIM), K.stone);
           // Travel up the jamb, then in to the point. Keep the winding
           // through the whole moulding, even the lip facing outwards.
           const a = rim[j], b = rim[j + 1], c = points[j + 1], d = points[j];
@@ -86,24 +88,24 @@ function shutters(F, full) {
   const count = full ? 15 : 10;
   for (let i = 0; i < count; i++) {
     const y = 36.5 + 6.7 * i / count, top = y + 5.4 / count;
-    k.set(i % 3 === 1 ? 0x524439 : 0x483a30, K.wood);
-    k.quad(F.P(-.94, -.69, y), F.P(.94, -.69, y),
-      F.P(.94, -1.05, top), F.P(-.94, -1.05, top), F.nx, 1, F.nz);
+    k.set(i % 3 === 1 ? 0x674430 : 0x573824, K.wood);
+    k.quad(F.P(-.94, -.81, y), F.P(.94, -.81, y),
+      F.P(.94, -1.19, top), F.P(-.94, -1.19, top), F.nx, 1, F.nz);
     if (!full) continue;
-    k.set(0x261e1b, K.wood);
-    panel(F, -.94, .94, y - .075, y, -.69);
+    k.set(0x211715, K.wood);
+    panel(F, -.94, .94, y - .084, y, -.81);
   }
   if (!full) return;
-  k.set(0x786651, K.stone);
+  k.set(0xba9468, K.stone);
   F.box(-.085, .085, -.5, -.27, 42.57, 43.68, null, false, true);
   quatrefoil(F, 44.02, .54, -.37);
   for (const s of SIDES)
-    rib(F.sub(s * .47, 0), 42.86, .47, .77, .086, -.39, 0x95816a);
+    rib(F.sub(s * .47, 0), 42.86, .47, .77, .086, -.39, 0xb3936b);
 }
 
 // A cusped stone eye ties the two ribs to the pointed head above.
 function quatrefoil(F, y, r, v) {
-  const k = F.k.set(0xa88e6b, K.stone);
+  const k = F.k.set(0xc7a270, K.stone);
   function circle(i, radius, depth) {
     const t = i * Math.PI / 6;
     return F.P(Math.sin(t) * radius * r, v + depth, y + Math.cos(t) * radius * r);
@@ -116,54 +118,74 @@ function quatrefoil(F, y, r, v) {
   }
 }
 
-// The shader supplies small joints. Larger stones are weathered in groups,
-// alternating the quoins and letting rain darken courses below the drip.
-function masonry(F, width, gap, low, high, seed, detailed) {
-  const k = F.k, n = Math.round((high - low) / (detailed ? .64 : 1.07));
-  // Match landmarksmat's 86 x 43 cm running bond and its packed wall normal.
+const ASHLAR = [0x99816d, 0xac9781, 0xb49170, 0xbc9e7e, 0xc5a782, 0xcfb394, 0xd3b896];
+const QUOINS = [0x846956, 0x927c6a, 0xa78869, 0xb0967d, 0xc1a582];
+
+// Work on the actual 86 x 43 cm shader grid, including its quantised
+// normal and the foundation elevation. Alternate through stones at the
+// corners. Darken under projecting courses and into the jambs by distance.
+function masonry(F, width, gap, low, high, seed, detailed, fine) {
+  const k = F.k, { pos, col } = k.s;
   const dx = -Math.round(F.nz * 127), dz = Math.round(F.nx * 127);
   const x = (F.ox * dx + F.oz * dz) / Math.hypot(dx, dz);
-  const courseAt = i => Math.round((low + k.ground + (high - low) * i / n) / .43);
+  const start = Math.round((low + k.ground) / .43), end = Math.round((high + k.ground) / .43);
+  const n = Math.round((end - start) / (fine ? 1 : detailed ? 1.6 : 2.5));
+  const row = i => start + Math.round((end - start) * i / n);
   for (let i = 0; i < n; i++) {
-    const y0 = i ? courseAt(i) * .43 - k.ground : low;
-    const y1 = i === n - 1 ? high : courseAt(i + 1) * .43 - k.ground;
-    const offset = x + (courseAt(i) % 2) * .43;
+    const y0 = i ? row(i) * .43 - k.ground : low;
+    const y1 = i === n - 1 ? high : row(i+1) * .43 - k.ground;
+    const offset = x + (row(i) % 2) * .43;
     for (const s of SIDES) {
       const snap = u => s * (offset - Math.round((offset - s * u) / .86) * .86);
-      const random = hash2(i, s, seed);
-      const joint = Math.max(gap + .16, snap(width - .61 - (i % 2) * .64 - .5 * random));
-      const shade = random < .19 ? 0x7f7567 : random < .56 ? 0x9a8d7b : 0xb5a58e;
-      k.set(shade, K.stone);
-      panel(F, s * joint, s * width, y0, y1);
-      const split = detailed && joint - gap > 1.6;
-      const boundary = split ? snap(gap + (.34 + .32 * random) * (joint - gap)) : joint;
-      for (let j = 0; j < (split ? 2 : 1); j++) {
-        const stone = hash2(i, s, seed + 87 + j);
-        k.set(stone < .1 ? 0x9c9081 : stone < .32 ? 0xab9d87 : stone < .67 ? ROCK : 0xcdbb9f, K.stone);
-        const start = k.s.col.length;
-        panel(F, s * (j ? boundary : gap), s * (j ? joint : boundary), y0, y1);
-        for (let v = start; v < k.s.col.length; v += 3) {
-          const y = k.s.pos[v + 1] - k.ground;
-          const distance = Math.min(Math.abs(y - 36.06), Math.abs(y - 29.24));
-          const wet = .73 + .38 * hash2(Math.round(k.s.pos[v + 2] * 5), Math.round(y * 4), seed);
-          const patina = wet * (.59 + .41 * Math.min(1, distance / 1.45));
-          for (let c = 0; c < 3; c++) k.s.col[v + c] *= patina;
+      const joint = Math.max(gap + .16, snap(width - .79 - (i % 2) * .58));
+      let a = gap;
+      for (let j = 0; a < width; j++) {
+        const corner = a === joint, tone = hash2(row(i), s*(j+1), seed);
+        const b = corner ? width : joint - a < 1.43 ? joint :
+          Math.min(joint, snap(a + (fine && tone > .26 ? .86 : 1.72)));
+        const palette = corner ? QUOINS : ASHLAR;
+        k.set(palette[Math.floor(tone * palette.length)], K.stone);
+        const begin = pos.length;
+        // The long quoins have a raised, pitched centre. Leave the outer
+        // four edges on the plane so two dressed faces meet without gaps.
+        if (corner && fine && y0 >= 29 && i % 2 === 0) {
+          const depth = .048 + tone * .068, lip = .057;
+          const ring = (w, v) => [F.P(s*(a+w),v,y0+w), F.P(s*(b-w),v,y0+w),
+            F.P(s*(b-w),v,y1-w), F.P(s*(a+w),v,y1-w)];
+          const outer = ring(0,0), inner = ring(lip,depth);
+          k.quad(...inner, F.nx, 0, F.nz);
+          for (let e = 0; e < 4; e++) {
+            const next = (e+1)%4;
+            k.quad(outer[e], outer[next], inner[next], inner[e], F.nx, 0, F.nz);
+          }
+        } else panel(F, s*a, s*b, y0, y1);
+        for (let v = begin; v < pos.length; v += 3) {
+          const y = pos[v + 1] - k.ground;
+          const u = Math.abs((pos[v]-F.ox) * F.ux + (pos[v+2]-F.oz) * F.uz);
+          const rain = hash2(Math.round(u*8), Math.round(y*3), seed);
+          const under = Math.min(Math.abs(y-36.09), Math.abs(y-29.23), Math.abs(y-46.2));
+          const recess = gap ? Math.min(1, (u-gap)/.56) : 1;
+          const shade = (.79 + .42*rain) * (.49 + .51*Math.min(1,under/1.1))
+            * (.52 + .48*recess) * (y < y0+.02 ? .91 : 1.06);
+          for (let c = 0; c < 3; c++) col[v+c] = Math.min(1, col[v+c] * shade);
         }
+        a = b;
       }
     }
   }
 }
 
 const BELFRY = [
-  [0, 0], [0, .13, SOOT], [.105, .21, TRIM], [.17, .11, 0x93806a],
-  [.30, -.28, 0x796551], [.30, -1.22, 0x40362e],
+  [0, 0], [0, .21, SOOT], [.105, .32, TRIM], [.17, .14, 0x976f4d],
+  [.30, -.43, 0xa28465], [.30, -1.38, 0x372a27],
 ];
-const BACK = [[0, 0], [.12, .17, TRIM], [.30, -.28, 0x796551], [.30, -1.22, 0x40362e]];
+const BACK = [[0, 0], [.12, .17, TRIM], [.30, -.43, 0xa28465], [.30, -1.38, 0x372a27]];
 const LOWER = [[0, 0], [.12, .17, TRIM], [.26, -.21, 0x8a7560], [.26, -.68, SOOT]];
 
 function towerFace(F, w, base, top, seed, side, hidden) {
   const k = F.k;
   const full = !hidden && side !== 2;
+  const front = side === 0;
   const band = (a, b, colour = ROCK) => {
     k.set(colour, K.stone);
     panel(F, -w, w, a, b);
@@ -171,21 +193,27 @@ function towerFace(F, w, base, top, seed, side, hidden) {
   // A dark inner skin under the stonework also closes fine seams after
   // chunk quantisation at the ends of the long, unbroken jambs.
   k.set(0x282320, K.stone);
-  panel(F, -w, w, base, top, -1.32);
+  panel(F, -w, w, base, top, -1.48);
   if (hidden) band(base, 36.4);
   else {
-    band(base, 21.3, 0xa5957e);
-    masonry(F, w, 1.06, 21.3, 26.4, seed, full);
+    masonry(F, w, 0, base, 21.3, seed + 24, false, false);
+    masonry(F, w, 1.06, 21.3, 26.4, seed, full, front);
     lancet(F, 21.3, 24.7, 26.4, 1.06, LOWER, 0x211e1a);
-    k.set(0x8c7963, K.stone);
+    if (full) {
+      k.set(0x594637, K.metal);
+      for (const y of [22.57, 23.88, 24.72])
+        F.box(-.83, .83, -.46, -.39, y, y+.059, { b:false, l:false, r:false }, true, true);
+      for (const sign of SIDES) rib(F.sub(sign*.39,0),24.52,.39,.61,.077,-.23,0xba956a);
+    }
+    k.set(0xb39472, K.stone);
     F.box(-.087, .087, -.5, -.12, 21.3, 25.72);
     F.box(-1.17, 1.17, -.08, .27, 21.09, 21.32, null, true, true);
-    masonry(F, w, 0, 26.4, 31.7, seed + 2, full);
-    masonry(F, w, .46, 31.7, 33.42, seed + 4, full);
+    masonry(F, w, 0, 26.4, 31.7, seed + 2, full, front);
+    masonry(F, w, .46, 31.7, 33.42, seed + 4, full, front);
     lancet(F, 31.7, 32.76, 33.42, .46, [[0, 0], [.11, -.37, 0x7d6953]], 0x302a25, 2);
-    masonry(F, w, 0, 33.42, 36.4, seed + 7, full);
+    masonry(F, w, 0, 33.42, 36.4, seed + 7, full, front);
   }
-  masonry(F, w, 2.48, 36.4, 45.53, seed + 17, full);
+  masonry(F, w, 2.48, 36.4, 45.53, seed + 17, full, front);
   for (const sign of SIDES) {
     const A = F.sub(sign * 1.24, 0);
     lancet(A, 36.4, 43.37, 45.53, 1.24, full ? BELFRY : BACK, 0x161417, full ? 4 : 3);
@@ -194,7 +222,7 @@ function towerFace(F, w, base, top, seed, side, hidden) {
   // The two arches spring from one narrow pier.
   k.set(TRIM, K.stone);
   F.box(-.105, .105, .05, .28, 36.4, 43.34, null, true);
-  band(45.53, top, 0x776551);
+  band(45.53, top, 0x594331);
   if (!full) return;
   for (const x of [-2.4, 0, 2.4]) {
     k.set(0x9c876b, K.stone);
@@ -205,7 +233,7 @@ function towerFace(F, w, base, top, seed, side, hidden) {
   // The shadows between corbels remain legible beyond the shadow map.
   for (let j = -3; j <= 3; j++) {
     const x = j * (w - 1.12) / 3;
-    k.set(0xaf997b, K.stone);
+    k.set(0xcba376, K.stone);
     const a = F.P(x - .32, .32, top), b = F.P(x + .32, .32, top);
     const c = F.P(x + .19, .13, 46), d = F.P(x - .19, .13, 46);
     k.quad(a, b, c, d, F.nx, 0, F.nz);
@@ -263,6 +291,11 @@ export function westLancets(F) {
     const h = x === 0 ? 21.02 : 19.93;
     k.set(0x826b54, K.stone);
     F.box(x - .105, x + .105, -.8, -.3, 10, h);
+  }
+  for (let i=0; i<5; i++) {
+    k.set(0x615044, K.metal);
+    const y = 11.6 + i*1.65;
+    F.box(-2.21, 2.21, -.76, -.65, y, y+.08, { b:false, l:false, r:false }, true, true);
   }
   for (const s of SIDES) {
     quatrefoil(F.sub(s * 1.1, 0), 20.37, .49, -.48);

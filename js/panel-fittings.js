@@ -1,4 +1,5 @@
 import { lobbyStructure } from './panel-lobby.js';
+import { portal } from './panel-entrance.js';
 import { box } from './panel-view.js';
 
 const brass = 0xc6a160,
@@ -104,14 +105,8 @@ function furnish(unit, add) {
 }
 
 // Shared by the street view and the entrance of the occupied floor.
-export function entranceTrim(at, { type, ink }, w, h) {
-  const apron = type === 'tower' ? 3.8 : type === 'slab' ? 3.2 : 2.7;
-  at(0, h + 0.16, 0.64, apron, 0.14, 1.6, ink);
-  at(0, h + 0.11, 1.45, apron, 0.12, 0.08, 0xf2eddc);
-  at(0, -0.076, 0.35, w + 0.24, 0.15, 1.03, 0x918b83);
-  at(0, -0.198, 1, w + 0.37, 0.1, 0.38, 0x938e87);
-  at(-1.22, 1.3, 0.05, 0.29, 0.47, 0.12, black);
-  for (let j = 0; j < 5; j++) at(-1.22, 1.15 + j * 0.06, 0.119, 0.2, 0.033, 0.02, chrome);
+export function entranceTrim(at, block, w, h, door, floor, labels) {
+  portal(at, block, w, h, door, floor, labels);
 }
 
 export function fittings(p, fi, outside = false, lobby = null) {
@@ -134,14 +129,14 @@ export function fittings(p, fi, outside = false, lobby = null) {
       const a = d.angle ?? 0, c = Math.cos(a), s = Math.sin(a);
       entranceTrim((x, y, z, w, h, depth, col) =>
         add(d.u + x * c + z * s, y, d.v + x * s - z * c, w, h, depth, col, false, 'paint', a),
-        p.block, d.width, Math.min(2.36, f.h - 0.01));
+        p.block, d.width, Math.min(2.36, f.h - 0.01), d);
     }
     return { items, solid, labels };
   }
   // A near street view shares all door frames and the landing with a visit.
   if (lobby === 'shell') lobbyStructure(p, add, items);
-  // Painted dado and skirting follow the cuts in each wall, including
-  // the landing. No trim or threshold crosses a flat's opening.
+  // Follow the same openings as the structural walls. The thin finishes
+  // never enter the collision or damage lists.
   for (const wall of f.walls) {
     if (wall.kind === 'partition') continue;
     const { u0, v0, u1, v1, gaps } = wall,
@@ -157,13 +152,26 @@ export function fittings(p, fi, outside = false, lobby = null) {
       if (len < 0.02) continue;
       const u = u0 + ((u1 - u0) * (a + z)) / 2,
         v = v0 + ((v1 - v0) * (a + z)) / 2;
-      for (const [y, h, t, col] of [
-        [0.644, 1.28, 0.012, paint],
-        [1.29, 0.043, 0.022, ink],
-        [0.067, 0.13, 0.032, 0x514f47],
+      for (const [y, h, t, col, style] of [
+        [0.644, 1.28, 0.012, paint, 'plaster'],
+        [1.29, 0.043, 0.022, ink, 'enamel'],
+        [0.067, 0.13, 0.032, 0x44463b, 'enamel'],
       ]) {
-        add(u, y, v, along ? len : thickness + t, h, along ? thickness + t : len, col);
+        add(u, y, v, along ? len : thickness + t, h, along ? thickness + t : len, col, false, lobby ? 'paint' : style);
       }
+      if (!lobby) {
+        const depth = thickness + .012;
+        add(u, (1.29 + f.h) / 2, v, along ? len : depth, f.h - 1.29, along ? depth : len, 0xefe3cb, false, 'plaster');
+        if (along && (v === front || v === hall)) {
+          const sign = v === front ? -1 : 1;
+          add(u, .016, v + sign * .112, len, .002, .151, 0x392d21, false, 'contact');
+          add(u, .148, v + sign * (depth / 2 + .002), len, .05, .003, 0x3e382b, false, 'contact');
+        }
+      }
+    }
+    if (!lobby && along && f.h > 2.1) for (const [a, z] of gaps) {
+      add(u0 + (u1 - u0) * (a + z) / 2, (2.1 + f.h) / 2, v0, (u1 - u0) * (z - a),
+        f.h - 2.1, thickness + .012, 0xefe3cb, false, 'plaster');
     }
   }
   const span = b.u1 - b.u0,
@@ -176,9 +184,9 @@ export function fittings(p, fi, outside = false, lobby = null) {
       span / n,
       0.013,
       front - hall,
-      0xc1bdb0,
+      0xcac1ab,
       false,
-      'terrazzo',
+      lobby ? 'terrazzo' : 'aggregate',
     );
   }
   for (const d of f.doors) {
@@ -199,9 +207,10 @@ export function fittings(p, fi, outside = false, lobby = null) {
         style,
         a,
       );
-    const edge = lift ? 0x555c60 : role === 'flat' ? trim : ink;
-    for (const sign of [-1, 1]) at((sign * w) / 2, h / 2, 0, 0.085, h, lift ? 0.28 : 0.21, edge);
-    at(0, h, 0, w + 0.09, 0.07, lift ? 0.28 : 0.21, edge);
+    const edge = lift ? 0xb9b5ae : role === 'flat' ? 0x945a36 : ink;
+    const finish = lobby ? 'paint' : lift ? 'brushed' : role === 'flat' ? 'veneer' : 'paint';
+    for (const sign of [-1, 1]) at((sign * w) / 2, h / 2, 0, 0.085, h, lift ? 0.28 : 0.21, edge, finish);
+    at(0, h, 0, w + 0.09, 0.07, lift ? 0.28 : 0.21, edge, finish);
     if (entry) {
       if (f.rooms.some((r) => r.entry === d.entry)) {
         for (const s of [-1, 1]) {
@@ -218,21 +227,19 @@ export function fittings(p, fi, outside = false, lobby = null) {
             }
         }
       }
-      entranceTrim(at, p.block, w, h);
-      labels.push({
-        text: String(100 + (seed % 730) + p.block.entrances.indexOf(d.entry)),
-        u: u + 1.27 * Math.cos(a) + 0.045 * Math.sin(a),
-        v: v + 1.27 * Math.sin(a) - 0.045 * Math.cos(a),
-        angle: a,
-        w: 0.44,
-        h: 0.26,
-        y: f.y + 1.82,
-        bg: '#a5281d',
-      });
+      entranceTrim(at, p.block, w, h, d, f, labels);
     } else if (lift) {
-      for (const sign of [-1, 1]) at(sign * 0.822, 1.06, 0.126, 0.31, 2.1, 0.055, 0x899093);
-      at(0.83, 1.19, 0.17, 0.17, 0.42, 0.05, black);
-      at(0.83, 1.22, 0.21, 0.091, 0.092, 0.03, 0xffcb69, 'white');
+      for (const sign of [-1, 1]) {
+        at(sign * .822, 1.06, .126, .31, 2.1, .055, 0xc1bdb4, finish);
+        at(sign * .675, 1.06, .154, .021, 2.09, .016, 0xe7e1d7, finish);
+      }
+      at(0, .018, .014, w - .07, .018, .258, chrome, finish);
+      for (const z of [-.068, -.029, .04, .079]) at(0, .028, z, w - .087, .003, .01, black);
+      at(.83, 1.174, .156, .213, .477, .003, 0x30271c, 'contact');
+      at(.83, 1.19, .173, .17, .42, .038, black, 'plastic');
+      at(.83, 1.22, .195, .112, .112, .015, 0xae9672, 'plastic');
+      at(.83, 1.22, .204, .091, .092, .011, 0xffcf73, 'buttonLens');
+      for (const y of [1.015, 1.365]) at(.83, y, .193, .014, .014, .005, chrome, 'spindle');
       labels.push({
         text: fi ? fi + '. PATRO' : 'PŘÍZEMÍ',
         sub: 'VÝTAH',
@@ -279,9 +286,25 @@ export function fittings(p, fi, outside = false, lobby = null) {
         h: 0.224,
         bg: '#543727',
       });
-      at(side * 0.83, 1.22, 0.102 * side, 0.107, 0.166, 0.056, chrome);
-      at(side * 0.83, 1.22, 0.136 * side, 0.06, 0.062, 0.015, black);
-      at(0, 0.024, 0.47 * side, 0.94, 0.023, 0.58, 0x724c33);
+      if (!lobby) {
+        // The gasket sits inside the reveal. No trim follows the moving leaf.
+        for (const s of [-1, 1]) {
+          at(s * (w / 2 - .049), h / 2, 0, .019, h - .056, .127, 0x36251a);
+          at(s * (w / 2 + .04), h / 2, side * .085, .092, h, .003, 0x463321, 'contact');
+        }
+        at(0, h - .043, 0, w - .093, .017, .13, 0x301c10);
+        at(0, .021, 0, w - .084, .019, .19, 0xcda061, 'brushed');
+        at(0, .032, side * .074, w - .09, .004, .011, 0x705537);
+        at(0, .017, side * .48, 1.012, .002, .68, 0x352316, 'contact');
+        at(.99 * side, 1.518, .085 * side, .635, .301, .003, 0x432611, 'contact');
+        at(.99 * side, 1.54, .093 * side, .549, .244, .018, brass, 'brushed');
+        for (const dx of [-.249, .249]) for (const y of [1.445, 1.635])
+          at(.99 * side + dx, y, .106 * side, .011, .011, .006, brass, 'spindle');
+        at(.83 * side, 1.176, .085 * side, .161, .229, .003, 0x443626, 'contact');
+      }
+      at(side * .83, 1.198, .105 * side, .125, .155, .046, 0xf6e8cb, 'plastic');
+      at(side * .83, 1.198, .13 * side, .073, .074, .018, black, 'plastic');
+      at(0, .027, .47 * side, .94, .023, .58, 0x94613a, 'fabric');
       if (d.num)
         furnish(
           f.units.find((unit) => unit.door === d),
@@ -306,11 +329,29 @@ export function fittings(p, fi, outside = false, lobby = null) {
     for (const lower of [p.floors[fi - 1], f]) {
       if (!lower?.stair) continue;
       const rise = (lower.stair.y1 - lower.y) / 2;
+      const step = run / core.steps, riser = rise / core.steps;
+      if (!lobby) add(u, lower.y - f.y + rise + .004, front + run + .64, 2.87, .009, 1.276, 0xc7beac, false, 'aggregate');
       for (const side of [-1, 1]) {
         const y = lower.y + rise * (1 + side * 0.5) + rise / (2 * core.steps) + 0.91;
-        const rail = box(p, u + side * 0.085, y, front + run / 2, 0.076, 0.064, Math.hypot(run, rise), trim, 0, 'oak');
+        const rail = box(p, u + side * .085, y, front + run / 2, .076, .064, Math.hypot(run, rise), trim, 0, 'spindle');
         rail.pitch = -side * Math.atan2(rise, run);
         items.push(rail);
+        if (lobby) continue;
+        const stringer = add(u + side * .085, y - f.y - .59, front + run / 2,
+          .031, .035, Math.hypot(run, rise), ink, false, 'enamel');
+        stringer.pitch = rail.pitch;
+        for (let i = 0; i < core.steps; i++) {
+          const x = u + side * .71, v = front + (i + .5) * step;
+          const top = lower.y - f.y + (side < 0 ? (i + 1) * riser : 2 * rise - i * riser);
+          const nose = v + side * step / 2;
+          add(x, top + .004, v, 1.393, .009, step, 0xcfc7b8, false, 'aggregate');
+          add(x, top - riser / 2, nose, 1.392, riser, .009, 0xb7ac96, false, 'aggregate');
+          add(x, top - .003, nose, 1.394, .023, .031, 0xb9ac91, false, 'brushed');
+          add(x, top + .009, nose - side * .045, 1.316, .003, .026, 0x625e54);
+          add(x, top - .031, nose + side * .006, 1.387, .051, .003, 0x302b22, false, 'contact');
+          if (i % 2 === 0)
+            add(u + side * .085, top + .018, v, .082, .029, .087, ink, false, 'enamel');
+        }
       }
     }
     labels.push({

@@ -5,6 +5,7 @@ export const glassGLSL = /* glsl */`
   uniform vec4 dash; // driver x, height below glass, depth, half width
   uniform vec3 pane; // height along glass, foot and header half widths
   uniform float direct, uCarNight, electric;
+  uniform bool goldGlass;
   varying vec3 localRay;
   uniform vec3 normalIn; // inward normal, in cabin coordinates
 
@@ -66,6 +67,7 @@ export const glassGLSL = /* glsl */`
     }
     float strength=.027+.043*skim*skim+.065*edge+.064*shade;
     vec3 tint=mix(vec3(.045,.126,.159),vec3(.014,.058,.094),shade);
+    if(goldGlass) tint=mix(vec3(.18,.105,.044),vec3(.11,.062,.025),shade);
     float echo=reflection*(.137+.078*sun)*(1.-.56*amount);
     vec3 col=tint*strength+vec3(.39,.48,.56)*echo+
       vec3(.96,.88,.71)*(.085*light+traces);

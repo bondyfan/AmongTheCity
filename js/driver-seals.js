@@ -4,12 +4,14 @@ import { cabinMaterial } from './cabin-light.js';
 // The cabin stays level with the eye. The shell moves on its suspension.
 // Span their joint with one small, vertex-coloured mesh on the seated car.
 // An outer row follows the shell, while the inner edge stays on the trim.
-export function cabinSeals(s, faces, car) {
+export function cabinSeals(s, faces, car, hull) {
   const pos=[], colours=[], moving=[], index=[];
   const body=car.mesh.userData.body;
   const foot=s.g?Math.max(s.pillarX,s.iwF+.017):s.pillarX;
   const y=s.beltY, z=s.cowlZ, top=s.scrY;
-  const half=Math.max(foot+.012,s.iwF);
+  // Carry the stationary corners under the pillar feet. Allow for the
+  // sideways displacement of the outer lip under combined roll and pitch.
+  const half=Math.max(foot+.012,s.iwF+.044);
   const seal=0x1b2028, soft=0x343b45, edge=0x454c55, recess=0x13181e;
   const tint=new THREE.Color();
   // Listed in successive cross sections so every adjoining strip shares
@@ -33,12 +35,16 @@ export function cabinSeals(s, faces, car) {
   function bridge(a,b,colors){
     for(let i=0;i<colors.length;i++)quad(a[i],a[i+1],b[i+1],b[i],colors[i]);
   }
-  // The return under the hood overlaps the cutout. At the glass a small
-  // bead rolls down to the padded dashboard, ahead of the defroster slots.
-  function scuttle(x) {
+  // Follow the actual ring where the bonnet meets the glass. Its centre
+  // can be several centimetres above scrY. Carry a 3 mm overlap through
+  // suspension travel, then flex back to the stationary dashboard bead.
+  // On cab-overs topAt would sample the roof, so use the screen foot.
+  function scuttle(x, outerX, height) {
+    const lip=[outerX,height+.003,z];
+    if(s.g)hull.warp(lip);
     return [
-      point(x,y-.07,z-.044,true),
-      point(x,top-.009,z-.022,true),
+      point(lip[0],y-.07,lip[2]-.044,true),
+      point(...lip,true),
       point(x,top+.001,z-.003),
       point(x,top+.003,z+.005),
       point(x,top+.001,z+.012),
@@ -47,15 +53,28 @@ export function cabinSeals(s, faces, car) {
       point(x,y-.085,z+.043),
     ];
   }
-  const left=scuttle(-half),right=scuttle(half);
-  bridge(left,right,[recess,seal,soft,seal,0x292f37,soft,recess]);
+  const centre=scuttle(0,0,s.g?hull.topAt(z,0):top);
+  const strips=[recess,seal,soft,seal,0x292f37,soft,recess];
   for(const side of [-1,1]){
     const face=faces.find(f=>f.side===side);
     const mount=face?.mount;
     const at=(x,h,d,moving=false)=>point(side*x,h,d,moving);
-    const end=side<0?left:right;
+    let end=centre;
+    if(s.g){
+      // The bonnet spans the ring from the centre out to the roof corner.
+      const span=hull.edgeAt(z,9)[0];
+      for(let j=hull.M-2;j>=9;j--){
+        const [x,h]=hull.edgeAt(z,j);
+        const next=scuttle(side*half*x/span,side*x,h);
+        bridge(end,next,strips);
+        end=next;
+      }
+    }else{
+      end=scuttle(side*half,side*half,top);
+      bridge(centre,end,strips);
+    }
     const inboard=Math.min(s.iwF-.028,s.dwHi-.037,foot-.024);
-    const heel=Math.max(s.iwF,foot+.013);
+    const heel=Math.max(half,foot+.013);
     // A solid foot under the raked A-pillar also caps the open forward
     // end of the door card and the rounded end of the fascia.
     const shape=x=>[
@@ -166,6 +185,7 @@ export function cabinSeals(s, faces, car) {
   mesh.frustumCulled=false;
   const old=new THREE.Matrix4().makeScale(0,0,0),p=new THREE.Vector3();
   function update(){
+    if(!body)return;
     body.updateMatrix();
     if(old.equals(body.matrix))return;
     old.copy(body.matrix);
@@ -174,8 +194,8 @@ export function cabinSeals(s, faces, car) {
       xyz.setXYZ(i,p.x,p.y,p.z);
     }
     xyz.needsUpdate=true;
-    if(!g.attributes.normal)g.computeVertexNormals();
   }
   update();
+  g.computeVertexNormals();
   return {mesh,update};
 }

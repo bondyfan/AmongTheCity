@@ -3,6 +3,8 @@ import { PLAYER_SCALE } from './config.js';
 import { archetypeAt } from './people.js';
 import { venueActor } from './npc-impact.js';
 import { hash2 } from './landmarkskit.js';
+import { visitorWalk, sampleWalk } from './landmarks-tyn-walks.js';
+import { worldT } from './worldclock.js';
 
 // Small parties facing the clock, the church, or one another. Keep the
 // existing pedestrian traffic and leave the park, column and memorial clear.
@@ -22,11 +24,11 @@ const paths=[
 
 function visitors(){
   const plan=[];
-  for(const [x,z,n] of groups){
+  for(const [party,[x,z,n]] of groups.entries()){
     const phi=hash2(x,z)*6.28, radius=n===2?.55:.83;
     for(let i=0;i<n;i++) {
       const a=phi+i*2*Math.PI/n;
-      plan.push({x:x+radius*Math.sin(a),z:z+radius*Math.cos(a),a});
+      plan.push({x:x+radius*Math.sin(a),z:z+radius*Math.cos(a),a,walk:visitorWalk(party,i,n)});
     }
   }
   for(const [i,[x,z,u,v]] of paths.entries()){
@@ -40,12 +42,13 @@ function visitors(){
 export function squareVisitors(scene,world) {
   const bodies=[], plan=visitors();
   let time=0;
-  function add(i){
+  function add(i,now){
     const b=plan[i], seed=(i*1737157+3134351)>>>0;
     const c=makeCitizen({seed,archetype:archetypeAt(hash2(i,7)).key});
     c.group.scale.setScalar(PLAYER_SCALE);
     c.group.name='Návštěvník náměstí';
     scene.add(c.group);
+    if(b.walk)sampleWalk(b.walk,now,b);
     const y=world.heightAt(b.x-95620,b.z-6180,193.5);
     c.group.position.set(b.x-95620,y,b.z-6180);
     venueActor(scene,c,y,world,'old-square:'+seed);
@@ -55,11 +58,21 @@ export function squareVisitors(scene,world) {
     update(night,blend,dt){
       time+=dt;
       if(blend<.2)return;
-      for(let j=0;j<2 && bodies.length<plan.length;j++)add(bodies.length);
+      const now=worldT();
+      for(let j=0;j<2 && bodies.length<plan.length;j++)add(bodies.length,now);
       for(const actor of bodies){
         const {b,c}=actor;
         if(c.casualty.dead)continue;
-        if(b.l){
+        if(b.walk){
+          sampleWalk(b.walk,now,b);
+          const x=b.x-95620,z=b.z-6180;
+          actor.y=world.heightAt(x,z,actor.y+.38);
+          c.casualty.floor=actor.y;
+          c.group.position.set(x,actor.y,z);
+          c.group.rotation.y=b.yaw;
+          actor.step+=b.speed*dt*1.6;
+          c.walk(actor.step,b.speed/1.4,0,b.speed);
+        }else if(b.l){
           const t=b.phase+time*b.rate;
           const d=b.l*(.5+.5*Math.sin(t)), speed=b.l*.5*b.rate*Math.cos(t);
           const x=b.x+b.dx*d-95620,z=b.z+b.dz*d-6180;

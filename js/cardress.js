@@ -17,9 +17,11 @@
 // No brand marks are drawn here: a kind's badge is vehicles.js's (KIND.brand, badgeF, badgeR).
 
 import { rect, rrect } from './carbody.js';
+import { dressPicasso, picassoStyle } from './picasso.js';
 import { dressGolf, golfStyle } from './golf4.js';
 
 export const STYLE_NEW = {
+  picasso: picassoStyle,
   golf4: golfStyle,
   octavia: {
     wheel: 'five', sweepF: 0.177, sweepR: 0.08,
@@ -41,7 +43,7 @@ export const STYLE_NEW = {
   },
   roadster: {
     // Keep the low hood clear of the inner liner over the wide front tyres.
-    wheel: 'multi', sweepF: 0.20, sweepR: 0.05, fender: .059, ridge: .05, archGap: 0.03, crown: 0.02, sweepLenF: 0.75,
+    wheel: 'roadster', sweepF: 0.20, sweepR: 0.05, fender: .059, ridge: .05, archGap: 0.03, crown: 0.02, sweepLenF: 0.75,
     sts: [[-2.342, 0.15, 0.335, 0.70], [-2.25, 0.11, 0.42, 0.86], [-1.80, 0.10, 0.56, 0.955], [-1.445, .10, .665, .976],
       [-1.05, 0.10, 0.68, 0.99], [-0.60, 0.10, 0.73, 0.97], [0.50, 0.10, 0.80, 0.97],
       [1.40, 0.11, 0.90, 1.00], [1.95, 0.15, 0.93, 0.965], [2.17, 0.20, 0.925, 0.93], [2.212, 0.30, 0.89, 0.91]],
@@ -74,6 +76,7 @@ function octaviaFace(c, T) {
 }
 
 export const DRESS_NEW = {
+  picasso: dressPicasso,
   golf4: dressGolf,
   // Škoda Octavia IV liftback
   octavia(c, T) {
@@ -168,18 +171,24 @@ export const DRESS_NEW = {
     }
     // pop-down lamps: shut, they are two slits of light in the nose
     T.headlamp(c, 0.50, 0.90, 0.405, 0.428, 0.43, 0.458, { drl: 'top', proj: 1, drlT: 0.01 });
-    // splitter, a low central intake, a duct in each corner
-    c.d('front', [[-.741,.156],[.741,.156],[.788,.183],[-.788,.183]], M.gloss, { eps: 0.005, h: 0.05, hu: 0.1 });
-    c.d('front', [[-0.36, 0.19], [0.36, 0.19], [0.42, 0.275], [-0.42, 0.275]], M.dark, { eps: 0.004, h: 0.05, hu: 0.12 });
-    c.d('front', [[.552,.193],[.773,.221],[.766,.316],[.622,.313]], M.gloss, { mirror: true, eps:.012, h: 0.05, hu: 0.07 });
+    // The white wedge meets a single dark lower face. The narrow centre
+    // running light joins the two existing, independently damageable lenses.
+    // Keep the flat number plate clear of the curved nose.
+    c.d('front', rect(-.485,.17,.485,.381), M.gloss, {eps:.004, h:.037, hu:.039});
+    c.d('front', [[.465,.17],[.743,.17],[.783,.381],[.465,.381]],
+      M.gloss, {mirror:true, eps:.012, h:.037, hu:.039});
+    c.put(c.head,'front',rect(-.506,.377,.506,.386),null,{eps:.016, h:.04, hu:.046});
+    // Low splitter and two recessed side ducts
+    c.d('front', [[-.719,.156],[.719,.156],[.744,.183],[-.744,.183]], M.gloss, { eps: 0.005, h: 0.05, hu: 0.1 });
+    c.d('front', [[.552,.201],[.734,.221],[.74,.317],[.622,.313]], M.liner, { mirror: true, eps:.018, h: 0.05, hu: 0.07 });
     c.near(() => {
       // a spine down the bonnet
       c.d('top', [[-0.004, -2.0], [0.004, -2.0], [0.004, -1.0], [-0.004, -1.0]], M.gloss, { eps: 0.0025, h: 0.3, hu: 0.1 });   // (it stops short of the badge)
     });
     T.plinth(c, false, c.K.plateF, 0.50, 0.11);
-    // the side: an intake cut into the flank ahead of the rear wheel, a dark sill
-    c.d('side', [[0.34, 0.36], [0.86, 0.33], [0.92, 0.66], [0.58, 0.60]], M.gloss, { mirror: true, eps: 0.004, h: 0.08, hu: 0.1 });
-    c.band(c.detail, -0.98, 0.98, 0.115, 0.185, M.dark, { mirror: true, eps: 0.005, h: 0.08, hu: 0.3 });
+    // The dark rocker rises along the rear haunch, leaving the door flush.
+    c.d('side', [[-1.0,.114],[1.0,.114],[1.0,.319],[.42,.22],[-1.0,.185]],
+      M.dark, { mirror:true,eps:.007,h:.05,hu:.12 });
     // the tail: one bar of light from corner to corner
     c.put(c.indicator, 'rear', rect(.54, .747, .86, .79), null, { eps: .013, h: .05, hu: .1 });
     c.d('rear', rrect(-0.90, 0.735, 0.90, 0.80, 0.02, 2), M.ruby, { shotPart: 'tail', eps: 0.004, h: 0.05, hu: 0.1 });

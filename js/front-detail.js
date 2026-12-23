@@ -13,7 +13,8 @@ export const doors=p=>p.block?.entrances??(p.entrance?[p.entrance]:[]);
 
 function flowerBox(put,x,y,z,width,tone,cheap) {
   const box=tone===1 ? 0x7d4733 : tone===2 ? 0xc48157 : 0xb1a293;
-  put(x,y-.092,z,width,.182,.197,box);
+  const trough=put(x,y-.092,z,width,.182,.197,box);
+  if(trough) trough.trough=true;
   if(!cheap) put(x,y-.021,z,width+.04,.05,.22,0xd7b599);
   const c=tone%2 ? 0x527436 : 0x375d3c;
   put(x,y+.046,z,width*.95,.108,.216,c);
@@ -26,9 +27,11 @@ function localBoxes(a,y,ux,uz,sign,send) {
   const yaw=Math.atan2(-uz,ux);
   return (u,v,out,w,h,d,col,glass=false,uv)=>{
     if(w<.01 || d<.01 || h<.01) return;
-    send({x:a[0]+u*ux+sign*uz*out, y:y+v, z:a[1]+u*uz-sign*ux*out,
+    const item={x:a[0]+u*ux+sign*uz*out, y:y+v, z:a[1]+u*uz-sign*ux*out,
       hx:w*.5,hy:h*.5,hz:d*.5,yaw,col,k:1,kind:glass?'glass':'ext',pin:!glass,
-      screen:glass,uv},u);
+      screen:glass,uv};
+    send(item,u);
+    return item;
   };
 }
 

@@ -170,6 +170,51 @@ export function schoolHouse(F, i, w, depth, hex) {
       k.lathe(...pipe, [[.089, y], [.089, y + .075]], 8);
     }
   }
-  k.set(i ? 0x984f3b : 0x914932, K.tile);
+  k.set(i ? 0xbd6743 : 0xa65538, K.tile);
   F.roof(-w, w, -depth, -.38, 13.2, 19.2, { alongV: true, over: .13, gableHex: hex });
+  roofDetails(F, w, depth, i);
+}
+
+function roofDetails(F, w, depth, house) {
+  const k = F.k;
+  // Half-round ridge tiles. Divide at the individual joints so the caps
+  // catch raking light along the whole ridge, even behind the stepped gable.
+  const n = Math.round((depth-.38)/.43);
+  for (let j = 0; j < n; j++) {
+    const z = -depth + j*(depth-.38)/n;
+    k.set(hash2(j,house,14) < .5 ? 0xc36b45 : 0xac5631, K.tile);
+    for (const sign of [-1, 1]) {
+      const [nx,nz] = F.dir(sign,0), end = z + (depth-.38)/n;
+      k.quad(F.P(.17*sign,z,19.06),F.P(0,z,19.37),F.P(0,end,19.32),
+        F.P(.17*sign,end,19.06), nx, 1, nz);
+    }
+  }
+  for (const sign of [-1,1]) {
+    const u = sign * (w+.11);
+    k.set(0x65594d, K.metal);
+    F.box(u-.095,u+.095,-depth,-.4,12.86,13.07,null,true,true);
+    for (const z of [-4.3, -9.83]) {
+      const D = F.sub(sign*w*.68,z,0,sign*Math.PI/2);
+      const low = 15, top = 16.37;
+      k.set(0xb49b7c);
+      D.box(-.61,.61,-1.68,0,low,top,{ b:false, f:{ cols:1,
+        rows:[{y:.29,h:.83,w:.71,rev:.16,hex:0x263344,nx:2,ny:2,dark:true}] } },false);
+      k.set(0x695a4d, K.copper);
+      D.roof(-.68,.68,-1.61,.09,top,top+.51,{ alongV:true, over:.06, gableHex:0xe1caaa });
+      k.set(0x8e7962, K.metal);
+      D.box(-.68,.68,-.08,.12,low+.18,low+.27,null,true,true);
+    }
+  }
+  const C = F.sub(house ? -.83 : .87, house ? -6.32 : -11.84);
+  k.set(0xcbb299);
+  C.box(-.36,.36,-.56,.56,17.42,20.33,null,false);
+  k.set(0x634339,K.brick);
+  C.box(-.42,.42,-.64,.64,20.33,20.63,null,true,true);
+  for (const v of [-.29,.29]) {
+    const [x,z] = C.xz(0,v);
+    k.set(0x944c32,K.tile);
+    k.lathe(x,z,[[.23,20.63],[.18,20.97],[.21,21.06],[.16,21.06]],8);
+    k.set(0x2d211b,K.metal);
+    k.lathe(x,z,[[.16,21.06],[0,20.98]],8);
+  }
 }

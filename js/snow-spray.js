@@ -11,7 +11,8 @@ function powder() {
     const x = 2 * (k + .5) / size - 1, y = 2 * (j + .5) / size - 1;
     const r = x*x + y*y;
     const clumps = Math.sin(9*x+2*y) * Math.sin(11*y-4*x);
-    const f = Math.max(0, 1 - r * (1.12 + .38 * clumps));
+    const edge = 1 - THREE.MathUtils.smoothstep(r, .65, .95);
+    const f = edge * Math.max(0, 1 - r * (1.12 + .38 * clumps));
     const shade = Math.min(255, 195 + 102*y + 36*clumps + 34*Math.random());
     data[i++] = shade; data[i++] = shade; data[i++] = shade;
     data[i++] = f * (145 + Math.random() * 110);
@@ -29,7 +30,7 @@ export class SnowSpray {
     const quad = new THREE.PlaneGeometry();
     geometry.setIndex(quad.index);
     for (const [k,v] of Object.entries(quad.attributes)) geometry.setAttribute(k, v);
-    for (const [name,n] of [['centre',3], ['spread',2], ['color',4]]) {
+    for (const [name,n] of [['centre',3], ['spread',2], ['ground',3], ['color',4]]) {
       geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(LIMIT*n), n)
         .setUsage(THREE.DynamicDrawUsage));
     }
@@ -39,16 +40,37 @@ export class SnowSpray {
     const material = new THREE.MeshLambertMaterial({
       map: powder(), vertexColors: true, transparent: true, depthWrite: false,
     });
-    material.customProgramCacheKey = () => 'snow-spray-v1';
+    this.pose = new THREE.Vector4();
+    this.halfSize = new THREE.Vector2();
+    material.customProgramCacheKey = () => 'snow-spray-v2';
     material.onBeforeCompile = shader => {
       lampDirectPatch(shader);
-      shader.vertexShader = 'attribute vec3 centre; attribute vec2 spread;\n' + shader.vertexShader
+      shader.uniforms.uSprayPose = { value: this.pose };
+      shader.uniforms.uSprayHalfSize = { value: this.halfSize };
+      // Fade the intersecting part of each puff where the depth test would
+      // slice a straight line through it along a door or the ground.
+      shader.vertexShader = `
+        attribute vec3 centre, ground;
+        attribute vec2 spread;
+        uniform vec4 uSprayPose;
+        varying vec3 vContact;
+      ` + shader.vertexShader
         .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(0.,1.,0.);')
         .replace('#include <begin_vertex>', 'vec3 transformed = centre;')
         .replace('#include <project_vertex>', `
           vec4 mvPosition = modelViewMatrix * vec4(transformed, 1.);
-          mvPosition.xy += position.xy * spread;
+          vec2 offset = position.xy * spread;
+          mvPosition.xy += offset;
+          vec3 delta = vec3(offset, 0.) * mat3(viewMatrix);
+          vec2 rel = (centre.xz - uSprayPose.xy) + delta.xz;
+          vec2 right = uSprayPose.zw;
+          vContact.xy = vec2(dot(rel, right), dot(rel, vec2(-right.y, right.x)));
+          vContact.z = ground.x + delta.y - dot(ground.yz, delta.xz);
           gl_Position = projectionMatrix * mvPosition;`);
+      shader.fragmentShader = 'uniform vec2 uSprayHalfSize; varying vec3 vContact;\n' +
+        shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+          vec2 gap = abs(vContact.xy) - uSprayHalfSize;
+          diffuseColor.a *= smoothstep(0., .16, max(gap.x, gap.y)) * smoothstep(0., .085, vContact.z);`);
     };
     this.mesh = new THREE.Mesh(geometry, material);
     this.mesh.name = 'snow-spray';
@@ -80,6 +102,7 @@ export class SnowSpray {
       a.x = p.x + rightX * .09 - dx * f;
       a.z = p.z + rightZ * .09 - dz * f;
       a.floor = p.y + p.sx * (a.x-p.x) + p.sz * (a.z-p.z);
+      a.sx = p.sx; a.sz = p.sz;
       a.y = a.floor + .064;
       a.slope = a.vx * p.sx + a.vz * p.sz;
       a.mist = Math.random() < .5;
@@ -90,9 +113,13 @@ export class SnowSpray {
     }
   }
 
-  step(dt) {
+  step(dt, car) {
     const { geometry } = this.mesh;
-    const { centre, spread, color } = geometry.attributes;
+    const { centre, spread, ground, color } = geometry.attributes;
+    if (car) {
+      this.pose.set(car.x, car.z, Math.cos(car.heading), -Math.sin(car.heading));
+      this.halfSize.set(car.wid * .5, car.len * .5);
+    } else this.halfSize.set(-1, -1);
     for (let i = 0; i < this.n;) {
       const p = this.particles[i];
       p.age += dt;
@@ -105,6 +132,7 @@ export class SnowSpray {
       const size = p.size * (p.mist ? 1 + 2.4*t : 1);
       const alpha = p.opacity * (1-t) * (p.mist ? 1-t : 1);
       centre.setXYZ(i, p.x, p.y, p.z);
+      ground.setXYZ(i, p.y - p.floor, p.sx, p.sz);
       spread.setXY(i, size, size * (p.mist ? .78 : 1.14));
       const light = p.mist ? 1.68 : 2.4;
       color.setXYZW(i, light * .84, light * .91, light, alpha);
@@ -118,7 +146,7 @@ export class SnowSpray {
     }
     geometry.instanceCount = this.n;
     this.mesh.visible = this.n > 0;
-    if (this.n) centre.needsUpdate = spread.needsUpdate = color.needsUpdate = true;
+    if (this.n) centre.needsUpdate = spread.needsUpdate = ground.needsUpdate = color.needsUpdate = true;
   }
 
   dispose() {

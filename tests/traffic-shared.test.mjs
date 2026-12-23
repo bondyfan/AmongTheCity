@@ -28,7 +28,19 @@ import { register } from 'node:module';
 
 register(new URL('./three-alias.mjs', import.meta.url));
 
-const { Traffic } = await import('../js/traffic.js');
+const { Traffic, settlementFactor } = await import('../js/traffic.js');
+
+test('minor roads use only the nine surrounding chunks for settlement density', () => {
+  const city = { chunkIndex: new Map() };
+  const factor = () => settlementFactor(city, -1, 120);
+  assert.equal(factor(), .15);
+  city.chunkIndex.set('1,1', { buildings: Array(50) }); // two chunks to the east
+  city.chunkIndex.set('-2,0', { buildings: Array(6) });
+  city.chunkIndex.set('0,2', { buildings: Array(3) });
+  assert.equal(factor(), .35);
+  city.chunkIndex.set('-1,1', { buildings: Array(35) });
+  assert.equal(factor(), 1);
+});
 
 // ---------------------------------------------------------------------------
 // fixture: a grid town. Crossing ways repeat the EXACT coordinate, which is

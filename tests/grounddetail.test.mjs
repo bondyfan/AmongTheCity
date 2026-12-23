@@ -49,7 +49,9 @@ test('the photo material takes the detail, the relief and the switch', () => {
   assert.ok(sh.uniforms.uDetailAlb.value?.isDataArrayTexture);
   assert.ok(sh.uniforms.uDetailNrm.value?.isDataArrayTexture);
   // one program for every supertile, and a second call is a no-op
-  assert.equal(mat.customProgramCacheKey(), 'ortho-detail-v2');
+  assert.equal(mat.customProgramCacheKey(), 'ortho-detail-v4');
+  assert.ok(sh.uniforms.uRootDensity.value?.isDataTexture);
+  assert.match(sh.fragmentShader, /texture2D\(uRootDensity,/);
   const before = mat.onBeforeCompile;
   orthoDetail(mat);
   assert.equal(mat.onBeforeCompile, before);

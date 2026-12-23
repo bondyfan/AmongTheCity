@@ -131,7 +131,8 @@ const paper=cabinMaterial(new THREE.MeshStandardMaterial({vertexColors:true,roug
 const polymer=cabinMaterial(new THREE.MeshStandardMaterial({vertexColors:true,roughness:.72}));
 export function cabinMirror(s,wx,car) {
   const side=Math.sign(wx), yaw=side*.28, c=Math.cos(yaw), sn=Math.sin(yaw);
-  const x=side*.113, y=s.eyeY+.102;
+  const roadster=s.kind==='roadster';
+  const x=side*(roadster ? .075 : .113), y=s.eyeY+(roadster ? .052 : .102);
   const glassZ=h=>s.cowlZ+(h-s.scrY)*(s.hdrZ-s.cowlZ)/(s.roofY-s.scrY);
   const z=glassZ(y+.026)+.046;
   const local=(u,v,d)=>new THREE.Vector3(x+c*u+sn*d,y+v,z-sn*u+c*d);
@@ -155,6 +156,10 @@ export function cabinMirror(s,wx,car) {
     texCoords.push(.5+u/.166,.5+v/.078);
   }
   const glass=lens({vertices,side:0,texCoords},car);
+  if(roadster) {
+    mesh.add(glass.mesh);
+    return { mesh, glass, dispose(){ mesh.removeFromParent(); mesh.geometry.dispose(); } };
+  }
   const pine=new THREE.Mesh(pineCard(),paper);
   pine.name='Hanging pine';
   pine.position.copy(local(0,-.029,0));

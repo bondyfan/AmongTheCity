@@ -20,6 +20,7 @@ import * as THREE from 'three';
 import { sharedGLSL, updateWater, waterUniforms } from '../water/surface.js';
 import { dataUrl, region } from '../regions.js';
 import { unpackBytes } from '../mapcodec.js';
+import { marineLight } from './air.js';
 
 const SIZE = 60000;          // m across: past the camera's far plane in every direction
 const SNAP = 4, CELLS = 82; // 160 m of detail plus one outer row on each side
@@ -42,6 +43,7 @@ export class Sea {
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
       vertexShader: SEA_VERT, fragmentShader: SEA_FRAG,
     });
+    if (region().id === 'mahe') mat.onBeforeCompile = marineLight;
     // A world-aligned 4 m grid out to 160 m. The outermost row covers
     // the rest of the ocean, where geometry has already faded to flat.
     const width = CELLS * SNAP;

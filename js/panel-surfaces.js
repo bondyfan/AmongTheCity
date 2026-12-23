@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { interiorFinish } from './interior-finishes.js';
 
 // Shared unit meshes. Round only soft edges and keep their original bounds.
 function cushion() {
@@ -21,12 +22,24 @@ export const shapes = {
   fabric: cushion(),
   round: new THREE.CylinderGeometry(0.5, 0.5, 1, 16),
   leaf: new THREE.SphereGeometry(0.5, 9, 6),
+  bar: new THREE.CylinderGeometry(0.5, 0.5, 1, 16).rotateZ(Math.PI / 2),
+  spindle: new THREE.CylinderGeometry(0.5, 0.5, 1, 16).rotateX(Math.PI / 2),
+  plastic: cushion(),
 };
 
 const surfaces = {};
 export function surface(key) {
   if (surfaces[key]) return surfaces[key];
   if (typeof document === 'undefined') return;
+  const finish = interiorFinish(key);
+  if (finish) return finish;
+  if (key === 'bar' || key === 'spindle' || key === 'plastic') {
+    const soft = key === 'plastic';
+    return surfaces[key] = new THREE.MeshPhongMaterial({
+      specular: soft ? 0x484338 : 0xd4c9ad, shininess: soft ? 31 : 58,
+      emissive: soft ? 0x0c0a08 : 0x241e18,
+    });
+  }
   let seed = 43;
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
   const canvas = document.createElement('canvas');
@@ -36,7 +49,17 @@ export function surface(key) {
     g.fillStyle = colour;
     g.fillRect(x, y, w, h);
   };
-  if (key === 'contact') {
+  if (key === 'bounce') {
+    const glow = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+    glow.addColorStop(0, '#ffffff28');
+    glow.addColorStop(.52, '#ffffff12');
+    glow.addColorStop(1, '#ffffff00');
+    fill(glow);
+    return surfaces[key] = new THREE.MeshBasicMaterial({
+      map: new THREE.CanvasTexture(canvas), transparent: true, depthWrite: false,
+      blending: THREE.AdditiveBlending, opacity: .43,
+    });
+  } else if (key === 'contact') {
     for (let i = 0; i < 22; i++) fill('#ffffff09', i, i, 256 - 2 * i, 256 - 2 * i);
   } else if (key === 'steel' || key === 'satin') {
     const grad = g.createLinearGradient(0, 0, 253, key === 'steel' ? 45 : 147);

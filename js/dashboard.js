@@ -5,6 +5,7 @@ import { wheelParts, roundBox } from './cabinkit.js';
 import { Soup } from './carbody.js';
 import { panelGeometry } from './instruments.js';
 import { classicCabin } from './classic-gauges.js';
+import { roadsterDoor, roadsterDash, roadsterYoke } from './roadster-cabin.js';
 import { classicDashboard } from './classic-dashboard.js';
 
 import { finish, dashboardMaterial, WOOD, BACKLIT } from './dashboard-finish.js';
@@ -21,12 +22,13 @@ function material(colour){
   return plain.get(colour);
 }
 
-function kit() {
-  const soup = new Soup(true),uv=[];
+function kit(soup = new Soup(true), uv = [], frame = null) {
   function put(g, colour, x = 0, y = 0, z = 0, tilt = 0) {
     if (tilt) g.rotateX(-tilt);
     const mat=material(colour);
-    soup.add(g.translate(x,y,z), mat);
+    g.translate(x,y,z);
+    if (frame) g.applyMatrix4(frame);
+    soup.add(g, mat);
     if(colour===grip) uv.push(...g.attributes.uv.array);
     else for(let i=0;i<g.attributes.position.count;i++) uv.push(mat.pattern,0);
   }
@@ -38,7 +40,7 @@ function kit() {
     geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
     return geo;
   }
-  return { put, block, build };
+  return { put, block, build, inFrame: matrix => kit(soup, uv, matrix) };
 }
 
 // Parent to the door cards, so the extra trim disappears with the closed
@@ -49,6 +51,10 @@ export function fitDoorTrim(root,s) {
   root.userData.doorCards.forEach((card,i)=>{
     if(!card)return;
     let geometry=doorTrim.get(card.geometry);
+    if(!geometry && s.kind==='roadster'){
+      geometry=roadsterDoor(s,i ? 1 : -1,kit());
+      doorTrim.set(card.geometry,geometry);
+    }
     if(!geometry){
       const side=i ? 1 : -1;
       const {block,build}=kit();
@@ -84,8 +90,9 @@ export function fitDoorTrim(root,s) {
   return fitted;
 }
 
-function steering(s, type) {
-  const { put, block, build } = kit();
+function steering(s, type, fixedHub = null) {
+  const rotating = kit();
+  const { put, block } = fixedHub ?? rotating;
   const r = s.wheelR;
   const wheel = wheelParts(type, r);
   // Opposite points on the leather give the grip path, including the
@@ -96,10 +103,16 @@ function steering(s, type) {
   for (let i=0; i<tubularSegments; i++) {
     path.push((p.getX(i)+p.getX(i+opposite))/2, (p.getY(i)+p.getY(i+opposite))/2);
   }
-  for (const geo of wheel.rim) put(geo, geo===torus ? grip : leather);
+  for (const geo of wheel.rim) rotating.put(geo, geo===torus ? grip : leather);
+  if (fixedHub) {
+    for (const angle of [-.9, Math.PI+.9]) {
+      const strip = new THREE.BoxGeometry(r*.30,.005,.003).translate(r*.71,0,.012);
+      rotating.put(strip.rotateZ(angle),satin);
+    }
+  }
   for (const geo of wheel.pad) put(geo, leather);
-  const sports = s.kind === 'bmw' || s.kind === 'roadster';
-  const tesla = s.kind === 'tesla' || s.kind === 'roadster';
+  const sports = s.kind === 'bmw';
+  const tesla = s.kind === 'tesla';
   // Raised horn pad, a recessed badge surround and its satin return.
   const padZ=type===2 ? .028 : .0255;
   put(new THREE.CircleGeometry(.033,40),gloss,0,0,padZ);
@@ -143,20 +156,24 @@ function steering(s, type) {
       put(spoke.rotateZ(side*.12), satin);
     }
   }
-  const geometry = build();
+  const geometry = rotating.build();
   geometry.userData.grip = { path, tube, type };
   return geometry;
 }
 
 export function buildDashboard(s, type, wx) {
   const parts = kit(), panels = [];
+  if (s.kind==='roadster') {
+    const panel=roadsterDash(s,wx,parts);
+    return { fascia:parts.build(), instruments:panelGeometry([panel]), steering:roadsterYoke(kit(),s.wheelR,type), wx };
+  }
   if (classicCabin(s.kind)) {
     const fascia = classicDashboard(s,wx,parts,panels);
     return { fascia, instruments: panelGeometry(panels), steering: steering(s,type), wx };
   }
   const { put, block, build } = parts;
   const { kind, beltY:y, dashZ:z, cowlZ, iwF:w } = s;
-  const electric = kind === 'tesla' || kind === 'roadster', sport = kind === 'bmw';
+  const electric = kind === 'tesla', sport = kind === 'bmw';
   const luxury = kind === 'mercedes';
   const accent=lit(luxury ? 0x90adff : sport ? 0xef5526 : electric ? 0xd7e9f4 : 0x63c7b5);
   const inlay=luxury||kind==='tesla' ? finish(luxury ? 0x745144 : 0xb58d66,.4,0,WOOD)
@@ -219,7 +236,13 @@ export function buildDashboard(s, type, wx) {
     block(gloss,pw+.019,ph+.021,.018,...loc(.011),.008,tilt);
     panels.push({x,y:cy,z:cz,w:pw,h:ph,tilt,centre});
   }
-  if (!electric) {
+  if (kind === 'picasso') {
+    // Recessed digital strip high in the centre of the scuttle, above the radio.
+    const centreZ = z - .133;
+    block(leather,.539,.138,.169,0,y+.056,centreZ-.076,.026);
+    block(rubber,.522,.012,.188,0,y+.122,centreZ-.058,.006);
+    panel(0,y+.061,centreZ+.018,.469,.097,.186,false);
+  } else if (!electric) {
     const width = Math.min(.302, (w-Math.abs(wx)-.022)*2);
     panel(wx,y-.054,z+.069,width,.135,.29,false);
     // Deep, radiused binnacle; keep its forward lip above the dial faces.
@@ -283,5 +306,10 @@ export function buildDashboard(s, type, wx) {
     put(new THREE.CylinderGeometry(.052,.055,.01,24),rubber,0,floor+.034,z+d);
     put(new THREE.TorusGeometry(.051,.003,6,32),satin,0,floor+.039,z+d,Math.PI/2);
   }
-  return { fascia: build(), instruments: panelGeometry(panels), steering: steering(s,type), wx };
+  // Bake the stationary horn and controls into the fascia in column coordinates.
+  const hub = kind === 'picasso'
+    ? parts.inFrame(new THREE.Matrix4().makeRotationX(-s.rake).setPosition(wx,s.wheelY,s.wheelZ))
+    : null;
+  const wheel = steering(s,type,hub);
+  return { fascia: build(), instruments: panelGeometry(panels), steering: wheel, fixedHub: !!hub, wx };
 }

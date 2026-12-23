@@ -454,7 +454,9 @@ export function createFlight(o) {
     frameCamera(camera, dt, drag) {
       if (cabin.busy && !cabin.seated) return cam.movingSeat(camera,plane.group,cabin.transition);
       if (!cabin.seated && !board.walking) return false;
-      return board.frame(camera,dt,drag,ground);
+      const shot = board.frame(camera,dt,drag,ground);
+      if (shot) world.islandFlightView?.(camera.position);
+      return shot;
     },
     posePlayer(dt,input) { return board.pose(dt,input,cabin); },
     hooks: {

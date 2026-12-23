@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { cabinMaterial } from '../cabin-light.js';
 import { handGeometry, sleeveGeometry, WRIST } from './anatomy.js';
+import { markPistol } from './pistol-focus.js';
 
 const to = new THREE.Vector3(),
   elbow = new THREE.Vector3(),
@@ -53,11 +54,11 @@ export function makeArms(root) {
     sleeve = sleeveGeometry(true);
   const skin = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.74 });
   const cloth = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94 });
-  // A small ambient floor keeps the silhouette legible in unlit rooms.
-  cabinMaterial(skin);
-  cabinMaterial(cloth);
-  skin.emissiveIntensity = 0.08;
-  cloth.emissiveIntensity = 0.06;
+  const holding = { value: false };
+  for (const mat of [skin, cloth]) {
+    mat.onBeforeCompile = shader => markPistol(shader, holding);
+    cabinMaterial(mat);
+  }
   const arms = [-1, 1].map((side) => {
     const hand = new THREE.Mesh(palm, skin),
       fore = new THREE.Mesh(cuff, cloth),
@@ -69,7 +70,12 @@ export function makeArms(root) {
   let body;
   return {
     arms,
-    dress(cit) {
+    dress(cit, pistol = false) {
+      holding.value = pistol;
+      // The ambient floor for the dashboard would wash out the grip under
+      // street lamps. Only reduce it while the pistol is in these hands.
+      skin.emissiveIntensity = pistol ? .012 : .08;
+      cloth.emissiveIntensity = pistol ? .008 : .06;
       if (body === cit) return;
       body = cit;
       const meta = cit.avatar?.meta,

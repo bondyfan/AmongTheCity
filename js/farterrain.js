@@ -26,8 +26,11 @@
 // past DROP_R. Nothing here depends on time, randomness or arrival order.
 
 import * as THREE from 'three';
+import { GRASS_SEASON } from './grass-colour.js';
+import { WEATHER } from './weather-material.js';
 import { wmsUrl } from './ortho.js';
 import { region } from './regions.js';
+import { marineLight } from './mahe/air.js';
 
 const STEP = region().id === 'mahe' ? 40 : 80;              // m between patch vertices
 const SINK = 2.0;             // m under the pooled minimum (heightAt is smooth between samples)
@@ -169,13 +172,27 @@ export class FarTerrain {
       // Keep that conservative floor inside the streamed window. Return
       // to the actual survey outside it, only once the fine ground is gone.
       mat.onBeforeCompile = shader => {
-        shader.uniforms.uRidgeEdge = THREE.UniformsLib.fog.atcEdge;
+        shader.uniforms.uRidgeEdge = this.terrain.islandEdge ?? THREE.UniformsLib.fog.atcEdge;
+        marineLight(shader);
         shader.vertexShader = 'attribute float aSurvey; uniform vec4 uRidgeEdge;\n' +
           shader.vertexShader.replace('#include <begin_vertex>', `
             #include <begin_vertex>
             vec2 q=abs(modelMatrix[3].xz+position.xz-uRidgeEdge.xy);
             float weight=smoothstep(uRidgeEdge.w+40.,uRidgeEdge.w+155.,max(q.x,q.y));
             transformed.y=mix(transformed.y,aSurvey,weight);
+          `);
+      };
+    }
+    if (region().czech && !this.terrain.farCover) {
+      // Only vegetation in the already sampled aerial colour changes hue.
+      mat.onBeforeCompile = shader => {
+        shader.uniforms.uWeather = WEATHER;
+        shader.fragmentShader = GRASS_SEASON + '\nuniform vec4 uWeather;\n' +
+          shader.fragmentShader.replace('#include <map_fragment>', `
+            #include <map_fragment>
+            float lawn = greenCover(diffuseColor.rgb);
+            diffuseColor.rgb *= mix(vec3(1.),grassSeason(uWeather),lawn);
+            diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.76,.80,.85),lawn*uWeather.x);
           `);
       };
     }

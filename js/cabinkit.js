@@ -51,7 +51,7 @@ export function cabinVariant(kind, hex) {
   if (kind === 'bmw' || kind === 'roadster') wheel = 1;
   if (kind === 'tesla') wheel = 0;
   if (kind === 'mercedes') wheel = 2;
-  if (kind === 'golf4') wheel = 2;
+  if (kind === 'golf4' || kind === 'picasso') wheel = 2;
   if ((kind === 'van' || kind === 'truck' || kind === 'bus') && wheel === 1) wheel = 2;
   return { wheel, seat: (h >>> 4) % SEATS.length };
 }

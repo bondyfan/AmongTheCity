@@ -6,9 +6,11 @@
 
 import { buildLandmarks, settleLandmarks } from './landmarks.js';
 import { buildBoulders, settleBoulders } from './boulders.js';
+import { islandTerrain } from './flight-terrain.js';
 
 export async function initIsland({ scene, world }) {
   const terrain = world?.terrain;
+  const resetFlightView = islandTerrain(world);
   let marks = null, rocks = null, t = 0, loads = -1;
   [marks, rocks] = await Promise.all([
     buildLandmarks(scene, terrain).catch((e) => { console.warn('[mahe] landmarks', e); return null; }),
@@ -16,6 +18,7 @@ export async function initIsland({ scene, world }) {
   ]);
   return {
     update(dt) {
+      resetFlightView();
       t += dt;
       if (t < 1) return;
       t = 0;

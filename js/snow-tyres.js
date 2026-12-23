@@ -33,7 +33,7 @@ export class SnowTyres {
       return 0;
     }
     this.ruts.age(dt);
-    this.spray.step(dt);
+    this.spray.step(dt, car);
     if (!car || car.air > 0 || !(dt > 0)) {
       this.mask = 0;
       this.car = null;

@@ -227,7 +227,7 @@ export class FootCombat {
     // tracer use the first-person barrel, and only on this side of cover.
     const local = this.viewMuzzle?.();
     const start = local && local.distanceTo(o)<(hit?.distance ?? Infinity) ? local : muzzle;
-    if (!gun.rocket) this.fx.fire(start,end,gun.key!==2,player.heading,a.scoped);
+    if (!gun.rocket) this.fx.fire(start,end,gun.key!==2,player.heading,a.scoped,start===local && gun.key===2);
     this.world.interiors?.palac?.visitors?.panic(o);
     const human=!!primary, peer=human && this.pvp && hit.source===this.pvp;
     for(const {path:p,hits} of people.values()) {

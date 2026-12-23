@@ -1,21 +1,6 @@
-// ---- grass you can stand in ----------------------------------------------
-// A texture of grass is convincing until you stand on it, at which point it is
-// a green floor. What makes a lawn read as a lawn is thickness: blades catching
-// the light at different angles, a soft edge against the kerb, and movement.
-//
-// TWO LAYERS, because one cannot be both. Real grass is overwhelmingly made of
-// short blades — a lawn is a carpet, not a field of clumps — but a carpet fine
-// enough to look right underfoot cannot be afforded out to the horizon. So:
-//
-//   TURF   5 blades at 45 % of the mask's height, one every 24 cm, out to 22 m.
-//   TUFTS  7 blades at full height,               one every 55 cm, out to 52 m.
-//
-// The turf's blades SPLAY (lean 0.34 against the tufts' own): a wider tuft
-// covers more ground per instance than a denser grid of narrow ones does, and
-// instances are the thing that costs.
-//
-// Near the camera both are present and the turf fills the gaps between the
-// clumps; past 22 m the turf is under a pixel anyway and only the tufts remain.
+// Grass in two instanced draws. A shared cutout atlas carries most of
+// the blades, with true free tips and denser coverage underfoot. Beyond
+// both rings the same grass and meadow ground layers take over.
 //
 // WHERE IT GROWS is not asked per blade any more. grassmask.js rasterises each
 // chunk once into a byte of grass height per square metre, so the inner loop
@@ -33,9 +18,13 @@
 // grass in the same places and it does not crawl when the ring is rebuilt.
 
 import * as THREE from '../libs/three.module.js';
-import { LAYER_Y } from './config.js';
+import { grassAtlas, grassGeometry } from './grass-blades.js';
+import { publishRoots } from './grass-bed.js';
+import { CHUNK, LAYER_Y } from './config.js';
 import { vergeHeights } from './vergegrass.js';
-import { climate } from './climate.js';
+import { WEATHER } from './weather-material.js';
+import { GRASS_SEASON } from './grass-colour.js';
+import { GrassAccess } from './grass-access.js';
 import { GrassMask, WOOD_GRASS } from './grassmask.js';
 import { region } from './regions.js';
 // the lowest ground grass grows on: anywhere in Czechia, above the beach on an island
@@ -69,12 +58,7 @@ const REBUILD_AT = 12;      // m of travel before the ring is rebuilt
 const RESERVE_AT = 4;       // activate the outer margin before a single blade can become visible
 const BUDGET_MS = 1.2;      // per frame, shared by the mask and the fill
 const LEAD_T = 0.55;        // s of travel the ring centre is placed ahead
-const LEAD_MAX = 16;        // …never more than this, or a jet flings it away
-
-// The gradient up a single blade: dark at the root where no light reaches,
-// lighter and warmer at the tip. Most of what makes a tuft read as round.
-const ROOT = new THREE.Color(0x536939);
-const TIP = new THREE.Color(0x92a45c);
+const LEAD_MAX = 12;        // …never more than this, or a jet flings it away
 
 // `hMul` scales the height the MASK gives, which is the real height of the
 // grass there. Two layers of the same grass, not two kinds of it.
@@ -85,66 +69,44 @@ const TIP = new THREE.Color(0x92a45c);
 // A short blade is subpixel at the far edge. Put that vertex budget
 // into the first metres instead. Keep a margin beyond each continuous fade.
 const LAYERS = [
-  // turf is the filler BETWEEN the tufts, and the near ground is where its
-  // density actually shows — so it thins out more gently than the tufts do.
-  { name: 'turf', blades: 5, radius: 40, spacing: 0.38, hMul: 0.48, width: 0.017, lean: 0.36,
-    fade0: 16, fade1: 26 },
-  { name: 'tuft', blades: 6, radius: 102, spacing: 1.06, hMul: 1.00, width: 0.031, lean: 0.36,
-    fade0: 60, fade1: 84 },
+  { name:'turf', radius:40, spacing:.34, hMul:.96, fade0:16, fade1:29 },
+  { name:'tuft', radius:151, spacing:1.58, hMul:1.04, fade0:88, fade1:132 },
 ];
-
-/** One tuft at the origin, one unit tall: tapered strips, splayed and twisted. */
-function tuftGeometry(blades, halfWidth, lean) {
-  const pos = [], col = [], hgt = [], indices = [];
-  const c = new THREE.Color();
-  for (let b = 0; b < blades; b++) {
-    const a = (b / blades) * Math.PI * 2 + b * 0.73;
-    const L = lean * (0.55 + (b % 3) * 0.3);
-    const dx = Math.cos(a), dz = Math.sin(a);
-    const rx = -dz * halfWidth, rz = dx * halfWidth;
-    const mx = dx * L * 0.45, mz = dz * L * 0.45;
-    const tx = dx * L, tz = dz * L;
-    // Five transformed vertices per blade. Both joints share normals.
-    const j = hgt.length;
-    indices.push(j, j+1, j+2, j, j+2, j+3, j+3, j+2, j+4);
-    const P = [
-      [-rx, 0, -rz], [rx, 0, rz], [mx + rx * .45, .55, mz + rz * .45],
-      [mx - rx * .45, .55, mz - rz * .45], [tx, 1, tz],
-    ];
-    for (const [x, y, z] of P) {
-      pos.push(x, y, z);
-      hgt.push(y);
-      c.copy(ROOT).lerp(TIP, y * y);
-      col.push(c.r, c.g, c.b);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  // How far up the blade a vertex is — the wind bends by the square of it, so
-  // the root stays put and the tip does the moving, which is what a blade does.
-  g.setAttribute('up01', new THREE.Float32BufferAttribute(hgt, 1));
-  g.setIndex(indices);
-  g.computeVertexNormals();
-  return g;
-}
 
 function grassMaterial(fade0, fade1) {
   const mat = new THREE.MeshLambertMaterial({
     vertexColors: true,
+    alphaTest: .32,
     side: THREE.DoubleSide,   // a blade is one-sided geometry seen from anywhere
   });
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWeather = WEATHER;
     shader.uniforms.uTime = { value: 0 };
-    shader.uniforms.uEye = { value: new THREE.Vector2() };
     shader.uniforms.uFade = { value: new THREE.Vector2(fade0, fade1) };
     mat.userData.shader = shader;
+    shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_begin>',`
+      #include <normal_fragment_begin>
+      normal *= faceDirection;
+    `).replace('#include <lights_fragment_end>',`
+      #include <lights_fragment_end>
+      // Diffuse sky light also comes through the translucent leaf.
+      reflectedLight.indirectDiffuse *= 1.48;
+    `);
     shader.vertexShader = shader.vertexShader
+      .replace('#include <uv_vertex>',`
+        #include <uv_vertex>
+        float tall = step(.265,instanceMatrix[1].y);
+        float cell = mod(floor(instanceColor.r*83.) + floor(uv.x)*3.,4.) + tall*4.;
+        vMapUv = (vec2(mod(cell,4.),floor(cell/4.)) + fract(uv))/vec2(4.,2.);
+      `)
       .replace('#include <common>', `#include <common>
+        ${GRASS_SEASON}
+        uniform vec4 uWeather;
         uniform float uTime;
-        uniform vec2 uEye;
         uniform vec2 uFade;
         attribute float up01;`)
+      .replace('#include <color_vertex>', `#include <color_vertex>
+        vColor.rgb *= grassSeason(uWeather) * (1.-.16*uWeather.y);`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         {
           // Two waves crossing at an angle, so the field ripples rather than
@@ -157,15 +119,25 @@ function grassMaterial(fade0, fade1) {
           float k = up01 * up01;
           float a = sin(uTime * 1.7 + wp.x * 0.21 + wp.z * 0.13);
           float b = sin(uTime * 1.1 + wp.x * 0.07 - wp.z * 0.19);
-          transformed.x += k * (a * 0.17 + b * 0.09);
-          transformed.z += k * (b * 0.17 - a * 0.07);
+          transformed.x += k * (a * 0.066 + b * 0.033);
+          transformed.z += k * (b * 0.055 - a * 0.023);
           // …and the blade GROWS OUT OF THE GROUND with distance. The scale is
           // about the local origin, which is the root, so a far blade is not a
           // faded ghost lying on the grass — it is a shorter blade, exactly
           // what a blade looks like before it has grown. At zero the triangle
           // is degenerate and never reaches the rasteriser, which is what pays
           // for building the ring wider than it draws.
-          transformed *= 1.0 - smoothstep(uFade.x, uFade.y, distance(wp.xz, uEye));
+          float dist = distance(wp,cameraPosition);
+          // A short, distant lawn needs narrower clumps. Stretching a
+          // 13 cm tuft across two metres draws bars over the adjacent path.
+          float coarse = step(50.,uFade.y);
+          float detail = coarse*smoothstep(12.,38.,dist);
+          float meadow = smoothstep(.16,.42,instanceMatrix[1].y);
+          transformed.xz *= mix(1.,mix(.68+.24*detail,1.+.78*detail,meadow),coarse);
+          transformed.y *= 1.+.20*detail;
+          float fade = 1.0 - smoothstep(uFade.x, uFade.y, dist);
+          transformed.y *= fade;
+          transformed.xz *= smoothstep(0.,.28,fade);
         }`);
   };
   return mat;
@@ -184,10 +156,17 @@ export class Grass {
   constructor(scene, world, city) {
     this.scene = scene;
     this.world = world;
-    this.mask = new GrassMask(city, world?.ground ?? null, world?.terrain ?? null);
+    this.mask = new GrassMask(city, world?.ground, world?.terrain, world?.built);
     this.enabled = true;
+    this.access = region().czech ? new GrassAccess() : null;
+    // The rendered ground depends on the height tile as well as streets.
+    world?.terrain?.onTileLoaded?.(t => this.invalidate(t));
+    this.status = { enabled:true, ready:false, x:null, z:null, turf:0, tuft:0 };
+    if (scene.userData) scene.userData.grass = this.status;
     this._vergeSampleAt = null;
     this._at = null;                // where the ring on screen was built
+    this._edge = { distance: Infinity, nx: 0, nz: 0, dynamic: false, floor: NaN, detail:false };
+    this._epoch = 0;
     this._needRefill = false;       // a fill hit ground the mask did not have yet
     // one material per layer: they fade over different distances, and the
     // fade lives in the shader
@@ -197,11 +176,16 @@ export class Grass {
       // life of the session, and the InstancedMesh is sized to the same
       // number so it never has to be disposed and rebuilt either.
       const cap = Math.ceil((Math.PI * L.radius * L.radius) / (L.spacing * L.spacing)) + 64;
+      const cells = (Math.ceil(2 * L.radius / L.spacing) + 3) ** 2;
       return {
         ...L,
+        // World cells index the current and upcoming instance buffers.
+        // Zero = unknown or kerb (resample), -1 = bare, positive = slot+1.
+        previous: new Int32Array(cells), next: new Int32Array(cells),
         verge: L.name === 'turf' && region().czech
-          ? new Float32Array((Math.ceil(2 * L.radius / L.spacing) + 3) ** 2) : null,
-        geo: tuftGeometry(L.blades, L.width, L.lean),
+          ? new Float32Array(cells) : null,
+        paving: L.name === 'turf' && region().czech ? new Uint8Array(cells) : null,
+        geo: grassGeometry(L.name==='turf'),
         mat: grassMaterial(L.fade0, L.fade1),
         mesh: null,
         cap,
@@ -210,7 +194,6 @@ export class Grass {
         pending: null,
       };
     });
-    this._eye = new THREE.Vector2();
     this._px = null; this._pz = null;   // last eye position, for the velocity
     this._vx = 0; this._vz = 0;         // …eased, so a hitch cannot fling the ring
     this._m = new THREE.Matrix4();
@@ -221,7 +204,15 @@ export class Grass {
   }
 
   setEnabled(on) {
-    this.enabled = !!on;
+    if (this.enabled === !!on) return;
+    this.status.ready = false;
+    this.status.enabled = this.enabled = !!on;
+    if (!on) publishRoots(null);
+    this._px = this._pz = null;
+    this._vx = this._vz = 0;
+    this.mask.resetQueue();
+    this.mask.yards?.seen.clear();
+    this.status.turf = this.status.tuft = 0;
     for (const L of this.layers) if (!on) { this._drop(L); L.pending = null; }
     this._at = null;                // either way, the next update starts fresh
   }
@@ -231,6 +222,7 @@ export class Grass {
   setLocalPaving(contains) {
     if (this.localPaving === contains) return;
     this.localPaving = contains;
+    this.status.ready = false;
     this._needRefill = true;
   }
 
@@ -239,7 +231,17 @@ export class Grass {
    * only inside that tile. Passing the tile through means a wood arriving
    * 4 km away no longer blanks the lawn you are standing on.
    */
-  invalidate(t) { this.mask.clearTile(t?.tx, t?.tz, this.world?.terrain?.tile ?? this._tile); this._at = null; }
+  invalidate(t) {
+    this.mask.clearTile(t?.tx, t?.tz, this.world?.terrain?.tile);
+    // A long feature can reach outside its owner's tile.
+    if (t?.cells?.has) for (const key of this.mask.masks.keys()) {
+      if (t.cells.has(key)) this.mask.masks.delete(key);
+    }
+    this.status.ready = false;
+    this._epoch++;
+    if (this.layers.some(L => L.pending)) this._needRefill = true;
+    this._at = null;
+  }
 
   _drop(L) {
     if (!L.mesh) return;
@@ -248,43 +250,48 @@ export class Grass {
     L.mesh = null;   // …but NOT L.cap: it is the layer's fixed size, and the
   }                  // scratch buffers are cut to it for the whole session
 
+  // Once high above the ground the texture has taken over. Stop submitting
+  // both rings and skip mask work while the aircraft crosses empty cells.
+  follow(eye, dt) {
+    if (!this.enabled) return;
+    const high = eye.y - this.world.terrain.heightAt(eye.x, eye.z) > 140;
+    if (high !== this._high) {
+      this._high = high;
+      for (const L of this.layers) if (L.mesh) L.mesh.visible = !high;
+    }
+    if (high) this.status.ready = false;
+    else this.update(eye.x, eye.z, dt);
+  }
+
   /** Called every frame with the eye's ground position. */
   update(x, z, dt) {
     if (!this.enabled) return;
     // Where the eye is NOW — the fade is measured from here every frame, which
     // is the whole reason nothing pops any more.
-    this._eye.set(x, z);
     for (const L of this.layers) {
       const sh = L.mat.userData.shader;
       if (!sh) continue;
       sh.uniforms.uTime.value += dt;
-      sh.uniforms.uEye.value.copy(this._eye);
     }
     // Velocity, eased. A build hitch or a teleport must not throw the ring
     // centre across the map, so the step is clamped and the ease is slow
     // enough that only sustained travel moves it.
-    if (dt > 0 && this._px !== null) {
+    if (this._px !== null && (x-this._px)**2 + (z-this._pz)**2 > 24**2) {
+      // A teleport has no approach velocity. Drop unfinished work at the
+      // previous location before it can postpone the new foreground.
+      this.mask.resetQueue();
+      for (const L of this.layers) L.pending = null;
+      this._at = null;
+      this._vx = this._vz = 0;
+      this._needRefill = false;
+    } else if (dt > 0 && this._px !== null) {
       const k = Math.min(1, dt * 1.5);
       this._vx += ((x - this._px) / dt - this._vx) * k;
       this._vz += ((z - this._pz) / dt - this._vz) * k;
     }
     this._px = x; this._pz = z;
 
-    // The mask shares the budget: it is the input to the fill, so a frame that
-    // spends the lot on rasterising is a frame the fill had nothing to do in.
-    this.mask.step(BUDGET_MS);
-    // A fill that ran over ground the mask had not rasterised yet published a
-    // ring with 120 m square holes in it. It used to ask for a redo by setting
-    // `_at = null` — and the fill completing in the SAME update then wrote
-    // `_at` straight back, cancelling it, so the holes survived until the
-    // player had driven another whole REBUILD_AT and then snapped in as
-    // blocks. The request is a flag of its own now, and it is honoured once
-    // the mask has nothing left queued — which is also what stops it from
-    // spinning: each retry can only be triggered by a queue that has drained.
-    if (this._autumn !== climate.autumn) {
-      this._autumn = climate.autumn;
-      this._needRefill = true;
-    }
+    if (this.access?.update(this.world,x,z) || this.mask.yards?.changed()) this._needRefill = true;
     const revision = this.world?.gardens?.revision;
     if (revision !== this._gardenRevision) {
       this._gardenRevision = revision;
@@ -301,18 +308,29 @@ export class Grass {
     // player stops. Coalesce the streaming burst into a single turf refill.
     // Moving players take the same update through the normal distance gate.
     const last = this.world?._lastBuildAt;
-    const stale = last != null && this._vergeSampleAt != null && last > this._vergeSampleAt
-      && performance.now() - last >= 300 && this._vx**2 + this._vz**2 < .25;
+    const newerRoad = last != null && this._vergeSampleAt != null && last > this._vergeSampleAt;
+    const stale = newerRoad && performance.now() - last >= 300 && this._vx**2 + this._vz**2 < .25;
     if ((far || stale) && !this.layers.some(L => L.pending)) this._start(x, z, !far);
-    this._fill(BUDGET_MS);
-    for (const L of this.layers) {
-      if (!L.mesh) continue;
-      const moved = (x - L.ex) ** 2 + (z - L.ez) ** 2;
-      L.mesh.count = moved >= RESERVE_AT ** 2 ? L.full : L.inner;
-    }
+    const start = performance.now();
+    this.mask.step(BUDGET_MS);
+    // Complete turf as soon as its own input exists. Distant mask work
+    // must not delay the first local ring or publish it with holes.
+    this._fill(Math.max(.45, BUDGET_MS-(performance.now()-start)));
+    for (const L of this.layers) if (L.mesh) this._visibleCount(L,x,z);
+    this.status.ready = !!this._at && !this._needRefill && !newerRoad &&
+      !this.mask.queue.length && this.layers.every(l => l.mesh && !l.pending);
+    this.status.x = this._at?.[0] ?? null;
+    this.status.z = this._at?.[1] ?? null;
+  }
+
+  _visibleCount(L,x,z) {
+    const moved = (x - L.ex) ** 2 + (z - L.ez) ** 2;
+    L.mesh.count = moved >= RESERVE_AT ** 2 ? L.full : L.inner;
+    this.status[L.name] = L.mesh.count;
   }
 
   _start(ex, ez, turfOnly = false) {
+    if (!turfOnly) this.mask.yards?.seen.clear();
     // Lead the eye: the fill below runs over the next few hundred ms, and a
     // ring centred on where the player WAS is a ring he has already driven a
     // dozen metres into by the time it lands. Standing still this is zero.
@@ -323,7 +341,12 @@ export class Grass {
     for (const L of this.layers) {
       if (turfOnly && !L.verge) continue;
       const step = L.spacing;
+      L.next.fill(0);
+      const reuse = L.mesh && this._at && !turfOnly && !this._needRefill
+        && L.last?.epoch === this._epoch && L.last.loads === this.world?.terrain?._loads;
       L.pending = {
+        source: reuse ? L.last : null,
+        epoch: this._epoch, loads: this.world?.terrain?._loads,
         cx, cz, ex, ez, turfOnly,
         i0: Math.floor((cx - L.radius) / step), i1: Math.ceil((cx + L.radius) / step),
         j0: Math.floor((cz - L.radius) / step), j1: Math.ceil((cz + L.radius) / step),
@@ -332,13 +355,16 @@ export class Grass {
         // the layer's own scratch, not a fresh pair — see the note at the top
         mats: L.mats, cols: L.cols,
       };
-    }
-    if (turfOnly) return;
-    // Ask the mask for every chunk the widest ring touches, before it is needed
-    // — heightAt queues what it does not have.
-    const R = Math.max(...this.layers.map((L) => L.radius));
-    for (let dz = -R; dz <= R + 60; dz += 60) {
-      for (let dx = -R; dx <= R + 60; dx += 60) this.mask.heightAt(cx + dx, cz + dz);
+      // Request exactly the cells intersecting each disc, near first.
+      const minX=Math.floor((cx-L.radius)/CHUNK), maxX=Math.floor((cx+L.radius)/CHUNK);
+      const minZ=Math.floor((cz-L.radius)/CHUNK), maxZ=Math.floor((cz+L.radius)/CHUNK);
+      for(let j=minZ;j<=maxZ;j++) for(let i=minX;i<=maxX;i++) {
+        const x=(i+.5)*CHUNK, z=(j+.5)*CHUNK;
+        const dx=Math.max(0,Math.abs(x-cx)-CHUNK*.5);
+        const dz=Math.max(0,Math.abs(z-cz)-CHUNK*.5);
+        if (dx*dx+dz*dz>L.radius**2) continue;
+        if (this.mask.heightAt(x,z)<0) (L.pending.missing ??= []).push(i+','+j);
+      }
     }
   }
 
@@ -347,9 +373,17 @@ export class Grass {
     for (const L of this.layers) {
       const P = L.pending;
       if (!P) continue;
+      if (P.missing) {
+        if (budgetMs === Infinity) this.mask.step(Infinity);
+        if (P.missing.some(key=>!this.mask.masks.has(key))) {
+          for (const key of P.missing) this.mask.request(key);
+          return;
+        }
+        P.missing = null;
+      }
       if (!P.sampled && L.verge && this.world?.built) {
         this._vergeSampleAt = this.world._lastBuildAt ?? -Infinity;
-        vergeHeights(this.world.built, P, L.spacing, L.verge, rnd);
+        vergeHeights(this.world.built, P, L.spacing, L.verge, rnd, L.paving);
         P.sampled = true;
         if (performance.now() - t0 >= budgetMs) return;
       }
@@ -358,7 +392,7 @@ export class Grass {
         P.j++;
         if (performance.now() - t0 >= budgetMs) return;
       }
-      this._swap(L, P);
+      if (!P.missed) this._swap(L, P);
       L.pending = null;
       // The trigger below measures from where the EYE was when this ring was
       // started, never from the ring's centre — the centre leads the eye by up
@@ -375,16 +409,55 @@ export class Grass {
     if (!terrain) return;
     const step = L.spacing, j = P.j;
     const R2 = L.radius * L.radius;
+    const old = P.source;
+    const row = (j-P.j0)*(P.i1-P.i0+1);
+    const copy = old && j >= old.j0 && j <= old.j1;
+    const oldRow = copy ? (j-old.j0)*(old.i1-old.i0+1) : 0;
+    this._edge.detail = L.name === 'turf';
     for (let i = P.i0; i <= P.i1; i++) {
-      const x = (i + rnd(i, j, 1)) * step;
-      const z = (j + rnd(i, j, 2)) * step;
+      let x = (i + rnd(i, j, 1)) * step;
+      let z = (j + rnd(i, j, 2)) * step;
       const d2 = (x - P.cx) ** 2 + (z - P.cz) ** 2;
       if (d2 > R2) continue;
-      const verge = P.sampled ? L.verge[(j-P.j0)*(P.i1-P.i0+1) + i-P.i0] : NaN;
+      const cell = row+i-P.i0;
+      if (P.sampled && L.paving[cell]) continue;
+      const verge = P.sampled ? L.verge[cell] : NaN;
       const raised = Number.isFinite(verge);
-      const cm = this.mask.heightAt(x, z, raised);
+      // Movement usually leaves most of the same world cells on screen.
+      // Copy their transforms directly from the published buffers. Never
+      // cache a raised verge, which can change as a road finishes streaming.
+      if (copy && !raised && i >= old.i0 && i <= old.i1) {
+        const hit = L.previous[oldRow+i-old.i0];
+        if (hit === -1) { L.next[cell] = -1; continue; }
+        if (hit > 0) {
+          if (P.n >= P.cap) return;
+          const from = hit-1;
+          const inner = (x-P.ex)**2 + (z-P.ez)**2 <= (L.fade1+RESERVE_AT+.01)**2;
+          const slot = inner ? P.inner++ : P.cap-1-(P.n-P.inner);
+          const src = from < L.inner ? from : from+L.full-L.cap;
+          const matrices = L.mesh.instanceMatrix.array, colours = L.mesh.instanceColor.array;
+          for (let k=0;k<16;k++) P.mats[slot*16+k] = matrices[src*16+k];
+          for (let k=0;k<3;k++) P.cols[slot*3+k] = colours[src*3+k];
+          L.next[cell] = slot+1;
+          P.n++;
+          continue;
+        }
+      }
+      const edge = this._edge;
+      let cm = this.mask.heightAt(x, z, raised, edge);
+      // Reuse rejected near instances along the last 47 cm of hard edge.
+      // Set the roots just OUTSIDE, then recheck crossings, water and paving.
+      if (cm === 0 && !raised && L.name === 'turf' && edge.distance > -.47 && edge.distance <= 0) {
+        const move = .055 + .08*rnd(i,j,20) - edge.distance;
+        x += move*edge.nx;
+        z += move*edge.nz;
+        cm = this.mask.heightAt(x, z, false, edge);
+      }
       if (cm < 0) { P.missed = true; continue; }        // mask not rasterised yet
-      if (cm === 0) continue;                           // tarmac, roof, water
+      // Revisit ambiguous yards even on overlapping rings so that each
+      // active material stays watched until its aerial image arrives.
+      const cacheable = !raised && !edge.dynamic;
+      if (cm === 0) { if (cacheable) L.next[cell] = -1; continue; }
       // Under trees the light reaches the floor in islands. Keep the same
       // clearings across ring refills and both blade densities.
       const wood = cm === WOOD_GRASS;
@@ -394,7 +467,7 @@ export class Grass {
           + .15*Math.sin(2.26*x+1.79*z);
         if (rnd(i,j,17) > .06 + .78*gap*gap) continue;
       }
-      if (this.localPaving?.(x, z) || this.world.gardens?.contacts.floor(x,z,Infinity) > -Infinity) continue;
+      if (this.access?.contains(x,z,edge) || this.localPaving?.(x, z) || this.world.gardens?.contacts.floor(x,z,Infinity) > -Infinity) continue;
       if (P.n >= P.cap) return;
       // NO thinning towards the rim any more. It used to hide the hard edge of
       // the disc, but it was keyed to the ring's own centre — so the same
@@ -405,45 +478,48 @@ export class Grass {
       // The mask's byte IS the height in centimetres — a verge, a lawn and a
       // meadow differ by how tall they are, which is the whole of the
       // difference. The layer only says what fraction of it it draws.
-      const h = (cm / 100) * L.hMul * (wood ? .36 + .70*gap + .59*rnd(i,j,4) : .72 + .56*rnd(i,j,4));
-      const y = raised ? verge - .008 : terrain.heightAt(x, z) + LAYER_Y.green;
+      // Keep tips above the raised deck until the finer ring hands off.
+      const fringe = edge.distance < .36;
+      const a = Math.floor(x/7), b = Math.floor(z/7);
+      const u = x/7-a, v = z/7-b;
+      const patch = (1-v)*((1-u)*rnd(a,b,8)+u*rnd(a+1,b,8))
+        + v*((1-u)*rnd(a,b+1,8)+u*rnd(a+1,b+1,8));
+      const meadow = cm > 30;
+      const growth = wood ? .36 + .70*gap + .59*rnd(i,j,4)
+        : .84 + .46*rnd(i,j,4) + (meadow ? .69 : .30)*(.5-patch);
+      const h = (fringe ? Math.min(cm,18) : cm) / 100 * L.hMul * growth;
+      const y = raised ? verge - .008 : Number.isFinite(edge.floor) ? edge.floor - .006
+        : terrain.heightAt(x, z) + LAYER_Y.green - .032;
       // (an island region, js/regions.js: nothing grows on the beach or the seabed)
       if (y < SHORE_Y) continue;
-      this._q.setFromAxisAngle(UP, rnd(i, j, 5) * Math.PI * 2);
+      const angle = fringe ? Math.atan2(edge.nx,edge.nz) : rnd(i,j,5) * Math.PI * 2;
+      this._q.setFromAxisAngle(UP, angle);
       this._p.set(x, y, z);
       // Short mown grass has a narrow spread. A seven-centimetre blade
       // used to span the same horizontal distance as a full-grown reed.
-      const w = Math.min(1, .24 + h * 1.65) * (.79 + .42 * rnd(i, j, 6));
-      this._s.set(w, h, w);
+      const width = L.name === 'turf' ? .55 : .86;
+      const w = Math.min(.97, width + h * .44) * (.88 + .24 * rnd(i, j, 6));
+      this._s.set(w, h, fringe ? Math.min(w,.09+edge.distance*1.38) : w);
       this._m.compose(this._p, this._q, this._s);
       // Fill the invisible margin from the other end of the same arrays.
       // Close to the centre, skip those vertex transforms entirely.
       const inner = (x - P.ex) ** 2 + (z - P.ez) ** 2 <= (L.fade1 + RESERVE_AT + .01) ** 2;
       const slot = inner ? P.inner++ : P.cap - 1 - (P.n - P.inner);
+      if (cacheable) L.next[cell] = slot+1;
       this._m.toArray(P.mats, slot * 16);
 
       // Tint. A lawn is not one green, and per-blade noise alone does not fix
       // that — it averages back to one green at any distance. So the dryness is
       // drawn from a SEVEN-METRE patch as well as from the blade, and it is the
       // patches that make a field look like a field.
-      // Interpolate across patch boundaries, including negative cells.
-      const a = Math.floor(x/7), b = Math.floor(z/7);
-      const u = x/7-a, v = z/7-b;
-      const patch = (1-v)*((1-u)*rnd(a,b,8)+u*rnd(a+1,b,8))
-        + v*((1-u)*rnd(a,b+1,8)+u*rnd(a+1,b+1,8));
-      const dry = 0.3 * rnd(i, j, 9) + 0.7 * patch;
-      const dark = 0.71 + 0.5 * rnd(i, j, 10);
+      const dry = Math.max(0,Math.min(1,.27*rnd(i,j,9)+.98*patch-(meadow ? .06 : .26)));
+      const dark = (.61 + .54*rnd(i,j,10))*(.85+.30*patch);
       this._c.setRGB(
-        dark * (0.84 + 0.42 * dry),
-        dark * (1.02 - 0.10 * dry),
+        dark * (0.48 + 1.03 * dry),
+        dark * (0.94 - 0.09 * dry),
         dark * (0.92 - 0.40 * dry),
       );
-      if (wood) {
-        const straw = climate.autumn * (.38 + 1.15*dry);
-        this._c.r *= .82 + 1.46*straw;
-        this._c.g *= .81 - .11*straw;
-        this._c.b *= .69 - .13*straw;
-      }
+      if (wood) this._c.multiplyScalar(.81);
       P.cols[slot * 3] = this._c.r;
       P.cols[slot * 3 + 1] = this._c.g;
       P.cols[slot * 3 + 2] = this._c.b;
@@ -458,16 +534,29 @@ export class Grass {
     // fuller ring disposed the mesh and reallocated both GPU buffers — every
     // few seconds while driving, on top of the scratch churn.
     if (!L.mesh) {
+      L.mat.map ??= grassAtlas();
       L.mesh = new THREE.InstancedMesh(L.geo, L.mat, L.cap);
       L.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(L.cap * 3), 3);
       L.mesh.frustumCulled = false;      // the ring is around the camera anyway
       L.mesh.castShadow = false;
-      L.mesh.receiveShadow = false;
+      L.mesh.receiveShadow = true;
+      // A late camera move can bring the reserve into view after follow().
+      // Choose the draw count from the same world eye as the fade shader.
+      L.mesh.onBeforeRender = (_renderer,_scene,camera) => {
+        const eye=camera.matrixWorld.elements;
+        this._visibleCount(L,eye[12],eye[14]);
+      };
       this.scene.add(L.mesh);
     }
+    const previous = L.previous;
+    L.previous = L.next;
+    L.next = previous;
+    const {i0,i1,j0,j1,epoch,loads} = P;
+    L.last = {i0,i1,j0,j1,epoch,loads};
     L.ex = P.ex; L.ez = P.ez; L.full = P.n; L.inner = P.inner;
     this._publish(L.mesh.instanceMatrix, P.mats, P);
     this._publish(L.mesh.instanceColor, P.cols, P);
+    if (region().ortho) publishRoots(L,P.cx,P.cz);
   }
 
   _publish(attr, source, P) {

@@ -13,7 +13,8 @@
 
 import { K } from './landmarkskit.js';
 import { Frame } from './landmarksframe.js';
-import { gothicHelmet, slateNeedle, SLATE_DK } from './landmarks-gothic.js';
+import { tynHelmet, tynNeedle } from './landmarks-tyn-spires.js';
+import { tynGallery } from './landmarks-tyn-gallery.js';
 import { tynTower } from './landmarks-tyn-stone.js';
 import { tynGable } from './landmarks-tyn-gable.js';
 
@@ -32,13 +33,15 @@ export function buildTyn(kit, f) {
   // the stubs of the buttresses left blank
   kit.set(STONE, K.stone);
   kit.ringWalls(f.o, 0, H, (e) => (e.len > 3.4
-    ? { cols: Math.max(1, Math.round(e.len / 5.2)), inset: 0.8, rows: [{ y: 3.5, h: H - 7, w: 1.8, arch: 2, hex: PANE, glow: 0.25, rev: 0.35 }], seed: e.i }
+    ? { cols: Math.max(1, Math.round(e.len / 5.2)), inset: 0.8, rows: [{ y: 3.5, h: H - 7, w: 1.8, arch: 2, dark: true, nx: 3, ny: 9, hex: 0x1f2936, glow: .12, rev: .71 }], seed: e.i }
     : null));
   kit.set(STONE_DK, K.stone);
   kit.cap(f.o, null, H, true);
   // ---- the great roof: steep and black, hipped round the apses in the east
-  kit.set(SLATE_DK, K.slate);
+  const slateStart = kit.s.uv1.length;
+  kit.set(0x363945, K.slate);
   F.roof(-17.8, 12.5, EAST, WEST - 0.3, H, RIDGE, { alongV: true, hip0: 11, over: 0.4 });
+  for (let i = slateStart + 1; i < kit.s.uv1.length; i += 2) kit.s.uv1[i] = .5;
   // the west gable between the towers, the Madonna in it
   kit.set(STONE, K.stone);
   const gm = (TOWERS[0][1] + TOWERS[1][0]) / 2;   // the gable's middle
@@ -50,14 +53,15 @@ export function buildTyn(kit, f) {
     const hu = (u1 - u0) / 2, hv = (TV1 - TV0) / 2, uc = (u0 + u1) / 2, vc = (TV0 + TV1) / 2;
     const T = F.sub(uc, vc);
     tynTower(T, hu, hv, H - 2, GAL, i);
-    gothicHelmet(kit, F, uc, vc, hu, hv, GAL, EAVES, {
-      over: 0.6, stone: STONE, roofHex: 0x26292e, rise: PEAK, tip: TIP, turretR: 0.85, turretTop: 63, lucarnes: 2,
+    tynGallery(T, hu, hv);
+    tynHelmet(kit, T, hu, hv, GAL, EAVES, {
+      over: .6, rise: PEAK, tip: TIP, turretR: .85, turretTop: 63,
     });
     // the second ring of needles half way up each side of the helmet
     for (const [du, dv] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
       const yb = 58, k = 1 - (yb - EAVES) / (PEAK - EAVES) * 0.92;
       const [x, z] = T.xz(du * (hu + 0.25) * k, dv * (hv + 0.25) * k);
-      slateNeedle(kit, x, z, yb, 2.2, 0.5, 69, 0x26292e);
+      tynNeedle(kit, x, z, yb, 2.2, .5, 69);
     }
   }
 }

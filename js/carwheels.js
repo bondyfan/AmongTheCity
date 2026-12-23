@@ -66,7 +66,7 @@ function spoke(s, a, r0, r1, w0, w1, x0, x1, deep, mat) {
 function build(R, W, design, lod) {
   const s = new Soup(true);
   const n = lod ? 8 : 24;
-  const rr = R * (design === 'steel' ? .60 : design === 'aero' ? .765 : design === 'five' ? .70 : .727);          // rim radius
+  const rr = R * (design === 'steel' ? .60 : design === 'roadster' ? .815 : design === 'aero' ? .765 : design === 'five' ? .70 : .727);          // rim radius
   const hw = W / 2, hgt = R - rr;
   if (lod) {
     // distance wheel: a chamfered drum and a bright disc, about 60 triangles
@@ -114,7 +114,18 @@ function build(R, W, design, lod) {
     const c = s.v(x + 0.004, 0, 0, null, mat), e = ring(s, s.base(), 10, x, r, mat);
     for (let k = 0; k < 10; k++) s.tri(c, e[k], e[(k + 1) % 10], 1, 0, 0);
   };
-  if (design === 'five') {
+  if (design === 'roadster') {
+    // Five tapered dark blades with a slim machined edge over pale aero panels.
+    for(let i=0;i<5;i++){
+      const a=i*Math.PI*2/5;
+      for(let j=1;j<=4;j++) spoke(s,a+j*Math.PI*2/25,hubR*.76,rin,.016,.034,xh-.021,xr-.018,0,WHITE);
+      spoke(s,a,hubR*.55,rin,.027,.044,xh,xr,.024,GUN);
+      for(const side of [-1,1]) {
+        spoke(s,a+side*.117,hubR*.82,rin,.003,.005,xh+.003,xr+.002,0,ALLOY_D);
+      }
+    }
+    cap(hubR,xh+.004,GUN);
+  } else if (design === 'five') {
     // five split spokes, each a slim V: the everyday Czech alloy
     for (let k = 0; k < 5; k++) {
       const a = Math.PI * 2 * k / 5 + 0.3;

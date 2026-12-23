@@ -1,3 +1,4 @@
+import { CHUNK } from './config.js';
 import { MOBILE, RECOVERY } from './mobile.js';
 import { fullscreenControl } from './webapp.js';
 // ---- Settings: the ⚙️ panel — presets, advanced graphics, game options ----
@@ -15,6 +16,7 @@ import { NAME_RANGES } from './nametags.js';
 // traffic, the crowd and the police: fixed outside ?devmode (js/worldsettings.js)
 import { WORLD, WORLD_ROWS, worldValues, storedWorld, forStorage } from './worldsettings.js';
 import { SETTINGS_CSS } from './settingsstyle.js';
+import { TREE_RANGES, STREET_RANGES, rangeOptions, treeRange, streetRange } from './settings-distance.js';
 import { AUTO_SCALE } from './gamedisplay.js';
 import { streetQuality } from './street-quality.js';
 import { climateChoice } from './climate.js';
@@ -49,6 +51,11 @@ const PRESETS = {
 // Same features. Ultra extends the near facade budget in street-quality.js.
 PRESETS.ultra = { ...PRESETS.high };
 if (MOBILE) PRESETS.low.viewChunks = 2;
+const LEGACY_KEYS = Object.keys(PRESETS.medium);
+for (const [preset, values] of Object.entries(PRESETS)) {
+  values.treeDetailR = treeRange(values);
+  values.streetDetailR = streetRange({ preset });
+}
 const GFX_KEYS = Object.keys(PRESETS.medium);
 const RESOLUTIONS = [[AUTO_SCALE, 'Auto (cíl 60 FPS)'], [.75, '75 % (rychlé)'],
   [1, '100 % (1×)'], [2, 'Nativní (až 2×)']];
@@ -138,9 +145,11 @@ function load() {
       // had overwritten their name. Recover their common features only
       // for an exact match, keeping any explicit individual switches.
       const oldHigh = saved.streetDetails === undefined &&
-        GFX_KEYS.every(k => k === 'streetDetails' || saved[k] === PRESETS.high[k]);
+        LEGACY_KEYS.every(k => k === 'streetDetails' || saved[k] === PRESETS.high[k]);
       if (oldHigh) S.streetDetails = true;
       S.customBase = Object.hasOwn(PRESETS, saved.customBase) ? saved.customBase : oldHigh ? 'high' : 'medium';
+      S.treeDetailR = treeRange({ buildingR: S.buildingR, treeDetailR: saved.treeDetailR });
+      S.streetDetailR = streetRange({ preset: S.customBase, streetDetailR: saved.streetDetailR });
     }
     if (!RESOLUTIONS.some(([value]) => value === saved.resScale)) {
       S.resScale = S.preset === 'low' ? .75 : PRESETS[S.preset]?.streetDetails ? 2 : 1;
@@ -324,6 +333,11 @@ export function initSettings(apply, proposeDay) {
   const gGrid = el('div', 'atc-set-grid');
   const heading = title => el('h3', 'atc-set-h3', title);
   const detailNote = el('p', 'atc-set-ultra');
+  const rangeNote = el('p', 'atc-set-scale');
+  rangeNote.id = 'atc-detail-range';
+  const trees = selectRow('treeDetailR', 'Detailní 3D stromy', rangeOptions(TREE_RANGES));
+  const street = selectRow('streetDetailR', 'Vybavení ulic', rangeOptions(STREET_RANGES));
+  for (const row of [trees, street]) row.lastChild.setAttribute('aria-describedby', rangeNote.id);
   const shadowSize = selectRow('shadowRes', 'Rozlišení stínů', [[1024, '1024 (rychlé)'],
     [2048, '2048'], [4096, '4096 (ostré)']]);
   refreshers.push(() => {
@@ -333,20 +347,26 @@ export function initSettings(apply, proposeDay) {
         + tier.enter + ' m, nejvýš pro ' + tier.limit + ' domů najednou.'
       : 'Vysoká přidává detailní fasády, střechy, předzahrádky a povrchy ulic. Ultra načítá detaily domů i ve větší vzdálenosti.';
     shadowSize.lastChild.disabled = !S.shadows;
+    rangeNote.textContent = 'Stromy až 220 m, značky, lavičky a zastávky až 600 m. '
+      + 'Celkový dohled se nemění. V hustém lese nebo mlze může být dosah kratší.'
+      + (S.streetDetailR > S.viewChunks * CHUNK ? ' Pro delší dosah vybavení zvyš celkový dohled.' : '')
+      + (S.treeDetailR > 96 || S.streetDetailR > 385 ? ' Větší vzdálenost může snížit FPS.' : '');
   });
   gGrid.append(
     selectRow('preset', 'Kvalita grafiky', [['low', MOBILE ? 'Mobilní' : 'Nízká (rychlá)'], ['medium', 'Střední'],
       ['high', 'Vysoká'], ['ultra', 'Ultra'], ['custom', 'Vlastní']], pickPreset),
     selectRow('resScale', 'Rozlišení obrazu', RESOLUTIONS),
     el('p', 'atc-set-scale', 'Rozlišení mění ostrost obrazu. Kvalita a detaily zůstanou stejné.'),
+    heading('Dohled a detaily'),
+    selectRow('viewChunks', 'Celkový dohled', [...(MOBILE ? [[1, 'Úsporný'], [2, 'Mobilní']] : []), [3, 'Krátký'], [4, 'Střední'],
+      [5, 'Daleký'], [6, 'Nejdelší']]),
+    selectRow('buildingR', 'Dohlednost 3D budov', [[80, '80 m'],
+      [160, '160 m'], [280, '280 m'], [450, '450 m']]),
+    trees, street, rangeNote,
     heading('Město a krajina'),
     toggleRow('streetDetails', 'Detailní ulice a domy'),
     toggleRow('facadeFx', 'Hloubka oken a patina fasád'),
     detailNote,
-    selectRow('viewChunks', 'Dohlednost', [...(MOBILE ? [[1, 'Úsporná'], [2, 'Mobilní']] : []), [3, 'Krátká'], [4, 'Střední'],
-      [5, 'Daleká'], [6, 'Nejdelší']]),
-    selectRow('buildingR', 'Dohlednost 3D budov', [[80, '80 m'],
-      [160, '160 m'], [280, '280 m'], [450, '450 m']]),
     selectRow('cloudDist', 'Dohlednost mraků', [['medium', 'Střední'],
       ['far', 'Daleko'], ['furthest', 'Nejdál']]),
     toggleRow('interiors', 'Přednačítat interiéry'),

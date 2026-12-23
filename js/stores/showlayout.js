@@ -12,6 +12,7 @@
 // and be driven straight out, and the real footprint (a glazed strip 6.6 m deep
 // round the corner of a workshop hall) has only one wall where that fits.
 
+import { ROADSTER_WHITE } from '../carlook.js';
 import { relaxed } from '../playrules.js';
 import { makeSite, shopRect, inRing, hashK } from './site.js';
 import { roomOf } from './layout.js';
@@ -25,7 +26,8 @@ const model = (kind, len, wid, color) => ({ len, wid, color, name: PRICE.showroo
 export const SHOW_CARS = {
   octaviaCombi: model('octaviaCombi', 4.69, 1.83, 0x34678c),
   bmw: model('bmw', 4.7, 1.86, 0x435063),
-  roadster: model('roadster', 4.56, 2, 0xa61c26),
+  picasso: model('picasso', 4.59, 1.83, 0x587784),
+  roadster: model('roadster', 4.56, 2, ROADSTER_WHITE),
   tesla: model('tesla', 4.72, 1.85, 0xe9eae5),
   fabia: model('fabia', 4.1, 1.74, 0x227ab4),
   short4x4: model('short4x4', profiles.short4x4.len, profiles.short4x4.wid, 0xd8872d),

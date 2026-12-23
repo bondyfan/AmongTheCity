@@ -4,8 +4,11 @@ import { MOBILE, markStart } from './mobile.js';
 import { installTouch, touchHint } from './touch.js';
 import { enterHouse, visiting, visitFrame, visitMessage } from './varin/visit.js';
 import { byDoor, updateFront } from './varin/street.js';
+import { trafficTimeK } from './dayrhythm.js';
+import { parkedKinds } from './traffic-models.js';
 import { localCars } from './mahe/fleet.js';
 import { updateStreetDetail } from './street-detail.js';
+import { installStreetFade } from './settings-street.js';
 import { FREE_BAG_KEY, relaxed } from './playrules.js';
 import { updateCover } from './street-cover.js';
 import { updatePrecipitation } from './precipitation.js';
@@ -48,7 +51,7 @@ import { isLocked, unlock } from './carlocks.js';
 import { carControls } from './carcontrol.js';
 import { Vehicles, driveStep, kindOf, lampMats, carLabel, carSubtitle, eyeAnchor,
   attachCabin, detachCabin, setVehicleEventSink, pickCarColor } from './vehicles.js';
-import { Traffic } from './traffic.js';
+import { Traffic, settlementFactor } from './traffic.js';
 import { RoadWorks } from './mwworksmesh.js';
 import { updateStreetLight } from './street-light.js';
 import { updateFrontages } from './miru-reflections.js';
@@ -825,7 +828,8 @@ function updateCamera(dt) {
     const hidden = footCombat.frame(camera, player, camYaw, drag.y * k, dt, eyeOnFoot);
     fpHideSelf(hidden || arms.scoped);
     armFoot = hidden && !arms.scoped;
-    applyLens(dt * (arms.gun.scope ? 4.5 : 2.8), arms.fov, .075);
+    const fov = armFoot && arms.gun.key === 2 ? THREE.MathUtils.lerp(57, 46, arms.zoom) : arms.fov;
+    applyLens(dt * (arms.gun.scope ? 4.5 : 2.8), fov, .075);
     camSmooth.copy(camera.position);
     _camPrevT.set(player.pos.x, player.y + 1.5, player.pos.z);
     camInit = true;
@@ -2544,7 +2548,7 @@ function hideCarName() {
 // property of how the download happened to interleave, and `n >= 8` would then
 // take a different eight on a slow connection than on a fast one. Sorting the
 // candidates by position before the cap makes the cut-off a fact about the map.
-const PARK_KINDS = regionId() === 'mahe' ? localCars : ['sedan', 'hatch', 'octaviaCombi', 'suv', 'van'];
+const PARK_KINDS = regionId() === 'mahe' ? localCars : parkedKinds;
 // deterministic 0..1 from a world position plus a salt. 0.1 m quantisation so
 // two clients that computed a centroid with a last-bit difference still agree.
 function spotRnd(x, z, salt) {
@@ -2644,45 +2648,6 @@ function _blastList(foot = false, preview = false) {
   }
   if (foot || preview || weapons?.live?.length) cityLife?.trams?.crashInto(out, player.pos.x, player.pos.z, foot ? 120 : 600);
   return out;
-}
-
-// ---------- how busy the roads are, right now ----------
-// ONE multiplier rides on the player's traffic-density setting, and it is a
-// function of the SHARED clock only.
-//
-// There used to be a second one, trafficPlaceK(), which counted the buildings
-// in the chunk index around the player and scaled traffic by how built-up the
-// surroundings were. It is gone, and its removal is a REQUIREMENT of the shared
-// traffic model, not a tidy-up: traffic.js now derives the population of each
-// 256 m cell from the length of drivable road in that cell, which is a property
-// of the world and therefore the same on every client. A per-player term in the
-// same product means two people standing in different districts scale the ONE
-// shared fleet by different factors — i.e. they disagree about how many cars
-// exist between them, which is exactly the disagreement the schedule was built
-// to remove. Built-up-ness is still honoured; it is just honoured per cell,
-// where both clients can see it, instead of per viewer.
-//
-// TIME: a real Czech city has twin peaks — the commute in around 08:00 and the
-// heavier one home around 16:00 — a lunchtime plateau, and a dead trough near
-// 03:00. Values are multipliers on the setting, interpolated smoothly between
-// the anchor hours so the world never jumps at a boundary.
-const TRAFFIC_HOURS = [
-  [0, 0.16], [3, 0.06], [5, 0.22], [7, 0.95], [8, 1.15], [10, 0.72],
-  [12, 0.80], [14, 0.85], [16, 1.45], [17, 1.35], [19, 0.75],
-  [21, 0.42], [23, 0.22], [24, 0.16],
-];
-// the parameter is named t01, not tod: `tod` is the imported worldclock reader
-// in this module now, and a shadowed import is one rename away from a bug
-function trafficTimeK(t01) {
-  const h = (t01 ?? 0) * 24;
-  for (let i = 0; i < TRAFFIC_HOURS.length - 1; i++) {
-    const [h0, v0] = TRAFFIC_HOURS[i], [h1, v1] = TRAFFIC_HOURS[i + 1];
-    if (h >= h0 && h <= h1) {
-      const t = (h - h0) / (h1 - h0);
-      return v0 + (v1 - v0) * (t * t * (3 - 2 * t)); // smoothstep, no kinks
-    }
-  }
-  return 0.5;
 }
 
 // ---------- everybody the AI traffic has to brake for ----------------------
@@ -3691,6 +3656,7 @@ async function boot() {
   if (isDevMode() && /[?&]signs=plain(&|$)/.test(location.search)) SIGN_STYLE.logos = 'plain';
   setStoreCity(city);
   world = new CityWorld(scene, city);
+  if (regionId() !== 'mahe') installStreetFade(world);
   career.restoreBuildings(world);
   world.stationPassages = new StationPassages(scene,world);
   if (regionId() === 'cz') world.clubs = new MusicClubs(scene,world);
@@ -3819,13 +3785,7 @@ async function boot() {
   // chunk neighbourhood, saturating around a small-town block. A hamlet's
   // lane spawns the odd car; the same metres of asphalt in a sídliště spawn
   // a street's worth. Deterministic across clients — same tiles, same count.
-  traffic.urbanAt = (x, z) => {
-    let b = 0;
-    const cx = Math.floor(x / 120), cz = Math.floor(z / 120);
-    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++)
-      b += city.chunkIndex.get((cx + dx) + ',' + (cz + dz))?.buildings?.length ?? 0;
-    return Math.min(1, 0.15 + b / 45);
-  };
+  traffic.urbanAt = (x, z) => settlementFactor(city, x, z);
   // ---- the peers' vehicles (F8/F9) ----
   // Built even in single player: the fleet is empty, update() is a no-op over
   // an empty Map, and every `ghosts?.` site below then has one shape instead
@@ -4548,6 +4508,8 @@ function tick(src) {
         // radius is what puts shade under a car and along a kerb rather than
         // only in the last few centimetres of a crease.
         aoStrength: 0.82, aoFloor: 0.20, aoRadius: 2.4,
+        pistolFocus: armFoot ? firstPerson.indoor.pistolFocus : 0,
+        focusDt: elapsed,
         motionBlur: gs.mblur === false ? 0 : motionBlurAmount(),
         blurAniso: game.jet ? MB_ANISO_JET : MB_ANISO_GROUND,
         flare: gs.flare === false ? 0 : flareAmount(),
@@ -4652,10 +4614,6 @@ function stepGame(dt) {
   // to fly over instead of ground already behind the wing.
   const lead = leadFocus(focus);
   world.update(dt, lead, { onFoot: !game.car && !game.heli && !game.jet });
-  // Grass follows the EYE, not the streaming focus: the ring is 58 m across
-  // and pushing it two seconds down the track would leave the player standing
-  // in a bare circle at any speed.
-  grass?.update(focus.x, focus.z, dt);
   trees?.update(camera, dt, sky?.nightK ?? 0, sky?.lightDir);
   farSkyline?.update(camera, sky?.edgeFar ?? scene.fog?.far);
 
@@ -4904,10 +4862,8 @@ function stepGame(dt) {
   island?.update(dt);
   if (world?.mats.water) updateWater(world.mats.water, waterTime, sky, scene.fog, climate, preset);
   if (traffic) {
-    // Shared clock in, shared fleet out. No per-player place factor any more
-    // (see the note above trafficTimeK) — this product must be computable from
-    // facts both clients hold, and "how built-up it is where I am standing" is
-    // not one of them.
+    // All clients use the same hourly curve. Local density comes from the
+    // road length and surrounding buildings of each 256 m cell in Traffic.
     const base = getSettings().traffic ?? 60;
     traffic.maxCars = Math.round(base * trafficTimeK(tod()) * (cityLife?.trafficK() ?? 1));
   }
@@ -4955,6 +4911,8 @@ function stepGame(dt) {
   dealer?.step(dt,sky.nightK,net?.remotes);
   traders?.step(dt);
   updateCamera(dt);
+  // A passenger, chase or free camera can be far from the player's feet.
+  grass?.follow(camera.position, dt);
   placement?.update();
   aircraftAudio(game.jet ?? game.heli, fpView, camera, net?.remotes, jetBraking);
   // The city talks AFTER the camera, and that is not a preference. Bubbles are
@@ -4982,7 +4940,7 @@ function stepGame(dt) {
     world?.terrain?.heightAt?.(camera.position.x, camera.position.z) ?? (camera.position.y - 6));
   const eye = camera.position;
   world.stationPassages.updateVisibility(eye, sky.edgeFar);
-  updateStreetDetail(world, eye, scene.fog.far, getSettings().preset);
+  updateStreetDetail(world, eye, scene.fog.far, getSettings());
   updateCover(world, eye, performance.now());
   const sheltered = (climate.rain + climate.flakes > .01) && (
     journey?.aboard || trains?.riding || flightNow()?.aboard

@@ -35,6 +35,7 @@ test('grass only clears the cafe paving while its textures are ready and active'
   const pending = [];
   t.mock.method(TextureLoader.prototype, 'load', (url, loaded) => pending.push(loaded));
   const grass = Object.create(Grass.prototype);
+  grass.status = { ready: true };
   const ctx = { grass, renderer: { capabilities: { getMaxAnisotropy: () => 4 } },
     world: { built: new Map() }, weight: 1, dt: .05 };
   const layer = createLayer(ctx);
@@ -45,6 +46,7 @@ test('grass only clears the cafe paving while its textures are ready and active'
   for (const loaded of pending) loaded(new Texture());
   layer.update(ctx);
   assert.equal(grass.localPaving, cafePaving);
+  assert.equal(grass.status.ready, false);
   assert.equal(grass._needRefill, true);
   grass._needRefill = false;
   layer.update(ctx);

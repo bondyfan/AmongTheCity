@@ -84,8 +84,12 @@ test('a flinch interrupts a burst and sends the officer back behind the car', ()
   const {run,crew,ctx,shots}=scene();
   for(let i=0;i<240&&!shots.length;i++) run(1/30);
   const r=crew[shots[0].slot];
+  const start = r.duck;
   copReact(r,'flinch',{hit:'hitChest'},ctx.px,ctx.pz,ctx.t);
-  run(2);
+  run(.3);
+  assert.equal(r.phase, 'return');
+  assert.ok(r.duck > start && r.duck > .65, 'the hit must not lift the officer out of cover');
+  run(1.7);
   assert.equal(shots.filter(s=>s.slot===r.slot).length,1);
   assert.equal(r.nextShot===0 || r.nextShot>ctx.t,true);
 });
@@ -131,6 +135,26 @@ test('crouch bends both knees without translating the whole character below the 
   } finally { b.dispose(); }
 });
 
+test('a peek starts with bent elbows and extends the arms only to fire', () => {
+  const b = makeCitizen({archetype:'m30',role:'police'});
+  const officers = new Officers();
+  const r = {body:b,x:0,y:0,z:0,heading:0,walkT:0,speed:0,lean:0,kick:0,plan:{},duck:.47,aimK:0};
+  const { armR, armL, elbowR, elbowL } = b.parts;
+  try {
+    officers._pose(r,1/60);
+    const low = armR.rotation.x;
+    assert.ok(elbowR.rotation.x > .65 && elbowL.rotation.x > .65);
+    assert.ok(armL.rotation.z > .4 && armR.rotation.z < -.1);
+    r.duck = .19; r.aimK = 1;
+    officers._pose(r,1/60);
+    assert.ok(armR.rotation.x > low+.6);
+    assert.ok(elbowR.rotation.x < .15 && elbowL.rotation.x < .25);
+    r.plan = null; r.duck = r.aimK = 0;
+    officers._pose(r,1/60);
+    assert.ok(!armR.rotation.z && !armL.rotation.z);
+  } finally { b.dispose(); }
+});
+
 test('when the far side is inside a building the officer with a clear lane can still fire',()=>{
   const {run,shots,crew}=scene({ blocked:x=>x < 13 });
   run(6);
@@ -143,7 +167,7 @@ test('the real patrol blocks a low round but allows a peek over the bonnet',asyn
   const THREE=await import('three');
   const {Vehicles}=await import('../js/vehicles.js');
   const {Traffic}=await import('../js/traffic.js');
-  const {coverHit}=await import('../js/police-cover.js');
+  const {coverHit,coverPlan}=await import('../js/police-cover.js');
   const vehicles=new Vehicles(new THREE.Scene());
   const traffic=new Traffic({roads:[],signals:[],onTileLoaded(){}},vehicles);
   const car=traffic.spawnPatrol(0,0,0);
@@ -152,6 +176,15 @@ test('the real patrol blocks a low round but allows a peek over the bonnet',asyn
     vehicles.remove(car);
   });
   car.mesh.position.set(0,0,0);
+  for(const x of [-10,10]) {
+    const rear = coverPlan(car,{slot:x>0?1:0},x,2.2,()=>false);
+    const front = coverPlan(car,{slot:x>0?0:1},x,2.2,()=>false);
+    assert.ok(front.over && front.peek.z < 0);
+    assert.ok(!rear.over && rear.peek.z > car.len/2);
+    const head = new THREE.Vector3(rear.peek.x,1.28,rear.peek.z);
+    const toPlayer = new THREE.Vector3(x,1.4,2.2).sub(head);
+    assert.equal(coverHit(car,head,toPlayer.clone().normalize(),toPlayer.length()),Infinity);
+  }
   const o={ x:-1.38, y:.61, z:-2.0 };
   const d={ x:1, y:0, z:0 };
   assert.ok(coverHit(car,o,d,12)<1);

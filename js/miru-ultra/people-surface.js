@@ -48,12 +48,6 @@ const bind = `
     transformed.x += seamStrength * tip*(.34*position.x + .011*sin(58.*position.y));
     transformed.z += seamStrength * tip*(.014 + .012*cos(49.*position.y));
   }
-  if (feature > 1.5 && seamCut.z > .5) {
-    float wave = sin(position.x*124.+position.z*58.)*cos(position.y*119.);
-    float volume = smoothstep(1.61,1.72,position.y) * smoothstep(-.126,-.046,position.z);
-    vec3 outwards = normalize(position-vec3(.0,1.703,-.021));
-    transformed += outwards * seamStrength * (.017+.010*wave) * volume;
-  }
   // Loft the loose cotton above the belt. The seams and shading below
   // use the same rest coordinates even at full stride.
   if (seamCut.w > .5 && feature < .5) {
@@ -119,12 +113,12 @@ export function dress(mesh, avatar, cit, ped, seed) {
     seamCrown: { value: new Matrix4() },
     seamMotion: { value: pose }, seamFace: { value: face },
     seamFit: { value: new Vector4(d.hipY, d.neckY, d.shoulderX, d.shoulderY) },
-    seamCut: { value: new Vector4(+f02, +(style % 2 === 0), +m01, +(m01 && !chosen)) },
+    seamCut: { value: new Vector4(+f02, +(style % 2 === 0), 0, +(m01 && !chosen)) },
     seamDye: { value: new Vector3(+dye, style, +(style === 4 || style === 1)) },
     seamTop: { value: new Color(top) }, seamSkirt: { value: new Color(skirt) },
     seamHair: { value: new Color(hair) },
   };
-  const key = original.customProgramCacheKey() + '-miru-people-2';
+  const key = original.customProgramCacheKey() + '-miru-people-3';
   material.customProgramCacheKey = () => key;
   material.onBeforeCompile = function (shader, renderer) {
     original.onBeforeCompile.call(this, shader, renderer);
@@ -134,7 +128,17 @@ export function dress(mesh, avatar, cit, ped, seed) {
       .replace('#include <defaultnormal_vertex>', normal + '\n#include <defaultnormal_vertex>')
       .replace('#include <skinning_vertex>', bind + '\n#include <skinning_vertex>\n' + posedVertex);
     shader.fragmentShader = shared + fabric + shader.fragmentShader
-      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + finish);
+      .replace('#include <alphatest_fragment>', `
+        #include <alphatest_fragment>
+        if (seamCut.z > .5 && vSeamBind.w > 1.5) discard;`)
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + finish)
+      .replace('#include <opaque_fragment>', `
+        // The skin rim can turn the dark roots silver in backlight.
+        if (seamCut.z > .5 && vSeamBind.w > .5) {
+          float crown = smoothstep(1.65,1.71,y) * (1.-smoothstep(.035,.12,luma));
+          outgoingLight -= .92*crown*max(outgoingLight-totalDiffuse,vec3(0.));
+        }
+        #include <opaque_fragment>`);
   };
   material.onBeforeRender = function (renderer, scene, camera, geometry, object, group) {
     original.onBeforeRender.call(this, renderer, scene, camera, geometry, object, group);
@@ -162,6 +166,9 @@ export function dress(mesh, avatar, cit, ped, seed) {
         this.locks = hairpiece(mesh,avatar.id,style%2===0) ?? null;
       }
       if (this.locks) this.locks.accessory.visible = enabled;
+      // The m01 head already carries the solid cut. Its broad flyaway cards
+      // form a shiny band through the swept locks when both layers are drawn.
+      uniforms.seamCut.value.z = +(m01 && !!this.locks?.accessory.visible);
     },
     dispose() {
       this.locks?.dispose();

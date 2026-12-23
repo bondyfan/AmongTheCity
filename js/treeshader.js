@@ -93,6 +93,7 @@ export const TREE_U = {
   // xy: camera x, z in world metres. z, w: the band the swap happens across.
   // 0, 0 means "no near tier": every far tree is drawn whole.
   uTreeNear: { value: new THREE.Vector4(0, 0, 0, 0) },
+  uTreeSpray: { value: new THREE.Vector2() },
   uLeafTex: { value: null },
   // x: sunlight a crown lets through whichever way a leaf faces, y: extra on
   // the side turned from the sun, z: how much of every lobe's rim is eaten,
@@ -182,6 +183,9 @@ varying float vDeciduous;
 varying float vRipeness;
 uniform vec4 uTreeWind;
 uniform vec4 uTreeNear;
+#if defined(ATC_CZECH_WOOD) && defined(TREE_NEAR)
+  uniform vec2 uTreeSpray;
+#endif
 varying vec3 vTreePos;
 varying float vTreeFade;
 varying float vStemHeight;
@@ -294,6 +298,21 @@ gl_Position = projectionMatrix * mvPosition;
 float tFade = clamp( ( distance( tOrgW.xz, uTreeNear.xy ) - uTreeNear.z ) / max( uTreeNear.w - uTreeNear.z, 0.001 ), 0.0, 1.0 );
 #ifdef TREE_NEAR
 	tFade = 1.0 - tFade;
+	#if defined(ATC_CZECH_WOOD)
+		// In the inner band swap the solid canopy for the cutout branches.
+		// This band ends before the outer transition to the billboard starts.
+		if (uTreeSpray.y > 0. && vDeciduous > .5 && tSp != ${SP.POPLAR}.) {
+			float solid = smoothstep(uTreeSpray.x, uTreeSpray.y, distance(tOrgW.xz, uTreeNear.xy));
+			#ifdef ATC_LEAF_SPRAYS
+				tFade = min(tFade, 1. - solid);
+			#else
+				tFade = min(tFade, solid);
+			#endif
+		}
+		#ifdef ATC_LEAF_SPRAYS
+			if (uTreeSpray.y <= 0.) tFade = 0.;
+		#endif
+	#endif
 #elif defined( TREE_CROWN )
 	// a shrub has no near model: it is the far tier at any distance
 	if ( abs( tSp - 9.0 ) < 0.5 ) tFade = 1.0;

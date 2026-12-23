@@ -214,7 +214,7 @@ test('a patched material reads the SHARED uniforms and adds what its surface sen
   assert.ok(a.fragmentShader.indexOf('atcLampDirect( atcLampW') < a.fragmentShader.indexOf('#include <lights_fragment_end>'));
 });
 
-test('materials light themselves on the direct path only, and never from a stale map', () => {
+test('direct-only materials stay off during post, patrols see current maps and both stop by day', () => {
   const k = LAMP_DIRECT_U.uLampDK.value;
   const lp = new LightPools({ add() {} });
   const w = world([mast(5, 5)]);
@@ -243,10 +243,13 @@ test('materials light themselves on the direct path only, and never from a stale
   lp.beams.onBeforeRender(direct, null, camera);
   assert.equal(direct.draws.length, 2);
 
-  // the post path takes over: the composite lights everything, materials add nothing,
-  // and the pool map is the full size again
+  // The composite takes over. The patrol shader alone still needs the
+  // full-size maps, including the replacement for the old direct target.
   const o = lp.bake(fakeRenderer('x'), camera);
   assert.equal(k.x, 0);
+  assert.equal(LAMP_DIRECT_U.tLampD.value, o.tex);
+  assert.equal(LAMP_DIRECT_U.tBeamD.value, o.beamTex);
+  assert.equal(LAMP_DIRECT_U.uLampDMap.value.z, 1/o.size);
   assert.equal(lp.map.size, 1024);
   assert.equal(o.beamKnee, TUNE.beamKnee);
   assert.equal(o.leaf, TUNE.leaf);
@@ -261,6 +264,7 @@ test('materials light themselves on the direct path only, and never from a stale
   lp.update(0.6, camera, world([]), sky(1), 720, [], null);
   assert.equal(lp.count, 0);
   assert.equal(k.x, 0);
+  assert.equal(LAMP_DIRECT_U.uLampDMap.value.z, 0);
 
   // only fans (a car on an unlit road): the fans carry the bake
   lp.update(0.6, camera, world([]), sky(1), 720, [car], null);
@@ -274,6 +278,7 @@ test('materials light themselves on the direct path only, and never from a stale
   // by day nothing reads the maps
   lp.update(0.016, camera, w, sky(0), 720, [car], null);
   assert.equal(k.x, 0);
+  assert.equal(LAMP_DIRECT_U.uLampDMap.value.z, 0);
   const day = fakeRenderer(null);
   lp.pools.onBeforeRender(day, null, camera);
   assert.equal(day.draws.length, 0);

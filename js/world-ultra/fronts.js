@@ -10,6 +10,8 @@ import { Batch, elevations, ZINC } from '../brozanska-ultra/houses/geometry.js';
 import { houseMaterials } from '../brozanska-ultra/houses/materials.js';
 import { roofFinish } from './roof.js';
 import { plot, ready } from './plots.js';
+import { estateFront, estateDetails } from './estate-front.js';
+import { estateBase, estateGlass, estateWall } from './estate-finish.js';
 
 const eligible = new Set(['house','flats','office','shop','retail','hotel','restaurant','industrial']);
 export function ordinary(model, region) {
@@ -46,9 +48,10 @@ function style(p,seed) {
 // Work in a local frame, so the aggregate also holds up in distant regions.
 function renderWall(shell,p,seed,weather,grain,region,fade) {
   const source=shell.material, mat=source.clone();
+  const estate=estateFront(p,region);
   const panel=p.typ==='panel', brick=p.rows.family==='brick' || region==='be-liege';
   mat.name='world-ultra:wall';
-  mat.customProgramCacheKey=()=>source.customProgramCacheKey()+'-wall-ultra';
+  mat.customProgramCacheKey=()=>source.customProgramCacheKey()+(estate?'-estate-wall':'-wall-ultra');
   mat.onBeforeCompile=(sh,renderer)=>{
     source.onBeforeCompile.call(mat,sh,renderer);
     Object.assign(sh.uniforms,{
@@ -56,6 +59,7 @@ function renderWall(shell,p,seed,weather,grain,region,fade) {
       uStreetWall:{value:[p.fr.cx,p.y0,p.fr.cz,p.sH]},
       uPanelSize:{value:[panel?1:0,brick?1:0,(seed%193)/193,p.top-p.y0]},
     });
+    if (estate) return estateWall(sh,p,seed);
     sh.vertexShader='varying vec4 vCoat; uniform vec4 uStreetWall;\n'+sh.vertexShader.replace(
       '#include <begin_vertex>',`#include <begin_vertex>
       vec3 site=(instanceMatrix*vec4(position,1.)).xyz-uStreetWall.xyz;
@@ -126,6 +130,7 @@ function dress(model,ctx,region,materials,profiles,air,roofs) {
   const {plan:p,_shell:shell,_glass:glass,_roof:roof}=model;
   const seed=hash32(region+'/'+p.id);
   const edges=elevations(p,model.pieces);
+  const estate=estateFront(p,region);
   const island=region==='mahe' || region==='us-cape';
   const plant=batch=>p.use==='house' && !p.block && !p.nova && p.storeys<=3 && p.area<410 ?
     plot(batch,ctx.world,p,edges,seed,island) : undefined;
@@ -133,10 +138,12 @@ function dress(model,ctx,region,materials,profiles,air,roofs) {
   let restore, restoreRoof, details, garden, finish;
   if (!home) {
     const batch=new Batch();
-    reveals(batch,edges,seed);
+    if (estate) estateDetails(batch,model,ctx.world,edges,seed);
+    else reveals(batch,edges,seed);
     garden=plant(batch);
     if (batch.indices.length || batch.flowers.length) {
       finish=materials.finish(p,p.wallHex);
+      if (estate) estateBase(finish);
       details=batch.mesh(finish,'returns:'+p.id);
       ctx.group.add(details);
     }
@@ -144,6 +151,7 @@ function dress(model,ctx,region,materials,profiles,air,roofs) {
     restoreRoof=roofFinish(roof,roofs,materials.grain,air);
   }
   const coating=glaze(model,reflectors(edges),ctx.world,air);
+  if (estate && coating) estateGlass(glass.material);
   const source=shell.material, pane=glass?.material, version=model._ver;
   const mesh=home?.details ?? details, cover=roof?.material;
   ctx.windows?.receive(source);

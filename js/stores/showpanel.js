@@ -75,7 +75,8 @@ export function showPanel({ garage, wallet, initial, purchase, closed }) {
       for (const [i,b] of [...swatches.children].entries()) b.setAttribute('aria-pressed', i === index);
       view?.select(selected,color,look);
     };
-    const colors = [[SHOW_CARS[kind].color,'Výstavní lak'], ...paints];
+    const colors = kind === 'roadster' ? [[SHOW_CARS[kind].color,'Ano White']]
+      : [[SHOW_CARS[kind].color,'Výstavní lak'], ...paints];
     colors.forEach(([hex,title],i) => {
       const b = button('','',()=>choose(hex,i));
       b.style.backgroundColor = '#' + hex.toString(16).padStart(6,'0');

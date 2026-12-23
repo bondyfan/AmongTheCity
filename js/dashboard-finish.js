@@ -7,7 +7,7 @@ import { U } from './carpaint.js';
 
 // Only the wheel rim uses mapped UVs. Negative U selects the finish of
 // otherwise untextured pieces without another vertex buffer.
-export const WOOD=-1, BACKLIT=-2;
+export const WOOD=-1, BACKLIT=-2, CARBON=-3;
 export function finish(hex,roughness=.55,metalness=0,pattern=0){
   return {c:new THREE.Color(hex).toArray(),r:roughness,m:metalness,pattern};
 }
@@ -58,6 +58,11 @@ dashboardMaterial.onBeforeCompile=sh=>{
           diffuseColor.rgb*=.57+.43*smoothstep(.04,.31,abs(seam));
           diffuseColor.rgb+=vec3(.11,.103,.089)*thread*detail;
         }
+      } else if(abs(rim.x - float(${CARBON}))<.5) {
+        vec2 weave=vec2(local.x+local.z,local.y-local.z)*1350.;
+        float strand=sin(weave.x+weave.y)*sin(weave.x-weave.y);
+        diffuseColor.rgb*=1.+strand*.38*detail;
+        roughnessFactor+=.09*strand*detail;
       } else if(finish.y>.4) {
         diffuseColor.rgb*=1.+.2*detail*fleck(floor(local*vec3(19.,1600.,1600.)));
       } else if(abs(rim.x - float(${WOOD}))<.5) {

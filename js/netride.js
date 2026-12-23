@@ -37,8 +37,9 @@
 // seat 1, so nobody takes a car from under another player with E.
 
 /** Seats a kind has, the driver's included. A seat is an index into
- *  vehicles.js seatAnchor(): odd is the right side, every two a row back. */
-const SEATS = { roadster: 2, van: 2, truck: 2, semi: 2, bus: 8, trolleybus: 8 };
+ *  vehicles.js seatAnchor(). Pairs run front to back. The Grand's seventh
+ *  seat is in the middle of the second row. */
+const SEATS = { picasso: 7, roadster: 2, van: 2, truck: 2, semi: 2, bus: 8, trolleybus: 8 };
 export const seatsOf = (kind) => SEATS[kind] ?? 4;
 
 const MAX_SEAT = 7;          // what the wire's `st` is clamped to (netvehicles readState)

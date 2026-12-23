@@ -1,5 +1,7 @@
 import { CONTACT, FIELD, townUniforms } from './street-light.js';
 import { streetScans } from './miru-material.js';
+import { GRASS_GROUND } from './grass-colour.js';
+import { grassBedUniforms, ROOT_SPAN } from './grass-bed.js';
 import { weatherGround } from './weather-material.js';
 // ---- the aerial photograph, seen from the ground --------------------------
 // The ČÚZK orthophoto is 20 cm a pixel, which is superb from a rooftop and a
@@ -46,6 +48,22 @@ const FRAG = `
   float atcNearK = 0.0, atcSettK = 0.0, atcGrassK = 0.0;
   #ifdef USE_MAP
     vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+    // Sample both published rings once. Use the unwrapped world position
+    // for the disc bounds so a teleport cannot repeat the old lawn.
+    vec2 groundXZ = (cameraPosition - vViewPosition * mat3(viewMatrix)).xz;
+    vec2 roots = texture2D(uRootDensity,vGroundXZ/${ROOT_SPAN.toFixed(1)}).rg;
+    roots.r *= uRootCentre.z*(1.-smoothstep(27.,39.,distance(groundXZ,uRootCentre.xy)));
+    roots.g *= uTuftCentre.z*(1.-smoothstep(134.,150.,distance(groundXZ,uTuftCentre.xy)));
+    float rootDistance = length(vViewPosition);
+    float foreground = smoothstep(.025,.52,roots.r)*(1.-smoothstep(17.,29.,rootDistance));
+    // A shadow baked into the photo is often almost blue-black and fails
+    // the green test. Recover its albedo under actual grass until the last
+    // clumps fade. Do this before contact, sun, canopy and ambient shading.
+    float darkPhoto = 1.-smoothstep(.022,.068,dot(sampledDiffuseColor.rgb,${LUM}));
+    float shadowBed = smoothstep(.005,.15,max(roots.r,roots.g))*darkPhoto;
+    float cover = max(foreground,shadowBed*(1.-smoothstep(92.,132.,rootDistance)));
+    float grain = 1.;
+    atcGrassK = greenCover(sampledDiffuseColor.rgb);
     if (uGroundDetail > 0.5) {
       vec2 gw = vGroundXZ;
       vec2 gfw = fwidth(gw);
@@ -72,6 +90,7 @@ const FRAG = `
       vec3 dA = texture(uDetailAlb, vec3(gw / @SA@, @LA@.0)).rgb;
       vec3 dC = texture(uDetailAlb, vec3(gw / @SC@, @LC@.0)).rgb;
       vec3 dG = texture(uDetailAlb, vec3(gw / @SG@, @LG@.0)).rgb;
+      grain += (dot(dG,${LUM})-.5)*atcNearK;
       // The blots: what is much darker than the ground four metres round it
       // is a person, a parasol or its shadow, and it is lifted toward that
       // ground. A building's shadow is wider than that, darkens the wide read
@@ -88,7 +107,7 @@ const FRAG = `
       // green: a lawn; pale grey: setts or slabs; dark grey: tarmac. Linear
       // values: tarmac photographs at ~0.05-0.1, a granite square ~0.2-0.4.
       float lum = dot(coarse, ${LUM});
-      atcGrassK = smoothstep(0.05, 0.22, (coarse.g - max(coarse.r, coarse.b)) / max(lum, 0.02));
+      atcGrassK = greenCover(coarse);
       // Resolve grassy verges before reading the pale paving class.
       // Retain the photographed hue of clay, sand and playing surfaces.
       float green = (fine.g - max(fine.r,fine.b)) / max(.035,lf);
@@ -119,6 +138,9 @@ const FRAG = `
         sampledDiffuseColor.rgb = photo * mix(vec3(1.0), m, atcNearK * 0.9);
       }
     }
+    atcGrassK = max(atcGrassK,cover);
+    vec3 bed = vec3(.098,.161,.037)*(.68+.62*atcNoise(vGroundXZ*.85))*grain;
+    sampledDiffuseColor.rgb = mix(sampledDiffuseColor.rgb,bed,cover*.83);
     diffuseColor *= sampledDiffuseColor;
   #else
     // A pending or failed photo can leave this material on a live chunk.
@@ -127,16 +149,20 @@ const FRAG = `
     vec3 grass = texture(uDetailAlb, vec3(vGroundXZ / @SG@, @LG@.0)).rgb;
     diffuseColor.rgb *= grass * 2. * (.82 + .36 * atcNoise(vGroundXZ * .033));
   #endif
-  diffuseColor.rgb *= vec3(1. + uWeather.z * atcGrassK * .45, 1. + uWeather.w * atcGrassK * .16, 1.) * (1. - .18 * uWeather.y);
+  vec3 turf = grassBed(diffuseColor.rgb,vGroundXZ);
+  #ifdef USE_MAP
+    // Keep the photographed shadows and field boundaries from altitude.
+    float close = 1.-smoothstep(45.,175.,abs(cameraPosition.y-vGroundY));
+    turf = mix(diffuseColor.rgb,turf,.78*close);
+  #endif
+  diffuseColor.rgb = mix(diffuseColor.rgb,turf*grassSeason(uWeather),atcGrassK)*(1.-.18*uWeather.y);
   vec2 woodSlope;
   woodlandFloor(diffuseColor.rgb, vGroundXZ, vViewPosition * mat3(viewMatrix), uGroundDetail, woodSlope);
   vec2 snowSlope = vec2(0.);
   if (uWeather.x > .001) {
     vec4 bank = texture2D(uBanks, vGroundXZ / 24.);
     vec4 ripple = texture2D(uBanks, vGroundXZ.yx / 8.);
-    float pattern = bank.r;
-    float blanket = mix(.56 + .42 * smoothstep(.28, .55, pattern), .97, atcGrassK)
-      * smoothstep(.0, .56 + .48 * (1. - pattern), uWeather.x);
+    float blanket = atcLooseCover * atcSnowDepth(atcSnowGrit(mix(bank.rg, ripple.rg, .28)));
     #ifndef FLAT_SHADED
       blanket *= smoothstep(.48, .93, dot(normalize(vNormal), viewMatrix[1].xyz));
     #endif
@@ -191,6 +217,7 @@ export function orthoDetail(mat) {
   mat.onBeforeCompile = (shader) => {
     weatherGround(shader);
     Object.assign(shader.uniforms,woodlandUniforms);
+    Object.assign(shader.uniforms,grassBedUniforms);
     Object.assign(shader.uniforms, townUniforms);
     shader.uniforms.uDetailAlb = { value: tx.albedo };
     shader.uniforms.uDetailNrm = { value: tx.normal };
@@ -210,9 +237,13 @@ export function orthoDetail(mat) {
         uniform sampler2DArray uDetailAlb;
         uniform sampler2DArray uDetailNrm;
         uniform float uGroundDetail;
+        uniform sampler2D uRootDensity;
+        uniform vec3 uRootCentre;
+        uniform vec3 uTuftCentre;
         varying vec2 vGroundXZ;
         varying float vGroundY;
         ${NOISE_GLSL}
+        ${GRASS_GROUND}
         ${SNOW_GLSL}
         ${WOOD_GLSL}`)
       .replace('#include <map_fragment>', frag + `
@@ -227,6 +258,6 @@ export function orthoDetail(mat) {
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + nrm);
   };
   // every supertile shares the one program (per USE_MAP variant)
-  mat.customProgramCacheKey = () => 'ortho-detail-v2';
+  mat.customProgramCacheKey = () => 'ortho-detail-v4';
   return mat;
 }

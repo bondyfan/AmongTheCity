@@ -630,6 +630,11 @@ function placeCore(fr, seed, sH, inside, ent, needLift, fixedV, centred = false)
       // could never reach it. coreHalves(): runSide 1 → run is the far half.
       const centreV = (s.v0 + s.v1) / 2;
       const runSide = centreV >= 0 ? 1 : 0;
+      // Check the whole passage to the landing. The lift is shallower
+      // than the staircase, so it can clear the sill and still close the
+      // vestibule a metre behind it. Prefer the other end or the rear wing.
+      const inPassage = r => ent?.lobby && (runSide ? ent.v > s.v0 : ent.v < s.v1) &&
+        ent.u > r.u0 - M && ent.u < r.u1 + M;
       // the lift leans against the stair at either end, its door flush with
       // the face the landing door is on — try the entrance side first
       let lift = null;
@@ -644,12 +649,13 @@ function placeCore(fr, seed, sH, inside, ent, needLift, fixedV, centred = false)
           if (!rectInside(lr, inside, 0.25)) continue;
           if (ent && ent.u > lr.u0 - 0.6 && ent.u < lr.u1 + 0.6
               && ent.v > lr.v0 - MV && ent.v < lr.v1 + MV) continue; // door into the lift: no
-          lift = { shaft: lr, doorOnV1, side: sd };
-          break;
+          if (!lift || !inPassage(lr)) lift = { shaft: lr, doorOnV1, side: sd };
+          if (!inPassage(lr)) break;
         }
       }
       let score = 0;
       if (ent) score -= Math.hypot(u0 + runL / 2 - ent.u, centreV - ent.v);
+      if (inPassage(s) || (lift && inPassage(lift.shaft))) score -= 200;
       if (needLift && !lift) score -= 1000;   // a walk-up tower is the last resort
       if (score > bestScore) {
         bestScore = score;
@@ -1169,6 +1175,8 @@ export function buildingPlan(f, roads, neighbours, ground = 0) {
     const entUV = e ? {
       u: (e.x - fr.cx) * fr.ux + (e.z - fr.cz) * fr.uz,
       v: (e.x - fr.cx) * fr.vx + (e.z - fr.cz) * fr.vz,
+      lobby: use === 'flats' && storeys >= 3 && plan.rows.region === 'cz' &&
+        typ !== 'panel' && !plan.sign && !plan.epee && Math.abs(e.nx * fr.vx + e.nz * fr.vz) > .9,
     } : null;
     // Keep the residential stair and lift in the deep rear wing at no. 98.
     // The street-side lift here used to overlap the entrance by 1.7 m.

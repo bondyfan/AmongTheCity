@@ -1,3 +1,4 @@
+import { PISTOL_FOCUS_GLSL, PistolLens } from './first-person/pistol-focus.js';
 import { reflectBehind } from './driving-view.js';
 import { COVER, COVER_GLSL } from './street-cover.js';
 import { WaterHistory } from './water/reflections.js';
@@ -148,6 +149,7 @@ export const compositeFragment = (street = '') => /* glsl */`
   uniform vec3 rayColor;
   uniform float rayStrength;
   uniform float uBlur;            // 0 = off; how far the smear reaches, in uv
+  uniform float uPistolFocus;
   uniform vec2  uBlurC;           // the point it smears AWAY from
   uniform vec2  uBlurAniso;       // x/y weight — sideways beats forwards
   uniform vec2  uFlareUv;         // sun position on screen
@@ -177,6 +179,7 @@ export const compositeFragment = (street = '') => /* glsl */`
   ${AIR_CLEAR_GLSL}
   ${LAMP_GLSL}
   ${AO_UPSAMPLE_GLSL}
+  ${PISTOL_FOCUS_GLSL}
   ${COVER_GLSL}
   ${street}
   // Project a reflected ray in camera space. Only the wet part of paved
@@ -317,7 +320,11 @@ export const compositeFragment = (street = '') => /* glsl */`
     // one depth read for everything below that asks where a pixel IS (the
     // occlusion upsample, street light)
     float sceneD = 1.0;
-    bool hasFilm = uStreetWet > .35 && surface.a > 1.06;
+    // The road film ends at 2. A patrol surface has already evaluated
+    // the street lamps with its skinned normal before MSAA resolve.
+    bool lampShaded = surface.a > 2.05;
+    bool hasFilm = uStreetWet > .35 && surface.a > 1.06 && !lampShaded;
+    bool focus = uPistolFocus > .001 && surface.a < 0.;
     #ifdef STREET_BOUNCE
       sceneD = texture2D(tDepth, vUv).x;
       vec3 world = worldAt(sceneD);
@@ -325,7 +332,7 @@ export const compositeFragment = (street = '') => /* glsl */`
       float fill = 0.;
       if (sceneD < .99999) fill = streetBounce(c, world, dx, dy);
     #else
-      if (useAO || useLamp || hasFilm || uAvenue.x > .001) sceneD = texture2D(tDepth, vUv).x;
+      if (useAO || useLamp || hasFilm || focus || uAvenue.x > .001) sceneD = texture2D(tDepth, vUv).x;
       vec3 world = vec3(0.);
       if (useLamp || uAvenue.x>.001) world = worldAt(sceneD);
     #endif
@@ -350,7 +357,8 @@ export const compositeFragment = (street = '') => /* glsl */`
     vec3 lamp = vec3(0.0);
     if (useLamp) {
       vec3 wdx = dFdx(world), wdy = dFdy(world);
-      if (sceneD < 0.9999) lamp = lampLight(c, world, wdx, wdy, world - uCamPos, uCamPos.y);
+      if (surface.a < 0.) lamp = pistolLamp(c, world, surface.a);
+      else if (!lampShaded && sceneD < 0.9999) lamp = lampLight(c, world, wdx, wdy, world - uCamPos, uCamPos.y);
     }
     if (useAO && sceneD < 0.9999) {
       // R ambient occlusion, G canopy shade, both 1 where open (postao.js)
@@ -425,7 +433,8 @@ export const compositeFragment = (street = '') => /* glsl */`
       vec2 vq = vUv - 0.5;
       c *= 1.0 - uVignette * smoothstep(0.30, 0.80, dot(vq, vq) * 2.0);
     }
-    gl_FragColor = vec4(l2s(c), 1.0);              // LINEAR → sRGB for the canvas
+    float alpha = uPistolFocus > .001 ? (focus ? pistolCoC(atcViewDepth(sceneD)) : 0.) : 1.;
+    gl_FragColor = vec4(l2s(c), alpha);
   }`;
 
 export class PostFX {
@@ -503,6 +512,7 @@ export class PostFX {
       uInvProj: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() },
       uAoRes: { value: new THREE.Vector2(1, 1) }, uProjZ: { value: new THREE.Vector2(-1, -0.2) },
       texel: { value: new THREE.Vector2() },
+      uPistolFocus: { value: 0 },
       uBlur: { value: 0 }, uBlurC: { value: new THREE.Vector2(0.5, 0.5) },
       uBlurAniso: { value: new THREE.Vector2(1, 0.45) },
       uFlareUv: { value: new THREE.Vector2(0.5, 0.5) }, uFlare: { value: 0 },
@@ -689,6 +699,7 @@ export class PostFX {
     c.uLookK.value = LOOK_AB.curve ? LOOK.contrast : 0;
     c.aoStrength.value = opts.aoStrength ?? 0.25;
     c.aoFloor.value = opts.aoFloor ?? 0.30;
+    c.uPistolFocus.value = opts.pistolFocus ?? 0;
     // motion blur: main.js hands us a strength and, optionally, where the
     // vanishing point is on screen (the nose, not the frame centre — you are
     // rarely looking exactly where you are going)
@@ -751,13 +762,20 @@ export class PostFX {
     c.tDepth.value = this.rtScene.depthTexture;
     const night = nightLighting.get(scene);
     const composite = street?.prepare(this, cp) ?? night?.prepare(this) ?? this.compositeMat;
-    this._pass(composite, null);
-    if (street || night) this.quad.material = this.compositeMat;
+    if (c.uPistolFocus.value > .001) {
+      this.pistolLens ??= new PistolLens(this);
+      this.pistolLens.render(this, composite, opts.focusDt);
+    } else {
+      this.pistolLens?.reset();
+      this._pass(composite, null);
+    }
+    this.quad.material = this.compositeMat;
   }
 
   dispose() {
     for (const rt of [this.rtScene, this.rtAO, this.rtA, this.rtB, this.rtRay]) rt.dispose();
     this.waterHistory?.dispose();
+    this.pistolLens?.dispose();
     this.rtScene.depthTexture?.dispose();
   }
 }

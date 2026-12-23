@@ -9,6 +9,7 @@ register(new URL('./three-alias.mjs', import.meta.url));
 const THREE = await import('three');
 const { FirstPerson, FootView, indoorSpace, underEntrance } = await import('../js/first-person/view.js');
 const { extension } = await import('../js/first-person/indoor.js');
+const { PistolLens } = await import('../js/first-person/pistol-focus.js');
 const { attachCabin, detachCabin, eyeAnchor, CAR_KINDS } = await import('../js/vehicles.js');
 
 function fixture() {
@@ -139,6 +140,125 @@ test('weapon poses follow the existing draw and reload without changing the inve
     step();
     assert.equal(view.root.children.length, 6);
   }
+});
+
+test('pistol sights settle below the centre ray while walking and the slide cycles independently', () => {
+  const { step, view, player, foot, camera } = fixture();
+  const { arms } = foot;
+  player.speed = 2.5;
+  camera.position.set(80, 11, -60);
+  camera.rotation.set(-.2, 1, 0, 'YXZ');
+  camera.updateMatrixWorld();
+  const aim = camera.getWorldDirection(new THREE.Vector3());
+  for (const slot of [1, 11, 12, 13]) {
+    arms.equip(slot);
+    arms.step(1, { aim: true });
+    step();
+    const { moving, root, tip, sight } = view.indoor.model;
+    const frame = root.getObjectByName('Frame');
+    assert.ok(frame.material.roughness > moving.material.roughness);
+    assert.ok(frame.material.metalness < moving.material.metalness);
+    const bounds = new THREE.Box3().setFromBufferAttribute(moving.geometry.attributes.position);
+    assert.ok(bounds.max.x - bounds.min.x < .039);
+    assert.ok(Math.abs(bounds.max.y - sight) < .0005);
+    for (let i = 0; i < 80; i++) {
+      player.walkT += .13;
+      step();
+      const top = new THREE.Vector3(0, sight, tip.position.z).applyMatrix4(root.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
+      assert.ok(Math.abs(top.x) < .0015 && top.y < 0 && top.y > -.005);
+      assert.ok(top.z < -.63 && top.z > -.78);
+      assert.ok(view.indoor.pistolFocus > .4 && view.indoor.pistolFocus < .5);
+    }
+    assert.equal(arms.step(1 / 60, { aim: true, pressed: true }), 'shot');
+    const muzzle = tip.position.clone();
+    step();
+    assert.equal(view.indoor.pistolFocus, 1);
+    assert.ok(moving.position.z > 0);
+    assert.ok(tip.position.equals(muzzle));
+    assert.ok(camera.getWorldDirection(new THREE.Vector3()).equals(aim));
+    assert.equal(arms.ammo.rounds, arms.gun.mag - 1);
+  }
+});
+
+test('pistol focus releases at cover, on reload, at rest and on a change of view or weapon', () => {
+  const { step, view, foot, interiors } = fixture();
+  const a = foot.arms;
+  a.equip(1);
+  a.step(1, {});
+  step();
+  assert.equal(view.indoor.pistolFocus, 0);
+  a.step(1, { aim: true });
+  step();
+  assert.ok(view.indoor.pistolFocus > .4);
+  interiors.traceImpact = () => ({ distance: .22 });
+  step();
+  assert.equal(view.indoor.pistolFocus, 0);
+  interiors.traceImpact = () => null;
+  a.ammo.rounds--;
+  a.startReload();
+  a.step(a.gun.reload / 2, { aim: true });
+  step(true, null, null, .5);
+  assert.equal(view.indoor.pistolFocus, 0);
+  a.step(1, { aim: true });
+  step();
+  assert.ok(view.indoor.pistolFocus > .4);
+  step(false);
+  assert.equal(view.indoor.pistolFocus, 0);
+  for (const slot of [2, 0]) {
+    a.equip(slot);
+    a.step(1, { aim: true });
+    step();
+    assert.equal(view.indoor.pistolFocus, 0);
+  }
+});
+
+test('a live pistol shot drives the focus pulse from the hip, an empty trigger does not', () => {
+  const { step, view, foot } = fixture();
+  const a = foot.arms;
+  for (const slot of [1, 11, 12, 13]) {
+    a.equip(slot);
+    a.step(1, {});
+    assert.equal(a.step(1 / 60, { pressed: true }), 'shot');
+    step();
+    assert.equal(view.indoor.pistolFocus, 1);
+    a.step(.2, {});
+    step();
+    assert.ok(view.indoor.pistolFocus > .3 && view.indoor.pistolFocus < 1);
+    a.step(.4, {});
+    step();
+    assert.equal(view.indoor.pistolFocus, 0);
+    a.ammo.reserve = a.ammo.rounds = 0;
+    assert.equal(a.step(1 / 60, { pressed: true }), 'empty');
+    step();
+    assert.equal(view.indoor.pistolFocus, 0);
+  }
+});
+
+test('pistol metering keeps one frame of focus history, resets after holstering and follows resolution', () => {
+  const calls = [];
+  const post = {
+    rtScene: { width: 1920, height: 1080 }, _blank: new THREE.Texture(),
+    compositeMat: { uniforms: {} },
+    _pass(material, target) { calls.push([material, target]); },
+  };
+  const lens = new PistolLens(post);
+  lens.render(post, post.compositeMat, 1 / 60);
+  const first = lens.plane;
+  assert.equal(first.width * first.height, 1);
+  assert.deepEqual(calls, [[post.compositeMat, lens.lit], [lens.meter, first], [lens.resolve, null]]);
+  assert.equal(lens.meter.uniforms.uHistory.value, 0);
+  post.rtScene.width = 1280;
+  lens.render(post, post.compositeMat, 1 / 60);
+  assert.equal(lens.lit.width, 1280);
+  assert.notEqual(first, lens.plane);
+  assert.equal(lens.meter.uniforms.tPlane.value, first.texture);
+  assert.equal(lens.resolve.uniforms.tPlane.value, lens.plane.texture);
+  assert.ok(lens.meter.uniforms.uHistory.value > 0 && lens.meter.uniforms.uHistory.value < 1);
+  lens.reset();
+  lens.render(post, post.compositeMat, 1 / 60);
+  assert.equal(lens.meter.uniforms.uHistory.value, 0);
+  assert.equal(lens.meter.uniforms.tPlane.value, post._blank);
+  lens.dispose();
 });
 
 test('the local muzzle follows the camera and withdraws at cover without moving the camera aim', () => {

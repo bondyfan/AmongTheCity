@@ -3,7 +3,9 @@
 // holes remain the source of truth for both the mesh and collisions.
 import { K, prism, ringArea, ringCentroid, obbOf } from './landmarkskit.js';
 import { Frame, fitFrame } from './landmarksframe.js';
-import { archTrim, circle, clockFace, GOLD, needle, onion, storeys } from './landmarks-parts.js';
+import { archTrim, circle, GOLD, needle, onion, storeys } from './landmarks-parts.js';
+import { towerClock } from './tower-dial.js';
+import { lancetTrim } from './tower-stone.js';
 import { region } from './regions.js';
 
 const limestone=0xcaba9f, light=0xe0d4bc, slate=0x42494d, bronze=0x565746;
@@ -27,7 +29,7 @@ function cross(kit,F,y,s) {
 }
 
 function bellTower(kit,S,r,y,h,twin) {
-  const bells={cols:r>2.5?2:1,rows:[{y:h-y-5.8,h:4.7,w:1.25,arch:2,hex:0x252928,rev:.28}]};
+  const bells={cols:r>2.5?2:1,rows:[{y:h-y-5.8,h:4.7,w:1.25,arch:2,hex:0x1e1b19,kind:K.wood,rev:.41}]};
   kit.set(twin?0xb7aa97:0xe6d6b3,K.stone);
   S.box(-r,r,-r,r,y,h,{f:bells,l:bells,r:bells,b:bells});
   kit.set(light,K.stone);
@@ -38,12 +40,13 @@ function bellTower(kit,S,r,y,h,twin) {
     S.box(u-.29,u+.29,v-.29,v+.29,y,h+.8);
     if(twin) needle(kit,...S.xz(u,v),h+.8,.67,.36,h+4.4,slate);
   }
-  const dial=S.sub(0,r), radius=Math.min(1.48,r*.54);
-  clockFace(kit,dial,h-8.6,radius);
-  for(let i=0;i<12;i++){
-    const a=i*Math.PI/6, dx=Math.sin(a),dy=Math.cos(a);
-    const pt=(t,w)=>[dx*t+dy*w,h-8.6+dy*t-dx*w];
-    dial.slab([pt(radius*.65,-.04),pt(radius*.81,-.04),pt(radius*.81,.04),pt(radius*.65,.04)],.14,.167);
+  towerClock(S.sub(0,r),h-8.6,Math.min(1.48,r*.54));
+  for (let side=0; side<4; side++) {
+    const face=S.sub(0,0,0,side*Math.PI/2).sub(0,r);
+    for (let bay=0; bay<bells.cols; bay++) {
+      const x=r*((2*bay+1)/bells.cols-1);
+      lancetTrim(face,x,h-5.8,.625,4.7,true);
+    }
   }
   if(!twin) return onion(kit,...S.xz(0,0),h,r*.88,0x557268);
   const tip=h+5.25*r;
@@ -146,7 +149,11 @@ function buildHall(kit,f) {
   kit.set(light,K.plaster);
   S.box(-r,r,-r,r,H-.16,H+4.8);
   S.box(-r-.28,r+.28,-r-.28,r+.28,H+4.5,H+4.86);
-  for(let i=0;i<4;i++) clockFace(kit,S.sub(0,0,0,i*Math.PI/2).sub(0,r),H+2.5,r*.67,0xefe3c9);
+  for (const [y,reach,hex] of [[.38,.11,0xac8d69],[4.25,.12,0x806344],[4.39,.18,limestone]]) {
+    kit.set(hex,K.stone);
+    S.box(-r-reach,r+reach,-r-reach,r+reach,H+y,H+y+.12,null,true,true);
+  }
+  for(let i=0;i<4;i++) towerClock(S.sub(0,0,0,i*Math.PI/2).sub(0,r),H+2.5,r*.67,true);
   onion(kit,...S.xz(0,0),H+4.86,r*.91,0x476259);
 }
 

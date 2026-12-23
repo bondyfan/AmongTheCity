@@ -16,6 +16,7 @@
 // a 500 m straight capped the motorway at 45 km/h; and 5.5 % heavy vehicles
 // where the census says 28 %.
 
+import { passengerKind } from './traffic-models.js';
 import { d11Locate } from './d11.js';
 import { DAY_LENGTH, START_TOD } from './config.js';
 
@@ -26,8 +27,6 @@ import { DAY_LENGTH, START_TOD } from './config.js';
 // rigid box trucks 30 %), 8 % vans, 2 % coaches, the rest cars in the town's
 // own mix. Cumulative thresholds over one hashed draw.
 export const MW_SEMI = 0.21, MW_TRUCK = 0.30, MW_VAN = 0.38, MW_BUS = 0.40;
-// the car share, in the same proportions traffic.js COMMON has (škodas first)
-const MW_CARS = ['octaviaCombi', 'octavia', 'fabia', 'fabia', 'octaviaCombi', 'bmw', 'mercedes', 'tesla'];
 
 /** The vehicle kind of a motorway-born schedule from one 0..1 draw. */
 export function mwKind(u) {
@@ -36,7 +35,7 @@ export function mwKind(u) {
   if (u < MW_VAN) return 'van';
   if (u < MW_BUS) return 'bus';
   const c = (u - MW_BUS) / (1 - MW_BUS);
-  return MW_CARS[(c * MW_CARS.length) | 0] ?? 'octavia';
+  return passengerKind(c);
 }
 
 // Desire class codes, small ints so the hot loop compares numbers.

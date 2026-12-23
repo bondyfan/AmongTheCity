@@ -3,7 +3,7 @@ import { K } from './landmarkskit.js';
 import { GOLD } from './landmarks-parts.js';
 import { rib, westLancets } from './landmarks-tyn-stone.js';
 
-const LIGHT = 0xd4bb92, STONE = 0x9b866d, DARK = 0x645443;
+const LIGHT = 0xe0b989, STONE = 0x987655, DARK = 0x4c3b30;
 const SIDES = [-1, 1];
 
 // A clustered shaft with a splayed foot, collar and pointed finial.
@@ -24,9 +24,9 @@ function pediment(F) {
   for (let i = -3; i <= 3; i++) {
     const x = i * .96, low = 34.95 - Math.abs(i) * .65, high = 41.5 - Math.abs(i) * 1.83;
     const A = F.sub(x, 0);
-    k.set(0x5c4d40, K.stone);
+    k.set(0x44332b, K.stone);
     A.slab([[-.31, low], [.31, low], [.31, high], [0, high + .68], [-.31, high]], -.06, .085);
-    k.set(0xb39c7b, K.stone);
+    k.set(0xb69267, K.stone);
     A.slab([[-.1, low], [.1, low], [.1, high - .58], [0, high - .16], [-.1, high - .58]], .04, .18);
     rib(A, high, .36, .72, .1, .09, LIGHT);
   }
@@ -42,7 +42,7 @@ function pediment(F) {
     }
     for (let j = 1; j <= 7; j++) {
       const u = s * .63 * j, y = 45.8 - j * 1.235;
-      k.set(0x917d62, K.stone);
+      k.set(0xc29969, K.stone);
       F.slab([[u, y - .37], [u + s * .55, y + .28], [u + s * .49, y + .99],
         [u + s * .26, y + .58], [u - s * .09, y]], -.36, .32);
     }

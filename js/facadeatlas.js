@@ -228,13 +228,14 @@ function brickWall(c) {
 // joints, about 0.25 the same block after insulation and a coat of pastel
 function concretePanels(c, k) {
   const { g, X, Y, R, A } = c;
+  const estate=region().id==='cz';
   const v = 240 - 13 * k;
-  A(0, 0, CW, CH, css(v, v - 1, v - 7));
+  A(0, 0, CW, CH, estate ? css(v+6, v+1, v-9) : css(v, v - 1, v - 7));
   speckle(g, X, Y, CW, CH, R, 2100, 200 + 700 * k, 150 - 30 * k, 0.08 + 0.12 * k);
   for (let b = 0; b < BAYS; b++) {
     // every panel left the plant a slightly different grey
     A(b * BAY, 0, BAY, CH, css(60, 58, 52, R(400 + b) * 0.09 * k));
-    A(b * BAY, 0, 2, CH, css(112, 110, 104, 0.85 * k));
+    A(b * BAY, 0, estate ? 1 : 2, CH, css(112, 110, 104, 0.85 * k));
     A(b * BAY + 2, 0, 1, CH, css(255, 255, 250, 0.35 * k));
   }
   A(CW - 1, 0, 1, CH, css(112, 110, 104, 0.6 * k));
@@ -388,6 +389,7 @@ function rail(c, r, h = 0.52) {
 const PAINT = {
   panel(c, role, v) {
     const F = FAMILIES.panel, raw = role === 'mid' && v < 2;
+    const estate=region().id==='cz';
     concretePanels(c, role !== 'mid' ? 0.5 : raw ? 1 : 0.25);
     if (role === 'gable') {
       // the blank end wall: joints only, and one storey-high accent strip
@@ -401,7 +403,8 @@ const PAINT = {
     const balc = role === 'mid' ? PANEL_BALC[v] : null;
     for (let b = 0; b < BAYS; b++) {
       const r = winRect(F.band, F.frac, b);
-      window_(c, r, { salt: 100 + b * 20, mull: 'three', frame: css(244, 243, 238), sill: !balc?.[b] });
+      // Match the near pane's centre mullion and upper opening light.
+      window_(c, r, { salt: 100 + b * 20, mull: estate ? 'T' : 'three', frame: css(244, 243, 238), sill: !balc?.[b] });
       if (balc?.[b]) {
         // the loggia: the slab above throws a shadow, the pastel board hides the sill
         const x0 = b * BAY + 3, w = BAY - 6, top = CH * 0.66 | 0;
@@ -411,7 +414,10 @@ const PAINT = {
         const hue = c.R(900 + b);
         c.A(x0, top, w, CH - top - 4, hue < 0.33 ? css(206, 212, 216) : hue < 0.66 ? css(214, 206, 188) : css(190, 204, 186));
         c.K(x0, top, w, CH - top, 0);
-        for (let x = x0; x < x0 + w; x += 11) c.A(x, top, 1, CH - top - 4, css(90, 92, 94, 0.5));
+        if (estate) {
+          for (const x of [x0,x0+w-2]) c.A(x,top,2,CH-top-4,css(74,76,76,.82));
+          c.A(x0,CH-9,w,3,css(90,92,94,.66));
+        } else for (let x = x0; x < x0 + w; x += 11) c.A(x, top, 1, CH - top - 4, css(90, 92, 94, 0.5));
         c.A(x0, top, w, 3, css(70, 72, 74, 0.85));
         c.A(x0, CH - 6, w, 6, css(176, 174, 168));
         c.A(x0, top + 3, w, 5, css(30, 30, 30, 0.18));

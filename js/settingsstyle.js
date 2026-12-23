@@ -147,7 +147,20 @@ export const SETTINGS_CSS = `
   accent-color: #7fa8e8; }
 .atc-opt input[type="range"] { width: 120px; accent-color: #7fa8e8; cursor: pointer; }
 .atc-set-note { font-size: 12px; opacity: 0.6; margin: 14px 2px 0; line-height: 1.5; }
-@media (max-width: 560px) { .atc-set-grid { grid-template-columns: 1fr; } }
+@media (max-width: 560px) {
+  .atc-set-grid { grid-template-columns: minmax(0, 1fr); }
+  .atc-set-body { padding: 10px 12px 14px; }
+  .atc-set-head { padding: 8px 12px; }
+  .atc-set-tabs { flex: 0 0 auto; padding-inline: 5px; gap: 0; overflow-x: auto; }
+  .atc-set-tab { padding: 9px 7px; }
+  .atc-set-page[data-tab="gfx"] .atc-opt { padding: 6px 9px; }
+  .atc-set-page[data-tab="gfx"] select { flex-shrink: 0; min-height: 32px; }
+}
+@media (max-height: 390px) {
+  .atc-set-head { padding-block: 4px; }
+  .atc-set-tab { padding-block: 6px; }
+  #atc-set { max-height: 94vh; }
+}
 .atc-camp { grid-template-columns: 1fr; }
 .atc-camp-card { display: flex; align-items: center; justify-content: space-between; gap: 14px; cursor: default; }
 .atc-camp-card small { display: block; opacity: 0.75; font-size: 12px; margin-top: 3px; }

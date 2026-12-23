@@ -32,9 +32,11 @@ const before = new THREE.Vector3(),
 
 function grip(arm, wheel, seat, turn, release, breath) {
   const { hand, side, size } = arm;
-  const { path, tube, type } = wheel.geometry.userData.grip;
+  const { path, tube, type, yoke } = wheel.geometry.userData.grip;
   const spin = wheel.rotation.z;
-  const angle = (side < 0 ? Math.PI : 0) + side * turn - spin;
+  // A yoke has no upper rim to feed through the fingers. Stay on
+  // the same point of each upright in its rotating local frame.
+  const angle = (side < 0 ? Math.PI : 0) + (yoke ? 0 : side * turn - spin);
   contact(path, angle, hand.position);
   contact(path, angle - 0.18, before);
   contact(path, angle + 0.18, after);
@@ -81,6 +83,10 @@ export class Steering {
   }
   step(arms, wheel, seat, dt, time) {
     if (this.wheel !== wheel) this.reset(wheel);
+    if (wheel.geometry.userData.grip.yoke) {
+      for (const arm of arms) grip(arm, wheel, seat, 0, 0, Math.sin(time * 1.94) * .004);
+      return;
+    }
     const angle = wheel.rotation.z;
     const delta = angle - this.previous;
     this.previous = angle;

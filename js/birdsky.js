@@ -7,6 +7,7 @@
 import { CHUNK } from './config.js';
 import { SPECIES, SKY_CELL, SKY_T, skyFlight, skyBirdAt, hash32, rnd01, dayK } from './birdsites.js';
 import { MODE } from './birdflight.js';
+import { updateTynFlock } from './landmarks-tyn-flock.js';
 import { urbanOf } from './birdperches.js';
 
 const SEE_R = 300, LOSE_R = 340;       // a passing flock has rows inside SEE_R of the player
@@ -135,6 +136,7 @@ export class BirdSky {
 
   update(dt, focus) {
     const t = this.env.clock?.() ?? (this._t += dt);
+    updateTynFlock(this, t, focus, MAX_SKY);
     if ((this._lookT -= dt) <= 0) { this._lookT = 1; this._woods(focus.x, focus.z); this._look(t, focus.x, focus.z); }
     for (const b of this.raptors.values()) if (!b.down) this._circle(b, t, dt);
     for (const f of this.flights.values()) {

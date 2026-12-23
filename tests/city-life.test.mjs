@@ -12,7 +12,6 @@
 // agree about who is sitting where.
 import test from 'node:test';
 import assert from 'node:assert';
-import fs from 'node:fs';
 import { register } from 'node:module';
 
 register(new URL('./three-alias.mjs', import.meta.url));
@@ -46,17 +45,8 @@ test('the crowd curve never exceeds the slider and is nearly empty at three in t
 });
 
 test('the crowd and the traffic tell the same story', () => {
-  // main.js owns the traffic table and cannot be imported headless: read it
-  const src = fs.readFileSync(new URL('../js/main.js', import.meta.url), 'utf8');
-  const m = /const TRAFFIC_HOURS = \[([\s\S]*?)\];/.exec(src);
-  assert.ok(m, 'TRAFFIC_HOURS moved: this test reads it from main.js');
-  const tbl = [...m[1].matchAll(/\[\s*([\d.]+)\s*,\s*([\d.]+)\s*\]/g)].map((q) => [+q[1], +q[2]]);
-  const traffic = (h) => {
-    for (let i = 0; i < tbl.length - 1; i++) {
-      if (h >= tbl[i][0] && h <= tbl[i + 1][0]) return tbl[i][1] + (tbl[i + 1][1] - tbl[i][1]) * (h - tbl[i][0]) / (tbl[i + 1][0] - tbl[i][0]);
-    }
-    return 0;
-  };
+  const traffic = h => day.trafficTimeK(h / 24);
+  assert.deepEqual([3,8,12,16].map(traffic), [.06,1.15,.80,1.45]);
   const a = [], b = [];
   for (let h = 0; h < 24; h++) { a.push(day.crowdK(h + 0.5, false)); b.push(traffic(h + 0.5)); }
   const mean = (v) => v.reduce((s, x) => s + x, 0) / v.length;

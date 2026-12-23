@@ -6,6 +6,7 @@ import { townUniforms, FIELD, CONTACT } from './street-light.js';
 import { streetScans, STONE_ZONE, STONE } from './miru-material.js';
 import { climate } from './climate.js';
 import { PUDDLES, hasPuddles } from './puddles.js';
+import { GRASS_GROUND } from './grass-colour.js';
 import { weatherGround } from './weather-material.js';
 // ---- the ground, made rather than photographed --------------------------
 // Until now the world's floor was an aerial photograph, and a photograph has
@@ -149,9 +150,9 @@ function px(layer, x, y) {
       const blade = fbm(x, y, 48, 3, 11);
       const patch = fbm(x, y, 6, 3, 23);
       const dry = fbm(x, y, 3, 2, 31);
-      const t = blade * 0.55 + patch * 0.45;
+      const t = .5 + (blade-.5)*1.08 + (patch-.5)*.81 + (hash(x,y,331)-.5)*.47;
       return {
-        r: mix(0.22, 0.42, t) * mix(0.86, 1.1, dry),
+        r: mix(0.22, 0.42, t) * mix(0.64, 1.33, dry),
         g: mix(0.34, 0.58, t) * mix(0.92, 1.06, dry),
         b: mix(0.14, 0.24, t),
         h: blade * 0.7 + patch * 0.3,
@@ -160,7 +161,7 @@ function px(layer, x, y) {
     case SURF.meadow: {
       const stalk = fbm(x, y, 32, 4, 41);
       const patch = fbm(x, y, 5, 3, 53);
-      const t = stalk * 0.6 + patch * 0.4;
+      const t = .5 + (stalk-.5)*1.13 + (patch-.5)*.77 + (hash(x,y,941)-.5)*.43;
       return {
         r: mix(0.34, 0.58, t), g: mix(0.38, 0.60, t), b: mix(0.18, 0.28, t),
         h: t,
@@ -448,6 +449,7 @@ export function surfaceMaterial() {
         uniform float uGroundDetail;
         // atcHash / atcNoise / atcUnit: js/groundglsl.js
         ${NOISE_GLSL}
+        ${GRASS_GROUND}
         ${PUDDLES}
         ${SNOW_GLSL}
         ${WOOD_GLSL}
@@ -520,9 +522,11 @@ export function surfaceMaterial() {
           // metres of world one pixel covers here: everything fine fades out
           // before it can alias
           float px = max(fwidth(vWorldXZ.x), fwidth(vWorldXZ.y));
-          #ifndef ATC_MAHE
-          if (layer < 1.5) tone *= vec3(1.06,.83,.94);
-          #endif
+          // A broader, filtered grass pattern takes over past the blade ring.
+          // Keep the street and beach materials at their original colour.
+          if (layer < 1.5) {
+            tone *= mix(1.,.75,smoothstep(8.,40.,length(vViewPosition)));
+          }
           ${VERGE_FINISH}
           if (layer == 6. && vUv.y>.004) {
             float edge = min(vAcross,1.-vAcross);
@@ -678,7 +682,14 @@ export function surfaceMaterial() {
         float waterPixel = max(fwidth(vWorldXZ.x), fwidth(vWorldXZ.y));
         {
           float materialId = floor(vSurf + .5);
-          if (materialId < 4.5) diffuseColor.rgb *= vec3(1.0 + .48*uWeather.z, 1.0 + .12*uWeather.w, 1.0 - .28*uWeather.z);
+          if (materialId < 1.5) {
+            float grassWeight = 1.;
+            #ifdef ATC_MAHE
+              grassWeight = smoothstep(1.05,1.8,vWorldY);
+            #endif
+            vec3 lawn = grassBed(diffuseColor.rgb, vWorldXZ) * grassSeason(uWeather);
+            diffuseColor.rgb = mix(diffuseColor.rgb,lawn,grassWeight);
+          } else if (materialId < 4.5) diffuseColor.rgb *= vec3(1.0 + .48*uWeather.z, 1.0 + .12*uWeather.w, 1.0 - .28*uWeather.z);
           if (uWeather.x + uWeather.y > .001) {
             float up = inverseTransformDirection(normalize(vNormal), viewMatrix).y;
             float cover = smoothstep(.48, .93, up);
@@ -687,9 +698,8 @@ export function surfaceMaterial() {
             // the 4800 m origin wrap, so neither breaks at the tile edge.
             vec4 ripple = texture2D(uBanks, vWorldXZ.yx / 8.);
             vec2 field = mix(bank.rg, ripple.rg, .28);
-            float grit = dot(field, vec2(.82, .18));
-            float drift = .25 + .735 * smoothstep(.24, .51, grit);
-            if (materialId < 4.5) drift = .94 + .055 * field.r;
+            float grit = atcSnowGrit(field);
+            float drift = materialId < 5.5 ? atcLooseCover : .25 + .735 * smoothstep(.24, .51, grit);
             if (materialId == 6.) {
               float track = abs(fract((vUv.x - .25) * 16.) - .5);
               float tyre = smoothstep(.078, .185, abs(track - .255) + .08 * (field.r - .5));
@@ -706,7 +716,7 @@ export function surfaceMaterial() {
             if (materialId == 10.) drift *= .56;
             // Brozanská inserts its worn tracks just before the snowK assignment.
             drift = clamp(drift, 0., 1.);
-            snowK = drift * cover * smoothstep(.0, .56 + .48 * (1. - grit), uWeather.x);
+            snowK = drift * cover * atcSnowDepth(grit);
             if (stoneK > .01 && snowK > .01)
               snowK *= 1.-.63*bootPrint((cameraPosition-vViewPosition*mat3(viewMatrix)).xz);
             float paved = step(5.5, materialId);
@@ -727,6 +737,9 @@ export function surfaceMaterial() {
             diffuseColor.rgb *= 1. - .48 * wetK;
             if (uWeather.x > .001) {
               vec3 powder = atcPowder(vWorldXZ, bank, ripple, snowSlope);
+              // Packed dirt and gravel catch extra sky reflection on the
+              // raised path. Let the darker grains break up that sheen.
+              if (materialId == 4. || materialId == 5.) powder *= .88 + .08 * field.r;
               snowSlope *= snowK;
               diffuseColor.rgb = mix(diffuseColor.rgb, powder, snowK);
             }

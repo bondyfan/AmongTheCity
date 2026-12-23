@@ -11,11 +11,11 @@ const clamp = x => Math.min(1, Math.max(0, x));
 export function snowCover(depth, x, z, { id, u, v, across, up, y }) {
   if (depth <= .05 || id == null || id === SURF.paint || id === SURF.asphalt && v < -.25) return 0;
   const bank = field(x / 24, z / 24, 0);
-  if (id === -1) return .97 * smooth(.48, .93, up) * smooth(0, 1.04 - .48 * bank, depth);
   const r = .72 * bank + .28 * field(z / 8, x / 8, 0);
   const g = .72 * field(x / 24, z / 24, 1) + .28 * field(z / 8, x / 8, 1);
   const grit = .82 * r + .18 * g;
-  let drift = id <= SURF.dirt ? .94 + .055 * r : .25 + .735 * smooth(.24, .51, grit);
+  // Includes photographic terrain (id -1), dirt tracks and gravel paths.
+  let drift = id <= SURF.gravel ? .97 : .25 + .735 * smooth(.24, .51, grit);
   if (id === SURF.asphalt) {
     drift = .016 + .55 * smooth(.42, .69, grit);
     if (v >= .004) {

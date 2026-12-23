@@ -27,21 +27,22 @@
 
 import * as THREE from 'three';
 import { CHUNK, ORTHO, COLORS } from './config.js';
+import { REGIONS, metresPerDegree, project, region } from './regions.js';
 import { quayLiftArray } from './quayground.js';
 import { GRID_SNAP } from './quayedge.js';
 import { orthoDetail } from './orthodetail.js';
 
-// GetMap BBOX needs the local-meters ↔ WGS84 mapping. These constants mirror
-// the data pipeline EXACTLY (scripts/fetch-region.mjs → manifest/city JSON:
-// same origin node, same meters-per-degree series at that latitude), so the
-// photo registers with the OSM-derived geometry to centimeters. Duplicated
-// here rather than read from the manifest because chunk builds start before
-// any city JSON needs to have arrived — and the origin is the one constant
-// of this project that can never change without rebuilding every data file.
-const ORIGIN = { lat: 50.0317084, lon: 15.7560881 }; // Pardubice hl.n. — the one world origin
-const M_PER_LAT = 111132.9 - 559.8 * Math.cos(2 * ORIGIN.lat * Math.PI / 180);
-const M_PER_LON = 111412.8 * Math.cos(ORIGIN.lat * Math.PI / 180)
-  - 93.5 * Math.cos(3 * ORIGIN.lat * Math.PI / 180);
+// Use the Czech importer's projection even before the manifest arrives.
+const { origin: ORIGIN, envelope, tile } = REGIONS.cz;
+const { mPerLat: M_PER_LAT, mPerLon: M_PER_LON } = metresPerDegree(ORIGIN.lat);
+
+// Match the inclusive grid limits in scripts/lib/world-area.mjs. A photo
+// serving an edge tile can start outside the geographic envelope itself.
+const nw = project(envelope.latN, envelope.lonW, REGIONS.cz);
+const se = project(envelope.latS, envelope.lonE, REGIONS.cz);
+const firstChunk = m => Math.floor(m / tile) * (tile / CHUNK);
+const minCX = firstChunk(nw.x), maxCX = firstChunk(se.x) + tile / CHUNK;
+const minCZ = firstChunk(nw.z), maxCZ = firstChunk(se.z) + tile / CHUNK;
 
 const WMS = 'https://ags.cuzk.gov.cz/arcgis1/services/ORTOFOTO/MapServer/WMSServer';
 // RESOLUTION BY DISTANCE. The cache used to be a flat 48 supertiles at 2400²,
@@ -79,19 +80,6 @@ const UPLOAD_SMALL = 6;
 const LRU_MAX = 480;                 // entries — the tiers keep the bytes sane
 const VRAM_MAX = 640e6;              // …and this is the actual budget
 const pxBytes = (px) => px * px * 4 * 1.33;   // RGBA + the mip chain
-// The world runs from Prague (x ≈ −110 km) to east of Hradec, so the clamp is
-// now a bound on the DATA, not on the old 30 km region: past this the WMS would
-// be asked for photos of places the game has no map for. ČÚZK covers the whole
-// country, so the only cost of being generous here is a wasted request.
-// A clamp so a nonsense chunk index never becomes a WMS request. It has to
-// cover the WHOLE built world or the world silently loses its photographs
-// where the box ends: scripts/lib/world-area.mjs now reaches tx −24..32 and
-// tz −6..21, i.e. x ∈ [−115 km, +158 km] and z ∈ [−29 km, +106 km], because
-// the world runs from Prague to Zlín. The old +30 km eastern edge stopped
-// halfway to Svitavy and would have left every kilometre past it — Olomouc,
-// Přerov, Zlín — as flat colour. Kept a tile or two wider than the data on
-// every side; ČÚZK serves the whole country, so the margin costs nothing.
-const SANITY = { x0: -125000, x1: 168000, z0: -38000, z1: 115000 };
 
 // Supertile (sx, sz) covers x ∈ [sx·T, (sx+1)·T), z ∈ [sz·T, (sz+1)·T) local
 // meters. CRS:84 BBOX wants lonW,latS,lonE,latN — and because our z axis
@@ -120,6 +108,7 @@ export function wmsUrl(x0, z0, x1, z1, px) {
 }
 
 export function initOrtho(terrain = null) {
+  const enabled = region().ortho;
   const loader = new THREE.TextureLoader(); // default crossOrigin 'anonymous' — the WMS allows it
   const S = ORTHO.tile / CHUNK;             // chunks per supertile edge (480/120 = 4)
 
@@ -131,10 +120,14 @@ export function initOrtho(terrain = null) {
   let fx = 0, fz = 0;                       // the focus the tiers are measured from
   let fast = false, slowFor = 0, lastT = 0;  // the speed rule above
   const pending = [];                       // landed photos waiting for pump()
+  let hold = null;
 
   function evict() {
     while (tiles.size > LRU_MAX || bytes > VRAM_MAX) {
-      const [key, entry] = tiles.entries().next().value;
+      let victim;
+      for (const pair of tiles) if (!hold?.keys.has(pair[0])) { victim = pair; break; }
+      if (!victim) break;
+      const [key, entry] = victim;
       tiles.delete(key);
       if (entry) { bytes -= entry.bytes; entry.mat.dispose(); entry.tex.dispose(); }
       if (!tiles.size) break;
@@ -143,6 +136,8 @@ export function initOrtho(terrain = null) {
 
   // How much detail this supertile deserves, from its distance to the focus.
   function pxFor(sx, sz) {
+    const pinned = hold?.tiers.get(sx + ',' + sz);
+    if (pinned) return pinned;
     const T = ORTHO.tile;
     const cx = (sx + 0.5) * T - fx, cz = (sz + 0.5) * T - fz;
     const d = Math.hypot(cx, cz);
@@ -192,7 +187,11 @@ export function initOrtho(terrain = null) {
       // loss. Cache the null: chunks already holding this mat keep a correct
       // flat-colored quad, later chunks take the geometry fallback directly,
       // and the dead tile costs one request until the LRU forgets it.
-      () => { if (tiles.get(key) === entry) tiles.set(key, null); });
+      () => {
+        if (tiles.get(key) !== entry) return;
+        bytes -= entry.bytes;
+        tiles.set(key, null);
+      });
     tex.colorSpace = THREE.SRGBColorSpace; // JPEGs are sRGB; skip this and the photo washes out
     // Trilinear mips stay ON (v2 disabled them): at 0.23 m/px the far ground
     // minifies ~10:1 and would boil with sparkle on every camera move. The
@@ -220,10 +219,8 @@ export function initOrtho(terrain = null) {
    * driving that build.
    */
   function plan(cx, cz) {
-    // no fixed extent anymore (the world streams outward as tiles load), just
-    // a sanity clamp so absurd indices never turn into WMS requests
-    const wx = cx * CHUNK, wz = cz * CHUNK;
-    if (wx < SANITY.x0 || wx > SANITY.x1 || wz < SANITY.z0 || wz > SANITY.z1) return null;
+    if (!enabled || !Number.isSafeInteger(cx) || !Number.isSafeInteger(cz)
+        || cx < minCX || cx >= maxCX || cz < minCZ || cz >= maxCZ) return null;
     const sx = Math.floor(cx / S), sz = Math.floor(cz / S);
     const px = pxFor(sx, sz), key = sx + ',' + sz + '@' + px;
     let entry = tiles.get(key);
@@ -285,7 +282,58 @@ export function initOrtho(terrain = null) {
     return pxFor(Math.floor(cx / S2), Math.floor(cz / S2));
   }
 
-  return { orthoGroundMesh, plan, setFocus, tierOf, pump };
+  // Reserve the best tier needed along a route. The old map on a sharper
+  // material is a placeholder until pump() uploads that entry's own image.
+  function holdTiles(cells, path) {
+    if (hold) throw new Error('Ortho tiles are already held');
+    const tiers = new Map(), keys = new Set();
+    let required = 0;
+    for (const { cx, cz } of cells.values()) {
+      const sx = Math.floor(cx / S), sz = Math.floor(cz / S), id = sx + ',' + sz;
+      if (tiers.has(id)) continue;
+      const x = (sx + .5) * ORTHO.tile, z = (sz + .5) * ORTHO.tile;
+      let px = pxFor(sx, sz);
+      let a = path[0];
+      for (const point of path) {
+        const dx = point.x - a.x, dz = point.z - a.z;
+        const t = Math.max(0, Math.min(1, ((x-a.x)*dx + (z-a.z)*dz) / (dx*dx + dz*dz || 1)));
+        const d = Math.hypot(x - a.x - t*dx, z - a.z - t*dz);
+        px = Math.max(px, d <= R_NEAR ? PX_NEAR : d <= R_MID ? PX_MID : PX_FAR);
+        a = point;
+      }
+      tiers.set(id, px);
+      keys.add(id + '@' + px);
+      required += pxBytes(px);
+    }
+    if (required > VRAM_MAX || keys.size > LRU_MAX) throw new RangeError('Route exceeds the ortho cache');
+    const ticket = hold = { tiers, keys };
+    try {
+      for (const id of tiers.keys()) {
+        const [sx, sz] = id.split(',').map(Number);
+        plan(sx * S, sz * S);
+      }
+    } catch (error) { hold = null; throw error; }
+    return {
+      // The old material can outlive an evicted entry at the same tier.
+      matches(cx, cz, group) {
+        const id = Math.floor(cx/S) + ',' + Math.floor(cz/S);
+        const entry = tiles.get(id + '@' + tiers.get(id));
+        return !entry || !group?.children.some(m => m.material?.userData?.orthoDetail && m.material !== entry.mat);
+      },
+      status() {
+        const pending = [], failed = [];
+        for (const key of keys) {
+          const entry = tiles.get(key);
+          if (!entry) failed.push(key);
+          else if (entry.mat.map !== entry.tex) pending.push(key);
+        }
+        return { total: keys.size, pending, failed };
+      },
+      release() { if (hold === ticket) hold = null; },
+    };
+  }
+
+  return { orthoGroundMesh, plan, setFocus, tierOf, pump, holdTiles };
 }
 
 /**

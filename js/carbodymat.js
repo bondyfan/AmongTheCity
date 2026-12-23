@@ -252,6 +252,7 @@ function build(opt) {
             vec3 cityLight = frontage(p,rd,carSky(vec3(0.,.75,.66),.3),radiance);
             radiance = mix(radiance, cityLight, uFrontageMix*.56*envK*(1.-uCarNight));
           }
+          ${inst ? '' : 'if (uRoadster && vPbr.z > 2.0) radiance *= vec3(1.02, .61, .325);'}
           #ifdef USE_CLEARCOAT
             vec3 cd = inverseTransformDirection(reflect(-geometryViewDir, geometryClearcoatNormal), viewMatrix);
             #ifndef USE_ENVMAP

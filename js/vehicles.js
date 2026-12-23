@@ -1,6 +1,7 @@
 import { region } from './regions.js';
 const MAHE = region().id === 'mahe';
 import { profiles, localPaint } from './mahe/fleet.js';
+import { picasso, citroenBadge } from './picasso.js';
 import { golf4, volkswagenBadge } from './golf4.js';
 // ---- Vehicles: the cars + arcade drive physics (v6: real sheet metal) ----
 // Cars are the city's second citizens: traffic.js marches a swarm of them
@@ -44,7 +45,7 @@ import { golf4, volkswagenBadge } from './golf4.js';
 import * as THREE from 'three';
 import { climate } from './climate.js';
 import { serviceBrake, lockedRear, stabilityBrake, weatherGrip, cornerDriveLimit } from './carcontrol.js';
-import { CAR, CAR_COLORS } from './config.js';
+import { CAR, CAR_COLORS, LAYER_Y } from './config.js';
 import { dentCar, crushDepth } from './crumple.js';
 export { dentCar };
 import { flatDrag } from './flat-tyres.js';
@@ -52,11 +53,12 @@ import { clearVehicleCracks } from './vehicle-panes.js';
 import { updateFlats } from './shot-car.js';
 import { detailMat, headMat, tailMat, brakeMat, carNight, makeContactShadows, U as carUniforms } from './carpaint.js';
 import { RearSpill } from './rear-spill.js';
-import { buildCar } from './cardetail.js';
+import { buildCar, driverLenses } from './cardetail.js';
+import { cabinSeals } from './driver-seals.js';
 import { ATLAS, mergedBodies } from './carmerge.js';
 import { BODY_U } from './carbodymat.js';
 import { dressCar, bindCar, setCarState, carMergeOn, sweepCarMats } from './carmesh.js';
-import { mix32, pickColor, lookFromSeed, seedAt } from './carlook.js';
+import { mix32, pickColor, lookFromSeed, seedAt, ROADSTER_WHITE } from './carlook.js';
 import { seatX as seatedX } from './seating.js';
 import { cabinMaterial } from './cabin-light.js';
 import { buildDashboard, dashboardMaterial } from './dashboard.js';
@@ -195,6 +197,8 @@ function drawBadge(brand) {
     x.strokeStyle = green; x.lineWidth = 2.5; x.lineCap = 'round';
     x.beginPath(); x.moveTo(65.5, 39.3); x.quadraticCurveTo(57, 29, 44.5, 18.3); x.stroke();
     x.beginPath(); x.moveTo(47.5, 49.0); x.quadraticCurveTo(37, 42, 22.5, 35.5); x.stroke();
+  } else if (brand === 'citroen') {
+    citroenBadge(x);
   } else if (brand === 'vw') {
     volkswagenBadge(x, disc, ring);
   } else if (brand === 'bmw') {
@@ -220,8 +224,7 @@ function drawBadge(brand) {
     disc(8, '#d7dde4');
   } else if (brand === 'tesla' || brand === 'teslaTi') {
     // the T on transparent ground: curved top bar + tapering blade.
-    // teslaTi is the Roadster's: dark titanium with a bright edge, because most
-    // Roadsters are white and a silver T on white paint cannot be seen.
+    // Dark titanium with a bright edge stays legible on the white Roadster.
     const ti = brand === 'teslaTi';
     const bar = () => { x.beginPath(); x.moveTo(18, 36); x.quadraticCurveTo(64, 20, 110, 36);
       x.lineTo(102, 50); x.quadraticCurveTo(64, 36, 26, 50); x.closePath(); };
@@ -348,7 +351,7 @@ function decalTexFor(kind, colorHex, look = 0) {
 // model starts from; mass is tonnes-ish and only its RATIOS matter. Physics
 // reads len/wid off the car, so a bus really is a wall on wheels.
 const KIND = {
-  golf4,
+  golf4, picasso,
   // Škoda Octavia IV liftback, to the real car's drawing (4.69 x 1.83 x 1.47 m,
   // wheelbase 2.686): long overhangs at both ends, so the axles sit well inside
   // the body (the stations run from -2.24 to +2.44 round wheels at +-1.343),
@@ -460,7 +463,7 @@ const KIND = {
     // (the rear one sits on the painted tail above the light bar: a badge shows
     // the PAINT through its clear part, so on the black fascia it was a white square)
     brand: 'teslaTi',
-    badgeF: { size: 0.10, y: 0.43 }, badgeR: { size: 0.085, y: 0.85 },
+    badgeF: { size: 0.10, y: 0.469 }, badgeR: { size: 0.085, y: 0.85 },
     plateF: 0.30, plateR: 0.39,
     hull: { sh: 0.84, bw: 0.90, yA: 0.34, yB: 0.80, sts: [
       [-2.342, 0.17, 0.33, 0.66], [-2.20, 0.12, 0.44, 0.85], [-1.80, 0.10, 0.56, 0.95],
@@ -557,7 +560,7 @@ KIND.octaviaCombi = {
 };
 // spawn code rolls from this — traffic.js picks BY NAME from its own pools
 // (indexing broke the day the roster was renamed, so never rely on order)
-export const CAR_KINDS = ['octavia', 'fabia', 'bmw', 'mercedes', 'tesla', 'van', 'truck', 'bus', 'octaviaCombi', 'golf4'];
+export const CAR_KINDS = ['octavia', 'fabia', 'bmw', 'mercedes', 'tesla', 'van', 'truck', 'bus', 'octaviaCombi', 'golf4', 'picasso'];
 // Legacy kind names — main.js's spawn list and pre-v4 saves still say sedan/
 // hatch/kombi/suv. They resolve to the closest modern silhouette at every
 // door into this module, so an old save gets an Octavia, not a crash.
@@ -593,6 +596,7 @@ export function normalizeKind(k) {
 // engine trim the accel curve would immediately contradict (this Octavia
 // pulls 0–100 in 5.7 s, which no badge on a real one would justify).
 const CAR_LABELS = {
+  picasso: ['Citroën Grand C4 Picasso', '2009 · 1.6 HDi · sedmimístné MPV · předokolka'],
   golf4:    ['Volkswagen Golf IV', '2002 · 1.6 · pětidveřový hatchback · předokolka'],
   octaviaCombi: ['Škoda Octavia Combi', 'kombi · předokolka'],
   octavia:  ['Škoda Octavia', 'liftback · předokolka'],
@@ -1157,6 +1161,8 @@ if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
 // old eleven-part car is still here behind ?carmerge=0, for an A/B.
 export function makeCarMesh(colorHex, kind = 'octavia', look = 0) {
   kind = ALIAS[kind] ?? kind;
+  // The mesh factory also serves previews and remote cars from older clients.
+  if (kind === 'roadster') colorHex = ROADSTER_WHITE;
   look = (look | 0) & 255;
   const g = geomFor(kind), K = g.K;
   const group = new THREE.Group();
@@ -1275,7 +1281,8 @@ export class Vehicles {
   add(kind, x, z, heading, color, look) {
     kind = ALIAS[kind] ?? kind;
     if (look === undefined) look = lookFromSeed(kind, seedAt(x, z));
-    if (color === undefined) color = pickCarColor(kind);
+    if (kind === 'roadster') color = ROADSTER_WHITE;
+    else if (color === undefined) color = pickCarColor(kind);
     const K = KIND[kind] ?? KIND.octavia;
     const { group, wheels } = makeCarMesh(color, kind, look);
     // A car is born ON THE ROAD, not at sea level. Only cars the traffic AI
@@ -1426,9 +1433,11 @@ export class Vehicles {
       m.rotation.set(car._gp ?? 0, car.heading, car._gr ?? 0);
       const cabin = m.userData.cabin?.userData;
       if (cabin) {
-        const angle = -(car.steer || 0) * 11;
+        // A steer-by-wire yoke stays in both hands through full lock.
+        const ratio = cabin.steering.geometry.userData.grip.yoke ? 1.34 / CAR.steerMax : 11;
+        const angle = -(car.steer || 0) * ratio;
         cabin.steering.rotation.z = angle;
-        if (cabin.badge) cabin.badge.rotation.z = angle;
+        if (cabin.badge && !cabin.fixedHub) cabin.badge.rotation.z = angle;
       }
       const spin = car.speed * dt / m.userData.wheelR;
       for (let i = 0; i < 4; i++) {
@@ -1574,7 +1583,10 @@ export class Vehicles {
       if (blobs && m.visible && nb < blobs.userData.capacity) {
         const air = (car.air ?? 0) > 0 ? Math.max(0, car.y - (car._surf ?? car.y)) : 0;
         const sh = Math.max(0, 1 - air * 0.5);
-        _bp.set(car.x, car.y - air + 0.035, car.z);
+        // Off road the axles can straddle a levelled track and the lower
+        // ground. Allow half that step so the track cannot cut the shadow.
+        const clearance = .035 + .5 * LAYER_Y.footway * (car.offroad ?? 0);
+        _bp.set(car.x, car.y - air + clearance, car.z);
         _bs.set(car.wid * 1.42 * sh, 1, car.len * 1.16 * sh);
         tyreContact(blobs, nb, m, _bs, fo, car, air);
         blobs.setMatrixAt(nb++, _bm.compose(_bp, m.quaternion, _bs));
@@ -2252,7 +2264,16 @@ export function seatAnchor(car, i = 0) {
   // cushion height: a hand under the greenhouse base keeps every roofline
   // clear of a seated head; the cab-over kinds (truck, bus — no greenhouse
   // loft) perch the driver at ~62 % of their tall slab hull instead
-  const y = (g ? g.sts[0][1] : top * 0.62) - 0.42;
+  // The Roadster's fixed cushion sits down in the chassis. The stock
+  // saloon position puts the seated driver's head through the canopy.
+  const y = (g ? g.sts[0][1] : top * 0.62) - (car.kind === 'roadster' ? .525 : .42);
+  // The Grand has three individual seats in row two. Index 6 fills its
+  // centre last, keeping left/right parity for all three pairs by the doors.
+  if (K === picasso) {
+    const row = i === 6 ? 1 : i >> 1;
+    const side = i === 6 ? 0 : (i % 2 ? 1 : -1) * (MAHE ? -1 : 1);
+    return { x: side * wid * (row === 1 ? .412 : .35), y: y + (row ? .036 : .018), z: -.423 + row * .834 };
+  }
   // fore/aft: halfway up the windscreen rake (the first two greenhouse
   // stations) plus half a metre puts the front row right behind the glass;
   // blind-cab kinds sit hard against the front face, cab-over style
@@ -2453,13 +2474,13 @@ function cabinSpec(kind) {
     // spans: a low-slung sedan would otherwise carpet the tarmac
     floorY: floor0,
     seatX: Math.abs(eye.x), seatZ: seat.z, eyeY: eye.y,
-    wheelZ, wheelY: beltY - (g ? 0.098 : 0.17),
-    wheelR: clamp(K.wid * 0.10, 0.165, 0.25),
+    wheelZ, wheelY: beltY - (kind === 'roadster' ? .05 : g ? 0.098 : 0.17),
+    wheelR: kind === 'roadster' ? .169 : clamp(K.wid * 0.10, 0.165, 0.25),
     rake: g ? 0.38 : 1.02,
     dashZ: Math.max(wheelZ - 0.223, cowlZ + 0.098),  // the fascia facing the driver
     sw: Math.min(0.50, ((g ? g.baseW * half : hullHalfAt(K, seat.z, beltY)) - CAB_TRIM) * 0.62),
-    nSeats: g && !g.capEnd ? 4 : 2,     // the van's bulkhead ends its cab
-    bulkhead: !g || !!g.capEnd,
+    nSeats: K === picasso ? 7 : g && !g.capEnd && kind !== 'roadster' ? 4 : 2,     // the van's bulkhead ends its cab
+    bulkhead: !g || !!g.capEnd || kind === 'roadster',
   };
 }
 
@@ -2515,7 +2536,7 @@ function buildCabin(kind, wheelType = 0) {
   B(d.trim, cardX * 2, 0.04, backZ - cowlZ, 0, floorY - 0.02, (cowlZ + backZ) / 2);
   B(d.trim, iwF * 2, Math.max(0.10, beltY - 0.24 - floorY), 0.05,
     0, (floorY + beltY - 0.24) / 2, cowlZ + 0.04);
-  B(d.liner, iwT * 1.96, 0.026, backZ - hdrZ, 0, linerY + 0.013, (hdrZ + backZ) / 2);
+  B(kind === 'roadster' ? d.rim : d.liner, iwT * 1.96, 0.026, backZ - hdrZ, 0, linerY + 0.013, (hdrZ + backZ) / 2);
   // Each side is two lengths: the front door's, which leaves with the door
   // when it opens, and everything behind the B-pillar, which stays.
   const cz0 = (cowlZ + backZ) / 2 + 0.05 - cardL / 2, cz1 = cz0 + cardL;
@@ -2528,6 +2549,7 @@ function buildCabin(kind, wheelType = 0) {
       if (sillY < beltY - 0.03)                                // the sill strip
         B(to, 0.04, beltY - sillY, zb - za, sg * sillX, (sillY + beltY) / 2, (za + zb) / 2);
     }
+    if (kind === 'roadster') continue; // contoured insert in roadster-cabin.js
     // armrest, a pull handle above it and a speaker grille low in the door
     const al = Math.min(0.60, czM - cz0 - 0.2);
     B(door, .087, .035, czM - cz0, sg*(sillX - .016), beltY - .02, (cz0 + czM)/2);
@@ -2543,9 +2565,9 @@ function buildCabin(kind, wheelType = 0) {
 
   // ---- centre tunnel + shifter -------------------------------------------
   const conZ1 = seatZ + 0.42;
-  if (conZ1 > dashZ + 0.1) {
+  if (kind !== 'roadster' && conZ1 > dashZ + 0.1) {
     B(d.trim, cw, 0.24, conZ1 - dashZ, 0, floorY + 0.12, (dashZ + conZ1) / 2);
-    if (kind !== 'tesla' && kind !== 'roadster') B(d.rim, 0.05, 0.16, 0.05, 0, floorY + 0.30, dashZ + 0.24);
+    if (kind !== 'tesla') B(d.rim, 0.05, 0.16, 0.05, 0, floorY + 0.30, dashZ + 0.24);
   }
 
   const wx = wheelCentre(s);
@@ -2588,11 +2610,18 @@ function buildCabin(kind, wheelType = 0) {
     d.liner.push(inset);
   }
   B(d.trim, iwT * 2, 0.08, 0.16, 0, roofY - 0.055, hdrZ + 0.09);
-  pairB(d.trim, 0.32, 0.022, 0.17, iwT * 0.50, roofY - 0.115, hdrZ + 0.17);
+  if (kind !== 'roadster') pairB(d.trim, 0.32, 0.022, 0.17, iwT * 0.50, roofY - 0.115, hdrZ + 0.17);
   // B-pillar: the deliberately narrow 'pp' greenhouse segment IS the pillar,
   // so its two stations bracket exactly where the trim belongs. Cab-over kinds
   // have no greenhouse loft and no B-pillar to line.
-  if (s.g) {
+  if (kind === 'roadster') {
+    // Follow the taper above the white buckets instead of crossing them.
+    for (const side of [-1,1]) {
+      const rail=new THREE.BoxGeometry(.033,.355,.072).rotateZ(side*.52);
+      rail.translate(side*.705,beltY+.193,s.bpillarZ);
+      d.rim.push(rail);
+    }
+  } else if (s.g) {
     const bTop = stationAt(s.K.green.sts, s.bpillarZ, 2);
     pairB(d.trim, 0.05, Math.max(0.15, bTop - beltY - 0.02), 0.11,
       s.bpillarX, (beltY + bTop) / 2, s.bpillarZ);
@@ -2600,7 +2629,7 @@ function buildCabin(kind, wheelType = 0) {
 
   // ---- rear of the cabin ---------------------------------------------------
   if (s.nSeats > 2) {
-    B(d.trim, iwR * 1.92, 0.03, 0.40, 0, beltY + 0.03, backZ - 0.10);   // parcel shelf
+    if (s.K !== picasso) B(d.trim, iwR * 1.92, 0.03, 0.40, 0, beltY + 0.03, backZ - 0.10);   // parcel shelf
     B(d.trim, iwR * 1.92, Math.max(0.10, beltY - floorY), 0.05,
       0, (floorY + beltY) / 2, backZ - 0.02);
   }
@@ -2610,11 +2639,18 @@ function buildCabin(kind, wheelType = 0) {
   // ---- seats ---------------------------------------------------------------
   // The front two are seats of their own; a saloon's rear pair is one bench.
   const roofAt = (zz) => stationAt(s.K.green ? s.K.green.sts : s.K.hull.sts, zz, 2) - 0.05;
-  for (let i = 0; i < Math.min(2, s.nSeats); i++) {
+  // The two-tone Roadster buckets share the fascia's vertex colours.
+  for (let i = 0; kind !== 'roadster' && i < Math.min(2, s.nSeats); i++) {
     const a = seatAnchor({ kind }, i), f = seatFit(s.K, s.K.green, a.x, a.z, a.y, sw);
     seatParts(d.seat, d.trim, f.x, a.z, a.y, floorY, f.ww, Math.min(roofAt(a.z + 0.34), roofAt(a.z + 0.40)));
   }
-  if (s.nSeats > 2) {
+  if (s.K === picasso) {
+    for (let i = 2; i < s.nSeats; i++) {
+      const a = seatAnchor({ kind }, i);
+      seatParts(d.seat, d.trim, seatedX(a.x), a.z, a.y, floorY, i === 4 || i === 5 ? .47 : .432,
+        Math.min(roofAt(a.z + .34), roofAt(a.z + .44)));
+    }
+  } else if (s.nSeats > 2) {
     const a = seatAnchor({ kind }, 2);
     const half = Math.min(wallAt(s.K, s.K.green, a.z, a.y + 0.40), wallAt(s.K, s.K.green, a.z + 0.3, a.y + 0.50)) - 0.07;
     benchParts(d.seat, d.trim, a.z, a.y, floorY, half, Math.min(roofAt(a.z + 0.34), roofAt(a.z + 0.42)));
@@ -2627,7 +2663,7 @@ function buildCabin(kind, wheelType = 0) {
   // the marque on the wheel boss, reusing the cached badge texture the nose
   // already wears
   const K = KIND[kind] ?? KIND.octavia;
-  out.badge = K.brand ? {
+  out.badge = K.brand && kind !== 'roadster' ? {
     brand: K.brand, size: wheelR * 0.32, rx: -rake,
     x: wx, y: wheelY + Math.sin(rake) * 0.034, z: wheelZ + Math.cos(rake) * 0.034,
   } : null;
@@ -2638,7 +2674,7 @@ function buildCabin(kind, wheelType = 0) {
 // ---- attachCabin(car) → THREE.Group | null -------------------------------
 // Grafts the interior onto ONE car and returns the group (idempotent: calling
 // it twice hands back the same group). The geometry is shared per kind
-// and wheel variant. Only the live instrument texture belongs to this ride.
+// and wheel variant. Instruments and movable seals belong to this ride.
 export function attachCabin(car) {
   const group = car?.mesh;
   if (!group) return null;
@@ -2672,6 +2708,7 @@ export function attachCabin(car) {
   const steering = new THREE.Mesh(cab.steering, dashboardMaterial);
   steering.rotation.x = -cab.spec.rake;
   steering.position.set(cab.wx, cab.spec.wheelY, cab.spec.wheelZ);
+  g.userData.fixedHub = cab.fixedHub;
   const panel = makeInstruments(cab.instruments, car);
   g.userData.spec = cab.spec;
   g.userData.panel = panel;
@@ -2685,6 +2722,11 @@ export function attachCabin(car) {
     m.position.set(b.x, b.y, b.z);
     g.add(m);
   }
+  // Keep the shell closed from the first frame, even while the optional
+  // mirrors and glass shaders are still loading.
+  const seals = cabinSeals(cab.spec, driverLenses.get(cab.spec.kind) ?? [], car, geo.shape);
+  g.add(seals.mesh);
+  g.userData.seals = seals;
   group.add(g);
   group.userData.cabin = g;
   return g;
@@ -2698,6 +2740,9 @@ export function detachCabin(car) {
   const group = car?.mesh, cab = group?.userData.cabin;
   if (!cab) return false;
   cab.userData.panel.dispose();
+  const seals = cab.userData.seals.mesh;
+  seals.geometry.dispose();
+  seals.material.dispose();
   group.remove(cab);
   group.userData.cabin = null;
   return true;
@@ -2730,7 +2775,7 @@ function cabinGlass(kind, hex) {
     const r = seatAnchor({ kind }, 2);
     rear = Math.max(0.1, Math.min(wallAt(K, K.green, r.z, r.y + 0.40), wallAt(K, K.green, r.z + 0.3, r.y + 0.50)) - 0.07);
   }
-  _seatCol.set(SEATS[v.seat][1]);
+  _seatCol.set(kind === 'roadster' ? 0xf6f6f7 : SEATS[v.seat][1]);
   return {
     A: [s.dw - 0.02, s.floorY, s.beltY, s.linerY],
     B: [s.cowlZ, s.dashZ, s.backZ, s.seatZ],

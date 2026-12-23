@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import { strikeSound } from './shot-sound.js';
+import { pistolCase, pistolFlash } from './first-person/pistol-flash.js';
 
 const axis = new THREE.Vector3(0,1,0);
 const dot = new THREE.SphereGeometry(1,8,6);
 const streak = new THREE.CylinderGeometry(.42,1,1,6);
 const brass = new THREE.CylinderGeometry(.006,.006,.023,7);
+const plume = pistolFlash(), casing = pistolCase();
 const chip = new THREE.OctahedronGeometry(1);
 // Thin asymmetric splinters with a bright cut edge. All bursts share these
 // shapes and use the particle slots already reserved for bullet fragments.
@@ -72,6 +74,11 @@ export class ShotFx {
     r.anchor = null;
     r.spin = 0;
     m.geometry = geometry;
+    const colored = !!geometry.attributes.color;
+    if (m.material.vertexColors !== colored) {
+      m.material.vertexColors = colored;
+      m.material.needsUpdate = true;
+    }
     m.position.copy(p);
     m.rotation.set(0,0,0);
     m.visible = true;
@@ -83,20 +90,24 @@ export class ShotFx {
     return r;
   }
 
-  fire(start,end,auto,yaw,scoped=false) {
+  fire(start,end,auto,yaw,scoped=false,viewPistol=false) {
     const dir = new THREE.Vector3().subVectors(end,start), len = dir.length();
     if (len < .025) return;
     dir.normalize();
-    const line = this.spawn(streak,start,0xffcd6b,.065,true).m;
+    const line = this.spawn(streak,start,0xffcd6b,viewPistol ? .041 : .065,true).m;
     line.position.addScaledVector(dir,len/2);
-    line.scale.set(.008,len,.008);
+    const width = viewPistol ? .00135 : .008;
+    line.scale.set(width,len,width);
+    if (viewPistol) line.material.color.multiplyScalar(.28);
     line.quaternion.setFromUnitVectors(axis,dir);
-    const flash = this.spawn(dot,start,0xffa52f,.065,true).m;
-    flash.scale.set(.062,.21,.062);
+    const flash = viewPistol ? this.spawn(plume,start,0xffffff,.049,true).m : this.spawn(dot,start,0xffa52f,.065,true).m;
+    if (viewPistol) flash.scale.set(1,Math.min(1,len/.2),1);
+    else flash.scale.set(.062,.21,.062);
     flash.quaternion.copy(line.quaternion);
+    if (viewPistol) flash.rotateY(this.cursor * 2.4);
     // The local casing is behind the objective. Only the tracer and muzzle flash enter the scope.
     if (scoped) return;
-    const shell = this.spawn(brass,start,0xe3aa52,.46);
+    const shell = viewPistol ? this.spawn(casing,start,0xffffff,.46) : this.spawn(brass,start,0xe3aa52,.46);
     shell.m.position.addScaledVector(dir,auto ? -.48 : -.15);
     shell.m.scale.setScalar(1);
     shell.v.set(1.7*Math.cos(yaw),1+Math.random(),-1.7*Math.sin(yaw));
@@ -174,7 +185,7 @@ export class ShotFx {
         const glint=Math.abs(Math.cos(a.y)*Math.sin(a.x));
         r.m.material.opacity*=.26+.66*glint**6;
       }
-      if (r.spin || r.m.geometry === chip || r.m.geometry === brass) {
+      if (r.spin || r.m.geometry === chip || r.m.geometry === brass || r.m.geometry === casing) {
         r.m.position.addScaledVector(r.v,dt);
         r.v.y -= 9.81*dt;
         if (!r.spin) {

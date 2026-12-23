@@ -81,7 +81,7 @@ const EAST = [
 ];
 
 const WALLS = [0xc1aa8a, 0xd1bb93, 0xaaa18e, 0xb59880, 0xd4c4a4];
-const CLAY = [0x995137, 0xb56242, 0x984d38, 0x854335, 0xb15639];
+const CLAY = [0x8e462e, 0xc46438, 0x98482d, 0x693e35, 0xb05432];
 
 function row(kit, F, parcels) {
   const start = kit.s.uv1.length;
@@ -90,7 +90,15 @@ function row(kit, F, parcels) {
     const B = F.sub(x, z, 0, -angle * Math.PI / 180);
     const wall = WALLS[Math.floor(hash2(x, z, 3) * WALLS.length)];
     kit.set(wall, K.plaster);
+    const first = kit.s.pos.length;
     B.box(-a, a, -b, b, -5, h, null, false);
+    // Shadow below the roofline and in the street canyons. The existing
+    // distance envelope still hides the feet of each parcel.
+    const { col, pos } = kit.s;
+    for (let i = first; i < pos.length; i += 3) {
+      const light = pos[i+1] < kit.ground ? .32 : .9;
+      for (let c = 0; c < 3; c++) col[i+c] *= light;
+    }
     kit.set(form ? CLAY[Math.floor(hash2(x, z, 7) * CLAY.length)] : 0x756e68, K.tile);
     if (!form) B.flat(-a, a, -b, b, h);
     else if (form === 1) B.pyramid(-a, a, -b, b, h, h + rise);

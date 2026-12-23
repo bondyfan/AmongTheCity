@@ -22,12 +22,19 @@
 // and an unmown meadow, which is most of what stops a field looking like a lawn.
 
 import { region } from './regions.js';
+import { YardCover } from './grass-yard.js';
+import { pavingBorder, onPaving } from './grass-paving.js';
+import { bankHeight } from './grass-slope.js';
 import { eachGroundRing } from './surface-plan.js';
 import { CHUNK, LAYER_Y } from './config.js';
-import { chunkKey, bridgeDeckHeight, roadGradeY, polylineLength, streetOf } from './geo.js';
+import { chunkKey, bridgeDeckHeight, roadGradeY, polylineLength, streetOf, polygonArea } from './geo.js';
 import { sealedGrid, SEAL_RES, isHardWay } from './sealed.js';
+import { vergeAt, bayAt, BAY_W, KERB_W } from './streets.js';
 import { hasHighwayVerge, motorwayVerge, vergeDrops, onMotorwayAsphalt } from './mwground.js';
 
+// Half the diagonal of a raster cell. Resolve only the cells straddling
+// an edge against the true survey, retaining the raster for every other cell.
+const BORDER = .72;
 const RES = 1;                        // m per mask cell
 const N = CHUNK / RES;                // 120 cells a side
 // Centimetres, and they are the REAL height the blades are built at — not an
@@ -49,20 +56,40 @@ const MEADOW_TYPES = new Set(['meadow', 'grassland', 'heath', 'scrub', 'village_
 // wrong with tufts standing in them.
 const BARE_GREEN = new Set(['pitch', 'cemetery']);
 
+// Land-use "grass" includes fields as well as tiny medians. Test width
+// on the whole parcel, never its clipped size in an individual chunk.
+const wide = new WeakMap();
+function openGrass(g) {
+  if (!czech || g.t !== 'grass') return false;
+  if (wide.has(g)) return wide.get(g);
+  let x0=Infinity, x1=-Infinity, z0=Infinity, z1=-Infinity;
+  for (const [x,z] of g.o) {
+    x0=Math.min(x0,x); x1=Math.max(x1,x);
+    z0=Math.min(z0,z); z1=Math.max(z1,z);
+  }
+  let area = Math.abs(polygonArea(g.o));
+  for (const hole of g.i ?? []) area -= Math.abs(polygonArea(hole));
+  const field = area > 5500 && area > Math.hypot(x1-x0,z1-z0)*19;
+  wide.set(g,field);
+  return field;
+}
+
 export class GrassMask {
   /** @param city the indexed city; @param ground the sealed-ground raster;
    *  @param terrain lets the mask see the corridor benching (shear zones) */
-  constructor(city, ground = null, terrain = null) {
+  constructor(city, ground = null, terrain = null, built = null) {
     this.city = city;
     this.ground = ground;
     this.terrain = terrain;
+    this.yards = built && czech ? new YardCover(built) : null;
     this.masks = new Map();           // chunk key → Uint8Array(N*N)
     this.queue = [];                  // keys waiting to be rasterised
     this._queued = new Set();
   }
 
   /** Drop everything — a tile arriving changes what the ground is made of. */
-  clear() { this.masks.clear(); this.queue.length = 0; this._queued.clear(); }
+  resetQueue() { this.queue.length = 0; this._queued.clear(); }
+  clear() { this.masks.clear(); this.resetQueue(); }
 
   /**
    * Drop only what a newly arrived tile actually changed. `clear()` threw away
@@ -88,7 +115,8 @@ export class GrassMask {
    * NOT the same as 0: the caller leaves the ground alone rather than deciding
    * it is bare, and the chunk goes on the queue.
    */
-  heightAt(x, z, raised = false) {
+  heightAt(x, z, raised = false, edge = null) {
+    if (edge) { edge.distance = Infinity; edge.dynamic = false; edge.floor = NaN; }
     const key = chunkKey(x, z);
     const m = this.masks.get(key);
     if (!m) { this.request(key); return -1; }
@@ -96,8 +124,39 @@ export class GrassMask {
     let i = ((x - cx) / RES) | 0, j = ((z - cz) / RES) | 0;
     if (i < 0) i = 0; else if (i >= N) i = N - 1;
     if (j < 0) j = 0; else if (j >= N) j = N - 1;
-    const cm = m[j * N + i];
+    const index = j * N + i, cm = m[index];
+    if (edge) edge.dynamic = !!(m.yard?.[index] || m.cut?.[index]);
+    if (cm && m.edges) {
+      // Only cells touching a road edge need a sub-metre test. The centre
+      // sample alone can leave a staircase of bare cells next to a diagonal.
+      for (let link=m.edges.get(index); link; link=link.next) {
+        const {ax,az,dx,dz,len2} = link.segment;
+        const t = Math.max(0,Math.min(1,((x-ax)*dx+(z-az)*dz)/len2));
+        const ex=x-ax-t*dx, ez=z-az-t*dz;
+        const d=Math.hypot(ex,ez);
+        const half=roadLimit(link.segment,t,ex,ez,raised);
+        if (edge && d>0 && d-half<edge.distance) {
+          edge.distance=d-half;
+          edge.nx=ex/d;
+          edge.nz=ez/d;
+        }
+        if (d<=half) return 0;
+      }
+    }
+    if (cm===UNMAPPED && m.paving?.[index]) {
+      if (edge) edge.dynamic=true;
+      if (onPaving(this.yards.ground(key),x,z,m.paving[index],edge)) return 0;
+    }
     if (raised && cm) return 24;
+    if (cm && m.yard?.[index] && !this.yards.lawn(key,x,z,m.yard[index]===2)) return 0;
+    // At a crest the tessellated park and the height field can diverge
+    // just outside the cut. Follow the same triangles across that join
+    // for the foreground, without indexing distant level chunks.
+    if (cm && m.cut && (m.cut[index] || edge?.detail)) {
+      const y=bankHeight(this.yards,key,m.owners,x,z);
+      if (m.cut[index] && !Number.isFinite(y)) return 0;
+      if (edge && Number.isFinite(y)) edge.floor=y;
+    }
     return cm === VERGE_ONLY ? 0 : cm;
   }
 
@@ -135,15 +194,22 @@ export class GrassMask {
     // 2. Green polygons say how tall, and two of them say "none".
     for (const g of cell.green) {
       if (!g.o || g.o.length < 3) continue;
-      const h = BARE_GREEN.has(g.t) ? 0 : MEADOW_TYPES.has(g.t) ? MEADOW
+      const h = BARE_GREEN.has(g.t) ? 0 : MEADOW_TYPES.has(g.t) || openGrass(g) ? MEADOW
         : czech && (g.t === 'forest' || g.t === 'wood') ? WOOD_GRASS : MOWN;
       fillPolygon(m, x0, z0, g.o, g.i, h);
     }
+    // A recreation area may have been indexed after its pitch.
+    for (const g of cell.green) if (BARE_GREEN.has(g.t) && g.o?.length>=3)
+      fillPolygon(m, x0, z0, g.o, g.i, 0);
 
     // 3. …and everything built on top of it says none. These come LAST because
     //    no beats yes: OSM draws a park straight over the path through it, and
     //    a tuft standing in the tarmac is worse than a bare verge.
-    for (const p of cell.paved) if (p.o?.length >= 3) fillPolygon(m, x0, z0, p.o, p.i, 0);
+    for (const p of cell.paved) if (p.o?.length >= 3) {
+      if (this.yards && p.t==='yard' && !p.s) {
+        fillPolygon(m.yard ??= new Uint8Array(N*N), x0,z0,p.o,p.i,1);
+      } else fillPolygon(m, x0, z0, p.o, p.i, 0);
+    }
     for (const w of cell.water) if (w.o?.length >= 3) fillPolygon(m, x0, z0, w.o, w.i, 0);
     for (const w of cell.pools ?? []) if (w.outdoor) {
       fillPolygon(m, x0, z0, w.o, w.i, 0);
@@ -171,13 +237,24 @@ export class GrassMask {
         stampLine(m, x0, z0, r.p, hw + .6, -1, hw + .6, r, this.terrain);
         continue;
       }
-      if (r.d && streetOf(r)) stampLine(m, x0, z0, r.p, hw + 2.6, -1, hw);
-      else stampLine(m, x0, z0, r.p, hw + .6);
+      if (r.br) stampLine(m, x0, z0, r.p, hw + .6);
+      else {
+        const street = r.d && streetOf(r) ? r : null;
+        const margin = street ? 7 + (r._bays ? BAY_W : 0) : 0;
+        stampLine(m, x0, z0, r.p, hw + margin + BORDER, -1, hw, null, null, street ?? true);
+      }
       // The unmarked shoulder is gravel or paving, beyond it the bank
       // grows grass. A mapped lawn already tells us where that starts.
       if (hasHighwayVerge(r) && !r.br) stampLine(m, x0, z0, r.p, hw + 2.6, UNMAPPED);
     }
     for (const r of cell.rails) stampLine(m, x0, z0, r.p, 2.6, -1, 2.6, r.br ? r : null, this.terrain);
+    // On a slope leaves from the upper side can stick through a solid
+    // wall above the lower path. Trim both sides along the actual line.
+    for (const b of cell.barriers ?? []) {
+      if (b.k !== 'wall' && b.k !== 'citywall' && b.k !== 'retaining') continue;
+      const gap = (b._rim ? .21 : .06) + .21;
+      stampLine(m, x0, z0, b.p, gap + BORDER, -1, gap, null, null, true);
+    }
     // THE SHEAR ZONE. The chunk ground inside a road's corridor is benched to
     // the deck — flat over w/2 + 4.5 m, rising back at 55 % over a 5 m flare
     // (meshes.js clampUnderRoadsGen). A blade's height comes from the raw
@@ -194,6 +271,10 @@ export class GrassMask {
       for (const r of cell.rails) {
         if (!r.br && r.p?.length > 1) shearLine(m, x0, z0, r, 2.2 + 4.5, this.terrain);
       }
+      if (m.cut) {
+        m.owners=new Set([key]);
+        for (const g of cell.green) if (g._home) m.owners.add(g._home);
+      }
     }
     // …and so does ground the map never drew but plainly paved anyway: the
     // inside of a town square, which OSM plots as a web of footways on sett and
@@ -203,12 +284,15 @@ export class GrassMask {
     const sealed = sealedGrid(cell, ci, cj, this.terrain, this.city);
     if (sealed) {
       const step = SEAL_RES / RES;                    // mask cells per sealed cell
+      const border = this.yards && pavingBorder(sealed);
       for (let j = 0; j < N; j++) {
         const sj = (j / step) | 0;
         for (let i = 0; i < N; i++) {
           const k = j * N + i;
           if (m[k] !== UNMAPPED) continue;
-          if (sealed[sj * (N / step) + ((i / step) | 0)]) m[k] = 0;
+          const s=sj*(N/step)+((i/step)|0);
+          if (border?.[s]) (m.paving ??= new Uint8Array(N*N))[k]=border[s];
+          else if (sealed[s]) m[k] = 0;
         }
       }
     }
@@ -230,11 +314,18 @@ export class GrassMask {
       let verge;
       for (let j = 0; j < N; j++) {
         for (let i = 0; i < N; i++) {
-          if (!m[j * N + i] || m[j * N + i] === VERGE_ONLY || !(this.ground.classAt(x0 + i + 0.5, z0 + j + 0.5) > 0)) continue;
+          // Inferred four-metre rectangles sit BELOW mapped lawns. A
+          // neighbouring roof or pavement must not erase the entire lawn.
+          if (m[j * N + i] !== UNMAPPED || !(this.ground.classAt(x0 + i + 0.5, z0 + j + 0.5) > 0)) continue;
           if (verge === undefined) verge = motorwayVerge(cell, ci, cj, this.city);
           // (the band holds the carriageway too: no tufts on its asphalt)
-          if (!vergeDrops(verge, ci, cj, x0 + i + 0.5, z0 + j + 0.5)
-            || onMotorwayAsphalt(cell, x0 + i + 0.5, z0 + j + 0.5)) m[j * N + i] = 0;
+          // With a photo the renderer omits the inferred plate. Only
+          // positive evidence of green there can reopen a classified cell.
+          if (verge && onMotorwayAsphalt(cell, x0 + i + 0.5, z0 + j + 0.5)) m[j * N + i] = 0;
+          else if (!vergeDrops(verge, ci, cj, x0 + i + 0.5, z0 + j + 0.5)) {
+            if (this.yards) (m.yard ??= new Uint8Array(N*N))[j*N+i]=2;
+            else m[j*N+i]=0;
+          }
         }
       }
     }
@@ -280,7 +371,8 @@ function shearLine(m, x0, z0, r, hw, terrain) {
           const gy = roadGradeY(r, along + L * t, terrain);
           if (!Number.isFinite(gy)) continue;
           const cap = gy + LAYER_Y.road - 0.05 + (d > hw ? (d - hw) * 0.55 : 0);
-          if (terrain.heightAt(px, pz) > cap + SHEAR_OVER) m[j * N + i] = 0;
+          if (terrain.heightAt(px, pz) > cap + SHEAR_OVER)
+            (m.cut ??= new Uint8Array(N*N))[j*N+i]=1;
         }
       }
     }
@@ -336,8 +428,18 @@ const inside = (r, x, z) => {
 };
 const SQUARE_NAME = /náměstí/i, SQUARE_REACH = 45;
 
+// Sidewalks and bus bays vary along a street. A raised grass triangle
+// already has an exact footprint, so it only needs to clear the kerb.
+function roadLimit(segment,t,ex,ez,raised) {
+  const {street,half,start,length,dx,dz} = segment;
+  if (!street) return half;
+  const e = ex*dz-ez*dx >= 0 ? 1 : -1;
+  const s = start+t*length, v = vergeAt(street,s,e>0 ? 1 : 0);
+  return half + bayAt(street,s,e) + (raised && v.t===2 ? Math.min(KERB_W,v.w) : v.w);
+}
+
 /** Clear the cells within hw of a polyline (only those holding `only`, when given). */
-export function stampLine(m, x0, z0, pts, hw, only = -1, kerb = hw, bridge = null, terrain = null) {
+export function stampLine(m, x0, z0, pts, hw, only = -1, kerb = hw, bridge = null, terrain = null, exact = false) {
   let along = 0;
   if (!pts || pts.length < 2) return;
   const hw2 = hw * hw;
@@ -348,11 +450,15 @@ export function stampLine(m, x0, z0, pts, hw, only = -1, kerb = hw, bridge = nul
     const j0 = Math.max(0, Math.floor((Math.min(az, bz) - hw - z0) / RES));
     const j1 = Math.min(N - 1, Math.ceil((Math.max(az, bz) + hw - z0) / RES));
     const start = along;
-    const length = bridge && terrain ? Math.hypot(bx-ax,bz-az) : 0;
+    const street = exact && exact!==true ? exact : null;
+    const length = (bridge && terrain) || street ? Math.hypot(bx-ax,bz-az) : 0;
     along += length;
     if (i1 < i0 || j1 < j0) continue;
     const dx = bx - ax, dz = bz - az;
     const len2 = dx * dx + dz * dz || 1e-9;
+    const segment = exact ? {ax,az,dx,dz,len2,half:kerb,street,start,length} : null;
+    const single = segment && {segment,next:null};
+    const inside2 = Math.max(0, kerb-BORDER)**2;
     for (let j = j0; j <= j1; j++) {
       const pz = z0 + (j + 0.5) * RES;
       for (let i = i0; i <= i1; i++) {
@@ -362,6 +468,20 @@ export function stampLine(m, x0, z0, pts, hw, only = -1, kerb = hw, bridge = nul
         const ex = px - (ax + dx * t), ez = pz - (az + dz * t);
         const d2 = ex * ex + ez * ez, index = j * N + i;
         if (d2 <= hw2 && m[index] && (only < 0 || m[index] === only)) {
+          if (segment) {
+            if (d2 < inside2) m[index] = 0;
+            else {
+              if (street) {
+                const limit = roadLimit(segment,t,ex,ez,false), d = Math.sqrt(d2);
+                if (d>limit+1.) continue;
+                if (d<limit-1.) { m[index] = VERGE_ONLY; continue; }
+              }
+              const edges = m.edges ??= new Map();
+              const other = edges.get(index);
+              edges.set(index,other ? {segment,next:other} : single);
+            }
+            continue;
+          }
           // A span seals the head of the ramp, never a separate lawn below.
           if (length && bridgeDeckHeight(bridge, start + t*length, terrain)
             > terrain.heightAt(px,pz) + 1.25) continue;

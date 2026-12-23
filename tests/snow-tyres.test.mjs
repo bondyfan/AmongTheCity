@@ -7,7 +7,8 @@ register(new URL('./three-alias.mjs', import.meta.url));
 const T = await import('three');
 const { SkidMarks } = await import('../js/skidmarks.js');
 const { SnowContact, snowCover } = await import('../js/snow-contact.js');
-const { SURF } = await import('../js/surfaces.js');
+const { SURF, surfaceMaterial } = await import('../js/surfaces.js');
+const { orthoDetail } = await import('../js/orthodetail.js');
 const { driveStep } = await import('../js/vehicles.js');
 
 const dt = 1/50;
@@ -41,6 +42,59 @@ test('fresh snow, a ploughed lane, paint and the bank on the same road', () => {
   assert.equal(snowCover(0, -3, 5, layer), 0);
   assert.equal(snowCover(1, -3, 5, {...layer, up:.3}), 0);
   close(snowCover(.6, -3, 5, layer), snowCover(.6, 4797, -4795, layer));
+});
+
+test('a snow-covered track ends without a rectangular change of cover at the terrain seam', () => {
+  const layer = { up: .999, u: 0, v: 0, across: 0 };
+  for (const depth of [.23, .72, 1]) for (const [x,z] of [[2380,-5576.6], [0,0], [-93931,432]]) {
+    const cover = id => snowCover(depth, x, z, { ...layer, id });
+    assert.ok(cover(-1) > 0);
+    for (const id of [SURF.dirt, SURF.gravel, SURF.forest]) close(cover(id), cover(-1));
+  }
+  const source = (mat, type) => {
+    const shader = { ...T.ShaderLib[type], uniforms: {} };
+    mat.onBeforeCompile(shader);
+    mat.dispose();
+    return shader.fragmentShader;
+  };
+  const photo = source(orthoDetail(new T.MeshLambertMaterial()), 'lambert');
+  const track = source(surfaceMaterial(), 'standard');
+  assert.match(photo, /blanket = atcLooseCover \* atcSnowDepth\(atcSnowGrit\(mix\(bank.rg, ripple.rg, .28\)/);
+  assert.match(track, /materialId < 5\.5 \? atcLooseCover/);
+  assert.match(track, /snowK = drift \* cover \* atcSnowDepth\(grit\)/);
+});
+
+test('powder fades before the quad boundary and tracks the slope and vehicle footprint', t => {
+  const { car, marks } = fixture(t);
+  const slope = { surfaceY: (x,z) => ({ y: .13*x - .07*z, road: false }) };
+  car.heading = .43;
+  marks.update(dt,car,slope);
+  car.z -= .35;
+  marks.update(dt,car,slope);
+  marks.update(dt,car,slope);
+  const { mesh } = marks.snow.spray;
+  const { width, height, data } = mesh.material.map.image;
+  const alpha = (x,y) => data[(y*width+x)*4+3];
+  assert.ok(alpha(width/2,height/2) > 120);
+  for (let i=0;i<width;i++) {
+    assert.equal(alpha(i,0)+alpha(i,height-1)+alpha(0,i)+alpha(width-1,i),0);
+  }
+  const { ground } = mesh.geometry.attributes;
+  assert.ok(mesh.visible && mesh.geometry.instanceCount > 0);
+  for (let i=0;i<mesh.geometry.instanceCount;i++) {
+    close(ground.getX(i),.064);
+    close(ground.getY(i),.13);
+    close(ground.getZ(i),-.07);
+  }
+  const shader = { ...T.ShaderLib.lambert, uniforms: {} };
+  mesh.material.onBeforeCompile(shader);
+  assert.deepEqual(shader.uniforms.uSprayHalfSize.value.toArray(),[car.wid/2,car.len/2]);
+  assert.deepEqual(shader.uniforms.uSprayPose.value.toArray(),
+    [car.x,car.z,Math.cos(car.heading),-Math.sin(car.heading)]);
+  assert.match(shader.fragmentShader, /diffuseColor.a \*= smoothstep.*gap.*smoothstep.*vContact.z/);
+  assert.match(shader.fragmentShader, /atcLampDirect\(/);
+  assert.equal(mesh.material.depthTest,true);
+  assert.equal(mesh.material.depthWrite,false);
 });
 
 test('indexed, rebased sloping deck and bare overpass use the actual wheel level', () => {

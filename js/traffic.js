@@ -189,11 +189,11 @@ import { islandOffset, islandYield } from './mahe/roads.js';
 // anyway. That is a visible pop, and it is the smaller evil: an immortal ghost
 // is an ever-growing local fleet, i.e. a frame-rate leak with no upper bound,
 // and it is also a car the peer cannot see, standing in the middle of a road.
-// Measured over the real region graph AT THE PRODUCT'S OWN DEFAULT DENSITY
-// (settings.traffic = 240, i.e. _densK ≈ 2.7, ~120 cars — not the density-1
-// fixture the first draft of this paragraph quoted, which is why it claimed a
-// third of the true rate): 30 minutes standing still surrenders 1.5 meshes a
-// minute, of which 0.03/min are in the forward cone within 300 m and 0.00/min
+// Historical measurement over the region graph at the dense developer preset
+// (settings.traffic = 240, _densK ≈ 2.7, ~120 cars). Today's normal preset
+// is 120 in worldsettings.js. In that dense run, 30 minutes standing still
+// surrendered 1.5 meshes a minute, of which 0.03/min were in the forward
+// cone within 300 m and 0.00/min
 // within 150 m. That is with GHOST_MAX at its present value; at the 40 s it
 // used to be, the same run gave 4.1/min, 0.63/min and 0.07/min — a car
 // vanishing in front of you about once every 95 s, which is exactly the
@@ -271,58 +271,8 @@ import { islandOffset, islandYield } from './mahe/roads.js';
 //      budget slammed to 4 for 60 s: 53 cars trimmed, fleet 108 → 55, police
 //      touched 0, the patrol still on the road at the end of it.
 //
-// WHAT A PATROL IS, since 'policie' is not in VEH.CAR_KINDS and adding one is
-// not this file's call: the stock octavia, painted fleet white, wearing the
-// Policie ČR flank livery and a light bar, all built here (see copAssets). That
-// is what a Czech police car is, and it means the roster, the crash meshes, the
-// physics and the labels all keep working without knowing anything happened.
-// The bar hangs off the CAR and not off the schedule, so a patrol keeps its
-// lights after js/police.js or a player steals it out of the traffic.
-//
-// ==========================================================================
-// v11: "MUSÍ TO FAKT VYPADAT JAKO POLICEJNÍ AUTO."
-//
-// It did not. A patrol was PATROL_PAINT — 0xe9eae5, fleet white — plus a
-// 34 cm blue nub at each end of a roof bar. Photographed at 7 m that reads.
-// At 25 m in traffic it is a pale car among pale cars: THREE of the ten paints
-// an octavia draws from (config.js CAR_COLORS 0xd8d5ce, 0xc4c9cf, 0x8a9096)
-// are already off-white or grey, the bar was 16 cm of a 1.60 m silhouette, and
-// from the chase camera's usual 17° depression the pair of lamps presented
-// 0.10 m² of lit face. The player did not say "the bar is small". He said the
-// car does not look like a police car, which is a different complaint: at 25 m
-// you do not read details, you read a LIVERY — a big block of the wrong colour
-// in the right place on the flank. Every real cue we were missing was on the
-// side of the car, and the side of the car is what traffic shows you.
-//
-// So the flank gets what a real Policie ČR Octavia has and we did not: a
-// broad blue band across the doors, a thin yellow reflective stripe under it,
-// and POLICIE in white on the blue. Three cues, one strip of geometry, one
-// texture. See LIVERY_STS for how the strip is lofted onto the octavia's own
-// hull stations so it cannot leave the panel, and liveryMat for why the
-// lettering is ONE canvas for the whole force and not one per car.
-//
-// WHAT IT COSTS, since the brief asked for the number. Per patrol, over a
-// stock car: 4 Meshes and 1 Group — the bar plinth, its two lamps, and the
-// livery strip (both flanks in a single indexed BufferGeometry, so the band
-// is one draw call and not two). ZERO geometries, ZERO materials and ZERO
-// textures per car: 3 geometries (bar, lamp, livery), 4 materials (bar body,
-// lamp off, lamp on, livery) and 1 CanvasTexture exist for the whole force.
-// Counted, not asserted: a stock octavia traverses to 18 meshes / 11
-// geometries / 10 materials / 2 textures, a patrol to 22 / 14 / 13 / 3, and a
-// SECOND patrol built after it introduces exactly 0 new geometries and 0 new
-// materials. (13 mounted materials, not 14: both lamps hold the one `off`
-// until _tickSirens swaps one of them onto the one `on`.)
-//
-// The shared-asset claim is not a hope, it is copAssets' shape: `_C` is a
-// module-scope cache built on the FIRST patrol that takes a mesh and returned
-// by identity forever after, so _fitLightBar cannot allocate a second set
-// however many times it runs. The livery went into that same cache rather
-// than beside it precisely so there is one lifetime to reason about — a
-// client that never meets a police car still builds no canvas, and the six
-// parked units, the three ambient patrols and every pursuit js/police.js
-// spawns all point at the same three geometries. What DOES scale with the
-// fleet is 5 Object3D wrappers each, and that is irreducible: a Mesh is a
-// transform, and two patrols are in two places.
+// A patrol keeps the lamp and markings on the shell when it leaves the
+// schedule. The station, ambient traffic and a pursuit share copAssets().
 //
 // DENSITY. A patrol needs a cell with real road on it (PATROL_MAJOR) that is
 // carrying ordinary traffic at all, so the traffic slider turns the police
@@ -356,7 +306,8 @@ import { islandOffset, islandYield } from './mahe/roads.js';
 
 import * as THREE from 'three';
 import { syncPatrolHalo } from './patrol-halo.js';
-import { TRAFFIC, CAR_COLORS } from './config.js';
+import { czechPatrol } from './patrol-beacons.js';
+import { TRAFFIC, CAR_COLORS, CHUNK } from './config.js';
 import { bridgeDeckHeight, distPointToSegment, roadGradeY, junctionsIn, clustersIn, junctionHull, clusterHull, pointInPolygon } from './geo.js';
 import { deckSlope, surfaceLift } from './roadpose.js';
 import { sameLevel } from './levelsep.js';
@@ -374,6 +325,7 @@ import { CAR as CAR_CFG } from './config.js';
 import { AI, cornerR, stanley, pedal, pedalFor, kinStep, ramImpulse } from './aidriver.js';
 import { laneAt, laneFoot, lanePt, projectArc, curveCap } from './ailane.js';
 import * as MW from './mwtraffic.js';
+import { townKind } from './traffic-models.js';
 import { laneTick, laneOffset, blinkOf, bodyLane, bodyAdopt } from './mwlanes.js';
 import { horn } from './audio.js';   // safe headless — no-ops without an AudioContext
 import { worldT } from './worldclock.js';
@@ -501,28 +453,11 @@ const LOST_R = 6;                     // m off its lane past which a body is loo
 const OFF_LANE = 0.7, OFF_LANE_V = 4.5;   // m off the lane at which a car slows, and to what (see _drive)
 const RAM_LOST = 1.35;        // rad (77°) off its lane after a shunt: the driver gives up, a wreck
 const RAM_WIDE = 4.5;         // m off its lane after a shunt: likewise
-const FAST_EDGE = 50 / 3.6;   // commercial traffic only bothers with ≥50 km/h roads
 // where a signal mast may stand, tried in this order: metres back up the
 // approach from the mapped point, and metres out from the carriageway edge
 const POLE_BACK = [0, 3, 6, 10, 15, 21], POLE_OUT = [0.7, 1.6, 2.8, 4.2];
 const CUL_MAX = 500;          // m of dead end beyond which a street is not a cul-de-sac to its traffic
 const END_ROLL = 15;          // m from the end of its trip a watched car is let off the schedule (enough never to brake for it)
-
-// kind pools BY NAME (vehicles.js owns the roster — indexing into it broke the
-// day the roster was renamed, names don't): škody dominate Czech roads, so the
-// everyday pool is mostly octavia/fabia with the odd German sedan and a tesla;
-// commercial metal exists but ONLY rolls on fast edges — a bus threading a
-// 30 km/h residential loop looks wrong and corners terribly
-const COMMON = ['octaviaCombi', 'octavia', 'fabia', 'fabia', 'octaviaCombi', 'bmw', 'mercedes', 'tesla'];
-// No 'bus' in the random draw any more: buses run on lines to a timetable now
-// (js/buses.js, addFixed below), and a second kind that wandered the town like
-// a private car would make the first kind look like an accident. The slot it
-// held goes to a van, so every other pick in the city comes out as it did.
-const BIG = ['van', 'van', 'truck', 'van'];
-const BIG_CHANCE = 0.22;      // roughly every 5th spawn on a main road is commercial
-// The new Tesla Roadster is not in any pool: one town car in 450 is one, hashed
-// off the slot like everything else about it, so the whole room sees it pass.
-const ROADSTER_SHARE = 1 / 450;
 
 // per-driver speed factor: desire = edge limit × vK. 0.72 is the pensioner in
 // the fabia, 1.18 the sales rep late for Hradec — on a 50 street that spread
@@ -856,104 +791,17 @@ const PATROL_MAJOR = 200;
 // — a police car doing 36 km/h in a 50 reads as broken, and one doing 59
 // reads as a chase that is not happening.
 const PATROL_VK_MIN = 0.86, PATROL_VK_VAR = 0.20;
-// WHAT A PATROL CAR IS, and why it is not a new vehicles.js kind. 'policie' is
-// not in VEH.CAR_KINDS and adding one is somebody else's file; _attach's
-// roster-drift guard would have silently turned every patrol into the roster's
-// first entry anyway. A Czech police car IS a white Octavia in blue-and-yellow
-// flank livery with a blue bar on the roof, so that is exactly what we build:
-// the stock octavia mesh, the fleet white already in the paint vocabulary, and
-// the livery and the bar added here — four meshes, one geometry set for the
-// whole force, and no change to the roster.
-const PATROL_KIND = MAHE ? 'compactSUV' : 'octavia';
-const PATROL_PAINT = 0xe9eae5;
-// Octavia roof, from vehicles.js KIND.octavia.green (`sts = [z, yBase, yRoof]`,
-// nose at −z): the plateau runs z −0.02..1.30 at y 1.44. The bar stands just
-// behind the windscreen header. If the octavia hull is ever re-authored these
-// two numbers float the bar; they are here rather than in vehicles.js because
-// a light bar is traffic's idea, not the roster's.
-// (1.466 since the v6 body: the roof is crowned now and stands 2.6 cm higher on
-// the centreline than the 1.44 plateau the stations describe.)
-// (1.461 since the Octavia was redrawn to the real car, 20 Nov 2026: bodySurface('octavia').topAt(0.14, 0))
-const BAR_Y = MAHE ? 1.625 : 1.461, BAR_Z = 0.14, BAR_W = 1.04;
-const BAR_H = 0.055;                   // the dark plinth the lamps ride on
-// THE LAMPS ARE THE BAR NOW. They used to be two 0.34 × 0.105 nubs at ±0.30,
-// which left 36 cm of the 1.04 m bar unlit in the middle and another 10 cm at
-// each end — i.e. a blue thing on a white roof, but not a bar. The chase
-// camera is what decides this: main.js parks it 6.6 m back and 2.4 m above a
-// point 1.1 m over the car, so you look DOWN on your own roof at 17.3°, and at
-// that angle a lamp presents (w·h·cos + w·d·sin) of lit face. The old pair
-// gave 0.101 m²; 0.47 × 0.135 × 0.185 at ±0.265 gives 0.173 m², +70 %, and it
-// leaves a 6 cm dark gap at the centre so the alternating flash still reads as
-// two lamps and not as one strobing slab. Still inside the roof: the octavia
-// greenhouse tops out at topW 0.68 → ±0.615, and the lamps stop at ±0.50. The
-// bar now stands 18.6 cm off the roof where it stood 15.8.
-const LAMP_W = 0.47, LAMP_H = 0.135, LAMP_D = 0.185, LAMP_X = 0.265;
-const SIREN_T = 0.22;                  // s per lamp — ~4.5 flashes/s across the bar,
-                                       // which is what a real majáček does. Driven off
-                                       // SHARED time, so two clients blink together.
-
-// ---- the flank livery: the cue that was missing --------------------------
-// A wrapped stripe is not a decal quad floating beside the car — it has to sit
-// ON a lofted, tapering flank or it peels off at the wings. So it is lofted
-// along the octavia's OWN hull stations, transcribed here from vehicles.js
-// KIND.octavia.hull.sts as [z, yLo, yHi, wFrac] (nose at −z, wFrac a fraction
-// of wid/2). Transcribed and not imported because KIND is private to
-// vehicles.js and exporting it is somebody else's file — the same trade BAR_Y
-// already makes. If the octavia hull is re-authored, these six rows float the
-// stripe exactly as those two numbers float the bar, and it only ever has to
-// fit PATROL_KIND.
-//
-// The run stops at the bumper corners (−1.95 / 2.10) rather than the hull ends
-// (−2.35 / 2.35): past those the loft is folding into the nose and tail caps,
-// where a band would wrap round the corner and read as a painted bumper.
-// (re-transcribed 20 Nov 2026, when the Octavia was redrawn to the real car)
-const LIVERY_STS = MAHE ? profiles.compactSUV.hull.sts.slice(1,-1) : [
-  [-1.85, 0.18, 0.825, 0.94],
-  [-1.05, 0.16, 0.925, 0.99],
-  [-0.60, 0.16, 0.965, 1.00],
-  [0.60, 0.16, 0.995, 1.00],
-  [1.45, 0.16, 1.03, 0.985],
-  [2.10, 0.20, 1.085, 0.92],
-];
-const LIVERY_HALF = MAHE ? profiles.compactSUV.wid / 2 : 1.83 / 2;          // KIND.octavia.wid / 2
-// WHERE THE BAND SITS, in the hull ring's own parameter space rather than in
-// metres. bodyHull() builds each station ring with the doorline at
-// yLo + (yHi−yLo)·yB (0.80) and the arch line at ·yA (0.34), and BETWEEN those
-// two the flank is exactly vertical — x is w·half at every height. Anything
-// inside [0.34, 0.80] is therefore on a planar strip of panel by construction,
-// at any station, whatever the belt does. Absolute metres would have been the
-// obvious choice and it is the wrong one: the octavia's belt climbs 19 cm from
-// the front wing to the rear, so a band at a fixed y is on the door at the
-// B-pillar and off the panel over the arch. Riding the ring is also what a
-// real wrap does — it follows the shoulder line.
-const LIVERY_F0 = 0.36, LIVERY_F1 = 0.80;
-// …and 1.6 cm proud of it, measured, not guessed. The flank already carries
-// two body-colour beams that stand off it: the doorline crease (vehicles.js
-// DETAIL.octavia, out to x = 0.917) and the door-handle stubs (out to 0.915),
-// against a widest-station flank at 0.905. At +0.006 the stripe would z-fight
-// nothing but the crease would draw a WHITE line straight through the middle
-// of POLICIE; +0.016 puts the band at 0.921 and swallows both wherever the
-// body is at full width, which is z −0.85..0.74 — the doors, which is where
-// the lettering goes. Aft of that the body tucks in under a crease that does
-// not, and the crease's last 0.9 m emerges through the blue, by 3 mm at the
-// rear door and 36 mm where it ends at z 1.65 — a white swage line, which is
-// what a swage line under a wrap looks like anyway. The
-// alternative — a constant-x band wide enough to swallow the crease
-// everywhere — stands 8 cm off the front wing and is a running board, not a
-// stripe. The handles emerging is not a defect at all: a real patrol has white
-// door handles sitting on the blue.
-const LIVERY_OUT = 0.016;
-// Policejní modrá, and the reflective yellow under it. Held as hex like every
-// other colour in this file (PATROL_PAINT, the lamp pair) and turned into CSS
-// where the canvas needs it — two spellings of one colour is how the fallback
-// material and the painted band end up disagreeing.
-const LIVERY_BLUE = 0x1750b5;
-const LIVERY_YEL = 0xf2cf12;
-const LIVERY_YEL_V = 0.17;             // bottom fraction of the band that is yellow
-const LIVERY_TEXT_U = 0.47;            // POLICIE's centre along the run — the middle
-                                       // of the crease-free window, not of the car
-const LIVERY_TEXT_MAX = 0.34;          // …and the widest slice of the run it may take
-const LIVERY_PX = 1024;                // canvas width; the height is DERIVED (liveryMat)
+const PATROL_KIND = MAHE ? 'compactSUV' : 'octaviaCombi';
+const PATROL_PAINT = MAHE ? 0xe9eae5 : 0xb9bec4;
+// The island SUV keeps its original roof bar and flank strip.
+const BAR_Y = 1.625, BAR_Z = .14, BAR_W = 1.04, BAR_H = .055;
+const LAMP_W = .47, LAMP_H = .135, LAMP_D = .185, LAMP_X = .265;
+const SIREN_T = .22;
+const LIVERY_STS = profiles.compactSUV.hull.sts.slice(1,-1);
+const LIVERY_HALF = profiles.compactSUV.wid / 2;
+const LIVERY_F0 = .36, LIVERY_F1 = .80, LIVERY_OUT = .016;
+const LIVERY_BLUE = 0x1750b5, LIVERY_YEL = 0xf2cf12, LIVERY_YEL_V = .17;
+const LIVERY_TEXT_U = .47, LIVERY_TEXT_MAX = .34, LIVERY_PX = 1024;
 
 // Czech speed defaults where the data carries no maxspeed, by road class: 130
 // is motorway law but 110 reads right at this fidelity, the rural 90 kicks in
@@ -1436,7 +1284,7 @@ function liveryMat() {
   // the crease-free window; shrink to fit rather than let it wander, exactly
   // as brandMarkMat does for "Penny Market".
   const max = LIVERY_TEXT_MAX * w;
-  const label = MAHE ? 'POLICE' : 'POLICIE';
+  const label = 'POLICE';
   const tw = g.measureText(label).width;
   if (tw > max) {
     size = Math.max(8, Math.floor(size * max / tw));
@@ -1459,6 +1307,10 @@ function liveryMat() {
 let _C = null;
 function copAssets() {
   if (_C) return _C;
+  if (!MAHE) {
+    _C = czechPatrol(VEH.carShape(PATROL_KIND).S);
+    return _C;
+  }
   const bar = new THREE.BoxGeometry(BAR_W, BAR_H, 0.19);
   bar.translate(0, BAR_Y + BAR_H / 2 - 0.004, BAR_Z);   // sitting ON the roof, slightly sunk
   const lamp = new THREE.BoxGeometry(LAMP_W, LAMP_H, LAMP_D);
@@ -1467,9 +1319,7 @@ function copAssets() {
     barMat: new THREE.MeshLambertMaterial({ color: 0x24272c }),
     // dark navy when idle so the bar reads as a bar and not as a roof rack…
     off: new THREE.MeshLambertMaterial({ color: 0x18294d }),
-    // …and overbright like the car lights and the green lamp (×2.2) so the
-    // bloom pass bites at night. Blue only: Czech law, and it is also what
-    // makes a patrol legible at 200 m, where the livery has stopped resolving.
+    // Both lenses on the island SUV flash blue.
     on: new THREE.MeshLambertMaterial({ color: 0x4c78ff, emissive: 0x2a4cff, emissiveIntensity: 2.2 }),
     liveryMat: liveryMat(),
   };
@@ -1493,6 +1343,16 @@ function redWait(jn, bucket, t) {
 // the moment either moved, which is a silent way to turn a real assertion into
 // a tautology — so they travel with the file instead.
 export const VIEW_TUNING = { NOTICE_R, GHOST_MAX, LOOK_BACK };
+
+// Weight minor roads by buildings in the 3×3 chunks around each traffic cell.
+// The live game and the roadside counter must use the same neighbourhood.
+export function settlementFactor(city, x, z) {
+  const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK);
+  let buildings = 0;
+  for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++)
+    buildings += city.chunkIndex.get((cx + dx) + ',' + (cz + dz))?.buildings?.length ?? 0;
+  return Math.min(1, .15 + buildings / 45);
+}
 
 export class Traffic {
   constructor(city, vehicles, world = null) {
@@ -2215,7 +2075,7 @@ export class Traffic {
     if (!c.sorted) c.sorted = c.pieces.slice().sort((a, b) => cmpEdge(a.e, b.e) || (a.s0 - b.s0));
     return c.sorted;
   }
-  // A motorway cell's slots: per metre, the density knob, the same eighths
+  // A motorway cell's slots: per metre, the density knob, the same 1/32 steps
   // and the same hashed dither as _slots, and no cap.
   _mwSlots(c) {
     const k = this._densK;
@@ -2236,9 +2096,8 @@ export class Traffic {
   // SAME density setting compute the same number for the same square, which is
   // the whole point; two players with DIFFERENT settings deliberately live in
   // different worlds (the sparser one sees a subset — slots are removed from
-  // the top, so the cars that remain are the same cars). Quantising to eighths
-  // is what makes "the same setting" survive main.js easing its density knob:
-  // two clients whose eased value differs by 3 % still land on one number.
+  // the top, so the cars that remain are the same cars). Density is quantised
+  // in update() before any cell is evaluated.
   _slots(c) {
     const k = this._densK;
     if (k <= 0) return 0;
@@ -2827,7 +2686,7 @@ export class Traffic {
       const st = (wt % (SIREN_T * 2)) < SIREN_T ? 1 : 2;
       if (st === c.st) continue;
       c.st = st;
-      c.l.material = st === 1 ? A.on : A.off;
+      c.l.material = st === 1 ? (A.red ?? A.on) : A.off;
       c.r.material = st === 2 ? A.on : A.off;
       syncPatrolHalo(c);
     }
@@ -3473,15 +3332,11 @@ export class Traffic {
     // the kind _attach always drew, with its very hashes, so a town car is
     // the car it was; known now because its desire on a motorway needs it
     if (police) p.kind = PATROL_KIND;
-    // once in a long while, the Roadster (not on the motorway's own schedules)
     else if (MAHE) {
       p.kind = e.road.w >= 5.8 && rnd01(hash32(seed, 5)) < .055 ? 'truck'
         : localCars[Math.floor(rnd01(hash32(seed, 6)) * localCars.length)];
-    } else if (rnd01(hash32(seed, 22)) < ROADSTER_SHARE) p.kind = 'roadster';
-    else {
-      const big = e.speed >= FAST_EDGE && rnd01(hash32(seed, 5)) < BIG_CHANCE;
-      const pool = big ? BIG : COMMON;
-      p.kind = pool[(rnd01(hash32(seed, 6)) * pool.length) | 0];
+    } else {
+      p.kind = townKind(e.speed, rnd01(hash32(seed, 22)), rnd01(hash32(seed, 5)), rnd01(hash32(seed, 6)));
     }
     this._mwTraits(p);
     if (e.mw) { p.vMax = this._desire(p, e); p.nvOut = p.vMax; }
@@ -3867,14 +3722,15 @@ export class Traffic {
     const base = new THREE.Mesh(A.bar, A.barMat);
     const l = new THREE.Mesh(A.lamp, A.off), r = new THREE.Mesh(A.lamp, A.off);
     const lampY = BAR_Y + BAR_H + LAMP_H / 2 - 0.004;   // standing on the plinth
-    l.position.set(-LAMP_X, lampY, BAR_Z);
-    r.position.set(LAMP_X, lampY, BAR_Z);
+    l.position.set(-(A.x ?? LAMP_X), A.y ?? lampY, A.z ?? BAR_Z);
+    r.position.set(A.x ?? LAMP_X, A.y ?? lampY, A.z ?? BAR_Z);
     // The stripe is PAINT, so it must not cast: a band 1.6 cm proud of the
     // panel casting onto the panel it covers is shadow acne with extra steps,
     // and the shadow would be hidden by the thing that cast it anyway. It does
     // receive, so a bridge's shade crosses the blue exactly as it crosses the
     // white either side of it.
     const livery = new THREE.Mesh(A.livery, A.liveryMat);
+    livery.name = 'patrol-markings';
     livery.receiveShadow = true;
     // vehicles.add() has already run its castShadow traverse by the time we get
     // here, so the bar has to arrange its own shadow or it floats.
@@ -3898,7 +3754,7 @@ export class Traffic {
     // the mesh itself for any car that has no shell to hang on.
     const shell = m.userData?.body;
     (shell && typeof shell.add === 'function' ? shell : m).add(g);
-    car._cop = { l, r, st: 0 };
+    car._cop = { l, r, st: 0, redLeft: !!A.red };
   }
 
   _detach(p) {
@@ -3955,20 +3811,10 @@ export class Traffic {
     const center = roomFocus(playerPos, this.watchers, this._center ??= {});
     this._observer = playerPos;
     const px = this._px = center.x, pz = this._pz = center.z;
-    // Density knob, quantised to 1/32 so two clients standing together, whose eased density
-    // knobs differ by a percent or two, still land on the same number and
-    // therefore the same fleet. REQUEST to main.js: pass
-    // `base * trafficTimeK(tod())` and DROP trafficPlaceK — how built-up a
-    // place is now comes out of the road length per cell, which is a property
-    // of the world rather than of whoever is standing in it, and while a
-    // per-player place factor is in the product two players in genuinely
-    // different surroundings will scale the shared world differently.
-    // The ceiling was 3 and it was WRONG, measurably. settings.traffic is 240
-    // on both medium and high, and trafficTimeK peaks at 1.15 (08:00) and 1.45
-    // (16:00) — raw 3.07 and 3.87, both of which used to land on the same 3.
-    // The whole rush-hour curve above ~2.8 was a flat line: measured 65.8 cars
-    // at 08:00 and 65.8 at 16:00, and 62.0 at midday, when the settings ask for
-    // 192 / 276 / 348. 4 clears the top of the product's range (240 × 1.45).
+    // main.js passes normal density (120) or the dev setting, scaled by the
+    // shared hour and weekday. This is a relative density, not a vehicle cap.
+    // The ceiling of 4 accommodates the dense preset at the afternoon peak
+    // (240 × 1.45 / 90). Each cell then applies its own road and building mix.
     const raw = (this.maxCars ?? TRAFFIC.maxCars) / (TRAFFIC.maxCars || 1);
     this._densK = Math.max(0, Math.min(4, Math.round(raw * 32) / 32));
 

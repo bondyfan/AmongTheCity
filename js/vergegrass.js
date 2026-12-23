@@ -10,17 +10,37 @@ function grassFaces(g) {
   faces = [];
   for (let i = 0, n = index?.count ?? surf.count; i < n; i += 3) {
     const v = index ? index.getX(i) : i;
-    if (surf.getX(v) !== 0 || uv.getY(v) < .49) continue;
+    // Graded backs of kerbs have no lane UV. A paved back is still
+    // paving, even where it slopes down into the lawn.
+    const material = surf.getX(v);
+    if (material !== 0 && material !== 1 && material !== 12) continue;
+    if (uv.getY(v) < .49 && uv.getY(v) !== 0) continue;
+    // The ground quad also has a grass surface id. Only sample an
+    // unmarked sloping face in a mesh that actually contains road bands.
+    if (uv.getY(v) === 0 && material !== 12 && !hasBands(g)) continue;
     faces.push(v, index ? index.getX(i+1) : i+1, index ? index.getX(i+2) : i+2);
   }
   strips.set(g, faces);
   return faces;
 }
 
+const roads = new WeakMap();
+function hasBands(g) {
+  if (roads.has(g)) return roads.get(g);
+  const {surf}=g.attributes;
+  for(let i=0;i<surf.count;i++) {
+    const s=surf.getX(i);
+    if (s===6 || s===12 || s===11) { roads.set(g,true); return true; }
+  }
+  roads.set(g,false);
+  return false;
+}
+
 // Scan only the turf ring. Respect both the chunk origin and the scale
 // and offset used by the worker codec for quantised positions.
-export function vergeHeights(built, ring, spacing, heights, random) {
+export function vergeHeights(built, ring, spacing, heights, random, hard = null) {
   heights.fill(NaN);
+  hard?.fill(0);
   const width = ring.i1 - ring.i0 + 1;
   for (const group of built.values()) {
     if (!group) continue;
@@ -42,6 +62,14 @@ export function vergeHeights(built, ring, spacing, heights, random) {
       const tri = grassFaces(g);
       for (let k=0; k<tri.length; k+=3) {
         const a=tri[k], b=tri[k+1], c=tri[k+2];
+        const paved = g.attributes.surf.getX(a) === 12;
+        if (paved && !hard) continue;
+        if (!paved && !g.attributes.uv.getY(a)) {
+          // Skip the flat base terrain. Only the raised shoulders and
+          // sloping grass faces need a different height from the mask.
+          const dy=Math.max(Math.abs(p.getY(b)-p.getY(a)),Math.abs(p.getY(c)-p.getY(a)));
+          if (dy*scale.y<.08) continue;
+        }
         const ax=x0+p.getX(a)*scale.x, az=z0+p.getZ(a)*scale.z;
         const bx=x0+p.getX(b)*scale.x, bz=z0+p.getZ(b)*scale.z;
         const cx=x0+p.getX(c)*scale.x, cz=z0+p.getZ(c)*scale.z;
@@ -56,8 +84,10 @@ export function vergeHeights(built, ring, spacing, heights, random) {
           const x=(i+random(i,j,1))*spacing-ax, z=(j+random(i,j,2))*spacing-az;
           const u=(x*vz-z*vx)/det, v=(z*ux-x*uz)/det;
           if (u<0 || v<0 || u+v>1) continue;
-          heights[(j-ring.j0)*width+i-ring.i0] =
-            y0+scale.y*((1-u-v)*p.getY(a)+u*p.getY(b)+v*p.getY(c));
+          const slot=(j-ring.j0)*width+i-ring.i0;
+          if (paved) { hard[slot]=1; continue; }
+          const height=y0+scale.y*((1-u-v)*p.getY(a)+u*p.getY(b)+v*p.getY(c));
+          if (!(heights[slot]>=height)) heights[slot]=height;
         }
       }
     }

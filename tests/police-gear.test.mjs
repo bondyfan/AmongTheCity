@@ -53,6 +53,34 @@ test('patrol and meshless simulations need no extra resources', t => {
   }
 });
 
+test('Czech patrols share a silver estate wrap with clear arches, bonnet and tailgate', t => {
+  const { car } = patrol(t);
+  const other = patrol(t).car;
+  assert.equal(car.kind,'octaviaCombi');
+  assert.equal(car.color,0xb9bec4);
+  const wrap = car.mesh.getObjectByName('patrol-markings');
+  const second = other.mesh.getObjectByName('patrol-markings');
+  assert.ok(wrap.geometry === second.geometry && wrap.material === second.material);
+  assert.ok(wrap.material.alphaTest > 0 && !wrap.castShadow && wrap.receiveShadow);
+  assert.ok(car.mesh.userData.body.getObjectById(wrap.id));
+  const {position:p,uv,normal} = wrap.geometry.attributes;
+  assert.equal(uv.count,p.count);
+  const panels = new Set();
+  for (let i=0;i<p.count;i++) {
+    const x=p.getX(i), y=p.getY(i), z=p.getZ(i);
+    assert.ok(uv.getX(i)>=0 && uv.getX(i)<=1 && uv.getY(i)>=0 && uv.getY(i)<=1);
+    if (Math.abs(x)>.79) {
+      panels.add(x>0?'right':'left');
+      assert.ok(Math.hypot(Math.abs(z)-1.343,Math.max(0,y-.32)) > .345);
+    }
+    if (normal.getY(i)>.9 && z<-1 && Math.abs(x)<.4) panels.add('bonnet');
+    if (normal.getZ(i)>.9 && z>2.25) panels.add('tailgate');
+  }
+  assert.equal(panels.size,4);
+  setCarLod(car.mesh,true);
+  assert.ok(wrap.visible);
+});
+
 test('both armoured carriers replace even far and instanced parts, restore a patrol on release', t => {
   const { car, vehicles, traffic } = patrol(t);
   const root = car.mesh, original = [...root.children], { len, wid } = car;
@@ -150,22 +178,122 @@ test('pooled procedural officers keep the pistol when changing outfits', () => {
   for (const archetype of ['m30', 'f30']) checkUniform(makeCitizen({ role: 'police', archetype }));
 });
 
-test('real male and female police avatars keep their own skin and skeleton after reuse', async () => {
+async function policeAvatar(id) {
   const { GLTFLoader } = await import('../libs/GLTFLoader.js');
-  const { prepareAvatar, clearPeople } = await import('../js/characters/avatars.js');
+  const { prepareAvatar } = await import('../js/characters/avatars.js');
+  const bytes = readFileSync(new URL('../public/assets/people/avatars/'+id+'.glb', import.meta.url));
+  const { scene } = await new GLTFLoader().parseAsync(new Uint8Array(bytes).buffer, '');
+  const parts = [];
+  scene.traverse(mesh => {
+    if (!mesh.isSkinnedMesh || mesh.name.startsWith('far')) return;
+    parts.push({ mesh, name: mesh.name.startsWith('near_head') ? 'head' : 'body' });
+  });
+  return prepareAvatar({ scene, parts, id, sex:id[1], kind:'police', material:new THREE.MeshStandardMaterial() });
+}
+
+test('real male and female police avatars keep their own skin and skeleton after reuse', async () => {
+  const { clearPeople } = await import('../js/characters/avatars.js');
   const { makeHuman } = await import('../js/characters/human.js');
   for (const id of ['pm03','pf01']) {
-    const bytes = readFileSync(new URL('../public/assets/people/avatars/'+id+'.glb', import.meta.url));
-    const { scene } = await new GLTFLoader().parseAsync(new Uint8Array(bytes).buffer, '');
-    const parts = [];
-    scene.traverse(mesh => {
-      if (!mesh.isSkinnedMesh || mesh.name.startsWith('far')) return;
-      parts.push({ mesh, name: mesh.name.startsWith('near_head') ? 'head' : 'body' });
-    });
-    const avatar = prepareAvatar({ scene, parts, id, sex:id[1], material:new THREE.MeshStandardMaterial() });
+    const avatar = await policeAvatar(id);
     checkUniform(makeHuman(avatar, { role: 'police' }, { near:true }));
   }
   clearPeople();
+});
+
+test('patrol clothing follows the deployed rig, current texture and active light bar only', async t => {
+  const { clearPeople } = await import('../js/characters/avatars.js');
+  const { makeHuman } = await import('../js/characters/human.js');
+  const { fitPatrol } = await import('../js/police-surface.js');
+  const { LAMP_DIRECT_U } = await import('../js/lampmap.js');
+  const camera = new THREE.PerspectiveCamera();
+  const { car } = patrol(t);
+  car.siren = true;
+  for (const id of ['pm03','pm06','pm07','pf01']) {
+    const avatar = await policeAvatar(id);
+    const body = makeHuman(avatar, {role:'police'}, {near:true});
+    const kit = fitPatrol(body);
+    const mesh = body.parts.cluster, mat = mesh.material;
+    assert.ok(mat !== avatar.material && mesh.receiveShadow);
+    const cap = mesh.getObjectByName('patrol-cap');
+    const vest = mesh.getObjectByName('patrol-vest');
+    assert.ok(vest && vest.skeleton === mesh.skeleton && vest.material === mat);
+    assert.ok(vest.geometry.attributes.skinIndex.array.every((j,i)=>i%4 || j === avatar.rig.map.chest));
+    assert.equal(!!cap, id === 'pm06' || id === 'pm07');
+    if (cap) {
+      assert.ok(cap.skeleton === mesh.skeleton && cap.material === mat);
+      assert.ok(cap.geometry.attributes.skinIndex.array.every((j,i)=>i%4 || j === avatar.rig.map.head));
+    }
+    const shader = {...THREE.ShaderLib.standard, uniforms:{}};
+    mat.onBeforeCompile(shader);
+    assert.ok(shader.uniforms.tLampD === LAMP_DIRECT_U.tLampD);
+    assert.match(shader.fragmentShader, /atcLampDirect\(atcLampW,atcLampUp/);
+    assert.match(shader.fragmentShader, /gl_FragColor.a = 9\./);
+    assert.doesNotMatch(shader.fragmentShader, /edgeWrap/);
+    const bar = shader.uniforms.uBar.value;
+    const render = () => mat.onBeforeRender(null,null,camera);
+    avatar.material.map = new THREE.Texture();
+    kit.assign(car);
+    car._cop.st = 1;
+    render();
+    assert.ok(mat.map === avatar.material.map);
+    assert.equal(shader.uniforms.uRed.value,1);
+    const x = bar.x;
+    assert.equal(bar.w, 1);
+    car._cop.st = 2;
+    render();
+    assert.equal(shader.uniforms.uRed.value,0);
+    assert.notEqual(bar.x, x);
+    equipOfficer(body, 'tactical');
+    kit.assign(car);
+    if (cap) assert.equal(cap.visible,false);
+    assert.equal(vest.visible,false);
+    equipOfficer(body, 'patrol');
+    kit.assign(null);
+    render();
+    assert.equal(bar.w,0);
+    if (cap) assert.equal(cap.visible,true);
+    assert.equal(vest.visible,true);
+    assert.ok(mesh.material === mat);
+    kit.dispose();
+    assert.equal(vest.parent,null);
+    body.dispose();
+  }
+  clearPeople();
+});
+
+test('drawing a patrol leaves the seeded crew selection free of uniform allocations', async t => {
+  const { Officers } = await import('../js/policecops.js');
+  const { tierFor } = await import('../js/policetune.js');
+  const { setCatalog } = await import('../js/characters/cast.js');
+  const { clearPeople, setPeopleReady } = await import('../js/characters/avatars.js');
+  const officers = new Officers({ scene:new THREE.Scene() });
+  t.after(() => {
+    officers.dispose();
+    clearPeople();
+    setCatalog([]);
+  });
+  const models = [await policeAvatar('pm06'), await policeAvatar('pf01')];
+  setCatalog(models.map(({id,sex}) => ({id,sex,kind:'police'})));
+  setPeopleReady(true);
+  const unit = { car:{ x:0, y:0, z:0, heading:0 } };
+  // The replay seeds Math.random during deploy. Every extra three.js UUID
+  // there changes the subsequent reaction time and burst length.
+  assert.equal(officers.deploy(unit,2),2);
+  const crew = officers._rec.filter(r => !r.free).map(r => r.body);
+  for (const body of crew) {
+    assert.ok(body.avatar && body.parts.cluster.material === body.avatar.material);
+    assert.ok(!body.patrol);
+  }
+  officers.update(1/60,{ t:1/60, px:8, pz:0, onFoot:true, tier:tierFor(2) });
+  for (const body of crew) assert.ok(body.patrol && body.parts.cluster.material !== body.avatar.material);
+  officers.dropUnit(unit);
+  assert.equal(officers.deploy({...unit,kind:'army'},2),2);
+  for (const body of crew) {
+    const mesh = body.parts.cluster;
+    assert.ok(mesh.getObjectByName('officer-army'));
+    assert.ok(!mesh.getObjectByName('patrol-cap')?.visible);
+  }
 });
 
 test('bullets hit the actual armour above the former patrol roof, even at far LOD', async t => {
@@ -194,8 +322,12 @@ test('the patrol halo follows the lit lamp and stops with the siren', t => {
   traffic._tickSirens(.01);
   const halo = bar.glow;
   assert.ok(halo.visible && halo.material.depthTest && !halo.material.depthWrite);
+  assert.ok(halo.material.color.r > halo.material.color.b);
+  assert.ok(bar.l.material.emissive.r > bar.l.material.emissive.b);
   assert.equal(halo.position.x, bar.l.position.x);
   traffic._tickSirens(.25);
+  assert.ok(halo.material.color.b > halo.material.color.r);
+  assert.ok(bar.r.material.emissive.b > bar.r.material.emissive.r);
   assert.equal(halo.position.x, bar.r.position.x);
   traffic.setSiren(car, false);
   assert.equal(halo.visible, false);

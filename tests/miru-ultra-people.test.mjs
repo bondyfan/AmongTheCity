@@ -40,9 +40,9 @@ function joint(c,slot,skin=c.parts.cluster.skeleton) {
     .applyMatrix4(new THREE.Matrix4().fromArray(skin.boneMatrices,index*16));
 }
 
-function setup(head, worn) {
+function setup(head, worn, body=man) {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
-  const local = makeHuman(man,{uid:'local',worn},{near:true,calm:true,head});
+  const local = makeHuman(body,{uid:'local',worn},{near:true,calm:true,head});
   const peds = [-1670569263,1970320319].map((pid,i)=>{
     const cit=makeHuman(woman,{prop:i ? null : 'phone'},{near:true,calm:true,seed:.3+i*.2});
     cit.group.position.x=i*2;
@@ -73,6 +73,36 @@ function setup(head, worn) {
   }
   return { local, peds, cast, ctx, layer, draw, close() { layer.dispose(); for(const c of cast) c.dispose(); } };
 }
+
+test('m01 keeps a single layer of detail close to the hairline during a run',t=>{
+  const f=setup(null,0,custom);
+  t.after(()=>f.close());
+  const c=f.local, mesh=c.parts.cluster;
+  c.walk(1,1,0,1.4);
+  c.pose();
+  f.draw();
+  const locks=mesh.getObjectByName('Prameny vlasů');
+  const shader={vertexShader:THREE.ShaderChunk.meshphysical_vert,fragmentShader:THREE.ShaderChunk.meshphysical_frag,uniforms:{}};
+  mesh.material.onBeforeCompile(shader);
+  assert.match(shader.fragmentShader,/if \(seamCut\.z .*vSeamBind\.w .*\) discard/);
+  // The head includes the solid haircut, without the separate flyaway cards.
+  const {index,attributes}=custom.geometry, [first,count]=custom.ranges.head;
+  const bounds=new THREE.Box3(), point=new THREE.Vector3();
+  for (let i=first;i<first+count;i++) {
+    bounds.expandByPoint(point.fromBufferAttribute(attributes.position,index.getX(i)));
+  }
+  locks.geometry.computeBoundingBox();
+  assert.ok(bounds.expandByScalar(.009).containsBox(locks.geometry.boundingBox));
+  for (const [distance,visible] of [[2,true],[22,false],[2,true]]) {
+    f.ctx.camera.position.x=distance;
+    f.draw();
+    assert.equal(locks.visible,visible);
+    assert.equal(shader.uniforms.seamCut.value.z,Number(visible));
+  }
+  f.layer.dispose();
+  assert.equal(locks.parent,null);
+  assert.equal(mesh.geometry,custom.geometry);
+});
 
 test('standing pose keeps the original clip, sockets and planted feet and bends both elbows',t=>{
   const f=setup();

@@ -1,3 +1,4 @@
+import { entryMaterials } from './panel-entry-materials.js';
 import { localLight } from './roomlight.js';
 import { shapes, surface } from './panel-surfaces.js';
 // Fixed draw-call cost for the floor being visited. Labels are packed onto
@@ -12,7 +13,7 @@ const glass = new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.22, 
 const m = new THREE.Matrix4(),
   tilt = new THREE.Matrix4(),
   c = new THREE.Color();
-const mat = { paint, white, glass, round: paint, leaf: paint };
+const mat = { ...entryMaterials, paint, white, glass, round: paint, leaf: paint };
 let surfaces;
 function finishes() {
   if (surfaces || typeof document === 'undefined') return surfaces ?? {};
@@ -93,7 +94,7 @@ export class Batch {
           mesh.removeFromParent();
           mesh.dispose();
         }
-        mesh = this.meshes[key] = new THREE.InstancedMesh(shapes[key] ?? cube, mat[key] ?? finishes()[key] ?? surface(key) ?? paint, arr.length + 8);
+        mesh = this.meshes[key] = new THREE.InstancedMesh(key === 'entryPull' ? shapes.round : shapes[key] ?? cube, mat[key] ?? finishes()[key] ?? surface(key) ?? paint, arr.length + 8);
         localLight(mesh.material);
         this.parent.add(mesh);
       }

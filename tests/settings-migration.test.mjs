@@ -111,3 +111,28 @@ test('low and old custom saves keep economy streaming while the other presets pr
     assert.equal(s.interiors, interiors, preset);
   }
 });
+
+test('detail distance presets leave both expensive steps opt-in', async () => {
+  for (const [preset, trees, street] of [['low',28,210], ['medium',54,270], ['high',96,385], ['ultra',96,385]]) {
+    const s = await loadWith({ preset, treeDetailR: 220, streetDetailR: 600 });
+    assert.equal(s.treeDetailR, trees);
+    assert.equal(s.streetDetailR, street);
+  }
+});
+
+test('custom detail distances restore independently and old saves keep the proper base', async () => {
+  const blob = { preset: 'custom', customBase: 'ultra', buildingR: 80, viewChunks: 3, v: 2 };
+  const max = await loadWith({ ...blob, treeDetailR: 220, streetDetailR: 600 });
+  assert.deepEqual([max.treeDetailR, max.streetDetailR, max.buildingR, max.viewChunks], [220,600,80,3]);
+  const invalid = await loadWith({ ...blob, treeDetailR: 50000, streetDetailR: '600' });
+  assert.deepEqual([invalid.treeDetailR, invalid.streetDetailR], [28,385]);
+
+  const old = await loadWith({ preset: 'high' });
+  delete old.streetDetails;
+  delete old.treeDetailR;
+  delete old.streetDetailR;
+  const migrated = await loadWith({ ...old, preset: 'custom' });
+  assert.equal(migrated.customBase, 'high');
+  assert.equal(migrated.streetDetails, true);
+  assert.deepEqual([migrated.treeDetailR, migrated.streetDetailR], [96,385]);
+});

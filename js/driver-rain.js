@@ -189,6 +189,7 @@ export function windscreen(spec, driverX=-spec.seatX) {
   const u={...COVER,...U,...glazingLights, base:{value:scrY},
     pane:{value:new THREE.Vector3(height,foot,pillarX)},
     dash:{value:new THREE.Vector4(driverX,scrY-beltY,dashZ-cowlZ,iwF)},
+    goldGlass:{value:kind==='roadster'},
     electric:{value:+(kind==='tesla'||kind==='roadster')},
     normalIn:{value:new THREE.Vector3(0,-dz/height,dy/height)},
     sunlight:{value:new THREE.Vector3()},direct:{value:0},

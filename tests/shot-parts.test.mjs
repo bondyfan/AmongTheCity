@@ -44,6 +44,7 @@ function wheel(c,i,offset=.86) {
 // Points inside actual lenses, including a continuous tail strip and a
 // tractor's separate trailer. A bounding box cannot pass these tests.
 const lenses = {
+  picasso:[.66,.649,.718,.883],
   golf4:[.633,.622,.645,.832],
   miniHatch:[.56,.618,.61,.702], compactSUV:[.59,.78,.62,.91], short4x4:[.554,.81,.61,.46],
   octavia:[.709,.692,.67,.93], octaviaCombi:[.709,.692,.68,.90],

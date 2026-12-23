@@ -35,6 +35,16 @@ export const WRAP_GLSL = `
 // the surface. The two materials meet at verges, so sample the exact same
 // snow in world metres. The rotated 3 m repeat wraps by (960,1280) tiles.
 export const SNOW_GLSL = /* glsl */ `
+  // Use one field across the edge of a dirt track and the aerial terrain.
+  // The cut end of a path must not become a separate patch of fresh snow.
+  float atcSnowGrit(vec2 field) {
+    return dot(field, vec2(.82, .18));
+  }
+  float atcSnowDepth(float grit) {
+    return smoothstep(.0, .56 + .48 * (1. - grit), uWeather.x);
+  }
+  const float atcLooseCover = .97;
+
   vec3 atcPowder(vec2 p, vec4 bank, vec4 ripple, out vec2 slope) {
     const mat2 turn = mat2(.6, .8, -.8, .6);
     const vec2 zero = vec2(128. / 255.);

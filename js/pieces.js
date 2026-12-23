@@ -956,7 +956,7 @@ function prop(out, plan, room, fy, name, uf, vf, yawQ, seed, scale) {
   // thick) shimmered against it across a whole deck.
   push(out, _w.x, fy + base + PROP_LIFT + (h * s) / 2, _w.z,
     (swap ? d : w) * s / 2, (h * s) / 2, (swap ? w : d) * s / 2,
-    plan.fr.yaw, col, 'prop', true, 0.86, 1.1);
+    plan.fr.yaw, col, 'prop', true, 0.86, 1.1).propType = name;
 }
 
 // a desk with a workstation on it — the single most "somebody works here" object

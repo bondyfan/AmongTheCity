@@ -66,7 +66,11 @@ export function coverPlan(car, r, px, pz, blocked) {
   // offset and the last fraction of a step before the feet settle.
   const margin = .38*Math.hypot(1,slope);
   const out = Math.min(1,Math.max(.5,margin+(far+depth)*slope));
-  let over = side && !car.armourModel && !!car.mesh?.userData?.traceCar && !r.useEdge;
+  // The estate's D-pillar and tailgate are still at head height here.
+  // The rear partner needs the corner route from the first peek, before
+  // the shot-time trace would discover the obstruction.
+  const tallRear = edge < 0 && car.kind === 'octaviaCombi';
+  let over = side && !tallRear && !car.armourModel && !!car.mesh?.userData?.traceCar && !r.useEdge;
   let peek = over ? point(width-.14,far) : null;
   if (!peek || blocked(peek.x,peek.z)) {
     over = false;
@@ -93,7 +97,9 @@ export function coverPose(b, r) {
   // supporting foot and lift alternate feet during short lateral steps.
   const k = r.duck, stride = r.speed > .1 ? Math.sin(r.walkT*4) : 0;
   const upper = -p.kneeL.position.y, lower = -p.footL.position.y;
-  const drop = k*(upper+lower)*.55;
+  // Tuck the crown below the side glass at full cover. Keep the shallow
+  // firing stance unchanged so the muzzle still clears the bonnet.
+  const drop = k*(upper+lower)*(.55+.105*Math.max(0, (k-.5)*2));
   p.body.position.y = -drop;
   for (const side of ['L','R']) {
     const step = (side === 'L' ? 1 : -1)*stride;
@@ -107,7 +113,7 @@ export function coverPose(b, r) {
     foot.rotation.x = bend-thigh;
   }
   p.torso.rotation.x -= .46*k;
-  p.head.rotation.x += .37*k;
+  p.head.rotation.x += .43*k;
   p.torso.rotation.z -= r.lean;
   p.head.rotation.z += r.lean*.6;
 }

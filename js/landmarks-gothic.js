@@ -2,12 +2,11 @@
 // WORKER SAFE. The Old Town of Prague is a town of Gothic towers: the Town
 // Hall, the two spires of Týn, the Powder Tower and the two bridge towers all
 // end the same way, a steep dark slate helmet over a gallery, with a little
-// needle turret at every corner of it. Here are that helmet, the statues the
-// bridge and the orloj are crowded with (a figure in the round and one in
-// relief), and the dials of the orloj.
+// needle turret at every corner of it. Here are that helmet, and figures both in
+// relief and in the round. Prague’s two dials live in orloj-dials.js.
 
 import { K } from './landmarkskit.js';
-import { circle, rect, GOLD } from './landmarks-parts.js';
+import { GOLD } from './landmarks-parts.js';
 import { TYN_SLATE, tynHelmet, tynNeedle } from './landmarks-tyn-spires.js';
 
 export const SLATE = 0x3a3d43, SLATE_DK = 0x2c2f34, SANDSTONE = 0xa29379, SANDSTONE_DK = 0x7d715f,
@@ -114,73 +113,4 @@ export function figure(kit, x, z, y, h, hex = 0x4a443b, kind = K.stone, phase = 
   kit.lathe(x, z, [[0.36 * s, y], [0.34 * s, y + 0.25 * s], [0.25 * s, y + 0.95 * s], [0.27 * s, y + 1.3 * s],
     [0.24 * s, y + 1.44 * s], [0.1 * s, y + 1.52 * s]], 6, phase);
   kit.lathe(x, z, [[0, y + 1.5 * s], [0.12 * s, y + 1.56 * s], [0.13 * s, y + 1.68 * s], [0.08 * s, y + 1.78 * s], [0, y + 1.8 * s]], 6, phase);
-}
-
-/** An annulus in a facade plane, as `n` quads (slab outlines cannot have holes). */
-export function ringSlab(S, uc, yc, r0, r1, v0, v1, n = 16, phase = 0) {
-  for (let i = 0; i < n; i++) {
-    const a = phase + i * 2 * Math.PI / n, b = phase + (i + 1) * 2 * Math.PI / n;
-    S.slab([[uc + Math.cos(a) * r0, yc + Math.sin(a) * r0], [uc + Math.cos(a) * r1, yc + Math.sin(a) * r1],
-      [uc + Math.cos(b) * r1, yc + Math.sin(b) * r1], [uc + Math.cos(b) * r0, yc + Math.sin(b) * r0]], v0, v1);
-  }
-}
-
-/**
- * The astronomical dial of the orloj, in a frame S whose origin lies in the
- * wall it hangs on and whose front is the wall's: the blue of the day sky
- * over the black of the night below the horizon, the red-brown of dawn and
- * dusk, the gilt ring of the 24 Old Bohemian hours round it, the zodiac ring
- * set off centre, and the hands with the sun and the moon on them.
- */
-export function astroDial(kit, S, uc, y, r) {
-  kit.set(GOLD, K.metal); S.slab(circle(uc, y, r, 24), 0, 0.1);
-  kit.set(0x1c2333, K.metal); S.slab(circle(uc, y, r * 0.9, 24), 0.1, 0.13);
-  // the 24 gilt hours on the black outer band
-  kit.set(GOLD, K.metal);
-  for (let i = 0; i < 24; i++) {
-    const a = i * Math.PI / 12, c = Math.cos(a), s = Math.sin(a), w = r * 0.025;
-    const p0 = r * 0.8, p1 = r * 0.88;
-    S.slab([[uc + c * p0 - s * w, y + s * p0 + c * w], [uc + c * p1 - s * w, y + s * p1 + c * w],
-      [uc + c * p1 + s * w, y + s * p1 - c * w], [uc + c * p0 + s * w, y + s * p0 - c * w]], 0.13, 0.16);
-  }
-  // the sky: blue above, dawn and dusk, and the black earth under the horizon
-  kit.set(0x3a6fa6, K.metal); S.slab(circle(uc, y, r * 0.78, 24), 0.13, 0.16);
-  const seg = (y0, y1, hex) => {
-    // the part of the inner disc between two heights, as one outline
-    const R = r * 0.78, pts = [];
-    const a0 = Math.asin(Math.max(-1, Math.min(1, (y0) / R))), a1 = Math.asin(Math.max(-1, Math.min(1, (y1) / R)));
-    for (let i = 0; i <= 8; i++) { const a = a0 + (a1 - a0) * i / 8; pts.push([uc + Math.cos(a) * R, y + Math.sin(a) * R]); }
-    for (let i = 0; i <= 8; i++) { const a = a1 + (a0 - a1) * i / 8; pts.push([uc - Math.cos(a) * R, y + Math.sin(a) * R]); }
-    kit.set(hex, K.metal); S.slab(pts, 0.16, 0.18);
-  };
-  seg(-r * 0.78, -r * 0.3, 0x18120f);
-  seg(-r * 0.3, -r * 0.18, 0x8a3f22);
-  // the zodiac ring, off centre toward the top
-  kit.set(GOLD, K.metal);
-  ringSlab(S, uc, y + r * 0.2, r * 0.46, r * 0.54, 0.18, 0.22, 18);
-  // the hands: the hand with the sun, and the moon
-  S.slab([[uc - r * 0.03, y], [uc + r * 0.03, y], [uc + r * 0.02, y + r * 0.8], [uc - r * 0.02, y + r * 0.8]], 0.22, 0.25);
-  S.slab(circle(uc + r * 0.0, y + r * 0.5, r * 0.09, 10), 0.25, 0.28);
-  kit.set(0xb9bcc0, K.metal);
-  S.slab([[uc, y - r * 0.02], [uc + r * 0.6, y - r * 0.38], [uc + r * 0.58, y - r * 0.42], [uc - r * 0.02, y + r * 0.02]], 0.22, 0.24);
-  S.slab(circle(uc + r * 0.43, y - r * 0.27, r * 0.07, 8), 0.24, 0.27);
-  kit.set(GOLD, K.metal); S.slab(circle(uc, y, r * 0.06, 8), 0.25, 0.3);
-}
-
-/** The calendar dial under it: gilt rim, twelve painted medallions of the months, the town's arms. */
-export function calendarDial(kit, S, uc, y, r) {
-  kit.set(GOLD, K.metal); S.slab(circle(uc, y, r, 24), 0, 0.1);
-  kit.set(0x2a4f7a, K.metal); S.slab(circle(uc, y, r * 0.93, 24), 0.1, 0.13);
-  kit.set(0xd8cdb2, K.metal);
-  for (let i = 0; i < 12; i++) {
-    const a = i * Math.PI / 6 + Math.PI / 12;
-    S.slab(circle(uc + Math.cos(a) * r * 0.72, y + Math.sin(a) * r * 0.72, r * 0.17, 8), 0.13, 0.16);
-  }
-  kit.set(GOLD, K.metal); ringSlab(S, uc, y, r * 0.44, r * 0.5, 0.13, 0.16, 16);
-  kit.set(0x9c2a26, K.metal); S.slab(circle(uc, y, r * 0.4, 16), 0.13, 0.16);
-  kit.set(GOLD, K.metal);
-  S.slab([[uc - r * 0.2, y - r * 0.18], [uc + r * 0.2, y - r * 0.18], [uc + r * 0.2, y + r * 0.08], [uc + r * 0.12, y + r * 0.08],
-    [uc + r * 0.12, y + r * 0.2], [uc + r * 0.04, y + r * 0.2], [uc + r * 0.04, y + r * 0.08], [uc - r * 0.04, y + r * 0.08],
-    [uc - r * 0.04, y + r * 0.2], [uc - r * 0.12, y + r * 0.2], [uc - r * 0.12, y + r * 0.08], [uc - r * 0.2, y + r * 0.08]], 0.16, 0.19);
-  S.slab(rect(uc - r * 0.03, y + r * 0.04, uc + r * 0.03, y + r * 0.72), 0.16, 0.19);
 }

@@ -59,9 +59,35 @@ function locks(tint) {
   return { roots, strand, finish };
 }
 
-function swept(long) {
-  const { roots, strand, finish } = locks(long ? 0x352319 : 0x432d24);
-  roots(long ? .132 : .114);
+// m01 has a textured, solid haircut. Follow its wider temples and flatter
+// hairline, with the ends of each lock tucked back into that surface.
+function shortSweep() {
+  const { strand, finish } = locks(0x302019);
+  for (let i=0;i<420;i++) {
+    const row = Math.floor(i/70), phase = i*3.47;
+    const latitude = (i%70-34.5+.46*Math.sin(i*1.93))*.036;
+    const start = -.77+row*.43+.08*Math.sin(phase);
+    strand(t=>{
+      const arc = Math.sin(Math.PI*t);
+      const a = start + t*(.84+.09*Math.cos(phase));
+      const sweep = .12*Math.cos(a+.48)+.026*Math.sin(phase+4*t);
+      const u = Math.sin(latitude+sweep*arc);
+      const side = Math.min(1,1.8*u*u);
+      const front = Math.max(0,(.16-a)/.94);
+      const back = Math.max(0,a-1.3);
+      const temple = Math.max(0,Math.abs(u)-.74)*(.10+.28*front);
+      const surface = 1.02+.063*side-(.054+.12*side)*front*front+.083*(1-side)*back*back-temple;
+      const r = surface-.032+arc*(.055+.013*Math.cos(phase));
+      const span = Math.sqrt(1-u*u)*r;
+      return [93*u*r,1698+116*span*Math.cos(a),-20+126*span*Math.sin(a)];
+    },1.04+.43*Math.sin(phase),.92+.32*Math.cos(i*2.35));
+  }
+  return finish();
+}
+
+function swept() {
+  const { roots, strand, finish } = locks(0x432d24);
+  roots(.114);
   for (let i=0;i<420;i++) {
     const row = Math.floor(i/60);
     const u = (i%60-29.5+.47*Math.sin(i*1.93))/30;
@@ -73,7 +99,7 @@ function swept(long) {
       const r = root + f*(.173+.035*Math.cos(phase+4*t)) + t*.051;
       const x = 82*u*r + f*(3*Math.cos(phase+5*t)+8*Math.cos(a)+Math.max(0,-a)*18);
       const y = 1698 + spread*115*r*Math.cos(a) + 2*Math.sin(phase+7*t);
-      const z = -24 + spread*(long ? 132 : 114)*r*Math.sin(a);
+      const z = -24 + spread*114*r*Math.sin(a);
       return [x,y,z];
     },(i%3 ? 2.29 : 1.16)+.78*Math.sin(phase),.94+.45*Math.cos(i*2.35));
   }
@@ -113,8 +139,8 @@ function tied(knot) {
 
 export function hairpiece(mesh, id, knot) {
   if (id!=='m08' && id!=='m01' && id!=='f02') return;
-  const geometry = id==='f02' ? tied(knot) : swept(id==='m01');
-  const material = new MeshStandardMaterial({ vertexColors:true, roughness:.74, envMapIntensity:.35 });
+  const geometry = id==='f02' ? tied(knot) : id==='m01' ? shortSweep() : swept();
+  const material = new MeshStandardMaterial({ vertexColors:true, roughness:id==='m01' ? .9 : .74, envMapIntensity:.35 });
   const piece = mount(mesh,geometry,material,'Prameny vlasů');
   piece.accessory.castShadow = mesh.castShadow;
   piece.accessory.receiveShadow = true;

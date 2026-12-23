@@ -13,7 +13,9 @@ export function makeDriverView() {
   let car, turn = 0, lean = 0, surge = 0, offset = 0;
   const result = {};
   return function headPose(c, dt, drag, auto) {
-    if (c?.mesh?.userData.cabin && !loading) {
+    const cabin = c?.mesh?.userData.cabin;
+    cabin?.userData.seals?.update();
+    if (cabin && !loading) {
       loading = import('./driver-optics.js').then(m => { optics = m; }).catch(err => {
         console.warn('Driver optics unavailable', err);
       });

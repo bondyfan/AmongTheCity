@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { doorContact, shopping } from './contact.js';
 import { makeGun, animateGun } from '../handguns.js';
 import { linkArm, pose } from './arms.js';
+import { makeViewPistol } from './pistol.js';
 
 const { smoothstep, clamp, lerp } = THREE.MathUtils;
 const ray = new THREE.Vector3(),
@@ -83,25 +84,37 @@ function armed(arms, state, weapon, model, interiors, camera) {
     zoom = weapon.zoom * (1 - dip);
   const draw = weapon.draw / 0.24,
     recoil = Math.min(1, weapon.kick * 34);
-  const sway = state.walk * (1 - zoom * 0.86);
-  const depth = long ? 0.32 : 0.461;
-  const sight = model.sight;
+  const settle = long ? 1 : 1 - .81 * zoom;
+  const sway = state.walk * (1 - zoom * (long ? .86 : .94));
+  const depth = long ? .32 : lerp(.456, .535, zoom);
+  // Extend both wrists into the sight line. Leave the centre of the
+  // reticle just clear of the post, even at the top of a walking step.
+  const sight = model.sight + (long ? 0 : .0032 * zoom);
   root.position.set(
-    (0.119 + Number(long) * 0.024) * (1 - zoom) + state.stride * sway * 0.018,
+    (long ? .143 : .129 + state.sway * .35) * (1 - zoom) + state.stride * sway * .018,
     -sight -
       (long ? 0.011 : 0.07) * (1 - zoom) +
-      state.breath +
+      state.breath * settle +
       sway * 0.011 * Math.cos(state.phase * 2) -
       draw * 0.18,
     -depth + dip * 0.085 + draw * 0.1 + recoil * 0.036,
   );
   root.rotation.set(recoil * 0.125 - 0.5 * draw + dip * 0.26, 0.094 * (1 - zoom) + dip * 0.35, dip * 0.67, 'YXZ');
+  if (!long) {
+    root.rotation.x -= .08 * (1 - zoom);
+    root.rotation.z -= .085 * (1 - zoom) + .018 * recoil;
+  }
   tip.copy(model.tip.position).applyQuaternion(root.quaternion).add(root.position);
   const space = clearance(interiors, camera, tip, 0.05);
   state.room = Math.min(space, (state.room ?? 1) + state.dt * 4);
   // Fold the weapon down close to cover. Keep the receiver, both
   // hands and the magazine in a single frame throughout this motion.
   const low = 1 - state.room;
+  // Bloom is raised only by a real shot and decays on the simulation clock.
+  // Keep the target in focus through recoil, including fire from the hip.
+  const shot = smoothstep(weapon.bloom, .04, .26) * (1 - dip);
+  state.pistolFocus = long ? 0 : lerp(.42 * smoothstep(zoom, .25, 1), 1, shot)
+    * (1 - draw) * smoothstep(state.room, .8, 1);
   root.rotation.x -= low * 1.72;
   root.position.z += low * (depth - 0.16);
   root.position.y -= low * 0.095;
@@ -115,12 +128,12 @@ function armed(arms, state, weapon, model, interiors, camera) {
   for (const arm of arms) {
     const { side, hand } = arm;
     if (side > 0) {
-      hand.position.set(0.004, -0.016, 0.002);
-      hand.rotation.set(-0.19, 0, 0);
+      hand.position.set(long ? .004 : .002, long ? -.016 : -.013, .002);
+      hand.rotation.set(long ? -.19 : -.26, 0, long ? 0 : .125);
       pose(arm, 0, 0, 0, 1);
     } else {
       const hold = smoothstep(k, 0, 0.15) * (1 - smoothstep(k, 0.59, 0.78));
-      hand.position.set(long ? -0.012 : -0.017, long ? 0.012 : -0.032, long ? -model.grip+(weapon.gun.pump ? moving.position.z : 0) : -0.039);
+      hand.position.set(long ? -.012 : -.011, long ? .012 : -.024, long ? -model.grip+(weapon.gun.pump ? moving.position.z : 0) : -.026);
       offset.set(-0.018, magazine.position.y - (long ? 0.09 : 0.075), model.magZ ?? 0.015);
       hand.position.lerp(offset, hold);
       offset.set(-0.023, long ? 0.085 : 0.067, moving.position.z - 0.015);
@@ -137,6 +150,7 @@ function armed(arms, state, weapon, model, interiors, camera) {
 }
 
 export class Indoor {
+  pistolFocus = 0;
   constructor() {
     this.models = [];
     this.run = this.walk = this.guard = this.block = this.sway = this.lift = 0;
@@ -163,6 +177,7 @@ export class Indoor {
     this.yaw = undefined;
   }
   hideWeapon() {
+    this.pistolFocus = 0;
     this.model?.root.removeFromParent();
     this.model = null;
   }
@@ -184,7 +199,7 @@ export class Indoor {
     this.guard += (Number(combat.stance) - this.guard) * (1 - Math.exp(-dt * (combat.stance ? 21 : 8)));
     this.block += (Number(combat._blocking) - this.block) * (1 - Math.exp(-dt * 19));
     if (weapon.gun) {
-      const model = (this.models[weapon.slot] ??= makeGun(weapon.gun));
+      const model = (this.models[weapon.slot] ??= weapon.gun.key === 2 ? makeViewPistol(weapon.gun) : makeGun(weapon.gun));
       if (this.model !== model) {
         this.hideWeapon();
         this.model = model;

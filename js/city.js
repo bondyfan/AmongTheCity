@@ -1,5 +1,6 @@
 import { airPavement, beyondThreshold } from './airfield-paving.js';
 import { streetDetail } from './street-detail.js';
+import { roadDemand, roadReady } from './road-demand.js';
 import { forecourtY } from './liege/tchantches.js';
 import { region } from './regions.js';
 // ---- CityWorld: streams the city in around the player, answers collision ----
@@ -723,7 +724,7 @@ export class CityWorld {
       const dt2 = Math.max(1e-3, dt);
       const jx = focus.x - (this._lfx ?? focus.x), jz = focus.z - (this._lfz ?? focus.z);
       this._lfx = focus.x; this._lfz = focus.z;
-      if (Math.hypot(jx, jz) > 400) { this._fvx = 0; this._fvz = 0; }
+      if (Math.hypot(jx, jz) > 400) { this._fvx = 0; this._fvz = 0; this._tileT = 0; }
       else {
         const vx = jx / dt2, vz = jz / dt2;
         this._fvx = (this._fvx ?? 0) + (vx - (this._fvx ?? 0)) * 0.12;
@@ -783,10 +784,6 @@ export class CityWorld {
         lead + (this.viewChunks + this.shellChunks) * CHUNK);
       this.canopy.ensure(ax, az, rasterReach);
       this.ground.ensure(ax, az, rasterReach);
-      // The far-ribbon sweep is DUE, not run: it builds whole chunks, and
-      // running it here spent unbudgeted milliseconds before the ring scan had
-      // been offered its first one. It runs below, on what the ring scan left.
-      this._ribbonDue = true;
     } else if (this._bake) this._bakeStep();
     else if (this._warm) this._warmRoads(this._warm.key, this._warm.tx, this._warm.tz);
     // BOOT DOES NOT WAIT A SECOND BETWEEN BAKES. Unbudgeted (boot, tests) a
@@ -822,6 +819,7 @@ export class CityWorld {
     // Rebuilt from scratch every frame — see the constructor for why the ORDER
     // has to be recomputed against the current focus rather than remembered.
     const fill = this.queue, up = this.queueUp;
+    const hold = this._streamHold;
     fill.length = 0; up.length = 0;
     for (let r = 0; r <= outer; r++) {
       for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) {
@@ -842,10 +840,18 @@ export class CityWorld {
         // out of band — an arriving tile, a conform — marked it stale.
         const px = this.mats.ortho?.tierOf?.(fx + dx, fz + dz);
         if (this._stale.has(key)
-          || LOD_RANK[this._lodAt(r)] > LOD_RANK[this._detail.get(key)]
+          || LOD_RANK[this._wantedLod(key, r)] > LOD_RANK[this._detail.get(key)]
           || (px !== undefined && this._px.get(key) !== undefined && px > this._px.get(key)))
           up.push(key);
       }
+    }
+    // A held route can extend beyond today's window. Use the same workers,
+    // replacement rules and frame budget for its additional cells.
+    if (hold) for (const [key, { cx, cz, lod }] of hold.cells) {
+      if (Math.max(Math.abs(cx - fx), Math.abs(cz - fz)) <= outer || this._inflight.has(key)) continue;
+      if (!this.built.has(key)) fill.push(key);
+      else if (this._stale.has(key) || LOD_RANK[lod] > LOD_RANK[this._detail.get(key)]
+        || this.mats.ortho?.tierOf?.(cx, cz) > this._px.get(key)) up.push(key);
     }
     // Build until the BUDGET is spent, not until a COUNT is reached. A count is
     // a lie about cost: a rural ground-only cell is a single textured quad and
@@ -911,7 +917,7 @@ export class CityWorld {
       // a hole in the ground beats a wait, but everything already standing
       // (in-place rebuilds included) can wait its turn
       if (coolOff && !(ring <= 2 && covering)) break;
-      const lod = covering && cheapFill ? 'ground' : this._lodAt(ring);
+      const lod = covering && cheapFill ? 'ground' : this._wantedLod(key, ring);
       // …and if nothing could take it, stop: the rest of this frame's
       // iterations would keep re-offering the same key to the same full pool
       if (!this._startBuild(key, cx, cz, lod, budget, fx, fz, outer)) break;
@@ -919,11 +925,18 @@ export class CityWorld {
     // Whatever the ring scan LEFT of the budget, and only that: a ribbon build
     // is a whole chunk of carriageways (measured 5.8 ms in the centre) and two
     // of them ran ahead of the ring scan every second, unbudgeted.
-    if (this._ribbonDue && performance.now() < budget) this._sweepFarRibbons(focus, budget);
+    const plan = this._roadPlan;
+    if (!plan || plan.x !== Math.floor(focus.x / CHUNK) || plan.z !== Math.floor(focus.z / CHUNK)
+        || plan.r !== this.viewChunks || plan.hold !== hold) {
+      this._roadPlan = roadDemand(this, focus);
+      this._ribbonDue = true;
+    }
+    if (this._ribbonDue && performance.now() < budget) this._sweepFarRibbons(focus, budget, this._roadPlan);
     // drop cells far behind us (hysteresis +2 so the edge doesn't flicker)
     for (const [key, group] of this.built) {
       const [cx, cz] = key.split(',').map(Number);
-      if (Math.max(Math.abs(cx - fx), Math.abs(cz - fz)) > outer + 2) {
+      if (Math.max(Math.abs(cx - fx), Math.abs(cz - fz)) > outer + 2 && !hold?.cells.has(key)) {
+        if (this._roadPlan.needed.has(key) && this._detail.get(key) === 'full') this._ribbonDue = true;
         if (group) {
           this.scene.remove(group);
           shed(group);
@@ -969,6 +982,7 @@ export class CityWorld {
   // is gathered again (the levels already worked out are cached on the ways,
   // the second walk only pays for the new ones).
   _dataLanded(t) {
+    this._roadPlan = null;
     if (this._bake && !this._bake.st.applied) this._bake = null;
     this._vergeWarm = null;
     if (t?.roads?.length) this._warm = null;
@@ -1307,7 +1321,7 @@ export class CityWorld {
   _finalizeBuild(inf, group, fx, fz, outer, canopyMissed, groundMissed) {
     const { key, cx, cz, lod } = inf;
     const ring = Math.max(Math.abs(cx - fx), Math.abs(cz - fz));
-    if (ring > outer) {                          // drifted out while building
+    if (ring > outer && !this._streamHold?.cells.has(key)) { // drifted out while building
       shed(group);
       // a data tile landed mid-build: the OLD group may still sit in `built`
       // (eviction hysteresis is outer+2), drawn from pre-tile data — hand it
@@ -1333,6 +1347,8 @@ export class CityWorld {
     // them are lying in the road.
     this._registerPoles(key, group);
     this._registerTrees(key, group, inf.checkTreeRoads);
+    if (lod !== 'full' && this._detail.get(key) === 'full' && this._roadPlan?.needed.has(key))
+      this._ribbonDue = true;
     this._detail.set(key, lod);
     // …and whatever made it stale has now been answered. Anything that marks
     // it again below re-adds it, which is the ONLY way back into the set.
@@ -1344,8 +1360,9 @@ export class CityWorld {
       if (far) {
         this.scene.remove(far);
         shed(far);
-        this._farRibbons.delete(key);
       }
+      this._farRibbons?.delete(key);
+      this._dirtyRibbons?.delete(key);
     }
     // the photo tier the ground mesh was ACTUALLY built with — captured at
     // the fetch slice, because tierOf moves with the focus and finalize can
@@ -1428,51 +1445,50 @@ export class CityWorld {
     // supertiles re-queue built chunks for sharper textures indefinitely,
     // and waiting for that silence held the overlay at 99 % for minutes
     const { built, total } = this.bootProgress(pos);
-    return built >= total && this.ready(pos);
+    if (built < total || !this.ready(pos)) return false;
+    if (!this.city.chunkIndex) return true;
+    const plan = this._roadPlan;
+    if (!plan || plan.x !== Math.floor(pos.x / CHUNK) || plan.z !== Math.floor(pos.z / CHUNK)
+        || plan.r !== this.viewChunks || plan.hold !== this._streamHold) return false;
+    for (const key of plan.needed.keys()) if (!roadReady(this, key)) return false;
+    // A built shell has no carriageways. In-place rebuilds can also still
+    // be displaying the old group that predates a tile or a terrain bake.
+    for (let dx = -plan.r; dx <= plan.r; dx++) for (let dz = -plan.r; dz <= plan.r; dz++) {
+      const key = (plan.x + dx) + ',' + (plan.z + dz);
+      if (this._detail.get(key) !== 'full' || this._stale.has(key)) return false;
+    }
+    return true;
   }
 
   // ---- far ribbons: the road you are ON must exist, wherever its home is --
   // A way draws WHOLE from the chunk of its first vertex, and a 3 km rural
-  // road's home is routinely a kilometre past the streaming ring — so the
-  // carriageway under the car simply was not built until you drove most of
-  // the way along it. Once a second this sweep looks at every view-ring cell,
-  // finds linear features whose home cell is neither built nor already
-  // overlaid, and builds that home at the 'roads' tier: ribbons only, a few
-  // milliseconds each. The overlay retires when the real cell reaches full
-  // detail (which draws the same ribbons) or when nothing in view needs it.
-  //
-  // IT MAY NOT OUTRUN THE RING SCAN, and it used to in both directions. It ran
-  // before the frame's build budget was even opened, so its chunk builds were
-  // pure overhead on top of it; and being cheap, it was the only thing that
-  // kept pace with a jet — which is precisely why the report was "road ribbons
-  // hanging over nothing". So: it spends what the ring scan LEFT, and it does
-  // not build at all while a single cell in the window is still empty. The
-  // retirement half always runs — dropping what nobody needs is free, and
-  // holding it is not.
-  _sweepFarRibbons(focus, budget) {
+  // road's owner may be far beyond the full-detail ring. Recompute the
+  // dependencies on movement or a data change. Keep draining that list on
+  // subsequent frames, always inside the budget left by the terrain.
+  _sweepFarRibbons(focus, budget, plan = roadDemand(this, focus)) {
     this._ribbonDue = false;
-    const fx = Math.floor(focus.x / CHUNK), fz = Math.floor(focus.z / CHUNK);
-    this._farRibbons ??= new Map();          // homeKey -> group
-    const needed = new Set();
-    for (let dx = -this.viewChunks; dx <= this.viewChunks; dx++) {
-      for (let dz = -this.viewChunks; dz <= this.viewChunks; dz++) {
-        const cell = this.city.chunkIndex.get((fx + dx) + ',' + (fz + dz));
-        if (!cell) continue;
-        for (const list of [cell.roads, cell.rails, cell.barriers]) {
-          for (const f of list ?? []) {
-            const hk = f._home;
-            if (!f._runway && hk && this._detail.get(hk) !== 'full') needed.add(hk);
-          }
-        }
-      }
-    }
-    // build at most two per pass — a pass runs at 1 Hz, and a rural ribbon
-    // build is milliseconds, so this never becomes the stutter it is curing
+    this._farRibbons ??= new Map();
+    const { needed } = plan;
     let builds = 0;
-    const mayBuild = !this.queue.length;       // COVERAGE BEFORE DETAIL
-    for (const hk of mayBuild ? needed : []) {
-      if (this._farRibbons.has(hk)) continue;
-      if (builds >= 2 || performance.now() > budget) break;
+    for (const [hk, ring] of needed) {
+      if (this._detail.get(hk) === 'full' || this._ribbonFlights?.has(hk)
+          || (this._farRibbons.has(hk) && !this._dirtyRibbons?.has(hk))) continue;
+      // The ground at the crossing comes first. Once the immediate
+      // neighbourhood is there, a road underfoot needn't wait for the
+      // outermost terrain. Keep coverage first at flight speed.
+      if ((this.queue.length && (ring > 1 || !this.ready(focus)
+            || Math.hypot(this._fvx ?? 0, this._fvz ?? 0) > RUSH_FILL))
+          || builds >= 2 || performance.now() >= budget) {
+        this._ribbonDue = true;
+        break;
+      }
+      if (this._inflight?.get(hk)?.lod === 'full') { this._ribbonDue = true; continue; }
+      // A busy worker is temporary. Do not turn a backlog into a burst
+      // of synchronous meshing on the render thread.
+      if (this.pool?.ready && !this.pool.dead && !this.pool.slow && !this._freeWorker()) {
+        this._ribbonDue = true;
+        break;
+      }
       const [cx, cz] = hk.split(',').map(Number);
       // TO A WORKER WHEN ONE IS FREE. "A rural ribbon build is milliseconds"
       // stopped being true when a carriageway got kerbs, pavements, rounded
@@ -1486,14 +1502,15 @@ export class CityWorld {
         const job = this.pool.submit(this, cx, cz, 'roads');
         if (job) {
           (this._ribbonFlights ??= new Map()).set(hk, { job, pool: this.pool });
-          this._farRibbons.set(hk, null);
+          if (!this._farRibbons.has(hk)) this._farRibbons.set(hk, null);
+          this._dirtyRibbons?.delete(hk);
           builds++;
           continue;
         }
       }
       const group = buildChunkMeshes(this.city, cx, cz, this.mats, 'roads');
-      this._farRibbons.set(hk, group ?? null);
-      if (group) this.scene.add(freezeStatic(group));
+      this._dirtyRibbons?.delete(hk);
+      this._replaceRibbon(hk, group);
       builds++;
     }
     // retire what nothing needs any more — or what the real chunk now draws
@@ -1505,7 +1522,15 @@ export class CityWorld {
         shed(group);
       }
       this._farRibbons.delete(hk);
+      this._dirtyRibbons?.delete(hk);
     }
+  }
+
+  _replaceRibbon(key, group) {
+    const old = this._farRibbons.get(key);
+    if (old) { this.scene.remove(old); shed(old); }
+    this._farRibbons.set(key, group ?? null);
+    if (group) this.scene.add(freezeStatic(group));
   }
 
   /** Take the far ribbons the workers have finished. Once a frame; nearly free. */
@@ -1520,7 +1545,9 @@ export class CityWorld {
         // not worth a retired pool: forget the slot and the next pass builds
         // this one here, on the path that always works
         console.warn(`city: worker ribbon ${hk} failed:`, err?.message ?? err);
-        this._farRibbons.delete(hk);
+        if (!this._farRibbons.get(hk)) this._farRibbons.delete(hk);
+        else (this._dirtyRibbons ??= new Set()).add(hk);
+        this._ribbonDue = true;
         // ...and it is built HERE: a ribbon a worker cannot mesh would
         // otherwise be sent, fail and be sent again once a second for as long
         // as it was in view
@@ -1534,8 +1561,8 @@ export class CityWorld {
         this._farRibbons.delete(hk);
         continue;
       }
-      this._farRibbons.set(hk, out.group ?? null);
-      if (out.group) this.scene.add(freezeStatic(out.group));
+      this._replaceRibbon(hk, out.group);
+      if (this._dirtyRibbons?.has(hk) || !this._roadPlan?.needed.has(hk)) this._ribbonDue = true;
     }
   }
 
@@ -1590,6 +1617,11 @@ export class CityWorld {
     if (ring <= this.viewChunks) return 'full';
     if (ring <= this.viewChunks + this.shellChunks) return 'shell';
     return 'ground';
+  }
+
+  _wantedLod(key, ring) {
+    const lod = this._lodAt(ring), held = this._streamHold?.cells.get(key)?.lod;
+    return LOD_RANK[held] > LOD_RANK[lod] ? held : lod;
   }
 
   // Debounced: height tiles land in bursts at boot, and every burst used to
@@ -1651,13 +1683,17 @@ export class CityWorld {
     const outer = this.viewChunks + this.shellChunks + this.farChunks;
     const gone = [];
     for (const key of cells) {
+      if (this._farRibbons?.has(key)) {
+        (this._dirtyRibbons ??= new Set()).add(key);
+        this._ribbonDue = true;
+      }
       // the cell being BUILT right now is in neither `built` nor either queue
       // — mark the flight and its finalize re-queues itself with the fresh data
       const flying = this._inflight?.get(key);
       if (flying) { flying.stale = true; continue; }
       if (!this.built.has(key)) continue;
       const [cx, cz] = key.split(',').map(Number);
-      if (Math.max(Math.abs(cx - fx), Math.abs(cz - fz)) > outer) { gone.push(key); continue; }
+      if (Math.max(Math.abs(cx - fx), Math.abs(cz - fz)) > outer && !this._streamHold?.cells.has(key)) { gone.push(key); continue; }
       this._stale.add(key);
     }
     if (gone.length) this._dropCells(gone);
@@ -1699,6 +1735,7 @@ export class CityWorld {
   // that actually unloaded. Anything merely stale goes through _requeueCells.
   _dropCells(cells) {
     if (!cells) return;
+    this._roadPlan = null;
     for (const key of cells) {
       if (!this.built.has(key)) continue; // never built — nothing stale to shed
       const group = this.built.get(key);
@@ -1751,6 +1788,7 @@ export class CityWorld {
   // Drop every built chunk so the next update() rebuilds it — used when a
   // setting flips the chunk RECIPE itself (ortofoto ground, facades, trees).
   rebuildAll() {
+    this._roadPlan = null;
     for (const [key, group] of this.built) {
       if (group) {
         this.scene.remove(group);
