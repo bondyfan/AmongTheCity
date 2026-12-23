@@ -47,6 +47,7 @@ export const GLASS_FRAG_DECL = /* glsl */`
   uniform sampler2D uCabFallen;
   uniform vec2 uCabPose;
   uniform bool uRoadster;
+  uniform bool uG20;
 
   // The seal holds uneven pieces after the centre of a pane has gone.
   // Two scales of angular cuts give the broken edge long splinters and chips.
@@ -165,6 +166,12 @@ export const GLASS_FRAG_DECL = /* glsl */`
     // ---- the furniture
     CAB_TRY(vec3(0.0, (fy + belt) * 0.5 - 0.01, (cowl + dash) * 0.5 + 0.03),
       vec3(iw, (belt - fy) * 0.5 - 0.01, (dash - cowl) * 0.5 + 0.05), trim * 1.25)
+    if (uG20) {
+      // Windscreen view of the instrument hood, central screen and mirror.
+      CAB_BALL(vec3(uCabW.x, belt-.018, dash), vec3(.215,.083,.15), trim)
+      CAB_TRY(vec3(0.,belt+.041,dash+.045),vec3(.132,.052,.016),trim*.53)
+      CAB_TRY(vec3(0.,top-.045,cowl+.568),vec3(.104,.03,.021),trim*.55)
+    }
     for (int i = 0; i < 2; i++) {
       float x = i == 0 ? -sx : sx;
       CAB_TRY(vec3(x, cy - 0.05, sz), vec3(hw, 0.06, 0.26), seat)
@@ -182,6 +189,13 @@ export const GLASS_FRAG_DECL = /* glsl */`
           CAB_BALL(vec3(x, cy+.587, sz+.2), vec3(hw*.84,.195,.061), seat)
           CAB_TRY(vec3(x, cy+.624, sz+.12), vec3(.082,.022,.03), trim)
           CAB_BALL(vec3(x, cy+.688, sz+.12), vec3(.085,.061,.041), seat)
+        } else if (uG20) {
+          // Side bolsters and shoulder roll taper into a separate headrest.
+          CAB_BALL(vec3(x,cy+.303,sz+.259),vec3(hw,.302,.092),seat)
+          CAB_BALL(vec3(x,cy+.392,sz+.229),vec3(hw*.77,.182,.061),seat*.75)
+          CAB_TRY(vec3(x,cy+.637,sz+.267),vec3(.066,.066,.049),seat*.93)
+          CAB_BALL(vec3(x-.061,cy+.637,sz+.267),vec3(.049,.066,.05),seat*.88)
+          CAB_BALL(vec3(x+.061,cy+.637,sz+.267),vec3(.049,.066,.05),seat*.88)
         } else {
           CAB_TRY(vec3(x, cy + 0.27, sz + 0.30), vec3(hw * 0.95, 0.29, 0.055), seat)
           CAB_BALL(vec3(x, cy + 0.65, sz + 0.285), vec3(hw * 0.56, 0.10, 0.06), seat * 0.92)
@@ -313,6 +327,7 @@ export function glassUniforms(key, hex, door = null, tint = null) {
   return {
     uDoorA: V4(door?.A ?? ZERO), uDoorB: V4(door?.B ?? ZERO), uDoorC: V4(door?.C ?? ZERO),
     uRoadster: { value: kind === 'roadster' },
+    uG20: { value: kind === 'bmw' },
     uCabA: V4(cab?.A ?? ZERO), uCabB: V4(cab?.B ?? ZERO), uCabC: V4(cab?.C ?? ZERO),
     uCabW: V4(cab?.W ?? ZERO), uCabS: V4(cab?.S ?? ZERO), uCabD: V4(tint?.D ?? DRIVER),
     // whose pictures (js/carcrew.js): the vector is the crew's own, kept right as rows are drawn

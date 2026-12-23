@@ -21,6 +21,7 @@ import { Soup, makeShape, buildHull, drape, rect, rrect, ellipse } from './carbo
 import { wheelGeo } from './carwheels.js';
 import { TRANSIT_BODY } from './transitbody.js';
 import { passengerLamp } from './carlights.js';
+import { bmwStyle, dressBMW } from './bmw.js';
 import { STYLE_NEW, DRESS_NEW } from './cardress.js';
 
 const lin = (hex) => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
@@ -55,12 +56,7 @@ export const STYLE = {
       [-0.95, 0.16, 0.80, 0.99], [-0.50, 0.16, 0.84, 1.00], [0.55, 0.16, 0.86, 1.00],
       [1.30, 0.16, 0.88, 0.98], [1.85, 0.20, 0.88, 0.94], [2.01, 0.24, 0.86, 0.89], [2.05, 0.30, 0.80, 0.84]],
   },
-  bmw: {
-    wheel: 'star', sweepF: 0.19, sweepR: 0.107, ridge: .037, crease: .848,
-    sts: [[-2.35, 0.25, 0.58, 0.72], [-2.27, 0.19, 0.66, 0.87], [-1.90, 0.17, 0.72, 0.945],
-      [-1.05, 0.15, 0.80, 0.99], [-0.45, 0.15, 0.856, 1.00], [0.70, 0.15, 0.907, 1.00],
-      [1.55, 0.15, 0.964, 0.996], [2.12, 0.19, 0.975, 0.94], [2.30, 0.23, 0.962, 0.88], [2.35, 0.29, 0.89, 0.79]],
-  },
+  bmw: bmwStyle,
   mercedes: {
     wheel: 'multi', sweepF: 0.19, sweepR: 0.12, ridge: .027, crease: .80,
     sts: [[-2.45, 0.26, 0.60, 0.71], [-2.37, 0.20, 0.69, 0.86], [-2.00, 0.17, 0.75, 0.945],
@@ -398,32 +394,7 @@ const DRESS = {
     plinth(c, true, c.K.plateR);
     c.d('rear', [[-0.66, 0.29], [0.66, 0.29], [0.62, 0.42], [-0.62, 0.42]], M.dark, { eps: 0.004, h: 0.05, hu: 0.14 });
   },
-  // BMW 3: twin kidneys, slim lamps with two hexagonal light guides, L tail lamps
-  bmw(c) {
-    const gh = greenhouse(c, { sideBack: 0.38, sideEnd: 0.14, beltChrome: false, backEnd: 0.06 });
-    flanks(c, gh, { sill: .053 });
-    fin(c, 1.10); wipers(c, gh);
-    headlamp(c, 0.42, 0.84, 0.555, 0.635, 0.575, 0.65, { drl: 'bottom', proj: 2 });
-    for (const sg of [1, -1]) {
-      const k = (a) => [[0.035, 0.42 + a], [0.30 - a, 0.44 + a], [0.34 - a, 0.53], [0.30 - a, 0.63 - a], [0.035, 0.635 - a]].map((q) => [q[0] * sg, q[1]]);
-      c.d('front', k(0), M.chrome, { eps: 0.003, h: 0.05, hu: 0.08 });
-      c.d('front', k(0.016).map((q) => [q[0] + sg * 0.014, q[1]]), M.gloss, { eps: 0.0055, h: 0.05, hu: 0.08 });
-      c.near(() => { for (let j = 1; j <= 4; j++) c.d('front', rect(sg * (0.035 + j * 0.052) - 0.004, 0.455, sg * (0.035 + j * 0.052) + 0.004, 0.605), M.satin, { eps: 0.0075, h: 0.08 }); });
-    }
-    c.d('front', [[-0.40, 0.235], [0.40, 0.235], [0.44, 0.34], [-0.44, 0.34]], M.dark, { eps: 0.004, h: 0.05, hu: 0.12 });
-    c.d('front', [[0.52, 0.25], [0.74, 0.28], [0.74, 0.37], [0.52, 0.345]], M.gloss, { mirror: true, eps: 0.004, h: 0.05, hu: 0.07 });
-    plinth(c, false, c.K.plateF, 0.56, 0.13);
-    taillamp(c, 0.30, 0.83, 0.67, 0.745, 0.66, 0.775, { t: 0.022 });
-    plinth(c, true, c.K.plateR);
-    c.d('rear', [[-0.66, 0.26], [0.66, 0.26], [0.60, 0.37], [-0.60, 0.37]], M.dark, { eps: 0.004, h: 0.05, hu: 0.14 });
-    c.near(() => {
-      c.d('rear', rect(-.585,.631,.585,.638), M.gloss, { eps: 0.0025, h: 0.05, hu: 0.1 });
-      for (const x of [-.50,.50]) {
-        c.detail.add(cylZ(.05,.074,x,.294,c.S.z1-.04,16),M.chrome);
-        c.detail.add(cylZ(.042,.012,x,.294,c.S.z1-.006,16),M.liner);
-      }
-    });
-  },
+  bmw(c) { dressBMW(c, TOOLS); },
   // Mercedes E: a wide two-louvre grille with the star in it, swept lamps, a
   // chrome belt, long horizontal tail lamps
   mercedes(c) {
