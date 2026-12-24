@@ -4818,6 +4818,12 @@ function stepGame(dt) {
   traffic.people = peds?.peds;
   cyclists?.blockInto(traffic.blockers);   // riders out in a lane are hulls the traffic waits behind
   cityLife?.trams?.blockInto(traffic.blockers);   // …and so is a tram, on its rail or in the street (js/tramyield.js)
+  if (traffic) {
+    // All clients use the same hourly curve. Local density comes from the
+    // road length and surrounding buildings of each 256 m cell in Traffic.
+    const base = getSettings().traffic ?? 60;
+    traffic.maxCars = Math.round(base * trafficTimeK(tod()) * (cityLife?.trafficK() ?? 1));
+  }
   traffic.update(dt, player.pos, game.car);
   roadWorks?.update(dt, traffic.now(), sky?.nightK ?? 0, player.pos.x, player.pos.z);
   // (in a session the parked cars keep one hour: js/roomview.js ROOM_PARK_TOD)
@@ -4865,12 +4871,6 @@ function stepGame(dt) {
   regionSea?.update(waterTime, camera.position, sky, scene.fog, climate, preset);
   island?.update(dt);
   if (world?.mats.water) updateWater(world.mats.water, waterTime, sky, scene.fog, climate, preset);
-  if (traffic) {
-    // All clients use the same hourly curve. Local density comes from the
-    // road length and surrounding buildings of each 256 m cell in Traffic.
-    const base = getSettings().traffic ?? 60;
-    traffic.maxCars = Math.round(base * trafficTimeK(tod()) * (cityLife?.trafficK() ?? 1));
-  }
   updateNavigation(dt);
   updateHorizon(dt);
   updateNightLights(dt);

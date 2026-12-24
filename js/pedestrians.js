@@ -175,7 +175,9 @@ import { makeCitizen } from './citizen.js';
 import { archetypeAt, ARCH_SALT } from './people.js';
 import { propFor } from './pedprops.js';
 import { PLAYER_SCALE, LAYER_Y, CHUNK } from './config.js';
-import { worldT } from './worldclock.js';
+import { worldT, tod } from './worldclock.js';
+import { WalkingGroups, groupArc, groupPose } from './pedestrian-groups.js';
+import { WalkerBatches, compactWalker, detailWalker } from './pedestrian-batches.js';
 import { hourAt, isWeekend, crowdK, venueK } from './dayrhythm.js';
 import { DW, buildTimeline, sampleTimeline } from './dwell.js';
 import { SITE, SiteIndex, RoadIndex, stopSpot, stopBay, STOP_SPREAD, isFoodVenue } from './crowdsites.js';
@@ -354,6 +356,7 @@ const SKIRT_V = 0.8;       // m/s: slower than this a car is standing
 const SKIRT_MAX = 2.8;     // m: the widest step aside anybody takes
 const SKIRT_K = 5;         // 1/s: how fast the body takes up (and gives back) the step
 const _K = { dx: 0, dz: 1 };
+const NO_PROP = { key: null, kind: 0, tint: 0, breed: 0 };
 const LIE_R = 0.4;         // lying capsule: circles of this radius…
 const LIE_HALF = 0.55;     // …sampled at ± this along the lying body axis
 const GRAV = 18;           // slightly heavy gravity reads punchier than 9.8
@@ -545,6 +548,37 @@ const _blow = {
   spin: 0, impact: 0, panic: 0, cause: '',
 };
 
+// A broad phase for the two per-frame vehicle queries. Preserve input order
+// within each cell so two overlapping cars still resolve the same way.
+class NearbyCars {
+  constructor() {
+    this.grid = new Map();
+    this.lists = [];
+  }
+  fill(cars, skirt) {
+    this.grid.clear();
+    let n=0;
+    for (const c of cars ?? []) {
+      if (skirt ? c.tram || Math.abs(c.speed)>SKIRT_V : (c.vGround ?? Math.abs(c.speed))<=HIT_MIN_SPEED) continue;
+      const r=skirt ? c.len/2+4 : c.len;
+      for (let x=Math.floor((c.x-r)/16); x<=Math.floor((c.x+r)/16); x++) {
+        for (let z=Math.floor((c.z-r)/16); z<=Math.floor((c.z+r)/16); z++) {
+          const key=x*65536+z;
+          let list=this.grid.get(key);
+          if (!list) {
+            list=this.lists[n] ??= [];
+            n++; list.length=0;
+            this.grid.set(key,list);
+          }
+          list.push(c);
+        }
+      }
+    }
+    for (let i=n; i<this.lists.length; i++) this.lists[i].length=0;
+  }
+  at(p) { return this.grid.get(Math.floor(p.x/16)*65536+Math.floor(p.z/16)); }
+}
+
 export class Pedestrians {
   constructor(scene, city, terrain = null) {
     this.scene = scene;
@@ -564,6 +598,10 @@ export class Pedestrians {
     this._sweepT = 0;
     this._densK = 1;
     this.max = MAX_PEDS;
+    this.groups = new WalkingGroups();
+    this.batches = new WalkerBatches(scene);
+    this._movingCars = new NearbyCars();
+    this._parkedCars = new NearbyCars();
     // The normalised camera, written only by setViewer(): {x, z, dx, dz, cos,
     // hideR}, the same record traffic.js keeps. null until somebody calls it.
     this.view = null;
@@ -611,6 +649,7 @@ export class Pedestrians {
     this._ingestCells(city.chunkIndex?.keys());
     this._ingestPois();
     city.onTileLoaded?.((t) => {
+      this.groups.index.invalidate(city.chunkIndex,t.cells);
       this._ingest(t.roads); this._ingest(landmarkWalks(t.roads)); this._ingestCells(t.cells); this._ingestPois();
       this._dud.clear();           // more map, so a beat that had nowhere to go may have somewhere now
     });
@@ -669,6 +708,7 @@ export class Pedestrians {
   // batch at a time and each list is cut down in one step, so what the crowd
   // reads between two steps is whole (nobody walks within kilometres of it).
   *releaseSteps(t) {
+    this.groups.index.invalidate(this.city.chunkIndex,t?.cells);
     const roads = t?.roads ?? [];
     const gone = new Set(), drv = [];
     let step = 0;
@@ -1040,8 +1080,7 @@ export class Pedestrians {
         for (let k = 0; k < slots; k++) {
           const sk = key + '/' + k;
           if (this._pool.has(sk)) continue;
-          if (budget-- <= 0) return;
-          this._birth(sk, c, k, wt);
+          if (this._birth(sk, c, k, wt) !== false && --budget <= 0) return;
         }
       }
     }
@@ -1082,7 +1121,9 @@ export class Pedestrians {
     const sr = lead >= 0 ? hash32(WORLD_SEED, c.ci, c.cj, lead) : ss;
     const ph = rnd01(hash32(sr, 7)) * TRIP_T;    // slots must not all flip together
     const gen = Math.floor((wt + ph) / TRIP_T);
-    if (this._dud.get(sk) === gen) return;       // already planned this generation, and nothing to walk
+    // A cached dead end costs no planning budget. Otherwise the first forty
+    // failed routes can prevent every later cell from ever spawning anyone.
+    if (this._dud.get(sk) === gen) return false;
     const seed = hash32(ss, gen, 0x1d3);         // who they are: face, clothes, voice
     const rs = lead >= 0 ? hash32(sr, gen, 0x1d3) : seed;   // where they go, and when
 
@@ -1414,9 +1455,8 @@ export class Pedestrians {
     return out;
   }
 
-  // Is (x, z) inside the footprint of a building? Asked a few dozen times for a
-  // beat that passes a lay-by, never per frame. A roof on posts (a bus shelter,
-  // a canopy) is not a wall: people walk under those.
+  // Is (x, z) inside the footprint of a building? Used for lay-bys and
+  // detours around vehicles. People can walk under a roof on posts.
   _inBuilding(x, z) {
     const cell = this.city.chunkIndex?.get(Math.floor(x / CHUNK) + ',' + Math.floor(z / CHUNK));
     if (!cell?.buildings) return false;
@@ -1518,6 +1558,7 @@ export class Pedestrians {
   // tOut, v: see sampleTimeline). Returns ONE shared scratch record: read it
   // before the next call.
   _arcAt(s, wt) {
+    if (s.flow) return groupArc(s, wt, _TL);
     return sampleTimeline(s.tl, wt, _TL);
   }
 
@@ -1619,7 +1660,10 @@ export class Pedestrians {
       const raw = (this.max ?? MAX_PEDS) / MAX_PEDS;
       this._densK = Math.max(0, Math.min(4, Math.round(raw * 32) / 32));
       if (this.rhythm) {
-        const h = hourAt(wt), we = isWeekend(wt);
+        const h = this.clock ? hourAt(wt) : tod()*24, we = isWeekend(wt);
+        const change = Math.abs(h-this._lastHour);
+        this._clockJump = change>1 && change<23;
+        this._lastHour = h;
         this._kStreet = crowdK(h, we); this._kVenue = venueK(h, we);
       } else this._kStreet = this._kVenue = 1;
       // ORDER MATTERS, and it is traffic.js's order for traffic.js's reason: a
@@ -1633,10 +1677,20 @@ export class Pedestrians {
 
     this.street?.reconcile(this,1,wt,focus);
     // --- cars vs. people ---
+    const hadGrid = this._useGrid;
+    this._useGrid = this.peds.length > 64;
+    if (this._useGrid) {
+      this._movingCars.fill(this.cars, false);
+      this._parkedCars.fill(this.hulls, true);
+    } else if (hadGrid) {
+      this._movingCars.fill(null);
+      this._parkedCars.fill(null);
+    }
     this._hitPass();
 
     // --- walk / ragdoll ---
     this.crossers.length = 0;
+    this.batches.begin();
     for (const p of this.peds) {
       if (p.carried) continue;
       if (p.hitCd > 0) p.hitCd -= dt;
@@ -1657,8 +1711,9 @@ export class Pedestrians {
       }
       if (p.free) this._freeStep(p, dt);
       else this._schedStep(p, dt, wt);
+      if (p.sch?.flow) this.batches.draw(p,fx,fz,this.view);
     }
-
+    this.batches.end();
     this._bloodStep(dt);
   }
 
@@ -1731,8 +1786,11 @@ export class Pedestrians {
     const vArc = (arc - p.rArc) / (dt || 1e-3);
     p.rArc = arc;
     const still = Math.abs(vArc) < 0.08;
-    const dirS = still ? sign : (vArc < 0 ? -1 : 1);
-    this._walkPose(s.steps, arc, dirS, s.lat * this._latK(s.tight, arc, dirS), s.span, _P, s.bay);
+    // At a turn a frame can straddle the end of the walk. Use the actual
+    // timetable direction for an undisturbed party, even on a slow client.
+    const dirS = still || (s.flow && !prev && !p.rush) ? sign : (vArc < 0 ? -1 : 1);
+    if (s.flow) groupPose(s.flow, arc, dirS, _P);
+    else this._walkPose(s.steps, arc, dirS, s.lat * this._latK(s.tight, arc, dirS), s.span, _P, s.bay);
     let x = _P.x, z = _P.z, dx = _P.dx, dz = _P.dz;
     let moving = !still, sit = 0, skirt = still ? 1 : 2;
     this._noteCrossing(s.cross, arc, dirS, still, x, z, levelOf(p));
@@ -1757,7 +1815,7 @@ export class Pedestrians {
       p.z += (p.bz - p.z) * p.blend;
       if (p.blend > 0.05) moving = true;
     }
-    if (this.street && !sit && !p.blend) this._streetStride(p, prevX, prevZ, dt, Math.abs(vArc));
+    if ((this.street || s.flow) && !sit && !p.blend) this._streetStride(p, prevX, prevZ, dt, Math.abs(vArc));
     const m = p.motion;
     // A walker can take a corner since the last packet. Keep the local
     // path while the sample is within walking distance, since extrapolating
@@ -2132,7 +2190,7 @@ export class Pedestrians {
   // quarter of a stride and well inside the run of a dropped kerb.
   _feet(p) {
     const dx = p.x - p.gx, dz = p.z - p.gz;
-    if (dx * dx + dz * dz > 0.0225 || p.gy === null) {
+    if (dx * dx + dz * dz > (p.cit?.compact ? .64 : .0225) || p.gy === null) {
       p.gx = p.x; p.gz = p.z;
       p.gy = this._gy(p.x, p.z);
     }
@@ -2224,7 +2282,7 @@ export class Pedestrians {
     if (mode === 1) { p.x += ox; p.z += oz; return; }
     let best = 0;
     if (mode === 2) {
-      const hulls = this.hulls, pc = this.playerCar, y = levelOf(p);
+      const hulls = this._useGrid ? this._parkedCars.at(p) : this.hulls, pc = this.playerCar, y = levelOf(p);
       if (hulls) for (let i = 0; i < hulls.length; i++) {
         const o = this._skirtOne(hulls[i], p, dx, dz, y);
         if (Math.abs(o) > Math.abs(best)) best = o;
@@ -2238,6 +2296,7 @@ export class Pedestrians {
     const k = Math.min(1, dt * SKIRT_K);
     let nx = ox + (dz * best - ox) * k, nz = oz + (-dx * best - oz) * k;
     if (best === 0 && nx * nx + nz * nz < 1e-4) nx = nz = 0;
+    if (p.sch?.flow && this._inBuilding(p.x+nx, p.z+nz)) nx = nz = 0;
     p.kx = nx; p.kz = nz;
     p.x += nx; p.z += nz;
     // face the way the feet really go while the line bends out and back
@@ -2276,6 +2335,8 @@ export class Pedestrians {
     // At spawn or after a long teleport, the previous camera could not
     // have seen this street. Populate the first frame from the same slots.
     const jumped=this._lastSweepX==null || dist(fx-this._lastSweepX, fz-this._lastSweepZ)>130;
+    const enabled = this._off && this.max > 0;
+    this._off = !this.max;
     const plaza=jumped && this.city.chunkIndex?.get(Math.floor(fx/CHUNK)+','+Math.floor(fz/CHUNK))
       ?.roads?.find(r=>r._square && inSquare(r._square,fx,fz,12))?._square;
     const arrival = jumped && (plaza || onMiru(fx,fz,20));
@@ -2313,6 +2374,9 @@ export class Pedestrians {
     for (let i = this.peds.length - 1; i >= 0; i--) {
       const p = this.peds[i];
       if (!p.free || p.rescueCase) continue;
+      // The density switch also covers walkers whose generation rolled
+      // in sight. Leave active interactions and casualties to their owners.
+      if (!this.max && p.state === 'walk' && !p.carried) { this._drop(i); continue; }
       if (p.state === 'dead') {
         if (p.deadT <= 0 && this._hidden(p.x, p.z, fx, fz)) this._drop(i);
         continue;
@@ -2341,8 +2405,9 @@ export class Pedestrians {
 
     // 2. schedules
     let alive = 0;
-    for (const p of this.peds) if (!p.free) alive++;
+    for (const p of this.peds) if (!p.free && !p.sch?.flow) alive++;
     for (const s of this._pool.values()) {
+      if (s.flow) continue;
       const gen = Math.floor((wt + s.ph) / TRIP_T);   // s.ph: the pair's shared phase
       const cd = dist((s.ci + 0.5) * PCELL - fx, (s.cj + 0.5) * PCELL - fz) - PCELL_HALF_DIAG;
       const stale = gen !== s.gen || cd > PHANTOM_R || s.k >= this._slots(s.cell);
@@ -2362,7 +2427,7 @@ export class Pedestrians {
         // one client draws and the other does not is cheap; two clients that
         // disagree about who the crowd IS is not.
         if (stale) {
-          if (hidden || (this.street && b.state === 'walk')) this._detach(s);
+          if (hidden || ((this.street || !this.max) && b.state === 'walk')) this._detach(s);
           else this._toGhost(s);                        // somebody is: walk it off
           alive--;
           continue;
@@ -2417,6 +2482,8 @@ export class Pedestrians {
       }
       alive++;
     }
+    this.groups.sweep(this, wt, fx, fz, jumped || enabled || (this.rhythm && this._clockJump));
+    if (!this.max && this.batches.batches.size) this.batches.dispose();
   }
 
   // Give a slot a body. Everything visible about the citizen is hashed, so the
@@ -2442,25 +2509,25 @@ export class Pedestrians {
       // …and what their hands are busy with (js/pedprops.js): a bag, a phone,
       // a pram, a dog. Off the same seed through its own salt, like the body.
       arch = archetypeAt(rnd01(hash32(s.seed, ARCH_SALT))).key;
-      prop = propFor(s.seed, arch);
+      prop = s.flow ? NO_PROP : propFor(s.seed, arch);
+      const look = { archetype: arch, prop: prop.key, propTint: prop.tint, seed: s.seed };
       // `seed` is the citizen's shared identity: a modelled body (js/characters/cast.js)
       // is picked from it alone, so every co-op screen sees the same person
       if (region().id === 'be-liege') {
         const { avatar, skin, group } = liegePedestrian(s.seed, arch);
-        c = makeCitizen({ archetype: arch, prop: prop.key, propTint: prop.tint, seed: s.seed,
-          avatar, skin, crowd: group });
-      } else {
-        c = makeCitizen({ archetype: arch, prop: prop.key, propTint: prop.tint, seed: s.seed });
+        Object.assign(look, { avatar, skin, crowd: group });
       }
+      c = (s.flow ? compactWalker(look) : null) ?? makeCitizen(look);
     } finally { Math.random = real; }
 
     // people share ONE scale with the player — a half-size hero among
     // full-size passers-by reads as a bug, whatever the constant is set to
     c.group.scale.setScalar(PLAYER_SCALE);
-    this.scene.add(c.group);
+    if (!c.compact) this.scene.add(c.group);
 
     const a = this._arcAt(s, wt);
-    this._walkPose(s.steps, a.arc, a.sign, s.lat * this._latK(s.tight, a.arc, a.sign), s.span, _P, s.bay);
+    if (s.flow) groupPose(s.flow, a.arc, a.sign, _P);
+    else this._walkPose(s.steps, a.arc, a.sign, s.lat * this._latK(s.tight, a.arc, a.sign), s.span, _P, s.bay);
     // How far the figure has to come down to sit: its hip joint stands this
     // high (citizen.js hangs the legs off it), and the hips of somebody seated
     // rest a thigh's thickness over the slats.
@@ -2484,7 +2551,7 @@ export class Pedestrians {
       // draw the pram and the dog: the kind (PROP.*), its colour, the dog's
       // breed, and the wrist the lead is held in.
       prop: prop.kind, propTint: prop.tint, breed: prop.breed,
-      hand: c.hold?.L === 'leash' ? c.parts.handL : c.parts.handR,
+      hand: c.hold?.L === 'leash' ? c.parts.handL : c.parts?.handR,
       leadSide: c.hold?.L === 'leash' ? -1 : 1,
       pramX: NaN, pramY: 0, pramZ: 0, pramH: 0, dog: null,   // theirs to fill in
       // The health bar every blow in the game spends, and the ONE place it is
@@ -2527,7 +2594,7 @@ export class Pedestrians {
       // costs every body a hidden-class transition to save eight bytes.
       heldArc: 0, cause: null,
     };
-    c.group.position.set(p.x, this._gy(p.x, p.z), p.z);
+    c.group.position.set(p.x, this._feet(p), p.z);
     s.body = p;
     p.hp=this.sharedHealth?.(s)??p.hp;
     this.peds.push(p);
@@ -2560,6 +2627,7 @@ export class Pedestrians {
   // thing, what happens to the slot, and nothing else should drift between
   // them.
   _cutLoose(p, s) {
+    detailWalker(this.scene,p);
     s.body = null;
     p.sch = null;
     p.free = 1;
@@ -2607,10 +2675,11 @@ export class Pedestrians {
   // fleet. Everything is bbox-gated before any trig; peds already flying are
   // immune until they land, then a corpse/stunned body can be run over again.
   _hitPass() {
-    const pc = this.playerCar, cars = this.cars;
+    const pc = this.playerCar;
     for (const p of this.peds) {
       if (p.carried || p.hitCd > 0 || p.state === 'rag') continue;
       if (pc && this._carHit(pc, p)) continue;
+      const cars = this._useGrid ? this._movingCars.at(p) : this.cars;
       if (cars) for (const c of cars) {
         if (c === pc) continue;
         if (this._carHit(c, p)) break;
@@ -2723,6 +2792,7 @@ export class Pedestrians {
    */
   hurt(p, blow) {
     if (!p || !blow || !p.mesh || p.carried) return false;
+    detailWalker(this.scene,p);
     // Being hit ends a mugging: the hands come down before the body does.
     if (p.state === 'held') this.hold(p, false);
 
@@ -2838,6 +2908,7 @@ export class Pedestrians {
     if (!p || !p.mesh) return false;
     if (on) {
       if (p.state !== 'walk') return false;      // only somebody on their feet
+      detailWalker(this.scene,p);
       p.state = 'held';
       p.speed = 0;
       p.calm = 0;                                // frozen, not fleeing

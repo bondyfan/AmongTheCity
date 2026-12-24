@@ -1,5 +1,6 @@
 import { localCars, busBlue, profiles } from './mahe/fleet.js';
 import { islandOffset, islandYield } from './mahe/roads.js';
+import { CENTRE_BASE, centreDepartures, centreEntry } from './traffic-centres.js';
 // ---- Traffic: AI cars commuting on the real Pardubice street grid (v8) ----
 // The drivable OSM ways (d=1) become a directed graph: way endpoints plus any
 // point shared between two drivable ways are nodes, and ways are split into
@@ -1802,6 +1803,7 @@ export class Traffic {
       }
       if (r._len == null) r._len = d; // loadCity sets it; tests may not
     }
+    this._graphRevision = (this._graphRevision ?? 0) + 1;
     this._culDirty = true;            // new arms: what is a dead end has changed
     return e0;
   }
@@ -2089,7 +2091,22 @@ export class Traffic {
   _owed(p) {
     if (p.fixed) return true;
     if (p.cell?.mw) return p.police ? this._mwSlots(p.cell) > 0 : p.k - MWK < this._mwSlots(p.cell);
-    return p.police ? this._patrolOwed(p.cell) : p.k < this._slots(p.cell);
+    return p.police ? this._patrolOwed(p.cell) : this._townOwes(p.cell, p.k);
+  }
+
+  _townOwes(c, k) {
+    const n = this._slots(c);
+    return k < CENTRE_BASE ? k < n : k - CENTRE_BASE < this._centreSlots(c);
+  }
+
+  _centreSlots(c) {
+    if (!this.urbanAt || !this._densK || c._u <= .4) return 0;
+    if (this._culDirty) this._culUpdate();
+    if (!c.sorted || c._revision !== this._graphRevision || c._entry === undefined) {
+      c._entry = centreEntry(this._cellEdges(c));
+      c._revision = this._graphRevision;
+    }
+    return c._entry ? centreDepartures(this._densK, c._u, c._entry) : 0;
   }
 
   // How many cars this square of city owes the world. Two players with the
@@ -2107,7 +2124,8 @@ export class Traffic {
     // scaled by how built-up the square actually is, which is what separates
     // a sídliště from a hamlet with the same metres of asphalt.
     if (c._u === undefined) c._u = this.urbanAt ? this.urbanAt(c.ci * CELL + CELL / 2, c.cj * CELL + CELL / 2) : 1;
-    const f = (c.lenMajor + (c.len - c.lenMajor) * c._u) * k / MPC;
+    const scale = this.urbanAt ? 1 + .85 * c._u * c._u : 1;
+    const f = (c.lenMajor + (c.len - c.lenMajor) * c._u) * k * scale / MPC;
     // SLOT_MAX exists to stop a motorway interchange fabricating thirty cars
     // out of ramp geometry — that is a statement about ROAD LENGTH, so it has
     // to scale with the density knob, or the knob stops working. It did stop
@@ -2115,7 +2133,7 @@ export class Traffic {
     // 07:00 / 08:00 / 16:00 fleets came out within four cars of each other
     // however hard the settings pushed. Quantised the same way _densK is, so
     // two clients still agree.
-    const cap = k > 1 ? Math.round(SLOT_MAX * k) : SLOT_MAX;
+    const cap = Math.min(CENTRE_BASE, Math.round(SLOT_MAX * Math.max(1, k) * scale));
     if (f >= cap) return cap;
     // DITHER the fractional slot instead of truncating it. At 03:00 main.js
     // asks for 6 % of the daytime fleet, which is well under one car per cell:
@@ -2799,6 +2817,9 @@ export class Traffic {
       }
     }
     // city traffic mostly flows through; side streets soak up the remainder
+    if (this.urbanAt && !edge.mw && edge.road.n && edge.road.w >= 7 && rnd01(hash32(h, 0x7ce)) < .64) {
+      for (const o of _straight) if (o.road.n === edge.road.n) return o;
+    }
     const pool = (_straight.length && rnd01(hash32(h, 0x5f1)) < 0.7) ? _straight : _cand;
     return pool[(rnd01(hash32(h, 0xb17)) * pool.length) | 0];
   }
@@ -3051,13 +3072,13 @@ export class Traffic {
   // and make sure every slot in them has a schedule. Everything here is a
   // function of (cell, slot, generation, worldT); the player's position only
   // decides WHERE WE LOOK, never what we find.
-  _scanCells(wt, px, pz) {
+  _scanCells(wt, px, pz, opening = false) {
     const R = this._attachR();
     const phR = this._phantomR();
     // ---- the motorway pool first, on its own budget and its own reach. The
     // list of motorway cells is short (a few per km of carriageway), so it is
     // walked whole instead of the square of MW_ROUTE_MAX.
-    if (this._mwCells.size) {
+    if (!opening && this._mwCells.size) {
       let mb = MW_SCAN_BUDGET;
       for (const [key, c] of this._mwCells) {
         const cd = dist((c.ci + 0.5) * CELL - px, (c.cj + 0.5) * CELL - pz) - CELL_HALF_DIAG;
@@ -3104,16 +3125,18 @@ export class Traffic {
     }
     const ci0 = Math.floor((px - phR) / CELL), ci1 = Math.floor((px + phR) / CELL);
     const cj0 = Math.floor((pz - phR) / CELL), cj1 = Math.floor((pz + phR) / CELL);
-    let budget = SCAN_BUDGET;
+    let budget = opening ? 3 * SCAN_BUDGET : SCAN_BUDGET;
     for (let ci = ci0; ci <= ci1; ci++) {
       for (let cj = cj0; cj <= cj1; cj++) {
         const key = ci + ',' + cj;
         const c = this._cells.get(key);
         if (!c) continue;
         const cd = dist((ci + 0.5) * CELL - px, (cj + 0.5) * CELL - pz) - CELL_HALF_DIAG;
-        if (cd > R + ROUTE_MAX) continue;
+        if (cd > (opening ? 365 : R + ROUTE_MAX)) continue;
         const slots = this._slots(c);
-        for (let k = 0; k < slots; k++) {
+        const centre = this._centreSlots(c);
+        for (let i = 0; i < slots + centre; i++) {
+          const k = i < centre ? CENTRE_BASE + i : i - centre;
           const sk = key + '/' + k;
           if (this._pool.has(sk)) continue;
           const ss = hash32(WORLD_SEED, ci, cj, k);
@@ -3311,9 +3334,11 @@ export class Traffic {
     // least one such edge to find. If eight darts all miss, this cell simply
     // has no patrol this generation — deterministic, and the next roll is 150 s
     // away, so it is not a busy loop.
-    const tries = police ? 8 : 4;
+    const inbound = !police && k >= CENTRE_BASE;
+    const tries = inbound ? 1 : police ? 8 : 4;
     for (let n = 0; n < tries && n < arr.length; n++) {
-      const cand = arr[(i0 + n) % arr.length];
+      const cand = inbound ? c._entry : arr[(i0 + n) % arr.length];
+      if (!cand) return;
       // never mint a car on the last edge of a cul-de-sac: it would be born
       // driving into the wall and spend its whole life parked at the end
       if (cand.len < 14 || cand.a.deg <= 1 || cand.b.deg <= 1 || cand.cul) continue;
@@ -3322,7 +3347,7 @@ export class Traffic {
     }
     if (!e) return;
     const sIn = 2 + rnd01(hash32(seed, 2)) * (e.len - 4);
-    const vK = police ? PATROL_VK_MIN + rnd01(hash32(seed, 4)) * PATROL_VK_VAR
+    const vK = inbound ? Math.min(1, 7.6 / e.speed) : police ? PATROL_VK_MIN + rnd01(hash32(seed, 4)) * PATROL_VK_VAR
       : VK_MIN + rnd01(hash32(seed, 4)) * VK_VAR;
     const p = this._sched(sk, seed, t0, vK, e, sIn);
     p.ci = c.ci; p.cj = c.cj; p.k = k; p.cell = c; p.gen = gen; p.police = police;
@@ -3352,7 +3377,7 @@ export class Traffic {
     const mw = k >= MW_POLICE_K;
     const c = (mw ? this._mwCells : this._cells).get(cell);
     if (!c || cell !== c.ci+','+c.cj || k<0 || k===MW_POLICE_K ||
-        (mw ? k-MWK>=this._mwSlots(c) : k>=this._slots(c))) return;
+        (mw ? k-MWK>=this._mwSlots(c) : !this._townOwes(c,k))) return;
     const ss = hash32(WORLD_SEED,c.ci,c.cj,k);
     const t0 = gen*TRIP_T - rnd01(hash32(ss,7))*TRIP_T;
     const base = cell+'/'+k;
@@ -3426,7 +3451,7 @@ export class Traffic {
   // is the ONLY place a car gets a mesh, it happens because the schedule says
   // the car is near — never because "it is time to spawn one" — and since v9
   // it additionally never happens where the player would watch it happen.
-  _sweepPool(wt, px, pz) {
+  _sweepPool(wt, px, pz, opening = false) {
     const aR = this._attachR(), inR2 = aR * aR;
     const ringR2 = TRAFFIC.spawnR * TRAFFIC.spawnR;   // the plain v8 ring, behind you
     const phR = this._phantomR();
@@ -3495,7 +3520,11 @@ export class Traffic {
       const dx = pose.x - px, dz = pose.z - pz;
       const d2 = dx * dx + dz * dz;
       if (d2 >= inR2) continue;
-      if (this.street?.covers(0,p,pose) || this._readableForAttach(pose.x, pose.z, p)) continue;
+      // Avoid repeatedly building distant cars behind the player only
+      // to throw them away at the fleet limit in the very same frame.
+      if (!room && this.urbanAt && d2 > 350 * 350 && this.cars.size >= (this.maxCars ?? TRAFFIC.maxCars)
+        && !p.police && !p.fixed && !this._inCone(pose.x, pose.z)) continue;
+      if (this.street?.covers(0,p,pose) || (opening ? d2 < 144 : this._readableForAttach(pose.x, pose.z, p))) continue;
       // (in a room the far band is everybody's: a car one player met beyond
       // the fog wall has to be on the other's street as well, see OT_LEG)
       if (d2 > ringR2 && !room && !this._inCone(pose.x, pose.z)) continue;
@@ -3810,6 +3839,9 @@ export class Traffic {
 
     const center = roomFocus(playerPos, this.watchers, this._center ??= {});
     this._observer = playerPos;
+    const opening = this.urbanAt && !this.street && !this.watchers?.length &&
+      (!this._hasFocus || dist(this._px - center.x, this._pz - center.z) > 1100);
+    this._hasFocus = true;
     const px = this._px = center.x, pz = this._pz = center.z;
     // main.js passes normal density (120) or the dev setting, scaled by the
     // shared hour and weekday. This is a relative density, not a vehicle cap.
@@ -3840,7 +3872,7 @@ export class Traffic {
     // A late join must retire generations on the same quarter-second as
     // everyone else, even when the two clients render at different rates.
     const sweep = this.street ? Math.floor(wt / SCAN_DT) : 0;
-    if (this.street ? sweep !== this._streetSweep : this._scanT <= 0) {
+    if (opening || (this.street ? sweep !== this._streetSweep : this._scanT <= 0)) {
       this._streetSweep = sweep;
       const since = SCAN_DT - this._scanT;      // wall time this sweep covers
       this._scanT = SCAN_DT;
@@ -3849,7 +3881,10 @@ export class Traffic {
       // next generation into the same slot in the same tick. The shared fleet
       // therefore never has a hole, whatever the local deferral decided.
       this._trailTick(wt, playerPos.x, playerPos.z);
-      this._sweepPool(wt, px, pz);
+      // Fill the freshly loaded neighbourhood before its first draw. Once
+      // visible, all subsequent arrivals must obey the normal sight gate.
+      if (opening) this._scanCells(wt, px, pz, true);
+      this._sweepPool(wt, px, pz, opening);
       this._scanCells(wt, px, pz);
       if (this._ghosts.size) this._ghostSweep(since);
     }
@@ -5543,6 +5578,7 @@ export class Traffic {
         if ((i & 8191) === 8191) yield;
       }
     }
+    this._graphRevision = (this._graphRevision ?? 0) + 1;
     this._culDirty = true;
     if (lone) this._recut(lone, gone);
   }
