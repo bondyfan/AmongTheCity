@@ -1,3 +1,4 @@
+import { maintained } from './brezuvky/site.js';
 import { dealerBayAt, dealerSites } from './stores/showplaces.js';
 import * as THREE from 'three';
 import { pointInPolygon } from './geo.js';
@@ -93,6 +94,7 @@ export function* understory(world,x0,z0,size,island,low) {
       const rate=island ? (.23+.31*dense+.26*edge+.22*slope) * (.44+patch)
         : (.46*edge+.17*dense+(verge?.67:0))*Math.max(0,patch*1.72-.19);
       if(rnd(id,4)>rate || (!island&&!verge&&dense===0))continue;
+      if(world.brezuvky && maintained(x,z))continue;
       if(dealers && dealerBayAt(x,z,dealers))continue;
       if(brook){
         const q=nearestBrook(brook,x,z);

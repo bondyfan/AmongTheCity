@@ -5,6 +5,7 @@ import { makeSite } from './stores/site.js';
 import { chainById, storeChain } from './stores/chains.js';
 import { markShowroom, markSalesPoint } from './stores/showplaces.js';
 import { clubFootprint } from './clubs/plan.js';
+import { replacesHotel } from './brezuvky/site.js';
 import { noteMiniRing, miniRingGrade } from './mini-roundabout.js';
 import { airPavement, hardRunway, linkRunways, taxiProfile } from './airfield-paving.js';
 import { stampLiege } from './liege/streets.js';
@@ -2743,7 +2744,7 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   const stamp = (list) => { for (const f of list ?? []) f._id = ++next; return list ?? []; };
   const stage = new Map();
   let landJ = null;            // indexJunctions' landing half, run when the roads land
-  const buildings = stamp(data.buildings).filter(b => !carParcel(b));
+  const buildings = stamp(data.buildings).filter(b => !carParcel(b) && !replacesHotel(b));
   const driveways = [];
   const fastFood = [];
   const covers = [];

@@ -37,6 +37,8 @@ import { ecoductCuts } from './roadpatches.js';
 import { region } from './regions.js';
 import { victoriaShowroom } from './stores/showground.js';
 import { excavation } from './pernerka/plan.js';
+import { hotelGrade } from './brezuvky/site.js';
+import { arealStamps } from './brezuvky/areal/stamps.js';
 
 export const CELL = 8;       // m, the bucket grid that finds a stamp's nearby segments
 
@@ -254,7 +256,8 @@ const VOLEC = ECODUCT.filter((s, i) => ecoductCuts()[i].pts[0][0] >= -20000);
 // stays one compare per region everywhere outside them (two cities, 100 km
 // apart: one shared box would cover everything between them).
 const RCELL = 16;            // m, the region grid of indexRegion below
-const AIRPORTS = [PRG, SEZ, LGG].map(p => [makeStamp(hallStamp(p))]);
+const SITES = [PRG, SEZ, LGG].map(p => [makeStamp(hallStamp(p))]);
+if (region().czech) SITES.push([...hotelGrade,...arealStamps].map(makeStamp));
 // The 20 m height samples include nearby roofs. Grade the two sides of
 // Independence Avenue together so the median and clock stand on one plane.
 const VICTORIA = [makeStamp({
@@ -262,7 +265,7 @@ const VICTORIA = [makeStamp({
   prof:[[-38,0,0],[-13,0,1],[13,0,1],[38,0,0]], mode:'set',
 })];
 if (region().id === 'mahe') VICTORIA.push(makeStamp(victoriaShowroom));
-export const STAMP_REGIONS = [VICTORIA, PARDUBICE, PRAHA, ZEHUN, VOLEC, ...AIRPORTS].map((stamps) => indexRegion({ stamps, box: stampsBox(stamps) }));
+export const STAMP_REGIONS = [VICTORIA, PARDUBICE, PRAHA, ZEHUN, VOLEC, ...SITES].map((stamps) => indexRegion({ stamps, box: stampsBox(stamps) }));
 // Other regions can be added ahead of Prague without moving its quays.
 export const PRAGUE_REGION = STAMP_REGIONS.find(region => region.stamps === PRAHA);
 for (const st of QUAYS) st.quay = true;
@@ -314,7 +317,7 @@ export function regionHeight(R, x, z, h) {
 }
 // every stamp, in order (the regions never overlap, so order within a region
 // is all that matters)
-export const STAMPS = [...VICTORIA, ...PARDUBICE, ...PRAHA, ...ZEHUN, ...VOLEC, ...AIRPORTS.flat()];
+export const STAMPS = [...VICTORIA, ...PARDUBICE, ...PRAHA, ...ZEHUN, ...VOLEC, ...SITES.flat()];
 
 /** Every stamp, in order, applied to the height h at (x, z). */
 export function stampHeight(stamps, x, z, h) {

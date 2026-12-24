@@ -25,7 +25,10 @@
 
 import { LAYER_Y } from './config.js';
 import { bridgeElevation, distPointToSegment, railGradeY, bridgeDeckHeight } from './geo.js';
-import { sfx } from './audio.js';
+import { consist } from './railfleet/fleet.js';
+import { corridor, dispatch, endsAt, service } from './railops/services.js';
+import { servedTrack, setPlatform } from './railops/platform.js';
+import { createRailAudio } from './railops/sound.js';
 import { makeCoach, COACH } from './railcoach.js';
 import { frameAt } from './traindeck.js';
 import { installRide } from './trainride.js';
@@ -65,16 +68,9 @@ const SPAWN_EVERY = 1.5;   // s between spawn attempts — a fleet, not a burst
 const NEAR_EVERY = 3.0;    // s between route-candidate rescans
 
 // ---- consist geometry ----
-// Every vehicle is the campaign's coach (js/railcoach.js, Frank 21 Nov 2026:
-// every train is the train from Kolín). A set is a row of them with a cab at
-// each end: no locomotive, and the coaches' own slots leave no slack between.
-const CAR = COACH.pitch;                                   // m of train per coach
-const BOGIE_F = COACH.front - COACH.mid - COACH.bogie;     // slot front → front bogie
-const BOGIE_B = COACH.mid - COACH.bogie - COACH.back;      // slot back → rear bogie
-const BOGIE_SPAN = COACH.bogie * 2;
-
-// audio proximity gates — cues only fire near the listener
-const BELL_R = 140, PASS_R = 70, PASS_V = 14;
+// The campaign coach remains available for local stopping services.
+const CAR = COACH.pitch;
+const PASS_R = 70, PASS_V = 14;
 
 const clamp = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
 // normalize into (−π, π] — the cant math differences two headings
@@ -440,6 +436,7 @@ export class Trains {
    */
   constructor(scene, city, opts = {}) {
     this.scene = scene;
+    this.railAudio = createRailAudio();
     this.city = city;
     this.opts = opts;
     this.player = opts.player ?? null;
@@ -606,6 +603,7 @@ export class Trains {
         t.seg = 0;
         for (const v of t.cars) { v.segF = 0; v.segR = 0; }
         // the stop it just left is A's object now (same poi)
+        if (t.approach) t.approach = A.stops.find(st => st.poi === t.approach.poi) ?? null;
         if (t.departed) t.departed = A.stops.find((st) => st.poi === t.departed.poi) ?? null;
         if (t.station) t.station = A.stops.find((st) => st.poi === t.station.poi) ?? t.station;
       }
@@ -723,6 +721,7 @@ export class Trains {
       for (const o of old) if (o.poi === poi) { st = o; break; }
       if (st) { st.s = bs; st.x = x; st.z = z; }
       else st = { poi, name: poi.n ?? 'Zastávka', s: bs, x, z };
+      st.served = servedTrack(this.city,R,st);
       out.push(st);
     }
     out.sort((a, b) => a.s - b.s);
@@ -748,11 +747,14 @@ export class Trains {
     // where the walker is in his coach, before it moves (js/trainride.js)…
     this._rideBefore();
     for (const t of this.trains) {
+      const before = t.speed;
       this._drive(t, dt);
+      t.acceleration = dt > 0 ? (t.speed-before)/dt : 0;
       this._place(t, dt);
     }
     // …and the same place in it afterwards
     this._rideAfter();
+    this.railAudio.update(this, dt);
   }
 
   _stream(dt, px, pz) {
@@ -762,7 +764,13 @@ export class Trains {
     // streaming decision we are allowed to make.
     for (const t of this.trains) {
       if (t === this.riding) continue;
-      if (Math.hypot(t.x - px, t.z - pz) > DESPAWN) this._remove(t);
+      const distance = Math.hypot(t.x - px, t.z - pz);
+      if (t.approach && (t.s-t.approach.s)*t.dir>t.length) {
+        t.passedPlatform=true;
+        t.approach=null;
+      }
+      if (distance > DESPAWN || (t.line && distance > 1250 &&
+          (t.turning || t.passedPlatform))) this._remove(t);
     }
     this._nearT -= dt;
     if (this._nearT <= 0) {
@@ -785,8 +793,12 @@ export class Trains {
   // close enough to matter, with no other train breathing down its neck.
   _trySpawn(px, pz) {
     if (!this._near.length) return;
+    if (!this.locked && dispatch(this, px, pz)) return;
+    // Leave room for an arriving long-distance train as tiles finish loading.
+    if (this.trains.size >= KEEP-2) return;
     for (let attempt = 0; attempt < 10; attempt++) {
       const R = this._near[(Math.random() * this._near.length) | 0];
+      if (R.len < 1450 || R.stops.some(st => st.served === false || corridor(R,st))) continue;
       const dir = Math.random() < 0.5 ? 1 : -1;
       const nCars = 3;                                     // the train from Kolín: three coaches
       const len = this._consistLength(nCars);
@@ -812,21 +824,25 @@ export class Trains {
     // flip = "the consist is labelled back-to-front along the route". A
     // reversing train does NOT turn around, it just gets pushed — so the loco
     // stays physically put while the head end changes ends.
-    const flip = Math.random() < 0.5 ? 1 : 0;
+    const specs = consist(opts.family);
+    const flip = opts.flip ?? (specs.length ? 0 : Math.random() < .5 ? 1 : 0);
     const cars = [];
-    nCars = Math.max(2, nCars | 0);
+    nCars = specs.length || Math.max(2, nCars | 0);
     let off = 0;
     for (let i = 0; i < nCars; i++) {
-      const coach = makeCoach({ first: i === 0, last: i === nCars - 1, destination: opts.destination });
+      const spec = specs[i], dim = spec ?? COACH;
+      const coach = makeCoach({ first: i === 0, last: i === nCars - 1, destination: opts.destination,
+        family: opts.family, index: i, count: nCars, spec });
       this.scene.add(coach.group);
       coach.lamps(flip);
-      cars.push({ mesh: coach.group, body: coach.body, coach, len: CAR, off, frame: {},
+      cars.push({ mesh: coach.group, body: coach.body, coach, spec, dim, len: dim.pitch, off, frame: { spec },
         segF: 0, segR: 0, roll: 0, prevH: 0, hasH: false });
-      off += CAR;
+      off += dim.pitch;
     }
     const t = {
       id: ++this._tid, route: R, dir, s: 0, seg: 0, speed: 0, cars,
-      length: off, flip,
+      length: off, flip, family: opts.family, line: opts.line, outward: opts.outward,
+      destination: opts.destination, label: opts.label, only: opts.only, accel: opts.accel ?? ACCEL,
       // every coach's own frame, front to back as built (js/traindeck.js), and
       // the doors: 1 shut … 0 open
       frames: cars.map((v) => v.frame), closed: 1,
@@ -851,15 +867,25 @@ export class Trains {
 
   _remove(t) {
     this.trains.delete(t);
+    this.railAudio.remove(t);
     this.onRemove?.(t);
-    for (const v of t.cars) this.scene.remove(v.mesh);
+    for (const v of t.cars) { this.scene.remove(v.mesh); v.coach.dispose?.(); }
   }
 
   /** Where the HEAD stands when the set is at stop `st`: the middle of the
    *  train at the station, not its nose (an 80 m set stopped with its head at
    *  the building had two coaches out past the platform's end). */
   stopS(t, st) {
-    return clamp(st.s + t.dir * t.length / 2, this._sLo(t), this._sHi(t));
+    let center = st.s;
+    if (t.family && st.name === 'Brno hlavní nádraží') {
+      // The modelled through platforms span u=-8..187. The original stop
+      // at u=115 is for a short local consist, clear of the stair mouths.
+      const a = poseAt(t.route, st.s, t.seg);
+      const [x,z] = t.route.pts[a.seg], [xx,zz] = t.route.pts[a.seg+1];
+      const along = -.848 * (xx-x) + .53 * (zz-z);
+      center -= Math.sign(along)*25;
+    }
+    return clamp(center + t.dir * t.length / 2, this._sLo(t), this._sHi(t));
   }
 
   // the arc window the HEAD may occupy: the tail must stay on the route too,
@@ -876,6 +902,7 @@ export class Trains {
     let best = null, bd = 1e9;
     for (const st of t.route.stops) {
       // a fast train calls at its own stations only (js/express.js `only`)
+      if (t.family && st.served === false) continue;
       if (t.only && !t.only(st.name)) continue;
       const d = (this.stopS(t, st) - t.s) * t.dir;
       if (st === t.departed) { if (d < -30) t.departed = null; continue; }
@@ -896,10 +923,6 @@ export class Trains {
       // the doors: open at a platform, shut again before it moves, and it
       // does not move until they are (a walker in the doorway is not dragged)
       const open = !!t.station && !t.turning && t.dwellT > DOOR_LEAD;
-      if (!open && t.closed < 1 && !t._shutting) {
-        t._shutting = true;
-        if (this._hears(t)) sfx('train_doors', 0.5);
-      }
       this._doors(t, open ? t.closed - DOOR_OPENS * dt : t.closed + DOOR_SHUTS * dt);
       if (t.dwellT > 0 || t.closed < 1) return;
       this._depart(t);
@@ -913,9 +936,7 @@ export class Trains {
     if (st) tgt = Math.min(tgt, stopEnvelope((this.stopS(t, st) - t.s) * t.dir));
     tgt = Math.min(tgt, stopEnvelope(this._toEnd(t)));
     if (tgt < 0) tgt = 0;
-    // 0.55 up, 0.9 down: everything about the way this accelerates says the
-    // thing weighs 400 tonnes, and that is the entire point
-    if (t.speed < tgt) t.speed = Math.min(tgt, t.speed + ACCEL * dt);
+    if (t.speed < tgt) t.speed = Math.min(tgt, t.speed + t.accel * dt);
     else t.speed = Math.max(tgt, t.speed - BRAKE * dt);
     t.s = clamp(t.s + t.dir * t.speed * dt, this._sLo(t), this._sHi(t));
     // arrival tests — a platform first, the buffer stop second
@@ -936,13 +957,8 @@ export class Trains {
     t.station = st;
     t.stopName = st ? st.name : null;
     t.nextStopName = t.stopName;
-    t._shutting = false;
-    // the ČD platform chime, then the doors — but only if anyone is close
-    // enough to hear it, otherwise a region's worth of trains chimes at once
-    if (this._hears(t)) {
-      if (st) sfx('station_bell', 0.5);
-      if (st) sfx('train_doors', 0.55);
-    }
+    if (st && (!t.approach || st===t.approach)) t.passedPlatform = true;
+    t.platformStop = null;
   }
 
   _depart(t) {
@@ -950,8 +966,11 @@ export class Trains {
     t.dwellLeft = 0;
     t.halted = false;
     this._doors(t, 1);
-    const near = this._hears(t);
-    if (t.turning) {
+
+    // At a domestic terminus let people step off first. Reverse at the
+    // platform even when the map has more track beyond the destination.
+    const terminal = t.station && endsAt(t, t.station.name);
+    if (t.turning || terminal) {
       // end of the line: the head end swaps to the other end of the consist
       // and the labelling flips with it, so the loco stays exactly where it
       // is and starts pushing — which is what a Czech push-pull set does.
@@ -959,6 +978,10 @@ export class Trains {
       t.s = t.s - t.dir * t.length;
       t.dir = -t.dir;
       t.flip ^= 1;
+      if (t.line) {
+        Object.assign(t,service(t.line,!t.outward));
+        for (const v of t.cars) v.coach.destination?.(t.destination);
+      }
       t.seg = 0;
       for (const v of t.cars) {
         v.segF = 0; v.segR = 0; v.hasH = false;
@@ -969,18 +992,12 @@ export class Trains {
       // the direction. Keeping it would make the train run back through the
       // last station it served without stopping — the one place on the whole
       // line where a passenger is definitely standing waiting for it.
-      t.departed = null;
+      t.departed = terminal ? t.station : null;
     } else if (t.station) {
-      t.departed = t.station;                 // don't brake for the one we left
-      if (near) sfx('train_horn', 0.45);
+      t.departed = t.station;
     }
     t.station = null;
     t.stopName = null;
-  }
-
-  // close enough to be heard: the platform, or aboard
-  _hears(t) {
-    return t === this.riding || Math.hypot(t.x - this._fx, t.z - this._fz) < BELL_R;
   }
 
   // The doors of every coach, 1 shut … 0 open.
@@ -988,7 +1005,10 @@ export class Trains {
     closed = clamp(closed, 0, 1);
     if (closed === t.closed) return;
     t.closed = closed;
-    for (const v of t.cars) v.coach.doors(closed);
+    if (t.family && t.station && (t.platformStop !== t.station || t.platformRoute !== t.route)) {
+      setPlatform(this.city,t);
+    }
+    for (const v of t.cars) v.coach.doors(closed,v.frame.side,v.frame.enabled);
   }
 
   // Place every vehicle from its two BOGIE positions along the route. This is
@@ -1006,11 +1026,12 @@ export class Trains {
       // distance of this vehicle's front/rear bogie BEHIND the head end
       const base = flip ? t.length - v.off - v.len : v.off;
       // (a flipped coach has its BACK toward the head of the set)
-      const lead = base + (flip ? BOGIE_B : BOGIE_F);
+      const {mid,front,back,bogie,rise} = v.dim;
+      const lead = base + (flip ? mid - back : front - mid) - bogie;
       const pf = poseAt(R, t.s - t.dir * lead, v.segF);
       const fx = pf.x, fy = pf.y, fz = pf.z;
       v.segF = pf.seg;
-      const pr = poseAt(R, t.s - t.dir * (lead + BOGIE_SPAN), v.segR);
+      const pr = poseAt(R, t.s - t.dir * (lead + 2 * bogie), v.segR);
       const rx = pr.x, ry = pr.y, rz = pr.z;
       v.segR = pr.seg;
       let dx = fx - rx, dz = fz - rz;
@@ -1027,15 +1048,17 @@ export class Trains {
       // their suspension) by the rate the heading is turning × speed
       if (dt > 0) {
         const rate = v.hasH ? angWrap(h - v.prevH) / dt : 0;
-        const tgt = clamp(rate * t.speed * 0.012, -0.055, 0.055);
+        const pend = t.family === 'pendolino';
+        const max = pend ? .09 : .045;
+        const tgt = clamp(rate * t.speed * (pend ? .035 : .012) * (flip ? -1 : 1), -max, max);
         v.roll += (tgt - v.roll) * Math.min(1, 4 * dt);
         v.body.rotation.z = v.roll;
       }
       v.prevH = h; v.hasH = true;
       const m = v.mesh.position;
-      frameAt(m.x, m.y, m.z, h, v.coach.first, v.coach.last, COACH.mid, COACH.rise, v.frame);
+      frameAt(m.x, m.y, m.z, h, v.coach.first, v.coach.last, mid, rise, v.frame);
       v.coach.lod(Math.hypot(m.x - this._fx, m.z - this._fz));
-      if (i === 0) {                       // the loco is the train's own pose
+      if (i === (flip ? t.cars.length - 1 : 0)) {
         t.x = v.mesh.position.x; t.y = v.mesh.position.y; t.z = v.mesh.position.z;
         // …but t.heading is where the TRAIN is going, not which way the loco
         // faces: on a flipped set the two differ by π and a chase camera that
@@ -1049,7 +1072,6 @@ export class Trains {
       && Math.hypot(t.x - this._fx, t.z - this._fz) < PASS_R) {
       t._passT = 6;
       if (this.storyPass) this.storyPass();
-      else sfx('train_pass', 0.6);
     }
   }
 
@@ -1064,8 +1086,20 @@ export class Trains {
   nearestBoardable(x, z, r) {
     let best = null, bd = r;
     for (const t of this.trains) {
-      if (!t.halted) continue;
+      if (!t.halted || !t.station) continue;
       for (const v of t.cars) {
+        if (v.spec) {
+          const f = v.frame;
+          const side = (z - f.z) * f.c - (x - f.x) * f.s;
+          if (side * f.side < 0) continue;
+          for (let i=0; i<v.spec.doors.length; i++) {
+            if (!f.enabled?.[i]) continue;
+            const u = v.spec.doors[i];
+            const d = Math.hypot(x - f.x - u*f.c, z - f.z - u*f.s);
+            if (d < bd) { bd = d; best = t; }
+          }
+          continue;
+        }
         const m = v.mesh.position;
         const hx = -Math.sin(v.mesh.rotation.y) * (v.len / 2 - 0.5);
         const hz = -Math.cos(v.mesh.rotation.y) * (v.len / 2 - 0.5);
@@ -1078,4 +1112,4 @@ export class Trains {
 }
 
 // boarding by the door, the ride, the seat: js/trainride.js
-installRide(Trains, VMAX);
+installRide(Trains);

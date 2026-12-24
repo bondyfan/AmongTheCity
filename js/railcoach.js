@@ -1,10 +1,5 @@
-// ---- railcoach.js: the coach every train of the open world is made of ----
-// Frank, 21 Nov 2026: "vlaky, aby všechny vlaky byly tak, jako je to, když
-// nastupuje jako z Kolína ... úplně jako takhle stejný model toho vlaku".
-// So a train of js/trains.js is no longer a row of painted slabs: each of its
-// vehicles is the campaign's coach (js/prologue-coach.js), built from the very
-// same calls: the saloon, the seats, the tables, the doors, the bogies.
-//
+// Family services use the dimensional fleet. Unspecified local services
+// retain the walkable three-car set shared with the Kolín prologue.
 // The campaign draws its one train as some thirty instanced batches. Six
 // trains of three coaches would be five hundred draws that way, so here the
 // boxes of a coach are MERGED once into three geometries (what is solid, what
@@ -18,6 +13,8 @@
 // quarter and pushed back by MID.
 
 import * as THREE from 'three';
+import { consist } from './railfleet/fleet.js';
+import { fleetCoach } from './railfleet/model.js';
 import { coach, running, gangway, cab, cabLamp, doorLeaf, leafAt, lettering, PITCH } from './prologue-coach.js';
 
 export const COACH = Object.freeze({
@@ -214,7 +211,11 @@ const still = (o) => { o.updateMatrix(); o.matrixAutoUpdate = false; return o; }
  * `first` is the leading coach of an unflipped set (a cab at its front),
  * `last` the trailing one; every other end gets a gangway to the coach behind.
  */
-export function makeCoach({ first = false, last = false, destination = 'Osobní vlak' } = {}) {
+export function makeCoach(options = {}) {
+  const { family, index = 0, spec = consist(family)[index], count = spec?.count,
+    first = !!spec && spec.index === 0, last = !!spec && spec.index === count - 1,
+    destination = 'Osobní vlak' } = options;
+  if (spec) return fleetCoach(spec, destination, first, last);
   const G = parts(), M = mats();
   const group = new THREE.Group(), body = new THREE.Group(), model = new THREE.Group();
   group.add(body);

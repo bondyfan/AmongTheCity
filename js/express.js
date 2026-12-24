@@ -1,7 +1,6 @@
 // ---- express.js: the R train Pardubice - Praha, and the skip (round 8) ----
-// js/trains.js runs a fleet of RANDOM trains (Math.random spawn and
-// direction, free, nothing says where one goes). This adds the one train a
-// player can plan on: "R Pardubice - Praha", leaving Pardubice hl.n. every
+// In addition to the corridor services this schedules the original
+// ticketed "R Pardubice - Praha" from Pardubice hl.n. every
 // hour of GAME time (at half past, the clock's own phase; it runs in from the
 // east and stands there with its doors open first), calling at Přelouč, Kolín, Český Brod and Praha-Libeň,
 // and running into Praha hl.n. over the 6.2 km the chainer could not join
@@ -16,7 +15,7 @@
 //
 // THE HEADWAY is one game hour, not the brief's twenty minutes: at DAY_LENGTH
 // 1440 s a game minute is one real second, a platform stand is 25 s, and a
-// set is 144 m long, so a train every 20 s would arrive on top of the one
+// set is over 200 m long, so a train every 20 s would arrive on top of the one
 // just leaving. An hour (one real minute) clears the platform with room.
 
 import { worldT, tod } from './worldclock.js';
@@ -24,6 +23,7 @@ import { DAY_LENGTH } from './config.js';
 import { tilesReady } from './startplace.js';
 import { stitchPath } from './railstitch.js';
 import { gradedPath } from './trains.js';
+import { lengthOf } from './railops/services.js';
 import { HLN, posAt, transferRoute, towardPrague } from './expressroute.js';
 import { untiledAt, throughHole, loaded, until, sleep } from './expresshole.js';
 
@@ -40,7 +40,7 @@ const LEAD_MIN = 30;                        // …and no later than this: it mus
 const APPROACH = 420;                       // m up the line from the platform it comes from
 const STAND_MIN = 8;                        // s with the doors open, even when it runs late
 const NEAR = 2500;                          // m: the express is set up when the player is this near
-const CARS = 5;
+const R_LENGTH = lengthOf('rychlik');
 const MAIN_MIN = 4000;                      // m: shorter is a platform track or a siding
 // the end of line 010 in the tiles (the Libeň yard) and the station it should reach
 const LIBEN_END = [-89177, -7618];
@@ -79,8 +79,8 @@ export class Express {
     let best = null;
     for (const R of this.trains.routes) {
       if (R.len < MAIN_MIN || (best && R.len <= best.R.len)) continue;
-      const st = R.stops.find((s) => s.name === ORIGIN);
-      if (st) best = { R, st };
+      const st = R.stops.find((s) => s.name === ORIGIN && s.served !== false);
+      if (st && !R.stops.some(s=>s.name==='Pardubice-Rosice nad Labem')) best = { R, st };
     }
     return best;
   }
@@ -122,10 +122,16 @@ export class Express {
       this.towardPrague(ex);
     }
     const o = this._origin();
-    if (!o || Math.hypot(o.st.x - focus.x, o.st.z - focus.z) > NEAR) return;
+    if (!o || Math.hypot(o.st.x - focus.x, o.st.z - focus.z) > NEAR) {
+      this.trains.reservedR = null;
+      return;
+    }
     const now = worldT(), dep = nextDeparture(now);
     if (dep === this._dep || dep - now > LEAD || dep - now < LEAD_MIN) return;
     this._spawn(o.R, o.st, dep, now, focus);
+    // A conflicting arrival gets to finish its stop. The next available
+    // slot belongs to the timetabled R, not another unscheduled arrival.
+    this.trains.reservedR = this._dep === dep ? null : o.R;
   }
 
   _spawn(R, st, dep, now, focus) {
@@ -137,16 +143,19 @@ export class Express {
     // the platform and the way in to it must be free: a random train there
     // is taken off unless the player can see it (then this departure is skipped)
     for (const o of tr.trains) {
-      if (o.route !== R || o === tr.riding) continue;
+      if (o.route !== R) continue;
+      if (o === tr.riding || (o.family && (o.dir !== dir || (o.s-st.s)*dir<0))) return;
       if (Math.abs(o.s - st.s) > APPROACH + 300) continue;
-      if (Math.hypot(o.x - focus.x, o.z - focus.z) < 250) return;
+      if (Math.hypot(o.x - focus.x, o.z - focus.z) < 250 + o.length || o.family) return;
       tr._remove(o);
     }
     // IT ARRIVES (Frank, 21 Nov 2026: "musí opravdu ten vlak přijet, potom se
     // odjet fyzicky"). It used to appear standing at the platform; now it is
     // put on the line APPROACH m short of it, rolling, runs in, stops with
     // its middle at the station and waits there for its minute.
-    const t = tr._spawn(R, st.s - dir * (APPROACH - CARS * 13), dir, CARS, { destination: 'Praha hl. n.' });
+    const t = tr._spawn(R, st.s - dir * (APPROACH - R_LENGTH / 2), dir, 0, {
+      family: 'rychlik', destination: 'Praha hl. n.', only: name => calls(name) || name === ORIGIN,
+    });
     if (!t) return;
     this._dep = dep;
     t.express = dep;

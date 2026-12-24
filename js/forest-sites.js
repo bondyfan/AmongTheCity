@@ -7,6 +7,7 @@ import { clipRingToRect } from './meshes.js';
 import { ringDistance, wallDistance } from './tree-clearance.js';
 import { treeRoads, inTreeRoad } from './tree-roads.js';
 import { rnd } from './treeshapes.js';
+import { maintained } from './brezuvky/site.js';
 
 const STEP = 15, GRID = CHUNK / STEP;
 const TAU = Math.PI * 2;
@@ -82,6 +83,7 @@ export function forestSites(world,cx,cz) {
     const seed = ((Math.imul(i,0x27d4eb2d) ^ Math.imul(j,0x165667b1))>>>0)%1000003;
     if (rnd(seed,1)>.55) continue;
     const x = STEP*(i+.22+.56*rnd(seed,2)), z = STEP*(j+.22+.56*rnd(seed,3));
+    if (world.brezuvky && maintained(x,z)) continue;
     const r = .27+1.23*rnd(seed,4)**2;
     const pad = 2.2*r+.7;
     if (!wooded(woods,x,z,pad) || wallDistance(hard,x,z,pad)<pad || !clear(lines,x,z,pad)) continue;

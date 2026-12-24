@@ -1,3 +1,4 @@
+import { hotelLot, X as hotelX, Z as hotelZ } from './brezuvky/site.js';
 import { dealerBayAt } from './stores/showplaces.js';
 import { region } from './regions.js';
 const MAHE = region().id === 'mahe';
@@ -317,6 +318,8 @@ export class ParkingLots {
       if (!this._holds(lot)) this._live.delete(lot);
     }
     const lots=lotsNear(this.city,pos.x,pos.z,REACH+CHUNK,this._seen,this._near);
+    if(this.world?.brezuvky && Math.abs(pos.x-hotelX)<REACH+CHUNK && Math.abs(pos.z-hotelZ)<REACH+CHUNK)
+      lots.push(hotelLot);
     if(lots.some(l=>l._townLot)) lots.sort((a,b)=>Number(!!b._townLot)-Number(!!a._townLot));
     for (const lot of lots) {
       const [fx, fz] = lot.o[0];

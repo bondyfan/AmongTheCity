@@ -19,6 +19,7 @@
 
 import { CHUNK } from './config.js';
 import { strHash } from './identity.js';
+import { built } from './brezuvky/site.js';
 
 const CAR_LEN = 5.0, CAR_WID = 1.9;      // the footprint tested: a van's, so any kind fits
 const PROP_R = 0.75;                     // m a bench, bin, tree trunk or sign keeps a car's side off
@@ -60,7 +61,9 @@ export function footprintClear(city, x, z, h, len = CAR_LEN, wid = CAR_WID, opts
   const na = Math.ceil(len / 0.5), nw = Math.ceil(wid / 0.5);
   for (let i = 0; i <= na; i++) for (let j = 0; j <= nw; j++) {
     const a = -hl + (len * i) / na, c = -hw + (wid * j) / nw;
-    pts.push(x + fx * a + rx * c, z + fz * a + rz * c);
+    const px=x+fx*a+rx*c, pz=z+fz*a+rz*c;
+    if (built(px,pz)) return false;
+    pts.push(px,pz);
   }
   const R = (opts?.clearance ? Math.hypot(hl, hw) : hl) + 3;
   const c0 = Math.floor((x - R) / CHUNK), c1 = Math.floor((x + R) / CHUNK);

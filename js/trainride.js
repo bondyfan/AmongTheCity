@@ -13,16 +13,17 @@
 //
 // These are methods of Trains (js/trains.js), kept here for the 400-line rule.
 
-import { trainStart, trainStop, trainSet } from './audio.js';
+import { exitDoor } from './railops/platform.js';
 import { locate, toWorld, deckY, deckWalls, atDoor, seatNear, FLOOR, DOOR_OPEN } from './traindeck.js';
 import { doorX } from './prologue-coach.js';
 import { seating } from './prologue-seat.js';
 
 const BODY = 2.8;      // m of coach over its base a walker's body can meet
 const STEP_UP = 1.54;  // m a walker's feet may be off the floor and still be "in" (the campaign's)
-const near = (t, x, z) => Math.abs(x - t.x) + Math.abs(z - t.z) < t.length + 40;
+// On diagonal track a taxicab distance would cut off the last coaches.
+const near = (t, x, z) => Math.hypot(x - t.x, z - t.z) < t.length + 40;
 
-export function installRide(Trains, VMAX) {
+export function installRide(Trains) {
   // (descriptors, not Object.assign: the getters must stay getters)
   Object.defineProperties(Trains.prototype, Object.getOwnPropertyDescriptors({
     /**
@@ -53,7 +54,7 @@ export function installRide(Trains, VMAX) {
           let moved = false;
           for (const t of this.trains) {
             if ((t !== this.riding && !t.halted) || !near(t, pos.x, pos.z)) continue;
-            const base = t.frames[0].y;
+            const base = t.frames.find(f => Math.abs(f.x-pos.x)+Math.abs(f.z-pos.z)<24)?.y ?? t.frames[0].y;
             if (opts.yLo > base + BODY || opts.yHi < base) continue;
             if (deckWalls(t.frames, pos, r, t.closed)) moved = true;
           }
@@ -108,6 +109,10 @@ export function installRide(Trains, VMAX) {
         if (!o.halted || o.closed >= DOOR_OPEN || !near(o, p.pos.x, p.pos.z)) continue;
         const at = locate(o.frames, p.pos.x, p.pos.z);
         if (!at) continue;
+        if (o.family) {
+          const f=o.frames[at.i];
+          if (!f.spec.doors.some((u,i)=>f.enabled?.[i] && Math.abs(u-at.u)<.95) || at.v*f.side<0) continue;
+        }
         const floor = o.frames[at.i].y + FLOOR;
         if (typeof p.y === 'number' && Math.abs(p.y - floor) > STEP_UP) continue;
         this._enter(o, at);
@@ -120,14 +125,12 @@ export function installRide(Trains, VMAX) {
       const t = this.riding;
       if (!t) return;
       this._syncRide();
-      trainSet(Math.abs(t.speed) / VMAX);
     },
 
     _enter(t, at) {
       this.riding = t;
       this._at = at;
       this._baseY = t.frames[at.i].y;
-      trainStart();
       this.opts.onBoard?.(t);
     },
 
@@ -136,7 +139,7 @@ export function installRide(Trains, VMAX) {
       this.riding = null;
       this._at = null;
       this._seat?.clear();
-      trainStop();
+      this.railAudio?.leave();
       if (p?.pos) { this.ridePos.x = p.pos.x; this.ridePos.z = p.pos.z; }
       if (typeof p?.y === 'number') this.ridePos.y = p.y;
       this.opts.onAlight?.(this.ridePos);
@@ -154,7 +157,9 @@ export function installRide(Trains, VMAX) {
     board(train, player) {
       if (!train || !this.trains.has(train) || !train.halted || this.riding) return false;
       if (player) this.player = player;
-      this._enter(train, { i: 0, u: 3, v: 0 });
+      const i = train.frames.findIndex(f => f.spec?.passenger !== false);
+      if (i < 0) return false;
+      this._enter(train, { i, u: train.family ? 0 : 3, v: 0 });
       this._syncRide(true);
       return true;
     },
@@ -169,10 +174,11 @@ export function installRide(Trains, VMAX) {
       const f = t.frames[Math.min(this._at?.i ?? 0, t.frames.length - 1)];
       const st = t.station;
       const side = st && (st.z - f.z) * f.c - (st.x - f.x) * f.s < 0 ? -1 : 1;
-      const w = toWorld(f, doorX, side * 4.6);
+      const w = t.family ? exitDoor(t, this._at) : toWorld(f, doorX, side * 4.6);
+      if (!w || (t.family && (!st || t.closed >= DOOR_OPEN))) return false;
       const tgt = this._rideTarget();
       if (tgt) { tgt.x = w.x; tgt.z = w.z; }
-      if (this.player && typeof this.player.y === 'number') this.player.y = f.y - 0.6;
+      if (this.player && typeof this.player.y === 'number') this.player.y = (w.y ?? f.y) - 0.6;
       this._leave();
       return true;
     },
@@ -219,7 +225,7 @@ export function installRide(Trains, VMAX) {
       const seat = this._seatCtl();
       if (!seat) return null;
       if (seat.taken) return seat.settled ? 'rise' : 'busy';
-      return seatNear(this._at.u) ? 'sit' : null;
+      return seatNear(this._at.u, this.riding.frames[this._at.i].spec) ? 'sit' : null;
     },
     get seated() { return !!this._seat?.settled; },
 
@@ -229,7 +235,7 @@ export function installRide(Trains, VMAX) {
       if (!act) return false;
       if (act === 'rise') this._seat.rise();
       else if (act === 'sit') {
-        const at = this._at, target = seatNear(at.u);
+        const at = this._at, target = seatNear(at.u, this.riding.frames[at.i].spec);
         this._seat.sit(target, at.u, at.v, this.player.heading);
       }
       return true;

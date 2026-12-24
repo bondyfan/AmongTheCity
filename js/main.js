@@ -1033,7 +1033,7 @@ function updateCamera(dt) {
   // the one that crosses a block every fifth of a second.
   const flying = !!(game.heli || game.jet);
   const enclosed = !flying && !game.car && (journey?.aboard || !!trains?.riding || flightNow()?.aboard ||
-    world.clubs?.inside(tx,tz,player.y) || world.stationPassages?.inside(tx, tz, player.y));
+    world.clubs?.inside(tx,tz,player.y) || world.brezuvky?.inside(tx,tz,player.y) || world.stationPassages?.inside(tx, tz, player.y));
   // (a car is only ever under a store's roof in a showroom, and is looked at from inside it too)
   const inShop = !flying && !!world.stores?.covered(tx, tz);
   const inTerminal = !flying && !game.car && !!world.airport?.covered(tx, tz);
@@ -1045,6 +1045,13 @@ function updateCamera(dt) {
   let px = tx + Math.sin(camYaw) * flat;
   let pz = tz + Math.cos(camYaw) * flat;
   let py = ty + height * (indoors ? 0.25 : 1) * hk + Math.sin(pitch) * dist;
+  // The wall behind a compartment seat can be just 35 cm from the cushion.
+  // Keep the near plane beyond it without changing where the player looks.
+  if (trains?.seated && trains.riding?.family) {
+    px = tx + (px-tx)*.58;
+    py = ty + (py-ty)*.58;
+    pz = tz + (pz-tz)*.58;
+  }
   if (parking) py = world.interiors.palac.cameraY(px,pz,py,game.car?.y ?? player.y);
   if (home?.inside) py = underEntrance(home.house, px, py, pz);
   // under a station canopy the lens stays under it too (js/station-passages.js lid)
@@ -1071,7 +1078,7 @@ function updateCamera(dt) {
   let wantT = 1;
   // (in a chain store the walls are the store's own: js/stores/world.js outside)
   const camHit = (x, y, z, pad) => antiStrike?.solid(x,y,z) || world.interiors?.occupied(x, y, z, pad) || (inShop && world.stores.outside(tx, tz, x, z))
-    || (inTerminal && world.airport.outside(tx, tz, x, z));
+    || world.brezuvky?.occupied(x,y,z,pad) || (inTerminal && world.airport.outside(tx, tz, x, z));
   if (parking || home?.inside || (indoors && world.interiors?.palac?.covered(tx,tz))) {
     const delta = new THREE.Vector3(px-tx,py-ty,pz-tz);
     const length = delta.length();
@@ -1120,6 +1127,7 @@ function updateCamera(dt) {
   if (parking) camSmooth.y = world.interiors.palac.cameraY(camSmooth.x,camSmooth.z,camSmooth.y,game.car?.y ?? player.y);
   if (home?.inside) camSmooth.y = underEntrance(home.house, camSmooth.x, camSmooth.y, camSmooth.z);
   if (!flying && !indoors) camSmooth.y = underBridgeY(world, tx, ty, tz, camSmooth);
+  if (!flying && !indoors && world.brezuvky?.clipCamera(tx,ty,tz,camSmooth)) fpHideSelf(true);
   camera.position.copy(camSmooth);
   if (waterPlay?.active) waterPlay.waters.camera(camera.position,tx,ty,tz,waterPlay.level,!!waterPlay.ride);
   if (miruLight.value && player.grounded && moving && !game.car && !game.heli && !game.jet && !input.mouse.right) {
@@ -1689,6 +1697,7 @@ input.onKey('KeyE', () => {
   // a counter, the gate, seat 14A, getting up (js/flight.js)
   if (!game.car && !player.inCar && flightNow()?.use()) return;
   if (!game.car && !player.inCar && !game.heli && !game.jet && world.clubs?.use(player)) return;
+  if (!game.car && !player.inCar && !game.heli && !game.jet && world.brezuvky?.use(player)) return;
   // The upstairs shop and street vehicles share the cellar's map coordinates.
   if (!game.car && !player.inCar && world.clubs?.inside(player.pos.x,player.pos.z,player.y)) return;
   // a shelf, a till, a kiosk, a seat: whatever the store the player is in offers
@@ -3163,7 +3172,7 @@ function updateHud(dt) {
   } else if (trains?.riding) {
     $id('speedo').classList.remove('hidden');
     $id('speed-num').textContent = Math.round(Math.abs(trains.riding.speed ?? 0) * 3.6);
-    $id('speed-unit').textContent = 'km/h · ČD';
+    $id('speed-unit').textContent = trains.riding.family === 'regiojet' ? 'km/h · RegioJet' : 'km/h · ČD';
   } else if (game.jet) {
     // airspeed, altitude, and whether the burner is lit — the three numbers a
     // pilot actually watches. Mach is worth showing because past 1 234 km/h it
@@ -3315,7 +3324,7 @@ function updateHud(dt) {
       // and it tells you what you just walked into
       const inside = world?.interiors?.labelAt(player.pos.x, player.pos.z);
       const car = nearestEnterableCar();
-      const clubHint = world?.clubs?.hint(player);
+      const clubHint = world?.clubs?.hint(player) ?? world?.brezuvky?.hint(player);
       const homeHint = clubHint ?? world?.interiors?.visit.house?.hint(player) ?? world?.interiors?.palac?.hint(player);
       if (homeHint) {
         hint.textContent = homeHint;
@@ -4598,6 +4607,7 @@ function stepGame(dt) {
   // and building them for a car doing 130 km/h would be a hitch for nothing.
   world.stationPassages.update(player.pos.x,player.pos.z,sky?.nightK ?? 0);
   world.clubs?.update(player.pos.x,player.pos.z,player.y);
+  world.brezuvky?.update(dt,player,sky?.nightK ?? 0,getSettings().preset==='low');
   if (regionId() === 'be-liege') updateFront(scene, world, player.pos, sky?.nightK ?? 0);
   cape?.updateCape(player.pos, sky?.nightK ?? 0);
   world.stationPassages.advanceEscalator(dt,player);
@@ -4870,7 +4880,7 @@ function stepGame(dt) {
   jetNearest = game.jet ?? nearestParked(fighters, player.pos.x, player.pos.z, Infinity);
   if (weapons) weapons.update(dt, { cars: weapons.live.length ? _blastList() : [], pilot:game.heli, peds });
   updateAim(dt);
-  clouds?.update(dt, camera, sky?.sunDir, sky?.nightK ?? 0, climate.cloud);
+  clouds?.update(dt, camera, sky?.sunDir, sky?.nightK ?? 0, climate.cloud, world?.brezuvky?.cloudLight);
   const waterTime = performance.now() * .001;
   const preset = getSettings().preset;
   regionSea?.update(waterTime, camera.position, sky, scene.fog, climate, preset);
@@ -4956,6 +4966,7 @@ function stepGame(dt) {
     || world.stationPassages?.inside(eye.x, eye.z, eye.y)
     || world.interiors?.palac?.garageView(eye.x,eye.z,game.car?.y ?? player.y) && world.interiors.palac.covered(eye.x,eye.z)
     || world.clubs?.inside(player.pos.x,player.pos.z,player.y)
+    || world.brezuvky?.inside(player.pos.x,player.pos.z,player.y)
     || (!airFlier() && (world.stores?.covered(eye.x, eye.z) || world.airport?.covered(eye.x, eye.z))));
   const liquid = hasPuddles(climate);
   const rainCar = game.car ?? passenger;

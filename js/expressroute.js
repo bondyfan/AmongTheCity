@@ -88,11 +88,14 @@ export function transferRoute(tr, t) {
  */
 export function towardPrague(tr, t) {
   const R = t.route;
-  const here = posAt(R, t.s), fw = posAt(R, Math.max(0, Math.min(R.len, t.s + t.dir * 30)));
+  // A full-length R stops with its nose beyond PLATFORM_R. Compare the
+  // platform centres and restore the head offset after choosing the line.
+  const centre = t.family && t.station ? t.station.s : t.s;
+  const here = posAt(R, centre), fw = posAt(R, Math.max(0, Math.min(R.len, centre + t.dir * 30)));
   let hx = fw[0] - here[0], hz = fw[1] - here[1];
   const hl = Math.hypot(hx, hz) || 1; hx /= hl; hz /= hl;
   const score = towardScore;
-  let best = { R2: R, s2: t.s, dir: t.dir, sc: score(R, t.s, t.dir) };
+  let best = { R2: R, s2: centre, dir: t.dir, sc: score(R, centre, t.dir) };
   const poi = t.station?.poi;
   for (const R2 of tr.routes) {
     if (R2 === R || R2.len < 2000) continue;
@@ -100,6 +103,8 @@ export function towardPrague(tr, t) {
     // into Praha hl.n. is a route 30 m across the station from the one the
     // express came in on, and no route passes within SWITCH_R of both
     const st2 = poi ? R2.stops.find((x) => x.poi === poi) : null;
+    if (t.family && poi && (!st2 || st2.served === false)) continue;
+    if (t.family && st2 && [...tr.trains].some(o => o.route === R2 && Math.abs(o.s - st2.s) < t.length + o.length)) continue;
     if (st2 && Math.hypot(st2.x - here[0], st2.z - here[1]) <= PLATFORM_R) {
       const a = posAt(R2, Math.max(0, st2.s - 15)), b = posAt(R2, Math.min(R2.len, st2.s + 15));
       const bl = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
@@ -137,6 +142,7 @@ export function towardPrague(tr, t) {
   // stop it departs from and not one it brakes for
   const st = best.R2.stops.find((x) => x.poi === t.station?.poi);
   if (st) t.station = st;
+  if (t.family && st) t.s = tr.stopS(t, st);
   tr._place(t, 0);
   if (t === tr.riding) tr._syncRide();
   return true;

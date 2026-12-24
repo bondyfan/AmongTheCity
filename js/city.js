@@ -47,6 +47,7 @@ import { Interiors } from './interiorsim.js';
 import { palacPart } from './palac/plan.js';
 import { collideFragnee } from './liege/fragnee.js';
 import { Pernerka } from './pernerka/world.js';
+import { Brezuvky } from './brezuvky/world.js';
 import { landmarkSolids, solidHas } from './landmarks.js';
 import { isOldBridgeWay } from './landmarks-praha.js';
 import { Terrain, groundFor } from './terrain.js';
@@ -542,6 +543,7 @@ export class CityWorld {
     // "how high is the world here" — collision, the walk controller, the debris
     // pool — resolves through heightAt(), and heightAt() is now this.
     this.terrain = new Terrain(city.tile ?? 4800);
+    if (region().czech) this.brezuvky = new Brezuvky(scene,this.terrain);
     this.mats.terrain = this.terrain;
     // A height map landing changes the SHAPE of ground that has already been
     // meshed, so the chunks over it have to be rebuilt — the same treatment a
@@ -1867,7 +1869,7 @@ export class CityWorld {
   }
 
   surfaceY(x, z, near, track) {
-    const parking = this.interiors?.palac?.driveY(x,z,near);
+    const parking = this.interiors?.palac?.driveY(x,z,near) ?? this.brezuvky?.driveY(x,z);
     if (parking != null) {
       if (track) Object.assign(track,{x,z,y:parking,span:null,station:0,loose:0});
       _surf.y = parking;
@@ -2330,6 +2332,8 @@ export class CityWorld {
     if (air > -Infinity && this.airport.carrying(x, z)) return air;
     const club = this.clubs?.floor(x, z, maxY);
     if (Number.isFinite(club)) return club;
+    const hotel = this.brezuvky?.floor(x,z,maxY);
+    if (Number.isFinite(hotel)) return hotel;
     const passage = this.stationPassages?.floor(x, z, maxY);
     if (Number.isFinite(passage)) return passage;
     const mall = this.interiors?.palac?.floor(x,z,maxY);
@@ -2515,6 +2519,7 @@ export class CityWorld {
     const lv = opts?.y ?? opts?.yLo ?? opts?.aboveY;
     if (collideFragnee(pos, radius, lv)) pushed = true;
     if (this.pernerka?.collide(pos, radius, lv)) pushed = true;
+    if (this.brezuvky?.collide(pos,radius,opts)) pushed = true;
     if (this.cape?.collide(pos, radius, lv)) pushed = true;
     if (hulls) {
       // A DRIVEN car's own corner probes (vehicles.js wallPass: it asks with

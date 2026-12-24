@@ -66,6 +66,7 @@ import { HALL } from './anti-strike/hall-site.js';
 import { region, regionId, regionKey, arrival } from './regions.js';
 import { airportMarks } from './airport-marks.js';
 import { MARKS as clubMarks } from './clubs/plan.js';
+import { hotelMark } from './brezuvky/site.js';
 import { PARTS, partOf } from './campaignparts.js';
 
 let store = browserStore();
@@ -933,7 +934,7 @@ function rebuildMarks(x, z) {
     marks.push({ x: p.x, z: p.z, kind: 'fuel', rim: false });
   // the airports the flight leaves from (js/airport-marks.js)
   for (const m of airportMarks()) marks.push(m);
-  if (region().id === 'cz') marks.push(...clubMarks,{...HALL.door,kind:'arena',label:HALL.label});
+  if (region().id === 'cz') marks.push(...clubMarks,hotelMark,{...HALL.door,kind:'arena',label:HALL.label});
   // the part of the campaign that waits at its start (js/campaignparts.js)
   const next = nextPart();
   if (next) marks.push({ x: next.at.x, z: next.at.z, kind: 'story', rim: true, label: next.title });

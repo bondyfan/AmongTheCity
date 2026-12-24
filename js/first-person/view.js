@@ -12,6 +12,7 @@ export function indoorSpace(world, player) {
   const plan = world.interiors.modelAt(x, z)?.plan;
   return !!(
     world.clubs?.inside(x, z, player.y) ||
+    world.brezuvky?.inside(x, z, player.y) ||
     (plan && player.y >= plan.y0 - 1.6 && player.y < plan.top) ||
     world.stores?.covered(x, z) ||
     world.airport?.covered(x, z) ||

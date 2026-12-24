@@ -52,6 +52,7 @@ export const DEV_PLACES = [
   { n: 'Zlín, tř. T. Bati', x: 136864, z: 89742, h: Math.PI / 2 },
   { n: 'Kudlov', x: 135947, z: 92122, h: 0 },
   { n: 'Březůvky', x: 140461, z: 97194, h: 0 },
+  { n: 'Moulin Rouge, Březůvky 81', x: 140109.94, z: 97118.9825, h: .39-Math.PI/2 },
   // The D11 (round 8), eastbound towards Hradec. Each door stands on the
   // verge 9.5 m right of the carriageway's centreline (3.25 m off the
   // asphalt, on the flat bench the ground is clamped to), looking along the

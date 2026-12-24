@@ -26,6 +26,7 @@ import { WEATHER } from './weather-material.js';
 import { GRASS_SEASON } from './grass-colour.js';
 import { GrassAccess } from './grass-access.js';
 import { GrassMask, WOOD_GRASS } from './grassmask.js';
+import { maintained } from './brezuvky/site.js';
 import { region } from './regions.js';
 // the lowest ground grass grows on: anywhere in Czechia, above the beach on an island
 const SHORE_Y = region().sea ? 0.8 : -Infinity;
@@ -467,7 +468,7 @@ export class Grass {
           + .15*Math.sin(2.26*x+1.79*z);
         if (rnd(i,j,17) > .06 + .78*gap*gap) continue;
       }
-      if (this.access?.contains(x,z,edge) || this.localPaving?.(x, z) || this.world.gardens?.contacts.floor(x,z,Infinity) > -Infinity) continue;
+      if (this.access?.contains(x,z,edge) || this.localPaving?.(x, z) || (this.world.brezuvky && maintained(x,z)) || this.world.gardens?.contacts.floor(x,z,Infinity) > -Infinity) continue;
       if (P.n >= P.cap) return;
       // NO thinning towards the rim any more. It used to hide the hard edge of
       // the disc, but it was keyed to the ring's own centre — so the same

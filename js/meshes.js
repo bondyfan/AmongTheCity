@@ -8,6 +8,8 @@ import { crossingGrade } from './world-ultra/markings.js';
 import { vergeWorks, roadClear } from './mahe/edges.js';
 import { region } from './regions.js';
 import { inYard, oldFence } from './pernerka/plan.js';
+import { maintained } from './brezuvky/site.js';
+import { hotelTrees } from './brezuvky/planting.js';
 import { PUITS_DETAIL } from './liege/puits.js';
 import { shopEdges, inOutremeuse } from './liege/streets.js';
 import { rail as liegeRail } from './liege/details.js';
@@ -5963,6 +5965,7 @@ function lampSpots(cell, key, x0, z0, x1, z1, terrain, city, raw = false) {
           // other leg of the same street comes closer than the kerb offset
           // (0.25 m into the lane at 3836,-1403). The leg it was offset from
           // is 0.7 m away and the clearance 0.45, so that one never objects.
+          if (CZECH_YARD && maintained(lx,lz)) continue;
           if (lampInRoad(near, r.br ? r : null, lx, lz, LAMP_CLEAR) || inTram(lx, lz)
             || (!r.br && (onPad(lx, lz) || inHouse(lx, lz)))) continue;
           // (under a deck there is no far kerb to try: the other side is under it too)
@@ -6700,6 +6703,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
         && !(cell.pools?.length && inWater(t.p[0][0], t.p[0][1], cell.pools)))
       trees.push(mappedTree(t));
     if (innerGarden) gardenPlanting(trees);
+    if (CZECH_YARD) hotelTrees(trees,x0,z0,x1,z1);
     const mapped = trees.length;
     for (const f of cell.green) {
       scatterForest(f, x0, z0, x1, z1, wet, trees);
@@ -6720,7 +6724,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
     for (let i = mapped; i < trees.length; i++) {
       const t = trees[i];
       if (dealers && dealerBayAt(t.x,t.z,dealers)) continue;
-      if (CZECH_YARD && inYard(t.x,t.z)) continue;
+      if (CZECH_YARD && (inYard(t.x,t.z) || maintained(t.x,t.z))) continue;
       if ((MAHE || CAPE) && !islandTree(t, ground, corr, onPad, cell.paved)) continue;
       if (MAHE && !t.wild && !t.bush && ground) {
         const y = ground.heightAt(t.x,t.z);

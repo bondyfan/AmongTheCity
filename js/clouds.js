@@ -451,7 +451,7 @@ export class Clouds {
   // lights the streets. Safe to call several times per rendered frame — the
   // integrator sub-steps the sim — since everything but the drift is recomputed
   // from scratch rather than accumulated.
-  update(dt, camera, sunDir, nightK = 0, cloud = 0) {
+  update(dt, camera, sunDir, nightK = 0, cloud = 0, redSpill = null) {
     if (!camera) return;
     const nk = clamp01(nightK);
 
@@ -523,6 +523,7 @@ export class Clouds {
         tmp[o] = cx + px; tmp[o + 1] = cy + py; tmp[o + 2] = cz + pz; tmp[o + 3] = p.r * 2;
         tmp[o + 4] = sr + (lr - sr) * k; tmp[o + 5] = sg + (lg - sg) * k;
         tmp[o + 6] = sb + (lb - sb) * k; tmp[o + 7] = alpha * (1 - (tropical ? .09 : .86) * daylight.value * (1 - cloud));
+        if (redSpill) tmp[o + 4] += redSpill(tmp[o],tmp[o + 1],tmp[o + 2],p.r);
         tmp[o + 8] = p.cr; tmp[o + 9] = p.sr;
         // bucket 0 is the FARTHEST, so ascending bucket order is draw order
         const b = (BUCKETS - 1) - Math.min(BUCKETS - 1, (d * toBucket) | 0);

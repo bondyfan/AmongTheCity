@@ -693,9 +693,16 @@ function ambBuild() {
 
 // Called from engineSet/heliSet/trainSet — i.e. every frame — so it must cost
 // nothing when nothing changed: one max, one subtract, one compare, out.
+let duckRail = 0;
+export function railAmbience(amount) {
+  if (duckRail === amount) return;
+  duckRail = amount;
+  duckUpdate();
+}
 function duckUpdate() {
   let d = duckDrive > duckHeli ? duckDrive : duckHeli;
   if (duckTrain > d) d = duckTrain;
+  if (duckRail > d) d = duckRail;
   if (duckStory > d) d = duckStory;
   ambDuck = 1 - (1 - AMB.duckMin) * d;
   if (!amb || Math.abs(ambDuck - ambDuckAt) < AMB.step) return;

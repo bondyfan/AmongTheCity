@@ -1,11 +1,6 @@
 // ---- trainpeople.js: who sits in the train beside the player ----
-// The campaign's train has four people seated in every coach
-// (js/prologue-coach.js `riders`). Every train of the open world now is that
-// train, so it gets them too, on the same seats: but only ONE train at a time,
-// the one he rides or the nearest one he could look into. A modelled person is
-// not free, and twelve of them in each of six trains nobody is near would be.
-// They are seated one a frame, so a train drawing in never costs a hitch.
-
+// Use the matching seat map for the nearest consist. Limit the number of
+// live characters even when a nine-car ComfortJet occupies the platform.
 import { makeCitizen } from './citizen.js';
 import { riders, riderSeat } from './prologue-coach.js';
 
@@ -37,12 +32,18 @@ export function trainPassengers(trains) {
       if (host && host !== want && (want || !trains.trains.has(host) || dist(host, focus.x, focus.z) > SEAT_OUT)) clear();
       if (!host && want) {
         host = want;
-        want.cars.forEach((v, i) => { for (const r of riders) queue.push({ v, i, r }); });
+        const cars=want.cars.map((v,i)=>({ v, i, distance: Math.hypot(v.frame.x-focus.x,v.frame.z-focus.z) }));
+        cars.sort((a,b)=>a.distance-b.distance);
+        for (const {v,i} of cars) {
+          const seats=v.spec?.riders ?? riders.map(r=>riderSeat(r));
+          seats.forEach((seat,j)=>queue.push({v,i,seat,j}));
+        }
+        queue.length=Math.min(12,queue.length);
       }
       const next = queue.shift();
       if (!next) return;
-      const seat = riderSeat(next.r);
-      const person = makeCitizen({ uid: 'vlak-' + host.id + '-' + next.i + '-' + next.r[0], archetype: next.r[0] === 2 ? 'woman' : 'man' });
+      const seat = next.seat;
+      const person = makeCitizen({ uid: 'vlak-' + host.id + '-' + next.i + '-' + next.j, archetype: next.j === 2 ? 'woman' : 'man' });
       person.sitPose(1, 0);
       person.group.position.set(seat.x, seat.y, seat.z);
       person.group.rotation.y = seat.yaw;
