@@ -54,12 +54,40 @@ test('absorbed work, a protected cabin and private geometry on both LODs',t=>{
   assert.deepEqual(a.wheels.map(w=>w.position),wheels);
 });
 
-test('a corner hit moves the corresponding wheel and affects direction until repaired',t=>{
+test('a light corner impact can rotate the car but cannot keep steering it',t=>{
+  const add=fixture(t), dt=1/60;
+  for (const side of [-1,1]) {
+    const car=add();
+    car.speed=5;
+    // Clip just one front corner at 18 km/h, then drive on clear asphalt.
+    const wall=-(car.len/2-.2+.02);
+    driveStep(car,{gas:0,steer:0},dt,{...world,collide(p) {
+      if (p.x*side<=.45 || p.z>=wall) return false;
+      p.z=wall;
+      return true;
+    }},null);
+    assert.equal(car.impactWith,'wall');
+    assert.ok(Math.abs(car.yaw)>.1);
+    assert.ok(car.crush.toe[side<0 ? 0 : 1]);
+    assert.ok(!car.flatTyres);
+    const straight={gas:1,steer:0};
+    for (let i=0;i<120;i++) driveStep(car,straight,dt,world,null);
+    const {x,z,heading:h}=car;
+    for (let i=0;i<300;i++) driveStep(car,straight,dt,world,null);
+    assert.ok(Math.hypot(car.x-x,car.z-z)>50);
+    assert.equal(car.steer,0);
+    assert.ok(Math.abs(car.heading-h)<1e-6);
+    assert.ok(Math.abs((car.x-x)*Math.cos(h)-(car.z-z)*Math.sin(h))<.001);
+  }
+});
+
+test('a hard corner hit can still puncture the tyre and pull until repaired',t=>{
   const add=fixture(t), a=add();
   dentCar(a,-.75,.56,-2,0,1,.5);
   assert.ok(a.crush.bent[0]>a.crush.bent[1]);
   assert.ok(a.crush.toe[0] && !a.crush.toe[1]);
   assert.equal(a.brokenLamps,1);
+  assert.equal(a.flatTyres,1);
   a.speed=10;
   for(let i=0;i<30;i++) driveStep(a,{gas:0,steer:0},1/60,world,null);
   assert.ok(Math.abs(a.heading)>.003);

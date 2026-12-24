@@ -5,22 +5,31 @@ import { propFacing } from './furniture.js';
 import { BikeRoom, poseBike, standUp } from './bikeroom.js';
 import { driveBike, clearance, exitSpot, blocked } from './bikedrive.js';
 import { BikeSound } from './bikesound.js';
+import { MX, YZ } from './motocross/spec.js';
+import { MotoFleet } from './motocross/model.js';
+import { MotoSound } from './motocross/sound.js';
+import { driveMoto, startMotor } from './motocross/drive.js';
+import { Roost } from './motocross/roost.js';
+import { helmet } from './motocross/helmet.js';
 
 const paints = [0xe84523, 0x199a96, 0xe9b421];
 const labels = ['městské kolo', 'městské kolo', 'silniční kolo'];
 
 function machine(id, x, z, heading, type) {
-  return { id, x, z, heading, type, paint: paints[type], rev: 0,
+  return { id, x, z, heading, type, paint: type === MX ? YZ.paint : paints[type], rev: 0,
     scale: PLAYER_SCALE, spin: 0, crank: 1.15, pitch: 0, roll: -0.08, steer: 0, lit: false };
 }
 
 export class PlayerBikes {
   constructor(scene, world, player, peds, cyclists, graph, say, onChange, starts = START_PLACES) {
     this.fleet = new BikeFleet(scene, 64);
+    this.motos = new MotoFleet(scene);
+    this.roost = new Roost(scene);
     this.env = { world, peds, cyclists, peers: null };
     this.player = player;
     this.room = new BikeRoom();
     this.sound = new BikeSound(graph);
+    this.motor = new MotoSound(graph);
     this.say = say;
     this.onChange = onChange;
     this.starts = starts;
@@ -28,6 +37,8 @@ export class PlayerBikes {
     this.active = null;
     this.scanIn = 0;
   }
+
+  get motorized() { return this.active?.type === MX; }
 
   // A streamed rack has no permanent object identity. Use the surveyed
   // position as its address, and retain only bikes which have actually moved.
@@ -47,10 +58,24 @@ export class PlayerBikes {
       b.dist = (b.x - pos.x) ** 2 + (b.z - pos.z) ** 2;
       b.far = b.dist > 50 ** 2;
       a.push(b);
+      return true;
     };
     for (const b of this.room.parked.values()) add(b);
+    if (this.starts === START_PLACES) {
+      add(machine('mx:provodov', 140449.9, 96618.7, -2.84, MX));
+      add(machine('mx:provodov-trat', 140357.94, 96618.1, 3.099, MX));
+    }
     for (const p of this.starts) {
       if (Math.abs(p.x - pos.x) > 90 || Math.abs(p.z - pos.z) > 90) continue;
+      const s = Math.sin(p.heading), c = Math.cos(p.heading);
+      if (this.starts === START_PLACES) {
+        const id = 'mx:' + p.id;
+        if (this.active?.id !== id && !this.room.parked.has(id) && !this.room.taken.has(id)) {
+          for (const [ahead, side] of [[1.63,-.82],[.12,1.96],[3.1,-.82],[3.4,1.88],[.12,2.52],[-1.95,-1.34]]) {
+            if (add(machine(id, p.x - ahead*s + side*c, p.z - ahead*c - side*s, p.heading, MX))) break;
+          }
+        }
+      }
       // Pardubice has the loan car on one side and another parked car
       // on the other. Face out towards the street, clear of the bin.
       if (p.id === 'pardubice') {
@@ -58,7 +83,6 @@ export class PlayerBikes {
         add(machine('start:pardubice:1', 24.7, -117.05, 1.57, 2));
         continue;
       }
-      const s = Math.sin(p.heading), c = Math.cos(p.heading);
       for (let i = 0; i < 2; i++) {
         const side = i ? -2.65 : 1.16;
         add(machine('start:' + p.id + ':' + i, p.x - 1.32 * s + side * c, p.z - 1.32 * c - side * s, p.heading, i * 2));
@@ -97,9 +121,11 @@ export class PlayerBikes {
 
   hint() {
     const b = this.active;
+    if (this.motorized && !b.stopping) return '<kbd>W</kbd> plyn · <kbd>A D</kbd> zatáčet · <kbd>S</kbd> brzdit · <kbd>Mezerník</kbd> smyk · <kbd>Shift</kbd> po zadním · <kbd>E</kbd> sesednout';
     if (b) return b.stopping ? 'Brzdíš před sesednutím'
       : '<kbd>W</kbd> šlapat · <kbd>A D</kbd> zatáčet · <kbd>Shift</kbd> sprint · <kbd>S</kbd> brzdit · <kbd>H</kbd> zvonek · <kbd>E</kbd> sesednout';
     const near = this.nearest();
+    if (near?.type === MX) return '<kbd>E</kbd> nasednout · ' + YZ.name;
     return near ? '<kbd>E</kbd> nasednout na ' + labels[near.type] : '';
   }
 
@@ -113,16 +139,18 @@ export class PlayerBikes {
     const b = { ...o, rev: o.rev + 1, v: 0, gear: 0, stand: 1, stopping: false, lit: true,
       sampleIn: 0, cadence: 0, grade: 0, floor: o.y, scale: p.mesh.scale.y * -p._cit.parts.kneeL.position.y / 0.415 };
     if (!clearance(this.env, b, b.x, b.z, b.heading)) {
-      this.say('Kolo je zablokované');
+      this.say(b.type === MX ? 'Motorka je zablokovaná' : 'Kolo je zablokované');
       return true;
     }
     b.mount = { x: p.pos.x, y: p.y, z: p.pos.z, h: p.heading ?? 0, t: 0 };
     this.active = b;
+    if (this.motorized) startMotor(b);
     p.bike = b;
     p.sprinting = p.aimLock = false;
     p.landT = -1;
     this.place(b);
-    this.sound.mount();
+    if (this.motorized) this.motor.mount();
+    else this.sound.mount();
     this.onChange(true);
     return true;
   }
@@ -154,10 +182,12 @@ export class PlayerBikes {
       const o = machine(b.id, b.x, b.z, b.heading, b.type);
       Object.assign(o, { y: b.y, paint: b.paint, scale: b.scale, rev: b.rev + 1,
         crank: b.crank % (2 * Math.PI), spin: b.spin, pitch: b.pitch });
+      if (this.motorized) { o.y = b.floor; o.pitch = Math.atan(b.grade); o.crank = 0; }
       this.room.park(o);
     }
     this.active = p.bike = null;
     this.scanIn = 0;
+    if (b.type === MX && (p.ragdoll || p.inCar)) helmet(p._cit, false);
     if (!p.ragdoll && !p.inCar) {
       standUp(p._cit, p.heading);
       p.speed = 0;
@@ -166,15 +196,21 @@ export class PlayerBikes {
         p.mesh.position.set(spot.x, spot.y, spot.z);
       }
     }
-    this.sound.stop();
+    if (b.type === MX) this.motor.stop();
+    else this.sound.stop();
     this.onChange(false);
   }
 
   move(dt, input) {
     const b = this.active;
     this.player._spaceWas = input.keys.has('Space');
-    driveBike(b, dt, input, this.env);
-    this.sound.update(b);
+    if (this.motorized) {
+      driveMoto(b, dt, input, this.env);
+      this.motor.update(b);
+    } else {
+      driveBike(b, dt, input, this.env);
+      this.sound.update(b);
+    }
     this.place(b, dt);
     if (b.struck || b.hit >= 8.5) {
       // Only the player uses the player's existing fall and get-up move.
@@ -185,7 +221,7 @@ export class PlayerBikes {
       this.player.tumble(-Math.sin(h) * push, -Math.cos(h) * push, 1.65);
       return;
     }
-    if (b.stopping && b.v < 0.18) {
+    if (b.stopping && b.v < 0.18 && !b.air) {
       const spot = exitSpot(this.env, b);
       if (spot) this.leave(spot);
       else {
@@ -198,20 +234,25 @@ export class PlayerBikes {
   sync(net) {
     this.env.peers = net?.remotes;
     if (this.room.sync(net?.remotes, this.active, net?.uid)) {
+      const message = this.motorized ? 'Motorku si vzal spoluhráč' : 'Kolo si vzal spoluhráč';
       this.leave(exitSpot(this.env, this.active), true);
-      this.say('Kolo si vzal spoluhráč');
+      this.say(message);
     }
   }
 
   draw(dt, night) {
     if ((this.scanIn -= dt) <= 0) { this.scan(); this.scanIn = 0.32; }
-    const f = this.fleet;
+    const f = this.fleet, mx = this.motos;
+    const put = b => (b.type === MX ? mx : f).put(b);
     f.begin(night);
-    if (this.active) f.put(this.active);
-    for (const r of this.room.taken.values()) if (r.near && r.cycle) f.put(r.cycle);
+    mx.begin();
+    if (this.active) put(this.active);
+    for (const r of this.room.taken.values()) if (r.near && r.cycle) put(r.cycle);
     for (const b of this.shown) {
-      if (b.id !== this.active?.id && !this.room.taken.has(b.id)) f.put(b);
+      if (b.id !== this.active?.id && !this.room.taken.has(b.id)) put(b);
     }
     f.end();
+    mx.end();
+    this.roost.step(dt, this.motorized ? this.active : null);
   }
 }

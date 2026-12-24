@@ -2025,9 +2025,8 @@ export function driveStep(car, ctl, dt, world, others) {
       // Wind the wheel on the tyre clock so a long frame cannot start a
       // bend at full lock. Lock uses km/h, response uses m/s. Unwind fast.
       const speed = Math.abs(car.speed);
-      const toe=car.crush?.toe;
-      const bias=toe ? ((toe[0]+toe[1])*.32-(toe[2]+toe[3])*.18) : 0;
-      const target = steer * CAR.steerMax / (1 + CAR.steerSpeedK * speed * 3.6) - bias;
+      // Bent wheel angles are visual. The impact already applied its yaw impulse.
+      const target = steer * CAR.steerMax / (1 + CAR.steerSpeedK * speed * 3.6);
       const winding = Math.abs(target) > Math.abs(car.steer) && target * car.steer >= 0;
       const rate = winding ? STEER_ON / (1 + speed * STEER_SLOW) : STEER_BACK;
       car.steer += (target - car.steer) * rate * sdt;
@@ -2109,7 +2108,7 @@ export function driveStep(car, ctl, dt, world, others) {
     // model MULTIPLIES by it, so the same latent bug now poisons grip, then
     // yaw, then position, and the car vanishes to NaN on its first frame.
     car.offroad = (car.offroad ?? 0)
-      + ((s.road ? 0 : 1) - (car.offroad ?? 0)) * Math.min(1, dt * 3.5);
+      + ((s.road ? car._roadContact.loose ?? 0 : 1) - (car.offroad ?? 0)) * Math.min(1, dt * 3.5);
     suspension(car, s.y, dt, world);
     if (car.offroad > 0.05 && Math.abs(car.speed) > 0.5) {
       // Rolling resistance of a field, not of glue — solved, not guessed: an
@@ -2311,8 +2310,8 @@ const EYE_BROW = 0.12;   // rail: never sink below the doorline into the trim
 
 // ---- eyeAnchor(car, i) → LOCAL-space EYE point { x, y, z } ---------------
 // The first-person camera anchor: the same frame and the same seat as
-// seatAnchor(), raised from the cushion to the rider's eyes. Callers rotate
-// it by car.heading exactly like the seat point.
+// seatAnchor(), raised from the cushion to the rider's eyes. The driving
+// view transforms it to world space through the cabin.
 //
 // Not one constant here is per-kind, and that is the point: a seated adult's
 // eyes sit EYE_SIT above whatever they sit on, so the entire spread between a
@@ -2357,13 +2356,8 @@ export function eyeAnchor(car, i = 0) {
 //    shared glassMat/bodyMat would have doubled the overdraw of the whole
 //    fleet to fix one car.
 //
-// 2. IT PARENTS TO `group`, NOT TO `body`. Vehicles.update() leans `body` into
-//    corners and sags it with damage, while the first-person camera in main.js
-//    deliberately ignores roll and pitch (leaning the horizon is what makes
-//    people ill). A cabin under `body` would therefore slosh around a head
-//    that does not move with it. Under `group` the interior is welded to the
-//    eye, and group.position.y still carries the offroad judder the camera
-//    reads off the mesh — so the cabin shakes with the head, exactly once.
+// 2. The cabin rides the same springs as the bonnet. The seated eye uses
+//    this frame for its position while the driver can keep the horizon level.
 //
 // 3. NOTHING IS DERIVED FROM A MAGIC NUMBER. The dash top IS the greenhouse
 //    base station (which is also where seatAnchor drops its cushion from), the
@@ -2687,7 +2681,7 @@ function buildCabin(kind, wheelType = 0) {
 // ---- attachCabin(car) → THREE.Group | null -------------------------------
 // Grafts the interior onto ONE car and returns the group (idempotent: calling
 // it twice hands back the same group). The geometry is shared per kind
-// and wheel variant. Instruments and movable seals belong to this ride.
+// and wheel variant. Instruments and seals belong to this ride.
 export function attachCabin(car) {
   const group = car?.mesh;
   if (!group) return null;
@@ -2737,10 +2731,10 @@ export function attachCabin(car) {
   }
   // Keep the shell closed from the first frame, even while the optional
   // mirrors and glass shaders are still loading.
-  const seals = cabinSeals(cab.spec, driverLenses.get(cab.spec.kind) ?? [], car, geo.shape);
-  g.add(seals.mesh);
+  const seals = cabinSeals(cab.spec, driverLenses.get(cab.spec.kind) ?? [], geo.shape);
+  g.add(seals);
   g.userData.seals = seals;
-  group.add(g);
+  (group.userData.body ?? group).add(g);
   group.userData.cabin = g;
   return g;
 }
@@ -2753,10 +2747,10 @@ export function detachCabin(car) {
   const group = car?.mesh, cab = group?.userData.cabin;
   if (!cab) return false;
   cab.userData.panel.dispose();
-  const seals = cab.userData.seals.mesh;
+  const seals = cab.userData.seals;
   seals.geometry.dispose();
   seals.material.dispose();
-  group.remove(cab);
+  cab.removeFromParent();
   group.userData.cabin = null;
   return true;
 }

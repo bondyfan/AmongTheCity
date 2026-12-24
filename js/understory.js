@@ -1,7 +1,9 @@
 import { dealerBayAt, dealerSites } from './stores/showplaces.js';
 import * as THREE from 'three';
 import { pointInPolygon } from './geo.js';
+import { brookField, nearest as nearestBrook } from './water/brook.js';
 import { nearestSeg } from './roadsegments.js';
+import { woodlandWay, trackCorners } from './forest-track.js';
 import { SP, rnd } from './treeshapes.js';
 import { climate } from './climate.js';
 import { seed } from './woodland.js';
@@ -19,11 +21,19 @@ function neighbourhood(city,i,j) {
     for(const r of c.roads)if(r.p?.length)roads.add(r);
     for(const r of c.rails)if(r.p?.length)blocked.add(r);
   }
-  return {roads,blocked};
+  const tips=[];
+  for(const r of roads) if(woodlandWay(r)) {
+    const corners=trackCorners(r,Math.max(.8,(r.w??3)*.5));
+    if(corners) for(const tip of corners) tips.push(tip);
+  }
+  return {roads,blocked,tips};
 }
 
 function clearance(ways,x,z,hit) {
   let gap=26,major=false;
+  for(const tip of ways.tips) {
+    if((x-tip.x)**2+(z-tip.z)**2<(tip.radius+2.65)**2)return -1;
+  }
   for(const r of ways.roads) {
     const half=(r.w??3)*.5;
     nearestSeg(r,x,z,half+gap,hit);
@@ -55,6 +65,7 @@ export function* understory(world,x0,z0,size,island,low) {
   const winter=!island && climate.bare;
   if(!c||c.buildings.length>10)return {shrubs,sprouts};
   const ways=neighbourhood(city,i,j), hit={};
+  const brook=brookField(c,x0,z0);
   const dealers=dealerSites(i,j);
   const grid=3,N=size/grid;
   for(let b=0;b<N;b++){
@@ -83,6 +94,10 @@ export function* understory(world,x0,z0,size,island,low) {
         : (.46*edge+.17*dense+(verge?.67:0))*Math.max(0,patch*1.72-.19);
       if(rnd(id,4)>rate || (!island&&!verge&&dense===0))continue;
       if(dealers && dealerBayAt(x,z,dealers))continue;
+      if(brook){
+        const q=nearestBrook(brook,x,z);
+        if(q && q.shore<q.bank+.38)continue;
+      }
       if(c.buildings.some(p=>inside(p,x,z)) || c.water.some(p=>inside(p,x,z)) ||
         c.paved.some(p=>inside(p,x,z)))continue;
       const ground=world.surfaceY(x,z,h);

@@ -1,6 +1,7 @@
 // Distances in metres, headings and phases in radians. A crank revolution
 // travels 2π times the development below. Hysteresis keeps a climb in gear.
 import { BIKES } from './bikemodel.js';
+import { MX, YZ } from './motocross/spec.js';
 import { bikeSurface } from './roadsurface.js';
 import { hullContains } from './carhull.js';
 import { sameLevel } from './levelsep.js';
@@ -37,14 +38,19 @@ export function occupied(env, x, z, y) {
 // Sweep the fork, frame and rear hub. A failed trial leaves the entire bike
 // at its last valid pose, including its heading. Check terrain at both hubs.
 export function clearance(env, b, x, z, h, people = true) {
-  const B = BIKES[b.type], dx = -Math.sin(h), dz = -Math.cos(h);
+  const mx = b.type === MX, B = mx ? YZ : BIKES[b.type], dx = -Math.sin(h), dz = -Math.cos(h);
   const a = B.frontF * b.scale, c = B.rearF * b.scale;
   const fx = x + a * dx, fz = z + a * dz, rx = x + c * dx, rz = z + c * dz;
   const w = env.world, y = b.y;
   if (blocked(w, fx, fz, y, 0.32) || blocked(w, x, z, y, 0.34) || blocked(w, rx, rz, y, 0.31)) return false;
   if (people && (occupied(env, fx, fz, y) || occupied(env, x, z, y))) return false;
-  const front = w.supportY(fx, fz, y + 0.49), rear = w.supportY(rx, rz, y + 0.49);
-  if (!(Math.abs(front - rear) < 0.46 && Math.abs(front - y) < 0.55 && Math.abs(rear - y) < 0.55)) return false;
+  const near = mx ? b.floor ?? y : y;
+  const ceiling = near + (mx ? .78 : .49);
+  const front = w.supportY(fx, fz, ceiling), rear = w.supportY(rx, rz, ceiling);
+  if (mx) {
+    if (!Number.isFinite(front + rear) || Math.abs(front - rear) > (a - c) * .94
+      || Math.max(front, rear) > near + .83 || Math.min(front, rear) < near - 1.15) return false;
+  } else if (!(Math.abs(front - rear) < 0.46 && Math.abs(front - y) < 0.55 && Math.abs(rear - y) < 0.55)) return false;
   b.floor = rear + (front - rear) * -c / (a - c);
   b.grade = (front - rear) / (a - c);
   return true;
@@ -59,6 +65,22 @@ export function exitSpot(env, b) {
       && !blocked(w, (x + b.x) / 2, (z + b.z) / 2, y, 0.32) && !occupied(env, x, z, y)) return { x, y, z };
   }
   return null;
+}
+
+export function struckByCar(b, world) {
+  b.hit = 0;
+  b.struck = null;
+  // A car can hit a stationary rider between two probes. Mirror the
+  // pedestrian hull test, including the height of a bridge or underpass.
+  const cars = world.carHulls?.();
+  if (cars) for (const car of cars) {
+    if (Math.abs(car.speed) > 2.8 && sameLevel(b.y, car.y) && hullContains(car, b.x, b.z, .29)) {
+      b.struck = car;
+      b.hit = Math.abs(car.speed);
+      b.v = 0;
+      break;
+    }
+  }
 }
 
 export function driveBike(b, dt, input, env) {
@@ -85,19 +107,7 @@ export function driveBike(b, dt, input, env) {
   const yawRate = Math.tan(b.steer) * Math.max(2.1, b.v) / wb;
   const steps = Math.max(1, Math.ceil(b.v * dt / 0.2));
   let moved = 0;
-  b.hit = 0;
-  b.struck = null;
-  // A car can hit a stationary cyclist between two probes. Mirror the
-  // pedestrian hull test, including the height of a bridge or underpass.
-  const cars = env.world.carHulls?.();
-  if (cars) for (const car of cars) {
-    if (Math.abs(car.speed) > 2.8 && sameLevel(b.y, car.y) && hullContains(car, b.x, b.z, 0.29)) {
-      b.struck = car;
-      b.hit = Math.abs(car.speed);
-      b.v = 0;
-      break;
-    }
-  }
+  struckByCar(b, env.world);
   for (let i = 0; i < steps; i++) {
     const dh = yawRate * dt / steps, h = b.heading - dh;
     const ds = b.v * dt / steps, dist = ds * Math.cos(b.pitch);

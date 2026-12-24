@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BIKES } from '../bikemodel.js';
+import { MX, YZ, riderFit } from '../motocross/spec.js';
 import { linkArm, pose } from './arms.js';
 
 const shoulder = new THREE.Vector3();
@@ -10,7 +11,8 @@ const angles = new THREE.Euler();
 
 function handlebar(arms, b, eye) {
   // Same fork, pivot and swept grips as BikeFleet.put and frontGeo.
-  const { top, pivot: p, fit } = BIKES[b.type];
+  const moto = b.type === MX;
+  const { top, pivot: p, fit } = moto ? YZ : BIKES[b.type];
   pivot.set(0, p[1], -p[0]);
   axis.set(0, top[1] - p[1], p[0] - top[0]).normalize();
   steer.setFromAxisAngle(axis, -b.steer);
@@ -21,9 +23,9 @@ function handlebar(arms, b, eye) {
     const road = b.type === 2;
     hand.position
       .set(
-        side * (road ? fit.gripX - 0.05 : fit.gripX * 0.89),
+        side * (moto ? fit.gripX : road ? fit.gripX - 0.05 : fit.gripX * 0.89),
         fit.gripY - (road ? 0.02 : 0.004),
-        -fit.gripF + (road ? 0.07 : -0.052),
+        -fit.gripF + (moto ? 0 : road ? 0.07 : -0.052),
       )
       .sub(pivot)
       .applyQuaternion(steer)
@@ -115,7 +117,7 @@ export class Travel {
       this.heading = h;
     }
     if (bike) {
-      const { fit } = BIKES[bike.type];
+      const fit = bike.type === MX ? riderFit(bike) : BIKES[bike.type].fit;
       origin.set(bike.x, bike.y, bike.z);
       rotation.setFromEuler(angles.set(bike.pitch, bike.heading, -bike.roll, 'YXZ'));
       eye
@@ -125,6 +127,12 @@ export class Travel {
           -fit.seatF - 0.6 * Math.sin(fit.lean),
         )
         .multiplyScalar(bike.scale);
+      if (bike.type === MX) {
+        // Set the lens back inside the helmet. Leave the grips visible
+        // when the rider comes up on the pegs.
+        eye.z += (.226 + .148 * bike.crank) * bike.scale;
+        eye.y -= .066 * bike.scale;
+      }
     } else if (boat) {
       const [x, y, z] = boat.type.seat;
       origin.copy(boat.mesh.position);
@@ -136,7 +144,9 @@ export class Travel {
       eye.set(0, this.swim ? 1.47 : 1.55, 0);
     }
     camera.position.copy(eye).applyQuaternion(rotation).add(origin);
-    camera.rotation.set((bike ? 0.015 : boat ? -0.07 : 0.16) - pitch, yaw, 0, 'YXZ');
+    const moto = bike?.type === MX;
+    camera.rotation.set((moto ? bike.pitch * .48 : bike ? 0.015 : boat ? -0.07 : 0.16) - pitch,
+      yaw, moto ? -bike.roll * .25 : 0, 'YXZ');
     return yaw;
   }
 

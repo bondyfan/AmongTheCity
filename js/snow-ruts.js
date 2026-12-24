@@ -18,17 +18,23 @@ export const rutFade = `1. - smoothstep(${FADE - 35}., ${FADE}., uRutTime - laid
 // V-shaped tread blocks, longitudinal ribs and granular edges. Mipmaps
 // average the fine cuts gracefully at chase-camera distances.
 function tread() {
-  const size = 128, data = new Uint8Array(size * size * 4);
-  for (let j = 0, i = 0; j < size; j++) for (let k = 0; k < size; k++) {
-    const x = Math.abs((k + .5) / size - .5) * 3.7;
+  // Two patterns in one draw. Keep the bike's alternating centre knobs
+  // and staggered shoulder blocks in the right half of the map.
+  const size = 128, data = new Uint8Array(2 * size * size * 4);
+  for (let j = 0, i = 0; j < size; j++) for (let k = 0; k < 2 * size; k++) {
+    const side = ((k % size + .5) / size - .5) * 3.7, x = Math.abs(side);
     const tooth = (j / size * 6 + 2 - x * 1.14 + (x > .47 ? .21 : 0)) % 1;
     const groove = x < .051 || Math.abs(x - .47) < .053 || tooth < .21;
+    const row = j / size * 8;
+    const knob = x > .54 ? Math.abs(row - Math.round(row)) < .22
+      : Math.abs(side - (Math.floor(row) % 2 ? -.16 : .16)) < .41 && Math.abs(row % 1 - .5) < .25;
     const powder = x > .97;
-    const t = (powder ? .8 : groove ? .98 : .61) + (Math.random() - .5) * (powder ? .36 : .23);
+    const bed = k >= size ? (knob ? .36 : .99) : (groove ? .98 : .61);
+    const t = (powder ? .8 : bed) + (Math.random() - .5) * (powder ? .36 : .23);
     data[i++] = data[i++] = data[i++] = Math.min(255, t * 255);
     data[i++] = 255;
   }
-  const map = new THREE.DataTexture(data, size, size);
+  const map = new THREE.DataTexture(data, 2 * size, size);
   map.wrapT = THREE.RepeatWrapping;
   map.generateMipmaps = true;
   map.minFilter = THREE.LinearMipmapLinearFilter;
@@ -89,24 +95,28 @@ export class SnowRuts {
     if (this.count && this.clock.value - this.last > FADE) this.clear();
   }
 
-  row(offset, p, px, pz, width, distance, slip) {
+  row(offset, p, px, pz, width, distance, slip, pitch) {
     const data = this.data.array;
+    const origin = this.mesh.position;
     const depth = Math.sqrt(p.depth);
     const slope = px*p.sx + pz*p.sz;
-    const ridge = (.026 + .031 * Math.random() + .022 * slip) * depth;
+    // On a narrow tyre a car-sized lip folds over the bed at a shallow
+    // viewing angle. Limit its slope while retaining the displaced powder.
+    const ridge = depth * (pitch ? width * (.065 + .04 * Math.random() + .027 * slip)
+      : .026 + .031 * Math.random() + .022 * slip);
     for (const [lateral, rise, tint, tilt, opacity] of PROFILE) {
       const bank = Math.abs(lateral) > 1;
-      const wobble = bank ? .82 + .36 * Math.random() : 1;
+      const wobble = bank ? 1 + (Math.random() - .5) * (pitch ? .16 : .36) : 1;
       const d = width * lateral * wobble;
       const shade = tint * (bank ? .84 + .23 * depth : .18 + .82 * depth);
-      data[offset++] = p.x + px*d;
+      data[offset++] = p.x - origin.x + px*d;
       data[offset++] = p.y + .014 + slope*d + rise * ridge * wobble;
-      data[offset++] = p.z + pz*d;
+      data[offset++] = p.z - origin.z + pz*d;
       data[offset++] = -p.sx + px*tilt*depth;
       data[offset++] = 1;
       data[offset++] = -p.sz + pz*tilt*depth;
-      data[offset++] = .5 + lateral / 3.7;
-      data[offset++] = distance / .48;
+      data[offset++] = (pitch ? .75 : .25) + lateral / 7.4;
+      data[offset++] = distance / (pitch || .48);
       data[offset++] = shade * .8;
       data[offset++] = shade * .88;
       data[offset++] = shade * .99;
@@ -117,7 +127,10 @@ export class SnowRuts {
 
   // Reuse every vertex of the previous profile, including normal, UV and
   // ragged lip. A new perpendicular at both ends leaves cracks on a bend.
-  add(chain, from, to, dx, dz, distance, width, slip) {
+  add(chain, from, to, dx, dz, distance, width, slip, pitch = 0) {
+    // At 140 km from the map origin a Float32 step is 15.6 mm. Store
+    // the strip in local coordinates so adjacent tread edges stay apart.
+    if (!this.count) this.mesh.position.set(Math.round(from.x / 1024) * 1024, 0, Math.round(from.z / 1024) * 1024);
     const px = -dz / distance, pz = dx / distance;
     const offset = this.head * ROW * 2;
     const data = this.data.array;
@@ -126,12 +139,12 @@ export class SnowRuts {
       data.copyWithin(offset, chain.end, chain.end + ROW);
     } else {
       chain.length = 0;
-      this.row(offset, from, px, pz, width, 0, slip);
+      this.row(offset, from, px, pz, width, 0, slip, pitch);
     }
     chain.length += distance;
     chain.end = offset + ROW; chain.px = px; chain.pz = pz;
     chain.serial = ++this.serial; chain.time = this.clock.value;
-    this.row(chain.end, to, px, pz, width, chain.length, slip);
+    this.row(chain.end, to, px, pz, width, chain.length, slip, pitch);
 
     // One contiguous partial upload, two when the ring wraps. Multiple
     // physics steps can run before a draw (or without a renderer in tests).

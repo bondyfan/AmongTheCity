@@ -11,7 +11,9 @@
 import test from 'node:test';
 import assert from 'node:assert';
 import { register } from 'node:module';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import { decodeMap } from '../js/mapcodec.js';
 
 register(new URL('./three-alias.mjs', import.meta.url));
 
@@ -31,13 +33,17 @@ const TILES = new Map();
 /** The shipped tile a world point lies in (4800 m tiles), parsed once. */
 function tileAt(x, z) {
   const k = Math.floor(x / 4800) + '_' + Math.floor(z / 4800);
-  if (!TILES.has(k)) TILES.set(k, JSON.parse(readFileSync(new URL(`../public/data/tiles/${k}.json`, import.meta.url), 'utf8')));
+  if (!TILES.has(k)) {
+    const legacy = new URL(`../public/data/tiles/${k}.json`, import.meta.url);
+    const cz = new URL(`../public/data/regions/cz/tiles/${k}.atc`, import.meta.url);
+    TILES.set(k, existsSync(legacy) ? JSON.parse(readFileSync(legacy, 'utf8')) : decodeMap(gunzipSync(readFileSync(cz))));
+  }
   return TILES.get(k);
 }
 const tileOf = (l) => tileAt(l.at[0], l.at[1]);
 const tile = tileAt(1500, -700);                     // Pardubice, 0_-1
 // The founding height each model is built on: one per region, near its real ground
-const GROUND_OF = { pardubice: 221, praha: 192, kolin: 204 };
+const GROUND_OF = { pardubice: 221, praha: 192, kolin: 204, brno: 206.6 };
 const groundOf = (l) => GROUND_OF[l.region ?? 'pardubice'];
 const GROUND = 221;
 const copy = (f) => JSON.parse(JSON.stringify(f));
@@ -103,9 +109,9 @@ function build(l, f) {
 
 // Per region, all its models together. Prague holds two packages' landmarks
 // (the old town and the wide set), so its cap is the larger.
-const REGION_CAP = { pardubice: 60000, praha: 160000, kolin: 10000 };
+const REGION_CAP = { pardubice: 60000, praha: 160000, kolin: 10000, brno: 12000 };
 // and per model: Prague's castle is one footprint 400 m long (js/landmarks-hrad.js)
-const MODEL_CAP = { pardubice: 12000, praha: 20000, kolin: 3500 };
+const MODEL_CAP = { pardubice: 12000, praha: 20000, kolin: 3500, brno: 12000 };
 test('each model stands on its own footprint, on the ground, and is sound geometry', () => {
   const total = {};
   for (const l of MODELS) {

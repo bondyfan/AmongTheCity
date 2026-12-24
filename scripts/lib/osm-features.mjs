@@ -625,7 +625,12 @@ function processWaterLines(els, owns) {
     const p = simplify(ring(el.geometry), 1.5);
     if (!owns(p[0])) continue;
     const w = t.waterway === 'river' ? 12 : t.waterway === 'canal' ? 6 : 2.5;
-    out.push({ p, w: parseFloat(t.width) > 0 ? +parseFloat(t.width).toFixed(1) : w });
+    const line = { p, w: parseFloat(t.width) > 0 ? +parseFloat(t.width).toFixed(1) : w };
+    if (line.w <= 4 && ((t.tunnel && t.tunnel !== 'no') || t.covered === 'yes')) line.culvert = true;
+    if (line.w <= 4 && (t.waterway !== 'stream' || t.channelised === 'yes' ||
+        t.channelized === 'yes' || t.lined === 'yes' || t.embankment === 'yes' ||
+        /concrete|masonry/.test(t.lining ?? ''))) line.regulated = true;
+    out.push(line);
   }
   return out;
 }

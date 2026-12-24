@@ -70,6 +70,7 @@ import { initAudio, audioGraph, handCue, warmSounds, sfx, sfxOr, sfxAt, setListe
   aircraftAudio, crash,
   ambientStart, nearbyTrafficHum } from './audio.js';
 import { listenerProbe } from './indoor-audio.js';
+import { soundscapes } from './soundscapes/index.js';
 import { MusicClubs } from './clubs/world.js';
 import { carStart, carStop, carDrive, carAudioFrame, carAudioState, carHorn } from './caraudio.js';
 import { bindIgnition, takeWheel, releaseWheel, turnKey, ignitionStep, ignitionHint } from './ignition.js';
@@ -78,7 +79,7 @@ import { CarRadio } from './carradio.js';
 import { passengerAudio } from './netcaraudio.js';
 import { radioHud } from './radiohud.js';
 import { underBridgeY } from './roadlevels.js';
-import { makeDriverView, chaseRig } from './driving-view.js';
+import { makeDriverView, positionDriverEye, chaseRig } from './driving-view.js';
 import { FirstPerson, FootView, indoorSpace, underEntrance } from './first-person/view.js';
 import { Travel } from './first-person/travel.js';
 import { initSettings, getSettings, shareWorld, climateSettings, setRoomSeason } from './settings.js';
@@ -913,18 +914,10 @@ function updateCamera(dt) {
     const a = eyeAnchor(c, game.car === c ? 0 : (player.seat ?? 1));
     armSeat = a;
     armSeat.driver = game.car === c;
-    // Follow the seat up a slope without carrying suspension roll into
-    // the horizon. Remote passenger proxies can have a pose but no mesh.
-    camera.position.set(a.x + view.x, a.y, a.z + view.z);
-    if (c.mesh) {
-      camera.position.applyQuaternion(c.mesh.quaternion).add(c.mesh.position);
-      c.mesh.userData.cabin?.userData.panel.update(dt,
-        game.car === c || c.proxy ? carAudioState().drivetrain : null,
-        minimap, placeFinder?.street, tod(), sky?.nightK, radio.car === c ? radio : null);
-    } else {
-      camera.position.applyAxisAngle(camera.up, c.heading);
-      camera.position.x += c.x; camera.position.y += c.y ?? 0; camera.position.z += c.z;
-    }
+    positionDriverEye(camera, c, a, view);
+    c.mesh?.userData.cabin?.userData.panel.update(dt,
+      game.car === c || c.proxy ? carAudioState().drivetrain : null,
+      minimap, placeFinder?.street, tod(), sky?.nightK, radio.car === c ? radio : null);
     camInit = true;
     camShake();
     const pitch = fpPitch + view.pitch + (c._gp ?? 0) * Math.cos(camYaw - c.heading);
@@ -997,6 +990,13 @@ function updateCamera(dt) {
       tx -= Math.sin(wantYaw) * k; tz -= Math.cos(wantYaw) * k;
       ty -= 0.23; height += 0.18;
       fov += k * 5;
+      if (bikes.motorized) {
+        const fast = Math.min(1, player.speed / 28);
+        dist += .34 + fast * .82;
+        height += .23 + fast * .28;
+        fov += fast * 4;
+        ty += Math.sin(player.bike.slope) * k;
+      }
     }
   }
   // auto-follow: yaw eases toward the travel heading only while moving and
@@ -2209,7 +2209,7 @@ input.onKey('KeyI', () => {
 input.onKey('KeyH', () => {
   if (game.mode==='play' && roomAid && !visiting() && !spaceflight?.active &&
       (vitals.down() || !fistsBusy()) && roomAid.press()) return;
-  if (game.mode === 'play' && player?.bike && !fistsBusy() && !fistsTaken()) { bikes.sound.ring(); return; }
+  if (game.mode === 'play' && player?.bike && !bikes.motorized && !fistsBusy() && !fistsTaken()) { bikes.sound.ring(); return; }
   if (game.mode !== 'play' || !game.car || _hornCd > 0) return;
   _hornCd = 0.45;                  // hold the key down, get one beep, not forty
   carHorn(game.car.kind);          // the horn works with the motor off, too
@@ -3143,7 +3143,7 @@ function updateNightLights(dt) {
 let hintT = 0;
 function updateHud(dt) {
   touchControls?.(game.jet ? 'jet' : game.heli ? 'heli' : game.car ? 'car'
-    : player.bike || waterPlay?.ride ? 'ride' : player.inCar ? 'seat'
+    : bikes?.motorized ? 'moto' : player.bike || waterPlay?.ride ? 'ride' : player.inCar ? 'seat'
     : footCombat.armed ? 'armed' : 'foot');
   updateRadio(radioSeat(), getSettings().volume === 0, fpView);
   $id('tod-clock').textContent = todClock(tod());
@@ -4315,6 +4315,7 @@ async function boot() {
   }
   career.attach(careerHost());
   game.mode = 'play';
+  ambientStart();
   if (!arrival() || arrival()?.carry?.resume) roomAid?.resume();
   // builds pace themselves from here on — during boot the queue must drain
   // flat out; in play each build is sliced over frames, so the cooldown only
@@ -4387,7 +4388,7 @@ function tick(src) {
   }
   try {
     const elapsed = clock.getDelta();
-    if (graphicsLost && !net) return;
+    if (graphicsLost && !net) { soundscapes.stop(); return; }
     if (placement?.view && (!placement.ctx.allowed() || document.body.dataset.panelOpen)) placement.cancel();
     if (game.mode==='play' && world?.repairs && player) {
       world.carRepairs?.update(world.repairs.clock());
@@ -4401,6 +4402,7 @@ function tick(src) {
     }
     let remaining = Math.min(elapsed, fromInterval ? 1.0 : 0.05);
     if (antiStrike?.match?.active || shopping() || spaceflight?.active || visiting()) rainAudio(0, false);
+    if (game.mode!=='play' || antiStrike?.match?.active || spaceflight?.active || visiting()) soundscapes.stop();
     if (antiStrike?.match?.active) {
       roomCars?.tick(elapsed);
       if (net) updatePeers(remaining);
@@ -4408,6 +4410,8 @@ function tick(src) {
       return;
     }
     if (shopping()) {
+      // The fitting room suspends stepGame. Keep the shop behind the curtain.
+      soundscapes.update(world,player.pos,player.y,_earDir,getSettings(),climate,tod()*24,true,true);
       if (net) updatePeers(remaining);
       if (!fromInterval && !document.hidden) shopFrame(Math.min(elapsed, .1));
       return;
@@ -4748,9 +4752,8 @@ function stepGame(dt) {
   // at full volume regardless of distance.
   const passenger = mixPassenger(dt, net && !game.car && !vitals.down() && !arrest && !storyOver
     ? player.inCar : null, world.city);
-  // The same wheel contacts drive the ruts, spray and sound. Keep ageing
-  // the marks on foot and break the tracks when changing cars.
-  const tyreSnow = skids?.update(dt, game.car ?? passenger, world);
+  // Keep the same snow history on foot and when switching vehicles.
+  const tyreSnow = skids?.update(dt, game.car ?? passenger, world, bikes.motorized ? bikes.active : null);
   const ears = game.car ?? passenger ?? game.heli ?? game.jet ?? player.pos;
   camera.getWorldDirection(_earDir);
   const onFoot = ears === player.pos && !trains?.riding && !journey?.aboard && !flightNow()?.aboard;
@@ -4758,6 +4761,8 @@ function stepGame(dt) {
     !storyOver && getSettings().volume > 0,radio);
   const listeningRoom = soundAt(onFoot ? world : null, ears.x, player.y, ears.z, performance.now());
   setListener(ears.x, ears.z, _earDir.x, _earDir.z, listeningRoom);
+  if (game.heli || game.jet || journey?.aboard || flightNow()?.aboard) soundscapes.stop();
+  else soundscapes.update(world,ears,onFoot ? player.y : ears.y ?? player.y,_earDir,getSettings(),climate,tod()*24,onFoot);
   if (radio.car) {
     if (game.heli || game.jet || vitals.down() || arrest || storyOver) radio.stop();
     else radio.frame(game.car ?? passenger, fpView, camera.position, player.pos, _earDir, doorOpen(radio.car), listeningRoom);

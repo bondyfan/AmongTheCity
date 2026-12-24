@@ -137,12 +137,12 @@ export class SkidMarks {
    * twenty times per rendered frame after a hidden tab, and a per-frame emitter
    * would lay twenty quads on the same square metre.
    */
-  update(dt, car, world) {
+  update(dt, car, world, bike = null) {
     this._t += dt;
     if (dt > 0) this._fade(dt);
     if (this._car !== car) { this._lift(); this._car = car; }
-    if (!this.snow && climate.snow > .05 && car) this.snow = new SnowTyres(this.mesh.parent);
-    const cover = this.snow?.update(dt, car, world, climate.snow) ?? 0;
+    if (!this.snow && climate.snow > .05 && (car || bike)) this.snow = new SnowTyres(this.mesh.parent);
+    const cover = this.snow?.update(dt, car, world, climate.snow, car ? null : bike) ?? 0;
     this._rubber(car, world);
     return cover;
   }

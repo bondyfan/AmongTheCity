@@ -142,16 +142,16 @@ function visible(world, span) {
 // Reuse the live instance data. It already contains the arm offset, both
 // heads of a motorway mast, landmark lanterns, output and district tint.
 export function updateCabinLight(car, world, night, pools, glows) {
-  const cab = car?.mesh?.userData?.cabin?.userData, s = cab?.spec;
+  const cabin = car?.mesh?.userData?.cabin, cab = cabin?.userData, s = cab?.spec;
   const k = THREE.MathUtils.smoothstep(night, .24, .93);
   bounds.w = 0;
   if (!s) return;
   if (cab.badge) cab.badge.material.color.setScalar(1-.9975*k);
   if (!k) return;
 
-  car.mesh.updateWorldMatrix(true,false);
+  cabin.updateWorldMatrix(true,false);
   const cy = (s.floorY+s.roofY)*.5, cz = (s.cowlZ+s.backZ)*.5;
-  local.copy(car.mesh.matrixWorld).invert().premultiply(shift.makeTranslation(0,-cy,-cz));
+  local.copy(cabin.matrixWorld).invert().premultiply(shift.makeTranslation(0,-cy,-cz));
   bounds.set(s.K.wid*.5+.025, s.roofY-cy+.08, s.backZ-cz+.09, k);
   const half = s.g ? Math.max(s.iwF+.017,s.pillarX) : s.pillarX;
   const h = Math.max(.05,s.roofY-s.scrY);
@@ -160,7 +160,7 @@ export function updateCabinLight(car, world, night, pools, glows) {
   sill.set(s.beltY-cy,cab.steering.position.x,s.beltY-cy-.06,s.dashZ-cz);
   heads[0].w = heads[1].w = 0;
   if (!glows?.count) return;
-  origin.set(0,s.beltY+.13,s.dashZ).applyMatrix4(car.mesh.matrixWorld);
+  origin.set(0,s.beltY+.13,s.dashZ).applyMatrix4(cabin.matrixWorld);
   const matrix = glows.instanceMatrix.array, ground = pools.instanceMatrix.array;
   for (let i=0; i<glows.count; i++) {
     const j = i*16+12;

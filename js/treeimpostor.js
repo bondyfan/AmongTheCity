@@ -41,6 +41,7 @@ import { SPECIES, SP } from './treeshapes.js';
 import { nearModel, shrubModel } from './treemodels.js';
 import { TREE_U, IMP_COLS, IMP_ROWS, IMP_AO_MAX, IMP_LEAF0, IMP_WOOD1, leafNoise } from './treeshader.js';
 import { BRANCH_EXPOSURE } from './tree-snow.js';
+import { LEAF_DETAIL } from './foliage-light.js';
 
 const MARGIN = 1.08;       // room round the foliage, so mips do not bleed cells
 const M_PER_UNIT = 3.6;    // metres in a crown radius, for the noise scale
@@ -64,15 +65,18 @@ const FRAG = /* glsl */`
   uniform vec4 uTreeK2;
   uniform float uFoot;
   uniform float uNeedle;
+  uniform float uBroadleaf;
   uniform float uAspect;
   uniform float uFrond;
   uniform vec3 uSeed;
   varying vec3 vN; varying vec3 vG; varying vec3 vCol; varying vec3 vP; varying float vLeaf;
   ${BRANCH_EXPOSURE}
+  ${LEAF_DETAIL}
   void main() {
     vec3 p = vP * ${M_PER_UNIT.toFixed(2)} + uSeed;
     vec2 tA = texture( uLeafTex, p * uTreeK2.x ).rg;
-    vec2 tB = texture( uLeafTex, p * uTreeK2.y + 0.37 ).rg;
+    vec4 leaf = texture( uLeafTex, p * uTreeK2.y + 0.37 );
+    vec2 tB = leaf.rg;
     vec3 n = normalize( vN );
     // The model is in unit crown space. Match the near tier's inverse
     // scale on the normal (especially for narrow, tall species).
@@ -82,12 +86,21 @@ const FRAG = /* glsl */`
       if ( uFrond < .5 && tEdge < 0.0 ) discard;
       float f = ( 1.0 + uTreeK2.z * ( tA.r - 0.42 ) ) * ( 1.0 + uTreeK2.w * ( tB.r - 0.4 ) );
       float ao = vCol.g * 1.15 * f;
+      if (uBroadleaf > .5) {
+        // Bake the fine gaps of the corresponding 3D crown into the
+        // coverage and shade before downsampling, including its shadow.
+        vec2 grain = texture(uLeafTex, p * 2.35).rg;
+        float cut = leafCoverage(grain, tB, tA);
+        if (leafEdge(tEdge, cut, 1., 0.) < 0.) discard;
+        ao *= 1. + leafContrast(cut);
+      }
       // Shade the inside of a spruce more than its exposed side tips.
       if ( uNeedle > 0.5 ) {
         float side = clamp( abs( n.x ) / 0.88, 0.0, 1.0 );
         ao *= mix( .84, 1., side );
       }
       if (uFrond < .5) n.y = needleSlope(uNeedle > .5 ? n.y : geo.y, tA, tB);
+      if (uBroadleaf > .5) n = normalize(n + vec3(.91 * (leaf.ba - .5), 0.));
       gl_FragColor = vec4( n.xy * 0.5 + 0.5, ${IMP_LEAF0.toFixed(2)} + ${(1 - IMP_LEAF0).toFixed(2)} * clamp( ao / ${IMP_AO_MAX.toFixed(2)}, 0.0, 1.0 ), 1.0 );
     } else {
       // the trunk under the crown is the far template's own
@@ -152,7 +165,8 @@ export function buildImpostors(renderer, cell = 256) {
   });
   const uniforms = {
     uLeafTex: { value: leafNoise() }, uTreeK: TREE_U.uTreeK, uTreeK2: TREE_U.uTreeK2,
-    uFoot: { value: -1 }, uNeedle: { value: 0 }, uAspect: { value: 1 }, uFrond: { value: 0 }, uSeed: { value: new THREE.Vector3() },
+    uFoot: { value: -1 }, uNeedle: { value: 0 }, uBroadleaf: { value: 0 },
+    uAspect: { value: 1 }, uFrond: { value: 0 }, uSeed: { value: new THREE.Vector3() },
   };
   // NoBlending on both: the alpha is data here, and blending would multiply
   // the colour by it a second time
@@ -198,6 +212,8 @@ export function buildImpostors(renderer, cell = 256) {
           uniforms.uFrond.value = region().id === 'mahe' && sp === SP.PALM ? 1 : 0;
           uniforms.uFoot.value = f.foot;
           uniforms.uNeedle.value = sp === SP.SPRUCE ? 1 : 0;
+          uniforms.uBroadleaf.value = region().id === 'cz' &&
+            sp !== SP.SPRUCE && sp !== SP.PINE && sp !== SP.PALM && sp !== SP.SHRUB ? 1 : 0;
           uniforms.uAspect.value = (SPECIES[sp].a[0] + SPECIES[sp].a[1]) * .5;
           uniforms.uSeed.value.set(k * 3.1, k * 1.7, k * 2.3);
           mesh.geometry = geo;

@@ -30,6 +30,8 @@ import { WorldRepairs } from './world-repairs.js';
 import { Poles } from './poles.js';
 import { TreeSolids, crownFold } from './treesolid.js';
 import { treeRoads, trimRoadBatch } from './tree-roads.js';
+import { motorTrack, trackFinish, trackRelief } from './forest-track.js';
+import { trackHeight, looseFraction } from './forest-track-contact.js';
 import { sportCollision } from './sports/solid.js';
 import { MAX_POOL_STEP, poolLevel } from './pools/level.js';
 import { nearPool } from './pools/catalog.js';
@@ -53,6 +55,7 @@ import { roadSegs, segmentNear, nearestSeg } from './roadsegments.js';
 import { BATTER, roadCorr, railCorr, groundUnder, railBedded, railBedY, shapesGround } from './batter.js';
 import { Canopy } from './canopy.js';
 import { GroundClass } from './groundclass.js';
+import { brookAt } from './water/brook.js';
 import { motorwayVerge, vergeDrops } from './mwground.js';
 import { mwCollide } from './mwsolids.js';
 import { railCollide } from './railbarrier.js';
@@ -127,7 +130,7 @@ function otherPasses(r, x, z, bs, half, terrain, ground) {
     const s = segs[i + 5] + L * t, ex = px - dx * t, ez = pz - dz * t;
     if (Math.abs(s - bs) > 2 * half + 2 && ex * ex + ez * ez < half * half) {
       const gy = r.br ? bridgeDeckHeight(r, s, terrain) : (roadGradeY(r, s, terrain) ?? ground);
-      levels.add(gy + LAYER_Y.road);
+      levels.add(!r.d && motorTrack(r) ? gy + LAYER_Y.footway : gy + LAYER_Y.road);
     }
   }
 }
@@ -1866,7 +1869,7 @@ export class CityWorld {
   surfaceY(x, z, near, track) {
     const parking = this.interiors?.palac?.driveY(x,z,near);
     if (parking != null) {
-      if (track) Object.assign(track,{x,z,y:parking,span:null,station:0});
+      if (track) Object.assign(track,{x,z,y:parking,span:null,station:0,loose:0});
       _surf.y = parking;
       _surf.road = true;
       return _surf;
@@ -1888,11 +1891,13 @@ export class CityWorld {
       // Remember numbers only. A parked car must not retain an evicted tile.
       track.span = s.y === levels.deckY ? levels.span : null;
       track.station = levels.station;
+      track.loose = s.y === levels.trackY ? levels.loose : 0;
     }
     return s;
   }
   _surfaceY(x, z, near, rise, previous) {
     levels.deckY = -Infinity;
+    levels.trackY = -Infinity;
     _surf.road = false;
     // THE GROUND FIRST. Every height below is a thickness of surfacing — 20 cm
     // of asphalt, 10 of paving, 5 of grass — measured from the ground, not from
@@ -1905,7 +1910,8 @@ export class CityWorld {
     levels.reset(near, rise);
     let shoulder = -Infinity;
     for (const r of cell.roads) {
-      if (!r.d && !airPavement(r)) continue;
+      const trail = !r.d && motorTrack(r);
+      if (!r.d && !trail && !airPavement(r)) continue;
       if (r._runway && beyondThreshold(r, x, z)) continue;
       const half = r.w / 2 + 0.35;               // a wheel just off the kerb still rides the kerb
       // A kerbed street is wider than its carriageway: the pavement beside it
@@ -1932,18 +1938,24 @@ export class CityWorld {
         const bay = r._bays ? bayAt(r, bs, be) : 0;
         if (bd < half + bay) {
           // Follow the same vertical profile as the rendered carriageway.
-          const gy = r.br ? bridgeDeckHeight(r, bs, this.terrain)
-            : (roadGradeY(r, bs, this.terrain) ?? ground);
-          const y = gy + LAYER_Y.road + capOffset(r, bs, x, z, this.terrain);
+          const looseDeck = r.d && !vg && trackFinish(r, r.w*.5);
+          let y = trail ? trackHeight(r, bs, bd, ground, this.terrain, cell)
+            : (r.br ? bridgeDeckHeight(r, bs, this.terrain) : roadGradeY(r, bs, this.terrain) ?? ground)
+              + LAYER_Y.road + capOffset(r, bs, x, z, this.terrain);
+          if (looseDeck) y += trackRelief(looseDeck.half,looseDeck.gauge,looseDeck.kind,bd);
           // A tile can re-fit the span already under the wheels. Only
           // follow the same span at a nearby station (ways can loop).
           const span = r.br && r._id != null;
           const attached = span && previous?.span === r._id && Math.abs(bs - previous.station) < 8;
           levels.add(y, attached);
+          if ((trail || looseDeck) && y === levels.best) {
+            levels.trackY = y;
+            levels.loose = looseFraction(r);
+          }
           if (span && y === levels.best) {
             levels.span = r._id; levels.station = bs; levels.deckY = y;
           }
-        } else if (bd < half + bay + 0.6 && Number.isFinite(near)) {
+        } else if (!trail && bd < half + bay + 0.6 && Number.isFinite(near)) {
           // The centre can leave the asphalt before the inner tyres do.
           // Keep this edge only as a last support on the current level.
           const edge = (r.br ? bridgeDeckHeight(r, bs, this.terrain)
@@ -1972,6 +1984,8 @@ export class CityWorld {
     // The first real elevation can be hundreds of metres above a provisional
     // placement. Seat on the lowest asphalt there if it meets the new floor.
     if (levels.above <= floor + 0.5) { _surf.y = levels.above; _surf.road = true; return _surf; }
+    const brook = brookAt(cell.local ?? cell, x, z, this.terrain, floor);
+    if (brook) { _surf.y = brook.y; return _surf; }
     // car parks and plazas are paved and flat — driveable, not offroad
     for (const p of cell.paved) {
       if (pointInPolygon(x, z, p.o) && !(p.i ?? []).some((h) => pointInPolygon(x, z, h))) {
@@ -2148,7 +2162,8 @@ export class CityWorld {
     // is a bicubic of stamped claims and stood up to 0.94 m over the
     // rychlodraha's asphalt where the twin carriageway's grade was stamped
     // into it; feet stood on that invisible ground half a metre over the road.
-    const drawn = groundUnder(x, z, ground, groundEntries, this.terrain, this._shapedAt);
+    const land = groundUnder(x, z, ground, groundEntries, this.terrain, this._shapedAt);
+    const drawn = brookAt(cell.local ?? cell, x, z, this.terrain, land)?.y ?? land;
     if (slab === -Infinity || drawn <= slab) levels.add(drawn);
     // the stone steps down to a Prague lower quay (js/quayflights.js)
     const qs = quayStairY(x, z);
@@ -2235,6 +2250,8 @@ export class CityWorld {
       const step = mall.floor(x,z,mall.plan.floors[1].y);
       if (Number.isFinite(step)) return step;
     }
+    const platform = this.stationPassages?.walkSurface?.(x, z);
+    if (platform != null) return platform;
     const g = this.terrain.heightAt(x, z);
     let y = this.heightAt(x, z, g + 2.6);
     // (nothing more than SNAP_UP over the ground: both hints agree)

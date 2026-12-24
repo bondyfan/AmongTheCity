@@ -175,11 +175,14 @@ export function installTouch({ hud, canvas, input, ignition, arms, blocked }) {
     mode = next;
     actions.replaceChildren();
     root.dataset.mode = mode;
-    const riding = ['car', 'ride', 'heli', 'jet', 'seat'].includes(mode);
+    const riding = ['car', 'ride', 'moto', 'heli', 'jet', 'seat'].includes(mode);
     if (mode === 'foot' || mode === 'armed') {
       hold('attack', arms.gun ? 'Palba' : 'Úder', 'attack');
       hold('Space', 'Skok', 'jump');
       hold(arms.gun ? 'aim' : 'KeyV', arms.gun ? 'Mířit' : 'Kryt');
+    } else if (mode === 'moto') {
+      hold('Space', 'Smyk', 'brake');
+      hold('ShiftRight', 'Po zadním', 'jump');
     } else if (mode === 'car' || mode === 'ride') {
       hold('Space', 'Brzda', 'brake');
       if (mode === 'car') hold('KeyF', 'Motor', 'engine');

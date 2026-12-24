@@ -23,8 +23,11 @@
 
 import { region } from './regions.js';
 import { YardCover } from './grass-yard.js';
+import { brookField, nearest as nearestBrook, section as bankSection } from './water/brook.js';
 import { pavingBorder, onPaving } from './grass-paving.js';
 import { bankHeight } from './grass-slope.js';
+import { centreGrowth, trackFinish, trackRelief } from './forest-track.js';
+import { trackBorders } from './forest-track-contact.js';
 import { eachGroundRing } from './surface-plan.js';
 import { CHUNK, LAYER_Y } from './config.js';
 import { chunkKey, bridgeDeckHeight, roadGradeY, polylineLength, streetOf, polygonArea } from './geo.js';
@@ -116,7 +119,7 @@ export class GrassMask {
    * it is bare, and the chunk goes on the queue.
    */
   heightAt(x, z, raised = false, edge = null) {
-    if (edge) { edge.distance = Infinity; edge.dynamic = false; edge.floor = NaN; }
+    if (edge) { edge.distance = Infinity; edge.dynamic = false; edge.floor = NaN; edge.track = false; }
     const key = chunkKey(x, z);
     const m = this.masks.get(key);
     if (!m) { this.request(key); return -1; }
@@ -127,6 +130,7 @@ export class GrassMask {
     const index = j * N + i, cm = m[index];
     if (edge) edge.dynamic = !!(m.yard?.[index] || m.cut?.[index]);
     if (cm && m.edges) {
+      let centre = 0, floor = 0;
       // Only cells touching a road edge need a sub-metre test. The centre
       // sample alone can leave a staircase of bare cells next to a diagonal.
       for (let link=m.edges.get(index); link; link=link.next) {
@@ -140,7 +144,23 @@ export class GrassMask {
           edge.nx=ex/d;
           edge.nz=ez/d;
         }
-        if (d<=half) return 0;
+        if (d<=half) {
+          const strip = link.segment.strip;
+          if (!strip || !edge || raised || d>.33) return 0;
+          const s = link.segment.start + t*link.segment.length;
+          centre = centreGrowth(strip.road,x,z,s,d);
+          if (!centre) return 0;
+          const grade = roadGradeY(strip.road,s,this.terrain);
+          if (grade==null) return 0;
+          floor = grade + LAYER_Y.footway + trackRelief(half,strip.gauge,strip.kind,d);
+        }
+      }
+      if (centre) {
+        if (m.brookZone?.[index]===0 || m.paving?.[index] || m.yard?.[index]) return 0;
+        edge.track = true;
+        edge.distance = .38;
+        edge.floor = floor;
+        return centre;
       }
     }
     if (cm===UNMAPPED && m.paving?.[index]) {
@@ -156,6 +176,17 @@ export class GrassMask {
       const y=bankHeight(this.yards,key,m.owners,x,z);
       if (m.cut[index] && !Number.isFinite(y)) return 0;
       if (edge && Number.isFinite(y)) edge.floor=y;
+    }
+    if (cm && cm!==VERGE_ONLY && m.brookZone?.[index]===0) {
+      // The one metre mask is too coarse for a winding bank. Test roots in
+      // its narrow margin and seat the dry fringe on the actual slope.
+      const q=nearestBrook(m.brook,x,z);
+      if(q && q.shore<q.bank) {
+        const k=q.shore/q.bank;
+        if(k<.51+.105*Math.sin(x*3.1+z*.91) || !this.terrain)return 0;
+        if(edge)edge.floor=bankSection(q,x,z,this.terrain,this.terrain.heightAt(x,z)).y-.042;
+        return Math.max(6,Math.round(cm*(.25+.75*k)));
+      }
     }
     return cm === VERGE_ONLY ? 0 : cm;
   }
@@ -211,6 +242,11 @@ export class GrassMask {
       } else fillPolygon(m, x0, z0, p.o, p.i, 0);
     }
     for (const w of cell.water) if (w.o?.length >= 3) fillPolygon(m, x0, z0, w.o, w.i, 0);
+    if(cell.brooks?.length) {
+      m.brook=brookField(cell,x0,z0);
+      m.brookZone=new Uint8Array(N*N).fill(1);
+      for (const w of cell.brooks) stampLine(m.brookZone,x0,z0,w.p,7);
+    }
     for (const w of cell.pools ?? []) if (w.outdoor) {
       fillPolygon(m, x0, z0, w.o, w.i, 0);
       stampLine(m, x0, z0, [...w.o, w.o[0]], .8);
@@ -231,7 +267,8 @@ export class GrassMask {
     }
     // (a kerbed street's pavement reaches a couple of metres past its
     // carriageway, js/streets.js: no tufts through the paving)
-    for (const r of cell.roads) {
+    const ways = trackBorders(this.city.chunkIndex,ci,cj,cell.roads);
+    for (const r of ways) {
       const hw = (r.w ?? 3) / 2;
       if (r.br && this.terrain) {
         stampLine(m, x0, z0, r.p, hw + .6, -1, hw + .6, r, this.terrain);
@@ -241,7 +278,9 @@ export class GrassMask {
       else {
         const street = r.d && streetOf(r) ? r : null;
         const margin = street ? 7 + (r._bays ? BAY_W : 0) : 0;
-        stampLine(m, x0, z0, r.p, hw + margin + BORDER, -1, hw, null, null, street ?? true);
+        const trail = this.terrain && !r.d && r.t==='track' && hw>=1.2 && trackFinish(r,hw);
+        const strip = trail && trail.kind!==4 ? {road:r,...trail} : null;
+        stampLine(m, x0, z0, r.p, hw + margin + BORDER, -1, hw, null, null, street ?? true, strip);
       }
       // The unmarked shoulder is gravel or paving, beyond it the bank
       // grows grass. A mapped lawn already tells us where that starts.
@@ -439,7 +478,7 @@ function roadLimit(segment,t,ex,ez,raised) {
 }
 
 /** Clear the cells within hw of a polyline (only those holding `only`, when given). */
-export function stampLine(m, x0, z0, pts, hw, only = -1, kerb = hw, bridge = null, terrain = null, exact = false) {
+export function stampLine(m, x0, z0, pts, hw, only = -1, kerb = hw, bridge = null, terrain = null, exact = false, strip = null) {
   let along = 0;
   if (!pts || pts.length < 2) return;
   const hw2 = hw * hw;
@@ -451,12 +490,12 @@ export function stampLine(m, x0, z0, pts, hw, only = -1, kerb = hw, bridge = nul
     const j1 = Math.min(N - 1, Math.ceil((Math.max(az, bz) + hw - z0) / RES));
     const start = along;
     const street = exact && exact!==true ? exact : null;
-    const length = (bridge && terrain) || street ? Math.hypot(bx-ax,bz-az) : 0;
+    const length = (bridge && terrain) || street || strip ? Math.hypot(bx-ax,bz-az) : 0;
     along += length;
     if (i1 < i0 || j1 < j0) continue;
     const dx = bx - ax, dz = bz - az;
     const len2 = dx * dx + dz * dz || 1e-9;
-    const segment = exact ? {ax,az,dx,dz,len2,half:kerb,street,start,length} : null;
+    const segment = exact ? {ax,az,dx,dz,len2,half:kerb,street,start,length,strip} : null;
     const single = segment && {segment,next:null};
     const inside2 = Math.max(0, kerb-BORDER)**2;
     for (let j = j0; j <= j1; j++) {
@@ -469,7 +508,7 @@ export function stampLine(m, x0, z0, pts, hw, only = -1, kerb = hw, bridge = nul
         const d2 = ex * ex + ez * ez, index = j * N + i;
         if (d2 <= hw2 && m[index] && (only < 0 || m[index] === only)) {
           if (segment) {
-            if (d2 < inside2) m[index] = 0;
+            if (!strip && d2 < inside2) m[index] = 0;
             else {
               if (street) {
                 const limit = roadLimit(segment,t,ex,ez,false), d = Math.sqrt(d2);

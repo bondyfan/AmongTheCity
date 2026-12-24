@@ -4,6 +4,8 @@ import { GroundContact, gutterAt, smooth } from './ground-contact.js';
 import { weatherField as field } from './weather-material.js';
 import { miruLight, scans } from './miru-material.js';
 import { SURF } from './surfaces.js';
+import { trackedLayer } from './forest-track.js';
+import { compressedSnow } from './forest-track-weather.js';
 
 const clamp = x => Math.min(1, Math.max(0, x));
 // Match surfaces.js at the tyre, including wear, the paint and runway
@@ -11,12 +13,15 @@ const clamp = x => Math.min(1, Math.max(0, x));
 export function snowCover(depth, x, z, { id, u, v, across, up, y }) {
   if (depth <= .05 || id == null || id === SURF.paint || id === SURF.asphalt && v < -.25) return 0;
   const bank = field(x / 24, z / 24, 0);
-  const r = .72 * bank + .28 * field(z / 8, x / 8, 0);
+  const fine = field(z / 8, x / 8, 0);
+  const r = .72 * bank + .28 * fine;
   const g = .72 * field(x / 24, z / 24, 1) + .28 * field(z / 8, x / 8, 1);
   const grit = .82 * r + .18 * g;
   // Includes photographic terrain (id -1), dirt tracks and gravel paths.
   let drift = id <= SURF.gravel ? .97 : .25 + .735 * smooth(.24, .51, grit);
-  if (id === SURF.asphalt) {
+  if (id>=SURF.dirt && id<=SURF.asphalt && trackedLayer(v)) {
+    drift=compressedSnow(u,v,bank,fine,g);
+  } else if (id === SURF.asphalt) {
     drift = .016 + .55 * smooth(.42, .69, grit);
     if (v >= .004) {
       const lane = (u - .25) * 16;

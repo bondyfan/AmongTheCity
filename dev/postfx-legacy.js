@@ -1,7 +1,8 @@
 // ---- dev/postfx-legacy.js: the post stack as it was before round 11 -------
 // A copy of js/postfx.js at the base commit (e0e1cd1), code unchanged, kept ONLY so
 // the old stack and the new one can be timed and looked at side by side in
-// the same tab (js/lookab.js). Three edits, all marked LEGACY-AB below:
+// the same tab (js/lookab.js). Adaptations marked LEGACY-AB below:
+//   * read weighted tree heights from the current renderer's map
 //   * the imports point back into js/;
 //   * the look runs with the old tone curve (no mid-range S), as it did then;
 //   * render() draws the god rays at `rays.full` when main.js hands it, the
@@ -203,10 +204,10 @@ const COMPOSITE_FRAG = /* glsl */`
   uniform sampler2D tBloom;
   uniform sampler2D tDepth;
   uniform sampler2D tCanopy;      // R: remaining light under crowns (1 = open)
-  uniform sampler2D tCanopyMeta;  // R: ground height, G: canopy-top height
+  uniform sampler2D tCanopyMeta;  // weighted ground offset, tree height, weight
   uniform mat4 uInvProj;
   uniform mat4 uCamWorld;
-  uniform vec2 uCanopyCenter;     // world xz of the shade map's center
+  uniform vec3 uCanopyCenter;     // map centre x, z, reference height
   uniform float uCanopyInvSize;   // 1 / meters covered by the map
   uniform float uCanopyStrength;
   uniform vec2 texel;
@@ -248,7 +249,7 @@ const COMPOSITE_FRAG = /* glsl */`
   ${LAMP_GLSL}
   float canopyShade(float d, vec3 world) {
     if (d >= 0.9999) return 1.0;                       // sky
-    vec2 uv2 = (world.xz - uCanopyCenter) * uCanopyInvSize + 0.5;
+    vec2 uv2 = (world.xz - uCanopyCenter.xy) * uCanopyInvSize + 0.5;
     if (uv2.x <= 0.0 || uv2.x >= 1.0 || uv2.y <= 0.0 || uv2.y >= 1.0) return 1.0;
     float dens = 1.0 - texture2D(tCanopy, uv2).r;      // 0 open … →1 thick woods
     if (dens < 0.004) return 1.0;
@@ -256,9 +257,11 @@ const COMPOSITE_FRAG = /* glsl */`
     // trees) still reads as real shade, instead of hiding in the low end ,
     // tuned to ~10% at blob edges, ~33% typical floor, ~49% in thick stands
     dens = smoothstep(0.1, 1.0, dens);
-    vec2 meta = texture2D(tCanopyMeta, uv2).rg;
-    float groundH = meta.r * 176.0 - 16.0;
-    float topH = meta.g * 32.0;
+    // LEGACY-AB: keep the original density response with the shared map.
+    vec3 meta = texture2D(tCanopyMeta, uv2).rgb;
+    if (meta.b < .0001) return 1.;
+    float groundH = uCanopyCenter.z + meta.r / meta.b;
+    float topH = meta.g / meta.b;
     if (topH < 0.5) return 1.0;
     // full shade from the ground up through the trunks; the crown itself
     // KEEPS a partial share: from the top-down camera the ground under a
@@ -506,7 +509,7 @@ export class PostFX {
       tRays: { value: null }, rayColor: { value: new THREE.Color(1, 1, 1) },
       rayStrength: { value: 0 },
       uInvProj: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() },
-      uCanopyCenter: { value: new THREE.Vector2() }, uCanopyInvSize: { value: 1 / 400 },
+      uCanopyCenter: { value: new THREE.Vector3() }, uCanopyInvSize: { value: 1 / 400 },
       uCanopyStrength: { value: 0.9 },
       texel: { value: new THREE.Vector2() },
       uBlur: { value: 0 }, uBlurC: { value: new THREE.Vector2(0.5, 0.5) },
@@ -735,7 +738,7 @@ export class PostFX {
     c.tCanopy.value = cp ? cp.densTex : this.rtAOb.texture;
     c.tCanopyMeta.value = cp ? cp.metaTex : this.rtAOb.texture;
     if (cp) {
-      c.uCanopyCenter.value.set(cp.cx, cp.cz);
+      c.uCanopyCenter.value.set(cp.cx, cp.cz, cp.baseY ?? 0);
       c.uCanopyInvSize.value = 1 / cp.size;
       c.uCanopyStrength.value = cp.strength ?? 0.9;
     }

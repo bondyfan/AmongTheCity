@@ -498,7 +498,9 @@ export class Grass {
       // Short mown grass has a narrow spread. A seven-centimetre blade
       // used to span the same horizontal distance as a full-grown reed.
       const width = L.name === 'turf' ? .55 : .86;
-      const w = Math.min(.97, width + h * .44) * (.88 + .24 * rnd(i, j, 6));
+      // Tufts between ruts have to fit in the unrolled centre strip, even
+      // in the coarse ring where ordinary meadow cards are nearly 1 m wide.
+      const w = (edge.track ? .15 + h*.36 : Math.min(.97, width + h * .44)) * (.88 + .24 * rnd(i, j, 6));
       this._s.set(w, h, fringe ? Math.min(w,.09+edge.distance*1.38) : w);
       this._m.compose(this._p, this._q, this._s);
       // Fill the invisible margin from the other end of the same arrays.
@@ -520,6 +522,7 @@ export class Grass {
         dark * (0.92 - 0.40 * dry),
       );
       if (wood) this._c.multiplyScalar(.81);
+      if (edge.track) this._c.multiplyScalar(.76);
       P.cols[slot * 3] = this._c.r;
       P.cols[slot * 3 + 1] = this._c.g;
       P.cols[slot * 3 + 2] = this._c.b;

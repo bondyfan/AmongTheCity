@@ -1,6 +1,8 @@
 import { region } from './regions.js';
 const MAHE = region().id === 'mahe';
 import { VERGE_FINISH } from './vergefinish.js';
+import { TRACK_MATERIAL } from './forest-track-material.js';
+import { TRACK_WEATHER } from './forest-track-weather.js';
 import { trackUniforms, TRACKS } from './miru-weather.js';
 import { townUniforms, FIELD, CONTACT } from './street-light.js';
 import { avenueSun, streetScans, STONE_ZONE, STONE } from './miru-material.js';
@@ -9,6 +11,7 @@ import { PUDDLES, hasPuddles } from './puddles.js';
 import { lampCoverage, LAMP_GROUND_ALPHA } from './lamp-receiver.js';
 import { GRASS_GROUND } from './grass-colour.js';
 import { weatherGround } from './weather-material.js';
+import { directCanopy } from './canopy-light.js';
 // ---- the ground, made rather than photographed --------------------------
 // Until now the world's floor was an aerial photograph, and a photograph has
 // two problems that no amount of resolution fixes.
@@ -40,6 +43,7 @@ import { weatherGround } from './weather-material.js';
 
 import * as THREE from '../libs/three.module.js';
 import { litterTile, woodlandUniforms } from './forest-litter.js';
+import { brookGravel } from './water/brook-glsl.js';
 import { WOOD_GLSL, WOOD_NORMAL, NOISE_GLSL, WRAP_GLSL, GROUND_DETAIL, SNOW_GLSL, SNOW_NORMAL } from './groundglsl.js';
 import { STREET_DETAIL_GLSL } from './streetdetail.js';
 import { PRAGUE_ROAD_VERTEX, PRAGUE_ROAD_GLSL } from './prague-road-finish.js';
@@ -400,6 +404,7 @@ export function surfaceMaterial() {
   mat.onBeforeCompile = function (shader) {
     this.defaultAttributeValues = { uv1: [0, 0] };
     weatherGround(shader);
+    directCanopy(shader);
     shader.uniforms.uStandingWater = { get value() { return hasPuddles(climate); } };
     shader.uniforms.uLampCoverage = lampCoverage;
     shader.uniforms.uDropRate = { get value() { return climate.rain; } };
@@ -458,6 +463,9 @@ export function surfaceMaterial() {
         ${PUDDLES}
         ${SNOW_GLSL}
         ${WOOD_GLSL}
+        ${brookGravel}
+        ${TRACK_MATERIAL}
+        ${TRACK_WEATHER}
         // A second, very slow noise that multiplies the albedo. Without it a
         // texture repeating every few metres beats into a visible grid the
         // moment you get above the rooftops — this is 30 m across and costs
@@ -687,6 +695,13 @@ export function surfaceMaterial() {
         float waterPixel = max(fwidth(vWorldXZ.x), fwidth(vWorldXZ.y));
         {
           float materialId = floor(vSurf + .5);
+          bool onTrack = vUv.y < -.019 && vUv.y > -.21 && materialId >= 4. && materialId <= 6.;
+          float trailEdge = 0.;
+          if (onTrack) {
+            trailEdge = forestSurface(diffuseColor.rgb, woodSlope, vWorldXZ, vUv, waterPixel);
+            atcBump *= .63;
+            woodSlope *= 1.-uWeather.x;
+          }
           if (materialId < 1.5) {
             float grassWeight = 1.;
             #ifdef ATC_MAHE
@@ -695,6 +710,25 @@ export function surfaceMaterial() {
             vec3 lawn = grassBed(diffuseColor.rgb, vWorldXZ) * grassSeason(uWeather);
             diffuseColor.rgb = mix(diffuseColor.rgb,lawn,grassWeight);
           } else if (materialId < 4.5) diffuseColor.rgb *= vec3(1.0 + .48*uWeather.z, 1.0 + .12*uWeather.w, 1.0 - .28*uWeather.z);
+          if (vUv.y < -4.9 && materialId == 2.) {
+            diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.22,.15,.068),.77*uWeather.x);
+            diffuseColor.rgb*=mix(.45,1.35,vUv.x);
+          }
+          if (vUv.y <= -2.99 && materialId == 4.) {
+            float fleck=atcNoise(vWorldXZ*7.);
+            float peat=atcNoise(vWorldXZ*1.5);
+            float high=-3.-vUv.y+.61*(peat-.5)+.36*(fleck-.5);
+            float grass=smoothstep(.37,.97,high);
+            vec3 moss=mix(vec3(.035,.043,.013),vec3(.091,.141,.029),peat)*grassSeason(uWeather);
+            vec3 chips=texture(uAlbedo,vec3(vWorldXZ*.75,5.)).rgb;
+            vec3 soil=diffuseColor.rgb*(.43+.32*vUv.x);
+            if(uGroundDetail>.5 && waterPixel<.032 && high<.76) {
+              vec3 shingle=brookPebbles(vWorldXZ,waterPixel,texture(uBanks,vWorldXZ/8.).rg,fleck);
+              soil=mix(soil,shingle,(1.-smoothstep(.11,.76,high))*(.52+.45*peat));
+            }
+            diffuseColor.rgb=mix(soil,moss,grass)*(.19+.59*fleck+.27*peat+chips*.61);
+            atcBump*=.64;
+          }
           if (uWeather.x + uWeather.y > .001) {
             float up = inverseTransformDirection(normalize(vNormal), viewMatrix).y;
             float cover = smoothstep(.48, .93, up);
@@ -719,15 +753,26 @@ export function surfaceMaterial() {
               drift = mix(drift, (.08 + .9 * cleared) * (.44+.56*footpath) + .38 * (grit-.26), stoneK);
             }
             if (materialId == 10.) drift *= .56;
+            float rut = 0.;
+            if (onTrack) {
+              // Fresh snow settles on the crown and banks. Only previous
+              // wheel paths are pressed through it, including on asphalt.
+              rut = wheelBand(vUv,bank.r,ripple.r,field.g);
+              drift = compressedSnow(rut,ripple.r,field.g);
+            }
+            // Brook gravel and soil carry exposure above the waterline in U.
+            if (vUv.y <= -1.99 && (materialId == 4. || materialId == 5.))
+              drift *= smoothstep(.08,.84,vUv.x+.32*(grit-.5));
             // Brozanská inserts its worn tracks just before the snowK assignment.
             drift = clamp(drift, 0., 1.);
             snowK = drift * cover * atcSnowDepth(grit);
             if (stoneK > .01 && snowK > .01)
               snowK *= 1.-.63*bootPrint((cameraPosition-vViewPosition*mat3(viewMatrix)).xz);
-            float paved = step(5.5, materialId);
+            float paved = onTrack ? .61+.39*rut : step(5.5, materialId);
             float puddle = uStandingWater && paved > 0. && materialId != 10.
-              ? standingWater(vWorldXZ, bank.r, ripple.r, gutter, uWeather.y) : 0.;
+              ? standingWater(vWorldXZ, bank.r, ripple.r, onTrack ? rut : gutter, uWeather.y) : 0.;
             if (materialId == 6. && vUv.y < -.25) puddle *= .48;
+            if (onTrack) puddle *= .08+.92*rut;
             wetK = paved * cover * (1. - snowK) * uWeather.y * (.54 + .46 * puddle);
             filmK = wetK * puddle * smoothstep(.96, .998, up);
             if (uDropRate > .01 && filmK > .04 && waterPixel < .065) {
@@ -744,13 +789,17 @@ export function surfaceMaterial() {
               vec3 powder = atcPowder(vWorldXZ, bank, ripple, snowSlope);
               // Packed dirt and gravel catch extra sky reflection on the
               // raised path. Let the darker grains break up that sheen.
-              if (materialId == 4. || materialId == 5.) powder *= .88 + .08 * field.r;
+              if (onTrack) powder *= mix(.92+.07*field.r,1.,trailEdge);
+              else if (materialId == 4. || materialId == 5.) {
+                float highBank = smoothstep(3.43,3.98,-vUv.y);
+                powder *= mix(.88 + .08 * field.r,1.,highBank);
+              }
               snowSlope *= snowK;
               // Thin slush on a ploughed lane reflects much less of a
               // grazing headlight than fresh powder. Leave actual coverage,
               // tyre contact, snow banks and the daylight material intact.
               float scatter = snowK;
-              if (materialId == 6. && stoneK < .01) {
+              if (materialId == 6. && stoneK < .01 && !onTrack) {
                 float slush = smoothstep(.3, .9, uSnowNight) * (1. - smoothstep(.56, .8, snowK));
                 scatter *= 1. - .82 * slush;
               }

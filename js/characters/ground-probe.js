@@ -37,6 +37,9 @@ function apron(model, x, z, max) {
 
 export function contactFloor(world, x, z, y) {
   const max = y + .46;
+  // The terrain ray passes through raised station paving and stair treads.
+  const platform = world.stationPassages?.walkSurface?.(x, z, max);
+  if (platform != null && platform <= max && platform >= y - .48) return platform;
   // Standalone shops and their entrance ramps sit above the terrain mesh.
   let inside = world.stores?.floor?.(x, z, max) ?? -Infinity;
   for (const m of world.interiors.models.values()) {

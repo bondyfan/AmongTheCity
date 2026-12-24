@@ -630,12 +630,21 @@ let amb = null;          // { src, lp, gain } while the loop is actually playing
 let ambWant = false;     // ambientStart() called and not yet stopped
 let ambPending = false;  // a load is in flight — don't start a second one
 let ambDuck = 1, ambDuckAt = -1;   // live duck factor + the last one WRITTEN
+let cityWeight = 1;
 let duckDrive = 0, duckHeli = 0, duckTrain = 0, duckStory = 0;   // the claimants, 0..1 each
 
 // exponential (pitch-linear) cutoff travel — a linear Hz ramp would spend
 // almost all its audible movement in the last 10 % of the slider
 const ambCut = () => AMB.lpShut
   * Math.pow(AMB.lpOpen / AMB.lpShut, (ambDuck - AMB.duckMin) / (1 - AMB.duckMin));
+
+export function ambientLevel() { return ambWant ? ambDuck : 0; }
+
+export function cityAmbience(weight, tau = .38) {
+  if (weight === cityWeight) return;
+  cityWeight = weight;
+  if (amb) amb.gain.gain.setTargetAtTime(AMB.vol * ambDuck * weight, ctx.currentTime, tau);
+}
 
 export function ambientStart() {
   ambWant = true;
@@ -676,7 +685,7 @@ function ambBuild() {
     // start at a random point in the loop so two sessions (or a stop/start)
     // never hear the same ten seconds in the same order
     src.start(t, Math.random() * buf.duration);
-    gain.gain.setTargetAtTime(AMB.vol * ambDuck, t, AMB.fadeIn / 3);
+    gain.gain.setTargetAtTime(AMB.vol * ambDuck * cityWeight, t, AMB.fadeIn / 3);
     amb = { src, lp, gain };
     ambDuckAt = ambDuck;
   });
@@ -692,7 +701,7 @@ function duckUpdate() {
   if (!amb || Math.abs(ambDuck - ambDuckAt) < AMB.step) return;
   ambDuckAt = ambDuck;
   const t = ctx.currentTime;
-  amb.gain.gain.setTargetAtTime(AMB.vol * ambDuck, t, AMB.tau);
+  amb.gain.gain.setTargetAtTime(AMB.vol * ambDuck * cityWeight, t, AMB.tau);
   amb.lp.frequency.setTargetAtTime(ambCut(), t, AMB.tau);
 }
 
@@ -1779,6 +1788,13 @@ export function warmSounds(names) {
 
 // For time-critical cues which must never play late after a cache miss.
 export function cachedSound(name) { return buffers.get(name); }
+
+// Keep short effects and negative lookups cached. Long ambience takes
+// can give their decoded storage back after leaving a district on mobile.
+export function releaseScape(name) {
+  const key = 'scapes/' + name;
+  if (buffers.get(key)) buffers.delete(key);
+}
 
 // Private matches render in a separate coordinate system. Rotate a camera
 // offset into the current city listener frame without moving city ambience.

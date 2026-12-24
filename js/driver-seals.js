@@ -1,24 +1,17 @@
 import * as THREE from 'three';
 import { cabinMaterial } from './cabin-light.js';
 
-// The cabin stays level with the eye. The shell moves on its suspension.
-// Span their joint with one small, vertex-coloured mesh on the seated car.
-// An outer row follows the shell, while the inner edge stays on the trim.
-export function cabinSeals(s, faces, car, hull) {
-  const pos=[], colours=[], moving=[], index=[];
-  const body=car.mesh.userData.body;
+// The scuttle and mirror seals share the cabin's sprung frame with the
+// bonnet and door skins, so all of their vertices stay in body coordinates.
+export function cabinSeals(s, faces, hull) {
+  const pos=[], colours=[], index=[];
   const foot=s.g?Math.max(s.pillarX,s.iwF+.017):s.pillarX;
   const y=s.beltY, z=s.cowlZ, top=s.scrY;
-  // Carry the stationary corners under the pillar feet. Allow for the
-  // sideways displacement of the outer lip under combined roll and pitch.
   const half=Math.max(foot+.012,s.iwF+.044);
   const seal=0x1b2028, soft=0x343b45, edge=0x454c55, recess=0x13181e;
   const tint=new THREE.Color();
-  // Listed in successive cross sections so every adjoining strip shares
-  // both end points. Only the mobile vertices need updating after a turn.
-  function point(x,y,z,attached=false){return [x,y,z,attached]}
+  // Adjoining strips share both end points of each cross section.
   function vertex(p,c){
-    if(p[3])moving.push(pos.length/3);
     pos.push(p[0],p[1],p[2]);
     tint.setHex(c);colours.push(tint.r,tint.g,tint.b);
   }
@@ -36,21 +29,20 @@ export function cabinSeals(s, faces, car, hull) {
     for(let i=0;i<colors.length;i++)quad(a[i],a[i+1],b[i+1],b[i],colors[i]);
   }
   // Follow the actual ring where the bonnet meets the glass. Its centre
-  // can be several centimetres above scrY. Carry a 3 mm overlap through
-  // suspension travel, then flex back to the stationary dashboard bead.
+  // can be several centimetres above scrY. Keep a 3 mm overlap with it.
   // On cab-overs topAt would sample the roof, so use the screen foot.
   function scuttle(x, outerX, height) {
     const lip=[outerX,height+.003,z];
     if(s.g)hull.warp(lip);
     return [
-      point(lip[0],y-.07,lip[2]-.044,true),
-      point(...lip,true),
-      point(x,top+.001,z-.003),
-      point(x,top+.003,z+.005),
-      point(x,top+.001,z+.012),
-      point(x,y+.008,z+.028),
-      point(x,y-.006,z+.044),
-      point(x,y-.085,z+.043),
+      [lip[0],y-.07,lip[2]-.044],
+      lip,
+      [x,top+.001,z-.003],
+      [x,top+.003,z+.005],
+      [x,top+.001,z+.012],
+      [x,y+.008,z+.028],
+      [x,y-.006,z+.044],
+      [x,y-.085,z+.043],
     ];
   }
   const centre=scuttle(0,0,s.g?hull.topAt(z,0):top);
@@ -58,7 +50,7 @@ export function cabinSeals(s, faces, car, hull) {
   for(const side of [-1,1]){
     const face=faces.find(f=>f.side===side);
     const mount=face?.mount;
-    const at=(x,h,d,moving=false)=>point(side*x,h,d,moving);
+    const at=(x,h,d)=>[side*x,h,d];
     let end=centre;
     if(s.g){
       // The bonnet spans the ring from the centre out to the roof corner.
@@ -113,7 +105,7 @@ export function cabinSeals(s, faces, car, hull) {
     if(!mount)continue;
     const {x:mx,y:my,z:mz,scale:k}=mount;
     // A tapered sail from the pillar to the actual mirror bracket. The
-    // inner and outer lips overlap the door cap and the moving socket.
+    // inner and outer lips overlap the door cap and the socket.
     const t=Math.min(.30,Math.max(.09,(mz-z-.09*k)/(s.hdrZ-z)),.245/len);
     const crestX=foot+(s.pillarX-foot)*t;
     const crestY=top+(s.roofY-top)*t;
@@ -125,10 +117,10 @@ export function cabinSeals(s, faces, car, hull) {
         at(outer?heel:inboard,y-.059,z+.026),
         at(outer?heel:inboard,top+.004,z+.014),
         at(crestX+(outer ? .019 : -.011),crestY-.027,crestZ+.012),
-        at(outer?mx-.017:rim,my-.009*k,mz-.034*k,outer),
-        at(x,my-.035*k,mz+.028*k,outer),
-        at(x,y-.009,mz+.091*k,outer),
-        at(x,y-.051,mz+.091*k,outer)
+        at(outer?mx-.017:rim,my-.009*k,mz-.034*k),
+        at(x,my-.035*k,mz+.028*k),
+        at(x,y-.009,mz+.091*k),
+        at(x,y-.051,mz+.091*k)
       ];
     };
     const inner=sail(false),outer=sail(true);
@@ -158,10 +150,10 @@ export function cabinSeals(s, faces, car, hull) {
       const [x,belt]=face.beltAt(d);
       return [
         at(rim-.011,y-.011,d),at(rim-.011,y+.001,d),
-        at(rim-.008,belt+.003,d,true),at(rim+.005,belt+.005,d,true),
-        at(x-.035,belt+.008,d,true),at(x-.027,belt+.016,d,true),
-        at(x-.012,belt+.016,d,true),at(x-.007,belt+.007,d,true),
-        at(x-.007,belt-.031,d,true)
+        at(rim-.008,belt+.003,d),at(rim+.005,belt+.005,d),
+        at(x-.035,belt+.008,d),at(x-.027,belt+.016,d),
+        at(x-.012,belt+.016,d),at(x-.007,belt+.007,d),
+        at(x-.007,belt-.031,d)
       ];
     };
     const start=z+.075;
@@ -173,7 +165,6 @@ export function cabinSeals(s, faces, car, hull) {
     }
   }
   const g=new THREE.BufferGeometry(),xyz=new THREE.Float32BufferAttribute(pos,3);
-  xyz.setUsage(THREE.DynamicDrawUsage);
   g.setAttribute('position',xyz);
   g.setAttribute('color',new THREE.Float32BufferAttribute(colours,3));
   g.setIndex(index);
@@ -183,19 +174,6 @@ export function cabinSeals(s, faces, car, hull) {
   cabinMaterial(mesh.material);
   mesh.name='Driver seals';
   mesh.frustumCulled=false;
-  const old=new THREE.Matrix4().makeScale(0,0,0),p=new THREE.Vector3();
-  function update(){
-    if(!body)return;
-    body.updateMatrix();
-    if(old.equals(body.matrix))return;
-    old.copy(body.matrix);
-    for(const i of moving) {
-      p.fromArray(pos,i*3).applyMatrix4(old);
-      xyz.setXYZ(i,p.x,p.y,p.z);
-    }
-    xyz.needsUpdate=true;
-  }
-  update();
   g.computeVertexNormals();
-  return {mesh,update};
+  return mesh;
 }

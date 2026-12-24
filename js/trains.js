@@ -29,6 +29,7 @@ import { sfx } from './audio.js';
 import { makeCoach, COACH } from './railcoach.js';
 import { frameAt } from './traindeck.js';
 import { installRide } from './trainride.js';
+import { brnoStop } from './brno-nadrazi/plan.js';
 
 // ---- chaining + route tunables ----
 const JOIN = 3;            // m — endpoints this close are the same rail joint
@@ -700,7 +701,7 @@ export class Trains {
     const old = R.stops;
     const out = [];
     for (const poi of this._stations) {
-      const x = poi.p[0], z = poi.p[1];
+      let [x,z] = poi.p;
       if (x < R.minX - STATION_R || x > R.maxX + STATION_R
         || z < R.minZ - STATION_R || z > R.maxZ + STATION_R) continue;
       let bd = STATION_R, bs = 0;
@@ -710,6 +711,11 @@ export class Trains {
         if (d < bd) { bd = d; bs = R.cum[i] + _seg.t * (R.cum[i + 1] - R.cum[i]); }
       }
       if (bd >= STATION_R) continue;
+      if (poi.n === 'Brno hlavní nádraží' && Math.hypot(x-61414.9,z-93549.8)<5) {
+        const platform = brnoStop(R);
+        if (!platform) continue;
+        ({ s: bs, x, z } = platform);
+      }
       // identity is the POI OBJECT, not its name: city.pois entries are stable
       // for the session, whereas half the region's halts share the fallback
       // name and matching on that would fuse two platforms into one stop.

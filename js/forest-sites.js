@@ -51,11 +51,11 @@ function neighbours(city,cx,cz,box) {
     if (!cell) continue;
     for (const list of [cell.buildings,cell.paved,cell.water])
       for (const f of list ?? []) obstacles.add(f);
-    for (const list of [cell.roads,cell.rails,cell.waterways]) {
+    for (const list of [cell.roads,cell.rails,cell.waterways,cell.brooks]) {
       for (const f of list ?? []) {
         if (!f.p || seen.has(f)) continue;
         seen.add(f);
-        const w = list === cell.rails ? 3.3 : (f.w ?? 3)/2 + (f.d ? 3.1 : .7);
+        const w = list === cell.rails ? 3.3 : (f.w ?? 3)/2 + (list===cell.brooks ? 2 : f.d ? 3.1 : .7);
         lines.push({p:f.p,w});
       }
     }

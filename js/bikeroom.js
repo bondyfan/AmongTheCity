@@ -6,25 +6,30 @@
 import { BIKES } from './bikemodel.js';
 import { makeRidePose } from './poses.js';
 import { makePedal } from './gait.js';
+import { MX, YZ, riderFit } from './motocross/spec.js';
+import { helmet } from './motocross/helmet.js';
 
 export function poseBike(c, b) {
-  if (b.rider !== c) {
+  if (b.rider !== c || b.riderType !== b.type) {
     b.rider = c;
+    b.riderType = b.type;
+    helmet(c, b.type === MX);
     c.actStop?.();
     c.sitPose(1); // use the procedural joint driver on modelled characters
     b.ridePose = makeRidePose(c.parts);
     b.pedalPose = makePedal(c.parts);
     b.scale = c.group.scale.y * -c.parts.kneeL.position.y / 0.415;
   }
-  const fit = BIKES[b.type].fit;
+  const mx = b.type === MX, fit = mx ? riderFit(b) : BIKES[b.type].fit;
   c.group.position.set(b.x, b.y, b.z);
   c.group.rotation.set(b.pitch, b.heading, -b.roll, 'YXZ');
   b.ridePose(fit, b.steer, b.stand);
-  b.pedalPose(fit, b.crank, b.stand, b.roll);
+  b.pedalPose(fit, mx ? Math.PI * .5 + .9 : b.crank, b.stand, b.roll);
   c.fist?.(0.76);
 }
 
 export function standUp(c, h) {
+  helmet(c, false);
   c.group.rotation.set(0, h, 0, 'XYZ');
   c.actStop?.();
   c.standPose();
@@ -34,9 +39,11 @@ const round = x => Math.round(x * 1000) / 1000;
 const key = b => [b.id, b.rev, b.type, b.paint];
 function valid(a) {
   return Array.isArray(a) && a.length === 10 && typeof a[0] === 'string'
-    && /^(start:[a-z-]+:[01]|rack:-?\d+:-?\d+)$/.test(a[0]) && a[0].length <= 50
+    && a[0].length <= 50
+    && (a[2] === MX ? /^mx:[a-z-]+$/.test(a[0]) && a[3] === YZ.paint
+      : [0, 1, 2].includes(a[2]) && /^(start:[a-z-]+:[01]|rack:-?\d+:-?\d+)$/.test(a[0]))
     && Number.isSafeInteger(a[1]) && a[1] > 0 && a[1] < 1e9
-    && [0, 1, 2].includes(a[2]) && Number.isInteger(a[3]) && a[3] >= 0 && a[3] <= 0xffffff
+    && Number.isInteger(a[3]) && a[3] >= 0 && a[3] <= 0xffffff
     && a.slice(4).every(v => Number.isFinite(v) && Math.abs(v) < 1e6);
 }
 
@@ -97,7 +104,8 @@ export class BikeRoom {
       this.receive(r.state?.bikePark);
       const m = r.state?.bike;
       r.mount = !r.state?.veh && valid(m) && m.slice(4, 7).every(v => Math.abs(v) < 1)
-        && Math.abs(m[7]) < 7 && m[8] >= 0 && m[8] <= 1 && m[9] >= 0 && m[9] <= 40 ? m : null;
+        && (m[2] === MX ? m[7] >= 0 && m[7] <= 1 && m[9] === 0 : Math.abs(m[7]) < 7)
+        && m[8] >= 0 && m[8] <= 1 && m[9] >= 0 && m[9] <= 40 ? m : null;
     }
     for (const [peer, r] of peers) {
       const m = r.mount;
@@ -123,9 +131,10 @@ export class BikeRoom {
     b.x = r.x; b.y = r.y; b.z = r.z; b.heading = r.h;
     b.stand = stand; b.pitch = pitch; b.roll = roll; b.steer = steer;
     const delta = crank - b.crank;
-    b.crank += cadence * dt + Math.atan2(Math.sin(delta), Math.cos(delta)) * Math.min(1, dt * 9);
+    if (type === MX) b.crank = crank;
+    else b.crank += cadence * dt + Math.atan2(Math.sin(delta), Math.cos(delta)) * Math.min(1, dt * 9);
     poseBike(r.cit, b);
-    b.spin += ds / (BIKES[type].wheelR * b.scale);
+    b.spin += ds / ((type === MX ? YZ : BIKES[type]).wheelR * b.scale);
     r.seated = false;
     return true;
   }

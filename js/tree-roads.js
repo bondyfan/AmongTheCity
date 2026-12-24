@@ -12,6 +12,7 @@ import { airPavement } from './airfield-paving.js';
 import { SP, SPECIES, tagSpecies, groundOf } from './treeshapes.js';
 import { trunkRadius } from './treesolid.js';
 import { TREE_BORDER, treeReach, ringDistance } from './tree-clearance.js';
+import { woodlandWay, trackCorners, trackMargin } from './forest-track.js';
 
 // Same miter limit as ribbonFrame in meshes.js. The widest horizon
 // billboard has a foot smaller than half its 20 m sampling interval.
@@ -43,12 +44,16 @@ export function treeRoads(city, cx, cz) {
     JUNCTIONS.get(key)?.forEach(pad);
     CLUSTERS.get(key)?.forEach(pad);
     for (const r of city.chunkIndex.get(key)?.roads ?? []) {
-      if (!r.p || r.p.length < 2 || !(r.d || r.br || airPavement(r)) || seen.has(r)) continue;
+      if (!r.p || r.p.length < 2 || seen.has(r)) continue;
+      const trail = woodlandWay(r);
+      if (!(trail || r.d || r.br || airPavement(r))) continue;
       seen.add(r);
       const half = Math.max(.8, (r.w ?? 3) / 2), bay = r._bays ? BAY_W : 0;
       const box = bounds(r);
       const width = (half + bay) / (r.p.length > 2 ? MITER : 1);
-      if (!outside(box, width + (r.br ? TREE_BORDER : MAX_FOOT))) roads.push({ r, half, bay, box, width });
+      if (outside(box, width + (r.br || trail ? TREE_BORDER : MAX_FOOT))) continue;
+      roads.push({ r, half, bay, box, width, margin: trail ? trackMargin(r) : 0,
+        tips: trail && !r.br ? trackCorners(r,half) : null });
     }
   }
   return roads.length || pads.length ? { roads, pads, hit: {} } : null;
@@ -94,6 +99,8 @@ export function inTreeRoad(plan, t, s, terrain, ground) {
   const stem = t.stand ? t.radius * .5 : s.sp === SP.SHRUB ? s.rx :
     Math.max(s.rt, trunkRadius(s.sp, s.rx)) + Math.min(3, s.ht) * Math.sin(s.lean) + .06;
   const gap = t.wild ? Math.max(stem, 1.2) : stem;
+  const flare = t.stand ? t.radius : s.sp === SP.SHRUB ? 1.45*s.rx :
+    1.85*(SPECIES[s.sp]?.tau ?? 0)*s.rx + 3*Math.sin(s.lean);
   for (const { j, ring, radius } of plan.pads) {
     if ((x-j.x)**2 + (z-j.z)**2 > (radius+gap)**2) continue;
     if (!pointInPolygon(x,z,ring) && ringDistance(ring,x,z,gap) >= gap) continue;
@@ -102,14 +109,19 @@ export function inTreeRoad(plan, t, s, terrain, ground) {
     if (tip >= deck - .55) return true;
   }
   const hit = plan.hit;
-  for (const { r, half, bay, box, width } of plan.roads) {
-    const spread = r.br ? (t.stand ? t.radius : treeReach(s)) : gap;
+  for (const { r, half, bay, box, width, margin, tips } of plan.roads) {
+    // Both render tiers and the late-tile pass know the crown radius.
+    // The flared model is wider than its capped collision cylinder.
+    const foot = margin ? margin + Math.max(gap,flare) : gap;
+    const spread = r.br ? Math.max(foot, t.stand ? t.radius : treeReach(s)) : foot;
     const reach = width + spread;
     if (x < box[0]-reach || x > box[2]+reach || z < box[1]-reach || z > box[3]+reach) continue;
+    if (tips) for (const tip of tips)
+      if ((x-tip.x)**2 + (z-tip.z)**2 <= (tip.radius+foot)**2) return true;
     const at = nearestSeg(r, x, z, reach, hit);
     if (hit.d === Infinity) continue;
     const limit = half + (bay ? bayAt(r, at, hit.e) : 0);
-    const distance = r.p.length > 2 && hit.d >= limit + gap ? bendDistance(r,at,x,z,hit.d) : hit.d;
+    const distance = r.p.length > 2 && hit.d >= limit + foot ? bendDistance(r,at,x,z,hit.d) : hit.d;
     const edge = distance - limit;
     if (edge >= spread) continue;
     if (!r.br) return true;
@@ -121,7 +133,7 @@ export function inTreeRoad(plan, t, s, terrain, ground) {
     const rise = deck - base;
     const top = t.stand ? t.height * 1.17 : treeTop(s);
     if (top < rise - (r.d ? .55 : .25)) continue;
-    if (t.stand || edge < gap + Math.max(0, rise) * Math.sin(s.lean)) return true;
+    if (t.stand || edge < foot + Math.max(0, rise) * Math.sin(s.lean)) return true;
     // The trunk can stand beside a bridge while its crown cuts through
     // the slab from the side. Leave high crowns above the parapet alone.
     if (rise > 0 && rise + 1 > s.h * SPECIES[s.sp].b - .12 * s.ry) return true;

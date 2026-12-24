@@ -4,8 +4,11 @@ import { makeBelts } from './station-belts.js';
 import { kolinPassage } from './station-kolin.js';
 import { pardubiceStation } from './pardubice-station.js';
 import { garageCut } from './palac/garage-plan.js';
+import { brnoPlan } from './brno-nadrazi/plan.js';
+import { brnoStation } from './brno-nadrazi/station.js';
+import { landingHeight } from './brno-nadrazi/passages.js';
 
-// The underpasses of Kolín and Pardubice: what is drawn, what is walked on,
+// The station underpasses: what is drawn, what is walked on,
 // what holds a walker in, and the holes the stair mouths leave in the ground.
 // The plan of each station is plain data in js/station-layout.js.
 const builders = { 'Kolín': kolinPassage, 'Pardubice hl. n.': pardubiceStation };
@@ -30,7 +33,7 @@ function cutMaterial(s, source) {
       );
     const axis = 'vec2(' + s.c.toFixed(8) + ',' + s.s.toFixed(8) + ')';
     const n = (value) => value.toFixed(2);
-    const check = s.flights
+    const check = (s.cuts ? s.flights.concat(s.cuts) : s.flights)
       .map(({ span: r, below }) => `(${below ? 'stationPoint.y<stationTop-'+n(below)+' && ' : ''}u>${n(r.u0 - 0.01)} && u<${n(r.u1 + 0.01)} && v>${n(r.v0 - 0.01)} && v<${n(r.v1 + 0.01)})`)
       .join(' || ');
     const box = s.under;
@@ -55,7 +58,8 @@ export class StationPassages {
     this.scene = scene;
     this.world = world;
     this.parkingCut = garageCut();
-    this.stations = definitions.map((d) => ({ ...prepare(d), materials: new WeakMap(), ceiling: { value: 0 } }));
+    this.stations = [...definitions, { ...brnoPlan(), build: brnoStation, landingHeight }]
+      .map((d) => ({ ...prepare(d), materials: new WeakMap(), ceiling: { value: 0 } }));
   }
   nearby(x, z, reach = 95) {
     return this.stations.find((s) => {
@@ -71,7 +75,9 @@ export class StationPassages {
     for (const s of this.stations) {
       if (!s.group) continue;
       const {u, v} = local(s, eye.x, eye.z);
-      s.group.visible = inRect(s.under, u, v, reach + 20);
+      const visible = inRect(s.under, u, v, reach + 20);
+      if (!visible && s.group.visible) s.dress?.sleep?.();
+      s.group.visible = visible;
       // The canopies and the bay extend past the stair and deck bounds.
       if (s.platformsGroup) s.platformsGroup.visible = inRect(s.box, u, v, reach + 260);
     }
@@ -89,7 +95,8 @@ export class StationPassages {
         const top = landing(f, s.beyond),
           p = worldAt(s, top.u, top.v);
         // (Kolín reads it as it always did; Pardubice has a bridge overhead)
-        f.top = s.deck ? this.world.heightAt(p.x, p.z, this.world.terrain.heightAt(p.x, p.z) + 1) : this.world.heightAt(p.x, p.z);
+        f.top = s.landingHeight?.(this.world, f, s.beyond) ??
+          (s.deck ? this.world.heightAt(p.x, p.z, this.world.terrain.heightAt(p.x, p.z) + 1) : this.world.heightAt(p.x, p.z));
       }
       const tops = s.flights.map((f) => f.top);
       s.tops = new Map(s.flights.map((f) => [f.c, f.top]));
@@ -103,7 +110,8 @@ export class StationPassages {
           f.top = s.deck.y;
         }
       }
-      s.group = builders[s.name](s, this.scene, this.world);
+      s.group = (s.build ?? builders[s.name])(s, this.scene, this.world);
+      if (s.dress?.surface) this.platformStation = s;
       s.belts = makeBelts(s, s.group);
     }
     s.dress?.update(night, x, z);
@@ -125,11 +133,19 @@ export class StationPassages {
         : cutMaterial(s, o.material);
     });
   }
+  // Street pedestrians and seats also stand on raised platform paving.
+  walkSurface(x, z, limit = Infinity) {
+    const s = this.platformStation;
+    if (!s || Math.abs(x-s.x) > 230 || Math.abs(z-s.z) > 230) return null;
+    const { u, v } = local(s, x, z);
+    return floorAt(s, u, v, limit) ?? s.dress.surface(u, v);
+  }
   floor(x, z, limit) {
     const s = this.nearby(x, z);
     if (!s?.group) return null;
     const { u, v } = local(s, x, z);
-    return floorAt(s, u, v, limit) ?? deckAt(s, u, v, limit);
+    return s.dress?.threshold?.(u, v, limit) ?? floorAt(s, u, v, limit)
+      ?? deckAt(s, u, v, limit) ?? s.dress?.floor?.(u, v, limit) ?? null;
   }
   inside(x, z, y) {
     const s = this.nearby(x, z);
@@ -179,7 +195,7 @@ export class StationPassages {
       Object.assign(pos, worldAt(s, on.u, on.v));
       return true;
     }
-    if (!inRect(s.under, u, v, 1)) return false;
+    if (!inRect(s.under, u, v, 1) || s.dress?.openEnd?.(u, v)) return false;
     if (s.walled) {
       const out = fencedOut(s, u, v, y, r);
       if (out) {

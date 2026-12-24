@@ -1,4 +1,5 @@
 import { MOBILE } from './mobile.js';
+import { brookCells } from './water/brook-survey.js';
 import { carParcel, openDriveway } from './stores/showgates.js';
 import { makeSite } from './stores/site.js';
 import { chainById, storeChain } from './stores/chains.js';
@@ -29,6 +30,7 @@ import { readPools } from './pools/catalog.js';
 // and player all share one geometry truth.
 
 import { surveySquares } from './town-squares.js';
+import { brnoBarriers } from './brno-nadrazi/plan.js';
 import { stampDistricts } from './czech-districts.js';
 import { stampPartyWallsSteps } from './partywalls.js';
 import { withRoadPatches } from './roadpatches.js';
@@ -43,6 +45,7 @@ import { onQuay } from './quayedge.js';
 import { applyDip, underCap } from './dipchain.js';
 import { corridorLevel, sameCorridor, inScope as corridorScope, outranks, surveyOf } from './corridorlevel.js';
 import { fitSlip, fitBankedEntry } from './slipgrade.js';
+import { streetSurvey } from './street-survey.js';
 import { portalLevel } from './railportal.js';
 import { fairLink, applyPins } from './corridorfit.js';
 import { parallel as corridorParallel } from './corridorgeom.js';
@@ -499,6 +502,18 @@ const featStamp = () => INDEX_STATS.tiles;
 const corridorFresh = (c) => c.fl === undefined || !_streets || c.fl === featStamp();
 
 export function roadProfile(way, terrain) {
+  const prof = profileOf(way, terrain);
+  if (!prof || !way.d || !way._pins || prof.capsFitted) return prof;
+  prof.capsFitted = true;
+  for (const { s, node } of way._pins) {
+    if (node._ovl || node.arms?.length !== 2 || (s !== 0 && s !== way._len)) continue;
+    const grade = splitGrade(node, terrain);
+    if (grade) prof[s === 0 ? 'cap0' : 'cap1'] = grade;
+  }
+  return prof;
+}
+
+function profileOf(way, terrain) {
   if (!terrain || !way?.p || way.p.length < 2) return null;
   // Every consumer of a way comes through here first, and so does chunkspec.js
   // before it copies a chunk's roads for the mesh worker: the one door through
@@ -627,7 +642,7 @@ function levelWayBase(way, terrain, pinList) {
   // grades), one levelled before read the survey, so the same street came out
   // two ways by the order the tiles happened to arrive in (a co-op client
   // against another). js/corridorlevel.js surveyOf.
-  const sv = surveyOf(terrain);
+  const sv = streetSurvey(way, surveyOf(terrain));
   // walk the polyline once, sampling at even arclength
   let seg = 0, acc = 0;
   let ax = way.p[0][0], az = way.p[0][1];
@@ -729,7 +744,24 @@ function levelWayBase(way, terrain, pinList) {
   if (pinList?.length && _streets) pinList = pinList.filter((pin) => (junctionY(pin.node, terrain), pin.node._apart !== true));
   if (pinList?.length) {
     const idx = pinList.map((pin) => Math.max(0, Math.min(n - 1, Math.round(pin.s / ds))));
-    const order = idx.map((_, k) => k).sort((p, q) => idx[p] - idx[q]);
+    // At a split in one street both ends can overlap a third road. Each
+    // synthetic pair then averages a DIFFERENT height at the same sample,
+    // overwriting the actual shared node and clipping its taper to zero.
+    // Retain the real joint. Corridor constraints still take precedence.
+    const order = [];
+    let joints;
+    for (let k = 0; k < idx.length; k++) {
+      const { node } = pinList[k];
+      if (node._ovl && node._nyF === undefined && idx.length > 1) {
+        if (!joints) {
+          joints = new Set();
+          for (let q = 0; q < idx.length; q++) if (!pinList[q].node._ovl) joints.add(idx[q]);
+        }
+        if (joints.has(idx[k])) continue;
+      }
+      order.push(k);
+    }
+    order.sort((p, q) => idx[p] - idx[q]);
     const reach = Math.max(1, Math.round(PIN_TAPER / ds));
     const hardPins = [], keepPins = [];
     for (let o = 0; o < order.length; o++) {
@@ -790,6 +822,31 @@ function levelWayBase(way, terrain, pinList) {
     loads: terrain._loads ?? 0 };
   if (!pinList) way._raw = prof;
   return prof;
+}
+
+// Two nearly straight halves of one street share the same end disc. A
+// horizontal disc projects half a carriageway over the descending ribbon.
+// Take the grade across the two finished ribbons, without following a
+// chain of further splits. Only two numbers travel to the mesh worker.
+function splitGrade(node, terrain) {
+  const [a, b] = node.arms;
+  if (!a.end || !b.end || a.r === b.r || a.r.t !== b.r.t || node._xing || node._bank ||
+      node.arms.some(({ r }) => r.br || r.l || r.rb || r._abut || r._dipChain || r._portal ||
+        corridorScope(r) || !(r.w > 0 && r._len >= r.w))) return null;
+  const axis = ({ r, i }) => {
+    const [x,z] = i ? r.p.at(-2) : r.p[1];
+    const len = Math.hypot(x-node.x, z-node.z);
+    return [(x-node.x)/len, (z-node.z)/len];
+  };
+  const [ax,az] = axis(a), [bx,bz] = axis(b);
+  if (!(ax*bx + az*bz < -.96)) return null;
+  const d = Math.min(a.r.w, b.r.w) / 2;
+  const pa = profileOf(a.r, terrain), pb = profileOf(b.r, terrain);
+  if (!pa?.ready || !pb?.ready) return null;
+  const ya = sampleProfile(pa, a.s + (a.i ? -d : d));
+  const yb = sampleProfile(pb, b.s + (b.i ? -d : d));
+  const m = (ya - yb) / (2 * d * Math.hypot(ax-bx, az-bz));
+  return Math.abs(m) > .001 && Math.abs(m) < .15 ? [(ax-bx)*m, (az-bz)*m] : null;
 }
 
 /**
@@ -2543,7 +2600,7 @@ function forEachCellOf(f, fn) {
 const NONE = Object.freeze([]);
 const newCell = () => ({ buildings: NONE, roads: NONE, rails: NONE, water: NONE, green: NONE,
   paved: NONE, trees: NONE, signs: NONE, crossings: NONE, power: NONE, furniture: NONE,
-  calming: NONE, barriers: NONE, venues: NONE, pools: NONE });
+  calming: NONE, barriers: NONE, venues: NONE, pools: NONE, brooks: NONE });
 const CELL_KINDS = Object.keys(newCell());
 function cellPut(index, key, kind, f, touched) {
   let cell = index.get(key);
@@ -2774,6 +2831,8 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   yield* bucketizeSteps(stage, roads, 'roads', touched);
   yield* bucketizeSteps(stage, rails, 'rails', touched);
   yield* bucketizeSteps(stage, water, 'water', touched);
+  for (const f of data.waterways ?? [])
+    brookCells(f, key => cellPut(stage, key, 'brooks', f, touched));
   yield* bucketizeSteps(stage, green, 'green', touched);
   yield* bucketizeSteps(stage, paved, 'paved', touched);
   const signals = kept ? [] : data.signals ?? [];  // [[x,z],...]: traffic lights v3
@@ -2810,7 +2869,7 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   const venues = (data.venues ?? []).map((v) => ({ p: [v.p], t: v.t, n: v.n, b: v.b, _id: ++next }));
   yield* bucketizeSteps(stage, venues, 'venues', touched);
   // fences and walls are POLYLINES: one owner chunk per line, like a road
-  let barriers = stamp(data.barriers);
+  let barriers = brnoBarriers(data, stamp(data.barriers));
   for (const site of driveways) barriers = openDriveway(barriers, site);
   yield* bucketizeSteps(stage, barriers, 'barriers', touched);
   // Assign any extra OSM point ids last so existing ids stay stable.
@@ -2849,7 +2908,8 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   appendAll(city.water, water);
   appendAll(city.green, green);
   appendAll(city.paved, kept ? paved.filter((f) => !kept.lots.has(f._id)) : paved);
-  appendAll(city.waterways, data.waterways ?? []); // not bucketized: minimap-only
+  appendAll(city.waterways, data.waterways ?? []); // full axes for map and river flow
+  if (data.waterways?.length) delete city._wwChunks;
   if (!kept && !poisIn) appendAll(city.pois, data.pois ?? []); // (not bucketized: HUD, labels; listed once, RELEASE_DATA)
   appendAll(city.signals, signals);
   appendAll(city.power, power);
@@ -3284,7 +3344,7 @@ export async function loadCity(url) {
   }
   function* deepSteps(t, r, tileCells, ev, data, lots) {
     const mine = new Set();
-    for (const kind in r) if (kind !== 'waterways') yield* addAllSteps(mine, r[kind]);
+    for (const kind in r) yield* addAllSteps(mine, r[kind]);
     yield;
     // (its rectangle too: a cell some neighbour's feature made first was not
     // this tile's to record, but it is this tile's to own)
@@ -3312,7 +3372,6 @@ export async function loadCity(url) {
     let gone = mine;            // (with RELEASE_DATA the same set: everything it filed,
     if (data) {                 // and the two kinds it lists without filing them)
       for (const s of r.signals ?? []) mine.add(s);
-      for (const w of r.waterways) mine.add(w);
     } else {
       gone = new Set();
       for (const kind in r) {

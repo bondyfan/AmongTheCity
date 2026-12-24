@@ -196,7 +196,7 @@ export function edgeNear(city, f, bboxOfLine = bbOf) {
 // ---- the drivable deck at a point, of the nearest segment of a way -------------
 // (the same reading city.surfaceY makes: the nearest segment speaks for the way)
 const _deckNear = { d: Infinity, e: 1 };
-function deckOf(r, x, z, terrain, grow) {
+export function deckOf(r, x, z, terrain, grow = 0) {
   const half = (r.w ?? 3) / 2 + grow;
   const bs = nearestSeg(r, x, z, half, _deckNear);
   if (_deckNear.d >= half) return null;
@@ -204,15 +204,19 @@ function deckOf(r, x, z, terrain, grow) {
   return gy === null || gy === undefined ? null : gy + LAYER_Y.road;
 }
 /** The highest drivable deck other than f's covering (x, z), or -Infinity. */
-export function siblingTop(x, z, f, entries, terrain) {
+export function siblingTop(x, z, f, entries, terrain, hit) {
   let top = -Infinity;
+  if (hit) hit.r = null;
   for (const e of entries) {
     const r = e.r;
     if (r === f || !r.d || r.br) continue;
     const bb = e.bb, h = (r.w ?? 3) / 2;
     if (x < bb[0] - h || x > bb[2] + h || z < bb[1] - h || z > bb[3] + h) continue;
     const y = deckOf(r, x, z, terrain, 0.02);
-    if (y !== null && y > top) top = y;
+    if (y !== null && y > top) {
+      top = y;
+      if (hit) hit.r = r;
+    }
   }
   return top;
 }
@@ -303,6 +307,8 @@ export function vergeFacesInto(sink, f, q, per, ys, hw, terrain, entries, shaped
   const n = q.length;
   const run = new Float32Array(n * 2), fy = new Float32Array(n * 2), ty = new Float32Array(n * 2);
   const wl = new Uint8Array(n * 2);
+  const hit = {};
+  let joins;
   for (let i = 0; i < n; i++) {
     for (let s = 0; s < 2; s++) {
       const e = s ? 1 : -1, nx = per[i][0] * e, nz = per[i][1] * e;
@@ -311,7 +317,9 @@ export function vergeFacesInto(sink, f, q, per, ys, hw, terrain, entries, shaped
       // a kerbed side has its kerb and pavement (meshes.vergeInto) instead
       if (kerbed?.(i, px, pz)) { run[o] = 0; fy[o] = Y; ty[o] = Y; continue; }
       // the edge lies on a sibling's deck within SIB_EPS: nothing to face
-      if (siblingTop(px, pz, f, entries, terrain) >= Y - SIB_EPS) { run[o] = 0; fy[o] = Y; ty[o] = Y; continue; }
+      const top = siblingTop(px, pz, f, entries, terrain, hit);
+      if (stitch && Math.abs(top - Y) < .2 && (hit.r.l ?? 0) === (f.l ?? 0)) (joins ??= [])[o] = hit.r;
+      if (top >= Y - SIB_EPS) { run[o] = 0; fy[o] = Y; ty[o] = Y; continue; }
       const r = faceRun(px, pz, nx, nz, Y, entries, terrain, shaped);
       run[o] = r.e; fy[o] = r.y; ty[o] = r.toe; wl[o] = r.wall;
     }
@@ -326,7 +334,10 @@ export function vergeFacesInto(sink, f, q, per, ys, hw, terrain, entries, shaped
       const X0 = q[i][0] + ax * hw, Z0 = q[i][1] + az * hw, X1 = q[i + 1][0] + bx * hw, Z1 = q[i + 1][1] + bz * hw;
       // A junction is a third surface distinct from the sibling
       // centre lines. If it runs under this edge it owns the join.
-      if (stitch && stitch(X0,Z0,ys[i],ax,az,X1,Z1,ys[i+1],bx,bz)) continue;
+      // When both ends land on the same carriageway, join the two
+      // pavements instead of extending a grass bank through the asphalt.
+      const other = joins?.[a] && joins[a] === joins[b] ? joins[a] : null;
+      if (stitch && stitch(X0,Z0,ys[i],ax,az,X1,Z1,ys[i+1],bx,bz,other)) continue;
       const F0x = X0 + ax * run[a], F0z = Z0 + az * run[a], F1x = X1 + bx * run[b], F1z = Z1 + bz * run[b];
       upQuad(sink, X0, ys[i], Z0, X1, ys[i + 1], Z1, F1x, fy[b], F1z, F0x, fy[a], F0z, cr, cg, cb);
       // the toe: into the ground, so no crease of it opens a slit under the face

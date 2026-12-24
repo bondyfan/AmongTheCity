@@ -59,6 +59,7 @@ import { groundFor, fallFor } from './terrain.js';
 import { runwayInto } from './runway.js';
 import { airPavement, beyondThreshold } from './airfield-paving.js';
 import { SURF, surfaceMaterial } from './surfaces.js';
+import { trackFinish, trackSection, trackCap } from './forest-track.js';
 import { ROAD_FINISH, pragueStreet, streetQuad, streetCoordinates, utilityCut } from './prague-streets.js';
 import { furnitureInto } from './furniture.js';
 import { lampGeoms } from './streetlamps.js';
@@ -100,7 +101,9 @@ import { sportSurface, fieldGround, mow, trimTrees, sportsInto } from './sports/
 import { poolsInto } from './pools/render.js';
 import { fitTree, TREE_BORDER } from './tree-clearance.js';
 import { treeRoads, inTreeRoad, vergeTree } from './tree-roads.js';
-import { riverLevelAt, isPooled, isCulvert } from './riverpools.js';
+import { riverLevelAt, isPooled } from './riverpools.js';
+import { brookField, buried, naturalBrook, nearest as nearestBrook } from './water/brook.js';
+import { carveBrook, trimBrookFill } from './water/brook-bed.js';
 import { quayPiece, balustradeInto, embankmentNear, QUAY_MIN } from './quaywall.js';
 import { makeWaterMaterial } from './water/inland.js';
 import { paintSurface, FLOW_REACH } from './water/field.js';
@@ -108,7 +111,7 @@ import { dryGroundRects } from './water/banks.js';
 import { refineNearWeirs, weirSillsInto } from './weirs.js';
 import { quaySnap, quayGroundY, GRID_SNAP, stampShaped } from './quayedge.js';
 import { nearestSeg, roadSegs } from './roadsegments.js';
-import { roadCorr, railCorr, floorOf, vergeFaced, kerbedAt, vergeFacesInto, railShouldersInto, edgeNear, shapesGround } from './batter.js';
+import { roadCorr, railCorr, floorOf, vergeFaced, kerbedAt, vergeFacesInto, railShouldersInto, edgeNear, shapesGround, deckOf } from './batter.js';
 import { drawnGround } from './drawnground.js';
 import { footPullW, slabLevel } from './footslab.js';
 export { footPullW } from './footslab.js';
@@ -1268,7 +1271,7 @@ function wwBuckets(city) {
   if (m) return m;
   m = city._wwChunks = new Map();
   for (const f of city.waterways ?? []) {
-    if (!f.p || f.p.length < 2 || isCulvert(f)) continue;   // underground, not a trench
+    if (!f.p || f.p.length < 2 || buried(f)) continue;   // underground, not a trench
     const r = (f.w ?? 2) / 2 + 1;
     let minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9;
     for (const [x, z] of f.p) {
@@ -2195,7 +2198,9 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
   // The short approach to the roundabout has its own kerbs and crosswalk.
   const puits = LIEGE && f.d && f.n==='Rue Puits-en-Sock' && !f.br && hw>=4 && len>15;
   const setts = LIEGE && (f.n==='Place du Congrès' || f.n==='Rue Roture');
-  const surf = setts ? SURF.cobble : cleared ? SURF.asphalt : surfOfRoad(f);
+  const trail = !cleared && !setts && sink.ln && trackFinish(f, hw);
+  const surf = setts ? SURF.cobble : cleared ? SURF.asphalt :
+    trail && f.s === 'grass' ? SURF.dirt : surfOfRoad(f);
   const street = !cleared && pragueStreet(f, surf, SURF, region().id);
   sink.at(surf);
   _c.setHex(setts ? 0x918e86 : COLORS.road[f.t] ?? COLORS.road.residential);
@@ -2378,6 +2383,11 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
       const p0x = (pax + (pbx - pax) * t0) * hw, p0z = (paz + (pbz - paz) * t0) * hw;
       const p1x = (pax + (pbx - pax) * t1) * hw, p1z = (paz + (pbz - paz) * t1) * hw;
       sink.at(surf);
+      if (trail) {
+        const cut = { q:[[x0,z0],[x1,z1]], per:[[p0x/hw,p0z/hw],[p1x/hw,p1z/hw]] };
+        trackSection(sink, trail, cut, 0, [y0,y1], graded ? terrain : null, cr, cg, cb);
+        return;
+      }
       sink.quad(x0 - p0x, y0, z0 - p0z, x1 - p1x, y1, z1 - p1z, x1 + p1x, y1, z1 + p1z, x0 + p0x, y0, z0 + p0z, cr, cg, cb);
       const low = (x, z, y) => Math.min(terrain.heightAt(x, z) - 0.05, y - 0.02);
       for (const e of [-1, 1]) {
@@ -2421,7 +2431,11 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
       // whole 4 m piece that touches a carriageway left the slab ending two
       // metres short of every crossing, with a step down into a hole and the
       // walker's feet on nothing. Only the part that is ON the asphalt goes.
-      if (footUp && graded && !f.br && (footUp[i] || footUp[i + 1])) footPieces(i);
+      if (trail || (footUp && graded && !f.br && (footUp[i] || footUp[i + 1]))) footPieces(i);
+      continue;
+    }
+    if (trail) {
+      trackSection(sink, trail, fr, i, ys, graded ? terrain : null, cr, cg, cb);
       continue;
     }
     sink.quad(
@@ -2563,8 +2577,11 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
   // or a disc of paving lies in the middle of the road at pavement height)
   const capOff = (i) => foot && !f.br && onDeck(fcell, f, q[i][0], q[i][1], 0.3);
   const caps = cleared ? sink.ln.length : 0;
-  if (!capOff(0)) capDisc(sink, q[0][0], ys[0], q[0][1], hw, cr, cg, cb, f, s0, terrain);
-  if (!capOff(q.length - 1)) capDisc(sink, q[q.length - 1][0], ys[q.length - 1], q[q.length - 1][1], hw, cr, cg, cb, f, s0 + len, terrain);
+  for (const i of [0, q.length-1]) if (!capOff(i)) {
+    const start = sink.mark();
+    capDisc(sink, q[i][0], ys[i], q[i][1], hw, cr, cg, cb, f, s0 + along[i], terrain);
+    if (trail) trackCap(sink, start, trail, fr, i);
+  }
   if (cleared) for (let j = caps + 1; j < sink.ln.length; j += 2) sink.ln[j] = -.5;
   if (bridge && !landmarkBridge(f)) bridgeSupports(sink, f, fr, ys, hw, cell, terrain, isFoot, city);
   if (faced) {
@@ -2572,23 +2589,27 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
     // nothing where the edge lies on a sibling carriageway's deck
     sink.at(SURF.meadow);
     const pads = (f._j0 || f._j1 || f._jz?.length) ? junctionsNear(f) : null;
-    const stitch = pads?.length ? (x,z,y,nx,nz,X,Z,Y,NX,NZ) => {
+    const stitch = (x,z,y,nx,nz,X,Z,Y,NX,NZ,other) => {
+      if (!pads?.length && !other) return false;
       const px = (x+X)*.5, pz = (z+Z)*.5;
-      const pad = inPads(pads,px,pz);
-      if (!pad) return false;
-      const grade = pad.members ? clusterDeckY : junctionDeckY;
-      const deck = (a,b) => grade(pad,a,b,terrain) + LAYER_Y.road;
-      if (Math.abs(deck(px,pz)-(y+Y)*.5) > .32) return false;
-      // A short apron joins the ribbon to its actual pad. Finish just
+      const pad = pads?.length && inPads(pads,px,pz);
+      if (!pad && !other) return false;
+      const grade = pad?.members ? clusterDeckY : junctionDeckY;
+      const deck = pad ? (a,b) => grade(pad,a,b,terrain) + LAYER_Y.road
+        : (a,b) => deckOf(other,a,b,terrain);
+      const mid = deck(px,pz);
+      if (mid == null || Math.abs(mid-(y+Y)*.5) > (pad ? .32 : .2)) return false;
+      // A short apron joins the ribbon to its pad or neighbour. Finish just
       // inside the triangulated deck. Never span a different storey.
       const ax=x+nx*.46, az=z+nz*.46, bx=X+NX*.46, bz=Z+NZ*.46;
       const ya=deck(ax,az), yb=deck(bx,bz);
-      if (Math.abs(ya-y)>.4 || Math.abs(yb-Y)>.4) return false;
+      const limit = pad ? .4 : .2;
+      if (ya == null || yb == null || Math.abs(ya-y)>limit || Math.abs(yb-Y)>limit) return false;
       sink.at(surf);
       paintQuad(sink,x,y,z,X,Y,Z,bx,yb-.035,bz,ax,ya-.035,az,cr,cg,cb);
       sink.at(SURF.meadow);
       return true;
-    } : null;
+    };
     vergeFacesInto(sink, f, q, per, ys, hw, terrain, edgeNear(city, f, bboxOfLine), stampShaped, faceCol(), kerbedSide, stitch);
     sink.at(surf);
   }
@@ -6429,6 +6450,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
     if (mats.terrain) mats.terrain._missTiles = null;
     return group;
   };
+  const brook = !roadsOnly && brookField(cell,x0,z0);
   if (groundOnly) {
     // On approach the threshold is in the ground-only ring long before
     // the buildings load. Keep the same panels as the near mesh.
@@ -6442,17 +6464,23 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
     // check must compare against what the mesh actually carries, and by the
     // time a sliced build finalizes the focus (and tierOf) has moved on
     group.userData.px = mats.ortho?.tierOf?.(cx, cz);
-    if (g) { g.userData.localGeom = true; group.add(g); return done(); }
+    if (g) { g.userData.localGeom = true; group.add(g); }
     // No photo AND no data means we are off the edge of the world (ortho.js
     // clamps its requests to the region) — the apron is the right answer there,
     // and paving open country with grey quads would only cost draw calls.
-    if (!cell) return null;
+    if (!cell) return g ? done() : null;
     // The far ring gets the SAME material as everything else. It used to have a
     // flat sage colour of its own, which was invisible while an aerial photo
     // was draped over it and is the entire horizon now that there is not one.
-    const q = new THREE.Mesh(terrainQuad(x0, z0, mats.terrain, COLORS.groundBase, 0, SURF.grass),
+    const q = g ?? new THREE.Mesh(terrainQuad(x0, z0, mats.terrain, COLORS.groundBase, 0, SURF.grass),
       mats.flat);
-    group.add(q);
+    if (!g) group.add(q);
+    if (brook) {
+      const banks = new TriSink(), sheets = [];
+      q.geometry = carveBrook(q.geometry,q.position.x,q.position.z,brook,mats.terrain,banks,sheets,false);
+      if (banks.pos.length) group.add(new THREE.Mesh(banks.geo(),mats.flat));
+      if (sheets.length) group.add(new THREE.Mesh(sheets[0],mats.water));
+    }
     return done();
   }
   const flat = [], water = [], sink = new TriSink();
@@ -6581,6 +6609,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
   const firstTrench = holes.length;
   const ww = wwBuckets(city).get(key);
   if (ww) for (const f of ww) {
+    if (naturalBrook(f) && (brook || roadsOnly)) continue;
     trenchInto(sink, water, holes, f, cell, x0, z0, x1, z1, kr, kg, kb, mats.terrain);
     yield;
   }
@@ -6606,6 +6635,8 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
         g2.attributes.position.needsUpdate = true;
         g2.computeVertexNormals();
       }
+      if (brook) orthoGround.geometry = carveBrook(orthoGround.geometry,orthoGround.position.x,
+        orthoGround.position.z,brook,mats.terrain,sink,water,!shell,(x,z)=>inWater(x,z,wet),mats.sparseBanks);
       orthoGround.receiveShadow = true;
       group.add(orthoGround);
     } else {
@@ -6630,6 +6661,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
       // band it cuts is the road's shoulder, which the conform already
       // flattens at the coarser scale.
       if (g && corr.length) g = yield* clampUnderRoadsGen(g, corr, mats.terrain);
+      if (brook) g = carveBrook(g,0,0,brook,mats.terrain,sink,water,!shell,(x,z)=>inWater(x,z,wet),mats.sparseBanks);
       bed = g;
       if (g) flat.push(g);
     }
@@ -6740,6 +6772,14 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
       trees.length = keep;
     }
   }
+  if (brook && trees.length) {
+    let keep = 0;
+    for (const t of trees) {
+      const q = nearestBrook(brook,t.x,t.z);
+      if (!q || q.shore > q.bank + (t.bush ? .08 : .27)) trees[keep++] = t;
+    }
+    trees.length = keep;
+  }
   if (!shell && !roadsOnly) {
     // A wood keeps its fill (the trees don't close ranks, and a bare base plane
     // between the trunks would be worse) but it goes to forest-floor tone —
@@ -6777,6 +6817,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
         for (let cz2 = Math.floor(fb[1] / CHUNK); cz2 <= Math.floor(fb[3] / CHUNK); cz2++) {
           const c2 = city.chunkIndex.get(cx2 + ',' + cz2);
           if (!c2) continue;
+          if (c2.brooks?.length) out.hasBrooks = true;
           for (const r of c2.roads) {
             // every levelled way, not only the drivable ones — a green fill
             // lying over a cycleway buries it exactly like over a street
@@ -6817,6 +6858,8 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
           f._sport && field ? fieldGround(ground) : mats.terrain),
         drv, mats.terrain);
       if (g && field) mow(g, f);
+      if (g && !field && list === cell.green && drv.hasBrooks)
+        trimBrookFill(g,(x,z)=>brookField(city.chunkIndex.get(chunkKey(x,z)),x,z));
       if (g) flat.push(g);
     }
     const patches = [], batches = new Map();
@@ -7000,6 +7043,12 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
   if (sg) {
     if (sink.pragueRoads) sg.setAttribute('uv1', new THREE.BufferAttribute(streetCoordinates(sink), 2));
     const sinkMesh = new THREE.Mesh(drape(sg, ground, sink.fixed), mats.flat);
+    // Drape recalculates flat normals, including the already seated banks.
+    if (sink.brookRange) {
+      const [from,to] = sink.brookRange;
+      const normals = sg.attributes.normal.array;
+      for (let i=from;i<to;i++) normals[i]=sink.nrm[i];
+    }
     sinkMesh.userData.streetEnd = streetEnd;
     sinkMesh.castShadow = true;
     sinkMesh.receiveShadow = true;

@@ -14,7 +14,6 @@ export function makeDriverView() {
   const result = {};
   return function headPose(c, dt, drag, auto) {
     const cabin = c?.mesh?.userData.cabin;
-    cabin?.userData.seals?.update();
     if (cabin && !loading) {
       loading = import('./driver-optics.js').then(m => { optics = m; }).catch(err => {
         console.warn('Driver optics unavailable', err);
@@ -42,6 +41,19 @@ export function makeDriverView() {
     result.pitch = -.126 + surge * .62;
     return result;
   };
+}
+
+// Follow the sprung seat, including pitch and roll at the eye's lever arm.
+// The driver's gaze stays independent of suspension tilt. A remote passenger
+// may only have a network pose until the vehicle mesh arrives.
+export function positionDriverEye(camera, car, seat, view) {
+  const eye = camera.position.set(seat.x + view.x, seat.y, seat.z + view.z);
+  const frame = car.mesh?.userData.cabin ?? car.mesh;
+  if (frame) frame.localToWorld(eye);
+  else {
+    eye.applyAxisAngle(camera.up, car.heading);
+    eye.x += car.x; eye.y += car.y ?? 0; eye.z += car.z;
+  }
 }
 
 export function chaseRig(c, zoom, speed, aspect) {

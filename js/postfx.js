@@ -43,9 +43,8 @@ import { climate } from './climate.js';
 // a bloom threshold, two bloom blurs, the composite (plus god rays). It now
 // runs four by day and three when bloom is off:
 //   * the occlusion pass (js/postao.js), at half size: eight AO samples on a
-//     4 x 4 interleave, and the canopy shade, which used to be worked out per
-//     FULL-size pixel in the composite. No blur pass: the composite averages
-//     the interleave with four depth-weighted bilinear taps;
+//     4 x 4 interleave. The composite averages four depth-weighted bilinear
+//     taps and reads canopy light at the original pixel depth.
 //   * bloom filters highlights while downsampling, then blurs in both axes;
 //   * god rays only for a LOW sun: with the sun above the golden hour the
 //     shafts were pinned to the top edge at a third of their strength, a pass
@@ -174,7 +173,7 @@ export const compositeFragment = (street = '') => /* glsl */`
   uniform vec2  uFlareUv;         // sun position on screen
   uniform float uFlare;           // 0 = off; overall strength
   uniform vec3  uFlareCol;
-  uniform bool useAO;              // the occlusion pass ran (AO, canopy or both)
+  uniform bool useAO;              // the screen-space occlusion pass ran
   uniform bool useLamp;           // street light from the lamp map (lampmap.js)
   uniform vec3 uCamPos;
   uniform bool useBloom;
@@ -353,9 +352,9 @@ export const compositeFragment = (street = '') => /* glsl */`
       float fill = 0.;
       if (sceneD < .99999) fill = streetBounce(c, world, dx, dy);
     #else
-      if (useAO || useLamp || hasFilm || focus || uAvenue.x > .001) sceneD = texture2D(tDepth, vUv).x;
+      if (useAO || useCanopy || useLamp || hasFilm || focus || uAvenue.x > .001) sceneD = texture2D(tDepth, vUv).x;
       vec3 world = vec3(0.);
-      if (useLamp || uAvenue.x>.001) world = worldAt(sceneD);
+      if (useCanopy || useLamp || uAvenue.x>.001) world = worldAt(sceneD);
     #endif
     if (uAvenue.x>.001 && sceneD<.99999) {
       float dist = atcViewDepth(sceneD);
@@ -387,19 +386,18 @@ export const compositeFragment = (street = '') => /* glsl */`
       if (!lampShaded && surface.a >= 0. && sceneD < .9999)
         lamp += nightBounceLight(c, world, wdx, wdy, lamp);
     }
-    if (useAO && sceneD < 0.9999) {
-      // R ambient occlusion, G canopy shade, both 1 where open (postao.js)
-      vec2 ac = atcAoUpsample(atcViewDepth(sceneD));
+    if ((useAO || useCanopy) && sceneD < .99999) {
+      float contact = useAO && sceneD < .9999 ? atcAoUpsample(atcViewDepth(sceneD)) : 1.;
+      float shade = useCanopy ? canopyShade(world) : 1.;
       #ifdef STREET_BOUNCE
-        // The extra sky and leaf transmission already account for part of
-        // the missing light under crowns. Keep creases and ground contact.
-        ac.y = mix(ac.y, 1., fill * .64);
+        shade = mix(shade, 1., fill * .64);
       #endif
-      float ao = mix(1.0, ac.x, aoStrength);       // scale the occlusion amount
-      ao = max(ao, aoFloor);                       // deepest allowed darkening
-      // shade pools under tree crowns and deepens where many crowns overlap
-      float occl = ao * ac.y;
-      occl *= 1.-uAvenue.x*clamp((1.-ac.x)*.42,0.,.26);
+      // Bark in deep shadow already receives very little skylight.
+      // Keep the remaining bounce visible without lifting the snow.
+      shade = mix(shade, 1., .48 * (1. - smoothstep(.005, .050, dot(c, LUMA))));
+      float ao = max(mix(1., contact, aoStrength), aoFloor);
+      float occl = max(.10, ao * shade);
+      occl *= 1.-uAvenue.x*clamp((1.-contact)*.42,0.,.26);
       // spare near-white highlights so speculars don't get gouged
       float hl = smoothstep(0.9, 1.0, dot(c, LUMA));
       float f = mix(occl, 1.0, hl);
@@ -480,7 +478,7 @@ export class PostFX {
     });
     this.rtScene.depthTexture = new THREE.DepthTexture(w, h);
     this.rtScene.depthTexture.type = THREE.UnsignedIntType;
-    // The occlusion pass's target at half size: half-float, because its blue
+    // The occlusion pass's target at half size: half-float, because its green
     // channel is a depth in metres that the upsample compares against (eight
     // bits would round a facade 80 m out to the nearest 30 cm and halo it).
     // Linear filtering is what turns one tap into a 2 x 2 mean. No depth or
@@ -488,7 +486,7 @@ export class PostFX {
     // otherwise allocate one and clear it every frame.
     const scratch = { depthBuffer: false, stencilBuffer: false };
     this.rtAO = new THREE.WebGLRenderTarget(w >> 1, h >> 1, {
-      ...scratch, type: THREE.HalfFloatType, colorSpace: THREE.LinearSRGBColorSpace,
+      ...scratch, type: THREE.HalfFloatType, format: THREE.RGFormat,
       minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
     });
     // bloom scratch at quarter res (half-float so HDR survives the blur)
@@ -514,10 +512,6 @@ export class PostFX {
       uInvProj: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() },
       uRes: { value: new THREE.Vector2() },
       uRadius: { value: 1.6 }, uBias: { value: 0.03 }, uKernel: { value: aoKernel(THREE) },
-      useSsao: { value: true }, useCanopy: { value: false },
-      tCanopy: { value: null }, tCanopyMeta: { value: null },
-      uCanopyCenter: { value: new THREE.Vector2() }, uCanopyInvSize: { value: 1 / 400 },
-      uCanopyStrength: { value: 0.9 },
     });
     // threshold sits at 1.0 = "brighter than white": on the HDR target only
     // genuinely over-bright light (sun disc, water glints, flames) blooms, so
@@ -546,6 +540,10 @@ export class PostFX {
       uFlareCol: { value: new THREE.Color(1, 0.92, 0.8) },
       aoStrength: { value: 0.25 }, aoFloor: { value: 0.30 }, bloomStrength: { value: 0.55 },
       useAO: { value: false },
+      useCanopy: { value: false },
+      tCanopy: { value: null }, tCanopyMeta: { value: null },
+      uCanopyCenter: { value: new THREE.Vector3() }, uCanopyInvSize: { value: 1 / 400 },
+      uCanopyStrength: { value: 0.9 },
       useLamp: { value: false }, tLamp: { value: null },
       tNightBounce: { value: null }, uNightBounce: { value: new THREE.Vector4(0,0,0,0) },
       uLampMap: { value: new THREE.Vector4() }, uLampAmb: { value: new THREE.Color(0.02, 0.03, 0.04) },
@@ -684,9 +682,9 @@ export class PostFX {
       this._pass(this.rayMat, this.rtRay);
     }
 
-    // ---- occlusion: AO and canopy shade in one half-size pass ----
+    // ---- screen-space contact at half size ----
     const cp = opts.canopy;
-    const occl = !!opts.ssao || !!cp;
+    const occl = !!opts.ssao;
     if (occl) {
       const u = this.aoMat.uniforms;
       u.tDepth.value = this.rtScene.depthTexture;
@@ -695,15 +693,6 @@ export class PostFX {
       u.uCamWorld.value.copy(camera.matrixWorld);
       u.uRes.value.set(this.rtAO.width, this.rtAO.height);
       u.uRadius.value = opts.aoRadius ?? 1.6;
-      u.useSsao.value = !!opts.ssao;
-      u.useCanopy.value = !!cp;
-      u.tCanopy.value = cp ? cp.densTex : this._blank;
-      u.tCanopyMeta.value = cp ? cp.metaTex : this._blank;
-      if (cp) {
-        u.uCanopyCenter.value.set(cp.cx, cp.cz);
-        u.uCanopyInvSize.value = 1 / cp.size;
-        u.uCanopyStrength.value = cp.strength ?? 0.9;
-      }
       this._pass(this.aoMat, this.rtAO);
     }
 
@@ -722,11 +711,17 @@ export class PostFX {
     c.tBloom.value = opts.bloom ? this.rtA.texture : this._blank;
     c.texel.value.set(1 / this.rtScene.width, 1 / this.rtScene.height);
     c.useAO.value = occl;
+    c.useCanopy.value = !!cp;
+    c.tCanopy.value = cp ? cp.densTex : this._blank;
+    c.tCanopyMeta.value = cp ? cp.metaTex : this._blank;
+    if (cp) {
+      c.uCanopyCenter.value.set(cp.cx, cp.cz, cp.baseY ?? 0);
+      c.uCanopyInvSize.value = 1 / cp.size;
+      c.uCanopyStrength.value = cp.strength ?? 0.9;
+    }
     c.uAoRes.value.set(this.rtAO.width, this.rtAO.height);
     const pe = camera.projectionMatrix.elements;
     c.uProjZ.value.set(pe[10], pe[14]);
-    // AO strength applies to the SSAO term only: with ssao off and the canopy
-    // on, the R channel is 1 and the strength changes nothing
     c.useBloom.value = !!opts.bloom;
     // the scene target is MSAA-resolved — FXAA on top only smears fine detail
     c.useFXAA.value = false;
@@ -796,7 +791,7 @@ export class PostFX {
     }
     c.uAvenue.value.set(daylight.value, avenueSun.time, avenueSun.day, Math.max(climate.cloud,climate.fog));
     const street = streetLighting.get(scene);
-    if (street || c.useLamp.value || climate.wet > .35 || daylight.value > .001) {
+    if (cp || street || c.useLamp.value || climate.wet > .35 || daylight.value > .001) {
       c.uInvProj.value.copy(camera.projectionMatrixInverse);
       c.uCamWorld.value.copy(camera.matrixWorld);
       c.uCamPos.value.setFromMatrixPosition(camera.matrixWorld);

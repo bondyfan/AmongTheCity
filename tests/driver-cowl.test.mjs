@@ -4,17 +4,19 @@ import { register } from 'node:module';
 import './car-canvas.mjs';
 register(new URL('./three-alias.mjs', import.meta.url));
 
-const { Scene, Vector3, Raycaster } = await import('three');
+const { Scene, Vector3, Raycaster, PerspectiveCamera } = await import('three');
 const { Vehicles, VEHICLE_KINDS, bodySurface, attachCabin, detachCabin, eyeAnchor } =
   await import('../js/vehicles.js');
-const { makeDriverView } = await import('../js/driving-view.js');
+const { makeDriverView, positionDriverEye } = await import('../js/driving-view.js');
 
 test('the first driver frame has a closed cowl across the bonnet through suspension travel', () => {
   const fleet = new Vehicles(new Scene());
   const view = makeDriverView();
+  const camera = new PerspectiveCamera();
   const ray = new Raycaster();
   for (const kind of [...VEHICLE_KINDS, 'sedan', 'hatch', 'kombi', 'suv']) {
-    const car = fleet.add(kind, 0, 0, 0, 0x267ae3);
+    const car = fleet.add(kind, 73, -45, .73, 0x267ae3);
+    car.mesh.rotation.set(.08, car.heading, -.04, 'YXZ');
     const cabin = attachCabin(car);
     const seal = cabin.getObjectByName('Driver seals');
     assert.ok(seal, kind + ' needs seals before optics load');
@@ -28,16 +30,19 @@ test('the first driver frame has a closed cowl across the bonnet through suspens
     ]) {
       body.rotation.set(pitch, 0, roll);
       body.position.y = heave;
-      view(car, 1/60, 0, true);
-      car.mesh.updateMatrixWorld(true);
+      const gaze = view(car, 1/60, 0, true);
       for (const seat of [0,1]) {
-        const {x,y,z} = eyeAnchor(car, seat);
-        const eye = new Vector3(x, y, z);
+        const anchor = eyeAnchor(car, seat);
+        positionDriverEye(camera, car, anchor, gaze);
+        const eye = camera.position;
+        car.mesh.updateMatrixWorld(true);
+        assert.ok(cabin.matrixWorld.equals(body.matrixWorld), kind);
+        assert.ok(eye.distanceTo(new Vector3().copy(anchor).applyMatrix4(body.matrixWorld))<1e-8, kind);
         for (let i = -10; i <= 10; i++) {
           const u = s.iwF*i/10;
           const h = s.g ? surface.topAt(s.cowlZ,u) : s.scrY;
-          const hood = new Vector3(u,h,s.cowlZ).applyMatrix4(body.matrix);
-          const dash = new Vector3(u,s.beltY,s.cowlZ+.036);
+          const hood = new Vector3(u,h,s.cowlZ).applyMatrix4(body.matrixWorld);
+          const dash = new Vector3(u,s.beltY,s.cowlZ+.036).applyMatrix4(cabin.matrixWorld);
           for (const t of [.01,.25,.5,.75,.99]) {
             const target = hood.clone().lerp(dash,t);
             ray.set(eye,target.sub(eye).normalize());
@@ -48,6 +53,7 @@ test('the first driver frame has a closed cowl across the bonnet through suspens
       }
     }
     assert.equal(detachCabin(car), true);
+    assert.equal(cabin.parent, null);
     assert.equal(freed, 2);
     fleet.remove(car);
   }

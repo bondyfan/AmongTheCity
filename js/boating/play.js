@@ -3,6 +3,8 @@ import { floatBoat, moorings, passingBoat, pilot, steer, clamp } from './motion.
 import { boatModel, helm, types } from './models.js';
 import { startSwim, swimStep, landing, stand, blockedByBoat } from './swimmer.js';
 import { Splashes } from './effects.js';
+import { brookAt } from '../water/brook.js';
+import { chunkKey } from '../geo.js';
 import { waterPacket,waterPose } from './peers.js';
 import { makeCitizen } from '../citizen.js';
 import { PLAYER_SCALE } from '../config.js';
@@ -256,6 +258,12 @@ export class WaterPlay {
       if(!swimStep(this.swim,p,input,yaw,dt,t,this.waters,this.fx,this.boats)) {
         this.swim=null; this.host.changed();
       }
+    }
+    if(!this.active && !interrupt && p.grounded && p.speed>.32 && this.fx.age>.36) {
+      const {x,z}=p.pos,cell=this.world.city?.chunkIndex?.get(chunkKey(x,z));
+      const q=cell?.brooks?.length && brookAt(cell,x,z,this.world.terrain);
+      if(q && q.depth>.025 && p.y<q.water+.02 && Math.abs(p.y-q.y)<.13)
+        this.fx.burst(x,q.water,z,.085+Math.min(.15,p.speed*.027),true);
     }
     this.fx.update(dt,this.ride,ai,this.swim,p,night);
     this.last=this.active?{...p.pos}:null;

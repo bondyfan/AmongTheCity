@@ -1,5 +1,7 @@
 import { region } from './regions.js';
 import { WEATHER } from './weather-material.js';
+import { directCanopy } from './canopy-light.js';
+import { CROWN_VERTEX, FOLIAGE_PARS, FOLIAGE_LIGHT } from './foliage-light.js';
 import { BRANCH_EXPOSURE, TREE_SNOW } from './tree-snow.js';
 // ---- treeshader.js: what a tree is drawn with --------------------------------
 // Five materials, one set of numbers. The two FAR materials (mats.trunk and
@@ -94,6 +96,7 @@ export const TREE_U = {
   // 0, 0 means "no near tier": every far tree is drawn whole.
   uTreeNear: { value: new THREE.Vector4(0, 0, 0, 0) },
   uTreeSpray: { value: new THREE.Vector2() },
+  uTreeDay: { value: 1 },
   uLeafTex: { value: null },
   // x: sunlight a crown lets through whichever way a leaf faces, y: extra on
   // the side turned from the sun, z: how much of every lobe's rim is eaten,
@@ -131,10 +134,10 @@ function impPlaceholder() {
   return _impNone;
 }
 
-// 32³ of tiling noise, two channels. R is cellular (distance to the nearest of
+// 32³ of tiling noise. R is cellular (distance to the nearest of
 // a few scattered points), which is what a mass of leaf clusters looks like.
-// G is plain value noise. Mipmapped, so a far crown averages to its mean
-// instead of crawling.
+// G is plain value noise. BA give each cell a fixed leaf tilt. Filtering the
+// tilt along with the noise lets subpixel leaves return to the branch normal.
 const N = 32;
 /** The leaf noise, made on first use (js/treeimpostor.js bakes with it too). */
 export function leafNoise() {
@@ -142,7 +145,7 @@ export function leafNoise() {
   return TREE_U.uLeafTex.value;
 }
 function leafTexture() {
-  const data = new Uint8Array(N * N * N * 2);
+  const data = new Uint8Array(N * N * N * 4);
   let seed = 0x2f6e2b1;
   const rand = () => {
     seed = Math.imul(seed ^ (seed >>> 15), 0x2c1b3c6d);
@@ -153,20 +156,22 @@ function leafTexture() {
   for (let i = 0; i < pts.length; i++) pts[i] = rand();
   for (let z = 0; z < N; z++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
     const cx = Math.floor(x / CELL), cy = Math.floor(y / CELL), cz = Math.floor(z / CELL);
-    let best = 9;
+    let best = Infinity, nearest = 0;
     for (let k = -1; k <= 1; k++) for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
       const gx = cx + i, gy = cy + j, gz = cz + k;
       const p = (((gz + C) % C) * C * C + ((gy + C) % C) * C + ((gx + C) % C)) * 3;
       const dx = (gx + pts[p]) * CELL - x, dy = (gy + pts[p + 1]) * CELL - y, dz = (gz + pts[p + 2]) * CELL - z;
       const d = dx * dx + dy * dy + dz * dz;
-      if (d < best) best = d;
+      if (d < best) { best = d; nearest = p; }
     }
-    const o = ((z * N + y) * N + x) * 2;
-    data[o] = Math.round(255 * Math.max(0, 1 - Math.sqrt(best) / (CELL * 0.85)));
+    const o = ((z * N + y) * N + x) * 4;
+    data[o] = Math.round(255 * (1 - Math.min(3, Math.sqrt(best)) / (CELL * .85)));
     data[o + 1] = Math.round(255 * rand());
+    data[o + 2] = Math.round(255 * pts[nearest]);
+    data[o + 3] = Math.round(255 * pts[nearest + 1]);
   }
   const t = new THREE.Data3DTexture(data, N, N, N);
-  t.format = THREE.RGFormat;
+  t.format = THREE.RGBAFormat;
   t.type = THREE.UnsignedByteType;
   t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping;
   t.magFilter = THREE.LinearFilter;
@@ -189,6 +194,9 @@ uniform vec4 uTreeNear;
 varying vec3 vTreePos;
 varying float vTreeFade;
 varying float vStemHeight;
+#if defined(ATC_CZECH_WOOD) && !defined(TREE_DEPTH)
+  varying vec3 vCrown;
+#endif
 ${GROUND}
 #ifdef TREE_NEAR
 	attribute vec3 aGeoN;
@@ -240,6 +248,7 @@ float tRx = 1.0;
 #endif
 vec3 tRel = mvPosition.xyz - tOrg;
 vec3 tOrgW = ( modelMatrix * vec4( tOrg, 1.0 ) ).xyz;
+${CROWN_VERTEX}
 // One stable autumn phase in both tiers, independent of the camera.
 vRipeness = fract(dot(tOrgW.xz,vec2(.373,.163)));
 #ifdef TREE_NEAR
@@ -472,19 +481,32 @@ uniform float uCoverage;
 	vec3 tImpN = vec3( 0.0, 0.0, 1.0 );
 #endif
 float treeAlpha = 1.0;
+${FOLIAGE_PARS}
 // how much of this fragment is leaf, for the light let through and the lamps
 float treeThru = 0.0;`;
 
 const COLOR_F = /* glsl */`
 #include <color_fragment>
 {
-	// the swap: whole over this tier's own half of the band, thinning to nothing
-	// across the other half. The noise only softens the four coverage steps of
-	// MSAA (half a step of it), it is not the pattern itself.
+	// Keep each tier solid over its own half of the transition.
 	float tSwap = clamp( vTreeFade * 2.0, 0.0, 1.0 );
 	if ( tSwap < 1.0 ) {
-		float tIgn = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
-		tSwap = uCoverage < .5 ? step(tIgn, tSwap) : clamp( tSwap + ( tIgn - 0.5 ) * 0.125, 0.0, 1.0 );
+		#if defined(ATC_CZECH_WOOD) && (defined(TREE_NEAR) || defined(TREE_CROWN))
+		#ifdef TREE_NEAR
+			bool cluster = vTreeLeaf > .5;
+		#else
+			bool cluster = vImp.z > -.5;
+		#endif
+		if (cluster && uWeather.x < .001) {
+			tSwap = clusterFade(tSwap);
+			if (uCoverage < .5) tSwap = step(.5, tSwap);
+		} else
+		#endif
+		{
+			// A stem needs uniform coverage even with a second model behind it.
+			float tIgn = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
+			tSwap = uCoverage < .5 ? step(tIgn, tSwap) : clamp( tSwap + ( tIgn - 0.5 ) * 0.125, 0.0, 1.0 );
+		}
 	}
 	// the cut-out every tier falls back to without multisampling (below)
 	float tCut = 1.0;
@@ -569,8 +591,10 @@ const COLOR_F = /* glsl */`
 	vec3 tBark = diffuseColor.rgb * barkLight(tBk);
 	#ifdef TREE_NEAR
 		vec2 tA = texture( uLeafTex, vTreePos * uTreeK2.x ).rg;
-		vec2 tB = texture( uLeafTex, vTreePos * uTreeK2.y + 0.37 ).rg;
+		vec4 tLeaves = texture( uLeafTex, vTreePos * uTreeK2.y + 0.37 );
+		vec2 tB = tLeaves.rg;
 		#ifdef ATC_CZECH_WOOD
+		leafTilt = (tLeaves.ba - .5) * tLeaf * vDeciduous;
 		// Narrow vertical fissures cross the wider ridges of the bark.
 		// Read one extra mip-filtered field for both bark and leaf detail.
 		vec3 tScale = mix(vec3(5.8,1.21,5.8),vec3(2.35),tLeaf);
@@ -592,8 +616,8 @@ const COLOR_F = /* glsl */`
 		tCol = leafSeason(tCol * (1.15 + .42*(tB.g-.5)), tUp + tA.g * .25 - .14);
 		#ifdef ATC_CZECH_WOOD
 		float deciduous = vDeciduous*(1.-uWeather.x);
-		float cut = grain.r+.27*grain.g+.47*tB.g+.32*tA.r;
-		tCol *= 1.+deciduous*clamp(1.27*(cut-.89),-.45,.55);
+		float cut = leafCoverage(grain, tB, tA);
+		tCol *= 1.+deciduous*leafContrast(cut);
 		#endif
 		diffuseColor.rgb = mix( tBark, tCol, tLeaf );
 		treeThru = tLeaf;
@@ -615,8 +639,7 @@ const COLOR_F = /* glsl */`
 		float tEdge = tNdv - ( uTreeK.z + uTreeK.w * ( 1.0 - tB.r ) * ( 0.5 + 0.5 * tA.g ) );
 		#ifdef ATC_CZECH_WOOD
 		// Cut glints of sky through the face as well as the silhouette.
-		tEdge += deciduous * (.21*(cut-.94) - .10 - .11*uWeather.z);
-		tEdge = min(tEdge,cut + 1. - deciduous*(1.56+.12*uWeather.z));
+		tEdge = leafEdge(tEdge, cut, deciduous, uWeather.z);
 		#endif
 		float tA2c = clamp( tEdge / max( fwidth( tEdge ), 0.0001 ) + 0.5, 0.0, 1.0 );
 		// A palm already has individual two-sided blades. Clipping them
@@ -648,6 +671,11 @@ const NORMAL_F = /* glsl */`
 #include <normal_fragment_begin>
 #ifdef TREE_CROWN
 	if ( vImp.z > - 0.5 ) normal = tImpN;
+#elif defined(ATC_CZECH_WOOD) && defined(TREE_NEAR)
+	if (treeThru > 0.) {
+		vec3 tilt = vec3(leafTilt.x, leafTilt.y, .6 * (leafTilt.y - leafTilt.x));
+		normal = normalize(normal + mat3(viewMatrix) * tilt * (.91 * uTreeDay * (1. - uWeather.x)));
+	}
 #endif`;
 
 const LIGHTS_F = /* glsl */`
@@ -656,8 +684,10 @@ const LIGHTS_F = /* glsl */`
 {
 	float tThru = treeThru;
 	#ifdef ATC_CZECH_WOOD
-	// Scattered sky light between trunks. Keep night and snow unchanged.
-	float air = smoothstep(13.,103.,length(vViewPosition))*(1.-uWeather.x);
+	// Allow the old fill between trunks, never a distance-dependent
+	// white veil over the foliage. Atmospheric haze is applied in fog.
+	float air = smoothstep(13.,103.,length(vViewPosition))*(1.-uWeather.x)
+		* (1. - uTreeDay * min(1., tThru * 1.57));
 	reflectedLight.indirectDiffuse += directionalLights[0].color*vec3(.012,.012,.014)*air;
 	#endif
 	// NOT shadowed, on purpose: the shadow map would call the far side of a
@@ -666,8 +696,10 @@ const LIGHTS_F = /* glsl */`
 	// without which a trunk under a dense crown at noon is a black post.
 	float tBack = max( 0.0, - dot( normal, directionalLights[ 0 ].direction ) );
 	vec3 tTint = mix( vec3( 1.0, 0.95, 0.82 ), vec3( 1.10, 1.0, 0.45 ), tThru );
-	reflectedLight.directDiffuse += directionalLights[ 0 ].color * diffuseColor.rgb * tTint
+	vec3 backlight = directionalLights[ 0 ].color * diffuseColor.rgb * tTint
 		* ( ( uTreeK.x + tBack * uTreeK.y * tThru ) * RECIPROCAL_PI * ( 0.5 + 0.5 * tThru ) );
+	${FOLIAGE_LIGHT}
+	reflectedLight.directDiffuse += backlight;
 }
 #endif
 if ( uLampDK.x > 0.5 ) {
@@ -724,6 +756,7 @@ function patch(kind) {
         .replace('#include <normal_fragment_begin>', NORMAL_F)
         .replace('#include <lights_fragment_end>', LIGHTS_F)
         .replace('#include <opaque_fragment>', '#include <opaque_fragment>\n\tgl_FragColor.a = treeAlpha;');
+      directCanopy(shader, true);
     } else {
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', '#include <common>\n' + DEPTH_PARS_F)

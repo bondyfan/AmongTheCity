@@ -3,6 +3,7 @@ import { streetScans } from './miru-material.js';
 import { GRASS_GROUND } from './grass-colour.js';
 import { grassBedUniforms, ROOT_SPAN } from './grass-bed.js';
 import { weatherGround } from './weather-material.js';
+import { directCanopy } from './canopy-light.js';
 // ---- the aerial photograph, seen from the ground --------------------------
 // The ČÚZK orthophoto is 20 cm a pixel, which is superb from a rooftop and a
 // smear at your feet: on Staroměstské náměstí the player stood on a grey haze
@@ -216,6 +217,7 @@ export function orthoDetail(mat) {
   const frag = fill(FRAG, tx), nrm = fill(NORMAL, tx);
   mat.onBeforeCompile = (shader) => {
     weatherGround(shader);
+    directCanopy(shader);
     Object.assign(shader.uniforms,woodlandUniforms);
     Object.assign(shader.uniforms,grassBedUniforms);
     Object.assign(shader.uniforms, townUniforms);

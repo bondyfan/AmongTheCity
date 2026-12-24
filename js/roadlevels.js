@@ -5,6 +5,7 @@ import { CHUNK } from './config.js';
 import { chunkKey, JUNCTIONS, bridgeDeckHeight, roadGradeY, junctionHull, clusterHull, junctionDeckY, clusterDeckY, pointInPolygon } from './geo.js';
 import { geomOf } from './corridorgeom.js';
 import { nearestSeg } from './roadsegments.js';
+import { motorTrack } from './forest-track.js';
 
 const empty = { roads: [], rails: [], paved: [] };
 const borders = new WeakMap();
@@ -15,6 +16,11 @@ const margin = 16; // widest half carriageway plus a lay-by
 // Continue the local grade through each disc, for mesh, feet and tyres.
 export function capOffset(r, s, x, z, terrain) {
   if (!terrain) return 0;
+  const split = s < .01 ? r._prof?.cap0 : s > r._len - .01 ? r._prof?.cap1 : null;
+  if (split) {
+    const end = s < .01 ? r.p[0] : r.p.at(-1);
+    return (x - end[0]) * split[0] + (z - end[1]) * split[1];
+  }
   // A trimmed span no longer draws a full end disc. The landing owns the
   // area beyond the abutment. Use its grade there for feet and tyres too,
   // but only on the same storey and only inside the actual landing.
@@ -58,7 +64,7 @@ export function capOffset(r, s, x, z, terrain) {
 function extend(list, neighbour, rail, x, z) {
   let result = list;
   for (const r of neighbour) {
-    if (!r.p || (!rail && !r.br && !r.d)) continue;
+    if (!r.p || (!rail && !r.br && !r.d && !motorTrack(r))) continue;
     const reach = rail ? 2.6 : r.w / 2 + (r._bays ? 3.95 : 1.5);
     const box = bounds(r);
     if (box[2] + reach < x || box[0] - reach > x + CHUNK ||

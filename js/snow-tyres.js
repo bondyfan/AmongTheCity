@@ -2,6 +2,7 @@ import { wheelPoint } from './ground-contact.js';
 import { SnowContact } from './snow-contact.js';
 import { SnowRuts } from './snow-ruts.js';
 import { SnowSpray } from './snow-spray.js';
+import { YZ } from './motocross/spec.js';
 
 const MIN_COVER = .065;
 const STEP = .24;
@@ -24,81 +25,105 @@ export class SnowTyres {
     this.mask = 0;
   }
 
-  update(dt, car, world, depth) {
+  update(dt, car, world, depth, bike = null) {
     if (depth <= .05) {
       if (this.ruts.count) this.ruts.clear();
       if (this.spray.n) this.spray.clear();
       this.mask = 0;
-      this.car = null;
+      this.vehicle = null;
       return 0;
     }
     this.ruts.age(dt);
     this.spray.step(dt, car);
-    if (!car || car.air > 0 || !(dt > 0)) {
+    const vehicle = car ?? bike;
+    if (!vehicle || vehicle.air > 0 || !(dt > 0)) {
       this.mask = 0;
-      this.car = null;
+      this.vehicle = null;
       return 0;
     }
 
-    const dx = car.x - this.x, dz = car.z - this.z;
+    const dx = vehicle.x - this.x, dz = vehicle.z - this.z;
     const distance = Math.hypot(dx, dz);
-    const speed = Math.abs(car.vGround ?? car.speed ?? distance / dt);
-    const reset = this.car !== car || this.world !== world || dt > .21 ||
+    const speed = bike ? bike.v : Math.abs(car.vGround ?? car.speed ?? distance / dt);
+    const reset = this.vehicle !== vehicle || bike?.impact > 0 || this.world !== world || dt > .21 ||
       distance > Math.min(7, .55 + speed * dt * 1.65) ||
-      Math.abs(car.y - this.y) > .6 + .6 * distance ||
-      Math.cos(car.heading - this.heading) < .82;
-    if (!reset && !distance && car.heading === this.heading && car.y === this.y) return 0;
+      Math.abs(vehicle.y - this.y) > .6 + .6 * distance ||
+      Math.cos(vehicle.heading - this.heading) < .82;
+    if (!reset && !distance && vehicle.heading === this.heading && vehicle.y === this.y) return 0;
     this.mask = 0;
     if (reset) {
-      this.halfWidth = tyreHalfWidth(car);
-      this.reverse = car.speed < 0;
+      if (car) this.halfWidth = tyreHalfWidth(car);
+      this.reverse = car?.speed < 0;
       this.surface.time = 0;
       this.spray.clear();
     }
-    this.car = car; this.world = world;
-    this.x = car.x; this.y = car.y; this.z = car.z;
-    this.heading = car.heading;
+    this.vehicle = vehicle; this.world = world;
+    this.x = vehicle.x; this.y = vehicle.y; this.z = vehicle.z;
+    this.heading = vehicle.heading;
 
     // Project the wheel centres to the contact plane, in the vehicle's
     // YXZ rotation order. Body sway and suspension shake do not move a tyre.
-    const rx = Math.cos(car.heading), rz = -Math.sin(car.heading);
+    const rx = Math.cos(vehicle.heading), rz = -Math.sin(vehicle.heading);
     const forward = rz * dx - rx * dz;
     if (Math.abs(forward) > distance * .25) this.reverse = forward < 0;
-    this.surface.prepare(world, car.x, car.z, dt);
+    // The motorcycle has already gathered the ground triangles for grip.
+    // Read fresh points along the path between the slower grip samples.
+    const surface = bike?.patch ?? this.surface;
+    if (car) surface.prepare(world, car.x, car.z, dt);
     let sum = 0;
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < (bike ? 2 : 4); i++) {
       const w = this.wheels[i], side = i & 1 ? 1 : -1;
-      const front = i < 2;
-      wheelPoint(w.next, car, i, rx, rz);
+      const front = bike ? i === 0 : i < 2;
+      let slip, halfWidth = this.halfWidth, pitch = 0;
+      if (bike) {
+        if (front && bike.lift > .065) {
+          w.chain.end = null;
+          w.lifted = true;
+          continue;
+        }
+        const f = (front ? YZ.frontF : YZ.rearF) * bike.scale * Math.cos(Math.atan(bike.grade));
+        w.next.x = bike.x + f * rz;
+        w.next.z = bike.z - f * rx;
+        halfWidth = (front ? YZ.frontHalf : YZ.rearHalf) * bike.scale;
+        // Eight rows per repeat, forty knobs around the tyre.
+        pitch = 2 * Math.PI * (front ? YZ.wheelR : YZ.rearR) * bike.scale / 5;
+        slip = front ? 0 : bike.slip;
+      } else {
+        wheelPoint(w.next, car, i, rx, rz);
+        const scrub = front ? car.slipF : car.slipR;
+        slip = Math.min(1, scrub == null ? car.slip01 ?? 0 : scrub / 9);
+      }
+      const start = reset || w.lifted;
+      w.lifted = false;
       const { x, z } = w.next;
       const x0 = w.prev.x, z0 = w.prev.z;
-      const travel = reset ? 0 : Math.hypot(x - x0, z - z0);
+      const travel = start ? 0 : Math.hypot(x - x0, z - z0);
       const steps = Math.max(1, Math.ceil(travel / .41));
-      const scrub = front ? car.slipF : car.slipR;
-      const slip = Math.min(1, scrub == null ? car.slip01 ?? 0 : scrub / 9);
       const moved = travel > .04 * dt && speed > .04;
       // The trailing axle leaves the final pair of ruts. On reversing the
       // fronts become the trailing wheels. All four throw powder.
-      const trail = front === this.reverse;
-      if (reset || !trail || !this.ruts.count || !moved && travel > 0) w.chain.end = null;
-      if (reset) w.dust = 0;
+      // On the bike the two paths coincide on a straight, then diverge
+      // in a turn or a slide. Roost already handles its rear spray.
+      const trail = !!bike || front === this.reverse;
+      if (start || !trail || !this.ruts.count || !moved && travel > 0) w.chain.end = null;
+      if (start) w.dust = 0;
       for (let j = 1; j <= steps; j++) {
         const p = w.next;
-        this.surface.sample(p, world, car, j === steps ? x : x0 + (x-x0)*j/steps,
+        surface.sample(p, world, vehicle, j === steps ? x : x0 + (x-x0)*j/steps,
           j === steps ? z : z0 + (z-z0)*j/steps, depth);
         const before = w.prev;
-        const gap = reset || Math.abs(p.y - before.y) > .15 + .7 * travel/steps;
+        const gap = start || Math.abs(p.y - before.y) > .15 + .7 * travel/steps;
         if (gap || p.depth < MIN_COVER || before.depth < MIN_COVER) {
           w.chain.end = null;
           Object.assign(w.anchor, p);
           w.dust = 0;
         } else if (moved) {
-          this.spray.scatter(w, p, p.x - before.x, p.z - before.z, travel/steps,
+          if (car) this.spray.scatter(w, p, p.x - before.x, p.z - before.z, travel/steps,
             side*rx, side*rz, speed, slip);
           const ax = p.x - w.anchor.x, az = p.z - w.anchor.z;
           const d = Math.hypot(ax, az);
           if (trail && d >= STEP) {
-            this.ruts.add(w.chain, w.anchor, p, ax, az, d, this.halfWidth * (1 + slip * .36), slip);
+            this.ruts.add(w.chain, w.anchor, p, ax, az, d, halfWidth * (1 + slip * .36), slip, pitch);
             Object.assign(w.anchor, p);
           }
         }
@@ -110,7 +135,7 @@ export class SnowTyres {
         if (moved) sum += w.prev.depth;
       }
     }
-    return sum * .25;
+    return car ? sum * .25 : 0;
   }
 
   dispose() {

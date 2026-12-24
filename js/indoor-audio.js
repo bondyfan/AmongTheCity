@@ -4,6 +4,7 @@ import { distPointToSegment, pointInPolygon } from './geo.js';
 import { local } from './panel-plan.js';
 import { toWorld } from './airport-plan.js';
 import { PRG, SEZ, LGG, inHall } from './airport-halls.js';
+import { arcadeOpening } from './soundscapes/venues.js';
 
 const near = (distance, reach) => Math.max(0, 1 - distance / reach);
 const within = (r, u, v) => r && u >= r.u0 && u <= r.u1 && v >= r.v0 && v <= r.v1;
@@ -128,6 +129,11 @@ export function indoorSound(world, x, y, z) {
   if (!world || !Number.isFinite(y)) return null;
   const club = world.clubs?.roomSound(x,y,z);
   if (club) return club;
+  // Open to the street, but several storeys above the traffic.
+  const roof = world.clubs?.duplex;
+  if (roof && roof===world.clubs.near && roof.inside(x,z,y) && roof.terrace(x,z,y)) {
+    return room(.32,5600,0,(a,b,c)=>roof.inside(a,c,b??y) && Math.abs((b??y)-y)<3.5);
+  }
   const shop = world.stores?.at(x, z);
   if (shop) {
     const floor = shop.base + shop.site.floor, lid = world.stores.lid(x, z);
@@ -140,6 +146,12 @@ export function indoorSound(world, x, y, z) {
   }
   if (world.airport?.covered(x, z)) return terminal(world.airport, x, y, z);
   const m = world.interiors?.modelAt(x, z);
+  if (m && m === world.interiors.palac && y >= m.plan.y0-.65 && y < m.plan.top-.2) {
+    const height = m.plan.sH, floor = Math.floor((y-m.plan.y0+.25)/height);
+    const glass = throughGlass(world.interiors,x,m.plan.y0+floor*height,z,height);
+    return room(.083,460,Math.max(glass,arcadeOpening(x,y,z)),(a,b,c) =>
+      m.covered(a,c) && (b == null || Math.floor((b-m.plan.y0+.25)/height)===floor));
+  }
   if (m && y >= m.plan.y0 - 0.65 && y < m.plan.top - 0.2) return building(world.interiors, m, x, y, z);
   // A platform canopy alone does not enclose the listener.
   if (world.stationPassages?.inside(x, z, y)) {

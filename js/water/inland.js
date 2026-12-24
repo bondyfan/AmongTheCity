@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { localGLSL } from './breakers.js';
+import { brookGLSL } from './brook-glsl.js';
 import { sharedGLSL, waterUniforms } from './surface.js';
 
 export function makeWaterMaterial() {
@@ -56,6 +57,7 @@ export function makeWaterMaterial() {
     fragmentShader: /* glsl */`
       ${sharedGLSL}
       varying vec3 vFlow, vBank;
+      ${brookGLSL}
 
       vec2 wavelet(vec2 p, vec2 k, float phase, float px) {
         float fade = 1.-smoothstep(1.3,3.14,px*length(k));
@@ -96,6 +98,13 @@ export function makeWaterMaterial() {
       void main() {
         vec2 p = vLocal;
         float pixel = max(.001,length(fwidth(p)));
+        if (vBank.y>1.5) {
+          gl_FragColor=vec4(brookColour(p,pixel),1.);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+          #include <fog_fragment>
+          return;
+        }
         float river = smoothstep(.025,.24,length(vFlow.xy));
         float gust = smoothstep(.14,.84,grain(p*.0032+fract(originXZ()*.0032)-vec2(.005,.0018)*uTime));
         float froth;

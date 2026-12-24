@@ -1,5 +1,7 @@
 import { weatherField } from './weather-material.js';
 import { smooth, gutterAt } from './ground-contact.js';
+import { trackedLayer } from './forest-track.js';
+import { wheelBand } from './forest-track-weather.js';
 
 // Exclude the wet sheen due to snow or fog alone. Recent rain can
 // still leave standing water as the street dries.
@@ -17,6 +19,13 @@ export function basin(x, z, wet) {
 }
 
 export function filmDepth(level, p, wet, snow) {
+  if (p.id>=4 && p.id<=6 && trackedLayer(p.v) && p.up>.96) {
+    const bank=weatherField(p.x/24,p.z/24), fine=weatherField(p.z/8,p.x/8);
+    const g=.72*weatherField(p.x/24,p.z/24,1)+.28*weatherField(p.z/8,p.x/8,1);
+    const rut=wheelBand(p.u,p.v,bank,fine,g);
+    const pool=smooth(.552,.624,level+.09*rut)*(.08+.92*rut);
+    return (.61+.39*rut)*wet*(1-snow)*(.54+.46*pool)*pool*smooth(.96,.998,p.up);
+  }
   if (p.id < 6 || p.id === 10 || p.up <= .96) return 0;
   const gutter = p.id === 6 ? gutterAt(p.across, p.v) : 0;
   const pool = smooth(.552, .624, level + .09 * gutter) * (p.id === 6 && p.v < -.25 ? .48 : 1);

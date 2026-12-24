@@ -3,8 +3,10 @@
 // See docs/BUILDING-OVERRIDES.md for the inspection command and collision API.
 import { buildBrana, buildPredbrani, branaSolids } from './landmarks-brana.js';
 import { buildDivadlo, divadloSolids } from './landmarks-divadlo.js';
+import { brnoModels } from './brno-nadrazi/registry.js';
 
 export const BUILDING_OVERRIDES = [
+  ...brnoModels,
   { id: 'zelena-brana', name: 'Zelená brána', at: [1565.4, -700.4], area: 70, top: 38,
     build: buildBrana, solids: branaSolids },
   { id: 'predbrani', at: [1555.1, -695.4], area: 86, r: 5, top: 10,

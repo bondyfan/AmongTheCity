@@ -1,6 +1,7 @@
 import { Landscape } from './landscape.js';
 import { treeRange } from './settings-distance.js';
 import { climate } from './climate.js';
+import { setDirectCanopy } from './canopy-light.js';
 // ---- trees.js: the trees near you, and the shade under all of them ----------
 // A chunk draws each of its trees as a picture of its crown on a five-sided
 // trunk (js/treeshapes.js, the far tier), which is the right amount of tree at
@@ -43,7 +44,8 @@ const CHUNK_HALF = 60;      // half of config.CHUNK: a chunk group sits at its c
 const MOVE = 3;             // m the camera may travel before the near set is redrawn
 const SPRAYS = 32;          // textured leaf clusters in the inner transition
 const SHADE_SIZE = 384;     // m across the shade map
-const SHADE_PX = 256;
+const SHADE_PX = 256;       // height field, transmission gets twice the resolution
+const SHADE_REACH = 21;     // furthest lateral contribution of one crown
 const SHADE_MOVE = 24;      // m of travel before the shade map is redrawn
 const SHADE_CAP = 9000;     // crowns in the map
 const BINS = 512;          // sub-metre transitions even at the largest radius
@@ -99,8 +101,9 @@ export class Trees {
     this._shade = null;
     this._shadeAt = new THREE.Vector2(1e9, 1e9);
     this._shadeAge = 0; this._shadeSig = -1;
-    this._shadeOut = { densTex: null, metaTex: null, cx: 0, cz: 0, size: SHADE_SIZE, strength: 0.6 };
+    this._shadeOut = { densTex: null, metaTex: null, cx: 0, cz: 0, baseY: 0, size: SHADE_SIZE, strength: 0 };
     this._shadeOn = false;
+    this._needHeights = false;
     this._imp = null; this._impPx = 0;
     this._cam = null;
     // A/B switches for a console or a harness (__atc.trees.ab.near = false):
@@ -134,6 +137,9 @@ export class Trees {
 
   setQuality(settings) {
     const rebuild = this.bare !== climate.bare;
+    this._shadeOn = !!this.renderer && settings?.trees !== false;
+    if (rebuild || !this._shadeOn) this._shadeSig = null;
+    if (!this._shadeOn) setDirectCanopy(null);
     this.bare = climate.bare;
     if (rebuild) this._impPx = 0;
     const q = treeQuality(settings);
@@ -211,6 +217,7 @@ export class Trees {
     TREE_U.uTreeWind.value.x = worldPhase(512);
     TREE_U.uTreeWind.value.y = this.ab.wind ? 1 : 0;
     TREE_U.uTreeAB.value.x = this.ab.impostor ? 1 : 0;
+    TREE_U.uTreeDay.value = 1 - nightK;
     if (lightDir) TREE_U.uTreeSun.value.copy(lightDir).normalize();
     // Every chunk's far batch casts through the tree depth material, from the
     // frame it arrives: three's default one would draw the template as it
@@ -255,13 +262,14 @@ export class Trees {
     const end = relocated ? reach : Math.min(reach, leaves.y + dt * 16);
     leaves.set(Math.max(0, end - 14), end);
     this.landscape?.update(camera, dt, !high && this.ab.impostor);
-    if (this._shadeOn && (Math.hypot(ex - this._shadeAt.x, ez - this._shadeAt.y) > SHADE_MOVE || this._shadeAge > 0.6)) {
+    if (this._shadeOn && (this._shadeSig === null || Math.hypot(ex - this._shadeAt.x, ez - this._shadeAt.y) > SHADE_MOVE || this._shadeAge > 0.6)) {
       this._drawShade(ex, ez);
     }
-    // Bare forks still screen the sky, and snow closes the gaps in needled
-    // crowns. The existing density map already accounts for overlapping trees.
-    const cover = climate.snow;
-    this._shadeOut.strength = (climate.bare ? .21 + .34 * cover : .6) * (1 - (.4 - .23 * cover) * nightK);
+    // The diffuse sky matters most under cloud. Leave room for direct
+    // sun shadows on clear days and for local lights after dark.
+    const sky = .78 + .22 * Math.max(climate.cloud, climate.snow);
+    this._shadeOut.strength = sky * (1 - .55 * nightK ** 3);
+    if (this._shadeOn) setDirectCanopy(this._shadeOut);
   }
 
   _rebuild(ex, ez, stride = MOVE) {
@@ -401,53 +409,65 @@ export class Trees {
     quad.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
     quad.setIndex([0, 1, 2, 0, 2, 3]);
     const disc = new THREE.InstancedBufferAttribute(new Float32Array(SHADE_CAP * 4), 4);
-    const top = new THREE.InstancedBufferAttribute(new Float32Array(SHADE_CAP), 1);
-    disc.setUsage(THREE.DynamicDrawUsage); top.setUsage(THREE.DynamicDrawUsage);
-    quad.setAttribute('aDisc', disc); quad.setAttribute('aTop', top);
+    const shape = new THREE.InstancedBufferAttribute(new Float32Array(SHADE_CAP * 4), 4);
+    disc.setUsage(THREE.DynamicDrawUsage); shape.setUsage(THREE.DynamicDrawUsage);
+    quad.setAttribute('aDisc', disc); quad.setAttribute('aShape', shape);
     quad.instanceCount = 0;
     const uMap = { value: new THREE.Vector3() };
     const vert = /* glsl */`
-      attribute vec4 aDisc;   // x, z, radius, ground height
-      attribute float aTop;   // crown top over the ground
+      attribute vec4 aDisc;   // x, z, crown radius, relative ground height
+      attribute vec4 aShape;  // offset to trunk foot, tree height, foliage
       uniform vec3 uMap;      // centre x, z and 2 / size
-      varying vec2 vC; varying vec2 vH;
+      varying vec2 vC, vFoot;
+      varying vec4 vH;
       void main() {
-        vC = position.xy; vH = vec2( aDisc.w, aTop );
-        gl_Position = vec4( ( aDisc.xy + position.xy * aDisc.z - uMap.xy ) * uMap.z, 0.0, 1.0 );
+        float reach = min(2.6 + aShape.z * .64 + .95 * aDisc.z, ${SHADE_REACH}.);
+        vC = position.xy;
+        vec2 offset = position.xy * reach;
+        vFoot = (offset - aShape.xy) / clamp(.72 + .19 * aDisc.z, .85, 1.85);
+        float weight = smoothstep(1., 10., aShape.z) * aShape.w;
+        vH = vec4(aDisc.w, aShape.z, weight, reach / max(.1, aDisc.z * 1.2));
+        gl_Position = vec4(((aDisc.xy - uMap.xy) + offset) * uMap.z, 0., 1.);
       }`;
-    // R of the first map is the light LEFT under the crowns: each disc
-    // multiplies what is there, so two crowns over one spot are darker than one
+    // Multiplicative transmittance keeps independent crowns order invariant.
+    // A tall tree blocks low-angle skylight well beyond its vertical footprint.
     const dens = new THREE.ShaderMaterial({ uniforms: { uMap }, vertexShader: vert,
       fragmentShader: /* glsl */`
-        varying vec2 vC; varying vec2 vH;
+        varying vec2 vC, vFoot;
+        varying vec4 vH;
         void main() {
-          float a = 1.0 - smoothstep( 0.2, 1.0, length( vC ) );
-          gl_FragColor = vec4( vec3( 1.0 - 0.55 * a ), 1.0 );
+          float r = length(vC);
+          if (r >= 1.) discard;
+          float local = .55 * (1. - smoothstep(.2, 1., r * vH.w));
+          float sky = .27 * vH.z * (1. - smoothstep(0., 1., r));
+          float contact = .48 * smoothstep(1., 5., vH.y) * (1. - smoothstep(.08, 1., length(vFoot)));
+          gl_FragColor = vec4(1. - vec3(local, sky, contact), 1.);
         }`,
       depthTest: false, depthWrite: false, blending: THREE.CustomBlending,
       blendSrc: THREE.DstColorFactor, blendDst: THREE.ZeroFactor });
-    // the second holds the ground height and how tall the crowns over it stand,
-    // in the encoding postfx.js canopyShade() reads (a half-float target, so the
-    // 220 m of Pardubice is not clamped at 1)
+    // Filter heights with the same footprint. Divide after sampling so
+    // empty texels and upslope trees cannot drag the floor to sea level.
     const meta = new THREE.ShaderMaterial({ uniforms: { uMap }, vertexShader: vert,
       fragmentShader: /* glsl */`
-        varying vec2 vC; varying vec2 vH;
+        varying vec2 vC;
+        varying vec4 vH;
         void main() {
-          if ( length( vC ) > 1.0 ) discard;
-          gl_FragColor = vec4( ( vH.x + 16.0 ) / 176.0, vH.y / 32.0, 0.0, 1.0 );
+          float k = 1. - smoothstep(0., 1., length(vC));
+          float weight = k * k * max(.08, vH.z);
+          gl_FragColor = vec4(vH.xy, 1., 0.) * weight;
         }`,
       depthTest: false, depthWrite: false, blending: THREE.CustomBlending,
-      blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor });
+      blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor });
     const mesh = new THREE.Mesh(quad, dens);
     mesh.frustumCulled = false;
     const scene = new THREE.Scene();
     scene.add(mesh);
     const opt = { depthBuffer: false, stencilBuffer: false, generateMipmaps: false };
-    const rtDens = new THREE.WebGLRenderTarget(SHADE_PX, SHADE_PX, { ...opt,
+    const rtDens = new THREE.WebGLRenderTarget(SHADE_PX * 2, SHADE_PX * 2, { ...opt,
       minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
     const rtMeta = new THREE.WebGLRenderTarget(SHADE_PX, SHADE_PX, { ...opt, type: THREE.HalfFloatType,
-      minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
-    this._shade = { quad, disc, top, uMap, dens, meta, mesh, scene, rtDens, rtMeta,
+      minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    this._shade = { quad, disc, shape, uMap, dens, meta, mesh, scene, rtDens, rtMeta,
       cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), clear: new THREE.Color() };
     this._shadeOut.densTex = rtDens.texture; this._shadeOut.metaTex = rtMeta.texture;
   }
@@ -458,21 +478,23 @@ export class Trees {
     const step = SHADE_SIZE / SHADE_PX;
     ex = Math.round(ex / step) * step;
     ez = Math.round(ez / step) * step;
-    const S = this._shade, half = SHADE_SIZE / 2, d = S.disc.array, tp = S.top.array, near = this._near;
+    const S = this._shade, half = SHADE_SIZE / 2, d = S.disc.array, shape = S.shape.array, near = this._near;
+    const margin = half + SHADE_REACH;
     // which chunks reach into the map, and is it the same set as last time
     near.length = 0;
     let sig = 0;
     for (const group of this.world.built.values()) {
       if (!group) continue;
-      if (Math.abs(group.position.x - ex) > CHUNK_HALF + half + 10 || Math.abs(group.position.z - ez) > CHUNK_HALF + half + 10) continue;
+      if (Math.abs(group.position.x - ex) > CHUNK_HALF + margin || Math.abs(group.position.z - ez) > CHUNK_HALF + margin) continue;
       const t = this._treesOf(group);
       if (!t) continue;
       near.push(group);
-      sig = (sig * 31 + t.crown.id + t.crown.count) | 0;
+      sig = (sig * 31 + t.crown.id + t.crown.count + t.crown.instanceMatrix.version) | 0;
     }
     this._shadeAge = 0;
     if (sig === this._shadeSig && Math.hypot(ex - this._shadeAt.x, ez - this._shadeAt.y) <= SHADE_MOVE) return;
     this._shadeSig = sig; this._shadeAt.set(ex, ez);
+    const baseY = this._shadeOut.baseY = Math.round(this.world.terrain.heightAt(ex, ez));
     let n = 0;
     for (const group of near) {
       const t = this.info.get(group), gx = group.position.x, gy = group.position.y, gz = group.position.z;
@@ -481,31 +503,38 @@ export class Trees {
       for (let i = 0; i < cnt && n < SHADE_CAP; i++) {
         const o = i * 16, x = gx + a[o + 12], z = gz + a[o + 14];
         if (!standing(a, o)) continue;
-        if (Math.abs(x - ex) > half + 8 || Math.abs(z - ez) > half + 8) continue;
+        if (Math.abs(x - ex) > margin || Math.abs(z - ez) > margin) continue;
         const rx = Math.hypot(a[o], a[o + 1], a[o + 2]) * k, ry = Math.hypot(a[o + 4], a[o + 5], a[o + 6]) * k;
         const r8 = bytes ? ca[i * 3] : Math.round(ca[i * 3] * 255), b8 = bytes ? ca[i * 3 + 2] : Math.round(ca[i * 3 + 2] * 255);
-        const G = groundOf(tagSpecies(r8, b8));
-        d[n * 4] = x; d[n * 4 + 1] = z; d[n * 4 + 2] = rx * 1.2; d[n * 4 + 3] = gy + a[o + 13] - ry * G;
-        // NOT the tree's top: the composite shades at full strength up to half
-        // of this height and lets go above it, and what must stay bright is the
-        // crown itself. So this is where the crown STARTS: the ground, a car and
-        // the foot of the trunk take the shade, the leaves keep their light.
-        tp[n] = Math.max(1.4, ry * (G - 1) * 1.15);
+        const species = tagSpecies(r8, b8), G = groundOf(species), j = n * 4;
+        // Reverse the crown's transformed up axis to find the actual foot.
+        d[j] = x; d[j + 1] = z; d[j + 2] = rx;
+        d[j + 3] = gy + a[o + 13] - a[o + 5] * k * G - baseY;
+        shape[j] = -a[o + 4] * k * G;
+        shape[j + 1] = -a[o + 6] * k * G;
+        shape[j + 2] = ry * (G + 1);
+        const evergreen = species === SP.PINE || species === SP.SPRUCE || species === SP.PALM;
+        shape[j + 3] = climate.bare && !evergreen ? .55 : 1;
         n++;
       }
     }
     S.quad.instanceCount = n;
-    S.disc.needsUpdate = true; S.top.needsUpdate = true;
+    S.disc.needsUpdate = true; S.shape.needsUpdate = true;
     S.uMap.value.set(ex, ez, 2 / SHADE_SIZE);
     this._shadeOut.cx = ex; this._shadeOut.cz = ez;
     const r = this.renderer, was = r.getRenderTarget(), auto = r.autoClear, alpha = r.getClearAlpha();
     r.getClearColor(S.clear);
-    r.autoClear = true;
-    r.setClearColor(0xffffff, 1); S.mesh.material = S.dens;
-    r.setRenderTarget(S.rtDens); r.render(S.scene, S.cam);
-    r.setClearColor(0x000000, 0); S.mesh.material = S.meta;
-    r.setRenderTarget(S.rtMeta); r.render(S.scene, S.cam);
-    r.setRenderTarget(was); r.setClearColor(S.clear, alpha); r.autoClear = auto;
+    try {
+      r.autoClear = true;
+      r.setClearColor(0xffffff, 1); S.mesh.material = S.dens;
+      r.setRenderTarget(S.rtDens); r.render(S.scene, S.cam);
+      if (this._needHeights) {
+        r.setClearColor(0x000000, 0); S.mesh.material = S.meta;
+        r.setRenderTarget(S.rtMeta); r.render(S.scene, S.cam);
+      }
+    } finally {
+      r.setRenderTarget(was); r.setClearColor(S.clear, alpha); r.autoClear = auto;
+    }
   }
 
   /**
@@ -539,13 +568,14 @@ export class Trees {
     return out;
   }
 
-  /**
-   * The `canopy` option of postfx.render: the shade map, or null before the
-   * first one is drawn. Asking for it is what turns the map on, so a preset
-   * that never runs the post stack never pays for it.
-   */
+  // Only the post path needs the height map. Invalidate once when it starts.
   shade() {
-    this._shadeOn = true;
+    if (!this._shadeOn) return null;
+    if (!this._needHeights) {
+      this._needHeights = true;
+      this._shadeSig = null;
+      return null;
+    }
     return this._shadeOut.densTex ? this._shadeOut : null;
   }
 }

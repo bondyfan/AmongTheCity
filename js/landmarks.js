@@ -22,6 +22,7 @@
 // lie (the two gates have a passage, the station a hotel twice its hall).
 
 import { LandmarkSink, Kit, ringArea, ringCentroid, prism } from './landmarkskit.js';
+import { CENTRE as BRNO_CENTRE, SQUARE as BRNO_SQUARE, replaced as BRNO_ZONES } from './brno-centrum/index.js';
 import { BUILDING_OVERRIDES } from './building-overrides.js';
 import { buildZamek, zamekSolids } from './landmarks-zamek.js';
 import { buildZamekBrana, zamekBranaSolids } from './landmarks-zamekbrana.js';
@@ -103,7 +104,7 @@ for (const l of LANDMARKS) if (l.hide) { l.build = NOTHING; l.solids = () => [];
  * exactly one chunk, whatever the order tiles arrived in. The kit's ground is
  * zero: heights are absolute.
  */
-export const EXTRAS = [...CARRE, ...EXTRAS_OLD, ...EXTRAS_WIDE, FRAGNEE, PHOLIEN, ...OUTREMEUSE];
+export const EXTRAS = [...CARRE, ...EXTRAS_OLD, ...EXTRAS_WIDE, ...BRNO_SQUARE, FRAGNEE, PHOLIEN, ...OUTREMEUSE];
 
 /** Dev and test switch: off, every footprint is a generic building again
  *  (the before half of a before/after measurement). Not a setting. */
@@ -138,7 +139,7 @@ export function indexModels(entries) {
   }
   return { byId, find };
 }
-const { byId: BY_ID, find: modelAt } = indexModels([...LANDMARKS, ...PORT_MODELS, ...LIEGE_MODELS]);
+const { byId: BY_ID, find: modelAt } = indexModels([...LANDMARKS, ...PORT_MODELS, ...LIEGE_MODELS, ...BRNO_CENTRE]);
 indexPaving(BY_ID.values(), landmarkOf);
 // a chain store is a landmark made by a generator instead of by hand
 // (js/stores/): recognised by its name and its shape, wherever in the world it is
@@ -156,7 +157,7 @@ const boxFor = (r) => {
   if (!b) REGIONS.set(r, b = { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity });
   return b;
 };
-for (const l of [...LANDMARKS, ...PORT_MODELS, ...LIEGE_MODELS]) {
+for (const l of [...LANDMARKS, ...PORT_MODELS, ...LIEGE_MODELS, ...BRNO_CENTRE]) {
   if (l.hide) continue;
   // An individual house adds no regional props. Keep the point-in-zone
   // prefilter constant in size when hundreds of local models are added.
@@ -290,7 +291,7 @@ export function inLandmark(buildings, x, z) {
 // Where a landmark with no footprint draws its own props: the tile's statue
 // props on Charles Bridge stand on the riverbed under the deck, and the Hus
 // monument is a 1.4 m stone in the furniture. Capsules [ax, az, bx, bz, r].
-const ZONES = [...ZONES_OLD, [3330.7,-145687.3,3330.7,-145687.3,1],
+const ZONES = [...ZONES_OLD, ...BRNO_ZONES, [3330.7,-145687.3,3330.7,-145687.3,1],
   [3740,-145778.9,3740,-145778.9,.85], [3345.2,-145697.1,3345.2,-145697.1,.38], [3057.6,-143406,3227.4,-143460.8,11]];
 const inCapsules = (list, x, z) => {
   if (!regionAt(x, z)) return false;
