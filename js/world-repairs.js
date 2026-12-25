@@ -1,6 +1,10 @@
 import { nowMs } from './worldclock.js';
 
 export const UNUSED_MS=30*60000, EMPTY_MS=5*60000;
+export const newLife = () => ({born:Math.floor(nowMs()), used:false, away:null});
+export const validLife = v => v && typeof v.used==='boolean' && Number.isSafeInteger(v.born) &&
+  v.born>=0 && v.born<=nowMs()+10000 &&
+  (v.away===null || (Number.isSafeInteger(v.away) && v.away>=v.born && v.away<=nowMs()+10000));
 const near=(a,b)=>a && (a.x-b.x)**2+(a.z-b.z)**2 < 1000**2;
 
 // Use the room's real clock, independently of time of day and simulation speed.

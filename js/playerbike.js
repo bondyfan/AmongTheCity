@@ -3,6 +3,8 @@ import { START_PLACES, PLAYER_SCALE } from './config.js';
 import { forEachChunkInRadius } from './geo.js';
 import { propFacing } from './furniture.js';
 import { BikeRoom, poseBike, standUp } from './bikeroom.js';
+import { newBikeId, spawnBikeType } from './bike-spawn.js';
+import { newLife } from './world-repairs.js';
 import { driveBike, clearance, exitSpot, blocked } from './bikedrive.js';
 import { BikeSound } from './bikesound.js';
 import { MX, YZ } from './motocross/spec.js';
@@ -40,9 +42,20 @@ export class PlayerBikes {
 
   get motorized() { return this.active?.type === MX; }
 
+  spawn({kind, x, y, z, heading}) {
+    const type = spawnBikeType(kind);
+    if (type === null) return null;
+    const b = machine(newBikeId(kind), x, z, heading, type);
+    Object.assign(b, { y, rev: 1, spawnLife: newLife() });
+    this.room.park(b);
+    this.scan();
+    return b;
+  }
+
   // A streamed rack has no permanent object identity. Use the surveyed
   // position as its address, and retain only bikes which have actually moved.
   scan() {
+    this.room.expireSpawns(this.player, this.active);
     const { world } = this.env, { pos } = this.player, a = this.shown;
     a.length = 0;
     const add = b => {
@@ -111,6 +124,7 @@ export class PlayerBikes {
     if (this.active || !p.canReskin() || p.held != null) return null;
     let best = 2.15 ** 2, found = null;
     for (const b of this.shown) {
+      if (b.rev && this.room.parked.get(b.id) !== b) continue;
       const d = (b.x - p.pos.x) ** 2 + (b.z - p.pos.z) ** 2;
       if (d >= best || Math.abs(p.y - b.y) > 0.56 || this.room.taken.has(b.id)) continue;
       if (blocked(this.env.world, (b.x + p.pos.x) / 2, (b.z + p.pos.z) / 2, p.y, 0.29)) continue;
@@ -142,6 +156,7 @@ export class PlayerBikes {
       this.say(b.type === MX ? 'Motorka je zablokovaná' : 'Kolo je zablokované');
       return true;
     }
+    if (b.spawnLife) Object.assign(b.spawnLife, { used: true, away: null });
     b.mount = { x: p.pos.x, y: p.y, z: p.pos.z, h: p.heading ?? 0, t: 0 };
     this.active = b;
     if (this.motorized) startMotor(b);
@@ -183,6 +198,7 @@ export class PlayerBikes {
       Object.assign(o, { y: b.y, paint: b.paint, scale: b.scale, rev: b.rev + 1,
         crank: b.crank % (2 * Math.PI), spin: b.spin, pitch: b.pitch });
       if (this.motorized) { o.y = b.floor; o.pitch = Math.atan(b.grade); o.crank = 0; }
+      if (b.spawnLife) o.spawnLife = b.spawnLife;
       this.room.park(o);
     }
     this.active = p.bike = null;

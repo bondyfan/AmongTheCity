@@ -20,6 +20,8 @@ export function mergeCracks(a,b) {
   return [...values.keys()].sort().slice(0,3).map(k=>values.get(k));
 }
 
+const timedVehicle = row => (row[0]==='park' && row[4][8]) || (row[0]==='bike' && row[4][10]);
+
 export class RoomChanges {
   constructor(net) {
     this.net=net;
@@ -78,7 +80,7 @@ export class RoomChanges {
     // Timed records retire on their own deadline. Evicting a live timer here
     // would leave a parked car or missing pane behind with no way to reset it.
     this.recent.delete(id);
-    if (!row[5] && !(kind==='park' && row[4][8])) {
+    if (!row[5] && !timedVehicle(row)) {
       this.recent.add(id);
       if (this.recent.size>512) {
         const first=this.recent.values().next().value;
@@ -103,7 +105,7 @@ export class RoomChanges {
       if (now<(this.cooldown.get(ev.from)??0)) return;
       this.cooldown.set(ev.from,now+5000);
       const vehicles=[],other=[];
-      for (const [id,row] of this.rows) (row[0]==='park' ? vehicles : other).push(id);
+      for (const [id,row] of this.rows) (row[0]==='park' || timedVehicle(row) ? vehicles : other).push(id);
       this.replies.set(ev.from,vehicles.concat(other));
     }
   }

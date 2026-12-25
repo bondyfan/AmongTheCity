@@ -6,6 +6,7 @@ import { unlock } from './carlocks.js';
 import { restoreParts } from './shot-car.js';
 import { nowMs } from './worldclock.js';
 import { aircraft, spawnKinds } from './spawn-space.js';
+import { bikeKinds } from './bike-spawn.js';
 import { addAircraft, removeSpawn, expired, newLife, validLife, spawnId } from './spawn-life.js';
 
 const trafficId=/^t:(-?\d+,-?\d+\/-?\d+|bus:\d+:-?\d+)#g(-?\d+)$/;
@@ -44,7 +45,7 @@ export class RoomCars {
       },(a,b)=>[Math.min(a[0],b[0])]);
     }
     changes.register('park',(id,a)=>validId(id) && (a.length===0 ||
-      (spawnId(id) ? a.length===9 && validLife(a[8]) && spawnKinds.includes(a[0]) && mask(a[7],1)
+      (spawnId(id) ? a.length===9 && validLife(a[8]) && spawnKinds.includes(a[0]) && !bikeKinds.includes(a[0]) && mask(a[7],1)
         : (a.length===7 || a.length===8 && mask(a[7],1)) && kind(a[0])) &&
       mask(a[1],0xffffff) && mask(a[2],255) && a.slice(3,7).every(x=>scalar(x,1e6)) &&
       scalar(a[4],5000) && scalar(a[6],4)),id=>{this.reserve(id);this.dirty=true;});

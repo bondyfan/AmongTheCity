@@ -3,15 +3,12 @@ import { Helicopter } from './helicopter.js';
 import { Fighter } from './aircraft.js';
 import { unlock } from './carlocks.js';
 import { aircraft } from './spawn-space.js';
-import { expired } from './world-repairs.js';
+import { expired, newLife, validLife } from './world-repairs.js';
+import { spawnBikeType } from './bike-spawn.js';
 
-export { expired };
+export { expired, newLife, validLife };
 
 export const spawnId = id => typeof id === 'string' && /^s:\d{1,10}-\d{1,10}-\d{1,10}$/.test(id);
-export const newLife = () => ({born:Math.floor(nowMs()), used:false, away:null});
-export const validLife = v => v && typeof v.used==='boolean' && Number.isSafeInteger(v.born) &&
-  v.born>=0 && v.born<=nowMs()+10000 &&
-  (v.away===null || (Number.isSafeInteger(v.away) && v.away>=v.born && v.away<=nowMs()+10000));
 
 export function addAircraft(ctx, kind, x, z, h) {
   const heli=kind==='heli';
@@ -34,6 +31,7 @@ export function removeSpawn(ctx, v) {
 
 export function placeVehicle(ctx, pos) {
   const {kind,x,z,heading:h}=pos;
+  if (spawnBikeType(kind) !== null) return ctx.bikes.spawn(pos);
   let v;
   if (aircraft(kind)) v=addAircraft(ctx,kind,x,z,h);
   else {

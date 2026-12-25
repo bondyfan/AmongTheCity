@@ -9,6 +9,11 @@ const { BIKES } = await import('../js/bikemodel.js');
 const { BikeRoom } = await import('../js/bikeroom.js');
 const { bikeMix } = await import('../js/bikesound.js');
 const { makeCitizen } = await import('../js/citizen.js');
+const { placeVehicle } = await import('../js/spawn-life.js');
+const { driveBike } = await import('../js/bikedrive.js');
+const { driveMoto, startMotor } = await import('../js/motocross/drive.js');
+const { MX, YZ } = await import('../js/motocross/spec.js');
+const { climate } = await import('../js/climate.js');
 
 const start = { id: 'test', x: 0, z: 0, heading: 0 };
 function rig(grade = 0) {
@@ -28,6 +33,77 @@ function rig(grade = 0) {
     for (let i = 0; i < s * 60 && p.bike; i++) sys.move(1 / 60, input);
   };
   return { sys, p, w, alerts, step };
+}
+
+for (const [kind,type] of [['bike',0],[YZ.key,MX]]) {
+  test(kind + ' can be placed, ridden, parked, remounted and expires only when idle', () => {
+    const { sys, p, step } = rig();
+    p.pos.x = 11;
+    const at = (x) => placeVehicle({ bikes: sys }, {kind,x,y:0,z:0,heading:0});
+    const b = at(12), unused = at(30);
+    assert.equal(sys.nearest(), b);
+    assert.equal(b.type, type);
+    sys.use();
+    assert.equal(p.bike.id,b.id);
+    step(.9);
+    assert.ok(p.bike.v > 1 && p.bike.z < 0);
+    const now = unused.spawnLife.born + 1800000;
+    sys.room.expireSpawns(p,sys.active,now);
+    assert.ok(!sys.room.parked.has(unused.id));
+    sys.use();
+    step(3);
+    sys.draw(.4,0);
+    const parked = sys.nearest();
+    assert.ok(parked.spawnLife.used && parked.z < 0);
+    sys.use();
+    assert.equal(p.bike.id,b.id);
+    sys.use();
+    step(.1);
+    p.pos.x += 1200;
+    sys.room.expireSpawns(p,null,now);
+    assert.ok(sys.room.parked.has(b.id));
+    sys.room.expireSpawns(p,null,now+300000);
+    assert.ok(!sys.room.parked.has(b.id));
+  });
+
+  test(kind + ' absorbs taps, changes lean progressively and recentres at 20, 60 and 120 fps', t => {
+    const { w:world } = rig(), moto=type===MX, speed=moto?16:8;
+    const {snow,wet}=climate;
+    t.after(() => Object.assign(climate,{snow,wet}));
+    climate.snow=climate.wet=0;
+    const peaks=[];
+    for (const fps of [20,60,120]) {
+      const b={type,x:0,y:0,z:0,heading:0,grade:0,stand:0,gear:0,steer:0,spin:0,
+        crank:0,pitch:0,v:speed,floor:0,scale:.9,sampleIn:0};
+      if (moto) startMotor(b);
+      b.roll=0;
+      const drive=moto?driveMoto:driveBike;
+      const run=(time,moveX)=>{
+        let peak=0;
+        for (let i=0;i<Math.round(time*fps);i++) {
+          b.v=speed;
+          const previous=b.roll;
+          drive(b,1/fps,{keys:new Set(),moveX,moveZ:0},{world});
+          assert.ok(Math.abs(b.roll-previous)*fps < (moto?3.5:2.2));
+          peak=Math.max(peak,Math.abs(b.roll));
+        }
+        return peak;
+      };
+      const tap=Math.max(run(.1,1),run(.6,0));
+      peaks.push(tap);
+      assert.ok(tap > .04 && tap < (moto ? .16 : .1));
+      assert.ok(b.heading<0 && Math.abs(b.roll)<.004);
+      run(1,1);
+      assert.ok(b.roll > .2 && b.roll <= (moto ? .44 : .30));
+      run(.2,-1);
+      assert.ok(b.roll>0 && b.steer<0);
+      run(.8,-1);
+      assert.ok(b.roll<-.2);
+      run(.6,0);
+      assert.ok(Math.abs(b.roll)<.005);
+    }
+    assert.ok(Math.max(...peaks)-Math.min(...peaks)<.005);
+  });
 }
 
 test('mount, roll by wheel circumference, shift, coast without pedalling, stop and remount', () => {
@@ -160,6 +236,24 @@ test('two riders agree on one claim, the peer poses and returns the same machine
   const room = new BikeRoom();
   room.sync(peers, null, 'b');
   assert.equal(room.taken.size, 0);
+});
+
+test('a remote turn blends between sparse updates but resets on a bike change', () => {
+  const room = new BikeRoom();
+  const r = { uid:'a', x:0, y:0, z:0, h:0, cit:makeCitizen({archetype:'m30'}) };
+  const peers = new Map([['a',r]]);
+  const update = (id,angle) => {
+    r.state = { bike:[id,1,0,1,0,angle,angle,0,0,0] };
+    room.sync(peers,null,'b');
+    assert.ok(room.pose(r,1/60));
+  };
+  update('rack:1:1',0);
+  update('rack:1:1',.2);
+  assert.ok(r.cycle.roll > 0 && r.cycle.roll < .1);
+  for (let i=0;i<20;i++) room.pose(r,1/60);
+  assert.ok(Math.abs(r.cycle.steer-.2)<.001);
+  update('rack:2:2',-.2);
+  assert.equal(r.cycle.roll,-.2);
 });
 
 test('paved cycle paths and cobbles override unsealed verge, road wins at the crossing', async () => {

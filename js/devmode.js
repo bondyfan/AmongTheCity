@@ -79,6 +79,8 @@ const KIND_LABEL = {
   octavia: 'Škoda Octavia', fabia: 'Škoda Fabia', bmw: 'BMW',
   golf4: 'Volkswagen Golf IV (2002)',
   picasso: 'Citroën Grand C4 Picasso (2009)',
+  bike: 'Jízdní kolo',
+  yz250f: 'Kroska · Yamaha YZ250F',
   mercedes: 'Mercedes', tesla: 'Tesla Model 3', van: 'Dodávka',
   octaviaCombi: 'Škoda Octavia Combi', roadster: 'Tesla Roadster',
   truck: 'Náklaďák', bus: 'Autobus',

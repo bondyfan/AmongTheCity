@@ -4,13 +4,38 @@ import { Helicopter } from './helicopter.js';
 import { Fighter } from './aircraft.js';
 import { envelope, spawnKinds, spawnPose, spawnBlock, touches } from './spawn-space.js';
 import { placeVehicle } from './spawn-life.js';
+import { PLAYER_SCALE } from './config.js';
+import { BIKES, WHEEL_R, bikeGeometry, bikeMaterial } from './bikemodel.js';
+import { makeMotoBody } from './motocross/model.js';
+import { MX } from './motocross/spec.js';
+import { spawnBikeType } from './bike-spawn.js';
+
+function parkedBike(type) {
+  const root=type===MX ? makeMotoBody().body : new T.Group();
+  root.scale.setScalar(PLAYER_SCALE);
+  root.rotation.z=.08;
+  if (type===MX) return root;
+  const b=BIKES[type], g=bikeGeometry(), ws=b.wheelR/WHEEL_R;
+  function part(geometry,y,z) {
+    const mesh=new T.Mesh(geometry,bikeMaterial());
+    mesh.position.set(0,y,z);
+    root.add(mesh);
+    return mesh;
+  }
+  part(g.frame[type],0,0);
+  part(g.front[type],b.pivot[1],-b.pivot[0]);
+  for (const f of [b.frontF,b.rearF]) part(g.wheel,b.wheelR,-f).scale.set(ws*b.tyre,ws,ws);
+  part(g.crank,b.fit.bbY,0).rotation.x=-1.15;
+  return root;
+}
 
 // Copy only visible geometry and local transforms. Adding a normal car to
 // the scene registers wheels in the live vehicle pool, even with no physics.
 export function makePreview(kind) {
   const temp=new T.Group();
   const air=kind==='heli' ? new Helicopter(temp,0,0) : kind==='gripen' ? new Fighter(temp,0,0) : null;
-  const src=air?.mesh ?? makeCarMesh(0x3487a1,kind).group;
+  const type=spawnBikeType(kind);
+  const src=type!==null ? parkedBike(type) : air?.mesh ?? makeCarMesh(0x3487a1,kind).group;
   src.updateMatrixWorld(true);
   const group=new T.Group();
   group.name='spawn-preview';

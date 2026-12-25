@@ -8,12 +8,15 @@ const { spawnPose,spawnBlock,spawnKinds,envelope,touches }=await import('../js/s
 const { expired,placeVehicle,tickSolo }=await import('../js/spawn-life.js');
 const { makePreview,Placement }=await import('../js/spawn-preview.js');
 const { RoomCars }=await import('../js/room-cars.js');
+const { BikeRoom }=await import('../js/bikeroom.js');
+const { newBikeId }=await import('../js/bike-spawn.js');
+const { MX, YZ }=await import('../js/motocross/spec.js');
 
 function street() {
   const cell={}, scene=new T.Scene(), parked=[];
   const world={
     city:{chunkIndex:new Map([['0,0',cell]])}, built:new Map([['0,0',{}]]),
-    heightAt:()=>221, surfaceY:()=>({y:221}), terrain:{ready:()=>true}, collide:()=>false
+    heightAt:()=>221, supportY:()=>221, surfaceY:()=>({y:221}), terrain:{ready:()=>true}, collide:()=>false
   };
   const vehicles={cars:new Set(),add(kind,x,z,heading,color=123,look=1){
     const c={kind,x,y:221,z,heading,color,look,mesh:new T.Group(),...envelope(kind)};
@@ -143,6 +146,58 @@ function client(uid='a',other='b') {
   s.events=events;
   return s;
 }
+
+test('picker has each requested model once, with real two-wheel previews and hub clearance',()=>{
+  assert.deepEqual(spawnKinds.slice(1,5),['golf4','picasso','bike',YZ.key]);
+  assert.equal(new Set(spawnKinds).size,spawnKinds.length);
+  for (const kind of ['bike',YZ.key]) {
+    const s=street(), p=at(s,kind), preview=makePreview(kind);
+    preview.show(p,true);
+    assert.equal(preview.group.children.filter(o=>o.isMesh).length,kind==='bike'?5:6);
+    const size=new T.Box3().setFromObject(preview.group).getSize(new T.Vector3());
+    assert.ok(size.x<1.2 && size.y>.7 && size.z<3.1);
+    preview.dispose();
+    s.world.supportY=(x,z)=>z<50 ? 218 : 221;
+    assert.ok(spawnBlock(s,p));
+  }
+});
+
+test('shared two-wheel spawns validate type, recover on disconnect and retire across peers',()=>{
+  for (const [kind,type] of [['bike',0],[YZ.key,MX]]) {
+    const a=client(), b=client('b','a');
+    const src=new BikeRoom(), dest=new BikeRoom();
+    src.share(a.changes);
+    dest.share(b.changes);
+    const id=newBikeId(kind), born=Date.now()-2000000;
+    const v={...at(a,kind),type,paint:YZ.paint,rev:1,id,pitch:0,crank:0,
+      spawnLife:{born,used:false,away:null}};
+    src.park(v);
+    const spawn=a.events.shift(), invalid=structuredClone(spawn);
+    invalid.row[4][2]=type===MX?0:MX;
+    b.changes.receive(invalid);
+    assert.ok(!dest.parked.has(id));
+    b.changes.receive(structuredClone(spawn));
+    assert.equal(dest.parked.get(id).type,type);
+    const r=b.net.remotes.get('a');
+    Object.assign(r,{uid:'a',h:0,y:221,state:src.packet({...v,rev:2,roll:0,steer:0,stand:0,cadence:0})});
+    dest.sync(b.net.remotes,null,'b');
+    assert.equal(dest.taken.get(id),r);
+    dest.expireSpawns(b.player,null,born+1800001);
+    assert.ok(dest.parked.get(id).spawnLife.used);
+    b.net.remotes.clear();
+    dest.sync(b.net.remotes,null,'b');
+    a.changes.receive(b.events.shift());
+    assert.equal(src.parked.get(id).rev,3);
+    assert.equal(src.parked.get(id).z,60);
+    b.player.pos.x+=1200;
+    dest.expireSpawns(b.player,null,born+1800002);
+    dest.expireSpawns(b.player,null,born+2100002);
+    a.changes.receive(b.events.shift());
+    assert.ok(!src.parked.has(id));
+    b.changes.receive(spawn);
+    assert.ok(!dest.parked.has(id));
+  }
+});
 
 test('multiplayer ages even streamed-out vehicles, across a rejoin and a drive by another player',()=>{
   const a=client(), b=client('b','a');

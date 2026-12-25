@@ -120,7 +120,7 @@ const axis = new THREE.Vector3(0,.21,.107).normalize();
 const pivot = new THREE.Vector3(0,.88,-.502);
 const hinge = new THREE.Vector3(0,.47,.12);
 
-function machine(scene) {
+export function makeMotoBody() {
   geometry ??= [chassis(),forks(false),forks(true),swingarm(),tyre(true),tyre(false)];
   material ??= new THREE.MeshStandardMaterial({vertexColors:true,side:THREE.DoubleSide,
     roughness:.49,metalness:.27,envMapIntensity:.7});
@@ -130,14 +130,19 @@ function machine(scene) {
     return mesh;
   });
   body.name=YZ.name;
-  scene.add(body);
   body.add(fork,arm);
   fork.add(slider);
   slider.add(front);
   arm.add(rear);
   front.position.set(0,YZ.wheelR,-YZ.frontF);
   rear.position.set(0,YZ.rearR,-YZ.rearF);
-  return {body,fork,slider,arm,front,rear,shade:contactShadow(scene)};
+  return {body,fork,slider,arm,front,rear};
+}
+
+function machine(scene) {
+  const parts=makeMotoBody();
+  scene.add(parts.body);
+  return {...parts,shade:contactShadow(scene)};
 }
 
 // Geometry shared across starts, parked bikes and network peers. Only the

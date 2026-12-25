@@ -8,6 +8,9 @@ import { makeRidePose } from './poses.js';
 import { makePedal } from './gait.js';
 import { MX, YZ, riderFit } from './motocross/spec.js';
 import { helmet } from './motocross/helmet.js';
+import { spawnedBike } from './bike-spawn.js';
+import { expired, newLife, validLife } from './world-repairs.js';
+import { nowMs } from './worldclock.js';
 
 export function poseBike(c, b) {
   if (b.rider !== c || b.riderType !== b.type) {
@@ -39,15 +42,26 @@ const round = x => Math.round(x * 1000) / 1000;
 const key = b => [b.id, b.rev, b.type, b.paint];
 function valid(a) {
   return Array.isArray(a) && a.length === 10 && typeof a[0] === 'string'
-    && a[0].length <= 50
-    && (a[2] === MX ? /^mx:[a-z-]+$/.test(a[0]) && a[3] === YZ.paint
-      : [0, 1, 2].includes(a[2]) && /^(start:[a-z-]+:[01]|rack:-?\d+:-?\d+)$/.test(a[0]))
+    && a[0].length <= 50 && Number.isInteger(a[2])
+    && (a[2] !== MX || a[3] === YZ.paint)
+    && (spawnedBike(a[0], a[2]) || (a[2] === MX ? /^mx:[a-z-]+$/.test(a[0])
+      : [0, 1, 2].includes(a[2]) && /^(start:[a-z-]+:[01]|rack:-?\d+:-?\d+)$/.test(a[0])))
     && Number.isSafeInteger(a[1]) && a[1] > 0 && a[1] < 1e9
     && Number.isInteger(a[3]) && a[3] >= 0 && a[3] <= 0xffffff
     && a.slice(4).every(v => Number.isFinite(v) && Math.abs(v) < 1e6);
 }
 
-const parkedPacket=o=>[...key(o),round(o.x),round(o.y),round(o.z),round(o.heading),round(o.crank),round(o.pitch)];
+function parkedPacket(o) {
+  const a=[...key(o),round(o.x),round(o.y),round(o.z),round(o.heading),round(o.crank),round(o.pitch)];
+  if (o.spawnLife) a.push(o.spawnLife);
+  return a;
+}
+
+function validPark(a) {
+  return Array.isArray(a) && (spawnedBike(a[0])
+    ? a.length===11 && validLife(a[10]) && valid(a.slice(0,10))
+    : valid(a));
+}
 
 export class BikeRoom {
   constructor() {
@@ -59,22 +73,42 @@ export class BikeRoom {
 
   share(changes) {
     this.changes=changes;
-    changes.register('bike',(id,a)=>valid(a) && a[0]===id,(_,a)=>this.receive(a));
+    changes.register('bike',(id,a)=>a.length ? a[0]===id && validPark(a) : spawnedBike(id),
+      (id,a)=>a.length ? this.receive(a) : this.parked.delete(id));
   }
 
   receive(a) {
-    if (!valid(a)) return;
-    const [id,rev,type,paint,x,y,z,heading,crank,pitch]=a;
-    if ((this.parked.get(id)?.rev??0)>=rev || this.parked.size>=4096) return;
+    if (!validPark(a)) return;
+    const [id,rev,type,paint,x,y,z,heading,crank,pitch,spawnLife]=a;
+    const previous=this.parked.get(id);
+    if (previous ? previous.rev>=rev : this.parked.size>=4096) return;
     this.parked.set(id,{id,rev,type,paint,x,y,z,heading,crank,pitch,
-      steer:0,roll:-.08,spin:0,scale:.9,lit:false});
+      steer:0,roll:-.08,spin:0,scale:.9,lit:false,spawnLife});
   }
 
   park(b) {
-    if (!this.own.includes(b.id)) this.own.push(b.id);
-    this.next = this.own.indexOf(b.id);
+    // Timed spawns travel only through the stamped ledger. An old periodic
+    // packet could otherwise resurrect a bike after its removal.
+    if (!b.spawnLife) {
+      if (!this.own.includes(b.id)) this.own.push(b.id);
+      this.next = this.own.indexOf(b.id);
+    }
     this.parked.set(b.id, b);
     this.changes?.put('bike',b.id,parkedPacket(b));
+  }
+
+  expireSpawns(player, active, now=nowMs()) {
+    for (const [id,b] of this.parked) {
+      const life=b.spawnLife;
+      if (!life) continue;
+      if (active?.id===id || this.taken.has(id)) {
+        life.used=true;
+        life.away=null;
+      } else if (expired(life,b,player,this.changes?.net.remotes,now)) {
+        this.parked.delete(id);
+        this.changes?.put('bike',id,[]);
+      }
+    }
   }
 
   packet(b) {
@@ -94,14 +128,18 @@ export class BikeRoom {
       if (peers.has(r.uid) || !r.mount) continue;
       const [,rev,type,paint,pitch,,,crank]=r.mount;
       const a=[id,rev+1,type,paint,r.x,r.y,r.z,r.h,crank,pitch];
-      if (valid(a)) { this.receive(a); this.changes.put('bike',id,a); }
+      if (spawnedBike(id)) {
+        const life=this.parked.get(id)?.spawnLife ?? newLife();
+        a.push({...life,used:true,away:null});
+      }
+      if (validPark(a)) { this.receive(a); this.changes.put('bike',id,a); }
     }
     this.taken.clear();
     if (!peers) return false;
     for (const r of peers.values()) {
       if (r.bikePacket === r.state) continue;
       r.bikePacket = r.state;
-      this.receive(r.state?.bikePark);
+      if (!spawnedBike(r.state?.bikePark?.[0])) this.receive(r.state?.bikePark);
       const m = r.state?.bike;
       r.mount = !r.state?.veh && valid(m) && m.slice(4, 7).every(v => Math.abs(v) < 1)
         && (m[2] === MX ? m[7] >= 0 && m[7] <= 1 && m[9] === 0 : Math.abs(m[7]) < 7)
@@ -127,9 +165,12 @@ export class BikeRoom {
     const [id, , type, paint, pitch, roll, steer, crank, stand, cadence] = m;
     const b = r.cycle ??= { spin: 0, crank, x: r.x, z: r.z };
     const ds = Math.hypot(b.x - r.x, b.z - r.z);
+    const decay = b.id === id ? Math.exp(-22 * dt) : 0;
     b.id = id; b.type = type; b.paint = paint;
     b.x = r.x; b.y = r.y; b.z = r.z; b.heading = r.h;
-    b.stand = stand; b.pitch = pitch; b.roll = roll; b.steer = steer;
+    b.stand = stand; b.pitch = pitch;
+    b.roll = roll + ((b.roll ?? roll) - roll) * decay;
+    b.steer = steer + ((b.steer ?? steer) - steer) * decay;
     const delta = crank - b.crank;
     if (type === MX) b.crank = crank;
     else b.crank += cadence * dt + Math.atan2(Math.sin(delta), Math.cos(delta)) * Math.min(1, dt * 9);

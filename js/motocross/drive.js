@@ -4,6 +4,7 @@ import { SnowContact, snowCover } from '../snow-contact.js';
 import { bikeSurface } from '../roadsurface.js';
 import { forestAt } from '../wildlife/habitat.js';
 import { clearance, struckByCar } from '../bikedrive.js';
+import { turnInput, steerBike, leanBike } from '../bike-steering.js';
 import { YZ } from './spec.js';
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -17,7 +18,7 @@ export function startMotor(b) {
     rpm: 1950, throttle: 0, cut: 0, wheelSlip: 0, slip: 0, drift: 0, crank: 0, rearSpin: b.spin,
     loose: 0, snow: 0, patch: new SnowContact(), rear: {}, front: {},
     air: false, height: b.floor, rise: 0, lift: 0, squat: 0, dive: 0, impact: 0,
-    spring: 0, springV: 0, slope: Math.atan(b.grade), roll: -.1,
+    spring: 0, springV: 0, slope: Math.atan(b.grade), roll: -.08,
   });
 }
 
@@ -124,13 +125,14 @@ export function driveMoto(b, dt, input, env) {
   const brake = b.stopping ? 1 : Math.max(slide ? .46 : 0, input.moveZ);
   const gas = b.stopping || input.moveZ > 0 ? 0 : Math.max(0, -input.moveZ);
   const lever = !slide && (keys.has('ShiftLeft') || keys.has('ShiftRight'));
-  const turn = b.stopping ? 0 : input.moveX;
+  const request = b.stopping ? 0 : input.moveX;
   b.impact = 0;
   struckByCar(b, env.world);
   if (b.struck || dt <= 0) return;
   contact(b, dt, env.world);
   const n = Math.ceil(Math.max(dt * 90, (b.v + 2) * dt / .23)), t = dt / n;
   for (let i = 0; i < n; i++) {
+    const turn = turnInput(b, request, t);
     b.throttle = ease(b.throttle, gas, gas ? 11 : 17, t);
     const drive = b.throttle * (b.cut ? .14 : 1);
     const force = drive * pull[b.gear] * (1 - sat(b.v / 35) ** 4);
@@ -154,9 +156,7 @@ export function driveMoto(b, dt, input, env) {
     // Lateral grip caps corner speed. The rear can sweep wide under power
     // or a locked rear brake. The travel direction catches up on release.
     const speed = b.v, wb = (YZ.frontF - YZ.rearF) * b.scale;
-    const limit = Math.min(.60, Math.atan(wb * (13.8 * b.gripF) / Math.max(1, speed * speed)));
-    b.steer = clamp(ease(b.steer, limit * turn, 11, t), -limit, limit);
-    const yaw = Math.tan(b.steer) * Math.max(speed, 2.4) / wb * (1 - 1.3 * b.lift)
+    const yaw = steerBike(b, wb, .60, 9.2 * b.gripF, 1.85) * (1 - 1.3 * b.lift)
       * (b.air ? .09 : lock ? 1.55 : 1);
     const slideAngle = (lock ? .63 : .05 + b.wheelSlip * .44 + b.snow * .16) * turn * sat(speed / 6);
     b.drift = ease(b.drift, slideAngle, b.air ? .4 : lock ? 7 : b.gripR * 9, t);
@@ -175,10 +175,10 @@ export function driveMoto(b, dt, input, env) {
     }
     b.x = x; b.z = z; b.heading = Math.atan2(Math.sin(h), Math.cos(h));
     spring(b, t, floor, gas, brake, lever ? 1 : 0);
-    b.roll = ease(b.roll, clamp(Math.atan(speed * yaw / 10), -.78, .78) - .105 * b.stand, 8, t);
     b.spin += ds / (YZ.wheelR * b.scale);
     if (!lock) b.rearSpin += ds * (1 + b.wheelSlip) / (YZ.rearR * b.scale);
     b.stand = ease(b.stand, speed < .6 && !b.air ? 1 : 0, 10, t);
+    leanBike(b, yaw, .44, t);
     b.crank = ease(b.crank, b.air ? 1 : sat(speed / 7) * (.18 + .71 * b.loose + .16 * b.snow), 9, t);
   }
   b.brake = brake;

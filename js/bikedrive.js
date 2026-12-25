@@ -5,6 +5,7 @@ import { MX, YZ } from './motocross/spec.js';
 import { bikeSurface } from './roadsurface.js';
 import { hullContains } from './carhull.js';
 import { sameLevel } from './levelsep.js';
+import { turnInput, steerBike, leanBike } from './bike-steering.js';
 
 const gears = [0.39, 0.54, 0.73, 0.93, 1.16, 1.42];
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -100,19 +101,19 @@ export function driveBike(b, dt, input, env) {
   const gravity = b.v || gas ? -9.81 * Math.sin(b.pitch) : 0;
   b.v = clamp(b.v + (drive + gravity - drag - brake * (loose ? 5.9 : 8.4)) * dt, 0, 21);
   const wb = (B.frontF - B.rearF) * b.scale;
-  // Limit lateral acceleration at speed. At rest the rider can shuffle
-  // around on the planted foot, e.g. after riding nose first up to a wall.
-  const limit = Math.min(0.52, Math.atan(wb * (loose ? 4.1 : 6.2) / Math.max(1, b.v * b.v)));
-  b.steer = clamp(ease(b.steer, steer * limit, 10, dt), -limit, limit);
-  const yawRate = Math.tan(b.steer) * Math.max(2.1, b.v) / wb;
-  const steps = Math.max(1, Math.ceil(b.v * dt / 0.2));
+  const steps = Math.max(1, Math.ceil(Math.max(dt * 90, b.v * dt / 0.2)));
+  const t = dt / steps;
   let moved = 0;
   struckByCar(b, env.world);
   for (let i = 0; i < steps; i++) {
-    const dh = yawRate * dt / steps, h = b.heading - dh;
-    const ds = b.v * dt / steps, dist = ds * Math.cos(b.pitch);
+    turnInput(b, steer, t);
+    const yawRate = steerBike(b, wb, .52, loose ? 3.6 : 5, 1.65);
+    const dh = yawRate * t, h = b.heading - dh;
+    const ds = b.v * t, dist = ds * Math.cos(b.pitch);
+    b.stand = ease(b.stand, b.v < .34 ? 1 : 0, 10, t);
+    leanBike(b, yawRate, .30, t);
     const x = b.x - Math.sin(h) * dist, z = b.z - Math.cos(h) * dist;
-    if (!dist && !dh) break;
+    if (!dist && !dh) continue;
     if (!clearance(env, b, x, z, h)) {
       b.hit = b.v;
       b.v = 0;
@@ -132,8 +133,6 @@ export function driveBike(b, dt, input, env) {
   b.pitch = ease(b.pitch, Math.atan(b.grade), 14, dt);
   b.y = ease(b.y, b.floor, 32, dt);
   b.spin += moved / (B.wheelR * b.scale);
-  b.stand = ease(b.stand, b.v < 0.34 ? 1 : 0, 10, dt);
-  b.roll = ease(b.roll, clamp(Math.atan(b.v * yawRate / 9.81), -0.52, 0.52) - 0.12 * b.stand, 8, dt);
   b.pedal = drive > 0.04 && b.v > 0;
   b.brake = brake;
   const prev = b.gear;

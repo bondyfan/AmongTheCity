@@ -3,9 +3,14 @@ import { CAR_KINDS, kindOf } from './vehicles.js';
 import { hullParts } from './carhull.js';
 import { footprintClear } from './parkspot.js';
 import { tilesReady } from './startplace.js';
-import { CHUNK } from './config.js';
+import { CHUNK, PLAYER_SCALE } from './config.js';
+import { bikeKinds, spawnBikeType } from './bike-spawn.js';
+import { clearance } from './bikedrive.js';
+import { MX } from './motocross/spec.js';
 
-export const spawnKinds = [...CAR_KINDS, 'roadster', 'heli', 'gripen'];
+// Keep the default car first and the small vehicles together in the picker.
+export const spawnKinds = [...new Set([CAR_KINDS[0], 'golf4', 'picasso', ...bikeKinds,
+  ...CAR_KINDS, 'roadster', 'heli', 'gripen'])];
 export const aircraft = k => k === 'heli' || k === 'gripen';
 
 export function envelope(kind) {
@@ -13,6 +18,8 @@ export function envelope(kind) {
   // boarding width only describes its fuselage.
   if (kind === 'heli') return { len: 10, wid: 7.8, tall: 2.8 };
   if (kind === 'gripen') return { len: 15, wid: 8.6, tall: 4.6 };
+  if (spawnBikeType(kind) === MX) return { len: 2.45, wid: 1.1, tall: 2 };
+  if (kind === 'bike') return { len: 2.1, wid: .95, tall: 2 };
   const k = kindOf(kind);
   // Physics dimensions omit mirrors and can be asymmetric about the origin.
   return { len: k.len + .32, wid: k.wid + .56, tall: k.len >= 7 ? 3.5 : 2.2 };
@@ -96,6 +103,8 @@ export function spawnBlock(ctx, p) {
         if (!world.built.has(i+','+j)) return loading;
   }
   if (occupied(p,ctx)) return 'Místo je obsazené';
+  const type=spawnBikeType(kind);
+  if (type!==null && !clearance(ctx,{type,y,scale:PLAYER_SCALE},x,z,h)) return obstacle;
   if (!footprintClear(world.city,x,z,h,len,wid,{lanes:false,rails:true,clearance:tall})) return obstacle;
   const c=Math.cos(h), s=Math.sin(h);
   for (const l of [-len/2,0,len/2]) for (const w of [-wid/2,0,wid/2]) {
@@ -109,7 +118,7 @@ export function spawnBlock(ctx, p) {
   // between probes, even for a bollard inside a long vehicle or under a wing.
   const nl=Math.ceil(len/1.5), nw=Math.ceil(wid/1.5);
   const radius=Math.hypot(len/nl,wid/nw)/2+.05;
-  const opts={aboveY:y+.1, yLo:y, yHi:y+tall, profile:aircraft(kind)?null:kindOf(kind)};
+  const opts={aboveY:y+.1, yLo:y, yHi:y+tall, profile:aircraft(kind)||bikeKinds.includes(kind)?null:kindOf(kind)};
   for (let i=0;i<nl;i++) for (let j=0;j<nw;j++) {
     const l=((i+.5)/nl-.5)*len, w=((j+.5)/nw-.5)*wid;
     const q={x:x+l*s+w*c, z:z+l*c-w*s};
