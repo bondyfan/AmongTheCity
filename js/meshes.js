@@ -53,10 +53,10 @@ import { bridgeDeckHeight, bridgeElevation, polygonArea, pointInPolygon, chunkKe
   junctionsIn, distPointToSegment, roadProfile, roadGradeY, junctionDeckY, junctionHull,
   clustersIn, clusterHull, clusterDeckY, streetOf,
   GRADE_CUT } from './geo.js';
-import { JUNCTIONS, CLUSTERS, railGradeY } from './geo.js';
+import { JUNCTIONS, CLUSTERS, railGradeY, streetMouth } from './geo.js';
 import { WIRE_H, TRAM_UP } from './trambody.js';
 import { pragueTramInto } from './tramtrack.js';
-import { KERB_H, KERB_W, FOOT_LIFT, vergeAt, vergeLift, inZone, bayAt, roadRank, cornerLift, cornerLevel } from './streets.js';
+import { KERB_H, KERB_W, PAVEMENT_BACK, FOOT_LIFT, vergeAt, vergeLift, inZone, bayAt, roadRank, cornerLift, cornerLevel } from './streets.js';
 import { groundFor, fallFor } from './terrain.js';
 import { runwayInto } from './runway.js';
 import { airPavement, beyondThreshold } from './airfield-paving.js';
@@ -113,7 +113,7 @@ import { dryGroundRects } from './water/banks.js';
 import { refineNearWeirs, weirSillsInto } from './weirs.js';
 import { quaySnap, quayGroundY, GRID_SNAP, stampShaped } from './quayedge.js';
 import { nearestSeg, roadSegs } from './roadsegments.js';
-import { roadCorr, railCorr, floorOf, vergeFaced, kerbedAt, vergeFacesInto, railShouldersInto, edgeNear, shapesGround, deckOf } from './batter.js';
+import { FILL_MARGIN, splitGreen, ROAD_BAND, roadCorr, railCorr, floorOf, vergeFaced, kerbedAt, vergeFacesInto, railShouldersInto, edgeNear, shapesGround, deckOf } from './batter.js';
 import { drawnGround } from './drawnground.js';
 import { footPullW, slabLevel } from './footslab.js';
 export { footPullW } from './footslab.js';
@@ -133,7 +133,7 @@ import { bridgeFenceSpans, bridgeParapet, roadsideLevel, wallRoads } from './mwr
 import { motorwayTallInto } from './mwtall.js';
 import { endsIndex } from './lanes.js';
 import { motorwayVerge, cutRects } from './mwground.js';
-import { capOffset, surfaceCell } from './roadlevels.js';
+import { capOffset, surfaceCell, streetEndY } from './roadlevels.js';
 
 // geometry dimensions (meters) — construction sizes, not art direction
 const CAP_SEGS = 8;                                  // endpoint disc fan
@@ -834,7 +834,25 @@ function walkAt(fr, d, out) {
 }
 
 // A round road end, following the grade at a banked junction.
-function capDisc(sink, x, y, z, r, cr, cg, cb, way, s, terrain) {
+function capDisc(sink, x, y, z, r, cr, cg, cb, way, s, terrain, city) {
+  const shapedEnd = s < .01 ? way._de0 != null || way._prof?.cap0
+    : s > way._len-.01 && (way._de1 != null || way._prof?.cap1);
+  if (way.d && terrain && shapedEnd) {
+    const centre = streetEndY(city,way,s,x,z,y,terrain);
+    const at = (k) => {
+      const angle = k/CAP_SEGS*Math.PI*2;
+      const u = x + Math.cos(angle)*r, v = z + Math.sin(angle)*r;
+      const h = y + capOffset(way,s,u,v,terrain);
+      return [u,streetEndY(city,way,s,u,v,h,terrain),v];
+    };
+    let a = at(0);
+    for (let k=1; k<=CAP_SEGS; k++) {
+      const b = at(k);
+      sink.tri(x,centre,z,...b,...a,cr,cg,cb);
+      a = b;
+    }
+    return;
+  }
   // A junction trims a bridge approach, moving its disc onto a hill.
   // Keep the lip on the very same longitudinal grade as the ribbon.
   if (terrain && way.d && !way.br && !way.rb && way._abut?.length
@@ -1528,7 +1546,7 @@ function kerbRun(sink, A, B, t, terrain, c, start, end) {
   // drawn follows clampUnderRoads: the terrain, capped by a bank rising at
   // 55 % from just under the deck edge.
   if (terrain) {
-    const BW = t === 2 ? 0.85 : 0.55;
+    const BW = t === 2 ? 0.85 : PAVEMENT_BACK;
     const a3x = a2x + A.nx * BW * la, a3z = a2z + A.nz * BW * la;
     const b3x = b2x + B.nx * BW * lb, b3z = b2z + B.nz * BW * lb;
     const ya3 = Math.min(Math.min(terrain.heightAt(a3x, a3z), A.y - 0.05 + 0.55 * (wa + BW)) + 0.035, ya2);
@@ -1790,7 +1808,7 @@ export function standingOn(cell, key, terrain, drawn = terrain) {
       // (the DRAWN ground, js/drawnground.js: in a cutting the grid is metres
       // over the pavement, and `best` below only ever goes up from here)
       const ground = drawn.heightAt(x, z);
-      let best = ground, footOwn = -Infinity, fcx = 0, fcz = 0, fbd = 0, onRoad = false;
+      let best = ground, footOwn = -Infinity, fcx = 0, fcz = 0, fbd = 0, onRoad = false, track = false;
       const shaped = stampShaped(terrain, x, z);
       for (const r of cell.roads) {
         if (r.br || !r.p || r.p.length < 2) continue;
@@ -1823,7 +1841,7 @@ export function standingOn(cell, key, terrain, drawn = terrain) {
           // (js/footslab.js: pulled toward the street it runs beside, asked at
           // the path's centreline), not the path's own profile.
           const fy = gy + LAYER_Y.footway;
-          if (fy > footOwn) { footOwn = fy; fcx = qx; fcz = qz; fbd = bd - half; }
+          if (fy > footOwn) { footOwn = fy; fcx = qx; fcz = qz; fbd = bd - half; track = r.t === 'track'; }
           continue;
         }
         const xo = bd - half - bayAt(r, bs, be), v = vergeAt(r, bs, be > 0 ? 1 : 0);
@@ -1836,7 +1854,7 @@ export function standingOn(cell, key, terrain, drawn = terrain) {
       // (the slab as it is drawn: a bench on a path at the foot of an
       // embankment stands on the path, not at the street's level over it)
       if (footOwn > -Infinity && !onRoad) {
-        const slab = slabLevel(cell, fcx, fcz, footOwn, terrain);
+        const slab = slabLevel(cell, fcx, fcz, footOwn, terrain, track);
         if (fbd <= FOOT_ON || slab - ground <= FOOT_STEP) best = Math.max(best, slab);
       }
       for (const o of pads) {
@@ -1844,7 +1862,10 @@ export function standingOn(cell, key, terrain, drawn = terrain) {
         if ((x - o.x) ** 2 + (z - o.z) ** 2 > ((o.padR ?? 6) + 7) ** 2) continue;
         // (the band as it is DRAWN, from the deck at its kerb line: js/streets.js)
         const lv = cornerLevel(o, x, z, terrain, o.members ? clusterDeckY : junctionDeckY);
-        if (lv === lv) best = Math.max(best, lv + LAYER_Y.road);
+        // A stand-alone sign query may only have the uncut height grid.
+        // On the corner the pavement replaces that raw soil.
+        if (lv === lv) best = drawn === terrain && best === ground
+          ? lv + LAYER_Y.road : Math.max(best, lv + LAYER_Y.road);
       }
       return best;
     },
@@ -2224,10 +2245,10 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
   // residential road is 5.5 m wide, so a segment can cross the carriageway with
   // its midpoint comfortably outside it. Five samples put the spacing at 2.5 m
   // against a 6 m band, which cannot be stepped over.
-  const crossesRoad = (ax, az, bx, bz) => {
+  const crossesRoad = (ax, az, bx, bz, reach) => {
     for (let k = 0; k <= 4; k++) {
       const t = k / 4;
-      if (onDeck(fcell, f, ax + (bx - ax) * t, az + (bz - az) * t, 0.3)) return true;
+      if (onDeck(fcell, f, ax + (bx - ax) * t, az + (bz - az) * t, reach)) return true;
     }
     return false;
   };
@@ -2303,7 +2324,7 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
           // …and no further off the footway's own level than a street beside
           // it can be (both sides of the difference are in the ribbon's space,
           // see below)
-          w = footPullW(w, gy2 + LAYER_Y.road + lift - (graded ? 0 : terrain.heightAt(X, Z)) - y, xo, band);
+          w = footPullW(w, gy2 + LAYER_Y.road + lift - (graded ? 0 : terrain.heightAt(X, Z)) - y, xo, band, f.t === 'track');
           // (a flight down to a Prague lower quay is built where the stamp put
           // it, not lifted toward the street over the wall: city._footPull)
           if (w > 0 && stampShaped(terrain, X, Z)) w = 0;
@@ -2369,6 +2390,7 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
   // eight samples, each boundary then bisected to a centimetre, and drawn as
   // the slab the whole piece would have been (deck, two edges, and a face
   // across the cut end, toward the road).
+  const radius = hw + (trail ? (trail.kind === 0 ? .32 : .61) : 0);
   const footPieces = (i) => {
     const ax = q[i][0], az = q[i][1], bx = q[i + 1][0], bz = q[i + 1][1];
     const [pax, paz] = per[i], [pbx, pbz] = per[i + 1];
@@ -2378,12 +2400,29 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
       for (let k = 0; k < 6; k++) { const m = (off + onT) / 2; if (on(m)) onT = m; else off = m; }
       return off;
     };
+    // A diagonal crossing or parallel sidewalk can overlap the lane even
+    // when the centreline is clear. Clip each side at both stations.
+    const cutAt = (t) => {
+      const x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+      const dx = (pax + (pbx - pax) * t) * radius, dz = (paz + (pbz - paz) * t) * radius;
+      const side = sign => {
+        if (!onDeck(fcell, f, x + sign*dx, z + sign*dz, .02)) return sign;
+        let lo = 0, hi = sign;
+        for (let k = 0; k < 6; k++) {
+          const mid = (lo + hi) / 2;
+          if (onDeck(fcell, f, x + mid*dx, z + mid*dz, .02)) hi = mid;
+          else lo = mid;
+        }
+        return lo;
+      };
+      const a = side(-1), b = side(1);
+      const shift = (a+b)/2, scale = (b-a)*hw/(2*radius);
+      return [x+dx*shift, z+dz*shift, dx*scale, dz*scale];
+    };
     const piece = (t0, t1) => {
       if ((t1 - t0) * sl < 0.08) return;
-      const x0 = ax + (bx - ax) * t0, z0 = az + (bz - az) * t0, x1 = ax + (bx - ax) * t1, z1 = az + (bz - az) * t1;
+      const [x0,z0,p0x,p0z] = cutAt(t0), [x1,z1,p1x,p1z] = cutAt(t1);
       const y0 = ys[i] + (ys[i + 1] - ys[i]) * t0, y1 = ys[i] + (ys[i + 1] - ys[i]) * t1;
-      const p0x = (pax + (pbx - pax) * t0) * hw, p0z = (paz + (pbz - paz) * t0) * hw;
-      const p1x = (pax + (pbx - pax) * t1) * hw, p1z = (paz + (pbz - paz) * t1) * hw;
       sink.at(surf);
       if (trail) {
         const cut = { q:[[x0,z0],[x1,z1]], per:[[p0x/hw,p0z/hw],[p1x/hw,p1z/hw]] };
@@ -2423,26 +2462,40 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
     const j = Math.min(i, q.length - 2);
     return (x - q[j][0]) * (q[j + 1][1] - q[j][1]) - (z - q[j][1]) * (q[j + 1][0] - q[j][0]) >= 0 ? 1 : 0;
   };
+  // Short or bent approaches overlap their pad even after trimming.
+  // Lower only their covered edges, leaving exposed shoulders unchanged.
+  const mouthY = (i, x, z, y) => {
+    const s = along[i]+s0;
+    const pad = streetMouth(f,s,x,z);
+    return pad ? Math.min(y, junctionDeckY(pad,x,z,terrain) + baseY - .02)
+      : streetEndY(city,f,s,x,z,y,terrain);
+  };
+  const joined = graded && (f._pad0 || f._pad1 || f._de0 != null || f._de1 != null);
   const kerbedSide = faced ? (i, x, z) => kerbedAt(f, along[i] + s0, sideAt(i, x, z)) : null;
   for (let i = 0; i < q.length - 1; i++) {
     const y0 = ys[i], y1 = ys[i + 1];
     const [pax, paz] = per[i], [pbx, pbz] = per[i + 1];
     const ax = q[i][0], az = q[i][1], bx = q[i + 1][0], bz = q[i + 1][1];
-    if (foot && crossesRoad(ax, az, bx, bz)) {
+    const raised = footUp && graded && !f.br && (footUp[i] || footUp[i + 1]);
+    if (foot && crossesRoad(ax, az, bx, bz, raised || trail ? radius + .02 : .3)) {
       // A LIFTED footway is a slab a hand over the ground, and dropping the
       // whole 4 m piece that touches a carriageway left the slab ending two
       // metres short of every crossing, with a step down into a hole and the
       // walker's feet on nothing. Only the part that is ON the asphalt goes.
-      if (trail || (footUp && graded && !f.br && (footUp[i] || footUp[i + 1]))) footPieces(i);
+      if (trail || raised) footPieces(i);
       continue;
     }
     if (trail) {
       trackSection(sink, trail, fr, i, ys, graded ? terrain : null, cr, cg, cb);
       continue;
     }
+    const left0 = joined ? mouthY(i,ax-pax*hw,az-paz*hw,y0) : y0;
+    const left1 = joined ? mouthY(i+1,bx-pbx*hw,bz-pbz*hw,y1) : y1;
+    const right0 = joined ? mouthY(i,ax+pax*hw,az+paz*hw,y0) : y0;
+    const right1 = joined ? mouthY(i+1,bx+pbx*hw,bz+pbz*hw,y1) : y1;
     sink.quad(
-      ax - pax * hw, y0, az - paz * hw, bx - pbx * hw, y1, bz - pbz * hw,
-      bx + pbx * hw, y1, bz + pbz * hw, ax + pax * hw, y0, az + paz * hw, cr, cg, cb);
+      ax - pax * hw, left0, az - paz * hw, bx - pbx * hw, left1, bz - pbz * hw,
+      bx + pbx * hw, right1, bz + pbz * hw, ax + pax * hw, right0, az + paz * hw, cr, cg, cb);
     if (street) streetQuad(sink, street, hw, fr, i);
     if (cleared && ln) {
       for (let j = ln.length - 11; j < ln.length; j += 2) ln[j] = -.5;
@@ -2512,10 +2565,11 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
         const X1 = bx + pbx * hw * e, Z1 = bz + pbz * hw * e;
         // the ribbon is fixed (absolute), so the kerb bottom samples the
         // ground itself — 5 cm into it, so a crease cannot open a slit
-        const g0 = Math.min(terrain.heightAt(X0, Z0) - 0.05, y0 - 0.02);
-        const g1 = Math.min(terrain.heightAt(X1, Z1) - 0.05, y1 - 0.02);
-        sink.quad(X0, y0, Z0, X1, y1, Z1, X1, g1, Z1, X0, g0, Z0, KERB_R, KERB_G, KERB_B);
-        sink.quad(X0, g0, Z0, X1, g1, Z1, X1, y1, Z1, X0, y0, Z0, KERB_R, KERB_G, KERB_B);
+        const top0 = e < 0 ? left0 : right0, top1 = e < 0 ? left1 : right1;
+        const g0 = Math.min(terrain.heightAt(X0, Z0) - 0.05, top0 - 0.02);
+        const g1 = Math.min(terrain.heightAt(X1, Z1) - 0.05, top1 - 0.02);
+        sink.quad(X0, top0, Z0, X1, top1, Z1, X1, g1, Z1, X0, g0, Z0, KERB_R, KERB_G, KERB_B);
+        sink.quad(X0, g0, Z0, X1, g1, Z1, X1, top1, Z1, X0, top0, Z0, KERB_R, KERB_G, KERB_B);
       }
       sink.at(surf);
     }
@@ -2577,11 +2631,12 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
   // (a footway that ENDS on a carriageway, as most mapped crossings do, at the
   // street's centreline: its round end is cut away with the rest of it there,
   // or a disc of paving lies in the middle of the road at pavement height)
-  const capOff = (i) => foot && !f.br && onDeck(fcell, f, q[i][0], q[i][1], 0.3);
+  const capOff = (i) => (i ? f._pad1 : f._pad0) ||
+    (foot && !f.br && onDeck(fcell, f, q[i][0], q[i][1], 0.3));
   const caps = cleared ? sink.ln.length : 0;
   for (const i of [0, q.length-1]) if (!capOff(i)) {
     const start = sink.mark();
-    capDisc(sink, q[i][0], ys[i], q[i][1], hw, cr, cg, cb, f, s0 + along[i], terrain);
+    capDisc(sink, q[i][0], ys[i], q[i][1], hw, cr, cg, cb, f, s0 + along[i], terrain, city);
     if (trail) trackCap(sink, start, trail, fr, i);
   }
   if (cleared) for (let j = caps + 1; j < sink.ln.length; j += 2) sink.ln[j] = -.5;
@@ -3017,12 +3072,19 @@ function padInto(sink, o, ring, deckOf, terrain, big, cell) {
     fan.push(ring[a][0], 0, ring[a][1], ring[b][0], 0, ring[b][1], ring[c][0], 0, ring[c][1]);
   }
   if (!fan.length) return;
-  const tp = tessTriangles(fan, fan.length / 9, 4);
+  // A long diagonal from a steep side street can bridge the transition
+  // at the kerb. Refine only pads where a mouth changes level appreciably.
+  const steep = o._through && terrain && o._legs.some(lg => {
+    const y = roadGradeY(lg.r, lg.s, terrain);
+    const end = roadGradeY(lg.r, lg.s + lg.dir * lg.m, terrain);
+    return y != null && end != null && Math.abs(end - y) > .3;
+  });
+  const tp = tessTriangles(fan, fan.length / 9, steep ? 1.5 : 4);
   // ---- the pad is the CONTINUATION of its arms, pointwise ------------------
   // One flat height was tried and looked like torn paper: the arms climb to
   // the node along their own levelled grades, so a pad at any single height
   // meets every one of them at a different step. What a junction's surface
-  // actually is: at every point, the deck of the NEAREST arm. That lives
+  // actually is: the through lanes and their connecting arms. That lives
   // in geo.junctionDeckY, because the physics has to stand on the same numbers
   // this is drawn from.
   const deckAt = (x, z) => (terrain ? deckOf(x, z) : 0) + lift;
@@ -6639,7 +6701,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
         g2.computeVertexNormals();
       }
       if (brook) orthoGround.geometry = carveBrook(orthoGround.geometry,orthoGround.position.x,
-        orthoGround.position.z,brook,mats.terrain,sink,water,!shell,(x,z)=>inWater(x,z,wet),mats.sparseBanks);
+        orthoGround.position.z,brook,mats.terrain,sink,water,!shell,(x,z)=>inWater(x,z,wet),mats.sparseBanks,ground);
       orthoGround.receiveShadow = true;
       group.add(orthoGround);
     } else {
@@ -6664,7 +6726,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
       // band it cuts is the road's shoulder, which the conform already
       // flattens at the coarser scale.
       if (g && corr.length) g = yield* clampUnderRoadsGen(g, corr, mats.terrain);
-      if (brook) g = carveBrook(g,0,0,brook,mats.terrain,sink,water,!shell,(x,z)=>inWater(x,z,wet),mats.sparseBanks);
+      if (brook) g = carveBrook(g,0,0,brook,mats.terrain,sink,water,!shell,(x,z)=>inWater(x,z,wet),mats.sparseBanks,ground);
       bed = g;
       if (g) flat.push(g);
     }
@@ -6817,8 +6879,11 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
     // painted on top of it.
     const drvFor = (fb) => {
       const seen = new Set(), out = [];
-      for (let cx2 = Math.floor(fb[0] / CHUNK); cx2 <= Math.floor(fb[2] / CHUNK); cx2++) {
-        for (let cz2 = Math.floor(fb[1] / CHUNK); cz2 <= Math.floor(fb[3] / CHUNK); cz2++) {
+      // Include the neighbouring centreline when only the kerb reaches
+      // this fill. A fill can span a road edge in a single triangle.
+      const margin = FILL_MARGIN;
+      for (let cx2 = Math.floor((fb[0]-margin) / CHUNK); cx2 <= Math.floor((fb[2]+margin) / CHUNK); cx2++) {
+        for (let cz2 = Math.floor((fb[1]-margin) / CHUNK); cz2 <= Math.floor((fb[3]+margin) / CHUNK); cz2++) {
           const c2 = city.chunkIndex.get(cx2 + ',' + cz2);
           if (!c2) continue;
           if (c2.brooks?.length) out.hasBrooks = true;
@@ -6827,8 +6892,11 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
             // lying over a cycleway buries it exactly like over a street
             if (!shapesGround(r) || !r.p || r.p.length < 2 || seen.has(r._id)) continue;
             seen.add(r._id);
-            out.push({ r, bb: bboxOfLine(r), hw: (r.w ?? 3) / 2 + 0.25,
-              lay: FOOT_CLASSES.has(r.t) ? LAYER_Y.footway : LAYER_Y.road });
+            // The same flat shoulder as the base terrain, without an
+            // embankment floor that could lift this overlay off that terrain.
+            const bb = bboxOfLine(r);
+            const hw = (r.w ?? 3) / 2 + (r.d || r.t === 'track' ? ROAD_BAND : .25);
+            out.push({ r, bb, hw, lay: FOOT_CLASSES.has(r.t) ? LAYER_Y.footway : LAYER_Y.road });
           }
           for (const r of c2.rails) {
             if (r.br || !r.p || r.p.length < 2) continue;
@@ -6842,27 +6910,36 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
       return out;
     };
     for (const [list, y, pick, kind, want] of polyKinds) for (const f of list) {
-      if (!want(f) || f._home !== key || f.o.length < 3) continue;
+      if (!want(f) || f.o.length < 3) continue;
+      const local = list === cell.green && splitGreen(f, bboxOfRing(f));
+      if (!local && f._home !== key) continue;
       yield;
+      // On a whole hillside even a fully spent tessellation budget can
+      // leave 50 m triangles straddling a cutting. Clip before subdividing.
+      const ring = local ? clipRingToRect(f.o, x0, z0, x1, z1) : f.o;
+      if (!ring) continue;
+      const holes = local ? f.i?.map(h => clipRingToRect(h, x0, z0, x1, z1)).filter(Boolean) : f.i;
       // A fill that touches a drivable corridor is tessellated FINER than the
       // corridor is wide. The clamp below works on vertices, and the default
       // 12 m tessellation let one triangle bridge a 6 m carriageway with all
       // three corners outside it — the median stayed high across the road and
       // the lane dashes ran over grass. 3.5 m guarantees a vertex lands inside
       // any corridor wider than it, which every drivable one is.
-      const fb = bboxOfRing(f);
-      const drv = drvFor(fb);
+      const fb = bboxOfRing(local ? {o:ring} : f);
+      // The local piece can use the ground's entire cutting, including
+      // the sloping bank. Stopping at the flat band leaves a vertical rim.
+      const drv = local ? corr : drvFor(fb);
       const nearRoad = drv.some(({ bb, hw }) =>
         !(fb[2] < bb[0] - hw || fb[0] > bb[2] + hw || fb[3] < bb[1] - hw || fb[1] > bb[3] + hw));
       const field = sportSurface(f);
       const fill = field ? shapePoly(f.o, f.i, .082, field[0], SURF[field[1]])
-        : shapePoly(f.o, f.i, y, pick(f), kind(f));
+        : shapePoly(ring, holes, y, pick(f), kind(f));
       const g = yield* clampUnderRoadsGen(
         quayDrape(quayRefine(terrainTess(fill, f._sport ? 2.5 : nearRoad ? 3.5 : undefined)),
           f._sport && field ? fieldGround(ground) : mats.terrain),
         drv, mats.terrain);
       if (g && field) mow(g, f);
-      if (g && !field && list === cell.green && drv.hasBrooks)
+      if (g && !field && list === cell.green && (local ? brook : drv.hasBrooks))
         trimBrookFill(g,(x,z)=>brookField(city.chunkIndex.get(chunkKey(x,z)),x,z));
       if (g) flat.push(g);
     }

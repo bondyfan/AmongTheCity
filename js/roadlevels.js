@@ -1,15 +1,46 @@
 // A way is indexed by the box of its centreline. Its asphalt can continue
 // several metres into the next cell, even when that cell has no ways at all.
 // Keep these lookups separate from the graph and mesh ownership lists.
-import { CHUNK } from './config.js';
+import { CHUNK, LAYER_Y } from './config.js';
 import { chunkKey, JUNCTIONS, bridgeDeckHeight, roadGradeY, junctionHull, clusterHull, junctionDeckY, clusterDeckY, pointInPolygon } from './geo.js';
 import { geomOf } from './corridorgeom.js';
 import { nearestSeg } from './roadsegments.js';
+import { localStreet } from './street-joins.js';
 import { motorTrack } from './forest-track.js';
 
 const empty = { roads: [], rails: [], paved: [] };
 const borders = new WeakMap();
 const margin = 16; // widest half carriageway plus a lay-by
+
+// A driveway can end over the side of another ribbon with no shared
+// node. Its round tip and the last corners then stand above the downhill
+// lane. Keep the end below that lane, easing back to its own level outside.
+// Read only the other centreline, never another fitted end.
+const endNear = {};
+export function streetEndY(city, r, s, x, z, y, terrain) {
+  if (r._de0 == null && r._de1 == null) return y;
+  const dist = Math.min(r._de0 != null ? s : Infinity, r._de1 != null ? r._len-s : Infinity);
+  if (dist >= 10 || !localStreet(r) || !city?.chunkIndex || !terrain) return y;
+  const cell = surfaceCell(city,x,z);
+  if (!cell) return y;
+  let low = y;
+  for (const o of cell.roads) {
+    if (o === r || !localStreet(o)) continue;
+    const half = o.w/2, reach = half + 3;
+    const b = bounds(o);
+    if (x < b[0]-reach || x > b[2]+reach || z < b[1]-reach || z > b[3]+reach) continue;
+    const at = nearestSeg(o,x,z,reach,endNear);
+    if (endNear.d >= reach || at < half || o._len-at < half) continue;
+    const outside = endNear.d - half;
+    const grade = roadGradeY(o,at,terrain);
+    if (grade == null) continue;
+    const delta = y - grade - LAYER_Y.road;
+    if (delta <= 0 || delta > 2) continue;
+    const t = Math.max(0, outside/3, (dist-6)/4, (delta-1.6)/.4);
+    low = Math.min(low, y - (delta+.025)*(1-t*t*(3-2*t)));
+  }
+  return low;
+}
 
 // Where a ramp joins a ring on a bridge, three round end caps meet.
 // Flat discs extend a shelf half a road width across the downhill side.
@@ -19,7 +50,8 @@ export function capOffset(r, s, x, z, terrain) {
   const split = s < .01 ? r._prof?.cap0 : s > r._len - .01 ? r._prof?.cap1 : null;
   if (split) {
     const end = s < .01 ? r.p[0] : r.p.at(-1);
-    return (x - end[0]) * split[0] + (z - end[1]) * split[1];
+    const along = (x - end[0]) * split[0] + (z - end[1]) * split[1];
+    return along > 0 ? along * split[2] : -along * split[3];
   }
   // A trimmed span no longer draws a full end disc. The landing owns the
   // area beyond the abutment. Use its grade there for feet and tyres too,

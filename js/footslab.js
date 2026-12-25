@@ -55,10 +55,13 @@ const PULL_SMEAR = 2, PULL_WALL = 3;         // …and the same right beside the
  * pulls toward less the footway's own, `xo` the metres past its kerb line,
  * `band` the width of the street's own band there (0: no kerb).
  */
-export function footPullW(w, dy, xo, band = 0) {
+export function footPullW(w, dy, xo, band = 0, track = false) {
   const a = dy < 0 ? -dy : dy;
-  if (a <= PULL_LEVEL) return w;
   const near = band + 0.3 > PULL_NEAR ? band + 0.3 : PULL_NEAR;
+  // The cut under a track follows its fitted grade. Do not pull the
+  // tread back under its own bed once it has left the pavement.
+  if (track && dy < 0 && xo > near) w *= Math.max(0, 1 - (xo-near)/PULL_FADE);
+  if (a <= PULL_LEVEL) return w;
   const kn = a <= PULL_SMEAR ? 1 : a >= PULL_WALL ? 0 : (PULL_WALL - a) / (PULL_WALL - PULL_SMEAR);
   if (xo <= near) return w * kn;
   const kf = a >= PULL_OFF ? 0 : (PULL_OFF - a) / (PULL_OFF - PULL_LEVEL);
@@ -83,7 +86,7 @@ const _near = { d: Infinity, e: 1 };
  * and capped by footPullW against `own`, the footway's own level there: a
  * street up on an embankment does not lift the path at the foot of it.
  */
-export function streetPull(cell, x, z, own, terrain, out) {
+export function streetPull(cell, x, z, own, terrain, out, track = false) {
   let upW = 0, upT = 0;
   // (a stair or ramp down to a Prague lower quay stands where its stamp
   // built it: pulled toward the street over the wall it floated 1.6 m over
@@ -105,11 +108,11 @@ export function streetPull(cell, x, z, own, terrain, out) {
     const v = vg ? vergeAt(r, bs, be > 0 ? 1 : 0) : null;
     if (v && v.u) {
       const t = gy + LAYER_Y.road + vergeLift(v.w, v.drop, xo) + FOOT_LIFT;
-      const w = footPullW(xo <= 6 ? 1 : xo >= 10 ? 0 : 1 - (xo - 6) / 4, t - own, xo, v.w);
+      const w = footPullW(xo <= 6 ? 1 : xo >= 10 ? 0 : 1 - (xo - 6) / 4, t - own, xo, v.w, track);
       if (w > upW) { upW = w; upT = t; }
     } else {
       const t = gy + LAYER_Y.road - 0.04;
-      const w = footPullW(xo + bay <= 0 ? 1 : 1 - (xo + bay) / 3.5, t - own, xo + bay);
+      const w = footPullW(xo + bay <= 0 ? 1 : 1 - (xo + bay) / 3.5, t - own, xo + bay, 0, track);
       if (w > upW) { upW = w; upT = t; }
     }
   }
@@ -119,7 +122,7 @@ export function streetPull(cell, x, z, own, terrain, out) {
 
 const _sp = { w: 0, t: 0 };
 /** The level a footway's slab is drawn at where its centreline passes (x, z) and its own level is `own`. */
-export function slabLevel(cell, x, z, own, terrain) {
-  streetPull(cell, x, z, own, terrain, _sp);
+export function slabLevel(cell, x, z, own, terrain, track = false) {
+  streetPull(cell, x, z, own, terrain, _sp, track);
   return own + (_sp.t - own) * _sp.w;
 }

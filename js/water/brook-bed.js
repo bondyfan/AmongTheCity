@@ -6,7 +6,7 @@ import { dressBanks } from './brook-bank.js';
 // Split only the ground reached by the stream. Subdivision of a shared edge
 // depends on its two endpoints alone. Each patch of land is
 // replaced once, even at a fork, with no overlapping polygon holes or caps.
-export function carveBrook(g,ox,oz,field,terrain,sink,water,detail,wet,sparse) {
+export function carveBrook(g,ox,oz,field,terrain,sink,water,detail,wet,sparse,ground=terrain) {
   if(!field || !g)return g;
   const {position,uv,color,surf}=g.attributes;
   const ids=g.index?.array;
@@ -49,7 +49,9 @@ export function carveBrook(g,ox,oz,field,terrain,sink,water,detail,wet,sparse) {
     const x=(a.x+b.x)*.5,z=(a.z+b.z)*.5;
     const old=cache.get(x)?.get(z);
     if(old)return old;
-    const y=terrain?.heightAt(x+ox,z+oz)??0;
+    // New dry vertices must respect the same road cut as the original
+    // triangle. The water level in section() still uses the survey.
+    const y=ground?.heightAt(x+ox,z+oz)??0;
     return vertex(x,z,y,(a.u+b.u)*.5,(a.v+b.v)*.5);
   }
   function dry(a){

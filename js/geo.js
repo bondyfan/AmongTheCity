@@ -46,6 +46,7 @@ import { onQuay } from './quayedge.js';
 import { applyDip, underCap } from './dipchain.js';
 import { corridorLevel, sameCorridor, inScope as corridorScope, outranks, surveyOf } from './corridorlevel.js';
 import { fitSlip, fitBankedEntry } from './slipgrade.js';
+import { fitTrackEnds, joinStreetEnds, localStreet, noteTrackEnd, throughSegment } from './street-joins.js';
 import { streetSurvey } from './street-survey.js';
 import { portalLevel } from './railportal.js';
 import { fairLink, applyPins } from './corridorfit.js';
@@ -525,6 +526,7 @@ function profileOf(way, terrain) {
   if (c && c.terrain === terrain
     && (c.ready || (c.loads === (terrain._loads ?? 0) && corridorFresh(c)))) return c;
   let prof = levelWay(way, terrain, way._pins ?? null);
+  if (!way.d && way.t === 'track') prof = fitTrackEnds(way, prof, terrain, roadGradeY, nearestOn);
   prof = miniRingGrade(way,prof,terrain,surveyOf);
   if (way.t === 'taxiway' || way.t === 'taxilane') prof = taxiProfile(way, prof, terrain, roadGradeY);
   if (way.t === 'motorway_link') prof = fitSlip(way, prof, terrain, _streets, roadProfile);
@@ -828,11 +830,11 @@ function levelWayBase(way, terrain, pinList) {
 // Two nearly straight halves of one street share the same end disc. A
 // horizontal disc projects half a carriageway over the descending ribbon.
 // Take the grade across the two finished ribbons, without following a
-// chain of further splits. Only two numbers travel to the mesh worker.
+// chain of further splits. Send the axis and both slopes to the mesh worker.
 function splitGrade(node, terrain) {
   const [a, b] = node.arms;
   if (!a.end || !b.end || a.r === b.r || a.r.t !== b.r.t || node._xing || node._bank ||
-      node.arms.some(({ r }) => r.br || r.l || r.rb || r._abut || r._dipChain || r._portal ||
+      node.arms.some(({ r, s }) => r.br || r.l || r.rb || r._abut?.some(at => Math.abs(at-s) < r.w) || r._dipChain || r._portal ||
         corridorScope(r) || !(r.w > 0 && r._len >= r.w))) return null;
   const axis = ({ r, i }) => {
     const [x,z] = i ? r.p.at(-2) : r.p[1];
@@ -846,8 +848,14 @@ function splitGrade(node, terrain) {
   if (!pa?.ready || !pb?.ready) return null;
   const ya = sampleProfile(pa, a.s + (a.i ? -d : d));
   const yb = sampleProfile(pb, b.s + (b.i ? -d : d));
-  const m = (ya - yb) / (2 * d * Math.hypot(ax-bx, az-bz));
-  return Math.abs(m) > .001 && Math.abs(m) < .15 ? [(ax-bx)*m, (az-bz)*m] : null;
+  // Meet both ends of a crest. One average slope leaves the disc
+  // projecting above both ribbons when the grade changes at the join.
+  const ma = (ya - sampleProfile(pa,a.s)) / d;
+  const mb = (yb - sampleProfile(pb,b.s)) / d;
+  const slope = Math.max(Math.abs(ma),Math.abs(mb));
+  if (slope < .001 || slope > .3) return null;
+  const len = Math.hypot(ax-bx, az-bz);
+  return [(ax-bx)/len, (az-bz)/len, ma, mb];
 }
 
 /**
@@ -1541,9 +1549,9 @@ function segDist(a1x, a1z, a2x, a2z, b1x, b1z, b2x, b2z) {
   return { d: best, x: bx, z: bz };
 }
 
-function* linkOverlaps(roads, at) {
+function* overlapGrid(roads) {
   const usable = roads.filter((r) => r.d && !r.br && r.p?.length > 1 && r.w > 0);
-  if (usable.length < 2) return;
+  if (usable.length < 2) return new Map();
   for (const r of usable) r._len ??= polylineLength(r.p);
   // bucket SEGMENTS, not whole ways: an overlap at a crossing is only a few
   // metres long, and sampling a way at intervals walks past almost all of them
@@ -1557,7 +1565,7 @@ function* linkOverlaps(roads, at) {
     for (let i = 0; i < r.p.length - 1; i++) {
       const [ax, az] = r.p[i], [bx, bz] = r.p[i + 1];
       const L = Math.hypot(bx - ax, bz - az) || 1e-9;
-      const seg = { r, ax, az, bx, bz, run, L };
+      const seg = { r, i, ax, az, bx, bz, run, L };
       const x0 = Math.floor(Math.min(ax, bx) / OVL_G), x1 = Math.floor(Math.max(ax, bx) / OVL_G);
       const z0 = Math.floor(Math.min(az, bz) / OVL_G), z1 = Math.floor(Math.max(az, bz) / OVL_G);
       for (let gx = x0; gx <= x1; gx++) for (let gz = z0; gz <= z1; gz++) {
@@ -1569,7 +1577,10 @@ function* linkOverlaps(roads, at) {
       run += L;
     }
   }
-  yield;
+  return grid;
+}
+
+function* linkOverlaps(grid) {
   const made = new Set();
   let step = 0;
   for (const segs of grid.values()) {
@@ -1638,6 +1649,7 @@ function* indexJunctionsSteps(roads) {
       e.arms.push({ r, i, end: i === 0 || i === r.p.length - 1 });
     }
   }
+  const grid = yield* overlapGrid(roads);
   // ---- where a bridge actually MEETS the road ----
   // A bridge deck has to arrive at the height of the road that continues, and
   // its own tagged endpoint is the wrong place to ask: OSM routinely ends a
@@ -1653,6 +1665,7 @@ function* indexJunctionsSteps(roads) {
   // away from the water. bridgeDeckHeight samples the terrain there.
   for (const e of at.values()) {
     if ((++step & 255) === 0) yield;
+    throughSegment(e, grid, OVL_G);
     for (const a of e.arms) {
       if (!a.r.br || !a.end) continue;
       const road = e.arms.find((o) => o.r !== a.r && !o.r.br && o.r.p.length > 1);
@@ -1692,6 +1705,7 @@ function* indexJunctionsSteps(roads) {
         const q = a.r.p;
         let at = 0;
         for (let i = 0; i < a.i; i++) at += Math.hypot(q[i + 1][0] - q[i][0], q[i + 1][1] - q[i][1]);
+        at += a.offset ?? 0;
         a.s = at;                       // junctionY reads every arm at its own node
         (a.r._pins ??= []).push({ s: at, node: e });
       }
@@ -1733,8 +1747,14 @@ function* indexJunctionsSteps(roads) {
     // rather than a scan of every junction in the world.
     cand.push(chunkKey(e.x, e.z), e);
   }
+  for (const r of roads) {
+    if ((++step & 255) === 0) yield;
+    if (r.d || r.t !== 'track' || !(r.p?.length > 1)) continue;
+    noteTrackEnd(r, 0, at.get(J_KEY(...r.p[0])));
+    noteTrackEnd(r, 1, at.get(J_KEY(...r.p.at(-1))));
+  }
   // …and finally the overlaps that never got a node of their own.
-  yield* linkOverlaps(roads, at);
+  yield* linkOverlaps(grid);
   yield;
   return () => landJunctions(roads, cand, fresh);
 }
@@ -1926,7 +1946,7 @@ function legsOf(node) {
     let s = a.s;
     if (s === undefined) { s = 0; for (let i = 0; i < a.i; i++) s += Math.hypot(p[i + 1][0] - p[i][0], p[i + 1][1] - p[i][1]); }
     for (const dir of a.end ? [a.i === 0 ? 1 : -1] : [1, -1]) {
-      const [ux, uz] = legDir(p, a.i, dir);
+      const [ux, uz] = legDir(p, a.offset && dir < 0 ? a.i + 1 : a.i, dir);
       legs.push({ nx: node.x, nz: node.z, ux, uz, hw: (a.r.w ?? 3) / 2, pad: node.pad,
         avail: dir > 0 ? len - s : s, r: a.r, s, dir, m: node.pad });
     }
@@ -1985,6 +2005,28 @@ function shapeJunction(node) {
     node._hullRing = pts.length >= 3 ? convexHull(pts) : null;
     node._edge = [];
     for (const lg of legs) lg.m = node.pad;
+  }
+  // A through street already owns the full width of its lanes. Let the
+  // pad take the side street right up to its mouth, without a second
+  // horizontal end disc projecting downhill across the through lanes.
+  const through = node.arms.filter(a => !a.end);
+  node._local = !node._ring && node.arms.every(a => localStreet(a.r));
+  if (through.length === 1 && node._hullRing && node._local) {
+    node._through = through[0].r;
+    for (const lg of legs) {
+      const r = lg.r;
+      if (r === node._through && lg.s === through[0].s) continue;
+      const start = lg.dir > 0;
+      const key = start ? '_j0' : '_j1';
+      if (!r[key]) continue;
+      const end = start ? 0 : r.p.length-1;
+      const q = r.p[end + lg.dir];
+      const straight = Math.hypot(q[0]-node.x,q[1]-node.z);
+      if (straight >= lg.m) r[key] = Math.max(r[key], Math.min(lg.m-.15, r._len * J_MAX_TRIM));
+      // On a short or bent arm a strip can remain inside the pad.
+      // Keep the reach so its vertices and wheel contact use the pad too.
+      r[start ? '_pad0' : '_pad1'] = node.padR + lg.hw;
+    }
   }
   zonesFrom(legs);
 }
@@ -2318,25 +2360,46 @@ function convexHull(pts) {
   return ring.length >= 3 ? ring : null;
 }
 
-export function junctionDeckY(node, x, z, terrain) {
+// The mesh worker gets the pad buckets but not each way's pin list.
+// Limit the search to side arms close enough to their own junction.
+export function streetMouth(r, s, x, z) {
+  if (!r._pad0 && !r._pad1) return null;
+  const start = s <= r._pad0 && (!(r._len - s <= r._pad1) || s < r._len/2);
+  if (!start && !(r._len - s <= r._pad1)) return null;
+  const end = start ? r.p[0] : r.p.at(-1);
+  const list = JUNCTIONS.get(chunkKey(end[0], end[1]));
+  if (list) for (const n of list) {
+    if (!n._through || n.x !== end[0] || n.z !== end[1]) continue;
+    if (pointInPolygon(x, z, n._hullRing)) return n;
+  }
+  return null;
+}
+
+export function junctionDeckY(node, x, z, terrain, follow = true) {
   if (!terrain) return 0;
   let segs = node._deckSegs;
   if (!segs) {
     segs = node._deckSegs = [];
+    // The untrimmed road is still drawn through a T junction. Its lane
+    // takes its grade from the centreline, never the hillside at the kerb.
     for (const a of node.arms) {
       const p = a.r.p;
       if (!p || p.length < 2 || a.s === undefined) continue;
       const len = (k) => Math.hypot(p[k + 1][0] - p[k][0], p[k + 1][1] - p[k][1]);
-      const k0 = Math.max(0, a.i - 2), k1 = Math.min(p.length - 2, a.i + 1);
-      for (let k = k0; k <= k1; k++) {
-        let s0 = a.s;
-        if (k >= a.i) { for (let m = a.i; m < k; m++) s0 += len(m); }
-        else { for (let m = k; m < a.i; m++) s0 -= len(m); }
-        segs.push({ r: a.r, s0, ax: p[k][0], az: p[k][1], bx: p[k + 1][0], bz: p[k + 1][1] });
+      // A long mouth can span many short survey segments. A projection
+      // clamped at the second vertex makes a flat shelf over the rest.
+      const reach = node._local ? node.padR : 0;
+      let first = Math.max(0, a.i), s0 = a.s - (a.offset ?? 0);
+      while (first > 0 && (first > a.i-2 || a.s-s0 < reach)) s0 -= len(--first);
+      for (let k = first; k < p.length-1 && (k <= a.i+1 || s0-a.s < reach); k++) {
+        segs.push({ r: a.r, spine: !a.end && a.r === node._through, s0,
+          ax: p[k][0], az: p[k][1], bx: p[k + 1][0], bz: p[k + 1][1] });
+        s0 += len(k);
       }
     }
   }
-  let best = Infinity, gy = null, onCrossing = false;
+  let best = Infinity, gy = null, onCrossing = false, sideWidth = 0;
+  let lane = null, laneD2 = Infinity, laneS = 0;
   for (const g of segs) {
     const dx = g.bx - g.ax, dz = g.bz - g.az;
     const L2 = dx * dx + dz * dz || 1e-9;
@@ -2344,8 +2407,16 @@ export function junctionDeckY(node, x, z, terrain) {
     if (t < 0) t = 0; else if (t > 1) t = 1;
     const px = g.ax + dx * t, pz = g.az + dz * t;
     const d2 = (x - px) ** 2 + (z - pz) ** 2;
+    if (g.spine) {
+      if (d2 >= laneD2) continue;
+      lane = g.r;
+      laneD2 = d2;
+      laneS = g.s0 + Math.hypot(px - g.ax, pz - g.az);
+      continue;
+    }
     if (d2 < best) {
       best = d2;
+      sideWidth = g.r.w / 2;
       const s2 = Math.max(0, g.s0 + Math.hypot(px - g.ax, pz - g.az));
       gy = g.r.br ? bridgeDeckHeight(g.r, s2, terrain) : roadGradeY(g.r, s2, terrain);
       onCrossing = g.r._prof?.crossingStations?.some(s => Math.abs(s - s2) < 3.5);
@@ -2355,6 +2426,36 @@ export function junctionDeckY(node, x, z, terrain) {
   // surveyed embankment is higher. The visible pad and its wheel surface
   // both call this function, including in a mesh worker.
   if (onCrossing && gy != null) return gy;
+  if (lane) {
+    // A long fork can reach a second T on its side arm. Where both
+    // polygons exist they must use the same deck. Follow at most one
+    // neighbour, including on ways that loop back to their own junction.
+    const parent = follow && streetMouth(lane,laneS,x,z);
+    if (parent && parent !== node && parent._through !== lane)
+      return junctionDeckY(parent,x,z,terrain,false);
+    const y = roadGradeY(lane, laneS, terrain);
+    if (y != null) {
+      // Stay on the through grade across both lanes. In the rounded
+      // corner ease toward the side arm without switching at the bisector.
+      const across = Math.sqrt(laneD2) - lane.w/2;
+      if (gy == null || across <= 0) return y;
+      const outside = Math.max(0, Math.sqrt(best) - sideWidth);
+      const run = Math.min(2 + Math.max(0, node.padR-10)*.35, Math.max(2, Math.abs(gy-y)*3));
+      const t = Math.min(1, across / (run + outside));
+      return y + (gy - y) * t*t*(3 - 2*t);
+    }
+  }
+  // Ground under a levelled street is already cut to its profile.
+  // Sampling the uphill bank again here would lift a second road above it.
+  if (node._local && gy != null && node._hullRing) {
+    const ring = node._hullRing;
+    if (pointInPolygon(x,z,ring)) return gy;
+    // The ray test is half-open. Include the kerb line itself, but
+    // preserve the bank outside the polygon.
+    for (let i=0, j=ring.length-1; i<ring.length; j=i++) {
+      if (distPointToSegment(x,z,ring[j][0],ring[j][1],ring[i][0],ring[i][1]) < .02) return gy;
+    }
+  }
   // the terrain guard, sampling a small neighbourhood like the road cut does
   let hi = terrain.heightAt(x, z);
   for (const [ox, oz] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) {
@@ -2893,6 +2994,7 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   if (landJ) yield* landJ();
   // Neighbours may have arrived while a retained tile was absent from the
   // spatial index. Reconcile both arrival orders; existing pairs are deduplicated.
+  const changedHomes = yield* joinStreetEnds(city, roads);
   yield* indexTileCrossings(city, roads, rails, stage.keys());
   appendAll(city.buildings, buildings);
   appendAll(city.trees, trees);
@@ -2922,7 +3024,7 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   // (not filed in the index, so not a kind evictDeep visits: what the graphs
   // built from this tile's lights is released with them, see RELEASE_GRAPHS)
   Object.defineProperty(res, 'signals', { value: kept ? (kept.signals ?? []) : signals, enumerable: false });
-  return { roads: kept ? [] : roads, signals, heavy, res };
+  return { roads: kept ? [] : roads, signals, heavy, res, changedHomes };
 }
 
 const _resolved = Promise.resolve(); // ensureTiles' no-work answer, allocated once
@@ -3126,7 +3228,7 @@ export async function loadCity(url) {
       const touched = new Set();
       const kept = back === 0 ? t.kept : null;
       const poisIn = back === 0 && !!t.poisIn;     // a released tile's pois never left (RELEASE_DATA)
-      const { roads, signals, heavy, res: filed } = await drainSliced(city,
+      const { roads, signals, heavy, res: filed, changedHomes } = await drainSliced(city,
         indexPayloadSteps(city, payload, touched, t.slot, back === 3, kept, poisIn));
       // A LOADED TILE OWNS ITS CELLS. A chunk with no cell is "outside the
       // mapped city" and is not meshed at all (meshes.buildChunkMeshesGen), so
@@ -3162,7 +3264,7 @@ export async function loadCity(url) {
       const again = kept && t.released;
       t.released = false;
       const ev = { roads: again ? kept.roads : roads, signals: again ? kept.signals ?? [] : signals,
-        pois: back === 3 || kept || poisIn ? [] : payload.pois ?? [], tx: t.tx, tz: t.tz, cells: touched, again,
+        pois: back === 3 || kept || poisIn ? [] : payload.pois ?? [], tx: t.tx, tz: t.tz, cells: touched, changedHomes, again,
         ids: [t.slot * IDS_PER_TILE, (t.slot + 1) * IDS_PER_TILE] };
       // In play every listener gets a frame of its own (the traffic graph,
       // the route planner, the walkers and the cycle net each cost tens of

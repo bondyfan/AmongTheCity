@@ -13,14 +13,14 @@ import { region } from './regions.js';
 
 import * as THREE from 'three';
 import { CHUNK, VIEW_CHUNKS, CHUNKS_PER_FRAME, LAYER_Y, MISSILE } from './config.js';
-import { bounds as lineBB, surfaceCell, capOffset } from './roadlevels.js';
+import { bounds as lineBB, surfaceCell, capOffset, streetEndY } from './roadlevels.js';
 import { inBand, LEVEL_GAP } from './levelsep.js';
 import { hullPushOut, hullReach } from './carhull.js';
 import { chunkKey, pointInPolygon, distPointToSegment, bridgeDeckHeight,
   roadGradeY, roadProfile, junctionsIn, junctionDeckY, junctionHull,
-  clustersIn, clusterHull, clusterDeckY, streetOf } from './geo.js';
+  clustersIn, clusterHull, clusterDeckY, streetOf, streetMouth } from './geo.js';
 import { holdVerges } from './geo.js';
-import { vergeAt, vergeLift, inZone, bayAt, cornerLevel, FOOT_LIFT, BAY_W } from './streets.js';
+import { vergeAt, vergeLift, PAVEMENT_BACK, inZone, bayAt, cornerLevel, FOOT_LIFT, BAY_W } from './streets.js';
 import { makeMaterials, buildChunkMeshes, buildChunkMeshesGen, buildBuildingsMesh, rebase, chunkBase } from './meshes.js';
 import { streetPull } from './footslab.js';
 import { railGradeY } from './geo.js';
@@ -32,6 +32,7 @@ import { TreeSolids, crownFold } from './treesolid.js';
 import { treeRoads, trimRoadBatch } from './tree-roads.js';
 import { motorTrack, trackFinish, trackRelief } from './forest-track.js';
 import { trackHeight, looseFraction } from './forest-track-contact.js';
+import { pointOn } from './corridorgeom.js';
 import { sportCollision } from './sports/solid.js';
 import { MAX_POOL_STEP, poolLevel } from './pools/level.js';
 import { nearPool } from './pools/catalog.js';
@@ -117,6 +118,22 @@ const _noEnt = [];
 // The nearest segment of way r to (x, z) within `reach`: returns its arclength
 // s there and leaves the distance and the side in _near.
 const _near = { d: Infinity, e: 1 };
+
+// The extra 35 cm of support outside a street and a cut-back dirt track
+// must not win over actual asphalt at the same level.
+function onOtherStreet(cell, r, x, z) {
+  if (r.br || r.l || r.tunnel || r._dipChain) return false;
+  for (const other of cell.roads) {
+    if (other === r || !other.d || other.br || other.l || other.tunnel || other._dipChain) continue;
+    const half = other.w/2;
+    const bb = lineBB(other);
+    if (x < bb[0]-half || x > bb[2]+half || z < bb[1]-half || z > bb[3]+half) continue;
+    nearestSeg(other, x, z, half, _near);
+    if (_near.d < half) return true;
+  }
+  return false;
+}
+
 // Another pass of the same way under or over (x, z): a segment whose
 // UNCLAMPED projection lies within the half width, further along the way than
 // a carriageway's width from the nearest one (a slip looping over itself).
@@ -130,6 +147,7 @@ function otherPasses(r, x, z, bs, half, terrain, ground) {
     if (t <= 0 || t >= 1) continue;
     const s = segs[i + 5] + L * t, ex = px - dx * t, ez = pz - dz * t;
     if (Math.abs(s - bs) > 2 * half + 2 && ex * ex + ez * ez < half * half) {
+      if (streetMouth(r, s, x, z)) continue;
       const gy = r.br ? bridgeDeckHeight(r, s, terrain) : (roadGradeY(r, s, terrain) ?? ground);
       levels.add(!r.d && motorTrack(r) ? gy + LAYER_Y.footway : gy + LAYER_Y.road);
     }
@@ -670,6 +688,7 @@ export class CityWorld {
     this._initHits();
     city.onTileLoaded?.((t) => {
       this._requeueCells(t.cells);
+      if (t.changedHomes) this._requeueCells(t.changedHomes);
       this._recheckTreeBorders(t.cells, t.roads?.length > 0);
       this._tileIn(t, true); this._flushHits();
       // the waterway buckets were built from whatever tiles existed at the
@@ -1937,13 +1956,16 @@ export class CityWorld {
       const bs = nearestSeg(r, x, z, reach, _near);
       const bd = _near.d, be = _near.e;
       if (bd < reach) {
+        if (streetMouth(r, bs, x, z)) continue;
         const bay = r._bays ? bayAt(r, bs, be) : 0;
         if (bd < half + bay) {
+          if ((trail || bd > r.w/2 + bay) && onOtherStreet(cell,r,x,z)) continue;
           // Follow the same vertical profile as the rendered carriageway.
           const looseDeck = r.d && !vg && trackFinish(r, r.w*.5);
           let y = trail ? trackHeight(r, bs, bd, ground, this.terrain, cell)
             : (r.br ? bridgeDeckHeight(r, bs, this.terrain) : roadGradeY(r, bs, this.terrain) ?? ground)
               + LAYER_Y.road + capOffset(r, bs, x, z, this.terrain);
+          if (r.d) y = streetEndY(this.city, r, bs, x, z, y, this.terrain);
           if (looseDeck) y += trackRelief(looseDeck.half,looseDeck.gauge,looseDeck.kind,bd);
           // A tile can re-fit the span already under the wheels. Only
           // follow the same span at a nearby station (ways can loop).
@@ -1969,9 +1991,12 @@ export class CityWorld {
       if (vg && bd < reach && !inZone(r, bs)) {
         const xo = bd - r.w / 2 - (r._bays ? bayAt(r, bs, be) : 0);
         const v = vergeAt(r, bs, be > 0 ? 1 : 0);
-        if (xo > 0 && v.w > 0.05 && xo <= v.w) {
+        if (xo > 0 && v.w > 0.05 && xo <= v.w + (v.t === 1 ? PAVEMENT_BACK : 0)) {
           const gy = roadGradeY(r, bs, this.terrain);
-          if (gy !== null && gy !== undefined) levels.add(gy + LAYER_Y.road + vergeLift(v.w, v.drop, xo));
+          if (gy != null) {
+            const y = gy + LAYER_Y.road + vergeLift(v.w, v.drop, xo);
+            if (xo <= v.w || ground >= y) levels.add(y);
+          }
         }
       }
     }
@@ -2081,7 +2106,7 @@ export class CityWorld {
     // at, and a pull judged point by point tilted the answer across it (and
     // flipped it outright where two streets pulled about equally), so along
     // one edge of a lifted footway feet stood a hand deep in the paving.
-    let footOwn = -Infinity, fcx = 0, fcz = 0, onRoad = false;
+    let footOwn = -Infinity, fcx = 0, fcz = 0, onRoad = false, track = false;
     for (const r of cell.roads) {
       // (not a quay flight's OSM line or a stub into it: its slab is not
       // drawn, the stone steps are, and they are offered below)
@@ -2100,8 +2125,21 @@ export class CityWorld {
       const half = r.w / 2;
       if (br || (!r.d && !airPavement(r))) {
         // Two stretches of one footway or bridge can pass above each other.
-        const segs = roadSegs(r);
         const strip = br ? half + 1.5 : half + 0.12;
+        // A track bends uphill. Taking the highest of both neighbouring
+        // segment ends puts feet on the next bend before they reach it.
+        // Sample the same nearest station as the wheels.
+        if (!br && r.t === 'track') {
+          const s = nearestSeg(r, x, z, strip, _near);
+          if (_near.d >= strip) continue;
+          const gy = roadGradeY(r, s, this.terrain);
+          if (gy != null && gy + LAYER_Y.footway > footOwn) {
+            const p = pointOn(r, s);
+            footOwn = gy + LAYER_Y.footway; fcx = p.x; fcz = p.z; track = true;
+          }
+          continue;
+        }
+        const segs = roadSegs(r);
         for (let i = 0; i < segs.length; i += 10) {
           if (!segmentNear(segs, i, x, z, strip)) continue;
           const ax = segs[i], az = segs[i + 1];
@@ -2115,20 +2153,24 @@ export class CityWorld {
           }
           const gy = roadGradeY(r, along, this.terrain);
           if (gy != null && gy + LAYER_Y.footway > footOwn) {
-            footOwn = gy + LAYER_Y.footway; fcx = _closest.x; fcz = _closest.z;
+            footOwn = gy + LAYER_Y.footway; fcx = _closest.x; fcz = _closest.z; track = false;
           }
         }
       } else {
         const bs = nearestSeg(r, x, z, reach, _near);
         const bd = _near.d, be = _near.e;
-        if (bd >= reach) continue;
+        if (bd >= reach || streetMouth(r, bs, x, z)) continue;
         const gy = roadGradeY(r, bs, this.terrain);
         if (gy !== null && gy !== undefined) {
           const bay = r._bays ? bayAt(r, bs, be) : 0;
           const xo = bd - half - bay;
           // the carriageway, of its NEAREST segment (see surfaceY), a hand
           // past the kerb line; and another pass of the same way over here
-          if (xo < 0.35) levels.add(gy + LAYER_Y.road + capOffset(r, bs, x, z, this.terrain));
+          if (xo > 0 && xo < .35 && onOtherStreet(cell,r,x,z)) continue;
+          if (xo < 0.35) {
+            const y = gy + LAYER_Y.road + capOffset(r, bs, x, z, this.terrain);
+            levels.add(streetEndY(this.city, r, bs, x, z, y, this.terrain));
+          }
           if (xo < 0.3) onRoad = true;
           if (xo < 0.35) otherPasses(r, x, z, bs, half, this.terrain, ground);
           const v = vg ? vergeAt(r, bs, be > 0 ? 1 : 0) : null;
@@ -2136,15 +2178,16 @@ export class CityWorld {
           // (…but not out over a flight or ramp a stamp cut down to a Prague
           // lower quay: offered there, the pavement 2 m up was within the
           // walker's reach on the top half of the stairs and popped them up)
-          if (v && v.u && xo > 0 && v.w > 0.05 && xo <= v.w && !inZone(r, bs) && !stampShaped(this.terrain, x, z)) {
-            levels.add(gy + LAYER_Y.road + vergeLift(v.w, v.drop, xo));
+          if (v && v.u && xo > 0 && v.w > 0.05 && xo <= v.w + (v.t === 1 ? PAVEMENT_BACK : 0) && !inZone(r, bs) && !stampShaped(this.terrain, x, z)) {
+            const y = gy + LAYER_Y.road + vergeLift(v.w, v.drop, xo);
+            if (xo <= v.w || ground >= y) levels.add(y);
           }
         }
       }
     }
     let slab = -Infinity;
     if (footOwn > -Infinity && !onRoad) {
-      this._footPull(cell.local ?? cell, fcx, fcz, footOwn);
+      this._footPull(cell.local ?? cell, fcx, fcz, footOwn, track);
       slab = footOwn + (_pull.t - footOwn) * _pull.w;
       levels.add(slab);
     }
@@ -2224,7 +2267,7 @@ export class CityWorld {
   // The strongest pull of a carriageway on a footway whose centreline passes
   // (x, z), into _pull: js/footslab.js streetPull, the one function the
   // props (meshes.standingOn) ask as well.
-  _footPull(cell, x, z, own) { streetPull(cell, x, z, own, this.terrain, _pull); }
+  _footPull(cell, x, z, own, track) { streetPull(cell, x, z, own, this.terrain, _pull, track); }
 
   // Where a WALKER's feet are at (x, z), for callers that only have a position
   // and no height of their own to hint with (the crowd): the highest surface

@@ -15,7 +15,7 @@ export function trackHeight(r, station, distance, ground, terrain, cell) {
   const centre = pointOn(r, station);
   const grade = roadGradeY(r, station, terrain);
   let y = (grade ?? ground) + LAYER_Y.footway;
-  streetPull(cell, centre.x, centre.z, y, terrain, pull);
+  streetPull(cell, centre.x, centre.z, y, terrain, pull, r.t === 'track');
   y += (pull.t-y)*pull.w;
   if (!section) return y;
   if (distance > half)

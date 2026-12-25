@@ -30,10 +30,11 @@
 
 import { tramKerb } from './tram-kerb.js';
 import { pavedGap } from './prague-pavement.js';
-import { CHUNK as CH } from './config.js';
+import { CHUNK as CH, LAYER_Y } from './config.js';
 
 // ---- dimensions (metres) ----
 export const KERB_H = 0.12;     // pavement top above the carriageway (ČSN: 100-120 mm)
+export const PAVEMENT_BACK = .55;  // transition from the paving to the hillside
 export const KERB_W = 0.22;     // the kerb stone itself
 export const WALK_W = 1.7;      // kerb + pavement where OSM maps no footway of its own
 export const DROP_LIP = 0.02;   // what a dropped kerb still stands proud of the asphalt
@@ -916,15 +917,20 @@ function inTri(x, z, ax, az, bx, bz, cx, cz) {
  * Where (x, z) stands on the kerb band around a junction outline: the lift above
  * the pad there, or -1 when it is not on the band. `o` is a node or a cluster.
  */
-export function cornerLift(o, x, z) {
+export function cornerLift(o, x, z, back = false) {
   const edge = o._edge;
   if (!edge) return -1;
   for (const pc of edge) {
     if (!pc.any) continue;
     const p = pc.p, m = p.length / 8;
     for (let i = 0; i < m - 1; i++) {
-      const w0 = pc.w[i], w1 = pc.w[i + 1];
+      let w0 = pc.w[i], w1 = pc.w[i + 1];
       if (w0 <= 0 && w1 <= 0) continue;
+      if (back) {
+        if ((pc.t[i] || pc.t[i+1]) !== 1) continue;
+        if (w0 >= .05) w0 += PAVEMENT_BACK;
+        if (w1 >= .05) w1 += PAVEMENT_BACK;
+      }
       const ax = p[i * 8], az = p[i * 8 + 1], bx = p[i * 8 + 8], bz = p[i * 8 + 9];
       const ex = bx - ax, ez = bz - az, L2 = ex * ex + ez * ez;
       if (L2 < 1e-9) continue;
@@ -974,8 +980,13 @@ const _hit = { ax: 0, az: 0, bx: 0, bz: 0, t: 0 };
  * Zámečkem: band drawn at 251, answered 254.3).
  */
 export function cornerLevel(o, x, z, terrain, deckOf) {
-  const up = cornerLift(o, x, z);
+  let up = cornerLift(o, x, z);
+  // kerbRun carries the back of a pavement level into a rising hillside.
+  // On the downhill side its strip slopes away to the ground instead.
+  const back = up < 0 && terrain && o._through;
+  if (back) up = cornerLift(o, x, z, true);
   if (up < 0) return NaN;
   const ya = deckOf(o, _hit.ax, _hit.az, terrain), yb = deckOf(o, _hit.bx, _hit.bz, terrain);
-  return ya + (yb - ya) * _hit.t + up;
+  const level = ya + (yb - ya) * _hit.t + up;
+  return back && terrain.heightAt(x,z) < level + LAYER_Y.road ? NaN : level;
 }

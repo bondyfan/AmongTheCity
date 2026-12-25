@@ -32,7 +32,12 @@ export const BATTER = 1.5;        // m of run per metre of fall
 export const FACE_GAP = 0.03;     // the floor lies this far under the face
 export const FACE_MAX = 4.5;      // m: the longest face a road edge draws (past one ground cell)
 export const SIB_EPS = 0.05;      // an edge on a sibling deck this close draws nothing
-const ROAD_BAND = 4.5;            // the flat cap past a kerb (meshes.js corridor note)
+// Include streets across a cell boundary in fill meshes and their worker inputs.
+export const FILL_MARGIN = 16;
+// Large green polygons outgrow the subdivision budget of a single mesh.
+// Each intersected chunk draws its own part, using its local road set.
+export const splitGreen = (f, bb) => !f.game && Math.max(bb[2]-bb[0], bb[3]-bb[1]) > 2*CHUNK;
+export const ROAD_BAND = 4.5;            // the flat cap past a kerb (meshes.js corridor note)
 const FLARE = 5;                  // m beyond the band the ground still answers to the way
 const RAIL_HALF = 1.35;           // meshes.js BED_HW: the ballast top's half width
 const RAIL_FLAT = 3.0;            // m: the flat ceiling over a track's bed, then the batter
