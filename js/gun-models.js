@@ -28,6 +28,7 @@ function assembly() {
       const geo = new THREE.BufferGeometry();
       for (const [k,v] of Object.entries({position:pos, normal, color})) geo.setAttribute(k,new THREE.Float32BufferAttribute(v,3));
       const mesh = new THREE.Mesh(geo,new THREE.MeshStandardMaterial({vertexColors:true,metalness:.37,roughness:.48}));
+      mesh.material.userData.heldWeapon = true;
       mesh.castShadow = true;
       return mesh;
     },

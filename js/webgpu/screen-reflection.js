@@ -58,7 +58,7 @@ fn vehicleScene(uv:vec2f,mask:f32,c:vec3f) -> vec3f {
   return c;
 }
 
-// Negative HDR alpha down to -1.85 marks opaque wet paving and water. Normal
+// Negative HDR alpha above -2 marks opaque wet paving and water. Normal
 // alpha blending attenuates the mask under glass, people and contact shadows.
 // Reconstruct the camera ray with forward +Z and reflect about world up.
 fn reflectedScene(uv:vec2f,mask:f32,c:vec3f) -> vec3f {
@@ -75,35 +75,39 @@ fn reflectedScene(uv:vec2f,mask:f32,c:vec3f) -> vec3f {
   if (water) {
     // HDR alpha encodes the reflected ray's elevation. Reconstruct the
     // horizontal direction from the view ray, keeping the camera roll.
-    let slope=clamp(mask-1.5,-.35,.35);
+    let brook=mask>1.86;
+    let slope=clamp(select(mask-1.5,(mask-1.93)/.18,brook),-.35,.35);
     let lift=abs(angle+2.*slope*length(r))+.002;
     let ray=r+up*(angle+lift);
     if (ray.z<.08) { return c; }
-    var travel=1.5+.18*depth;
-    for (var j=0;j<9;j++) {
+    var travel=select(.56+.11*depth,.11+.041*depth,brook);
+    for (var j=0;j<12;j++) {
       let q=r*depth+ray*travel;
       let at=q.xy/q.z/speed+.5;
       if (any(at<vec2f(0.)) || any(at>vec2f(1.))) { break; }
       let d=linearDepth(raw(at/inv));
-      if (d<q.z && d>depth+.15) {
+      if (d<q.z && d>depth+.06) {
         let span=(d-depth)/ray.z;
         let hit=(r.xy*depth+ray.xy*span)/d/speed+.5;
         let z=linearDepth(raw(hit/inv));
         let height=(span*lift-depth*angle)*z/d+depth*angle;
         let edge=abs(hit-.5);
-        let fade=smoothstep(.02,.18,height)*(1.-smoothstep(.055,.31,abs(z-d)/max(1.,d)))
+        let fade=smoothstep(.008,.11,height)*(1.-smoothstep(.055,.31,abs(z-d)/max(1.,d)))
           *(1.-smoothstep(.474,.5,max(edge.x,edge.y)))*(1.-smoothstep(215.,350.,d));
         if (fade>.04) {
           let sampleColor=textureSampleLevel(scene,bilinear,hit,0.);
           if (sampleColor.a>=-1.) {
             let grazing=pow(1.-clamp(angle/length(r)+slope,0.,1.),4.);
-            let weight=min(.94,.11+.99*grazing);
-            return mix(c,min(sampleColor.rgb,vec3f(3.5)),weight*fade);
+            let weight=select(min(.88,.14+.88*grazing),.08+.31*grazing,brook);
+            let blur=inv*vec2f(.56,1.42)*smoothstep(4.,38.,span);
+            let colour=.5*sampleColor.rgb+.25*(textureSampleLevel(scene,bilinear,hit-blur,0.).rgb
+                        +textureSampleLevel(scene,bilinear,hit+blur,0.).rgb);
+            return mix(c,min(colour,vec3f(3.5)),weight*fade);
           }
         }
       }
-      travel=travel*2.15+2.;
-      if (travel>560.) { break; }
+      travel=travel*1.94+select(.84,.24,brook);
+      if (travel>select(560.,52.,brook)) { break; }
     }
     return c;
   }
@@ -114,12 +118,18 @@ fn reflectedScene(uv:vec2f,mask:f32,c:vec3f) -> vec3f {
   let line=(end.xy/end.z-r.xy)/speed;
   let z0=1./depth;
   let z1=1./end.z;
-  let bend=(mask-.45)*.006;
+  // At grazing angles several early steps can still address the origin
+  // texel. Testing it against a progressively deeper ray made a whole
+  // row of reflections switch off as the first step fell below 0.5 px.
+  let spanPx=length(line/inv);
+  if (spanPx<=1.5) { return c; }
+  let bend=(mask-.45)*min(.006,.085*length(line));
   let jitter=vec2f(bend*.25,bend);
-  var prev=0.;
+  let start=1.25/spanPx;
+  var prev=start;
   for (var i=1;i<=15;i++) {
     let t=f32(i)*(1./15.);
-    let k=t*(.35+.65*t);
+    let k=mix(start,1.,t*(.35+.65*t));
     let at=uv+line*k+jitter*min(k*2.7,1.);
     if (any(at<vec2f(0.)) || any(at>vec2f(1.))) { break; }
     let surface=linearDepth(raw(at/inv));
@@ -137,7 +147,8 @@ fn reflectedScene(uv:vec2f,mask:f32,c:vec3f) -> vec3f {
       let hit=uv+line*hi+jitter*min(hi*2.7,1.);
       let z=1./mix(z0,z1,hi);
       let err=z-linearDepth(raw(hit/inv));
-      if (err>1.3+z*.13) { break; }
+      let tolerance=1.3+z*.13;
+      if (err>tolerance) { break; }
       let margin=min(hit,1.-hit);
       let fade=smoothstep(.002,.063,min(margin.x,margin.y))*(1.-smoothstep(70.,125.,depth));
       let span=inv*vec2f(.9,2.4)*(1.1-gain)*2.1;
@@ -145,7 +156,9 @@ fn reflectedScene(uv:vec2f,mask:f32,c:vec3f) -> vec3f {
       var color=centre.rgb*.5;
       color+=.25*(textureSampleLevel(scene,bilinear,hit+span,0.).rgb+textureSampleLevel(scene,bilinear,hit-span,0.).rgb);
       let fres=pow(1.-clamp(angle/length(r),0.,1.),3.);
-      let weight=gain*(.24+.56*fres);
+      let confidence=smoothstep(1.5,8.,spanPx)*smoothstep(.009,.036,angle)
+        *(1.-smoothstep(.44*tolerance,tolerance,err))*smoothstep(.025,.12,gain);
+      let weight=gain*(.24+.56*fres)*confidence;
       return mix(c,min(color,vec3f(3.)),fade*weight);
     }
     prev=k;

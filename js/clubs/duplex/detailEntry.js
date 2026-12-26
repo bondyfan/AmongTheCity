@@ -1,3 +1,4 @@
+import { indoorProfile } from '../../indoor-light/profiles.js';
 import * as T from 'three';
 import { DOOR } from './plan.js';
 import { posters } from './detailBrand.js';
@@ -21,6 +22,7 @@ function posts(root,{cyl},streetY) {
   // the indigo truss and a dark band for the crowd move with the reflection.
   const chrome=new T.MeshBasicMaterial({toneMapped:false});
   chrome.customProgramCacheKey=()=> 'duplex-stanchion';
+  indoorProfile(chrome,'dx-stanchion');
   chrome.onBeforeCompile=shader=>{
     const decl='varying vec3 railNormal,railEye;\n';
     shader.vertexShader=decl+shader.vertexShader.replace('#include <project_vertex>',`

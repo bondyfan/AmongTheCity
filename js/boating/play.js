@@ -4,6 +4,7 @@ import { boatModel, helm, types } from './models.js';
 import { startSwim, swimStep, landing, stand, blockedByBoat } from './swimmer.js';
 import { Splashes } from './effects.js';
 import { PondLife } from '../water/pond-life.js';
+import { warmSounds } from '../audio.js';
 import { climate } from '../climate.js';
 import { brookAt } from '../water/brook.js';
 import { chunkKey } from '../geo.js';
@@ -24,6 +25,11 @@ export class WaterPlay {
     this.trafficCount=0;
   }
   get active() { return !!(this.ride || this.swim || this.escape); }
+  jumpFish(camera) {
+    if (!this.pond.jumpOnce(this,camera,climate)) return false;
+    warmSounds(['scapes/fish-rise'],true);
+    return true;
+  }
   packet() { return waterPacket(this); }
   pose(r,dt) { return waterPose(r,dt); }
   get level() { return this.ride?.y ?? this.swim?.level ?? this.escape?.level; }

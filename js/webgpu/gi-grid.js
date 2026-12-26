@@ -18,7 +18,7 @@ export class ProbeGrid {
   tick = 0;
   active = false;
 
-  prepare({camera,settings,sky,climate},now) {
+  prepare({camera,settings,sky,climate,damage=0},now) {
     const eye = camera.position;
     const strength = settings.globalIllumination && settings.shadows && sky.sun.castShadow
       ? clamp((.97-sky.nightK)*3) : 0;
@@ -30,7 +30,9 @@ export class ProbeGrid {
     }
     const next = this.next.copy(eye).sub(below).divideScalar(spacing).round().multiplyScalar(spacing);
     const jump = next.distanceToSquared(this.bounds.min)>12*12;
-    const reset = !this.active || jump || Math.abs(this.day-sky.nightK)>.15 ||
+    // A stationary camera can see a wall disappear or return on repair.
+    // Discard the old indirect light once per change, not per moving shard.
+    const reset = !this.active || jump || damage!==this.damage || Math.abs(this.day-sky.nightK)>.15 ||
       Math.abs(this.sun-sky.sunI)>.6 || Math.abs(this.snow-climate.snow)>.2;
     this.refresh = reset || this.tick%8===0 || now-this.last>=150 ||
       next.distanceToSquared(this.bounds.min)>=36;
@@ -40,6 +42,7 @@ export class ProbeGrid {
       this.bounds.min.copy(next);
       this.bounds.max.addVectors(next,extent);
       this.last = now;
+      this.damage = damage;
       this.day = sky.nightK;
       this.sun = sky.sunI;
       this.snow = climate.snow;

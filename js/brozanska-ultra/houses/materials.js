@@ -219,6 +219,7 @@ export function houseMaterials() {
     glass(base) {
       if (glass) return glass;
       glass = base.clone();
+      glass.userData.streetGlass = true;
       glass.onBeforeCompile = (sh, renderer) => {
         base.onBeforeCompile(sh,renderer);
         sh.fragmentShader = lace + sh.fragmentShader.replace(
@@ -233,6 +234,7 @@ export function houseMaterials() {
       const mat = new MeshLambertMaterial({ vertexColors:true });
       if (!shell) mat.side = DoubleSide;
       const col = new Color(hex);
+      mat.userData.houseFinish = { shell, lime:col, base:plan.y0, top:plan.top };
       mat.onBeforeCompile = sh => {
         if (shell) {
           const points = new Float32Array(32);

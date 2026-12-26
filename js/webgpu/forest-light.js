@@ -101,11 +101,10 @@ export const forestPost = /* wgsl */ `
 // its centre cannot switch the whole lens flare on and off.
 fn discVisibility(inv:vec2f) -> f32 {
   let p=u.sun.xy/inv;
-  let centre=step(.99998,raw(p));
-  if (u.light.w<=0.) { return centre; }
+  let centre=step(raw(p),0.);
   let r=vec2f(max(1.,.0065*u.camera.x),0.);
-  let ring=step(.99998,raw(p+r))+step(.99998,raw(p-r))
-          +step(.99998,raw(p+r.yx))+step(.99998,raw(p-r.yx));
-  return mix(centre,(centre+ring)*.2,u.light.w);
+  let ring=step(raw(p+r),0.)+step(raw(p-r),0.)
+          +step(raw(p+r.yx),0.)+step(raw(p-r.yx),0.);
+  return (centre+ring)*.2;
 }
 `;

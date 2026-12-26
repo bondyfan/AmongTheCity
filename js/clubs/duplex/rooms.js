@@ -1,3 +1,4 @@
+import { indoorProfile } from '../../indoor-light/profiles.js';
 import * as T from 'three';
 import { studio, sign } from '../materials.js';
 import { counter } from '../decor.js';
@@ -24,6 +25,7 @@ function video(root,clock,i,x,y,z,w,h,yaw) {
   const mat=new T.MeshBasicMaterial();
   mat.defines={USE_UV:1};
   mat.customProgramCacheKey=()=> 'duplex-wall';
+  indoorProfile(mat,'dx-wall',{clock,i,rear:i===3&&h>2,...palettes[i]});
   mat.onBeforeCompile=shader=>{
     shader.uniforms.showTime=clock;
     shader.uniforms.rearPanel={value:i===3&&h>2?1:0};

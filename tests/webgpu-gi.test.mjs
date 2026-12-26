@@ -43,6 +43,19 @@ test('probes track world metres, scroll whole cells and discard unrelated histor
   assert.equal(g.phase,-1);
 });
 
+test('a breach and its repair each invalidate stationary probes exactly once',()=>{
+  const g=new ProbeGrid(), f=frame();
+  g.prepare(f,0);
+  for (const version of [1,2]) {
+    f.damage=version;
+    g.prepare(f,version*30);
+    assert.ok(g.refresh);
+    assert.equal(g.phase,-1);
+    g.prepare(f,version*30+15);
+    assert.ok(!g.refresh);
+  }
+});
+
 test('night, shadow quality and the GI preference invalidate the history on reentry',()=>{
   const f=frame(),g=new ProbeGrid();
   for(const [object,key,value] of [[f.settings,'globalIllumination',false],[f.settings,'shadows',false],

@@ -19,6 +19,7 @@ struct Controls {
   grove:vec4f,
   toSun:vec4f,
   contactSun:vec4f,
+  night:vec4f,
 }
 @group(0) @binding(0) var<uniform> u:Controls;
 @group(0) @binding(1) var bilinear:sampler;
@@ -38,7 +39,7 @@ fn raw(p:vec2f) -> f32 {
   return textureLoad(zmap,clamp(vec2i(p),vec2i(0),vec2i(textureDimensions(zmap))-1),0);
 }
 fn linearDepth(z:f32) -> f32 {
-  return u.size.z/(u.size.w-z);
+  return u.size.z/(u.size.w+z);
 }
 // Reconstruct negative-Z view coordinates. On each axis the nearer
 // depth difference gives the surface tangent, even beside a silhouette.
@@ -170,7 +171,10 @@ fn woodlandAir(uv:vec2f) -> vec3f {
       let off=vec2f(f32(i&1),f32(i>>1))*2.-1.;
       let c=textureSampleLevel(scene,bilinear,v.uv+off*stepUV,0.).rgb;
       let y=max(max(c.x,c.y),c.z);
-      glow+=c*smoothstep(.52,1.96,y*u.camera.y);
+      // Limit glare by peak energy, preserving the colour of the flashing
+      // bank even when a single sample sees a very bright LED.
+      let glare=1.+u.night.x*.48*max(0.,y*u.camera.y-.85);
+      glow+=c*(smoothstep(.52,1.96,y*u.camera.y)/glare);
     }
     // Prevent tiny lit markings on the wheel from bleeding into the hands.
     let near=smoothstep(.85,2.1,linearDepth(raw(v.uv/u.size.xy)));
@@ -186,7 +190,12 @@ const LUMA=vec3f(.2126,.7152,.0722);
 fn outputColor(rgb:vec3f,uv:vec2f) -> vec3f {
   let a=mat3x3f(.59719,.076,.0284,.35458,.90834,.13383,.04823,.01566,.83777);
   let b=mat3x3f(1.60475,-.10208,-.00327,-.53108,1.10813,-.07276,-.07367,-.00605,1.07602);
-  let x=a*(max(rgb,vec3f(0.))*(u.camera.y/.6));
+  // A common soft shoulder avoids clipping individual channels of sodium
+  // lamps and beacons before the display transform.
+  let exposed=max(rgb,vec3f(0.))*u.camera.y;
+  let peak=max(exposed.r,max(exposed.g,exposed.b));
+  let shoulder=1.+u.night.x*.27*max(0.,peak-.42);
+  let x=a*(exposed/(.6*shoulder));
   var c=clamp(b*((x*(x+.0245786)-.000090537)/(x*(.983729*x+.432951)+.238081)),vec3f(0.),vec3f(1.));
   // Match heightfog.js lookGLSL and postfx.js gradeFor.
   var t=1.-c;
@@ -258,7 +267,7 @@ ${forestPost}
       var rays=0.;
       for(var i=1;i<=9;i++) {
         let k=f32(i)/10.;
-        rays+=(1.-k*.62)*step(.99998,raw((uv+delta*k)/inv));
+        rays+=(1.-k*.62)*step(raw((uv+delta*k)/inv),0.);
       }
       c+=u.light.rgb*u.effects.z*rays*.016*(1.-smoothstep(.05,.72,length(delta)));
     }

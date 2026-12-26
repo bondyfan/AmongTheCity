@@ -102,7 +102,7 @@ function toeHeight(av, size) {
   return height * size;
 }
 
-export function riderSide(c, side, scale) {
+export function riderSide(c, side, scale, cycle) {
   const j = c.parts, rig = c.avatar?.rig, sign = side === 'R' ? 1 : -1;
   const size = c.parts.cluster.scale.y / scale;
   function chain(name, hingeName, slot, start) {
@@ -118,6 +118,8 @@ export function riderSide(c, side, scale) {
   const toe = sign < 0 ? toeHeight(c.avatar, size) : 0;
   const hip = new Vector3(), shoulder = new Vector3();
   const wrist = new Vector3(), hand = new Quaternion();
+  const pivot = cycle ? new Vector3(0, cycle.pivot[1], -cycle.pivot[0]) : forkPivot;
+  const axis = cycle ? new Vector3(0, cycle.top[1], -cycle.top[0]).sub(pivot).normalize() : forkAxis;
 
   function joints(q) {
     hip.copy(leg.anchor(q));
@@ -127,10 +129,18 @@ export function riderSide(c, side, scale) {
   }
 
   function hold(centre, steer, brake) {
-    fork.setFromAxisAngle(forkAxis, -steer);
-    // Midpoint of the black sleeve, including its rearward sweep.
-    wrist.set(sign * .352, 1.1955, -.328).sub(forkPivot).applyQuaternion(fork).add(forkPivot);
-    hand.setFromEuler(angles.set(-.26 + .13 * brake, -.267 * sign, 0, 'YXZ')).premultiply(fork);
+    fork.setFromAxisAngle(axis, -steer);
+    if (cycle) {
+      const {gripX, gripY, gripF} = cycle.fit;
+      wrist.set(sign * gripX, gripY, -gripF);
+      // Palms face inward on the brake hoods, down on the swept handles.
+      angles.set(-.25, -.18*sign, cycle.key==='road' ? -sign*1.23 : 0, 'YXZ');
+    } else {
+      wrist.set(sign * .352, 1.1955, -.328);
+      angles.set(-.26 + .13 * brake, -.267 * sign, 0, 'YXZ');
+    }
+    wrist.sub(pivot).applyQuaternion(fork).add(pivot);
+    hand.setFromEuler(angles).premultiply(fork);
     wrist.add(offset.set(0, rig ? .035 : 0, .068).applyQuaternion(hand));
     hand.multiply(grip);
     // At full lock a short rider needs to slide up the saddle to keep
@@ -146,7 +156,8 @@ export function riderSide(c, side, scale) {
     target.copy(wrist);
     origin.addVectors(centre, shoulder);
     parent.multiplyQuaternions(q[SLOT.chest], collar.quaternion);
-    pole.set(sign * (.86 + .24*load + .13*inside), -.58 - .29*inside, 1);
+    if (cycle) pole.set(sign*.37, -1, .39);
+    else pole.set(sign * (.86 + .24*load + .13*inside), -.58 - .29*inside, 1);
     bend(arm, 1, hand);
   }
 
@@ -179,5 +190,18 @@ export function riderSide(c, side, scale) {
     pole.set(sign * (.56 + .48*inside + .09*load + .22*down), 0, -1);
     bend(leg, -1, rotation);
   }
-  return { hip, joints, hold, reach, support, plant };
+  function pedal(centre, crank, stand, roll) {
+    const fit = cycle.fit, phi = sign>0 ? crank : crank+Math.PI;
+    const down = sign<0 ? stand : 0;
+    const pitch = .24 - .1*Math.cos(phi-.9);
+    rotation.setFromEuler(angles.set(-pitch-(restPitch-pitch)*down,0,0));
+    target.set(sign*fit.pedalX, fit.bbY+fit.crank*Math.cos(phi)+.012, -fit.crank*Math.sin(phi))
+      .add(offset.set(0,ankle,.125).applyQuaternion(rotation));
+    if (down) target.lerp(offset.set(-.275,toe-.29*Math.tan(roll),.072),down);
+    origin.addVectors(centre,hip);
+    parent.identity();
+    pole.set(sign*(.09+.25*down),0,-1);
+    bend(leg,-1,rotation);
+  }
+  return { hip, joints, hold, reach, support, plant, pedal };
 }

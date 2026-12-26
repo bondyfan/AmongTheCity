@@ -1,7 +1,6 @@
 import { makeCitizen } from './citizen.js';
 import { PLAYER_SCALE as K } from './config.js';
-import { makeRidePose } from './poses.js';
-import { makePedal } from './gait.js';
+import { makeCyclePose } from './cycle-pose.js';
 import { BikeFleet } from './bikefleet.js';
 import { BIKES, PAINTS } from './bikemodel.js';
 import { StreetPrams } from './street-life-prams.js';
@@ -80,8 +79,7 @@ function dress(p, scene) {
     p.type = [0, 1, 2].includes(p.type) ? p.type : seed % 3;
     p.scale = (K * -c.parts.kneeL.position.y) / 0.415;
     p.paint ??= PAINTS[seed % PAINTS.length];
-    p.ride = makeRidePose(c.parts);
-    p.pedal = makePedal(c.parts);
+    p.ride = makeCyclePose(c,BIKES[p.type]);
     p.roll = p.pitch = p.steer = 0;
     p.spin = p.crank = (seed % 19) * 0.32;
     p.lit = true;
@@ -185,8 +183,7 @@ export class StreetRoutes {
       p.spin += ds / (b.wheelR * p.scale);
       p.crank += ds / (gears[p.type] * K);
       p.stand += Math.max(-4 * dt, Math.min(3 * dt, (p.v < 0.22 ? 1 : 0) - p.stand));
-      p.ride(b.fit, p.steer, p.stand);
-      p.pedal(b.fit, p.crank, p.stand, 0);
+      p.ride(p.steer,p.stand,p.crank,0);
       p.camD = Math.hypot(p.x - focus.x, p.z - focus.z);
       p.far = p.camD > 67;
       this.fleet.put(p);

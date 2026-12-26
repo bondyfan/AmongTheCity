@@ -8,6 +8,18 @@ const a=new Vector3(), b=new Vector3(), c=new Vector3(), normal=new Vector3();
 const local=new Matrix4(), matrix=new Matrix4();
 const reach=62;
 
+// Changing LOD or repairing a wreck removes the whole group. Its glass
+// still has a parent, but can no longer receive a reflected view.
+function liveReceiver(object,camera) {
+  if (!object.count && object.isInstancedMesh) return false;
+  if (!object.material.visible || !object.layers.test(camera.layers)) return false;
+  for (let node=object;node;node=node.parent) {
+    if (!node.visible) return false;
+    if (node.isScene) return true;
+  }
+  return false;
+}
+
 export function windowFaces(o,kind) {
   const g=o.geometry, {position,uv}=g.attributes;
   const version=position.version, revision=o.instanceMatrix?.version;
@@ -64,7 +76,8 @@ export class WindowViews {
 
   track(o) {
     const attr=o.geometry.attributes;
-    if(attr.aLit && attr.aHome) this.previous.set(o,8);
+    if(o.userData?.interiorMirror) this.previous.set(o,33);
+    else if(attr.aLit && attr.aHome) this.previous.set(o,8);
     else if(attr.uv1 && attr.uv && attr.color && !attr.surf && o.material?.isMeshLambertMaterial) {
       const key=o.material.customProgramCacheKey?.();
       if(key?.startsWith('atc-landmark-')) this.previous.set(o,14);
@@ -80,8 +93,9 @@ export class WindowViews {
     this.frustum.setFromProjectionMatrix(projection);
     // Last frame's visible receivers avoid a second scene walk. Positions,
     // reflected objects, poses and clipping always come from this frame.
-    if(this.enabled && settings.preset!=='low') for(const [object,kind] of this.previous) {
-      if(!object.visible || !object.parent || !object.material.visible) continue;
+    const tier=settings.preset==='custom' ? settings.customBase : settings.preset;
+    if(this.enabled && tier!=='low') for(const [object,kind] of this.previous) {
+      if(!liveReceiver(object,camera)) continue;
       if(!object.isInstancedMesh) {
         const g=object.geometry;
         if(!g.boundingSphere) g.computeBoundingSphere();
@@ -116,17 +130,20 @@ export class WindowViews {
         }
         const solidAngle=f.area*distance/Math.max(.05,d2*Math.sqrt(d2));
         const score=Math.min((x1-x0)*(y1-y0)*.5,solidAngle*camera.projectionMatrix.elements[5]**2);
-        group.score+=score*(kind===15 ? .16 : 1)/(1+d2*.00063);
+        group.score+=score*(kind===33 ? 8 : kind===15 ? .16 : 1)/(1+d2*.00063);
         group.x0=Math.min(group.x0,x0); group.x1=Math.max(group.x1,x1);
         group.y0=Math.min(group.y0,y0); group.y1=Math.max(group.y1,y1);
       }
     }
     this.previous.clear();
     for(const g of candidates) {
-      if(this.views.some(v=>v.normal.dot(g.n)>.9999 && Math.abs(v.offset-g.offset)<.19)) g.score*=1.23;
+      // Compare in eye space. A small normal error at a distant world
+      // origin must not defeat hysteresis between adjacent window rows.
+      if(this.views.some(v=>v.normal.dot(g.n)>.9999 &&
+        Math.abs(v.normal.dot(eye)+v.offset-g.distance)<.19)) g.score*=1.23;
     }
     candidates.sort((a,b)=>b.score-a.score);
-    const limit=settings.preset==='ultra'||settings.preset==='high'?2:1;
+    const limit=tier==='ultra'||tier==='high'?2:1;
     for(const g of candidates) {
       const i=this.active.length;
       if(i>=limit || g.score<(i===0 ? .008 : .044)) break;

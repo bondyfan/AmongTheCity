@@ -111,6 +111,7 @@ export class Interiors {
     this.windows = new WindowDamage();
     this.models = new Map();              // building _id → BuildingModel
     this.hidden = new Set();              // _ids the chunk mesh must skip
+    this.damageVersion = 0;
     this.debris = new Debris(scene, (x, z) => world.heightAt(x, z));
     this.dust = new Dust(scene);
     this.occupants = [];
@@ -124,6 +125,20 @@ export class Interiors {
     this.focus = null;
     this._dseq = 0;                       // order buildings were first wrecked in
     this._fx = { debris: this.debris, dust: this.dust };
+  }
+
+  // Simulation time, independent of the map streamer. A fixed set of loaded
+  // chunks still needs gravity, the delayed roof cut and the shared FX pools.
+  advanceDamage(dt) {
+    this.debris.update(dt);
+    this.dust.update(dt);
+    if (!this._collapsing?.size) return;
+    for (const m of this._collapsing) {
+      const version = m._ver;
+      m.update(dt);
+      if (m._ver !== version) this.damageVersion++;
+      if (!m._fall && !(m.settle > 0 || m._fractureT > 0)) this._collapsing.delete(m);
+    }
   }
 
   // ---- streaming ---------------------------------------------------------
@@ -141,12 +156,8 @@ export class Interiors {
     (this.focus ??= { x: 0, z: 0 }).x = focus.x;
     this.focus.z = focus.z;
     streamCafe(this,focus,dt);
-    this.debris.update(dt);
-    this.dust.update(dt);
-    // wrecks keep coming down for a few seconds after the hit
     const promenade = onMiru(focus.x, focus.z, 26);
     for (const m of this.models.values()) {
-      if (m.settle > 0 || m._fall) m.update(dt);
       if (m.house && m.plan?.block && this._scanT <= dt)
         m.house.street(seesEntry(m.plan.block.entrances, focus, m.house.lobby));
       if (!m.interiorBuilt || (!promenade && !m.roomsHidden)) continue;
@@ -427,8 +438,7 @@ export class Interiors {
       // chunk mesh by the very model that was buried. That is a race with tile
       // loading, which is why the building was there on one visit and gone on
       // the next. Ground is cheap to re-ask; when it disagrees, start again.
-      const g = groundFor(f, this.world?.terrain);
-      if (Math.abs((m.plan?.ground ?? 0) - g) > 0.05) { this._drop(f._id); m = null; }
+      if (this._stale(m)) { this._drop(f._id); m = null; }
       else return m;
     }
     // the plan wants the local roads (so the front door faces the street) and
@@ -596,6 +606,8 @@ export class Interiors {
   _drop(id) {
     const m = this.models.get(id);
     if (!m) return;
+    this._collapsing?.delete(m);
+    if (m.damaged) this.damageVersion++;
     this._approach?.delete(m);
     for (let i = this.occupants.length - 1; i >= 0; i--)
       if (this.occupants[i].model === m) this._despawn(i);
@@ -688,6 +700,8 @@ export class Interiors {
     if (m._pop) m._pop.alert = { x, z, r: r * 4.5 };
     if (m.dseq === undefined) m.dseq = ++this._dseq;   // the order it was wrecked in
     const lost = m.blast(x, y, z, r, power, time);
+    (this._collapsing ??= new Set()).add(m);
+    this.damageVersion++;
     const id = f._id;
     this.world?.repairs?.track('building',id,{x,z},()=>this.rebuild(id),time);
     this._panic(x, z, r * 4.5);

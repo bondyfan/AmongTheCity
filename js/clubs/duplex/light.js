@@ -1,3 +1,4 @@
+import { indoorProfile } from '../../indoor-light/profiles.js';
 import * as T from 'three';
 import { bindField, indoorMaterial, indoorNight } from '../../indoor-light/core.js';
 import { contact, pool, roomField } from '../../indoor-light/field.js';
@@ -54,6 +55,9 @@ export function duplexMaterial(root,mat,plan,clock) {
     root.add(lamp);
   }
   floors.set(root,{i,main,uniforms,mask,lamp,entry:main?null:entranceBeams(root)});
+  // A transient player can borrow this floor's lighting without changing
+  // the source material shared with other citizens and outdoor passes.
+  indoorProfile(root,'dx-guest-'+i,uniforms);
   mat.addEventListener('dispose',()=>{
     floors.delete(root);
     mask.texture.dispose();
@@ -69,6 +73,7 @@ function shadeGuest(a,{i,main,uniforms}) {
   // the wardrobe loader. Do not patch either citizen or player source.
   if(!mat || mat===a.source || dressed.has(mat))return;
   dressed.add(mat);
+  indoorProfile(mat,'dx-guest-'+i,uniforms);
   mat.customProgramCacheKey=()=> 'dx-person-'+mat.type+i;
   mat.onBeforeCompile=shader=>{
     Object.assign(shader.uniforms,uniforms);

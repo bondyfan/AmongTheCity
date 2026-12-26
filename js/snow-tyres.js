@@ -7,7 +7,7 @@ import { YZ } from './motocross/spec.js';
 const MIN_COVER = .065;
 const STEP = .24;
 
-function tyreHalfWidth(car) {
+export function tyreHalfWidth(car) {
   const geo = car.wheels?.[0]?.geometry;
   if (geo && !geo.boundingBox) geo.computeBoundingBox();
   const box = geo?.boundingBox;
@@ -88,6 +88,8 @@ export class SnowTyres {
         // Eight rows per repeat, forty knobs around the tyre.
         pitch = 2 * Math.PI * (front ? YZ.wheelR : YZ.rearR) * bike.scale / 5;
         slip = front ? 0 : bike.slip;
+        w.chain.front = front;
+        w.chain.rotation = front ? 1 : (1-(bike.rearLock ?? 0))*(1+(bike.wheelSlip ?? 0));
       } else {
         wheelPoint(w.next, car, i, rx, rz);
         const scrub = front ? car.slipF : car.slipR;

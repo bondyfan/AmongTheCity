@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CHUNK } from './config.js';
+import { survivingRoof } from './damage-cover.js';
 
 // One local height map for the lamps, reflected skyline and precipitation.
 // R and G store roof and underside relative to the same ground reference.
@@ -26,7 +27,7 @@ export const COVER_GLSL = /* glsl */`
   }
 `;
 
-let ctx, refresh = 0;
+let ctx, refresh = 0, lastDamage;
 const seen = new Set(), blocks = [];
 function ring(points) {
   ctx.moveTo(points[0][0], points[0][1]);
@@ -36,7 +37,8 @@ function ring(points) {
 
 export function updateCover(world, eye, now) {
   const x = Math.round(eye.x / 16) * 16, z = Math.round(eye.z / 16) * 16;
-  if (area.x === x && area.y === z && now < refresh) return;
+  const damage = world.interiors?.damageVersion;
+  if (area.x === x && area.y === z && now < refresh && damage === lastDamage) return;
   if (!ctx) {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = PX;
@@ -47,6 +49,7 @@ export function updateCover(world, eye, now) {
     texture.magFilter = texture.minFilter = THREE.NearestFilter;
   }
   refresh = now + 2400;
+  lastDamage = damage;
   const base = Math.round(world.terrain.heightAt(x, z) ?? eye.y) - 72;
   area.set(x, z, 1 / SIDE, base);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -57,7 +60,7 @@ export function updateCover(world, eye, now) {
     const cell = world.city.chunkIndex.get((x0 + i) + ',' + (z0 + j));
     if (!cell) continue;
     for (const b of cell.buildings) {
-      if (seen.has(b) || !b.o?.length || world.interiors?.models?.get(b._id)?.damaged) continue;
+      if (seen.has(b) || !b.o?.length) continue;
       seen.add(b);
       blocks.push(b);
     }
@@ -66,6 +69,11 @@ export function updateCover(world, eye, now) {
   for (const b of blocks) {
     const ground = world._base(b) - base;
     ctx.fillStyle = 'rgb(' + Math.round(ground + b.h) + ',' + Math.round(ground + (b.y || 0)) + ',0)';
+    const model = world.interiors?.models?.get(b._id);
+    if (model?.damaged) {
+      ctx.fill(survivingRoof(model));
+      continue;
+    }
     ctx.beginPath();
     ring(b.o);
     for (const hole of b.i ?? []) if (hole.length) ring(hole);

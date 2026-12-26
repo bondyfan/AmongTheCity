@@ -5,6 +5,13 @@ import { stageSpots, shafts, halos } from '../beams.js';
 
 const {sin,cos}=Math;
 
+// Shared by the volumetric cones and the WebGPU surface lighting.
+export function beamColour(floor,i,palette) {
+  if(floor===1)return palette.beams[i%3];
+  if(floor===3)return i%2 ? 0x3198ff : 0xad45ff;
+  return (i>>1)===1 ? 0xff9949 : 0xffbc73;
+}
+
 export function danceBeams(rig,h,floor,palette) {
   const {dxSource,dxHit}=stageSpots(rig.parent);
   const [u,v]=stage[floor], draw=shafts(rig,6);
@@ -22,8 +29,7 @@ export function danceBeams(rig,h,floor,palette) {
       const radius=1.13+.23*pan+.16*pulse;
       dxSource.value[i].set(u+sign*start.x,start.y,v+sign*start.z,power);
       dxHit.value[i].set(u+sign*end.x,0,v+sign*end.z,radius);
-      const color=floor===1?palette.beams[i%3]:edm?(s===1?0x3198ff:0xad45ff):(row===1?0xff9949:0xffbc73);
-      draw(i,t,start,end,radius,color,power);
+      draw(i,t,start,end,radius,beamColour(floor,i,palette),power);
     }
   };
 }

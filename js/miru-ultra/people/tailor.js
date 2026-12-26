@@ -66,8 +66,13 @@ function refine(src) {
     skin(i,j,m);
     return m;
   }
-  let used=0;
+  // Mixed heads, hat trims and salon cuts share the full index buffer.
+  // Translate their draw range as each triangle becomes one or four.
+  const first=src.drawRange.start, end=first+src.drawRange.count;
+  let used=0, start=0, stop;
   for (let o=0;o<idx.length;o+=3) {
+    if (o===first) start=used;
+    if (o===end) stop=used;
     const i=idx[o], j=idx[o+1], k=idx[o+2];
     if (out.feature[i]===2) { cuts[used++]=i; cuts[used++]=j; cuts[used++]=k; continue; }
     const ab=half(i,j), bc=half(j,k), ca=half(k,i);
@@ -79,6 +84,7 @@ function refine(src) {
     dst.setAttribute(key,new BufferAttribute(array.slice(0,(n+edges.size)*a.itemSize),a.itemSize,a.normalized));
   }
   dst.setIndex(new BufferAttribute(cuts.slice(0,used),1));
+  dst.setDrawRange(start,(stop ?? used)-start);
   dst.computeBoundingBox();
   return dst;
 }

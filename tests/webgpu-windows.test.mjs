@@ -103,6 +103,24 @@ test('tier limits, camera reversal, hidden or detached receivers and toggling ca
   assert.equal(w.previous.size,0);
 });
 
+test('a replaced chunk or a repaired building loses all nested reflection receivers immediately',()=>{
+  const pane=hall(), scene=pane.parent, batch=new T.Group(), w=new WindowViews();
+  scene.add(batch);
+  batch.add(pane);
+  prepare(w,[pane]);
+  assert.equal(w.active.length,1);
+  batch.visible=false;
+  prepare(w,[pane]);
+  assert.equal(w.active.length,0);
+  batch.visible=true;
+  batch.removeFromParent();
+  prepare(w,[pane]);
+  assert.equal(w.active.length,0);
+  scene.add(batch);
+  prepare(w,[pane]);
+  assert.equal(w.active.length,1);
+});
+
 test('two cropped reflections share one target, use distinct buffer regions and reset on the first idle frame',()=>{
   const w=new WindowViews(), first=hall(),second=hall();
   second.position.z=-7;

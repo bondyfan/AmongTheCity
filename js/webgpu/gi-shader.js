@@ -45,6 +45,10 @@ struct Surface {
   var uv=v.uv*item.uv.xy+item.uv.zw+v.uv.yx*item.more.xy;
   if (item.more.z>0.) { uv.y=1.-uv.y; }
   if (item.surface.w==2.) { tint=mix(col,item.color.rgb,v.paint.x); }
+  // A one-metre irradiance voxel would close every opening in a wire panel.
+  if (item.surface.w==3. && v.position.w==7. && v.uv.y>.55 && v.uv.x<.5) {
+    return Surface(vec4f(0.,0.,-1.,1.),p,n,tint,uv,v.index);
+  }
   return Surface(vec4f(clip,.5,1.),p,n,tint,uv,v.index);
 }
 

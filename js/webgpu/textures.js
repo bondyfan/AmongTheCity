@@ -1,10 +1,11 @@
 import { woodlandUniforms } from '../forest-litter.js';
 import { GroveShade } from './grove-shade.js';
 import { Mipmaps } from './mipmaps.js';
-import { RepeatWrapping, SRGBColorSpace } from 'three';
+import { RedFormat, RGFormat, RepeatWrapping, SRGBColorSpace } from 'three';
 import { surfaceTextures } from '../surfaces.js';
 import { bankTexture } from '../weather-material.js';
 import { uploadMeadowBed } from '../meadow-bed.js';
+import { uploadRoots } from './grass-roots.js';
 import { snowFields } from '../snow-fields.js';
 import { scans, renderDetail } from '../miru-material.js';
 import { townUniforms } from '../street-light.js';
@@ -29,8 +30,8 @@ export class Textures {
     frame.set(scale,64);
     // Keep the 16 sampled-texture limit. The final layer is the same
     // linear 256 px field used by snow-contact and the WebGL material.
-    this.bedLayer = albedo.image.depth;
-    this.terrain = this.layers(albedo.image,bankTexture().image,1);
+    this.bedLayer = albedo.image.depth+1;
+    this.terrain = this.layers(albedo.image,bankTexture().image,2);
     // Two linear fields share the normal array. The winter parcel map
     // remains the last slice. Both fields sample only mip zero.
     this.grove = new GroveShade();
@@ -48,15 +49,16 @@ export class Textures {
     this.mips.generate(tex);
     return tex;
   }
-  create(w,h,srgb=false,layers=1,mips=true) {
+  create(w,h,srgb=false,layers=1,mips=true,channels=4) {
     return this.device.createTexture({
       size:[w,h,layers],mipLevelCount:mips ? 1+Math.floor(Math.log2(Math.max(w,h))) : 1,
-      format:srgb ? 'rgba8unorm-srgb' : 'rgba8unorm',
+      format:channels===1 ? 'r8unorm' : channels===2 ? 'rg8unorm' : srgb ? 'rgba8unorm-srgb' : 'rgba8unorm',
       usage:GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
     });
   }
   lighting(layout, foliage, shadow, cache, frame, canopy, indirect, windowsPass) {
     uploadMeadowBed(this);
+    uploadRoots(this);
     // The 13 surface scales leave the final three floats of scales[3] free.
     const {centre, map} = snowFields;
     frame[77] = centre.x;
@@ -187,21 +189,23 @@ export class Textures {
     if (record.version === map.version && record.image === img) return record.group;
     const {width:w, height:h} = img;
     if (Math.max(w,h)>this.device.limits.maxTextureDimension2D) return this.plain;
-    if (img.data && (!(img.data instanceof Uint8Array) || img.data.length !== w*h*4)) return this.plain;
+    const channels=img.data && map.format===RGFormat ? 2 : img.data && map.format===RedFormat ? 1 : 4;
+    if (img.data && (!(img.data instanceof Uint8Array) || img.data.length !== w*h*channels)) return this.plain;
     const srgb = map.colorSpace === SRGBColorSpace;
     const mips = map.generateMipmaps && !map.isVideoTexture;
-    if (record.texture?.width !== w || record.texture?.height !== h || record.srgb !== srgb || record.mips !== mips) {
+    if (record.texture?.width !== w || record.texture?.height !== h || record.srgb !== srgb || record.mips !== mips || record.channels !== channels) {
       record.texture?.destroy();
       record.srgb = srgb;
       record.mips = mips;
-      record.texture = this.create(w,h,srgb,1,mips);
+      record.channels = channels;
+      record.texture = this.create(w,h,srgb,1,mips,channels);
     }
     const tex = record.texture;
     record.version = map.version;
     record.image = img;
     try {
       if (img.data) {
-        this.device.queue.writeTexture({texture:tex},img.data,{bytesPerRow:w*4},[w,h]);
+        this.device.queue.writeTexture({texture:tex},img.data,{bytesPerRow:w*channels},[w,h]);
       } else {
         this.device.queue.copyExternalImageToTexture({source:img},{texture:tex},[w,h]);
       }

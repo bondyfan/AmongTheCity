@@ -18,10 +18,17 @@ export function releaseRider(c) {
   j.footR.quaternion.identity();
 }
 
-export function makeMotoPose(c) {
+export function riderRig(c, cycle) {
+  // There is no riding row in the far crowd atlas. Even a remote rider
+  // getting on outside the camera must be ready on the first close frame.
+  if (c.state?.far && c.human) {
+    c.setLod('near');
+    c.setLod(null);
+  }
+  c.sitPose(1,1,true);
   riding.add(c);
   const j = c.parts, scale = -j.kneeL.position.y / .415;
-  const left = riderSide(c, 'L', scale), right = riderSide(c, 'R', scale);
+  const left = riderSide(c, 'L', scale, cycle), right = riderSide(c, 'R', scale, cycle);
   const spine = j.torso.quaternion, pelvis = j.pelvis.quaternion;
   const chest = new Quaternion(), neck = new Quaternion();
   const q = [];
@@ -30,6 +37,11 @@ export function makeMotoPose(c) {
   q[SLOT.chest] = chest;
   q[SLOT.neck] = neck;
   const hipY = c.avatar ? c.avatar.rig.dims.pelvisY * j.cluster.scale.y : j.legL.position.y;
+  return { j, scale, left, right, pelvis, spine, chest, neck, q, hipY };
+}
+
+export function makeMotoPose(c) {
+  const { j, scale, left, right, pelvis, spine, chest, neck, q, hipY } = riderRig(c);
   let pace = 0, drive = 0, brake = 0, turn = 0, rise = 0, absorb = 0, landing = 0;
   let initial = true;
 

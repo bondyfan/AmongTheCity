@@ -1488,7 +1488,9 @@ export class Vehicles {
         // blast plumes and collapsing floors. On its own clock at ~11 puffs a
         // second with a 1.1 s life, a drift holds about a dozen sprites: it
         // reads as smoke and it cannot starve a demolition.
-        if ((car.slip01 ?? 0) > 0.22) {
+        // Saturated tracks throw clods and water (RainTyres), not dry dust.
+        const dry = 1 - THREE.MathUtils.smoothstep(Math.max(climate.wet,climate.snow),.15,.66);
+        if (dry > 0 && (car.slip01 ?? 0) > 0.22) {
           car._tsT = (car._tsT ?? 0) - dt;
           if (car._tsT <= 0) {
             car._tsT = 0.09;
@@ -1500,7 +1502,7 @@ export class Vehicles {
               this.dust.puff(
                 car.x - fx4 * car.len * 0.32 + rx4 * sgn * car.wid * 0.48, car.y + 0.16,
                 car.z - fz4 * car.len * 0.32 + rz4 * sgn * car.wid * 0.48,
-                0.18, 0.9 + k * 1.1, 1.1, 0.28 + 0.3 * k,
+                0.18, 0.9 + k * 1.1, 1.1, dry * (0.28 + 0.3 * k),
                 // burnt rubber is grey-blue; a slide on dirt throws dust
                 smokeColor(soft ? 0xa2907a : 0xb9bcc2, this.smokeAmbient, night),
                 -fx4 * 1.6 + rx4 * sgn * 0.7, 0.7 + k, -fz4 * 1.6 + rz4 * sgn * 0.7);
@@ -1515,11 +1517,11 @@ export class Vehicles {
           const t = car._thump; car._thump = 0;
           const fx3 = -Math.sin(car.heading), fz3 = -Math.cos(car.heading);
           const rx3 = -fz3, rz3 = fx3;
-          for (const [a, b2] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+          if (dry > 0) for (const [a, b2] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
             this.dust.puff(
               car.x + fx3 * a * car.len * 0.36 + rx3 * b2 * car.wid * 0.5, car.y + 0.12,
               car.z + fz3 * a * car.len * 0.36 + rz3 * b2 * car.wid * 0.5,
-              0.2 + t * 0.3, 1.0 + t, 0.9, 0.4, 0xa9a196,
+              0.2 + t * 0.3, 1.0 + t, 0.9, 0.4 * dry, 0xa9a196,
               rx3 * b2 * 1.4, 0.9 + t, rz3 * b2 * 1.4);
           }
           sfxAt('tyre_touchdown', 0.35 + t * 0.5, car.x, car.z, 90);

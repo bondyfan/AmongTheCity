@@ -53,7 +53,7 @@ fn wake(p:vec2f,boat:vec4f,clock:f32,froth:f32) -> vec3f {
 }
 
 struct River { normal:vec3f, colour:vec3f, foam:f32 }
-fn river(w:vec2f,p:vec2f,flow:vec3f,bank:vec3f,dx:vec2f,dy:vec2f,item:Item) -> River {
+fn river(w:vec2f,p:vec2f,flow:vec3f,bank:vec3f,dx:vec2f,dy:vec2f,item:Item,eye:vec3f) -> River {
   let t=item.surface.y;
   let wind=item.surface.x;
   let pixel=max(length(dx),length(dy));
@@ -78,31 +78,44 @@ fn river(w:vec2f,p:vec2f,flow:vec3f,bank:vec3f,dx:vec2f,dy:vec2f,item:Item) -> R
   // then rotate the sampled slopes back into the reflection's frame.
   let current=speed*(.64*moving);
   let broadMetres=12.;
-  let waves=drift((w-vec2f(.24,.09)*t)/broadMetres,current/broadMetres,t,dx/broadMetres,dy/broadMetres);
+  let coarse=select(broadMetres,4.,brook);
+  let broadUV=select(w-vec2f(.24,.09)*t,w,brook)/coarse;
+  let waves=drift(broadUV,select(current,speed,brook)/coarse,t,dx/coarse,dy/coarse);
   var small=vec4f(.5);
   let turn=mat2x2f(.8,.6,-.6,.8);
   if (pixel<.4) {
     let fineMetres=3.;
-    let st=turn*(w-vec2f(.17,.06)*t)/fineMetres;
-    let fine=drift(st,turn*current/fineMetres,t,turn*dx/fineMetres,turn*dy/fineMetres);
+    let fineSize=select(fineMetres,1.5,brook);
+    let st=turn*select(w-vec2f(.17,.06)*t,w,brook)/fineSize;
+    let fine=drift(st,turn*select(current,speed*.87,brook)/fineSize,t,turn*dx/fineSize,turn*dy/fineSize);
     small=mix(fine,small,smoothstep(.16,.4,pixel));
   }
   let silt=noise((p+frame.eye.xz)*.065);
   let bend=.21*(silt-.5)+.14*(waves.a-.5);
   let crest=vec2f(.017,.0068)*riverCrest(w,vec2f(.3125,.125),.43*t+bend,dx,dy)
            +vec2f(.010,-.006)*riverCrest(w,vec2f(.625,-.375),.65*t-bend,dx,dy);
-  let gust=wind*(.61+.62*silt+.16*waves.a)*(.64+.36*moving)*(1.-.54*shade);
+  // Current still wrinkles the river in calm weather. Smooth the finest
+  // slopes along fast boat tracks so sub-frame waves don't shimmer.
+  let breeze=max(wind,.86*moving);
+  let gust=breeze*(.61+.62*silt+.16*waves.a)*(.64+.36*moving)*(1.-.39*shade);
   let broad=(waves.rg-.5)*.154+crest;
   let ripple=(small.rg-.5)*turn;
   let swirl=vec2f(-speed.y,speed.x)*eddy*(waves.b-.5)*.15;
-  let slope=broad*(gust*(1.-.72*shore)+.42*churn)+ripple*(.096*gust+.15*churn)+swirl;
+  let running=moving*(1.-.67*shade);
+  let underway=max(item.glow.w,0.)*(1.-smoothstep(20.,46.,length(p-item.glow.xy)));
+  let slope=broad*(gust*(1.-.72*shore)+.42*churn+.27*running)
+    +ripple*((.096*gust+.053*running)*(1.-.57*underway)+.15*churn)+swirl;
 
   // Flecks collect on broken crests, at obstacles and below mapped weirs.
   // A quiet shoreline should not acquire a continuous white rim.
   let froth=.64*waves.b+.36*small.b;
-  var contact=wake(p,item.glow,t,froth)+wake(p,item.uv,t,froth);
+  var contact=wake(p,item.glow,t,froth);
+  if (item.surface.z>0. && item.glow.w>=0. && !brook) {
+    contact=hullWake(w,p,dx,dy,item,contact);
+  }
+  contact+=wake(p,item.uv,t,froth);
   let strength=item.color.a;
-  if (strength>0. && !brook) {
+  if (strength>0.) {
     let d=p-item.more.xy;
     let age=item.more.z;
     let radius=(.4+2.7*age)*strength;
@@ -111,12 +124,22 @@ fn river(w:vec2f,p:vec2f,flow:vec3f,bank:vec3f,dx:vec2f,dy:vec2f,item:Item) -> R
       let edge=r-radius;
       let smallHit=1.-smoothstep(.3,.65,strength);
       let ring=exp(-abs(edge)*(2.5+smallHit*3.))*(1.-smoothstep(.1,2.4,age));
-      let wave=cos(edge*(14.+smallHit*12.))*.28*ring;
+      let wave=cos(edge*(14.+smallHit*12.))*.28*ring*(1.-smoothstep(.056,.16,pixel));
       let bubbles=ring*smoothstep(.26,.64,froth)*(1.-smallHit*.78);
       contact+=vec3f(d*(wave/max(.01,r)),bubbles);
     }
   }
   var tilt=contact.xy-slope;
+  if (brook) {
+    let rapid=flow.b;
+    let core=clamp(bank.z-2.,0.,1.);
+    let tangent=speed/max(.02,length(speed));
+    let across=vec2f(-tangent.y,tangent.x);
+    let turbulence=.116+.113*rapid+.06*core+.28*eddy;
+    let rough=(waves.rg-.5+ripple*.64)*turbulence;
+    let along=tangent*(.062+.103*rapid)*(waves.b-.5);
+    tilt=contact.xy-rough-along-across*eddy*(small.b-.5)*.33;
+  }
   // Fine capillary ripples break the outlines in a pond reflection.
   // The gradients in 'small' already fade unresolved waves at distance.
   if (item.surface.z<0. && !legacy && !brook && bank.x<=0. && length(speed)<.025) {
@@ -126,23 +149,34 @@ fn river(w:vec2f,p:vec2f,flow:vec3f,bank:vec3f,dx:vec2f,dy:vec2f,item:Item) -> R
   if (rain>0. && pixel<.043) { tilt+=rain*ring(w,t,pixel)*.095; }
   let edge=1.-smoothstep(.02,.13+.37*waves.b,distance);
   let flecks=smoothstep(.57,.82,froth)*(.24*edge*moving+.46*eddy);
-  let foam=flecks+weir*smoothstep(.67,.96,froth+.62*weir);
+  var foam=flecks+weir*smoothstep(.67,.96,froth+.62*weir);
+  let normal=normalize(vec3f(tilt.x,1.,tilt.y));
+  if (brook) {
+    let rim=1.-smoothstep(.012,.065+.035*waves.a,depth);
+    let fast=flow.b*clamp(bank.z-2.,0.,1.);
+    let bubbles=smoothstep(.57,.84,.59*small.b+.41*waves.b+.14*eddy);
+    foam=bubbles*(.69*eddy+.17*fast+.11*rim);
+    return River(normal,brookBed(w,normal,eye,depth,pixel),min(.91,foam+contact.z));
+  }
 
   // A suspended green-brown body hides the warmer bed as depth increases.
-  let deep=vec3f(.042,.063,.046)*(.83+.34*silt);
+  let sediment=mix(vec3f(.054,.084,.038),vec3f(.104,.092,.043),silt);
+  let deep=mix(vec3f(.042,.063,.046),sediment,moving)*(.83+.34*silt);
   let bed=vec3f(.155,.132,.079)*(.62+.57*silt+.24*waves.b);
   let body=mix(deep,bed,exp2(-3.1*depth))*(1.-.24*shore)*(1.-.54*shade);
   let white=min(.96,foam+contact.z)*(1.-.48*shade);
-  return River(normalize(vec3f(tilt.x,1.,tilt.y)),body,white);
+  return River(normal,body,white);
 }
 
 // Water collects in the low spots, breaking up the highlight on cobbles.
-fn wetStone(w:vec2f,layer:i32,pixel:f32,liquid:f32) -> vec3f {
-  let cracks=noise(w*3.1);
-  let pool=smoothstep(.465,.71,noise(w*.53)*.54+.28*noise(w*1.64)+.18*cracks);
+fn wetStone(w:vec2f,layer:i32,pixel:f32,liquid:f32,pool:f32) -> vec3f {
+  let cracks=mix(noise(w*3.1),.5,smoothstep(.055,.32,pixel));
   let pavement=select(.92,1.,layer==8 || layer==9);
   let amount=min(1.,liquid*(1.+frame.weather.x*1.05))*pavement;
-  let ringlet=ring(w,frame.ground.z,pixel)*frame.ground.w;
+  var ringlet=vec2f(0.);
+  if (pixel<.043 && frame.ground.w>0.) {
+    ringlet=ring(w,frame.ground.z,pixel)*frame.ground.w;
+  }
   return vec3f(amount*(.07+.09*cracks+.84*pool),ringlet*(.008+.062*pool));
 }
 `;

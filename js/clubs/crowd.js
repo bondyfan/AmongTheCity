@@ -3,6 +3,7 @@ import { PLAYER_SCALE } from '../config.js';
 import { clamp } from './plan.js';
 import { liveCrowd } from './peopleLive.js';
 import { hallGuests } from './guests.js';
+import { indoorProfile } from '../indoor-light/profiles.js';
 
 const {sin,cos,PI}=Math;
 function dress(g,i) {
@@ -16,6 +17,7 @@ function dress(g,i) {
   // Keep the high resolution wardrobe texture, but give each person the
   // coloured stage wash, including when daytime sunlight is above the cellar.
   const source=mesh.material, mat=mesh.material=source.clone();
+  indoorProfile(mat,'club-guest');
   mat.customProgramCacheKey=()=> 'dance-floor-'+source.type;
   mat.onBeforeCompile=shader=>{
     shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`

@@ -3,6 +3,7 @@ import { snowCover } from './snow-contact.js';
 import { basin, filmDepth } from './puddles.js';
 import { RainSpray } from './rain-spray.js';
 import { splashAudio } from './rain-audio.js';
+import { looseSoil } from './tyre-imprint.js';
 
 function track() {
   return {
@@ -51,6 +52,8 @@ export class RainTyres {
     state.cooldown = reset ? 0 : Math.max(0, state.cooldown-dt);
     if (reset) state.contact.time = 0;
     const rx = Math.cos(car.heading), rz = -Math.sin(car.heading);
+    const loose = car._roadContact?.loose ?? car.offroad ?? 0;
+    const churn = own && (loose > .1 || car._ride?.active);
     let impact = 0, hx, hy, hz;
     const p = this.point;
     let prepared = false;
@@ -63,7 +66,7 @@ export class RainTyres {
       w.x = x; w.z = z;
       if (reset) {
         w.wet = false;
-        w.drops = 0;
+        w.drops = w.clods = 0;
         continue;
       }
       const travel = Math.hypot(dx, dz);
@@ -71,17 +74,33 @@ export class RainTyres {
       // Sweep each patch, so a short pool between frames still splashes
       // at the correct point, even when reversing or sliding sideways.
       const steps = Math.ceil(travel / (own ? .15 : .24));
+      const side = i & 1 ? 1 : -1;
+      const scrub = Math.min(1, ((i < 2 ? car.slipF : car.slipR) ?? 0)/4);
       for (let j = 1; j <= steps; j++) {
         const px = x - dx * (1 - j/steps), pz = z - dz * (1 - j/steps);
         const level = basin(px, pz, wet);
-        let depth = 0;
-        if (level + .09 > .552) {
+        let depth = 0, mud = 0;
+        if (churn || level + .09 > .552) {
           if (!prepared) {
             state.contact.prepare(world, car.x, car.z, dt);
             prepared = true;
           }
           if (state.contact.read(p, world, car, px, pz)) {
-            depth = filmDepth(level, p, wet, snowCover(snow, px, pz, p));
+            const cover = snowCover(snow, px, pz, p);
+            depth = filmDepth(level, p, wet, cover);
+            // A wet tyre can throw clumps without a standing pool. Keep
+            // that separate from the water impact sound and its cooldown.
+            if (cover < .065) mud = looseSoil(p,loose)*wet;
+            if (churn && mud > 0) {
+              const density = (this.low ? 4 : 9)*(1+1.6*scrub);
+              w.clods += travel/steps*density*mud*Math.min(1,speed/9);
+              const n = Math.floor(w.clods);
+              if (n) {
+                this.spray ??= new RainSpray(this.scene);
+                this.spray.scatter(p,side*rx,side*rz,dx/travel,dz/travel,speed,mud,n,true);
+                w.clods -= n;
+              }
+            }
           }
         }
         if (depth < (w.wet ? .15 : .32)) {
@@ -98,13 +117,16 @@ export class RainTyres {
           impact = depth;
           hx = px; hy = p.y; hz = pz;
         }
-        const side = i & 1 ? 1 : -1;
         const density = (own ? 43 : 20) * (this.low ? .52 : 1);
         w.drops += travel/steps * density * Math.sqrt(depth) * Math.min(1, .2 + speed/13);
         const count = Math.floor(w.drops);
         if (count) {
           this.spray ??= new RainSpray(this.scene);
-          this.spray.scatter(p, side*rx, side*rz, dx/travel, dz/travel, speed, depth, count);
+          // A puddle still has a light sheet of water over the silt.
+          // Let fine liquid droplets travel farther than the heavy clumps.
+          const dirty = Math.round(count*Math.min(.78,mud));
+          if (dirty) this.spray.scatter(p,side*rx,side*rz,dx/travel,dz/travel,speed,depth,dirty,true);
+          if (count>dirty) this.spray.scatter(p,side*rx,side*rz,dx/travel,dz/travel,speed,depth,count-dirty);
           w.drops -= count;
         }
       }

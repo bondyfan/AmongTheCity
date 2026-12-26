@@ -1,3 +1,5 @@
+import { packRoom, roomSize } from './room-light.js';
+import { packRoots } from './grass-roots.js';
 import { woodlandUniforms } from '../forest-litter.js';
 import { cabinLights } from '../cabin-light.js';
 import { relativeProjection } from './scene.js';
@@ -5,6 +7,8 @@ import { townUniforms } from '../street-light.js';
 import { headMat, tailMat, brakeMat, lampsOn } from '../carpaint.js';
 import { NIGHT } from '../facadeatlas.js';
 import { packCityLights } from './distant-lights.js';
+import { citySize, packDistrict } from './city-light.js';
+import { packDepth } from './view-depth.js';
 import { packAir } from './atmosphere.js';
 import { ForestLight } from './forest-light.js';
 import { scans } from '../miru-material.js';
@@ -14,8 +18,12 @@ const MAX_LIGHTS = 24;
 const GRID=400, SIDE=16, CELL=14;
 const CAB = GRID + SIDE*SIDE;
 export const windOffset = CAB + 80;
-const giOffset = windOffset + 4;
-const airOffset = giOffset + 8;
+const rootOffset = windOffset + 4;
+const roomOffset = rootOffset + 8;
+const aerialOffset = roomOffset + roomSize;
+const giOffset = aerialOffset + 16;
+const cityOffset = giOffset + 8;
+const airOffset = cityOffset + citySize;
 export const roofOffset = airOffset + 4;
 export const frameSize = roofOffset + 32;
 
@@ -28,8 +36,21 @@ function mark(data,k,x,z,r) {
     for(let i=Math.max(0,cell(x-r));i<=x1;i++) data[GRID+j*SIDE+i]+=1<<k;
 }
 
-// Select the nearest street lamps and headlight cones from the same pools
-// the game fills for WebGL. The matrices are in world metres.
+// Rank the moving lights by the fraction of their useful reach. A beam
+// can reach the player from farther away than the rear light of a car.
+// Static lights use spare slots only for lighting airborne precipitation.
+function priority(light) {
+  if (light.tail?.beacon) return -1;
+  if (light.beam) return light.d/(85*85);
+  if (light.tail) return (light.tail.carDistance2 ?? light.d)/(24*24);
+  return 1+light.d/(115*115);
+}
+
+function attenuation(rank,limit) {
+  const t=Math.min(1,Math.max(0,(limit-rank)/(Math.max(.00001,limit)*.68)));
+  return t*t*(3-2*t);
+}
+
 export function nearby(data, pools, eye, tails=[]) {
   data.fill(0,GRID,CAB);
   if (!pools || !(pools._on > .002)) return 0;
@@ -55,14 +76,25 @@ export function nearby(data, pools, eye, tails=[]) {
     const {x,y,z}=tail;
     lights.push({d:x*x+y*y+z*z,x,y,z,tail});
   }
-  lights.sort((a,b)=>a.d-b.d);
+  // A flashing light cannot fall back to the static lamp grid. Reserve
+  // its slot even when the patrol is parked beside a dense row of shops.
+  for (const l of lights) l.rank=priority(l);
+  lights.sort((a,b)=>a.rank-b.rank || a.d-b.d);
   const count = Math.min(MAX_LIGHTS,lights.length);
+  // Fade down *before* a hard range limit or eviction in dense traffic.
+  // The next candidate is continuous even when two cars exchange rank.
+  const limit=Math.min(1,lights[count]?.rank ?? 1);
   for (let k=0; k<count; k++) {
     const {x,y,z,i,beam} = lights[k];
     const start = 80+k*12;
-    const gain = pools._on;
     const rear=lights[k].tail;
-    if (rear) {
+    const gain=pools._on*(rear?.beacon ? attenuation(lights[k].d,40*40) :
+      beam || rear ? attenuation(lights[k].rank,limit) : attenuation(lights[k].d,115*115));
+    if (rear?.beacon) {
+      const {r,g,b}=rear.beacon;
+      data.set([x,y,z,121,r*gain*3.1,g*gain*3.1,b*gain*3.1,3,0,0,0,0],start);
+      mark(data,k,x,z,11);
+    } else if (rear) {
       const power=gain*(.16+.42*rear.brake);
       data.set([x,y,z,13,power,power*.009,power*.003,2,rear.dx,0,rear.dz,-1],start);
       mark(data,k,x,z,3.7);
@@ -99,7 +131,7 @@ export function packCabin(data,eye,lights=cabinLights) {
   }
 }
 
-export function fillFrame(data,draws,{ scene, camera, sky, settings, climate, lightPools, canopy, world },canvas) {
+export function fillFrame(data,draws,{ scene, camera, renderer, sky, settings, climate, lightPools, canopy, world },canvas) {
   const eye = camera.position, { sun, hemi, lightDir } = sky;
   relativeProjection(draws.projection,eye,data,0);
   relativeProjection(draws.lightProjection,eye,data,16);
@@ -146,11 +178,26 @@ export function fillFrame(data,draws,{ scene, camera, sky, settings, climate, li
   data[398]=drops?.visible ? drops.geometry.drawRange.count : 0;
   data[399]=weather?.uRain.value ?? 0;
   packCabin(data,eye);
+  packRoots(data,rootOffset,eye);
+  packRoom(data,roomOffset,eye,renderer?.toneMappingExposure ?? sky.exposure ?? 1,sky.exposure ?? 1,world?.interiors?.visit?.house);
   TREE_U.uTreeWind.value.toArray(data,windOffset);
   // The tree debug switch must not freeze the grass.
   if (!data[windOffset+1]) data.fill(0,windOffset+2,windOffset+4);
   data[windOffset+1] = climate.wind ?? 1;
+  packDepth(data,aerialOffset,camera);
+  data[aerialOffset+2]=Math.max(0,eye.y-(sky._shadowGround ?? eye.y));
+  data[aerialOffset+3]=draws.ocean ?? 0;
+  data.fill(0,aerialOffset+4,giOffset);
+  const band=world?.terrain?.islandBand?.value;
+  if (band) {
+    band.toArray(data,aerialOffset+4);
+    const edge=world.terrain.islandEdge.value;
+    data.set([edge[0]-eye.x,edge[1]-eye.z,edge[2],edge[3]],aerialOffset+8);
+  }
+  const field=draws.airfield?.material.userData.airfield;
+  if (field) data.set([field.ring.value.z,field.ring.value.w,2060,field.air.value],aerialOffset+12);
   draws.grid.pack(data,giOffset);
+  packDistrict(data,cityOffset,draws,eye,lightPools,sky,climate);
   if (canopy?.count) {
     data.set([canopy.cx-eye.x,canopy.cz-eye.z,1/canopy.size,canopy.strength],CAB+48);
   } else data.fill(0,CAB+48,CAB+52);

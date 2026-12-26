@@ -52,11 +52,12 @@ export function helmet(c, on) {
     m = new THREE.SkinnedMesh(shell(c),paint);
     m.name = 'MX helmet';
     m.bindMode = base.bindMode;
-    m.bind(base.skeleton,base.bindMatrix);
     m.boundingSphere = base.boundingSphere;
     m.castShadow = m.receiveShadow = true;
     helmets.set(base,m);
   }
+  // A cached shell may have missed an Ultra skeleton swap while parked.
+  m.bind(base.skeleton,base.bindMatrix);
   m.layers.mask = base.layers.mask;
   base.add(m);
 }

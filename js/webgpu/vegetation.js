@@ -24,6 +24,14 @@ struct TreePixel {
     let covered=u32(f32(available)*saturate(color.a)+noise);
     mask=((1u<<covered)-1u)<<taken;
   }
+  // Fade individual crowns into the measured canopy before the next
+  // island tile loses its trees. The band is disabled at street level.
+  let band=frame.islandBand;
+  if (band.z>0.) {
+    let d=max(abs(v.position.x),abs(v.position.z));
+    let share=1.-band.z*smoothstep(band.x,band.y,d);
+    mask&=(1u<<min(4u,u32(share*4.+noise)))-1u;
+  }
   return TreePixel(color,mask);
 }
 fn underTrees(p:vec3f) -> f32 {

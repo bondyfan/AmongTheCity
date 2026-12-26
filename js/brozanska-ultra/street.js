@@ -15,6 +15,8 @@ function surface(source, uniforms) {
   const mat = new MeshStandardMaterial({ vertexColors: source.vertexColors });
   Object.assign(mat.defines, source.defines);
   mat.name = 'Brozanská paving';
+  mat.userData.roadMaps = { grit: uniforms.uChips, repairs: uniforms.uRepairs,
+    weight: uniforms.uBrozanska, crossing: uniforms.uCrossing };
   const key = source.customProgramCacheKey() + '-brozanska-paving';
   mat.customProgramCacheKey = () => key;
   mat.onBeforeCompile = (shader, renderer) => {

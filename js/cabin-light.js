@@ -147,15 +147,16 @@ function visible(world, span) {
 export function updateCabinLight(car, world, night, pools, glows) {
   const cabin = car?.mesh?.userData?.cabin, cab = cabin?.userData, s = cab?.spec;
   const k = THREE.MathUtils.smoothstep(night, .24, .93);
-  bounds.w = 0;
+  bounds.set(0,0,0,0);
   if (!s) return;
   if (cab.badge) cab.badge.material.color.setScalar(1-.9975*k);
-  if (!k) return;
 
+  // The precipitation pass needs the occupied volume even at noon.
   cabin.updateWorldMatrix(true,false);
   const cy = (s.floorY+s.roofY)*.5, cz = (s.cowlZ+s.backZ)*.5;
   local.copy(cabin.matrixWorld).invert().premultiply(shift.makeTranslation(0,-cy,-cz));
   bounds.set(s.K.wid*.5+.025, s.roofY-cy+.08, s.backZ-cz+.09, k);
+  if (!k) return;
   const half = s.g ? Math.max(s.iwF+.017,s.pillarX) : s.pillarX;
   const h = Math.max(.05,s.roofY-s.scrY);
   screen.set(s.scrY-cy,s.roofY-cy-.032,s.cowlZ-cz,(s.hdrZ-s.cowlZ)/h);

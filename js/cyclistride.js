@@ -143,7 +143,7 @@ export function rideStep(sys, r, dt, wt, cx, cz) {
   // the pose every frame up close, every third past the distance line, every
   // sixth beyond that: a skeleton is seventeen matrices
   const every = d < FAR_OUT ? 1 : d < 120 ? 3 : 6;
-  if (++r.tick % every === 0) { r.ride(r.fit, r.steer, st); r.pedal(r.fit, r.crank, st, r.roll); }
+  if (++r.tick % every === 0) r.ride(r.steer,st,r.crank,r.roll);
 
   // what the traffic is told
   if (r.lane) {

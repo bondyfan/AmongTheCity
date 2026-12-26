@@ -1,6 +1,7 @@
 import { region } from './regions.js';
 const MAHE = region().id === 'mahe';
 import { VERGE_FINISH } from './vergefinish.js';
+import { panelMask } from './fence-panel.js';
 import { TRACK_MATERIAL } from './forest-track-material.js';
 import { TRACK_WEATHER } from './forest-track-weather.js';
 import { trackUniforms, TRACKS } from './miru-weather.js';
@@ -464,6 +465,7 @@ export function surfaceMaterial() {
         uniform float uSnowNight;
         // atcHash / atcNoise / atcUnit: js/groundglsl.js
         ${NOISE_GLSL}
+        ${panelMask(false)}
         ${GRASS_GROUND}
         ${PUDDLES}
         ${SNOW_GLSL}
@@ -700,6 +702,8 @@ export function surfaceMaterial() {
         float waterPixel = max(fwidth(vWorldXZ.x), fwidth(vWorldXZ.y));
         {
           float materialId = floor(vSurf + .5);
+          vec2 panelPixel = fwidth(vUv);
+          if (materialId == 7. && vUv.y > .55 && fenceGap(vUv,panelPixel)) discard;
           bool onTrack = vUv.y < -.019 && vUv.y > -.21 && materialId >= 4. && materialId <= 6.;
           float trailEdge = 0.;
           if (onTrack) {

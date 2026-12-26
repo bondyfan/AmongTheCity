@@ -3,6 +3,7 @@
 // common origin. Work on a snapped patch and reuse the image between moves.
 import * as THREE from 'three';
 import { CHUNK } from './config.js';
+import { survivingRoof } from './damage-cover.js';
 import { renderDetail } from './miru-material.js';
 
 const SPAN=192, PX=768;
@@ -46,19 +47,19 @@ export function updateStreetLight(world,eye,player,now) {
   if (!renderDetail.value || !world?.city?.chunkIndex) {center.w=0; return;}
   const x=32*Math.round(eye.x/32),z=32*Math.round(eye.z/32);
   const palette=wallPalettes.get(world);
-  const shift=!center.w||x!==center.x||z!==center.z||palette?.dirty||world.treeCuts!==lastCuts;
+  const damage=world.interiors?.damageVersion ?? 0;
+  const changed=damage!==lastDamage;
+  const shift=changed||!center.w||x!==center.x||z!==center.z||palette?.dirty||world.treeCuts!==lastCuts;
   if(!shift && now-checked<750) return;
-  if(shift && center.w && Math.hypot(x-center.x,z-center.z)<64 && now-refreshed<450) return;
+  if(shift && !changed && center.w && Math.hypot(x-center.x,z-center.z)<64 && now-refreshed<450) return;
   checked=now;
   const buildings=new Set(),props=new Set();
-  let damage=0;
   for(let i=Math.floor((x-96)/CHUNK); i<=Math.floor((x+96)/CHUNK); i++)
     for(let j=Math.floor((z-96)/CHUNK); j<=Math.floor((z+96)/CHUNK); j++) {
       const cell=world.city.chunkIndex.get(i+','+j);
       if(!cell) continue;
       for(const b of cell.buildings??[]) {
         if(!b.o?.length || b.y>.5 || b.t==='roof') continue;
-        if(world.interiors?.models?.get(b._id)?.damaged){damage++;continue;}
         buildings.add(b);
       }
       for(const f of cell.furniture??[]) {
@@ -70,7 +71,7 @@ export function updateStreetLight(world,eye,player,now) {
   // A streamed replacement can keep the count but move a trunk.
   for(let i=0;i<n*3;i++) roots=(Math.imul(roots,31)+Math.round(trunks[i]*32))|0;
   const count=buildings.size*4096+props.size;
-  if(!shift && count===lastCount && damage===lastDamage && roots===lastRoots) return;
+  if(!shift && count===lastCount && roots===lastRoots) return;
   if(!ctx) {
     const canvas=document.createElement('canvas');
     canvas.width=canvas.height=PX;
@@ -94,8 +95,9 @@ export function updateStreetLight(world,eye,player,now) {
   for(const b of buildings) {
     const [a,c]=b.o[0];
     const g=world.terrain.heightAt(a,c);
-    const shape=new Path2D();
-    for(const ring of [b.o,...(b.i??[])]) {
+    const model=world.interiors?.models?.get(b._id);
+    const shape=model?.damaged ? survivingRoof(model) : new Path2D();
+    if (!model?.damaged) for(const ring of [b.o,...(b.i??[])]) {
       if(!ring.length) continue;
       shape.moveTo(...ring[0]);
       for(let j=1;j<ring.length;j++) shape.lineTo(...ring[j]);

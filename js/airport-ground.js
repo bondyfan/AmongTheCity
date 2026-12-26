@@ -54,6 +54,7 @@ function treeLine(group) {
   const mat=standMaterial({uWoodRing:ring,uWoodRange:{value:new THREE.Vector4(2060,0,0,0)}},true);
   // A continuous far ring can share the horizon range across the open
   // airfield without showing the near chunks' cutoff. Keep weather fog.
+  mat.userData.airfield={air,ring};
   const patch=mat.onBeforeCompile;
   mat.onBeforeCompile=shader=>{
     patch(shader);

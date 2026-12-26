@@ -20,6 +20,7 @@
 import { CHUNK } from './config.js';
 import { strHash } from './identity.js';
 import { built } from './brezuvky/site.js';
+import { brookField, nearest } from './water/brook.js';
 
 const CAR_LEN = 5.0, CAR_WID = 1.9;      // the footprint tested: a van's, so any kind fits
 const PROP_R = 0.75;                     // m a bench, bin, tree trunk or sign keeps a car's side off
@@ -72,6 +73,15 @@ export function footprintClear(city, x, z, h, len = CAR_LEN, wid = CAR_WID, opts
   for (let ci = c0; ci <= c1; ci++) for (let cj = d0; cj <= d1; cj++) {
     const cell = idx.get(ci + ',' + cj);
     if (!cell) continue;
+    // Narrow streams have no water polygon. Use the same meanders and
+    // cut banks as the terrain, including the door and exit footprints.
+    if (cell.brooks?.length) {
+      const field = brookField(cell, ci * CHUNK, cj * CHUNK);
+      for (let i = 0; i < pts.length; i += 2) {
+        const q = nearest(field, pts[i], pts[i + 1]);
+        if (q && q.shore < q.bank + .25) return false;
+      }
+    }
     for (const b of cell.buildings ?? []) {
       if (seen.has(b) || !b.o || b.y > (opts?.clearance ?? 0.5)) continue;
       seen.add(b);

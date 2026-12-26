@@ -9,6 +9,15 @@ const matrix = new Matrix4(), offset = new Vector3(), unit = new Vector3(1,1,1);
 const a = new Vector3(), b = new Vector3(), c = new Vector3();
 const axis = new Vector3(), lift = new Vector3(), delta = new Quaternion();
 
+// A custom haircut can be fitted either before the Ultra layer takes
+// ownership or while it is active. Its skeleton must survive both swaps.
+function swapSkin(mesh, from, to) {
+  mesh.skeleton = to;
+  for (const list of [mesh.children,mesh.parent?.children ?? []]) {
+    for (const m of list) if (m.isSkinnedMesh && m.skeleton === from) m.skeleton = to;
+  }
+}
+
 export function displaySkin(mesh) {
   const source = mesh.skeleton;
   const skin = new Skeleton(source.bones, source.boneInverses);
@@ -16,7 +25,7 @@ export function displaySkin(mesh) {
   const length = skin.boneMatrices.length;
   // Three may have padded the source array to a square bone texture.
   skin.boneMatrices.set(source.boneMatrices.subarray(0, length));
-  mesh.skeleton = skin;
+  swapSkin(mesh,source,skin);
   return {
     source, skin,
     copy() {
@@ -24,7 +33,7 @@ export function displaySkin(mesh) {
       if (skin.boneTexture) skin.boneTexture.needsUpdate = true;
     },
     dispose() {
-      if (mesh.skeleton === skin) mesh.skeleton = source;
+      if (mesh.skeleton === skin) swapSkin(mesh,skin,source);
       skin.dispose();
     },
   };

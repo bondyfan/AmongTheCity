@@ -133,6 +133,11 @@ test('live weather, shared paint, streaming, lighting and release on a real grou
   ground.onBeforeCompile(shader);
   const {uniforms,fragmentShader:frag}=shader;
   assert.equal(uniforms.uCrossing.value,1);
+  const maps=ground.userData.roadMaps;
+  assert.equal(maps.crossing,uniforms.uCrossing);
+  assert.equal(maps.grit,uniforms.uChips);
+  assert.equal(maps.repairs,uniforms.uRepairs);
+  assert.equal(maps.weight,uniforms.uBrozanska);
   assert.equal(uniforms.uChips.value.flipY,false);
   assert(!source.userData.shader);
   assert.match(frag,/trafficWear\(p\)/);
@@ -206,9 +211,14 @@ test('only complete flat end discs covered by the loaded pad are trimmed, in eit
   layer.update(ctx);
   assert.equal(east.mesh.geometry,east.g);
   assert.equal(pad.mesh.geometry,pad.g);
+  const fewer=batch(source,5);
+  ctx.world.built.set('13,-32',fewer.group);
+  layer.update(ctx);
+  assert.equal(fewer.mesh.material.userData.roadMaps.crossing.value,0);
   ctx.world.built.set('13,-32',pad.group);
   ctx.world.built.set('14,-32',partial.group);
   layer.update(ctx);
+  assert.equal(pad.mesh.material.userData.roadMaps.crossing.value,1);
   assert.equal(partial.mesh.geometry,partial.g);
   ctx.world.built.set('14,-32',east.group);
   layer.update(ctx);

@@ -1,3 +1,4 @@
+import { indoorProfile } from '../indoor-light/profiles.js';
 import * as T from 'three';
 import { palette } from './palette.js';
 
@@ -72,6 +73,7 @@ export function halos(parent,count,clock) {
       return max(0.,1.-rr)*(.22*exp(-4.*rr)+.46*exp(-39.*rr)+.85*exp(-355.*rr));
     }`,clock);
   const glow=new T.InstancedMesh(new T.PlaneGeometry(),mat,count);
+  indoorProfile(mat,'halo',{clock});
   glow.frustumCulled=false;
   parent.add(glow);
   const matrix=new T.Matrix4(),tint=new T.Color();
@@ -111,6 +113,7 @@ export function shafts(parent,count) {
         *smoothstep(.18,1.,length(eye));
     }`,clock);
   const beams=new T.InstancedMesh(cone,mat,count);
+  indoorProfile(mat,'shaft',{clock});
   beams.frustumCulled=false;
   parent.add(beams);
   const m=new T.Matrix4(),down=new T.Vector3(0,-1,0),dir=new T.Vector3();

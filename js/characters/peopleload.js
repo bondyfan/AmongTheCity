@@ -15,6 +15,7 @@ import { MOBILE } from '../mobile.js';
 import * as THREE from 'three';
 import { GLTFLoader } from '../../libs/GLTFLoader.js';
 import { patchPeopleMaterial } from '../peoplemat.js';
+import { garmentRows } from './fabric.js';
 import { prepareAvatar, addClipSource, setRoles, setPeopleReady, peopleReady, setTextureFetcher } from './avatars.js';
 import { setCatalog } from './cast.js';
 import { readClipFile } from './rawclips.js';
@@ -101,6 +102,7 @@ async function loadAvatar(loader, base, m, e, farTex) {
     scene: g.scene, parts, farMesh: far, material: materialFor(tile, 'people-near-1'), farMaterial: materialFor(tile, 'people-far-0'),
     faces: e.faces ?? m.faces ?? '+z' });
   av.tile = tile;
+  if (av.geometry.attributes.feature) av.material.userData.garment = garmentRows(av);
   // On phones keep the shared atlas for the crowd and creator thumbnails.
   av.hiUrl = MOBILE && tile ? null : e.atlas ?? null;
   return av;

@@ -11,8 +11,7 @@ export function growthBounds(g) {
   max.y+=.066;
 }
 
-// Functions used only for the existing Ultra tree profile. The instance
-// colour still carries the taxon, even for the separate leaf-tip batch.
+// The instance colour carries the taxon, even for the leaf-tip batch.
 export const ultraTreeShader = /* wgsl */ `
 fn treeTaxon(item:Item) -> u32 {
   let tag=vec2u(round(item.color.rb*255.)) & vec2u(3u);
@@ -68,19 +67,27 @@ fn farBark(item:Item,stem:f32) -> vec3f {
   return tone*(.8+.4*fract(dot(item.model[0].xz,vec2f(1.47,3.83))));
 }
 
+// A species tag steals low bits from red and blue. Drive foliage value
+// from green so that even a dark crown can turn russet or gold. Keep the
+// phase fixed in the instance, including through atlas and view changes.
+fn deciduous(c:vec3f,gold:f32) -> vec3f {
+  let fresh=vec3f(.72*c.g+.23*c.r,1.52*c.g,.54*c.b+.052*c.g);
+  let autumn=c.g*mix(vec3f(2.07,.53,.065),vec3f(2.68,1.62,.16),gold);
+  return mix(mix(c,fresh,frame.season.y),autumn,frame.season.z);
+}
 fn treePigment(item:Item) -> vec3f {
   let sp=treeTaxon(item);
   let gold=fract(item.model[0].x*1.485+item.model[0].z*.56);
+  if (sp==15u) { return item.color.rgb; }
   if (sp==6u || sp==7u) {
+    if (frame.wood.w==0.) { return item.color.rgb; }
     // The stand lightness offset can drive all three linear channels
     // almost to zero on spruce. Preserve a shaded needle reflectance.
     let needles=max(item.color.rgb,vec3f(.041,.087,.028));
     return needles*mix(vec3f(.99,1.06,1.02),vec3f(1.47,1.22,.74),gold);
   }
   let lush=mix(vec3f(.97,1.03,.96),vec3f(1.32,1.12,.73),gold);
-  let fresh=vec3f(1.42,1.23,.91);
-  let autumn=mix(vec3f(2.35,.49,.21),vec3f(3.18,1.24,.39),gold);
-  return item.color.rgb*mix(mix(lush,fresh,frame.season.y),autumn,frame.season.z);
+  return deciduous(item.color.rgb*select(vec3f(1.),lush,frame.wood.w>0.),gold);
 }
 
 struct Bark { base:vec3f, normal:vec3f }

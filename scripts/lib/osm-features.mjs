@@ -982,6 +982,12 @@ function processBarriers(els, owns) {
     // NOT `o` — that name means "outer ring" everywhere else in this pipeline,
     // and geo.js' bucketizer reads f.o as the polygon to walk.
     if (/^(chain_link|wire|railing|metal)$/.test(t.fence_type ?? '')) r.se = 1;
+    if (k === 'fence') {
+      if (/^(chain_link|wire|mesh|wire_mesh)$/.test(t.fence_type)) r.panel = 'wire';
+      else if (/^(railing|metal|bars|palisade)$/.test(t.fence_type)) r.panel = 'bars';
+      else if (/^(picket|picket_fence)$/.test(t.fence_type)) r.panel = 'pickets';
+      else if (/^(wood|wooden|board|privacy)$/.test(t.fence_type) || t.material === 'wood') r.panel = 'boards';
+    }
     out.push(r);
   }
   return out;

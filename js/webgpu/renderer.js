@@ -1,4 +1,8 @@
 import { woodlandUniforms } from '../forest-litter.js';
+import { drawAirfield } from './airfield.js';
+import { flightPipeline } from './flight-surfaces.js';
+import { cameraDepth } from './view-depth.js';
+import { VENUE } from './venue-data.js';
 import { WindowPass } from './window-pass.js';
 import { visibleRanges } from './visible-ranges.js';
 import { IndirectLight } from './indirect.js';
@@ -7,6 +11,7 @@ import { Canopy } from './canopy.js';
 import { AdditiveBlending, BackSide, DoubleSide } from 'three';
 import { carBodyData } from '../carbody-data.js';
 import { shader } from './shaders.js';
+import { wakeMap } from './inland-wake.js';
 import { Post, HDR } from './post.js';
 import { ResourceCache, upload, vertexLayout } from './geometry.js';
 import { SceneDraws, STRIDE } from './scene.js';
@@ -14,6 +19,8 @@ import { Textures } from './textures.js';
 import { fillFrame, frameSize, roofOffset } from './lighting.js';
 import { roofAtlas } from '../roofatlas.js';
 import { cityPoints, pointLayout } from './distant-lights.js';
+import { LampGrid } from './lamp-grid.js';
+import { drawPanorama } from './panorama.js';
 
 export async function openRenderer(fail) {
   const adapter = await navigator.gpu?.requestAdapter({ powerPreference:'high-performance' });
@@ -53,9 +60,10 @@ export async function openRenderer(fail) {
 const alpha = {srcFactor:'one',dstFactor:'one-minus-src-alpha'};
 const blend = { color:{srcFactor:'src-alpha',dstFactor:'one-minus-src-alpha'},alpha };
 const add = { color:{srcFactor:'src-alpha',dstFactor:'one'},alpha };
+const imprint = { color:{srcFactor:'dst',dstFactor:'one-minus-src-alpha'},alpha };
 const binding = (binding,buffer,visibility=GPUShaderStage.VERTEX) => ({binding,visibility,buffer:{type:buffer}});
 const fragment = (binding,desc) => ({binding,visibility:GPUShaderStage.FRAGMENT,...desc});
-const depthAttachment = tex => ({view:tex.createView(), depthClearValue:1,depthLoadOp:'clear',depthStoreOp:'store'});
+const depthAttachment = (tex,depthClearValue=1) => ({view:tex.createView(), depthClearValue,depthLoadOp:'clear',depthStoreOp:'store'});
 
 class WorldRenderer {
   cache = new ResourceCache();
@@ -72,11 +80,13 @@ class WorldRenderer {
     this.context = context;
     this.canopy = new Canopy(device);
     this.post = new Post(device,format);
+    this.lampGrid = new LampGrid(device);
     this.module = device.createShaderModule({label:'Among The City',code:shader});
     this.dataLayout = device.createBindGroupLayout({entries:[
       binding(0,'uniform',GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT),
       binding(1,'read-only-storage',GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT),
       binding(2,'read-only-storage',GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT),
+      binding(3,'read-only-storage',GPUShaderStage.FRAGMENT),
     ]});
     this.lightLayout = device.createBindGroupLayout({entries:[
       fragment(0,{texture:{sampleType:'depth'}}),fragment(1,{sampler:{type:'comparison'}}),
@@ -89,7 +99,9 @@ class WorldRenderer {
       fragment(14,{texture:{viewDimension:'2d-array'}}),fragment(15,{texture:{viewDimension:'3d'}}),
     ]});
     const mapLayout = device.createBindGroupLayout({entries:[
-      fragment(0,{texture:{}}),fragment(1,{sampler:{}}),fragment(2,{texture:{}}),
+      fragment(0,{texture:{}}),
+      {binding:1,sampler:{},visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT},
+      {binding:2,texture:{},visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT},
     ]});
     this.indirect = new IndirectLight(device,this.module,this.dataLayout,mapLayout);
     this.textures = new Textures(device,mapLayout,this.frame);
@@ -105,6 +117,10 @@ class WorldRenderer {
       depthStencil:{format:'depth24plus',depthWriteEnabled:true,depthCompare:'less',depthBias:1,depthBiasSlopeScale:1.2},
     };
     this.caster = device.createRenderPipeline(caster);
+    this.streetCaster = device.createRenderPipeline({...caster,
+      vertex:{...caster.vertex,entryPoint:'streetCaster'},
+      fragment:{module:this.module,entryPoint:'streetShadow',targets:[]},
+    });
     this.foliage = device.createBindGroupLayout({entries:[fragment(3,{sampler:{}}),fragment(11,{texture:{}})]});
     this.cutout = device.createRenderPipeline({...caster,
       layout:device.createPipelineLayout({bindGroupLayouts:[this.dataLayout,this.foliage]}),
@@ -115,26 +131,26 @@ class WorldRenderer {
       layout:device.createPipelineLayout({bindGroupLayouts:[this.dataLayout,this.lightLayout]}),
       vertex:{module:this.module,entryPoint:'skyVertex'},
       fragment:{module:this.module,entryPoint:'skyFragment',targets:[{format:HDR}]},
-      multisample:{count:4},depthStencil:{format:'depth24plus',depthWriteEnabled:false,depthCompare:'less-equal'},
+      multisample:{count:4},depthStencil:{format:cameraDepth,depthWriteEnabled:false,depthCompare:'greater-equal'},
     });
     this.mist = device.createRenderPipeline({
       layout:basic,vertex:{module:this.module,entryPoint:'mist'},
       fragment:{module:this.module,entryPoint:'sparkle',targets:[{
         format:HDR,blend:add,writeMask:GPUColorWrite.RED|GPUColorWrite.GREEN|GPUColorWrite.BLUE,
       }]},
-      multisample:{count:4},depthStencil:{format:'depth24plus',depthWriteEnabled:false,depthCompare:'less-equal'},
+      multisample:{count:4},depthStencil:{format:cameraDepth,depthWriteEnabled:false,depthCompare:'greater-equal'},
     });
     this.city = device.createRenderPipeline({
       layout:basic,vertex:{module:this.module,entryPoint:'cityPoint',buffers:[pointLayout]},
       fragment:{module:this.module,entryPoint:'cityGlow',targets:[{
         format:HDR,blend:add,writeMask:GPUColorWrite.RED|GPUColorWrite.GREEN|GPUColorWrite.BLUE,
       }]},
-      multisample:{count:4},depthStencil:{format:'depth24plus',depthWriteEnabled:false,depthCompare:'less-equal'},
+      multisample:{count:4},depthStencil:{format:cameraDepth,depthWriteEnabled:false,depthCompare:'greater-equal'},
     });
     this.grass = device.createRenderPipeline({
       layout:this.layout, vertex:{module:this.module,entryPoint:'vertex',buffers:[vertexLayout]},
       fragment:{module:this.module,entryPoint:'blade',targets:[{format:HDR}]},
-      multisample:{count:4},depthStencil:{format:'depth24plus',depthWriteEnabled:true,depthCompare:'less-equal'},
+      multisample:{count:4},depthStencil:{format:cameraDepth,depthWriteEnabled:true,depthCompare:'greater-equal'},
     });
     this.pipeline('back',true,true,0);
   }
@@ -144,15 +160,17 @@ class WorldRenderer {
     // opaque surfaces. Keep the general pipeline usable while these warm up.
     const surfaceKind=write && test && !blendMode && !alphaTest && !coverage &&
       (kind===0 || kind===1 || kind===2 || kind===3 || kind===14 || kind===15) ? kind : -1;
-    const key = cullMode+(write?1:0)+(test?1:0)+blendMode+(alphaTest?1:0)+(coverage?1:0)+':'+(tree?'tree':surfaceKind);
+    const venue=kind===VENUE;
+    const key = cullMode+(write?1:0)+(test?1:0)+blendMode+(alphaTest?1:0)+(coverage?1:0)+':'+(tree?'tree':venue?'venue':surfaceKind);
     if (this.pipelines.has(key)) return this.pipelines.get(key);
     const desc = {
       layout:this.layout, vertex:{module:this.module,entryPoint:'vertex',buffers:[vertexLayout]},
-      fragment:{module:this.module,entryPoint:tree?'treeFragment':'fragment',constants:{alphaTest,blended:blendMode!==0,surfaceKind},targets:[{
-        format:HDR,blend:blendMode === 1 ? blend : blendMode === 2 ? add : undefined,
+      fragment:{module:this.module,entryPoint:tree?'treeFragment':venue?'venueFragment':'fragment',
+        constants:venue?{}:{alphaTest,blended:blendMode!==0,surfaceKind},targets:[{
+        format:HDR,blend:blendMode === 1 ? blend : blendMode === 2 ? add : blendMode === 3 ? imprint : undefined,
       }]},
       primitive:{cullMode},multisample:{count:4,alphaToCoverageEnabled:coverage},
-      depthStencil:{format:'depth24plus',depthWriteEnabled:write,depthCompare:test?'less-equal':'always'},
+      depthStencil:{format:cameraDepth,depthWriteEnabled:write,depthCompare:test?'greater-equal':'always'},
     };
     if(surfaceKind>=0) {
       const general=this.pipeline(cullMode,write,test,blendMode);
@@ -176,7 +194,7 @@ class WorldRenderer {
       this.depth?.destroy();
       const attachment = {size:[width,height],sampleCount:4,usage:GPUTextureUsage.RENDER_ATTACHMENT};
       this.color = this.device.createTexture({...attachment,format:HDR});
-      this.depth = this.device.createTexture({...attachment,format:'depth24plus',
+      this.depth = this.device.createTexture({...attachment,format:cameraDepth,
         usage:attachment.usage | GPUTextureUsage.TEXTURE_BINDING});
       this.post.resize(width,height,this.depth);
     }
@@ -204,7 +222,7 @@ class WorldRenderer {
 
   dataGroup(instances,bones) {
     return this.device.createBindGroup({layout:this.dataLayout,entries:
-      [this.uniforms,instances,bones].map((buffer,binding)=>({binding,resource:{buffer}}))});
+      [this.uniforms,instances,bones,this.lampGrid.buffer].map((buffer,binding)=>({binding,resource:{buffer}}))});
   }
 
   batch(pass, draws, shadow=false, indirect=false, mirror=null) {
@@ -233,22 +251,31 @@ class WorldRenderer {
         const group=this.textures.map(this.cache,m.map);
         if (group !== texture) pass.setBindGroup(2,texture = group);
       } else if (shadow) {
-        const pipeline=leaves!=null ? this.cutout : this.caster;
+        const pipeline=leaves!=null ? this.cutout : draw.kind===3 ? this.streetCaster : this.caster;
         if (pipeline !== prev) pass.setPipeline(prev = pipeline);
         if (leaves!=null) pass.setBindGroup(1,this.textures.cuts);
       } else {
         const cull = boughs || m.side === DoubleSide ? 'none' : m.side === BackSide ? 'front' : 'back';
-        const pipeline = m.userData.grassFade ? this.grass : this.pipeline(cull,m.depthWrite,m.depthTest,
-          m.blending === AdditiveBlending ? 2 : m.transparent ? 1 : 0,
+        const flight=m.userData.flightSurface;
+        const pipeline = flight ? flightPipeline(this,flight,HDR) : m.userData.grassFade ? this.grass : this.pipeline(cull,m.depthWrite,m.depthTest,
+          draw.kind === 24 ? 3 : m.blending === AdditiveBlending ? 2 : m.transparent ? 1 : 0,
           m.alphaTest > 0 || leaves != null || m.userData.glassU?.uDoorC?.value.z > .5,
           !!(m.alphaToCoverage && m.emissiveMap),draw.kind,leaves!=null);
         if (pipeline !== prev) pass.setPipeline(prev = pipeline);
-        const map=m.map ?? m.uniforms?.map?.value ?? m.uniforms?.uWaves?.value ?? carBodyData.get(m)?.decal;
+        const map=draw.poster ?? m.map ?? m.uniforms?.map?.value ?? m.uniforms?.uWaves?.value ?? carBodyData.get(m)?.decal;
         // Ground and facade have no emissive atlas. Reuse the binding.
-        const layer = facade ? this.roofs : (m.userData.streetSurface || m.userData.orthoDetail)
-          ? woodlandUniforms.uLitter.value : m.userData.wetlandMap ?? m.emissiveMap;
+        const layer = facade ? this.roofs : (m.userData.streetSurface || m.userData.orthoDetail || m.userData.avenueGround)
+          ? woodlandUniforms.uLitter.value : m.userData.linden ? m.normalMap :
+            draw.layer ?? m.userData.wetlandMap ?? wakeMap(m) ?? m.emissiveMap;
         const atlas=m.userData.glassU && this.draws.seats.texture;
-        const group = picture || (atlas ? this.textures.seated(this.cache,map,atlas) : this.textures.surface(this.cache,map,layer));
+        const road = m.userData.roadMaps;
+        const relief=m.userData.islandRelief;
+        const group = picture || (flight==='ocean' ? this.textures.surface(this.cache,map,m.uniforms.uMap.value) :
+          flight==='runway' ? this.textures.map(this.cache,m.uniforms.aggregate.value) :
+          relief?.band.value.z>0 ? this.textures.surface(this.cache,relief.detail.value,relief.cover.value) :
+          road ? this.textures.surface(this.cache,
+          (road.grit ?? road.granite).value,(road.repairs ?? road.facets).value) :
+          atlas ? this.textures.seated(this.cache,map,atlas) : this.textures.surface(this.cache,map,layer));
         if (group !== texture) pass.setBindGroup(2,texture = group);
       }
       pass.setVertexBuffer(0,buffers.vertices);
@@ -278,6 +305,7 @@ class WorldRenderer {
     draws.seats.update(frame.renderer,this.textures);
     draws.prepare(frame,this.cache,device);
     fillFrame(this.frame,draws,frame,this.canvas);
+    this.lampGrid.update(device,frame.lightPools);
     this.textures.grove.update(frame.world,frame.camera.position,frame.settings,this.textures);
     this.lights = this.textures.lighting(this.lightLayout,this.foliage,this.shadow,this.cache,this.frame,this.canopy,this.indirect,this.windowPass);
     this.updateBuffers();
@@ -294,14 +322,16 @@ class WorldRenderer {
     const pass = encoder.beginRenderPass({
       colorAttachments:[{view:this.color.createView(),resolveTarget:this.post.sceneView,
         clearValue:[0,0,0,1],loadOp:'clear',storeOp:'discard'}],
-      depthStencilAttachment:depthAttachment(this.depth),
+      depthStencilAttachment:depthAttachment(this.depth,0),
     });
     pass.setBindGroup(0,this.group);
     pass.setBindGroup(1,this.lights);
     this.batch(pass,draws.opaque);
+    if (draws.airfield) drawAirfield(pass,this,HDR);
+    if (draws.panorama) drawPanorama(pass,this,draws.panorama,HDR,cameraDepth);
     pass.setPipeline(this.dome);
     pass.draw(3);
-    if (draws.cityLights.length) {
+    if (draws.cityLights.length || draws.lenses.count) {
       pass.setPipeline(this.city);
       pass.setBindGroup(0,this.group);
       draws.cityLights.forEach((source,tier)=>{
@@ -310,15 +340,20 @@ class WorldRenderer {
         pass.setVertexBuffer(0,batch.vertices);
         pass.draw(6,batch.count);
       });
+      draws.lenses.draw(device,pass);
     }
+    pass.setBindGroup(1,this.lights);
+    this.batch(pass,draws.blended);
     const specks=this.frame[47]+this.frame[398];
     if (specks>0) {
       pass.setPipeline(this.mist);
       pass.setBindGroup(0,this.group);
       pass.draw(6,specks);
     }
-    pass.setBindGroup(1,this.lights);
-    this.batch(pass,draws.blended);
+    if (draws.afterRain.length) {
+      pass.setBindGroup(1,this.lights);
+      this.batch(pass,draws.afterRain);
+    }
     pass.end();
     this.post.render(encoder,this.context.getCurrentTexture().createView(),frame,this);
     device.queue.submit([encoder.finish()]);

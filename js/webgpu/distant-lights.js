@@ -1,4 +1,5 @@
 import { upload } from './geometry.js';
+import { vehiclePoint } from './vehicle-lights.js';
 
 // The lamp planner, streaming tiers and overview worker already populate
 // these three sets. Upload positions once per revision, not per camera step.
@@ -47,11 +48,14 @@ export function packCityLights(data,start,sources) {
 export const distantLights = /* wgsl */ `
 @vertex fn cityPoint(@location(0) point:vec4f,@location(1) tint:vec3f,@builtin(vertex_index) id:u32) -> Speck {
   let st=array<vec2f,6>(vec2f(-1.,1.),vec2f(1.,1.),vec2f(-1.,-1.),vec2f(-1.,-1.),vec2f(1.,1.),vec2f(1.,-1.))[id];
-  let p=point.xyz-frame.eye.xyz;
-  var clip=project(frame.view*vec4f(p,1.));
+  let p=select(point.xyz-frame.eye.xyz,point.xyz,point.w>=3.);
+  let d=length(p);
+  // Move the glint just clear of its own housing along the viewing ray.
+  let offset=select(select(0.,.20,point.w==0.),.10,point.w>=3.);
+  var clip=project(frame.view*vec4f(p*(1.-offset/max(.25,d)),1.));
   let skip=Speck(vec4f(2.,2.,2.,1.),st,vec4f(0.));
   if (clip.w<=0. || any(abs(clip.xy)>vec2f(1.05*clip.w))) { return skip; }
-  let d=length(p);
+  ${vehiclePoint}
   var radius=1.5;
   var energy=0.;
   if (point.w==2.) {
@@ -62,19 +66,34 @@ export const distantLights = /* wgsl */ `
     energy=.8*frame.wall.z*fade/(1.+d*d*.00000032);
   } else {
     let source=select(frame.nearTown,frame.farTown,point.w>0.);
-    let start=select(smoothstep(40.,95.,d),smoothstep(.8*source.x,max(.01,source.x),clip.w),point.w>0.);
-    let fade=start*(1.-smoothstep(.8*source.y,source.y,clip.w));
+    let start=select(1.,smoothstep(.8*source.x,max(.01,source.x),d),point.w>0.);
+    let fade=start*(1.-smoothstep(.8*source.y,source.y,d));
     let px=source.z*sqrt(frame.eye.w)*frame.weather.z*.5/clip.w;
-    radius=clamp(px,1.1,14.);
+    radius=clamp(px,1.35,14.);
     energy=source.w*fade*min(1.,3.*px*px/(radius*radius))*(1.-smoothstep(frame.haze.w,frame.zenith.w,d));
+    if (point.w==0.) {
+      // One continuous source across the whole street. No membership
+      // change in the small moving-light grid can turn this halo off.
+      let near=1.-smoothstep(24.,84.,d);
+      radius=mix(radius,clamp(px*1.54,7.,82.),near);
+      clip+=vec4f(st*(2.*radius*clip.w)/frame.weather.zw,0.,0.);
+      let warm=tint*vec3f(1.,.79,.58);
+      return Speck(clip,st,vec4f(warm*energy/(1.+.21*energy*tint.r),-near));
+    }
   }
   if (energy<.0005) { return skip; }
   clip+=vec4f(st*(2.*radius*clip.w)/frame.weather.zw,0.,0.);
-  return Speck(clip,st,vec4f(tint*energy,point.w));
+  // Preserve the warmer lantern cores without blowing out a whole quad.
+  let warmth=select(vec3f(1.,.79,.58),vec3f(1.,.91,.79),point.w>0.);
+  return Speck(clip,st,vec4f(tint*warmth*energy/(1.+.21*energy*tint.r),point.w));
 }
 @fragment fn cityGlow(v:Speck) -> @location(0) vec4f {
   let d=dot(v.st,v.st);
-  let profile=select(exp(-5.5*d),1.,v.tint.w>1.);
+  var profile=select(.86*exp(-7.*d)+.14*exp(-2.2*d),exp(-2.6*d),v.tint.w>1.);
+  if (v.tint.w<0.) {
+    let halo=exp2(-11.*sqrt(d))*.67+exp2(-5.*d)*(.05+.09*frame.ground.w);
+    profile=mix(profile,halo+1.62*exp2(-198.*d),-v.tint.w);
+  }
   return vec4f(v.tint.rgb*profile*(1.-smoothstep(0.,1.,d)),1.);
 }
 `;

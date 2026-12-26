@@ -73,28 +73,31 @@ export class RainSpray {
     };
     this.mesh = new THREE.Mesh(geo, mat);
     this.mesh.name = 'rain-spray';
+    this.mesh.userData.wheelSpray = true;
     this.mesh.renderOrder = 5;
     this.mesh.frustumCulled = false;
     this.mesh.visible = false;
     scene.add(this.mesh);
   }
 
-  scatter(p, rightX, rightZ, dirX, dirZ, speed, depth, count) {
+  scatter(p, rightX, rightZ, dirX, dirZ, speed, depth, count, mud=false) {
     const energy = Math.min(1, speed / 22) ** .68 * Math.sqrt(depth);
     for (let i = 0; i < count && this.n < LIMIT; i++) {
       const q = this.drops[this.n++];
-      const mist = Math.random() < .28;
-      const side = (.46 + 4.9 * energy) * (.36 + .76 * Math.random());
-      const back = (.34 + 3.4 * energy) * (Math.random() * 1.5 - .32);
+      const mist = Math.random() < (mud ? .17 : .28);
+      const side = (.46 + (mud ? 2.45 : 4.9) * energy) * (.36 + .76 * Math.random());
+      const back = (.34 + 3.4 * energy) * (mud ? Math.random() : Math.random() * 1.5 - .32);
       q.vx = rightX * side - dirX * back;
       q.vz = rightZ * side - dirZ * back;
-      q.vy = (.53 + 4.5 * energy) * (.35 + .72 * Math.random());
+      q.vy = (.53 + (mud ? 3.35 : 4.5) * energy) * (.35 + .72 * Math.random());
       q.x = p.x + rightX * .09;
       q.z = p.z + rightZ * .09;
       q.y = p.y + .048;
       q.floor = p.y;
       q.slope = p.sx*q.vx + p.sz*q.vz;
+      q.soil = mud ? .045 + .13*Math.random() : 0;
       q.width = (mist ? -.12 - .19*Math.random() : .008 + .016*Math.random()) * (.54 + .64*energy);
+      if (mud && !mist) q.width *= 1.72;
       q.alpha = (mist ? .50 : .89) * (.62 + .38 * depth);
       q.age = 0;
       q.life = (mist ? .13 : .21) + energy * (.19 + .18 * Math.random());
@@ -120,7 +123,8 @@ export class RainSpray {
       const t = q.age / q.life;
       centre.setXYZ(i, q.x, q.y, q.z);
       motion.setXYZW(i, q.vx, q.vy, q.vz, q.width * (q.width < 0 ? 1 + .99*t : 1 - .41*t));
-      color.setXYZW(i, .69, .82, .93, q.alpha * (1 - t*t));
+      const s = q.soil;
+      color.setXYZW(i, s || .69, s ? s*.61 : .82, s ? s*.33 : .93, q.alpha * (1 - t*t));
       i++;
     }
     g.instanceCount = this.n;

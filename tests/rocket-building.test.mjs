@@ -12,6 +12,8 @@ const { traceModels } = await import('../js/interior-ray.js');
 const { CityWorld } = await import('../js/city.js');
 const { exhaust, plumeBurst } = await import('../js/blast-fx.js');
 const { MISSILE } = await import('../js/config.js');
+const { WorldRepairs, UNUSED_MS } = await import('../js/world-repairs.js');
+const { survivingRoof } = await import('../js/damage-cover.js');
 globalThis.document ??= {createElement:()=>({getContext:()=>null})};
 
 function tenement(t) {
@@ -160,6 +162,101 @@ test('overlapping impacts retain falling panels and release rubble when its deck
   t.after(()=>assert.ok(disposed));
 });
 
+test('two real rocket contacts finish collapsing without a streaming tick and repair restores only building tiers', t => {
+  const m = tenement(t), {f,scene} = m, key = f._home;
+  const chunk = new THREE.Group(), hidden = new Set([f._id]);
+  const repairs = new WorldRepairs(() => 1000);
+  const world = Object.assign(Object.create(CityWorld.prototype), {
+    city:{chunkIndex:new Map([[key,{buildings:[f],roads:[]}]])},
+    repairs, built:new Map([[key,chunk]]), _detail:new Map([[key,'shell']]),
+    mats:{hidden,facades:false,building:new THREE.MeshLambertMaterial()},
+  });
+  const dust = m.fx.dust = new Dust(scene);
+  const sim = world.interiors = Object.assign(Object.create(Interiors.prototype),{
+    world, hidden, dust, debris:m.fx.debris, models:new Map([[f._id,m]]), occupants:[],
+    _dseq:0, damageVersion:0, _dirty:new Set([key]), activate:()=>m, _panic(){},
+  });
+  const step = frames => {for (let i=0;i<frames;i++) sim.advanceDamage(1/60);};
+  const ray = () => sim.traceImpact({x:620,y:228.37,z:-197.95},{x:1,y:0,z:0},32);
+  const roof = m._roof.geometry;
+  assert.ok(ray());
+  sim.damage(f,632.62577,228.36884,-197.95,9.5);
+  assert.equal(sim._model(f,true),m,'a terrain recheck cannot heal the first breach');
+  const panels = m._rubble, start = panels.instanceMatrix.version;
+  step(83);
+  assert.notEqual(m._roof.geometry,roof);
+  assert.ok(panels.instanceMatrix.version>start && m._wreck.moving.length);
+  assert.ok(ray(),'the exposed rear wall can take a second hit');
+  sim.damage(f,642.40197,227.61128,-200.05,9.5);
+  assert.equal(sim._collapsing.size,1);
+  assert.equal(sim.damageVersion,2);
+  assert.equal(ray(),null);
+  step(180);
+  assert.equal(m._wreck.moving.length,0);
+  assert.ok(dust.slots.some(p=>p.live));
+  const chips = m._wreck.chips;
+  const low = Array.from({length:panels.count},(_,i)=>panels.instanceMatrix.array[i*16+13]);
+  assert.ok(low.filter(y=>y<222).length>panels.count*.85);
+  assert.ok(m.alive>0 && panels.count>600 && chips.count>1000);
+  assert.equal(chips.boundingSphere,panels.boundingSphere);
+  const center = new THREE.Vector3();
+  for (const mesh of [chips,panels]) for (let i=0;i<mesh.count;i++) {
+    center.fromArray(mesh.instanceMatrix.array,i*16+12);
+    assert.ok(mesh.boundingSphere.containsPoint(center));
+  }
+  const version = panels.instanceMatrix.version;
+  step(1200);
+  assert.equal(sim._collapsing.size,0);
+  assert.equal(panels.instanceMatrix.version,version);
+  assert.equal(sim.debris.mesh.count,0);
+  assert.equal(dust.slots.some(p=>p.live),false);
+  for(const tier of ['full','shell']) {
+    world._replaceBuildings(chunk,5,-2,tier);
+    assert.equal(chunk.getObjectByName('buildings'),undefined);
+  }
+  // The pending shell was built with a hole. It may arrive after repair.
+  const pending = {key,cx:5,cz:-2,lod:'shell',hadTerrain:true};
+  world._inflight = new Map([[key,pending]]);
+  repairs.tick({x:638,z:-200},null,1000+UNUSED_MS);
+  assert.equal(m.group.parent,null);
+  assert.equal(sim.hidden.has(f._id),false);
+  assert.equal(sim.damageVersion,3);
+  assert.ok(chunk.getObjectByName('buildings'));
+  assert.ok(pending.refreshBuildings);
+  world._inflight.delete(key);
+  Object.assign(world,{scene,_stale:new Set(),_px:new Map(),_hadTerrain:new Map(),_missBy:new Map(),
+    _registerPoles(){},_registerTrees(){}});
+  const later = new THREE.Group();
+  world._finalizeBuild(pending,later,5,-2,3,false,false);
+  assert.ok(world.built.get(key).getObjectByName('buildings'));
+  for (const tier of [true,'ground','roads','shell','full']) {
+    const group = new THREE.Group();
+    world._replaceBuildings(group,5,-2,tier);
+    assert.equal(!!group.getObjectByName('buildings'),['shell','full'].includes(tier));
+  }
+});
+
+test('the reflection and shelter footprint follows surviving deck tiles on both sides of a breach', t => {
+  const m = tenement(t);
+  const original = globalThis.Path2D;
+  globalThis.Path2D = class {
+    tiles=[];
+    moveTo(x,z){this.tiles.push([[x,z]]);}
+    lineTo(x,z){this.tiles.at(-1).push([x,z]);}
+    closePath(){}
+  };
+  t.after(()=>{if (original) globalThis.Path2D=original; else delete globalThis.Path2D;});
+  const intact = survivingRoof(m);
+  m.blast(632.63,228.37,-197.95,9.5);
+  m.blast(642.4,227.61,-200.05,9.5);
+  const damaged = survivingRoof(m);
+  assert.equal(survivingRoof(m),damaged);
+  assert.ok(damaged.tiles.length<intact.tiles.length);
+  const centers = damaged.tiles.map(tile=>tile.reduce((z,p)=>z+p[1]/4,0));
+  assert.ok(centers.some(z=>z<-210) && centers.some(z=>z>-190));
+  assert.ok(centers.every(z=>Math.abs(z+199)>4));
+});
+
 test('one multi-building impact only remeshes the affected home once', () => {
   const dirty = new Set(['0,0','2,2']), calls = [];
   const buildings = [1,2].map(_id => ({_id,_home:'0,0',o:[[0,0],[4,0],[4,5],[0,5]],h:10}));
@@ -254,4 +351,13 @@ test('a saturated debris pool still shows new impacts and retires all fragments'
   assert.ok(debris.list.every(d=>d.x>=debris.max*2));
   for(let i=0;i<400;i++) debris.update(.05);
   assert.equal(debris.mesh.count,0);
+  assert.ok(debris.mesh.boundingSphere.isEmpty());
+  const street = {x:-6000,y:9,z:500,hx:.6,hy:.4,hz:.1,k:1,col:0xabcdef,yaw:0};
+  debris.spawn(street,11,0,0,0);
+  const bounds = debris.mesh.boundingSphere;
+  const origin = new THREE.Vector3().copy(street);
+  assert.ok(bounds.containsPoint(origin) && bounds.radius<3);
+  for(let i=0;i<6;i++) debris.update(.05);
+  assert.ok(bounds.containsPoint(new THREE.Vector3().copy(debris.list[0])));
+  assert.ok(!bounds.containsPoint(origin));
 });

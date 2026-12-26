@@ -22,6 +22,7 @@ export function finishes() {
 
   const weather = new Vector3();
   const material = new MeshStandardMaterial({vertexColors:true, roughness:.88});
+  material.userData.avenueFacade = true;
   material.onBeforeCompile = shader => {
     shader.uniforms.uMortar = {value:grain};
     shader.uniforms.uStreetAir = {value:weather};

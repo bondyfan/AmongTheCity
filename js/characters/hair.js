@@ -98,9 +98,8 @@ function strands(av, cut) {
 }
 
 let finish;
-export function styleHair(av, wearer, cut) {
+export function styleHair(av, wearer, cut, start = wearer.geometry.drawRange.start) {
   if (!Object.hasOwn(cuts, cut) || !av.ranges?.head) return null;
-  const start = wearer.geometry.drawRange.start;
   const cache = av.partGeo ??= {};
   const base = cache['trim'+start] ??= foundation(av, start);
   const shape = cache[cut] ??= strands(av,cut);

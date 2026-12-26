@@ -40,3 +40,31 @@ fn throughAir(rgb:vec3f,distance:f32,enabled:f32) -> vec3f {
   return mix(rgb,tint,fog*enabled);
 }
 `;
+
+// A progressively thinner path above the local terrain. The outer wall
+// still hides streaming, but the sunward haze meets the luminous sky.
+export const aerialPerspective = /* wgsl */ `
+fn lowSun(ray:vec3f) -> vec3f {
+  let sun=saturate(dot(ray,frame.solar.xyz));
+  let dusk=smoothstep(-.04,.02,frame.solar.y)*(1.-smoothstep(.045,.34,frame.solar.y));
+  return frame.sunlight.rgb*vec3f(1.,.88,.61)*dusk*(.084*pow(sun,5.)+.173*pow(sun,30.)+.284*pow(sun,210.));
+}
+fn airPerspective(rgb:vec3f,p:vec3f,dist:f32,enabled:f32) -> vec3f {
+  let ray=p/max(.001,dist);
+  let height=max(0.,frame.aerial.z+p.y*.5);
+  let layer=exp(-height/320.);
+  let day=1.-frame.ambient.w;
+  let wall=smoothstep(frame.haze.w,frame.zenith.w,dist);
+  let far=min(1.,dist/max(1.,frame.zenith.w));
+  let haze=1.-exp(-pow(far*1.14,2.72));
+  let coast=1.-.48*smoothstep(25.,650.,frame.eye.y+p.y);
+  let km=max(0.,dist*.001-.42);
+  let marine=select(0.,.43*(1.-exp(-.041*km*km))*coast,frame.aerial.w>0.);
+  let mist=frame.ground.w*.18*smoothstep(12.,182.,dist);
+  let air=day*(haze*(.32+.68*layer)+marine+.048*layer*smoothstep(45.,530.,dist));
+  let scatter=max(wall,saturate(mist+air));
+  let sky=mix(frame.air.rgb,frame.haze.rgb,smoothstep(.04,.56,scatter));
+  let glow=lowSun(ray)+vec3f(.51,.16,.065)*pow(saturate(dot(ray,frame.solar.xyz)),6.)*frame.solar.w;
+  return mix(rgb,sky+glow,scatter*enabled);
+}
+`;

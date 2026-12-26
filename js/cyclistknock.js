@@ -10,6 +10,7 @@
 import { planPose } from './cycleplan.js';
 import { PED_HP } from './pedestrians.js';
 import { sameLevel } from './levelsep.js';
+import { releaseRider } from './motocross/rider.js';
 
 const FAR_OUT = 62;                   // the distance line (js/cyclistride.js, js/citizen.js)
 const HIT_MIN = 1.6, KILL_SPEED = 7;  // m/s: js/pedestrians.js's two thresholds, for the same reasons
@@ -90,6 +91,7 @@ export function knock(sys, r, car, shot = null) {
   sys.stats.knocked++;
   const c = r.c, m = r.mesh, peds = sys.peds;
   if (!peds) { c.dispose(); return true; }
+  releaseRider(c);
   // back to the crowd's own conventions: its tumble turns the group about x and z
   if (!c.beginFall) {
     m.rotation.set(0,r.heading,0,'XYZ');

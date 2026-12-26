@@ -4,6 +4,7 @@ import { balconyEdges, homeRun, sectionOf, withRun } from './households.js';
 import { veranda } from './mahe/veranda.js';
 import { islandTree, islandPlants, gardenTrees, shoreGrove } from './mahe/gardens.js';
 import { vergeUV } from './vergefinish.js';
+import { fencePanel, markPanel } from './fence-panel.js';
 import { crossingGrade } from './world-ultra/markings.js';
 import { vergeWorks, roadClear } from './mahe/edges.js';
 import { region } from './regions.js';
@@ -126,6 +127,7 @@ import { forecourtFrame, islandsOf } from './forecourt.js';
 import { quayRefine, quayRefineArray, quayLiftTriangles, quayDrape } from './quayground.js';
 import { districtPalette, styleSeed } from './czech-districts.js';
 import { onMiru } from './miru.js';
+import { miruLanding } from './miru-landing.js';
 import { mwPainted, motorwayPaint } from './mwpaint.js';
 import { cwOf, osmBarrierReplaced, mwPierStations, BRIDGE_KERB as MW_BRIDGE_KERB, BRIDGE_IN as MW_BRIDGE_IN } from './mwplan.js';
 import { motorwayDressInto } from './mwdress.js';
@@ -835,6 +837,7 @@ function walkAt(fr, d, out) {
 
 // A round road end, following the grade at a banked junction.
 function capDisc(sink, x, y, z, r, cr, cg, cb, way, s, terrain, city) {
+  if (way.t==='living_street' && miruLanding(sink,city,terrain,x,y,z,cr,cg,cb)) return;
   const shapedEnd = s < .01 ? way._de0 != null || way._prof?.cap0
     : s > way._len-.01 && (way._de1 != null || way._prof?.cap1);
   if (way.d && terrain && shapedEnd) {
@@ -2681,10 +2684,13 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
   }
   if (cleared) for (let j = caps + 1; j < sink.ln.length; j += 2) sink.ln[j] = -.5;
   if (bridge && !landmarkBridge(f)) bridgeSupports(sink, f, fr, ys, hw, cell, terrain, isFoot, city);
+  const miru = f.t === 'living_street' && onMiru(f.p[0][0],f.p[0][1],2);
   if (faced) {
     // the embankment's own slope, down to the ground drawn beside it, and
     // nothing where the edge lies on a sibling carriageway's deck
-    sink.at(SURF.meadow);
+    // At Třída Míru the sloped edge joins two paved surfaces.
+    const edgeLayer = miru ? surf : SURF.meadow;
+    sink.at(edgeLayer);
     const pads = (f._j0 || f._j1 || f._jz?.length) ? junctionsNear(f) : null;
     const stitch = (x,z,y,nx,nz,X,Z,Y,NX,NZ,other) => {
       if (!pads?.length && !other) return false;
@@ -2704,10 +2710,11 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
       if (ya == null || yb == null || Math.abs(ya-y)>limit || Math.abs(yb-Y)>limit) return false;
       sink.at(surf);
       paintQuad(sink,x,y,z,X,Y,Z,bx,yb-.035,bz,ax,ya-.035,az,cr,cg,cb);
-      sink.at(SURF.meadow);
+      sink.at(edgeLayer);
       return true;
     };
-    vergeFacesInto(sink, f, q, per, ys, hw, terrain, edgeNear(city, f, bboxOfLine), stampShaped, faceCol(), kerbedSide, stitch);
+    vergeFacesInto(sink, f, q, per, ys, hw, terrain, edgeNear(city, f, bboxOfLine), stampShaped,
+      miru ? [cr,cg,cb] : faceCol(), kerbedSide, stitch);
     sink.at(surf);
   }
   if (f._isl && graded) roundIslandInto(sink, f._isl[0], f._isl[1], f._isl[2], ys[0], terrain);
@@ -2815,7 +2822,6 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
     vergeWorks(sink, f, fr, ys, s0, terrain, (x,z) => city.chunkIndex.get(chunkKey(x,z)));
     sink.at(surf);
   }
-  const miru = f.t === 'living_street' && onMiru(f.p[0][0],f.p[0][1],2);
   const mwp = mwPainted(f);
   if (mwp) {
     sink.at(SURF.paint);
@@ -5490,9 +5496,7 @@ const _fuelFr = {};
 // garden ran into its neighbour's and an industrial yard had no edge at all.
 // Drawn as a double-sided ribbon standing on the ground, following the terrain
 // at 2 m so a fence on a slope steps with the hill instead of floating off it.
-// Posts every ~2.5 m on the solid kinds; the see-through ones (chain link,
-// railings) are a thinner sheet in a paler tone, which reads correctly at the
-// distance you ever see them from.
+// Panel coordinates keep openings aligned with the two sides of the fence.
 const BARRIER_SPEC = {
   fence:     { h: 1.7, col: 0x8a7a5f, post: 0x6e6047, step: 2.5 },
   wall:      { h: 2.0, col: 0x9a9489, post: null,     step: 0 },
@@ -5523,7 +5527,8 @@ function barrierInto(sink, f, grid, city, terrain = grid) {
   if (!spec || !f.p || f.p.length < 2 || !terrain) return;
   const H = f.h ?? spec.h;
   sink.at(SURF.concrete);
-  _c.setHex(f._rim ? 0xb9ac98 : spec.col);
+  const panel = fencePanel(f);
+  _c.setHex(f._rim ? 0xb9ac98 : panel?.color ?? spec.col);
   const r = _c.r, g = _c.g, b = _c.b;
   const balustrade = rasinovoParapet(f);
   const roads = f.k === 'noise' ? wallRoads(city, f) : null;
@@ -5531,7 +5536,7 @@ function barrierInto(sink, f, grid, city, terrain = grid) {
   const base = (x, z, tx, tz) => roads?.size
     ? roadsideLevel(roads, x, z, tx, tz, grid) : terrain.heightAt(x, z);
   const mark = sink.mark();
-  const thin = f._rim ? .21 : f.se ? 0.02 : 0.06;          // see-through kinds are a sheet
+  const thin = f._rim ? .21 : panel?.half ?? (f.se ? .02 : .06);
   for (let i = 0; i < f.p.length - 1; i++) {
     const [ax, az] = f.p[i], [bx, bz] = f.p[i + 1];
     const L = Math.hypot(bx - ax, bz - az);
@@ -5571,21 +5576,14 @@ function barrierInto(sink, f, grid, city, terrain = grid) {
       }
       // Tag the existing two faces, preserving all mapped gaps, posts
       // and the exact footprint. The cap keeps the original finish.
-      if (f.k === 'fence' && !f._rim && !f.se && sink.ln) {
-        for (let j=fenceStart; j<sink.ln.length; j+=2) {
-          const i=j/2*3;
-          const run = (sink.pos[i]-ax)*ux + (sink.pos[i+2]-az)*uz;
-          sink.ln[j] = Math.max(0, (run - Math.floor(t0*L/16)*16)/32);
-          sink.ln[j+1] = sink.pos[i+1] > (g0+g1+H)/2 ? 1 : .6;
-        }
-      }
+      if (panel && sink.ln) markPanel(sink,fenceStart,panel,ax,az,ux,uz,t0*L,g0,g1,H,L/n);
       // and a cap, so the top is not a paper edge seen from above
       sink.quad(x0 - px2, h0, z0 - pz2, x1 - px2, h1, z1 - pz2,
         x1 + px2, h1, z1 + pz2, x0 + px2, h0, z0 + pz2, r, g, b);
     }
     // posts, on the kinds that have them
     if (spec.post && spec.step) {
-      _c.setHex(spec.post);
+      _c.setHex(panel?.post ?? spec.post);
       const pr = _c.r, pg = _c.g, pb = _c.b;
       const np = Math.min(40, Math.floor(L / spec.step));
       for (let k2 = 0; k2 <= np; k2++) {

@@ -1,18 +1,28 @@
+import { VenueData, venueOf } from './venue-data.js';
 import { WindowViews } from './window-views.js';
+import { beacon, carShade } from './city-light.js';
+import { signalInstance } from './signals.js';
+import { VehicleLenses } from './vehicle-lights.js';
 import { instanceBlocks, meshBlocks } from './visible-ranges.js';
 import { ProbeGrid } from './gi-grid.js';
 import { spruceBoughs } from './spruce.js';
 import { SeatImages } from './seats.js';
 import { Woodland } from './woodland.js';
 import { hasMeadowBed } from '../meadow-bed.js';
+import { streetInstance } from './street-instance.js';
 import { cabinFinishes } from '../cabin-light.js';
+import { driverHand } from './driver-hands.js';
+import { collectWheelSpray } from './wheel-spray.js';
 import * as T from 'three';
 import { carBodyData } from '../carbody-data.js';
 import { distantTree, treeInstance, packGrove, groveValid } from './trees.js';
 import { geometryBuffers, upload } from './geometry.js';
 import { collectTreePool } from './tree-views.js';
 import { birdInstance, collectBirds } from './birds.js';
-import { GARMENT } from './garments.js';
+import { GARMENT, HELD_WEAPON } from './garments.js';
+import { airlinerLights } from './airframe.js';
+import { packOcean } from './ocean.js';
+import { packInland } from './inland-wake.js';
 
 // Instance and pose tables are written once per frame, shared by both passes.
 // The firstInstance argument selects the object's range in the table.
@@ -25,8 +35,8 @@ const cabinRows=['uCabA','uCabB','uCabC','uCabS','uDoorA','uDoorB','uDoorC','uCa
 const front = (a,b) => a.order - b.order || a.material.id - b.material.id;
 const back = (a,b) => a.order - b.order || b.distance - a.distance;
 const cloudLayer = a => a.iPos && a.iCol && a.iRot;
-const supported = m => !m?.isShaderMaterial || m.uniforms?.contacts ||
-  m.name === 'Inland water' || m.name === 'Driver rain' || m.name === 'Driver lens';
+const supported = m => !m?.isShaderMaterial || m.uniforms?.contacts || m.userData?.flightSurface ||
+  venueOf(null,m) || m.name === 'Inland water' || m.name === 'Driver rain' || m.name === 'Driver lens';
 
 function reserve(data, length) {
   if (length <= data.length) return data;
@@ -36,10 +46,12 @@ function reserve(data, length) {
 }
 
 export class SceneDraws {
+  venues = new VenueData();
   seats = new SeatImages();
   tails = [];
+  carShades = [];
   cityLights = [];
-  lampOffsets = new WeakMap();
+  lenses = new VehicleLenses();
   woodland = new Woodland();
   cloudBounds = new T.Sphere();
   worldBounds = new T.Sphere();
@@ -51,6 +63,7 @@ export class SceneDraws {
   bones = new Float32Array(16384);
   opaque = [];
   blended = [];
+  afterRain = [];
   casters = [];
   reflectors = [];
   grid = new ProbeGrid();
@@ -60,9 +73,12 @@ export class SceneDraws {
   staging = new Float32Array(0);
 
   prepare({ scene, renderer, camera, sky, settings, lightPools, canopy, world, climate, player }, cache, device) {
+    this.ocean=0;
+    this.airfield=null;
     this.count = this.boneCount = 0;
     this.opaque.length = this.blended.length = this.casters.length = this.reflectors.length = 0;
-    this.grid.prepare({camera,settings,sky,climate},performance.now());
+    this.afterRain.length = 0;
+    this.grid.prepare({camera,settings,sky,climate,damage:world?.interiors?.damageVersion},performance.now());
     // The vehicle pools fill here. The pose resolver also uses the frame
     // counter to avoid advancing a character twice for shadow and colour.
     renderer.info.render.frame++;
@@ -71,6 +87,9 @@ export class SceneDraws {
     this.camera = camera;
     this.bare = !!climate?.bare;
     this.tails.length=0;
+    this.lenses.count=0;
+    this.carShades.length=0;
+    this.panorama=null;
     this.cityLights.length=0;
     this.dark=sky.nightK>.08;
     // Keep baked transforms precise even far from the map's origin. Camera
@@ -95,10 +114,13 @@ export class SceneDraws {
     // head, hat, held item or shadow can precede the torso in the draw list.
     // Always use the current body after a wardrobe change or a car exit.
     const actor=player?.mesh?.visible && player._cit?.parts?.cluster;
+    this.venues.begin(actor,player,world?.clubs?.duplex);
     const posed=actor?.isSkinnedMesh && actor.visible && actor.layers.test(camera.layers);
     if (posed) {
       actor.onBeforeRender(renderer,scene,camera,actor.geometry,actor.material,null);
       player.mesh.updateMatrixWorld(true);
+      if (!Array.isArray(actor.material))
+        actor.material.onBeforeRender(renderer,scene,camera,actor.geometry,actor,null);
     }
     scene.traverseVisible(o => {
       if (o.isLOD && o.autoUpdate) o.update(camera);
@@ -107,9 +129,19 @@ export class SceneDraws {
           this.cityLights[o.isPoints ? 2 : o===lightPools.glows ? 0 : 1]=o;
         return;
       }
+      if (o.isPoints && o.userData.airlinerLights && o.layers.test(camera.layers) && o.material.visible) {
+        this.instances=reserve(this.instances,(this.count+o.geometry.attributes.position.count)*STRIDE);
+        airlinerLights(this,o,device,cache,STRIDE);
+        return;
+      }
       if ((!o.isMesh && !o.isSprite) || !o.layers.test(camera.layers) || o === sky.dome ||
           o === lightPools?.pools || o === lightPools?.beams ||
           (o.count === 0 && !o.material?.uniforms?.contacts) || !o.geometry?.attributes.position?.count) return;
+      if (this.dark && o.isSprite && o.name==='Patrol beacon') beacon(this.tails,o,camera.position);
+      if (o.geometry.attributes.bankNormal && o.geometry.attributes.seed && o.material.uniforms?.edge) {
+        if (o.material.visible) this.panorama=o;
+        return;
+      }
       // Transform the sphere once for all views. Pools with culling disabled
       // deliberately do not promise a current instance bounding sphere.
       const casts=this.refreshShadow && o.castShadow;
@@ -126,6 +158,17 @@ export class SceneDraws {
       const mirror=this.windows.active.length ? this.windows.intersects(o,sphere) : 0;
       if (!inView && !shadow && !indirect && !mirror) return;
       // Visibility hooks resolve a person's pose, clothing and LOD.
+      if (o.material.userData?.airfield) {
+        if (inView && o.material.visible) this.airfield=o;
+        return;
+      }
+      if (o.userData.wheelSpray) {
+        if (inView && o.material.visible) {
+          this.instances=reserve(this.instances,(this.count+o.geometry.instanceCount)*STRIDE);
+          collectWheelSpray(this,o,device,cache,STRIDE);
+        }
+        return;
+      }
       if (cloudLayer(o.geometry.attributes)) {
         if (inView && o.material.visible) this.clouds(device,cache,o);
         return;
@@ -135,9 +178,16 @@ export class SceneDraws {
       // Refresh the lens's nearby vehicle list even after an F8 switch.
       if (inView && o.material?.name==='Driver lens') o.material.uniforms.live.value=false;
       if (inView && !o.isSprite) this.windows.track(o);
-      if ((inView || mirror) && (!posed || o!==actor)) o.onBeforeRender(renderer,scene,camera,o.geometry,o.material,null);
+      if ((inView || mirror || (shadow && o.isSkinnedMesh)) && (!posed || o!==actor)) {
+        if (!o.userData.interiorMirror) o.onBeforeRender(renderer,scene,camera,o.geometry,o.material,null);
+        // Ultra copies the resolved pose into its display skeleton and
+        // positions hair/glasses in the material hook, before child draws.
+        if (o.visible && o.isSkinnedMesh && !Array.isArray(o.material))
+          o.material.onBeforeRender(renderer,scene,camera,o.geometry,o,null);
+      }
       if (!o.visible) return;
-      const g = o.material?.defines?.TREE_CROWN !== undefined ? distantTree(this.bare) :
+      const g = o.morphTargetDictionary?.wheel != null && o.parent?.parent?.userData.steering ? driverHand(o) :
+        o.material?.defines?.TREE_CROWN !== undefined ? distantTree(this.bare) :
         o.geometry.userData?.spruce ? spruceBoughs(o.geometry) : o.geometry;
       if (Array.isArray(o.material)) {
         for (const group of g.groups)
@@ -152,6 +202,7 @@ export class SceneDraws {
     }
     this.opaque.sort(front);
     this.blended.sort(back);
+    this.afterRain.sort(back);
   }
 
   // Clouds are already depth-sorted by clouds.js. Put the camera-facing
@@ -200,7 +251,12 @@ export class SceneDraws {
       this.staging=reserve(this.staging,count*STRIDE);
       return collectTreePool(this,draw,o,g,eye,STRIDE,shadow,indirect,mirror);
     }
-    if (visible) (m.transparent ? this.blended : this.opaque).push(draw);
+    // Match precipitation.js (40) and driver-rain.js (43). Preserve
+    // material depth tests against solid hands, dashboard and mirrors.
+    if (visible) {
+      const queue = !m.transparent ? this.opaque : o.renderOrder > 40 ? this.afterRain : this.blended;
+      queue.push(draw);
+    }
     if (shadow && m.depthWrite) this.casters.push(draw);
     if (indirect && m.depthWrite && !m.transparent && !m.isMeshBasicMaterial) this.reflectors.push(draw);
     if (mirror && m.depthWrite && !m.transparent && !m.isShaderMaterial) {
@@ -220,15 +276,17 @@ export class SceneDraws {
       draw.boughs=!!o.geometry.userData?.spruce;
       draw.leaves=tree===13 || draw.boughs;
     }
-    if (count >= 24 && !group && !attr.skinIndex && !attr.iPaint && !attr.chassis &&
+    const venue=o===this.venues.actor && this.venues.wash || venueOf(o,m);
+    if (!venue && count >= 24 && !group && !attr.skinIndex && !attr.iPaint && !attr.chassis && !attr.sigState &&
         (!tree || tree===10) && !m.uniforms?.contacts && this.retain(device,cache,o,g,m,draw,tree===10)) return;
     this.instances = reserve(this.instances, (first+count)*STRIDE);
     if (count > 8 && !attr.skinIndex && !attr.iPaint && !attr.aUvRect && !attr.aLit &&
         !attr.chassis && !m.uniforms?.contacts) {
       this.batchInstances(o,g,m,count,eye);
     } else for (let i=0; i<count; i++) this.instance(o,g,m,i,eye);
+    if (venue) this.venues.pack(this,draw,o,venue,STRIDE,reserve);
     draw.facade=this.instances[first*STRIDE+27]===15;
-    if(!tree) draw.kind=this.instances[first*STRIDE+27];
+    if(!tree && !venue) draw.kind=this.instances[first*STRIDE+27];
     if(!tree && !group && !m.isShaderMaterial && (visible || mirror))
       draw.blocks=meshBlocks(o,g,draw,this.instances[first*STRIDE+27]);
     if (tree) {
@@ -300,13 +358,14 @@ export class SceneDraws {
 
   batchInstances(o,g,m,count,eye) {
     // All instances in a plain batch have the same material. Prepare it
-    // once, then only compose transforms and apply the optional RGB tint.
+    // once, then compose transforms and apply per-slot colour or phase.
     const out = this.instances, first = this.count * STRIDE;
     this.instance(o,g,m,0,eye);
-    const tint = o.instanceColor, c = m.color ?? white;
+    const tint = o.instanceColor, c = m.color ?? white, phases = g.attributes.sigState;
     for (let i=1; i<count; i++) {
       const k = this.count++ * STRIDE;
       out.copyWithin(k+16,first+16,first+STRIDE);
+      if (phases) signalInstance(out,k,phases.getX(i),m.emissiveIntensity);
       o.getMatrixAt(i,local);
       model.multiplyMatrices(o.matrixWorld,local);
       model.toArray(out,k);
@@ -318,34 +377,6 @@ export class SceneDraws {
         out[k+17] = c.g*tint.getY(i);
         out[k+18] = c.b*tint.getZ(i);
       }
-    }
-  }
-
-  // A pair of emitters follows the actual lens clusters, including vehicles
-  // with different lengths. Only scan the merged geometry on its first use.
-  rearLights(g,out,k,brake) {
-    const z=out[k+14], x=out[k+12], y=out[k+13];
-    if (x*x+y*y+z*z>24*24) return;
-    let points=this.lampOffsets.get(g);
-    if (!points) {
-      const {position:p,cfx}=g.attributes;
-      const sides=[new T.Box3(),new T.Box3()];
-      const point=new T.Vector3();
-      for (let i=0;i<cfx.count;i++) {
-        if (cfx.getZ(i)!==1) continue;
-        sides[+(p.getX(i)>0)].expandByPoint(point.fromBufferAttribute(p,i));
-      }
-      points=sides.filter(b=>!b.isEmpty()).map(b=>{
-        const pt=b.getCenter(new T.Vector3());
-        pt.z=b.max.z;
-        return pt;
-      });
-      this.lampOffsets.set(g,points);
-    }
-    for (const point of points) {
-      const pos=spritePoint.copy(point).applyMatrix4(model);
-      this.tails.push({x:pos.x-model.elements[12]+x,y:pos.y-model.elements[13]+y,
-        z:pos.z-model.elements[14]+z,dx:out[k+8],dz:out[k+10],brake});
     }
   }
 
@@ -434,7 +465,21 @@ export class SceneDraws {
     out[k+36] = uv?.[3] ?? 0; out[k+37] = uv?.[1] ?? 0;
     out[k+38] = m.map?.flipY ? 1 : 0;
     out[k+39] = o.receiveShadow ? 1 : 0;
-    if (skin && m.userData.garment) {
+    if (a.sigState) {
+      signalInstance(out,k,a.sigState.getX(i),m.emissiveIntensity);
+    } else if (m.userData.flightSurface==='ocean') {
+      this.ocean=packOcean(out,k,m,eye);
+    } else if (m.userData.flightSurface==='runway') {
+      out[k+16]=m.uniforms.strength.value;
+    } else if (m.userData.airliner || m.userData.aircraft) {
+      out[k+27]=m.userData.airliner ? 83 : 84;
+    } else if (a.aSurvey) {
+      out[k+27]=82;
+    } else if (m.userData.islandRelief?.band.value.z>0) {
+      out[k+23]=-3;
+    } else if (m.userData.heldWeapon) {
+      out[k+27] = HELD_WEAPON;
+    } else if (skin && m.userData.garment) {
       // Dressed bodies have no emission map. A negative slot points to
       // their cut and dye data immediately after the skeleton.
       out[k+27] = GARMENT;
@@ -451,20 +496,7 @@ export class SceneDraws {
     } else if (o.name==='skidmarks') {
       out[k+27]=24;
     } else if (m.name === 'Inland water') {
-      // Opaque water does not use the alpha cutoff.
-      if (m.userData.wetlandMap) out[k+26]=-1;
-      const {uWind,uTime,uContact,uPassing,uImpact}=m.uniforms;
-      // Water has its own UVs and writes its reflection mask in place
-      // of alpha. Reuse those slots for a camera-relative surface impact.
-      const hit=uImpact.value;
-      out[k+19]=hit.w;
-      out[k+36]=hit.x-eye.x; out[k+37]=hit.y-eye.z; out[k+38]=hit.z;
-      out[k+24]=uWind.value;
-      out[k+25]=uTime.value;
-      uContact.value.toArray(out,k+20);
-      uPassing.value.toArray(out,k+28);
-      out[k+20]-=eye.x; out[k+21]-=eye.z;
-      out[k+28]-=eye.x; out[k+29]-=eye.z;
+      packInland(out,k,m,eye);
     } else if (m.name === 'Driver lens') {
       const {nearCar,carTint,back,eye:lens}=m.uniforms;
       out[k+27]=17;
@@ -473,6 +505,8 @@ export class SceneDraws {
       out[k+17]=lens.value.y-eye.y;
       out[k+18]=lens.value.z-eye.z;
       back.value.toArray(out,k+20);
+      out[k+23]=o.userData.lensHeight ?? 1.12;
+      out[k+37]=o.userData.loose ?? 0;
       out[k+36]=this.boneCount/16;
       this.bones=reserve(this.bones,this.boneCount+32);
       for (let j=0;j<4;j++) {
@@ -497,7 +531,8 @@ export class SceneDraws {
       out[k+20] = paint ? +(paint.getW(i)>=1.5) : state?.lit ?? 0;
       out[k+21] = state?.brake ?? 0;
       out[k+22] = a.iLook?.getX(i) ?? m.clearcoat ?? 1;
-      if (this.dark && out[k+20]>.5) this.rearLights(g,out,k,out[k+21]);
+      if (this.dark && out[k+20]>.5) this.lenses.collect(g,out,k,out[k+21],this.tails);
+      if (this.dark) carShade(this.carShades,g,out,k);
       const cab = m.userData.glassU;
       if (cab?.uCabC && !paint) {
         const rows=cab.uCabP?.value;
@@ -545,9 +580,17 @@ export class SceneDraws {
       out[k+27] = finish === 'switches' ? 19 : finish === 'paper' ? 20 : 18;
     } else if (a.uv1 && !a.surf && m.isMeshLambertMaterial && a.color) {
       const key=m.customProgramCacheKey?.();
-      if (key?.startsWith('atc-landmark-')) out[k+27] = 14;
+      if (key?.startsWith('atc-landmark-')) {
+        out[k+27] = 14;
+        // The skyline's named silhouettes have their own fog wall. Negative
+        // values leave the usual UV flip off for the untextured stone.
+        if (key.startsWith('atc-landmark-far')) out[k+38]=key.startsWith('atc-landmark-far-') ? -2 : -1;
+      }
       if (key?.startsWith('atc-facade-')) out[k+27] = 15;
     }
+    if (m.userData.roadMaps || m.userData.avenueGround || m.userData.avenueFacade ||
+        m.userData.houseFinish || m.userData.streetGlass || m.userData.linden || m.name?.startsWith('garden-'))
+      streetInstance(out,k,m,o.isInstancedMesh ? local : null);
   }
 }
 

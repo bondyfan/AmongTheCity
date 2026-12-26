@@ -155,7 +155,9 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     if (next !== cut) {
       hair?.removeFromParent();
       cut = next || null;
-      hair = cut && styleHair(mixed ? head : av, wearer, cut);
+      // The visible Ultra mesh may have a subdivided index buffer. The
+      // salon always carves its foundation out of the original avatar.
+      hair = cut && styleHair(mixed ? head : av, wearer, cut, original.drawRange.start);
       if (hair) group.add(hair);
       uncovered = hair?.userData.base ?? original;
       wearer.geometry = uncovered;
@@ -276,6 +278,13 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     if (scene.isScene) blobsIn(scene);
     resolve(renderer.info.render.frame, scene, camera);
     if (wantFar(this, camera)) setFar(true);
+    // The scene traversal already visited the group's transforms. Refresh
+    // the occupied sockets now, including remote rifles and headwear.
+    else {
+      if (handL.children.length) handL.updateMatrixWorld();
+      if (handR.children.length) handR.updateMatrixWorld();
+      if (headS.children.length) headS.updateMatrixWorld();
+    }
   };
   function farBefore(renderer, scene, camera) {
     if (scene.isScene) blobsIn(scene);
@@ -326,7 +335,7 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
   // walkT is the owner's stride phase (1.6 radians a metre); the clip's own
   // cycle advances with the DISTANCE that phase covered, over the stride the
   // recorded gait takes at this speed.
-  const walk = (walkT, speedK, runK = 0, mps) => {
+  const walk = (walkT, speedK, runK = 0, mps, backwards = false) => {
     const scale = group.scale.x || 1;
     let v = (mps != null ? mps : speedK * unit) / scale;
     if (!(v > 0)) v = 0;
@@ -335,7 +344,8 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     if (dT > Math.PI || dT < -Math.PI) dT = Math.atan2(Math.sin(dT), Math.cos(dT));
     const dist = Math.abs(dT) / 1.6 / scale;
     const g = pickGait(av.gaits, Math.max(v, runK > 0.5 ? 3.2 : 0), s, _pg);
-    st.phase = (st.phase + dist / g.stride) % 1;
+    const phase = st.phase + (backwards ? -dist : dist) / g.stride;
+    st.phase = phase - Math.floor(phase);
     st.v = v;
     const moving = v > 0.12 && speedK > 0.01;
     if (!st.far) { gait.walk(walkT, speedK, runK, mps); P.stamp(); st.moveK = gait.state.move; } else st.moveK = moving ? 1 : 0;
@@ -373,7 +383,7 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
   const kHead = av.height / 1.78;
   return {
     group, walk, sitPose, ragdollPose, standPose, dispose, joints, beginFall, releaseFall,
-    haircut, get cut() { return cut; },
+    haircut, get cut() { return cut; }, get fittingHair() { return fitting; },
     punchPose: P.punchPose, kickPose: P.kickPose, aimPose: P.aimPose, handsPose: P.handsPose,
     look: { jacket: look.jacket ?? m.top ?? 0x4a5560, pants: look.pants ?? m.bottom ?? 0x2f3540, skin: complexion ?? m.skin ?? 0xd9a066, hair: m.hair ?? 0x3a2a1a },
     outfit: { arch: look.archetype ?? null, role: look.role ?? null, prop, propTint: look.propTint ?? null, avatar: av.id, fem: av.sex === 'f' },

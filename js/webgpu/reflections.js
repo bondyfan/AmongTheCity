@@ -23,7 +23,10 @@ fn cityReflection(p:vec3f, ray:vec3f, sky:vec3f, reach:f32) -> vec3f {
       if (heights.z>.04) {
         let h=(q.y-frame.season.x)*heights.z-heights.x;
         if (h>heights.y*.28 && h<heights.y) {
-          let foliage=mix(vec3f(.09,.17,.07),vec3f(.33,.37,.38),frame.weather.x);
+          // A canopy-field hit has no species tag. Keep some evergreen
+          // cover in this fallback for rays outside the reflected views.
+          let leaf=vec3f(.09,.17,.07);
+          let foliage=mix(mix(leaf,deciduous(leaf,.51),.61),vec3f(.33,.37,.38),frame.weather.x);
           return mix(reflected,sky*foliage,min(.95,heights.z*1.6));
         }
       }
@@ -47,7 +50,7 @@ fn vehicleMask(ray:vec3f,glaze:bool) -> f32 {
 }
 
 fn glazing(p:vec3f, n:vec3f, uv:vec2f, fw:vec2f, rank:f32, home:f32, outside:bool,
-    sky:vec3f, ray:vec3f, tint:vec3f, glow:vec3f) -> vec4f {
+    sky:vec3f, ray:vec3f, tint:vec3f, glow:vec3f, dressed:bool) -> vec4f {
   let phase=rank%16.;
   let plain=phase>4.;
   let edge=min(min(uv.x,1.-uv.x)*.9,min(uv.y,1.-uv.y)*1.6);
@@ -64,6 +67,22 @@ fn glazing(p:vec3f, n:vec3f, uv:vec2f, fw:vec2f, rank:f32, home:f32, outside:boo
   let city=reflectedWindow(p,n,vec2f(0.),ray,sky,45.);
   var c=mix(tint,vec3f(.17,.145,.12)*(.86+.14*cos(uv.y*138.)),blind);
   c=(c*.68+city*.26)*(1.-shade*.31);
+  if (dressed && outside && far<1.) {
+    let eye=normalize(-p);
+    let facing=clamp(dot(eye,n),.06,1.);
+    let fresnel=pow(1.-facing,4.);
+    let tangent=vec3f(-n.z,0.,n.x);
+    let behind=uv-vec2f(dot(eye,tangent),eye.y)*.068/max(.26,facing);
+    let seed=hash(vec2f(home,phase));
+    let pleat=cos(behind.x*86.+2.*sin(4.1*behind.y))*(1.-smoothstep(.018,.069,fw.x));
+    let folds=smoothstep(.04,.085,abs(behind.x-.5)-(.11+.13*seed)*(1.-behind.y));
+    let curtain=vec3f(.38,.37,.33)*(.78+.18*pleat)*(.31+.69*smoothstep(.0,.27,1.-behind.y));
+    var inner=mix(c*.58,curtain,folds*.69*(1.-frame.ambient.w));
+    if (plain || home<.5) { inner=tint*.42; }
+    let seal=1.-smoothstep(.021,.071,edge);
+    let reflected=city*(.32+.51*fresnel+.11*frame.weather.y);
+    c=mix(c,(inner*(1.-fresnel)+reflected)*(1.-.49*seal-.16*shade),1.-far);
+  }
   c+=glow*lamp*(.19+.23*uv.y);
   let opacity=mix(.56,.94,max(lamp,max(far,blind)));
   return mix(vec4f(c,opacity),vec4f(vec3f(.023,.026,.031)*(.22+.78*(1.-frame.ambient.w)),1.),frameK);

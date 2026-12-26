@@ -3,19 +3,14 @@ import { avatar, peopleReady } from '../../characters/avatars.js';
 import { makeHuman } from '../../characters/human.js';
 import { BikeFleet } from '../../bikefleet.js';
 import { BIKES } from '../../bikemodel.js';
-import { makeRidePose } from '../../poses.js';
-import { makePedal } from '../../gait.js';
+import { makeCyclePose } from '../../cycle-pose.js';
 import { cast, crowdSize, along, across, xAt, zAt, toward, clamp } from './walks.js';
 import { clear, move, observe } from './passing.js';
 
 function mount(c, group) {
   c.setLod('near');
-  c.sitPose(1, 1);
-  // Rocketbox's public handL is an attachment socket. Fit against the
-  // actual wrist on the driver skeleton, as for the procedural bodies.
   const parts = c.parts;
-  const ride = makeRidePose({ ...parts, handL: parts.elbowL.children[0] });
-  const pedal = makePedal(parts);
+  const ride = makeCyclePose(c,BIKES[0]);
   const fleet = new BikeFleet(group, 1);
   const scale = (PLAYER_SCALE * -parts.kneeL.position.y) / 0.415;
   const bike = { type: 0, scale, paint: 0xc96027, lit: true, spin: 0, crank: 0.8, roll: 0, steer: 0 };
@@ -41,9 +36,7 @@ function mount(c, group) {
       bike.steer = toward(bike.steer, Math.atan(a.curve * 1.1 * scale) - 0.18 * stand, 2.4 * dt);
       c.group.position.set(a.x, bike.y, a.z);
       c.group.rotation.set(bike.pitch, a.heading, -bike.roll, 'YXZ');
-      ride(b.fit, bike.steer, stand);
-      pedal(b.fit, bike.crank, stand, bike.roll);
-      c.fist(0.75);
+      ride(bike.steer,stand,bike.crank,bike.roll);
       bike.camD = c.group.position.distanceTo(frame.camera.position);
       bike.far = bike.camD > 62;
       fleet.begin(frame.sky.nightK);

@@ -3,6 +3,7 @@
 import { MathUtils, ShaderLib, Vector3 } from 'three';
 import './heightfog.js';
 import { DEPTH } from './station-layout.js';
+import { roof, axis, shade } from './indoor-light/profiles.js';
 
 const { smoothstep } = MathUtils;
 const forward = new Vector3();
@@ -15,9 +16,6 @@ const METER_TIME = .1, OPEN_TIME = .83, CLOSE_TIME = .28;
 // Keep the sky and everything seen beyond the walls at street brightness.
 // Like heightfog, use shared typed arrays so streaming a new material needs
 // no per-frame traversal. Only world meshes participate, never HUD sprites.
-const roof = new Float32Array(4);   // centre xz, half extents
-const axis = new Float32Array(2);   // along facade xz
-const shade = new Float32Array(3);  // attenuation, floor, ceiling
 const tone = '#include <tonemapping_fragment>';
 for (const name of ['basic', 'lambert', 'phong', 'standard', 'physical']) {
   const lib = ShaderLib[name];
@@ -191,6 +189,9 @@ export class EyeExposure {
     const dt = Math.min(elapsed, .1);
     const sun = smoothstep(sky.sunI, 0, 3);
     this.scan -= dt;
+    // Resolve a camera rig before testing the roof. In a cut from a hall to
+    // a street view the player can still be standing under the ceiling.
+    camera.updateMatrixWorld?.();
     const target = meter(world, camera, this, sun);
     if (!target && !this.loss && !this.stops && !this.shade) return;
     // Two coupled exponential responses in stops. Integrate both over

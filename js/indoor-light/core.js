@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { indoorProfile } from './profiles.js';
 
 // All electric lighting compensates for the same outdoor camera response.
 export const EXPOSURE_DAY=.86, EXPOSURE_NIGHT=2.5;
@@ -58,6 +59,7 @@ export function roomMaterial(source) {
 // One attachment per architecture batch. Preserve any previous material
 // customization and keep the program key independent of the address.
 export function indoorMaterial(material,profile,uniforms,apply) {
+  indoorProfile(material,profile,uniforms);
   const before=material.onBeforeCompile,key=material.customProgramCacheKey();
   material.customProgramCacheKey=()=>key+'-indoor-'+profile;
   material.onBeforeCompile=function(shader,renderer) {

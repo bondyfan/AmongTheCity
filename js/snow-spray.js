@@ -9,13 +9,14 @@ function powder() {
   const size = 48, data = new Uint8Array(size * size * 4);
   for (let j = 0, i = 0; j < size; j++) for (let k = 0; k < size; k++) {
     const x = 2 * (k + .5) / size - 1, y = 2 * (j + .5) / size - 1;
-    const r = x*x + y*y;
     const clumps = Math.sin(9*x+2*y) * Math.sin(11*y-4*x);
-    const edge = 1 - THREE.MathUtils.smoothstep(r, .65, .95);
-    const f = edge * Math.max(0, 1 - r * (1.12 + .38 * clumps));
+    const r = x*x + y*y;
+    const grains = Math.sin(22*x-7*y)*Math.sin(17*y+8*x);
+    const edge = 1 - THREE.MathUtils.smoothstep(r, .44, .95);
+    const f = edge * Math.max(0, 1 - r * (1.4 + .67 * clumps + .51 * grains));
     const shade = Math.min(255, 195 + 102*y + 36*clumps + 34*Math.random());
     data[i++] = shade; data[i++] = shade; data[i++] = shade;
-    data[i++] = f * (145 + Math.random() * 110);
+    data[i++] = f * (138 + Math.random() * 117);
   }
   const map = new THREE.DataTexture(data, size, size);
   map.minFilter = map.magFilter = THREE.LinearFilter;
@@ -74,6 +75,7 @@ export class SnowSpray {
     };
     this.mesh = new THREE.Mesh(geometry, material);
     this.mesh.name = 'snow-spray';
+    this.mesh.userData.wheelSpray = {pose:this.pose, halfSize:this.halfSize};
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 4;
     this.clear();
@@ -85,9 +87,12 @@ export class SnowSpray {
     this.mesh.visible = false;
   }
 
-  scatter(wheel, p, dx, dz, distance, rightX, rightZ, speed, slip) {
+  scatter(wheel, p, dx, dz, distance, rightX, rightZ, speed, slip, halfWidth=.115) {
     const energy = Math.min(1, Math.sqrt(speed / 24) + slip * .33);
     const amount = Math.sqrt(p.depth);
+    // At the same speed a narrow rear tyre displaces less snow per metre.
+    // Scale projected area with width, preserving the individual grains.
+    const size = Math.min(1, Math.sqrt(halfWidth/.115)*(1+.25*slip));
     wheel.dust += Math.min(8, distance * (7.5 + slip * 5) * amount * Math.min(1, speed / 2));
     while (wheel.dust >= 1) {
       wheel.dust--;
@@ -106,8 +111,8 @@ export class SnowSpray {
       a.y = a.floor + .064;
       a.slope = a.vx * p.sx + a.vz * p.sz;
       a.mist = Math.random() < .5;
-      a.size = a.mist ? .29 + Math.random() * .37 : .032 + Math.random() * .11;
-      a.opacity = amount * (a.mist ? .6 : 1);
+      a.size = size * (a.mist ? .29 + Math.random() * .37 : .032 + Math.random() * .11);
+      a.opacity = amount * (a.mist ? .6 * size : 1);
       a.age = 0;
       a.life = .24 + energy * (.2 + .38 * Math.random());
     }

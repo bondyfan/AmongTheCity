@@ -1,4 +1,6 @@
 import { bedSoil } from './forest-bed.js';
+import { streetFinish } from './street-finish.js';
+import { ROAD } from './street-instance.js';
 import { reliefGPU } from '../snow-relief.js';
 
 // The same scanned granite, per-class normals and footprint field used by
@@ -122,8 +124,10 @@ fn forestBed(p:vec3f,w:vec2f,dx:vec2f,dy:vec2f,s:Ground) -> Ground {
   let slope=mix(a.ba-.5,(b.ba-.5)*turn,k)*.96*cover;
   return Ground(mix(s.base,bed*speck*light,cover),s.normal+vec3f(slope.x,0.,slope.y),mix(s.rough,rough,cover));
 }
-struct Street { base:vec3f, normal:vec3f, rough:f32, water:f32 }
-fn street(layer:i32, p:vec3f, dx:vec2f, dy:vec2f, tint:vec3f, n:vec3f, uv:vec2f, ortho:bool, across:f32) -> Street {
+${streetFinish}
+struct Street { base:vec3f, normal:vec3f, rough:f32, water:f32, gutter:f32 }
+fn street(layer:i32, p:vec3f, dx:vec2f, dy:vec2f, tint:vec3f, n:vec3f, uv:vec2f, ortho:bool, across:f32,
+          item:Item, fw:vec2f) -> Street {
   let d=length(p);
   let horizontal=abs(n.y)>.55;
   let world=p+frame.eye.xyz;
@@ -144,12 +148,12 @@ fn street(layer:i32, p:vec3f, dx:vec2f, dy:vec2f, tint:vec3f, n:vec3f, uv:vec2f,
   let lane=abs(fract((uv.x-.25)*16.)-.5);
   let edge=min(across,1.-across);
   let margin=smoothstep(.004,.25,uv.y);
-  let gutter=(1.-smoothstep(.009,.058,edge))*margin;
+  var gutter=(1.-smoothstep(.009,.058,edge))*margin;
   let local=world.xz-vec2f(1204.,-547.45);
   let along=dot(local,vec2f(.9259,-.3778));
-  let crossRoad=abs(dot(local,vec2f(.3778,.9259)));
-  let zone=select(0.,smoothstep(21.,27.,along)*(1.-smoothstep(247.,253.,along))*(1.-smoothstep(9.,11.5,crossRoad)),
-    world.y>215. && world.y<224. && layer>=6 && layer<=9 && n.y>.83 && (layer!=7 || crossRoad<3.36));
+  let lateral=dot(local,vec2f(.3778,.9259));
+  let crossRoad=abs(lateral);
+  let zone=avenueDeck(layer,along,crossRoad,world.y,n.y);
   var rut=0.;
   if (ortho) {
     base=mix(tint,base*(.85+.28*noise(w*.82)),detail*.84);
@@ -232,8 +236,23 @@ fn street(layer:i32, p:vec3f, dx:vec2f, dy:vec2f, tint:vec3f, n:vec3f, uv:vec2f,
     let lawn=mix(base*.63,root*clamp(.65+value*1.35,.67,1.35),.78)*(.58+.64*clump);
     base=mix(base,lawn*grassTint(),select(1.,.78,ortho));
   }
+  var crossing=0.;
+  if (!ortho && item.more.z<0.) {
+    if (item.more.z==${ROAD.avenue}.) {
+      let k=zone*(-item.glow.w)*(1.-smoothstep(25.,52.,d));
+      if (k>.001) {
+        let laid=avenueStone(vec2f(along,lateral),dx,dy);
+        base=mix(base,laid.base,k);
+        bump=mix(bump,laid.bump,k);
+        rough=mix(rough,laid.rough,k);
+      }
+    } else {
+      let finish=roadCoat(RoadCoat(base,bump,rough,0.,gutter),item.more.z,-item.glow.w,layer,w,dx,dy,uv,fw,lane,gutter,d);
+      base=finish.base; bump=finish.bump; rough=finish.rough; crossing=finish.paint; gutter=finish.bank;
+    }
+  }
   var wetRough=select(.24,.7,layer<3);
-  if (ortho || layer<3) {
+  if (ortho || (layer<3 && item.more.z>=0.)) {
     let bed=forestBed(p,w,dx,dy,Ground(base,vec3f(bump.x,0.,bump.y),wetRough));
     base=bed.base; bump=bed.normal.xz; wetRough=bed.rough;
   } else if (track) {
@@ -259,6 +278,7 @@ fn street(layer:i32, p:vec3f, dx:vec2f, dy:vec2f, tint:vec3f, n:vec3f, uv:vec2f,
       let tyre=smoothstep(.078,.185,abs(lane-.255)+.08*(settled.r-.5));
       drift=(.016+.55*smoothstep(.42,.69,grit))*mix(1.,tyre,step(.004,uv.y));
       drift=mix(drift,.8+.19*settled.g,gutter);
+      drift*=1.-.86*crossing;
     }
     if (layer==11 || (layer==6 && uv.y<-.25)) { drift=0.; }
     if (track) {
@@ -272,14 +292,21 @@ fn street(layer:i32, p:vec3f, dx:vec2f, dy:vec2f, tint:vec3f, n:vec3f, uv:vec2f,
       drift=.97-rut*clamp(.64+.54*(ripple.r-.5)+.73*(settled.g-.5),.26,.91);
     }
     if (layer==10) { drift*=.48; }
-    if (zone>.001 && !ortho) {
-      let cleared=smoothstep(1.9,2.85,crossRoad+1.23*(grit-.5));
-      let path=smoothstep(.5,1.32,abs(crossRoad-5.8));
-      drift=mix(drift,(.046+.86*cleared)*(.4+.60*path)+.49*(grit-.36),zone);
-    }
     // Aerial imagery supplies colour, never lane or runway UVs. The
     // summer asphalt estimate must not cut holes in the winter blanket.
     if (ortho) { drift=.97; }
+    // At the eastern end, the taper and the adjoining paving meet
+    // the cleared lane. Fade to snow in street coordinates,
+    // independent of the layer and wheel UV of the topmost triangle.
+    if (world.y>215. && world.y<224. && along>21. && along<266. && crossRoad<11.5 &&
+        n.y>.83 && (ortho || layer==6 || layer==8 || layer==9 || layer==12 || (layer==7 && crossRoad<3.36))) {
+      let reach=smoothstep(21.,27.,along)*(1.-smoothstep(260.,266.,along))*(1.-smoothstep(9.,11.5,crossRoad));
+      let clearEnd=smoothstep(250.,260.,along+3.8*(grit-.5));
+      let cleared=smoothstep(1.9,2.85,crossRoad+1.23*(grit-.5));
+      let path=smoothstep(.5,1.32,abs(crossRoad-5.8));
+      let banked=(.046+.86*cleared)*(.4+.60*path)+.49*(grit-.36);
+      drift=mix(drift,mix(banked,.89+.18*(grit-.5),clearEnd),reach);
+    }
     snow=clamp(drift,0.,1.)*up*smoothstep(0.,.56+.48*(1.-grit),frame.weather.x);
     let ridge=.61*bank.r+.39*ripple.r;
     let hollow=1.-smoothstep(.19,.48,ridge+.16*(dust.r-.5));
@@ -320,9 +347,15 @@ fn street(layer:i32, p:vec3f, dx:vec2f, dy:vec2f, tint:vec3f, n:vec3f, uv:vec2f,
     base*=1.-frame.foot.w*(1.-smoothstep(.12,.6,abs(off.y)))*(.36*exp(-4.8*d2)+.53*exp(-21.*d2));
   }
   let wet=frame.weather.y*up*(1.-snow);
+  if (!ortho && item.more.z<0. && layer>=6 && layer!=10) {
+    let rain=wet*frame.ground.w;
+    wetRough=mix(wetRough,.17+.16*smoothstep(.53,.97,rough),rain);
+    base*=1.-rain*(.06+.11*zone);
+  }
   let water=wet*select(1.,rut,track)*select(1.,0.,layer==10);
   let film=wet*smoothstep(.49,.77,age+pattern.g*.18);
   let normal=normalize(n+select(vec3f(0.),vec3f(bump.x,0.,bump.y)*(1.-film*.85),horizontal));
-  return Street(base*(1.-wet*.26),normal,mix(rough,wetRough-.12*film,wet),water);
+  let depression=select(0.,select(gutter,rut,track),layer==6);
+  return Street(base*(1.-wet*.26),normal,mix(rough,wetRough-.12*film,wet),water,depression);
 }
 `;

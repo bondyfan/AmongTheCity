@@ -72,8 +72,20 @@ fn wallMaterial(style:f32,p:vec3f,n:vec3f,tint:vec3f,dx:vec3f,dy:vec3f) -> Groun
       c*=1.+pores*.094*(1.-smoothstep(.013,.034,footprint));
       slope=vec2f(grit,noise(st*10.4)-.5)*.052*detail;
     }
-  } else if (style==8. || style==4.) {
-    rough=select(.47,.59,style==4.)+.18*age;
+  } else if (style==4.) {
+    // Patinated copper on the Green Gate and other surveyed roofs.
+    // Each folded seam follows the eave. Fade it before the thin ribs
+    // alias, keeping the broader runoff streaks visible across the street.
+    let panel=st.x/.56;
+    let rib=abs(fract(panel+.5)-.5)*.56;
+    let line=strip(rib,.012,pixel.x)*(1.-smoothstep(.15,.43,pixel.x));
+    let runoff=noise(st*vec2f(2.3,.27));
+    let oxide=smoothstep(.22,.86,.54*age+.46*runoff);
+    c*=mix(vec3f(.65,.72,.68),vec3f(.86,1.26,1.18),oxide)*(1.-.39*line);
+    rough=mix(.47,.78,oxide)-.17*frame.weather.y;
+    slope.x=.18*line*sign(fract(panel+.5)-.5);
+  } else if (style==8.) {
+    rough=.47+.18*age;
     c*=.85+.22*age;
   } else if (style==7. || style==12.) {
     let line=fract(st.x/.14);
@@ -112,6 +124,11 @@ fn wallMaterial(style:f32,p:vec3f,n:vec3f,tint:vec3f,dx:vec3f,dy:vec3f) -> Groun
     if (style==11.) { unit=.965+.07*tone; }
     let seam=select(select(.68,.53,ceramic),1.54,brick);
     c*=mix(.951,mix(unit,seam,grout),fade)*(.919+.16*age);
+    if (style==3.) {
+      let damp=frame.weather.y*(.18+.23*age);
+      c*=(.86+.25*noise(st*vec2f(1.06,.22)))*(1.-damp);
+      rough-=damp*.65;
+    }
     let bevel=1.-smoothstep(vec2f(joint),joint+.012+halfPixel,edge);
     slope=(1.-2.*step(vec2f(.5),pos))*bevel*(1.-border)*.32*fade;
     rough=mix(rough,.96,grout*fade);

@@ -95,6 +95,7 @@ export function runwaySurface(road, terrain) {
       }
     `,
   });
+  mat.userData.flightSurface='runway';
   mat.addEventListener('dispose',()=>map.dispose());
   const mesh = new THREE.Mesh(geo,mat);
   mesh.name='LKPD • weathered runway';

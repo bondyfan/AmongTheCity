@@ -107,6 +107,13 @@ test('a nearer parked car, wall or house cuts the beam, a raised passage and an 
   assert.ok(Math.abs(depth()-7)<.01);
   wall.se = true;
   assert.ok(depth()>55);
+  wall.se = false;
+  wall.k = 'fence';
+  for (const style of ['wire','bars','pickets','boards']) {
+    wall.panel = style;
+    if (style==='wire' || style==='bars') assert.ok(depth()>55,style);
+    else assert.ok(Math.abs(depth()-7)<.01,style);
+  }
 });
 
 test('the surviving bulb owns its own shadow and the traffic fan inherits no driver state', () => {

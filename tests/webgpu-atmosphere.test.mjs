@@ -11,6 +11,7 @@ const { makeSky,updateSky }=await import('../js/sky.js');
 const { SceneDraws }=await import('../js/webgpu/scene.js');
 const { fillFrame,frameSize,roofOffset }=await import('../js/webgpu/lighting.js');
 const { shader }=await import('../js/webgpu/shaders.js');
+const { cityFields }=await import('../js/webgpu/city-light.js');
 const city={czech:true,origin:{lat:50.03,lon:15.78}};
 
 function frame({season='summer',weather='clear',hour=12,open=0,radius=600}={}) {
@@ -88,7 +89,8 @@ test('solar elevation and arriving weather ease the correction in and out contin
 });
 
 test('grass and geometry share the same air, woodland shafts stay independent of the diffuse tint',()=>{
-  assert.match(shader,/scroll: vec4f,\s+air: vec4f,\s+roofMetres:/);
+  assert.ok(shader.includes(cityFields));
+  assert.match(shader.replace(cityFields,''),/scroll: vec4f,\s+air: vec4f,\s+roofMetres:/);
   assert.match(shader,/smoothstep\(23\.,frame\.air\.w,distance\)/);
   assert.match(shader,/throughAir\(rgb,length\(v\.position\),item\.flags\.w\)/);
   assert.match(shader,/throughAir\(rgb,distance,item\.flags\.w\)/);

@@ -1,3 +1,4 @@
+import { indoorProfile } from '../../indoor-light/profiles.js';
 // Fixed local illumination and simplified reflections. No extra scene
 // renders, per-frame updates, global lights or changes to other batches.
 const varyings=`
@@ -28,6 +29,7 @@ export function materials(k,{u,v,a,b,width,depth},y) {
   for(const [key,base] of [['coco','light'],['cocoGlass','glass']]){
     const material=k.materials[key]=k.materials[base].clone();
     material.onBeforeCompile=setup;
+    indoorProfile(material,key,{mallPower:k.lighting.power,origin:[u,y,-v],basis:[a,b,8/width,10/depth]});
     material.customProgramCacheKey=()=> 'coco181';
   }
 }

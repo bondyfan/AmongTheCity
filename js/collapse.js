@@ -41,7 +41,9 @@ function createWreck(m) {
   mesh.count = 0;
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.castShadow = mesh.receiveShadow = true;
-  mesh.boundingSphere = m._sphere;
+  // The wall stays put, but a slab can land well outside the footprint.
+  // Keep the wreck's own envelope for camera, shadow and reflected views.
+  mesh.boundingSphere = m._sphere.clone();
   m.group.add(mesh);
   return { mesh, moving:[], slots:[], resting:new Set(), piles:new Map(), cursor:0, dustTime:0, smokeTime:0 };
 }
@@ -53,6 +55,11 @@ function place(mesh, d, x,y,z, pitch,yaw,roll, split=0) {
   matrix.scale(size.set(sign*d.w*(1-split),d.h,sign*d.l*(1-.65*split)));
   matrix.setPosition(x,y,z);
   mesh.setMatrixAt(d.slot,matrix);
+  const bounds = mesh.boundingSphere;
+  const distanceSq = bounds.center.distanceToSquared(size.set(x,y,z));
+  // Half a diagonal, or the 2.3 m spray plus fragments, whichever is larger.
+  if (distanceSq > (bounds.radius - 4) ** 2 || bounds.radius < 4)
+    bounds.radius = Math.sqrt(distanceSq) + 4;
 }
 
 function structural(p, ground) {
@@ -204,7 +211,7 @@ function breakEdges(m,w,d,base,pile) {
     chips.count = 0;
     chips.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     chips.receiveShadow = true;
-    chips.boundingSphere = m._sphere;
+    chips.boundingSphere = w.mesh.boundingSphere;
     m.group.add(chips);
   }
   const mesh = w.chips;

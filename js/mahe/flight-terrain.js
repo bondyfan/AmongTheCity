@@ -139,6 +139,8 @@ function relief(shader, cover, detail, band) {
 export function islandTerrain(world) {
   const { mats, terrain, canopy } = world;
   const band = { value: new THREE.Vector4() }, cover = { value: null }, detail = { value: null };
+  terrain.islandBand=band;
+  mats.flat.userData.islandRelief={band,cover,detail};
   let grid;
   const edge = new Float32Array(4);
   const outer = terrain.islandEdge = {

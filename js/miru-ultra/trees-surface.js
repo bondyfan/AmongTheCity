@@ -162,6 +162,8 @@ export function surfaces(rand) {
     alphaToCoverage: true,
   });
   const twigDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  leaves.userData.linden = true;
+  wood.userData.linden = true;
   const leafDepth = new THREE.MeshDepthMaterial({
     depthPacking: THREE.RGBADepthPacking,
     side: THREE.DoubleSide,

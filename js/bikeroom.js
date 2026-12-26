@@ -4,8 +4,7 @@
 // uid breaks a simultaneous claim. Re-advertise one parked change per packet
 // for late arrivals, never the city's entire stock of parked bikes.
 import { BIKES } from './bikemodel.js';
-import { makeRidePose } from './poses.js';
-import { makePedal } from './gait.js';
+import { makeCyclePose } from './cycle-pose.js';
 import { MX, YZ } from './motocross/spec.js';
 import { makeMotoPose, releaseRider } from './motocross/rider.js';
 import { helmet } from './motocross/helmet.js';
@@ -21,20 +20,18 @@ export function poseBike(c, b, dt = 0, speed = b.v ?? 0) {
     b.riderType = b.type;
     helmet(c, b.type === MX);
     c.actStop?.();
-    c.sitPose(1); // use the procedural joint driver on modelled characters
-    b.ridePose = mx ? makeMotoPose(c) : makeRidePose(c.parts);
-    b.pedalPose = mx ? null : makePedal(c.parts);
+    b.ridePose = mx ? makeMotoPose(c) : makeCyclePose(c,BIKES[b.type]);
     b.scale = c.group.scale.y * -c.parts.kneeL.position.y / 0.415;
   }
+  // Walking or seat transitions can overwrite the base on a mounted
+  // character. Never mix idle arm gestures back into a hand on a grip.
+  if (c.human && c.state.kind!=='proc') c.sitPose(1,1,true);
   c.group.position.set(b.x, b.y, b.z);
   c.group.rotation.set(b.pitch, b.heading, -b.roll, 'YXZ');
-  if (mx) b.ridePose(b, dt, speed);
-  else {
-    const fit = BIKES[b.type].fit;
-    b.ridePose(fit, b.steer, b.stand);
-    b.pedalPose(fit, b.crank, b.stand, b.roll);
-  }
-  c.fist?.(0.76);
+  if (mx) {
+    b.ridePose(b, dt, speed);
+    c.fist?.(.76);
+  } else b.ridePose(b.steer,b.stand,b.crank,b.roll);
 }
 
 export function standUp(c, h) {

@@ -150,6 +150,7 @@ export function glaze(model, edges, world, weather) {
     cladding[i].set(color.r,color.g,color.b,b.h);
   });
   material.name = 'miru-front:glass';
+  material.userData.streetGlass = true;
   material.onBeforeCompile = (shader,renderer) => {
     source.onBeforeCompile(shader,renderer);
     Object.assign(shader.uniforms,{

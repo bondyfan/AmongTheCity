@@ -17,6 +17,13 @@ export const manifestUrl = () => mapUrl('manifest');
  *  Czech world: Mahé booting into Pardubice would be a silent teleport. */
 export const legacyFallback = () => region().czech;
 
+// Only a menu square promises a road. Aircraft arrive over fields, sea
+// or a runway approach. The manifest indexes even an empty loaded cell.
+export function needsLegacyAt(sp,cell) {
+  if (!legacyFallback()) return false;
+  return !cell || (!sp.saved && !sp.arrived && !cell.roads.length);
+}
+
 /** What the menu would have said, when a crossing already said it: the plane
  *  lands you in play, not on the title screen. null = show the menu. */
 export function arrivalChoice() {

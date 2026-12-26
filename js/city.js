@@ -1,4 +1,5 @@
 import { airPavement, beyondThreshold } from './airfield-paving.js';
+import { miruLandingY } from './miru-landing.js';
 import { streetDetail } from './street-detail.js';
 import { roadDemand, roadReady } from './road-demand.js';
 import { forecourtY } from './liege/tchantches.js';
@@ -1920,6 +1921,8 @@ export class CityWorld {
     const airborne = ds < 6 && near >= track.y + 0.6;
     const s = follow ? this._surfaceY(x, z, track.y, 0.45 + ds * 0.22, track)
       : this._surfaceY(x, z, near, airborne ? 0 : SNAP_UP);
+    const landing=miruLandingY(this.city,this.terrain,x,z,true);
+    if (landing!=null && Math.abs(landing-s.y)<.5) s.y=landing;
     // a showroom's floor and the apron out of its gate carry a car too (js/stores/world.js deck)
     const deck = this.stores?.deck(x, z);
     if (deck != null && deck > s.y) { s.y = deck; s.road = true; }
@@ -2062,6 +2065,8 @@ export class CityWorld {
   heightAt(x, z, near, rise) {
     const apron = this.cape?.apronY(x,z);
     if (apron != null) return apron;
+    const landing=miruLandingY(this.city,this.terrain,x,z);
+    if (landing!=null) return landing;
     const ground = this.terrain.heightAt(x, z);
     const cell = surfaceCell(this.city, x, z);
     if (!cell) return ground;
@@ -3033,6 +3038,9 @@ export class CityWorld {
   }
 
   _replaceBuildings(group, cx, cz, lod, active = false) {
+    // Neither tier originally contains buildings. A distant impact or repair
+    // must not promote the entire cell to full geometry.
+    if (lod === 'ground' || lod === 'roads' || lod === true) return;
     const old = group.getObjectByName('buildings');
     if (old) {
       old.removeFromParent();

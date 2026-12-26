@@ -17,6 +17,8 @@ function variant(source, ortho, uniforms) {
   // their actual callbacks so the opening survives either quality change.
   const mat = new MeshStandardMaterial({ vertexColors: source.vertexColors });
   Object.assign(mat.defines, source.defines);
+  if (ortho) mat.userData.avenueGround = true;
+  else mat.userData.roadMaps = { granite:uniforms.uBlocks, facets:uniforms.uFacets, weight:uniforms.uPavingMix };
   const key = source.customProgramCacheKey() + '-miru-pbr-1';
   mat.customProgramCacheKey = () => key;
   mat.onBeforeCompile = (shader, renderer) => {

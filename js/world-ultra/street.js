@@ -69,14 +69,14 @@ const finish = /* glsl */ `
       block *= 1.+grain*.51-.53*joint-.29*border;
       diffuseColor.rgb = mix(diffuseColor.rgb,block,.82*response*closeUp);
     } else if (fence) {
-      float run = vUv.x*32.;
+      float run = fract(vUv.x*4.)*16.-.25;
       float board = run*8.;
-      float width = max(.001,px.x);
+      float width = max(.001,px.x*2.);
       float joint = abs(fract(board+.5)-.5);
       float slat = clamp((.035+.5*width-joint)/width,0.,min(1.,.07/width));
       float knot = atcHash(vec2(mod(floor(board),128.),11.));
       float damp = 1.-smoothstep(.6,.76,vUv.y);
-      float shade = .86+.31*knot+.2*grain-.5*slat-.39*damp;
+      float shade = 1.+.2*grain-.39*damp+step(.75,vUv.x)*(.31*knot-.14-.5*slat);
       diffuseColor.rgb *= mix(1.,shade,response*(1.-smoothstep(.29,.92,width)));
     } else {
       float wash = 1.-smoothstep(.1,.2,vUv.y);
@@ -137,6 +137,7 @@ export function streetLayer(renderer) {
       mat.defines = { ...source.defines };
       delete mat.userData.streetSurface;
       mat.name = 'world-ultra:asphalt';
+      mat.userData.roadMaps = { grit:uniforms.uStreetGrit, repairs:uniforms.uStreetCuts };
       mat.customProgramCacheKey = () => source.customProgramCacheKey()+'-street-ultra';
       mat.onBeforeCompile = (shader,renderer) => {
         source.onBeforeCompile.call(mat,shader,renderer);

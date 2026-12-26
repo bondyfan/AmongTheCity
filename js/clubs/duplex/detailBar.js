@@ -1,3 +1,4 @@
+import { indoorProfile } from '../../indoor-light/profiles.js';
 import * as T from 'three';
 
 const {PI}=Math;
@@ -59,6 +60,7 @@ function bottles(root,list) {
   const geo=new T.LatheGeometry(profile,10);
   const mat=new T.MeshBasicMaterial({toneMapped:false});
   mat.customProgramCacheKey=()=> 'duplex-shelf';
+  indoorProfile(mat,'dx-shelf');
   mat.onBeforeCompile=shader=>{
     const decl='varying vec3 bottleN,bottleEye;varying float bottleY,variant;\n';
     shader.vertexShader=decl+shader.vertexShader.replace('#include <project_vertex>',`

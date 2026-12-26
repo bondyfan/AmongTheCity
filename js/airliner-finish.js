@@ -75,6 +75,7 @@ const paint = `
 
 export function exteriorMaterial() {
   const mat = new THREE.MeshStandardMaterial({ vertexColors:true, envMapIntensity:1.26 });
+  mat.userData.airliner=true;
   mat.onBeforeCompile = shader => {
     shader.vertexShader = shared + 'attribute float finish;\n' + shader.vertexShader.replace(
       '#include <begin_vertex>', `

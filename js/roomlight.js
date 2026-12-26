@@ -9,6 +9,7 @@ const U = {
   flatPanes:{value:Array.from({length:6},()=>new THREE.Vector4())},
   flatHall:vec(), flatLimits:vec()
 };
+export { U as flatLight };
 const lit = new WeakSet();
 const pars = /* glsl */`
 uniform vec4 flatOrigin,flatAxes,flatSize,flatSun,flatLamp,flatPanes[6],flatHall,flatLimits;

@@ -21,6 +21,7 @@ const glass = new T.MeshStandardMaterial({
   metalness: 0.32,
   envMapIntensity: 1.4,
 });
+skin.userData.aircraft=glass.userData.aircraft=true;
 const glow = new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide });
 const distant = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide });
 

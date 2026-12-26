@@ -138,6 +138,14 @@ export function lens({vertices,side,texCoords}, car) {
   function pose() {
     u.eye.value.fromArray(pos).applyMatrix4(mesh.matrixWorld);
     u.back.value.set(.31*side,-.068,1).transformDirection(mesh.matrixWorld);
+    // The WebGPU lens intersects the car's contact plane. On a slope the
+    // horizon in the mirror can be well above the world horizon.
+    if (Number.isFinite(car.y)) {
+      const m=mesh.matrixWorld.elements;
+      const x=u.eye.value.x-car.x, y=u.eye.value.y-car.y, z=u.eye.value.z-car.z;
+      mesh.userData.lensHeight=(m[4]*x+m[5]*y+m[6]*z)/Math.hypot(m[4],m[5],m[6]);
+      mesh.userData.loose=car.offroad ?? 0;
+    }
     u.storm.value=climate.rain+.74*climate.flakes;
     u.snow.value=climate.snow;
   }

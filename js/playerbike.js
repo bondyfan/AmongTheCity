@@ -204,9 +204,9 @@ export class PlayerBikes {
     }
     this.active = p.bike = null;
     this.scanIn = 0;
-    if (b.type === MX && (p.ragdoll || p.inCar)) {
+    if (p.ragdoll || p.inCar) {
       releaseRider(p._cit);
-      helmet(p._cit, false);
+      if (b.type === MX) helmet(p._cit, false);
     }
     if (!p.ragdoll && !p.inCar) {
       standUp(p._cit, p.heading);

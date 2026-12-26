@@ -2,21 +2,32 @@ import { peopleLight } from '../peoplemat.js';
 import * as THREE from 'three';
 import { SLOT } from './skeletonmap.js';
 
+// Two packed matrices shared by the default texture and purchased outfits.
+// The Ultra material adds a third one for head and fabric motion.
+export function garmentRows(av) {
+  // Shared and crowd materials clone userData through JSON.
+  const rows = Array(32).fill(0);
+  const joint = (name, axis) => Math.abs(av.rig.worldP[3 * av.rig.slotBone[SLOT[name]] + axis]);
+  rows[0] = joint('hips', 1);
+  rows[1] = joint('neck', 1);
+  rows[2] = joint('upperArmR', 0);
+  rows[3] = joint('handR', 0);
+  return rows;
+}
+
 // Cut the fabric in bind space. The surface keeps its original skin weights,
 // creases, animation and shadows. Every combination shares a single program.
 export function fabric(av, clothes) {
   const { tee, coat, legs } = clothes;
   const src = av.material;
   if ((!tee && !coat && !legs) || !av.geometry.attributes.feature) return null;
-  const joint = (name, axis) => Math.abs(av.rig.worldP[3 * av.rig.slotBone[SLOT[name]] + axis]);
   const m = src.clone();
-  const cut = new THREE.Vector4(joint('hips', 1), joint('neck', 1), joint('upperArmR', 0), joint('handR', 0));
+  const rows = garmentRows(av);
+  const cut = new THREE.Vector4().fromArray(rows);
   const style = new THREE.Vector3(tee?.bit ?? 0, legs?.bit ?? 0, coat?.bit ?? 0);
   const color = (item) => new THREE.Color(item?.color ?? av.meta.skin);
   const dyes = { teeDye: color(tee), coatDye: color(coat), legDye: color(legs), complexion: color(null) };
   // WebGPU uses the same cut and linear colours as the fitting mirror.
-  const rows = new Float32Array(32);
-  cut.toArray(rows);
   style.toArray(rows, 4);
   Object.values(dyes).forEach((value,i) => value.toArray(rows, 16 + 4*i));
   m.userData.garment = rows;

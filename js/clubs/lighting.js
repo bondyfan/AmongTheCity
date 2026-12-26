@@ -3,7 +3,7 @@ import { bindField,indoorMaterial } from '../indoor-light/core.js';
 import { roomField,contact,pool } from '../indoor-light/field.js';
 import { attachShow } from './hall-show.js';
 import { hallLight } from './hall-light.js';
-import { STAIR } from './plan.js';
+import { DUPLEX, STAIR } from './plan.js';
 import { palette } from './palette.js';
 
 export function clubMaterial(mat,p,plan,clock,root=mat) {
@@ -28,7 +28,8 @@ export function clubMaterial(mat,p,plan,clock,root=mat) {
   const show=!!plan?.floor||!!plan?.sharedStage;
   if(show)attachShow(root,mat,p,uniforms);
   mat.addEventListener('dispose',()=>uniforms.indoorAtlas.value.dispose());
-  return indoorMaterial(mat,show?'club-stage':'club',uniforms,shader=>{
+  const profile=p.local===DUPLEX.local && (plan?.i===1 || plan?.i===4) ? 'dx-upper' : show?'club-stage':'club';
+  return indoorMaterial(mat,profile,uniforms,shader=>{
     const varying='varying vec3 clubP,clubN; varying float finish;\n';
     shader.vertexShader=varying+'attribute float surface;\n'+shader.vertexShader.replace('#include <begin_vertex>',
       '#include <begin_vertex>\n clubP=position; clubN=normal; finish=surface;');

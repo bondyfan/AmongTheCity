@@ -1,3 +1,4 @@
+import { indoorProfile } from '../../indoor-light/profiles.js';
 import * as T from 'three';
 import { LIFTS, levels } from './plan.js';
 
@@ -11,6 +12,7 @@ function brushed() {
   const mat=new T.MeshBasicMaterial({toneMapped:false});
   mat.defines={USE_UV:1};
   mat.customProgramCacheKey=()=> 'duplex-steel';
+  indoorProfile(mat,'dx-steel');
   mat.onBeforeCompile=shader=>{
     const decl='varying vec3 steelView;\n';
     shader.vertexShader=decl+shader.vertexShader.replace('#include <project_vertex>',`

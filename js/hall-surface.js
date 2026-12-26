@@ -1,5 +1,6 @@
 // One indexed mesh and one atlas for the finishes. Local Z points out to the street.
 import * as T from 'three';
+import { indoorProfile } from './indoor-light/profiles.js';
 
 function notices() {
   const c=document.createElement('canvas');
@@ -149,6 +150,7 @@ export function hallBatch() {
     geo.setIndex(ix);geo.computeBoundingSphere();
     const tex=notices(), eye=new T.Vector3();
     const mat=new T.ShaderMaterial({vertexShader,fragmentShader,uniforms:{eye:{value:eye},poster:{value:tex}}});
+    indoorProfile(mat,'tenement-hall');
     const mesh=new T.Mesh(geo,mat);
     mesh.name='tenement:street-hall';
     mesh.onBeforeRender=(renderer,scene,camera)=>mesh.worldToLocal(eye.copy(camera.position));

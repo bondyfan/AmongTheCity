@@ -423,6 +423,9 @@ export class Debris {
     this.mesh.setColorAt(0, _c);
     this.cursor = 0;
     this.mesh.frustumCulled = false;             // instances live in world space
+    // Shadow views still test this sphere. Reuse the current shard positions
+    // so the first impact cannot pin future casts to the wrong street.
+    this.mesh.boundingSphere = new THREE.Sphere();
     this.mesh.castShadow = true;
     this.mesh.count = 0;
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -466,6 +469,10 @@ export class Debris {
   _writeShard(i, d) {
     const fade = Math.min(1, d.life / 1.6);
     _v.set(d.x, d.y, d.z);
+    const bounds = this.mesh.boundingSphere;
+    if (bounds.isEmpty()) bounds.set(_v, 2);
+    const distanceSq = bounds.center.distanceToSquared(_v);
+    if (distanceSq > (bounds.radius - 2) ** 2) bounds.radius = Math.sqrt(distanceSq) + 2;
     _q.setFromEuler(_eul.set(d.rx, d.ry, d.rz));
     _s.set(d.hx * 2 * fade, d.hy * 2 * fade, d.hz * 2 * fade);
     _m4.compose(_v, _q, _s);
@@ -476,6 +483,7 @@ export class Debris {
 
   update(dt) {
     if (!this.list.length && !this.mesh.count) return;
+    this.mesh.boundingSphere.makeEmpty();
     const g = D.gravity * dt;
     for (let i = this.list.length - 1; i >= 0; i--) {
       const d = this.list[i];

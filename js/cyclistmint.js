@@ -13,8 +13,7 @@
 import { makeCitizen } from './citizen.js';
 import { PLAYER_SCALE } from './config.js';
 import { hash32, rnd01 } from './crowdsites.js';
-import { makeRidePose } from './poses.js';
-import { makePedal } from './gait.js';
+import { makeCyclePose } from './cycle-pose.js';
 import { buildPlan, planAt, planPose } from './cycleplan.js';
 import { BIKES, PAINTS, PAINTS_BRIGHT } from './bikemodel.js';
 
@@ -164,7 +163,7 @@ export function mountRider(sys, s, wt) {
   const k = (0 - c.parts.kneeL.position.y) / 0.415;
   const gy = sys.ground ? sys.ground.heightAt(p.x, p.z) : 0;
   const r = {
-    s, c, mesh: c.group, ride: makeRidePose(c.parts), pedal: makePedal(c.parts),
+    s, c, mesh: c.group, ride: makeCyclePose(c,BIKES[s.type]),
     type: s.type, fit: BIKES[s.type].fit, paint: s.paint, scale: g * k, gscale: g,
     ghost: false, ghostT: 0,
     // where the plan is, and where this client has them (never ahead of it)
@@ -185,6 +184,6 @@ export function mountRider(sys, s, wt) {
   };
   c.group.position.set(r.x, r.y, r.z);
   c.group.rotation.set(0, r.heading, 0);
-  r.ride(r.fit, 0, 0); r.pedal(r.fit, r.crank, 0, 0);
+  r.ride(0,0,r.crank,0);
   return r;
 }

@@ -150,8 +150,8 @@ export class PanelVisit {
     if (!h || h.m !== o.model || o.fi !== h.fi || h.ride) return false;
     const at = local(h.p.fr, this.pos.x, this.pos.z);
     if (Math.abs(d.u - at.u) > 13) return false;
-    const responding = h.response?.d === d;
-    if (h.read(d).hp < 100 && !o.alarmed) {
+    const door = h.read(d), responding = h.response?.d === d;
+    if (door.hp < 100 && !o.alarmed) {
       o.alarmed = true;
       o.wait = 10;
       const q = planToWorld(h.p.fr, d.u, d.v + (depth - 0.88) * d.side, {});
@@ -161,6 +161,8 @@ export class PanelVisit {
     // Once the visitor crosses the threshold, leave the clear aisle in
     // front of them. Do not keep walking into the first-person camera.
     const visitor = (at.v - d.v) * d.side;
+    const welcome = !o.alarmed && (responding || (door.open && Math.abs(at.u-d.u)<1.55 &&
+      visitor > -2.5 && visitor < Math.min(2.5,depth)));
     if (!responding && visitor > 0 && visitor < depth && Math.abs(at.u - d.u) < 1.08) {
       const current = (local(h.p.fr, o.x, o.z).v - d.v) * d.side;
       const back = visitor < 1.02 || (current > visitor && visitor < depth - 1.02);
@@ -178,22 +180,26 @@ export class PanelVisit {
     const dx = o.tx - o.x,
       dz = o.tz - o.z,
       dist = Math.hypot(dx, dz);
-    const step = Math.min(dist, dt * (o.alarmed ? 2.45 : responding ? 1.52 : o.speed));
+    const speed = o.alarmed ? 2.45 : responding ? 1.52 : o.speed;
+    const step = Math.min(dist, dt * speed);
+    // Keep eye contact while clearing the threshold. In particular a
+    // camera cut into the hall must not find the greeter walking away.
+    const backstep = welcome && dx*(o.x-this.pos.x)+dz*(o.z-this.pos.z)>0;
     if (dist > 0.01) {
       o.x += (dx * step) / dist;
       o.z += (dz * step) / dist;
-      o.walkT += step * 1.6;
+      o.walkT += step * (backstep ? -1.6 : 1.6);
     }
     const target =
-      dist > 0.01
+      dist > 0.01 && !welcome
         ? Math.atan2(-dx, -dz)
-        : responding || h.read(d).open
+        : responding || door.open
           ? Math.atan2(o.x - this.pos.x, o.z - this.pos.z)
           : o.heading;
     o.heading += Math.atan2(Math.sin(target - o.heading), Math.cos(target - o.heading)) * Math.min(1, dt * 7);
     o.mesh.position.set(o.x, o.y, o.z);
     o.mesh.rotation.y = o.heading;
-    o.animate(o.walkT, dist > 0.01 ? 0.6 : 0, 0, dist > 0.01 ? o.speed : 0);
+    o.animate(o.walkT, dist > 0.01 ? 0.6 : 0, 0, dist > 0.01 ? speed : 0, backstep);
     return true;
   }
   dispose() {

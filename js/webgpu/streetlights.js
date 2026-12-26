@@ -17,15 +17,35 @@ fn headlight(l:Light,delta:vec3f) -> f32 {
   return cone*cutoff*(1.-smoothstep(8.,39.,along))/(1.+.0038*along*along);
 }
 
+// The reflected ray defines a plane through the eye and the light. On
+// wet stone a rough normal spreads it far more along the road than across.
+fn streak(ray:vec3f,u:vec3f) -> f32 {
+  let crossTrack=ray.x*u.z-ray.z*u.x;
+  let error=ray.y-u.y;
+  let width=.16+.84*max(.0,1.-u.y*u.y);
+  let profile=exp2(-748.*crossTrack*crossTrack/width-6.2*error*error);
+  return profile*smoothstep(-.06,.08,dot(ray.xz,u.xz));
+}
+
 struct Pool { diffuse:vec3f, specular:vec3f }
 fn localLight(p:vec3f,n:vec3f,ray:vec3f,film:f32,coat:f32) -> Pool {
   var light=vec3f(0.);
   var shine=vec3f(0.);
+  let up=smoothstep(.55,.93,n.y);
+  let paving=up>.5 && coat==0. && dot(ray,ray)>.5;
+  let wet=sqrt(film)*up;
+  let w=frame.ground.xy+p.xz;
+  var grain=1.;
+  if (wet>.0) {
+    let fleck=noise(w*vec2f(23.,17.));
+    grain=.18+1.67*fleck*fleck;
+  }
   var bits=lightsAt(p);
   while (bits!=0u) {
     let i=firstTrailingBit(bits);
     bits&=bits-1u;
     let l=frame.lights[i];
+    if (l.direction.w==0. && l.color.w<2.5) { continue; }
     let dir=l.position.xyz-p;
     let d2=dot(dir,dir);
     if (d2>=l.position.w) { continue; }
@@ -34,37 +54,59 @@ fn localLight(p:vec3f,n:vec3f,ray:vec3f,film:f32,coat:f32) -> Pool {
     if (l.direction.w>0.) {
       let beam=headlight(l,dir);
       let spill=exp2(-.0058*d2)*max(.0,dot(-u,l.direction.xyz));
-      light+=l.color.rgb*(beam*(.17+max(incidence,n.y*.76))*3.65+spill*incidence*.23*(1.-.74*max(n.y,0.)));
-      continue;
-    }
-    if (l.direction.w<0.) {
+      if (beam+spill<.001) { continue; }
+      var path=streetPath(p,dir);
+      if (paving) { path*=carShadow(p,dir); }
+      let energy=l.color.rgb*path;
+      light+=energy*(beam*(.04+max(incidence,n.y*.49))*1.78+spill*incidence*.14*(1.-.74*up));
+      if (wet>0. && dir.y>0.) {
+        let offset=select(0.,.62,l.direction.w>6.);
+        let arm=vec3f(-l.direction.z,0.,l.direction.x)*offset;
+        let pair=streak(ray,normalize(dir+arm))+streak(ray,normalize(dir-arm));
+        shine+=energy*wet*grain*pair*(sqrt(beam)*.72+.24*spill);
+      }
+    } else if (l.direction.w<0.) {
       let back=-dot(dir,l.direction.xyz);
       let side=dot(dir.xz,vec2f(-l.direction.z,l.direction.x));
       let spread=smoothstep(-.16,.33,back)*exp2(-1.48*side*side-.61*back*back);
       let direct=spread*(.19+.81*incidence)/(d2+.59);
       light+=l.color.rgb*direct*1.52;
-      // A soft diffuse return is still visible on dry ground.
-      let ground=spread*smoothstep(.32,.89,n.y)*smoothstep(.06,.45,dir.y);
-      shine+=l.color.rgb*ground*(.061+film*exp2(-side*side*8.)*(.42+.63*film));
-      continue;
+      let ground=up*smoothstep(.06,.45,dir.y);
+      let trail=streak(ray,u)*smoothstep(-.25,.25,back)*(1.-smoothstep(4.,13.,d2));
+      shine+=l.color.rgb*ground*(.020*spread+wet*grain*(.11*spread+1.18*trail));
+    } else {
+      let pulse=l.color.rgb*(1.-d2/l.position.w)*streetPath(p,dir)/(d2+1.45);
+      light+=pulse*(.12+incidence*.85);
+      shine+=pulse*(wet*grain*streak(ray,u)*.82+coat*pow(max(0.,dot(ray,u)),38.));
     }
-    let falloff=1.-d2/l.position.w;
-    let intensity=l.color.rgb*(falloff*falloff/(d2+3.));
-    let shade=smoothstep(-.28,.25,u.y);
-    let up=smoothstep(.45,.95,n.y);
-    light+=intensity*(.026+incidence*(.14+.72*shade)+up*(.32+.41*shade));
-    if (film>0. && u.y>0.) {
-      // Wet, uneven paving spreads the lamp vertically. Keep the streak
-      // tied to the bearing of the light, including just off screen.
-      let crossTrack=ray.x*u.z-ray.z*u.x;
-      let error=ray.y-u.y;
-      let width=1.+5.*error*error;
-      let trail=exp2(-420.*crossTrack*crossTrack/width-5.8*error*error);
-      shine+=intensity*film*trail*step(0.,dot(ray.xz,u.xz))*.82;
+  }
+
+  if (frame.district.z<=0.) { return Pool(light,shine); }
+  let range=streetRange(p);
+  let q=vec3f(p.x-frame.district.x,p.y+frame.eye.y,p.z-frame.district.y);
+  for(var j=range.x;j<range.y;j++) {
+    let l=streetCells.lamps[streetCells.indices[j]];
+    let dir=l.head.xyz-q;
+    let d2=dot(dir,dir);
+    if (d2>=l.head.w) { continue; }
+    let u=dir*inverseSqrt(max(d2,.001));
+    let incidence=max(0.,dot(n,u));
+    let gas=l.energy.w;
+    let falloff=1.-d2/l.head.w;
+    var path=streetPath(p,dir);
+    if (paving) { path*=carShadow(p,dir); }
+    let energy=l.energy.rgb*(frame.district.z*falloff*falloff*path/(d2+3.));
+    let beam=smoothstep(-.32,.50,u.y);
+    let response=.037+incidence*mix(.17+.70*beam,.84+.26*beam,gas)+up*.13*beam;
+    light+=energy*response*(1.-.39*wet);
+    if (paving && u.y>0. && wet+gas>0.) {
+      let trail=streak(ray,u);
+      let grit=mix(grain,.35+1.15*noise(w*4.),gas);
+      shine+=energy*grit*trail*(wet*1.67+gas*.48);
     }
     if (coat>0.) {
-      let a=max(0.,dot(ray,u));
-      shine+=intensity*coat*(.19*pow(a,24.)+1.4*pow(a,168.));
+      let a=clamp(dot(ray,u),0.,1.);
+      shine+=energy*coat*(.13*pow(a,18.)+1.46*pow(a,226.));
     }
   }
   return Pool(light,shine);
@@ -81,14 +123,13 @@ struct Speck { @builtin(position) clip:vec4f, @location(0) st:vec2f, @location(1
   let lamps=u32(frame.bounce.w);
   if (index<lamps) {
     let l=frame.lights[index];
-    if (l.color.w<.5) { return skip; }
+    if (l.direction.w>=0.) { return skip; }
     let p=l.position.xyz;
     var clip=project(frame.view*vec4f(p-normalize(p)*.18,1.));
-    let rear=l.direction.w<0.;
-    let view=select(1.,smoothstep(.06,.68,dot(-normalize(p),l.direction.xyz)),rear);
-    let radius=clamp(frame.weather.w*select(.78,.32,rear)/max(1.,clip.w),7.,90.);
+    let view=smoothstep(.06,.68,dot(-normalize(p),l.direction.xyz));
+    let radius=clamp(frame.weather.w*.32/max(1.,clip.w),7.,90.);
     clip+=vec4f(st*pixel*radius*clip.w,0.,0.);
-    return Speck(clip,st,vec4f(l.color.rgb*select(.011,.27,rear)*view,1.));
+    return Speck(clip,st,vec4f(l.color.rgb*.27*view,1.));
   }
   let seed=vec2f(f32(index-lamps),3.);
   let r=vec3f(hash(seed),hash(seed+1.),hash(seed+2.));
@@ -99,6 +140,7 @@ struct Speck { @builtin(position) clip:vec4f, @location(0) st:vec2f, @location(1
   let p=(fract(r+(fall*frame.ground.z-frame.eye.xyz)/span)-.5)*span;
   var clip=project(frame.view*vec4f(p,1.));
   if (clip.w<1. || abs(clip.x)>clip.w*1.1 || abs(clip.y)>clip.w*1.1) { return skip; }
+  if (frame.bounds.x>0. && all(abs((frame.carLocal*vec4f(p,1.)).xyz)<frame.bounds.xyz)) { return skip; }
   let fade=smoothstep(1.,2.8,clip.w)*(1.-smoothstep(9.,16.,length(p)));
   if (fade<=0.) { return skip; }
   var col=vec3f(.80,.89,1.)*mix(1.15,.095,frame.ambient.w);

@@ -1,3 +1,4 @@
+import { indoorProfile } from '../../indoor-light/profiles.js';
 import * as T from 'three';
 import { sign } from '../materials.js';
 import { stage } from './plan.js';
@@ -34,6 +35,7 @@ export function lasers(root,i) {
     mat.forceSinglePass=true;
     mat.defines={USE_UV:1};
     mat.customProgramCacheKey=()=> 'duplex-fan';
+    indoorProfile(mat,'dx-fan');
     mat.onBeforeCompile=shader=>{
       shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
         float core=max(0.,1.-abs(vUv.y*2.-1.));
@@ -131,6 +133,7 @@ function mirrorBalls(root,cyl) {
   material.defines={USE_UV:1};
   material.customProgramCacheKey=()=> 'duplex-mirror';
   const time={value:0};
+  indoorProfile(material,'dx-ball',{time});
   material.onBeforeCompile=shader=>{
     shader.uniforms.phase=time;
     shader.fragmentShader='uniform float phase;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`

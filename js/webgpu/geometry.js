@@ -1,3 +1,5 @@
+import { signalVertexData } from './signals.js';
+
 // Pack only when a source attribute changes. City chunks can have normalized
 // byte colours and normals, interleaved data, and quantized positions.
 export const vertexLayout = {
@@ -13,7 +15,8 @@ export const vertexLayout = {
 };
 
 export function packVertices(a) {
-  const { position:p, normal:n, color:c, uv, surf, skinIndex:j, skinWeight:w, cfx, cpbr, duv, up01 } = a;
+  const { position:p, normal:n, color:c=a.tint, uv, surf, skinIndex:j, skinWeight:w, cfx, cpbr, duv, up01 } = a;
+  const finish = surf ?? a.aSurvey ?? a.surface ?? a.finish ?? a.tex;
   const floats = new Float32Array(p.count * 12);
   const bytes = new Uint8ClampedArray(floats.buffer);
   const signed = new Int8Array(floats.buffer);
@@ -21,7 +24,7 @@ export function packVertices(a) {
     floats[k] = p.getX(i);
     floats[k+1] = p.getY(i);
     floats[k+2] = p.getZ(i);
-    floats[k+3] = surf ? surf.getX(i) : up01 ? up01.getX(i) : a.laid ? a.laid.getX(i) : -1;
+    floats[k+3] = finish ? finish.getX(i) : up01 ? up01.getX(i) : a.laid ? a.laid.getX(i) : -1;
     if (n) {
       signed[b+16] = Math.round(n.getX(i)*127);
       signed[b+17] = Math.round(n.getY(i)*127);
@@ -42,6 +45,23 @@ export function packVertices(a) {
     if (aux) {
       floats[k+8] = aux.getX(i);
       floats[k+9] = aux.getY(i);
+    }
+    // Rigid masonry has no bones. Keep the four signed profile distances
+    // in millimetres, including negative offsets below a window sill.
+    if (a.surface?.itemSize===4 && a.profile?.itemSize===4 && !j) {
+      const s=a.surface, q=a.profile;
+      floats[k+3]=s.getW(i);
+      floats[k+6]=s.getX(i)+.37*s.getZ(i);
+      floats[k+7]=s.getY(i)+.82*s.getZ(i);
+      floats[k+8]=q.getX(i)*.001;
+      floats[k+9]=q.getY(i)*.001;
+      const z=q.getZ(i)+32768, h=q.getW(i)+32768;
+      bytes[b+40]=z&255; bytes[b+41]=z>>8;
+      bytes[b+42]=h&255; bytes[b+43]=h>>8;
+    } else if (a.finish?.itemSize===3 && !uv && !j && !surf) {
+      floats[k+3]=a.finish.getX(i);
+      floats[k+8]=a.finish.getY(i);
+      floats[k+9]=a.finish.getZ(i);
     }
     if (cfx && cpbr) {
       floats[k+8] = cfx.getX(i);
@@ -81,10 +101,12 @@ export function packVertices(a) {
       bytes[b+47] = w.getW(i)*255;
     }
   }
+  if (a.sigLens) signalVertexData(a,floats,bytes);
   return floats;
 }
 
-const fields = ['position','normal','color','uv','surf','skinIndex','skinWeight','cfx','cpbr','duv','up01','laid','sprayUV','uv1','pbr','aGeoN','aWing','feature'];
+const fields = ['position','normal','color','tint','uv','surf','aSurvey','surface','profile','finish','tex','skinIndex','skinWeight','cfx','cpbr','duv','up01','laid','sprayUV','uv1','pbr','aGeoN','aWing','feature',
+  'sigLens','sigOn','sigGlow'];
 const version = a => (a?.data ?? a)?.version;
 
 export function geometryBuffers(device, entry, geometry) {

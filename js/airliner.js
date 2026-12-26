@@ -106,6 +106,7 @@ export function makeAirliner() {
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
   });
   const lamps = new THREE.Points(lampGeom, lampMat);
+  lamps.userData.airlinerLights=true;
   lamps.frustumCulled = false;
   group.add(lamps);
   // A low-flying aircraft needs a shadow on the runway.

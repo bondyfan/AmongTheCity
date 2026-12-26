@@ -27,7 +27,9 @@ import * as THREE from 'three';
 import { SLIP_MARK } from './vehicles.js';
 import { U as carUniforms } from './carpaint.js';
 import { climate } from './climate.js';
-import { SnowTyres } from './snow-tyres.js';
+import { SnowTyres, tyreHalfWidth } from './snow-tyres.js';
+import { GroundContact, wheelPoint, smooth } from './ground-contact.js';
+import { looseSoil, earth, rubber, imprintBlend, imprintMap } from './tyre-imprint.js';
 
 const QUADS = 2400;           // ring size: 4 wheels × 600 segments each
 const SEG = 0.34;             // m of travel per quad — finer than this and a
@@ -36,28 +38,11 @@ const SEG = 0.34;             // m of travel per quad — finer than this and a
 const GAP = 2.2;              // m: further than this since the last point and
                               // the strip is broken rather than bridged (the
                               // car was airborne, teleported, or re-seated)
-const WIDTH = 0.13;           // half-width of a tyre's contact patch. 0.19 was
-                              // wider than the quads were long, so each one read
-                              // as a paving slab rather than as a tyre track.
-const LIFT_ROAD = 0.035;      // m above the surface on tarmac. Blood sits at
-                              // 0.04 and lane paint at 0.06 over the deck, so
-                              // this is inside tested territory; a 5 mm offset
-                              // z-fights at 200 m with this depth range.
-const LIFT_SOFT = 0.075;      // …and higher off soft ground, where grass.js
-                              // plants blades at +0.05 with real height on top
-                              // and would otherwise swallow the gouge
 // Three minutes, not forty seconds. Measured on screen, a mark laid at the old
 // life was gone before the player could turn round and look at it — and leaving
 // a trace of what you just did is most of the point of leaving one at all.
 const LIFE = 180;             // s at full strength…
 const FADE = 45;              // …then this long fading out
-// Read off the framebuffer rather than guessed: at alpha 0.62 over 0x37 asphalt
-// the mark measured (73,72,76) against the road's (80,83,89) — about a tenth of
-// a stop of contrast, which is to say invisible. Darker pigment AND more of it.
-const A_ROAD = 0.85;          // peak alpha of rubber on tarmac
-const A_SOFT = 0.80;          // …and of a gouge in soil
-const C_ROAD = [0.018, 0.016, 0.020];  // near-black rubber
-const C_SOFT = [0.30, 0.235, 0.155];   // turned-over earth
 const SHADE_HZ = 5;           // per-vertex alpha refresh rate — see _fade()
 
 export class SkidMarks {
@@ -65,7 +50,9 @@ export class SkidMarks {
     const g = new THREE.BufferGeometry();
     this._pos = new Float32Array(QUADS * 4 * 3);
     this._col = new Float32Array(QUADS * 4 * 4);       // RGBA; A is the fade
-    const idx = new Uint32Array(QUADS * 6);            // >65535 verts: Uint32
+    this._uv = new Float32Array(QUADS * 8);
+    g.setAttribute('uv', new THREE.BufferAttribute(this._uv, 2));
+    const idx = new Uint16Array(QUADS * 6);
     for (let q = 0; q < QUADS; q++) {
       const o = q * 6, v = q * 4;
       idx[o] = v; idx[o + 1] = v + 1; idx[o + 2] = v + 2;
@@ -77,25 +64,17 @@ export class SkidMarks {
     g.setDrawRange(0, 0);
     this._geo = g;
     this.mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({
-      vertexColors: true, transparent: true,
+      ...imprintBlend, map: imprintMap(), vertexColors: true, transparent: true,
       depthWrite: false,        // a decal must never occlude anything…
-      toneMapped: false,        // …and ACES would lift near-black into grey
+      toneMapped: false, fog: false,
       side: THREE.DoubleSide,   // seen from a flyover it is still a skid mark
     }));
-    // At night even the unlit rubber colour exceeds the brightness of
-    // moonlit asphalt. Darken the actual road underneath, so its grain,
-    // stripes and lamp response survive. Feather across each tyre.
+    this.mesh.material.forceSinglePass = true;
     this.mesh.material.onBeforeCompile = shader => {
       shader.uniforms.uCarNight = carUniforms.uCarNight;
-      shader.vertexShader = 'varying float vTyreSide;\n' + shader.vertexShader
-        .replace('#include <begin_vertex>', `#include <begin_vertex>
-          // Each indexed quad stores left, right, right, left.
-          int corner = gl_VertexID & 3;
-          vTyreSide = corner == 0 || corner == 3 ? -1. : 1.;`);
-      shader.fragmentShader = 'uniform float uCarNight; varying float vTyreSide;\n' + shader.fragmentShader
+      shader.fragmentShader = 'uniform float uCarNight;\n' + shader.fragmentShader
         .replace('#include <color_fragment>', `#include <color_fragment>
-          diffuseColor.rgb *= 1. - uCarNight;
-          diffuseColor.a *= (1. - .35 * uCarNight) * (1. - smoothstep(.44,1.,abs(vTyreSide)));`);
+          diffuseColor.a *= 1. - .35 * uCarNight;`);
     };
     this.mesh.name = 'skidmarks';   // findable from the console; the scene is
                                     // full of vertex-coloured meshes and
@@ -110,13 +89,20 @@ export class SkidMarks {
     this._n = 0;                    // quads written, until the ring wraps
     this._head = 0;                 // next quad to overwrite
     this._born = new Float32Array(QUADS);   // age clock per quad
-    this._a0 = new Float32Array(QUADS);     // …and the alpha it was laid at
+    this._a0 = new Float32Array(2*QUADS);
+    this._alpha = new Float32Array(4);
+    this._length = new Float64Array(4);
+    this._erosion = new Float32Array(QUADS);
+    this._rain = 0;
+    this._loose = new Uint8Array(4);
+    this._patch = new GroundContact();
+    this._point = {};
     this._t = 0;                    // our own seconds, so a paused tab does
                                     // not age forty seconds of rubber at once
     this._fadeT = 0;
     // Per-wheel last contact point: x, z, y, and whether it is live at all.
-    this._wx = new Float32Array(4);
-    this._wz = new Float32Array(4);
+    this._wx = new Float64Array(4);
+    this._wz = new Float64Array(4);
     this._wy = new Float32Array(4);
     this._live = [false, false, false, false];
     // …and the two EDGE vertices the last quad ended on. Emitting each quad
@@ -126,8 +112,8 @@ export class SkidMarks {
     // between them — on screen, a dotted line of slabs instead of a track.
     // Carrying the previous edge forward makes the seam exact by construction,
     // which is the same reason navline.js builds its ribbon from a shared spine.
-    this._el = new Float32Array(12);   // left  edge: x,y,z per wheel
-    this._er = new Float32Array(12);   // right edge: x,y,z per wheel
+    this._el = new Float64Array(12);   // left  edge: x,y,z per wheel
+    this._er = new Float64Array(12);   // right edge: x,y,z per wheel
     this._edge = [false, false, false, false];
   }
 
@@ -139,123 +125,140 @@ export class SkidMarks {
    */
   update(dt, car, world, bike = null) {
     this._t += dt;
+    this._rain += dt*(climate.rain || 0);
     if (dt > 0) this._fade(dt);
-    if (this._car !== car) { this._lift(); this._car = car; }
+    if (this._car !== car || this._world !== world) {
+      this._lift();
+      this._car = car;
+      this._world = world;
+      this._patch.time = 0;
+      if (car) this._width = tyreHalfWidth(car);
+    }
     if (!this.snow && climate.snow > .05 && (car || bike)) this.snow = new SnowTyres(this.mesh.parent);
     const cover = this.snow?.update(dt, car, world, climate.snow, car ? null : bike) ?? 0;
-    this._rubber(car, world);
+    this._rubber(car, world, dt);
     return cover;
   }
 
-  _rubber(car, world) {
-    if (!car) { this._lift(); return; }
-    // Wheels off the ground leave nothing, and a strip drawn across a landing
-    // would join two points the car never travelled between.
-    if ((car.air ?? 0) > 0) { this._lift(); return; }
+  _rubber(car, world, dt) {
+    if (!car || car.air > 0 || dt > .21) { this._lift(); return; }
+    if (!(dt > 0)) return;
+    const wet = smooth(.25, .92, climate.wet - .43*climate.snow);
+    const speed = Math.abs(car.vGround ?? car.speed ?? 0);
+    const loose = car._roadContact?.loose ?? car.offroad ?? 0;
+    const roll = wet > 0 && speed > .1 && (loose > .1 || car._ride?.active);
     const slipF = car.slipF ?? 0, slipR = car.slipR ?? 0;
-    if (slipF < SLIP_MARK && slipR < SLIP_MARK) { this._lift(); return; }
-
-    const soft = (car.offroad ?? 0) > 0.45;
-    const h = car.heading;
-    const fx = -Math.sin(h), fz = -Math.cos(h);
-    const rx = Math.cos(h), rz = -Math.sin(h);
-    const hl = car.len * 0.34, hw = car.wid * 0.42;   // where the wheels are
-    for (let i = 0; i < 4; i++) {
-      const front = i < 2;
-      const slip = front ? slipF : slipR;
-      // Each wheel decides for itself: on the handbrake the rears are dragging
-      // hard while the fronts are still gripping, and only the rears paint.
-      if (slip < SLIP_MARK || (this.snow?.mask & (1 << i))) {
-        this._live[i] = false; this._edge[i] = false; continue;
-      }
-      const of = front ? hl : -hl, os = (i & 1) ? hw : -hw;
-      const x = car.x + fx * of + rx * os;
-      const z = car.z + fz * of + rz * os;
-      if (!this._live[i]) {                 // first contact: anchor, draw nothing
-        this._seed(i, x, z, car, world);
+    if (!roll && slipF < SLIP_MARK && slipR < SLIP_MARK) { this._lift(); return; }
+    const rx = Math.cos(car.heading), rz = -Math.sin(car.heading);
+    this._patch.prepare(world, car.x, car.z, dt);
+    for (let i=0; i<4; i++) {
+      const slip = i < 2 ? slipF : slipR;
+      if ((!roll && slip < SLIP_MARK) || (this.snow?.mask & (1 << i))) {
+        this._live[i] = false;
         continue;
       }
+      const p = this._point;
+      wheelPoint(p,car,i,rx,rz);
+      const {x,z} = p;
       const dx = x - this._wx[i], dz = z - this._wz[i];
-      const d2 = dx * dx + dz * dz;
-      if (d2 < SEG * SEG) continue;         // hasn't travelled far enough yet
-      if (d2 > GAP * GAP) { this._seed(i, x, z, car, world); continue; }
+      const d2 = dx*dx + dz*dz;
+      if (this._live[i] && d2 < SEG*SEG) continue;
+      if (!this._patch.read(p,world,car,x,z)) { this._live[i] = false; continue; }
+
+      const soil = looseSoil(p,loose);
+      const soft = soil > 0;
+      if (!soft && slip < SLIP_MARK) { this._live[i] = false; continue; }
+      const y = p.y + (p.id == null ? .035 : .014);
       const d = Math.sqrt(d2);
-      const y = this._ground(x, z, car, world, soft);
-      // Strip width runs across the direction of TRAVEL, which in a slide is
-      // not the direction the wheel points — that is exactly why the mark is
-      // wide and smeared rather than a thin line.
-      const px = (-dz / d) * WIDTH, pz = (dx / d) * WIDTH;
+      if (!this._live[i] || d > GAP || Math.abs(y-this._wy[i]) > .15+.7*d || this._loose[i] !== +soft) {
+        this._wx[i] = x; this._wz[i] = z; this._wy[i] = y;
+        this._live[i] = true; this._edge[i] = false;
+        this._loose[i] = +soft;
+        this._alpha[i] = 0;
+        this._length[i] = (x*.317+z*.619+i*.23)%1;
+        continue;
+      }
+      const scrub = Math.min(1,slip/4);
+      const braking = (car._serviceBrake || 0)*smooth(.12,7,speed);
+      const load = Math.max(scrub,braking*.77);
+      const width = this._width * (soft ? 1.39 + .25*load : 1.19);
+      const px = (-dz / d) * width, pz = (dx / d) * width;
+      const tilt = px*p.sx + pz*p.sz;
       const e = i * 3;
-      if (!this._edge[i]) {          // first segment: square the ribbon off
-        this._el[e] = this._wx[i] - px; this._el[e+1] = this._wy[i]; this._el[e+2] = this._wz[i] - pz;
-        this._er[e] = this._wx[i] + px; this._er[e+1] = this._wy[i]; this._er[e+2] = this._wz[i] + pz;
+      if (!this._edge[i]) {
+        this._el[e] = this._wx[i] - px; this._el[e+1] = this._wy[i]-tilt; this._el[e+2] = this._wz[i] - pz;
+        this._er[e] = this._wx[i] + px; this._er[e+1] = this._wy[i]+tilt; this._er[e+2] = this._wz[i] + pz;
         this._edge[i] = true;
       }
-      // Darker the harder it is sliding, but never invisible: a light scrub
-      // still leaves something, it is just not a black stripe.
-      const a = (soft ? A_SOFT : A_ROAD) * (0.42 + 0.58 * Math.min(1, slip / 8));
-      this._quad(e, x - px, y, z - pz, x + px, y, z + pz, a, soft);
+      // Gentle compression when rolling, then more pore water and soil
+      // displaced as a wheel locks. Let the track ease out with speed.
+      const a = soft ? soil * (.25*wet*smooth(.1,2,speed) + (.39+.28*wet)*load)
+        : .85 * (.42 + .58 * Math.min(1,slip/8));
+      this._quad(e,x-px,y-tilt,z-pz,x+px,y+tilt,z+pz,a,soft,d);
       this._wx[i] = x; this._wz[i] = z; this._wy[i] = y;
     }
   }
 
-  // Anchor a wheel's track without drawing anything. _edge goes false with it:
-  // a seeded point has no direction of travel yet, so there is no edge to carry
-  // forward, and reusing the stale one would bridge the gap the seed exists to
-  // break.
-  _seed(i, x, z, car, world) {
-    this._wx[i] = x; this._wz[i] = z;
-    this._wy[i] = this._ground(x, z, car, world, (car.offroad ?? 0) > 0.45);
-    this._live[i] = true;
-    this._edge[i] = false;
-  }
-
   _lift() {
-    for (let i = 0; i < 4; i++) { this._live[i] = false; this._edge[i] = false; }
-  }
-
-  // surfaceY, not terrain.heightAt: the deck of a bridge, the pad of a raised
-  // junction and a levelled embankment are all real surfaces the wheels are on
-  // and the ground is not. `near` matters — omit it and a mark laid under a
-  // flyover snaps up onto the deck above. The returned object is a MODULE-LEVEL
-  // SINGLETON inside city.js, so read .y immediately and never hold on to it.
-  _ground(x, z, car, world, soft) {
-    const lift = soft ? LIFT_SOFT : LIFT_ROAD;
-    if (world?.surfaceY) return world.surfaceY(x, z, car.y).y + lift;
-    return (world?.heightAt ? world.heightAt(x, z) : car.y) + lift;
+    this._live.fill(false);
+    this._patch.time = 0;
   }
 
   /** One ribbon segment: the previous quad's two edge vertices (kept in
    *  _el/_er at offset e) plus the two new ones, wound round the perimeter. The
    *  new pair becomes the next segment's start, so the seam is shared rather
    *  than merely coincident and no rounding can open a gap in it. */
-  _quad(e, lx, ly, lz, rx, ry, rz, a, soft) {
+  _quad(e, lx, ly, lz, rx, ry, rz, a, soft, distance) {
     const q = this._head;
     this._head = (q + 1) % QUADS;
     if (this._n < QUADS) this._n = Math.max(this._n, q + 1);
     this._born[q] = this._t;
-    this._a0[q] = a;
+    const i = e/3;
+    this._a0[2*q] = this._alpha[i];
+    this._a0[2*q+1] = this._alpha[i] = a;
+    this._erosion[q] = soft ? this._rain : -1;
+    const uv = this._uv;
+    const u = soft ? .5 : 0;
+    const start = this._length[i];
+    const end = this._length[i] = start + distance/2.4;
+    const t = q*8;
+    uv[t] = uv[t+6] = u;
+    uv[t+2] = uv[t+4] = u+.5;
+    uv[t+1] = uv[t+3] = start;
+    uv[t+5] = uv[t+7] = end;
     const p = this._pos, c = this._col, el = this._el, er = this._er;
+    // At Pindula, storing absolute X as a float moves an edge in 16 mm
+    // steps. Keep the active ribbon local, including after a long drive.
+    const origin=this.mesh.position;
+    if (Math.abs(lx-origin.x)>1024 || Math.abs(lz-origin.z)>1024) {
+      const ox=Math.round(lx/1024)*1024, oz=Math.round(lz/1024)*1024;
+      for (let j=0; j<this._n*12; j+=3) {
+        p[j]+=origin.x-ox;
+        p[j+2]+=origin.z-oz;
+      }
+      origin.set(ox,0,oz);
+    }
     let o = q * 12;
-    p[o] = el[e]; p[o + 1] = el[e + 1]; p[o + 2] = el[e + 2];
-    p[o + 3] = er[e]; p[o + 4] = er[e + 1]; p[o + 5] = er[e + 2];
-    p[o + 6] = rx; p[o + 7] = ry; p[o + 8] = rz;
-    p[o + 9] = lx; p[o + 10] = ly; p[o + 11] = lz;
+    p[o] = el[e]-origin.x; p[o + 1] = el[e + 1]; p[o + 2] = el[e + 2]-origin.z;
+    p[o + 3] = er[e]-origin.x; p[o + 4] = er[e + 1]; p[o + 5] = er[e + 2]-origin.z;
+    p[o + 6] = rx-origin.x; p[o + 7] = ry; p[o + 8] = rz-origin.z;
+    p[o + 9] = lx-origin.x; p[o + 10] = ly; p[o + 11] = lz-origin.z;
     el[e] = lx; el[e + 1] = ly; el[e + 2] = lz;
     er[e] = rx; er[e + 1] = ry; er[e + 2] = rz;
-    const col = soft ? C_SOFT : C_ROAD;
+    const col = soft ? earth : rubber;
     o = q * 16;
     for (let v = 0; v < 4; v++) {
       c[o + v * 4] = col[0]; c[o + v * 4 + 1] = col[1];
-      c[o + v * 4 + 2] = col[2]; c[o + v * 4 + 3] = a;
+      c[o + v * 4 + 2] = col[2]; c[o + v * 4 + 3] = this._a0[2*q+(v>>1)];
     }
+    this._geo.attributes.uv.needsUpdate = true;
     this._geo.attributes.position.needsUpdate = true;
     this._geo.attributes.color.needsUpdate = true;
     this._geo.setDrawRange(0, this._n * 6);
   }
 
   // Age every live quad's alpha. Throttled to SHADE_HZ because the whole point
-  // of a 42-second life is that nothing visibly changes inside one frame, and
+  // of a long life is that nothing visibly changes inside one frame, and
   // re-uploading 150 kB of vertex colour sixty times a second to move an alpha
   // by 0.0004 is the kind of thing that shows up in a profile and nowhere else.
   _fade(dt) {
@@ -265,17 +268,16 @@ export class SkidMarks {
     const c = this._col;
     let any = false;
     for (let q = 0; q < this._n; q++) {
-      const age = this._t - this._born[q];
+      // Rain erodes loose edges faster. Keep dry asphalt's original life.
+      const rain = this._erosion[q] < 0 ? 0 : this._rain - this._erosion[q];
+      const age = this._t - this._born[q] + rain*5;
       if (age <= LIFE) continue;
-      const k = age >= LIFE + FADE ? 0 : 1 - (age - LIFE) / FADE;
-      const o = q * 16;
-      // From the alpha it was LAID at, never from its current value: scaling
-      // what is already there compounds, and recovering the birth alpha from
-      // the curve loses the per-quad slip weighting, which would make a light
-      // scrub visibly jump darker on its first fade tick.
-      const a = this._a0[q] * k;
-      if (c[o + 3] === a) continue;
-      for (let v = 0; v < 4; v++) c[o + v * 4 + 3] = a;
+      const k = 1 - smooth(LIFE, LIFE+FADE, age);
+      const o = q*16;
+      const a = Math.fround(this._a0[2*q]*k), b = Math.fround(this._a0[2*q+1]*k);
+      if (c[o+3] === a && c[o+11] === b) continue;
+      c[o+3] = c[o+7] = a;
+      c[o+11] = c[o+15] = b;
       any = true;
     }
     if (any) this._geo.attributes.color.needsUpdate = true;
@@ -285,6 +287,7 @@ export class SkidMarks {
     this.snow?.dispose();
     this.mesh.parent?.remove(this.mesh);
     this._geo.dispose();
+    this.mesh.material.map.dispose();
     this.mesh.material.dispose();
   }
 }

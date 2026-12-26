@@ -4,6 +4,7 @@ import { fabric, finish } from './people-fabric.js';
 import { expression } from './people/portrait.js';
 import { hairpiece } from './people/hair.js';
 import { frames } from './people-frames.js';
+import { garmentRows } from '../characters/fabric.js';
 
 // Dye and cut follow the person even if they leave the bench, get up or
 // respawn on a different client. No dependency on draw order or neighbours.
@@ -89,6 +90,10 @@ function anchor(rig, name) {
 export function dress(mesh, avatar, cit, ped, seed) {
   const original = mesh.material;
   const material = original.clone();
+  // Keep the original cut and dyes when the Ultra detail layer takes over.
+  const rows = material.userData.garment ??= garmentRows(avatar);
+  rows.push(...Array(16).fill(0));
+  rows[7] = 1;
   const { rig } = avatar;
   const d = rig.dims;
   const chosen = !!(cit.worn || cit.clothes?.coat || cit.clothes?.tee);
@@ -148,6 +153,13 @@ export function dress(mesh, avatar, cit, ped, seed) {
     const palette = object.skeleton.boneMatrices;
     uniforms.seamCrown.value.fromArray(palette, bones.seamPivot.bone * 16);
     for (const p of points) p.value.copy(p.rest).applyMatrix4(sample.fromArray(palette, p.bone * 16));
+    bones.seamPivot.value.toArray(rows,8);
+    rows[11] = strength.value;
+    bones.seamPelvis.value.toArray(rows,12);
+    pose.toArray(rows,32);
+    uniforms.seamFit.value.toArray(rows,36);
+    uniforms.seamCut.value.toArray(rows,40);
+    face.toArray(rows,44);
     if (surface.locks?.accessory.visible) {
       surface.locks.follow(uniforms.seamCrown.value, bones.seamPivot.value, bones.seamPelvis.value, pose);
     }

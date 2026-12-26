@@ -2,6 +2,7 @@
 // segment between a street lamp and a windscreen. Only visit a feature
 // once where chunks overlap. Bounds follow the streamed feature lifetime.
 import { CHUNK } from './config.js';
+import { fencePanel } from './fence-panel.js';
 
 const boxes = new WeakMap(), seen = new Set();
 const wallHeights = { fence:1.7, wall:2, retaining:1.4, citywall:4.5, noise:3.2, jersey:.9 };
@@ -40,6 +41,9 @@ export function lightBlockers(world,x,z,r,visit) {
       for (const wall of cell.barriers ?? []) {
         if (!wall.p?.length || wall.se || wall.k==='handrail' || wall.k==='guard' ||
             !nearby(wall,wall.p,x,z,r)) continue;
+        // The beam mask has one depth per ray. Treat the mostly open wire
+        // and bar panels like the existing chain-link tag, even on old tiles.
+        if (wall.k==='fence' && fencePanel(wall)?.band<2) continue;
         const a = wall.p[0], base = world.terrain?.heightAt?.(a[0],a[1]) ?? 0;
         if (visit(wall.p,false,base,base+(wall.h ?? wallHeights[wall.k] ?? 2))) {
           hit=true; break outer;

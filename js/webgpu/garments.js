@@ -1,12 +1,20 @@
-// Same bind-space measurements and dyes as characters/fabric.js. Two extra
-// pose matrices for a dressed body, no additional vertex stream or draw.
+import { peopleShader } from './people.js';
+
+// Same bind-space measurements and dyes as characters/fabric.js.
 export const GARMENT = 27;
+export const HELD_WEAPON = 28;
 export const garmentShader = /* wgsl */ `
 const GARMENT = ${GARMENT}.;
+const HELD_WEAPON = ${HELD_WEAPON}.;
+${peopleShader}
 fn garmentPoint(v: Vertex, item: Item) -> vec3f {
   let p = v.position.xyz;
-  if (v.position.w >= .5) { return p; }
-  let data = bones[u32(-item.glow.w)];
+  let slot = u32(-item.glow.w);
+  let data = bones[slot];
+  if (v.position.w >= .5) {
+    if (data[1].w>0.) { return facePoint(v,slot); }
+    return p;
+  }
   let cut = data[0];
   let style = data[1];
   let sleeve = abs(p.x);
@@ -21,6 +29,11 @@ fn garmentPoint(v: Vertex, item: Item) -> vec3f {
     if (style.y == 16.) { loft = .011; }
     if (style.y == 64. && p.y < cut.x*.69) { loft = -.013; }
   }
+  if (style.w>0. && style.z==0.) {
+    let panel=1.-smoothstep(.14,.20,sleeve);
+    let bunch=smoothstep(.02,.08,p.y-cut.x)*(1.-smoothstep(.13,.31,p.y-cut.x));
+    loft+=panel*bunch*data[2].w*(.005+.004*sin(76.*p.y+12.*p.x));
+  }
   return p + v.normal.xyz*loft;
 }
 
@@ -30,6 +43,7 @@ fn garmentColour(p: vec4f, item: Item, base: vec3f) -> vec3f {
   let data = bones[slot];
   let cut = data[0];
   let style = data[1];
+  if (all(style.xyz==vec3f(0.))) { return base; }
   let dyes = bones[slot+1u];
   let x = abs(p.x);
   let y = (p.y-cut.x)/(cut.y-cut.x);

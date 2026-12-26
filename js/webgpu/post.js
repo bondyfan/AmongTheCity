@@ -1,3 +1,4 @@
+import { packDepth } from './view-depth.js';
 import { Vector3 } from 'three';
 import { postShader } from './post-shader.js';
 import { contactSun } from '../day-contact.js';
@@ -8,7 +9,7 @@ const clearValue = [0,0,0,1];
 const point = new Vector3();
 
 export class Post {
-  data = new Float32Array(72);
+  data = new Float32Array(76);
 
   constructor(device,format) {
     this.device = device;
@@ -47,16 +48,16 @@ export class Post {
         entries:resources.map((resource,i)=>({binding:i<4?i:i+1,resource}))});
     }
     const {width:w,height:h} = this.scene;
-    const n=camera.near, f=camera.far;
     const u=this.data;
     const sun=sky.sunDir;
     point.copy(camera.position).addScaledVector(sun,100).project(camera);
     const day=Math.min(1,Math.max(0,sky.sunI/1.4));
     const visible=point.z<1 && point.z>0 && Math.max(Math.abs(point.x),Math.abs(point.y))<1 && day>.02;
-    u.set([1/w,1/h,f*n/(f-n),f/(f-n),
+    u.set([1/w,1/h,0,0,
       camera.projectionMatrix.elements[5]*h*.5,renderer.toneMappingExposure,blur,vertical,
       s.ao!==false?1:0,s.bloom!==false?grade.bloom:0,s.rays!==false?day*(.32+.68*sky.warm):0,flare*day,
       point.x*.5+.5,.5-point.y*.5,+visible,day*(1.-climate.wet)]);
+    packDepth(u,2,camera);
     sky.sunColor.toArray(u,16);
     const forest=world.draws.forestLight;
     u[19]=forest.strength;
@@ -86,6 +87,9 @@ export class Post {
       u[67]=clearDaylight(sky,climate);
     }
     contactSun(u,68,camera,sky,world.draws.shadows && s.ao!==false,climate);
+    // Let indoor adaptation take over without a second exposure correction.
+    const outside=Math.min(1,(sky.exposure ?? 1)/Math.max(.01,renderer.toneMappingExposure));
+    u[72]=sky.nightK*sky.nightK*outside;
     this.device.queue.writeBuffer(this.buffer,0,u);
     if (u[8]+u[9]+strength>0) this.draw(encoder,this.halfView,this.soften,this.halfGroup);
     this.draw(encoder,target,this.compose,this.fullGroup);

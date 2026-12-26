@@ -1,3 +1,4 @@
+import { indoorProfile } from '../../indoor-light/profiles.js';
 import * as T from 'three';
 import { head, truss } from '../detailRig.js';
 
@@ -10,6 +11,7 @@ export function ribbons(root,clock,x,y,z,w,h,desk) {
   const mat=new T.MeshBasicMaterial();
   mat.defines={USE_UV:1};
   mat.customProgramCacheKey=()=> 'duplex-ribbons';
+  indoorProfile(mat,'dx-ribbons',{clock,desk});
   mat.onBeforeCompile=shader=>{
     shader.uniforms.showTime=clock;
     shader.uniforms.desk={value:desk?1:0};

@@ -1,31 +1,48 @@
 export const windscreen = /* wgsl */ `
 // Elapsed fraction of a cycle since the blade last passed this point.
 // The two blades share the crank phase from driver-rain.js.
-fn wipe(q:vec2f,phase:f32) -> vec3f {
+struct Sweep { age:f32, blade:f32, metal:f32, passId:f32, push:vec2f, water:f32 }
+fn wipe(q:vec2f,phase:f32,cycle:f32,id:f32) -> Sweep {
   let r=length(q);
   let angle=atan2(q.y,q.x);
   let t=clamp((angle-.116)/1.509,0.,1.);
   let time=acos(1.-2.*t)*(.59/6.283185);
-  let age=select(phase-time+select(0.,1.,phase<time),phase-.59+time,phase>=.59-time);
+  // Before the outward stroke the last pass was the previous RETURN.
+  let prev=phase<time;
+  let outward=!prev && phase<.59-time;
+  let lap=cycle-select(0.,1.,prev);
+  let age=phase+select(0.,1.,prev)-select(.59-time,time,outward);
+  let passId=(4.*lap+id+select(1.,0.,outward)+4096.)%4096.;
   let swept=r>.12 && r<1. && t>0. && t<1.;
-  let d=r*(angle-.116-.7545*(1.-cos(6.283185*min(phase/.59,1.))));
+  let swing=6.283185*min(phase/.59,1.);
+  let d=r*(angle-.116-.7545*(1.-cos(swing)));
   let arm=d+.028*max(0.,1.-abs(r-.29)/.27);
-  let blade=(1.-smoothstep(.007,.011,abs(d)))*smoothstep(.11,.14,r)*(1.-smoothstep(.985,1.,r));
+  let clip=1.-smoothstep(.03,.042,abs(r-.56));
+  let lip=.007+.006*clip;
+  let blade=(1.-smoothstep(lip,lip+.002,abs(d)))*smoothstep(.11,.14,r)*(1.-smoothstep(.985,1.,r));
   let link=(1.-smoothstep(.009,.013,abs(arm)))*(1.-smoothstep(.54,.57,r));
-  return vec3f(select(2.,age,swept),max(blade,link),blade*(1.-smoothstep(.001,.0035,abs(d+.005))));
+  let metal=blade*(.2*(1.-smoothstep(.001,.0035,abs(d+.005)))+.11*clip);
+  let speed=sin(swing);
+  let front=d*sign(speed)-lip;
+  let moving=smoothstep(.01,.45,abs(speed))*smoothstep(.12,.22,r)*(1.-smoothstep(.989,1.,r));
+  let caught=moving*step(0.,front)*(1.-smoothstep(.0,.046,abs(front)));
+  let push=vec2f(-q.y,q.x)/max(.01,r)*sign(speed)*caught*.012;
+  let ridge=hash(vec2f(floor(r*108.),cycle));
+  let width=.0006+ridge*.002;
+  let water=moving*(1.-smoothstep(width,width+.002,abs(front-.003)))*(.13+.45*ridge);
+  return Sweep(select(2.,age,swept),max(blade,link),metal,passId,push,water);
 }
 
-fn beads(g:vec2f,age:f32,item:Item,aa:f32,density:f32,running:f32) -> vec2f {
+fn beads(g:vec2f,age:f32,passId:f32,item:Item,aa:f32,density:f32,running:f32) -> vec2f {
   let id=floor(g);
   let seed=hash(id);
   let t=item.glow.z*(.18+.14*seed)+seed*37.;
   let swept=age<1.;
-  let lap=item.surface.z-step(item.glow.x,age-.0001);
-  let slot=select(floor(t),lap,swept);
+  let slot=select(floor(t),passId,swept);
   let cell=id+vec2f(1.71,3.83)*slot;
   let h=vec3f(hash(cell),hash(cell+7.),hash(cell+19.));
   let life=fract(t);
-  let start=.115+h.z*h.z*.42;
+  let start=.165+h.z*h.z*.39;
   let grow=select(smoothstep(0.,.11,life)*(1.-smoothstep(.88,1.,life)),smoothstep(start,start+.078,age),swept);
   let ice=item.surface.y*(1.-smoothstep(.0,.32,select(life,age-start,swept)));
   let fall=running*(1.-ice)*smoothstep(.34,.95,select(life,age,swept))*(.34-.18*item.glow.w);
@@ -48,12 +65,13 @@ fn glassRain(coord:vec2f,item:Item,pos:vec3f,pixel:vec2f) -> vec4f {
   let p=vec2f(select(coord.x,-coord.x,item.color.x>0.),coord.y);
   let q=p+vec2f(.88*item.uv.y,.072);
   let s=p+vec2f(.05*item.uv.y,.072);
-  let left=wipe(q,phase);
-  let right=wipe(s,phase);
-  let age=min(left.x,right.x);
-  let radius=select(length(q),length(s),left.x>right.x);
-  let blade=max(left.y,right.y);
-  let metal=max(left.z,right.z);
+  let left=wipe(q,phase,item.surface.z,0.);
+  let right=wipe(s,phase,item.surface.z,2.);
+  let age=min(left.age,right.age);
+  let passId=select(left.passId,right.passId,left.age>right.age);
+  let radius=select(length(q),length(s),left.age>right.age);
+  let blade=max(left.blade,right.blade);
+  let metal=max(left.metal,right.metal);
   let night=frame.ambient.w;
   let ray=normalize(pos)*mat3x3f(item.model[0].xyz,item.model[1].xyz,item.model[2].xyz);
   let pane=item.more.xyz;
@@ -80,7 +98,14 @@ fn glassRain(coord:vec2f,item:Item,pos:vec3f,pixel:vec2f) -> vec4f {
   let opacity=mix((strength+echo)*(1.-.46*night),.94,rim);
   var light=frame.haze.rgb*vec3f(1.2,1.2,1.14)+.028;
   var a=vec2f(0.);
-  if (amount>0.) {
+  let at=pos+(frame.eye.xyz-frame.town.xyz);
+  let uv=at.xz*frame.town.w;
+  var covered=false;
+  if (amount>0. && frame.town.w>0. && max(abs(uv.x),abs(uv.y))<.49) {
+    let roof=textureSampleLevel(field,repeatSampler,uv+.5,0.).gb*127.5-32.;
+    covered=roof.x>roof.y+1. && at.y<roof.x;
+  }
+  if (amount>0. && !covered) {
     if (frame.bounds.w>0.) {
       let local=(frame.carLocal*vec4f(pos,1.)).xyz;
       for (var i=0;i<2;i++) {
@@ -90,14 +115,16 @@ fn glassRain(coord:vec2f,item:Item,pos:vec3f,pixel:vec2f) -> vec4f {
         light+=frame.cabTint[i].rgb*((.12+.74*pow(facing,22.))*lamp.w*frame.bounds.w);
       }
     }
-    a=beads(st*36.,age,item,min(.095,aa*23.),.58,1.);
-    a+=beads((st+vec2f(.074,.05))*72.,age,item,min(.095,aa*47.),.64,0.);
+    let drops=(p-left.push-right.push)*item.uv.x;
+    a=beads(drops*36.,age,passId,item,min(.095,aa*23.),.58,1.);
+    a+=beads((drops+vec2f(.074,.05))*72.,age,passId,item,min(.095,aa*47.),.64,0.);
     if (item.surface.x<.5) {
-      a+=beads((st+vec2f(.51,.28))*135.,age,item,min(.095,aa*88.),.48,0.)*.65;
+      a+=beads((drops+vec2f(.51,.28))*135.,age,passId,item,min(.095,aa*88.),.48,0.)*.65;
     }
-    let pressure=hash(vec2f(floor(radius*221.),item.surface.z));
+    let pressure=hash(vec2f(floor(radius*221.),passId));
     let film=(.017+.043*pressure*pressure)*exp(-age*(15.+pressure*7.));
-    a+=vec2f(film,film*.58);
+    let ridge=left.water+right.water;
+    a+=vec2f(film+ridge,film*.58+ridge*.93);
   }
   let wet=clamp(a.x,0.,.89)*amount;
   let water=light*(.045+a.y*1.3/max(.001,a.x));

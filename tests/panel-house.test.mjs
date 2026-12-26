@@ -293,6 +293,16 @@ test('a knock sends a resident to the matching flat and damage cancels the invit
   assert.ok(house.read(d).open);
   assert.ok(house.hint(player).includes(d.name));
   assert.ok(Math.hypot(o.x - start.x, o.z - start.z) > 1);
+  const facesVisitor = () => {
+    const dx=o.x-player.pos.x, dz=o.z-player.pos.z;
+    return (dx*Math.sin(o.heading)+dz*Math.cos(o.heading))/Math.hypot(dx,dz);
+  };
+  assert.ok(facesVisitor()>.98);
+  const before = o.walkT;
+  Object.assign(player.pos,point(d.u,d.v+d.side*.42));
+  for (let i=0;i<42;i++) visit.resident(o,1/60);
+  assert.ok(o.walkT < before && facesVisitor()>.98,'backing into the room while facing the guest');
+  Object.assign(player.pos,point(d.u,d.v-.74));
   house.use(player, 'use');
   tick(28);
   assert.ok(house.use(player, 'knock'));

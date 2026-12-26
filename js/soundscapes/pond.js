@@ -42,7 +42,7 @@ export class PondVoices {
     const sunny=sat(Math.min(hour-9,19-hour)/2)*warmth*(1-spring)*(1-cloud);
     const clearing=land.grass>.08 || (land.trees>.04 && land.trees<.88);
     ear.frogs=!!edge && warmth>.15;
-    ear.rises=!!edge && rain<=.64;
+    ear.rises=(!!edge || !!pond?.shot) && rain<=.64;
     ear.cicadas=sunny>.24 && (clearing || !!edge);
     ear.reeds=!!edge && !ear.insects && warmth>.38 && (hour>=17 || hour<=7);
 
@@ -54,7 +54,11 @@ export class PondVoices {
     if (ear.cicadas) lookup('cicada');
     if (ear.reeds) lookup('cricket');
     if (ear.rises && pond.rise) {
-      const {point,strong}=pond.rise;
+      const {strong,listener}=pond.rise;
+      let point=pond.rise.point;
+      // Only a directed jump is heard from the film camera. Preserve
+      // the normal listener for footsteps, wildlife and all other beds.
+      if (listener) point={x:ear.x+(point.x-listener.x),z:ear.z+(point.z-listener.z)};
       return {name:'fish-rise',point,gate:'rises',ref:14,range:32,air:200,hz:15000,
         offset:strong ? .875 : 0,span:strong ? 1.153 : .765,fade:.006,
         rate:between(.86,1.06),gain:strong ? 1.48 : .66};

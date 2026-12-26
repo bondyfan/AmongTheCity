@@ -23,7 +23,7 @@ import * as THREE from 'three';
 import { SPAWN, CITY_DATA_URL, CAR_COLORS, CAR, START_PLACES, FLEET_STRIDE, HOSPITALS } from './config.js';
 import { arriveText, nearestHospital, tilesReady } from './startplace.js';
 import { region, regionHref, regionKey, unproject, mapUrl, setCarryHook, regionId, REGIONS, enterRegion, arrival, registerSpawns } from './regions.js'; // which world this page is
-import { manifestUrl, legacyFallback, arrivalChoice, regionStartPoint, arriveLine } from './regionboot.js';
+import { manifestUrl, legacyFallback, needsLegacyAt, arrivalChoice, regionStartPoint, arriveLine } from './regionboot.js';
 import { updateWater } from './water/surface.js';
 import { WaterPlay } from './boating/play.js';
 import { Sea } from './mahe/sea.js';                                      // an island's ocean (js/regions.js `sea`)
@@ -3705,9 +3705,7 @@ async function boot() {
     await city.ensureTiles(sp.x, sp.z);
     if (raceChoice) raceChoice.mapReady = await prepareRaceMap(city);
     const cell = city.chunkIndex.get(chunkKey(sp.x, sp.z));
-    // (a saved spot in open country may have no road in its cell; a start
-    // square always has, and is what tells a manifest that is still filling)
-    if (legacyFallback() && (!cell || (!sp.saved && !cell.roads.length))) city = null; // manifest too young: legacy
+    if (needsLegacyAt(sp,cell)) city = null;
   }
   if (!city && !legacyFallback())
     throw new Error('Data oblasti ' + region().name + ' se nepodařilo načíst. Obnov stránku pro další pokus.');
@@ -4372,7 +4370,9 @@ async function boot() {
     await journeyFactory();
     journey = startJourney(chapter);
   }
-  if (career.isFreePlay() && !raceChoice) {
+  // An on-foot camera can opt out of the solo loan, including respawns.
+  const skipLoan = isDevMode() && new URLSearchParams(location.search).get('loanCar') === 'off';
+  if (career.isFreePlay() && !raceChoice && !skipLoan) {
     freeCar = new FreeCar(world, vehicles, parked);
     // An arriving flight puts the player aboard the aircraft.
     if (!arrival()?.carry?.flight) {
@@ -4722,6 +4722,7 @@ function stepGame(dt) {
   // down the track, and the loader spends its budget on ground you are about
   // to fly over instead of ground already behind the wing.
   const lead = leadFocus(raceSession?.spectatorFocus ?? focus);
+  world.interiors.advanceDamage(dt);
   world.update(dt, lead, { onFoot: !game.car && !game.heli && !game.jet });
   const gpuTrees = !!(graphics.inWorld && graphics.backend);
   if (!gpuTrees) trees?.update(camera, dt, sky?.nightK ?? 0, sky?.lightDir);

@@ -6,7 +6,8 @@
 // of the walker's own mesh (js/bodyextras.js).
 //
 // Birds, dogs, leads, prams and their spinning wheels each use one batch.
-// In rain, fabric and handles add two more batches.
+// In rain, the close and distant canopies share one material. Only close
+// walkers draw the third batch with the handles and ribs.
 //
 // SHARED / LOCAL, for co-op:
 //   shared  where flocks live and which birds they are; the flocks passing

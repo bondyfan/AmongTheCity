@@ -71,13 +71,17 @@ export function createLayer(ctx) {
           entry.motion = posing(cit,entry.ped,entry.surfaces,entry.pose) ?? null;
         }
         const solved = entry.motion?.update(frame, amount) ?? 0;
-        const ownHair = cit === player?._cit && !cit.clothes?.hat &&
+        const styled = cit.cut || cit.fittingHair || cit.parts.cluster.children.some(m=>m.name==='MX helmet');
+        const ownHair = cit === player?._cit && !cit.clothes?.hat && !styled &&
           (cit.headAvatar?.id==='m08' || cit.headAvatar?.id==='m01');
         const seatHair = entry.ped?.pose===2 && !cit.worn && cit.avatar.id==='f02' && !cit.outfit?.role;
-        entry.surfaces.at(-1).groom(amount>.38 && (ownHair || seatHair));
+        entry.surfaces.at(-1).groom(amount>.38 && (ownHair || (seatHair && !styled)));
         const blink = (now*.001 + entry.seed%31) % (4.39+(entry.seed%7)*.29);
         for (const surface of entry.surfaces) {
           surface.pose.copy(entry.pose);
+          // A separate skinned cut follows the skull, without the shader's
+          // extra glance. Never move the face independently of it.
+          if (styled || cit.state.kind==='proc') surface.pose.set(0,0,0,0);
           if (entry.ped && solved) surface.pose.multiplyScalar(1-solved);
           surface.strength.value = amount;
           surface.face.z = amount*MathUtils.smoothstep(blink,0,.072)*(1-MathUtils.smoothstep(blink,.09,.19));
