@@ -42,6 +42,7 @@ import { automaticTod, setSoloTime } from './worldclock.js';
 import { soloKey, soloStore } from './account-saves.js';
 import { browserStore, blank, FREE_SAVE_KEY, SAVE_KEY, makeStore, welcomeState } from './savegame.js';
 import { welcomeStore, welcomeKey, hasWelcomeRace } from './welcome/return.js';
+import { freeFilm } from './welcome/free-menu.js';
 import { STATION_HOST } from './welcome/station-meet.js';
 import { isPoint, notice, PART_ONE_END } from './autosave.js';
 import { loadMyLook, saveMyLook, lookCodeFor, selectLookSlot, validLook } from './characters/appearance.js';
@@ -88,6 +89,9 @@ export function restoreBuildings(world) {
 }
 let freeroam = false;
 let welcomeOwner = null;
+let freeIntro = null, meetSlot = null;
+export const freeOpening = () => freeIntro;
+export const freeMeet = () => !!meetSlot;
 export const welcome = () => welcomeOwner && regionId() === 'cz' ? state.welcome : null;
 export const welcomeBag = () => welcomeOwner && welcomeOwner + '-bag';
 export const welcomeReady = () => applied && !pendingStand;
@@ -120,19 +124,27 @@ export function choose(choice) {
   online = !solo && choice.uid ? { uid: choice.uid, world: choice.world, version: choice.version } : null;
   startPick = typeof choice?.start === 'string' ? choice.start : null;
   freeroam = solo && !!choice?.freeroam;
+  freeIntro = freeFilm(choice, regionId(), arrival());
   welcomeOwner = freeroam && !choice.race && choice.welcome === true && choice.realistic === true
     && (regionId() === 'cz' || arrival()?.carry?.live?.choice?.welcome) ? welcomeKey() : null;
   if (welcomeOwner) startPick = null; // a continuation may be far from Pardubice
   setPlayRules(choice);
   if (relaxed) wanted.clear();
   // Keep the paid and free economies separate, including across accounts.
-  // Race attempts are disposable, even for signed-in drivers with a cloud save.
-  store = choice?.race ? makeStore({ getItem:()=>null, setItem(){}, removeItem(){} })
+  // Neither a race nor a film replay can load or write an actual career.
+  store = choice?.race || freeIntro === 'replay' ? makeStore({ getItem:()=>null, setItem(){}, removeItem(){} })
     : online ? browserStore(regionKey(multiplayerKey()))
     : welcomeOwner ? (regionId() === 'cz' ? welcomeStore() : browserStore(welcomeOwner + '-' + regionId()))
     : soloStore(regionKey(freeroam ? FREE_SAVE_KEY : SAVE_KEY));
   const res = store.load();
+  if (res.reason !== 'empty') freeIntro = null;
   state = res.state;
+  // Both a menu continuation and a visitor returning from the grid can
+  // resume here. The meet is part of the city, never a welcome mission.
+  meetSlot = freeroam && regionId() === 'cz' && !choice.welcome && !choice.race &&
+    !choice.campaign && !arrival() && freeIntro !== 'replay' &&
+    pickStart(startPick, state.pos).place.id === 'pardubice'
+    ? { key:soloKey(FREE_SAVE_KEY), savedAt:res.ok ? state.savedAt : null } : null;
   if (welcomeOwner && regionId() === 'cz') {
     if (!state.welcome) state = { ...blank(), welcome: welcomeState() };
     else if (state.welcome.phase === 'film') state.welcome.phase = 'explore';
@@ -155,7 +167,7 @@ export function choose(choice) {
   }
   if (!online) {
     // A linked race must not initialize the ordinary free character from a legacy campaign.
-    const owner = choice?.race && hasWelcomeRace() ? welcomeKey() : welcomeOwner;
+    const owner = freeIntro === 'replay' ? 'atc-film' : choice?.race && hasWelcomeRace() ? welcomeKey() : welcomeOwner;
     selectLookSlot(freeroam, state.look, owner ? key => owner + ':' + key : soloKey);
   }
   if (freeroam) state.onb.done = true;
@@ -528,7 +540,7 @@ function tellUnsaved() {
   if (unsavedTold) return;
   unsavedTold = true;
   toast('Hra se neukládá', { icon: '⚠️', kind: 'warn', ms: 12000,
-    sub: welcomeOwner ? 'Zkontroluj profil, volné místo a rozehranou hru v jiné kartě. Původní pozice zůstala zachovaná.'
+    sub: welcomeOwner || meetSlot ? 'Zkontroluj profil, volné místo a rozehranou hru v jiné kartě. Původní pozice zůstala zachovaná.'
       : 'Prohlížeč nepovolil úložiště. Postup po zavření zmizí.' });
 }
 
@@ -649,16 +661,37 @@ export function autosave(point) {
 export function saveWelcome() {
   return !!welcome() && write('mission', false, null, true);
 }
+// A new free game's first checkpoint is the handover, including a skip.
+// Never replace a save that appeared while the film was running.
+export function saveFreeOpening() {
+  return freeIntro === 'start' && meetSlot?.savedAt === null && saveFreeVisit();
+}
+export function saveFreeVisit() {
+  return !!meetSlot && write('mission', false, null, true);
+}
 // `held`: a story still running holds the write back. The end of part one
 // passes only partOneRunning() (false by then): part two is not running.
 function write(point, held, changes, quiet = false) {
   if (!isPoint(point) || !applied || !h || vitals.down() || held) return false;
   if (welcomeOwner && welcomeOwner !== welcomeKey()) { tellUnsaved(); return false; }
+  // A different tab can save between the menu, the handover and the grid.
+  // Use the same timestamp as the race ticket, also for the offline profile.
+  if (meetSlot) {
+    const current = store.load();
+    const same = current.ok ? current.state.savedAt === meetSlot.savedAt
+      : current.reason === 'empty' && meetSlot.savedAt === null;
+    if (!same || meetSlot.key !== soloKey(FREE_SAVE_KEY)) {
+      tellUnsaved();
+      return false;
+    }
+  }
   // where you stand NOW: a mission's end may have just put you somewhere
   // (part one stands you at Vašek's door), and update() has not seen it yet
   markSafe(true);
-  const ok = store.save({ ...snapshot(), ...changes, point });
+  const savedAt = meetSlot ? Date.now() : undefined;
+  const ok = store.save({ ...snapshot(), ...changes, point }, savedAt);
   if (ok) {
+    if (meetSlot) meetSlot.savedAt = savedAt;
     if (quiet) return true;
     const n = notice(point);
     toast(n.text, { icon: n.icon, sub: n.sub, ms: n.ms });
@@ -975,7 +1008,7 @@ function rebuildMarks(x, z) {
   const loan = h.loanCar;
   if (loan && loan !== c && loan !== h.game.car)
     marks.push({ x: loan.x, z: loan.z, kind: 'car', rim: true, label: loan.kind === 'miniHatch' ? 'Městský hatchback' : 'Škoda Octavia' });
-  if (welcome()) marks.push({ ...STATION_HOST, kind:'story', label:'Na Dubinu! · pořadatel', rim:false });
+  if (welcome() || freeMeet()) marks.push({ ...STATION_HOST, kind:'story', label:'Na Dubinu! · pořadatel', rim:false });
 }
 
 /** For the console and a harness: the live pieces. */

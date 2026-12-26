@@ -59,7 +59,7 @@ function wheelPair(wheel) {
   return [left, g];
 }
 
-async function loadOctavia() {
+export async function loadOctavia() {
   const response = await fetch('/assets/octavia-iv.bin');
   if (!response.ok) throw new Error('Octavia IV HTTP ' + response.status);
   const bytes = await response.arrayBuffer();
@@ -73,12 +73,19 @@ async function loadOctavia() {
   const shell = [], wheel = { parts: [], tyreEnd: 0 };
   let indicator;
   for (const part of parts) {
+    const { count, indices, kind } = part;
+    const stride = kind === 'plate' || kind === 'badge' ? 8 : 6;
+    if (!Number.isInteger(count) || count < 1 || count > 65536 ||
+        !Number.isInteger(indices) || indices < 3 || indices % 3 ||
+        data.at + stride * count + indices > data.values.length) throw Error('Invalid Octavia IV part');
     const mesh = readGeometry(data, part, part.wheel ? wheel : null);
+    if (mesh.geo.index.array.some(i => i >= count)) throw Error('Invalid Octavia IV index');
     if (part.wheel) wheel.parts.push(mesh);
     else if (part.kind === 'indicator') indicator = mesh.geo;
     else shell.push(mesh);
   }
-  if (!indicator || data.at !== data.values.length) throw new Error('Incomplete Octavia IV');
+  if (!indicator || !wheel.tyreEnd || !shell.some(p => p.kind === 'paint') ||
+      !shell.some(p => p.kind === 'glass') || data.at !== data.values.length) throw new Error('Incomplete Octavia IV');
   return { body: mergeBody(shell), wheels: wheelPair(wheel), indicator };
 }
 

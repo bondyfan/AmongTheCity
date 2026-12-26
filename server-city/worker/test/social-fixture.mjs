@@ -53,7 +53,7 @@ export async function fixture(t) {
   }
   const pass = async user => (await api('profile',user.session,{social:true,uid:user.uid})).ticket;
   const socket = ticket => {
-    const c = client(w.base.replace('http:','ws:')+'/social',{protocols:['atc-social',ticket]});
+    const c = client(w.base.replace('http:','ws:')+'/social',{protocols:['atc-social-v2',ticket]});
     t.after(() => c.ws.terminate());
     return c;
   };

@@ -42,16 +42,24 @@ function skyline(id) {
 }
 
 /** Return the start and rules together, or null when the player closes the dialog. */
-export function chooseCity(saved, last, island = null, world = null, lastPlace = '') {
+export function chooseCity(saved, last, island = null, world = null, lastPlace = '', actions = []) {
   return new Promise(resolve => {
     let choice = null;
-    const title = world ? 'Kde chceš začít?' : island ? 'Volná hra' : 'Vyber město';
+    const title = world ? 'Kde chceš začít?' : island || actions.length ? 'Volná hra' : 'Vyber město';
     const panel = makePanel({ title, onClose() {
       panel.root.remove();
       resolve(choice);
     } });
     panel.root.classList.add('atc-cities');
     panel.card.setAttribute('aria-label', title);
+    for (const action of actions) {
+      const b = el('button', 'mp-resume');
+      b.type = 'button';
+      b.setAttribute('aria-label', action.label);
+      b.append(el('strong', '', action.label), el('small', '', action.detail));
+      b.addEventListener('click', () => { choice = action.choice; panel.close(); });
+      panel.body.append(b);
+    }
     const rules = el('label', 'atc-play-rules');
     const check = el('input');
     check.type = 'checkbox';

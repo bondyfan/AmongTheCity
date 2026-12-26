@@ -5,16 +5,18 @@ import { dropSample, preloadSpeed, speedPlayer } from '../js/race/speed.js';
 import { starterCap } from '../js/race/start-audio.js';
 import { CarRadio } from '../js/carradio.js';
 
-test('Speed only requests its local race asset and skips unavailable or truncated responses',async t=>{
+test('Speed only requests its local race asset and skips unavailable, HTML or truncated responses',async t=>{
   let response;
   const request=t.mock.method(globalThis,'fetch',async ()=>response);
   const decoder=t.mock.fn();
-  for (response of [new Response(null,{status:404}),new Response('not audio')]) {
+  const shell=new Response('<html></html>',{headers:{'content-type':'text/html; charset=UTF-8'}});
+  for (response of [new Response(null,{status:404}),shell,new Response('not audio')]) {
     const track=preloadSpeed();
     assert.equal(await track.decode({decodeAudioData:decoder}),null);
   }
   assert.equal(decoder.mock.calls.length,0);
-  assert.equal(request.mock.calls.length,2);
+  assert.equal(shell.bodyUsed,false);
+  assert.equal(request.mock.calls.length,3);
   for (const {arguments:[path,options]} of request.mock.calls) {
     assert.equal(path,'/local-assets/dubina/speed.mp3');
     assert.equal(options.mode,'same-origin');

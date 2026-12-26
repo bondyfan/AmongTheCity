@@ -92,10 +92,13 @@ export function startWelcomeRace(revision, choice, launch) {
   return choice ? route(row, '', () => launch(choice)) : route(row, 'dubina');
 }
 
-// An invitation can come from an ordinary solo slot or an authenticated
-// room. Never mint a welcome save for it or copy a room position into one.
+// The station also accepts an offline driver from ordinary free play.
+// Only an explicit null uid denotes that guest, never a missing account.
 function visitSave({uid,mode,world,freeroam}) {
-  if (!uid || soloKey('')!==uid+':' || regionId()!=='cz') return null;
+  if (regionId()!=='cz') return null;
+  if (uid === null) {
+    if (soloKey('') || mode!=='single' || freeroam!==true) return null;
+  } else if (!uid || soloKey('')!==uid+':') return null;
   const store=mode==='server' && ['relaxed','realistic'].includes(world)
     ? browserStore('atc-mp-'+uid+'-'+world)
     : mode==='single' ? soloStore(freeroam ? FREE_SAVE_KEY : SAVE_KEY) : null;

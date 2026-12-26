@@ -147,9 +147,9 @@ export default {
       if (request.headers.get('Upgrade') !== 'websocket') return reply('{}', 426);
       if (!allowUpgrade(env, 'social:' + ip)) return reply('{}', 429);
       const [protocol, ticket, ...rest] = (request.headers.get('Sec-WebSocket-Protocol') || '').split(/,\s*/);
-      if (protocol !== 'atc-social' || rest.length || !/^[0-9a-f-]{36}$/.test(ticket)) return reply('{}', 401);
+      if (!['atc-social','atc-social-v2'].includes(protocol) || rest.length || !/^[0-9a-f-]{36}$/.test(ticket)) return reply('{}', 401);
       return env.SOCIAL.getByName('friends').fetch('https://social/connect', {
-        headers: {Upgrade:'websocket', 'x-social-ticket':ticket}
+        headers: {Upgrade:'websocket', 'x-social-ticket':ticket, 'x-social-protocol':protocol}
       });
     }
     if (url.pathname === '/ws') {

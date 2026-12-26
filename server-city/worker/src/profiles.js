@@ -66,9 +66,11 @@ export class PlayerProfile extends DurableObject {
     this.sql.exec('INSERT OR REPLACE INTO saves(slot,revision,data) VALUES(?,?,?)',slot,revision,json);
     return ok({ revision });
   }
-  async signIn(secretHash, autoDev = false) {
+  async signIn(secretHash, autoDev, verifiedEmail) {
     const p = this.load() || { uid: 'p' + random(), character: null };
-    if (p.social) await this.ctx.blockConcurrencyWhile(() => this.env.SOCIAL.getByName('friends').revoke(p.uid, false));
+    await this.ctx.blockConcurrencyWhile(() =>
+      this.env.SOCIAL.getByName('friends').register(p.uid, p.character?.name, verifiedEmail));
+    p.social = true;
     p.session = secretHash;
     p.autoDev = autoDev;
     p.until = Date.now() + sessionSeconds * 1000;
@@ -182,7 +184,7 @@ export async function account(req, env, action) {
     const id = await hash('among-the-city:google:' + payload.sub);
     const secret = random();
     const autoDev = !!env.DEV_ACCOUNT_EMAIL && payload.email.toLowerCase() === env.DEV_ACCOUNT_EMAIL.toLowerCase();
-    const res = await profile(env, id).signIn(await hash(secret), autoDev);
+    const res = await profile(env, id).signIn(await hash(secret), autoDev, payload.email);
     return { ...res, session: id + '.' + secret };
   }
   const m = keyRE.exec(token);

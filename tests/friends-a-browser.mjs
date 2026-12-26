@@ -89,12 +89,12 @@ test('friends in WebGPU multiplayer, one browser and isolated socket peers', {ti
     const {uid,session} = await make(id,'Tereza');
     const social = async () => {
       const {ticket} = await api('profile',session,{uid,social:true});
-      const c = socket('/social','atc-social',ticket);
+      const c = socket('/social','atc-social-v2',ticket);
       await c.wait(m=>m.type==='state');
       return c;
     };
     const c = await social();
-    const code = c.msgs.find(m=>m.type==='state').state.code;
+    const username = c.msgs.find(m=>m.type==='state').state.username;
     let n=0;
     async function act(action) {
       c.send({n:++n,action,data:{uid:me.uid}});
@@ -108,7 +108,7 @@ test('friends in WebGPU multiplayer, one browser and isolated socket peers', {ti
       await room.wait(m=>m.t==='welcome');
       return room;
     };
-    return {uid,code,c,act,joinRoom,social};
+    return {uid,username,c,act,joinRoom,social};
   }
   const first=await peer('test-friends-local-b'), second=await peer('test-friends-local-c');
   server = await createServer({server:{host:'127.0.0.1',port:5347,hmr:false,watch:null},logLevel:'error',
@@ -170,10 +170,10 @@ test('friends in WebGPU multiplayer, one browser and isolated socket peers', {ti
     await page.locator('.atc-account.signed').waitFor({timeout:80000});
     await page.locator('.atc-account').click();
     await page.locator('.mp-friends').click();
-    const mine=panel.locator('code');
+    const mine=panel.locator('.fr-username');
     await mine.waitFor();
-    assert.ok((await mine.textContent()).length>=8);
-    await panel.getByLabel('Kód přítele').fill(second.code.toLowerCase());
+    assert.equal(await mine.textContent(),'@Milan');
+    await panel.getByLabel('Uživatelské jméno nebo e-mail').fill(second.username.toLowerCase());
     await page.keyboard.press('Enter');
     await waitText('Čeká na přijetí');
     await click('Zrušit žádost');
@@ -184,7 +184,7 @@ test('friends in WebGPU multiplayer, one browser and isolated socket peers', {ti
     await esc();
     await page.locator('.mp-friends').waitFor();
     await esc();
-    console.log('Account code, outgoing cancellation and incoming decline verified');
+    console.log('Account username, outgoing cancellation and incoming decline verified');
     await page.locator('.atc-multi').click();
     await page.locator('.mp-world.relaxed').click();
     await page.getByRole('button',{name:'Pardubice',exact:true}).click();
@@ -211,7 +211,8 @@ test('friends in WebGPU multiplayer, one browser and isolated socket peers', {ti
     await page.locator('.atc-net-cnt').click();
     const rows=panel.locator('.fr-person');
     assert.equal(await rows.count(),2);
-    assert.equal(new Set(await rows.locator('.fr-id').allTextContents()).size,2);
+    await rows.locator('.fr-id').nth(1).waitFor();
+    assert.deepEqual((await rows.locator('.fr-id').allTextContents()).map(s=>s.trim()).sort(), ['@Tereza','@Tereza2']);
     const target=rows.filter({has:page.locator('button[data-key="'+first.uid+':request"]')});
     await target.getByText('Přidat přítele').click();
     await waitText('Čeká na přijetí');

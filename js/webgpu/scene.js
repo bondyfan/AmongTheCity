@@ -14,6 +14,7 @@ import { hasMeadowBed } from '../meadow-bed.js';
 import { streetInstance } from './street-instance.js';
 import { cabinFinishes } from '../cabin-light.js';
 import { driverHand } from './driver-hands.js';
+import { NearModels } from './near-models.js';
 import { collectWheelSpray } from './wheel-spray.js';
 import { cloudFields } from '../clouds.js';
 import { CloudVolumes } from './cloud-volumes.js';
@@ -51,6 +52,7 @@ function reserve(data, length) {
 }
 
 export class SceneDraws {
+  nearModels = new NearModels();
   venues = new VenueData();
   seats = new SeatImages();
   tails = [];
@@ -110,7 +112,7 @@ export class SceneDraws {
     this.projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
     this.cameraView.setFromProjectionMatrix(this.projection);
     this.windows.prepare(camera,this.projection,settings);
-    scene.onBeforeRender(renderer,scene,camera,null,this.windows.active.length ? this.windows : null);
+    this.nearModels.prepare(settings,player,scene,renderer,camera,this.windows.active.length ? this.windows : null);
     this.shadows = !!(settings.shadows && sky.sun.castShadow);
     // A cut can cross the entire map on a half-rate frame. Only reuse
     // the previous projection for continuous motion within its footprint.
@@ -270,6 +272,8 @@ export class SceneDraws {
 
   collect(device, cache, o, g, m, group, camera, visible, shadow, indirect=false, mirror=0) {
     if (!m?.visible || !supported(m)) return;
+    const base = g;
+    if (visible && this.nearModels.enabled) g = this.nearModels.geometry(o, g);
     const start = Math.max(group?.start ?? 0,g.drawRange.start);
     const end = Math.min(g.index?.count ?? g.attributes.position.count,
       g.drawRange.start + g.drawRange.count, group ? group.start+group.count : Infinity);
@@ -293,10 +297,15 @@ export class SceneDraws {
       const queue = !m.transparent ? this.opaque : o.renderOrder > 40 ? this.afterRain : this.blended;
       queue.push(draw);
     }
-    if (shadow && m.depthWrite) this.casters.push(draw);
-    if (indirect && m.depthWrite && !m.transparent && !m.isMeshBasicMaterial) this.reflectors.push(draw);
+    // The local close-up is only useful in the main view. Reuse its
+    // instance data but keep stock geometry in shadows and reflections.
+    const aux = base !== g && (shadow || indirect || mirror)
+      ? { ...draw, buffers:geometryBuffers(device,cache.get(base),base),
+          size:base.index?.count ?? base.attributes.position.count } : draw;
+    if (shadow && m.depthWrite) this.casters.push(aux);
+    if (indirect && m.depthWrite && !m.transparent && !m.isMeshBasicMaterial) this.reflectors.push(aux);
     if (mirror && m.depthWrite && !m.transparent && !m.isShaderMaterial) {
-      for(let i=0;i<this.windows.active.length;i++) if(mirror & (1<<i)) this.windows.active[i].draws.push(draw);
+      for(let i=0;i<this.windows.active.length;i++) if(mirror & (1<<i)) this.windows.active[i].draws.push(aux);
     }
     if (o.isSkinnedMesh) o.skeleton.update();
     if (m.map?.matrixAutoUpdate) m.map.updateMatrix();
@@ -324,6 +333,7 @@ export class SceneDraws {
     if (venue) this.venues.pack(this,draw,o,venue,STRIDE,reserve);
     draw.facade=this.instances[first*STRIDE+27]===15;
     if(!tree && !venue) draw.kind=this.instances[first*STRIDE+27];
+    if (aux !== draw) aux.kind = draw.kind;
     if(!tree && !group && !m.isShaderMaterial && (visible || mirror))
       draw.blocks=meshBlocks(o,g,draw,this.instances[first*STRIDE+27]);
     if (tree) {

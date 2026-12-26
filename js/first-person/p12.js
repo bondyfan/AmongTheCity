@@ -51,18 +51,29 @@ function finishP12(shader, grain) {
   markPistol(shader);
 }
 
-export async function loadP12(parts) {
+export async function loadP12Geometry() {
   const url = new URL('./p12.glb', import.meta.url);
   const { scene } = await new GLTFLoader().loadAsync(url.href);
-  const geometries = parts.map(({ name }) => {
+  const surfaces = new Map();
+  for (const name of ['Frame', 'Slide', 'Magazine']) {
     const geometry = scene.getObjectByName(name)?.geometry;
-    if (!geometry?.attributes.color || !geometry.attributes.uv || !geometry.attributes.normal) {
+    const count = geometry?.attributes.position?.count;
+    if (!count || !geometry.index?.count || geometry.index.count % 3 ||
+        ['color','uv','normal'].some(k => geometry.attributes[k]?.count !== count) ||
+        geometry.index.array.some(i => i >= count) ||
+        Object.values(geometry.attributes).some(a => !a.array.every(Number.isFinite))) {
       throw new Error(`Incomplete P12 surface: ${name}`);
     }
-    return geometry;
-  });
+    surfaces.set(name, geometry);
+  }
+  return surfaces;
+}
+
+export async function loadP12(parts) {
+  const surfaces = await loadP12Geometry();
   const grain = grainTile();
-  return geometries.map((geometry, i) => {
+  return parts.map(({ name: part }, i) => {
+    const geometry = surfaces.get(part);
     // WebGPU reads the vertex colours and these per-part PBR defaults directly.
     const material = new THREE.MeshStandardMaterial({
       name: `P12 ${parts[i].name}`, vertexColors: true,

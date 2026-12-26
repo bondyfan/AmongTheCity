@@ -43,11 +43,34 @@ test('WebGPU account, friendship and live start against a local socket', async t
         localStorage.setItem(key,JSON.stringify({graphicsApi:'webgpu',preset:'low',mouseLook:false,volume:0,v:2}));
     });
     await page.goto(url+'?devmode&people=off',{waitUntil:'domcontentloaded',timeout:85000});
+    if (process.env.MENU_PROOF) {
+      const { checkMenuFilm } = await import('../../../tests/menu-film-browser.mjs');
+      await checkMenuFilm(page, process.env.MENU_PROOF);
+    }
     await page.locator('.atc-account.signed').click({timeout:60000});
+    assert.ok(await page.locator('.atc-menu-film').evaluate(v=>v.paused));
     await page.locator('.mp-friends').click();
-    await page.getByPlaceholder('Kód přítele').fill(state.code);
+    const panel = page.locator('.atc-friends');
+    await panel.getByText('Změnit',{exact:true}).click();
+    const handle = panel.getByLabel('Nové uživatelské jméno');
+    await handle.fill(state.username);
+    await handle.press('Enter');
+    await panel.getByText(/už někdo používá/).waitFor();
+    await handle.fill('Řidič_1');
+    await handle.press('Enter');
+    await panel.getByText('@Řidič_1',{exact:true}).waitFor();
+    if (process.env.MENU_PROOF)
+      await page.screenshot({path:process.env.MENU_PROOF+'/friends.jpg',quality:85});
+    const field = panel.getByLabel('Uživatelské jméno nebo e-mail');
+    await field.fill('opponent@gmail.com');
+    await field.press('Enter');
+    const incoming = () => peer.msgs.findLast(m=>m.state)?.state.incoming;
+    await until(()=>incoming()[0]?.username==='Řidič_1','private email request');
+    await panel.getByText('Zrušit žádost',{exact:true}).click();
+    await until(()=>!incoming().length,'private withdrawal');
+    await field.fill(state.username);
     await page.getByText('Přidat přítele',{exact:true}).click();
-    await until(()=>peer.msgs.some(m=>m.state?.incoming[0]?.uid===a.uid),'pending request');
+    await until(()=>incoming()[0]?.uid===a.uid,'pending request');
     peer.send({n:1,action:'accept',data:{uid:a.uid}});
     await until(()=>peer.msgs.some(m=>m.state?.friends[0]?.online),'friend online');
     await page.keyboard.press('Escape');

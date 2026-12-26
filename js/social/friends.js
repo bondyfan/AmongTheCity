@@ -25,7 +25,7 @@ export function bindFriendButton(button) {
     const ready = state.connected && state.uid === owner;
     button.disabled = !owner || owner !== account()?.uid;
     title.textContent = '★ Přátelé' + (ready && state.incoming.length ? ' (' + state.incoming.length + ')' : '');
-    detail.textContent = ready && state.code ? 'Můj kód · ' + state.code : 'Přidat přítele';
+    detail.textContent = ready && state.username ? '@' + state.username : 'Přidat přítele';
   }
   refresh(socialState());
   return onSocial(refresh);

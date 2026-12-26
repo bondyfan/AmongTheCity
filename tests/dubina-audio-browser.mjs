@@ -1,12 +1,15 @@
 // One fresh game page. MODE defaults to speed. Also exercise radio, return
-// and missing separately. Neither radio requests nor board calls leave here.
+// missing and public separately. Neither radio requests nor board calls leave here.
 import { createServer } from 'vite';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 if (!process.env.ATC_HEAVY_SLOT) throw Error('Run via atc-heavy');
 const { chromium }=await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
-const { MODE='speed', CAPTURE_DIR, TOUCH, API='webgpu' }=process.env;
-assert.ok(['speed','radio','return','missing'].includes(MODE));
+const { MODE='speed', CAPTURE_DIR, TOUCH }=process.env;
+assert.ok(['speed','radio','return','missing','public'].includes(MODE));
+const radioOnly=MODE==='missing' || MODE==='public';
+// Use Vite's production env flags on a local server, without packaging the game.
+if (MODE==='public') process.env.NODE_ENV='production';
 const expectSpeed=MODE==='speed' || MODE==='return';
 const touch=!!TOUCH;
 let browser,page,server;
@@ -17,7 +20,7 @@ try {
     logLevel:'error',plugins:[{name:'dubina-audio-probe',transform(code,id) {
       if (id.endsWith('/js/main.js')) return code.replace('raceSession?.update();',
         'raceSession?.update(); if (raceSession && !raceSession.locked) window.onUnlock();')+
-        '\nwindow.currentRace=()=>({raceSession,radio});';
+        '\nwindow.currentRace=()=>({raceSession,radio,mode:raceChoice?.musicMode});';
       if (id.endsWith('/js/race/start-timing.js')) return code
         .replace('return view(ms);','window.audioFrame={ms,heard:run.heard,target:run.go,now}; return view(ms);');
       if (id.endsWith('/js/race/start-scene.js')) return code
@@ -35,11 +38,13 @@ try {
   const wait=new Promise(resolve=>{release=resolve;});
   await page.route('**/*',async route=>{
     const request=route.request(),u=request.url();
-    if (u===url+'local-assets/dubina/speed.mp3') {
+    if (u.startsWith(url+'local-assets/')) {
       audioRequests++;
+      assert.equal(u,url+'local-assets/dubina/speed.mp3');
       if (request.method()!=='GET' || request.postData()) errors.push('Unexpected asset request');
-      if (MODE==='missing') return route.fulfill({status:404,body:''});
+      if (radioOnly) return route.fulfill({contentType:'text/html',body:'<html></html>'});
     }
+    if (u.startsWith(url+'assets/loading/') || request.resourceType()==='media') return route.abort();
     if (u.startsWith(url)) return route.continue();
     if (u.includes('/dubina-v1/')) {
       const action=u.split('/').pop();
@@ -51,8 +56,10 @@ try {
     }
     return route.abort();
   });
-  await page.addInitScript(api=>{
-    const settings=JSON.stringify({preset:'low',volume:.7,graphicsApi:api});
+  await page.routeWebSocket('**/*',ws=>ws.close());
+  await page.addInitScript(()=>{
+    HTMLAudioElement.prototype.play=async ()=>{};
+    const settings=JSON.stringify({preset:'low',volume:.7,graphicsApi:'webgpu'});
     for (const key of ['atc-settings','atc-settings-mobile']) localStorage.setItem(key,settings);
     window.marks=[]; window.sounds=[];
     window.onUnlock=()=>{
@@ -90,7 +97,7 @@ try {
       }
       return start.apply(this,arguments);
     };
-  },API);
+  });
   const capture=async name=>{
     if (CAPTURE_DIR) await page.screenshot({path:CAPTURE_DIR+'/'+name+'.jpg',quality:92});
   };
@@ -100,10 +107,11 @@ try {
   const radio=music.getByRole('button',{name:/Autorádio/});
   const selected=async expected=>{
     await music.waitFor({timeout:60000});
-    assert.equal(await music.locator('button').count(),2);
+    if (radioOnly) await speed.waitFor({state:'detached',timeout:5000});
+    assert.equal(await music.locator('button').count(),radioOnly?1:2);
     assert.equal(await page.locator('.db-card input[type=file]').count(),0);
     assert.doesNotMatch(await music.textContent(),/MP3|soubor|odebrat|nahrát/i);
-    assert.equal(await speed.getAttribute('aria-pressed'),String(expected===speed));
+    if (!radioOnly) assert.equal(await speed.getAttribute('aria-pressed'),String(expected===speed));
     assert.equal(await radio.getAttribute('aria-pressed'),String(expected===radio));
     assert.equal(await page.evaluate(()=>localStorage.getItem('atc-dubina-sound')),MODE==='return'?'radio':null);
   };
@@ -125,17 +133,18 @@ try {
     await selected(radio);
     await click(speed);
   }
-  await selected(speed);
+  await selected(radioOnly?radio:speed);
   await capture('initial');
   if (MODE==='radio') {
     await click(radio);
     await selected(radio);
   }
-  if (MODE==='missing') await music.getByText(/Nedostupná/).waitFor({timeout:5000});
   if (!expectSpeed) await capture('selected');
-  console.log('Picker',MODE,'two choices, Speed by default, no file input');
+  console.log('Picker',MODE,radioOnly?'radio only':'two choices, Speed by default','no file input');
   await click(page.locator('.db-primary:enabled'));
-  await page.waitForFunction(()=>window.currentRace?.().raceSession && !document.getElementById('enter-overlay'),null,{timeout:160000});
+  await page.waitForFunction(()=>window.__atc?.graphicsApi==='webgpu' &&
+    window.currentRace?.().raceSession && !document.getElementById('enter-overlay'),null,{timeout:160000});
+  assert.equal(await page.evaluate(()=>currentRace().mode),expectSpeed?'speed':'radio');
   const cue=mode=>page.waitForFunction(mode=>document.querySelector('.db-count')?.dataset.cue===mode,mode,{timeout:25000});
   const log=()=>page.evaluate(()=>({marks,sounds,api:__atc.graphicsApi,locked:currentRace().raceSession.locked,
     audio:window.ctx && {rate:ctx.sampleRate,base:ctx.baseLatency,output:ctx.outputLatency},
@@ -260,7 +269,7 @@ try {
     assert.ok(!(await log()).local);
   }
   assert.ok(!requests.includes('finish'));
-  assert.equal(audioRequests,MODE==='return'?2:1);
+  assert.equal(audioRequests,MODE==='public'?0:MODE==='return'?2:1);
   assert.deepEqual(errors,[]);
   console.log('OK',MODE,first.api,touch?'touch':'desktop',requests);
 } catch (error) {

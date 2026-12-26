@@ -193,9 +193,12 @@ export function makeViewPistol(gun) {
   tip.position.set(0, axis * .001, (nose - 8.5) * .001);
   const body = frame.mesh('Frame', .09, .69);
   root.add(body, moving, magazine, tip);
-  if (gun.label === 'P12' && typeof window !== 'undefined' &&
-      new URLSearchParams(window.location?.search).get('blenderAB') === '1') {
-    compareP12([body, moving, magazine]);
+  if (gun.label === 'P12') {
+    const parts = [body, moving, magazine];
+    for (const mesh of parts) mesh.userData.viewP12 = mesh.name;
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location?.search).get('blenderAB') === '1') {
+      compareP12(parts);
+    }
   }
   return { root, moving, magazine, tip, sight, long: false };
 }

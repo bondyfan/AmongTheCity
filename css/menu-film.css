@@ -1,0 +1,141 @@
+/* The Czech menu uses the two in-game camera shots. Other regions keep their own scenery. */
+#atc-menu.pardubice {
+  --ink:#090e14;
+  --orange:#ff924a;
+  --gutter:clamp(34px,6.65vw,168px);
+  --column:clamp(322px,min(28vw,50dvh),490px);
+  --step:clamp(43px,6.65dvh,82px);
+  --fine:clamp(12px,1vw,17px);
+  --mode:clamp(18px,1.58vw,30px);
+  overflow:hidden auto;
+  touch-action:pan-y;
+  background:var(--ink);
+  text-align:left;
+  isolation:isolate;
+}
+#atc-menu.pardubice::before, #atc-menu .atc-menu-film {
+  position:fixed; inset:0 0 0 16%; width:100%; height:100%; pointer-events:none;
+  object-fit:cover; object-position:49% 45%;
+}
+#atc-menu.pardubice::before {
+  content:""; background:url('/assets/menu/trida-miru.jpg') 49% 45% / cover no-repeat;
+}
+#atc-menu.pardubice .atc-menu-shade {
+  position:fixed;
+  background:linear-gradient(90deg,var(--ink) 16%,#090e14e5 24%,#090e14a3 34%,#090e1429 52%,transparent 69%),
+    linear-gradient(0deg,#070e16fa 0%,#080e1780 14%,transparent 34%),
+    radial-gradient(ellipse 42% 25% at 99% -3%,#080e17ce,transparent);
+}
+#atc-menu.pardubice .atc-menu-inner {
+  height:auto; min-height:calc(100dvh - 60px); align-items:flex-start;
+  padding:clamp(35px,6dvh,95px) var(--gutter) 18px;
+}
+#atc-menu.pardubice .atc-menu-kicker { display:none }
+#atc-menu.pardubice .atc-menu-title {
+  color:#fffaf3; filter:none; transform:skewX(-9deg); transform-origin:left bottom;
+  font:900 calc(var(--column) * .202)/.86 'Arial Black',system-ui,sans-serif;
+  letter-spacing:-.06em; margin:0 0 clamp(22px,4.7dvh,60px);
+}
+#atc-menu.pardubice .atc-menu-title .w { color:var(--orange); margin:0; }
+#atc-menu.pardubice .atc-menu-title .w:first-child { color:#fffaf3; display:block; margin-bottom:.035em; }
+#atc-menu.pardubice .atc-menu-title .w:last-child { margin-left:.18em }
+#atc-menu.pardubice .atc-menu-title .l { animation:none; background:none; color:inherit; }
+#atc-menu.pardubice .atc-menu-sub { letter-spacing:0; margin:0 0 12px; font-size:14px; }
+#atc-menu.pardubice .atc-menu-card {
+  width:var(--column); border:0; border-radius:0; padding:0; margin:0; box-shadow:none;
+  background:none; backdrop-filter:none; -webkit-backdrop-filter:none; animation:none;
+}
+#atc-menu.pardubice .atc-welcome {
+  display:flex; align-items:center; justify-content:space-between; color:#141718;
+  background:var(--orange); border-radius:4px; padding:0 5% 0 6%; margin:0; border:0;
+  min-height:clamp(56px,8.5dvh,100px); font-size:clamp(23px,2vw,38px);
+  font-weight:800; letter-spacing:-.035em; line-height:1.15;
+}
+#atc-menu.pardubice .atc-welcome svg { width:1.25em; height:1.25em; flex:none; }
+#atc-menu.pardubice .atc-welcome:hover:enabled { background:#ffb177; }
+#atc-welcome-info {
+  display:block; font-size:var(--fine); font-weight:500; line-height:1.4; margin:9px 0 1.65dvh; color:#d5dbe2;
+}
+#atc-menu.pardubice .atc-menu-new { margin:0 0 6px; color:#ffd3b3; }
+#atc-menu.pardubice .atc-modes { display:block }
+#atc-menu.pardubice :is(.atc-mode,.atc-multi,.db-entry,.atc-premium-entry) {
+  display:flex; flex-direction:row; align-items:center; justify-content:flex-start; text-align:left;
+  padding:5px 0; gap:clamp(10px,1vw,20px); margin:0; min-height:var(--step);
+  color:#fffaf0; background:none; text-shadow:0 1px 5px #0007; font-size:var(--mode); font-weight:650;
+  letter-spacing:-.025em; border:none; border-radius:0; line-height:1.2; box-shadow:none;
+}
+#atc-menu.pardubice .atc-mode::after { display:none; }
+#atc-menu.pardubice :is(.atc-mode,.atc-multi,.db-entry,.atc-premium-entry) svg {
+  width:1.16em; height:1.16em; flex:none; margin:0;
+}
+#atc-menu.pardubice :is(.atc-mode,.atc-multi,.db-entry,.atc-premium-entry) small {
+  margin:0 0 0 auto; max-width:52%; font-size:var(--fine); font-weight:500; letter-spacing:0;
+  color:#d5dbe2; opacity:1; text-align:right; line-height:1.28;
+}
+#atc-menu.pardubice .atc-premium-entry {
+  color:#ffcb89; border-top:1px solid #ffffff36; font-size:calc(var(--mode)*.92); margin-top:.8dvh;
+}
+#atc-menu.pardubice .atc-premium-entry svg:last-child { display:none }
+#atc-menu.pardubice :is(.atc-mode,.atc-multi,.db-entry,.atc-premium-entry):hover:enabled {
+  color:var(--orange); transform:translateX(5px); background:none; box-shadow:none;
+}
+#atc-menu.pardubice .atc-account {
+  border-radius:0; margin:5px 0 0; padding:7px 0; border:none; background:none; min-height:42px;
+}
+#atc-menu.pardubice .atc-account:hover { color:var(--orange); }
+#atc-menu.pardubice .atc-account > svg { width:22px; padding:0; background:none; }
+#atc-menu.pardubice .atc-account strong { font-size:clamp(15px,1.2vw,22px); }
+#atc-menu.pardubice .atc-account small { color:#c0c6ce; font-size:var(--fine); }
+.atc-film-place {
+  display:flex; position:absolute; right:4.7vw; bottom:4%; text-align:right;
+  gap:20px; align-items:center; text-shadow:0 1px 6px #000; color:white;
+}
+.atc-film-place b { font-size:clamp(17px,1.36vw,26px); letter-spacing:-.025em; }
+.atc-film-place small { display:block; font-size:var(--fine); color:#e1e3e6; }
+.atc-film-place button {
+  display:grid; place-items:center; color:inherit; border:1px solid #fff8;
+  border-radius:50%; width:44px; height:44px; background:#0c141980; cursor:pointer;
+}
+.atc-film-place button[hidden] { display:none; }
+.atc-film-place button::before { content:""; border-left:11px solid; border-block:7px solid transparent; margin-left:3px; }
+.atc-film-place button[data-playing=true]::before { border:0; border-inline:4px solid; width:4px; height:14px; margin:0; }
+.atc-film-place button:hover { color:var(--orange); }
+#atc-menu.pardubice .atc-menu-foot {
+  position:relative; bottom:auto; padding:0 4.7vw 10px var(--gutter); line-height:1.45; animation:none;
+}
+#atc-menu.pardubice .atc-menu-keys { margin-bottom:5px; }
+#atc-menu.pardubice .atc-menu-credit { color:#c1c6cd; opacity:.82; letter-spacing:0; }
+@media (max-width:900px) {
+  #atc-menu.pardubice .atc-menu-shade {
+    background:linear-gradient(90deg,var(--ink) 16%,#090e14ce 36%,transparent 80%),linear-gradient(0deg,var(--ink),transparent 40%);
+  }
+}
+@media (max-width:660px) {
+  #atc-menu.pardubice {
+    --column:min(89vw,420px); --gutter:calc((100vw - var(--column))/2);
+    --step:clamp(43px,5.8dvh,55px);
+  }
+  #atc-menu.pardubice::before, #atc-menu .atc-menu-film { left:0; height:56dvh; }
+  #atc-menu.pardubice .atc-menu-shade {
+    background:linear-gradient(0deg,var(--ink) 46%,#090e14cb 59%,transparent 80%,#090e1466),
+      linear-gradient(100deg,#090e1499,transparent 58%);
+  }
+  #atc-menu.pardubice .atc-menu-inner {
+    justify-content:flex-start; padding-top:calc(70px + env(safe-area-inset-top)); min-height:auto;
+  }
+  #atc-menu.pardubice .atc-menu-title {
+    font-size:calc(var(--column) * .135); margin-bottom:clamp(68px,14dvh,190px);
+    filter:drop-shadow(0 2px 6px #090e1499);
+  }
+  .atc-film-place { right:var(--gutter); top:calc(70px + env(safe-area-inset-top) + var(--column)*.24 + clamp(68px,14dvh,190px) - 60px); bottom:auto; gap:12px; }
+  #atc-menu.pardubice .atc-menu-foot { padding-bottom:calc(12px + env(safe-area-inset-bottom)); }
+}
+@media (min-width:661px) and (max-height:600px) {
+  #atc-menu.pardubice { --step:42px; }
+  #atc-menu.pardubice .atc-menu-inner { padding-top:18px; }
+  #atc-menu.pardubice .atc-menu-title { font-size:44px; margin-bottom:17px; }
+  #atc-menu.pardubice .atc-welcome { min-height:48px; }
+  .atc-film-place { position:fixed; bottom:15dvh; }
+}
+/* While the call owns E, don't also advertise a door or the driver's seat. */
+body:has(> .kb-banner:not(.kb-missed)) #action-hint { visibility:hidden }

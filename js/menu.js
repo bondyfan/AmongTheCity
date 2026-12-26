@@ -31,11 +31,13 @@ import { confirmPanel, anyPanelOpen } from './panel.js';
 import { kc } from './prices.js';
 import { FREE_BAG_KEY } from './playrules.js';
 import { chooseCity } from './freecities.js';
+import { freeActions, freeMenu, freeStart, replayChoice } from './welcome/free-menu.js';
 import { chooseRace } from './race/panels.js';
 import { receiveDuels, validMatch } from './race/guest-invite.js';
 import { welcomeStore, welcomeRoute, hasWelcomeRace, clearWelcomeRace } from './welcome/return.js';
 import { MENU_CSS } from './menustyle.js';
 import { startMenuScene } from './menubg.js';
+import { startMenuFilm } from './menu-film.js';
 import { account, accountNotice, onAccountChange } from './account.js';
 import { soloStore, soloKey } from './account-saves.js';
 import { SERVER_URL } from '../server-config.js';
@@ -44,44 +46,6 @@ import { region, regionHref, regionKey } from './regions.js';
 import { placeOf, placeById } from './startplace.js';
 
 const premium = import.meta.env?.MODE ? import.meta.glob('./welcome/premium/index.js') : {};
-const ENTRY_CSS = `
-#atc-menu.pardubice { overflow-y:auto; touch-action:pan-y }
-.pardubice .atc-menu-inner { height:auto; min-height:calc(100% - 85px); padding:55px 14px 18px }
-.pardubice .atc-menu-foot { position:relative; bottom:auto; padding-bottom:12px }
-.pardubice .atc-menu-sub { margin-bottom:22px }
-#atc-menu .atc-welcome {
-  display:flex; align-items:center; gap:15px; padding:15px 18px; margin:0 0 12px;
-  letter-spacing:0; text-align:left; font-size:25px; line-height:1.15; font-weight:800;
-  background:linear-gradient(112deg,#ffdf81,#ffad54 68%,#ff8650); border:1px solid #fff6;
-  color:#29190f; box-shadow:0 6px 24px #e9712333;
-}
-#atc-menu .atc-welcome:hover:not(:disabled) { background:linear-gradient(112deg,#ffecaa,#ffb464) }
-.atc-welcome svg { flex:none; width:44px; height:44px; border-radius:50%; color:#ffca72; background:#271d21 }
-.atc-welcome small { font-size:13px; font-weight:600; letter-spacing:0; line-height:1.3 }
-.pardubice .atc-menu-new.restart { margin:-5px 0 9px }
-/* While the call owns E, don't also advertise a door or the driver's seat. */
-body:has(> .kb-banner:not(.kb-missed)) #action-hint { visibility:hidden }
-@media (max-width:480px), (max-height:840px) {
-  #atc-menu .atc-welcome { padding:11px 13px; font-size:22px; gap:10px }
-  .atc-welcome svg { width:36px; height:36px }
-  .pardubice .atc-menu-sub { margin:9px 0 15px }
-  .pardubice .atc-modes .atc-mode svg { margin-bottom:6px }
-}
-@media (max-height:780px) {
-  .pardubice .atc-menu-title { font-size:clamp(28px,7vw,72px) }
-  .pardubice .atc-menu-kicker { margin-bottom:7px }
-  .pardubice .atc-menu-sub { margin:6px 0 11px }
-  .pardubice .atc-menu-card { padding:12px }
-  .pardubice .atc-modes .atc-mode { padding:10px 12px }
-  .pardubice .atc-modes .atc-mode::after { top:16px }
-}
-@media (max-height:500px) {
-  .pardubice .atc-menu-title { font-size:32px }
-  .pardubice .atc-menu-kicker, .pardubice .atc-menu-sub { display:none }
-  .pardubice .atc-menu-card { margin-top:12px }
-}
-`;
-
 const el = (tag, cls, html) => {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -125,18 +89,19 @@ function modeButton(kind, title, paths) {
   return b;
 }
 
-/** The campaign starts directly, free play asks for a city. The menu closes before the map loads. */
+/** The menu closes before the map loads. */
 export function showMenu(onStart) {
   return new Promise((resolve) => {
     // idempotent: a second showMenu() must not stack a second <style> (and a
     // second copy of the shake keyframes) into <head>
     if (!document.getElementById('atc-menu-css')) {
-      const st = el('style'); st.id = 'atc-menu-css'; st.textContent = MENU_CSS + ENTRY_CSS;
+      const st = el('style'); st.id = 'atc-menu-css'; st.textContent = MENU_CSS;
       document.head.appendChild(st);
     }
 
     const overlay = el('div'); overlay.id = 'atc-menu';
-    const scene = el('canvas', 'atc-menu-scene');
+    const czech = region().czech;
+    const scene = czech ? el('video', 'atc-menu-film') : el('canvas', 'atc-menu-scene');
     overlay.append(scene, el('div', 'atc-menu-shade'));
     // where and when: the real hour in Pardubice, so the menu feels like a
     // window onto the town rather than a title card
@@ -147,8 +112,8 @@ export function showMenu(onStart) {
       try { hm = new Date().toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Prague' }); } catch {}
       chip.lastChild.textContent = region().name + (hm ? ' · ' + hm : '');
     };
-    tick();
-    overlay.append(chip, appMenuActions());
+    if (!czech) { tick(); overlay.append(chip); }
+    overlay.append(appMenuActions());
 
     const inner = el('div', 'atc-menu-inner');
     inner.appendChild(el('div', 'atc-menu-kicker', region().czech ? 'Otevřený svět · skutečné ulice' : region().name));
@@ -172,16 +137,14 @@ export function showMenu(onStart) {
     if (MOBILE) subtitle.textContent = RECOVERY
       ? 'Minulý start se přerušil. Zkusíme kratší dohled.'
       : 'Páčka vlevo · Pohled tažením po scéně';
-    inner.appendChild(subtitle);
+    if (!czech || MOBILE && RECOVERY) inner.appendChild(subtitle);
     const card = el('div', 'atc-menu-card');
 
-    const czech = region().czech;
     const route = welcomeRoute();
     const play = el('button', 'atc-menu-btn atc-welcome', modeIcon(
       '<path d="M9 6.8 17.5 12 9 17.2Z" fill="currentColor" stroke="none"/>'));
     const entry = el('span', '', 'Hrát zdarma'), info = el('small');
-    entry.append(info);
-    play.append(entry);
+    play.prepend(entry);
     play.setAttribute('aria-label', 'Hrát zdarma');
     info.id = 'atc-welcome-info';
     play.setAttribute('aria-describedby', info.id);
@@ -189,9 +152,9 @@ export function showMenu(onStart) {
     play.type = restart.type = 'button';
     if (czech) {
       overlay.classList.add('pardubice');
-      card.append(play, restart);
+      card.append(play, info, restart);
     }
-    let store, freeStore;
+    let store, freeStore, freeOptions;
     const savedCity = (sum) => sum?.pos && (sum.pos.rg ?? 'cz') === 'cz'
       ? placeOf(sum.pos.x, sum.pos.z).id : null;
 
@@ -203,20 +166,21 @@ export function showMenu(onStart) {
     const modes = el('div', 'atc-modes');
     modes.append(single, free);
 
-    free.setAttribute('aria-haspopup', 'dialog');
     if (!czech) document.title = 'Among The City: ' + region().name;
 
     const resets = el('div', 'atc-resets');
     const fresh = el('button', 'atc-menu-new', 'Nová kampaň');
     const freshFree = el('button', 'atc-menu-new', 'Nová volná hra');
     resets.append(fresh, freshFree);
+    const progress = (sum) => 'Pokračovat · ' + fmtPlayed(sum.played) + ' · ' + kc(sum.money);
     function paintModes() {
       store = soloStore();
       freeStore = soloStore(regionKey(FREE_SAVE_KEY));
       const story = store.summary(), roam = freeStore.summary();
-      const progress = (sum) => 'Pokračovat · ' + fmtPlayed(sum.played) + ' · ' + kc(sum.money);
+      let pardubice;
       if (czech) {
         const { state, reason } = welcomeStore().load();
+        pardubice = state.welcome;
         const blocked = reason !== 'empty' && !state.welcome;
         play.disabled = single.disabled || blocked;
         restart.hidden = !state.welcome;
@@ -227,9 +191,12 @@ export function showMenu(onStart) {
       }
       single.lastChild.textContent = story?.prologue === 'done' ? progress(story)
         : story?.prologue ? 'Poslední vlak od začátku' : 'Poslední vlak z Kolína';
-      free.lastChild.textContent = roam ? progress(roam) : czech ? 'Bez povinných misí' : region().name;
+      freeOptions = freeMenu(czech, roam, pardubice);
+      free.setAttribute('aria-haspopup', freeOptions.direct ? 'false' : 'dialog');
+      free.lastChild.textContent = roam ? progress(roam) : czech ? freeOptions.subtitle : region().name;
       fresh.hidden = !story;
-      freshFree.hidden = !roam;
+      freshFree.textContent = freeOptions.title;
+      freshFree.hidden = !czech && !roam;
     }
     fresh.type = freshFree.type = 'button';
     fresh.addEventListener('click', async () => {
@@ -248,6 +215,11 @@ export function showMenu(onStart) {
     multi.disabled = true;
     const race = el('button','atc-menu-btn db-entry',
       '<span>⚑ Na Dubinu!</span><small>Nádraží → Lidl · Žebříček</small>');
+    if (czech) {
+      race.firstChild.textContent = 'Na Dubinu!';
+      race.insertAdjacentHTML('afterbegin', modeIcon('<path d="M5 22V4c6-5 9 4 15 0v11c-6 4-9-5-15 0"/>'));
+      multi.insertAdjacentHTML('afterbegin', modeIcon('<circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1a7 5 0 0 1 14 0v1M16 5a3 3 0 0 1 0 6M18 14a6 5 0 0 1 4 5v1"/>'));
+    }
     race.type = 'button';
     race.setAttribute('aria-haspopup','dialog');
     card.append(modes, resets, race, multi);
@@ -298,8 +270,8 @@ export function showMenu(onStart) {
     if (czech && loadPremium) loadPremium().then(({ mountPremium }) => {
       if (!closed) disposePremium = mountPremium(card);
     }).catch(err => console.warn('[premium]', err));
-    const stopScene = startMenuScene(scene);
-    const clock = setInterval(tick, 15000);
+    const stopScene = czech ? startMenuFilm(overlay, scene) : startMenuScene(scene);
+    const clock = czech ? null : setInterval(tick, 15000);
 
     // the boot cover (z-40) would blanket the menu, stash it, restore on pick
     const cover = document.getElementById('enter-overlay');
@@ -340,9 +312,11 @@ export function showMenu(onStart) {
       clearInterval(clock);
       if (cover) cover.style.visibility = coverVis;   // spinner covers the boot
       overlay.classList.add('atc-menu-out');        // the town rushes towards you
-      setTimeout(() => { stopScene(); overlay.remove(); }, 900);
+      if (czech) stopScene();
+      setTimeout(() => { if (!czech) stopScene(); overlay.remove(); }, 900);
       onStart?.(); // Start loading music within the click that unlocks playback.
-      resolve(online ?? { mode, name: loadName(), start, freeroam, campaign, realistic: freeChoice?.realistic ?? false });
+      resolve(online ?? { mode, name: loadName(), start, freeroam, campaign, realistic: freeChoice?.realistic ?? false,
+        ...(freeChoice?.freeOpening && {freeOpening:freeChoice.freeOpening, freeOwner:soloKey(FREE_SAVE_KEY)}) });
       return true;
     };
     single.addEventListener('click', () => pick('single'));
@@ -398,28 +372,39 @@ export function showMenu(onStart) {
         watch.observe(document.body, { childList:true });
       }
     }
-    async function playFree(reset) {
+    async function playFree(action) {
       if (closed || anyPanelOpen()) return;
       const owner = account()?.uid;
-      const trigger = reset ? freshFree : free;
-      const saved = reset ? null : savedCity(freeStore.summary());
-      const choice = await chooseCity(saved, loadStart(), czech ? null : region());
+      const trigger = action ? freshFree : free;
+      const reset = action === 'reset', roam = freeStore.summary();
+      const local = czech && welcomeStore().load().state;
+      const options = freeMenu(czech, roam, local?.welcome);
+      if (action && action !== options.secondary) return paintModes();
+      const actions = czech && !reset && !options.direct
+        ? freeActions(local.welcome && progress(local)) : [];
+      const choice = action === 'replay' ? replayChoice
+        : !action && options.direct ? {id:'pardubice', realistic:false}
+        : await chooseCity(reset ? null : savedCity(roam), loadStart(), czech ? null : region(), null, '', actions);
       if (closed || !choice || owner !== account()?.uid) { trigger.focus(); return; }
+      if (choice.welcome) return playWelcome();
       // Never discard a save when dismissing either step.
       if (reset) {
         const yes = await confirmPanel({ title: 'Nová volná hra',
           text: 'Smazat postup volné hry včetně peněz, auta a statistik? Kampaň zůstane uložená.',
           yes: 'Smazat a začít znovu', no: 'Zpět', danger: true });
-        if (!yes || closed || owner !== account()?.uid) { trigger.focus(); return; }
+        if (!yes || closed || owner !== account()?.uid || roam?.savedAt !== freeStore.summary()?.savedAt) {
+          paintModes(); trigger.focus(); return;
+        }
         freeStore.clear();
+        if (freeStore.load().reason !== 'empty') return paintModes();
         saveMyLook('', soloKey(FREE_LOOK_KEY));
         try { localStorage.removeItem(regionKey(soloKey(FREE_BAG_KEY))); } catch {}
       }
-      if (choice.id) saveStart(choice.id);
-      pick('single', choice);
+      if (choice.id && !choice.replay) saveStart(choice.id);
+      pick('single', freeStart(choice, freeStore.load().reason === 'empty', czech));
     }
-    free.addEventListener('click', () => playFree(false));
-    freshFree.addEventListener('click', () => playFree(true));
+    free.addEventListener('click', () => playFree());
+    freshFree.addEventListener('click', () => playFree(freeOptions.secondary));
     if (czech && location.hash === '#kampan') {
       history.replaceState(history.state, '', location.pathname + location.search);
       if (single.disabled) {

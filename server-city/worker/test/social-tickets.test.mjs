@@ -44,7 +44,8 @@ test('one-use tickets are independent, logout and delete evict old tabs', async 
   if (!c.open) assert.fail('social handshake failed '+w.log().slice(-800));
   const {state} = await c.wait(m=>m.type==='state');
   assert.equal(state.uid,a.uid);
-  assert.ok(state.rider && state.code);
+  assert.ok(state.rider && state.username && state.emailReady);
+  assert.ok(!('code' in state));
   assert.equal((await w.socket(key).ready).open,false);
   const second = w.socket(await w.pass(a));
   await second.wait(m=>m.type==='state');

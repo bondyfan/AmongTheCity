@@ -1,4 +1,4 @@
-import { WELCOME_PHASES } from '../savegame.js';
+import { WELCOME_PHASES, welcomeState } from '../savegame.js';
 import { startWelcomeRace } from './return.js';
 
 // Vite expands literal globs at transform time. Node contract tests supply
@@ -8,11 +8,11 @@ const files = import.meta.env?.MODE ? import.meta.glob([
 ]) : {};
 
 // Start fetching alongside the world. One broken scene cannot block the rest.
-export function prepareWelcome(phase = 'film') {
+export function prepareWelcome(phase = 'film', freeMode = null) {
   const modules = {};
   for (const [file, load] of Object.entries(files)) {
     const name = file.split('/')[1];
-    if (name === 'film' && phase !== 'film') continue;
+    if (name === 'film' ? phase !== 'film' : freeMode && (freeMode === 'replay' || name !== 'next')) continue;
     modules[name] = null;
     load().then(m => { modules[name] = m.mount; }, err => {
       console.warn('[welcome]', name, err);
@@ -31,9 +31,12 @@ const stages = {
 const withMeet = {...stages, explore:[...stages.explore,'next'], kuba:['kuba','next']};
 
 /** host is the live careerHost, including its accessors. */
-export function createWelcome(host, { state, modules, ready, active, cinema, save, launchRace }) {
+export function createWelcome(host, { state, modules, ready, active, cinema, save, launchRace, free }) {
+  // Ordinary free play shares the director and the organizer. Never attach
+  // a phone call, mission rewards or a welcome revision to its saved game.
+  if (free) state = welcomeState({phase:free.opening ? 'film' : 'explore'});
   const live = new Map(), failed = new Set();
-  const phases = launchRace ? withMeet : stages;
+  const phases = free ? { film:['film'], explore:['next'] } : launchRace ? withMeet : stages;
   let started = false, disposed = false, leaving = false, filmTime = 0, skipTime = null;
   let beforeStation;
   const filming = () => !disposed && state.phase === 'film';
@@ -41,10 +44,14 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
     state, setPhase, finishFilm,
     save() {
       beforeStation = null;
-      return !disposed && !leaving && save();
+      return !free && !disposed && !leaving && save();
     },
     startRace(choice) {
       if (disposed || leaving || filming() || (!choice && state.phase !== 'station')) return false;
+      if (free) {
+        leaving = free.startRace(choice);
+        return leaving;
+      }
       // Older meet panels select station immediately before handing over.
       // Save the original free-play phase, including an unanswered call.
       if (choice && beforeStation) {
@@ -79,11 +86,16 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
     remove('film');
     cinema(false);
     ctx.camReset();
+    if (free) {
+      disposed = free.opening === 'replay';
+      free.finish();
+      return;
+    }
     ctx.save();
   }
 
   function setPhase(phase) {
-    if (disposed || leaving || !WELCOME_PHASES.includes(phase) || phase === 'film') return;
+    if (free || disposed || leaving || !WELCOME_PHASES.includes(phase) || phase === 'film') return;
     if (filming()) finishFilm();
     beforeStation = phase === 'station' ? {phase:state.phase,passed:state.next.passed} : null;
     state.phase = phase;
@@ -134,7 +146,7 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
       if (!started) {
         started = true;
         // A reload mid-film resumes at the station with control.
-        if (filming()) ctx.save();
+        if (filming() && !free) ctx.save();
       }
       if (filming()) {
         filmTime += seconds;
@@ -142,6 +154,7 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
             (!live.has('film') && (modules.film === undefined || filmTime > 5))) finishFilm();
         else if (!live.has('film') && (!ctx.loanCar || !ctx.trains) && filmTime < 4) return;
       } else if (ctx.active) state.elapsed += seconds;
+      if (disposed) return;
       mount();
       call('update', dt);
     },

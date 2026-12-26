@@ -1,8 +1,8 @@
 import { DurableObject } from 'cloudflare:workers';
 import { Duels, check, Refusal } from './duel.js';
+import { Directory } from './directory.js';
 
 const uuid = () => crypto.randomUUID();
-const code = () => uuid().slice(0, 10).replace('-', '').toUpperCase();
 const peerId = value => typeof value === 'string' && /^p[0-9a-f]{32}$/.test(value);
 const key = (a,b) => [a,b].sort().join(':');
 
@@ -21,10 +21,25 @@ export class SocialHub extends DurableObject {
       CREATE INDEX IF NOT EXISTS owner ON passes(uid);
       CREATE TABLE IF NOT EXISTS duels(id TEXT PRIMARY KEY, data TEXT);
       CREATE TABLE IF NOT EXISTS throttle(uid TEXT PRIMARY KEY, reset INTEGER, count INTEGER); `);
+    this.directory = new Directory(this.sql);
     this.duels = new Duels(this);
   }
   first(q,...args) { return this.sql.exec(q,...args).toArray()[0]; }
-  person(uid) { return this.first('SELECT * FROM people WHERE uid=?',uid); }
+  person(uid) {
+    return this.first(`SELECT uid,COALESCE(name,username) AS name,rider,username,lookup IS NOT NULL AS hasEmail
+      FROM people JOIN handles USING(uid) WHERE uid=?`,uid);
+  }
+  #ensure(uid,name) {
+    if (this.person(uid)) return;
+    this.directory.suggest(uid,name);
+    this.sql.exec('INSERT INTO people(uid,name,rider) VALUES(?,?,?)',uid,name || null,uuid());
+  }
+  async register(uid,name,verifiedEmail) {
+    const lookup=await this.directory.digest(verifiedEmail);
+    this.revoke(uid,false);
+    this.#ensure(uid,name);
+    this.directory.bind(uid,lookup);
+  }
   links(uid) { return this.sql.exec('SELECT * FROM links WHERE sender=? OR recipient=?',uid,uid).toArray(); }
   friends(a,b) { return !!this.first('SELECT 1 FROM links WHERE pair=? AND accepted=1',key(a,b)); }
   sockets(uid) {
@@ -44,16 +59,13 @@ export class SocialHub extends DurableObject {
     const now = Date.now();
     this.sql.exec('DELETE FROM passes WHERE expiry<=?',now);
     if (this.first('SELECT COUNT(*) AS n FROM passes WHERE uid=?',uid).n >= 6) return null;
-    if (!this.person(uid)) {
-      let value;
-      do { value = code(); } while (this.first('SELECT 1 FROM people WHERE code=?', value));
-      this.sql.exec('INSERT INTO people VALUES(?,?,?,?)',uid,value,name || 'Jezdec '+code().slice(0,4),uuid());
-    }
+    this.#ensure(uid,name);
     const ticket = uuid();
     this.sql.exec('INSERT INTO passes VALUES(?,?,?,?)',ticket,uid,now+20000,until);
     return ticket;
   }
   rename(uid,name) {
+    this.directory.suggest(uid,name);
     this.sql.exec('UPDATE people SET name=? WHERE uid=?',name,uid);
     this.refresh(uid,'rename');
   }
@@ -65,11 +77,13 @@ export class SocialHub extends DurableObject {
       const peers = this.links(uid).map(l => l.sender === uid ? l.recipient : l.sender);
       this.sql.exec('DELETE FROM links WHERE sender=? OR recipient=?',uid,uid);
       this.sql.exec('DELETE FROM people WHERE uid=?',uid);
+      this.sql.exec('DELETE FROM handles WHERE uid=?',uid);
       this.sql.exec('DELETE FROM throttle WHERE uid=?',uid);
       for (const other of peers) this.refresh(other);
     }
   }
   fetch(req) {
+    const protocol = req.headers.get('x-social-protocol');
     const ticket = req.headers.get('x-social-ticket');
     const pass = this.first('DELETE FROM passes WHERE ticket=? RETURNING *',ticket);
     const now = Date.now();
@@ -79,10 +93,10 @@ export class SocialHub extends DurableObject {
     if (tabs >= 5) return new Response(null,{status:429});
     const [client, ws] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(ws,[uid]);
-    ws.serializeAttachment({uid, sid:uuid(), until:pass.untilMs, window:now, frames:0, actions:0});
+    ws.serializeAttachment({uid, protocol, sid:uuid(), until:pass.untilMs, window:now, frames:0, actions:0});
     this.duels.expire();
     this.refresh(uid, !tabs);
-    return new Response(null,{status:101, webSocket:client, headers:{'Sec-WebSocket-Protocol':'atc-social'}});
+    return new Response(null,{status:101, webSocket:client, headers:{'Sec-WebSocket-Protocol':protocol}});
   }
 
   refresh(uid, notify = false) {
@@ -93,15 +107,22 @@ export class SocialHub extends DurableObject {
     const friends = [], incoming = [], outgoing = [];
     for (const link of this.links(uid)) {
       const from = link.sender === uid;
+      // A pending exact-email request must not tell the sender who owns
+      // that address, or even whether it is registered.
+      if (from && link.accepted===null) continue;
       const other = from ? link.recipient : link.sender;
       const list = link.accepted ? friends : from ? outgoing : incoming;
       const online = !!link.accepted && !!this.sockets(other).length;
-      list.push({uid:other, name:this.person(other).name, online});
+      const {name,username}=this.person(other);
+      list.push({uid:other,name,username,online});
       // Pending contacts can see a renamed player, never presence changes.
       if (notify && (online || notify === 'rename')) this.refresh(other);
     }
     for (const ws of tabs) {
-      const state = {uid,code:me.code,rider:me.rider,friends,incoming,outgoing,...this.duels.view(this.active(ws))};
+      const state = {uid,username:me.username,emailReady:!!me.hasEmail,rider:me.rider,friends,incoming,outgoing,...this.duels.view(this.active(ws))};
+      // Tabs opened before the Pages rollout can exchange usernames too.
+      // Never generate, expose or look up a former friend code.
+      if (this.active(ws).protocol !== 'atc-social-v2') state.code = me.username;
       this.send(ws, {type:'state', state, now:Date.now()});
     }
   }
@@ -147,22 +168,56 @@ export class SocialHub extends DurableObject {
 
   async action(ws,seat,action,data) {
     const {uid} = seat;
-    if (!['request','accept','decline','cancel','remove','best','invite'].includes(action))
+    // A room already supplies public peer IDs. Return just their public
+    // usernames, with no email, presence, rider or friendship metadata.
+    if (action==='roster') {
+      const ids=data.uids;
+      check(Array.isArray(ids) && ids.length<=10 && ids.every(peerId));
+      if (!ids.length) return [];
+      const slots=ids.map(()=>'?').join(',');
+      return this.sql.exec('SELECT uid,username FROM handles WHERE uid IN ('+slots+')',...ids).toArray();
+    }
+    if (!['request','accept','decline','cancel','remove','best','invite','username','cancelEmail'].includes(action))
       return this.duels.action(ws,seat,action,data);
-    if (['request','invite','best'].includes(action)) {
+    if (['request','invite','best','username','cancelEmail'].includes(action)) {
       const now = Date.now();
       const row = this.first('SELECT * FROM throttle WHERE uid=?',uid);
       const current = row && row.reset > now;
       check(!current || row.count < 24, 'Příliš mnoho pokusů. Zkus to za minutu.');
       this.sql.exec('INSERT OR REPLACE INTO throttle VALUES(?,?,?)',uid,current ? row.reset : now+60000,current ? row.count+1 : 1);
     }
-    let other = data.uid;
-    if (action === 'request' && typeof data.code === 'string') {
-      check(!other);
-      const code = data.code.toUpperCase().replace(/[\s-]/g,'');
-      other = this.first('SELECT uid FROM people WHERE code=?',code)?.uid;
+    if (action==='username') {
+      const error=this.directory.claim(uid,data.username);
+      check(!error,error);
+      this.refresh(uid,'rename');
+      return {};
     }
-    check(peerId(other) && other !== uid && this.person(other),'Zkontroluj herní kód nebo hráče.');
+    if (action==='request' && seat.protocol!=='atc-social-v2' && typeof data.code==='string')
+      data.query = data.code;
+    let other = data.uid;
+    if (action==='cancelEmail' || (action==='request' && data.query!==undefined)) {
+      check(!other);
+      check(typeof data.query==='string');
+      const query=data.query.trim();
+      if (action==='cancelEmail' || query.indexOf('@')>0) {
+        const digest=await this.directory.digest(query);
+        check(digest,'Zadej celou adresu Gmail použitou k přihlášení.');
+        check(this.active(ws)?.sid===seat.sid);
+        other=this.directory.byEmail(digest);
+        if (other && other!==uid) {
+          const pair=key(uid,other);
+          if (action==='cancelEmail') {
+            this.sql.exec('DELETE FROM links WHERE pair=? AND sender=? AND accepted IS NULL',pair,uid);
+          } else if (this.links(uid).length<100 && this.links(other).length<100) {
+            this.sql.exec('INSERT OR IGNORE INTO links VALUES(?,?,?,NULL)',pair,uid,other);
+          }
+          this.refresh(other);
+        }
+        return {privateRequest:true};
+      }
+      other=this.directory.byName(query.replace(/^@/,''));
+    }
+    check(peerId(other) && other !== uid && this.person(other),'Zkontroluj uživatelské jméno přítele.');
     const pair = key(uid,other);
     const link = this.first('SELECT * FROM links WHERE pair=?',pair);
     if (action === 'best' || action === 'invite') {
@@ -173,9 +228,15 @@ export class SocialHub extends DurableObject {
       return {best:best ? {id:best.id,name:best.name,ms:best.ms} : null};
     }
     if (action === 'request') {
-      check(!link,'Žádost nebo přátelství už existuje.');
-      check(this.links(uid).length < 100 && this.links(other).length < 100,'Seznam přátel je plný.');
-      this.sql.exec('INSERT INTO links VALUES(?,?,?,0)',pair,uid,other);
+      // A later explicit handle request must behave exactly like a new one
+      // even if the same sender has already tried the matching email.
+      if (link?.sender === uid && link.accepted === null) {
+        this.sql.exec('UPDATE links SET accepted=0 WHERE pair=?',pair);
+      } else {
+        check(!link,'Žádost nebo přátelství už existuje.');
+        check(this.links(uid).length < 100 && this.links(other).length < 100,'Seznam přátel je plný.');
+        this.sql.exec('INSERT INTO links VALUES(?,?,?,0)',pair,uid,other);
+      }
     } else if (action === 'accept') {
       check(link && !link.accepted && link.recipient === uid);
       this.sql.exec('UPDATE links SET accepted=1 WHERE pair=?',pair);

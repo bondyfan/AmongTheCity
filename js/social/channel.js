@@ -1,7 +1,7 @@
 import { account, onAccountChange, restoreAccount } from '../account.js';
 import { SERVER_URL } from '../../server-config.js';
 
-const empty = (uid = null) => ({ uid, connected:false, code:null, rider:null,
+const empty = (uid = null) => ({ uid, connected:false, username:null, emailReady:false, rider:null,
   friends:[], incoming:[], outgoing:[], invite:null, match:null });
 const listeners = new Set(), duels = new Set(), pending = new Map();
 let state = empty(), socket, generation = 0, seq = 0, timer, heartbeat, timeout, retry = 1000;
@@ -108,7 +108,7 @@ async function connect(uid, rev) {
     // The cookie proxy returns an empty profile after another tab logs out.
     if (res.ok && !ticket) { await restoreAccount(); return lost(); }
     if (!res.ok || !ticket) return lost();
-    const ws = new WebSocket(SERVER_URL.replace(/^http/, 'ws') + '/social', ['atc-social',ticket]);
+    const ws = new WebSocket(SERVER_URL.replace(/^http/, 'ws') + '/social', ['atc-social-v2',ticket]);
     socket = ws;
     timeout = setTimeout(() => ws.close(), 15000);
     ws.onopen = () => {

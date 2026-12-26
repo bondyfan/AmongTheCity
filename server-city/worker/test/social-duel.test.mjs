@@ -88,9 +88,9 @@ test('two actual channels, mutual consent, synchronized race and shared PB/repla
   await assert.rejects(A.act('request',{uid:a.uid}));
   await assert.rejects(A.act('best',{uid:b.uid}));
   await assert.rejects(A.act('invite',{uid:b.uid}));
-  await A.act('request',{code:B.state().code.toLowerCase()});
+  await A.act('request',{query:B.state().username.toLowerCase()});
   await until(()=>B.state().incoming.length,'request');
-  assert.deepEqual(Object.keys(B.state().incoming[0]).sort(),['name','online','uid']);
+  assert.deepEqual(Object.keys(B.state().incoming[0]).sort(),['name','online','uid','username']);
   await assert.rejects(A.act('accept',{uid:b.uid}));
   await assert.rejects(B.act('request',{uid:a.uid}));
   C.send({n:1,action:'accept',data:{uid:a.uid},from:b.uid});

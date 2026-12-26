@@ -5,7 +5,8 @@ const SIZE=5473672;
 const DIGEST='95380fbd2b0e3c53b959ac87dc1708efb36988e868a321af27c07041ad6a3f54';
 async function loadSpeed(signal) {
   const res=await fetch(TRACK,{signal,mode:'same-origin',credentials:'omit',redirect:'error',cache:'no-store'});
-  if (!res.ok) return null;
+  // A local SPA server can answer a missing asset with its HTML shell and 200.
+  if (!res.ok || /^text\/html\b/i.test(res.headers.get('content-type'))) return null;
   const bytes=await res.arrayBuffer();
   if (bytes.byteLength!==SIZE) return null;
   if (globalThis.crypto?.subtle) {

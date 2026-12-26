@@ -5,6 +5,7 @@ import { friendRoom } from './friend-room.js';
 
 const messages = {
   request:'Žádost odeslána. Teď ji musí druhý hráč přijmout.',
+  username:'Uživatelské jméno uloženo.', cancelEmail:'Žádost zrušena.',
   accept:'Žádost přijata. Teď jste přátelé.',
   decline:'Žádost odmítnuta.', cancel:'Žádost zrušena.', remove:'Přátelství bylo zrušeno.',
 };
@@ -37,24 +38,45 @@ export function friendPanel(players, release) {
   tabs.append(mine, others);
   const note = el('div', 'fr-status');
   note.setAttribute('role', 'status');
-  const own = el('div', 'fr-own'), code = el('code');
-  const copy = button('Kopírovat', async () => {
-    try {
-      await navigator.clipboard.writeText(code.textContent);
-      report('Kód zkopírován.');
-    } catch { report('Označ kód a zkopíruj ho ručně.', true); }
-  });
+  function field(placeholder, length) {
+    const input = el('input');
+    input.placeholder = placeholder;
+    input.setAttribute('aria-label', placeholder);
+    input.autocomplete = 'off';
+    input.autocapitalize = 'none';
+    input.spellcheck = false;
+    input.maxLength = length;
+    return input;
+  }
+  const own = el('div', 'fr-own'), username = el('strong','fr-username');
   const identity = el('div');
-  identity.append(el('small', '', 'Můj herní kód'), code);
-  own.append(identity, copy);
+  identity.append(el('small', '', 'Moje uživatelské jméno'), username);
+  const edit = button('Změnit', () => {
+    report('');
+    handle.value = socialState().username;
+    editor.hidden = false;
+    refresh();
+    handle.select();
+  });
+  own.append(identity, edit);
+  const editor = el('form','fr-add fr-editor');
+  editor.hidden = true;
+  const handle = field('Nové uživatelské jméno', 20);
+  const save = button('Uložit', null, 'primary');
+  save.type = 'submit';
+  const cancel = button('Zpět', () => {
+    report('');
+    editor.hidden = true;
+    refresh();
+    edit.focus();
+  });
+  editor.append(handle, save, cancel);
+  editor.onsubmit = e => {
+    e.preventDefault();
+    send('username', {username:handle.value.trim()});
+  };
   const form = el('form', 'fr-add');
-  const input = el('input');
-  input.placeholder = 'Kód přítele';
-  input.setAttribute('aria-label', input.placeholder);
-  input.autocomplete = 'off';
-  input.autocapitalize = 'characters';
-  input.spellcheck = false;
-  input.maxLength = 32;
+  const input = field('Uživatelské jméno nebo e-mail', 254);
   const submit = button('Přidat přítele', null, 'primary');
   submit.type = 'submit';
   form.append(input, submit);
@@ -62,19 +84,21 @@ export function friendPanel(players, release) {
     e.preventDefault();
     const value = input.value.trim();
     if (!value) {
-      report('Zadej herní kód přítele.', true);
+      report('Zadej uživatelské jméno nebo e-mail přítele.', true);
       input.focus();
-    } else send('request', {code:value});
+    } else send('request', {query:value});
   };
   const hint = el('p', 'fr-hint', 'Žádost musí druhý hráč přijmout. Na mapě se uvidíte ve stejném světě a regionu.');
+  const emailHint = el('p', 'fr-hint', 'Chceš přijímat žádosti i přes e-mail? Odhlas se a znovu se přihlas přes Google.');
   const list = el('div');
-  p.body.append(tabs, own, form, hint, list);
+  p.body.append(tabs, own, editor, form, hint, emailHint, list);
   p.card.insertBefore(note, p.body);
   const offRoom = friendRoom.subscribe(refresh);
   const offAccount = onAccountChange(() => { if (account()?.uid !== owner) p.close(); });
 
   function select(next) {
     players = next;
+    editor.hidden = true;
     confirming = null;
     report('');
     refresh();
@@ -92,14 +116,36 @@ export function friendPanel(players, release) {
     report('Odesílám…');
     refresh();
     try {
-      await socialAction(action, data);
-      if (data.code) input.value = '';
-      report(messages[action]);
+      const result = await socialAction(action, data);
+      if (action === 'request' && data.query) input.value = '';
+      if (action === 'username') editor.hidden = true;
+      if (action === 'request' && result.privateRequest) {
+        report('Pokud tento e-mail patří hráči, uvidí žádost ve hře. ');
+        note.append(button('Zrušit žádost', () => send('cancelEmail', data), 'quiet'));
+      } else report(messages[action]);
     } catch (e) { report(e.message || 'Akci se nepodařilo dokončit.', true); }
     finally {
       busy = false;
       if (p.isOpen) refresh();
     }
+  }
+
+  const publicNames = new Map();
+  let fetchingNames = false;
+  async function loadNames() {
+    if (fetchingNames || !p.isOpen) return;
+    const ids = friendRoom.players.map(p => p.uid)
+      .filter(id => /^p[0-9a-f]{32}$/.test(id) && !publicNames.has(id)).slice(0,10);
+    if (!ids.length) return;
+    fetchingNames = true;
+    try {
+      const peers = await socialAction('roster', {uids:ids});
+      if (!p.isOpen || account()?.uid !== owner) return;
+      for (const id of ids) publicNames.set(id, null);
+      for (const {uid,username} of peers) publicNames.set(uid, username);
+    } catch { return; } // Direct requests by room ID remain available.
+    finally { fetchingNames = false; }
+    refresh();
   }
 
   function group(title, rows, type) {
@@ -115,8 +161,10 @@ export function friendPanel(players, release) {
       const relation = type === 'players' ? ['friends','incoming','outgoing'].find(key =>
         socialState()[key].some(other => other.uid === uid)) : type;
       const friend = relation === 'friends';
-      const text = el('b', '', name || 'Hráč');
-      text.append(el('span', 'fr-id', ' ' + friendRoom.tag(uid)));
+      const handle = person.username || (relation && socialState()[relation].find(p => p.uid === uid)?.username)
+        || publicNames.get(uid);
+      const text = el('b', '', name === handle ? '' : name || 'Hráč');
+      if (handle) text.append(el('span', 'fr-id', (name === handle ? '@' : ' @') + handle));
       info.append(text);
       row.append(el('span', 'fr-avatar', friend ? '★' : (Array.from(name || '?')[0]).toUpperCase()), info, actions);
       row.classList.toggle('friend', friend);
@@ -156,8 +204,12 @@ export function friendPanel(players, release) {
     others.textContent = 'Na serveru (' + friendRoom.players.length + ')';
     mine.setAttribute('aria-pressed', String(!players));
     others.setAttribute('aria-pressed', String(players));
-    code.textContent = ready ? s.code : '';
-    own.hidden = form.hidden = hint.hidden = players || !ready;
+    username.textContent = ready ? '@' + s.username : '';
+    if (players || !ready) editor.hidden = true;
+    own.hidden = players || !ready || !editor.hidden;
+    edit.disabled = save.disabled = cancel.disabled = handle.readOnly = busy;
+    form.hidden = hint.hidden = players || !ready;
+    emailHint.hidden = form.hidden || s.emailReady;
     submit.disabled = busy || !ready;
     input.readOnly = busy;
     const focused = document.activeElement;
@@ -168,13 +220,14 @@ export function friendPanel(players, release) {
       confirming = null;
       list.append(el('p', 'fr-empty', owner ? 'Připojuji se k přátelům…' : 'Pro přidání přátel se přihlas přes Google v nabídce hry.'));
     } else if (players) {
+      loadNames();
       group('Další hráči na serveru', friendRoom.players, 'players');
       if (!friendRoom.players.length) list.append(el('p', 'fr-empty', 'Zatím jsi na serveru sám.'));
     } else {
       group('Přijaté žádosti', s.incoming, 'incoming');
       group('Odeslané žádosti', s.outgoing, 'outgoing');
       group('Přátelé', [...s.friends].sort((a,b) => Number(b.online) - Number(a.online)), 'friends');
-      if (!list.childElementCount) list.append(el('p', 'fr-empty', 'Zatím tu nikdo není. Pošli příteli svůj kód nebo zadej jeho.'));
+      if (!list.childElementCount) list.append(el('p', 'fr-empty', 'Zatím tu nikdo není. Zadej jméno přítele nebo jeho e-mail pro přihlášení přes Google.'));
     }
     p.body.scrollTop = scroll;
     if (key && !busy) {

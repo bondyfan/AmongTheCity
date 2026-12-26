@@ -191,6 +191,7 @@ import { createWelcome, prepareWelcome } from './welcome/flow.js';
 import { welcomeKey, hasWelcomeRace, returnToWelcome, startVisit, resumeVisit } from './welcome/return.js';
 import { account as gameAccount, restoreAccount, onAccountChange, accountNotice } from './account.js';
 import { soloKey } from './account-saves.js';
+import { FREE_SAVE_KEY } from './savegame.js';
 import { admission, updateHaircut } from './multiplayer.js';
 import { isDevMode, onDevModeChange } from './devaccess.js';
 import { installDayVote } from './dayvote.js';
@@ -2825,7 +2826,7 @@ function placeParkedCars(city, spawn = SPAWN, base = 0) {
   // lanes (a 1.2 m disc pushed out of a wall was not a car: the first one stood
   // with its nose in a kiosk). (kx, kz) is the spot as the map gave it.
   const spots = (raceArrival && welcomeBays.get(spawn)) ?? parkSpots(city, spawn).slice(0, FLEET_STRIDE);
-  if (career.welcome()) welcomeBays.set(spawn,spots);
+  if (career.welcome() || career.freeMeet()) welcomeBays.set(spawn,spots);
   // The closest mapped car park, with the two forecourt reserves as fallback.
   const story = career.activeStory();
   const meetSpot = base === 0 && story && spots.length
@@ -3930,7 +3931,8 @@ async function boot() {
   if (arrival()?.carry?.flight) airport.resume(arrival().carry.flight);
   // the chain stores: glass, doors, fittings, people and shopping near the player
   world.stores = new StoreWorld(scene, world, {
-    wallet, vitals, wanted, toast: policeToast, storage: globalThis.localStorage ?? null,
+    wallet, vitals, wanted, toast: policeToast,
+    storage: career.freeOpening() === 'replay' ? null : globalThis.localStorage ?? null,
     bagKey: raceChoice ? 'atc-bag-race' : career.welcomeBag() ??
       regionKey(career.multiplayerKey() ? career.multiplayerKey() + '-bag' : soloKey(career.isFreePlay() ? FREE_BAG_KEY : 'atc-bag')),
     hour: () => tod() * 24, time: () => worldT(), makeCitizen,
@@ -4586,7 +4588,7 @@ async function boot() {
     }
   }
   career.attach(careerHost());
-  if (career.welcome()) welcome = mountWelcome();
+  if (welcomeModules) welcome = mountWelcome();
   const raceReady = raceChoice && (await raceBuses) && raceChoice.mapReady && !legacy;
   game.mode = 'play';
   if (raceChoice?.live) {
@@ -4598,7 +4600,7 @@ async function boot() {
     if (!raceReady || graphics.active!=='webgpu' || !validMatch(raceChoice.live)) return cancelArrival();
   }
   if (raceChoice) activateRace(raceReady);
-  else offerDuels();
+  else if (career.freeOpening() !== 'replay') offerDuels();
   ambientStart();
   if (!arrival() || arrival()?.carry?.resume) roomAid?.resume();
   // builds pace themselves from here on — during boot the queue must drain
@@ -5780,8 +5782,9 @@ async function start() {
   if (choice || history.state?.welcomeRace) await restoring;
   if (!choice && history.state?.welcomeRace) choice=resumeVisit();
   if (!choice) choice = await showMenu(playLoadingMusic);
-  if (choice.welcome && choice.welcomeOwner !== welcomeKey()) {
-    // Drop the consumed flight handover if the profile changed in transit.
+  if ((choice.welcome && choice.welcomeOwner !== welcomeKey()) ||
+      (choice.freeOpening && choice.freeOwner !== soloKey(FREE_SAVE_KEY))) {
+    // Drop a handover if the profile changed in transit.
     location.reload();
     return;
   }
@@ -5850,6 +5853,9 @@ async function start() {
   }
   career.choose(choice);
   if (career.welcome()) welcomeModules = prepareWelcome(career.welcome().phase);
+  else if (career.freeOpening() || career.freeMeet()) {
+    welcomeModules = prepareWelcome(career.freeOpening() ? 'film' : 'explore', career.freeOpening() ?? 'meet');
+  }
   // what a crossing to another region carries (js/regions.js enterRegion)
   setCarryHook(() => ({ ...career.live(), name: getPlayerName() }));
   if (net) shareWorld();     // co-op: traffic, crowd and police are everybody's (js/worldsettings.js)
@@ -6077,6 +6083,18 @@ function mountWelcome() {
   }
   return createWelcome(host, {
     state: career.welcome(), modules: welcomeModules, cinema, save: career.saveWelcome, launchRace,
+    free: !career.welcome() ? {
+      opening: career.freeOpening(),
+      finish() {
+        if (career.freeOpening() === 'replay') location.reload();
+        else career.saveFreeOpening();
+      },
+      startRace(choice) {
+        if (!career.saveFreeVisit()) return false;
+        const uid = gameAccount()?.uid ?? null;
+        return startVisit({ ...career.live().choice, uid }, () => launchRace(choice));
+      },
+    } : null,
     ready: () => game.mode === 'play' && career.welcomeReady() && !document.hidden && !graphicsLost && !$id('enter-overlay'),
     active: () => !fistsBusy() && !fistsTaken() && !anyPanelOpen() && !phone?.isOpen &&
       !dealer?.open && !traders?.exchange && !shopping() && !visiting() && !placement?.view &&
