@@ -29,12 +29,13 @@ function fixture(dead=false) {
     },
     remove(c) { scene.remove(c.mesh); cars.delete(c); },
   };
-  const p = { x:3,z:6,heading:1.2,mesh:new THREE.Group(),free:1,dead,state:dead?'dead':'down' };
+  const p = { x:3,z:6,heading:1.2,mesh:new THREE.Group(),free:1,dead,state:dead?'dead':'down',hp:dead?0:18 };
   scene.add(p.mesh);
   const peds = {peds:[p],groundAt:()=>0,transfer(person) {
     assert.equal(this.peds.pop(),person); scene.remove(person.mesh);
   }};
   const s = new Ambulance({scene,traffic,vehicles,peds,hospital:{x:308,z:4}});
+  s.rescueRoll = () => .5;
   let time=0;
   s.clock = () => time;
   s._ambientAt = Infinity;
@@ -65,25 +66,38 @@ test('connected one-way approach and forward route to hospital',()=>{
   assert.equal(path.path.at(-1).b.x,300);
 });
 
-for (const dead of [false,true]) test('physical response and handover for '+(dead?'death':'injury'),()=>{
+for (const [dead,revive,name] of [[false,false,'injury'],[true,false,'death'],[true,true,'revival']])
+test('physical response and handover for '+name,()=>{
   const {s,p,until,scene,cars,lights,phases}=fixture(dead);
+  let rolls=0;
+  s.rescueRoll = () => { rolls++; return revive ? .499999 : .5; };
+  const funeral = dead && !revive, job = p.rescueCase;
   const crew = until(u=>u?.crew?.phase==='aid').crew;
   assert.equal(crew.actors.length,2);
   assert.equal(crew.actors[0].body.group.parent,scene);
   assert.equal(cars.size,1);
   assert.equal(lights.size,1);
   const unit=until(u=>u?.crew?.phase==='carry');
-  assert.equal(unit.funeral,dead);
-  assert.equal(unit.car.siren,!dead);
-  assert.equal(!!unit.crew.bed.userData.lid,dead);
+  assert.equal(unit.job,job);
+  assert.equal(unit.funeral,funeral);
+  assert.equal(unit.car.siren,!funeral);
+  assert.equal(!!unit.crew.bed.userData.lid,funeral);
+  assert.equal(p.dead,funeral);
+  assert.equal(p.hp>0,!funeral);
+  assert.equal(job.confirmed,funeral);
+  assert.equal(job.loaded,false);
   assert.ok(p.carried && p.mesh.visible && p.mesh.position.y>.6);
-  assert.equal(phases.includes('funeral/exit'),dead);
+  assert.equal(phases.includes('funeral/exit'),funeral);
   const load=until(u=>u?.crew?.phase==='load');
   assert.ok(Math.hypot(load.x-p.x,load.z-p.z)<4.2);
   const ride=until(u=>u?.mode===5 && u.speed>1);
+  assert.equal(ride.job,job);
+  assert.equal(job.loaded,true);
   assert.equal(p.mesh.visible,false);
   assert.equal(ride.tx,308);
   until(()=>s.units.length===0);
+  assert.equal(rolls,Number(dead));
+  assert.equal(s.peds.peds.length,0);
   assert.equal(s.calls.jobs.size,0);
   assert.equal(scene.children.length,0);
   assert.equal(cars.size+lights.size,0);
@@ -98,15 +112,18 @@ test('cancelled boarding resumes care, theft mid-lift gives a single replacement
   assert.equal(unit.crew.phase,'lift');
   s.reserve(car,false);
   until(u=>u?.crew?.phase==='carry');
+  const crew=unit.crew;
   s.reserve(car,true);
   assert.ok(s.steal(car));
   assert.equal(s.units.length,0);
   assert.equal(lights.size,0);
   assert.equal(cars.size,1);
   assert.equal(car.rescue,false);
-  assert.ok(p.mesh.visible && !p.carried);
-  assert.equal(scene.children.length,2);
+  assert.ok(p.mesh.visible && p.carried && crew.bed.visible);
+  assert.ok(crew.actors.every(a=>a.body.group.parent===scene && a.body.group.visible));
+  assert.equal(scene.children.length,5);
   const replacement=until(u=>!!u?.crew);
+  assert.equal(replacement.crew,crew);
   assert.notEqual(replacement.car,car);
   assert.equal(s.calls.jobs.size,1);
   s.reset();

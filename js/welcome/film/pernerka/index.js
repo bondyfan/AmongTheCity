@@ -1,0 +1,38 @@
+import { CRANES } from '../../../pernerka/plan.js';
+import { bore, locate } from '../mason/wall.js';
+
+const duration = 2.45;
+const mast = CRANES.find(c => c.number === 6);
+const openingX = (mast.x + CRANES.find(c => c.number === 2).x) / 2;
+
+export function createShot({ctx, root, mobile, reduced, ground}) {
+  // Use the same streamed slab and west face as the next close-up. The
+  // director's empty group holds just the survey point, never a second yard.
+  let site = ctx.world?.pernerka?.root;
+  if (site?.parent === ctx.scene && site?.visible) {
+    try { locate(ctx, root, ground); }
+    catch { site = null; }
+  } else site = null;
+
+  function sample(t) {
+    if (!site?.visible || site.parent !== ctx.scene || ctx.world?.pernerka?.root !== site) return;
+    const aspect = ctx.camera?.aspect || (mobile ? 9/16 : 16/9);
+    const portrait = Math.max(0, Math.min(1, (1.45 - aspect) / .95));
+    const u = reduced ? .5 : Math.max(0, Math.min(1, t / duration));
+    const pan = u * u * (3 - 2*u);
+    const {x, y, z} = root.position;
+    // The station footway runs from (16.9,-143.6) to (17.4,-162).
+    // Walk its last few metres towards Palackého, short of the cycle lane.
+    const eyeZ = -156.1 - 3.35*u;
+    const eyeX = 16.9 + .5*(-143.6 - eyeZ)/18.4;
+    // Look up from the pavement. Pan from the crane group to the bearing
+    // of the drill, keeping the fence and moving traffic under the jibs.
+    return {
+      eye: [eyeX, ground(eyeX, eyeZ) + 1.66, eyeZ],
+      target: [openingX + (x - openingX)*pan, y + bore + mast.top*(.46 - .095*pan), z],
+      fov: 53 + 2*portrait,
+    };
+  }
+
+  return {sample, dispose() { site = null; }};
+}

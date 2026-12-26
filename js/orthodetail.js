@@ -3,6 +3,7 @@ import { streetScans } from './miru-material.js';
 import { GRASS_GROUND } from './grass-colour.js';
 import { grassBedUniforms, ROOT_SPAN } from './grass-bed.js';
 import { weatherGround } from './weather-material.js';
+import { patchesGL, soilUniform } from './soil-patches.js';
 import { snowUniforms } from './snow-fields.js';
 import { looseSnowGL } from './snow-relief.js';
 import { directCanopy } from './canopy-light.js';
@@ -160,7 +161,16 @@ const FRAG = `
   #endif
   diffuseColor.rgb = mix(diffuseColor.rgb,turf*grassSeason(uWeather),atcGrassK)*(1.-.18*uWeather.y);
   vec2 woodSlope;
-  woodlandFloor(diffuseColor.rgb, vGroundXZ, vViewPosition * mat3(viewMatrix), uGroundDetail, woodSlope);
+  float woodCover=woodlandFloor(diffuseColor.rgb, vGroundXZ, vViewPosition * mat3(viewMatrix), uGroundDetail, woodSlope);
+  float natural=woodCover;
+  #ifdef USE_MAP
+    natural=max(natural,smoothstep(.33,.85,atcGrassK));
+  #endif
+  if (natural>.01 && uGroundDetail>.5) {
+    vec2 site=(cameraPosition-vViewPosition*mat3(viewMatrix)).xz;
+    vec4 loam=soilPatch(site,vGroundXZ,length(vViewPosition),.11*woodCover,uSoilWet,uWeather.x);
+    diffuseColor.rgb=mix(diffuseColor.rgb,loam.rgb,loam.a*natural);
+  }
   vec2 snowSlope = vec2(0.);
   if (uWeather.x > .001) {
     vec4 bank = texture2D(uBanks, vGroundXZ / 24.);
@@ -223,6 +233,7 @@ export function orthoDetail(mat) {
   const frag = fill(FRAG, tx), nrm = fill(NORMAL, tx);
   mat.onBeforeCompile = (shader) => {
     weatherGround(shader);
+    shader.uniforms.uSoilWet=soilUniform;
     Object.assign(shader.uniforms,snowUniforms);
     directCanopy(shader);
     Object.assign(shader.uniforms,woodlandUniforms);
@@ -252,6 +263,7 @@ export function orthoDetail(mat) {
         varying vec2 vGroundXZ;
         varying float vGroundY;
         ${NOISE_GLSL}
+        ${patchesGL}
         ${GRASS_GROUND}
         ${SNOW_GLSL}
         ${WOOD_GLSL}`)

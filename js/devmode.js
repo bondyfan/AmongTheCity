@@ -314,6 +314,9 @@ function mountMoney(actions, host) {
  */
 export function initDevMode(actions) {
   if (!isDevMode()) return false;
+  if (import.meta.env?.DEV && new URLSearchParams(location.search).get('blenderAB') === '1') {
+    import('../dev/blender-compare.js').then(({ install }) => install());
+  }
   injectCss();
 
   const attach = () => {

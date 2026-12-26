@@ -1,4 +1,4 @@
-import { householdBank } from './households.js';
+import { householdBank, joinery } from './households.js';
 import { BLIND, DISTANT_HOME } from './home-glass.js';
 import { paintGardens } from './sill-garden.js';
 import { paintMosane } from './liege/masonry.js';
@@ -493,7 +493,14 @@ const PAINT = {
   },
   house(c, role, v) {
     const F = FAMILIES.house;
-    plaster(c, v === 1 ? [232, 229, 220] : [240, 238, 232], v === 1 ? 2.4 : 0.8);
+    if (region().czech) {
+      // Neutral aggregate keeps the pigment in the vertex tint, even in
+      // the mip chain. Coarser renders darken a little at street level.
+      const tone = [250,239,247,244][v] - (role === 'ground' ? [1,10,4,7][v] : 0);
+      plaster(c, [tone,tone,tone-1], [.42,2.4,.82,1.4][v]);
+      if (role === 'ground') c.A(0,0,CW,CH,c.grad(c.g,0,CH,[
+        css(50,49,47,.055),css(50,49,47,0),css(50,49,47,.11)]));
+    } else plaster(c, v === 1 ? [232, 229, 220] : [240, 238, 232], v === 1 ? 2.4 : 0.8);
     if (role === 'ground')
       plinth(c, v === 2 ? 0.2 : 0.14, v === 1 ? css(124, 92, 74, 0.6) : v === 2 ? css(118, 114, 106, 0.66) : css(128, 126, 122, 0.5));
     for (let b = 0; b < BAYS; b++) {
@@ -729,6 +736,40 @@ function trimCell(g, X, Y) {
   g.fillRect(X, Y + 3 * H, CW, H);
 }
 
+// Two recessed thresholds at the outer edges of the plain cell. Leave
+// its centre pin and the night mask untouched. The full opening is 40 px.
+function houseDoors(g) {
+  for (const base of [96,248]) {
+    const warm=base===96;
+    const box=(x,y,w,h,c)=>{
+      g.fillStyle=c;
+      g.fillRect(CW/2+x,base-y-h,w,h);
+    };
+    const wood=warm?'#835238':'#455a59';
+    box(-25,0,50,55,wood);
+    box(-20,6,40,47,'#181e22');
+    for (const x of [-18,2]) {
+      box(x,7,16,40,wood);
+      box(x+2,10,12,10,warm?'#5c3726':'#2f4244');
+      box(x+2,22,12,23,'#43555e');
+      box(x+2,36,12,9,'#667780');
+      box(x+2,49,12,3,'#9babb0');
+    }
+    box(-2,22,1,7,'#e3cf9f');
+    box(-24,0,48,5,'#ada699');
+    box(-27,45,54,10,'rgba(15,13,11,.46)');
+    box(-28,55,56,4,'#4e504d');
+    box(-28,59,56,1,'#b3b4ac');
+  }
+}
+
+export function houseDoorUV(left,right,height,width,oak) {
+  const y=(oak>>16)>(oak&255) ? 96 : 248;
+  const k=Math.min(40/width,(CW/2-8)/Math.max(left,right));
+  return [(CW/2-left*k)/ATLAS_PX,1-y/ATLAS_PX,
+    (CW/2+right*k)/ATLAS_PX,1-(y-Math.min(88,height*20))/ATLAS_PX];
+}
+
 // ---- the atlas -------------------------------------------------------------
 let _atlas = null;
 const tiny = (r, g, b, a) => {
@@ -747,6 +788,7 @@ export function facadeAtlas() {
   g.fillStyle = '#edebe4'; g.fillRect(0, 0, ATLAS_PX, ATLAS_PX);
   m.fillStyle = '#000'; m.fillRect(0, 0, ATLAS_PX, ATLAS_PX);
   paintGardens(g,m);
+  houseDoors(g);
   trimCell(g, TRIM_CELL[0] * CW, TRIM_CELL[1] * CH);
   for (const cell of CELL_LIST) {
     const X = cell.ci * CW, Y = cell.ri * CH;
@@ -791,6 +833,14 @@ export function litTexture() {
   for (let y = 0; y < LIT_N; y++) for (let x = 0; x < LIT_N; x++) {
     litTexel(x, y, o);
     d.set(o, (y * LIT_N + x) * 4);
+  }
+  // litStart ends at 248, so even a full run ends at 251. Pack the
+  // matching sash and blind into the spare columns without a new sampler.
+  const {spec} = householdBank();
+  for (let i=BAYS; i<spec.length; i++) {
+    const run = Math.floor(i/BAYS), sash = joinery[Math.floor((run-1)/24)].sash;
+    const offset = ((run+1)*LIT_N-BAYS+i%BAYS)*4;
+    d.set([sash>>16, (sash>>8)&255, sash&255, spec[i].value],offset);
   }
   const t = new THREE.DataTexture(d, LIT_N, LIT_N, THREE.RGBAFormat);
   t.colorSpace = THREE.SRGBColorSpace;

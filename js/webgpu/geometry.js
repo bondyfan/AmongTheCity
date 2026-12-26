@@ -14,13 +14,13 @@ export const vertexLayout = {
   ],
 };
 
-export function packVertices(a) {
+export function packVertices(a, target, first=0, end=a.position.count) {
   const { position:p, normal:n, color:c=a.tint, uv, surf, skinIndex:j, skinWeight:w, cfx, cpbr, duv, up01 } = a;
   const finish = surf ?? a.aSurvey ?? a.surface ?? a.finish ?? a.tex;
-  const floats = new Float32Array(p.count * 12);
-  const bytes = new Uint8ClampedArray(floats.buffer);
-  const signed = new Int8Array(floats.buffer);
-  for (let i=0, k=0, b=0; i<p.count; i++, k+=12, b+=48) {
+  const floats = target?.floats ?? new Float32Array(p.count * 12);
+  const bytes = target?.bytes ?? new Uint8ClampedArray(floats.buffer);
+  const signed = target?.signed ?? new Int8Array(floats.buffer);
+  for (let i=first, k=first*12, b=first*48; i<end; i++, k+=12, b+=48) {
     floats[k] = p.getX(i);
     floats[k+1] = p.getY(i);
     floats[k+2] = p.getZ(i);
@@ -109,6 +109,28 @@ const fields = ['position','normal','color','tint','uv','surf','aSurvey','surfac
   'sigLens','sigOn','sigGlow'];
 const version = a => (a?.data ?? a)?.version;
 
+// Four new tyre strips change 16 vertices out of 9600. The upload cursor
+// belongs to this device, independent of WebGL's consumed update ranges.
+function tyreVertices(device,entry,a,ring) {
+  const capacity=a.position.count;
+  if (!entry.stream) {
+    const floats=new Float32Array(capacity*12);
+    entry.stream={written:0,floats,bytes:new Uint8ClampedArray(floats.buffer),signed:new Int8Array(floats.buffer)};
+  }
+  const stream=entry.stream;
+  const first=stream.written%capacity;
+  const end=first+ring.written-stream.written;
+  if (entry.vertices && stream.revision===ring.revision && end>first && end<=capacity) {
+    packVertices(a,stream,first,end);
+    device.queue.writeBuffer(entry.vertices,first*48,stream.floats,first*12,(end-first)*12);
+  } else {
+    const data=packVertices(a,stream,0,Math.min(capacity,ring.written));
+    entry.vertices=upload(device,entry.vertices,data,GPUBufferUsage.VERTEX);
+  }
+  stream.written=ring.written;
+  stream.revision=ring.revision;
+}
+
 export function geometryBuffers(device, entry, geometry) {
   const a = geometry.attributes, index = geometry.index;
   let changed = !entry.vertices;
@@ -121,7 +143,9 @@ export function geometryBuffers(device, entry, geometry) {
     entry.attributes[i] = attr;
     entry.versions[i] = version(attr);
   }
-  if (changed) {
+  if (changed && geometry.userData?.tyreRing) {
+    tyreVertices(device,entry,a,geometry.userData.tyreRing);
+  } else if (changed) {
     entry.vertices = upload(device, entry.vertices, packVertices(a), GPUBufferUsage.VERTEX);
   }
   if (index && (index !== entry.index || index.version !== entry.indexVersion)) {

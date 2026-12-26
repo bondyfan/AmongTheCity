@@ -1,0 +1,140 @@
+import { el, makePanel } from '../../panel.js';
+import { Vector3 } from 'three';
+import { MOBILE } from '../../mobile.js';
+import { chooseRace } from '../../race/panels.js';
+import { choices, destinations, metres } from './choices.js';
+import { departure } from './departure.js';
+import { stationMeet } from './meet.js';
+import './next.css';
+
+function button(name, action, cls='atc-btn') {
+  const b = el('button',cls,name);
+  b.type = 'button';
+  b.addEventListener('click',action);
+  return b;
+}
+
+export function mount(ctx) {
+  const meet = stationMeet(ctx), walk = departure(ctx);
+  const plan = choices(ctx,()=>meet.host?.group.position);
+  const point = new Vector3();
+  const tag = el('div','wn-organizer','Pořadatel');
+  tag.hidden = true;
+  const strip = el('div','wn-strip panel');
+  const summary = el('span','wn-summary');
+  const title = el('strong'), detail = el('small');
+  const main = button('',open), dismiss = button('',decline,'atc-btn ghost');
+  summary.append(title,detail);
+  strip.append(summary,main,dismiss);
+  strip.hidden = true;
+  document.body.append(strip,tag);
+  let mode, panel, picker, disposed = false;
+
+  function decline() {
+    if (!ctx.active || disposed) return;
+    if (mode === 'city') plan.dismiss();
+    else plan.pass();
+    strip.hidden = true;
+  }
+  function open() {
+    if (!ctx.active || disposed || strip.hidden) return;
+    if (mode === 'city') city();
+    else if (mode === 'retry') plan.retry();
+    else if (mode === 'meet' && plan.nearby()) race();
+  }
+  function dialog(heading) {
+    panel ??= makePanel({narrow:true});
+    panel.card.classList.add('wn-card');
+    panel.setTitle(heading);
+    panel.body.replaceChildren();
+    panel.card.setAttribute('aria-label',heading);
+    strip.hidden = true;
+    panel.open();
+    return panel.body;
+  }
+  function race() {
+    strip.hidden = tag.hidden = true;
+    picker = chooseRace(null,plan.start);
+  }
+  function city() {
+    const map = ctx.worldMap;
+    if (!map?.setWaypoint) return;
+    plan.dismiss();
+    const body = dialog('Kam v Pardubicích?');
+    body.append(el('p','atc-pn-note','Vyber si cíl pro navigaci, nebo prostě vyraz.'));
+    for (const [label,caption,target] of destinations(ctx)) {
+      const b = button('',()=>{
+        map.setWaypoint(target.x,target.z);
+        panel.close();
+      },'wn-place');
+      const copy = el('span');
+      copy.append(el('strong','',label),el('small','',caption));
+      const m = metres(ctx.player.pos,target);
+      const distance = m < 1000 ? Math.round(m)+' m' : (m/1000).toFixed(1).replace('.',',')+' km';
+      b.append(copy,el('span','',distance+' ↗'));
+      body.append(b);
+    }
+    body.append(button('Pokračovat po svém',()=>panel.close(),'atc-btn ghost'));
+    body.querySelector('button').focus();
+  }
+  function present(kind) {
+    if (strip.hidden !== !kind) strip.hidden = !kind;
+    if (!kind) { mode = null; return; }
+    const life = kind === 'city';
+    const near = kind === 'meet';
+    const retry = kind === 'retry';
+    const use = near && !MOBILE && plan.use() && !document.querySelector('.kb-banner:not(.kb-missed)');
+    if (mode !== kind) {
+      mode = kind;
+      strip.classList.toggle('wn-meet',near);
+      title.textContent = life ? 'Pardubice' : retry ? 'Kuba · odvoz' : 'Na Dubinu!';
+      main.textContent = life ? 'Tipy na cestu' : retry ? 'Zkusit znovu' : 'Oslovit';
+      dismiss.hidden = near;
+      dismiss.textContent = life ? 'Zavřít' : 'Později';
+    }
+    const text = life ? 'Kam dál?' : retry ? 'U Paláce · 850 Kč' : use ? 'Pořadatel · E' : 'Pořadatel';
+    const hint = ctx.input.locked && !use ? ' · Esc pro myš' : '';
+    if (detail.textContent !== text+hint) detail.textContent = text+hint;
+  }
+  return {
+    update(dt) {
+      if (disposed) return;
+      walk.update(dt);
+      meet.update(dt,plan.distance());
+      if (picker?.isOpen && !plan.nearby()) picker.close();
+      if (!picker?.isOpen) picker = null;
+      present(plan.update(dt));
+    },
+    afterCamera() {
+      const host = meet.host;
+      let visible = false;
+      if (host && ctx.active && !ctx.worldMap?.open && plan.distance()<52) {
+        point.copy(host.group.position);
+        point.y += host.headTop+.38;
+        ctx.camera.updateMatrixWorld();
+        point.project(ctx.camera);
+        if (Math.abs(point.z)<1 && Math.abs(point.x)<.96 && Math.abs(point.y)<.96) {
+          visible = true;
+          tag.style.transform = 'translate('+Math.round((1+point.x)*innerWidth/2)+'px,'+
+            Math.round((1-point.y)*innerHeight/2)+'px) translate(-50%,-100%)';
+        }
+      }
+      if (tag.hidden === visible) tag.hidden = !visible;
+    },
+    use() {
+      if (disposed || picker?.isOpen || panel?.isOpen || !plan.use()) return false;
+      race();
+      return true;
+    },
+    dispose() {
+      disposed = true;
+      picker?.close();
+      panel?.close();
+      panel?.root.remove();
+      strip.remove();
+      tag.remove();
+      walk.dispose();
+      meet.dispose();
+    },
+  };
+}

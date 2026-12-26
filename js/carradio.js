@@ -48,7 +48,17 @@ export class CarRadio {
     this.rideMuted = false;
   }
 
-  get station() { return STATIONS[this.index]; }
+  get station() { return this.local ?? STATIONS[this.index]; }
+
+  // A local source occupies the same receiver as a stream. Power, retune
+  // and a different car all release it before a connection can start.
+  playLocal(car,source) {
+    this.stop(true);
+    this.car = car;
+    this.local = source;
+    this.status = 'local';
+    this.setLevel();
+  }
 
   // Only a completed driver entry powers up the receiver. No frame polling
   // can undo a later manual power-off, retune or volume change.
@@ -64,6 +74,7 @@ export class CarRadio {
   }
 
   setLevel() {
+    if (this.local) return this.local.level(this.volume / 100);
     if (this.status === 'live' || this.status === 'silent') this.mix?.level(this.volume / 100 * (this.cranking ? .38 : 1));
   }
 
@@ -118,6 +129,8 @@ export class CarRadio {
   release() {
     clearTimeout(this.timer);
     this.attempt = null;
+    this.local?.stop();
+    this.local = null;
     const media = this.media;
     if (!media) return;
     this.media = null;
@@ -213,6 +226,7 @@ export class CarRadio {
 
   network(offline) {
     this.offline = offline;
+    if (this.local) return;
     if (!this.car || this.status === 'parked' || this.status === 'blocked') return;
     if (offline) {
       this.release();
@@ -222,6 +236,7 @@ export class CarRadio {
 
   visibility(hidden) {
     this.hidden = hidden;
+    if (this.local) return this.local.visibility(hidden);
     if (hidden) this.release();
     else if (this.car && this.status !== 'parked' && this.status !== 'blocked') this.connect();
   }

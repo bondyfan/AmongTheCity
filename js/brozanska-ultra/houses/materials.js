@@ -230,11 +230,11 @@ export function houseMaterials() {
       all.add(glass);
       return glass;
     },
-    finish(plan, hex, shell = false) {
+    finish(plan, hex, shell = false, wear = 1) {
       const mat = new MeshLambertMaterial({ vertexColors:true });
       if (!shell) mat.side = DoubleSide;
       const col = new Color(hex);
-      mat.userData.houseFinish = { shell, lime:col, base:plan.y0, top:plan.top };
+      mat.userData.houseFinish = { shell, lime:col, base:plan.y0, top:plan.top, wear };
       mat.onBeforeCompile = sh => {
         if (shell) {
           const points = new Float32Array(32);

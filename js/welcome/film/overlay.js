@@ -1,0 +1,57 @@
+import { captions, ease, filmEnd } from './cut.js';
+
+export function titles(skip, pause, reduced) {
+  const root = document.createElement('div');
+  root.className = 'welcome-film';
+  root.lang = 'cs';
+  root.innerHTML = `
+    <div class="wf-matte" aria-hidden="true"></div>
+    <div class="wf-title"><small>Vítej v</small>Pardubicích</div>
+    <div class="wf-text" aria-live="polite" aria-atomic="true"></div>
+    <div class="wf-in" aria-hidden="true"></div>
+    <button type="button" aria-keyshortcuts="Escape Space" aria-label="Přeskočit film">
+      <kbd>Esc</kbd> Přeskočit
+      <svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true">
+        <path d="M2 3v10l9-5zm10 0h2v10h-2z"/>
+      </svg>
+    </button>`;
+  const [matte, title, caption, fade, button] = root.children;
+  button.onclick = event => {
+    event.stopPropagation();
+    skip();
+  };
+  const visibility = () => { if (document.hidden) pause(); };
+  document.addEventListener('visibilitychange', visibility);
+  document.body.append(root);
+  function show(t, shot) {
+    if (root.dataset.shot !== shot) root.dataset.shot = shot;
+    if (fade.isConnected) {
+      if (t > .55) fade.remove();
+      else fade.style.opacity = 1 - ease(t, 0, .55);
+    }
+    if (title.isConnected) {
+      if (t > 2.58) title.remove();
+      else {
+        const k = ease(t, .21, .78);
+        title.style.opacity = k * (1 - ease(t, 2.08, 2.55));
+        if (!reduced) title.style.transform = 'translateY(' + 9 * (1 - k) + 'px)';
+      }
+    }
+    const text = captions.find(([from, to]) => from <= t && t < to)?.[2] ?? '';
+    if (caption.textContent !== text) caption.textContent = text;
+    if (t > filmEnd - 1.8) {
+      const k = ease(t, filmEnd - 1.8, filmEnd - .08);
+      matte.style.opacity = 1 - k;
+      if (!reduced) matte.style.borderBlockWidth = (1 - k) * 4.2 + 'vh';
+      button.style.opacity = 1 - ease(t, filmEnd - .7, filmEnd - .1);
+    }
+  }
+  return {
+    show,
+    dispose() {
+      document.removeEventListener('visibilitychange', visibility);
+      button.onclick = null;
+      root.remove();
+    },
+  };
+}

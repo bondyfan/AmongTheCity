@@ -1239,11 +1239,11 @@ export class Ambulance {
   _yield(u) {
     this._beacons(u.car,false);
     u.car.rescue = false;
-    this._clear(u);
+    this._clear(u,true);
   }
 
-  _clear(u) {
-    this.calls.interrupt(u);
+  _clear(u, stolen = false) {
+    this.calls.interrupt(u,stolen);
     u.hospital = u.path = u.search = u.bypass = null;
     u.frontier = u.remaining = u.waitForGraph = u.passAt = 0;
     u.boarding = u.funeral = false;

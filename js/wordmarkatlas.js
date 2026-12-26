@@ -41,6 +41,26 @@ import * as THREE from 'three';
 import { paintOutremeuse } from './liege/lettering.js';
 import { paintCarre } from './liege/carre-art.js';
 import { paintStoreSign } from './stores/signpaint.js';
+import { paintShop } from './stores/shop-art.js';
+
+// Keep light boxes, painted metal and the existing special models on
+// separate pages so merged meshes still receive the right lighting.
+const finish = label => label.startsWith('@paint/[') ? 1 : label.startsWith('@light/[') ? 2 : 0;
+const diffuser = new THREE.Color(0);
+export function shopNight(k) {
+  const t = Math.min(1,Math.max(0,(k-.08)/.42));
+  diffuser.setScalar(t*t*(3-2*t)*(.48-.19*k));
+}
+export function signMaterial(map, label) {
+  const mode = finish(label);
+  if (!mode) return new THREE.MeshBasicMaterial({ map, toneMapped:false });
+  const m = new THREE.MeshLambertMaterial({ map });
+  if (mode===2) {
+    m.emissive = diffuser;
+    m.emissiveMap = map.sharedAtlas ?? map;
+  }
+  return m;
+}
 
 const PW = 2048, PH = 1024, SW = 512, SH = 128, COLS = PW / SW, SLOTS = COLS * (PH / SH);
 const PAD = 8;            // texels of background round the label inside its slot
@@ -64,6 +84,7 @@ const css = (hex) => '#' + hex.toString(16).padStart(6, '0');
  * is fine: the quad stretches the slot back to the panel's own aspect).
  */
 export function paintMark(g, brand, label, ox = 0, oy = 0, w = 1024, h = 256) {
+  if (finish(label)) return paintShop(g,label,ox,oy,w,h);
   if (label.startsWith('@carre/')) return paintCarre(g,label,ox,oy,w,h);
   // a chain store's own sign ('@lidl/sq', js/stores/signs.js) is drawn, not typeset
   if (label.startsWith('@lg/') && paintOutremeuse(g,label,ox,oy,w,h)) return;
@@ -96,7 +117,7 @@ const pages = [];
 let scratch = null, scratchG = null, scratchTex = null;
 const _at = new THREE.Vector2();
 
-function newPage() {
+function newPage(label,mode) {
   const cv = globalThis.document?.createElement?.('canvas');
   if (!cv) return null;
   cv.width = PW; cv.height = PH;
@@ -105,17 +126,18 @@ function newPage() {
   const tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;                  // fascias are read at grazing angles
-  const mat = new THREE.MeshBasicMaterial({ map: tex, toneMapped: false });
+  const mat = signMaterial(tex,label);
   mat.name = 'wordmarks';
   const free = [];
   for (let i = SLOTS - 1; i >= 0; i--) free.push(i);
-  const p = { cv, g, tex, mat, free };
+  const p = { cv, g, tex, mat, free, mode };
   pages.push(p);
   return p;
 }
 
 function upload(page, sx, sy) {
-  if (!renderer?.copyTextureToTexture) { page.tex.needsUpdate = true; return; }
+  // WebGPU observes the page version and uploads once after all slot edits.
+  if (page.mode || !renderer?.copyTextureToTexture) { page.tex.needsUpdate = true; return; }
   if (!scratchTex) scratchTex = new THREE.Texture(scratch);
   // flipY: canvas row sy is texture row PH - sy - SH counted from the bottom
   _at.set(sx, PH - sy - SH);
@@ -128,8 +150,9 @@ function upload(page, sx, sy) {
  * is full: the caller then falls back on a canvas of the label's own.
  */
 export function atlasMark(brand, label) {
-  let page = pages.find((p) => p.free.length);
-  if (!page && pages.length < MAX_PAGES) page = newPage();
+  const mode = finish(label);
+  let page = pages.find((p) => p.mode===mode && p.free.length);
+  if (!page && pages.length < MAX_PAGES) page = newPage(label,mode);
   if (!page) return null;
   if (!scratch) {
     scratch = globalThis.document.createElement('canvas');
@@ -151,7 +174,8 @@ export function atlasMark(brand, label) {
   const v0 = 1 - (sy + SH - PAD) / PH, rv = (SH - 2 * PAD) / PH;
   const map = page.tex.clone();         // same image, windowed: a fallback only
   map.offset.set(u0, v0); map.repeat.set(ru, rv);
-  const m = new THREE.MeshBasicMaterial({ map, toneMapped: false });
+  if (mode) map.sharedAtlas = page.tex;
+  const m = signMaterial(map,label);
   m.userData.mark = { page, slot, u0, v0, ru, rv };
   return m;
 }
@@ -219,7 +243,9 @@ export function mergeMarks(root) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    if (page.mode) g.computeVertexNormals();
     const mesh = new THREE.Mesh(g, page.mat);
+    mesh.receiveShadow = !!page.mode;
     mesh.name = 'wordmarks';
     mesh.userData.marks = marks;
     parent.add(mesh);

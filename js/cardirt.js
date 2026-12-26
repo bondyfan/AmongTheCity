@@ -19,13 +19,15 @@
 import * as THREE from 'three';
 
 /** needs carHash() (js/carbodymat.js CITY_GLSL) declared before it */
-export const DIRT_GLSL = /* glsl */`
+export const DIRT_NOISE = /* glsl */`
   float carVn(vec2 p) {
     vec2 i = floor(p), f = fract(p);
     f = f * f * (3.0 - 2.0 * f);
     float n = i.x + i.y * 57.0;
     return mix(mix(carHash(n), carHash(n + 1.0), f.x), mix(carHash(n + 57.0), carHash(n + 58.0), f.x), f.y);
-  }
+  }`;
+export const DIRT_GLSL = /* glsl */`
+  ${DIRT_NOISE}
   // how much road is on this point of the body, 0..1. p is in the car's frame
   // (metres, y up from the road, +z the tail), up the body normal's y.
   float carDirt(vec3 p, float up, float amt, float seed) {
@@ -52,7 +54,7 @@ export const DIRT_GLSL = /* glsl */`
  */
 export const dirtFrag = (LOOK) => /* glsl */`
   float cDirt = 0.0;
-  float spray = clamp(${LOOK}.z + .26 * uWeather.x + .14 * uWeather.y, 0., 1.);
+  float spray = clamp(${LOOK}.z + .26 * uWeather.x, 0., 1.);
   if (spray > .001) {
     cDirt = carDirt(vObj, vUp, spray, ${LOOK}.w)
       * (1.0 - 0.5 * clamp(vFx.y + vFx.z, 0.0, 1.0)) * mix(1.0, 0.5, step(2.0, vPbr.z));

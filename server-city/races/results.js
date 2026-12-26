@@ -1,6 +1,9 @@
 import { LIMIT, validId, validName, validTrace } from './course.js';
 
 const DAY = 86400000;
+// Both modes use the same start ticket. Allow preparation, the longest
+// countdown (including network margin), and the previous upload allowance.
+export const TICKET_TTL = LIMIT + 90000 + 36000 + 60000;
 export const RETENTION = 30 * DAY;
 export function setup(sql) {
   sql.exec(`CREATE TABLE IF NOT EXISTS starts (ticket TEXT PRIMARY KEY, rider TEXT NOT NULL, started INTEGER NOT NULL);
@@ -13,7 +16,7 @@ export function setup(sql) {
 }
 
 export function prune(sql, now) {
-  sql.exec('DELETE FROM starts WHERE started < ?', now - LIMIT - 60000);
+  sql.exec('DELETE FROM starts WHERE started < ?', now - TICKET_TTL);
   sql.exec('DELETE FROM runs WHERE created < ?', now - RETENTION);
 }
 
@@ -50,7 +53,7 @@ export function results(sql, action, input, now) {
       if (!saved || saved.name!==name || saved.trace!==encoded) return {error:409};
       runId = saved.id;
     } else {
-      if (now - start.started < ms || now - start.started > LIMIT + 60000) return {error:409};
+      if (now - start.started < ms || now - start.started > TICKET_TTL) return {error:409};
       runId = crypto.randomUUID();
       sql.exec('DELETE FROM starts WHERE ticket=?',ticket);
       sql.exec('INSERT INTO runs VALUES(?,?,?,?,?,?,?)',runId,ticket,rider,name,ms,now,encoded);
@@ -61,5 +64,8 @@ export function results(sql, action, input, now) {
     ORDER BY ms,created,id LIMIT 20`,cutoff,cutoff).toArray();
   const best = first('SELECT id,name,ms FROM runs WHERE rider=? AND created>=? ORDER BY ms,created,id LIMIT 1',rider,cutoff);
   if (best) best.rank = 1 + first('SELECT count(DISTINCT rider) AS n FROM runs WHERE created>=? AND ms<?',cutoff,best.ms).n;
-  return {top,best:best || null,runId};
+  // Only accepted finishes enter runs. Use the same sliding window even
+  // between cleanup alarms, independently of the size of the podium.
+  const finisherCount = first('SELECT COUNT(DISTINCT rider) AS n FROM runs WHERE created>=?',cutoff).n;
+  return {top,best:best || null,runId,finisherCount};
 }

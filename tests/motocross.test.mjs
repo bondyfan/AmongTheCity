@@ -211,7 +211,6 @@ const { SkidMarks } = await import('../js/skidmarks.js');
 const { makeCitizen } = await import('../js/citizen.js');
 const { PlayerBikes } = await import('../js/playerbike.js');
 const { BikeRoom } = await import('../js/bikeroom.js');
-const { START_PLACES } = await import('../js/config.js');
 const { Travel } = await import('../js/first-person/travel.js');
 
 function snowRide(t) {
@@ -332,7 +331,7 @@ function playerAt(x,z) {
   return {p,bikes,world};
 }
 
-test('Czech starts and Provodov offer the YZ, posing both cameras, parking and reclaiming one bike', () => {
+test('Provodov offers the YZ, posing both cameras, parking and reclaiming one bike', () => {
   const {p,bikes}=playerAt(140448.8,96618.1);
   assert.match(bikes.hint(), /Yamaha YZ250F/);
   assert.ok(bikes.use());
@@ -372,12 +371,10 @@ test('Czech starts and Provodov offer the YZ, posing both cameras, parking and r
   assert.ok(bikes.use());
   assert.equal(p.bike.rev,3);
   bikes.leave();
-  for(const start of START_PLACES) {
-    Object.assign(p.pos,{x:start.x,z:start.z});
-    bikes.draw(.4,0);
-    assert.equal(bikes.motos.count,1);
-    assert.ok(bikes.shown.some(o=>o.id==='mx:'+start.id));
-  }
+  Object.assign(p.pos,{x:140357.94,z:96618.1});
+  bikes.draw(.4,0);
+  assert.equal(bikes.motos.count,1);
+  assert.equal(bikes.nearest().id,'mx:provodov-trat');
 });
 
 test('riding switches on the lenses, brakes brighten the tail locally and on the peer, parking turns them off', () => {

@@ -71,7 +71,7 @@ try {
       }
       return start.apply(this,arguments);
     };
-  },{api:process.env.API || 'webgl',preset:process.env.PRESET || 'low'});
+  },{api:'webgpu',preset:process.env.PRESET || 'low'});
   await page.goto(url+'?devmode#dubina',{waitUntil:'domcontentloaded',timeout:85000});
   const go=page.locator('.db-primary:enabled');
   await go.waitFor({timeout:60000});

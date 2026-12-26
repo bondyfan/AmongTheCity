@@ -1,0 +1,131 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createCarCameraHint } from '../js/car-camera-hint.js';
+import { useSaves } from '../js/account-saves.js';
+
+function fixture(t, touch = false) {
+  const game = { mode: 'play', car: { kind: 'octavia' } };
+  const player = { inCar: game.car, seat: 0 };
+  const hud = new Set(), styles = new Set();
+  const disk = new Map([['atc-save-free-welcome', 'original']]);
+  const button = { classList: { add: name => styles.add(name), remove: name => styles.delete(name) } };
+  const doc = {
+    body: { classList: { contains: name => doc[name] } },
+    getElementById: id => id === 'hud' ? { append: el => hud.add(el) } : doc.loading,
+    querySelector: q => q.startsWith('.db-count') ? doc.cue : button,
+    createElement: tag => ({
+      tag, setAttribute() {}, append(...children) { this.children = children; }, remove() { hud.delete(this); },
+    }),
+  };
+  const originals = ['document', 'localStorage'].map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+  t.after(() => {
+    useSaves(null);
+    for (const [k,d] of originals) {
+      if (d) Object.defineProperty(globalThis, k, d);
+      else delete globalThis[k];
+    }
+  });
+  Object.defineProperties(globalThis, {
+    document: { configurable: true, value: doc },
+    localStorage: { configurable: true, value: {
+      getItem: k => disk.get(k), setItem: (k,v) => disk.set(k,v),
+    } },
+  });
+  const create = () => createCarCameraHint({ touch, blocked: () => doc.blocked });
+  const hint = create();
+  const frame = () => { hint.update(game, player); return hud.size; };
+  return { game, player, doc, hint, create, frame, hud, disk, styles };
+}
+
+test('only the seated driver, not an approach, a passenger or another machine', t => {
+  const { game, player, frame, hint, disk } = fixture(t);
+  const car = game.car;
+  for (const change of [{ boarding: {} }, { exiting: {} }, { seat: 1 }, { inCar: {} }, { held: 0 }, { ragdoll: true }]) {
+    const previous = { ...player };
+    Object.assign(player, change);
+    assert.equal(hint.canSwitch(game, player), false);
+    assert.equal(frame(), 0);
+    for (const k of Object.keys(change)) player[k] = previous[k];
+  }
+  game.car = null;
+  for (const seat of [null, car, { reheat: 0 }, { rotorSpeed: 0 }]) {
+    player.inCar = seat;
+    assert.equal(frame(), 0);
+    assert.equal(hint.canSwitch(game, player), false);
+  }
+  for (const kind of ['truck','bus','trolleybus','semi']) {
+    game.car = player.inCar = { kind };
+    assert.equal(frame(), 0);
+    hint.switched(game.car);
+  }
+  game.car = player.inCar = car;
+  assert.equal(frame(), 1);
+  assert.equal(disk.size, 1);
+});
+
+test('temporary interruptions, changing vehicles and many frames never acknowledge the hint', t => {
+  const { doc, hint, frame, hud, disk, game, player } = fixture(t);
+  assert.equal(frame(), 1);
+  const [first] = hud;
+  assert.equal(first.children.map(c => c.textContent ?? c).join(''), 'Stiskni C pro přepnutí kamery');
+  for (let i=0; i<5000; i++) frame();
+  assert.deepEqual([...hud], [first]);
+  for (const [k, v] of Object.entries({ blocked:true, 'story-cinema':true, 'db-arriving':true, loading:true, hidden:true,
+    activeElement:{tagName:'INPUT'} })) {
+    doc[k] = v;
+    assert.equal(hint.canSwitch(game, player), false);
+    assert.equal(frame(), 0);
+    doc[k] = null;
+    assert.equal(frame(), 1);
+  }
+  game.car = player.inCar = null;
+  assert.equal(frame(), 0);
+  doc.cue = 'TEĎ!';
+  game.car = player.inCar = { kind:'fabia' };
+  assert.equal(frame(), 0);
+  doc.cue = '';
+  assert.equal(frame(), 1);
+  assert.equal(disk.size, 1);
+});
+
+test('one switch per local profile, across the temporary race career, reload and another car', t => {
+  const { game, player, hint, create, frame, hud, disk } = fixture(t);
+  useSaves({ uid: 'one' });
+  assert.equal(frame(), 1);
+  hint.switched(game.car);
+  assert.equal(hud.size, 0);
+  game.car = player.inCar = { kind: 'fabia' };
+  assert.equal(frame(), 0);
+  game.car = player.inCar = { kind: 'octavia' };
+  create().update(game, player);
+  assert.equal(hud.size, 0);
+  assert.deepEqual([...disk], [['atc-save-free-welcome', 'original'], ['one:atc-car-camera-used', '1']]);
+  useSaves({ uid: 'two' });
+  assert.equal(frame(), 1);
+  useSaves({ uid: 'one' });
+  assert.equal(frame(), 0);
+  useSaves(null);
+  assert.equal(frame(), 1);
+});
+
+test('switch before the next HUD frame, with storage disabled', t => {
+  const { game, hint, frame } = fixture(t);
+  Object.defineProperty(globalThis, 'localStorage', { configurable:true, get() { throw Error('blocked'); } });
+  hint.switched(game.car);
+  assert.equal(frame(), 0);
+});
+
+test('touch highlights the existing camera control and leaves the keyboard prompt out', t => {
+  const { game, hint, frame, doc, styles } = fixture(t, true);
+  assert.equal(frame(), 0);
+  assert.ok(styles.has('car-camera-tip'));
+  doc.blocked = true;
+  frame();
+  assert.equal(styles.size, 0);
+  doc.blocked = false;
+  frame();
+  hint.switched(game.car);
+  assert.equal(styles.size, 0);
+  frame();
+  assert.equal(styles.size, 0);
+});

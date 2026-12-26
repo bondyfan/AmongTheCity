@@ -2,6 +2,7 @@ import { bedSoil } from './forest-bed.js';
 import { streetFinish } from './street-finish.js';
 import { ROAD } from './street-instance.js';
 import { reliefGPU } from '../snow-relief.js';
+import { patchesGPU } from '../soil-patches.js';
 
 // The same scanned granite, per-class normals and footprint field used by
 // surfaces.js. Explicit derivatives keep texture filtering stable across seams.
@@ -95,7 +96,7 @@ fn trackSurface(p:vec2f,uv:vec2f,dx:vec2f,dy:vec2f,base:vec3f) -> Ground {
 
 // The one metre wood mask selects the actual forest floor, including
 // mixed photographic terrain. Crossfade two scales of the game's litter.
-fn forestBed(p:vec3f,w:vec2f,dx:vec2f,dy:vec2f,s:Ground) -> Ground {
+fn forestBed(p:vec3f,w:vec2f,dx:vec2f,dy:vec2f,s:Ground,wood:ptr<function,f32>) -> Ground {
   let dist=length(p);
   if (frame.wood.z==0. || dist>=112. || frame.weather.x>.995) { return s; }
   let scale=select(frame.wood.z,1./f32(textureDimensions(woodMask).x),frame.wood.z<0.);
@@ -121,13 +122,15 @@ fn forestBed(p:vec3f,w:vec2f,dx:vec2f,dy:vec2f,s:Ground) -> Ground {
   var rough=.75+.1*moss;
   ${bedSoil}
   let cover=mask*(1.-smoothstep(74.,112.,dist))*(1.-smoothstep(15.,52.,abs(p.y)));
+  *wood=cover;
   let slope=mix(a.ba-.5,(b.ba-.5)*turn,k)*.96*cover;
   return Ground(mix(s.base,bed*speck*light,cover),s.normal+vec3f(slope.x,0.,slope.y),mix(s.rough,rough,cover));
 }
 ${streetFinish}
+${patchesGPU}
 struct Street { base:vec3f, normal:vec3f, rough:f32, water:f32, gutter:f32 }
 fn street(layer:i32, p:vec3f, dx:vec2f, dy:vec2f, tint:vec3f, n:vec3f, uv:vec2f, ortho:bool, across:f32,
-          item:Item, fw:vec2f) -> Street {
+          item:Item, fw:vec2f, photoTurf:f32) -> Street {
   let d=length(p);
   let horizontal=abs(n.y)>.55;
   let world=p+frame.eye.xyz;
@@ -156,7 +159,12 @@ fn street(layer:i32, p:vec3f, dx:vec2f, dy:vec2f, tint:vec3f, n:vec3f, uv:vec2f,
   let zone=avenueDeck(layer,along,crossRoad,world.y,n.y);
   var rut=0.;
   if (ortho) {
-    base=mix(tint,base*(.85+.28*noise(w*.82)),detail*.84);
+    // Keep a single filtered texture pair. Fade its contrast and relief
+    // at a material change so a coarse planting cell never draws an edge.
+    let contrast=smoothstep(0.,.32,abs(photoTurf-.5));
+    base=mix(tint,base*(.85+.28*noise(w*.82)),detail*.84*contrast);
+    bump*=contrast;
+    rough=mix(.85,rough,contrast);
   } else if ((layer==9 || zone>.001) && frame.shift.w>.001 && d<74.) {
     let a=graniteUV(dx);
     let b=graniteUV(dy);
@@ -227,14 +235,16 @@ fn street(layer:i32, p:vec3f, dx:vec2f, dy:vec2f, tint:vec3f, n:vec3f, uv:vec2f,
     let dry=smoothstep(.41,.78,age*.7+.3*noise(st*2.35));
     base*=mix(vec3f(.75,.83,.86),vec3f(1.53,1.08,.81),dry);
   }
-  if (layer<2) {
+  if (layer<2 || photoTurf>0.) {
     let patchTone=noise(w*.047);
     let clump=noise(w*.68);
     let dry=clamp(.31+1.26*(patchTone-.5)+.89*(clump-.5),0.,1.);
     let root=mix(vec3f(.073,.135,.021),vec3f(.225,.216,.054),dry);
     let value=dot(base,vec3f(.2126,.7152,.0722));
     let lawn=mix(base*.63,root*clamp(.65+value*1.35,.67,1.35),.78)*(.58+.64*clump);
-    base=mix(base,lawn*grassTint(),select(1.,.78,ortho));
+    // Retain the filtered six-metre grass pattern beyond the blade ring.
+    let fleck=select(1.,1.+.96*(pattern.g-.55)*smoothstep(.5,.85,photoTurf),ortho);
+    base=mix(base,lawn*grassTint()*fleck,select(1.,.78*photoTurf,ortho));
   }
   var crossing=0.;
   if (!ortho && item.more.z<0.) {
@@ -252,8 +262,9 @@ fn street(layer:i32, p:vec3f, dx:vec2f, dy:vec2f, tint:vec3f, n:vec3f, uv:vec2f,
     }
   }
   var wetRough=select(.24,.7,layer<3);
+  var wood=0.;
   if (ortho || (layer<3 && item.more.z>=0.)) {
-    let bed=forestBed(p,w,dx,dy,Ground(base,vec3f(bump.x,0.,bump.y),wetRough));
+    let bed=forestBed(p,w,dx,dy,Ground(base,vec3f(bump.x,0.,bump.y),wetRough),&wood);
     base=bed.base; bump=bed.normal.xz; wetRough=bed.rough;
   } else if (track) {
     let bed=trackSurface(w,uv,dx,dy,base);
@@ -265,6 +276,18 @@ fn street(layer:i32, p:vec3f, dx:vec2f, dy:vec2f, tint:vec3f, n:vec3f, uv:vec2f,
   }
   var snow=0.;
   let up=smoothstep(.48,.93,n.y);
+  if (d<43. && up>.2 && zone<.01 && frame.weather.x<.05) {
+    let known=select(layer<=4 && uv.y>-.25,layer==0 && textureDimensions(albedo).x>1u,ortho);
+    let natural=select(select(0.,wood,ortho),1.,known);
+    if (natural>.01) {
+      let shade=select(select(0.,.07,layer>=3),.11,layer==2);
+      let loam=soilPatch(world.xz,w,d,select(shade,.11*wood,ortho),frame.wall.w,frame.weather.x);
+      let amount=loam.a*natural*up;
+      base=mix(base,loam.rgb,amount);
+      rough=mix(rough,.49,amount);
+      wetRough=mix(wetRough,.42,amount);
+    }
+  }
   if (frame.weather.x>.001 && up>0.) {
     let slice=i32(textureNumLayers(paving))-1;
     let turn=mat2x2f(.6,.8,-.8,.6);

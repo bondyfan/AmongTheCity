@@ -33,7 +33,8 @@ const rival=ghost('Bára',108000,89700,2), own=ghost('Petr',113000,113000,-2);
 const submissions=[], errors=[];
 let server,browser,page,release;
 const capture=async name=>{
-  if (out) await page.screenshot({path:out+'/'+(mobile?'touch-':'')+name+'.jpg',quality:90,timeout:12000});
+  if (out && await page.evaluate(()=>window.__atc?.graphicsApi==='webgpu'))
+    await page.screenshot({path:out+'/'+(mobile?'touch-':'')+name+'.jpg',quality:90,timeout:12000});
 };
 try {
   // Expose the session to this test page only. No instrumentation in the game.
@@ -47,10 +48,12 @@ try {
   page=await browser.newPage({viewport:mobile?{width:844,height:390}:{width:1180,height:740},
     hasTouch:mobile,isMobile:mobile,serviceWorkers:'block'});
   page.setDefaultTimeout(25000);
+  await page.routeWebSocket('**/*',()=>{});
   page.on('pageerror',e=>{errors.push(e.message); console.error(e.stack?.slice(0,480));});
   page.on('console',m=>{ if (m.type()==='error' && !m.text().includes('Failed to load resource')) console.log(m.text().slice(0,260)); });
   await page.route('**/*',async route=>{
     const req=route.request(), u=req.url();
+    if (/\/local-assets\/|\/assets\/loading\/|\/radio\/.*\.(mp3|ogg)/.test(u)) return route.abort();
     if (u.startsWith('https://among-the-city-races.digifycz.workers.dev/dubina-v1/')) {
       const payload=req.postDataJSON();
       const action=u.split('/').pop();
@@ -69,12 +72,18 @@ try {
     if (u.includes('/health') || u.includes('/account/')) return route.fulfill({json:{},headers:{'Access-Control-Allow-Origin':'*'}});
     return u.startsWith(url) ? route.continue() : route.abort();
   });
-  await page.addInitScript(()=>localStorage.setItem('atc-settings',JSON.stringify({preset:'low',volume:0})));
+  await page.addInitScript(()=>{
+    for (const key of ['atc-settings','atc-settings-mobile']) {
+      localStorage.setItem(key,JSON.stringify({preset:'low',volume:0,graphicsApi:'webgpu',v:2}));
+    }
+  });
   await page.goto(url+'?devmode&people=off#dubina/'+rival.id,{waitUntil:'domcontentloaded',timeout:85000});
   await page.locator('.db-primary:enabled').waitFor({timeout:60000});
   await page.locator('.db-input').fill('Petr');
+  await page.getByText('Autorádio',{exact:true}).click();
   await page.locator('.db-primary').click();
-  await page.waitForFunction(()=>window.dubinaTest?.().session,null,{timeout:160000});
+  await page.waitForFunction(()=>window.dubinaTest?.().session && window.__atc?.graphicsApi==='webgpu',null,{timeout:160000});
+  console.log('Graphics API',await page.evaluate(()=>__atc.graphicsApi));
   const heights=await page.evaluate(async finish=>{
     const {world,game}=__atc;
     const y=world.surfaceY(finish.x,finish.z).y;
@@ -88,7 +97,11 @@ try {
     return [game.car.y,y];
   },FINISH);
   console.log('Game ready',heights);
-  const started=()=>page.waitForFunction(()=>!dubinaTest().session.locked,null,{timeout:35000});
+  const started=async()=>{
+    const before=Date.now();
+    await page.waitForFunction(()=>!dubinaTest().session.locked,null,{timeout:35000});
+    console.log('Unlocked after',Date.now()-before,'ms');
+  };
   await started();
   await page.waitForFunction(()=>document.querySelectorAll('.db-tag:not([hidden])').length===2);
   await page.waitForTimeout(1200);
@@ -98,6 +111,8 @@ try {
   assert.equal(tags.length,2);
   const [a,b]=tags.map(t=>t[1]);
   assert.ok(a.right<=b.left || b.right<=a.left || a.bottom<=b.top || b.bottom<=a.top);
+  const hint=await page.evaluate(()=>document.querySelector('.car-camera-hint')?.getBoundingClientRect().toJSON());
+  if (hint) for (const tag of [a,b]) assert.ok(tag.top>hint.bottom || tag.right<hint.left || tag.left>hint.right);
   await page.keyboard.press('e');
   await page.getByText('Skrýt mého ducha',{exact:true}).click();
   await page.waitForFunction(()=>dubinaTest().session.mapGhosts.length===1);

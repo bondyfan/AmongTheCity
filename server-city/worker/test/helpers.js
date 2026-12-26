@@ -53,7 +53,7 @@ after(async () => {
 });
 
 // Start one wrangler dev. `persist` reuses a storage directory (restart tests).
-export async function startWorker(vars = {}, { persist = null } = {}) {
+export async function startWorker(vars = {}, { persist = null, config = null } = {}) {
   const port = await freePort();
   const inspector = await freePort();
   const dir = persist || mkdtempSync(join(tmpdir(), 'atc-coop-'));
@@ -61,6 +61,7 @@ export async function startWorker(vars = {}, { persist = null } = {}) {
   const args = ['dev', '--local', '--port', String(port), '--ip', '127.0.0.1',
     '--inspector-port', String(inspector), '--persist-to', dir,
     '--show-interactive-dev-session=false', '--log-level', 'warn'];
+  if (config) args.push('--config', config);
   for (const [k, v] of Object.entries({ TEST_ROOMS: '1', GOOGLE_CLIENT_ID: '', ...vars })) args.push('--var', `${k}:${v}`);
   const child = spawn(WRANGLER, args, {
     cwd: WORKER_DIR,

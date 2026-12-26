@@ -1,26 +1,32 @@
 # Among The City • zvuky zbraní a Anti Strike
 
-Výstřely v `public/assets/sounds/atc_*.mp3` jsou vlastní mixy nahrávek [The Free Firearm Sound Effects Library](https://github.com/PanderMusubi/sound-effects-library-weapons) od Still North Media (Ben Jaszczak, Brian Nelson, Kevin Heras a Matthew Nanney), vydané pod [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Zdrojem je [Prepared SFX Library](https://www.mediafire.com/file/gh6e02cvj8x75fr/Prepared_SFX_Library.zip/file), 96 kHz / 24 bitů. Každý zvuk kombinuje jedinou ránu se zvlášť oříznutým náběhem další nahrávky, basovým impulzem, úpravou výšky, ekvalizací, saturací a zkráceným dozvukem. Hra doplňuje odrazy a vzdálenost v reálném čase.
+Výstřely v `public/assets/sounds/atc_*.mp3` jsou vlastní mixy nahrávek [The Free Firearm Sound Effects Library](https://github.com/PanderMusubi/sound-effects-library-weapons) od Still North Media (Ben Jaszczak, Brian Nelson, Kevin Heras a Matthew Nanney), vydané pod [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Zdrojem je [Prepared SFX Library](https://www.mediafire.com/file/gh6e02cvj8x75fr/Prepared_SFX_Library.zip/file), 96 kHz / 24 bitů.
 
-| Soubor po předponě atc_ | Hlavní záběr | Náběh |
-| --- | --- | --- |
-| p12 | X_39P.wav 1.4 s | A_42P.wav 0.94 s |
-| s30 | G_31P.wav 0.31 s | P_30P.wav 0.96 s |
-| awp | M_21P.wav 1.03 s | W_29P.wav 0.57 s |
-| scout | T_27P.wav 0.95 s | E_25P.wav 0.52 s |
-| ak47 | C_31P.wav 0.35 s | U_14P.wav 3.57 s |
-| m4a1 | D_32P.wav 0.7 s | X_39P.wav 6.44 s |
-| aug | U_14P.wav 6.75 s | G_31P.wav 3.5 s |
-| sg552 | C_28P.wav 0.61 s | T_17P.wav 0.86 s |
-| m3 | N_30P.wav 1.69 s | K_22P.wav 0.84 s |
-| xm1014 | O_21P.wav 0.43 s | H_21P.wav 0.46 s |
-| deserteagle | V_27P.wav 0.8 s | W_29P.wav 5.66 s |
-| glock18 | F_47P.wav 0.33 s | R_35P.wav 0.48 s |
-| fiveseven | A_42P.wav 5.0 s | V_27P.wav 6.21 s |
-| mac10 | P_30P.wav 0.96 s | F_47P.wav 4.4 s |
-| ump45 | G_31P.wav 6.72 s | X_31P.wav 1.08 s |
-| p90 | P_30P.wav 4.38 s | S_14P.wav 0.66 s |
-| g3sg1 | E_25P.wav 4.03 s | M_21P.wav 5.01 s |
-| m249 | D_32P.wav 5.64 s | C_31P.wav 4.41 s |
+## Vlastní výstřely hráče, 26. 12. 2026
 
-Zvuky manipulace a startu rakety používají dosavadní herní banku. Česká hlášení `anti_start`, `anti_plant`, `anti_police` a `anti_terror` vznikla přes ElevenLabs Multilingual v2, hlas Bill. `anti_ticket` a `anti_dream` vznikly přes ElevenLabs Sound Effects v3. Všechny soubory mají lokální přehrávání bez volání API za běhu hry.
+Každá z 18 zbraní má dva stereofonní záběry. R-1 používá původní zvuk motoru a krátký nástup z nové M3. Ve městě i v Anti Strike se při další ráně střídají dva různé záznamy stejné zbraně, například `atc_p12.mp3` a `atc_p12_b.mp3`. Změnu rychlosti přehrávání do ±2,2 % hra přidá až při výstřelu. Pokud je připravený jen jeden záběr, zazní okamžitě. Při chybě obou se použije krátká syntetická náhrada.
+
+Společný mix 17 zbraní vychází přímo ze zdrojových nahrávek. Spojuje ostrý začátek, o něco pozdější druhý mikrofon, společné basy pro oba kanály a přirozené odrazy. Krátký dozvuk vyplňuje mezeru mezi nimi. U rychlých dávek je kratší, u brokovnic a odstřelovacích pušek delší.
+
+Vlastní rána jde přes `js/shot-player.js`. Zvuk i odrazy hráče procházejí před hlavním ovládáním hlasitosti společným omezovačem špiček. Dozvuk ulice nebo místnosti určují okolní překážky a orientace posluchače. Ostatní hráči a policie používají první záběr přes prostorový přehrávač s útlumem, směrem, překážkami a dobou šíření. Jeho vstupní úroveň u nových nahrávek počítá se dvěma kanály.
+
+## Základní pistole P12
+
+P12 má vlastní mix se silnějším začátkem a kratším dozníváním. Obě varianty trvají 580 ms. Vzorem pro charakter výstřelu byl Glock z CS:GO. Všechny vrstvy pocházejí z následujících zdrojů.
+
+- Nahrávky Still North Media `F_47`, `V_27`, `O_17` a `B_16` tvoří ostrý začátek, basy a odraz.
+- Nový původní efekt z ChatGPT Sound dodává střední pásmo rány. [Zdroj ve FLAC](../local-assets/p12/p12-sound.flac) obsahuje dva půlsekundové úseky od 0,100 s a 3,092 s. Slouží pouze k přípravě mixu.
+- Krátké střihy starších herních efektů ElevenLabs `p12_fire.mp3` a `p12_ready.mp3` doplňují úder a kovové cvaknutí. Všechny vrstvy jsou už v obou výsledných MP3.
+
+## Obnovení nahrávek
+
+Přesné názvy souborů, začátky obou střihů v milisekundách a nastavení jednotlivých mixů jsou v [mix-weapon-reports.py](../scripts/mix-weapon-reports.py). Skript potřebuje rozbalenou Prepared SFX Library, Python s NumPy a FFmpeg s libmp3lame. Výstupem je 36 souborů MP3 ve stereu při 48 kHz. Pro srovnání použij prázdnou cílovou složku. Skript existující soubory nepřepisuje. Volba `--only-p12` za cílovou složkou vytvoří pouze obě varianty P12.
+
+```sh
+"$HOME/.local/bin/atc-heavy" --status
+"$HOME/.local/bin/atc-heavy" -- env OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 python3 scripts/mix-weapon-reports.py "/cesta/Prepared SFX Library" "/cesta/vystrely"
+```
+
+## Další zvuky
+
+Zvuky manipulace a startu rakety používají dosavadní herní banku. Česká hlášení `anti_start`, `anti_plant`, `anti_police` a `anti_terror` vznikla přes ElevenLabs Multilingual v2, hlas Bill. `anti_ticket` a `anti_dream` vznikly přes ElevenLabs Sound Effects v3. Všechny soubory mají lokální přehrávání bez volání API za běhu hry. Skripty `scripts/gen-shot-audio.mjs` a `scripts/gen-sounds.mjs` popisují původ starších efektů ElevenLabs.

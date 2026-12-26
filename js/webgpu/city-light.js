@@ -61,7 +61,8 @@ fn carShadow(p:vec3f,dir:vec3f) -> f32 {
     let c=frame.carShades[2*i];
     if (c.w==0.) { break; }
     let off=p-c.xyz;
-    if (abs(off.y)>.48 || dot(off.xz,off.xz)>81.) { continue; }
+    let d2=dot(off.xz,off.xz);
+    if (abs(off.y)>.48 || d2>=81.) { continue; }
     let box=frame.carShades[2*i+1];
     let axes=mat2x2f(box.yx,vec2f(-box.x,box.y));
     let local=axes*off.xz;
@@ -72,7 +73,17 @@ fn carShadow(p:vec3f,dir:vec3f) -> f32 {
     let hit=1.-smoothstep(-edge,edge,max(at.x,at.y));
     let roof=abs(local+min(.95,1.66*t)*vec)-box.zw*vec2f(.89,.67);
     let far=1.-smoothstep(-edge*1.6,edge*1.6,max(roof.x,roof.y));
-    visibility=min(visibility,1.-max(hit*.84,far*.69)*(1.-smoothstep(324.,576.,dot(c.xyz,c.xyz))));
+    // A long bus can contain its own beam origin. Clamping the ray to
+    // the emitter would shade the entire road out to the 9 m cull edge.
+    // Retain the underbody shadow and all intervening vehicles.
+    let source=abs(local+vec)-box.zw;
+    let inside=(1.-smoothstep(-.08,.18,max(source.x,source.y)))
+      *(1.-smoothstep(.85*c.w,c.w,dir.y+off.y));
+    let body=abs(local)-box.zw;
+    let outside=smoothstep(-.14,.36,max(body.x,body.y));
+    let fade=(1.-smoothstep(49.,81.,d2))*(1.-smoothstep(.32,.48,abs(off.y)));
+    let shade=max(hit*.84,far*.69)*(1.-inside*outside)*fade;
+    visibility=min(visibility,1.-shade*(1.-smoothstep(324.,576.,dot(c.xyz,c.xyz))));
   }
   return mix(visibility,1.,smoothstep(484.,784.,dot(p,p)));
 }

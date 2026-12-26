@@ -12,6 +12,7 @@ import { PUDDLES, hasPuddles } from './puddles.js';
 import { lampCoverage, LAMP_GROUND_ALPHA } from './lamp-receiver.js';
 import { GRASS_GROUND } from './grass-colour.js';
 import { weatherGround } from './weather-material.js';
+import { patchesGL, soilUniform } from './soil-patches.js';
 import { snowUniforms } from './snow-fields.js';
 import { looseSnowGL } from './snow-relief.js';
 import { windDeposits } from './snow-drift.js';
@@ -415,6 +416,7 @@ export function surfaceMaterial() {
     shader.uniforms.uLampCoverage = lampCoverage;
     shader.uniforms.uDropRate = { get value() { return climate.rain; } };
     shader.uniforms.uSnowNight = { get value() { return 1 - avenueSun.day; } };
+    shader.uniforms.uSoilWet = soilUniform;
     Object.assign(shader.uniforms,woodlandUniforms);
     streetScans(shader);
     Object.assign(shader.uniforms,trackUniforms,townUniforms);
@@ -470,6 +472,7 @@ export function surfaceMaterial() {
         ${PUDDLES}
         ${SNOW_GLSL}
         ${WOOD_GLSL}
+        ${patchesGL}
         ${brookGravel}
         ${TRACK_MATERIAL}
         ${TRACK_WEATHER}
@@ -737,6 +740,13 @@ export function surfaceMaterial() {
             }
             diffuseColor.rgb=mix(soil,moss,grass)*(.19+.59*fleck+.27*peat+chips*.61);
             atcBump*=.64;
+          }
+          if (materialId<=4. && stoneK<.01 && vUv.y>-.25 && atcBump>0. && uGroundDetail>.5) {
+            vec2 site=(cameraPosition-vViewPosition*mat3(viewMatrix)).xz;
+            float shade=materialId==2. ? .11 : (materialId>=3. ? .07 : 0.);
+            vec4 loam=soilPatch(site,vWorldXZ,length(vViewPosition),shade,uSoilWet,uWeather.x);
+            diffuseColor.rgb=mix(diffuseColor.rgb,loam.rgb,loam.a);
+            atcSmooth+=.42*loam.a;
           }
           if (uWeather.x + uWeather.y > .001) {
             float up = inverseTransformDirection(normalize(vNormal), viewMatrix).y;

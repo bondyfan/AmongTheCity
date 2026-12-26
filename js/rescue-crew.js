@@ -5,12 +5,16 @@ import { PLAYER_SCALE } from './config.js';
 import { laneSide } from './regions.js';
 import { setDoor, setDriver } from './cardoor.js';
 import { cargoDoors, makeLitter } from './rescue-kit.js';
+import { emergencyCare } from './rescue-care.js';
+import { carePose, palms } from './rescue-pose.js';
+import { warmRescue, stopVoice } from './rescue-voices.js';
 
 const clamp = t => Math.max(0, Math.min(1,t));
 const ease = t => clamp(t)**2 * (3 - 2*clamp(t));
 const mix = (a,b,t) => a+(b-a)*t;
 const delta = (a,b) => Math.atan2(Math.sin(b-a), Math.cos(b-a));
 const distance = (a,b) => Math.hypot(a.x-b.x,a.z-b.z);
+const needsCPR = u => !u.playerAid && (u.job.p.dead || (u.job.cpr?.revived && !u.job.cpr.done));
 
 function offset(p, side, back) {
   const c = Math.cos(p.heading), s = Math.sin(p.heading);
@@ -66,6 +70,7 @@ export class RescueCrew {
     this.p.cit?.setLod?.('near');
     this.van = u.car;
     this.funeral = u.funeral;
+    if (!u.playerAid && !u.funeral && this.p.dead) warmRescue();
     this.ground = (x,z) => service.peds.groundAt(x,z);
     this.doors = cargoDoors(this.van, u.funeral);
     this.doors.set(0);
@@ -86,6 +91,11 @@ export class RescueCrew {
   }
 
   go(phase, message) {
+    if (this.phase==='aid') {
+      stopVoice(this);
+      if (this.examCPR) palms(this.actors[0],0);
+      if (this.actors[1].phone) this.actors[1].phone.visible = false;
+    }
     this.phase = phase;
     for (const actor of this.actors) actor.route = null;
     this.time = 0;
@@ -207,30 +217,41 @@ export class RescueCrew {
         if (this.cab(dt,false)) this.go(this.funeral ? 'fetch' : 'approach');
         break;
       case 'approach': {
-        const first = this.approach(a,offset(p,-.64,.24),dt,3.3,p.heading-Math.PI/2);
-        const second = this.approach(b,offset(p,.71,.12),dt,3.15,p.heading+Math.PI/2);
-        if (first && second && p.state !== 'rag') this.go('examine','Záchranáři vyšetřují zraněného');
+        const cpr = needsCPR(this.u);
+        if (cpr && Number.isFinite(p.lyingHeading)) p.heading = p.lyingHeading;
+        const first = this.approach(a,offset(p,cpr ? -.48 : -.64,cpr ? .32 : .24),dt,3.3,p.heading-Math.PI/2);
+        const second = this.approach(b,offset(p,cpr ? .51 : .71,cpr ? .7 : .12),dt,3.15,p.heading+Math.PI/2);
+        if (first && second && p.state !== 'rag' && !(cpr && p.state==='ko')) {
+          this.examCPR = cpr;
+          if (cpr) warmRescue();
+          this.go('examine','Záchranáři vyšetřují zraněného');
+        }
         break;
       }
       case 'examine':
       case 'aid': {
         if (p.state === 'rag' || distance(a,p)>1.45) { this.go('approach'); break; }
         const helping = this.phase==='aid';
+        const cpr = needsCPR(this.u);
+        if (cpr && !this.examCPR) { this.go('approach'); break; }
         // Finish turning before leaning over the patient.
         for (const actor of this.actors) {
-          const aim = Math.atan2(actor.x-p.x,actor.z-p.z);
+          const aim = cpr ? p.heading+(actor===a ? -1 : 1)*Math.PI/2
+            : Math.atan2(actor.x-p.x,actor.z-p.z);
           actor.heading += delta(actor.heading,aim)*Math.min(1,dt*9);
           actor.body.group.rotation.y = actor.heading;
         }
-        attend(a,helping ? 1 : ease(t*1.8),helping ? .5-.5*Math.cos(t*10.4) : .15);
-        attend(b,helping ? 1 : ease((t-.3)*2),.12*Math.sin(t*3));
+        if (cpr) {
+          if (helping) emergencyCare(this,dt);
+          else carePose(this,null,0,29);
+        } else {
+          attend(a,helping ? 1 : ease(t*1.8),helping ? .5-.5*Math.cos(t*10.4) : .15);
+          attend(b,helping ? 1 : ease((t-.3)*2),.12*Math.sin(t*3));
+        }
         if (!helping && t>2.6) this.go('aid','Záchranáři poskytují první pomoc');
-        if (helping && t>5.4) {
+        if (!cpr && helping && t>5.4) {
           if (this.u.playerAid) return true;
-          if (p.dead) {
-            this.u.job.confirmed = true;
-            this.go('return','Úmrtí potvrzeno. Přijede pohřební služba.');
-          } else this.go('fetch','Pacient stabilizován. Připravují nosítka.');
+          this.go('fetch','Pacient stabilizován. Připravují nosítka.');
         }
         break;
       }
@@ -335,6 +356,7 @@ export class RescueCrew {
   }
 
   dispose() {
+    stopVoice(this);
     this.p.cit?.setLod?.(null);
     this.bed.removeFromParent();
     this.doors.remove();

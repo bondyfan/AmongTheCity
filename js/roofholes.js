@@ -251,7 +251,7 @@ export function capPlan(outer, holes, tag, tri, tol, vary = false, holeTol = tol
   // searched (DEPTHS) rather than scaled from the area; a mansard or an attic
   // gives up only a little plan for a lot of height, as in roofCap
   let want = tag?.rise ?? 0;
-  if (tag?.attic) want = Math.max(want, 2.9 * tag.attic);
+  if (tag?.attic && !(tag.pragueCap && want)) want = Math.max(want, 2.9 * tag.attic);
   let dMax = tag?.steep || tag?.attic ? Math.max(1.1, (want || 3.4) * 0.5) : 7;
   let inner = null, grown = null, d = 0, ko = null, kh = null;
   // per-edge factors: the gap in front of each wall first, and where that

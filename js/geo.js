@@ -4,6 +4,7 @@ import { carParcel, openDriveway } from './stores/showgates.js';
 import { makeSite } from './stores/site.js';
 import { chainById, storeChain } from './stores/chains.js';
 import { markShowroom, markSalesPoint } from './stores/showplaces.js';
+import { stampShopTenants } from './stores/shop-tenants.js';
 import { clubFootprint } from './clubs/plan.js';
 import { replacesHotel } from './brezuvky/site.js';
 import { noteMiniRing, miniRingGrade } from './mini-roundabout.js';
@@ -2896,6 +2897,7 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   yield* stampPartyWallsSteps(buildings);
   yield* surveySquares(data);
   yield* stampDistricts(buildings, data.roads);
+  if (region().czech) yield* stampShopTenants(buildings,data.venues);
   yield;
   // trees are bare [x,z] pairs — wrap so they can carry _home/_id like the rest
   const trees = (data.trees ?? []).map(t => ({ p: [t], _id: ++next }));

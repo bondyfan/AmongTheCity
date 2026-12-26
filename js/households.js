@@ -38,6 +38,16 @@ export function sectionOf(ring, edge, cols, run, entries) {
 
 export const paintIndex = (seed,section) => ((seed>>>0) + section * 2) % 5;
 
+// Matching joinery for one house. The run's group of 24 also identifies
+// the finish at a distance, independently of the four plaster atlas cells.
+export const joinery = [
+  {sash:0x75462c, oak:0x69391e, metal:0x454947, sill:0xc9beab, shutter:0x875338},
+  {sash:0x43594e, oak:0x365043, metal:0x434842, sill:0xe1d6c1, shutter:0x526d61},
+  {sash:0xdacea9, oak:0x714431, metal:0x5b5950, sill:0xb8b3a5},
+  {sash:0x394147, oak:0x3e4547, metal:0x30383c, sill:0x858e91},
+  {sash:0xe2e1d7, oak:0x476166, metal:0x595c5c, sill:0xb4bbb9},
+];
+
 export function homeRun(seed,edge,storey,run,section) {
   if (!seed) return 0;
   const m=seed ^ Math.imul(edge+1, 0x27d4eb2d) ^ Math.imul(storey+1,0x45d9f3b)
@@ -54,10 +64,10 @@ export function codeFor(plan,edge,storey,bay,cols) {
 
 // Store a signed row in the unused precision within a nearest-sampled texel.
 // The 16-bit codec round trip is exact. Old centres (127/128) remain neutral.
-// Negative selects the loggia mask on the designated edges.
-export function withRun(lv,code,balconies) {
+// Negative selects loggias on slabs or domestic joinery on house cells.
+export function withRun(lv,code,dressed) {
   if (!code) return lv;
-  return (Math.floor(lv*256)*256 + 128 + (balconies ? -1 : 1)*(code+4))/65535;
+  return (Math.floor(lv*256)*256 + 128 + (dressed ? -1 : 1)*(code+4))/65535;
 }
 
 const enamel = [0x9db5b8,0xd1c2a8,0xbbc5af,0xa7b5c6,0xc69d88];

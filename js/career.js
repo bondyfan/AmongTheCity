@@ -40,7 +40,9 @@ import * as wanted from './wanted.js';
 import { PRICE, kc } from './prices.js';
 import { automaticTod, setSoloTime } from './worldclock.js';
 import { soloKey, soloStore } from './account-saves.js';
-import { browserStore, blank, FREE_SAVE_KEY, SAVE_KEY, makeStore } from './savegame.js';
+import { browserStore, blank, FREE_SAVE_KEY, SAVE_KEY, makeStore, welcomeState } from './savegame.js';
+import { welcomeStore, welcomeKey, hasWelcomeRace } from './welcome/return.js';
+import { STATION_HOST } from './welcome/station-meet.js';
 import { isPoint, notice, PART_ONE_END } from './autosave.js';
 import { loadMyLook, saveMyLook, lookCodeFor, selectLookSlot, validLook } from './characters/appearance.js';
 import { Progress } from './progress.js';
@@ -85,6 +87,10 @@ export function restoreBuildings(world) {
   if (houses) restoreHouses(houses, state.buildings, regionId());
 }
 let freeroam = false;
+let welcomeOwner = null;
+export const welcome = () => welcomeOwner && regionId() === 'cz' ? state.welcome : null;
+export const welcomeBag = () => welcomeOwner && welcomeOwner + '-bag';
+export const welcomeReady = () => applied && !pendingStand;
 export const isFreePlay = () => freeroam;
 let progress = null, onb = null, introBeacon = null, introPin = null, garage = null;
 let statsPanel = null, foodPanel = null, carPanel = null;
@@ -114,15 +120,23 @@ export function choose(choice) {
   online = !solo && choice.uid ? { uid: choice.uid, world: choice.world, version: choice.version } : null;
   startPick = typeof choice?.start === 'string' ? choice.start : null;
   freeroam = solo && !!choice?.freeroam;
+  welcomeOwner = freeroam && !choice.race && choice.welcome === true && choice.realistic === true
+    && (regionId() === 'cz' || arrival()?.carry?.live?.choice?.welcome) ? welcomeKey() : null;
+  if (welcomeOwner) startPick = null; // a continuation may be far from Pardubice
   setPlayRules(choice);
   if (relaxed) wanted.clear();
   // Keep the paid and free economies separate, including across accounts.
   // Race attempts are disposable, even for signed-in drivers with a cloud save.
   store = choice?.race ? makeStore({ getItem:()=>null, setItem(){}, removeItem(){} })
     : online ? browserStore(regionKey(multiplayerKey()))
+    : welcomeOwner ? (regionId() === 'cz' ? welcomeStore() : browserStore(welcomeOwner + '-' + regionId()))
     : soloStore(regionKey(freeroam ? FREE_SAVE_KEY : SAVE_KEY));
   const res = store.load();
   state = res.state;
+  if (welcomeOwner && regionId() === 'cz') {
+    if (!state.welcome) state = { ...blank(), welcome: welcomeState() };
+    else if (state.welcome.phase === 'film') state.welcome.phase = 'explore';
+  } else delete state.welcome;
   const carried = arrival()?.carry?.live;
   if (carried?.wardrobe && carried.choice?.uid === choice.uid && carried.choice?.world === choice.world)
     state.wardrobe = readWardrobe(carried.wardrobe);
@@ -139,7 +153,11 @@ export function choose(choice) {
     state.pos = choice.resume && choice.position?.rg === regionId() ? choice.position : null;
     state.onb.done = true;
   }
-  if (!online) selectLookSlot(freeroam, state.look, soloKey);
+  if (!online) {
+    // A linked race must not initialize the ordinary free character from a legacy campaign.
+    const owner = choice?.race && hasWelcomeRace() ? welcomeKey() : welcomeOwner;
+    selectLookSlot(freeroam, state.look, owner ? key => owner + ':' + key : soloKey);
+  }
   if (freeroam) state.onb.done = true;
   let story = freeroam ? null : storyStart(solo, startPick, state.prologue, res.reason === 'empty');
   if (!story && choice?.campaign && campaignHere()) story = 'bridge';
@@ -510,7 +528,8 @@ function tellUnsaved() {
   if (unsavedTold) return;
   unsavedTold = true;
   toast('Hra se neukládá', { icon: '⚠️', kind: 'warn', ms: 12000,
-    sub: 'Prohlížeč nepovolil úložiště. Postup po zavření zmizí.' });
+    sub: welcomeOwner ? 'Zkontroluj profil, volné místo a rozehranou hru v jiné kartě. Původní pozice zůstala zachovaná.'
+      : 'Prohlížeč nepovolil úložiště. Postup po zavření zmizí.' });
 }
 
 // Put the saved game into the live one. Once, on the first step: by then
@@ -567,7 +586,8 @@ export function live() {
     guns: h?.footCombat?.arms.snapshot() ?? [],
     vitals: { hp: vitals.hp(), armour: vitals.armour(), energy: vitals.energy() },
     wanted: wanted.snapshot(),
-    choice: { mode: solo ? 'single' : 'server', start: startPick, freeroam, ...online, realistic: (freeroam || !solo) && !relaxed },
+    choice: { mode: solo ? 'single' : 'server', start: startPick, freeroam, ...online,
+      ...(welcomeOwner ? { welcome: true, welcomeOwner } : {}), realistic: (freeroam || !solo) && !relaxed },
   };
 }
 function applyLive(l) {
@@ -589,6 +609,7 @@ function snapshot() {
     car.x = carStop.cx; car.z = carStop.cz; car.h = carStop.h;
   }
   return {
+    ...(welcome() ? { welcome: state.welcome } : {}),
     wardrobe: readWardrobe(state.wardrobe),
     money: wallet.money(),
     guns: h?.footCombat?.arms.snapshot() ?? [],
@@ -623,15 +644,22 @@ function snapshot() {
 export function autosave(point) {
   return write(point, storyRunning());
 }
+// Welcome checkpoints include the whole career in the same local write.
+// The activity itself supplies the feedback for these milestones.
+export function saveWelcome() {
+  return !!welcome() && write('mission', false, null, true);
+}
 // `held`: a story still running holds the write back. The end of part one
 // passes only partOneRunning() (false by then): part two is not running.
-function write(point, held, changes) {
+function write(point, held, changes, quiet = false) {
   if (!isPoint(point) || !applied || !h || vitals.down() || held) return false;
+  if (welcomeOwner && welcomeOwner !== welcomeKey()) { tellUnsaved(); return false; }
   // where you stand NOW: a mission's end may have just put you somewhere
   // (part one stands you at Vašek's door), and update() has not seen it yet
   markSafe(true);
   const ok = store.save({ ...snapshot(), ...changes, point });
   if (ok) {
+    if (quiet) return true;
     const n = notice(point);
     toast(n.text, { icon: n.icon, sub: n.sub, ms: n.ms });
   } else if (loadNote !== 'newer') tellUnsaved();
@@ -947,6 +975,7 @@ function rebuildMarks(x, z) {
   const loan = h.loanCar;
   if (loan && loan !== c && loan !== h.game.car)
     marks.push({ x: loan.x, z: loan.z, kind: 'car', rim: true, label: loan.kind === 'miniHatch' ? 'Městský hatchback' : 'Škoda Octavia' });
+  if (welcome()) marks.push({ ...STATION_HOST, kind:'story', label:'Na Dubinu! · pořadatel', rim:false });
 }
 
 /** For the console and a harness: the live pieces. */

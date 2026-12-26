@@ -1,0 +1,312 @@
+// One offline guest page in Chrome. Run through atc-heavy, optionally with
+// TOUCH=1, RACE=1 or RACE=station. CAPTURE_DIR and PLAYWRIGHT_MODULE are optional.
+import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createServer } from 'vite';
+import { STATION_DROPOFF as stop, STATION_HOST as host } from '../js/welcome/station-meet.js';
+
+if (!process.env.ATC_HEAVY_SLOT) throw Error('Run via atc-heavy');
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
+const touch = !!process.env.TOUCH, race = !!process.env.RACE;
+const dir = process.env.CAPTURE_DIR;
+const station = process.env.RACE === 'station';
+const prefix = station ? 'station' : race ? 'race' : touch ? 'touch' : 'desktop';
+const errors = [], log = [];
+let server, browser, page;
+
+const wait = (fn, timeout = 90000) => page.waitForFunction(fn, null, { timeout });
+const key = k => page.keyboard.press(k);
+const camera = () => touch ? page.locator('[data-control="KeyC"]').tap() : key('c');
+const vehicle = () => touch ? page.locator('[data-control="KeyE"]').tap() : key('e');
+
+async function snapshot(name, shown, fp = false, capture = true) {
+  const info = await page.evaluate(() => {
+    checkGPU();
+    const { game, player, cam, fps, camera, graphicsApi, tod, settings } = __atc;
+    const canvas = document.querySelector('#atc-webgpu');
+    const hint = document.querySelector('.car-camera-hint, .car-camera-tip');
+    const r = hint?.getBoundingClientRect();
+    const overlaps = [];
+    for (const other of document.querySelectorAll('#minimap,#nav-hud,#speedo,#action-hint,.db-hud,.kb-trip,.kb-banner')) {
+      const b = other.getBoundingClientRect();
+      if (r && b.width && b.height && r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top)
+        overlaps.push(other.id || other.className);
+    }
+    return { graphicsApi, fps, size:[canvas.width,canvas.height], car:game.car?.kind,
+      seated:!!game.car && player.inCar === game.car && player.seat === 0,
+      hint:hint?.textContent, rect:r?.toJSON(), overlaps, ...cam(), eye:camera.position.toArray(),
+      orientation:camera.quaternion.toArray(), tod, preset:settings.preset,
+      used:localStorage.getItem('atc-car-camera-used') };
+  });
+  log.push({name, ...info});
+  console.log(name, JSON.stringify(info));
+  if (dir) await writeFile(dir+'/'+prefix+'.json', JSON.stringify(log,null,2));
+  assert.equal(info.fpView, fp);
+  assert.equal(info.hint, shown ? (touch ? 'Kamera' : 'Stiskni C pro přepnutí kamery') : undefined);
+  assert.deepEqual(info.overlaps, []);
+  if (shown) {
+    assert.ok(info.seated && info.rect.width && info.rect.height);
+    assert.equal(info.used, null);
+  }
+  if (capture && dir) await page.screenshot({path:dir+'/'+prefix+'-'+name+'.jpg',quality:94});
+  return info;
+}
+
+async function start() {
+  await page.locator('.atc-welcome:enabled').waitFor({timeout:60000});
+  await page.evaluate(async () => {
+    const clock = await import('/js/worldclock.js');
+    clock.overrideTod(.5);
+    clock.overrideSky(.5);
+  });
+  await page.locator('.atc-welcome').click();
+  console.log('Welcome selected');
+  await ready();
+  if (await page.evaluate(() => __atc.career.welcome().phase === 'film')) {
+    await wait(() => document.querySelector('.welcome-film'));
+    await key('c');
+    await snapshot('film', false, false, false);
+    await key('Escape');
+  }
+  await wait(() => {
+    checkGPU();
+    const { parked, player, career } = __atc;
+    return career.welcome().phase === 'explore' && !document.body.classList.contains('story-cinema') &&
+      parked.some(c => c.kind === 'octavia' && Math.hypot(c.x-player.pos.x,c.z-player.pos.z)<3.4);
+  }, 60000);
+}
+async function ready() {
+  await wait(() => {
+    const label = document.getElementById('enter-label')?.textContent;
+    if (label?.startsWith('Chyba')) throw Error(label);
+    if (window.__atc?.game.mode !== 'play' || document.getElementById('enter-overlay')) return false;
+    return __atc.graphicsApi === 'webgpu' && document.querySelector('#atc-webgpu')?.width;
+  }, 600000);
+  await page.evaluate(() => checkGPU());
+  console.log('WebGPU active');
+}
+async function enter() {
+  await vehicle();
+  await wait(() => { checkGPU(); return __atc.game.car && !__atc.player.boarding && !__atc.player.doorAnim; });
+  await page.waitForTimeout(500);
+}
+async function exit() {
+  await vehicle();
+  await wait(() => {
+    checkGPU();
+    const {game,player} = __atc;
+    return !game.car && !player.inCar && !player.exiting && !player.doorAnim;
+  });
+}
+
+async function welcomeTest() {
+  await start();
+  await camera();
+  await wait(() => __atc.cam().armFoot);
+  await snapshot('foot', false, false, false);
+  await camera();
+  await wait(() => !__atc.cam().armFoot);
+  await enter();
+  await snapshot('first', true);
+  if (touch) {
+    await page.setViewportSize({width:390,height:844});
+    await page.waitForTimeout(700);
+    await snapshot('portrait', true);
+    await page.setViewportSize({width:844,height:390});
+  } else {
+    // Simulate only the HUD layout used when a story starts in the cabin.
+    await page.evaluate(() => {
+      const radio = document.getElementById('radio');
+      radio.classList.add('compact');
+      const action = document.getElementById('action-hint').getBoundingClientRect();
+      const hint = document.querySelector('.car-camera-hint').getBoundingClientRect();
+      radio.classList.remove('compact');
+      if (!action.height || action.bottom >= hint.top) throw Error('Ignition prompt overlaps camera');
+    });
+    await page.locator('#atc-gear').click();
+    await wait(() => document.body.dataset.panelOpen && !document.querySelector('.car-camera-hint'));
+    await key('c');
+    await snapshot('menu', false, false, false);
+    await key('Escape');
+    await wait(() => document.querySelector('.car-camera-hint'));
+    // Simulate text entry with focus outside any panel.
+    await page.evaluate(() => {
+      const text = document.createElement('input');
+      text.id = 'camera-test-text';
+      document.body.append(text);
+      text.focus();
+    });
+    await key('c');
+    await wait(() => !document.querySelector('.car-camera-hint'));
+    assert.equal(await page.locator('#camera-test-text').inputValue(), 'c');
+    await snapshot('typing', false, false, false);
+    await page.locator('#camera-test-text').evaluate(e => e.remove());
+    await wait(() => document.querySelector('.car-camera-hint'));
+    await key('Control+c');
+  }
+  await exit();
+  await snapshot('exit', false);
+  await enter();
+  // Match the straight-ahead angle the game restores when C is pressed.
+  await page.evaluate(() => {
+    const {input, cam, game} = __atc;
+    input.dragX = (cam().camYaw-game.car.heading)/.004;
+  });
+  await wait(() => Math.abs(__atc.cam().camYaw-__atc.game.car.heading) < .001);
+  await wait(() => !document.getElementById('car-name')?.classList.contains('show'));
+  await page.waitForTimeout(650);
+  const before = await snapshot('before', true);
+  await camera();
+  await wait(() => __atc.cam().fpView && __atc.cam().cabin);
+  await page.waitForTimeout(850);
+  const after = await snapshot('after', false, true);
+  assert.equal(after.used, '1');
+  assert.notDeepEqual(before.eye, after.eye);
+  await camera();
+  await wait(() => !__atc.cam().fpView && !__atc.cam().cabin);
+  await page.waitForTimeout(1650);
+  await page.waitForFunction(eye => Math.hypot(...__atc.camera.position.toArray().map((x,i) => x-eye[i])) < .1, before.eye);
+  const back = await snapshot('same-view', false);
+  assert.ok(Math.hypot(...back.eye.map((x,i) => x-before.eye[i])) < .1);
+  assert.ok(Math.hypot(...back.orientation.map((x,i) => x-before.orientation[i])) < .001);
+  assert.equal(back.tod, before.tod);
+  if (touch) return;
+  await page.reload({waitUntil:'domcontentloaded',timeout:120000});
+  await start();
+  await enter();
+  assert.equal((await snapshot('reload', false)).used, '1');
+  await exit();
+  // Place the guest at a second parked car. Unlock only this test vehicle.
+  await page.evaluate(() => {
+    const { parked, player, world, bikes } = __atc;
+    const cars = parked.filter(c => !c._show && c.kind !== 'octavia' &&
+      Math.hypot(c.x-player.pos.x,c.z-player.pos.z)<180);
+    const c = cars.find(c => c.kind === 'fabia') ?? cars.find(c => ['golf4','bmw','tesla'].includes(c.kind));
+    if (!c) throw Error('No second car nearby');
+    c.unlocked = true;
+    for (const side of [-1,1]) {
+      const x = c.x+side*1.6*Math.cos(c.heading), z = c.z-side*1.6*Math.sin(c.heading);
+      Object.assign(player.pos,{x,z});
+      player.y = world.walkY(x,z);
+      if (!bikes?.nearest()) return;
+    }
+    throw Error('Bikes at both doors');
+  });
+  await enter();
+  assert.notEqual((await snapshot('other-car', false)).car, 'octavia');
+}
+
+async function stationTest() {
+  // Simulated post-Kuba guest. Use the actual car and control before changing slots.
+  await page.locator('.atc-welcome').click();
+  await ready();
+  await wait(() => __atc.career.welcomeReady() && __atc.career.debug.garage.car?.owned);
+  await page.evaluate(() => {
+    const { player, world, career } = __atc;
+    const c = career.debug.garage.car;
+    const x = c.x-1.6*Math.cos(c.heading), z = c.z+1.6*Math.sin(c.heading);
+    Object.assign(player.pos,{x,z});
+    player.y = world.walkY(x,z);
+  });
+  await enter();
+  assert.equal((await snapshot('fabia', true)).car, 'fabia');
+  await camera();
+  await wait(() => __atc.cam().cabin);
+  assert.equal((await snapshot('learned', false, true)).used, '1');
+  await exit();
+  await page.evaluate(({host,stop}) => {
+    const { player, world } = __atc;
+    const x = host.x - 1, z = (host.z+stop.z)/2;
+    Object.assign(player.pos,{x,z});
+    player.y = world.walkY(x,z);
+  }, {host,stop});
+  await wait(() => !!__atc.scene.getObjectByName('dubina-organizer'), 20000);
+  await page.getByText('Oslovit',{exact:true}).click({timeout:10000});
+}
+
+async function raceTest() {
+  if (station) await stationTest();
+  await page.locator('.db-music button').filter({hasText:'Autorádio'}).click({timeout:60000});
+  await page.locator('.db-primary:enabled').click();
+  if (station) {
+    await wait(() => document.body.classList.contains('db-arriving'), 10000);
+    await page.waitForTimeout(1100);
+    await key('c');
+    await snapshot('transition', false);
+  } else await ready();
+  for (const cue of ['film','3','2','1','go']) {
+    await page.waitForFunction(value => document.querySelector('.db-count')?.dataset.cue === value, cue);
+    if (cue !== 'go') await key('c');
+    const info = await snapshot(cue, false, false, cue === 'go');
+    assert.equal(info.used, station ? '1' : null);
+  }
+  await wait(() => document.querySelector('.db-count:empty'));
+  if (!station) await wait(() => document.querySelector('.car-camera-hint'));
+  assert.equal((await snapshot('drive', !station)).car, 'octavia');
+  await camera();
+  await wait(() => __atc.cam().cabin);
+  await snapshot('switched', false, true);
+}
+
+try {
+  if (dir) await mkdir(dir,{recursive:true});
+  server = await createServer({server:{host:'127.0.0.1',port:5537,hmr:false,watch:null},logLevel:'error'});
+  await server.listen();
+  const url = server.resolvedUrls.local[0];
+  browser = await chromium.launch({channel:'chrome',headless:true,args:['--mute-audio']});
+  page = await browser.newPage({serviceWorkers:'block',hasTouch:touch,isMobile:touch,
+    viewport: touch ? {width:844,height:390} : {width:1280,height:720}});
+  page.setDefaultTimeout(90000);
+  page.on('pageerror', e => { errors.push(e.message); console.error(e.stack?.slice(0,400)); });
+  page.on('console', m => {
+    if (/^WebGPU:|Chyba při načítání|^\[welcome\]/.test(m.text()) ||
+        (m.type() === 'error' && !m.text().startsWith('Failed to load resource')))
+      console.error(m.text().slice(0,360));
+  });
+  await page.routeWebSocket(u => u.host !== new URL(url).host, ws => ws.close());
+  await page.route('**/*', route => {
+    const req = route.request(), u = req.url();
+    if (u.startsWith(url+'account/')) return route.fulfill({json:{}});
+    if (u.includes('/dubina-v1/')) return route.fulfill({json:{top:[],best:null}});
+    if (!u.startsWith(url) || req.method() !== 'GET' || /\/(api|local-assets|assets\/loading)\//.test(u)) return route.abort();
+    return route.continue();
+  });
+  await page.addInitScript(({mobile,station,stop}) => {
+    for (const delay of [15000, 45000, 90000, 180000, 300000, 450000]) setTimeout(() => {
+      if (document.getElementById('enter-overlay')) console.warn('[welcome]', document.getElementById('enter-label')?.textContent);
+    }, delay);
+    localStorage.setItem('atc-look','1-m06-m06');
+    if (station && !localStorage.getItem('atc-save-free-welcome')) {
+      localStorage.setItem('atc-save-free-welcome',JSON.stringify({v:3,money:2891,played:147,savedAt:10,
+        pos:{...stop,h:0},car:{kind:'fabia',color:0xab7635,x:35,z:-114,h:0,fuel:19,damage:.13},
+        welcome:{v:1,phase:'life',revision:'fixture',kuba:{outcome:'delivered'},next:{passed:true}}}));
+    }
+    localStorage.setItem(mobile ? 'atc-settings-mobile' : 'atc-settings', JSON.stringify({
+      preset:'low', graphicsApi:'webgpu', resScale:.75, mouseLook:false, season:'summer',
+      weather:'clear', showFps:!mobile, volume:0, v:2,
+    }));
+    window.checkGPU = () => {
+      const canvas = document.querySelector('#atc-webgpu');
+      if (__atc.graphicsApi !== 'webgpu' || !canvas?.width || !canvas.height || !canvas.clientWidth)
+        throw Error('No active WebGPU surface');
+    };
+  }, {mobile:touch,station,stop});
+  await page.goto(url+'?devmode'+(race && !station?'#dubina':''),{waitUntil:'domcontentloaded',timeout:85000});
+  if (race) await raceTest();
+  else await welcomeTest();
+  assert.deepEqual(errors, []);
+  console.log(prefix, 'OK');
+} catch (error) {
+  console.error(await page?.evaluate(() => ({
+    api: window.__atc?.graphicsApi, mode: window.__atc?.game.mode,
+    boot: document.getElementById('enter-label')?.textContent,
+    action: document.getElementById('action-hint')?.textContent,
+    phase: window.__atc?.career.welcome()?.phase, pos: window.__atc?.player?.pos,
+    panel: document.body.dataset.panelOpen,
+  })).catch(()=>{}));
+  throw error;
+} finally {
+  await page?.close().catch(()=>{});
+  await browser?.close().catch(()=>{});
+  await server?.close();
+}

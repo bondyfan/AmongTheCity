@@ -2,6 +2,7 @@
 // later or network requests. The temporary survey is discarded before the
 // tile is published. Only one small integer per eligible building survives.
 import { region } from './regions.js';
+import { praguePlace } from './praguezone.js';
 
 export const OLD = 1, ESTATE = 2, VILLAGE = 3, SUBURB = 4, WORKS = 5, CITY = 6;
 export const DISTRICTS = ['default', 'centre', 'estate', 'village', 'suburb', 'works', 'city'];
@@ -131,6 +132,34 @@ const rural = [0xebe5d7,0xe5d6b5,0xc9c3aa,0xf1eddf,0xe4c7a6,0xd7d3c9,0xc6cebd,0x
 const modern = [0xf3f1ea,0xe9e6dd,0xd4d3ce,0xccc6bc,0xe4e1d8];
 const slab = [0xdad7cd,0xc4d2d3,0xdbd6b8,0xe7d2b3,0xbecac6,0xe0ded6,0xc2ced7,0xddc0a9];
 const metal = [0xa1a5a4,0xb4bbb9,0x8e989e,0x73818b,0xc8cac4];
+
+// Pigment is carried by the wall itself, including on a bare gable or
+// a distant mesh. Repeated light shades weight the mix towards limewash.
+const cottage = [0xf8f5e9,0xf2da9b,0xd7d1bd,0xadc6a0,0xf7eed4,0xe7ae83,0xdfc173,0xb2cbd4,
+  0xe7e8da,0xc7b392,0xf6e9bb,0xb6c4a4,0xd48e74,0xe3bcaa,0xd5d4cb,0xfaf8f1];
+const family = [0xeeeae0,0xd8a38e,0xd0cec5,0xf2c66e,0xe8c5a5,0xcbdbad,0xf9f6ec,0xb7b2a7,
+  0x96bfaf,0xe8dfc9,0xabc8df,0xe9976d,0xc6ceca,0xe8dc8f,0xbec9a3,0xf3efe5];
+const contemporary = [0xf9f8f2,0xece7da,0xb7c3c6,0xe8ebeb,0xb3c3a9,0xd8d5cf,0xf6f2e7,
+  0xd79c77,0x9ca5aa,0xf0f0ee,0xe4c490,0xc7bcaa];
+
+export function housePalette(f) {
+  const zone = district(f);
+  if ((zone !== VILLAGE && zone !== SUBURB && zone !== CITY) ||
+      f.n || f.u || f.c || (f.bm && f.bm !== 1) || f._sq || f.sealed || praguePlace(f)) return null;
+  if (zone === SUBURB || f.r === 'flat' || f.r === 'skillion') return contemporary;
+  return zone === VILLAGE && levels(f) === 1 ? cottage : family;
+}
+
+// Shared by the gable and all structural panels. A fresh coat has finer
+// aggregate and less exposed mortar. Older village houses vary the most.
+export function houseWear(f) {
+  const palette = housePalette(f);
+  if (!palette) return 1;
+  const age = (styleSeed(f) & 255) / 255;
+  return palette === contemporary ? .24 + .22 * age
+    : palette === cottage ? .48 + .52 * age : .32 + .58 * age;
+}
+
 export function districtPalette(f, typ) {
   switch (district(f)) {
     case OLD: return ['tenement','civic','shop','house','block','pavilion'].includes(typ) ? lime : null;

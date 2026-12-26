@@ -229,11 +229,12 @@ test('a saturated GPU defers the next tick without dropping it, including on dev
   }
 });
 
-test('WebGL is the default even while WebGPU starts, late initialization cannot overwrite a switch back', async()=>{
+test('default WebGPU startup cannot override a later explicit menu choice', async()=>{
   const {graphics,frame,backend,calls,queue} = setup();
   graphics.world(true);
   assert.equal(graphics.render(frame),false);
-  graphics.select('webgpu');
+  graphics.select();
+  assert.equal(queue.length,1);
   assert.equal(graphics.render(frame),false);
   graphics.select('webgl');
   queue[0].resolve(backend());

@@ -1,4 +1,5 @@
 import { el } from '../panel.js';
+import { clearWelcomeRace, hasWelcomeRace, returnToWelcome } from '../welcome/return.js';
 import { FINISH, LIMIT, distance, formatTime, validTrace } from '../../server-city/races/course.js';
 import { begin } from './client.js';
 import { button, racePanel, finishContent } from './panels.js';
@@ -9,28 +10,48 @@ import { chaseCamera, spectatorHud } from './spectator.js';
 import { drivingClock, personalRecord, record, sample } from './timing.js';
 import { raceWorld } from './world.js';
 import { raceStartScene } from './start-scene.js';
+import * as channel from '../social/channel.js';
+import { liveDuel } from './duel.js';
+import { duelResult } from './duel-result.js';
 
-export function startRace({name,rival,personal}, {scene,world,game,worldMap,spawn,ranked,traffic,camera}) {
+// Build the spectators away from the expensive fleet reset. No run,
+// network ticket, audio cues or countdown until the actual grid is ready.
+export function prepareRaceStarter(scene,world,camera,radio) {
+  const countdown=el('div','db-count');
+  return {countdown,start:raceStartScene(scene,world,camera,countdown,radio)};
+}
+
+export function startRace({name,rival:challenge,personal,soundtrack,live:match}, {scene,world,game,worldMap,spawn,ranked,traffic,camera,radio,starter}) {
+  const rival=match ? null : challenge;
+  let duel=match ? liveDuel(match,channel) : null, updateResult;
   const draw=raceWorld(scene,world);
   const field=ghostField(name,rival), labels=ghostLabels();
   let live=[], watch, watchHud, chase;
   const pb=personalRecord();
   let showPersonal=true;
-  const hud=el('div','db-hud panel'), countdown=el('div','db-count');
+  const hud=el('div','db-hud panel');
   const timer=el('strong'), caption=el('span'), target=el('small');
   const options=button('Závod · E',menu);
   const readout=el('div');
   const own=el('small','db-personal');
   readout.append(caption,timer,own,target);
   hud.append(readout,options);
+  const {countdown,start}=starter ?? prepareRaceStarter(scene,world,camera,radio);
   document.body.append(hud,countdown);
-  const start=raceStartScene(scene,world,camera,countdown);
   const panel=racePanel('Na Dubinu!');
   let stage, car, clock, trace, ticket, generation=0, lastMs=0;
   function updateGhostLabel() {
     const best=pb.best;
     own.hidden=!showPersonal || !best;
     own.textContent=own.hidden ? '' : '● Tvůj duch · '+formatTime(best.ms);
+    if (duel) {
+      target.hidden=false;
+      target.style.color='#ff947c';
+      target.textContent=duel.reason ? 'Sólo · '+duel.reason :
+        duel.theirs ? duel.name+' v cíli · '+formatTime(duel.theirs) : 'Živě · '+duel.name;
+      return;
+    }
+    target.style.color='';
     const same=sameRun(best,rival);
     target.hidden=(same || (!own.hidden && !rival)) && !!ticket;
     target.classList.toggle('db-rival',!!rival && !!ticket);
@@ -38,15 +59,28 @@ export function startRace({name,rival,personal}, {scene,world,game,worldMap,spaw
   personal?.then(run=>{
     if (pb.offer(run) && stage!=='watch' && stage!=='end') updateGhostLabel();
   });
-  const exit=()=>location.assign(location.pathname);
-  const actions=()=>{
+  const exit=()=>{
+    duel?.close();
+    clearWelcomeRace();
+    location.assign(location.pathname);
+  };
+  const actions=(finished=false)=>{
     const row=el('div','db-actions');
-    row.append(button('Jet znovu',reset,true),button('Hlavní menu',exit));
+    if (hasWelcomeRace()) {
+      const back=button(finished?'Pokračovat ve městě':'Zpět k nádraží',()=>{
+        duel?.close('Duel ukončen.');
+        if (!returnToWelcome(finished)) back.replaceWith(el('span','db-note','Návrat se nezdařil. Pokračuj z hlavního menu.'));
+      },finished);
+      row.append(back);
+    }
+    const attempt=generation;
+    row.append(button(duel?'Jet sólo':'Jet znovu',()=>{ if (generation===attempt) reset(); },true),button('Hlavní menu',exit));
     return row;
   };
   function menu() {
     if (document.body.dataset.panelOpen) return;
     if (stage==='watch') return results();
+    if (stage==='count' || stage==='wait') start.interrupt();
     if (stage!=='end') {
       panel.setTitle('Na Dubinu!');
       const line=el('p','db-note',stage==='drive'?'Čas závodu běží dál.':'Závod od hlavního nádraží k Lidlu na Dubině.');
@@ -60,14 +94,12 @@ export function startRace({name,rival,personal}, {scene,world,game,worldMap,spaw
     panel.open();
   }
   function reset() {
+    if (generation) {
+      duel?.close();
+      duel=updateResult=null;
+    }
     stopWatching();
     panel.close();
-    if (car && game.car!==car) {
-      // Recovery from an ejection or water needs a fresh player as well.
-      history.replaceState(history.state,'',location.pathname+'#dubina'+(rival?'/'+rival.id:''));
-      location.reload();
-      return;
-    }
     const turn=++generation;
     stage='wait'; ticket=null; trace=[]; lastMs=0; clock=drivingClock();
     start.reset(turn===1);
@@ -83,11 +115,17 @@ export function startRace({name,rival,personal}, {scene,world,game,worldMap,spaw
     traffic.advance(0,car);
     // Request the one-use ticket before starting the clock. Network delay
     // never counts against the driver. Offline practice still works.
-    (ranked ? begin() : Promise.resolve({})).then(result=>{
-      if (turn===generation) ticket=result.ticket;
-    }).catch(()=>{}).finally(()=>{
+    const entry=ranked ? begin().catch(()=>({})) : {};
+    Promise.all([entry,Promise.resolve(soundtrack).catch(()=>null)]).then(([result,track])=>{
       if (turn!==generation || stage!=='wait') return;
+      ticket=result.ticket;
+      try { start.tune(car,track); }
+      catch {
+        if (track) { try { radio.enter(car); } catch {} }
+        track=null;
+      }
       if (!ticket) target.textContent=ranked ? 'Trénink bez připojení' : 'Trénink · chybí data provozu';
+      if (soundtrack && !track) caption.textContent='Speed nelze přehrát · autorádio';
       updateGhostLabel();
       stage='count';
     });
@@ -110,6 +148,7 @@ export function startRace({name,rival,personal}, {scene,world,game,worldMap,spaw
   function finish(reason) {
     if (stage==='end' || stage==='watch') return;
     stage='end';
+    start.finish(!!reason);
     panel.close();
     car.speed=0;
     countdown.textContent='';
@@ -121,23 +160,31 @@ export function startRace({name,rival,personal}, {scene,world,game,worldMap,spaw
     caption.textContent=reason?'Nedokončeno':'Tvůj čas v cíli';
     panel.setTitle(reason?'Nedokončeno':'Cíl · Na Dubinu!');
     const previous=pb.best;
-    const display=finishContent(panel.body,lastMs,sameRun(rival,previous) ? null : rival,reason,actions(),previous);
-    if (reason) return results();
+    const display=finishContent(panel.body,lastMs,sameRun(rival,previous) ? null : rival,reason,actions(!reason),previous);
+    if (reason) {
+      duel?.close('Duel nedokončen.');
+      return results();
+    }
+    if (duel) updateResult=duelResult(panel.body,duel);
     // Keep this attempt's opponents even after replacing the personal best.
-    const remaining=field(lastMs,previous,showPersonal);
+    const remaining=field(lastMs,previous,showPersonal,duel);
     pb.offer({name,ms:lastMs,trace});
-    saveFinish(display,name,ticket,trace);
+    saveFinish(display,name,ticket,trace,duel?.finish(lastMs));
     if (!remaining.length) return results();
     stage='watch';
-    watch=spectate(remaining,clock,lastMs);
+    watch=spectate(remaining,clock,lastMs,duel?.closed ? null : duel);
     chase=chaseCamera();
-    watchHud=spectatorHud(watch,lastMs,pb.best.ms,results,reset);
+    watchHud=spectatorHud(watch,lastMs,pb.best.ms,results,reset,duel);
     car.mesh.visible=false;
     draw(watch.current.pose,watch.active,watch.current);
   }
   reset();
   return {
     menu,
+    // Keep the existing starter in its unarmed waiting pose on approach.
+    // Only update() can pass true to ready() and begin the intro.
+    showGrid(){ start.ready(car,false); },
+    get prepared(){ return stage==='count'; },
     get locked(){ return stage!=='drive'; },
     get spectatorFocus(){ return watch?.current.pose; },
     get mapGhosts(){ return stage==='drive' ? live : null; },
@@ -147,7 +194,7 @@ export function startRace({name,rival,personal}, {scene,world,game,worldMap,spaw
         draw(watch.current.pose,watch.active,watch.current);
         watchHud.update();
       } else if (stage==='drive') {
-        live=field(lastMs,pb.best,showPersonal);
+        live=field(lastMs,pb.best,showPersonal,duel);
         draw(car,live);
         labels(camera,car,live);
       }
@@ -163,19 +210,30 @@ export function startRace({name,rival,personal}, {scene,world,game,worldMap,spaw
       // One time for the traffic, both ghosts, the HUD and the saved trace.
       lastMs=clock.advance(dt);
       traffic.advance(lastMs,car);
+      duel?.drive(car,lastMs);
     },
     update() {
-      start.fans(watch?.current?.pose ?? car,watch?.active ?? live);
+      duel?.tick();
+      updateResult?.();
+      start.fans(watch?.current?.pose ?? car,watch?.active ?? live,watch?.ms ?? lastMs);
       if (stage==='end' || stage==='watch') return;
       if (game.car!==car || car.damage>=1) return finish('Auto už nemůže pokračovat. Zkus nový start.');
       if (stage==='wait' || stage==='count') {
-        if (!start.ready(car,stage==='count')) return;
+        if (duel && stage==='count' && (duel.closed || !ticket)) {
+          return finish(duel.reason || 'Chybí platný startovní lístek pro duel.');
+        }
+        if (!start.ready(car,stage==='count',duel)) return;
         trace.push(sample(car,0));
+        live=field(0,pb.best,showPersonal);
         stage='drive';
       }
       if (lastMs>=750 && countdown.textContent) countdown.textContent='';
       timer.textContent=formatTime(lastMs);
       caption.textContent='Lidl · '+Math.round(distance(car.x,car.z))+' m vzdušně';
+      if (duel && (duel.reason || duel.theirs) && target.dataset.done!=='1') {
+        updateGhostLabel();
+        target.dataset.done='1';
+      }
       if (rival && lastMs>=rival.ms && target.dataset.done!=='1') {
         target.textContent=rival.name+' už je v cíli';
         target.dataset.done='1';

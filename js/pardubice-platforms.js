@@ -1,6 +1,6 @@
 import { PARDUBICE, inRect } from './station-layout.js';
 import { plate } from './stationkit.js';
-import { sectorAt, tracksOf, nextTrain, clock } from './pardubice-signs.js';
+import { sectorAt, nextTrain, clock } from './pardubice-signs.js';
 
 // The platforms of Pardubice hlavní nádraží above ground, as rebuilt by 2024:
 // long canopies on one row of teal steel columns, their roofs salmon red from
@@ -11,22 +11,6 @@ import { sectorAt, tracksOf, nextTrain, clock } from './pardubice-signs.js';
 const BAY = 8, // metres between canopy columns
   ROOF = 4.05, // underside of a canopy at its spine
   LEAN = 0.07; // how far its two wings rise towards the edges (radians)
-
-// The paved edges that trains stand at, as straight lines [u0, v0, u1, v1]
-// read off the platform polygons; `side` is where the platform lies (+1: south
-// of the line).
-const edges = [
-  [-125.5, -13.3, 93.8, -13.5, -1],
-  [-125, -5.2, 109.6, -4.7, 1],
-  [-125, 5.2, 171.5, 5.6, -1],
-  [-180.6, 18.5, 172.1, 19, 1],
-  [-225, 28.7, 211.4, 29.5, -1],
-  [-177.4, 37.2, 257.6, 37.8, 1],
-  [-145.4, 47.2, 59.8, 48.5, -1],
-  [59.8, 48.5, 242.1, 48.5, -1],
-  [-21.2, 75.5, 229.4, 76, 1],
-  [-21.1, 82.8, 229.3, 83.3, -1],
-];
 
 export function buildPlatforms(s, k, Y) {
   const { platforms, bay, lifts } = PARDUBICE;
@@ -60,24 +44,9 @@ export function buildPlatforms(s, k, Y) {
         // a rib across at every column, and the column where the floor is free
         for (const side of [-1, 1]) k.box(end, y + ROOF + lift - 0.08, mid + (side * half) / 2, 0.14, 0.18, half, 'teal', { x: -side * LEAN });
         if (!free(end, mid)) continue;
-        k.box(end, y + ROOF / 2, mid, 0.32, ROOF, 0.32, 'teal');
-        k.box(end, y + 0.13, mid, 0.46, 0.26, 0.46, 'dark');
-      }
-    }
-  }
-
-  function lines() {
-    for (const [u0, v0, u1, v1, side] of edges) {
-      const count = Math.ceil((u1 - u0) / 10); // short pieces: the paving is not level
-      for (let i = 0; i < count; i++) {
-        const a = u0 + ((u1 - u0) * i) / count,
-          b = u0 + ((u1 - u0) * (i + 1)) / count,
-          c = (a + b) / 2,
-          v = v0 + ((v1 - v0) * (i + 0.5)) / count,
-          y = Y(c, v + side);
-        k.box(c, y + 0.02, v + side * 0.14, b - a, 0.04, 0.28, 'white');
-        k.box(c, y + 0.022, v + side * 0.56, b - a, 0.04, 0.4, 'concrete');
-        k.box(c, y + 0.024, v + side * 0.86, b - a, 0.044, 0.12, 'yellow');
+        const foot=Y(end,mid);
+        k.box(end, (foot+y+ROOF)/2, mid, 0.32, y+ROOF-foot, 0.32, 'teal');
+        k.box(end, foot + 0.13, mid, 0.46, 0.26, 0.46, 'dark');
       }
     }
   }
@@ -198,7 +167,6 @@ export function buildPlatforms(s, k, Y) {
   }
   canopy(bay);
   dress(bay);
-  lines();
   for (const l of lifts) liftTower(l);
   exits();
   return {

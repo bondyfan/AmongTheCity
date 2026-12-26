@@ -102,6 +102,7 @@ export class FarTerrain {
       const p = this._ready.shift();
       if (p.mesh.parent) {
         renderer?.initTexture?.(p.tex);
+        if (p.mat.userData.farPhoto) p.mat.userData.photoAt = performance.now()*.001;
         p.mat.map = p.tex; p.mat.color.set(0xffffff); p.mat.needsUpdate = true;
       }
     }
@@ -184,6 +185,7 @@ export class FarTerrain {
       };
     }
     if (region().czech && !this.terrain.farCover) {
+      mat.userData.farPhoto = true;
       // Only vegetation in the already sampled aerial colour changes hue.
       mat.onBeforeCompile = shader => {
         shader.uniforms.uWeather = WEATHER;

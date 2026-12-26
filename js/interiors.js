@@ -33,6 +33,7 @@
 import { polygonArea, distPointToSegment, pointInPolygon } from './geo.js';
 import { panelFront, panelPlan } from './panel-plan.js';
 import { liegeSign } from './liege/streets.js';
+import { shopIdentity } from './stores/shop-sign.js';
 import { isSelene } from './varin/site.js';
 import { isTamTam, isPotDor, POT_PORTAL } from './liege/carre-site.js';
 import { isEpee, cafeFloor, door as cafeDoor, world as cafePoint } from './epee/site.js';
@@ -209,15 +210,17 @@ export function signBrandOf(f, use) {
   if (f._counter) return { label: f.n, sign: 0x17252f, trim: 0xffffff, fg: 0xffffff };
   if (isTamTam(f) || isPotDor(f)) return null; // Lettering in the Le Carré batch.
   const b = brandOf(f);
-  if (b) return b;
+  if (b && !CZ_SIGNS) return b;
   // A SHOP UNDER A BLOCK OF FLATS IS STILL A SHOP. classify() deliberately
   // refuses to let the ground floor's trade retype a residential building (see
   // there), which would otherwise leave the večerka on the corner of a panelák
   // with nothing over its door — so the fascia is decided from `u` directly
   // when the use class has none of its own.
-  const g = GENERIC_SIGN[use] ?? GENERIC_SIGN[tradeSign(f.u)];
+  const g = b ?? GENERIC_SIGN[use] ?? GENERIC_SIGN[tradeSign(f.u)] ??
+    (CZ_SIGNS && use==='mall' && /^(retail|mall|shop)$/.test(f.t) ? GENERIC_SIGN.shop : null);
   if (f._liege) return liegeSign(f,g);
   if (!g) return null;
+  if (CZ_SIGNS && !/sarrasin/i.test(f.n)) return shopIdentity(f, use, g);
   // an OSM name beats the generic word — "POTRAVINY U NOVÁKA" over the door
   const sign = f.n ? { ...g, label: f.n.toUpperCase().slice(0, 20) } : g;
   if (district(f) !== OLD && !shoppingStreet(f)) return sign;
@@ -1194,7 +1197,7 @@ export function buildingPlan(f, roads, neighbours, ground = 0) {
     else {
       // Tiny lots have no room for a stair core. Keep the inaccessible
       // upper windows on the exterior without inventing walkable floors.
-      if (f._liege) plan.upperRows = storeys-1;
+      if (f._liege || plan.sign?.shop) plan.upperRows = storeys-1;
       plan.storeys = storeys = 1;
       plan.sH = sH = plan.upperRows ? sp.sH : Math.min(usable, I.maxStorey);
     }

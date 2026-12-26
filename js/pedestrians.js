@@ -2373,6 +2373,12 @@ export class Pedestrians {
       // The density switch also covers walkers whose generation rolled
       // in sight. Leave active interactions and casualties to their owners.
       if (!this.max && p.state === 'walk' && !p.carried) { this._drop(i); continue; }
+      // Officers and ejected drivers have no pedestrian route to rejoin if
+      // their hospital run was cancelled after a successful resuscitation.
+      if (p.state === 'down' && !p.steps && p.resuscitation?.revived) {
+        if (this._hidden(p.x,p.z,fx,fz)) this._drop(i);
+        continue;
+      }
       if (p.state === 'dead') {
         if (p.deadT <= 0 && this._hidden(p.x, p.z, fx, fz)) this._drop(i);
         continue;
@@ -2938,6 +2944,7 @@ export class Pedestrians {
     const m = p.mesh;
     if (p.rescueCase && (p.state === 'dead' || p.state === 'down')) return;
     if (p.state === 'down') {                    // stunned, face in the gutter
+      if (!p.steps && p.resuscitation?.revived) return;
       if ((p.downT -= dt) <= 0 && !blockedRecovery(p)) { p.cit?.actStop?.(); this._getUp(p); }
       return;
     }

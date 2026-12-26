@@ -1,5 +1,5 @@
 import { wheelPoint } from './ground-contact.js';
-import { SnowContact } from './snow-contact.js';
+import { SnowContact, snowCover } from './snow-contact.js';
 import { SnowRuts } from './snow-ruts.js';
 import { SnowSpray } from './snow-spray.js';
 import { YZ } from './motocross/spec.js';
@@ -25,7 +25,7 @@ export class SnowTyres {
     this.mask = 0;
   }
 
-  update(dt, car, world, depth, bike = null) {
+  update(dt, car, world, depth, bike = null, contacts = null) {
     if (depth <= .05) {
       if (this.ruts.count) this.ruts.clear();
       if (this.spray.n) this.spray.clear();
@@ -69,21 +69,24 @@ export class SnowTyres {
     // The motorcycle has already gathered the ground triangles for grip.
     // Read fresh points along the path between the slower grip samples.
     const surface = bike?.patch ?? this.surface;
-    if (car) surface.prepare(world, car.x, car.z, dt);
+    let prepared = false;
     let sum = 0;
     for (let i = 0; i < (bike ? 2 : 4); i++) {
       const w = this.wheels[i], side = i & 1 ? 1 : -1;
       const front = bike ? i === 0 : i < 2;
+      const tyre = contacts?.[i];
+      if (tyre ? !tyre.grounded : bike && front && bike.lift > .065) {
+        w.chain.end = null;
+        w.lifted = true;
+        continue;
+      }
       let slip, halfWidth = this.halfWidth, pitch = 0;
       if (bike) {
-        if (front && bike.lift > .065) {
-          w.chain.end = null;
-          w.lifted = true;
-          continue;
+        if (!tyre) {
+          const f = (front ? YZ.frontF : YZ.rearF) * bike.scale * Math.cos(Math.atan(bike.grade));
+          w.next.x = bike.x + f * rz;
+          w.next.z = bike.z - f * rx;
         }
-        const f = (front ? YZ.frontF : YZ.rearF) * bike.scale * Math.cos(Math.atan(bike.grade));
-        w.next.x = bike.x + f * rz;
-        w.next.z = bike.z - f * rx;
         halfWidth = (front ? YZ.frontHalf : YZ.rearHalf) * bike.scale;
         // Eight rows per repeat, forty knobs around the tyre.
         pitch = 2 * Math.PI * (front ? YZ.wheelR : YZ.rearR) * bike.scale / 5;
@@ -91,13 +94,13 @@ export class SnowTyres {
         w.chain.front = front;
         w.chain.rotation = front ? 1 : (1-(bike.rearLock ?? 0))*(1+(bike.wheelSlip ?? 0));
       } else {
-        wheelPoint(w.next, car, i, rx, rz);
+        if (!tyre) wheelPoint(w.next, car, i, rx, rz);
         const scrub = front ? car.slipF : car.slipR;
         slip = Math.min(1, scrub == null ? car.slip01 ?? 0 : scrub / 9);
       }
       const start = reset || w.lifted;
       w.lifted = false;
-      const { x, z } = w.next;
+      const { x, z } = tyre ?? w.next;
       const x0 = w.prev.x, z0 = w.prev.z;
       const travel = start ? 0 : Math.hypot(x - x0, z - z0);
       const steps = Math.max(1, Math.ceil(travel / .41));
@@ -111,8 +114,18 @@ export class SnowTyres {
       if (start) w.dust = 0;
       for (let j = 1; j <= steps; j++) {
         const p = w.next;
-        surface.sample(p, world, vehicle, j === steps ? x : x0 + (x-x0)*j/steps,
-          j === steps ? z : z0 + (z-z0)*j/steps, depth);
+        if (j === steps && tyre?.id != null && tyre.up != null) {
+          p.x = x; p.z = z; p.y = tyre.y;
+          p.sx = tyre.sx; p.sz = tyre.sz;
+          p.depth = snowCover(depth, x, z, tyre);
+        } else {
+          if (car && !prepared) {
+            surface.prepare(world, car.x, car.z, dt);
+            prepared = true;
+          }
+          surface.sample(p, world, vehicle, j === steps ? x : x0 + (x-x0)*j/steps,
+            j === steps ? z : z0 + (z-z0)*j/steps, depth);
+        }
         const before = w.prev;
         const gap = start || Math.abs(p.y - before.y) > .15 + .7 * travel/steps;
         if (gap || p.depth < MIN_COVER || before.depth < MIN_COVER) {

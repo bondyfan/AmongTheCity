@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { YZ } from './spec.js';
+import { motoMud, mudPart } from '../mud-material.js';
 import { contactShadow, shadeTyres } from './contact.js';
 import { attachLamps, lightLenses, glowLenses, forkAxis as axis, forkPivot as pivot } from './lamps.js';
 import { Parts, P, tyre, blue, navy, cyan, white, black, dark, metal, gold } from './parts.js';
@@ -159,6 +160,17 @@ export class MotoFleet {
     if (this.count>=24) return;
     const slot=this.slots[this.count++] ??= machine(this.scene);
     const {body,fork,slider,arm,front,rear,shade}=slot;
+    const mud=motoMud.get(b.id);
+    if (slot.mud !== mud) {
+      slot.mud=mud;
+      if (mud && !mud.frame) {
+        mud.frame=mudPart(material,mud.data);
+        mud.tyres=mud.wheels.map(w=>mudPart(material,w));
+      }
+      body.material=fork.material=slider.material=arm.material=mud?.frame ?? material;
+      front.material=mud?.tyres[0] ?? material;
+      rear.material=mud?.tyres[1] ?? material;
+    }
     lightLenses(slot,b);
     shadeTyres(shade,b);
     body.visible=true;

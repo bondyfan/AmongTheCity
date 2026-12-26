@@ -34,6 +34,8 @@ export function streetInstance(out,k,m,local) {
       out[k+27]=FRONT.house;
       house.lime.toArray(out,k+28);
     }
+    // The street shader computes final roughness from the finish.
+    out[k+24]=house.wear ?? 1;
   } else if (streetGlass && out[k+27]===8) {
     out[k+23]=-1;
   } else if (linden) {

@@ -25,11 +25,11 @@ function pediment(F,u,y,w,h,coat) {
   trim(F,u,y-.22,w*2+.48,.24,.43);
 }
 
-function palaceWindow(F,u,y,tall,ultra) {
+function palaceWindow(F,u,y,tall,ultra,roomLight) {
   const h=tall?3.16:2.38;
   trim(F,u,y-.14,1.97,h+.3,.16);
   trim(F,u,y-.03,1.67,h+.07,.205,shadow);
-  pane(F,u,.222,y,1.47,h,0x293540,tall?.19:.07,3,tall?5:3,false);
+  pane(F,u,.222,y,1.47,h,0x293540,roomLight,3,tall?5:3,false);
   trim(F,u,y-.25,2.1,.22,.38);
   if(!tall)return;
   const Y=y+h+.2;
@@ -47,11 +47,19 @@ function palaceWindow(F,u,y,tall,ultra) {
 
 export function palace(k,ground,ultra) {
   const F=new Frame(k,-95620.6,-6272.6,-.966,.263,ground);
-  k.floodFn=(_,y)=>y<ground+13?.61:.3;
+  // The two street lanterns light the projecting bays from below.
+  // Keep the balcony, upper walls and cornices free of baked light.
+  k.floodFn=null;
   // Two pairs of stone piers already project from the tile by 1.3 m.
   // Leave their original openings (including the playable middle door).
-  for(const [a,b,v,n] of [[-.35,6.1,.64,2],[6.1,15.1,2.63,3],[15.1,23.36,1.28,3],
-    [23.36,32.33,2.57,3],[32.33,38.69,.82,2]]){
+  // Neighbouring panes share a room. Keep the same lit rooms at every LOD.
+  for(const [a,b,v,n,hall,upper] of [
+    [-.35,6.1,.64,2,0,.043],
+    [6.1,15.1,2.63,3,.114,0],
+    [15.1,23.36,1.28,3,0,.026],
+    [23.36,32.33,2.57,3,.055,0],
+    [32.33,38.69,.82,2,0,0]
+  ]){
     const R=F.sub((a+b)*.5,v),w=b-a;
     const depth=v>2?2.16:.91;
     block(R,0,-depth/2,3.54,w,depth,10.36,pink);
@@ -60,7 +68,8 @@ export function palace(k,ground,ultra) {
       trim(R,0,y,w+.04,h,d,c);
     for(let i=0;i<n;i++){
       const u=(i+.5-n/2)*w/n;
-      for(const [y,tall] of [[4.64,true],[9.98,false]])palaceWindow(R,u,y,tall,ultra);
+      palaceWindow(R,u,4.64,true,ultra,hall);
+      palaceWindow(R,u,9.98,false,ultra,upper);
     }
     for(const s of [-1,1]){
       const u=s*(w/2-.23);
@@ -128,7 +137,7 @@ function tracery(F,u,y,ultra) {
 
 export function bellHouse(k,ground,ultra) {
   const F=new Frame(k,-95599.6,-6240.5,-.905,.425,ground);
-  k.floodFn=()=>.41;
+  k.floodFn=null;
   // Carry the tower above the three-storey generic house, keeping
   // the south walk along Týnská and the door in the original street wall.
   const row=y=>({y,h:4.08,w:2.28,arch:2,nx:4,ny:6,dark:true,hex:0x263336,rev:.13,glow:.26});

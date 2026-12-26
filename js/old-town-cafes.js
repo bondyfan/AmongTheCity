@@ -1,3 +1,5 @@
+import { terraces } from './staromak/terraces.js';
+import { terrace } from './staromak/parasol.js';
 import * as THREE from 'three';
 import { Kit, K, LandmarkSink } from './landmarkskit.js';
 import { Frame } from './landmarksframe.js';
@@ -76,28 +78,6 @@ function arcade(F,l){
   }
 }
 
-function terrace(k,x,z,y,i){
-  const F=new Frame(k,x,z,.36,.932,y);
-  k.set(0x473326,K.metal); k.lathe(x,z,[[.18,y-.15],[.046,y+.32],[.046,y+2.99]],7);
-  k.set(0xf1dfbd,K.plaster); k.lathe(x,z,[[1.94,y+2.26],[1.94,y+2.44],[.12,y+2.96],[0,y+3.06]],8,.18);
-  k.set(0x873822,K.wood); k.lathe(x,z,[[1.95,y+2.28],[1.95,y+2.35]],8,.18);
-  for(let j=0;j<8;j++){
-    const a=j*Math.PI/4+.18;
-    k.set(0xffcd82,K.metal); k.gl=1.2;
-    k.lathe(x+1.9*Math.sin(a),z+1.9*Math.cos(a),[[0,y+2.15],[.078,y+2.21],[0,y+2.27]],5);
-  }
-  for(const s of [-1,1]){
-    const [a,b]=F.xz(.84*s,0);
-    k.set(0x644533,K.wood); k.lathe(a,b,[[.22,y],[.07,y+.6],[.51,y+.68],[.51,y+.78],[0,y+.78]],8);
-    k.set(0xffd286,K.metal); k.gl=1.15; k.lathe(a,b,[[.075,y+.78],[.075,y+1.04],[0,y+1.04]],6);
-    k.set(i%2?0x773426:0x544137,K.wood);
-    for(const t of [-1,1]){
-      F.box(.84*s-.25,.84*s+.25,.81*t-.25,.81*t+.25,0,.49);
-      F.box(.84*s-.25,.84*s+.25,1.04*t-.044,1.04*t+.044,.49,.95);
-    }
-  }
-}
-
 export function cafes(scene,world) {
   const sink=new LandmarkSink(), k=new Kit(sink,0);
   k.floodFn=(x,y)=>y<196?.61:.27;
@@ -118,8 +98,7 @@ export function cafes(scene,world) {
     gable(F,l,h,color,form);
     arcade(F,l);
   }
-  for(const [i,[x,z]] of [[2,15],[6.3,12.9],[10.5,10.9],[14.5,9.1],
-    [23.9,6.1],[28.1,4.8],[29,-28],[31,-23],[32.5,-18],[-13.8,32]].entries()){
+  for(const [i,[x,z]] of terraces.entries()){
     const X=x-95620,Z=z-6180;
     terrace(k,X,Z,world.heightAt(X,Z,193.5),i);
   }

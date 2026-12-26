@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { setup, prune, results } from './results.js';
+import { validId, validTrace } from './course.js';
 
 export class RaceBoard extends DurableObject {
   constructor(ctx,env) {
@@ -11,6 +12,16 @@ export class RaceBoard extends DurableObject {
     if (action === 'start' && !(await this.storage.getAlarm()))
       await this.storage.setAlarm(Date.now()+3600000);
     return this.storage.transactionSync(() => results(this.storage.sql,action,input,Date.now()));
+  }
+  // Private Durable Object RPC only. Never expose the rider through replay.
+  ownedFinish(rider, id, ms, goAt) {
+    if (!validId(rider) || !validId(id) || !Number.isSafeInteger(ms) || !Number.isSafeInteger(goAt)) return false;
+    const row = this.storage.sql.exec(
+      'SELECT trace FROM runs WHERE id=? AND rider=? AND ms=? AND created>=?',
+      id, rider, ms, goAt + ms - 250).toArray()[0];
+    if (!row) return false;
+    const trace = JSON.parse(row.trace);
+    return validTrace(trace) && trace.at(-1)[0] === ms;
   }
   async alarm() {
     const sql = this.storage.sql;

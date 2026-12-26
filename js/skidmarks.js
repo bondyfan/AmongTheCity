@@ -30,6 +30,9 @@ import { climate } from './climate.js';
 import { SnowTyres, tyreHalfWidth } from './snow-tyres.js';
 import { GroundContact, wheelPoint, smooth } from './ground-contact.js';
 import { looseSoil, earth, rubber, imprintBlend, imprintMap } from './tyre-imprint.js';
+import { offroadWheels } from './offroad-contact.js';
+import { TyreDebris } from './tyre-debris.js';
+import { YZ } from './motocross/spec.js';
 
 const QUADS = 2400;           // ring size: 4 wheels × 600 segments each
 const SEG = 0.34;             // m of travel per quad — finer than this and a
@@ -44,6 +47,19 @@ const GAP = 2.2;              // m: further than this since the last point and
 const LIFE = 180;             // s at full strength…
 const FADE = 45;              // …then this long fading out
 const SHADE_HZ = 5;           // per-vertex alpha refresh rate — see _fade()
+
+// Accumulate changes through all substeps until Three uploads the attribute.
+// One reusable range per attribute, including while WebGL is inactive.
+function dirty(attr, first, end) {
+  const range = attr.updateRanges[0];
+  if (range) {
+    end = Math.max(end,range.start+range.count);
+    first = Math.min(first,range.start);
+  } else attr.updateRanges.push(attr.tyreRange);
+  attr.tyreRange.start = first;
+  attr.tyreRange.count = end-first;
+  attr.needsUpdate = true;
+}
 
 export class SkidMarks {
   constructor(scene) {
@@ -60,6 +76,11 @@ export class SkidMarks {
     }
     g.setAttribute('position', new THREE.BufferAttribute(this._pos, 3));
     g.setAttribute('color', new THREE.BufferAttribute(this._col, 4));
+    for (const attr of Object.values(g.attributes)) {
+      attr.setUsage(THREE.DynamicDrawUsage);
+      attr.tyreRange = {start:0,count:0};
+    }
+    g.userData.tyreRing = {written:0, revision:0};
     g.setIndex(new THREE.BufferAttribute(idx, 1));
     g.setDrawRange(0, 0);
     this._geo = g;
@@ -96,6 +117,7 @@ export class SkidMarks {
     this._rain = 0;
     this._loose = new Uint8Array(4);
     this._patch = new GroundContact();
+    this.debris = new TyreDebris(scene);
     this._point = {};
     this._t = 0;                    // our own seconds, so a paused tab does
                                     // not age forty seconds of rubber at once
@@ -127,45 +149,57 @@ export class SkidMarks {
     this._t += dt;
     this._rain += dt*(climate.rain || 0);
     if (dt > 0) this._fade(dt);
-    if (this._car !== car || this._world !== world) {
+    const vehicle = car ?? bike;
+    const contacts = offroadWheels(vehicle);
+    if (this._vehicle !== vehicle || this._world !== world || this._contacts !== contacts.length) {
       this._lift();
-      this._car = car;
+      this._vehicle = vehicle;
+      this._contacts = contacts.length;
       this._world = world;
       this._patch.time = 0;
       if (car) this._width = tyreHalfWidth(car);
     }
     if (!this.snow && climate.snow > .05 && (car || bike)) this.snow = new SnowTyres(this.mesh.parent);
-    const cover = this.snow?.update(dt, car, world, climate.snow, car ? null : bike) ?? 0;
-    this._rubber(car, world, dt);
+    const cover = this.snow?.update(dt, car, world, climate.snow, car ? null : bike, contacts) ?? 0;
+    this.debris.step(dt,vehicle,world,contacts,this.snow?.mask ?? 0);
+    this._rubber(contacts.length ? vehicle : car, world, dt, contacts);
     return cover;
   }
 
-  _rubber(car, world, dt) {
+  _rubber(car, world, dt, contacts) {
     if (!car || car.air > 0 || dt > .21) { this._lift(); return; }
     if (!(dt > 0)) return;
     const wet = smooth(.25, .92, climate.wet - .43*climate.snow);
-    const speed = Math.abs(car.vGround ?? car.speed ?? 0);
+    const bike = contacts.length === 2;
+    const speed = Math.abs(car.vGround ?? car.speed ?? car.v ?? 0);
     const loose = car._roadContact?.loose ?? car.offroad ?? 0;
     const roll = wet > 0 && speed > .1 && (loose > .1 || car._ride?.active);
     const slipF = car.slipF ?? 0, slipR = car.slipR ?? 0;
-    if (!roll && slipF < SLIP_MARK && slipR < SLIP_MARK) { this._lift(); return; }
+    if (!contacts.length && !roll && slipF < SLIP_MARK && slipR < SLIP_MARK) { this._lift(); return; }
     const rx = Math.cos(car.heading), rz = -Math.sin(car.heading);
-    this._patch.prepare(world, car.x, car.z, dt);
-    for (let i=0; i<4; i++) {
-      const slip = i < 2 ? slipF : slipR;
-      if ((!roll && slip < SLIP_MARK) || (this.snow?.mask & (1 << i))) {
+    // Passengers and older traffic proxies have no physics cache.
+    if (!contacts.length) this._patch.prepare(world, car.x, car.z, dt);
+    for (let i=0; i<(contacts.length || 4); i++) {
+      const path = contacts.length ? this.debris.paths[i] : null;
+      const slip = bike ? 0 : i < 2 ? slipF : slipR;
+      // Free rolling cuts blades but doesn't carve a continuous rut into dry soil.
+      const disturbed = path && path.soil && (wet || contacts[i].mud>.11 ||
+        contacts[i].slip>.10 || car._serviceBrake>.18);
+      if (path ? !path.live || !path.load || (!disturbed && slip < SLIP_MARK)
+        : (!roll && slip < SLIP_MARK) || (this.snow?.mask & (1 << i))) {
         this._live[i] = false;
         continue;
       }
-      const p = this._point;
-      wheelPoint(p,car,i,rx,rz);
+      if (path?.start) this._live[i] = false;
+      const p = contacts[i] ?? this._point;
+      if (!path) wheelPoint(p,car,i,rx,rz);
       const {x,z} = p;
       const dx = x - this._wx[i], dz = z - this._wz[i];
       const d2 = dx*dx + dz*dz;
       if (this._live[i] && d2 < SEG*SEG) continue;
-      if (!this._patch.read(p,world,car,x,z)) { this._live[i] = false; continue; }
+      if (!path && !this._patch.read(p,world,car,x,z)) { this._live[i] = false; continue; }
 
-      const soil = looseSoil(p,loose);
+      const soil = path ? path.soil : looseSoil(p,loose);
       const soft = soil > 0;
       if (!soft && slip < SLIP_MARK) { this._live[i] = false; continue; }
       const y = p.y + (p.id == null ? .035 : .014);
@@ -178,12 +212,13 @@ export class SkidMarks {
         this._length[i] = (x*.317+z*.619+i*.23)%1;
         continue;
       }
-      const scrub = Math.min(1,slip/4);
+      const scrub = Math.max(p.slip ?? 0, Math.min(1,slip/4));
       const braking = (car._serviceBrake || 0)*smooth(.12,7,speed);
       const load = Math.max(scrub,braking*.77);
-      const width = this._width * (soft ? 1.39 + .25*load : 1.19);
+      const half = bike ? (i ? YZ.rearHalf : YZ.frontHalf)*(car.scale ?? 1) : this._width;
+      const width = half * (soft ? 1.39 + .25*load : 1.19);
       const px = (-dz / d) * width, pz = (dx / d) * width;
-      const tilt = px*p.sx + pz*p.sz;
+      const tilt = px*(p.sx ?? 0) + pz*(p.sz ?? 0);
       const e = i * 3;
       if (!this._edge[i]) {
         this._el[e] = this._wx[i] - px; this._el[e+1] = this._wy[i]-tilt; this._el[e+2] = this._wz[i] - pz;
@@ -192,7 +227,9 @@ export class SkidMarks {
       }
       // Gentle compression when rolling, then more pore water and soil
       // displaced as a wheel locks. Let the track ease out with speed.
-      const a = soft ? soil * (.25*wet*smooth(.1,2,speed) + (.39+.28*wet)*load)
+      const damp = path ? .26*wet+.74*p.mud : wet;
+      const weight = path ? Math.min(1.2,path.load)*(bike && !i ? .52 : 1) : 1;
+      const a = soft ? Math.min(.76,weight*soil*((path ? .13 : 0) + .25*damp*smooth(.1,2,speed) + (.39+.28*damp)*load))
         : .85 * (.42 + .58 * Math.min(1,slip/8));
       this._quad(e,x-px,y-tilt,z-pz,x+px,y+tilt,z+pz,a,soft,d);
       this._wx[i] = x; this._wz[i] = z; this._wy[i] = y;
@@ -237,6 +274,8 @@ export class SkidMarks {
         p[j+2]+=origin.z-oz;
       }
       origin.set(ox,0,oz);
+      dirty(this._geo.attributes.position,0,this._n*12);
+      this._geo.userData.tyreRing.revision++;
     }
     let o = q * 12;
     p[o] = el[e]-origin.x; p[o + 1] = el[e + 1]; p[o + 2] = el[e + 2]-origin.z;
@@ -251,9 +290,10 @@ export class SkidMarks {
       c[o + v * 4] = col[0]; c[o + v * 4 + 1] = col[1];
       c[o + v * 4 + 2] = col[2]; c[o + v * 4 + 3] = this._a0[2*q+(v>>1)];
     }
-    this._geo.attributes.uv.needsUpdate = true;
-    this._geo.attributes.position.needsUpdate = true;
-    this._geo.attributes.color.needsUpdate = true;
+    dirty(this._geo.attributes.uv,q*8,q*8+8);
+    dirty(this._geo.attributes.position,q*12,q*12+12);
+    dirty(this._geo.attributes.color,q*16,q*16+16);
+    this._geo.userData.tyreRing.written+=4;
     this._geo.setDrawRange(0, this._n * 6);
   }
 
@@ -280,10 +320,14 @@ export class SkidMarks {
       c[o+11] = c[o+15] = b;
       any = true;
     }
-    if (any) this._geo.attributes.color.needsUpdate = true;
+    if (any) {
+      dirty(this._geo.attributes.color,0,this._n*16);
+      this._geo.userData.tyreRing.revision++;
+    }
   }
 
   dispose() {
+    this.debris.dispose();
     this.snow?.dispose();
     this.mesh.parent?.remove(this.mesh);
     this._geo.dispose();

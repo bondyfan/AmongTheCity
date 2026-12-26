@@ -1,0 +1,14 @@
+import { toast } from '../../toasts.js';
+import { trip } from './trip.js';
+import { incoming } from './call.js';
+import { passenger } from './passenger.js';
+import { display } from './display.js';
+import './style.css';
+
+function notify(text,sub) {
+  toast(text,{sub,kind:sub?'good':undefined,ms:sub?8200:4100});
+}
+
+export function mount(ctx) {
+  return trip(ctx,{ incoming, passenger, display, notify });
+}

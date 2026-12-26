@@ -10,6 +10,8 @@
 // and the N badge rides the rim to wherever north is.
 
 import { drawMark, drawRimMark } from './mapmarks.js';
+import { friendRoom } from './social/friend-room.js';
+import { drawDiscFriends } from './social/friend-marks.js';
 
 const TAU = Math.PI * 2;
 // Waypoint yellow: HUD chrome that must never blend into the map, and the same
@@ -94,15 +96,20 @@ export function drawMarks(g, T, R, marks, px, pz, ms, a) {
   }
 }
 
-/** Nearby players keep their name and colour. Only a selected target gets a bearing. */
-export function drawPeers(g, T, R, peers, px, pz, a, font) {
+/** Only a selected target gets a bearing arrow. Friends get a star. */
+export function drawPeers(g, T, R, peers, px, pz, a, font, waypoint = null, dpr = 1) {
   const rim = R - a * 0.95;
+  let friends;
   g.save();
   clipDisc(g, T, R);
   g.lineJoin = 'round';
   for (const p of peers) {
     if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.z)) continue;
     toDisc(T, p.x - px, p.z - pz, _o);
+    if (friendRoom.marked(p.uid)) {
+      (friends ??= []).push({ x:_o.x, y:_o.y, name:p.name?.slice(0,14) || 'Hráč' });
+      continue;
+    }
     const d = Math.hypot(_o.x, _o.y);
     const col = peerCss(p.color);
     g.lineWidth = 1.4;
@@ -140,6 +147,7 @@ export function drawPeers(g, T, R, peers, px, pz, a, font) {
       }
     }
   }
+  if (friends) drawDiscFriends(g, friends, T, R, a, waypoint, dpr);
   g.restore();
 }
 

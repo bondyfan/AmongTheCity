@@ -108,13 +108,13 @@ export class GroundContact {
     }
   }
 
-  read(out, world, car, x, z) {
-    const contact = world?.surfaceY?.(x, z, car.y);
+  read(out, world, car, x, z, contact = world?.surfaceY?.(x, z, car.y), tangent = true) {
     const y = contact?.y ?? world?.heightAt?.(x, z) ?? car.y;
     const road = contact?.road ?? (car.offroad ?? 0) <= .45;
     out.x = x; out.z = z; out.y = y;
     out.sx = out.sz = out.u = out.v = out.across = 0; out.up = 1;
     out.id = road ? null : -1;
+    out.onWater = false;
     if (Math.abs(car.y - y) > 1.35 || world?.stores?.covered?.(x,z) || world?.airport?.covered?.(x,z) ||
         world?.interiors?.palac?.driveY(x,z,car.y) != null) return;
     let top = -Infinity;
@@ -126,6 +126,7 @@ export class GroundContact {
       const h = t.y + t.sx*dx + t.sz*dz;
       if (h < top || h > y + .33 || h < y - .42) continue;
       top = out.y = h;
+      out.onWater = t.id == null;
       out.sx = t.sx; out.sz = t.sz; out.up = t.up; out.id = t.id;
       out.u = a*t.a + b*t.b + c*t.c;
       out.v = a*t.d + b*t.e + c*t.f;
@@ -133,7 +134,7 @@ export class GroundContact {
     }
     // Streaming can momentarily leave just the height field. Estimate its
     // tangent, but never invent snow on a road with no material information.
-    if (!road && top === -Infinity && world) {
+    if (tangent && !road && top === -Infinity && world) {
       const height = (x,z) => world.surfaceY?.(x,z,car.y).y ?? world.heightAt?.(x,z) ?? y;
       out.sx = (height(x+.18,z) - y) / .18;
       out.sz = (height(x,z+.18) - y) / .18;

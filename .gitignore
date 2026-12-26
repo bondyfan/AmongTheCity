@@ -1,5 +1,8 @@
 node_modules/
 
+# Local race recording, served by Vite only and kept outside public/.
+/local-assets/dubina/speed.mp3
+
 # Raw OSM extracts: 200 MB of input that build-city.mjs chews into public/data/.
 # Regenerable from Geofabrik, never served, never worth a git object.
 data/raw/

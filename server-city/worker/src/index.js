@@ -5,6 +5,7 @@
 // Google sign-in and WebSocket admission requires a one-use world ticket.
 import { WORLDS, account, redeem, localTest } from './profiles.js';
 export { PlayerProfile } from './profiles.js';
+export { SocialHub } from './social.js';
 
 import { CoopRoom } from './coop.js';
 
@@ -142,6 +143,15 @@ export default {
       return reply(JSON.stringify(data), status);
     }
 
+    if (url.pathname === '/social') {
+      if (request.headers.get('Upgrade') !== 'websocket') return reply('{}', 426);
+      if (!allowUpgrade(env, 'social:' + ip)) return reply('{}', 429);
+      const [protocol, ticket, ...rest] = (request.headers.get('Sec-WebSocket-Protocol') || '').split(/,\s*/);
+      if (protocol !== 'atc-social' || rest.length || !/^[0-9a-f-]{36}$/.test(ticket)) return reply('{}', 401);
+      return env.SOCIAL.getByName('friends').fetch('https://social/connect', {
+        headers: {Upgrade:'websocket', 'x-social-ticket':ticket}
+      });
+    }
     if (url.pathname === '/ws') {
       if (request.headers.get('Upgrade') !== 'websocket') return new Response('Expected websocket', { status: 426 });
       if (!test && !WORLDS.includes(name)) return reply('{}', 400);

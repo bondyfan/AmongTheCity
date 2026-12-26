@@ -40,7 +40,7 @@ function style(p,seed) {
     trim:old || seed%3===0 ? [0xf8e9d3,0xe4ddca,0xd3c5a9][seed%3] : undefined,
     sash:modern && seed%2 ? 0x696963 : [0xf4efe4,0xe6e1d3,0xf5f2ee,0xc0ad92][seed%4],
     oak:[0x655045,0x714431,0x536052,0x63554c,0x476166][seed%5],
-    metal:modern ? 0x414446 : 0x535253};
+    metal:modern ? 0x414446 : 0x535253, ...p.rows.joinery};
 }
 
 // Apartments, shopfronts and regional architecture keep their own atlas,

@@ -1,12 +1,12 @@
-// One local game page, compare both renderers via F8. Local saves only. Use atc-heavy.
+// One local WebGPU game page. Local saves only. Use atc-heavy.
 import { createServer } from 'vite';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 
 if (!process.env.ATC_HEAVY_SLOT) throw Error('Run via atc-heavy');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
-const [, , first = 'webgl', mode = 'visit'] = process.argv;
-let api = first;
+const [, , api = 'webgpu', mode = 'visit'] = process.argv;
+assert.equal(api, 'webgpu');
 const out = process.env.CAPTURE_DIR;
 const server = await createServer({
   server: { host: '127.0.0.1', port: 5576, hmr: false, watch: null },
@@ -84,9 +84,6 @@ try {
   await page.waitForTimeout(1400);
   await visit(0);
   if (mode === 'visit') {
-    api = first === 'webgl' ? 'webgpu' : 'webgl';
-    await press('F8');
-    await wait(expected=>__atc.graphicsApi===expected,api,60000);
     await page.waitForTimeout(900);
     await visit(1);
   }

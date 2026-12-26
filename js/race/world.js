@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { makeCarMesh } from '../vehicles.js';
+import { carBodyData } from '../carbody-data.js';
 import { FINISH, distance } from '../../server-city/races/course.js';
 
 function gate() {
@@ -44,6 +45,41 @@ function ghostCar(personal=false) {
   return {group,paint,glass};
 }
 
+// A live rival looks like a car until the bodies overlap. Clone each shared
+// material once so that fading cannot affect the driver or parked cars.
+function liveCar() {
+  const {group}=makeCarMesh(0xff5634,'octavia');
+  const copies=new Map();
+  function copy(material) {
+    if (!copies.has(material)) {
+      const local=material.clone();
+      // Three serializes userData in Material.clone(), stripping the vector
+      // methods WebGPU uses to upload the cabin. Only opacity is private.
+      local.userData={...material.userData};
+      const body=carBodyData.get(material);
+      if (body) carBodyData.set(local,body);
+      copies.set(material,local);
+    }
+    return copies.get(material);
+  }
+  group.name='dubina-live';
+  group.traverse(o=>{
+    if (!o.isMesh) return;
+    o.castShadow=false;
+    o.material=Array.isArray(o.material)?o.material.map(copy):copy(o.material);
+  });
+  let last;
+  return {group,fade(amount) {
+    if (last===amount) return;
+    last=amount;
+    for (const [source,m] of copies) {
+      m.opacity=source.opacity*amount;
+      m.transparent=source.transparent || amount<1;
+      m.depthWrite=source.depthWrite && amount===1;
+    }
+  }};
+}
+
 function follow(ghost,p,focus,watched,spectating) {
   const {group,paint,glass}=ghost;
   const gap=Math.hypot(focus.x-p.x,focus.z-p.z);
@@ -51,8 +87,11 @@ function follow(ghost,p,focus,watched,spectating) {
   if (!watched && (gap<clearance || gap>420)) return;
   // Fade through close overtakes so the two cars never obscure the driver.
   const fade=watched ? 1.65 : Math.min(1,(gap-clearance)/2.5);
-  paint.opacity=.32*fade;
-  glass.opacity=.45*fade;
+  if (ghost.fade) ghost.fade(watched ? 1 : Math.min(1,(gap-clearance)/4.5));
+  else {
+    paint.opacity=.32*fade;
+    glass.opacity=.45*fade;
+  }
   group.visible=true;
   group.position.set(p.x,p.y+.04,p.z);
   group.rotation.y=p.heading;
@@ -66,12 +105,13 @@ export function raceWorld(scene,world) {
     if (finish.visible) finish.position.set(FINISH.x,world.surfaceY(FINISH.x,FINISH.z).y+.13,FINISH.z);
     for (const model of models.values()) model.group.visible=false;
     for (const ghost of active) {
-      if (!models.has(ghost.personal)) {
-        const model=ghostCar(ghost.personal);
-        models.set(ghost.personal,model);
+      const key=ghost.live ? 'live' : ghost.personal;
+      if (!models.has(key)) {
+        const model=ghost.live ? liveCar() : ghostCar(ghost.personal);
+        models.set(key,model);
         scene.add(model.group);
       }
-      follow(models.get(ghost.personal),ghost.pose,focus,ghost===watched,!!watched);
+      follow(models.get(key),ghost.pose,focus,ghost===watched,!!watched);
     }
   };
 }

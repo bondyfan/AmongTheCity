@@ -1,4 +1,7 @@
 import { viewDepth } from './view-depth.js';
+import { cloudShader } from './cloud-shader.js';
+import { cruiseCloudShader } from './cruise-clouds.js';
+import { mudWGSL } from '../mud-surface.js';
 import { roomFields, roomLight } from './room-light.js';
 import { venueShader, venueVertex } from './venue-shader.js';
 import { windowShader } from './window-pass.js';
@@ -13,6 +16,7 @@ import { fenceShader } from './fence.js';
 import { grassRoots } from './grass-roots.js';
 import { ground } from './ground.js';
 import { reflections } from './reflections.js';
+import { distantHouse } from './house-glass.js';
 import { streetlights } from './streetlights.js';
 import { cityFields, cityLight } from './city-light.js';
 import { lampGrid } from './lamp-grid.js';
@@ -35,12 +39,16 @@ import { windscreen } from './windscreen.js';
 import { sprayShader } from './wheel-spray.js';
 import { cabin } from './cabin.js';
 import { facade } from './facade.js';
+import { pernerMaterials, pernerStreet } from './pardubice.js';
 import { frontShader, frontSurface, frontVertex } from './street-front.js';
 import { gradePaint } from './street-finish.js';
 import { birdShader } from './birds.js';
 import { garmentShader } from './garments.js';
 import { bedVertex, bedSurface } from './forest-bed.js';
 import { ultraTreeShader } from './tree-ultra.js';
+import { outdoorLight } from './outdoor-daylight.js';
+import { contactShadows } from './contact-shadows.js';
+import { sunVisibility } from './sun-visibility.js';
 
 // Different clip conventions: THREE's perspective and shadow projections
 // produce [-w,w] in Z. WebGPU clips at [0,w] and samples textures from the top.
@@ -135,6 +143,7 @@ struct Item {
 @group(2) @binding(2) var emission: texture_2d<f32>;
 ${ground}
 ${facade}
+${pernerMaterials}
 ${interior}
 ${vegetation}
 ${forestLight}
@@ -175,6 +184,7 @@ ${birdShader}
 ${signalShader}
 ${garmentShader}
 ${ultraTreeShader}
+${contactShadows}
 ${frontShader}
 fn pose(v:Vertex) -> mat4x4f {
   let item = items[v.index];
@@ -205,19 +215,31 @@ fn localPosition(v:Vertex) -> vec4f {
   if (item.surface.w == 9.) {
     let origin = item.model[3].xz - select(vec2f(0.),frame.shift.xz,item.flags.y<0.);
     let location = origin+frame.ground.xy;
+    // The eye can overtake a published ring. Taper the actual buffer
+    // edge too, without moving the normal camera-relative fade.
+    let wide=item.surface.y>50.;
+    let ring=select(frame.turf,frame.tuft,wide);
+    let offsetXZ=origin-ring.xy;
+    let edge=dot(offsetXZ,offsetXZ);
+    let reserve=select(1.,1.-smoothstep(select(27.*27.,116.*116.,wide),
+      select(40.*40.,151.*151.,wide),edge),ring.z>0. && item.glow.x>=0.);
     if (item.glow.w>0.) {
       let root=item.model[3].xyz-select(vec3f(0.),frame.shift.xyz,item.flags.y<0.);
-      return vec4f(meadowPosition(v,item,location,length(root)),1.);
+      return vec4f(meadowPosition(v,item,location,length(root))*reserve,1.);
     }
     let wind = sin(vec2f(1.7,1.1)*frame.ground.z+mat2x2f(.21,.07,.13,-.19)*location);
     let offset = mat2x2f(.066,-.023,.033,.055)*wind*(v.position.w*v.position.w)*frame.wind.y;
     p += vec3f(offset.x,0.,offset.y);
-    let distance = length(item.model[3].xyz-select(vec3f(0.),frame.shift.xyz,item.flags.y<0.));
+    let relative = item.model[3].xyz-select(vec3f(0.),frame.shift.xyz,item.flags.y<0.);
+    let distance = length(relative);
     let coarse = step(50.,item.surface.y);
     let detail = coarse*smoothstep(12.,38.,distance);
     let meadow = smoothstep(.16,.42,item.model[1].y);
-    let fade = 1.-smoothstep(item.surface.x,item.surface.y,distance);
-    let width = mix(1.,mix(.68+.24*detail,1.+.78*detail,meadow),coarse)*smoothstep(0.,.28,fade);
+    let fade = reserve*(1.-smoothstep(item.surface.x,item.surface.y,distance));
+    // From above, the sparse crossed cards on a mown lawn reveal their
+    // axes. Narrow them smoothly while the fine blades keep their width.
+    let overhead = coarse*(1.-meadow)*smoothstep(.085,.35,abs(relative.y)/max(1.,distance));
+    let width = mix(1.,mix(.68+.24*detail,1.+.78*detail,meadow),coarse)*smoothstep(0.,.28,fade)*(1.-.77*overhead);
     p *= vec3f(width,fade*(1.+.2*detail),width);
   }
   if (item.surface.w>=21. && item.surface.w<=23.) {
@@ -433,21 +455,9 @@ fn branch(uv:vec2f) -> f32 {
   return out;
 }
 
-fn shadowAt(p:vec3f,n:vec3f) -> f32 {
-  let h = frame.shadow * vec4f(p + n*.074,1.);
-  let uv = h.xy*vec2f(.5,-.5)+.5;
-  if (any(uv<vec2f(0.)) || any(uv>vec2f(1.)) || abs(h.z)>1.) { return 1.; }
-  let z = h.z*.5+.5-.00014;
-  let d = .66/f32(textureDimensions(depth).x);
-  let visibility=.25*(textureSampleCompareLevel(depth,pcf,uv+vec2f(d,d),z)
-    +textureSampleCompareLevel(depth,pcf,uv+vec2f(-d,d),z)
-    +textureSampleCompareLevel(depth,pcf,uv+vec2f(d,-d),z)
-    +textureSampleCompareLevel(depth,pcf,uv-vec2f(d,d),z));
-  // Fade a shadow out before the moving edge of the light's coverage.
-  let edge=max(max(abs(h.x),abs(h.y)),abs(h.z));
-  return mix(visibility,1.,smoothstep(.88,.995,edge));
-}
+${sunVisibility}
 ${giShader}
+${outdoorLight}
 ${windowShader}
 ${lampGrid}
 ${cityLight}
@@ -548,6 +558,7 @@ ${wetlandWGSL}
 override alphaTest:bool = false;
 override blended:bool = false;
 ${roomLight}
+${mudWGSL}
 ${venueShader}
 override surfaceKind:f32 = -1.;
 @fragment fn fragment(v:Varying, @builtin(front_facing) front:bool) -> @location(0) vec4f {
@@ -587,16 +598,11 @@ fn shade(v:Varying, front:bool) -> vec4f {
     if (textureSampleGrad(leafAlpha,repeatSampler,st,auxX,auxY).g<.41) { discard; }
     scanned=textureSampleGrad(foliage,repeatSampler,st,auxX,auxY).rgb;
   }
-  if (kind == 5.) {
-    let d = abs(v.uv-.5);
-    let r = length(max(d-vec2f(.13,.21),vec2f(0.))*vec2f(2.78,3.55));
-    alpha *= .55*(1.-smoothstep(.24,1.,r));
-  }
-  if (kind == 6.) {
-    let d = v.uv-.5;
-    alpha *= .64*exp2(-dot(d,d)*28.);
-  }
   if (alphaTest && kind!=10. && alpha < item.surface.z) { discard; }
+  // Sill flowers occupy cells 2-5 of the reserved row. An ultra shell
+  // without the atlas keeps its physical trough and separate geraniums.
+  if (kind==7. && item.uv.z>.25 && item.uv.z<.75 && item.uv.w>.875 &&
+      (tex.a<.32 || v.params.x< -1.5 || textureDimensions(albedo).x==1u)) { discard; }
   let eye = normalize(-v.position);
   var n = normalize(select(-v.normal,v.normal,front));
   let distance = length(v.position);
@@ -766,9 +772,13 @@ fn shade(v:Varying, front:bool) -> vec4f {
   var paneWeight=0.;
   var paneCell=vec2f(.5);
   var paneDetail=0.;
+  var hallGlass=false;
+  var hallCoat=0.;
   if (kind==14.) {
     let style=round(v.uv.x*16.);
     let pane=style==5. || style==10.;
+    let site=v.position+frame.eye.xyz;
+    let perner=pernerFront(site);
     var bar=0.;
     if (pane) {
       paneCell=fract(v.params.yz*8.);
@@ -778,17 +788,33 @@ fn shade(v:Varying, front:bool) -> vec4f {
       let edge=1.-smoothstep(width-g*.5,width+g*.5,min(paneCell,1.-paneCell));
       paneDetail=1.-smoothstep(.24,.63,max(g.x,g.y));
       bar=max(edge.x,edge.y)*paneDetail;
+      hallGlass=perner && style==10. && n.z<-.98;
+      // Only the 68 cm top lights have physical painted steel frames.
+      // The ground floor lights are 1.32 m high and still need mullions.
+      if (hallGlass && span.y<g.y) { bar=0.; }
       let trim=select(vec3f(.042,.049,.054),vec3f(.78,.76,.70),style==5.);
       base=mix(base*(.82+.30*paneCell.y),trim,bar);
       paneWeight=1.-bar;
       rough=mix(.95,.58,bar);
+    } else if (style==13. && v.params.z>.12 && pernerYard(site)) {
+      let slab=pernerStone(v.position,n,base,v.params.z,dx,dy);
+      base=slab.base; n=slab.normal; rough=slab.rough;
     } else {
       let surface=wallMaterial(style,v.position,n,base,dpx,dpy);
       base=surface.base;
       n=surface.normal;
       rough=surface.rough;
       if (style==8. || style==4.) { metal=select(.57,.21,style==4.); }
-      if (style!=14.) { emitted+=base*vec3f(1.,.86,.62)*v.params.y*.28*smoothstep(.1,.7,frame.daylight.x); }
+      if (perner && (style==8. || style==9.) && v.uv.y<.01) {
+        hallCoat=select(mix(.108,.043,smoothstep(.04,.31,base.g)),.079,style==9.);
+        metal=0.;
+        rough=mix(.32,rough,.36);
+      }
+      if (style!=14.) {
+        // Stone can opt into a neutral architectural lamp using uv1.y.
+        let lamp=select(vec3f(1.,.86,.62),vec3f(.87,.97,1.08),style==3. && v.params.z>.99);
+        emitted+=base*lamp*v.params.y*.28*smoothstep(.1,.7,frame.daylight.x);
+      }
     }
     emitted+=vec3f(1.,.74,.42)*v.uv.y*frame.daylight.y*smoothstep(.1,.7,frame.daylight.x)*(1.-.85*bar);
   }
@@ -798,8 +824,9 @@ fn shade(v:Varying, front:bool) -> vec4f {
       base=roofColour(style,v.position+frame.eye.xyz,n,dpx,dpy,v.tint.rgb);
     } else {
       let size=vec2i(textureDimensions(windows));
-      let room=textureLoad(windows,clamp(vec2i(v.params.yz*vec2f(size)),vec2i(0),size-1),0);
-      emitted+=room.rgb*(tex.a*step(room.a,frame.daylight.x)*frame.daylight.y);
+      let room=textureLoad(windows,clamp(vec2i(v.params.yz*vec2f(size)),vec2i(0),size-vec2i(5,1)),0);
+      let roomLight=room.rgb*(step(room.a,frame.daylight.x)*frame.daylight.y);
+      emitted+=roomLight*tex.a;
       if (distance<95. && abs(n.y)<.22) {
         paneWeight=smoothstep(.08,.92,tex.a);
         if (paneWeight<.9) {
@@ -809,33 +836,48 @@ fn shade(v:Varying, front:bool) -> vec4f {
           n=normalize(mix(n,wall.normal,amount));
         }
       }
+      ${distantHouse}
     }
   }
   if (kind == 3. && v.params.x >= 0.) {
-    let layer = clamp(i32(round(v.params.x)),0,12);
+    var layer = clamp(i32(round(v.params.x)),0,12);
     if (layer==7 && v.uv.y>.55 && fenceGap(v.uv,pixel)) { discard; }
     // Ultra street pairs contain linear surface data, not a UV decal.
     if (item.more.z<0. || item.glow.w== -3.) { base=v.tint.rgb; alpha=v.tint.a; }
-    let s = street(layer,v.position,dx,dy,base,n,v.uv,false,v.params.w,item,pixel);
-    base = s.base; n = s.normal; rough = s.rough;
+    ${pernerStreet}
+    let s = street(layer,v.position,dx,dy,base,n,streetUV,false,v.params.w,item,pixel,0.);
+    if (pernerLane) { n=normalize(mix(n,s.normal,.13)); }
+    else { n=s.normal; }
+    base = s.base; rough = s.rough;
     ${islandSurface}
     ${wetSurface}
   } else if (kind==11.) {
     // The white placeholder has no aerial photograph. Never classify
     // its grey default tint as paving, including beyond the detail pass.
     let uncharted=textureDimensions(albedo).x==1u;
-    if (uncharted) {
-      let site=frame.eye.xz+v.position.xz;
+    let site=frame.eye.xz+v.position.xz;
+    let lot=pastureAt(site,distance);
+    let photo=select(smoothstep(0.,.65,frame.ground.z-item.surface.x),0.,uncharted);
+    if (photo<1.) {
       let dry=.65*noise(site*.043)+.35*noise(site*.15);
-      base=mix(vec3f(.050,.086,.025),vec3f(.133,.131,.048),dry);
+      let soil=mix(vec3f(.052,.098,.021),vec3f(.15,.16,.049),dry);
+      let crop=mix(vec3f(.104,.084,.034),vec3f(.24,.175,.064),dry);
+      base=mix(mix(soil,crop,lot.g),base,photo);
     }
-    let planted=groundCover(w,v.position,distance);
-    if (planted>0.) { base=fieldColour(base,w,planted); }
-    let farGround=mix(select(base,base*grassTint(),uncharted),vec3f(.74,.80,.88),
+    let planted=groundCover(w,v.position,distance)*(1.-lot.g);
+    let cover=max(planted,lot.r);
+    if (cover>0.) { base=fieldColour(base,site,planted,lot.r,distance); }
+    // The survey leaves space around paths and walls. Missing roots there
+    // cannot identify a ploughed field. Only a mapped crop can supply furrows.
+    let turf=max(cover,(1.-photo)*(1.-lot.g));
+    let farGround=mix(base*mix(vec3f(1.),grassTint(),turf),vec3f(.74,.80,.88),
       .96*frame.weather.x*smoothstep(.48,.93,n.y));
     if (distance<112.) {
-      let layer = select(select(6,9,base.g>.16),0,uncharted || planted>.3 || (base.g>base.r*1.12 && base.g>base.b*1.21));
-      let s = street(layer,v.position,dx,dy,base,n,v.uv,true,.5,item,pixel);
+      let green=(base.g-max(base.r,base.b))/max(.035,base.g);
+      let lawn=max(turf,photo*smoothstep(.045,.19,green));
+      let mineral=select(6,9,base.g>.16);
+      let layer=select(select(mineral,3,lot.g>.5 && photo<.5),0,lawn>.5);
+      let s = street(layer,v.position,dx,dy,base,n,v.uv,true,.5,item,pixel,lawn);
       base = mix(s.base,farGround,smoothstep(74.,112.,distance)); n = s.normal; rough = s.rough;
       ${meadowGround}
     } else {
@@ -854,6 +896,21 @@ fn shade(v:Varying, front:bool) -> vec4f {
     rough = mix(clamp(v.params.z,.045,.95),rough,v.params.y);
     metal = mix(v.finish.x,metal,v.params.y);
   }
+  var mud=0.;
+  if ((kind==2. || kind==0.) && item.glow.w<= -4.) {
+    let axes=mat3x3f(item.model[0].xyz,item.model[1].xyz,item.model[2].xyz);
+    // Motorcycle models have a uniform rider-dependent scale.
+    let p=(v.position-item.model[3].xyz)*axes/max(.001,dot(axes[0],axes[0]));
+    let data=bones[u32(-item.glow.w-4.)];
+    let soil=mudSurface(p,data);
+    mud=soil.a;
+    if (kind==2.) {
+      mud*=(1.-step(2.,v.params.x))*(1.-.8*clamp(v.finish.y+v.finish.z+abs(v.params.w)*5.,0.,1.));
+    }
+    base=mix(base,soil.rgb,mud);
+    metal*=1.-mud;
+    rough=mix(rough,.94-.33*data[3].z,mud);
+  }
   if (kind == 4.) {
     let stream=river(w,v.position.xz,v.tint.rgb,v.params.xyz,dx,dy,item,eye);
     n=stream.normal;
@@ -869,7 +926,12 @@ fn shade(v:Varying, front:bool) -> vec4f {
     let L = frame.sun.xyz;
     let h = normalize(eye+L);
     var shadow = 1.;
-    if (frame.sun.w > 0. && item.more.w > 0.) { shadow = shadowAt(v.position,n); }
+    if (frame.sun.w > 0. && item.more.w > 0.) {
+      // The lower paving bed can sit 6 cm below the upper street.
+      // Keep its conservative bias so overlaps don't cast a dark seam.
+      if (kind==3. && item.more.w>1.) { shadow=shadowAt(v.position,n); }
+      else { shadow=surfaceShadow(v.position,n,distance); }
+    }
     // The canopy attenuates incident daylight, not emission or the lamps
     // under it. A snow-covered forest floor receives more diffuse bounce.
     var canopyLight=1.;
@@ -916,9 +978,16 @@ fn shade(v:Varying, front:bool) -> vec4f {
       skyFill=max(skyFill,hemi*open);
     }
     if (forest>0.) { skyFill=forestBounce(skyFill,hemi,canopyLight,shadow,forest); }
+    // Keep high sun just below the pavement shoulder. The sky and ground
+    // supply the rest on both the probe and non-probe paths.
+    sun*=mix(vec3f(1.),vec3f(.965,.978,.993),frame.iris.w);
+    skyFill*=daylightFill(n,L);
     if (kind==GARMENT || kind==HELD_WEAPON) {
       skyFill=peopleBounce(skyFill,n,eye,distance);
       if (kind==HELD_WEAPON) { skyFill=max(skyFill,.72*hemi); }
+    }
+    if (item.flags.y>0. && night>.01 && frame.skyline.w>0.) {
+      skyFill+=arcadeBounce(v.position,n)*night*frame.skyline.w;
     }
     if (kind==7. && item.uv.z>=0.) { skyFill=wallSkylight(skyFill,n,diffuseShade); }
     if (kind==14. || kind==15. || kind==8.) { skyFill=masonryFill(skyFill,n,shadow,diffuseShade); }
@@ -935,7 +1004,13 @@ fn shade(v:Varying, front:bool) -> vec4f {
     rgb = base * lit * (1.-.33*metal)
       + gloss * (env*(.1+fresnel*.87+metal*.23) + sun*spec*.55);
     if (kind==83. || kind==84.) { rgb+=airframeGlint(eye,n,sun,rough,metal); }
-    if (paneWeight>.001) {
+    if (hallCoat>0.) {
+      rgb=pernerEnamel(base,lit,refl,skyColor,hallCoat,fresnel,rough,sun,spec);
+    }
+    if (hallGlass) {
+      let glass=pernerGlass(v.position,n,eye,paneCell,paneDetail,base,lit,sun);
+      rgb=mix(rgb,glass,paneWeight*(1.-.52*night));
+    } else if (paneWeight>.001) {
       let glass=facadeGlass(v.position,n,eye,paneCell,paneDetail,base,lit,sun);
       rgb=mix(rgb,glass,paneWeight*(1.-.52*night));
     }
@@ -1016,7 +1091,7 @@ fn shade(v:Varying, front:bool) -> vec4f {
       rgb=mix(rgb,base*lit,(.58-film*.24)*smoothstep(0.,.16,film));
       alpha=-film;
     } else if (kind == 2.) {
-      let coat=v.params.y*item.glow.z;
+      let coat=v.params.y*item.glow.z*(1.-mud);
       let glass=step(2.,v.params.x);
       let rot=mat3x3f(item.model[0].xyz,item.model[1].xyz,item.model[2].xyz);
       let local=(v.position-item.model[3].xyz)*rot;
@@ -1035,21 +1110,41 @@ fn shade(v:Varying, front:bool) -> vec4f {
       let ambientCoat=paint*mix(vec3f(.049),city,.16)*(1.-rough)*(1.-drySun*(.38+.35*enclosure));
       let clearcoat=coat*night*city*(.18+.36*fresnel)*(.6+.4*n.y);
       rgb=paint*lit*(1.-metal*.4)+ambientCoat*(1.-.7*night)+clearcoat;
-      rgb+=city*blend*(.063+.58*fresnel)*(.65*coat+gloss*v.params.x);
+      rgb+=city*blend*(.063+.58*fresnel)*(.65*coat+gloss*v.params.x*(1.-mud));
       rgb+=coat*city*(.075+.05*metal)*smoothstep(.15,.94,n.y);
       rgb+=sun*(spec*.20*gloss+.68*coat*pow(max(0.,dot(n,h)),310.));
       let rim=pow(1.-view,3.)*smoothstep(-.19,.39,dot(n,L));
       rgb+=drySun*coat*(sun*.132*rim+skyFill*.104*fresnel);
+      // Negative non-decal u marks a continuous outer glass surface.
+      let covered=v.uv.x<-.5;
       if (glass>.5 || v.params.x<.01) {
         var interior=vec3f(.018,.022,.03)*(.37+.63*(1.-night));
         if (slot>0u && bones[slot-1u][2].w>.5) {
-          interior=cabinColor(local,-eye*rot,-item.model[3].xyz*rot,bones[slot-1u],bones[slot][3],item.uv,night,L*rot,drySun);
+          interior=cabinColor(local,-eye*rot,-item.model[3].xyz*rot,bones[slot-1u],bones[slot][3],item.uv,night,L*rot,drySun,covered);
         }
         interior*=mix(vec3f(1.),vec3f(.52,.63,.77),drySun*(1.-shadow));
         interior*=1.-.83*night;
         let reflection=.034+.36*(1.-view)+.093*smoothstep(.22,.62,n.y);
         let pane=mix(city,vec3f(dot(city,vec3f(.28,.58,.14))),.34);
         rgb=mix(interior,pane,glass*reflection) + sun*spec*.57*glass;
+        if (covered) {
+          let neutral=mix(pane,vec3f(dot(pane,vec3f(.27,.58,.15))),.4);
+          let trim=smoothstep(.94,1.22,local.y);
+          rgb=mix(interior*vec3f(.88,.93,.87),neutral,reflection*(.51+.16*trim))+sun*spec*.5;
+        }
+      } else if (covered) {
+        // The bulbs and reflector facets sit under one convex cover. Its
+        // reflection moves continuously across them as the camera moves.
+        let u=clamp((abs(local.x)-.405)/.40,0.,1.);
+        let y=select(.32+.11*u,.645+.057*u,local.y>.55);
+        let v=clamp((local.y-y)/.118,0.,1.);
+        let coverN=normalize(rot*vec3f(sign(local.x)*(.13+.69*u*u),.062+.39*v,-1.));
+        let cosEye=clamp(dot(coverN,eye),0.,1.);
+        let f=.044+.66*pow(1.-cosEye,5.);
+        let glossRay=reflect(-eye,coverN);
+        let veil=mix(city,skyColor,smoothstep(.16,.76,glossRay.y)*.72);
+        let glint=pow(max(0.,dot(coverN,h)),420.);
+        rgb=mix(rgb*vec3f(.86,.92,.97),veil,f*(.46+v)) + sun*glint*.79;
       }
       // The pane blends over the hood. A packed reflection direction in
       // destination alpha would become a different ray under every bead.
@@ -1065,7 +1160,8 @@ fn shade(v:Varying, front:bool) -> vec4f {
       emitted+=vec3f(.887,.922,1.)*on*v.finish.z*frame.lamps.x
         +vec3f(1.,.0116,.0052)*tail+vec3f(1.,.023,.01)*brake;
     } else if (kind == 8.) {
-      let window=glazing(v.position,n,v.uv,pixel,item.surface.y,item.more.z,front,skyColor,refl,rgb,item.glow.rgb,item.glow.w<0.);
+      let coat=select(rgb,v.tint.rgb,front && item.more.z>256.);
+      let window=glazing(v.position,n,v.uv,pixel,item.surface.y,item.more.z,front,skyColor,refl,coat,item.glow.rgb,item.glow.w<0.);
       rgb=window.rgb;
       alpha=window.a;
     }
@@ -1081,8 +1177,7 @@ fn shade(v:Varying, front:bool) -> vec4f {
   rgb+=emitted;
   if (kind==WHEEL_SPRAY) { rgb=wetDrop(rgb,v.uv,item.surface.z); }
   ${signalColour}
-  if (kind == 5. || kind == 6.) { rgb = vec3f(0.); }
-  else if (kind != 1.) { rgb += base*(.031-.030*night)*(1.-.82*smoothstep(.35,2.45,frame.sunlight.r)); }
+  if (kind != 1.) { rgb += base*(.031-.030*night)*(1.-.82*smoothstep(.35,2.45,frame.sunlight.r)); }
   if (kind==21.) {
     let rind=noise(vec2f(w.x+w.y,v.position.y+frame.eye.y)*157.);
     rgb*=.61+.82*rind;
@@ -1118,6 +1213,8 @@ fn shade(v:Varying, front:bool) -> vec4f {
   }
   return vec4f(throughAir(rgb,distance,item.flags.w),alpha);
 }
+${cloudShader}
+${cruiseCloudShader}
 @vertex fn skyVertex(@builtin(vertex_index) id:u32) -> @builtin(position) vec4f {
   let p = vec2f(f32((id<<1u)&2u),f32(id&2u));
   return vec4f(p*2.-1.,0.,1.);
@@ -1134,7 +1231,8 @@ fn skyPhotograph(col:vec3f,ray:vec3f,day:f32,lod:f32) -> vec3f {
   let coords=vec2f(atan2(ray.z,ray.x)*.159155+.26+.00027*frame.sky.x,.5-asin(h)*.31831);
   let sky=textureSampleLevel(cirrus,repeatSampler,coords,lod).rgb;
   let clear=smoothstep(.025,.24,sky.b-sky.r);
-  let air=mix(sky*(1.22+.18*sun),sky*vec3f(.51,.81,1.14),clear);
+  let air=mix(sky*(1.22+.18*sun),sky*vec3f(.51,.81,1.14),clear)
+    *mix(vec3f(1.),cloudSun(),.46*sun*(1.-clear));
   return mix(col,air+.028*frame.haze.rgb,.79*smoothstep(.01,.15,h)*frame.sky.z*day*(1.-.90*frame.daylight.z));
 }
 @fragment fn skyFragment(@builtin(position) p:vec4f) -> @location(0) vec4f {
@@ -1158,14 +1256,16 @@ fn skyPhotograph(col:vec3f,ray:vec3f,day:f32,lod:f32) -> vec3f {
   let clouds=smoothstep(.54,.72,bank+.32*storm)*smoothstep(.015,.14,h)*frame.sky.y;
   let shade=smoothstep(.47,.89,bank+.12*storm);
   let light=mix(mix(vec3f(.0007,.00095,.0016),vec3f(.00015,.00023,.000405),shade),mix(vec3f(1.08,1.06,1.02),vec3f(.72,.76,.84),shade),day);
-  col=mix(col,light*(1.-.32*storm)+vec3f(.35*pow(sun,4.)*(1.-shade)*day),clouds);
+  col=mix(col,light*(1.-.32*storm)+cloudSun()*(.35*pow(sun,4.)*(1.-shade)*day),clouds);
   col=skyPhotograph(col,ray,day,0.);
-  col+=lowSun(ray)*(1.-.86*clouds);
+  let bankLight=stormBank(ray,sun,storm,day);
+  col=bankLight.rgb+bankLight.a*(col+lowSun(ray)*(1.-.86*clouds));
   let star=hash(floor(ray.xz/(h+.6)*850.));
   col+=vec3f(smoothstep(.9981,1.,star)*frame.sky.w*.22*(1.-storm)*smoothstep(.025,.3,h)*(1.-clouds));
   let disc=smoothstep(.99991,.99998,dot(ray,frame.sun.xyz));
   // Only fragments that passed the sky depth test light up the openings.
-  col+=frame.sunlight.w*frame.sunlight.rgb*(1.-clouds)*(.27*smoothstep(.935,1.,sun)+1.12*smoothstep(.994,1.,sun));
-  return vec4f(col + frame.sunlight.rgb*(disc*5.+.14*pow(sun,34.))*(1.-clouds),1.);
+  let transmission=bankLight.a*(1.-clouds);
+  col+=frame.sunlight.w*frame.sunlight.rgb*transmission*(.27*smoothstep(.935,1.,sun)+1.12*smoothstep(.994,1.,sun));
+  return vec4f(col + frame.sunlight.rgb*(disc*5.+.14*pow(sun,34.))*transmission,1.);
 }
 `;

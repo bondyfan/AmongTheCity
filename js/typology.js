@@ -1,4 +1,5 @@
-import { frontSeed } from './households.js';
+import { frontSeed, joinery, paintIndex } from './households.js';
+import { lots as surveyedHouses } from './brozanska-ultra/houses/lots.js';
 import { regionId } from './regions.js';
 // ---- typology.js: what KIND of Czech building a footprint is ----
 // Pure data. No three.js, no DOM, nothing that cannot run in the mesh worker or
@@ -19,12 +20,12 @@ import { regionId } from './regions.js';
 // typologylit.js) to keep each file small; this module re-exports them, so
 // every importer still asks typology.js.
 
-import { district, shoppingStreet, styleSeed, OLD, ESTATE } from './czech-districts.js';
+import { district, shoppingStreet, styleSeed, OLD, ESTATE, VILLAGE, SUBURB } from './czech-districts.js';
 import { wallFamily } from './roofdata.js';
 import { praguePlace } from './praguezone.js';
 import { pragueProfile } from './prague-fronts.js';
 import { blockCorner } from './partywalls.js';
-import { rnd, cellRect, TRIM_BANDS, FAMILIES, CELL_OF, PANEL_BALC, HOUSE_BLANK } from './typologycells.js';
+import { rnd, PIN_U, PIN_V, TRIM_BANDS, FAMILIES, CELL_OF, PANEL_BALC, HOUSE_BLANK } from './typologycells.js';
 import { shapeOf, levelsOf, pitchedTag, zoneRnd } from './typologyshape.js';
 
 export {
@@ -199,6 +200,13 @@ export function facadeRows(f, use, office) {
       : typ === 'house' || typ === 'barn' || typ === 'garage' ? TRIM_BANDS.eave
       : TRIM_BANDS.coping,
   };
+  if (region==='cz' && rows.seed && use==='house' && famName==='house' &&
+      !prague && !praguePlace(f) && !surveyedHouses.has(f._id) &&
+      !f._sq && !f._brand && !f.n && !f.u && !hasShopfront(f,use) &&
+      (district(f)===VILLAGE || district(f)===SUBURB)) {
+    rows.seed=styleSeed(f) || rows.seed;
+    rows.joinery=joinery[paintIndex(rows.seed,0)];
+  }
   if (f._liege && typ === 'tenement') {
     const {variant,shop,front} = f._liege;
     rows.mid = row(C.mid[variant]);
@@ -262,7 +270,7 @@ function slabEnd(ring, i, length) {
   }
   return hi - lo < 0.72 * (far - near);
 }
-const PLAIN_ROW = { cell: [0, 0], uv: cellRect(0, 0), band: null, frac: 0, solid: true,
+const PLAIN_ROW = { cell: [0, 0], uv: [PIN_U,PIN_V,PIN_U,PIN_V], band: null, frac: 0, solid: true,
   store: false, plain: true };
 
 // Edge roles, shared by both tiers: 0 windowed wall, 1 shopfront, 2 blank gable,

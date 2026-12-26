@@ -56,3 +56,16 @@ class_name = "PlayerProfile"
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["PlayerProfile"]
+
+[[durable_objects.bindings]]
+name = "SOCIAL"
+class_name = "SocialHub"
+
+[[durable_objects.bindings]]
+name = "RACES"
+class_name = "RaceBoard"
+script_name = "among-the-city-races"
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["SocialHub"]

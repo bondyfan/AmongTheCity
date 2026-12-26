@@ -5,6 +5,10 @@ import { venueActor } from './npc-impact.js';
 import { hash2 } from './landmarkskit.js';
 import { visitorWalk, sampleWalk } from './landmarks-tyn-walks.js';
 import { worldT } from './worldclock.js';
+import { peopleReady } from './characters/avatars.js';
+import { WalkerBatches } from './pedestrian-batches.js';
+import { promenade, sampleCircuit } from './staromak/promenade.js';
+import { seatHeight } from './staromak/terraces.js';
 import { marketGuest } from './staromak/market.js';
 
 // Small parties facing the clock, the church, or one another. Keep the
@@ -41,8 +45,11 @@ function visitors(){
 }
 
 export function squareVisitors(scene,world) {
-  const bodies=[], plan=visitors();
+  const bodies=[], plan=visitors(), original=plan.length;
+  plan.push(...promenade());
+  const batches=new WalkerBatches(scene);
   let time=0;
+
   function add(i,now){
     const b=plan[i], seed=(i*1737157+3134351)>>>0;
     const c=makeCitizen({seed,archetype:archetypeAt(hash2(i,7)).key});
@@ -50,53 +57,112 @@ export function squareVisitors(scene,world) {
     c.group.name='Návštěvník náměstí';
     scene.add(c.group);
     if(b.walk)sampleWalk(b.walk,now,b);
-    const y=world.heightAt(b.x-95620,b.z-6180,193.5);
+    if(b.circuit)sampleCircuit(b.circuit,now,b);
+    const y=world.heightAt((b.cx??b.x)-95620,(b.cz??b.z)-6180,193.5);
     c.group.position.set(b.x-95620,y,b.z-6180);
+    if(b.seated){
+      c.group.position.y+=seatHeight-.32-.425;
+      c.sitPose(1,0);
+    }
     venueActor(scene,c,y,world,'old-square:'+seed);
-    bodies.push({b,c,y,step:i*1.737});
+    bodies.push({b,c,y,step:i*1.737,batched:false});
+  }
+
+  function detail(actor,far){
+    if(far===actor.batched)return;
+    const c=actor.c;
+    actor.batched=far;
+    c.setLod(far?'far':'near');
+    if(far)c.group.removeFromParent();
+    else scene.add(c.group);
+  }
+
+  function walk(actor,now,dt){
+    const {b,c}=actor;
+    if(b.walk)sampleWalk(b.walk,now,b);
+    else if(b.circuit)sampleCircuit(b.circuit,now,b);
+    else {
+      const t=b.phase+time*b.rate;
+      const d=b.l*(.5+.5*Math.sin(t)), speed=b.l*.5*b.rate*Math.cos(t);
+      b.yaw=Math.atan2(-b.dx,-b.dz)+Math.PI*Math.min(1,Math.max(0,.5-speed*4));
+      b.speed=Math.abs(speed);
+      actor.x=b.x+b.dx*d;
+      actor.z=b.z+b.dz*d;
+    }
+    const x=(actor.x??b.x)-95620,z=(actor.z??b.z)-6180;
+    // Sample the height of distant walkers at intervals and blend between
+    // samples. Their feet still follow the slope of the square.
+    if(!actor.batched || !(actor.refresh>0)){
+      actor.target=world.heightAt(x,z,actor.y+.38);
+      actor.refresh=.18+actor.step% .08;
+    }
+    actor.refresh-=dt;
+    actor.y=actor.batched ? actor.y+(actor.target-actor.y)*Math.min(1,dt*12) : actor.target;
+    c.casualty.floor=actor.y;
+    c.group.position.set(x,actor.y,z);
+    c.group.rotation.y=b.yaw;
+    actor.step+=b.speed*dt*1.6;
+    c.walk(actor.step,b.speed/1.4,0,b.speed);
+  }
+
+  function converse(actor,now){
+    const {b,c}=actor;
+    const fair=world.oldSquare?.marketType;
+    if(b.party!=null && actor.fair!==fair){
+      actor.fair=fair;
+      const p=marketGuest(fair,b.party,b.member)??b;
+      const x=p.x-95620,z=p.z-6180;
+      c.group.position.set(x,world.heightAt(x,z,193.5)+(p.lift??0),z);
+      c.casualty.floor=c.group.position.y;
+      actor.facing=p.a;
+    }
+    const beat=now+actor.step;
+    c.group.rotation.y=(actor.facing??b.a??b.yaw)+(b.seated?0:.16*Math.sin(beat*.49));
+    if(!b.seated)c.walk(0,0,0,0);
+    if(!actor.batched){
+      const turn=Math.sin(beat*.77);
+      if(c.parts?.head)c.parts.head.rotation.y=.31*turn;
+      if(!b.seated && c.talk && beat>=(actor.nextTalk??0)){
+        actor.nextTalk=beat+6+4*Math.sin(actor.step);
+        if(turn>.45)c.talk(1.3);
+      }
+    }
+  }
+
+  function trim(n){
+    while(bodies.length>n)bodies.pop().c.dispose();
   }
   return {
-    update(night,blend,dt){
+    update(night,blend,dt,eye,settings){
       time+=dt;
-      if(blend<.2)return;
+      const density=settings?.peds??60;
+      const extra=density>=60?1:density>=34?.62:.22;
+      const count=density>0?original+Math.round((plan.length-original)*extra):0;
+      trim(count);
+      if(!count){batches.dispose();return;}
+      if(blend<.04)return;
       const now=worldT();
-      for(let j=0;j<2 && bodies.length<plan.length;j++)add(bodies.length,now);
+      // Keep the original procedural fallback if the model bank is missing.
+      const limit=peopleReady()?count:original;
+      for(let j=0;j<4 && bodies.length<limit;j++)add(bodies.length,now);
+      batches.begin();
       for(const actor of bodies){
         const {b,c}=actor;
-        if(c.casualty.dead)continue;
-        if(b.walk){
-          sampleWalk(b.walk,now,b);
-          const x=b.x-95620,z=b.z-6180;
-          actor.y=world.heightAt(x,z,actor.y+.38);
-          c.casualty.floor=actor.y;
-          c.group.position.set(x,actor.y,z);
-          c.group.rotation.y=b.yaw;
-          actor.step+=b.speed*dt*1.6;
-          c.walk(actor.step,b.speed/1.4,0,b.speed);
-        }else if(b.l){
-          const t=b.phase+time*b.rate;
-          const d=b.l*(.5+.5*Math.sin(t)), speed=b.l*.5*b.rate*Math.cos(t);
-          const x=b.x+b.dx*d-95620,z=b.z+b.dz*d-6180;
-          c.group.position.set(x,world.heightAt(x,z,actor.y+.38),z);
-          c.group.rotation.y=Math.atan2(-b.dx,-b.dz)+Math.PI*Math.min(1,Math.max(0,.5-speed*4));
-          actor.step+=Math.abs(speed)*dt*1.6;
-          c.walk(actor.step,Math.abs(speed)/1.4,0,Math.abs(speed));
-        }else{
-          const fair=world.oldSquare?.marketType;
-          if(actor.fair!==fair){
-            actor.fair=fair;
-            const p=marketGuest(fair,b.party,b.member)??b;
-            const x=p.x-95620,z=p.z-6180;
-            c.group.position.set(x,world.heightAt(x,z,193.5)+(p.lift??0),z);
-            c.casualty.floor=c.group.position.y;
-            actor.facing=p.a;
-          }
-          c.group.rotation.y=(actor.facing??b.a)+.22*Math.sin(time*.49+actor.step);
-          c.walk(0,0,0,0);
-          if(c.parts?.head)c.parts.head.rotation.y=.35*Math.sin(time*1.1+actor.step);
+        if(c.casualty.dead){
+          detail(actor,false);
+          continue;
         }
+        // Keep the actor and animation clock across the boundary, batching
+        // only its draw. Seated guests retain their full pose at the table.
+        const far=!!(eye && c.poseRow && !b.seated && !c.state.actOn && c.casualty.hp===100 &&
+          c.group.position.distanceToSquared(eye)>(actor.batched?26:32)**2);
+        detail(actor,far);
+        if(b.walk||b.l||b.circuit)walk(actor,now,dt);
+        else converse(actor,now);
+        if(far)batches.drawCitizen(c);
       }
+      batches.end();
     },
-    dispose(){for(const {c} of bodies)c.dispose();},
+    dispose(){trim(0);batches.dispose();},
   };
 }

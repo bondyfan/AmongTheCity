@@ -1,4 +1,5 @@
 import { smooth } from '../ground-contact.js';
+import { seatWheel } from '../tyre-ground.js';
 import { rollingLoad, roughness, tyreRelief } from '../tyre-relief.js';
 import { YZ } from './spec.js';
 
@@ -11,7 +12,36 @@ export function newTerrain() {
 }
 
 export function setTread(patch, loose) {
+  patch.resistance = loose;
   patch.rough = roughness(patch.id, loose) * (1 - .38 * patch.depth);
+}
+
+export function positionTyres(b, dt, reset) {
+  const dx = -Math.sin(b.heading), dz = -Math.cos(b.heading);
+  for (let i = 0; i < 2; i++) {
+    const p = i ? b.rear : b.front;
+    const f = b.scale * (i ? YZ.rearF : YZ.frontF);
+    p.x = b.x + dx * f;
+    p.z = b.z + dz * f;
+    // clearance() already measured both support heights.
+    p.y = b.floor + b.grade * f;
+    seatWheel(p, !b.air && (i || b.lift < .065), dt, reset);
+  }
+}
+
+export function rollTyres(b, dt, drive, brake) {
+  const f = b.front, r = b.rear;
+  const frontBrake = brake * (.1 * f.loose + .11 * f.soft);
+  const rearBrake = brake * (.07 * r.loose + .12 * r.soft);
+  // A slip ratio alone gives zero wheel speed when the chassis is stuck.
+  const launch = drive * (1.45 * r.loose + 2.75 * r.soft) * (1 - smooth(0, 6, b.v));
+  const roll = b.v * (1 - rearBrake) + launch;
+  f.treadSpeed = b.v * (1 - frontBrake);
+  r.treadSpeed = roll * (1 - b.rearLock) * (1 + b.wheelSlip);
+  f.slip = Math.min(1, b.v * frontBrake / 5);
+  r.slip = Math.min(1, Math.max(b.slip, Math.abs(r.treadSpeed - b.v) / 5));
+  b.spin += f.treadSpeed * dt / (YZ.wheelR * b.scale);
+  b.rearSpin += roll * dt * (1 - b.rearLock) * (1 + b.wheelSlip) / (YZ.rearR * b.scale);
 }
 
 export function motoTerrain(b, dt) {

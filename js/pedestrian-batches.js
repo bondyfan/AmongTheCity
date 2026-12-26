@@ -123,6 +123,17 @@ export class WalkerBatches {
     const c = p.cit,
       av = c.avatar;
     const skin = av.hiUrl ? c.spec.skin : null;
+    const mesh = this.append(av, skin, PLAYER_SCALE * c.size, p.heading, p.mesh.position);
+    const clip = p.speed > 0.08 && c.clip ? c.clip : (av.idles[0] ?? av.gaits[0].clip);
+    mesh.instanceColor.array[(mesh.count - 1) * 3] = farRow(av, clip, clip.dur * c.phase);
+  }
+  // Venue actors keep their own rig and hit volume even outside close range.
+  drawCitizen(c) {
+    const {position, rotation, scale} = c.group;
+    const mesh = this.append(c.avatar, null, scale.x * c.headTop / c.avatar.height, rotation.y, position);
+    mesh.instanceColor.array[(mesh.count - 1) * 3] = c.poseRow();
+  }
+  append(av, skin, scale, heading, position) {
     const key = skin ? av.id + ':' + skin : av.id;
     let mesh = this.batches.get(key);
     if (!mesh || mesh.count >= mesh.instanceMatrix.count) {
@@ -137,15 +148,12 @@ export class WalkerBatches {
       }
       this.batches.set(key, mesh);
     }
-    const i = mesh.count++,
-      scale = PLAYER_SCALE * c.size;
-    matrix.makeRotationY(p.heading);
+    matrix.makeRotationY(heading);
     matrix.multiplyScalar(scale);
     matrix.elements[15] = 1;
-    matrix.setPosition(p.mesh.position);
-    mesh.setMatrixAt(i, matrix);
-    const clip = p.speed > 0.08 && c.clip ? c.clip : (av.idles[0] ?? av.gaits[0].clip);
-    mesh.instanceColor.array[i * 3] = farRow(av, clip, clip.dur * c.phase);
+    matrix.setPosition(position);
+    mesh.setMatrixAt(mesh.count++, matrix);
+    return mesh;
   }
   end() {
     for (const mesh of this.batches.values()) {

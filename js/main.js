@@ -46,6 +46,8 @@ import { CityWorld } from './city.js';
 import { updateSquare as updateVinohrady } from './vinohrady/square.js';
 import { planRings, planCarRings } from './streamplan.js';
 import { input } from './input.js';
+import { createCarCameraHint } from './car-camera-hint.js';
+import '../css/car-camera-hint.css';
 import { Player, worldSeatAnchor, localSeatAnchor } from './player.js';
 import { Carjack } from './carjack.js';
 import { setDriver, setPassenger, doorOpen } from './cardoor.js';
@@ -85,7 +87,7 @@ import { underBridgeY } from './roadlevels.js';
 import { makeDriverView, positionDriverEye, chaseRig } from './driving-view.js';
 import { FirstPerson, FootView, indoorSpace, underEntrance } from './first-person/view.js';
 import { Travel } from './first-person/travel.js';
-import { initSettings, getSettings, shareWorld, climateSettings, setRoomSeason } from './settings.js';
+import { initSettings, getSettings, quality, shareWorld, climateSettings, setRoomSeason } from './settings.js';
 import { GraphicsApi } from './graphics-api.js';
 import { GameDisplay } from './gamedisplay.js';
 import { initOrtho } from './ortho.js';
@@ -153,12 +155,16 @@ import { Express, screenFade } from './express.js';
 import { Weapons } from './weapons.js';
 import { SpeedStreaks } from './speedfx.js';
 import { SkidMarks } from './skidmarks.js';
+import { updateVehicleMud, clearMudLens } from './vehicle-mud.js';
 import { MISSILE } from './config.js';
 import { showMenu } from './menu.js';
 import { START as raceStart } from '../server-city/races/course.js';
-import { startRace } from './race/play.js';
+import { prepareRaceStarter, startRace } from './race/play.js';
+import { arrivalShot } from './race/arrival-shot.js';
+import { leaveDuel, receiveDuels, validMatch, watchEntry } from './race/guest-invite.js';
+import { RACE_WEATHER, resetRaceInventory } from './race/arrival.js';
 import { NOON, prepareBuses, prepareRaceMap, raceTraffic } from './race/traffic.js';
-import { setRaceTime } from './worldclock.js';
+import { setRaceTime, setRoomClock, overrideSky, overrideTod, resetDevTime } from './worldclock.js';
 import { initSeated, updateSeated } from './characters/seated.js';
 import { loadPeople, whenPeople } from './characters/peopleload.js';   // modelled people, fetched while the menu is up
 import { showCreator, myLook } from './characters/creator.js';
@@ -181,7 +187,9 @@ import { Cyclists } from './cyclists.js';
 import { inKerbStall } from './kerbparking.js';
 import { parkSpots } from './parkspot.js';
 import { FreeCar } from './freecar.js';
-import { restoreAccount, onAccountChange, accountNotice } from './account.js';
+import { createWelcome, prepareWelcome } from './welcome/flow.js';
+import { welcomeKey, hasWelcomeRace, returnToWelcome, startVisit, resumeVisit } from './welcome/return.js';
+import { account as gameAccount, restoreAccount, onAccountChange, accountNotice } from './account.js';
 import { soloKey } from './account-saves.js';
 import { admission, updateHaircut } from './multiplayer.js';
 import { isDevMode, onDevModeChange } from './devaccess.js';
@@ -262,7 +270,7 @@ const display = new GameDisplay(renderer, $id('fps-meter'));
 const graphics = new GraphicsApi(display, message => ui?.toast(message, 'info'));
 const eyeExposure = new EyeExposure();
 function resizeDisplay() {
-  display.resize(window.innerWidth, window.innerHeight, window.devicePixelRatio, getSettings().resScale);
+  display.resize(window.innerWidth, window.innerHeight, window.devicePixelRatio, getSettings().resScale, quality.ratio);
 }
 resizeDisplay();
 renderer.shadowMap.enabled = true;
@@ -519,15 +527,171 @@ function pumpStoryOver(dt) {
 }
 let roadWorks = null;
 let freeCar = null;
-let raceChoice = null, raceSession = null;
+let welcome = null, welcomeModules = null;
+let raceChoice = null, raceSession = null, raceArrival = null;
+let stopInvites, stopEntry;
+
+function offerDuels() {
+  const owner=gameAccount()?.uid;
+  const available=()=>owner && gameAccount()?.uid===owner && game.mode==='play' &&
+    !raceChoice && !raceArrival && !raceSession && !graphicsLost && graphics.active==='webgpu' &&
+    regionId()==='cz' && career.dressingReady() && !$id('enter-overlay') && !fistsTaken() &&
+    !player.ragdoll && !player.held && !player.vault && !player.boarding && !player.exiting &&
+    !game.heli && !game.jet && !player.bike && !trains?.riding && !waterPlay.active &&
+    (!player.inCar || player.inCar===game.car) && !worldMap?.open && !antiStrike?.open &&
+    !phone?.isOpen && !dealer?.open && !traders?.exchange && !shopping() && !visiting() &&
+    !placement?.view && !flightNow()?.busy && !spaceflight?.active && (!net || net.online);
+  stopInvites=receiveDuels({enabled:available,multiplayer:!!net,notice:t=>ui.toast(t,'error'),
+    begin(choice) {
+      if (!available() || !validMatch(choice.live)) return false;
+      if (welcome) return welcome.startRace(choice);
+      const previous=career.live().choice;
+      if (previous.uid && previous.uid!==owner || !career.autosave('mission')) return false;
+      return startVisit({...previous,uid:owner},()=>launchRace(choice));
+    },
+  });
+}
+
+function activateRace(ranked, starter) {
+  if (raceChoice.live && (!ranked || !validMatch(raceChoice.live) || graphics.active!=='webgpu')) {
+    cancelArrival();
+    return;
+  }
+  document.querySelector('#controls-hint .at-wheel').innerHTML =
+    '<b>WASD</b> řízení · <b>Mezerník</b> ruční brzda · <b>E</b> závod · <b>M</b> mapa · <b>C</b> kamera · <b>R</b> rádio';
+  raceSession = startRace(raceChoice, {
+    camera, radio, scene, world, game, worldMap, spawn:spawnRaceCar, ranked, starter,
+    traffic:raceTraffic(traffic, cityLife, parkingLots, updateBlockers),
+  });
+  stopEntry?.();
+  stopEntry=null;
+}
+
+function cancelArrival(error) {
+  if (error) console.warn('[welcome] race arrival', error);
+  stopEntry?.();
+  stopEntry=null;
+  leaveDuel(raceChoice?.live);
+  raceArrival?.dispose();
+  raceArrival = null;
+  raceSession = null;
+  if (!returnToWelcome(false)) location.reload();
+}
+
+function launchRace(choice) {
+  if (raceChoice || raceArrival || raceSession || graphics.active !== 'webgpu' || graphicsLost ||
+      (choice.live && !validMatch(choice.live)) || (net && choice.live?.role!=='guest') ||
+      game.mode !== 'play' || !career.welcomeReady() || vitals.down() || arrest) return false;
+  raceArrival = arrivalShot({scene, world, camera, buses:cityLife.buses,
+    guest:choice.live?.role==='guest', move:moveToGrid,
+    prepare:()=>prepareRaceStarter(scene,world,camera,radio),
+    low:MOBILE || getSettings().preset==='low', activate:enterGrid, cancel:cancelArrival});
+  try {
+    // The station save and return ticket are now durable. Switch every
+    // subsequent career write, including automatic ones, to a disposable slot.
+    raceChoice = choice;
+    stopInvites?.();
+    if (choice.live) stopEntry=watchEntry(choice.live,cancelArrival);
+    if (net) leaveDuelRoom();
+    career.choose({mode:'single',start:'pardubice',freeroam:true,realistic:false,race:choice});
+    resetRaceInventory(world.stores,footCombat,player);
+    input.keys.clear();
+    input.cancelCombat();
+    input.touch.active = false;
+    input.takeDrag();
+    input.takeWheel();
+    document.exitPointerLock?.();
+    radio.stop(true);
+    crimeLaw?.clear();
+    crimeLaw = null;
+    police?.dispose();
+    police = null;
+    if (roadLaw) roadLaw.police=null;
+    ambulance?.reset();
+    for (const car of _parkedCops.values()) if (car) vehicles.remove(car);
+    _parkedCops.clear();
+    traffic.patrolP = 0;
+  } catch (error) { cancelArrival(error); }
+  return true;
+}
+
+function leaveDuelRoom() {
+  // The social socket stays up. The original room receives BYE before
+  // the car or the local character moves a single metre towards the grid.
+  leaveCity();
+  setOnlineUid('');
+  setRoomClock(null);
+  roomAid=changes=roomCars=null;
+  world.roomImpact=null;
+  footCombat.emit=footCombat.pvp=footCombat.sharedDamage=null;
+  traffic.street=peds.street=cyclists.street=null;
+  traffic.sharedDriverHit=traffic.sharedDriverHealth=null;
+  parkingLots.roomTod=parkingLots.moved=null;
+  if (cityLife.kerb) cityLife.kerb.roomTod=cityLife.kerb.moved=null;
+  if (placement?.ctx) placement.ctx.net=placement.ctx.roomCars=null;
+  ui.setStatus({online:null});
+}
+
+function moveToGrid() {
+  const {x,z}=raceStart;
+  if (game.car) {
+    const old=game.car;
+    player.setInCar(null);
+    carStop();
+    game.car=null;
+    vehicles.remove(old);
+  }
+  Object.assign(player.pos,{x,z});
+  world.terrain.ensure?.(x,z);
+  player.y=world.walkY(x,z);
+  return ()=>world.terrain.ready(x,z) && world.built.has(chunkKey(x,z));
+}
+
+function enterGrid(ranked, starter) {
+  if (!hasWelcomeRace() || vitals.down() || graphics.active !== 'webgpu') throw Error('Start přerušen');
+  welcome?.dispose();
+  welcome = freeCar = null;
+  overrideSky(null);
+  overrideTod(null);
+  resetDevTime();
+  peds.max = cyclists.max = 0;
+  cyclists.clear();
+  // The first sweep happens before peds.update can empty its last list
+  // of people crossing streets. Any one of them suppresses cars within 32 m.
+  traffic.actors = traffic.people = traffic.watchers = traffic.walkers = null;
+  traffic.parkedHulls = _parkedHulls;
+  ui.setSelf({name:raceChoice.name, uid:localUid()});
+  activateRace(ranked,starter);
+}
+
 function spawnRaceCar(previous) {
   if (previous) {
     fpCabin(null);
+    waterPlay.reset();
+    player.endRagdoll();
+    if (vitals.down()) { vitals.revive(); statusbar.hideBanner(); }
+    if (_ejCar === previous) { _ejCar = null; _ejT = 0; }
+    const index = parked.indexOf(previous);
+    if (index >= 0) parked.splice(index,1);
     player.setInCar(null);
     carStop();
-    radio.stop();
-    vehicles.remove(previous);
+    radio.stop(true);
+    if (vehicles.cars.has(previous)) vehicles.remove(previous);
+  } else if (raceArrival) {
+    // The kerb and lot owners have already released their cars in reset().
+    // Recreate the seeded fleet without a loan, owned or abandoned vehicle
+    // blocking a lane or the timing line.
+    for (let i=parked.length-1;i>=0;i--) {
+      const car = parked[i];
+      if (car._show && !car._show.gone && !car.owned) continue;
+      parked.splice(i,1);
+      vehicles.remove(car);
+    }
+    parkedFleet.length = 0;
+    _fleetDone.clear();
+    placeFleets(world.city);
   }
+  vitals.reset();
   const {x,z,heading} = raceStart;
   const car = vehicles.add('octavia',x,z,heading,0x2061aa);
   fuel.fill(car,Infinity);
@@ -540,7 +704,6 @@ function spawnRaceCar(previous) {
   camInit = false; camYaw = heading; camDist = CAM_DIST_MIN; fpView = false;
   $id('speedo').classList.remove('hidden');
   if (takeWheel(car)) carStart(car.kind);
-  radio.enter(car);
   input.keys.clear();
   return car;
 }
@@ -1688,8 +1851,15 @@ input.onKey('KeyN', () => {
   express?.skip(screenFade);
 });
 
+function byWelcomeCar() {
+  // At the handover both the bicycle and the Octavia are within reach.
+  // A step towards the rack restores the usual choice of bicycles.
+  return welcome && freeCar?.car && Math.hypot(player.pos.x-SPAWN.x, player.pos.z-SPAWN.z) < .75 &&
+    nearestEnterableCar() === freeCar.car;
+}
+
 function canTakeBike() {
-  return bikes && handsFree() && !journey && !meeting && !heist && !flightNow()?.busy;
+  return bikes && handsFree() && !journey && !meeting && !heist && !flightNow()?.busy && !byWelcomeCar();
 }
 
 function panelAction(action) {
@@ -1717,7 +1887,9 @@ function atSelene() {
 
 input.onKey('KeyE', () => {
   if (game.mode !== 'play' || worldMap?.open) return;
+  if (raceArrival) return;
   if (raceSession) { raceSession.menu(); return; }
+  if (welcome && (welcome.filming || document.body.dataset.panelOpen || anyPanelOpen())) return;
   if (phone?.isOpen || dealer?.open || antiStrike?.open) return;
   if (handsFree() && antiStrike?.use()) return;
   if (player.ragdoll) return;      // flying through the air is not a door
@@ -1728,6 +1900,7 @@ input.onKey('KeyE', () => {
     return;
   }
   if ((journey || meeting || heist) && document.body.dataset.panelOpen) return;
+  if (welcome?.use()) return;
   // The story answers first: its opening is a film and E is the phone.
   if (journey?.use()) return;
   if (meeting?.use(player)) return;
@@ -2198,6 +2371,12 @@ function stepOutOfCar() {
 }
 
 // ---------- C: switch between first and third person ----------
+const carCameraHint = createCarCameraHint({
+  touch: MOBILE,
+  blocked: () => fistsBusy() || fistsTaken() || input.suspended?.() || anyPanelOpen() || phone?.isOpen ||
+    dealer?.open || traders?.exchange || shopping() || visiting() || placement?.view || spaceflight?.active ||
+    graphicsLost || raceSession?.locked,
+});
 // The window and the belt are reachable only from the passenger seat.
 for (const key of ['KeyO', 'KeyU']) input.onKey(key, () => {
   if (game.mode === 'play' && !document.body.dataset.panelOpen) flightNow()?.look(key);
@@ -2213,7 +2392,9 @@ input.onKey('KeyC', () => {
     }
     return;
   }
+  if (game.car && !carCameraHint.canSwitch(game, player)) return;
   fpView = !fpView;
+  if (game.car) carCameraHint.switched(v);
   // Come up looking down the ROAD on both axes. Pitch alone was not enough:
   // camYaw carries whatever bearing the chase cam was orbiting at, and the FP
   // branch only CLAMPS it to ±FP_YAW — so pressing C after dragging the boom
@@ -2405,7 +2586,7 @@ function updateStationCars(x, z) {
 // player has no car, heli or jet and reads as on foot (flight.js cabinBusy).
 // The hands are the UI's (fistsBusy): the big map or any panel owns the mouse.
 function fistsTaken() {
-  return !!(vitals.down() || arrest || storyOver || journey?.filming || meeting?.filming || heist?.filming
+  return !!(vitals.down() || arrest || storyOver || raceArrival || welcome?.filming || journey?.filming || meeting?.filming || heist?.filming
     || flightNow()?.cabinBusy);
 }
 function fistsBusy() {
@@ -2624,6 +2805,9 @@ function spotRnd(x, z, salt) {
 // parkedFleet[64] is the first Prague car on every client whatever order the
 // two cities streamed in (parkedFleet has holes until both are parked).
 const _fleetDone = new Set();
+// parkSpots is a deterministic footprint search over the static map.
+// Reuse its original result, including bays occupied by the free-play car.
+const welcomeBays = new WeakMap();
 function placeFleets(city) {
   for (let pi = 0; pi < START_PLACES.length; pi++) {
     const place = START_PLACES[pi];
@@ -2640,7 +2824,8 @@ function placeParkedCars(city, spawn = SPAWN, base = 0) {
   // nearby car park, every one on a footprint clear of walls, props, trees and
   // lanes (a 1.2 m disc pushed out of a wall was not a car: the first one stood
   // with its nose in a kiosk). (kx, kz) is the spot as the map gave it.
-  const spots = parkSpots(city, spawn).slice(0, FLEET_STRIDE);
+  const spots = (raceArrival && welcomeBays.get(spawn)) ?? parkSpots(city, spawn).slice(0, FLEET_STRIDE);
+  if (career.welcome()) welcomeBays.set(spawn,spots);
   // The closest mapped car park, with the two forecourt reserves as fallback.
   const story = career.activeStory();
   const meetSpot = base === 0 && story && spots.length
@@ -3207,6 +3392,7 @@ function updateHud(dt) {
   touchControls?.(game.jet ? 'jet' : game.heli ? 'heli' : game.car ? 'car'
     : bikes?.motorized ? 'moto' : player.bike || waterPlay?.ride ? 'ride' : player.inCar ? 'seat'
     : footCombat.armed ? 'armed' : 'foot');
+  carCameraHint.update(game, player);
   updateRadio(radioSeat(), getSettings().volume === 0, fpView);
   $id('tod-clock').textContent = todClock(tod());
   if (waterPlay?.ride) {
@@ -3308,7 +3494,7 @@ function updateHud(dt) {
         + ' · ' + tickets.hintNear(t);
       hint.classList.remove('hidden');
     }
-    else if (!player.inCar && !game.car && express?.hintAt(player.pos.x, player.pos.z)) {
+    else if (!player.inCar && !game.car && express?.hintAt(player.pos.x, player.pos.z) && !byWelcomeCar()) {
       hint.textContent = express.hintAt(player.pos.x, player.pos.z);
       hint.classList.remove('hidden');
     }
@@ -3560,7 +3746,7 @@ renderer.domElement.addEventListener('click', () => {
   // which is exactly here, and it is idempotent.
   chatter?.preload();
   if (game.mode !== 'play') return;
-  if (document.body.dataset.panelOpen || placement?.view) return;
+  if (document.body.dataset.panelOpen || placement?.view || raceArrival || welcome?.filming) return;
   if (!MOBILE && getSettings().mouseLook && !input.locked && renderer.domElement.requestPointerLock) {
     renderer.domElement.requestPointerLock();
     // Swallow THIS press. input.js sets leftPressed on a window-level mousedown
@@ -3581,30 +3767,31 @@ if (MOBILE) window.addEventListener('touchend', () => {
 let orthoMgr = null;
 let nextClimate = 0;
 function refreshClimate() {
+  if (raceArrival) return;
   const previous = climate.bare;
-  const weather = raceChoice ? {season:'summer',weather:'clear'} : climateSettings();
+  const weather = raceChoice ? RACE_WEATHER : climateSettings();
   const ms = climateTimeMs();
   Object.assign(climate, sampleClimate(ms, region(), weather, storyClock.active));
   updateVinohrady(scene, world, player?.pos, getSettings(), weather, climate, ms);
+  refreshFoliage(previous);
+  nextClimate = performance.now() + 500;
+}
+function refreshFoliage(previous) {
   if (previous !== climate.bare) {
     trees?.setQuality(getSettings());
     grass?.setEnabled(!climate.bare && getSettings().grass !== false);
   }
-  nextClimate = performance.now() + 500;
 }
 
 function applySettings(s, key) {
   if (key === 'resScale') { resizeDisplay(); return; }
   if (!streetQuality(s)) for (const local of localDetails) local.dispose();
   if (key === 'season' || key === 'weather') { refreshClimate(); return; }
+  if (key === 'autoQuality' || key === 'preset') return applyGraphics(s, key);
   // cheap, always-safe knobs first
   setVolume(s.volume ?? 0.8);
   const music = $id('loading-music');
   if (music) music.volume = s.volume ?? 0.8;
-  resizeDisplay();
-  if (world) world.viewChunks = s.viewChunks;
-  // the ground's street-level detail is one shared uniform: no rebuild, no recompile
-  GROUND_DETAIL.value = s.groundDetail === false ? 0 : 1;
   if (traffic) traffic.maxCars = s.traffic;
   if (traffic) traffic.patrolP = relaxed ? 0 : (s.police ?? 0.70);
   if (peds) peds.max = raceChoice ? 0 : s.peds ?? 34;
@@ -3621,6 +3808,19 @@ function applySettings(s, key) {
     if (!chatter.enabled) chatter.silence();
   }
   if (chatBubbles) chatBubbles.enabled = s.chatBubbles !== false;
+  if (!s.mouseLook && input.locked) document.exitPointerLock();
+  if (net) {
+    net.showNames = s.showNames !== false;
+    net.tags?.setRange?.(s.nameDist);
+  }
+  applyGraphics(s, key);
+}
+
+// Changing a graphics tier must never reapply traffic, sound or room settings.
+function applyGraphics(s, key) {
+  resizeDisplay();
+  if (world) world.viewChunks = s.viewChunks;
+  GROUND_DETAIL.value = s.groundDetail === false ? 0 : 1;
   // Every quality level supports entering buildings. The old saved switch
   // now chooses whether to prepare rooms before the player approaches.
   if (world?.interiors) {
@@ -3641,16 +3841,6 @@ function applySettings(s, key) {
       sun.shadow.map?.dispose();
       sun.shadow.map = null;
     }
-  }
-  if (!s.mouseLook && input.locked) document.exitPointerLock();
-  // co-op preferences. These are not performance knobs and deliberately do not
-  // ride the graphics preset: a name tag is either information you want over
-  // your friends' heads or clutter you don't, and that has nothing to do with
-  // how fast the machine is. Both are no-ops in single player — netcity never
-  // constructs a NameTags when there is nobody to label.
-  if (net) {
-    net.showNames = s.showNames !== false;
-    net.tags?.setRange?.(s.nameDist);
   }
   // chunk-recipe knobs: flip the flags on the shared mats and rebuild
   if (world) {
@@ -3741,7 +3931,8 @@ async function boot() {
   // the chain stores: glass, doors, fittings, people and shopping near the player
   world.stores = new StoreWorld(scene, world, {
     wallet, vitals, wanted, toast: policeToast, storage: globalThis.localStorage ?? null,
-    bagKey: raceChoice ? 'atc-bag-race' : regionKey(career.multiplayerKey() ? career.multiplayerKey() + '-bag' : soloKey(career.isFreePlay() ? FREE_BAG_KEY : 'atc-bag')),
+    bagKey: raceChoice ? 'atc-bag-race' : career.welcomeBag() ??
+      regionKey(career.multiplayerKey() ? career.multiplayerKey() + '-bag' : soloKey(career.isFreePlay() ? FREE_BAG_KEY : 'atc-bag')),
     hour: () => tod() * 24, time: () => worldT(), makeCitizen,
     // a showroom's display cars are the game's own vehicles, in the same `parked` list as every other
     cars: { add: (...a) => vehicles.add(...a), remove: (c) => vehicles.remove(c), parked,
@@ -4152,7 +4343,7 @@ async function boot() {
     world.antiStrike = antiStrike = createHall({scene, world, player, getNet:()=>net, input,
       walking:walkingNow, blocked:()=>vitals.down() || game.mode!=='play' || !!arrest || !!storyOver ||
         !!journey || !!meeting || !!heist, map:worldMap});
-    input.suspended = () => antiStrike.open;
+    input.suspended = () => antiStrike.open || !!raceArrival || welcome?.filming;
   }
   footCombat.viewMuzzle = () => armFoot && firstPerson.indoor.muzzle(camera);
   traders = new StreetTraders({ shared: !!net, scene, world, player, wallet, input, hint: ui_hint,
@@ -4395,13 +4586,19 @@ async function boot() {
     }
   }
   career.attach(careerHost());
+  if (career.welcome()) welcome = mountWelcome();
   const raceReady = raceChoice && (await raceBuses) && raceChoice.mapReady && !legacy;
   game.mode = 'play';
-  if (raceChoice) raceSession = startRace(raceChoice, {
-    camera,
-    scene, world, game, worldMap, spawn:spawnRaceCar, ranked:raceReady,
-    traffic:raceTraffic(traffic, cityLife, parkingLots, updateBlockers),
-  });
+  if (raceChoice?.live) {
+    // The device is selected at boot, but only the first submitted world
+    // frame establishes which renderer actually drew the grid.
+    const until=performance.now()+15000;
+    while (graphics.active!=='webgpu' && performance.now()<until)
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+    if (!raceReady || graphics.active!=='webgpu' || !validMatch(raceChoice.live)) return cancelArrival();
+  }
+  if (raceChoice) activateRace(raceReady);
+  else offerDuels();
   ambientStart();
   if (!arrival() || arrival()?.carry?.resume) roomAid?.resume();
   // builds pace themselves from here on — during boot the queue must drain
@@ -4411,7 +4608,7 @@ async function boot() {
   if (MOBILE) touchControls = installTouch({
     hud: $id('hud'), canvas: renderer.domElement, input, ignition: ignitionKey, arms: footCombat.arms,
     blocked: () => graphicsLost || fistsBusy() || visiting() || shopping() || spaceflight?.active
-      || document.body.classList.contains('story-cinema') || storyOver || arrest,
+      || document.body.classList.contains('story-cinema') || raceArrival || storyOver || arrest,
   });
   $id('hud').classList.remove('hidden');
   const ov = $id('enter-overlay');
@@ -4493,6 +4690,8 @@ function tick(src) {
     const catchUp = fromInterval && (!raceSession || document.hidden);
     let remaining = Math.min(elapsed, catchUp ? 1.0 : 0.05);
     graphics.world(game.mode === 'play' && !antiStrike?.match?.active && !spaceflight?.active && !visiting());
+    if (!graphics.inWorld) quality.frame(null);
+    if (!graphics.inWorld) clearMudLens();
     if (antiStrike?.match?.active || spaceflight?.active || visiting()) rainAudio(0, false);
     if (game.mode!=='play' || antiStrike?.match?.active || spaceflight?.active || visiting()) soundscapes.stop();
     if (antiStrike?.match?.active) {
@@ -4505,7 +4704,7 @@ function tick(src) {
       // Keep the walkable position for saves and peers. Flight has its own metre frame.
       if (net) updatePeers(remaining);
       if (!fromInterval && !document.hidden) {
-        display.frame(src, getSettings().showFps);
+        display.frame(src, getSettings().showFps, false);
         spaceflight.frame(Math.min(elapsed, .1));
       }
       return;
@@ -4520,8 +4719,11 @@ function tick(src) {
     while (remaining > 0) {
       const dt = Math.min(remaining, 0.05);
       remaining -= dt;
-      stepGame(dt);
+      stepGame(dt, fromInterval || document.hidden ? 0 : Math.min(elapsed, .5));
     }
+    // Timer ticks simulate the city but skip the film's camera pass.
+    // Keep the last film frame on screen during a stall.
+    if ((fromInterval || document.hidden) && (raceArrival || welcome?.filming)) return;
     // A region transfer is covered by the loading screen. Do not send the
     // partially streamed city to the GPU while its road profiles settle.
     if (MOBILE && (game.mode === 'boot' || document.hidden || graphicsLost)) return;
@@ -4535,7 +4737,12 @@ function tick(src) {
     // back under the bar). Without this pass emissive is just a pale box.
     // God rays ride the same pass at dawn and dusk.
     const gs = getSettings();
-    display.frame(game.mode === 'play' && !document.hidden ? src : null, gs.showFps);
+    const sampling = graphics.active === 'webgpu' && !fromInterval && !document.hidden && !graphicsLost
+      && !fistsBusy() && !fistsTaken() && !anyPanelOpen() && !phone?.isOpen && !dealer?.open
+      && !shopping() && !traders?.exchange && !placement?.view && !raceSession?.locked
+      && !raceSession?.spectatorFocus && !document.body.classList.contains('story-cinema') && !$id('enter-overlay');
+    display.frame(game.mode === 'play' && !document.hidden ? src : null, gs.showFps, sampling);
+    if (!sampling) quality.frame(null);
     // Keep simulating the city. Skip the occluded street pass only after
     // the eye has crossed the threshold, never detach either canvas.
     if (shopFillsView()) {
@@ -4624,6 +4831,7 @@ function tick(src) {
     } else if (!drawn) {
       renderer.render(scene, camera);
     }
+    if (sampling && drawn) quality.frame(src);
     if (shopping()) drawShop(!!drawn);
     fightHud?.update(camera, combat?.now ?? 0, !!combat?.stance);
     if (clearStart && game.mode === 'play') {
@@ -4631,7 +4839,8 @@ function tick(src) {
       clearStart = null;
     }
   } catch (err) {
-    showFatal(err);
+    if (raceArrival) cancelArrival(err);
+    else showFatal(err);
   } finally {
     eyeExposure.end(renderer);
     traders?.vision.finish();
@@ -4681,9 +4890,22 @@ function ejectDriver(c) {
   _ejCar = c; _ejT = 2.5;
 }
 
-function stepGame(dt) {
+function stepGame(dt, visibleSeconds) {
   footCombat?.hands.restore();
   walkingFrame = false;
+  if (raceArrival && visibleSeconds) {
+    try {
+      const previous = climate.bare;
+      const done = raceArrival.step(visibleSeconds,raceSession?.prepared);
+      refreshFoliage(previous);
+      if (done) {
+        raceArrival.dispose();
+        raceArrival = null;
+        input.keys.clear();
+        refreshClimate();
+      }
+    } catch (error) { cancelArrival(error); return; }
+  }
   if (performance.now() >= nextClimate) refreshClimate();
   if (game.mode !== 'play') return;
 
@@ -5032,8 +5254,19 @@ function stepGame(dt) {
   antiStrike?.update(dt);
   dealer?.step(dt,sky.nightK,net?.remotes);
   traders?.step(dt);
+  if (visibleSeconds) welcome?.update(dt, visibleSeconds);
   updateCamera(dt);
+  if (visibleSeconds) welcome?.afterCamera(dt);
+  if (visibleSeconds && raceArrival) {
+    try { raceArrival.compose(game.car,raceSession); }
+    catch (error) { cancelArrival(error); return; }
+  }
   raceSession?.ghostView(camera,dt);
+  const muddyRide = game.jet || game.heli ? null : game.car ?? (bikes.motorized ? bikes.active : null);
+  updateVehicleMud(dt, muddyRide, !!muddyRide && !game.car,
+    muddyRide && !fpView && !_filmed && !fistsTaken() && !fistsBusy() && !document.hidden &&
+    !phone?.isOpen && !shopping() && !dealer?.open && !traders?.exchange && !placement?.view && !raceSession?.spectatorFocus &&
+    !raceSession?.locked && !player.boarding && !player.exiting ? camera : null);
   // Use the same eye for WebGPU pool membership, coverage and culling.
   if (gpuTrees) trees?.update(camera, dt, sky?.nightK ?? 0, sky?.lightDir, true);
   // A passenger, chase or free camera can be far from the player's feet.
@@ -5061,7 +5294,7 @@ function stepGame(dt) {
   updateMiru(camera.position, getSettings().preset !== 'low');
   updateFrontages(world, performance.now());
   updateStreetLight(world, camera.position, player, performance.now());
-  updateSky(sky, skyTod(), camera, scene,
+  updateSky(sky, raceArrival?.hour ?? skyTod(), camera, scene,
     world?.terrain?.heightAt?.(camera.position.x, camera.position.z) ?? (camera.position.y - 6));
   const eye = camera.position;
   world.stationPassages.updateVisibility(eye, sky.edgeFar);
@@ -5145,10 +5378,10 @@ function stepGame(dt) {
   winterStep(dt,player,world,game.mode!=='play' || fistsBusy() || fistsTaken() || phone?.isOpen || dealer?.open,
     game.car || player.inCar || game.heli || game.jet || trains?.riding || flightNow()?.aboard || journey?.aboard);
   // Wait until the garage has restored any purchased car before choosing a bay.
-  raceSession?.update();
+  if (!raceArrival) raceSession?.update();
   if (freeCar?.pending && !vitals.down()) {
     const car = freeCar.update(dt);
-    if (car) {
+    if (car && !welcome?.filming) {
       const d = Math.hypot(car.x - player.pos.x, car.z - player.pos.z);
       policeToast(regionId() === 'mahe' ? carLabel(car) : 'Modrá Škoda Octavia', { icon: '🚙', kind: 'good', ms: 7500,
         sub: d < 3.4 ? (MOBILE ? 'U dveří auta klepni na Akce' : 'Odemčeno · plná nádrž · E u dveří auta')
@@ -5544,8 +5777,14 @@ async function start() {
   };
   // (a flight from another region lands in play: the menu was answered there)
   let choice = arrivalChoice();
-  if (choice) await restoring;
-  else choice = await showMenu(playLoadingMusic);
+  if (choice || history.state?.welcomeRace) await restoring;
+  if (!choice && history.state?.welcomeRace) choice=resumeVisit();
+  if (!choice) choice = await showMenu(playLoadingMusic);
+  if (choice.welcome && choice.welcomeOwner !== welcomeKey()) {
+    // Drop the consumed flight handover if the profile changed in transit.
+    location.reload();
+    return;
+  }
   let onlineLook = '';
   while (choice.mode === 'server') {
     try {
@@ -5605,11 +5844,12 @@ async function start() {
   }
   ui.setSelf({ name: choice.name || getPlayerName(), uid: localUid() });
   raceChoice = choice.race ?? null;
-  if (raceChoice) {
-    document.querySelector('#controls-hint .at-wheel').innerHTML =
-      '<b>WASD</b> řízení · <b>Mezerník</b> ruční brzda · <b>E</b> závod · <b>M</b> mapa · <b>C</b> kamera · <b>R</b> rádio';
+  if (raceChoice?.live) {
+    if (!validMatch(raceChoice.live)) return cancelArrival();
+    stopEntry=watchEntry(raceChoice.live,cancelArrival);
   }
   career.choose(choice);
+  if (career.welcome()) welcomeModules = prepareWelcome(career.welcome().phase);
   // what a crossing to another region carries (js/regions.js enterRegion)
   setCarryHook(() => ({ ...career.live(), name: getPlayerName() }));
   if (net) shareWorld();     // co-op: traffic, crowd and police are everybody's (js/worldsettings.js)
@@ -5654,9 +5894,13 @@ async function start() {
 // rather than 'beforeunload' because Safari and every mobile browser fire it
 // on the bfcache path too, where beforeunload simply never runs. Guarded and
 // nulled: single player has no `net`, and a second pagehide must not resend.
-window.addEventListener('pagehide', () => {
+window.addEventListener('pagehide', event => {
+  if (!event.persisted) welcome?.dispose();
   placement?.cancel();
   traders?.clear();
+  leaveCity();
+});
+function leaveCity() {
   if (!net) return;
   roomAid?.leave();
   const n = net; net = null;
@@ -5683,9 +5927,10 @@ window.addEventListener('pagehide', () => {
   for (const uid of _ghostVeh.keys()) { try { ghosts?.drop(uid); } catch {} }
   _ghostVeh.clear();
   if (_heliClaims.size) { _heliClaims.clear(); try { applyHeliVisibility(); } catch {} }
-});
+}
 
 start().catch(err => {
+  if (raceChoice?.live) return cancelArrival(err);
   clearStart?.();
   $id('loading-music')?.pause();
   journey?.dispose(); journey = null;
@@ -5798,3 +6043,44 @@ function careerHost() {
   };
 }
 window.__atc.career = career;
+
+function mountWelcome() {
+  const host = Object.assign(careerHost(), { camera, renderer, phone, wallet, career, vitals, wanted, showPhone, bikes });
+  const skip = e => {
+    if (e.metaKey || e.ctrlKey || e.altKey || document.body.dataset.panelOpen) return;
+    e.stopImmediatePropagation();
+    if (e.key === 'Escape' || e.code === 'Space') {
+      e.preventDefault();
+      if (!e.repeat) welcome?.skip();
+    }
+  };
+  const lens = { fov: camera.fov, near: camera.near, far: camera.far, zoom: camera.zoom };
+  const toasts = $id('toasts');
+  const visibility = toasts?.style.visibility;
+  function cinema(on) {
+    document.body.classList.toggle('story-cinema', on);
+    if (toasts) toasts.style.visibility = on ? 'hidden' : visibility;
+    input.keys.clear();
+    input.cancelCombat();
+    input.touch.active = false;
+    input.takeDrag();
+    input.takeWheel();
+    if (on) {
+      window.addEventListener('keydown', skip, true);
+      document.exitPointerLock?.();
+    } else {
+      window.removeEventListener('keydown', skip, true);
+      Object.assign(camera, lens);
+      camera.up.set(0, 1, 0);
+      camera.updateProjectionMatrix();
+    }
+  }
+  return createWelcome(host, {
+    state: career.welcome(), modules: welcomeModules, cinema, save: career.saveWelcome, launchRace,
+    ready: () => game.mode === 'play' && career.welcomeReady() && !document.hidden && !graphicsLost && !$id('enter-overlay'),
+    active: () => !fistsBusy() && !fistsTaken() && !anyPanelOpen() && !phone?.isOpen &&
+      !dealer?.open && !traders?.exchange && !shopping() && !visiting() && !placement?.view &&
+      !player.ragdoll && !player.boarding && !player.exiting && !player.held &&
+      !flightNow()?.busy && !spaceflight?.active && !document.hidden && !graphicsLost,
+  });
+}

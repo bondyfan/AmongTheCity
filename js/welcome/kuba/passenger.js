@@ -1,0 +1,80 @@
+import { Player, localSeatAnchor } from '../../player.js';
+import { entryDoor } from '../../carentry.js';
+import { WALK } from '../../config.js';
+import { hullContains, makeRoute, planRound } from '../../carhull.js';
+import { setDoor, setPassenger } from '../../cardoor.js';
+import { sfx } from '../../audio.js';
+import { distance } from './route.js';
+import { STATION_HOST as host } from '../station-meet.js';
+
+const shut = () => sfx('door_close',.57);
+
+// Check the actual right-door landing before giving up the seat. Player
+// would otherwise look for an alternative exit past the bumpers.
+function clearExit(world,car) {
+  const {z} = localSeatAnchor(car,1);
+  const x = car.wid/2 + (entryDoor(car,1) ? .78 : .9);
+  const c = Math.cos(car.heading), s = Math.sin(car.heading);
+  const feet = {x:car.x+x*c+z*s,z:car.z-x*s+z*c};
+  return distance(feet,host)>1.1 && !hullContains(car,host.x,host.z,.8) &&
+    Math.abs(world.walkY(feet.x,feet.z)-car.y)<.5 &&
+    !world.collide(feet,WALK.radius,{yLo:car.y,aboveY:car.y+.3});
+}
+
+export function passenger(ctx, spot) {
+  // A local second body, with its own inputs and the same door and seat
+  // controller as the driver. This uid casts m06 from the game's catalogue.
+  const body = new Player(ctx.scene,spot.x,spot.z,Math.PI,'welcome-kuba');
+  body.mesh.name = 'Kuba';
+  body.mesh.position.y = body.y = ctx.world.walkY(spot.x,spot.z);
+  const input = { keys:new Set(), moveX:0, moveZ:0 };
+  const walk = { world:ctx.world, input, camYaw:0 };
+  const around = makeRoute();
+  let greeting = 0, lastCar = null;
+  function approach(dt) {
+    let dx = host.x-body.pos.x, dz = host.z-body.pos.z;
+    const left = Math.hypot(dx,dz);
+    if (left<=1.35 || greeting) {
+      input.moveZ = 0;
+      greeting += dt;
+      return;
+    }
+    // The driver's own hull is omitted from world.collide. Go round
+    // the nearest end if the passenger door opens away from the organizer.
+    const car = lastCar;
+    if (car && distance(body.pos,car)<6 && !hullContains(car,host.x,host.z,.5)) {
+      const c = Math.cos(car.heading), s = Math.sin(car.heading);
+      const x = body.pos.x-car.x, z = body.pos.z-car.z;
+      const u = x*c-z*s, v = x*s+z*c;
+      planRound(car.wid/2,car.len/2,.56,u,v,u+dx*c-dz*s,v+dx*s+dz*c,around);
+      dx = (around.x[0]-u)*c+(around.z[0]-v)*s;
+      dz = (around.z[0]-v)*c-(around.x[0]-u)*s;
+    }
+    input.moveZ = -Math.min(.88,left-1);
+    walk.camYaw = Math.atan2(-dx,-dz);
+  }
+  return {
+    body,
+    board(car) {
+      return body.boardVehicle(car,1,{ onDoor:()=>sfx('door_open',.55), onShut:shut });
+    },
+    leave() {
+      lastCar = body.inCar;
+      if (!clearExit(ctx.world,lastCar)) return false;
+      if (!body.beginExit({onShut:shut})) return false;
+      sfx('door_open',.55);
+      return true;
+    },
+    update(dt,walking) {
+      if (walking) approach(dt);
+      body.update(dt,walk);
+      return greeting>=5;
+    },
+    dispose() {
+      const car = body.inCar ?? body.boarding?.veh ?? body.exiting?.veh;
+      if (body.inCar && car.seats?.[1]===body) setPassenger(car,null);
+      if (car?._door?.seat===1) setDoor(car,1,0);
+      body.dispose();
+    },
+  };
+}

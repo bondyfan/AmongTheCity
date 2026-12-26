@@ -4,15 +4,20 @@ import { beacon, carShade } from './city-light.js';
 import { signalInstance } from './signals.js';
 import { VehicleLenses } from './vehicle-lights.js';
 import { instanceBlocks, meshBlocks } from './visible-ranges.js';
+import { packSoles, packTyres } from './contact-shadows.js';
 import { ProbeGrid } from './gi-grid.js';
 import { spruceBoughs } from './spruce.js';
 import { SeatImages } from './seats.js';
 import { Woodland } from './woodland.js';
+import { PendingGround } from './pending-ground.js';
 import { hasMeadowBed } from '../meadow-bed.js';
 import { streetInstance } from './street-instance.js';
 import { cabinFinishes } from '../cabin-light.js';
 import { driverHand } from './driver-hands.js';
 import { collectWheelSpray } from './wheel-spray.js';
+import { cloudFields } from '../clouds.js';
+import { CloudVolumes } from './cloud-volumes.js';
+import { packCruise } from './cruise-clouds.js';
 import * as T from 'three';
 import { carBodyData } from '../carbody-data.js';
 import { distantTree, treeInstance, packGrove, groveValid } from './trees.js';
@@ -53,10 +58,13 @@ export class SceneDraws {
   cityLights = [];
   lenses = new VehicleLenses();
   woodland = new Woodland();
+  pendingGround = new PendingGround();
   cloudBounds = new T.Sphere();
+  volumes = new CloudVolumes();
   worldBounds = new T.Sphere();
   cameraView = new T.Frustum();
   shadowView = new T.Frustum();
+  shadowFocus = new T.Vector3();
   projection = new T.Matrix4();
   lightProjection = new T.Matrix4();
   instances = new Float32Array(4096 * STRIDE);
@@ -85,6 +93,7 @@ export class SceneDraws {
     scene.updateMatrixWorld();
     camera.updateMatrixWorld();
     this.camera = camera;
+    this.photoGround = !!world?.mats?.ortho;
     this.bare = !!climate?.bare;
     this.tails.length=0;
     this.lenses.count=0;
@@ -103,12 +112,17 @@ export class SceneDraws {
     this.windows.prepare(camera,this.projection,settings);
     scene.onBeforeRender(renderer,scene,camera,null,this.windows.active.length ? this.windows : null);
     this.shadows = !!(settings.shadows && sky.sun.castShadow);
-    this.refreshShadow = this.shadows && (renderer.shadowMap.needsUpdate || !this.shadowValid);
+    // A cut can cross the entire map on a half-rate frame. Only reuse
+    // the previous projection for continuous motion within its footprint.
+    const focus=sky.sun?.target?.position;
+    this.refreshShadow = this.shadows && (renderer.shadowMap.needsUpdate || !this.shadowValid ||
+      !!focus && this.shadowFocus.distanceToSquared(focus) > (.2*sky.sun.shadow.camera.right)**2);
     if (this.refreshShadow) {
       sky.sun.shadow.updateMatrices(sky.sun);
       const sun = sky.sun.shadow.camera;
       this.lightProjection.multiplyMatrices(sun.projectionMatrix,sun.matrixWorldInverse);
       this.shadowView.setFromProjectionMatrix(this.lightProjection);
+      if (focus) this.shadowFocus.copy(focus);
     }
     // Resolve the local body before taking any draw snapshots. A borrowed
     // head, hat, held item or shadow can precede the torso in the draw list.
@@ -122,6 +136,7 @@ export class SceneDraws {
       if (!Array.isArray(actor.material))
         actor.material.onBeforeRender(renderer,scene,camera,actor.geometry,actor,null);
     }
+    let soles;
     scene.traverseVisible(o => {
       if (o.isLOD && o.autoUpdate) o.update(camera);
       if (o===lightPools?.glows || o===lightPools?.far?.mesh || (o.isPoints && o.name==='far-land-lights')) {
@@ -137,6 +152,9 @@ export class SceneDraws {
       if ((!o.isMesh && !o.isSprite) || !o.layers.test(camera.layers) || o === sky.dome ||
           o === lightPools?.pools || o === lightPools?.beams ||
           (o.count === 0 && !o.material?.uniforms?.contacts) || !o.geometry?.attributes.position?.count) return;
+      // The shared batch can precede a newly spawned walker. Sample its
+      // feet only after this frame's visible skeletons have been resolved.
+      if (o.material?.uniforms?.contacts) { soles=o; return; }
       if (this.dark && o.isSprite && o.name==='Patrol beacon') beacon(this.tails,o,camera.position);
       if (o.geometry.attributes.bankNormal && o.geometry.attributes.seed && o.material.uniforms?.edge) {
         if (o.material.visible) this.panorama=o;
@@ -169,8 +187,19 @@ export class SceneDraws {
         }
         return;
       }
-      if (cloudLayer(o.geometry.attributes)) {
-        if (inView && o.material.visible) this.clouds(device,cache,o);
+      if (o.userData.flightClouds || cloudLayer(o.geometry.attributes)) {
+        if (!inView || !o.material.visible) return;
+        const field=cloudFields.get(o);
+        if (!o.userData.flightClouds && !field) return this.clouds(device,cache,o);
+        const count=field ? this.volumes.collect(field,camera,this.cameraView,climate.cloud)
+          : this.volumes.collectFlight(o,camera,this.cameraView);
+        if (!count) return;
+        this.instances=reserve(this.instances,(this.count+count)*STRIDE);
+        this.volumes.pack(this.instances,this.count*STRIDE,STRIDE,field ?? this.volumes,camera.position,
+          field && world?.brezuvky?.cloudLight);
+        this.blended.push({volume:true,compact:settings.preset==='low',material:o.material,first:this.count,count,
+          order:field ? o.renderOrder : -899,distance:Infinity});
+        this.count+=count;
         return;
       }
       if (!supported(o.material)) return;
@@ -186,7 +215,7 @@ export class SceneDraws {
           o.material.onBeforeRender(renderer,scene,camera,o.geometry,o,null);
       }
       if (!o.visible) return;
-      const g = o.morphTargetDictionary?.wheel != null && o.parent?.parent?.userData.steering ? driverHand(o) :
+      const g = o.geometry?.userData.poseHand ? driverHand(o) :
         o.material?.defines?.TREE_CROWN !== undefined ? distantTree(this.bare) :
         o.geometry.userData?.spruce ? spruceBoughs(o.geometry) : o.geometry;
       if (Array.isArray(o.material)) {
@@ -194,6 +223,13 @@ export class SceneDraws {
           this.collect(device,cache,o,g,o.material[group.materialIndex],group,camera,inView,shadow,indirect,mirror);
       } else this.collect(device,cache,o,g,o.material,null,camera,inView,shadow,indirect,mirror);
     });
+    if (soles) {
+      soles.onBeforeRender(renderer,scene,camera,soles.geometry,soles.material,null);
+      this.collect(device,cache,soles,soles.geometry,soles.material,null,camera,true,false);
+    }
+    this.pendingGround.update(world,camera.position);
+    for (const m of this.pendingGround.meshes.values()) if (this.cameraView.intersectsObject(m))
+      this.collect(device,cache,m,m.geometry,m.material,null,camera,true,false);
     const wood=this.woodland;
     wood.update(world,camera.position,canopy,settings,climate,sky);
     if (wood.strength>0) for(const m of wood.meshes) {
@@ -272,6 +308,7 @@ export class SceneDraws {
     const tree = m.defines?.TREE_CROWN !== undefined ? 10 :
       m.defines?.TREE_NEAR !== undefined ? (attr.sprayUV ? 13 : 12) : 0;
     if (tree) {
+      draw.kind=tree;
       draw.crown=tree===10 && !this.bare;
       draw.boughs=!!o.geometry.userData?.spruce;
       draw.leaves=tree===13 || draw.boughs;
@@ -424,7 +461,7 @@ export class SceneDraws {
       local.makeTranslation(.5-o.center.x,.5-o.center.y,0);
       model.multiply(local);
     } else if (contacts) {
-      const t = i*20, s = contacts[t+3]*.54;
+      const t = i*20, s = contacts[t+3]*(.48+.56*contacts[t+6]);
       model.set(s,0,0,contacts[t],s*contacts[t+4],-s*contacts[t+5],1,contacts[t+1],
         0,-s,0,contacts[t+2],0,0,0,1);
     } else if (o.isInstancedMesh) {
@@ -448,6 +485,14 @@ export class SceneDraws {
     out[k+21] = m.emissive ? m.emissive.g*m.emissiveIntensity : 0;
     out[k+22] = m.emissive ? m.emissive.b*m.emissiveIntensity : 0;
     out[k+23] = m.emissiveMap ? 1 : 0;
+    // Opaque vehicle parts have no emission texture. Point to one dynamic
+    // matrix in the pose upload, independent of the cabin or door slots.
+    if (m.vehicleMud) {
+      out[k+23] = -4 - this.boneCount / 16;
+      this.bones = reserve(this.bones, this.boneCount + 16);
+      this.bones.set(m.vehicleMud, this.boneCount);
+      this.boneCount += 16;
+    }
     if (m.userData.orthoDetail && hasMeadowBed(eye)) out[k+23]=-1;
     out[k+24] = m.roughness ?? .95;
     out[k+25] = m.metalness ?? 0;
@@ -455,6 +500,10 @@ export class SceneDraws {
     // Inland water also has a surf attribute. It encodes the bank, not paving.
     out[k+27] = m.userData.woodland || (m.name === 'Inland water' ? 4 : a.cfx ? 2 : m.userData.orthoDetail ? 11 :
       m.userData.streetSurface || a.surf ? 3 : (m.isMeshBasicMaterial || o.isSprite) ? 1 : 0);
+    if (this.photoGround && m.userData.farPhoto) out[k+27]=11;
+    // The ground pass supplies its own roughness. Use the spare float
+    // for the age of the first image, shared by all cells on this tile.
+    if (out[k+27]===11) out[k+24]=m.userData.photoAt ?? -1;
     const uv = m.map?.matrix.elements;
     out[k+28] = uv?.[0] ?? 1; out[k+29] = uv?.[4] ?? 1;
     out[k+30] = uv?.[6] ?? 0; out[k+31] = uv?.[7] ?? 0;
@@ -464,11 +513,15 @@ export class SceneDraws {
     out[k+35] = m.fog ? 1 : 0;
     out[k+36] = uv?.[3] ?? 0; out[k+37] = uv?.[1] ?? 0;
     out[k+38] = m.map?.flipY ? 1 : 0;
-    out[k+39] = o.receiveShadow ? 1 : 0;
+    // The flat street bed under the raised carriageway receives only.
+    const bed=out[k+27]===3 && !o.castShadow && a.surf && !a.uv;
+    out[k+39] = o.receiveShadow ? (bed ? 2 : 1) : 0;
     if (a.sigState) {
       signalInstance(out,k,a.sigState.getX(i),m.emissiveIntensity);
     } else if (m.userData.flightSurface==='ocean') {
       this.ocean=packOcean(out,k,m,eye);
+    } else if (m.userData.flightSurface==='cruiseClouds') {
+      packCruise(out,k,m);
     } else if (m.userData.flightSurface==='runway') {
       out[k+16]=m.uniforms.strength.value;
     } else if (m.userData.airliner || m.userData.aircraft) {
@@ -551,10 +604,10 @@ export class SceneDraws {
         }
       }
       out[k+38] = state?.decal ? 0 : -1;
-    } else if (a.chassis || contacts) {
-      out[k+27] = contacts ? 6 : 5;
-      out[k+16] = out[k+17] = out[k+18] = 0;
-      if (contacts) out[k+19] = contacts[20*i+7] * m.uniforms.strength.value;
+    } else if (contacts) {
+      packSoles(out,k,contacts,i,m.uniforms.strength.value);
+    } else if (a.chassis) {
+      packTyres(out,k,a,i,m.opacity);
     } else if (a.aUvRect?.isInstancedBufferAttribute) {
       const rect = a.aUvRect;
       out[k+27] = 7;

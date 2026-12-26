@@ -1,8 +1,7 @@
 import { BufferGeometry } from 'three';
 
-// Both palms use the same right-hand mesh. Keep independent posed vertices
-// and reverse the winding after mirroring, just as Three's frontFace does.
-// This keeps the depth and outward normals of the skin on the wheel.
+// The general rig mirrors a shared palm, while the P12 support hand has
+// its own winding, UVs and occlusion per pose. Resolve both before upload.
 const palms = new WeakMap();
 
 function blend(dst, base, targets, weights) {
@@ -23,9 +22,8 @@ export function driverHand(mesh) {
   let hand = palms.get(mesh);
   if (!hand || hand.src !== src || hand.mirrored !== mirrored) {
     const geo = new BufferGeometry();
-    geo.setAttribute('position', src.attributes.position.clone());
-    geo.setAttribute('normal', src.attributes.normal.clone());
-    geo.setAttribute('color', src.attributes.color);
+    for (const [name, attribute] of Object.entries(src.attributes))
+      geo.setAttribute(name, src.morphAttributes[name] ? attribute.clone() : attribute);
     geo.setIndex(mirrored ? src.index.clone() : src.index);
     if (mirrored) {
       const ix = geo.index.array;
@@ -35,12 +33,12 @@ export function driverHand(mesh) {
         ix[i+1] = tmp;
       }
     }
-    hand = { src, geo, mirrored, weights: [] };
+    hand = { src, geo, mirrored, keys: Object.keys(src.morphAttributes), weights: [] };
     palms.set(mesh, hand);
   }
   for (let i = 0; i < weights.length; ++i) {
     if (hand.weights[i] === weights[i]) continue;
-    for (const key of ['position','normal']) {
+    for (const key of hand.keys) {
       blend(hand.geo.attributes[key], src.attributes[key].array, src.morphAttributes[key], weights);
     }
     for (let j = 0; j < weights.length; ++j) hand.weights[j] = weights[j];

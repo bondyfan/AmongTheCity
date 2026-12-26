@@ -1,4 +1,5 @@
 import { grassBedUniforms as roots, ROOT_SPAN } from '../grass-bed.js';
+import { PASTURE_SPAN } from './pasture.js';
 
 // The dense verge and the wider tuft ring can be published on different
 // frames. Keep the two centres, including the offset from a moving car.
@@ -44,13 +45,27 @@ fn groundCover(w:vec2f,p:vec3f,d:f32) -> f32 {
   return smoothstep(.015,.42,evidence)*(1.-smoothstep(103.,148.,d))
     *(1.-smoothstep(0.,.36,frame.weather.x))*(1.-smoothstep(18.,52.,abs(p.y)));
 }
-fn fieldColour(c:vec3f,w:vec2f,cover:f32) -> vec3f {
-  let turfNoise=.67*noise(w*.057)+.33*noise(w*.44);
-  let sod=mix(vec3f(.046,.094,.016),vec3f(.161,.185,.034),turfNoise)*grassTint();
+fn pastureAt(site:vec2f,d:f32) -> vec2f {
+  if (d>=820. || frame.aerial.z>=140.) { return vec2f(0.); }
+  let lot=textureSampleLevel(normals,repeatSampler,site/${PASTURE_SPAN}.,i32(textureNumLayers(normals))-3,0.).rg;
+  return smoothstep(vec2f(.28),vec2f(.92),lot)*(1.-smoothstep(540.,820.,d))
+    *(1.-smoothstep(55.,140.,frame.aerial.z));
+}
+fn fieldColour(c:vec3f,site:vec2f,roots:f32,meadow:f32,d:f32) -> vec3f {
+  // Large patches remain legible after the final blade has faded.
+  // Use world metres here. The wrapped 4800 m UV would reset the noise.
+  let swath=noise(site*.049);
+  let close=1.-smoothstep(70.,165.,d);
+  let clump=noise(site*.34);
+  let dry=saturate(.34+.99*(swath-.5)+.46*(clump-.5));
+  let sod=mix(vec3f(.044,.094,.014),vec3f(.175,.18,.033),dry)
+    *(.86+.34*clump+.15*close*(swath-.5));
   // Recover the base pigment under blue aerial shadows. Local shadow maps
   // still shade this turf along with the actual clumps growing on it.
   let dark=1.-smoothstep(.028,.12,dot(c,vec3f(.21,.72,.07)));
   let blue=smoothstep(.43,.9,c.b/max(.016,c.g));
-  return mix(c,sod,cover*(.46+.47*max(dark,blue)));
+  let pale=smoothstep(.115,.32,max(c.r,c.b));
+  let strength=max(roots*(.46+.47*max(dark,blue)),meadow*(.68+.26*max(pale,blue)));
+  return mix(c,sod,strength);
 }
 `;

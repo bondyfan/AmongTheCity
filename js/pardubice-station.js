@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { stationKit } from './stationkit.js';
-import { worldAt, inRect } from './station-layout.js';
+import { worldAt, inRect, HEADROOM } from './station-layout.js';
+import { buildPaving, platformPlan } from './pardubice-paving.js';
 import { buildUnderpass } from './pardubice-underpass.js';
 import { buildPlatforms } from './pardubice-platforms.js';
 import { buildBridge } from './pardubice-lavka.js';
@@ -9,6 +10,17 @@ import { buildBridge } from './pardubice-lavka.js';
 // platforms' canopies and furniture and the footbridge above. Built once when the player first
 // comes near (js/station-passages.js update) and kept for the session.
 export function pardubiceStation(s, scene, world) {
+  const {plan,surface} = platformPlan(s,world);
+  // The stairs and belts are constructed from their actual landings.
+  // Leave the underground rooms and the two hall doors at their old level.
+  for (const f of s.flights) if (f.axis==='u') {
+    f.top=surface(f.b,f.c) ?? f.top;
+    s.tops.set(f.c,f.top);
+  }
+  for (const f of s.ramps) if (f.axis==='u') f.base=surface(f.a,f.c) ?? f.base;
+  s.ceiling.value=Math.max(...s.flights.map(f=>f.top))+1.5;
+  s.box.u0=Math.min(s.box.u0,...plan.map(row=>row.sections[0].u));
+  s.box.u1=Math.max(s.box.u1,...plan.map(row=>row.sections.at(-1).u));
   const under = new THREE.Group();
   under.name = s.name + ' • podchody';
   under.position.set(s.x, s.bottom, s.z);
@@ -27,6 +39,8 @@ export function pardubiceStation(s, scene, world) {
   // what a prop at (u, v) stands on, from the group's own level; a deck that
   // passes overhead (the footbridge) is not it
   const Y = (u, v) => {
+    const deck = surface(u,v);
+    if (deck!==null) return deck-ground;
     const p = worldAt(s, u, v);
     return world.heightAt(p.x, p.z, ground + 1) - ground;
   };
@@ -34,10 +48,21 @@ export function pardubiceStation(s, scene, world) {
   const roofs = buildPlatforms(s, above, Y);
   buildBridge(s, above, Y, ground);
   above.finish();
+  for (const mesh of over.children) {
+    if (!mesh.isInstancedMesh || mesh.material.transparent || mesh.material.isMeshBasicMaterial) continue;
+    mesh.castShadow=mesh.receiveShadow=true;
+  }
+  buildPaving(over,plan);
   scene.add(over);
   s.platformsGroup = over;
   let shown = -1;
   s.dress = {
+    surface,
+    floor(u,v,limit) {
+      if (limit<s.bottom+HEADROOM) return null;
+      const y=surface(u,v);
+      return y!==null && y<=limit && limit<y+3 ? y : null;
+    },
     update(night) {
       if (Math.abs(night - shown) < 0.02) return;
       shown = night;

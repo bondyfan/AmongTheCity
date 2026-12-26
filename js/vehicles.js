@@ -68,7 +68,7 @@ import { setCabinLookup } from './carglass.js';
 import { hookScene, setCarInstancing, carInstancingOn, carInstanceStats } from './carinstances.js';
 import { attachTrailer, updateTrailer, updateBlink } from './semitrailer.js';   // round 8: the articulated lorry, indicators
 import { tyreContact } from './wheelshade.js';
-import { carTerrain, ridePlane } from './car-terrain.js';
+import { startCarTerrain, carTerrain, ridePlane, endCarTerrain } from './car-terrain.js';
 import { pitchOf } from './roadpose.js';
 import { sameLevel, inBand } from './levelsep.js';
 import { discOffsets, hullPushOut, hullReach } from './carhull.js';
@@ -779,16 +779,23 @@ function tyreStep(car, K, gas, hb, dt, foot = serviceBrake(car, gas, hb)) {
   const d = car.steer, sd = Math.sin(d), cd = Math.cos(d);
 
   // Grip in m/s². Read the same wetness and snow cover as the renderer.
-  const surface = (1 - MU_OFF * (car.offroad ?? 0)) * weatherGrip(climate);
+  const soil = car.air ? null : car._ride;
+  const base = (1 - MU_OFF * (car.offroad ?? 0)) * weatherGrip(climate);
+  const surface = base * (1 - .24 * (soil?.mud ?? 0));
   const dryGrip = G * clamp(K.grip / MU_REF, MU_MIN, MU_MAX);
   const grip = dryGrip * surface;
+  // Keep the existing mean loss on a meadow. On a split surface shift
+  // a bounded part of that loss to the axle actually on the verge.
+  const bias = .08 * (soil?.bias ?? 0);
+  const gripF = dryGrip * base * (1 - .24 * (soil?.front ?? 0) - bias);
+  const gripR = dryGrip * base * (1 - .24 * (soil?.rear ?? 0) + bias);
   const esp = stabilityBrake(car, L, vx, vy, r, grip, hb);
   if (esp) car.espActive = car._espBrake = true;
   const cut = Math.min(1, Math.abs(esp) / (0.18 * grip));
   const direction = Math.sign(vx);
   const transfer = (K.cgH ?? CG_H) / (L * G);
   const service = foot * surface * Math.min(CAR.brake * (K.brakeK ?? 1), 0.82 * dryGrip);
-  const rear = hb ? lockedRear(grip, a / L, transfer, direction) : 0;
+  const rear = hb ? lockedRear(gripR, a / L, transfer, direction) : 0;
   // Arcade assist shortens the stop without unloading the rear axle or
   // spending all the front grip. Space still locks the rear. Take the
   // strongest brake so pressing both never doubles the stopping force.
@@ -800,6 +807,10 @@ function tyreStep(car, K, gas, hb, dt, foot = serviceBrake(car, gas, hb)) {
   let ax = 0;
   if (drive > 0) ax = K.accel * Math.pow(Math.max(0, 1 - vx / K.vmax), 1.3) * drive;
   if (drive < 0) ax = Math.min(K.accel, 12) * 0.7 * drive;
+  if (ax && soil?.mud) {
+    const driven = soil.front * (1 - rearShare) + soil.rear * rearShare;
+    ax *= 1 - driven * (1 - thr) * (.2 + .1 * Math.abs(drive));
+  }
   if (drive > 0 && rearShare <= 0.5 && sd && !car.air && car.espEnabled !== false) {
     const limit = cornerDriveLimit(vx, sd, L, grip, 1 - rearShare, b / L, transfer);
     if (ax > limit) {
@@ -822,7 +833,7 @@ function tyreStep(car, K, gas, hb, dt, foot = serviceBrake(car, gas, hb)) {
   const axT = driveForce - direction * tyreBrake;
   let nf = (b / L) - transfer * axT;
   nf = nf < 0.12 ? 0.12 : nf > 0.88 ? 0.88 : nf;
-  const capF = grip * nf, capR = grip * (1 - nf) * REAR_BIAS;
+  const capF = gripF * nf, capR = gripR * (1 - nf) * REAR_BIAS;
 
   // Friction circle: rubber spent going forwards is rubber not available for
   // going sideways. This single term is where power-on oversteer comes from —
@@ -1222,6 +1233,13 @@ const LOD_FAR = 62, LOD_NEAR = 54;       // m, with hysteresis so a car on the l
 // ?carmerge=0 in the URL builds every car as the old eleven-part model, and
 // ?carinst=0 starts with the pools off: a cold A/B in one browser.
 if (typeof window !== 'undefined') {
+  if (new URLSearchParams(window.location?.search).get('blenderAB') === '1') {
+    window.__octaviaAB = {
+      async set(enabled, car) {
+        return (await import('./octavia-blender.js')).set(enabled, car);
+      },
+    };
+  }
   window.atcCars = {
     instancing(on = true) { setCarInstancing(on); return this.stats(); },
     city(k = 1) { BODY_U.uCity.value = +k; return BODY_U.uCity.value; },
@@ -1981,6 +1999,7 @@ function bodyStep(car, dt, world) {
 
 export function driveStep(car, ctl, dt, world, others) {
   dt = Math.min(dt, 1 / 20);             // tab-return dt spikes must not teleport us
+  startCarTerrain(car, world);
   const K = kindOf(car.kind);            // alias-safe: an old save may still say 'sedan'
 
   const steer = clamp(ctl.steer ?? 0, -1, 1);
@@ -2085,8 +2104,7 @@ export function driveStep(car, ctl, dt, world, others) {
   // ---- what the tyres are touching ----
   // surfaceY puts the wheels ON the rendered deck (LAYER_Y.road above the
   // ground plane — riding heightAt() sank the tyres 20 cm into every bridge).
-  // Grip and drag ease across the kerb over ~0.3 s. The springs read
-  // each tyre independently of this centre contact.
+  // The centre chooses the deck. Grip and drag follow the four tyres.
   if (world.surfaceY) {
     // Only the centre writes the car's track. Axle and camera probes
     // must not change its level or another car's choice at a crossing.
@@ -2097,10 +2115,11 @@ export function driveStep(car, ctl, dt, world, others) {
     // (`> 0.05`, always false) and comparisons swallow NaN silently. The tyre
     // model MULTIPLIES by it, so the same latent bug now poisons grip, then
     // yaw, then position, and the car vanishes to NaN on its first frame.
-    car.offroad = (car.offroad ?? 0)
-      + ((s.road ? car._roadContact.loose ?? 0 : 1) - (car.offroad ?? 0)) * Math.min(1, dt * 3.5);
     suspension(car, s.y, dt, world);
-    if (car.offroad > 0.05 && Math.abs(car.speed) > 0.5) {
+    const soil = car._ride;
+    if (!car.air) car.offroad = (car.offroad ?? 0)
+      + ((soil.loose ?? 0) - (car.offroad ?? 0)) * (1 - Math.exp(-3.5 * dt));
+    if (!car.air && car.offroad > 0.05 && Math.abs(car.speed) > 0.5) {
       // Rolling resistance of a field, not of glue — solved, not guessed: an
       // Octavia's curve gives a = 7·(1 − v/64)^1.3, which at 25 m/s (90 km/h)
       // is 3.7 m/s². For the meadow to top out THERE, drag at 25 m/s must
@@ -2109,9 +2128,11 @@ export function driveStep(car, ctl, dt, world, others) {
       // argues through the four contact patches in bodyStep.
       const k = car.offroad;
       const v = Math.abs(car.speed);
-      const drag = (0.3 + v * v * 0.0054) * k;
+      const sink = (soil.mud ?? 0) * (1 + .15 * Math.min(2, (K.mass ?? 1) - 1));
+      const drag = (0.3 + v * v * 0.0054) * k + (.78 + .038 * v) * sink;
       car.speed -= Math.sign(car.speed) * Math.min(v, drag * dt);
     }
+    endCarTerrain(car, world, K, K.driveRear ?? DRIVE_REAR, gas, hb, foot, dt);
   } else {
     suspension(car, world.heightAt(car.x, car.z), dt, world);
   }

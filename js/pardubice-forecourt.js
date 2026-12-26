@@ -1,7 +1,7 @@
 import { K, prism } from './landmarkskit.js';
 import { Frame } from './landmarksframe.js';
 import { PARDUBICE, definitions, prepare, worldAt } from './station-layout.js';
-import { stops } from './pardubice-square.js';
+import { stops, forecourt } from './pardubice-square.js';
 
 // Carry the stone just inside the two doors, leaving cutouts over the
 // escalators. Those wells use the station axes, not the footprint axes.
@@ -35,7 +35,8 @@ function threshold(kit) {
 // Rectangles of light granite with paired dark inlays. Share edge samples
 // between adjacent strips so the inlays follow the grade without floating.
 function pavement(kit) {
-  const F = new Frame(kit,20.8,-91.5,.018,-1);
+  const {x,z,tilt,across,depth}=forecourt;
+  const F = new Frame(kit,x,z,tilt,-1);
   function divisions(a,n,pitch) {
     const points=[];
     for (let i=0; i<n; i++) {
@@ -45,7 +46,10 @@ function pavement(kit) {
     points.push([a+n*pitch,0]);
     return points;
   }
-  const X=divisions(-52.5,12,7.5), Z=divisions(0,4,6.95);
+  const X=divisions(-7*across,12,across), Z=divisions(0,4,depth);
+  // Spare uv1.y identifies the field and the direction of each stone
+  // inlay. Keep uv1.x (floodlight), the floor inside and the wells intact.
+  const field=[0,.25], longitudinal=[0,.5], cross=[0,.75];
   let prev;
   for (let j=0; j<Z.length; j++) {
     const v=Z[j][0];
@@ -54,9 +58,10 @@ function pavement(kit) {
       return [x,kit.rel(x,z)+.196,z];
     });
     if (prev) for (let i=1;i<row.length;i++) {
-      const seam=X[i-1][1] || Z[j-1][1];
-      kit.set(seam ? 0x66696b : 0x999b9b,K.paving);
-      kit.quad(prev[i-1],prev[i],row[i],row[i-1],0,1,0);
+      const finish=Z[j-1][1] ? cross : X[i-1][1] ? longitudinal : field;
+      kit.set(finish===field ? 0x999b9b : 0x66696b,K.paving);
+      kit.tri(prev[i-1],prev[i],row[i],0,1,0,finish,finish,finish);
+      kit.tri(prev[i-1],row[i],row[i-1],0,1,0,finish,finish,finish);
     }
     prev=row;
   }

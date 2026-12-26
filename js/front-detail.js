@@ -1,4 +1,5 @@
 import { leavesUV } from './sill-garden.js';
+import { slabRail } from './prague-slabs.js';
 // Exterior fittings ride a specific wall/rail instance. They are never appended
 // to the simulation's ordered pieces, support graph, ray tests or door volumes.
 import { polygonArea } from './geo.js';
@@ -71,6 +72,8 @@ export function railFittings(rail,plan,e,fi,k,cols,sign,cheap) {
   else if(!cheap && home.tint===2 && !home.glazed) {
     for(const x of [-.55,.55]) put(x,.54,.044,.035,.83,.025,zinc);
   }
+  if(rows.prague?.kind==='slab' && plan.facades!==false && !plan.brand)
+    slabRail(rows.prague,home,k,cheap,put);
 }
 
 export function dressFloor(p,edge,role,fi,send,cheap=false) {
@@ -120,18 +123,21 @@ export function dressFloor(p,edge,role,fi,send,cheap=false) {
   if(!fi && !old) for(let j=0;j<entries.length;j++) {
     const d=entries[j], x=d.t*L, w=d.w;
     if(Math.min(x,L-x)<w/2+.38 || h<2.71 || role===2 && !main) continue;
-    const tone=island||belgian?metal:accents[paintIndex(rows.seed,j)];
-    const H=INTERIOR.groundLift+INTERIOR.entryH;
+    const trim=rows.joinery;
+    const tone=trim?.oak ?? (island||belgian?metal:accents[paintIndex(rows.seed,j)]);
+    const H=INTERIOR.groundLift+INTERIOR.entryH+(p.entryRise ?? 0);
     // Keep the existing opening clear. PanelHouse already supplies the
     // canopy, intercom, step and address, including secondary entrances.
     for(const side of [-1,1]){
       const u=x+side*(w*.5+.119);
       put(u,H/2,.067,.201,H,.14,tone);
       put(u,.324,.08,.23,.648,.166,boot);
-      if(!cheap) put(u+side*.083,H/2,.15,.035,H,.035,ash);
+      if(!cheap) put(u+side*.083,H/2,.15,.035,H,.035,trim?.sill ?? ash);
+      if(trim) put(u-side*.073,H/2,-.119,.067,H,.262,0x382f28);
     }
     if(!p.block && h>H+.2 && !shop) {
-      put(x,H+.091,.446,w+.63,.122,.94,tone);
+      if(trim) put(x,H+.062,-.08,w+.4,.12,.43,tone);
+      put(x,H+.091,.446,w+.63,.122,.94,trim?.metal ?? tone);
       put(x,H+.018,.9,w+.67,.08,.086,zinc);
       put(x,.13,.32,w+.17,.257,.637,0xada695);
       put(x+w/2+.127,1.46,.163,.143,.27,.078,0xcac9b9);
@@ -147,12 +153,24 @@ export function dressFloor(p,edge,role,fi,send,cheap=false) {
   }
   if(!row.band || role===2 || fi>5) return;
   const sill=row.band[0]*h, head=row.band[1]*h, width=pw*row.frac;
-  const trim=belgian?0xb7b2a5:0xe5dfcf;
+  const trim=rows.joinery?.sill ?? (belgian?0xb7b2a5:0xe5dfcf);
+  const shutter=(main || n>=5) && rows.joinery?.shutter;
+  const wing=Math.min(.48,(pw-width)*.5-.33);
   const balcony=p.use==='flats' && !p.nova && rows.balc && row===rows.mid;
   for(let i=0;i<n;i++) {
     const x=(i+.5)*pw;
     if(overlaps(x,pw) || !shop && rows.blank?.[i%4]) continue;
     if(balcony && rows.balc?.[i%4]) continue;
+    // At most one pair on each of the first two floors. The clear strip
+    // beside each leaf leaves room for a pipe, even on a short return.
+    if(shutter && fi<2 && i===rows.seed%n && wing>.23 && !overlaps(x,pw+.44)) {
+      for(const side of [-1,1]) {
+        const u=x+side*((width+wing)*.5+.125);
+        put(u,(sill+head)*.5,.071,wing,head-sill-.045,.086,shutter);
+        if(!cheap) for(const y of [sill+.23,head-.23])
+          put(u,y,.123,wing*.88,.06,.02,rows.joinery.metal);
+      }
+    }
     if(belgian || island || house && !fi && !hasSill) {
       const rim=Math.min(.126,(pw-width)*.33);
       if((!cheap && (!island || main || fi<2)) || !fi) put(x,sill-.067,.107,width+rim*2,.124,.234,shop?zinc:trim);

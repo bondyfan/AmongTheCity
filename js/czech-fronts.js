@@ -111,7 +111,7 @@ export function dressEdge(plan, edge, L, door, put) {
 export function dressWindow(plan, fi, pw, w, low, high, shop, put) {
   const zone = district(plan), seed = styleSeed(plan);
   const traditional = zone === OLD, modern = zone === SUBURB;
-  const trim = modern ? 0x43494b : stone[seed % stone.length];
+  const trim = plan.rows?.joinery?.sill ?? (modern ? 0x43494b : stone[seed % stone.length]);
   const t = Math.min(.113,(pw-w)*.46);
   if (t <= .027 || fi >= 5 || pw < 1.45) return;
   if (shop) {

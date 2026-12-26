@@ -23,6 +23,7 @@ function placeBounds(src,k,eye) {
 export function collectTreePool(scene, draw, o, geometry, eye, stride, shadow, indirect, mirror) {
   const {first,count,material} = draw;
   const kind = geometry.attributes.sprayUV ? 13 : 12;
+  draw.kind = kind;
   draw.boughs = !!o.geometry.userData?.spruce;
   draw.leaves = kind===13 || draw.boughs;
   if (!geometry.boundingBox) geometry.computeBoundingBox();
@@ -36,6 +37,7 @@ export function collectTreePool(scene, draw, o, geometry, eye, stride, shadow, i
   scene.count=first;
   const src=scene.staging;
   const band=material.userData.coppice;
+  let cameraCasts=true, views=0;
   geometry.boundingBox.getCenter(centre);
   geometry.boundingBox.getSize(half).multiplyScalar(.5);
   for (let i=0,k=0; i<count; i++,k+=stride) {
@@ -51,24 +53,29 @@ export function collectTreePool(scene, draw, o, geometry, eye, stride, shadow, i
     placeBounds(src,k,eye);
     let mask=+scene.cameraView.intersectsBox(bounds);
     if (shadow && scene.shadowView.intersectsBox(bounds)) mask|=2;
+    if (mask===1) cameraCasts=false;
     if (indirect && kind===12 && scene.grid.bounds.intersectsBox(bounds)) {
       // Only the dominant silhouette contributes to the coarse GI voxels.
       if (-src[k+23]>=.5) mask|=4;
     }
     if (mirror) mask|=(scene.windows.sphereMask(bounds.getBoundingSphere(sphere)) & mirror)<<3;
     masks[i]=mask;
+    views|=mask;
   }
-  function submit(list,bit) {
-    const start=scene.count;
+  function submit(list,bit,shareCamera=false) {
+    if (!(views&bit)) return;
+    const start=shareCamera ? first : scene.count;
     for (let i=0; i<count; i++) {
-      if (!(masks[i]&bit)) continue;
+      if (!(masks[i]&bit) || (shareCamera && (masks[i]&1))) continue;
       const at=scene.count++*stride;
       for(let j=0;j<stride;j++) live[at+j]=src[i*stride+j];
     }
     if (scene.count>start) list.push({...draw, first:start, count:scene.count-start});
   }
   submit(scene.opaque,1);
-  if (shadow) submit(scene.casters,2);
+  // Depth-only casters can start with the camera range when all its trees
+  // cast. Append just the off-camera casters, keeping colour order intact.
+  if (shadow) submit(scene.casters,2,cameraCasts);
   if (indirect) submit(scene.reflectors,4);
   if (mirror) for (let i=0;i<scene.windows.active.length;i++) {
     if (mirror & (1<<i)) submit(scene.windows.active[i].draws,8<<i);

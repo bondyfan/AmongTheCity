@@ -17,6 +17,7 @@ import { tynHelmet, tynNeedle } from './landmarks-tyn-spires.js';
 import { tynGallery } from './landmarks-tyn-gallery.js';
 import { tynTower } from './landmarks-tyn-stone.js';
 import { tynGable } from './landmarks-tyn-gable.js';
+import { lightTyn } from './landmarks-tyn-light.js';
 
 const O = [-95531.99, -6227.90], N = [-0.954, 0.301];
 const frame = (kit) => new Frame(kit, O[0], O[1], N[0], N[1]);
@@ -28,7 +29,8 @@ const TV0 = 19.4, TV1 = 30.3, GAL = 48, EAVES = 50.5, PEAK = 77, TIP = 80;
 
 export function buildTyn(kit, f) {
   const F = frame(kit);
-  kit.floodFn = (x, y) => (y < H ? 0.55 : y < EAVES ? 0.9 : 0.75);
+  const start = kit.s.pos.length;
+  kit.floodFn = null;
   // ---- the walls on the real outline: tall lancets on every long edge,
   // the stubs of the buttresses left blank
   kit.set(STONE, K.stone);
@@ -64,6 +66,7 @@ export function buildTyn(kit, f) {
       tynNeedle(kit, x, z, yb, 2.2, .5, 69);
     }
   }
+  lightTyn(F, start);
 }
 
 import { schoolHouse } from './landmarks-tynska-skola.js';
@@ -73,9 +76,10 @@ const FRONT = 58.3;
 
 export function buildTynskaSkola(kit) {
   const F = frame(kit), street = F.sub(0, FRONT), v0 = 43.7;
-  kit.floodFn = (x, y, z) => street.local(x, z)[1] < -.45 ? .12 : .39;
+  // The school is lit from the arcade and the street. Only the church
+  // behind it has architectural floodlighting.
+  kit.floodFn = null;
   schoolArcade(street);
-  kit.floodFn = (x, y) => y < 14 ? .42 : .25;
   for (const [i, [a, b, hex]] of SCHOOL.entries())
     schoolHouse(street.sub((a + b) / 2, 0), i, (b - a) / 2, FRONT - v0, hex);
   // the lower houses behind, against the church

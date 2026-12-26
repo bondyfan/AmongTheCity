@@ -1,0 +1,102 @@
+/* The boot cover fades before the game allows the first film update.
+   Keep the walking view out of that gap, including while the car loads. */
+body.story-cinema:not(:has(.welcome-film, .journey-hud)) #game::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background: #080b10;
+  z-index: 9;
+  pointer-events: none;
+}
+.welcome-film {
+  position: fixed;
+  inset: 0;
+  z-index: 145;
+  pointer-events: none;
+  color: #fffaf0;
+  font-family: system-ui, sans-serif;
+}
+.welcome-film .wf-matte, .welcome-film .wf-in {
+  position: absolute;
+  inset: 0;
+}
+.welcome-film .wf-in { background: #080b10 }
+.welcome-film .wf-matte {
+  border-block: 4.2vh solid #080b10;
+}
+/* Only the title needs contrast against the light paving. */
+.welcome-film .wf-title::before {
+  content: '';
+  position: absolute;
+  inset: -100% -40% -110% -55%;
+  background: radial-gradient(ellipse at center, #08101b78, transparent 70%);
+  z-index: -1;
+}
+.welcome-film .wf-title {
+  position: absolute;
+  isolation: isolate;
+  left: max(6vw, calc(env(safe-area-inset-left) + 18px));
+  bottom: 15vh;
+  font: 800 clamp(34px, 6.1vw, 110px)/1 system-ui, sans-serif;
+  letter-spacing: -.052em;
+  text-shadow: 0 2px 18px #0009;
+  opacity: 0;
+}
+.welcome-film .wf-title small {
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  margin: 0 0 .45em .2em;
+  font: 750 clamp(12px,1.3vw,24px)/1.2 system-ui, sans-serif;
+  color: #ffda8b;
+  letter-spacing: .3em;
+  text-transform: uppercase;
+}
+.welcome-film .wf-title small::before {
+  content: '';
+  width: 3.3em;
+  border-top: 2px solid currentColor;
+}
+.welcome-film .wf-text {
+  position: absolute;
+  bottom: max(8vh, calc(env(safe-area-inset-bottom) + 10px));
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 90vw;
+  padding: .28em .72em .36em;
+  background: #080b11c9;
+  border-radius: .24em;
+  font: 600 clamp(16px,2.7vh,32px)/1.28 system-ui, sans-serif;
+  text-align: center;
+  text-shadow: 0 1px 3px #000;
+}
+.welcome-film .wf-text:empty { display: none }
+.welcome-film button {
+  position: absolute;
+  top: max(calc(4.2vh + 10px), env(safe-area-inset-top));
+  right: max(2.2vw, calc(12px + env(safe-area-inset-right)));
+  touch-action: manipulation;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: 24px;
+  background: #0a101a96;
+  color: white;
+  border: 1px solid #ffffff47;
+  font: 650 14px/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+.welcome-film button:is(:hover, :focus-visible) { background: #131e2d; border-color: #ffda8b }
+.welcome-film kbd {
+  border-radius: 4px;
+  font: 550 12px/1 system-ui, sans-serif;
+  border: 1px solid #fff9;
+  padding: 3px 5px;
+}
+@media (pointer: coarse), (max-width: 550px) {
+  .welcome-film kbd { display: none }
+}

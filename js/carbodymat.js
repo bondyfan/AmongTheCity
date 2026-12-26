@@ -56,6 +56,7 @@ import { lampDirectPatch } from './lampmap.js';
 import { GLASS_VERT_DECL, GLASS_VERT, GLASS_FRAG_DECL, glassFrag, glassUniforms } from './carglass.js';
 import { lookParams, fadeRgb, ROUGH_K, METAL_LO } from './carlook.js';
 import { DIRT_GLSL, dirtFrag, leafFrag, leafUniforms } from './cardirt.js';
+import { mudGLSL } from './mud-surface.js';
 
 // Shared by every body program. The lamp values are GETTERS onto the lamp
 // materials main.js and lightpools.js already drive, so nothing outside this
@@ -161,6 +162,7 @@ function build(opt) {
   const uPull = { value: inst ? 1.6e-4 : 6e-5 };
   const decal = opt.decal ?? null;
   carBodyData.set(m,{decal,lit:uLit.value,brake:uBrake.value});
+  if (opt.mud) m.vehicleMud = opt.mud.data;
   // the cabin behind the glass and the door region (js/carglass.js): per car only
   const glassU = inst ? null : glassUniforms(opt.key ?? '', opt.hex, opt.door ?? null, opt.tint ?? null);
   m.userData.glassU = glassU;
@@ -175,6 +177,7 @@ function build(opt) {
     if (glassU) Object.assign(sh.uniforms, glassU);
     if (leafU) Object.assign(sh.uniforms, leafU);
     if (!inst) sh.uniforms.uLook = uLook;
+    if (opt.mud) sh.uniforms.uMud = { value: m.vehicleMud };
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
         attribute vec4 cpbr; attribute vec4 cfx; attribute vec3 duv;
@@ -204,7 +207,8 @@ function build(opt) {
         ${SKY_GLSL}
         ${CITY_GLSL}
         ${paintGLSL}
-        ${DIRT_GLSL}`)
+        ${DIRT_GLSL}
+        ${opt.mud ? mudGLSL : ''}`)
       // cPaint: how much of this fragment is lacquered paint. 1 on the paint,
       // 0 on trim, glass and lamps, and on a decal the clear part of its texel.
       // The atlas is sampled unconditionally: a texture read inside a branch
@@ -223,12 +227,17 @@ function build(opt) {
         float cTail = vFx.z * (2.0 - vFx.z), cBrake = vFx.z * (vFx.z - 1.0) * 0.5;
         // the road on the body, then (per car only) the leaf lying on it
         ${dirtFrag(LOOK)}
+        ${opt.mud ? `vec4 soil = mudSurface(vObj, uMud);
+        soil.a *= (1. - step(2., vPbr.z)) * (1. - .8 * clamp(vFx.y + vFx.z + vDuv.z, 0., 1.));
+        diffuseColor.rgb = mix(diffuseColor.rgb, soil.rgb, soil.a);
+        cDirt = max(cDirt, soil.a);` : ''}
         ${inst ? 'float cLeaf = 0.0;' : leafFrag()}
         float cMatt = max(cDirt, cLeaf);`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         ${inst ? `roughnessFactor = mix(vPbr.x, min(0.95, mix(0.5, 0.38, ${METAL}) + (1.0 - vLook.x) * ${ROUGH_K.toFixed(3)}), cPaint);`
           : 'roughnessFactor = mix(vPbr.x, roughnessFactor, cPaint);'}
-        roughnessFactor = mix(roughnessFactor, 0.94, cMatt);`)
+        roughnessFactor = mix(roughnessFactor, 0.94, cMatt);
+        ${opt.mud ? 'roughnessFactor = mix(roughnessFactor, .94 - .33*uMud[3].z, soil.a*(1.-cLeaf));' : ''}`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
         ${inst ? `metalnessFactor = mix(vPbr.y, 0.5 * ${METAL} * (${METAL_LO.toFixed(3)} + ${(1 - METAL_LO).toFixed(3)} * vLook.x), cPaint);`
           : 'metalnessFactor = mix(vPbr.y, metalnessFactor, cPaint);'}
@@ -285,7 +294,7 @@ function build(opt) {
         #endif`);
     lampDirectPatch(sh);
   };
-  m.customProgramCacheKey = () => 'carbody6|' + (inst ? 'i' : 'c') + (decal ? 'd' : '');
+  m.customProgramCacheKey = () => 'carbody6|' + (inst ? 'i' : 'c') + (decal ? 'd' : '') + (opt.mud ? 'm' : '');
   return m;
 }
 
@@ -315,12 +324,12 @@ export const bodyMatCount = () => _mats.size;
 // door's region cut out, or with nothing BUT that region. Uniforms again, so
 // these too are materials on the one program.
 // `tint` ({ id, D }) is who the glass shows at the wheel (js/carglass.js).
-export function bodyMatFor(key, hex, decal, lit = true, brake = false, door = null, tint = null) {
+export function bodyMatFor(key, hex, decal, lit = true, brake = false, door = null, tint = null, mud = null) {
   const k = key + '|' + (lit ? 1 : 0) + (brake ? 1 : 0) + (door ? '|' + door.id : '') + (tint ? '|' + tint.id : '');
   // A private driver's texture and uniforms only live with that driver.
-  const cache = tint?.materials ?? _mats;
+  const cache = mud?.bodies ?? tint?.materials ?? _mats;
   let m = cache.get(k);
-  if (!m) cache.set(k, m = build({ key, hex, decal, lit, brake, door, tint }));
+  if (!m) cache.set(k, m = build({ key, hex, decal, lit, brake, door, tint, mud }));
   return m;
 }
 

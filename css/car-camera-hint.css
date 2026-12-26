@@ -1,0 +1,63 @@
+.car-camera-hint {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 46px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: .55em;
+  width: max-content;
+  padding: .48em .94em .54em;
+  border: 1px solid #e4faff44;
+  border-radius: .82em;
+  background: linear-gradient(115deg, #102937f5, #0b1624ef);
+  box-shadow: 0 6px 24px #020e1a45;
+  color: #f7fbff;
+  font: 680 clamp(16px, 1.8vw, 26px)/1.2 system-ui, sans-serif;
+  letter-spacing: -.025em;
+  pointer-events: none;
+}
+.car-camera-hint kbd {
+  display: grid;
+  place-items: center;
+  width: 1.52em;
+  height: 1.38em;
+  background: linear-gradient(#acffe5, #78f3cf);
+  color: #08282b;
+  border: 1px solid #d5fff2;
+  border-radius: .34em;
+  box-shadow: 0 .11em #399e8a, 0 .18em .3em #020d18aa;
+  font: 850 1.35em/1 system-ui, sans-serif;
+  letter-spacing: 0;
+  transform: translateY(-.04em);
+}
+body:has(> .kb-banner, > .kb-trip:not([hidden]), > .wn-strip:not([hidden])) .car-camera-hint {
+  top: calc(env(safe-area-inset-top, 0px) + 106px);
+}
+body:has(> .db-hud) .car-camera-hint {
+  top: calc(env(safe-area-inset-top, 0px) + 122px);
+}
+/* A story can start in the cabin, where the ignition prompt moves up. */
+#radio.compact:not(.hidden, .passenger) ~ #action-hint:not(.hidden) ~ .car-camera-hint {
+  top: calc(clamp(48px, 8vh, 96px) + 46px);
+}
+body[data-panel-open="1"] .car-camera-hint, .story-cinema .car-camera-hint,
+body:has(> .db-count:not(:empty)) .car-camera-hint { display: none; }
+@media (max-width: 560px) {
+  .car-camera-hint { font-size: min(16px, 4vw); }
+  body:has(> .kb-banner, > .kb-trip:not([hidden])) .car-camera-hint { top: 135px; }
+}
+
+/* The actual touch target stays in the same position, including in portrait. */
+.touch-tools button.car-camera-tip {
+  width: 54px;
+  margin: 0 -6px;
+  color: #08282b;
+  background: linear-gradient(#acffe5, #78f3cf);
+  border-color: #e1fff7;
+  box-shadow: 0 0 0 3px #08282bc9, 0 4px 12px #020e1a66;
+}
+.touch-tools .car-camera-tip span {
+  display: block;
+  font: 750 10px/1 system-ui, sans-serif;
+}

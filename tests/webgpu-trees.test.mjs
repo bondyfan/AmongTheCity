@@ -243,6 +243,70 @@ test('culling a pool in front keeps a tree behind the driver in the mirror and s
   assert.deepEqual(locations(scene.windows.active[0].draws),[[1,18]]);
 });
 
+test('a sun volume enclosing the camera trees shares their upload without losing hidden casters or GI',t=>{
+  setup(t);
+  near.set(0,0,40,60);
+  const scene=new SceneDraws(), cam=new T.PerspectiveCamera(60,1,.1,200);
+  scene.cameraView.setFromProjectionMatrix(cam.projectionMatrix);
+  scene.shadowView.intersectsBox=box=>box.min.x<25;
+  scene.grid.bounds.set(new T.Vector3(-40,-5,-25),new T.Vector3(40,5,0));
+  const g=new T.BoxGeometry(),material=new T.MeshLambertMaterial();
+  const mesh=new T.InstancedMesh(g,material,5);
+  const points=[[2,18],[3,-17],[4,-23],[32,-4],[0,-72]];
+  points.forEach(([x,z],i)=>{
+    mesh.setMatrixAt(i,new T.Matrix4().makeTranslation(x,0,z));
+    mesh.setColorAt(i,color(SP.OAK));
+  });
+  scene.staging=new Float32Array(mesh.count*STRIDE);
+  scene.count=2;
+  scene.instances.fill(7,0,2*STRIDE);
+  const collect=()=>collectTreePool(scene,{material,first:scene.count,count:mesh.count},mesh,g,
+    cam.position,STRIDE,true,true,0);
+  const xs=({first,count})=>Array.from({length:count},(_,i)=>scene.instances[(first+i)*STRIDE+12]);
+  collect();
+  assert.equal(scene.opaque[0].kind,12);
+  assert.equal(scene.opaque[0].first,2);
+  assert.equal(scene.casters[0].first,2);
+  assert.deepEqual(xs(scene.opaque[0]),[3,4]);
+  assert.deepEqual(xs(scene.casters[0]),[3,4,2]);
+  assert.deepEqual(xs(scene.reflectors[0]),[3,4,32]);
+  assert.equal(scene.count,8);
+  assert.ok(scene.instances.slice(0,2*STRIDE).every(v=>v===7));
+  // The next view excludes a visible tree. Its model must stay in the
+  // camera and GI lists without leaking into the depth-only draw.
+  scene.shadowView.intersectsBox=box=>box.min.x<3;
+  collect();
+  assert.deepEqual(xs(scene.opaque[1]),[3,4]);
+  assert.deepEqual(xs(scene.casters[1]),[2,3]);
+  assert.deepEqual(xs(scene.reflectors[1]),[3,4,32]);
+});
+
+test('tree pipeline warm-up keeps the alpha mask and separates atlas, models and sprays',async()=>{
+  const {WorldRenderer}=await import('../js/webgpu/renderer.js');
+  const renderer=Object.assign(Object.create(WorldRenderer.prototype),{
+    pipelines:new Map(),device:{
+      createRenderPipeline:desc=>desc,
+      createRenderPipelineAsync:async desc=>desc,
+    },
+  });
+  const pipeline=kind=>renderer.pipeline('back',true,true,0,true,false,kind,true);
+  const warm=pipeline(10);
+  assert.equal(warm.fragment.entryPoint,'treeFragment');
+  assert.equal(warm.fragment.constants.alphaTest,true);
+  assert.equal(warm.fragment.constants.surfaceKind,-1);
+  assert.equal(pipeline(12),warm);
+  assert.equal(pipeline(13),warm);
+  await Promise.resolve();
+  for(const kind of [10,12,13]) {
+    const {fragment}=pipeline(kind);
+    assert.equal(fragment.entryPoint,'treeFragment');
+    assert.equal(fragment.constants.surfaceKind,kind);
+    assert.equal(fragment.constants.alphaTest,true);
+  }
+  assert.equal(pipeline(-1),warm);
+  assert.equal(renderer.pipeline('back',true,true,0,true).fragment.entryPoint,'fragment');
+});
+
 test('WebGPU shoots attach to the same lobes and leave the WebGL mesh untouched',async()=>{
   const {nearModel}=await import('../js/treemodels.js');
   const {crownSprays}=await import('../js/webgpu/tree-sprays.js');

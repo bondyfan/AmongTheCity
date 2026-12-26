@@ -1,13 +1,13 @@
 import { climate } from '../climate.js';
 import { SURF } from '../surfaces.js';
 import { SnowContact, snowCover } from '../snow-contact.js';
-import { bikeSurface } from '../roadsurface.js';
-import { forestAt } from '../wildlife/habitat.js';
+import { clearWheels, publishWheels } from '../offroad-contact.js';
+import { readTread } from '../tyre-ground.js';
 import { clearance, struckByCar } from '../bikedrive.js';
 import { turnInput } from '../bike-steering.js';
 import { advanceMoto, braking, rearBrake } from './handling.js';
 import { YZ } from './spec.js';
-import { newTerrain, setTread, motoTerrain } from './terrain.js';
+import { newTerrain, setTread, motoTerrain, positionTyres, rollTyres } from './terrain.js';
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const sat = x => clamp(x, 0, 1);
@@ -16,33 +16,28 @@ const shiftSpeed = [10.8, 15.1, 20.2, 26, 34];
 const pull = [10.2, 9.2, 7.9, 6.4, 5.3];
 
 export function startMotor(b) {
+  clearWheels(b);
   Object.assign(b, {
     rpm: 1950, throttle: 0, cut: 0, wheelSlip: 0, slip: 0, drift: 0, crank: 0, rearSpin: b.spin,
-    loose: 0, snow: 0, patch: new SnowContact(), rear: {}, front: {},
+    loose: 0, snow: 0, patch: new SnowContact(), sampleIn: 0,
+    rear: { loose: 0, soft: 0, rough: 0 }, front: { loose: 0, soft: 0, rough: 0 },
     gripF: 1, gripR: 1, driftV: 0, rearLock: 0, motion: {},
     air: false, height: b.floor, rise: 0, lift: 0, squat: 0, dive: 0, impact: 0,
     spring: 0, springV: 0, slope: Math.atan(b.grade), roll: -.08, weight: 0, terrain: newTerrain(),
     turn: 0, turnV: 0, rollV: 0,
   });
+  b.terrain.wheels = [b.front, b.rear];
+  b.terrain.patch = b.patch;
+  b.terrain.elapsed = 0;
 }
 
 // Sample the rendered tread, including compressed snow. If the tile is
 // still arriving use the mapped surface and never assume snow indoors.
 function material(b, w, p, f) {
   const x = b.x - f * Math.sin(b.heading), z = b.z - f * Math.cos(b.heading);
-  const outside = b.patch.read(p, w, b, x, z);
-  if (outside && (p.id == null || p.id < 0)) {
-    // A mapped track can accept tyres before its triangles have streamed.
-    // Ask for a per-wheel road contact, independent of any car's deck.
-    const track = p.track ??= {};
-    const surface = w.surfaceY(x, z, b.floor, track);
-    if (surface.road && track.loose > 0) p.id = track.loose < .45 ? SURF.gravel : SURF.dirt;
-    // Orthophotos carry no material ID under the trees. The map still
-    // knows which areas are woods, including the clearings cut into them.
-    else if (!surface.road && p.id === -1 && w.city?.chunkIndex && forestAt(w,x,z)) p.id = SURF.forest;
-  }
-  p.depth = outside ? snowCover(climate.snow, x, z, p) : 0;
-  if (p.id == null || p.id < 0) return bikeSurface(w, x, z, b.floor) === 'dirt' ? .85 : 0;
+  readTread(b.terrain, p, w, b, x, z, b.floor, true);
+  p.depth = snowCover(climate.snow, x, z, p);
+  if (p.id == null || p.id < 0) return p.loose ? .85 : 0;
   if (p.id === SURF.forest) return 1;
   if (p.id === SURF.gravel || p.id === SURF.ballast) return .46;
   if (p.id === SURF.dirt) return .65;
@@ -50,20 +45,34 @@ function material(b, w, p, f) {
   return p.id === SURF.cobble ? .16 : 0;
 }
 
-function contact(b, dt, w) {
-  b.patch.prepare(w, b.x, b.z, dt);
-  if ((b.sampleIn -= dt) > 0 || b.air) return;
-  b.sampleIn = .065;
-  const front = material(b, w, b.front, YZ.frontF * b.scale);
-  const rear = material(b, w, b.rear, YZ.rearF * b.scale);
-  setTread(b.front, front);
-  setTread(b.rear, rear);
-  b.loose = .4 * front + .6 * rear;
-  b.snow = .4 * b.front.depth + .6 * b.rear.depth;
+function contact(b, dt, w, landing = false) {
+  const t = b.terrain;
+  const reset = !landing && (t.x == null || Math.hypot(t.x - b.x, t.z - b.z) > .35 ||
+    Math.abs(t.floor - b.floor) > .6 || Math.cos(t.heading - b.heading) < .96);
+  if (reset && t.x != null) {
+    b.sampleIn = b.patch.time = b.wheelSlip = b.rearLock = b.drift = b.driftV = 0;
+    b.throttle = b.rise = b.spring = b.springV = 0;
+    b.front.track = b.rear.track = null;
+    t.front = t.rear = t.pitch = t.pitchV = 0;
+  }
+  if (!landing) t.elapsed += dt;
+  if (b.air) { b.sampleIn = 0; return; }
+  if ((b.sampleIn -= dt) <= 0) {
+    b.sampleIn = Math.min(.065, .42 / b.v);
+    setTread(b.front, material(b, w, b.front, YZ.frontF * b.scale));
+    setTread(b.rear, material(b, w, b.rear, YZ.rearF * b.scale));
+  }
+  positionTyres(b, dt, reset);
+  const front = b.front.resistance, rear = b.rear.resistance;
+  const share = b.front.grounded ? .4 : 0;
+  b.loose = share * front + (1 - share) * rear;
+  b.snow = share * b.front.depth + (1 - share) * b.rear.depth;
+  t.mud = share * b.front.soft + (1 - share) * b.rear.soft;
   b.surface = b.snow > .25 ? 'snow' : b.rear.id === SURF.forest ? 'forest' : b.loose > .25 ? 'dirt' : 'road';
   const rain = climate.wet * (1 - b.snow);
-  b.gripF = 1 - .22 * front - .39 * b.front.depth - .15 * rain;
-  b.gripR = 1 - .19 * rear - .38 * b.rear.depth - .17 * rain;
+  b.gripF = 1 - .22 * front - .39 * b.front.depth - .15 * rain - .14 * b.front.soft;
+  b.gripR = 1 - .19 * rear - .38 * b.rear.depth - .17 * rain - .13 * b.rear.soft;
+  if (!b.front.grounded) b.gripF = b.gripR;
 }
 
 // Follow the rising contact plane until it drops away faster than gravity.
@@ -137,7 +146,8 @@ export function driveMoto(b, dt, input, env) {
   const request = b.stopping ? 0 : input.moveX;
   b.impact = 0;
   struckByCar(b, env.world);
-  if (b.struck || dt <= 0) return;
+  if (b.struck) { clearWheels(b); return; }
+  if (dt <= 0) return;
   contact(b, dt, env.world);
   const n = Math.ceil(Math.max(dt * 90, (b.v + 2) * dt / .23)), t = dt / n;
   for (let i = 0; i < n; i++) {
@@ -146,7 +156,8 @@ export function driveMoto(b, dt, input, env) {
     const drive = b.throttle * (b.cut ? .14 : 1);
     const force = drive * pull[b.gear] * (1 - sat(b.v / 35) ** 4);
     const drag = .36 + .64 * b.loose + 1.03 * b.snow + (1 - gas) * 1.36
-      + (.0037 + .0025 * b.loose + .002 * b.snow) * b.v ** 2;
+      + (.0037 + .0025 * b.loose + .002 * b.snow) * b.v ** 2
+      + (b.terrain.mud ?? 0) * (.49 + .019 * b.v);
     const slope = b.v || gas ? 9.81 * Math.sin(Math.atan(b.grade)) : 0;
     const traction = b.gripR * (1 - .23 * Math.abs(turn) * sat(b.v / 8));
     const lock = slide && !b.air;
@@ -155,7 +166,7 @@ export function driveMoto(b, dt, input, env) {
     const torque = Math.min(force, traction * 10.9);
     // Let the tyre hook up towards the top of each gear so the engine
     // does not sit on the limiter for half a snowy acceleration run.
-    const spin = sat((force - torque) * .102 + drive * (b.loose * .06 + b.snow * .08))
+    const spin = sat((force - torque) * .102 + drive * (b.loose * .06 + b.snow * .08 + (b.rear.soft ?? 0) * .11))
       * sat(1.54 - 1.48 * b.v / shiftSpeed[b.gear]);
     b.wheelSlip = ease(b.wheelSlip, lock || b.air ? 0 : spin, 12, t);
     const stop = braking(b, brake, lock);
@@ -172,6 +183,7 @@ export function driveMoto(b, dt, input, env) {
     if (ds && !clearance(env, b, x, z, h)) {
       b.hit = speed;
       b.v = b.drift = b.driftV = b.slip = b.wheelSlip = b.rearLock = 0;
+      b.front.treadSpeed = b.rear.treadSpeed = b.front.slip = b.rear.slip = 0;
       const back = Math.min(.2, speed * .065);
       const bx = b.x + back * Math.sin(b.heading), bz = b.z + back * Math.cos(b.heading);
       if (back > .03 && clearance(env, b, bx, bz, b.heading)) { b.x = bx; b.z = bz; }
@@ -179,9 +191,12 @@ export function driveMoto(b, dt, input, env) {
     }
     b.x = x; b.z = z; b.heading = Math.atan2(Math.sin(h), Math.cos(h));
     spring(b, t, floor, gas, brake, lever ? 1 : 0);
-    b.spin += ds / (YZ.wheelR * b.scale);
-    b.rearSpin += ds * (1 - b.rearLock) * (1 + b.wheelSlip) / (YZ.rearR * b.scale);
+    rollTyres(b, t, gas ? drive : 0, slide ? 0 : brake);
     b.crank = ease(b.crank, b.air ? 1 : sat(speed / 7) * (.18 + .71 * b.loose + .16 * b.snow), 9, t);
   }
   b.brake = brake;
+  if (!b.air && b.sampleIn === 0) contact(b, dt, env.world, true);
+  else positionTyres(b, 0, false);
+  b.terrain.floor = b.floor;
+  publishWheels(b, b.terrain);
 }

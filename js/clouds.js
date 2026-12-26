@@ -261,8 +261,9 @@ function makePuffTextureHeadless() {
   return tex;
 }
 
-// scratch: the update loop must not allocate, it runs on every sub-step
-const _lit = new THREE.Color(), _shade = new THREE.Color();
+// The volume renderer reads the same moving centres and palette as the
+// sprites. Keep this link outside userData so meshes remain serialisable.
+export const cloudFields = new WeakMap();
 
 // ---- the one material ----
 // A camera-facing quad per instance, built in view space exactly as
@@ -315,6 +316,9 @@ export class Clouds {
       fog: false,          // they live above the fog wall; fogging them greys the sky out
     });
     this.mesh = new THREE.Mesh(new THREE.BufferGeometry(), this.mat);
+    this.lit = new THREE.Color();
+    this.shade = new THREE.Color();
+    cloudFields.set(this.mesh, this);
     this.mesh.frustumCulled = false;  // the instances span the whole sky
     this.mesh.renderOrder = -900;     // behind every other transparent thing (glass, rotor disc)
     this.mesh.matrixAutoUpdate = false;
@@ -474,6 +478,7 @@ export class Clouds {
     // golden hour: sun low but not yet under (sy = sin of elevation)
     const warm = clamp01((0.30 - sy) / 0.30) * clamp01((sy + 0.10) / 0.14);
     const dark = Math.min(1, nk / .992);
+    const _lit = this.lit, _shade = this.shade;
     _lit.copy(LIT).lerp(LIT_W, warm * (1 - cloud)).lerp(LIT_N, dark);
     _shade.copy(SHADE).lerp(SHADE_W, warm * (1 - cloud)).lerp(SHADE_N, dark);
     _lit.lerp(_shade, .65 * cloud);

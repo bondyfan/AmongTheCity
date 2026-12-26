@@ -1,40 +1,42 @@
 import * as THREE from 'three';
 import { INTRO_MS } from './start-timing.js';
 
-// Coordinates relative to the Octavia, in metres forward, right and up.
-// updateCamera has already solved the current chase pose on this frame.
-// Leave its rig, projection and inputs intact, including a resize mid-shot.
+// Metres right and forward of the Octavia, on the station apron. Keep
+// the starter's right shoulder in front of the gap between the two rows.
+export const OFFICIALS=[[2.97,4.65],[3.64,1.93]];
+
+// The live rig is solved before every call. Cut back to it before the
+// last cue, without touching its dampers, zoom, projection or controls.
 export function startCamera(camera) {
-  const aim=new THREE.Vector3(), chase=new THREE.Vector3(), rotation=new THREE.Quaternion();
+  const aim=new THREE.Vector3();
   function point(out,car,f,r,h) {
     const s=Math.sin(car.heading), c=Math.cos(car.heading);
     return out.set(car.x-f*s+r*c,car.y+h,car.z-f*c-r*s);
   }
   return (car,{intro,remaining})=>{
-    if (remaining<=1200) return;
-    const narrow=Math.max(0,1-camera.aspect/1.35);
-    if (intro>1200) {
-      // Slider across the headlamp and grille.
-      const k=(INTRO_MS-intro)/1200;
-      point(camera.position,car,3.55+k*.43+narrow,-1.62+k*1.52,.46+k*.34);
-      point(aim,car,1.98,-.52+k*.49,.67+k*.12);
-    } else if (intro) {
-      // Reverse angle from beside the bonnet towards the station forecourt.
-      const k=1-intro/1200;
-      point(camera.position,car,2.97+.94*k,-.05-.61*k-2*narrow,.94+.36*k);
-      point(aim,car,4.38+.21*k,3.45,1.39);
+    if (remaining<=1190) return;
+    const narrow=THREE.MathUtils.clamp((1.32-camera.aspect)/.92,0,1);
+    const [right,forward]=OFFICIALS[0];
+    const reel=intro/INTRO_MS;
+    if (reel>.54) {
+      // Skim the driver's headlight, following the chrome up to the driver.
+      const k=(1-reel)/.46;
+      point(camera.position,car,3.04+.76*k+.94*narrow,-1.98+1.91*k,.32+.44*k);
+      point(aim,car,1.81,-.65+.55*k,.61+.26*k);
+    } else if (reel>0) {
+      // Reverse from the bonnet, opening up the forecourt and grandstand.
+      const k=1-reel/.54;
+      point(camera.position,car,2.25+1.44*k,-1.23+.82*k-.85*narrow,.68+.34*k);
+      point(aim,car,3.14+.52*k+.9*narrow,3.55,1.11+.13*k);
     } else {
-      // Swing up past the rear quarter and settle exactly onto the live rig.
-      chase.copy(camera.position);
-      rotation.copy(camera.quaternion);
-      const k=1-(remaining-1200)/1800;
-      point(camera.position,car,-3.95-2*k-narrow,-2.62+2*k,1.1+k*1.55);
-      point(aim,car,1.65-k,.36,.95);
-      camera.lookAt(aim);
-      const blend=k*k*(3-2*k);
-      camera.position.lerp(chase,blend);
-      camera.quaternion.slerp(rotation,blend);
-      return;
+      // A low moving two-shot of face and pistol. Follow the lift, with
+      // room between them for the numeral, even as the phone rotates.
+      const k=Math.max(0,(3000-remaining)/1810);
+      const up=THREE.MathUtils.smoothstep(k,.16,.91);
+      const radius=1.13+.35*up+.69*narrow;
+      const arc=.27+.52*k;
+      point(camera.position,car,forward-radius*Math.cos(arc),right-radius*Math.sin(arc),1.42-.26*k);
+      point(aim,car,forward-.12,right-.09-.09*narrow,1.42+.12*up);
     }
     camera.lookAt(aim);
   };

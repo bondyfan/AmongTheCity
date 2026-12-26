@@ -79,7 +79,7 @@ try {
   page.on('pageerror', e=>{ errors.push(e.message); console.error(e.stack?.slice(0,400)); });
   await page.route('**/*', route=>route.request().url().startsWith(url) ? route.continue() : route.abort());
   await page.addInitScript(()=>{
-    localStorage.setItem('atc-settings',JSON.stringify({preset:'low',mouseLook:false,graphicsApi:'webgl',
+    localStorage.setItem('atc-settings',JSON.stringify({preset:'low',mouseLook:false,graphicsApi:'webgpu',
       season:'summer',weather:'clear',volume:.7,v:2}));
     localStorage.setItem('atc-look','1-m06-m06');
   });

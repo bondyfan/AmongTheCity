@@ -56,7 +56,7 @@ try {
  });
  await page.addInitScript(()=>{
   Object.defineProperty(navigator,'hardwareConcurrency',{value:2});
-  localStorage.setItem('atc-settings',JSON.stringify({graphicsApi:'webgl',preset:'medium',volume:.8,season:'summer',weather:'clear',mouseLook:false,v:2}));
+  localStorage.setItem('atc-settings',JSON.stringify({graphicsApi:'webgpu',preset:'medium',volume:.8,season:'summer',weather:'clear',mouseLook:false,v:2}));
   localStorage.setItem('atc-look','1-m06-m06');
   HTMLMediaElement.prototype.play=()=>Promise.resolve();
   window.AudioContext=class extends window.AudioContext { constructor(opts) {super({...opts,sampleRate:48000})} };

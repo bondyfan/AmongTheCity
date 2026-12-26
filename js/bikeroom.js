@@ -8,7 +8,7 @@ import { makeCyclePose } from './cycle-pose.js';
 import { MX, YZ } from './motocross/spec.js';
 import { makeMotoPose, releaseRider } from './motocross/rider.js';
 import { helmet } from './motocross/helmet.js';
-import { spawnedBike } from './bike-spawn.js';
+import { spawnedBike, trackBikes } from './bike-spawn.js';
 import { expired, newLife, validLife } from './world-repairs.js';
 import { nowMs } from './worldclock.js';
 
@@ -48,8 +48,8 @@ function valid(a) {
   return Array.isArray(a) && a.length === 10 && typeof a[0] === 'string'
     && a[0].length <= 50 && Number.isInteger(a[2])
     && (a[2] !== MX || a[3] === YZ.paint)
-    && (spawnedBike(a[0], a[2]) || (a[2] === MX ? /^mx:[a-z-]+$/.test(a[0])
-      : [0, 1, 2].includes(a[2]) && /^(start:[a-z-]+:[01]|rack:-?\d+:-?\d+)$/.test(a[0])))
+    && (spawnedBike(a[0], a[2]) || (a[2] === MX ? trackBikes.some(b => b.id === a[0])
+      : [0, 1, 2].includes(a[2]) && /^rack:-?\d+:-?\d+$/.test(a[0])))
     && Number.isSafeInteger(a[1]) && a[1] > 0 && a[1] < 1e9
     && Number.isInteger(a[3]) && a[3] >= 0 && a[3] <= 0xffffff
     && a.slice(4).every(v => Number.isFinite(v) && Math.abs(v) < 1e6);

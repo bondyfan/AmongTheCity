@@ -25,7 +25,7 @@ function surface(wall, u, y) {
   assert.ok(hit, `hole at ${u}, ${y}`);
   const { uv1, color } = mesh.geometry.attributes;
   return { kind: Math.round(hit.uv.x * 16), glow: hit.uv.y, v: 3 - hit.distance,
-    flood: uv1.getX(hit.face.a), red: color.getX(hit.face.a), normal: hit.face.normal };
+    flood: uv1.getX(hit.face.a), light: hit.uv1.x, red: color.getX(hit.face.a), normal: hit.face.normal };
 }
 
 test('Týn has recessed dark louvers on both belfries and the exposed side walls', () => {
@@ -66,6 +66,31 @@ test('Týn west front has a sculpted, floodlit Madonna inside the masonry surrou
   assert.ok(robe.some((p, i) => i > 0 && p.normal.dot(robe[i - 1].normal) < .7));
   for (const [x, y] of [[-.12, 30.5], [.8, 30.12]])
     assert.equal(surface(west, x, y).kind, K.metal);
+});
+
+test('Týn spotlights leave the louvers, side returns and masonry above a projecting ledge in shadow', () => {
+  for (const [u, edge, sign] of [[-12.95, -17.6, -1], [7.35, 12.3, 1]]) {
+    const front = F.sub(u, 30.3);
+    const flank = F.sub(edge, 24.85, 0, sign * Math.PI / 2);
+    // Sample the broad pier beside the lancets, away from the narrow central
+    // mullion whose end stones project in front of it. Interpolate at the hit.
+    const pier = surface(front, 3.2, 40).light;
+    const side = surface(flank, 3.2, 40).light;
+    assert.ok(pier > side, `tower ${u}: front ${pier}, side ${side}`);
+    assert.ok(pier > 2 * surface(front, 1.24, 39.33).light);
+  }
+  const { position, uv, uv1 } = mesh.geometry.attributes;
+  const above = [], clear = [];
+  for (let i=0; i<position.count; i++) {
+    if (uv.getX(i)*16 !== K.stone) continue;
+    const [u,v] = F.local(position.getX(i), position.getZ(i));
+    if (Math.abs(u+12.95)>3.3 || Math.abs(v-30.3)>.02) continue;
+    const y = position.getY(i);
+    if (y>29.5 && y<29.7) above.push(uv1.getX(i));
+    if (y>30.1 && y<31.6) clear.push(uv1.getX(i));
+  }
+  const mean = values => values.reduce((a,b)=>a+b,0)/values.length;
+  assert.ok(mean(above) < .75*mean(clear), `behind ledge ${mean(above)}, clear ${mean(clear)}`);
 });
 
 test('Týn front buttress pinnacles project clear of the tower wall', () => {

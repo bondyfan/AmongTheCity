@@ -6,6 +6,7 @@
 
 import { K } from './landmarkskit.js';
 import { tynHelmet, tynNeedle } from './landmarks-tyn-spires.js';
+import { lightTyn } from './landmarks-tyn-light.js';
 import { TYN_HORIZON } from './landmarks-tyn-horizon.js';
 import { nmFar } from './landmarks-nm.js';
 import { zizkovFar, ZIZKOV } from './landmarks-zizkov.js';
@@ -25,7 +26,8 @@ function lancet(face, x, r, d, sill, spring, tip) {
 
 /** Keep the asymmetry, eight needles per spire and the floodlight of buildTyn. */
 function tynFar(kit, F) {
-  kit.floodFn = (x, y) => y < 20 ? .55 : y < 50.5 ? .9 : .75;
+  const start = kit.s.pos.length;
+  kit.floodFn = null;
   kit.set(0x8b8172, K.stone);
   F.box(-17.8, 12.5, -26, 28.2, 0, 20);
   kit.set(0x2c2f34, K.slate);
@@ -47,7 +49,9 @@ function tynFar(kit, F) {
   for (const [u0, u1] of [[-17.6, -8.3], [2.4, 12.3]]) {
     const T = F.sub((u0 + u1) / 2, 24.85), hu = (u1 - u0) / 2, hv = 5.45;
     kit.set(0xaf9a7f, K.stone);
-    T.box(-hu, hu, -hv, hv, 0, 50.5, null, false);
+    // Sample the brightest part of the upward beam between base and gallery.
+    T.box(-hu, hu, -hv, hv, 0, 34, null, false);
+    T.box(-hu, hu, -hv, hv, 34, 50.5, null, false);
     kit.set(0x8b8172, K.stone);
     T.box(-hu - .6, hu + .6, -hv - .6, hv + .6, 47.1, 49.05, null, true, true);
     kit.set(0x282321, K.wood);
@@ -64,6 +68,7 @@ function tynFar(kit, F) {
       tynNeedle(kit, x, z, 58, 2.2, .5, 69, true);
     }
   }
+  lightTyn(F, start, true);
 }
 
 // The Powder Tower above the eastern roofs. Same frame and gallery as

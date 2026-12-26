@@ -1,6 +1,7 @@
 import { cityAcoustics, spaceAt } from './shot-space.js';
+import { playPlayerShot } from './shot-player.js';
 import { soundId } from './armory.js';
-import { listenerPoint, audioGraph, bulletHitAt, gunshotAt, handCue, spatialCue, warmSounds } from './audio.js';
+import { listenerPoint, audioGraph, bulletHitAt, cachedSound, gunshotAt, handCue, spatialCue, warmSounds } from './audio.js';
 
 const impacts = {
   glass: ['glass_break', .24, 1.24], metal: ['hit_metal', .53, 1],
@@ -13,6 +14,7 @@ const mix = { p12: {out:.95, in:.74, ready:.92}, s30: {out:.75, in:.95, ready:.5
 const jitter = () => .96 + Math.random()*.08;
 
 const report = g => g.rocket ? 'rocket_launch' : 'atc_'+soundId(g);
+const secondReport = g => g.rocket ? 'atc_m3' : report(g)+'_b';
 const mechanism = g => g.key===2 ? 'p12' : 's30';
 
 export class WeaponSounds {
@@ -20,8 +22,9 @@ export class WeaponSounds {
 
   draw(gun) {
     const id = mechanism(gun);
-    warmSounds([report(gun), id+'_out', id+'_in', id+'_ready', 'hit_flat', 'tyre_leak',
-      ...new Set(Object.values(impacts).map(v => v[0]))]);
+    warmSounds([report(gun), secondReport(gun),
+      id+'_out', id+'_in', id+'_ready', 'hit_flat', 'tyre_leak',
+      ...new Set(Object.values(impacts).map(v => v[0]))], true);
   }
 
   mechanism(stage, gun) {
@@ -55,9 +58,25 @@ export class WeaponSounds {
   fire(gun, {x,y,z}, inside, remote=false, space) {
     const name=report(gun), rate=.978+Math.random()*.044;
     const level=gun.rocket || gun.bolt ? .97 : gun.auto ? .65 : .8;
-    if (!audioGraph()) return;
+    const graph = audioGraph();
+    if (!graph) return;
     space ??= cityAcoustics(this.world,{x,y,z},inside);
-    spatialCue(name,level,rate,x,z,12,420,() => gunshotAt(x,z,level,!remote),true,y,space);
+    const first = !remote && cachedSound(name);
+    const second = !remote && cachedSound(secondReport(gun));
+    // Alternate actual takes. A missing take must never delay a shot.
+    const useSecond = !gun.rocket && second && (!first || this.lastMain === name);
+    const buf = useSecond ? second : first;
+    if (buf) {
+      const ear = listenerPoint(0,0,0), front = listenerPoint(0,0,-1);
+      this.lastMain = useSecond ? null : name;
+      playPlayerShot(graph, gun, buf, rate, space, { x: front.x-ear.x, z: front.z-ear.z },
+        gun.rocket && second);
+      return;
+    }
+    // Stereo sources reach a centre-panned listener on both channels at
+    // full level. Preserve distance cues and headroom for nearby shooters.
+    spatialCue(name,gun.rocket ? level : level*.66,rate,x,z,12,420,
+      () => gunshotAt(x,z,level,!remote),true,y,space);
   }
 }
 

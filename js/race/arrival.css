@@ -1,0 +1,40 @@
+body.db-arriving :is(#hud,#atc-gear,#atc-net,#toasts,.touch-controls,.db-hud,.db-count,.wn-strip,.wn-organizer) {
+  visibility:hidden;
+}
+body.db-arriving::after {
+  content:"";
+  position:fixed;
+  inset:0;
+  pointer-events:none;
+  z-index:15;
+  border-block:3vh solid #090d16;
+  background:linear-gradient(transparent 65%,#04102263);
+}
+.db-arrival {
+  position:fixed;
+  left:6vw;
+  bottom:9vh;
+  z-index:16;
+  display:grid;
+  opacity:0;
+  color:#fff;
+  pointer-events:none;
+  font:italic 900 clamp(34px,8vh,78px)/1 system-ui,sans-serif;
+  font-variant-numeric:tabular-nums;
+  text-shadow:0 .05em #09162a,0 .08em .32em #071623;
+}
+.db-arrival small {
+  text-transform:uppercase;
+  letter-spacing:.14em;
+  font:800 clamp(10px,1.8vh,16px)/1.5 system-ui,sans-serif;
+  text-shadow:0 2px 6px #051427,0 1px 2px #051427;
+}
+.db-arrival strong {font-weight:inherit}
+.db-arrival::after {
+  content:"";
+  width:1.55em;
+  height:.085em;
+  margin-top:.09em;
+  background:#78f3cf;
+  transform:skewX(-20deg);
+}

@@ -15,7 +15,6 @@ const { driveMoto, startMotor } = await import('../js/motocross/drive.js');
 const { MX, YZ } = await import('../js/motocross/spec.js');
 const { climate } = await import('../js/climate.js');
 
-const start = { id: 'test', x: 0, z: 0, heading: 0 };
 function rig(grade = 0) {
   const scene = new THREE.Scene();
   const c = makeCitizen({ archetype: 'm30' });
@@ -25,8 +24,13 @@ function rig(grade = 0) {
   const height = (x, z) => -z * grade;
   const w = { city: { chunkIndex: new Map() }, supportY: height, heightAt: height,
     surfaceY: () => ({ road: true }), collide: () => false };
+  // Both riders discover the same rack IDs, with one bike in reach facing -Z.
+  w.city.chunkIndex.set('0,-1', { furniture: [
+    { k: 'bikerack', p: [[2.4, -1.3]], a: -180 },
+    { k: 'bikerack', p: [[6, -1.3]], a: -180 },
+  ] });
   const alerts = [];
-  const sys = new PlayerBikes(scene, w, p, { peds: [] }, { riders: [] }, null, s => alerts.push(s), () => {}, [start]);
+  const sys = new PlayerBikes(scene, w, p, { peds: [] }, { riders: [] }, null, s => alerts.push(s), () => {});
   sys.draw(.05, 1);
   const step = (s, moveZ = -1, moveX = 0, keys = new Set()) => {
     const input = { moveZ, moveX, keys };
@@ -198,9 +202,9 @@ test('rack eviction and rediscovery never duplicate or reclaim a ridden or repar
   assert.match(id, /^rack:/);
   w.city.chunkIndex.clear();
   sys.draw(.5, 0);
-  assert.equal(sys.fleet.count, 3);
+  assert.equal(sys.fleet.count, 1);
   put(); sys.draw(.5, 0);
-  assert.equal(sys.fleet.count, 3);
+  assert.equal(sys.fleet.count, 1);
   sys.use(); step(2);
   const z = p.pos.z;
   p.pos.z = 1000; sys.draw(.5, 0);

@@ -6,7 +6,7 @@ import { figureMatrices, skinMatrices } from '../characters/skinpose.js';
 import { makeFist, applyFist } from '../characters/fist.js';
 import { JAW_OPEN } from '../characters/mouth.js';
 import { patchPeopleMaterial } from '../peoplemat.js';
-import { CAST, raceKit } from './start-kit.js';
+import { CAST, raceKit, fitShorts } from './start-kit.js';
 import { fallbackFigures } from './start-fallback.js';
 
 const delta=new Float32Array(SLOT_COUNT*4), has=new Uint8Array(SLOT_COUNT);
@@ -15,7 +15,7 @@ const jaw=new THREE.Quaternion(), turn=new THREE.Quaternion();
 
 // All geometry stays in its own avatar's bind space. Onlookers share the
 // hand transform with their fingers. The officials use the full hand rigs
-// to grasp their flags. Each row fits the GPU's byte-sized bone indices.
+// to hold their props. Each row fits the GPU's byte-sized bone indices.
 function actor(av,height,start,official) {
   const group=new THREE.Group(), body=new THREE.Group();
   const {rig}=av, d=rig.dims, k=height/av.height;
@@ -31,11 +31,11 @@ function actor(av,height,start,official) {
   }
   const fingers=official ? makeFist(rig) : null;
   if (fingers) {
-    // Let the free hand relax. Only the hand around the pole closes.
-    const wrist=rig.map[start ? 'handR' : 'handL'];
+    const wrist=rig.map[start ? 'handL' : 'handR'];
     fingers.bones.forEach((b,i)=>{
       while (b>=0 && b!==wrist) b=rig.parent[b];
       if (b<0) fingers.ang[i]*=.24;
+      else if (!start && /Finger1/.test(rig.names[fingers.bones[i]])) fingers.ang[i]*=.6;
     });
   }
   const axis=av.jawAxis && new THREE.Vector3(...av.jawAxis);
@@ -91,6 +91,7 @@ function surface(actors,kit,official,far) {
       const h=kit.head.ranges.head[0];
       part(p,kit.head,i,h,kit.head.geometry.index.count-h);
     } else part(p,a,official ? i : kit.cast.indexOf(a));
+    if (official) part(p,{geometry:kit.shoes,rig:a.rig},i);
   });
   const result=new THREE.BufferGeometry();
   const idx=vertices<65535 ? new Uint16Array(indexCount) : new Uint32Array(indexCount);
@@ -100,9 +101,15 @@ function surface(actors,kit,official,far) {
   for (const {geo,tile,bones,first,count} of parts) {
     const {position,normal,uv,skinWeight,skinIndex}=geo.attributes;
     P.set(position.array,v*3);
-    for (let i=0;i<count;i++) idx[t++]=geo.index.array[first+i]+v;
+    for (let i=first;i<first+count;i+=3) {
+      const a=geo.index.array[i],b=geo.index.array[i+1],c=geo.index.array[i+2];
+      if (official && geo===kit.body.geometry &&
+        Math.min(position.getY(a),position.getY(b),position.getY(c))<.15) continue;
+      idx[t++]=a+v;idx[t++]=b+v;idx[t++]=c+v;
+    }
     for (let i=0;i<position.count;i++,v++) {
       const u=uv.getX(i), y=uv.getY(i);
+      if (official && geo===kit.body.geometry) fitShorts(P,v,u*1792,y*1280);
       UV[v*2]=official ? (u+tile)/2 : (u+tile%4)/4;
       UV[v*2+1]=official ? y : (y+(tile>>2))/4;
       for(let j=0;j<3;j++) N[v*3+j]=Math.round(127*normal.array[i*3+j]);
@@ -118,7 +125,7 @@ function surface(actors,kit,official,far) {
   }
   for(const [name,data,size] of [['position',P,3],['normal',N,3],['uv',UV,2],['skinIndex',B,4],['skinWeight',W,4]])
     result.setAttribute(name,new THREE.BufferAttribute(data,size,data===W || data===N));
-  result.setIndex(new THREE.BufferAttribute(idx,1));
+  result.setIndex(new THREE.BufferAttribute(idx.subarray(0,t),1));
   return result;
 }
 
@@ -139,7 +146,10 @@ function row(kit,n) {
   }));
   // The station faces away from the noon sun. Account for the bright apron
   // under the runners without adding a light to the city or the road.
-  mat.color.setScalar(official ? 1.36 : 1.2);
+  mat.color.setScalar(official ? 1.3 : 1.16);
+  mat.emissiveMap=mat.map;
+  mat.emissive.setHex(official ? 0xffd0b8 : 0xb9caff);
+  mat.emissiveIntensity=official ? .29 : .13;
   const mesh=new THREE.SkinnedMesh(near,mat);
   const skeleton=new THREE.Skeleton(Array(bones).fill(null));
   skeleton.update=()=>{}; // pose() supplies the same flat skin matrices as human.js
@@ -157,8 +167,9 @@ function row(kit,n) {
     for(const a of actors) a.pose(skeleton.boneMatrices);
     if (skeleton.boneTexture) skeleton.boneTexture.needsUpdate=true;
   }
-  if (official) actors.forEach(({J,palms},i)=>{J.grip=palms[i];});
+  if (official) actors.forEach(({J,palms},i)=>{J.grip=palms[1-i];});
   else people[[4,6,2][n]].scarf=[new THREE.Vector3(),new THREE.Vector3()];
+  if (!official) actors.forEach(({J,palms})=>{J.grip=palms[1];});
   return {root,people,detail,update};
 }
 

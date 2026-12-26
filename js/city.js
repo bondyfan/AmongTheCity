@@ -2013,7 +2013,7 @@ export class CityWorld {
         if (xo > 0 && v.w > 0.05 && xo <= v.w + (v.t === 1 ? PAVEMENT_BACK : 0)) {
           const gy = roadGradeY(r, bs, this.terrain);
           if (gy != null) {
-            const y = gy + LAYER_Y.road + vergeLift(v.w, v.drop, xo);
+            const y = gy + LAYER_Y.road + vergeLift(v.w, v.drop, xo, v.t);
             if (xo <= v.w || ground >= y) levels.add(y);
           }
         }
@@ -2211,7 +2211,7 @@ export class CityWorld {
           // lower quay: offered there, the pavement 2 m up was within the
           // walker's reach on the top half of the stairs and popped them up)
           if (v && v.u && xo > 0 && v.w > 0.05 && xo <= v.w + (v.t === 1 ? PAVEMENT_BACK : 0) && !inZone(r, bs) && !stampShaped(this.terrain, x, z)) {
-            const y = gy + LAYER_Y.road + vergeLift(v.w, v.drop, xo);
+            const y = gy + LAYER_Y.road + vergeLift(v.w, v.drop, xo, v.t);
             if (xo <= v.w || ground >= y) levels.add(y);
           }
         }

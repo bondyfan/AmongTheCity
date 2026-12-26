@@ -1,3 +1,5 @@
+import { houseGlass } from './house-glass.js';
+
 // Use the city's live, damage-aware footprint atlas for nearby reflections.
 // A miss keeps the sky or ground. There is no stand-in city beyond town.
 export const reflections = /* wgsl */ `
@@ -49,6 +51,7 @@ fn vehicleMask(ray:vec3f,glaze:bool) -> f32 {
   return -unpack2x16float(0x4000u+code).x;
 }
 
+${houseGlass}
 fn glazing(p:vec3f, n:vec3f, uv:vec2f, fw:vec2f, rank:f32, home:f32, outside:bool,
     sky:vec3f, ray:vec3f, tint:vec3f, glow:vec3f, dressed:bool) -> vec4f {
   let phase=rank%16.;
@@ -65,6 +68,15 @@ fn glazing(p:vec3f, n:vec3f, uv:vec2f, fw:vec2f, rank:f32, home:f32, outside:boo
   let shade=1.-smoothstep(.02,.16,edge);
   let blind=select(0.,smoothstep(.47,.52,uv.y+.31*hash(vec2f(home,12.))),home>.5);
   let city=reflectedWindow(p,n,vec2f(0.),ray,sky,45.);
+  if (home>256.) {
+    let eye=normalize(-p);
+    let angle=clamp(dot(eye,n),.06,1.);
+    let behind=uv-vec2f(dot(eye,vec3f(-n.z,0.,n.x)),eye.y)*.063*(1.-far)/max(angle,.28);
+    let reflected=city*(.06+.39*pow(1.-angle,4.)+.06*frame.weather.y);
+    let light=glow*step(phase,frame.daylight.x)*frame.daylight.y;
+    let paneColor=housePane(uv,behind,fw,home-257.,tint,reflected,light);
+    return vec4f(paneColor.rgb,mix(.44,.98,max(max(lamp,far),paneColor.a)));
+  }
   var c=mix(tint,vec3f(.17,.145,.12)*(.86+.14*cos(uv.y*138.)),blind);
   c=(c*.68+city*.26)*(1.-shade*.31);
   if (dressed && outside && far<1.) {

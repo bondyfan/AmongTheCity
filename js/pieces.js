@@ -51,6 +51,7 @@ import { pointInPolygon, polygonArea, distPointToSegment } from './geo.js';
 import { INTERIOR, ROOF_DARKEN, WALL_AO } from './config.js';
 import { planToWorld } from './interiors.js';
 import { shopEdges } from './liege/streets.js';
+import { shopShell } from './stores/shop-boards.js';
 import { isTamTam } from './liege/carre-site.js';
 import { frontage as cafeFront } from './epee/site.js';
 import { rowFor, edgeRoles, BAY_PITCH, NOVA_WINDOW, litPane, NOVA_RAIL, signBand, signOverGround, hasParapet,
@@ -474,7 +475,8 @@ function* emitPerimeterGen(out, plan, fi, leaf) {
           }
           continue;
         }
-        yB = fy + I.entryH;
+        // Keep the existing piece and its damage index on an uphill door.
+        yB = fy + I.entryH + (plan.entryRise ?? 0);
       }
 
       if (leaf === 'ext') {
@@ -490,7 +492,11 @@ function* emitPerimeterGen(out, plan, fi, leaf) {
         // (`plain`: a shop window or a curtain-wall band carries no glazing bars)
         const pane = (p, store, plain = store) => {
           p.leaf = 'ext'; p.lit = litOf(plan, fi, ei, i, store); p.plain = !!plain;
-          if (!p.plain && rows.seed) p.home = 1+homeAt(rows,codeFor(plan,ei,fi,i,n),i).value;
+          if (!p.plain && rows.seed) {
+            const code = codeFor(plan,ei,fi,i,n);
+            // aHome is an Int16. Keep the low byte and the four hit regions.
+            p.home = 1+homeAt(rows,code,i).value + (rows.joinery ? 256 : 0);
+          }
           return p;
         };
         // flat-colour bay piece (no atlas) — the special facade grammars below
@@ -638,7 +644,8 @@ function* emitPerimeterGen(out, plan, fi, leaf) {
         // is, or you get a painted window next to a real one.
         const cell = row.uv;
         const cw = (cell[2] - cell[0]) / BAYS;
-        const cu = cell[0] + (i % BAYS) * cw;
+        // Beside the entrance use a blank bay, never half a painted pane.
+        const cu = cell[0] + (isDoor && rows.joinery ? rows.blank.indexOf(1) : i % BAYS) * cw;
         const cv0 = cell[1], cvH = cell[3] - cell[1];
         const uvOf = (fu0, fu1, fv0, fv1) =>
           [cu + cw * fu0, cv0 + cvH * fv0, cu + cw * fu1, cv0 + cvH * fv1];
@@ -702,7 +709,7 @@ function* emitPerimeterGen(out, plan, fi, leaf) {
         }
         const gx = px + inx * paneOff(0.025, row), gz = pz + inz * paneOff(0.025, row);
         pane(push(out, gx, (wy0 + wy1) / 2, gz, frac * pw / 2, (wy1 - wy0) / 2, 0.025,
-          yaw, 0x9fb4c4, 'glass', true, 0.9, 1.05), storefront);
+          yaw, rows.joinery?.sash ?? 0x9fb4c4, 'glass', true, 0.9, 1.05), storefront);
         continue;
       }
 
@@ -1579,7 +1586,8 @@ const SIGN = 'sign';
 function brandSigns(out, plan) {
   // `plan.sign` is the fascia, which is not the same thing as the chain: an
   // unnamed shop has no brand but still gets lettering over its door.
-  const brand = plan.sign ?? plan.brand;
+  if (plan.sign?.shop) return shopShell(out,plan,push);
+  const brand = plan.sign === undefined ? plan.brand : plan.sign;
   if (!brand?.sign) return;
   const ring = plan.ring, fr = plan.fr;
   const sgn = polygonArea(ring) > 0 ? 1 : -1;

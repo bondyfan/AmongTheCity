@@ -47,6 +47,32 @@ const pos = (v, hi = Infinity) => clamp(fin(v, 0), 0, hi);
 const str = (v, max = 80) => (typeof v === 'string' ? v.slice(0, max) : '');
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 
+export const WELCOME_PHASES = ['film', 'explore', 'kuba', 'station', 'life'];
+
+// Optional extension of a v3 free game. Each activity owns its nested fields.
+// Copy JSON values only, so saving never replaces a module's live objects.
+function activity(value, depth = 0) {
+  if (depth > 8 || value == null) return null;
+  if (typeof value === 'string') return str(value, 2048);
+  if (typeof value === 'boolean' || Number.isFinite(value)) return value;
+  if (Array.isArray(value)) return value.slice(0, 256).map(v => activity(v, depth + 1));
+  const out = {};
+  for (const [k,v] of Object.entries(obj(value)).slice(0, 256)) {
+    if (k !== '__proto__' && k !== 'constructor' && k !== 'prototype') out[k] = activity(v, depth + 1);
+  }
+  return out;
+}
+
+export function welcomeState(raw = {}) {
+  const w = obj(raw);
+  return {
+    v: 1, revision: str(w.revision),
+    phase: WELCOME_PHASES.includes(w.phase) ? w.phase : 'film',
+    elapsed: pos(w.elapsed, 1e9),
+    discovery: activity(obj(w.discovery)), kuba: activity(obj(w.kuba)), next: activity(obj(w.next)),
+  };
+}
+
 /** A new game, as a save. The one place the starting state is written down. */
 export function blank() {
   return {
@@ -143,6 +169,8 @@ export function sanitize(raw) {
   return {
     v: SAVE_VERSION,
     savedAt: pos(s.savedAt),
+    ...(s.welcome?.v === 1 && WELCOME_PHASES.includes(s.welcome.phase)
+      ? { welcome: welcomeState(s.welcome) } : {}),
     ...(buildings ? { buildings } : {}),
     storyTrip: [2,4,5].includes(s.storyTrip?.platform) ? {
       platform: s.storyTrip.platform,

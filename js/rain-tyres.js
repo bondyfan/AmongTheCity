@@ -4,6 +4,7 @@ import { basin, filmDepth } from './puddles.js';
 import { RainSpray } from './rain-spray.js';
 import { splashAudio } from './rain-audio.js';
 import { looseSoil } from './tyre-imprint.js';
+import { offroadWheels } from './offroad-contact.js';
 
 function track() {
   return {
@@ -53,18 +54,23 @@ export class RainTyres {
     if (reset) state.contact.time = 0;
     const rx = Math.cos(car.heading), rz = -Math.sin(car.heading);
     const loose = car._roadContact?.loose ?? car.offroad ?? 0;
-    const churn = own && (loose > .1 || car._ride?.active);
+    // Shared tyres already displace solids through SkidMarks. Keep the
+    // original fallback for a passenger in a car without wheel telemetry.
+    const contacts = offroadWheels(car);
+    const churn = own && !contacts.length && (loose > .1 || car._ride?.active);
     let impact = 0, hx, hy, hz;
-    const p = this.point;
     let prepared = false;
     for (let i = 0; i < 4; i++) {
       const w = state.wheels[i];
       let entering = false;
-      wheelPoint(this.wheel, car, i, rx, rz);
-      const { x, z } = this.wheel;
+      const tyre = contacts[i];
+      if (!tyre) wheelPoint(this.wheel, car, i, rx, rz);
+      const { x, z } = tyre ?? this.wheel;
       const dx = x - w.x, dz = z - w.z;
       w.x = x; w.z = z;
-      if (reset) {
+      const lifted = w.lifted;
+      w.lifted = tyre && (!tyre.grounded || (tyre.id != null && tyre.id < 4));
+      if (reset || lifted || w.lifted) {
         w.wet = false;
         w.drops = w.clods = 0;
         continue;
@@ -79,18 +85,22 @@ export class RainTyres {
       for (let j = 1; j <= steps; j++) {
         const px = x - dx * (1 - j/steps), pz = z - dz * (1 - j/steps);
         const level = basin(px, pz, wet);
+        // The sealed-road fast path has no survey UV. Only query missing
+        // water profiles and intermediate points of a swept puddle.
+        const cached = j===steps && tyre?.id!=null && tyre.up!=null;
+        const p = cached ? tyre : this.point;
         let depth = 0, mud = 0;
         if (churn || level + .09 > .552) {
-          if (!prepared) {
+          if (!cached && !prepared) {
             state.contact.prepare(world, car.x, car.z, dt);
             prepared = true;
           }
-          if (state.contact.read(p, world, car, px, pz)) {
+          if (cached || state.contact.read(p, world, car, px, pz)) {
             const cover = snowCover(snow, px, pz, p);
             depth = filmDepth(level, p, wet, cover);
             // A wet tyre can throw clumps without a standing pool. Keep
             // that separate from the water impact sound and its cooldown.
-            if (cover < .065) mud = looseSoil(p,loose)*wet;
+            if (!tyre && cover < .065) mud = looseSoil(p,loose)*wet;
             if (churn && mud > 0) {
               const density = (this.low ? 4 : 9)*(1+1.6*scrub);
               w.clods += travel/steps*density*mud*Math.min(1,speed/9);

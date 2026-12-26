@@ -38,6 +38,8 @@ import { HALL } from './anti-strike/hall-site.js';
 import { drawMark, MARK_COLOR } from './mapmarks.js';
 import { drawNavRoute } from './maproute.js';
 import { mapUrl, region } from './regions.js';
+import { friendRoom } from './social/friend-room.js';
+import { FRIEND, friendPin } from './social/friend-marks.js';
 
 const PLACES_URL = mapUrl('places');      // the live region's files
 const OVERVIEW_URL = mapUrl('overview');
@@ -555,6 +557,7 @@ export class WorldMap {
           ${this._key(css(COLORS.rail, 1.6), 'Železnice')}
           ${this._key(BLD_FILL, 'Zástavba')}
           ${this._key(PEER_FALLBACK, 'Hráči')}
+          <span style="color:${FRIEND}">★ Přátelé</span>
           ${this._key(MARK_COLOR.car, 'Tvoje auto')}
           ${this._key(MARK_COLOR.showroom, 'Autosalon')}
           ${this._key(MARK_COLOR.clothing, 'Oblečení')}
@@ -1844,6 +1847,10 @@ export class WorldMap {
       }
     }
 
+    // Keep the flag and our own arrow above every player marker.
+    this._labelCount = 0;
+    if (this._peers) this._drawPeers(g, W, H, k);
+
     // the waypoint flag
     if (wp) {
       const sx = W / 2 + (wp.x - this.cx) * k, sy = H / 2 + (wp.z - this.cz) * k;
@@ -1866,11 +1873,6 @@ export class WorldMap {
         g.fill();
       }
     }
-
-    // co-op players, under our own arrow (ours is the one that must never be
-    // covered) but over everything else on the map
-    this._labelCount = 0;
-    if (this._peers) this._drawPeers(g, W, H, k);
 
     // the player: a heading arrow on a soft halo. North stays up, so the arrow
     // does the turning — rotate(−heading), the minimap's own convention.
@@ -1915,30 +1917,37 @@ export class WorldMap {
       if (!s) continue;
       const {sx, sy} = s;
       const col = peerCss(p.color), selected = p.uid === this.followUid;
+      const friend = friendRoom.marked(p.uid);
       const name = typeof p.name === 'string' && p.name ? p.name.slice(0, 14) : 'Hráč';
       const dist = Math.hypot(p.x - px, p.z - pz);
-      const label = name + (Number.isFinite(dist)
+      const label = friendRoom.mapName(p.uid, name) + (Number.isFinite(dist)
         ? dist >= 1000 ? '  ' + (dist / 1000).toFixed(1) + ' km' : '  ' + Math.round(dist) + ' m'
         : '');
-      const w = Math.min(W - 4*dpr, g.measureText(label).width + 28*dpr), h = 22*dpr;
+      const w = Math.min(W - 4*dpr, g.measureText(label).width + (friend ? 37 : 28)*dpr);
+      const h = (friend ? 27 : 22)*dpr;
       const x = clamp(sx-w/2, 2*dpr, W-w-2*dpr);
       // Stack neighbouring labels above and below their pins. The short
       // leader keeps the exact position visible when someone moves.
-      const offset = Math.hypot(sx-selfX, sy-selfY) < 25*dpr ? 38*dpr : 15*dpr;
+      const offset = Math.hypot(sx-selfX, sy-selfY) < 25*dpr ? 38*dpr : selected ? 23*dpr : 15*dpr;
       let y;
-      for (let j = 0; j <= this._labelCount * 2 + 1; j++) {
+      for (let j = 0; j <= this._labelCount * 2 + 5; j++) {
         const rise = offset + Math.floor(j/2) * (h + 3*dpr);
         y = clamp(j % 2 ? sy+rise : sy-rise-h, 2*dpr, H-h-2*dpr);
-        let busy = false;
+        let busy = sy > y-11*dpr && sy < y+h+11*dpr;
+        if (selfX > x-12*dpr && selfX < x+w+12*dpr && selfY > y-12*dpr && selfY < y+h+12*dpr) busy = true;
+        if (this.waypoint) {
+          const wx = W/2 + (this.waypoint.x-this.cx)*k, wy = H/2 + (this.waypoint.z-this.cz)*k;
+          if (wx > x-9*dpr && wx < x+w+9*dpr && wy > y && wy < y+h+18*dpr) busy = true;
+        }
         for (let i=0; i<this._labelCount; i++) {
           const b = this._peerLabels[i];
-          if (x < b.x+b.w && b.x < x+w && Math.abs(y-b.y) < h+2*dpr) { busy=true; break; }
+          if (x < b.x+b.w && b.x < x+w && y < b.y+b.h+2*dpr && b.y < y+h+2*dpr) { busy=true; break; }
         }
         if (!busy) break;
       }
       const box = this._peerLabels[this._labelCount++] ??= {};
       box.x=x; box.y=y; box.w=w; box.h=h; box.uid=p.uid;
-      const edge = selected ? WP_COLOR : '#d4e5f3';
+      const edge = selected ? WP_COLOR : friend ? FRIEND : '#d4e5f3';
       g.strokeStyle = edge;
       g.lineWidth = 1.4*dpr;
       g.beginPath();
@@ -1947,10 +1956,17 @@ export class WorldMap {
       g.stroke();
       g.beginPath();
       g.roundRect(x, y, w, h, 7*dpr);
-      g.fillStyle = '#0a121efa';
+      g.fillStyle = friend ? '#062d2c' : '#0a121efa';
       g.fill();
-      g.lineWidth = (selected ? 2 : 1)*dpr;
+      g.lineWidth = (selected || friend ? 2 : 1)*dpr;
       g.stroke();
+      if (friend) {
+        friendPin(g, x+13*dpr, y+h/2, 8*dpr);
+        g.fillStyle = '#f6fffa';
+        g.fillText(label, x+27*dpr, y+h/2, w-31*dpr);
+        friendPin(g, sx, sy, 9*dpr);
+        continue;
+      }
       g.fillStyle = edge;
       g.fillText(label, x+19*dpr, y+h/2, w-23*dpr);
       g.beginPath();

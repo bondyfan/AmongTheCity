@@ -12,6 +12,8 @@ export function ghostLabels() {
   }
   labels[1].append(' · Tvůj rekord');
   document.body.append(...labels);
+  const hints=document.getElementsByClassName('car-camera-hint');
+  let prompt,rect,w,h;
   function place(label,x,y,align=-50) {
     label.style.transform='translate('+Math.round(x)+'px,'+Math.round(y)+'px) translate('+align+'%,-100%)';
     label.hidden=false;
@@ -21,7 +23,11 @@ export function ghostLabels() {
     const compact=innerWidth<=620 || innerHeight<=480;
     const width=Math.min(compact?148:188,innerWidth-12);
     const height=compact?23:27;
-    const top=innerHeight<=480 ? 66 : 110;
+    if (hints[0]!==prompt || w!==innerWidth || h!==innerHeight) {
+      prompt=hints[0];
+      rect=prompt?.getBoundingClientRect();
+      w=innerWidth; h=innerHeight;
+    }
     if (active.length) camera.updateMatrixWorld();
     for (const [i,label] of labels.entries()) {
       const ghost=active.find(g=>g.personal===!!i);
@@ -35,9 +41,16 @@ export function ghostLabels() {
       const half=width/2+5;
       const x=Math.max(half,Math.min(innerWidth-half,(1+point.x)*innerWidth/2));
       let y=(1-point.y)*innerHeight/2-6;
-      if (y>innerHeight*.72 || y<top+height-10) continue;
+      const base=innerHeight<=480 ? 66 : 110;
+      const top=rect && x+half>rect.left && x-half<rect.right ? Math.max(base,rect.bottom+5) : base;
+      if (y>innerHeight*.72 || y<base+height-10 || y<top+height-24) continue;
       y=Math.max(top+height,y);
-      if (label.firstChild.textContent!==ghost.name) label.firstChild.textContent=ghost.name;
+      const title=ghost.live ? 'Živě · '+ghost.name : ghost.name;
+      if (label.firstChild.textContent!==title) {
+        label.firstChild.textContent=title;
+        if (ghost.live) label.style.setProperty('--ghost','#ff947c');
+        else label.style.removeProperty('--ghost');
+      }
       if (first && Math.abs(first.x-x)<width && Math.abs(first.y-y)<height) {
         // The rear view has very little sky on a phone in landscape.
         // Split left and right when the upper label would hit the clock.

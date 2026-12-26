@@ -299,6 +299,18 @@ export class ParkingLots {
     this.roomTod = null;      // co-op: the one hour every client fills its lots by (js/roomview.js)
   }
 
+  // A scripted gathering may reserve a few bays after the first sweep.
+  // Leave cars claimed by the player alone. Release before resetting a race.
+  reserveBays(test) {
+    this.reservedBays = test;
+    for (const lot of this._live) for (const st of stallsFor(lot)) {
+      const car = st.car;
+      if (car && test(st) && this.parked.includes(car) && !car.owned && !car.unlocked &&
+          !car.seats?.some(Boolean)) this._remove(st);
+    }
+    return () => { if (this.reservedBays === test) this.reservedBays = null; };
+  }
+
   resetRace() {
     for (const lot of this._live) {
       for (const stall of _stallsOf.get(lotKey(lot)) ?? []) if (stall.car) this._remove(stall);
@@ -349,7 +361,7 @@ export class ParkingLots {
         else if (lot._townLot) occ=Math.min(.52, .31*occTown+.61*occShop);
       }
       for (const st of stallsFor(lot)) {
-        if (st.burned) continue;
+        if (st.burned || this.reservedBays?.(st)) continue;
         const cid='l:'+Math.round(st.x*100)+','+Math.round(st.z*100);
         if (!st.car && this.moved?.has(cid)) continue;
         // a stall car somebody drove away never comes back this session, and

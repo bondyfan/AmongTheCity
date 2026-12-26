@@ -12,6 +12,11 @@ const {OLD_STREETS}=await import('../js/staromak/streets.js');
 const {trimMemorialPaths}=await import('../js/staromak/lawn.js');
 const {chunkKey}=await import('../js/geo.js');
 const {landmarkOf,LandmarkBatch,landmarkExtras}=await import('../js/landmarks.js');
+const {K,Kit,LandmarkSink}=await import('../js/landmarkskit.js');
+const {buildHus,buildSloup}=await import('../js/landmarks-sloup.js');
+const {buildTynskaSkola}=await import('../js/landmarks-tyn.js');
+const {palace,bellHouse}=await import('../js/staromak/fronts.js');
+const {packVertices,vertexLayout}=await import('../js/webgpu/geometry.js');
 const {buildings}=JSON.parse(readFileSync(new URL('../public/data/tiles/-20_-2.json',import.meta.url)));
 const terrain={heightAt:()=>192,ready:()=>true};
 const christmas=Date.parse('2026-12-25T18:00Z');
@@ -32,6 +37,32 @@ function fixture(){
   }
   return {scene,world};
 }
+
+test('WebGPU leaves square monuments and walls to the street lights, preserving lit rooms across detail levels',()=>{
+  function check(build,monument=false){
+    const sink=new LandmarkSink(), k=new Kit(sink,192);
+    k.floodFn=()=>1; // A preceding floodlit landmark must not leak into this one.
+    build(k);
+    assert.ok(sink.tris>0);
+    const data=packVertices(sink.geo().attributes);
+    const windows=[];
+    for(let i=0;i<data.length;i+=vertexLayout.arrayStride/4){
+      const kind=Math.round(data[i+6]*16);
+      if(monument)assert.equal(data[i+7],0);
+      // Glass stores pane coordinates in the same slot as wall floodlighting.
+      if(kind===K.glass||kind===K.glassDark)windows.push(data[i+7]);
+      else if(kind!==K.flagstone)assert.equal(data[i+8],0);
+    }
+    return windows;
+  }
+  check(k=>buildSloup(k,buildings.find(f=>f.n==='Mariánský sloup')),true);
+  check(k=>buildHus(k,{terrain,chunkOf:chunkKey,key:chunkKey(-95648.2,-6230.9)}),true);
+  assert.ok(check(buildTynskaSkola).some(x=>x>0));
+  check(k=>bellHouse(k,192,true));
+  const rooms=check(k=>palace(k,192,true));
+  assert.ok(rooms.includes(0)&&rooms.some(x=>x>0));
+  assert.deepEqual(check(k=>palace(k,192,false)),rooms);
+});
 
 test('grass stops at both curbs, including across chunk boundaries',()=>{
   const size=120;

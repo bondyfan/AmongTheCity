@@ -1,5 +1,6 @@
 import { woodlandUniforms } from '../forest-litter.js';
 import { drawAirfield } from './airfield.js';
+import { drawClouds } from './cloud-volumes.js';
 import { flightPipeline } from './flight-surfaces.js';
 import { cameraDepth } from './view-depth.js';
 import { VENUE } from './venue-data.js';
@@ -65,7 +66,7 @@ const binding = (binding,buffer,visibility=GPUShaderStage.VERTEX) => ({binding,v
 const fragment = (binding,desc) => ({binding,visibility:GPUShaderStage.FRAGMENT,...desc});
 const depthAttachment = (tex,depthClearValue=1) => ({view:tex.createView(), depthClearValue,depthLoadOp:'clear',depthStoreOp:'store'});
 
-class WorldRenderer {
+export class WorldRenderer {
   cache = new ResourceCache();
   draws = new SceneDraws();
   crowns = new CrownAtlas();
@@ -90,6 +91,7 @@ class WorldRenderer {
     ]});
     this.lightLayout = device.createBindGroupLayout({entries:[
       fragment(0,{texture:{sampleType:'depth'}}),fragment(1,{sampler:{type:'comparison'}}),
+      fragment(23,{sampler:{type:'non-filtering'}}),
       fragment(2,{texture:{viewDimension:'2d-array'}}),fragment(3,{sampler:{}}),
       fragment(4,{texture:{viewDimension:'2d-array'}}),
       ...[5,6,7,8].map(i=>fragment(i,{texture:{}})),fragment(9,{sampler:{}}),
@@ -117,6 +119,11 @@ class WorldRenderer {
       depthStencil:{format:'depth24plus',depthWriteEnabled:true,depthCompare:'less',depthBias:1,depthBiasSlopeScale:1.2},
     };
     this.caster = device.createRenderPipeline(caster);
+    this.contact = device.createRenderPipeline({
+      layout:basic,vertex:{module:this.module,entryPoint:'contactVertex',buffers:[vertexLayout]},
+      fragment:{module:this.module,entryPoint:'contactFragment',targets:[{format:HDR,blend}]},
+      multisample:{count:4},depthStencil:{format:cameraDepth,depthWriteEnabled:false,depthCompare:'greater-equal'},
+    });
     this.streetCaster = device.createRenderPipeline({...caster,
       vertex:{...caster.vertex,entryPoint:'streetCaster'},
       fragment:{module:this.module,entryPoint:'streetShadow',targets:[]},
@@ -156,12 +163,12 @@ class WorldRenderer {
   }
 
   pipeline(cullMode,write,test,blendMode,alphaTest=false,coverage=false,kind=-1,tree=false) {
-    // Let the driver remove irrelevant branches of the same shader on large
-    // opaque surfaces. Keep the general pipeline usable while these warm up.
-    const surfaceKind=write && test && !blendMode && !alphaTest && !coverage &&
+    // Each tree draw contains only atlas crowns, solid models or leaf sprays.
+    // Specialise shade() even on alpha-tested foliage with overlapping layers.
+    const surfaceKind=tree ? kind : write && test && !blendMode && !alphaTest && !coverage &&
       (kind===0 || kind===1 || kind===2 || kind===3 || kind===14 || kind===15) ? kind : -1;
     const venue=kind===VENUE;
-    const key = cullMode+(write?1:0)+(test?1:0)+blendMode+(alphaTest?1:0)+(coverage?1:0)+':'+(tree?'tree':venue?'venue':surfaceKind);
+    const key = cullMode+(write?1:0)+(test?1:0)+blendMode+(alphaTest?1:0)+(coverage?1:0)+':'+(tree?'tree'+surfaceKind:venue?'venue':surfaceKind);
     if (this.pipelines.has(key)) return this.pipelines.get(key);
     const desc = {
       layout:this.layout, vertex:{module:this.module,entryPoint:'vertex',buffers:[vertexLayout]},
@@ -173,7 +180,8 @@ class WorldRenderer {
       depthStencil:{format:cameraDepth,depthWriteEnabled:write,depthCompare:test?'greater-equal':'always'},
     };
     if(surfaceKind>=0) {
-      const general=this.pipeline(cullMode,write,test,blendMode);
+      // The fallback must keep treeFragment and its complementary MSAA masks.
+      const general=this.pipeline(cullMode,write,test,blendMode,alphaTest,coverage,-1,tree);
       this.pipelines.set(key,general);
       this.device.createRenderPipelineAsync(desc).then(p=>this.pipelines.set(key,p),()=>{});
       return general;
@@ -231,6 +239,11 @@ class WorldRenderer {
     const ranges=this.ranges;
     let prev, texture, bound;
     for (const draw of draws) {
+      if (draw.volume) {
+        drawClouds(pass,this,draw,HDR);
+        prev=texture=bound=null;
+        continue;
+      }
       const {material:m,start,count,first,retained,leaves,boughs,facade}=draw;
       const picture=draw.crown && !shadow && !indirect && !mirror && this.crowns.group;
       const buffers=picture ? this.crowns.buffers : draw.buffers;
@@ -254,6 +267,8 @@ class WorldRenderer {
         const pipeline=leaves!=null ? this.cutout : draw.kind===3 ? this.streetCaster : this.caster;
         if (pipeline !== prev) pass.setPipeline(prev = pipeline);
         if (leaves!=null) pass.setBindGroup(1,this.textures.cuts);
+      } else if (draw.kind===5 || draw.kind===6) {
+        if (prev!==this.contact) pass.setPipeline(prev=this.contact);
       } else {
         const cull = boughs || m.side === DoubleSide ? 'none' : m.side === BackSide ? 'front' : 'back';
         const flight=m.userData.flightSurface;
@@ -307,6 +322,8 @@ class WorldRenderer {
     fillFrame(this.frame,draws,frame,this.canvas);
     this.lampGrid.update(device,frame.lightPools);
     this.textures.grove.update(frame.world,frame.camera.position,frame.settings,this.textures);
+    if (frame.world?.mats?.ortho && frame.camera.position.y-(frame.sky._shadowGround ?? frame.camera.position.y)<140)
+      this.textures.pasture.update(frame.world.city,frame.camera.position,this.textures);
     this.lights = this.textures.lighting(this.lightLayout,this.foliage,this.shadow,this.cache,this.frame,this.canopy,this.indirect,this.windowPass);
     this.updateBuffers();
     const encoder = device.createCommandEncoder();
@@ -367,6 +384,7 @@ class WorldRenderer {
 
   dispose() {
     this.canvas.remove();
+    this.cloudPass?.volume.destroy();
     this.crowns.dispose();
     this.draws.seats.dispose();
     this.cache.dispose();

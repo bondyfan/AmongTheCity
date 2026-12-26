@@ -38,6 +38,7 @@ import { clearCracks } from './window-damage.js';
 import * as THREE from 'three';
 import { DESTRUCTION, INTERIOR } from './config.js';
 import { interiorPieces, interiorPiecesGen, shellPieces } from './pieces.js';
+import { brandMarkMat } from './meshes.js';
 import { sfxAt } from './audio.js';   // safe headless — no-ops without an AudioContext
 import { polygonArea } from './geo.js';
 import { NIGHT, PANE_GLOW_GLSL } from './facadeatlas.js';   // the one uniform every lit window reads, and a lit shop front
@@ -381,6 +382,25 @@ function mats() {
 const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion();
 const _v = new THREE.Vector3(), _s = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0), _c = new THREE.Color(), _c2 = new THREE.Color();
+
+// Floor plans run right out to the street face. A partition end or ceiling
+// tile there competes with the plaster for depth. Move only the exposed
+// end of its drawing 4 cm into the wall. Keep the original support boxes.
+function recessInterior(fr, p, pos, size) {
+  const across = p.yaw === fr.yaw + Math.PI / 2;
+  if (!across && p.yaw !== fr.yaw) return;
+  const dx = p.x - fr.cx, dz = p.z - fr.cz;
+  const u = dx * fr.ux + dz * fr.uz, v = dx * fr.vx + dz * fr.vz;
+  const hu = across ? p.hz : p.hx, hv = across ? p.hx : p.hz;
+  const u0 = Math.max(u - hu, .04 - fr.hu), u1 = Math.min(u + hu, fr.hu - .04);
+  const v0 = Math.max(v - hv, .04 - fr.hv), v1 = Math.min(v + hv, fr.hv - .04);
+  if (u0 >= u1 || v0 >= v1) return;
+  const du = (u0 + u1) / 2 - u, dv = (v0 + v1) / 2 - v;
+  pos.x += du * fr.ux + dv * fr.vx;
+  pos.z += du * fr.uz + dv * fr.vz;
+  size.x = across ? v1 - v0 : u1 - u0;
+  size.z = across ? u1 - u0 : v1 - v0;
+}
 
 // world AABB half-extents of a yaw-rotated box — cached on the piece, used by
 // the hash, the support graph, collision and the blast test alike
@@ -811,9 +831,9 @@ export class BuildingModel {
       else if (p.kind === 'sign' && p.signText) {
         // one bucket per distinct wordmark; the key is cached on the piece so
         // sync() never rebuilds the string
-        const k = p._wkey ??= p.signText + '|' + (p.signBg ?? '') + '|' + (p.signFg ?? '');
+        const k = p._wkey ??= p.shopMark?.label ?? p.signText + '|' + (p.signBg ?? '') + '|' + (p.signFg ?? '');
         let e = (wq ??= new Map()).get(k);
-        if (!e) wq.set(k, e = { text: p.signText, bg: p.signBg, fg: p.signFg, n: 0 });
+        if (!e) wq.set(k, e = { text: p.signText, bg: p.signBg, fg: p.signFg, mark:p.shopMark, n: 0 });
         e.n++;
       } else if (p.kind === 'sign') nB++;
       else if (pinOK && SHELL.merge) nF++;   // rides in the atlas batch (BOUNCE_RECT)
@@ -850,7 +870,10 @@ export class BuildingModel {
       S._words = []; S._wordIdx = new Map();
       for (const [key, e] of wq) {
         S._wordIdx.set(key, S._words.length);
-        S._words.push(mk(e.n, wordmarkMat(e.text, e.bg, e.fg), false, wordBox()));
+        const material = e.mark ? brandMarkMat(e.mark) : wordmarkMat(e.text, e.bg, e.fg);
+        const board = mk(e.n, material, false, wordBox());
+        board.receiveShadow = !!e.mark;
+        S._words.push(board);
       }
       S._wCursor = new Array(S._words.length).fill(0);
     }
@@ -933,6 +956,8 @@ export class BuildingModel {
     _v.set(p.x, p.y, p.z);
     _q.setFromAxisAngle(_up, p.yaw);
     _s.set(p.hx * 2, p.hy * 2, p.hz * 2);
+    if ((p.kind === 'wall' || p.kind === 'ceil') && this.plan.rows?.joinery)
+      recessInterior(this.plan.fr, p, _v, _s);
     _m4.compose(_v, _q, _s);
     _c.setHex(p.col).multiplyScalar(p.k);
     // The unit box bakes a 0.74..1 vertical gradient into every piece, which

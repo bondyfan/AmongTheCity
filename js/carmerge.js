@@ -67,7 +67,7 @@ export function mergeBody(parts) {
   // the wheels baked into the distant body. No extra attributes or draws.
   const shotParts = [], panes=[];
   let ov = 0, oi = 0;
-  for (const { geo, kind } of list) {
+  for (const { geo, kind, covered } of list) {
     const P = PART[kind];
     if (!P) throw new Error('carmerge: unknown part ' + kind);
     const gp = geo.attributes.position, gn = geo.attributes.normal;
@@ -98,6 +98,10 @@ export function mergeBody(parts) {
         duv[v * 3] = gu.getX(k);
         duv[v * 3 + 1] = dv[0] + (dv[1] - dv[0]) * gu.getY(k);
         duv[v * 3 + 2] = 1;
+      } else if (covered) {
+        // Non-decal glass and reflector covers have no atlas rectangle.
+        // A negative u selects their finish without a new vertex stream.
+        duv[v * 3] = -1;
       }
     }
     if (geo.index) {

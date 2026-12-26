@@ -1,11 +1,24 @@
 import * as T from 'three';
 import { clothingPlaces, doorAt } from './clothing.js';
 import { storeColors, lettering, paint } from './boutique-sign.js';
+import { atlasMark } from '../wordmarkatlas.js';
+import { shopIdentity, shopMark } from './shop-sign.js';
+import { region } from '../regions.js';
 
 // The shopping centre already has glazed shop fronts. For street branches
 // hang the entrance on the nearest exterior wall facing the surveyed point.
 const models = new Map(),
   doors = new Map();
+const panels = new Map();
+function boutiquePanel(name) {
+  if (!panels.has(name)) {
+    const { ink, paper } = storeColors(name);
+    const mark = region().czech && shopMark(shopIdentity({n:name,u:'clothes'},'shop'));
+    const mat = mark && atlasMark(mark,mark.label);
+    panels.set(name,mat || new T.MeshBasicMaterial({map:lettering(name,ink,paper,114),toneMapped:false}));
+  }
+  return panels.get(name);
+}
 let glass, frame, unit, rect;
 function displayWindow() {
   return paint(768, 512, (g, w, h) => {
@@ -75,13 +88,33 @@ function displayWindow() {
       g.lineTo(x - 189, h);
       g.fill();
     }
-    g.fillStyle = '#efebe3';
-    g.fillRect(456, 190, 84, 86);
-    g.fillStyle = '#2d302f';
-    g.font = 'bold 14px Arial';
-    g.fillText('OTEVŘENO', 458, 219);
-    g.font = '16px Arial';
-    g.fillText('VSTUP', 470, 250);
+    if (!region().czech) {
+      g.fillStyle = '#efebe3';
+      g.fillRect(456, 190, 84, 86);
+      g.fillStyle = '#2d302f';
+      g.font = 'bold 14px Arial';
+      g.fillText('OTEVŘENO', 458, 219);
+      g.font = '16px Arial';
+      g.fillText('VSTUP', 470, 250);
+      return;
+    }
+    // Sandblasted safety markings on the sliding panes. No invented hours.
+    g.fillStyle = '#f9fbefe3';
+    for (const x of [198,390]) {
+      g.fillRect(x,249,180,4);
+      for (let i=0;i<12;i++) g.fillRect(x+15*i,259,10,5);
+    }
+    g.strokeStyle = '#fffdf8';
+    g.lineWidth = 3;
+    for (const s of [-1,1]) {
+      const x=384+s*82;
+      g.beginPath();
+      g.moveTo(x,209); g.lineTo(x+s*24,209);
+      g.moveTo(x+s*15,201); g.lineTo(x+s*24,209); g.lineTo(x+s*15,217);
+      g.stroke();
+    }
+    g.font = 'bold 15px Arial';
+    g.fillText('VSTUP', 449, 239);
   });
 }
 
@@ -93,7 +126,8 @@ function entrance(name, arch) {
   unit ??= new T.BoxGeometry();
   rect ??= new T.PlaneGeometry();
   frame ??= new T.MeshStandardMaterial({ color: 0x353639 });
-  glass ??= new T.MeshBasicMaterial({ map: displayWindow(), toneMapped: false });
+  glass ??= region().czech ? new T.MeshLambertMaterial({ map: displayWindow() })
+    : new T.MeshBasicMaterial({ map: displayWindow(), toneMapped: false });
   const bars = [];
   function bar(x, y, z, w, h, d) {
     const m = new T.Matrix4().makeScale(w, h, d);
@@ -118,20 +152,18 @@ function entrance(name, arch) {
   bars.forEach((m, i) => metal.setMatrixAt(i, m));
   model.add(metal);
   const window = new T.Mesh(rect, glass);
+  window.receiveShadow = true;
   window.position.set(0, 1.226, 0.016);
   window.scale.set(4, 2.68, 1);
-  const { ink, paper } = storeColors(name);
-  const logo = new T.Mesh(
-    rect,
-    new T.MeshBasicMaterial({ map: lettering(name, ink, paper, 114), toneMapped: false }),
-  );
-  logo.position.set(0, 2.939, 0.113);
+  const logo = new T.Mesh(rect,boutiquePanel(name));
+  logo.receiveShadow = true;
+  logo.position.set(0, 2.939, 0.13);
   logo.scale.set(4, 0.754, 1);
   model.add(logo);
   if (!arch) model.add(window);
   else {
     const reverse = logo.clone();
-    reverse.position.z = -0.113;
+    reverse.position.z = -0.13;
     reverse.rotation.y = Math.PI;
     model.add(reverse);
   }

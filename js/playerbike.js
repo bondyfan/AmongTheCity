@@ -3,7 +3,7 @@ import { START_PLACES, PLAYER_SCALE } from './config.js';
 import { forEachChunkInRadius } from './geo.js';
 import { propFacing } from './furniture.js';
 import { BikeRoom, poseBike, standUp } from './bikeroom.js';
-import { newBikeId, spawnBikeType } from './bike-spawn.js';
+import { newBikeId, spawnBikeType, trackBikes } from './bike-spawn.js';
 import { newLife } from './world-repairs.js';
 import { driveBike, clearance, exitSpot, blocked } from './bikedrive.js';
 import { BikeSound } from './bikesound.js';
@@ -35,7 +35,8 @@ export class PlayerBikes {
     this.motor = new MotoSound(graph);
     this.say = say;
     this.onChange = onChange;
-    this.starts = starts;
+    // The host passes an empty list outside the Czech map.
+    this.trackBikes = starts === START_PLACES ? trackBikes : [];
     this.shown = [];
     this.active = null;
     this.scanIn = 0;
@@ -72,36 +73,9 @@ export class PlayerBikes {
       b.dist = (b.x - pos.x) ** 2 + (b.z - pos.z) ** 2;
       b.far = b.dist > 50 ** 2;
       a.push(b);
-      return true;
     };
     for (const b of this.room.parked.values()) add(b);
-    if (this.starts === START_PLACES) {
-      add(machine('mx:provodov', 140449.9, 96618.7, -2.84, MX));
-      add(machine('mx:provodov-trat', 140357.94, 96618.1, 3.099, MX));
-    }
-    for (const p of this.starts) {
-      if (Math.abs(p.x - pos.x) > 90 || Math.abs(p.z - pos.z) > 90) continue;
-      const s = Math.sin(p.heading), c = Math.cos(p.heading);
-      if (this.starts === START_PLACES) {
-        const id = 'mx:' + p.id;
-        if (this.active?.id !== id && !this.room.parked.has(id) && !this.room.taken.has(id)) {
-          for (const [ahead, side] of [[1.63,-.82],[.12,1.96],[3.1,-.82],[3.4,1.88],[.12,2.52],[-1.95,-1.34]]) {
-            if (add(machine(id, p.x - ahead*s + side*c, p.z - ahead*c - side*s, p.heading, MX))) break;
-          }
-        }
-      }
-      // Pardubice has the loan car on one side and another parked car
-      // on the other. Face out towards the street, clear of the bin.
-      if (p.id === 'pardubice') {
-        add(machine('start:pardubice:0', 23.55, -121.15, 0.35, 0));
-        add(machine('start:pardubice:1', 24.7, -117.05, 1.57, 2));
-        continue;
-      }
-      for (let i = 0; i < 2; i++) {
-        const side = i ? -2.65 : 1.16;
-        add(machine('start:' + p.id + ':' + i, p.x - 1.32 * s + side * c, p.z - 1.32 * c - side * s, p.heading, i * 2));
-      }
-    }
+    for (const { id, x, z, heading } of this.trackBikes) add(machine(id, x, z, heading, MX));
     const seen = new Set();
     forEachChunkInRadius(pos.x, pos.z, 1, key => {
       const cell = world.city.chunkIndex.get(key);

@@ -14,8 +14,11 @@ import { roofCapHoled, hasCourtyard, simplifyRing } from './roofholes.js';
 import { praguePlace } from './praguezone.js';
 import { roofGrammar, insetRingVar, capFactors, wearsGrammar, mansardFits } from './roofgrammar.js';
 import { skylights, ridgeRoof, monoRoof } from './roofridge.js';
-import { pragueClay, firedClay, ridgeTrim, chimney, windowOnSlope } from './prague-roof.js';
-import { palaceWings } from './prague-mansard.js';
+import { crossRoof, houseDetails } from './roof-house.js';
+import { styleSeed } from './czech-districts.js';
+import { pragueClay, firedClay, ridgeTrim, chimney, rowStack, windowOnSlope } from './prague-roof.js';
+import { palaceWings, pragueBays, simpleParties } from './prague-mansard.js';
+import { deckUnit } from './prague-deck.js';
 
 const lin = (v) => { const s = v / 255; return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
 /** 0xrrggbb (sRGB) -> [r, g, b] in linear light, what a vertex colour holds */
@@ -108,7 +111,7 @@ export function roofCap(sink, ring, topY, area, r, g, b, ov = 0, soffit = false,
   // what the tags want the rise to be, if they say (decided before the depth:
   // a mansard gives up only a little plan for a lot of height)
   let want = tag?.rise ?? 0;
-  if (tag?.attic) want = Math.max(want, 2.9 * tag.attic);
+  if (tag?.attic && !(tag.pragueCap && want)) want = Math.max(want, 2.9 * tag.attic);
   if (tag?.steep || tag?.attic) d0 = Math.min(d0, Math.max(1.1, (want || 3.4) * 0.5));
   let inner = null, d = 0;
   for (const f of ROOF_STEPS) {
@@ -122,6 +125,8 @@ export function roofCap(sink, ring, topY, area, r, g, b, ov = 0, soffit = false,
     break;
   }
   if (!inner) return 0;
+  const crown = n>4 && info?.tri ? info.tri(inner, []) : null;
+  if (crown && !crown.length) return 0;
   // rise follows the depth that actually survived: a 0.4 m lip with a 4 m
   // rise would be a spike, not a roof
   let rise = Math.min(4.2, Math.max(0.8, d * 1.15));
@@ -169,11 +174,12 @@ export function roofCap(sink, ring, topY, area, r, g, b, ov = 0, soffit = false,
       sink.triFacing(ax, ey, az, vx, topY, vz, wx, topY, wz, -nx3, -nh, -nz3, r * 0.6, g * 0.6, b * 0.6);
     }
   }
-  // the flat top of the mansard, fanned from the first inner vertex: convex
-  // enough after the area guard, and it is only ever seen from the air. The
-  // facing hint is straight up whatever the ring's winding: triFacing flips the
-  // triangle to match it, and a roof that faces down renders black.
-  for (let i = 1; i < n - 1; i++)
+  // A fan can span the open notch of an L or U even if the inset is
+  // simple. Reuse the courtyard triangulator on irregular Prague blocks.
+  if (crown) for (const [i,j,k] of crown)
+    sink.triFacing(inner[i][0], ry, inner[i][1], inner[j][0], ry, inner[j][1],
+      inner[k][0], ry, inner[k][1], 0, 1, 0, r, g, b);
+  else for (let i = 1; i < n - 1; i++)
     sink.triFacing(inner[0][0], ry, inner[0][1], inner[i][0], ry, inner[i][1],
       inner[i + 1][0], ry, inner[i + 1][1], 0, 1, 0, r, g, b);
   if (gables) {
@@ -196,7 +202,7 @@ export function roofCap(sink, ring, topY, area, r, g, b, ov = 0, soffit = false,
 
 // A box standing on the roof: four sides and a lid, shaded by hand a little so
 // it does not read as a flat-coloured decal from above.
-function boxInto(sink, x, z, ux, uz, hu, hv, y0, y1, hex) {
+function boxInto(sink, x, z, ux, uz, hu, hv, y0, y1, hex, lid = null) {
   const [r, g, b] = linRGB(hex);
   const vx = uz, vz = -ux;
   const c = (su, sv) => [x + ux * hu * su + vx * hv * sv, z + uz * hu * su + vz * hv * sv];
@@ -207,8 +213,9 @@ function boxInto(sink, x, z, ux, uz, hu, hv, y0, y1, hex) {
     sink.triFacing(a[0], y1, a[1], bb[0], y1, bb[1], bb[0], y0, bb[1], nrm[i][0], 0, nrm[i][1], r * k, g * k, b * k);
     sink.triFacing(a[0], y1, a[1], bb[0], y0, bb[1], a[0], y0, a[1], nrm[i][0], 0, nrm[i][1], r * k, g * k, b * k);
   }
-  sink.triFacing(p[0][0], y1, p[0][1], p[1][0], y1, p[1][1], p[2][0], y1, p[2][1], 0, 1, 0, r, g, b);
-  sink.triFacing(p[0][0], y1, p[0][1], p[2][0], y1, p[2][1], p[3][0], y1, p[3][1], 0, 1, 0, r, g, b);
+  const [lr,lg,lb] = lid ?? [r,g,b];
+  sink.triFacing(p[0][0], y1, p[0][1], p[1][0], y1, p[1][1], p[2][0], y1, p[2][1], 0, 1, 0, lr, lg, lb);
+  sink.triFacing(p[0][0], y1, p[0][1], p[2][0], y1, p[2][1], p[3][0], y1, p[3][1], 0, 1, 0, lr, lg, lb);
 }
 
 // A parapet with thickness: the top strip and the inner face. The OUTER face is
@@ -254,7 +261,9 @@ export function roofInto(sink, f, typ, roof, topY, wallRGB, storeys, opts) {
   // the tagged geometry, when the tile carries any (typology.roofOf)
   const tag = roof.rise || roof.attic || roof.low || roof.swap || roof.flip || roof.steep || roof.old
     ? roof : null;
-  if (roof.shape === 'cap') {
+  if (roof.wing) {
+    capRise = crossRoof(sink, S, roof, topY, rr, wallRGB, opts, styleSeed(f));
+  } else if (roof.shape === 'cap') {
     // a block with holes: one slope per ring, the yard left open (roofholes.js)
     if (f.i?.length)
       capRise = roofCapHoled(sink, f.o, f.i, topY, rr[0], rr[1], rr[2], roof.ov, !!opts?.soffit,
@@ -263,10 +272,20 @@ export function roofInto(sink, f, typ, roof, topY, wallRGB, storeys, opts) {
     // where the caller's deck leaves it open
     // (a Prague mansard's attic gets dormers, roofgrammar.js, where the
     // grammar is drawn at all: not on the far shell ring)
-    if (!capRise && !hasCourtyard(f)) {
+    if (!capRise && !hasCourtyard(f) && !(roof.pragueCap && f.i?.length)) {
       cap = { dormers: !opts?.bare && !!roof.steep && !!roof.attic && wearsGrammar(f, typ) };
+      if (roof.pragueCap) cap.tri = opts?.tri;
       capRise = roofCap(sink, f.o, topY, S.area, rr[0], rr[1], rr[2], roof.ov, !!opts?.soffit, tag,
         capFactors(f), wallRGB, cap);
+      if (!capRise && roof.pragueCap && f.o.length < 80) {
+        const simple = simplifyRing(f.o, .21);
+        const k = simple.length < f.o.length && simpleParties(f, simple);
+        if (k !== false && Math.abs(Math.abs(polygonArea(simple))-S.area)<.015*S.area && !ringSelfIntersects(simple)) {
+          // A simplified edge can no longer locate individual dormers.
+          cap.dormers = false;
+          capRise = roofCap(sink, simple, topY, S.area, ...rr, roof.ov, !!opts?.soffit, tag, k, wallRGB, cap);
+        }
+      }
       // Short facade jogs can fold even the shallowest inset. Retry
       // without them on solid, surveyed gables such as U Kamenného beránka.
       if (!capRise && clay && !f.i?.length && f.r === 'gabled' && f.o.length < 80) {
@@ -291,12 +310,13 @@ export function roofInto(sink, f, typ, roof, topY, wallRGB, storeys, opts) {
     capRise && cap?.dormers ? cap : null);
   // a pitched roof that could not be built leaves the caller's flat deck showing
   if ((pitched && !built) || opts?.bare || wings) return built;
+  if (roof.cottage && fr) houseDetails(sink, fr, roof, styleSeed(f), topY, rr, wallRGB, opts?.soffit);
   const finishClay = clay && opts?.soffit;
   if (finishClay && fr && !fr.mono) {
     ridgeTrim(sink, fr, rr, wallRGB, Math.min(roof.ov, .3));
     // Wide, shallow gables on the riverfront have no room for dormers.
     // Keep lights below the stacks, clear of mapped attic windows.
-    if (!fr.hipped && !roof.attic && fr.tan < .55 && fr.hw > 6 && fr.A > 10) {
+    if (!roof.praguePitch && !fr.hipped && !roof.attic && fr.tan < .55 && fr.hw > 6 && fr.A > 10) {
       const n = Math.min(5, Math.round(fr.A / 4));
       for (const side of [-1, 1]) for (let i = 0; i < n; ++i)
         windowOnSlope(sink, fr, ((i + .5) / n - .5) * 1.76 * fr.A, side * fr.hw * .64);
@@ -309,7 +329,9 @@ export function roofInto(sink, f, typ, roof, topY, wallRGB, storeys, opts) {
       boxInto(sink, x, z, fr.ax, fr.az, fr.A, .078, fr.yE - .125, fr.yE + .024, 0x554f49);
     }
   }
-  for (const it of roofFurniture(f, typ, roof, storeys)) {
+  const furniture = roofFurniture(f, typ, roof, storeys);
+  if (fr && roof.praguePitch) pragueBays(sink,f,typ,roof,S,fr,furniture,rr,opts?.soffit);
+  for (const it of furniture) {
     const pu = S.cu + it.u, pv = S.cv + it.v;
     const x = pu * S.ux + pv * S.vx, z = pu * S.uz + pv * S.vz;
     if (it.k === 'chimney') {
@@ -334,7 +356,13 @@ export function roofInto(sink, f, typ, roof, topY, wallRGB, storeys, opts) {
         chimney(sink, boxInto, fr, x, z, S.ux, S.uz, fr ? base - .32 : base, top, it.hex === 0x8a5644);
         continue;
       }
+      if (roof.praguePitch) {
+        rowStack(sink,boxInto,S,x,z,fr ? base-.28 : base,top,it.hex===0x8a5644,opts?.soffit);
+        continue;
+      }
+      if (roof.cottage) sink.pinTo?.(...roofPin('stack'));
       boxInto(sink, x, z, S.ux, S.uz, it.w / 2, it.d / 2, base, top, it.hex);
+      if (roof.cottage) sink.pinTo?.(PIN_U,PIN_V);
       if (f._sq && opts?.soffit) {
         for(const side of [-1,1]) {
           const px=x+side*.145*S.ux, pz=z+side*.145*S.uz;
@@ -345,6 +373,8 @@ export function roofInto(sink, f, typ, roof, topY, wallRGB, storeys, opts) {
       // the cap stone, only where somebody can get close enough to see it
       if (opts?.soffit)
         boxInto(sink, x, z, S.ux, S.uz, it.w / 2 + 0.06, it.d / 2 + 0.06, top, top + 0.08, 0x6a6660);
+    } else if (it.unit) {
+      deckUnit(sink,boxInto,S,it,x,z,topY,opts?.soffit);
     } else {
       boxInto(sink, x, z, S.ux, S.uz, it.w / 2, it.d / 2, topY, topY + it.h, it.hex);
     }

@@ -23,7 +23,9 @@ const STONE = 0xc4b9a3, STONE_DK = 0x9c917c, GRANITE = 0x8a8680;
 
 export function buildSloup(kit, f) {
   const [x, z] = ringCentroid(f.o);
-  kit.floodFn = (px, y) => (y > 12 ? 1 : 0.7);
+  // Both monuments stand between the lanterns. Let the live lights
+  // and the night sky model the stone, including the shadowed faces.
+  kit.floodFn = null;
   // three octagonal steps and the balustraded platform
   kit.set(STONE_DK, K.stone);
   kit.lathe(x, z, [[3.7, 0], [3.7, 0.3], [3.3, 0.3], [3.3, 0.6], [2.9, 0.6], [2.9, 0.9], [2.6, 0.9]], 8, Math.PI / 8);
@@ -80,7 +82,7 @@ export function buildHus(kit, ctx) {
   const [x, z] = HUS;
   if (!ctx.terrain || ctx.chunkOf(x, z) !== ctx.key) return;
   kit.ground = ctx.terrain.heightAt(x, z);
-  kit.floodFn = (px, y) => (y > 3 ? 0.8 : 0.5);
+  kit.floodFn = null;
   // the granite base in two low steps, then the rock the bronze stands on
   kit.set(GRANITE, K.stone);
   kit.lathe(x, z, [[1, -0.3], [1, 0.45], [0.92, 0.45], [0.92, 0.9], [0.86, 0.9], [0, 0.9]], 16, Math.PI / 16, HW, HL);

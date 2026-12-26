@@ -33,8 +33,14 @@ fn frontCoat(v:Varying,item:Item,kind:f32,tint:vec3f,n:vec3f,fw:vec2f,dx:vec3f,d
   let material=round(v.params.x);
   let pixel=max(.0005,max(length(span.xz),span.y));
   let near=1.-smoothstep(.028,.12,pixel);
-  let grain=(noise(st*26.)-.5)*(1.-smoothstep(.012,.046,pixel));
-  let fleck=noise(st*6.4)-.5;
+  let domestic=shell || (kind==FRONT_HOUSE && material==3.);
+  // Keep the aggregate off the axes of the larger patches. Fade it
+  // at its projected size before the individual grains start to crawl.
+  let fine=domestic && item.surface.x<1.;
+  let grainUV=select(st*26.,mat2x2f(44.,31.,-31.,44.)*st,fine);
+  let grain=(noise(grainUV)-.5)*(1.-smoothstep(.012,.046,pixel*select(1.,2.08,fine)));
+  let fleckUV=select(st*6.4,mat2x2f(11.,-5.,5.,11.)*st,fine);
+  let fleck=(noise(fleckUV)-.5)*select(1.,.68*near,fine);
   let plasterPatch=noise(st*.81)-.5;
   let streak=noise(st*vec2f(4.1,.37))-.5;
   let age=.25*plasterPatch+.15*fleck+.28*grain+.11*streak;
@@ -42,7 +48,7 @@ fn frontCoat(v:Varying,item:Item,kind:f32,tint:vec3f,n:vec3f,fw:vec2f,dx:vec3f,d
   var rough=.84;
   var height=0.;
   var relief=.066;
-  let plastered=shell || (avenue && material==1.) || (kind==FRONT_HOUSE && material==3.);
+  let plastered=domestic || (avenue && material==1.);
   if (plastered) {
     height=select(v.params.y,v.uv.y,avenue);
     if (!avenue) {
@@ -51,8 +57,9 @@ fn frontCoat(v:Varying,item:Item,kind:f32,tint:vec3f,n:vec3f,fw:vec2f,dx:vec3f,d
       c=select(item.uv.xyz,item.color.rgb,shell)*(.55+.45*smoothstep(-.14,.86,cap+.07*plasterPatch));
     }
     let base=1.-smoothstep(.31,1.44,height+.39*fleck);
-    let loss=smoothstep(.17,.22+.38*pixel,plasterPatch+.37*fleck+.15*grain)*base;
-    c*=1.+age-.22*base;
+    let wear=select(item.surface.x,1.,avenue);
+    let loss=smoothstep(.17,.22+.38*pixel,plasterPatch+.37*fleck+.15*grain)*base*wear;
+    c*=1.+age*wear-.22*base;
     c=mix(c,vec3f(.29,.215,.149)*(1.+age*1.52),loss*.76);
     if (avenue && v.finish.z>.01) {
       let q=v.finish;
@@ -65,7 +72,8 @@ fn frontCoat(v:Varying,item:Item,kind:f32,tint:vec3f,n:vec3f,fw:vec2f,dx:vec3f,d
       let stain=(1.-smoothstep(.003,.084+pixel,drip))*smoothstep(.01,.13,-q.y)*(1.-smoothstep(.03,.56,under));
       c*=1.-.22*exp(-12.*corner)-.31*ledge-stain*(.22+.24*streak);
     }
-    relief=.094+.13*loss;
+    relief=.094*wear+.13*loss;
+    rough=.76+.08*wear;
   } else if (avenue) {
     let q=v.finish;
     let edge=min(q.xy,q.zw);

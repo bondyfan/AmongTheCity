@@ -1,0 +1,33 @@
+.db-invite {
+  position:fixed;
+  z-index:62;
+  top:max(92px,env(safe-area-inset-top));
+  right:max(14px,env(safe-area-inset-right));
+  width:min(340px,calc(100vw - 28px));
+  box-sizing:border-box;
+  display:grid;
+  gap:7px;
+  padding:15px;
+  max-height:calc(100dvh - 106px);
+  overflow:auto;
+  color:#f6fafc;
+  text-align:left;
+  overflow-wrap:anywhere;
+  background:#101e31f7;
+  border:1px solid #79eddc6b;
+  border-radius:15px;
+  box-shadow:0 12px 40px #02071157;
+  font:500 14px/1.35 system-ui,sans-serif;
+  pointer-events:auto;
+}
+.db-invite.db-inline { position:relative; inset:auto; width:auto; margin:0 0 12px; z-index:auto; }
+.db-invite > strong {font-size:21px; line-height:1.15;}
+.db-invite > small {font-size:12px; color:#c6d6e8;}
+.db-invite > small:empty {display:none;}
+.db-invite .db-invite-mode {color:#81f1da;font-weight:800;letter-spacing:.09em;text-transform:uppercase;}
+.db-invite .db-actions {display:flex;gap:8px;margin:0;}
+.db-invite .db-actions button {flex:1;}
+.db-invite .db-music {margin:2px 0;}
+@media (max-height:460px) {
+  .db-invite:not(.db-inline) {top:8px;max-height:calc(100dvh - 16px);}
+}

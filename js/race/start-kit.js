@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { avatar } from '../characters/avatars.js';
 import { MOBILE } from '../mobile.js';
+import { shoePanels, trainers } from './start-trainers.js';
 
 // The front row shares one race atlas. Start with the bank's resident tiles,
 // then sharpen the faces in the actual camera shot, including on phones.
@@ -34,21 +35,32 @@ async function sharp(g,av,x,y,w,h) {
   } catch { /* retain the resident tile */ }
 }
 
-// Two original racing jerseys. The garment has its own UV island on the
-// adult shorts outfit. All artwork is painted in fabric coordinates.
+// The fp02 outfit has a continuous outer panel with two complete legs
+// underneath. Shorten only that panel and its lining in the race copy,
+// leaving the separately skinned thighs below the yoke as the two cuffs.
+export function fitShorts(positions,v,u,y) {
+  const outer=(u<310 || u>714) && y>540 && y<660;
+  const lining=u>317 && u<707 && y>818 && y<925;
+  const h=positions[v*3+1];
+  if ((outer || lining) && h<.87) positions[v*3+1]=.87-(.87-h)*.31;
+}
+
+// Two original racing jerseys. All artwork is painted in fabric coordinates.
 function jersey(g,x,number) {
   const dark='#101422', white='#f9f7ec', dye=number ? '#04af93' : '#f12851';
   g.save();
   g.translate(x,0);
   g.scale(1024/1792,768/1280);
   const bar=(x,y,w,h,c)=>{g.fillStyle=c;g.fillRect(x,y,w,h);};
-  // Piping follows the two leg seams in the black denim.
-  for(const [x,s] of [[53,1],[971,-1]]) {
-    bar(x,646,s*236,3,white);
-    bar(x,651,s*236,5,dye);
-    bar(x+s*124,548,s*8,100,dye);
-    bar(x+s*135,548,s*3,100,white);
+  shoePanels(bar,dye,dark,white);
+  for(const [x,s] of [[10,1],[1014,-1]]) {
+    bar(x,542,s*298,185,dark);
+    bar(x,715,s*298,3,white);
+    bar(x,721,s*298,6,dye);
+    bar(x+s*162,549,s*12,166,dye);
+    bar(x+s*179,549,s*4,166,white);
   }
+  bar(318,819,388,106,dark);
   g.beginPath();
   g.moveTo(351,0);g.lineTo(672,0);g.lineTo(672,290);g.lineTo(709,290);
   g.lineTo(709,527);g.lineTo(671,527);g.lineTo(671,817);g.lineTo(354,817);
@@ -63,6 +75,8 @@ function jersey(g,x,number) {
     bar(300,y,420,12,dark);
     bar(300,y+16,420,3,white);
   }
+  bar(350,0,324,78,dark);
+  bar(350,744,324,73,dark);
   for(const [y,k] of [[423,1],[470,-1]]) {
     g.save();
     g.translate(512,y);
@@ -129,5 +143,5 @@ export function raceKit(lineup) {
     }
   }
   Promise.all([load(),load()]).then(()=>{crowd.map.needsUpdate=true;});
-  return {body,head,team:team.map,crowd:crowd.map,cast,lineup};
+  return {body,head,shoes:trainers(body.rig),team:team.map,crowd:crowd.map,cast,lineup};
 }

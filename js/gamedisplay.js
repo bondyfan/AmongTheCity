@@ -82,19 +82,22 @@ export class GameDisplay {
 
   // Three's setPixelRatio also resizes the canvas, even when unchanged.
   // Set size and ratio in one operation, never on a volume or HUD change.
-  resize(w, h, dpr, mode) {
+  resize(w, h, dpr, mode, managedRatio) {
     w = Math.max(1, w);
     h = Math.max(1, h);
     const scale = mode === 2 ? Math.min(dpr || 1, 2) : mode;
-    if (scale === this.scale && w === this.width && h === this.height) return;
+    if (scale !== AUTO_SCALE) managedRatio = undefined;
+    if (scale === this.scale && w === this.width && h === this.height && managedRatio === this.managedRatio) return;
     this.width = w;
     this.height = h;
     this.scale = scale;
-    this.auto = scale === AUTO_SCALE ? new AdaptiveScale() : null;
+    // Auto quality owns both decisions when both controls are automatic.
+    this.managedRatio = managedRatio;
+    this.auto = scale === AUTO_SCALE && !managedRatio ? new AdaptiveScale() : null;
     const style = this.renderer.domElement.style;
     style.width = w + 'px';
     style.height = h + 'px';
-    this.applyScale(this.auto?.ratio ?? scale);
+    this.applyScale(managedRatio ?? this.auto?.ratio ?? scale);
   }
 
   applyScale(ratio) {
@@ -126,7 +129,7 @@ export class GameDisplay {
 
   // The average rate is frame count divided by elapsed time. Averaging
   // individual rates overstates it on alternating slow and fast frames.
-  frame(stamp, show) {
+  frame(stamp, show, sampling = true) {
     const el = this.meter;
     if (!Number.isFinite(stamp)) {
       if (this.last) { this.resetMeter(); this.auto?.restart(); }
@@ -134,7 +137,8 @@ export class GameDisplay {
     }
     const ms = stamp - this.last;
     if (this.last && ms > 0 && ms < 250) {
-      if (this.auto) {
+      if (!sampling) this.auto?.restart();
+      if (this.auto && sampling) {
         this.auto.sample(ms);
         if (this.auto.ratio !== this.renderer.getPixelRatio()) {
           this.applyScale(this.auto.ratio);
@@ -157,7 +161,8 @@ export class GameDisplay {
     this.paintAt = stamp + 250;
     if (!this.adapter) this.gpu ??= gpuLabel(this.renderer.getContext());
     const canvas = this.renderer.domElement;
-    const auto = this.auto ? ' · auto ' + Math.round(100 * this.auto.ratio) + ' %' : '';
+    const ratio = this.managedRatio ?? this.auto?.ratio;
+    const auto = ratio ? ' · auto ' + (100 * ratio).toLocaleString('cs-CZ') + ' %' : '';
     const cls = this.fps >= 50 ? '' : this.fps >= 30 ? 'mid' : 'low';
     let low = '';
     if (this.count >= 100) {

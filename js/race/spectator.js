@@ -21,7 +21,7 @@ export function chaseCamera() {
   };
 }
 
-export function spectatorHud(watch,finishMs,bestMs,results,restart) {
+export function spectatorHud(watch,finishMs,bestMs,results,restart,duel) {
   const root=el('div','db-watch');
   const info=el('div','db-watch-info panel');
   const title=el('strong'), time=el('time'), stats=el('div','db-watch-stats');
@@ -30,7 +30,7 @@ export function spectatorHud(watch,finishMs,bestMs,results,restart) {
   info.append(header,stats,el('small','','Tvůj čas v cíli · '+formatTime(finishMs)));
   const controls=el('div','db-watch-controls panel');
   const change=button('←  Přepnout  →',()=>{ watch.switchView(); update(); });
-  const show=button('Výsledky · E',results,true), again=button('Znovu · R',restart);
+  const show=button('Výsledky · E',results,true), again=button(duel?'Jet sólo · R':'Znovu · R',restart);
   const shortcuts={ArrowLeft:change,ArrowRight:change,KeyE:show,KeyR:again};
   controls.append(change,show,again);
   root.append(info,controls);
@@ -49,11 +49,18 @@ export function spectatorHud(watch,finishMs,bestMs,results,restart) {
   let last;
   function update() {
     const g=watch.current;
-    time.textContent=formatTime(watch.ms);
+    time.textContent=formatTime(g.live ? g.ms : watch.ms);
     change.hidden=watch.active.length<2;
     if (g===last) return;
     last=g;
     info.classList.toggle('is-own',g.personal);
+    if (g.live) {
+      info.style.setProperty('--ghost','#ff947c');
+      title.textContent='Živě · '+g.name;
+      stats.textContent='Duel · čekám na dojezd';
+      return;
+    }
+    info.style.removeProperty('--ghost');
     title.textContent=(g.personal?'Tvůj duch · ':'Sleduješ · ')+g.name;
     const pb=g.personal ? bestMs : g.run.bestMs;
     stats.textContent='Čas jízdy '+formatTime(g.run.ms)+'   ·   Osobní rekord '+(pb ? formatTime(pb) : 'nezjištěn');

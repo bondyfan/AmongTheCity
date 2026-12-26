@@ -50,7 +50,7 @@ export function pragueFar(sink,f,P) {
     };
     for(let j=0;j<storeys;j++){
       if(j>1 && j!==storeys-1 && style.kind!=='tower' && style.kind!=='modern' &&
-         !(style.kind==='slab' && role===2))continue;
+         !(style.kind==='slab' && (role===2 || doors.length)))continue;
       base=P.y0+j*sH;
       pragueCourses(style,L,sH,storeys,j,visibleRole(rows,i,role,j*sH),doors,panel);
     }

@@ -8,6 +8,7 @@ import { contact, strikeVehicle } from './road.js';
 const health={roe:54,stag:92,boar:86,hare:12,rabbit:10,bear:148,wolf:62};
 const sprint={roe:9.2,stag:10.4,boar:7,hare:8.7,rabbit:6.4,bear:7.8,wolf:10};
 const cap=18, radius=238;
+const crossingChance=.19;
 const head=new T.Vector3();
 const towards=(dx,dz)=>Math.atan2(-dx,-dz);
 const bound=(n,m)=>Math.max(-m,Math.min(m,n));
@@ -160,15 +161,19 @@ export class Wildlife {
     this.odometer+=dt*c.speed;
     if(this.odometer<44) return;
     this.odometer=0;
-    if(Math.random()>.19 || this.live.size>=cap+3) return;
+    const roll=Math.random();
+    if(roll>crossingChance || this.live.size>=cap+3) return;
     const row=crossing(this.world,c,Math.random);
     if(!row) return;
-    row.id='c'+Math.floor(this.time*1000);
-    row.y=this.world.surfaceY(row.x,row.z,c.y).y;
-    if(this.add(row)) {
-      this.odometer=-145;
+    // Reuse the roll and keep the usual gap even when a roe stays in the woods.
+    // Otherwise other animals would get extra chances to cross in its place.
+    if(row.species!=='roe' || roll<=crossingChance*.85) {
+      row.id='c'+Math.floor(this.time*1000);
+      row.y=this.world.surfaceY(row.x,row.z,c.y).y;
+      if(!this.add(row)) return;
       this.options.send?.(row);
     }
+    this.odometer=-145;
   }
   walk(a,dt,p,driver) {
     const dist=Math.hypot(a.x-p.x,a.z-p.z);

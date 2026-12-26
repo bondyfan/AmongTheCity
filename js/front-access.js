@@ -1,11 +1,22 @@
 import { distPointToSegment } from './geo.js';
 import { wallDistance } from './tree-clearance.js';
 import { doors } from './front-detail.js';
+import { INTERIOR, WALK } from './config.js';
 
 // Look along the door normal for a pavement/footway or street edge. No
 // replacement terrain. A shallow landing stops short of traffic, other
 // buildings, steep or unknown ground. Only cache its length and step height.
 export function frontageAccess(plan,cell,terrain) {
+  // On uphill entrances the ground can be much higher than the floor.
+  // Fit the lintel above a walker's head but below the next floor slab.
+  const d=plan.entrance;
+  if(plan.rows?.joinery && d && terrain?.heightAt) {
+    const x=d.x+d.nx*WALK.radius, z=d.z+d.nz*WALK.radius;
+    const walk=terrain.ready?.(x,z)===false ? NaN : terrain.heightAt(x,z);
+    const head=INTERIOR.groundLift+INTERIOR.entryH;
+    const limit=plan.sH-INTERIOR.slabT-.035-head;
+    plan.entryRise=Number.isFinite(walk) ? Math.max(0,Math.min(limit,walk-plan.y0+INTERIOR.headroom+.27-head)) : 0;
+  }
   if(!cell?.roads?.length || !terrain?.heightAt || !plan.rows?.seed ||
     !(plan.block || plan.typ==='house') || plan.rows.region!=='cz') return;
   const neighbours=(cell.buildings??[]).filter(f=>f.o && f.o!==plan.ring);

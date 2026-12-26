@@ -1,0 +1,293 @@
+// Run one anonymous, offline Welcome save via atc-heavy. The scenario starts
+// before the call on Palackého or resumes a trip on the access road
+// (RESUME=1). Only inputs move the car.
+import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import { createServer } from 'vite';
+import { STATION_DROPOFF as stop, STATION_HOST as host } from '../js/welcome/station-meet.js';
+import { TURN, ENTRY, APPROACH, BEND, distance } from '../js/welcome/kuba/route.js';
+if (!process.env.ATC_HEAVY_SLOT) throw Error('Run via atc-heavy');
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
+const { CAPTURE_DIR:dir,TOUCH,CALLBACK,RESUME } = process.env;
+let server, browser, page;
+const errors = [];
+const gpu = () => page.evaluate(()=>window.__atc?.graphicsApi==='webgpu' &&
+  !!document.getElementById('atc-webgpu')?.width);
+const shot = async name => {
+  assert.ok(await gpu(),'WebGPU required for captures');
+  if (dir) await page.screenshot({path:dir+'/'+name+'.jpg',quality:90});
+};
+async function log(label) {
+  assert.ok(await gpu(),'WebGPU required');
+  console.log(label,await page.evaluate(()=>{
+    const a=window.__atc;
+    if (!a?.career.welcome()) return document.body.innerText.slice(0,200);
+    const {game:{car},player,career,scene,wallet,fps,navigation,worldMap}=a;
+    const k=scene.getObjectByName('Kuba');
+    const {phase,kuba,elapsed}=career.welcome();
+    return {phase,kuba,time:+elapsed.toFixed(2),ready:career.welcomeReady(),player:player.pos,car:car && [car.x,car.z,car.heading,
+      car.speed,car.ignition,car.damage,!!car.seats?.[1]],gps:worldMap?.waypoint,
+      end:navigation?.route?.at(-1),Kuba:k?.position.toArray(),fps,money:wallet.money(),
+      host:scene.getObjectByName('dubina-organizer')?.position.toArray(),
+      hint:document.querySelector('.kb-trip')?.textContent};
+  }));
+}
+const wait = (fn,timeout=30000)=>page.waitForFunction(fn,null,{timeout});
+async function play() {
+  await page.locator('.atc-welcome:enabled').click({timeout:60000});
+  await wait(()=>window.__atc?.game.mode==='play' && !document.getElementById('enter-overlay') &&
+    __atc.career.welcome()?.revision,150000);
+  assert.ok(await gpu(),'This test needs an active WebGPU canvas');
+  console.log('renderer',await page.evaluate(()=>__atc.graphicsApi));
+  await wait(()=>__atc.career.welcomeReady() && __atc.career.debug.garage.car?.owned,60000);
+}
+const press = async selector => TOUCH ? page.locator(selector).tap() : page.locator(selector).click();
+async function checkRadio(selector) {
+  const clear=await page.locator(selector).evaluate(el=>{
+    const r=document.querySelector('#radio:not(.hidden)')?.getBoundingClientRect();
+    const box=el.getBoundingClientRect();
+    return !r || box.top>=r.bottom || box.bottom<=r.top || box.right<=r.left || box.left>=r.right;
+  });
+  assert.ok(clear,selector+' overlaps the radio');
+}
+try {
+  if (dir) await mkdir(dir,{recursive:true});
+  server=await createServer({server:{host:'127.0.0.1',port:5496,hmr:false,watch:null},logLevel:'error'});
+  await server.listen();
+  const url=server.resolvedUrls.local[0];
+  browser=await chromium.launch({channel:'chrome',headless:true});
+  page=await browser.newPage({serviceWorkers:'block',viewport:TOUCH ? {width:844,height:390} : {width:1160,height:680},
+    hasTouch:!!TOUCH,isMobile:!!TOUCH});
+  page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack?.slice(0,400));});
+  page.on('console',m=>{ if (m.text().includes('[welcome]')) { errors.push(m.text()); console.error(m.text().slice(0,360)); } });
+  await page.route('**/*',r=>{
+    const u=r.request().url();
+    if (u.includes('/local-assets/') || u.includes('/assets/loading/')) return r.abort();
+    if (u.startsWith(url+'account/')) return r.fulfill({json:{}});
+    if (u.includes('/dubina-v1/')) return r.fulfill({json:{top:[],best:null}});
+    return u.startsWith(url) ? r.continue() : r.abort();
+  });
+  await page.addInitScript(({resume,entry})=>{
+    if (sessionStorage.getItem('kb')) return;
+    sessionStorage.setItem('kb','1');
+    for (const key of ['atc-settings','atc-settings-mobile']) localStorage.setItem(key,
+      JSON.stringify({preset:'low',mouseLook:false,graphicsApi:'webgpu',season:'summer',weather:'clear',volume:0,v:2}));
+    const welcome=resume ? {phase:'kuba',elapsed:240,kuba:{called:120,deadline:300,picked:true}} :
+      {phase:'explore',elapsed:109};
+    const pos=resume ? {x:entry.x+1.9,z:entry.z,h:Math.PI} : {x:893,z:-492.7,h:1.82};
+    const car=resume ? {...entry,h:Math.PI} : {x:892.5,z:-494.5,h:1.82};
+    localStorage.setItem('atc-save-free-welcome',JSON.stringify({v:3,money:2500,played:welcome.elapsed,savedAt:10,
+      welcome:{v:1,revision:'kuba-test',...welcome},pos,
+      car:{kind:'octavia',...car,color:0x2061aa,fuel:40}}));
+  },{resume:!!RESUME,entry:ENTRY});
+  await page.goto(url,{waitUntil:'domcontentloaded',timeout:85000});
+  await play();
+  await log('Start');
+  await wait(()=>__atc.worldMap?.markers?.some(m=>m.label?.startsWith('Na Dubinu!')));
+  await page.keyboard.press('e');
+  await wait(()=>__atc.game.car,14000);
+  if (await page.evaluate(()=>__atc.game.car.ignition==='off')) await page.keyboard.press('f');
+  await wait(()=>__atc.game.car.ignition==='running',6000);
+  await page.evaluate(()=>{
+    window.fares=[];
+    __atc.wallet.onChange((_,delta,label)=>{ if (label?.startsWith('Kuba')) fares.push(delta); });
+  });
+  await page.waitForTimeout(2100);
+  await log('Before');
+  await shot('before');
+  if (!RESUME) await takeCall();
+  if (!TOUCH) await driveAndReload();
+  assert.deepEqual(errors,[]);
+} catch (err) {
+  await log('Failure').catch(()=>{});
+  await shot('failure').catch(()=>{});
+  throw err;
+} finally {
+  await page?.close().catch(()=>{});
+  await browser?.close().catch(()=>{});
+  await server?.close();
+}
+
+async function takeCall() {
+  await page.locator('.kb-banner').waitFor();
+  await log('Calling');
+  await shot('calling');
+  await checkRadio('.kb-banner');
+  if (CALLBACK) {
+    await page.locator('.kb-missed').waitFor();
+    if (TOUCH) await page.setViewportSize({width:390,height:844});
+    await shot('callback');
+    await checkRadio('.kb-banner');
+  }
+  if (TOUCH) await press('.kb-banner .kb-yes');
+  else await page.keyboard.press('e');
+  await page.locator('.kb-line').waitFor();
+  await page.waitForTimeout(380);
+  await shot('offer');
+  for (const selector of ['.kb-line .kb-yes','.kb-line .kb-no']) {
+    assert.ok(await page.locator(selector).evaluate(el=>{
+      const {x,y,width,height}=el.getBoundingClientRect();
+      return height>=44 && document.elementFromPoint(x+width/2,y+height/2)===el;
+    }));
+  }
+  await press('.kb-line .kb-yes');
+  await wait(()=>__atc.career.welcome().phase==='kuba');
+  if (TOUCH && CALLBACK) await page.setViewportSize({width:844,height:390});
+  await page.waitForTimeout(2100);
+  await log('Accepted');
+  await shot('accepted');
+  await checkRadio('.kb-trip');
+  if (TOUCH) {
+    await page.setViewportSize({width:390,height:844});
+    await page.waitForTimeout(900);
+    await shot('portrait');
+    await checkRadio('.kb-trip');
+  }
+}
+
+async function driveAndReload() {
+  await page.keyboard.press('c');
+  await page.keyboard.press('c');
+  // Pure pursuit via the ordinary analogue controls. Do not write to the
+  // player, car, quest state, wallet or the game's navigation.
+  if (RESUME) await wait(()=>__atc.game.car?.seats?.[1]?.inCar,15000);
+  await page.evaluate(async ({stop,TURN,ENTRY,BEND,resume})=>{
+    const {CAR}=await import('/js/config.js');
+    const {input,game,career}=__atc;
+    const pickup=[[877.8,-490.6],[861,-484.5]];
+    const roads=[[821,-469.6],[788,-457],[761,-446.4],[740,-438.3],[664,-400.6],[615,-376],
+      [519,-327.8],[492,-314.3],[466,-300.8],[342,-245.7],[292,-223.5],[257,-208.2],
+      [235,-199.2],[214,-190.8],[189,-183.8],[168,-178.4],[140,-173.9],[115,-173.1],
+      [109,-173],[107.3,-168],[107.2,-153.5],[110.2,-141],[TURN.x,TURN.z],
+      [ENTRY.x,ENTRY.z],[110.2,-100],[BEND.x,BEND.z],[110.6,-78],[111.6,-76.9],
+      [116.1,-76],[stop.x,stop.z]];
+    if (resume) roads.splice(0,roads.findIndex(([x,z])=>x===ENTRY.x && z===ENTRY.z));
+    let i=0,ride=false;
+    const clamp=n=>Math.min(1,Math.max(-1,n));
+    function drive() {
+      const w=career.welcome(), c=game.car, stick=input.touch;
+      if (!c || w.kuba.outcome || w.phase!=='kuba') {stick.active=false;return;}
+      if (!ride && w.kuba.picked) { ride=true; i=0; }
+      const path=ride ? roads : pickup;
+      const d=([x,z])=>Math.hypot(x-c.x,z-c.z);
+      const left=d(path.at(-1)), v=Math.abs(c.speed);
+      const look=Math.max(4,Math.min(16,v*.96));
+      while (i+1<path.length && d(path[i])<look) i++;
+      const [x,z]=path[i],gap=Math.max(1,d(path[i]));
+      const across=(x-c.x)*Math.cos(c.heading)-(z-c.z)*Math.sin(c.heading);
+      const lock=CAR.steerMax/(1+CAR.steerSpeedK*v*3.6);
+      const angle=Math.atan(2*2.7*across/(gap*gap));
+      const pace=!ride ? 7 : c.z>-94 ? 4.4 : c.z>-149 ? 6 : c.x>155 ? 13 : c.x>126 ? 9 : 4.7;
+      let want=Math.min(pace,Math.sqrt(Math.max(0,(left-1.6)*6)));
+      // Brake for the live queue at lights and pedestrian crossings.
+      const cs=Math.cos(c.heading),sn=Math.sin(c.heading);
+      for (const other of __atc.traffic.cars) {
+        const dx=other.x-c.x,dz=other.z-c.z,forward=-dx*sn-dz*cs;
+        if (forward<1 || forward>37 || Math.abs(dx*cs-dz*sn)>(c.wid+other.wid)/2+.15) continue;
+        const room=forward-(c.len+other.len)/2-1.6;
+        const lead=Math.max(0,other.speed*Math.cos(c.heading-other.heading));
+        want=Math.min(want,Math.sqrt(Math.max(0,lead*lead+6*room)));
+      }
+      const brake=left<2.5 || want<.3 && v<1;
+      stick.active=true;
+      stick.mx=clamp(angle/lock*(1+v*v*.004));
+      stick.mz=brake ? 0 : -clamp((want-v)*.55);
+      if (brake) input.keys.add('Space'); else input.keys.delete('Space');
+      requestAnimationFrame(drive);
+    }
+    drive();
+  },{stop,TURN,ENTRY,BEND,resume:!!RESUME});
+  if (!RESUME) {
+    await wait(()=>__atc.game.car?.seats?.[1] || __atc.career.welcome().kuba.outcome,24000);
+    await log('Boarding');
+    await shot('boarding');
+    await wait(()=>__atc.career.welcome().kuba.picked,13000);
+  }
+  await log('On board');
+  await shot('seat');
+  if (RESUME) {
+    const [x,z]=await page.evaluate(()=>__atc.navigation.route.at(-1));
+    assert.ok(distance({x,z},APPROACH)<1);
+    assert.doesNotMatch(await page.locator('#toasts').innerText(),/po Palackého/);
+  }
+  if (!RESUME) {
+    await wait(()=>__atc.game.car.x<450 || __atc.career.welcome().kuba.outcome,140000);
+    await log('Palackého');
+    await shot('street');
+    await wait(()=>__atc.game.car.x<115 || __atc.career.welcome().kuba.outcome,140000);
+    await log('Turn');
+    await shot('turn');
+  }
+  await wait(()=>__atc.game.car?.z>-89 || __atc.career.welcome().kuba.outcome,50000);
+  assert.equal(await page.evaluate(()=>__atc.career.welcome().phase),'kuba');
+  await log('Aisle');
+  await shot('aisle');
+  assert.match(await page.locator('.kb-trip').innerText(),/doleva/);
+  await wait(()=>document.querySelector('.kb-trip')?.textContent.includes('vpravo') ||
+    __atc.career.welcome().kuba.outcome,16000);
+  await log('Approach');
+  await shot('approach');
+  await wait(()=>__atc.game.car?.speed<.4 || __atc.career.welcome().kuba.outcome,15000);
+  await shot('stopped');
+  const approach = await page.evaluate(()=>({pin:__atc.worldMap.waypoint,end:__atc.navigation.route?.at(-1),
+    host:__atc.scene.getObjectByName('dubina-organizer')?.position.toArray()}));
+  await page.evaluate(()=>{
+    const scene=__atc.scene, first=scene.getObjectByName('dubina-organizer');
+    window.meet={gap:0,replaced:false};
+    let last=performance.now();
+    function observe() {
+      const current=scene.getObjectByName('dubina-organizer'),now=performance.now();
+      if (current) {
+        if (first!==current) meet.replaced=true;
+        last=now;
+      } else meet.gap=Math.max(meet.gap,Math.round(now-last));
+      if (scene.getObjectByName('Kuba')) requestAnimationFrame(observe);
+    }
+    observe();
+  });
+  await wait(()=>__atc.career.welcome().kuba.outcome,25000);
+  await log('End');
+  await shot('station');
+  assert.equal(await page.evaluate(()=>__atc.career.welcome().kuba.outcome),'delivered');
+  const atExit = await page.evaluate(()=>{
+    const {game:{car},scene,career}=__atc, {elapsed,kuba}=career.welcome();
+    const {x,z}=scene.getObjectByName('Kuba').position;
+    return {car:{x:car.x,z:car.z},x,z,remaining:kuba.deadline-elapsed};
+  });
+  console.log('Exit',atExit);
+  assert.ok(distance(atExit.car,stop)<=3.8 && atExit.remaining>0);
+  const checkHost=async()=>{
+    await wait(()=>__atc.scene.getObjectByName('dubina-organizer') &&
+      __atc.worldMap.markers.filter(m=>m.label?.startsWith('Na Dubinu!')).length===1,15000);
+    console.log('organizer',await page.evaluate(()=>({api:__atc.graphicsApi,
+      phase:__atc.career.welcome().phase,walking:!!__atc.scene.getObjectByName('Kuba')})));
+  };
+  await checkHost();
+  await shot('passenger');
+  await page.waitForFunction(host=>{
+    const k=__atc.scene.getObjectByName('Kuba')?.position;
+    return k && Math.hypot(k.x-host.x,k.z-host.z)<1.5;
+  },host,{timeout:10000});
+  await log('Walking');
+  await shot('walking');
+  const greeted=await page.evaluate(()=>{
+    const {x,z}=__atc.scene.getObjectByName('Kuba').position;
+    return {x,z,toast:document.getElementById('toasts')?.innerText,panel:!!document.body.dataset.panelOpen,meet:window.meet};
+  });
+  console.log('Greeting',greeted);
+  assert.ok(distance(atExit,greeted)>1 && distance(greeted,host)>1);
+  assert.match(greeted.toast,/závody na Dubinu/);
+  assert.equal(greeted.panel,false);
+  assert.deepEqual(approach.pin,stop);
+  assert.ok(approach.end && distance({x:approach.end[0],z:approach.end[1]},stop)<1);
+  assert.ok(approach.host && distance({x:approach.host[0],z:approach.host[2]},host)<1);
+  await wait(()=>__atc.career.welcome().phase==='station',36000);
+  const read=()=>page.evaluate(()=>[__atc.wallet.money(),__atc.career.welcome().kuba.outcome]);
+  const end=await read();
+  assert.deepEqual(await page.evaluate(()=>window.fares),[850]);
+  await page.reload({waitUntil:'domcontentloaded'});
+  await play();
+  await log('Restored');
+  await checkHost();
+  assert.deepEqual(await read(),end);
+}

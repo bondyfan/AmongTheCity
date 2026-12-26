@@ -134,15 +134,15 @@ export const STONE_FLOOR_GLSL = `
 export const WOOD_GLSL = /* glsl */ `
   uniform sampler2D uLitter, uWoodMask;
   uniform vec3 uWoodCentre;
-  void woodlandFloor(inout vec3 base, vec2 p, vec3 ray, float enabled, out vec2 slope) {
+  float woodlandFloor(inout vec3 base, vec2 p, vec3 ray, float enabled, out vec2 slope) {
     slope=vec2(0.);
     vec2 dx=dFdx(p),dy=dFdy(p);
-    if(uWoodCentre.z==0. || enabled<.5 || uWeather.x>.995) return;
+    if(uWoodCentre.z==0. || enabled<.5 || uWeather.x>.995) return 0.;
     float dist=length(ray);
-    if(dist>112.) return;
+    if(dist>112.) return 0.;
     vec2 st=(cameraPosition.xz-uWoodCentre.xy-ray.xz)*uWoodCentre.z+.5;
     float wood=textureLod(uWoodMask,st,0.).r;
-    if(wood<.002)return;
+    if(wood<.002)return 0.;
     const mat2 turn=mat2(.6,.8,-.8,.6);
     vec4 a=textureGrad(uLitter,p/3.,dx/3.,dy/3.);
     vec4 b=textureGrad(uLitter,turn*p/4.,turn*dx/4.,turn*dy/4.);
@@ -162,6 +162,7 @@ export const WOOD_GLSL = /* glsl */ `
     float cover=wood*(1.-smoothstep(74.,112.,dist))*(1.-smoothstep(15.,52.,abs(ray.y)));
     base=mix(base,bed*speck*light*(1.-.32*uWeather.y),cover);
     slope=mix(a.ba-.5,(b.ba-.5)*turn,k)*.96*cover*(1.-uWeather.x);
+    return cover;
   }`;
 export const WOOD_NORMAL = /* glsl */ `
   if(dot(woodSlope,woodSlope)>.000001)

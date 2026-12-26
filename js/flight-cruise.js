@@ -102,6 +102,7 @@ export function cruiseDeck(scene) {
     progress: { value: 0 },
   };
   const mat = new T.ShaderMaterial({ uniforms: u, vertexShader, fragmentShader, fog: false });
+  mat.userData.flightSurface = 'cruiseClouds';
   const mesh = new T.Mesh(new T.CircleGeometry(4200, 80).rotateX(-Math.PI / 2), mat);
   mesh.name = 'Let • krajina a oblačnost';
   mesh.visible = false;

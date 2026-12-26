@@ -89,8 +89,12 @@ test('the Prague mosaic follows the kerb and wraps between complete diamonds',()
 });
 
 test('merged frontage shares the existing draw and stays out of the distant mesh',()=>{
+  // The Prague survey also selects the roof section. Hold it fixed so
+  // this comparison isolates the frontage in both mesh tiers.
+  const ref=feature(), roof=buildingPlan(ref,[road],[ref],210).roof;
   function sample(lite,ok) {
     const f=feature(), key=f._home;
+    f._roof={...roof};
     // Keep the seed equal to the id in both tiers, including roof furniture.
     if(!ok) f._cz=0;
     const c={buildings:[f],roads:[road]};

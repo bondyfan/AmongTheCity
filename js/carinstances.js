@@ -47,9 +47,15 @@ try {
 const applyLayer = (m) => m.node.layers.set(_enabled && !m.solo ? POOL_LAYER : 0);
 
 // A deformed tyre or a shattered distant lens has its own vertex buffer.
-export function soloPart(group, mesh, solo) {
+export function soloPart(group, mesh, solo, reason = 'damage') {
   const m = group.userData.members?.find(m => m.node === mesh);
-  if (m) { m.solo = solo; applyLayer(m); }
+  if (m) {
+    // Repairing a puncture and washing a tyre are independent.
+    if (reason === 'mud') m.muddy = solo;
+    else m.damaged = solo;
+    m.solo = m.muddy || m.damaged;
+    applyLayer(m);
+  }
 }
 
 /** Runtime switch for A/B measurements. */

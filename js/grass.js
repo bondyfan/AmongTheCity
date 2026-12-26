@@ -264,6 +264,7 @@ export class Grass {
     }
     this._px = this._pz = null;
     this._vx = this._vz = 0;
+    this._cycle = 0;
     this.mask.resetQueue();
     this.mask.yards?.seen.clear();
     this.status.turf = this.status.tuft = 0;
@@ -309,6 +310,7 @@ export class Grass {
   follow(eye, dt, settings, bare) {
     if(settings) this.setQuality(settings,bare);
     if (!this.enabled) return;
+    this.predict = settings?.graphicsApi==='webgpu' && region().czech;
     const high = eye.y - this.world.terrain.heightAt(eye.x, eye.z) > 140;
     if (high !== this._high) {
       this._high = high;
@@ -340,11 +342,13 @@ export class Grass {
       // previous location before it can postpone the new foreground.
       this.mask.resetQueue();
       for (const L of this.layers) L.pending = null;
+      this._cycle = 0;
       this._at = null;
       this._vx = this._vz = 0;
       this._needRefill = false;
     } else if (dt > 0 && this._px !== null) {
       const k = Math.min(1, dt * 1.5);
+      if (this.predict) this._travel=Math.hypot(x-this._px,z-this._pz)/dt;
       this._vx += ((x - this._px) / dt - this._vx) * k;
       this._vz += ((z - this._pz) / dt - this._vz) * k;
     }
@@ -408,11 +412,19 @@ export class Grass {
     // ring centred on where the player WAS is a ring he has already driven a
     // dozen metres into by the time it lands. Standing still this is zero.
     const v = Math.hypot(this._vx, this._vz);
-    const lead = Math.min(LEAD_MAX, v * LEAD_T);
-    const cx = ex + (v > 0.01 ? this._vx / v : 0) * lead;
-    const cz = ez + (v > 0.01 ? this._vz / v : 0) * lead;
     for (const L of this.layers) {
       if (turfOnly && !L.verge) continue;
+      // On a slow frame sequence a whole refill can take longer than
+      // crossing the dense ring. Aim each ring at the middle of its
+      // visible lifetime, using its measured latency in simulation time.
+      let lead = Math.min(LEAD_MAX, v * LEAD_T);
+      if (this.predict && !turfOnly && this._cycle && v>12) {
+        const speed = Math.min(this._travel,v);
+        const ahead = speed * ((L.latency ?? 0) + .5*this._cycle);
+        lead = Math.max(lead,Math.min(110,ahead,(speed-12)*2.5));
+      }
+      const cx = ex + (v > 0.01 ? this._vx / v : 0) * lead;
+      const cz = ez + (v > 0.01 ? this._vz / v : 0) * lead;
       if (this.photoBed && L.name==='tuft') {
         this.bed ??= new MeadowBed(L.next.length);
         this.bed.begin();
@@ -424,7 +436,7 @@ export class Grass {
       L.pending = {
         source: reuse ? L.last : null,
         epoch: this._epoch, loads: this.world?.terrain?._loads,
-        cx, cz, ex, ez, turfOnly,
+        cx, cz, ex, ez, turfOnly, started:this._time,
         i0: Math.floor((cx - L.radius) / step), i1: Math.ceil((cx + L.radius) / step),
         j0: Math.floor((cz - L.radius) / step), j1: Math.ceil((cz + L.radius) / step),
         j: Math.floor((cz - L.radius) / step),
@@ -471,10 +483,16 @@ export class Grass {
       }
       if (!P.missed) this._swap(L, P);
       L.pending = null;
-      // The trigger below measures from where the EYE was when this ring was
-      // started, never from the ring's centre — the centre leads the eye by up
-      // to LEAD_MAX, and comparing against that would trip the rebuild on the
-      // very next frame, forever.
+      if (!P.turfOnly && this.predict) {
+        L.latency = Math.min(1.6,this._time-P.started);
+        if (L.name==='tuft') this._cycle=L.latency;
+        // Braking during a refill can leave the car at the starting
+        // point, below the rebuild threshold, with the ring far ahead.
+        if (Math.hypot(P.ex-this._px,P.ez-this._pz)<REBUILD_AT &&
+            Math.hypot(P.cx-this._px,P.cz-this._pz)>LEAD_MAX+REBUILD_AT)
+          this._needRefill = true;
+      }
+      // Trigger from the original eye, independent of the predicted centre.
       // A late turf patch must not move the distance gate for the outer layer.
       if (!P.turfOnly) this._at = [P.ex, P.ez];
       if (P.missed) this._needRefill = true;   // …and come back once the mask has caught up

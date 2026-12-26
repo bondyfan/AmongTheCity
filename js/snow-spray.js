@@ -110,7 +110,7 @@ export class SnowSpray {
       a.sx = p.sx; a.sz = p.sz;
       a.y = a.floor + .064;
       a.slope = a.vx * p.sx + a.vz * p.sz;
-      a.mist = Math.random() < .5;
+      a.mist = this.mistOnly || Math.random() < .5;
       a.size = size * (a.mist ? .29 + Math.random() * .37 : .032 + Math.random() * .11);
       a.opacity = amount * (a.mist ? .6 * size : 1);
       a.age = 0;

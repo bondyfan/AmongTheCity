@@ -15,8 +15,8 @@ function streetDoor(items, door, plan) {
   const { nx, nz, w } = door;
   const yaw = Math.atan2(nx, nz);
   const base = plan.y0 + INTERIOR.groundLift;
-  const h = Math.min(2.36, plan.sH - INTERIOR.slabT - INTERIOR.groundLift - 0.01);
-  const ink = plan.block?.ink ?? 0x434d52;
+  const h = Math.min(2.36+(plan.entryRise ?? 0), plan.sH - INTERIOR.slabT - INTERIOR.groundLift - 0.01);
+  const ink = plan.rows?.joinery?.oak ?? plan.block?.ink ?? 0x434d52;
   const at = (u, y, out, width, height, depth, col) => {
     items.push({ x: door.x + u * nz + out * nx, z: door.z - u * nx + out * nz, y: base + y,
       hx: width / 2, hy: height / 2, hz: depth / 2, yaw, col, style: 'paint' });

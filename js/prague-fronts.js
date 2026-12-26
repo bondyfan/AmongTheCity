@@ -3,15 +3,16 @@
 import { district, OLD, SUBURB, styleSeed } from './czech-districts.js';
 import { praguePlace, oldTownK } from './praguezone.js';
 import { rnd } from './typologycells.js';
+import { slabCourses, slabBay } from './prague-slabs.js';
+import { modernProfile, modernCourses, modernBays } from './prague-modern.js';
+import { classicalProfile, classicalCourses, classicalBays } from './prague-classical.js';
 
 const paint = {
   core: [0xdab576,0xe5ca93,0xd4a28a,0xd2a598,0xbcc89d,0xafbea0,0xb6c4ca,0xa5b3b7,0xe6d7bd,0xebe4d6,0xc69277,0xd5bea1],
   block:[0xe6d9bf,0xc8bcac,0xe6cec0,0xe0b989,0xb5bcb1,0xc6c4b8,0xebddc8,0xc49680,0xe4caa2,0xa9bbc0],
   villa:[0xeee4d0,0xdbccba,0xf2e5ce,0xdec091,0xd4d8c6,0xcaaa93,0xe7dbbd],
   garden:[0xeae3d8,0xd7d3c8,0xdfd5c7,0xf1eadc,0xe4ded6],
-  modern:[0xd7d5cb,0xe1dacd,0xc0c5c6,0xe6e1d6,0xd9cbb8],
   slab:[0xe5dfcf,0xdacdb9,0xcbd4cf,0xd5dfe2,0xddd8cf,0xd6d2c1],
-  works:[0xaaa79c,0xb3b6b3,0x929f9e,0x99a6ac,0xbfb9aa],
   tower:[0xba9f80,0xb8a184,0xc6ad8c],
 };
 const stone = [0xe8dfce,0xd7d0c3,0xf1eada,0xd8c6ae,0xe7d7be];
@@ -35,9 +36,14 @@ export function pragueProfile(f,typ,region) {
   else if (typ==='house') kind=zone===SUBURB || f.r==='flat' ? 'garden' : 'villa';
   else if (typ==='tenement' || zone===OLD || f._sq || (f.r && f.r!=='flat')) kind='block';
   else kind='modern';
+  if(kind==='modern' || kind==='works')return modernProfile(f,typ,kind,seed);
   const classical=kind==='core'||kind==='block';
   const palette=paint[kind];
   const wall=f.n==='palác Kinských'?0xf5b6a1:palette[Math.floor(rnd(seed,0)*palette.length)];
+  if (classical) {
+    const profile=classicalProfile(f,kind,seed,wall,enamel[(seed>>>6)%enamel.length]);
+    if (profile) return profile;
+  }
   return {kind,seed,wall,classical,trim:stone[seed%stone.length],base:base[(seed>>>4)%base.length],
     ink:enamel[(seed>>>6)%enamel.length],accent:render[(seed>>>8)%render.length]};
 }
@@ -49,6 +55,7 @@ export function pragueCourses(style, L, h, levels, fi, role, doors, put) {
   const {kind,trim,base,ink,accent,classical,seed}=style;
   const last=fi===levels-1;
   if (L<3.6 || L>110 || h<2.35 || role>2) return;
+  if (classical && style.order) return classicalCourses(style,L,h,levels,fi,role,doors,put);
   if (kind==='tower') {
     for (const x of [.21,L-.21]) put(x,h*.5,.405,h-.025,.082,trim);
     if (fi && (last || fi%3===0)) {
@@ -84,19 +91,13 @@ export function pragueCourses(style, L, h, levels, fi, role, doors, put) {
     }
     if (last && levels>1) put(L/2,h-.17,L-.02,.16,.17,trim);
   } else if (kind==='slab') {
-    // Insulation turns down a blind end. Keep the centre free on open
-    // elevations where the balcony slabs, doors and glazing project.
-    if (role===2) {
-      const side=seed&1 ? .24 : .76;
-      put(L*side,h/2,L*.25,h-.02,.087,accent);
-      put(L*(side+(side<.5 ? .15 : -.15)),h/2,.18,h-.02,.095,trim);
-    } else if(last || fi===1) put(L/2,h-.21,L-.02,.29,.098,accent);
-  } else if (kind==='modern' || kind==='garden') {
+    slabCourses(style,L,h,levels,fi,role,doors,put);
+  } else if (kind==='modern' || kind==='works') {
+    modernCourses(style,L,h,levels,fi,role,doors,put);
+  } else if (kind==='garden') {
     if (last || fi===0 || (levels<=5 && seed%2)) put(L/2,h-.087,L-.03,.136,.173,ink);
   } else if (kind==='villa' && last) {
     put(L/2,h-.266,L-.025,.139,.161,ink);
-  } else if (kind==='works' && last) {
-    put(L/2,h-.54,L-.035,.13,.14,ink);
   }
 }
 
@@ -106,6 +107,7 @@ export function pragueBays(style, L, h, levels, fi, role, row, rows, doors, n, p
   const {classical,kind,seed,ink,trim,base,accent}=style;
   if (role>1 || L<3.8 || L>90 || h<2.35 || fi>5 || kind==='tower') return;
   const pw=L/n, shop=row.store;
+  if (classical && style.order && !shop) return classicalBays(style,L,h,levels,fi,row,rows,doors,n,put);
   const obstructed=(u,w)=>!fi && doors.some(d=>Math.abs(u-d.t*L)<(w+d.w)*.5+.04);
   const old=kind==='core';
   if(classical && !shop && L>5) {
@@ -125,11 +127,8 @@ export function pragueBays(style, L, h, levels, fi, role, row, rows, doors, n, p
       }
     }
   }
-  if(kind==='works' && !fi && role===0) {
-    for(let i=1;i<n;i+=3) if(!obstructed(i*pw,.29))
-      put(i*pw,h*.5,.26,h-.08,.135,ink);
-    return;
-  }
+  if(kind==='modern' || kind==='works')
+    return modernBays(style,L,h,fi,role,row,rows,doors,n,put);
   if(!row.band || row.solid || pw<1.6) return;
   const low=row.band[0]*h, top=row.band[1]*h;
   const width=pw*row.frac;
@@ -163,12 +162,12 @@ export function pragueBays(style, L, h, levels, fi, role, row, rows, doors, n, p
         for(const y of [low+.145,top-.145])put(u,y,w+.025,.079,.12,base);
       }
       else put(x,top+.102,span,.143,.173,trim);
-    } else if(kind==='garden' || kind==='modern'){
+    } else if(kind==='garden'){
       if((i+seed)%3===0 && pw-width>.34)
         put(x-width*.5-.1,(top+low)*.5,.126,top-low,.233,ink);
       if (fi<3) put(x,top+.083,span,.096,.264,trim);
-    } else if(kind==='slab' && fi && (seed+i)%3===0) {
-      put(x,low-.234,width,.361,.094,accent);
+    } else if(kind==='slab') {
+      slabBay(style,x,i,fi,pw,width,low,put);
     }
   }
 }

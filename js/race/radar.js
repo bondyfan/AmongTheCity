@@ -15,13 +15,13 @@ export function radarMarks(active,T,R,a,badge,waypoint) {
       if (d<rim-a*1.2) reserved.push({...p,size:a*.8});
     }
   }
-  return active.map(({personal,pose})=>{
+  return active.map(({personal,pose,live})=>{
     const dx=pose.x-T.ox, dz=pose.z-T.oz;
     const {x,y}=toDisc(T,dx,dz,{});
     const d=Math.hypot(x,y);
     const angle=d ? Math.atan2(y,x) : (personal ? Math.PI : 0);
     const r=Math.max(a*1.95,Math.min(edge,d));
-    const mark={angle,size,edge:d>edge,personal,metres:Math.round(Math.hypot(dx,dz))};
+    const mark={angle,size,edge:d>edge,personal,live,metres:Math.round(Math.hypot(dx,dz))};
     for (const shift of [0,1,-1,2,-2,3,-3]) {
       const dir=angle+shift*(personal ? -1 : 1)*size*2.35/r;
       mark.x=Math.cos(dir)*r;
@@ -64,7 +64,7 @@ export function drawRadar(g,active,T,R,a,badge,waypoint,dpr) {
   g.textAlign='center';
   g.textBaseline='middle';
   for (const m of marks) {
-    const color=m.personal?'#ffcd56':'#63e5ff', s=m.size;
+    const color=m.live?'#ff947c':m.personal?'#ffcd56':'#63e5ff', s=m.size;
     g.save();
     g.translate(m.x,m.y);
     g.rotate(m.angle);

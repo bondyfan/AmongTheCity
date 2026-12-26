@@ -1,0 +1,80 @@
+.kb-banner, .kb-trip, .kb-pin {
+  position:fixed; z-index:23; top:max(16px,env(safe-area-inset-top)); left:50%;
+  transform:translateX(-50%); color:#f8fafc; background:#0b1c28ee;
+  border:1px solid #ffffff30; box-shadow:0 6px 24px #020e1a45;
+  border-radius:17px; box-sizing:border-box; font:600 14px/1.28 system-ui,sans-serif;
+}
+.kb-banner, .kb-trip:not([hidden]), .kb-actions {
+  display:flex; align-items:center; gap:10px;
+}
+.kb-banner, .kb-trip { max-width:calc(100vw - 18px); padding:9px 12px; }
+.kb-banner { width:max-content; pointer-events:auto; }
+.kb-who { padding-right:8px; }
+.kb-banner strong, .kb-line strong { display:block; font-size:17px; }
+.kb-banner small, .kb-line small { color:#bcd3de; font-size:12px; font-weight:500; }
+.kb-avatar {
+  display:grid; place-items:center; background:linear-gradient(145deg,#5b97ac,#275570);
+  width:40px; height:40px; flex:none; border-radius:50%; font-size:20px; font-weight:700;
+}
+.kb-action {
+  min-height:44px; padding:9px 16px; border:0; border-radius:14px; cursor:pointer;
+  font:700 14px/1.25 system-ui,sans-serif; touch-action:manipulation; white-space:nowrap;
+}
+.kb-yes { background:#80efd1; color:#073f36; }
+.kb-no { color:#ffcbc7; background:#582d39; }
+.kb-action:hover, .kb-action:focus-visible { filter:brightness(1.13); }
+.kb-line { text-align:center; font:500 17px/1.5 system-ui,sans-serif; color:white; }
+.kb-line .kb-avatar { width:80px; height:80px; margin:9% auto 5%; font-size:36px; }
+.kb-line strong { font-size:24px; }
+.kb-line p { margin:9% 0; padding:16px; text-align:left; border-radius:17px 17px 17px 3px; background:#ffffff12; }
+.kb-actions button { flex:1; min-height:50px; }
+.kb-keys { display:block; white-space:pre; margin-top:12px; }
+.kb-trip, .kb-pin { pointer-events:none; }
+.kb-trip b { color:#ffd082; font-variant-numeric:tabular-nums; font-size:20px; }
+.kb-trip b.kb-late { color:#ff9c8b; }
+.kb-pin { padding:5px 10px; white-space:nowrap; color:#ffdf9a; font-size:13px; transform:translate(-50%,-100%); }
+@media (max-width:560px) {
+  .kb-banner, .kb-trip { top:max(64px,calc(env(safe-area-inset-top) + 52px)); padding:7px; gap:7px; }
+  .kb-trip { width:max-content; font-size:12px; }
+  .kb-who { padding:0; }
+  .kb-banner .kb-action { padding:8px 11px; font-size:13px; }
+  .kb-banner .kb-avatar { display:none; }
+}
+@media (max-height:530px) {
+  .kb-line .kb-avatar, .kb-line strong, .kb-line .kb-keys { display:none; }
+  .kb-line p { font-size:15px; margin:8px 0; padding:10px; }
+  .kb-trip, .kb-banner { top:max(6px,env(safe-area-inset-top)); font-size:12px; padding:5px 10px; }
+}
+.mobile .kb-trip, .mobile .kb-banner {
+  --kb-radio:0px;
+  top:calc(var(--edge-t) + var(--kb-radio));
+}
+.mobile body:has(#radio:not(.hidden)) :is(.kb-banner,.kb-trip) { --kb-radio:54px; }
+.mobile body:has(#radio.compact:not(.hidden)) :is(.kb-banner,.kb-trip) { --kb-radio:91px; }
+@media (orientation:landscape) {
+  .mobile .kb-trip {
+    left:var(--edge-l); top:calc(var(--edge-t) + var(--radar-size) + 12px);
+    transform:none; max-width:32vw; font-size:12px; gap:7px; padding:6px 9px;
+  }
+  .mobile body:has(> .kb-trip:not([hidden])) #nav-hud {
+    left:calc(var(--edge-l) + var(--stick) + 8px); transform:none;
+    bottom:var(--edge-b); align-items:flex-start;
+  }
+  .mobile body:has(> .kb-trip:not([hidden])) #nav-hud .nv-eta { font-size:16px; }
+}
+@media (orientation:portrait) {
+  .mobile .kb-banner {
+    top:calc(var(--edge-t) + var(--radar-size) + 48px + min(1.5 * var(--kb-radio), 105px));
+  }
+  /* Use the gap above the radio, whose station name can wrap to three lines. */
+  .mobile .kb-trip {
+    top:calc(var(--edge-t) + var(--radar-size) + 10px); left:var(--edge-l);
+    transform:none; max-width:calc(100vw - var(--edge-l) - var(--edge-r) - 48px);
+    padding:3px 8px; line-height:1.12; font-size:12px;
+  }
+  .mobile body:has(> .kb-trip:not([hidden])) #nav-hud { bottom:calc(var(--edge-b) + 56px); }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .kb-banner:not(.kb-missed) .kb-avatar { animation:kb-ring 1.65s ease-out infinite; }
+  @keyframes kb-ring { 0% { box-shadow:0 0 0 0 #80efd176; } 60%,100% { box-shadow:0 0 0 10px #80efd100; } }
+}

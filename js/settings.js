@@ -18,6 +18,7 @@ import { WORLD, WORLD_ROWS, worldValues, storedWorld, forStorage } from './world
 import { SETTINGS_CSS } from './settingsstyle.js';
 import { TREE_RANGES, STREET_RANGES, rangeOptions, treeRange, streetRange } from './settings-distance.js';
 import { AUTO_SCALE } from './gamedisplay.js';
+import { QualityControl, QUALITY_OPTIONS } from './settings-quality.js';
 import { streetQuality } from './street-quality.js';
 import { climateChoice } from './climate.js';
 import { resetDevTime } from './worldclock.js';
@@ -56,8 +57,7 @@ for (const [preset, values] of Object.entries(PRESETS)) {
   values.treeDetailR = treeRange(values);
   values.streetDetailR = streetRange({ preset });
 }
-const GFX_KEYS = Object.keys(PRESETS.medium);
-const RESOLUTIONS = [[AUTO_SCALE, 'Auto (cíl 60 FPS)'], [.75, '75 % (rychlé)'],
+const RESOLUTIONS = [[AUTO_SCALE, 'Auto (75–100 %)'], [.75, '75 % (rychlé)'],
   [1, '100 % (1×)'], [2, 'Nativní (až 2×)']];
 
 // Bumped when a default changes in a way a saved profile would otherwise hide.
@@ -76,15 +76,20 @@ const NEW_ON = ['ao', 'ortho', 'grass'];
 // the voices and not the bubbles; somebody in an office wants neither and
 // still wants the city. `chatter` is the master (off = the crowd goes back to
 // being scenery), the other two only say how a line is delivered.
-const DEFAULTS = { preset: 'medium', ...PRESETS.medium, resScale: 1, season: 'auto', weather: 'auto', mouseLook: true, volume: 0.8,
-  graphicsApi: 'webgl', globalIllumination: true, showFps: false, showNames: true, nameDist: NAME_RANGES[1],
+const DEFAULTS = { preset: 'medium', ...PRESETS.medium, resScale: AUTO_SCALE, season: 'auto', weather: 'auto', mouseLook: true, volume: 0.8,
+  graphicsApi: 'webgpu', globalIllumination: true, showFps: false, showNames: true, nameDist: NAME_RANGES[1],
   chatter: true, chatBubbles: true, chatVoice: true, ...WORLD };
 
 // The live settings object — handed out by reference so main can keep one pointer to it.
-let S = MOBILE
-  ? { ...DEFAULTS, preset: 'low', ...PRESETS.low, resScale: .75, mouseLook: false }
+const S = MOBILE
+  ? { ...DEFAULTS, preset: 'low', ...PRESETS.low, mouseLook: false }
   : { ...DEFAULTS };
+export const quality = new QualityControl(S, PRESETS, MOBILE, LS_KEY);
+let recoveryChoice;
 export function getSettings() { return S; }
+// Older profiles persisted WebGL on every unrelated settings change and
+// after device loss. Only an explicit menu choice can opt into it now.
+let preferredApi = DEFAULTS.graphicsApi;
 // May this session run on a developer's own traffic, crowd and police? Only
 // in Dev and never in co-op (shareWorld). `kept` is what storage held.
 let free = false, kept = {}, resync = () => {};
@@ -112,9 +117,11 @@ export function shareWorld() {
 // old or hand-edited localStorage entry must never punch a hole in the settings object.
 function load() {
   free = isDevMode() && !shared;
+  let automatic = true;
   try {
     const raw = localStorage.getItem(LS_KEY);
     const saved = JSON.parse(raw || '{}');
+    preferredApi = saved.webglOptIn === true && saved.graphicsApi === 'webgl' ? 'webgl' : DEFAULTS.graphicsApi;
     // Keep personal choices on upgrade without importing desktop graphics.
     if (MOBILE && !raw) {
       const previous = JSON.parse(localStorage.getItem('atc-settings') || '{}');
@@ -123,7 +130,12 @@ function load() {
     }
     for (const k of Object.keys(DEFAULTS))
       if (typeof saved[k] === typeof DEFAULTS[k]) S[k] = saved[k];
-    if (!Object.hasOwn(PRESETS, S.preset)) S.preset = 'custom';
+    // Older versions saved even the default name on unrelated changes.
+    // A real manual choice is indistinguishable, so preserve every such name.
+    const named = typeof saved.preset === 'string' && Object.hasOwn(PRESETS, saved.preset);
+    automatic = saved.preset === 'auto' || (!named && saved.preset !== 'custom'
+      && !quality.keys.some(k => typeof saved[k] === typeof DEFAULTS[k]));
+    if (!named) S.preset = automatic ? (MOBILE ? 'low' : 'medium') : 'custom';
     // A named preset is the SOURCE OF TRUTH, not a label over stale numbers:
     // when the preset table itself changes between versions (traffic doubled,
     // buildingR added), a profile saved as "medium" must get the new medium —
@@ -152,9 +164,8 @@ function load() {
       S.streetDetailR = streetRange({ preset: S.customBase, streetDetailR: saved.streetDetailR });
     }
     if (!RESOLUTIONS.some(([value]) => value === saved.resScale)) {
-      S.resScale = S.preset === 'low' ? .75 : PRESETS[S.preset]?.streetDetails ? 2 : 1;
+      S.resScale = automatic ? AUTO_SCALE : S.preset === 'low' ? .75 : PRESETS[S.preset]?.streetDetails ? 2 : 1;
     }
-    S.v = SCHEMA;
     // A range that is not one of the offered steps (an old build, a hand-edited
     // blob) would leave the <select> showing nothing and the value unreachable
     // — snap it to the nearest rung instead of trusting it.
@@ -165,8 +176,13 @@ function load() {
     kept = storedWorld(saved);
     Object.assign(S, worldValues(saved, free));
   } catch { /* corrupt blob → keep defaults */ }
-  if (RECOVERY || S.graphicsApi !== 'webgpu') S.graphicsApi = 'webgl';
-  if (RECOVERY) Object.assign(S, PRESETS.low, { preset: 'low', resScale: .75, viewChunks: 1 });
+  S.v = SCHEMA;
+  S.graphicsApi = RECOVERY ? 'webgl' : preferredApi;
+  if (RECOVERY) {
+    recoveryChoice = Object.fromEntries([...quality.keys, 'customBase', 'resScale'].map(k => [k, S[k]]));
+    recoveryChoice.preset = automatic ? 'auto' : S.preset;
+    Object.assign(S, PRESETS.low, { preset: 'low', resScale: .75, viewChunks: 1 });
+  } else if (automatic) quality.start();
   // Keep Dev previews out of a regular player's saved graphics preferences.
   if (free) {
     savedClimate = { season: S.season, weather: S.weather };
@@ -174,7 +190,10 @@ function load() {
   }
 }
 function save() {
-  try { localStorage.setItem(LS_KEY, JSON.stringify({ ...forStorage(S, kept, free), ...savedClimate })); } catch { /* private mode etc. */ }
+  try {
+    localStorage.setItem(LS_KEY, JSON.stringify(quality.store({ ...forStorage(S, kept, free), ...savedClimate,
+      graphicsApi: preferredApi, webglOptIn: preferredApi === 'webgl' }, recoveryChoice)));
+  } catch { /* private mode etc. */ }
 }
 
 const el = (tag, cls, html) => {
@@ -194,22 +213,22 @@ export function initSettings(apply, proposeDay, graphics) {
   const refreshers = [];
   const syncUI = () => { for (const f of refreshers) f(); };
 
-  function customize() {
-    if (S.preset !== 'custom') S.customBase = S.preset;
-    S.preset = 'custom';
-  }
+  quality.onChange = key => { syncUI(); apply(S, key); };
+  window.addEventListener('resize', () => quality.recheck());
+  document.addEventListener('visibilitychange', () => quality.frame(null));
   function change(key, value) {
-    if (GFX_KEYS.includes(key)) customize();
+    if (quality.keys.includes(key)) {
+      recoveryChoice = null;
+      quality.pick('custom');
+    }
     S[key] = value;
+    if (key === 'resScale' && recoveryChoice) recoveryChoice.resScale = value;
+    if (key === 'resScale' || key === 'globalIllumination') quality.recheck();
     save(); syncUI(); apply(S, key);
   }
   function pickPreset(name) {
-    if (name === 'custom') customize();
-    else {
-      delete S.customBase;
-      S.preset = name;
-      Object.assign(S, PRESETS[name]);
-    }
+    recoveryChoice = null;
+    quality.pick(name);
     save(); syncUI(); apply(S, 'preset');
   }
 
@@ -227,7 +246,7 @@ export function initSettings(apply, proposeDay, graphics) {
       const pair = options.find(([v]) => String(v) === sel.value);
       if (pair) (onPick || ((val) => change(key, val)))(pair[0]);
     });
-    refreshers.push(() => { sel.value = String(S[key]); });
+    refreshers.push(() => { sel.value = key === 'preset' ? quality.choice : String(S[key]); });
     row.appendChild(sel);
     return row;
   }
@@ -354,9 +373,9 @@ export function initSettings(apply, proposeDay, graphics) {
       + (S.treeDetailR > 96 || S.streetDetailR > 385 ? ' Větší vzdálenost může snížit FPS.' : '');
   });
   const api = selectRow('graphicsApi', 'Vykreslování', [
-    ['webgl', 'WebGL'], ['webgpu', 'WebGPU (beta)'],
+    ['webgpu', 'WebGPU (výchozí)'], ['webgl', 'WebGL (experimentální)'],
   ], value => chooseApi(value));
-  const gi = toggleRow('globalIllumination', 'Globální osvětlení (WebGPU)');
+  const gi = toggleRow('globalIllumination', 'Globální osvětlení');
   const giNote = el('p', 'atc-set-scale', 'Odrazy denního světla od okolních povrchů. Vyžaduje vržené stíny a může snížit FPS.');
   giNote.id = 'atc-gi-info';
   gi.lastChild.setAttribute('aria-describedby', giNote.id);
@@ -370,7 +389,7 @@ export function initSettings(apply, proposeDay, graphics) {
   apiInfo.setAttribute('role', 'status');
   api.lastChild.setAttribute('aria-describedby', apiInfo.id);
   function chooseApi(value) {
-    S.graphicsApi = value;
+    preferredApi = S.graphicsApi = value;
     save();
     syncUI();
     graphics?.select(value);
@@ -380,28 +399,29 @@ export function initSettings(apply, proposeDay, graphics) {
       apiInfo.textContent = message;
       if (failed) {
         S.graphicsApi = 'webgl';
-        save();
         syncUI();
       }
     };
     api.lastChild.disabled = !graphics.supported;
     graphics.select(S.graphicsApi);
-    window.addEventListener('keydown', e => {
-      if (e.key !== 'F8' || e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
-          !graphics.supported || !graphics.inWorld || e.target?.isContentEditable ||
-          /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName)) return;
-      e.preventDefault();
-      chooseApi(S.graphicsApi === 'webgpu' ? 'webgl' : 'webgpu');
-    });
   }
+  const preset = selectRow('preset', 'Kvalita grafiky', QUALITY_OPTIONS, pickPreset);
+  const status = el('p', 'atc-set-scale');
+  status.id = 'atc-quality-status';
+  preset.lastChild.setAttribute('aria-describedby', status.id);
+  refreshers.push(() => { status.textContent = quality.description; });
+  const reset = el('button', 'atc-set-act', 'Obnovit výchozí kvalitu a rozlišení');
+  reset.type = 'button';
+  reset.addEventListener('click', () => {
+    recoveryChoice = null;
+    S.resScale = AUTO_SCALE;
+    quality.start(true);
+    save(); syncUI(); apply(S, 'preset');
+  });
   gGrid.append(
-    api,
-    toggleRow('showFps', 'Zobrazit FPS, GPU a rozlišení'),
-    apiInfo,
-    selectRow('preset', 'Kvalita grafiky', [['low', MOBILE ? 'Mobilní' : 'Nízká (rychlá)'], ['medium', 'Střední'],
-      ['high', 'Vysoká'], ['ultra', 'Ultra'], ['custom', 'Vlastní']], pickPreset),
+    preset, status,
     selectRow('resScale', 'Rozlišení obrazu', RESOLUTIONS),
-    el('p', 'atc-set-scale', 'Rozlišení mění ostrost obrazu. Kvalita a detaily zůstanou stejné.'),
+    toggleRow('showFps', 'Zobrazit FPS, GPU a rozlišení'),
     heading('Dohled a detaily'),
     selectRow('viewChunks', 'Celkový dohled', [...(MOBILE ? [[1, 'Úsporný'], [2, 'Mobilní']] : []), [3, 'Krátký'], [4, 'Střední'],
       [5, 'Daleký'], [6, 'Nejdelší']]),
@@ -428,6 +448,9 @@ export function initSettings(apply, proposeDay, graphics) {
     toggleRow('mblur', 'Rozmazání při pohybu'),
     heading('Prostředí'),
     ...climateRows(),
+    heading('Pokročilé'),
+    reset,
+    api, apiInfo,
   );
   gPage.appendChild(gGrid);
   const hGrid = el('div', 'atc-set-grid');
@@ -448,7 +471,7 @@ export function initSettings(apply, proposeDay, graphics) {
     actionRow('Vzhled postavy', 'Změnit…', 'atc:look'),
   );
   hPage.appendChild(hGrid);
-  gPage.appendChild(el('p', 'atc-set-note', 'Auto při poklesu FPS zkusí snížit rozlišení až na 75 %. '
+  gPage.appendChild(el('p', 'atc-set-note', 'Automatické rozlišení při poklesu FPS zkusí menší obraz. '
     + 'Když to nepomůže, vrátí ostřejší obraz.'));
   gPage.appendChild(el('p', 'atc-set-note', '3D balkony a vchody fungují při každé kvalitě. '
     + 'Bez přednačítání se interiér načte až při příchodu ke dveřím.'));

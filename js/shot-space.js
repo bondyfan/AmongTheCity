@@ -61,14 +61,14 @@ export function reflections(profile,dx,dz,fx,fz) {
   });
 }
 
-// One stereo room impulse per acoustic class, shared across shooters and
-// bursts. Each channel has an independent diffusion pattern. Short physical
+// One stereo room impulse per acoustic class and output bus. The player's
+// protected mix must not capture remote returns, or vice versa. Short physical
 // echoes are kept out of this diffuse tail.
 const buses=new WeakMap();
 export const decaySeconds={field:.46,street:1.19,room:.81,hall:2.85};
 function bus(ctx,out,size) {
-  if(!buses.has(ctx)) buses.set(ctx,new Map());
-  const bank=buses.get(ctx);
+  if(!buses.has(out)) buses.set(out,new Map());
+  const bank=buses.get(out);
   if(bank.has(size)) return bank.get(size);
   const seconds=decaySeconds[size], rate=ctx.sampleRate;
   const impulse=ctx.createBuffer(2,Math.ceil(rate*seconds),rate);

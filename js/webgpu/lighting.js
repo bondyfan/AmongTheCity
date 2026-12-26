@@ -10,6 +10,7 @@ import { packCityLights } from './distant-lights.js';
 import { citySize, packDistrict } from './city-light.js';
 import { packDepth } from './view-depth.js';
 import { packAir } from './atmosphere.js';
+import { outdoorDaylight } from './outdoor-daylight.js';
 import { ForestLight } from './forest-light.js';
 import { scans } from '../miru-material.js';
 import { TREE_U } from '../treeshader.js';
@@ -180,6 +181,9 @@ export function fillFrame(data,draws,{ scene, camera, renderer, sky, settings, c
   packCabin(data,eye);
   packRoots(data,rootOffset,eye);
   packRoom(data,roomOffset,eye,renderer?.toneMappingExposure ?? sky.exposure ?? 1,sky.exposure ?? 1,world?.interiors?.visit?.house);
+  // iris.w and the post pass share one weight, including the film's borrowed flat.
+  draws.outdoorDaylight=outdoorDaylight(sky,climate,data[roomOffset+9],data[roomOffset+15],forest.strength);
+  data[roomOffset+11]=draws.outdoorDaylight;
   TREE_U.uTreeWind.value.toArray(data,windOffset);
   // The tree debug switch must not freeze the grass.
   if (!data[windOffset+1]) data.fill(0,windOffset+2,windOffset+4);
@@ -214,4 +218,6 @@ export function fillFrame(data,draws,{ scene, camera, renderer, sky, settings, c
   const woodScale=wood.z && reach ? -reach : wood.z;
   data.set([wood.x-eye.x,wood.y-eye.z,woodScale,canopy?.ultra ? 1 : 0],CAB+56);
   packCityLights(data,CAB+64,draws.cityLights);
+  // The spare fourth component of wall carries the slow drying soil field.
+  data[CAB+79] = climate.soilWet ?? Math.max(climate.rain ?? 0,climate.wet ?? 0);
 }

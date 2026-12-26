@@ -1,21 +1,49 @@
 import { audioGraph, cachedSound, warmSounds } from '../audio.js';
+import { speedPlayer } from './speed.js';
 
-// New recordings for this race. Crowd generated with Sound. Czech PA made
-// with Piper, Kasandra by Ondřej Šimek (CC BY 4.0), trimmed, layered and EQ'd.
+// Crowd generated with Sound. Czech PA made with Piper, Kasandra by
+// Ondřej Šimek (CC BY 4.0), trimmed, layered and EQ'd.
 // https://huggingface.co/ondrazarici/Cassandra-Kasandra-piper-cz
 // https://creativecommons.org/licenses/by/4.0/
 const VOICE='dubina/count', FANS='dubina/fans';
 
-export function startAudio() {
+// One dry starter cap. A sharp pressure front, short resonant body and
+// diffuse noise tail. Independent PRNG so the race never consumes game RNG.
+export function starterCap(ctx) {
+  const rate=ctx.sampleRate;
+  const buffer=ctx.createBuffer(1,Math.round(.28*rate),rate);
+  const data=buffer.getChannelData(0);
+  let seed=127,low=0;
+  for (let i=0;i<data.length;i++) {
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    const noise=seed/2147483648-1,t=i/rate;
+    low+=.34*(noise-low);
+    const snap=(noise-low)*1.5*Math.exp(-t*150);
+    const body=.65*Math.cos(2*Math.PI*(170*t+.97*(1-Math.exp(-t*220))))*Math.exp(-t*53);
+    const tail=low*(1.4*Math.exp(-t*35)+.25*Math.exp(-t*17));
+    data[i]=Math.tanh(snap+body+tail);
+  }
+  return buffer;
+}
+
+export function startAudio(radio) {
   warmSounds([VOICE,FANS],true);
   const sources=new Set();
-  let chant,cheer;
+  let chant,cheer,cap;
+  function tune(car,track) {
+    const graph=audioGraph(true);
+    if (!track || !graph) return radio.enter(car);
+    const local=speedPlayer(graph,track,()=>{
+      if (radio.local!==local) return;
+      radio.stop(true);
+      radio.enter(car);
+    });
+    radio.playLocal(car,local);
+  }
   function connect(graph,node,level) {
     const gain=graph.ctx.createGain();
     gain.gain.value=level;
     node.connect(gain);
-    // Keep the PA intelligible through the windshield. Both game buses
-    // follow setVolume, including changes while a cue is already sounding.
     gain.connect(graph.dry);
     sources.add(node);
     node.onended=()=>{
@@ -27,7 +55,7 @@ export function startAudio() {
     };
     return {node,gain:gain.gain};
   }
-  function stop() {
+  function stopCues() {
     for (const source of sources) {
       source.stop();
       source.disconnect();
@@ -35,19 +63,18 @@ export function startAudio() {
     sources.clear();
     chant=cheer=null;
   }
-  function sample(graph,name,offset,duration,level,loop=false) {
-    const buffer=cachedSound(name);
+  function sample(graph,buffer,offset,duration,level,loop=false,at=0) {
     if (!buffer) return null;
     const node=graph.ctx.createBufferSource();
     node.buffer=buffer;
     node.loop=loop;
     node.loopEnd=offset+duration;
     const bus=connect(graph,node,level);
-    if (loop) node.start(0,offset);
-    else node.start(0,offset,duration);
+    if (loop) node.start(at,offset);
+    else node.start(at,offset,duration);
     return bus;
   }
-  function crowd(level,celebrate=false) {
+  function crowd(level,celebrate=false,at=0) {
     if (!level) {
       chant?.node.stop(); cheer?.node.stop();
       chant=cheer=null;
@@ -57,34 +84,46 @@ export function startAudio() {
     if (!graph) return;
     const t=graph.ctx.currentTime;
     if (celebrate && !cheer) {
-      chant?.node.stop(); chant=null;
-      cheer=sample(graph,FANS,5,4.48,level);
+      chant?.node.stop(at); chant=null;
+      cheer=sample(graph,cachedSound(FANS),5,4.48,level,false,at);
     }
-    if (!cheer && !chant && !celebrate) chant=sample(graph,FANS,0,5,0,true);
+    if (!cheer && !chant && !celebrate) chant=sample(graph,cachedSound(FANS),0,5,0,true);
     (cheer ?? chant)?.gain.setTargetAtTime(level,t,.06);
   }
-  function cue(beat) {
+  function cue(beat,at) {
     const graph=audioGraph();
     if (!graph) return;
-    sample(graph,VOICE,3-beat,.75,.73);
-    // A short transponder chirp and a low pressure pulse. The starting
-    // signal is higher, wider and held an extra quarter of a second.
-    const {ctx}=graph, now=ctx.currentTime;
+    sample(graph,cachedSound(VOICE),3-beat,.75,.73,false,at);
+    const {ctx}=graph;
+    if (!beat) {
+      sample(graph,cap,0,cap.duration,.65,false,at);
+      crowd(.32,true,at);
+      return;
+    }
     function pulse(hz,end,vol,length) {
       const osc=ctx.createOscillator();
       const {gain}=connect(graph,osc,0);
-      osc.frequency.setValueAtTime(hz,now);
-      osc.frequency.exponentialRampToValueAtTime(end,now+length);
-      gain.setValueAtTime(0,now);
-      gain.linearRampToValueAtTime(vol,now+.008);
-      gain.exponentialRampToValueAtTime(.0001,now+length);
-      osc.start(now);
-      osc.stop(now+length);
+      osc.frequency.setValueAtTime(hz,at);
+      osc.frequency.exponentialRampToValueAtTime(end,at+length);
+      gain.setValueAtTime(0,at);
+      gain.linearRampToValueAtTime(vol,at+.008);
+      gain.exponentialRampToValueAtTime(.0001,at+length);
+      osc.start(at);
+      osc.stop(at+length);
     }
-    pulse(beat ? 780 : 1490,beat ? 720 : 1460,beat ? .14 : .18,beat ? .24 : .57);
-    pulse(beat ? 142 : 186,52,beat ? .17 : .24,beat ? .31 : .63);
+    pulse(780,720,.14,.24);
+    pulse(142,52,.17,.31);
   }
-  // An unavailable file is cached as null. Never hold the race for it.
-  const loading=()=>audioGraph() && cachedSound(VOICE)===undefined;
-  return {cue,crowd,stop,loading};
+  return {
+    tune,cue,crowd,stopCues,
+    begin(at,lead) {
+      cap ??= starterCap(audioGraph().ctx);
+      radio.local?.start(at,lead);
+    },
+    through(until) { radio.local?.through(until); },
+    resume(elapsed) { radio.local?.resume(elapsed); },
+    stop() { stopCues(); radio.local?.stop(); },
+    finish() { if (radio.local) radio.stop(true); },
+    loading:()=>audioGraph() && cachedSound(VOICE)===undefined,
+  };
 }

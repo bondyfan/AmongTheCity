@@ -210,6 +210,22 @@ export function sealedGrid(cell, cx, cz, terrain = null, city, drawGreen = null)
   }
   for (const f of cell.water ?? []) if (f.o?.length >= 3) clearPolygon(closed, x0, z0, f.o, f.i);
 
+  // An asphalt walk beside a surveyed lawn already has an exact ribbon.
+  // Rounding its edge and the lawn independently to 2 m cells leaves a
+  // sawtooth apron of invented slabs. Remove only that shared fringe,
+  // keeping mapped paving, square fills and the interior of the network.
+  const walk = r => r.t === 'footway' && r.s === 'asphalt' && !r.l && !r.tunnel && !r._square;
+  if (!squares.size && hard.some(walk) && cell.green?.some(f => f.t === 'grass' && f.o?.length >= 3)) {
+    // Both temporary masks from the closing are free at this point.
+    g.fill(0);
+    grown.fill(0);
+    for (const r of hard) if (walk(r)) thickLine(g, x0, z0, r.p, (r.w ?? 2) / 2 + SEAL_RES);
+    for (const f of cell.green) if (f.t === 'grass' && f.o?.length >= 3) {
+      thickLine(grown, x0, z0, [...f.o, f.o[0]], 1.5 * SEAL_RES);
+    }
+    for (let i=0; i<closed.length; i++) if (g[i] && grown[i]) closed[i]=0;
+  }
+
   // Crop the margin away and report only this chunk's own cells — dropping any
   // cell on ground too steep to be a square. Gating on the cropped cells keeps
   // the terrain reads to the cells actually sealed, which is what makes this

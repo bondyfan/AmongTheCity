@@ -27,6 +27,7 @@
 import { roadSegs, segmentNear, nearestSeg } from './roadsegments.js';
 import { LAYER_Y, CHUNK } from './config.js';
 import { bridgeDeckHeight, roadGradeY, railGradeY, streetOf } from './geo.js';
+import { vergeLift, vergeAt } from './streets.js';
 
 export const BATTER = 1.5;        // m of run per metre of fall
 export const FACE_GAP = 0.03;     // the floor lies this far under the face
@@ -88,8 +89,21 @@ export function railCorr(r, bb) {
     half: RAIL_HALF, bat: true, rise: 1 / BATTER, top0: RAIL_TOP0 };
 }
 /** The ceiling the ground keeps under way e at distance d from its line (grade gy). */
-export function capOf(e, gy, d) {
-  return gy + e.lay - 0.05 + (d > e.hw ? (d - e.hw) * e.rise : 0);
+export function capOf(e, gy, d, s, side) {
+  const cap = gy + (e.lay ?? LAYER_Y.road) - 0.05;
+  if (d <= e.hw) return cap;
+  const rise = e.rise ?? 0.55;
+  let over = (d - e.hw) * rise;
+  // A grass verge reaches a mapped walk at the kerb's level. Its outer
+  // edge can lie past the road cut. Keep the 4 m terrain chords beneath
+  // that walk without moving the path or its branches up the slope.
+  if (e.bat && e.r.d && e.r._vg?.t && s !== undefined) {
+    const v = vergeAt(e.r, s, side);
+    if (v.u && v.t === 2 && v.w > 0) {
+      over = Math.min(over, vergeLift(v.w, 0, v.w, v.t) + Math.max(0, d - e.half - v.w - 2) * rise);
+    }
+  }
+  return cap + over;
 }
 /** The embankment floor the ground rises to beside way e (flared entries only). */
 export function floorOf(e, gy, d) {
@@ -121,9 +135,10 @@ export function groundUnder(x, z, g0, entries, terrain, shaped) {
       const ex = px - dx * t, ez = pz - dz * t, d2 = ex * ex + ez * ez;
       if (d2 < reach * reach) {
         const d = Math.sqrt(d2);
-        const gy = gradeOf(e.r, segs[i + 5] + L * t, terrain);
+        const s = segs[i + 5] + L * t;
+        const gy = gradeOf(e.r, s, terrain);
         if (gy !== null && gy !== undefined) {
-          const cap = capOf(e, gy, d);
+          const cap = capOf(e, gy, d, s, ex * dz - ez * dx >= 0 ? 1 : 0);
           if (cap < minCap) minCap = cap;
           if (e.flare) { const f = floorOf(e, gy, d); if (f > maxFloor) maxFloor = f; }
         }

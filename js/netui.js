@@ -32,6 +32,7 @@
 
 import { cleanName } from './nametags.js';
 import { watchRelease } from './release-watch.js';
+import { bindFriendHud } from './social/friends.js';
 
 // How long a toast of each kind stays up. Bad news lingers; a friend joining
 // does not need six seconds of the player's attention.
@@ -117,6 +118,21 @@ const CSS_TEXT = `
   border: 1px solid rgba(0,0,0,0.55); box-shadow: 0 0 0 1px rgba(255,255,255,0.18);
 }
 .atc-net-me b { color: #f2f6ff; font-weight: 800; }
+.atc-net-row:has(.atc-friend-hud:not([hidden])) {
+  padding: 3px 4px 3px 9px; max-width: 100%; box-sizing: border-box;
+}
+.atc-net-me { overflow: hidden; text-overflow: ellipsis; }
+.atc-net-cnt, .atc-friend-hud {
+  border: 0; background: none; color: inherit; font: inherit; padding: 0;
+  pointer-events: auto; cursor: pointer; min-height: 34px; touch-action: manipulation;
+}
+.atc-net-cnt:disabled { pointer-events:none; min-height:0; }
+.atc-friend-hud { background: #103b36; color: #a4ffdf; font-weight: bold; border-radius: 20px; padding: 0 11px; }
+.atc-friend-hud:hover, .atc-net-cnt:hover { text-decoration: underline; }
+@media (pointer:coarse) {
+  .atc-friend-hud,.atc-net-cnt:enabled { min-height: 42px; }
+  .atc-friend-hud kbd { display:none; }
+}
 .atc-net-net { display: flex; align-items: center; gap: 6px; opacity: 0.92; }
 .atc-net-net::before {
   content: ''; width: 1px; height: 12px; background: rgba(255,255,255,0.18);
@@ -233,9 +249,10 @@ export function makeNetUI(opts = {}) {
   const me = el('span', 'atc-net-me');
   const netBox = el('span', 'atc-net-net atc-net-hide');
   const led = el('i', 'atc-net-led');
-  const cnt = el('span', 'atc-net-cnt', '');
+  const cnt = el('button', 'atc-net-cnt', '');
   netBox.append(led, cnt);
   row.append(dot, me, netBox);
+  const friends = bindFriendHud(row, cnt);
   root.append(toastBox, row);
   document.body.appendChild(root);
 
@@ -329,6 +346,7 @@ export function makeNetUI(opts = {}) {
   // construction rather than by two call sites agreeing.
   function setSelf(self = {}) {
     if (dead) return;
+    friends.self(self.uid);
     selfName = cleanName(self.name) || 'Hráč';
     me.innerHTML = '';
     me.append(document.createTextNode('hraješ jako '), el('b', '', selfName));
@@ -422,6 +440,7 @@ export function makeNetUI(opts = {}) {
   // the roster is forgotten, rather than claiming zero players are online.
   function setStatus(s = {}) {
     if (dead) return;
+    friends.status(s);
     // A call that ALSO reports the socket going down must not announce
     // departures. The drop path hands us an empty roster — netcity's onclose
     // nulls every peerState (each _drop re-emits status) and main.js then
@@ -483,6 +502,7 @@ export function makeNetUI(opts = {}) {
 
   function dispose() {
     dead = true;
+    friends.dispose();
     endWatch();
     for (const t of timers) clearTimeout(t);
     timers.clear();

@@ -1,22 +1,22 @@
-# Porovnání WebGL a WebGPU
+# WebGPU v otevřeném světě
 
-V **Nastavení → Grafika → Vykreslování** vyber WebGL (výchozí) nebo WebGPU (beta). V otevřeném světě je přepíná také **F8**. Poloha, kamera a rozehraná hra zůstanou zachované. Volba se ukládá do nastavení tohoto prohlížeče.
+Výchozím režimem je WebGPU. Platí i pro úvodní film v Pardubicích a předání řízení hráči. Od 26. 12. 2026 se herní zkoušky a měření provádějí pouze na ověřeném WebGPU. Starší srovnání a zmínky o F8 níže zachycují dřívější verze.
+
+WebGPU vyžaduje podporovaný prohlížeč a bezpečný kontext (HTTPS nebo localhost). Při startu se v této verzi vytváří i pomocné plátno Three.js s WebGL. Pro určení aktivního režimu je důležité, které plátno zobrazuje herní svět.
 
 ## Jak měřit
 
 1. Zapni **Zobrazit FPS, GPU a rozlišení**. Nastav pevné rozlišení, například **100 %**, a stejnou kvalitu grafiky. Automatická změna rozlišení může skrýt rozdíl ve výkonu.
-2. Zastav se na jednom místě, počkej na načtení okolí a nehýbej kamerou. Po přepnutí zkontroluj v levém horním rohu aktivní režim a počet pixelů.
+2. Zastav se na jednom místě, počkej na načtení okolí a nehýbej kamerou. V levém horním rohu zkontroluj aktivní WebGPU a počet pixelů. Při automatické kontrole ověř po vykreslení světa `__atc.graphicsApi` a připojené plátno `#atc-webgpu`. Uložená volba sama nepotvrzuje úspěšné vykreslení.
 3. Počkej aspoň několik sekund. Hra při přepnutí zahodí předchozí měření. Údaj 1% low se objeví po 100 vzorcích. Porovnej FPS, čas snímku v ms a propady při pohybu, ideálně při opakovaném průjezdu stejnou trasou.
 
-## Rozsah bety
+## Denní světlo
 
-Oba režimy používají stejnou scénu Three.js, herní logiku a kameru. WebGPU vykresluje otevřený svět přímo přes vlastní shadery WGSL. Původní WebGL zůstává k dispozici pro pomocné výpočty a samostatné scény, například zkušebnu oblečení a let vesmírem. Po návratu do světa se obnoví zvolený režim.
+WebGPU vykresluje otevřený svět ze scény Three.js vlastními shadery WGSL. V denním exteriéru zohledňuje výpočet rozptýleného světla sklon plochy a její natočení vůči slunci. Pracuje se světlem z okolí i s levnějším odhadem z oblohy a země. Světla lamp se přičtou samostatně.
 
-WebGPU používá stejné skeny dlažby a listů, textury a údaje o osvětlení oken jako WebGL. Má vlastní průchody pro HDR, ambientní stínování, záři světel, sluneční paprsky, odlesky v objektivu a pohybové rozmazání. Přepínače efektů se uplatní v obou režimech. Barevné ladění podle denní doby je sdílené.
+Scéna zůstává v lineárním HDR až po závěrečnou kompozici. `outdoor-daylight.js` řídí osvětlení i tonální křivku stejnou vahou. V noci, za silného deště a při adaptaci oka na tmavý interiér ustoupí denní odezva původní křivce. Převod do sRGB probíhá jednou na výstupu.
 
-Obraz se stále liší zejména u interiérů vozidel, vzdálených stromů, počasí, nočních světel a objektů se speciálními shadery GLSL. Při hodnocení srovnávej detaily i za pohybu. Výsledek platí pro tyto dvě implementace na daném zařízení a nastavení.
-
-WebGPU potřebuje podporovaný prohlížeč, grafický ovladač a bezpečný kontext (HTTPS nebo localhost). Při nedostupnosti, chybě inicializace nebo ztrátě zařízení se hra vrátí na WebGL. I v režimu WebGPU potřebuje tato verze funkční WebGL.
+Pro porovnání světla zachovej stejnou kameru, polohu postav a aut, denní dobu, roční období, počasí i nastavení. Běžný start s přirozeným časem ověř zvlášť. Pokud se WebGPU nespustí, uveď omezení a měření vynech.
 
 ## Odrazy, déšť a noční světla
 

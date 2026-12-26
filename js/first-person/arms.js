@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { cabinMaterial } from '../cabin-light.js';
 import { handGeometry, sleeveGeometry, WRIST } from './anatomy.js';
 import { markPistol } from './pistol-focus.js';
+import { loadPistolHands } from './pistol-hands.js';
+import { forearmGeometry, surfaceTile } from './forearm.js';
 
 const to = new THREE.Vector3(),
   elbow = new THREE.Vector3(),
@@ -24,10 +26,13 @@ function segment(mesh, a, b, hand, length, size) {
 
 export function linkArm(arm, shoulder, reach = 0) {
   const { side, hand, fore, upper, size } = arm;
-  wrist.copy(WRIST);
-  const grip = hand.morphTargetInfluences[4] + hand.morphTargetInfluences[5];
-  wrist.x += 0.0143 * grip;
-  wrist.y -= 0.0376 * grip;
+  if (arm.grip) wrist.copy(arm.anchor);
+  else {
+    wrist.copy(WRIST);
+    const grip = hand.morphTargetInfluences[4] + hand.morphTargetInfluences[5];
+    wrist.x += 0.0143 * grip;
+    wrist.y -= 0.0376 * grip;
+  }
   wrist.multiply(hand.scale).applyQuaternion(hand.quaternion).add(hand.position);
   to.subVectors(wrist, shoulder);
   const d = Math.max(0.001, to.length());
@@ -48,12 +53,13 @@ export function linkArm(arm, shoulder, reach = 0) {
   segment(upper, elbow, shoulder, hand, 0.31, size);
 }
 
-export function makeArms(root) {
+export function makeArms(root, grips) {
   const palm = handGeometry(),
     cuff = sleeveGeometry(),
     sleeve = sleeveGeometry(true);
   const skin = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.74 });
   const cloth = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94 });
+  palm.userData.poseHand = true;
   const holding = { value: false };
   for (const mat of [skin, cloth]) {
     mat.onBeforeCompile = shader => markPistol(shader, holding);
@@ -65,29 +71,46 @@ export function makeArms(root) {
       upper = new THREE.Mesh(sleeve, cloth);
     hand.name = side < 0 ? 'Left hand' : 'Right hand';
     root.add(hand, fore, upper);
-    return { hand, fore, upper, side, size: 1 };
+    return { hand, fore, upper, side, size: 1, anchor: new THREE.Vector3() };
   });
-  let body;
+  let body, requested, detailed = false, skinTile, clothTile, covered, bare;
   return {
     arms,
-    dress(cit, pistol = false) {
+    dress(cit, pistol = false, p12 = false) {
+      if (p12 && !grips && !requested) {
+        requested = true;
+        loadPistolHands()?.then(data => { grips = data; });
+      }
+      if (!p12) requested = false;
       holding.value = pistol;
       // The ambient floor for the dashboard would wash out the grip under
       // street lamps. Only reduce it while the pistol is in these hands.
       skin.emissiveIntensity = pistol ? .012 : .08;
       cloth.emissiveIntensity = pistol ? .008 : .06;
-      if (body === cit) return;
+      const active = p12 && !!grips;
+      if (body === cit && active === detailed) return;
       body = cit;
+      detailed = active;
+      const short = cit.clothes?.tee && !cit.clothes.coat;
       const meta = cit.avatar?.meta,
         look = cit.look;
       skin.color.set(meta?.skin ?? look.skin ?? 0xd49b78);
       cloth.color.set(cit.clothes?.coat?.color ?? cit.clothes?.tee?.color ?? cit.avatar?.meta?.top ?? look.jacket ?? 0x455469);
+      skin.map = detailed ? (skinTile ??= surfaceTile()) : null;
+      skin.roughness = detailed ? .77 : .74;
+      if (detailed) skin.color.multiplyScalar(1.34);
+      cloth.map = detailed ? (clothTile ??= surfaceTile(true)) : null;
       skin.emissive.copy(skin.color);
       cloth.emissive.copy(cloth.color);
       const size = THREE.MathUtils.clamp((cit.headTop || 1.77) / 1.77, 0.9, 1.08);
       for (const arm of arms) {
         arm.size = size;
-        arm.fore.material = cit.clothes?.tee && !cit.clothes.coat ? skin : cloth;
+        arm.grip = detailed ? grips[arm.side < 0 ? 0 : 1] : null;
+        arm.hand.geometry = arm.grip?.geometry ?? palm;
+        arm.hand.updateMorphTargets();
+        arm.fore.material = short ? skin : cloth;
+        arm.fore.geometry = !detailed ? cuff :
+          short ? (bare ??= forearmGeometry(true)) : (covered ??= forearmGeometry(false));
       }
     },
   };

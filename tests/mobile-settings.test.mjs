@@ -25,7 +25,9 @@ test('a phone keeps existing personal preferences and starts with its own graphi
   const s = settings.getSettings();
   assert.equal(s.preset, 'low');
   assert.equal(s.viewChunks, 2);
-  assert.equal(s.resScale, .75);
+  assert.equal(settings.quality.choice, 'auto');
+  assert.equal(s.resScale, 0);
+  assert.equal(settings.quality.ratio, .75);
   assert.equal(s.volume, .31);
   for (const key of ['mouseLook','shadows','bloom','ao','mblur','rays','flare','grass','ortho','streetDetails'])
     assert.equal(s[key], false, key);

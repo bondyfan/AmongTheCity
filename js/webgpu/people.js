@@ -62,6 +62,23 @@ fn clothFinish(p:vec4f, item:Item, rgb:vec3f, pixel:f32) -> vec4f {
   let contact=1.-.24*trouser*(1.-smoothstep(.01,.088,x));
   return vec4f(rgb*cotton*contact,mix(.89,.965,cloth));
 }
+// Indirect light facing out from the two lit café frontages. Fade at the
+// corners and above the ground floor. The direct street lamps stay local.
+fn arcadeBounce(pos:vec3f,n:vec3f) -> vec3f {
+  let q=(frame.eye.xyz-vec3f(-95620.,192.6,-6180.))+pos;
+  if (abs(q.x)>45. || abs(q.z)>52. || abs(q.y)>5.) { return vec3f(0.); }
+  let east=vec2f(.95,-.31);
+  let south=vec2f(.39,.92);
+  let a=dot(q.xz,east);
+  let b=dot(q.xz,south);
+  let patio=smoothstep(-10.,2.,a)*(1.-smoothstep(34.,42.,a))
+    *smoothstep(-5.,14.,b)*(1.-smoothstep(15.,18.,b));
+  let arcade=smoothstep(-40.,-28.,b)*(1.-smoothstep(2.,11.,b))
+    *smoothstep(11.,33.,a)*(1.-smoothstep(34.,39.,a));
+  let light=arcade*(.38+.62*max(0.,dot(n.xz,east)))+patio*(.38+.62*max(0.,dot(n.xz,south)));
+  return vec3f(.42,.22,.11)*light*(1.-smoothstep(2.,5.,abs(q.y)));
+}
+
 fn peopleBounce(sky:vec3f, n:vec3f, eye:vec3f, d:f32) -> vec3f {
   let close=1.-smoothstep(5.,12.,d);
   let edge=pow(1.-clamp(dot(n,eye),0.,1.),3.);

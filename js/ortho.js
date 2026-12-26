@@ -153,7 +153,7 @@ export function initOrtho(terrain = null) {
     for (const p of [PX_NEAR, PX_MID, PX_FAR]) {
       if (p === px) continue;
       const e = tiles.get(sx + ',' + sz + '@' + p);
-      if (e && e.tex && e.mat.map) return e.tex;
+      if (e?.mat.map) return e.mat.map;
     }
     return null;
   }
@@ -265,6 +265,7 @@ export function initOrtho(terrain = null) {
       if (renderer?.stagePhoto?.(entry.tex) === false) break;
       pending.splice(0, 2);
       renderer?.initTexture?.(entry.tex);
+      if (!entry.mat.map) entry.mat.userData.photoAt = performance.now()*.001;
       entry.mat.map = entry.tex; entry.mat.color.set(0xffffff); entry.mat.needsUpdate = true;
       if (big || ++small >= UPLOAD_SMALL) break;
     }
@@ -346,7 +347,7 @@ export function initOrtho(terrain = null) {
  * `plan` is {lx, lz, S} from initOrtho().plan(); `material` is whatever the
  * caller wants on the mesh.
  */
-export function orthoQuad(cx, cz, plan, terrain, material) {
+export function orthoQuad(cx, cz, plan, terrain, material, segments = 30) {
   // v needs care with signs: image row 0 is the photo's TOP = latN = the
   // SMALLEST z (our z axis points south), and TextureLoader's default flipY
   // puts that top row at v=1. PlaneGeometry's v=1 edge is its local +y edge,
@@ -361,8 +362,7 @@ export function orthoQuad(cx, cz, plan, terrain, material) {
   // whole cutting fits between two vertices and the photo's grass lay ON
   // the carriageway. 30 divides by 6, so every old sample point is still a
   // vertex, and neighbouring photos still share their edge lattice exactly.
-  const SEG = 30;
-  const geo = new THREE.PlaneGeometry(CHUNK, CHUNK, SEG, SEG);
+  const geo = new THREE.PlaneGeometry(CHUNK, CHUNK, segments, segments);
   geo.rotateX(-Math.PI / 2);             // face up; local +y → world −z (north)
   const uv = geo.attributes.uv;
   for (let i = 0; i < uv.count; i++)

@@ -3,6 +3,7 @@ import { doorContact, shopping } from './contact.js';
 import { makeGun, animateGun } from '../handguns.js';
 import { linkArm, pose } from './arms.js';
 import { makeViewPistol } from './pistol.js';
+import { pistolPose } from './pistol-hands.js';
 import { guardPose, swingTime } from '../fightmoves.js';
 
 const { smoothstep, clamp, lerp } = THREE.MathUtils;
@@ -130,7 +131,9 @@ function armed(arms, state, weapon, model, interiors, camera) {
 
   for (const arm of arms) {
     const { side, hand } = arm;
-    if (side > 0) {
+    if (arm.grip) {
+      pistolPose(arm, model, k);
+    } else if (side > 0) {
       hand.position.set(long ? .004 : .002, long ? -.016 : -.013, .002);
       hand.rotation.set(long ? -.19 : -.26, 0, long ? 0 : .125);
       pose(arm, 0, 0, 0, 1);

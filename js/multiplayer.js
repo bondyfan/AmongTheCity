@@ -2,7 +2,8 @@ import { SERVER_URL } from '../server-config.js';
 import { account, request, restoreAccount } from './account.js';
 import { guestCopies } from './account-saves.js';
 import { isDevMode } from './devaccess.js';
-import { makePanel, confirmPanel, el } from './panel.js';
+import { makePanel, confirmPanel, anyPanelOpen, el } from './panel.js';
+import { openFriends, bindFriendButton } from './social/friends.js';
 import { chooseCity } from './freecities.js';
 import { sanitizeName } from './nickname.js';
 import { whenPeople } from './characters/peopleload.js';
@@ -74,12 +75,22 @@ export async function openAccount() {
   }
 }
 
-function lobby(accountOnly = false) {
+async function lobby(accountOnly = false) {
+  for (;;) {
+    const choice = await lobbyPage(accountOnly);
+    if (choice?.action !== 'friends') return choice;
+    await openFriends();
+    if (anyPanelOpen() || !account()) return null;
+  }
+}
+
+function lobbyPage(accountOnly) {
   return new Promise(resolve => {
-    let result = null, character = null, positions, status;
+    let result = null, character = null, positions, status, unbindFriends;
     const title = accountOnly ? 'Herní účet' : 'Multiplayer';
     const p = makePanel({ title, onClose() {
       window.removeEventListener('focus', restoreFocus);
+      unbindFriends?.();
       p.root.remove();
       resolve(result);
     } });
@@ -106,6 +117,7 @@ function lobby(accountOnly = false) {
     }
     function display() {
       if (!p.isOpen) return;
+      unbindFriends?.();
       page.replaceChildren();
       note.textContent = '';
       if (!account()) {
@@ -143,7 +155,11 @@ function lobby(accountOnly = false) {
         } catch (e) { fail(e); }
       });
       row.append(el('strong', '', character?.name || (accountOnly ? 'Přihlášeno přes Google' : 'Nová postava')), signOut);
-      page.append(row);
+      const friends = el('button', 'mp-profile atc-btn ghost mp-friends');
+      friends.type = 'button';
+      friends.onclick = () => done({ action:'friends' });
+      unbindFriends = bindFriendButton(friends);
+      page.append(row, friends);
       if (accountOnly) {
         page.append(el('p', '', 'Kampaň a volná hra se ukládají zvlášť. Jako host máš v tomto prohlížeči vlastní postup.'));
         for (const { label, copy } of guestCopies()) {

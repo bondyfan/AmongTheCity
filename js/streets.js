@@ -187,13 +187,21 @@ export function inZone(r, s) {
  * band toward the road: the kerb line comes down to a 2 cm lip and the back of
  * the pavement stays where it was.
  */
-export function vergeLift(w, drop, x) {
+export function vergeLift(w, drop, x, type = 1) {
   // At a taper the width approaches zero along with the entire lip.
   const taper = Math.min(1, w / .85);
-  if (drop <= 0) return KERB_H * taper;
+  // Give a lawn a shallow crossfall behind the kerb stone. Its outer
+  // edge meets a separately sampled footway, whose chords on a bend
+  // can fall a few centimetres below the street's grade.
+  let lip = KERB_H;
+  if (type === 2 && x > KERB_W && w > KERB_W) {
+    const span = w - KERB_W;
+    lip -= Math.min(.055, span * .015) * Math.min(1, (x - KERB_W) / span);
+  }
+  if (drop <= 0) return lip * taper;
   const run = Math.max(w, 1.2);
   const k = x <= 0 ? 1 : x >= run ? 0 : 1 - x / run;
-  return (KERB_H - (KERB_H - DROP_LIP) * drop * k) * taper;
+  return (lip - (KERB_H - DROP_LIP) * drop * k) * taper;
 }
 
 // ---- built-up ground: is there a building near here? --------------------------
@@ -316,24 +324,40 @@ export function indexBays(city, pois) {
   }
 }
 
+function insideRing(ring, x, z) {
+  let hit = false;
+  for (let i=0, j=ring.length-1; i<ring.length; j=i++) {
+    const [a,b]=ring[i], [c,d]=ring[j];
+    if ((b>z)!==(d>z) && x < (c-a)*(z-b)/(d-b)+a) hit=!hit;
+  }
+  return hit;
+}
+
+function coversPoint(f, x, z) {
+  return f.o && insideRing(f.o,x,z) && !f.i?.some(h=>insideRing(h,x,z));
+}
+
 // A detached footway normally suggests a grass verge. Within a paved
 // square the space up to it is a single pavement unless a lawn was mapped.
-function stonePavement(city, r, x, z, nx, nz, width) {
+function stonePavement(cell, r, x, z, nx, nz, width) {
   const sq = r._square;
-  const cell = city.chunkIndex.get(Math.floor(x/CH)+','+Math.floor(z/CH));
   if (!sq && !pavedGap(cell,x,z,nx,nz,width)) return false;
   if (sq) for (const [a,b,L] of sq.edges) {
     if ((b[0]-a[0])*(z-a[1])-(b[1]-a[1])*(x-a[0]) < -5*L) return false;
   }
-  const inside = ring => {
-    let hit = false;
-    for (let i=0, j=ring.length-1; i<ring.length; j=i++) {
-      const [a,b]=ring[i], [c,d]=ring[j];
-      if ((b>z)!==(d>z) && x < (c-a)*(z-b)/(d-b)+a) hit=!hit;
-    }
-    return hit;
-  };
-  return !cell?.green?.some(f=>f.o && inside(f.o) && !f.i?.some(inside));
+  return !cell?.green?.some(f=>coversPoint(f,x,z));
+}
+
+// An explicit asphalt car park can cover the gap. A passing corner
+// is insufficient, and a surveyed island of grass still wins.
+function parkingAcross(cell, x, z, dx, dz) {
+  if (!cell?.paved?.length) return false;
+  for (const f of cell.paved) {
+    if (f.t !== 'parking' || f.s !== 'asphalt' || f.l || f.br || f.tunnel) continue;
+    if (!coversPoint(f,x,z) || !coversPoint(f,x-dx,z-dz) || !coversPoint(f,x+dx,z+dz)) continue;
+    return !cell.green?.some(g=>coversPoint(g,x,z) || coversPoint(g,x-dx,z-dz) || coversPoint(g,x+dx,z+dz));
+  }
+  return false;
 }
 
 // ---- first use: the verge of one way -------------------------------------------
@@ -497,7 +521,11 @@ export function* computeVergeGen(city, r) {
             vg.t[side][k] = 1;
             vg.w[side][k] = Math.round(Math.max(WALK_W, (D === Infinity ? 0 : D) + 0.3) * 10);
           } else {
-            vg.t[side][k] = stonePavement(city,r,ex+px*D*.5,ez+pz*D*.5,px,pz,D) ? 1 : 2;
+            const mx=ex+px*D*.5, mz=ez+pz*D*.5;
+            const cell=city.chunkIndex.get(Math.floor(mx/CH)+','+Math.floor(mz/CH));
+            const lot=parkingAcross(cell,mx,mz,px*D*.25,pz*D*.25);
+            if (lot) (vg.parking ??= new Uint8Array(n))[k] |= 1 << side;
+            vg.t[side][k] = !lot && stonePavement(cell,r,mx,mz,px,pz,D) ? 1 : 2;
             vg.w[side][k] = Math.round((D + 0.2) * 10);
           }
         }

@@ -51,6 +51,7 @@ export function cloudBanks(scene) {
     }`,
   });
   const mesh = new T.InstancedMesh(new T.PlaneGeometry(), mat, count);
+  mesh.userData.flightClouds = true;
   mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
   mesh.frustumCulled = false;
   mesh.name = 'Let • průlet mraky';

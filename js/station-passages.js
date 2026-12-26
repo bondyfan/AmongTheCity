@@ -114,7 +114,6 @@ export class StationPassages {
         }
       }
       s.group = (s.build ?? builders[s.name])(s, this.scene, this.world);
-      if (s.dress?.surface) this.platformStation = s;
       s.belts = makeBelts(s, s.group);
     }
     s.dress?.update(night, x, z);
@@ -139,10 +138,13 @@ export class StationPassages {
   // Street pedestrians and seats also stand on raised platform paving.
   walkSurface(x, z, limit = Infinity) {
     if (this.prague.near(x,z)) return this.prague.floor(x,z,limit);
-    const s = this.platformStation;
-    if (!s || Math.abs(x-s.x) > 230 || Math.abs(z-s.z) > 230) return null;
-    const { u, v } = local(s, x, z);
-    return floorAt(s, u, v, limit) ?? s.dress.surface(u, v);
+    // Both Brno and Pardubice can remain built after a train journey.
+    for (const s of this.stations) {
+      if (!s.dress?.surface || Math.abs(x-s.x)>265 || Math.abs(z-s.z)>230) continue;
+      const { u, v } = local(s, x, z);
+      return floorAt(s, u, v, limit) ?? s.dress.surface(u, v);
+    }
+    return null;
   }
   floor(x, z, limit) {
     if (this.prague.near(x,z)) return this.prague.floor(x,z,limit);

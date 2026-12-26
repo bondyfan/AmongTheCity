@@ -1,7 +1,6 @@
 // The original canvas keeps pointer lock and input listeners. Only the active
 // world renderer presents a frame. Separate scenes own their WebGL cameras.
 const loadRenderer = async fail => (await import('./webgpu/renderer.js')).openRenderer(fail);
-const compare = 'Pro porovnání nastav pevné rozlišení a zapni FPS.';
 const unavailable = 'WebGPU tady není dostupné. Zkus aktuální prohlížeč s hardwarovou akcelerací na HTTPS nebo localhostu.';
 
 export class GraphicsApi {
@@ -15,7 +14,7 @@ export class GraphicsApi {
     this.generation = 0;
   }
 
-  select(api) {
+  select(api = 'webgpu') {
     const generation = ++this.generation;
     this.release();
     if (!this.supported) {
@@ -23,10 +22,10 @@ export class GraphicsApi {
       return;
     }
     if (api !== 'webgpu') {
-      this.onStatus('WebGL · F8 přepíná grafiku během hry. ' + compare);
+      this.onStatus('Experimentální režim. Některé efekty se mohou lišit.');
       return;
     }
-    this.onStatus('Připravuji WebGPU. Hra zatím používá WebGL.');
+    this.onStatus('Připravuji WebGPU…');
     const fail = err => {
       if (generation !== this.generation) return;
       ++this.generation;
@@ -41,7 +40,7 @@ export class GraphicsApi {
       if (generation !== this.generation) return backend.dispose();
       this.backend = backend;
       this.fail = fail;
-      this.onStatus('WebGPU pro herní svět · F8 zpět na WebGL. Odrazy, voda a některé efekty se liší. ' + compare);
+      this.onStatus('');
     }).catch(fail);
   }
 
@@ -49,7 +48,6 @@ export class GraphicsApi {
     if (this.active === api) return;
     this.active = api;
     this.display.setApi(api, api === 'webgpu' ? this.backend.label : null);
-    if (this.inWorld) this.toast(api === 'webgpu' ? 'WebGPU · experimentální' : 'WebGL');
   }
 
   schedule(next) {

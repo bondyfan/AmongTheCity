@@ -90,6 +90,7 @@ export class Post {
     // Let indoor adaptation take over without a second exposure correction.
     const outside=Math.min(1,(sky.exposure ?? 1)/Math.max(.01,renderer.toneMappingExposure));
     u[72]=sky.nightK*sky.nightK*outside;
+    u[73]=world.draws.outdoorDaylight;
     this.device.queue.writeBuffer(this.buffer,0,u);
     if (u[8]+u[9]+strength>0) this.draw(encoder,this.halfView,this.soften,this.halfGroup);
     this.draw(encoder,target,this.compose,this.fullGroup);

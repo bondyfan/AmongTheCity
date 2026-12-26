@@ -151,6 +151,32 @@ function lower(frame, mag, tint, a, axis, nose) {
   mag.section(black, [[-15, -69], [15, -69], [15, -63], [-15, -63]], -22, 24, 1.6, -.24);
 }
 
+// Swap only the surfaces. The first-person rig keeps its cached meshes, including
+// their current pose, even if the GLB arrives in the middle of an animation.
+function compareP12(parts) {
+  const original = parts.map(({ geometry, material }) => ({ geometry, material }));
+  let loading, requested;
+  const comparison = {
+    get enabled() { return parts[0].geometry !== original[0].geometry; },
+    async set(enabled) {
+      requested = enabled;
+      if (enabled && !loading) {
+        loading = import('./p12.js').then(({ loadP12 }) => loadP12(parts)).catch(error => {
+          loading = null;
+          throw error;
+        });
+      }
+      const surfaces = enabled ? await loading : original;
+      if (requested === enabled) {
+        parts.forEach((mesh, i) => Object.assign(mesh, surfaces[i]));
+      }
+      return comparison.enabled;
+    },
+  };
+  window.__p12AB = comparison;
+  comparison.set(true).catch(error => console.warn('P12 comparison unavailable', error));
+}
+
 export function makeViewPistol(gun) {
   const heavy = gun.label === 'Desert Eagle', compact = gun.label === 'Glock 18', slim = gun.label === 'Five-seveN';
   const a = heavy ? 17 : slim ? 12 : 13.5;
@@ -165,6 +191,11 @@ export function makeViewPistol(gun) {
   const moving = slide.mesh('Slide', .66, .34), magazine = mag.mesh('Magazine', .32, .53);
   root.name = gun.label;
   tip.position.set(0, axis * .001, (nose - 8.5) * .001);
-  root.add(frame.mesh('Frame', .09, .69), moving, magazine, tip);
+  const body = frame.mesh('Frame', .09, .69);
+  root.add(body, moving, magazine, tip);
+  if (gun.label === 'P12' && typeof window !== 'undefined' &&
+      new URLSearchParams(window.location?.search).get('blenderAB') === '1') {
+    compareP12([body, moving, magazine]);
+  }
   return { root, moving, magazine, tip, sight, long: false };
 }

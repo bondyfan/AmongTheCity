@@ -66,8 +66,9 @@ export class PlayerProfile extends DurableObject {
     this.sql.exec('INSERT OR REPLACE INTO saves(slot,revision,data) VALUES(?,?,?)',slot,revision,json);
     return ok({ revision });
   }
-  signIn(secretHash, autoDev = false) {
+  async signIn(secretHash, autoDev = false) {
     const p = this.load() || { uid: 'p' + random(), character: null };
+    if (p.social) await this.ctx.blockConcurrencyWhile(() => this.env.SOCIAL.getByName('friends').revoke(p.uid, false));
     p.session = secretHash;
     p.autoDev = autoDev;
     p.until = Date.now() + sessionSeconds * 1000;
@@ -78,6 +79,15 @@ export class PlayerProfile extends DurableObject {
   async account(session, action, data) {
     const p = this.load();
     if (!p || p.session !== session || p.until <= Date.now()) return fail(401);
+    // Serialize issuance with sign-in, revocation and account deletion. Only
+    // public identity goes to the hub. This never touches a world ticket.
+    if (action === 'profile' && data.social === true) {
+      if (data.uid !== p.uid) return fail(409);
+      if (!p.social) { p.social = true; this.save(p); }
+      const ticket = await this.ctx.blockConcurrencyWhile(() =>
+        this.env.SOCIAL.getByName('friends').issue(p.uid, p.character?.name, p.until));
+      return ticket ? ok({ticket}) : fail(429);
+    }
     if (action === 'profile') {
       p.until = Date.now() + sessionSeconds * 1000;
       this.save(p);
@@ -89,11 +99,13 @@ export class PlayerProfile extends DurableObject {
       // Older game tabs only asked to delete a multiplayer character.
       if (data.uid !== p.uid && this.sql.exec('SELECT 1 FROM saves WHERE data IS NOT NULL LIMIT 1').toArray().length)
         return fail(409);
+      if (p.social) await this.ctx.blockConcurrencyWhile(() => this.env.SOCIAL.getByName('friends').revoke(p.uid, true));
       this.sql.exec('DELETE FROM saves');
       this.sql.exec('DELETE FROM profile');
       return ok({});
     }
     if (action === 'logout') {
+      if (p.social) await this.ctx.blockConcurrencyWhile(() => this.env.SOCIAL.getByName('friends').revoke(p.uid, false));
       delete p.session;
       delete p.autoDev;
       delete p.ticket;
@@ -106,6 +118,7 @@ export class PlayerProfile extends DurableObject {
           !look || validLook(look) !== look || entry(decodeLook(look).head)?.head === false) return fail(422);
       if (p.character && data.version !== p.character.version) return fail(409);
       p.character = { name, look, version: (p.character?.version || 0) + 1 };
+      if (p.social) await this.ctx.blockConcurrencyWhile(() => this.env.SOCIAL.getByName('friends').rename(p.uid, name));
       delete p.ticket;
       this.save(p);
       return ok({ character: p.character });

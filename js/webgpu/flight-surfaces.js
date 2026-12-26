@@ -4,9 +4,9 @@ import { cameraDepth } from './view-depth.js';
 export function flightPipeline(renderer,name,format) {
   const {device,module,layout,pipelines}=renderer;
   if (!pipelines.has(name)) {
-    const sea=name==='ocean';
+    const runway=name==='runway';
     const target={format};
-    if (!sea) {
+    if (runway) {
       // The runway multiplies the lit asphalt, leaving the underlying
       // reflection mask and the depth of paint and tyres untouched.
       target.blend={color:{srcFactor:'dst',dstFactor:'zero'},alpha:{srcFactor:'zero',dstFactor:'one'}};
@@ -17,7 +17,7 @@ export function flightPipeline(renderer,name,format) {
       vertex:{module,entryPoint:name+'Vertex',buffers:[vertexLayout]},
       fragment:{module,entryPoint:name+'Fragment',targets:[target]},
       multisample:{count:4},
-      depthStencil:{format:cameraDepth,depthWriteEnabled:sea,depthCompare:'greater-equal'},
+      depthStencil:{format:cameraDepth,depthWriteEnabled:!runway,depthCompare:'greater-equal'},
     }));
   }
   return pipelines.get(name);

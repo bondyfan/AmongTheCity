@@ -53,13 +53,32 @@ globalThis.navigator ??= { userAgent: 'node' };
 
 const SETTINGS = new URL('../js/settings.js', import.meta.url).href;
 let bust = 0;
-async function loadWith(blob) {
+async function loadWith(blob, graphics) {
   store.clear();
   if (blob) store.set('atc-settings', JSON.stringify(blob));
   const m = await import(`${SETTINGS}?t=${++bust}`);   // fresh module = fresh S
-  m.initSettings(() => {});                            // …and this is what loads it
+  m.initSettings(() => {}, undefined, graphics);
   return m.getSettings();
 }
+
+test('new and old profiles default to WebGPU, preserving only a new menu opt-in', async () => {
+  for (const blob of [null, {graphicsApi:'webgl',v:2}, {graphicsApi:'unknown'}, {webglOptIn:true}]) {
+    const calls=[];
+    const s=await loadWith(blob,{supported:true,select:api=>calls.push(api)});
+    assert.equal(s.graphicsApi,'webgpu');
+    assert.deepEqual(calls,['webgpu']);
+  }
+  const optIn=await loadWith({graphicsApi:'webgl',webglOptIn:true,v:2});
+  assert.equal(optIn.graphicsApi,'webgl');
+});
+
+test('a failed WebGPU start does not turn the fallback into a saved preference', async () => {
+  const profile={preset:'high',volume:.3,graphicsApi:'webgpu'};
+  const s=await loadWith(profile,{supported:false,select(){this.onStatus('unavailable',true);}});
+  assert.equal(s.graphicsApi,'webgl');
+  assert.deepEqual(JSON.parse(store.get('atc-settings')),profile);
+  assert.equal((await loadWith(profile)).graphicsApi,'webgpu');
+});
 
 test('a custom profile from before the change gets the new defaults once', async () => {
   const S = await loadWith({ preset: 'custom', ao: false, ortho: false, grass: false, peds: 0 });

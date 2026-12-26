@@ -2,8 +2,9 @@ import * as THREE from 'three';
 
 // Each panel has its own hard colour edge. The hem trails the leading edge
 // and billows in the wake of the pole, including during the downward stroke.
-export function racingFlag(person,side) {
+export function racingFlag(person,side,reduced=false) {
   const pole=new THREE.Group();
+  pole.name='race-flag';
   person.group.add(pole);
   const rod=new THREE.Mesh(new THREE.CylinderGeometry(.013,.017,1.08,8),
     new THREE.MeshStandardMaterial({color:0x252535,metalness:.4}));
@@ -25,7 +26,8 @@ export function racingFlag(person,side) {
   geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
   geo.setIndex(indices);
   geo.boundingSphere=new THREE.Sphere(new THREE.Vector3(0,.5,0),1.35);
-  const cloth=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({vertexColors:true,side:THREE.DoubleSide}));
+  const cloth=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({vertexColors:true,side:THREE.DoubleSide,
+    color:0xffffff,emissive:0x101222}));
   cloth.castShadow=true;
   pole.add(cloth);
   const arm=side<0 ? person.armL : person.armR;
@@ -38,8 +40,9 @@ export function racingFlag(person,side) {
   person.footL.rotation.set(0,.14,.11);
   person.footR.rotation.set(0,-.1,-.11);
   const waveFlag=(time,go)=>{
-    const swing=Math.sin(6.6*time+side*.6);
-    const stroke=go<0 ? 0 : Math.min(1,go/.22)*Math.min(1,Math.max(0,1.3-go)*2);
+    if (reduced) time*=.34;
+    const swing=Math.sin(6.6*time+side*.6)*(reduced ? .28 : 1);
+    const stroke=go<0 ? 0 : Math.min(reduced ? .36 : 1,go/.22)*Math.min(1,Math.max(0,1.3-go)*2);
     const lift=go<0 ? Math.max(0,Math.min(1,(go+1.4)*2)) : 1-stroke;
     const wave=swing*(1-.82*lift);
     arm.rotation.set(1.42+.47*lift+.26*wave-.72*stroke,0,side*(.66+.23*wave));
@@ -50,7 +53,7 @@ export function racingFlag(person,side) {
     person.torso.rotation.set(-.05-.16*stroke,.08*wave,side*(.042*wave+.07*stroke));
     person.head.rotation.set(.04+.09*lift+.04*wave,.13*side-.12*wave,.04*wave);
     person.open=go<0 ? .8*Math.max(0,1-Math.abs(go%1+.84)*5) : Math.max(0,1-2*go);
-    pole.rotation.set(-.08-.78*stroke,.18*wave,-side*(.13+.46*wave+.39*stroke),'ZXY');
+    pole.rotation.set(-.08-.78*stroke,.18*wave,-side*(.13+.36*wave+.32*stroke),'ZXY');
     for(let n=0;n<uv.length;n++) {
       const [u,v]=uv[n], phase=14*time-u*8+v*1.6+side;
       pos.setXYZ(n,side*u*.98,.29+v*.62-u*u*(.13+.044*Math.cos(phase)-.2*stroke),
@@ -59,6 +62,7 @@ export function racingFlag(person,side) {
     pos.needsUpdate=true;
     geo.computeVertexNormals();
   };
+  waveFlag.pole=pole;
   waveFlag.attach=()=>{
     if (person.grip) return person.grip(pole.position);
     pole.position.set(0,-.074,-.014);

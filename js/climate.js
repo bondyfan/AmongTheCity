@@ -93,10 +93,17 @@ export function sampleClimate(ms, area, settings = {}, story = false) {
   const snow = cold * (auto ? .72 + .28 * smooth(bank * 1.9) : weather === 'rain' ? .48 : 1);
   const fog = auto ? smooth((.19 - front(t * .62 + 394)) / .18) * .78 : Number(weather === 'fog');
   const wet = clamp(.43 * snow + rain + (auto ? damp * (1 - cold * .8) : 0) + .22 * fog);
+  // The ground holds water after a shower, even when switching to clear
+  // skies. Follow the shared weather clock, independent of active vehicles.
+  const elapsed = ms - climate.soilTime;
+  const target = snow >= .05 ? 0 : wet;
+  const soilWet = elapsed >= 0 && climate.soilWet != null
+    ? target + (climate.soilWet - target) * Math.exp(-elapsed / (target > climate.soilWet ? 9500 : 92000))
+    : target;
   const summerTime = Object.hasOwn(months, selected) ? month >= 3 && month < 9.8 : dst;
   return {
     solar: seasonal && !story ? solar(date, area.origin, summerTime) : null,
-    snow, autumn, spring, bare: cold > .45, wet, rain, flakes, fog,
+    snow, autumn, spring, bare: cold > .45, wet, rain, flakes, fog, soilWet, soilTime: ms,
     wind: windStrength(ms,p,fog),
     cloud: Math.max(fog * .75, p * .88, auto ? front(t) * .52 : 0),
   };

@@ -1,5 +1,6 @@
 import { woodlandUniforms } from '../forest-litter.js';
 import { GroveShade } from './grove-shade.js';
+import { Pasture } from './pasture.js';
 import { Mipmaps } from './mipmaps.js';
 import { RedFormat, RGFormat, RepeatWrapping, SRGBColorSpace } from 'three';
 import { surfaceTextures } from '../surfaces.js';
@@ -23,6 +24,7 @@ export class Textures {
     this.mips = new Mipmaps(device,this.clamp);
     this.wrap = device.createSampler(repeat);
     this.pcf = device.createSampler({ ...linear, compare:'less-equal' });
+    this.blockers = device.createSampler();
     this.white = this.create(1,1);
     device.queue.writeTexture({texture:this.white},new Uint8Array([255,255,255,255]),{},[1,1]);
     this.plain = this.group(this.white,false);
@@ -32,12 +34,12 @@ export class Textures {
     // linear 256 px field used by snow-contact and the WebGL material.
     this.bedLayer = albedo.image.depth+1;
     this.terrain = this.layers(albedo.image,bankTexture().image,2);
-    // Two linear fields share the normal array. The winter parcel map
-    // remains the last slice. Both fields sample only mip zero.
+    // Three linear fields share mip zero of the normal array.
+    this.pasture = new Pasture();
     this.grove = new GroveShade();
-    this.groveLayer = normal.image.depth;
+    this.groveLayer = normal.image.depth + 1;
     this.lotsLayer = this.groveLayer + 1;
-    this.normals = this.layers(normal.image, null, 2);
+    this.normals = this.layers(normal.image, null, 3);
     this.groundSampler = device.createSampler({...repeat,maxAnisotropy:4});
   }
   layers({width,height,depth,data},extra,reserved=0) {
@@ -101,6 +103,7 @@ export class Textures {
         entry(10,leaves.createView()),entry(11,mask.createView()),entry(12,windows.createView()),
         entry(13,sky.createView()),entry(14,canopy.maps),entry(15,indirect.view),entry(16,woodland.createView()),
         entry(21,{buffer:windowsPass.uniform}),entry(22,{buffer:windowsPass.image}),
+        entry(23,this.blockers),
       ]});
       this.cuts = this.device.createBindGroup({layout:foliage,entries:[
         entry(3,this.wrap),entry(11,mask.createView()),

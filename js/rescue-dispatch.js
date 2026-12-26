@@ -1,7 +1,9 @@
 import { approach } from './rescue-route.js';
 import { RescueCrew } from './rescue-crew.js';
+import { FootCrew } from './rescue-relief.js';
 
 const distance = (a,b) => Math.hypot(a.x-b.x,a.z-b.z);
+const departure = car => ({car,x:car.x,z:car.z});
 
 // One ticket per person, including a re-dispatch after theft and the handover
 // to the funeral service. The ticket also pins a downed body in the crowd.
@@ -9,6 +11,7 @@ export class RescueDispatch {
   constructor(service) {
     this.service = service;
     this.jobs = new Set();
+    this.departing = new Set();
     this.delay = 0;
   }
 
@@ -41,6 +44,8 @@ export class RescueDispatch {
     if (!job || !this.jobs.delete(job)) return;
     const p = job.p;
     p.rescueCase = null;
+    this.release(job);
+    job.departure = null;
     if (job.unit) job.unit.job = null;
     if (transfer) this.service.peds.transfer(p);
     else this.putDown(job);
@@ -66,28 +71,96 @@ export class RescueDispatch {
     p.carried = job.loaded = false;
   }
 
-  interrupt(u) {
-    u.crew?.dispose();
-    u.crew = null;
+  release(j) {
+    if (!j.foot) return;
+    j.foot.leave();
+    this.departing.add(j.foot);
+    j.foot = null;
+  }
+
+  interrupt(u, stolen = false) {
     const j = u.job;
+    if (stolen && j && u.crew && !u.playerAid) {
+      j.foot = new FootCrew(u);
+      if (!u.funeral) j.departure = departure(u.car);
+      this.service.announce(j.p,'Posádka zůstává u pacienta');
+    } else {
+      u.crew?.dispose();
+      u.crew = null;
+    }
     if (!j) return;
-    this.putDown(j);
+    // Losing a replacement en route must not drop a patient already in
+    // the hands of the crew waiting for it.
+    if (!j.foot) {
+      // The hospital leg can be older than a fresh dispatch deadline.
+      if (j.loaded) j.age = 0;
+      this.putDown(j);
+    }
     j.unit = u.job = null;
     j.delay = 3;
     j.attempt++;
-    if (j.attempt>3) this.finish(j);
+    if (j.attempt>3 && !j.foot) this.finish(j);
+  }
+
+  handover(j) {
+    this.release(j);
+    // This can also be the replacement sent before the patient deteriorated.
+    const u = j.unit;
+    if (u) {
+      j.unit = u.job = null;
+      j.departure = departure(u.car);
+      this.service._homeward(u);
+    }
+    j.delay = 2;
+    j.attempt = 0;
+    j.blocked = null;
+    j.age = 0;
   }
 
   update(dt, ctx) {
+    for (const team of this.departing) {
+      if (!team.departing(dt,ctx)) continue;
+      team.crew.dispose();
+      this.departing.delete(team);
+    }
     if (!this.jobs.size) return;
     this.delay -= dt;
     for (const j of this.jobs) {
       j.age += dt;
       const p = j.p;
-      if (j.unit) continue;
-      if (j.age>240 || distance(p,ctx)>360 || !this.service.peds.peds.includes(p)
+      if (j.unit && !j.foot) continue;
+      if ((!j.unit && j.age>240) || distance(p,ctx)>360 || !this.service.peds.peds.includes(p)
           || !['ko','rag','down','dead'].includes(p.state)) {
+        if (j.unit) this.service._drop(j.unit);
         this.finish(j);
+        continue;
+      }
+      // Observe the actual vehicle, never its recyclable slot. A stolen
+      // van abandoned here must not block pickup indefinitely. Count the
+      // grace period from handover, not from the start of CPR.
+      const d = j.departure;
+      if (d && (distance(d,d.car)>7 || !d.car.mesh?.parent ||
+          (j.confirmed && !j.foot && !d.car.rescue && ctx.car!==d.car && j.age>25))) {
+        j.departure = null;
+      }
+      if (j.foot) {
+        const team = j.foot;
+        if (team.crew.actors.some(a=>a.body.casualty.dead)) {
+          this.putDown(j);
+          this.release(j);
+        } else if (j.attempt>3 && team.ready && p.carried) {
+          if (team.setDown(dt)) this.finish(j);
+          continue;
+        } else {
+          const state = team.step(dt);
+          team.ready = state==='ready';
+          if (state==='handover') this.handover(j);
+          else if (!team.ready) continue;
+        }
+      }
+      if (j.unit || (j.confirmed && j.departure)) continue;
+      if (j.attempt>3) {
+        if (!j.foot || !p.carried) this.finish(j);
         continue;
       }
       j.delay -= dt;
@@ -101,21 +174,28 @@ export class RescueDispatch {
       if (near || busy>=2) continue;
       // A stalled approach can be blocked right up to a junction. Try the
       // other streets before reusing a road that may have cleared by now.
-      const route = approach(this.service.traffic,p,j.attempt,j.blocked)
-        ?? (j.blocked && approach(this.service.traffic,p,j.attempt));
+      const call = j.confirmed && j.funeralCall;
+      const target = call && distance(call,p)<.01 ? call : p;
+      const route = approach(this.service.traffic,target,j.attempt,j.blocked)
+        ?? (j.blocked && approach(this.service.traffic,target,j.attempt));
       if (route && this.service.dispatch(j,route)) {
         this.delay = 2;
         if (!j.confirmed) this.service.announce(p,'Sanitka je na cestě');
       } else {
         this.delay = .5;
         j.delay = 4;
-        if (!route && ++j.attempt>3) this.finish(j);
+        if (!route) j.attempt++;
       }
     }
   }
 
   scene(u,dt) {
     const j = u.job;
+    if (j.foot) {
+      if (!j.foot.ready) return;
+      j.foot.attach(u);
+      j.foot = j.departure = null;
+    }
     if (!u.crew) u.crew = new RescueCrew(this.service,u);
     if (u.crew.actors?.some(a=>a.body?.casualty?.dead)) {
       // The team cannot complete a lift. Keep the patient and their ticket.
@@ -128,18 +208,17 @@ export class RescueDispatch {
     u.crew = null;
     if (j.confirmed && !u.funeral) {
       // Only the medical team can request the second vehicle.
-      j.unit = u.job = null;
-      j.delay = 2;
-      j.attempt = 0;
-      j.blocked = null;
-    } else {
-      this.service.announce(j.p,u.funeral ? 'Pohřební služba odváží zesnulého' : 'Převoz do nemocnice');
+      this.handover(j);
+      return;
     }
+    this.service.announce(j.p,u.funeral ? 'Pohřební služba odváží zesnulého' : 'Převoz do nemocnice');
     this.service._homeward(u);
   }
 
   reset() {
     for (const j of this.jobs) this.finish(j);
+    for (const team of this.departing) team.crew.dispose();
+    this.departing.clear();
     this.delay = 0;
   }
 }

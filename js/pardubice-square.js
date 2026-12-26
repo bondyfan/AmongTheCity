@@ -1,3 +1,6 @@
+// Stone courses and the strips cut into them share this surveyed frame.
+export const forecourt = { x:20.8, z:-91.5, tilt:.018, across:7.5, depth:6.95 };
+
 // Each pair gives a mapped corner and the centre of its waiting shelter.
 export const stops=[
   {corner:[54,-117.7],at:[58.05,-116.6]},

@@ -9,6 +9,9 @@ import { roofFromData, ridgeTurn, photoSaysTiled, dataBacksPitch } from './roofd
 import { hasCourtyard } from './roofholes.js';
 import { praguePlace, inOldTown } from './praguezone.js';
 import { pragueRoof } from './roofgrammar.js';
+import { pragueRoofSite, pragueSection } from './prague-roof.js';
+import { clearRoof, deckPlan } from './prague-deck.js';
+import { houseWings } from './roof-house.js';
 import { rnd } from './typologycells.js';
 import { shapeOf, zoneRnd } from './typologyshape.js';
 import { styleSeed, district, OLD, SUBURB, VILLAGE } from './czech-districts.js';
@@ -35,9 +38,48 @@ const PHOTO_PITCH = new Set(['block', 'functional', 'tenement', 'civic', 'shop',
 const CAPPED = new Set(['mansard', 'gambrel', 'round', 'dome', 'onion', 'many', 'hip-and-gable',
   'cone', 'gabled_row', 'crosspitched', 'sawtooth']);
 
+// The importer also writes "gabled" for an unknown domestic roof. Keep
+// the gables, vary the truss and occasionally clip their tips. Leave
+// surveyed streets, party walls and roofs with additional evidence alone.
+function houseRoof(f, S, roof, id) {
+  const zone = district(f);
+  if ((zone !== VILLAGE && zone !== SUBURB) || f.r !== 'gabled' || roof.src !== 'proc' ||
+      f.rh || f.rl != null || f.rd != null || f.ro || f._pw || f._sq || f.n || f.u ||
+      f.sealed || f.y > 0 || f.i?.length || praguePlace(f) || S.area < 52 || S.area >= 300 ||
+      S.short < 5.4 || S.long > 25 || f.h > 8.2 || f.lv > 2) return;
+  const wing = S.fill < .91 && houseWings(f.o, S);
+  if (!wing && (roof.shape !== 'gable' || S.fill < .88)) return;
+  roof.cottage = true;
+  // The grey end of the palette is cement tile, fibre cement or folded
+  // zinc. Reuse the same four finishes the close street models understand.
+  const grey = (roof.hex >> 16) < ((roof.hex >> 8) & 255) + 10;
+  const finish = rnd(id, 704);
+  roof.style = grey ? (finish < .25 ? 'metal' : finish < .57 ? 'slate' : 'ctile')
+    : finish < .21 ? 'ctile' : 'tile';
+  // Course detail fades away in the distance. Keep the difference
+  // between weathered clay, fresh terracotta and oxide red in the tint.
+  if (roof.style === 'tile') {
+    const age = (id & 255) / 255;
+    const red = 1.18 - .39 * age, green = 1.09 - .24 * age;
+    roof.hex = (Math.round((roof.hex >> 16) * red) << 16)
+      | (Math.round(((roof.hex >> 8) & 255) * green) << 8) | (roof.hex & 255);
+  }
+  const low = zone === SUBURB || grey || f.t === 'bungalow';
+  const slope = (low ? .42 : .62) + .43 * rnd(id, 702);
+  roof.ov = .29 + .27 * rnd(id, 703);
+  if (wing) {
+    roof.wing = wing;
+    roof.shape = 'cross';
+    roof.rise = Math.min(5, .55 * Math.min(wing.u, wing.v), slope * (wing.u + wing.v) / 4);
+  } else {
+    roof.rise = Math.min(5, slope * S.short / 2);
+    if (rnd(id, 701) < (S.long < S.short * 1.25 ? .37 : .13)) roof.shape = 'halfhip';
+  }
+}
+
 /**
  * roofOf(f, typ) -> { shape, style, hex, ov, src, rise?, attic?, low?, swap?, flip? }
- * shape: flat | gable | hip | halfhip | pyramid | mono | cap
+ * shape: flat | gable | hip | halfhip | pyramid | mono | cap | cross
  * style and hex come from the tile where it knows (roofdata.roofFromData: the
  * roof:colour tag, the colour read off the aerial photo, roof:material) and
  * from the procedural palette below where it does not; `src` says which.
@@ -61,12 +103,16 @@ export function roofOf(f, typ) {
   // carries no "surveyed" mark, the place is the only evidence at run time).
   const flatType = typ === 'retail' || typ === 'office';
   const hashFlat = (typ === 'nova' || typ === 'pavilion') && !dataBacksPitch(f);
-  const forceFlat = typ === 'panel' || typ === 'parking'
+  const local = CZ_ROOFS && pragueRoofSite(f, typ);
+  const forceFlat = (typ === 'panel' && !local) || typ === 'parking'
     || ((flatType || hashFlat) && !praguePlace(f));
   if (r && r !== 'flat' && !forceFlat) {
     // a ridge needs something like a rectangle under it, and a span a real
     // truss could cross; everything else follows its own outline
-    const ridge = S.fill > 0.8 && S.short <= 24 && S.short >= 1.6;
+    // Broad rectangular Prague tenements can span a little further.
+    // Keep an inset section for irregular wings and every courtyard.
+    const wide = local && r === 'gabled' && S.fill > .955 && typ === 'tenement';
+    const ridge = S.fill > 0.8 && S.short <= (wide ? 27 : 24) && S.short >= 1.6;
     if (r === 'skillion' || r === 'lean_to') shape = ridge ? 'mono' : 'cap';
     else if (CAPPED.has(r)) shape = 'cap';
     else if (!ridge) shape = 'cap';
@@ -76,9 +122,9 @@ export function roofOf(f, typ) {
     else shape = 'gable';                  // gabled, saltbox, anything unnamed
     // A ridge or a lean-to over a block with a real courtyard would roof the
     // yard over; only the offset roof can follow the yard's own ring
-    // (roofholes.js). Small light wells stay under the ridge.
-    if (shape !== 'cap' && hasCourtyard(f)) shape = 'cap';
-  } else if (!r && !forceFlat && PHOTO_PITCH.has(typ) && S.area <= 2500 && photoSaysTiled(f)) {
+    // (roofholes.js). Keep even a small light well open on the local plan.
+    if (shape !== 'cap' && (local ? f.i?.length : hasCourtyard(f))) shape = 'cap';
+  } else if (!local && !r && !forceFlat && PHOTO_PITCH.has(typ) && S.area <= 2500 && photoSaysTiled(f)) {
     // No shape in the tile (the builder leaves commercial types and five
     // storeys and up flat), but the roof is fired-clay red from the air, and
     // nothing flat is. So it gets the pitched roof it was photographed with.
@@ -126,7 +172,7 @@ export function roofOf(f, typ) {
   const ov = shape === 'flat' ? 0 : typ === 'house' || typ === 'barn' ? 0.45
     : typ === 'hall' || typ === 'garage' ? 0.25 : 0.32;
   const roof = { shape, style, hex, ov, src };
-  if (shape !== 'flat') pragueRoof(f, typ, roof, S);
+  if (!local && shape !== 'flat') pragueRoof(f, typ, roof, S);
   if (shape !== 'flat') {
     // roof:height. The walls keep the height they have (the storey grid and
     // the near shell stand on it), so a tag that says the building is mostly
@@ -147,6 +193,8 @@ export function roofOf(f, typ) {
       if (t.flip && t.swap === !!roof.swap) roof.flip = true;
     }
   }
+  if (local) pragueSection(f, typ, roof, S);
+  else if (CZ_ROOFS && typ === 'house') houseRoof(f, S, roof, id);
   if (f._liege && typ==='tenement' && shape!=='flat') {
     roof.ov=.12;
     if (!data && rnd(id,133)<.81) {
@@ -174,9 +222,14 @@ export function roofOf(f, typ) {
  * an L-shaped block does not grow a lift house over its courtyard.
  */
 export function roofFurniture(f, typ, roof, storeys) {
-  const S = shapeOf(f), id = f._id, out = [];
+  const S = shapeOf(f), id = roof.cottage || roof.praguePitch ? styleSeed(f) : f._id, out = [];
   if (S.area < 28 || S.short < 3.2) return out;
+  if (roof.pragueDeck) return deckPlan(f, typ, roof, S, storeys);
   const inside = (u, v, m) => {
+    if (roof.praguePitch || roof.pragueCap) {
+      const a=S.cu+u, b=S.cv+v;
+      return clearRoof(f, a*S.ux+b*S.vx, a*S.uz+b*S.vz, S.ux, S.uz, m, m);
+    }
     for (const [du, dv] of [[0, 0], [m, m], [-m, m], [m, -m], [-m, -m]]) {
       const pu = S.cu + u + du, pv = S.cv + v + dv;
       if (!pointInPolygon(pu * S.ux + pv * S.vx, pu * S.uz + pv * S.vz, f.o)) return false;
@@ -207,6 +260,12 @@ export function roofFurniture(f, typ, roof, storeys) {
     const n = typ === 'house' ? (rnd(id, 70) < 0.86 ? 1 : 0)
       : Math.max(1, Math.min(5, Math.round(hl * 2 / 9)));
     const brick = rnd(id, 71) < 0.6 ? 0x8a5644 : 0xb9b3a7;
+    if (roof.wing) {
+      // Halfway down the projecting arm, away from the valley.
+      const { u, v, su, sv } = roof.wing;
+      if (n) add('chimney', su * u / 2, sv * (.6 * v - S.W / 2), .62, .62, 0, brick, .9);
+      return out;
+    }
     for (let i = 0; i < n; i++) {
       const a = (n === 1 ? (rnd(id, 72) - 0.5) * 0.9 : ((i + 0.5) / n - 0.5) * 1.7) * hl;
       const c = (rnd(id, 73 + i) < 0.5 ? -1 : 1) * hw * (0.16 + rnd(id, 80 + i) * 0.2);

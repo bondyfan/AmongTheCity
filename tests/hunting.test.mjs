@@ -67,6 +67,36 @@ test('scoped shot respects cover, downs once, falls to rest and replicates witho
   assert.equal(a.fall,1);assert.equal(a.rest,true);assert.equal(a.y,0);
   assert.equal(w.wildlife.hit(a,dir,100),undefined);
 });
+test('only automatic roe crossings drop by 15%, keeping the gap and the other species',t=>{
+  const herd=patch().wildlife;
+  let draws;
+  t.mock.method(Math,'random',()=>draws.shift());
+  for(const [species,pick] of Object.entries({roe:.2,stag:.6,hare:.75,rabbit:.85,boar:.95,wolf:.9999})){
+    const added=[],sent=[];
+    herd.add=a=>added.push(a.species);
+    herd.options.send=a=>sent.push(a.species);
+    // Sample the original 19% chance in 20 equal steps, then one miss.
+    for(let i=0;i<=20;i++){
+      draws=[(i+.5)*.19/20,.4,.4,.4,pick,.4,.4];
+      herd.tryCrossing(car,9);
+      assert.equal(herd.odometer,i<20 ? -145 : 0);
+    }
+    assert.deepEqual(added,Array(species==='roe' ? 17 : 20).fill(species));
+    assert.deepEqual(sent,added);
+  }
+});
+test('a resident roe flees the car and can still run across the road if scared from the woods',()=>{
+  const herd=patch().wildlife;
+  const a=herd.add({...row,species:'roe',x:6,z:-5,heading:-Math.PI/2});
+  herd.walk(a,.02,car,car);
+  assert.ok(a.run>0 && a.x>6);
+  herd.scare(18,a.z,17);
+  for(let i=0;i<90;i++){
+    herd.walk(a,.02,car,car);
+    assert.equal(a.jump,0);
+  }
+  assert.ok(a.x<0);
+});
 test('an animal runs a fixed path through a forest road, jumps, reaches other verge',()=>{
   const w=patch(), herd=w.wildlife;
   assert.equal(crossing(patch('park'),car,()=>.4),undefined);

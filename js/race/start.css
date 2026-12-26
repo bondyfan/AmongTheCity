@@ -60,3 +60,5 @@ body.db-film .db-count[data-cue="film"]::after {
   .db-count[data-cue]:not(:empty) {top:92px}
   .db-count[data-cue="go"]:not(:empty) {top:90px}
 }
+
+.db-count .db-btn {pointer-events:auto}

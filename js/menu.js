@@ -32,6 +32,8 @@ import { kc } from './prices.js';
 import { FREE_BAG_KEY } from './playrules.js';
 import { chooseCity } from './freecities.js';
 import { chooseRace } from './race/panels.js';
+import { receiveDuels, validMatch } from './race/guest-invite.js';
+import { welcomeStore, welcomeRoute, hasWelcomeRace, clearWelcomeRace } from './welcome/return.js';
 import { MENU_CSS } from './menustyle.js';
 import { startMenuScene } from './menubg.js';
 import { account, accountNotice, onAccountChange } from './account.js';
@@ -40,6 +42,45 @@ import { SERVER_URL } from '../server-config.js';
 import { chooseMultiplayer, openAccount } from './multiplayer.js';
 import { region, regionHref, regionKey } from './regions.js';
 import { placeOf, placeById } from './startplace.js';
+
+const premium = import.meta.env?.MODE ? import.meta.glob('./welcome/premium/index.js') : {};
+const ENTRY_CSS = `
+#atc-menu.pardubice { overflow-y:auto; touch-action:pan-y }
+.pardubice .atc-menu-inner { height:auto; min-height:calc(100% - 85px); padding:55px 14px 18px }
+.pardubice .atc-menu-foot { position:relative; bottom:auto; padding-bottom:12px }
+.pardubice .atc-menu-sub { margin-bottom:22px }
+#atc-menu .atc-welcome {
+  display:flex; align-items:center; gap:15px; padding:15px 18px; margin:0 0 12px;
+  letter-spacing:0; text-align:left; font-size:25px; line-height:1.15; font-weight:800;
+  background:linear-gradient(112deg,#ffdf81,#ffad54 68%,#ff8650); border:1px solid #fff6;
+  color:#29190f; box-shadow:0 6px 24px #e9712333;
+}
+#atc-menu .atc-welcome:hover:not(:disabled) { background:linear-gradient(112deg,#ffecaa,#ffb464) }
+.atc-welcome svg { flex:none; width:44px; height:44px; border-radius:50%; color:#ffca72; background:#271d21 }
+.atc-welcome small { font-size:13px; font-weight:600; letter-spacing:0; line-height:1.3 }
+.pardubice .atc-menu-new.restart { margin:-5px 0 9px }
+/* While the call owns E, don't also advertise a door or the driver's seat. */
+body:has(> .kb-banner:not(.kb-missed)) #action-hint { visibility:hidden }
+@media (max-width:480px), (max-height:840px) {
+  #atc-menu .atc-welcome { padding:11px 13px; font-size:22px; gap:10px }
+  .atc-welcome svg { width:36px; height:36px }
+  .pardubice .atc-menu-sub { margin:9px 0 15px }
+  .pardubice .atc-modes .atc-mode svg { margin-bottom:6px }
+}
+@media (max-height:780px) {
+  .pardubice .atc-menu-title { font-size:clamp(28px,7vw,72px) }
+  .pardubice .atc-menu-kicker { margin-bottom:7px }
+  .pardubice .atc-menu-sub { margin:6px 0 11px }
+  .pardubice .atc-menu-card { padding:12px }
+  .pardubice .atc-modes .atc-mode { padding:10px 12px }
+  .pardubice .atc-modes .atc-mode::after { top:16px }
+}
+@media (max-height:500px) {
+  .pardubice .atc-menu-title { font-size:32px }
+  .pardubice .atc-menu-kicker, .pardubice .atc-menu-sub { display:none }
+  .pardubice .atc-menu-card { margin-top:12px }
+}
+`;
 
 const el = (tag, cls, html) => {
   const e = document.createElement(tag);
@@ -90,7 +131,7 @@ export function showMenu(onStart) {
     // idempotent: a second showMenu() must not stack a second <style> (and a
     // second copy of the shake keyframes) into <head>
     if (!document.getElementById('atc-menu-css')) {
-      const st = el('style'); st.id = 'atc-menu-css'; st.textContent = MENU_CSS;
+      const st = el('style'); st.id = 'atc-menu-css'; st.textContent = MENU_CSS + ENTRY_CSS;
       document.head.appendChild(st);
     }
 
@@ -135,6 +176,21 @@ export function showMenu(onStart) {
     const card = el('div', 'atc-menu-card');
 
     const czech = region().czech;
+    const route = welcomeRoute();
+    const play = el('button', 'atc-menu-btn atc-welcome', modeIcon(
+      '<path d="M9 6.8 17.5 12 9 17.2Z" fill="currentColor" stroke="none"/>'));
+    const entry = el('span', '', 'Hrát zdarma'), info = el('small');
+    entry.append(info);
+    play.append(entry);
+    play.setAttribute('aria-label', 'Hrát zdarma');
+    info.id = 'atc-welcome-info';
+    play.setAttribute('aria-describedby', info.id);
+    const restart = el('button', 'atc-menu-new restart', 'Začít Pardubice znovu');
+    play.type = restart.type = 'button';
+    if (czech) {
+      overlay.classList.add('pardubice');
+      card.append(play, restart);
+    }
     let store, freeStore;
     const savedCity = (sum) => sum?.pos && (sum.pos.rg ?? 'cz') === 'cz'
       ? placeOf(sum.pos.x, sum.pos.z).id : null;
@@ -159,6 +215,16 @@ export function showMenu(onStart) {
       freeStore = soloStore(regionKey(FREE_SAVE_KEY));
       const story = store.summary(), roam = freeStore.summary();
       const progress = (sum) => 'Pokračovat · ' + fmtPlayed(sum.played) + ' · ' + kc(sum.money);
+      if (czech) {
+        const { state, reason } = welcomeStore().load();
+        const blocked = reason !== 'empty' && !state.welcome;
+        play.disabled = single.disabled || blocked;
+        restart.hidden = !state.welcome;
+        restart.disabled = single.disabled;
+        info.textContent = blocked ? 'Pozici nelze načíst. Původní data zůstávají uložená.'
+          : state.welcome ? progress(state) + ' · v tomto prohlížeči'
+          : 'Vítej v Pardubicích · Ukládání v tomto prohlížeči';
+      }
       single.lastChild.textContent = story?.prologue === 'done' ? progress(story)
         : story?.prologue ? 'Poslední vlak od začátku' : 'Poslední vlak z Kolína';
       free.lastChild.textContent = roam ? progress(roam) : czech ? 'Bez povinných misí' : region().name;
@@ -227,6 +293,11 @@ export function showMenu(onStart) {
       + '<span class="sep">·</span>nastavení pod ⚙️ vpravo nahoře</div>'
       + '<div class="atc-menu-credit">Mapová data © přispěvatelé <a style="color:inherit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · <a style="color:inherit" href="data/regions/be-liege/credits.txt" target="_blank" rel="noopener">Liège · Copernicus a licence</a> · <a style="color:inherit" href="data/regions/us-cape/credits.txt" target="_blank" rel="noopener">Florida · USGS a ESA</a> · Ortofoto, DMR 5G a DMP © ČÚZK · Bazény ze ZABAGED® a ortofota © ČÚZK, 2026 (<a style="color:inherit" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>) · Mapzen, EU-DEM (Copernicus, EU) · Podlažnost © IPR Praha · Postavy © Microsoft (Rocketbox, licence MIT)</div>'));
     document.body.appendChild(overlay);
+    let disposePremium;
+    const loadPremium = premium['./welcome/premium/index.js'];
+    if (czech && loadPremium) loadPremium().then(({ mountPremium }) => {
+      if (!closed) disposePremium = mountPremium(card);
+    }).catch(err => console.warn('[premium]', err));
     const stopScene = startMenuScene(scene);
     const clock = setInterval(tick, 15000);
 
@@ -237,12 +308,18 @@ export function showMenu(onStart) {
 
     // health poll while the menu is open; also re-enables if the server comes
     // UP after the menu appeared (typical local flow: start game, then server)
-    let closed = false;
+    let closed = false, joining = false;
+    const stopInvites=receiveDuels({
+      enabled:()=>czech && !closed && !joining,
+      notice:text=>{ detail.textContent=text; },
+      begin:race=>pick('single',null,{mode:'single',name:race.name,
+        start:'pardubice',freeroam:true,realistic:false,race}),
+    });
     const stopPoll = startHealthPoll(multi, multi.querySelector('.atc-mp-status'));
 
     const pick = (mode, freeChoice = null, online = null) => {
       const freeroam = !!freeChoice;
-      if (closed || anyPanelOpen()) return;
+      if (closed || anyPanelOpen() || (online?.race?.live && !validMatch(online.race.live))) return false;
       const campaign = mode === 'single' && !freeroam;
       if (campaign && !czech) {
         const url = new URL(regionHref('cz', location.href));
@@ -255,6 +332,9 @@ export function showMenu(onStart) {
       // means startPoint keeps that position and the campaign stays available.
       const start = freeChoice?.id ?? null;
       closed = true;
+      stopInvites();
+      if (!online?.race) clearWelcomeRace();
+      try { disposePremium?.(); } catch (err) { console.warn('[premium]', err); }
       unsubscribe();
       stopPoll();
       clearInterval(clock);
@@ -263,8 +343,32 @@ export function showMenu(onStart) {
       setTimeout(() => { stopScene(); overlay.remove(); }, 900);
       onStart?.(); // Start loading music within the click that unlocks playback.
       resolve(online ?? { mode, name: loadName(), start, freeroam, campaign, realistic: freeChoice?.realistic ?? false });
+      return true;
     };
     single.addEventListener('click', () => pick('single'));
+    function playWelcome() {
+      if (!czech || play.disabled || closed || anyPanelOpen()) return;
+      const slot = welcomeStore();
+      pick('single', {}, { mode:'single', name:loadName(), start:null, freeroam:true,
+        realistic:true, campaign:false, welcome:true, welcomeOwner:slot.key });
+    }
+    play.addEventListener('click', playWelcome);
+    restart.addEventListener('click', async () => {
+      if (closed || anyPanelOpen()) return;
+      const slot = welcomeStore(), revision = slot.load().state.welcome?.revision;
+      if (!revision) return paintModes();
+      const yes = await confirmPanel({ title: 'Vítej v Pardubicích',
+        text: 'Smazat postup v Pardubicích a začít znovu u nádraží? Kampaň i běžná Volná hra zůstanou uložené.',
+        yes: 'Smazat a začít znovu', no: 'Zpět', danger: true });
+      if (closed || !yes || slot.key !== welcomeStore().key ||
+          revision !== slot.load().state.welcome?.revision) { paintModes(); restart.focus(); return; }
+      slot.clear();
+      if (slot.load().reason !== 'empty') return paintModes();
+      try { localStorage.removeItem(slot.key + '-bag'); } catch {}
+      saveMyLook('', slot.key + ':' + FREE_LOOK_KEY);
+      playWelcome();
+    });
+    if (route === 'resume') playWelcome();
     function openRace(id) {
       if (closed || anyPanelOpen()) return;
       if (!czech) {
@@ -281,6 +385,18 @@ export function showMenu(onStart) {
       const id = location.hash.slice('#dubina/'.length);
       history.replaceState(history.state,'',location.pathname+location.search);
       openRace(id);
+      if (route === 'race') {
+        // chooseRace closes its panel synchronously before calling pick().
+        // Only a dismissal leaves this menu alive at the next microtask.
+        const panel = document.querySelector('.db-card')?.parentElement;
+        const watch = new MutationObserver(() => {
+          if (panel?.isConnected) return;
+          watch.disconnect();
+          if (!closed && hasWelcomeRace()) playWelcome();
+          if (!closed) clearWelcomeRace();
+        });
+        watch.observe(document.body, { childList:true });
+      }
     }
     async function playFree(reset) {
       if (closed || anyPanelOpen()) return;
@@ -310,7 +426,6 @@ export function showMenu(onStart) {
         const ready = onAccountChange(() => { ready(); if (!closed) single.click(); });
       } else single.click();
     }
-    let joining = false;
     multi.addEventListener('click', async () => {
       if (closed || joining || anyPanelOpen()) return;
       if (!czech) {

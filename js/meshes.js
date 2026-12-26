@@ -1,4 +1,5 @@
 import { gardenPlanting, lawnWear } from './pardubice-court.js';
+import { atPlatforms, gradeStationYard, stationSleeper } from './pardubice-railway.js';
 import { dealerBayAt, dealerSites } from './stores/showplaces.js';
 import { balconyEdges, homeRun, sectionOf, withRun } from './households.js';
 import { veranda } from './mahe/veranda.js';
@@ -67,7 +68,7 @@ import { ROAD_FINISH, pragueStreet, streetQuad, streetCoordinates, utilityCut } 
 import { furnitureInto } from './furniture.js';
 import { lampGeoms } from './streetlamps.js';
 import { mastKind, mastsAlong } from './mastlamps.js';
-import { DecoSink, drum as kitDrum, post as kitPost, bar as kitBar } from './propkit.js';
+import { DecoSink, drum as kitDrum, post as kitPost, bar as kitBar, box as shopBox } from './propkit.js';
 import { SIGN_M } from './signfaces.js';
 import { streetDecoMaterial } from './signatlas.js';
 import { plannedSigns, crossingSigns } from './streetsigns.js';
@@ -75,7 +76,8 @@ import { MwDecoSink, motorwaySignsInto } from './mwsignmesh.js';
 import { motorwayDecoMaterial, motorwayNight } from './mwatlas.js';
 import { terracesInto, terraceOpen } from './terraces.js';
 import { signalNight } from './signalmodel.js';
-import { atlasMark, releaseMark, paintMark, mergeMarks } from './wordmarkatlas.js';
+import { atlasMark, releaseMark, paintMark, mergeMarks, shopNight, signMaterial } from './wordmarkatlas.js';
+import { shopChunk } from './stores/shop-boards.js';
 import { BATCH } from './batchflags.js';
 import { tod } from './worldclock.js';
 import { inSquare } from './town-squares.js';
@@ -91,7 +93,7 @@ import { praguePlace, praguePlaster, PRAGUE_WALLS, oldTownK, inPrague } from './
 import { pragueProfile } from './prague-fronts.js';
 import { pragueFar } from './prague-relief.js';
 import { wallTone } from './roofdata.js';
-import { facadeAtlas, buildFacadeMaterial, facadeNight } from './facadeatlas.js';
+import { facadeAtlas, buildFacadeMaterial, facadeNight, houseDoorUV } from './facadeatlas.js';
 import { landmarkOf, LandmarkBatch, landmarkBarrier, landmarkClear, SWITCH as LANDMARK_SWITCH } from './landmarks.js';
 import { palacPart } from './palac/plan.js';
 import { landmarkExtras, landmarkBridge, inLandmark } from './landmarks.js';
@@ -114,7 +116,7 @@ import { dryGroundRects } from './water/banks.js';
 import { refineNearWeirs, weirSillsInto } from './weirs.js';
 import { quaySnap, quayGroundY, GRID_SNAP, stampShaped } from './quayedge.js';
 import { nearestSeg, roadSegs } from './roadsegments.js';
-import { FILL_MARGIN, splitGreen, ROAD_BAND, roadCorr, railCorr, floorOf, vergeFaced, kerbedAt, vergeFacesInto, railShouldersInto, edgeNear, shapesGround, deckOf } from './batter.js';
+import { FILL_MARGIN, splitGreen, ROAD_BAND, roadCorr, railCorr, capOf, floorOf, vergeFaced, kerbedAt, vergeFacesInto, railShouldersInto, edgeNear, shapesGround, deckOf } from './batter.js';
 import { drawnGround } from './drawnground.js';
 import { footPullW, slabLevel, groundPath } from './footslab.js';
 export { footPullW } from './footslab.js';
@@ -125,7 +127,8 @@ import { balustradeAt, rasinovoParapet } from './quaybalustrade.js';
 import { isQuayStairWay } from './quayflights.js';
 import { forecourtFrame, islandsOf } from './forecourt.js';
 import { quayRefine, quayRefineArray, quayLiftTriangles, quayDrape } from './quayground.js';
-import { districtPalette, styleSeed } from './czech-districts.js';
+import { districtPalette, housePalette, styleSeed } from './czech-districts.js';
+import { lots as brozanskaLots } from './brozanska-ultra/houses/lots.js';
 import { onMiru } from './miru.js';
 import { miruLanding } from './miru-landing.js';
 import { mwPainted, motorwayPaint } from './mwpaint.js';
@@ -265,7 +268,7 @@ export function makeMaterials() {
     // main.js calls it once a frame with sky.nightK, beside the lamp heads.
     // (The landmarks ride on the same call: how far their own fog wall stands
     // depends on the hour, js/landmarksmat.js.)
-    facadeNight(k) { facadeNight(k); landmarkNight(k); },
+    facadeNight(k) { facadeNight(k); landmarkNight(k); shopNight(k); },
   };
 }
 
@@ -1022,9 +1025,8 @@ function* clampUnderRoadsGen(geo, drv, terrain, offX = 0, offZ = 0) {
             // (a track's ceiling climbs at the 1:1.5 batter past its bed,
             // js/batter.js: a lower track beside it no longer pulls it down)
             const d = Math.sqrt(d2);
-            const over = d > hw ? (d - hw) * (ent.rise ?? 0.55) : 0;
             const top = gy + (lay ?? LAYER_Y.road);
-            const cap = top - 0.05 + over;
+            const cap = capOf(ent, gy, d, s2, ex * dz - ez * dx >= 0 ? 1 : 0);
             if (cap < minCap) minCap = cap;
             // …and the same shape works UPWARD: where the terrain fell away
             // under an embanked road, the deck floated on a metre of striped
@@ -1518,7 +1520,7 @@ function bankNormal(out, q, run, drop, i, j, k) {
  *            y (the carriageway deck there), w, drop }.
  * `t` is the surface behind the kerb: 1 paving, 2 lawn.
  */
-function kerbRun(sink, A, B, t, terrain, c, start, end) {
+function kerbRun(sink, A, B, t, terrain, c, start, end, parking = false) {
   const wa = A.w, wb = B.w;
   if (wa < 0.05 && wb < 0.05) return;
   // a band that ends tapers to nothing at that end: every offset collapses
@@ -1532,7 +1534,7 @@ function kerbRun(sink, A, B, t, terrain, c, start, end) {
   const la = wa < 0.05 ? 0 : 1, lb = wb < 0.05 ? 0 : 1;
   const ya0 = A.y + vergeLift(wa, A.drop, 0) * la, yb0 = B.y + vergeLift(wb, B.drop, 0) * lb;
   const ya1 = A.y + vergeLift(wa, A.drop, ka) * la, yb1 = B.y + vergeLift(wb, B.drop, kb) * lb;
-  const ya2 = A.y + vergeLift(wa, A.drop, wa) * la, yb2 = B.y + vergeLift(wb, B.drop, wb) * lb;
+  const ya2 = A.y + vergeLift(wa, A.drop, wa, t) * la, yb2 = B.y + vergeLift(wb, B.drop, wb, t) * lb;
   const fx = -(A.nx + B.nx), fz = -(A.nz + B.nz);
   sink.at(SURF.concrete);
   // the face, down past the deck so no chord of the ribbon can show under it
@@ -1545,9 +1547,12 @@ function kerbRun(sink, A, B, t, terrain, c, start, end) {
   const capFlip = paintQuad(sink, a0x, ya0, a0z, b0x, yb0, b0z, b1x, yb1, b1z, a1x, ya1, a1z, c.kr, c.kg, c.kb);
   if (!MAHE) vergeUV(sink.ln, start, end, .2, .4, false, capFlip);
   // what lies behind it
-  let bandFlip;
-  if (t === 2) { sink.at(SURF.grass); bandFlip = paintQuad(sink, a1x, ya1, a1z, b1x, yb1, b1z, b2x, yb2, b2z, a2x, ya2, a2z, c.gr, c.gg, c.gb); }
-  else { sink.at(SURF.pavers); bandFlip = paintQuad(sink, a1x, ya1, a1z, b1x, yb1, b1z, b2x, yb2, b2z, a2x, ya2, a2z, c.wr, c.wg, c.wb); }
+  const band = parking ? SURF.asphalt : t === 2 ? SURF.grass : SURF.pavers;
+  const red = parking ? c.pr : t === 2 ? c.gr : c.wr;
+  const green = parking ? c.pg : t === 2 ? c.gg : c.wg;
+  const blue = parking ? c.pb : t === 2 ? c.gb : c.wb;
+  sink.at(band);
+  const bandFlip = paintQuad(sink, a1x, ya1, a1z, b1x, yb1, b1z, b2x, yb2, b2z, a2x, ya2, a2z, red, green, blue);
   if (!MAHE) {
     const mosaic=t===1 && (oldTownK(A.x,A.z)>.4 || (wa+wb>4.5 && inPrague(A.x,A.z)));
     vergeUV(sink.ln, start, end, .5, .5 + Math.min(8, (wa+wb-ka-kb)*.5)/16, false, bandFlip, mosaic);
@@ -1572,8 +1577,8 @@ function kerbRun(sink, A, B, t, terrain, c, start, end) {
     const ya3 = bankToeY(terrain, sink.ground, a3x, a3z, A.y, ya2, wa, A.back, taper, ba);
     const yb3 = bankToeY(terrain, sink.ground, b3x, b3z, B.y, yb2, wb, B.back, taper, bb);
     const k = t === 2 ? 0.92 : 0.9;
-    const r3 = (t === 2 ? c.gr : c.wr) * k, g3 = (t === 2 ? c.gg : c.wg) * k, b3 = (t === 2 ? c.gb : c.wb) * k;
-    sink.at(t === 2 ? SURF.grass : SURF.pavers);
+    const r3 = red * k, g3 = green * k, b3 = blue * k;
+    sink.at(band);
     paintQuad(sink, a2x, ya2, a2z, b2x, yb2, b2z, b3x, yb3, b3z, a3x, ya3, a3z, r3, g3, b3);
     if (taper) {
       const first = sink.nrm.length - 18;
@@ -1598,6 +1603,7 @@ function kerbCols() {
   _c.setHex(KERBTOP_HEX); c.kr = _c.r; c.kg = _c.g; c.kb = _c.b;
   _c.setHex(WALK_HEX); c.wr = _c.r; c.wg = _c.g; c.wb = _c.b;
   _c.setHex(VERGE_HEX); c.gr = _c.r; c.gg = _c.g; c.gb = _c.b;
+  _c.setHex(COLORS.paved.parking); c.pr = _c.r; c.pg = _c.g; c.pb = _c.b;
   return (_kerbCols = c);
 }
 
@@ -1672,7 +1678,9 @@ function vergeInto(sink, f, vg, terrain, deckAt) {
       if (inZone(f, (at[i] + at[i + 1]) / 2)) continue;
       const ta = fill(A, i, e, side), tb = fill(B, i + 1, e, side);
       if (A.w < 0.05 && B.w < 0.05) continue;
-      kerbRun(sink, A, B, ta || tb, terrain, cols, at[i], at[i+1]);
+      const parking = (ta || tb) === 2 && vg.parking &&
+        (vg.parking[Math.round((at[i]+at[i+1])/(2*vg.ds))] & (1 << side));
+      kerbRun(sink, A, B, ta || tb, terrain, cols, at[i], at[i+1], parking);
     }
   }
 }
@@ -1877,7 +1885,7 @@ export function standingOn(cell, key, terrain, drawn = terrain) {
         // (…but not out over a flight or ramp a stamp cut down to a Prague lower
         // quay, as the feet are not offered it there either: the lamp of
         // Masarykovo nábřeží stood 1.8 m over the stairs at the street's level)
-        if (v.u && xo > 0 && v.w > 0.05 && xo <= v.w && !inZone(r, bs) && !shaped) best = Math.max(best, gy + LAYER_Y.road + vergeLift(v.w, v.drop, xo));
+        if (v.u && xo > 0 && v.w > 0.05 && xo <= v.w && !inZone(r, bs) && !shaped) best = Math.max(best, gy + LAYER_Y.road + vergeLift(v.w, v.drop, xo, v.t));
       }
       // (the slab as it is drawn: a bench on a path at the foot of an
       // embankment stands on the path, not at the street's level over it)
@@ -3412,9 +3420,11 @@ function railWay(sink, f, terrain, cell, masts = true, city = null) {
         ya2 = Math.min(terrain.heightAt(ax + pax * o2, az + paz * o2) - 0.04, g[i] + y1o - 0.08);
         yb2 = Math.min(terrain.heightAt(bx + pbx * o2, bz + pbz * o2) - 0.04, g[i + 1] + y1o - 0.08);
       }
+      const station = CZECH_YARD && railGraded && !tram && atPlatforms((ax+bx)/2,(az+bz)/2);
+      const tone = !station ? 1 : y1o === headY ? 2.4 : .78;
       paintQuad(sink,
         ax + pax * o1, g[i] + y1o, az + paz * o1, bx + pbx * o1, g[i + 1] + y1o, bz + pbz * o1,
-        bx + pbx * o2, yb2, bz + pbz * o2, ax + pax * o2, ya2, az + paz * o2, r, gg, b);
+        bx + pbx * o2, yb2, bz + pbz * o2, ax + pax * o2, ya2, az + paz * o2, r*tone, gg*tone, b*tone);
     }
   };
   if (tram) {
@@ -3495,6 +3505,10 @@ function railWay(sink, f, terrain, cell, masts = true, city = null) {
     for (let s = SLEEPER_STEP / 2; s < len; s += SLEEPER_STEP) {
       walkAt(fr, s, _WA);
       const y = LAYER_Y.rail + elev(s, _WA.x, _WA.z);
+      if (CZECH_YARD && railGraded && atPlatforms(_WA.x,_WA.z)) {
+        stationSleeper(sink, _WA, y, GAUGE_H, s);
+        continue;
+      }
       const ux = _WA.dx * SLEEPER_HW, uz = _WA.dz * SLEEPER_HW;
       const px = _WA.dz * SLEEPER_HL, pz = -_WA.dx * SLEEPER_HL;
       sink.quad(
@@ -3765,7 +3779,7 @@ function ringFacade(sink, ring, isHole, P, edgeBase = 0) {
           l0, dark ? LIT_PIN : l0 + (b - a) / LIT_N,
           residential && !store && !dark ? withRun(lv,
             homeRun(P.rows.seed,i,s,k,sectionOf(ring,i,cols,k,P.entries)),
-            projecting && s>0 && s<P.storeys-1) : lv);
+            P.rows.joinery || (projecting && s>0 && s<P.storeys-1)) : lv);
         a = b;
       }
     };
@@ -3785,7 +3799,15 @@ function ringFacade(sink, ring, isHole, P, edgeBase = 0) {
       const cutDoor = door && P.sH > INTERIOR.entryH + 0.35;
       if (!cutDoor) {
         run(0, z0, yB, yT, row.uv, 0, 1, s, row.store, dk);
-        run(z0, z1, yB, yT, row.uv, 0, 1, s, row.store, true);
+        if (P.rows.joinery && !dk && !row.store && ent.w>0 && z1>z0) {
+          // One unlit atlas face for the actual entrance, even at altitude.
+          // Keep the doorway centred when it straddles a four-bay boundary.
+          const pitch=L*bayT, kB=ao(yB), kT=ao(yT);
+          const uv=houseDoorUV((c-z0)*pitch,(z1-c)*pitch,P.sH,ent.w,P.rows.joinery.oak);
+          sink.wallLit(ax+ex*z0*bayT,az+ez*z0*bayT,ax+ex*z1*bayT,az+ez*z1*bayT,
+            yB,yT,fx,fz,uv[0],uv[1],uv[2],uv[3],
+            P.wr*kB,P.wg*kB,P.wb*kB,P.wr*kT,P.wg*kT,P.wb*kT,LIT_PIN,LIT_PIN,LIT_PIN);
+        } else run(z0, z1, yB, yT, row.uv, 0, 1, s, row.store, true);
         run(z1, cols, yB, yT, row.uv, 0, 1, s, row.store, dk);
         continue;
       }
@@ -3944,15 +3966,19 @@ export function buildingWallHex(f) {
   // In Prague the old houses wear Prague's pastels (praguezone.js), and keep
   // their saturation: the jitter's greying is what made the city read beige.
   const prague = !f.c && praguePlaster(typ, !!f.r && f.r !== 'flat') && praguePlace(f);
-  const pal2 = prague ? PRAGUE_WALLS : districtPalette(f, typ) ?? pal;
   const local = !f.c && !f.bm && !brand && f._cz ? pragueProfile(f,typ,region().id) : null;
+  const plaster = typ === 'house' && !brand && !local ? housePalette(f) : null;
+  // Match the existing surveyed street finish before its details stream in.
+  const surveyed = plaster && !f.bm && region().id === 'cz' ? brozanskaLots.get(f._id)?.wall : null;
+  if (surveyed != null) return (f._wallHex = surveyed);
+  const pal2 = prague ? PRAGUE_WALLS : plaster ?? districtPalette(f, typ) ?? pal;
   // (the sections of one panel slab share one colour: js/partywalls.js names
   // the slab, and its name is what the pick and the jitter are hashed from)
   const cid = !f._cz && typ === 'panel' && f._slab ? f._slab : styleSeed(f);
   const hex = f.c ? parseInt(f.c.slice(1), 16)
     : wallTone(f, rnd(cid, 0)) ?? local?.wall ?? pal2[Math.floor(rnd(cid, 0) * pal2.length)];
   _c.setHex(hex);
-  if (!f.n && !f.c && !f.bm) _c.offsetHSL((rnd(cid, 1) - 0.5) * 0.02, prague ? 0 : -0.06 * rnd(cid, 2),
+  if (!f.n && !f.c && !f.bm) _c.offsetHSL((rnd(cid, 1) - 0.5) * 0.02, prague || plaster ? 0 : -0.06 * rnd(cid, 2),
     (rnd(cid, 3) - 0.5) * 0.07);
   return (f._wallHex = _c.getHex());
 }
@@ -4052,7 +4078,7 @@ export function brandMarkMat(brand) {
   const tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;                  // fascias are read at grazing angles
-  m = new THREE.MeshBasicMaterial({ map: tex, toneMapped: false });
+  m = signMaterial(tex,label);
   _brandMats.set(label, m);
   return m;
 }
@@ -4247,10 +4273,7 @@ function buildingInto(f, geos, sink, facades, cell, trim, sign, marks, terrain, 
   // The name and the trade both ride on the feature straight out of the tile
   // (scripts/lib/venues.mjs hangs OSM's named shop/eatery nodes onto the
   // footprint they stand in), so a McDonald's is branded on its very first
-  // mesh with nothing to re-decide later. signBrandOf falls back to a plain
-  // Czech fascia (OBCHOD / POTRAVINY, or the shop's own OSM name) so that
-  // retail OSM genuinely left unnamed is not the only thing on the street with
-  // nothing written on it.
+  // mesh. The named tenant, trade or neutral symbol is shared with the shell.
   const use = classify(f);
   const brand = signBrandOf(f, use);
   _c.setHex(!facades && f._liege && !f.c && !brandOf(f) ? f._liege.color : buildingWallHex(f));
@@ -4267,9 +4290,10 @@ function buildingInto(f, geos, sink, facades, cell, trim, sign, marks, terrain, 
   const top = y0 + depth;
   const area = Math.abs(polygonArea(f.o));
   const parapet = facades && hasParapet(typ, roof, area) ? PARAPET_H : 0;
+  const shopRows = brand?.shop ? facadeRows_(f,use) : null;
 
   if (facades) {
-    const rows = facadeRows_(f, use);
+    const rows = shopRows ?? facadeRows_(f, use);
     const sH = Math.min(sp.sH, depth / sp.storeys);
     // The street entrance: which edge wears the shopfront or the garage doors,
     // and which bays the near shell will turn into its doorway (they carry no
@@ -4308,7 +4332,7 @@ function buildingInto(f, geos, sink, facades, cell, trim, sign, marks, terrain, 
     }
     ringFacade(sink, f.o, false, P);
     if (!lite && rows.prague && !brandOf(f)) pragueFar(sink,f,P);
-    if (P.door && P.sH > INTERIOR.entryH + 0.35) doorInto(sink, trim, sign, f.o, P);
+    if (P.door && P.sH > INTERIOR.entryH + 0.35) doorInto(sink, trim, shopRows ? null : sign, f.o, P);
     const holes = f.i ?? [];
     for (let k = 0; k < holes.length; k++)
       if (holes[k].length >= 3) ringFacade(sink, holes[k], true, P, 1000 * (k + 1));
@@ -4338,7 +4362,11 @@ function buildingInto(f, geos, sink, facades, cell, trim, sign, marks, terrain, 
   }
   // chain signage in BOTH wall modes — a Lidl is a Lidl with facades toggled
   // off, and the fascia/totem must match pieces.js regardless of the atlas
-  if (brand?.sign !== undefined && sign && trim && marks)
+  if (brand?.shop && trim && marks) {
+    const entrance = entranceOf(f,cell?.roads,cell?.buildings);
+    shopChunk({ring:f.o, entrance, sign:brand, y0, top, ...sp, use, rows:shopRows}, marks,
+      (b,hz) => shopBox(trim,b.x,b.y-b.hy,b.z,2*b.hx,2*b.hy,2*hz,b.yaw,...linRGB(b.col),true));
+  } else if (brand?.sign !== undefined && sign && trim && marks)
     brandSignage(f, y0, top, brand, cell, trim, sign, marks,
       Math.min(sp.sH, depth / sp.storeys), f._liege ? sp.storeys>=2 : signOverGround(use, sp.storeys),
       !!brandOf(f) || use === 'supermarket' || use === 'mall');
@@ -4602,8 +4630,7 @@ export function buildBuildingsMesh(city, cx, cz, mats) {
   }
   const sg2 = sign.geo();
   if (sg2) group.add(new THREE.Mesh(sg2, mats.doorSign));
-  // the wordmark quads, one Mesh per chain present in the cell. No normals —
-  // brandMarkMat is a MeshBasicMaterial and never shades. Geometry is owned by
+  // The merged page computes normals for painted signs. Geometry is owned by
   // the group (disposed on rebuild/unload); the material and its texture are
   // module-cached and shared city-wide.
   // …and `mats.brandMat` is the seam a DOM-less mesher hooks: the canvas that
@@ -4616,7 +4643,12 @@ export function buildBuildingsMesh(city, cx, cz, mats) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(mk.pos), 3));
     g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(mk.uv), 2));
-    group.add(new THREE.Mesh(g, brandMat(mk.brand)));
+    const board = new THREE.Mesh(g, brandMat(mk.brand));
+    if (board.material.isMeshLambertMaterial && !board.material.userData.mark) {
+      g.computeVertexNormals();
+      board.receiveShadow = true;
+    }
+    group.add(board);
   }
   // on the main thread (no mats.brandMat seam) the chains' quads become one
   // mesh on the shared wordmark page; a worker's go out per chain as before
@@ -6978,6 +7010,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
           f._sport && field ? fieldGround(ground) : mats.terrain),
         drv, mats.terrain);
       if (g && field) mow(g, f);
+      if (g && CZECH_YARD && f.t === 'yard') gradeStationYard(g, fb);
       if (g && !field && list === cell.green && (local ? brook : drv.hasBrooks))
         trimBrookFill(g,(x,z)=>brookField(city.chunkIndex.get(chunkKey(x,z)),x,z));
       if (g) flat.push(g);

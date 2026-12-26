@@ -14,9 +14,9 @@ export function entryJoinery(plan, finish, clearHeight, items, leaves) {
     items.push({...at(u, d), y:floor+y, hx:w/2, hy:h/2, hz:depth/2, col, style, yaw});
   };
   const {historic, house, modern, wood, ink} = finish;
-  const h = Math.min(2.4, clearHeight - .025);
-  const top = Math.min(h-.088, house ? 2.08 : 2.15), half = e.w/2;
-  const colour = modern ? ink : wood, frame = modern ? 'entryMetal' : 'veneer';
+  const h = Math.min(2.4+(plan.entryRise ?? 0), clearHeight - .025);
+  const top = plan.entryRise ? h-.088 : Math.min(h-.088, house ? 2.08 : 2.15), half = e.w/2;
+  const colour = plan.rows?.joinery?.oak ?? (modern ? ink : wood), frame = modern ? 'entryMetal' : 'veneer';
   const hardware = historic ? brass : 0xbfc6bf;
   put(0,.009,.245,e.w,.022,.49,0xafa596,'entryStone');
   put(0,.022,.052,e.w,.012,.044,hardware,'brushed');

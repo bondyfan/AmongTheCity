@@ -180,11 +180,18 @@ function dormers(sink, f, fr, topY, wall, roofRGB, id) {
   }
 }
 
+// A single attic bay on the clear side of a domestic truss. Keep the
+// small ridge entirely below the main one, even on a shallow roof.
+export function houseDormer(sink, fr, side, topY, wall, rgb, near) {
+  if (fr.tan < .58 || .76 + 1.94 / fr.tan > fr.hw - .35) return;
+  dormerRow(sink, fr, side, 0, 1, .76, 1.32, 1.98, .58, .62, topY, wall, rgb, near);
+}
+
 // One row of `n` dormers spread over +-span along the frame's a axis, on side
 // s of it: the eave at b = s * hw, the slope rising tan per metre toward b = 0.
 // The front wall stands `inset` in from the eave, hD tall, `w` wide, with a
 // pane `ph` either side of its middle and a little gable `rH` high on top.
-function dormerRow(sink, fr, s, span, n, inset, hD, w, ph, rH, topY, wall, roofRGB) {
+function dormerRow(sink, fr, s, span, n, inset, hD, w, ph, rH, topY, wall, roofRGB, framed = false) {
   const hw = fr.hw, tan = fr.tan;
   const back = inset + hD / tan;                  // where the dormer meets the slope
   const [wr, wg, wb] = wall, [rr, rg, rb] = roofRGB;
@@ -201,7 +208,16 @@ function dormerRow(sink, fr, s, span, n, inset, hD, w, ph, rH, topY, wall, roofR
     // front wall and its window
     T(P(L, bF, yF), P(R, bF, yF), P(R, bF, yH), ox, 0, oz, wr, wg, wb);
     T(P(L, bF, yF), P(R, bF, yH), P(L, bF, yH), ox, 0, oz, wr, wg, wb);
-    const e = 0.03 * s, pl = a - ph, pr = a + ph;
+    const e = (framed ? .064 : .03) * s, pl = a - ph, pr = a + ph;
+    if (framed) {
+      const strip = (width, lo, hi, depth) => {
+        const x = a - width, z = a + width, b = bF + s * depth;
+        T(P(x,b,lo), P(z,b,lo), P(z,b,hi), ox,0,oz,.67,.59,.47);
+        T(P(x,b,lo), P(z,b,hi), P(x,b,hi), ox,0,oz,.67,.59,.47);
+      };
+      strip(ph+.085, yF+.16, yH-.12, .032);
+      strip(.037, yF+.23, yH-.19, .093);
+    }
     T(P(pl, bF + e, yF + 0.25), P(pr, bF + e, yF + 0.25), P(pr, bF + e, yH - 0.2), ox, 0, oz, ...PANE);
     T(P(pl, bF + e, yF + 0.25), P(pr, bF + e, yH - 0.2), P(pl, bF + e, yH - 0.2), ox, 0, oz, ...PANE);
     // the cheeks, down to the slope
@@ -321,7 +337,7 @@ function turretAt(sink, cx, cz, mx, mz, topY, sH, wall, id, rise) {
  */
 export function roofGrammar(sink, f, typ, roof, topY, wallRGB, fr, roofRGB, storeys, cap = null) {
   if (!wearsGrammar(f, typ)) {
-    if (fr && district(f)===OLD && (f.lv??storeys)>=2 && (f._sq || styleSeed(f)%3===1)) {
+    if (fr && !roof.praguePitch && district(f)===OLD && (f.lv??storeys)>=2 && (f._sq || styleSeed(f)%3===1)) {
       dormers(sink,f,fr,topY,wallRGB,roofRGB,styleSeed(f));
       sink.pinTo?.(PIN_U,PIN_V);
     }
@@ -333,7 +349,8 @@ export function roofGrammar(sink, f, typ, roof, topY, wallRGB, fr, roofRGB, stor
   // the cornice sits under the eave of a pitched roof, at the coping of a flat one
   const yT = pitched ? topY - Math.min(0.4, (roof.ov ?? 0) * (fr?.tan ?? 0.8) + 0.05) : topY;
   if (lv >= 3) cornice(sink, f, yT, wallRGB);
-  if (fr && !fr.mono && typ === 'tenement' && lv >= 3) dormers(sink, f, fr, topY, wallRGB, roofRGB, id);
+  if (fr && !roof.praguePitch && !fr.mono && typ === 'tenement' && lv >= 3)
+    dormers(sink, f, fr, topY, wallRGB, roofRGB, id);
   if (cap) mansardDormers(sink, f, cap, topY, wallRGB, roofRGB);
   if (typ === 'tenement' && lv >= 4 && !inOldTown(f) && rnd(id, 130) < 0.4) {
     const i = blockCorner(f);

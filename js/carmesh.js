@@ -184,10 +184,11 @@ export function setCarState(group, lit, brake) {
   // s.door: the region an open door has cut out of this car (js/cardoor.js)
   // s.tint: who the glass shows at the wheel (js/cardoor.js setDriver)
   const door = s.door ?? null, tint = s.tint ?? s.born ?? null;
-  if (s.lit === lit && s.brake === brake && s.doorShown === door && s.tintShown === tint) return;
-  const mat = bodyMatFor(s.key, s.hex, s.decal, lit, brake, door, tint);
+  if (s.lit === lit && s.brake === brake && s.doorShown === door && s.tintShown === tint && s.mudShown === s.mud) return;
+  const mat = bodyMatFor(s.key, s.hex, s.decal, lit, brake, door, tint, s.mud);
+  s.mudShown = s.mud;
   s.body.material = mat;
-  if (s.leaf) s.leaf.material = bodyMatFor(s.key, s.hex, s.decal, lit, false, s.leafDoor);
+  if (s.leaf) s.leaf.material = bodyMatFor(s.key, s.hex, s.decal, lit, false, s.leafDoor, null, s.mud);
   // A damaged distance dress draws on its own and can show an open window.
   if (s.lit !== lit || s.tintShown !== tint)
     s.far.material = bodyMatFor(s.key, s.hex, s.decal, lit, false, null, tint);

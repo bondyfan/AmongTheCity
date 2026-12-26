@@ -1,4 +1,89 @@
-import { PIN_U, PIN_V, roofPin } from './typologycells.js';
+import { PIN_U, PIN_V, rnd, roofPin } from './typologycells.js';
+import { district, OLD, styleSeed } from './czech-districts.js';
+import { inOldTown, praguePlace } from './praguezone.js';
+
+const ordinary = new Set(['house','tenement','block','functional','nova','panel',
+  'office','civic','hall','retail','pavilion','brick','shop']);
+
+// _cz is the tile survey. Hand-built landmarks bypass roofInto, and the
+// Kinsky Palace wings below have a separate, surveyed section.
+export function pragueRoofSite(f, typ) {
+  return !!f._cz && !f.sealed && !f._liege && !f._sq && !(f.y > .5) &&
+    ordinary.has(typ) && praguePlace(f) && !/vodárenská věž|vodojem|palác Kinských/i.test(f.n ?? '');
+}
+
+// On deep, narrow parcels the two long walls often belong to neighbours.
+// The ridge then runs across the parcel, parallel to the street. Require
+// evidence on BOTH sides before turning it, never just one short return.
+function acrossRow(f, S) {
+  if (!f._pw || S.long > 21 || S.fill < .86) return false;
+  const u = S.L >= S.W, ax = u ? S.ux : S.vx, az = u ? S.uz : S.vz;
+  let l = 0, r = 0, ends = 0;
+  for (let i=0; i<f.o.length; i++) {
+    if (!(f._pw[i] > 0)) continue;
+    const a=f.o[i], b=f.o[(i+1)%f.o.length];
+    const x=b[0]-a[0], z=b[1]-a[1], proj=x*ax+z*az;
+    if (Math.abs(proj) < .94*Math.hypot(x,z)) ends+=Math.abs(x*az-z*ax);
+    else if (proj>0) l+=proj;
+    else r-=proj;
+  }
+  return Math.min(l,r) > .54*S.long && ends < .65*S.short;
+}
+
+const zincTones = [0x555c60,0x697074,0x757978,0x626769];
+const clayTones = [0x974837,0xac5941,0xa54b30,0xb76948,0x964f3c,0x874737];
+
+export function pragueSection(f, typ, roof, S) {
+  const id=styleSeed(f);
+  // The importer omits r for surveyed flat roofs too. Keep this deck.
+  if (roof.shape==='flat') {
+    if (roof.src==='proc' && (typ==='nova' || typ==='office' || typ==='retail' ||
+        typ==='pavilion' || typ==='functional' || typ==='panel')) {
+      if ((roof.hex>>16) >= 158 && roof.style==='gravel') roof.style='membrane';
+      else if (rnd(id,721)<.22) {
+        roof.style='membrane';
+        roof.hex=[0x9ca5a6,0xb6b8b2,0xa2a7a9,0xc0c1bb][id%4];
+      }
+    }
+    roof.pragueDeck=true;
+    return;
+  }
+  if (roof.shape==='cap') roof.pragueCap=true;
+  if (inOldTown(f)) roof.old=true;
+  if (roof.shape==='mono' || roof.style==='glass' || roof.style==='grass') return;
+  const residential = typ==='tenement' || typ==='block' || typ==='house' || typ==='civic';
+  if (!residential || S.area<48 || S.short<4 ||
+      /^(dome|round|cone|onion|sawtooth)$/.test(f.r)) return;
+  roof.praguePitch=true;
+  const period=roof.old || district(f)===OLD;
+  // A mapped hip is a hip even on a nearly square footprint. The ridge
+  // builder already shortens its crown to zero on a true square.
+  if (roof.shape==='pyramid' && (f.r==='hipped' || f.r==='side_hipped')) roof.shape='hip';
+  if (roof.shape==='gable' && !f.ro && !Number.isFinite(f.rd) && acrossRow(f,S)) roof.swap=true;
+  if (roof.shape==='cap') {
+    // Keep distinct named shapes. Only a generic pitch on an irregular
+    // perimeter has room for an inferred attic below the inset crown.
+    if (f.rl==null && !f.rh && !f.i?.length && (roof.steep ||
+        (f.r==='gabled' && typ==='tenement' && !roof.old && f.h>=13 && rnd(id,722)<.48))) {
+      roof.steep=true;
+      roof.attic=1;
+    }
+  } else if (!roof.rise && f.rl==null && !roof.old) {
+    const span = roof.swap ? S.long : S.short;
+    const pitch = (period ? .71 : typ==='house' ? .51 : .56) + rnd(id,723)*.36;
+    roof.rise=Math.min(period ? 5.85 : 5, span*pitch*.5);
+  }
+  if (roof.src!=='proc' || roof.old) return;
+  const finish=rnd(id,724);
+  const warm=(roof.hex>>16)>1.24*((roof.hex>>8)&255);
+  if ((roof.steep && finish<.52) || (!warm && finish<.41)) {
+    roof.style='metal';
+    roof.hex=zincTones[id%zincTones.length];
+  } else if (warm && finish<.74) {
+    roof.style='pantile';
+    roof.hex=clayTones[id%clayTones.length];
+  } else if (!warm) roof.style=finish<.69 ? 'slate' : 'ctile';
+}
 
 // Historic street blocks around Old Town Square and both bridgeheads.
 // Include the waterfront where the soft old-town boundary bisects houses.
@@ -102,6 +187,22 @@ function flashing(sink,fr,x,z) {
     band(.51,.037,.348,.078,UP,zinc);
     band(.348,.078,.348,.263,normal,[.085,.078,.079]);
     band(.348,.263,.305,.296,UP,[.22,.195,.162]);
+  }
+}
+
+// Outside the historic centre use a lighter stack. Keep the rendered
+// shaft at both distances, with a projecting crown and two open flues.
+export function rowStack(sink,box,S,x,z,base,top,brick,near) {
+  const {ux,uz}=S;
+  sink.pinTo?.(...roofPin('stack'));
+  box(sink,x,z,ux,uz,.34,.3,base,top,brick ? 0xb3795c : 0xbdb6a9);
+  sink.pinTo?.(PIN_U,PIN_V);
+  if (!near) return;
+  box(sink,x,z,ux,uz,.415,.375,top,top+.14,brick ? 0x844e39 : 0x77736a);
+  for (const sign of [-1,1]) {
+    const tx=x+sign*.17*ux, tz=z+sign*.17*uz;
+    const p=(a,b)=>[tx+.105*a*ux+.156*b*uz,top+.168,tz+.105*a*uz-.156*b*ux];
+    quad(sink,p(-1,-1),p(1,-1),p(1,1),p(-1,1),UP,joint);
   }
 }
 

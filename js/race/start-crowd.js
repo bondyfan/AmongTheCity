@@ -3,21 +3,24 @@ import { START } from '../../server-city/races/course.js';
 import { contactFloor } from '../characters/ground-probe.js';
 import { startCast } from './start-figures.js';
 import { racingFlag, scarves } from './start-flags.js';
+import { startSignal } from './start-signal.js';
+import { streetSupport } from './start-support.js';
+import { OFFICIALS } from './start-camera.js';
+export { OFFICIALS };
 
 // In the frames of the Octavia and the gate respectively. At the station
 // both lanes and the island are clear. At Lidl a second lane crosses the
 // right post, so split the spectators on that side around its mouth.
 export const STATION_ROWS=[
   i=>[-8.89-.11*Math.sin(i*1.7),1.45+i*1.14],
-  i=>[4.72+.13*Math.cos(i),.66+i*.8],
-  i=>[5.74+.17*Math.sin(i),1.18+i*.81],
+  i=>[5.02+.1*Math.cos(i),1.05+i*.88],
+  i=>[6.28+.13*Math.sin(i),1.79+i*.88],
 ];
 export const GATE_ROWS=[
   i=>[i<5 ? -3.48 : -4.41,-5.95+(i%5)*1.13+(i<5 ? 0 : .46)],
   i=>[4.45+.92*(i%5),i<5 ? -4.25-.18*Math.cos(i) : 4.36+.2*Math.sin(i)],
   i=>[4.89+.92*(i%5),i<5 ? -5.23-.13*Math.sin(i) : 5.33+.2*Math.cos(i)],
 ];
-export const OFFICIALS=[[3.54,3.54],[3.58,6.12]];
 
 function place(person,root,world,[right,forward],yaw) {
   const pos=person.group.position;
@@ -28,12 +31,12 @@ function place(person,root,world,[right,forward],yaw) {
   person.group.rotation.y=yaw;
 }
 
-function encourage(p,i,time,energy) {
+function encourage(p,i,time,energy,hold,surge,station) {
   const phase=time*(5.2+.22*(i%7))+i*3.71;
   const wave=Math.sin(phase), side=Math.cos(phase*.52);
   const pump=.5+.5*wave;
   const jump=energy*Math.max(0,Math.sin(phase*1.73));
-  const high=.62+energy*.38;
+  const high=.65+energy*.35-.2*hold;
   p.open=Math.min(1,(.23+energy)*(.5+.5*Math.sin(phase*2.7)));
   p.legL.rotation.z=-.048-.056*(i%3);
   p.legR.rotation.z=.08+.054*(i%2);
@@ -42,15 +45,22 @@ function encourage(p,i,time,energy) {
   p.footL.rotation.z=-p.legL.rotation.z;
   p.footR.rotation.z=-p.legR.rotation.z;
   p.body.position.x=.016*side;
-  p.torso.rotation.set(-.08-.105*pump*energy,side*.13,.09*wave);
-  p.head.rotation.set(.03+.1*wave*energy,-.19*side,-.06*wave);
+  p.torso.rotation.set(-.08-.105*pump*energy+.26*hold-.1*surge,side*.13,.09*wave);
+  p.head.rotation.set(.03+.1*wave*energy-.28*hold,-.19*side,-.06*wave);
   // A few people jump, others clap, wave one arm or punch the air.
   if (i%5===1) {
     p.body.position.y=.17*jump*jump;
     p.kneeL.rotation.x=p.kneeR.rotation.x=-.39*jump;
     p.legL.rotation.x=p.legR.rotation.x=.22*jump;
   }
-  if (p.scarf) {
+  if (station && p.support) {
+    const film=p.support==='phone';
+    const lift=film ? 1.83+.09*wave : 2.25+.29*wave-.58*hold+.42*surge;
+    p.armR.rotation.set(lift,0,film ? .09 : .21+.2*side);
+    p.elbowR.rotation.set(film ? .8 : .5,0,-.08);
+    p.armL.rotation.set(.53+.37*pump,0,-.31);
+    p.elbowL.rotation.set(.82+.41*side,0,.15);
+  } else if (p.scarf) {
     p.armL.rotation.set(2.84,0,-.39);
     p.armR.rotation.set(2.84,0,.39);
     p.elbowL.rotation.x=p.elbowR.rotation.x=.33;
@@ -61,11 +71,11 @@ function encourage(p,i,time,energy) {
     p.elbowL.rotation.set(1.14,0,.34);
     p.elbowR.rotation.set(1.14,0,-.34);
   } else {
-    p.armR.rotation.set((1.68+.74*pump)*high,0,.48+.41*side);
-    p.elbowR.rotation.x=.82-.48*pump;
+    p.armR.rotation.set((1.68+.74*pump)*high+.48*surge,0,.48+.32*side);
+    p.elbowR.rotation.set(.95-.46*pump+.55*hold,0,0);
     const both=i%3!==0;
     p.armL.rotation.set(both ? (2.24-.4*wave)*high : .24+energy*.2,0,both ? -.64+.37*wave : -.24);
-    p.elbowL.rotation.x=both ? .54+.4*side : .67+.4*pump;
+    p.elbowL.rotation.set(both ? .68+.34*side+.51*hold : .67+.4*pump,0,0);
   }
 }
 
@@ -97,8 +107,12 @@ export function raceCrowd(scene,world) {
   root.add(starters.root,...rows.map(row=>row.root),shadows.mesh);
   root.visible=false;
   scene.add(root);
-  const flags=starters.people.map((person,i)=>racingFlag(person,i ? 1 : -1));
+  const reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const signal=startSignal(starters.people[0],reduced);
+  const flag=racingFlag(starters.people[1],-1,reduced);
+  const opposite=racingFlag(rows[0].people[7],1,reduced);
   const support=scarves(root,rows);
+  const props=streetSupport(root,rows);
   const people=rows.flatMap(row=>row.people).concat(starters.people);
   let spot,nextPose=0,toGround=0;
   function arrange(at) {
@@ -108,7 +122,8 @@ export function raceCrowd(scene,world) {
     const station=at===START;
     root.rotation.y=station ? START.heading : -.83;
     starters.root.visible=station;
-    if (station) starters.people.forEach((p,i)=>place(p,root,world,OFFICIALS[i],i ? 2.45 : 2.06));
+    opposite.pole.visible=station;
+    if (station) starters.people.forEach((p,i)=>place(p,root,world,OFFICIALS[i],i ? 1.83 : 2.23));
     const layout=station ? STATION_ROWS : GATE_ROWS;
     rows.forEach((row,n)=>row.people.forEach((p,i)=>{
       const [r,f]=layout[n](i);
@@ -138,30 +153,47 @@ export function raceCrowd(scene,world) {
     if (!root.parent) scene.add(root);
     if (spot!==at) arrange(at);
     if (toGround && dist<65) ground();
-    if (at===START && dist<48) {
-      for (const flag of flags) flag(time,go);
+    const station=at===START;
+    if (station && dist<48) {
+      signal(time,go);
+      flag(time,go);
       starters.update?.();
-      for (const flag of flags) flag.attach();
+      signal.attach(go);
+      flag.attach();
     }
-    if (time<nextPose) return;
+    if (time<nextPose && go!==0) return;
     nextPose=time+(dist>44 ? .1 : .03);
     shadows.mesh.visible=dist<42;
-    if (at===START) starters.detail(dist<39);
+    if (station) starters.detail(dist<39);
+    const smooth=THREE.MathUtils.smoothstep;
+    const motion=reduced ? .36 : 1;
+    const lean=station ? smooth(go,-2.8,-.52)*motion : 0;
+    const cheer=station ? (1-smooth(go,.4,1.3))*motion : 0;
     root.worldToLocal(target.set(focus.x,root.position.y,focus.z));
     for(let n=0;n<rows.length;n++) {
       const row=rows[n];
       row.detail(dist<(n===1 ? 25 : 17));
       for(let i=0;i<row.people.length;i++) {
         const index=i+10*n;
-        const excited=energy*(.82+.18*Math.sin(index+time));
+        const reaction=smooth(go,.016*(index%7),.19+.016*(index%7));
+        const hold=lean*(1-reaction);
+        const excited=energy*(.82+.18*Math.sin(index+time))*(1-.78*hold)*motion;
         const p=row.people[i], pos=p.group.position;
-        encourage(p,index,time,excited);
-        const turn=Math.atan2(pos.x-target.x,pos.z-target.z)-p.group.rotation.y;
+        if (station && index===7) {
+          opposite(time,go);
+          continue;
+        }
+        encourage(p,index,time*motion,excited,hold,cheer*reaction,station);
+        const glance=hold*(index%3 ? .85 : .15);
+        const turn=Math.atan2(pos.x-THREE.MathUtils.lerp(target.x,OFFICIALS[0][0],glance),
+          pos.z-THREE.MathUtils.lerp(target.z,-OFFICIALS[0][1],glance))-p.group.rotation.y;
         const look=Math.atan2(Math.sin(turn),Math.cos(turn));
         p.head.rotation.y+=THREE.MathUtils.clamp(look,-.78,.78);
       }
       row.update?.();
+      if (station && n===0) opposite.attach();
     }
-    support?.(time);
+    support?.(time*motion);
+    props?.(time*motion,station && dist<39);
   };
 }

@@ -1,5 +1,6 @@
 import { screenReflection } from './screen-reflection.js';
 import { forestPost } from './forest-light.js';
+import { outdoorTone } from './outdoor-daylight.js';
 
 // Linear HDR colour and the MSAA depth of the world pass. Only the final
 // fullscreen pass encodes sRGB. The half-resolution pass shares its taps
@@ -19,7 +20,7 @@ struct Controls {
   grove:vec4f,
   toSun:vec4f,
   contactSun:vec4f,
-  night:vec4f,
+  night:vec4f,    // night highlights, outdoor daylight response
 }
 @group(0) @binding(0) var<uniform> u:Controls;
 @group(0) @binding(1) var bilinear:sampler;
@@ -49,6 +50,13 @@ fn viewAt(px:vec2f) -> vec3f {
 }
 fn tangent(a:vec3f,b:vec3f) -> vec3f {
   return select(b,a,abs(a.z)<abs(b.z));
+}
+// A narrow post can fall between all the rotating taps at the foot of
+// its shadow. Keep a fixed inner ring in metres on the receiving plane.
+fn supportAngle(delta:vec3f,n:vec3f) -> f32 {
+  let r2=dot(delta,delta);
+  let angle=max(0.,dot(delta,n)-.004)*inverseSqrt(max(.0001,r2));
+  return angle*(1.-smoothstep(.0064,.0441,r2));
 }
 const DAY_START=.02;
 fn visibility(uv:vec2f) -> f32 {
@@ -90,6 +98,17 @@ fn visibility(uv:vec2f) -> f32 {
     let weight=1.-smoothstep(inner2,reach2,r2);
     cavity+=above*weight*(1.+.18*day*(1.-v));
     dir=mat2x2f(-.73737,.67549,-.67549,-.73737)*dir;
+  }
+  // The reflection uniform uses forward +Z. viewAt reconstructs forward -Z.
+  let viewUp=vec3f(u.up.xy,-u.up.z);
+  let ground=u.night.y*smoothstep(.68,.92,dot(n,viewUp))*(1.-smoothstep(9.,19.,d));
+  if (ground>.005 && textureDimensions(sunDepth).x>=4096u) {
+    let steps=clamp(round(.07/max(vec2f(.001),vec2f(length(tx),length(ty)))),vec2f(1.),vec2f(12.));
+    let right=vec2f(steps.x,0.);
+    let up=vec2f(0.,steps.y);
+    let a=max(supportAngle(viewAt(px+right)-p,n),supportAngle(viewAt(px-right)-p,n));
+    let b=max(supportAngle(viewAt(px+up)-p,n),supportAngle(viewAt(px-up)-p,n));
+    cavity+=ground*(max(a,b)+.35*min(a,b));
   }
   let contact=u.contactSun.w*smoothstep(.08,.38,dot(n,u.contactSun.xyz))*(1.-smoothstep(13.,35.,d));
   var blocked=0.;
@@ -187,22 +206,28 @@ fn woodlandAir(uv:vec2f) -> vec3f {
   return vec4f(glow,visibility(v.uv));
 }
 const LUMA=vec3f(.2126,.7152,.0722);
-fn outputColor(rgb:vec3f,uv:vec2f) -> vec3f {
-  let a=mat3x3f(.59719,.076,.0284,.35458,.90834,.13383,.04823,.01566,.83777);
-  let b=mat3x3f(1.60475,-.10208,-.00327,-.53108,1.10813,-.07276,-.07367,-.00605,1.07602);
-  // A common soft shoulder avoids clipping individual channels of sodium
-  // lamps and beacons before the display transform.
-  let exposed=max(rgb,vec3f(0.))*u.camera.y;
+${outdoorTone}
+fn adaptedTone(exposed:vec3f,a:mat3x3f,b:mat3x3f) -> vec3f {
+  // Keep the existing response in rooms, at night and in bad weather.
   let peak=max(exposed.r,max(exposed.g,exposed.b));
   let shoulder=1.+u.night.x*.27*max(0.,peak-.42);
   let x=a*(exposed/(.6*shoulder));
-  var c=clamp(b*((x*(x+.0245786)-.000090537)/(x*(.983729*x+.432951)+.238081)),vec3f(0.),vec3f(1.));
-  // Match heightfog.js lookGLSL and postfx.js gradeFor.
+  let c=clamp(b*((x*(x+.0245786)-.000090537)/(x*(.983729*x+.432951)+.238081)),vec3f(0.),vec3f(1.));
   var t=1.-c;
   t*=t; t*=t; t*=t*sqrt(t);
   var y=sqrt(c+c*t*.95);
   y+=.27*y*(1.-y)*(2.*y-1.);
-  c=clamp(mix(vec3f(dot(y*y,LUMA)),y*y,1.025),vec3f(0.),vec3f(1.));
+  return clamp(mix(vec3f(dot(y*y,LUMA)),y*y,1.025),vec3f(0.),vec3f(1.));
+}
+fn outputColor(rgb:vec3f,uv:vec2f) -> vec3f {
+  let a=mat3x3f(.59719,.076,.0284,.35458,.90834,.13383,.04823,.01566,.83777);
+  let b=mat3x3f(1.60475,-.10208,-.00327,-.53108,1.10813,-.07276,-.07367,-.00605,1.07602);
+  let exposed=max(rgb,vec3f(0.))*u.camera.y;
+  var c=vec3f(0.);
+  if (u.night.y<1.) { c=adaptedTone(exposed,a,b); }
+  if (u.night.y>0.) {
+    c=mix(c,saturate(b*daylightTone(a*exposed)),u.night.y);
+  }
   let l=dot(c,LUMA);
   c=c*mix(vec3f(1.),u.gain.xyz,smoothstep(0.,.85,l))+u.lift.xyz*(1.-l)*(1.-l);
   c=clamp(mix(vec3f(dot(c,LUMA)),c,u.gain.w),vec3f(0.),vec3f(1.));

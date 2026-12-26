@@ -115,15 +115,15 @@ function sash(batch, e, pane, style, seed, showFlowers) {
     box(s-.018,y-.03,d+.049,.014,.134,.021,zinc,ZINC);
   }
   if (surround) box(s,lintel+.053,.018,W+.176,.106,.08,surround);
-  box(s,sill-.045,.009,W+.194,.085,.397,0xd2cfc3);
-  box(s,sill-.016,.005,W+.203,.023,.421,0xe6e5df,ZINC);
-  box(s,sill-.053,.209,W+.201,.047,.021,0xb6b8b5,ZINC);
+  box(s,sill-.045,.009,W+.194,.085,.397,style.sill ?? 0xd2cfc3);
+  box(s,sill-.016,.005,W+.203,.023,.421,style.sill ? tint(style.sill,1.15) : 0xe6e5df,ZINC);
+  box(s,sill-.053,.209,W+.201,.047,.021,style.sill ? style.metal : 0xb6b8b5,ZINC);
   if (showFlowers) geraniums(batch,e,s,sill+.105,W,seed);
 }
 
 function portal(batch, e, plan, style) {
   const {box,door:{s,w},at} = e;
-  const h = INTERIOR.groundLift + INTERIOR.entryH;
+  const h = INTERIOR.groundLift + INTERIOR.entryH + (plan.entryRise ?? 0);
   const oak = style.oak ?? 0x70462f;
   const metal = style.metal ?? 0x4c5352;
   for (const sign of [-1,1]) {
