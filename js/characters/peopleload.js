@@ -92,6 +92,8 @@ async function loadAvatar(loader, base, m, e, farTex) {
   let tile = null;
   if (farTex && e.tile && m.far) {
     tile = farTex.clone();
+    // The WebGPU draw already stores each tile's UV transform independently.
+    tile.sharedAtlas = farTex;
     tile.repeat.set(e.tile[2] / m.far.w, e.tile[3] / m.far.h);
     tile.offset.set(e.tile[0] / m.far.w, e.tile[1] / m.far.h);
   }
@@ -123,7 +125,25 @@ async function run(base) {
     t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
     res(t);
   }, undefined, () => res(null)));
-  setTextureFetcher(texture);
+  // Keep the shared tile on screen while the browser decodes the close
+  // portrait. A loaded HTML image may still decode during the first draw.
+  setTextureFetcher(async file=>{
+    if (typeof createImageBitmap==='function' && !MOBILE) {
+      try {
+        const response=await fetch(base+file);
+        if (!response.ok) return null;
+        const image=await createImageBitmap(await response.blob(),{premultiplyAlpha:'none'});
+        const t=new THREE.Texture(image);
+        t.flipY=false;
+        t.colorSpace=THREE.SRGBColorSpace;
+        t.anisotropy=4;
+        t.needsUpdate=true;
+        t.addEventListener('dispose',()=>image.close());
+        return t;
+      } catch { /* Older browsers use the existing image loader below. */ }
+    }
+    return texture(file);
+  });
   const farTex = m.far?.file ? await texture(m.far.file) : null;
   const jobs = [];
   for (const a of m.anims ?? []) {

@@ -686,6 +686,56 @@ export function finishJunction(city, o, verge) {
   kerbSpec(o,city);
 }
 
+// A sidewalk turning into a street without one used to end in a single
+// triangular face. Follow the curve as the width and kerb height run out.
+// Keep gaps cut for other roads, tram tracks and the far mouth clear.
+function taperSidewalk(o, pc, w, t, d, city) {
+  const p = pc.p, last = w.length - 1;
+  if (!pc.radius || Boolean(w[0]) === Boolean(w[last])) return;
+  const from = w[0] ? 0 : last, end = last - from, step = from ? -1 : 1;
+  let mid = from;
+  while (mid !== end && w[mid + step]) mid += step;
+  if (Math.abs(end - mid) < 2 || p[8*mid + 5] === p[8*(mid + step) + 5]) return;
+  const first = 8 * (mid + step), next = o._legs[p[first+5]].r;
+  if (p[first+4] || vergeAt(next, p[first+6], p[first+7]).u) return;
+
+  // Ease the whole turn. Leave room inside the radius for the bank
+  // behind the paving, without crossing its centre or a tram track.
+  const length = k => {
+    const i = k*8, j = i - step*8;
+    return Math.hypot(p[i] - p[j], p[i+1] - p[j+1]);
+  };
+  const reach = Math.min(2.6, pc.radius);
+  let start = mid, run = 0;
+  while (start !== from && run + length(start) <= reach) {
+    run += length(start);
+    start -= step;
+  }
+  const width = Math.min(w[start], WALK_W);
+  const back = pc.back = new Array(last + 1);
+  const span = run + reach;
+  run = 0;
+  for (let k = start + step; k !== end; k += step) {
+    const i = k*8, r = o._legs[p[i+5]].r, len = length(k);
+    run += len;
+    const u = Math.max(run / span, (k - start) / (end - start));
+    if (p[i+4] || u >= 1) break;
+    const want = width * (1 - u*u*(3 - 2*u));
+    if (w[k]) w[k] = Math.min(w[k], want);
+    else {
+      if (vergeAt(r, p[i+6], p[i+7]).u || want < .08) break;
+      w[k] = city ? tramKerb(city, r, p[i], p[i+1], p[i+2], p[i+3], want, len*.55) : want;
+      if (!w[k]) break;
+      t[k] = 1;
+    }
+    d[k] = Math.max(d[k], u*u);
+    const bank = Math.min(.95 * Math.sin(Math.PI * u), pc.radius - .55 - w[k] - PAVEMENT_BACK);
+    const runout = PAVEMENT_BACK + Math.max(0, bank);
+    const room = city ? tramKerb(city, r, p[i], p[i+1], p[i+2], p[i+3], w[k]+runout, len*.55) : Infinity;
+    back[k] = Math.max(PAVEMENT_BACK, Math.min(runout, room - w[k]));
+  }
+}
+
 /**
  * Give every outline piece of a junction its kerb: per point, the band width,
  * surface and drop read off the verge of the way that point runs along.
@@ -715,6 +765,7 @@ export function kerbSpec(o,city) {
     // a corner turns on PAVING: a strip of lawn squeezed round a kerb radius is
     // not something anybody builds
     if (any && pc.arc) for (let i = 0; i < m; i++) if (t[i] === 2) t[i] = 1;
+    if (any && pc.arc && o._through) taperSidewalk(o, pc, w, t, d, city);
     pc.w = w; pc.t = t; pc.d = d; pc.any = any ? 1 : 0;
   }
 }
@@ -817,7 +868,9 @@ export function junctionOutline(legs, cx, cz) {
       let da = Math.atan2(tbz, tbx) - a0;
       while (da > Math.PI) da -= 2 * Math.PI;
       while (da < -Math.PI) da += 2 * Math.PI;
-      const steps = Math.max(2, Math.min(10, Math.ceil(Math.abs(da) / 0.22)));
+      // A tight driveway bend also carries the taper down to street level.
+      const drive = A.r.t === 'service' || B.r.t === 'service';
+      const steps = Math.max(2, Math.min(drive ? 16 : 10, Math.ceil(Math.abs(da) / (drive ? .12 : .22))));
       // k = 0 is the tangent point on A, which is already in (as the mouth
       // itself or as the point just pushed)
       for (let k = 1; k <= steps; k++) {
@@ -843,7 +896,7 @@ export function junctionOutline(legs, cx, cz) {
       ring.push([x, z]);
 
     }
-    edge.push({ k: c.kerb, arc: c.kind === 'arc' ? 1 : 0, p: c.kerb ? splitRuns(pts, legs) : pts });
+    edge.push({ k: c.kerb, arc: c.kind === 'arc' ? 1 : 0, radius: c.R, p: c.kerb ? splitRuns(pts, legs) : pts });
   }
   if (!simpleRing(ring)) return null;
   return { ring, edge };
@@ -928,8 +981,8 @@ export function cornerLift(o, x, z, back = false) {
       if (w0 <= 0 && w1 <= 0) continue;
       if (back) {
         if ((pc.t[i] || pc.t[i+1]) !== 1) continue;
-        if (w0 >= .05) w0 += PAVEMENT_BACK;
-        if (w1 >= .05) w1 += PAVEMENT_BACK;
+        if (w0 >= .05) w0 += pc.back?.[i] ?? PAVEMENT_BACK;
+        if (w1 >= .05) w1 += pc.back?.[i+1] ?? PAVEMENT_BACK;
       }
       const ax = p[i * 8], az = p[i * 8 + 1], bx = p[i * 8 + 8], bz = p[i * 8 + 9];
       const ex = bx - ax, ez = bz - az, L2 = ex * ex + ez * ez;
@@ -957,6 +1010,7 @@ export function cornerLift(o, x, z, back = false) {
       const far = Math.abs(den) < 1e-9 ? t
         : one ? 1 - ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / den
           : ((dz - az) * (x - ax) + (ax - dx) * (z - az)) / den;
+      _hit.pc = pc; _hit.i = i;
       _hit.ax = ax; _hit.az = az; _hit.bx = bx; _hit.bz = bz; _hit.t = far < 0 ? 0 : far > 1 ? 1 : far;
       return vergeLift(w, pc.d[i] + (pc.d[i + 1] - pc.d[i]) * t, Math.max(0, out));
     }
@@ -964,7 +1018,39 @@ export function cornerLift(o, x, z, back = false) {
   return -1;
 }
 // the stretch of kerb line cornerLift last answered for: its two ends, and the far end's share of the deck drawn
-const _hit = { ax: 0, az: 0, bx: 0, bz: 0, t: 0 };
+const _hit = { pc: null, i: 0, ax: 0, az: 0, bx: 0, bz: 0, t: 0 };
+
+// The bank between a pavement and the hillside. Sink its toe into
+// the cut ground at a driveway, and close a collapsed tip at deck height.
+export function bankToeY(terrain, ground, x, z, deck, top, w, back, taper, run) {
+  if (taper && w < .05) return top;
+  const soil = back != null && ground ? ground : terrain;
+  const cap = deck - .05 + .55 * (w + run);
+  return Math.min(Math.min(soil.heightAt(x,z), cap) + (back != null ? -.10 : .035), top);
+}
+
+// The two triangles across the descending back of a corner. Their
+// diagonal starts at the end of the walk at A and runs to the toe at B.
+function bankLevel(x, z, ya, yb, terrain, ground) {
+  const { pc, i, ax, az, bx, bz } = _hit;
+  const p = pc.p, j = i*8, wa = pc.w[i], wb = pc.w[i+1];
+  const a = pc.back[i], b = pc.back[i+1], taper = a != null || b != null;
+  const u = a ?? PAVEMENT_BACK, v = b ?? PAVEMENT_BACK;
+  const x0 = ax + wa*p[j+2], z0 = az + wa*p[j+3];
+  const x1 = bx + wb*p[j+10], z1 = bz + wb*p[j+11];
+  const x2 = x1 + (wb < .05 ? 0 : v*p[j+10]), z2 = z1 + (wb < .05 ? 0 : v*p[j+11]);
+  const x3 = x0 + (wa < .05 ? 0 : u*p[j+2]), z3 = z0 + (wa < .05 ? 0 : u*p[j+3]);
+  const y0 = ya + vergeLift(wa, pc.d[i], wa), y1 = yb + vergeLift(wb, pc.d[i+1], wb);
+  const y2 = bankToeY(terrain, ground, x2, z2, yb, y1, wb, b, taper, v);
+  const y3 = bankToeY(terrain, ground, x3, z3, ya, y0, wa, a, taper, u);
+  const one = inTri(x,z,x0,z0,x1,z1,x2,z2);
+  const dx = (one ? x1 : x3) - x0, dz = (one ? z1 : z3) - z0;
+  const ex = x2 - x0, ez = z2 - z0, den = dx*ez - dz*ex;
+  if (Math.abs(den) < 1e-9) return NaN;
+  const f = ((x-x0)*ez - (z-z0)*ex) / den;
+  const g = ((z-z0)*dx - (x-x0)*dz) / den;
+  return y0 + f*((one ? y1 : y3) - y0) + g*(y2-y0);
+}
 
 /**
  * The height of the kerb band round a junction at (x, z) AS IT IS DRAWN, over
@@ -979,7 +1065,7 @@ const _hit = { ax: 0, az: 0, bx: 0, bz: 0, t: 0 };
  * said up to 3 m more than the paving drawn (the corner of K Drahani and Pod
  * Zámečkem: band drawn at 251, answered 254.3).
  */
-export function cornerLevel(o, x, z, terrain, deckOf) {
+export function cornerLevel(o, x, z, terrain, deckOf, ground = terrain) {
   let up = cornerLift(o, x, z);
   // kerbRun carries the back of a pavement level into a rising hillside.
   // On the downhill side its strip slopes away to the ground instead.
@@ -987,6 +1073,11 @@ export function cornerLevel(o, x, z, terrain, deckOf) {
   if (back) up = cornerLift(o, x, z, true);
   if (up < 0) return NaN;
   const ya = deckOf(o, _hit.ax, _hit.az, terrain), yb = deckOf(o, _hit.bx, _hit.bz, terrain);
+  if (back && _hit.pc.back) {
+    // At its outer edge the bank runs a little way under the ground.
+    const y = bankLevel(x, z, ya + LAYER_Y.road, yb + LAYER_Y.road, terrain, ground);
+    return Math.max(y, ground.heightAt(x,z)) - LAYER_Y.road;
+  }
   const level = ya + (yb - ya) * _hit.t + up;
   return back && terrain.heightAt(x,z) < level + LAYER_Y.road ? NaN : level;
 }

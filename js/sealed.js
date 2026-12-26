@@ -27,6 +27,7 @@
 //
 // The caller enforces the second one; see grassmask.js.
 
+import { stampPolygon } from './polygon-grid.js';
 import { inSquare } from './town-squares.js';
 import { streetWall } from './prague-pavement.js';
 import { inPrague } from './praguezone.js';
@@ -239,36 +240,7 @@ export function sealedGrid(cell, cx, cz, terrain = null, city, drawGreen = null)
 
 /** Even-odd scanline, clearing the ring's interior back to unsealed. */
 function clearPolygon(g, x0, z0, outer, holes) {
-  let za = Infinity, zb = -Infinity;
-  for (const [, z] of outer) { if (z < za) za = z; if (z > zb) zb = z; }
-  let j0 = Math.floor((za - z0) / SEAL_RES) + PAD;
-  let j1 = Math.ceil((zb - z0) / SEAL_RES) + PAD;
-  if (j0 < 0) j0 = 0;
-  if (j1 > W - 1) j1 = W - 1;
-  const xs = [];
-  for (let j = j0; j <= j1; j++) {
-    const zc = z0 + (j - PAD + 0.5) * SEAL_RES;
-    xs.length = 0;
-    crossings(outer, zc, xs);
-    for (const h of holes ?? []) if (h.length >= 3) crossings(h, zc, xs);
-    if (xs.length < 2) continue;
-    xs.sort((a, b) => a - b);
-    for (let k = 0; k + 1 < xs.length; k += 2) {
-      let i0 = Math.ceil((xs[k] - x0) / SEAL_RES - 0.5) + PAD;
-      let i1 = Math.floor((xs[k + 1] - x0) / SEAL_RES - 0.5) + PAD;
-      if (i0 < 0) i0 = 0;
-      if (i1 > W - 1) i1 = W - 1;
-      for (let i = i0; i <= i1; i++) g[j * W + i] = 0;
-    }
-  }
-}
-
-function crossings(ring, zc, out) {
-  for (let k = 0; k < ring.length; k++) {
-    const [ax, az] = ring[k], [bx, bz] = ring[(k + 1) % ring.length];
-    if ((az <= zc && bz > zc) || (bz <= zc && az > zc))
-      out.push(ax + ((zc - az) / (bz - az)) * (bx - ax));
-  }
+  stampPolygon(g,W,SEAL_RES,x0,z0,outer,holes,0,PAD);
 }
 
 /**

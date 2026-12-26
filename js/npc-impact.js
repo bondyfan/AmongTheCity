@@ -37,7 +37,51 @@ export function startFall(p,blow,world,floor) {
   const yaw=c.group.rotation.y;
   const velocity=p.rideVelocity ?? {x:-Math.sin(yaw)*v,z:-Math.cos(yaw)*v,y:p.hang ? -1 : 0};
   p.rideVelocity=null;
+  if (blow.bonnet !== undefined) return streetFall(c,blow,world,floor,velocity);
   return c.beginFall(blow,world,floor,velocity);
+}
+
+// Only a frontal strike can carry the torso over a bonnet. The solver
+// recognises an object as a vehicle impulse and dimensions as a supporting
+// surface. Keep the actual vehicle on the event for attribution.
+function streetFall(c,blow,world,floor,velocity) {
+  const car=blow.by;
+  const panel={len:0,wid:0};
+  const impulse={...blow,by:panel};
+  // The roof is much steeper than a bonnet. At low speed the torso
+  // rolls off the front panel before it could ride onto the roof.
+  function placePanel() {
+    const length=Math.min(car.len,1.65+Math.max(0,blow.impact-6)*.28);
+    const forward=(car.len-length)*.5;
+    panel.heading=car.heading;
+    panel.x=car.x-Math.sin(car.heading)*forward;
+    panel.z=car.z-Math.cos(car.heading)*forward;
+    panel.y=(car.y ?? floor)-Math.max(0,9-blow.impact)*.035;
+    panel.len=length;
+    panel.wid=car.wid*.94;
+  }
+  if (blow.bonnet) placePanel();
+  const surface=world?.footing;
+
+  // Fall's room-floor guard rejects heights over 42 cm above the impact.
+  // Keep the joint patch inside that band and carry the rest of a long
+  // slope at the pelvis. Never follow a jump onto a different road deck.
+  const {x:x0,z:z0}=c.group.position;
+  function height(x,z) {
+    const h=surface?.heightAt(x,z) ?? world?.heightAt?.(x,z,floor+.32);
+    return Math.abs(h-floor) <= .45+.20*Math.hypot(x-x0,z-z0) ? h : floor;
+  }
+  const local=h=>Math.max(floor-.4,Math.min(floor+.4,h));
+  const footing={heightAt:(x,z)=>local(height(x,z))};
+  const step=c.beginFall(impulse,{footing,interiors:world?.interiors,stores:world?.stores},floor,velocity);
+  if (!step) return;
+  return dt=>{
+    if (blow.bonnet) placePanel();
+    const done=step(dt);
+    const pos=c.group.position, h=height(pos.x,pos.z);
+    pos.y+=h-local(h);
+    return done;
+  };
 }
 
 export function carBlow(car) {

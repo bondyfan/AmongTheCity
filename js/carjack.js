@@ -29,13 +29,13 @@ import { startFall, carBlow } from './npc-impact.js';
 import { makeCitizen } from './citizen.js';
 import { stockDriverOf, takeFallenDriver, takeInjuredDriver } from './cardoor.js';
 import { whoIs } from './characters/seated.js';
+import { driverArch } from './driver-voice.js';
 import { PLAYER_SCALE, CHUNK, WALK, INTERIOR } from './config.js';
 import { launchBody, stepBody, feetFor } from './ejection.js';
 import { SIT_DROP, seatX } from './seating.js';
 import { getUpPose, snapshot } from './bodymoves.js';
 import { chunkKey } from './geo.js';
 
-const DRIVERS = ['m30', 'f30', 'm60', 'f60', 'm30', 'f30'];
 const MAX = 3;
 const RUN_V = 4.8;              // m/s away from you
 const GONE_R = 55, GONE_T = 16; // m, s: out of the story
@@ -55,7 +55,7 @@ const _o = { interior: true, yLo: 0, yHi: 0, aboveY: 0 };
 // main.js before traffic.steal() drops car.ai, makes it a pure function of
 // which car it was; a car with no schedule gets a stranger.
 export function driverPid(car) {
-  const k = car?._driverPid ?? car?.ai?.seed;
+  const k = car?._driverPid ?? car?.ai?.seed ?? car?.driver?.pid;
   return Number.isInteger(k) ? k : (Math.random() * 0x7fffffff) | 0;
 }
 
@@ -66,7 +66,7 @@ export class Carjack {
     this.world = opts.world ?? null;
     // anybody who drives: not the ninety-year-old on a stick
     // whoever the glass showed at the wheel is who comes out of the door (js/carcrew.js)
-    this.makeBody = opts.makeBody ?? ((car) => makeCitizen({ archetype: DRIVERS[(Math.random() * DRIVERS.length) | 0],
+    this.makeBody = opts.makeBody ?? ((car, pid) => makeCitizen({ archetype: driverArch(car, pid),
       avatar: whoIs(stockDriverOf(car))?.body }));
     this.out = [];
     this.onRunOver = null;        // (r, killed): the player's car hit a thrown-out driver
@@ -79,7 +79,8 @@ export class Carjack {
   throwOut(car, side, seat) {
     if (car.driver?.dead) return;
     while (this.out.length >= MAX) this._drop(0);
-    const body = car._victim ?? takeInjuredDriver(car) ?? this.makeBody(car);
+    const pid = driverPid(car);
+    const body = car._victim ?? takeInjuredDriver(car) ?? this.makeBody(car, pid);
     car._victim = null;
     body.group.scale.setScalar(PLAYER_SCALE);
     body.group.rotation.set(0, 0, 0);
@@ -96,7 +97,7 @@ export class Carjack {
     body.group.rotation.order = 'YXZ';
     body.ragdollPose();
     const r = { body, st, t: 0, phase: 'thrown', x: st.x, z: st.z, y: st.gy, heading: st.yaw, walkT: 0, lay: null,
-      hp: car.driver?.hp ?? HP, dead: false, state: 'rag', mesh: body.group, pid: driverPid(car), arch: body.arch?.key ?? 'm30' };
+      hp: car.driver?.hp ?? HP, dead: false, state: 'rag', mesh: body.group, pid, arch: driverArch(car, pid, body) };
     car.driver = null;
     this.out.push(r);
     this._place(r);
@@ -110,7 +111,8 @@ export class Carjack {
    */
   seat(car, seat) {
     if (car.driver?.dead || car._victim || !car.mesh) return;
-    const body = takeInjuredDriver(car) ?? this.makeBody(car);
+    car._driverPid = driverPid(car);
+    const body = takeInjuredDriver(car) ?? this.makeBody(car, car._driverPid);
     body.group.scale.setScalar(PLAYER_SCALE);
     (car.mesh.userData?.body ?? car.mesh).add(body.group);
     body.group.position.set(seatX(seat.x), seat.y - SIT_DROP, seat.z);

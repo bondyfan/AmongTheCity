@@ -103,6 +103,15 @@ export class GameDisplay {
     this.resetMeter();
   }
 
+  setApi(api, adapter) {
+    if (this.api === api && this.adapter === adapter) return;
+    this.api = api;
+    this.adapter = adapter;
+    this.resetMeter();
+    this.auto?.restart();
+    this.hide();
+  }
+
   resetMeter() {
     this.last = this.paintAt = this.index = this.count = this.total = 0;
     this.fps = this.frameMs = 0;
@@ -146,7 +155,7 @@ export class GameDisplay {
     if (!show || !el) return this.hide();
     if (this.count < 2 || stamp < this.paintAt) return;
     this.paintAt = stamp + 250;
-    this.gpu ??= gpuLabel(this.renderer.getContext());
+    if (!this.adapter) this.gpu ??= gpuLabel(this.renderer.getContext());
     const canvas = this.renderer.domElement;
     const auto = this.auto ? ' · auto ' + Math.round(100 * this.auto.ratio) + ' %' : '';
     const cls = this.fps >= 50 ? '' : this.fps >= 30 ? 'mid' : 'low';
@@ -156,8 +165,9 @@ export class GameDisplay {
       low = '  ·  1% low ' + Math.round(1000 / times[Math.ceil(this.count * .99) - 1]);
     }
     el.innerHTML = '<b class="' + cls + '">' + this.fps + '</b> FPS  ·  '
-      + this.frameMs.toFixed(1) + ' ms' + low + '<br>' + canvas.width + '×' + canvas.height + auto + '  ·  ';
-    el.append(this.gpu);
+      + this.frameMs.toFixed(1) + ' ms' + low + '<br>' + (this.api === 'webgpu' ? 'WebGPU' : 'WebGL')
+      + '  ·  ' + canvas.width + '×' + canvas.height + auto + '  ·  ';
+    el.append(this.adapter || this.gpu);
     if (!this.shown) el.classList.remove('hidden');
     this.shown = true;
   }

@@ -1,0 +1,92 @@
+// The original canvas keeps pointer lock and input listeners. Only the active
+// world renderer presents a frame. Separate scenes own their WebGL cameras.
+const loadRenderer = async fail => (await import('./webgpu/renderer.js')).openRenderer(fail);
+const compare = 'Pro porovnání nastav pevné rozlišení a zapni FPS.';
+const unavailable = 'WebGPU tady není dostupné. Zkus aktuální prohlížeč s hardwarovou akcelerací na HTTPS nebo localhostu.';
+
+export class GraphicsApi {
+  constructor(display, toast, load = loadRenderer, supported = !!globalThis.navigator?.gpu) {
+    this.display = display;
+    this.toast = toast;
+    this.load = load;
+    this.supported = supported;
+    this.inWorld = false;
+    this.active = 'webgl';
+    this.generation = 0;
+  }
+
+  select(api) {
+    const generation = ++this.generation;
+    this.release();
+    if (!this.supported) {
+      this.onStatus(unavailable, api === 'webgpu');
+      return;
+    }
+    if (api !== 'webgpu') {
+      this.onStatus('WebGL · F8 přepíná grafiku během hry. ' + compare);
+      return;
+    }
+    this.onStatus('Připravuji WebGPU. Hra zatím používá WebGL.');
+    const fail = err => {
+      if (generation !== this.generation) return;
+      ++this.generation;
+      console.warn('WebGPU:', err);
+      this.release();
+      const reason = err?.name === 'NotSupportedError' ? unavailable :
+        'WebGPU se nepodařilo spustit nebo bylo přerušeno.';
+      this.onStatus(reason + ' Pokračuje WebGL.', true);
+      this.toast('WebGPU není dostupné. Pokračuje WebGL.');
+    };
+    this.load(fail).then(backend => {
+      if (generation !== this.generation) return backend.dispose();
+      this.backend = backend;
+      this.fail = fail;
+      this.onStatus('WebGPU pro herní svět · F8 zpět na WebGL. Odrazy, voda a některé efekty se liší. ' + compare);
+    }).catch(fail);
+  }
+
+  present(api) {
+    if (this.active === api) return;
+    this.active = api;
+    this.display.setApi(api, api === 'webgpu' ? this.backend.label : null);
+    if (this.inWorld) this.toast(api === 'webgpu' ? 'WebGPU · experimentální' : 'WebGL');
+  }
+
+  schedule(next) {
+    // Called at the start of a tick. The current frame can still be submitted
+    // while we wait for the oldest of two outstanding frames to finish.
+    const queue=this.inWorld && this.backend?.pending;
+    if (queue?.length>=2) {
+      const resume=()=>requestAnimationFrame(next);
+      queue[0].then(resume,resume);
+    } else requestAnimationFrame(next);
+  }
+
+  world(enabled) {
+    this.inWorld = enabled;
+    if (!enabled && this.active === 'webgpu') {
+      this.backend.canvas.remove();
+      this.present('webgl');
+    }
+  }
+
+  render(frame) {
+    if (!this.backend || !this.inWorld) return false;
+    try {
+      const { canvas } = this.backend;
+      this.backend.render(frame);
+      if (!canvas.isConnected) frame.renderer.domElement.after(canvas);
+      this.present('webgpu');
+      return true;
+    } catch (error) {
+      this.fail(error);
+      return false;
+    }
+  }
+
+  release() {
+    this.backend?.dispose();
+    this.backend = null;
+    this.present('webgl');
+  }
+}

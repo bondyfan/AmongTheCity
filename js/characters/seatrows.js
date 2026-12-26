@@ -30,6 +30,9 @@ export const CIVS = 8;            // stock civilian drivers
 
 /** The atlas itself, shared by every car body material (a uniform's { value }). */
 export const seatAtlas = { value: null };
+// Render target draws do not advance Texture.version. Track each row so
+// the second graphics device only transfers portraits that actually changed.
+export const seatImages = { target: null, revisions: new Uint32Array(ROWS) };
 
 const TAU = Math.PI * 2;
 const rows = new Array(ROWS).fill(null);

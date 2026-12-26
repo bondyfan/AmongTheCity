@@ -358,7 +358,7 @@ export class LightPools {
     const driver = k && nightK > .3 ? own : null;
     headlightShadows(world, driver, blockers);
     const left = driver && !(driver.brokenLamps & 1) ? 1 : 0;
-    const right = driver && !(driver.brokenLamps & 2) ? 1 : 0;
+    const right = driver && !driver.singleLamp && !(driver.brokenLamps & 2) ? 1 : 0;
     if (left !== this.drive.getX(0) || right !== this.drive.getY(0)) {
       this.drive.setXY(0, left, right);
       this.drive.needsUpdate = true;
@@ -451,7 +451,7 @@ export class LightPools {
     if (dx * dx + dz * dz > BEAM_RANGE * BEAM_RANGE) return k;
     const fx = -Math.sin(c.heading), fz = -Math.cos(c.heading);
     const terr = world?.terrain;
-    const carY = c.mesh?.position.y ?? terr?.heightAt?.(c.x, c.z) ?? 0;
+    const carY = c.mesh?.position.y ?? (c.singleLamp ? c.y : null) ?? terr?.heightAt?.(c.x, c.z) ?? 0;
     const y = carY + LIFT - 0.03;
     // kept on the car between looks (what the look found, then where the fan
     // is: slope, near end, the two nodes); k staggers the cars over the frames
@@ -476,7 +476,7 @@ export class LightPools {
     // The intact pair shares a single projected fan. Narrow and offset the
     // surviving cone in both the direct pass and the wet-road light map.
     const side = broken === 1 ? 1 : broken === 2 ? -1 : 0;
-    const span = BEAM_WIDE * (side ? .59 : 1);
+    const span = BEAM_WIDE * (c.singleLamp ? .72 : side ? .59 : 1);
     const offset = side*LAMP_OFFSET;
     _m.set(
       _x.x * span, _y.x, _z.x * half, c.x + fx * mid + _x.x * offset,
@@ -588,14 +588,15 @@ export function playerHeadlights(scene) {
     // draws down the battery, without permanently dimming the next frame.
     const level = BEAM_BASE * Math.pow(dayExposure / Math.max(0.1, exposure), 0.8)
       * (car.ignition === 'cranking' ? 0.57 : 1);
+    const offset = car.singleLamp ? 0 : LAMP_OFFSET;
     left.intensity = broken & 1 ? 0 : level;
-    right.intensity = broken & 2 ? 0 : level;
+    right.intensity = car.singleLamp || broken & 2 ? 0 : level;
 
     const sin = Math.sin(car.heading), cos = Math.cos(car.heading);
     const x = car.x - sin * BEAM_NOSE, z = car.z - cos * BEAM_NOSE;
-    const y = (car.mesh?.position.y ?? 0) + 0.75;
-    left.position.set(x - cos * LAMP_OFFSET, y, z + sin * LAMP_OFFSET);
-    right.position.set(x + cos * LAMP_OFFSET, y, z - sin * LAMP_OFFSET);
+    const y = car.lensY ?? (car.mesh?.position.y ?? 0) + 0.75;
+    left.position.set(x - cos * offset, y, z + sin * offset);
+    right.position.set(x + cos * offset, y, z - sin * offset);
     target.position.set(car.x - sin * 26, y - 2.2 + 24 * Math.sin(car._gp ?? 0), car.z - cos * 26);
     COVER.uBeamSource.value.set(y, (target.position.y-y)/(26-BEAM_NOSE), (left.intensity+right.intensity)/Math.PI);
     target.updateMatrixWorld();

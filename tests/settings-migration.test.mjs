@@ -136,3 +136,12 @@ test('custom detail distances restore independently and old saves keep the prope
   assert.equal(migrated.streetDetails, true);
   assert.deepEqual([migrated.treeDetailR, migrated.streetDetailR], [96,385]);
 });
+
+test('WebGPU daylight GI is independent of the named graphics profile',async()=>{
+  const fresh=await loadWith({graphicsApi:'webgpu',preset:'medium'});
+  assert.equal(fresh.globalIllumination,true);
+  const saved=await loadWith({graphicsApi:'webgpu',preset:'high',globalIllumination:false});
+  assert.equal(saved.globalIllumination,false);
+  assert.equal(saved.shadows,true);
+  assert.equal(saved.preset,'high');
+});

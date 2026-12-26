@@ -93,6 +93,16 @@ test('Hradská has continuous driving and walking surfaces on all four slopes', 
     const s = nearestSeg(road,x,z,1,near);
     const pin = road._pins.find(p=>Math.abs(p.s-s)<.01 && !p.node._ovl);
     assert.ok(pin, 'shared grade at '+key);
+    if (x === sites[0][0]) {
+      // The service road and Růmy meet 33 cm off Hradská's centreline.
+      // At both mouths the arc must meet the real, straight kerb.
+      const legs = pin.node._legs.filter(lg=>lg.r===road);
+      assert.equal(legs.length,2);
+      for (const lg of legs) {
+        const p = pointOn(road, lg.s + lg.dir * lg.m);
+        assert.ok(Math.hypot(lg.nx + lg.ux * lg.m - p.x, lg.nz + lg.uz * lg.m - p.z) < .01);
+      }
+    }
     for (const a of pin.node.arms) keys.add(a.r._home);
     const next = pin.node.arms.find(a=>a.r.n==='Václavská')?.r;
     for (const offset of [-3.6,0,3.6]) {
@@ -155,6 +165,29 @@ test('Hradská has continuous driving and walking surfaces on all four slopes', 
     meshes.push(...group.children.filter(o=>o.material===mats.flat || o.material===photo));
   }
   const ray = new Raycaster(new Vector3(),new Vector3(0,-1,0),0,12);
+  // The mapped footway lives in a different chunk. It used to leave a
+  // slab across the rounded mouth and a second level under the walker.
+  for (const [x,z] of [[137195.35,90088.45],[137196.15,90087.95]]) {
+    const y = world.surfaceY(x,z).y;
+    ray.ray.origin.set(x,y+5,z);
+    const hit = ray.intersectObjects(meshes,false)[0];
+    assert.equal(hit.object.geometry.attributes.surf.getX(hit.face.a),SURF.asphalt);
+    assert.ok(Math.abs(hit.point.y-y)<.05 && Math.abs(world.heightAt(x,z)-y)<.03);
+  }
+  // On the other side of the kerb, follow the walk all the way down
+  // its sloping back, including the join to the straight pavement.
+  for (const [x,z] of [[137196.75,90088.25],[137198.25,90088.15],[137199.85,90088.95]]) {
+    const y = world.heightAt(x,z);
+    ray.ray.origin.set(x,y+5,z);
+    const hit = ray.intersectObjects(meshes,false)[0];
+    assert.equal(hit.object.geometry.attributes.surf.getX(hit.face.a),SURF.pavers);
+    assert.ok(Math.abs(hit.point.y-y)<.03 && Math.abs(world.surfaceY(x,z).y-y)<.03);
+  }
+  // A cycleway at K Pasekám and a path south of Zlín also meet a
+  // driveway. Neither strip should provide a hidden second floor.
+  for (const [x,z] of [[136050.699,88724.482],[137709.371,92338.207]]) {
+    assert.ok(Math.abs(world.heightAt(x,z)-world.surfaceY(x,z).y)<.03);
+  }
   for (let k=12;k<=40;k+=.5) {
     const {x,z} = pointOn(track,track._len-k);
     const y = world.surfaceY(x,z).y;

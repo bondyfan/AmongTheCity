@@ -865,7 +865,12 @@ export function surfaceMaterial() {
         if (uDropRate > .01) normal = normalize(normal + mat3(viewMatrix) * vec3(waterSlope.x, 0., waterSlope.y));
         ${WOOD_NORMAL}
   ${SNOW_NORMAL}`);
-    this.userData.shader = shader;
+    // StationPassages clones this material when a new stairwell streams in.
+    // THREE copies enumerable userData via JSON. Keep the live shader
+    // inspectable without serializing all the ground and weather textures.
+    Object.defineProperty(this.userData,'shader',{
+      value:shader,configurable:true,writable:true,enumerable:false,
+    });
   };
   // three keys its program cache on this, and two materials with different
   // injected code must not share one

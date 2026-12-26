@@ -15,6 +15,7 @@ const basis = COVER.uDrivenBeam.value; // centre of bumper xz, unit right vector
 export const HEADLIGHT_U = {
   atcNose: { value: basis },
   atcStops: { value: depths },
+  atcLampOffset: { value: LAMP_OFFSET },
 };
 export const HEADLIGHT_GLSL = /* glsl */`
   uniform vec4 atcNose;
@@ -75,7 +76,8 @@ function segment(x0,z0,x1,z1) {
   if (z0<.05) { x0+=(x1-x0)*(.05-z0)/(z1-z0); z0=.05; }
   if (z1<.05) { x1+=(x0-x1)*(.05-z1)/(z0-z1); z1=.05; }
   for (let slot=0;slot<2;slot++) {
-    const lamp = slot ? LAMP_OFFSET : -LAMP_OFFSET;
+    const spacing = HEADLIGHT_U.atcLampOffset.value;
+    const lamp = slot ? spacing : -spacing;
     const a = BINS*.5*(1+(x0-lamp)/(z0*SLOPE));
     const b = BINS*.5*(1+(x1-lamp)/(z1*SLOPE));
     const first = Math.max(0,Math.floor(Math.min(a,b)));
@@ -121,6 +123,7 @@ function vehicle(c,y) {
 }
 
 export function headlightShadows(world,car,cars) {
+  HEADLIGHT_U.atcLampOffset.value = car?.singleLamp ? 0 : LAMP_OFFSET;
   if (!car || (car.brokenLamps & 3)===3) {
     basis.fill(0);
     return;
@@ -131,9 +134,9 @@ export function headlightShadows(world,car,cars) {
   basis[2] = co; basis[3] = -si;
   const y = car.mesh?.position.y ?? car.y ?? 0;
   const cx = basis[0]-si*31, cz = basis[1]-co*31;
-  beamY = y+.75;
+  beamY = car.lensY ?? y+.75;
   lightBlockers(world,cx,cz,43,wallProfile);
-  const n = world.trunksNear?.(cx,cz,43,y+.75,trunks) ?? 0;
+  const n = world.trunksNear?.(cx,cz,43,beamY,trunks) ?? 0;
   for (let i=0;i<3*n;i+=3) {
     const x = right(trunks[i],trunks[i+1]), z = ahead(trunks[i],trunks[i+1]), r = trunks[i+2];
     segment(x-r,z,x+r,z);

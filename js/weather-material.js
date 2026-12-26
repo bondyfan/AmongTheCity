@@ -12,7 +12,7 @@ export const WEATHER = {
 // R and G keep the original banks and grit. BA carry the downhill vector
 // of the same field, so the mips also filter the relief seen at grazing angles.
 let relief;
-function bankTexture() {
+export function bankTexture() {
   if (!relief) {
     const n = 256, data = new Uint8Array(n * n * 4);
     let seed = 41;

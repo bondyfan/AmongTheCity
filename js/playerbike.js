@@ -267,8 +267,8 @@ export class PlayerBikes {
     for (const b of this.shown) {
       if (b.id !== this.active?.id && !this.room.taken.has(b.id)) put(b);
     }
+    mx.end(f);
     f.end();
-    mx.end();
     this.roost.step(dt, this.motorized ? this.active : null);
   }
 }

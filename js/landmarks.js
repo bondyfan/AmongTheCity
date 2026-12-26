@@ -29,6 +29,8 @@ import { buildZamekBrana, zamekBranaSolids } from './landmarks-zamekbrana.js';
 import { buildValy, isValyBarrier } from './landmarks-valy.js';
 import { buildKolin, kolinSolids } from './landmarks-kolin.js';
 import { buildNadrazi, nadraziSolids } from './landmarks-nadrazi.js';
+import { pernerSquare, busIsland } from './pardubice-forecourt.js';
+import { stopShelters } from './pardubice-shelters.js';
 import { buildRadnice, radniceSolids } from './landmarks-radnice.js';
 import { buildBartolomej, buildZvestovani, buildJan, buildZvonice } from './landmarks-kostely.js';
 import { buildMlyny, buildSilo, buildMost, mlynySolids } from './landmarks-mlyny.js';
@@ -76,7 +78,8 @@ export const LANDMARKS = [
   // the gatehouse in the east rampart: unnamed, the only 80 m2 footprint the road from Příhrádek runs into
   { id: 'zamek-brana', at: [1532.0, -1041.3], area: 81, r: 4, top: 7, build: buildZamekBrana, solids: zamekBranaSolids },
   // no name in OSM: the only 7 400 m2 footprint on the forecourt
-  { id: 'nadrazi', at: [6.8, -74.2], area: 7444, r: 20, top: 7.3, build: buildNadrazi, solids: nadraziSolids },
+  { id: 'nadrazi', at: [6.8, -74.2], area: 7444, r: 20, top: 7.3, reach: 8, build: buildNadrazi, solids: nadraziSolids, grounds: pernerSquare },
+  { id: 'nadrazi-striska', at: [42.56,-90.45], ownerAt: [-14.4,-93], area: 149, r: 1.5, tol: .07, kind: 'roof', lifted: true, hide: true },
   { id: 'radnice', name: 'Magistrát města Pardubic', at: [1621.8, -800.6], area: 1882, r: 12, top: 15.2, build: buildRadnice, solids: radniceSolids },
   { id: 'bartolomej', name: 'Svatý Bartoloměj', at: [1521.7, -790.5], area: 702, top: 14.5, build: buildBartolomej },
   { id: 'zvonice', at: [1541.7, -751.8], area: 100, r: 5, top: 20, build: buildZvonice },
@@ -139,7 +142,7 @@ export function indexModels(entries) {
   }
   return { byId, find };
 }
-const { byId: BY_ID, find: modelAt } = indexModels([...LANDMARKS, ...PORT_MODELS, ...LIEGE_MODELS, ...BRNO_CENTRE]);
+const { byId: BY_ID, find: modelAt } = indexModels([...LANDMARKS, busIsland, ...stopShelters, ...PORT_MODELS, ...LIEGE_MODELS, ...BRNO_CENTRE]);
 indexPaving(BY_ID.values(), landmarkOf);
 // a chain store is a landmark made by a generator instead of by hand
 // (js/stores/): recognised by its name and its shape, wherever in the world it is

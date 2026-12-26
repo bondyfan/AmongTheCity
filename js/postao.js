@@ -43,12 +43,36 @@ export const AO_FRAG = /* glsl */`
   uniform vec2 uRes;          // this (half-res) target's size in px
   uniform float uRadius;
   uniform float uBias;
+  uniform vec4 uContactSun;
+  uniform vec4 uTownOrigin;
+  uniform sampler2D uTownField;
   uniform vec3 uKernel[8];
   varying vec2 vUv;
 
   vec3 viewPos(vec2 uv, float d) {
     vec4 v = uInvProj * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
     return v.xyz / v.w;
+  }
+  // Estimate the sky lost behind the neighbouring roofs. Each direction
+  // contributes at most once even when both taps fall inside one building.
+  float roof(vec3 p, vec2 dir, float reach) {
+    vec2 uv=.5+(p.xz+dir*reach)*uTownOrigin.w;
+    vec2 h=texture2D(uTownField,uv).gb*127.5-32.;
+    return step(h.y+1.,h.x)*smoothstep(.0,1.25,(h.x-p.y)/reach);
+  }
+  float enclosure(vec3 eyePos, vec3 N) {
+    vec3 p=(uCamWorld*vec4(eyePos,1.)).xyz-uTownOrigin.xyz;
+    float reach=1.-smoothstep(.31,.43,max(abs(p.x),abs(p.z))*uTownOrigin.w);
+    if (reach<=0.) return 0.;
+    vec2 n=(mat3(uCamWorld)*N).xz;
+    vec2 dir=vec2(.924,.383);
+    float shade=0.;
+    for (int i=0;i<4;i++) {
+      float weight=clamp(1.+1.45*dot(n,dir),0.,2.);
+      shade+=weight*max(roof(p,dir,3.8),.8*roof(p,dir,12.));
+      dir=vec2(-dir.y,dir.x);
+    }
+    return .25*shade*reach;
   }
   // 4 x 4 Bayer order: neighbours get angles far apart, and every 4 x 4 block
   // holds all sixteen
@@ -106,6 +130,26 @@ export const AO_FRAG = /* glsl */`
     float up = (uCamWorld * vec4(N,0.)).y;
     float cavity = occ * .125 * (1. + .28*(1.-smoothstep(-.4,.46,up)));
     float ao = 1. - cavity/(1. + .53*cavity);
+    if (uContactSun.w>.001 && uTownOrigin.w>0. && P.z > -78.) {
+      float skyLoss=enclosure(P,N)*(1.-smoothstep(54.,78.,-P.z));
+      ao*=1.-skyLoss*uContactSun.w*(.57-.36*max(0.,dot(N,uContactSun.xyz)));
+    }
+    float direct = uContactSun.w * smoothstep(.08,.38,dot(N,uContactSun.xyz))
+      * (1.-smoothstep(13.,35.,-P.z));
+    if (direct > .005) {
+      float blocked = 0.;
+      for (int i=1;i<=5;i++) {
+        float s = float(i);
+        vec3 ray = P + N*(.009-.001*P.z) + uContactSun.xyz*(s*(.026+.014*s));
+        vec4 clip = uProj*vec4(ray,1.);
+        vec2 st = clip.xy/clip.w*.5+.5;
+        if (clip.w<=0. || any(lessThan(st,vec2(0.))) || any(greaterThan(st,vec2(1.)))) break;
+        float stepZ = viewPos(st,texture2D(tDepth,st).x).z-ray.z;
+        float hit = smoothstep(.008,.028,stepZ)*(1.-smoothstep(.085,.29,stepZ));
+        blocked = max(blocked,hit*(1.-.085*s));
+      }
+      ao *= 1.-.57*direct*blocked;
+    }
     gl_FragColor = vec4(ao, -P.z, 0., 1.);
   }`;
 

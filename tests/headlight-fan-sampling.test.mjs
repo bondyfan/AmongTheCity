@@ -40,6 +40,7 @@ test('moving the eye by a texel keeps both beam grids locked to the road', () =>
     assert.match(m.beamMat.fragmentShader, /atcVisible\(x-r,z,slot\)\+atcVisible\(x\+r,z,slot\)/);
     assert.doesNotMatch(SHAPES_GLSL, /abs\(p\.x\)\s*-/);
     assert.equal(u.atcStops, pools.beamMat.uniforms.atcStops);
+    assert.equal(u.atcLampOffset, pools.beamMat.uniforms.atcLampOffset);
     m.dispose();
   }
 });
@@ -55,7 +56,8 @@ test('snow response follows twilight on the same road material without replacing
     assert.equal(sh.uniforms.uSnowNight.value, 1 - daylight);
   }
   const src = sh.fragmentShader;
-  assert.match(src, /float scatter = snowK;\s*if \(materialId == 6\. && stoneK < \.01\)/);
+  // Ploughed lanes scatter less light than the snow on a dirt track.
+  assert.match(src, /float scatter = snowK;\s*if \(materialId == 6\. && stoneK < \.01 && !onTrack\)/);
   assert.match(src, /mix\(diffuseColor\.rgb, powder, scatter\)/);
   assert.match(src, /snowSlope \*= snowK/);
   assert.match(src, /roughnessFactor = mix\(roughnessFactor, \.91, snowK\)/);

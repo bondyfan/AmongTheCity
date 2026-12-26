@@ -126,7 +126,7 @@ export function lens({vertices,side,texCoords}, car) {
   const rows=()=>({value:Array.from({length:4},()=>new THREE.Vector4(0,0,0,0))});
   const u={...COVER,...U, eye:{value:new THREE.Vector3()}, back:{value:new THREE.Vector3()},
     nearCar:rows(), carTint:rows(), rear:{value:null}, live:{value:false}, storm:{value:0}, snow:{value:0}};
-  const m=new THREE.ShaderMaterial({uniforms:u,fragmentShader:frag,vertexShader:`
+  const m=new THREE.ShaderMaterial({name:'Driver lens',uniforms:u,fragmentShader:frag,vertexShader:`
     varying vec2 vUV;
     void main(){vUV=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}
   `});

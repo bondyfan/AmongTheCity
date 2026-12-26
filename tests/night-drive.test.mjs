@@ -11,6 +11,8 @@ const { HEADLIGHT_U, headlightShadows } = await import('../js/headlight-shadow.j
 const { attachCabin, detachCabin } = await import('../js/vehicles.js');
 const { COVER } = await import('../js/street-cover.js');
 const { makeArms } = await import('../js/first-person/arms.js');
+const { MotoFleet } = await import('../js/motocross/model.js');
+const { motoBeam } = await import('../js/motocross/lamps.js');
 const camera = { position: new T.Vector3(0,1.3,0), fov:67 };
 const sky = { nightK:1, hemi:new T.HemisphereLight(), sun:new T.DirectionalLight(), lightDir:new T.Vector3(0,1,0) };
 const car = () => ({kind:'octavia',x:0,z:0,heading:0,mesh:new T.Group()});
@@ -30,6 +32,42 @@ function patch(mat) {
   mat.onBeforeCompile(sh);
   return sh;
 }
+
+test('one motorcycle light follows the fork, meets the road and releases both slots to a car', () => {
+  const {world,lp,driver}=street();
+  const scene=new T.Scene(), fleet=new MotoFleet(scene), update=playerHeadlights(scene);
+  const spots=scene.children.filter(o=>o.isSpotLight);
+  const b={x:1,y:.14,z:-2,heading:.43,scale:.9,pitch:.16,slope:.12,roll:-.21,
+    spin:0,steer:.32,lit:true,floor:0};
+  fleet.begin(); fleet.put(b); fleet.end();
+  const lamp=motoBeam(b), lens=fleet.slots[0].head.getWorldPosition(new T.Vector3());
+  assert.ok(update(lamp,1,2.5,.86));
+  assert.equal(spots.length,2);
+  assert.ok(spots[0].position.distanceTo(lens)<1e-6);
+  assert.ok(spots[0].intensity>0 && !spots[1].intensity);
+  assert.ok(Math.abs(lamp.heading-.11)<1e-6);
+  lp.update(.016,camera,world,sky,720,null,lamp,true,null);
+  assert.equal(lp.beams.count,1);
+  assert.equal(lp.drive.getX(0),1);
+  assert.equal(lp.drive.getY(0),0);
+  assert.equal(HEADLIGHT_U.atcLampOffset.value,0);
+  const [x,z]=HEADLIGHT_U.atcNose.value;
+  assert.ok(Math.hypot(x-lens.x,z-lens.z)<1e-5);
+  const m=new T.Matrix4();
+  lp.beams.getMatrixAt(0,m);
+  const start=new T.Vector3(0,0,1).applyMatrix4(m);
+  // The lifted strip has a .004 grade even on flat ground. Its horizontal
+  // projection starts a fraction of a millimetre ahead of the lens.
+  assert.ok(Math.hypot(start.x-x,start.z-z)<.001);
+  b.lit=false;
+  assert.equal(motoBeam(b),null);
+  assert.equal(update(null,1,2.5,.86),false);
+  assert.equal(update(driver,1,2.5,.86),true);
+  lp.update(.016,camera,world,sky,720,null,driver);
+  assert.ok(spots.every(o=>o.intensity>0));
+  assert.equal(lp.drive.getY(0),1);
+  assert.equal(HEADLIGHT_U.atcLampOffset.value,.62);
+});
 
 test('each lamp has its own moving shadow, shared with the two existing spotlight slots', () => {
   const {world,driver} = street();

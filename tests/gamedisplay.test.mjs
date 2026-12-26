@@ -49,6 +49,27 @@ test('rate uses elapsed rAF time, discards hidden samples, and reports the 99th 
   assert.equal(s.queries, 1);
 });
 
+test('switching renderers resets measurements and shows the active API and its adapter', () => {
+  const s = setup(1);
+  s.run(20, 125, true);
+  assert.match(s.meter.innerHTML, /WebGL/);
+  assert.equal(s.display.fps, 50);
+  s.display.setApi('webgpu', 'test adapter');
+  assert.equal(s.hidden, true);
+  assert.equal(s.display.fps, 0);
+  s.run(40, 10, true);
+  assert.equal(s.display.fps, 25);
+  assert.match(s.meter.innerHTML, /WebGPU/);
+  assert.doesNotMatch(s.meter.innerHTML, /1% low/);
+  assert.equal(s.meter.name, 'test adapter');
+  s.display.setApi('webgl', null);
+  s.run(20, 10, true);
+  assert.match(s.meter.innerHTML, /WebGL/);
+  assert.equal(s.meter.name, 'GPU nezjištěna');
+  assert.equal(s.display.fps, 50);
+  assert.deepEqual(s.sizes, [1]);
+});
+
 test('fixed profiles survive pressure, prefer the current display DPR only on native', () => {
   for (const [mode, ratio] of [[.75, .75], [1, 1], [2, 1.5]]) {
     const s = setup(mode);

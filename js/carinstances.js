@@ -90,8 +90,8 @@ export function hookScene(scene) {
   if (!scene?.isScene || _pools.has(scene)) return;
   _pools.set(scene, new Map());
   const prev = scene.onBeforeRender;
-  scene.onBeforeRender = function (renderer, sc, camera, target) {
-    fill(scene, camera);
+  scene.onBeforeRender = function (renderer, sc, camera, target, reflections) {
+    fill(scene, camera, reflections);
     if (prev) prev.call(this, renderer, sc, camera, target);
   };
 }
@@ -154,7 +154,7 @@ function shown(node, scene) {
   return false;
 }
 
-function fill(scene, camera) {
+function fill(scene, camera, reflections) {
   const pools = _pools.get(scene);
   for (const p of pools.values()) p.n = 0;
   if (_enabled && _members.size) {
@@ -169,7 +169,9 @@ function fill(scene, camera) {
       const e = m.node.matrixWorld.elements;
       _sph.center.set(e[12], e[13], e[14]);
       _sph.radius = m.radius + shadowPad;
-      if (!_frustum.intersectsSphere(_sph)) continue;
+      // The body, wheels and trim belong to separate pools. Include each
+      // part in the same frame when a window sees it behind the main eye.
+      if (!_frustum.intersectsSphere(_sph) && !reflections?.sphereMask?.(_sph)) continue;
       _live.push(m);
       _want.set(m.spec.key, (_want.get(m.spec.key) ?? 0) + 1);
     }

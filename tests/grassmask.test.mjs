@@ -24,6 +24,40 @@ function cityOf(cell) {
   return { chunkIndex: new Map([['0,0', full]]) };
 }
 
+test('a budgeted mask publishes atomically, restarts on a tile change and cancels on teleport', t=>{
+  const city=cityOf({green:[{o:[[0,0],[90,0],[90,90],[0,90]],t:'grass'}]});
+  const m=new GrassMask(city);
+  let time=0;
+  t.mock.method(performance,'now',()=>++time);
+  m.request('0,0');
+  assert.equal(m.step(2),0);
+  assert.equal(m.heightAt(20,20),-1);
+  assert.deepEqual(m.queue,['0,0']);
+  const first=m._pending;
+  m.clearTile(0,0,120);
+  assert.equal(m.step(2),0);
+  assert.notEqual(m._pending,first);
+  m.resetQueue();
+  assert.equal(m.step(Infinity),0);
+  assert.equal(m.masks.size,0);
+  m.request('0,0');
+  assert.equal(m.step(Infinity),1);
+  const sync=new GrassMask(city);
+  sync._build('0,0');
+  assert.deepEqual(m.masks.get('0,0'),sync.masks.get('0,0'));
+});
+
+test('row buckets respect cell centres, holes and edges outside the chunk',()=>{
+  const image=new Uint8Array(CHUNK*CHUNK);
+  const outer=[[-100,.5],[130,.5],[130,119.5],[-100,119.5]];
+  const inner=[[10.5,2.5],[21.5,2.5],[21.5,8.5],[10.5,8.5]];
+  _test.fillPolygon(image,0,0,outer,[inner],7);
+  for(let z=0;z<CHUNK;z++)for(let x=0;x<CHUNK;x++){
+    const hole=x>10 && x<21 && z>=2 && z<8;
+    assert.equal(image[z*CHUNK+x],z===119 || hole ? 0 : 7);
+  }
+});
+
 test('ground nobody mapped is a field, because that is what it renders as', () => {
   const m = new GrassMask(cityOf({}));
   assert.equal(m.heightAt(60, 60), -1, 'an unbuilt chunk must answer "unknown", not "bare"');

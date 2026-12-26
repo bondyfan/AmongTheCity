@@ -43,6 +43,7 @@ let cabinLp = null, cabinShelf = null, dry = null, cabinK = -1;
 let exterior = null, streetGain = null, room = null;
 const buffers = new Map();   // name → AudioBuffer, or null = known missing
 const loading = new Map();   // name → in-flight fetch+decode Promise
+const warmOnUnlock = new Set();
 
 export function initAudio() {
   if (!ctx) {
@@ -67,6 +68,8 @@ export function initAudio() {
     dry = ctx.createGain();
     dry.gain.value = volume;
     dry.connect(ctx.destination);
+    for (const name of warmOnUnlock) loadBuffer(name);
+    warmOnUnlock.clear();
   }
   // we are called FROM user gestures, so resume() is legal here (and a no-op
   // once running) — this is the whole trick that satisfies autoplay policy
@@ -1789,8 +1792,9 @@ function rubble(t, v) {
 
 // Timing-critical cues never queue a late shot (or a whole burst) behind a
 // fetch. Warm the shared cache on draw, use the fallback on a cold miss.
-export function warmSounds(names) {
+export function warmSounds(names, deferUntilUnlock = false) {
   if (ctx) for (const name of names) loadBuffer(name);
+  else if (deferUntilUnlock) for (const name of names) warmOnUnlock.add(name);
 }
 
 // For time-critical cues which must never play late after a cache miss.
@@ -1807,6 +1811,13 @@ export function releaseScape(name) {
 // offset into the current city listener frame without moving city ambience.
 export function listenerPoint(dx,dy,dz) {
   return {x:lisX-dx*lisDz-dz*lisDx, y:dy, z:lisZ+dx*lisDx-dz*lisDz};
+}
+
+// Short cuts from a decoded recording use the same moving ears, walls and
+// reverb as file-backed one-shots. Never queue a stale cue across a pause.
+export function spatialBufferCue(buf, vol, rate, x, z, ref, range, y) {
+  if (!buf || ctx?.state !== 'running') return false;
+  return spat().play(buf, vol, rate, x, z, ref, range, null, y);
 }
 
 export function spatialCue(name, vol, rate, x, z, ref, range, fallback, shot = false, y, space) {

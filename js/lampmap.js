@@ -1,4 +1,4 @@
-import { HEADLIGHT_U, HEADLIGHT_GLSL, LAMP_OFFSET } from './headlight-shadow.js';
+import { HEADLIGHT_U, HEADLIGHT_GLSL } from './headlight-shadow.js';
 import { CABIN_VOLUME } from './cabin-light.js';
 import { COVER, COVER_GLSL } from './street-cover.js';
 // ---- lampmap.js: street light as a map of the ground, not as paint on it ----
@@ -120,6 +120,7 @@ export const OCCLUSION_GLSL = /* glsl */`
   #ifdef ATC_BEAM
     ${HEADLIGHT_GLSL}
     varying vec2 vDrive;
+    uniform float atcLampOffset;
     #ifndef ATC_LIFTED_STRIP
       uniform float uBeamTexel;
     #endif
@@ -148,7 +149,7 @@ export const OCCLUSION_GLSL = /* glsl */`
           p = atcLightPlane(vSurface.xz+ray.xz*(lift/max(.25,-ray.y)));
           p.y += .68;
         #endif
-        vec2 reach = vec2(beamVisibility(p.x+${LAMP_OFFSET},p.y,0),beamVisibility(p.x-${LAMP_OFFSET},p.y,1));
+        vec2 reach = vec2(beamVisibility(p.x+atcLampOffset,p.y,0),beamVisibility(p.x-atcLampOffset,p.y,1));
         return dot(reach,vDrive)/(vDrive.x+vDrive.y);
       }
     #endif

@@ -196,7 +196,7 @@ export function windscreen(spec, driverX=-spec.seatX) {
     seconds:{value:0}, phase:{value:1},cycle:{value:0},
     reach:{value:reach}, halfWidth:{value:foot/reach}, amount:{value:0},slush:{value:0},speed:{value:0},low:{value:0}};
   const m=new THREE.ShaderMaterial({
-    uniforms:u,transparent:true,depthWrite:false,fragmentShader:drops,
+    name:'Driver rain',uniforms:u,transparent:true,depthWrite:false,fragmentShader:drops,
     vertexShader:`
       uniform float base;
       uniform vec3 normalIn;

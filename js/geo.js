@@ -31,6 +31,7 @@ import { readPools } from './pools/catalog.js';
 // and player all share one geometry truth.
 
 import { surveySquares } from './town-squares.js';
+import { stationSquare } from './pardubice-square.js';
 import { brnoBarriers } from './brno-nadrazi/plan.js';
 import { stampDistricts } from './czech-districts.js';
 import { stampPartyWallsSteps } from './partywalls.js';
@@ -1947,7 +1948,11 @@ function legsOf(node) {
     if (s === undefined) { s = 0; for (let i = 0; i < a.i; i++) s += Math.hypot(p[i + 1][0] - p[i][0], p[i + 1][1] - p[i][1]); }
     for (const dir of a.end ? [a.i === 0 ? 1 : -1] : [1, -1]) {
       const [ux, uz] = legDir(p, a.offset && dir < 0 ? a.i + 1 : a.i, dir);
-      legs.push({ nx: node.x, nz: node.z, ux, uz, hw: (a.r.w ?? 3) / 2, pad: node.pad,
+      // A recovered through station can sit a few decimetres off the
+      // side streets' node. Meet its actual kerb at both mouths.
+      const nx = a.offset == null ? node.x : p[a.i][0] + ux * dir * a.offset;
+      const nz = a.offset == null ? node.z : p[a.i][1] + uz * dir * a.offset;
+      legs.push({ nx, nz, ux, uz, hw: (a.r.w ?? 3) / 2, pad: node.pad,
         avail: dir > 0 ? len - s : s, r: a.r, s, dir, m: node.pad });
     }
   }
@@ -2882,6 +2887,9 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   // story's own (js/heist-villa.js).
   for (const b of buildings) if (b.n === 'Perníková chaloupka') { b.t = 'house'; b.sealed = 1; delete b.u; delete b.n; }
   yield;
+  // Keep the island canopy clear of both the stamped IDs and the road patches
+  // counting down from the end of the tile's block.
+  if (region().czech) stationSquare(data, buildings, (slot + 1) * IDS_PER_TILE - 1024);
   // f._pw: shared walls, this tile only, a few thousand edges a step (partywalls.js)
   if (region().id === 'be-liege') yield* stampLiege(buildings, data.roads ?? []);
   yield* stampPartyWallsSteps(buildings);

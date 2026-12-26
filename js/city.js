@@ -22,13 +22,14 @@ import { chunkKey, pointInPolygon, distPointToSegment, bridgeDeckHeight,
 import { holdVerges } from './geo.js';
 import { vergeAt, vergeLift, PAVEMENT_BACK, inZone, bayAt, cornerLevel, FOOT_LIFT, BAY_W } from './streets.js';
 import { makeMaterials, buildChunkMeshes, buildChunkMeshesGen, buildBuildingsMesh, rebase, chunkBase } from './meshes.js';
-import { streetPull } from './footslab.js';
+import { streetPull, groundPath } from './footslab.js';
 import { railGradeY } from './geo.js';
 import { takeMeshPool, prewarmMeshPool } from './meshpool.js';
 import { GardenStream } from './garden-stream.js';
 import { WorldRepairs } from './world-repairs.js';
 import { Poles } from './poles.js';
 import { TreeSolids, crownFold } from './treesolid.js';
+import { wallDistance } from './tree-clearance.js';
 import { treeRoads, trimRoadBatch } from './tree-roads.js';
 import { motorTrack, trackFinish, trackRelief } from './forest-track.js';
 import { trackHeight, looseFraction } from './forest-track-contact.js';
@@ -49,7 +50,7 @@ import { palacPart } from './palac/plan.js';
 import { collideFragnee } from './liege/fragnee.js';
 import { Pernerka } from './pernerka/world.js';
 import { Brezuvky } from './brezuvky/world.js';
-import { landmarkSolids, solidHas } from './landmarks.js';
+import { landmarkOf, landmarkSolids, solidHas } from './landmarks.js';
 import { isOldBridgeWay } from './landmarks-praha.js';
 import { Terrain, groundFor } from './terrain.js';
 import { stampShaped, onQuay } from './quayedge.js';
@@ -1847,6 +1848,10 @@ export class CityWorld {
   // pad to the terrain a metre and a half below and stood in it up to the
   // neck. Same shape, same height function, now load-bearing.
   _padLevels(x, z) {
+    let through = false;
+    const soil = this._cornerSoil ??= {
+      heightAt: (u,v) => groundUnder(u,v,this.terrain.heightAt(u,v),this._groundEntries(u,v),this.terrain,this._shapedAt),
+    };
     if (z > -145699 && z < -145683 && region().id === 'be-liege') {
       const paving = forecourtY(x, z);
       if (paving !== null) levels.add(paving);
@@ -1868,10 +1873,17 @@ export class CityWorld {
           if ((x - j.x) ** 2 + (z - j.z) ** 2 > r * r) continue;
           const ring = junctionHull(j);
           if (!ring) continue;
-          if (pointInPolygon(x, z, ring)) { levels.add(junctionDeckY(j, x, z, this.terrain) + LAYER_Y.road + 0.012); continue; }
+          if (pointInPolygon(x, z, ring)) {
+            levels.add(junctionDeckY(j, x, z, this.terrain) + LAYER_Y.road + 0.012);
+            if (j._through) through = true;
+            continue;
+          }
           // (the band at the height it is DRAWN, not the deck asked out here: js/streets.js)
-          const lv = cornerLevel(j, x, z, this.terrain, junctionDeckY);
-          if (lv === lv) levels.add(lv + LAYER_Y.road);
+          const lv = cornerLevel(j, x, z, this.terrain, junctionDeckY, soil);
+          if (lv === lv) {
+            levels.add(lv + LAYER_Y.road);
+            if (j._through) through = true;
+          }
         }
         const cls = clustersIn(key2);
         if (cls) for (const cl of cls) {
@@ -1885,6 +1897,7 @@ export class CityWorld {
         }
       }
     }
+    return through;
   }
 
   surfaceY(x, z, near, track) {
@@ -2106,8 +2119,12 @@ export class CityWorld {
     // at, and a pull judged point by point tilted the answer across it (and
     // flipped it outright where two streets pulled about equally), so along
     // one edge of a lifted footway feet stood a hand deep in the paving.
+    // At a driveway the pad and its rounded paving replace the mapped
+    // sidewalk. A Prague lower quay still has its own stairs below the pad.
+    const corner = !onQuay(x, z) && this._padLevels(x, z);
     let footOwn = -Infinity, fcx = 0, fcz = 0, onRoad = false, track = false;
     for (const r of cell.roads) {
+      if (corner && groundPath(r)) continue;
       // (not a quay flight's OSM line or a stub into it: its slab is not
       // drawn, the stone steps are, and they are offered below)
       if (!r.d && isQuayStairWay(r)) continue;
@@ -2213,9 +2230,6 @@ export class CityWorld {
     // the stone steps down to a Prague lower quay (js/quayflights.js)
     const qs = quayStairY(x, z);
     if (qs !== null) levels.add(qs);
-    // (a junction's pad and corner pavement do not reach down a flight to a
-    // Prague lower quay: the Trojická corner stood 2 m over its stairs)
-    if (!onQuay(x, z)) this._padLevels(x, z);
     return levels.value(drawn);
   }
 
@@ -2533,8 +2547,8 @@ export class CityWorld {
   //
   // `opts.interior` switches a WALKER onto the box model: buildings whose
   // inside exists stop being solid blocks and become their own walls, doors
-  // and (once shot at) holes. Cars and the helicopter never pass it, so for
-  // them a building stays the impenetrable footprint it always was.
+  // and (once shot at) holes. Vehicles keep the solid footprint until a
+  // blast opens it, then collide with the surviving pieces too.
   collide(pos, radius, opts) {
     if (opts?.interior && this.clubs?.near) {
       const clubHit = this.clubs.collide(pos, radius, opts);
@@ -2685,6 +2699,11 @@ export class CityWorld {
       if (above !== undefined && this._top(b) <= above) continue;
       if (walker && this.interiors.isActive(b)) continue;   // its boxes did it
       if (garageCar && palacPart(b)) continue;
+      const wreck = !walker && lv != null && this.interiors?.models?.get(b._id);
+      if (wreck?.damaged && wreck.ruinK > 0) {
+        pushed = wreck.pushOut(pos, radius, opts.yLo ?? lv, opts.yHi ?? lv + 1.55) || pushed;
+        continue;
+      }
       pushed = this._pushOutOfPoly(pos, radius, b.o, b.i, true) || pushed;
     }
     // Water only exists at ground level — ON A BRIDGE the point stands x,z
@@ -2953,18 +2972,23 @@ export class CityWorld {
         if (seen.has(b._id)) continue;
         seen.add(b._id);
         if ((b.y ?? 0) > 0.5 || !b.o || b.o.length < 3) continue;
-        const g = this._base(b);
-        if (y - r > g + b.h || y + r < g + (b.y ?? 0)) continue;  // over or under it
         let minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9;
         for (const [px, pz] of b.o) {
           if (px < minX) minX = px; if (px > maxX) maxX = px;
           if (pz < minZ) minZ = pz; if (pz > maxZ) maxZ = pz;
         }
         const bd = Math.hypot(Math.max(minX - x, 0, x - maxX), Math.max(minZ - z, 0, z - maxZ));
-        if (bd <= r) targets.push([bd, b]);
+        if (bd > r || palacPart(b) || landmarkOf(b)) continue;
+        // A rotated block's bounds can cover the entire street. Rank the
+        // actual volumes (including courtyard voids) before the four-hit cap.
+        const g = this._base(b);
+        const dy = Math.max(0, g + (b.y ?? 0) - y, y - g - (b.h ?? 6));
+        if (dy > r) continue;
+        const distance = Math.hypot(dy, wallDistance([b], x, z));
+        if (distance <= r) targets.push([distance, b]);
       }
     }
-    targets.sort((a, b) => a[0] - b[0]);
+    targets.sort((a, b) => a[0] - b[0] || a[1]._id - b[1]._id);
     return targets.slice(0, 4);
   }
 

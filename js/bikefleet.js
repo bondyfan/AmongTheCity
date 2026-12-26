@@ -183,6 +183,18 @@ export class BikeFleet {
     }
   }
 
+  // Append powered motorcycle lenses after the pedal bikes have taken
+  // their slots. The glow shader reads the signed Z axis for facing and size.
+  lensGlow(mesh, facing, radius, r, g, b) {
+    const n = this._n;
+    if (this._night <= LAMP_ON || n.lamp >= this.lamp.instanceMatrix.count) return;
+    mesh.updateWorldMatrix(true, false);
+    _m3.makeScale(1, 1, facing * radius / (LAMP_R * mesh.scale.z))
+      .setPosition(0, 0, facing * .8).premultiply(mesh.matrixWorld);
+    this.lamp.setMatrixAt(n.lamp, _m3);
+    this.lamp.instanceColor.setXYZ(n.lamp++, r, g, b);
+  }
+
   /** Finish the frame: hand the buffers to the renderer. */
   end() {
     const n = this._n;

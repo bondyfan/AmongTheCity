@@ -59,7 +59,10 @@
 // WebGL and no DOM anywhere in the process.
 // ==========================================================================
 
-import { LINES, CONVS, CAST, BY_ID, BY_CAT, castFor, clipId } from './chatterlines.js';
+import { CARJACK_LINES, BY_CAT, castFor, clipId } from './chatterlines.js';
+import { SPEECH, dialoguesFor, fitsScene, inPardubice, sentenceId } from './chatter-dialogues.js';
+import { bodyArch, driverArch } from './driver-voice.js';
+import { PROP } from './pedprops.js';
 import { archetypeAt, ARCH_SALT } from './people.js';
 import { worldT, tod } from './worldclock.js';
 import { speakAt, preloadVoices, speakingNow } from './audio.js';
@@ -114,8 +117,8 @@ const REACT_CD = 0.85;        // s — global floor between two reactions
 const DRIVER_CD = 4.5;
 const PED_CD = [16, 12];      // s — one person's own cooldown: base + spread
 const LINE_CD = 45;           // s — the same sentence may not be heard again
-const CONV_MAX = 2;           // running conversations
-const CONV_GAP = 0.55;        // s of silence between two turns
+const CONV_MAX = 1;           // keep another pair out of the pauses between turns
+const REPLY_R2 = 7 * 7;       // stop once the walkers have passed each other
 const CONV_CHANCE = 0.30;     // a qualifying pair actually talks this often
 const IDLE_SLOT = 8;          // s — the grid ambient line choice is quantised to
 const IDLE_CHANCE = 0.55;     // …and how often a citizen has something to say
@@ -149,40 +152,25 @@ function headY(p) {
 }
 
 // ---- who a citizen sounds like -------------------------------------------
-// A pure function of the seed that already picks their jacket, so it is the
-// same on every machine and — the part that matters to the ear — the same for
-// every sentence they will ever say. Nothing about the box people is gendered
-// (js/citizen.js builds the same eleven boxes for everyone), so this is a
-// property of the VOICE and not a claim about the character.
-// The voice comes off the BODY, not off a coin of its own. It used to flip
-// `hash32(pid, S_GENDER) & 1` and pick a cast member at random inside that
-// half — which was fine while every citizen was the same 1.75 m box, and became
-// wrong the moment js/people.js gave the crowd five ages and two sexes: a
-// stooped ninety-year-old with a stick would open his mouth and a young woman
-// would come out. So archetype first, voice second, both from the same seed
-// through the same salt, and neither module needs to ask the other.
-//
-// The mapping uses the cast that already exists — m1 is the middle-aged bloke,
-// m2 the older and gruffer one, f1 middle-aged, f2 younger — so all 904 clips
-// on disk stay valid and nothing had to be re-rendered.
+// Keep voiceOf(pid) stable for all existing callers. A car has a separate
+// portrait, so its body supplies the cast and the trip seed supplies pitch.
 const CAST_FOR = { m30: 'm1', m60: 'm2', m90: 'm2', f30: 'f2', f60: 'f1' };
-export function voiceOf(pid) {
-  const a = archetypeAt(rnd01(hash32(pid, ARCH_SALT)));
-  const key = CAST_FOR[a.key] ?? 'm1';
-  const c = CAST.find((x) => x.key === key) ?? CAST[0];
-  // ±7 % of playback rate, per PERSON — four recordings times a continuous
-  // offset is what stops a street of forty people sounding like four. Per
-  // UTTERANCE would have made one man's own voice wobble between sentences,
-  // which is worse than four. The ninety-year-old is dragged down a further
-  // 6 %: m2 is already the oldest voice in the cast and he is thirty years
-  // past it, and pitch is the only knob left that costs nothing.
-  const age = a.key === 'm90' ? -0.06 : 0;
+export function voiceOf(pid, arch = null) {
+  if (!Object.hasOwn(CAST_FOR, arch)) arch = archetypeAt(rnd01(hash32(pid, ARCH_SALT))).key;
   return {
-    male: a.sex === 'm',
-    arch: a.key,
-    cast: c.key,
-    pitch: 0.93 + rnd01(hash32(pid, S_PITCH)) * 0.14 + age,
+    male: arch[0] === 'm',
+    arch,
+    cast: CAST_FOR[arch],
+    pitch: 0.93 + rnd01(hash32(pid, S_PITCH)) * 0.14 - (arch === 'm90' ? 0.06 : 0),
   };
+}
+
+function onPhone(p) {
+  return p.prop === PROP.PHONE || p.cit?.prop === 'phone';
+}
+
+function available(p) {
+  return p.state === 'walk' && !p.free && !p.dead && !(p.calm > 0) && !onPhone(p);
 }
 
 // ---- the world clock, as the corpus talks about it -----------------------
@@ -214,6 +202,9 @@ export class Chatter {
 
     this._live = [];             // utterances being said right now
     this._convs = [];            // running two-handers
+    this._protested = new WeakSet();
+    this._recentProtests = [];
+    this._driverReply = null;
     this._seq = 0;               // makes an utterance key unique
     this._ambCd = 2.0;           // grace period after boot before anyone speaks
     this._reactCd = 0;
@@ -284,6 +275,7 @@ export class Chatter {
 
     if (this.enabled) {
       this._reactCd -= dt;
+      if (this._driverReply) this._replyOnEscape();
       this._ambient(dt, ctx);
       this._pairs(dt);
       this._runConvs(dt);
@@ -305,13 +297,16 @@ export class Chatter {
       u.t += dt;
 
       const m = u.ped ? u.ped.mesh : u.car?.mesh;
-      const gone = !m || !m.parent
-        || (u.ped && (u.ped.state === 'rag' || u.ped.state === 'dead'));
+      const gone = !m?.parent || u.ped?.dead || u.ped?.state === 'dead'
+        || (u.ped?.state === 'rag' && !u.protest);
       if (gone) { u.ped?.talk?.(0); this._live.splice(i, 1); this.bubbles?.remove(u.key); continue; }
 
       if (u.ped) {
-        u.x = u.ped.x; u.z = u.ped.z;
-        u.y = m.position.y + headY(u.ped);
+        // The driver record's x/z stay at the door until landing. Only the
+        // live mesh follows the flight, and the head is lower on the road.
+        u.x = u.protest ? m.position.x : u.ped.x;
+        u.z = u.protest ? m.position.z : u.ped.z;
+        u.y = m.position.y + (u.protest && u.ped.state === 'down' ? .85 : headY(u.ped));
       } else {
         // over the driver's window rather than the roof centre: a shout that
         // comes out of the middle of the car reads as the car talking
@@ -338,7 +333,7 @@ export class Chatter {
     this._ambCd -= dt;
     if (this._ambCd > 0 || !this.peds) return;
     this._ambCd = AMB_GAP[0] + Math.random() * AMB_GAP[1];
-    if (speakingNow() >= 2) return;         // let the mix breathe
+    if (this._convs.length || this._reactCd > 0 || speakingNow()) return;
 
     const p = this._pickNearby(24, true);
     if (!p) return;
@@ -349,13 +344,9 @@ export class Chatter {
     const slot = Math.floor(this._t / IDLE_SLOT);
     if (rnd01(hash32(pid, slot, S_SLOT)) > IDLE_CHANCE) return;
 
-    // Which pot: mostly the plain mutters, a good slice of Pardubice, and a
-    // telephone call now and then. The local-colour lines are the ones players
-    // quote back at you, so they are worth more than their share.
     const r = rnd01(hash32(pid, slot, S_CONV));
-    const cat = r < 0.16 ? 'phone' : r < 0.44 ? 'local'
-      : r < 0.60 ? 'tod' : 'idle';
-
+    const cat = onPhone(p) ? 'phone' : r < .32 && inPardubice(p) ? 'local'
+      : r >= .32 && r < .54 ? 'tod' : 'idle';
     this._say(p, cat, hash32(pid, slot, S_LINE));
   }
 
@@ -370,20 +361,24 @@ export class Chatter {
     this._pairT -= dt;
     if (this._pairT > 0 || !this.peds) return;
     this._pairT = 0.25;
-    if (this._convs.length >= CONV_MAX) return;
+    if (this._convs.length >= CONV_MAX || this._reactCd > 0 || this._live.length || speakingNow()) return;
 
     const peds = this.peds.peds;
     const lx = this._lis.x, lz = this._lis.z;
     for (let i = 0; i < peds.length; i++) {
       const a = peds[i];
-      if (a.state !== 'walk' || a.free || this._busy(a)) continue;
+      if (!available(a) || this._busy(a)) continue;
       const adx = a.x - lx, adz = a.z - lz;
       if (adx * adx + adz * adz > CONV_R * CONV_R) continue;
       for (let j = i + 1; j < peds.length; j++) {
         const b = peds[j];
-        if (b.state !== 'walk' || b.free || this._busy(b)) continue;
         const dx = a.x - b.x, dz = a.z - b.z;
         if (dx * dx + dz * dz > PAIR_R2) continue;
+        if (!available(b) || this._busy(b)) continue;
+        // Two walkers heading away from each other will be out of earshot
+        // before the reply. Prefer people walking together or standing still.
+        if (!a.pose && !b.pose && a.speed > .5 && b.speed > .5 &&
+          Math.cos(a.heading - b.heading) < 0) continue;
         if (this._startConv(a, b)) return;      // one new conversation per scan
       }
     }
@@ -399,26 +394,27 @@ export class Chatter {
     const bucket = Math.floor(this._t / 30);
     if (rnd01(hash32(key, bucket, S_CONV)) > CONV_CHANCE) return false;
 
-    const va = voiceOf(this._pid(lo)), vb = voiceOf(this._pid(hi));
-    const ga = va.male ? 'm' : 'f', gb = vb.male ? 'm' : 'f';
-
-    // Rejection sample a compatible dialogue rather than building a filtered
-    // array: this runs four times a second and the whole file is under the
-    // "nothing that runs every second may allocate" rule the engine pass set.
-    let cv = null;
-    for (let n = 0; n < 10; n++) {
-      const c = CONVS[(rnd01(hash32(key, bucket, n)) * CONVS.length) | 0];
-      if (!c) continue;
-      const g0 = c.g?.[0] ?? 'a', g1 = c.g?.[1] ?? 'a';
-      if ((g0 === 'a' || g0 === ga) && (g1 === 'a' || g1 === gb)
-        && !this._tooSoon(c.id)) { cv = c; break; }
+    const va = this._pedVoice(lo), vb = this._pedVoice(hi);
+    const pool = dialoguesFor(va, vb);
+    const start = (rnd01(hash32(key, bucket, S_LINE)) * pool.length) | 0;
+    const when = todTag(tod()), here = inPardubice(lo);
+    let pick = null, oldest = Infinity;
+    // Prefer a scene whose most recent line is older. This also covers a
+    // solo somebody just said and another scene with the same opening.
+    search: for (let i = 0; i < pool.length; i++) {
+      const scene = pool[(start + i) % pool.length];
+      let latest = -Infinity;
+      for (const l of scene.turns) {
+        if (!fitsScene(l, when, here)) continue search;
+        latest = Math.max(latest, this._last(l.id));
+      }
+      if (this._t - latest < LINE_CD || latest >= oldest) continue;
+      pick = scene;
+      oldest = latest;
+      if (oldest === -Infinity) break;
     }
-    if (!cv) return false;
-
-    this._lineAt.set(cv.id, this._t);
-    this._convs.push({ cv, a: lo, b: hi, va, vb, turn: -1, wait: 0.25 });
-    // Both of them are busy for the length of the dialogue plus their cooldown,
-    // so a man cannot mutter to himself in the middle of his own argument.
+    if (!pick) return false;
+    this._convs.push({ ...pick, a: lo, b: hi, va, vb, turn: 0, wait: .22, key });
     this._cool(lo); this._cool(hi);
     return true;
   }
@@ -426,22 +422,34 @@ export class Chatter {
   _runConvs(dt) {
     for (let i = this._convs.length - 1; i >= 0; i--) {
       const c = this._convs[i];
-      // Either party being run over or reaped ends it mid-sentence, which is
-      // exactly what happens on a real pavement.
-
-      if (!this._talkable(c.a) || !this._talkable(c.b)) { this._convs.splice(i, 1); continue; }
-
+      const { a, b } = c;
+      const dx = a.x - b.x, dz = a.z - b.z;
+      if (!available(a) || !available(b) || !a.mesh?.parent || !b.mesh?.parent
+        || dx * dx + dz * dz > REPLY_R2) {
+        this._convs.splice(i, 1);
+        continue;
+      }
       c.wait -= dt;
       if (c.wait > 0) continue;
+      // A slow recording or a cold fetch can outlast the bubble. Wait for
+      // the voice to finish, but abandon a stale reply in a prolonged din.
+      if (this.voiceOn && speakingNow()) {
+        if (c.wait < -2.5) this._convs.splice(i, 1);
+        continue;
+      }
+      const line = c.turns[c.turn];
+      const second = (c.first + c.turn) % 2;
+      const who = second ? b : a, v = second ? c.vb : c.va;
+      if (!line || this._tooSoon(line.id) ||
+        Math.hypot(who.x - this._lis.x, who.z - this._lis.z) > SPEAK_R) {
+        this._convs.splice(i, 1);
+        continue;
+      }
+      const hold = this._hold(line.text);
+      this._utter(who, null, line.id, line.text, line.mood, v, hold);
       c.turn++;
-      const t = c.cv.turns[c.turn];
-      if (!t) { this._convs.splice(i, 1); continue; }
-
-      const who = t.s === 0 ? c.a : c.b;
-      const v = t.s === 0 ? c.va : c.vb;
-      const hold = this._hold(t.text);
-      this._utter(who, null, c.cv.id + '_' + c.turn, t.text, t.mood, v, hold);
-      c.wait = hold + FADE_IN + CONV_GAP;
+      const pause = .16 + .28 * rnd01(hash32(c.key, c.turn, S_PAIR));
+      c.wait = hold + FADE_IN + pause;
     }
   }
 
@@ -466,7 +474,7 @@ export class Chatter {
       // heldT is traffic.js's own "this driver is fed up" meter, and sigQ is
       // its own "…but he is only waiting at a red". Both are already computed
       // for the horn; reading them adds nothing and cannot disagree with it.
-      if (!ai || ai.sigQ || (ai.heldT ?? 0) < 9) continue;
+      if (!ai || car.driver?.dead || ai.sigQ || (ai.heldT ?? 0) < 9) continue;
       const dx = car.x - lx, dz = car.z - lz;
       if (dx * dx + dz * dz > 34 * 34) continue;
       car._shoutAt = this._t + 14 + Math.random() * 12;
@@ -490,7 +498,7 @@ export class Chatter {
     const car = ctx.playerCar;
     const fast = car && Math.abs(car.speed) > 7;
     const foot = ctx.onFoot && ctx.player;
-    if (!due || (!fast && !foot)) return;
+    if (!due || this._reactCd > 0 || (!fast && !foot)) return;
 
     let fx = 0, fz = 0, rx = 0, rz = 0, px = 0, pz = 0;
     if (fast) {
@@ -623,9 +631,8 @@ export class Chatter {
   // is right for reactions since the event itself was local anyway.
   _say(ped, cat, h = null) {
     if (!this.enabled || ped.state !== 'walk' || this._busy(ped)) return false;
-    const pid = this._pid(ped);
-    const v = voiceOf(pid);
-    const line = this._pick(cat, v.male, h);
+    const v = this._pedVoice(ped);
+    const line = this._pick(cat, v.male, h, ped);
     if (!line) return false;
     this._cool(ped);
     // Only a REACTION arms the reaction floor. It used to be armed by every
@@ -634,70 +641,97 @@ export class Chatter {
     // roughly one player-caused reaction in six was silently dropped. An
     // idle mutter is not an event and must not spend an event's budget.
     if (h === null) this._reactCd = REACT_CD;
-    this._lineAt.set(line.id, this._t);
     this._utter(ped, null, line.id, line.text, line.mood, v, this._hold(line.text));
     return true;
   }
 
+  _pedVoice(p) {
+    return voiceOf(this._pid(p), bodyArch(p.cit, p.arch));
+  }
+
   _sayCar(car, cat) {
-    const pid = car.ai?.seed ?? 0;
-    const v = voiceOf(pid);
-    const line = this._pick(cat, v.male, null);
+    if (!this.enabled || car.driver?.dead) return false;
+    const pid = car.ai?.seed ?? car._driverPid ?? car.driver?.pid ?? 0;
+    const v = voiceOf(pid, driverArch(car, pid));
+    const line = this._pick(cat, v.male, null, car);
     if (!line) return false;
     this._reactCd = REACT_CD;
-    this._lineAt.set(line.id, this._t);
     this._utter(null, car, line.id, line.text, line.mood, v, this._hold(line.text));
     return true;
   }
 
-  // Rejection sampling, not filter(): this is called several times a second and
-  // a fresh array per call is the exact allocation the engine pass banned.
-  //
-  // Ten darts is NOT enough on its own, and the failure is silent, which is
-  // what makes it worth the extra loop. A pool where half the lines suit the
-  // speaker's voice misses ten times in a row about once in a thousand tries —
-  // rare enough to look like nothing and common enough that, over an hour in
-  // the city, a handful of near misses simply produce no shout at all. It
-  // showed up first as a test that passed alone and failed in a suite, which
-  // is exactly how a probabilistic gap announces itself.
-  //
-  // So: darts for speed, then ONE linear sweep from a random offset that
-  // cannot miss. The sweep is O(pool) — thirty comparisons on a pool that only
-  // reaches it a fraction of the time — and it turns "usually finds a line"
-  // into "finds one if one exists". Returning null now genuinely means the
-  // pool is exhausted (every line on cooldown, or gated to another hour),
-  // which IS the correct time to say nothing.
-  _pick(cat, male, h) {
+  // This protest belongs to the person leaving the seat, even during the
+  // fall. It is local and is the only utterance allowed on a falling body.
+  carjack(driver, car) {
+    if (!this.enabled || !driver || driver.dead || driver.state === 'dead'
+      || this._protested.has(driver)) return;
+    this._protested.add(driver);
+    const v = voiceOf(driver.pid, bodyArch(driver.body, driver.arch));
+    const pool = CARJACK_LINES[v.cast];
+    const start = (rnd01(hash32(driver.pid, this._seq, S_LINE)) * pool.length) | 0;
+    // The event deserves a reply even after five thefts within LINE_CD.
+    const line = this._oldest(pool, start);
+    this._recentProtests.unshift(line.id);
+    if (this._recentProtests.length > 3) this._recentProtests.pop();
+    for (let i = this._live.length - 1; car && i >= 0; i--) {
+      if (this._live[i].car !== car) continue;
+      this.bubbles?.remove(this._live[i].key);
+      this._live.splice(i, 1);
+    }
+    this._reactCd = REACT_CD;
+    const hold = this._hold(line.text);
+    this._ambCd = Math.max(this._ambCd, hold);
+    const u = this._utter(driver, null, line.id, line.text, line.mood, v, hold);
+    if (u) u.protest = true;
+    // A short protest can lead to a warning once this person is upright.
+    // Only the latest driver may finish, and only if still close enough.
+    this._driverReply = line.id === 'carjack_nechte_me' || line.id === 'bump_no_dovolte'
+      ? { driver, v, until: this._t + 8 } : null;
+    return u;
+  }
+
+  _replyOnEscape() {
+    const { driver, v, until } = this._driverReply;
+    if (driver.dead || !driver.mesh?.parent || this._t > until) {
+      this._driverReply = null;
+      return;
+    }
+    if (driver.state !== 'walk') return;
+    this._driverReply = null;
+    if (this._live.length || speakingNow() || this._tooSoon('near_miss_policie') ||
+      Math.hypot(driver.x - this._lis.x, driver.z - this._lis.z) > 18) return;
+    const l = SPEECH.get('near_miss_policie');
+    this._reactCd = REACT_CD;
+    this._utter(driver, null, l.id, l.text, l.mood, v, this._hold(l.text));
+  }
+
+  _pick(cat, male, h, actor = this._lis) {
     const pool = BY_CAT.get(cat);
-    if (!pool || !pool.length) return null;
-    const g = male ? 'm' : 'f';
-    const when = todTag(tod());
-    const n = pool.length;
-    for (let i = 0; i < 10; i++) {
-      const r = h === null ? Math.random() : rnd01(hash32(h, i));
-      const l = pool[(r * n) | 0];
-      if (l && this._eligible(l, g, when)) return l;
-    }
-    const start = ((h === null ? Math.random() : rnd01(hash32(h, 99))) * n) | 0;
-    for (let i = 0; i < n; i++) {
-      const l = pool[(start + i) % n];
-      if (l && this._eligible(l, g, when)) return l;
-    }
-    return null;
+    if (!pool?.length) return null;
+    const r = h === null ? Math.random() : rnd01(hash32(h, S_LINE));
+    return this._oldest(pool, (r * pool.length) | 0, male ? 'm' : 'f', actor);
   }
 
-  // A weather tag this build cannot satisfy is never eligible — see the note in
-  // chatterlines.js. '' is always; a clock tag must match the hour.
-  _eligible(l, g, when) {
-    if (l.g !== 'a' && l.g !== g) return false;
-    if (l.when && l.when !== when) return false;
-    return !this._tooSoon(l.id);
+  // One bounded scan, no scratch lists. Fresh lines win, then the least
+  // recently heard. Carjack pools are preselected for a particular actor.
+  _oldest(pool, start, g, actor) {
+    const when = g && todTag(tod()), here = g && inPardubice(actor);
+    let result = null, oldest = Infinity;
+    for (let i = 0; i < pool.length; i++) {
+      const line = pool[(start + i) % pool.length];
+      if (g && ((line.g !== 'a' && line.g !== g) || !fitsScene(line, when, here, actor))) continue;
+      if (!g && this._recentProtests.includes(line.id)) continue;
+      const at = this._last(line.id);
+      if ((g && this._t - at < LINE_CD) || at >= oldest) continue;
+      result = line;
+      oldest = at;
+      if (this._t - at >= LINE_CD * 4) break;
+    }
+    return result;
   }
 
-  _tooSoon(id) {
-    const at = this._lineAt.get(id);
-    return at !== undefined && this._t - at < LINE_CD;
-  }
+  _last(id) { return this._lineAt.get(sentenceId(id)) ?? -Infinity; }
+  _tooSoon(id) { return this._t - this._last(id) < LINE_CD; }
 
   _hold(text) {
     return Math.min(HOLD_MAX, HOLD_BASE + text.length * HOLD_CHAR);
@@ -765,6 +799,7 @@ export class Chatter {
       lift: (this._seq % 3) * 1.15,
       t: 0, a: 0, hold,
     };
+    this._lineAt.set(sentenceId(audioId), this._t);
     this._live.push(u);
     // whoever says it moves their mouth for as long as the line stands
     ped?.talk?.(FADE_IN + hold);
@@ -794,16 +829,11 @@ export class Chatter {
       if (!actor || (!driver && !this._talkable(actor)) ||
           Math.hypot(actor.x-this._lis.x,actor.z-this._lis.z)>SPEAK_R ||
           this._live.some(u=>u.ped===actor || u.car===actor)) continue;
-      const v=voiceOf(driver?s.seed:this._pid(actor));
-      let line=BY_ID.get(id);
-      if (line && line.g!=='a' && line.g!==(v.male?'m':'f')) continue;
-      if (!line && !driver) {
-        const match=/^(conv_\w+)_(\d+)$/.exec(id);
-        if (match) line=CONVS.find(c=>c.id===match[1])?.turns[+match[2]];
-      }
-      if (!line) continue;
+      const v = driver ? voiceOf(s.seed, driverArch(actor, s.seed)) : this._pedVoice(actor);
+      const line = SPEECH.get(id);
+      if (!line || (line.cat === 'driver') !== !!driver || (driver && actor.driver?.dead)
+        || (line.g !== 'a' && line.g !== (v.male ? 'm' : 'f')) || this._tooSoon(id)) continue;
       if (!driver) this._cool(actor);
-      this._lineAt.set(id,this._t);
       this._utter(driver?null:actor,driver?actor:null,id,line.text,line.mood,v,this._hold(line.text),true);
     }
   }
@@ -844,7 +874,7 @@ export class Chatter {
     let n = 0;
     for (const p of peds) {
       if (!this._talkable(p) || this._busy(p)) continue;
-      if (owned && p.free) continue;
+      if (owned && (p.free || p.calm > 0)) continue;
       const dx = p.x - lx, dz = p.z - lz;
       if (dx * dx + dz * dz > r2) continue;
       cand[n++] = p;
@@ -859,6 +889,7 @@ export class Chatter {
   silence() {
     this._live.length = 0;
     this._convs.length = 0;
+    this._driverReply = null;
     this.bubbles?.clear();
   }
 

@@ -33,6 +33,23 @@ const balanced = (src) => {
   return d === 0;
 };
 
+test('a passage can clone a live street material without copying its shader or textures', () => {
+  const street=surfaceMaterial();
+  const first=compile(street,'standard');
+  first.uniforms.guard={toJSON(){throw Error('live uniforms must stay local');}};
+  const cut=street.clone();
+  assert.equal(cut.userData.streetSurface,true);
+  assert.equal(cut.userData.shader,undefined);
+  cut.onBeforeCompile=street.onBeforeCompile;
+  const second=compile(cut,'standard');
+  assert.equal(street.userData.shader,first);
+  assert.equal(cut.userData.shader,second);
+  assert.equal(second.uniforms.uBanks.value,first.uniforms.uBanks.value);
+  assert.equal(compile(cut,'standard'),cut.userData.shader);
+  cut.dispose();
+  street.dispose();
+});
+
 test('the photo material takes the detail, the relief and the switch', () => {
   const mat = orthoDetail(new THREE.MeshLambertMaterial({ color: 0xffffff }));
   const sh = compile(mat, 'lambert');

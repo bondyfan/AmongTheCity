@@ -1,0 +1,163 @@
+// Pack only when a source attribute changes. City chunks can have normalized
+// byte colours and normals, interleaved data, and quantized positions.
+export const vertexLayout = {
+  arrayStride: 48, attributes: [
+    { shaderLocation: 0, offset: 0, format: 'float32x4' }, // position, surface
+    { shaderLocation: 1, offset: 16, format: 'snorm8x4' },
+    { shaderLocation: 2, offset: 20, format: 'unorm8x4' },
+    { shaderLocation: 3, offset: 24, format: 'float32x2' },
+    { shaderLocation: 4, offset: 32, format: 'float32x2' }, // paint / roughness
+    { shaderLocation: 5, offset: 40, format: 'uint8x4' },
+    { shaderLocation: 6, offset: 44, format: 'unorm8x4' },
+  ],
+};
+
+export function packVertices(a) {
+  const { position:p, normal:n, color:c, uv, surf, skinIndex:j, skinWeight:w, cfx, cpbr, duv, up01 } = a;
+  const floats = new Float32Array(p.count * 12);
+  const bytes = new Uint8ClampedArray(floats.buffer);
+  const signed = new Int8Array(floats.buffer);
+  for (let i=0, k=0, b=0; i<p.count; i++, k+=12, b+=48) {
+    floats[k] = p.getX(i);
+    floats[k+1] = p.getY(i);
+    floats[k+2] = p.getZ(i);
+    floats[k+3] = surf ? surf.getX(i) : up01 ? up01.getX(i) : a.laid ? a.laid.getX(i) : -1;
+    if (n) {
+      signed[b+16] = Math.round(n.getX(i)*127);
+      signed[b+17] = Math.round(n.getY(i)*127);
+      signed[b+18] = Math.round(n.getZ(i)*127);
+    } else signed[b+17] = 127;
+    if (c) {
+      bytes[b+20] = c.getX(i)*255;
+      bytes[b+21] = c.getY(i)*255;
+      bytes[b+22] = c.getZ(i)*255;
+      bytes[b+23] = c.itemSize === 4 ? c.getW(i)*255 : 255;
+    } else floats[k+5] = 0; // the shader ignores colour when the flag is off
+    if (uv) {
+      floats[k+6] = uv.getX(i);
+      floats[k+7] = uv.getY(i);
+    }
+    const aux = a.sprayUV ?? a.uv1 ?? a.pbr;
+    if (aux) {
+      floats[k+8] = aux.getX(i);
+      floats[k+9] = aux.getY(i);
+    }
+    if (cfx && cpbr) {
+      floats[k+8] = cfx.getX(i);
+      floats[k+9] = cpbr.getX(i);
+      signed[b+19] = Math.round(cfx.getZ(i)*28);
+      // Car bodies are rigid. Reuse the two joint slots for their finish,
+      // depth order, lamps and plate/badge mask without widening the vertex.
+      bytes[b+40] = cpbr.getY(i)*255;
+      bytes[b+41] = cpbr.getZ(i)*64;
+      bytes[b+42] = cpbr.getW(i);
+      bytes[b+43] = cfx.getY(i)*255;
+      bytes[b+44] = cfx.getW(i)*255;
+      if (duv) {
+        floats[k+6] = duv.getX(i);
+        floats[k+7] = 1-duv.getY(i);
+        bytes[b+45] = duv.getZ(i)*255;
+      }
+    }
+    // Unskinned crown lobes carry their own normal for edge coverage.
+    if (a.aGeoN) {
+      bytes[b+40]=(a.aGeoN.getX(i)+1)*127.5;
+      bytes[b+41]=(a.aGeoN.getY(i)+1)*127.5;
+      bytes[b+42]=(a.aGeoN.getZ(i)+1)*127.5;
+      bytes[b+43]=1;
+      // Scanned sprays use a scalar tint up to 1.32 at the lit tips.
+      if (a.sprayUV && c) bytes[b+44]=Math.max(0,c.getX(i)-1)*510;
+    }
+    if (j && w) {
+      bytes[b+40] = j.getX(i);
+      bytes[b+41] = j.getY(i);
+      bytes[b+42] = j.getZ(i);
+      bytes[b+43] = j.getW(i);
+      bytes[b+44] = w.getX(i)*255;
+      bytes[b+45] = w.getY(i)*255;
+      bytes[b+46] = w.getZ(i)*255;
+      bytes[b+47] = w.getW(i)*255;
+    }
+  }
+  return floats;
+}
+
+const fields = ['position','normal','color','uv','surf','skinIndex','skinWeight','cfx','cpbr','duv','up01','laid','sprayUV','uv1','pbr','aGeoN'];
+const version = a => (a?.data ?? a)?.version;
+
+export function geometryBuffers(device, entry, geometry) {
+  const a = geometry.attributes, index = geometry.index;
+  let changed = !entry.vertices;
+  entry.attributes ??= [];
+  entry.versions ??= [];
+  for (let i=0; i<fields.length; i++) {
+    const attr = a[fields[i]];
+    if (entry.attributes[i] === attr && entry.versions[i] === version(attr)) continue;
+    changed = true;
+    entry.attributes[i] = attr;
+    entry.versions[i] = version(attr);
+  }
+  if (changed) {
+    entry.vertices = upload(device, entry.vertices, packVertices(a), GPUBufferUsage.VERTEX);
+  }
+  if (index && (index !== entry.index || index.version !== entry.indexVersion)) {
+    const src = index.array;
+    const words = src instanceof Uint32Array;
+    const data = words ? src : new Uint16Array((src.length + 1) & ~1);
+    if (!words) data.set(src);
+    entry.indices = upload(device, entry.indices, data, GPUBufferUsage.INDEX);
+    entry.format = words ? 'uint32' : 'uint16';
+  }
+  entry.index = index;
+  entry.indexVersion = index?.version;
+  return entry;
+}
+
+export function upload(device, buffer, data, usage) {
+  if (!buffer || buffer.size < data.byteLength) {
+    buffer?.destroy();
+    // Visible instance and skeleton counts change as the player moves.
+    // Give those two tables room to grow without padding static meshes.
+    let size = Math.max(4,data.byteLength);
+    if (usage === GPUBufferUsage.STORAGE) {
+      const limit = Math.min(device.limits.maxStorageBufferBindingSize,device.limits.maxBufferSize);
+      if (size > limit) throw new RangeError('WebGPU scene exceeds device storage');
+      size = Math.min(limit,2 ** Math.ceil(Math.log2(size)));
+    }
+    buffer = device.createBuffer({size, usage: usage | GPUBufferUsage.COPY_DST});
+  }
+  if (data.byteLength) device.queue.writeBuffer(buffer, 0, data);
+  return buffer;
+}
+
+// A scene keeps many more chunks alive than the camera sees. Do not retain a
+// GPU copy of every chunk ever visited, even when its source is still cached.
+export class ResourceCache {
+  constructor() {
+    this.items = new Map();
+    this.frame = 0;
+  }
+  get(source) {
+    let entry = this.items.get(source);
+    if (!entry) {
+      entry = { free: () => {
+        source.removeEventListener('dispose',entry.free);
+        this.items.delete(source);
+        entry.vertices?.destroy();
+        entry.indices?.destroy();
+        entry.texture?.destroy();
+      }};
+      source.addEventListener('dispose',entry.free);
+      this.items.set(source,entry);
+    }
+    entry.used = this.frame;
+    return entry;
+  }
+  advance() {
+    if (++this.frame % 60 === 0)
+      for (const e of this.items.values()) if (this.frame - e.used > 120) e.free();
+  }
+  dispose() {
+    for (const e of this.items.values()) e.free();
+  }
+}

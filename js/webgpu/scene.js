@@ -1,0 +1,523 @@
+import { WindowViews } from './window-views.js';
+import { instanceBlocks, meshBlocks } from './visible-ranges.js';
+import { ProbeGrid } from './gi-grid.js';
+import { spruceBoughs } from './spruce.js';
+import { SeatImages } from './seats.js';
+import { Woodland } from './woodland.js';
+import { cabinFinishes } from '../cabin-light.js';
+import * as T from 'three';
+import { carBodyData } from '../carbody-data.js';
+import { distantTree, treeInstance, packGrove, groveValid } from './trees.js';
+import { geometryBuffers, upload } from './geometry.js';
+
+// Instance and pose tables are written once per frame, shared by both passes.
+// The firstInstance argument selects the object's range in the table.
+export const STRIDE = 40;
+const model = new T.Matrix4(), local = new T.Matrix4(), bind = new T.Matrix4();
+const white = new T.Color();
+const spriteSize = new T.Vector3(), spritePoint = new T.Vector3(), spin = new T.Quaternion();
+const forward = new T.Vector3(0,0,1);
+const cabinRows=['uCabA','uCabB','uCabC','uCabS','uDoorA','uDoorB','uDoorC','uCabD'];
+const front = (a,b) => a.order - b.order || a.material.id - b.material.id;
+const back = (a,b) => a.order - b.order || b.distance - a.distance;
+const cloudLayer = a => a.iPos && a.iCol && a.iRot;
+const supported = m => !m?.isShaderMaterial || m.uniforms?.contacts ||
+  m.name === 'Inland water' || m.name === 'Driver rain' || m.name === 'Driver lens';
+
+function reserve(data, length) {
+  if (length <= data.length) return data;
+  const next = new Float32Array(Math.max(length, data.length * 2));
+  next.set(data);
+  return next;
+}
+
+export class SceneDraws {
+  seats = new SeatImages();
+  tails = [];
+  cityLights = [];
+  lampOffsets = new WeakMap();
+  woodland = new Woodland();
+  cloudBounds = new T.Sphere();
+  worldBounds = new T.Sphere();
+  cameraView = new T.Frustum();
+  shadowView = new T.Frustum();
+  projection = new T.Matrix4();
+  lightProjection = new T.Matrix4();
+  instances = new Float32Array(4096 * STRIDE);
+  bones = new Float32Array(16384);
+  opaque = [];
+  blended = [];
+  casters = [];
+  reflectors = [];
+  grid = new ProbeGrid();
+  windows = new WindowViews();
+  origin = new T.Vector3();
+  epoch = 0;
+  staging = new Float32Array(0);
+
+  prepare({ scene, renderer, camera, sky, settings, lightPools, canopy, world, climate, player }, cache, device) {
+    this.count = this.boneCount = 0;
+    this.opaque.length = this.blended.length = this.casters.length = this.reflectors.length = 0;
+    this.grid.prepare({camera,settings,sky,climate},performance.now());
+    // The vehicle pools fill here. The pose resolver also uses the frame
+    // counter to avoid advancing a character twice for shadow and colour.
+    renderer.info.render.frame++;
+    scene.updateMatrixWorld();
+    camera.updateMatrixWorld();
+    this.camera = camera;
+    this.bare = !!climate?.bare;
+    this.tails.length=0;
+    this.cityLights.length=0;
+    this.dark=sky.nightK>.08;
+    // Keep baked transforms precise even far from the map's origin. Camera
+    // motion within a neighbourhood only changes the frame uniform.
+    if (this.origin.distanceToSquared(camera.position) > 1024*1024) {
+      this.origin.copy(camera.position).round();
+      this.epoch++;
+    }
+    this.projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+    this.cameraView.setFromProjectionMatrix(this.projection);
+    this.windows.prepare(camera,this.projection,settings);
+    scene.onBeforeRender(renderer,scene,camera,null,this.windows.active.length ? this.windows : null);
+    this.shadows = !!(settings.shadows && sky.sun.castShadow);
+    this.refreshShadow = this.shadows && (renderer.shadowMap.needsUpdate || !this.shadowValid);
+    if (this.refreshShadow) {
+      sky.sun.shadow.updateMatrices(sky.sun);
+      const sun = sky.sun.shadow.camera;
+      this.lightProjection.multiplyMatrices(sun.projectionMatrix,sun.matrixWorldInverse);
+      this.shadowView.setFromProjectionMatrix(this.lightProjection);
+    }
+    // Resolve the local body before taking any draw snapshots. A borrowed
+    // head, hat, held item or shadow can precede the torso in the draw list.
+    // Always use the current body after a wardrobe change or a car exit.
+    const actor=player?.mesh?.visible && player._cit?.parts?.cluster;
+    const posed=actor?.isSkinnedMesh && actor.visible && actor.layers.test(camera.layers);
+    if (posed) {
+      actor.onBeforeRender(renderer,scene,camera,actor.geometry,actor.material,null);
+      player.mesh.updateMatrixWorld(true);
+    }
+    scene.traverseVisible(o => {
+      if (o.isLOD && o.autoUpdate) o.update(camera);
+      if (o===lightPools?.glows || o===lightPools?.far?.mesh || (o.isPoints && o.name==='far-land-lights')) {
+        if (o.layers.test(camera.layers) && o.material.visible)
+          this.cityLights[o.isPoints ? 2 : o===lightPools.glows ? 0 : 1]=o;
+        return;
+      }
+      if ((!o.isMesh && !o.isSprite) || !o.layers.test(camera.layers) || o === sky.dome ||
+          o === lightPools?.pools || o === lightPools?.beams ||
+          (o.count === 0 && !o.material?.uniforms?.contacts) || !o.geometry?.attributes.position?.count) return;
+      // Transform the sphere once for all views. Pools with culling disabled
+      // deliberately do not promise a current instance bounding sphere.
+      const casts=this.refreshShadow && o.castShadow;
+      let sphere;
+      if (!o.isSprite && (o.frustumCulled || casts)) {
+        const source=o.boundingSphere!==undefined ? o : o.geometry;
+        if (!source.boundingSphere) source.computeBoundingSphere();
+        sphere=this.worldBounds.copy(source.boundingSphere).applyMatrix4(o.matrixWorld);
+      }
+      const inView = !o.frustumCulled || (o.isSprite ? this.cameraView.intersectsSprite(o) : this.cameraView.intersectsSphere(sphere));
+      const shadow = casts && (sphere ? this.shadowView.intersectsSphere(sphere) : this.shadowView.intersectsObject(o));
+      const indirect = this.grid.refresh && this.grid.intersects(o,sphere);
+      const mirror=this.windows.active.length ? this.windows.intersects(o,sphere) : 0;
+      if (!inView && !shadow && !indirect && !mirror) return;
+      // Visibility hooks resolve a person's pose, clothing and LOD.
+      if (cloudLayer(o.geometry.attributes)) {
+        if (inView && o.material.visible) this.clouds(device,cache,o);
+        return;
+      }
+      if (!supported(o.material)) return;
+      // WebGL's rear camera is a render target from a different device.
+      // Refresh the lens's nearby vehicle list even after an F8 switch.
+      if (inView && o.material?.name==='Driver lens') o.material.uniforms.live.value=false;
+      if (inView && !o.isSprite) this.windows.track(o);
+      if ((inView || mirror) && (!posed || o!==actor)) o.onBeforeRender(renderer,scene,camera,o.geometry,o.material,null);
+      if (!o.visible) return;
+      const g = o.material?.defines?.TREE_CROWN !== undefined ? distantTree(this.bare) :
+        o.geometry.userData?.spruce ? spruceBoughs(o.geometry) : o.geometry;
+      if (Array.isArray(o.material)) {
+        for (const group of g.groups)
+          this.collect(device,cache,o,g,o.material[group.materialIndex],group,camera,inView,shadow,indirect,mirror);
+      } else this.collect(device,cache,o,g,o.material,null,camera,inView,shadow,indirect,mirror);
+    });
+    const wood=this.woodland;
+    wood.update(world,camera.position,canopy,settings,climate,sky);
+    if (wood.strength>0) for(const m of wood.meshes) {
+      if (m.count && ((settings.grass!==false && !this.bare) || m.material.userData.woodland!==22))
+        this.collect(device,cache,m,m.geometry,m.material,null,camera,true,false);
+    }
+    this.opaque.sort(front);
+    this.blended.sort(back);
+  }
+
+  // Clouds are already depth-sorted by clouds.js. Put the camera-facing
+  // quads into one dynamic draw, retaining wind, tint and local illumination.
+  clouds(device,cache,o) {
+    const g=o.geometry, {iPos:p,iCol:c,iRot:r}=g.attributes;
+    const count=Math.min(g.instanceCount,p.count);
+    if (!count) return;
+    const first=this.count;
+    this.instances=reserve(this.instances,(this.count+count)*STRIDE);
+    const out=this.instances, eye=this.camera.position;
+    for (let i=0;i<count;i++) {
+      this.cloudBounds.center.fromBufferAttribute(p,i);
+      this.cloudBounds.radius=p.getW(i)*.708;
+      if (!this.cameraView.intersectsSphere(this.cloudBounds)) continue;
+      const k=this.count++*STRIDE;
+      spritePoint.copy(this.cloudBounds.center).sub(eye);
+      spriteSize.setScalar(p.getW(i));
+      spin.setFromAxisAngle(forward,Math.atan2(r.getY(i),r.getX(i))).premultiply(this.camera.quaternion);
+      model.compose(spritePoint,spin,spriteSize).toArray(out,k);
+      out.fill(0,k+16,k+STRIDE);
+      for (let j=0;j<4;j++) out[k+16+j]=c.array[i*4+j];
+      out[k+27]=out[k+28]=out[k+29]=1;
+      out[k+38]=+o.material.uniforms.map.value.flipY;
+    }
+    if (this.count>first) this.blended.push({buffers:geometryBuffers(device,cache.get(g),g),material:o.material,
+      start:0,size:g.index.count,first,count:this.count-first,order:o.renderOrder,distance:Infinity});
+  }
+
+  collect(device, cache, o, g, m, group, camera, visible, shadow, indirect=false, mirror=0) {
+    if (!m?.visible || !supported(m)) return;
+    const start = Math.max(group?.start ?? 0,g.drawRange.start);
+    const end = Math.min(g.index?.count ?? g.attributes.position.count,
+      g.drawRange.start + g.drawRange.count, group ? group.start+group.count : Infinity);
+    if (end-start < 3) return;
+    const first = this.count;
+    const count = o.isInstancedMesh ? Math.min(o.count,o.instanceMatrix.count) : 1;
+    if (count < 1) return;
+    const buffers = geometryBuffers(device,cache.get(g),g);
+    const pos = o.matrixWorld.elements, eye = camera.position;
+    const draw = { buffers, material:m, start, size:end-start, first, count, order:o.renderOrder, blocks:null, kind:-1,
+      distance:(pos[12]-eye.x)**2 + (pos[13]-eye.y)**2 + (pos[14]-eye.z)**2 };
+    if (visible) (m.transparent ? this.blended : this.opaque).push(draw);
+    if (shadow && m.depthWrite) this.casters.push(draw);
+    if (indirect && m.depthWrite && !m.transparent && !m.isMeshBasicMaterial) this.reflectors.push(draw);
+    if (mirror && m.depthWrite && !m.transparent && !m.isShaderMaterial) {
+      for(let i=0;i<this.windows.active.length;i++) if(mirror & (1<<i)) this.windows.active[i].draws.push(draw);
+    }
+    if (o.isSkinnedMesh) o.skeleton.update();
+    if (m.map?.matrixAutoUpdate) m.map.updateMatrix();
+    const attr = g.attributes;
+    const tree = m.defines?.TREE_CROWN !== undefined ? 10 :
+      m.defines?.TREE_NEAR !== undefined ? (attr.sprayUV ? 13 : 12) : 0;
+    if (tree) {
+      draw.crown=tree===10 && !this.bare;
+      draw.boughs=!!o.geometry.userData?.spruce;
+      draw.leaves=tree===13 || draw.boughs;
+    }
+    if (count >= 24 && !group && !attr.skinIndex && !attr.iPaint && !attr.chassis &&
+        (!tree || tree===10) && !m.uniforms?.contacts && this.retain(device,cache,o,g,m,draw,tree===10)) return;
+    this.instances = reserve(this.instances, (first+count)*STRIDE);
+    if (count > 8 && !attr.skinIndex && !attr.iPaint && !attr.aUvRect && !attr.aLit &&
+        !attr.chassis && !m.uniforms?.contacts) {
+      this.batchInstances(o,g,m,count,eye);
+    } else for (let i=0; i<count; i++) this.instance(o,g,m,i,eye);
+    draw.facade=this.instances[first*STRIDE+27]===15;
+    if(!tree) draw.kind=this.instances[first*STRIDE+27];
+    if(!tree && !group && !m.isShaderMaterial && (visible || mirror))
+      draw.blocks=meshBlocks(o,g,draw,this.instances[first*STRIDE+27]);
+    if (tree) {
+      const end=this.count*STRIDE;
+      this.count=first;
+      for (let k=first*STRIDE; k<end; k+=STRIDE) {
+        if (!treeInstance(this.instances,k,eye,tree,this.bare)) continue;
+        const to=this.count++*STRIDE;
+        if (to!==k) this.instances.copyWithin(to,k,k+STRIDE);
+      }
+      draw.count=this.count-first;
+    }
+  }
+
+  retain(device,cache,o,g,m,draw,grove=false) {
+    const record = cache.get(o);
+    const { instanceMatrix:matrix, instanceColor:color } = o;
+    const { aUvRect:rect, aLit:lit, aHome:home, position } = g.attributes;
+    const positionVersion=(position.data??position).version;
+    const { count } = draw;
+    // Objects re-written each frame use the single dynamic upload instead.
+    if (record.changed === cache.frame-1 && record.matrixVersion !== matrix.version) {
+      record.changed = cache.frame;
+      record.matrixVersion = matrix.version;
+      record.signature = null;
+      return false;
+    }
+    let dirty = record.epoch !== this.epoch || record.matrix !== matrix || record.matrixVersion !== matrix.version ||
+      record.position!==position || record.positionVersion!==positionVersion ||
+      record.color !== color || record.colorVersion !== color?.version || record.count !== count ||
+      record.rect !== rect || record.rectVersion !== rect?.version || record.lit !== lit || record.litVersion !== lit?.version ||
+      record.home !== home || record.homeVersion !== home?.version || record.material !== m || !record.signature ||
+      record.grove !== grove || (grove && !groveValid(record,this.bare));
+    // The first instance includes the parent transform, tint, UV matrix and
+    // material properties whose edits need not bump any Three.js version.
+    const live = this.instances, first = this.count;
+    this.instances = this.staging = reserve(this.staging,count*STRIDE);
+    this.count = 0;
+    this.instance(o,g,m,0,this.origin);
+    if (!dirty) {
+      for (let k=0;k<STRIDE;k++) if (this.staging[k] !== record.signature[k]) { dirty = true; break; }
+    }
+    if (dirty) {
+      Object.assign(record,{epoch:this.epoch,matrix,matrixVersion:matrix.version,color,colorVersion:color?.version,
+        count,rect,rectVersion:rect?.version,lit,litVersion:lit?.version,home,homeVersion:home?.version,
+        position,positionVersion,material:m,changed:cache.frame,signature:this.staging.slice(0,STRIDE)});
+      if (rect || lit) {
+        for (let i=1;i<count;i++) this.instance(o,g,m,i,this.origin);
+      } else {
+        this.count = 0;
+        this.batchInstances(o,g,m,count,this.origin);
+      }
+      record.grove=grove;
+      const kept=grove ? packGrove(this.staging,STRIDE,count,this.origin,record,this.bare) : count;
+      record.blocks=!grove && !m.isShaderMaterial && !m.transparent
+        ? instanceBlocks(g,draw,this.staging,this.origin,STRIDE) : null;
+      for (let k=33;k<kept*STRIDE;k+=STRIDE) this.staging[k] = -1;
+      if (kept) record.vertices = upload(device,record.vertices,this.staging.subarray(0,kept*STRIDE),GPUBufferUsage.STORAGE);
+    }
+    this.instances = live;
+    this.count = first;
+    if (grove) draw.count=record.treeCount;
+    draw.retained = record;
+    draw.blocks = record.blocks;
+    if(!grove) draw.kind=record.signature[27];
+    draw.first = 0;
+    return true;
+  }
+
+  batchInstances(o,g,m,count,eye) {
+    // All instances in a plain batch have the same material. Prepare it
+    // once, then only compose transforms and apply the optional RGB tint.
+    const out = this.instances, first = this.count * STRIDE;
+    this.instance(o,g,m,0,eye);
+    const tint = o.instanceColor, c = m.color ?? white;
+    for (let i=1; i<count; i++) {
+      const k = this.count++ * STRIDE;
+      out.copyWithin(k+16,first+16,first+STRIDE);
+      o.getMatrixAt(i,local);
+      model.multiplyMatrices(o.matrixWorld,local);
+      model.toArray(out,k);
+      out[k+12] = model.elements[12]-eye.x;
+      out[k+13] = model.elements[13]-eye.y;
+      out[k+14] = model.elements[14]-eye.z;
+      if (tint) {
+        out[k+16] = c.r*tint.getX(i);
+        out[k+17] = c.g*tint.getY(i);
+        out[k+18] = c.b*tint.getZ(i);
+      }
+    }
+  }
+
+  // A pair of emitters follows the actual lens clusters, including vehicles
+  // with different lengths. Only scan the merged geometry on its first use.
+  rearLights(g,out,k,brake) {
+    const z=out[k+14], x=out[k+12], y=out[k+13];
+    if (x*x+y*y+z*z>24*24) return;
+    let points=this.lampOffsets.get(g);
+    if (!points) {
+      const {position:p,cfx}=g.attributes;
+      const sides=[new T.Box3(),new T.Box3()];
+      const point=new T.Vector3();
+      for (let i=0;i<cfx.count;i++) {
+        if (cfx.getZ(i)!==1) continue;
+        sides[+(p.getX(i)>0)].expandByPoint(point.fromBufferAttribute(p,i));
+      }
+      points=sides.filter(b=>!b.isEmpty()).map(b=>{
+        const pt=b.getCenter(new T.Vector3());
+        pt.z=b.max.z;
+        return pt;
+      });
+      this.lampOffsets.set(g,points);
+    }
+    for (const point of points) {
+      const pos=spritePoint.copy(point).applyMatrix4(model);
+      this.tails.push({x:pos.x-model.elements[12]+x,y:pos.y-model.elements[13]+y,
+        z:pos.z-model.elements[14]+z,dx:out[k+8],dz:out[k+10],brake});
+    }
+  }
+
+  pose(o, i, texture) {
+    if (o.isSkinnedMesh) {
+      const skeleton = o.skeleton, size = skeleton.bones.length * 16;
+      const start = this.boneCount;
+      this.boneCount += size;
+      this.bones = reserve(this.bones,this.boneCount);
+      for (let j=0; j<size; j+=16) {
+        bind.fromArray(skeleton.boneMatrices,j).premultiply(o.bindMatrixInverse)
+          .multiply(o.bindMatrix).toArray(this.bones,start+j);
+      }
+      return 1+start/16;
+    }
+    if (!texture || !o.instanceColor) return 0;
+    const { width, data } = texture.image;
+    const start = this.boneCount;
+    this.boneCount += width/3*16;
+    this.bones = reserve(this.bones,this.boneCount);
+    let at = Math.round(o.instanceColor.getX(i))*width*4;
+    for (let b=start; b<this.boneCount; b+=16,at+=12) {
+      for (let col=0; col<4; col++) {
+        const j = b+4*col;
+        this.bones[j]=data[at+col]; this.bones[j+1]=data[at+4+col];
+        this.bones[j+2]=data[at+8+col]; this.bones[j+3]=col === 3 ? 1 : 0;
+      }
+    }
+    return 1+start/16;
+  }
+
+  instance(o,g,m,i,eye) {
+    const out = this.instances, k = this.count++ * STRIDE;
+    const a = g.attributes;
+    const contacts = m.uniforms?.contacts?.value.image.data;
+    if (o.isSprite) {
+      spriteSize.setFromMatrixScale(o.matrixWorld);
+      spritePoint.setFromMatrixPosition(o.matrixWorld);
+      if (!m.sizeAttenuation) {
+        const d = -model.copy(this.camera.matrixWorldInverse).multiply(o.matrixWorld).elements[14];
+        spriteSize.multiplyScalar(d);
+      }
+      spin.setFromAxisAngle(forward,m.rotation).premultiply(this.camera.quaternion);
+      model.compose(spritePoint,spin,spriteSize);
+      local.makeTranslation(.5-o.center.x,.5-o.center.y,0);
+      model.multiply(local);
+    } else if (contacts) {
+      const t = i*20, s = contacts[t+3]*.54;
+      model.set(s,0,0,contacts[t],s*contacts[t+4],-s*contacts[t+5],1,contacts[t+1],
+        0,-s,0,contacts[t+2],0,0,0,1);
+    } else if (o.isInstancedMesh) {
+      o.getMatrixAt(i,local);
+      model.multiplyMatrices(o.matrixWorld,local);
+    } else model.copy(o.matrixWorld);
+    // Keep shader arithmetic near zero, even 100 km from Pardubice.
+    model.toArray(out,k);
+    out[k+12] = model.elements[12]-eye.x;
+    out[k+13] = model.elements[13]-eye.y;
+    out[k+14] = model.elements[14]-eye.z;
+    const skin = a.skinIndex ? this.pose(o,i,m.uniforms?.uFarPose?.value) : 0;
+    const paint = a.iPaint;
+    const tint = !skin && o.instanceColor;
+    const c = m.color ?? white;
+    out[k+16] = paint ? paint.getX(i) : c.r * (tint ? tint.getX(i) : 1);
+    out[k+17] = paint ? paint.getY(i) : c.g * (tint ? tint.getY(i) : 1);
+    out[k+18] = paint ? paint.getZ(i) : c.b * (tint ? tint.getZ(i) : 1);
+    out[k+19] = m.transparent ? m.opacity : 1;
+    out[k+20] = m.emissive ? m.emissive.r*m.emissiveIntensity : 0;
+    out[k+21] = m.emissive ? m.emissive.g*m.emissiveIntensity : 0;
+    out[k+22] = m.emissive ? m.emissive.b*m.emissiveIntensity : 0;
+    out[k+23] = m.emissiveMap ? 1 : 0;
+    out[k+24] = m.roughness ?? .95;
+    out[k+25] = m.metalness ?? 0;
+    out[k+26] = m.alphaTest || 0;
+    // Inland water also has a surf attribute. It encodes the bank, not paving.
+    out[k+27] = m.userData.woodland || (m.name === 'Inland water' ? 4 : a.cfx ? 2 : m.userData.orthoDetail ? 11 :
+      m.userData.streetSurface || a.surf ? 3 : (m.isMeshBasicMaterial || o.isSprite) ? 1 : 0);
+    const uv = m.map?.matrix.elements;
+    out[k+28] = uv?.[0] ?? 1; out[k+29] = uv?.[4] ?? 1;
+    out[k+30] = uv?.[6] ?? 0; out[k+31] = uv?.[7] ?? 0;
+    out[k+32] = m.vertexColors && a.color ? 1 : 0;
+    out[k+33] = skin;
+    out[k+34] = m.polygonOffset ? m.polygonOffsetUnits * 0.00000006 : 0;
+    out[k+35] = m.fog ? 1 : 0;
+    out[k+36] = uv?.[3] ?? 0; out[k+37] = uv?.[1] ?? 0;
+    out[k+38] = m.map?.flipY ? 1 : 0;
+    out[k+39] = o.receiveShadow ? 1 : 0;
+    if (a.laid && o.userData.rutClock) {
+      out[k+27]=25;
+      out[k+36]=o.userData.rutClock.value;
+    } else if (o.name==='skidmarks') {
+      out[k+27]=24;
+    } else if (m.name === 'Inland water') {
+      const {uWind,uTime,uContact,uPassing}=m.uniforms;
+      out[k+24]=uWind.value;
+      out[k+25]=uTime.value;
+      uContact.value.toArray(out,k+20);
+      uPassing.value.toArray(out,k+28);
+      out[k+20]-=eye.x; out[k+21]-=eye.z;
+      out[k+28]-=eye.x; out[k+29]-=eye.z;
+    } else if (m.name === 'Driver lens') {
+      const {nearCar,carTint,back,eye:lens}=m.uniforms;
+      out[k+27]=17;
+      out[k+34]=-.00008;
+      out[k+16]=lens.value.x-eye.x;
+      out[k+17]=lens.value.y-eye.y;
+      out[k+18]=lens.value.z-eye.z;
+      back.value.toArray(out,k+20);
+      out[k+36]=this.boneCount/16;
+      this.bones=reserve(this.bones,this.boneCount+32);
+      for (let j=0;j<4;j++) {
+        const c=nearCar.value[j], offset=this.boneCount+j*4;
+        this.bones.set([c.x-eye.x,c.y-eye.y,c.z-eye.z,c.w],offset);
+        carTint.value[j].toArray(this.bones,offset+16);
+      }
+      this.boneCount+=32;
+    } else if (m.name === 'Driver rain') {
+      const u=m.uniforms;
+      out[k+27] = 16;
+      u.dash.value.toArray(out,k+16);
+      u.pane.value.toArray(out,k+36);
+      out[k+39] = u.normalIn.value.y;
+      out[k+24] = u.low.value;
+      out[k+25] = u.slush.value;
+      out[k+26] = u.cycle.value;
+      out.set([u.phase.value,u.amount.value,u.seconds.value,u.speed.value],k+20);
+      out.set([u.reach.value,u.halfWidth.value,u.normalIn.value.z,u.base.value],k+28);
+    } else if (a.cfx) {
+      const state = carBodyData.get(m);
+      out[k+20] = paint ? +(paint.getW(i)>=1.5) : state?.lit ?? 0;
+      out[k+21] = state?.brake ?? 0;
+      out[k+22] = a.iLook?.getX(i) ?? m.clearcoat ?? 1;
+      if (this.dark && out[k+20]>.5) this.rearLights(g,out,k,out[k+21]);
+      const cab = m.userData.glassU;
+      if (cab?.uCabC && !paint) {
+        const rows=cab.uCabP?.value;
+        const show=cab.uCabD.value.w>1.5 || (cab.uCabD.value.w>.5 && out[k+20]>.5);
+        out[k+28]=show ? (rows?.x>=0 ? this.seats.row(rows.x) : -2) : -1;
+        out[k+29]=this.seats.row(rows?.y);
+        out[k+30]=Math.sign(cab.uCabW?.value?.x || -1);
+        out[k+31]=cab.uCabPose?.value.x ?? 0;
+        // Share the dynamic pose upload. Two matrices hold eight cabin
+        // vectors, indexed only by the near vehicle fragment shader.
+        out[k+36] = 1+this.boneCount/16;
+        this.bones = reserve(this.bones,this.boneCount+32);
+        for (const key of cabinRows) {
+          cab[key].value.toArray(this.bones,this.boneCount);
+          this.boneCount+=4;
+        }
+      }
+      out[k+38] = state?.decal ? 0 : -1;
+    } else if (a.chassis || contacts) {
+      out[k+27] = contacts ? 6 : 5;
+      out[k+16] = out[k+17] = out[k+18] = 0;
+      if (contacts) out[k+19] = contacts[20*i+7] * m.uniforms.strength.value;
+    } else if (a.aUvRect?.isInstancedBufferAttribute) {
+      const rect = a.aUvRect;
+      out[k+27] = 7;
+      out[k+28] = rect.getZ(i) - rect.getX(i);
+      out[k+29] = rect.getW(i) - rect.getY(i);
+      out[k+30] = rect.getX(i);
+      out[k+31] = rect.getY(i);
+      if (out[k+30] < 0) out[k+20]=out[k+21]=out[k+22]=.02;
+    } else if (a.aLit?.isInstancedBufferAttribute && a.aHome) {
+      const lit = a.aLit;
+      out[k+27] = 8;
+      out[k+24] = .21;
+      out[k+25] = lit.getW(i);
+      out[k+38] = a.aHome.getX(i);
+      out[k+20] = lit.getX(i); out[k+21] = lit.getY(i); out[k+22] = lit.getZ(i);
+    } else if (a.up01) {
+      out[k+27] = 9;
+      out.set(m.userData.grassFade ?? [16,29],k+24);
+    } else if (cabinFinishes.has(m)) {
+      const finish = cabinFinishes.get(m);
+      out[k+27] = finish === 'switches' ? 19 : finish === 'paper' ? 20 : 18;
+    } else if (a.uv1 && !a.surf && m.isMeshLambertMaterial && a.color) {
+      const key=m.customProgramCacheKey?.();
+      if (key?.startsWith('atc-landmark-')) out[k+27] = 14;
+      if (key?.startsWith('atc-facade-')) out[k+27] = 15;
+    }
+  }
+}
+
+export function relativeProjection(matrix,eye,target,offset) {
+  const m = matrix.elements;
+  matrix.toArray(target,offset);
+  for (let r=0; r<4; r++)
+    target[offset+12+r] = m[r]*eye.x + m[4+r]*eye.y + m[8+r]*eye.z + m[12+r];
+}

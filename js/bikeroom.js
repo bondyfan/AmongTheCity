@@ -115,6 +115,7 @@ export class BikeRoom {
     const data = {};
     if (b) data.bike = [...key(b), round(b.pitch), round(b.roll), round(b.steer),
       round(b.crank % (2 * Math.PI)), round(b.stand), round(b.cadence)];
+    if (b?.type === MX && b.brake > .05) data.bikeBrake = true;
     if (this.own.length) {
       const o = this.parked.get(this.own[this.next++ % this.own.length]);
       if (o && o !== b && !this.taken.has(o.id))
@@ -169,6 +170,8 @@ export class BikeRoom {
     b.id = id; b.type = type; b.paint = paint;
     b.x = r.x; b.y = r.y; b.z = r.z; b.heading = r.h;
     b.stand = stand; b.pitch = pitch;
+    b.lit = true;
+    b.brake = type === MX && r.state.bikeBrake === true ? 1 : 0;
     b.roll = roll + ((b.roll ?? roll) - roll) * decay;
     b.steer = steer + ((b.steer ?? steer) - steer) * decay;
     const delta = crank - b.crank;

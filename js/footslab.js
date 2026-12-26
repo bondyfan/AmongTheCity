@@ -21,6 +21,11 @@ import { vergeAt, vergeLift, bayAt, FOOT_LIFT, BAY_W } from './streets.js';
 import { nearestSeg } from './roadsegments.js';
 import { stampShaped } from './quayedge.js';
 
+// These mapped strips yield to the rounded mouth of a street. Tracks,
+// stairs, bridges and paths on other levels keep their own surface.
+export const groundPath = r => !r.d && !r.l && !r.br && !r.tunnel &&
+  (r.t === 'footway' || r.t === 'cycleway' || r.t === 'path');
+
 const VERGE_REACH = 10.5;                    // m past a kerbed street's edge its band still pulls (js/city.js)
 
 // ---- how hard a street may pull a footway off its own level ---------------------

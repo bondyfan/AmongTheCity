@@ -50,6 +50,7 @@ import { dealerUniforms, paintGLSL } from './stores/showlight.js';
 // the scene pass, so the lamps' exemption from the curve only matters on low.
 
 import * as THREE from 'three';
+import { carBodyData } from './carbody-data.js';
 import { U, SKY_GLSL, headMat, tailMat, brakeMat } from './carpaint.js';
 import { lampDirectPatch } from './lampmap.js';
 import { GLASS_VERT_DECL, GLASS_VERT, GLASS_FRAG_DECL, glassFrag, glassUniforms } from './carglass.js';
@@ -159,6 +160,7 @@ function build(opt) {
   // buffer; the distance dress is coarser and its patches stand further off.
   const uPull = { value: inst ? 1.6e-4 : 6e-5 };
   const decal = opt.decal ?? null;
+  carBodyData.set(m,{decal,lit:uLit.value,brake:uBrake.value});
   // the cabin behind the glass and the door region (js/carglass.js): per car only
   const glassU = inst ? null : glassUniforms(opt.key ?? '', opt.hex, opt.door ?? null, opt.tint ?? null);
   m.userData.glassU = glassU;

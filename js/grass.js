@@ -80,6 +80,7 @@ function grassMaterial(fade0, fade1) {
     alphaTest: .32,
     side: THREE.DoubleSide,   // a blade is one-sided geometry seen from anywhere
   });
+  mat.userData.grassFade = [fade0, fade1];
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWeather = WEATHER;
     shader.uniforms.uTime = { value: 0 };

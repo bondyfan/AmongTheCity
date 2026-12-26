@@ -260,8 +260,10 @@ export function initOrtho(terrain = null) {
       const key = pending[0], entry = pending[1];
       const big = entry.bytes >= pxBytes(PX_NEAR);
       if (big && small) break;               // a near photo gets a frame of its own
+      if (tiles.get(key) !== entry) { pending.splice(0, 2); entry.tex.dispose(); continue; }
+      // Keep the coarse material visible until the last strip has landed.
+      if (renderer?.stagePhoto?.(entry.tex) === false) break;
       pending.splice(0, 2);
-      if (tiles.get(key) !== entry) { entry.tex.dispose(); continue; }   // evicted meanwhile
       renderer?.initTexture?.(entry.tex);
       entry.mat.map = entry.tex; entry.mat.color.set(0xffffff); entry.mat.needsUpdate = true;
       if (big || ++small >= UPLOAD_SMALL) break;

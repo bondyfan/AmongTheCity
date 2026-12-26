@@ -121,7 +121,7 @@ const HEMI_NIGHT = .013;
 // texture, and the sunlit side a touch brighter than it was.)
 // One object, not constants, so the pair can be retuned on a live page by eye
 // (__atc.sky.light) the way heightfog.js HAZE is; `bounce` is BOUNCE below.
-export const LIGHT = { hemiDay: 0.88, sunI: 3.12, bounce: 0.56 };
+export const LIGHT = { hemiDay: 0.80, sunI: 3.46, bounce: 0.49 };
 // The fill's SKY colour follows the sky: clear blue by day, the lavender of
 // the sunset sky through the golden hour, moonlit blue at night. Its GROUND
 // colour is light thrown back up off the sunlit streets (BOUNCE below), warm
@@ -303,12 +303,13 @@ const SKY_FRAG = /* glsl */`
       float den = cfbm(cuv * 1.1) * 0.72 + cfbm(cuv * 3.1 + 40.0) * 0.28;
       cov = smoothstep(0.54, 0.72, den + .32 * uStorm) * smoothstep(0.015, 0.14, h) * uCloudAmt;
       float thick = smoothstep(.47, .89, den + .12 * uStorm);
-      vec3 cLight = mix(vec3(.004, .005, .008), vec3(1.08, 1.06, 1.02), uDay);
-      vec3 cShade = mix(vec3(.001, .0015, .003), vec3(0.72, 0.76, 0.84), uDay);
+      float cloudDay = uDay * smoothstep(.003,.095,uDay);
+      vec3 cLight = mix(vec3(.0014, .0019, .0032), vec3(1.08, 1.06, 1.02), cloudDay);
+      vec3 cShade = mix(vec3(.0003, .00046, .00081), vec3(0.72, 0.76, 0.84), cloudDay);
       vec3 cloudCol = mix(cLight, cShade, thick) * (1. - .32 * uStorm);
       cloudCol *= mix(.48 + .52 * uDay, 1., uDay);
       // silver lining: cloud edges facing the sun catch its color
-      cloudCol += uSunColor * pow(sunDot, 4.0) * 0.35 * (1.0 - thick) * uDay;
+      cloudCol += uSunColor * pow(sunDot, 4.0) * 0.35 * (1.0 - thick) * cloudDay;
       col = mix(col, cloudCol, cov);
     }
     #ifndef ATC_ENV
@@ -321,7 +322,7 @@ const SKY_FRAG = /* glsl */`
       float clear = smoothstep(.025,.24,air.b-air.r);
       air = mix(air * (1.22 + .18*sunDot), air * vec3(.51,.81,1.14), clear);
       air *= mix(vec3(1.),uSunColor,.46*sunDot*(1.-clear));
-      float k = smoothstep(.01,.15,h)*uMiruSky*uDay*(1.-uStorm*.90);
+      float k = smoothstep(.01,.15,h)*uMiruSky*uDay*smoothstep(.003,.095,uDay)*(1.-uStorm*.90);
       col = mix(col, air + .028*uHorizon, k*${TROPICAL ? ".20" : ".79"});
       // Integrate density in four altitude slices of a drifting lower bank.
       // The sun-facing edge is thinner and warmer than the shaded base.

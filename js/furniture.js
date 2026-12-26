@@ -25,7 +25,8 @@ import { station } from './miru-props.js';
 import { SURF } from './surfaces.js';
 import { at, box, part, drum, post, bar } from './propkit.js';
 import { AD_COUNT } from './signfaces.js';
-import { inLandmark, landmarkProp } from './landmarks.js';
+import { inLandmark, landmarkProp, SWITCH } from './landmarks.js';
+import { shelterPanes } from './pardubice-shelters.js';
 
 // Colours are held as hex and unpacked through the caller's THREE.Color
 // scratch, so this module needs no three.js import of its own.
@@ -331,6 +332,7 @@ const PROPS = {
  * @param chunkOf (x, z) => key
  */
 export function furnitureInto(sink, cell, key, terrain, col, rndAt, chunkOf, deco = null) {
+  if (SWITCH.on && terrain && deco && cell) shelterPanes(deco,cell,key,terrain);
   if (!terrain || (!cell?.furniture?.length && !cell?.paved?.some(p=>p._townLot))) return;
   // ABSOLUTE heights: every prop is placed at terrain.heightAt already, so the
   // chunk-wide drape must skip them. Without the fix mark, a 7 m lamp mast in

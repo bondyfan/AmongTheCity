@@ -340,6 +340,7 @@ function spruce(variant) {
   g.setAttribute('uv', new THREE.BufferAttribute(cat(uv, S.uv), 2));
   const all = new Uint16Array(idx.length + S.idx.length);
   all.set(idx); for (let i = 0; i < S.idx.length; i++) all[idx.length + i] = S.idx[i] + off;
+  g.userData.spruce = { variant, stem: off, firstIndex: idx.length };
   g.setIndex(new THREE.BufferAttribute(all, 1));
   return g;
 }

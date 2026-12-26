@@ -21,6 +21,7 @@
 // flag because the same raster then carries the difference between a mown verge
 // and an unmown meadow, which is most of what stops a field looking like a lawn.
 
+import { stampPolygon } from './polygon-grid.js';
 import { region } from './regions.js';
 import { YardCover } from './grass-yard.js';
 import { brookField, nearest as nearestBrook, section as bankSection } from './water/brook.js';
@@ -91,7 +92,7 @@ export class GrassMask {
   }
 
   /** Drop everything — a tile arriving changes what the ground is made of. */
-  resetQueue() { this.queue.length = 0; this._queued.clear(); }
+  resetQueue() { this._pending = null; this.queue.length = 0; this._queued.clear(); }
   clear() { this.masks.clear(); this.resetQueue(); }
 
   /**
@@ -107,6 +108,12 @@ export class GrassMask {
     if (tx === undefined || tz === undefined || !tile) { this.clear(); return; }
     const c0x = Math.floor((tx * tile) / CHUNK), c1x = Math.floor(((tx + 1) * tile) / CHUNK);
     const c0z = Math.floor((tz * tile) / CHUNK), c1z = Math.floor(((tz + 1) * tile) / CHUNK);
+    // A tile arriving halfway through a raster invalidates its scratch
+    // buffer as well. Its key stays at the head of the queue.
+    if (this._pending) {
+      const [x,z]=this.queue[0].split(',').map(Number);
+      if (x>=c0x-1 && x<=c1x && z>=c0z-1 && z<=c1z) this._pending=null;
+    }
     for (const key of [...this.masks.keys()]) {
       const [cx, cz] = key.split(',').map(Number);
       if (cx >= c0x - 1 && cx <= c1x && cz >= c0z - 1 && cz <= c1z) this.masks.delete(key);
@@ -202,19 +209,27 @@ export class GrassMask {
     const t0 = performance.now();
     let n = 0;
     while (this.queue.length && performance.now() - t0 < budgetMs) {
-      const key = this.queue.shift();
+      const key=this.queue[0];
+      this._pending ??= this._raster(key);
+      if (!this._pending.next().done) continue;
+      this._pending=null;
+      this.queue.shift();
       this._queued.delete(key);
-      this._build(key);
       n++;
     }
     return n;
   }
 
   _build(key) {
+    for (const _ of this._raster(key)) { /* synchronous callers need the whole mask */ }
+  }
+
+  // Yield between features and during expensive road cuts. Only publish
+  // a complete tile so partial paving never leaks into the blade buffer.
+  *_raster(key) {
     const cell = this.city.chunkIndex.get(key);
     const m = new Uint8Array(N * N);
-    this.masks.set(key, m);
-    if (!cell) return;                      // off the mapped world: no grass
+    if (!cell) { this.masks.set(key,m); return; }                      // off the mapped world: no grass
     const [ci, cj] = key.split(',').map(Number);
     const x0 = ci * CHUNK, z0 = cj * CHUNK;
 
@@ -224,6 +239,7 @@ export class GrassMask {
 
     // 2. Green polygons say how tall, and two of them say "none".
     for (const g of cell.green) {
+      yield;
       if (!g.o || g.o.length < 3) continue;
       const h = BARE_GREEN.has(g.t) ? 0 : MEADOW_TYPES.has(g.t) || openGrass(g) ? MEADOW
         : czech && (g.t === 'forest' || g.t === 'wood') ? WOOD_GRASS : MOWN;
@@ -237,6 +253,7 @@ export class GrassMask {
     //    no beats yes: OSM draws a park straight over the path through it, and
     //    a tuft standing in the tarmac is worse than a bare verge.
     for (const p of cell.paved) if (p.o?.length >= 3) {
+      yield;
       if (this.yards && p.t==='yard' && !p.s) {
         fillPolygon(m.yard ??= new Uint8Array(N*N), x0,z0,p.o,p.i,1);
       } else fillPolygon(m, x0, z0, p.o, p.i, 0);
@@ -269,6 +286,7 @@ export class GrassMask {
     // carriageway, js/streets.js: no tufts through the paving)
     const ways = trackBorders(this.city.chunkIndex,ci,cj,cell.roads);
     for (const r of ways) {
+      yield;
       const hw = (r.w ?? 3) / 2;
       if (r.br && this.terrain) {
         stampLine(m, x0, z0, r.p, hw + .6, -1, hw + .6, r, this.terrain);
@@ -305,10 +323,10 @@ export class GrassMask {
     // and the verges keep their grass.
     if (this.terrain) {
       for (const r of cell.roads) {
-        if (!r.br && r.p?.length > 1) shearLine(m, x0, z0, r, (r.w ?? 3) / 2 + 4.5, this.terrain);
+        if (!r.br && r.p?.length > 1) yield* shearLine(m, x0, z0, r, (r.w ?? 3) / 2 + 4.5, this.terrain);
       }
       for (const r of cell.rails) {
-        if (!r.br && r.p?.length > 1) shearLine(m, x0, z0, r, 2.2 + 4.5, this.terrain);
+        if (!r.br && r.p?.length > 1) yield* shearLine(m, x0, z0, r, 2.2 + 4.5, this.terrain);
       }
       if (m.cut) {
         m.owners=new Set([key]);
@@ -320,7 +338,9 @@ export class GrassMask {
     // concrete and no area at all. Only UNMAPPED cells may be overruled here —
     // where OSM drew a lawn the lawn wins, because this is for the silence
     // between features and not an argument with the map.
+    yield;
     const sealed = sealedGrid(cell, ci, cj, this.terrain, this.city);
+    yield;
     if (sealed) {
       const step = SEAL_RES / RES;                    // mask cells per sealed cell
       const border = this.yards && pavingBorder(sealed);
@@ -352,6 +372,7 @@ export class GrassMask {
     if (this.ground) {
       let verge;
       for (let j = 0; j < N; j++) {
+        if (j%12===0) yield;
         for (let i = 0; i < N; i++) {
           // Inferred four-metre rectangles sit BELOW mapped lawns. A
           // neighbouring roof or pavement must not erase the entire lawn.
@@ -368,6 +389,7 @@ export class GrassMask {
         }
       }
     }
+    this.masks.set(key,m);
   }
 }
 
@@ -382,7 +404,7 @@ export class GrassMask {
  * raw height clears the cap pay for the road profile.
  */
 const SHEAR_FLARE = 5, SHEAR_OVER = 0.3;
-function shearLine(m, x0, z0, r, hw, terrain) {
+function* shearLine(m, x0, z0, r, hw, terrain) {
   const pts = r.p;
   r._len ??= polylineLength(pts);
   const reach = hw + SHEAR_FLARE, reach2 = reach * reach;
@@ -397,6 +419,7 @@ function shearLine(m, x0, z0, r, hw, terrain) {
     const L = Math.hypot(dx, dz), len2 = dx * dx + dz * dz || 1e-9;
     if (i1 >= i0 && j1 >= j0) {
       for (let j = j0; j <= j1; j++) {
+        if ((j-j0)%6===0) yield;
         const pz = z0 + (j + 0.5) * RES;
         for (let i = i0; i <= i1; i++) {
           if (!m[j * N + i]) continue;
@@ -421,33 +444,7 @@ function shearLine(m, x0, z0, r, hw, terrain) {
 
 /** Even-odd scanline fill of a ring with holes, at the row centres. */
 export function fillPolygon(m, x0, z0, outer, holes, value) {
-  let jz0 = Infinity, jz1 = -Infinity;
-  for (const [, z] of outer) { if (z < jz0) jz0 = z; if (z > jz1) jz1 = z; }
-  let j0 = Math.max(0, Math.floor((jz0 - z0) / RES));
-  let j1 = Math.min(N - 1, Math.ceil((jz1 - z0) / RES));
-  const xs = [];
-  for (let j = j0; j <= j1; j++) {
-    const zc = z0 + (j + 0.5) * RES;
-    xs.length = 0;
-    crossings(outer, zc, xs);
-    for (const h of holes ?? []) if (h.length >= 3) crossings(h, zc, xs);
-    if (xs.length < 2) continue;
-    xs.sort((a, b) => a - b);
-    for (let k = 0; k + 1 < xs.length; k += 2) {
-      let i0 = Math.max(0, Math.ceil((xs[k] - x0) / RES - 0.5));
-      let i1 = Math.min(N - 1, Math.floor((xs[k + 1] - x0) / RES - 0.5));
-      for (let i = i0; i <= i1; i++) m[j * N + i] = value;
-    }
-  }
-}
-
-function crossings(ring, zc, out) {
-  const n = ring.length;
-  for (let k = 0; k < n; k++) {
-    const [ax, az] = ring[k], [bx, bz] = ring[(k + 1) % n];
-    if ((az <= zc) === (bz <= zc)) continue;
-    out.push(ax + ((zc - az) / (bz - az)) * (bx - ax));
-  }
+  stampPolygon(m,N,RES,x0,z0,outer,holes,value);
 }
 
 /** Stamp a corridor of half-width `hw` around a polyline. */

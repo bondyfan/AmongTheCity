@@ -18,6 +18,8 @@ const lamps = {
   uCabScreen: { value: screen }, uCabSide: { value: side }, uCabSill: { value: sill },
   ...glazingLights,
 };
+export { lamps as cabinLights };
+export const cabinFinishes = new WeakMap();
 
 export const CABIN_VOLUME = /* glsl */`
   uniform mat4 uCabinLocal;
@@ -81,6 +83,7 @@ const glass = /* glsl */`
 // Install once when making a material. The switches have their own emissive
 // ink and the instrument atlas is a separate unlit mesh.
 export function cabinMaterial(mat, switches = false, windowPaper = false) {
+  cabinFinishes.set(mat, switches ? 'switches' : windowPaper ? 'paper' : 'trim');
   const prior = mat.onBeforeCompile, key = mat.customProgramCacheKey();
   mat.customProgramCacheKey = () => (windowPaper ? 'cab-paper|' : switches ? 'cab-switches|' : 'cab-light|') + key;
   mat.onBeforeCompile = function(sh, renderer) {

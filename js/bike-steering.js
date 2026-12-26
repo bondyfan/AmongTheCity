@@ -1,9 +1,9 @@
 // The rider steers with a fraction of available curvature. Filtering that
 // fraction keeps a held key steady when speed changes or a tyre leaves tarmac.
 // The two critically damped responses have continuous velocity on a reversal.
-export function turnInput(b, input, dt) {
+export function turnInput(b, input, dt, response) {
   const target = Math.max(-1, Math.min(1, input));
-  const rate = (target === 0 ? 23 : 18) - 5 * Math.min(1, b.v / 12);
+  const rate = response ?? (target === 0 ? 23 : 18) - 5 * Math.min(1, b.v / 12);
   const offset = (b.turn ?? 0) - target, velocity = b.turnV ?? 0;
   const step = (velocity + rate * offset) * dt, decay = Math.exp(-rate * dt);
   b.turnV = (velocity - rate * step) * decay;
@@ -21,13 +21,13 @@ export function steerBike(b, wheelbase, lock, grip, shuffle) {
   return bend * Math.max(shuffle, b.v);
 }
 
-export function leanBike(b, yaw, limit, dt) {
+export function leanBike(b, yaw, limit, dt, rate = 19) {
   // The bike and rider share one root, including the first-person eye.
   // Attenuate the whole-body lean even on short taps, and cap brake slides.
   const lean = .56 * Math.atan(b.v * yaw / 9.81);
   const bank = Math.max(-limit, Math.min(limit, lean));
   const target = bank * (1 - b.stand) - .08 * b.stand;
-  const rate = 19, decay = Math.exp(-rate * dt);
+  const decay = Math.exp(-rate * dt);
   const offset = b.roll - target, velocity = b.rollV ?? 0;
   const step = (velocity + rate * offset) * dt;
   b.rollV = (velocity - rate * step) * decay;

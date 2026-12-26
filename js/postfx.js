@@ -61,6 +61,8 @@ import { lampCoverage, LAMP_RECEIVER_GLSL } from './lamp-receiver.js';
 import { precipitationByScene } from './precipitation.js';
 import { rearSpillByScene } from './rear-spill.js';
 import { AO_FRAG, AO_UPSAMPLE_GLSL, aoKernel } from './postao.js';
+import { contactSun } from './day-contact.js';
+import { townUniforms } from './street-light.js';
 import { LOOK_AB } from './lookab.js';
 
 // Draw each overlay once, over the lit surface. Its original depth
@@ -508,6 +510,8 @@ export class PostFX {
       vertexShader: QUAD_VERT, fragmentShader: frag, uniforms, depthTest: false, depthWrite: false,
     }), { name });
     this.aoMat = mat('ao', AO_FRAG, {
+      uContactSun: { value: new Float32Array(4) },
+      uTownField: townUniforms.uTownField, uTownOrigin: townUniforms.uTownOrigin,
       tDepth: { value: null }, uProj: { value: new THREE.Matrix4() },
       uInvProj: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() },
       uRes: { value: new THREE.Vector2() },
@@ -693,6 +697,7 @@ export class PostFX {
       u.uCamWorld.value.copy(camera.matrixWorld);
       u.uRes.value.set(this.rtAO.width, this.rtAO.height);
       u.uRadius.value = opts.aoRadius ?? 1.6;
+      contactSun(u.uContactSun.value,0,camera,opts.contactSky,true,climate);
       this._pass(this.aoMat, this.rtAO);
     }
 

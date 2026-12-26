@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { YZ } from './spec.js';
 import { contactShadow, shadeTyres } from './contact.js';
+import { attachLamps, lightLenses, glowLenses, forkAxis as axis, forkPivot as pivot } from './lamps.js';
 import { Parts, P, tyre, blue, navy, cyan, white, black, dark, metal, gold } from './parts.js';
 
 function chassis() {
@@ -8,6 +9,8 @@ function chassis() {
   // Raised tail, tank, non-slip saddle and air intake.
   s.shell([[-.971,1.076,.05,.01,.011],[-.75,1.044,.115,.016,.018],
     [-.49,.981,.157,.025,.048],[-.195,.94,.13,.024,.094],[.19,.982,.144,.012,.16]],blue,navy);
+  s.box(0,1.032,.926,.161,.056,.091,black);
+  s.box(0,1.032,.967,.148,.04,.016,0x64090d);
   s.shell([[-.59,1.032,.096,.008,.036],[-.394,1.001,.131,.021,.065],
     [-.095,.969,.121,.018,.063],[.126,.985,.124,.012,.069],[.304,1.043,.093,.017,.092]],0x223cc5,0x101943);
   for (let i=0;i<6;i++) {
@@ -102,7 +105,9 @@ function forks(lower) {
     [.967,.933,.092,.032,.014],[1.121,.911,.059,.016,.009]],blue,navy);
   s.face([P(.574,.882,-.095),P(.574,.882,.095),P(.477,1.152,.13),P(.477,1.152,-.13)],white);
   s.face([P(.494,1.119,-.128),P(.494,1.119,.128),P(.478,1.155,.131),P(.478,1.155,-.131)],blue);
-  s.number((u,v)=>P(.504+v*.009,1.092-v*.024,(4-u)*.02),black);
+  s.number((u,v)=>P(.500+v*.006,1.105-v*.016,(4-u)*.015),black);
+  s.box(0,.963,-.56,.196,.083,.073,black);
+  s.box(0,.963,-.593,.178,.059,.014,0x8eabc0);
   return s.build();
 }
 
@@ -116,8 +121,6 @@ function swingarm() {
 }
 
 let geometry, material;
-const axis = new THREE.Vector3(0,.21,.107).normalize();
-const pivot = new THREE.Vector3(0,.88,-.502);
 const hinge = new THREE.Vector3(0,.47,.12);
 
 export function makeMotoBody() {
@@ -142,7 +145,7 @@ export function makeMotoBody() {
 function machine(scene) {
   const parts=makeMotoBody();
   scene.add(parts.body);
-  return {...parts,shade:contactShadow(scene)};
+  return {...parts,...attachLamps(parts.body,parts.fork),shade:contactShadow(scene)};
 }
 
 // Geometry shared across starts, parked bikes and network peers. Only the
@@ -154,7 +157,9 @@ export class MotoFleet {
 
   put(b) {
     if (this.count>=24) return;
-    const {body,fork,slider,arm,front,rear,shade}=this.slots[this.count++] ??= machine(this.scene);
+    const slot=this.slots[this.count++] ??= machine(this.scene);
+    const {body,fork,slider,arm,front,rear,shade}=slot;
+    lightLenses(slot,b);
     shadeTyres(shade,b);
     body.visible=true;
     body.position.set(b.x,b.y,b.z);
@@ -169,7 +174,8 @@ export class MotoFleet {
     rear.rotation.x=-(b.rearSpin ?? b.spin*YZ.wheelR/YZ.rearR);
   }
 
-  end() {
+  end(glows) {
+    if (glows) for (let i=0;i<this.count;i++) glowLenses(this.slots[i], glows);
     for(let i=this.count;i<this.slots.length;i++) {
       this.slots[i].body.visible=false;
       this.slots[i].shade.visible=false;

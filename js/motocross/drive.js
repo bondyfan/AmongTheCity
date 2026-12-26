@@ -18,7 +18,8 @@ export function startMotor(b) {
     rpm: 1950, throttle: 0, cut: 0, wheelSlip: 0, slip: 0, drift: 0, crank: 0, rearSpin: b.spin,
     loose: 0, snow: 0, patch: new SnowContact(), rear: {}, front: {},
     air: false, height: b.floor, rise: 0, lift: 0, squat: 0, dive: 0, impact: 0,
-    spring: 0, springV: 0, slope: Math.atan(b.grade), roll: -.08,
+    spring: 0, springV: 0, slope: Math.atan(b.grade), roll: -.08, weight: 0,
+    turn: 0, turnV: 0, rollV: 0,
   });
 }
 
@@ -98,7 +99,8 @@ function spring(b, dt, lastY, gas, brake, wheelie) {
   b.spring = clamp(b.spring + b.springV * dt, -.134, .079);
   const load = sat(speed / 4) * sat((24 - speed) / 10);
   b.lift = ease(b.lift, wheelie * gas * load * (.52 - .18 * b.snow), wheelie && gas ? 4.7 : 7, dt);
-  const weight = b.air ? 0 : sat(speed / 3) * (.054 * gas * load - .092 * brake);
+  const targetWeight = b.air ? 0 : sat(speed / 3) * (.054 * gas * load - .092 * brake);
+  const weight = b.weight = ease(b.weight, targetWeight, 16, dt);
   const transfer = weight + clamp(b.slope - slope, -.115, .115);
   b.dive = clamp(-b.spring - transfer - (b.air || b.lift > .1 ? .085 : 0), -.097, .185);
   b.squat = clamp(-b.spring + transfer - (b.air ? .08 : 0), -.09, .18);
@@ -119,6 +121,19 @@ function motor(b, gas, dt) {
   b.rpm = ease(b.rpm, Math.min(13600, target), b.cut ? 26 : gas ? 12 : 8, dt);
 }
 
+// A constant lateral force made the turn radius grow with speed squared.
+// Shape the turn rate directly, retaining fork lock for parking manoeuvres.
+// The rider leans with the command, independently of the assisted yaw.
+function corner(b, lock, dt) {
+  const speed = b.v, wb = (YZ.frontF - YZ.rearF) * b.scale;
+  const rate = 2.12 * b.gripF / Math.sqrt(1 + (speed / 10.7) ** 2);
+  const steering = steerBike(b, wb, .665, rate * Math.max(1, speed), 1.55);
+  const yaw = steering * (1 - 1.3 * b.lift) * (b.air ? .09 : lock ? 1.28 : 1);
+  const bank = Math.min(1, 7.7 / Math.max(1, speed * rate));
+  leanBike(b, yaw * bank, .41, dt, 13);
+  return yaw;
+}
+
 export function driveMoto(b, dt, input, env) {
   const { keys } = input;
   const slide = !b.stopping && keys.has('Space');
@@ -132,7 +147,7 @@ export function driveMoto(b, dt, input, env) {
   contact(b, dt, env.world);
   const n = Math.ceil(Math.max(dt * 90, (b.v + 2) * dt / .23)), t = dt / n;
   for (let i = 0; i < n; i++) {
-    const turn = turnInput(b, request, t);
+    const turn = turnInput(b, request, t, request === 0 ? 36 : 28 - 6 * sat(b.v / 22));
     b.throttle = ease(b.throttle, gas, gas ? 11 : 17, t);
     const drive = b.throttle * (b.cut ? .14 : 1);
     const force = drive * pull[b.gear] * (1 - sat(b.v / 35) ** 4);
@@ -155,10 +170,10 @@ export function driveMoto(b, dt, input, env) {
 
     // Lateral grip caps corner speed. The rear can sweep wide under power
     // or a locked rear brake. The travel direction catches up on release.
-    const speed = b.v, wb = (YZ.frontF - YZ.rearF) * b.scale;
-    const yaw = steerBike(b, wb, .60, 9.2 * b.gripF, 1.85) * (1 - 1.3 * b.lift)
-      * (b.air ? .09 : lock ? 1.55 : 1);
-    const slideAngle = (lock ? .63 : .05 + b.wheelSlip * .44 + b.snow * .16) * turn * sat(speed / 6);
+    const speed = b.v;
+    b.stand = ease(b.stand, speed < .6 && !b.air ? 1 : 0, 10, t);
+    const yaw = corner(b, lock, t);
+    const slideAngle = (lock ? .63 : b.wheelSlip * .44 + b.snow * .16) * turn * sat(speed / 6);
     b.drift = ease(b.drift, slideAngle, b.air ? .4 : lock ? 7 : b.gripR * 9, t);
     b.slip = sat(Math.abs(b.drift) + b.wheelSlip + (lock ? .7 : 0));
     const h = b.heading - yaw * t, path = h + b.drift;
@@ -177,8 +192,6 @@ export function driveMoto(b, dt, input, env) {
     spring(b, t, floor, gas, brake, lever ? 1 : 0);
     b.spin += ds / (YZ.wheelR * b.scale);
     if (!lock) b.rearSpin += ds * (1 + b.wheelSlip) / (YZ.rearR * b.scale);
-    b.stand = ease(b.stand, speed < .6 && !b.air ? 1 : 0, 10, t);
-    leanBike(b, yaw, .44, t);
     b.crank = ease(b.crank, b.air ? 1 : sat(speed / 7) * (.18 + .71 * b.loose + .16 * b.snow), 9, t);
   }
   b.brake = brake;

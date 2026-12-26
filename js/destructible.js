@@ -1173,7 +1173,9 @@ export class BuildingModel {
           } else {
             const ox = lx - qx, oz = lz - qz;
             const d = Math.hypot(ox, oz);
-            if (d >= r || d < 1e-9) continue;
+            // Exact zero took the inside branch. Rotation can leave a point
+            // on a surviving wall a fraction outside, still a full contact.
+            if (d >= r) continue;
             nx = ox / d; nz = oz / d; pen = r - d;
           }
           // …and the escape normal back out to world (see _over for the frame)

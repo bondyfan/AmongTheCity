@@ -31,12 +31,8 @@
 // box people are eleven identical boxes — so `g` here is a VOICE attribute,
 // not a character one.
 //
-// `when` gates a line on the world clock: '' is always, and morning/noon/
-// evening/night are read off worldclock.tod(). The weather values (rain, cold,
-// hot, fog) are deliberately present and deliberately dead: this build has no
-// weather, so chatter.js can never satisfy them and those lines simply never
-// play. They are written, rendered and waiting, and the day sky.js grows a
-// rain cloud they turn on by themselves.
+// `when` gates a line on the world clock or the current weather. There is
+// no thermometer yet, so heat-specific remarks stay dormant.
 // ==========================================================================
 
 // One line. The positional helper is not brevity for its own sake: 314 object
@@ -269,7 +265,7 @@ export const LINES = [
   L('idle_late_night', 'idle', 'a', 'tired', 'night', 'Půl dvanáctý a já se courám po městě.', 'amused at himself, quiet, wandering'),
   L('idle_fog', 'idle', 'a', 'neutral', 'fog', 'V týhle mlze nevidím ani na špičky bot.', 'squinting, half-laughing, muttered observation'),
   L('idle_boss_rant', 'idle', 'm', 'angry', '', 'Šéf ať mi vleze na záda.', 'venting to himself, low growl, bitter'),
-  L('idle_lottery_dream', 'idle', 'a', 'amused', '', 'Kdybych vyhrál, tak už tu nejsem.', 'daydreaming, small chuckle at the end'),
+  L('idle_lottery_dream', 'idle', 'm', 'amused', '', 'Kdybych vyhrál, tak už tu nejsem.', 'daydreaming, small chuckle at the end'),
   L('idle_husband_mug', 'idle', 'f', 'annoyed', '', 'Ten můj zase neumyl ani hrnek.', 'exasperated wife tone, muttered, eye-roll audible'),
 
   // ---- local — lokální kolorit — perník, přilba, Paramo, Dynamo ----
@@ -328,7 +324,7 @@ export const LINES = [
   L('weather_fog_od_labe', 'tod', 'a', 'neutral', 'fog', 'Od Labe leze mlha, nevidím na krok.', 'hushed observation, slow, slightly uneasy'),
 
   // ---- phone — útržek telefonátu při míjení ----
-  L('phone_faktura_streda', 'phone', 'a', 'annoyed', '', 'Ne, tu fakturu jsem posílal už ve středu.', 'phone call, defensive, slightly exasperated, mid-sentence'),
+  L('phone_faktura_streda', 'phone', 'm', 'annoyed', '', 'Ne, tu fakturu jsem posílal už ve středu.', 'phone call, defensive, slightly exasperated, mid-sentence'),
   L('phone_mami_volam_vecer', 'phone', 'a', 'friendly', '', 'Mami, já ti volám večer, teď fakt nemůžu.', 'phone call, warm but hurried, walking fast'),
   L('phone_vyridime_doma', 'phone', 'a', 'angry', '', 'To si teda vyřídíme, až přijdu domů.', 'phone call, low threatening voice, teeth clenched'),
   L('phone_sraz_zelena_brana', 'phone', 'a', 'neutral', '', 'Sejdem se pod Zelenou bránou, v šest.', 'phone call, matter-of-fact, arranging a meeting'),
@@ -391,6 +387,26 @@ for (const l of LINES) BY_CAT.get(l.cat)?.push(l);
 // id → line, for the tests and for anything that wants to look one up.
 export const BY_ID = new Map(LINES.map((l) => [l.id, l]));
 
+// Local edits. "Nechte mě" is the first clause of
+// hit_victim_fine in each actor's own take. Only the m1 actor also recorded
+// voice_carjack_m. The original female take was a different actor entirely.
+const protest = { id: 'carjack_nechte_me', text: 'Nechte mě!', mood: 'scared',
+  tts: 'resisting, short and breathless' };
+const myCar = { id: 'carjack_moje_auto', text: 'Hej! To je moje auto!', mood: 'angry',
+  tts: 'firm low male register, angry protest, clear Czech' };
+const police = BY_ID.get('near_miss_policie');
+const plate = BY_ID.get('hit_plate');
+const insult = BY_ID.get('bump_hovado');
+const disbelief = BY_ID.get('driver_zblaznil');
+const offended = BY_ID.get('bump_no_dovolte');
+const angry = BY_ID.get('near_miss_ty_ses_blbej');
+export const CARJACK_LINES = {
+  m1: [myCar, police, protest, plate, insult],
+  m2: [plate, police, protest, insult, angry],
+  f1: [offended, police, protest, disbelief, angry],
+  f2: [disbelief, police, protest, offended, angry],
+};
+
 /**
  * Which cast members can voice this line — i.e. exactly which mp3s exist for
  * it. The generator walks this and the game indexes into it, so a mismatch
@@ -411,6 +427,12 @@ export function clipId(lineId, castKey) { return lineId + '__' + castKey; }
  */
 export function allClips() {
   const out = [];
+  // Keep the five edited takes in the manifest for gen-voices --stale.
+  for (const [castKey, lines] of Object.entries(CARJACK_LINES)) {
+    for (const l of lines) if (!BY_ID.has(l.id)) {
+      out.push({ file: clipId(l.id, castKey), castKey, text: l.text, tts: l.tts });
+    }
+  }
   for (const l of LINES) {
     for (const c of castFor(l.g)) {
       out.push({ file: clipId(l.id, c.key), castKey: c.key, text: l.text, tts: l.tts });

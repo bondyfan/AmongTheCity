@@ -568,6 +568,15 @@ export class Trees {
     return out;
   }
 
+  get crownAtlas() { return this._imp; }
+
+  // Both renderers use the same culled crown footprint and ground height.
+  canopyPatch() {
+    if (!this._shadeOn || !this._shade) return null;
+    const { disc, shape, quad } = this._shade;
+    return { ...this._shadeOut, disc, shape, count: quad.instanceCount };
+  }
+
   // Only the post path needs the height map. Invalidate once when it starts.
   shade() {
     if (!this._shadeOn) return null;

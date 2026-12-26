@@ -111,6 +111,43 @@ test('the release sample plays once after a loaded roll-off, ignoring shifts and
   assert.ok(releases[1].gain > releases[0].gain && releases[1].rate > releases[0].rate);
 });
 
+test('road steering enters a city corner promptly without a larger lean or a long release', t => {
+  const { snow, wet } = climate;
+  t.after(() => Object.assign(climate,{snow,wet}));
+  climate.snow = climate.wet = 0;
+  for (const fps of [20,60,120]) {
+    const {b,step}=rig(true);
+    b.stand=b.roll=0;
+    const tick=steer=>{
+      b.v=60/3.6;
+      step(1/fps,0,steer,[],fps);
+    };
+    for(let i=0;i<fps/4;i++) tick(1);
+    assert.ok(-b.heading>.16 && -b.heading<.23);
+    for(let i=0;i<fps*1.25;i++) tick(1);
+    assert.ok(-b.heading>Math.PI/2 && -b.heading<1.7);
+    assert.ok(b.roll>.25 && b.roll<.4);
+    const atRelease=b.heading;
+    for(let i=0;i<fps*.25;i++) tick(0);
+    assert.ok(Math.abs(atRelease-b.heading)<.08 && Math.abs(b.steer)<.002);
+  }
+});
+
+test('partial steering preserves fine control and swapping sides quickly changes course', () => {
+  const run = amount => {
+    const {b,step}=rig(true);
+    for (let i=0;i<30;i++) { b.v=14; step(1/60,0,amount); }
+    return {b,step};
+  };
+  const {b,step}=run(1);
+  assert.ok(Math.abs(run(.25).b.heading/b.heading-.25)<.02);
+  step(.1,0,-1);
+  assert.ok(b.steer<0 && b.roll>0);
+  const old=b.heading;
+  step(.1,0,-1);
+  assert.ok(b.heading>old+.05);
+});
+
 test('loose soil and snow affect drive, rear slip, steering and braking independently', () => {
   const results = [];
   try {
@@ -341,6 +378,38 @@ test('Czech starts and Provodov offer the YZ, posing both cameras, parking and r
     assert.equal(bikes.motos.count,1);
     assert.ok(bikes.shown.some(o=>o.id==='mx:'+start.id));
   }
+});
+
+test('riding switches on the lenses, brakes brighten the tail locally and on the peer, parking turns them off', () => {
+  const {p,bikes}=playerAt(140448.8,96618.1);
+  const slot=bikes.motos.slots[0];
+  assert.ok(!slot.head.visible && !slot.tail.visible);
+  assert.ok(bikes.use());
+  bikes.draw(.05,0);
+  assert.ok(slot.head.visible && slot.tail.visible);
+  const red=slot.tail.material.color.r;
+  assert.equal(bikes.fleet.lamp.count,0);
+  bikes.draw(.05,1);
+  assert.equal(bikes.fleet.lamp.count,2);
+  bikes.move(.05,{moveX:0,moveZ:1,keys:new Set()});
+  bikes.draw(.05,1);
+  assert.ok(slot.tail.material.color.r>red*2);
+  const room=new BikeRoom(), r={uid:'a',cit:makeCitizen({archetype:'m30'}),x:p.pos.x,y:p.y,z:p.pos.z,h:0};
+  const peers=new Map([['a',r]]);
+  const send=()=>{
+    r.state=bikes.room.packet(p.bike);
+    room.sync(peers,null,'b');
+    assert.ok(room.pose(r,.04));
+    assert.ok(r.cycle.lit);
+    return r.cycle.brake;
+  };
+  assert.equal(send(),1);
+  bikes.move(.05,{moveX:0,moveZ:0,keys:new Set()});
+  assert.equal(send(),0);
+  bikes.leave();
+  bikes.draw(.05,1);
+  assert.ok(!slot.head.visible && !slot.tail.visible);
+  assert.equal(bikes.fleet.lamp.count,0);
 });
 
 test('a hard impact drops the rider, parks the motorcycle and silences its engine', () => {

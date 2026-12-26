@@ -40,7 +40,9 @@ function tileAt(x, z) {
   }
   return TILES.get(k);
 }
-const tileOf = (l) => tileAt(l.at[0], l.at[1]);
+// A footprint crossing a tile boundary can be stored on the other side
+// from its centroid. Still require an actual match in its owning tile.
+const tileOf = (l) => tileAt(...(l.ownerAt ?? l.at));
 const tile = tileAt(1500, -700);                     // Pardubice, 0_-1
 // The founding height each model is built on: one per region, near its real ground
 const GROUND_OF = { pardubice: 221, praha: 192, kolin: 204, brno: 206.6 };

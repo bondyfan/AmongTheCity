@@ -129,11 +129,9 @@ const LIT_W = new THREE.Color(0.99, 0.60, 0.33); // golden hour: lit sides go am
 const SHADE_W = new THREE.Color(0.34, 0.27, 0.38);
 // night: barely-there moonlit grey. Small numbers, because sky.js opens the
 // exposure up after dark and these are seen through it.
-// (A quarter down from 0.040 / 0.012: the tone curve's toe is open now
-// (heightfog.js lookGLSL) and the old values came out as pale daytime puffs
-// in a midnight sky.)
-const LIT_N = new THREE.Color(0.029, 0.037, 0.060);
-const SHADE_N = new THREE.Color(0.009, 0.011, 0.021);
+// Keep even the crown below the zenith radiance at midnight.
+const LIT_N = new THREE.Color(.00073, .00104, .00184);
+const SHADE_N = new THREE.Color(.00016, .00022, .00038);
 const OPACITY = 0.82;            // master alpha; puffs jitter ±18 % around it
 
 // ---- fades (the two reasons nothing ever pops) ----
@@ -472,13 +470,15 @@ export class Clouds {
     kx /= kl; ky /= kl; kz /= kl;
     // golden hour: sun low but not yet under (sy = sin of elevation)
     const warm = clamp01((0.30 - sy) / 0.30) * clamp01((sy + 0.10) / 0.14);
-    _lit.copy(LIT).lerp(LIT_W, warm * (1 - cloud)).lerp(LIT_N, nk);
-    _shade.copy(SHADE).lerp(SHADE_W, warm * (1 - cloud)).lerp(SHADE_N, nk);
+    const dark = Math.min(1, nk / .992);
+    _lit.copy(LIT).lerp(LIT_W, warm * (1 - cloud)).lerp(LIT_N, dark);
+    _shade.copy(SHADE).lerp(SHADE_W, warm * (1 - cloud)).lerp(SHADE_N, dark);
     _lit.lerp(_shade, .65 * cloud);
     _shade.multiplyScalar(1 - .24 * cloud);
     const lr = _lit.r, lg = _lit.g, lb = _lit.b;
     const sr = _shade.r, sg = _shade.g, sb = _shade.b;
-    const master = OPACITY * (.63 + .37 * cloud) * (1 - 0.18 * nk); // night thins them so the moon reads
+    // At night a dense puff absorbs the starlight behind it.
+    const master = OPACITY * (.63 + .37 * cloud + .21 * nk * (1 - cloud));
 
     // ---- fade band, re-derived each frame in case camera.far ever changes ----
     const farOut = Math.min((camera.far || 1400) * FADE_FAR_K, this.range);
@@ -522,7 +522,7 @@ export class Clouds {
         const o = n * 10;
         tmp[o] = cx + px; tmp[o + 1] = cy + py; tmp[o + 2] = cz + pz; tmp[o + 3] = p.r * 2;
         tmp[o + 4] = sr + (lr - sr) * k; tmp[o + 5] = sg + (lg - sg) * k;
-        tmp[o + 6] = sb + (lb - sb) * k; tmp[o + 7] = alpha * (1 - (tropical ? .09 : .86) * daylight.value * (1 - cloud));
+        tmp[o + 6] = sb + (lb - sb) * k; tmp[o + 7] = alpha * (1 - (tropical ? .09 : .86) * daylight.value * (1 - nk) * (1 - cloud));
         if (redSpill) tmp[o + 4] += redSpill(tmp[o],tmp[o + 1],tmp[o + 2],p.r);
         tmp[o + 8] = p.cr; tmp[o + 9] = p.sr;
         // bucket 0 is the FARTHEST, so ascending bucket order is draw order

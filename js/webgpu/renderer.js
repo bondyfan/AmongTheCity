@@ -1,0 +1,341 @@
+import { woodlandUniforms } from '../forest-litter.js';
+import { WindowPass } from './window-pass.js';
+import { visibleRanges } from './visible-ranges.js';
+import { IndirectLight } from './indirect.js';
+import { CrownAtlas } from './crowns.js';
+import { Canopy } from './canopy.js';
+import { AdditiveBlending, BackSide, DoubleSide } from 'three';
+import { carBodyData } from '../carbody-data.js';
+import { shader } from './shaders.js';
+import { Post, HDR } from './post.js';
+import { ResourceCache, upload, vertexLayout } from './geometry.js';
+import { SceneDraws, STRIDE } from './scene.js';
+import { Textures } from './textures.js';
+import { fillFrame, frameSize, roofOffset } from './lighting.js';
+import { roofAtlas } from '../roofatlas.js';
+import { cityPoints, pointLayout } from './distant-lights.js';
+
+export async function openRenderer(fail) {
+  const adapter = await navigator.gpu?.requestAdapter({ powerPreference:'high-performance' });
+  if (!adapter) throw new DOMException('No WebGPU adapter','NotSupportedError');
+  const device = await adapter.requestDevice();
+  try {
+    let error;
+    const lost = reason => {
+      error = reason;
+      fail(reason);
+    };
+    device.lost.then(info => {
+      if (info.reason !== 'destroyed') lost(info);
+    });
+    device.addEventListener('uncapturederror',event => lost(event.error));
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('webgpu');
+    if (!context) throw new DOMException('Missing WebGPU canvas','NotSupportedError');
+    canvas.id = 'atc-webgpu';
+    canvas.style.pointerEvents = 'none';
+    canvas.setAttribute('aria-hidden','true');
+    const format = navigator.gpu.getPreferredCanvasFormat();
+    context.configure({device,format,alphaMode:'opaque'});
+    device.pushErrorScope('validation');
+    const renderer = new WorldRenderer(device,canvas,context,format);
+    const validation = await device.popErrorScope();
+    if (validation || error) throw validation || error;
+    const info = adapter.info;
+    renderer.label = info?.description || [info?.vendor, info?.architecture].filter(Boolean).join(' ') || 'GPU nezjištěna';
+    return renderer;
+  } catch (error) {
+    device.destroy();
+    throw error;
+  }
+}
+
+const alpha = {srcFactor:'one',dstFactor:'one-minus-src-alpha'};
+const blend = { color:{srcFactor:'src-alpha',dstFactor:'one-minus-src-alpha'},alpha };
+const add = { color:{srcFactor:'src-alpha',dstFactor:'one'},alpha };
+const binding = (binding,buffer,visibility=GPUShaderStage.VERTEX) => ({binding,visibility,buffer:{type:buffer}});
+const fragment = (binding,desc) => ({binding,visibility:GPUShaderStage.FRAGMENT,...desc});
+const depthAttachment = tex => ({view:tex.createView(), depthClearValue:1,depthLoadOp:'clear',depthStoreOp:'store'});
+
+class WorldRenderer {
+  cache = new ResourceCache();
+  draws = new SceneDraws();
+  crowns = new CrownAtlas();
+  frame = new Float32Array(frameSize);
+  pipelines = new Map();
+  pending = [];
+  ranges = [];
+
+  constructor(device,canvas,context,format) {
+    this.device = device;
+    this.canvas = canvas;
+    this.context = context;
+    this.canopy = new Canopy(device);
+    this.post = new Post(device,format);
+    this.module = device.createShaderModule({label:'Among The City',code:shader});
+    this.dataLayout = device.createBindGroupLayout({entries:[
+      binding(0,'uniform',GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT),
+      binding(1,'read-only-storage',GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT),
+      binding(2,'read-only-storage',GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT),
+    ]});
+    this.lightLayout = device.createBindGroupLayout({entries:[
+      fragment(0,{texture:{sampleType:'depth'}}),fragment(1,{sampler:{type:'comparison'}}),
+      fragment(2,{texture:{viewDimension:'2d-array'}}),fragment(3,{sampler:{}}),
+      fragment(4,{texture:{viewDimension:'2d-array'}}),
+      ...[5,6,7,8].map(i=>fragment(i,{texture:{}})),fragment(9,{sampler:{}}),
+      ...[10,11,12,13,16].map(i=>fragment(i,{texture:{}})),
+      binding(21,'uniform',GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT),
+      binding(22,'read-only-storage',GPUShaderStage.FRAGMENT),
+      fragment(14,{texture:{viewDimension:'2d-array'}}),fragment(15,{texture:{viewDimension:'3d'}}),
+    ]});
+    const mapLayout = device.createBindGroupLayout({entries:[
+      fragment(0,{texture:{}}),fragment(1,{sampler:{}}),fragment(2,{texture:{}}),
+    ]});
+    this.indirect = new IndirectLight(device,this.module,this.dataLayout,mapLayout);
+    this.textures = new Textures(device,mapLayout,this.frame);
+    const roofs=roofAtlas();
+    this.roofs=roofs.tex;
+    this.frame.set(roofs.metres,roofOffset);
+    this.frame.set(roofs.avg,roofOffset+16);
+    this.layout = device.createPipelineLayout({bindGroupLayouts:[this.dataLayout,this.lightLayout,mapLayout]});
+    this.windowPass = new WindowPass(device,this.module,this.layout);
+    const basic = device.createPipelineLayout({bindGroupLayouts:[this.dataLayout]});
+    const caster = {
+      layout:basic,vertex:{module:this.module,entryPoint:'caster',buffers:[vertexLayout]},
+      depthStencil:{format:'depth24plus',depthWriteEnabled:true,depthCompare:'less',depthBias:1,depthBiasSlopeScale:1.2},
+    };
+    this.caster = device.createRenderPipeline(caster);
+    this.foliage = device.createBindGroupLayout({entries:[fragment(3,{sampler:{}}),fragment(11,{texture:{}})]});
+    this.cutout = device.createRenderPipeline({...caster,
+      layout:device.createPipelineLayout({bindGroupLayouts:[this.dataLayout,this.foliage]}),
+      vertex:{...caster.vertex,entryPoint:'leafCaster'},
+      fragment:{module:this.module,entryPoint:'leafMask',targets:[]},
+    });
+    this.dome = device.createRenderPipeline({
+      layout:device.createPipelineLayout({bindGroupLayouts:[this.dataLayout,this.lightLayout]}),
+      vertex:{module:this.module,entryPoint:'skyVertex'},
+      fragment:{module:this.module,entryPoint:'skyFragment',targets:[{format:HDR}]},
+      multisample:{count:4},depthStencil:{format:'depth24plus',depthWriteEnabled:false,depthCompare:'less-equal'},
+    });
+    this.mist = device.createRenderPipeline({
+      layout:basic,vertex:{module:this.module,entryPoint:'mist'},
+      fragment:{module:this.module,entryPoint:'sparkle',targets:[{
+        format:HDR,blend:add,writeMask:GPUColorWrite.RED|GPUColorWrite.GREEN|GPUColorWrite.BLUE,
+      }]},
+      multisample:{count:4},depthStencil:{format:'depth24plus',depthWriteEnabled:false,depthCompare:'less-equal'},
+    });
+    this.city = device.createRenderPipeline({
+      layout:basic,vertex:{module:this.module,entryPoint:'cityPoint',buffers:[pointLayout]},
+      fragment:{module:this.module,entryPoint:'cityGlow',targets:[{
+        format:HDR,blend:add,writeMask:GPUColorWrite.RED|GPUColorWrite.GREEN|GPUColorWrite.BLUE,
+      }]},
+      multisample:{count:4},depthStencil:{format:'depth24plus',depthWriteEnabled:false,depthCompare:'less-equal'},
+    });
+    this.grass = device.createRenderPipeline({
+      layout:this.layout, vertex:{module:this.module,entryPoint:'vertex',buffers:[vertexLayout]},
+      fragment:{module:this.module,entryPoint:'blade',targets:[{format:HDR}]},
+      multisample:{count:4},depthStencil:{format:'depth24plus',depthWriteEnabled:true,depthCompare:'less-equal'},
+    });
+    this.pipeline('back',true,true,0);
+  }
+
+  pipeline(cullMode,write,test,blendMode,alphaTest=false,coverage=false,kind=-1) {
+    // Let the driver remove irrelevant branches of the same shader on large
+    // opaque surfaces. Keep the general pipeline usable while these warm up.
+    const surfaceKind=write && test && !blendMode && !alphaTest && !coverage &&
+      (kind===0 || kind===1 || kind===2 || kind===3 || kind===14 || kind===15) ? kind : -1;
+    const key = cullMode+(write?1:0)+(test?1:0)+blendMode+(alphaTest?1:0)+(coverage?1:0)+':'+surfaceKind;
+    if (this.pipelines.has(key)) return this.pipelines.get(key);
+    const desc = {
+      layout:this.layout, vertex:{module:this.module,entryPoint:'vertex',buffers:[vertexLayout]},
+      fragment:{module:this.module,entryPoint:'fragment',constants:{alphaTest,blended:blendMode!==0,surfaceKind},targets:[{
+        format:HDR,blend:blendMode === 1 ? blend : blendMode === 2 ? add : undefined,
+      }]},
+      primitive:{cullMode},multisample:{count:4,alphaToCoverageEnabled:coverage},
+      depthStencil:{format:'depth24plus',depthWriteEnabled:write,depthCompare:test?'less-equal':'always'},
+    };
+    if(surfaceKind>=0) {
+      const general=this.pipeline(cullMode,write,test,blendMode);
+      this.pipelines.set(key,general);
+      this.device.createRenderPipelineAsync(desc).then(p=>this.pipelines.set(key,p),()=>{});
+      return general;
+    }
+    const pipeline = this.device.createRenderPipeline(desc);
+    this.pipelines.set(key,pipeline);
+    return pipeline;
+  }
+
+  resize({renderer,settings}) {
+    const { width, height } = renderer.domElement;
+    if (!width || !height || Math.max(width,height) > this.device.limits.maxTextureDimension2D)
+      throw new RangeError('WebGPU canvas size');
+    if (!this.color || this.canvas.width !== width || this.canvas.height !== height) {
+      this.canvas.width = width;
+      this.canvas.height = height;
+      this.color?.destroy();
+      this.depth?.destroy();
+      const attachment = {size:[width,height],sampleCount:4,usage:GPUTextureUsage.RENDER_ATTACHMENT};
+      this.color = this.device.createTexture({...attachment,format:HDR});
+      this.depth = this.device.createTexture({...attachment,format:'depth24plus',
+        usage:attachment.usage | GPUTextureUsage.TEXTURE_BINDING});
+      this.post.resize(width,height,this.depth);
+    }
+    const size = settings.shadows ? settings.shadowRes : 1;
+    if (this.shadow?.width !== size) {
+      this.shadow?.destroy();
+      this.draws.shadowValid = false;
+      this.shadow = this.device.createTexture({size:[size,size],format:'depth24plus',
+        usage:GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING});
+    }
+  }
+
+  updateBuffers() {
+    const {device,draws} = this;
+    const frame = upload(device,this.uniforms,this.frame,GPUBufferUsage.UNIFORM);
+    const instances = upload(device,this.instances,draws.instances.subarray(0,Math.max(1,draws.count)*STRIDE),GPUBufferUsage.STORAGE);
+    const bones = upload(device,this.bones,draws.bones.subarray(0,Math.max(16,draws.boneCount)),GPUBufferUsage.STORAGE);
+    if (this.uniforms !== frame || this.instances !== instances || this.bones !== bones) {
+      this.uniforms = frame;
+      this.instances = instances;
+      this.bones = bones;
+      this.group = this.dataGroup(instances,bones);
+    }
+  }
+
+  dataGroup(instances,bones) {
+    return this.device.createBindGroup({layout:this.dataLayout,entries:
+      [this.uniforms,instances,bones].map((buffer,binding)=>({binding,resource:{buffer}}))});
+  }
+
+  batch(pass, draws, shadow=false, indirect=false, mirror=null) {
+    const copies=indirect ? 3 : 1;
+    const frustum=mirror ? mirror.frustum : this.draws.cameraView;
+    const ranges=this.ranges;
+    let prev, texture, bound;
+    for (const draw of draws) {
+      const {material:m,start,count,first,retained,leaves,boughs,facade}=draw;
+      const picture=draw.crown && !shadow && !indirect && !mirror && this.crowns.group;
+      const buffers=picture ? this.crowns.buffers : draw.buffers;
+      const size=picture ? this.crowns.mesh.index.count : draw.size;
+      if (!count) continue;
+      const blocks=!shadow && !indirect && draw.blocks;
+      const length=blocks ? visibleRanges(blocks,frustum,mirror,ranges) : 0;
+      if (blocks && !length) continue;
+      // Static instances are never skinned. Binding their own buffer for
+      // the unused bones slot avoids rebuilds when the live pose table grows.
+      if (retained && retained.bound !== retained.vertices) {
+        retained.bound = retained.vertices;
+        retained.group = this.dataGroup(retained.vertices,retained.vertices);
+      }
+      const data = retained ? retained.group : this.group;
+      if (data !== bound) pass.setBindGroup(0,bound = data);
+      if (indirect || mirror) {
+        const group=this.textures.map(this.cache,m.map);
+        if (group !== texture) pass.setBindGroup(2,texture = group);
+      } else if (shadow) {
+        const pipeline=leaves ? this.cutout : this.caster;
+        if (pipeline !== prev) pass.setPipeline(prev = pipeline);
+        if (leaves) pass.setBindGroup(1,this.textures.cuts);
+      } else {
+        const cull = boughs || m.side === DoubleSide ? 'none' : m.side === BackSide ? 'front' : 'back';
+        const pipeline = m.userData.grassFade ? this.grass : this.pipeline(cull,m.depthWrite,m.depthTest,
+          m.blending === AdditiveBlending ? 2 : m.transparent ? 1 : 0,
+          m.alphaTest > 0 || leaves != null || m.userData.glassU?.uDoorC?.value.z > .5,
+          !!(picture || (m.alphaToCoverage && m.emissiveMap)),draw.kind);
+        if (pipeline !== prev) pass.setPipeline(prev = pipeline);
+        const map=m.map ?? m.uniforms?.map?.value ?? m.uniforms?.uWaves?.value ?? carBodyData.get(m)?.decal;
+        // Ground and facade have no emissive atlas. Reuse the binding.
+        const layer = facade ? this.roofs : (m.userData.streetSurface || m.userData.orthoDetail)
+          ? woodlandUniforms.uLitter.value : m.emissiveMap;
+        const atlas=m.userData.glassU && this.draws.seats.texture;
+        const group = picture || (atlas ? this.textures.seated(this.cache,map,atlas) : this.textures.surface(this.cache,map,layer));
+        if (group !== texture) pass.setBindGroup(2,texture = group);
+      }
+      pass.setVertexBuffer(0,buffers.vertices);
+      if (buffers.index) pass.setIndexBuffer(buffers.indices,buffers.format);
+      if (blocks) {
+        for(let i=0;i<length;i+=2) {
+          const at=ranges[i], span=ranges[i+1]-at;
+          const n=blocks.instances ? span : count, s=blocks.instances ? size : span;
+          const from=blocks.instances ? start : at, base=blocks.instances ? first+at : first;
+          if (buffers.index) pass.drawIndexed(s,n,from,0,base);
+          else pass.draw(s,n,from,base);
+        }
+      } else if (buffers.index) pass.drawIndexed(size,count*copies,start,0,first*copies);
+      else pass.draw(size,count*copies,start,first*copies);
+    }
+  }
+
+  stagePhoto(map) {
+    return this.textures.stagePhoto(this.cache,map);
+  }
+
+  render(frame) {
+    const {draws,device} = this;
+    this.resize(frame);
+    this.cache.advance();
+    this.crowns.update(frame.renderer,frame.climate?.bare ? null : frame.crownAtlas,this.textures,this.cache);
+    draws.seats.update(frame.renderer,this.textures);
+    draws.prepare(frame,this.cache,device);
+    fillFrame(this.frame,draws,frame,this.canvas);
+    this.lights = this.textures.lighting(this.lightLayout,this.foliage,this.shadow,this.cache,this.frame,this.canopy,this.indirect,this.windowPass);
+    this.updateBuffers();
+    const encoder = device.createCommandEncoder();
+    this.canopy.render(encoder,frame.canopy);
+    if (draws.refreshShadow) {
+      const shadow = encoder.beginRenderPass({colorAttachments:[],depthStencilAttachment:depthAttachment(this.shadow)});
+      this.batch(shadow,draws.casters,true);
+      shadow.end();
+      draws.shadowValid = true;
+    }
+    this.indirect.render(encoder,this);
+    this.windowPass.render(encoder,this);
+    const pass = encoder.beginRenderPass({
+      colorAttachments:[{view:this.color.createView(),resolveTarget:this.post.sceneView,
+        clearValue:[0,0,0,1],loadOp:'clear',storeOp:'discard'}],
+      depthStencilAttachment:depthAttachment(this.depth),
+    });
+    pass.setBindGroup(0,this.group);
+    pass.setBindGroup(1,this.lights);
+    this.batch(pass,draws.opaque);
+    pass.setPipeline(this.dome);
+    pass.draw(3);
+    if (draws.cityLights.length) {
+      pass.setPipeline(this.city);
+      pass.setBindGroup(0,this.group);
+      draws.cityLights.forEach((source,tier)=>{
+        const batch=cityPoints(this.cache,device,source,tier);
+        if (!batch) return;
+        pass.setVertexBuffer(0,batch.vertices);
+        pass.draw(6,batch.count);
+      });
+    }
+    const specks=this.frame[47]+this.frame[398];
+    if (specks>0) {
+      pass.setPipeline(this.mist);
+      pass.setBindGroup(0,this.group);
+      pass.draw(6,specks);
+    }
+    pass.setBindGroup(1,this.lights);
+    this.batch(pass,draws.blended);
+    pass.end();
+    this.post.render(encoder,this.context.getCurrentTexture().createView(),frame,this);
+    device.queue.submit([encoder.finish()]);
+    // Let Chrome flush the queue. Otherwise a fast CPU can fill the upload
+    // buffer and block the main thread in writeBuffer for several frames.
+    const done=device.queue.onSubmittedWorkDone();
+    this.pending.push(done);
+    const release=()=>this.pending.shift();
+    done.then(release,release);
+  }
+
+  dispose() {
+    this.canvas.remove();
+    this.crowns.dispose();
+    this.draws.seats.dispose();
+    this.cache.dispose();
+    this.textures.dispose();
+    this.context.unconfigure();
+    this.device.destroy();
+  }
+}

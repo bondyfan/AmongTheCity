@@ -17,7 +17,7 @@ import { wound } from './wounds.js';
 import { avatar, peopleReady, retainHi, releaseHi } from './avatars.js';
 import { pool, avatarForRole } from './cast.js';
 import { VIEWS, ROWS, TILE_W, TILE_H, FRAME_W, FRAME_H, AHEAD, ELEV, viewAzimuth, tileRect, setBaker, redrawSeat,
-  rowOf, isStock, seatAtlas } from './seatrows.js';
+  rowOf, isStock, seatAtlas, seatImages } from './seatrows.js';
 import { SIT_DROP } from '../seating.js';
 import { PLAYER_SCALE } from '../config.js';
 
@@ -190,6 +190,7 @@ function bake(row, key, again) {
   if (!av) return false;
   const head = w.head ? avatar(w.head) : null;
   draw(row, av, head, w.driver, w.worn, w.cut);
+  seatImages.revisions[row]++;
   masks[row] = null;
   // Somebody with a name is looked at from close by: once their sharp texture
   // is in, the pictures are taken again. The stock drivers make do with what
@@ -229,6 +230,7 @@ export function initSeated(renderer) {
   R.setRenderTarget(rt); R.setClearColor(0x000000, 0); R.clear(true, true, false);
   R.setRenderTarget(prev); R.setClearColor(_col, alpha);
   seatAtlas.value = rt.texture;
+  seatImages.target = rt;
   setBaker(bake, sample);
   return true;
 }

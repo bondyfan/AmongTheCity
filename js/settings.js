@@ -77,7 +77,7 @@ const NEW_ON = ['ao', 'ortho', 'grass'];
 // still wants the city. `chatter` is the master (off = the crowd goes back to
 // being scenery), the other two only say how a line is delivered.
 const DEFAULTS = { preset: 'medium', ...PRESETS.medium, resScale: 1, season: 'auto', weather: 'auto', mouseLook: true, volume: 0.8,
-  showFps: false, showNames: true, nameDist: NAME_RANGES[1],
+  graphicsApi: 'webgl', globalIllumination: true, showFps: false, showNames: true, nameDist: NAME_RANGES[1],
   chatter: true, chatBubbles: true, chatVoice: true, ...WORLD };
 
 // The live settings object — handed out by reference so main can keep one pointer to it.
@@ -165,6 +165,7 @@ function load() {
     kept = storedWorld(saved);
     Object.assign(S, worldValues(saved, free));
   } catch { /* corrupt blob → keep defaults */ }
+  if (RECOVERY || S.graphicsApi !== 'webgpu') S.graphicsApi = 'webgl';
   if (RECOVERY) Object.assign(S, PRESETS.low, { preset: 'low', resScale: .75, viewChunks: 1 });
   // Keep Dev previews out of a regular player's saved graphics preferences.
   if (free) {
@@ -184,7 +185,7 @@ const el = (tag, cls, html) => {
 };
 
 
-export function initSettings(apply, proposeDay) {
+export function initSettings(apply, proposeDay, graphics) {
   load();
   document.head.appendChild(el('style', '', '')).textContent = SETTINGS_CSS;
 
@@ -352,7 +353,51 @@ export function initSettings(apply, proposeDay) {
       + (S.streetDetailR > S.viewChunks * CHUNK ? ' Pro delší dosah vybavení zvyš celkový dohled.' : '')
       + (S.treeDetailR > 96 || S.streetDetailR > 385 ? ' Větší vzdálenost může snížit FPS.' : '');
   });
+  const api = selectRow('graphicsApi', 'Vykreslování', [
+    ['webgl', 'WebGL'], ['webgpu', 'WebGPU (beta)'],
+  ], value => chooseApi(value));
+  const gi = toggleRow('globalIllumination', 'Globální osvětlení (WebGPU)');
+  const giNote = el('p', 'atc-set-scale', 'Odrazy denního světla od okolních povrchů. Vyžaduje vržené stíny a může snížit FPS.');
+  giNote.id = 'atc-gi-info';
+  gi.lastChild.setAttribute('aria-describedby', giNote.id);
+  refreshers.push(() => {
+    const gpu = S.graphicsApi === 'webgpu';
+    gi.style.display = giNote.style.display = gpu ? '' : 'none';
+    gi.lastChild.disabled = !gpu || !S.shadows;
+  });
+  const apiInfo = el('p', 'atc-set-scale');
+  apiInfo.id = 'atc-api-info';
+  apiInfo.setAttribute('role', 'status');
+  api.lastChild.setAttribute('aria-describedby', apiInfo.id);
+  function chooseApi(value) {
+    S.graphicsApi = value;
+    save();
+    syncUI();
+    graphics?.select(value);
+  }
+  if (graphics) {
+    graphics.onStatus = (message, failed) => {
+      apiInfo.textContent = message;
+      if (failed) {
+        S.graphicsApi = 'webgl';
+        save();
+        syncUI();
+      }
+    };
+    api.lastChild.disabled = !graphics.supported;
+    graphics.select(S.graphicsApi);
+    window.addEventListener('keydown', e => {
+      if (e.key !== 'F8' || e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
+          !graphics.supported || !graphics.inWorld || e.target?.isContentEditable ||
+          /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName)) return;
+      e.preventDefault();
+      chooseApi(S.graphicsApi === 'webgpu' ? 'webgl' : 'webgpu');
+    });
+  }
   gGrid.append(
+    api,
+    toggleRow('showFps', 'Zobrazit FPS, GPU a rozlišení'),
+    apiInfo,
     selectRow('preset', 'Kvalita grafiky', [['low', MOBILE ? 'Mobilní' : 'Nízká (rychlá)'], ['medium', 'Střední'],
       ['high', 'Vysoká'], ['ultra', 'Ultra'], ['custom', 'Vlastní']], pickPreset),
     selectRow('resScale', 'Rozlišení obrazu', RESOLUTIONS),
@@ -376,7 +421,7 @@ export function initSettings(apply, proposeDay) {
     toggleRow('ao', 'Stíny v koutech (AO)'),
     heading('Světlo a efekty'),
     toggleRow('shadows', 'Vržené stíny'),
-    shadowSize,
+    shadowSize, gi, giNote,
     toggleRow('bloom', 'Záře světel'),
     toggleRow('rays', 'Sluneční paprsky'),
     toggleRow('flare', 'Odlesky slunce'),
@@ -387,7 +432,6 @@ export function initSettings(apply, proposeDay) {
   gPage.appendChild(gGrid);
   const hGrid = el('div', 'atc-set-grid');
   hGrid.append(
-    toggleRow('showFps', 'Zobrazit FPS, GPU a rozlišení'),
     ...(MOBILE ? [] : [toggleRow('mouseLook', 'Mouse look (kurzor v okně)')]),
     // Co-op: the name over a friend's head, and how far away it survives. The
     // labels are distances in the world's own terms — 120 m is the far side of

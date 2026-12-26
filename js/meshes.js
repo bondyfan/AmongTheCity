@@ -56,7 +56,7 @@ import { bridgeDeckHeight, bridgeElevation, polygonArea, pointInPolygon, chunkKe
 import { JUNCTIONS, CLUSTERS, railGradeY, streetMouth } from './geo.js';
 import { WIRE_H, TRAM_UP } from './trambody.js';
 import { pragueTramInto } from './tramtrack.js';
-import { KERB_H, KERB_W, PAVEMENT_BACK, FOOT_LIFT, vergeAt, vergeLift, inZone, bayAt, roadRank, cornerLift, cornerLevel } from './streets.js';
+import { KERB_H, KERB_W, PAVEMENT_BACK, FOOT_LIFT, vergeAt, vergeLift, inZone, bayAt, roadRank, cornerLift, cornerLevel, bankToeY } from './streets.js';
 import { groundFor, fallFor } from './terrain.js';
 import { runwayInto } from './runway.js';
 import { airPavement, beyondThreshold } from './airfield-paving.js';
@@ -115,7 +115,7 @@ import { quaySnap, quayGroundY, GRID_SNAP, stampShaped } from './quayedge.js';
 import { nearestSeg, roadSegs } from './roadsegments.js';
 import { FILL_MARGIN, splitGreen, ROAD_BAND, roadCorr, railCorr, floorOf, vergeFaced, kerbedAt, vergeFacesInto, railShouldersInto, edgeNear, shapesGround, deckOf } from './batter.js';
 import { drawnGround } from './drawnground.js';
-import { footPullW, slabLevel } from './footslab.js';
+import { footPullW, slabLevel, groundPath } from './footslab.js';
 export { footPullW } from './footslab.js';
 import { deckOver } from './roadpose.js';
 import { vysehradInto } from './vysehrad.js';
@@ -1497,6 +1497,18 @@ function wallQuad4(sink, ax, az, bx, bz, yTa, yTb, yBa, yBb, fx, fz, r, g, b) {
   else sink.quad(bx, yTb, bz, ax, yTa, az, ax, yBa, az, bx, yBb, bz, r, g, b);
 }
 
+// Share the normal halfway between the pavement and the descending
+// bank at each station. Flat shading split each bend into dark triangles
+// under snow. Ease out to the ordinary slope at the end of the turn.
+function bankNormal(out, q, run, drop, i, j, k) {
+  const mix = Math.min(1, (run - PAVEMENT_BACK) / .4);
+  const y = run + mix * Math.hypot(run, drop);
+  const scale = 1 / Math.hypot(drop, y);
+  out[i] = out[j] = out[k] = q.nx * drop * scale;
+  out[i+1] = out[j+1] = out[k+1] = y * scale;
+  out[i+2] = out[j+2] = out[k+2] = q.nz * drop * scale;
+}
+
 /**
  * One stretch of kerb and pavement between two cross-sections.
  * A and B: { x, z (the kerb line), nx, nz (unit-ish, out from the road),
@@ -1547,14 +1559,25 @@ function kerbRun(sink, A, B, t, terrain, c, start, end) {
   // 55 % from just under the deck edge.
   if (terrain) {
     const BW = t === 2 ? 0.85 : PAVEMENT_BACK;
-    const a3x = a2x + A.nx * BW * la, a3z = a2z + A.nz * BW * la;
-    const b3x = b2x + B.nx * BW * lb, b3z = b2z + B.nz * BW * lb;
-    const ya3 = Math.min(Math.min(terrain.heightAt(a3x, a3z), A.y - 0.05 + 0.55 * (wa + BW)) + 0.035, ya2);
-    const yb3 = Math.min(Math.min(terrain.heightAt(b3x, b3z), B.y - 0.05 + 0.55 * (wb + BW)) + 0.035, yb2);
+    const ba = A.back ?? BW, bb = B.back ?? BW;
+    const a3x = a2x + A.nx * ba * la, a3z = a2z + A.nz * ba * la;
+    const b3x = b2x + B.nx * bb * lb, b3z = b2z + B.nz * bb * lb;
+    // At a driveway the ground drops away behind the narrowing paving.
+    // Carry the bank into the actual cut ground. A vertical end at the
+    // collapsed tip otherwise leaves a triangular fin above the verge.
+    const taper = A.back != null || B.back != null;
+    const ya3 = bankToeY(terrain, sink.ground, a3x, a3z, A.y, ya2, wa, A.back, taper, ba);
+    const yb3 = bankToeY(terrain, sink.ground, b3x, b3z, B.y, yb2, wb, B.back, taper, bb);
     const k = t === 2 ? 0.92 : 0.9;
     const r3 = (t === 2 ? c.gr : c.wr) * k, g3 = (t === 2 ? c.gg : c.wg) * k, b3 = (t === 2 ? c.gb : c.wb) * k;
     sink.at(t === 2 ? SURF.grass : SURF.pavers);
     paintQuad(sink, a2x, ya2, a2z, b2x, yb2, b2z, b3x, yb3, b3z, a3x, ya3, a3z, r3, g3, b3);
+    if (taper) {
+      const first = sink.nrm.length - 18;
+      bankNormal(sink.nrm, A, ba, ya2 - ya3, first, first+9, first+15);
+      bankNormal(sink.nrm, B, bb, yb2 - yb3, first+3, first+6, first+12);
+      (sink.bankNormals ??= []).push(first);
+    }
     sink.at(SURF.concrete);
     wallQuad4(sink, a3x, a3z, b3x, b3z, ya3, yb3, ya3 - 0.14, yb3 - 0.14, -fx, -fz, r3 * 0.8, g3 * 0.8, b3 * 0.8);
   }
@@ -1661,6 +1684,7 @@ function ringKerbInto(sink, o, deckY, terrain) {
     let run = 0;
     const fill = (q, i) => {
       q.x = p[i * 8]; q.z = p[i * 8 + 1]; q.nx = p[i * 8 + 2]; q.nz = p[i * 8 + 3];
+      q.back = pc.back?.[i];
       q.w = pc.w[i]; q.drop = pc.d[i]; q.y = deckY(q.x, q.z);
     };
     for (let i = 0; i < m - 1; i++) {
@@ -1832,6 +1856,7 @@ export function standingOn(cell, key, terrain, drawn = terrain) {
         const gy = roadGradeY(r, bs, terrain);
         if (gy === null || gy === undefined) continue;
         if (!r.d) {
+          if (groundPath(r) && pads.some(j => onStreetCorner(j, x, z))) continue;
           // ON the slab (the strip feet stand on, city.js heightAt), or beside
           // one that lies on the ground. A path CARRIED over the ground beside
           // it is not what a prop a hand off its edge stands on: the column
@@ -1861,7 +1886,7 @@ export function standingOn(cell, key, terrain, drawn = terrain) {
         if (o._cluster || (!o.members && o._ring) || !o._edge) continue;
         if ((x - o.x) ** 2 + (z - o.z) ** 2 > ((o.padR ?? 6) + 7) ** 2) continue;
         // (the band as it is DRAWN, from the deck at its kerb line: js/streets.js)
-        const lv = cornerLevel(o, x, z, terrain, o.members ? clusterDeckY : junctionDeckY);
+        const lv = cornerLevel(o, x, z, terrain, o.members ? clusterDeckY : junctionDeckY, drawn);
         // A stand-alone sign query may only have the uncut height grid.
         // On the corner the pavement replaces that raw soil.
         if (lv === lv) best = drawn === terrain && best === ground
@@ -2081,7 +2106,19 @@ function footRoads(city, f, cell) {
     }
   }
   _fseen.clear();
-  return { roads };
+  // A mapped sidewalk may track the edge of a street through a driveway.
+  // Its straight strip must stop at the rounded mouth, not at the two
+  // centreline rectangles inside it. The corner has its own paving.
+  const corners = groundPath(f) ? junctionsNear(f).filter(j => {
+    if (!j._through || j._cluster || j._ring) return false;
+    const r = j.padR + 7;
+    return j.x+r >= fb[0] && j.x-r <= fb[2] && j.z+r >= fb[1] && j.z-r <= fb[3];
+  }) : null;
+  return { roads, corners };
+}
+function onStreetCorner(j, x, z) {
+  if (!j._through || j._cluster || j._ring || (x-j.x)**2 + (z-j.z)**2 > (j.padR+7)**2) return false;
+  return pointInPolygon(x, z, j._hullRing) || cornerLift(j, x, z) >= 0;
 }
 // The CUT wants every street that can reach the way (no paving on asphalt,
 // whichever cell lists it). The LEVEL is a different question: feet are put on
@@ -2110,6 +2147,7 @@ function stationRoads(city, drv, x, z) {
  * counts the bay as road (xo = d - half - bayAt); this is the same test.
  */
 function onDeck(fc, self, x, z, grow = 0) {
+  if (fc.corners) for (const j of fc.corners) if (onStreetCorner(j, x, z)) return true;
   for (const o of fc.roads) {
     if (o === self || !o.d) continue;
     const half = (o.w ?? 3) / 2 + grow;
@@ -7129,6 +7167,11 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
       const [from,to] = sink.brookRange;
       const normals = sg.attributes.normal.array;
       for (let i=from;i<to;i++) normals[i]=sink.nrm[i];
+    }
+    if (sink.bankNormals) {
+      const normals = sg.attributes.normal.array;
+      for (const start of sink.bankNormals)
+        for (let i=start; i<start+18; i++) normals[i] = sink.nrm[i];
     }
     sinkMesh.userData.streetEnd = streetEnd;
     sinkMesh.castShadow = true;

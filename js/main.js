@@ -83,6 +83,7 @@ import { makeDriverView, positionDriverEye, chaseRig } from './driving-view.js';
 import { FirstPerson, FootView, indoorSpace, underEntrance } from './first-person/view.js';
 import { Travel } from './first-person/travel.js';
 import { initSettings, getSettings, shareWorld, climateSettings, setRoomSeason } from './settings.js';
+import { GraphicsApi } from './graphics-api.js';
 import { GameDisplay } from './gamedisplay.js';
 import { initOrtho } from './ortho.js';
 import { GROUND_DETAIL } from './groundglsl.js';
@@ -119,6 +120,7 @@ import { LOOK_AB } from './lookab.js';
 import { setCoverage } from './coverage.js';
 import { shadowDue, shadowPressure } from './shadowpace.js';
 import { LightPools, playerHeadlights, nightLevels } from './lightpools.js';
+import { motoBeam } from './motocross/lamps.js';
 import { FarSkyline, inSkyline } from './landmarksfar.js';
 import { FarTerrain } from './farterrain.js';
 import { FarLandLights } from './farlightsland.js';
@@ -253,6 +255,7 @@ if (MOBILE) {
   });
 }
 const display = new GameDisplay(renderer, $id('fps-meter'));
+const graphics = new GraphicsApi(display, message => ui?.toast(message, 'info'));
 const eyeExposure = new EyeExposure();
 function resizeDisplay() {
   display.resize(window.innerWidth, window.innerHeight, window.devicePixelRatio, getSettings().resScale);
@@ -1037,7 +1040,8 @@ function updateCamera(dt) {
   if (moving && !waterPlay?.swim && !input.mouse.right && lookIdle) {
     let d = wantYaw - camYaw;
     d = Math.atan2(Math.sin(d), Math.cos(d));
-    camYaw += d * (game.car || player.bike || waterPlay?.ride ? 1 - Math.exp(-4.4 * dt) : Math.min(1, dt * 1.6));
+    const follow = bikes?.motorized ? 8.5 : 4.4;
+    camYaw += d * (game.car || player.bike || waterPlay?.ride ? 1 - Math.exp(-follow * dt) : Math.min(1, dt * 1.6));
   }
 
   // ONE knob, one orbit, all the way through zero — and the aim never leaves
@@ -1152,7 +1156,7 @@ function updateCamera(dt) {
   // lerp and snap the camera the whole trailing distance in one step — the
   // other half of the zoom-pop. The camera pays a hitch back over the next
   // few frames instead of all at once.
-  camSmooth.lerp(want, Math.min(1, Math.min(dt, 0.045) * 9));
+  camSmooth.lerp(want, Math.min(1, Math.min(dt, 0.045) * (bikes?.motorized ? 13 : 9)));
   if (parking) camSmooth.y = world.interiors.palac.cameraY(camSmooth.x,camSmooth.z,camSmooth.y,game.car?.y ?? player.y);
   if (home?.inside) camSmooth.y = underEntrance(home.house, camSmooth.x, camSmooth.y, camSmooth.z);
   if (!flying && !indoors) camSmooth.y = underBridgeY(world, tx, ty, tz, camSmooth);
@@ -2063,8 +2067,7 @@ function jackDriver(car) {
   setDriver(car, null);                  // nobody at the wheel, lamps or no lamps
   const a = localSeatAnchor(car, 0);
   const thrown = carjack?.throwOut(car, -1, a);
-  // they have something to say about it on the way out
-  sfxOr(String(thrown?.body?.arch?.key ?? 'm').startsWith('f') ? 'voice_carjack_f' : 'voice_carjack_m', null, 0.9);
+  chatter?.carjack(thrown, car);
   setTimeout(() => sfxOr('body_fall', null, 0.8), 420);
   try { peds?.panic?.(car.x, car.z, 16); } catch { /* the crowd is not the point */ }
   // The driver rings the police himself (Frank, 25 Nov 2026): two stars when
@@ -2880,7 +2883,8 @@ function updateHorizon(dt) {
   // you are about to cross rather than the ground behind you.
   const of = leadFocus(game.car ?? player.pos);
   orthoMgr?.setFocus?.(of.x, of.z, game.car ? Math.abs(game.car.speed) : 0);
-  orthoMgr?.pump?.(renderer);
+  const photoRenderer = graphics.inWorld && graphics.backend || renderer;
+  orthoMgr?.pump?.(photoRenderer);
   // (on the ground the buildings band counts too, eased so a ring that opens
   // with speed does not move the wall in one frame; with no band it is the
   // same radius as ever)
@@ -2913,7 +2917,7 @@ function updateHorizon(dt) {
   const farOn = sky.fogOpen > 0.001;
   world.islandFlightHorizon = islandFlight && farOn;
   if (farTerrain) farTerrain.photos = gs.ortho !== false && region().ortho;
-  farTerrain?.update(eye.x, eye.z, farOn, renderer, fogWant > 0);
+  farTerrain?.update(eye.x, eye.z, farOn, photoRenderer, fogWant > 0);
   const er = world.edgeR ?? radius;
   _farEdge[0] = world.edgeX ?? eye.x; _farEdge[1] = world.edgeZ ?? eye.z; _farEdge[2] = er - 200; _farEdge[3] = er - 20;
   setFarEdge(_farEdge[0], _farEdge[1], _farEdge[2], _farEdge[3], farOn);
@@ -3173,9 +3177,11 @@ function updateNightLights(dt) {
   }
   lampMats.night?.(nightK);   // cars: projectors, tail clusters and paint reflections follow the dusk
   nightLevels(world?.mats, lampMats, nightK, sky?.exposure ?? EXPOSURE_DAY, EXPOSURE_DAY);   // glow levels under the night exposure
-  const beamsOn = updateHeadlights(game.car, nightK, sky?.exposure ?? EXPOSURE_DAY, EXPOSURE_DAY);
+  const driver = game.car ?? (bikes?.motorized ? motoBeam(bikes.active) : null);
+  const beamsOn = updateHeadlights(driver, nightK, sky?.exposure ?? EXPOSURE_DAY, EXPOSURE_DAY);
   mwRetro.attach(lightPools);
-  mwRetro.update(world, game.car, beamsOn, (game.car?.mesh?.position.y ?? 0) + 0.75);
+  mwRetro.update(world, driver, beamsOn, driver?.lensY ?? (game.car?.mesh?.position.y ?? 0) + 0.75);
+  return driver;
 }
 
 // ---------- HUD ----------
@@ -3911,14 +3917,14 @@ async function boot() {
     hintT = _hintHold = 0;
     if (on) { camYaw = player.heading; _lastLookT = -9; }
   }, region().czech ? START_PLACES : []);
-  // hit sounds ride the ragdoll callbacks: a scream at the point of impact,
-  // attenuated by distance like the debris audio. The gender used to be
-  // `Math.random() < 0.5` PER SCREAM, so one victim could scream as a man and
-  // then as a woman; now it comes off the same seed that picks their speaking
-  // voice in chatter.js, and the person who yells is the person who talks.
+  // Warm the collision recordings during city loading, off the boot path.
+  let playPedHit;
+  if (!raceChoice) import('./ped-hit-sfx.js').then(({ createPedHitSfx }) => {
+    playPedHit = createPedHitSfx(p =>
+      chatter?._pedVoice?.(p) ?? voiceOf(p.pid ?? p.sch?.seed ?? 0, p.arch));
+  }).catch(err => console.warn('Pedestrian audio unavailable', err));
   peds.onPedHit = (p, v) => {
-    if (v > 3) sfxAt(voiceOf(p.pid ?? 0).male ? 'scream_male' : 'scream_female',
-      Math.min(1, 0.5 + v * 0.05), p.x, p.z, 180, 0.25);
+    playPedHit?.(p, v);
     chatter?.pedHit(p, v);
     // Both hooks run on a lethal hit. Pass the person through both reports
     // so wanted.js charges 52 total even if witnesses call at different times.
@@ -3936,7 +3942,9 @@ async function boot() {
     if (v > 6 || p.hp <= 25 || p.cause === 'kop') ambulance?.request(p);
   };
   peds.onPedKilled = (p) => {
-    sfxAt('crowd_panic', 0.7, p.x, p.z, 200, 4);
+    // At a collision the actual witnesses react through pedHit and bang.
+    // A five-second crowd at the victim's feet masks the individual cry.
+    if (p.cause !== 'sražení autem') sfxAt('crowd_panic', 0.7, p.x, p.z, 200, 4);
     chatter?.bang(p.x, p.z, 26);
     // Same rule as the hit above: a killing is only YOURS if your car did it,
     // or if you did it with your hands — and in that second case combat.js has
@@ -4435,7 +4443,7 @@ function tick(src) {
   const fromInterval = src === 'interval';
   if (!fromInterval) {
     _lastRaf = performance.now();
-    requestAnimationFrame(tick);
+    graphics.schedule(tick);
   }
   try {
     const elapsed = clock.getDelta();
@@ -4455,6 +4463,7 @@ function tick(src) {
     // hitch. Don't drive a full second with the controls from the last frame.
     const catchUp = fromInterval && (!raceSession || document.hidden);
     let remaining = Math.min(elapsed, catchUp ? 1.0 : 0.05);
+    graphics.world(game.mode === 'play' && !antiStrike?.match?.active && !shopping() && !spaceflight?.active && !visiting());
     if (antiStrike?.match?.active || shopping() || spaceflight?.active || visiting()) rainAudio(0, false);
     if (game.mode!=='play' || antiStrike?.match?.active || spaceflight?.active || visiting()) soundscapes.stop();
     if (antiStrike?.match?.active) {
@@ -4518,12 +4527,7 @@ function tick(src) {
     const wantPost = game.mode === 'play'
       && (gs.bloom !== false || gs.rays !== false || gs.mblur !== false
         || gs.flare !== false || gs.ao !== false);
-    if (wantPost && !postfx) {
-      postfx = new PostFX(renderer);
-      postfx.setSize(renderer.domElement.width, renderer.domElement.height);
-    }
     updateSeated(Math.min(elapsed, .05), camera);
-    setCoverage(renderer, wantPost && postfx ? 4 : null);   // alpha to coverage needs MSAA: js/coverage.js
     renderer.shadowMap.autoUpdate = false;                  // moon shadows at half rate: js/shadowpace.js
     renderer.shadowMap.needsUpdate = shadowDue(gs, sky?.nightK ?? 0, climate.cloud, busy);
     // people whose shadow cannot reach the view cast none (js/citizen.js); this is
@@ -4531,7 +4535,17 @@ function tick(src) {
     if (renderer.shadowMap.needsUpdate) cullPeopleShadows(camera, gs.shadowRes >= 4096 ? 60 : 45, scene.userData.shadowSlope);
     traders?.vision.begin(renderer, scene, camera, player);
     if (game.mode === 'play' && sky) eyeExposure.begin(renderer, sky, world, camera, elapsed);
-    if (wantPost && postfx) {
+    const drawn = graphics.inWorld && graphics.backend && graphics.render({
+      renderer, scene, camera, sky, settings: gs, climate, lightPools, player,
+      world, canopy: trees?.canopyPatch(), crownAtlas: trees?.crownAtlas,
+      grade: gradeFor(sky.warm ?? 0, sky.nightK ?? 0),
+      blur: gs.mblur === false ? 0 : motionBlurAmount(),
+      vertical: (game.jet ? MB_ANISO_JET : MB_ANISO_GROUND)[1],
+      flare: gs.flare === false ? 0 : flareAmount(),
+    });
+    if (!drawn) setCoverage(renderer, wantPost ? 4 : null);
+    if (!drawn && wantPost) {
+      postfx ??= new PostFX(renderer);
       // the A/B (js/lookab.js): the old post stack draws the frame instead
       // while it is switched in, with the same options
       const pf = !LOOK_AB.post && LOOK_AB.legacy ? LOOK_AB.legacy : postfx;
@@ -4559,6 +4573,7 @@ function tick(src) {
       // SSAO was fully built, plumbed through the composite — and hard-coded
       // OFF at this one call site, which is why "ambient occlusion nefunguje".
       pf.render(scene, camera, { ssao: gs.ao !== false, bloom: gs.bloom !== false, rays, canopy: trees?.shade() ?? null,
+        contactSky: gs.shadows ? sky : null,
         water: world?.mats.water, sea: regionSea?.mesh.material,
         lamps: lightPools,   // street light: baked to a map, applied in the composite (js/lampmap.js)
         // The composite does `ao = max(mix(1, ao, aoStrength), aoFloor)`, so
@@ -4576,7 +4591,7 @@ function tick(src) {
         blurAniso: game.jet ? MB_ANISO_JET : MB_ANISO_GROUND,
         flare: gs.flare === false ? 0 : flareAmount(),
         grade: sky ? gradeFor(sky.warm ?? 0, sky.nightK ?? 0) : null });
-    } else {
+    } else if (!drawn) {
       renderer.render(scene, camera);
     }
     fightHud?.update(camera, combat?.now ?? 0, !!combat?.stance);
@@ -4938,7 +4953,7 @@ function stepGame(dt) {
   if (world?.mats.water) updateWater(world.mats.water, waterTime, sky, scene.fog, climate, preset);
   updateNavigation(dt);
   updateHorizon(dt);
-  updateNightLights(dt);
+  const lightDriver = updateNightLights(dt);
   // one cheap rumble for the whole nearby fleet — never per-car audio
   if (traffic) {
     let n = 0, sum = 0;
@@ -5026,7 +5041,7 @@ function stepGame(dt) {
   trackSteps(player, !waterPlay.active && !player.bike && !game.car && !game.heli && !game.jet && !trains?.riding && !sheltered, sky.time);
   updateMist(scene,sky,eye,traffic?.cars,game.car,getSettings().preset !== 'low' && !sheltered);
   updatePrecipitation(scene, sky, getSettings().preset === 'low', sheltered, lightPools, game.car);
-  lightPools?.update(dt, camera, world, sky, renderer.domElement.height, traffic?.cars, game.car, getSettings().flare !== false, _cabinCar, vehicles?.cars);
+  lightPools?.update(dt, camera, world, sky, renderer.domElement.height, traffic?.cars, lightDriver, getSettings().flare !== false, _cabinCar, vehicles?.cars);
   updateOldTown(scene, world, eye, sky.nightK, lightPools, dt, !MOBILE && getSettings().preset !== 'low');
   airportLights?.update(dt, camera, world, sky, renderer.domElement.height, airFlier());
   updateHud(dt);
@@ -5461,7 +5476,7 @@ async function start() {
     setRoomSeason(season);
     if (net && world) refreshClimate();
   }, message => ui?.toast(message, 'info'));
-  initSettings(applySettings, proposeDay);
+  initSettings(applySettings, proposeDay, graphics);
   initWebApp();
   onDevModeChange(enabled => { if (enabled) initDev(); });
   if (isDevMode()) initDev();
@@ -5649,6 +5664,7 @@ window.__atc = {
   get airport() { return airport; },
   get spaceflight() { return spaceflight; },
   game, input, renderer, scene, camera, stepGame,
+  get graphicsApi() { return graphics.active; },
   get fps() { return display.fps; },
   get frameMs() { return display.frameMs; },
   // `cabin` is the graft's live truth, not a copy of fpView: a harness can

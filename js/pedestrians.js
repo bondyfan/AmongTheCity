@@ -96,11 +96,9 @@
 // the walking. The schedule layer is scalar math on ~300 objects at 4 Hz.
 //
 // Hit physics (GTA-lite): main.js hands us `peds.cars` (Set of AI cars) and
-// `peds.playerCar` every frame. A moving car whose oriented rectangle overlaps
-// a walker launches them into a ragdoll — fly, tumble, bounce once, slide out.
-// Fast hits kill; corpses lie on a separate small budget, bleed a pooled decal,
-// and can be run over again. Slow hits stun: the ped lies a few seconds, gets
-// up and flees. Owners may subscribe:
+// `peds.playerCar` every frame. A brush makes the walker step aside, a
+// stronger blow sweeps their legs out. They can be struck again after
+// separation. Owners may subscribe:
 //   peds.onPedHit    = (ped, impact) => {}        // every qualifying hit
 //   peds.onPedKilled = (ped) => {}                // once, when a hit is lethal
 //
@@ -121,9 +119,7 @@
 //                                 fires onPedHit / onPedKilled, panics the
 //                                 street. Every injury in the game comes
 //                                 through here — a fist, a bullet, a bus.
-//   _launch(p, car, s)            the car, unchanged from the outside: it works
-//                                 out the impulse a bonnet delivers and hands
-//                                 that to hurt().
+//   _carHit(car, p, dt)           finds contact and hands its impulse to hurt().
 //
 // THE BUG THIS SHAPE EXISTS TO PREVENT, because it shipped once already. The
 // first melee build launched a ragdoll on EVERY punch. Hit #1 set state 'rag'
@@ -168,7 +164,9 @@
 import { inSquare } from './town-squares.js';
 import { onMiru, promenadeWalks } from './miru.js';
 import * as THREE from 'three';
-import { startFall, carBlow } from './npc-impact.js';
+import { startFall } from './npc-impact.js';
+import { WALK_RADIUS as PED_R, groundSpeed, pedestrianContact, walkerBlow,
+  releaseContacts, blockedRecovery, startSidestep, stepAside, rigidFall } from './pedestrian-impact.js';
 import { region } from './regions.js';
 import { liegePedestrian } from './liege/crowd.js';
 import { makeCitizen } from './citizen.js';
@@ -350,19 +348,17 @@ const MIN_PATH = 12;                   // driveway stubs aren't worth a walker
 // ---- hit / ragdoll tuning ----
 const HIT_MIN_SPEED = 1.5; // m/s — a car crawling slower than this can't hit
 const KILL_SPEED = 7;      // m/s (~25 km/h) — impact above this is lethal
-const PED_R = 0.35;        // standing collision circle
+const STUMBLE_SPEED = 3;   // m/s of closing speed to knock somebody down
+const CRAWL_SPEED = .15;   // stationary jitter below this needs no response
 // stepping round a standing car (_skirt)
-const SKIRT_V = 0.8;       // m/s: slower than this a car is standing
+const SKIRT_V = HIT_MIN_SPEED; // include vehicles moving at walking pace
 const SKIRT_MAX = 2.8;     // m: the widest step aside anybody takes
 const SKIRT_K = 5;         // 1/s: how fast the body takes up (and gives back) the step
 const _K = { dx: 0, dz: 1 };
 const NO_PROP = { key: null, kind: 0, tint: 0, breed: 0 };
-const LIE_R = 0.4;         // lying capsule: circles of this radius…
-const LIE_HALF = 0.55;     // …sampled at ± this along the lying body axis
 const GRAV = 18;           // slightly heavy gravity reads punchier than 9.8
 const RESTITUTION = 0.3;   // one bounce, then slide
 const SLIDE_FRICTION = 8;  // m/s² ground decel while sliding to rest
-const NUDGE_K = 0.55;      // re-running-over a corpse relaunches at this energy
 const HIT_COOLDOWN = 0.5;  // s — one car can't machine-gun hits on one ped
 const PANIC_R = 25;        // bystanders inside this radius flee a hit
 const DOWN_TIME = [2, 4];  // stunned survivors lie this long before getting up
@@ -386,7 +382,7 @@ const CALM_T = [6, 4];     // s of panic: base + spread
 // A citizen starts on the same 100 the player does (js/vitals.js), so whoever
 // tunes a fist or a bullet has ONE number to think in and can read "this kills
 // a man in three hits" straight off their own table. The car deliberately does
-// not spend it — see _launch, and the header. Exported so js/combat.js and
+// not spend it. See _carHit and the header. Exported so js/combat.js and
 // js/weapons.js can state their damage as a fraction of a man rather than
 // copying the literal 100 into two more files.
 export const PED_HP = 100;
@@ -499,13 +495,6 @@ function cmpPath(a, b) {
     || (a.p[0][0] - b.p[0][0]) || (a.p[0][1] - b.p[0][1]);
 }
 
-// point-in-expanded-rect: (u,v) is the circle center in the car's frame
-function rectCircle(u, v, hl, hw, r) {
-  const du = u < -hl ? u + hl : u > hl ? u - hl : 0;
-  const dv = v < -hw ? v + hw : v > hw ? v - hw : 0;
-  return du * du + dv * dv < r * r;
-}
-
 // ONE geometry + material for every blood disc ever, made on first need so
 // merely importing this module (tests) allocates nothing
 let _bloodGeo = null, _bloodMat = null;
@@ -539,15 +528,6 @@ const _LB = { push: 0, nx: 0, nz: 0, dx: 0, dz: 0 };              // RoadIndex.l
 // _arcAt's one answer (see js/dwell.js sampleTimeline)
 const _SL = { arc: 0, sign: 1, walked: 0, kind: 0, ref: -1, i: 0, tIn: 0, tOut: 0, v: 1 };   // _seatOf's own
 const _TL = { arc: 0, sign: 1, walked: 0, kind: 0, ref: -1, i: 0, tIn: 0, tOut: 0, v: 1 };
-// _launch's blow record, rewritten in place. hurt() reads it and keeps no
-// reference, so one object serves every impact for the life of the process.
-// It belongs to _launch alone: an outside caller building a blow should write
-// its own literal — a hit is an event, not a frame, and it can afford one.
-const _blow = {
-  dmg: 0, launch: false, vx: 0, vy: 0, vz: 0,
-  spin: 0, impact: 0, panic: 0, cause: '',
-};
-
 // A broad phase for the two per-frame vehicle queries. Preserve input order
 // within each cell so two overlapping cars still resolve the same way.
 class NearbyCars {
@@ -555,12 +535,13 @@ class NearbyCars {
     this.grid = new Map();
     this.lists = [];
   }
-  fill(cars, skirt) {
+  fill(cars, skirt, dt = 0) {
     this.grid.clear();
     let n=0;
     for (const c of cars ?? []) {
-      if (skirt ? c.tram || Math.abs(c.speed)>SKIRT_V : (c.vGround ?? Math.abs(c.speed))<=HIT_MIN_SPEED) continue;
-      const r=skirt ? c.len/2+4 : c.len;
+      const speed = groundSpeed(c);
+      if (skirt ? c.tram || speed>SKIRT_V : speed<=CRAWL_SPEED) continue;
+      const r=skirt ? c.len/2+4 : c.len + speed*dt;
       for (let x=Math.floor((c.x-r)/16); x<=Math.floor((c.x+r)/16); x++) {
         for (let z=Math.floor((c.z-r)/16); z<=Math.floor((c.z+r)/16); z++) {
           const key=x*65536+z;
@@ -1677,16 +1658,17 @@ export class Pedestrians {
 
     this.street?.reconcile(this,1,wt,focus);
     // --- cars vs. people ---
+    const hitDt = Math.min(.1, dt);
     const hadGrid = this._useGrid;
     this._useGrid = this.peds.length > 64;
     if (this._useGrid) {
-      this._movingCars.fill(this.cars, false);
+      this._movingCars.fill(this.cars, false, hitDt);
       this._parkedCars.fill(this.hulls, true);
     } else if (hadGrid) {
       this._movingCars.fill(null);
       this._parkedCars.fill(null);
     }
-    this._hitPass();
+    this._hitPass(hitDt);
 
     // --- walk / ragdoll ---
     this.crossers.length = 0;
@@ -1802,7 +1784,9 @@ export class Pedestrians {
       if (moving) p.stepT += STEP_SPEED * dt;
       skirt = 0;
     }
-    const prevX = p.x, prevZ = p.z;
+    // Stride smoothing works on the schedule. The temporary step off it
+    // is applied once, after any network correction.
+    const prevX = p.x - (p.sidestep?.x || 0), prevZ = p.z - (p.sidestep?.z || 0);
     p.x = x;
     p.z = z;
     // round a standing car, not through it (see _skirt)
@@ -1825,6 +1809,10 @@ export class Pedestrians {
       const ds = Math.min(m.v,4.5)*Math.max(0,Math.min(0.35,wt-m.time));
       dx = -Math.sin(m.h); dz = -Math.cos(m.h);
       p.x = m.x + dx*ds; p.z = m.z + dz*ds;
+    }
+    if (p.sidestep) {
+      if (sit) p.sidestep = null;
+      else stepAside(p, dt, this);
     }
     this._face(p, dx, dz, dt);
     // Stride phase from DISTANCE WALKED, so it is shared like everything else
@@ -2252,6 +2240,7 @@ export class Pedestrians {
       p.x += (p.bx - p.x) * p.blend;
       p.z += (p.bz - p.z) * p.blend;
     }
+    if (p.sidestep) stepAside(p, dt, this);
     this._face(p, dx, dz, dt);
     p.mesh.position.set(p.x, this._feet(p), p.z);
     p.mesh.rotation.y = p.heading;
@@ -2309,7 +2298,7 @@ export class Pedestrians {
   }
 
   _skirtOne(c, p, dx, dz, y) {
-    if (c.tram || Math.abs(c.speed) > SKIRT_V) return 0;      // a moving car is _carHit's and the kerb look's
+    if (c.tram || groundSpeed(c) > SKIRT_V) return 0;      // a moving car is _carHit's and the kerb look's
     const g = c.len / 2 + 4;
     if (Math.abs(c.x - p.x) > g || Math.abs(c.z - p.z) > g) return 0;
     if (!sameLevel(c.y, y)) return 0;
@@ -2586,7 +2575,7 @@ export class Pedestrians {
       //   rag (flying/sliding) | down (stunned) | dead
       state: 'walk', dead: false, y: 0, lieY: 0,
       vx: 0, vy: 0, vz: 0, avx: 0, avz: 0, bounced: false,
-      hitCd: 0, hurtS: 0, downT: 0, deadT: 0,
+      hitCd: 0, hurtS: 0, downT: 0, deadT: 0, contactCars: null, sidestep: null,
       blend: 0, bx: 0, bz: 0,
       // Where the beat had them when they were grabbed, and what killed them.
       // Declared here rather than stamped on at the moment of need: this object
@@ -2674,89 +2663,46 @@ export class Pedestrians {
   // Player car first (it's the one doing 60 through Třída Míru), then the AI
   // fleet. Everything is bbox-gated before any trig; peds already flying are
   // immune until they land, then a corpse/stunned body can be run over again.
-  _hitPass() {
+  _hitPass(dt = 0) {
     const pc = this.playerCar;
     for (const p of this.peds) {
+      if (p.contactCars) releaseContacts(p,this);
       if (p.carried || p.hitCd > 0 || p.state === 'rag') continue;
-      if (pc && this._carHit(pc, p)) continue;
+      if (pc && this._carHit(pc, p, dt)) continue;
       const cars = this._useGrid ? this._movingCars.at(p) : this.cars;
       if (cars) for (const c of cars) {
         if (c === pc) continue;
-        if (this._carHit(c, p)) break;
+        if (this._carHit(c, p, dt)) break;
       }
     }
   }
 
-  // oriented rectangle (len×wid around heading) vs. the ped's circle —
-  // standing peds are one 0.35 m circle at the feet, lying bodies a capsule
-  // sampled as three circles along the body axis
-  _carHit(car, p) {
-    // GROUND speed where the player's car has one. car.speed is the component
-    // along the nose, so a car arriving sideways out of a drift at 25 m/s used
-    // to report almost nothing and pass harmlessly through the walker. AI cars
-    // are rail-followed and carry no lateral component, so they fall back to
-    // the scalar and behave exactly as before.
-    const s = car.vGround ?? Math.abs(car.speed);
-    if (s <= HIT_MIN_SPEED) return false;
-    const dx = p.x - car.x, dz = p.z - car.z;
-    if (Math.abs(dx) > car.len || Math.abs(dz) > car.len) return false;
-    // A car on a bridge deck must not squash the walker on the riverside path
-    // BELOW it — but the two heights have to be in the same frame to say so.
-    // car.y became an ABSOLUTE altitude the day the terrain landed; p.y never
-    // did, it is still the walker's height ABOVE THE GROUND (0 on foot, lifted
-    // mid-flight). So this compared 221 against 0 in Pardubice and threw away
-    // every hit in the city: the whole ragdoll, blood and run-over system was
-    // wired, tested and correct, and unreachable behind one line.
-    if (Math.abs((car.y || 0) - (this._gy(p.x, p.z) + p.y)) > 0.9) return false;
-    const fx = -Math.sin(car.heading), fz = -Math.cos(car.heading);
-    const rx = -fz, rz = fx;                     // right of travel
-    const hl = car.len / 2, hw = car.wid / 2;
-    // A held citizen is on their feet with their hands up, so they are a
-    // standing circle and not a capsule — being robbed does not make you
-    // easier to run over lengthways.
-    const lying = p.state !== 'walk' && p.state !== 'held' && p.state !== 'board' && p.state !== 'brawl';
-    let hit = rectCircle(dx * fx + dz * fz, dx * rx + dz * rz,
-      hl, hw, lying ? LIE_R : PED_R);
-    if (!hit && lying) {                         // head/feet ends of the capsule
-      const bx = Math.sin(p.heading) * LIE_HALF, bz = Math.cos(p.heading) * LIE_HALF;
-      hit = rectCircle((dx + bx) * fx + (dz + bz) * fz, (dx + bx) * rx + (dz + bz) * rz, hl, hw, LIE_R)
-        || rectCircle((dx - bx) * fx + (dz - bz) * fz, (dx - bx) * rx + (dz - bz) * rz, hl, hw, LIE_R);
+  _carHit(car, p, dt = 0) {
+    const speed = groundSpeed(car);
+    if (!(speed > CRAWL_SPEED)) return false;
+    const reach = car.len + speed*dt;
+    if (Math.abs(p.x-car.x)>reach || Math.abs(p.z-car.z)>reach) return false;
+    if (p.contactCars?.has(car)) return false;
+    const hit = pedestrianContact(car,p,dt);
+    if (!hit || hit.impact <= CRAWL_SPEED) return false;
+    // The car is at absolute altitude, p.y is relative to the walking surface.
+    if (Math.abs((car.y || 0) - (this._gy(p.x,p.z) + p.y)) > .9) return false;
+    if (speed <= HIT_MIN_SPEED || hit.impact <= HIT_MIN_SPEED) {
+      if (p.state === 'walk' && !p.sidestep) startSidestep(p,car,hit,false);
+      return false;
     }
-    if (!hit) return false;
-    this._launch(p, car, s);
-    return true;
-  }
-
-  // the moment of impact: velocity along the car's travel, a kick upward, a
-  // shove off the bonnet's centerline, tumble spin, splayed limbs. Everything
-  // that FOLLOWS from it — the health, the hooks, the blood, the panic — is
-  // hurt()'s, so a bonnet and a fist cannot drift apart on any of it.
-  _launch(p, car, s) {
-    const {vx,vz}=carBlow(car);
-    const length=Math.hypot(vx,vz);
-    const fx=length ? vx/length : -Math.sin(car.heading);
-    const fz=length ? vz/length : -Math.cos(car.heading);
-    const k = p.state === 'dead' ? NUDGE_K : 1;  // rolling a corpse, gently
-    const kick = (s * 0.9 + 2) * k;
-    const side = (p.x - car.x) * -fz + (p.z - car.z) * fx < 0 ? -1 : 1;
-    const b = _blow;
-    // THE CAR KEEPS ITS OWN KILL RULE, and the rule is a SPEED and not a health
-    // bar: above KILL_SPEED the blow carries the whole 100, below it, nothing
-    // at all. Billing a car proportionally would mean a 30 km/h clip killed a
-    // man who had been punched twice and left a healthy one standing — two
-    // different answers to "was I run over?", which is a question the tests and
-    // the player both expect exactly one answer to.
-    b.dmg = s > KILL_SPEED ? PED_HP : 0;
-    b.launch = true;                             // a car always throws a body
-    b.vx = fx * kick - fz * side * 1.2 * k;      // lateral = right-of-travel × side
-    b.vz = fz * kick + fx * side * 1.2 * k;
-    b.vy = Math.min(6, 1.5 + s * 0.25) * k;
-    b.spin = Math.min(9, 2 + s * 0.6);
-    b.impact = s;                                // the hooks want metres per second
-    b.panic = PANIC_R;
+    const soft = hit.impact < STUMBLE_SPEED || speed < STUMBLE_SPEED;
+    if (soft && hit.prone) return false;
+    const b = walkerBlow(car,hit);
+    b.delay = dt - hit.t;
+    b.launch = !soft;
+    b.dmg = !soft && b.impact > KILL_SPEED ? PED_HP : 0;
+    b.panic = soft ? 0 : PANIC_R;
     b.cause = C_CAR;
-    b.by = car;                                  // see p.by in hurt()
-    this.hurt(p, b);
+    if (!this.hurt(p,b)) return false;
+    (p.contactCars ??= new Set()).add(car);
+    if (soft && p.state === 'walk') startSidestep(p,car,hit,true);
+    return true;
   }
 
   /**
@@ -2881,15 +2827,22 @@ export class Pedestrians {
                                                  // beat; a no-op if already free
     p.vx = vx; p.vy = vy; p.vz = vz;
     const s = Number.isFinite(spin) ? spin : 0;
-    p.avx = s * (Math.random() * 1.4 - 0.7);
-    p.avz = s * (Math.random() * 1.4 - 0.7);
+    const vehicle = blow.bonnet !== undefined;
+    p.fallDelay = vehicle ? blow.delay : 0;
+    p.avx = vehicle ? 0 : s * (Math.random() * 1.4 - 0.7);
+    p.avz = vehicle ? 0 : s * (Math.random() * 1.4 - 0.7);
     p.brawl = p.prone = false;
+    p.sidestep = null;
     p.state = 'rag';
     p.bounced = false;
     p.cit?.actStop?.();                          // a recorded fall the fight left on it
-    p.fall = startFall(p,blow,this.world,this._gy(p.x,p.z));
+    const world = this.world ?? (vehicle && this.terrain ? {footing:this.terrain} : null);
+    p.fall = startFall(p,blow,world,this._gy(p.x,p.z));
     p.speed = 0;
-    if (!p.fall) p.ragdollPose();
+    if (!p.fall) {
+      if (!vehicle || !blow.prone) p.ragdollPose();
+      if (vehicle) p.fall = rigidFall(p,blow,(x,z)=>this._gy(x,z),LIE_Y);
+    }
   }
 
   /**
@@ -2974,7 +2927,7 @@ export class Pedestrians {
     const m = p.mesh;
     if (p.rescueCase && (p.state === 'dead' || p.state === 'down')) return;
     if (p.state === 'down') {                    // stunned, face in the gutter
-      if ((p.downT -= dt) <= 0) { p.cit?.actStop?.(); this._getUp(p); }
+      if ((p.downT -= dt) <= 0 && !blockedRecovery(p)) { p.cit?.actStop?.(); this._getUp(p); }
       return;
     }
     if (p.state === 'dead') {
@@ -2987,16 +2940,22 @@ export class Pedestrians {
       return;
     }
     if (p.fall) {
-      const done = p.fall(dt);
+      // Only the part of this tick after contact belongs to the fall.
+      const done = p.fall(Math.max(0,dt-(p.fallDelay || 0)));
+      p.fallDelay = 0;
       p.x = m.position.x; p.z = m.position.z;
       if (!done) return;
       p.fall = null;
-      p.vx = p.vy = p.vz = p.avx = p.avz = p.y = p.lieY = 0;
+      p.vx = p.vy = p.vz = p.avx = p.avz = p.y = 0;
+      p.lieY = m.position.y - this._gy(p.x,p.z);
+      const joints = p.cit?.joints?.();
+      if (joints?.head && joints.hips)
+        p.lyingHeading = Math.atan2(joints.head.x-joints.hips.x, joints.head.z-joints.hips.z);
       if (p.dead) this._corpse(p,p.x,p.z);
       else {
         p.state = 'down';
         p.downT = DOWN_TIME[0] + Math.random() * (DOWN_TIME[1] - DOWN_TIME[0]);
-        if (p.hurtS > 5) this._spawnBlood(p.x,p.z,.8);
+        if (p.cause !== C_CAR && p.hurtS > 5) this._spawnBlood(p.x,p.z,.8);
       }
       return;
     }
@@ -3059,7 +3018,7 @@ export class Pedestrians {
   _corpse(p, bx, bz) {
     p.state = 'dead';
     p.deadT = CORPSE_TIME;
-    this._spawnBlood(bx, bz, 1.0 + Math.random() * 0.4);
+    if (p.cause !== C_CAR) this._spawnBlood(bx, bz, 1.0 + Math.random() * 0.4);
     // corpse budget: past CORPSE_MAX the oldest one starts sinking now
     let n = 0, oldest = null;
     for (const q of this.peds) if (q.state === 'dead') {
@@ -3135,6 +3094,7 @@ export class Pedestrians {
   // on, so they run until they are out of sight and then quietly stop existing
   _getUp(p) {
     p.cit?.releaseFall?.();
+    p.lyingHeading = null;
     p.state = 'walk';
     p.standPose();
     p.mesh.rotation.set(0, p.heading, 0);
