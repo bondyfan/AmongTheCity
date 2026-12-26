@@ -28,7 +28,7 @@ try {
   server = await createServer({server:{host:'127.0.0.1',port:54845,hmr:false,watch:null},logLevel:'error'});
   await server.listen();
   const url = server.resolvedUrls.local[0];
-  browser = await chromium.launch({channel:'chrome',headless:true,args:['--mute-audio']});
+  browser = await chromium.launch({channel:'chrome',headless:true,args:['--enable-gpu','--mute-audio']});
   page = await browser.newPage({serviceWorkers:'block',viewport:{width:1280,height:720}});
   page.on('pageerror', e => { errors.push(e.message); console.error(e.stack?.slice(0,320)); });
   page.on('console', m => {
@@ -38,6 +38,7 @@ try {
   await page.route('**/*',r=>{
     const u = r.request().url();
     if (u.startsWith(url+'account/')) return r.fulfill({json:{}});
+    if (u.includes('/dubina-v1/')) return r.fulfill({json:{top:[],best:null}});
     if (!u.startsWith(url) || r.request().method()!=='GET' || /\/(api|local-assets|assets\/loading)\//.test(u)) return r.abort();
     return r.continue();
   });
@@ -70,31 +71,43 @@ try {
     clock.overrideTod(.55);
     clock.overrideSky(.55);
     const a=__atc, p=a.player;
+    const device = document.getElementById('atc-webgpu').getContext('webgpu').getConfiguration().device;
+    const {vendor,architecture} = device.adapterInfo;
     const dist = (q,r) => Math.hypot(q.x-r.x,q.z-r.z);
     window.readPose = () => {
       checkGPU();
       const cam=a.camera.position;
       const loan=a.parked.find(c=>c.kind==='octavia' && c.color===0x2061aa && dist(c,p.pos)<46);
-      return {ms:performance.now(),...p.pos,y:p.y,ground:a.world.terrain.heightAt(p.pos.x,p.pos.z),
+      const head = p.ragdoll && p._cit.joints?.().head;
+      return {ms:performance.now(),...p.pos,y:p.y,ground:a.world.walkY(p.pos.x,p.pos.z),
+        phase:p.ragdoll?.phase,head:head && head.y-a.world.walkY(head.x,head.z),
+        altitude:cam.y-p.y,range:dist(p.pos,cam),
+        front:(p.pos.x-cam.x)*Math.sin(p.heading)+(p.pos.z-cam.z)*Math.cos(p.heading),
         heading:p.heading,speed:p.speed,stride:p.walkT,
         door:dist(p.pos,route.door),outside:dist(p.pos,route.outside),grounded:p.grounded,
         body:p.mesh.parent===a.scene && p.mesh.visible && p.mesh.layers.test(a.camera.layers),
         primary:a.cam().armFoot,cam:[cam.x,cam.y,cam.z],loan:loan && dist(loan,p.pos),
         parked:loan && [loan.x,loan.z,loan.heading]};
     };
-    window.walkFrames = [];
+    window.walkFrames = []; window.downFrames=[];
     window.recording = false;
     a.vitals.onRevive(()=>{ window.recording=true; });
     const sample=()=>{
-      if (recording && !a.vitals.down() && dist(p.pos,a.camera.position)<14 && walkFrames.length<450)
+      if (a.vitals.down() && downFrames.length<550) downFrames.push(readPose());
+      if (recording && !a.vitals.down() && walkFrames.length<1500)
         walkFrames.push(readPose());
       requestAnimationFrame(sample);
     };
     requestAnimationFrame(sample);
-    return {api:a.graphicsApi,net:!!a.net,mode:a.game.mode,money:a.wallet.money(),...readPose()};
+    return {api:a.graphicsApi,vendor,architecture,net:!!a.net,mode:a.game.mode,money:a.wallet.money(),...readPose()};
   },route);
   console.log('Start',report.start);
   assert.equal(report.start.net,false);
+  assert.ok(report.start.door>100 && !report.start.phase);
+  assert.ok(await page.evaluate(()=>{
+    __atc.vitals.damage(5,'test');
+    return !__atc.vitals.down() && !__atc.player.ragdoll;
+  }));
   if (process.env.FROM_CAR) {
     await page.keyboard.press('e');
     await wait(()=>__atc.game.car && !__atc.player.boarding && !__atc.player.doorAnim);
@@ -104,33 +117,50 @@ try {
     console.log('Before impact',report.seat);
   }
   const fall = async cdp => {
+    if (cdp) await cdp.send('Page.startScreencast',{format:'jpeg',quality:86,maxWidth:1152,maxHeight:648});
+    if (cdp && !process.env.FROM_CAR) {
+      await page.keyboard.down('w');
+      await wait(()=>readPose().speed>1.3);
+    }
     assert.ok(await page.evaluate(()=>{
       checkGPU();
+      window.downFrames=[];
       __atc.vitals.damage(400,'havárie');
-      return __atc.vitals.down();
+      return __atc.vitals.down() && __atc.player.ragdoll?.fatal;
     }));
-    if (cdp) {
-      await page.waitForTimeout(3300);
-      await cdp.send('Page.startScreencast',{format:'jpeg',quality:90,maxWidth:1152,maxHeight:648});
-    }
+    await wait(()=>downFrames.some(f=>f.phase==='lie' || f.head<.5),null,6500);
+    if (cdp && !process.env.FROM_CAR) await page.keyboard.up('w');
+    await page.waitForTimeout(800);
+    await shot('00-sejmut'+(report.down?'-fp':''));
     await wait(()=>!__atc.vitals.down() && window.recording);
+    const frames = await page.evaluate(()=>downFrames);
+    if (!report.down) report.down=frames;
+    else report.downFP=frames;
+    const last=frames.at(-1);
+    console.log('Down',frames.length,last);
+    assert.ok(last.body && !last.primary && last.speed===0 && last.head<.6 && last.head>0);
+    assert.ok(frames.some(f=>f.head>1) && frames.some(f=>f.head<.85 && f.head>.5));
   };
   let cdp;
   if (film) {
     cdp = await page.context().newCDPSession(page);
     cdp.on('Page.screencastFrame', ({sessionId,data,metadata})=>{
-      if (images.length<300) images.push({data,seconds:metadata.timestamp});
+      if (images.length<500 && (!images.length || metadata.timestamp-images.at(-1).seconds>1/32))
+        images.push({data,seconds:metadata.timestamp});
       void cdp.send('Page.screencastFrameAck',{sessionId}).catch(()=>{});
     });
   }
   await fall(cdp);
-  await wait(()=>walkFrames.some(p=>p.door<.5 && p.speed>.12) || walkFrames.length>75);
-  await shot('01-prah');
-  await wait(()=>readPose().door>1.25 || walkFrames.length>170);
-  await shot('02-chuze');
-  await wait(()=>readPose().door>3.32 || walkFrames.length>200);
+  await wait(()=>document.querySelector('.hospital-return.arriving') && readPose().door>1);
+  await shot('01-mesto');
+  await wait(()=>walkFrames.some(p=>p.altitude>8 && p.range<.05));
+  await shot('02-shora');
+  await wait(()=>readPose().front>4.5 && readPose().altitude<1.85);
+  await shot('03-vstup');
+  await wait(()=>readPose().front<.25);
   await shot('03-otoceni');
-  await wait(()=>readPose().outside<.01 && readPose().speed===0 && walkFrames.length>15,null,15000);
+  await wait(()=>readPose().front< -4.7 && readPose().outside<.01 && readPose().speed===0,null,15000);
+  await wait(()=>!document.querySelector('.hospital-return'));
   await wait(()=>readPose().loan>0);
   await shot('04-predani');
   report.walk = await page.evaluate(()=>{
@@ -173,6 +203,15 @@ try {
   assert.ok(report.skip.grounded && report.skip.primary && report.skip.stride-report.after.stride<5);
   assert.ok(Math.abs(across(report.skip.parked))>2.75);
   assert.equal(report.walk.money-report.skip.money,PRICE.hospital.fee);
+  if (process.env.FULL_FP) {
+    await fall();
+    await wait(()=>document.querySelector('.hospital-return.arriving'));
+    await wait(()=>!document.querySelector('.hospital-return') && __atc.cam().armFoot);
+    report.firstPerson = await page.evaluate(()=>({money:__atc.wallet.money(),...readPose()}));
+    assert.ok(report.firstPerson.grounded && report.firstPerson.range<.001);
+    assert.equal(report.skip.money-report.firstPerson.money,PRICE.hospital.fee);
+    await shot('06-prvni-osoba');
+  }
   assert.deepEqual(errors,[]);
   console.log('WebGPU hospital exit OK');
 } catch (error) {
@@ -180,7 +219,10 @@ try {
     report.debug = await page.evaluate(()=>{
       checkGPU();
       const pos=__atc.player?.pos;
-      return {pos,first:window.walkFrames?.[0],last:window.walkFrames?.at(-1),count:window.walkFrames?.length};
+      const w=__atc.world;
+      return {pos,first:window.walkFrames?.[0],last:window.walkFrames?.at(-1),count:window.walkFrames?.length,
+        ready:w?.ready(pos),built:w?.bootProgress(pos),cover:document.querySelector('.hospital-return')?.className,
+        maxHeight:Math.max(...(window.walkFrames||[]).map(f=>f.altitude))};
     }).catch(()=>null);
     console.log(report.debug);
     await shot('diagnostika').catch(()=>{});

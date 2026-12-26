@@ -544,6 +544,7 @@ export class Combat {
     this._landed = true;
     const p = best;
     if (bsrc === this.peds && !low && this.crowd.blocks(p, move, this._sx, this._sz)) {
+      this.impacts?.world?.dogs?.ownerHit(p,'fist');
       this.sfx.block(p, false, false);
       this.impacts?.feedback('Vykryto');
       return;

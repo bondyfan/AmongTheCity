@@ -147,6 +147,8 @@ export function streetGlass(batch,world){
     east.update(renderer,camera,u>171?gain(Math.hypot(u-171,h,Math.max(0,-v,v-119))):0);
     south.update(renderer,camera,v<0?gain(Math.hypot(v,h,Math.max(0,59-u,u-171))):0);
   }
+  // Only the material's onBeforeCompile shader reads these two render targets.
+  render.webglOnly=true;
   return {render,night:uniforms.streetNight,dispose(){east.dispose();south.dispose();}};
 }
 

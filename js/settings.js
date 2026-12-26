@@ -471,8 +471,8 @@ export function initSettings(apply, proposeDay, graphics) {
     actionRow('Vzhled postavy', 'Změnit…', 'atc:look'),
   );
   hPage.appendChild(hGrid);
-  gPage.appendChild(el('p', 'atc-set-note', 'Automatické rozlišení při poklesu FPS zkusí menší obraz. '
-    + 'Když to nepomůže, vrátí ostřejší obraz.'));
+  gPage.appendChild(el('p', 'atc-set-note', 'Když výkon zůstane 6 sekund pod 35 FPS, Auto zkusí snížit detaily '
+    + 'nebo rozlišení o jeden stupeň. Pokud to nepomůže, změnu vrátí.'));
   gPage.appendChild(el('p', 'atc-set-note', '3D balkony a vchody fungují při každé kvalitě. '
     + 'Bez přednačítání se interiér načte až při příchodu ke dveřím.'));
   gPage.appendChild(el('p', 'atc-set-note', 'Ruční změny detailů a efektů se uloží jako „Vlastní“. '

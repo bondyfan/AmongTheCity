@@ -20,9 +20,10 @@ import { localCars } from './mahe/fleet.js';
 // Cars materialise and vanish only OUTSIDE noticeR of the player, so the lot
 // never performs its magic on camera.
 
-import { footprintClear } from './parkspot.js';
+import { mapFootprintClear } from './parkspot.js';
 import { CHUNK } from './config.js';
-import { pickCarColor } from './vehicles.js';
+import { kindOf, pickCarColor } from './vehicles.js';
+import { parkingLevel, settleParking, untouchedStall } from './parking-level.js';
 import { forgetParts, rememberParts, recallParts } from './shot-car.js';
 import { strHash } from './identity.js';
 import { siteNear } from './d11services.js';
@@ -369,6 +370,15 @@ export class ParkingLots {
         // in `parked` (it has not moved), so without the second test the lot
         // went on tidying it away with its own
         if (st.car && (st.car.owned || !this.parked.includes(st.car))) { st.car = null; st.burned = true; continue; }
+        // A span, its approach or its final grade can arrive after this lot.
+        // Only a car still in our own stall can follow that correction.
+        if (st.car) {
+          const c = st.car;
+          if (!untouchedStall(st, this.moved)) continue;
+          const y = parkingLevel(this.city, this.world, st, c.len, c.wid);
+          if (y === null) { this._remove(st); continue; }
+          settleParking(c, y);
+        }
         const want = rnd(st.x, st.z, 'occ') < occ;
         if (want === !!st.car) continue;
         const dd = Math.hypot(st.x - pos.x, st.z - pos.z);
@@ -378,15 +388,19 @@ export class ParkingLots {
           // Leave both door approaches free during the station handover.
           if (reserved && Math.hypot(st.x - reserved.x, st.z - reserved.z) < 5) continue;
           if (this._count >= GLOBAL_CAP || (st.dealer ??= dealerBayAt(st.x,st.z))) continue;
-          if (lot._townLot && (dd<5 || !(st.clear ??= footprintClear(this.city,st.x,st.z,st.h)))) continue;
+          if (lot._townLot && (dd<5 || !(st.clear ??= mapFootprintClear(this.city,st.x,st.z,st.h)))) continue;
           if (lorry && this._lorries >= LORRY_GLOBAL) continue;
           // the player's own car is standing here (left where it was bought,
           // or parked in a space that was free): nothing arrives on top of it
           if (owned && standsIn(owned.x, owned.z, st.x, st.z, st.h, owned.heading)) { st.burned = true; continue; }
           const kind = lorry ? LORRY_KIND : KINDS[(rnd(st.x, st.z, 'k') * KINDS.length) | 0];
+          const { len, wid } = kindOf(kind);
+          const y = parkingLevel(this.city, this.world, st, len, wid);
+          if (y === null) continue;
           const color = lorry ? LORRY_COLORS[(rnd(st.x, st.z, 'c') * LORRY_COLORS.length) | 0]
             : pickCarColor(kind, rnd(st.x, st.z, 'c'));
           st.car = this.vehicles.add(kind, st.x, st.z, st.h, color);
+          settleParking(st.car, y);
           recallParts(this,st.x+','+st.z,st.car);
           st.car.cid=cid;
           st.car._lot = true;

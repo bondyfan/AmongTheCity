@@ -6,7 +6,7 @@
 // which is right for the chase and wrong for the last thirty metres: a lane
 // never touches your car, so nothing could ever hit you. Inside FREE_IN, with
 // you in sight, the unit is driven as a free body instead: a heading that
-// turns at a rate a car can turn at (YAW_MAX, and less at walking pace), a
+// follows the same steering and grip limits as lane driving, a
 // speed with real acceleration and braking, and nothing else. It is NOT moved
 // into you: it drives at you, and the CONTACT is vehicles.js driveStep's
 // car-to-car solver, the same one that resolves you hitting a parked car. So
@@ -28,20 +28,17 @@
 // and you can always brake, swerve or turn off.
 //
 // BACK TO THE RAIL. Past FREE_OUT, or blind for BLIND_T, or nosed into a wall,
-// the unit finds the nearest lane going its way (rejoin) and carries the
-// difference as a blend offset that decays over a second, so it does not pop.
+// the unit steers onto a nearby lane pointing its way (rejoin).
 // ==========================================================================
 
 import { distPointToSegment } from './geo.js';
 import { horn } from './audio.js';
 import { vehicleLimit } from './policetune.js';
-import { blockedMove } from './police-clearance.js';
+import { advance } from './patrol-drive.js';
 
 export const FREE_IN = 30;      // m: closer than this, in sight, a unit leaves the rail
 export const FREE_OUT = 62;     // m: further than this it goes back
 const BLIND_T = 2.5;            // s without sight before it goes back
-const YAW_MAX = 1.9;            // rad/s at speed
-const R_MIN = 5.5;              // m: the tightest radius it may turn, so no pirouettes
 const ACC = 6.5, ACC_RAM = 8.5, BRAKE = 10;
 const FOLLOW_GAP = 9;           // m behind you while it lines up
 const TELL_T = 1.1;             // s lined up before a ram
@@ -56,7 +53,6 @@ const BLOCK_AHEAD = 16;         // m in front of you a blocking unit stops
 const WALL_T = 1.2;             // s nosed into a building before it gives up
 const CONTACT_GAP = 0.4;        // s without contact that makes the next one NEW
 const REJOIN_R = 20;            // m: how far it will look for a lane
-const BLEND_K = 2.5;            // 1/s decay of the rejoin offset
 
 const _s = { x: 0, z: 0, t: 0 };
 const angWrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -67,8 +63,17 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
  * player record, `u` the unit. Only a chasing unit that can see you, and only
  * when there is something on the ground to drive at (a car, or you on foot).
  */
-export function wantsFree(u, P, d) {
-  if (u.release || !u.sees || d > FREE_IN) return false;
+export function wantsFree(u, P, d, tier) {
+  if (u.release || u.committed || !u.sees || d > FREE_OUT) return false;
+  // Oncoming blockers need enough closing time to cross one lane under
+  // lateral grip. Only start early on the same straight, undivided road.
+  const blocker=tier?.box && u.role>=2 && P.car && !P.slow && !u.edge.mw &&
+    Math.cos(P.heading-u.heading)<-.94 && Math.abs((P.x-u.x)*P.rx+(P.z-u.z)*P.rz)<6;
+  if (!blocker && d > FREE_IN) return false;
+  const ahead = -(P.x-u.x)*Math.sin(u.heading) - (P.z-u.z)*Math.cos(u.heading);
+  // A tail car cannot follow a point behind its rear bumper by steering
+  // left across the other lane. Stay on the road until a turn is possible.
+  if (ahead < d*.35) return false;
   return !!P.car || P.onFoot;
 }
 
@@ -166,7 +171,14 @@ export function freeStep(pol, u, dt, P, tier) {
       ax = P.x + P.fx * BLOCK_AHEAD; az = P.z + P.fz * BLOCK_AHEAD;
       const db = Math.hypot(ax - u.x, az - u.z);
       vt = clamp(db * 0.7, 0, 16);
-      if (db < 3) hd = Math.atan2(-dx, -dz);    // stopped, nose at you
+      if (Math.cos(u.heading-P.heading)<-.8) {
+        // Brake while crossing. Once facing the suspect, hold the lane
+        // instead of turning back towards a lead point that has gone by.
+        const ahead = clamp(relA-BLOCK_AHEAD,6,14);
+        ax=u.x-P.fx*ahead-P.rx*relL;
+        az=u.z-P.fz*ahead-P.rz*relL;
+        vt=clamp((relA-BLOCK_AHEAD)*.36,0,13);
+      }
       break;
     }
     case 'ram':
@@ -185,8 +197,11 @@ export function freeStep(pol, u, dt, P, tier) {
       acc = ACC_RAM;
       break;
     default: {                                  // follow
-      ax = P.x - P.fx * FOLLOW_GAP; az = P.z - P.fz * FOLLOW_GAP;
       const gap = -relA - FOLLOW_GAP;            // + = too far back
+      // When too close, still steer towards the car in front. Chasing the
+      // gap behind us would send us back to rejoin on every second frame.
+      const trail = clamp(-relA - 4,0,FOLLOW_GAP);
+      ax = P.x - P.fx * trail; az = P.z - P.fz * trail;
       vt = P.speed + clamp(gap * 0.8, -6, 8);
       if (d < 5) vt = Math.min(vt, P.speed - 2);
     }
@@ -216,38 +231,24 @@ export function freeStep(pol, u, dt, P, tier) {
 
   // ---- steer like a car ----------------------------------------------
   const err = angWrap(hd - u.heading);
-  const yawMax = Math.min(YAW_MAX, 0.25 + Math.abs(u.speed) / R_MIN);
-  u.heading = angWrap(u.heading + clamp(err, -yawMax * dt, yawMax * dt));
-  // a hard turn is taken slowly, as anyone would
-  const turnCap = Math.max(4, 26 * (1 - Math.abs(err) / 1.6));
-  if (vt > turnCap) vt = turnCap;
+  // If the suspect passed us, go back to planning actual road turns.
+  // At close quarters the follow point can pass behind before the suspect.
+  if (Math.abs(err)>1.35 && (dx*Math.sin(u.heading)+dz*Math.cos(u.heading)>0 || !P.slow))
+    return false;
+  const look = (car.len ?? 4.4)/2 + .8 + Math.max(0,u.speed)*.5;
+  if (pol._blocked(u.x-Math.sin(u.heading)*look,u.z-Math.cos(u.heading)*look)) {
+    vt=0;
+    u.wallT+=dt;
+    if (u.wallT>WALL_T) return false;
+  } else u.wallT=0;
+  if (car.flats) vt=Math.min(vt,9/car.flats.count);
+  vt=Math.min(vt,Math.max(4,26*(1-Math.abs(err)/1.6)));
   if (u.speed < vt) u.speed = Math.min(vt, u.speed + acc * dt);
   else u.speed = Math.max(vt, u.speed - BRAKE * dt);
-
-  // ---- architecture: never drive into a house ------------------------
-  const fx = -Math.sin(u.heading), fz = -Math.cos(u.heading);
-  const look = (car.len ?? 4.4) / 2 + 0.8 + Math.max(0, u.speed) * 0.25;
-  if (pol._blocked(u.x + fx * look, u.z + fz * look)) {
-    u.speed = Math.min(u.speed, 1.5);
-    u.wallT += dt;
-    if (u.wallT > WALL_T) return false;
-  } else u.wallT = 0;
-
-  const x = u.x + fx * u.speed * dt, z = u.z + fz * u.speed * dt;
-  if (blockedMove(pol, car, x, z, u.heading)) {
-    u.speed = 0;
-    u.heading = car.heading;
-  } else {
-    u.x = x; u.z = z;
-  }
-  u.y = pol._freeY(u);
-  car.x = u.x; car.z = u.z; car.y = u.y;
-  car.steer = clamp(err * 0.8, -0.6, 0.6);
-  car.heading = u.heading;
-  car.speed = u.speed;
-  car._lat = 0;
-  const m = car.mesh;
-  if (m) { m.position.set(u.x, u.y, u.z); m.rotation.y = u.heading; }
+  // Positive wheel steer is right, positive heading is left.
+  advance(pol,u,-err*.85,dt);
+  u.y=pol._freeY(u);
+  pol._write(u);
   return true;
 }
 
@@ -275,8 +276,7 @@ function onContact(pol, u, P, t, tier) {
 /**
  * Put a free unit back on the nearest lane that goes its way. Returns false
  * if there is none within REJOIN_R (the unit then stays free and the stuck
- * valve in police.js decides). Carries the position difference as a blend
- * offset (u.bx, u.bz) that police.js's _place decays.
+ * valve in police.js decides). Only the route cursor changes here.
  */
 export function rejoin(pol, u) {
   const edges = pol.traffic?.edges;
@@ -298,15 +298,15 @@ export function rejoin(pol, u) {
       if (dd > REJOIN_R) continue;
       const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
       const dot = ((b[0] - a[0]) * fx + (b[1] - a[1]) * fz) / L;
-      if (dot < 0) dd += 12;                    // the other carriageway, at a price
+      if (dot < .35) continue;
+      dd += (1-dot)*6;
       if (dd < bd) { bd = dd; best = e; bseg = k; bs = e.cum[k] + _s.t * (e.cum[k + 1] - e.cum[k]); }
     }
   }
   if (!best) return false;
   u.edge = best; u.s = Math.max(0, Math.min(best.len, bs)); u.seg = bseg;
   u.mode = 'rail'; u.sub = '';
-  u.blendNew = true;                            // _place measures the offset on its next call
+  u.nextEdge = u.prevEdge = null;
+  u.committed = null;
   return true;
 }
-
-export const BLEND = BLEND_K;

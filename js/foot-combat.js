@@ -204,7 +204,7 @@ export class FootCombat {
         if(h.kind==='head') row.path=p;
         row.hits++;
         people.set(key,row);
-      } else if(h?.kind==='bird' || h?.kind==='wildlife') {
+      } else if(h?.kind==='bird' || h?.kind==='wildlife' || h?.kind==='dog') {
         const row=animals.get(h.object) ?? {hit:h,hits:0};
         if(h.part==='head') row.hit=h;
         row.hits++;
@@ -241,6 +241,10 @@ export class FootCombat {
     for(const {hit:h,hits} of animals.values()) {
       const row=h.source.hit(h.object,h.direction,gun.damage*hits,h.part);
       if(!row) continue;
+      if (h.kind==='dog') {
+        this.hud.feedback('Zásah','#ff8268');
+        continue;
+      }
       const name=h.source.name(row.species);
       if(h.kind==='bird' || !row.hp) {
         this.stats.hunted++;

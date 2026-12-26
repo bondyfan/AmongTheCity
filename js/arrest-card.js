@@ -3,7 +3,7 @@
 // what each step does. This file is only WHEN, and who owns the body:
 //   the hands go up over HELD_IN, the word comes at SHOW_AT,
 //   at MOVE_AT the campaign starts again (it has no save), else the card goes
-//   black; at BACK_AT the game steps back to the last save; the card lifts
+//   black. At BACK_AT we stream the station. The card lifts
 //   once that place exists and LIFT_AT has passed, or after GIVE_UP.
 //
 // SEJMUT OVERRIDES ZATČEN. A policeman's bullet does not ask whether he is in
@@ -15,7 +15,7 @@
 // charged its fee on top of the arrest's reset (review, 25 Nov 2026).
 //
 // A CAMPAIGN'S BLACK CARD OWNS HIM TOO. A replay raised while he is held
-// would be reset to the last save by the arrest a moment before it starts;
+// could compete with the station transfer for the same body.
 // main.js startCampaign refuses during an arrest, and this clock lets go if
 // a card is up all the same.
 // Pure: no three.js, no world. Tested in tests/arrest-card.test.mjs.
@@ -23,7 +23,7 @@
 export const HELD_IN = 0.9;   // s for the hands to go up
 export const SHOW_AT = 1.0;   // s: the word ZATČEN
 export const MOVE_AT = 3.4;   // s: the campaign restarts, or the card goes black
-export const BACK_AT = 4.3;   // s: back to the last save
+export const BACK_AT = 4.3;   // s: start streaming the release point
 export const LIFT_AT = 5.2;   // s: the earliest the card may lift
 export const GIVE_UP = 30;    // s: it lifts even over a place that never arrived
 
@@ -40,7 +40,7 @@ export const heldPose = (o) => Math.min(1, o.t / HELD_IN);
  *   show     the word comes up
  *   restart  the campaign starts again (`story`); the card goes with it
  *   out      the card goes black
- *   back     the game steps back to the last save
+ *   back     begin the station transfer
  * `story`: a chapter of the campaign is being played. `card`: the campaign's
  * black card is up.
  */
@@ -58,5 +58,5 @@ export function arrestStep(o, dt, { down, story, card }) {
   return due;
 }
 
-/** May the card lift? Only once he is back at the save. */
+/** May the card lift? Once the destination is ready, with a hard timeout. */
 export const arrestLift = (o, ready) => o.back && ((ready && o.t > LIFT_AT) || o.t > GIVE_UP);

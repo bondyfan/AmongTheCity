@@ -44,6 +44,7 @@ import { pernerMaterials, pernerStreet } from './pardubice.js';
 import { frontShader, frontSurface, frontVertex } from './street-front.js';
 import { gradePaint } from './street-finish.js';
 import { birdShader } from './birds.js';
+import { dogShader } from './dog-coat.js';
 import { garmentShader } from './garments.js';
 import { bedVertex, bedSurface } from './forest-bed.js';
 import { ultraTreeShader } from './tree-ultra.js';
@@ -183,6 +184,7 @@ struct Varying {
   @location(6) finish:vec4f,
 }
 ${birdShader}
+${dogShader}
 ${signalShader}
 ${garmentShader}
 ${ultraTreeShader}
@@ -350,6 +352,10 @@ fn branch(uv:vec2f) -> f32 {
   ${signalVertex}
   ${frontVertex}
   if (item.surface.w==GARMENT || item.surface.w==83.) { out.params=v.position; }
+  if (item.surface.w==DOG) {
+    out.params=v.position;
+    out.tint=dogTint(v,item);
+  }
   if (item.surface.w==BIRD) {
     let q=v.position.xyz;
     out.params=v.position;
@@ -617,6 +623,10 @@ fn shade(v:Varying, front:bool) -> vec4f {
   if (kind==BIRD) { base=birdPlumage(v,abs(item.more.x),pixel); }
   if (kind == 7. && v.params.x < -1.5) { base = v.tint.rgb*vec3f(.847,.831,.776); }
   var rough = item.surface.x;
+  if (kind==DOG) {
+    rough=v.uv.y;
+    if (rough>.8) { base=dogCoat(v,length(stoneWidth),item.color.rgb); }
+  }
   if (kind==GARMENT) {
     let textile=clothFinish(v.params,item,garmentColour(v.params,item,base),length(stoneWidth));
     base=textile.rgb;
@@ -989,7 +999,7 @@ fn shade(v:Varying, front:bool) -> vec4f {
     // supply the rest on both the probe and non-probe paths.
     sun*=mix(vec3f(1.),vec3f(.965,.978,.993),frame.iris.w);
     skyFill*=daylightFill(n,L);
-    if (kind==GARMENT || kind==HELD_WEAPON) {
+    if (kind==GARMENT || kind==HELD_WEAPON || kind==DOG) {
       skyFill=peopleBounce(skyFill,n,eye,distance);
       if (kind==HELD_WEAPON) { skyFill=max(skyFill,.72*hemi); }
     }

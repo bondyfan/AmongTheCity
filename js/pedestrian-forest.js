@@ -182,14 +182,17 @@ export class ForestWalks {
 
   // Check the route after junction choices and road trims. Reject the
   // original trip outright so its slot cannot reroll onto another trail.
-  reject(s) {
-    if (!this.index || rnd01(hash32(s.rs, 0x7a11)) < this.share) return false;
+  reject(s, streetShare = 1) {
+    // One shared draw. Forest weather replaces the settlement rule on
+    // trails so a hiker near the last house is never thinned twice.
+    const roll = rnd01(hash32(s.rs, 0x7a11));
+    if (!this.index || roll < Math.min(this.share, streetShare)) return false;
     for (const st of s.steps) {
       const lo = Math.max(0, s.lo - st.base), hi = Math.min(st.len, s.span - st.base);
       if (hi <= lo) continue;
       const a = st.off + st.dir * lo, b = st.off + st.dir * hi;
-      if (this.uses(st.r, Math.min(a, b), Math.max(a, b))) return true;
+      if (this.uses(st.r, Math.min(a, b), Math.max(a, b))) return roll >= this.share;
     }
-    return false;
+    return roll >= streetShare;
   }
 }

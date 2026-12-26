@@ -159,7 +159,7 @@ export class RoomCars {
     this.damage(c);
     if (c.ai) this.changes.net.net.sendEvent({type:'shunt',id,x:round(c.x),z:round(c.z),
       h:round(c.heading),speed:round(c.speed)});
-    else this.park(c);
+    else if (!c.pursuit) this.park(c);
   }
   shunt({id,x,z,h,speed},peer) {
     if (!peer || !validId(id) || !trafficId.test(id) || !scalar(x,1e6) || !scalar(z,1e6) ||

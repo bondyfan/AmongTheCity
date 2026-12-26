@@ -37,6 +37,7 @@ import { StreetLabels } from './minimaplabels.js';
 import { sliceAhead, blendStart, visibleCount } from './routeahead.js';
 import { strokeRoute, drawTurnArrow } from './maproute.js';
 import { drawRadar } from './race/radar.js';
+import { drawPolice } from './minimap-police.js';
 import {
   drawCars, drawMarks, drawPeers, drawWaypoint, drawPlayerArrow, drawRim, toDisc, WP_COLOR,
 } from './minimapchrome.js';
@@ -206,7 +207,8 @@ export class Minimap {
     // ---- street names, traffic; then marks, friends, the flag, you ----
     this.labels.scan(px, pz, viewR);
     this.labels.draw(g, T, R, this._sfont, this._sfs, this._arrow * 1.3, true);
-    drawCars(g, T, R, cars, px, pz, Math.max(3, 2.3 * dpr));
+    drawCars(g, T, R, cars, px, pz, Math.max(3, 2.3 * dpr), opts?.patrols);
+    drawPolice(g, T, R, opts, dpr);
     // Pointed hulls show which way the nearby boats face. Only the
     // turquoise ones are available, passing traffic stays white.
     if (opts?.boats) for (const b of opts.boats) {

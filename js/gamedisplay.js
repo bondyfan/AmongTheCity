@@ -1,61 +1,8 @@
+import { AutoQuality } from './auto-quality.js';
+
 // Fixed ratios keep their existing meaning. Auto is a separate choice and
 // changes only the 3D buffer. Text and the HUD stay at their CSS size.
 export const AUTO_SCALE = 0;
-const STEPS = [1, .875, .75];
-
-class AdaptiveScale {
-  constructor() {
-    this.level = 0;
-    this.trial = null;
-    this.blockedAt = 0;
-    this.retryUp = 0;
-    this.restart();
-  }
-
-  get ratio() { return STEPS[this.level]; }
-
-  restart() {
-    this.elapsed = this.frames = this.fast = 0;
-    this.settle = 750;
-  }
-
-  // Use several seconds of visible rAF intervals. Skip resize stalls and
-  // cap the influence of a single streaming hitch. A 30 Hz display or a
-  // busy CPU can give the same reading as a GPU struggling at 30 fps.
-  sample(ms) {
-    if (this.settle > 0) { this.settle -= ms; return; }
-    this.elapsed += Math.min(ms, 120);
-    this.frames++;
-    if (this.elapsed < 2400) return;
-    const fps = this.frames * 1000 / this.elapsed;
-    this.elapsed = this.frames = 0;
-
-    if (this.trial) {
-      const { from, baseline } = this.trial;
-      const reduced = this.level > from;
-      this.trial = null;
-      if (reduced && fps < baseline * 1.08) {
-        // No real gain. Keep the sharper picture until the load changes.
-        this.level = from;
-        this.blockedAt = fps;
-      } else if (!reduced && fps < 51) {
-        this.level = from;
-        this.retryUp = 24;
-      }
-      return;
-    }
-    if (this.retryUp > 0) this.retryUp--;
-    if (Math.abs(fps - this.blockedAt) > this.blockedAt * .15) this.blockedAt = 0;
-    this.fast = fps >= 57 ? this.fast + 1 : 0;
-    let next = this.level;
-    if (fps < 49 && !this.blockedAt) next = fps < 38 ? STEPS.length - 1 : Math.min(STEPS.length - 1, next + 1);
-    else if (this.fast >= 3 && !this.retryUp) next = Math.max(0, next - 1);
-    if (next !== this.level) {
-      this.trial = { from: this.level, baseline: fps };
-      this.level = next;
-    }
-  }
-}
 
 // The driver may redact or disable the extension. Query only on demand
 // and insert the result as text. Never send or store a hardware identifier.
@@ -93,7 +40,7 @@ export class GameDisplay {
     this.scale = scale;
     // Auto quality owns both decisions when both controls are automatic.
     this.managedRatio = managedRatio;
-    this.auto = scale === AUTO_SCALE && !managedRatio ? new AdaptiveScale() : null;
+    this.auto = scale === AUTO_SCALE && !managedRatio ? AutoQuality.resolutionOnly() : null;
     const style = this.renderer.domElement.style;
     style.width = w + 'px';
     style.height = h + 'px';
@@ -102,7 +49,6 @@ export class GameDisplay {
 
   applyScale(ratio) {
     this.renderer.setDrawingBufferSize(this.width, this.height, ratio);
-    this.auto?.restart();
     this.resetMeter();
   }
 
@@ -111,7 +57,7 @@ export class GameDisplay {
     this.api = api;
     this.adapter = adapter;
     this.resetMeter();
-    this.auto?.restart();
+    this.auto?.pause();
     this.hide();
   }
 
@@ -131,21 +77,17 @@ export class GameDisplay {
   // individual rates overstates it on alternating slow and fast frames.
   frame(stamp, show, sampling = true) {
     const el = this.meter;
+    if (this.auto?.sample(sampling ? stamp : null) === 'ratio') {
+      this.applyScale(this.auto.ratio);
+      this.last = stamp;
+      return;
+    }
     if (!Number.isFinite(stamp)) {
-      if (this.last) { this.resetMeter(); this.auto?.restart(); }
+      if (this.last) this.resetMeter();
       return this.hide();
     }
     const ms = stamp - this.last;
     if (this.last && ms > 0 && ms < 250) {
-      if (!sampling) this.auto?.restart();
-      if (this.auto && sampling) {
-        this.auto.sample(ms);
-        if (this.auto.ratio !== this.renderer.getPixelRatio()) {
-          this.applyScale(this.auto.ratio);
-          this.last = stamp;
-          return;
-        }
-      }
       const h = this.history;
       if (this.count === h.length) this.total -= h[this.index];
       else this.count++;

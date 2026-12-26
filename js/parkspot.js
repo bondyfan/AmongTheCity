@@ -21,6 +21,7 @@ import { CHUNK } from './config.js';
 import { strHash } from './identity.js';
 import { built } from './brezuvky/site.js';
 import { brookField, nearest } from './water/brook.js';
+import { parkingLevel } from './parking-level.js';
 
 const CAR_LEN = 5.0, CAR_WID = 1.9;      // the footprint tested: a van's, so any kind fits
 const PROP_R = 0.75;                     // m a bench, bin, tree trunk or sign keeps a car's side off
@@ -49,6 +50,15 @@ function segDist(x, z, ax, az, bx, bz) {
  * and of every carriageway? `opts.lanes: false` lets it stand on asphalt.
  */
 export function footprintClear(city, x, z, h, len = CAR_LEN, wid = CAR_WID, opts = null) {
+  // Manual spawns supply their own height and overhead checks. A fallback
+  // on a parking aisle still needs the automatic parking restriction.
+  return mapFootprintClear(city, x, z, h, len, wid, opts) &&
+    (!!opts?.clearance || parkingLevel(city, null, { x, z, h }, len, wid) !== null);
+}
+
+// Static obstacles only. Streamed stalls check their actual vehicle and
+// current deck height separately, even when this survey has been cached.
+export function mapFootprintClear(city, x, z, h, len = CAR_LEN, wid = CAR_WID, opts = null) {
   const idx = city?.chunkIndex;
   if (!idx) return true;
   const fx = -Math.sin(h), fz = -Math.cos(h), rx = -fz, rz = fx;
@@ -160,11 +170,15 @@ const RINGS = [1.5, 3, 4.5, 6, 8];
  * to be left out. Deterministic: the same candidates in the same order.
  */
 export function clearSpot(city, x, z, h, len = CAR_LEN, wid = CAR_WID, opts = null) {
-  for (const t of TURNS) if (footprintClear(city, x, z, h + t, len, wid, opts)) return { x, z, h: h + t };
+  return search(footprintClear, city, x, z, h, len, wid, opts);
+}
+
+function search(clear, city, x, z, h, len, wid, opts) {
+  for (const t of TURNS) if (clear(city, x, z, h + t, len, wid, opts)) return { x, z, h: h + t };
   for (const r of RINGS) {
     for (let a = 0; a < 8; a++) {
       const px = x + Math.cos(a * Math.PI / 4) * r, pz = z + Math.sin(a * Math.PI / 4) * r;
-      for (const t of TURNS) if (footprintClear(city, px, pz, h + t, len, wid, opts)) return { x: px, z: pz, h: h + t };
+      for (const t of TURNS) if (clear(city, px, pz, h + t, len, wid, opts)) return { x: px, z: pz, h: h + t };
     }
   }
   return null;
@@ -184,7 +198,7 @@ const SECOND_CAR = { dx: -14, dz: 12, h: 1.9 };
 /**
  * Every car main.js parks at boot: the two by the spawn and one in each of the
  * eight nearest car parks, each on a clear footprint. Returns
- * [{ x, z, h, kx, kz }]; (kx, kz) is the spot as the map gave it, which is
+ * [{ slot, x, z, h, kx, kz }]. (kx, kz) is the spot as the map gave it, which is
  * what the car's kind and colour are hashed from, so a nudge does not repaint it.
  */
 export function parkSpots(city, spawn) {
@@ -208,11 +222,14 @@ export function parkSpots(city, spawn) {
   const out = [];
   for (const [x, z, h] of want) {
     // a car park is asphalt, some of it mapped as aisles: there a car may stand on a lane
-    const s = clearSpot(city, x, z, h) ?? (out.length >= 2 ? clearSpot(city, x, z, h, CAR_LEN, CAR_WID, { lanes: false }) : null);
+    const s = search(mapFootprintClear, city, x, z, h, CAR_LEN, CAR_WID)
+      ?? (out.length >= 2 ? search(mapFootprintClear, city, x, z, h, CAR_LEN, CAR_WID, { lanes: false }) : null);
     if (!s) continue;
     // …and not on top of one already placed
     if (out.some((o) => Math.hypot(o.x - s.x, o.z - s.z) < 5.5)) continue;
-    out.push({ x: s.x, z: s.z, h: s.h, kx: x, kz: z });
+    out.push({ slot: out.length, x: s.x, z: s.z, h: s.h, kx: x, kz: z });
   }
-  return out;
+  // Reserve the original claim keys, even when a bridge rules out a spot.
+  // The shared fleet is chosen before terrain loads, using the map alone.
+  return out.filter(st => parkingLevel(city, null, st, CAR_LEN, CAR_WID) !== null);
 }

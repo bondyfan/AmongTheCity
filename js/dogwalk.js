@@ -21,7 +21,7 @@
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
-function rnd(d) {
+export function rnd(d) {
   // a small generator of the dog's own (mulberry32)
   d.rs = (d.rs + 0x6d2b79f5) >>> 0;
   let t = d.rs;
@@ -35,6 +35,7 @@ export function makeDog(seed, breed, o) {
   const d = {
     rs: seed >>> 0, breed, x: 0, z: 0, h: o.h, v: 0, mode: 'heel', t: 0, still: 0,
     tx: 0, tz: 0, phase: 0, reach: 0, head: 0, wag: 0.3, sit: 0, taut: 0,
+    dead: false, fall: 0, bite: 0, bark: 0, incident: null, loose: false,
   };
   d.t = 2 + rnd(d) * 5;
   const fx = -Math.sin(o.h), fz = -Math.cos(o.h), rx = Math.cos(o.h), rz = -Math.sin(o.h);
@@ -50,6 +51,7 @@ export function makeDog(seed, breed, o) {
  * Mutates and returns d.
  */
 export function stepDog(d, o, dt) {
+  if (d.dead || d.loose) return d;
   const fx = -Math.sin(o.h), fz = -Math.cos(o.h), rx = Math.cos(o.h), rz = -Math.sin(o.h);
   const lead = d.breed.lead, size = d.breed.size;
   const moving = o.speed > 0.2 && o.mode === 'walk';

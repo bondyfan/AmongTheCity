@@ -142,6 +142,7 @@ const CRIMES = Object.freeze({
   rvacka:  Object.freeze({ key: 'rvacka',  heat: 22, noun: 'rvačka' }),
   zabiti:  Object.freeze({ key: 'zabiti',  heat: 52, noun: 'zabití' }),
   srazeni: Object.freeze({ key: 'srazeni', heat: 34, noun: 'sražení chodce' }),
+  ohrozeni: Object.freeze({ key: 'ohrozeni', heat: 18, noun: 'opakované ohrožení chodců' }),
   ujeti:   Object.freeze({ key: 'ujeti',   heat: 18, noun: 'ujetí od nehody' }),
   kradez:  Object.freeze({ key: 'kradez',  heat: 24, noun: 'krádež auta' }),
   naraz:   Object.freeze({ key: 'naraz',   heat: 50, noun: 'náraz do policie' }),
@@ -239,6 +240,10 @@ let _incPeople = 0;
 let _victims = 0;
 let _injuries = new WeakMap();
 let _crime = '';          // Czech noun of the most serious recent charge
+// Local diagnostics only. Never retain actors, coordinates, free-form
+// labels or wall-clock timestamps. Excluded from snapshot() and networking.
+const _starEvents = [];
+const REPORT_SOURCES = new Set(['police', 'road', 'call', 'restore']);
 
 const _starFns = [];
 const _noCtx = Object.freeze({});
@@ -270,11 +275,17 @@ function fire(stars, prev) {
  *  update() and once per charged crime — never inside a loop, so a rampage that
  *  crosses two thresholds in one lump fires one call with (3, 1) rather than
  *  two, which is exactly what a pursuit spawner wants to hear. */
-function relevel() {
+function relevel(reason, source = 'direct', occurredAt = _now) {
   const s = ladder(_heat, _stars);
   if (s === _stars) return;
   const prev = _stars;
   _stars = s;
+  if (s > prev) {
+    if (_starEvents.length === 12) _starEvents.shift();
+    _starEvents.push(Object.freeze({ from:prev, to:s, reason:reason ?? 'other',
+      source:REPORT_SOURCES.has(source) ? source : 'direct',
+      occurredAt:Number.isFinite(occurredAt) ? occurredAt : _now, awardedAt:_now }));
+  }
   fire(s, prev);
 }
 
@@ -411,7 +422,7 @@ export function restore(record) {
   _crime = typeof record.crime === 'string' ? record.crime : '';
   if (Number.isInteger(record.victims)) _victims = Math.max(0, Math.min(MAX_WANTED_VICTIMS, record.victims));
   _heardAt = _now + SEEN_HOLD;
-  relevel();
+  relevel('restore', 'restore');
 }
 
 /** How far through the CURRENT star you are, 0..1 — for a HUD that wants to
@@ -429,6 +440,9 @@ export function frac() {
  *  — a HUD ticker line ("hledán pro: zabití"). Survives the incident closing;
  *  cleared only by clear() and reset(). */
 export function lastCrime() { return _crime; }
+export function time() { return _now; }
+export function lastStarEvent() { return _starEvents.at(-1) ?? null; }
+export function starEvents() { return _starEvents.slice(); }
 
 /** True while the police can currently see you — a LATCH with SEEN_HOLD of
  *  memory, so it cannot chatter at frame rate as a car crosses the radius. It
@@ -459,7 +473,7 @@ export function searchLeft() {
  * The optional victim links repeated reports of the same injury.
  * Returns the additional charge, zero for a duplicate.
  */
-export function add(n, crime, victim = null) {
+export function add(n, crime, victim = null, source = 'direct', occurredAt = _now) {
   if (relaxed) return 0;
   resolve(n, crime);
   let amt = _rAmt;
@@ -482,7 +496,7 @@ export function add(n, crime, victim = null) {
     amt = _incPeople;
   }
   if (amt <= _incHeat) {
-    relevel(); // a new casualty can unlock five even at the heat cap
+    relevel(_rKey, source, occurredAt); // a new casualty can unlock five even at the heat cap
     return 0;
   }
   const peak = amt;
@@ -496,7 +510,7 @@ export function add(n, crime, victim = null) {
   // for SEEN_HOLD and the next search starts from zero after it. An absolute
   // deadline: nothing in this file counts down, so nothing can rot.
   _heardAt = _now + SEEN_HOLD;
-  relevel();
+  relevel(_rKey, source, occurredAt);
   return amt;
 }
 
@@ -563,6 +577,7 @@ export function reset() {
   clear();                 // fires the stand-down edge while _stars is still real
   _now = 0;
   _scanAt = 0;
+  _starEvents.length = 0;
   _warned.clear();         // a fresh session gets to hear about its wiring again
 }
 
@@ -574,4 +589,5 @@ export function onStars(fn) { if (typeof fn === 'function') _starFns.push(fn); }
 // wants an object and `import * as wanted` and `import wanted from` should not be
 // a decision anybody has to get right. Every function above is module-level and
 // closes over nothing, so neither form can lose its binding.
-export default { CRIMES, heat, stars, victims, snapshot, restore, frac, lastCrime, seen, searching, searchLeft, add, update, clear, reset, onStars };
+export default { CRIMES, heat, stars, victims, snapshot, restore, frac, lastCrime, time, lastStarEvent, starEvents,
+  seen, searching, searchLeft, add, update, clear, reset, onStars };

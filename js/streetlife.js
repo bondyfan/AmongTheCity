@@ -5,15 +5,14 @@
 // wiring. The bag in a hand and the phone at an ear need none: they are part
 // of the walker's own mesh (js/bodyextras.js).
 //
-// Birds, dogs, leads, prams and their spinning wheels each use one batch.
+// All dogs share the same visual batches, all leads share one strip mesh.
 // In rain, the close and distant canopies share one material. Only close
 // walkers draw the third batch with the handles and ribs.
 //
 // SHARED / LOCAL, for co-op:
 //   shared  where flocks live and which birds they are; the flocks passing
 //           overhead; who has a dog, a pram, a bag or a phone, and which
-//   local   a flock scared into the air and where it went; where a dog has its
-//           nose this second; the switch below
+//   local   flock escapes, dog motion and injuries, the switch below
 //
 // `__atc.life.birds.enabled = false` (and .dogs, .prams) switches a part off
 // in a running game, for an A/B of the frame time.
@@ -27,7 +26,7 @@ import { tod, worldT } from './worldclock.js';
 
 export class StreetLife {
   /** @param o { city, world, peds } */
-  constructor(scene, { city, world, peds }) {
+  constructor(scene, { city, world, peds, dogTarget, playerCar }) {
     this.peds = peds;
     this.crowd = new StreetCrowd(scene, world);
     const signs = new Map();           // chunk key -> its sign tops, worked out once
@@ -45,7 +44,13 @@ export class StreetLife {
       clock: () => worldT(),
     });
     // a dog stands on what its owner walks on
-    this.dogs = new Dogs(scene, { groundY: (x, z) => (peds?.terrain ? peds.terrain.heightAt(x, z) : 0) });
+    this.dogs = new Dogs(scene, {
+      world, player:dogTarget, playerCar,
+      groundY:(x,z)=>peds?.terrain?.heightAt(x,z) ?? world.terrain?.heightAt(x,z) ?? 0,
+      hourOf:()=>tod()*24,
+      forEachDogYard:(focus,range,visit)=>world.gardens?.forEachDogYard?.(focus,range,visit),
+    });
+    world.dogs = this.dogs;
     this.prams = new StreetPrams(scene, world);
     this._threat = { x: 0, z: 0, speed: 0, inCar: false, cars: null, car: null, peds: null };
     this._lx = NaN; this._lz = 0;
@@ -79,5 +84,9 @@ export class StreetLife {
     this.crowd.update(dt, focus, list);
   }
 
-  dispose() { this.birds.dispose(); this.dogs.dispose(); this.prams.dispose(); this.crowd.dispose(); }
+  dispose() {
+    const world = this.dogs.env.world;
+    if (world.dogs === this.dogs) delete world.dogs;
+    this.birds.dispose(); this.dogs.dispose(); this.prams.dispose(); this.crowd.dispose();
+  }
 }

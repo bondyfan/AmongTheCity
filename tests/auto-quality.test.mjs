@@ -18,8 +18,170 @@ function run({ mobile=false, scale=true, hint }={}) {
   } };
 }
 
-test('powerful and tightly capped machines can reach Ultra without exceeding refresh', () => {
-  for (const fps of [120,60,50,40,30,29.97]) {
+test('the first step is the first presented frame after six full seconds strictly below 35', () => {
+  for (const fps of [10, 20, 29.97, 30, 31, 32, 33, 34, 34.9, 34.999]) {
+    const {q,frame,changes} = run();
+    for (let i=1; i<Math.ceil(fps*6); i++) frame(1000/fps);
+    assert.deepEqual(changes,[],String(fps));
+    frame(1000/fps);
+    assert.deepEqual(changes,[[2,.875]],String(fps));
+    assert.equal(q.preset,'medium');
+  }
+});
+
+test('35.0, fractional rates above it and settled 40–50 never trim the current Ultra tier', () => {
+  for (const fps of [35, 35.001, 35.1, 39.9, 40, 45, 48, 50]) {
+    const {at,changes} = run({hint:{level:4,ratio:1}});
+    at(60,12);
+    at(fps,70);
+    assert.deepEqual(changes,[],String(fps));
+  }
+});
+
+test('brief drops separated by full or partial recoveries do not add up', () => {
+  for (const seconds of [1, .5, .2]) {
+    const {at,changes} = run({hint:{level:4,ratio:1}});
+    for (let i=0; i<8; i++) { at(30,5.8); at(35,seconds); }
+    assert.deepEqual(changes,[],String(seconds));
+  }
+  const {at,changes} = run();
+  for (let i=0; i<30; i++) { at(24,.5); at(45,.5); }
+  assert.deepEqual(changes,[]);
+});
+
+test('a recovery starting 50 ms before the deadline prevents a speculative drop', () => {
+  for (const fps of [35,60]) {
+    const {at,changes} = run();
+    at(20,5.95);
+    at(fps,1);
+    at(30,5.9);
+    assert.deepEqual(changes,[]);
+    at(30,1);
+    assert.deepEqual(changes,[[2,.875]]);
+  }
+});
+
+test('alternating frame times use actual throughput, not the mean of instantaneous rates', () => {
+  for (const fps of [34,35,36]) {
+    const {frame,changes} = run();
+    for (let i=0;i<fps*3;i++) { frame(1000/60); frame(2000/fps-1000/60); }
+    assert.deepEqual(changes,fps<35 ? [[2,.875]] : [],String(fps));
+  }
+});
+
+test('film, menu, hidden tab, clock reset and long streaming gaps invalidate partial windows', () => {
+  const {q,at,frame,changes} = run({scale:false});
+  for (const gap of [null,NaN,0,-1,250,460,800,3000]) {
+    at(30,5.9);
+    if (!Number.isFinite(gap)) { q.sample(gap); frame(1); }
+    else frame(gap);
+  }
+  assert.deepEqual(changes,[]);
+  at(30,6);
+  assert.deepEqual(changes,[[1,1]]);
+});
+
+test('a stable display below the floor or a CPU limit triggers one trial and one restoration', () => {
+  for (const scale of [true,false]) for (const fps of [17,29.97,30,34.9]) {
+    const {q,at,changes} = run({scale});
+    at(fps,150);
+    assert.deepEqual(changes,[scale ? [2,.875] : [1,1],[2,1]],String(fps));
+    assert.equal(q.preset,'medium');
+    q.sample(null);
+    at(fps,60);
+    assert.equal(changes.length,2);
+  }
+});
+
+test('every tier checks the benefit, even at Ultra, and a changed load permits a new trial', () => {
+  const {at,changes,q} = run({hint:{level:4,ratio:1}});
+  at(30,75);
+  assert.deepEqual(changes,[[3,1],[4,1]]);
+  at(20,7);
+  assert.equal(q.preset,'high');
+  at(41,25);
+  assert.deepEqual(changes,[[3,1],[4,1],[3,1]]);
+});
+
+test('a single good second after settling does not justify a permanently softer image', () => {
+  const {at,changes} = run();
+  at(30,7);
+  at(60,1);
+  at(30,20);
+  assert.deepEqual(changes,[[2,.875],[2,1]]);
+});
+
+test('a noisy CPU ceiling and a transient gain cannot cascade into further reductions', () => {
+  const {at,changes} = run({hint:{level:4,ratio:1}});
+  for (const fps of [31,33,33,25,34,28]) at(fps,1);
+  at(27,1.9); // wait for the scene to settle
+  for (const fps of [34,34,33,29,28,30]) at(fps,1);
+  at(30,60);
+  assert.deepEqual(changes,[[3,1],[4,1]]);
+});
+
+test('a pause during a reduction requires fresh evidence for the whole benefit check', () => {
+  const {q,at,changes} = run();
+  at(30,6);
+  at(40,3);
+  q.sample(null);
+  at(30,2.9);
+  assert.deepEqual(changes,[[2,.875]]);
+  at(30,1);
+  assert.deepEqual(changes,[[2,.875],[2,1]]);
+});
+
+test('further steps require another full six seconds after settling and a real gain', () => {
+  const {at,changes} = run();
+  at(24,6);
+  at(30,6.8);
+  assert.deepEqual(changes,[[2,.875]]);
+  at(30,.3);
+  assert.deepEqual(changes,[[2,.875],[2,.75]]);
+  at(40,40);
+  assert.equal(changes.length,2);
+});
+
+test('a helpful step stays put at 35, then recovers cautiously after sustained headroom', () => {
+  const {at,changes,q} = run();
+  at(34.9,6.1);
+  at(35,40);
+  assert.deepEqual(changes,[[2,.875]]);
+  at(60,14.9);
+  assert.equal(q.ratio,.875);
+  at(60,2);
+  assert.equal(q.ratio,1);
+  at(40,25);
+  assert.deepEqual(changes,[[2,.875],[2,1]]);
+});
+
+test('a promotion accepts stable 35–48 FPS however high the previous rate was', () => {
+  for (const fps of [35,40,48]) {
+    const {q,at,changes} = run();
+    at(120,4.1);
+    assert.equal(q.preset,'high');
+    at(fps,60);
+    assert.deepEqual(changes,[[3,1]]);
+    assert.equal(q.trial,null);
+  }
+});
+
+test('failed promotion needs six uninterrupted low seconds and stays blocked on the same load', () => {
+  const {at,q,changes} = run();
+  at(60,4);
+  at(30,7.6);
+  assert.equal(q.preset,'high');
+  at(35,1);
+  at(30,5.8);
+  assert.equal(q.preset,'high');
+  at(30,1.3);
+  assert.equal(q.preset,'medium');
+  at(60,150);
+  assert.deepEqual(changes,[[3,1],[2,1]]);
+});
+
+test('powerful machines can still reach Ultra from desktop or mobile starting points', () => {
+  for (const fps of [120,60,50]) {
     const {q,at,changes} = run();
     assert.equal(q.preset,'medium');
     at(fps,40);
@@ -29,116 +191,6 @@ test('powerful and tightly capped machines can reach Ultra without exceeding ref
   assert.deepEqual([phone.q.preset,phone.q.ratio],['low',.75]);
   phone.at(60,55);
   assert.equal(phone.q.preset,'ultra');
-});
-
-test('initial settling is separate from the six seconds below 30, brief stalls do not count', () => {
-  const {q,at,frame,changes} = run();
-  at(20,1.8);
-  at(20,5.95);
-  assert.deepEqual(changes,[]);
-  at(20,.10);
-  assert.deepEqual(changes,[[1,1]]);
-  assert.equal(q.preset,'low');
-  at(60,14.9);
-  assert.equal(q.level,1);
-  at(60,5);
-  assert.equal(q.level,2);
-  at(60,45);
-  assert.equal(q.preset,'ultra');
-  frame(460);
-  at(18,3);
-  at(60,3);
-  assert.equal(q.preset,'ultra');
-});
-
-test('film, menu, hidden tab and long streaming gaps invalidate partial windows', () => {
-  const {q,at,frame,changes} = run();
-  for (let i=0;i<5;i++) {
-    at(25,6);
-    q.sample(null);
-    frame(3000);
-    at(25,6);
-    frame(800);
-  }
-  assert.deepEqual(changes,[]);
-  at(25,9);
-  assert.equal(q.level,1);
-});
-
-test('a failed promotion is rolled back, with no oscillation near the boundary', () => {
-  const {q,at,changes} = run();
-  at(60,6);
-  assert.equal(q.preset,'high');
-  at(48,9);
-  assert.equal(q.preset,'medium');
-  for (let i=0; i<10; i++) { at(59,3); at(46,2); }
-  assert.deepEqual(changes,[[3,1],[2,1]]);
-});
-
-test('prolonged slowdown reduces distance first, recovery takes longer', () => {
-  const {q,at,changes} = run();
-  at(60,20);
-  at(40,8);
-  assert.equal(q.preset,'ultra');
-  at(40,6);
-  assert.equal(q.preset,'high');
-  at(60,12);
-  assert.equal(q.preset,'high');
-  at(60,8);
-  assert.deepEqual(changes,[[3,1],[4,1],[3,1],[4,1]]);
-});
-
-test('weak CPU restores a fruitless scale trial, fixed resolution is never touched', () => {
-  for (const scale of [true,false]) {
-    const {q,at,changes} = run({scale});
-    at(17,70);
-    assert.equal(q.level,0);
-    assert.equal(q.ratio,1);
-    assert.equal(changes.some(([,ratio])=>ratio!==1),scale);
-    assert.equal(q.target,30);
-    at(17,120);
-    assert.equal(changes.filter(([,ratio])=>ratio!==1).length,scale ? 1 : 0);
-  }
-});
-
-test('a scale trial with measurable benefit can preserve shadows and detail', () => {
-  const {q,at} = run();
-  at(60,3);
-  at(44,12);
-  assert.equal(q.ratio,.875);
-  at(54,8);
-  assert.equal(q.preset,'medium');
-  assert.equal(q.ratio,.875);
-  at(60,19);
-  assert.equal(q.ratio,1);
-});
-
-test('one fast second after a resize does not justify a permanently softer image', () => {
-  const {q,at} = run();
-  at(60,3);
-  at(45,11);
-  assert.equal(q.ratio,.875);
-  at(51,1.1);
-  at(45,4);
-  assert.equal(q.ratio,1);
-});
-
-test('even a very fast starting machine need only sustain its target after promotion', () => {
-  const {q,at} = run();
-  at(120,6);
-  at(75,6);
-  at(60,10);
-  assert.equal(q.preset,'ultra');
-});
-
-test('when reducing detail fails to improve stable play above 30, restore the light', () => {
-  const {q,at} = run({scale:false});
-  at(60,3);
-  at(38,13);
-  assert.equal(q.level,1);
-  at(38,8);
-  assert.equal(q.level,2);
-  assert.equal(q.target,30);
 });
 
 test('one owner for the buffer, standalone resolution Auto still works in manual quality', () => {
@@ -159,19 +211,23 @@ test('one owner for the buffer, standalone resolution Auto still works in manual
   frames(false);
   assert.deepEqual(sizes,[.875,1]);
   frames(true);
-  assert.deepEqual(sizes,[.875,1,.75]);
+  frames(false);
+  frames(true);
+  assert.deepEqual(sizes,[.875,1]);
+  frames(true);
+  assert.deepEqual(sizes,[.875,1,.875]);
   display.resize(800,600,2,2,.75);
   frames(true);
   assert.equal(sizes.at(-1),2);
 });
 
 test('only validated estimates from compatible device conditions can be reused', () => {
-  const hint = {v:1,level:4,ratio:.875,pixels:900000,scale:0,gi:true};
+  const hint = {v:2,level:4,ratio:.875,pixels:900000,scale:0,gi:true};
   assert.ok(usableEstimate(hint,900000,0,true));
   assert.equal(usableEstimate(hint,1800000,0,true),false);
   assert.equal(usableEstimate(hint,900000,1,true),false);
   assert.equal(usableEstimate(hint,900000,0,false),false);
-  for (const change of [{v:0},{level:7},{level:'1'},{ratio:2},{pixels:null}])
+  for (const change of [{v:0},{v:1},{level:7},{level:'1'},{ratio:2},{pixels:null}])
     assert.equal(usableEstimate({...hint,...change},900000,0,true),false);
 });
 
@@ -210,6 +266,8 @@ test('manual choice cancels a trial, Auto has a separate cache, reset and restar
   restart.start(true);
   assert.equal(storage.size,0);
   assert.equal(s.preset,'medium');
+  s.resScale = 1;
+  restart.recheck();
   for(let i=0;i<180;i++) restart.frame(i*50);
   assert.equal(s.preset,'low');
   assert.ok(s.ortho && s.tramMasts && s.shadows && s.ao);

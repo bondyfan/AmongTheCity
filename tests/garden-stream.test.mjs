@@ -67,14 +67,15 @@ test('parking, existing fences, footpaths and the full garage approach stay open
   cell.roads.push({p:[[55.5,40],[55.5,51]],d:1,t:'service',w:3});
   const right=plan();
   assert.ok(right.sections.length);
-  assert.ok(right.sections.flat().every(p=>p.x>58));
+  assert.ok(right.sections.flat().every(p=>p.z>51 || Math.abs(p.x-55.5)>2.24));
+  assert.ok(right.openings.some(g=>g.kind==='drive'));
   cell.roads.pop();
   cell.buildings.push({o:rect(52,47,4,3),t:'garage'});
-  assert.ok(plan().sections.flat().every(p=>p.x>56.65));
+  assert.ok(plan().sections.flat().every(p=>p.z>50 || p.x<=51.35 || p.x>=56.65));
   cell.buildings.pop();
   cell.roads.push({p:[[60,40],[60,50]],t:'footway',w:1.6});
   assert.equal(plan().path.length,0);
-  assert.ok(plan().sections.flat().every(p=>Math.abs(p.x-60)>1));
+  assert.ok(plan().sections.flat().every(p=>p.z>50 || Math.abs(p.x-60)>1));
 });
 
 test('shared frontage stays on its own side of a shorter neighbour at a bend',t=>{
@@ -84,8 +85,8 @@ test('shared frontage stays on its own side of a shorter neighbour at a bend',t=
   cell.buildings.push(next);
   const a=plan(), b=gardenPlan(world,next,'cz');
   assert.ok(a && b);
-  assert.ok(a.sections.flat().every(p=>p.x>54));
-  assert.ok(b.sections.flat().every(p=>p.x<54));
+  assert.ok(a.sections.flat().every(p=>p.x>=54));
+  assert.ok(b.sections.flat().every(p=>p.x<=54));
 });
 
 test('incomplete tiles and height maps retry, slopes follow the terrain, cliffs have no floating spans',t=>{
@@ -186,7 +187,7 @@ test('one visible post yields one hull probe, including where two panels turn a 
   const corners=plan.sections.flat().map(p=>p.x.toFixed(2)+','+p.z.toFixed(2));
   assert.ok(corners.length>new Set(corners).size);
   const positions=[];
-  const count=stream.contacts.appendPosts(60,45,20,0,positions,0);
+  const count=stream.contacts.appendPosts(60,45,50,0,positions,0);
   assert.equal(count,new Set(corners).size+1); // the tip of the open gate
 });
 

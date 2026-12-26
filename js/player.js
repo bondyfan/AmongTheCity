@@ -97,6 +97,7 @@ import { seatAnchor as heliSeatAnchor } from './helicopter.js';
 import { seatAnchor as jetSeatAnchor } from './aircraft.js';
 import { SIT_DROP, seatX } from './seating.js';
 import { launchBody, stepBody, feetFor } from './ejection.js';
+import { collapse } from './player-death.js';
 import { entryDoor, entryStep, entryCancel, exitStep, doorStep } from './carentry.js';
 import { setDoor, setDriver, setPassenger } from './cardoor.js';
 import { leap, vaultStep, airStep } from './leap.js';
@@ -788,8 +789,15 @@ export class Player {
 
   _ragStep(dt, world) {
     const st = this.ragdoll;
+    if (st.stepFall) return st.stepFall(dt);
     const going = stepBody(st, dt, world, st.onHit);
     this._ragPlace();
+    // Let each limb settle against the slope once a fatal ejection has
+    // spent its momentum. Keep a body supported on a bonnet on the metal.
+    if (st.fatal && st.phase === 'lie' && !st.settled) {
+      st.settled = true;
+      if (!st.car || st.gy - world.supportY(st.x,st.z,st.gy+.3) < .3) collapse(this, world);
+    }
     // Getting up is a move with hands and knees in it (js/bodymoves.js), out
     // of the shape the body lay in: remembered once, on the first step of it.
     if (st.phase === 'rise') {
@@ -825,6 +833,25 @@ export class Player {
     this._cit.ragdollPose();
     this._ragPlace();
     return true;
+  }
+
+  die(world) {
+    const vehicle = this.inCar;
+    this.cancelBoarding();
+    this.exiting = this.vault = this.held = null;
+    if (vehicle) this.setInCar(null);
+    this._dropDoor();
+    this.aimLock = this.sprinting = this.jumped = false;
+    this.landT = -1;
+    this.mesh.visible = true;
+    // Damage can be called from inside stepBody. Keep that flight, including
+    // its next wall/ground contact, but never let it start a recovery.
+    const st = this.ragdoll;
+    if (st && st.phase !== 'rise') {
+      st.stay = st.fatal = true;
+      return;
+    }
+    collapse(this, world, vehicle);
   }
 
   // Keep the patient at the same point until the owner ends the incident.
@@ -873,6 +900,7 @@ export class Player {
   endRagdoll() {
     const st = this.ragdoll;
     if (!st) return;
+    if (st.stepFall) this._cit.releaseFall();
     this.ragdoll = null;
     this.mesh.rotation.order = 'XYZ';
     this.mesh.rotation.set(0, this.heading, 0);

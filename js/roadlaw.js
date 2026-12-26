@@ -46,6 +46,10 @@
 // only your own heat, so co-op has nothing to agree about.
 // ==========================================================================
 
+import { bridgeDeckHeight, roadGradeY } from './geo.js';
+import { sameLevel } from './levelsep.js';
+import { crewPresent, onFoot, seesIncident } from './police-presence.js';
+
 const LANE_DT = 0.1;          // s between lane lookups; the stop line is watched every step
 const REACH = 3;              // m past a carriageway's half width that still counts as on it
 const ALIGN = 0.35;           // cos: within about 70° of the lane's own direction
@@ -58,7 +62,7 @@ const RED_V = 2;              // m/s: rolling through, not creeping onto the lin
 // player who stops with the bumper on the paint is not charged; 3 m past it
 // the car's middle is over the line and its nose in the crossing.
 const RED_PAST = 3;
-const WATCH_D = 12;           // m off the watched approach that ends the watch
+const MARGIN = .5;            // m beyond a road's edge where enforcement ends
 const LAW_CD = 8;             // s between two charges of the same offence
 export const STAR_CAP = 30;   // heat a traffic offence tops up to: one star
 const LIMIT_HOLD = 0.25;      // s a new limit must last before the sign changes
@@ -133,6 +137,18 @@ function bb(e) {
 }
 
 const _p = { d: 0, s: 0, dx: 0, dz: 0 };
+// The same arclength and deck as the traffic on this edge. Never borrow
+// the speed limit or signal of a crossing road on another level.
+function onLevel(e, s, y, terrain, x, z) {
+  if (!Number.isFinite(y) || !terrain || !e.road?.p) return true;
+  const along = e.off0 + e.offSign * s;
+  const height = e.road.br ? bridgeDeckHeight(e.road, along, terrain)
+    : roadGradeY(e.road, along, terrain) ?? terrain.heightAt(x,z);
+  return sameLevel(height, y);
+}
+
+function inRoad(e, d) { return d <= (e.road?.w ?? 6) / 2 + MARGIN; }
+
 // the visitor's state: module scratch rather than a closure per lookup
 const _q = { x: 0, z: 0, fx: 0, fz: 0, best: null, score: Infinity, s: 0, d: 0, aligned: false };
 function visit(e) {
@@ -141,9 +157,13 @@ function visit(e) {
   if (q.x < box[0] - half || q.x > box[2] + half || q.z < box[1] - half || q.z > box[3] + half) return;
   projectEdge(e, q.x, q.z, _p);
   if (_p.d > half) return;
-  const aligned = q.fx * _p.dx + q.fz * _p.dz >= ALIGN;
-  const sc = _p.d + (aligned ? 0 : 100);
-  if (sc < q.score) { q.score = sc; q.best = e; q.s = _p.s; q.d = _p.d; q.aligned = aligned; }
+  const dot = q.fx * _p.dx + q.fz * _p.dz;
+  const aligned = dot >= ALIGN;
+  // A parallel service road just outside the carriageway must not beat
+  // the road under the wheels, even if its direction matches exactly.
+  const sc = _p.d + (inRoad(e,_p.d) ? 0 : 20) + 5*(1-Math.abs(dot)) + (aligned ? 0 : .5);
+  if (sc >= q.score || !onLevel(e,_p.s,q.y,q.terrain,q.x,q.z)) return;
+  q.score = sc; q.best = e; q.s = _p.s; q.d = _p.d; q.aligned = aligned;
 }
 /**
  * The lane under (x, z) for a driver facing (fx, fz). `edgesNear(x, z, fn)`
@@ -151,38 +171,34 @@ function visit(e) {
  * { e, s, d, aligned } into out and returns it, or returns null off every
  * carriageway.
  */
-export function nearestLane(edgesNear, x, z, fx, fz, out) {
+export function nearestLane(edgesNear, x, z, fx, fz, out, y, terrain) {
   const q = _q;
+  q.y = y; q.terrain = terrain;
   q.x = x; q.z = z; q.fx = fx; q.fz = fz; q.best = null; q.score = Infinity;
   edgesNear(x, z, visit);
   const best = q.best;
-  q.best = null;
+  q.best = q.terrain = null;
   if (!best) return null;
   out.e = best; out.s = q.s; out.d = q.d; out.aligned = q.aligned;
   return out;
 }
 
 /** Is a policeman or a police car within r of (x, z)? */
-export function policeNear(x, z, r, traffic, police) {
-  const r2 = r * r;
-  let dx = 0, dz = 0;
+export function policeNear(x, z, r, traffic, police, y) {
+  const los = police?.officers?.los;
   if (traffic?.patrols) for (const c of traffic.patrols) {
-    if (!c) continue;
-    dx = c.x - x; dz = c.z - z;
-    if (dx * dx + dz * dz <= r2) return true;
+    // Bare positional patrols are also supported by the graph API.
+    if (!c || c.pursuit || !crewPresent(c, 'ai' in c ? c.ai : c)) continue;
+    if (seesIncident(c,x,z,r,y,los)) return true;
   }
   const units = police?.units;
   if (units) for (const u of units) {
-    if (!u) continue;
-    dx = (typeof u.x === 'number' ? u.x : u.car?.x) - x;
-    dz = (typeof u.z === 'number' ? u.z : u.car?.z) - z;
-    if (dx * dx + dz * dz <= r2) return true;       // (NaN from an unreadable unit fails)
+    if (!u || u.release || !crewPresent(u.car ?? u,u)) continue;
+    if (seesIncident(u.car ?? u,x,z,r,y,los)) return true;
   }
   const out = police?.officers?.out;
   if (out) for (const o of out) {
-    if (!o || o.state === 'down') continue;
-    dx = o.x - x; dz = o.z - z;
-    if (dx * dx + dz * dz <= r2) return true;
+    if (onFoot(o) && seesIncident(o,x,z,r,y,los)) return true;
   }
   return false;
 }
@@ -210,6 +226,8 @@ export class RoadLaw {
     this._cand = 0; this._candT = 0;
     this._overT = 0; this._eyesAt = 0;
     this._watch = null;
+    this._car = null;
+    this._enforce = false;
     this._cd = { rychlost: -1e9, cervena: -1e9 };
     this._near = (x, z, fn) => this.traffic?.edgesNear(x, z, fn);   // made once
   }
@@ -218,38 +236,50 @@ export class RoadLaw {
   update(dt, car) {
     const step = dt > 0 ? dt : 0;
     this._t += step;
-    if (!car || !this.traffic?.edgesNear) {
+    if (this._car !== car || !car || !this.traffic?.edgesNear) {
       this._set(0, false); this._watch = null; this._overT = 0;
-      return;
+      this._car = car; this._laneAt = 0; this._enforce = false;
+      if (!car || !this.traffic?.edgesNear) return;
     }
     const fx = -Math.sin(car.heading ?? 0), fz = -Math.cos(car.heading ?? 0);
-    if (this._t >= this._laneAt) {
+    const terrain = this.traffic.world?.terrain;
+    const sample = this._t >= this._laneAt;
+    if (sample) {
       this._laneAt = this._t + LANE_DT;
-      const lane = nearestLane(this._near, car.x, car.z, fx, fz, _lane);
+      const lane = nearestLane(this._near, car.x, car.z, fx, fz, _lane, car.y, terrain);
+      this._enforce = false;
       if (lane) {
         this._laneT = this._t;
         this._sign(limitKmh(lane.e), lane.e.road?.t === 'motorway');
         const e = lane.e;
-        if (lane.aligned && e.sig && lane.s < e.sigStop && this._watch !== e) this._watch = e;
-      } else if (this._t - this._laneT > LIMIT_KEEP) this._set(0, false);
+        this._enforce = !this._cand && inRoad(e,lane.d);
+        if (lane.aligned && inRoad(e,lane.d) && e.sig && lane.s < e.sigStop) this._watch = e;
+      } else {
+        this._cand = 0;
+        if (this._t - this._laneT > LIMIT_KEEP) this._set(0, false);
+      }
     }
 
     // ---- the stop line of a watched approach ----
     const e = this._watch;
     if (e) {
       projectEdge(e, car.x, car.z, _p);
-      if (_p.d > WATCH_D) this._watch = null;
-      else if (_p.s >= e.sigStop + RED_PAST && car.speed > RED_V && this.traffic.lightOf?.(e) === 2) {
+      const forward = fx*_p.dx + fz*_p.dz;
+      if (!e.sig || !inRoad(e,_p.d) || forward < ALIGN) this._watch = null;
+      else if (_p.s >= e.sigStop + RED_PAST) {
+        // Consume the crossing even on green, at a crawl or without a witness.
+        // A red that begins while waiting inside the junction is too late.
         this._watch = null;
-        this._offence('cervena', car);
+        if (car.speed*forward > RED_V && this.traffic.lightOf?.(e) === 2 &&
+            onLevel(e,_p.s,car.y,terrain,car.x,car.z)) this._offence('cervena', car);
       }
     }
 
     // ---- above the police threshold for this road ----
     const kmh = (car.vGround ?? Math.abs(car.speed ?? 0)) * 3.6;
-    if (speeding(kmh, this.limit, this.motorway)) this._overT += step;
+    if (this._enforce && speeding(kmh, this.limit, this.motorway)) this._overT += step;
     else this._overT = 0;
-    if (this._overT >= OVER_HOLD && this._t >= this._eyesAt) {
+    if (sample && this._overT >= OVER_HOLD && this._t >= this._eyesAt) {
       this._eyesAt = this._t + EYES_DT;
       this._offence('rychlost', car);
     }
@@ -275,14 +305,14 @@ export class RoadLaw {
   /** Charge one offence if the police are there to see it. Returns the heat added. */
   _offence(kind, car) {
     if (this._t < this._cd[kind]) return 0;
-    if (!policeNear(car.x, car.z, WITNESS_R, this.traffic, this.police)) return 0;
+    if (!policeNear(car.x, car.z, WITNESS_R, this.traffic, this.police, car.y)) return 0;
     this._cd[kind] = this._t + LAW_CD;
     const W = this.wanted;
     if (!W) return 0;
     const before = W.stars?.() ?? 0;
     const amt = topUp(W.heat?.() ?? 0, OFFENCES[kind].heat);
     if (amt <= 0) return 0;
-    const got = W.add(amt, kind) || 0;
+    const got = W.add(amt, kind, null, 'road') || 0;
     if (got > 0 && before === 0) this.toast?.(OFFENCES[kind].say, { icon: '🚓', kind: 'warn', ms: 3200 });
     return got;
   }

@@ -25,11 +25,13 @@ import { distantTree, treeInstance, packGrove, groveValid } from './trees.js';
 import { geometryBuffers, upload } from './geometry.js';
 import { collectTreePool } from './tree-views.js';
 import { birdInstance, collectBirds } from './birds.js';
+import { DOG } from './dog-coat.js';
 import { GARMENT, HELD_WEAPON } from './garments.js';
 import { airlinerLights } from './airframe.js';
 import { packOcean } from './ocean.js';
 import { packInland } from './inland-wake.js';
 import { writeWalkPose } from './walk-pose.js';
+import { writeTransform } from './instance-transform.js';
 
 // Instance and pose tables are written once per frame, shared by both passes.
 // The firstInstance argument selects the object's range in the table.
@@ -213,7 +215,8 @@ export class SceneDraws {
       if (inView && o.material?.name==='Driver lens') o.material.uniforms.live.value=false;
       if (inView && !o.isSprite) this.windows.track(o);
       if ((inView || mirror || (shadow && o.isSkinnedMesh)) && (!posed || o!==actor)) {
-        if (!o.userData.interiorMirror) {
+        // Keep the receiver in the draw list, skipping only foreign target captures.
+        if (!o.userData.interiorMirror && !o.onBeforeRender.webglOnly) {
           const promoted = o.onBeforeRender(renderer,scene,camera,o.geometry,o.material,null);
           if (!o.visible && promoted?.isSkinnedMesh && promoted.visible) {
             o = promoted;
@@ -424,10 +427,7 @@ export class SceneDraws {
       if (phases) signalInstance(out,k,phases.getX(i),m.emissiveIntensity);
       o.getMatrixAt(i,local);
       model.multiplyMatrices(o.matrixWorld,local);
-      model.toArray(out,k);
-      out[k+12] = model.elements[12]-eye.x;
-      out[k+13] = model.elements[13]-eye.y;
-      out[k+14] = model.elements[14]-eye.z;
+      writeTransform(out,k,model,eye);
       if (tint) {
         out[k+16] = c.r*tint.getX(i);
         out[k+17] = c.g*tint.getY(i);
@@ -437,6 +437,14 @@ export class SceneDraws {
   }
 
   pose(o, i, texture) {
+    const dog = o.userData.dogPoses?.[i];
+    if (dog) {
+      const start = this.boneCount;
+      this.boneCount += dog.length;
+      this.bones = reserve(this.bones,this.boneCount);
+      this.bones.set(dog,start);
+      return 1+start/16;
+    }
     if (o.isSkinnedMesh) {
       const skeleton = o.skeleton, size = skeleton.bones.length * 16;
       const start = this.boneCount;
@@ -473,6 +481,7 @@ export class SceneDraws {
     const out = this.instances, k = this.count++ * STRIDE;
     const a = g.attributes;
     const contacts = m.uniforms?.contacts?.value.image.data;
+    let transform = model;
     if (o.isSprite) {
       spriteSize.setFromMatrixScale(o.matrixWorld);
       spritePoint.setFromMatrixPosition(o.matrixWorld);
@@ -491,15 +500,11 @@ export class SceneDraws {
     } else if (o.isInstancedMesh) {
       o.getMatrixAt(i,local);
       model.multiplyMatrices(o.matrixWorld,local);
-    } else model.copy(o.matrixWorld);
-    // Keep shader arithmetic near zero, even 100 km from Pardubice.
-    model.toArray(out,k);
-    out[k+12] = model.elements[12]-eye.x;
-    out[k+13] = model.elements[13]-eye.y;
-    out[k+14] = model.elements[14]-eye.z;
+    } else transform = o.matrixWorld;
+    writeTransform(out,k,transform,eye);
     const skin = a.skinIndex ? this.pose(o,i,m.uniforms?.uFarPose?.value) : 0;
     const paint = a.iPaint;
-    const tint = !skin && o.instanceColor;
+    const tint = (!skin || o.userData.dogPoses) && o.instanceColor;
     const c = m.color ?? white;
     out[k+16] = paint ? paint.getX(i) : c.r * (tint ? tint.getX(i) : 1);
     out[k+17] = paint ? paint.getY(i) : c.g * (tint ? tint.getY(i) : 1);
@@ -556,6 +561,8 @@ export class SceneDraws {
       out[k+27]=82;
     } else if (m.userData.islandRelief?.band.value.z>0) {
       out[k+23]=-3;
+    } else if (o.userData.dogPoses) {
+      out[k+27] = DOG;
     } else if (m.userData.heldWeapon) {
       out[k+27] = HELD_WEAPON;
     } else if (skin && m.userData.garment) {

@@ -240,7 +240,7 @@ export const driverLost = (owner,id) => history.get(owner)?.get(id)?.driverHp ==
 export function forgetParts(owner) { history.delete(owner); }
 
 export function rememberParts(owner,id,car) {
-  if (!car.flatTyres && !car.brokenLamps && !car.panes && !car.driver) return;
+  if (!car.damage && !car.flatTyres && !car.brokenLamps && !car.panes && !car.driver) return;
   let map = history.get(owner);
   if (!map) history.set(owner,map=new Map());
   if (car.driver?.dead) {

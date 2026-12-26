@@ -1,5 +1,6 @@
 import { aroundCar, coverPlan, coverPose, coverHit, crossesCar } from './police-cover.js';
 import { startFall, carBlow } from './npc-impact.js';
+import { pedestrianContact, groundSpeed } from './pedestrian-impact.js';
 // ==========================================================================
 // Policecops: the officers who get out of a stopped patrol car.
 //
@@ -66,7 +67,7 @@ const CHASE_HOLD = 9;           // m an officer on foot keeps off you
 const LEASH = 150;              // m from the car past which they give up and go back
 const RECALL_V = 7;             // m/s of player car speed that means "he is leaving"
 const RECALL_R = 22;            // …once he is this far from the car
-const RUNOVER_V = 4;            // m/s of car speed that knocks an officer down
+const RUNOVER_V = 4;            // m/s into the officer, measured at contact
 const SEIZE_V = 6.3;            // m/s: after a man they mean to catch (a jog is 5.6)
 const SEIZE_R = 1.5;            // m: close enough to lay hands on him
 const CUFF_T = 1.0;             // s of him holding still beside an officer
@@ -359,7 +360,7 @@ export class Officers {
       // a man the player's fists put down falls and is laid out by copfists.js
       if (r.fist?.dead) { copFistStep(r, this._t, dt, ctx); continue; }
       if (r.state === 'down') continue;
-      this._runOver(r, ctx);
+      this._runOver(r, ctx, dt);
       if (r.state === 'down') { copFistClear(r); continue; }   // the car wins over a fist
       if (r.fist) {
         const recoil = r.fist.mode === 'stun' && r.plan;
@@ -378,21 +379,17 @@ export class Officers {
     }
   }
 
-  _runOver(r, ctx) {
+  _runOver(r, ctx, dt = 0) {
     const c = ctx.pcar;
-    if (!c || Math.abs(c.speed ?? 0) < RUNOVER_V) return;
-    const h = c.heading ?? 0;
-    const fx = -Math.sin(h), fz = -Math.cos(h);
-    const dx = r.x - c.x, dz = r.z - c.z;
-    const a = dx * fx + dz * fz, b = dx * -fz + dz * fx;
-    if (Math.abs(a) > (c.len ?? 4.4) / 2 + 0.35 || Math.abs(b) > (c.wid ?? 1.8) / 2 + 0.3) return;
-    if (!sameLevel(c.y, r.y)) return;      // the car is on the deck over him, or under his bridge
+    if (!c || groundSpeed(c) < RUNOVER_V || !sameLevel(c.y,r.y)) return;
+    const hit = pedestrianContact(c,r,Math.min(dt,.1));
+    if (!hit || hit.impact < RUNOVER_V) return;
     r.state = 'down'; r.aimK = r.hp = 0;
     this.stats.downs++;
     r.fall=startFall(r,carBlow(c),this.world,r.y);
     if (r.body && !r.fall) {
       r.body.ragdollPose?.();
-      r.body.group.rotation.set(-Math.PI / 2 * 0.96, h, 0, 'YXZ');
+      r.body.group.rotation.set(-Math.PI / 2 * 0.96, c.heading ?? 0, 0, 'YXZ');
       r.body.group.position.y = r.y + 0.18;
     }
     // run down for good: killing a policeman, three stars (js/wanted.js), and

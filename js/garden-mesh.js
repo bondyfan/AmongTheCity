@@ -63,6 +63,28 @@ function panel(batch,a,b,style,joints) {
   }
 }
 
+// The long runs behind the masonry frontage use a lighter fence on
+// narrow posts. Keep each span independently removable in the same batch.
+function sidePanel(batch,a,b,style,joints) {
+  const {high,kind,infill}=style;
+  const at=(p,h)=>shift(p,0,h,0);
+  if (kind===2) {
+    for (const h of [.16,high-.09]) batch.beam(at(a,h),at(b,h),.034,.042,infill);
+    const n=Math.ceil(a.distanceTo(b)/.23);
+    for (let i=1;i<n;i++) {
+      const p=a.clone().lerp(b,i/n);
+      batch.box(at(p,high*.52),.019,high-.13,.019,infill);
+    }
+    return;
+  }
+  const step=(high-.08)/5;
+  for (let i=0;i<5;i++) {
+    const h=.08+step*(i+.5);
+    batch.beam(at(a,h),at(b,h),.044,step-.035,paint(infill,.86+style.random()*.24));
+    if (i===1 || i===3) joints.push(batch.indices.length);
+  }
+}
+
 function boundary(batch,plan,point,style) {
   const {high,stone,cap,infill,detail} = style;
   const enamel = paint(infill,.78);
@@ -76,13 +98,16 @@ function boundary(batch,plan,point,style) {
   for (const pair of plan.sections) {
     const [a,b] = pair.map(point);
     const joints=[];
-    panel(batch,a,b,style,joints);
+    if (pair.side) sidePanel(batch,a,b,style,joints);
+    else panel(batch,a,b,style,joints);
     record(...pair,style.kind===2 ? 'iron' : 'wood');
     parts.at(-1).joints=joints;
     const v = b.clone().sub(a);
     v.y = 0;
     v.normalize();
     for (const p of [a,b]) {
+      const base = p===a ? pair[0] : pair[1];
+      if (plan.joints?.some(q=>(q.x-base.x)**2+(q.z-base.z)**2<.16**2)) continue;
       const key = Math.round(p.x*100)+','+Math.round(p.z*100);
       if (seen.has(key)) continue;
       seen.add(key);
@@ -90,16 +115,29 @@ function boundary(batch,plan,point,style) {
         const c = shift(p,0,h,0);
         batch.beam(c.clone().addScaledVector(v,-w/2),c.addScaledVector(v,w/2),w,t,color,taper);
       };
-      pier((high-.12)/2,.217,high+.32,stone);
-      if (detail) {
-        pier(.206,.235,.12,cap);
-        pier(high+.08,.225,.043,dark);
+      if (pair.side) {
+        pier((high-.11)/2,.115,high+.27,style.kind===2?dark:enamel);
+        pier(high+.095,.14,.045,dark,1.3);
+      } else {
+        pier((high-.12)/2,.217,high+.32,stone);
+        if (detail) {
+          pier(.206,.235,.12,cap);
+          pier(high+.08,.225,.043,dark);
+        }
+        pier(high+.14,.29,.082,cap);
+        pier(high+.204,.163,.052,cap,1.69);
       }
-      pier(high+.14,.29,.082,cap);
-      pier(high+.204,.163,.052,cap,1.69);
-      const base = p===a ? pair[0] : pair[1];
       record(base,base,'pier');
     }
+  }
+  for (const wing of plan.drives ?? []) {
+    const [a,b]=wing.map(point);
+    const at=(t,h)=>shift(a.clone().lerp(b,t),0,h,0);
+    for (const h of [.22,high-.05]) batch.beam(at(0,h),at(1,h),.063,.059,enamel);
+    for (let i=0;i<=12;i++) batch.box(at(i/12,(high+.17)/2),.04,high-.16,.04,enamel);
+    batch.beam(at(.02,.24),at(.98,high-.072),.03,.035,zinc);
+    batch.box(at(.98,.72),.087,.15,.084,dark);
+    record(...wing,'gate');
   }
   if (!plan.gate) return parts;
   const [a,b] = plan.gate.map(point);

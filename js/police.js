@@ -116,36 +116,16 @@
 // (see WHAT ANOTHER MODULE MUST DO). So the hand-back is ours, and it is the
 // ghost pattern traffic.js already argued out: when the pursuit ends the unit
 // does not blink out and does not stop dead in the road. It goes back to
-// ordinary speed, keeps driving its rail, and the mesh is only released once
-// it is RELEASE_R away or RELEASE_T has passed — out of sight in the only
-// sense this file can afford to measure, since traffic's view cone is private.
-// The cost is one traffic slot per unit for at most one TRIP_T (150 s): two
-// cars out of ~120, under 2 %, and they are two cars that are visibly
-// somewhere else doing something.
-//
-// GHOSTS ARE FAIR GAME and are in fact the better catch: a ghost has already
-// left the shared population, so stealing one leaves no tombstone at all.
-// traffic.steal() handles both cases and we do not have to know which we got.
+// ordinary speed and continues driving. Distance and timeout permit cleanup
+// only after the car has left view for long enough to look back.
 //
 // ---- WHAT DRIVES IT ------------------------------------------------------
 //
-// A commandeered car is out of traffic's `cars` set, so nothing drives it any
-// more. This file re-implements the small half of traffic's rail follower:
-// walk an edge, pick the next one at the node, pose off the polyline, lane
-// offset, road grade. It reads traffic's PUBLIC graph (`traffic.edges`, and
-// the `a`/`b` node objects those edges carry with their `out` lists) and
-// touches nothing private.
-//
-// Route choice is GREEDY, not a search: at each node take the outgoing edge
-// whose far end is nearest to where you are going, with a 60 m penalty on a
-// U-turn so a unit does not dither at a dead end. There is no A* here, and
-// that is a real limitation with a real failure mode — a one-way system can
-// walk a unit into a corner and the greedy rule will not plan its way out. Two
-// things keep it survivable: a unit stuck at walking pace for STUCK_T is
-// released and a fresh one is drafted from the flow, and a chase in which one
-// car loses the plot but the other is still on you is a chase, not a bug.
-// Slice two can hand this a real router (js/navigation.js already owns one for
-// the minimap line); it is one function, `_pickNext`.
+// On takeover patrol-drive.js keeps the physical car and the committed turn.
+// The greedy planner compares exits over similar distances. An opposite lane
+// at the same vertex is not an exit. At a dead end the unit brakes and the
+// existing STUCK_T rule can dispatch a replacement. Close pursuit steers the
+// same wheelbase and uses the same lateral acceleration limit.
 //
 // Signals are IGNORED. A unit does not stop at a red — that is what the siren
 // is for, and a police car queueing politely at a junction while you drive
@@ -267,7 +247,7 @@
 // ==========================================================================
 
 import { TRAFFIC, LAYER_Y } from './config.js';
-import { distPointToSegment, roadGradeY, bridgeDeckHeight } from './geo.js';
+import { roadGradeY, bridgeDeckHeight } from './geo.js';
 import { sfxAt } from './audio.js';
 import { worldT } from './worldclock.js';
 import { tierFor, MAX_UNITS, MAX_OFFICERS, FLEET, DISPATCH_ORDER, motorwayVmax, vehicleLimit } from './policetune.js';
@@ -275,9 +255,10 @@ import { PoliceOrders } from './police-orders.js';
 import { PoliceAir } from './police-air.js';
 import { equipVehicle, releaseVehicle } from './police-gear.js';
 import { stepVehicleWeapons } from './police-weapons.js';
+import { advance, driveLane, lanePlan, takePatrol, through } from './patrol-drive.js';
 import { blockedMove } from './police-clearance.js';
 import { mwCornerV } from './mwtraffic.js';
-import { wantsFree, enterFree, freeStep, rejoin, BLEND } from './policeram.js';
+import { wantsFree, enterFree, freeStep, rejoin } from './policeram.js';
 import { Officers } from './policecops.js';
 import { Gunfire } from './copfire.js';
 import * as VITALS from './vitals.js';
@@ -329,13 +310,9 @@ const ACCEL = 5.2;              // m/s² — a shade over traffic's 4.0. A pursu
 const BRAKE = 5.0;              // planning decel: the anticipation envelope
 const BRAKE_SOFT = 7.5;
 const BRAKE_HARD = 15.0;
-const TURN_RATE = 7.0;          // heading smoothing (1/s), traffic.js's number
 const CORNER_LOOK = 16;         // m of polyline scanned ahead for curves
 const LAT_GATE = 2.0;           // half-width of the follow corridor
 const RAM_FRICTION = 4.0;       // m/s² a shunted car scrubs while sliding out
-const UTURN_PEN = 60;           // m a U-turn must save before it is worth it
-const HOP_MAX = 4;              // edges a unit may cross in one step — a guard
-                                // against a chain of 0.5 m edges spinning here
 const STUCK_V = 0.6;            // m/s under which a unit is not making progress
 const STUCK_T = 20;             // s of that before we give the car back
 
@@ -381,11 +358,8 @@ const APPROACH_V = 12;          // m/s of closing speed the grace assumes
 const APPROACH_MAX = 22;        // s — the cap on that grace
 
 // ---- letting go ----------------------------------------------------------
-const RELEASE_R = 250;          // m from you at which a released car is deleted
-const RELEASE_T = 25;           // s after which it is deleted anyway. The
-                                // surrender clause, exactly like traffic's
-                                // GHOST_MAX: an immortal car is a frame-rate
-                                // leak with no upper bound.
+const RELEASE_R = 250;          // m, and only outside the camera
+const RELEASE_T = 25;           // s before off-camera cleanup closer than RELEASE_R
 const FOOT_GAP = 7;             // m a unit holds off a player ON FOOT. There is
                                 // no arrest in this slice, so driving over him
                                 // is the only other option and it is worse.
@@ -417,7 +391,6 @@ const DT_MAX = 0.1;             // a step longer than this is a debugger, not a
 
 // ---- scratch, reused forever ---------------------------------------------
 const _pose = { x: 0, z: 0, dx: 0, dz: 0, seg: 0 };
-const _snap = { x: 0, z: 0, t: 0 };
 const _lim = { v: 0, hard: false };
 
 const dist = (dx, dz) => Math.sqrt(dx * dx + dz * dz);
@@ -536,7 +509,10 @@ export class Police {
     this.blockers = [];
     this._blk = [];
     for (let i = 0; i < POOL_N + MAX_OFFICERS; i++) this._blk.push({ x: 0, z: 0, half: 0 });
-    this._notOurs = (c) => !!(c.ai && c.ai.edge && c.ai.edge.pts);
+    // Let a driver finish a pass or back out of a jam under the controller
+    // that knows the obstacle and has already checked the return lane.
+    this._available = c => !!c?.ai?.edge?.pts && !c.ai.wreck && !c.driver?.dead &&
+      !(c.damage >= 1) && !c.ai.pass?.moving && !c.ai.reverse;
     this._copCtx = { t: 0, px: 0, pz: 0, py: 0, pcar: null, onFoot: true, pspeed: 0, tier: null, down: false, lying: false };
   }
 
@@ -545,12 +521,12 @@ export class Police {
   _blank() {
     return {
       free: true, car: null, edge: null, s: 0, seg: 0,
-      x: 0, z: 0, y: 0, heading: 0, speed: 0, laneOff: 0,
+      x: 0, z: 0, y: 0, heading: 0, speed: 0, laneOff: 0, path: [],
       sees: false, seenAt: -1e9, sightAt: 0, stuckT: 0,
       release: false, releaseAt: 0,
       // round 7
       mode: 'rail', sub: '', subAt: 0, role: 0, freeAt: 0, blindAt: 0, wallT: 0,
-      contactAt: -1e9, ramCdAt: 0, pitSide: 1, bx: 0, bz: 0, blendNew: false,
+      contactAt: -1e9, ramCdAt: 0, pitSide: 1,
       parkedAt: 0, spawned: false, dead: false,
       slot: -1, kind: 'patrol', aimTime: 0, nextShot: 0,
       bestD: Infinity, bestAt: 0, stall: false,
@@ -675,8 +651,11 @@ export class Police {
         }
       }
       this._drive(u, step, ax, az, px, pz, onFoot, P.slow, tier);
-      if (u.release && (this._t >= u.releaseAt
-        || dist(u.x - px, u.z - pz) > RELEASE_R)) this._drop(u);
+      if (u.release) {
+        const d = dist(u.x - px, u.z - pz);
+        if (d < 40 || this.traffic._visible?.(u.x,u.z)) u.keepUntil = this._t + 6;
+        if ((d > RELEASE_R || this._t >= u.releaseAt) && this._t >= u.keepUntil) this._drop(u);
+      }
     }
 
     // The officers on foot, and their rounds.
@@ -824,18 +803,17 @@ export class Police {
       if (this._pool[i].free) u = this._pool[i];
     if (!u) return;
     const tr = this.traffic;
+    u.prevEdge = u.nextEdge = u.committed = u.trip = u.gen = u.seed = null;
+    u.handoff = false;
+    u.keepUntil = u.retryAt = 0;
     let car = null, spawned = false;
 
     // 1. A real patrol already on the road near you: it keeps its livery and
     //    its bar, and the transformation is just its blues coming on.
     if (!cordon && kind === 'patrol' && typeof tr.nearestPatrol === 'function') {
-      const c = tr.nearestPatrol(px, pz, PATROL_R, this._notOurs);
-      if (c && c.ai && c.ai.edge && c.ai.edge.pts && !c.driver?.dead) {
-        const p = c.ai;
-        u.edge = p.edge; u.s = p.s; u.seg = p.seg; u.laneOff = p.laneOff ?? 0;
-        u.x = c.x; u.z = c.z; u.y = c.y ?? 0;
-        u.heading = c.heading; u.speed = Math.max(0, c.speed ?? 0);
-        tr.steal(c);
+      const c = tr.nearestPatrol(px, pz, PATROL_R, this._available);
+      if (this._available(c)) {
+        takePatrol(tr,u,c);
         car = c;
         this.stats.commandeered++;
       }
@@ -871,8 +849,7 @@ export class Police {
       if (!cars || !cars.size) return;
       let best = null, bestScore = Infinity;
       for (const c of cars) {
-        const p = c.ai;
-        if (!p || !p.edge || !p.edge.pts || c.driver?.dead) continue;   // not traffic's to lend
+        if (!this._available(c)) continue;
         if (!PATROL_KINDS.has(c.kind)) continue;
         const d = dist(c.x - px, c.z - pz);
         if (d > PICK_MAX) continue;
@@ -882,21 +859,13 @@ export class Police {
         if (score < bestScore) { bestScore = score; best = c; }
       }
       if (!best) return;                              // no patrol, no pursuit
-      const p = best.ai;
-      // Copy the rail state BEFORE the steal: steal() nulls car.ai.
-      u.edge = p.edge; u.s = p.s; u.seg = p.seg;
-      u.laneOff = p.laneOff ?? 0;
-      u.x = best.x; u.z = best.z; u.y = best.y ?? 0;
-      u.heading = best.heading; u.speed = Math.max(0, best.speed ?? 0);
-      // THE one door out of the schedule. See the header: _toGhost would let
-      // _scanCells re-mint this exact slot two lines later.
-      tr.steal(best);
+      takePatrol(tr,u,best);
       car = best;
       this.stats.civilian++;
     }
     u.sees = false; u.seenAt = -1e9; u.sightAt = 0; u.stuckT = 0;
     u.release = false; u.releaseAt = 0;
-    u.mode = 'rail'; u.sub = ''; u.bx = 0; u.bz = 0; u.blendNew = false;
+    u.mode = 'rail'; u.sub = '';
     u.contactAt = -1e9; u.ramCdAt = 0; u.dead = false;
     u.bestD = Infinity; u.bestAt = this._t; u.stall = false;
     u.contact = null;
@@ -909,13 +878,18 @@ export class Police {
     // its embankment for a frame. We put this car on the road every step.
     car._grounded = true;
     car.police = true;
-    car._rammedT = 0;
+    u.len = car.len ?? 4.6; u.wid = car.wid ?? 1.81;
+    u.steer = car.steer ?? 0;
+    u.kappa = Math.tan(u.steer) / (u.len * .6);
+    u.yaw = car.yaw ?? 0;
+    u._lat = car._lat ?? 0;
+    if (spawned) car.speed = u.speed;
     u.car = car;
     u.cordon = cordon;
     // tr.steal releases the schedule, not the person at the wheel.
     car.pursuit = u;
     u.driverSource = tr.patrolDrivers;
-    u.seed = car.driver?.pid ?? car.mesh?.id ?? this.stats.recruits;
+    u.seed ??= car.driver?.pid ?? car.mesh?.id ?? this.stats.recruits;
     u.loseDriver = () => {
       u.dead = true;
       u.mode = 'parked';
@@ -1009,9 +983,7 @@ export class Police {
 
   // ---------------------------------------------------------- releasing ----
 
-  // Stop chasing, keep driving. The car goes back to ordinary speed and
-  // carries on down its rail until it is far enough away — or until
-  // RELEASE_T gives up — and only then is the mesh taken.
+  // Continue under ordinary power until the car can retire out of view.
   _letGo(u) {
     if (u.free || u.release) return;
     u.cordon = null;
@@ -1034,6 +1006,8 @@ export class Police {
       this.vehicles?.remove(u.car);
     }
     u.car = null; u.edge = null; u.cordon = null;
+    u.prevEdge = u.nextEdge = u.committed = null;
+    u.path.length = 0;
     u.free = true; u.release = false; u.sees = false;
   }
 
@@ -1099,6 +1073,7 @@ export class Police {
   _drive(u, dt, tx, tz, px, pz, onFoot, slow, tier) {
     const car = u.car;
     if (!car) { u.stuckT += dt; return; }
+    if (u.handoff) { u.handoff = false; return; }
     if (dt <= 0) return;
     if (car.driver?.dead) {
       this.traffic.rollDriverless(car,dt);
@@ -1112,14 +1087,19 @@ export class Police {
     // ---- round 7: parked with its crew out, or off the rail near you ------
     if (u.mode === 'parked') { this._parked(u, dt); return; }
     if (u.mode === 'free') {
+      if (u.release && car._rammedT > 0) { this._ram(u,dt); return; }
       if (!u.release && freeStep(this, u, dt, this.P, tier)) {
         this._maybeDeploy(u, tier);
         return;
       }
-      if (!rejoin(this, u)) {
-        // no lane in reach: a released car simply goes, a chasing one waits
-        // for the stuck valve
-        if (u.release) { this._drop(u); return; }
+      if (this._t < u.retryAt || !rejoin(this, u)) {
+        // A missing or opposite lane is no reason to delete the body.
+        // Brake in our own direction and retry the graph at low frequency.
+        if (this._t >= u.retryAt) u.retryAt = this._t + .5;
+        u.speed = Math.sign(car.speed) * Math.max(0, Math.abs(car.speed) - BRAKE_SOFT * dt);
+        advance(this,u,0,dt);
+        u.y = this._freeY(u);
+        this._write(u);
         u.stuckT += dt;
         if (u.stuckT > STUCK_T) this._letGo(u);
         return;
@@ -1153,6 +1133,15 @@ export class Police {
     if (chase && e.mw === 1) ceil = motorwayVmax(ceil, this.P?.speed ?? 0);
     let tgt = Math.min(e.speed * vk * band, vehicleLimit(u.kind, ceil));
 
+    // A close tail unit in front lets the suspect pass or takes the next
+    // junction. Do not chase the lead point backwards across the median.
+    const behind = (px-u.x)*Math.sin(u.heading) + (pz-u.z)*Math.cos(u.heading);
+    if (chase && !u.cordon && !u.role && behind > 0 && dPlayer < 60 && this.P.car &&
+        Math.cos(this.P.heading-u.heading) > .6)
+      tgt = Math.min(tgt,Math.max(4,this.P.speed*.72));
+    if (car.flats) tgt = Math.min(tgt,9/car.flats.count);
+    tgt = Math.min(tgt,lanePlan(this,u,tx,tz,BRAKE,dt));
+
     // ---- corners, on traffic.js's own braking envelope -------------------
     // v² = vc² + 2·b·d, so speed bleeds off on the approach instead of at the
     // apex. The look-ahead has to scale with speed or a 150 km/h unit meets
@@ -1170,24 +1159,6 @@ export class Police {
         if (v < tgt) tgt = v;
       }
     }
-    // …and the turn at the end of this edge, which the polyline cannot know
-    // about because it happens between two polylines.
-    const dEnd = e.len - u.s;
-    if (dEnd < look + 10) {
-      const nx = u.cordon?.next.get(e) ?? this._pickNext(e, tx, tz);
-      let ang = Math.PI;                       // no way on → crawl into the U-turn
-      if (nx) {
-        const dot = e.ldx * nx.fdx + e.ldz * nx.fdz;
-        const crs = e.ldx * nx.fdz - e.ldz * nx.fdx;
-        ang = Math.abs(Math.atan2(crs, dot));
-      }
-      if (ang > 0.06) {
-        const vc = e.mw && nx?.mw ? mwCornerV(ang, Math.min(e.cum[e.pts.length - 1] - e.cum[e.pts.length - 2], nx.cum[1])) : cornerSpeed(ang);
-        const v = Math.sqrt(vc * vc + 2 * BRAKE * Math.max(dEnd, 0));
-        if (v < tgt) tgt = v;
-      }
-    }
-
     // ---- what is in the way ---------------------------------------------
     this._leader(u, tgt, px, pz, onFoot);
     tgt = _lim.v;
@@ -1220,30 +1191,12 @@ export class Police {
     u.stuckT = (u.speed < STUCK_V && !arrived) ? u.stuckT + dt : 0;
     if (chase && u.stuckT > STUCK_T) { this._letGo(u); return; }
 
-    // ---- advance along the rail, crossing nodes as needed ----------------
-    // The loop condition reads u.edge, NOT the `e` captured at the top of this
-    // method: after the first hop they are different edges, and comparing the
-    // new arc against the old length is how a unit runs off the end of a short
-    // edge and keeps the overshoot for ever. HOP_MAX bounds the whole thing —
-    // a chain of half-metre edges must not spin here at 150 km/h.
-    const prevS = u.s, prevSeg = u.seg;
-    u.s += u.speed * dt;
-    for (let hop = 0; hop < HOP_MAX && u.s >= u.edge.len; hop++) {
-      const over = u.s - u.edge.len;
-      const nx = u.cordon?.next.get(u.edge) ?? this._pickNext(u.edge, tx, tz);
-      if (!nx) { u.s = u.edge.len; u.speed = 0; break; }   // nowhere to go
-      u.edge = nx; u.seg = 0; u.s = over;
-    }
-    if (u.s > u.edge.len) u.s = u.edge.len;
-    if (!(u.s >= 0)) u.s = 0;
-
-    if (this._place(u, dt) === false) {
-      u.edge = e; u.s = prevS; u.seg = prevSeg;
-      u.blendNew = true;
-    }
+    driveLane(this,u,dt);
+    u.y = this._roadY(u);
+    this._write(u);
 
     // Close, in sight, something on the ground to drive at: off the rail.
-    if (chase && tier && wantsFree(u, this.P, dist(u.x - px, u.z - pz))) {
+    if (chase && tier && wantsFree(u, this.P, dist(u.x - px, u.z - pz), tier)) {
       enterFree(u, this.P, this._t, tier);
       return;
     }
@@ -1281,8 +1234,10 @@ export class Police {
     u.x = car.x; u.z = car.z; u.heading = car.heading;
     const s = car.speed ?? 0;
     car.speed = s > 0 ? Math.max(0, s - 8 * dt) : Math.min(0, s + 8 * dt);
-    car.x += -Math.sin(car.heading) * car.speed * dt;
-    car.z += -Math.cos(car.heading) * car.speed * dt;
+    const x = car.x - Math.sin(car.heading) * car.speed * dt;
+    const z = car.z - Math.cos(car.heading) * car.speed * dt;
+    if (blockedMove(this,car,x,z,car.heading)) car.speed = 0;
+    else { car.x = x; car.z = z; }
     u.x = car.x; u.z = car.z; u.speed = car.speed;
     if (s !== 0 || car._rammedT > 0) u.y = car.y = this._freeY(u);
     if ((car._rammedT ?? 0) > 0) car._rammedT = Math.max(0, car._rammedT - dt);
@@ -1368,71 +1323,18 @@ export class Police {
     _lim.v = v; _lim.hard = hard;
   }
 
-  /**
-   * Which way out of this edge's far node. Greedy: the outgoing edge whose far
-   * end is nearest the aim point, with UTURN_PEN charged against turning back
-   * the way we came. No search, no memory — see the header for the failure mode
-   * this buys and the valve that covers it.
-   */
+  // Compare the arms at a similar distance. A short link back into the
+  // junction must not beat a longer street leading towards the suspect.
   _pickNext(e, tx, tz) {
-    const node = e.b;
-    const outs = node && node.out;
-    if (!outs || !outs.length) return null;
-    let best = null, bestScore = Infinity;
-    for (let i = 0; i < outs.length; i++) {
-      const c = outs[i];
-      if (!c.pts || c.pts.length < 2) continue;
-      let score = dist(c.b.x - tx, c.b.z - tz);
-      // reversing: the new edge's first direction against our last one
-      if (e.ldx * c.fdx + e.ldz * c.fdz < -0.5) score += UTURN_PEN;
-      if (score < bestScore) { bestScore = score; best = c; }
+    let best = null, score = Infinity;
+    for (const c of e.b?.out ?? []) {
+      if (!through(e,c)) continue;
+      const d = Math.min(35,c.len);
+      const q = poseOn(c,d,0);
+      const cost = dist(q.x-tx,q.z-tz) + (c.cul ? 45 : 0);
+      if (cost < score) { best = c; score = cost; }
     }
     return best;
-  }
-
-  // Pose from the polyline: centreline point, smoothed heading, right-hand lane
-  // offset, and the height of the ROAD rather than of the ground — a car put on
-  // raw terrain drives in the ditch beside the embankment the road is built on,
-  // and under the deck of every bridge.
-  _place(u, dt) {
-    const e = u.edge;
-    const pose = poseOn(e, u.s, u.seg);
-    u.seg = pose.seg;
-    const targetH = Math.atan2(-pose.dx, -pose.dz);
-    u.heading = angWrap(u.heading + angWrap(targetH - u.heading) * Math.min(1, TURN_RATE * dt));
-    let offTgt = Math.min(TRAFFIC.laneOffsetK * e.road.w, TRAFFIC.laneOffsetMax);
-    // Cars parked along this kerb (js/kerbparking.js): keep off their flanks,
-    // exactly as traffic.js does for its own cars. This file restated the lane
-    // offset before kerb parking existed, and the car drove through the row.
-    const tr = this.traffic;
-    if (tr?.kerbOf && e.road && tr.kerbOf(e.road) === -e.offSign)
-      offTgt = Math.max(0, Math.min(offTgt, e.road.w / 2 - tr.kerbIntrudes - 0.35 - (u.car?.wid ?? 1.81) / 2));
-    u.laneOff += (offTgt - u.laneOff) * Math.min(1, 3 * dt);
-    const hx = -Math.sin(u.heading), hz = -Math.cos(u.heading);
-    const rx = pose.x - hz * u.laneOff;            // right of heading = (−hz, hx)
-    const rz = pose.z + hx * u.laneOff;
-    // Coming back from free driving (or a shunt) the car is where the physics
-    // left it, not on the lane: carry the difference and let it decay, so it
-    // steers back over a second instead of popping sideways.
-    if (u.blendNew) { u.bx = u.x - rx; u.bz = u.z - rz; u.blendNew = false; }
-    // `|| 0`: a record built by hand (a test, an old pool) has no blend at all
-    if (!u.bx) u.bx = 0;
-    if (!u.bz) u.bz = 0;
-    if (u.bx !== 0 || u.bz !== 0) {
-      const k = Math.exp(-BLEND * dt);
-      u.bx *= k; u.bz *= k;
-      if (Math.abs(u.bx) + Math.abs(u.bz) < 0.02) { u.bx = 0; u.bz = 0; }
-    }
-    u.x = rx + u.bx;
-    u.z = rz + u.bz;
-    if (u.car && blockedMove(this, u.car, u.x, u.z, u.heading)) {
-      u.x = u.car.x; u.z = u.car.z; u.heading = u.car.heading;
-      u.speed = u.car.speed = 0;
-      return false;
-    }
-    u.y = this._roadY(u);
-    this._write(u, dt);
-    return true;
   }
 
   _roadY(u) {
@@ -1453,15 +1355,13 @@ export class Police {
   // if main.js happens to call it after us, and a police car one frame behind
   // its own position is exactly the kind of stutter nobody can source. Writing
   // both makes the order not matter, which is what traffic.js does too.
-  _write(u, dt) {
+  _write(u) {
     const car = u.car;
     car.x = u.x; car.z = u.z; car.y = u.y;
-    // Front wheels point where the car is turning. Traffic never sets this, so
-    // its cars slide round corners on straight wheels; ours costs one line.
-    const dh = angWrap(u.heading - car.heading);
-    car.steer = Math.max(-0.6, Math.min(0.6, dh / Math.max(dt, 1e-3) * 0.35));
+    car.steer = u.steer;
     car.heading = u.heading;
     car.speed = u.speed;
+    car.yaw = u.yaw; car._lat = u._lat;
     const m = car.mesh;
     if (m) {
       m.position.set(u.x, u.y, u.z);
@@ -1469,19 +1369,18 @@ export class Police {
     }
   }
 
-  // A shunt: let it slide on the heading the impulse gave it, scrubbing
-  // friction, then find our own edge again. The recovery searches only the edge
-  // we were already on — a collision rarely moves a car more than a lane, and
-  // hunting the whole graph for a better rail is how a rammed car ends up
-  // driving down the pavement.
+  // Slide on the heading left by the impact. Recovery can change the
+  // route, never the pose, and needs a lane facing the new direction.
   _ram(u, dt) {
     const car = u.car;
     car._rammedT -= dt;
     const s = car.speed;
     car.speed = s > 0 ? Math.max(0, s - RAM_FRICTION * dt)
       : Math.min(0, s + RAM_FRICTION * dt);
-    car.x += -Math.sin(car.heading) * car.speed * dt;
-    car.z += -Math.cos(car.heading) * car.speed * dt;
+    const x = car.x - Math.sin(car.heading) * car.speed * dt;
+    const z = car.z - Math.cos(car.heading) * car.speed * dt;
+    if (blockedMove(this,car,x,z,car.heading)) car.speed = 0;
+    else { car.x = x; car.z = z; }
     u.x = car.x; u.z = car.z; u.heading = car.heading; u.speed = car.speed;
     // y is left exactly where it was: for the 2.5 s of a shunt the car has no
     // arc length worth trusting, and re-reading the road grade off a bogus one
@@ -1490,16 +1389,9 @@ export class Police {
     if (m) { m.position.set(car.x, car.y, car.z); m.rotation.y = car.heading; }
     if (car._rammedT > 0) return;
 
-    const e = u.edge, pts = e.pts;
-    let bd = 1e9, bs = u.s, bseg = 0;
-    for (let i = 0; i < pts.length - 1; i++) {
-      const d = distPointToSegment(car.x, car.z, pts[i][0], pts[i][1],
-        pts[i + 1][0], pts[i + 1][1], _snap);
-      if (d < bd) { bd = d; bseg = i; bs = e.cum[i] + _snap.t * (e.cum[i + 1] - e.cum[i]); }
-    }
-    u.s = bs; u.seg = bseg;
-    u.speed = Math.max(0, car.speed);
-    u.x = car.x; u.z = car.z; u.blendNew = true;    // steer back, do not snap
+    u.steer = car.steer ?? 0;
+    u.kappa = Math.tan(u.steer) / (u.len * .6);
+    if (!rejoin(this,u)) enterFree(u,this.P,this._t,this.tier);
   }
 
   // --------------------------------------------------------------- admin ----

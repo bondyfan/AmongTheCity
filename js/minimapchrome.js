@@ -63,10 +63,11 @@ function rimChevron(g, T, x, y, rr, s, fill, stroke) {
 }
 
 /** AI traffic: small pale dots, gated to the disc. */
-export function drawCars(g, T, R, cars, px, pz, size) {
+export function drawCars(g, T, R, cars, px, pz, size, patrols) {
   g.fillStyle = 'rgba(214, 220, 230, 0.9)';
   const lim = (R - size) * (R - size), h = size / 2;
   for (const c of cars) {
+    if (c.pursuit || patrols?.has(c)) continue;
     toDisc(T, c.x - px, c.z - pz, _o);
     if (_o.x * _o.x + _o.y * _o.y > lim) continue;
     g.fillRect(T.cx + _o.x - h, T.cy + _o.y - h, size, size);

@@ -2,5 +2,6 @@
 // Start just clear of the inner wall and stop on the apron before the crossing.
 export const HOSPITAL_EXIT = {
   door: { x: 2366.75, z: 290.7 },
-  outside: { x: 2365.85, z: 286 },
+  // 5.60 m from the doors, beyond the 4.84 m roof and short of the lane.
+  outside: { x: 2365.697, z: 285.201 },
 };

@@ -150,9 +150,19 @@ export function makeRoom(sys,p,near,dt) {
     for (const w of group) if (behind(w.x,w.z,w.y)) { p.reverse=0; return; }
   for (let i=0;i<sys._obst.length;i+=4)
     if (behind(sys._obst[i],sys._obst[i+1],sys._obst[i+3])) { p.reverse=0; return; }
-  const d=Math.min(p.reverse,dt*Math.min(1.1,Math.sqrt(4*p.reverse),Math.abs(b.speed)+dt*2));
+  // Brake the last forward creep before engaging reverse. Reserve enough
+  // distance to stop again in discrete steps at the same acceleration.
+  if (b.speed>0) {
+    b.speed=Math.max(0,b.speed-2*dt);
+    return true;
+  }
+  // n braking steps at 2 m/s² cover n*dt*v - n*(n-1)*dt².
+  const n=Math.max(1,Math.ceil(Math.sqrt(.25+p.reverse/(dt*dt))-.5));
+  const safe=p.reverse/(n*dt)+(n-1)*dt;
+  const d=Math.min(p.reverse,dt*Math.min(1.1,safe,-b.speed+dt*2));
   b.x=p.sx-fx*d; b.z=p.sz-fz*d; b.heading=p.sh;
   b.speed=-d/dt; b.steer=b.kappa=b._lat=b.yaw=0;
   p.reverse-=d;
+  if (p.reverse<1e-6) p.reverse=0;
   return true;
 }

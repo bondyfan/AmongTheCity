@@ -1,40 +1,34 @@
-// ---- dogs.js: the dogs people walk, and the leads they walk them on ------------
-// Whoever js/pedprops.js gave a dog has one at their side: it trots at heel,
-// pulls ahead until the lead is tight, stops to sniff and has to be waited for,
-// and sits down when its owner stops at a kerb (js/dogwalk.js). The owner's
-// arm is held for it (js/gait.js 'leash') and the lead runs from that wrist to
-// the collar, sagging when slack and straight when the dog pulls.
-//
-// TWO DRAW CALLS FOR ALL OF THEM: the dogs are rows of one InstancedMesh whose
-// legs, head and tail move in the vertex shader (js/dogmodel.js), and every
-// lead is a strip in one small dynamic mesh. Past FAR metres neither is drawn
-// nor stepped: at that distance a spaniel is two pixels.
-//
-// A dog belongs to its owner's body: it arrives and leaves with it, behind the
-// crowd's own rule that nobody appears or disappears where the player can see.
-
+// Bodies on a lead follow the walking population. An incident or a death
+// detaches the dog from its owner's schedule and from garden streaming.
 import * as THREE from 'three';
 import { PROP, DOG_BREEDS } from './pedprops.js';
 import { PLAYER_SCALE } from './config.js';
-import { makeDogMesh, dogClock, DOG_MAX, COLLAR } from './dogmodel.js';
+import { createDogVisuals } from './dog-visuals.js';
 import { makeDog, stepDog } from './dogwalk.js';
+import { defend, stepLoose, collapse, stepSignals, yardDog, patrol } from './dog-behavior.js';
+import { dogRay, dogCover } from './dog-shot.js';
+import { dogSounds } from './dog-sound.js';
 
-const FAR = 135;             // m from the player past which a dog is not drawn
-const SEG = 6;               // pieces a lead is drawn in
-const LEAD_W = 0.011;        // half its width, m
+const FAR = 135;
+const DOG_MAX = 80;
+const SEG = 6;
+const LEAD_W = .011;
 const LEAD_TINTS = [0x2b211a, 0x2b211a, 0x8a1f1c, 0x15171a, 0x23466e];
-
-const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(0, 0, 0, 'YXZ');
-const _p = new THREE.Vector3(), _s = new THREE.Vector3(), _c = new THREE.Color(), _h = new THREE.Vector3();
+const _c = new THREE.Color(), _h = new THREE.Vector3();
 const _o = { x: 0, z: 0, h: 0, speed: 0, side: 1, hx: 0, hz: 0, mode: 'walk' };
+const near = (a,b) => (a.x-b.x)**2 + (a.z-b.z)**2 <= FAR*FAR;
 
 export class Dogs {
-  /** @param env { groundY(x, z) } what a dog stands on (the pavement its owner walks) */
   constructor(scene, env = {}) {
-    this.scene = scene; this.env = env;
-    const { mesh, anim } = makeDogMesh(DOG_MAX);
-    this.mesh = mesh; this.anim = anim;
-    scene.add(mesh);
+    this.scene = scene;
+    this.env = {groundY:()=>0,hourOf:()=>12,sound:dogSounds(),...env};
+    this.visuals = createDogVisuals(scene,DOG_MAX);
+    this.mesh = this.visuals.mesh;
+    this.now = 0;
+    this.visible = [];
+    this.loose = new Map();
+    this.yards = new Map();
+    this.fallen = new Map();
     // the leads: each a flat strip seen from the side and another seen from
     // above, so it has some width from wherever it is looked at
     const nv = DOG_MAX * (SEG + 1) * 4, idx = [];
@@ -82,60 +76,163 @@ export class Dogs {
     for (let i = base * 3, e = (base + (SEG + 1) * 4) * 3; i < e; i += 3) { C[i] = _c.r; C[i + 1] = _c.g; C[i + 2] = _c.b; }
   }
 
-  /** Once a frame, after the crowd has moved. `peds` is js/pedestrians.js peds; focus the player. */
-  update(dt, peds, focus) {
-    this.mesh.visible = this.leads.visible = this.enabled;
-    if (!this.enabled) return;
-    dogClock.value += dt;
-    let n = 0, leads = 0;
-    const A = this.anim.array, k = PLAYER_SCALE;
+  _walkersDog(p) {
+    if (p.dog) return p.dog;
+    const d = makeDog(p.pid ^ 0x51d, DOG_BREEDS[p.breed] ?? DOG_BREEDS[2],
+      {x:p.x,z:p.z,h:p.heading,side:p.leadSide ?? 1});
+    d.id = p.pid; // numeric, garden IDs are region-qualified strings
+    d.tint = p.propTint;
+    d.lead = LEAD_TINTS[(p.pid >>> 5) % LEAD_TINTS.length];
+    return p.dog = d;
+  }
+
+  ownerHit(p, by = p.by) {
+    if (!this.enabled || p.prop!==PROP.DOG || this.fallen.has(p.pid) || (p.dead && p.dogSawDeath)) return;
+    p.dogSawDeath = !!p.dead;
+    // Unattributed/network injuries never implicate the local player.
+    const target = by==='bullet' || by==='fist' || (by && by===this.env.playerCar?.())
+      ? this.env.player : by && typeof by==='object' ? by : null;
+    if (!target) return;
+    const d = this.loose.get(p.pid) ?? this._walkersDog(p);
+    this._ground(d);
+    defend(d,target,this.now,this.env.choose);
+    if (d.loose) this.loose.set(d.id,d);
+  }
+
+  trace(o,dir,max) {
+    let object;
+    for (const d of this.visible) {
+      const t = dogRay(d,o,dir,max,this.now);
+      if (t<max) { object = d; max = t; }
+    }
+    if (!object) return;
+    const cover = dogCover(this.env.world,o,dir,max);
+    return cover == null ? {object,distance:max} : {cover:true,distance:cover};
+  }
+
+  hit(d) {
+    if (!this.visible.includes(d) || !collapse(d,this.env.sound)) return false;
+    this.loose.delete(d.id);
+    this.yards.delete(d.id);
+    this.fallen.set(d.id,d);
+    return true;
+  }
+
+  _draw(d) {
+    if (this.visible.length >= DOG_MAX) return;
+    this.visible.push(d);
+    return this.visuals.draw(d,this._ground(d),d.tint);
+  }
+
+  _people(dt, peds, focus) {
+    let leads = 0;
     for (const p of peds) {
-      if (p.prop !== PROP.DOG || n >= DOG_MAX) continue;
-      const fx = p.x - focus.x, fz = p.z - focus.z;
-      if (fx * fx + fz * fz > FAR * FAR) { p.dog = null; continue; }
-      // ---- the owner, as the dog sees them ----
-      const down = p.state !== 'walk' && p.state !== 'board';
+      if (p.prop !== PROP.DOG) continue;
+      const body = this.fallen.get(p.pid);
+      if (body) { p.dog = body; continue; }
+      const loose = this.loose.get(p.pid);
+      if (loose) {
+        loose.owner = p;
+        p.dog = loose;
+        continue;
+      }
+      if (!near(p,focus)) { p.dog = null; continue; }
+      const d = this._walkersDog(p);
+      const down = p.state!=='walk' && p.state!=='board';
       _o.x = p.x; _o.z = p.z; _o.h = p.heading; _o.speed = down ? 0 : p.speed;
       _o.mode = down ? 'down' : 'walk';
       _o.side = p.leadSide ?? 1;
-      let hy = 0;
-      if (p.hand) { p.hand.getWorldPosition(_h); _o.hx = _h.x; _o.hz = _h.z; hy = _h.y - 0.07 * k; }
-      else { _o.hx = p.x; _o.hz = p.z; hy = p.mesh.position.y + 0.8; }
-      let d = p.dog;
-      if (!d) {
-        d = p.dog = makeDog(p.pid ^ 0x51d, DOG_BREEDS[p.breed] ?? DOG_BREEDS[2], _o);
-        d.gx = 1e9; d.gz = 1e9; d.gy = 0;
-        d.lead = LEAD_TINTS[(p.pid >>> 5) % LEAD_TINTS.length];
+      let hy;
+      if (p.hand) {
+        p.hand.getWorldPosition(_h);
+        _o.hx = _h.x; _o.hz = _h.z; hy = _h.y-.07*PLAYER_SCALE;
+      } else {
+        _o.hx = p.x; _o.hz = p.z; hy = (p.mesh?.position.y ?? 0)+.8;
       }
-      stepDog(d, _o, dt);
-      // ---- the row ----
-      const b = d.breed, s = b.size * k, sy = s * (0.5 + 0.5 * b.leg), sz = s * b.long, gy = this._ground(d);
-      _e.set(0.42 * d.sit, d.h, 0);
-      _m.compose(_p.set(d.x, gy - 0.10 * sy * d.sit, d.z), _q.setFromEuler(_e), _s.set(s * 1.04, sy, sz));
-      this.mesh.setMatrixAt(n, _m);
-      this.mesh.setColorAt(n, _c.setHex(p.propTint));
-      const o = n * 4;
-      A[o] = d.phase; A[o + 1] = d.reach * (1 - d.sit); A[o + 2] = d.head; A[o + 3] = d.wag;
-      // ---- the lead, while somebody is holding it ----
-      if (!down && p.state !== 'board') {
-        const cf = 0 - COLLAR.z * sz, cx = d.x - Math.sin(d.h) * cf, cz = d.z - Math.cos(d.h) * cf;
-        const cy = gy + COLLAR.y * sy + 0.1 * sy * d.sit;
-        const span = Math.hypot(cx - _o.hx, cz - _o.hz, cy - hy);
-        this._lead(leads++, _o.hx, hy, _o.hz, cx, cy, cz, Math.min(0.13, Math.max(0.015, (b.lead * 1.05 - span) * 0.3)) * (1 - 0.8 * d.taut), d.lead);
+      stepSignals(d,dt);
+      stepDog(d,_o,dt);
+      const collar = this._draw(d);
+      if (collar && !down && p.state!=='board') {
+        const {x,y,z} = collar;
+        const span = Math.hypot(x-_o.hx,z-_o.hz,y-hy);
+        const slack = Math.min(.13,Math.max(.015,(d.breed.lead*1.05-span)*.3))*(1-.8*d.taut);
+        this._lead(leads++,_o.hx,hy,_o.hz,x,y,z,slack,d.lead);
       }
-      n++;
     }
-    this.count = n;
-    this.mesh.count = n;
-    if (n) { this.mesh.instanceMatrix.needsUpdate = true; this.mesh.instanceColor.needsUpdate = true; this.anim.needsUpdate = true; }
-    this.leads.geometry.setDrawRange(0, leads * SEG * 12);
+    return leads;
+  }
+
+  _detached(dt, focus) {
+    for (const [id,d] of this.loose) {
+      const owner = d.owner;
+      d.owner = null;
+      stepSignals(d,dt);
+      stepLoose(d,owner,dt,this.now,this.env);
+      if (near(d,focus)) this._draw(d);
+      else if (!d.incident && (!owner || !near(owner,focus))) {
+        if (owner) owner.dog = null;
+        d.loose = false;
+      }
+      if (!d.loose) this.loose.delete(id);
+    }
+    for (const d of this.fallen.values()) {
+      if (d.fall<1) stepSignals(d,dt);
+      if (near(d,focus)) this._draw(d);
+    }
+  }
+
+  _gardens(dt, peds, focus) {
+    const {player,forEachDogYard} = this.env;
+    const walker = player && !player.gone && !this.env.playerCar?.() ? player : null;
+    forEachDogYard?.(focus,FAR,yard=>{
+      if (this.fallen.has(yard.id)) return;
+      let d = this.yards.get(yard.id);
+      if (!d) this.yards.set(yard.id,d = yardDog(yard));
+      if (d.route!==yard.points) {
+        const same = d.route.length===yard.points.length &&
+          d.route.every((p,i)=>p.x===yard.points[i].x && p.z===yard.points[i].z);
+        if (!same) {
+          const next = yardDog(yard);
+          d.x = next.x; d.z = next.z; d.h = next.h;
+          d.index = next.index; d.dir = next.dir;
+          d.gx = NaN;
+        }
+        d.route = yard.points;
+      }
+      d.lastSeen = this.now;
+      if (d.gy == null) this._ground(d);
+      stepSignals(d,dt);
+      patrol(d,dt,this.now,this.env,peds,walker);
+      this._draw(d);
+    });
+    for (const [id,d] of this.yards) {
+      if (this.now-d.lastSeen > 80) this.yards.delete(id);
+    }
+  }
+
+  update(dt,peds,focus) {
+    this.now += dt;
+    this.visible.length = 0;
+    this.visuals.begin(dt);
+    let leads = 0;
+    if (this.enabled) {
+      leads = this._people(dt,peds,focus);
+      this._detached(dt,focus);
+      this._gardens(dt,peds,focus);
+    }
+    this.visuals.end();
+    this.count = this.visible.length;
+    this.leads.visible = leads>0;
+    this.leads.geometry.setDrawRange(0,leads*SEG*12);
     if (leads) { this.lpos.needsUpdate = true; this.lcol.needsUpdate = true; }
   }
 
   dispose() {
-    this.scene.remove(this.mesh, this.leads);
-    this.mesh.geometry.dispose();
+    this.visuals.dispose();
+    this.scene.remove(this.leads);
     this.leads.geometry.dispose();
     this.leads.material.dispose();
+    this.visible.length = 0;
+    this.loose.clear(); this.yards.clear(); this.fallen.clear();
   }
 }

@@ -181,27 +181,9 @@ import { CENTRE_BASE, centreDepartures, centreEntry } from './traffic-centres.js
 //   · a ghost has no shared identity, so slotKey() returns null for it and a
 //     steal of one is not broadcast (there is nothing for the peer to claim:
 //     on his machine that slot already belongs to the next generation).
-//   · ghosts are bounded three ways — they only exist while visible, they
-//     drive away by themselves, and GHOST_MAX caps the whole business.
-//
-// ---- when the deferral cannot be honoured (the lesser evil) ---------------
-// A ghost boxed in by the player's own car — parked across its bonnet, being
-// stared at — would be held forever. After GHOST_MAX seconds we take the mesh
-// anyway. That is a visible pop, and it is the smaller evil: an immortal ghost
-// is an ever-growing local fleet, i.e. a frame-rate leak with no upper bound,
-// and it is also a car the peer cannot see, standing in the middle of a road.
-// Historical measurement over the region graph at the dense developer preset
-// (settings.traffic = 240, _densK ≈ 2.7, ~120 cars). Today's normal preset
-// is 120 in worldsettings.js. In that dense run, 30 minutes standing still
-// surrendered 1.5 meshes a minute, of which 0.03/min were in the forward
-// cone within 300 m and 0.00/min
-// within 150 m. That is with GHOST_MAX at its present value; at the 40 s it
-// used to be, the same run gave 4.1/min, 0.63/min and 0.07/min — a car
-// vanishing in front of you about once every 95 s, which is exactly the
-// artefact this file exists to remove, so the constant was tripled. A ghost
-// that can move leaves a 116° cone in a few seconds by itself, so the ones
-// that reach the deadline are the ones already blocked; the deadline is paid
-// for in live ghosts (5.2 → 9.4 on average, peak 12 → 18) and they are cheap.
+//   · Offscreen bodies expire as soon as the look-back window closes.
+//     A waiting or passing car can outlast that window up to GHOST_MAX.
+//     A timer never tears a visible car out of the street.
 // Likewise, hideR is CLAMPED to HIDE_R_MAX. From a helicopter the fog wall is
 // past 3 km and honouring it would mean thousands of meshes; above the clamp
 // we accept the ring pop, at which distance and altitude a car is a couple of
@@ -617,7 +599,7 @@ const NOTICE_R = 240;
 const ATTACH_R_MAX = Math.max(TRAFFIC.spawnR, HIDE_R_MAX + RING_W);
 // the slot a ghost's key was made from (_toGhost appends '#g' + generation)
 const ghostBase = (key) => { const i = String(key).indexOf('#g'); return i < 0 ? key : key.slice(0, i); };
-const GHOST_MAX = 120;                 // s a locally-retired car may linger in view
+const GHOST_MAX = 120;                 // s before offscreen waits and passes can expire
 const LOOK_BACK = 6;                   // s a car stays protected after leaving the cone —
                                        // long enough to survive a head turn and a glance back
 const GHOST_LEG = 320;                 // m of extra route granted to a ghost that
@@ -1496,6 +1478,7 @@ export class Traffic {
     this._pvx = this._pvz = this._laneT = this._streetSweep = undefined;
     this._scanT = this._cullT = this._t = 0;
     this._wt = this._simT = this.now();
+    this._soloPhase = undefined;
     this._hornPool = HONK_POOL;
     this._hasFocus = false;
     this._race = true;
@@ -1612,7 +1595,11 @@ export class Traffic {
     // Keep an impacted driver around while they regain their lane, even
     // when the impact took place behind the camera.
     if (p.recoverUntil > this._t) return true;
-    if (this._visible(p.sx, p.sz)) { p._seenT = this._t ?? 0; return true; }
+    const c=p.car, v=this._view;
+    // At a shot the player can leave the scope or switch cameras before
+    // the next sweep. Keep nearby damage and wrecks through that change.
+    if (this._visible(p.sx, p.sz) || (c && v && (p.wreck || c.damage || c.driver) &&
+        (c.x-v.x)**2+(c.z-v.z)**2 < 80**2)) { p._seenT = this._t ?? 0; return true; }
     return (this._t ?? 0) - (p._seenT ?? -1e9) < LOOK_BACK;
   }
 
@@ -1862,8 +1849,13 @@ export class Traffic {
     for (const _ of this.releaseSteps({ roads: [...ways] }));
     this._recutting = false;
     const over = (p) => { for (const st of p.route) if (ways.has(st.e.road)) return true; return false; };
-    for (const p of this._pool.values()) if (!p.fixed && !p.stolen && p.route && over(p)) this._reap(p);
-    for (const p of this._ghosts) if (p.route && over(p)) { this._detach(p); this._ghosts.delete(p); }
+    // A changed arm can be far ahead of a visible driver. The new graph
+    // owns the schedule, while the car finishes the old polyline locally.
+    for (const p of this._pool.values()) if (!p.fixed && !p.stolen && p.route && over(p)) this._retire(p);
+    for (const p of this._ghosts) if (p.route && over(p) && !this._heldVisible(p) && !this.street?.tracks(p)) {
+      this._detach(p);
+      this._ghosts.delete(p);
+    }
   }
 
   // The way an edge with a vertex at this snapped point belongs to, or null.
@@ -3510,7 +3502,7 @@ export class Traffic {
         // detaching is not destroying — the schedule keeps running and the car
         // can come back — but it is still a mesh vanishing, so it waits for
         // the same privacy the reaper does.
-        if (dx * dx + dz * dz > outR2 && !this._visible(p.sx, p.sz)) this._detach(p);
+        if (dx * dx + dz * dz > outR2 && !this._heldVisible(p)) this._detach(p);
         continue;
       }
       // detached: the schedule still runs, cheaply, so we know when it arrives
@@ -3618,7 +3610,7 @@ export class Traffic {
   // Ghost bookkeeping, on the same 4 Hz timer as the pool sweep. A ghost dies
   // the moment it is unobserved, which is nearly always within a few seconds:
   // it is still driving, and a 116° cone is a small share of the directions a
-  // moving car can take. GHOST_MAX is the surrender clause.
+  // moving car can take. Even an expired pass must leave the view first.
   _ghostSweep(dt) {
     for (const p of this._ghosts) {
       if (!p.car) { this._ghosts.delete(p); continue; }   // stolen, or hard-capped away
@@ -3626,7 +3618,7 @@ export class Traffic {
       // camera cannot see it. Never tear it down and reconstruct it at 4 Hz.
       if (this.street?.tracks(p)) continue;
       p.ghostT += dt;
-      if (p.ghostT > GHOST_MAX || (!p.pass && !p.footWait && !this._heldVisible(p))) {
+      if ((p.ghostT > GHOST_MAX || (!p.pass && !p.footWait)) && !this._heldVisible(p)) {
         this._detach(p);
         this._ghosts.delete(p);
       }
@@ -3804,6 +3796,10 @@ export class Traffic {
 
   _detach(p) {
     if (!p.car) return;
+    if (p.ghost) {
+      const base = ghostBase(p.key);
+      if (this._standIn.get(base) === p) this._standIn.delete(base);
+    }
     this.cars.delete(p.car);
     this.patrols.delete(p.car);
     this._sirens.delete(p.car);
@@ -3849,6 +3845,7 @@ export class Traffic {
     if (viewer !== undefined) this.setViewer(viewer);
     this._t = (this._t ?? 0) + dt;      // monotonic seconds, for _heldVisible
     if (!this.edges.length || !playerPos) return;
+    const previous = this._wt || this._simT;
     const wt = this._wt = this.now();
     if (this._junctions.length) { this._cullSignals(dt, playerPos.x, playerPos.z); this._tickSignals(wt); }
     if (this._sirens.size) this._tickSirens(wt);
@@ -3988,13 +3985,29 @@ export class Traffic {
     let n = Math.round((grid - this._simT) / SIM_DT);
     if (!(n >= 0)) { this._simT = grid; n = 0; }             // clock stepped back
     this._clockJump = n * SIM_DT > 10;
+    // In solo play main can clamp a long frame to 50 ms. Replaying 300 ms
+    // of traffic against 50 ms of player motion made cars leap forward.
+    // Keep timetables on world time, integrate bodies on the same budget as
+    // the player and retain the fraction for interpolation. Rooms and races
+    // still step on their authoritative grid.
+    // Keep the normal grid for initial population and uninterrupted play.
+    // At the first hitch carry over the interpolation already on screen.
+    const hitch = previous && wt - previous > dt + .005;
+    if (this._view && !synced && !this.watchers?.length && (hitch || this._soloPhase != null)) {
+      const fraction = this._soloPhase ?? Math.max(0,Math.min(SIM_DT,previous-this._simT));
+      const elapsed = fraction + dt;
+      n = Math.floor((elapsed + 1e-9) / SIM_DT);
+      this._soloPhase = Math.max(0,elapsed - n * SIM_DT);
+      this._simT = grid - n * SIM_DT;
+      if (Math.abs(wt-grid-this._soloPhase) < .001) this._soloPhase = undefined;
+    } else this._soloPhase = undefined;
     if (n > SIM_MAX_STEPS) { this._simT = grid - SIM_MAX_STEPS * SIM_DT; n = SIM_MAX_STEPS; }
     for (let i = 0; i < n; i++) {
       this._simT += SIM_DT;
       this._step(SIM_DT, this._simT);
     }
     // ---- render: interpolate between the last two steps ----
-    this.present(wt);
+    this.present(this._soloPhase == null ? wt : this._simT + this._soloPhase);
     // The player's velocity before driveStep applies any collisions.
     if (playerCar) {
       const h = playerCar.heading, s = playerCar.speed ?? 0, l = playerCar._lat ?? 0;
@@ -4054,6 +4067,9 @@ export class Traffic {
   // phantom copy of the car you just took.
   steal(car) {
     const p = car.ai;
+    // Damage, public repairs and a later driver exit all refer to this trip,
+    // even when a pursuit or a local player has taken over the body.
+    if (p?.trip) car.cid ??= 't:'+p.trip;
     this.cars.delete(car);
     // …including out of `patrols`, which promises to list the patrols TRAFFIC
     // drives. `car.police` and the bar stay on the car — whoever took it is
@@ -4266,6 +4282,7 @@ export class Traffic {
   // and goes the way every ghost goes: once nobody is looking at it.
   _wreck(p) {
     p.wreck = 1;
+    p.recoverUntil = (this._t ?? 0) + 12;
     if (!p.ghost) { this._standIn.set(p.key, p); this._toGhost(p); }
   }
 
@@ -4300,22 +4317,21 @@ export class Traffic {
     // leg and leave routeEnd stale.
     this._routeEnsure(p, Number.MAX_SAFE_INTEGER);
     if (p.routeEnd <= was + 0.5) {
-      // A dead end. The ghost used to coast to a stop there and stand until
-      // GHOST_MAX collected it, two minutes later, with everything that
-      // followed it in queued behind. It turns round and drives back out
-      // instead (the shared schedule still never does: a trip that ends in a
-      // cul-de-sac is over, and this car is nobody's but this screen's).
+      // Only a broad turning area fits the outer front corner. The twin
+      // alone says nothing about space at the end of a narrow street.
       const last = p.route[p.route.length - 1];
       const tw = last.e.twin;
-      if (tw && last.base + last.e.len <= was + 0.5) {
+      const len=p.car?.len ?? 4.6, wid=p.car?.wid ?? 1.8;
+      const radius=len*AI.WHEELBASE/Math.tan(AI.LOCK);
+      const diameter=2*Math.hypot(radius+wid/2,len/2);
+      if (tw && last.e.road.w>=diameter && last.base + last.e.len <= was + 0.5) {
         last.turnOut = Math.PI;
         p.route.push({ e: tw, base: last.base + last.e.len, turnIn: Math.PI, turnOut: 0 });
         this._routeEnsure(p, Number.MAX_SAFE_INTEGER);
       }
     }
     if (p.routeEnd > was + 0.5) { p.ndone = 0; p.nwait = 0; }
-    // (a one-way trap has no way back: routeEnd stays put, the ghost stands
-    // there, and GHOST_MAX collects it)
+    p.endStop = p.routeEnd <= was + 0.5;
   }
 
   // Place the rendered car at route arc `arc`: find the step it falls in and
@@ -4486,7 +4502,7 @@ export class Traffic {
         if (last.base + last.e.len < p.routeEnd - 0.5) this._routeEnsure(p, p.ri + 3);
       }
       if (p.sR > p.routeEnd - 60) this._ghostExtend(p);
-      Snom = p.routeEnd;
+      Snom = p.endStop ? p.routeEnd - (car.len ?? 4.6)/2 - .5 : p.routeEnd;
     } else {
       this._nomTo(p, T);
       Snom = this._nomArc(p, T);

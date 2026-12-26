@@ -17,47 +17,72 @@ export function ready(city, x, z, radius) {
   return true;
 }
 
-export function vicinity(city, x, z, radius = 20) {
+export function vicinity(city, x, z, radius = 20, waterLines) {
   const local = {};
   for (const layer of layers) local[layer] = new Set();
   for (let i=Math.floor((x-radius)/CHUNK);i<=Math.floor((x+radius)/CHUNK);i++)
     for (let j=Math.floor((z-radius)/CHUNK);j<=Math.floor((z+radius)/CHUNK);j++) {
       const cell = city.chunkIndex?.get(i+','+j);
+      if (waterLines && city.waterways?.length) {
+        for (const w of waterLines(city,i+','+j) ?? []) local.waterways.add(w);
+      }
+      for (const w of cell?.brooks ?? []) local.waterways.add(w);
       if (cell) for (const layer of layers) for (const f of cell[layer] ?? []) local[layer].add(f);
       if (cell?.pools) for (const pool of cell.pools) if (pool.outdoor) local.water.add(pool);
     }
   return local;
 }
 
-export function alongRoad(r, x, z) {
-  const hit = {};
-  let best = Infinity, run = 0, info;
-  for (let i=1;i<r.p.length;i++) {
-    const [a,b]=r.p[i-1], [c,d]=r.p[i], L=Math.hypot(c-a,d-b);
-    if (!L) continue;
-    const dist = distPointToSegment(x,z,a,b,c,d,hit);
-    if (dist<best) {
-      best = dist;
-      const side = (x-a)*(d-b)-(z-b)*(c-a)>0 ? 1 : -1;
-      const s = run+hit.t*L;
-      const bay = bayAt(r,s,side), verge = vergeAt(r,s,side>0?1:0);
-      const half = (r.w ?? (r.d?6:2))*.5+bay;
-      const width = r.d && !inZone(r,s) ? verge.w : 0;
-      const walk = !r.d ? /^(footway|pedestrian|path)$/.test(r.t) : width>.6 && verge.t===1;
-      info = {gap:dist-half-width, ux:(c-a)/L, uz:(d-b)/L, x:hit.x, z:hit.z, dist, walk:walk && !bay && !r.br && !r.tun && !r._runway};
+// The same immutable map line is queried hundreds of times along a
+// boundary. Cache chainage only, never the current verge or parking bays.
+const stations=new WeakMap(), boxes=new WeakMap();
+export function alongRoad(r,x,z) {
+  const pts=r.p;
+  let edges=stations.get(pts);
+  if (!edges) {
+    edges=[];
+    let s=0;
+    for (let i=1;i<pts.length;i++) {
+      const [a,b]=pts[i-1], dx=pts[i][0]-a, dz=pts[i][1]-b, L=Math.hypot(dx,dz);
+      if (L) edges.push({a,b,ux:dx/L,uz:dz/L,L,s});
+      s+=L;
     }
-    run += L;
+    stations.set(pts,edges);
   }
-  return info;
+  let best=Infinity, edge, run;
+  for (const e of edges) {
+    const u=x-e.a,v=z-e.b,t=Math.max(0,Math.min(e.L,u*e.ux+v*e.uz));
+    const d=(u-t*e.ux)**2+(v-t*e.uz)**2;
+    if (d<best) { best=d; edge=e; run=t; }
+  }
+  if (!edge) return;
+  const {a,b,ux,uz}=edge, s=edge.s+run, dist=Math.sqrt(best);
+  const side=(x-a)*uz-(z-b)*ux>0 ? 1 : -1;
+  const bay=bayAt(r,s,side), verge=vergeAt(r,s,side>0?1:0);
+  const half=(r.w??(r.d?6:2))*.5+bay;
+  const width=r.d && !inZone(r,s) ? verge.w : 0;
+  const walk=!r.d ? /^(footway|pedestrian|path)$/.test(r.t) : width>.6 && verge.t===1;
+  return {gap:dist-half-width,ux,uz,x:a+ux*run,z:b+uz*run,dist,
+    walk:walk && !bay && !r.br && !r.tun && !r._runway};
 }
 
 export function near(f,x,z,radius) {
   const pts=f.o ?? f.p ?? f;
   if (Number.isFinite(f.x) && Number.isFinite(f.z)) return Math.hypot(f.x-x,f.z-z)<radius;
-  if (f.o && pointInPolygon(x,z,pts)) return true;
   if (typeof pts[0]==='number') return Math.hypot(pts[0]-x,pts[1]-z)<radius;
   if (!pts.length) return false;
   if (pts.length===1) return Math.hypot(pts[0][0]-x,pts[0][1]-z)<radius;
+  let box=boxes.get(pts);
+  if (!box) {
+    let l=Infinity,r=-Infinity,b=Infinity,t=-Infinity;
+    for (const p of pts) {
+      l=Math.min(l,p[0]); r=Math.max(r,p[0]);
+      b=Math.min(b,p[1]); t=Math.max(t,p[1]);
+    }
+    boxes.set(pts,box={l,r,b,t});
+  }
+  if (x<box.l-radius || x>box.r+radius || z<box.b-radius || z>box.t+radius) return false;
+  if (f.o && pointInPolygon(x,z,pts)) return true;
   for (let i=f.o?0:1;i<pts.length;i++) {
     const [a,b]=pts.at(i-1),[c,d]=pts[i];
     if (distPointToSegment(x,z,a,b,c,d)<radius) return true;

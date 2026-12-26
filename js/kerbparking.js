@@ -33,7 +33,8 @@ import { localCars } from './mahe/fleet.js';
 // js/chunkspec.js copies features to the mesh workers and refuses anything
 // with a live object on it.
 
-import { pickCarColor } from './vehicles.js';
+import { kindOf, pickCarColor } from './vehicles.js';
+import { parkingLevel, settleParking, untouchedStall } from './parking-level.js';
 import { forgetParts, rememberParts, recallParts } from './shot-car.js';
 import { laneSide } from './regions.js';
 const SIDE = laneSide();   // +1 keep right, -1 keep left (Mahé)
@@ -149,7 +150,7 @@ function rowStalls(city, r, row, rows, near, out) {
       const fwd = e2 < 0 || !!r.ow;
       const h = fwd ? Math.atan2(-dx, -dz) : Math.atan2(dx, dz);
       const kerbRight = (fwd ? e2 < 0 : true) === (SIDE > 0);
-      out.push({ x, z, h: h + (rnd(x, z, 'kh') - 0.5) * 0.05, roll: kerbRight ? ROLL : -ROLL, s, car: null, burned: false });
+      out.push({ x, z, h: h + (rnd(x, z, 'kh') - 0.5) * 0.05, lift: KERB_H / 2, roll: kerbRight ? ROLL : -ROLL, s, car: null, burned: false });
       continue;
     }
     const x = kx + px * P.c, z = kz + pz * P.c;
@@ -316,6 +317,13 @@ export class KerbParking {
     // the player has BOUGHT leaves the books the same way (it is still in
     // `parked`, standing right here, and must not be given back with the street)
     if (st.car && (st.car.owned || !this.parked.includes(st.car))) { st.car = null; st.burned = true; this._count--; return; }
+    if (st.car) {
+      const c = st.car;
+      if (!untouchedStall(st, this.moved)) return;
+      const y = parkingLevel(this.city, this.world, st, c.len, c.wid, r);
+      if (y === null) { this._remove(st); return; }
+      settleParking(c, y);
+    }
     const d = Math.hypot(st.x - pos.x, st.z - pos.z);
     // A car that took its stall before the chunk round it was built could not
     // know a lamp column or a sign post stands there (they exist once the mesh
@@ -348,19 +356,18 @@ export class KerbParking {
       if (lv === null) return;
       if (!lv) { st.burned = true; return; }
     }
+    const { len, wid } = kindOf(kind);
+    const y = parkingLevel(this.city, this.world, st, len, wid, r);
+    if (y === null) return;
     const car = this.vehicles.add(kind, st.x, st.z, st.h, color);
-    if (rare) car.unlocked = true;                       // (js/carlocks.js unlock)
-    if (st.tag) {
-      // placed by the tags: on the road, on the verge or across the kerb, and
-      // the deck is asked where the carriageway certainly is
-      const deck = this.world?.surfaceY ? this.world.surfaceY(st.dx, st.dz).y : car.y;
-      car.y = deck + st.lift; car._gr = st.roll; car._gp = st.pitch;
-    } else {
-      // two wheels on the pavement: half a kerb up, and leaning on it
-      car.y += KERB_H / 2; car._gr = st.roll;
-    }
-    car._grounded = true;
-    car.mesh?.position?.set?.(car.x, car.y, car.z);
+    if (rare) st.open = car.unlocked = true;             // (js/carlocks.js unlock)
+    // Tagged stalls sample the street a little inside the kerb. The probe
+    // itself can be under a deck even if the body is clear of its edge.
+    const deck = st.tag && y === undefined && this.world?.surfaceY
+      ? this.world.surfaceY(st.dx, st.dz, this.world.terrain?.heightAt?.(st.dx, st.dz)).y : car.y;
+    settleParking(car, y ?? deck + st.lift);
+    car._gr = st.roll;
+    if (st.tag) car._gp = st.pitch;
     recallParts(this,st.x+','+st.z,car);
     car.cid=cid;
     car._kerb = st;

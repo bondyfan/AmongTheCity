@@ -22,7 +22,8 @@ import { updatePrecipitation } from './precipitation.js';
 import * as THREE from 'three';
 import { SPAWN, CITY_DATA_URL, CAR_COLORS, CAR, START_PLACES, FLEET_STRIDE, HOSPITALS } from './config.js';
 import { arriveText, nearestHospital, tilesReady } from './startplace.js';
-import { hospitalWalk, underHospitalCanopy } from './hospital-pardubice/exit.js';
+import { hospitalReturn, underHospitalCanopy } from './hospital-pardubice/exit.js';
+import './hospital-pardubice/return.css';
 import { region, regionHref, regionKey, unproject, mapUrl, setCarryHook, regionId, REGIONS, enterRegion, arrival, registerSpawns } from './regions.js'; // which world this page is
 import { manifestUrl, legacyFallback, needsLegacyAt, arrivalChoice, regionStartPoint, arriveLine } from './regionboot.js';
 import { updateWater } from './water/surface.js';
@@ -103,6 +104,9 @@ import * as fuel from './fuel.js';
 import { retry, setHome, parkHome } from './story-retry.js';
 import { overCard, dueMove, dueLift, deathGoesTo } from './story-over.js';
 import { arrestCard, arrestStep, arrestLift, heldPose } from './arrest-card.js';
+import { stationTransfer } from './police-station/transfer.js';
+import { policeReturn, standOutside } from './police-station/release.js';
+import { stationBay, underStationCanopy } from './police-station/site.js';
 import { straighten } from './garage.js';
 import { indexPumps, pumpAt as pumpAtForecourt } from './pumps.js';
 import * as statusbar from './statusbar.js';
@@ -115,6 +119,7 @@ import { CopTargets } from './copfists.js';
 import * as wanted from './wanted.js';
 import { Police } from './police.js';
 import { RoadLaw, policeNear } from './roadlaw.js';
+import { crewPresent, seesIncident } from './police-presence.js';
 import { CrimeLaw } from './crimelaw.js';
 import { createLawHud } from './lawhud.js';
 import { toast as policeToast } from './toasts.js';
@@ -188,6 +193,7 @@ import { PlayerBikes } from './playerbike.js';
 import { Cyclists } from './cyclists.js';
 import { inKerbStall } from './kerbparking.js';
 import { parkSpots } from './parkspot.js';
+import { parkingLevel, settleParking } from './parking-level.js';
 import { FreeCar } from './freecar.js';
 import { createWelcome, prepareWelcome } from './welcome/flow.js';
 import { welcomeKey, hasWelcomeRace, returnToWelcome, startVisit, resumeVisit } from './welcome/return.js';
@@ -393,8 +399,7 @@ async function journeyFactory() {
 // a failure makes, to the start of the part. js/career.js keeps the save as it
 // was until the part's own end.
 async function startCampaign(part) {
-  // (not in handcuffs either: the arrest steps back to the last save, and would
-  // take the replay's money and tickets back with it a moment before it starts)
+  // The arrest and the replay cannot both transfer the player.
   if (game.mode !== 'play' || net || storyOver || arrest || journey || meeting || heist || vitals.down()) return false;
   if (!career.canStart(part)) return false;
   if (game.heli || game.jet) { ui_hint('Nejdřív přistaň a vystup'); return false; }
@@ -730,6 +735,26 @@ let cyclists = null;     // people on bicycles (js/cyclists.js)
 // enough to walk to a car, far enough not to be run over on arrival.
 const HOSPITAL = { x: 2291, z: 295 };
 let hospitalExit = null;
+function finishHospitalExit() {
+  hospitalExit?.screen?.remove();
+  hospitalExit = null;
+}
+function startHospitalExit(destination) {
+  hospitalExit = hospitalReturn(destination, player, input, footView.outside);
+  showReturn(destination);
+}
+// Both departures own the same input locks, skip control and camera blend.
+function showReturn(destination) {
+  if (!hospitalExit) return;
+  const screen = hospitalExit.screen = document.createElement('div');
+  screen.className = 'hospital-return';
+  if (hospitalExit.police) screen.classList.add('police-return');
+  screen.innerHTML = '<div class="destination"></div><button type="button">Přeskočit</button>';
+  screen.firstElementChild.textContent = destination.name;
+  screen.lastElementChild.onclick = hospitalExit.skip;
+  document.body.append(screen);
+  chatter?.silence();
+}
 
 // Reused across every stepGame — see the note at its use site.
 const _vitCtx = { car: null, heli: null, jet: null, player: null, onFoot: true };
@@ -1194,13 +1219,13 @@ function updateCamera(dt) {
     fov = BASE_FOV + speedK * 10;
   } else {
     wantYaw = player.heading;
-    dist = footDist + (player.bike ? 0.55 : 0) + (player.ragdoll ? 3 : 0);   // thrown: pull back and watch it fly
+    dist = player.ragdoll?.fatal ? 4.25 : footDist + (player.bike ? 0.55 : 0) + (player.ragdoll ? 3 : 0);
     height = FOOT_HEIGHT;
     // player.y, NOT mesh.position.y: once boarding parents the mesh to a
     // vehicle its position is SEAT-LOCAL, and a passenger riding over a bridge
     // deck would drag the camera down to the riverbed. player.y is world space
     // in every state — walking, on a staircase, falling, or sitting.
-    tx = player.pos.x; ty = player.y + 1.5; tz = player.pos.z;
+    tx = player.pos.x; ty = player.y + (player.ragdoll?.fatal ? .96 : 1.5); tz = player.pos.z;
     fov = BASE_FOV;
     if (player.bike) {
       const k = Math.min(1, player.speed / 13);
@@ -1237,8 +1262,9 @@ function updateCamera(dt) {
   // the car's middle a metre above it, shortening the boom is what steepens
   // the look upward, and by the time it is close the horizon sits under the
   // car and everything over the roof is sky.
-  const upK = Math.max(0, -camPitch) / CAM_PITCH_UP;    // 0 … 1
-  const pitch = camPitch * pitchK;
+  const elevation = player.ragdoll?.fatal ? .52 : camPitch;
+  const upK = Math.max(0, -elevation) / CAM_PITCH_UP;
+  const pitch = elevation * pitchK;
   const hk = 1 - upK;                                   // the height bias lets go
   if (upK > 0) dist = Math.max(3.0, dist * (1 - 0.7 * upK));
   // Indoors the orbit has to shrink or a 14 m boom simply lives in the flat
@@ -1349,6 +1375,7 @@ function updateCamera(dt) {
   if (walkingFrame && clipShopWindow(tx,ty,tz,camSmooth)) fpHideSelf(true);
   camera.position.copy(camSmooth);
   if (walkingFrame) underHospitalCanopy(camera.position, player);
+  if (walkingFrame) underStationCanopy(camera.position, player);
   if (waterPlay?.active) waterPlay.waters.camera(camera.position,tx,ty,tz,waterPlay.level,!!waterPlay.ride);
   if (miruLight.value && player.grounded && moving && !game.car && !game.heli && !game.jet && !input.mouse.right) {
     const k = .016 * miruLight.value * Math.min(1, player.speed / 3);
@@ -1362,7 +1389,21 @@ function updateCamera(dt) {
   // whether the boom is overhead or down by the kerb. Looking up is the boom
   // going low, not the aim leaving the car.
   camera.lookAt(tx, ty, tz);
-  hospitalExit?.frame(camera);
+  if (hospitalExit) {
+    hospitalExit.frame(camera);
+    // Restore the outdoor first-person choice only after reaching the boom.
+    const blend = hospitalExit.firstPerson;
+    if (blend && footView.outside) {
+      const eye = camera.position.clone(), rotation = camera.quaternion.clone();
+      home.frame(camera, player, dt, camYaw, camPitch);
+      camera.position.lerp(eye, 1 - blend);
+      camera.quaternion.slerp(rotation, 1 - blend);
+      armFoot = blend > .84;
+      fpHideSelf(armFoot);
+      applyLens(dt, THREE.MathUtils.lerp(fov, 75, blend), .075);
+      return;
+    }
+  }
   applyLens(dt, fov, home?.inside ? .075 : CAM_NEAR);
 }
 
@@ -2284,12 +2325,13 @@ function tackled() {
 
 // ---------- ZATČEN ----------
 // Hands were laid on a player who had stopped (js/policecops.js onArrest).
-// Out of the car if he sits in one, down on the knees, the card, and then the
-// game goes back to what was last saved (Frank: "Pokud je bástit, tak se
-// pokračuje od posledního autosaveu aktuálně"; the cell comes later). In the
-// campaign, where nothing is saved, it is the campaign's own restart.
+// Only the campaign restarts. Free roam keeps the current career intact.
 function busted() {
-  if (wanted.stars() >= 3 || arrest || storyOver || game.mode !== 'play' || vitals.down() || game.heli || game.jet) return;
+  if (wanted.stars() >= 3 || arrest || hospitalExit || storyOver || game.mode !== 'play' || vitals.down() || game.heli || game.jet) return;
+  const { x, z } = game.car ?? player.pos;
+  const origin = { x, z };
+  if (player.bike) bikes.leave();
+  if (trains?.riding) trains.eject();
   if (game.car) { game.car.speed = 0; leaveCar(); }
   else if (player.inCar) { fpView = false; hideCarName(); stepOutOfCar(); }
   if (player.boarding) player.cancelBoarding();
@@ -2301,7 +2343,7 @@ function busted() {
   veil.className = 'busted-card';
   veil.innerHTML = '<div><strong>ZATČEN</strong><span></span></div>';
   document.body.append(veil);
-  arrest = arrestCard({ veil, cuffs });
+  arrest = arrestCard({ veil, cuffs, origin });
 }
 // Let go of him and take the card away: the campaign's restart, or a death on
 // his knees, owns the body from here.
@@ -2331,24 +2373,36 @@ function pumpArrest(dt) {
   }
   if (due.out) {
     o.veil.classList.add('out');
-    o.veil.querySelector('span').textContent = 'Pokračuješ od posledního uložení';
+    o.veil.querySelector('span').textContent = 'Čekáš na propuštění';
   }
   if (due.back) {
     world.incidents?.reset();
     if (player.ragdoll) player.endRagdoll();
-    player.held = null;
-    const at = career.reloadLast();
-    wanted.clear();
     crimeLaw?.clear();
-    if (at) {
-      world.city.ensureTiles?.(at.x, at.z)?.catch?.(() => {});
-      world.terrain.ensure?.(at.x, at.z);
-      camInit = false;
-    }
+    police?.reset();
+    o.transfer = stationTransfer(o.origin,regionId());
   }
   if (!o.back) return;
-  const ready = world.terrain.ready(player.pos.x, player.pos.z) && world.built.has(chunkKey(player.pos.x, player.pos.z));
+  const route = o.transfer.step(dt,world,_stations,arrestLift(o,true));
+  const ready = !!route;
   if (arrestLift(o, ready)) {
+    // Death during streaming still takes the existing stars to hospital.
+    wanted.clear();
+    crimeLaw?.clear();
+    player.held = null;
+    if (route?.outside) {
+      if (waterPlay.active) waterPlay.reset();
+      const film = route.door && !raceSession && !antiStrike?.open && !welcome?.filming &&
+        !visiting() && !spaceflight?.active && !flightNow()?.aboard;
+      standOutside(player,film ? { ...route.door, y:world.walkY(route.door.x,route.door.z) } : route.outside);
+      career.transferred();
+      camYaw = player.heading = route.heading ?? player.heading;
+      camInit = false;
+      if (film) {
+        hospitalExit = policeReturn(route,player,input,world,footView.outside);
+        showReturn(route);
+      }
+    }
     o.veil.classList.remove('on', 'out');
     setTimeout(() => o.veil.remove(), 900);
     arrest = null;
@@ -2451,6 +2505,9 @@ input.onKey('KeyV', () => {
 // through traffic's own sink so the reaction path is byte-identical to an AI
 // honk — one door, one behaviour, no second copy to drift.
 let _hornCd = 0;
+for (const code of ['Space','Escape']) input.onKey(code, () => {
+  if (hospitalExit && !fistsBusy() && !anyPanelOpen()) hospitalExit.skip();
+});
 input.onKey('KeyI', () => {
   if (game.mode !== 'play' || journey || arrest) return;
   world?.stores?.openBag();
@@ -2502,7 +2559,7 @@ function kerbNear(x, z) {
   forEachChunkInRadius(x, z, 1, (key) => {
     const cell = world?.city?.chunkIndex?.get(key);
     for (const r of cell?.roads ?? []) {
-      if (r.d || !r.p || r.p.length < 2) continue;      // d = a footway
+      if (!r.d || r.br || r.tunnel || !r.p || r.p.length < 2) continue;
       for (let i = 1; i < r.p.length; i++) {
         const x1 = r.p[i - 1][0], z1 = r.p[i - 1][1], x2 = r.p[i][0], z2 = r.p[i][1];
         const dx = x2 - x1, dz = z2 - z1;
@@ -2526,6 +2583,7 @@ function kerbNear(x, z) {
   let best = null, bestClear = -1;
   for (const s of [1, -1]) {
     const cx = bx + nx * 4.2 * s, cz = bz + nz * 4.2 * s;
+    if (parkingLevel(world.city, world, { x:cx, z:cz, h:head }) === null) continue;
     const clear = wallClear(cx, cz);
     if (clear > bestClear) { bestClear = clear; best = { x: cx, z: cz, heading: head }; }
   }
@@ -2566,16 +2624,25 @@ function updateStationCars(x, z) {
       if (_parkedCops.size >= STATION_MAX) break;
       if (_parkedCops.has(s)) continue;
       if (Math.hypot(s.p[0] - x, s.p[1] - z) > STATION_KEEP * 0.7) continue;
-      const k = kerbNear(s.p[0], s.p[1]);
+      const bay = stationBay(s.p[0], s.p[1]);
+      const k = bay ?? kerbNear(s.p[0], s.p[1]);
+      const clear = k && Math.hypot(k.x-x,k.z-z)>3.6 &&
+        (!hospitalExit?.police || Math.hypot(k.x-hospitalExit.outside.x,k.z-hospitalExit.outside.z)>4) &&
+        (!bay || parkingLevel(world.city,world,{x:k.x,z:k.z,h:k.heading})!==null);
       // No road within 70 m: this station's yard is unreachable, and a police
       // car sitting in the middle of a lawn is worse than none at all. Mark it
       // so the search is not repeated every second for the rest of the session.
-      _parkedCops.set(s, k ? traffic.spawnPatrol(k.x, k.z, k.heading) : null);
+      _parkedCops.set(s, clear ? traffic.spawnPatrol(k.x, k.z, k.heading) : null);
     }
   }
   // …and let the far ones go
   for (const [s, car] of _parkedCops) {
-    if (Math.hypot(s.p[0] - x, s.p[1] - z) < STATION_KEEP) continue;
+    if (Math.hypot(s.p[0] - x, s.p[1] - z) < STATION_KEEP) {
+      // Station props only. A neighbouring tile may have supplied a deck.
+      if (!car || car.ai || car.owned || car.speed || car.seats?.some(Boolean)) continue;
+      const y = parkingLevel(world.city, world, { x:car.x, z:car.z, h:car.heading }, car.len, car.wid);
+      if (y !== null) { settleParking(car, y); continue; }
+    }
     if (car) vehicles.remove(car);
     _parkedCops.delete(s);
   }
@@ -2855,7 +2922,7 @@ function placeParkedCars(city, spawn = SPAWN, base = 0) {
     // repaint the car.
     const kind = spots[i] === meetSpot ? 'octaviaCombi' : PARK_KINDS[(spotRnd(x, z, 'k') * PARK_KINDS.length) | 0];
     const color = spots[i] === meetSpot ? 0x54695d : pickCarColor(kind, spotRnd(x, z, 'c'));
-    const k = base + i;
+    const k = base + spots[i].slot;
     // A fleet parked late (the second city) may meet the player's OWN copy of
     // one of its cars: js/garage.js restored it from the save at boot, before
     // this fleet existed, as a plain car carrying the fleet car's price seed.
@@ -3452,7 +3519,7 @@ function updateHud(dt) {
   }
   // action hint, re-checked a few times a second
   hintT -= dt;
-  if (traders?.exchange) {
+  if (traders?.exchange || vitals.down() || hospitalExit) {
     // Nearby entrances and vehicles share this slot with the receipt.
     $id('action-hint').classList.add('hidden');
     hintT = 0;
@@ -3656,11 +3723,15 @@ function updateHud(dt) {
   _mmOpts.body = ride ? ride.heading : player.heading;
   _mmOpts.boats = waterPlay?.boats;
   _mmOpts.ghosts = raceSession?.mapGhosts;
+  _mmOpts.patrols = traffic?.patrols;
+  _mmOpts.police = police;
+  _mmOpts.stars = wanted.stars();
+  _mmOpts.playerCar = game.car;
   _mmOpts.speed = game.car ? Math.abs(game.car.speed ?? 0)
     : waterPlay?.ride ? Math.abs(waterPlay.ride.speed)
     : game.heli ? Math.hypot(game.heli.vx ?? 0, game.heli.vz ?? 0) : 0;
   minimap?.update(player.pos.x, player.pos.z, camYaw,
-    traffic ? [...traffic.cars] : [], peers, _mmOpts);
+    traffic?.cars ?? [], peers, _mmOpts);
 }
 
 // One reused options record for minimap.update (no per-frame allocation).
@@ -4043,9 +4114,9 @@ async function boot() {
   // world: NPC traffic, parked, lot cars, and the player's own abandoned car.
   // Skipping the car the player is DRIVING is the whole exception — you are
   // inside it — and so is the one they are climbing into.
-  world.carHulls = () => {
+  world.carHulls = (centre = player.pos) => {
     _hulls.length = 0;
-    const px = player.pos.x, pz = player.pos.z;
+    const px = centre.x, pz = centre.z;
     const push = (c) => {
       if (!c || c === game.car || c === player.inCar || c === player.boarding?.veh
         || c === player.ragdoll?.car) return;   // thrown out of it: the body leaves through the glass
@@ -4055,7 +4126,9 @@ async function boot() {
     };
     dealer?.hulls(push);
     for (const c of parked) push(c);
+    for (const c of _parkedCops.values()) push(c);
     if (traffic) for (const c of traffic.cars) push(c);
+    if (police) for (const c of police.cars) push(c);
     if (ambulance) for (const c of ambulance.cars) push(c);
     cityLife?.trams?.crashInto(_hulls, px, pz);                // nobody walks through a tram either
     return _hulls;
@@ -4150,20 +4223,12 @@ async function boot() {
       chatter?._pedVoice?.(p) ?? voiceOf(p.pid ?? p.sch?.seed ?? 0, p.arch));
   }).catch(err => console.warn('Pedestrian audio unavailable', err));
   peds.onPedHit = (p, v) => {
+    streetLife?.dogs.ownerHit(p);
     playPedHit?.(p, v);
     chatter?.pedHit(p, v);
-    // Both hooks run on a lethal hit. Pass the person through both reports
-    // so wanted.js charges 52 total even if witnesses call at different times.
-    //
-    // ONLY A VEHICLE, THOUGH. hurt() is now the door for FISTS as well, so this
-    // hook fires on every punch too — and combat.js has already charged that
-    // punch as `rvačka`. Charging `sražení chodce` on top billed one jab twice
-    // and put four stars over a bare-handed street fight that should have been
-    // two. `p.cause` is what the blow said it was.
-    // …and only when it was YOUR car. p.by is the vehicle the blow came from,
-    // so an AI Octavia mowing somebody down two streets away no longer hands
-    // the player a star for an accident they were not part of.
-    if (p.by && p.by === game.car) crimeLaw?.report('srazeni', p.x, p.z, p);
+    // Physics already decided whether the person actually fell. A fatal
+    // impact has its own single report in onPedKilled.
+    crimeLaw?.vehicleHit(p, game.car);
     // A serious knock-down stays on scene. A minor bump can still get up.
     if (v > 6 || p.hp <= 25 || p.cause === 'kop') ambulance?.request(p);
   };
@@ -4176,7 +4241,7 @@ async function boot() {
     // or if you did it with your hands — and in that second case combat.js has
     // already raised 'zabiti' through onCrime, so charging again here would be
     // the double bill this hook was just fixed for.
-    if (p.by && p.by === game.car) crimeLaw?.report('zabiti', p.x, p.z, p);
+    if (p.by && p.by === game.car) crimeLaw?.report('zabiti', p.x, p.z, p, p, p.by.y);
     ambulance?.request(p);
   };
 
@@ -4198,7 +4263,14 @@ async function boot() {
   // learn that a speech module exists. Chaining, not replacing: the panic is
   // what makes people run, and losing it to a bubble would be a poor trade.
   const _pedPanic = peds.panic.bind(peds);
-  streetLife = new StreetLife(scene, { city, world, peds });
+  const dogBite = damage => vitals.damage(damage,'pokousání psem');
+  streetLife = new StreetLife(scene, { city, world, peds, playerCar:()=>game.car, dogTarget:{
+    get x() { return game.car?.x ?? player.pos.x; },
+    get z() { return game.car?.z ?? player.pos.z; },
+    get y() { return player.y; },
+    get gone() { return vitals.down() || (!game.car && !walkingNow()); },
+    get bite() { return walkingNow() && !player.bike ? dogBite : null; },
+  } });
   world.birds = streetLife.birds;
   // These drivers are outside the scheduled traffic seen by the crowd.
   world.birds.env.otherCars = visit => {
@@ -4453,26 +4525,24 @@ async function boot() {
     wanted,
     vitals,                 // SEJMUT hangs up every pending call (the hospital settles the stars)
     toast: policeToast,
-    policeAt: (x, z, r) => policeNear(x, z, r, traffic, police),
-    alive: (w) => !!w && !w.dead && (isCar(w) ? !!w.ai && !w.driver?.dead : true),
-    witnesses: (x, z, r, victim) => {
-      const out = [], r2 = r * r;
+    policeAt: (x, z, r, y) => policeNear(x, z, r, traffic, police, y),
+    alive: (w) => !!w && !w.dead && (!isCar(w) || crewPresent(w,w.ai)),
+    witnesses: (x, z, r, victim, y) => {
+      const out = [], los = police?.officers?.los;
       for (const p of peds?.peds ?? []) {
         if (p === victim || p.dead) continue;
-        const dx = p.x - x, dz = p.z - z;
-        if (dx * dx + dz * dz <= r2) out.push(p);
+        if (seesIncident(p,x,z,r,y,los)) out.push(p);
       }
       if (traffic) for (const c of traffic.cars) {
         if (!c.ai || c.driver?.dead || c === game.car) continue;
-        const dx = c.x - x, dz = c.z - z;
-        if (dx * dx + dz * dz <= r2) out.push(c);
+        if (seesIncident(c,x,z,r,y,los)) out.push(c);
       }
       return out;
     },
   });
   // The thrown-out driver run down by the car he was thrown out of: a crime
   // like any other, and if he is dead his own call never goes through.
-  if (carjack) carjack.onRunOver = (r, killed) => crimeLaw?.report(killed ? 'zabiti' : 'srazeni', r.x, r.z, r);
+  if (carjack) carjack.onRunOver = (r, killed) => crimeLaw?.report(killed ? 'zabiti' : 'srazeni', r.x, r.z, r, r, r.y);
 
   // ---- the body, the wallet and the tank ----
   statusbar.init();
@@ -4491,13 +4561,18 @@ async function boot() {
   // would switch off bloom, god rays and — at night — the emissive street
   // lamps, for the length of the death card. vitals.down() is a flag; the
   // world keeps running underneath it and only INPUT is taken away.
+  let deathTimer;
+  vitals.onRevive(() => {
+    clearTimeout(deathTimer);
+    if (player.ragdoll?.fatal) player.endRagdoll();
+  });
   vitals.onDown((cause) => {
-    hospitalExit = null;
+    clearTimeout(deathTimer);
+    finishHospitalExit();
     traders?.close();
     statusbar.banner('SEJMUT', 'wasted');
     // Shot on his knees: the death owns him, not the arrest (js/arrest-card.js).
-    // Else the arrest would step the down body back to the last save, and the
-    // hospital below would carry it off again and bill it on top.
+    // Cancel even an in-flight station transfer before choosing the hospital.
     dropArrest();
     // Let go of whatever you were in first. Writing player.pos while inCar is
     // still set is undone on the next frame — player.js mirrors the vehicle's
@@ -4510,59 +4585,43 @@ async function boot() {
       claimParked(c, false);
       carStop();
     }
-    // LET GO OF THE CAR PROPERLY. `player.inCar = null` was not enough and the
-    // symptom was the worst kind: "objeví se u nemocnice, ale nemá tělo, může
-    // chodit, ale je jenom kamera". player.js parents the avatar INTO the
-    // vehicle when you sit down (`carrier.add(this.mesh)`, player.js:458) and
-    // only `_scene.add(this.mesh)` puts it back — so nulling the field by hand
-    // left the body sitting in the car it died in while the camera flew to the
-    // hospital alone. setInCar(null) is that file's own documented interruption
-    // fallback: it releases the seat, re-parents the mesh into the scene,
-    // stands the body up, relaxes the limbs and shows it again. It is a no-op
-    // when you died on foot.
-    //
-    // The two half-finished animations have to go with it: dying mid-walk-up
-    // to a door, or mid-slide out of one, leaves a state machine that will
-    // keep driving `pos` after the respawn has moved it.
-    if (player.boarding && (roomAid || player.boarding.veh?.rescue)) player.cancelBoarding();
-    player.boarding = null;
-    player.exiting = null;
-    if (player.ragdoll) player.ragdoll.stay = true;   // killed by the landing: stays down
-    if (game.jet && !roomAid) { game.jet.throttle = jetThrottle = 0; game.jet = null; }
-    if (player.inCar) player.setInCar(null);
-    // …and a train hides the avatar outright (trains.js:1004) rather than
-    // parenting it, so that one is a visibility flag and not a seat.
+    if (game.heli) { claimHeli(game.heli,false); game.heli=null; }
+    if (game.jet) {
+      game.jet.throttle = jetThrottle = 0;
+      if (game.jet.spawnLife) roomCars?.park(game.jet);
+      game.jet=null;
+    }
+    if (player.bike) bikes.leave();
+    waterPlay.reset();
+    const shop=world.stores?.here?.full?.shop;
+    if (shop?.seat) shop.seat=null;
     trains?.eject();
+    if (player.inCar) { camYaw = player.inCar.heading + 1.15; camInit = false; }
+    player.die(world);
     fpView = false;
+    fpHideSelf(false);
     $id('speedo').classList.add('hidden');
     hideCarName();
     // In the campaign there is no hospital to wake up in: it starts again.
     // (js/story-over.js deathGoesTo: a replay's black card is the campaign too,
     // though the save still says 'done' and part two is not made before it lifts)
     const inStory = () => deathGoesTo({ chapter: career.activeStory(), journeys: !!startJourney, heist: !!heist, card: !!storyOver }) === 'story';
+    const body = player.ragdoll;
     if (inStory()) {
       // (still down: a death under the black card is already undone by then,
       // and must not start the campaign over a second time once the card lifts)
-      setTimeout(() => { if (game.mode === 'play' && vitals.down()) failStory('death'); }, 2200);
+      setTimeout(() => {
+        if (body !== player.ragdoll) return;
+        if (game.mode === 'play' && vitals.down()) failStory('death');
+      }, 2200);
       return;
     }
     if (roomAid && !visiting() && !spaceflight?.active) {
-      if (game.heli) { claimHeli(game.heli,false); game.heli=null; }
-      if (game.jet) {
-        game.jet.throttle=0;
-        if (game.jet.spawnLife) roomCars?.park(game.jet);
-        game.jet=null;
-      }
-      if (player.bike) bikes.leave();
-      waterPlay.reset();
-      const shop=world.stores?.here?.full?.shop;
-      if (shop?.seat) shop.seat=null;
-      player.lieDown();
       roomAid.down();
       statusbar.banner('SEJMUT');
       return;
     }
-    setTimeout(() => {
+    deathTimer = setTimeout(() => {
       if (game.mode !== 'play') return;
       // a campaign that came up meanwhile has its own way back: no bed, no fee
       if (inStory()) { if (vitals.down()) failStory('death'); return; }
@@ -4574,8 +4633,9 @@ async function boot() {
     if (!vitals.down()) return;
     player.endRagdoll();
     const destination = nearestHospital(player.pos.x, player.pos.z);
-    if (regionId() === 'cz' && !raceChoice && !raceSession && !welcome?.filming && !game.heli && !waterPlay.active) {
-      hospitalExit = hospitalWalk(destination, player, input);
+    if (!raceChoice && !raceSession && !raceArrival && !welcome?.filming && !antiStrike?.open &&
+        !visiting() && !spaceflight?.active && !game.heli && !waterPlay.active) {
+      startHospitalExit(destination);
     }
     // Revive listeners need the safe end of the walk.
     const hosp = hospitalExit?.outside ?? destination;
@@ -4982,7 +5042,7 @@ function stepGame(dt, visibleSeconds) {
   // seconds of travel: standing still it is the player, at Mach 2 it is 1.4 km
   // down the track, and the loader spends its budget on ground you are about
   // to fly over instead of ground already behind the wing.
-  const lead = leadFocus(raceSession?.spectatorFocus ?? focus);
+  const lead = leadFocus(arrest?.transfer?.focus ?? raceSession?.spectatorFocus ?? focus);
   world.interiors.advanceDamage(dt);
   world.update(dt, lead, { onFoot: !game.car && !game.heli && !game.jet });
   const gpuTrees = !!(graphics.inWorld && graphics.backend);
@@ -5009,6 +5069,10 @@ function stepGame(dt, visibleSeconds) {
     fistsTaken() || player.ragdoll || player.held != null || trains?.riding || player.bike);
   if (waterPlay.active) {
     // WaterPlay has already placed the swimmer, driver or escaping rider.
+  } else if (player.ragdoll?.fatal) {
+    // A seat, mission pose or dance must not keep posing the fallen player.
+    walkingFrame = true;
+    player.update(dt, { input, camYaw, world });
   } else if (game.jet) {
     // Same hands as the helicopter, and the same hands GTA trained everyone's
     // fingers on: W/S is the ENGINE, the arrows are the attitude. ↓ pulls the
@@ -5095,17 +5159,19 @@ function stepGame(dt, visibleSeconds) {
       && !flightNow()?.posePlayer(dt, input)) {
     if (!world.interiors?.palac?.salon.visit?.pose(dt) && !world.stores?.posePlayer(dt, player) && !world.interiors?.epee?.pose(dt, player)) {
       walkingFrame = true;
-      if (hospitalExit && (antiStrike?.open || arrest || storyOver || journey || meeting || heist || raceArrival)) hospitalExit = null;
+      if (hospitalExit && (antiStrike?.open || arrest || storyOver || journey || meeting || heist || raceArrival)) finishHospitalExit();
       if (antiStrike?.open) player.speed = 0;
       else if (!world.clubs?.duplex.carry(dt,player)) {
-        if (hospitalExit && !hospitalExit.step(dt, world, visibleSeconds !== 0)) hospitalExit = null;
+        if (hospitalExit && !hospitalExit.step(dt, world, visibleSeconds !== 0)) finishHospitalExit();
         if (!hospitalExit) player.update(dt, { input, camYaw, world });
       }
       if (!fistsTaken() && waterPlay.walkIn()) walkingFrame = false;
     }
   }
   {
-    if (!walkingFrame) hospitalExit = null;
+    if (hospitalExit && !walkingFrame) finishHospitalExit();
+    if (hospitalExit && !hospitalExit.waiting && !hospitalExit.screen.classList.contains('arriving'))
+      hospitalExit.screen.classList.add('arriving');
     const walking = !shopping() && !waterPlay.active && !player.bike && !game.car && !game.heli && !game.jet && !trains?.riding && !player.inCar && !player.ragdoll;
     world.interiors?.visit.step(dt, walking ? player : null, world.interiors, camYaw);
     // after the player has moved: a trolley follows the hands that push it
@@ -5327,7 +5393,7 @@ function stepGame(dt, visibleSeconds) {
   // that lags a hard corner. Speakers have already moved this frame (peds ran
   // at :2650), so nothing else is stale.
   if (_hornCd > 0) _hornCd -= dt;
-  chatter?.update(dt, {
+  if (!hospitalExit) chatter?.update(dt, {
     camera, ears, player,
     playerCar: game.car,
     onFoot: !game.car && !game.heli && !game.jet && !trains?.riding,
@@ -5403,7 +5469,7 @@ function stepGame(dt, visibleSeconds) {
     if (player.ragdoll) player.ragdoll.stay = false;
   }
   _polCtx.lying = !!player.ragdoll || !!arrest;
-  police?.update(dt, _polCtx);
+  if (!arrest?.back) police?.update(dt, _polCtx);
   roadLaw?.update(dt, game.mode === 'play' ? game.car : null);
   ambulance?.recover(police?.officers.out, carjack?.out);
   ambulance?.update(dt, _polCtx);

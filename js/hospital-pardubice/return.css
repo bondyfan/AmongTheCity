@@ -1,0 +1,40 @@
+/* Keep the last death frame behind the dissolve while the map catches up. */
+.hospital-return {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  pointer-events: none;
+  color: #fff;
+}
+.hospital-return .destination {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  inset: 0;
+  background: #080c12;
+  font: 600 clamp(17px, 2vw, 26px) system-ui, sans-serif;
+  letter-spacing: .04em;
+  transition: opacity .55s ease;
+}
+.hospital-return.arriving .destination { opacity: 0; }
+.hospital-return:not(.arriving) .destination { animation: hospital-cover .32s ease-out; }
+@keyframes hospital-cover { from { opacity: 0; } to { opacity: 1; } }
+.hospital-return button {
+  pointer-events: auto;
+  position: absolute;
+  right: max(18px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  border: 1px solid #ffffff47;
+  border-radius: 22px;
+  padding: 11px 18px;
+  background: #10161dbd;
+  color: inherit;
+  font: 600 13px system-ui, sans-serif;
+  cursor: pointer;
+}
+body:has(> .hospital-return) :is(#hud, #atc-gear, #atc-net, #toasts, .stamina-bar) {
+  visibility: hidden;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hospital-return .destination { animation: none !important; transition: none; }
+}

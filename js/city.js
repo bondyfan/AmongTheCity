@@ -1,5 +1,6 @@
 import { airPavement, beyondThreshold } from './airfield-paving.js';
 import { miruLandingY } from './miru-landing.js';
+import { stationFloor } from './police-station/site.js';
 import { streetDetail } from './street-detail.js';
 import { roadDemand, roadReady } from './road-demand.js';
 import { forecourtY } from './liege/tchantches.js';
@@ -2067,6 +2068,10 @@ export class CityWorld {
     if (apron != null) return apron;
     const landing=miruLandingY(this.city,this.terrain,x,z);
     if (landing!=null) return landing;
+    if (x>1285 && x<1299 && z>287 && z<308) {
+      const step=stationFloor(this.city,this.terrain,x,z);
+      if (step!=null) return step;
+    }
     const ground = this.terrain.heightAt(x, z);
     const cell = surfaceCell(this.city, x, z);
     if (!cell) return ground;
@@ -2593,7 +2598,7 @@ export class CityWorld {
     // stayed in for exactly as long as nobody thought of the pavement as
     // geometry. Hulls come from main.js (see world.carHulls) — every vehicle
     // in the world, whoever owns it.
-    const hulls = this.carHulls?.();
+    const hulls = this.carHulls?.(opts?.remoteProbe ? pos : undefined);
     // the asker's own level, where it gave one (a car's wheels, a walker's
     // feet, the helicopter's skids): a hull or a mast on another level, the
     // deck overhead or the street under this bridge, is not in its way

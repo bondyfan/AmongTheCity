@@ -1,4 +1,4 @@
-import { AutoQuality, usableEstimate } from './auto-quality.js';
+import { AutoQuality, ESTIMATE_VERSION, usableEstimate } from './auto-quality.js';
 import { AUTO_SCALE } from './gamedisplay.js';
 
 const names = { low: 'Nízká', medium: 'Střední', high: 'Vysoká', ultra: 'Ultra' };
@@ -29,7 +29,8 @@ export class QualityControl {
     if (!this.auto) return this.ratioNote();
     const lit = this.auto.level === 1 ? ' se stíny' : '';
     const scale = this.ratio ? ' (' + (this.ratio * 100).toLocaleString('cs-CZ') + ' %)' : '';
-    return 'Hra teď používá profil ' + names[this.s.preset] + lit + scale + '. Detaily přizpůsobuje výkonu.';
+    const fixed = this.ratio ? '' : ' Rozlišení zůstává podle tvé volby.';
+    return 'Auto teď používá profil ' + names[this.s.preset] + lit + scale + '.' + fixed;
   }
 
   ratioNote() {
@@ -92,7 +93,7 @@ export class QualityControl {
     if (!result) return;
     if (result === 'stable') {
       const { level, ratio } = this.auto;
-      const hint = { v: 1, level, ratio, pixels: this.pixels, scale: this.s.resScale, gi: this.s.globalIllumination };
+      const hint = { v: ESTIMATE_VERSION, level, ratio, pixels: this.pixels, scale: this.s.resScale, gi: this.s.globalIllumination };
       try { localStorage.setItem(this.key, JSON.stringify(hint)); } catch { /* private mode */ }
       return;
     }

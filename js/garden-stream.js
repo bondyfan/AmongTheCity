@@ -5,6 +5,8 @@ import { GardenContacts } from './brozanska-ultra/contacts.js';
 import { gardenHouse, gardenPlan } from './garden-plan.js';
 import { gardenMesh } from './garden-mesh.js';
 import { FenceBreaks } from './fence-breaks.js';
+import { distPointToSegment } from './geo.js';
+import { neighbours, sharedBoundary } from './garden-shared.js';
 
 // Independent of shell streaming: the economy preset has doors, but no
 // full models until a player approaches them. All tiers use the same plan.
@@ -15,6 +17,7 @@ export class GardenStream {
   manual = new Set();
   paved = new Set();
   queue = [];
+  refit = new Set();
   rejected = new WeakSet();
   revision = 0;
 
@@ -28,6 +31,15 @@ export class GardenStream {
     shapes:shoots(),
     skin:{leaves:new MeshLambertMaterial({vertexColors:true,side:DoubleSide})},
   };
+
+  forEachDogYard(focus,range,visit) {
+    for (const item of this.live.values()) {
+      const {yard}=item.plan;
+      if (!item.remove || !yard) continue;
+      const [a,b]=yard.points;
+      if (distPointToSegment(focus.x,focus.z,a.x,a.z,b.x,b.z)<=range) visit(yard);
+    }
+  }
 
   scan(candidates,interiors) {
     const low = !interiors.prefetch, far = interiors.drawR > 200;
@@ -70,8 +82,15 @@ export class GardenStream {
     // At most one new draw per frame. A costly survey yields before the
     // mesh. Missing map / height data is retried on the next nearby scan.
     const end = performance.now()+1.1;
-    while (this.queue.length) {
-      const job = this.queue.pop();
+    while (this.queue.length || this.refit.size) {
+      let job;
+      if (this.refit.size) {
+        const [key]=this.refit;
+        this.refit.delete(key);
+        const other=this.live.get(key);
+        if (!other) continue;
+        job={id:key,f:other.f,detail:other.detail,plan:other.plan};
+      } else job=this.queue.pop();
       const {id,f,detail} = job, old = this.live.get(id);
       let evict;
       if (!old && this.live.size >= this.budget) {
@@ -92,8 +111,10 @@ export class GardenStream {
           this.queue.push({...job,plan});
           break;
         }
-        const item = { f,plan,detail,...gardenMesh(id,plan,this.region,detail,this.material,this.foliage) };
         if (evict !== undefined) this.drop(evict);
+        const visiblePlan=sharedBoundary(plan,id,this.live);
+        const item = { f,plan,detail,caps:visiblePlan.caps,
+          ...gardenMesh(id,visiblePlan,this.region,detail,this.material,this.foliage) };
         // Detail changes do not move any post or blade of grass.
         if (old) {
           const visible = !!old.remove;
@@ -104,6 +125,7 @@ export class GardenStream {
           if (visible) {
             this.mountFence(item);
             this.world.scene.add(item.mesh);
+            if (old.caps?.length || item.caps?.length) this.refitNeighbours(item);
           }
         } else if (!this.manual.has(id)) this.attach(item);
         this.live.set(id,item);
@@ -163,6 +185,14 @@ export class GardenStream {
     }
     this.range(item);
     this.world.scene.add(mesh);
+    this.refitNeighbours(item);
+  }
+
+  refitNeighbours(item) {
+    const id=item.f._id;
+    for (const [key,other] of this.live) {
+      if (key>id && neighbours(item.plan,id,other.plan,key)) this.refit.add(key);
+    }
   }
 
   detach(item) {
@@ -171,6 +201,7 @@ export class GardenStream {
     this.unmountFence(item);
     for (const remove of item.remove) remove();
     item.remove = null;
+    this.refitNeighbours(item);
     if (item.plan.path.length && (this.ranks.get(item.f._id) ?? 0)<40) this.revision++;
   }
 
@@ -203,6 +234,7 @@ export class GardenStream {
     this.detach(item);
     this.releaseMesh(item);
     this.live.delete(id);
+    this.refit.delete(id);
   }
 
   dispose() {

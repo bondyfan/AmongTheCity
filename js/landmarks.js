@@ -25,6 +25,7 @@ import { LandmarkSink, Kit, ringArea, ringCentroid, prism } from './landmarkskit
 import { CENTRE as BRNO_CENTRE, SQUARE as BRNO_SQUARE, replaced as BRNO_ZONES } from './brno-centrum/index.js';
 import { VINOHRADY, MIRU_PARK, cleared as MIRU_CLEAR, replaced as MIRU_ZONES } from './vinohrady/index.js';
 import { BUILDING_OVERRIDES } from './building-overrides.js';
+import { headquarters, oldCanopy } from './police-station/exterior.js';
 import { pavilion } from './hospital-pardubice/pavilion.js';
 import { gatehouse } from './hospital-pardubice/gatehouse.js';
 import { raisedBoom } from './hospital-pardubice/plan.js';
@@ -79,6 +80,7 @@ import { STORE_LANDMARKS, storeLandmark } from './stores/landmark.js';
  */
 export const LANDMARKS = [
   ...BUILDING_OVERRIDES,
+  headquarters, oldCanopy,
   pavilion, gatehouse,
   { id:'kolin-nadrazi', region:'kolin', at:[-38845.33,746.7], area:1545, kind:'train_station', top:4.3, build:buildKolin, solids:kolinSolids },
   { id: 'zamek', name: 'zámek Pardubice', at: [1462.2, -1021.4], area: 3512, r: 15, top: 13.6, build: buildZamek, solids: zamekSolids, courtPaving: true, grounds: buildValy },
@@ -302,7 +304,8 @@ export function inLandmark(buildings, x, z) {
 // Where a landmark with no footprint draws its own props: the tile's statue
 // props on Charles Bridge stand on the riverbed under the deck, and the Hus
 // monument is a 1.4 m stone in the furniture. Capsules [ax, az, bx, bz, r].
-const ZONES = [...ZONES_OLD, ...MIRU_ZONES, ...BRNO_ZONES, [3330.7,-145687.3,3330.7,-145687.3,1],
+const ZONES = [...ZONES_OLD, ...MIRU_ZONES, ...BRNO_ZONES, [1287.6,293,1287.6,293,.45],
+  [3330.7,-145687.3,3330.7,-145687.3,1],
   [3740,-145778.9,3740,-145778.9,.85], [3345.2,-145697.1,3345.2,-145697.1,.38], [3057.6,-143406,3227.4,-143460.8,11]];
 const inCapsules = (list, x, z) => {
   if (!regionAt(x, z)) return false;

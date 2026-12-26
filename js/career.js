@@ -699,8 +699,14 @@ function write(point, held, changes, quiet = false) {
   return ok;
 }
 
+// A station transfer contributes no kilometres to walking progress.
+export function transferred() {
+  lastX = lastZ = null;
+  pendingStand = null;
+}
+
 /**
- * Arrested: the game goes back to what was last written to disk. Money and health
+ * Restore the last state written to disk. Money and health
  * are read back, the player stands where the save stood
  * them, and the record is clean. Returns the saved spot, or null when there is
  * nothing to go back to (then nothing was touched).

@@ -31,6 +31,7 @@ export function bendLimit({ anchor, run, gate }, x) {
 }
 
 const plots = new Map([[141563488, yellowLimit], [141563563, greenLimit], [141567566, bendLimit]]);
+export const isSurveyedGarden = id => plots.has(id);
 
 export function surveyedRuns(plan) {
   const limits = plots.get(plan.id);

@@ -1,4 +1,7 @@
 import { startFall, carBlow } from './npc-impact.js';
+import { groundSpeed, pedestrianContact } from './pedestrian-impact.js';
+import { hullContains } from './carhull.js';
+import { sameLevel } from './levelsep.js';
 // ---- carjack.js: the driver you pull out of a car ------------------------------
 //
 // A car in traffic has somebody in it. Taking it is not opening a door, it is
@@ -158,7 +161,7 @@ export class Carjack {
         continue;
       }
       if (r.dead) { if (r.t > DEAD_T) this._drop(i); continue; }
-      if (car && this._struck(r, car)) continue;
+      if (car && this._struck(r, car, dt)) continue;
       if (r.phase !== 'run') {
         const going = stepBody(r.st, dt, this.world ?? FLAT, null);
         this._place(r);
@@ -226,16 +229,16 @@ export class Carjack {
     return true;
   }
 
-  // The player's car against one driver: inside its footprint and moving,
-  // they go down; fast enough, for good. Returns true if they were hit.
-  _struck(r, car) {
-    const v = Math.abs(car.speed ?? 0);
-    if (v < HIT_V) return false;
-    const h = car.heading ?? 0, fx = -Math.sin(h), fz = -Math.cos(h);
+  // One contact can span many steps while the driver falls beside the car.
+  _struck(r, car, dt = 0) {
     const x = r.phase === 'run' ? r.x : r.st.x, z = r.phase === 'run' ? r.z : r.st.z;
-    const dx = x - car.x, dz = z - car.z;
-    const a = dx * fx + dz * fz, b = dx * -fz + dz * fx;
-    if (Math.abs(a) > (car.len ?? 4.4) / 2 + 0.35 || Math.abs(b) > (car.wid ?? 1.8) / 2 + 0.3) return false;
+    if (r.contactCar === car && hullContains(car,x,z,1.1)) return false;
+    r.contactCar = null;
+    if (groundSpeed(car) < HIT_V || !sameLevel(car.y,r.y)) return false;
+    const hit = pedestrianContact(car,{x,z,state:r.state,heading:r.heading},Math.min(.1,dt));
+    if (!hit || hit.impact < HIT_V) return false;
+    r.contactCar = car;
+    const v = hit.impact;
     const killed = v >= KILL_V;
     if (killed) this._kill(r,carBlow(car));
     else {
@@ -243,7 +246,7 @@ export class Carjack {
       if (!(r.hp > 0)) this._kill(r,carBlow(car));
       else {
         // knocked over: thrown again, the way they came out of the door
-        const st = launchBody({ x, z, y: r.y ?? 0, heading: h, impactVx: fx * v, impactVz: fz * v },
+        const st = launchBody({ x, z, y: r.y ?? 0, heading: car.heading ?? 0, impactVx: hit.nx * v, impactVz: hit.nz * v },
           { x: 0, y: 0.6, z: 0 }, 0.92 * PLAYER_SCALE);
         st.car = null; st.gy = r.y ?? 0;
         r.st = st; r.phase = 'thrown'; r.state = 'rag'; r.lay = null; r.t = 0;

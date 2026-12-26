@@ -144,10 +144,11 @@ export function trace(world, o, d, range, cars = [], targets = [], eye = o, hunt
   }
   // Only ranged weapons enable hunting. A walking bird cannot
   // block a punch, a conversation ray or a foot placement.
-  if (hunting) for (const kind of ['bird','wildlife']) {
-    const source=kind==='bird' ? world.birds : world.wildlife;
+  if (hunting) for (const kind of ['bird','wildlife','dog']) {
+    const source=kind==='bird' ? world.birds : kind==='dog' ? world.dogs : world.wildlife;
     const animal=source?.trace(o,d,max);
     if(animal && animal.distance<max) {
+      if (animal.cover) { offer(animal.distance,'wall'); continue; }
       offer(animal.distance,kind,animal.object,source);
       best.part=animal.part;
     }

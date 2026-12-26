@@ -88,20 +88,22 @@ test('auto preserves sharpness during a sporadic hitch and an unchanged 30 FPS c
   s.run(16.7, 120);
   assert.deepEqual(s.sizes, [1]);
   s.run(1000/30, 1200);
-  assert.deepEqual(s.sizes, [1, .75, 1]);
+  assert.deepEqual(s.sizes, [1, .875, 1]);
 });
 
 test('auto retains a faster buffer, tries higher quality on recovery, and backs off after a miss', () => {
   const s = setup();
-  s.run(1000/30, 96);
+  s.run(1000/30, 179);
+  assert.deepEqual(s.sizes, [1]);
+  s.run(1000/30, 1);
   s.run(1000/45, 205, true);
-  assert.deepEqual(s.sizes, [1, .75]);
-  assert.match(s.meter.innerHTML, /1920×1080 · auto 75 %/);
-  s.run(1000/60, 610);
-  assert.equal(s.sizes.at(-1), .875);
-  s.run(1000/41, 140);
+  assert.deepEqual(s.sizes, [1, .875]);
+  assert.match(s.meter.innerHTML, /2240×1260 · auto 87,5 %/);
+  s.run(1000/60, 960);
+  assert.equal(s.sizes.at(-1), 1);
+  s.run(1000/32, 240);
   s.run(1000/60, 600);
-  assert.deepEqual(s.sizes, [1, .75, .875, .75]);
+  assert.deepEqual(s.sizes, [1, .875, 1, .875]);
   s.display.resize(2560, 1440, 1.5, 1);
   s.run(50, 300);
   assert.equal(s.sizes.at(-1), 1);
@@ -116,7 +118,7 @@ test('GPU fallback and compact labels for common WebGL renderers', () => {
 
 test('auto detects gains even when both rates are below 16 FPS', () => {
   const s = setup();
-  s.run(100, 32);
+  s.run(100, 60);
   s.run(70, 60);
-  assert.deepEqual(s.sizes, [1, .75]);
+  assert.deepEqual(s.sizes, [1, .875]);
 });

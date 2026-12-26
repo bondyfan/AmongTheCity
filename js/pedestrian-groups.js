@@ -150,6 +150,7 @@ export class WalkingGroups {
           Math.max(0, sys._kVenue - sys._kStreet) * (route.busy ? Math.max(0.78, route.trade) : route.trade);
         const share = day * knob;
         const trail = sys.forest.uses(route.path, 0, route.span);
+        const localShare = trail ? sys.forest.share : sys.villages.groupShare(sys, route);
         for (const g of (route.groups ??= parties(route))) {
           const a = groupArc(g.members[0], wt, pose);
           groupPose(g.members[0], a.arc, a.sign, pose);
@@ -169,7 +170,7 @@ export class WalkingGroups {
           // even on clients that cannot draw the full distant crowd.
           if (shared) g.score *= 0.01;
           if (g.threshold < share) {
-            g.skipTrail = trail && g.threshold >= share * sys.forest.share;
+            g.skipWalk = g.threshold >= share * localShare;
             candidates.push(g);
           }
         }
@@ -180,7 +181,7 @@ export class WalkingGroups {
       if (room < g.members.length) continue;
       room -= g.members.length;
       // Leave the original party's places empty, even at the device cap.
-      if (g.skipTrail) continue;
+      if (g.skipWalk) continue;
       g.wanted = this.tick;
     }
 
@@ -208,7 +209,7 @@ export class WalkingGroups {
             (!q || (b.x - q.x) ** 2 + (b.z - q.z) ** 2 >= (q.r + 1.6) ** 2) &&
             !sys._hidden(b.x, b.z, fx, fz)
           ) {
-            if (g.skipTrail) {
+            if (g.skipWalk) {
               sys.forest.leave(sys, s);
               continue;
             }
