@@ -106,7 +106,8 @@ export function chooseRace(id, start) {
       const result=await replay(run);
       if (current!==version) return;
       rival=result;
-      challenge.textContent='Soupeř · '+rival.name+' · '+formatTime(rival.ms);
+      challenge.textContent='Soupeř · '+rival.name+' · Jízda '+formatTime(rival.ms)+
+        (rival.bestMs ? ' · Rekord '+formatTime(rival.bestMs) : '');
       go.textContent='Závodit proti '+rival.name;
       go.disabled=false;
     } catch (e) {
@@ -157,7 +158,8 @@ export function finishContent(body,time,rival,reason,actions,previous) {
     if (rival) {
       const diff=time-rival.ms;
       const label=diff===0?'Shodný čas':(diff<0?'Výhra':'Prohra')+' o '+formatTime(Math.abs(diff));
-      body.append(note(label+' · '+rival.name+' '+formatTime(rival.ms)));
+      body.append(note(label+' · '+rival.name+' · Jízda '+formatTime(rival.ms)+
+        (rival.bestMs ? ' · Osobní rekord '+formatTime(rival.bestMs) : '')));
     }
   }
   const status=announce(''), board=el('div','db-board');

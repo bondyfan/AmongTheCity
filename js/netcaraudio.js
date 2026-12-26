@@ -32,23 +32,25 @@ export function readCarMix(proxy, mix) {
 
 // A rider can leave with E, lose a seat race, get ejected or lose the
 // connection. Transition on the seat itself to cover every exit path.
-export function passengerAudio({ start, stop, crank, drive, radio }) {
-  let engine = null, starter = null;
+export function passengerAudio({ start, stop, coast = stop, crank, drive, radio }) {
+  let previous = null, phase = null;
   return (dt, seat, city) => {
     const ride = seat?.proxy && !seat.gone && !(seat.quiet > 2) ? seat : null;
-    const running = ride && !ride.hotwire && ride.ignition !== 'off' && !ride.crankLeft ? ride : null;
-    const turning = ride?.crankLeft ? ride : null;
-    if (starter && starter !== turning && starter !== running) stop();
-    if (engine !== running) {
-      if (engine) stop();
-      if (running) start(running.kind);
-      engine = running;
+    if (previous !== ride) {
+      if (previous) stop();
+      previous = ride;
+      phase = null;
     }
-    if (turning && turning !== starter) crank?.(turning.kind, turning.crankLeft);
-    starter = turning;
-    if (engine) {
-      const brake = engine.footBrake ? -Math.sign(engine.speed) : 0;
-      drive(dt, engine, engine.driveLoad, brake, engine.handBrake, city);
+    if (ride) {
+      const next = ride.crankLeft ? 'cranking' : ride.hotwire || ride.ignition === 'off' ? 'off' : 'running';
+      if (phase !== next) {
+        if (phase === 'running' || (phase === 'cranking' && next === 'off')) coast();
+        if (next === 'running') start(ride.kind);
+        if (next === 'cranking') crank?.(ride.kind, ride.crankLeft);
+        phase = next;
+      }
+      const brake = ride.footBrake ? -Math.sign(ride.speed) : 0;
+      drive(dt, ride, phase === 'running' ? ride.driveLoad : 0, brake, ride.handBrake, city);
     }
     radio.follow(ride);
     return ride;

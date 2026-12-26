@@ -3,6 +3,8 @@ import { floatBoat, moorings, passingBoat, pilot, steer, clamp } from './motion.
 import { boatModel, helm, types } from './models.js';
 import { startSwim, swimStep, landing, stand, blockedByBoat } from './swimmer.js';
 import { Splashes } from './effects.js';
+import { PondLife } from '../water/pond-life.js';
+import { climate } from '../climate.js';
 import { brookAt } from '../water/brook.js';
 import { chunkKey } from '../geo.js';
 import { waterPacket,waterPose } from './peers.js';
@@ -16,6 +18,7 @@ export class WaterPlay {
     this.scene=scene; this.world=world; this.p=p; this.host=host;
     this.waters=new Waters(world,sea);
     this.fx=new Splashes(scene,world,sea);
+    this.pond=new PondLife();
     this.boats=[]; this.sinking=[]; this.spawnIn=0; this.trafficIn=5;
     this.ride=null; this.swim=null; this.escape=null;
     this.trafficCount=0;
@@ -161,6 +164,7 @@ export class WaterPlay {
     const {x,z}=p.pos, w=this.waters.entry(x,z,p.y);
     if (!w) return false;
     const y=this.waters.level(w,x,z);
+    if (!w.pool && this.world.wetlandBank?.dryAt(x,z,y)) return false;
     if (!p.grounded && p.y>y+.35) return false;
     this.swim=startSwim(p,w,y,this.fx);
     this.host.changed();
@@ -262,9 +266,11 @@ export class WaterPlay {
     if(!this.active && !interrupt && p.grounded && p.speed>.32 && this.fx.age>.36) {
       const {x,z}=p.pos,cell=this.world.city?.chunkIndex?.get(chunkKey(x,z));
       const q=cell?.brooks?.length && brookAt(cell,x,z,this.world.terrain);
+      // The shoe plays its own splash on contact. Keep this visual burst silent.
       if(q && q.depth>.025 && p.y<q.water+.02 && Math.abs(p.y-q.y)<.13)
-        this.fx.burst(x,q.water,z,.085+Math.min(.15,p.speed*.027),true);
+        this.fx.burst(x,q.water,z,.085+Math.min(.15,p.speed*.027),true,false);
     }
+    this.pond.step(this,dt,climate);
     this.fx.update(dt,this.ride,ai,this.swim,p,night);
     this.last=this.active?{...p.pos}:null;
   }

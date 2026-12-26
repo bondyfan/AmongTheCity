@@ -1,6 +1,10 @@
+import { bedSoil } from './forest-bed.js';
+import { reliefGPU } from '../snow-relief.js';
+
 // The same scanned granite, per-class normals and footprint field used by
 // surfaces.js. Explicit derivatives keep texture filtering stable across seams.
 export const ground = /* wgsl */ `
+${reliefGPU}
 fn hash(p:vec2f) -> f32 {
   var a=fract(vec3f(p.xyx)*vec3f(.1031,.103,.0973));
   a+=dot(a,a.yzx+33.33);
@@ -12,6 +16,25 @@ fn noise(st:vec2f) -> f32 {
   let k=f*f*(3.-2.*f);
   return mix(mix(hash(i),hash(i+vec2f(1,0)),k.x),
              mix(hash(i+vec2f(0,1)),hash(i+1.),k.x),k.y);
+}
+// R is diffuse cover. G and B are the tighter silhouette and treetop
+// height used for off-screen reflection rays on still water.
+fn grove(p:vec2f) -> vec3f {
+  return textureSampleLevel(normals,repeatSampler,(frame.eye.xz+p)/1024.,i32(textureNumLayers(normals))-2,0.).rgb;
+}
+fn reflectedGrove(p:vec2f,ray:vec3f) -> f32 {
+  let reach=min(94.,20./max(.16,ray.y));
+  var cover=0.;
+  for (var i=0; i<6; i++) {
+    let t=(f32(i)+.5)/6.;
+    let d=reach*t*(.57+.43*t);
+    let trees=grove(p+ray.xz*d);
+    let rise=max(.0,ray.y*d);
+    let top=trees.b*31.875;
+    let leaf=smoothstep(.04,.75,trees.g)*(1.-smoothstep(top-2.,top+1.,rise));
+    cover=max(cover,leaf);
+  }
+  return cover;
 }
 fn graniteUV(p:vec2f) -> vec2f {
   return vec2f(dot(p,vec2f(.932,-.362)), -dot(p,vec2f(.362,.932))) / vec2f(3.35,2.4);
@@ -72,8 +95,11 @@ fn trackSurface(p:vec2f,uv:vec2f,dx:vec2f,dy:vec2f,base:vec3f) -> Ground {
 // mixed photographic terrain. Crossfade two scales of the game's litter.
 fn forestBed(p:vec3f,w:vec2f,dx:vec2f,dy:vec2f,s:Ground) -> Ground {
   let dist=length(p);
-  if (frame.wood.z<=0. || dist>=112. || frame.weather.x>.995) { return s; }
-  let st=(p.xz-frame.wood.xy)*frame.wood.z+.5;
+  if (frame.wood.z==0. || dist>=112. || frame.weather.x>.995) { return s; }
+  let scale=select(frame.wood.z,1./f32(textureDimensions(woodMask).x),frame.wood.z<0.);
+  let st=(p.xz-frame.wood.xy)*scale+.5;
+  // The mask follows the player. A detached camera may see beyond it.
+  if (any(st<=vec2f(.001)) || any(st>=vec2f(.999))) { return s; }
   let mask=textureSampleLevel(woodMask,repeatSampler,st,0.).r;
   if (mask<.002) { return s; }
   let turn=mat2x2f(.6,.8,-.8,.6);
@@ -87,12 +113,14 @@ fn forestBed(p:vec3f,w:vec2f,dx:vec2f,dy:vec2f,s:Ground) -> Ground {
   let pigment=smoothstep(.27,.75,leaf.g+.17*(bank-.5))*(.49+.51*fall);
   let moss=smoothstep(.46+.06*fall,.63+.07*fall,.45*noise(w*.53+18.)+.31*soil+.24*b.r);
   let litter=mix(vec3f(.127,.094,.069),vec3f(.32,.176,.085),pigment);
-  let bed=mix(litter,vec3f(.106,.132,.052),moss);
+  var bed=mix(litter,vec3f(.106,.132,.052),moss);
   let light=.76+.65*bank+.36*soil+.27*smoothstep(18.,58.,dist);
-  let speck=mix(.26+3.45*leaf.r,.65+1.50*leaf.r,moss);
+  var speck=mix(.26+3.45*leaf.r,.65+1.50*leaf.r,moss);
+  var rough=.75+.1*moss;
+  ${bedSoil}
   let cover=mask*(1.-smoothstep(74.,112.,dist))*(1.-smoothstep(15.,52.,abs(p.y)));
   let slope=mix(a.ba-.5,(b.ba-.5)*turn,k)*.96*cover;
-  return Ground(mix(s.base,bed*speck*light,cover),s.normal+vec3f(slope.x,0.,slope.y),mix(s.rough,.75+.1*moss,cover));
+  return Ground(mix(s.base,bed*speck*light,cover),s.normal+vec3f(slope.x,0.,slope.y),mix(s.rough,rough,cover));
 }
 struct Street { base:vec3f, normal:vec3f, rough:f32, water:f32 }
 fn street(layer:i32, p:vec3f, dx:vec2f, dy:vec2f, tint:vec3f, n:vec3f, uv:vec2f, ortho:bool, across:f32) -> Street {
@@ -256,13 +284,29 @@ fn street(layer:i32, p:vec3f, dx:vec2f, dy:vec2f, tint:vec3f, n:vec3f, uv:vec2f,
     let ridge=.61*bank.r+.39*ripple.r;
     let hollow=1.-smoothstep(.19,.48,ridge+.16*(dust.r-.5));
     let grain=.18*(dust.r-.5)+.15*(ripple.g-.5)+.19*(dust.g-.5);
-    let powder=vec3f(.79,.845,.904)*clamp(.82+.25*ridge+grain,.62,1.08)
+    var powder=vec3f(.79,.845,.904)*clamp(.82+.25*ridge+grain,.62,1.08)
       *(1.-vec3f(.26,.21,.155)*hollow);
+    let zero=128./255.;
+    var slope=.136*(bank.ba-zero)+.106*(ripple.ab-zero)+.083*((dust.ba-zero)*turn);
+    let survey=frame.scales[3].yzw;
+    if (survey.z>=0. && (ortho || layer<6 || track)) {
+      var lot=vec3f(0.);
+      if (survey.z>.5 && n.y>.93 && (ortho || layer==0 || layer==3) && d<56.) {
+        let at=(frame.eye.xz-survey.xy)+p.xz;
+        if (max(abs(at.x),abs(at.y))<127.) {
+          lot=textureSampleLevel(normals,repeatSampler,at/256.+.5,i32(textureNumLayers(normals))-1,0.).rgb;
+          lot.b*=1.-smoothstep(33.,56.,d);
+        }
+      }
+      let packSnow=snowRelief(w,dx,dy,bank,ripple,dust,frame.weather.x,snow,base,lot,survey.z);
+      base=packSnow.soil;
+      snow=packSnow.cover;
+      powder=packSnow.powder;
+      slope=packSnow.slope;
+    }
     base=mix(base,powder,snow);
     rough=mix(rough,.94,snow);
-    let zero=128./255.;
-    let slope=.136*(bank.ba-zero)+.106*(ripple.ab-zero)+.083*((dust.ba-zero)*turn);
-    bump=bump*(1.-.83*snow)+slope*snow;
+    bump=bump*(1.-select(.83,1.,ortho)*snow)+slope*snow;
   }
   // Contact shadows must also darken a fresh layer of snow.
   if (d<72.) {

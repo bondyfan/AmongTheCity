@@ -2,14 +2,15 @@ import { farTemplate } from '../treeshapes.js';
 import { geometryBuffers } from './geometry.js';
 
 // The existing tree baker renders coverage, normals and occlusion into a
-// WebGL target. Queue one asynchronous read per bake. Until the fence signals,
-// keep the same solid proxy that the shadow and indirect passes always use.
+// WebGL target. A resolution change has the same species and UV layout.
+// Keep the published atlas until the replacement is ready. A bare season
+// passes null and must drop all summer imagery immediately.
 export class CrownAtlas {
   update(renderer, target, textures, cache) {
     if (this.source !== target) {
-      this.dispose();
+      if (!target) return this.dispose();
+      this.releaseRead();
       this.source=target;
-      if (!target) return;
       const gl=this.gl=renderer.getContext();
       if (!gl.fenceSync || gl.isContextLost()) return;
       const previous=renderer.getRenderTarget();
@@ -30,7 +31,10 @@ export class CrownAtlas {
     const {gl,fence}=this;
     if (fence) {
       const status=gl.clientWaitSync(fence,0,0);
-      if (status===gl.TIMEOUT_EXPIRED) return;
+      if (status===gl.TIMEOUT_EXPIRED) {
+        if (this.group) cache.get(this.mesh);
+        return;
+      }
       const {width,height}=target;
       const bytes=new Uint8Array(width*height*4);
       try {
@@ -42,10 +46,12 @@ export class CrownAtlas {
         this.releaseRead();
       }
       // Row zero is the bottom of the GL cell, as are the template UVs.
-      const texture=this.texture=textures.create(width,height);
+      const texture=textures.create(width,height);
       textures.device.queue.writeTexture({texture},bytes,{bytesPerRow:width*4},[width,height]);
       textures.mips.generate(texture);
       this.group=textures.group(texture,false);
+      this.texture?.destroy();
+      this.texture=texture;
       if (!this.mesh) {
         this.mesh=farTemplate();
         // Keep the solid proxy's 0,1,2 tags distinct from the atlas template.

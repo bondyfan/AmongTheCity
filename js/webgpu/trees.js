@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { TREE_U } from '../treeshader.js';
 import { SP, SPECIES, tagSpecies, tagVariant, groundOf } from '../treeshapes.js';
+import { crownScale, MAX_CROWN_SCALE, spraySpecies } from '../tree-lod.js';
 
 // Solid geometry for shadows, GI, winter silhouettes and atlas warm-up.
 const models = [];
@@ -68,16 +69,37 @@ export function distantTree(bare=false) {
   return proxy;
 }
 
-export function treeInstance(out,k,eye,kind=10,bare=false) {
+const smooth = T.MathUtils.smoothstep;
+
+// The two bands never overlap. The model and atlas split the MSAA samples.
+// Closer in, only the new shoots fade. Keep one threshold for every pass
+// in the unused emissive-map flag (negative so it cannot enable emission).
+export function treeInstance(out,k,eye,kind=10,bare=false,record=null) {
   const species = tagSpecies(Math.round(out[k+16]*255),Math.round(out[k+18]*255));
   const near = TREE_U.uTreeNear.value;
   const dx = out[k+12]+eye.x-near.x, dz = out[k+14]+eye.z-near.y;
-  const cut = (near.z+near.w)*.5;
-  const d2=dx*dx+dz*dz;
-  const spray=TREE_U.uTreeSpray.value;
-  const reach=spray.y;
-  const scanned=!bare && species!==4 && species!==6 && species!==7 && species!==15 && d2<reach*reach;
-  if (kind===10 ? species!==9 && d2<cut*cut : d2>=cut*cut || scanned!==(kind===13)) return false;
+  const scale=crownScale(out,k);
+  const distance=Math.hypot(dx,dz);
+  if (record && species!==SP.SHRUB) {
+    // Inside the blend a move in either direction changes sample coverage,
+    // even if the number of instances stays the same.
+    const gap=Math.max(0,near.z*scale-distance,distance-near.w*scale);
+    record.treeMargin=Math.min(record.treeMargin,gap);
+  }
+  const d=distance/scale;
+  const model=species===SP.SHRUB || d>=near.w ? 0 : 1-smooth(d,near.z,near.w);
+  let solid=model;
+  if (kind===10 ? model===1 : !model) return false;
+  if (kind===13) {
+    const band=TREE_U.uTreeSpray.value;
+    // In a thicket where the budget cannot cover even a short run-up,
+    // keep the lobed crown instead of switching right at the windscreen.
+    const leaves=!bare && spraySpecies(species) && d<band.y
+      ? (1-smooth(d,band.x,band.y))*smooth(band.y,12,21) : 0;
+    if (!leaves) return false;
+    solid=1-leaves;
+  }
+  out[k+23]=-solid;
   out[k+27] = kind;
   if (kind===10) {
     const cell=species*2+tagVariant(Math.round(out[k+17]*255));
@@ -93,27 +115,25 @@ export function treeInstance(out,k,eye,kind=10,bare=false) {
   return true;
 }
 
-// Keep a far grove until a tree can cross the near/far boundary. The
+// Keep a far grove until a tree can enter the blend. The
 // triangle inequality bounds the change in distance for the whole grove.
 export function groveValid(record,bare=false) {
   if (record.bare!==bare || record.atlas!==TREE_U.uTreeImp.value) return false;
   const near=TREE_U.uTreeNear.value;
   const shift=Math.hypot(near.x-record.treeX,near.y-record.treeZ);
-  const radius=Math.abs((near.z+near.w)*.5-record.treeRadius);
+  const radius=MAX_CROWN_SCALE*Math.max(Math.abs(near.z-record.treeInner),Math.abs(near.w-record.treeOuter));
   return shift+radius===0 || shift+radius<record.treeMargin;
 }
 
 export function packGrove(out,stride,count,origin,record,bare=false) {
   const near=TREE_U.uTreeNear.value;
-  const radius=(near.z+near.w)*.5;
-  let margin=Infinity, n=0;
+  record.treeMargin=Infinity;
+  let n=0;
   for (let k=0;k<count*stride;k+=stride) {
-    const dx=out[k+12]+origin.x-near.x, dz=out[k+14]+origin.z-near.y;
-    margin=Math.min(margin,Math.abs(Math.hypot(dx,dz)-radius));
-    if (!treeInstance(out,k,origin,10,bare)) continue;
+    if (!treeInstance(out,k,origin,10,bare,record)) continue;
     const to=n++*stride;
     if (k!==to) out.copyWithin(to,k,k+stride);
   }
-  Object.assign(record,{bare,atlas:TREE_U.uTreeImp.value,treeX:near.x,treeZ:near.y,treeMargin:margin,treeRadius:radius,treeCount:n});
+  Object.assign(record,{bare,atlas:TREE_U.uTreeImp.value,treeX:near.x,treeZ:near.y,treeInner:near.z,treeOuter:near.w,treeCount:n});
   return n;
 }

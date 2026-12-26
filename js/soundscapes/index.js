@@ -2,11 +2,12 @@ import { ambientLevel, audioGraph, cachedSound, cityAmbience, releaseScape, spea
 import { MOBILE } from '../mobile.js';
 import { regionId } from '../regions.js';
 import { worldPhase } from '../worldclock.js';
-import { habitat, ecology, stream } from './habitat.js';
+import { habitat, stream } from './habitat.js';
+import { Nature } from './nature.js';
+import { PondVoices } from './pond.js';
 import { venue } from './venues.js';
 import { Voices } from './voices.js';
 
-const birds = ['tit','blackbird','finch'];
 const choose = a => a[Math.floor(Math.random()*a.length)];
 const delay = (a,b) => a+(b-a)*Math.random();
 const dist = (a,b) => Math.hypot(a.x-b.x,a.z-b.z);
@@ -42,56 +43,11 @@ export class Soundscapes {
 
   reset(t) {
     this.voices?.stop();
-    this.reply = null;
+    this.nature = new Nature(t);
+    this.pondVoices = new PondVoices(t);
     this.group = null;
     this.land = null;
     this.detail = t+delay(3,8);
-    this.call = t+delay(1.7,5);
-    this.insect = t+delay(1,4);
-  }
-
-  nature(ear,beds,climate,hour,t,flocks) {
-    const land = this.land, k = ecology(climate,hour,worldPhase(512),ear.x,ear.z);
-    if (land.grass>.015 && !climate.bare) beds.push({id:'grass',name:'meadow',
-      gain:2.55*Math.sqrt(land.grass)*k.grass,hz:13000,rate:.98});
-    if (land.trees>.015) beds.push({id:'trees',name:'canopy',
-      gain:1.04*Math.sqrt(land.trees)*k.trees,hz:climate.bare?3800:13200});
-    const river = this.water;
-    if (river) beds.push({id:'water',name:'brook',point:river,width:.77,
-      gain:1.78*river.gain*(1-.37*climate.snow),hz:river.hz,rate:river.rate});
-
-    const flushed = flocks?._soundT>0 && flocks._t-flocks._soundT<4;
-    const songs = k.birds>.08 && !flushed && flocks?.enabled!==false && flocks?.density!==0 &&
-      land.trees>.09 && ['cz','be-liege'].includes(regionId());
-    ear.songs = songs;
-    ear.insects = k.insects>.15 && land.grass>.1;
-    if (!songs) {
-      this.reply = null;
-      this.call = Math.max(this.call,t+1.5);
-    } else {
-      this.nextBird ??= choose(birds);
-      lookup(this.nextBird);
-      if (t>=this.call) {
-        const options = land.wood.filter(p=>audible(p,ear) && (!this.reply || dist(p,this.reply)>11));
-        const point = choose(options);
-        const name = this.nextBird;
-        const answer = !this.reply && point && Math.random()<.54;
-        this.reply = answer ? point : null;
-        this.call = t+(answer ? delay(2.9,5.4) : delay(6,15)/k.birds);
-        this.nextBird = choose(birds.filter(b=>b!==name));
-        if (point) return {name,point,range:40,local:false,hz:14800,
-          gain:(name==='tit' ? .69 : .36)*delay(.72,1.12)*Math.sqrt(k.birds)};
-      }
-    }
-    if (ear.insects) {
-      lookup('cricket');
-      if (t>=this.insect) {
-        const point = choose(land.field.filter(p=>dist(p,ear)<12));
-        this.insect = t+delay(12,26);
-        if (point) return {name:'cricket',gain:2.1*k.insects,range:17,point,
-          local:false,hz:15500,rate:delay(.9,1.1)};
-      }
-    } else this.insect = Math.max(this.insect,t+.85);
   }
 
   people(ear,beds,place,t,booth,allowVoices) {
@@ -125,7 +81,7 @@ export class Soundscapes {
     }
   }
 
-  update(world,pos,y,dir,settings,climate,hour,onFoot,booth=false) {
+  update(world,pos,y,dir,settings,climate,hour,onFoot,booth=false,pond) {
     const graph = audioGraph();
     if (!graph || !ambientLevel() || settings.volume===0 || document.hidden) {
       this.stop();
@@ -135,7 +91,7 @@ export class Soundscapes {
     const t = graph.ctx.currentTime, {x,z} = pos;
     const last = this.ear;
     const jump = !last || dist(last,pos)>30 || Math.abs(y-last.y)>8;
-    if (!jump && t<this.next) return;
+    if (!jump && !pond?.rise && t<this.next) return;
     this.next = t+(MOBILE ? .105 : .066);
     if (jump) this.reset(t);
     const length = Math.hypot(dir.x,dir.z)||1;
@@ -155,8 +111,16 @@ export class Soundscapes {
       ear.kind = place.kind;
       event = this.people(ear,beds,place,t,booth,settings.chatter!==false && settings.chatVoice!==false);
     } else if (!booth) {
-      this.water = stream(world,x,y,z);
-      event = this.nature(ear,beds,climate,hour,t,world.birds);
+      const river = stream(world,x,y,z);
+      if (river) beds.push({id:'water',name:'brook',point:river,width:.77,
+        gain:1.78*river.gain*(1-.37*climate.snow),hz:river.hz,rate:river.rate});
+      // On a mixed bank keep the second canopy layer out of the way
+      // of the point sources. The global voice limit still applies.
+      event = this.nature.mix(ear,beds,this.land,climate,hour,worldPhase(512),t,
+        world.birds,regionId(),MOBILE || !!pond?.sites,lookup);
+      event = this.pondVoices.mix(ear,this.land,climate,hour,t,pond,lookup) ?? event;
+      if (ear.rises && pond.wait<3 && !pond.rise && this.voices.live.size>=this.voices.limit-1)
+        event=null;
     }
     this.voices.mix(ear,beds,event,duck);
     if (MOBILE && t>=(this.trimAt??0)) {

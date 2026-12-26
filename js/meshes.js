@@ -61,7 +61,7 @@ import { groundFor, fallFor } from './terrain.js';
 import { runwayInto } from './runway.js';
 import { airPavement, beyondThreshold } from './airfield-paving.js';
 import { SURF, surfaceMaterial } from './surfaces.js';
-import { trackFinish, trackSection, trackCap } from './forest-track.js';
+import { trackFinish, trackSection, trackEnd, trackCap } from './forest-track.js';
 import { ROAD_FINISH, pragueStreet, streetQuad, streetCoordinates, utilityCut } from './prague-streets.js';
 import { furnitureInto } from './furniture.js';
 import { lampGeoms } from './streetlamps.js';
@@ -2260,6 +2260,7 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
   const puits = LIEGE && f.d && f.n==='Rue Puits-en-Sock' && !f.br && hw>=4 && len>15;
   const setts = LIEGE && (f.n==='Place du Congrès' || f.n==='Rue Roture');
   const trail = !cleared && !setts && sink.ln && trackFinish(f, hw);
+  const trailSoil = trail && graded ? sink.ground : null;
   const surf = setts ? SURF.cobble : cleared ? SURF.asphalt :
     trail && f.s === 'grass' ? SURF.dirt : surfOfRoad(f);
   const street = !cleared && pragueStreet(f, surf, SURF, region().id);
@@ -2428,7 +2429,7 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
   // eight samples, each boundary then bisected to a centimetre, and drawn as
   // the slab the whole piece would have been (deck, two edges, and a face
   // across the cut end, toward the road).
-  const radius = hw + (trail ? (trail.kind === 0 ? .32 : .61) : 0);
+  const radius = trail ? trail.toe : hw;
   const footPieces = (i) => {
     const ax = q[i][0], az = q[i][1], bx = q[i + 1][0], bz = q[i + 1][1];
     const [pax, paz] = per[i], [pbx, pbz] = per[i + 1];
@@ -2464,7 +2465,7 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
       sink.at(surf);
       if (trail) {
         const cut = { q:[[x0,z0],[x1,z1]], per:[[p0x/hw,p0z/hw],[p1x/hw,p1z/hw]] };
-        trackSection(sink, trail, cut, 0, [y0,y1], graded ? terrain : null, cr, cg, cb);
+        trackSection(sink, trail, cut, 0, [y0,y1], trailSoil, cr, cg, cb);
         return;
       }
       sink.quad(x0 - p0x, y0, z0 - p0z, x1 - p1x, y1, z1 - p1z, x1 + p1x, y1, z1 + p1z, x0 + p0x, y0, z0 + p0z, cr, cg, cb);
@@ -2524,7 +2525,7 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
       continue;
     }
     if (trail) {
-      trackSection(sink, trail, fr, i, ys, graded ? terrain : null, cr, cg, cb);
+      trackSection(sink, trail, fr, i, ys, trailSoil, cr, cg, cb);
       continue;
     }
     const left0 = joined ? mouthY(i,ax-pax*hw,az-paz*hw,y0) : y0;
@@ -2674,7 +2675,8 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
   const caps = cleared ? sink.ln.length : 0;
   for (const i of [0, q.length-1]) if (!capOff(i)) {
     const start = sink.mark();
-    capDisc(sink, q[i][0], ys[i], q[i][1], hw, cr, cg, cb, f, s0 + along[i], terrain, city);
+    if (trail?.shoulder) trackEnd(sink, trail, fr, i, ys[i], trailSoil, cr, cg, cb);
+    else capDisc(sink, q[i][0], ys[i], q[i][1], hw, cr, cg, cb, f, s0 + along[i], terrain, city);
     if (trail) trackCap(sink, start, trail, fr, i);
   }
   if (cleared) for (let j = caps + 1; j < sink.ln.length; j += 2) sink.ln[j] = -.5;
@@ -4541,10 +4543,11 @@ export function buildBuildingsMesh(city, cx, cz, mats) {
   let lmBatch = null;
   for (const f of cell.buildings) {
     if (f._home !== key) continue;
-    // A landmark is modelled by hand (js/landmarks.js) and is the same model in
-    // every tier: never hidden behind a shell, never dropped as small.
+    // Hand-built landmarks can provide their own distant model. They never
+    // get a generic shell or disappear through the small-building filter.
     if (f.musicHall || palacPart(f)) continue; // These have dedicated shells.
-    const lm = landmarkOf(f);
+    const model = landmarkOf(f);
+    const lm = mats.shellLod && model?.shellModel || model;
     if (lm) {
       (lmBatch ??= new LandmarkBatch()).add(lm, f, mats.terrain ? groundFor(f, mats.terrain) : 0, mats.terrain ?? null, cell.roads,
         lm.store || lm.wordmarks ? { cell, marks } : null);

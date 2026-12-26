@@ -146,12 +146,27 @@ test('Dubina: two friends, slower attempt, new PB, stable shared challenge and e
   assert.equal(pb.best.id,pb.runId);
   const original=results(sql,'replay',{id:old.runId},650000);
   assert.equal(original.ms,old.best.ms);
+  assert.equal(original.bestMs,pb.best.ms);
   assert.deepEqual(original.trace,ride());
   assert.equal(results(sql,'board',{rider:b},650000).best.rank,2);
   assert.equal(results(sql,'replay',{id:old.runId},RETENTION+300001).error,404);
   prune(sql,RETENTION+320000);
   assert.equal(results(sql,'board',{rider:b},RETENTION+320000).best,null);
   assert.equal(results(sql,'board',{rider:a},RETENTION+320000).top.length,1);
+});
+test('Dubina: replay PB belongs to the rider even after renaming, ties and expiry',t=>{
+  const sql=board(t), a=crypto.randomUUID(), b=crypto.randomUUID();
+  const fast=save(sql,a,'Dřívější',101000,200000);
+  const link=save(sql,a,'Jana',130000,400000);
+  save(sql,b,'Jana',98000,450000);
+  const replay=now=>results(sql,'replay',{id:link.runId},now);
+  const run=replay(500000);
+  assert.equal(run.name,'Jana');
+  assert.equal(run.ms,ride(130000).at(-1)[0]);
+  assert.equal(run.bestMs,fast.best.ms);
+  assert.deepEqual(Object.keys(run).sort(),['bestMs','id','ms','name','trace']);
+  assert.ok(!JSON.stringify(run).includes(a));
+  assert.equal(replay(RETENTION+200001).bestMs,run.ms);
 });
 test('Dubina: top 20, tied time and personal position beyond first page',t=>{
   const sql=board(t);

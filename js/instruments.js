@@ -109,7 +109,7 @@ export function makeInstruments(geometry, car) {
     g.fillStyle = '#070c12'; g.fillRect(0, 0, cv.width, cv.height);
     if (car.kind === 'picasso') {
       // The centre LCD has a horizontal rev counter and a large digital speed.
-      const rpm = car.ignition === 'off' ? 0 : drive?.rpm ?? 790;
+      const rpm = car.ignition === 'off' ? 0 : car.ignition === 'cranking' ? 225 : drive?.rpm ?? 790;
       for (let i = 0; i < 25; i++) {
         g.fillStyle = i*200 < rpm ? (i >= 21 ? '#ff7952' : accent) : '#1f343f';
         g.fillRect(22+i*12, 46, 9, 22);

@@ -6,32 +6,39 @@
 import { BIKES } from './bikemodel.js';
 import { makeRidePose } from './poses.js';
 import { makePedal } from './gait.js';
-import { MX, YZ, riderFit } from './motocross/spec.js';
+import { MX, YZ } from './motocross/spec.js';
+import { makeMotoPose, releaseRider } from './motocross/rider.js';
 import { helmet } from './motocross/helmet.js';
 import { spawnedBike } from './bike-spawn.js';
 import { expired, newLife, validLife } from './world-repairs.js';
 import { nowMs } from './worldclock.js';
 
-export function poseBike(c, b) {
+export function poseBike(c, b, dt = 0, speed = b.v ?? 0) {
+  const mx = b.type === MX;
   if (b.rider !== c || b.riderType !== b.type) {
+    releaseRider(c);
     b.rider = c;
     b.riderType = b.type;
     helmet(c, b.type === MX);
     c.actStop?.();
     c.sitPose(1); // use the procedural joint driver on modelled characters
-    b.ridePose = makeRidePose(c.parts);
-    b.pedalPose = makePedal(c.parts);
+    b.ridePose = mx ? makeMotoPose(c) : makeRidePose(c.parts);
+    b.pedalPose = mx ? null : makePedal(c.parts);
     b.scale = c.group.scale.y * -c.parts.kneeL.position.y / 0.415;
   }
-  const mx = b.type === MX, fit = mx ? riderFit(b) : BIKES[b.type].fit;
   c.group.position.set(b.x, b.y, b.z);
   c.group.rotation.set(b.pitch, b.heading, -b.roll, 'YXZ');
-  b.ridePose(fit, b.steer, b.stand);
-  b.pedalPose(fit, mx ? Math.PI * .5 + .9 : b.crank, b.stand, b.roll);
+  if (mx) b.ridePose(b, dt, speed);
+  else {
+    const fit = BIKES[b.type].fit;
+    b.ridePose(fit, b.steer, b.stand);
+    b.pedalPose(fit, b.crank, b.stand, b.roll);
+  }
   c.fist?.(0.76);
 }
 
 export function standUp(c, h) {
+  releaseRider(c);
   helmet(c, false);
   c.group.rotation.set(0, h, 0, 'XYZ');
   c.actStop?.();
@@ -177,7 +184,7 @@ export class BikeRoom {
     const delta = crank - b.crank;
     if (type === MX) b.crank = crank;
     else b.crank += cadence * dt + Math.atan2(Math.sin(delta), Math.cos(delta)) * Math.min(1, dt * 9);
-    poseBike(r.cit, b);
+    poseBike(r.cit, b, dt, dt > 0 ? ds / dt : 0);
     b.spin += ds / ((type === MX ? YZ : BIKES[type]).wheelR * b.scale);
     r.seated = false;
     return true;

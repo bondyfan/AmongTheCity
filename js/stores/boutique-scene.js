@@ -2,56 +2,10 @@ import * as T from 'three';
 import { avatars } from '../characters/avatars.js';
 import { makeHuman } from '../characters/human.js';
 import { decorate } from './boutique-decor.js';
-import { lettering, paint } from './boutique-sign.js';
+import { paint } from './boutique-sign.js';
 import { boutiqueAudio } from './boutique-audio.js';
 import { curtainZ } from './fitting-walk.js';
-
-function slidingDoors(root, name) {
-  const rail = new T.MeshStandardMaterial({ color: 0x393834 });
-  const pane = new T.MeshBasicMaterial({ color: 0xa5ccdf, transparent: true, opacity: 0.18, depthWrite: false });
-  const decal = new T.MeshBasicMaterial({ map: lettering(name, '#fdfaf7', '#393834') });
-  const leaves = [];
-  const doorway = new T.Group();
-  root.add(doorway);
-  for (const side of [-1, 1]) {
-    const wall = new T.Mesh(new T.BoxGeometry(4.23, 3.8, 0.115), rail);
-    wall.position.set(3.55 * side, 1.9, 6.53);
-    doorway.add(wall);
-  }
-  const header = new T.Mesh(new T.BoxGeometry(3, 1, 0.115), rail);
-  header.position.set(0, 3.32, 6.53);
-  doorway.add(header);
-  const porch = new T.Mesh(new T.BoxGeometry(11, 0.06, 4), new T.MeshStandardMaterial({ color: 0x857867 }));
-  porch.position.set(0, -0.025, 8.65);
-  doorway.add(porch);
-  for (const side of [-1, 1]) {
-    const leaf = new T.Group();
-    leaf.position.set(side * 0.72, 1.42, 6.65);
-    const face = new T.Mesh(new T.PlaneGeometry(1.44, 2.84), pane);
-    const logo = new T.Mesh(new T.PlaneGeometry(1.39, 0.24), decal);
-    logo.position.z = 0.01;
-    leaf.add(face, logo);
-    for (const x of [-0.7, 0.7]) {
-      const bar = new T.Mesh(new T.BoxGeometry(0.046, 2.84, 0.069), rail);
-      bar.position.x = x;
-      leaf.add(bar);
-    }
-    const sill = new T.Mesh(new T.BoxGeometry(1.43, 0.097, 0.069), rail);
-    sill.position.y = -1.36;
-    leaf.add(sill);
-    root.add(leaf);
-    leaves.push(leaf);
-  }
-  return (s) => {
-    const active = s.phase === 'enter' || s.phase === 'exit';
-    doorway.visible = active;
-    const open = T.MathUtils.smoothstep(s.z, s.phase === 'exit' ? 5.4 : 7.04, s.phase === 'exit' ? 6.39 : 7.94);
-    for (const [i, leaf] of leaves.entries()) {
-      leaf.visible = active;
-      leaf.position.x = (i === 0 ? -1 : 1) * (0.72 + 1.414 * (s.phase === 'exit' ? open : 1 - open));
-    }
-  };
-}
+import { boutiqueView } from './boutique-view.js';
 
 function curtain(root, cx, color) {
   // The fabric gathers on the left. Folds deepen as the rings slide together.
@@ -129,10 +83,12 @@ function mirror(root) {
   frame.add(glass);
   const eye = new T.Vector3(),
     cam = new T.PerspectiveCamera();
-  cam.rotation.y = angle + Math.PI;
+
   return {
     render(renderer, scene, camera) {
       frame.worldToLocal(eye.copy(camera.position));
+      frame.getWorldQuaternion(cam.quaternion);
+      cam.rotateY(Math.PI);
       if (eye.z < 0.1) return;
       const { x, y, z } = eye;
       eye.z = -z;
@@ -155,10 +111,15 @@ function mirror(root) {
   };
 }
 
-export function boutiqueScene(renderer, player, name) {
-  const scene = new T.Scene(),
-    camera = new T.PerspectiveCamera(54, 1, 0.04, 45);
-  scene.background = new T.Color(0xf5ebdf);
+// A room in city coordinates. Only the doorway pass sees this subtree, so
+// light from the shop never bleeds into the street or the flat above.
+export function boutiqueScene(renderer, player, name, city, camera, path) {
+  const view = boutiqueView(camera, path, renderer);
+  const scene = new T.Group();
+  scene.name = 'Prodejna · ' + name;
+  scene.visible = false;
+  path.point(scene.position, 0, 0, 0);
+  scene.rotation.y = path.door.yaw;
   scene.add(new T.HemisphereLight(0xfffaf4, 0xeccbb7, 1.27));
   const key = new T.DirectionalLight(0xffedd7, 1.49);
   key.position.set(1.9, 6.6, 3.8);
@@ -169,7 +130,7 @@ export function boutiqueScene(renderer, player, name) {
   key.shadow.normalBias = 0.021;
   const fill = new T.DirectionalLight(0xf1f6ff, 0.7);
   fill.position.set(-4, 3, -2);
-  scene.add(key, fill);
+  scene.add(key, fill, key.target, fill.target);
   for (const [x, z] of [
     [0, -3.18],
     [-2.8, 2.3],
@@ -181,7 +142,6 @@ export function boutiqueScene(renderer, player, name) {
     scene.add(lamp);
   }
   const { root, actorShadow, velvet } = decorate(scene, name);
-  const slide = slidingDoors(root, name);
   const drawCurtain = curtain(root, 0, velvet);
   curtain(root, -3.94, velvet)(0);
   const glass = mirror(root);
@@ -199,63 +159,53 @@ export function boutiqueScene(renderer, player, name) {
     return actor;
   }
   const staff = clerk && human(clerk, null, 0, 3.28, -4.55, Math.PI * 0.82);
-  const sound = boutiqueAudio(player);
-  let actor,
-    focus = 0,
-    frame = 0;
+  const sound = boutiqueAudio();
+  // Keep the real walker on both sides of the opening. The identity
+  // transform also lets reskin replace its mesh after a confirmed purchase.
+  const pass = new T.Group(), parent = player.mesh.parent ?? city;
+  city.add(pass);
+  pass.add(scene, player.mesh);
+  let actor, frame = 0;
   return {
-    render(dt, s, sidebar, turn) {
-      if (!actor || actor.worn !== s.shown) {
+    get full() { return view.full; },
+    move(dt, s, sidebar, turn) {
+      view.move(dt, s, sidebar);
+      sound(s);
+      if (!path.open) return;
+      if (s.fitting && (!actor || actor.worn !== s.shown)) {
         actor?.dispose();
         actor = human(av, head, s.shown, s.x, s.z, s.yaw, player._cit.cut);
       }
-      actor.group.position.set(s.x, 0.023, s.z);
-      actor.group.rotation.y = s.yaw + turn;
-      actor.walk(s.stride, Math.min(1, s.speed / 1.5), 0, s.speed);
+      if (actor) actor.group.visible = s.fitting;
+      if (s.fitting) {
+        actor.group.position.set(s.x, 0, s.z);
+        actor.group.rotation.y = s.yaw + turn;
+        actor.walk(s.stride, Math.min(1, s.speed / 1.5), 0, s.speed);
+      }
       actorShadow.position.set(s.x, 0.026, s.z);
       drawCurtain(s.open);
-      slide(s);
-      sound(s);
-      const width = window.innerWidth,
-        height = window.innerHeight;
-      const portrait = width < 690 && width < height;
-      const k = (focus += (Number(s.fitting) - focus) * (1 - Math.exp(-7 * dt)));
-      const aspect = width / height;
-      camera.aspect = aspect;
-      camera.fov = T.MathUtils.lerp(56, portrait ? 60 : 37, k);
-      const side = T.MathUtils.smoothstep(Math.abs(s.x), 1.25, 3.8);
-      camera.position.set(
-        s.x * (0.68 + 0.21 * side) * (1 - k),
-        2.02 + side * 0.92 - 0.88 * k,
-        T.MathUtils.lerp(s.z + 3.35, -0.58, k),
-      );
-      camera.lookAt(
-        T.MathUtils.lerp(s.x * (0.73 + 0.14 * side), -0.47, k),
-        T.MathUtils.lerp(1.2, 0.95, k),
-        T.MathUtils.lerp(s.z - 1.13, -4.16, k),
-      );
-      camera.setViewOffset(
-        width,
-        height,
-        portrait ? 0 : k * sidebar * 0.5,
-        portrait ? k * sidebar * 0.5 : 0,
-        width,
-        height,
-      );
-      const exposure = renderer.toneMappingExposure,
-        shadow = renderer.shadowMap;
-      const update = shadow.needsUpdate;
+    },
+    render(s, gpu) {
+      const exposure = renderer.toneMappingExposure, shadow = renderer.shadowMap;
+      const update = shadow.needsUpdate, visible = player.mesh.visible;
       try {
+        scene.visible = true;
+        if (s.fitting) player.mesh.visible = false;
         renderer.toneMappingExposure = 0.92;
         shadow.needsUpdate = true;
-        if (s.fitting || s.z < -0.5 || frame++ % 4 === 0) glass.render(renderer, scene, camera);
-        renderer.render(scene, camera);
+        if (path.open && (s.fitting || s.z < -0.5 || frame++ % 4 === 0)) glass.render(renderer, pass, camera);
+        view.draw(gpu, () => renderer.render(pass, camera));
       } finally {
+        player.mesh.visible = visible;
+        scene.visible = false;
         renderer.toneMappingExposure = exposure;
         shadow.needsUpdate = update;
       }
     },
     dispose() {
+      view.dispose();
+      if (player.mesh.parent === pass) parent.add(player.mesh);
+      pass.removeFromParent();
       actor?.dispose();
       staff?.dispose();
       glass.dispose();

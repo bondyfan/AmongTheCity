@@ -37,7 +37,7 @@ export function pragueProfile(f,typ,region) {
   else kind='modern';
   const classical=kind==='core'||kind==='block';
   const palette=paint[kind];
-  const wall=palette[Math.floor(rnd(seed,0)*palette.length)];
+  const wall=f.n==='palác Kinských'?0xf5b6a1:palette[Math.floor(rnd(seed,0)*palette.length)];
   return {kind,seed,wall,classical,trim:stone[seed%stone.length],base:base[(seed>>>4)%base.length],
     ink:enamel[(seed>>>6)%enamel.length],accent:render[(seed>>>8)%render.length]};
 }

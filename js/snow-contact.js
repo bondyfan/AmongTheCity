@@ -6,6 +6,7 @@ import { miruLight, scans } from './miru-material.js';
 import { SURF } from './surfaces.js';
 import { trackedLayer } from './forest-track.js';
 import { compressedSnow } from './forest-track-weather.js';
+import { fieldCover } from './snow-settle.js';
 
 const clamp = x => Math.min(1, Math.max(0, x));
 // Match surfaces.js at the tyre, including wear, the paint and runway
@@ -42,7 +43,9 @@ export function snowCover(depth, x, z, { id, u, v, across, up, y }) {
     }
   }
   if (id === SURF.ballast) drift *= .56;
-  return clamp(drift) * smooth(.48, .93, up) * smooth(0, 1.04 - .48 * grit, depth);
+  const cover = clamp(drift) * smooth(.48, .93, up) * smooth(0, 1.04 - .48 * grit, depth);
+  return id === -1 || id === SURF.grass || id === SURF.farm
+    ? fieldCover(cover,depth,x,z,bank,fine,up) : cover;
 }
 
 export class SnowContact extends GroundContact {

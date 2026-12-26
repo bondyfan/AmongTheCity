@@ -83,11 +83,11 @@ export class Splashes {
     }
   }
 
-  burst(x,y,z,k,impact=false) {
+  burst(x,y,z,k,impact=false,audible=true) {
     this.ensureMesh();
     if(impact) {
       this.age=0; this.hit={x,z,k};
-      this.sound.splash(k);
+      if(audible) this.sound.splash(k);
     }
     const count=Math.ceil(k*(impact?95:13));
     for(let i=0;i<count && this.drops.length<800;i++) {

@@ -62,6 +62,11 @@
 #radio span { grid-area: name; }
 #radio output { grid-area: vol; }
 #radio.compact:not(.hidden, [data-state="off"]) + #car-name { bottom: 244px; }
+/* The speed readout stays live while coasting with the engine off. */
+html:not(.mobile) #radio.compact:not(.hidden, .passenger) ~ #action-hint {
+  bottom: auto;
+  top: clamp(48px, 8vh, 96px);
+}
 @media (max-width: 760px) {
   #radio { right: 10px; bottom: auto; top: 155px; gap: 3px; }
   #radio small { max-width: 84px; }

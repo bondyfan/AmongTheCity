@@ -419,7 +419,7 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     get clipKey() { return R.key; },
     /** Resolve now (tests, a still frame taken outside the render loop). */
     pose(frame = st.frame + 1) { resolve(frame); return R.cur; },
-    state: st, tris: av.tris,
+    state: st, gaitState: av.gaits.length ? st : gait.state, tris: av.tris,
     parts: { body, torso: J.torso, chest: J.chest, head: J.head, pelvis: J.pelvis, cluster: mesh,
       armL: J.armL, armR: J.armR, legL: J.legL, legR: J.legR, elbowL: J.elbowL, elbowR: J.elbowR,
       kneeL: J.kneeL, kneeR: J.kneeR, footL: J.footL, footR: J.footR, handL, handR, headS },

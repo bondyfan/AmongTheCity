@@ -1,4 +1,5 @@
 import { screenReflection } from './screen-reflection.js';
+import { forestPost } from './forest-light.js';
 
 // Linear HDR colour and the MSAA depth of the world pass. Only the final
 // fullscreen pass encodes sRGB. The half-resolution pass shares its taps
@@ -154,7 +155,10 @@ fn woodlandAir(uv:vec2f) -> vec3f {
     let edge=1.-smoothstep(.88,1.,max(abs(clip.x),abs(clip.y)));
     lit+=gap*edge*(.32+.68*sky);
   }
-  let air=vec3f(.00019,.00031,.00043)*lengthM*(1.+u.grove.w);
+  // Skylight scattered in shade is separate from direct shafts through gaps.
+  let diffuse=mix(vec3f(.00019,.00031,.00043),vec3f(.000086,.000105,.000126),u.toSun.w);
+  let air=diffuse*lengthM*(1.+u.grove.w);
+  lit*=1.+u.light.w*(.82*phase*phase-.24);
   let shafts=lit*stride*(.00168+.010*phase)*vec3f(1.,.88,.59)*u.light.rgb;
   return u.up.w*(air+shafts);
 }
@@ -171,6 +175,8 @@ fn woodlandAir(uv:vec2f) -> vec3f {
     // Prevent tiny lit markings on the wheel from bleeding into the hands.
     let near=smoothstep(.85,2.1,linearDepth(raw(v.uv/u.size.xy)));
     glow=min(glow*.25,vec3f(7.))*(.12+.88*near);
+    // Reuse the four HDR samples for a soft shoulder on small bright gaps.
+    glow*=1.+u.light.w*.42*smoothstep(.11,.92,glow.g);
   }
   glow*=u.effects.y;
   if (u.up.w>0.) { glow+=woodlandAir(v.uv); }
@@ -196,6 +202,7 @@ fn outputColor(rgb:vec3f,uv:vec2f) -> vec3f {
   return select(c*12.92,1.055*pow(c,vec3f(1./2.4))-.055,c>vec3f(.0031308));
 }
 ${screenReflection}
+${forestPost}
 @fragment fn compose(v:Quad) -> @location(0) vec4f {
   let uv=v.uv;
   let inv=u.size.xy;
@@ -255,12 +262,13 @@ ${screenReflection}
       }
       c+=u.light.rgb*u.effects.z*rays*.016*(1.-smoothstep(.05,.72,length(delta)));
     }
-    if (u.effects.w>0. && raw(u.sun.xy/inv)>.99998) {
+    if (u.effects.w>0.) {
+      let disc=discVisibility(inv);
       let axis=(u.sun.xy-.5);
       let ratio=vec2f(inv.y/inv.x,1.);
       let halo=exp(-length(delta*ratio)*7.);
       let ghost=exp(-length((uv-.5+.58*axis)*ratio)*32.);
-      c+=u.light.rgb*u.effects.w*(.53*halo+.25*ghost);
+      c+=u.light.rgb*u.effects.w*disc*(.53*halo+.25*ghost);
     }
   }
   return vec4f(outputColor(c,uv),1.);

@@ -7,6 +7,7 @@ import { garageCut } from './palac/garage-plan.js';
 import { brnoPlan } from './brno-nadrazi/plan.js';
 import { brnoStation } from './brno-nadrazi/station.js';
 import { landingHeight } from './brno-nadrazi/passages.js';
+import { PragueStation } from './praha-nadrazi/station.js';
 
 // The station underpasses: what is drawn, what is walked on,
 // what holds a walker in, and the holes the stair mouths leave in the ground.
@@ -58,6 +59,7 @@ export class StationPassages {
     this.scene = scene;
     this.world = world;
     this.parkingCut = garageCut();
+    this.prague = new PragueStation(scene, world);
     this.stations = [...definitions, { ...brnoPlan(), build: brnoStation, landingHeight }]
       .map((d) => ({ ...prepare(d), materials: new WeakMap(), ceiling: { value: 0 } }));
   }
@@ -86,7 +88,8 @@ export class StationPassages {
     this.nearby(player.pos.x, player.pos.z)?.belts?.advance(dt, player);
   }
   // `night` is the sky's 0..1 darkness, for whatever the station lights.
-  update(x, z, night = 0) {
+  update(x, z, night = 0, settings) {
+    this.prague.update(x, z, night, settings);
     const s = this.nearby(x, z, 400);
     if (!s) return;
     if (!s.group) {
@@ -135,12 +138,14 @@ export class StationPassages {
   }
   // Street pedestrians and seats also stand on raised platform paving.
   walkSurface(x, z, limit = Infinity) {
+    if (this.prague.near(x,z)) return this.prague.floor(x,z,limit);
     const s = this.platformStation;
     if (!s || Math.abs(x-s.x) > 230 || Math.abs(z-s.z) > 230) return null;
     const { u, v } = local(s, x, z);
     return floorAt(s, u, v, limit) ?? s.dress.surface(u, v);
   }
   floor(x, z, limit) {
+    if (this.prague.near(x,z)) return this.prague.floor(x,z,limit);
     const s = this.nearby(x, z);
     if (!s?.group) return null;
     const { u, v } = local(s, x, z);
@@ -148,6 +153,7 @@ export class StationPassages {
       ?? deckAt(s, u, v, limit) ?? s.dress?.floor?.(u, v, limit) ?? null;
   }
   inside(x, z, y) {
+    if (this.prague.near(x,z)) return this.prague.inside(x,z,y);
     const s = this.nearby(x, z);
     if (!s?.group) return false;
     const { u, v } = local(s, x, z);
@@ -161,6 +167,7 @@ export class StationPassages {
   // Under a station canopy (a mapped roof, one the station built itself, or a
   // platform canopy that registered itself as extraCover) the camera stays low.
   covered(x, z) {
+    if (this.prague.near(x,z)) return this.prague.lid(x,z) !== null;
     const s = this.nearby(x, z, 140);
     if (!s) return false;
     if (this.extraCover?.(x, z)) return true;
@@ -174,6 +181,7 @@ export class StationPassages {
   // The underside of whatever the station has built over (x, z), or null: the
   // camera is kept below it (js/main.js), so it never looks through a canopy.
   lid(x, z) {
+    if (this.prague.near(x,z)) return this.prague.lid(x,z);
     const s = this.nearby(x, z, 140);
     if (!s) return null;
     const { u, v } = local(s, x, z),
@@ -185,6 +193,7 @@ export class StationPassages {
   // Keep a walker below the surface in the union of rooms and flights.
   // The upper landing is deliberately open onto the ordinary station floor.
   contain(pos, y, r) {
+    if (this.prague.near(pos.x,pos.z)) return this.prague.contain(pos,y,r);
     const s = this.nearby(pos.x, pos.z);
     if (!s?.group) return false;
     const { u, v } = local(s, pos.x, pos.z);

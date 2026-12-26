@@ -91,18 +91,25 @@ export function stream(world,x,y,z) {
 }
 
 export function ecology(climate,hour,t,x=0,z=0) {
-  const { rain, flakes, bare, snow, autumn, spring, cloud } = climate;
+  const { rain, flakes, bare, snow, autumn, spring, wind:strength=1 } = climate;
   const light = sat(Math.min(hour-4.3,21.5-hour)/1.7);
   const mild = bare ? 0 : (1-snow)*(1-.83*autumn)*(1-.58*spring);
   const calm = (1-rain)**2*(1-flakes);
   // Sample the gust moving through the canopy in treeshader.js, on
   // the same folded world clock, without depending on graphics quality.
-  const gust = .55+.45*Math.sin(t*.31907+x*.071+z*.113);
-  const wind = .56+.46*gust+.16*cloud;
+  const gust = strength*(.55+.45*Math.sin(t*.31907+x*.071+z*.113));
+  // The recordings already contain a swell. Taper the whole loop towards
+  // silence in still air, independently of birds, insects and the brook.
+  const wind = .006 + (.56*strength+.46*gust)*Math.sqrt(strength);
+  // Long, asynchronous waves of activity, continuous across the 512 s wrap.
+  const phase = t*(2*Math.PI/512);
+  const activity = .96+.21*Math.sin(phase*17+x*.027)+.15*Math.sin(phase*9-z*.018);
+  const midday = sat(Math.min(hour-8,18-hour)/2);
   return {
+    gust, activity,
     grass:wind*(.3+.7*mild)*(1-.67*rain),
     trees:wind*(bare ? .36 : 1)*(1-.53*rain),
-    insects:calm*mild*sat(Math.min(hour-7.5,22-hour)/3),
-    birds:calm*light*(bare ? .12 : 1)*(hour<9||hour>17 ? 1 : .59),
+    insects:calm*mild*sat(Math.min(hour-7.5,22-hour)/3)*(1-.09*gust),
+    birds:calm*light*(bare ? .12 : 1)*(1-.41*midday)*(1-.12*gust),
   };
 }

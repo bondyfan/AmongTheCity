@@ -431,7 +431,7 @@ test('cabin dimensions and door state share the pose buffer without overwriting 
   assert.equal(draws.bones[16+7*4],7);
 });
 
-test('near foliage, leaf clusters and the distant canopy never overlap or disappear at a tier boundary',async t=>{
+test('only neighbouring tree levels co-exist and shoots keep their host crown',async t=>{
   const { treeInstance }=await import('../js/webgpu/trees.js');
   const { TREE_U }=await import('../js/treeshader.js');
   const near=TREE_U.uTreeNear.value, sprays=TREE_U.uTreeSpray.value;
@@ -441,14 +441,19 @@ test('near foliage, leaf clusters and the distant canopy never overlap or disapp
   near.set(eye.x,eye.z,40,60);
   sprays.set(18,30);
   const out=new Float32Array(STRIDE);
+  out[0]=out[5]=out[10]=2;
   const visible=d=>{
     out[12]=d;
     return [10,12,13].filter(kind=>treeInstance(out,0,eye,kind));
   };
-  assert.deepEqual(visible(29.99),[13]);
+  assert.deepEqual(visible(18),[12,13]);
+  assert.deepEqual(visible(24),[12,13]);
+  assert.equal(out[23],-.5);
   assert.deepEqual(visible(30),[12]);
-  assert.deepEqual(visible(49.99),[12]);
-  assert.deepEqual(visible(50),[10]);
+  assert.deepEqual(visible(40),[12]);
+  assert.deepEqual(visible(50),[10,12]);
+  assert.equal(out[23],-.5);
+  assert.deepEqual(visible(60),[10]);
   sprays.set(0,0);
   assert.deepEqual(visible(4),[12]);
 });
@@ -461,10 +466,11 @@ test('retained trees expire when motion or the detail radius can change membersh
   const origin=new T.Vector3(12300,220,5000);
   const out=new Float32Array(2*STRIDE), record={};
   near.set(origin.x,origin.z,30,50);
-  out[12]=29;
-  out[STRIDE+12]=45;
+  out[0]=out[STRIDE]=2;
+  out[12]=25;
+  out[STRIDE+12]=55;
   assert.equal(packGrove(out,STRIDE,2,origin,record),1);
-  assert.equal(out[12],45);
+  assert.equal(out[12],55);
   assert.ok(groveValid(record));
   near.x+=4;
   assert.ok(groveValid(record));
@@ -476,6 +482,10 @@ test('retained trees expire when motion or the detail radius can change membersh
   assert.equal(packGrove(out,STRIDE,1,origin,record),1);
   assert.ok(groveValid(record));
   near.x+=.1;
+  assert.ok(!groveValid(record));
+  assert.equal(packGrove(out,STRIDE,1,origin,record),1);
+  assert.ok(out[23]<0);
+  near.x+=20;
   assert.ok(!groveValid(record));
   assert.equal(packGrove(out,STRIDE,1,origin,record),0);
 });

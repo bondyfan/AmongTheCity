@@ -38,10 +38,12 @@ import './stores/crowd.js';
 import './stores/eating.js';
 import './stores/showroom.js';
 import { openCloset, winterStep, warmShop } from './characters/winter.js';
-import { enterBoutique, shopping, shopFrame } from './stores/boutique.js';
+import { enterBoutique, shopping, shopRoom, checkShop, shopFrame, drawShop, shopFillsView } from './stores/boutique.js';
+import { clipShopWindow } from './stores/clothing-signs.js';
 import { climate, sampleClimate } from './climate.js';
 import { climateTimeMs, worldT } from './worldclock.js';
 import { CityWorld } from './city.js';
+import { updateSquare as updateVinohrady } from './vinohrady/square.js';
 import { planRings, planCarRings } from './streamplan.js';
 import { input } from './input.js';
 import { Player, worldSeatAnchor, localSeatAnchor } from './player.js';
@@ -70,10 +72,11 @@ import { initAudio, audioGraph, handCue, warmSounds, sfx, sfxOr, sfxAt, setListe
   aircraftAudio, crash,
   ambientStart, nearbyTrafficHum } from './audio.js';
 import { listenerProbe } from './indoor-audio.js';
+import { footsteps } from './footsteps/index.js';
 import { soundscapes } from './soundscapes/index.js';
 import { MusicClubs } from './clubs/world.js';
-import { carStart, carStop, carDrive, carAudioFrame, carAudioState, carHorn } from './caraudio.js';
-import { bindIgnition, takeWheel, releaseWheel, turnKey, ignitionStep, ignitionHint } from './ignition.js';
+import { carStart, carStop, carEngineStop, carDrive, carAudioFrame, carAudioState, carHorn } from './caraudio.js';
+import { bindIgnition, takeWheel, releaseWheel, toggleIgnition, ignitionStep, ignitionHint } from './ignition.js';
 import { playStarter, prepareStarter } from './starter.js';
 import { CarRadio } from './carradio.js';
 import { passengerAudio } from './netcaraudio.js';
@@ -130,6 +133,7 @@ import { setFarEdge } from './heightfog.js';
 import { Placement } from './spawn-preview.js';
 import { spawnId, tickSolo } from './spawn-life.js';
 import { Grass } from './grass.js';
+import { Wetlands } from './water/wetlands.js';
 import { Trees } from './trees.js';
 import { ForestFloor } from './forest-floor.js';
 import { Wildlife } from './wildlife/herd.js';
@@ -655,6 +659,7 @@ const _ghostVeh = new Map();
 const _heliClaims = new Map();
 let _heliClaimT = 0;    // s until we re-announce our own claim (late joiners)
 let grass = null;       // the ring of instanced tufts around the camera
+let wetlands = null;
 let trees = null;       // the full tree models round the camera, and the shade map
 let _myHeliClaim = -1;  // index of the helicopter WE hold, or -1
 // uid → index into `parkedFleet` that peer is driving. Same mechanism, and for
@@ -806,6 +811,12 @@ function updateCamera(dt) {
   armFoot = false;
   armTravel = false;
   const drag = input.takeDrag();
+  if (shopping()) {
+    const eye = camera.position;
+    fpHideSelf(Math.hypot(eye.x - player.pos.x, eye.y - player.y - 1.55, eye.z - player.pos.z) < .64);
+    camNear = camera.near;
+    return;
+  }
   const appointment = world?.interiors?.palac?.salon.visit;
   if (appointment) {
     fpHideSelf(false);
@@ -1161,6 +1172,7 @@ function updateCamera(dt) {
   if (home?.inside) camSmooth.y = underEntrance(home.house, camSmooth.x, camSmooth.y, camSmooth.z);
   if (!flying && !indoors) camSmooth.y = underBridgeY(world, tx, ty, tz, camSmooth);
   if (!flying && !indoors && world.brezuvky?.clipCamera(tx,ty,tz,camSmooth)) fpHideSelf(true);
+  if (walkingFrame && clipShopWindow(tx,ty,tz,camSmooth)) fpHideSelf(true);
   camera.position.copy(camSmooth);
   if (waterPlay?.active) waterPlay.waters.camera(camera.position,tx,ty,tz,waterPlay.level,!!waterPlay.ride);
   if (miruLight.value && player.grounded && moving && !game.car && !game.heli && !game.jet && !input.mouse.right) {
@@ -1664,7 +1676,7 @@ function showCloset() {
 }
 function enterClothingStore() {
   return handsFree() && !phone?.isOpen && !dealer?.open && !visiting() && !spaceflight?.active &&
-    enterBoutique(player,world,input,renderer,(msg,type)=>ui.toast(msg,type),warmShop);
+    enterBoutique(player,world,input,renderer,(msg,type)=>ui.toast(msg,type),warmShop,scene,camera);
 }
 window.addEventListener('atc:clothing-door',enterClothingStore);
 input.onKey('KeyY',showCloset);
@@ -2418,7 +2430,7 @@ for (let digit=1; digit<=8; digit++) {
 input.onKey('KeyR', () => { if (handsFree()) footCombat?.reload(); });
 // The driver selects a station. A passenger can mute or adjust their own mix.
 const radio = new CarRadio(() => audioGraph(true), regionId() === 'mahe');
-const mixPassenger = passengerAudio({ start: carStart, stop: carStop, crank: playStarter, drive: carDrive, radio });
+const mixPassenger = passengerAudio({ start: carStart, stop: carStop, coast: carEngineStop, crank: playStarter, drive: carDrive, radio });
 const radioSeat = () => game.car ?? (radio.ride?.station ? radio.ride : null);
 const updateRadio = radioHud($id('radio'), radio, () =>
   game.mode === 'play' && !fistsBusy() && !fistsTaken() ? radioSeat() : null, initAudio);
@@ -2494,12 +2506,17 @@ function updateStars() {
 function pumpAt(x, z) { return pumpAtForecourt(world?.city, x, z); }
 
 const ignitionKey = bindIgnition(window, () =>
-  game.mode === 'play' && !fistsBusy() && !fistsTaken() && !player?.boarding && !player?.exiting ? game.car : null,
+  game.mode === 'play' && !fistsBusy() && !fistsTaken() && !phone?.isOpen && !dealer?.open &&
+    !raceSession?.locked && !player?.boarding && !player?.exiting ? game.car : null,
   pumpAt, car => {
-    initAudio();
-    if (radio.car === car && radio.status === 'blocked' && radio.volume && getSettings().volume) radio.connect();
-    if (!turnKey(car, performance.now())) return;
-    playStarter(car.kind);
+    const edge = toggleIgnition(car, performance.now());
+    if (!edge) return;
+    if (edge === 'stop') carEngineStop();
+    else {
+      initAudio();
+      if (radio.car === car && radio.status === 'blocked' && radio.volume && getSettings().volume) radio.connect();
+      playStarter(car.kind);
+    }
     hintT = 0;
   });
 
@@ -2843,7 +2860,7 @@ function updateHorizon(dt) {
   // over the far land (js/farterrain.js); in a street it is 0 and nothing moves.
   const carV = game.car && !flier ? Math.abs(game.car.speed ?? 0) : 0;
   _ringCarV = Math.max(carV, _ringCarV - 4 * dt);
-  const eye = game.car ?? player.pos;
+  const eye = raceSession?.spectatorFocus ?? game.car ?? player.pos;
   // (in Prague one ring at most: the far bank is 300 to 500 m off, and Prague
   // cells are the heaviest the game builds, js/streamplan.js planCarRings)
   const praha = inSkyline(eye.x, eye.z);
@@ -2881,7 +2898,7 @@ function updateHorizon(dt) {
   // The aerial photo picks its resolution from distance to the same LOOK-AHEAD
   // point the chunk streamer uses, so the full-detail ring sits over the ground
   // you are about to cross rather than the ground behind you.
-  const of = leadFocus(game.car ?? player.pos);
+  const of = leadFocus(eye);
   orthoMgr?.setFocus?.(of.x, of.z, game.car ? Math.abs(game.car.speed) : 0);
   const photoRenderer = graphics.inWorld && graphics.backend || renderer;
   orthoMgr?.pump?.(photoRenderer);
@@ -3352,10 +3369,10 @@ function updateHud(dt) {
       } else {
         hint.innerHTML = '<kbd>E</kbd> vystoupit';
       }
-      const ignition = ignitionHint(c);
-      if (ignition) hint.innerHTML = ignition + ' · ' + hint.innerHTML;
       // The bottom controls already show E. Keep the dials clear at a stop.
       const onDials = fpView && !MOBILE && !pump;
+      const ignition = ignitionHint(c, !onDials && c && Math.abs(c.speed) <= 1.5);
+      if (ignition) hint.innerHTML = ignition + ' · ' + hint.innerHTML;
       hint.classList.toggle('hidden', !ignition && (onDials || Math.abs((c ?? player.inCar).speed) > 1.5));
     } else {
       // on foot the hint doubles as a sign over the door: walk into a building
@@ -3438,6 +3455,7 @@ function updateHud(dt) {
   const ride = game.car ?? game.heli ?? null;
   _mmOpts.body = ride ? ride.heading : player.heading;
   _mmOpts.boats = waterPlay?.boats;
+  _mmOpts.ghosts = raceSession?.mapGhosts;
   _mmOpts.speed = game.car ? Math.abs(game.car.speed ?? 0)
     : waterPlay?.ride ? Math.abs(waterPlay.ride.speed)
     : game.heli ? Math.hypot(game.heli.vx ?? 0, game.heli.vz ?? 0) : 0;
@@ -3565,7 +3583,9 @@ let nextClimate = 0;
 function refreshClimate() {
   const previous = climate.bare;
   const weather = raceChoice ? {season:'summer',weather:'clear'} : climateSettings();
-  Object.assign(climate, sampleClimate(climateTimeMs(), region(), weather, storyClock.active));
+  const ms = climateTimeMs();
+  Object.assign(climate, sampleClimate(ms, region(), weather, storyClock.active));
+  updateVinohrady(scene, world, player?.pos, getSettings(), weather, climate, ms);
   if (previous !== climate.bare) {
     trees?.setQuality(getSettings());
     grass?.setEnabled(!climate.bare && getSettings().grass !== false);
@@ -3731,6 +3751,7 @@ async function boot() {
     onAte: (hp, kcal, what) => policeToast(what, { icon: '🍴', kind: 'good', sub: '+' + hp + ' zdraví · +' + kcal + ' sytost' }),
   });
   grass = new Grass(scene, world, city);
+  wetlands = new Wetlands(scene, world);
   // A region tile landing changes what the ground under us is MADE of — a car
   // park arriving where the mask said field has to stop the grass growing
   // through it. The mask is cheap to rebuild and this only fires on a tile.
@@ -3974,6 +3995,12 @@ async function boot() {
   const _pedPanic = peds.panic.bind(peds);
   streetLife = new StreetLife(scene, { city, world, peds });
   world.birds = streetLife.birds;
+  // These drivers are outside the scheduled traffic seen by the crowd.
+  world.birds.env.otherCars = visit => {
+    if (police) for (const car of police.cars) visit(car);
+    if (ambulance) for (const car of ambulance.cars) visit(car);
+    if (net && ghosts) for (const car of ghosts.proxies()) visit(car);
+  };
   if (regionId()==='cz') {
     world.forest = new ForestFloor(scene, world);
     world.wildlife = new Wildlife(scene,world,{
@@ -4371,6 +4398,7 @@ async function boot() {
   const raceReady = raceChoice && (await raceBuses) && raceChoice.mapReady && !legacy;
   game.mode = 'play';
   if (raceChoice) raceSession = startRace(raceChoice, {
+    camera,
     scene, world, game, worldMap, spawn:spawnRaceCar, ranked:raceReady,
     traffic:raceTraffic(traffic, cityLife, parkingLots, updateBlockers),
   });
@@ -4454,8 +4482,9 @@ function tick(src) {
       world.repairs.tick(player.pos,net?.remotes);
     }
     if (placement?.ctx.solo.size) tickSolo(placement.ctx);
+    if (shopping()) checkShop();
     if (game.mode !== 'play' || spaceflight?.active || visiting() || shopping()) traders?.close();
-    if (roomCars && (shopping() || visiting() || spaceflight?.active)) {
+    if (roomCars && (visiting() || spaceflight?.active)) {
       changes?.tick();
       roomCars.tick(elapsed);
     }
@@ -4463,20 +4492,13 @@ function tick(src) {
     // hitch. Don't drive a full second with the controls from the last frame.
     const catchUp = fromInterval && (!raceSession || document.hidden);
     let remaining = Math.min(elapsed, catchUp ? 1.0 : 0.05);
-    graphics.world(game.mode === 'play' && !antiStrike?.match?.active && !shopping() && !spaceflight?.active && !visiting());
-    if (antiStrike?.match?.active || shopping() || spaceflight?.active || visiting()) rainAudio(0, false);
+    graphics.world(game.mode === 'play' && !antiStrike?.match?.active && !spaceflight?.active && !visiting());
+    if (antiStrike?.match?.active || spaceflight?.active || visiting()) rainAudio(0, false);
     if (game.mode!=='play' || antiStrike?.match?.active || spaceflight?.active || visiting()) soundscapes.stop();
     if (antiStrike?.match?.active) {
       roomCars?.tick(elapsed);
       if (net) updatePeers(remaining);
       antiStrike.update(Math.min(elapsed,.1));
-      return;
-    }
-    if (shopping()) {
-      // The fitting room suspends stepGame. Keep the shop behind the curtain.
-      soundscapes.update(world,player.pos,player.y,_earDir,getSettings(),climate,tod()*24,true,true);
-      if (net) updatePeers(remaining);
-      if (!fromInterval && !document.hidden) shopFrame(Math.min(elapsed, .1));
       return;
     }
     if (spaceflight?.active) {
@@ -4514,6 +4536,14 @@ function tick(src) {
     // God rays ride the same pass at dawn and dusk.
     const gs = getSettings();
     display.frame(game.mode === 'play' && !document.hidden ? src : null, gs.showFps);
+    // Keep simulating the city. Skip the occluded street pass only after
+    // the eye has crossed the threshold, never detach either canvas.
+    if (shopFillsView()) {
+      if (!document.hidden) drawShop(graphics.active === 'webgpu');
+      return;
+    }
+    if (game.mode === 'play' && !fromInterval && !document.hidden)
+      wetlands?.update(camera.position, gs, climate, performance.now(), waterPlay?.boats);
     if (streetQuality(gs) && game.mode === 'play' && !fromInterval && !document.hidden) {
       const frame = {
         scene, world, player, camera, sky, renderer, peds, trees, grass, traffic, game, settings: gs, climate,
@@ -4594,6 +4624,7 @@ function tick(src) {
     } else if (!drawn) {
       renderer.render(scene, camera);
     }
+    if (shopping()) drawShop(!!drawn);
     fightHud?.update(camera, combat?.now ?? 0, !!combat?.stance);
     if (clearStart && game.mode === 'play') {
       setTimeout(clearStart, 45000);
@@ -4665,7 +4696,7 @@ function stepGame(dt) {
   // world streams around whoever leads the view. `onFoot` is what gates the
   // interior streamer: rooms only matter to somebody who can walk into them,
   // and building them for a car doing 130 km/h would be a hitch for nothing.
-  world.stationPassages.update(player.pos.x,player.pos.z,sky?.nightK ?? 0);
+  world.stationPassages.update(player.pos.x,player.pos.z,sky?.nightK ?? 0,getSettings());
   world.clubs?.update(player.pos.x,player.pos.z,player.y);
   world.brezuvky?.update(dt,player,sky?.nightK ?? 0,getSettings().preset==='low');
   if (regionId() === 'be-liege') updateFront(scene, world, player.pos, sky?.nightK ?? 0);
@@ -4690,9 +4721,10 @@ function stepGame(dt) {
   // seconds of travel: standing still it is the player, at Mach 2 it is 1.4 km
   // down the track, and the loader spends its budget on ground you are about
   // to fly over instead of ground already behind the wing.
-  const lead = leadFocus(focus);
+  const lead = leadFocus(raceSession?.spectatorFocus ?? focus);
   world.update(dt, lead, { onFoot: !game.car && !game.heli && !game.jet });
-  trees?.update(camera, dt, sky?.nightK ?? 0, sky?.lightDir);
+  const gpuTrees = !!(graphics.inWorld && graphics.backend);
+  if (!gpuTrees) trees?.update(camera, dt, sky?.nightK ?? 0, sky?.lightDir);
   farSkyline?.update(camera, sky?.edgeFar ?? scene.fog?.far);
 
   // The trains move BEFORE the walker does (they used to come after the
@@ -4780,7 +4812,7 @@ function stepGame(dt) {
   } else if (game.car) {
     const edge = ignitionStep(game.car, performance.now());
     if (edge === 'start') carStart(game.car.kind);
-    if (edge === 'stop') carStop();
+    if (edge === 'stop') carEngineStop();
     if (edge) hintT = 0;
     const ctl = carControls(input, career.throttle);
     if (raceSession?.locked) { ctl.gas = 0; game.car.speed = 0; }
@@ -4794,6 +4826,9 @@ function stepGame(dt) {
     if (!raceSession?.locked && !waterPlay.driveIn(game.car) && shouldEject(game.car)) ejectDriver(game.car);
   } else if (player.bike) {
     bikes.move(dt, input);
+  } else if (shopping()) {
+    shopFrame(dt);
+    walkingFrame = !shopping();
   } else if (!journey?.posePlayer(dt) && !meeting?.posePlayer?.(dt) && !heist?.posePlayer(dt) && !trains?.posePlayer(dt)
       && !flightNow()?.posePlayer(dt, input)) {
     if (!world.interiors?.palac?.salon.visit?.pose(dt) && !world.stores?.posePlayer(dt, player) && !world.interiors?.epee?.pose(dt, player)) {
@@ -4804,7 +4839,7 @@ function stepGame(dt) {
     }
   }
   {
-    const walking = !waterPlay.active && !player.bike && !game.car && !game.heli && !game.jet && !trains?.riding && !player.inCar && !player.ragdoll;
+    const walking = !shopping() && !waterPlay.active && !player.bike && !game.car && !game.heli && !game.jet && !trains?.riding && !player.inCar && !player.ragdoll;
     world.interiors?.visit.step(dt, walking ? player : null, world.interiors, camYaw);
     // after the player has moved: a trolley follows the hands that push it
     const f = game.car ?? player.pos;
@@ -4830,10 +4865,12 @@ function stepGame(dt) {
   const onFoot = ears === player.pos && !trains?.riding && !journey?.aboard && !flightNow()?.aboard;
   world.clubs?.animate(dt,player,_earDir,onFoot && !player.inCar && !vitals.down() && !arrest &&
     !storyOver && getSettings().volume > 0,radio);
-  const listeningRoom = soundAt(onFoot ? world : null, ears.x, player.y, ears.z, performance.now());
+  const listeningRoom = shopRoom() ?? soundAt(onFoot ? world : null, ears.x, player.y, ears.z, performance.now());
   setListener(ears.x, ears.z, _earDir.x, _earDir.z, listeningRoom);
+  footsteps.update(dt, player, world, climate, listeningRoom, _earDir,
+    onFoot && walkingFrame && !waterPlay.active && !vitals.down() && !world.clubs?.dancing && !world.clubs?.ride && getSettings().volume > 0);
   if (game.heli || game.jet || journey?.aboard || flightNow()?.aboard) soundscapes.stop();
-  else soundscapes.update(world,ears,onFoot ? player.y : ears.y ?? player.y,_earDir,getSettings(),climate,tod()*24,onFoot);
+  else soundscapes.update(world,ears,onFoot ? player.y : ears.y ?? player.y,_earDir,getSettings(),climate,tod()*24,onFoot,shopping(),waterPlay.pond);
   if (radio.car) {
     if (game.heli || game.jet || vitals.down() || arrest || storyOver) radio.stop();
     else radio.frame(game.car ?? passenger, fpView, camera.position, player.pos, _earDir, doorOpen(radio.car), listeningRoom);
@@ -4923,7 +4960,7 @@ function stepGame(dt) {
   peds.playerCar = game.car;
   peds.hulls = world.carHulls?.() ?? null;   // what stands near us: the crowd steps round it (pedestrians.js _skirt)
   peds.update(dt, focus);
-  world.forest?.update(focus);
+  world.forest?.update(focus,getSettings());
   world.wildlife?.update(dt,focus,game.car,peds.cars);
   streetLife?.update(dt, focus, view, game.car, peds.cars);   // after the crowd: dogs and prams follow their people
   if (cyclists) { cyclists.setViewer(view); cyclists.update(dt, focus); }   // after the crowd: its crossers list is theirs too
@@ -4995,8 +5032,11 @@ function stepGame(dt) {
   dealer?.step(dt,sky.nightK,net?.remotes);
   traders?.step(dt);
   updateCamera(dt);
+  raceSession?.ghostView(camera,dt);
+  // Use the same eye for WebGPU pool membership, coverage and culling.
+  if (gpuTrees) trees?.update(camera, dt, sky?.nightK ?? 0, sky?.lightDir, true);
   // A passenger, chase or free camera can be far from the player's feet.
-  grass?.follow(camera.position, dt);
+  grass?.follow(camera.position, dt, getSettings(), climate.bare);
   placement?.update();
   aircraftAudio(game.jet ?? game.heli, fpView, camera, net?.remotes, jetBraking);
   // The city talks AFTER the camera, and that is not a preference. Bubbles are
@@ -5027,7 +5067,7 @@ function stepGame(dt) {
   updateStreetDetail(world, eye, scene.fog.far, getSettings());
   updateCover(world, eye, performance.now());
   const sheltered = (climate.rain + climate.flakes > .01) && (
-    journey?.aboard || trains?.riding || flightNow()?.aboard
+    shopping() || journey?.aboard || trains?.riding || flightNow()?.aboard
     || world.stationPassages?.inside(eye.x, eye.z, eye.y)
     || world.interiors?.palac?.garageView(eye.x,eye.z,game.car?.y ?? player.y) && world.interiors.palac.covered(eye.x,eye.z)
     || world.clubs?.inside(player.pos.x,player.pos.z,player.y)
@@ -5042,7 +5082,8 @@ function stepGame(dt) {
   updateMist(scene,sky,eye,traffic?.cars,game.car,getSettings().preset !== 'low' && !sheltered);
   updatePrecipitation(scene, sky, getSettings().preset === 'low', sheltered, lightPools, game.car);
   lightPools?.update(dt, camera, world, sky, renderer.domElement.height, traffic?.cars, lightDriver, getSettings().flare !== false, _cabinCar, vehicles?.cars);
-  updateOldTown(scene, world, eye, sky.nightK, lightPools, dt, !MOBILE && getSettings().preset !== 'low');
+  updateOldTown(scene, world, eye, sky.nightK, lightPools, dt, !MOBILE && getSettings().preset !== 'low',
+    getSettings(), raceChoice ? 'summer' : climateSettings().season, climateTimeMs());
   airportLights?.update(dt, camera, world, sky, renderer.domElement.height, airFlier());
   updateHud(dt);
 

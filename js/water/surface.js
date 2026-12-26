@@ -74,10 +74,9 @@ export function updateWater(mat, time, sky, fog, climate, preset) {
   mat.userData.fresh = false;
   u.uRain.value = climate.rain;
   u.uCloud.value = climate.cloud;
-  // Same prevailing direction as clouds.js. Wind strength is estimated
-  // from the weather front, with slower, weaker gusts in fog.
-  u.uWind.value = .82 + climate.cloud*.46 + climate.rain*.48 - climate.fog*.5
-    + Math.sin(time*.23)*.09 + Math.sin(time*.39)*.055;
+  // Small ripples remain on the water even after the air settles.
+  const breeze = climate.wind ?? (.82 + climate.cloud*.46 + climate.rain*.48 - climate.fog*.5);
+  u.uWind.value = .12 + breeze*(.88 + Math.sin(time*.23)*.09 + Math.sin(time*.39)*.055);
   if (sky?.sunDir) u.uSun.value.copy(sky.sunDir);
   u.uNight.value = sky?.nightK ?? 0;
   if (fog) u.uSky.value.copy(fog.color);
@@ -125,9 +124,10 @@ export const sharedGLSL = /* glsl */`
       vec2 d=p-uImpact.xy;
       float r=length(d), t=uImpact.z, k=uImpact.w;
       float edge=r-(.4+2.7*t)*k;
-      float ring=exp(-abs(edge)*2.5)*(1.-smoothstep(.1,2.4,t));
-      outFlow.xy+=d/max(.01,r)*cos(edge*14.)*.28*ring;
-      outFlow.z+=ring*smoothstep(.26,.64,fleck);
+      float smallHit=1.-smoothstep(.3,.65,k);
+      float ring=exp(-abs(edge)*(2.5+smallHit*3.))*(1.-smoothstep(.1,2.4,t));
+      outFlow.xy+=d/max(.01,r)*cos(edge*(14.+smallHit*12.))*.28*ring;
+      outFlow.z+=ring*smoothstep(.26,.64,fleck)*(1.-smallHit*.78);
     }
     return outFlow;
   }

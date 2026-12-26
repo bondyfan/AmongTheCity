@@ -23,6 +23,7 @@ export function villaCar(host, scene, world) {
   const car = host.addCar('mercedes', p.x, p.z, villaOut, 0xb7bcc3);
   car._lockDraw = 1; // somebody locked it, and that is certain
   car.hotwire = true;
+  car.scriptedIgnition = true; // The villa starts this car with E and its own delayed audio.
   car._litT = 0;
   car.story = true;
   const mesh = car.mesh;

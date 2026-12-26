@@ -26,9 +26,12 @@ import { region } from './regions.js';
 import { YardCover } from './grass-yard.js';
 import { brookField, nearest as nearestBrook, section as bankSection } from './water/brook.js';
 import { pavingBorder, onPaving } from './grass-paving.js';
+import { trimMemorialPaths } from './staromak/lawn.js';
 import { bankHeight } from './grass-slope.js';
 import { centreGrowth, trackFinish, trackRelief } from './forest-track.js';
 import { trackBorders } from './forest-track-contact.js';
+import { parcelHeight, PASTURE } from './meadow.js';
+import { meadowBorders, meadowMargins } from './meadow-border.js';
 import { eachGroundRing } from './surface-plan.js';
 import { CHUNK, LAYER_Y } from './config.js';
 import { chunkKey, bridgeDeckHeight, roadGradeY, polylineLength, streetOf, polygonArea } from './geo.js';
@@ -53,7 +56,7 @@ const UNMAPPED = 13;                  // ground nobody mapped, kept short
 const MOWN = 17;                      // a park, a garden, a verge
 export const WOOD_GRASS = 23;         // grass in openings between trees
 const czech = region().id === 'cz';
-const MEADOW = 48;                    // left to grow
+const MEADOW = PASTURE;
 
 const MEADOW_TYPES = new Set(['meadow', 'grassland', 'heath', 'scrub', 'village_green']);
 // A pitch is mown to the ground and a cemetery is mostly stone: both read
@@ -135,7 +138,11 @@ export class GrassMask {
     if (i < 0) i = 0; else if (i >= N) i = N - 1;
     if (j < 0) j = 0; else if (j >= N) j = N - 1;
     const index = j * N + i, cm = m[index];
-    if (edge) edge.dynamic = !!(m.yard?.[index] || m.cut?.[index]);
+    if (edge) {
+      edge.dynamic = !!(m.yard?.[index] || m.cut?.[index]);
+      edge.forest = m.woodEdge?.[index]===0;
+      edge.bank = m.bank?.[index]===0;
+    }
     if (cm && m.edges) {
       let centre = 0, floor = 0;
       // Only cells touching a road edge need a sub-metre test. The centre
@@ -243,7 +250,7 @@ export class GrassMask {
       if (!g.o || g.o.length < 3) continue;
       const h = BARE_GREEN.has(g.t) ? 0 : MEADOW_TYPES.has(g.t) || openGrass(g) ? MEADOW
         : czech && (g.t === 'forest' || g.t === 'wood') ? WOOD_GRASS : MOWN;
-      fillPolygon(m, x0, z0, g.o, g.i, h);
+      fillPolygon(m, x0, z0, g.o, g.i, this.ultra ? parcelHeight(g,h) : h);
     }
     // A recreation area may have been indexed after its pitch.
     for (const g of cell.green) if (BARE_GREEN.has(g.t) && g.o?.length>=3)
@@ -284,7 +291,10 @@ export class GrassMask {
     }
     // (a kerbed street's pavement reaches a couple of metres past its
     // carriageway, js/streets.js: no tufts through the paving)
-    const ways = trackBorders(this.city.chunkIndex,ci,cj,cell.roads);
+    const border=this.ultra && meadowBorders(this.city.chunkIndex,ci,cj,cell);
+    if (border) yield* meadowMargins(m,x0,z0,border,cell,stampLine);
+    const ways = border ? border.roads : trackBorders(this.city.chunkIndex,ci,cj,cell.roads);
+    const rails = border ? border.rails : cell.rails;
     for (const r of ways) {
       yield;
       const hw = (r.w ?? 3) / 2;
@@ -298,13 +308,16 @@ export class GrassMask {
         const margin = street ? 7 + (r._bays ? BAY_W : 0) : 0;
         const trail = this.terrain && !r.d && r.t==='track' && hw>=1.2 && trackFinish(r,hw);
         const strip = trail && trail.kind!==4 ? {road:r,...trail} : null;
-        stampLine(m, x0, z0, r.p, hw + margin + BORDER, -1, hw, null, null, street ?? true, strip);
+        stampLine(m, x0, z0, r.p, hw + margin + BORDER + (border ? 1.7 : 0), -1, hw, null, null, street ?? true, strip, !!border);
       }
       // The unmarked shoulder is gravel or paving, beyond it the bank
       // grows grass. A mapped lawn already tells us where that starts.
       if (hasHighwayVerge(r) && !r.br) stampLine(m, x0, z0, r.p, hw + 2.6, UNMAPPED);
     }
-    for (const r of cell.rails) stampLine(m, x0, z0, r.p, 2.6, -1, 2.6, r.br ? r : null, this.terrain);
+    for (const r of rails) {
+      if (border && !r.br) stampLine(m,x0,z0,r.p,5,-1,2.6,null,null,true);
+      else stampLine(m, x0, z0, r.p, 2.6, -1, 2.6, r.br ? r : null, this.terrain);
+    }
     // On a slope leaves from the upper side can stick through a solid
     // wall above the lower path. Trim both sides along the actual line.
     for (const b of cell.barriers ?? []) {
@@ -322,10 +335,10 @@ export class GrassMask {
     // where the bench never bites (flat ground, embankments) nothing changes
     // and the verges keep their grass.
     if (this.terrain) {
-      for (const r of cell.roads) {
+      for (const r of border ? ways : cell.roads) {
         if (!r.br && r.p?.length > 1) yield* shearLine(m, x0, z0, r, (r.w ?? 3) / 2 + 4.5, this.terrain);
       }
-      for (const r of cell.rails) {
+      for (const r of rails) {
         if (!r.br && r.p?.length > 1) yield* shearLine(m, x0, z0, r, 2.2 + 4.5, this.terrain);
       }
       if (m.cut) {
@@ -364,6 +377,7 @@ export class GrassMask {
       for (const r of cell.roads) {
         if (r.t === 'pedestrian' && isHardWay(r) && r.n && SQUARE_NAME.test(r.n)) stampLine(m, x0, z0, r.p, SQUARE_REACH, UNMAPPED);
       }
+      if (czech) trimMemorialPaths(m,x0,z0,N,RES);
     }
     // …and the classifier's sealed ground says none too. The raster is 4 m
     // cells; asking at each mask metre keeps its edges where it drew them.
@@ -475,7 +489,7 @@ function roadLimit(segment,t,ex,ez,raised) {
 }
 
 /** Clear the cells within hw of a polyline (only those holding `only`, when given). */
-export function stampLine(m, x0, z0, pts, hw, only = -1, kerb = hw, bridge = null, terrain = null, exact = false, strip = null) {
+export function stampLine(m, x0, z0, pts, hw, only = -1, kerb = hw, bridge = null, terrain = null, exact = false, strip = null, shoulder = false) {
   let along = 0;
   if (!pts || pts.length < 2) return;
   const hw2 = hw * hw;
@@ -509,7 +523,7 @@ export function stampLine(m, x0, z0, pts, hw, only = -1, kerb = hw, bridge = nul
             else {
               if (street) {
                 const limit = roadLimit(segment,t,ex,ez,false), d = Math.sqrt(d2);
-                if (d>limit+1.) continue;
+                if (d>limit+(shoulder ? 2.42 : 1)) continue;
                 if (d<limit-1.) { m[index] = VERGE_ONLY; continue; }
               }
               const edges = m.edges ??= new Map();

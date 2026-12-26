@@ -1,4 +1,31 @@
 export const vegetation = /* wgsl */ `
+// A stationary sub-sample threshold. No time, depth or local coordinates:
+// even a billboard pushed in front of its stem must use the same partition.
+fn treeNoise(pixel:vec2f) -> f32 {
+  return fract(52.982*fract(dot(floor(pixel),vec2f(.06711056,.00583715))));
+}
+fn treeHidden(pixel:vec2f, kind:f32, solid:f32) -> bool {
+  return (kind==12.) != (treeNoise(pixel)<solid);
+}
+struct TreePixel {
+  @location(0) color:vec4f,
+  @builtin(sample_mask) mask:u32,
+}
+@fragment fn treeFragment(v:Varying, @builtin(front_facing) front:bool) -> TreePixel {
+  let color=shade(v,front);
+  let item=items[v.index];
+  let noise=treeNoise(v.clip.xy);
+  let taken=u32(4.*(-item.glow.w)+noise);
+  let low=(1u<<taken)-1u;
+  var mask=low;
+  if (item.surface.w!=12.) {
+    // Apply atlas edge coverage only within the samples left by the model.
+    let available=4u-taken;
+    let covered=u32(f32(available)*saturate(color.a)+noise);
+    mask=((1u<<covered)-1u)<<taken;
+  }
+  return TreePixel(color,mask);
+}
 fn underTrees(p:vec3f) -> f32 {
   let map=frame.canopy;
   let reach=1.-smoothstep(.28,.42,length(p.xz)*map.z);

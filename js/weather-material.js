@@ -8,6 +8,8 @@ export const WEATHER = {
   get value() { return seasons.set(climate.snow, climate.wet, climate.autumn, climate.spring); },
 };
 
+export const WIND = { get value() { return climate.wind; } };
+
 // Filtered, tileable value noise. 24 metres divides the 4800 m ortho tiles.
 // R and G keep the original banks and grit. BA carry the downhill vector
 // of the same field, so the mips also filter the relief seen at grazing angles.

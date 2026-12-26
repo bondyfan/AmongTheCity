@@ -24,7 +24,11 @@ export function results(sql, action, input, now) {
   const cutoff = now - RETENTION;
   if (action === 'replay') {
     if (!validId(id)) return {error:400};
-    const run = first('SELECT id,name,ms,trace FROM runs WHERE id=? AND created>=?',id,cutoff);
+    // A link identifies one attempt. Look up its owner's current 30-day
+    // record in the same snapshot without returning the private rider key.
+    const run = first(`SELECT id,name,ms,trace,
+      (SELECT MIN(ms) FROM runs WHERE rider=r.rider AND created>=?) AS bestMs
+      FROM runs AS r WHERE id=? AND created>=?`,cutoff,id,cutoff);
     return run ? {...run,trace:JSON.parse(run.trace)} : {error:404};
   }
   if (!validId(rider)) return {error:400};

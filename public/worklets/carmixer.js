@@ -40,6 +40,7 @@ class Voice {
   constructor(sr, slot) {
     this.slot = slot; this.sr = sr;
     this.on = 0; this.lvl = 0; this.eng = null; this.road = null; this.loud = 1;
+    this.engineFade = 0;
     this.dist = 30; this.distT = 30; this.vr = 0; this.pan = 0; this.speed = 0;
     this.amp = 0; this.gl = 0.707; this.gr = 0.707; this.lp = 0; this.D = 0;
     this.buf = slot ? new Float32Array(32768) : null; this.w = 0;
@@ -69,13 +70,15 @@ export class CarMixer {
     } else if (m.t === 'voice' && v) {
       const s = m.key ? this.specs.get(m.key) : null;
       v.eng = s ? makeVoice(s.cls, this.sr, s.eng, m.seed ?? v.slot + 1) : null;
+      v.engineFade = 0;
       if (v.eng) v.eng.norm = s.norm;
       // the player's tyres are recordings in audio.js; traffic gets the band
       v.road = new RoadLayer(this.sr, (m.seed ?? 1) + 77, m.heavy ?? 0, v.slot ? 1 : 0, m.rail ?? 0);
       v.loud = m.loud ?? 1;
       v.fresh = 1; v.lvl = 0; v.lp = 0; v.amp = 0;
       if (v.buf) v.buf.fill(0);
-    } else if (m.t === 'free' && v) v.on = 0;
+    } else if (m.t === 'coast' && v?.eng) v.engineFade = 1;
+    else if (m.t === 'free' && v) v.on = 0;
     else if (m.t === 'hiss' && v?.road) v.road.hiss(m.level ?? 1);
     else if (m.t === 'hit') this.hits.trigger(m.k, m.pan ?? 0, m.gain ?? 1);
     else if (m.t === 'stop') for (const x of this.voices) x.on = 0;
@@ -90,7 +93,7 @@ export class CarMixer {
       v.speed = f[b + F_SPEED];
       // F_CUT is the fuel cut of a piston engine, and for a thruster voice
       // (eng.raw) how hard the thrusters blow, 0..1
-      if (v.eng) v.eng.set(f[b + F_RPM], f[b + F_LOAD], v.eng.raw ? f[b + F_CUT] : f[b + F_CUT] > 0.5, v.slot ? 0 : this.cabin);
+      if (v.eng && !v.engineFade) v.eng.set(f[b + F_RPM], f[b + F_LOAD], v.eng.raw ? f[b + F_CUT] : f[b + F_CUT] > 0.5, v.slot ? 0 : this.cabin);
       v.road.set(v.speed, f[b + F_BRAKE], f[b + F_COBBLE]);
       v.distT = Math.max(1, f[b + F_DIST]); v.vr = f[b + F_VR]; v.pan = f[b + F_PAN];
       if (v.fresh) { v.fresh = 0; v.dist = v.distT; v.D = v.dist / C_AIR * this.sr; }
@@ -107,7 +110,13 @@ export class CarMixer {
       if (v.lvl <= 0 && lvl0 <= 0) continue;
       const lvl = (lvl0 + v.lvl) * 0.5;
       for (let i = 0; i < n; i++) tmp[i] = 0;
-      if (v.eng) v.eng.render(tmp, n, lvl);
+      if (v.engineFade) {
+        // Let the last firing fade without interrupting the road layer.
+        const next = Math.max(0, v.engineFade - dt / FADE);
+        v.eng.render(tmp, n, lvl * (v.engineFade + next) * .5);
+        v.engineFade = next;
+        if (!next) v.eng = null;
+      } else if (v.eng) v.eng.render(tmp, n, lvl);
       if (v.road && !v.road.quiet) v.road.render(tmp, n, lvl);
       if (!v.slot) {
         // your own car is all around you: dead centre, no distance

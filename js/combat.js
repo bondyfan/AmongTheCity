@@ -78,9 +78,7 @@
 // js/netcity.js, which sends the move to the room so the other players see
 // your punches, and `stance` rides in the state blob so they see your guard.
 //
-// SOUND (js/audio.js sfxAt, the game's volume): fight_swing_*, fight_punch_*,
-// fight_punch_heavy, fight_block, fight_grunt_m_* / _f_*, made with ElevenLabs
-// by scripts/gen-fight-audio.mjs. A name with no file is one 404 and silence.
+// The wind-up, release, contact and landing each own one cue in fightsfx.js.
 // ==========================================================================
 
 import { pocketOf } from './pocket.js';
@@ -90,7 +88,7 @@ import { poseFighter, HURT_T } from './fightpose.js';
 import { fightSfx } from './fightsfx.js';
 
 // ---- the swing ----------------------------------------------------------
-const BUFFER_T = 0.3;       // a press this long before the swing may be cut is
+const BUFFER_T = 0.36;      // a press this long before the swing may be cut is
                             // remembered: mashing the button still combos
 const REPEAT_GAP = 0.12;    // extra rest between HELD swings
 const MAX_DT = 0.25;        // vitals.js's clamp, for vitals.js's reason
@@ -119,9 +117,9 @@ export class Combat {
    *            (takeOver, handBack, corpse) for js/fightpeds.js
    *   targets  every source a fist can find somebody in, each with nearest()
    *            and hurt(), optionally react(p, rx, move); defaults to [peds]
-   *   chatter  held, never called: the reaction path is hurt() -> onPedHit
+   *   chatter  leaves room for combat dialogue
    *   wallet   earn() is all we use
-   *   audio    sfxAt() is all we use
+   *   audio    game audio or an injected one-shot sink
    *   vitals   damage(n, cause) when somebody hits the player back
    *   fx       blood(x, y, z, dx, dz, k, hit): drops and bullet marks (js/fightfx.js)
    *   hud      foe(p, now): the health bar over whoever you hit (js/fighthud.js)
@@ -135,7 +133,7 @@ export class Combat {
     this.vitals = vitals ?? null;
     this.fx = fx ?? null;
     this.hud = hud ?? null;
-    this.sfx = fightSfx(this.audio);
+    this.sfx = fightSfx(this.audio, this.chatter);
     // the crowd's half of every fight: reactions, knock-downs, brawlers
     this.crowd = new FightPeds({ peds: this.peds, combat: this, sfx: this.sfx, fx: this.fx, hud: this.hud });
 
@@ -158,6 +156,7 @@ export class Combat {
     this._stanceUntil = 0;   // the fists are up until then
     this._blocking = false;
     this._guardAt = -Infinity;
+    this._blockedAt = this._contactAt = -Infinity;
     this.counterUntil = 0;
     this.impacts = null; // Optional street geometry and weapon feedback
     this._hurtAt = -Infinity;
@@ -185,7 +184,6 @@ export class Combat {
     this._sx = 0; this._sz = 0; this._sy = 0;
     this._dx = 0; this._dz = -1;
     this._reach2 = 0;
-    this._poseFrom = null;
     this._body = null;       // the citizen record whose poses we drive
   }
 
@@ -213,14 +211,21 @@ export class Combat {
     const c = ctx || NO_CTX;
     const step = Number.isFinite(dt) && dt > 0 ? (dt > MAX_DT ? MAX_DT : dt) : 0;
     this._now += step;
+    this.crowd._now = this._now;
 
     const player = c.player ?? null;
     if (Number.isFinite(c.camYaw)) { this._camYaw = c.camYaw; this._hasYaw = true; }
     if (player !== this._player) {
+      if (this._player) {
+        this._queued = null;
+        this.counterUntil = 0;
+        this._hurtAt = this._blockedAt = -Infinity;
+        this._blocking = false;
+        this.sfx.reset();
+      }
       this._cancel();
       this._stanceUntil = 0;
       this._player = player;
-      this._poseFrom = null;
       this._body = null;
     }
 
@@ -229,8 +234,12 @@ export class Combat {
     this._hold = !!c.hold || !!c.armed;
     this._speed = Number.isFinite(player?.speed) ? player.speed : 0;
     const guard = this._ready && !this._hold && !!c.block && !this._live;
-    if (guard && !this._blocking) this._guardAt = this._now;
+    if (guard && !this._blocking) {
+      this._guardAt = this._now;
+      this.sfx.prepare(player);
+    }
     this._blocking = guard;
+    this.sfx.update(this._ready && !this._hold ? player : null);
     if (this._hold || !this._ready) {
       this._cancel();
       this.counterUntil = 0;
@@ -248,12 +257,25 @@ export class Combat {
 
     if (this._live) {
       const t = this._now - this._t0;
-      if (!this._landed && inWindow(this._move, t)) this._resolve(player);
+      if (!this._released && t >= this._move.open / this._move.speed - .105) {
+        this._released = true;
+        this.sfx.swing(this._move, player, true);
+      }
+      if (!this._landed && inWindow(this._move, t, t - step)) {
+        this._resolve(player);
+        if (this._landed) {
+          this._contactAt = this._now;
+          this._check = this._move.sfx === 'heavy' || this._move.counter ? .042 : .025;
+          this._poseStep();
+        }
+      }
       if (this._now >= this._endAt) this._end(player);
     }
 
-    // a buffered press: as soon as the swing may be cut, or right away if none
-    if (this._blocking || this._now > this._queueAt) this._queued = null;
+    // A held guard takes priority on recovery. A long step crossing both
+    // deadlines must still honour a tap that was valid at the chain point.
+    if (c.block || (this._queued && this._now > this._queueAt &&
+        (this._now - step > this._queueAt || this._chainAt > this._queueAt))) this._queued = null;
     if (this._queued && (!this._live || this._now >= this._chainAt) && this._now >= this._hurtAt + STUN_T) {
       const kind = this._queued;
       this._queued = null;
@@ -261,7 +283,7 @@ export class Combat {
       // move continues the chain instead of reading as a cold start
       if (this._live) this._end(player);
       this._begin(player, kind);
-    } else if (!this._live && !this._blocking && c.input?.attackHeld && this._now >= this._repeatAt && this._now >= this._hurtAt + STUN_T) {
+    } else if (!this._live && !c.block && c.input?.attackHeld && this._now >= this._repeatAt && this._now >= this._hurtAt + STUN_T) {
       this._begin(player, 'light');
     }
 
@@ -321,6 +343,8 @@ export class Combat {
     this._lastEnd = -Infinity;
     this._stanceUntil = 0;
     this._hurtAt = -Infinity;
+    this._blockedAt = this._contactAt = -Infinity;
+    this.sfx.reset();
     this.crowd.reset();
   }
 
@@ -329,7 +353,7 @@ export class Combat {
    * { dmg, blocked } or null when the player cannot be hit by a fist right
    * now. A block facing the punch takes most of it.
    */
-  takeHit(dmg, ax, az, heavy = false) {
+  takeHit(dmg, ax, az, heavy = false, move = heavy ? MOVES.hook : MOVES.jab) {
     const pl = this._player;
     if (!pl || !this._ready || !pl.pos) return null;
     const fx = -Math.sin(pl.heading || 0), fz = -Math.cos(pl.heading || 0);
@@ -343,14 +367,14 @@ export class Combat {
     if (r.dmg > 0) this.vitals?.damage?.(r.dmg, 'pěst');
     this._stanceUntil = Math.max(this._stanceUntil, this._now + STANCE_T);
     if (r.blocked) {
-      this.sfx.block(pl.pos.x, pl.pos.z);
+      this._blockedAt = this._now;
+      this.sfx.block(pl, r.dmg === 0, true);
     } else {
       this._hurtAt = this._now;
-      this._hurtRole = heavy ? 'hitChest' : 'hitHead';
-      // a punch in the face stops one that has not landed yet
-      if (this._live && !this._landed) this._cancel();
-      this.sfx.punch(heavy, pl.pos.x, pl.pos.z);
-      this.sfx.grunt(true, pl.pos.x, pl.pos.z, 0.7);
+      this._hurtRole = move.hit;
+      // Interrupt the wind-up or recovery, never undo a landed blow.
+      if (this._live) this._cancel();
+      this.sfx.hit(move, pl, true);
       const y = (Number.isFinite(pl.y) ? pl.y : 0) + 1.5;
       this.fx?.blood?.(pl.pos.x, y, pl.pos.z, -dx / d, -dz / d, heavy ? 1 : 0.5);
     }
@@ -375,6 +399,8 @@ export class Combat {
     this._live = true;
     this.busy = true;
     this._landed = false;
+    this._released = false;
+    this._contactAt = -Infinity;
     this._t0 = this._now;
     this._chainAt = this._now + move.chain / move.speed;
     this._endAt = this._now + move.end / move.speed;
@@ -384,7 +410,7 @@ export class Combat {
     // punch goes where the camera points even on a frame before aimLock lands
     if (this._hasYaw) player.heading = this._camYaw;
     this._hook(player);
-    this.sfx.swing(move.sfx === 'heavy', player.pos.x, player.pos.z);
+    this.sfx.windup(this._move, player, true);
     for (let i = 0; i < this._swingFns.length; i++) {
       try { this._swingFns[i](move.key); } catch (e) { console.warn('[combat] onSwing:', e); }
     }
@@ -404,6 +430,7 @@ export class Combat {
   // by an interrupted punch would stay splayed. The buffered press is NOT
   // touched: that is intent, and update() is the one place intent is dropped.
   _cancel() {
+    this._step = 0;
     if (!this._live && !this._lockedAim) return;
     if (this._live) { this._endAt = this._now; this._poseStep(); this._live = false; this._lastEnd = this._now; this._landed = true; }
     this.busy = false;
@@ -413,15 +440,12 @@ export class Combat {
   // ----------------------------------------------------------------- pose ----
 
   // js/player.js keeps its citizen on `_cit`; a test may hand the poses on the
-  // player itself. Resolved once per player object.
+  // player itself. A reskin replaces the rig on the same player object.
   _hook(player) {
     if (!player) return;
-    if (this._poseFrom !== player) {
-      this._poseFrom = player;
-      this._body = typeof player.punchPose === 'function' || typeof player.act === 'function'
-        ? player
-        : (player._cit ?? player.cit ?? player.citizen ?? null);
-    }
+    this._body = typeof player.punchPose === 'function' || typeof player.act === 'function'
+      ? player
+      : (player._cit ?? player.cit ?? player.citizen ?? null);
     player.combatPose = this._pose;
     player.aimLock = true;
     this._lockedAim = true;
@@ -478,6 +502,12 @@ export class Combat {
 
   _groundTarget(player) {
     this._aim(player);
+    // Keep fighting the opponent in front of us if a fallen body lies
+    // between our feet. A lone prone target still gets the existing kick.
+    this._reach2 = MOVES.jab.reach ** 2;
+    for (const r of this.crowd.list) {
+      if (r.mode === 'brawl' && r.response === 'fight' && this._inArc(r.p)) return false;
+    }
     for (const src of this.targets) {
       if (!src?.hurt || !src.nearest) continue;
       const p = src.nearest(this._sx, this._sz, 2.8, this._low);
@@ -504,13 +534,17 @@ export class Combat {
     // cannot pull a punch through it, even at the edge of the assist cone.
     if (low && !this._contact(best, .46)) return;
     const obstacle = this.impacts?.melee(player, this._dx, this._dz, move, best, low ? this._foot : null);
-    if (obstacle) { this._landed = true; return; }
+    if (obstacle) {
+      this._landed = true;
+      if (obstacle.source?.local) this.sfx.hit(move, obstacle.object, false, obstacle.object.dead);
+      return;
+    }
     if (!best) return;
 
     this._landed = true;
     const p = best;
     if (bsrc === this.peds && !low && this.crowd.blocks(p, move, this._sx, this._sz)) {
-      this.sfx.block(p.x, p.z);
+      this.sfx.block(p, false, false);
       this.impacts?.feedback('Vykryto');
       return;
     }
@@ -526,24 +560,31 @@ export class Combat {
     b.down = rx !== 'flinch';
     b.launch = !human && rx !== 'flinch';
     const push = b.launch ? 5.6 : 1.2;
-    b.vx = this._dx * push;
-    b.vz = this._dz * push;
+    const dist = Math.sqrt(bd);
+    const dx = dist > .01 ? (p.x - this._sx) / dist : this._dx;
+    const dz = dist > .01 ? (p.z - this._sz) / dist : this._dz;
+    b.vx = dx * push;
+    b.vz = dz * push;
     b.vy = b.launch ? 3.0 : 0;
     b.spin = b.launch ? 4.5 : 0;
     b.cause = low ? 'kop' : 'pěst';
     b.by = 'fist';
+    // main's crime listener already scatters witnesses, once per blow.
+    b.panic = 0;
 
     const wasDead = p.dead === true;
     const x = p.x, z = p.z;                   // read BEFORE hurt() moves them
     if (bsrc.hurt(p, b) === false) return;
     const killed = !wasDead && (p.dead === true || !(p.hp > 0));
 
-    this.sfx.punch(move.sfx === 'heavy', x, z);
+    this.sfx.hit(move, p, false, killed, low ? this._foot : null);
     this.impacts?.feedback(move.counter ? 'Protiúder' : ({ jab: 'Přímý úder', cross: 'Pravý direkt', hook: 'Hák', kick: 'Kop' })[move.key]);
-    this.sfx.grunt(!(typeof p.arch === 'string' && p.arch[0] === 'f'), x, z, killed ? 1 : 0.8);
     const gy = Number.isFinite(p.mesh?.position?.y) ? p.mesh.position.y : this._sy;
-    if (low) this.fx?.blood?.(this._foot.x, this._foot.y, this._foot.z, this._dx, this._dz, .32);
-    else this.fx?.blood?.(x, gy + (move.key === 'hook' ? 1.15 : 1.5), z, this._dx, this._dz, move.blood > 0 ? 1 : 0.5);
+    if (low) this.fx?.blood?.(this._foot.x, this._foot.y, this._foot.z, dx, dz, .32);
+    else {
+      const height = (p.cit?.headTop ?? 1.76) * (move.hit === 'hitHead' ? .86 : .67);
+      this.fx?.blood?.(x - dx * .13, gy + height, z - dz * .13, dx, dz, move.blood > 0 ? 1 : 0.5);
+    }
     this.hud?.foe?.(p, this._now);
 
     // the pocket, once, stamped on the body (a Set would pin every corpse);
@@ -587,7 +628,7 @@ export class Combat {
   // Testing the arc AFTERWARDS would let one pedestrian behind the player
   // shield everybody in front of them.
   _inArc(p) {
-    if (!p || p.dead) return false;
+    if (!p || p.dead || p.carried) return false;
     // 'held' is the mugging grip, 'brawl' somebody fighting you; the rest are
     // on the ground or in the air
     const st = p.state;

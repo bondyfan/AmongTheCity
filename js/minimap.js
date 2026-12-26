@@ -36,6 +36,7 @@ import { MapWindow, WINDOW_N } from './mapwindow.js';
 import { StreetLabels } from './minimaplabels.js';
 import { sliceAhead, blendStart, visibleCount } from './routeahead.js';
 import { strokeRoute, drawTurnArrow } from './maproute.js';
+import { drawRadar } from './race/radar.js';
 import {
   drawCars, drawMarks, drawPeers, drawWaypoint, drawPlayerArrow, drawRim, toDisc, WP_COLOR,
 } from './minimapchrome.js';
@@ -230,6 +231,7 @@ export class Minimap {
     if (this.waypoint) drawWaypoint(g, T, R, this.waypoint, px, pz, this._arrow);
     const body = opts && Number.isFinite(opts.body) ? opts.body : rot;
     drawPlayerArrow(g, T, this._arrow, rot - body, this._cone);
+    if (opts?.ghosts?.length) drawRadar(g,opts.ghosts,T,R,this._arrow,this._badge,this.waypoint,dpr);
     drawRim(g, T, R, this._nfont, this._badge);
   }
 

@@ -3,6 +3,8 @@ import { streetScans } from './miru-material.js';
 import { GRASS_GROUND } from './grass-colour.js';
 import { grassBedUniforms, ROOT_SPAN } from './grass-bed.js';
 import { weatherGround } from './weather-material.js';
+import { snowUniforms } from './snow-fields.js';
+import { looseSnowGL } from './snow-relief.js';
 import { directCanopy } from './canopy-light.js';
 // ---- the aerial photograph, seen from the ground --------------------------
 // The ČÚZK orthophoto is 20 cm a pixel, which is superb from a rooftop and a
@@ -164,10 +166,14 @@ const FRAG = `
     vec4 bank = texture2D(uBanks, vGroundXZ / 24.);
     vec4 ripple = texture2D(uBanks, vGroundXZ.yx / 8.);
     float blanket = atcLooseCover * atcSnowDepth(atcSnowGrit(mix(bank.rg, ripple.rg, .28)));
+    float snowUp = 1.;
     #ifndef FLAT_SHADED
-      blanket *= smoothstep(.48, .93, dot(normalize(vNormal), viewMatrix[1].xyz));
+      snowUp = dot(normalize(vNormal), viewMatrix[1].xyz);
+      blanket *= smoothstep(.48, .93, snowUp);
     #endif
-    vec3 powder = atcPowder(vGroundXZ, bank, ripple, snowSlope);
+    vec4 snowDust;
+    vec3 powder = atcPowder(vGroundXZ, bank, ripple, snowSlope, snowDust);
+    ${looseSnowGL(true)}
     diffuseColor.rgb = mix(diffuseColor.rgb, powder, blanket);
     snowSlope *= blanket;
     atcNearK *= 1. - .86 * blanket;
@@ -217,6 +223,7 @@ export function orthoDetail(mat) {
   const frag = fill(FRAG, tx), nrm = fill(NORMAL, tx);
   mat.onBeforeCompile = (shader) => {
     weatherGround(shader);
+    Object.assign(shader.uniforms,snowUniforms);
     directCanopy(shader);
     Object.assign(shader.uniforms,woodlandUniforms);
     Object.assign(shader.uniforms,grassBedUniforms);

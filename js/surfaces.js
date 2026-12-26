@@ -11,6 +11,9 @@ import { PUDDLES, hasPuddles } from './puddles.js';
 import { lampCoverage, LAMP_GROUND_ALPHA } from './lamp-receiver.js';
 import { GRASS_GROUND } from './grass-colour.js';
 import { weatherGround } from './weather-material.js';
+import { snowUniforms } from './snow-fields.js';
+import { looseSnowGL } from './snow-relief.js';
+import { windDeposits } from './snow-drift.js';
 import { directCanopy } from './canopy-light.js';
 // ---- the ground, made rather than photographed --------------------------
 // Until now the world's floor was an aerial photograph, and a photograph has
@@ -312,7 +315,7 @@ function build() {
   if (region().id === 'cz') woodlandUniforms.uLitter.value ??= litterTile();
   const n = RES * RES;
   const alb = new Uint8Array(n * 4 * SURF_COUNT);
-  const nrm = new Uint8Array(n * 4 * SURF_COUNT);
+  const nrm = new Uint8Array(n * 4 * (SURF_COUNT+1));
   const h = new Float32Array(n);
   const rgb = new Float32Array(n * 3);
   for (let L = 0; L < SURF_COUNT; L++) {
@@ -367,7 +370,8 @@ function build() {
     }
   }
   _albedo = new THREE.DataArrayTexture(alb, RES, RES, SURF_COUNT);
-  _normal = new THREE.DataArrayTexture(nrm, RES, RES, SURF_COUNT);
+  windDeposits(nrm.subarray(n*4*SURF_COUNT),RES);
+  _normal = new THREE.DataArrayTexture(nrm, RES, RES, SURF_COUNT+1);
   for (const t of [_albedo, _normal]) {
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.magFilter = THREE.LinearFilter;
@@ -404,6 +408,7 @@ export function surfaceMaterial() {
   mat.onBeforeCompile = function (shader) {
     this.defaultAttributeValues = { uv1: [0, 0] };
     weatherGround(shader);
+    Object.assign(shader.uniforms,snowUniforms);
     directCanopy(shader);
     shader.uniforms.uStandingWater = { get value() { return hasPuddles(climate); } };
     shader.uniforms.uLampCoverage = lampCoverage;
@@ -786,7 +791,9 @@ export function surfaceMaterial() {
             }
             diffuseColor.rgb *= 1. - .48 * wetK;
             if (uWeather.x > .001) {
-              vec3 powder = atcPowder(vWorldXZ, bank, ripple, snowSlope);
+              vec4 snowDust;
+              vec3 powder = atcPowder(vWorldXZ, bank, ripple, snowSlope, snowDust);
+              ${looseSnowGL(false)}
               // Packed dirt and gravel catch extra sky reflection on the
               // raised path. Let the darker grains break up that sheen.
               if (onTrack) powder *= mix(.92+.07*field.r,1.,trailEdge);

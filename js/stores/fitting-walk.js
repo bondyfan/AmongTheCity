@@ -1,5 +1,5 @@
 // Metres, facing down the central aisle. Fixtures share these footprints with
-// the renderer. The fitting area is private, the street position never changes.
+// the renderer. The changing animation stays private to this visit.
 export const fixtures = [
   { x: -2.7, z: 3.1, w: 1.55, d: 2.4, type: 'table' },
   { x: 2.7, z: 3.1, w: 1.55, d: 2.4, type: 'rail' },
@@ -27,7 +27,7 @@ export function aisleClear(x, z) {
 
 // Non-interruptible while crossing the threshold. On cancellation the
 // uncommitted outfit is returned behind the curtain before walking resumes.
-export function fittingWalk(worn, shop) {
+export function fittingWalk(worn, shop, path) {
   let target = worn,
     t = 0,
     route = [],
@@ -40,14 +40,16 @@ export function fittingWalk(worn, shop) {
     yaw: 0,
     open: 0,
     shown: worn,
-    phase: 'enter',
+    phase: path ? 'approach' : 'enter',
     speed: 0,
     stride: 0,
+    lineUp: 0,
     get atBooth() {
       return s.phase === 'walk' && Math.hypot(s.x, s.z - stand) < 1.33;
     },
     get atExit() {
-      return s.phase === 'walk' && s.z > 5.28 && Math.abs(s.x) < 1.38;
+      return s.phase === 'walk' && (s.z > 5.28 && Math.abs(s.x) < 1.38 ||
+        !!path && s.z >= path.landing - .18 && Math.abs(s.x) < .76);
     },
     get fitting() {
       return s.phase === 'align' || s.phase === 'pose' || s.phase === 'change';
@@ -65,7 +67,7 @@ export function fittingWalk(worn, shop) {
         route.push([s.x, gap]);
       }
       if (s.x) route.push([0, gap]);
-      if (exit) route.push([0, 5.87]);
+      if (exit) route.push([0, path?.landing ?? 5.87]);
       else route.push([0, stand]);
     },
     use() {
@@ -74,7 +76,7 @@ export function fittingWalk(worn, shop) {
         s.phase = 'align';
       } else if (s.atExit) {
         route = [];
-        s.phase = 'exit';
+        s.phase = path && (Math.abs(s.x) > .01 || s.z > path.landing + .03) ? 'line' : 'exit';
       }
     },
     tryOn(bits) {
@@ -102,8 +104,10 @@ export function fittingWalk(worn, shop) {
         s.z += (b - z) * k;
         return k === 1;
       };
-      if (s.phase === 'enter') {
-        if (go(0, 4.96, 1.9)) s.phase = 'walk';
+      if (s.phase === 'approach' || s.phase === 'return') {
+        path.approach(s, dt, s.phase === 'approach');
+      } else if (s.phase === 'enter') {
+        if (go(0, path?.landing ?? 4.96, 1.9)) s.phase = 'walk';
       } else if (s.phase === 'walk') {
         if (dx || dz) {
           route = [];
@@ -111,8 +115,13 @@ export function fittingWalk(worn, shop) {
           if (aisleClear(x + k * dx, z)) s.x += k * dx;
           if (aisleClear(s.x, z + k * dz)) s.z += k * dz;
         } else if (route.length && go(...route[0], 2.32)) route.shift();
+      } else if (s.phase === 'line') {
+        // Centre the walker between the security gates and give the camera
+        // time to clear the lintel when backing up close to the glass.
+        s.lineUp = Math.min(1, s.lineUp + dt / .66);
+        if (go(0, z, 2.1) && s.lineUp === 1) s.phase = 'exit';
       } else if (s.phase === 'exit') {
-        if (go(0, 7.65, 2.1)) s.phase = 'outside';
+        if (go(0, path?.stand ?? 7.65, 2.1)) s.phase = path ? 'return' : 'outside';
       } else if (s.phase === 'align') {
         if (go(0, stand, 1.8)) s.phase = 'pose';
       } else if (s.phase === 'change') {
@@ -138,7 +147,7 @@ export function fittingWalk(worn, shop) {
       const d = Math.hypot(s.x - x, s.z - z);
       s.speed = dt ? d / dt : 0;
       s.stride += 1.6 * d;
-      if (s.phase !== 'change' && (d > 0 || s.phase === 'pose')) {
+      if (s.phase !== 'change' && s.phase !== 'approach' && (d > 0 || s.phase === 'pose')) {
         const to = s.phase === 'pose' ? Math.PI : Math.atan2(x - s.x, z - s.z);
         const angle = Math.atan2(Math.sin(to - s.yaw), Math.cos(to - s.yaw));
         s.yaw += approach(0, angle, dt * 11);
@@ -151,5 +160,6 @@ export function fittingWalk(worn, shop) {
     leaving = false;
     route = [];
   }
+  path?.approach(s, 0, true);
   return s;
 }

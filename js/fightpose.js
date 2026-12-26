@@ -11,7 +11,7 @@
 // Combat (its clock, the move and when it started, the block, the flinch) and
 // puts the matching recording on the body. It writes nothing back.
 
-import { movePose } from './fightmoves.js';
+import { movePose, guardPose, swingTime } from './fightmoves.js';
 
 /** The player's own flinch when a punch lands, seconds. */
 export const HURT_T = 0.42;
@@ -31,14 +31,15 @@ export function poseFighter(c) {
   if (typeof b.act === 'function') {
     b.fist?.(1);
     const hurt = now - c._hurtAt;
-    if (hurt < HURT_T && b.act(c._hurtRole, hurt * 1.1, 1, 'upper') > 0) return;
+    if (!c._live && !c._blocking && hurt < HURT_T &&
+        b.act(c._hurtRole, .04 + hurt * 1.1, Math.min(1, (HURT_T - hurt) * 9), 'upper', .025) > 0) return;
     if (c._live) {
-      movePose(c._move, now - c._t0, _pose);
+      movePose(c._move, swingTime(c), _pose);
       // the hook steps in: it is the whole body's while standing
-      b.act(_pose.role, _pose.t, 1, c._move.key === 'hook' ? Math.max(0.6, legs) : legs);
+      b.act(_pose.role, _pose.t, 1, c._move.key === 'hook' ? Math.max(0.6, legs) : legs, .045);
       return;
     }
-    if (c._blocking) { b.act('fightHook', 0, 1, legs, 0.1); return; }
+    if (c._blocking) { b.act('fightHook', guardPose(now - c._blockedAt), 1, legs, .055); return; }
     b.act('fightJab', 0, 1, legs, 0.15);
     return;
   }

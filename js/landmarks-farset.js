@@ -11,6 +11,7 @@ import { nmFar } from './landmarks-nm.js';
 import { zizkovFar, ZIZKOV } from './landmarks-zizkov.js';
 import { petrinFar } from './landmarks-petrin.js';
 import { vysehradFar } from './landmarks-vysehrad.js';
+import { skyline as ludmila } from './vinohrady/basilica.js';
 
 const SLATE = 0x3a3d40;
 
@@ -106,6 +107,7 @@ function vezFar(kit, F) {
 }
 
 export const FAR_EXTRA = [
+  ludmila,
   { id: 'tyn', ground: 192.7, frame: [-95531.99, -6227.9, -0.954, 0.301], box: [-95565, -6262, -95500, -6195],
     home: [-95534.4, -6246.7], build: tynFar },
   { id: 'prasna-brana', ground: 194.55, frame: [-95173.025, -6177.777, -.95385, -.30029], box: [-95184, -6189, -95162, -6166], build: powderFar, flood: (x, y) => y < 44 ? .95 - .15*y/44 : .8 },

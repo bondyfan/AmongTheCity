@@ -12,8 +12,16 @@ export function takeWheel(car) {
 }
 
 export function releaseWheel(car) {
-  if (car.ignition === 'cranking' || car.sinking || car.damage >= 1) car.ignition = 'off';
+  if (car.ignition === 'cranking' || car.sinking || car.damage >= 1) shutDown(car);
   car.flare = 0;
+}
+
+function shutDown(car) {
+  car.ignition = 'off';
+  car.fireAt = 0;
+  car.flare = 0;
+  car.driveLoad = 0;
+  return 'stop';
 }
 
 // Time to first sustained firing, in ms. A heavier flywheel spins up more
@@ -33,14 +41,21 @@ export function turnKey(car, now) {
   return true;
 }
 
+function canSwitchOff(car) {
+  return car.ignition === 'running' && !car.scriptedIgnition && !!engineKind(car.kind);
+}
+
+// turnKey stays a start-only operation. Only the driver's F gesture toggles.
+export function toggleIgnition(car, now) {
+  if (car.hotwire || car.proxy || car.sinking) return;
+  if (canSwitchOff(car)) return shutDown(car);
+  if (turnKey(car, now)) return 'crank';
+}
+
 // Return the edge once. No timer can fire after an exit or a change of car.
 export function ignitionStep(car, now) {
   if (!car.ignition || !engineKind(car.kind) || car.ignition === 'off') return;
-  if (car.damage >= 1 || dry(car)) {
-    car.ignition = 'off';
-    car.flare = 0;
-    return 'stop';
-  }
+  if (car.damage >= 1 || dry(car)) return shutDown(car);
   if (car.ignition === 'cranking') {
     if (now < car.fireAt) return;
     car.ignition = 'running';
@@ -53,40 +68,50 @@ export function ignitionStep(car, now) {
   }
 }
 
-export function ignitionHint(car) {
+export function ignitionHint(car, showStop = false) {
   if (!car || car.hotwire) return '';
   if (car.damage >= 1) return 'Motor je zničený';
   if (car.ignition === 'cranking') return 'Startuji…';
   if (car.ignition === 'off') return dry(car) ? 'Prázdná nádrž' : '<kbd>F</kbd> nastartovat';
+  if (showStop && canSwitchOff(car)) return '<kbd>F</kbd> vypnout motor';
   return '';
 }
 
-// Away from a pump, start on keydown. At the pump defer the tap until
-// release so a fill never also cranks the engine or bills a short tap.
-export function bindIgnition(target, driver, pumpAt, start) {
+function editing(e) {
+  return e.isComposing || e.target?.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target?.tagName);
+}
+
+// At a pump, wait for release before deciding whether F was a tap.
+// Elsewhere act on press, even if the driver holds F through the whole crank.
+export function bindIgnition(target, driver, pumpAt, toggle) {
   const hold = 350;
-  let pending = null;
-  const cancel = () => { pending = null; };
+  let held = false, pending = null;
+  const cancel = () => { held = false; pending = null; };
   function press(now) {
+    if (held) return;
     const car = driver();
-    if (!car || car.hotwire || car.ignition === 'cranking') return;
-    if (Math.abs(car.speed) <= .6 && pumpAt(car.x, car.z)) pending = { car, at: now };
-    else start(car);
+    if (!car || car.hotwire || car.proxy || car.ignition === 'cranking') return;
+    held = true;
+    if (Math.abs(car.speed) <= .6 && pumpAt(car.x, car.z)) pending = { car, at: now, ignition: car.ignition };
+    else toggle(car);
   }
   function release(now) {
-    if (!pending) return;
-    const { car, at } = pending;
+    const tap = pending;
     cancel();
-    if (car === driver() && now - at < hold) start(car);
+    if (!tap || now - tap.at >= hold) return;
+    const { car } = tap;
+    if (car === driver() && car.ignition === tap.ignition && Math.abs(car.speed) <= .6) toggle(car);
   }
   target.addEventListener('keydown', e => {
-    if (e.code !== 'KeyF' || e.repeat || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey ||
-        e.isComposing || e.target?.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target?.tagName)) return;
+    if (e.code !== 'KeyF' || e.repeat || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || editing(e)) return;
     press(e.timeStamp);
   });
   target.addEventListener('keyup', e => {
-    if (e.code === 'KeyF') release(e.timeStamp);
+    if (e.code !== 'KeyF') return;
+    if (e.defaultPrevented || editing(e)) cancel();
+    else release(e.timeStamp);
   });
+  target.addEventListener('focusin', e => { if (editing(e)) cancel(); });
   target.addEventListener('blur', cancel);
   return {
     press, release, cancel,

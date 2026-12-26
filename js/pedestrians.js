@@ -175,6 +175,7 @@ import { propFor } from './pedprops.js';
 import { PLAYER_SCALE, LAYER_Y, CHUNK } from './config.js';
 import { worldT, tod } from './worldclock.js';
 import { WalkingGroups, groupArc, groupPose } from './pedestrian-groups.js';
+import { ForestWalks } from './pedestrian-forest.js';
 import { WalkerBatches, compactWalker, detailWalker } from './pedestrian-batches.js';
 import { hourAt, isWeekend, crowdK, venueK } from './dayrhythm.js';
 import { DW, buildTimeline, sampleTimeline } from './dwell.js';
@@ -601,6 +602,7 @@ export class Pedestrians {
     this._benchers = new Map();    // bench id -> the slots whose beat stops at it (see _seatOf)
     this._benchRev = 0;            // bumped when a schedule that was already under way turns up at a bench
     this.drive = new RoadIndex();  // carriageways: what a beat has to cross
+    this.forest = new ForestWalks(city, this.drive);
     this._food = new Map();        // "ci,cj" -> places serving food or drink there
     this._foodRev = 0;
     this._poiN = 0;                // how much of city.pois has been read
@@ -631,6 +633,7 @@ export class Pedestrians {
     this._ingestPois();
     city.onTileLoaded?.((t) => {
       this.groups.index.invalidate(city.chunkIndex,t.cells);
+      this.forest.invalidate(t.cells);
       this._ingest(t.roads); this._ingest(landmarkWalks(t.roads)); this._ingestCells(t.cells); this._ingestPois();
       this._dud.clear();           // more map, so a beat that had nowhere to go may have somewhere now
     });
@@ -690,6 +693,7 @@ export class Pedestrians {
   // reads between two steps is whole (nobody walks within kilometres of it).
   *releaseSteps(t) {
     this.groups.index.invalidate(this.city.chunkIndex,t?.cells);
+    this.forest.invalidate(t?.cells);
     const roads = t?.roads ?? [];
     const gone = new Set(), drv = [];
     let step = 0;
@@ -1169,6 +1173,7 @@ export class Pedestrians {
       this._dud.set(sk, gen);
       return;
     }
+    if (this.forest.leaving.size) this.forest.resume(s);
     this._pool.set(sk, s);
   }
 
@@ -1240,7 +1245,7 @@ export class Pedestrians {
     // turns a minute, measured), and with under half a metre the timeline had
     // one key and no position at all. Same answer as for the stub: no slot.
     // (A pair shares the beat, so the two of them go together.)
-    if (s.span - s.lo < 4) return false;
+    if (s.span - s.lo < 4 || this.forest.reject(s)) return false;
     s.stops = this._stopsBeside(s);
     s.seat = null; s.seatRev = this._benchRev;
     const now = this.now();
@@ -2228,7 +2233,8 @@ export class Pedestrians {
     // that got up below lo walks out of it, it is not put anywhere.)
     if (p.fArc <= p.fLo && p.fDir < 0) { if (p.fArc < 0) p.fArc = 0; p.fDir = 1; }
     else if (p.fArc >= p.fSpan) { p.fArc = p.fSpan; p.fDir = -1; }
-    this._walkPose(p.steps, p.fArc, p.fDir, p.side * this._latK(p.tight, p.fArc, p.fDir), p.fSpan, _P, p.bay);
+    if (p.trailFlow) groupPose(p.trailFlow, p.fArc, p.fDir, _P);
+    else this._walkPose(p.steps, p.fArc, p.fDir, p.side * this._latK(p.tight, p.fArc, p.fDir), p.fSpan, _P, p.bay);
     p.x = _P.x;
     p.z = _P.z;
     let dx = _P.dx, dz = _P.dz;
@@ -2321,6 +2327,7 @@ export class Pedestrians {
   // not queued and not forced; the sweep simply asks again in 250 ms, which
   // is why nothing in this function can ever pop.
   _sweep(wt, fx, fz, since = SWEEP_DT) {
+    const checkTrails = this.forest.refresh(this._dud);
     // At spawn or after a long teleport, the previous camera could not
     // have seen this street. Populate the first frame from the same slots.
     const jumped=this._lastSweepX==null || dist(fx-this._lastSweepX, fz-this._lastSweepZ)>130;
@@ -2389,7 +2396,7 @@ export class Pedestrians {
       // all six still on the heap at t=600 s. GHOST_MAX is the surrender
       // clause for the one that can be seen and cannot get away.
       p.ghostT += since;
-      if (p.ghostT > GHOST_MAX || this._hidden(p.x, p.z, fx, fz)) this._drop(i);
+      if ((!p.trailKey && p.ghostT > GHOST_MAX) || this._hidden(p.x, p.z, fx, fz)) this._drop(i);
     }
 
     // 2. schedules
@@ -2399,7 +2406,9 @@ export class Pedestrians {
       if (s.flow) continue;
       const gen = Math.floor((wt + s.ph) / TRIP_T);   // s.ph: the pair's shared phase
       const cd = dist((s.ci + 0.5) * PCELL - fx, (s.cj + 0.5) * PCELL - fz) - PCELL_HALF_DIAG;
-      const stale = gen !== s.gen || cd > PHANTOM_R || s.k >= this._slots(s.cell);
+      const retire = checkTrails && !s.held && !s.body?.carried && (!s.body || s.body.state === 'walk') && this.forest.reject(s);
+      if (retire) this._dud.set(s.key, s.gen);
+      const stale = retire || gen !== s.gen || cd > PHANTOM_R || s.k >= this._slots(s.cell);
 
       if (s.body) {
         const b = s.body;
@@ -2416,7 +2425,8 @@ export class Pedestrians {
         // one client draws and the other does not is cheap; two clients that
         // disagree about who the crowd IS is not.
         if (stale) {
-          if (hidden || ((this.street || !this.max) && b.state === 'walk')) this._detach(s);
+          if (retire && !hidden && this.max) this.forest.leave(this, s);
+          else if (hidden || ((this.street || !this.max) && b.state === 'walk')) this._detach(s);
           else this._toGhost(s);                        // somebody is: walk it off
           alive--;
           continue;
@@ -2601,6 +2611,7 @@ export class Pedestrians {
 
   _drop(idx) {
     const p = this.peds[idx];
+    if (p.trailKey && this.forest.leaving.get(p.trailKey) === p) this.forest.leaving.delete(p.trailKey);
     if (p.sch && p.sch.body === p) p.sch.body = null;
     // citizen.js owns the teardown: geometry and materials are SHARED, so the
     // conventional `traverse(o => o.geometry.dispose())` would free buffers

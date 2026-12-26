@@ -1,8 +1,11 @@
 import { woodlandUniforms } from '../forest-litter.js';
+import { GroveShade } from './grove-shade.js';
 import { Mipmaps } from './mipmaps.js';
 import { RepeatWrapping, SRGBColorSpace } from 'three';
 import { surfaceTextures } from '../surfaces.js';
 import { bankTexture } from '../weather-material.js';
+import { uploadMeadowBed } from '../meadow-bed.js';
+import { snowFields } from '../snow-fields.js';
 import { scans, renderDetail } from '../miru-material.js';
 import { townUniforms } from '../street-light.js';
 import { litTexture } from '../facadeatlas.js';
@@ -26,15 +29,21 @@ export class Textures {
     frame.set(scale,64);
     // Keep the 16 sampled-texture limit. The final layer is the same
     // linear 256 px field used by snow-contact and the WebGL material.
-    this.terrain = this.layers(albedo.image,bankTexture().image);
-    this.normals = this.layers(normal.image);
+    this.bedLayer = albedo.image.depth;
+    this.terrain = this.layers(albedo.image,bankTexture().image,1);
+    // Two linear fields share the normal array. The winter parcel map
+    // remains the last slice. Both fields sample only mip zero.
+    this.grove = new GroveShade();
+    this.groveLayer = normal.image.depth;
+    this.lotsLayer = this.groveLayer + 1;
+    this.normals = this.layers(normal.image, null, 2);
     this.groundSampler = device.createSampler({...repeat,maxAnisotropy:4});
   }
-  layers({width,height,depth,data},extra) {
-    const tex = this.create(width,height,false,depth+(extra ? 1 : 0));
+  layers({width,height,depth,data},extra,reserved=0) {
+    const tex = this.create(width,height,false,depth+(extra ? 1 : 0)+reserved);
     this.device.queue.writeTexture({texture:tex},data,
       {bytesPerRow:width*4,rowsPerImage:height},[width,height,depth]);
-    if (extra) this.device.queue.writeTexture({texture:tex,origin:[0,0,depth]},extra.data,
+    if (extra) this.device.queue.writeTexture({texture:tex,origin:[0,0,depth+reserved]},extra.data,
       {bytesPerRow:width*4},[width,height]);
     this.mips.generate(tex);
     return tex;
@@ -47,6 +56,19 @@ export class Textures {
     });
   }
   lighting(layout, foliage, shadow, cache, frame, canopy, indirect, windowsPass) {
+    uploadMeadowBed(this);
+    // The 13 surface scales leave the final three floats of scales[3] free.
+    const {centre, map} = snowFields;
+    frame[77] = centre.x;
+    frame[78] = centre.y;
+    frame[79] = centre.z;
+    if (centre.z>0 && map && (this.lots !== map || this.lotsVersion !== map.version)) {
+      const {width,height,data} = map.image;
+      this.device.queue.writeTexture({texture:this.normals,origin:[0,0,this.lotsLayer]},
+        data,{bytesPerRow:width*4},[width,height]);
+      this.lots = map;
+      this.lotsVersion = map.version;
+    }
     const fetch = map => this.map(cache,map) === this.plain ? this.white : cache.get(map).texture;
     const stone = fetch(scans.paving.value), relief = fetch(scans.normal.value);
     const grain = fetch(scans.rough.value), field = fetch(townUniforms.uTownField.value);

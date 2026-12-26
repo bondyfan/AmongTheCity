@@ -1,0 +1,83 @@
+// Same bind-space measurements and dyes as characters/fabric.js. Two extra
+// pose matrices for a dressed body, no additional vertex stream or draw.
+export const GARMENT = 27;
+export const garmentShader = /* wgsl */ `
+const GARMENT = ${GARMENT}.;
+fn garmentPoint(v: Vertex, item: Item) -> vec3f {
+  let p = v.position.xyz;
+  if (v.position.w >= .5) { return p; }
+  let data = bones[u32(-item.glow.w)];
+  let cut = data[0];
+  let style = data[1];
+  let sleeve = abs(p.x);
+  let waist = cut.x + .045;
+  var loft = 0.;
+  if (p.y > waist && p.y < cut.y && sleeve < cut.w - .018) {
+    if (style.z > 0.) {
+      loft = select(.009, .022 + .008*cos(p.y*68.), style.z > 200.) * smoothstep(0., .04, p.y-waist);
+    } else if (style.x > 0. && sleeve > cut.z + .09) { loft = -.004; }
+  }
+  if (sleeve < .31 && p.y < waist && p.y > .12) {
+    if (style.y == 16.) { loft = .011; }
+    if (style.y == 64. && p.y < cut.x*.69) { loft = -.013; }
+  }
+  return p + v.normal.xyz*loft;
+}
+
+fn garmentColour(p: vec4f, item: Item, base: vec3f) -> vec3f {
+  if (p.w >= .5) { return base; }
+  let slot = u32(-item.glow.w);
+  let data = bones[slot];
+  let cut = data[0];
+  let style = data[1];
+  let dyes = bones[slot+1u];
+  let x = abs(p.x);
+  let y = (p.y-cut.x)/(cut.y-cut.x);
+  let h = p.y/cut.x;
+  let sleeve = (x-cut.z)/(cut.w-cut.z);
+  let fold = .76+.33*sqrt(dot(base,vec3f(.3,.55,.15)));
+  var dye = base;
+  if (y>.065 && y<1. && sleeve<.94 && (y<.88 || x>.064 || p.z < -.064)) {
+    if (style.x>0.) {
+      dye = dyes[0].rgb;
+      if (style.x==1. && (sleeve>.25 || y<.10)) { dye=vec3f(.14,.20,.27); }
+      if (style.x==2. && fract(y*10.)<.47) { dye=vec3f(.87,.86,.75); }
+      if (style.x==4.) {
+        if (sleeve>-.1 || abs(y-.75)<.023) { dye=vec3f(.105,.014,.025); }
+        let uv=vec2f(-p.x,(y-.53)*.48);
+        let q=abs(uv+vec2f(.04,0.));
+        let zero=max(q.x/.028,q.y/.058)<1. && max(q.x/.018,q.y/.047)>1.;
+        let seven=abs(uv.x-.04)<.032 && q.y<.058 && (uv.y>.046 || abs(uv.x-.04-.41*uv.y)<.007);
+        if (p.z<0. && (zero || seven)) { dye=vec3f(.95,.83,.62); }
+      }
+      if (sleeve>.31) { dye=dyes[3].rgb; }
+    }
+    let padded = style.z>200.;
+    let gap = select(.032+.054*y,.003,padded);
+    if (style.z>0. && (p.z>0. || x>gap)) {
+      dye = dyes[1].rgb;
+      if (padded) {
+        let rib=cos(p.y*68.);
+        dye*=.91+.14*rib-.32*smoothstep(.89,1.,-rib);
+      } else if (y>.71-.42*x) { dye=vec3f(.022,.052,.064); }
+      if (sleeve>.82 || y<.12 || (p.z<0. && x<gap+.012)) { dye*=.32; }
+      if (p.z<0. && x<gap+.004) { dye=vec3f(.56,.52,.45); }
+      if (p.z<0. && x>.094 && x<.171 && abs(y-.10-x*1.25)<.014) { dye*=.17; }
+    } else if (style.x==0.) { return base; }
+  } else if (x<.31 && y<=.065 && h>.139 && style.y>0.) {
+    dye = dyes[2].rgb;
+    if (style.y==8.) {
+      dye*=.92+.19*cos(p.x*39.+2.);
+      if (abs(x-.182)<.003 || abs(h-.18)<.006) { dye=vec3f(.42,.28,.13); }
+    }
+    if (style.y==16. && x>.128 && h>.58 && h<.79) { dye*=select(1.22,.51,h>.74); }
+    if (style.y==32. && x>.157 && abs(p.z-.015)<.024 && abs(p.z-.015)>.006) { dye=vec3f(.86,.81,.74); }
+    if (style.y==64.) {
+      if (h<.71) { dye*=.57; }
+      if (h<.68) { dye=dyes[3].rgb; }
+    }
+    if (h>1.015) { dye*=.42; }
+  } else { return base; }
+  return dye*fold;
+}
+`;

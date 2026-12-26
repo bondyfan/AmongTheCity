@@ -1,3 +1,5 @@
+@import './start.css';
+
 #atc-menu .db-entry {
   display:flex; align-items:center; justify-content:space-between; gap:8px;
   padding:12px 16px; font-size:16px; letter-spacing:.3px;
@@ -51,4 +53,58 @@
   .db-hud strong {font-size:19px}
   .db-hud .db-btn {font-size:11px;padding:5px}
   #atc-menu .db-entry small {max-width:48%}
+}
+
+/* Replay names never take pointer input away from steering. */
+.db-tag, .db-watch { --ghost:#73e5ff; position:fixed; pointer-events:none; font-family:system-ui,sans-serif; }
+.db-tag.is-own, .db-watch-info.is-own { --ghost:#ffce66; }
+.db-tag {
+  z-index:12; left:0; top:0; background:#051524e8; color:var(--ghost); border:1px solid currentColor;
+  font-size:12px; font-weight:700; line-height:20px; padding:0 8px; border-radius:12px;
+  max-width:min(188px,95vw); box-sizing:border-box; white-space:nowrap; text-overflow:ellipsis; overflow:hidden;
+  box-shadow:0 2px 6px #05152466;
+}
+body[data-panel-open] .db-tag, .db-watching :is(.db-hud,#hud,#atc-net,.touch-controls) { display:none !important; }
+.db-watch {
+  inset:0; z-index:19; color:#f1f8ff; display:flex; flex-direction:column; align-items:center;
+  justify-content:space-between; padding:max(12px,env(safe-area-inset-top)) 6px max(16px,env(safe-area-inset-bottom));
+  font-variant-numeric:tabular-nums;
+}
+.db-watch-info, .db-watch-controls {
+  background:#061425eb; border:1px solid #8cc4ff59; border-radius:16px; box-shadow:0 4px 20px #0003;
+}
+.db-watch-info {
+  box-sizing:border-box; max-width:100%; min-width:min(350px,96vw); padding:10px 16px;
+  border-top:3px solid var(--ghost); font-size:14px; text-align:center;
+}
+.db-watch-head {display:flex; align-items:center; justify-content:space-between; gap:12px; color:var(--ghost);}
+.db-watch-head strong {font-size:16px; overflow-wrap:anywhere; text-align:left;}
+.db-watch-head time {font-size:24px; font-weight:800;}
+.db-watch-stats {margin:3px 0;}
+.db-watch-info small {color:#aceedb;}
+.db-watch-controls {display:flex; gap:6px; padding:6px; pointer-events:auto;}
+@media(max-width:620px), (max-height:480px) {
+  .db-tag {font-size:10px; line-height:17px; max-width:148px; padding:0 5px;}
+  .db-watch-info {padding:5px 9px; font-size:12px;}
+  .db-watch-head strong {font-size:14px;}
+  .db-watch-head time {font-size:18px;}
+  .db-watch-controls .db-btn {font-size:12px; padding:6px 8px;}
+  .db-watch {padding:max(5px,env(safe-area-inset-top)) 4px max(5px,env(safe-area-inset-bottom));}
+}
+.db-tag:not([hidden]) {display:flex; gap:3px;}
+.db-tag span {overflow:hidden; text-overflow:ellipsis;}
+body:has(.db-count:not(:empty)) .db-tag {visibility:hidden;}
+@media(max-height:480px), (orientation:landscape) and (pointer:coarse) {
+  .db-hud {top:max(5px,env(safe-area-inset-top)); padding:4px 6px; gap:8px; border-radius:12px;}
+  .db-hud div {grid-template-columns:auto auto; column-gap:10px; align-items:center; font-size:10px;}
+  .db-hud strong {grid-area:2/1; font-size:18px;}
+  .db-hud small {font-size:11px; grid-column:2;}
+  .db-hud .db-btn {font-size:11px; padding:6px;}
+}
+@media(orientation:landscape) {
+  .mobile body:has(.db-hud) #radio {top:auto; bottom:max(4px,env(safe-area-inset-bottom)); max-width:60vw;}
+  .mobile body:has(.db-hud) #radio small {display:none;}
+  .mobile body:has(.db-hud) #radio span {min-width:0; overflow:hidden; white-space:nowrap;}
+  .mobile body:has(.db-hud) #speedo {left:calc(50% + 72px); bottom:calc(var(--edge-b) + 40px);}
+  .mobile body:has(.db-hud) #nav-hud {left:calc(50% - 72px); bottom:calc(var(--edge-b) + 40px);}
 }

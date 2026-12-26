@@ -100,12 +100,17 @@ function entrance(name, arch) {
     m.setPosition(x, y, z);
     bars.push(m);
   }
-  for (const x of arch ? [-2, 2] : [-2, -1, 0, 1, 2])
+  for (const x of arch ? [-2, 2] : [-2, -1, 1, 2])
     bar(x, 1.26, 0.035, arch ? 0.18 : 0.064, 2.77, arch ? 0.4 : 0.108);
+  const sliding = [];
   for (const x of arch ? [] : [-0.135, 0.135]) {
+    const first = bars.length;
+    bar(Math.sign(x) * .017, 1.26, .054, .034, 2.5, .108);
     bar(x, 1.14, 0.186, 0.041, 0.56, 0.05);
     for (const y of [0.89, 1.39]) bar(x, y, 0.108, 0.043, 0.039, 0.159);
+    for (let i = first; i < bars.length; i++) sliding.push([i, bars[i].elements[12]]);
   }
+  model.userData.sliding = sliding;
   for (const y of arch ? [2.53] : [0.06, 2.53]) bar(0, y, 0.034, 4.03, 0.095, 0.15);
   bar(0, 2.91, 0, 4.14, 0.853, 0.205);
   bar(0, 3.376, 0.304, 4.31, 0.119, 1.04);
@@ -132,6 +137,38 @@ function entrance(name, arch) {
   }
   models.set(key, model);
   return model;
+}
+
+export function slideFront(shop, open) {
+  const group = doors.get(shop);
+  if (!group || group.userData.arch || group.userData.open === open) return;
+  group.userData.open = open;
+  const metal = group.children[0];
+  for (const [i, x] of group.userData.sliding)
+    metal.instanceMatrix.array[i * 16 + 12] = x + Math.sign(x) * open;
+  metal.instanceMatrix.needsUpdate = true;
+}
+
+// A thin shop window can sit between the player and a camera whose end
+// point is in clear air. Keep the orbit on the pavement side of the glass.
+export function clipShopWindow(tx, ty, tz, eye, fronts = doors.values()) {
+  let hide = false;
+  for (const front of fronts) {
+    const {position, rotation, scale, userData} = front;
+    const x = tx - position.x, z = tz - position.z;
+    if (userData.arch || Math.abs(x) > 9 || Math.abs(z) > 9 ||
+        ty < position.y || ty > position.y + 3.45) continue;
+    const sin = Math.sin(rotation.y), cos = Math.cos(rotation.y);
+    const depth = x * sin + z * cos;
+    const dx = eye.x - tx, dz = eye.z - tz, dy = eye.y - ty;
+    const toward = -(dx * sin + dz * cos);
+    if (depth <= 0 || toward <= 0 || depth - toward >= .36) continue;
+    const t = Math.max(.06, (depth - .36) / toward);
+    if (Math.abs((x + t * dx) * cos - (z + t * dz) * sin) > scale.x * 2.16 + .6) continue;
+    eye.set(tx + dx * t, ty + dy * t, tz + dz * t);
+    if (Math.hypot(dx, dy, dz) * t < 1.15) hide = true;
+  }
+  return hide;
 }
 
 export function scanClothingSigns({ scene, world }, x, z) {

@@ -1,12 +1,10 @@
-import { audioGraph, setListener } from '../audio.js';
+import { audioGraph } from '../audio.js';
 
-// All short local sounds go through the game's own volume control. The city
-// listener resumes on the first normal street frame.
-export function boutiqueAudio(player) {
+// The city keeps updating the listener. Chimes and cloth use game volume.
+export function boutiqueAudio() {
   const graph = audioGraph();
   if (!graph) return () => {};
   const { ctx, master } = graph;
-  setListener(player.pos.x, player.pos.z, undefined, undefined, { inside: true, hz: 760, gain: 0.21 });
   const noise = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 0.45), ctx.sampleRate);
   const a = noise.getChannelData(0);
   for (let i = 0; i < a.length; i++) a[i] = Math.random() * 2 - 1;

@@ -29,6 +29,7 @@ import { MODE, makeBird, launch, stepBird, routeTo, routeAway, routeHop } from '
 import { roofTopAt } from './birdperches.js';
 import { scanStep } from './birdscan.js';
 import { BirdSky } from './birdsky.js';
+import { BirdTraffic } from './birdtraffic.js';
 import { BirdHunt, traceBirds, FALL_ROWS } from './birdhunt.js';
 import { PATTERN } from './birdfeathers.js';
 import { sfxAt } from './audio.js';
@@ -59,7 +60,7 @@ export class Birds {
     this.enabled = true;
     this.density = 1;               // 0..2, a local taste like the crowd slider
     this._t = 0; this._scanT = 0; this._actT = 0; this._threatT = 0; this._soundT = 0;
-    this._cars = [];
+    this.traffic = new BirdTraffic(env);
     this.groundY = (x, z) => env.world?.walkY?.(x, z) ?? env.world?.terrain?.heightAt(x, z) ?? 0;
     // the top of whatever is built at (x, z), 0 for open sky
     this.topAt = (x, z) => roofTopAt(env.city, env.world?.terrain, x, z);
@@ -124,12 +125,18 @@ export class Birds {
   }
 
   // ---- rows for the flocks in range --------------------------------------------
-  _activate(view, fx, fz) {
+  _activate(view, fx, fz, traffic) {
     const room = BIRD_MAX - SKY_ROWS - FALL_ROWS;
     for (const f of this.flocks.values()) {
       const dx = f.x - fx, dz = f.z - fz, d2 = dx * dx + dz * dz;
       if (f.birds) {
-        if (d2 > OFF_R * OFF_R) { this._release(f); if (f.dead) this.flocks.delete(f.id); }
+        // f.x/z already point to the landing site while the flock is still
+        // lifting off. A distant destination must not hide a nearby bird.
+        if (d2 > OFF_R * OFF_R && !f.birds.some(b => b.mode!==MODE.GONE &&
+            (b.x-fx)**2+(b.z-fz)**2 <= OFF_R*OFF_R)) {
+          this._release(f);
+          if (f.dead) this.flocks.delete(f.id);
+        }
         continue;
       }
       if (f.dead || d2 > ON_R * ON_R || this.live.length + f.n > room) continue;
@@ -139,13 +146,15 @@ export class Birds {
         const vx = f.x - view.x, vz = f.z - view.z, vd = Math.hypot(vx, vz) || 1;
         if ((vx * view.dirX + vz * view.dirZ) / vd > 0.3) continue;
       }
-      this._seat(f);
+      this._seat(f,traffic);
     }
     this._started = true;
   }
 
-  _seat(f) {
+  _seat(f,traffic) {
     const seats = seatsFor(f.cand, f.species, f.n, f.seed, this.groundY), tints = f.sp.tints;
+    // A tile arriving late must never materialise a bird under a bumper.
+    if (traffic?.count && f.cand.kind===KIND.GROUND && traffic.danger(f,seats)?.eta < .6) return;
     f.birds = seats.map((st, i) => {
       const b = makeBird(st, rnd01(hash32(f.seed, i, 5)));
       b.id = 'f:' + f.seed + ':' + i;
@@ -184,12 +193,18 @@ export class Birds {
     return !(this.topAt(x + ax * 4, z + az * 4) > y + 2) && !(this.topAt(x + ax * 9, z + az * 9) > y + 4.5);
   }
 
-  _flushFlock(f, tx, tz, hard, leave = false, wait = 0) {
+  _flushFlock(f, tx, tz, hard, leave = false, wait = 0, traffic = null) {
     const b0 = f.birds.find(b => !b.down);
     if (!b0) { f.state = 'leaving'; return; }
     let ax = f.x - tx, az = f.z - tz;
     const L = Math.hypot(ax, az);
     if (L < 0.01) { const a = rnd01(hash32(f.seed, this._t | 0)) * 6.283; ax = Math.cos(a); az = Math.sin(a); } else { ax /= L; az /= L; }
+    if (traffic) {
+      // Peel off towards the nearer verge instead of racing the bonnet.
+      const side = Math.sign(ax*traffic.fz-az*traffic.fx) || 1;
+      ax = .6*traffic.fx + .8*traffic.fz*side;
+      az = .6*traffic.fz - .8*traffic.fx*side;
+    }
     // away from what came, unless that is into a wall
     for (const turn of [0, 0.9, -0.9, 1.8, -1.8]) {
       const c = Math.cos(turn), s = Math.sin(turn), bx = ax * c - az * s, bz = ax * s + az * c;
@@ -221,13 +236,16 @@ export class Birds {
       pts = routeAway(f.x, b0.y, f.z, ax, az, turn, 190, top);
     }
     const seats = dest ? seatsFor(dest, f.species, f.n, hash32(f.seed, h), this.groundY) : null;
+    f.departingUntil = f.cand.kind===KIND.GROUND ? this._t + 1.9 : 0;
     f.birds.forEach((b, i) => {
-      if (b.down) return;
+      if (b.down || b.mode===MODE.GONE) return;
       // the nearest to the threat goes first, and the rest follow it up
       const near = Math.hypot(b.x - tx, b.z - tz);
-      launch(b, ax, az, { pts, seat: seats ? seats[i] : null },
-        wait + Math.min(0.5, Math.max(0, near - L + 1.5) * 0.09) + 0.12 * rnd01(hash32(h, i, 4)),
+      const ripple = Math.min(0.5, Math.max(0, near - L + 1.5) * 0.09) + 0.12 * rnd01(hash32(h, i, 4));
+      const airborne = b.mode===MODE.FLY || b.mode===MODE.LAND;
+      launch(b, ax, az, { pts, seat: seats ? seats[i] : null }, traffic ? ripple*traffic.delay/.62 : wait+ripple,
         [rnd01(hash32(h, i, 5)), rnd01(hash32(h, i, 6)), rnd01(hash32(h, i, 7))]);
+      if (airborne) b.mode = MODE.FLY; // steer straight into a go-around without pausing midair
       b.pecks = !!dest && dest.kind === KIND.GROUND;
     });
     if (f.cand !== f.home) f.cand.used = false;
@@ -269,40 +287,23 @@ export class Birds {
 
   // ---- who is too near -------------------------------------------------------------
   _threats(th) {
-    const cars = this._cars;
-    cars.length = 0;
     const px = th.x, pz = th.z;
-    if (th.car && Math.abs(th.car.speed ?? 0) >= 0.6) cars.push(th.car);       // the one the player is driving
-    for (const c of th.cars ?? []) {
-      const sp = Math.abs(c.speed ?? 0);
-      if (sp < 0.6) continue;
-      const dx = c.x - px, dz = c.z - pz;
-      if (dx * dx + dz * dz < 150 * 150) cars.push(c);
-    }
     for (const f of this.flocks.values()) {
+      this.traffic.react(this,f);
       if (f.state !== 'sit' || !f.birds) continue;
       if (f.calm > 0) continue;
       const nerve = f.sp.nerve;
       // how far over the street it sits (asked once per seat: the ground is a dear question)
       const up = f.up ?? (f.up = f.cand.kind === KIND.GROUND ? 0 : f.birds[0].y - this.groundY(f.x, f.z));
+      if (f.cand.kind!==KIND.GROUND && up<3.2) {
+        const car = this.traffic.nearPerch(f,up);
+        if (car) { this._flushFlock(f,car.x,car.z,true); continue; }
+      }
       // the player: on foot a hop when strolling, the lot when running; never reaches a lamp
       const pd = Math.hypot(f.x - px, f.z - pz), ps = th.speed ?? 0;
       if (up < 3.2 && !th.inCar) {
         const r = (ps > 3.4 ? 6.2 : 3.1) * nerve * (up > 1 ? 0.55 : 1);
         if (pd < r && (up < 1 || ps > 3.4)) { this._flushFlock(f, px, pz, ps > 2.3 || up > 1 || nerve > 1.2); continue; }
-      }
-      if (up < 3.2) {
-        // A flock ON the carriageway goes well before the bumper. One on the
-        // pavement is used to traffic: it sits while cars pass and goes only
-        // for one that all but mounts the kerb, or the street would be empty.
-        const onRoad = up < 1 && !!f.cand.road;
-        let hit = null;
-        for (const c of cars) {
-          const sp = Math.abs(c.speed);
-          const r = onRoad ? Math.min(15, 4.5 + 0.5 * sp) * nerve : up > 1 ? (1.8 + 0.2 * sp) * nerve * 0.4 : 1.5 + 0.07 * sp;
-          if (Math.hypot(f.x - c.x, f.z - c.z) < r && (up < 1 || sp > 8)) { hit = c; break; }
-        }
-        if (hit) { this._flushFlock(f, hit.x, hit.z, true); continue; }
       }
       // somebody walking through them: they step aside
       if (up < 0.6 && pd < 90) {
@@ -329,8 +330,11 @@ export class Birds {
     birdClock.value = this._t;
     this._ears = focus;
     if ((this._scanT -= dt) <= 0) { this._scanT = 0.3; this._scan(focus.x, focus.z); }
-    if ((this._actT -= dt) <= 0) { this._actT = 0.25; this._activate(view, focus.x, focus.z); this._roam(dt, focus); }
-    if (threats && (this._threatT -= dt) <= 0) { this._threatT = 0.1; this._threats(threats); }
+    const activate = (this._actT -= dt) <= 0;
+    const check = threats && ((this._threatT -= dt) <= 0 || activate);
+    if (check) { this._threatT = .06; this.traffic.sample(threats); }
+    if (activate) { this._actT = .25; this._activate(view, focus.x, focus.z, check && this.traffic); this._roam(dt, focus); }
+    if (check) this._threats(threats);
     this.sky.update(dt, focus);
     this.hunt.update(dt, focus);
 

@@ -22,6 +22,14 @@ WebGPU potřebuje podporovaný prohlížeč, grafický ovladač a bezpečný kon
 
 WebGPU hledá odrazy v barevném obrazu a hloubce právě vykreslené scény. Záporná hodnota v alfa kanálu pomocného HDR obrazu označuje mokrou dlažbu, asfalt, hladinu nebo odraz na blízkém autě. Pro auta nese také směr odraženého paprsku. Mimo tyto plochy se hledání přeskočí. U okrajů záběru a za překážkami se odraz může vytratit. Řeka používá vlastní údaje o proudu a břehu. Její atribut `surf` má jiný význam než u vozovek.
 
+U českých rybníků v Ultra se orobince stíní podle výšky a hustoty okolních trsů a směru slunce. Okřehek a pobřežní porost vymezují zelenohnědé mělčiny. Břeh se svažuje pod hladinu a chůze i návrat z vody používají stejný povrch jako vykreslení.
+
+Pod vzdálenými stromy ve WebGPU přechází stín blízkých korun do hrubší mapy odvozené z poloh, poloměrů a výšek stromů. Dokud chybí letecký snímek, terén používá odstíny trávy a půdy podle ročního období. Na zasněžené zemi zůstává sníh. Hladina u mokřadů v Ultra využívá tutéž mapu pro přibližný odraz lesa mimo záběr a přebírá směr i pohyb oblohy ze scény.
+
+Mapa pokrývá sedm krát sedm okolních dílů krajiny. Jeden bod představuje čtyři metry, takže mapa zachytí siluetu skupiny stromů. Podrobnosti ve výhledu dodávají odrazy z obrazu. Při pohybu kamery se za snímek doplní až tři nové díly. Mapa sdílí pole textur s normálami povrchů a leží v předposlední vrstvě před zimními parcelami.
+
+WebGPU a WebGL sdílejí lokální mapu porostu o rozměru 120 × 120 m. Červený kanál určuje zbarvení vody, zbývající tři kanály popisují hustotu listů v různých výškách. WebGPU využívá volnou texturu pro vlastní záření materiálu. Při kontrole u Lázní Bohdaneč (x = −6174, z = −7250) porovnej stín u kořenů s vršky stébel, postupný přechod do volné vody a chůzi ze svahu do vody i zpět. Po přepnutí z Ultra na High se místní úprava břehu i hladiny vypne.
+
 Světla vycházejí ze stejných lamp a směru světlometů jako ve WebGL. WebGPU si pro každou oblast 14 × 14 metrů označí, která z 24 nejbližších světel ji mohou zasáhnout. Odlesk na mokrém asfaltu se tím zachová i po opuštění lampy ze záběru, pokud ještě patří mezi vybraná světla. Svítící části značek a reklam určuje textura.
 
 Stěrače sledují fázi původního mechanismu na skutečném modelu čelního skla. V zrcátkách WebGPU odhaduje pohled dozadu z okolních budov, světel a až čtyř blízkých aut. Ani při vysokém nastavení v nich nejsou všechny objekty zadní kamery WebGL.

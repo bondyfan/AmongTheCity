@@ -53,6 +53,7 @@ struct Surface {
   let tex=textureSample(albedo,texSampler,v.uv);
   let item=items[v.index];
   if (outside(cell) || tex.a<item.surface.z) { discard; }
+  if (item.surface.w==10. && -item.glow.w>=.5) { discard; }
   let kind=item.surface.w;
   var colour=v.tint*select(tex.rgb,vec3f(1.),kind==2.);
   let n=normalize(v.normal+vec3f(0.,1e-8,0.));

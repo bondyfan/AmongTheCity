@@ -33,6 +33,7 @@ import { readPools } from './pools/catalog.js';
 import { surveySquares } from './town-squares.js';
 import { stationSquare } from './pardubice-square.js';
 import { brnoBarriers } from './brno-nadrazi/plan.js';
+import { forecourtFences, stationWays } from './praha-nadrazi/plan.js';
 import { stampDistricts } from './czech-districts.js';
 import { stampPartyWallsSteps } from './partywalls.js';
 import { withRoadPatches } from './roadpatches.js';
@@ -2911,6 +2912,7 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
 
   // ids for the resident layers continue past the heavy ones in the same slot
   let roads = stamp(data.roads), rails = stamp(data.rails), paved = stamp(data.paved);
+  if (!kept) stationWays(data, roads);
   const water = stamp(data.water), green = stamp(data.green);
   roads = withRoadPatches(roads, data.tx, data.tz, (slot + 1) * IDS_PER_TILE);   // ways the build dropped (js/roadpatches.js)
   if (kept) {
@@ -2980,6 +2982,7 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   yield* bucketizeSteps(stage, venues, 'venues', touched);
   // fences and walls are POLYLINES: one owner chunk per line, like a road
   let barriers = brnoBarriers(data, stamp(data.barriers));
+  barriers = forecourtFences(data, barriers);
   for (const site of driveways) barriers = openDriveway(barriers, site);
   yield* bucketizeSteps(stage, barriers, 'barriers', touched);
   // Assign any extra OSM point ids last so existing ids stay stable.

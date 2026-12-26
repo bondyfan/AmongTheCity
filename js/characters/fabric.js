@@ -13,6 +13,13 @@ export function fabric(av, clothes) {
   const cut = new THREE.Vector4(joint('hips', 1), joint('neck', 1), joint('upperArmR', 0), joint('handR', 0));
   const style = new THREE.Vector3(tee?.bit ?? 0, legs?.bit ?? 0, coat?.bit ?? 0);
   const color = (item) => new THREE.Color(item?.color ?? av.meta.skin);
+  const dyes = { teeDye: color(tee), coatDye: color(coat), legDye: color(legs), complexion: color(null) };
+  // WebGPU uses the same cut and linear colours as the fitting mirror.
+  const rows = new Float32Array(32);
+  cut.toArray(rows);
+  style.toArray(rows, 4);
+  Object.values(dyes).forEach((value,i) => value.toArray(rows, 16 + 4*i));
+  m.userData.garment = rows;
   m.customProgramCacheKey = () => 'atc-fabric-1';
   m.onBeforeCompile = (sh) => {
     // The source may already carry the room lighting patch. This new
@@ -20,14 +27,7 @@ export function fabric(av, clothes) {
     peopleLight(sh);
     sh.vertexShader = 'attribute float feature; varying float vFeature;\n' + sh.vertexShader;
     sh.fragmentShader = 'varying float vFeature;\n' + sh.fragmentShader;
-    for (const [key, value] of Object.entries({
-      cut,
-      style,
-      teeDye: color(tee),
-      coatDye: color(coat),
-      legDye: color(legs),
-      complexion: color(null),
-    }))
+    for (const [key, value] of Object.entries({ cut, style, ...dyes }))
       sh.uniforms[key] = { value };
     const common = 'uniform vec4 cut; uniform vec3 style; varying vec3 garmentP;\n';
     sh.vertexShader =

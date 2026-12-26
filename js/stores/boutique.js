@@ -4,13 +4,23 @@ import { garments, slots, togglePiece } from '../characters/clothes.js';
 import { money, canPay } from '../wallet.js';
 import { kc } from '../prices.js';
 import { relaxed } from '../playrules.js';
-import { seller } from './clothing.js';
+import { seller, visits } from './clothing.js';
+import { frontage, passage, threshold } from './boutique-door.js';
+import { slideFront } from './clothing-signs.js';
 import { fittingWalk } from './fitting-walk.js';
 
 let visit;
 export const shopping = () => !!visit;
+export const shopRoom = () => visit?.room;
+export function checkShop() {
+  visit?.check();
+}
 export function shopFrame(dt) {
   visit?.frame(dt);
+}
+export const shopFillsView = () => !!visit?.full;
+export function drawShop(gpu) {
+  visit?.draw(gpu);
 }
 
 if (typeof window !== 'undefined') {
@@ -42,7 +52,7 @@ function stopInput(input) {
   input.wheelSteps = input.dragX = input.dragY = input.touch.mx = input.touch.mz = 0;
 }
 
-export function enterBoutique(player, world, input, renderer, toast, warm) {
+export function enterBoutique(player, world, input, renderer, toast, warm, city, camera) {
   const shop = seller(player, world);
   if (!shop || visit || !canDress() || !player._cit?.human) return false;
   const dialog = el('dialog', 'atc-boutique panel');
@@ -50,17 +60,20 @@ export function enterBoutique(player, world, input, renderer, toast, warm) {
   const controller = new AbortController(),
     { signal } = controller;
   const listen = (target, type, fn) => target.addEventListener(type, fn, { signal });
-  const keys = new Set(),
-    s = fittingWalk(closet().worn, shop);
-  const canvas = renderer.domElement,
-    parent = canvas.parentElement,
-    next = canvas.nextSibling;
+  const keys = new Set();
+  const path = passage(frontage(world.city, shop, player.pos), player);
+  if (!path.clearApproach(world)) {
+    toast('Postav se přímo před dveře prodejny.', 'info');
+    return true;
+  }
+  const s = fittingWalk(closet().worn, shop, path);
+  s.stride = player.walkT;
+  const canvas = renderer.domElement;
   const locked = !!document.pointerLockElement;
   const previous = document.activeElement;
   document.exitPointerLock?.();
   document.body.dataset.panelOpen = '1';
   document.body.append(dialog);
-  dialog.append(canvas);
   dialog.showModal();
   player.speed = 0;
   stopInput(input);
@@ -68,6 +81,8 @@ export function enterBoutique(player, world, input, renderer, toast, warm) {
   node(guide, 'div', 'bt-place', shop.name);
   node(guide, 'small', 'bt-help', 'W A S D  ·  pohyb');
   const leave = node(guide, 'button', 'bt-exit', 'K východu');
+  const booths = node(guide, 'button', 'bt-booths', 'Ke kabinkám');
+  booths.hidden = true;
   const action = node(guide, 'button', 'bt-action', 'Vcházíš do prodejny…');
   action.disabled = leave.disabled = true;
   const veil = node(dialog, 'div', 'bt-veil');
@@ -103,15 +118,17 @@ export function enterBoutique(player, world, input, renderer, toast, warm) {
     if (signal.aborted) return;
     controller.abort();
     visit = null;
+    visits.delete(player);
+    slideFront(shop, 0);
+    if (!displaced) path.restore();
     s.phase = 'outside';
     dialog.close();
-    parent.insertBefore(canvas, next);
     dialog.remove();
     stopInput(input);
     delete document.body.dataset.panelOpen;
-    previous?.focus?.({ preventScroll: true });
-    if (locked && !document.hidden) canvas.requestPointerLock()?.catch(() => {});
     room?.dispose();
+    previous?.focus?.({ preventScroll: true });
+    if (!displaced && locked && !document.hidden) canvas.requestPointerLock?.()?.catch(() => {});
   }
   function failed(err) {
     dispose();
@@ -129,7 +146,10 @@ export function enterBoutique(player, world, input, renderer, toast, warm) {
   }
   function escape() {
     if (!veil.hidden) exitBooth();
-    else dispose();
+    else {
+      if (s.fitting) s.cancel(closet().worn);
+      leaveShop();
+    }
   }
   listen(window, 'pagehide', dispose);
   listen(window, 'blur', () => keys.clear());
@@ -170,10 +190,16 @@ export function enterBoutique(player, world, input, renderer, toast, warm) {
     up = false;
   };
   close.onclick = back.onclick = exitBooth;
-  leave.onclick = () => {
+  function leaveShop() {
     keys.clear();
     returning = true;
-    s.guide(true);
+    if (s.atExit) s.use();
+    else s.guide(true);
+  }
+  leave.onclick = leaveShop;
+  booths.onclick = () => {
+    keys.clear();
+    s.guide();
   };
   left.onclick = () => (spin -= Math.PI / 4);
   right.onclick = () => (spin += Math.PI / 4);
@@ -239,7 +265,7 @@ export function enterBoutique(player, world, input, renderer, toast, warm) {
   });
   buy.onclick = () => {
     if (veil.hidden || !selected || s.phase !== 'pose' || s.shown !== togglePiece(closet().worn, selected)) return;
-    if (shop !== seller(player, world)) return dispose();
+    if (!check()) return;
     const g = selected;
     const err = dress(g, s);
     if (err) {
@@ -251,6 +277,7 @@ export function enterBoutique(player, world, input, renderer, toast, warm) {
     status.textContent = (closet().worn & g.bit ? 'Oblečeno' : 'Sundáno') + ' · ' + g.name + ' · uloženo';
   };
   function use() {
+    if (s.phase === 'approach' || s.phase === 'enter') return leaveShop();
     if (s.phase !== 'walk' || returning) return;
     keys.clear();
     if (s.atBooth || s.atExit) s.use();
@@ -279,24 +306,34 @@ export function enterBoutique(player, world, input, renderer, toast, warm) {
     keys.add(e.code);
   }
   const down = (a, b) => Number(keys.has(a) || keys.has(b));
+  let displaced = false;
+  function check() {
+    // A respawn or another controller can take ownership of the player.
+    // Preserve the new position instead of rewinding it to the entrance.
+    displaced = shop !== seller(player, world);
+    if (!displaced && canDress()) return true;
+    dispose();
+    return false;
+  }
   function frame(dt) {
     if (!room) return;
-    if (!canDress()) {
-      dispose();
-      return;
-    }
     try {
-      warm(dt);
+      if (s.z < threshold) warm(dt);
       const old = s.phase;
       const dx = down('KeyD', 'ArrowRight') - down('KeyA', 'ArrowLeft');
       const dz = down('KeyS', 'ArrowDown') - down('KeyW', 'ArrowUp');
-      if (dx || dz) returning = false;
+      if (s.phase === 'walk' && (dx || dz)) returning = false;
       s.step(dt, dx, dz);
-      if (returning && s.atExit) s.use();
+      if (returning && s.phase === 'walk') {
+        if (s.atExit) s.use();
+        else if (!s.walking) s.guide(true);
+      }
       if (s.phase === 'outside') {
         dispose();
         return;
       }
+      path.place(s);
+      slideFront(shop, path.open);
       if (s.phase === 'pose' && old !== 'pose') {
         veil.hidden = false;
         paint();
@@ -308,22 +345,23 @@ export function enterBoutique(player, world, input, renderer, toast, warm) {
         last = key;
         dialog.dataset.phase = s.phase;
         leave.disabled = s.phase !== 'walk' || returning;
+        booths.hidden = !s.atExit || returning || s.walking;
         action.disabled = leave.disabled || (s.walking && !s.atBooth);
         action.textContent =
-          s.phase === 'enter'
+          s.phase === 'enter' || s.phase === 'approach'
             ? 'Vcházíš do prodejny…'
-            : returning || s.phase === 'exit'
+            : returning || s.phase === 'line' || s.phase === 'exit' || s.phase === 'return'
               ? 'Odcházíš…'
               : s.atBooth
                 ? 'E  ·  Zkusit oblečení'
-                : s.atExit
+                : s.atExit && !s.walking
                   ? 'E  ·  Vyjít ven'
                   : s.walking
                     ? 'Jdeš ke kabinkám…'
                     : 'E  ·  Dojít ke kabinkám';
       }
       turn += (spin - turn) * (1 - Math.exp(-11 * dt));
-      room.render(
+      room.move(
         dt,
         s,
         window.innerWidth < 690 && window.innerWidth < window.innerHeight ? card.offsetHeight : card.offsetWidth,
@@ -333,10 +371,19 @@ export function enterBoutique(player, world, input, renderer, toast, warm) {
       failed(err);
     }
   }
-  visit = { frame, key };
+  visit = {
+    frame, key, check,
+    get room() { return s.z < threshold ? path.room : null; },
+    get full() { return room?.full; },
+    draw(gpu) {
+      try { room?.render(s, gpu); }
+      catch (err) { failed(err); }
+    },
+  };
+  visits.set(player, { world, path, s });
   import('./boutique-scene.js')
     .then(({ boutiqueScene }) => {
-      if (!signal.aborted) room = boutiqueScene(renderer, player, shop.name);
+      if (!signal.aborted) room = boutiqueScene(renderer, player, shop.name, city, camera, path);
     })
     .catch((err) => {
       if (!signal.aborted) failed(err);

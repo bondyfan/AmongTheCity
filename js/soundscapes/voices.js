@@ -51,17 +51,31 @@ export class Voices {
     source.buffer = buffer;
     source.loop = loop;
     if (loop) Object.assign(source,seam(buffer));
-    source.connect(filter).connect(pan).connect(gain).connect(spec.local?master:exterior);
     const v = { source,filter,pan,gain,loop,spec,speed:.96+Math.random()*.08 };
+    // Schedule both edges of an excerpt on the audio thread. A frame
+    // hitch or a pan/duck update must never cut through an audible sample.
+    if (spec.span) {
+      const envelope = v.envelope = ctx.createGain();
+      const duration = spec.span/(spec.rate*v.speed);
+      const fade = Math.min(spec.fade,duration*.45);
+      envelope.gain.setValueAtTime(0,t);
+      envelope.gain.linearRampToValueAtTime(1,t+fade);
+      envelope.gain.setValueAtTime(1,t+duration-fade);
+      envelope.gain.linearRampToValueAtTime(0,t+duration);
+      source.connect(envelope);
+    }
+    (v.envelope ?? source).connect(filter).connect(pan).connect(gain).connect(spec.local?master:exterior);
     // Break up recognisable rises in the chatter before they come round
     // again. Keep the two perspectives out of step, even standing still.
     if (loop && spec.local) v.change = t+(spec.id==='group' ? 4 : 6)+Math.random()*2.7;
     source.onended = () => {
       this.live.delete(v);
+      v.envelope?.disconnect();
       source.disconnect(); filter.disconnect(); pan.disconnect(); gain.disconnect();
     };
     this.live.add(v);
-    source.start(t,loop ? source.loopStart+Math.random()*(source.loopEnd-source.loopStart) : 0);
+    if (spec.span) source.start(t,spec.offset,spec.span);
+    else source.start(t,loop ? source.loopStart+Math.random()*(source.loopEnd-source.loopStart) : 0);
     return v;
   }
 
@@ -94,18 +108,19 @@ export class Voices {
     for (const v of this.live) {
       if (v.ending) continue;
       const s = v.spec, p = s.point;
-      let volume = s.gain*duck;
+      let volume = s.gain*duck, cutoff = s.hz;
       if (!v.loop) {
         const d = Math.hypot(p.x-ear.x,p.z-ear.z);
-        const active = s.local ? ear.social : s.name==='cricket' ? ear.insects : ear.songs;
+        const active = s.local ? ear.social : ear[s.gate ?? 'songs'];
         if (d>=s.range || !active) {
           this.release(v,t,true);
           continue;
         }
-        volume *= (1-d/s.range)*Math.min(1,9/Math.max(1,d));
+        volume *= (1-d/s.range)*Math.min(1,(s.ref??9)/Math.max(1,d));
+        if (s.air) cutoff = Math.max(3600,cutoff-d*s.air);
       }
       const {pan,back} = aim(ear,p,s.width??.8);
-      const hz = s.hz*(1-.39*back);
+      const hz = cutoff*(1-.39*back);
       const rate = (s.rate??1)*v.speed;
       if (!v.ready) {
         v.pan.pan.value = pan;

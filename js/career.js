@@ -1,5 +1,5 @@
 import { scanClothingSigns } from './stores/clothing-signs.js';
-import { clothingPlaces, seller } from './stores/clothing.js';
+import { clothingPlaces, seller, visits as clothingVisits } from './stores/clothing.js';
 import { baseId as outfitOwner } from './identity.js';
 import { readWardrobe, setOutfit, garments, togglePiece } from './characters/clothes.js';
 import { changedHouses, restoreHouses } from './building-changes.js';
@@ -848,6 +848,8 @@ function markSafe(now) {
   const p = h.player, g = h.game, car = g.car;
   const onFoot = !car && !g.heli && !g.jet && !p.inCar && !h.trains?.riding;
   if (!((onFoot && (now || p.grounded !== false)) || car) || vitals.down()) return;
+  const visit = clothingVisits.get(p);
+  if (visit) { Object.assign(lastSafe ??= {}, visit.path.origin); return; }
   const x = car ? car.x : p.pos.x, z = car ? car.z : p.pos.z;
   (lastSafe ??= { x: 0, z: 0, h: 0, y: NaN });
   // At the wheel, the spot is beside the driver's door: a reload starts on

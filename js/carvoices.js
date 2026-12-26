@@ -53,6 +53,12 @@ export class CarVoices {
 
   /** The player has taken the wheel of a car of this kind. */
   playerStart(kind) { this._voice(0, kind, 1); this.playerOn = 1; }
+  playerCoast() {
+    const p = this.state[0];
+    if (!p?.dt) return;
+    p.dt = null;
+    this.post({ t: 'coast', slot: 0 });
+  }
   playerStop() {
     if (!this.playerOn) return;
     this.playerOn = 0; this.state[0] = null; this.post({ t: 'free', slot: 0 });

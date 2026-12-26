@@ -1,0 +1,62 @@
+/* Race-only starter captions. Keep the centre of the road clear. */
+.db-count[data-cue]:not(:empty) {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  top:clamp(108px,21vh,196px);
+  font:italic 1000 clamp(56px,13vh,124px)/1 system-ui,sans-serif;
+  letter-spacing:-.05em;
+  color:#fff;
+  text-shadow:0 .04em #071832,0 .085em #ff3159,0 .13em .24em #081321ac;
+  isolation:isolate;
+}
+.db-count[data-cue]:not(:empty)::before {
+  content:"";
+  position:absolute;
+  z-index:-1;
+  width:calc(100% + .48em);
+  height:.17em;
+  background:#ff3159;
+  transform:skewX(-19deg);
+  box-shadow:.24em 0 #081321, -.24em 0 #081321;
+}
+.db-count[data-cue="go"]:not(:empty) {
+  color:#a0ffdd;
+  font-size:clamp(42px,10vh,90px);
+  text-shadow:0 .05em #051326,0 .09em #047860,0 .14em .24em #081321bc;
+}
+.db-count[data-cue="go"]:not(:empty)::before {background:#0b725c}
+.db-count[data-cue="wait"]:not(:empty) {font-size:clamp(20px,4vh,30px)}
+body.db-film :is(#hud,#atc-gear,#atc-net,.touch-controls) {visibility:hidden}
+body.db-film .db-hud {
+  left:auto;right:max(12px,env(safe-area-inset-right));top:5vh;
+  padding:0;transform:none;background:none;border:0;box-shadow:none;
+}
+body.db-film .db-hud>div {display:none}
+body.db-film .db-hud .db-btn {background:#06102588;border-color:#fff4}
+body.db-film::after {
+  content:"";position:fixed;inset:0;pointer-events:none;z-index:15;
+  border-block:3vh solid #090d16;
+  background:linear-gradient(transparent 65%,#04102263);
+}
+body:has(.db-count:not(:empty)) :is(#toasts,#atc-net) {visibility:hidden}
+.mobile body:has(.db-count:not(:empty)) :is(#radio,#speedo) {visibility:hidden}
+body.db-film .db-count[data-cue="film"] {
+  top:auto;bottom:9vh;left:6vw;transform:none;
+  font-size:clamp(33px,7vh,72px);text-transform:uppercase;
+  text-shadow:0 .05em #09162a,0 .08em .32em #071623;
+}
+body.db-film .db-count[data-cue="film"]::before {background:#eb2856;left:-.12em;bottom:-.17em;height:.1em}
+body.db-film .db-count[data-cue="film"]::after {
+  content:"PARDUBICE  /  HLAVNÍ NÁDRAŽÍ";
+  position:absolute;bottom:113%;left:.3em;white-space:nowrap;
+  font:800 clamp(10px,1.8vh,16px)/1.2 system-ui,sans-serif;
+  letter-spacing:.14em;text-shadow:0 2px 6px #051427,0 1px 2px #051427;
+}
+@media (max-height:520px) {
+  body:has(.db-count:not(:empty)):not(.db-film) .db-hud {padding:4px 10px;top:5px}
+  body:has(.db-count:not(:empty)) .db-hud strong {font-size:18px}
+  body:has(.db-count:not(:empty)) .db-hud :is(small,div) {font-size:10px}
+  .db-count[data-cue]:not(:empty) {top:92px}
+  .db-count[data-cue="go"]:not(:empty) {top:90px}
+}

@@ -62,15 +62,17 @@ export function stand(p,x,z,y) {
 // Look beyond the water edge for solid footing, then ask normal collision
 // to validate the landing. No warping through a building or onto a bridge.
 export function landing(waters,x,z,h,level,reach=1.1,fromPool=false) {
+  const bank=fromPool?null:waters.world.wetlandBank;
+  const wet=(px,pz)=>waters.at(px,pz) && !bank?.dryAt(px,pz,level);
   for(const off of [0,.28,-.28,.6,-.6]) {
     const point=forward({x,z},h+off,reach);
-    if(waters.at(point.x,point.z) || !waters.world.terrain.ready(point.x,point.z)) continue;
+    if(wet(point.x,point.z) || !waters.world.terrain.ready(point.x,point.z)) continue;
     const ground=waters.world.terrain.heightAt(point.x,point.z);
     const y=waters.world.supportY(point.x,point.z,ground+.45);
     if(y<level-(fromPool?MAX_POOL_STEP+.65:.85) || y>level+4.5) continue;
     const q={...point};
     waters.world.collide(q,.38,{interior:true,yLo:y+.19,yHi:y+1.58,aboveY:y+.3});
-    if (Math.hypot(q.x-point.x,q.z-point.z)>.32 || waters.at(q.x,q.z)) continue;
+    if (Math.hypot(q.x-point.x,q.z-point.z)>.32 || wet(q.x,q.z)) continue;
     return {...q,y};
   }
   return null;
@@ -130,10 +132,11 @@ export function swimStep(a,p,input,yaw,dt,t,waters,fx,boats) {
   a.vx=ease(a.vx,dx*push,3.8,dt); a.vz=ease(a.vz,dz*push,3.8,dt);
   if((a.probe-=dt)<=0) { a.flow=waters.flow(a.w,pos.x,pos.z); a.probe=.4; }
   const x=pos.x+dt*(a.vx+a.flow.fx*.28),z=pos.z+dt*(a.vz+a.flow.fz*.28);
-  if(waters.clear(x,z,a.w,.23) && !blockedByBoat(boats,x,z)) {
+  const bank=!a.w.pool && waters.world.wetlandBank?.dryAt(x,z,a.level);
+  if(!bank && waters.clear(x,z,a.w,.23) && !blockedByBoat(boats,x,z)) {
     pos.x=x; pos.z=z;
-  } else if (m && !waters.at(x,z)) {
-    const to=landing(waters,x,z,Math.atan2(-dx,-dz),a.level,1.1,a.w.pool);
+  } else if (m && (bank || !waters.at(x,z))) {
+    const to=landing(waters,x,z,Math.atan2(-dx,-dz),a.level,bank ? .64 : 1.1,a.w.pool);
     if(to && !blockedByBoat(boats,to.x,to.z)) {
       a.climb={...pos,y:p.y,to,k:0,duration:.64+Math.max(0,to.y-a.level)*.29};
       return true;

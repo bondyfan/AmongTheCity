@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { makeCarMesh } from '../vehicles.js';
 import { FINISH, distance } from '../../server-city/races/course.js';
-import { playbackRows, poseAt } from './timing.js';
 
 function gate() {
   const group=new THREE.Group();
+  group.name='dubina-finish';
   const bright=new THREE.MeshBasicMaterial({color:0x55ffb0,toneMapped:false,side:THREE.DoubleSide});
   const ring=new THREE.Mesh(new THREE.RingGeometry(FINISH.radius-.36,FINISH.radius,64),bright);
   ring.rotation.x=-Math.PI/2;
@@ -44,19 +44,13 @@ function ghostCar(personal=false) {
   return {group,paint,glass};
 }
 
-function follow(ghost,run,car,ms) {
+function follow(ghost,p,focus,watched,spectating) {
   const {group,paint,glass}=ghost;
-  group.visible=false;
-  if (!run || ms>=run.ms) return;
-  if (ghost.source!==run.trace) {
-    ghost.source=run.trace;
-    ghost.rows=playbackRows(run.trace);
-  }
-  const p=poseAt(ghost.rows,ms);
-  const gap=Math.hypot(car.x-p.x,car.z-p.z);
-  if (gap<.65 || gap>420) return;
+  const gap=Math.hypot(focus.x-p.x,focus.z-p.z);
+  const clearance=spectating ? 5 : .65;
+  if (!watched && (gap<clearance || gap>420)) return;
   // Fade through close overtakes so the two cars never obscure the driver.
-  const fade=Math.min(1,(gap-.65)/2.5);
+  const fade=watched ? 1.65 : Math.min(1,(gap-clearance)/2.5);
   paint.opacity=.32*fade;
   glass.opacity=.45*fade;
   group.visible=true;
@@ -64,19 +58,20 @@ function follow(ghost,run,car,ms) {
   group.rotation.y=p.heading;
 }
 
-export function raceWorld(scene,world,rival) {
-  const finish=gate(), opponent=rival ? ghostCar() : null;
-  let personal;
+export function raceWorld(scene,world) {
+  const finish=gate(), models=new Map();
   scene.add(finish);
-  if (opponent) scene.add(opponent.group);
-  return (car,ms,running,best)=>{
-    finish.visible=running && distance(car.x,car.z)<310;
+  return (focus,active=[],watched=null)=>{
+    finish.visible=!!watched || (!!focus && distance(focus.x,focus.z)<310);
     if (finish.visible) finish.position.set(FINISH.x,world.surfaceY(FINISH.x,FINISH.z).y+.13,FINISH.z);
-    if (best && !personal) {
-      personal=ghostCar(true);
-      scene.add(personal.group);
+    for (const model of models.values()) model.group.visible=false;
+    for (const ghost of active) {
+      if (!models.has(ghost.personal)) {
+        const model=ghostCar(ghost.personal);
+        models.set(ghost.personal,model);
+        scene.add(model.group);
+      }
+      follow(models.get(ghost.personal),ghost.pose,focus,ghost===watched,!!watched);
     }
-    if (personal) follow(personal,running && best,car,ms);
-    if (opponent) follow(opponent,running && rival.id!==best?.id && rival,car,ms);
   };
 }

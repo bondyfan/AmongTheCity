@@ -41,7 +41,7 @@ const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a
 const _col = new THREE.Color();
 const lin = (hex) => { _col.setHex(hex); return [_col.r, _col.g, _col.b]; };
 
-class Soup {
+export class Soup {
   constructor(yg) {
     this.yg = yg;                       // the ground, in crown space
     this.pos = []; this.nor = []; this.geo = []; this.col = []; this.uv = []; this.idx = [];
@@ -284,7 +284,7 @@ function birch(variant) {
 
 // A spruce is not lobes but TIERS: skirts of branches, each drooping a little
 // over the one below, drawn as one turned profile whose rim waves in and out.
-function spruce(variant) {
+function spruce(variant, buildStem) {
   const sp = SP.SPRUCE, rand = rng(1907 + 43 * variant), yg = -groundOf(sp);
   const TIERS = 8, SEG = 16, Y0 = -0.80, RISE = 1.80 / TIERS;
   const pos = [], nor = [], col = [], uv = [], idx = [];
@@ -329,7 +329,8 @@ function spruce(variant) {
   }
   // the stem, appended by hand: this model has no Soup
   const S = new Soup(yg), bark = lin(SPECIES[sp].bark), tau = SPECIES[sp].tau;
-  S.tube([[0, yg - 0.02, 0, tau * 1.7], [0, yg + 0.06, 0, tau], [0, 0.2, 0, tau * 0.35]], 7, bark, bark);
+  if (buildStem) buildStem(S);
+  else S.tube([[0, yg - 0.02, 0, tau * 1.7], [0, yg + 0.06, 0, tau], [0, 0.2, 0, tau * 0.35]], 7, bark, bark);
   const off = pos.length / 3;
   const g = new THREE.BufferGeometry();
   const cat = (a, b) => { const o = new Float32Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; };
@@ -662,7 +663,7 @@ function bareTree(sp, variant, foliage = false) {
 }
 
 /** The near model of a species: 0 or 1 for the two builds of it. Cached by the caller. */
-export function nearModel(sp, variant) {
+export function nearModel(sp, variant, buildSpruceStem) {
   if (climate.bare && (BROAD[sp] || sp === SP.WILLOW || sp === SP.POPLAR || sp === SP.BIRCH))
     return bareTree(sp, variant);
   if (MAHE && (BROAD[sp] || sp === SP.WILLOW)) return islandCanopy(sp, variant);
@@ -671,7 +672,7 @@ export function nearModel(sp, variant) {
   if (sp === SP.WILLOW) return willow(variant);
   if (sp === SP.POPLAR) return poplar(variant);
   if (sp === SP.BIRCH) return birch(variant);
-  if (sp === SP.SPRUCE) return spruce(variant);
+  if (sp === SP.SPRUCE) return spruce(variant, buildSpruceStem);
   if (sp === SP.PINE) return pine(variant);
   return null;                 // a shrub is small enough to stay the far blob
 }

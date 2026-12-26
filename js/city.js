@@ -1847,11 +1847,14 @@ export class CityWorld {
   // ever saw it: a player walking onto an embanked crossing fell through the
   // pad to the terrain a metre and a half below and stood in it up to the
   // neck. Same shape, same height function, now load-bearing.
-  _padLevels(x, z) {
-    let through = false;
-    const soil = this._cornerSoil ??= {
+  get _roadSoil() {
+    return this._cornerSoil ??= {
       heightAt: (u,v) => groundUnder(u,v,this.terrain.heightAt(u,v),this._groundEntries(u,v),this.terrain,this._shapedAt),
     };
+  }
+  _padLevels(x, z) {
+    let through = false;
+    const soil = this._roadSoil;
     if (z > -145699 && z < -145683 && region().id === 'be-liege') {
       const paving = forecourtY(x, z);
       if (paving !== null) levels.add(paving);
@@ -1975,7 +1978,7 @@ export class CityWorld {
           if ((trail || bd > r.w/2 + bay) && onOtherStreet(cell,r,x,z)) continue;
           // Follow the same vertical profile as the rendered carriageway.
           const looseDeck = r.d && !vg && trackFinish(r, r.w*.5);
-          let y = trail ? trackHeight(r, bs, bd, ground, this.terrain, cell)
+          let y = trail ? trackHeight(r, bs, bd, ground, this, cell, x, z)
             : (r.br ? bridgeDeckHeight(r, bs, this.terrain) : roadGradeY(r, bs, this.terrain) ?? ground)
               + LAYER_Y.road + capOffset(r, bs, x, z, this.terrain);
           if (r.d) y = streetEndY(this.city, r, bs, x, z, y, this.terrain);
@@ -2122,7 +2125,7 @@ export class CityWorld {
     // At a driveway the pad and its rounded paving replace the mapped
     // sidewalk. A Prague lower quay still has its own stairs below the pad.
     const corner = !onQuay(x, z) && this._padLevels(x, z);
-    let footOwn = -Infinity, fcx = 0, fcz = 0, onRoad = false, track = false;
+    let footOwn = -Infinity, trailY = -Infinity, fcx = 0, fcz = 0, onRoad = false, track = false;
     for (const r of cell.roads) {
       if (corner && groundPath(r)) continue;
       // (not a quay flight's OSM line or a stub into it: its slab is not
@@ -2143,6 +2146,13 @@ export class CityWorld {
       if (br || (!r.d && !airPavement(r))) {
         // Two stretches of one footway or bridge can pass above each other.
         const strip = br ? half + 1.5 : half + 0.12;
+        const trail = !br && !r.d && trackFinish(r, Math.max(.8,half));
+        if (trail) {
+          const s = nearestSeg(r,x,z,trail.toe,_near);
+          if (_near.d < trail.toe) trailY = Math.max(trailY,
+            trackHeight(r,s,_near.d,ground,this,cell,x,z,trail));
+          continue;
+        }
         // A track bends uphill. Taking the highest of both neighbouring
         // segment ends puts feet on the next bend before they reach it.
         // Sample the same nearest station as the wheels.
@@ -2202,12 +2212,12 @@ export class CityWorld {
         }
       }
     }
-    let slab = -Infinity;
+    let slab = onRoad ? -Infinity : trailY;
     if (footOwn > -Infinity && !onRoad) {
       this._footPull(cell.local ?? cell, fcx, fcz, footOwn, track);
-      slab = footOwn + (_pull.t - footOwn) * _pull.w;
-      levels.add(slab);
+      slab = Math.max(slab, footOwn + (_pull.t - footOwn) * _pull.w);
     }
+    if (slab > -Infinity) levels.add(slab);
     // THE GROUND, except over a path's own slab. The drawn ground dives under
     // every way's strip (meshes.js clamps it under each corridor), but the
     // height grid does not: where the earthworks of a street beside the path
@@ -2226,10 +2236,12 @@ export class CityWorld {
     // into it; feet stood on that invisible ground half a metre over the road.
     const land = groundUnder(x, z, ground, groundEntries, this.terrain, this._shapedAt);
     const drawn = brookAt(cell.local ?? cell, x, z, this.terrain, land)?.y ?? land;
-    if (slab === -Infinity || drawn <= slab) levels.add(drawn);
+    if (slab === -Infinity || drawn <= slab || slab === trailY) levels.add(drawn);
     // the stone steps down to a Prague lower quay (js/quayflights.js)
     const qs = quayStairY(x, z);
     if (qs !== null) levels.add(qs);
+    const churchStep = this.vinohrady?.floor(x, z, Infinity);
+    if (Number.isFinite(churchStep)) levels.add(churchStep);
     return levels.value(drawn);
   }
 
@@ -2397,6 +2409,13 @@ export class CityWorld {
     if (Number.isFinite(mall)) return mall;
     // maxY already includes the step the feet can climb.
     let best = this.heightAt(x, z, maxY, 0);
+    if (this.wetlandBank) {
+      // The uncut terrain continues under a lake. Let feet descend on
+      // the exposed margin, without overriding a raised path or deck.
+      const bank=this.wetlandBank.heightAt(x,z);
+      if (Number.isFinite(bank) && bank<=maxY && best<=this.terrain.heightAt(x,z)+.16)
+        best=bank;
+    }
     const path = this.gardenContacts?.floor(x, z, maxY);
     if (path > best) best = path;
     const roof = this.roofY(x, z, maxY);
@@ -2539,7 +2558,7 @@ export class CityWorld {
   }
 
   /** Is there destructible-model geometry at this point? (rocket impacts) */
-  solidAt(x, y, z) { return this.antiStrike?.solid(x,y,z) || this.interiors.occupied(x, y, z, 0.12); }
+  solidAt(x, y, z) { return this.antiStrike?.solid(x,y,z) || this.oldSquare?.solidAt(x,y,z) || this.interiors.occupied(x, y, z, 0.12); }
 
   // Push a {x,z} point out of building footprints and open water. Returns
   // true if it moved. radius = how fat the collider is (player 0.38, car
@@ -2557,6 +2576,7 @@ export class CityWorld {
     if (opts?.interior && this.stationPassages?.contain(pos, opts.aboveY - 0.3, radius)) return true;
     let pushed = this.storyCoach?.collide(pos, radius, opts) ?? false;
     if (this.antiStrike?.collide(pos,radius,opts)) pushed=true;
+    if (this.vinohrady?.collide(pos, radius, opts)) pushed = true;
     if (opts?.interior && this.storyCoach?.carrying(pos.x, pos.z)) return pushed;
     if (this.rideDeck?.collide(pos, radius, opts)) pushed = true;
     if (opts?.interior && this.rideDeck?.carrying(pos.x, pos.z)) return pushed;
@@ -2576,6 +2596,7 @@ export class CityWorld {
     const lv = opts?.y ?? opts?.yLo ?? opts?.aboveY;
     if (collideFragnee(pos, radius, lv)) pushed = true;
     if (this.pernerka?.collide(pos, radius, lv)) pushed = true;
+    if (this.oldSquare?.collide(pos, radius, lv)) pushed = true;
     if (this.brezuvky?.collide(pos,radius,opts)) pushed = true;
     if (this.cape?.collide(pos, radius, lv)) pushed = true;
     if (hulls) {

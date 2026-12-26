@@ -39,6 +39,7 @@ import { victoriaShowroom } from './stores/showground.js';
 import { excavation } from './pernerka/plan.js';
 import { hotelGrade } from './brezuvky/site.js';
 import { arealStamps } from './brezuvky/areal/stamps.js';
+import { stationGrade } from './praha-nadrazi/plan.js';
 
 export const CELL = 8;       // m, the bucket grid that finds a stamp's nearby segments
 
@@ -244,6 +245,7 @@ const PRAHA = [RASINOVO, VYSEHRAD.faceN, VYSEHRAD.faceS, VYSEHRAD.tunnel,
   ...NAPLAVKA_BEFORE, ...NAPLAVKY, FRANTISKU_LANDING, ...NAPLAVKA_AFTER].map(makeStamp);
 // the quays and the ways down to them (js/quayedge.js onQuay)
 const QUAYS = PRAHA.slice(4);
+if (region().czech) PRAHA.push(...stationGrade.map(makeStamp));
 // THE D11 under its two green bridges: the elevation model holds the bridges'
 // earth, 9 to 11 m over the road the build dropped and js/roadpatches.js puts
 // back, so each carriageway runs in a flat trench dug to the approaches'

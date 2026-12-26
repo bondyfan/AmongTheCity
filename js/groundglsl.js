@@ -1,3 +1,5 @@
+import { reliefGL } from './snow-relief.js';
+
 // ---- GLSL the two ground materials share --------------------------------
 // The world's floor is drawn by two materials: the synthesised surfaces of
 // js/surfaces.js (every carriageway, pavement, kerb and lawn in one merged
@@ -35,6 +37,7 @@ export const WRAP_GLSL = `
 // the surface. The two materials meet at verges, so sample the exact same
 // snow in world metres. The rotated 3 m repeat wraps by (960,1280) tiles.
 export const SNOW_GLSL = /* glsl */ `
+  ${reliefGL}
   // Use one field across the edge of a dirt track and the aerial terrain.
   // The cut end of a path must not become a separate patch of fresh snow.
   float atcSnowGrit(vec2 field) {
@@ -45,10 +48,10 @@ export const SNOW_GLSL = /* glsl */ `
   }
   const float atcLooseCover = .97;
 
-  vec3 atcPowder(vec2 p, vec4 bank, vec4 ripple, out vec2 slope) {
+  vec3 atcPowder(vec2 p, vec4 bank, vec4 ripple, out vec2 slope, out vec4 dust) {
     const mat2 turn = mat2(.6, .8, -.8, .6);
     const vec2 zero = vec2(128. / 255.);
-    vec4 dust = texture2D(uBanks, turn * p / 3.);
+    dust = texture2D(uBanks, turn * p / 3.);
     // BA is the slope in texture axes, so undo each rotation or reflection.
     slope = .136 * (bank.ba - zero) + .106 * (ripple.ab - zero)
           + .083 * ((dust.ba - zero) * turn);

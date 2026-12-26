@@ -36,6 +36,7 @@
 import { region } from './regions.js';
 import { daylight } from './miru-material.js';
 import * as THREE from 'three';
+import { climate } from './climate.js';
 
 // ---- field shape ----
 // 14 clusters over a ±1800 m field is one cloud per square kilometre — with
@@ -454,7 +455,9 @@ export class Clouds {
     const nk = clamp01(nightK);
 
     // ---- wind: absolute drift, so the wrap stays pure modular arithmetic ----
-    for (const cl of this.clusters) { cl.x += WIND.x * dt; cl.z += WIND.z * dt; }
+    // Clouds aloft keep drifting when the wind near the ground dies away.
+    const drift = dt * (.55 + .45 * climate.wind);
+    for (const cl of this.clusters) { cl.x += WIND.x * drift; cl.z += WIND.z * drift; }
 
     // ---- this frame's two palette ends, computed ONCE for the whole field ----
     const sx = sunDir?.x ?? 0.40, sy = sunDir?.y ?? 0.85, sz = sunDir?.z ?? 0.35;

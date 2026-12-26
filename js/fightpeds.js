@@ -16,7 +16,7 @@
 // and lets go otherwise.
 // ==========================================================================
 
-import { MOVES, PED_PUNCH, responseOf, brawlStep, inWindow, movePose } from './fightmoves.js';
+import { MOVES, PED_PUNCH, responseOf, brawlStep, inWindow, movePose, guardPose } from './fightmoves.js';
 
 const FLINCH_FADE = 0.12;   // s: the snap eases out instead of stopping dead
 const KO_FROM = 0.08;       // s into Hit_Knockback: its first frame is a crouch
@@ -112,6 +112,7 @@ export class FightPeds {
     if (p.state !== 'ko') { this._drop(r); return; }
     p.brawl = false; // The blow that felled a brawler has now been reported.
     r.mode = 'fall';
+    r.touchedDown = false;
     r.t0 = this._now;
     r.dead = rx === 'dead';
     r.swing = null;
@@ -180,10 +181,10 @@ export class FightPeds {
   _hitOverlay(r, mask = 'upper') {
     const t = this._now - r.hitAt;
     const body = r.p.cit;
-    const dur = body?.actDur?.(r.hitRole);
+    const dur = Math.min(body?.actDur?.(r.hitRole), r.mode === 'brawl' ? .38 : Infinity);
     if (!(dur > 0) || t >= dur) return false;
     const w = t > dur - FLINCH_FADE ? smooth((dur - t) / FLINCH_FADE) : 1;
-    body.act(r.hitRole, t, w, mask);
+    body.act(r.hitRole, t + .035, w, mask, .025);
     return true;
   }
 
@@ -201,11 +202,16 @@ export class FightPeds {
       const v = SLIDE_V * (1 - t / SLIDE_T);
       p.x += r.sx * v * dt; p.z += r.sz * v * dt;
     }
-    if (t >= .42) p.prone = true;
     const ct = KO_FROM + t;
+    if (t >= .42 || ct >= dur) {
+      p.prone = true;
+      if (!r.touchedDown) {
+        r.touchedDown = true;
+        this.sfx?.fall?.(p.x, p.z);
+      }
+    }
     if (ct < dur) { body.act('hitBack', ct, 1, 'full', 0.06); body.fist?.(0); return true; }
     // on the ground
-    this.sfx?.fall?.(p.x, p.z);
     const back = 0.72 * (p.mesh.scale?.x || 1);
     const hx = p.x + Math.sin(p.heading) * back, hz = p.z + Math.cos(p.heading) * back;
     if (r.dead) {
@@ -228,7 +234,11 @@ export class FightPeds {
     if (!p.carried) body.act('hitBack', dur - recoil * .12, 1, 'full', .06, true);
     if (p.dead) { this.peds.corpse(p); return false; }
     if (p.rescueCase) return true;
-    if (this._now >= r.lieUntil) { r.mode = 'getup'; r.t0 = this._now; }
+    if (this._now >= r.lieUntil) {
+      r.mode = 'getup';
+      r.t0 = this._now;
+      this.sfx?.recover?.(p);
+    }
     return true;
   }
 
@@ -250,7 +260,8 @@ export class FightPeds {
     if (p.state !== 'brawl') { p.brawl = false; return false; }
     r.fought += dt;
     const px = player?.pos?.x, pz = player?.pos?.z;
-    const gone = !able || !Number.isFinite(px) || !Number.isFinite(pz);
+    const gone = !able || !Number.isFinite(px) || !Number.isFinite(pz) ||
+      Math.abs((p.mesh.position?.y ?? player.y) - player.y) > 1.4;
     const dx = gone ? 0 : px - p.x, dz = gone ? 0 : pz - p.z;
     const dist = Math.hypot(dx, dz);
     if (!gone && this.combat?.impacts?.separated(player, p)) {
@@ -295,27 +306,31 @@ export class FightPeds {
     body?.fist?.(1);
     const legs = Math.abs(v) > 0.2 ? 0 : 1;
 
-    // their punch
+    // Let the recoil finish before starting a new swing's clock.
+    if (this._hitOverlay(r, legs)) return true;
     if (what === 'punch' && !r.swing) {
       const move = (r.punches++ & 1) ? MOVES.cross : MOVES.jab;
-      r.swing = { move, t0: this._now, landed: false };
-      this.sfx?.swing?.(false, p.x, p.z);
+      r.swing = { move, t0: this._now, landed: false, released: false };
+      this.sfx?.windup?.(move, p, false);
     }
-    if (this._hitOverlay(r, legs)) return true;
     if (r.response === 'freeze') return true;
     if (this._guarding(r)) {
-      body?.act?.('fightHook', 0, 1, legs, .08);
+      body?.act?.('fightHook', guardPose(this._now - r.guardedAt), 1, legs, .06);
       return true;
     }
     if (r.swing) {
       const sw = r.swing, m = sw.move, sp = PED_PUNCH[m.key]?.speed ?? 1;
       const t = (this._now - sw.t0) * sp / m.speed;     // the move's own clock at the ped's speed
-      if (!sw.landed && inWindow(m, t)) {
+      if (!sw.released && this._now - sw.t0 >= m.open / sp - .105) {
+        sw.released = true;
+        this.sfx?.swing?.(m, p, false);
+      }
+      if (!sw.landed && inWindow(m, t, t - dt * sp / m.speed)) {
         // does it meet the player? reach and a rough facing
         const fx = -Math.sin(p.heading), fz = -Math.cos(p.heading);
         if (!gone && dist <= PED_PUNCH.reach && (dist < 1e-3 || (fx * dx + fz * dz) / dist >= PED_PUNCH.arcCos)) {
           sw.landed = true;
-          this.combat?.takeHit?.(PED_PUNCH[m.key]?.dmg ?? 7, p.x, p.z, false);
+          this.combat?.takeHit?.(PED_PUNCH[m.key]?.dmg ?? 7, p.x, p.z, false, m);
         }
       }
       movePose(m, t, _pose);

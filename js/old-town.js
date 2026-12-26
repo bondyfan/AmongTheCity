@@ -3,10 +3,12 @@ import { cafes } from './old-town-cafes.js';
 import { squareVisitors } from './old-town-visitors.js';
 import { panorama } from './old-town-panorama.js';
 import { oldTownLight } from './old-town-light.js';
+import { updateSquare } from './staromak/square.js';
 
 let current;
-export function updateOldTown(scene, world, eye, night, pools, dt, enabled) {
+export function updateOldTown(scene, world, eye, night, pools, dt, enabled, settings, season, ms) {
   const d = Math.hypot(eye.x+95620,eye.z+6180);
+  updateSquare(scene,world,d,settings,season,ms);
   if(current && (!enabled || d>320 || current.world!==world)) {
     current.layers.forEach(layer=>layer.dispose());
     current=null;

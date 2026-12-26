@@ -141,6 +141,30 @@ test('swim with current and stamina, stay at the surface and climb back onto dry
   assert.equal(p.y,10);
 });
 
+test('a walkable pond margin delays swimming until the feet reach the water and allows a return up the slope',async()=>{
+  const {ShoreProfile}=await import('../js/water/shore-profile.js');
+  const {p,g,run,input,w}=game(.1);
+  const level=g.waters.level(w,0,.1);
+  const bank=new ShoreProfile(false,()=>false);
+  const ring=[[-10,0],[10,0],[10,10],[-10,10]];
+  const terrain={ready:()=>true,heightAt:()=>level+.39};
+  for (const _ of bank.segment(ring,0,1,0,0,terrain,(x,z)=>z>0?level:undefined,()=>false)) {}
+  const geometry=bank.geometry();
+  g.world.wetlandBank=bank;
+  g.world.supportY=(x,z)=>Number.isFinite(bank.heightAt(x,z))?bank.heightAt(x,z):level+.39;
+  p.y=g.world.supportY(0,.1);
+  assert.ok(p.y>level && g.waters.at(0,.1)===w);
+  assert.equal(g.walkIn(),false);
+  p.pos.z=3;
+  p.y=level;
+  assert.equal(g.walkIn(),true);
+  input.moveZ=-1;
+  run(240);
+  assert.ok(!g.active && p.grounded && p.y>level);
+  assert.equal(g.walkIn(),false);
+  geometry.dispose();
+});
+
 test('the car falls, splashes, sinks nose first, releases the driver and retires once',()=>{
   const {p,g,run,calls,scene}=game(24);
   const c={mesh:new T.Group(),x:0,z:24,y:12,speed:9,heading:Math.PI};

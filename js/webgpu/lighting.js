@@ -5,12 +5,18 @@ import { townUniforms } from '../street-light.js';
 import { headMat, tailMat, brakeMat, lampsOn } from '../carpaint.js';
 import { NIGHT } from '../facadeatlas.js';
 import { packCityLights } from './distant-lights.js';
+import { packAir } from './atmosphere.js';
+import { ForestLight } from './forest-light.js';
+import { scans } from '../miru-material.js';
+import { TREE_U } from '../treeshader.js';
 
 const MAX_LIGHTS = 24;
 const GRID=400, SIDE=16, CELL=14;
 const CAB = GRID + SIDE*SIDE;
-const giOffset = CAB + 80;
-export const roofOffset = giOffset + 8;
+export const windOffset = CAB + 80;
+const giOffset = windOffset + 4;
+const airOffset = giOffset + 8;
+export const roofOffset = airOffset + 4;
 export const frameSize = roofOffset + 32;
 
 // Each 14 m cell carries one bit per relevant light. All 24 bits are exact
@@ -93,16 +99,18 @@ export function packCabin(data,eye,lights=cabinLights) {
   }
 }
 
-export function fillFrame(data,draws,{ scene, camera, sky, renderer, climate, lightPools, canopy },canvas) {
+export function fillFrame(data,draws,{ scene, camera, sky, settings, climate, lightPools, canopy, world },canvas) {
   const eye = camera.position, { sun, hemi, lightDir } = sky;
   relativeProjection(draws.projection,eye,data,0);
   relativeProjection(draws.lightProjection,eye,data,16);
   lightDir.toArray(data,32);
   data[35] = draws.shadows ? 1 : 0;
-  color(data,36,sun.color,sun.intensity,renderer.toneMappingExposure);
+  const forest=draws.forestLight ??= new ForestLight();
+  color(data,36,sun.color,sun.intensity,forest.update(settings,sky,climate,canopy,draws,eye,performance.now()*.001));
   color(data,40,hemi.color,hemi.intensity,sky.nightK);
   color(data,44,hemi.groundColor,hemi.intensity,nearby(data,lightPools,eye,draws.tails));
   const dome = sky.dome.material.uniforms;
+  packAir(data,airOffset,sky,climate,dome.uHorizon.value);
   color(data,48,dome.uHorizon.value,1,scene.fog?.near ?? 1000);
   color(data,52,dome.uZenith.value,1,scene.fog?.far ?? 2000);
   eye.toArray(data,56);
@@ -138,13 +146,25 @@ export function fillFrame(data,draws,{ scene, camera, sky, renderer, climate, li
   data[398]=drops?.visible ? drops.geometry.drawRange.count : 0;
   data[399]=weather?.uRain.value ?? 0;
   packCabin(data,eye);
+  TREE_U.uTreeWind.value.toArray(data,windOffset);
+  // The tree debug switch must not freeze the grass.
+  if (!data[windOffset+1]) data.fill(0,windOffset+2,windOffset+4);
+  data[windOffset+1] = climate.wind ?? 1;
   draws.grid.pack(data,giOffset);
   if (canopy?.count) {
     data.set([canopy.cx-eye.x,canopy.cz-eye.z,1/canopy.size,canopy.strength],CAB+48);
   } else data.fill(0,CAB+48,CAB+52);
-  data.set([(canopy?.baseY ?? 0)-eye.y,climate.spring ?? 0,climate.autumn ?? 0,0],CAB+52);
+  // The colour and mask arrive separately. Never tint the whole crown
+  // with the white fallback while waiting for the second texture.
+  if (scans.alpha.value && scans.leaves.value) draws.leavesAt ??= data[382];
+  else draws.leavesAt = null;
+  const ready = draws.leavesAt == null ? 0 : Math.min(1,(data[382]-draws.leavesAt)*2);
+  data.set([(canopy?.baseY ?? 0)-eye.y,climate.spring ?? 0,climate.autumn ?? 0,ready],CAB+52);
   data.set([headMat.emissiveIntensity,tailMat.emissiveIntensity,brakeMat.color.r,lampsOn()],CAB+60);
   const wood=woodlandUniforms.uWoodCentre.value;
-  data.set([wood.x-eye.x,wood.y-eye.z,wood.z,0],CAB+56);
+  // Zero disables the map. A negative reach selects the metre-grid Ultra bed.
+  const reach=world?.forest?.ultraRange;
+  const woodScale=wood.z && reach ? -reach : wood.z;
+  data.set([wood.x-eye.x,wood.y-eye.z,woodScale,canopy?.ultra ? 1 : 0],CAB+56);
   packCityLights(data,CAB+64,draws.cityLights);
 }

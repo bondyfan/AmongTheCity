@@ -1,0 +1,13 @@
+Na Dubinu! (Among The City)
+
+count.mp3
+Original Czech countdown synthesized with Piper, using the Kasandra voice by
+Ondřej Šimek. Timing, layering, pitch, equalization and amplitude were edited.
+https://huggingface.co/ondrazarici/Cassandra-Kasandra-piper-cz
+https://huggingface.co/rhasspy/piper-voices/tree/main/cs/cs_CZ/kasandra/medium
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+
+fans.mp3
+Original crowd chant and finish cheers generated with OpenAI Sound.
+Edited, layered and levelled for the race.

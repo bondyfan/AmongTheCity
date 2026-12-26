@@ -1,37 +1,130 @@
-// ---- fightsfx.js: the sounds of a fist fight -------------------------------
-//
-// Eleven short recordings made with ElevenLabs (scripts/gen-fight-audio.mjs,
-// Frank asked for them on 25 Nov 2026) in public/assets/sounds/, played
-// through js/audio.js sfxAt, so the game's volume and its distance filter
-// apply like to every other one-shot. Variants rotate rather than repeat: the
-// same smack three times in a combo is what makes a fight sound like a loop.
-// A name without a file is one 404 for the session and then silence.
+import { fightBank } from './fight-bank.js';
+export { FIGHT_SOUNDS } from './fight-bank.js';
 
-const SWING = ['fight_swing_1', 'fight_swing_2'];
-const PUNCH = ['fight_punch_1', 'fight_punch_2', 'fight_punch_3'];
-const HEAVY = 'fight_punch_heavy';
-const BLOCK = 'fight_block';
-const GRUNT_M = ['fight_grunt_m_1', 'fight_grunt_m_2', 'fight_grunt_m_3'];
-const GRUNT_F = ['fight_grunt_f_1', 'fight_grunt_f_2'];
-const R = 60;               // m: a fist is not a car horn
+const body = actor => actor._cit ?? actor.cit ?? actor.r?.body ?? actor;
 
-/** The fight's sound calls over an audio object with sfxAt (or nothing). */
-export function fightSfx(audio) {
-  let n = 0;
-  const play = (name, vol, x, z, rate = 1) => {
-    if (typeof audio?.sfxAt !== 'function') return;
-    try { audio.sfxAt(name, vol, x, z, R, 0, rate); } catch (e) { /* a sound never stops a punch */ }
-  };
-  const pick = (list) => list[(n++) % list.length];
-  // a touch of pitch spread: two jabs are never the same jab
-  const rate = () => 0.94 + ((n * 37) % 13) / 100;
-  return {
-    swing(heavy, x, z) { play(pick(SWING), heavy ? 0.55 : 0.4, x, z, heavy ? 0.85 : rate()); },
-    punch(heavy, x, z) { play(heavy ? HEAVY : pick(PUNCH), heavy ? 0.95 : 0.8, x, z, heavy ? 1 : rate()); },
-    block(x, z) { play(BLOCK, 0.7, x, z, rate()); },
-    grunt(male, x, z, vol = 0.8) { play(pick(male ? GRUNT_M : GRUNT_F), vol, x, z, rate()); },
-    fall(x, z) { play('body_fall', 0.8, x, z); },
-  };
+// The avatar can change without replacing the Player. Prefer the actual rig
+// over the fallback archetype, including after a crowd detail upgrade.
+export function fightVoice(actor, self) {
+  const b = body(actor);
+  const sex = b.avatar?.sex ?? b.arch?.sex ?? actor.arch?.sex;
+  const arch = b.arch?.key ?? actor.look?.archetype ?? actor.arch;
+  const female = sex ? sex === 'f' : b.outfit?.fem ?? arch?.[0] === 'f';
+  return female ? 'f1' : self ? 'm1' : 'm2';
 }
 
-export const FIGHT_SOUNDS = Object.freeze([...SWING, ...PUNCH, HEAVY, BLOCK, ...GRUNT_M, ...GRUNT_F]);
+function at(actor, height) {
+  const pos = actor.pos ?? actor;
+  const floor = actor.pos ? actor.y : actor.mesh?.position?.y ?? actor.floor;
+  return { x: pos.x, z: pos.z, y: Number.isFinite(floor) ? floor + height : undefined };
+}
+
+// One conversation at the listener. No timers, delayed downloads or queued
+// replies. Deadlines use the sound clock even when physics catches up.
+export function fightSfx(audio, chatter, bank = fightBank(audio), random = Math.random) {
+  let vocalUntil = 0, wordsAt = 0, lastSelf = null, lastWords = -Infinity;
+  let lastSwing = -Infinity, breathAt = Infinity, streak = 0, lastMotion = -Infinity;
+  let bullet = 0;
+
+  function prepare(actor, self = true) {
+    bank.warm('contact');
+    bank.warm('motion');
+    if (chatter?.voiceOn !== false && chatter?.enabled !== false) bank.warm(fightVoice(actor, self));
+  }
+
+  function vocal(actor, self, key, gain) {
+    const now = bank.clock();
+    if (now == null || now < vocalUntil || actor.dead || chatter?.voiceOn === false ||
+        chatter?.enabled === false || bank.speaking()) return false;
+    const words = key === 'attack' || key === 'reply';
+    if (words && (now < wordsAt || (self === lastSelf && now - lastWords < 6))) return false;
+    const voice = fightVoice(actor, self);
+    if (voice === 'f1' && !self && words) key = key === 'attack' ? 'foeAttack' : 'foeReply';
+    const duration = bank.play(voice, key, gain * (chatter?.volume ?? 1), at(actor, 1.53), words ? 28 : 18);
+    if (!duration) return false;
+    const gap = words ? .38 : .16;
+    vocalUntil = now + duration + gap;
+    if (words) {
+      wordsAt = now + 2.7 + random() * 1.1;
+      lastSelf = self;
+      lastWords = now;
+    }
+    chatter?.reserveFight?.(duration + gap);
+    body(actor).talk?.(duration - .055);
+    return true;
+  }
+
+  function motion(key, gain, point) {
+    const now = bank.clock();
+    if (now == null || now < lastMotion + .25) return;
+    if (bank.play('motion', key, gain, point, 15)) lastMotion = now;
+  }
+
+  return {
+    prepare,
+    windup(move, actor, self) {
+      prepare(actor, self);
+      chatter?.reserveFight?.(.7);
+      const heavy = move.sfx === 'heavy';
+      if (heavy || random() < .46) motion(heavy ? 'scuff' : 'cloth', heavy ? .14 : .105, at(actor, heavy ? .1 : 1.25));
+    },
+    swing(move, actor, self) {
+      const now = bank.clock();
+      const heavy = move.sfx === 'heavy' || move.counter;
+      const pos = at(actor, move.key === 'kick' ? .6 : 1.36);
+      const yaw = actor.heading || 0, side = move.hand === 'L' ? -.23 : .23;
+      pos.x += Math.cos(yaw) * side - Math.sin(yaw) * .32;
+      pos.z -= Math.sin(yaw) * side + Math.cos(yaw) * .32;
+      bank.play('motion', heavy ? 'air' : 'whiff', heavy ? .24 : .185, pos, 20);
+      if (now == null) return;
+      if (self) {
+        streak = now - lastSwing < 1.35 ? streak + 1 : 1;
+        lastSwing = now;
+        breathAt = streak >= 3 ? now + .92 : Infinity;
+      }
+      const call = self ? heavy || move.key === 'cross' || random() < .3 : random() < .43;
+      if (call && vocal(actor, self, 'attack', self ? .57 : .49)) return;
+      if (random() < (heavy ? .54 : .24)) vocal(actor, self, 'effort', heavy ? .39 : .30);
+    },
+    hit(move, actor, self, killed = false, foot = null) {
+      const key = move.counter ? 'hook' : move.key;
+      const hard = key === 'hook' || key === 'kick';
+      const pos = foot ?? at(actor, move.hit === 'hitHead' ? 1.51 : 1.2);
+      bank.play('contact', key, hard ? .94 : key === 'jab' ? .7 : .81, pos, hard ? 44 : 33);
+      // A quiet skin transient at the same instant, never another body hit.
+      if (key !== 'kick' && (hard || random() < .55)) bank.play('contact', 'snap', hard ? .26 : .18, pos, 23);
+      if (killed) return;
+      if (!hard && (self || random() < .67) && vocal(actor, self, 'reply', .53)) return;
+      if (hard || random() < .72) vocal(actor, self, 'pain', hard ? .50 : .40);
+    },
+    block(actor, perfect, self) {
+      bank.play('contact', perfect ? 'guard' : 'parry', perfect ? .74 : .53, at(actor, 1.36), 27);
+      motion('cloth', .17, at(actor, 1.24));
+      if (random() < .38) vocal(actor, self, 'effort', .25);
+    },
+    fall(x, z) {
+      bank.play('motion', 'floor', .79, { x, z }, 39);
+      motion('cloth', .26, { x, z });
+    },
+    recover(actor) { vocal(actor, false, 'breath', .3); },
+    update(player) {
+      if (breathAt === Infinity) return;
+      const now = bank.clock();
+      if (!player || now == null || now >= breathAt) {
+        if (player && now != null && now - breathAt < .25) vocal(player, true, 'breath', .30);
+        breathAt = Infinity;
+      }
+    },
+    reset() {
+      breathAt = Infinity;
+      lastSwing = lastMotion = lastWords = -Infinity;
+      vocalUntil = wordsAt = streak = 0;
+      lastSelf = null;
+    },
+    // Preserve the existing standalone bullet path.
+    grunt(male, x, z, vol = .8) {
+      const prefix = male ? 'fight_grunt_m_' : 'fight_grunt_f_';
+      try { audio?.sfxAt?.(prefix + (1 + bullet++ % (male ? 3 : 2)), vol, x, z, 60); } catch { /* optional audio */ }
+    },
+  };
+}

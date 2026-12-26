@@ -92,8 +92,16 @@ function scales() {
 // The car audio system normally owns the gearbox. Without an audio context,
 // use the same ratios and shifts locally so the tachometer still responds.
 export function gaugeDrive(car) {
-  const fallback=makeDrivetrain(engineKind(car.kind).box);
-  return (drive,dt)=>drive ?? drivetrainStep(fallback,Math.abs(car.speed||0),car.driveLoad,dt,car.slip01);
+  let fallback;
+  const off={rpm:0}, cranking={rpm:225};
+  return (drive,dt)=>{
+    if (car.ignition==='off' || car.ignition==='cranking') {
+      fallback=null;
+      return car.ignition==='off' ? off : cranking;
+    }
+    return drive ?? drivetrainStep(fallback ??= makeDrivetrain(engineKind(car.kind).box),
+      Math.abs(car.speed||0),car.driveLoad,dt,car.slip01);
+  };
 }
 
 export function classicReadings(car,drive) {

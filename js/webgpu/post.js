@@ -1,6 +1,7 @@
 import { Vector3 } from 'three';
 import { postShader } from './post-shader.js';
 import { contactSun } from '../day-contact.js';
+import { clearDaylight } from './atmosphere.js';
 
 export const HDR = 'rgba16float';
 const clearValue = [0,0,0,1];
@@ -57,20 +58,32 @@ export class Post {
       s.ao!==false?1:0,s.bloom!==false?grade.bloom:0,s.rays!==false?day*(.32+.68*sky.warm):0,flare*day,
       point.x*.5+.5,.5-point.y*.5,+visible,day*(1.-climate.wet)]);
     sky.sunColor.toArray(u,16);
+    const forest=world.draws.forestLight;
+    u[19]=forest.strength;
+    if (forest.stops>0) u[5]*=2**forest.stops;
+    if (visible && forest.strength>0) {
+      // The disc enters the frame gradually, even while panning through twigs.
+      const border=1-Math.max(Math.abs(point.x),Math.abs(point.y));
+      const t=Math.min(1,border/.13);
+      const fade=1-forest.strength*(1-t*t*(3-2*t));
+      u[10]*=fade;
+      u[11]*=fade;
+    }
     grade.lift.toArray(u,20);
     u[23]=grade.vignette;
     grade.gain.toArray(u,24);
-    u[27]=grade.sat;
+    u[27]=grade.sat-.125*forest.strength;
     const m=camera.matrixWorld.elements;
     u.set([m[1],m[5],-m[9],0],28);
     const strength=canopy?.count && s.rays!==false && world.draws.shadows
-      ? world.draws.woodland.strength*day*(1-.64*climate.rain) : 0;
+      ? forest.air*day*(1-.64*climate.rain) : 0;
     u[31]=strength;
     if (strength>0) {
       u.set(world.frame.subarray(16,32),32);
       u.set([m[0],m[1],m[2],0,m[4],m[5],m[6],0,-m[8],-m[9],-m[10],0],48);
       u.set([canopy.cx-camera.position.x,canopy.cz-camera.position.z,1/canopy.size,climate.rain],60);
       sun.toArray(u,64);
+      u[67]=clearDaylight(sky,climate);
     }
     contactSun(u,68,camera,sky,world.draws.shadows && s.ao!==false,climate);
     this.device.queue.writeBuffer(this.buffer,0,u);

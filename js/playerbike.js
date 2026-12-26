@@ -13,6 +13,7 @@ import { MotoSound } from './motocross/sound.js';
 import { driveMoto, startMotor } from './motocross/drive.js';
 import { Roost } from './motocross/roost.js';
 import { helmet } from './motocross/helmet.js';
+import { releaseRider } from './motocross/rider.js';
 
 const paints = [0xe84523, 0x199a96, 0xe9b421];
 const labels = ['městské kolo', 'městské kolo', 'silniční kolo'];
@@ -175,7 +176,7 @@ export class PlayerBikes {
     p.pos.x = b.x; p.pos.z = b.z; p.y = b.y; p.heading = b.heading;
     p.vy = 0; p.speed = b.v;
     p._dirX = -Math.sin(b.heading); p._dirZ = -Math.cos(b.heading);
-    poseBike(p._cit, b);
+    poseBike(p._cit, b, dt);
     // The animation resolver blends the limbs into the saddle pose. Bring
     // the root across during that blend, without delaying input or physics.
     if (b.mount) {
@@ -203,7 +204,10 @@ export class PlayerBikes {
     }
     this.active = p.bike = null;
     this.scanIn = 0;
-    if (b.type === MX && (p.ragdoll || p.inCar)) helmet(p._cit, false);
+    if (b.type === MX && (p.ragdoll || p.inCar)) {
+      releaseRider(p._cit);
+      helmet(p._cit, false);
+    }
     if (!p.ragdoll && !p.inCar) {
       standUp(p._cit, p.heading);
       p.speed = 0;

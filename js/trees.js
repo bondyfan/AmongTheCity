@@ -1,5 +1,7 @@
 import { Landscape } from './landscape.js';
 import { treeRange } from './settings-distance.js';
+import { candidateRange, crownScale, MAX_CROWN_SCALE, MIN_CROWN_SCALE, shootInner, spraySpecies, TreeView } from './tree-lod.js';
+import { crownSprays } from './webgpu/tree-sprays.js';
 import { climate } from './climate.js';
 import { setDirectCanopy } from './canopy-light.js';
 // ---- trees.js: the trees near you, and the shade under all of them ----------
@@ -37,22 +39,31 @@ import { onMiru } from './miru.js';
 import { region } from './regions.js';
 import { scans, renderDetail } from './miru-material.js';
 import { avenueLinden, nearModel } from './treemodels.js';
+import { ultraModel, ultraTrees } from './tree-ultra.js';
+import { Coppice } from './tree-coppice.js';
+import { growthBounds } from './webgpu/tree-ultra.js';
 import { buildImpostors } from './treeimpostor.js';
 import { worldPhase } from './worldclock.js';
 
 const CHUNK_HALF = 60;      // half of config.CHUNK: a chunk group sits at its centre
 const MOVE = 3;             // m the camera may travel before the near set is redrawn
+const ACTIVE_MOVE = 1.4;    // tighter bound with a full pool or leafy shoots
 const SPRAYS = 32;          // textured leaf clusters in the inner transition
+const GL_SPRAY = 64, GPU_SPRAY = 128; // separate templates across F8 switches
 const SHADE_SIZE = 384;     // m across the shade map
 const SHADE_PX = 256;       // height field, transmission gets twice the resolution
 const SHADE_REACH = 21;     // furthest lateral contribution of one crown
 const SHADE_MOVE = 24;      // m of travel before the shade map is redrawn
 const SHADE_CAP = 9000;     // crowns in the map
 const BINS = 512;          // sub-metre transitions even at the largest radius
-const spraySpecies = sp => sp !== SP.SPRUCE && sp !== SP.PINE && sp !== SP.PALM && sp !== SP.POPLAR;
 
 const _m = new THREE.Matrix4(), _c = new THREE.Color();
 const standing = (a, i) => !!(a[i] || a[i+1] || a[i+2]);
+// With a custom 28 m budget there is only room for one full transition.
+// The near lobes still use the scanned leaf texture. An extra geometry
+// layer would first appear about nine metres in front of the bonnet.
+const scansReady = (gpu,radius) => !!((!gpu || radius>28) && renderDetail.value &&
+  !climate.bare && scans.alpha.value && scans.leaves.value && region().czech);
 
 /** What a quality tier buys: metres of full models, and how many of them. */
 export function treeQuality(settings) {
@@ -94,6 +105,7 @@ export class Trees {
     this.rNow = 0;                    // the radius the shader is using
     this.count = 0;                   // near models drawn after the last rebuild
     this._at = new THREE.Vector2(1e9, 1e9);
+    this.view = new TreeView();
     this._age = 0; this._sig = -1;
     this._bins = new Uint16Array(BINS);
     this._sprayBins = new Uint16Array(BINS);
@@ -123,7 +135,7 @@ export class Trees {
     if (px === this._impPx) return;
     this._impPx = px;
     try {
-      const rt = buildImpostors(this.renderer, px);
+      const rt = buildImpostors(this.renderer, px, (sp,v) => this._model(sp,v));
       this._imp?.dispose();
       this._imp = rt;
       TREE_U.uTreeImpLod.value = Math.max(0, Math.log2(px) - 4);
@@ -136,7 +148,14 @@ export class Trees {
   }
 
   setQuality(settings) {
-    const rebuild = this.bare !== climate.bare;
+    const ultra = ultraTrees(settings, region().id);
+    const rebuild = this.bare !== climate.bare || this.ultra !== ultra;
+    this.ultra = ultra;
+    if (rebuild && this.coppice) {
+      this.coppice.dispose();
+      this.coppice = null;
+    }
+    if (rebuild) this.templates = ultra ? new Map() : null;
     this._shadeOn = !!this.renderer && settings?.trees !== false;
     if (rebuild || !this._shadeOn) this._shadeSig = null;
     if (!this._shadeOn) setDirectCanopy(null);
@@ -181,16 +200,27 @@ export class Trees {
     return t;
   }
 
+  // Baking releases its temporary GL buffers. Reuse those CPU arrays
+  // when the first tree of a species comes into range while driving.
+  _model(sp, variant) {
+    if (!this.templates) return nearModel(sp, variant);
+    const key = sp * 2 + variant;
+    if (!this.templates.has(key)) this.templates.set(key, ultraModel(sp, variant));
+    return this.templates.get(key);
+  }
+
   _pool(key) {
     let p = this.pools.get(key);
     if (p !== undefined) return p;
-    const spray = key >= 64;
-    const geo = spray ? avenueLinden(key & 1, (key - 64) >> 1) : nearModel(key >> 1, key & 1);
+    const spray = key >= GL_SPRAY;
+    const geo = key >= GPU_SPRAY ? crownSprays(this.pools.get(key-GPU_SPRAY).geometry, key) :
+      spray ? avenueLinden(key & 1, (key - GL_SPRAY) >> 1) : this._model(key >> 1, key & 1);
     if (spray && !this.sprays) {
       this.sprays = sprayMaterial(nearTreeMaterial());
       this.sprayDepth = sprayMaterial(treeDepthMaterial('near'),true);
     }
     if (!geo) { this.pools.set(key, null); return null; }
+    if (this.ultra) growthBounds(geo);
     // every pool can hold the whole budget: a spruce wood is all one species
     const size = spray ? SPRAYS : this.cap + 16;
     p = new THREE.InstancedMesh(geo, spray ? this.sprays : this.mat, size);
@@ -198,6 +228,7 @@ export class Trees {
     p.count = 0;
     // instances are placed round the camera, never round the mesh's own origin
     p.frustumCulled = false;
+    p.userData.treePool = true;
     p.castShadow = p.receiveShadow = true;
     p.customDepthMaterial = spray ? this.sprayDepth : this.depthNear;
     this.root.add(p);
@@ -211,11 +242,11 @@ export class Trees {
    * sun by day, the moon by night), which a far crown looks its shadow up
    * along. Returns nothing: the shader uniforms and the pools are the result.
    */
-  update(camera, dt, nightK = 0, lightDir = null) {
+  update(camera, dt, nightK = 0, lightDir = null, gpu = false) {
     this._cam = camera;
     if (!this._impPx) this._impostors(256);
     TREE_U.uTreeWind.value.x = worldPhase(512);
-    TREE_U.uTreeWind.value.y = this.ab.wind ? 1 : 0;
+    TREE_U.uTreeWind.value.y = this.ab.wind ? climate.wind : 0;
     TREE_U.uTreeAB.value.x = this.ab.impostor ? 1 : 0;
     TREE_U.uTreeDay.value = 1 - nightK;
     if (lightDir) TREE_U.uTreeSun.value.copy(lightDir).normalize();
@@ -224,17 +255,29 @@ export class Trees {
     // stands, a 2 x 2 card at the crown with a matchstick under it. The
     // groups are remembered, so after the first sight this is a lookup each.
     const ex = camera.position.x, ez = camera.position.z;
+    if (gpu !== this.gpu) {
+      this.gpu = gpu;
+      this._at.set(1e9, 1e9);
+    }
+    const range = gpu ? candidateRange(this.radius) : this.radius;
+    const margin = (gpu ? range * MAX_CROWN_SCALE : range) + 80;
     for (const group of this.world.built.values()) if (group && !this.info.has(group)) {
       // Include new crowns in the same frame the shared far shader hides them.
-      if (this._treesOf(group) && Math.abs(group.position.x - ex) < this.radius + 80 &&
-          Math.abs(group.position.z - ez) < this.radius + 80) this._age = 1;
+      if (this._treesOf(group) && Math.abs(group.position.x - ex) < margin &&
+          Math.abs(group.position.z - ez) < margin) this._age = 1;
     }
     // from a helicopter no tree is near: skip the whole tier
     // (the bare terrain: this runs every frame and needs no kerbs or bridges)
     const height = camera.position.y - this.world.terrain.heightAt(ex, ez);
     const high = !this.ab.near || height > this.radius + 30;
+    const cells = this.world.forest?.cells;
+    if (this.ultra && cells) {
+      this.coppice ??= new Coppice(this.scene, this.world, this.bare);
+      this.coppice.update(cells, camera.position, this.radius, !high);
+    }
     const relocated = Math.hypot(ex-this._at.x,ez-this._at.y)>this.radius*2;
-    const stride = this.rNow < this.radius || this.sprayReach ? 1.4 : MOVE;
+    if (gpu) this.view.update(camera, dt, this.radius, relocated);
+    const stride = this.rNow < range || this.sprayReach ? ACTIVE_MOVE : MOVE;
     this._age += dt; this._shadeAge += dt;
     if (this.treeCuts !== this.world.treeCuts) {
       // One removed instance and one buffer version increment can cancel
@@ -247,7 +290,8 @@ export class Trees {
       this.lindens.length = 0;
       if (this.count) { for (const p of this.pools.values()) if (p) { p.count = 0; p.visible = false; } this.count = 0; }
       this.rNow = 0; this._at.set(1e9, 1e9);
-    } else if (Math.hypot(ex - this._at.x, ez - this._at.y) > stride || this._age > 0.35) {
+    } else if (Math.hypot(ex - this._at.x, ez - this._at.y) > stride || this._age > 0.35 ||
+               (gpu && this.leafy !== scansReady(gpu,this.radius))) {
       this._rebuild(ex, ez, stride);
     }
     // Leave room inside the pool for normal movement between rebuilds.
@@ -255,12 +299,12 @@ export class Trees {
     const u = TREE_U.uTreeNear.value;
     this._soft = relocated ? this.rNow : Math.min(this.rNow, (this._soft ?? this.rNow) + dt * 18);
     const lift = THREE.MathUtils.smoothstep(height, this.radius * .65, this.radius + 30);
-    const edge = this._soft * (1 - lift);
-    u.set(ex, ez, Math.max(0, edge - Math.max(10, edge * .3)), edge);
+    const edge = (gpu ? Math.min(this._soft, this.view.target) : this._soft) * (1 - lift);
+    u.set(ex, ez, Math.max(0, edge - Math.max(10, edge * (gpu ? .26 : .3))), edge);
     const leaves = TREE_U.uTreeSpray.value;
     const reach = Math.min(this.sprayReach || 0, u.z);
     const end = relocated ? reach : Math.min(reach, leaves.y + dt * 16);
-    leaves.set(Math.max(0, end - 14), end);
+    leaves.set(gpu ? shootInner(end) : Math.max(0, end - 14), end);
     this.landscape?.update(camera, dt, !high && this.ab.impostor);
     if (this._shadeOn && (this._shadeSig === null || Math.hypot(ex - this._shadeAt.x, ez - this._shadeAt.y) > SHADE_MOVE || this._shadeAge > 0.6)) {
       this._drawShade(ex, ez);
@@ -273,21 +317,24 @@ export class Trees {
   }
 
   _rebuild(ex, ez, stride = MOVE) {
-    const R = this.radius + MOVE + 1, bins = this._bins, near = this._near;
+    const range = this.gpu ? candidateRange(this.radius) : this.radius;
+    const R = range + MOVE + 1, bins = this._bins, near = this._near;
+    const extent = this.gpu ? MAX_CROWN_SCALE * R : R;
     // -- 1: which chunks are in reach, and has anything changed ---------------
     near.length = 0;
     let sig = 0;
     for (const group of this.world.built.values()) {
       if (!group) continue;
       const gx = group.position.x, gz = group.position.z;
-      if (Math.abs(gx - ex) > CHUNK_HALF + R + 8 || Math.abs(gz - ez) > CHUNK_HALF + R + 8) continue;
+      if (Math.abs(gx - ex) > CHUNK_HALF + extent + 8 || Math.abs(gz - ez) > CHUNK_HALF + extent + 8) continue;
       const t = this._treesOf(group);
       if (!t) continue;
       near.push(group);
-      sig = (sig * 31 + t.crown.id + t.crown.count + t.crown.instanceMatrix.version) | 0;
+      sig = ((sig * 31 + t.crown.id) * 31 + t.crown.count) | 0;
+      sig = ((sig * 31 + t.crown.instanceMatrix.version) * 31 + t.crown.instanceColor.version) | 0;
     }
     // Rebuild once when streamed cutouts arrive, even while stationary.
-    const leafy = !!(renderDetail.value && !climate.bare && scans.alpha.value && scans.leaves.value && region().czech);
+    const leafy = this.leafy = scansReady(this.gpu,this.radius);
     sig = (sig*2+Number(leafy))|0;
     // nothing moved and no chunk changed: the pools are still right
     if (sig === this._sig && Math.hypot(ex - this._at.x, ez - this._at.y) <= stride) { this._age = 0; return; }
@@ -300,7 +347,9 @@ export class Trees {
       const ca = t.crown.instanceColor.array, f = ca instanceof Float32Array ? 255 : 1;
       for (let i = 0; i < n; i++) {
         if (!standing(a, i*16)) continue;
-        const d = Math.hypot(gx + a[i * 16 + 12] - ex, gz + a[i * 16 + 14] - ez);
+        let d = Math.hypot(gx + a[i * 16 + 12] - ex, gz + a[i * 16 + 14] - ez);
+        if (d >= extent) continue;
+        if (this.gpu) d /= crownScale(a, i*16, t.fold);
         if (d >= R) continue;
         // a shrub never becomes a model, so it must not spend the budget either:
         // a planted roundabout would otherwise pull the radius in round itself
@@ -313,7 +362,7 @@ export class Trees {
     }
     // -- 2: the radius the budget can afford ---------------------------------
     const reach = withinBudget(bins, R, this.cap);
-    this.rNow = Math.max(0, Math.min(this.radius, reach - MOVE - 1));
+    this.rNow = Math.max(0, Math.min(range, reach - MOVE - 1));
     // -- 3: fill the pools ----------------------------------------------------
     for (const p of this.pools.values()) if (p) p.count = 0;
     // the pools hang from a point near the camera so their matrices stay small
@@ -322,8 +371,11 @@ export class Trees {
     this.root.position.set(ax, 0, az);
     this.root.updateMatrixWorld(true);
     const sprayLimit = 55 + Math.max(0, this.radius - 96) * .25;
-    const sprayReach = leafy ? Math.min(sprayLimit + MOVE + 1, withinBudget(this._sprayBins, R, SPRAYS)) : 0;
-    this.sprayReach = Math.max(0, sprayReach - MOVE - 1);
+    // Whenever sprays are present the next refresh is at ACTIVE_MOVE.
+    // Allow for the shortest crown radius and rounding in world space.
+    const guard = this.gpu ? ACTIVE_MOVE / MIN_CROWN_SCALE + .1 : MOVE + 1;
+    const sprayReach = leafy ? Math.min(sprayLimit + guard, withinBudget(this._sprayBins, R, SPRAYS)) : 0;
+    this.sprayReach = Math.max(0, sprayReach - guard);
     let total = 0;
     this.lindens.length = 0;
 
@@ -334,7 +386,9 @@ export class Trees {
       for (let i = 0; i < n; i++) {
         const o = i * 16;
         if (!standing(a, o)) continue;
-        const distance = Math.hypot(gx + a[o + 12] - ex, gz + a[o + 14] - ez);
+        let distance = Math.hypot(gx + a[o + 12] - ex, gz + a[o + 14] - ez);
+        if (distance >= extent) continue;
+        if (this.gpu) distance /= crownScale(a, o, t.fold);
         if (distance >= reach) continue;
         const r8 = bytes ? ca[i * 3] : Math.round(ca[i * 3] * 255), g8 = bytes ? ca[i * 3 + 1] : Math.round(ca[i * 3 + 1] * 255),
           b8 = bytes ? ca[i * 3 + 2] : Math.round(ca[i * 3 + 2] * 255);
@@ -356,10 +410,10 @@ export class Trees {
         const at = p.count++;
         p.setMatrixAt(at, _m);
         p.setColorAt(at, _c.setRGB(r8 / 255, g8 / 255, b8 / 255));
-        // Same transform, two silhouettes. The shader blends them during
-        // motion, including frames between CPU updates of the near set.
+        // WebGL crossfades whole models. WebGPU adds shoots to the same
+        // scaffold, including frames between candidate refreshes.
         if (distance < sprayReach && spraySpecies(sp)) {
-          const sprays = this._pool(64 + key);
+          const sprays = this._pool((this.gpu ? GPU_SPRAY : GL_SPRAY) + key);
           sprays.setMatrixAt(sprays.count, _m);
           sprays.setColorAt(sprays.count++, _c);
         }
@@ -574,7 +628,7 @@ export class Trees {
   canopyPatch() {
     if (!this._shadeOn || !this._shade) return null;
     const { disc, shape, quad } = this._shade;
-    return { ...this._shadeOut, disc, shape, count: quad.instanceCount };
+    return { ...this._shadeOut, disc, shape, count: quad.instanceCount, ultra: this.ultra };
   }
 
   // Only the post path needs the height map. Invalidate once when it starts.

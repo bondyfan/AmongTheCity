@@ -40,6 +40,8 @@ export function makeBird(seat, seed = 0) {
  *   r      three numbers 0..1 of this bird's own (spread in the flock, pace)
  */
 export function launch(b, ax, az, route, delay, r = [0.5, 0.5, 0.5]) {
+  b.launchY = b.y;
+  b.escapeSpeed = 0;
   b.mode = MODE.WAIT; b.t = delay; b.age = 0; b.wp = 0; b.still = false;
   b.route = route;
   b.ax = ax; b.az = az;
@@ -114,6 +116,10 @@ export function stepBird(b, dt, sp) {
   const burst = b.age < 0.55 ? 1 - b.age / 0.55 : 0;
   b.vx += axx * dt * (1 - 0.6 * burst); b.vz += azz * dt * (1 - 0.6 * burst);
   b.vy += (ayy * (1 - burst) + 7 * burst) * dt;
+  if (b.escapeSpeed) {
+    if (b.y < b.clearY && b.age < 1.3) b.vy = Math.max(b.vy,b.escapeSpeed);
+    else b.escapeSpeed = 0;
+  }
   b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
 
   // ---- how it looks doing it ----

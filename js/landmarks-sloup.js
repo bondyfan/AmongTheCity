@@ -1,7 +1,7 @@
 // ---- landmarks-sloup.js: the two monuments of the Old Town Square ----
 // WORKER SAFE.
 //   The Marian column (1650, torn down in 1918, raised again in 2020): a
-//   Corinthian column about 16 m high with the gilt Virgin on top, crowned
+//   Corinthian column about 16 m high with the stone Virgin on top, crowned
 //   with stars, on a pedestal whose balustrade has an angel at each corner
 //   fighting a demon. The tile has it as a 0.5 m "building" (OSM area
 //   57 m2, named Mariánský sloup) that the generic code drew as a little
@@ -16,6 +16,8 @@
 import { K, ringCentroid } from './landmarkskit.js';
 import { GOLD } from './landmarks-parts.js';
 import { figure, BRONZE } from './landmarks-gothic.js';
+import { Frame } from './landmarksframe.js';
+import { rod } from './brno-centrum/detail.js';
 
 const STONE = 0xc4b9a3, STONE_DK = 0x9c917c, GRANITE = 0x8a8680;
 
@@ -32,12 +34,19 @@ export function buildSloup(kit, f) {
   // the column: a shaft with a little entasis, a Corinthian capital and an abacus
   kit.set(0xd8cfbb, K.stone);
   kit.lathe(x, z, [[0.62, 4.85], [0.55, 5.3], [0.5, 9.5], [0.42, 13.6], [0.48, 13.8], [0.62, 14.4], [0.72, 14.6], [0.72, 14.85]], 12);
-  // the Virgin, gilt, and her ring of stars
+  // Sandstone figure with a five-star gilt halo.
+  figure(kit, x, z, 14.85, 2.1, 0xeadfc9, K.stone);
+  const face = new Frame(kit,x,z,-.75,.66);
   kit.set(GOLD, K.metal);
-  figure(kit, x, z, 14.85, 2.1, GOLD, K.metal);
-  for (let i = 0; i < 12; i++) {
-    const a = i * Math.PI / 6, sx = x + Math.cos(a) * 0.45, sz = z + Math.sin(a) * 0.45;
-    kit.lathe(sx, sz, [[0, 16.95], [0.08, 17.03], [0, 17.11]], 4);
+  for (let i=-2; i<=2; i++) {
+    const a=i*.83, u=.45*Math.sin(a), y=16.78+.45*Math.cos(a);
+    rod(kit,face.P(0,-.08,16.79),face.P(u,-.08,y),.018,.018,4);
+    const points=[];
+    for(let j=0;j<10;j++){
+      const b=j*Math.PI/5,r=j%2?.052:.119;
+      points.push([u+r*Math.sin(b),y+r*Math.cos(b)]);
+    }
+    face.slab(points,-.11,-.05);
   }
   // the four angels and their demons at the corners of the balustrade
   for (let i = 0; i < 4; i++) {
@@ -45,6 +54,11 @@ export function buildSloup(kit, f) {
     kit.set(STONE, K.stone);
     kit.lathe(ax, az, [[0.42, 1.95], [0.42, 2.6], [0, 2.6]], 4, Math.PI / 4);
     figure(kit, ax, az, 2.6, 1.7, 0xd3cab7, K.stone, a);
+    const wing = new Frame(kit,ax,az,Math.cos(a),Math.sin(a));
+    for(const s of [-1,1]){
+      wing.slab([[0,3.55],[s*.52,4.27],[s*.81,4.49],[s*.69,3.84],[s*.42,3.47],[0,3.32]],-.18,-.07);
+      rod(kit,wing.P(s*.19,.07,3.86),wing.P(s*.42,.4,3.43),.12,.071);
+    }
     kit.lathe(ax + Math.cos(a) * 0.35, az + Math.sin(a) * 0.35, [[0.32, 2.6], [0.25, 2.95], [0, 3.05]], 5);
   }
 }
@@ -76,6 +90,10 @@ export function buildHus(kit, ctx) {
   kit.set(0x3f453f, K.stone);
   kit.lathe(x - 0.6, z, [[1.5, 2.6], [1.3, 4.0], [0.8, 4.9], [0, 5.0]], 7, 0.3);
   figure(kit, x - 0.5, z, 4.9, 3.3, BRONZE, K.metal);
+  for(const s of [-1,1]){
+    rod(kit,[x-.56,7.44,z+s*.32],[x-.42,6.6,z+s*.53],.24,.19);
+    rod(kit,[x-.42,6.6,z+s*.53],[x+.09,6.94,z+s*.04],.19,.12);
+  }
   // the bronze crowd to either side, falling away from him
   for (let i = 0; i < 18; i++) {
     const side = i % 2 ? 1 : -1, k = (i >> 1) / 8;           // 0 by Hus .. 1 at the ends
@@ -83,5 +101,6 @@ export function buildHus(kit, ctx) {
     const fz = z + side * t, fx = x + off * (1 - k * 0.4);
     const base = 2.9 - 1.9 * k, h = 1.9 - 0.25 * k;
     figure(kit, fx, fz, base, h, i % 3 ? BRONZE : 0x344037, K.metal, i);
+    rod(kit,[fx,base+h*.7,fz],[fx+.48,base+h*(i%3?.48:.93),fz+side*.22],.16,.071);
   }
 }

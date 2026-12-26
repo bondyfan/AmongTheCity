@@ -13,7 +13,7 @@ function identity() {
   return rider;
 }
 
-export function raceName() { return read('-name') || 'Jezdec ' + identity().slice(0,4); }
+export function raceName() { return read('-name') || 'Jezdec ' + crypto.randomUUID().slice(0,4); }
 export function remember(name) { save('-name',name); }
 export const challengeLink = id => location.origin + location.pathname + '#dubina/' + id;
 
@@ -34,5 +34,6 @@ export async function replay(id) {
   const result=await post('replay',{id});
   if (result.id!==id || !validName(result.name) || !validTrace(result.trace) || result.trace.at(-1)[0]!==result.ms)
     throw new Error('Záznam soupeře se nepodařilo načíst.');
-  return result;
+  const {name,ms,trace,bestMs}=result;
+  return {id,name,ms,trace,bestMs:Number.isSafeInteger(bestMs) && bestMs>=60000 && bestMs<=ms ? bestMs : null};
 }

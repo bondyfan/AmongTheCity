@@ -147,7 +147,9 @@ function walks(sys, r, side, wallsFor) {
           Math.round(x * 10),
           Math.round(z * 10)
         );
-        const path = { p };
+        // Keep the source type for trail detection. Raised pavements and
+        // town squares are always urban, even right next to a wood.
+        const path = { p, t: band || area.square ? undefined : r.t, s: r.s };
         const cum = sys._cum(path);
         out.push({ id, ...area, x, z, span: cum[cum.length - 1], path });
       }

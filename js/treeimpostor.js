@@ -151,7 +151,7 @@ export function impostorFrame(geo) {
  * cell is wide (a power of two: the mips must stay inside their cells).
  * Returns the render target, which the caller keeps for the whole session.
  */
-export function buildImpostors(renderer, cell = 256) {
+export function buildImpostors(renderer, cell = 256, model = nearModel) {
   const W = IMP_COLS * cell, H = IMP_ROWS * cell;
   const rt = new THREE.WebGLRenderTarget(W, H, {
     depthBuffer: false, stencilBuffer: false,
@@ -201,7 +201,7 @@ export function buildImpostors(renderer, cell = 256) {
     const cells = TREE_U.uTreeImpCell.value;
     for (let sp = 0; sp < SPECIES.length; sp++) {
       for (let v = 0; v < 2; v++) {
-        const geo = sp === SP.SHRUB ? shrubModel(v) : nearModel(sp, v);
+        const geo = sp === SP.SHRUB ? shrubModel(v) : model(sp, v);
         if (!geo) continue;
         try {
           const k = sp * 2 + v, f = impostorFrame(geo);

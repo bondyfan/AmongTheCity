@@ -118,7 +118,7 @@ export class FootCombat {
       if (!obstruction) return false;
       this.stats.blows++;
       this.surface(obstruction,'melee',20);
-      return true;
+      return obstruction;
     }
     let hit = trace(this.world,o,{x:dx,y:0,z:dz},move.reach,cars);
     if (person) {
@@ -131,8 +131,9 @@ export class FootCombat {
     if (!hit) return false;
     this.stats.blows++;
     this.surface(hit,'melee',move.key === 'hook' ? 42 : 25);
-    this.combat.sfx.punch(move.key === 'hook',hit.point.x,hit.point.z);
-    return true;
+    // ShotFx owns the material impact (including its replicated cue).
+    // Only an actual local actor gets the flesh response in Combat.
+    return hit;
   }
 
   surface(hit, kind, damage) {

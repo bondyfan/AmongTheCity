@@ -110,11 +110,12 @@ export class Woodland {
       return;
     }
     const {x,z}=eye;
+    const plants=!world.forest?.ultraRange && settings.grass!==false && !climate.bare;
     const insects=climate.rain<.18 && climate.snow<.1 && sky.nightK<.52;
     const version=canopy.disc?.version;
     if (this.site===map && this.version===map.version && this.patch===version &&
-        this.insects===insects && Math.hypot(x-this.x,z-this.z)<3) return;
-    Object.assign(this,{x,z,site:map,version:map.version,patch:version,insects});
+        this.insects===insects && this.plants===plants && Math.hypot(x-this.x,z-this.z)<3) return;
+    Object.assign(this,{x,z,site:map,version:map.version,patch:version,insects,plants});
     const {data,width}=map.image;
     const covered=(a,b)=>{
       const u=Math.floor((a-centre.x)*centre.z*width+width*.5);
@@ -146,7 +147,7 @@ export class Woodland {
       }
       const colony=random();
       const n=colony<.23?1:colony<.55?4:8;
-      for(let j=0;j<n;j++) {
+      for(let j=0;plants && j<n;j++) {
         const angle=yaw+random()*2.9, reach=r+.24+random()*2.35;
         const a=tx+Math.sin(angle)*reach,b=tz+Math.cos(angle)*reach;
         const size=(.26+random()*.85)*(colony>.8?1.28:.89);

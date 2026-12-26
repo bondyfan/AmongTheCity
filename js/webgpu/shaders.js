@@ -1,17 +1,26 @@
 import { windowShader } from './window-pass.js';
+import { wetlandWGSL } from '../water/wetland-light.js';
 import { giShader } from './gi-shader.js';
 import { interior } from './interior.js';
 import { IMP_COLS, IMP_ROWS, IMP_AO_MAX, IMP_WOOD1, IMP_LEAF0 } from '../treeshader.js';
 import { vegetation } from './vegetation.js';
+import { meadowMotion } from '../meadow-shader.js';
+import { meadowGround } from '../meadow-bed.js';
 import { ground } from './ground.js';
 import { reflections } from './reflections.js';
 import { streetlights } from './streetlights.js';
 import { distantLights } from './distant-lights.js';
+import { atmosphere } from './atmosphere.js';
+import { forestLight } from './forest-light.js';
 import { mirror } from './mirror.js';
 import { water } from './water.js';
 import { windscreen } from './windscreen.js';
 import { cabin } from './cabin.js';
 import { facade } from './facade.js';
+import { birdShader } from './birds.js';
+import { garmentShader } from './garments.js';
+import { bedVertex, bedSurface } from './forest-bed.js';
+import { ultraTreeShader } from './tree-ultra.js';
 
 // Different clip conventions: THREE's perspective and shadow projections
 // produce [-w,w] in Z. WebGPU clips at [0,w] and samples textures from the top.
@@ -58,8 +67,10 @@ struct Frame {
   farTown: vec4f,
   landEdge: vec4f,
   wall: vec4f,
+  wind: vec4f,
   gi: vec4f,
   scroll: vec4f,
+  air: vec4f,
   roofMetres: array<vec4f,4>,
   roofAverage: array<vec4f,4>,
 }
@@ -98,6 +109,7 @@ ${ground}
 ${facade}
 ${interior}
 ${vegetation}
+${forestLight}
 ${reflections}
 ${cabin}
 ${water}
@@ -124,6 +136,9 @@ struct Varying {
   @location(5) @interpolate(flat) index: u32,
   @location(6) finish:vec4f,
 }
+${birdShader}
+${garmentShader}
+${ultraTreeShader}
 fn pose(v:Vertex) -> mat4x4f {
   let item = items[v.index];
   if (item.flags.y < 0.) {
@@ -141,14 +156,24 @@ fn pose(v:Vertex) -> mat4x4f {
 fn project(pos:vec4f) -> vec4f {
   return vec4f(pos.xy, (pos.z+pos.w)*.5, pos.w);
 }
+${meadowMotion}
 fn localPosition(v:Vertex) -> vec4f {
   let item = items[v.index];
+  if (item.surface.w==BIRD) { return vec4f(birdPoint(v,item),1.); }
+  if (item.surface.w==GARMENT) { return vec4f(garmentPoint(v,item),1.); }
   var p = v.position.xyz;
+  if (frame.wood.w>0. && (item.surface.w==12. || item.surface.w==13.)) {
+    p=grownPoint(p,item);
+  }
   if (item.surface.w == 9.) {
     let origin = item.model[3].xz - select(vec2f(0.),frame.shift.xz,item.flags.y<0.);
     let location = origin+frame.ground.xy;
+    if (item.glow.w>0.) {
+      let root=item.model[3].xyz-select(vec3f(0.),frame.shift.xyz,item.flags.y<0.);
+      return vec4f(meadowPosition(v,item,location,length(root)),1.);
+    }
     let wind = sin(vec2f(1.7,1.1)*frame.ground.z+mat2x2f(.21,.07,.13,-.19)*location);
-    let offset = mat2x2f(.066,-.023,.033,.055)*wind*(v.position.w*v.position.w);
+    let offset = mat2x2f(.066,-.023,.033,.055)*wind*(v.position.w*v.position.w)*frame.wind.y;
     p += vec3f(offset.x,0.,offset.y);
     let distance = length(item.model[3].xyz-select(vec3f(0.),frame.shift.xyz,item.flags.y<0.));
     let coarse = step(50.,item.surface.y);
@@ -171,28 +196,54 @@ fn localPosition(v:Vertex) -> vec4f {
       p+=vec3f(.52*cos(t)+.23*sin(2.4*t),.26*sin(2.25*t)+.18*cos(.71*t),.44*sin(t*1.12));
     } else {
       if (item.surface.w==22.) {
-        p.x+=.057*p.y*p.y*sin(2.1*time+root.x*.61+root.z);
+        p.x+=.057*p.y*p.y*sin(2.1*time+root.x*.61+root.z)*frame.wind.y;
         p.y*=1.-.72*frame.weather.x;
       }
       p*=1.-smoothstep(19.,27.,d);
     }
   }
+  ${bedVertex}
   if (item.surface.w == 10.) {
     if (v.uv.x==1.) { p.y*=item.uv.x; }
     if ((v.uv.x==0. && item.uv.y==2.) || (v.uv.x==2. && item.uv.y!=2.)) { p=vec3f(0.); }
   }
   return vec4f(p,1.);
 }
-@vertex fn caster(v:Vertex) -> @builtin(position) vec4f {
-  return project(frame.shadow * (pose(v) * localPosition(v)));
+// Match treeWind in treeshader.js in metres, after instance rotation
+// and scale. The listener samples the same gust at ground level.
+fn plantPosition(v:Vertex,mat:mat4x4f) -> vec4f {
+  let p=mat*localPosition(v);
+  let kind=items[v.index].surface.w;
+  if (kind!=12. && kind!=13.) { return p; }
+  let phase=dot(mat[3].xz+frame.eye.xz,vec2f(.071,.113));
+  let t=frame.wind.x;
+  let gust=.55+.45*sin(t*.31907+phase);
+  let sway=.5+.6*sin(t*2.20893+phase*3.1)+.4*sin(t*1.34990+phase*1.7);
+  let bend=frame.wind.zw*(frame.wind.y*gust*sway*v.uv.x*(.012*length(p.xyz-mat[3].xyz)+.02));
+  return p+vec4f(bend.x,0.,bend.y,0.);
 }
-struct Twig { @builtin(position) clip:vec4f, @location(0) uv:vec2f }
+@vertex fn caster(v:Vertex) -> @builtin(position) vec4f {
+  return project(frame.shadow * plantPosition(v,pose(v)));
+}
+struct Twig {
+  @builtin(position) clip:vec4f,
+  @location(0) uv:vec2f,
+  @location(1) @interpolate(flat) lod:vec2f,
+  @location(2) plane:vec3f,
+}
 @vertex fn leafCaster(v:Vertex) -> Twig {
-  return Twig(project(frame.shadow*(pose(v)*localPosition(v))),v.paint);
+  let item=items[v.index];
+  let uv=select(vec2f(-1.),v.paint,item.surface.w==13. || v.paint.x< -1.5);
+  let mat=pose(v);
+  let p=plantPosition(v,mat);
+  let leaf=select(0.,v.uv.y,item.surface.w==12.);
+  return Twig(project(frame.shadow*p),uv,vec2f(item.surface.w,-item.glow.w),
+    crownPlane(p.xyz-mat[3].xyz,mat,leaf));
 }
 // Paired side shoots fork away from the stem. Use the same silhouette
 // in the sun shadow and the colour pass, including the gaps near the tips.
 fn branch(uv:vec2f) -> f32 {
+  if (frame.wood.w>0.) { return spruceTips(uv); }
   let t=-uv.x-2.;
   let side=abs(uv.y);
   let u=(t-.165*side+.033*side*side)*15.+.32*uv.y+.16*sin(24.*t+side*2.7);
@@ -204,13 +255,18 @@ fn branch(uv:vec2f) -> f32 {
   return max(.78-6.*side,offshoot);
 }
 @fragment fn leafMask(v:Twig) {
-  let mask=textureSample(leafAlpha,repeatSampler,vec2f(v.uv.x,1.-v.uv.y)).g;
-  if ((v.uv.x>=0. && mask<.41) || (v.uv.x< -1.5 && branch(v.uv)<.085)) { discard; }
+  let st=vec2f(v.uv.x,1.-v.uv.y);
+  let dx=dpdx(st);
+  let dy=dpdy(st);
+  if (treeHidden(v.clip.xy,v.lod.x,v.lod.y)) { discard; }
+  if (v.uv.x>=0. && textureSampleGrad(leafAlpha,repeatSampler,st,dx,dy).g<.41) { discard; }
+  if (v.uv.x< -1.5 && branch(v.uv)<.085) { discard; }
+  if (crownOpening(v.plane)) { discard; }
 }
 @vertex fn vertex(v:Vertex) -> Varying {
   let item = items[v.index];
   let mat = pose(v);
-  let p = mat * localPosition(v);
+  let p = plantPosition(v,mat);
   var out: Varying;
   out.clip = project(frame.view * p);
   out.clip.z += item.flags.z * out.clip.w;
@@ -225,6 +281,13 @@ fn branch(uv:vec2f) -> f32 {
   out.uv = v.uv*item.uv.xy + item.uv.zw + v.uv.yx*item.more.xy;
   if (item.more.z > 0. && item.surface.w != 8.) { out.uv.y = 1.-out.uv.y; }
   out.params = vec4f(v.position.w,v.paint,v.normal.w);
+  if (item.surface.w==GARMENT) { out.params=v.position; }
+  if (item.surface.w==BIRD) {
+    let q=v.position.xyz;
+    out.params=v.position;
+    out.uv=vec2f((q.z-.39*q.y+abs(q.x)*.5)*75.,(abs(q.x)-q.z*.16)*65.);
+    out.tint=vec4f(birdTint(v,item),1.);
+  }
   if (item.surface.w == 2.) {
     out.uv=v.uv;
     out.tint = vec4f(mix(col.rgb,item.color.rgb,v.paint.x),item.color.a);
@@ -240,21 +303,34 @@ fn branch(uv:vec2f) -> f32 {
       if (v.normal.y<-.5) {
         let grid=vec2f(${IMP_COLS}.,${IMP_ROWS}.);
         let id=item.uv.z;
+        if (frame.wood.w>0.) {
+          let lean=leaderLean(item);
+          pos+=m*vec3f(lean.x,0.,lean.y);
+        }
         let radius=sqrt(squared.x);
         let right=normalize(vec3f(frame.view[0].x,frame.view[1].x,frame.view[2].x));
         let up=normalize(vec3f(frame.view[0].y,frame.view[1].y,frame.view[2].y));
         let axis=mix(up*radius,m[1],smoothstep(.42,.93,abs(up.y)));
         let center=pos+axis*item.more.x;
-        let span=(corner*2.-1.)*item.uv.w;
+        var span=(corner*2.-1.)*item.uv.w;
+        if (frame.wood.w>0. && floor(id*.5)!=9.) { span.x*=crownBreadth(item); }
         // Move the card in front of its stem along the viewing ray, keeping
         // the projected outline and branch attachment fixed at all angles.
         let push=item.uv.w*radius*.5;
         pos=(center+span.x*radius*right+span.y*axis)*(1.-push/max(length(center),push+.5));
-        out.params=vec4f(span.x,span.y+item.more.x,0.,0.);
+        out.params=vec4f(span.x,span.y+item.more.x,1.,0.);
         out.finish=vec4f(right,1.);
         out.normal=up;
         out.tint=item.color;
-        out.uv=(vec2f(id%grid.x,floor(id/grid.x))+corner)/grid;
+        var cellUV=corner;
+        if (frame.wood.w>0.) {
+          out.tint=vec4f(treePigment(item),out.tint.a);
+          if (m[0].x<0.) {
+            cellUV.x=1.-cellUV.x;
+            out.params.z=-1.;
+          }
+        }
+        out.uv=(vec2f(id%grid.x,floor(id/grid.x))+cellUV)/grid;
       } else {
         let r=corner.y*1.45*item.more.y;
         let xz=normalize(v.normal.xz)*r;
@@ -262,6 +338,11 @@ fn branch(uv:vec2f) -> f32 {
         pos+=m*vec3f(xz.x,y,xz.y);
         out.finish.w=2.;
         out.tint=vec4f(vec3f(.101,.071,.044)*v.color.r,1.);
+        if (frame.wood.w>0.) {
+          let lean=leaderLean(item)*smoothstep(.07,1.,corner.x);
+          pos+=m*vec3f(lean.x,0.,lean.y);
+          out.tint=vec4f(farBark(item,corner.x)*v.color.r,1.);
+        }
         out.uv=vec2f(1.,0.);
       }
       out.position=pos;
@@ -278,6 +359,10 @@ fn branch(uv:vec2f) -> f32 {
       if (item.surface.w==13. && v.uv.y>.5) {
         out.tint+=vec4f(item.color.rgb*v.weights.x*.5,0.);
       }
+    }
+    if (frame.wood.w>0. && v.uv.y>.5) {
+      let tip=select(0.,v.weights.x*.5,item.surface.w==13. && v.joints.w==1u);
+      out.tint=vec4f(treePigment(item)*(col.rgb+tip),out.tint.a);
     }
   }
   if (item.surface.w == 3.) { out.params.w=step(.28125,v.uv.x); }
@@ -323,14 +408,7 @@ ${streetlights}
 ${distantLights}
 ${mirror}
 
-fn fogAmount(distance:f32) -> f32 {
-  let mist=frame.ground.w*mix(.17,.18,frame.ambient.w)*smoothstep(12.,182.,distance);
-  // A low optical depth is visible long before the streaming fog wall.
-  // Keep the first rows of trees and the walls behind them at the same
-  // optical depth. Strong white airlight erases the shaded leaf clusters.
-  let air=(1.-frame.ambient.w)*(1.-frame.ground.w)*.16*smoothstep(23.,236.,distance);
-  return max(mist+air,smoothstep(frame.haze.w,frame.zenith.w,distance));
-}
+${atmosphere}
 fn roofCover(p:vec3f,dir:vec2f,reach:f32) -> f32 {
   let uv=.5+(p.xz+dir*reach)*frame.town.w;
   let h=textureSampleLevel(field,repeatSampler,uv,0.).gb*127.5-32.;
@@ -354,29 +432,73 @@ fn skyLoss(p:vec3f,n:vec3f) -> f32 {
 
 // Tufts have many overlapping cutouts. Keep the fragment shader small,
 // shade both faces from the same normal, and never sample glass or paint.
-@fragment fn blade(v:Varying) -> @location(0) vec4f {
+struct GrassPixel {
+  @location(0) color:vec4f,
+  @builtin(sample_mask) mask:u32,
+}
+${wetlandWGSL}
+@fragment fn blade(v:Varying) -> GrassPixel {
   let item=items[v.index];
-  let tex=textureSample(albedo,texSampler,v.uv);
-  if (v.tint.a*tex.a<item.surface.z) { discard; }
+  let uv=select(v.uv,v.params.yz,item.glow.x<0.);
+  let tex=textureSample(albedo,texSampler,uv);
+  var mask=15u;
+  if (item.glow.w==1.) {
+    // Thin leaves average down in the mips. Compensate on the sparse
+    // ring and stagger the covered samples by tuft so successive layers
+    // fill each other's gaps. Never key the pattern to a frame or slot.
+    let coarse=item.surface.y>50.;
+    let covered=u32(4.*smoothstep(select(.085,.025,coarse),select(.79,.39,coarse),tex.a)+.5);
+    if (covered==0u) { discard; }
+    let shift=u32(fract(item.color.r*37.)*4.);
+    let bits=(1u<<covered)-1u;
+    mask=((bits<<shift)|(bits>>(4u-shift)))&15u;
+  } else if (v.tint.a*tex.a<item.surface.z) { discard; }
   let n=normalize(v.normal);
   let base=v.tint.rgb*tex.rgb*grassTint();
   let day=1.-frame.ambient.w;
   let hemi=mix(frame.bounce.rgb,frame.ambient.rgb,n.y*.5+.5)*mix(.74,1.48,day);
   var sun=frame.sunlight.rgb*max(dot(n,frame.sun.xyz),0.);
-  if (frame.sun.w>0. && item.more.w>0.) { sun*=shadowAt(v.position,n); }
-  var light=(hemi+sun*mix(.52,1.,day))*underTrees(v.position);
+  var shadow=1.;
+  if (frame.sun.w>0. && item.more.w>0.) { shadow=shadowAt(v.position,n); }
+  if (item.glow.w>0.) {
+    let through=max(0.,dot(normalize(v.position),frame.sun.xyz));
+    let rim=through*through*through*through*smoothstep(.22,1.,v.params.x)*day;
+    sun*=1.+vec3f(1.34,.99,.47)*rim;
+  }
+  let cover=underTrees(v.position);
+  var light=(hemi+sun*shadow*mix(.52,1.,day))*cover;
+  let tip=smoothstep(.08,.98,v.params.x);
+  var gradient=mix(vec3f(.58,.65,.59),vec3f(1.13,1.03,.86),tip);
+  var shine=vec3f(0.);
+  if (item.glow.x<0.) {
+    let pos=v.position.xz+frame.ground.xy;
+    let sampleAt=vec3f(pos.x,v.params.x*item.model[1].y/.53,pos.y);
+    let visibility=reedLight(sampleAt);
+    let response=reedSun(n,normalize(-v.position),tex.a,uv.x>.25);
+    let beam=frame.sunlight.rgb*visibility.y*shadow*mix(.67,1.,cover)*mix(.52,1.,day);
+    light=hemi*visibility.x*mix(.62,1.,cover)+response.rgb*beam;
+    shine=beam*response.w*.31831;
+    gradient=mix(vec3f(.87,.86,.72),vec3f(1.13,1.03,.86),tip);
+  } else if (frame.sunlight.w>0. && item.more.w>0.) {
+    let k=frame.sunlight.w*(1.-smoothstep(24.,48.,length(v.position)));
+    let beam=forestBeam(cover,shadow,k);
+    light=forestBounce(hemi*cover,hemi,cover,shadow,k)+sun*beam*mix(.52,1.,day);
+    light+=frame.sunlight.rgb*beam*k*max(0.,-dot(n,frame.sun.xyz))*.27*vec3f(1.1,1.,.51);
+  }
   if (frame.bounce.w>0.) {
     light+=localLight(v.position,n,vec3f(0.),0.,0.).diffuse;
   }
-  let tip=smoothstep(.08,.98,v.params.x);
-  let rgb=base*mix(vec3f(.58,.65,.59),vec3f(1.13,1.03,.86),tip)*(light*.31831+.026*day);
-  return vec4f(mix(rgb,frame.haze.rgb,fogAmount(length(v.position))*item.flags.w),1.);
+  let rgb=base*gradient*(light*.31831+.026*day)+shine;
+  return GrassPixel(vec4f(throughAir(rgb,length(v.position),item.flags.w),1.),mask);
 }
 
 override alphaTest:bool = false;
 override blended:bool = false;
 override surfaceKind:f32 = -1.;
 @fragment fn fragment(v:Varying, @builtin(front_facing) front:bool) -> @location(0) vec4f {
+  return shade(v,front);
+}
+fn shade(v:Varying, front:bool) -> vec4f {
   let item = items[v.index];
   let kind = select(item.surface.w,surfaceKind,surfaceKind>=0.);
   let tex = textureSample(albedo,texSampler,v.uv);
@@ -420,6 +542,8 @@ override surfaceKind:f32 = -1.;
   var n = normalize(select(-v.normal,v.normal,front));
   let distance = length(v.position);
   var base = v.tint.rgb*tex.rgb;
+  if (kind==GARMENT) { base=garmentColour(v.params,item,base); }
+  if (kind==BIRD) { base=birdPlumage(v,abs(item.more.x),pixel); }
   if (kind == 7. && v.params.x < -1.5) { base = v.tint.rgb*vec3f(.847,.831,.776); }
   var rough = item.surface.x;
   var metal = item.surface.y;
@@ -427,6 +551,7 @@ override surfaceKind:f32 = -1.;
   var emitted=vec3f(0.);
   var transmission=0.;
   var shell=v.params.xw;
+  ${bedSurface}
   if (kind==10. && v.finish.w>0.) {
     base=v.tint.rgb;
     alpha=1.;
@@ -438,7 +563,7 @@ override surfaceKind:f32 = -1.;
       if (alpha<.08) { discard; }
       // RGB is premultiplied by sample coverage, including in the mip chain.
       let data=cell.rgb/max(cell.a,.001);
-      let raw=data.rg*2.-1.;
+      let raw=(data.rg*2.-1.)*vec2f(v.params.z,1.);
       let xy=raw/max(1.,length(raw));
       let right=v.finish.xyz;
       let up=v.normal;
@@ -456,6 +581,12 @@ override surfaceKind:f32 = -1.;
       let leaf=diffuse*ao*mix(vec3f(.94,.91,.85),vec3f(1.13,1.04,.69),tips)
         *select(1.12,.91,needles);
       base=mix(vec3f(.041,.029,.019),leaf,transmission);
+      if (frame.wood.w>0.) {
+        base=mix(farBark(item,1.)*.56,leaf,transmission);
+      }
+    } else if (frame.wood.w>0.) {
+      let grain=noise(w*6.4+(v.position.y+frame.eye.y)*vec2f(.42,.85));
+      base*=.66+.77*grain;
     }
   }
   if (kind==19.) {
@@ -466,8 +597,13 @@ override surfaceKind:f32 = -1.;
     base=mix(base,vec3f(.49,.54,.61),frame.weather.x*smoothstep(.18,.84,n.y));
   }
   if (kind==12. || kind==13. || (kind==10. && v.finish.w==0. && v.uv.x<.5)) {
-    let p=v.position+frame.eye.xyz;
-    if (kind!=10. && v.uv.y<.5) {
+    let ultra=frame.wood.w>0. && kind!=10.;
+    let p=select(v.position+frame.eye.xyz,v.position-item.model[3].xyz,ultra);
+    if (ultra && v.uv.y<.5 && v.params.y>1.5) {
+      let bole=treeBark(item,v.params.yz,base,n,max(max(stoneWidth.x,stoneWidth.y),stoneWidth.z));
+      base=bole.base;
+      n=bole.normal;
+    } else if (kind!=10. && v.uv.y<.5) {
       let along=select(p.x,p.z,abs(n.x)>abs(n.z));
       let bark=vec2f(along+.039*noise(p.zy*5.)+.014*noise(p.xy*15.),p.y*.285);
       let seam=noise(bark*13.);
@@ -484,6 +620,7 @@ override surfaceKind:f32 = -1.;
     } else {
       let fogLight=mix(.93,.68,smoothstep(-.2,.95,n.y))*(1.-.17*frame.weather.y);
       let needles=kind==12. && v.params.y< -1.5;
+      let pine=ultra && treeTaxon(item)==7u;
       if (needles) {
         let q=v.params.yz;
         let edge=branch(q);
@@ -492,9 +629,9 @@ override surfaceKind:f32 = -1.;
         let spine=1.-smoothstep(.012,.036,side);
         var density=edge+.43*(tuft-.5);
         var pigment=.48+tuft;
-        if (distance<22.) {
-          let detail=1.-smoothstep(8.,22.,distance);
-          let fine=1.-smoothstep(4.,10.,distance);
+        if (distance<30.) {
+          let detail=1.-smoothstep(15.,30.,distance);
+          let fine=1.-smoothstep(10.,19.,distance);
           let pins=noise(vec2f(q.x*243.+side*43.,q.y*58.));
           // Secondary sprays grow in opposing pairs off each side shoot.
           let fork=abs(fract((-q.x-.165*side+.033*side*side)*15.+.32*q.y)-.5);
@@ -512,18 +649,24 @@ override surfaceKind:f32 = -1.;
         let sunward=smoothstep(-.4,.95,n.y);
         base*=scanned*mix(vec3f(13.9,7.6,21.),vec3f(16.6,8.75,22.5),sunward);
       } else {
-        let st=vec2f(p.x+.71*p.z,p.y+.35*p.z);
-        let broad=noise(st*1.72);
+        let st=select(vec2f(p.x+.71*p.z,p.y+.35*p.z),crownPattern(p,abs(cross(dpx,dpy))),ultra);
+        let broad=noise(select(st,vec2f(.83*p.x+.54*p.z,p.y+.49*p.z-.36*p.x),ultra)*1.72);
         let fine=noise(st*8.6);
         let grain=noise(st*19.7);
         let coverage=.27*broad+.44*fine+.29*grain;
         let lobe=select(n,v.finish.xyz,v.finish.w>.5);
-        if (alphaTest && coverage<.591-.26*abs(dot(lobe,eye))) { discard; }
+        let rim=abs(dot(lobe,eye));
+        if (alphaTest && coverage<select(.591-.26*rim,.604-.225*rim,ultra)) { discard; }
+        if (pine) {
+          let tuft=noise(st*vec2f(18.,34.));
+          if (alphaTest && coverage+.33*(tuft-.5)<.545-.18*rim) { discard; }
+          base*=vec3f(1.12,1.15,.96)*(.61+.82*tuft);
+        }
         n=normalize(mix(n,lobe,.35)+vec3f(broad-.5,grain-.5,fine-.5)*.51);
         base*=vec3f(.92,.9,.88)*(.54+1.02*coverage)*(.39+.64*noise(st*4.3)+.58*grain);
       }
-      let leafReach=select(39.,3.,kind==13.);
-      if (alphaTest && !needles && distance<leafReach) {
+      let leafReach=select(45.,3.,kind==13.);
+      if (alphaTest && !needles && !pine && distance<leafReach && frame.season.w>0.) {
         // Use the triangle plane, not the crown's spherical lighting normal.
         // Cut the nearest clumps with an actual twig from the leaf atlas.
         let axis=abs(cross(dpx,dpy));
@@ -532,21 +675,22 @@ override surfaceKind:f32 = -1.;
         let q=select(select(p.xy,p.zy,xz),p.xz,flat);
         let gx=select(select(dpx.xy,dpx.zy,xz),dpx.xz,flat);
         let gy=select(select(dpy.xy,dpy.zy,xz),dpy.xz,flat);
-        let scale=vec2f(2.85,1.93);
-        let cell=q*scale+vec2f(.36*sin(q.y*11.),.32*sin(q.x*9.));
+        let scale=select(vec2f(2.85,1.93),vec2f(3.55,2.38),ultra);
+        let warp=select(vec2f(.36,.32),vec2f(.069,.057),ultra);
+        let cell=q*scale+warp*vec2f(sin(q.y*11.),sin(q.x*9.));
         let jitter=hash(floor(cell));
         let tiled=vec2f(select(fract(cell.x),1.-fract(cell.x),jitter<.5),fract(cell.y));
         let region=vec2f(.325,.57);
         let leaf=vec2f(.52,.033)+region*tiled;
         let opacity=textureSampleGrad(leafAlpha,repeatSampler,leaf,gx*scale*region,gy*scale*region).g;
-        let amount=1.-smoothstep(select(9.,1.6,kind==13.),leafReach,distance);
+        let amount=frame.season.w*(1.-smoothstep(select(18.,1.6,kind==13.),leafReach,distance));
         let density=opacity*.75+.25*noise(q*12.7);
         if (density<.404*amount+1.1*(1.-smoothstep(1.02,2.64,distance))) { discard; }
         let tint=textureSampleGrad(foliage,repeatSampler,leaf,gx*scale*region,gy*scale*region).rgb;
         base*=mix(vec3f(1.),(.55+clamp(tint*vec3f(7.,3.5,9.),vec3f(.02),vec3f(1.6)))*(.74+.46*jitter),amount);
       }
       base*=fogLight*vec3f(1.10,.96,.85);
-      transmission=select(1.,.34,needles)*(1.-frame.weather.x*.82);
+      transmission=select(1.,select(.34,.52,ultra),needles || pine)*(1.-frame.weather.x*.82);
     }
     var load=smoothstep(.15,.83,n.y);
     if (kind==10. && item.uv.y==1.) {
@@ -614,13 +758,26 @@ override surfaceKind:f32 = -1.;
       rough=mix(rough,.09,film);
       base*=1.-film*.23;
     }
-  } else if (kind==11. && distance>=112. && frame.weather.x>.001) {
-    base=mix(base,vec3f(.74,.80,.88),.96*frame.weather.x*smoothstep(.48,.93,n.y));
-    rough=.94;
-  } else if (kind == 11. && distance < 112.) {
-    let layer = select(select(6,9,base.g>.16),0,base.g>base.r*1.12 && base.g>base.b*1.21);
-    let s = street(layer,v.position,dx,dy,base,n,v.uv,true,.5);
-    base = s.base; n = s.normal; rough = s.rough;
+  } else if (kind==11.) {
+    // The white placeholder has no aerial photograph. Never classify
+    // its grey default tint as paving, including beyond the detail pass.
+    let uncharted=textureDimensions(albedo).x==1u;
+    if (uncharted) {
+      let site=frame.eye.xz+v.position.xz;
+      let dry=.65*noise(site*.043)+.35*noise(site*.15);
+      base=mix(vec3f(.050,.086,.025),vec3f(.133,.131,.048),dry);
+    }
+    let farGround=mix(select(base,base*grassTint(),uncharted),vec3f(.74,.80,.88),
+      .96*frame.weather.x*smoothstep(.48,.93,n.y));
+    if (distance<112.) {
+      let layer = select(select(6,9,base.g>.16),0,uncharted || (base.g>base.r*1.12 && base.g>base.b*1.21));
+      let s = street(layer,v.position,dx,dy,base,n,v.uv,true,.5);
+      base = mix(s.base,farGround,smoothstep(74.,112.,distance)); n = s.normal; rough = s.rough;
+      ${meadowGround}
+    } else {
+      base=farGround;
+      rough=.94;
+    }
   }
   if (kind == 8.) {
     metal = .08;
@@ -654,7 +811,21 @@ override surfaceKind:f32 = -1.;
     if (kind!=4. && kind!=8. && (kind<18. || kind>20.) && frame.canopy.w>0.) {
       canopyLight=underTrees(v.position);
     }
-    let sun = frame.sunlight.rgb * shadow * canopyLight;
+    if ((kind==11. || (kind==3. && v.params.x>=0. && v.params.x<2.5)) &&
+        distance>24. && distance<342. && n.y>.58) {
+      let reach=smoothstep(24.,73.,distance)*(1.-smoothstep(245.,342.,distance))
+        *(1.-smoothstep(22.,78.,abs(v.position.y)));
+      let trees=grove(v.position.xz);
+      let gap=noise((frame.eye.xz+v.position.xz)*.32);
+      let cover=smoothstep(.04,.78,trees.r)*reach*(1.-.33*smoothstep(.58,.93,gap));
+      let floorTone=vec3f(.061,.068,.024)*(.64+.72*gap);
+      base=mix(base,floorTone,.56*cover*(1.-frame.weather.x));
+      canopyLight=min(canopyLight,1.-.83*cover*(1.-.33*frame.weather.x));
+    }
+    let natural=kind==3. || (kind>=10. && kind<=13.) || kind==21. || kind==22. || (kind>=30. && kind<=35.);
+    let forest=select(0.,frame.sunlight.w*(1.-smoothstep(32.,60.,distance)),natural && item.more.w>0.);
+    var sun = frame.sunlight.rgb * shadow * canopyLight;
+    if (forest>0.) { sun=frame.sunlight.rgb*forestBeam(canopyLight,shadow,forest); }
     let refl = reflect(-eye,n);
     var pool=Pool(vec3f(0.),vec3f(0.));
     if (frame.bounce.w>0.) {
@@ -673,6 +844,13 @@ override surfaceKind:f32 = -1.;
       let wood=mix(canopyLight,1.,.57*frame.weather.x+.29*night);
       skyFill=wood*probeLighting(v.position,n,fallback/max(.001,wood));
     }
+    if (frame.wood.w>0. && (kind==12. || kind==13. || (kind==10. && v.finish.w>1.5))) {
+      // The ground contact map also lies directly under the trunk.
+      // Vertical bark and translucent outer leaves still see the sky.
+      let open=select(.41,.34+.21*shell.y,v.uv.y>.5);
+      skyFill=max(skyFill,hemi*open);
+    }
+    if (forest>0.) { skyFill=forestBounce(skyFill,hemi,canopyLight,shadow,forest); }
     let lit = (skyFill + sun*max(dot(n,L),0.) + pool.diffuse) * .31831;
 
     let skyColor = mix(frame.haze.rgb,frame.zenith.rgb,smoothstep(0.,.86,refl.y));
@@ -706,6 +884,7 @@ override surfaceKind:f32 = -1.;
       let leaf=base*(interiorLight+frontLight+(scatter+bounce)*vec3f(1.08,1.,.61)+pool.diffuse)*.31831;
       rgb=mix(rgb,leaf,transmission*(1.-night));
     }
+    if (forest>0.) { rgb+=forestScatter(kind,base,n,eye,sun,skyFill,transmission,shell,forest); }
     if (item.flags.y>0. && drySun>.001) {
       // Grazing sunlight on cloth and hair follows the actual sun and
       // vanishes in a cast shadow or when facing the light head-on.
@@ -714,10 +893,42 @@ override surfaceKind:f32 = -1.;
       rgb+=sun*(.04+sqrt(base)*.13)*backlight*wrap*fresnel*drySun;
     }
     if (kind == 4.) {
-      let fres=min(.91,.024+.976*pow(1.-clamp(dot(n,eye),0.,1.),5.)+.066*frame.daylight.w);
+      var fres=min(.91,.024+.976*pow(1.-clamp(dot(n,eye),0.,1.),5.)+.066*frame.daylight.w);
+      let stillPond=item.surface.z<0. && v.params.x<=0. && v.params.z<1.5 && length(v.tint.rg*2.-1.)<.025;
+      var sheltered=0.;
+      if (stillPond && length(v.position.xz)<48.) {
+        let bed=textureSampleLevel(emission,repeatSampler,w/120.,0.).rg;
+        let stain=bed.r*(1.-smoothstep(34.,48.,length(v.position.xz)));
+        sheltered=stain;
+        // The wave atlas has a separate sediment channel. Refract the
+        // view to the stationary bed, as in the WebGL shallow water pass.
+        let under=refract(-eye,n,.7502);
+        let path=(.06+min(3.4,v.params.y*7.68))/max(.45,-under.y);
+        let bedUV=w+under.xz*path;
+        let sand=textureSampleGrad(albedo,repeatSampler,bedUV*.36,dx*.36,dy*.36).a;
+        let fine=textureSampleGrad(albedo,repeatSampler,(bedUV+n.xz*2.1)*3.25,dx*3.25,dy*3.25).a;
+        let grit=.66*sand+.34*fine;
+        let depth=smoothstep(.35,4.,v.params.y*32.+grit-.5);
+        let silt=mix(vec3f(.102,.071,.029),vec3f(.035,.058,.022),depth);
+        base=mix(base,silt*(.52+.88*grit)*(1.-.51*bed.g),stain);
+        let ripple=clamp(-dot(n.xz,eye.xz)*2.1,-.052,.085);
+        fres*=1.-stain*(.52-.36*fres+.19*bed.g);
+        fres=clamp(fres+ripple*stain,.012,.92);
+      }
       let storm=frame.daylight.z*frame.daylight.w;
       let clouds=mix(skyColor,vec3f(.69,.73,.77),storm*.81);
-      let reflected=clouds*(.44+.56*smoothstep(.02,.19,abs(refl.y)))+night*vec3f(.003,.007,.013);
+      var reflected=clouds*(.44+.56*smoothstep(.02,.19,abs(refl.y)))+night*vec3f(.003,.007,.013);
+      // Fill the off-screen part of the pond reflection from the streamed
+      // crowns. The later screen-space pass still resolves visible detail.
+      if (stillPond && distance<76. && refl.y<.85) {
+        let trees=reflectedGrove(v.position.xz,refl);
+        let edge=(1.-smoothstep(48.,76.,distance))*(1.-smoothstep(.59,.85,refl.y));
+        let leaves=mix(vec3f(.043,.061,.018)*grassTint(),vec3f(.17,.18,.16),frame.weather.x);
+        let openSky=skyPhotograph(reflected,refl,frame.daylight.w,1.5)*vec3f(1.,.98,.91);
+        let pond=mix(openSky,leaves*(.04+frame.daylight.w),.89*trees);
+        reflected=mix(reflected,pond,edge);
+        fres+=.215*(1.-fres)*edge*(1.-.78*sheltered*smoothstep(.18,.58,refl.y));
+      }
       rgb=mix(base*(.038+.962*frame.daylight.w),reflected,fres)+sun*pow(max(0.,dot(h,n)),380.)*.82;
       rgb=mix(rgb,vec3f(.78,.87,.88)*(.033+.87*frame.daylight.w),foam);
       alpha=-1.5-clamp(dot(n.xz,eye.xz),-.35,.35);
@@ -807,8 +1018,7 @@ override surfaceKind:f32 = -1.;
       }
     }
   }
-  let fog = fogAmount(distance)*item.flags.w;
-  return vec4f(mix(rgb,frame.haze.rgb,fog),alpha);
+  return vec4f(throughAir(rgb,distance,item.flags.w),alpha);
 }
 @vertex fn skyVertex(@builtin(vertex_index) id:u32) -> @builtin(position) vec4f {
   let p = vec2f(f32((id<<1u)&2u),f32(id&2u));
@@ -818,6 +1028,16 @@ fn cumulus(q:vec2f) -> f32 {
   let turn=mat2x2f(1.63,1.22,-1.22,1.63);
   let p=turn*q+17.1;
   return noise(q)*.55+noise(p)*.26+noise(turn*p)*.13+noise(turn*turn*p)*.06;
+}
+// Share the sky orientation, drift and cloud colour with the water.
+fn skyPhotograph(col:vec3f,ray:vec3f,day:f32,lod:f32) -> vec3f {
+  let h=clamp(ray.y,0.,1.);
+  let sun=max(0.,dot(ray,frame.solar.xyz));
+  let coords=vec2f(atan2(ray.z,ray.x)*.159155+.26+.00027*frame.sky.x,.5-asin(h)*.31831);
+  let sky=textureSampleLevel(cirrus,repeatSampler,coords,lod).rgb;
+  let clear=smoothstep(.025,.24,sky.b-sky.r);
+  let air=mix(sky*(1.22+.18*sun),sky*vec3f(.51,.81,1.14),clear);
+  return mix(col,air+.028*frame.haze.rgb,.79*smoothstep(.01,.15,h)*frame.sky.z*day*(1.-.90*frame.daylight.z));
 }
 @fragment fn skyFragment(@builtin(position) p:vec4f) -> @location(0) vec4f {
   let ndc = p.xy/frame.weather.zw*vec2f(2.,-2.)+vec2f(-1.,1.);
@@ -838,14 +1058,12 @@ fn cumulus(q:vec2f) -> f32 {
   let shade=smoothstep(.47,.89,bank+.12*storm);
   let light=mix(mix(vec3f(.0007,.00095,.0016),vec3f(.00015,.00023,.000405),shade),mix(vec3f(1.08,1.06,1.02),vec3f(.72,.76,.84),shade),day);
   col=mix(col,light*(1.-.32*storm)+vec3f(.35*pow(sun,4.)*(1.-shade)*day),clouds);
-  let coords=vec2f(atan2(ray.z,ray.x)*.159155+.26+.00027*drift,.5-asin(h)*.31831);
-  let sky=textureSampleLevel(cirrus,repeatSampler,coords,0.).rgb;
-  let clear=smoothstep(.025,.24,sky.b-sky.r);
-  let air=mix(sky*(1.22+.18*sun),sky*vec3f(.51,.81,1.14),clear);
-  col=mix(col,air+.028*frame.haze.rgb,.79*smoothstep(.01,.15,h)*frame.sky.z*day*(1.-.90*storm));
+  col=skyPhotograph(col,ray,day,0.);
   let star=hash(floor(ray.xz/(h+.6)*850.));
   col+=vec3f(smoothstep(.9981,1.,star)*frame.sky.w*.22*(1.-storm)*smoothstep(.025,.3,h)*(1.-clouds));
   let disc=smoothstep(.99991,.99998,dot(ray,frame.sun.xyz));
+  // Only fragments that passed the sky depth test light up the openings.
+  col+=frame.sunlight.w*frame.sunlight.rgb*(1.-clouds)*(.27*smoothstep(.935,1.,sun)+1.12*smoothstep(.994,1.,sun));
   return vec4f(col + frame.sunlight.rgb*(disc*5.+.14*pow(sun,34.))*(1.-clouds),1.);
 }
 `;

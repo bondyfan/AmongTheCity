@@ -61,18 +61,18 @@ export const MOVES = Object.freeze({
     dmg: 20, reach: 1.2, react: 'down', blood: .15, sfx: 'heavy',
   }),
   jab: Object.freeze({
-    key: 'jab', role: 'fightJab', hand: 'L', speed: 1.35,
-    open: 0.17, shut: 0.40, chain: 0.40, end: 0.80,
+    key: 'jab', role: 'fightJab', hand: 'L', speed: 1.42,
+    open: 0.20, shut: 0.32, chain: 0.40, end: 0.80,
     dmg: 12, reach: 1.45, react: 'flinch', hit: 'hitHead', blood: 0, sfx: 'light',
   }),
   cross: Object.freeze({
     key: 'cross', role: 'fightCross', hand: 'R', speed: 1.45,
-    open: 0.22, shut: 0.55, chain: 0.55, end: 0.92,
-    dmg: 16, reach: 1.5, react: 'flinch', hit: 'hitHead', blood: 0.3, sfx: 'light',
+    open: 0.25, shut: 0.46, chain: 0.50, end: 0.92,
+    dmg: 16, reach: 1.5, react: 'flinch', hit: 'hitChest', blood: 0.3, sfx: 'light',
   }),
   hook: Object.freeze({
     key: 'hook', role: 'fightHook', rec: 'fightHookRec', recDur: 0.60, hand: 'R', speed: 1.2,
-    open: 0.23, shut: 0.34, chain: 0.80, end: 1.07,
+    open: 0.25, shut: 0.33, chain: 0.80, end: 1.07,
     dmg: 32, reach: 1.75, react: 'down', hit: 'hitChest', blood: 0.45, sfx: 'heavy',
   }),
 });
@@ -134,9 +134,26 @@ export function movePose(m, t, out = {}) {
 }
 
 /** True while the move's damage window is open, `t` real seconds in. */
-export function inWindow(m, t) {
+export function inWindow(m, t, previous = t) {
+  // Sample once even if a long step crossed the entire contact interval.
   const ct = t * m.speed;
-  return ct >= m.open && ct <= m.shut;
+  return ct >= m.open && (ct <= m.shut || previous * m.speed < m.open);
+}
+
+// Visual contact only. The wrist stops briefly and then catches up before
+// the combo cut. Both camera views use the same moment of extension.
+export function swingTime(combat) {
+  const t = combat.now - combat._t0, age = combat.now - combat._contactAt;
+  if (!(age >= 0 && age < .11)) return t;
+  const touch = Math.min(t - age, (combat._move.open + .025) / combat._move.speed);
+  if (age <= combat._check) return touch;
+  const k = (age - combat._check) / (.11 - combat._check);
+  return touch + (t - touch) * k;
+}
+
+// Compress the guard on contact, then return to the raised forearms.
+export function guardPose(elapsed) {
+  return elapsed >= 0 && elapsed < .19 ? .072 * Math.sin(Math.PI * elapsed / .19) : 0;
 }
 
 // ---- who hits back --------------------------------------------------------

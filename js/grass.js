@@ -22,10 +22,14 @@ import { grassAtlas, grassGeometry } from './grass-blades.js';
 import { publishRoots } from './grass-bed.js';
 import { CHUNK, LAYER_Y } from './config.js';
 import { vergeHeights } from './vergegrass.js';
-import { WEATHER } from './weather-material.js';
+import { WEATHER, WIND } from './weather-material.js';
 import { GRASS_SEASON } from './grass-colour.js';
 import { GrassAccess } from './grass-access.js';
 import { GrassMask, WOOD_GRASS } from './grassmask.js';
+import { FIELD, PASTURE, meadowAt } from './meadow.js';
+import { MeadowPlants } from './meadow-plants.js';
+import { MeadowBed } from './meadow-bed.js';
+import { meadowGL, meadowLightGL } from './meadow-shader.js';
 import { maintained } from './brezuvky/site.js';
 import { region } from './regions.js';
 // the lowest ground grass grows on: anywhere in Czechia, above the beach on an island
@@ -74,15 +78,18 @@ const LAYERS = [
   { name:'tuft', radius:151, spacing:1.58, hMul:1.04, fade0:88, fade1:132 },
 ];
 
-function grassMaterial(fade0, fade1) {
+function grassMaterial(fade0, fade1, mode=0) {
   const mat = new THREE.MeshLambertMaterial({
     vertexColors: true,
-    alphaTest: .32,
+    alphaTest: mode===1 ? (fade1>50 ? .16 : .27) : .32,
     side: THREE.DoubleSide,   // a blade is one-sided geometry seen from anywhere
   });
   mat.userData.grassFade = [fade0, fade1];
+  mat.userData.meadow = mode;
+  mat.customProgramCacheKey = ()=>'atc-grass-'+mode;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWeather = WEATHER;
+    shader.uniforms.uWindStrength = WIND;
     shader.uniforms.uTime = { value: 0 };
     shader.uniforms.uFade = { value: new THREE.Vector2(fade0, fade1) };
     mat.userData.shader = shader;
@@ -95,7 +102,7 @@ function grassMaterial(fade0, fade1) {
       reflectedLight.indirectDiffuse *= 1.48;
     `);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <uv_vertex>',`
+      .replace('#include <uv_vertex>',mode>1 ? '#include <uv_vertex>' : `
         #include <uv_vertex>
         float tall = step(.265,instanceMatrix[1].y);
         float cell = mod(floor(instanceColor.r*83.) + floor(uv.x)*3.,4.) + tall*4.;
@@ -105,11 +112,16 @@ function grassMaterial(fade0, fade1) {
         ${GRASS_SEASON}
         uniform vec4 uWeather;
         uniform float uTime;
+        uniform float uWindStrength;
         uniform vec2 uFade;
         attribute float up01;`)
       .replace('#include <color_vertex>', `#include <color_vertex>
         vColor.rgb *= grassSeason(uWeather) * (1.-.16*uWeather.y);`)
-      .replace('#include <begin_vertex>', `#include <begin_vertex>
+      .replace('#include <begin_vertex>', mode ? `#include <begin_vertex>
+        {
+          ${meadowGL}
+          ${mode===3 ? 'transformed*=1.-smoothstep(.12,.62,uWeather.z);' : ''}
+        }` : `#include <begin_vertex>
         {
           // Two waves crossing at an angle, so the field ripples rather than
           // swaying as one — the give-away of instanced grass is every tuft
@@ -118,7 +130,7 @@ function grassMaterial(fade0, fade1) {
           // as far as a 60 cm tuft, which is the whole point of writing it here
           // rather than in world units.
           vec3 wp = (instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-          float k = up01 * up01;
+          float k = up01 * up01 * uWindStrength;
           float a = sin(uTime * 1.7 + wp.x * 0.21 + wp.z * 0.13);
           float b = sin(uTime * 1.1 + wp.x * 0.07 - wp.z * 0.19);
           transformed.x += k * (a * 0.066 + b * 0.033);
@@ -141,6 +153,11 @@ function grassMaterial(fade0, fade1) {
           transformed.y *= fade;
           transformed.xz *= smoothstep(0.,.28,fade);
         }`);
+    if(mode) {
+      shader.vertexShader='varying float vLeafTip;\n'+shader.vertexShader;
+      shader.fragmentShader='varying float vLeafTip;\n'+shader.fragmentShader.replace(
+        'reflectedLight.indirectDiffuse *= 1.48;', 'reflectedLight.indirectDiffuse *= 1.48;'+meadowLightGL);
+    }
   };
   return mat;
 }
@@ -160,6 +177,11 @@ export class Grass {
     this.world = world;
     this.mask = new GrassMask(city, world?.ground, world?.terrain, world?.built);
     this.enabled = true;
+    this.ultra = false;
+    this.detail = false;
+    this.photoBed = false;
+    this._plant = {};
+    this._time = 0;
     this.access = region().czech ? new GrassAccess() : null;
     // The rendered ground depends on the height tile as well as streets.
     world?.terrain?.onTileLoaded?.(t => this.invalidate(t));
@@ -205,11 +227,41 @@ export class Grass {
     this._c = new THREE.Color();
   }
 
+  setQuality(s,bare=false) {
+    const ultra = region().czech && (s?.preset==='custom' ? s.customBase : s?.preset)==='ultra';
+    const enabled = !bare && s?.grass!==false;
+    const detail = ultra && s.groundDetail!==false;
+    const photoBed=detail && !!region().ortho && s.ortho!==false;
+    if (ultra!==this.ultra || detail!==this.detail || photoBed!==this.photoBed) {
+      this.setEnabled(false);
+      this.detail=detail;
+      this.photoBed=photoBed;
+      if (ultra!==this.ultra) {
+        this.mask.ultra=this.ultra=ultra;
+        this.mask.clear();
+        for(const L of this.layers) {
+          L.mat.dispose();
+          L.mat=grassMaterial(L.fade0,L.fade1,ultra ? 1 : 0);
+          L.geo.dispose();
+          L.geo=grassGeometry(L.name==='turf',ultra);
+        }
+      }
+    }
+    this.setEnabled(enabled);
+  }
+
   setEnabled(on) {
     if (this.enabled === !!on) return;
     this.status.ready = false;
     this.status.enabled = this.enabled = !!on;
-    if (!on) publishRoots(null);
+    if (!on) {
+      publishRoots(null);
+      this.bed?.dispose();
+      this.bed=null;
+      this.plants?.dispose();
+      this.plants=null;
+      this._needRefill=false;
+    }
     this._px = this._pz = null;
     this._vx = this._vz = 0;
     this.mask.resetQueue();
@@ -254,14 +306,18 @@ export class Grass {
 
   // Once high above the ground the texture has taken over. Stop submitting
   // both rings and skip mask work while the aircraft crosses empty cells.
-  follow(eye, dt) {
+  follow(eye, dt, settings, bare) {
+    if(settings) this.setQuality(settings,bare);
     if (!this.enabled) return;
     const high = eye.y - this.world.terrain.heightAt(eye.x, eye.z) > 140;
     if (high !== this._high) {
       this._high = high;
       for (const L of this.layers) if (L.mesh) L.mesh.visible = !high;
     }
-    if (high) this.status.ready = false;
+    if (high) {
+      this.status.ready = false;
+      this.plants?.update(eye.x,eye.z,this._time,false);
+    }
     else this.update(eye.x, eye.z, dt);
   }
 
@@ -270,10 +326,11 @@ export class Grass {
     if (!this.enabled) return;
     // Where the eye is NOW — the fade is measured from here every frame, which
     // is the whole reason nothing pops any more.
+    this._time+=dt;
     for (const L of this.layers) {
       const sh = L.mat.userData.shader;
       if (!sh) continue;
-      sh.uniforms.uTime.value += dt;
+      sh.uniforms.uTime.value = this._time;
     }
     // Velocity, eased. A build hitch or a teleport must not throw the ring
     // centre across the map, so the step is clamped and the ease is slow
@@ -319,6 +376,7 @@ export class Grass {
     // must not delay the first local ring or publish it with holes.
     this._fill(Math.max(.45, BUDGET_MS-(performance.now()-start)));
     for (const L of this.layers) if (L.mesh) this._visibleCount(L,x,z);
+    this.plants?.update(x,z,this._time,true);
     this.status.ready = !!this._at && !this._needRefill && !newerRoad &&
       !this.mask.queue.length && this.layers.every(l => l.mesh && !l.pending);
     this.status.x = this._at?.[0] ?? null;
@@ -332,6 +390,19 @@ export class Grass {
   }
 
   _start(ex, ez, turfOnly = false) {
+    if(this.ultra && this.mask.masks.size>56) {
+      // Retain a neighbourhood for turns and backtracking. Corridor links
+      // outside it must not pin streamed road data over a long journey.
+      for(const key of this.mask.masks.keys()) {
+        const [i,j]=key.split(',').map(Number);
+        if(Math.abs((i+.5)*CHUNK-ex)>3*CHUNK || Math.abs((j+.5)*CHUNK-ez)>3*CHUNK)
+          this.mask.masks.delete(key);
+      }
+    }
+    if(this.detail) {
+      this.plants ??= new MeadowPlants(this.scene,this.layers[0],grassMaterial);
+      this.plants.begin();
+    }
     if (!turfOnly) this.mask.yards?.seen.clear();
     // Lead the eye: the fill below runs over the next few hundred ms, and a
     // ring centred on where the player WAS is a ring he has already driven a
@@ -342,6 +413,10 @@ export class Grass {
     const cz = ez + (v > 0.01 ? this._vz / v : 0) * lead;
     for (const L of this.layers) {
       if (turfOnly && !L.verge) continue;
+      if (this.photoBed && L.name==='tuft') {
+        this.bed ??= new MeadowBed(L.next.length);
+        this.bed.begin();
+      }
       const step = L.spacing;
       L.next.fill(0);
       const reuse = L.mesh && this._at && !turfOnly && !this._needRefill
@@ -416,6 +491,8 @@ export class Grass {
     const copy = old && j >= old.j0 && j <= old.j1;
     const oldRow = copy ? (j-old.j0)*(old.i1-old.i0+1) : 0;
     this._edge.detail = L.name === 'turf';
+    const plants=this._edge.detail ? this.plants : null;
+    const bed=this._edge.detail ? null : this.bed;
     for (let i = P.i0; i <= P.i1; i++) {
       let x = (i + rnd(i, j, 1)) * step;
       let z = (j + rnd(i, j, 2)) * step;
@@ -440,6 +517,11 @@ export class Grass {
           const matrices = L.mesh.instanceMatrix.array, colours = L.mesh.instanceColor.array;
           for (let k=0;k<16;k++) P.mats[slot*16+k] = matrices[src*16+k];
           for (let k=0;k<3;k++) P.cols[slot*3+k] = colours[src*3+k];
+          if (plants) plants.add(plants.previous[oldRow+i-old.i0],cell,slot,d2);
+          if (bed) {
+            const tone=bed.previous[oldRow+i-old.i0];
+            if(tone) bed.add(cell,x,z,tone);
+          }
           L.next[cell] = slot+1;
           P.n++;
           continue;
@@ -477,19 +559,26 @@ export class Grass {
       // and out at mid-radius as the rings marched past. The shader's distance
       // fade does the job from the EYE, where it belongs, and it is continuous.
 
-      // The mask's byte IS the height in centimetres — a verge, a lawn and a
-      // meadow differ by how tall they are, which is the whole of the
-      // difference. The layer only says what fraction of it it draws.
-      // Keep tips above the raised deck until the finer ring hands off.
-      const fringe = edge.distance < .36;
-      const a = Math.floor(x/7), b = Math.floor(z/7);
-      const u = x/7-a, v = z/7-b;
-      const patch = (1-v)*((1-u)*rnd(a,b,8)+u*rnd(a+1,b,8))
-        + v*((1-u)*rnd(a,b+1,8)+u*rnd(a+1,b+1,8));
+      // A regular lawn follows the surveyed height. The two meadow
+      // densities share a continuous height and pigment field instead.
+      const fringe = edge.distance < (this.ultra ? 1.7 : .36) && !(this.ultra && edge.track);
+      if (this.ultra && fringe && edge.distance<.03) continue;
+      const sward=this.ultra && (cm===PASTURE || cm===FIELD) && !raised && !edge.track;
+      const plant=this._plant;
       const meadow = cm > 30;
-      const growth = wood ? .36 + .70*gap + .59*rnd(i,j,4)
-        : .84 + .46*rnd(i,j,4) + (meadow ? .69 : .30)*(.5-patch);
-      const h = (fringe ? Math.min(cm,18) : cm) / 100 * L.hMul * growth;
+      let h,patch;
+      if (sward) {
+        meadowAt(plant,x,z,cm,edge,plants && ((i+j)&1)===0,rnd(i,j,4),rnd(i,j,10));
+        h=plant.height*L.hMul;
+      } else {
+        const a = Math.floor(x/7), b = Math.floor(z/7);
+        const u = x/7-a, v = z/7-b;
+        patch = (1-v)*((1-u)*rnd(a,b,8)+u*rnd(a+1,b,8))
+          + v*((1-u)*rnd(a,b+1,8)+u*rnd(a+1,b+1,8));
+        const growth = wood ? .36 + .70*gap + .59*rnd(i,j,4)
+          : .84 + .46*rnd(i,j,4) + (meadow ? .69 : .30)*(.5-patch);
+        h=(fringe ? Math.min(cm,18) : cm) / 100 * L.hMul * growth;
+      }
       const y = raised ? verge - .008 : Number.isFinite(edge.floor) ? edge.floor - .006
         : terrain.heightAt(x, z) + LAYER_Y.green - .032;
       // (an island region, js/regions.js: nothing grows on the beach or the seabed)
@@ -503,14 +592,28 @@ export class Grass {
       // Tufts between ruts have to fit in the unrolled centre strip, even
       // in the coarse ring where ordinary meadow cards are nearly 1 m wide.
       const w = (edge.track ? .15 + h*.36 : Math.min(.97, width + h * .44)) * (.88 + .24 * rnd(i, j, 6));
-      this._s.set(w, h, fringe ? Math.min(w,.09+edge.distance*1.38) : w);
+      const clearance=this.ultra ? edge.distance*(L.name==='turf' ? 1.04 : .55) : .09+edge.distance*1.38;
+      this._s.set(w, h, fringe ? Math.min(w,Math.max(.003,clearance)) : w);
       this._m.compose(this._p, this._q, this._s);
+      if (sward && !fringe) {
+        this._m.elements[4]=plant.lean;
+        this._m.elements[6]=-.47*plant.lean;
+      }
       // Fill the invisible margin from the other end of the same arrays.
       // Close to the centre, skip those vertex transforms entirely.
       const inner = (x - P.ex) ** 2 + (z - P.ez) ** 2 <= (L.fade1 + RESERVE_AT + .01) ** 2;
       const slot = inner ? P.inner++ : P.cap - 1 - (P.n - P.inner);
       if (cacheable) L.next[cell] = slot+1;
       this._m.toArray(P.mats, slot * 16);
+      if(sward) {
+        P.cols[slot*3]=plant.r;
+        P.cols[slot*3+1]=plant.g;
+        P.cols[slot*3+2]=plant.b;
+        if(plants) plants.add(plant.plant,cell,slot,d2);
+        if(bed && !fringe) bed.add(cell,x,z,Math.min(255,Math.round(plant.r*115)));
+        P.n++;
+        continue;
+      }
 
       // Tint. A lawn is not one green, and per-blade noise alone does not fix
       // that — it averages back to one green at any distance. So the dryness is
@@ -539,7 +642,7 @@ export class Grass {
     // fuller ring disposed the mesh and reallocated both GPU buffers — every
     // few seconds while driving, on top of the scratch churn.
     if (!L.mesh) {
-      L.mat.map ??= grassAtlas();
+      L.mat.map ??= grassAtlas(this.ultra);
       L.mesh = new THREE.InstancedMesh(L.geo, L.mat, L.cap);
       L.mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(L.cap * 3), 3);
       L.mesh.frustumCulled = false;      // the ring is around the camera anyway
@@ -561,6 +664,8 @@ export class Grass {
     L.ex = P.ex; L.ez = P.ez; L.full = P.n; L.inner = P.inner;
     this._publish(L.mesh.instanceMatrix, P.mats, P);
     this._publish(L.mesh.instanceColor, P.cols, P);
+    if(L.name==='turf') this.plants?.publish(P);
+    else this.bed?.publish(P.cx,P.cz);
     if (region().ortho) publishRoots(L,P.cx,P.cz);
   }
 

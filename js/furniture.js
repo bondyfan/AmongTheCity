@@ -27,6 +27,7 @@ import { at, box, part, drum, post, bar } from './propkit.js';
 import { AD_COUNT } from './signfaces.js';
 import { inLandmark, landmarkProp, SWITCH } from './landmarks.js';
 import { shelterPanes } from './pardubice-shelters.js';
+import { parkBench } from './praha-nadrazi/plan.js';
 
 // Colours are held as hex and unpacked through the caller's THREE.Color
 // scratch, so this module needs no three.js import of its own.
@@ -87,6 +88,8 @@ function facingOf(cell, x, z, fallback = 0) {
 // FRONT, which is the world direction (sin h, cos h). The backrest is behind.
 export const SEAT_H = 0.45;
 function bench(sink, x, y, z, h, col) {
+  if (parkBench(x,z)) for (const u of [-.29,.29])
+    part(sink,x,y+SEAT_H,z,h,u,0,.053,.058,.47,...col(C.metal),true);
   const [wr, wg, wb] = col(C.wood);
   const [dr, dg, db] = col(C.woodDark);
   const [mr, mg, mb] = col(C.metal);

@@ -94,6 +94,7 @@ struct InGlass {
   // thickness. Neither skin should mask the street from the reflected eye.
   let clearance=select(.025,.39,kind==14. || kind==15.);
   if (v.info.x<clearance || tex.a<item.surface.z) { discard; }
+  if ((kind==10. || kind==12. || kind==13.) && treeHidden(v.clip.xy,kind,-item.glow.w)) { discard; }
   var base=tex.rgb*v.tint;
   if (kind==13. && v.info.y>=0.) {
     if (textureSampleGrad(leafAlpha,repeatSampler,leafUV,dx,dy).g<.41) { discard; }

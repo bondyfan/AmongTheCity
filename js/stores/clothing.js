@@ -64,8 +64,17 @@ export function doorAt(city, p) {
   return { x: p.x, z: p.z, yaw: 0, scale: 0.64, arch: true };
 }
 
+// A visit is bound to the exact player, branch, floor and till session.
+// Save the walkable street spot, never a point inside a solid map footprint.
+export const visits = new WeakMap();
 export function seller(player, world) {
   const { x, z } = player.pos;
+  const visit = visits.get(player);
+  if (visit) {
+    const { path, s } = visit;
+    const p = path.point({}, s.x, 0, s.z);
+    return visit.world === world && Math.hypot(p.x - x, p.y - player.y, p.z - z) < .1 ? s.shop : null;
+  }
   const mall = world.interiors?.palac;
   const spot = mall?.spot?.(player);
   let nearest = null,

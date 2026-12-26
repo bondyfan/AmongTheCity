@@ -33,7 +33,7 @@ const PROBE_EVERY = 0.1;         // s between looks at the road under the player
 
 let stage = 0;                   // 0 not asked, 1 loading, 2 ready, -1 no worklet
 let node = null, voices = null;
-let kind = null;                 // the kind the player is driving, null on foot
+let kind = null;                 // the running engine, null on foot or while coasting
 let onNew = false, onOld = false;   // which engine voice is running for the player
 let forceOld = false;
 let player = null;               // this frame's state of the player's car
@@ -86,6 +86,15 @@ export function carStart(k) {
   kind = k; onNew = onOld = false;
   boot();
   startVoice();
+}
+
+/** Still seated. Keep the tyres, wind, brake air and cabin on the same mix. */
+export function carEngineStop() {
+  stopStarter();
+  kind = null;
+  if (onNew) voices.playerCoast();
+  if (onOld) engineStop();
+  onOld = false;
 }
 
 /** The player left the car, by the door or through the windscreen. */

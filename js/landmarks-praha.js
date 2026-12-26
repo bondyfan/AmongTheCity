@@ -12,10 +12,13 @@ import { buildKarluv, KARLUV_BOX, KARLUV_ZONES } from './landmarks-karluv.js';
 import { buildPrasna, prasnaSolids, buildPrasnaSpoj, buildObecniDum, obecniSolids, buildMarkyza } from './landmarks-prasna.js';
 import { MLYN_KOLO_EXTRA } from './landmarks-certovka.js';
 import { VLTAVA_BANK } from './landmarks-vltava.js';
+import { MIKULAS } from './staromak/mikulas.js';
+import { OLD_STREETS } from './staromak/streets.js';
 
 const P = 'praha';
 
 export const LANDMARKS_OLD = [
+  MIKULAS,
   // ---- the Old Town Hall: five footprints, one model (js/landmarks-staromak.js)
   { id: 'radnice-vez', region: P, name: 'Radniční věž', at: [-95680.9, -6155.2], area: 121, r: 4, top: 42.5, build: buildRadniceVez, solids: vezSolids },
   // the strip of the orloj housing on the tower's south face (unnamed, 28 m2)
@@ -46,6 +49,7 @@ export const LANDMARKS_OLD = [
 
 /** Footprint-less landmarks (js/landmarks.js EXTRAS). */
 export const EXTRAS_OLD = [
+  OLD_STREETS,
   { id: 'hus', region: P, box: [HUS[0] - 10, HUS[1] - 10, HUS[0] + 10, HUS[1] + 10], build: buildHus },
   { id: 'karluv-most', region: P, box: KARLUV_BOX, build: buildKarluv },
   VLTAVA_BANK,

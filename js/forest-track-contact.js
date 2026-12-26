@@ -2,25 +2,37 @@ import { CHUNK, LAYER_Y } from './config.js';
 import { pointOn } from './corridorgeom.js';
 import { streetPull } from './footslab.js';
 import { bridgeDeckHeight, roadGradeY } from './geo.js';
-import { trackFinish, trackRelief, woodlandWay } from './forest-track.js';
+import { trackFinish, trackRelief, trackToeY, pathCrownY, woodlandWay } from './forest-track.js';
 import { bounds } from './roadlevels.js';
 
 const pull = {};
 // A track is drawn in the lower path layer. Read its own profile, also
 // where the underlying height field was cut away for a hillside shelf.
-export function trackHeight(r, station, distance, ground, terrain, cell) {
+export function trackHeight(r, station, distance, ground, world, cell, x, z, footProfile) {
+  const terrain = world.terrain;
   if (r.br) return bridgeDeckHeight(r, station, terrain) + LAYER_Y.footway;
   const half = Math.max(.8,(r.w ?? 3)/2);
-  const section = trackFinish(r, half);
+  const section = footProfile ?? trackFinish(r, half);
   const centre = pointOn(r, station);
   const grade = roadGradeY(r, station, terrain);
   let y = (grade ?? ground) + LAYER_Y.footway;
   streetPull(cell, centre.x, centre.z, y, terrain, pull, r.t === 'track');
   y += (pull.t-y)*pull.w;
   if (!section) return y;
-  if (distance > half)
-    return y + (Math.min(y-.045,ground-.06)-y)*Math.min(1,(distance-half)/.61);
-  return y + trackRelief(half, section.gauge, section.kind, distance);
+  // Sample the soil at the end of the slope, just as the mesh does.
+  // On the round ends this vector points radially out from the last station.
+  const start = section.gauge;
+  if (!start) y = pathCrownY(y,world._roadSoil,centre.x,centre.z);
+  if (distance <= start) return y + trackRelief(half,section.gauge,section.kind,distance);
+  const top = y + trackRelief(half,section.gauge,section.kind,start);
+  const k = section.toe/distance;
+  const soil = world._roadSoil;
+  const foot = trackToeY(y,soil,centre.x+(x-centre.x)*k,centre.z+(z-centre.z)*k);
+  const h = top + (foot-top)*Math.min(1,(distance-start)/(section.toe-start));
+  if (footProfile || distance <= half) return h;
+  // The last 35 cm of tyre support lead onto the grass contact layer.
+  const t = Math.min(1,(distance-half)/.35);
+  return h + (soil.heightAt(x,z)+LAYER_Y.green-h)*t*t;
 }
 
 export function looseFraction(r) {

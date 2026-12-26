@@ -264,7 +264,7 @@ export function makeCitizen(look = {}, { faceDetail = false } = {}) {
   };
 
   return {
-    group, walk, sitPose, ragdollPose, standPose, dispose,
+    group, walk, sitPose, ragdollPose, standPose, dispose, gaitState: gait.state,
     punchPose, kickPose, aimPose, handsPose,
     look: { jacket: o.topColor, pants: o.bottomColor, skin: o.skin, hair: o.hair },
     outfit: o,

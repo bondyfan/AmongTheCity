@@ -5,6 +5,7 @@ import { venueActor } from './npc-impact.js';
 import { hash2 } from './landmarkskit.js';
 import { visitorWalk, sampleWalk } from './landmarks-tyn-walks.js';
 import { worldT } from './worldclock.js';
+import { marketGuest } from './staromak/market.js';
 
 // Small parties facing the clock, the church, or one another. Keep the
 // existing pedestrian traffic and leave the park, column and memorial clear.
@@ -12,14 +13,14 @@ const groups = [
   [-46,21,4],[-43,28,2],[-39,35,3],[-32,26,2],[-34,15,3],[-26,8,2],
   [-31,3,2],[-22,24,4],[-21,18,2],[-14,21,3],[-10,9,2],[-4,13,3],
   [-4,-4,2],[6,-4,3],[12,7,3],[19,3,2],[28,-1,3],[30,-15,2],
-  [19,-24,4],[12,-34,3],[0,-25,2],[-9,-23,3],[-24,-14,2],[-23,-28,3],
+  [19,-24,4],[12,-34,3],[-5.7,-25,2],[-9,-23,3],[-24,-14,2],[-23,-28,3],
   [-58,40,4],[-61,44,2],[-52,49,3],[-75,49,3],[-30,33,2],[-52,-23,2],[-39,-13,3],[-43,-19,2],[-13,-34,3],[-24,-4,2],
   [-31,-16,3],[-40,-5,2],[-59,7,3],[-67,9,2],[3,-42,3],[-5,-38,2],
 ];
 // Pairs pace the open walks in the square, turning at the ends of each leg.
 const paths=[
-  [-45,17,-23,3],[-33,31,-13,15],[-21,9,5,-11],[-3,8,24,-15],
-  [21,-42,2,-14],[-30,-23,-35,7],[-52,37,-31,22],[11,-17,22,-4],
+  [-45,17,-23,5],[-33,31,-13,15],[-21,9,5,-11],[-3,8,24,-15],
+  [21,-42,2,-14],[-30,-23,-33,7],[-52,37,-31,22],[11,-17,22,-4],
 ];
 
 function visitors(){
@@ -28,7 +29,7 @@ function visitors(){
     const phi=hash2(x,z)*6.28, radius=n===2?.55:.83;
     for(let i=0;i<n;i++) {
       const a=phi+i*2*Math.PI/n;
-      plan.push({x:x+radius*Math.sin(a),z:z+radius*Math.cos(a),a,walk:visitorWalk(party,i,n)});
+      plan.push({x:x+radius*Math.sin(a),z:z+radius*Math.cos(a),a,party,member:i,walk:visitorWalk(party,i,n)});
     }
   }
   for(const [i,[x,z,u,v]] of paths.entries()){
@@ -81,7 +82,16 @@ export function squareVisitors(scene,world) {
           actor.step+=Math.abs(speed)*dt*1.6;
           c.walk(actor.step,Math.abs(speed)/1.4,0,Math.abs(speed));
         }else{
-          c.group.rotation.y=b.a+.22*Math.sin(time*.49+actor.step);
+          const fair=world.oldSquare?.marketType;
+          if(actor.fair!==fair){
+            actor.fair=fair;
+            const p=marketGuest(fair,b.party,b.member)??b;
+            const x=p.x-95620,z=p.z-6180;
+            c.group.position.set(x,world.heightAt(x,z,193.5)+(p.lift??0),z);
+            c.casualty.floor=c.group.position.y;
+            actor.facing=p.a;
+          }
+          c.group.rotation.y=(actor.facing??b.a)+.22*Math.sin(time*.49+actor.step);
           c.walk(0,0,0,0);
           if(c.parts?.head)c.parts.head.rotation.y=.35*Math.sin(time*1.1+actor.step);
         }

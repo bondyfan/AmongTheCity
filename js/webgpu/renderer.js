@@ -139,16 +139,16 @@ class WorldRenderer {
     this.pipeline('back',true,true,0);
   }
 
-  pipeline(cullMode,write,test,blendMode,alphaTest=false,coverage=false,kind=-1) {
+  pipeline(cullMode,write,test,blendMode,alphaTest=false,coverage=false,kind=-1,tree=false) {
     // Let the driver remove irrelevant branches of the same shader on large
     // opaque surfaces. Keep the general pipeline usable while these warm up.
     const surfaceKind=write && test && !blendMode && !alphaTest && !coverage &&
       (kind===0 || kind===1 || kind===2 || kind===3 || kind===14 || kind===15) ? kind : -1;
-    const key = cullMode+(write?1:0)+(test?1:0)+blendMode+(alphaTest?1:0)+(coverage?1:0)+':'+surfaceKind;
+    const key = cullMode+(write?1:0)+(test?1:0)+blendMode+(alphaTest?1:0)+(coverage?1:0)+':'+(tree?'tree':surfaceKind);
     if (this.pipelines.has(key)) return this.pipelines.get(key);
     const desc = {
       layout:this.layout, vertex:{module:this.module,entryPoint:'vertex',buffers:[vertexLayout]},
-      fragment:{module:this.module,entryPoint:'fragment',constants:{alphaTest,blended:blendMode!==0,surfaceKind},targets:[{
+      fragment:{module:this.module,entryPoint:tree?'treeFragment':'fragment',constants:{alphaTest,blended:blendMode!==0,surfaceKind},targets:[{
         format:HDR,blend:blendMode === 1 ? blend : blendMode === 2 ? add : undefined,
       }]},
       primitive:{cullMode},multisample:{count:4,alphaToCoverageEnabled:coverage},
@@ -233,20 +233,20 @@ class WorldRenderer {
         const group=this.textures.map(this.cache,m.map);
         if (group !== texture) pass.setBindGroup(2,texture = group);
       } else if (shadow) {
-        const pipeline=leaves ? this.cutout : this.caster;
+        const pipeline=leaves!=null ? this.cutout : this.caster;
         if (pipeline !== prev) pass.setPipeline(prev = pipeline);
-        if (leaves) pass.setBindGroup(1,this.textures.cuts);
+        if (leaves!=null) pass.setBindGroup(1,this.textures.cuts);
       } else {
         const cull = boughs || m.side === DoubleSide ? 'none' : m.side === BackSide ? 'front' : 'back';
         const pipeline = m.userData.grassFade ? this.grass : this.pipeline(cull,m.depthWrite,m.depthTest,
           m.blending === AdditiveBlending ? 2 : m.transparent ? 1 : 0,
           m.alphaTest > 0 || leaves != null || m.userData.glassU?.uDoorC?.value.z > .5,
-          !!(picture || (m.alphaToCoverage && m.emissiveMap)),draw.kind);
+          !!(m.alphaToCoverage && m.emissiveMap),draw.kind,leaves!=null);
         if (pipeline !== prev) pass.setPipeline(prev = pipeline);
         const map=m.map ?? m.uniforms?.map?.value ?? m.uniforms?.uWaves?.value ?? carBodyData.get(m)?.decal;
         // Ground and facade have no emissive atlas. Reuse the binding.
         const layer = facade ? this.roofs : (m.userData.streetSurface || m.userData.orthoDetail)
-          ? woodlandUniforms.uLitter.value : m.emissiveMap;
+          ? woodlandUniforms.uLitter.value : m.userData.wetlandMap ?? m.emissiveMap;
         const atlas=m.userData.glassU && this.draws.seats.texture;
         const group = picture || (atlas ? this.textures.seated(this.cache,map,atlas) : this.textures.surface(this.cache,map,layer));
         if (group !== texture) pass.setBindGroup(2,texture = group);
@@ -278,6 +278,7 @@ class WorldRenderer {
     draws.seats.update(frame.renderer,this.textures);
     draws.prepare(frame,this.cache,device);
     fillFrame(this.frame,draws,frame,this.canvas);
+    this.textures.grove.update(frame.world,frame.camera.position,frame.settings,this.textures);
     this.lights = this.textures.lighting(this.lightLayout,this.foliage,this.shadow,this.cache,this.frame,this.canopy,this.indirect,this.windowPass);
     this.updateBuffers();
     const encoder = device.createCommandEncoder();

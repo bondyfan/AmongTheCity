@@ -31,17 +31,27 @@ export function solarDirection(s, hour, out) {
   return out.set(-s.cd * Math.sin(h), sunHeight(s, hour), s.sl * s.cd * Math.cos(h) - s.cl * s.sd);
 }
 
-// Interpolate seeded five-minute weather observations. Integrate the last
-// half hour analytically from the clock instead of accumulating frame deltas.
+// Interpolate seeded weather observations. Rain uses five-minute samples,
+// wind has its own shorter intervals on the same shared clock.
 function front(t) {
   const i = Math.floor(t), f = smooth(t - i);
   const sample = n => (Math.imul(Math.imul(n ^ (n >>> 16), 0x45d9f3b) ^ 0x1af258, 0x27d4eb2d) >>> 0) / 4294967296;
   return sample(i) * (1 - f) + sample(i + 1) * f;
 }
 
+// Relative strength, with 1 matching the original tree animation. A front
+// can settle for a minute even in clear weather. Smaller gusts ride on it,
+// so they cannot bring back a loud wind on an otherwise still day.
+function windStrength(ms, precipitation, fog) {
+  const pressure = .72*front(ms/74000+415) + .28*front(ms/29000-137);
+  const breeze = smooth((pressure-.19)/.63);
+  const pulse = .85+.21*front(ms/11000+82);
+  return (.018+1.23*breeze*pulse+.19*precipitation)*(1-.68*fog);
+}
+
 export const climate = {
   solar: null, snow: 0, autumn: 0, spring: 0, wet: 0, bare: false,
-  rain: 0, flakes: 0, fog: 0, cloud: 0,
+  rain: 0, flakes: 0, fog: 0, cloud: 0, wind: 0,
 };
 
 // Both settings tabs edit the same pair. A season pick must also dismiss
@@ -87,6 +97,7 @@ export function sampleClimate(ms, area, settings = {}, story = false) {
   return {
     solar: seasonal && !story ? solar(date, area.origin, summerTime) : null,
     snow, autumn, spring, bare: cold > .45, wet, rain, flakes, fog,
+    wind: windStrength(ms,p,fog),
     cloud: Math.max(fog * .75, p * .88, auto ? front(t) * .52 : 0),
   };
 }

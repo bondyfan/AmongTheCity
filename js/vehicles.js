@@ -35,7 +35,7 @@ import { golf4, volkswagenBadge } from './golf4.js';
 // kind+paint. Legacy kind names (sedan/hatch/kombi/suv) still resolve through
 // ALIAS, and the machinery underneath is untouched: the
 // a = accel·(1 − v/vmax)^1.3 power curve, the tyre model, two-circle car-car
-// collision, and the offroad shake.
+// collision, and the suspension.
 //
 // Convention (ARCHITECTURE.md): heading 0 faces −z (north); a mesh authored
 // facing −z with mesh.rotation.y = heading moves along
@@ -68,6 +68,7 @@ import { setCabinLookup } from './carglass.js';
 import { hookScene, setCarInstancing, carInstancingOn, carInstanceStats } from './carinstances.js';
 import { attachTrailer, updateTrailer, updateBlink } from './semitrailer.js';   // round 8: the articulated lorry, indicators
 import { tyreContact } from './wheelshade.js';
+import { carTerrain, ridePlane } from './car-terrain.js';
 import { pitchOf } from './roadpose.js';
 import { sameLevel, inBand } from './levelsep.js';
 import { discOffsets, hullPushOut, hullReach } from './carhull.js';
@@ -1312,7 +1313,7 @@ export class Vehicles {
     const car = { mesh: group, wheels, x, z, heading, speed: 0, steer: 0,
       kind, color, look, len: K.len, wid: K.wid, ai: null,
       y: y0, _lat: 0, _pv: 0, _acc: 0, _roll: 0, _pitch: 0, _rammedT: 0,
-      offroad: 0, _bumpT: 0 };
+      offroad: 0 };
     if (K.trailer) attachTrailer(car);   // (a semi: 16.5 m with its trailer, js/semitrailer.js)
     group.position.set(x, y0, z);
     group.rotation.y = heading;
@@ -1472,19 +1473,6 @@ export class Vehicles {
         car._pitch += (clamp(car._acc * 0.008, -0.05, 0.05) - car._pitch) * k;
         if (car._heave) car._heave *= 1 - k;
       }
-      // OFFROAD shake: the body judders and rocks with speed over rough
-      // ground. Three incommensurate sines beat against each other so the
-      // bounce never settles into a metronome; amplitude follows both how far
-      // off the tarmac the car is (eased in driveStep) and how fast it goes.
-      let bumpY = 0, bumpP = 0, bumpR = 0;
-      if ((car.offroad ?? 0) > 0.05) {
-        car._bumpT += Math.abs(car.speed) * dt;
-        const t = car._bumpT, a = car.offroad * Math.min(1, Math.abs(car.speed) / 7);
-        bumpY = (Math.sin(t * 3.1) * 0.5 + Math.sin(t * 7.7) * 0.35 + Math.sin(t * 13.9) * 0.15) * 0.05 * a;
-        bumpP = Math.sin(t * 5.3) * 0.028 * a;
-        bumpR = Math.sin(t * 4.1 + 1.7) * 0.024 * a;
-      }
-      m.position.y = car.y + bumpY;
       // ---- smoke ----
       // Three plumes off the shared dust pool (main wires vehicles.dust):
       //   · a totaled-ish car (damage > 0.75) pours dark engine smoke,
@@ -1606,7 +1594,7 @@ export class Vehicles {
       const dmgK = Math.min(1, car.damage ?? 0);
       // …and the springs compress under a landing, then push back out
       b.position.y = -0.055 * dmgK - 0.14 * (car._sag ?? 0) + (car._heave ?? 0);
-      b.rotation.z = car._roll + bumpR + (car._crushR ?? 0);  // +z roll lifts the right flank
+      b.rotation.z = car._roll + (car._crushR ?? 0);  // +z roll lifts the right flank
       b.rotation.x = car._pitch;         // +x pitch lifts the nose
       if (car.flats) updateFlats(car,b);
       if (car._tr) updateTrailer(car, dt);
@@ -1966,7 +1954,8 @@ const HEAVE_W = 14;       // rad/s up and down (≈2.2 Hz): a kerb is a quick jo
 const HEAVE_Z = 0.38;
 const HEAVE_SOAK = 0.85;  // share of a surface step the springs take (the tyre the rest)
 const HEAVE_MAX = 0.11;   // m either way before the bump stops
-function bodyStep(car, dt) {
+function bodyStep(car, dt, world) {
+  const ride = carTerrain(car, dt, world);
   const n = Math.max(1, Math.ceil(dt * 120));
   const h = dt / n;
   const tR = clamp(ROLL_K * (car._aLat ?? 0), -ROLL_MAX, ROLL_MAX);
@@ -1977,9 +1966,10 @@ function bodyStep(car, dt) {
   const w2 = BODY_W * BODY_W, c = 2 * BODY_Z * BODY_W;
   const hw2 = HEAVE_W * HEAVE_W, hc = 2 * HEAVE_Z * HEAVE_W;
   for (let i = 0; i < n; i++) {
-    rv += (w2 * (tR - r) - c * rv) * h; r += rv * h;
-    pv += (w2 * (tP - p) - c * pv) * h; p += pv * h;
-    yv += (-hw2 * y - hc * yv) * h; y += yv * h;
+    if (ride) ridePlane(ride, 1 - (i + 1) / n);
+    rv += (w2 * (tR + (ride?.roll ?? 0) - r) - c * rv) * h; r += rv * h;
+    pv += (w2 * (tP + (ride?.pitch ?? 0) - p) - c * pv) * h; p += pv * h;
+    yv += (hw2 * ((ride?.y ?? 0) - y) - hc * yv) * h; y += yv * h;
   }
   car._bRoll = clamp(r, -ROLL_MAX * 1.4, ROLL_MAX * 1.4); car._bRollV = rv;
   car._bPitch = clamp(p, -PITCH_MAX * 1.4, PITCH_MAX * 1.4); car._bPitchV = pv;
@@ -2038,7 +2028,7 @@ export function driveStep(car, ctl, dt, world, others) {
     fencePass(car,world,K);
     wallPass(car, world);
   }
-  bodyStep(car, dt);
+  bodyStep(car, dt, world);
   if ((car._chipCd ?? 0) > 0) car._chipCd -= dt;
 
   // ---- what the rest of the game is told about the slide ----
@@ -2093,10 +2083,8 @@ export function driveStep(car, ctl, dt, world, others) {
   // ---- what the tyres are touching ----
   // surfaceY puts the wheels ON the rendered deck (LAYER_Y.road above the
   // ground plane — riding heightAt() sank the tyres 20 cm into every bridge).
-  // Off the tarmac the car is OFFROAD: grass and dirt cap the speed around
-  // 40 km/h through heavy drag, and vehicles.update() reads car.offroad to
-  // shake the body. The transition eases over ~0.3 s so a kerb-hop doesn't
-  // snap the suspension.
+  // Grip and drag ease across the kerb over ~0.3 s. The springs read
+  // each tyre independently of this centre contact.
   if (world.surfaceY) {
     // Only the centre writes the car's track. Axle and camera probes
     // must not change its level or another car's choice at a crossing.
@@ -2116,7 +2104,7 @@ export function driveStep(car, ctl, dt, world, others) {
       // is 3.7 m/s². For the meadow to top out THERE, drag at 25 m/s must
       // equal 3.7: 0.3 + 625·q = 3.7 → q = 0.0054. (0.055 was the mud everyone
       // complained about; 0.0107 measured out at 60 km/h.) The ground still
-      // argues — through the body judder in update(), which grows with speed.
+      // argues through the four contact patches in bodyStep.
       const k = car.offroad;
       const v = Math.abs(car.speed);
       const drag = (0.3 + v * v * 0.0054) * k;

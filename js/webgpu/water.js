@@ -100,8 +100,29 @@ fn river(w:vec2f,p:vec2f,flow:vec3f,bank:vec3f,dx:vec2f,dy:vec2f,item:Item) -> R
   // Flecks collect on broken crests, at obstacles and below mapped weirs.
   // A quiet shoreline should not acquire a continuous white rim.
   let froth=.64*waves.b+.36*small.b;
-  let contact=wake(p,item.glow,t,froth)+wake(p,item.uv,t,froth);
+  var contact=wake(p,item.glow,t,froth)+wake(p,item.uv,t,froth);
+  let strength=item.color.a;
+  if (strength>0. && !brook) {
+    let d=p-item.more.xy;
+    let age=item.more.z;
+    let radius=(.4+2.7*age)*strength;
+    if (dot(d,d)<(radius+1.6)*(radius+1.6)) {
+      let r=length(d);
+      let edge=r-radius;
+      let smallHit=1.-smoothstep(.3,.65,strength);
+      let ring=exp(-abs(edge)*(2.5+smallHit*3.))*(1.-smoothstep(.1,2.4,age));
+      let wave=cos(edge*(14.+smallHit*12.))*.28*ring;
+      let bubbles=ring*smoothstep(.26,.64,froth)*(1.-smallHit*.78);
+      contact+=vec3f(d*(wave/max(.01,r)),bubbles);
+    }
+  }
   var tilt=contact.xy-slope;
+  // Fine capillary ripples break the outlines in a pond reflection.
+  // The gradients in 'small' already fade unresolved waves at distance.
+  if (item.surface.z<0. && !legacy && !brook && bank.x<=0. && length(speed)<.025) {
+    let shelter=1.-.55*shore;
+    tilt-=ripple*(.078+.125*gust)*shelter;
+  }
   if (rain>0. && pixel<.043) { tilt+=rain*ring(w,t,pixel)*.095; }
   let edge=1.-smoothstep(.02,.13+.37*waves.b,distance);
   let flecks=smoothstep(.57,.82,froth)*(.24*edge*moving+.46*eddy);

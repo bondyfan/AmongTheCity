@@ -51,7 +51,8 @@ export function trackFinish(r, half) {
   if ((single && hard) || (r.s && !loose.has(r.s) && !hard)) return null;
   const kind = single ? 0 : hard ? 4 : r.s === 'gravel' ? 3 : r.s === 'grass' ? 1 : 2;
   const gauge = single ? 0 : Math.min(.77, half*.61);
-  return { kind, half, gauge, shoulder: !r.d, v: -(.02 + kind*.04 + half*.005) };
+  const toe = r.d ? half : half + (single ? .32 : .61);
+  return { kind, half, gauge, toe, shoulder: !r.d, v: -(.02 + kind*.04 + half*.005) };
 }
 
 export function trackedLayer(v) {
@@ -66,6 +67,19 @@ export function trackRelief(half, gauge, kind, distance) {
   return -Math.max(0,weight)*(kind === 4 ? .005 : kind === 3 ? .017 : .028);
 }
 
+// Terminate just below the hillside, also on the uphill side where the
+// corridor cuts the ground 5 cm below the deck. Without a fitted grade
+// the whole section is relative to the terrain draped onto it later.
+export function trackToeY(y, soil, x, z) {
+  return soil ? Math.min(y-.062,soil.heightAt(x,z)-.012) : y-.172;
+}
+
+// A narrow walking trail should not inherit the full height of an
+// adjacent embankment across less than a metre of tread.
+export function pathCrownY(y, soil, x, z) {
+  return soil ? Math.min(y,soil.heightAt(x,z)+.108) : y;
+}
+
 // Last six corners written by TriSink.quad, in a,b,c,a,c,d order.
 function across(ln, u, v, code) {
   const i=ln.length-12;
@@ -77,32 +91,57 @@ function across(ln, u, v, code) {
 // The existing ribbon frame owns grade, trims, and miter directions. Blend
 // shoulders down into the actual hillside, including the downhill side.
 export function trackSection(sink, profile, fr, i, ys, terrain, red, green, blue) {
-  const {half, gauge, kind, v} = profile;
+  const {half, gauge, kind, toe, v} = profile;
   const {q,per} = fr;
   const [ax,az]=q[i], [bx,bz]=q[i+1];
   const [px,pz]=per[i], [qx,qz]=per[i+1];
-  const toe=half+(kind===0 ? .32 : .61);
+  const ya = gauge ? ys[i] : pathCrownY(ys[i],terrain,ax,az);
+  const yb = gauge ? ys[i+1] : pathCrownY(ys[i+1],terrain,bx,bz);
   function height(x,z,y,d) {
-    if (Math.abs(d)>half)
-      return terrain ? Math.min(y-.045,terrain.heightAt(x,z)-.06) : y-.22;
+    if (Math.abs(d)>half) return trackToeY(y,terrain,x,z);
     return y+trackRelief(half,gauge,kind,Math.abs(d));
   }
   let x0,z0,y0,x1,z1,y1,u;
   function row(d) {
     const x=ax+px*d, z=az+pz*d, X=bx+qx*d, Z=bz+qz*d;
-    const y=height(x,z,ys[i],d), Y=height(X,Z,ys[i+1],d);
+    const y=height(x,z,ya,d), Y=height(X,Z,yb,d);
     if (u!==undefined) {
       sink.quad(x0,y0,z0,x1,y1,z1,X,Y,Z,x,y,z,red,green,blue);
       across(sink.ln,u,d,v);
     }
     x0=x; y0=y; z0=z; x1=X; y1=Y; z1=Z; u=d;
   }
-  // Roads with traffic already own a continuous embankment in batter.js.
-  if (profile.shoulder) row(-toe);
-  row(-half);
-  if (gauge) { row(-gauge); row(0); row(gauge); }
-  row(half);
-  if (profile.shoulder) row(toe);
+  // The mapped edge is a material transition. A vertex at full height
+  // there made a raised rail outside each rut. Continue straight into
+  // the field instead. A single walking trail has only the centre row.
+  row(-toe);
+  if (gauge) row(-gauge);
+  row(0);
+  if (gauge) row(gauge);
+  row(toe);
+}
+
+// Continue both slope segments around the exposed end. The first and last
+// radii share the ribbon's vertices, even on a cross-slope. Emit the final
+// heights before TriSink calculates normals.
+export function trackEnd(sink, profile, fr, i, y, terrain, red, green, blue) {
+  const [x,z]=fr.q[i], [px,pz]=fr.per[i], sign=i ? -1 : 1;
+  const {half,gauge,kind,toe}=profile;
+  if (!gauge) y=pathCrownY(y,terrain,x,z);
+  const h=y+trackRelief(half,gauge,kind,gauge);
+  let a,b;
+  for (let k=0;k<=6;k++) {
+    const c=sign*Math.cos(k*Math.PI/6), s=sign*Math.sin(k*Math.PI/6);
+    const dx=px*c+pz*s, dz=pz*c-px*s;
+    const u=x+dx*toe, v=z+dz*toe;
+    const outer=[u,trackToeY(y,terrain,u,v),v];
+    const inner=gauge ? [x+dx*gauge,h,z+dz*gauge] : outer;
+    if (k) {
+      sink.tri(x,y,z,...a,...inner,red,green,blue);
+      if (gauge) sink.quad(...a,...b,...outer,...inner,red,green,blue);
+    }
+    a=inner; b=outer;
+  }
 }
 
 export function trackCap(sink, start, profile, fr, i) {
@@ -112,7 +151,7 @@ export function trackCap(sink, start, profile, fr, i) {
     const across=dx*px+dz*pz, k=j/3*2;
     sink.ln[k]=across;
     sink.ln[k+1]=profile.v;
-    sink.pos[j+1]+=trackRelief(profile.half,profile.gauge,profile.kind,Math.abs(across));
+    if (!profile.shoulder) sink.pos[j+1]+=trackRelief(profile.half,profile.gauge,profile.kind,Math.abs(across));
   }
 }
 

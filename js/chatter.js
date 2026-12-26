@@ -208,6 +208,7 @@ export class Chatter {
     this._seq = 0;               // makes an utterance key unique
     this._ambCd = 2.0;           // grace period after boot before anyone speaks
     this._reactCd = 0;
+    this._fightCd = 0;
     this._pairT = 0;             // the 4 Hz pair scan, piggybacked on nothing
     this._lineAt = new Map();    // line id → worldT it was last heard
     this._t = worldT();          // cached clock, refreshed once per update()
@@ -275,6 +276,7 @@ export class Chatter {
 
     if (this.enabled) {
       this._reactCd -= dt;
+      this._fightCd -= dt;
       if (this._driverReply) this._replyOnEscape();
       this._ambient(dt, ctx);
       this._pairs(dt);
@@ -550,7 +552,7 @@ export class Chatter {
    *  YET — the scream is audio.js's job — but the street saw it, and if they
    *  survive they will have something to say about it in a few seconds. */
   pedHit(victim, impact) {
-    if (impact < 3) return;
+    if (impact < 3 || victim.by === 'fist') return;
     this._witness(victim.x, victim.z, 22, 'hit', impact > 6 ? 2 : 1);
     // pedestrians.js puts a survivor through rag → down (2–4 s on the tarmac)
     // → walk, and getting up is the moment the line belongs to: "Bolí mě
@@ -586,6 +588,12 @@ export class Chatter {
    *  a rocket. Wired to peds.panic() in main.js, so every existing and future
    *  source of panic feeds this without knowing the module exists. */
   bang(x, z, r = 25) { this._witness(x, z, Math.max(r, 18), 'bang', 2); }
+
+  // Keep the witness and ambient lines out of a close exchange.
+  reserveFight(seconds) {
+    this._reactCd = Math.max(this._reactCd, seconds);
+    this._fightCd = Math.max(this._fightCd, seconds);
+  }
 
   // Pick the one or two nearest people who can see it and let them speak. Not
   // everyone: a chorus of twelve is a football crowd, and the point of a
@@ -803,7 +811,7 @@ export class Chatter {
     this._live.push(u);
     // whoever says it moves their mouth for as long as the line stands
     ped?.talk?.(FADE_IN + hold);
-    if (this.voiceOn) {
+    if (this.voiceOn && this._fightCd <= 0) {
       speakAt('v/' + clipId(audioId, v.cast), x, z,
         { vol: this.volume, rate: v.pitch });
     }

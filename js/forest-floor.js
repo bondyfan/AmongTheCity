@@ -4,7 +4,12 @@ import { rnd } from './treeshapes.js';
 import { inBand } from './levelsep.js';
 import { climate } from './climate.js';
 import { brushMaterial, brushModel, eachBrush } from './forest-brush.js';
+import { batch, instance, upload } from './forest-batches.js';
+import { forestRange } from './forest-detail.js';
+import { ForestUnderwood } from './forest-underwood.js';
 import { WoodlandMap } from './forest-litter.js';
+import { SnowFields } from './snow-fields.js';
+import { SnowStubble } from './snow-stubble.js';
 import { forestSites, woodMask } from './forest-sites.js';
 import { rockMaterial, rockModel, fernMaterial, fernModel, shadowMaterial } from './forest-models.js';
 
@@ -24,49 +29,6 @@ function matrixOf(m,o,s=1,y=o.y,h=o.h) {
     0,0,0,1);
 }
 
-function batch(scene,geometry,material,name,shadow=false) {
-  const mesh=new T.InstancedMesh(geometry,material,64);
-  mesh.name='forest-'+name;
-  mesh.castShadow=shadow;
-  mesh.receiveShadow=true;
-  mesh.count=0;
-  mesh.visible=false;
-  scene.add(mesh);
-  return mesh;
-}
-
-function instance(mesh,m,tint) {
-  const i=mesh.count;
-  if (i===mesh.instanceMatrix.count) {
-    // Replace GPU buffers only when the high-water mark grows. No hard
-    // cap that could drop a boulder but keep its collider in a dense wood.
-    mesh.dispose();
-    const transform=new T.InstancedBufferAttribute(new Float32Array(i*32),16);
-    transform.array.set(mesh.instanceMatrix.array);
-    mesh.instanceMatrix=transform;
-    if (mesh.instanceColor) {
-      const col=new T.InstancedBufferAttribute(new Float32Array(i*6),3);
-      col.array.set(mesh.instanceColor.array);
-      mesh.instanceColor=col;
-    }
-  }
-  mesh.setMatrixAt(i,m);
-  if (tint) mesh.setColorAt(i,tint);
-  mesh.count++;
-}
-
-function upload(mesh) {
-  mesh.visible=mesh.count>0;
-  if (!mesh.visible) return;
-  for (const data of [mesh.instanceMatrix,mesh.instanceColor]) {
-    if (!data) continue;
-    data.clearUpdateRanges();
-    data.addUpdateRange(0,mesh.count*data.itemSize);
-    data.needsUpdate=true;
-  }
-  mesh.computeBoundingSphere();
-}
-
 // Read only loaded cells and use the same set of rocks for the scene,
 // vehicles, walking, and fire. A new group replaces the previous plan
 // whenever a streamed tile brings in more accurate heights or roads.
@@ -76,6 +38,8 @@ export class ForestFloor {
     this.world=world;
     this.cells=new Map();
     this.woodland=new WoodlandMap();
+    this.snowFields=new SnowFields();
+    this.stubble=new SnowStubble();
     this.rocks=[];
     this.batches=[];
     this.x=this.z=Infinity;
@@ -89,10 +53,17 @@ export class ForestFloor {
     this.batches.push(this.ferns,this.shade);
   }
 
-  update({x,z}) {
+  update({x,z},settings) {
     const {built,city,terrain}=this.world;
     if (!Number.isFinite(x+z)) return;
+    this.snowFields.update(city,x,z,climate.snow,settings);
+    this.stubble.update(this.scene,this.world,x,z,climate.snow,settings);
     let changed=(this.x-x)**2+(this.z-z)**2>STEP**2 || this.bare!==climate.bare;
+    const range=forestRange(settings);
+    const growth=settings?.trees!==false && settings?.grass!==false;
+    if(range!==this.ultraRange || growth!==this.growth)changed=true;
+    this.growth=growth;
+    this.ultraRange=range;
     this.bare=climate.bare;
     const ring=REACH+STEP;
     const x0=Math.floor((x-ring)/CHUNK), x1=Math.floor((x+ring)/CHUNK);
@@ -129,6 +100,13 @@ export class ForestFloor {
       if (next.sites.length||next.wood) changed=true;
     }
     this.woodland.update(this.cells,x,z);
+    if(range && this.woodland.tiles.some(Boolean)) {
+      this.underwood??=new ForestUnderwood(this.scene,this.world);
+      this.underwood.update(this.cells,x,z,range,this.bare,this.woodland.map.version);
+    } else if(this.underwood) {
+      this.underwood.dispose();
+      this.underwood=null;
+    }
     if (!changed) return;
     this.x=x; this.z=z;
     this.rocks.length=0;
@@ -150,16 +128,17 @@ export class ForestFloor {
           this.rocks.push(rock);
         }
       }
-      if (d<44**2) for (const f of site.ferns) {
+      if (!range && growth && d<44**2) for (const f of site.ferns) {
         matrix.makeRotationY(f.yaw).scale(a.setScalar(f.scale)).setPosition(f.x,f.y,f.z);
         instance(this.ferns,matrix,colour.setScalar(f.shade));
         matrix.makeScale(.72*f.scale,1,.72*f.scale).setPosition(f.x,f.y+.023,f.z);
         instance(this.shade,matrix);
       }
     }
+    if(this.batches.length)this.batches[0].material.userData.woodland=range?35:0;
     for (const batch of this.batches) upload(batch);
     if(this.brush)this.brush.count=0;
-    if(!this.bare) eachBrush(this.cells,terrain,x,z,(site,tint)=>{
+    if(!range && growth && !this.bare) eachBrush(this.cells,terrain,x,z,(site,tint)=>{
       this.brush??=batch(this.scene,brushModel(),brushMaterial(),'brush');
       instance(this.brush,matrixOf(matrix,site),colour.setScalar(tint));
     });
@@ -242,6 +221,10 @@ export class ForestFloor {
     for (const material of materials) material.dispose();
     this.batches.length=this.rocks.length=0;
     this.cells.clear();
+    this.underwood?.dispose();
+    this.underwood=null;
     this.woodland.dispose();
+    this.snowFields.dispose();
+    this.stubble.dispose();
   }
 }

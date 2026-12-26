@@ -1555,10 +1555,13 @@ html, body { overscroll-behavior: none; touch-action: none; }
 /* Clothing shops use the city canvas, with the wardrobe beside the live mirror. */
 .atc-boutique {
   width:100%;height:100%;max-width:none;max-height:none;inset:0;
-  margin:0;padding:0;border:none;background:#231d1b;color:#fff;overflow:hidden;
+  margin:0;padding:0;border:none;background:transparent;color:#fff;overflow:hidden;
   font:500 15px/1.35 system-ui,sans-serif;
 }
-.atc-boutique canvas,.bt-veil,.bt-guide {position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+.atc-boutique::backdrop {background:transparent}
+body:has(.atc-boutique[open]) :is(#hud,#atc-gear) {visibility:hidden}
+.bt-veil,.bt-guide {position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+.bt-booths {position:absolute;bottom:calc(5% + 58px);left:50%;transform:translateX(-50%)}
 .bt-guide {background:linear-gradient(180deg,#100b0855,transparent 19%,transparent 80%,#150f0a66);pointer-events:none}
 .bt-guide button,.bt-card button {font:inherit;cursor:pointer;color:inherit;border:none}
 .bt-guide button {pointer-events:auto;background:#201b18ed;padding:13px 22px;border-radius:26px;box-shadow:0 6px 24px #29170739}
@@ -1567,6 +1570,9 @@ html, body { overscroll-behavior: none; touch-action: none; }
 .bt-help {left:4%;bottom:6%;text-shadow:0 1px 5px #000;font-weight:700}
 .bt-exit {top:4%;right:3%}
 .bt-guide .bt-action {bottom:5%;left:50%;transform:translateX(-50%);white-space:nowrap;font-weight:700;background:#fff9ed;color:#2c231c}
+@media (min-width:690px) {
+  .bt-guide :is(.bt-action,.bt-booths) {left:auto;right:3%;transform:none}
+}
 .bt-guide button:enabled:hover,.bt-card .fit-buy:enabled:hover {background:#ffe0a6;color:#231c1a}
 .bt-card {
   position:absolute;right:2.6%;top:50%;transform:translateY(-50%);background:#201c1aef;

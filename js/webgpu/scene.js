@@ -4,11 +4,15 @@ import { ProbeGrid } from './gi-grid.js';
 import { spruceBoughs } from './spruce.js';
 import { SeatImages } from './seats.js';
 import { Woodland } from './woodland.js';
+import { hasMeadowBed } from '../meadow-bed.js';
 import { cabinFinishes } from '../cabin-light.js';
 import * as T from 'three';
 import { carBodyData } from '../carbody-data.js';
 import { distantTree, treeInstance, packGrove, groveValid } from './trees.js';
 import { geometryBuffers, upload } from './geometry.js';
+import { collectTreePool } from './tree-views.js';
+import { birdInstance, collectBirds } from './birds.js';
+import { GARMENT } from './garments.js';
 
 // Instance and pose tables are written once per frame, shared by both passes.
 // The firstInstance argument selects the object's range in the table.
@@ -110,14 +114,15 @@ export class SceneDraws {
       // deliberately do not promise a current instance bounding sphere.
       const casts=this.refreshShadow && o.castShadow;
       let sphere;
-      if (!o.isSprite && (o.frustumCulled || casts)) {
+      const pool=o.userData.treePool;
+      if (!pool && !o.isSprite && (o.frustumCulled || casts)) {
         const source=o.boundingSphere!==undefined ? o : o.geometry;
         if (!source.boundingSphere) source.computeBoundingSphere();
         sphere=this.worldBounds.copy(source.boundingSphere).applyMatrix4(o.matrixWorld);
       }
       const inView = !o.frustumCulled || (o.isSprite ? this.cameraView.intersectsSprite(o) : this.cameraView.intersectsSphere(sphere));
-      const shadow = casts && (sphere ? this.shadowView.intersectsSphere(sphere) : this.shadowView.intersectsObject(o));
-      const indirect = this.grid.refresh && this.grid.intersects(o,sphere);
+      const shadow = casts && (pool || (sphere ? this.shadowView.intersectsSphere(sphere) : this.shadowView.intersectsObject(o)));
+      const indirect = this.grid.refresh && (pool || this.grid.intersects(o,sphere));
       const mirror=this.windows.active.length ? this.windows.intersects(o,sphere) : 0;
       if (!inView && !shadow && !indirect && !mirror) return;
       // Visibility hooks resolve a person's pose, clothing and LOD.
@@ -189,6 +194,12 @@ export class SceneDraws {
     const pos = o.matrixWorld.elements, eye = camera.position;
     const draw = { buffers, material:m, start, size:end-start, first, count, order:o.renderOrder, blocks:null, kind:-1,
       distance:(pos[12]-eye.x)**2 + (pos[13]-eye.y)**2 + (pos[14]-eye.z)**2 };
+    if (o.userData.treePool) {
+      const views=1+Number(shadow)+Number(indirect)+(mirror ? this.windows.active.length : 0);
+      this.instances=reserve(this.instances,(first+count*views)*STRIDE);
+      this.staging=reserve(this.staging,count*STRIDE);
+      return collectTreePool(this,draw,o,g,eye,STRIDE,shadow,indirect,mirror);
+    }
     if (visible) (m.transparent ? this.blended : this.opaque).push(draw);
     if (shadow && m.depthWrite) this.casters.push(draw);
     if (indirect && m.depthWrite && !m.transparent && !m.isMeshBasicMaterial) this.reflectors.push(draw);
@@ -198,6 +209,10 @@ export class SceneDraws {
     if (o.isSkinnedMesh) o.skeleton.update();
     if (m.map?.matrixAutoUpdate) m.map.updateMatrix();
     const attr = g.attributes;
+    if (attr.iFlap) {
+      this.instances = reserve(this.instances, (first+count)*STRIDE);
+      return collectBirds(this,draw,o,eye,indirect);
+    }
     const tree = m.defines?.TREE_CROWN !== undefined ? 10 :
       m.defines?.TREE_NEAR !== undefined ? (attr.sprayUV ? 13 : 12) : 0;
     if (tree) {
@@ -402,6 +417,7 @@ export class SceneDraws {
     out[k+21] = m.emissive ? m.emissive.g*m.emissiveIntensity : 0;
     out[k+22] = m.emissive ? m.emissive.b*m.emissiveIntensity : 0;
     out[k+23] = m.emissiveMap ? 1 : 0;
+    if (m.userData.orthoDetail && hasMeadowBed(eye)) out[k+23]=-1;
     out[k+24] = m.roughness ?? .95;
     out[k+25] = m.metalness ?? 0;
     out[k+26] = m.alphaTest || 0;
@@ -418,13 +434,31 @@ export class SceneDraws {
     out[k+36] = uv?.[3] ?? 0; out[k+37] = uv?.[1] ?? 0;
     out[k+38] = m.map?.flipY ? 1 : 0;
     out[k+39] = o.receiveShadow ? 1 : 0;
-    if (a.laid && o.userData.rutClock) {
+    if (skin && m.userData.garment) {
+      // Dressed bodies have no emission map. A negative slot points to
+      // their cut and dye data immediately after the skeleton.
+      out[k+27] = GARMENT;
+      out[k+23] = -this.boneCount / 16;
+      const rows = m.userData.garment;
+      this.bones = reserve(this.bones, this.boneCount + rows.length);
+      this.bones.set(rows, this.boneCount);
+      this.boneCount += rows.length;
+    } else if (a.iFlap) {
+      birdInstance(out,k,a,i);
+    } else if (a.laid && o.userData.rutClock) {
       out[k+27]=25;
       out[k+36]=o.userData.rutClock.value;
     } else if (o.name==='skidmarks') {
       out[k+27]=24;
     } else if (m.name === 'Inland water') {
-      const {uWind,uTime,uContact,uPassing}=m.uniforms;
+      // Opaque water does not use the alpha cutoff.
+      if (m.userData.wetlandMap) out[k+26]=-1;
+      const {uWind,uTime,uContact,uPassing,uImpact}=m.uniforms;
+      // Water has its own UVs and writes its reflection mask in place
+      // of alpha. Reuse those slots for a camera-relative surface impact.
+      const hit=uImpact.value;
+      out[k+19]=hit.w;
+      out[k+36]=hit.x-eye.x; out[k+37]=hit.y-eye.z; out[k+38]=hit.z;
       out[k+24]=uWind.value;
       out[k+25]=uTime.value;
       uContact.value.toArray(out,k+20);
@@ -503,6 +537,8 @@ export class SceneDraws {
       out[k+20] = lit.getX(i); out[k+21] = lit.getY(i); out[k+22] = lit.getZ(i);
     } else if (a.up01) {
       out[k+27] = 9;
+      if (m.userData.wetlandMap) out[k+20]=-1;
+      out[k+23] = m.userData.meadow ?? 0;
       out.set(m.userData.grassFade ?? [16,29],k+24);
     } else if (cabinFinishes.has(m)) {
       const finish = cabinFinishes.get(m);

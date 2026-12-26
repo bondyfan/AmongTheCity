@@ -37,7 +37,8 @@ export function packVertices(a) {
       floats[k+6] = uv.getX(i);
       floats[k+7] = uv.getY(i);
     }
-    const aux = a.sprayUV ?? a.uv1 ?? a.pbr;
+    const aux = a.sprayUV ?? a.uv1 ?? a.pbr ?? a.aWing;
+    if (a.aWing) floats[k+3] = a.aWing.getZ(i);
     if (aux) {
       floats[k+8] = aux.getX(i);
       floats[k+9] = aux.getY(i);
@@ -69,6 +70,7 @@ export function packVertices(a) {
       if (a.sprayUV && c) bytes[b+44]=Math.max(0,c.getX(i)-1)*510;
     }
     if (j && w) {
+      if (a.feature) floats[k+3] = a.feature.getX(i);
       bytes[b+40] = j.getX(i);
       bytes[b+41] = j.getY(i);
       bytes[b+42] = j.getZ(i);
@@ -82,7 +84,7 @@ export function packVertices(a) {
   return floats;
 }
 
-const fields = ['position','normal','color','uv','surf','skinIndex','skinWeight','cfx','cpbr','duv','up01','laid','sprayUV','uv1','pbr','aGeoN'];
+const fields = ['position','normal','color','uv','surf','skinIndex','skinWeight','cfx','cpbr','duv','up01','laid','sprayUV','uv1','pbr','aGeoN','aWing','feature'];
 const version = a => (a?.data ?? a)?.version;
 
 export function geometryBuffers(device, entry, geometry) {

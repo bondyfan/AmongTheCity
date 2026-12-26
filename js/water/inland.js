@@ -6,7 +6,7 @@ import { sharedGLSL, waterUniforms } from './surface.js';
 export function makeWaterMaterial() {
   return new THREE.ShaderMaterial({
     name: 'Inland water', fog: true, side: THREE.DoubleSide, vertexColors: true,
-    uniforms: waterUniforms(), defines:{INLAND:1},
+    uniforms: waterUniforms({uWetland:{value:null},uHasWetland:{value:0}}), defines:{INLAND:1},
     vertexShader: /* glsl */`
       uniform float uTime,uWind;
       ${localGLSL}
@@ -57,6 +57,8 @@ export function makeWaterMaterial() {
     fragmentShader: /* glsl */`
       ${sharedGLSL}
       varying vec3 vFlow, vBank;
+      uniform sampler2D uWetland;
+      uniform float uHasWetland;
       ${brookGLSL}
 
       vec2 wavelet(vec2 p, vec2 k, float phase, float px) {
@@ -150,6 +152,17 @@ export function makeWaterMaterial() {
         // A ray starting inside the first stride can only see the sky.
         // Let the submerged stones show through instead of a bright seam.
         spec *= 1.-.91*quay*(1.-smoothstep(.28,1.6,bank));
+        float rangeToEye=distance(cameraPosition.xz,vWorld.xz);
+        if (uHasWetland>0. && rangeToEye<48. && vBank.z==0. && length(vFlow.xy)<.025) {
+          vec2 cover=texture2D(uWetland,vWorld.xz/120.).rg;
+          float stain=cover.r*(1.-smoothstep(34.,48.,rangeToEye));
+          float grit=.66*sand+.34*grain((bed+n.xz*2.1)*3.25);
+          vec3 sediment=mix(vec3(.102,.071,.029),vec3(.035,.058,.022),smoothstep(.35,4.,bank+grit-.5));
+          colour=mix(colour,sediment*(.52+.88*grit)*(1.-.51*cover.g)*(.038+.962*day),stain);
+          float ripple=clamp(-dot(n.xz,eye.xz)*2.1,-.052,.085);
+          spec*=1.-stain*(.52-.36*spec+.19*cover.g);
+          spec=clamp(spec+ripple*stain,.012,.92);
+        }
         colour = mix(colour,mirror,spec);
         colour += sparkle(n,eye,pixel)*(1.-shade*.94);
         colour *= 1.-.52*quay*(1.-smoothstep(.12,1.95,bank));

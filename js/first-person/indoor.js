@@ -3,6 +3,7 @@ import { doorContact, shopping } from './contact.js';
 import { makeGun, animateGun } from '../handguns.js';
 import { linkArm, pose } from './arms.js';
 import { makeViewPistol } from './pistol.js';
+import { guardPose, swingTime } from '../fightmoves.js';
 
 const { smoothstep, clamp, lerp } = THREE.MathUtils;
 const ray = new THREE.Vector3(),
@@ -22,8 +23,8 @@ function clearance(interiors, camera, point, pad) {
 export function extension(combat, side) {
   const move = combat._move;
   if (!combat.move || move.key === 'kick' || (move.hand === 'L' ? -1 : 1) !== side) return 0;
-  const t = (combat.now - combat._t0) * move.speed;
-  return smoothstep(t, 0.032, move.open + 0.025) * (1 - smoothstep(t, move.open + 0.058, move.chain));
+  const t = swingTime(combat) * move.speed;
+  return smoothstep(t, 0.032, move.open) * (1 - smoothstep(t, move.open + 0.058, move.chain));
 }
 
 function bare(arm, state, combat, interiors, camera) {
@@ -45,8 +46,10 @@ function bare(arm, state, combat, interiors, camera) {
   const run = state.run * (1 - brace);
   const drive = run * (0.5 + 0.5 * swing);
   const x = lerp(0.204, 0.143, brace) - block * 0.055;
-  const y = lerp(-0.233, -0.133 + lead, brace) + block * 0.085;
-  const z = lerp(-0.393, -0.319 - lead, brace) + block * 0.034;
+  const hurt = combat.now - combat._hurtAt;
+  const flinch = hurt >= 0 && hurt < .28 ? Math.sin(Math.PI * hurt / .28) : 0;
+  const y = lerp(-0.233, -0.133 + lead, brace) + block * 0.085 - flinch * .051;
+  const z = lerp(-0.393, -0.319 - lead, brace) + block * (0.034 + .46 * guardPose(combat.now - combat._blockedAt));
   const reach = hit * (hook ? 0.257 : 0.355) + knock * 0.16 + rap * 0.11;
   hand.position.set(
     side * (x - drive * 0.064 + 0.013 * swing + 0.105 * arc - hit * (hook ? 0.184 : 0.13)) + state.sway * (1 - hit),

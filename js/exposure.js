@@ -164,7 +164,8 @@ function meter(world, camera, eye, sun) {
   }
   if (stationPassages?.inside(x, z, y)) {
     const s = stationPassages.nearby(x, z);
-    if (y >= s.bottom + DEPTH - .22) return glazed;
+    // A street-level glazed foyer can exist without a modelled underpass.
+    if (!s || y >= s.bottom + DEPTH - .22) return glazed;
     volume(x, z, 180, 180, 1, 0, s.bottom, s.bottom + DEPTH - .3);
     return enclosed(eye, 1.8 + sun);
   }

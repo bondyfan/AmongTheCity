@@ -36,10 +36,13 @@ export function meshBlocks(o,g,draw,kind) {
 // these bounds only when the parent table itself is repacked.
 export function instanceBlocks(g,draw,table,origin,stride) {
   const count=draw.count;
-  if(count<24 || count*draw.size<4608 || !rigid(table[27])) return;
+  const bed=table[27]>=30 && table[27]<=35;
+  if(count<24 || count*draw.size<4608 || (!bed && !rigid(table[27]))) return;
   const box=local.setFromBufferAttribute(g.attributes.position);
   if(box.isEmpty()) return;
-  const step=Math.max(1,Math.min(32,Math.ceil(chunk/draw.size)));
+  // Underwood is stored in spatial order. Keep short runs together even
+  // for large rosettes. Sway fits the 10 cm padding and fade only shrinks.
+  const step=bed ? 6 : Math.max(1,Math.min(32,Math.ceil(chunk/draw.size)));
   const boxes=[];
   for(let i=0;i<count;i+=step) {
     const b=new Box3();

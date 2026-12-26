@@ -149,6 +149,7 @@ export class WalkingGroups {
           sys._kStreet +
           Math.max(0, sys._kVenue - sys._kStreet) * (route.busy ? Math.max(0.78, route.trade) : route.trade);
         const share = day * knob;
+        const trail = sys.forest.uses(route.path, 0, route.span);
         for (const g of (route.groups ??= parties(route))) {
           const a = groupArc(g.members[0], wt, pose);
           groupPose(g.members[0], a.arc, a.sign, pose);
@@ -158,7 +159,8 @@ export class WalkingGroups {
           const shared = peers && g.members.some((f) => peers.get(f.key)?.gen === g.gen);
           // A party that cannot enter in front of the player must not consume
           // the space needed by the next block just beyond the visible area.
-          if (!jumped && !shared && !this.active.has(g) && !sys._hidden(pose.x, pose.z, fx, fz)) continue;
+          if (!jumped && !shared && !this.active.has(g) && !sys._hidden(pose.x, pose.z, fx, fz)
+              && !sys.forest.leaving.has(g.members[0].key)) continue;
           // Keep small, stable subsets of the outlying streets too, even
           // when several busy squares are in range of the same observer.
           const place = route.square && route.span > 45 ? 0.46 : route.busy ? 0.78 : 1;
@@ -166,7 +168,10 @@ export class WalkingGroups {
           // Prioritise the nearby people the other player can interact with
           // even on clients that cannot draw the full distant crowd.
           if (shared) g.score *= 0.01;
-          if (g.threshold < share) candidates.push(g);
+          if (g.threshold < share) {
+            g.skipTrail = trail && g.threshold >= share * sys.forest.share;
+            candidates.push(g);
+          }
         }
       }
     candidates.sort((a, b) => a.score - b.score || a.members[0].seed - b.members[0].seed);
@@ -174,6 +179,8 @@ export class WalkingGroups {
     for (const g of candidates) {
       if (room < g.members.length) continue;
       room -= g.members.length;
+      // Leave the original party's places empty, even at the device cap.
+      if (g.skipTrail) continue;
       g.wanted = this.tick;
     }
 
@@ -201,6 +208,10 @@ export class WalkingGroups {
             (!q || (b.x - q.x) ** 2 + (b.z - q.z) ** 2 >= (q.r + 1.6) ** 2) &&
             !sys._hidden(b.x, b.z, fx, fz)
           ) {
+            if (g.skipTrail) {
+              sys.forest.leave(sys, s);
+              continue;
+            }
             keep = true;
             live++;
             continue;
@@ -223,6 +234,8 @@ export class WalkingGroups {
         if (s && s.flow !== f) continue;
         if (!s) {
           s = schedule(f, g.gen);
+          if (sys.forest.leaving.size) sys.forest.resume(s);
+          if (s.body) live++;
           sys._pool.set(f.key, s);
           this.active.add(g);
         }

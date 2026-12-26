@@ -169,6 +169,17 @@ export class TreeSolids {
     this._scan(x, z, reach + CROWN_REACH, undefined, null, visit);
   }
 
+  // A streamed chunk owns its crowns even where they lean over a boundary.
+  // The renderer can cache a whole chunk until register replaces its record.
+  visitCrowns(key, visit) {
+    const grid = this._grid(key);
+    if (!grid) return;
+    const d = grid.data;
+    for (let i = 0; i < grid.n * STRIDE; i += STRIDE) {
+      visit(d[i+5], d[i+6], d[i+7], d[i+4] + d[i+8]);
+    }
+  }
+
   _scan(x, z, reach, y, out, visit) {
     let m = 0;
     const C = this.chunk, R = reach + TRUNK_MAX;
