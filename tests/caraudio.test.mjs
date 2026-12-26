@@ -9,6 +9,8 @@
 
 import test from 'node:test';
 import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
+import { MPEGDecoder } from 'mpg123-decoder';
 import { EngineVoice } from '../public/worklets/enginedsp.js';
 import { RoadLayer, Impacts } from '../public/worklets/roaddsp.js';
 import * as MIX from '../public/worklets/carmixer.js';
@@ -190,6 +192,34 @@ test('each kind is described to the mixer once, however many cars of it go by', 
   }
   assert.equal(posts.filter((p) => p.t === 'spec').length, 1);
   assert.ok(posts.filter((p) => p.t === 'voice').length >= 2);
+});
+
+test('the first slip sounds like tyre scrub without the metallic brake chime', async () => {
+  // Straight stops can trigger this short cut of skid_asph (1.575 to 1.861 s).
+  // Compare high-pass energy to total energy so turning down the former
+  // 3 and 5.9 kHz clang alone cannot pass.
+  const decoder = new MPEGDecoder();
+  await decoder.ready;
+  try {
+    const file = new URL('../public/assets/sounds/skid_chirp.mp3', import.meta.url);
+    const { channelData, sampleRate, errors } = decoder.decode(readFileSync(file));
+    assert.deepStrictEqual(errors, []);
+    assert.ok(channelData.length > 0);
+    const a = 1 - Math.exp(-2 * Math.PI * 2400 / sampleRate);
+    for (const x of channelData) {
+      let low = 0, high = 0, total = 0;
+      for (const v of x) {
+        low += a * (v - low);
+        high += (v - low) ** 2;
+        total += v * v;
+      }
+      assert.ok(high < 0.30 * total, 'the high-pitched ring is back');
+      const level = Math.sqrt(total / x.length);
+      assert.ok(level > 0.02 && level < 0.09, 'tyre onset should be audible under the engine');
+    }
+  } finally {
+    decoder.free();
+  }
 });
 
 test('setts knock, tarmac does not, and a parked car is silent', () => {
