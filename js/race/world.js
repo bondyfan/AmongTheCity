@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { makeCarMesh } from '../vehicles.js';
 import { FINISH, distance } from '../../server-city/races/course.js';
-import { poseAt } from './timing.js';
+import { playbackRows, poseAt } from './timing.js';
 
 function gate() {
   const group=new THREE.Group();
@@ -48,7 +48,11 @@ function follow(ghost,run,car,ms) {
   const {group,paint,glass}=ghost;
   group.visible=false;
   if (!run || ms>=run.ms) return;
-  const p=poseAt(run.trace,ms);
+  if (ghost.source!==run.trace) {
+    ghost.source=run.trace;
+    ghost.rows=playbackRows(run.trace);
+  }
+  const p=poseAt(ghost.rows,ms);
   const gap=Math.hypot(car.x-p.x,car.z-p.z);
   if (gap<.65 || gap>420) return;
   // Fade through close overtakes so the two cars never obscure the driver.

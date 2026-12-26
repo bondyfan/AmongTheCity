@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { START, FINISH, formatTime, validTrace, validName } from '../server-city/races/course.js';
+import { START, FINISH, INTERVAL, formatTime, validTrace, validName } from '../server-city/races/course.js';
 import { setup, results, prune, RETENTION } from '../server-city/races/results.js';
-import { personalRecord, poseAt, sample, record } from '../js/race/timing.js';
+import { drivingClock, personalRecord, playbackRows, poseAt, sample, record } from '../js/race/timing.js';
 
 function ride(duration=120000) {
   const rows=[sample({...START,y:221},0)];
@@ -43,6 +43,72 @@ test('Dubina: timing, finish radius, final short sample and angle wrap',()=>{
   assert.equal(pose.x,5);
   assert.equal(pose.y,2.5);
   assert.equal(poseAt(rows,999999).x,end[1]/10);
+});
+
+test('Dubina: race time follows physics including fractional frames and a stationary car',()=>{
+  const car={...START,y:221};
+  for (const hz of [20,30,60,144]) {
+    const clock=drivingClock(), rows=[sample(car,0)];
+    let ms;
+    for (let frame=0;frame<3*hz;frame++) {
+      ms=clock.advance(1/hz);
+      record(rows,car,ms);
+    }
+    assert.equal(ms,3000);
+    assert.equal(clock.advance(.05),3050);
+    assert.equal(clock.advance(0),3050);
+    // At 144 Hz a frame doesn't fall exactly on every 200 ms boundary.
+    assert.ok(ms-rows.at(-1)[0]<INTERVAL);
+    for (let i=1;i<rows.length;i++) {
+      const gap=rows[i][0]-rows[i-1][0];
+      assert.ok(gap>=INTERVAL && gap<=INTERVAL+Math.ceil(1000/hz));
+      assert.deepEqual(rows[i].slice(1),rows[0].slice(1));
+    }
+    assert.equal(playbackRows(rows),rows);
+  }
+});
+
+test('Dubina: a loading hitch cannot freeze a new recording or change the leaderboard time',t=>{
+  const sql=board(t), rider=crypto.randomUUID();
+  const {ticket}=results(sql,'start',{rider},0);
+  const car={...START,y:221}, clock=drivingClock();
+  const trace=[sample(car,0)];
+  let wall=3000;
+  for (let n=0;n<8000;n++) {
+    const elapsed=n===90 ? .92 : 1/60;
+    wall+=elapsed*1000;
+    const ms=clock.advance(Math.min(elapsed,.05));
+    car.x=START.x+(FINISH.x-START.x)*ms/120000;
+    car.z=START.z+(FINISH.z-START.z)*ms/120000;
+    if (record(trace,car,ms)) break;
+  }
+  assert.ok(validTrace(trace));
+  assert.ok(trace.slice(1).every(([ms],i)=>ms-trace[i][0]<=250));
+  const score=results(sql,'finish',{rider,name:'Jana',ticket,trace},Math.round(wall));
+  assert.equal(score.best.ms,trace.at(-1)[0]);
+  assert.ok(wall-3000-score.best.ms>=869);
+  assert.equal(playbackRows(trace),trace);
+});
+
+test('Dubina: soften an old hitch only in playback, keep stops, path and finish intact',()=>{
+  const old=ride();
+  for (const row of old.slice(40)) row[0]+=900;
+  const saved=structuredClone(old);
+  const view=playbackRows(old);
+  assert.ok(validTrace(old));
+  assert.deepEqual(old,saved);
+  assert.notEqual(view,old);
+  assert.deepEqual(view.map(r=>r.slice(1)),old.map(r=>r.slice(1)));
+  assert.deepEqual(view[0],old[0]);
+  assert.deepEqual(view.at(-1),old.at(-1));
+  assert.ok(view.slice(1).every(([ms],i)=>ms>view[i][0]));
+  assert.ok(view[40][0]-view[39][0]<400);
+  const stopped=structuredClone(old);
+  stopped[40]=[old[40][0],...old[39].slice(1)];
+  assert.equal(playbackRows(stopped),stopped);
+  const brake=structuredClone(old);
+  brake[41]=[old[41][0],...old[40].slice(1)];
+  assert.equal(playbackRows(brake),brake);
 });
 test('Dubina: invalid names, jumps, stalled samples, wrong start or destination fail',()=>{
   assert.equal(validName('<script>'),false);

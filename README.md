@@ -41,6 +41,11 @@ Provoz má běžnou hustotu. Každý pokus začíná za jasného letního poledn
 jízdu, takže když jim zablokuješ cestu, můžou se zpozdit. Při restartu se
 obnoví i zaparkované vozy. Bez dat silnic nebo MHD se jede jen trénink.
 
+Od startu počítají stopky, oba duchové, záznam i provoz stejný čas jako
+fyzika auta. Při záseku načítání tak soupeř neujede. Skutečné zastavení
+auta se do času počítá. U starších záznamů se při přehrávání zmírní některé
+výpadky mezi úseky plynulé jízdy. Uložená trasa a výsledný čas zůstávají stejné.
+
 Zlatý duch automaticky kopíruje tvou nejlepší jízdu za posledních 30 dní
 v tomto prohlížeči. Přes **E** ho můžeš skrýt. Při restartu se nový rekord
 použije hned, i během ukládání. Tréninkový čas zůstává jen do odchodu ze závodu.

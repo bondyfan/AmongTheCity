@@ -2,7 +2,7 @@ import { el } from '../panel.js';
 import { FINISH, LIMIT, distance, formatTime, validTrace } from '../../server-city/races/course.js';
 import { begin, publish } from './client.js';
 import { button, racePanel, finishContent, errorText } from './panels.js';
-import { personalRecord, record, sample } from './timing.js';
+import { drivingClock, personalRecord, record, sample } from './timing.js';
 import { raceWorld } from './world.js';
 
 export function startRace({name,rival,personal}, {scene,world,game,worldMap,spawn,ranked,traffic}) {
@@ -18,7 +18,7 @@ export function startRace({name,rival,personal}, {scene,world,game,worldMap,spaw
   hud.append(readout,options);
   document.body.append(hud,countdown);
   const panel=racePanel('Na Dubinu!');
-  let stage, car, goAt, trace, ticket, generation=0, lastMs=0;
+  let stage, car, goAt, clock, trace, ticket, generation=0, lastMs=0;
   function updateGhostLabel() {
     const best=pb.best;
     own.hidden=!showPersonal || !best;
@@ -59,7 +59,7 @@ export function startRace({name,rival,personal}, {scene,world,game,worldMap,spaw
       return;
     }
     const turn=++generation;
-    stage='wait'; ticket=null; trace=[]; lastMs=0;
+    stage='wait'; ticket=null; trace=[]; lastMs=0; clock=drivingClock();
     countdown.textContent='PŘÍPRAVA';
     caption.textContent='Na Dubinu! · 4,4 km';
     timer.textContent=formatTime(0);
@@ -112,24 +112,26 @@ export function startRace({name,rival,personal}, {scene,world,game,worldMap,spaw
   return {
     menu,
     get locked(){ return stage!=='drive'; },
-    updateTraffic(now) {
-      if (stage==='drive' && game.car===car) traffic.advance(Math.round(now-goAt),car);
+    updateTraffic(dt) {
+      if (stage!=='drive' || game.car!==car) return;
+      // One time for the traffic, both ghosts, the HUD and the saved trace.
+      lastMs=clock.advance(dt);
+      traffic.advance(lastMs,car);
     },
-    update(now) {
+    update() {
       if (stage==='end') return;
       if (game.car!==car || car.damage>=1) return finish('Auto už nemůže pokračovat. Zkus nový start.');
       if (stage==='wait') return;
       if (stage==='count') {
+        const now=performance.now();
         if (document.hidden || document.body.dataset.panelOpen) goAt=now+3100;
         if (now<goAt) {
           countdown.textContent=String(Math.min(3,Math.ceil((goAt-now)/1000)));
           return;
         }
-        goAt=now;
         trace.push(sample(car,0));
         stage='drive';
       }
-      lastMs=Math.round(now-goAt);
       countdown.textContent=lastMs<750?'JEĎ!':'';
       timer.textContent=formatTime(lastMs);
       caption.textContent='Lidl · '+Math.round(distance(car.x,car.z))+' m vzdušně';

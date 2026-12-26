@@ -4451,7 +4451,10 @@ function tick(src) {
       changes?.tick();
       roomCars.tick(elapsed);
     }
-    let remaining = Math.min(elapsed, fromInterval ? 1.0 : 0.05);
+    // A visible race can wake up on the fallback timer after a loading
+    // hitch. Don't drive a full second with the controls from the last frame.
+    const catchUp = fromInterval && (!raceSession || document.hidden);
+    let remaining = Math.min(elapsed, catchUp ? 1.0 : 0.05);
     if (antiStrike?.match?.active || shopping() || spaceflight?.active || visiting()) rainAudio(0, false);
     if (game.mode!=='play' || antiStrike?.match?.active || spaceflight?.active || visiting()) soundscapes.stop();
     if (antiStrike?.match?.active) {
@@ -4633,7 +4636,6 @@ function ejectDriver(c) {
 }
 
 function stepGame(dt) {
-  const raceNow = raceSession && performance.now();
   footCombat?.hands.restore();
   walkingFrame = false;
   if (performance.now() >= nextClimate) refreshClimate();
@@ -4865,7 +4867,7 @@ function stepGame(dt) {
   const view = viewerState();
   peds.setViewer(view);
   if (raceSession) {
-    raceSession.updateTraffic(raceNow);
+    raceSession.updateTraffic(dt);
   } else {
     traffic.setViewer(view);
     traffic.actors = updateActors();
@@ -5086,7 +5088,7 @@ function stepGame(dt) {
   winterStep(dt,player,world,game.mode!=='play' || fistsBusy() || fistsTaken() || phone?.isOpen || dealer?.open,
     game.car || player.inCar || game.heli || game.jet || trains?.riding || flightNow()?.aboard || journey?.aboard);
   // Wait until the garage has restored any purchased car before choosing a bay.
-  raceSession?.update(raceNow);
+  raceSession?.update();
   if (freeCar?.pending && !vitals.down()) {
     const car = freeCar.update(dt);
     if (car) {
