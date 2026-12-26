@@ -1,6 +1,7 @@
 // The vehicle solver works in tonnes, metres and seconds. Each value is the
 // work in kJ needed to pull a section loose, calibrated for these game cars.
 import { FenceFragments } from './fence-fragments.js';
+import { MetalFences, ensureIndex } from './metal-fences.js';
 
 const work = {wire:5, wood:9, iron:15, gate:4, post:8, pier:19};
 const support = p => p.kind==='post' || p.kind==='pier';
@@ -9,11 +10,12 @@ const near = (a,b,r) => (a.x-b.x)**2 + (a.z-b.z)**2 < r*r;
 function cut(piece) {
   piece.broken = true;
   piece.clear?.();
-  if (!piece.restore) piece.clear = null;
+  if (!piece.restore || piece.metalHeight) piece.clear = null;
   // Degenerate only the affected triangles. This keeps the grass, paving
   // and winter draw ranges stable, with no new mesh for an intact panel.
   for (const span of piece.spans) {
     const {mesh,start,end}=span;
+    if (piece.metalHeight) ensureIndex(mesh.geometry);
     const attr = mesh.geometry.index;
     span.intact=attr.array.slice(start,end);
     attr.array.fill(0,start,end);
@@ -45,7 +47,7 @@ function contact(p,car,s,c,vx,vz) {
   const {a,b} = p;
   const x = a.x-car.x, z = a.z-car.z;
   const dx = b.x-a.x, dz = b.z-a.z;
-  const r = p.kind==='gate' ? .05 : .11;
+  const r = p.metalHeight ? .078 : p.kind==='gate' ? .05 : .11;
   let lo=0, hi=1;
   function clip(pos,d,extent) {
     if (Math.abs(d)<1e-8) return Math.abs(pos)<=extent;
@@ -70,7 +72,7 @@ function contact(p,car,s,c,vx,vz) {
     if (!touches) return;
   }
   const t=(lo+hi)*.5, y=a.y+(b.y-a.y)*t;
-  if (car.y>y+1.23 || car.y<y-1.6) return;
+  if (car.y>y+(p.metalHeight ? p.metalHeight-.3 : 1.23) || car.y<y-1.6) return;
   const ax=x+dx*t, az=z+dz*t;
   const yaw=car.yaw||0;
   let nx=dz, nz=-dx;
@@ -85,7 +87,7 @@ function contact(p,car,s,c,vx,vz) {
   const sign=(nx*ax+nz*az>0 ? -1 : 1)/length;
   nx*=sign; nz*=sign;
   const closing=-((vx+yaw*az)*nx+(vz-yaw*ax)*nz);
-  if (closing<=1.5) return;
+  if (closing<=(p.metalHeight ? .55 : 1.5)) return;
   return {ax,az,nx,nz,closing,y};
 }
 
@@ -96,6 +98,7 @@ export class FenceBreaks {
   constructor(world) {
     this.fragments = new FenceFragments(world);
     this.world=world;
+    this.metal=new MetalFences(this);
     this.unsubscribe=world.repairs?.watch('fence',(key,data,pos)=>{
       const [id,type]=key.split('/').map(Number);
       if (!Number.isSafeInteger(id) || ![0,1,2,3].includes(type) || markerId(id,{...pos,type})!==key) return;
@@ -126,7 +129,10 @@ export class FenceBreaks {
   sync(parts,item,holes,live) {
     for (const p of parts) {
       if (holes.some(h=>matches(h,p))) {
-        if (!p.broken) cut(p);
+        if (!p.broken) {
+          if (p.metalHeight) this.metal.finish(p);
+          cut(p);
+        }
       } else if (p.broken) {
         mend(p);
         if (live && item) this.world.gardens.mountPiece(p,item.high);
@@ -158,12 +164,14 @@ export class FenceBreaks {
 
   strike(car,mass,inertia) {
     const lat=car._lat||0;
-    if (!this.active.size || car.air || Math.abs(car.speed)+Math.abs(lat)+Math.abs(car.yaw||0)*car.len*.5<1.5) return;
+    const speed=Math.abs(car.speed)+Math.abs(lat)+Math.abs(car.yaw||0)*car.len*.5;
+    if (!this.active.size || car.air || speed<.55) return;
     const s=Math.sin(car.heading),c=Math.cos(car.heading);
     const vx=-s*car.speed+c*lat, vz=-c*car.speed-s*lat;
     const range=Math.hypot(car.len*.5+.42,car.wid*.5+.52);
-    let primary, pieces, cost=0, wx=0,wz=0;
+    let primary, pieces, metal, cost=0, wx=0,wz=0;
     for (const [id,lot] of this.active) {
+      if (speed<1.5 && !lot.parts[0].metalHeight) continue;
       if (car.x<lot.x0-range-1 || car.x>lot.x1+range+1 || car.z<lot.z0-range-1 || car.z>lot.z1+range+1) continue;
       const holes=this.damaged.get(id);
       if (holes && lot.item) for (const shrub of lot.item.shrubs) {
@@ -177,10 +185,12 @@ export class FenceBreaks {
       }
       for (const p of lot.parts) {
         if (p.broken) continue;
+        if (p.metalHeight && (Math.abs(p.a.x-car.x)>range+2 || Math.abs(p.a.z-car.z)>range+2)) continue;
         const hit=contact(p,car,s,c,vx,vz);
         if (!hit) continue;
         if (!primary || hit.closing>primary.closing) primary=hit;
-        (pieces ??= new Map()).set(p,{id,lot});
+        if ((p.kind==='iron' || p.kind==='wire') && (!metal || hit.closing>metal.hit.closing)) metal={p,hit};
+        (pieces ??= new Map()).set(p,{id,lot,hit});
         const w=work[p.kind];
         cost+=w;
         wx+=hit.ax*w; wz+=hit.az*w;
@@ -192,7 +202,13 @@ export class FenceBreaks {
     const closing=-(vx*nx+vz*nz+(car.yaw||0)*lever);
     const effective=mass/(1+lever*lever/inertia);
     const energy=.5*effective*closing*closing;
-    if (closing<=0 || energy<=cost) return; // the regular wall solver resolves a light bump
+    if (closing<=0) return;
+    if (energy<=cost) {
+      if (metal && this.metal.impact(car,metal.hit,metal.p,false))
+        for (const [p,{hit}] of pieces) if (p.metalHeight) this.metal.bend(p,hit,false);
+      if (metal?.p.metalHeight) return {...metal.hit,elastic:true};
+      return; // the regular wall solver resolves a light bump
+    }
     // A torn-out support frees the spans attached to it. Work to break
     // their fastenings is included in the support's fracture energy.
     for (const [p,entry] of pieces) if (support(p)) {
@@ -206,17 +222,23 @@ export class FenceBreaks {
     car.speed-=dv*(nx*s+nz*c);
     car._lat=lat+dv*(nx*c-nz*s);
     car.yaw=(car.yaw||0)+lever*dv/inertia;
-    for (const [p,{id}] of pieces) {
+    if (metal) this.metal.impact(car,metal.hit,metal.p,true);
+    for (const [p,{id,hit}] of pieces) {
       this.remember(id,marker(p));
-      this.fragments.launch(p,vx,vz,closing);
+      if (p.metalHeight) this.metal.bend(p,hit,true);
+      else this.fragments.launch(p,vx,vz,closing);
       cut(p);
     }
-    return {x:car.x+ax,z:car.z+az,nx,nz,vx,vz,dv,cost,closing,wood:[...pieces.keys()].some(p=>p.kind==='wood')};
+    return {x:car.x+ax,z:car.z+az,nx,nz,vx,vz,dv,cost,closing,rattle:!!metal,wood:[...pieces.keys()].some(p=>p.kind==='wood')};
   }
 
-  step(dt,focus) { this.fragments.step(dt,focus); }
+  step(dt,focus) {
+    this.metal.step(dt,focus);
+    this.fragments.step(dt,focus);
+  }
   dispose() {
     this.unsubscribe?.();
+    this.metal.dispose();
     this.fragments.dispose();
     this.active.clear();
     this.damaged.clear();
@@ -230,7 +252,7 @@ function marker(p) {
 }
 function matches(h,p) {
   const q=marker(p);
-  return h.type===q.type && near(h,q,.23);
+  return h.type===q.type && near(h,q,p.metalHeight ? .015 : .23);
 }
 
 // Compress just the shrubs in the tyre path, including the individually

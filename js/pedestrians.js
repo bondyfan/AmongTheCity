@@ -177,6 +177,7 @@ import { worldT, tod } from './worldclock.js';
 import { WalkingGroups, groupArc, groupPose } from './pedestrian-groups.js';
 import { ForestWalks } from './pedestrian-forest.js';
 import { WalkerBatches, compactWalker, detailWalker } from './pedestrian-batches.js';
+import { stepWalker, walkHeight } from './characters/walk-cycle.js';
 import { hourAt, isWeekend, crowdK, venueK } from './dayrhythm.js';
 import { DW, buildTimeline, sampleTimeline } from './dwell.js';
 import { SITE, SiteIndex, RoadIndex, stopSpot, stopBay, STOP_SPREAD, isFoodVenue } from './crowdsites.js';
@@ -1827,23 +1828,28 @@ export class Pedestrians {
     p.rushT += Math.abs(extra);
     p.walkT = (walked + p.rushT + p.stepT) * 1.6;
     p.speed = moving ? Math.max(Math.abs(vArc), sit ? 0 : 0.6) : 0;
-    p.mesh.position.set(p.x, this._feet(p) - sit * p.sitDrop, p.z);
+    const elapsed = wt - p.stride.at;
+    p.stride.at = wt;
+    const ground = this._feet(p);
+    const y = sit || p.pose === 2 ? ground - sit * p.sitDrop : walkHeight(p.mesh.position.y, ground, elapsed);
     p.mesh.rotation.y = p.heading;
     if (sit > 0) {
       // folded onto the seat. sitPose is a blend from standing, so easing `sit`
       // in and out is the whole animation.
       p.pose = 2;
+      p.stride.speed = 0;
       p.sitPose(sit, 0);   // 0: an upright bench seat, not the car posture (js/citizen.js)
     } else if (moving) {
       if (p.pose) { p.pose = 0; p.standPose(); }
-      const sp = Math.abs(vArc) > 0.3 ? Math.abs(vArc) : STEP_SPEED;
-      p.animate(p.walkT, Math.max(0.3, Math.min(1.3, sp / 1.4)), 0, sp);
+      stepWalker(p, elapsed, nomV || STEP_SPEED, Math.abs(vArc) > .3 ? Math.abs(vArc) : STEP_SPEED);
     } else if (p.pose !== 1) {
       // STANDING. Not animate() with a floor of 0.3: that is a man jogging on
       // the spot at a bus stop (the same trap 'held' documents in the header).
       p.pose = 1;
+      p.stride.speed = 0;
       p.standPose();
     }
+    p.mesh.position.set(p.x, y, p.z);
   }
 
   // On a carriageway, or within 5 m of stepping onto one?
@@ -2373,9 +2379,9 @@ export class Pedestrians {
       // The density switch also covers walkers whose generation rolled
       // in sight. Leave active interactions and casualties to their owners.
       if (!this.max && p.state === 'walk' && !p.carried) { this._drop(i); continue; }
-      // Officers and ejected drivers have no pedestrian route to rejoin if
-      // their hospital run was cancelled after a successful resuscitation.
-      if (p.state === 'down' && !p.steps && p.resuscitation?.revived) {
+      // Evacuated residents, officers and ejected drivers have no walking
+      // route to rejoin if their hospital run is cancelled.
+      if (p.state === 'down' && !p.steps && (p.residentCasualty || p.resuscitation?.revived)) {
         if (this._hidden(p.x,p.z,fx,fz)) this._drop(i);
         continue;
       }
@@ -2582,6 +2588,7 @@ export class Pedestrians {
       // pirouetting into position the moment it arrives.
       x: _P.x, z: _P.z, heading: Math.atan2(-_P.dx, -_P.dz),
       walkT: a.walked * 1.6, speed: s.speed,
+      stride: { at: wt, speed: 0, metres: 0 },
       rush: 0, rushT: 0, calm: 0, fleeSign: 1,
       // free-body state, only meaningful once released. ghostT is the seconds
       // this body has outlived its slot; GHOST_MAX collects it.
@@ -2944,7 +2951,7 @@ export class Pedestrians {
     const m = p.mesh;
     if (p.rescueCase && (p.state === 'dead' || p.state === 'down')) return;
     if (p.state === 'down') {                    // stunned, face in the gutter
-      if (!p.steps && p.resuscitation?.revived) return;
+      if (!p.steps && (p.residentCasualty || p.resuscitation?.revived)) return;
       if ((p.downT -= dt) <= 0 && !blockedRecovery(p)) { p.cit?.actStop?.(); this._getUp(p); }
       return;
     }

@@ -2,6 +2,8 @@
 // country for saves, fleets and travel.
 import { placeById } from './startplace.js';
 import { makePanel, el } from './panel.js';
+import { DEFAULT_FREE_REALISTIC } from './playrules.js';
+import { FREE_OPEN_SHARE } from './carlocks.js';
 
 // Small skyline drawings in the same dusk palette as the menu background.
 const skylines = {
@@ -64,9 +66,9 @@ export function chooseCity(saved, last, island = null, world = null, lastPlace =
     const check = el('input');
     check.type = 'checkbox';
     check.autocomplete = 'off';
-    check.checked = false;
+    check.checked = DEFAULT_FREE_REALISTIC;
     const name = el('strong', '', 'Realistická pravidla');
-    const note = el('span', '', 'Zapne policii, zámky u 99 % zaparkovaných aut a platby za letenky, palivo i nákupy. Startovní Škoda zůstane odemčená.');
+    const note = el('span', '', `Platí se za letenky, palivo i nákupy a zasahuje policie. Asi ${Math.round(FREE_OPEN_SHARE * 100)} % zaparkovaných aut je odemčených. Startovní Škoda je odemčená vždy.`);
     name.id = 'atc-rules-name';
     note.id = 'atc-rules-note';
     check.setAttribute('aria-labelledby', name.id);

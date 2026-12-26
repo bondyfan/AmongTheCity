@@ -1,0 +1,26 @@
+.hit-direction {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: clamp(92px, 23vmin, 240px);
+  pointer-events: none;
+  transform: translate(-50%, -50%) rotate(var(--bearing)) translateY(calc(-1 * var(--radius)));
+}
+
+.hit-direction svg {
+  display: block;
+  width: 100%;
+  filter: drop-shadow(0 1px 1.5px #1c0004ee) drop-shadow(0 0 .7vmin #ff142580);
+  mask-image: linear-gradient(to right, transparent, black 28% 72%, transparent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hit-direction svg { transform: scaleX(calc(.88 + .12 * var(--rise))); }
+}
+
+/* The scope hides ordinary HUD children. Keep this one inside the lens. */
+#hud:has(> #foot-scope:not([hidden])) > .hit-direction {
+  visibility: inherit !important;
+  z-index: 1;
+  --radius: 37vmin !important;
+}

@@ -6,6 +6,7 @@ import { veranda } from './mahe/veranda.js';
 import { islandTree, islandPlants, gardenTrees, shoreGrove } from './mahe/gardens.js';
 import { vergeUV } from './vergefinish.js';
 import { fencePanel, markPanel } from './fence-panel.js';
+import { metalFence, metalStreets, metalOpenings, metalPost } from './metal-fence-plan.js';
 import { crossingGrade } from './world-ultra/markings.js';
 import { vergeWorks, roadClear } from './mahe/edges.js';
 import { region } from './regions.js';
@@ -58,7 +59,8 @@ import { bridgeDeckHeight, bridgeElevation, polygonArea, pointInPolygon, chunkKe
 import { JUNCTIONS, CLUSTERS, railGradeY, streetMouth } from './geo.js';
 import { WIRE_H, TRAM_UP } from './trambody.js';
 import { pragueTramInto } from './tramtrack.js';
-import { KERB_H, KERB_W, PAVEMENT_BACK, FOOT_LIFT, vergeAt, vergeLift, inZone, bayAt, roadRank, cornerLift, cornerLevel, bankToeY } from './streets.js';
+import { bayPlan, stopRoad } from './stop-shelters/platforms.js';
+import { BAY_W, BAY_FLAT, BAY_TAPER, KERB_H, KERB_W, PAVEMENT_BACK, FOOT_LIFT, vergeAt, vergeLift, inZone, bayAt, roadRank, cornerLift, cornerLevel, bankToeY } from './streets.js';
 import { groundFor, fallFor } from './terrain.js';
 import { runwayInto } from './runway.js';
 import { airPavement, beyondThreshold } from './airfield-paving.js';
@@ -4551,7 +4553,7 @@ export function facadeMaterial(mats) {
   return (mats._facadeMat ??= buildFacadeMaterial());
 }
 
-export function buildBuildingsMesh(city, cx, cz, mats) {
+export function buildBuildingsMesh(city, cx, cz, mats, stand = null) {
   const key = cx + ',' + cz;
   const cell = city.chunkIndex.get(key);
   if (!cell) return null;
@@ -4584,7 +4586,8 @@ export function buildBuildingsMesh(city, cx, cz, mats) {
     const lm = mats.shellLod && model?.shellModel || model;
     if (lm) {
       (lmBatch ??= new LandmarkBatch()).add(lm, f, mats.terrain ? groundFor(f, mats.terrain) : 0, mats.terrain ?? null, cell.roads,
-        lm.store || lm.wordmarks ? { cell, marks } : null);
+        f._stopShelter ? { stand: stand ?? standingOn(cell, key, mats.terrain) } :
+          lm.store || lm.wordmarks ? { cell, marks } : null);
       continue;
     }
     if (f._liege?.puits && !mats.shellLod && LANDMARK_SWITCH.on) {
@@ -5125,33 +5128,11 @@ function islandInto(sink, x, z, ux, uz, terrain, deckY) {
 //
 // The ground below needs no extra clamping: the corridor the terrain is
 // already cut to reaches r.w / 2 + 4.5 m, which contains the entire 3 m bay.
-const BAY_W = 3.0, BAY_FLAT = 6.5, BAY_TAPER = 10;
-function bayInto(sink, r, along, offX, offZ, terrain) {
-  // only on a real through street: a bay in a living street or on a track is
-  // not a thing anybody builds, and a 5 m lane has no room to give one up
-  if (!r || !terrain || !r.d || r.br || !(r.w >= 5.4)) return;
+function bayInto(sink, r, side, {centre:along, flat}, terrain) {
+  if (!terrain) return;
   const half = r.w / 2;
-  // which kerb the shelter stands on — the sign of the stop's offset along the
-  // road's left normal AT THE STOP. Taking it from the way's first segment
-  // instead is only the same answer while the way runs straight: on a street
-  // that turns, the bay lands on whichever kerb the far end of the way happens
-  // to agree with. Measured on a way doubling back on itself: 70 triangles on
-  // the kerb opposite the shelter against 48 on its own.
-  const s0 = along - BAY_FLAT - BAY_TAPER, s1 = along + BAY_FLAT + BAY_TAPER;
-  let tx = 1, tz = 0;
-  for (let i = 0, run = 0; i < r.p.length - 1; i++) {
-    const [px, pz] = r.p[i], [nx2, nz2] = r.p[i + 1];
-    const ex = nx2 - px, ez = nz2 - pz, L = Math.hypot(ex, ez) || 1e-9;
-    if (run + L >= along || i === r.p.length - 2) { tx = ex / L; tz = ez / L; break; }
-    run += L;
-  }
-  const side = (offX * -tz + offZ * tx) >= 0 ? 1 : -1;
-  if (s0 < 0 || s1 > (r._len ?? 1e9)) return;      // no room before the junction
-  const widthAt = (s) => {
-    const d = Math.abs(s - along);
-    if (d <= BAY_FLAT) return BAY_W;
-    return BAY_W * Math.max(0, 1 - (d - BAY_FLAT) / BAY_TAPER);
-  };
+  const s0 = along - flat - BAY_TAPER, s1 = along + flat + BAY_TAPER;
+  const widthAt = s => BAY_W * Math.max(0, 1 - Math.max(0, Math.abs(s - along) - flat) / BAY_TAPER);
   // walk the way itself rather than a straight line, so a bay on a bend
   // follows the kerb instead of cutting the corner
   const at = (s) => {
@@ -5171,9 +5152,10 @@ function bayInto(sink, r, along, offX, offZ, terrain) {
   sink.at(SURF.asphalt);
   _c.setHex(COLORS.road[r.t] ?? 0x55585e);   // the carriageway's own grey
   const rr = _c.r, rg = _c.g, rb = _c.b;
-  const STEP = 2.5;
+  const steps = Math.ceil((s1 - s0) / 2.5);
   let prev = null;
-  for (let s = s0; s <= s1 + 1e-6; s += STEP) {
+  for (let i = 0; i <= steps; i++) {
+    const s = s0 + (s1 - s0) * i / steps;
     const [px, pz, nx2, nz2] = at(s);
     const y = roadGradeY(r, s, terrain) + LAYER_Y.road;
     const w = widthAt(s);
@@ -5198,35 +5180,21 @@ function bayInto(sink, r, along, offX, offZ, terrain) {
   sink.fixFrom(mark);          // absolute deck heights: the drape must skip it
 }
 
-function busStopInto(sink, x, z, cell, terrain, stand = null, deco = null) {
-  let dx = 0, dz = -1, best = 30 * 30;
-  let bestR = null, bestAlong = 0, qx = x, qz = z;
-  for (const r of cell.roads) {
-    if (!r.d || !r.p) continue;
-    let run = 0;
-    for (let i = 0; i < r.p.length - 1; i++) {
-      const [ax, az] = r.p[i], [bx, bz] = r.p[i + 1];
-      const ex = bx - ax, ez = bz - az, L2 = ex * ex + ez * ez || 1e-9;
-      const L = Math.sqrt(L2);
-      let t = ((x - ax) * ex + (z - az) * ez) / L2;
-      t = t < 0 ? 0 : t > 1 ? 1 : t;
-      const d2 = (x - (ax + ex * t)) ** 2 + (z - (az + ez * t)) ** 2;
-      if (d2 < best) {
-        best = d2; dx = ex / L; dz = ez / L;
-        bestR = r; bestAlong = run + L * t;
-        qx = ax + ex * t; qz = az + ez * t;
-      }
-      run += L;
-    }
-  }
+function busStopInto(sink, poi, cell, terrain, stand = null, deco = null) {
+  let [x,z] = poi.p;
+  const projection = stopRoad(cell.roads, x, z);
+  const {road:bestR, qx, qz, distance} = projection;
+  const {dx,dz} = poi._post ?? projection;
+  if (poi._post) ({x,z} = poi._post);
   if (MAHE && bestR) {
     const side = bestR.ow ? -1 : (dx*(z-qz)-dz*(x-qx)>0 ? 1 : -1);
-    const off = Math.max(bestR.w/2+.92,Math.sqrt(best));
+    const off = Math.max(bestR.w/2+.92,distance);
     x = qx-dz*side*off;
     z = qz+dx*side*off;
     if (!roadClear(cell.roads,x,z,.45) || cell.buildings.some(f=>f.o && pointInPolygon(x,z,f.o))) return;
   }
-  bayInto(sink, bestR, bestAlong, x - qx, z - qz, terrain);
+  const plan = bayPlan(poi, projection, BAY_FLAT, BAY_TAPER);
+  if (plan?.owner) bayInto(sink, bestR, MAHE && bestR.ow ? -1 : projection.side, plan, terrain);
   // the označník: a post on the pavement, the blue IJ 4b plate on top looking
   // both ways along the street, and the timetable case at reading height
   const y0 = (stand ?? terrain) ? (stand ?? terrain).heightAt(x, z) : 0;
@@ -5551,7 +5519,7 @@ function retainSpan(terrain, x, z, nx, nz, H, g) {
   if (hi - lo >= 0.4) return [lo - 0.1, hi + 0.9];
   return [g - 0.1, Math.min(g - 0.1 + H, hi + 1.4)];
 }
-function barrierInto(sink, f, grid, city, terrain = grid) {
+function barrierInto(sink, f, grid, city, terrain = grid, metal = null) {
   // `terrain` is the ground as drawn (js/drawnground.js): a fence along a
   // cutting stands on the bank that is there, not on the grid's arch over it.
   // `grid` is the Terrain itself, for the levels of the roads a noise wall reads.
@@ -5569,15 +5537,29 @@ function barrierInto(sink, f, grid, city, terrain = grid) {
     ? roadsideLevel(roads, x, z, tx, tz, grid) : terrain.heightAt(x, z);
   const mark = sink.mark();
   const thin = f._rim ? .21 : panel?.half ?? (f.se ? .02 : .06);
+  const post = metal && new THREE.Color(panel.post);
   for (let i = 0; i < f.p.length - 1; i++) {
     const [ax, az] = f.p[i], [bx, bz] = f.p[i + 1];
+    if (metal && (Math.max(ax,bx)<metal.x || Math.min(ax,bx)>=metal.x+CHUNK ||
+        Math.max(az,bz)<metal.z || Math.min(az,bz)>=metal.z+CHUNK)) continue;
     const L = Math.hypot(bx - ax, bz - az);
     if (L < 0.2 || L > 400) continue;       // a broken vertex is not a fence
-    const n = Math.max(1, Math.min(60, Math.ceil(L / 2)));
+    const n = metal ? Math.ceil(L/2) : Math.max(1, Math.min(60, Math.ceil(L / 2)));
     const ux = (bx - ax) / L, uz = (bz - az) / L;
+    const gaps = metal && metalOpenings(metal,f,ax,az,ux,uz,L);
     const px2 = -uz * thin, pz2 = ux * thin;
     for (let k = 0; k < n; k++) {
-      const t0 = k / n, t1 = (k + 1) / n;
+      let t0 = k / n, t1 = (k + 1) / n, terminal = k===n-1 && i===f.p.length-2;
+      if (metal) {
+        const x=ax+(bx-ax)*(k+.5)/n, z=az+(bz-az)*(k+.5)/n;
+        if (x<metal.x || x>=metal.x+CHUNK || z<metal.z || z>=metal.z+CHUNK) continue;
+        for (const [lo,hi] of gaps) {
+          if (hi<=t0*L || lo>t1*L) continue;
+          if (lo>t0*L) { t1=lo/L; terminal=true; break; }
+          t0=hi/L;
+        }
+        if ((t1-t0)*L<.12) continue;
+      }
       const x0 = ax + (bx - ax) * t0, z0 = az + (bz - az) * t0;
       const x1 = ax + (bx - ax) * t1, z1 = az + (bz - az) * t1;
       // The deck supplies this part of the guard, including its posts.
@@ -5608,13 +5590,18 @@ function barrierInto(sink, f, grid, city, terrain = grid) {
       }
       // Tag the existing two faces, preserving all mapped gaps, posts
       // and the exact footprint. The cap keeps the original finish.
-      if (panel && sink.ln) markPanel(sink,fenceStart,panel,ax,az,ux,uz,t0*L,g0,g1,H,L/n);
+      if (panel && sink.ln) markPanel(sink,fenceStart,panel,ax,az,ux,uz,t0*L,g0,g1,H,(t1-t0)*L);
       // and a cap, so the top is not a paper edge seen from above
       sink.quad(x0 - px2, h0, z0 - pz2, x1 - px2, h1, z1 - pz2,
         x1 + px2, h1, z1 + pz2, x0 + px2, h0, z0 + pz2, r, g, b);
+      if (metal) {
+        metalPost(sink,x0,g0,z0,ux,uz,H,post);
+        if (terminal) metalPost(sink,x1,g1,z1,ux,uz,H,post);
+        (sink.metal ??= []).push(fenceStart/2,sink.mark()/3,x0,g0,z0,x1,g1,z1,H,panel.band);
+      }
     }
     // posts, on the kinds that have them
-    if (spec.post && spec.step) {
+    if (!metal && spec.post && spec.step) {
       _c.setHex(panel?.post ?? spec.post);
       const pr = _c.r, pg = _c.g, pb = _c.b;
       const np = Math.min(40, Math.floor(L / spec.step));
@@ -7153,7 +7140,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
     // chunk build is cheaper than teaching the index a fourth node layer
     if (!roadsOnly && city.pois) for (const poi of city.pois) {
       if (chunkKey(poi.p[0], poi.p[1]) !== key) continue;
-      if (poi.t === 'bus_stop') busStopInto(sink, poi.p[0], poi.p[1], cell, mats.terrain, stand, deco);
+      if (poi.t === 'bus_stop') busStopInto(sink, poi, cell, mats.terrain, stand, deco);
       else if (poi.t === 'fuel' && poi.cv) canopyFuelInto(sink, poi, cell, mats.terrain);   // under its mapped roof
       else if (poi.t === 'fuel') fuelInto(sink, poi.p[0], poi.p[1], poi.n, cell, mats.terrain);
     }
@@ -7173,8 +7160,15 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
     if (scatter) treePitsInto(sink, cell, trees, specOf, mats.terrain, plates);
     // fences, walls, noise barriers — the lines that divide one plot from the
     // next, and the reason a town stops looking like houses dropped in a field
+    let streets;
     if (cell.barriers) for (const b of cell.barriers) {
-      if (b._home === key && !(CZECH_YARD && oldFence(b)) && !landmarkBarrier(b) && !osmBarrierReplaced(b)) { barrierInto(sink, b, mats.terrain, city, ground); yield; }
+      // The midpoint owns each metal panel. A whole hospital perimeter
+      // cannot depend on the draw distance of its first vertex.
+      const metal = metalFence(b);
+      if (metal ? roadsOnly : b._home !== key) continue;
+      if ((CZECH_YARD && oldFence(b)) || landmarkBarrier(b) || osmBarrierReplaced(b)) continue;
+      barrierInto(sink,b,mats.terrain,city,ground,metal ? (streets ??= metalStreets(city,cx,cz)) : null);
+      yield;
     }
     if (!roadsOnly && cell.calming) for (const cm of cell.calming) {
       if (cm._home === key) bumpInto(sink, cm, cell, mats.terrain);
@@ -7208,6 +7202,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
         for (let i=start; i<start+18; i++) normals[i] = sink.nrm[i];
     }
     sinkMesh.userData.streetEnd = streetEnd;
+    if (sink.metal) sinkMesh.userData.metal = sink.metal;
     sinkMesh.castShadow = true;
     sinkMesh.receiveShadow = true;
     group.add(sinkMesh);
@@ -7266,7 +7261,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
   // second material for detail nobody can resolve from 700 m up.
   yield;
   const bm = roadsOnly ? null : buildBuildingsMesh(city, cx, cz,
-    shell ? { ...mats, facades: false, shellLod: true } : mats);
+    shell ? { ...mats, facades: false, shellLod: true } : mats, stand);
   if (bm) group.add(bm);
 
   // -- street lamps: surveyed ones, the rule along wide roads, lanterns --

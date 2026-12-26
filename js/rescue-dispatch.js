@@ -1,9 +1,12 @@
 import { approach } from './rescue-route.js';
 import { RescueCrew } from './rescue-crew.js';
 import { FootCrew } from './rescue-relief.js';
+import { lostPartner, RescueRetreat } from './rescue-retreat.js';
 
 const distance = (a,b) => Math.hypot(a.x-b.x,a.z-b.z);
 const departure = car => ({car,x:car.x,z:car.z});
+// A fallen person can still be resuscitated until a crew confirms death.
+const priority = j => j.confirmed ? 3 : j.p.dead || j.p.hp<=25 ? 0 : j.p.hp<=50 ? 1 : 2;
 
 // One ticket per person, including a re-dispatch after theft and the handover
 // to the funeral service. The ticket also pins a downed body in the crowd.
@@ -12,6 +15,7 @@ export class RescueDispatch {
     this.service = service;
     this.jobs = new Set();
     this.departing = new Set();
+    this.retreats = new Set();
     this.delay = 0;
   }
 
@@ -56,7 +60,7 @@ export class RescueDispatch {
     const p = job.p;
     if (!p.carried) return;
     const v = job.unit?.car;
-    if (job.loaded && v) {
+    if (v && (job.loaded || job.unit.crew?.phase==='load')) {
       p.x = v.x + Math.sin(v.heading)*3.65;
       p.z = v.z + Math.cos(v.heading)*3.65;
       p.heading = v.heading;
@@ -78,7 +82,36 @@ export class RescueDispatch {
     j.foot = null;
   }
 
+  retreat(crew,u=null) {
+    const j = crew.u.job;
+    if (j && this.jobs.has(j)) {
+      this.putDown(j);
+      j.foot = j.departure = null;
+      if (u) {
+        j.unit = u.job = null;
+        j.attempt++;
+      }
+      // Theft already counted as an attempt. A replacement on the road
+      // still owns this ticket and will now bring an intact pair.
+      if (!j.unit) {
+        j.age = 0;
+        j.delay = 3;
+        if (j.attempt>3) this.finish(j);
+      }
+    }
+    this.retreats.add(new RescueRetreat(crew,u));
+  }
+
   interrupt(u, stolen = false) {
+    if (u.escape) {
+      u.escape.detach(stolen,!stolen);
+      return;
+    }
+    if (lostPartner(u.crew)) {
+      this.retreat(u.crew,u);
+      u.escape.detach(stolen);
+      return;
+    }
     const j = u.job;
     if (stolen && j && u.crew && !u.playerAid) {
       j.foot = new FootCrew(u);
@@ -118,18 +151,33 @@ export class RescueDispatch {
   }
 
   update(dt, ctx) {
+    // Handle hits even during a boarding reservation or a simultaneous
+    // wreck, before the vehicle loop can drop the crew with the van.
+    for (const u of this.service.units) {
+      if (u.crew && !u.playerAid && (lostPartner(u.crew) || u.car.damage>=1 || u.car._rammedT>0))
+        this.retreat(u.crew,u);
+    }
+    for (const flight of this.retreats) {
+      if (flight.step(dt,ctx)) this.retreats.delete(flight);
+    }
     for (const team of this.departing) {
+      if (lostPartner(team.crew)) {
+        this.retreat(team.crew);
+        this.departing.delete(team);
+        continue;
+      }
       if (!team.departing(dt,ctx)) continue;
       team.crew.dispose();
       this.departing.delete(team);
     }
     if (!this.jobs.size) return;
     this.delay -= dt;
+    let next = null;
     for (const j of this.jobs) {
       j.age += dt;
       const p = j.p;
       if (j.unit && !j.foot) continue;
-      if ((!j.unit && j.age>240) || distance(p,ctx)>360 || !this.service.peds.peds.includes(p)
+      if ((!j.unit && j.age>(j.incidentId==null ? 240 : 600)) || distance(p,ctx)>360 || !this.service.peds.peds.includes(p)
           || !['ko','rag','down','dead'].includes(p.state)) {
         if (j.unit) this.service._drop(j.unit);
         this.finish(j);
@@ -145,9 +193,8 @@ export class RescueDispatch {
       }
       if (j.foot) {
         const team = j.foot;
-        if (team.crew.actors.some(a=>a.body.casualty.dead)) {
-          this.putDown(j);
-          this.release(j);
+        if (lostPartner(team.crew)) {
+          this.retreat(team.crew);
         } else if (j.attempt>3 && team.ready && p.carried) {
           if (team.setDown(dt)) this.finish(j);
           continue;
@@ -164,14 +211,21 @@ export class RescueDispatch {
         continue;
       }
       j.delay -= dt;
-      if (j.delay>0 || this.delay>0 || p.state==='rag') continue;
+      if (j.delay>0 || this.delay>0) continue;
+      // Lighter injuries generally land first. Let a critical fall settle
+      // before assigning both vehicles to the first people on the pavement.
+      if (p.state==='rag' && (j.incidentId==null || j.age>4)) continue;
       let busy = 0, near = false;
       for (const u of this.service.units) {
         if (!u.job || u.job.loaded) continue;
         busy++;
-        if (distance(u.job.p,p)<16) near = true;
+        if (distance(u.job.p,p)<16 && (j.incidentId==null || u.job.incidentId==null)) near = true;
       }
       if (near || busy>=2) continue;
+      if (!next || priority(j)<priority(next)) next=j;
+    }
+    if (next && next.p.state!=='rag') {
+      const j=next, p=j.p;
       // A stalled approach can be blocked right up to a junction. Try the
       // other streets before reusing a road that may have cleared by now.
       const call = j.confirmed && j.funeralCall;
@@ -179,6 +233,7 @@ export class RescueDispatch {
       const route = approach(this.service.traffic,target,j.attempt,j.blocked)
         ?? (j.blocked && approach(this.service.traffic,target,j.attempt));
       if (route && this.service.dispatch(j,route)) {
+        if (j.incidentId!=null) j.age=0;
         this.delay = 2;
         if (!j.confirmed) this.service.announce(p,'Sanitka je na cestě');
       } else {
@@ -197,12 +252,7 @@ export class RescueDispatch {
       j.foot = j.departure = null;
     }
     if (!u.crew) u.crew = new RescueCrew(this.service,u);
-    if (u.crew.actors?.some(a=>a.body?.casualty?.dead)) {
-      // The team cannot complete a lift. Keep the patient and their ticket.
-      u.crew.disabledFor=(u.crew.disabledFor??0)+dt;
-      if (u.crew.disabledFor>5) { this.interrupt(u); this.service._homeward(u); }
-      return;
-    }
+    if (lostPartner(u.crew)) return this.retreat(u.crew,u);
     if (!u.crew.update(dt)) return;
     u.crew.dispose();
     u.crew = null;
@@ -219,6 +269,8 @@ export class RescueDispatch {
     for (const j of this.jobs) this.finish(j);
     for (const team of this.departing) team.crew.dispose();
     this.departing.clear();
+    for (const flight of this.retreats) flight.dispose();
+    this.retreats.clear();
     this.delay = 0;
   }
 }

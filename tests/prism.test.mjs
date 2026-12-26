@@ -90,7 +90,7 @@ test('a debit adds an item only once, a separate local use, no active state in s
   assert.equal(a.count,1);
   assert.equal(a.active,false);
   for(const v of [10,-1,1.1,'1',undefined,null]) assert.equal(parse(serialize({lsd:v})).state.lsd,0);
-  setPlayRules({mode:'single',freeroam:true});
+  setPlayRules({mode:'single',freeroam:true,realistic:false});
   assert.ok(a.offer()());
   assert.equal(wallet.money(),PRICE.lsd);
   a.restore(9);
@@ -116,7 +116,7 @@ test('multi-buy is all or nothing even for invalid input, stale callbacks and fr
     assert.ok(buy(3));
     assert.equal(buy(1),false);
     assert.deepEqual([p.count,wallet.money()],[3,0]);
-    setPlayRules({mode:'single',freeroam:true});
+    setPlayRules({mode:'single',freeroam:true,realistic:false});
     assert.equal(p.offer()(7),false);
     assert.ok(p.offer()(6));
     assert.deepEqual([p.count,wallet.money()],[9,0]);

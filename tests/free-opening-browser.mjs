@@ -122,7 +122,7 @@ async function visitOrganizer() {
   await page.keyboard.press('e');
   await hit('Zpět k nádraží');
   await page.waitForLoadState('domcontentloaded');
-  await playing(host,false);
+  await playing(host,true);
   await button('Oslovit').waitFor();
   assert.equal((await saves())['atc-save-free'],saved['atc-save-free']);
   assert.equal(await page.evaluate(()=>sessionStorage.getItem('atc-welcome-race')),null);
@@ -202,24 +202,26 @@ try {
     await film('start','Escape');
     assert.equal(audioRequests,1);
     assert.ok(await page.evaluate(()=>window.openingSound.offset<.12));
-    await playing(station,false);
+    await playing(station,true);
   } else if (scenario==='race') {
     await hit('Volná hra');
     await film('start');
-    assert.ok((await playing(station,false)).car);
+    assert.ok((await playing(station,true)).car);
     await snap('free');
     await visitOrganizer();
   } else if (scenario==='custom') {
     await hit('Město a pravidla');
-    assert.equal(await page.locator('.atc-cities input').isChecked(),false);
-    await page.locator('.atc-cities input').check();
+    assert.equal(await page.locator('.atc-cities input').isChecked(),true);
+    assert.match(await page.locator('#atc-rules-note').textContent(),/10 %/);
+    await page.locator('.atc-cities input').uncheck();
     await hit('Pardubice');
     await film('start','Space');
-    await playing(station,true);
+    await playing(station,false);
     const before=await saves();
     await page.reload({waitUntil:'domcontentloaded'});
     await menu();
     await hit('Nová volná hra');
+    assert.equal(await page.locator('.atc-cities input').isChecked(),true);
     await hit('Brno');
     await button('Smazat a začít znovu').waitFor();
     await page.keyboard.press('Escape');
@@ -231,7 +233,7 @@ try {
     await page.waitForFunction(()=>__atc.career.welcome()?.phase==='explore');
     assert.equal((await saves())['atc-save-free'],before['atc-save-free']);
     assert.equal(await page.evaluate(()=>__atc.career.live().choice.realistic),true);
-    log({customRules:true,resetCancelled:true,welcomePhase:'explore'});
+    log({customRules:false,resetCancelled:true,welcomePhase:'explore'});
   } else if (scenario==='links') {
     const before=await saves();
     await page.goto(url+'?region=mahe',{waitUntil:'domcontentloaded'});
@@ -257,7 +259,7 @@ try {
     await hit('Volná hra');
     await film('start',touch ? 'tap' : null);
     await page.waitForTimeout(1200);
-    const result = await playing(station,false);
+    const result = await playing(station,true);
     assert.ok(result.car && result.money===2500);
     await snap('free');
     const before = await saves();
@@ -275,7 +277,7 @@ try {
     assert.deepEqual(await saves(),before);
     await hit('Volná hra');
     await hit(touch ? prague.name : 'Pardubice');
-    const continued=await playing(touch ? prague : station,false);
+    const continued=await playing(touch ? prague : station,true);
     assert.equal(continued.opening,null);
     assert.equal((await saves())['atc-save-free'],before['atc-save-free']);
   } else if (scenario==='return') {
@@ -299,7 +301,7 @@ try {
     assert.deepEqual(await saves(),before);
     await hit('Volná hra');
     await hit(prague.name);
-    const resumed=await playing(old.pos,false);
+    const resumed=await playing(old.pos,true);
     assert.equal(resumed.money,old.money);
     assert.equal(resumed.opening,null);
     assert.deepEqual(await saves(),before);

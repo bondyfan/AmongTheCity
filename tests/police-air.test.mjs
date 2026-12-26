@@ -42,7 +42,8 @@ test('air support is exclusive to five stars and tears down its animated scene o
   ctx.tier = tierFor(5);
   run(0.5);
   assert.equal(air.units.length, 2);
-  assert.equal(scene.getObjectsByProperty('name', 'Police gunship').length, 2);
+  assert.equal(scene.getObjectsByProperty('name', 'Police gunship').length, 1);
+  assert.equal(scene.getObjectsByProperty('name', 'Police transport').length, 1);
   const blades = scene.getObjectByName('Rotor'), angle = blades.rotation.y;
   run(0.1);
   assert.notEqual(blades.rotation.y, angle);
@@ -61,7 +62,7 @@ test('air support is exclusive to five stars and tears down its animated scene o
   assert.equal(scene.children.length, 0);
 });
 
-test('both helicopters make staggered, bounded strafing runs and break off before turning', () => {
+test('only the gunship makes bounded strafing runs and breaks off before turning', () => {
   const { air, step, shots } = flight();
   const broke = new Set();
   for (let i = 0; i < 16 * 60; i++) {
@@ -75,8 +76,8 @@ test('both helicopters make staggered, bounded strafing runs and break off befor
   }
   assert.equal(broke.size, 2);
   const starts = shots.filter((s, i) => !i || s.t - shots[i - 1].t > 1);
-  assert.ok(starts.length >= 3);
-  assert.deepEqual(starts.slice(0, 2).map(s => s.unit), [0, 1]);
+  assert.ok(starts.length >= 2);
+  assert.ok(shots.every(s => s.unit === 0));
   assert.ok(shots.length <= 6 * starts.length);
   for (let i = 1; i < starts.length; i++) assert.ok(starts[i].t - starts[i - 1].t > 2.7);
   assert.ok(shots.every(s => s.y > 260));

@@ -157,6 +157,8 @@ const CRIMES = Object.freeze({
   // killing one, as in GTA
   napadeni_policisty: Object.freeze({ key: 'napadeni_policisty', heat: 46, noun: 'napadení policisty' }),
   zabiti_policisty:   Object.freeze({ key: 'zabiti_policisty',   heat: 80, noun: 'zabití policisty' }),
+  napadeni_zachranare: Object.freeze({ key: 'napadeni_zachranare', heat: 46, noun: 'napadení záchranáře' }),
+  zabiti_zachranare: Object.freeze({ key: 'zabiti_zachranare', heat: 80, noun: 'zabití záchranáře' }),
 });
 export { CRIMES };
 
@@ -197,7 +199,8 @@ const _warned = new Set();
 // The fifth threshold also requires a large number of distinct victims.
 const STAR_AT = Object.freeze([0, 18, 45, 80, 200, 240]);
 export const MAX_WANTED_VICTIMS = 12;
-const INJURIES = new Set(['postreleni', 'srazeni', 'zabiti', 'napadeni_policisty', 'zabiti_policisty']);
+const INJURIES = new Set(['postreleni', 'srazeni', 'zabiti', 'napadeni_policisty', 'zabiti_policisty',
+  'napadeni_zachranare', 'zabiti_zachranare']);
 const HEAT_MAX = 260;
 
 const HYST = 0.18;        // a star is lost 18 % of its band BELOW where it was won

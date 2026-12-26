@@ -275,7 +275,9 @@ export function chainTrip(c, stops, i0, i1, halt = 0) {
   // The schedule only calls at a stop that is AHEAD of it: a first call at the
   // very start of its road (a terminus mapped at the end of the way) is put
   // two metres down it, or the trip would leave without ever having stood there.
-  if (arcs[0] < startS + 2) arcs[0] = startS + 2;
+  // Arcs are relative to the spawn point. The first edge's base already
+  // subtracted startS, even when streaming starts mid-line at a long edge.
+  if (arcs[0] < 2) arcs[0] = 2;
   // arcs must strictly increase or the schedule cannot stop at them in order
   for (let j = 1; j < arcs.length; j++) if (arcs[j] < arcs[j - 1] + 12) arcs[j] = arcs[j - 1] + 12;
   // …and stay on the road there is: two calls a few metres apart at the very
@@ -283,7 +285,7 @@ export function chainTrip(c, stops, i0, i1, halt = 0) {
   if (arcs[arcs.length - 1] > base - 1) {
     arcs[arcs.length - 1] = base - 1;
     for (let j = arcs.length - 2; j >= 0 && arcs[j] > arcs[j + 1] - 12; j--) arcs[j] = arcs[j + 1] - 12;
-    if (arcs[0] < startS + 2) return null;
+    if (arcs[0] < 2) return null;
   }
   const len = Math.min(base, arcs[arcs.length - 1] + END_ON);
   return { route, startS, len, arcs };

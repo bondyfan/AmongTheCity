@@ -1,4 +1,5 @@
 import { venueActor } from './npc-impact.js';
+import { watchMedic } from './rescue-alert.js';
 import { footPath } from './rescue-walk.js';
 import { makeCitizen } from './citizen.js';
 import { PLAYER_SCALE } from './config.js';
@@ -83,7 +84,8 @@ export class RescueCrew {
       body.group.scale.setScalar(PLAYER_SCALE);
       body.group.visible = false;
       service.scene.add(body.group);
-      venueActor(service.scene,body);
+      const person = venueActor(service.scene,body);
+      if (!u.funeral) watchMedic(service,person);
       const side = sign*laneSide();
       return { ...offset(this.van,side*.54,-.54), body, stride:0, side };
     });
@@ -355,13 +357,25 @@ export class RescueCrew {
     return false;
   }
 
-  dispose() {
+  releaseEquipment() {
     stopVoice(this);
     this.p.cit?.setLod?.(null);
     this.bed.removeFromParent();
     this.doors.remove();
-    for (const actor of this.actors) actor.body.dispose();
     if (this.van._door && !this.u.boarding) setDoor(this.van,0,0);
+  }
+
+  // The retreat owns the survivor and the original falling body from here on.
+  abandon() {
+    this.go('startle');
+    this.releaseEquipment();
+    if (!this.u.boarding && this.van.rescue) setDriver(this.van,null);
+    this.p = {};
+  }
+
+  dispose() {
+    this.releaseEquipment();
+    for (const actor of this.actors) actor.body.dispose();
     if (!this.u.boarding) setDriver(this.van,undefined);
   }
 }

@@ -1,6 +1,7 @@
 import { MOBILE } from './mobile.js';
 import { brookCells } from './water/brook-survey.js';
 import { carParcel, openDriveway } from './stores/showgates.js';
+import { markFenceGates } from './metal-fence-plan.js';
 import { makeSite } from './stores/site.js';
 import { chainById, storeChain } from './stores/chains.js';
 import { markShowroom, markSalesPoint } from './stores/showplaces.js';
@@ -33,9 +34,12 @@ import { readPools } from './pools/catalog.js';
 
 import { surveySquares } from './town-squares.js';
 import { stationSquare } from './pardubice-square.js';
+import { mapShelters } from './stop-shelters/map.js';
+import { hospitalTile, hospitalLots, hospitalWays } from './hospital-pardubice/plan.js';
 import { brnoBarriers } from './brno-nadrazi/plan.js';
 import { forecourtFences, stationWays } from './praha-nadrazi/plan.js';
 import { stampDistricts } from './czech-districts.js';
+import { fitBuilding } from './building-proportions.js';
 import { stampPartyWallsSteps } from './partywalls.js';
 import { withRoadPatches } from './roadpatches.js';
 import { servicesInto } from './d11services.js';
@@ -2892,12 +2896,14 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   // Keep the island canopy clear of both the stamped IDs and the road patches
   // counting down from the end of the tile's block.
   if (region().czech) stationSquare(data, buildings, (slot + 1) * IDS_PER_TILE - 1024);
+  if (region().czech) mapShelters(data, buildings, (slot + 1) * IDS_PER_TILE - 1026);
   // f._pw: shared walls, this tile only, a few thousand edges a step (partywalls.js)
   if (region().id === 'be-liege') yield* stampLiege(buildings, data.roads ?? []);
   yield* stampPartyWallsSteps(buildings);
   yield* surveySquares(data);
   yield* stampDistricts(buildings, data.roads);
   if (region().czech) yield* stampShopTenants(buildings,data.venues);
+  if (region().czech) yield* stepEach(buildings, fitBuilding);
   yield;
   // trees are bare [x,z] pairs — wrap so they can carry _home/_id like the rest
   const trees = (data.trees ?? []).map(t => ({ p: [t], _id: ++next }));
@@ -2914,6 +2920,10 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
 
   // ids for the resident layers continue past the heavy ones in the same slot
   let roads = stamp(data.roads), rails = stamp(data.rails), paved = stamp(data.paved);
+  if (region().czech && hospitalTile(data)) {
+    paved = hospitalLots(paved, (slot + 1) * IDS_PER_TILE - 1025);
+    if (!kept) hospitalWays(roads);
+  }
   if (!kept) stationWays(data, roads);
   const water = stamp(data.water), green = stamp(data.green);
   roads = withRoadPatches(roads, data.tx, data.tz, (slot + 1) * IDS_PER_TILE);   // ways the build dropped (js/roadpatches.js)
@@ -2987,6 +2997,7 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   barriers = forecourtFences(data, barriers);
   for (const site of driveways) barriers = openDriveway(barriers, site);
   yield* bucketizeSteps(stage, barriers, 'barriers', touched);
+  yield* markFenceGates(stage,furniture);
   // Assign any extra OSM point ids last so existing ids stay stable.
   if (data.playPoints?.length) {
     yield* bucketizeSteps(stage, stamp(data.playPoints), 'green', touched);

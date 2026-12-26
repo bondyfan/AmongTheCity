@@ -91,7 +91,8 @@ export function plant(state,av,mesh,fig,skin,head,st,world,strength) {
   const reset=state.at<0 || dt>.24 || state.root.distanceToSquared(pos)>.55;
   state.at=now;state.root.copy(pos);
   const moving=st.kind==='move';
-  for(let i=0;i<2;i++) fit(state.legs[i],av,fig,skin,model,world,scale,(st.phase+.5*i)%1,moving,reset,smooth(2.7,3.55,st.v));
+  const pace = smooth(2.7,3.55,st.poseV ?? st.v);
+  for(let i=0;i<2;i++) fit(state.legs[i],av,fig,skin,model,world,scale,(st.phase+.5*i)%1,moving,reset,pace);
   const [l,r]=state.legs;
   // Follow the load transfer continuously even if the collision capsule has
   // just stepped up. The swing foot stays clear of the higher tread.

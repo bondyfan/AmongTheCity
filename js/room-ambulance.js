@@ -2,6 +2,7 @@
 // at the edges of two players' views, so send the lane, including elevation.
 import { approach } from './rescue-route.js';
 import { RescueCrew } from './rescue-crew.js';
+import { lostPartner } from './rescue-retreat.js';
 
 const gap = (p,q) => Math.hypot(p.x-q.x,p.z-q.z);
 
@@ -101,8 +102,20 @@ export class RoomAmbulances {
       r={id:call.id,path,patient:{x:p.x,y:p.y,z:p.z,heading:p.h},ticks:0};
       this.active.set(uid,r);
     }
-    const age=(now-call.eta)/1000;
     const duration=Math.max(4,r.path.length/11);
+    if (r.unit && (lostPartner(r.unit.crew) || r.unit.car.damage>=1 || r.unit.car._rammedT>0)) {
+      if (r.unit.crew) this.service.retreatResponse(r.unit);
+      else this.service.withdraw(r.unit);
+      r.unit=null;
+      r.done=false;
+      r.ticks=0;
+      r.retries=(r.retries ?? 0)+1;
+      // Reuse the same fall and approach. Never catch up the replacement's
+      // care clock from the first crew's ETA or revive with a missing crew.
+      r.eta=now+(3+duration)*1000;
+    }
+    if (r.retries>3) return;
+    const age=(now-(r.eta ?? call.eta))/1000;
     if (age < -duration) return;
     const pose=vanPose(r.path,age+duration,duration);
     const u=r.unit ??= this.service.respond(r.patient,pose);

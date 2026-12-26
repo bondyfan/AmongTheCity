@@ -22,6 +22,7 @@ import { updatePrecipitation } from './precipitation.js';
 import * as THREE from 'three';
 import { SPAWN, CITY_DATA_URL, CAR_COLORS, CAR, START_PLACES, FLEET_STRIDE, HOSPITALS } from './config.js';
 import { arriveText, nearestHospital, tilesReady } from './startplace.js';
+import { hospitalWalk, underHospitalCanopy } from './hospital-pardubice/exit.js';
 import { region, regionHref, regionKey, unproject, mapUrl, setCarryHook, regionId, REGIONS, enterRegion, arrival, registerSpawns } from './regions.js'; // which world this page is
 import { manifestUrl, legacyFallback, needsLegacyAt, arrivalChoice, regionStartPoint, arriveLine } from './regionboot.js';
 import { updateWater } from './water/surface.js';
@@ -153,6 +154,7 @@ import { anyPanelOpen } from './panel.js';
 import { ticketApp } from './phone-tickets.js';
 import { Express, screenFade } from './express.js';
 import { Weapons } from './weapons.js';
+import { createIncidents } from './incidents/index.js';
 import { SpeedStreaks } from './speedfx.js';
 import { SkidMarks } from './skidmarks.js';
 import { updateVehicleMud, clearMudLens } from './vehicle-mud.js';
@@ -212,6 +214,8 @@ import { RoomCars } from './room-cars.js';
 import { PublicCarRepairs } from './public-car-repairs.js';
 import { hearShot } from './room-combat.js';
 import { RoomPvp } from './room-pvp.js';
+import { createPlayerHitFeedback } from './player-hit/feedback.js';
+import { wound, clearWounds } from './characters/wounds.js';
 import { CarHandoff, driving } from './netcarhandoff.js';
 import { makeNetCrew } from './netcrew.js';
 import { makeNetUI } from './netui.js';
@@ -484,6 +488,7 @@ function pumpStoryOver(dt) {
   // (js/story-over.js keeps the card's clock: a death UNDER the card, while the
   // start is still being built, makes this move and its revive due again)
   if (dueMove(o, dt, vitals.down())) {
+    world.incidents?.reset();
     // part two has its own way back, and its own start when it is replayed
     const two = heist || o.replay === 'part2';
     if (!two) { journey?.dispose(); journey = null; meeting?.close?.(); meeting = null; }
@@ -605,6 +610,7 @@ function launchRace(choice) {
     radio.stop(true);
     crimeLaw?.clear();
     crimeLaw = null;
+    world.incidents?.dispose();
     police?.dispose();
     police = null;
     if (roadLaw) roadLaw.police=null;
@@ -693,6 +699,7 @@ function spawnRaceCar(previous) {
     placeFleets(world.city);
   }
   vitals.reset();
+  playerHit?.reset();
   const {x,z,heading} = raceStart;
   const car = vehicles.add('octavia',x,z,heading,0x2061aa);
   fuel.fill(car,Infinity);
@@ -722,6 +729,7 @@ let cyclists = null;     // people on bicycles (js/cyclists.js)
 // is 10.8 m from the nearest road and 12.6 m from the nearest wall — near
 // enough to walk to a car, far enough not to be run over on arrival.
 const HOSPITAL = { x: 2291, z: 295 };
+let hospitalExit = null;
 
 // Reused across every stepGame — see the note at its use site.
 const _vitCtx = { car: null, heli: null, jet: null, player: null, onFoot: true };
@@ -735,6 +743,7 @@ const _wntCtx = { x: 0, z: 0, onFoot: true, car: null, police: null };
 const _polCtx = { x: 0, z: 0, car: null, onFoot: true, y: NaN };
 let _stationT = 0;
 let footCombat = null, walkingFrame = false;
+let playerHit = null;
 
 let combat = null;       // fists, and what falls out of people — js/combat.js
 let fightFx = null;      // a few drops of blood in the air (js/fightfx.js)
@@ -975,6 +984,7 @@ function updateCamera(dt) {
   armFoot = false;
   armTravel = false;
   const drag = input.takeDrag();
+  if (hospitalExit) drag.x = drag.y = 0;
   if (shopping()) {
     const eye = camera.position;
     fpHideSelf(Math.hypot(eye.x - player.pos.x, eye.y - player.y - 1.55, eye.z - player.pos.z) < .64);
@@ -1338,6 +1348,7 @@ function updateCamera(dt) {
   if (!flying && !indoors && world.brezuvky?.clipCamera(tx,ty,tz,camSmooth)) fpHideSelf(true);
   if (walkingFrame && clipShopWindow(tx,ty,tz,camSmooth)) fpHideSelf(true);
   camera.position.copy(camSmooth);
+  if (walkingFrame) underHospitalCanopy(camera.position, player);
   if (waterPlay?.active) waterPlay.waters.camera(camera.position,tx,ty,tz,waterPlay.level,!!waterPlay.ride);
   if (miruLight.value && player.grounded && moving && !game.car && !game.heli && !game.jet && !input.mouse.right) {
     const k = .016 * miruLight.value * Math.min(1, player.speed / 3);
@@ -1351,6 +1362,7 @@ function updateCamera(dt) {
   // whether the boom is overhead or down by the kerb. Looking up is the boom
   // going low, not the aim leaving the car.
   camera.lookAt(tx, ty, tz);
+  hospitalExit?.frame(camera);
   applyLens(dt, fov, home?.inside ? .075 : CAM_NEAR);
 }
 
@@ -1888,7 +1900,7 @@ function atSelene() {
 
 input.onKey('KeyE', () => {
   if (game.mode !== 'play' || worldMap?.open) return;
-  if (raceArrival) return;
+  if (raceArrival || hospitalExit) return;
   if (raceSession) { raceSession.menu(); return; }
   if (welcome && (welcome.filming || document.body.dataset.panelOpen || anyPanelOpen())) return;
   if (phone?.isOpen || dealer?.open || antiStrike?.open) return;
@@ -2322,6 +2334,7 @@ function pumpArrest(dt) {
     o.veil.querySelector('span').textContent = 'Pokračuješ od posledního uložení';
   }
   if (due.back) {
+    world.incidents?.reset();
     if (player.ragdoll) player.endRagdoll();
     player.held = null;
     const at = career.reloadLast();
@@ -2587,7 +2600,7 @@ function updateStationCars(x, z) {
 // player has no car, heli or jet and reads as on foot (flight.js cabinBusy).
 // The hands are the UI's (fistsBusy): the big map or any panel owns the mouse.
 function fistsTaken() {
-  return !!(vitals.down() || arrest || storyOver || raceArrival || welcome?.filming || journey?.filming || meeting?.filming || heist?.filming
+  return !!(vitals.down() || hospitalExit || arrest || storyOver || raceArrival || welcome?.filming || journey?.filming || meeting?.filming || heist?.filming
     || flightNow()?.cabinBusy);
 }
 function fistsBusy() {
@@ -3917,6 +3930,7 @@ async function boot() {
   // (?devmode&signs=plain: the chains' names in type instead of their drawn marks, to compare)
   if (isDevMode() && /[?&]signs=plain(&|$)/.test(location.search)) SIGN_STYLE.logos = 'plain';
   setStoreCity(city);
+  world?.incidents?.dispose();
   world = new CityWorld(scene, city);
   if (regionId() !== 'mahe') installStreetFade(world);
   career.restoreBuildings(world);
@@ -4328,6 +4342,13 @@ async function boot() {
 
   // ---- fists, and the people who mind ----
   fightFx = new FightFx(scene);
+  playerHit = createPlayerHitFeedback({ scene,
+    skin: { group: () => player?.mesh, wound, clearWounds },
+    enabled: () => game.mode==='play' && graphics.active==='webgpu' && graphics.inWorld &&
+      !graphicsLost && !document.hidden && !fistsBusy() && !shopping() && !storyOver,
+    audio: () => getSettings().volume > 0 && audioGraph(),
+  });
+  vitals.onRevive(playerHit.reset);
   fightHud = new FightHud(document);
   // Every source a fist can find somebody in: the crowd, and the driver thrown
   // out of a jacked car (each needs nearest() and hurt(); one without them is
@@ -4377,6 +4398,7 @@ async function boot() {
     footCombat.emit=ev=>CityNetWS.sendEvent(ev);
     footCombat.pvp=new RoomPvp(net,footCombat,vitals,()=>game.mode==='play' && !antiStrike?.open && !visiting() && !shopping() &&
       !spaceflight?.active && !flightNow()?.cabinBusy && !trains?.riding && !storyOver);
+    footCombat.pvp.feedback = playerHit;
     footCombat.sharedDamage=(c,pane)=>roomCars.damage(c,pane);
   }
   placement=new Placement({game,player,world,scene,vehicles,parked,ghosts,helis,fighters,canvas:renderer.domElement,
@@ -4405,6 +4427,7 @@ async function boot() {
       return () => { stop?.(); remove?.(); };
     },
     onArrest: () => busted(), onTackle: () => tackled() });
+  if (police) police.gunfire.feedback = playerHit;
   // (another region's own hospitals, js/regions.js: Pardubice is 7 800 km from Mahé)
   if (police?.officers) {
     police.officers.world = world;
@@ -4412,6 +4435,10 @@ async function boot() {
   }
   ambulance = new Ambulance({ traffic, vehicles, city, scene, peds, say:ui_hint,
     hospital: region().hospitals?.[0] ?? HOSPITAL, hospitals: region().hospitals ?? HOSPITALS });
+  if (!raceChoice) world.incidents = createIncidents({
+    scene, world, traffic, vehicles, peds, police, wanted, ambulance, player, camera, climate,
+    get relaxed() { return relaxed; },
+  });
   // Speeding past the police and running a red under their noses: one star
   // (Frank, 21 Nov 2026). It reads the traffic's edges and lights and writes
   // only your own heat.
@@ -4465,6 +4492,7 @@ async function boot() {
   // lamps, for the length of the death card. vitals.down() is a flag; the
   // world keeps running underneath it and only INPUT is taken away.
   vitals.onDown((cause) => {
+    hospitalExit = null;
     traders?.close();
     statusbar.banner('SEJMUT', 'wasted');
     // Shot on his knees: the death owns him, not the arrest (js/arrest-card.js).
@@ -4545,14 +4573,21 @@ async function boot() {
   function hospital() {
     if (!vitals.down()) return;
     player.endRagdoll();
-    const hosp = nearestHospital(player.pos.x, player.pos.z);
+    const destination = nearestHospital(player.pos.x, player.pos.z);
+    if (regionId() === 'cz' && !raceChoice && !raceSession && !welcome?.filming && !game.heli && !waterPlay.active) {
+      hospitalExit = hospitalWalk(destination, player, input);
+    }
+    // Revive listeners need the safe end of the walk.
+    const hosp = hospitalExit?.outside ?? destination;
+    if (hospitalExit) camYaw = player.heading = hospitalExit.heading;
     player.pos.x = hosp.x;
     player.pos.z = hosp.z;
     player.y = world?.terrain?.heightAt?.(hosp.x, hosp.z) ?? player.y;
     // A failed payment must never keep someone dead.
     wallet.pay(PRICE.hospital.fee, 'nemocnice');
     vitals.revive();
-    freeCar?.request(player.pos, player.heading);
+    const parking = hospitalExit?.parking;
+    freeCar?.request(parking ?? player.pos, parking?.heading ?? player.heading);
     footCombat.arms.refill();
     statusbar.hideBanner();
     camInit = false;
@@ -4674,7 +4709,7 @@ function tick(src) {
   }
   try {
     const elapsed = clock.getDelta();
-    if (graphicsLost && !net) { soundscapes.stop(); return; }
+    if (graphicsLost && !net) { playerHit?.reset(); soundscapes.stop(); return; }
     if (placement?.view && (!placement.ctx.allowed() || document.body.dataset.panelOpen)) placement.cancel();
     if (game.mode==='play' && world?.repairs && player) {
       world.carRepairs?.update(world.repairs.clock());
@@ -4694,6 +4729,7 @@ function tick(src) {
     graphics.world(game.mode === 'play' && !antiStrike?.match?.active && !spaceflight?.active && !visiting());
     if (!graphics.inWorld) quality.frame(null);
     if (!graphics.inWorld) clearMudLens();
+    if (!graphics.inWorld) playerHit?.reset();
     if (antiStrike?.match?.active || spaceflight?.active || visiting()) rainAudio(0, false);
     if (game.mode!=='play' || antiStrike?.match?.active || spaceflight?.active || visiting()) soundscapes.stop();
     if (antiStrike?.match?.active) {
@@ -4723,9 +4759,10 @@ function tick(src) {
       remaining -= dt;
       stepGame(dt, fromInterval || document.hidden ? 0 : Math.min(elapsed, .5));
     }
+    playerHit?.update(Math.min(elapsed,.05), camera);
     // Timer ticks simulate the city but skip the film's camera pass.
     // Keep the last film frame on screen during a stall.
-    if ((fromInterval || document.hidden) && (raceArrival || welcome?.filming)) return;
+    if (hospitalExit?.waiting || ((fromInterval || document.hidden) && (raceArrival || welcome?.filming || hospitalExit))) return;
     // A region transfer is covered by the loading screen. Do not send the
     // partially streamed city to the GPU while its road profiles settle.
     if (MOBILE && (game.mode === 'boot' || document.hidden || graphicsLost)) return;
@@ -5058,12 +5095,17 @@ function stepGame(dt, visibleSeconds) {
       && !flightNow()?.posePlayer(dt, input)) {
     if (!world.interiors?.palac?.salon.visit?.pose(dt) && !world.stores?.posePlayer(dt, player) && !world.interiors?.epee?.pose(dt, player)) {
       walkingFrame = true;
+      if (hospitalExit && (antiStrike?.open || arrest || storyOver || journey || meeting || heist || raceArrival)) hospitalExit = null;
       if (antiStrike?.open) player.speed = 0;
-      else if (!world.clubs?.duplex.carry(dt,player)) player.update(dt, { input, camYaw, world });
+      else if (!world.clubs?.duplex.carry(dt,player)) {
+        if (hospitalExit && !hospitalExit.step(dt, world, visibleSeconds !== 0)) hospitalExit = null;
+        if (!hospitalExit) player.update(dt, { input, camYaw, world });
+      }
       if (!fistsTaken() && waterPlay.walkIn()) walkingFrame = false;
     }
   }
   {
+    if (!walkingFrame) hospitalExit = null;
     const walking = !shopping() && !waterPlay.active && !player.bike && !game.car && !game.heli && !game.jet && !trains?.riding && !player.inCar && !player.ragdoll;
     world.interiors?.visit.step(dt, walking ? player : null, world.interiors, camYaw);
     // after the player has moved: a trolley follows the hands that push it
@@ -5172,7 +5214,8 @@ function stepGame(dt, visibleSeconds) {
       cityLife.kerb.roomTod = net ? ROOM_PARK_TOD : null;
       cityLife.kerb.reserved = freeCar?.car;
     }
-    parkingLots?.update(dt, player.pos, tod(), career.activeStory() === 'forecourt' ? vasekCar : freeCar?.car);
+    const loan = freeCar?.car ?? (freeCar?.pending && hospitalExit?.parking);
+    parkingLots?.update(dt, player.pos, tod(), career.activeStory() === 'forecourt' ? vasekCar : loan);
     cityLife?.update(dt, player.pos, tod());
   }
   roadWorks?.update(dt, traffic.now(), sky?.nightK ?? 0, player.pos.x, player.pos.z);
@@ -5206,6 +5249,7 @@ function stepGame(dt, visibleSeconds) {
   heli = game.heli ?? nearestParked(helis, player.pos.x, player.pos.z, Infinity);
   jetNearest = game.jet ?? nearestParked(fighters, player.pos.x, player.pos.z, Infinity);
   if (weapons) weapons.update(dt, { cars: weapons.live.length ? _blastList() : [], pilot:game.heli, peds });
+  world.incidents?.update(dt);
   updateAim(dt);
   clouds?.update(dt, camera, sky?.sunDir, sky?.nightK ?? 0, climate.cloud, world?.brezuvky?.cloudLight);
   const waterTime = performance.now() * .001;
@@ -5381,10 +5425,11 @@ function stepGame(dt, visibleSeconds) {
     game.car || player.inCar || game.heli || game.jet || trains?.riding || flightNow()?.aboard || journey?.aboard);
   // Wait until the garage has restored any purchased car before choosing a bay.
   if (!raceArrival) raceSession?.update();
-  if (freeCar?.pending && !vitals.down()) {
+  if (freeCar?.pending && !vitals.down() && !hospitalExit?.facingDoor) {
     const car = freeCar.update(dt);
     if (car && !welcome?.filming) {
-      const d = Math.hypot(car.x - player.pos.x, car.z - player.pos.z);
+      const at = hospitalExit?.outside ?? player.pos;
+      const d = Math.hypot(car.x - at.x, car.z - at.z);
       policeToast(regionId() === 'mahe' ? carLabel(car) : 'Modrá Škoda Octavia', { icon: '🚙', kind: 'good', ms: 7500,
         sub: d < 3.4 ? (MOBILE ? 'U dveří auta klepni na Akce' : 'Odemčeno · plná nádrž · E u dveří auta')
           : 'Odemčeno · plná nádrž · ' + Math.round(d) + ' m od tebe' });
@@ -5900,7 +5945,12 @@ async function start() {
 // rather than 'beforeunload' because Safari and every mobile browser fire it
 // on the bfcache path too, where beforeunload simply never runs. Guarded and
 // nulled: single player has no `net`, and a second pagehide must not resend.
+document.addEventListener('visibilitychange', () => { if (document.hidden) playerHit?.reset(); });
 window.addEventListener('pagehide', event => {
+  if (event.persisted) playerHit?.reset();
+  else playerHit?.dispose();
+  if (event.persisted) world?.incidents?.reset();
+  else world?.incidents?.dispose();
   if (!event.persisted) welcome?.dispose();
   placement?.cancel();
   traders?.clear();
@@ -5936,6 +5986,7 @@ function leaveCity() {
 }
 
 start().catch(err => {
+  world?.incidents?.dispose();
   if (raceChoice?.live) return cancelArrival(err);
   clearStart?.();
   $id('loading-music')?.pause();

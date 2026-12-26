@@ -51,6 +51,7 @@ import { landmarkOf } from './landmarks.js';
 import { BuildingModel, Debris, Dust } from './destructible.js';
 import { buildingWallHex, facadeCells, roofGeometry } from './meshes.js';
 import { installInteriorRepairs } from './interior-repairs.js';
+import { rocketContact, igniteBreach } from './incidents/impact.js';
 import { WindowDamage, nearOpening } from './window-damage.js';
 import { stepActor } from './npc-impact.js';
 import { pickOutfit } from './wardrobe.js';
@@ -607,7 +608,10 @@ export class Interiors {
     const m = this.models.get(id);
     if (!m) return;
     this._collapsing?.delete(m);
-    if (m.damaged) this.damageVersion++;
+    if (m.damaged) {
+      this.damageVersion++;
+      this.world?.incidents?.repair(id);
+    }
     this._approach?.delete(m);
     for (let i = this.occupants.length - 1; i >= 0; i--)
       if (this.occupants[i].model === m) this._despawn(i);
@@ -686,10 +690,11 @@ export class Interiors {
    * First hit promotes the building out of the chunk mesh so its own boxes can
    * be holed; every hit afterwards is just another blast on the same model.
    */
-  damage(f, x, y, z, r, power = 1, time, changed) {
+  damage(f, x, y, z, r, power = 1, time, changed, rocket, inside) {
     // A landmark has no box model to hole (js/landmarks.js): a protected
     // monument shrugs the blast off rather than turn into a generic block.
     if (palacPart(f) || landmarkOf(f)) return 0;
+    const cold = rocket?.hit && inside && !this.models.has(f._id);
     const m = this.activate(f, true);
     if (!m) return 0;
     this._approach?.delete(m);
@@ -699,7 +704,9 @@ export class Interiors {
     }
     if (m._pop) m._pop.alert = { x, z, r: r * 4.5 };
     if (m.dseq === undefined) m.dseq = ++this._dseq;   // the order it was wrecked in
+    const contact = rocket?.hit && rocketContact(m, rocket.hit, cold);
     const lost = m.blast(x, y, z, r, power, time);
+    if (lost > 0 && contact) igniteBreach(this.world, m, rocket, contact);
     (this._collapsing ??= new Set()).add(m);
     this.damageVersion++;
     const id = f._id;
@@ -1084,6 +1091,8 @@ export class Interiors {
       const d = Math.hypot(dx, dz);
       if (d < 0.55) {
         if (o.flee > 0) { this._despawn(i); continue; }   // reached the stairs
+        // A stopped walk clock would leave one foot suspended mid-stride.
+        if (o.cit?.state?.kind === 'move') o.cit.standPose();
         if ((o.wait -= dt) <= 0) {
           const spot = residentSpot(o.model, o.fi, pickRoom(plan, o.fi));
           if (spot) {
@@ -1124,7 +1133,7 @@ export class Interiors {
         // walked, not asked: the pose and the stride, nothing else this frame
         o.mesh.position.set(o.x, o.y, o.z);
         o.mesh.rotation.y = o.heading;
-        o.animate(o.walkT, 0.7, 0, o.speed);
+        if (d >= .55 || !o.cit?.state) o.animate(o.walkT, 0.7, 0, o.speed);
         continue;
       }
       o.chk = false;
@@ -1150,7 +1159,7 @@ export class Interiors {
       // with the speed they really move at: from the capped 1.3 alone the gait
       // took somebody fleeing at five metres a second for a brisk walker and
       // spun the legs at three strides a second to keep up
-      o.animate(o.walkT, o.flee > 0 ? 1.3 : 0.7, 0, o.flee > 0 ? OCC_FLEE * o.speed : o.speed);
+      if (d >= .55 || !o.cit?.state) o.animate(o.walkT, o.flee > 0 ? 1.3 : 0.7, 0, o.flee > 0 ? OCC_FLEE * o.speed : o.speed);
     }
   }
 

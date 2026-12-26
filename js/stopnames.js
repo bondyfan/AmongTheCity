@@ -9,38 +9,45 @@
 // falls behind. A dozen little canvases for the whole world.
 
 import * as THREE from 'three';
+import { standInfo } from './stop-shelters/platforms.js';
 
 const PLATES = 8;
 const REACH = 70;             // m: the stops this near wear their name
 const GRID = 128;
 const SCAN_DT = 0.6;
-const W = 0.96, H = 0.2;      // m: the plate
-const Y = 2.07;               // m over the pavement: just under the blue plate (2.22 to 2.94)
-const TEX_W = 384, TEX_H = 80;
+const W = 1.12, H = .40, Y = 1.99;
+const TEX_W = 448, TEX_H = 160;
 
-function paint(cv, name) {
+function paint(cv, name, platform, lines) {
   const g = cv.getContext('2d');
-  g.fillStyle = '#f2f2ee';
-  g.fillRect(0, 0, TEX_W, TEX_H);
-  g.strokeStyle = '#1a1c20'; g.lineWidth = 4;
-  g.strokeRect(2, 2, TEX_W - 4, TEX_H - 4);
-  g.fillStyle = '#15171a';
+  g.fillStyle = '#f6f5ee';
+  g.fillRect(0,0,TEX_W,TEX_H);
+  g.strokeStyle = '#25303a'; g.lineWidth = 5;
+  g.strokeRect(2,2,TEX_W-4,TEX_H-4);
   g.textBaseline = 'middle';
-  g.font = 'bold 46px "Arial Narrow", "Helvetica Neue", Arial, sans-serif';
-  let text = name, k = 1;
-  const room = TEX_W - 28;
-  let w = g.measureText(text).width;
-  if (w > room) k = room / w;
-  if (k < 0.55) {
-    while (text.length > 3 && g.measureText(text + '…').width * 0.55 > room) text = text.slice(0, -1);
-    text = text.trimEnd() + '…'; k = 0.55;
-    w = g.measureText(text).width;
+  g.textAlign = 'center';
+  const badge=platform ? 76 : 0;
+  if (platform) {
+    g.fillStyle = '#18232f'; g.fillRect(0,0,badge,TEX_H);
+    g.fillStyle = '#fff';
+    g.font = 'bold 63px Arial';
+    g.fillText(platform,badge/2,82,badge-10);
   }
-  g.save();
-  g.translate((TEX_W - w * k) / 2, TEX_H / 2 + 3);
-  g.scale(k, 1);
-  g.fillText(text, 0, 0);
-  g.restore();
+  g.fillStyle = '#111c29';
+  g.font = 'bold 47px Arial';
+  const room=TEX_W-badge-22, mid=(badge+TEX_W)/2;
+  g.fillText(name,mid,lines ? 41 : 84,room);
+  if (!lines) return;
+  g.fillStyle = '#144372'; g.fillRect(badge,76,TEX_W-badge,84);
+  g.fillStyle = '#fff';
+  g.font = 'bold 38px Arial';
+  if (lines.length<=26) g.fillText(lines,mid,121,room);
+  else {
+    const split=lines.indexOf(' ',Math.floor(lines.length/2)-1);
+    g.font = 'bold 34px Arial';
+    g.fillText(lines.slice(0,split),mid,99,room);
+    g.fillText(lines.slice(split+1),mid,138,room);
+  }
 }
 
 /**
@@ -73,7 +80,8 @@ export class StopNames {
    * nearEdges (x, z) => the road edges round a point
    * standY    (x, z) => the height a pole stands at (the pavement)
    */
-  constructor({ scene, city, nearEdges, standY }) {
+  constructor({ scene, city, nearEdges, standY, callsAt }) {
+    this.callsAt = callsAt;
     this.scene = scene; this.city = city;
     this.nearEdges = nearEdges; this.standY = standY;
     this._grid = new Map();       // coarse cell -> [poi, ...]
@@ -95,6 +103,18 @@ export class StopNames {
       if (!a) this._grid.set(k, a = []);
       a.push(poi);
     }
+  }
+
+  _refresh(p,poi) {
+    const info=standInfo(poi.p);
+    const calls=info ? null : this.callsAt?.(...poi.p);
+    const count=calls?.length ?? 0;
+    if (p.stop===poi && count===p.calls) return;
+    const refs=info?.[1] ?? [...new Set((calls??[]).map(c=>c.line.ref).filter(Boolean))]
+      .sort((a,b)=>a.localeCompare(b,'cs',{numeric:true})).join(' ');
+    paint(p.cv,poi.n,info?.[0] ?? poi.platform,refs);
+    p.tex.needsUpdate=true;
+    p.calls=count;
   }
 
   _plate() {
@@ -160,17 +180,17 @@ export class StopNames {
     // (a plate hung before the ground under it had loaded is hung again)
     for (const p of this._plates) {
       if (!p.stop) continue;
-      const y = (this.standY?.(p.stop.p[0], p.stop.p[1]) ?? 0) + Y;
+      this._refresh(p,p.stop);
+      const y = (this.standY?.(p.mesh.position.x,p.mesh.position.z) ?? 0) + Y;
       if (Math.abs(y - p.mesh.position.y) > 0.03) { p.mesh.position.y = y; p.mesh.updateMatrix(); }
     }
     for (const { poi } of near) {
       if (this._byStop.has(poi)) continue;
       const p = this._plate();
       if (!p) break;
-      const x = poi.p[0], z = poi.p[1];
-      const d = streetDir(x, z, this.nearEdges(x, z), _dir);
-      paint(p.cv, poi.n);
-      p.tex.needsUpdate = true;
+      const x = poi._post?.x ?? poi.p[0], z = poi._post?.z ?? poi.p[1];
+      const d = poi._post ?? streetDir(x, z, this.nearEdges(x, z), _dir);
+      this._refresh(p,poi);
       // the plate's faces look along the street, as the blue plate's do
       p.mesh.position.set(x, (this.standY?.(x, z) ?? 0) + Y, z);
       p.mesh.rotation.y = Math.atan2(d.dx, d.dz);

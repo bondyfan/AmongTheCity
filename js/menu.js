@@ -29,7 +29,7 @@ import { startHealthPoll } from './menuhealth.js';
 import { fmtPlayed, FREE_SAVE_KEY } from './savegame.js';
 import { confirmPanel, anyPanelOpen } from './panel.js';
 import { kc } from './prices.js';
-import { FREE_BAG_KEY } from './playrules.js';
+import { DEFAULT_FREE_REALISTIC, FREE_BAG_KEY } from './playrules.js';
 import { chooseCity } from './freecities.js';
 import { freeActions, freeMenu, freeStart, replayChoice } from './welcome/free-menu.js';
 import { chooseRace } from './race/panels.js';
@@ -315,7 +315,7 @@ export function showMenu(onStart) {
       if (czech) stopScene();
       setTimeout(() => { if (!czech) stopScene(); overlay.remove(); }, 900);
       onStart?.(); // Start loading music within the click that unlocks playback.
-      resolve(online ?? { mode, name: loadName(), start, freeroam, campaign, realistic: freeChoice?.realistic ?? false,
+      resolve(online ?? { mode, name: loadName(), start, freeroam, campaign, realistic: freeChoice?.realistic ?? (freeroam && DEFAULT_FREE_REALISTIC),
         ...(freeChoice?.freeOpening && {freeOpening:freeChoice.freeOpening, freeOwner:soloKey(FREE_SAVE_KEY)}) });
       return true;
     };
@@ -383,7 +383,7 @@ export function showMenu(onStart) {
       const actions = czech && !reset && !options.direct
         ? freeActions(local.welcome && progress(local)) : [];
       const choice = action === 'replay' ? replayChoice
-        : !action && options.direct ? {id:'pardubice', realistic:false}
+        : !action && options.direct ? {id:'pardubice'}
         : await chooseCity(reset ? null : savedCity(roam), loadStart(), czech ? null : region(), null, '', actions);
       if (closed || !choice || owner !== account()?.uid) { trigger.focus(); return; }
       if (choice.welcome) return playWelcome();

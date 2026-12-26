@@ -175,7 +175,7 @@ export function roofCap(sink, ring, topY, area, r, g, b, ov = 0, soffit = false,
     }
   }
   // A fan can span the open notch of an L or U even if the inset is
-  // simple. Reuse the courtyard triangulator on irregular Prague blocks.
+  // simple. Reuse the courtyard triangulator on irregular buildings.
   if (crown) for (const [i,j,k] of crown)
     sink.triFacing(inner[i][0], ry, inner[i][1], inner[j][0], ry, inner[j][1],
       inner[k][0], ry, inner[k][1], 0, 1, 0, r, g, b);
@@ -274,7 +274,7 @@ export function roofInto(sink, f, typ, roof, topY, wallRGB, storeys, opts) {
     // grammar is drawn at all: not on the far shell ring)
     if (!capRise && !hasCourtyard(f) && !(roof.pragueCap && f.i?.length)) {
       cap = { dormers: !opts?.bare && !!roof.steep && !!roof.attic && wearsGrammar(f, typ) };
-      if (roof.pragueCap) cap.tri = opts?.tri;
+      if (roof.pragueCap || typ === 'house' || typ === 'civic') cap.tri = opts?.tri;
       capRise = roofCap(sink, f.o, topY, S.area, rr[0], rr[1], rr[2], roof.ov, !!opts?.soffit, tag,
         capFactors(f), wallRGB, cap);
       if (!capRise && roof.pragueCap && f.o.length < 80) {

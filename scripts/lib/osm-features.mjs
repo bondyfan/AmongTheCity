@@ -273,6 +273,9 @@ function processBuildings(els, owns) {
       if (!owns(o[0])) return;           // first-vertex tile ownership (see header)
       if (Math.abs(area(o)) < 8) return; // sub-8 m² slivers add nothing
       const b = { o, h: +buildingHeight(t).toFixed(1) };
+      // Disambiguate real measurements that happen to equal an old default.
+      if ((b.h === 7.4 || b.h === 10.5) && parseFloat(t.height ?? t['building:height']) > 0) b.measuredHeight = true;
+      if (t['roof:shape'] === 'gabled') b.mappedRoof = true;
       if (i?.length) b.i = i;
       const lv = parseFloat(t['building:levels']);
       if (lv > 0) b.lv = lv;
@@ -280,6 +283,7 @@ function processBuildings(els, owns) {
         b.c = CZ_COLOURS[t['building:colour']] ?? t['building:colour'];
       const kind = t.building === 'yes' ? (t.amenity ?? t.shop ? 'commercial' : 'yes') : t.building;
       b.t = kind;
+      if (t.shelter_type === 'public_transport') b.busShelter = true;
       if (t.name) b.n = t.name;
       // WHAT IT SELLS, not merely that it sells something. The shop VALUE was
       // read here only to turn `building=yes` into `commercial` and was then
@@ -689,7 +693,14 @@ function processPois(els, owns) {
     if (seen.has(k)) continue;
     seen.add(k);
     const pt = [px(el.lon), pz(el.lat)];
-    if (owns(pt)) out.push({ p: pt, t: kind, n: t.name });
+    if (owns(pt)) {
+      const poi = { p: pt, t: kind, n: t.name };
+      if (kind === 'bus_stop') {
+        if (t.shelter === 'no') poi.uncovered = true;
+        if (t.local_ref) poi.platform = t.local_ref;
+      }
+      out.push(poi);
+    }
   }
   return out;
 }

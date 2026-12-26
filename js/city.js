@@ -2898,7 +2898,7 @@ export class CityWorld {
    * else. Forward it — without it a hit that reaches a player twice (once live,
    * once inside somebody's snapshot) detonates twice.
    */
-  applyHit(hit) {
+  applyHit(hit, replay = false) {
     if (!hit) return false;
     const x = +hit.x, y = +hit.y, z = +hit.z;
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return false;
@@ -2922,12 +2922,16 @@ export class CityWorld {
       },rec);
     }
     this._rememberHit(rec);
+    // Both live rocket launchers supply the exact configured blast radius.
+    // Wall impacts from vehicles supply 2–3.2 m. Never arm a defaulted
+    // radius, a clamped packet or a demolition history replay.
+    if (!replay && hit.r === MISSILE.blast) this.incidents?.arm(rec);
     if (!this._hitReady(x, z)) {
       this._pendingHits.push(rec);
       if (this._pendingHits.length > PENDING_HITS_MAX) this._pendingHits.shift();
       return false;
     }
-    this.damageBuilding(null, x, y, z, r, this.repairs && rec);
+    this.damageBuilding(rec, x, y, z, r, this.repairs && rec);
     return true;
   }
 
@@ -2935,7 +2939,7 @@ export class CityWorld {
   applyHits(list) {
     if (!Array.isArray(list)) return 0;
     let n = 0;
-    for (const h of list) if (this.applyHit(h)) n++;
+    for (const h of list) if (this.applyHit(h, true)) n++;
     return n;
   }
 
@@ -2958,7 +2962,7 @@ export class CityWorld {
     if (!this._pendingHits.length) return;
     const still = [];
     for (const h of this._pendingHits) {
-      if (this._hitReady(h.x, h.z)) this.damageBuilding(null, h.x, h.y, h.z, h.r, this.repairs && h);
+      if (this._hitReady(h.x, h.z)) this.damageBuilding(h, h.x, h.y, h.z, h.r, this.repairs && h);
       else still.push(h);
     }
     this._pendingHits = still;
@@ -2968,17 +2972,16 @@ export class CityWorld {
    * damageBuilding(hit, x, y, z, r) — route a blast into every building the
    * sphere actually reaches, not only the one the nose touched. A rocket into
    * a party wall has to open BOTH flats, and one into the street has to chew
-   * the shopfronts either side of it, which is why `hit` may be null — in fact
-   * it is never read at all, the sphere finds its own targets.
-   *
-   * This is the RAW, local, unlogged path: the car that scrapes a corner
-   * (vehicles.js) uses it because chipping plaster is not worth a packet.
-   * Anything a second player should also see goes through applyHit().
+   * the shopfronts either side of it. Only a live rocket record from
+   * applyHit can also ignite a breach. Raw damage stays demolition only.
    */
   damageBuilding(hit, x, y, z, r, time) {
     const changed = new Set();
-    for (const [, b] of this._blastTargets(x, y, z, r))
-      this.interiors.damage(b, x, y, z, r, 1, time, changed);
+    // Targets are nearest first. Two buildings sharing a party wall can
+    // both lose panels, but only one can claim this point of ignition.
+    const rocket = this.incidents?.take(hit) ? { hit } : null;
+    for (const [distance, b] of this._blastTargets(x, y, z, r))
+      this.interiors.damage(b, x, y, z, r, 1, time, changed, rocket, distance === 0);
     for (const key of changed) this._rebuildBuildings(key);
   }
 

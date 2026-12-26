@@ -1,11 +1,8 @@
-import { relaxed } from './playrules.js';
+import { ordinaryFreePlay, relaxed } from './playrules.js';
 // ---- carlocks.js: which parked cars can be opened ---------------------------
 //
-// A parked car is somebody's, and somebody locked it. Ninety-nine in a hundred
-// refuse the handle; one was left open. Which one is a property of the CAR, not
-// of the moment you try it, so the same car answers the same way every time and
-// on every co-op screen: the draw is hashed from where the car was first seen
-// standing and what it is.
+// The draw belongs to the car. Its model and original spot or fleet index
+// give every player the same result, even after repeated attempts.
 //
 // Never locked:
 //   * the car the player owns (js/garage.js sets `owned`),
@@ -19,6 +16,7 @@ import { relaxed } from './playrules.js';
 
 /** Share of parked cars somebody forgot to lock. */
 export const OPEN_SHARE = 0.01;
+export const FREE_OPEN_SHARE = 0.10;
 
 // The same integer mix the crowd and the traffic use for their draws.
 function mix(a, b, c) {
@@ -52,7 +50,7 @@ export function lockDraw(car) {
 /** Does this parked car refuse the handle? */
 export function isLocked(car) {
   if (relaxed || !car || car.owned || car.unlocked) return false;
-  return lockDraw(car) >= OPEN_SHARE;
+  return lockDraw(car) >= (ordinaryFreePlay ? FREE_OPEN_SHARE : OPEN_SHARE);
 }
 
 /** The car is open from now on (the story's car, a car the player has taken). */

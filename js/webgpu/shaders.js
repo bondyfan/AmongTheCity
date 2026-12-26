@@ -38,6 +38,7 @@ import { inlandLight } from './inland-light.js';
 import { windscreen } from './windscreen.js';
 import { sprayShader } from './wheel-spray.js';
 import { cabin } from './cabin.js';
+import { driverWindows, paneFinish } from '../driver-pose/windows.js';
 import { facade } from './facade.js';
 import { pernerMaterials, pernerStreet } from './pardubice.js';
 import { frontShader, frontSurface, frontVertex } from './street-front.js';
@@ -149,6 +150,7 @@ ${vegetation}
 ${forestLight}
 ${reflections}
 ${cabin}
+${driverWindows}
 ${inlandWake}
 ${water}
 ${wetRoad}
@@ -360,6 +362,9 @@ fn branch(uv:vec2f) -> f32 {
     out.params.x = f32(v.joints.y)/64.;
     out.finish = vec4f(f32(v.joints.x)/255.,v.weights.y,f32(v.joints.w)/255.,v.weights.x);
     out.clip.z += f32(v.joints.z)*.0000028;
+  } else if (item.surface.w==29. && v.position.w>0.) {
+    // Keep the broken edge just ahead of the simulated cabin's depth rung.
+    out.clip.z += .0000032;
   }
   if (item.surface.w == 10.) {
     out.uv=v.uv;
@@ -605,6 +610,8 @@ fn shade(v:Varying, front:bool) -> vec4f {
       (tex.a<.32 || v.params.x< -1.5 || textureDimensions(albedo).x==1u)) { discard; }
   let eye = normalize(-v.position);
   var n = normalize(select(-v.normal,v.normal,front));
+  // The pane grid can be mirrored. Both sides of the thin edge catch light.
+  if (kind==29. && v.params.x>0. && dot(n,eye)<0.) { n= -n; }
   let distance = length(v.position);
   var base = v.tint.rgb*tex.rgb;
   if (kind==BIRD) { base=birdPlumage(v,abs(item.more.x),pixel); }
@@ -956,7 +963,7 @@ fn shade(v:Varying, front:bool) -> vec4f {
     let refl = reflect(-eye,n);
     var pool=Pool(vec3f(0.),vec3f(0.));
     if (frame.bounce.w+frame.district.z>0.) {
-      let coat=select(0.,.44+.51*(1.-rough),kind==2. || kind==8.);
+      let coat=select(0.,.44+.51*(1.-rough),kind==2. || kind==8. || (kind==29. && v.params.x>0.));
       pool=localLight(v.position,n,refl,film,coat);
     }
     let drySun=smoothstep(.35,2.45,frame.sunlight.r)*(1.-frame.weather.y);
@@ -1096,6 +1103,7 @@ fn shade(v:Varying, front:bool) -> vec4f {
       let rot=mat3x3f(item.model[0].xyz,item.model[1].xyz,item.model[2].xyz);
       let local=(v.position-item.model[3].xyz)*rot;
       let slot=u32(item.more.x);
+      if (item.uv.x== -3. && driverOpening(local,slot+1u,u32(item.uv.y))) { discard; }
       if (alphaTest && slot>0u) {
         let door=bones[slot];
         let leaf=door[2].z>1.5;
@@ -1119,7 +1127,7 @@ fn shade(v:Varying, front:bool) -> vec4f {
       let covered=v.uv.x<-.5;
       if (glass>.5 || v.params.x<.01) {
         var interior=vec3f(.018,.022,.03)*(.37+.63*(1.-night));
-        if (slot>0u && bones[slot-1u][2].w>.5) {
+        if (slot>0u && item.uv.x!= -3. && bones[slot-1u][2].w>.5) {
           interior=cabinColor(local,-eye*rot,-item.model[3].xyz*rot,bones[slot-1u],bones[slot][3],item.uv,night,L*rot,drySun,covered);
         }
         interior*=mix(vec3f(1.),vec3f(.52,.63,.77),drySun*(1.-shadow));
@@ -1159,13 +1167,16 @@ fn shade(v:Varying, front:bool) -> vec4f {
       let brake=select(0.,item.glow.x*item.glow.y*frame.lamps.z,signal==2.);
       emitted+=vec3f(.887,.922,1.)*on*v.finish.z*frame.lamps.x
         +vec3f(1.,.0116,.0052)*tail+vec3f(1.,.023,.01)*brake;
+    ${paneFinish}
     } else if (kind == 8.) {
       let coat=select(rgb,v.tint.rgb,front && item.more.z>256.);
       let window=glazing(v.position,n,v.uv,pixel,item.surface.y,item.more.z,front,skyColor,refl,coat,item.glow.rgb,item.glow.w<0.);
       rgb=window.rgb;
       alpha=window.a;
     }
-    rgb+=pool.specular;
+    // The zero-gain screen still traces the seats, but has no glass to
+    // reflect passing headlights. Only the retained fragments reflect them.
+    if (kind!=2. || v.params.x>=.01) { rgb+=pool.specular; }
   }
   if (kind != 8. && kind != 2. && kind != 4. && kind!=WHEEL_SPRAY) {
     var radiance=item.glow.rgb;

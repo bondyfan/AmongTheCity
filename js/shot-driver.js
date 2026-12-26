@@ -60,9 +60,11 @@ export function driverOf(car) {
 }
 
 export function traceDriver(car, origin, direction, entry, limit, eye = origin) {
-  if (!hasTrafficDriver(car)) return;
+  // A retreating paramedic is the same damageable person as on the street.
+  const medic = car.rescue && car.rescueDriver;
+  if (!medic && !hasTrafficDriver(car)) return;
   const state = car.mesh.userData.carState;
-  if (!state?.lit) return;
+  if (!state || (!medic && !state.lit)) return;
   const body = state.body, u = body.material.userData.glassU;
   const seat = u.uCabC.value, row = u.uCabP.value.x;
   inverse.copy(body.matrixWorld).invert();
@@ -77,5 +79,5 @@ export function traceDriver(car, origin, direction, entry, limit, eye = origin) 
   camera.z -= u.uCabB.value.w + BACK - AHEAD;
   const hit = row < 0 ? plain(o,d,seat.z) : portrait(o,d,row,camera);
   if (hit && hit.distance > entry && hit.distance <= limit)
-    return { ...hit, object:driverOf(car), source:(car.ai ?? car.pursuit).driverSource };
+    return { ...hit, object:medic?.person ?? driverOf(car), source:medic?.source ?? (car.ai ?? car.pursuit).driverSource };
 }

@@ -1197,7 +1197,8 @@ export function buildingPlan(f, roads, neighbours, ground = 0) {
     else {
       // Tiny lots have no room for a stair core. Keep the inaccessible
       // upper windows on the exterior without inventing walkable floors.
-      if (f._liege || plan.sign?.shop) plan.upperRows = storeys-1;
+      if (f._liege || plan.sign?.shop || (CZ_SIGNS && (use === 'house' || use === 'civic')))
+        plan.upperRows = storeys-1;
       plan.storeys = storeys = 1;
       plan.sH = sH = plan.upperRows ? sp.sH : Math.min(usable, I.maxStorey);
     }

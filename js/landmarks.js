@@ -25,6 +25,9 @@ import { LandmarkSink, Kit, ringArea, ringCentroid, prism } from './landmarkskit
 import { CENTRE as BRNO_CENTRE, SQUARE as BRNO_SQUARE, replaced as BRNO_ZONES } from './brno-centrum/index.js';
 import { VINOHRADY, MIRU_PARK, cleared as MIRU_CLEAR, replaced as MIRU_ZONES } from './vinohrady/index.js';
 import { BUILDING_OVERRIDES } from './building-overrides.js';
+import { pavilion } from './hospital-pardubice/pavilion.js';
+import { gatehouse } from './hospital-pardubice/gatehouse.js';
+import { raisedBoom } from './hospital-pardubice/plan.js';
 import { stationModels, forecourtClear } from './praha-nadrazi/registry.js';
 import { buildZamek, zamekSolids } from './landmarks-zamek.js';
 import { buildZamekBrana, zamekBranaSolids } from './landmarks-zamekbrana.js';
@@ -33,6 +36,7 @@ import { buildKolin, kolinSolids } from './landmarks-kolin.js';
 import { buildNadrazi, nadraziSolids } from './landmarks-nadrazi.js';
 import { pernerSquare, busIsland } from './pardubice-forecourt.js';
 import { stopShelters } from './pardubice-shelters.js';
+import { stopModel } from './stop-shelters/model.js';
 import { buildRadnice, radniceSolids } from './landmarks-radnice.js';
 import { buildBartolomej, buildZvestovani, buildJan, buildZvonice } from './landmarks-kostely.js';
 import { buildMlyny, buildSilo, buildMost, mlynySolids } from './landmarks-mlyny.js';
@@ -75,6 +79,7 @@ import { STORE_LANDMARKS, storeLandmark } from './stores/landmark.js';
  */
 export const LANDMARKS = [
   ...BUILDING_OVERRIDES,
+  pavilion, gatehouse,
   { id:'kolin-nadrazi', region:'kolin', at:[-38845.33,746.7], area:1545, kind:'train_station', top:4.3, build:buildKolin, solids:kolinSolids },
   { id: 'zamek', name: 'zámek Pardubice', at: [1462.2, -1021.4], area: 3512, r: 15, top: 13.6, build: buildZamek, solids: zamekSolids, courtPaving: true, grounds: buildValy },
   // the gatehouse in the east rampart: unnamed, the only 80 m2 footprint the road from Příhrádek runs into
@@ -207,6 +212,7 @@ export function matches(l, f, centre) {
  */
 export function landmarkOf(f) {
   if (!SWITCH.on) return null;
+  if (f._stopShelter) return stopModel;
   const c = f._lm;
   if (c !== undefined) return c ? BY_ID.get(c) ?? null : null;
   let hit = modelAt(f);
@@ -352,6 +358,8 @@ export function landmarkBarrier(f) { return SWITCH.on && (isValyBarrier(f) || is
 // LOOKED AT and WALKED INTO through free of trees: capsules [ax, az, bx, bz, r].
 // Nothing in the tile is touched; a mapped tree inside one is merely not drawn.
 const CLEAR = [
+  [2341,281,2384,273,10.6], // CUP apron, accessible bays and ambulance loop
+  [2411,256.3,2433,252.6,3], // outbound lane at the lower gate
   [2246,-143823,2355,-143914,42],
   [2741,-146260,2741,-146100,25],
   ...HALL_CLEAR,
@@ -379,6 +387,7 @@ export function landmarkClear(x, z) {
  */
 export function landmarkProp(x, z) {
   if (!SWITCH.on) return false;
+  if (Math.abs(x-raisedBoom[0])<raisedBoom[2] && Math.abs(z-raisedBoom[1])<raisedBoom[2]) return true;
   for (const p of PROP_WIDE) if ((x - p[0]) * (x - p[0]) + (z - p[1]) * (z - p[1]) < p[2] * p[2]) return true;
   return false;
 }

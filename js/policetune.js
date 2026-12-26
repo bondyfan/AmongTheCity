@@ -59,7 +59,8 @@ export const FLEET = Object.freeze([
 ]);
 export const DISPATCH_ORDER = Object.freeze([0, 7, 5, 2, 8, 6, 3, 1, 4]);
 export const MAX_UNITS = FLEET.length;
-export const MAX_OFFICERS = FLEET.filter(kind => kind !== 'tank').length * 2;
+export const AIR_CREW = 2;
+export const MAX_OFFICERS = FLEET.filter(kind => kind !== 'tank').length * 2 + AIR_CREW;
 export function vehicleLimit(kind, vmax) {
   if (kind === 'tank') return Math.min(20, vmax);
   if (kind === 'army') return Math.min(34, vmax);

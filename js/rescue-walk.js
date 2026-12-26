@@ -1,8 +1,8 @@
 // Plan once at the start of a walk, never in the actor animation loop.
 // Work in a small neighbourhood of the two ends, with clearance for a litter.
-export function footPath(service, from, to, clearance=.29) {
+export function footPath(service, from, to, clearance=.29, strict=false) {
   const d = Math.hypot(to.x-from.x,to.z-from.z);
-  if (d<.5) return [to];
+  if (d<.5 && !strict) return [to];
   const world = service.traffic?.world, obstacles = [];
   const minX = Math.min(from.x,to.x)-6, minZ = Math.min(from.z,to.z)-6;
   const maxX = Math.max(from.x,to.x)+6, maxZ = Math.max(from.z,to.z)+6;
@@ -24,6 +24,7 @@ export function footPath(service, from, to, clearance=.29) {
     for(let i=1;i<n;i++) if (blocked(a.x+(b.x-a.x)*i/n,a.z+(b.z-a.z)*i/n)) return false;
     return true;
   }
+  if (strict && blocked(to.x,to.z)) return null;
   if (clear(from,to)) return [to];
   const stride = clearance>.4 ? .88 : .68;
   const queue = [], costs = new Map(), walls = new Set();
@@ -34,7 +35,7 @@ export function footPath(service, from, to, clearance=.29) {
     const x = from.x+i*stride, z = from.z+j*stride;
     if (x<minX || x>maxX || z<minZ || z>maxZ) return;
     const left = Math.hypot(x-to.x,z-to.z);
-    if (prev && left>.74 && blocked(x,z)) { walls.add(id); return; }
+    if (prev && (strict || left>.74) && blocked(x,z)) { walls.add(id); return; }
     costs.set(id,g);
     const f = g + 1.25*left;
     let k=queue.length;
@@ -49,6 +50,7 @@ export function footPath(service, from, to, clearance=.29) {
     for(let i=-1;i<=1;i++) for(let j=-1;j<=1;j++)
       if(i||j) add(at.i+i,at.j+j,at.g+(i&&j?1.414:1)*stride,at);
   }
+  if (strict && (end.left>.74 || !clear(end,to))) return null;
   const route=[to];
   for(let at=end; at?.prev; at=at.prev) {
     if (!clear(at.prev,route[0])) {

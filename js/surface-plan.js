@@ -2,6 +2,7 @@
 // A plan is evaluated once per model. Keep only the tiny ground footprints,
 // never the loaded chunks, buildings or scene objects.
 import { CHUNK } from './config.js';
+import { slabRing } from './stop-shelters/platforms.js';
 
 const plans = new Map();
 const courts = new Map();
@@ -37,6 +38,7 @@ export function eachGroundRing(city, key, visit) {
     for (const shape of shapes) visit(shape.ring);
   }
   for (const b of local?.buildings ?? empty) {
+    if (b._stopShelter) visit(slabRing(b._stopShelter));
     if (!b.i?.length) continue;
     for (const {model, match} of courts.values()) {
       if (match(b) !== model) continue;

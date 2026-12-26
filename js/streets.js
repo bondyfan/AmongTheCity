@@ -28,6 +28,7 @@
 // import. Everything it writes is a plain object, array or typed array, because
 // chunkspec.js copies these across the worker boundary as they stand.
 
+import { bayPlan, markPole, stopRoad } from './stop-shelters/platforms.js';
 import { tramKerb } from './tram-kerb.js';
 import { pavedGap } from './prague-pavement.js';
 import { CHUNK as CH, LAYER_Y } from './config.js';
@@ -127,10 +128,30 @@ export function bayAt(r, s, e) {
   for (let i = 0; i < b.length; i += 2) {
     if (b[i + 1] !== e) continue;
     const d = Math.abs(s - b[i]);
-    const v = d <= BAY_FLAT ? BAY_W : BAY_W * Math.max(0, 1 - (d - BAY_FLAT) / BAY_TAPER);
+    const flat = r._bayFlat ?? BAY_FLAT;
+    const v = d <= flat ? BAY_W : BAY_W * Math.max(0, 1 - (d - flat) / BAY_TAPER);
     if (v > w) w = v;
   }
   return w;
+}
+
+// Metres beyond the normal lane, both on approach and when a local tile
+// first shows a bus that has already arrived. Use the same signed edge
+// and taper as the kerb. A stop on the opposite side has no effect.
+export function stopBayOffset(p, side, lane, width=2.55) {
+  const e=p.edge, r=e.road;
+  if (!r._bays || !p.stops?.length) return 0;
+  const next=p.stops[Math.min(p.nstop,p.stops.length-1)], prev=p.stops[p.nstop-1];
+  if (Math.abs(next.arc-p.sR)>=19 && (!prev || Math.abs(prev.arc-p.sR)>=19)) return 0;
+  const s=e.off0+e.offSign*p.s, sign=-e.offSign*side;
+  const bay=bayAt(r,s,sign);
+  if (!bay || !r._boarding) return bay*.9;
+  for (const b of r._boarding) {
+    if (b.side!==-sign || Math.abs(s-b.along)>b.length) continue;
+    const target=r.w/2+BAY_W-width/2-.38;
+    return Math.max(0,target-lane)*bay/BAY_W;
+  }
+  return bay*.9;
 }
 
 // ---- reading the verge --------------------------------------------------------
@@ -294,29 +315,13 @@ export function indexBays(city, pois) {
     const x = poi.p[0], z = poi.p[1];
     const cell = city?.chunkIndex?.get(Math.floor(x / CH) + ',' + Math.floor(z / CH));
     if (!cell) continue;
-    let best = 900, bestR = null, bestS = 0, tx = 1, tz = 0, qx = x, qz = z;
-    for (const r of cell.roads) {
-      if (!r.d || !r.p) continue;
-      let run = 0;
-      for (let i = 0; i < r.p.length - 1; i++) {
-        const ax = r.p[i][0], az = r.p[i][1], bx = r.p[i + 1][0], bz = r.p[i + 1][1];
-        const ex = bx - ax, ez = bz - az, L2 = ex * ex + ez * ez || 1e-9, L = Math.sqrt(L2);
-        let t = ((x - ax) * ex + (z - az) * ez) / L2;
-        t = t < 0 ? 0 : t > 1 ? 1 : t;
-        const d2 = (x - (ax + ex * t)) ** 2 + (z - (az + ez * t)) ** 2;
-        if (d2 < best) {
-          best = d2; bestR = r; bestS = run + L * t; tx = ex / L; tz = ez / L;
-          qx = ax + ex * t; qz = az + ez * t;
-        }
-        run += L;
-      }
-    }
-    const r = bestR;
-    if (!r || r.br || !(r.w >= 5.4)) continue;
-    if (bestS - BAY_FLAT - BAY_TAPER < 0 || bestS + BAY_FLAT + BAY_TAPER > (r._len ?? 1e9)) continue;
-    // meshes.bayInto's `side` is along the LEFT normal (-tz, tx); the frame
-    // perpendicular this module counts sides by is (tz, -tx), its opposite
-    const left = ((x - qx) * -tz + (z - qz) * tx) >= 0 ? 1 : -1;
+    const projection = stopRoad(cell.roads, x, z);
+    const plan = bayPlan(poi, projection, BAY_FLAT, BAY_TAPER);
+    const {road:r, side:left} = projection;
+    if (poi._shelterSite) markPole(poi, projection, plan ? BAY_W : 0);
+    if (!plan) continue;
+    const bestS = plan.centre;
+    if (plan.flat !== BAY_FLAT) r._bayFlat = plan.flat;
     const b = (r._bays ??= []);
     let dup = false;
     for (let i = 0; i < b.length; i += 2) if (Math.abs(b[i] - bestS) < 0.5 && b[i + 1] === -left) dup = true;
@@ -546,6 +551,19 @@ export function* computeVergeGen(city, r) {
       if (T[k] && T[k - 1] && T[k + 1] && T[k - 1] === T[k + 1] && T[k] !== T[k - 1]) {
         T[k] = T[k - 1]; W[k] = Math.round((W[k - 1] + W[k + 1]) / 2);
       }
+    }
+  }
+  // Respect existing junction gaps and let the usual tram clearance clip
+  // the platform before the road, foot solver and grass mask read it.
+  for (const stop of r._boarding ?? []) {
+    const side=stop.side>0 ? 0 : 1;
+    const lo=Math.max(0,Math.ceil((stop.along-stop.length)/ds));
+    const hi=Math.min(n-1,Math.floor((stop.along+stop.length)/ds));
+    for (let k=lo;k<=hi;k++) {
+      if (!vg.w[side][k]) continue;
+      const gap=stop.reach-hw-bayAt(r,k*ds,-stop.side);
+      vg.t[side][k]=1;
+      vg.w[side][k]=Math.max(vg.w[side][k],Math.round(Math.min(5.8,gap)*10));
     }
   }
   // Clip after smoothing. A neutral sample between two clear ones may

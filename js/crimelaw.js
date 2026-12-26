@@ -39,6 +39,8 @@
 // file loads under node --test with nothing else on disk.
 // ==========================================================================
 
+import { linkMedicReport } from './incidents/medic-alert.js';
+
 export const POLICE_R = 50;    // m: police nearer than this saw it (Frank's 50 m)
 export const CALLER_R = 40;    // m: a bystander this close saw it and can phone
 export const CALL_T = 9;       // s from the crime to the call going through
@@ -112,6 +114,7 @@ export class CrimeLaw {
     // the dead commit no crimes: the car you died in rolling on into somebody
     // is not a call that should wait for you at the hospital
     if (this.vitals?.down?.()) return 'none';
+    if ((kind === 'postreleni' || kind === 'zabiti') && linkMedicReport(x, z, victim)) return 'now';
     const rule = RULES[kind] ?? DEFAULT_RULE;
     if (kind === 'rvacka' && victim?.brawl) return 'free';
     const saw = !rule.always && rule.police ? !!this.policeAt(x, z, POLICE_R) : false;

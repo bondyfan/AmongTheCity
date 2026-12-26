@@ -3,6 +3,7 @@ import { Line3, Vector3 } from '../libs/three.module.js';
 import { segment, trace } from './foot-trace.js';
 import { nowMs } from './worldclock.js';
 import { DEFAULT_REGION, regionId } from './regions.js';
+import { takeShot } from './player-hit/feedback.js';
 
 // All timestamps use the ping-corrected clock, independent of the time of day.
 const fresh = (at, now) => Number.isSafeInteger(at) && at >= now-1000 && at <= now+200;
@@ -18,21 +19,27 @@ function nearPose(history,shot,end) {
   const line = new Line3(), nearest = new Vector3();
   const near = pos => head ? distance(end,pos)<.46 :
     end.y>pos.y-.15 && end.y<pos.y+2.1 && Math.hypot(end.x-pos.x,end.z-pos.z)<.91;
-  let prev;
+  let prev, best, error = Infinity;
+  function consider(pos) {
+    if (!near(pos)) return;
+    const gap = distance(end,pos);
+    if (gap < error) { best = pos.clone(); error = gap; }
+  }
   for (const pose of history) {
     if (pose.time<shot.sample-180 || pose.time>shot.time+150) continue;
     const pos = head ? pose.head : pose.root;
-    if (near(pos)) return true;
+    if (pose.time===shot.sample && near(pos)) return pos;
+    consider(pos);
     if (prev) {
       const gap = pose.time-prev.time;
       const from = head ? prev.head : prev.root;
       const length = distance(from,pos);
-      if (gap<=200 && length>0 && length<=gap*.018+.1 &&
-          near(line.set(from,pos).closestPointToPoint(end,true,nearest))) return true;
+      if (gap<=200 && length>0 && length<=gap*.018+.1)
+        consider(line.set(from,pos).closestPointToPoint(end,true,nearest));
     }
     prev = pose;
   }
-  return false;
+  return best;
 }
 
 // Public gunfire only. Never register peers as melee, loot or NPC targets.
@@ -113,14 +120,24 @@ export class RoomPvp {
     const {dir,length} = segment(start,end);
     if (!(length>.001 && length<=gun.range+.002) || distance(start,point(ev.start))>1.46 ||
         !(Math.hypot(start.x-s.x,start.z-s.z)<2 && Math.abs(start.y-s.y-1.4)<1)) return false;
-    if (!nearPose(this.history,p,end)) return false;
+    const pose = nearPose(this.history,p,end);
+    if (!pose) return false;
     // Check the original shoulder segment against local cover, including
     // intact glass. Never apply a second impact or select another victim.
     let cars = foot.cars();
     if (player.inCar && !cars.includes(player.inCar)) cars = [...cars,player.inCar];
     if (trace(foot.world,start,dir,length-.002,cars)) return false;
-    vitals.damage(p.zone==='head' ? vitals.hpMax() : gun.damage*(p.hits??1),'postřelení');
-    net.net.sendEvent({type:'pvp-hit',id:p.id,joined:p.joined,down:vitals.down()},ev.from);
+    // Keep the accepted wound at the same offset on a moving target.
+    // Only the visual point moves. Cover and range used the wire segment.
+    const head = p.zone==='head';
+    const anchor = player.mesh.getWorldPosition(new Vector3());
+    if (head) anchor.copy(player._cit?.joints?.()?.head ?? anchor.setY(anchor.y+1.55));
+    const at = { x:end.x+anchor.x-pose.x, y:end.y+anchor.y-pose.y, z:end.z+anchor.z-pose.z };
+    const damage = takeShot(vitals, head ? vitals.hpMax() : gun.damage*(p.hits??1),
+      this.feedback, 'pvp', start, at, player.inCar);
+    // An acknowledgement paints a wound on the shooter's client. A vest
+    // taking the entire hit only produces the local armour cue.
+    if (damage) net.net.sendEvent({type:'pvp-hit',id:p.id,joined:p.joined,down:vitals.down()},ev.from);
     return true;
   }
 
@@ -130,7 +147,8 @@ export class RoomPvp {
         p.r!==this.net.remotes.get(ev.from) || typeof ev.down!=='boolean') return;
     this.pending.delete(ev.id);
     const {point:q,kind,object} = p.hit;
-    this.foot.hud.feedback(ev.down ? 'Sražen' : kind==='head' ? 'Zásah hlavy' : 'Zásah','#ff8268');
+    // Preserve the text report without lighting the shooter's contact marker.
+    this.foot.hud.feedback(ev.down ? 'Sražen' : kind==='head' ? 'Zásah hlavy' : 'Zásah');
     if (object.mesh===p.r.cit?.group) {
       const point = object.mesh.localToWorld(p.local);
       const direction = p.dir.transformDirection(object.mesh.matrixWorld);

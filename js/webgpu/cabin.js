@@ -1,4 +1,4 @@
-import { VIEWS, ROWS, TILE_W, TILE_H, FRAME_W, FRAME_H, BACK, AHEAD } from '../characters/seatrows.js';
+import { VIEWS, ROWS, TILE_W, TILE_H, FRAME_W, FRAME_H, BACK, AHEAD, ELEV } from '../characters/seatrows.js';
 
 // Near cars use the same local seat, window and door dimensions as
 // carglass.js. Trace only the visible pane pixels, never the entire vehicle.
@@ -23,6 +23,13 @@ fn roundedSeat(p:vec3f, dir:vec3f, center:vec3f, radius:vec3f) -> f32 {
   let delta=b*b-a*(dot(o,o)-1.);
   let t=(-b-sqrt(max(0.,delta)))/a;
   return select(100.,t,delta>=0. && t>0.);
+}
+fn sleeveDepth(p:vec3f, dir:vec3f, a:vec3f, b:vec3f, r:f32) -> f32 {
+  let axis=b-a;
+  let along=normalize(axis);
+  let off=normalize(cross(along,select(vec3f(0.,0.,1.),vec3f(1.,0.,0.),abs(along.z)>.96)));
+  let basis=mat3x3f(off,along,cross(off,along));
+  return roundedSeat((p-.5*(a+b))*basis,dir*basis,vec3f(0.),vec3f(r,length(axis)*.5+r*.69,r));
 }
 // Trim a tapered cushion at its rounded corners in the local seat plane.
 fn cushionDepth(p:vec3f,dir:vec3f,inv:vec3f,center:vec3f,size:vec3f,r:f32,taper:f32) -> f32 {
@@ -107,6 +114,63 @@ fn cabinColor(p:vec3f, dir:vec3f, camera:vec3f, cabin:mat4x4f, driver:vec4f, sea
           t=dist;
           color=human.rgb/human.a*1.25;
         }
+      }
+    } else if (row== -4. && i==0) {
+      // Geometry follows the private driver's posed bones in cabin space.
+      // Reproject only the face into the original seated portrait.
+      let pose=bones[u32(seats.w)];
+      let arms=bones[u32(seats.w)+1u];
+      let spine=pose[1].xyz-pose[0].xyz;
+      let up=normalize(spine);
+      let across=normalize(cross(up,vec3f(0.,0.,1.)));
+      let axes=mat3x3f(across,up,cross(across,up));
+      let bodyCenter=pose[0].xyz+.59*spine;
+      let bodyHit=roundedSeat((p-bodyCenter)*axes,dir*axes,vec3f(0.),vec3f(.194,length(spine)*.55+.074,.116));
+      let skull=pose[2].xyz;
+      let skullHit=roundedSeat(p,dir,skull,vec3f(.099,.109,.106));
+      var cloth=driver.rgb;
+      if (pose[0].w>=0.) {
+        let at=vec2f(.5+.5/${VIEWS}.,(pose[0].w+.43)/${ROWS}.);
+        let shirt=textureSampleLevel(emission,texSampler,at,0.);
+        if (shirt.a>.45) { cloth=shirt.rgb/shirt.a; }
+      }
+      if (arms[0].w>0.) {
+        for (var j=0;j<2;j++) {
+          let elbow=arms[2*j].xyz;
+          let shoulder=pose[1].xyz+across*select(-.161,.161,j==1);
+          let sleeve=sleeveDepth(p,dir,shoulder,elbow,.061);
+          let fore=sleeveDepth(p,dir,elbow,arms[2*j+1].xyz,.048);
+          if (sleeve<t) { t=sleeve; color=cloth*.84; }
+          if (fore<t) { t=fore; color=mix(cloth,vec3f(.28,.136,.092),.48); }
+        }
+      }
+      if (bodyHit<t) {
+        t=bodyHit;
+        let rel=(p+t*dir-bodyCenter)*axes;
+        color=cloth*(1.16-abs(rel.x)*2.6+rel.y*.56);
+      }
+      if (skullHit<t) {
+        t=skullHit;
+        let local=p+t*dir-skull;
+        let top=pose[3].xyz;
+        let crown=dot(local,top);
+        let right=vec3f(pose[1].w,pose[2].w,pose[3].w);
+        let headAxes=mat3x3f(right,top,cross(right,top));
+        let normal=local*headAxes;
+        color=select(vec3f(.36,.19,.102),vec3f(.047,.031,.023),crown>.043 || normal.z>.025);
+        if (pose[0].w>=0. && arms[0].w>0.) {
+          let look=(-dir)*headAxes;
+          let turn=6.2831853/${VIEWS}.;
+          let side=(floor(atan2(look.x,look.z+.00001)/turn+.5)+${VIEWS}.)%${VIEWS}.;
+          let view=vec2f(sin(side*turn),cos(side*turn));
+          let q=normal+vec3f(0.,arms[0].w-${FRAME_H/2},arms[1].w+${AHEAD});
+          let uv=vec2f(dot(q.xz,vec2f(view.y,-view.x))/${FRAME_W},
+            (q.y*${Math.cos(ELEV)}-dot(q.xz,view)*${Math.sin(ELEV)})/${FRAME_H})+.5;
+          let tile=vec2f(side,pose[0].w)+clamp(uv,vec2f(.01),vec2f(.99));
+          let face=textureSampleLevel(emission,texSampler,tile/vec2f(${VIEWS}.,${ROWS}.),0.);
+          if (face.a>.4) { color=mix(color,face.rgb/face.a,1.-smoothstep(.46,.93,abs(look.y))); }
+        }
+        color*=.62+.54*max(0.,dot(normalize(local),normalize(light+vec3f(0.,1.,0.))));
       }
     } else if (occupied) {
       // No catalogue model, or a new row still in transit.

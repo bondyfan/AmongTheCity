@@ -48,7 +48,7 @@ export function whoIs(key) {
   return { body: m[1], head: m[2] !== m[1] && avatar(m[2]) ? m[2] : null, driver: m[3] === 'd', ...(m[4] ? {worn:Number(m[4])} : {}), ...(m[5] && {cut:m[5]}) };
 }
 
-function seatedBody(av, head, driver, worn, cut) {
+export function seatedBody(av, head, driver, worn, cut) {
   const H = Math.min(1.84, Math.max(1.62, av.height));
   const c = makeHuman(av, { height: H, worn, cut }, { near: true, seed: 0.37, calm: true, head, sharp: false });
   c.group.scale.setScalar(PLAYER_SCALE);
@@ -112,11 +112,11 @@ const centre = new THREE.Vector3();
 let fallCamera;
 // Invert the same orthographic view that supplied the silhouette. Project
 // onto the seated pose before folding the skeleton, even for a lethal hit.
-function markDriver(f) {
+function markDriver(f, frame) {
   const c = f.body;
   c.group.removeFromParent();
   c.sitPose(1,1);
-  c.pose();
+  c.pose(frame);
   const ce = Math.cos(ELEV), se = Math.sin(ELEV);
   for (const {view,u,v,head} of f.hits) {
     const az = viewAzimuth(view), nx = Math.sin(az), nz = Math.cos(az);
@@ -125,7 +125,7 @@ function markDriver(f) {
     wound(c.group,point,{x:-nx*ce,y:-se,z:-nz*ce},head);
   }
   f.hits.length = 0;
-  if (f === f.st.fallen) slumpPose(c,f.t,f.side);
+  if (f === f.st.fallen && frame == null) slumpPose(c,f.t,f.side);
 }
 
 function drawDriver(f, az) {
@@ -159,7 +159,23 @@ function drawDriver(f, az) {
   }
 }
 
+// WebGPU shows the actual skinned meshes. Only the shot projection still
+// needs the neutral atlas pose, in its own frame before the wheel solver.
+function prepareDriver(f) {
+  const group=f.body.group;
+  if (f.hits.length) {
+    group.position.set(0,-SIT_DROP,0);
+    markDriver(f,-2);
+  }
+  group.position.set(f.x,f.y-SIT_DROP,f.z);
+  const parent=f.mesh.userData.body;
+  if (f.st.door && group.parent!==parent) parent.add(group);
+  else if (!f.st.door && group.parent===parent) group.removeFromParent();
+}
+
 export function updateSeated(dt, camera) {
+  if (globalThis.__atc?.graphicsApi==='webgpu')
+    return updateFallenDrivers(dt,camera,driverBody,null,prepareDriver);
   updateFallenDrivers(dt, camera, R && driverBody, drawDriver);
 }
 

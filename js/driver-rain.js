@@ -214,6 +214,10 @@ export function windscreen(spec, driverX=-spec.seatX) {
   mesh.name='Driver rain';
   mesh.renderOrder=43;
   return {mesh,update(dt,car,low){
+    // cardetail emits the windscreen first, projected from above on cars
+    // and from the front on cab-overs. No wet film across a missing pane.
+    const screen=car.panes?.['0/1'] ?? car.panes?.['0/-1'];
+    mesh.visible=screen?.hits.length!==3;
     const sun=sunDirOf(skyTod(),u.sunlight.value);
     u.direct.value=THREE.MathUtils.smoothstep(sun.y,-.02,.16)*(1-climate.cloud);
     u.low.value=+low;

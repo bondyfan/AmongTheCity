@@ -1,11 +1,15 @@
 // One game per tab. Online rules come from the room confirmed by the server.
-// A flight carries that choice, but a fresh visit to the menu starts unchecked.
+// Flights preserve the choice. A fresh solo free game starts with rules on.
 export const FREE_BAG_KEY = 'atc-bag-free';
+export const DEFAULT_FREE_REALISTIC = true;
 export let relaxed = false;
+export let ordinaryFreePlay = false;
 
 export function setPlayRules(choice) {
+  const soloFree = choice?.mode === 'single' && choice.freeroam === true;
+  ordinaryFreePlay = soloFree && !choice.welcome && !choice.race && !choice.campaign;
   relaxed = choice?.mode === 'server' ? choice.world === 'relaxed'
-    : choice?.mode === 'single' && choice.freeroam === true && choice.realistic !== true;
+    : soloFree && !(choice.realistic ?? DEFAULT_FREE_REALISTIC);
 }
 
 // Keep posted prices and rewards intact. Invalid amounts still fail validation.

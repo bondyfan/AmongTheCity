@@ -253,7 +253,7 @@ test('real career restores a distant welcome mission and never consumes the ordi
   next.choose({mode:'single',freeroam:true});
   assert.equal(next.startPoint().place.id,'brno');
   assert.equal(next.debug.state.money,7352);
-  assert.equal(rules.relaxed,true);
+  assert.equal(rules.relaxed,false);
   assert.equal(localStorage.getItem(FREE_SAVE_KEY),old);
   next.choose({mode:'single',campaign:true,welcome:true});
   assert.equal(next.welcome(),null);

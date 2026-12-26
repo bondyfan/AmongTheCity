@@ -74,6 +74,24 @@ fn localLight(p:vec3f,n:vec3f,ray:vec3f,film:f32,coat:f32) -> Pool {
       let ground=up*smoothstep(.06,.45,dir.y);
       let trail=streak(ray,u)*smoothstep(-.25,.25,back)*(1.-smoothstep(4.,13.,d2));
       shine+=l.color.rgb*ground*(.020*spread+wet*grain*(.11*spread+1.18*trail));
+    } else if (l.color.w==4.) {
+      // The emitter is on the exposed side of the damaged facade. Stop at
+      // its plane even before the streaming street occlusion field refreshes.
+      let outside=l.direction.y-dot(dir.xz,l.direction.xz);
+      if (outside<-.12) { continue; }
+      var path=streetPath(p,dir)*smoothstep(-.12,.24,outside);
+      if (paving) { path*=carShadow(p,dir); }
+      let reach=1.-d2/l.position.w;
+      let energy=l.color.rgb*(path*reach*reach/(d2+7.));
+      // Wrap a broad front of burning rubble around cloth and faces. A
+      // separate lobe slides across clearcoat as the vehicle turns.
+      let wrap=max(0.,dot(n,u)*.77+.23);
+      light+=energy*(.045+.955*wrap);
+      if (coat>0.) {
+        let a=clamp(dot(ray,u),0.,1.);
+        shine+=energy*coat*incidence*(.13*pow(a,9.)+.52*pow(a,42.));
+      }
+      if (wet>0. && dir.y>0.) { shine+=energy*wet*grain*streak(ray,u)*.49; }
     } else {
       let pulse=l.color.rgb*(1.-d2/l.position.w)*streetPath(p,dir)/(d2+1.45);
       light+=pulse*(.12+incidence*.85);
@@ -149,7 +167,11 @@ struct Speck { @builtin(position) clip:vec4f, @location(0) st:vec2f, @location(1
     let l=frame.lights[firstTrailingBit(bits)];
     bits&=bits-1u;
     let d=l.position.xyz-p;
-    if(l.direction.w>0.) { col+=l.color.rgb*headlight(l,d)*1.8; }
+    if (l.color.w==4.) {
+      let reach=max(0.,1.-dot(d,d)/l.position.w);
+      let path=smoothstep(-.12,.24,l.direction.y-dot(d.xz,l.direction.xz));
+      col+=l.color.rgb*(.18*path*reach*reach/(dot(d,d)+7.));
+    } else if(l.direction.w>0.) { col+=l.color.rgb*headlight(l,d)*1.8; }
     else { col+=l.color.rgb*(.25/(dot(d,d)+5.)); }
   }
   let v=frame.view*vec4f(fall-vec3f(frame.streak.x,0.,frame.streak.y),0.);

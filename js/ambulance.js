@@ -3,6 +3,7 @@
 // arrival at base, streaming out, or transfer to a player at the wheel.
 import { RescueDispatch } from './rescue-dispatch.js';
 import { hospitalRoute } from './rescue-route.js';
+import { projectEdge } from './roadlaw.js';
 import { laneSide } from './regions.js';
 import * as THREE from 'three';
 import { TRAFFIC, LAYER_Y } from './config.js';
@@ -544,6 +545,7 @@ export class Ambulance {
     // Player calls have their own clock and lifetime. NPC dispatch can
     // neither exhaust these units nor recover them as civilian patients.
     this.responses = new Set();
+    this.abandoned = new Set();
     this.focus = null;
     const h = opts.hospital ?? null;
     this.hx = Number.isFinite(h?.x) ? h.x : HOSPITAL_X;
@@ -641,6 +643,34 @@ export class Ambulance {
     this._sync();
   }
 
+  // A player response normally follows a shared polyline. Once it breaks
+  // off, return the actual van to a local lane going the same way.
+  retreatResponse(u) {
+    if (!this.responses.delete(u)) return;
+    const slot = this._pool.find(r=>r.mode===FREE);
+    let best;
+    const check = edge => {
+      if (!edge.b || !edge.len) return;
+      const {s,d,dx,dz} = projectEdge(edge,u.x,u.z,{});
+      if (d>=4 || d>=(best?.d ?? Infinity) || dx*Math.sin(u.heading)+dz*Math.cos(u.heading)>-.55) return;
+      best={edge,s,d};
+    };
+    if (this.traffic.edgesNear) this.traffic.edgesNear(u.x,u.z,check);
+    else this.traffic.edges?.forEach(check);
+    u.job=null;
+    u.car.playerAid=false;
+    if (slot && best) {
+      Object.assign(slot,{...this._blank(),...u,playerAid:false,edge:best.edge,s:best.s,
+        laneOff:laneSide()*best.d,hospital:{x:this.hx,z:this.hz}});
+      this.calls.retreat(slot.crew,slot);
+      u.crew=u.car=null;
+    } else {
+      this.calls.retreat(u.crew,u);
+      u.escape.park();
+    }
+    this._sync();
+  }
+
   // Police and ejected drivers have their own short-lived records. Transfer
   // the existing citizen exactly once, after the fall, before the pool reuses it.
   recover(officers, drivers) {
@@ -684,7 +714,7 @@ export class Ambulance {
     if (!u) return false;
     u.boarding = on;
     // The usual carjacking animation only applies with a driver in the cab.
-    if (!u.crew) car._driverIn = on;
+    if (!u.crew && !u.escape && !this.abandoned.has(u)) car._driverIn = on;
     if (on) car.speed = u.speed = 0;
     return true;
   }
@@ -709,6 +739,11 @@ export class Ambulance {
     const pcar = ctx.car ?? null;
     this.focus = ctx;
     this.calls.update(step,ctx);
+    for (const u of this.abandoned) {
+      if (u.car===pcar) this._yield(u);
+      else if (!u.boarding && (dist(u.x-px,u.z-pz)>360 ||
+          (this._t>u.dropAt && this.peds._hidden?.(u.x,u.z,px,pz)))) this._drop(u);
+    }
 
     for (let i = 0; i < POOL_N; i++) {
       const u = this._pool[i];
@@ -716,7 +751,7 @@ export class Ambulance {
 
       if (pcar && u.car === pcar) { this._yield(u); continue; }
 
-      if (u.boarding) continue;
+      if (u.boarding || (u.escape && !u.escape.driving)) continue;
       if (u.car.damage >= 1 || (u.job && !this.peds.peds.includes(u.job.p))) {
         this._drop(u);
         continue;
@@ -801,6 +836,10 @@ export class Ambulance {
       this.units.push(u);
     }
     for (const u of this.responses) {
+      this.cars.push(u.car);
+      this.units.push(u);
+    }
+    for (const u of this.abandoned) {
       this.cars.push(u.car);
       this.units.push(u);
     }
@@ -1223,6 +1262,17 @@ export class Ambulance {
 
   // ------------------------------------------------------------ dropping ----
 
+  // Keep the abandoned vehicle in the world, but free its fleet slot for
+  // another crew. Never send an empty van back to the hospital.
+  abandon(u) {
+    const car = u.car;
+    this._beacons(car,false);
+    car.speed = 0;
+    const {x,y,z,heading} = car;
+    this.abandoned.add({car,x,y,z,heading,speed:0,mode:SCENE,boarding:u.boarding,dropAt:this._t+60});
+    this._clear(u);
+  }
+
   // The mesh goes. There is no way to hand a car to traffic.js (police.js's
   // header makes the same complaint), so this is a deletion — deferred as long
   // as we can afford through KEEP_R and the mode deadlines, which is the same
@@ -1243,6 +1293,7 @@ export class Ambulance {
   }
 
   _clear(u, stolen = false) {
+    this.abandoned.delete(u);
     this.calls.interrupt(u,stolen);
     u.hospital = u.path = u.search = u.bypass = null;
     u.frontier = u.remaining = u.waitForGraph = u.passAt = 0;
@@ -1491,8 +1542,7 @@ export class Ambulance {
         else { const fv = (gap - TRAFFIC.stopGap) / 2; if (fv < v) v = fv; }
       }
     }
-    for (let i = 0; i < POOL_N; i++) {
-      const o = this._pool[i];
+    for (const o of this.units) {
       if (o === u || o.mode === FREE) continue;
       const rx = o.x - u.x, rz = o.z - u.z;
       if (rx * rx + rz * rz > reach2) continue;
@@ -1500,6 +1550,8 @@ export class Ambulance {
       if (fwd <= 0 || fwd > reach) continue;
       if (Math.abs(fx * rz - fz * rx) > LAT_GATE) continue;
       if (!sameLevel(u.y, o.y, fwd)) continue;
+      if (this.abandoned.has(o) && !u.bypass && u.stuckT>3 && this._t>=(u.passAt ?? 0) && fwd<9)
+        this._tryPass(u,o.car,fx,fz,fx*rz-fz*rx,px,pz);
       const gap = fwd - 4.4;                         // a van is longer than a sedan
       if (gap < TRAFFIC.stopGap) { v = 0; hard = true; }
       else { const fv = (gap - TRAFFIC.stopGap) / 2; if (fv < v) v = fv; }
@@ -1662,6 +1714,7 @@ export class Ambulance {
    */
   reset() {
     for (const u of this.responses) this.withdraw(u);
+    for (const u of this.abandoned) this._drop(u);
     for (let i = 0; i < POOL_N; i++) this._drop(this._pool[i]);
     this.calls.reset();
     this.units.length = 0;

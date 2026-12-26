@@ -84,7 +84,8 @@ test('a group walker stays beside a braking car without accumulating the offset'
   const r={p:[[0,5,0,-1,0],[0,-5,0,-1,0]],_pedCum:[0,10]};
   const flow={steps:[{r}],pass:.3,span:10,offset:0};
   const schedule={flow,span:10,speed:1.3,body:p};
-  Object.assign(p,{sch:schedule,free:0,gy:null,rArc:5,rush:0,rushT:0,stepT:0});
+  Object.assign(p,{sch:schedule,free:0,gy:null,rArc:5,rush:0,rushT:0,stepT:0,
+    stride:{at:1,speed:0,metres:0}});
   Object.assign(sys,{now:()=>1,_sweep(){},_scanCells(){},crossers:[],_blood:[],
     batches:{begin(){},draw(){},end(){}},
     _arcAt:()=>({arc:5,sign:1,v:0,kind:0,walked:5})});

@@ -45,7 +45,7 @@ import { startFall, carBlow } from './npc-impact.js';
 import * as THREE from 'three';
 import { makeCitizen } from './citizen.js';
 import { clearWounds } from './characters/wounds.js';
-import { FIRE_R, MAX_OFFICERS, FOOT_CY, CAR_CY } from './policetune.js';
+import { AIR_CREW, FIRE_R, MAX_OFFICERS, FOOT_CY, CAR_CY } from './policetune.js';
 import { fleeing, validTarget } from './police-orders.js';
 import { equipOfficer } from './police-gear.js';
 import { fitPatrol } from './police-surface.js';
@@ -160,7 +160,7 @@ export class Officers {
   /** How many officers of unit `u` are out of the car and on their feet. */
   count(u) {
     let n = 0;
-    for (const r of this._rec) if (!r.free && r.unit === u && r.state !== 'down') n++;
+    for (const r of this._rec) if (!r.free && r.unit === u && r.state !== 'down' && r.state !== 'aboard') n++;
     return n;
   }
 
@@ -173,8 +173,7 @@ export class Officers {
 
   /** True when every officer of `u` who can still walk is back in the car. */
   allIn(u) {
-    for (const r of this._rec) if (!r.free && r.unit === u && r.state !== 'down') return false;
-    return true;
+    return this.count(u) === 0;
   }
 
   /**
@@ -205,7 +204,7 @@ export class Officers {
     if (!(want > 0)) return 0;
     let made = 0;
     for (let k = 0; k < want; k++) {
-      const r = this._rec.find((q) => q.free);
+      const r = this._rec.find((q, i) => i < POOL_N - AIR_CREW && q.free);
       if (!r) break;
       const h = car.heading ?? 0;
       const fx = -Math.sin(h), fz = -Math.cos(h), rx = -fz, rz = fx;
@@ -236,6 +235,24 @@ export class Officers {
     return made;
   }
 
+  // The ropes own dedicated slots. The same record, body and health transfer
+  // to foot pursuit when the flight controller releases the rope.
+  rappel(unit, slot, line) {
+    const r = this._rec[POOL_N - AIR_CREW + slot];
+    if (!r || (!r.free && (r.unit !== unit || r.state !== 'aboard'))) return null;
+    if (r.free) {
+      Object.assign(r, this._blank(), {
+        free: false, unit, slot, casualty: {}, gen: r.gen + 1, body: this._takeBody(),
+      });
+      if (r.body) equipOfficer(r.body, 'tactical');
+      this.stats.deployed++;
+    }
+    Object.assign(r, { state: 'rappel', heading: line.heading, landingY: line.ground });
+    if (r.body) r.body.group.visible = true;
+    if (r.body?.servicePistol) r.body.servicePistol.visible = false;
+    return r;
+  }
+
   /** Everyone of `u` back to the car. */
   recall(u) {
     for (const r of this._rec) {
@@ -244,9 +261,22 @@ export class Officers {
     }
   }
 
+  cancelRappel(r) {
+    if (r.state !== 'rappel') return;
+    // Keep the wounded crew aboard for a second approach. Invalidate old
+    // target handles while their bodies are inside the helicopter.
+    r.state = 'aboard';
+    r.gen++;
+    copFistClear(r);
+    if (r.body) r.body.group.visible = false;
+  }
+
   /** Gone this instant (the unit's car is being deleted). */
   dropUnit(u) {
     for (const r of this._rec) if (!r.free && r.unit === u) this._free(r);
+    for (let i = this.out.length - 1; i >= 0; i--) {
+      if (this.out[i].free) this.out.splice(i, 1);
+    }
     this._crew.delete(u);
   }
 
@@ -269,6 +299,7 @@ export class Officers {
       this._bodies.push(r.body);
     }
     r.body = null; r.unit = null; r.free = true; r.state = '';
+    r.landingY = null;
   }
 
   _takeBody() {
@@ -304,7 +335,8 @@ export class Officers {
     for (const r of this._rec) {
       if (r.free) continue;
       const u = r.unit, car = u?.car;
-      if (!car) { this._free(r); continue; }
+      if (!car && (u?.kind !== 'transport' || tier?.stars !== 5 || ctx.down)) { this._free(r); continue; }
+      if (r.state === 'aboard') continue;
       // Creating three.js resources consumes random UUIDs. Wait until
       // deployment has picked the whole crew and their starting strides.
       if (this.makeBody === defaultBody && r.body && r.body.patrol === undefined &&
@@ -313,6 +345,7 @@ export class Officers {
         r.body.patrol?.assign(car);
       }
       this.out.push(r);
+      if (r.state === 'rappel') continue;
       if (tier?.stars >= 3) {
         r.cuffT = 0;
         if (r.state === 'seize') r.state = 'chase';
@@ -371,11 +404,13 @@ export class Officers {
     const t = this._t;
     const px = ctx.px, pz = ctx.pz;
     const dP = dist(px - r.x, pz - r.z);
-    const dCarP = dist(px - car.x, pz - car.z);
+    const dCarP = car ? dist(px - car.x, pz - car.z) : 0;
     const pcar = ctx.pcar;
 
     // ---- leaving? -------------------------------------------------------
-    if (r.state !== 'back' && r.state !== 'exit') {
+    const duty = r.unit.cordon;
+    if (!duty && r.state === 'cordon') r.state = 'cover';
+    if (car && !duty && r.state !== 'back' && r.state !== 'exit') {
       const leaving = (pcar && Math.abs(pcar.speed ?? 0) > RECALL_V && dCarP > RECALL_R)
         || dCarP > LEASH || ctx.down || !tier || (!ctx.onFoot && !pcar);
       if (leaving) r.state = 'back';
@@ -400,6 +435,10 @@ export class Officers {
         this._free(r);
         return;
       }
+    } else if (duty) {
+      r.state = 'cordon';
+      const post = duty.post(r, dt);
+      goX = post.x; goZ = post.z; v = post.speed;
     } else if (tier?.stars === 1 || (tier?.stars === 2 && !fleeing(ctx) && !ctx.shooting)) {
       // ---- they want him alive: straight at him, hands free ----
       r.state = 'seize';
@@ -429,7 +468,7 @@ export class Officers {
       r.cuffT = 0;
       if (r.state === 'seize') r.state = 'cover';
       // cover, or on foot after you
-      if (((ctx.onFoot || ctx.pspeed < RECALL_V) && dCarP > CHASE_START) || dCarP < 3.5 ||
+      if (!car || ((ctx.onFoot || ctx.pspeed < RECALL_V) && dCarP > CHASE_START) || dCarP < 3.5 ||
           (tier.stars >= 3 && dP < 4)) r.state = 'chase';
       else if (r.state === 'chase' && dCarP >= 4 && dCarP < CHASE_START - 6) r.state = 'cover';
       const spot = r.state === 'cover' ? this._cover(r, car, px, pz) : null;
@@ -437,7 +476,7 @@ export class Officers {
         // If a wall rules out both positions, keep pursuing in the open.
         // Run to get in range, then STOP and shoot: a policeman firing on the
         // run hits nothing and looks like it. Out of range the gun stays down.
-        const behindCar = crossesCar(car,r,{x:px,z:pz});
+        const behindCar = car && crossesCar(car,r,{x:px,z:pz});
         if ((behindCar || !r.sees || dP >= CHASE_SHOOT) && (dP > CHASE_HOLD || behindCar)) {
           goX = px; goZ = pz; v = dP > CHASE_SHOOT + 10 ? RUN_V : WALK_V;
         }
@@ -460,7 +499,7 @@ export class Officers {
     if (r.state !== 'cover') {
       r.plan = null; r.phase = ''; r.coverAt = 0; r.useEdge = false;
     }
-    if (v > 0) {
+    if (car && v > 0) {
       const waypoint = aroundCar(car,r,{x:goX,z:goZ},this._solid);
       goX = waypoint.x; goZ = waypoint.z;
     }
@@ -482,7 +521,7 @@ export class Officers {
         }
       }
       const to = { x: nx, z: nz };
-      if (!this._blocked(nx, nz) && (!crossesCar(car,to,to,.2) || crossesCar(car,r,r,.2))) {
+      if (!this._blocked(nx, nz) && (!car || !crossesCar(car,to,to,.2) || crossesCar(car,r,r,.2))) {
         moved = dist(nx - r.x, nz - r.z);
         r.x = nx; r.z = nz;
       }
@@ -493,7 +532,8 @@ export class Officers {
 
     // ---- facing: towards you while aiming, else where the feet go ---------
     let want = r.heading;
-    if (wantAim || (r.plan && v < RUN_V) || r.state === 'exit' || (r.state === 'seize' && dP < 3)) want = Math.atan2(-(px - r.x), -(pz - r.z));
+    if (duty && !moved) want = duty.heading(r);
+    else if (wantAim || (r.plan && v < RUN_V) || r.state === 'exit' || (r.state === 'seize' && dP < 3)) want = Math.atan2(-(px - r.x), -(pz - r.z));
     else if (moved > 0) want = Math.atan2(-mx, -mz);
     r.heading = angWrap(r.heading + angWrap(want - r.heading) * Math.min(1, TURN * dt));
 
@@ -506,7 +546,7 @@ export class Officers {
     if (!look) { r.sees = false; r.sightAt = 0; }
     else if (t >= r.sightAt) {
       r.sightAt = t + SIGHT_DT;
-      r.sees = !this.los || this.los(r.x, r.z, px, pz, dP);
+      r.sees = car ? !this.los || this.los(r.x, r.z, px, pz, dP) : r.unit.clearTarget(r.x, r.z, ctx);
     }
     const aimNow = wantAim && ctx.canFire === true && validTarget(ctx) && r.sees && sameLevel(r.y, ctx.py, dP);
     r.aimK += (aimNow ? AIM_IN : -AIM_IN) * dt;
@@ -524,6 +564,7 @@ export class Officers {
       }
     }
     this._pose(r, dt);
+    if (r.state === 'cordon') duty.pose(r);
   }
 
   _fire(r, ctx, tier) {
@@ -545,8 +586,9 @@ export class Officers {
     // the edge of a window or the rear pillar.
     dir.normalize();
     const shoulder = _shoulder.copy(origin).addScaledVector(dir,-GUN_FWD);
-    if (coverHit(car,shoulder,dir,length+GUN_FWD) < length+GUN_FWD ||
-        (this.los && !this.los(origin.x,origin.z,ctx.px,ctx.pz,length))) {
+    if ((car && coverHit(car,shoulder,dir,length+GUN_FWD) < length+GUN_FWD) ||
+        (car && this.los && !this.los(origin.x,origin.z,ctx.px,ctx.pz,length)) ||
+        (!car && !r.unit.clearTarget(origin.x, origin.z, ctx))) {
       // A low bonnet may work on level ground but not on a slope.
       if (r.plan?.over) r.useEdge = true;
       r.coverAt = r.nextShot = 0; r.phase = 'return';

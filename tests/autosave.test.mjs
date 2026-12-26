@@ -130,17 +130,18 @@ test('old jobs cannot resume or mark either map, while pumps and story progress 
   }
 });
 
-test('free-play rules survive a region handover, but a fresh choice defaults to relaxed even on a wanted save', async () => {
+test('free play defaults to realistic, preserves both choices on flights and clears wanted on opt-out', async () => {
   disk.clear();
   const free = { mode: 'single', freeroam: true, start: 'brno' };
-  const hard = await session({ ...free, realistic: true });
+  const hard = await session(free);
+  assert.equal(hard.c.live().choice.realistic, true);
   assert.equal(wallet.canPay(20000), false);
   wanted.add(70, 'krádež');
   assert.ok(hard.c.autosave('mission'));
   const paidTrip = await session(hard.c.live().choice);
   assert.ok(wanted.stars() > 0);
   assert.equal(wallet.canPay(20000), false);
-  const easy = await session(free);
+  const easy = await session({ ...free, realistic: false });
   assert.equal(wanted.stars(), 0);
   assert.equal(wallet.canPay(20000), true);
   const freeTrip = await session(easy.c.live().choice);

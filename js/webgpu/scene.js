@@ -29,6 +29,7 @@ import { GARMENT, HELD_WEAPON } from './garments.js';
 import { airlinerLights } from './airframe.js';
 import { packOcean } from './ocean.js';
 import { packInland } from './inland-wake.js';
+import { writeWalkPose } from './walk-pose.js';
 
 // Instance and pose tables are written once per frame, shared by both passes.
 // The firstInstance argument selects the object's range in the table.
@@ -129,6 +130,7 @@ export class SceneDraws {
     // Resolve the local body before taking any draw snapshots. A borrowed
     // head, hat, held item or shadow can precede the torso in the draw list.
     // Always use the current body after a wardrobe change or a car exit.
+    this.seats.crew.prepare(scene,camera,this.cameraView,player,settings,renderer.info.render.frame);
     const actor=player?.mesh?.visible && player._cit?.parts?.cluster;
     this.venues.begin(actor,player,world?.clubs?.duplex);
     const posed=actor?.isSkinnedMesh && actor.visible && actor.layers.test(camera.layers);
@@ -139,7 +141,7 @@ export class SceneDraws {
         actor.material.onBeforeRender(renderer,scene,camera,actor.geometry,actor,null);
     }
     let soles;
-    scene.traverseVisible(o => {
+    this.seats.crew.traverse(scene,o => {
       if (o.isLOD && o.autoUpdate) o.update(camera);
       if (o===lightPools?.glows || o===lightPools?.far?.mesh || (o.isPoints && o.name==='far-land-lights')) {
         if (o.layers.test(camera.layers) && o.material.visible)
@@ -210,7 +212,13 @@ export class SceneDraws {
       if (inView && o.material?.name==='Driver lens') o.material.uniforms.live.value=false;
       if (inView && !o.isSprite) this.windows.track(o);
       if ((inView || mirror || (shadow && o.isSkinnedMesh)) && (!posed || o!==actor)) {
-        if (!o.userData.interiorMirror) o.onBeforeRender(renderer,scene,camera,o.geometry,o.material,null);
+        if (!o.userData.interiorMirror) {
+          const promoted = o.onBeforeRender(renderer,scene,camera,o.geometry,o.material,null);
+          if (!o.visible && promoted?.isSkinnedMesh && promoted.visible) {
+            o = promoted;
+            o.onBeforeRender(renderer,scene,camera,o.geometry,o.material,null);
+          }
+        }
         // Ultra copies the resolved pose into its display skeleton and
         // positions hair/glasses in the material hook, before child draws.
         if (o.visible && o.isSkinnedMesh && !Array.isArray(o.material))
@@ -444,7 +452,12 @@ export class SceneDraws {
     const start = this.boneCount;
     this.boneCount += width/3*16;
     this.bones = reserve(this.bones,this.boneCount);
-    let at = Math.round(o.instanceColor.getX(i))*width*4;
+    const color = o.instanceColor;
+    if (texture.userData?.nextPoseRow && color.getY(i) > 0) {
+      writeWalkPose(this.bones,start,texture,color.getX(i),color.getY(i),color.getZ(i));
+      return 1+start/16;
+    }
+    let at = Math.round(color.getX(i))*width*4;
     for (let b=start; b<this.boneCount; b+=16,at+=12) {
       for (let col=0; col<4; col++) {
         const j = b+4*col;
@@ -526,7 +539,9 @@ export class SceneDraws {
     // The flat street bed under the raised carriageway receives only.
     const bed=out[k+27]===3 && !o.castShadow && a.surf && !a.uv;
     out[k+39] = o.receiveShadow ? (bed ? 2 : 1) : 0;
-    if (a.sigState) {
+    if (m.name==='Cabin glazing') {
+      out[k+27]=29;
+    } else if (a.sigState) {
       signalInstance(out,k,a.sigState.getX(i),m.emissiveIntensity);
     } else if (m.userData.flightSurface==='ocean') {
       this.ocean=packOcean(out,k,m,eye);
@@ -612,6 +627,7 @@ export class SceneDraws {
           cab[key].value.toArray(this.bones,this.boneCount);
           this.boneCount+=4;
         }
+        this.seats.crew.pack(this,o,g,k,reserve);
       }
       out[k+38] = state?.decal ? 0 : -1;
     } else if (contacts) {

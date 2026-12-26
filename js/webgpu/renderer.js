@@ -270,7 +270,9 @@ export class WorldRenderer {
       } else if (draw.kind===5 || draw.kind===6) {
         if (prev!==this.contact) pass.setPipeline(prev=this.contact);
       } else {
-        const cull = boughs || m.side === DoubleSide ? 'none' : m.side === BackSide ? 'front' : 'back';
+        // A visible cabin also needs the inside faces of the opposite pillars.
+        const cabin = draw.kind===2 && this.draws.instances[first*STRIDE+28]===-3;
+        const cull = boughs || cabin || m.side === DoubleSide ? 'none' : m.side === BackSide ? 'front' : 'back';
         const flight=m.userData.flightSurface;
         const pipeline = flight ? flightPipeline(this,flight,HDR) : m.userData.grassFade ? this.grass : this.pipeline(cull,m.depthWrite,m.depthTest,
           draw.kind === 24 ? 3 : m.blending === AdditiveBlending ? 2 : m.transparent ? 1 : 0,

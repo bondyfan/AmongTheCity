@@ -1,9 +1,11 @@
 import { seatImages, ROWS, TILE_H } from '../characters/seatrows.js';
+import { StreetCrew } from '../driver-pose/crew.js';
 
 // The portraits are baked by the existing character renderer. Read at most
 // one changed row at a time through a WebGL2 pixel buffer. Never wait for it
 // in the driving loop. A row is published only once its new occupant is ready.
 export class SeatImages {
+  crew = new StreetCrew();
   seen=new Uint32Array(ROWS);
   requested=0;
 
@@ -66,6 +68,7 @@ export class SeatImages {
   }
 
   dispose() {
+    this.crew.dispose();
     if (this.fence) this.gl.deleteSync(this.fence);
     if (this.buffer) this.gl.deleteBuffer(this.buffer);
     this.texture?.destroy();

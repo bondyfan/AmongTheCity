@@ -20,9 +20,36 @@ test.afterEach(() => {
   wanted.reset();
 });
 
-test('solo free play waives charges and locks, while earnings and input validation still work', () => {
-  const locked = { kind: 'octavia', _lockDraw: 0.9 };
+test('solo free play defaults to realistic rules with one stable draw per parked car', () => {
   setPlayRules(free);
+  assert.equal(relaxed, false);
+  assert.equal(isLocked({ _lockDraw: 0.09999 }), false);
+  assert.equal(isLocked({ _lockDraw: 0.10 }), true);
+  let open = 0;
+  for (let i = 0; i < 40000; i++) {
+    const car = { kind: i % 2 ? 'octavia' : 'fabia', x: i * 3.71, z: (i % 97) * 5.3 };
+    const locked = isLocked(car);
+    if (!locked) open++;
+    car.x += 50;
+    assert.equal(isLocked(car), locked);
+  }
+  assert.ok(open > 3700 && open < 4300, `open ${open} of 40000`);
+  const parked = { _lockDraw: 0.05 };
+  for (const choice of [{...free, realistic:true}, {...free, realistic:false}]) {
+    setPlayRules(choice);
+    assert.equal(isLocked(parked), false);
+  }
+  for (const choice of [{mode:'single', campaign:true}, {...free, welcome:true, realistic:true},
+    {mode:'server', world:'realistic'}]) {
+    setPlayRules(choice);
+    assert.equal(isLocked(parked), true);
+    assert.equal(isLocked({ _lockDraw: 0.00999 }), false);
+  }
+});
+
+test('turning off solo free-play rules waives charges and locks, while earnings and input validation still work', () => {
+  const locked = { kind: 'octavia', _lockDraw: 0.9 };
+  setPlayRules({ ...free, realistic: false });
   wallet.setMoney(0);
   assert.ok(relaxed);
   assert.equal(isLocked(locked), false);
@@ -62,7 +89,7 @@ test('solo free play waives charges and locks, while earnings and input validati
 });
 
 test('no train fare, surcharge, confiscation or spent tickets with realistic rules off', () => {
-  setPlayRules(free);
+  setPlayRules({ ...free, realistic: false });
   const t = new Tickets({ pay: () => assert.fail('train charge') });
   const train = { id: 'r1', express: true, halted: false };
   t.restore({ r: 1 });

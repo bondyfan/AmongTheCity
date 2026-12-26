@@ -27,6 +27,7 @@ import { at, box, part, drum, post, bar } from './propkit.js';
 import { AD_COUNT } from './signfaces.js';
 import { inLandmark, landmarkProp, SWITCH } from './landmarks.js';
 import { shelterPanes } from './pardubice-shelters.js';
+import { stopPanels } from './stop-shelters/model.js';
 import { parkBench } from './praha-nadrazi/plan.js';
 
 // Colours are held as hex and unpacked through the caller's THREE.Color
@@ -335,7 +336,12 @@ const PROPS = {
  * @param chunkOf (x, z) => key
  */
 export function furnitureInto(sink, cell, key, terrain, col, rndAt, chunkOf, deco = null) {
-  if (SWITCH.on && terrain && deco && cell) shelterPanes(deco,cell,key,terrain);
+  if (SWITCH.on && terrain && deco && cell) {
+    shelterPanes(deco,cell,key,terrain);
+    for (const f of cell.buildings ?? []) {
+      if (f._stopShelter && f._home===key) stopPanels(deco,f,terrain);
+    }
+  }
   if (!terrain || (!cell?.furniture?.length && !cell?.paved?.some(p=>p._townLot))) return;
   // ABSOLUTE heights: every prop is placed at terrain.heightAt already, so the
   // chunk-wide drape must skip them. Without the fix mark, a 7 m lamp mast in
@@ -350,6 +356,7 @@ export function furnitureInto(sink, cell, key, terrain, col, rndAt, chunkOf, dec
   for (const f of cell.furniture??[]) {
     const [x, z] = f.p[0];
     if (chunkOf(x, z) !== key) continue;
+    if (f._openMetalGate) continue; // jambs belong to the ends of the open panels
     if (MAHE && (Math.hypot(x-257.2,z+99651.4)<4 || !roadClear(cell.roads,x,z,.55))) continue;
     const draw = PROPS[f.k];
     if (!draw) continue;

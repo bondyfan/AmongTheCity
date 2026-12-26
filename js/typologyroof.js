@@ -12,6 +12,7 @@ import { pragueRoof } from './roofgrammar.js';
 import { pragueRoofSite, pragueSection } from './prague-roof.js';
 import { clearRoof, deckPlan } from './prague-deck.js';
 import { houseWings } from './roof-house.js';
+import { lots as surveyedHouses } from './brozanska-ultra/houses/lots.js';
 import { rnd } from './typologycells.js';
 import { shapeOf, zoneRnd } from './typologyshape.js';
 import { styleSeed, district, OLD, SUBURB, VILLAGE } from './czech-districts.js';
@@ -37,6 +38,21 @@ const METAL_HEX = [0x7f868c, 0x8d9296, 0x6c7378, 0x9a9d9c, 0x5d646a];
 const PHOTO_PITCH = new Set(['block', 'functional', 'tenement', 'civic', 'shop', 'house', 'brick']);
 const CAPPED = new Set(['mansard', 'gambrel', 'round', 'dome', 'onion', 'many', 'hip-and-gable',
   'cone', 'gabled_row', 'crosspitched', 'sawtooth']);
+
+// A rectangular ridge on a clipped corner or a recessed wing can put a
+// whole gable several metres outside the walls, even at 90% box fill.
+// Check the four corners and the depth of notches in the wall frame.
+function supportsGable(ring, S) {
+  const u = S.L / 2, v = S.W / 2, limit = Math.min(1.15, S.short * .17);
+  let corners = 0;
+  for (const [x,z] of ring) {
+    const a = x*S.ux + z*S.uz - S.cu, b = x*S.vx + z*S.vz - S.cv;
+    const du = u - Math.abs(a), dv = v - Math.abs(b);
+    if (Math.min(du, dv) > limit) return false;
+    if (Math.max(du, dv) <= limit) corners |= 1 << ((a > 0 ? 1 : 0) + (b > 0 ? 2 : 0));
+  }
+  return corners === 15;
+}
 
 // The importer also writes "gabled" for an unknown domestic roof. Keep
 // the gables, vary the truss and occasionally clip their tips. Leave
@@ -195,6 +211,12 @@ export function roofOf(f, typ) {
   }
   if (local) pragueSection(f, typ, roof, S);
   else if (CZ_ROOFS && typ === 'house') houseRoof(f, S, roof, id);
+  if (CZ_ROOFS && (typ === 'house' || typ === 'civic') && roof.shape === 'gable' &&
+      S.area < 300 && S.fill < .96 && !praguePlace(f) && !f._lm && !f._sq && !f.mappedRoof &&
+      f.ro == null && f.rd == null && !surveyedHouses.has(f._id) && !supportsGable(f.o, S)) {
+    roof.shape = 'cap';
+    roof.ov = Math.min(.25, roof.ov);
+  }
   if (f._liege && typ==='tenement' && shape!=='flat') {
     roof.ov=.12;
     if (!data && rnd(id,133)<.81) {

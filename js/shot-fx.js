@@ -163,6 +163,16 @@ export class ShotFx {
     }
   }
 
+  dispose() {
+    // Geometries are shared across shooters. Each slot owns its material.
+    for (const r of this.pool) {
+      if (!r) continue;
+      r.m.removeFromParent();
+      r.m.material.dispose();
+    }
+    this.pool.length = 0;
+  }
+
   update(dt) {
     for (const r of this.pool) {
       if (!r?.m.visible) continue;

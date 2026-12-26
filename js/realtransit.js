@@ -26,6 +26,7 @@ import { hourAt, isNightService } from './dayrhythm.js';
 import { routePath, routeStops, routeNear, MODE_TRAM, MODE_TROLLEYBUS, CALL_EXIT_ONLY } from './tiledata.js';
 import { indexPath, matchPath, chainTrip, nominalTimes, headwayOf, phaseOf, DWELL, DWELL_TERMINUS } from './realines.js';
 import { TRANSIT_BODY } from './transitbody.js';
+import { correctPlatform } from './stop-shelters/calls.js';
 
 const REACH = 1500;           // m: a trip whose current call is this close to the player runs
 const FILE_REACH = 1900;      // m: route files of tiles this close are fetched
@@ -108,6 +109,7 @@ export class RealLines {
       if (r.m === MODE_TRAM) { this.onTramRoute?.(file, r); continue; }
       if (this._byId.has(r.id) || !r.s || r.s.length < 2) continue;
       const calls = routeStops(file, r);
+      correctPlatform(file,r,calls);
       const stops = calls.map((c) => ({ x: c.px, z: c.pz, n: c.n, d: c.d, f: c.f }));
       const last = stops[stops.length - 1];
       const N = nominalTimes(stops.map((s) => s.d));

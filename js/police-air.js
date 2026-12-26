@@ -1,8 +1,11 @@
 // Five-star air support. Dispatch gets one position on escalation. After that
 // the pilots share only sightings and fly past the last fix when contact breaks.
-import { makeGunship, gunMuzzle } from './airframes/gunship.js';
+import { makeGunship, makeTransport } from './airframes/gunship.js';
 import { rotorSound } from './airframes/patrol-rotor.js';
+import { flyTransport } from './police-airlift.js';
 import { validTarget } from './police-orders.js';
+import { trace } from './foot-trace.js';
+import { CAR_CY, FOOT_CY } from './policetune.js';
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
@@ -13,11 +16,12 @@ const BURST = 6;
 const ROUND_GAP = 0.155;
 
 export class PoliceAir {
-  constructor({ scene, city, groundAt, gunfire, los, rnd = Math.random } = {}) {
+  constructor({ scene, city, groundAt, gunfire, officers, los, rnd = Math.random } = {}) {
     this.scene = scene;
     this.city = city;
     this.groundAt = groundAt;
     this.gunfire = gunfire;
+    this.officers = officers;
     this.los = los;
     this.rnd = rnd;
     this.units = [];
@@ -36,21 +40,23 @@ export class PoliceAir {
       // No new wave at the fugitive's actual location after the search expires.
       if (this.dispatched && !ctx.seen) return;
       this._fix(ctx);
-      const h = (ctx.pcar?.heading ?? this.rnd() * Math.PI * 2) + (this.rnd() - 0.5) * 0.6;
-      this._launch(1, h + 0.58, 158);
-      this._launch(-1, h - 0.94, 285);
+      const h = (ctx.heading ?? ctx.pcar?.heading ?? this.rnd() * Math.PI * 2) + (this.rnd() - 0.5) * 0.6;
+      this._launch('gunship', 1, h + 0.58, 158);
+      this._launch('transport', -1, h - 0.26, 132);
       this.dispatched = true;
       this.cooldown = 0;
     }
     this.cooldown -= dt;
     this.lost += dt;
-    if (ctx.seen) this._fix(ctx);
+    if (ctx.seen || this.officers?.out?.some(r => r.unit?.kind === 'transport' && r.sees && r.state !== 'down')) this._fix(ctx);
     this.sees = false;
     for (const u of this.units) {
-      this._fly(u, dt);
-      this._engage(u, ctx, dt);
+      if (u.kind === 'transport') flyTransport(this, u, dt, ctx);
+      else this._fly(u, dt);
+      this._scan(u, ctx, dt);
+      if (u.kind === 'gunship') this._engage(u, ctx, dt);
       if (u.sees) this.sees = true;
-      u.model?.update(u, dt, ctx);
+      u.model.update?.(u, dt, ctx);
       u.audio?.update(u, ctx, dt);
     }
     if (this.lost > SEARCH_TIME) this._standDown();
@@ -64,20 +70,20 @@ export class PoliceAir {
     this.lost = 0;
   }
 
-  _launch(side, bearing, range) {
+  _launch(kind, side, bearing, range) {
     const x = this.tx - Math.sin(bearing) * range;
     const z = this.tz - Math.cos(bearing) * range;
     const lane = side === 1 ? 0 : 14;
     const u = {
-      x, z, y: Math.max(this.ty + 56, this._roof(x, z) + 10) + lane,
+      kind, x, z, y: Math.max(this.ty + (kind === 'transport' ? 49 : 56), this._roof(x, z) + 10),
       heading: wrap(bearing + Math.PI), side, lane, sees: false,
       pitch: -0.08, roll: 0, speed: 37, away: 0, rounds: 0,
       scan: 0, checkHeight: 0, aim: 0, fired: false, gap: 0,
+      model: kind === 'transport' ? makeTransport(this.scene) : makeGunship(this.scene),
+      retry: 0, drop: null, delivered: false,
     };
-    if (this.scene?.add) {
-      u.model = makeGunship(this.scene);
-      u.audio = rotorSound(side);
-    }
+    if (kind === 'transport') u.clearTarget = (x, z, ctx) => this._clear(x, z, ctx, true);
+    if (this.scene?.add) u.audio = rotorSound(side);
     this.units.push(u);
   }
 
@@ -130,22 +136,30 @@ export class PoliceAir {
     }
   }
 
-  _clear(x, z, ctx, firing) {
+  _clear(x, z, ctx, firing, altitude) {
     try {
-      return this._trace(x, z, ctx, firing);
+      return this._trace(x, z, ctx, firing, altitude);
     } catch {
       // Unlike road navigation, a missing city index cannot authorize fire.
       return false;
     }
   }
 
-  _trace(x, z, ctx, firing) {
+  _trace(x, z, ctx, firing, altitude) {
     const { px, py, pz } = ctx;
     const d = Math.hypot(px - x, pz - z);
     const city = this.city;
-    if (this.los && !this.los(x, z, px, pz, d)) return false;
     // Check overpasses and interiors and trace again at the gun.
     if (city?.supportY?.(px, pz, py + 100) > py + 1.6) return false;
+    // Foot patrol sight tests use a 2D footprint. A high approach can
+    // see past low roofs, while a taller facade still masks the player.
+    if (city?.buildingHitAt && Number.isFinite(altitude)) {
+      const dy = (ctx.pcar?.y ?? py) + (ctx.pcar ? CAR_CY : FOOT_CY) - altitude;
+      const length = Math.hypot(d,dy);
+      if (!(length > 0) || !Number.isFinite(length)) return false;
+      return !trace(city,{x,y:altitude,z},{x:(px-x)/length,y:dy/length,z:(pz-z)/length},length);
+    }
+    if (this.los && !this.los(x, z, px, pz, d)) return false;
     if (!city?.buildingAt) return true;
     if (city.buildingAt(px, pz)) return false;
     if (firing || !this.los) {
@@ -158,27 +172,35 @@ export class PoliceAir {
     return true;
   }
 
-  _engage(u, ctx, dt) {
+  _scan(u, ctx, dt) {
     const dx = ctx.px - u.x, dz = ctx.pz - u.z;
     const d = Math.hypot(dx, dz);
     const ahead = -dx * Math.sin(u.heading) - dz * Math.cos(u.heading);
     u.scan -= dt;
-    if (u.away || d > VISUAL_RANGE || ahead < d * 0.2 || !(ctx.onFoot || ctx.pcar)) {
+    if (u.away || d > VISUAL_RANGE || (u.kind === 'gunship' && ahead < d * 0.2) || !(ctx.onFoot || ctx.pcar)) {
       u.sees = false;
       u.scan = 0;
     } else if (u.scan <= 0) {
       u.scan = 0.12;
-      u.sees = this._clear(u.x, u.z, ctx, false);
+      u.sees = this._clear(u.x, u.z, ctx, false, u.kind === 'gunship' ? u.y : undefined);
       if (u.sees) this._fix(ctx);
     }
+  }
+
+  _engage(u, ctx, dt) {
+    const dx = ctx.px - u.x, dz = ctx.pz - u.z;
+    const d = Math.hypot(dx, dz);
+    const ahead = -dx * Math.sin(u.heading) - dz * Math.cos(u.heading);
     u.gap -= dt;
-    if (!u.sees || ctx.canFire !== true || !validTarget(ctx) || this.gunfire?.vitals?.down?.() ||
-        !Number.isFinite(ctx.py) || ahead < d * 0.87 || d < 24 || d > 132 || !this.gunfire) {
+    const tracking = u.sees && ctx.canFire === true && validTarget(ctx) && this.gunfire &&
+      !this.gunfire.vitals?.down?.() && Number.isFinite(ctx.py) && ahead >= d * 0.87 && d >= 24 && d <= 132;
+    const aligned = u.model.aim(u, dt, tracking ? ctx : null);
+    if (!tracking) {
       u.aim = u.rounds = 0;
       return;
     }
     u.aim += dt;
-    if (u.aim < 0.42 || d > FIRE_RANGE || u.gap > 0) return;
+    if (!aligned || u.aim < 0.42 || d > FIRE_RANGE || u.gap > 0) return;
     if (!u.rounds) {
       if (u.fired || this.cooldown > 0) return;
       u.fired = true;
@@ -186,8 +208,8 @@ export class PoliceAir {
       this.cooldown = 2.8;
     }
     // A cached sighting never authorizes a shot after the player ducks away.
-    const { x: sx, y: sy, z: sz } = gunMuzzle(u);
-    if (!this._clear(sx, sz, ctx, true)) {
+    const { x: sx, y: sy, z: sz } = u.model.muzzle();
+    if (!this._clear(sx, sz, ctx, true, sy)) {
       u.sees = false;
       u.aim = u.rounds = 0;
       return;
@@ -197,17 +219,20 @@ export class PoliceAir {
       : { foot: true, x: ctx.px, y: ctx.py, z: ctx.pz, speed: ctx.pspeed };
     // Stabilised mount, short burst. Use the same scatter, impacts, armour
     // and vehicle damage path as ground officers.
-    if (this.gunfire.shoot(sx, sy, sz, target, true, 3.2, 1) === 'blocked') {
+    const source = { gunship:true, muzzle:u.model.muzzle };
+    if (this.gunfire.shoot(sx, sy, sz, target, true, 3.2, 1, false, null, source) === 'blocked') {
       u.aim = u.rounds = 0;
       return;
     }
+    u.model.recoil();
     u.rounds--;
     u.gap = ROUND_GAP;
   }
 
   _standDown() {
     for (const u of this.units) {
-      u.model?.dispose();
+      if (u.kind === 'transport') this.officers?.dropUnit(u);
+      u.model.dispose?.();
       u.audio?.dispose();
     }
     this.units.length = 0;

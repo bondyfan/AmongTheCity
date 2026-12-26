@@ -41,9 +41,9 @@ import { holdFor } from '../pedprops.js';
 import { SLOT, SLOT_COUNT } from './skeletonmap.js';
 import { deltasFromJoints } from './retarget.js';
 import { figureMatrices, skinMatrices, skinMatricesMapped } from './skinpose.js';
-import { pickGait } from './animset.js';
+import { advanceCycle, walkStyle } from './walk-cycle.js';
 import { motionSet, retainHi, releaseHi, partGeometry, roleClip } from './avatars.js';
-import { makeFarBody, farRow } from './farbody.js';
+import { makeFarBody, farRow, writeWalkRows } from './farbody.js';
 import { makeResolver } from './resolve.js';
 import { addHandProp } from './props.js';
 import { JAW_OPEN, setMouth, startTalk, mouthLevel } from './mouth.js';
@@ -54,7 +54,6 @@ import { ACT_LINGER } from './actlayer.js';
 import { crowdMaterial } from '../liege/crowd.js';
 const EMPTY_LAYERS = Object.freeze({});
 const TAU = Math.PI * 2;
-const _pg = {};
 const _jq = new THREE.Quaternion(), _ja = new THREE.Quaternion(), _jv = new THREE.Vector3();
 let _dummy = null;      // bones and inverses three's Skeleton wants to hold; never read
 
@@ -170,6 +169,8 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
   }
   const capped = winter && partGeometry(mixed ? head : av, mixed ? 'cappedHead' : 'capped');
   const st = { calm, kind: 'idle', phase: seed, lastT: NaN, v: 0, sitK: 1, moveK: 0, far: false, frame: -1, t: 0, seed: (seed * 1e6) | 0,
+    gait: {}, poseV: 0,
+    style: look.uid == null && look.archetype && !look.role ? walkStyle(look.seed ?? (seed * 0x100000000), look.archetype) : 0,
     act: null, actOn: false, fistW: 0, fistAt: 0 };
   // a one-off recording by role, looked up once per role for this body
   const acts = new Map();
@@ -180,7 +181,7 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
 
   let lastNow = 0, fall = null;
   let feet;
-  const resolve = (frame, scene, camera) => {
+  const resolve = (frame, scene, camera, seated) => {
     if (st.frame === frame) return;
     st.frame = frame;
     if (fall) return;
@@ -196,8 +197,10 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
       }
     }
     // the fingers close over whatever pose that was (a punch, a guard)
-    if (st.fistW > 0 && performance.now() * 0.001 - st.fistAt < ACT_LINGER) applyFist(av.fist ??= makeFist(av.rig), R.cur, st.fistW);
+    if (seated) applyFist(seated.fingers, R.cur, seated.curl);
+    else if (st.fistW > 0 && performance.now() * 0.001 - st.fistAt < ACT_LINGER) applyFist(av.fist ??= makeFist(av.rig), R.cur, st.fistW);
     figureMatrices(av.rig, R.cur, hip, av.root, fig);
+    seated?.fit(fig);
     upload();
 
     // Leave the driver, physics, hit tests and network pose untouched. The
@@ -207,13 +210,13 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     const player = host.player, self = player?.mesh === group;
     const radius = host.settings?.preset === 'low' ? 7 : 12;
     const d2 = dist2(mesh,camera);
-    const canPlant = d2 < radius*radius && st.v < 3.9 && R.canFar() &&
+    const canPlant = d2 < radius*radius && st.poseV < 3.9 && R.canFar() &&
       (R.key === 'idle' || R.key === 'move' || R.key === 'talk') &&
       (!self || (player.grounded && !player.jumped && !(player.landT >= 0) && !player.bike &&
         !player.inCar && !player.exiting && !player.boarding && !player.ragdoll && !player.doorAnim &&
         !player.vault && !player.aimLock && player.held == null && !host.waterPlay?.active && !player.swimming));
     if (canPlant) {
-      const w = Math.min(1,(radius-Math.sqrt(d2))/2, (3.9-st.v)/.9);
+      const w = Math.min(1,(radius-Math.sqrt(d2))/2, (3.9-st.poseV)/.9);
       const lift = plant(feet ??= makePlant(av),av,mesh,fig,skeleton.boneMatrices,headSk,st,host.world,w);
       // Visual attachments follow the torso. upload() starts fresh every pose.
       handL.matrix.elements[13] += lift*s;
@@ -277,7 +280,10 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     if (tailored) tailored.map=av.material.map;
     if (scene.isScene) blobsIn(scene);
     resolve(renderer.info.render.frame, scene, camera);
-    if (wantFar(this, camera)) setFar(true);
+    if (wantFar(this, camera)) {
+      setFar(true);
+      farB.mesh.updateMatrixWorld(true);
+    }
     // The scene traversal already visited the group's transforms. Refresh
     // the occupied sockets now, including remote rifles and headwear.
     else {
@@ -288,19 +294,33 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
   };
   function farBefore(renderer, scene, camera) {
     if (scene.isScene) blobsIn(scene);
-    if (!wantFar(this, camera)) { setFar(false); return; }
-    farB.setRow(poseRow());
+    if (!wantFar(this, camera)) {
+      setFar(false);
+      // The hidden skin preceded this batch in the traversal. Supply it
+      // immediately so the change of detail cannot cost a frame.
+      mesh.updateMatrixWorld(true);
+      return mesh;
+    }
+    if (st.kind === 'move' && st.gait.a) {
+      writeWalkRows(av, st, farB.mesh.instanceColor, 0);
+      farB.mesh.instanceColor.needsUpdate = true;
+      farB.mesh.userData.row = -1;
+    } else farB.setRow(poseRow());
   }
-  function poseRow() {
-    // one recorded clip, no blending: the nearest gait, or standing, or sitting
+  function poseRow(attribute, index) {
+    if (attribute && st.kind === 'move' && st.gait.a) {
+      writeWalkRows(av, st, attribute, index);
+      return;
+    }
     const now = performance.now() * 0.001;
     let clip = null, t = 0;
     if (st.kind === 'move') {
-      const g = pickGait(av.gaits, st.v, s, _pg);
-      const pick = g.b && g.w > 0.5 ? g.b : g.a;
+      const pick = st.gait.a;
       if (pick) { clip = pick.clip; t = st.phase * clip.dur; }
     } else if (st.kind === 'sit') { clip = R.sitClip(); t = now + st.seed; } else { clip = av.idles[0] ?? null; t = now + st.seed; }
-    return clip ? farRow(av, clip, t) : 0;
+    const row = clip ? farRow(av, clip, t) : 0;
+    if (attribute) attribute.setXYZ(index, row, 0, 0);
+    return row;
   }
 
   // Use the last displayed pose. Far bodies have only advanced the gait clock.
@@ -338,23 +358,16 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
   // walkT is the owner's stride phase (1.6 radians a metre); the clip's own
   // cycle advances with the DISTANCE that phase covered, over the stride the
   // recorded gait takes at this speed.
-  const walk = (walkT, speedK, runK = 0, mps, backwards = false) => {
+  const walk = (walkT, speedK, runK = 0, mps, backwards = false, sample) => {
     const scale = group.scale.x || 1;
     let v = (mps != null ? mps : speedK * unit) / scale;
     if (!(v > 0)) v = 0;
-    let dT = Number.isFinite(st.lastT) && Number.isFinite(walkT) ? walkT - st.lastT : 0;
-    if (Number.isFinite(walkT)) st.lastT = walkT;
-    if (dT > Math.PI || dT < -Math.PI) dT = Math.atan2(Math.sin(dT), Math.cos(dT));
-    const dist = Math.abs(dT) / 1.6 / scale;
-    const g = pickGait(av.gaits, Math.max(v, runK > 0.5 ? 3.2 : 0), s, _pg);
-    const phase = st.phase + (backwards ? -dist : dist) / g.stride;
-    st.phase = phase - Math.floor(phase);
-    st.v = v;
+    advanceCycle(st, av.gaits, walkT, v, s, scale, runK, backwards, sample);
     const moving = v > 0.12 && speedK > 0.01;
-    if (!st.far) { gait.walk(walkT, speedK, runK, mps); P.stamp(); st.moveK = gait.state.move; } else st.moveK = moving ? 1 : 0;
+    if (!st.far) { gait.walk(walkT, speedK, runK, sample?.speed ?? mps); P.stamp(); st.moveK = gait.state.move; } else st.moveK = moving ? 1 : 0;
     R.base(moving || st.moveK > 0.5 ? 'move' : 'idle');
   };
-  const standPose = () => { P.standPose(); if (hold) { gait.hold(); P.stamp(); } st.lastT = NaN; R.base('idle'); };
+  const standPose = () => { P.standPose(); if (hold) { gait.hold(); P.stamp(); } st.lastT = NaN; st.poseV = 0; R.base('idle'); };
   const sitPose = (kk = 1, car = 1, steady = false) => {
     P.sitPose(kk, car);
     if (prop === 'phone' && hold && car < 0.5) { gait.hold(); P.stamp(); }
@@ -431,7 +444,7 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     /** What the body is playing right now: 'idle', 'move', 'sit', 'talk', a fidget's name, or 'proc'. */
     get clipKey() { return R.key; },
     /** Resolve now (tests, a still frame taken outside the render loop). */
-    pose(frame = st.frame + 1) { resolve(frame); return R.cur; },
+    pose(frame = st.frame + 1, seated) { resolve(frame, null, null, seated); return R.cur; },
     state: st, gaitState: av.gaits.length ? st : gait.state, tris: av.tris, poseRow,
     parts: { body, torso: J.torso, chest: J.chest, head: J.head, pelvis: J.pelvis, cluster: mesh,
       armL: J.armL, armR: J.armR, legL: J.legL, legR: J.legR, elbowL: J.elbowL, elbowR: J.elbowR,

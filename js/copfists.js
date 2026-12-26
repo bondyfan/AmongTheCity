@@ -122,7 +122,23 @@ export class CopTargets {
     const dmg = blow.dmg > 0 ? blow.dmg : 0;
     r.hp = (Number.isFinite(r.hp) ? r.hp : COP_HP) - dmg;
     if (!(r.hp > 0)) {
-      if (blow.by==='bullet') r.fall=startFall(r,blow,blow.world,r.y);
+      if (blow.by==='bullet') r.fall=startFall(r,blow,blow.world,r.landingY ?? r.y);
+      if (r.landingY != null) {
+        r.y = r.landingY;
+        if (!r.fall && r.body) {
+          // Procedural characters have no joint solver. They still let go of
+          // the rope and fall to the landing surface, even without an avatar.
+          const mesh = r.body.group;
+          r.body.ragdollPose?.();
+          let speed = 0;
+          r.fall = dt => {
+            speed += 9.81 * dt;
+            mesh.rotation.x = Math.min(Math.PI / 2, mesh.rotation.x + 3 * dt);
+            mesh.position.y = Math.max(r.y + 0.18, mesh.position.y - speed * dt);
+            return mesh.position.y <= r.y + 0.18;
+          };
+        }
+      }
       r.hp = 0;
       r.state = 'down';
       if (r.fall) r.fist = null;

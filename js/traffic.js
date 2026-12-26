@@ -313,7 +313,7 @@ import { bridgeDeckHeight, distPointToSegment, roadGradeY, junctionsIn, clusters
 import { deckSlope, surfaceLift } from './roadpose.js';
 import { sameLevel } from './levelsep.js';
 import { yieldSpeed, needsHardBrake, mayEnter, walkPhaseWait, CTL } from './roadrules.js';
-import { bayAt, roadRank, cornerLift } from './streets.js';
+import { stopBayOffset, roadRank, cornerLift } from './streets.js';
 import { LAYER_Y } from './config.js';
 // namespace import on purpose: pickCarColor is a newer export and a named
 // import of something a stale vehicles.js doesn't have is a hard link error —
@@ -3680,6 +3680,7 @@ export class Traffic {
     const e = p.edge;
     const heading = Math.atan2(-pose.dx, -pose.dz);
     p.laneOff = MAHE ? islandOffset(e.road) : Math.min(TRAFFIC.laneOffsetK * e.road.w, TRAFFIC.laneOffsetMax);
+    if (!remote && p.stops && e.road._boarding) p.laneOff += stopBayOffset(p, SIDE, p.laneOff);
     if (e.mw) { bodyAdopt(p); p.eOn = e.mw === 1 ? 1 : 0; p.laneOff = laneOffset(p, p.ri, p.s, wt); }
     p.sh = p.ph = heading;
     p.sx = p.px = pose.x - pose.dz * p.laneOff * SIDE;   // right of travel = (-dz, dx), mirrored on the left
@@ -5128,12 +5129,7 @@ export class Traffic {
     // one (js/streets.js bayAt is the very width the kerb steps out by), and
     // back out as the taper closes. Where there is no bay it stops in the lane,
     // as buses do.
-    let bay = 0;
-    if (p.stops?.length) {
-      const st = p.stops[Math.min(p.nstop, p.stops.length - 1)], sp = p.nstop > 0 ? p.stops[p.nstop - 1] : null;
-      if (Math.abs(st.arc - p.sR) < 19 || (sp && Math.abs(sp.arc - p.sR) < 19))
-        bay = bayAt(re.road, re.off0 + re.offSign * p.s, -re.offSign * SIDE) * 0.9;
-    }
+    const bay = p.stops ? stopBayOffset(p, SIDE, offTgt, car.wid) : 0;
     // (squeeze: over towards the kerb, into the half metre the usual clamp
     // keeps free, to let an oncoming car by on a street too narrow for two.
     // Never over the kerb itself: the pavement is where people walk, and a

@@ -142,7 +142,7 @@ export class FootCombat {
       point:hit.point, distance:hit.distance, destroyed:!!response?.destroyed};
     if (hit.source?.local) {
       hit.source.hurt(hit.object,{dmg:damage,by:kind,vx:hit.direction.x,vz:hit.direction.z});
-      if (kind === 'melee') this.report('rvacka',hit.point.x,hit.point.z);
+      if (kind === 'melee' && !hit.object.medic) this.report('rvacka',hit.point.x,hit.point.z);
       this.feedback('Zásah');
       return;
     }

@@ -4,11 +4,10 @@
 // on screen (js/characters/human.js). A figure twenty pixels tall does not need
 // that. Its walk, its standing and its sitting are baked ONCE per modelled
 // person into a float texture: one row per frame of a clip, three texels per
-// bone (the top three rows of the skinning matrix). The vertex shader reads the
-// row it is told to and skins from it, so a far person costs the processor one
-// number a frame: which row.
+// bone (the top three rows of the skinning matrix). WebGPU interpolates the
+// two neighbouring frames of each gait directly into the upload palette.
 //
-// That number rides in instanceColor.r. Each far body is an InstancedMesh of
+// The two frame positions and blend ride in instanceColor. Each far body is an InstancedMesh of
 // one instance, because a per-object uniform on a shared built-in material is
 // not re-sent between two objects that draw back to back, and an instance
 // attribute is. (It also means several far copies of one person can share a
@@ -100,6 +99,10 @@ export function bakeFar(av) {
     table.set(e.clip, e);
   }
   const tex = new THREE.DataTexture(data, W, rows, THREE.RGBAFormat, THREE.FloatType);
+  const next = tex.userData.nextPoseRow = new Uint16Array(rows);
+  for (const e of list) {
+    for (let i = 0; i < e.frames; i++) next[e.row + i] = e.row + (i + 1) % e.frames;
+  }
   tex.minFilter = tex.magFilter = THREE.NearestFilter;
   tex.generateMipmaps = false;
   tex.needsUpdate = true;
@@ -114,6 +117,20 @@ export function farRow(av, clip, t) {
   let f = Math.floor((t / e.dur) * e.frames) % e.frames;
   if (f < 0) f += e.frames;
   return e.row + f;
+}
+
+function framePosition(e, phase) {
+  // The float32 instance attribute can round the very last fraction up
+  // to the first frame of a different clip. Wrap within this one.
+  const row = Math.fround(e.row + phase * e.frames);
+  return row < e.row + e.frames ? row : e.row;
+}
+
+export function writeWalkRows(av, state, attribute, index) {
+  const { gait, phase } = state;
+  const a = av.farRows.get(gait.a.clip);
+  const b = av.farRows.get(gait.b.clip);
+  attribute.setXYZ(index, framePosition(a, phase), framePosition(b, phase), gait.w);
 }
 
 /**
@@ -135,7 +152,7 @@ export function makeFarBody(av) {
   const setRow = (r) => {
     if (r === mesh.userData.row) return;
     mesh.userData.row = r;
-    mesh.instanceColor.array[0] = r;
+    mesh.instanceColor.setXYZ(0, r, 0, 0);
     mesh.instanceColor.needsUpdate = true;
   };
   return { mesh, setRow, dispose() { mesh.dispose(); } };

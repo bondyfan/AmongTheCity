@@ -22,7 +22,7 @@ import * as THREE from 'three';
 import { SLOT, SLOT_COUNT } from './skeletonmap.js';
 import { deltasFromJoints, deltasOf, solve, worldOf } from './retarget.js';
 import { sampleClip, mixLocals } from './clipbank.js';
-import { pickGait, idleAt } from './animset.js';
+import { idleAt } from './animset.js';
 import { roleClip } from './avatars.js';
 import { talking } from './mouth.js';
 import { upperMask, mixWorld, ACT_LINGER } from './actlayer.js';
@@ -34,7 +34,7 @@ const OWN_FULL = 0.35;        // radians off the base at which a joint is wholly
 const LEGS = [SLOT.hips, SLOT.upperLegL, SLOT.upperLegR, SLOT.lowerLegL, SLOT.lowerLegR];
 const ARM = { L: [SLOT.upperArmL, SLOT.lowerArmL, SLOT.handL], R: [SLOT.upperArmR, SLOT.lowerArmR, SLOT.handR] };
 const smooth = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
-const _pg = {}, _ia = {};
+const _ia = {};
 const _a = new THREE.Quaternion(), _b = new THREE.Quaternion(), _c = new THREE.Quaternion();
 const _m = new THREE.Matrix4(), _v = new THREE.Vector3(), _s = new THREE.Vector3(), _one = new THREE.Vector3(1, 1, 1);
 const _hA = [0, 0, 0], _hB = [0, 0, 0];
@@ -72,10 +72,10 @@ export function makeResolver(av, J, st, hold) {
   };
 
   // the recorded pose for what the body is doing, into S.A / _hA; returns its key or null
-  const clipPose = (S, now, s) => {
+  const clipPose = (S, now) => {
     const k = st.kind;
     if (k === 'move' && av.gaits.length) {
-      const g = pickGait(av.gaits, st.v, s, _pg);
+      const g = st.gait;
       sampleClip(g.a.clip, st.phase * g.a.clip.dur, S.A, _hA);
       if (g.b !== g.a && g.w > 0.002) {
         sampleClip(g.b.clip, st.phase * g.b.clip.dur, S.B, _hB);
@@ -115,7 +115,7 @@ export function makeResolver(av, J, st, hold) {
     let dt = now - lastNow; lastNow = now;
     if (!(dt > 0)) dt = 0; else if (dt > 0.1) dt = 0.1;
     const S = scratch(n);
-    const ck = clipPose(S, now, s);
+    const ck = clipPose(S, now);
     const bp = J.body.position;
     deltasFromJoints(J, D, has);
     let out = S.out;

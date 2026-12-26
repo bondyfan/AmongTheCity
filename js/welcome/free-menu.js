@@ -1,4 +1,4 @@
-// Free play keeps its own slot and the original unchecked rules. A returning
+// Free play keeps its own slot and the chosen rules. A returning
 // player can also watch the film without committing to a city or a reset.
 export function freeMenu(czech, roam, welcome) {
   const direct = czech && !roam && !welcome;

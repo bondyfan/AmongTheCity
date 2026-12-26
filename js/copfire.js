@@ -5,17 +5,15 @@
 // A SHOT IS ONE RAY, RESOLVED ON THE FRAME IT IS FIRED. A pistol round covers
 // a city block in a tenth of a second, so integrating it as a projectile buys
 // nothing but a chance to tunnel through a wall between two frames. What the
-// player SEES is still a moving thing: a 6 m tracer streak that travels the
-// resolved path at TRACER_V (well under the real 360 m/s, so the eye can
-// follow it), and stops where the round stopped.
+// player sees follows the same finite ray. A close pass and a surface
+// impact each sound once when the moving tip reaches that point.
 //
 // Test a clear line before firing, then check the scattered ray against
 // the same obstacles as the player's gun. The target is a vertical
-// cylinder on foot or the oriented box of the occupied vehicle.
+// cylinder on foot or the occupied vehicle's actual shell where available.
 //
-// The scatter is js/policetune.js's Gaussian angle on yaw and on pitch, the
-// same distribution its hitChance() integrates, so the hit rate a test
-// measures is the hit rate the game plays.
+// Use the tuned Gaussian scatter with a small minimum at close range.
+// A steady officer can still narrowly miss a stationary player.
 //
 // DAMAGE. A round that hits you on foot costs HIT_FOOT; one that hits the car
 // dents the car's damage figure a little and reaches you CABIN_P of the time.
@@ -35,20 +33,35 @@ import {
 } from './policetune.js';
 import * as VITALS from './vitals.js';
 import { WeaponSounds } from './shot-sound.js';
-import { ARMS } from './armory.js';
-import { bulletHitAt } from './audio.js';
+import { PoliceShotAudio } from './police-shot-audio.js';
+import { nearPass, PoliceShotFx } from './police-shot-fx.js';
+import { takeShot } from './player-hit/feedback.js';
 
 const WALL_STEP = 0.4;          // m between building samples along a shot
 const WALL_MAX = 300;            // never more samples than this per shot
 const OVERSHOOT = 45;           // m a miss flies on past its target
-const TRACER_V = 210;           // m/s the drawn streak travels
-const TRACER_L = 6;             // m of streak
-const TRACERS = 24;
-const FLASHES = 6;
-const FLASH_T = 0.05;           // s a muzzle flash is up
-const CAUSE = 'postřelení';
 
-const _hit = { t: 0, kind: '' };
+// ShotFx scatters loose pieces across a vertical rectangle. Use a narrow
+// strip on the actual pane, even on a raked screen. Keep it relative to
+// the moving strike point until the tracer arrives, not at the firing pose.
+function shardStrip(hit) {
+  const {anchor,pane,point,object:car}=hit;
+  const panel=anchor?.geometry?.userData.panes?.[pane.i];
+  if (!panel?.poly?.length) return;
+  const side=panel.view==='side';
+  const u=hit.localHit.p[side ? 2 : 0];
+  const bounds=panel.poly.map(v=>v[0]);
+  const left=Math.min(...bounds), right=Math.max(...bounds);
+  const hx=Math.min(.48,(right-left)*.36);
+  const offset=Math.max(left+hx,Math.min(right-hx,u))-u;
+  return {
+    hx, hy:panel.view==='top' ? .065 : .105,
+    get yaw(){return (car.heading??0)-(side ? Math.PI/2 : 0);},
+    get x(){return point.x+offset*Math.cos(this.yaw);},
+    get y(){return point.y;},
+    get z(){return point.z-offset*Math.sin(this.yaw);},
+  };
+}
 
 // The muzzle can already be inside the hit volume after a cancelled
 // arrest. Entry is then at zero distance. Only a negative value is a miss.
@@ -103,13 +116,13 @@ export class Gunfire {
     this.city = opts.city ?? null;
     this.sounds = new WeaponSounds(this.city);
     this.vitals = opts.vitals ?? VITALS;
+    this.feedback = opts.feedback;
     this.rnd = typeof opts.rnd === 'function' ? opts.rnd : Math.random;
     /** Counters for tests and the dev overlay. */
     this.stats = { shots: 0, hitFoot: 0, hitCar: 0, hitCabin: 0, wall: 0, miss: 0, dmg: 0 };
     this.cars = opts.cars;
-    this._tr = [];
-    this._fl = [];
-    this._built = false;
+    this.audio = opts.audio ?? new PoliceShotAudio(this.city);
+    this.fx = this.scene ? new PoliceShotFx(this.scene,this.city?.interiors?.dust,this.audio) : null;
   }
 
   /**
@@ -120,7 +133,8 @@ export class Gunfire {
    * `dmgK` the tier's damage factor. Returns 'foot' | 'cabin' | 'car' |
    * 'wall' | 'miss' | 'blocked'. A blocked lane costs no round.
    */
-  shoot(sx, sy, sz, tgt, moving, acc = 1, dmgK = 1, cannon = false, cover = null, { shooter = cover, shoulder } = {}) {
+  shoot(sx, sy, sz, tgt, moving, acc = 1, dmgK = 1, cannon = false, cover = null,
+    { shooter = cover, shoulder, gunship = false, muzzle } = {}) {
     if (!tgt) return 'miss';
     const foot = !!tgt.foot;
     const car = foot ? null : tgt.car;
@@ -138,198 +152,134 @@ export class Gunfire {
     const aim = { x:dx/d, y:dy/d, z:dz/d };
     // A close wall or door can be between the officer and the muzzle.
     const lane = shoulder ? d + Math.hypot(sx-shoulder.x, sy-shoulder.y, sz-shoulder.z) : d;
-    if (this._obstacle(shoulder ?? origin, aim, lane, cars) < lane) return 'blocked';
+    if (this._obstacle(shoulder ?? origin, aim, lane, cars)?.distance < lane) return 'blocked';
     // the aim, thrown off by the Gaussian angle on both axes
-    const sig = aimSigma(moving, tgt.speed ?? 0, acc);
+    const spread = aimSigma(moving, tgt.speed ?? 0, acc);
+    const sig = cannon || gunship ? spread : Math.max(spread,Math.min(.13,(foot ? .21 : .7)/d));
     const yaw = Math.atan2(dx, dz) + gauss(this.rnd) * sig;
     const pitch = Math.asin(dy / d) + gauss(this.rnd) * sig;
     const cp = Math.cos(pitch);
     dx = Math.sin(yaw) * cp; dz = Math.cos(yaw) * cp; dy = Math.sin(pitch);
     const tMax = d + OVERSHOOT;
 
-    let t = foot
+    const direction = {x:dx,y:dy,z:dz};
+    const traceCar = car?.mesh?.userData?.traceCar;
+    const part = traceCar?.(car,origin,direction,tMax,origin);
+    // A ray through two open windows must not hit an invisible metal box.
+    const t = foot
       ? rayCylinder(sx, sy, sz, dx, dy, dz, cx, cz, FOOT_R, by, by + FOOT_H, tMax)
-      : rayCarBox(sx, sy, sz, dx, dy, dz, car, by, tMax);
+      : traceCar ? part?.distance ?? -1 : rayCarBox(sx, sy, sz, dx, dy, dz, car, by, tMax);
     let kind = t >= 0 ? (foot ? 'foot' : 'car') : 'miss';
     let end = t >= 0 ? t : tMax;
-    // a wall in between stops it, whether it would have hit or not
-    const w = this._obstacle(origin, { x:dx, y:dy, z:dz }, end, cars);
-    if (w < end) { kind = 'wall'; end = w; }
-    // A round thrown low by scatter can still clip the patrol car.
+    let hit = kind === 'car' ? {kind:'car',object:car,material:'metal',anchor:car.mesh,...part} : null;
+    const w = this._obstacle(origin,direction,end,cars);
+    if (w?.distance < end) { kind = 'wall'; end = w.distance; hit = w; }
     if (cover) {
-      const stop = coverHit(cover, { x: sx, y: sy, z: sz }, { x: dx, y: dy, z: dz }, end);
-      if (stop < end) { kind = 'wall'; end = stop; }
-    }
-    // the ground stops a low miss too: a flat plane at the target's feet
-    if (kind === 'miss' && dy < 0) {
-      const tg = (by - sy) / dy;
-      if (tg > 0 && tg < end) end = tg;
+      const stop = coverHit(cover,origin,direction,end);
+      if (stop < end) {
+        kind = 'wall';
+        end = stop;
+        hit = {kind:'car',material:'metal',anchor:cover.mesh};
+      }
     }
 
     const st = this.stats;
     st.shots++;
     const ex = sx + dx * end, ey = sy + dy * end, ez = sz + dz * end;
     if (cannon) this.sounds.cannon(sx,sy,sz);
-    else this.sounds.fire(ARMS[1],{x:sx,y:sy,z:sz},false,true);
+    else this.audio.report(origin,gunship);
+    // Decide penetration once, before queuing a delayed surface sound.
+    // The local cabin cue already includes the door's resonance.
+    const cabin = kind === 'car' && this.rnd() < (cannon ? 0.65 : CABIN_P);
+    if (kind === 'car') {
+      // Only mutate the winning pane, after cover and scatter. Reuse the
+      // weapon path's per-car geometry and repair state. Its generic damage
+      // increment is replaced by the one police round, even on penetration.
+      const damage = Math.min(1.2, (car.damage ?? 0) + (cannon ? 0.28 : 0.012));
+      if (hit.pane && hit.localHit && hit.apply) {
+        const response = hit.apply(hit);
+        if (response?.pane) {
+          hit.paneStage = response.stage;
+          hit.glass = response.glass;
+        }
+      }
+      car.damage = damage;
+      if (hit.paneStage) this.city?.carRepairs?.hit(car);
+    }
+    if (this.fx) {
+      // Player injury feedback is handled separately, never as masonry.
+      if (hit?.kind === 'head' || hit?.kind === 'body') hit = null;
+      if (hit) {
+        hit.point = new THREE.Vector3(ex,ey,ez);
+        hit.direction = direction;
+        if (!hit.anchor?.isObject3D) hit.anchor = null;
+        if (hit.paneStage===3) hit.glass ??= shardStrip(hit);
+      }
+      const pass = kind === 'wall' || kind === 'miss'
+        ? nearPass(origin,direction,end,cx,by+(foot ? 1.48 : 1.13),cz) : null;
+      // Glass has its own fracture or shatter, including when the same
+      // round reaches the driver. Keep suppressing duplicate panel sounds.
+      this.fx.fire(origin,direction,end,cabin && !hit?.paneStage ? null : hit,pass,gunship,cannon,muzzle);
+    }
     if (kind === 'foot') {
       st.hitFoot++;
-      this._hurt(HIT_FOOT, dmgK);
-      bulletHitAt(ex, ez, false, 0.8);
+      this._hurt(HIT_FOOT, dmgK, origin, { x:ex, y:ey, z:ez });
     } else if (kind === 'car') {
       st.hitCar++;
-      car.damage = Math.min(1.2, (car.damage ?? 0) + (cannon ? 0.28 : 0.012));
-      bulletHitAt(ex, ez, true, 1);
-      if (this.rnd() < (cannon ? 0.65 : CABIN_P)) { kind = 'cabin'; st.hitCabin++; this._hurt(HIT_CABIN, dmgK); }
-    } else if (kind === 'wall') {
-      st.wall++;
-      bulletHitAt(ex, ez, false, 0.7);
-    } else st.miss++;
-    this._tracer(sx, sy, sz, ex, ey, ez, end);
-    this._flash(sx, sy, sz, cannon ? 3.5 : 0.55);
-    if (cannon && kind !== 'miss') this._flash(ex, ey, ez, 2.4);
+      if (cabin) {
+        kind = 'cabin';
+        st.hitCabin++;
+        // The tracer stops at the shell. Snapshot the seated body before
+        // a fatal hit can detach it from the car in the down callback.
+        const rider = car.seats?.[0];
+        const chest = rider?._cit?.joints?.()?.chest ??
+          rider?.mesh?.localToWorld?.(new THREE.Vector3(0,1.22,0));
+        const point = chest ? { x:chest.x, y:chest.y, z:chest.z } : { x:cx, y:cy, z:cz };
+        this._hurt(HIT_CABIN, dmgK, origin, point, car);
+      }
+    } else if (kind === 'wall') st.wall++;
+    else st.miss++;
     return kind;
   }
 
-  _hurt(range, k) {
+  _hurt(range, k, source, point, car) {
     const v = this.vitals;
     if (!v || typeof v.damage !== 'function') return;
     if (typeof v.down === 'function' && v.down()) return;
     const n = (range[0] + (range[1] - range[0]) * this.rnd()) * (k > 0 ? k : 1);
     this.stats.dmg += n;
-    v.damage(n, CAUSE);
+    takeShot(v, n, this.feedback, 'police', source, point, car);
   }
 
   _obstacle(origin, dir, limit, cars) {
     const city = this.city;
-    if (!city && !cars.length) return Infinity;
+    if (!city && !cars.length) return null;
     try {
       // The same query used by player weapons, including doors, barriers,
       // glass, passing cars, terrain and bridge decks. Never apply damage.
       const hit = trace(city ?? {}, origin, dir, limit, cars);
-      if (hit) return hit.distance;
+      if (hit) return hit;
       if (city?.buildingAt && !city.buildingHitAt) {
         const n = Math.min(WALL_MAX, Math.ceil(limit/WALL_STEP));
         for (let i=1; i<=n; i++) {
           const t = limit*(i-.5)/n;
-          if (city.buildingAt(origin.x+dir.x*t, origin.z+dir.z*t)) return t;
+          if (city.buildingAt(origin.x+dir.x*t, origin.z+dir.z*t)) {
+            return {distance:t,kind:'wall',material:'concrete'};
+          }
         }
       }
-      return Infinity;
-    } catch { return 0; }
+      return null;
+    } catch { return {distance:0,kind:'wall',material:'concrete'}; }
   }
 
-  // ---------------------------------------------------------------- look --
-
-  _build() {
-    if (this._built || !this.scene || typeof this.scene.add !== 'function') return false;
-    this._built = true;
-    // Tracers: ONE LineSegments for all of them, so a firefight is one draw
-    // call. Additive, so fading a streak is just darkening its colour.
-    const pos = new Float32Array(TRACERS * 6);
-    const col = new Float32Array(TRACERS * 6);
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
-    g.setAttribute('color', new THREE.BufferAttribute(col, 3).setUsage(THREE.DynamicDrawUsage));
-    const m = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true,
-      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
-    this._lines = new THREE.LineSegments(g, m);
-    this._lines.frustumCulled = false;
-    this._lines.renderOrder = 3;
-    this.scene.add(this._lines);
-    for (let i = 0; i < TRACERS; i++) {
-      this._tr.push({ life: 0, t: 0, L: 0, x: 0, y: 0, z: 0, dx: 0, dy: 0, dz: 0 });
-    }
-    // Muzzle flashes: a radial DataTexture (no canvas, no asset) on sprites.
-    const N = 32, px = new Uint8Array(N * N * 4);
-    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-      const u = (i + 0.5) / N * 2 - 1, v = (j + 0.5) / N * 2 - 1;
-      const r = Math.sqrt(u * u + v * v);
-      const star = Math.max(0, 1 - Math.min(Math.abs(u), Math.abs(v)) * 6) * Math.max(0, 1 - r);
-      const a = Math.min(1, Math.max(0, 1 - r) ** 2.2 * 1.4 + star * 0.8);
-      const k = (j * N + i) * 4;
-      px[k] = 255; px[k + 1] = 214; px[k + 2] = 140; px[k + 3] = (a * 255) | 0;
-    }
-    const tex = new THREE.DataTexture(px, N, N);
-    tex.needsUpdate = true;
-    for (let i = 0; i < FLASHES; i++) {
-      const sm = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false,
-        blending: THREE.AdditiveBlending, toneMapped: false, opacity: 0 });
-      const s = new THREE.Sprite(sm);
-      s.visible = false;
-      s.scale.setScalar(0.55);
-      this.scene.add(s);
-      this._fl.push({ s, sm, t: 0 });
-    }
-    return true;
-  }
-
-  _tracer(sx, sy, sz, ex, ey, ez, L) {
-    if (!this._build() && !this._built) return;
-    let r = null;
-    for (let i = 0; i < this._tr.length && !r; i++) if (this._tr[i].life <= 0) r = this._tr[i];
-    if (!r) r = this._tr[0];
-    const inv = L > 1e-6 ? 1 / L : 0;
-    r.x = sx; r.y = sy; r.z = sz;
-    r.dx = (ex - sx) * inv; r.dy = (ey - sy) * inv; r.dz = (ez - sz) * inv;
-    r.L = L; r.t = 0; r.life = L / TRACER_V + 0.06;
-  }
-
-  _flash(x, y, z, size) {
-    if (!this._built) return;
-    let f = null;
-    for (let i = 0; i < this._fl.length && !f; i++) if (this._fl[i].t <= 0) f = this._fl[i];
-    if (!f) f = this._fl[0];
-    f.t = f.duration = size > 1 ? 0.15 : FLASH_T;
-    f.s.scale.setScalar(size);
-    f.s.position.set(x, y, z);
-    f.s.material.rotation = this.rnd() * Math.PI;
-    f.sm.opacity = 1;
-    f.s.visible = true;
-  }
-
-  /** Advance the drawn streaks and flashes. Cheap and allocation free. */
   update(dt) {
-    if (!this._built || !(dt > 0)) return;
-    const pos = this._lines.geometry.attributes.position;
-    const col = this._lines.geometry.attributes.color;
-    const P = pos.array, C = col.array;
-    for (let i = 0; i < this._tr.length; i++) {
-      const r = this._tr[i], k = i * 6;
-      if (r.life <= 0) {
-        if (C[k] !== 0 || C[k + 3] !== 0) for (let j = 0; j < 6; j++) C[k + j] = 0;
-        continue;
-      }
-      r.t += dt; r.life -= dt;
-      let head = r.t * TRACER_V;
-      if (head > r.L) head = r.L;
-      let tail = head - TRACER_L;
-      if (tail < 0) tail = 0;
-      P[k] = r.x + r.dx * tail; P[k + 1] = r.y + r.dy * tail; P[k + 2] = r.z + r.dz * tail;
-      P[k + 3] = r.x + r.dx * head; P[k + 4] = r.y + r.dy * head; P[k + 5] = r.z + r.dz * head;
-      const fade = r.life > 0 ? Math.min(1, r.life * 12) : 0;
-      // tail dim, head bright: the streak reads as moving even when paused
-      C[k] = 0.35 * fade; C[k + 1] = 0.22 * fade; C[k + 2] = 0.08 * fade;
-      C[k + 3] = 1.6 * fade; C[k + 4] = 1.25 * fade; C[k + 5] = 0.6 * fade;
-    }
-    pos.needsUpdate = true;
-    col.needsUpdate = true;
-    for (let i = 0; i < this._fl.length; i++) {
-      const f = this._fl[i];
-      if (f.t <= 0) continue;
-      f.t -= dt;
-      if (f.t <= 0) { f.s.visible = false; f.sm.opacity = 0; } else f.sm.opacity = f.t / f.duration;
-    }
+    if (!this.fx || !(dt > 0)) return;
+    this.audio.prepare();
+    this.fx.update(dt);
   }
 
   dispose() {
-    if (this._lines) {
-      this._lines.parent?.remove(this._lines);
-      this._lines.geometry.dispose();
-      this._lines.material.dispose();
-    }
-    this._fl[0]?.sm.map.dispose();
-    for (const f of this._fl) { f.s.parent?.remove(f.s); f.sm.dispose(); }
-    this._fl.length = 0; this._tr.length = 0; this._built = false;
+    this.fx?.dispose();
   }
 }
 

@@ -204,6 +204,7 @@ export function setDriver(car, who, settled = false) {
   st.fallen?.release();
   if (!who?.dead) st.injured?.release();
   st.fallen = who?.dead ? st.injured ?? fallenDriver(car, settled) : null;
+  st.fallen?.fall(who,settled);
   st.injured = null;
   st.driver = who;
   crewChanged(car);

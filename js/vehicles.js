@@ -60,6 +60,7 @@ import { BODY_U } from './carbodymat.js';
 import { dressCar, bindCar, setCarState, carMergeOn, sweepCarMats } from './carmesh.js';
 import { mix32, pickColor, lookFromSeed, seedAt, ROADSTER_WHITE } from './carlook.js';
 import { seatX as seatedX } from './seating.js';
+import { fleets, turnWheel } from './driver-pose/wheel.js';
 import { cabinMaterial } from './cabin-light.js';
 import { buildDashboard, dashboardMaterial } from './dashboard.js';
 import { makeInstruments } from './instruments.js';
@@ -1263,6 +1264,7 @@ export class Vehicles {
   constructor(scene) {
     this.scene = scene;
     this.cars = new Set();
+    if (scene) fleets.set(scene, this.cars);
     // the instanced wheel and distance-dress pools fill in this scene's
     // onBeforeRender (js/carinstances.js); hooked here so it is there before
     // the first car, whichever way that car reaches the scene
@@ -1460,13 +1462,7 @@ export class Vehicles {
       m.rotation.order = 'YXZ';
       m.rotation.set(car._gp ?? 0, car.heading, car._gr ?? 0);
       const cabin = m.userData.cabin?.userData;
-      if (cabin) {
-        // A steer-by-wire yoke stays in both hands through full lock.
-        const ratio = cabin.steering.geometry.userData.grip.yoke ? 1.34 / CAR.steerMax : 11;
-        const angle = -(car.steer || 0) * ratio;
-        cabin.steering.rotation.z = angle;
-        if (cabin.badge && !cabin.fixedHub) cabin.badge.rotation.z = angle;
-      }
+      if (cabin) turnWheel(cabin, car.steer);
       const spin = car.speed * dt / m.userData.wheelR;
       for (let i = 0; i < 4; i++) {
         const w = car.wheels[i];
@@ -1811,21 +1807,27 @@ function polePass(car, world) {
   }
 }
 
+function fenceDent(car,mass,cost,closing,x,z,nx,nz) {
+  const work=Math.min(cost*.48,cost*(.17+.009*closing));
+  car.damage=Math.min(1.2,(car.damage??0)+Math.min(.22,work/(155*mass)));
+  dentCar(car,x,car.y+.53,z,nx,nz,crushDepth(work),.19);
+  return work;
+}
+
 function fencePass(car,world,K) {
   const fences=world.gardens?.fences;
   if (!fences) return;
   const hit=fences.strike(car,K.mass,yawInertia(car));
   if (!hit) return;
+  if (hit.elastic) return hit;
   car.yaw=clamp(car.yaw,-R_MAX,R_MAX);
   const {x,z,nx,nz,vx,vz,dv,cost,closing,wood}=hit;
   // Only the actual change of velocity reaches the occupant. A board
   // yielding at speed cannot eject a driver as if they hit concrete.
   noteImpact(car,dv,nx,nz,vx,vz,'fence');
-  const work=Math.min(cost*.48,cost*(.17+.009*closing));
-  car.damage=Math.min(1.2,(car.damage??0)+Math.min(.22,work/(155*K.mass)));
-  dentCar(car,x,car.y+.53,z,nx,nz,crushDepth(work),.19);
+  const work=fenceDent(car,K.mass,cost,closing,x,z,nx,nz);
   crash(Math.min(.67,.14+work*.022));
-  sfxAt(wood ? 'hit_wood' : 'hit_metal',.78,x,z,85);
+  if (!hit.rattle) sfxAt(wood ? 'hit_wood' : 'hit_metal',.78,x,z,85);
 }
 
 // 4-corner sampling against buildings + water (6 points on truck/bus, since a
@@ -1834,7 +1836,7 @@ function fencePass(car,world,K) {
 // normal. Points are pulled slightly inboard so brushing a wall reads as paint
 // contact, not a force field.
 const _wallOpts = { y: 0 };
-function wallPass(car, world) {
+function wallPass(car, world, flex) {
   _wallOpts.profile = kindOf(car.kind); // overhead clearance at the Palác entrance
   _wallOpts.waterEntry = car.seats?.[0]?.inCar === car;
   const h = car.heading;
@@ -1919,6 +1921,16 @@ function wallPass(car, world) {
   car.speed = nvx * fx + nvz * fz;
   car._lat = nvx * rx + nvz * rz;
   car.yaw = clamp(r + (Jx * az - Jz * ax) / I, -R_MAX, R_MAX);
+  // The posts still resist a light knock. Only the energy absorbed by
+  // the car dents the bumper, without throwing masonry or trim.
+  if (flex && nx*flex.nx+nz*flex.nz>.97 && Math.abs(impact-flex.closing)<.3) {
+    noteImpact(car,impact,nx,nz,vwx,vwz,'fence');
+    if (impact>HIT_DMG_V) {
+      const mass=kindOf(car.kind).mass;
+      fenceDent(car,mass,.5*mass*jn*impact*(1-e),impact,car.x+ax,car.z+az,nx,nz);
+    }
+    return;
+  }
   noteImpact(car, impact, nx, nz, vwx, vwz, 'wall');
   // CLOSING speed of the contact, not longitudinal speed: a car that arrives
   // at a wall sideways out of a drift used to hit it for free, because
@@ -2046,8 +2058,8 @@ export function driveStep(car, ctl, dt, world, others) {
     if (car.flats) flatDrag(car,car.flats,cdt);
     if (others) carCarPass(car, others, world);
     polePass(car, world);
-    fencePass(car,world,K);
-    wallPass(car, world);
+    const flex=fencePass(car,world,K);
+    wallPass(car, world, flex);
   }
   bodyStep(car, dt, world);
   if ((car._chipCd ?? 0) > 0) car._chipCd -= dt;
@@ -2596,6 +2608,7 @@ function buildCabin(kind, wheelType = 0) {
   d.trim.push(col);
 
   // ---- A-pillars + header rail + visors -----------------------------------
+  const trimStart = d.trim.length, liner = d.liner[0];
   // The pillar IS the windscreen's rake: it runs from the glass base at the
   // cowl to the roof at the header station, so every kind's own screen angle
   // falls out of KIND without a single per-car constant.
@@ -2646,6 +2659,7 @@ function buildCabin(kind, wheelType = 0) {
   }
 
   // ---- rear of the cabin ---------------------------------------------------
+  const trimEnd = d.trim.length;
   if (s.nSeats > 2) {
     if (s.K !== picasso) B(d.trim, iwR * 1.92, 0.03, 0.40, 0, beltY + 0.03, backZ - 0.10);   // parcel shelf
     B(d.trim, iwR * 1.92, Math.max(0.10, beltY - floorY), 0.05,
@@ -2675,6 +2689,9 @@ function buildCabin(kind, wheelType = 0) {
   }
 
   const out = buildDashboard(s, wheelType, wx);
+  // From outside the actual hull already supplies the window surrounds.
+  // The straight interior pillars can protrude through the curved body.
+  out.street = { liner, trim:mergeGeoms(d.trim.slice(0,trimStart).concat(d.trim.slice(trimEnd))) };
   for (const [key] of CABIN_MATS) out[key] = d[key].length ? mergeGeoms(d[key]) : null;
   out.doorL = d.doorL.length ? mergeGeoms(d.doorL) : null;
   out.doorR = d.doorR.length ? mergeGeoms(d.doorR) : null;
@@ -2697,6 +2714,15 @@ export function attachCabin(car) {
   const group = car?.mesh;
   if (!group) return null;
   if (group.userData.cabin) return group.userData.cabin;
+  const g = makeCabinShell(car, true);
+  (group.userData.body ?? group).add(g);
+  group.userData.cabin = g;
+  return g;
+}
+
+// The street view shares the solids and wheel, without creating live
+// instruments or taking ownership of the door / first-person graft.
+export function makeCabinShell(car, instruments = false) {
   const kind = ALIAS[car.kind] ?? car.kind;
   const geo = geomFor(kind);
   // which wheel and which upholstery: a function of the kind and the paint
@@ -2705,9 +2731,10 @@ export function attachCabin(car) {
   const cab = cabs[v.wheel] ?? (cabs[v.wheel] = buildCabin(KIND[kind] ? kind : 'octavia', v.wheel));
   const g = new THREE.Group();
   for (const [key, mat0] of CABIN_MATS) {
-    if (!cab[key]) continue;
+    const part = !instruments && key in cab.street ? cab.street[key] : cab[key];
+    if (!part) continue;
     const mat = key === 'seat' ? seatMatFor(v.seat) : mat0;
-    const m = new THREE.Mesh(cab[key], mat);
+    const m = new THREE.Mesh(part, mat);
     // never casts (it would shadow itself into a black box and leak stripes
     // out through the glass) and never receives (the car's own shadow falls
     // straight across the dash otherwise)
@@ -2727,11 +2754,13 @@ export function attachCabin(car) {
   steering.rotation.x = -cab.spec.rake;
   steering.position.set(cab.wx, cab.spec.wheelY, cab.spec.wheelZ);
   g.userData.fixedHub = cab.fixedHub;
-  const panel = makeInstruments(cab.instruments, car);
   g.userData.spec = cab.spec;
-  g.userData.panel = panel;
   g.userData.steering = steering;
-  g.add(new THREE.Mesh(cab.fascia, dashboardMaterial), steering, panel.mesh);
+  g.add(new THREE.Mesh(cab.fascia, dashboardMaterial), steering);
+  if (instruments) {
+    g.userData.panel = makeInstruments(cab.instruments, car);
+    g.add(g.userData.panel.mesh);
+  }
   if (cab.badge) {
     const b = cab.badge;
     const m = new THREE.Mesh(planeGeoFor(b.size, b.size), badgeMatFor(b.brand));
@@ -2740,13 +2769,13 @@ export function attachCabin(car) {
     m.position.set(b.x, b.y, b.z);
     g.add(m);
   }
+  turnWheel(g.userData, car.steer);
+  if (!instruments) return g;
   // Keep the shell closed from the first frame, even while the optional
   // mirrors and glass shaders are still loading.
   const seals = cabinSeals(cab.spec, driverLenses.get(cab.spec.kind) ?? [], geo.shape);
   g.add(seals);
   g.userData.seals = seals;
-  (group.userData.body ?? group).add(g);
-  group.userData.cabin = g;
   return g;
 }
 

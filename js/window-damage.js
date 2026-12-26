@@ -1,4 +1,5 @@
 import { BufferGeometry, Float32BufferAttribute, Mesh, MeshBasicMaterial, DoubleSide } from '../libs/three.module.js';
+import { fragments } from './glass-fragments.js';
 
 // Only struck panes allocate geometry. Both sides see the same fracture.
 // Store centres in pane coordinates, so a reload or a sliding door cannot
@@ -73,17 +74,22 @@ function sections(b) {
 function display(model,frame,b,hits) {
   clearCracks(b);
   model.hasCracks=true;
-  if(hits.length>=3) {
-    if(!b.bit) return model.breakPane(b);
+  const broken=hits.length>=3;
+  if(broken && !b.bit) {
+    if(!model.breakPane(b)) return false;
+  } else if(broken) {
     b.dead=true;
     frame.openMask=(frame.openMask||0)|b.bit;
     const hidden=model.roomsHidden;
     model._dirty=true;
     model.sync();
     if(hidden) model.showRooms(false);
-    return true;
   }
-  const mark=b.cracks=fracture(hits,b.hx,b.hy);
+  // Keep the rim on the same transform and disposal path as the cracks,
+  // including sliding shop doors. It never joins the collision boxes.
+  const mark=b.cracks=broken
+    ? fragments(2*b.hx,2*b.hy,paneKey(model,frame)+'/'+(b.bit??0)+'/'+hits[0].map(t=>Math.round(t*100)).join('/'))
+    : fracture(hits,b.hx,b.hy);
   mark.position.set(b.x,b.y,b.z);
   mark.rotation.y=b.yaw;
   if(model.store) {
@@ -92,7 +98,7 @@ function display(model,frame,b,hits) {
     mark.rotation.y-=Math.atan2(model.site.nx,model.site.nz);
   }
   model.group.add(mark);
-  return false;
+  return broken;
 }
 
 function paneKey(m,b) {

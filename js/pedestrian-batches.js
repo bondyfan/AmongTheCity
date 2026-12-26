@@ -7,12 +7,11 @@ import { PLAYER_SCALE } from './config.js';
 import { makeCitizen } from './citizen.js';
 import { avatar, motionSet, peopleReady } from './characters/avatars.js';
 import { avatarForSeed } from './characters/cast.js';
-import { makeFarBody, farRow } from './characters/farbody.js';
-import { pickGait } from './characters/animset.js';
+import { makeFarBody, farRow, writeWalkRows } from './characters/farbody.js';
+import { advanceCycle, walkStyle } from './characters/walk-cycle.js';
 import { crowdMaterial } from './liege/crowd.js';
 
 const idle = () => {};
-const gait = {};
 const matrix = new THREE.Matrix4();
 
 export function compactWalker(look) {
@@ -30,19 +29,20 @@ export function compactWalker(look) {
     spec: look,
     look: { jacket: av.meta.top, pants: av.meta.bottom, skin: look.skin ?? av.meta.skin, hair: av.meta.hair },
     phase: ((look.seed >>> 0) % 100003) / 100003,
+    gait: {},
+    style: walkStyle(look.seed, look.archetype),
+    v: 0,
+    poseV: 0,
     lastT: NaN,
     dispose: idle,
     standPose: idle,
     sitPose: idle,
     ragdollPose: idle,
   };
-  c.walk = (walkT, k, run, speed) => {
-    const g = pickGait(av.gaits, speed / PLAYER_SCALE, size, gait);
-    const clip = (g.b && g.w > 0.5 ? g.b : g.a).clip;
-    if (Number.isFinite(c.lastT)) c.phase = (c.phase + Math.abs(walkT - c.lastT) / (1.6 * PLAYER_SCALE * g.stride)) % 1;
-    c.lastT = walkT;
-    c.clip = clip;
+  c.walk = (walkT, k, run, speed, backwards, sample) => {
+    advanceCycle(c, av.gaits, walkT, speed / PLAYER_SCALE, size, PLAYER_SCALE, run, backwards, sample);
   };
+  c.standPose = () => { c.v = c.poseV = 0; c.lastT = NaN; };
   return c;
 }
 
@@ -72,7 +72,8 @@ export function detailWalker(scene, p) {
   c.spec = old.spec;
   swap(p, c);
   scene.add(c.group);
-  c.walk(p.walkT, 1, 0, p.speed);
+  if (old.v > 0) c.walk(p.walkT, 1, 0, old.v * PLAYER_SCALE, false, p.stride);
+  else c.standPose();
 }
 
 function batch(scene, av, skin, n) {
@@ -112,8 +113,9 @@ export class WalkerBatches {
       const next = compactWalker(p.cit.spec);
       if (!next) return;
       next.phase = p.cit.state?.phase ?? next.phase;
+      const speed = p.cit.state?.kind === 'move' ? p.cit.state.v * PLAYER_SCALE : 0;
       swap(p, next);
-      p.animate(p.walkT, 1, 0, p.speed);
+      if (speed > 0) p.animate(p.walkT, 1, 0, speed, false, p.stride);
     }
     if (view) {
       const dx = p.x - view.x,
@@ -124,14 +126,17 @@ export class WalkerBatches {
       av = c.avatar;
     const skin = av.hiUrl ? c.spec.skin : null;
     const mesh = this.append(av, skin, PLAYER_SCALE * c.size, p.heading, p.mesh.position);
-    const clip = p.speed > 0.08 && c.clip ? c.clip : (av.idles[0] ?? av.gaits[0].clip);
-    mesh.instanceColor.array[(mesh.count - 1) * 3] = farRow(av, clip, clip.dur * c.phase);
+    if (c.v > 0 && c.gait.a) writeWalkRows(av, c, mesh.instanceColor, mesh.count - 1);
+    else {
+      const clip = av.idles[0] ?? av.gaits[0].clip;
+      mesh.instanceColor.setXYZ(mesh.count - 1, farRow(av, clip, clip.dur * c.phase), 0, 0);
+    }
   }
   // Venue actors keep their own rig and hit volume even outside close range.
   drawCitizen(c) {
     const {position, rotation, scale} = c.group;
     const mesh = this.append(c.avatar, null, scale.x * c.headTop / c.avatar.height, rotation.y, position);
-    mesh.instanceColor.array[(mesh.count - 1) * 3] = c.poseRow();
+    c.poseRow(mesh.instanceColor, mesh.count - 1);
   }
   append(av, skin, scale, heading, position) {
     const key = skin ? av.id + ':' + skin : av.id;

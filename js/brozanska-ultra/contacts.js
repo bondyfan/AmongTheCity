@@ -47,6 +47,19 @@ export class GardenContacts {
       // Adjacent panels of one removable plot share their end posts.
       if (uniquePosts) {
         const key = Math.round(x*100) + ',' + Math.round(z*100);
+        // Independently removable spans can meet at the same end. Keep
+        // the hull probe until the last solid span lets go of it.
+        if (uniquePosts instanceof Map) {
+          let joint=uniquePosts.get(key);
+          if (!joint) {
+            const clear=insert(this.posts,{x,z,radius,bottom,top,left:x,right:x,back:z,front:z},0);
+            uniquePosts.set(key,joint={refs:0,clear});
+          }
+          joint.refs++;
+          return () => {
+            if (--joint.refs===0) { joint.clear(); uniquePosts.delete(key); }
+          };
+        }
         if (uniquePosts.has(key)) return;
         uniquePosts.add(key);
       }

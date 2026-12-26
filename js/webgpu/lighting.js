@@ -42,6 +42,7 @@ function mark(data,k,x,z,r) {
 // Static lights use spare slots only for lighting airborne precipitation.
 function priority(light) {
   if (light.tail?.beacon) return -1;
+  if (light.fire) return -.5;
   if (light.beam) return light.d/(85*85);
   if (light.tail) return (light.tail.carDistance2 ?? light.d)/(24*24);
   return 1+light.d/(115*115);
@@ -52,11 +53,25 @@ function attenuation(rank,limit) {
   return t*t*(3-2*t);
 }
 
-export function nearby(data, pools, eye, tails=[]) {
+export function nearby(data, pools, eye, tails=[], fires) {
   data.fill(0,GRID,CAB);
-  if (!pools || !(pools._on > .002)) return 0;
+  const night=pools?._on>.002;
+  if (!night && !fires?.length) return 0;
   const lights = [];
-  if (pools.pools.visible) {
+  // Flames also light daytime traffic. Use the existing grid and its 24
+  // slots, with at most two nearby fires regardless of the number of vents.
+  if (fires?.length) {
+    for (const fire of fires) {
+      const x=fire.x-eye.x, y=fire.y-eye.y, z=fire.z-eye.z;
+      const d=x*x+y*y+z*z;
+      if (d<72*72 && fire.power>0) lights.push({d,x,y,z,fire});
+    }
+    if (lights.length>2) {
+      lights.sort((a,b)=>a.d-b.d);
+      lights.length=2;
+    }
+  }
+  if (night && pools.pools.visible) {
     for (let i=0; i<pools.count; i++) {
       const pos = pools.heads;
       const x=pos.getX(i)-eye.x, y=pos.getY(i)-eye.y, z=pos.getZ(i)-eye.z;
@@ -64,7 +79,7 @@ export function nearby(data, pools, eye, tails=[]) {
       if (d<115*115) lights.push({d,i,x,y,z});
     }
   }
-  if (pools.beams.visible) {
+  if (night && pools.beams.visible) {
     const m = pools.beams.instanceMatrix.array;
     for (let i=0; i<pools.beams.count; i++) {
       const j = i*16;
@@ -73,7 +88,7 @@ export function nearby(data, pools, eye, tails=[]) {
       if (d<85*85) lights.push({d,i,x,y,z,beam:true});
     }
   }
-  for (const tail of tails) {
+  if (night) for (const tail of tails) {
     const {x,y,z}=tail;
     lights.push({d:x*x+y*y+z*z,x,y,z,tail});
   }
@@ -86,8 +101,15 @@ export function nearby(data, pools, eye, tails=[]) {
   // The next candidate is continuous even when two cars exchange rank.
   const limit=Math.min(1,lights[count]?.rank ?? 1);
   for (let k=0; k<count; k++) {
-    const {x,y,z,i,beam} = lights[k];
+    const {x,y,z,i,beam,fire} = lights[k];
     const start = 80+k*12;
+    if (fire) {
+      const {range,power,amber,nx,nz,offset}=fire;
+      const p=power*attenuation(lights[k].d,72*72);
+      data.set([x,y,z,range*range,p,p*.38*amber,p*.045*amber,4,nx,offset,nz,0],start);
+      mark(data,k,x,z,range);
+      continue;
+    }
     const rear=lights[k].tail;
     const gain=pools._on*(rear?.beacon ? attenuation(lights[k].d,40*40) :
       beam || rear ? attenuation(lights[k].rank,limit) : attenuation(lights[k].d,115*115));
@@ -141,7 +163,7 @@ export function fillFrame(data,draws,{ scene, camera, renderer, sky, settings, c
   const forest=draws.forestLight ??= new ForestLight();
   color(data,36,sun.color,sun.intensity,forest.update(settings,sky,climate,canopy,draws,eye,performance.now()*.001));
   color(data,40,hemi.color,hemi.intensity,sky.nightK);
-  color(data,44,hemi.groundColor,hemi.intensity,nearby(data,lightPools,eye,draws.tails));
+  color(data,44,hemi.groundColor,hemi.intensity,nearby(data,lightPools,eye,draws.tails,scene.userData?.fireLights));
   const dome = sky.dome.material.uniforms;
   packAir(data,airOffset,sky,climate,dome.uHorizon.value);
   color(data,48,dome.uHorizon.value,1,scene.fog?.near ?? 1000);

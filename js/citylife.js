@@ -66,6 +66,7 @@ export function wireCityLife({ city, traffic, peds, vehicles = null, world = nul
   // …and the stops nearest the player wear their names (js/stopnames.js)
   const names = (buses && vehicles?.scene?.add && typeof document !== 'undefined')
     ? new StopNames({ scene: vehicles.scene, city, nearEdges: buses.real._near,
+      callsAt: (x,z) => buses.real.callsAt(x,z),
       standY: world?.walkY ? (x, z) => world.walkY(x, z) : null })
     : null;
   // Prague's trams on their rails (js/trams.js): the route files reach them
