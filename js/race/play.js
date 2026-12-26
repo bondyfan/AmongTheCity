@@ -2,20 +2,34 @@ import { el } from '../panel.js';
 import { FINISH, LIMIT, distance, formatTime, validTrace } from '../../server-city/races/course.js';
 import { begin, publish } from './client.js';
 import { button, racePanel, finishContent, errorText } from './panels.js';
-import { record, sample } from './timing.js';
+import { personalRecord, record, sample } from './timing.js';
 import { raceWorld } from './world.js';
 
-export function startRace({name,rival}, {scene,world,game,worldMap,spawn,ranked,traffic}) {
+export function startRace({name,rival,personal}, {scene,world,game,worldMap,spawn,ranked,traffic}) {
   const draw=raceWorld(scene,world,rival);
+  const pb=personalRecord();
+  let showPersonal=true;
   const hud=el('div','db-hud panel'), countdown=el('div','db-count');
   const timer=el('strong'), caption=el('span'), target=el('small');
   const options=button('Závod · E',menu);
   const readout=el('div');
-  readout.append(caption,timer,target);
+  const own=el('small','db-personal');
+  readout.append(caption,timer,own,target);
   hud.append(readout,options);
   document.body.append(hud,countdown);
   const panel=racePanel('Na Dubinu!');
   let stage, car, goAt, trace, ticket, generation=0, lastMs=0;
+  function updateGhostLabel() {
+    const best=pb.best;
+    own.hidden=!showPersonal || !best;
+    own.textContent=own.hidden ? '' : '● Tvůj duch · '+formatTime(best.ms);
+    const same=best && rival?.id && rival.id===best.id;
+    target.hidden=!own.hidden && (same || !rival) && !!ticket;
+    target.classList.toggle('db-rival',!!rival && !!ticket);
+  }
+  personal?.then(run=>{
+    if (pb.offer(run)) updateGhostLabel();
+  });
   const exit=()=>location.assign(location.pathname);
   const actions=()=>{
     const row=el('div','db-actions');
@@ -28,6 +42,11 @@ export function startRace({name,rival}, {scene,world,game,worldMap,spawn,ranked,
       panel.setTitle('Na Dubinu!');
       const line=el('p','db-note',stage==='drive'?'Čas závodu běží dál.':'Závod od hlavního nádraží k Lidlu na Dubině.');
       panel.body.replaceChildren(line,button('Pokračovat',()=>panel.close()),actions());
+      if (pb.best) panel.body.append(button(showPersonal?'Skrýt mého ducha':'Zobrazit mého ducha',()=>{
+        showPersonal=!showPersonal;
+        updateGhostLabel();
+        panel.close();
+      }));
     }
     panel.open();
   }
@@ -46,12 +65,13 @@ export function startRace({name,rival}, {scene,world,game,worldMap,spawn,ranked,
     timer.textContent=formatTime(0);
     delete target.dataset.done;
     target.textContent=rival ? rival.name+' · '+formatTime(rival.ms) : 'Lidl · parkoviště';
+    updateGhostLabel();
     options.textContent='Závod · E';
     worldMap.setWaypoint(FINISH.x,FINISH.z);
     traffic.reset();
     car=spawn(car);
     traffic.advance(0,car);
-    draw(car,0,false);
+    draw(car,0,false,showPersonal && pb.best);
     // Request the one-use ticket before starting the clock. Network delay
     // never counts against the driver. Offline practice still works.
     (ranked ? begin() : Promise.resolve({})).then(result=>{
@@ -59,6 +79,7 @@ export function startRace({name,rival}, {scene,world,game,worldMap,spawn,ranked,
     }).catch(()=>{}).finally(()=>{
       if (turn!==generation || stage!=='wait') return;
       if (!ticket) target.textContent=ranked ? 'Trénink bez připojení' : 'Trénink · chybí data provozu';
+      updateGhostLabel();
       goAt=performance.now()+3000;
       stage='count';
     });
@@ -73,7 +94,9 @@ export function startRace({name,rival}, {scene,world,game,worldMap,spawn,ranked,
     worldMap.setWaypoint(null);
     if (!reason && !validTrace(trace)) reason='Záznam má neplatnou polohu nebo dlouhý výpadek. Čas se nezapsal.';
     panel.setTitle(reason?'Nedokončeno':'Cíl · Na Dubinu!');
-    const display=finishContent(panel.body,lastMs,rival,reason,actions());
+    const previous=pb.best;
+    if (!reason) pb.offer({ms:lastMs,trace});
+    const display=finishContent(panel.body,lastMs,rival?.id===previous?.id ? null : rival,reason,actions(),previous);
     panel.open();
     if (reason) return;
     if (!ticket) return display.message('Trénink. Čas se do žebříčku nezapsal.');
@@ -116,7 +139,7 @@ export function startRace({name,rival}, {scene,world,game,worldMap,spawn,ranked,
       }
       if (lastMs>LIMIT) return finish('Vypršel limit 10 minut.');
       if (record(trace,car,lastMs)) return finish();
-      draw(car,lastMs,true);
+      draw(car,lastMs,true,showPersonal && pb.best);
     }
   };
 }

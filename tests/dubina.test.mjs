@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { START, FINISH, formatTime, validTrace, validName } from '../server-city/races/course.js';
 import { setup, results, prune, RETENTION } from '../server-city/races/results.js';
-import { poseAt, sample, record } from '../js/race/timing.js';
+import { personalRecord, poseAt, sample, record } from '../js/race/timing.js';
 
 function ride(duration=120000) {
   const rows=[sample({...START,y:221},0)];
@@ -93,4 +93,24 @@ test('Dubina: top 20, tied time and personal position beyond first page',t=>{
   const slow=save(sql,crypto.randomUUID(),'Marek',130000,400000);
   assert.equal(slow.top.length,20);
   assert.equal(slow.best.rank,22);
+  const personal=personalRecord();
+  const replay=results(sql,'replay',{id:slow.best.id},300001);
+  assert.ok(personal.offer(replay));
+  assert.equal(personal.best.id,slow.runId);
+  assert.deepEqual(personal.best.trace,ride(130000));
+});
+
+test('Dubina: the next start uses the fastest trace even before the server replies',()=>{
+  const personal=personalRecord();
+  assert.equal(personal.best,null);
+  assert.equal(personal.offer(null),false);
+  const old={ms:120000,trace:ride(120000)};
+  const fresh={ms:99000,trace:ride(99000)};
+  assert.ok(personal.offer(old));
+  assert.equal(personal.offer({ms:135000,trace:ride(135000)}),false);
+  assert.equal(personal.best,old);
+  assert.ok(personal.offer(fresh));
+  assert.equal(personal.offer(old),false);
+  assert.equal(personal.offer({...fresh}),false);
+  assert.equal(personal.best,fresh);
 });

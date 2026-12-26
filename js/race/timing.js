@@ -1,5 +1,19 @@
 import { distance, FINISH, INTERVAL } from '../../server-city/races/course.js';
 
+// A local finish is available immediately, even if the driver restarts
+// before the upload completes or the initial leaderboard arrives late.
+export function personalRecord() {
+  let best=null;
+  return {
+    get best() { return best; },
+    offer(run) {
+      if (!run || (best && run.ms>=best.ms)) return false;
+      best=run;
+      return true;
+    }
+  };
+}
+
 export function sample(car,t) {
   return [t,Math.round(car.x*10),Math.round(car.z*10),Math.round(car.y*10),
     Math.round(1000*Math.atan2(Math.sin(car.heading),Math.cos(car.heading)))];

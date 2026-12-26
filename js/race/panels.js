@@ -56,19 +56,17 @@ export function drawBoard(box,board,select) {
     if (!i || r.ms!==top[i-1].ms) rank=i+1;
     const row=el('div','db-row'+(r.id===best?.id?' db-mine':''));
     row.append(el('span','',rank+'.'),el('strong','',r.name),el('time','',formatTime(r.ms)));
-    if (select) {
+    if (select && r.id!==best?.id) {
       const b=button('Vyzvat',()=>select(r.id));
       b.setAttribute('aria-label','Vyzvat hráče '+r.name);
       row.append(b);
-    }
+    } else if (select) row.append(el('span','','Ty'));
     box.append(row);
   }
-  if (best && select && !top.some(r=>r.id===best.id))
-    box.append(button('Jet proti svému rekordu',()=>select(best.id)));
 }
 
 export function chooseRace(id, start) {
-  let rival=null, version=0;
+  let rival=null, version=0, personal;
   const panel=racePanel('Na Dubinu!',()=>{ version++; panel.root.remove(); });
   const title=el('div','db-route');
   title.append(el('b','','Pardubice hl. n. → Lidl Dubina'),el('span','','4,4 km · Škoda Octavia · volná trasa · běžný provoz'));
@@ -78,7 +76,8 @@ export function chooseRace(id, start) {
   field.addEventListener('keydown',e=>{ if(e.key==='Enter') go.click(); e.stopPropagation(); });
   const label=el('label','db-label','Závodní přezdívka');
   label.append(field);
-  const challenge=announce(''), error=announce('');
+  const challenge=announce(''), error=announce(''), own=announce('');
+  own.classList.add('db-personal');
   const go=button('Start závodu',()=>{
     const name=field.value.trim();
     if (!validName(name)) {
@@ -87,7 +86,7 @@ export function chooseRace(id, start) {
     }
     remember(name);
     panel.close();
-    start({name,rival});
+    start({name,rival,personal});
   },true);
   const clear=button('Jet bez soupeře',()=>{
     version++; rival=null; challenge.textContent=''; clear.hidden=true;
@@ -114,24 +113,47 @@ export function chooseRace(id, start) {
       if (current===version) challenge.replaceChildren(errorText(e)+' ',button('Zkusit znovu',()=>select(run)));
     }
   }
-  const load=async()=>{
+  async function load() {
     board.replaceChildren(note('Načítám žebříček…'));
-    try { drawBoard(board,await leaderboard(),select); }
-    catch (e) { board.replaceChildren(note(errorText(e)),button('Obnovit žebříček',load)); }
-  };
+    let scores;
+    try { scores=await leaderboard(); }
+    catch (e) {
+      board.replaceChildren(note(errorText(e)),button('Obnovit žebříček',refresh));
+      return null;
+    }
+    drawBoard(board,scores,select);
+    if (!scores.best) return null;
+    // Start can be pressed before the board arrives. Pass this promise
+    // through to the race without delaying the countdown or a friend's run.
+    own.textContent='Načítám tvého ducha…';
+    try {
+      const run=await replay(scores.best.id);
+      own.textContent='● Tvůj duch · '+formatTime(run.ms)+' · pojede s tebou';
+      return run;
+    } catch {
+      own.replaceChildren('Tvého ducha se nepodařilo načíst. ',button('Zkusit znovu',refresh));
+      return null;
+    }
+  }
+  function refresh() { own.textContent=''; personal=load(); }
   panel.body.append(title,note('Auta i semafory začínají při každém pokusu stejně. Z kruháče na Husově odboč na parkoviště k Lidlu. Cílem je zelená brána. Časový limit je 10 minut.'),
     label,note('Přezdívka, čas a záznam trasy budou veřejné 30 dní. Počítá se nejlepší jízda z tohoto prohlížeče.'),
-    error,challenge,actions,board);
+    error,own,challenge,actions,board);
   panel.open();
   if (id) select(id);
-  load();
+  refresh();
 }
 
-export function finishContent(body,time,rival,reason,actions) {
+export function finishContent(body,time,rival,reason,actions,previous) {
   body.replaceChildren();
   if (reason) body.append(note(reason));
   else {
     body.append(el('strong','db-time',formatTime(time)));
+    if (previous) {
+      const diff=time-previous.ms;
+      const text=diff===0?'Vyrovnaný osobní rekord':(diff<0?'Osobní rekord vylepšen o ':'Na osobní rekord chybělo ')+formatTime(Math.abs(diff));
+      body.append(el('div','db-personal',text));
+    } else body.append(el('div','db-personal','Při další jízdě uvidíš svého zlatého ducha.'));
     if (rival) {
       const diff=time-rival.ms;
       const label=diff===0?'Shodný čas':(diff<0?'Výhra':'Prohra')+' o '+formatTime(Math.abs(diff));

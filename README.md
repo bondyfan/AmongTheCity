@@ -41,8 +41,12 @@ Provoz má běžnou hustotu. Každý pokus začíná za jasného letního poledn
 jízdu, takže když jim zablokuješ cestu, můžou se zpozdit. Při restartu se
 obnoví i zaparkované vozy. Bez dat silnic nebo MHD se jede jen trénink.
 
+Zlatý duch automaticky kopíruje tvou nejlepší jízdu za posledních 30 dní
+v tomto prohlížeči. Přes **E** ho můžeš skrýt. Při restartu se nový rekord
+použije hned, i během ukládání. Tréninkový čas zůstává jen do odchodu ze závodu.
+
 Po dojezdu zvol **Vyzvat kamaráda**. Odkaz `#dubina/<id>` otevře konkrétní
-jízdu. Průhledné auto sleduje záznam soupeře a nezpůsobuje kolize.
+jízdu. Modrý duch soupeře může jet současně se zlatým. Oba jsou průjezdní.
 Výsledek zůstane dostupný 30 dní. Žebříček ukazuje 20 nejlepších jezdců
 a tvůj osobní rekord v tomto prohlížeči. Přezdívka není ověřený účet.
 Bez připojení k serveru lze trénovat bez zápisu výsledku.

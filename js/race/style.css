@@ -41,6 +41,8 @@
 .db-hud div {display:grid;gap:1px;font-size:12px;color:#acfce1}
 .db-hud strong {font-size:24px;line-height:1.15;color:white;letter-spacing:1px}
 .db-hud small {font-size:12px;color:#c1d9ee}
+.db-card .db-personal,.db-hud .db-personal {color:#ffd47a;font-weight:650;font-variant-numeric:tabular-nums}
+.db-hud .db-rival {color:#67e7ff}
 .db-hud .db-btn {pointer-events:auto;font-size:12px;padding:8px}
 .db-count {top:28%;font-size:clamp(34px,8vw,95px);font-weight:950;text-shadow:0 3px 14px #000;letter-spacing:.03em}
 @media(max-width:600px){

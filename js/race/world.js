@@ -29,11 +29,11 @@ function gate() {
 
 // Separate render-only object. Never register the ghost with Vehicles, audio,
 // seat management or the collision lists. The game car's materials are shared.
-function ghostCar() {
+function ghostCar(personal=false) {
   const {group}=makeCarMesh(0x2061aa,'octavia');
-  group.name='dubina-replay';
-  const paint=new THREE.MeshBasicMaterial({color:0x50e4ff,transparent:true,opacity:.32,depthWrite:false,toneMapped:false});
-  const glass=new THREE.MeshBasicMaterial({color:0x206da1,transparent:true,opacity:.45,depthWrite:false});
+  group.name=personal?'dubina-personal':'dubina-replay';
+  const paint=new THREE.MeshBasicMaterial({color:personal?0xffbe38:0x50e4ff,transparent:true,opacity:.32,depthWrite:false,toneMapped:false});
+  const glass=new THREE.MeshBasicMaterial({color:personal?0xbc6514:0x206da1,transparent:true,opacity:.45,depthWrite:false});
   group.traverse(o=>{
     if (!o.isMesh) return;
     o.castShadow=o.receiveShadow=false;
@@ -41,23 +41,38 @@ function ghostCar() {
     o.material=Array.isArray(o.material)?o.material.map(tint):tint(o.material);
   });
   group.visible=false;
-  return group;
+  return {group,paint,glass};
+}
+
+function follow(ghost,run,car,ms) {
+  const {group,paint,glass}=ghost;
+  group.visible=false;
+  if (!run || ms>=run.ms) return;
+  const p=poseAt(run.trace,ms);
+  const gap=Math.hypot(car.x-p.x,car.z-p.z);
+  if (gap<.65 || gap>420) return;
+  // Fade through close overtakes so the two cars never obscure the driver.
+  const fade=Math.min(1,(gap-.65)/2.5);
+  paint.opacity=.32*fade;
+  glass.opacity=.45*fade;
+  group.visible=true;
+  group.position.set(p.x,p.y+.04,p.z);
+  group.rotation.y=p.heading;
 }
 
 export function raceWorld(scene,world,rival) {
-  const finish=gate(), ghost=rival ? ghostCar() : null;
+  const finish=gate(), opponent=rival ? ghostCar() : null;
+  let personal;
   scene.add(finish);
-  if (ghost) scene.add(ghost);
-  return (car,ms,running)=>{
+  if (opponent) scene.add(opponent.group);
+  return (car,ms,running,best)=>{
     finish.visible=running && distance(car.x,car.z)<310;
     if (finish.visible) finish.position.set(FINISH.x,world.surfaceY(FINISH.x,FINISH.z).y+.13,FINISH.z);
-    if (!ghost) return;
-    ghost.visible=running && ms < rival.ms;
-    if (!ghost.visible) return;
-    const p=poseAt(rival.trace,ms);
-    const gap=Math.hypot(car.x-p.x,car.z-p.z);
-    ghost.visible=gap>1.5 && gap<420;
-    ghost.position.set(p.x,p.y+.04,p.z);
-    ghost.rotation.y=p.heading;
+    if (best && !personal) {
+      personal=ghostCar(true);
+      scene.add(personal.group);
+    }
+    if (personal) follow(personal,running && best,car,ms);
+    if (opponent) follow(opponent,running && rival.id!==best?.id && rival,car,ms);
   };
 }
