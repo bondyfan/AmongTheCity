@@ -139,8 +139,13 @@ try {
   await page.routeWebSocket('**/*',ws=>ws.close());
   page.on('pageerror',e=>{errors.push(e.message);console.log(e.stack?.slice(0,400));});
   page.on('console',m=>{ if (/\[welcome|WebGPU:/.test(m.text())) console.log(m.text().slice(0,280)); });
-  await page.route('**/*',r=>{
+  let audioRequests=0;
+  await page.route('**/*',async r=>{
     const u=r.request().url();
+    if (scenario==='audio' && u.startsWith(url+'js/welcome/film/mesto.mp3')) {
+      audioRequests++;
+      await new Promise(resolve=>setTimeout(resolve,3700));
+    }
     if (u===url+'account/profile') return r.fulfill({json:profile});
     if (u.startsWith(url+'local-assets/')) return r.abort();
     return u.startsWith(url) && r.request().method()==='GET' ? r.continue() : r.abort();
@@ -160,6 +165,13 @@ try {
       }
     }
     // Measure the actual decoded film signal before browser output muting.
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function(...args) {
+      if (Math.abs(this.buffer?.duration-40.5)<.065 && window.openingSound) {
+        window.openingSound.offset ??= args[1] ?? 0;
+      }
+      return start.apply(this,args);
+    };
     const connect = AudioNode.prototype.connect;
     AudioNode.prototype.connect = function(dest,...args) {
       const result = connect.call(this,dest,...args);
@@ -184,7 +196,14 @@ try {
   await page.goto(url,{waitUntil:'domcontentloaded'});
   await menu();
   const [station,prague] = START_PLACES;
-  if (scenario==='race') {
+  if (scenario==='audio') {
+    assert.equal(audioRequests,0);
+    await hit('Volná hra');
+    await film('start','Escape');
+    assert.equal(audioRequests,1);
+    assert.ok(await page.evaluate(()=>window.openingSound.offset<.12));
+    await playing(station,false);
+  } else if (scenario==='race') {
     await hit('Volná hra');
     await film('start');
     assert.ok((await playing(station,false)).car);

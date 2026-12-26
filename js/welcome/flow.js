@@ -1,5 +1,6 @@
 import { WELCOME_PHASES, welcomeState } from '../savegame.js';
 import { startWelcomeRace } from './return.js';
+import { soundtrack } from './film/sound.js';
 
 // Vite expands literal globs at transform time. Node contract tests supply
 // mounts directly and never evaluate Vite's macro, or import a DOM scene.
@@ -13,6 +14,9 @@ export function prepareWelcome(phase = 'film', freeMode = null) {
   for (const [file, load] of Object.entries(files)) {
     const name = file.split('/')[1];
     if (name === 'film' ? phase !== 'film' : freeMode && (freeMode === 'replay' || name !== 'next')) continue;
+    // The menu gesture has unlocked the audio context. Fetch and decode
+    // alongside the city, but leave playback to the first camera frame.
+    if (name === 'film') modules.filmSound = soundtrack();
     modules[name] = null;
     load().then(m => { modules[name] = m.mount; }, err => {
       console.warn('[welcome]', name, err);
@@ -78,6 +82,11 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
     const instance = live.get(name);
     live.delete(name);
     try { instance?.dispose?.(); } catch (err) { console.warn('[welcome] dispose', name, err); }
+    if (name === 'film' && modules.filmSound) {
+      // Skipping before the module mounts must also cancel the request.
+      if (!instance) modules.filmSound.dispose();
+      delete modules.filmSound;
+    }
   }
 
   function finishFilm() {
@@ -118,7 +127,7 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
     for (const name of names) {
       if (!modules[name] || live.has(name) || failed.has(name)) continue;
       try {
-        const instance = modules[name](ctx);
+        const instance = name === 'film' ? modules.film(ctx, modules.filmSound) : modules[name](ctx);
         live.set(name, instance);
         if (!phases[state.phase].includes(name)) remove(name);
         else if (name === 'film' && !instance?.update && !instance?.afterCamera) finishFilm();
@@ -171,6 +180,7 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
       const release = filming();
       disposed = true;
       for (const name of live.keys()) remove(name);
+      if (modules.filmSound) remove('film');
       if (release) cinema(false);
     },
   };

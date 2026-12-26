@@ -127,6 +127,25 @@ for (const change of ['profile','region','challenge','campaign','history','revis
   });
 }
 
+test('preloaded film sound has one owner even if the player leaves before mount', () => {
+  for (const stage of ['boot','skip','play']) {
+    let disposed = 0;
+    const sound = {dispose(){disposed++;}};
+    const modules = {filmSound:sound,film:null};
+    if (stage === 'play') modules.film = (ctx,track) => {
+      assert.equal(track,sound);
+      return {update(){},skip:ctx.finishFilm,dispose:()=>track.dispose()};
+    };
+    const f = createWelcome({loanCar:{},trains:{},camReset(){}}, {
+      state:welcomeState(),modules,ready:()=>true,active:()=>true,cinema(){},save:()=>true,
+    });
+    if (stage !== 'boot') { f.update(.02); f.skip(); }
+    f.dispose();
+    assert.equal(disposed,1);
+    assert.equal(modules.filmSound,undefined);
+  }
+});
+
 test('mount once per active module, maintain live getters, skip and count only active seconds', () => {
   const events = [], state = welcomeState();
   let open = false, ready = false, player = 1, ctx;

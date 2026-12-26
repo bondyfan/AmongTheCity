@@ -20,7 +20,7 @@ export function soundtrack() {
     if (audio || failed || abort.signal.aborted) return;
     audio = audioGraph(true);
     if (!audio) return;
-    fetch(new URL('./mesto.mp3', import.meta.url), { signal: abort.signal })
+    fetch(new URL('./mesto.mp3', import.meta.url), { signal: abort.signal, priority: 'high' })
       .then(r => {
         if (!r.ok) throw Error('Missing film audio');
         return r.arrayBuffer();
