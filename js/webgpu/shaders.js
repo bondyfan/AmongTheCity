@@ -1123,36 +1123,16 @@ fn shade(v:Varying, front:bool) -> vec4f {
       rgb+=sun*(spec*.20*gloss+.68*coat*pow(max(0.,dot(n,h)),310.));
       let rim=pow(1.-view,3.)*smoothstep(-.19,.39,dot(n,L));
       rgb+=drySun*coat*(sun*.132*rim+skyFill*.104*fresnel);
-      // Negative non-decal u marks a continuous outer glass surface.
-      let covered=v.uv.x<-.5;
       if (glass>.5 || v.params.x<.01) {
         var interior=vec3f(.018,.022,.03)*(.37+.63*(1.-night));
         if (slot>0u && item.uv.x!= -3. && bones[slot-1u][2].w>.5) {
-          interior=cabinColor(local,-eye*rot,-item.model[3].xyz*rot,bones[slot-1u],bones[slot][3],item.uv,night,L*rot,drySun,covered);
+          interior=cabinColor(local,-eye*rot,-item.model[3].xyz*rot,bones[slot-1u],bones[slot][3],item.uv,night,L*rot,drySun);
         }
         interior*=mix(vec3f(1.),vec3f(.52,.63,.77),drySun*(1.-shadow));
         interior*=1.-.83*night;
         let reflection=.034+.36*(1.-view)+.093*smoothstep(.22,.62,n.y);
         let pane=mix(city,vec3f(dot(city,vec3f(.28,.58,.14))),.34);
         rgb=mix(interior,pane,glass*reflection) + sun*spec*.57*glass;
-        if (covered) {
-          let neutral=mix(pane,vec3f(dot(pane,vec3f(.27,.58,.15))),.4);
-          let trim=smoothstep(.94,1.22,local.y);
-          rgb=mix(interior*vec3f(.88,.93,.87),neutral,reflection*(.51+.16*trim))+sun*spec*.5;
-        }
-      } else if (covered) {
-        // The bulbs and reflector facets sit under one convex cover. Its
-        // reflection moves continuously across them as the camera moves.
-        let u=clamp((abs(local.x)-.405)/.40,0.,1.);
-        let y=select(.32+.11*u,.645+.057*u,local.y>.55);
-        let v=clamp((local.y-y)/.118,0.,1.);
-        let coverN=normalize(rot*vec3f(sign(local.x)*(.13+.69*u*u),.062+.39*v,-1.));
-        let cosEye=clamp(dot(coverN,eye),0.,1.);
-        let f=.044+.66*pow(1.-cosEye,5.);
-        let glossRay=reflect(-eye,coverN);
-        let veil=mix(city,skyColor,smoothstep(.16,.76,glossRay.y)*.72);
-        let glint=pow(max(0.,dot(coverN,h)),420.);
-        rgb=mix(rgb*vec3f(.86,.92,.97),veil,f*(.46+v)) + sun*glint*.79;
       }
       // The pane blends over the hood. A packed reflection direction in
       // destination alpha would become a different ray under every bead.

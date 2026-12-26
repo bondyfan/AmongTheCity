@@ -23,7 +23,10 @@ async function check(label, expected, capture = false) {
   const state = await page.evaluate(() => probe.read());
   console.log(label, JSON.stringify(state));
   assert.equal(state.api, 'webgpu');
-  assert.equal(state.enabled, expected);
+  if (state.actor === 'octavia') {
+    assert.equal(state.wheels, 4);
+    assert.equal(state.tris, run.checks[0]?.tris ?? state.tris);
+  } else assert.equal(state.enabled, expected);
   assert.ok(state.rendered);
   run.checks.push({ label, ...state });
   if (capture) {
@@ -85,16 +88,22 @@ try {
   await page.routeWebSocket(u => u.host !== new URL(url).host, ws => ws.close());
   await page.route('**/*', r => {
     const req=r.request(), u=req.url();
+    const path=new URL(u).pathname;
+    if (/\/octavia[^/]*\.bin$|\/p12\.glb$/i.test(path)) run.assets.push(path);
     if (u.startsWith(url+'account/')) return r.fulfill({json:{}});
     if (u.includes('/dubina-v1/')) return r.fulfill({json:{top:[],best:null}});
     if (!u.startsWith(url) || !['GET','HEAD'].includes(req.method())) return r.abort();
-    if (/octavia-iv\.bin|p12\.glb/.test(u)) run.assets.push(u.slice(url.length));
     return r.continue();
   });
   await page.addInitScript(() => {
     Object.defineProperty(navigator,'hardwareConcurrency',{value:2});
     localStorage.setItem('atc-settings',JSON.stringify({preset:'medium',resScale:1,v:2,graphicsApi:'webgpu',
       volume:0,season:'summer',weather:'clear',mouseLook:false,chatter:false,chatVoice:false}));
+    const configure = GPUCanvasContext.prototype.configure;
+    GPUCanvasContext.prototype.configure = function(options) {
+      configure.call(this, options);
+      if (this.canvas.id==='atc-webgpu') window.activeDevice=options.device;
+    };
     window.counts = {calls:0,triangles:0};
     for (const k of ['draw','drawIndexed']) {
       const proto=GPURenderPassEncoder.prototype, fn=proto[k];
@@ -113,7 +122,12 @@ try {
   await page.locator('.atc-welcome').click();
   await wait(() => window.__atc?.game.mode==='play' && __atc.graphicsApi==='webgpu' &&
     document.querySelector('#atc-webgpu')?.width && !document.getElementById('enter-overlay'),null,480000);
-  console.log('WebGPU active');
+  run.device = await page.evaluate(() => {
+    if (!(window.activeDevice instanceof GPUDevice)) throw Error('Missing active WebGPU device');
+    const info=activeDevice.adapterInfo;
+    return {vendor:info.vendor,architecture:info.architecture,description:info.description};
+  });
+  console.log('WebGPU active',run.device);
   if (await page.evaluate(() => __atc.career.welcome()?.phase === 'film')) {
     await wait(() => document.querySelector('.welcome-film'));
     await key('Escape');
@@ -122,22 +136,23 @@ try {
     __atc.parked.some(c => c.kind === 'octavia' && Math.hypot(c.x-__atc.player.pos.x,c.z-__atc.player.pos.z)<3.4));
   run.env = await page.evaluate(async () => {
     const {WorldRenderer} = await import('/js/webgpu/renderer.js');
+    const {STRIDE} = await import('/js/webgpu/scene.js');
     const {isDevMode} = await import('/js/devaccess.js');
     const {Clock} = await import('/libs/three.module.js');
     const a=__atc, camera=a.camera;
-    if (isDevMode() || location.search || window.__octaviaAB || window.__p12AB) throw Error('Unexpected development mode');
-    const p = window.probe={frame:0,baseline:false};
+    if (isDevMode() || location.search || window.__p12AB) throw Error('Unexpected development mode');
+    const car = a.parked.find(c => c.kind === 'octavia' && Math.hypot(c.x-a.player.pos.x,c.z-a.player.pos.z)<3.4);
+    const stock = car.mesh.userData.carState.body.geometry, wheels=car.wheels.map(w=>w.geometry);
+    const p = window.probe={car,frame:0,baseline:false,doorOpened:false};
     const present = WorldRenderer.prototype.render;
     WorldRenderer.prototype.render=function(frame) {
       p.backend=this;
-      const models=this.draws.nearModels;
+      const leaf=car.mesh.userData.carState.leaf;
+      if (leaf && leaf.geometry===stock && car._door?.k>.1) p.doorOpened=true;
       if (!p.original) {
-        p.original = {};
-        for (const name of ['octavia','pistol']) {
-          const slot=models[name], get=slot.get;
-          p.original[name]=get;
-          slot.get=function() { if (!p.baseline) return get.call(this); };
-        }
+        const slot=this.draws.nearModels.pistol;
+        p.original=slot.get;
+        slot.get=function() { if (!p.baseline) return p.original.call(this); };
       }
       if (p.cam) {
         camera.position.copy(p.cam.position);camera.quaternion.copy(p.cam.quaternion);
@@ -170,18 +185,26 @@ try {
     p.unlock=()=>{ p.cam=null;p.baseline=false;p.hud.remove();Clock.prototype.getDelta=delta; };
     p.measure=ms=>new Promise(done=>Object.assign(p,{start:performance.now(),ms,rows:[],done}));
     p.read=()=>{
-      if (a.graphicsApi!=='webgpu' || !p.backend.canvas.isConnected || a.game.mode!=='play') throw Error('Lost WebGPU');
-      const {opaque,nearModels:m}=p.backend.draws, car=a.game.car;
+      if (a.graphicsApi!=='webgpu' || p.backend.device!==activeDevice || !p.backend.canvas.isConnected || a.game.mode!=='play') throw Error('Lost WebGPU');
+      const {opaque,nearModels:m,instances}=p.backend.draws;
       const draw=g=>g && opaque.find(d=>d.buffers?.attributes?.[0]===g.attributes.position);
-      let rendered,enabled,tris;
-      if (car) {
-        const stock=car.mesh.userData.carState.body.geometry;
-        const shell=draw(m.octavia.value?.body);
-        const wheels=m.octavia.value?.wheels.map(g=>draw(g));
-        enabled=!!shell && wheels.every(d=>d?.count===2);
-        rendered=enabled || !!draw(stock);
-        tris=enabled ? (shell.size + wheels.reduce((n,d)=>n+d.size*d.count,0))/3 : (stock.index.count+
-          car.wheels.reduce((n,w)=>n+w.geometry.index.count,0))/3;
+      let rendered,enabled,tris,wheelCount;
+      if (a.game.car) {
+        // Other Octavias in view share the same buffers. Match the actual
+        // instance at the driver's position, including each pooled wheel.
+        const submitted=(node,g)=>node.geometry===g && opaque.some(d=>{
+          if (d.buffers?.attributes?.[0]!==g.attributes.position || d.buffers.index!==g.index) return false;
+          const pos=node.matrixWorld.elements, eye=camera.position;
+          for (let i=d.first;i<d.first+d.count;i++) {
+            const k=i*STRIDE+12;
+            if (Math.hypot(instances[k]+eye.x-pos[12],instances[k+1]+eye.y-pos[13],
+                instances[k+2]+eye.z-pos[14])<.01) return true;
+          }
+          return false;
+        });
+        wheelCount=car.wheels.filter((w,i)=>submitted(w,wheels[i])).length;
+        rendered=a.game.car===car && submitted(car.mesh.userData.carState.body,stock) && wheelCount===4;
+        tris=(stock.index.count+wheels.reduce((n,w)=>n+w.index.count,0))/3;
       } else {
         const root=a.scene.getObjectByName('First person arms')?.getObjectByName('P12');
         const parts=root?.children.filter(o=>o.userData.viewP12) ?? [];
@@ -189,7 +212,7 @@ try {
         rendered=enabled || parts.length===3 && parts.every(o=>draw(o.geometry));
         tris=parts.reduce((n,o)=>n+(enabled ? draw(m.pistol.value.get(o.name)).size : o.geometry.attributes.position.count)/3,0);
       }
-      return {actor:car?.kind ?? 'P12',game:a.game.mode,api:a.graphicsApi,preset:a.settings.preset,
+      return {actor:a.game.car?.kind ?? 'P12',wheels:wheelCount,game:a.game.mode,api:a.graphicsApi,preset:a.settings.preset,
         rendered,enabled,tris,cam:[...camera.position.toArray(),...camera.quaternion.toArray(),camera.fov],
         calls:counts.calls,frame:p.frame};
     };
@@ -201,19 +224,23 @@ try {
   await settle(6);
   await key('e');
   await wait(() => __atc.game.car?.kind==='octavia' && !__atc.player.boarding && !__atc.player.doorAnim);
-  await check('car-medium', false);
-  assert.equal(run.assets.length,0);
-  await preset('high');
-  await wait(() => probe.read().enabled);
-  await check('car-high',true,true);
-  await pair('car');
+  assert.ok(await page.evaluate(()=>probe.doorOpened && __atc.game.car===probe.car && __atc.player.seat===0));
+  await check('car-medium');
+  for (const name of ['high','ultra']) {
+    await preset(name);
+    await page.evaluate(()=>probe.lock('car'));
+    await check('car-'+name, undefined, true);
+    await page.evaluate(()=>probe.unlock());
+  }
   await key('c');
-  await wait(()=>__atc.cam().cabin);
-  assert.equal(await page.evaluate(()=>probe.backend.draws.nearModels.overrides.size),0);
+  await wait(()=>__atc.cam().cabin && probe.car.mesh.userData.cabin);
+  await settle(14);
+  await page.screenshot({path:join(dir,'car-cabin.png')});
   await key('c');
-  await wait(()=>!__atc.cam().cabin && probe.read().enabled);
+  await wait(()=>!__atc.cam().cabin);
   await preset('medium');
-  await check('car-back',false);
+  await check('car-back');
+  assert.deepEqual(run.assets,[]);
   await key('e');
   await wait(()=>!__atc.player.inCar && !__atc.player.exiting && !__atc.player.doorAnim && !__atc.game.car);
   await key('c');
@@ -226,7 +253,7 @@ try {
   await key('2');
   await wait(()=>probe.read().rendered);
   await check('p12-medium',false);
-  assert.equal(run.assets.length,1);
+  assert.deepEqual(run.assets,[]);
   await preset('high');
   await wait(()=>probe.read().enabled);
   await settle(60);
@@ -234,9 +261,27 @@ try {
   await pair('p12');
   await preset('ultra');
   await check('p12-ultra',true);
+  // Aim the guest's first-person camera at the same car and fire through
+  // normal input. Both the magazine and the target must register the shot.
+  const before=await page.evaluate(()=>{
+    const {input,footCombat,cam,camera}=__atc, car=probe.car;
+    const dx=camera.position.x-car.x, dz=camera.position.z-car.z;
+    input.dragX=(cam().camYaw-Math.atan2(dx,dz))/(.004*footCombat.arms.sensitivity);
+    footCombat.pitch=Math.atan2(car.y+.38-camera.position.y,Math.hypot(dx,dz));
+    return {rounds:footCombat.arms.ammo.rounds,damage:car.damage||0};
+  });
+  await settle(5);
+  await page.mouse.click(960,540);
+  await wait(n=>__atc.footCombat.arms.ammo.rounds<n,before.rounds,6000);
+  const after=await page.evaluate(()=>({rounds:__atc.footCombat.arms.ammo.rounds,damage:probe.car.damage||0}));
+  run.shot={before,after};
+  console.log('Shot',run.shot);
+  assert.equal(after.rounds,before.rounds-1);
+  assert.ok(after.damage>before.damage);
   await preset('low');
   await check('p12-low',false);
-  assert.equal(run.assets.length,2);
+  assert.equal(run.assets.length,1);
+  assert.match(run.assets[0],/\/p12\.glb$/);
   assert.deepEqual(run.errors,[]);
   console.log('PASS',run.assets);
 } catch(error) {

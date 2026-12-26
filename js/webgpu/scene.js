@@ -113,7 +113,8 @@ export class SceneDraws {
     this.projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
     this.cameraView.setFromProjectionMatrix(this.projection);
     this.windows.prepare(camera,this.projection,settings);
-    this.nearModels.prepare(settings,player,scene,renderer,camera,this.windows.active.length ? this.windows : null);
+    this.nearModels.prepare(settings);
+    scene.onBeforeRender(renderer,scene,camera,null,this.windows.active.length ? this.windows : null);
     this.shadows = !!(settings.shadows && sky.sun.castShadow);
     // A cut can cross the entire map on a half-rate frame. Only reuse
     // the previous projection for continuous motion within its footprint.

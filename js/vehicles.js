@@ -1234,13 +1234,6 @@ const LOD_FAR = 62, LOD_NEAR = 54;       // m, with hysteresis so a car on the l
 // ?carmerge=0 in the URL builds every car as the old eleven-part model, and
 // ?carinst=0 starts with the pools off: a cold A/B in one browser.
 if (typeof window !== 'undefined') {
-  if (new URLSearchParams(window.location?.search).get('blenderAB') === '1') {
-    window.__octaviaAB = {
-      async set(enabled, car) {
-        return (await import('./octavia-blender.js')).set(enabled, car);
-      },
-    };
-  }
   window.atcCars = {
     instancing(on = true) { setCarInstancing(on); return this.stats(); },
     city(k = 1) { BODY_U.uCity.value = +k; return BODY_U.uCity.value; },
