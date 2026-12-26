@@ -331,7 +331,7 @@ import { laneTick, laneOffset, blinkOf, bodyLane, bodyAdopt } from './mwlanes.js
 import { horn } from './audio.js';   // safe headless — no-ops without an AudioContext
 import { worldT } from './worldclock.js';
 import { flatDrag } from './flat-tyres.js';
-import { rememberParts, recallParts, driverLost } from './shot-car.js';
+import { forgetParts, rememberParts, recallParts, driverLost } from './shot-car.js';
 import { addTarget, approachRoom, passSpeed, passFoot, passYieldGap } from './traffic-pass.js';
 import { turnSignal } from './traffic-turn.js';
 import { occupied, holdIfBlocked, makeRoom } from './traffic-clearance.js';
@@ -1484,6 +1484,21 @@ export class Traffic {
     // spline reads a sample or two past a tile's edge): walkY per pole over
     // every junction ever loaded was a hitch on each tile arrival in Prague.
     world?.terrain?.onTileLoaded?.((t) => this._regroundSignals(t));
+  }
+
+  // Restart a solo race without re-registering tile listeners or rebuilding
+  // the road graph. A retired trip can still have a visible body in _ghosts.
+  resetTrips() {
+    for (const car of this.cars) this._detach(car.ai);
+    for (const entries of [this._pool, this._liveTrips, this._standIn, this._ghosts, this._trails]) entries.clear();
+    forgetParts(this);
+    this._obst.length = this._targets.length = this._byX.length = this._passing.length = 0;
+    this._pvx = this._pvz = this._laneT = this._streetSweep = undefined;
+    this._scanT = this._cullT = this._t = 0;
+    this._wt = this._simT = this.now();
+    this._hornPool = HONK_POOL;
+    this._hasFocus = false;
+    this._race = true;
   }
 
   now() { return this.clock ? this.clock() : worldT(); }
@@ -3871,8 +3886,9 @@ export class Traffic {
     this._scanT -= dt;
     // A late join must retire generations on the same quarter-second as
     // everyone else, even when the two clients render at different rates.
-    const sweep = this.street ? Math.floor(wt / SCAN_DT) : 0;
-    if (opening || (this.street ? sweep !== this._streetSweep : this._scanT <= 0)) {
+    const synced = this.street || this._race;
+    const sweep = synced ? Math.floor(wt / SCAN_DT) : 0;
+    if (opening || (synced ? sweep !== this._streetSweep : this._scanT <= 0)) {
       this._streetSweep = sweep;
       const since = SCAN_DT - this._scanT;      // wall time this sweep covers
       this._scanT = SCAN_DT;
@@ -3967,7 +3983,7 @@ export class Traffic {
     }
 
     // ---- fixed steps on a SHARED grid ----
-    const grid = Math.floor(wt / SIM_DT) * SIM_DT;
+    const grid = (this._race ? Math.round(wt * SIM_HZ) : Math.floor(wt / SIM_DT)) * SIM_DT;
     let n = Math.round((grid - this._simT) / SIM_DT);
     if (!(n >= 0)) { this._simT = grid; n = 0; }             // clock stepped back
     this._clockJump = n * SIM_DT > 10;
@@ -3977,6 +3993,18 @@ export class Traffic {
       this._step(SIM_DT, this._simT);
     }
     // ---- render: interpolate between the last two steps ----
+    this.present(wt);
+    // The player's velocity before driveStep applies any collisions.
+    if (playerCar) {
+      const h = playerCar.heading, s = playerCar.speed ?? 0, l = playerCar._lat ?? 0;
+      this._pvx = -Math.sin(h) * s + Math.cos(h) * l;
+      this._pvz = -Math.cos(h) * s - Math.sin(h) * l;
+    } else this._pvx = this._pvz = undefined;
+  }
+
+  present(wt, playerCar = null) {
+    // At higher render rates an impact can land between two race ticks.
+    if (playerCar) this._absorbHits(playerCar);
     const alpha = Math.max(0, Math.min(1, (wt - this._simT) / SIM_DT));
     for (const car of this.cars) {
       const p = car.ai;
@@ -3991,17 +4019,12 @@ export class Traffic {
       // what we rendered, for _absorbHits to tell somebody else's hand by
       p.rx = car.x; p.rz = car.z; p.rh = car.heading; p.rv = car.speed;
     }
-    // the player's velocity BEFORE whatever driveStep does to it next frame
-    if (playerCar) {
-      const h = playerCar.heading, s = playerCar.speed ?? 0, l = playerCar._lat ?? 0;
-      this._pvx = -Math.sin(h) * s + Math.cos(h) * l;
-      this._pvz = -Math.cos(h) * s - Math.sin(h) * l;
-    } else this._pvx = this._pvz = undefined;
   }
 
   _step(dt, T) {
     this._hornPool = Math.min(HONK_POOL, this._hornPool + HONK_RATE * dt);
-    this._ctlBudget = CTL_CHUNKS_PER_STEP;
+    // A cold junction must obey the same control as a cached one on retry.
+    this._ctlBudget = this._race ? Infinity : CTL_CHUNKS_PER_STEP;
     const byX = this._byX;
     byX.length = 0;
     this._passing.length = 0;

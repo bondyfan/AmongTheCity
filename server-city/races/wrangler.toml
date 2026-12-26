@@ -1,0 +1,22 @@
+name = "among-the-city-races"
+main = "index.js"
+account_id = "b7117cdad0da911d200d1cff741dd934"
+compatibility_date = "2026-11-01"
+workers_dev = true
+preview_urls = false
+no_bundle = true
+find_additional_modules = true
+[[rules]]
+type = "ESModule"
+globs = ["course.js", "results.js"]
+fallthrough = true
+
+[observability]
+enabled = false
+[[durable_objects.bindings]]
+name = "BOARDS"
+class_name = "RaceBoard"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RaceBoard"]

@@ -1,0 +1,122 @@
+import { el } from '../panel.js';
+import { FINISH, LIMIT, distance, formatTime, validTrace } from '../../server-city/races/course.js';
+import { begin, publish } from './client.js';
+import { button, racePanel, finishContent, errorText } from './panels.js';
+import { record, sample } from './timing.js';
+import { raceWorld } from './world.js';
+
+export function startRace({name,rival}, {scene,world,game,worldMap,spawn,ranked,traffic}) {
+  const draw=raceWorld(scene,world,rival);
+  const hud=el('div','db-hud panel'), countdown=el('div','db-count');
+  const timer=el('strong'), caption=el('span'), target=el('small');
+  const options=button('Závod · E',menu);
+  const readout=el('div');
+  readout.append(caption,timer,target);
+  hud.append(readout,options);
+  document.body.append(hud,countdown);
+  const panel=racePanel('Na Dubinu!');
+  let stage, car, goAt, trace, ticket, generation=0, lastMs=0;
+  const exit=()=>location.assign(location.pathname);
+  const actions=()=>{
+    const row=el('div','db-actions');
+    row.append(button('Jet znovu',reset,true),button('Hlavní menu',exit));
+    return row;
+  };
+  function menu() {
+    if (document.body.dataset.panelOpen) return;
+    if (stage!=='end') {
+      panel.setTitle('Na Dubinu!');
+      const line=el('p','db-note',stage==='drive'?'Čas závodu běží dál.':'Závod od hlavního nádraží k Lidlu na Dubině.');
+      panel.body.replaceChildren(line,button('Pokračovat',()=>panel.close()),actions());
+    }
+    panel.open();
+  }
+  function reset() {
+    panel.close();
+    if (car && game.car!==car) {
+      // Recovery from an ejection or water needs a fresh player as well.
+      history.replaceState(history.state,'',location.pathname+'#dubina'+(rival?'/'+rival.id:''));
+      location.reload();
+      return;
+    }
+    const turn=++generation;
+    stage='wait'; ticket=null; trace=[]; lastMs=0;
+    countdown.textContent='PŘÍPRAVA';
+    caption.textContent='Na Dubinu! · 4,4 km';
+    timer.textContent=formatTime(0);
+    delete target.dataset.done;
+    target.textContent=rival ? rival.name+' · '+formatTime(rival.ms) : 'Lidl · parkoviště';
+    options.textContent='Závod · E';
+    worldMap.setWaypoint(FINISH.x,FINISH.z);
+    traffic.reset();
+    car=spawn(car);
+    traffic.advance(0,car);
+    draw(car,0,false);
+    // Request the one-use ticket before starting the clock. Network delay
+    // never counts against the driver. Offline practice still works.
+    (ranked ? begin() : Promise.resolve({})).then(result=>{
+      if (turn===generation) ticket=result.ticket;
+    }).catch(()=>{}).finally(()=>{
+      if (turn!==generation || stage!=='wait') return;
+      if (!ticket) target.textContent=ranked ? 'Trénink bez připojení' : 'Trénink · chybí data provozu';
+      goAt=performance.now()+3000;
+      stage='count';
+    });
+  }
+  function finish(reason) {
+    if (stage==='end') return;
+    stage='end';
+    car.speed=0;
+    countdown.textContent='';
+    draw(car,lastMs,false);
+    options.textContent='Výsledek · E';
+    worldMap.setWaypoint(null);
+    if (!reason && !validTrace(trace)) reason='Záznam má neplatnou polohu nebo dlouhý výpadek. Čas se nezapsal.';
+    panel.setTitle(reason?'Nedokončeno':'Cíl · Na Dubinu!');
+    const display=finishContent(panel.body,lastMs,rival,reason,actions());
+    panel.open();
+    if (reason) return;
+    if (!ticket) return display.message('Trénink. Čas se do žebříčku nezapsal.');
+    const run={name,ticket,trace};
+    async function send() {
+      display.message('Ukládám čas a záznam jízdy…');
+      try { display.success(await publish(run.name,run.ticket,run.trace)); }
+      catch (e) { display.message(errorText(e),send); }
+    }
+    send();
+  }
+  reset();
+  return {
+    menu,
+    get locked(){ return stage!=='drive'; },
+    updateTraffic(now) {
+      if (stage==='drive' && game.car===car) traffic.advance(Math.round(now-goAt),car);
+    },
+    update(now) {
+      if (stage==='end') return;
+      if (game.car!==car || car.damage>=1) return finish('Auto už nemůže pokračovat. Zkus nový start.');
+      if (stage==='wait') return;
+      if (stage==='count') {
+        if (document.hidden || document.body.dataset.panelOpen) goAt=now+3100;
+        if (now<goAt) {
+          countdown.textContent=String(Math.min(3,Math.ceil((goAt-now)/1000)));
+          return;
+        }
+        goAt=now;
+        trace.push(sample(car,0));
+        stage='drive';
+      }
+      lastMs=Math.round(now-goAt);
+      countdown.textContent=lastMs<750?'JEĎ!':'';
+      timer.textContent=formatTime(lastMs);
+      caption.textContent='Lidl · '+Math.round(distance(car.x,car.z))+' m vzdušně';
+      if (rival && lastMs>=rival.ms && target.dataset.done!=='1') {
+        target.textContent=rival.name+' už je v cíli';
+        target.dataset.done='1';
+      }
+      if (lastMs>LIMIT) return finish('Vypršel limit 10 minut.');
+      if (record(trace,car,lastMs)) return finish();
+      draw(car,lastMs,true);
+    }
+  };
+}

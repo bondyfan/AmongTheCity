@@ -31,6 +31,7 @@ import { confirmPanel, anyPanelOpen } from './panel.js';
 import { kc } from './prices.js';
 import { FREE_BAG_KEY } from './playrules.js';
 import { chooseCity } from './freecities.js';
+import { chooseRace } from './race/panels.js';
 import { MENU_CSS } from './menustyle.js';
 import { startMenuScene } from './menubg.js';
 import { account, accountNotice, onAccountChange } from './account.js';
@@ -179,7 +180,11 @@ export function showMenu(onStart) {
     const multi = el('button', 'atc-menu-btn atc-multi',
       'Multiplayer<small class="atc-mp-status">Hledám server…</small>');
     multi.disabled = true;
-    card.append(modes, resets, multi);
+    const race = el('button','atc-menu-btn db-entry',
+      '<span>⚑ Na Dubinu!</span><small>Nádraží → Lidl · Žebříček</small>');
+    race.type = 'button';
+    race.setAttribute('aria-haspopup','dialog');
+    card.append(modes, resets, race, multi);
     const user = el('button', 'atc-account', modeIcon(
       '<circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a7 5 0 0 1 14 0v1"/>'));
     user.type = 'button';
@@ -260,6 +265,23 @@ export function showMenu(onStart) {
       resolve(online ?? { mode, name: loadName(), start, freeroam, campaign, realistic: freeChoice?.realistic ?? false });
     };
     single.addEventListener('click', () => pick('single'));
+    function openRace(id) {
+      if (closed || anyPanelOpen()) return;
+      if (!czech) {
+        const url = new URL(regionHref('cz',location.href,true));
+        url.hash = 'dubina';
+        location.assign(url);
+        return;
+      }
+      chooseRace(id, race => pick('single', null, {mode:'single',name:race.name,
+        start:'pardubice',freeroam:true,realistic:false,race}));
+    }
+    race.addEventListener('click', () => openRace());
+    if (czech && /^#dubina(\/|$)/.test(location.hash)) {
+      const id = location.hash.slice('#dubina/'.length);
+      history.replaceState(history.state,'',location.pathname+location.search);
+      openRace(id);
+    }
     async function playFree(reset) {
       if (closed || anyPanelOpen()) return;
       const owner = account()?.uid;

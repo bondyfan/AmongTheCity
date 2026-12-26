@@ -23,7 +23,7 @@ import { localCars } from './mahe/fleet.js';
 import { footprintClear } from './parkspot.js';
 import { CHUNK } from './config.js';
 import { pickCarColor } from './vehicles.js';
-import { rememberParts, recallParts } from './shot-car.js';
+import { forgetParts, rememberParts, recallParts } from './shot-car.js';
 import { strHash } from './identity.js';
 import { siteNear } from './d11services.js';
 import { storeChain } from './stores/chains.js';
@@ -297,6 +297,17 @@ export class ParkingLots {
     this._near = [];          // scratch: the lots of this sweep
     this._seen = new Set();
     this.roomTod = null;      // co-op: the one hour every client fills its lots by (js/roomview.js)
+  }
+
+  resetRace() {
+    for (const lot of this._live) {
+      for (const stall of _stallsOf.get(lotKey(lot)) ?? []) if (stall.car) this._remove(stall);
+      _stallsOf.delete(lotKey(lot));
+    }
+    this._live.clear();
+    this._t = this._count = this._lorries = 0;
+    this._virgin = true;
+    forgetParts(this);
   }
 
   update(dt, pos, t01, reserved = null) {

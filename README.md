@@ -29,6 +29,31 @@ Jakmile se ti to hodí, klikni na **Obnovit stránku** a znovu se připoj.
 Pokud myší ovládáš kameru, uvolni kurzor klávesou **Esc**. Hra stránku
 sama neobnovuje.
 
+## Na Dubinu!
+
+Z hlavní nabídky nebo přes `#dubina` otevři časovku z pardubického nádraží
+na parkoviště u Lidlu. Po odpočtu se rozjedeš v modré Octavii. Navigace
+ukazuje doporučenou cestu, trasu si vybíráš sám. Klávesou **E** otevřeš
+restart a návrat do menu. Čas při otevřené nabídce běží dál.
+
+Provoz má běžnou hustotu. Každý pokus začíná za jasného letního poledne.
+Čas aut, MHD a semaforů běží až od povelu **JEĎ!**. Auta reagují na tvou
+jízdu, takže když jim zablokuješ cestu, můžou se zpozdit. Při restartu se
+obnoví i zaparkované vozy. Bez dat silnic nebo MHD se jede jen trénink.
+
+Po dojezdu zvol **Vyzvat kamaráda**. Odkaz `#dubina/<id>` otevře konkrétní
+jízdu. Průhledné auto sleduje záznam soupeře a nezpůsobuje kolize.
+Výsledek zůstane dostupný 30 dní. Žebříček ukazuje 20 nejlepších jezdců
+a tvůj osobní rekord v tomto prohlížeči. Přezdívka není ověřený účet.
+Bez připojení k serveru lze trénovat bez zápisu výsledku.
+
+Server v [server-city/races](server-city/races) je samostatný Worker.
+Před každou jízdou vydá jednorázový identifikátor startu. V cíli kontroluje
+čas, polohu, rychlost a návaznost vzorků. Fyziku na serveru nesimuluje.
+Záznamy mají verzi `dubina-v1`. Změna trasy nebo třídy vozů vyžaduje
+oddělený žebříček. Testy časomíry, sdílení a ukládání jsou v
+[tests/dubina.test.mjs](tests/dubina.test.mjs).
+
 ## Mapová data
 
 Hotová data jsou v `public/data/regions/cz/`. Není potřeba nic importovat

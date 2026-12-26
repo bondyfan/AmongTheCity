@@ -313,9 +313,15 @@ export class Buses {
 
   // ---- per frame -------------------------------------------------------------
 
+  resetRace() {
+    this.real.resetRace();
+    this.realOnly = true;
+  }
+
   update(dt, pos) {
     this.real.clock = this.clock;
     this.real.update(dt, pos);
+    if (this.realOnly) return; // the race has preloaded the real Pardubice timetable
     this._t -= dt;
     if (this._t > 0 || !pos) return;
     this._t = SCAN_DT;

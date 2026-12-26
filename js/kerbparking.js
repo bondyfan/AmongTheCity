@@ -34,7 +34,7 @@ import { localCars } from './mahe/fleet.js';
 // with a live object on it.
 
 import { pickCarColor } from './vehicles.js';
-import { rememberParts, recallParts } from './shot-car.js';
+import { forgetParts, rememberParts, recallParts } from './shot-car.js';
 import { laneSide } from './regions.js';
 const SIDE = laneSide();   // +1 keep right, -1 keep left (Mahé)
 import { strHash } from './identity.js';
@@ -229,6 +229,18 @@ export class KerbParking {
     // burn the stall on a guess, or two clients would disagree for good)
     if (T.ready && (!T.ready(st.ex, st.ez) || !T.ready(st.dx, st.dz))) return null;
     return Math.abs(T.heightAt(st.ex, st.ez) - T.heightAt(st.dx, st.dz)) < 0.45;
+  }
+
+  resetRace() {
+    for (const road of this._roads) {
+      for (const stall of this._stalls.get(road) ?? []) if (stall.car) this._remove(stall);
+    }
+    this._roads.clear();
+    this._burnt.clear();
+    this._stalls = new WeakMap();
+    this._t = this._count = 0;
+    this._virgin = true;
+    forgetParts(this);
   }
 
   update(dt, pos, t01) {

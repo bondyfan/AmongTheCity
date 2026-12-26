@@ -365,3 +365,58 @@ test('a traffic light stands on the ground, not at sea level', async () => {
       + ` ${(GROUND - s.mesh.position.y).toFixed(0)} m`);
   }
 });
+
+test('Na Dubinu: same traffic and signals across frame rates, after a crash and on retry', async t => {
+  const { raceTraffic, NOON } = await import('../js/race/traffic.js');
+  const { worldT, tod, resetClock } = await import('../js/worldclock.js');
+  const { START } = await import('../server-city/races/course.js');
+  t.after(resetClock);
+  function driver() {
+    const traffic = new Traffic({roads:gridRoads(), signals:[[0,0]]}, stubVehicles());
+    traffic.urbanAt = () => 1;
+    traffic.patrolP = 0;
+    const life = { buses:{resetRace(){}}, trafficK:()=>1, update(){} };
+    const race = raceTraffic(traffic, life, {resetRace(){},update(){}}, () => []);
+    const lights = traffic.edges.filter(e => e.sig);
+    assert.ok(lights.length > 0);
+    const snapshot = () => ({
+      lights:lights.map(e => traffic.lightOf(e)),
+      cars:[...traffic.cars].map(c => [c.ai.trip, c.kind, c.color, c.x, c.z, c.heading, c.speed]),
+    });
+    function run(hz) {
+      traffic.maxCars = hz === 30 ? 0 : 240;
+      const car = {...START,kind:'octavia',speed:0,y:0};
+      race.reset();
+      race.advance(0,car);
+      assert.equal(tod(), .5);
+      assert.equal(worldT(), NOON);
+      const initial = snapshot();
+      assert.ok(initial.cars.length > 0);
+      for (let i=1; i<=hz*8; i++) race.advance(Math.round(i*1000/hz),car);
+      assert.equal(worldT(), NOON+8);
+      assert.notDeepEqual(initial.cars, snapshot().cars);
+      return [initial,snapshot()];
+    }
+    return {traffic,run};
+  }
+  const first = driver();
+  const expected = first.run(30);
+  const old = [...first.traffic.cars];
+  Object.assign(old[0], {damage:1,flatTyres:1});
+  old[0].ai.wreck = true;
+  assert.deepEqual(first.run(144),expected);
+  assert.ok(old.every(c => !first.traffic.vehicles.cars.has(c)));
+  assert.deepEqual(driver().run(60),expected);
+});
+
+test('Na Dubinu: an incomplete bus timetable cannot start a ranked attempt', async () => {
+  const {prepareBuses} = await import('../js/race/traffic.js');
+  const used = [];
+  const real = {city:{routeFilesNear:()=>['b','a','a']}, addFile:url=>used.push(url),
+    load:async url=>{ if (url==='b') throw Error('offline'); return {}; }};
+  assert.equal(await prepareBuses({real}), false);
+  assert.deepEqual(used,[]);
+  real.load=async()=>({});
+  assert.equal(await prepareBuses({real}), true);
+  assert.deepEqual(used,['a','b']);
+});

@@ -40,7 +40,7 @@ import * as wanted from './wanted.js';
 import { PRICE, kc } from './prices.js';
 import { automaticTod, setSoloTime } from './worldclock.js';
 import { soloKey, soloStore } from './account-saves.js';
-import { browserStore, blank, FREE_SAVE_KEY, SAVE_KEY } from './savegame.js';
+import { browserStore, blank, FREE_SAVE_KEY, SAVE_KEY, makeStore } from './savegame.js';
 import { isPoint, notice, PART_ONE_END } from './autosave.js';
 import { loadMyLook, saveMyLook, lookCodeFor, selectLookSlot, validLook } from './characters/appearance.js';
 import { Progress } from './progress.js';
@@ -117,7 +117,9 @@ export function choose(choice) {
   setPlayRules(choice);
   if (relaxed) wanted.clear();
   // Keep the paid and free economies separate, including across accounts.
-  store = online ? browserStore(regionKey(multiplayerKey()))
+  // Race attempts are disposable, even for signed-in drivers with a cloud save.
+  store = choice?.race ? makeStore({ getItem:()=>null, setItem(){}, removeItem(){} })
+    : online ? browserStore(regionKey(multiplayerKey()))
     : soloStore(regionKey(freeroam ? FREE_SAVE_KEY : SAVE_KEY));
   const res = store.load();
   state = res.state;

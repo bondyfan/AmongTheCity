@@ -149,6 +149,10 @@ import { SpeedStreaks } from './speedfx.js';
 import { SkidMarks } from './skidmarks.js';
 import { MISSILE } from './config.js';
 import { showMenu } from './menu.js';
+import { START as raceStart } from '../server-city/races/course.js';
+import { startRace } from './race/play.js';
+import { NOON, prepareBuses, prepareRaceMap, raceTraffic } from './race/traffic.js';
+import { setRaceTime } from './worldclock.js';
 import { initSeated, updateSeated } from './characters/seated.js';
 import { loadPeople, whenPeople } from './characters/peopleload.js';   // modelled people, fetched while the menu is up
 import { showCreator, myLook } from './characters/creator.js';
@@ -508,6 +512,31 @@ function pumpStoryOver(dt) {
 }
 let roadWorks = null;
 let freeCar = null;
+let raceChoice = null, raceSession = null;
+function spawnRaceCar(previous) {
+  if (previous) {
+    fpCabin(null);
+    player.setInCar(null);
+    carStop();
+    radio.stop();
+    vehicles.remove(previous);
+  }
+  const {x,z,heading} = raceStart;
+  const car = vehicles.add('octavia',x,z,heading,0x2061aa);
+  fuel.fill(car,Infinity);
+  car.ignition = 'running';
+  game.car = car;
+  player.setInCar(car);
+  Object.assign(player.pos,{x,z});
+  player.y = car.y;
+  player.heading = heading;
+  camInit = false; camYaw = heading; camDist = CAM_DIST_MIN; fpView = false;
+  $id('speedo').classList.remove('hidden');
+  if (takeWheel(car)) carStart(car.kind);
+  radio.enter(car);
+  input.keys.clear();
+  return car;
+}
 let parkingLots = null;
 let cityLife = null;     // crowd, traffic and buses tied together (js/citylife.js)
 let peds = null;
@@ -1672,6 +1701,7 @@ function atSelene() {
 
 input.onKey('KeyE', () => {
   if (game.mode !== 'play' || worldMap?.open) return;
+  if (raceSession) { raceSession.menu(); return; }
   if (phone?.isOpen || dealer?.open || antiStrike?.open) return;
   if (handsFree() && antiStrike?.use()) return;
   if (player.ragdoll) return;      // flying through the air is not a door
@@ -2918,7 +2948,7 @@ async function initDev() {
     if (!isDevMode()) return;
     const actions = {
       teleport(p) {
-        if (!world || !player) return;      // panel can be open at the menu
+        if (!world || !player || raceChoice) return;      // panel can be open at the menu
         if (p.region && p.region !== regionId()) {
           // Cross on foot. Sending the source vehicle into the other world's
           // fleet would also leave the passenger/owner keys in the wrong room.
@@ -3296,7 +3326,9 @@ function updateHud(dt) {
     // player.inCar, not game.car: the passenger is seated too, and E now takes
     // him out. Every "nastoupit" hint above is guarded the same way — from a
     // seat, the pos they measure against is the vehicle's, not a pedestrian's.
-    else if (game.car || player.inCar) {
+    else if (raceSession && game.car) {
+      hint.classList.add('hidden');
+    } else if (game.car || player.inCar) {
       // At a pump the hint earns its second line: the price is what makes the
       // choice of station a choice, so it is on screen before you commit.
       const c = game.car;
@@ -3526,7 +3558,8 @@ let orthoMgr = null;
 let nextClimate = 0;
 function refreshClimate() {
   const previous = climate.bare;
-  Object.assign(climate, sampleClimate(climateTimeMs(), region(), climateSettings(), storyClock.active));
+  const weather = raceChoice ? {season:'summer',weather:'clear'} : climateSettings();
+  Object.assign(climate, sampleClimate(climateTimeMs(), region(), weather, storyClock.active));
   if (previous !== climate.bare) {
     trees?.setQuality(getSettings());
     grass?.setEnabled(!climate.bare && getSettings().grass !== false);
@@ -3548,8 +3581,8 @@ function applySettings(s, key) {
   GROUND_DETAIL.value = s.groundDetail === false ? 0 : 1;
   if (traffic) traffic.maxCars = s.traffic;
   if (traffic) traffic.patrolP = relaxed ? 0 : (s.police ?? 0.70);
-  if (peds) peds.max = s.peds ?? 34;
-  if (cyclists) cyclists.max = s.peds ?? 34;   // the crowd slider thins the riders with the walkers
+  if (peds) peds.max = raceChoice ? 0 : s.peds ?? 34;
+  if (cyclists) cyclists.max = raceChoice ? 0 : s.peds ?? 34;   // the crowd slider thins the riders with the walkers
   // Turning the crowd's voice off must silence what is ALREADY in the air, not
   // just stop the next line — a bubble left hanging over a man's head after
   // you switched him off is the bug the player reports.
@@ -3644,6 +3677,7 @@ async function boot() {
   let city = await loadCity(manifestUrl()).catch(() => null);
   if (city) {
     await city.ensureTiles(sp.x, sp.z);
+    if (raceChoice) raceChoice.mapReady = await prepareRaceMap(city);
     const cell = city.chunkIndex.get(chunkKey(sp.x, sp.z));
     // (a saved spot in open country may have no road in its cell; a start
     // square always has, and is what tells a manifest that is still filling)
@@ -3683,7 +3717,7 @@ async function boot() {
   // the chain stores: glass, doors, fittings, people and shopping near the player
   world.stores = new StoreWorld(scene, world, {
     wallet, vitals, wanted, toast: policeToast, storage: globalThis.localStorage ?? null,
-    bagKey: regionKey(career.multiplayerKey() ? career.multiplayerKey() + '-bag' : soloKey(career.isFreePlay() ? FREE_BAG_KEY : 'atc-bag')),
+    bagKey: raceChoice ? 'atc-bag-race' : regionKey(career.multiplayerKey() ? career.multiplayerKey() + '-bag' : soloKey(career.isFreePlay() ? FREE_BAG_KEY : 'atc-bag')),
     hour: () => tod() * 24, time: () => worldT(), makeCitizen,
     // a showroom's display cars are the game's own vehicles, in the same `parked` list as every other
     cars: { add: (...a) => vehicles.add(...a), remove: (c) => vehicles.remove(c), parked,
@@ -3859,11 +3893,14 @@ async function boot() {
   peds = new Pedestrians(scene, city, world.footing ?? world.terrain);   // feet on the pavement, not under it
   carjack = new Carjack({ scene, world });
   cityLife = wireCityLife({ city, traffic, peds, vehicles, world, parked });
+  const raceBuses = raceChoice && prepareBuses(cityLife.buses);
+  if (raceChoice) traffic.parkedHulls = _parkedHulls;
+  if (raceChoice) peds.max = 0; // ambient crossers depend on the viewer
   cityLife.trams?.draw?.glow.attach(lightPools);   // tram lamps seen from afar at night (js/tramglow.js)
   // riders on the cycleways: they read the crowd's indexes and the traffic's lights
   cyclists = new Cyclists(scene, city, world.footing ?? world.terrain, { peds, traffic, parked,
     playerCar: () => game.car, walker: () => (game.car || game.heli || game.jet ? null : player.pos) });
-  cyclists.max = getSettings().peds ?? 34;
+  cyclists.max = raceChoice ? 0 : getSettings().peds ?? 34;
   // (their riding line is drawn at the right-hand kerb; Mahé keeps left and its
   // hill roads see few bicycles, so another region has none until it is mirrored)
   if (!region().czech) cyclists.enabled = false;
@@ -4300,7 +4337,7 @@ async function boot() {
     await journeyFactory();
     journey = startJourney(chapter);
   }
-  if (career.isFreePlay()) {
+  if (career.isFreePlay() && !raceChoice) {
     freeCar = new FreeCar(world, vehicles, parked);
     // An arriving flight puts the player aboard the aircraft.
     if (!arrival()?.carry?.flight) {
@@ -4323,7 +4360,12 @@ async function boot() {
     }
   }
   career.attach(careerHost());
+  const raceReady = raceChoice && (await raceBuses) && raceChoice.mapReady && !legacy;
   game.mode = 'play';
+  if (raceChoice) raceSession = startRace(raceChoice, {
+    scene, world, game, worldMap, spawn:spawnRaceCar, ranked:raceReady,
+    traffic:raceTraffic(traffic, cityLife, parkingLots, updateBlockers),
+  });
   ambientStart();
   if (!arrival() || arrival()?.carry?.resume) roomAid?.resume();
   // builds pace themselves from here on — during boot the queue must drain
@@ -4591,6 +4633,7 @@ function ejectDriver(c) {
 }
 
 function stepGame(dt) {
+  const raceNow = raceSession && performance.now();
   footCombat?.hands.restore();
   walkingFrame = false;
   if (performance.now() >= nextClimate) refreshClimate();
@@ -4723,14 +4766,15 @@ function stepGame(dt) {
     if (edge === 'stop') carStop();
     if (edge) hintT = 0;
     const ctl = carControls(input, career.throttle);
-    driveStep(game.car, ctl, dt, world, _crashList());
+    if (raceSession?.locked) { ctl.gas = 0; game.car.speed = 0; }
+    else driveStep(game.car, ctl, dt, world, _crashList());
     player.update(dt, { input, camYaw, world }); // keeps player glued to the car
     // Everything the car is heard doing goes through js/caraudio.js: the engine
     // (revs, gears and load worked out there from speed and pedal), the tyres,
     // the wind, the slide and the surface under the wheels. It is handed the
     // car as it is, in metres per second; nothing here divides by a top speed.
     carDrive(dt, game.car, game.car.driveLoad, ctl.gas, ctl.brake, world.city);
-    if (!waterPlay.driveIn(game.car) && shouldEject(game.car)) ejectDriver(game.car);
+    if (!raceSession?.locked && !waterPlay.driveIn(game.car) && shouldEject(game.car)) ejectDriver(game.car);
   } else if (player.bike) {
     bikes.move(dt, input);
   } else if (!journey?.posePlayer(dt) && !meeting?.posePlayer?.(dt) && !heist?.posePlayer(dt) && !trains?.posePlayer(dt)
@@ -4819,36 +4863,40 @@ function stepGame(dt) {
   // It has to precede BOTH update() calls — a setViewer() after the fact would
   // describe the frame the pop already happened in.
   const view = viewerState();
-  traffic.setViewer(view);
   peds.setViewer(view);
-  traffic.actors = updateActors();
-  traffic.watchers = net?.remotes.size ? peersNear(net.remotes.values(), player.pos.x, player.pos.z, _watchers) : null;
-  if (net) {
-    streetRoom.begin(net,player.pos,traffic.now());
-    traffic.street = peds.street = streetRoom;
-    if (cyclists) cyclists.street = streetRoom;
+  if (raceSession) {
+    raceSession.updateTraffic(raceNow);
+  } else {
+    traffic.setViewer(view);
+    traffic.actors = updateActors();
+    traffic.watchers = net?.remotes.size ? peersNear(net.remotes.values(), player.pos.x, player.pos.z, _watchers) : null;
+    if (net) {
+      streetRoom.begin(net,player.pos,traffic.now());
+      traffic.street = peds.street = streetRoom;
+      if (cyclists) cyclists.street = streetRoom;
+    }
+    traffic.blockers = updateBlockers();
+    traffic.parkedHulls = _parkedHulls;
+    traffic.people = peds?.peds;
+    cyclists?.blockInto(traffic.blockers);   // riders out in a lane are hulls the traffic waits behind
+    cityLife?.trams?.blockInto(traffic.blockers);   // …and so is a tram, on its rail or in the street (js/tramyield.js)
+    if (traffic) {
+      // All clients use the same hourly curve. Local density comes from the
+      // road length and surrounding buildings of each 256 m cell in Traffic.
+      const base = getSettings().traffic ?? 60;
+      traffic.maxCars = Math.round(base * trafficTimeK(tod()) * (cityLife?.trafficK() ?? 1));
+    }
+    traffic.update(dt, player.pos, game.car);
+    // (in a session the parked cars keep one hour: js/roomview.js ROOM_PARK_TOD)
+    if (parkingLots) parkingLots.roomTod = net ? ROOM_PARK_TOD : null;
+    if (cityLife?.kerb) {
+      cityLife.kerb.roomTod = net ? ROOM_PARK_TOD : null;
+      cityLife.kerb.reserved = freeCar?.car;
+    }
+    parkingLots?.update(dt, player.pos, tod(), career.activeStory() === 'forecourt' ? vasekCar : freeCar?.car);
+    cityLife?.update(dt, player.pos, tod());
   }
-  traffic.blockers = updateBlockers();
-  traffic.parkedHulls = _parkedHulls;
-  traffic.people = peds?.peds;
-  cyclists?.blockInto(traffic.blockers);   // riders out in a lane are hulls the traffic waits behind
-  cityLife?.trams?.blockInto(traffic.blockers);   // …and so is a tram, on its rail or in the street (js/tramyield.js)
-  if (traffic) {
-    // All clients use the same hourly curve. Local density comes from the
-    // road length and surrounding buildings of each 256 m cell in Traffic.
-    const base = getSettings().traffic ?? 60;
-    traffic.maxCars = Math.round(base * trafficTimeK(tod()) * (cityLife?.trafficK() ?? 1));
-  }
-  traffic.update(dt, player.pos, game.car);
   roadWorks?.update(dt, traffic.now(), sky?.nightK ?? 0, player.pos.x, player.pos.z);
-  // (in a session the parked cars keep one hour: js/roomview.js ROOM_PARK_TOD)
-  if (parkingLots) parkingLots.roomTod = net ? ROOM_PARK_TOD : null;
-  if (cityLife?.kerb) {
-    cityLife.kerb.roomTod = net ? ROOM_PARK_TOD : null;
-    cityLife.kerb.reserved = freeCar?.car;
-  }
-  parkingLots?.update(dt, player.pos, tod(), career.activeStory() === 'forecourt' ? vasekCar : freeCar?.car);
-  cityLife?.update(dt, player.pos, tod());
   // ragdoll physics needs to know what can hit a pedestrian: every SHARED AI
   // car plus whatever the player is driving, refreshed per frame because the
   // player's car changes identity on every E. Ghosts are filtered out here and
@@ -5038,6 +5086,7 @@ function stepGame(dt) {
   winterStep(dt,player,world,game.mode!=='play' || fistsBusy() || fistsTaken() || phone?.isOpen || dealer?.open,
     game.car || player.inCar || game.heli || game.jet || trains?.riding || flightNow()?.aboard || journey?.aboard);
   // Wait until the garage has restored any purchased car before choosing a bay.
+  raceSession?.update(raceNow);
   if (freeCar?.pending && !vitals.down()) {
     const car = freeCar.update(dt);
     if (car) {
@@ -5496,6 +5545,11 @@ async function start() {
     }
   }
   ui.setSelf({ name: choice.name || getPlayerName(), uid: localUid() });
+  raceChoice = choice.race ?? null;
+  if (raceChoice) {
+    document.querySelector('#controls-hint .at-wheel').innerHTML =
+      '<b>WASD</b> řízení · <b>Mezerník</b> ruční brzda · <b>E</b> závod · <b>M</b> mapa · <b>C</b> kamera · <b>R</b> rádio';
+  }
   career.choose(choice);
   // what a crossing to another region carries (js/regions.js enterRegion)
   setCarryHook(() => ({ ...career.live(), name: getPlayerName() }));
@@ -5504,7 +5558,8 @@ async function start() {
   const opening = chapter && chapter !== 'done';
   const openingHour = opening ? storyHours.street / 24 : 6 / 24;
   if (!net) {
-    setSoloTime(openingHour);
+    if (raceChoice) setRaceTime(NOON);
+    else setSoloTime(openingHour);
     ui.setStatus({ online: null });
   }
   // WHO YOU ARE. A campaign that begins from its first frame opens the
@@ -5531,7 +5586,7 @@ async function start() {
   }
   if (MOBILE) clearStart = markStart(window);
   await boot();
-  if (!net) setSoloTime(openingHour);
+  if (!net && !raceChoice) setSoloTime(openingHour);
 }
 // Leaving the tab is the ordinary way a session ends here, so say goodbye
 // properly: net.dispose() drops every remote avatar (and with it every name

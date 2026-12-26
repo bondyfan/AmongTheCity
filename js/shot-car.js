@@ -237,6 +237,8 @@ export function damageCar(hit) {
 // the damage and health values, never a mesh or a driver reference.
 const history = new WeakMap();
 export const driverLost = (owner,id) => history.get(owner)?.get(id)?.driverHp === 0;
+export function forgetParts(owner) { history.delete(owner); }
+
 export function rememberParts(owner,id,car) {
   if (!car.flatTyres && !car.brokenLamps && !car.panes && !car.driver) return;
   let map = history.get(owner);

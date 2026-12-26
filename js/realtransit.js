@@ -54,7 +54,7 @@ export class RealLines {
     this.city = city;
     this.traffic = traffic;
     this.clock = null;                // test seam, like traffic.clock
-    this.load = (url) => fetch(url).then((r) => { if (!r.ok) throw new Error(url + ': HTTP ' + r.status); return readMap(r, url); });
+    this.load = (url, signal) => fetch(url, { signal }).then((r) => { if (!r.ok) throw new Error(url + ': HTTP ' + r.status); return readMap(r, url); });
     this.files = new Map();           // url -> 'loading' | 'ok' | 'failed'
     this.lines = [];
     this._byId = new Map();           // relation id -> line
@@ -280,6 +280,18 @@ export class RealLines {
   }
 
   // ---- per frame -----------------------------------------------------------------
+
+  resetRace() {
+    this._live.clear();
+    this._wt = NaN;
+    this._t = 0;
+    this._tf = Infinity; // only the files prepared before the countdown
+    for (const line of this.lines) {
+      line.gen = -1;
+      line.whole = false;
+      line.chains = null;
+    }
+  }
 
   update(dt, pos) {
     this._t -= dt; this._tf -= dt;

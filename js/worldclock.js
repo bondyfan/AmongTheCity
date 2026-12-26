@@ -185,7 +185,13 @@ export function nowMs() {
 // exception), identical on two synced clients to a few ms, and the input
 // every deterministic system should key off: traffic-light phase, scheduled
 // spawns, anything that must line up between machines without a message.
+// Single-player time trial. Keep wall time (network, account and storage)
+// separate from the reproducible simulation clock.
+let raceTime = null;
+export function setRaceTime(seconds) { raceTime = seconds; }
+
 export function worldT() {
+  if (raceTime !== null) return raceTime;
   return (nowMs() - WORLD_EPOCH_MS) / 1000;
 }
 
@@ -281,6 +287,7 @@ export function offsetMs() { return _offsetMs; }
 
 // Test hook / hard reset — forget the server and re-anchor to this machine.
 export function resetClock() {
+  raceTime = null;
   roomClock = null;
   resetDevTime();
   _monoAnchor = mono();
