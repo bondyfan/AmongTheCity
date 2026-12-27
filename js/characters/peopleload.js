@@ -1,12 +1,13 @@
 import { MOBILE } from '../mobile.js';
+import { isDevMode } from '../devaccess.js';
 // ---- peopleload.js: fetch the people bank ---------------------------------------
 //
 // public/assets/people/manifest.json lists the modelled people (one .glb each:
 // the surface as `near_body`, `near_head`, `near_hair` and a coarser `far`;
 // its texture is a file of its own, fetched only when the person stands near),
 // the animation files and which clip plays which role. This file downloads them and hands
-// each to js/characters/avatars.js. It is started while the menu is still up,
-// so the bank is usually in memory before the player has clicked anything.
+// each to js/characters/avatars.js. The first picker or game start opens the
+// bank. Subsequent requests reuse that same catalogue.
 //
 // Nothing here is required: no manifest, a failed download or a browser
 // without WebGL2 leaves peopleReady() false and the game draws its own
@@ -26,6 +27,7 @@ const PARALLEL = MOBILE ? 2 : 6;
 let _loading = null;
 let _stats = { state: 'idle', avatars: 0, total: 0, clips: 0, ms: 0, failed: [] };
 export const peopleStats = () => _stats;
+export const peopleMode = () => isDevMode() ? new URLSearchParams(globalThis.location?.search).get('people') : null;
 
 function load(loader, url) {
   return new Promise((res, rej) => loader.load(url, res, undefined, rej));
@@ -109,6 +111,12 @@ async function loadAvatar(loader, base, m, e, farTex) {
 }
 
 async function run(base) {
+  if (peopleMode() === 'dummy') {
+    const { installDummies } = await import('./dummy.js');
+    installDummies({ many: true });
+    _stats.state = 'ready';
+    return true;
+  }
   const t0 = performance.now();
   _stats = { state: 'loading', avatars: 0, total: 0, clips: 0, ms: 0, failed: [] };
   let m;
@@ -198,6 +206,7 @@ async function run(base) {
 
 /** Start loading (once). Resolves true when there are people to draw. */
 export function loadPeople(base = PEOPLE_BASE, retry = false) {
+  if (peopleReady()) return Promise.resolve(true);
   if (retry && (_stats.state === 'none' || _stats.state === 'failed')) _loading = null;
   return _loading ?? (_loading = run(base).catch((err) => {
     console.warn('[people] the bank did not load, keeping the plain figures:', err);

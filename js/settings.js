@@ -4,19 +4,16 @@ import { fullscreenControl } from './webapp.js';
 // ---- Settings: the ⚙️ panel — presets, advanced graphics, game options ----
 // Woods-style options panel rebuilt for the city, fully self-contained: every bit of DOM
 // and CSS is injected from here so index.html and style.css stay untouched (the v2 contract
-// keeps modules in their own files). main.js calls initSettings(apply) once; each change is
+// keeps modules in their own files). launch.js calls initSettings(apply) once; each change is
 // persisted to localStorage AND pushed through apply(settings, changedKey), so toggles take
 // effect live without a reload. Quality sets scene features. The resolution
 // of the render buffer is an independent choice on every profile.
 
-// The name-tag range ladder comes FROM nametags.js rather than being retyped
-// here: this panel is the only thing that moves that number, and two lists
-// that must match are one list that will not.
-import { NAME_RANGES } from './nametags.js';
+// Shared distances live outside the renderer so menu settings need no 3D code.
 // traffic, the crowd and the police: fixed outside ?devmode (js/worldsettings.js)
 import { WORLD, WORLD_ROWS, worldValues, storedWorld, forStorage } from './worldsettings.js';
 import { SETTINGS_CSS } from './settingsstyle.js';
-import { TREE_RANGES, STREET_RANGES, rangeOptions, treeRange, streetRange } from './settings-distance.js';
+import { NAME_RANGES, TREE_RANGES, STREET_RANGES, rangeOptions, treeRange, streetRange } from './settings-distance.js';
 import { AUTO_SCALE } from './gamedisplay.js';
 import { QualityControl, QUALITY_OPTIONS } from './settings-quality.js';
 import { streetQuality } from './street-quality.js';

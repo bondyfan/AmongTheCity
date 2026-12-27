@@ -1,5 +1,6 @@
 // Metres from the camera. The two budgets are local to the renderer, so a
 // co-op room can keep its own traffic settings and simulation distances.
+export const NAME_RANGES = [120, 400, 900, 2000];
 export const TREE_RANGES = [28, 54, 96, 150, 220];
 export const STREET_RANGES = [210, 270, 385, 480, 600];
 

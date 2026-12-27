@@ -49,7 +49,7 @@ async function open() {
   await click('Hrát zdarma');
   await preview();
   assert.equal(await page.locator('.atc-city, .atc-mode.free').count(),0);
-  assert.ok(await page.evaluate(()=>!__atc.player && !__atc.world && __atc.game.mode !== 'play'));
+  assert.ok(await page.evaluate(()=>!window.__atc && !document.querySelector('#game canvas')));
   const box = await page.locator('.fp-go').boundingBox();
   assert.ok(box && box.y+box.height<=page.viewportSize().height);
 }

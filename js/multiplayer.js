@@ -6,8 +6,6 @@ import { makePanel, confirmPanel, anyPanelOpen, el } from './panel.js';
 import { openFriends, bindFriendButton } from './social/friends.js';
 import { chooseCity } from './freecities.js';
 import { sanitizeName } from './nickname.js';
-import { whenPeople } from './characters/peopleload.js';
-import { showCreator } from './characters/creator.js';
 import { newPlayerLook, validLook } from './characters/appearance.js';
 import { REGIONS } from './regions.js';
 import { placeOf } from './startplace.js';
@@ -255,6 +253,7 @@ export async function chooseMultiplayer() {
         if (!name) continue;
         const { ready } = await loadRoster();
         if (!ready) continue;
+        const { showCreator } = await import('./characters/creator.js');
         const look = await showCreator({ code: character?.look || newPlayerLook(name), modal: true, commit: false,
           start: 'Uložit postavu' });
         if (look) await request('character', { name, look, version: character?.version });
@@ -269,17 +268,22 @@ export async function chooseMultiplayer() {
   }
 }
 
+async function whenPeople(...args) {
+  const bank = await import('./characters/peopleload.js');
+  return bank.whenPeople(...args);
+}
+
 async function loadRoster() {
   let cancel;
   const closed = new Promise(resolve => { cancel = resolve; });
   const p = makePanel({ title: 'Načítám postavy', onClose() { p.root.remove(); cancel(false); } });
   p.root.classList.add('atc-cities');
   p.open();
-  const ready = await Promise.race([closed, whenPeople(180000, (n, total) => { p.body.textContent = n + ' / ' + total; })]);
-  const dismissed = !p.isOpen;
-  p.close();
-  if (!ready && !dismissed) throw Error('Nepodařilo se načíst modely postav. Obnov stránku.');
-  return { ready };
+  try {
+    const ready = await Promise.race([closed, whenPeople(180000, (n, total) => { p.body.textContent = n + ' / ' + total; })]);
+    if (!ready && p.isOpen) throw Error('Nepodařilo se načíst modely postav. Obnov stránku.');
+    return { ready };
+  } finally { p.close(); }
 }
 
 export async function updateHaircut(name, version, look) {
@@ -287,9 +291,10 @@ export async function updateHaircut(name, version, look) {
   return result.character;
 }
 
-export async function admission(choice) {
+export async function admission(choice, report) {
   if (!account() || !Object.hasOwn(worlds, choice.world)) throw Error('Přihlas se znovu.');
-  if (!await whenPeople(180000)) throw Error('Modely postav se nepodařilo načíst.');
+  if (!await whenPeople(180000, report)) throw Error('Modely postav se nepodařilo načíst.');
+  report?.(1, 1);
   const result = await request('join', { world: choice.world, version: choice.version });
   if (choice.resume && !canResume(result.position))
     throw Error('Poslední místo není dostupné. Zkus začít v Pardubicích.');

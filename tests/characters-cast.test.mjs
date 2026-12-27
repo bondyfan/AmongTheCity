@@ -139,13 +139,13 @@ test('the player and every peer are cast by uid; a pedestrian by its shared seed
   assert.match(attach, /s\.flow \? compactWalker\(look\) : null\) \?\? makeCitizen\(look\)/);
 });
 
-test('only a new campaign forgets its look, free play selects before boot', () => {
+test('the two-mode menu preserves saved looks and free play selects before boot', () => {
   const main = src('main.js'), menu = src('menu.js');
   assert.match(main, /if \(opening && !validLook\(loadMyLook\(\)\)\) \{\s*music\.pause\(\);\s*await showCreator\(\);\s*playLoadingMusic\(\);\s*\}/);
   assert.match(main, /wearLook\(myLook\(\)\);/);
-  assert.match(menu, /store\.clear\(\);\s*saveMyLook\('', soloKey\(LOOK_KEY\)\);/);
-  assert.match(menu, /await chooseFreeCharacter\(\)/);
-  assert.doesNotMatch(menu, /freeStore\.clear\(|saveMyLook\('', soloKey\(FREE_LOOK_KEY\)\)/);
+  assert.match(menu, /const choice = await chooseFreeCharacter\(\);[\s\S]*?pick\('single',\s*choice\)/);
+  assert.doesNotMatch(menu, /(?:freeStore|store)\.clear\(|saveMyLook\(/);
+  assert.match(src('launch.js'), /await showMenu\(playLoadingMusic\);[\s\S]*?await import\('\.\/main\.js'\)/);
 });
 
 test('a fresh player starts male without restricting strangers or changing saved women',()=>{

@@ -6,8 +6,7 @@ import { kc } from './prices.js';
 import { regionId } from './regions.js';
 import { freeChoice, freeProfiles } from './free-profiles.js';
 import { preparePardubice } from './free-preload.js';
-import { loadPeople, peopleStats, PEOPLE_BASE } from './characters/peopleload.js';
-import { peopleReady } from './characters/avatars.js';
+import { loading } from './loading/screen.js';
 import { creatorOptions, cuts, describeLook, encodeLook, newPlayerLook, styleName, validLook } from './characters/appearance.js';
 
 const button = (label, click, cls = '') => {
@@ -94,6 +93,7 @@ export function chooseFreeCharacter() {
     const stopWarm = preparePardubice();
     const abort = new AbortController();
     const panel = makePanel({ title:'Tvoje postava', onClose() {
+      finishLoading();
       abort.abort();
       stopWarm(!!result && !result.redirect);
       clearInterval(timer);
@@ -122,7 +122,13 @@ export function chooseFreeCharacter() {
     panel.body.append(status);
     panel.open();
     panel.card.querySelector('button').focus();
+    function finishLoading() {
+      if (!panel.root.classList.contains('fp-loading')) return;
+      panel.root.classList.remove('fp-loading');
+      loading.hide();
+    }
     function error(message, retry) {
+      finishLoading();
       clearInterval(timer);
       clearTimeout(timeout);
       status.textContent = message;
@@ -132,17 +138,23 @@ export function chooseFreeCharacter() {
     async function load() {
       status.textContent = 'Načítám postavy…';
       panel.body.replaceChildren(status);
-      timer = setInterval(() => {
-        const {avatars,total} = peopleStats();
-        if (total) status.textContent = 'Načítám postavy · '+avatars+' / '+total;
-      },300);
+      panel.root.classList.add('fp-loading');
+      loading.begin('Načítám postavy');
       try {
-        const ready = peopleReady() || await Promise.race([loadPeople(PEOPLE_BASE,true),
+        const { loadPeople, peopleStats, PEOPLE_BASE } = await import('./characters/peopleload.js');
+        if (!panel.isOpen) return;
+        timer = setInterval(() => {
+          const { avatars, total } = peopleStats();
+          if (total) loading.step('people', avatars, total);
+        }, 120);
+        const ready = await Promise.race([loadPeople(PEOPLE_BASE,true),
           new Promise(done => { timeout = setTimeout(() => done(false),180000); })]);
         if (!panel.isOpen) return;
         clearInterval(timer);
         clearTimeout(timeout);
         if (!ready || !creatorOptions().all.length) return error('Postavy se nepodařilo načíst.',true);
+        loading.catalogueLoaded();
+        finishLoading();
         show();
       } catch (e) {
         if (panel.isOpen) error('Výběr postavy se nepodařilo otevřít. Vrať se do menu a zkus to znovu.');

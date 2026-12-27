@@ -1,5 +1,7 @@
 import { updateOldTown } from './old-town.js';
-import { initWebApp } from './webapp.js';
+import { loading } from './loading/screen.js';
+import { settledSurvey } from './loading/progress.js';
+import { roadProgress } from './road-demand.js';
 import { MOBILE, markStart } from './mobile.js';
 import { installTouch, touchHint } from './touch.js';
 import { enterHouse, visiting, visitFrame, visitMessage } from './varin/visit.js';
@@ -21,11 +23,11 @@ import { updatePrecipitation } from './precipitation.js';
 
 import * as THREE from 'three';
 import { SPAWN, CITY_DATA_URL, CAR_COLORS, CAR, START_PLACES, FLEET_STRIDE, HOSPITALS } from './config.js';
-import { arriveText, nearestHospital, tilesReady } from './startplace.js';
+import { nearestHospital, tilesReady } from './startplace.js';
 import { hospitalReturn, underHospitalCanopy } from './hospital-pardubice/exit.js';
 import './hospital-pardubice/return.css';
 import { region, regionHref, regionKey, unproject, mapUrl, setCarryHook, regionId, REGIONS, enterRegion, arrival, registerSpawns } from './regions.js'; // which world this page is
-import { manifestUrl, legacyFallback, needsLegacyAt, arrivalChoice, regionStartPoint, arriveLine } from './regionboot.js';
+import { manifestUrl, legacyFallback, needsLegacyAt, arrivalChoice, regionStartPoint } from './regionboot.js';
 import { updateWater } from './water/surface.js';
 import { WaterPlay } from './boating/play.js';
 import { Sea } from './mahe/sea.js';                                      // an island's ocean (js/regions.js `sea`)
@@ -93,7 +95,7 @@ import { makeDriverView, positionDriverEye, chaseRig } from './driving-view.js';
 import { seatLook } from './seat-look.js';
 import { FirstPerson, FootView, indoorSpace, underEntrance } from './first-person/view.js';
 import { Travel } from './first-person/travel.js';
-import { initSettings, getSettings, quality, shareWorld, climateSettings, setRoomSeason } from './settings.js';
+import { getSettings, quality, shareWorld, climateSettings, setRoomSeason } from './settings.js';
 import { GraphicsApi } from './graphics-api.js';
 import { GameDisplay } from './gamedisplay.js';
 import { initOrtho } from './ortho.js';
@@ -180,7 +182,7 @@ import { RACE_WEATHER, resetRaceInventory } from './race/arrival.js';
 import { NOON, prepareBuses, prepareRaceMap, raceTraffic } from './race/traffic.js';
 import { setRaceTime, setRoomClock, overrideSky, overrideTod, resetDevTime } from './worldclock.js';
 import { initSeated, updateSeated } from './characters/seated.js';
-import { loadPeople, whenPeople } from './characters/peopleload.js';   // modelled people, fetched while the menu is up
+import { loadPeople, whenPeople, peopleMode } from './characters/peopleload.js';
 import { showCreator, myLook } from './characters/creator.js';
 import { loadMyLook, setLookFor, validLook, decodeLook } from './characters/appearance.js';
 import { connectCity, queueEvent, getPlayerName, setPlayerLook, CityNetWS } from './netcity.js';
@@ -203,8 +205,8 @@ import { parkSpots } from './parkspot.js';
 import { parkingLevel, settleParking } from './parking-level.js';
 import { FreeCar } from './freecar.js';
 import { createWelcome, prepareWelcome } from './welcome/flow.js';
-import { welcomeKey, hasWelcomeRace, returnToWelcome, startVisit, resumeVisit } from './welcome/return.js';
-import { account as gameAccount, restoreAccount, onAccountChange, accountNotice } from './account.js';
+import { welcomeKey, hasWelcomeRace, returnToWelcome, startVisit } from './welcome/return.js';
+import { account as gameAccount, onAccountChange, accountNotice } from './account.js';
 import { soloKey } from './account-saves.js';
 import { FREE_SAVE_KEY } from './savegame.js';
 import { admission, updateHaircut } from './multiplayer.js';
@@ -3946,13 +3948,6 @@ renderer.domElement.addEventListener('click', () => {
     input.takeLeftPressed();
   }
 });
-window.addEventListener('pointerdown', initAudio, {capture: true, once: true});
-window.addEventListener('keydown', initAudio, {capture: true, once: true});
-// iOS can require a completed tap to resume audio after an interruption.
-if (MOBILE) window.addEventListener('touchend', () => {
-  if (!audioGraph()) initAudio();
-}, {capture: true, passive: true});
-
 // ---------- settings → engine application ----------
 let orthoMgr = null;
 let nextClimate = 0;
@@ -4064,7 +4059,7 @@ function applyGraphics(s, key) {
 }
 
 // ---------- boot ----------
-async function boot() {
+async function boot(graphicsReady) {
   refreshClimate();
   // Region manifest first (tiled world); the single-city file is the
   // fallback — ALSO when the manifest exists but its download hasn't reached
@@ -4076,12 +4071,13 @@ async function boot() {
   // (another region, js/regions.js: its own manifest, the hand-over's pose
   // after a flight, and no Pardubice to fall back to)
   let sp = regionStartPoint(career.startPoint);
-  const label0 = $id('enter-label');
-  if (label0) label0.textContent = arriveLine(sp, arriveText);
+  loading.destination(sp);
+  loading.phase('Načítám mapu');
   if (!region().czech) document.title = 'Among The City: ' + region().name;
   if ((regionId() === 'be-liege' || regionId() === 'us-cape') && $id('location-name')) $id('location-name').textContent = sp.devPlace ?? region().name;
   let city = await loadCity(manifestUrl()).catch(() => null);
   if (city) {
+    loading.step('manifest');
     await city.ensureTiles(sp.x, sp.z);
     if (raceChoice) raceChoice.mapReady = await prepareRaceMap(city);
     const cell = city.chunkIndex.get(chunkKey(sp.x, sp.z));
@@ -4098,9 +4094,12 @@ async function boot() {
     if (sp.place !== START_PLACES[0]) {
       console.warn('Region data unavailable, starting in Pardubice instead of', sp.place.name);
       sp = { ...START_PLACES[0], place: START_PLACES[0], saved: false };
-      if (label0) label0.textContent = arriveText(sp.place);
+      loading.destination(sp);
     }
   }
+  loading.step('manifest');
+  loading.step('tiles');
+  loading.phase('Připravuji město');
   // (?devmode&stores=off: every chain store is the generic building it was, for a before and after)
   if (isDevMode() && /[?&]stores=off(&|$)/.test(location.search)) STORES.on = false;
   // (?devmode&signs=plain: the chains' names in type instead of their drawn marks, to compare)
@@ -4492,9 +4491,7 @@ async function boot() {
   input.mouseLook = true; // locked pointer steers it too (settings can disable)
   // (ČÚZK photographs Czechia only: another region's ground is drawn from its classes)
   orthoMgr = region().ortho ? initOrtho(world.terrain) : null;   // the photo lies ON the ground now
-  // initSettings moved to start(): the gear must exist while the MENU is up,
-  // before boot ever runs — boot only re-applies the loaded values to the
-  // freshly built world.
+  // The menu already loaded the preferences. Apply them to the new world.
   applySettings(getSettings());
 
   // warm up: build the spawn's neighbourhood before revealing the city.
@@ -4505,8 +4502,9 @@ async function boot() {
   // cells still streaming, so the first minute of play was the loading
   // stutter. The failsafe cap stays (rim spawns can never conform), but at a
   // ceiling that means minutes, not the gate.
-  let warmFrames = 0;
-  const label = $id('enter-label');
+  let warmFrames = 0, checkingRoads = false;
+  loading.step('scene');
+  loading.phase('Načítám terén');
   // ...and the warm-up waits for them (4 s at most). Started at once, it took
   // the thread in long slices and every height map's arrival queued behind
   // one: measured 13 Nov 2026, sixteen 116 KB maps whose headers were in at
@@ -4515,27 +4513,45 @@ async function boot() {
   const rasters = [world.terrain, world.canopy, world.ground];
   await new Promise((resolve) => {
     const t0 = performance.now();
-    const wait = () => (rasters.every((r) => !r._pending?.size) || performance.now() - t0 > 4000
-      ? resolve() : setTimeout(wait, 16));
+    const pending = () => rasters.reduce((n, r) => n + (r._pending?.size ?? 0), 0);
+    const total = pending();
+    const wait = () => {
+      const remaining = pending();
+      if (total) loading.step('terrain', total - remaining, total);
+      if (!remaining || performance.now() - t0 > 4000) resolve();
+      else setTimeout(wait, 16);
+    };
     wait();
   });
+  loading.phase('Načítám okolí');
   await new Promise((resolve, reject) => {
     const warm = () => {
       try {
         for (let i = 0; i < (MOBILE ? 2 : 6); i++) world.update(1 / 60, player.pos);
-        if (label && (warmFrames & 7) === 0) {
-          const { built, total } = world.bootProgress(player.pos);
-          label.textContent = `${arriveLine(sp, arriveText)} ${Math.min(99, Math.round(built / total * 100))} %`;
+        const { built, total } = world.bootProgress(player.pos);
+        loading.step('chunks', built, total);
+        if (!rasters.some(r => r._pending?.size)) loading.step('terrain');
+        if (built === total || checkingRoads) {
+          if (!checkingRoads) loading.phase('Propojuji silnice');
+          checkingRoads = true;
+          const roads = roadProgress(world);
+          if (roads) loading.step('roads', roads.ready, roads.total);
         }
-        // A smaller streamed area can leave the far end of a road outside
-        // the survey. Accept its applied grade only after all grids settle.
-        if (world.readyFull(player.pos, MOBILE || regionId() === 'be-liege') || ++warmFrames > 1500) resolve();
+        // Keep the full street and terrain checks. In Czechia even the
+        // desktop survey can end mid-road, beyond the visible neighbourhood.
+        const bounded = MOBILE || regionId() === 'be-liege' ||
+          (region().czech && built === total && settledSurvey(world.terrain));
+        if (world.readyFull(player.pos, bounded)) {
+          loading.step('roads');
+          resolve();
+        } else if (++warmFrames > 1500) resolve();
         else setTimeout(warm, 0); // setTimeout, not rAF — hidden tabs still boot
       } catch (err) { reject(err); }
     };
     warm();
   });
 
+  loading.phase('Dokončuji scénu');
   // ---- fists, and the people who mind ----
   fightFx = new FightFx(scene);
   playerHit = createPlayerHitFeedback({ scene,
@@ -4810,6 +4826,8 @@ async function boot() {
   career.attach(careerHost());
   if (welcomeModules) welcome = mountWelcome();
   const raceReady = raceChoice && (await raceBuses) && raceChoice.mapReady && !legacy;
+  await graphicsReady;
+  loading.step('ready');
   game.mode = 'play';
   if (raceChoice?.live) {
     // The device is selected at boot, but only the first submitted world
@@ -4833,20 +4851,11 @@ async function boot() {
       || document.body.classList.contains('story-cinema') || raceArrival || storyOver || arrest,
   });
   $id('hud').classList.remove('hidden');
-  const ov = $id('enter-overlay');
-  ov.classList.add('fade');
-  const music = $id('loading-music');
-  const level = music.volume;
-  const fadeStart = performance.now();
-  function fadeMusic(now) {
-    if (music.paused) return;
-    const remaining = Math.max(0, 1 - Math.max(0, now - fadeStart) / 500);
-    music.volume = level * remaining;
-    if (remaining > 0) requestAnimationFrame(fadeMusic);
-  }
-  requestAnimationFrame(fadeMusic);
-  setTimeout(() => { music.pause(); ov.remove(); }, 700);
+  // The cover stays in place until the first city frame is actually drawn.
+  revealWorld = true;
 }
+
+let revealWorld = false;
 
 // ---------- main loop ----------
 // rAF normally; a hidden tab suspends rAF entirely AND clamps timers to 1 Hz,
@@ -4963,10 +4972,8 @@ function tick(src) {
     // Timer ticks simulate the city but skip the film's camera pass.
     // Keep the last film frame on screen during a stall.
     if (hospitalExit?.waiting || ((fromInterval || document.hidden) && (raceArrival || welcome?.filming || hospitalExit))) return;
-    // A region transfer is covered by the loading screen. Do not send the
-    // partially streamed city to the GPU while its road profiles settle.
-    if (MOBILE && (game.mode === 'boot' || document.hidden || graphicsLost)) return;
-    if (game.mode === 'boot' && (regionId() === 'be-liege' || arrival()?.carry?.devPlace)) return;
+    // No world frame is needed behind the opaque loading screen.
+    if (game.mode === 'boot' || (MOBILE && (document.hidden || graphicsLost))) return;
     // render ONCE per fire, after every sub-step — rendering inside the
     // sub-step loop turned a throttled hidden tab into 20 draws per second of
     // covered time and froze the main thread solid
@@ -5069,6 +5076,10 @@ function tick(src) {
         grade: sky ? gradeFor(sky.warm ?? 0, sky.nightK ?? 0) : null });
     } else if (!drawn) {
       renderer.render(scene, camera);
+    }
+    if (revealWorld && game.mode === 'play') {
+      revealWorld = false;
+      loading.complete();
     }
     if (sampling && drawn) quality.frame(src);
     if (shopping()) drawShop(!!drawn);
@@ -6027,40 +6038,30 @@ window.addEventListener('atc:look', async () => {
   player.reskin();
 });
 
-async function start() {
+async function start(choice, playLoadingMusic, connectSettings) {
   const proposeDay = installDayVote(CityNetWS, season => {
     setRoomSeason(season);
     if (net && world) refreshClimate();
   }, message => ui?.toast(message, 'info'));
-  initSettings(applySettings, proposeDay, graphics);
-  initWebApp();
+  const graphicsReady = Promise.resolve(connectSettings(applySettings, proposeDay, graphics))
+    .then(() => loading.step('graphics'));
   onDevModeChange(enabled => { if (enabled) initDev(); });
   if (isDevMode()) initDev();
-  const restoring = restoreAccount();
   onAccountChange(() => { if (accountNotice() && game.mode === 'play') ui?.toast(accountNotice(), 'error'); });
-  // Begin from the local clock while the menu is open. Multiplayer replaces
+  // Begin from the local clock. Multiplayer replaces
   // this with the server epoch; single player is phased to 06:00 below.
   setEpoch(null);
   // The HUD comes up BEFORE the socket, because the thing it most needs to be
   // able to say is that the socket did not come up.
   ui = makeNetUI();
-  // the people bank starts downloading now, behind the menu (js/characters/)
+  // Character selection may already have populated the bank.
   // (?devmode&people=dummy puts the crash-test figures of js/characters/dummy.js
   // in its place: the whole path, creator to crowd, without one downloaded file)
   // …and ?devmode&people=off leaves the bank out, for a before and after on one machine in one hour
-  const devPeople = isDevMode() ? /[?&]people=(dummy|off)(&|$)/.exec(location.search)?.[1] : null;
-  if (devPeople === 'dummy') (await import('./characters/dummy.js')).installDummies({ many: true });
-  else if (devPeople !== 'off' && !MOBILE) loadPeople();
+  const devPeople = peopleMode();
+  if (devPeople !== 'off' && !MOBILE) loadPeople();
+  const tell = (done, total) => loading.step('people', done, total);
   const music = $id('loading-music');
-  const playLoadingMusic = () => {
-    music.volume = getSettings().volume ?? 0.8;
-    music.play().catch(() => {}); // Audio availability never blocks entering the city.
-  };
-  // (a flight from another region lands in play: the menu was answered there)
-  let choice = arrivalChoice();
-  if (choice || history.state?.welcomeRace) await restoring;
-  if (!choice && history.state?.welcomeRace) choice=resumeVisit();
-  if (!choice) choice = await showMenu(playLoadingMusic);
   if ((choice.welcome && choice.welcomeOwner !== welcomeKey()) ||
       (choice.freeOpening && choice.freeOwner !== soloKey(FREE_SAVE_KEY))) {
     // Drop a handover if the profile changed in transit.
@@ -6070,7 +6071,7 @@ async function start() {
   let onlineLook = '';
   while (choice.mode === 'server') {
     try {
-      const account = await admission(choice);
+      const account = await admission(choice, tell);
       if (choice.uid && choice.uid !== account.uid) throw Error('Účet se změnil.');
       if (choice.resume) {
         const pos = account.position;
@@ -6123,6 +6124,10 @@ async function start() {
         return;
       }
       choice = await showMenu(playLoadingMusic);
+      loading.enter(choice);
+      loading.step('code');
+      await graphicsReady;
+      loading.step('graphics');
     }
   }
   ui.setSelf({ name: choice.name || getPlayerName(), uid: localUid() });
@@ -6152,12 +6157,10 @@ async function start() {
   // Everything else wears what was chosen before, or the default for this
   // uid. Without a people bank (no files, a failed download) none of this
   // runs and the game draws its own figures.
-  // The first visit downloads the bank (24 MB); on a slow line that is a minute
-  // or two, and the wait says how far it is. After that it comes from the cache.
-  const label = document.getElementById('enter-label'), was = label?.textContent;
-  const tell = (done, total) => { if (label) label.textContent = `Načítám postavy… ${done} z ${total}`; };
+  // The free-play picker usually already loaded the bank.
+  loading.phase('Načítám postavy');
   const people = devPeople !== 'off' && await whenPeople(180000, tell);
-  if (label && was != null) label.textContent = was;
+  loading.step('people');
   if (people) {
     // the people seen through car glass are pictures of these same bodies (js/characters/seated.js)
     initSeated(renderer);
@@ -6170,7 +6173,7 @@ async function start() {
     if (onlineLook) wearLook(onlineLook); else wearLook(myLook());
   }
   if (MOBILE) clearStart = markStart(window);
-  await boot();
+  await boot(graphicsReady);
   if (!net && !raceChoice) setSoloTime(openingHour);
 }
 // Leaving the tab is the ordinary way a session ends here, so say goodbye
@@ -6220,16 +6223,15 @@ function leaveCity() {
   if (_heliClaims.size) { _heliClaims.clear(); try { applyHeliVisibility(); } catch {} }
 }
 
-start().catch(err => {
-  world?.incidents?.dispose();
-  if (raceChoice?.live) return cancelArrival(err);
-  clearStart?.();
-  $id('loading-music')?.pause();
-  journey?.dispose(); journey = null;
-  $id('enter-overlay').style.visibility = '';
-  $id('enter-label').textContent = 'Chyba při načítání města: ' + err.message;
-  console.error(err);
-});
+export function startGame(choice, playLoadingMusic, connectSettings) {
+  return start(choice, playLoadingMusic, connectSettings).catch(err => {
+    world?.incidents?.dispose();
+    if (raceChoice?.live) return cancelArrival(err);
+    clearStart?.();
+    journey?.dispose(); journey = null;
+    throw err;
+  });
+}
 tick();
 
 // dev/debug handle — lets an automated harness (or the console) inspect and

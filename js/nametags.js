@@ -46,7 +46,7 @@ const DEF = {
 
 // The visible range the settings panel offers, in metres. Exported so
 // settings.js and this module can never disagree about what "Daleko" means.
-export const NAME_RANGES = [120, 400, 900, 2000];
+export { NAME_RANGES } from './settings-distance.js';
 
 // Never trust a name that came off the wire — netcity sanitizes on receive,
 // but this module is the one that rasterises it, so it re-checks rather than

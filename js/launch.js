@@ -1,0 +1,70 @@
+// The menu can run without a world, a 3D renderer, or a character catalogue.
+import { initAudio, audioGraph, setVolume } from './audio.js';
+import { MOBILE } from './mobile.js';
+import { showMenu } from './menu.js';
+import { stopPreview } from './menu-film.js';
+import { initWebApp } from './webapp.js';
+import { initSettings, getSettings } from './settings.js';
+import { restoreAccount } from './account.js';
+import { arrivalChoice } from './regionboot.js';
+import { resumeVisit } from './welcome/return.js';
+import { fillCampaigns } from './campaignmenu.js';
+import { loading } from './loading/screen.js';
+
+// The first gesture usually happens before the world module exists.
+window.addEventListener('pointerdown', initAudio, {capture: true, once: true});
+window.addEventListener('keydown', initAudio, {capture: true, once: true});
+// iOS can require a completed tap to resume audio after an interruption.
+if (MOBILE) window.addEventListener('touchend', () => {
+  if (!audioGraph()) initAudio();
+}, {capture: true, passive: true});
+
+// Settings are live in the menu. Connect their world effects once, on entry.
+function menuSettings() {
+  let runtime;
+  const graphics = {
+    supported: !!navigator.gpu,
+    select: api => runtime?.graphics.select(api),
+  };
+  initSettings((settings, key) => {
+    if (runtime) runtime.apply(settings, key);
+    else if (key === 'volume') setVolume(settings.volume);
+  }, (...args) => runtime?.proposeDay(...args), graphics);
+  setVolume(getSettings().volume);
+  const campaigns = event => fillCampaigns(event.detail.box, { inGame:false }, {});
+  window.addEventListener('atc:campaigns', campaigns);
+  return (apply, proposeDay, renderer) => {
+    window.removeEventListener('atc:campaigns', campaigns);
+    runtime = { apply, proposeDay, graphics:renderer };
+    renderer.onStatus = graphics.onStatus;
+    return renderer.select(getSettings().graphicsApi);
+  };
+}
+
+function playLoadingMusic() {
+  const music = document.getElementById('loading-music');
+  music.volume = getSettings().volume ?? 0.8;
+  music.play().catch(() => {});
+}
+
+async function launch() {
+  const restoring = restoreAccount();
+  initWebApp();
+  const connectSettings = menuSettings();
+  let choice = arrivalChoice();
+  if (choice || history.state?.welcomeRace) await restoring;
+  if (!choice && history.state?.welcomeRace) choice = resumeVisit();
+  if (!choice) choice = await showMenu(playLoadingMusic);
+
+  loading.enter(choice);
+  const { startGame } = await import('./main.js');
+  loading.step('code');
+  await startGame(choice, playLoadingMusic, connectSettings);
+}
+
+launch().catch(error => {
+  stopPreview();
+  document.getElementById('loading-music')?.pause();
+  loading.fail(error);
+  console.error(error);
+});

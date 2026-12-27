@@ -1,0 +1,18 @@
+// Start the silent film while the interactive menu and account code arrive.
+// Direct transfers and race returns already have a destination.
+import { arrival, region } from './regions.js';
+import { previewMenuFilm, stopPreview } from './menu-film.js';
+
+const menu = import('./launch.js');
+if (region().czech && !arrival()?.carry?.live?.choice && !history.state?.welcomeRace && !location.hash) {
+  previewMenuFilm(document.querySelector('.load-scene'));
+}
+menu.catch(error => {
+  stopPreview();
+  const panel = document.querySelector('.load-panel');
+  const message = document.createElement('p');
+  message.setAttribute('role', 'alert');
+  message.textContent = 'Menu se nepodařilo načíst. Obnov stránku a zkus to znovu.';
+  panel.append(message);
+  console.error(error);
+});

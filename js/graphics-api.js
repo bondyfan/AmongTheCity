@@ -37,7 +37,7 @@ export class GraphicsApi {
       this.onStatus(reason + ' Pokračuje WebGL.', true);
       this.toast('WebGPU není dostupné. Pokračuje WebGL.');
     };
-    this.load(fail).then(backend => {
+    return this.load(fail).then(backend => {
       if (generation !== this.generation) return backend.dispose();
       this.backend = backend;
       this.fail = fail;

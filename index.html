@@ -5,6 +5,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>Among The City</title>
+  <link rel="preload" as="image" href="/assets/menu/trida-miru.jpg" fetchpriority="high">
   <script src="/viewport.js"></script>
   <meta name="theme-color" content="#0a0c1a">
   <meta name="mobile-web-app-capable" content="yes">
@@ -40,28 +41,21 @@
   <!-- boot cover: hides the world while the city streams in around the spawn -->
   <div id="enter-overlay">
     <audio id="loading-music" src="/assets/loading/prvni-svetlo.mp3" preload="none" loop></audio>
-    <div class="loading-art" aria-hidden="true">
-      <div class="loading-scene loading-platform">
-        <img class="loading-backdrop" src="/assets/loading/kolin.webp" alt="" decoding="async">
-        <img class="loading-subject" src="/assets/loading/traveller.webp" alt="" decoding="async">
-      </div>
-      <div class="loading-scene loading-tramstop">
-        <img class="loading-backdrop" src="/assets/loading/mala-strana.webp" alt="" decoding="async" fetchpriority="low">
-        <img class="loading-subject" src="/assets/loading/tram.webp" alt="" decoding="async" fetchpriority="low">
-      </div>
-      <div class="loading-scene loading-forecourt">
-        <img class="loading-backdrop" src="/assets/loading/pardubice.webp" alt="" decoding="async" fetchpriority="low">
-        <img class="loading-subject" src="/assets/loading/estate.webp" alt="" decoding="async" fetchpriority="low">
-      </div>
-      <div class="loading-scene loading-riverside">
-        <img class="loading-backdrop" src="/assets/loading/naplavka.webp" alt="" decoding="async" fetchpriority="low">
-        <img class="loading-subject" src="/assets/loading/courier.webp" alt="" decoding="async" fetchpriority="low">
+    <div class="load-scene" aria-hidden="true"></div>
+    <div class="load-panel">
+      <div class="load-title" aria-label="Among The City">AMONG<span>THE CITY</span></div>
+      <div class="load-body" hidden>
+        <div class="load-chart" role="progressbar" aria-label="Načítání hry" aria-valuemin="0" aria-valuemax="100">
+          <div class="load-anchor" hidden><b></b><i class="load-spot"></i></div>
+        </div>
+        <div class="load-status">
+          <span class="load-stripes" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span id="enter-label" role="status">Načítám hru</span>
+          <strong id="load-percent" aria-hidden="true"></strong>
+        </div>
       </div>
     </div>
-    <div class="loading-footer">
-      <div class="loading-wordmark">Among The City</div>
-      <div class="loading-status" lang="cs" role="status"><span id="enter-label">Načítání hry…</span></div>
-    </div>
+    <div class="load-place" hidden>Pardubice<small>Třída Míru</small></div>
   </div>
 
   <!-- HUD -->
@@ -185,6 +179,6 @@
        the map is open is still there when it closes. -->
   <div id="toasts" aria-live="polite"></div>
 
-  <script type="module" src="js/main.js"></script>
+  <script type="module" src="js/preview.js"></script>
 </body>
 </html>

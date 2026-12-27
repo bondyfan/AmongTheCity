@@ -40,3 +40,17 @@ export function roadReady(world, key) {
   // A null slot can be either an empty result or an unfinished worker.
   return world._farRibbons?.has(key) && !world._ribbonFlights?.has(key) && !world._dirtyRibbons?.has(key);
 }
+
+// Report the same distant owners and full-detail cells that readyFull awaits.
+// The plan can be absent while the terrain is being baked again.
+export function roadProgress(world) {
+  const plan = world._roadPlan;
+  if (!plan) return null;
+  let ready = 0;
+  for (const key of plan.needed.keys()) if (roadReady(world, key)) ready++;
+  for (let dx = -plan.r; dx <= plan.r; dx++) for (let dz = -plan.r; dz <= plan.r; dz++) {
+    const key = (plan.x + dx) + ',' + (plan.z + dz);
+    if (world._detail.get(key) === 'full' && !world._stale.has(key)) ready++;
+  }
+  return { ready, total: plan.needed.size + (2 * plan.r + 1) ** 2 };
+}
