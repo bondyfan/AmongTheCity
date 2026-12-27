@@ -46,7 +46,7 @@ async function preview() {
   await page.waitForTimeout(500);
 }
 async function open() {
-  await click('Hrát zadarmo');
+  await click('Hrát zdarma');
   await preview();
   assert.equal(await page.locator('.atc-city, .atc-mode.free').count(),0);
   assert.ok(await page.evaluate(()=>!__atc.player && !__atc.world && __atc.game.mode !== 'play'));
@@ -100,8 +100,12 @@ try {
   },{scenario,old,welcome});
   await page.goto(base,{waitUntil:'domcontentloaded',timeout:85000});
   await page.locator('.atc-welcome:enabled').waitFor({timeout:90000});
+  assert.deepEqual(await page.locator('.atc-menu-card button').evaluateAll(nodes =>
+    nodes.map(b => b.getAttribute('aria-label'))), ['Hrát zdarma', 'Multiplayer']);
+  assert.equal(await page.locator('#atc-menu .db-entry, #atc-menu .atc-menu-new, #atc-menu .atc-mode').count(),0);
+  assert.equal(await page.locator('.atc-app-actions .atc-account').count(),1);
   assert.equal(await button('Volná hra').count(),0);
-  assert.equal(await button('Hrát zadarmo').count(),1);
+  assert.equal(await button('Hrát zdarma').count(),1);
   const before = await saves();
   if (scenario==='profile') {
     await page.evaluate(async()=>{
@@ -115,7 +119,7 @@ try {
     log('server destination dialog only, no connection',choice);
   }
   if (scenario==='failure') {
-    await click('Hrát zadarmo');
+    await click('Hrát zdarma');
     await button('Zkusit znovu').waitFor();
     failPeople=false;
     await click('Zkusit znovu');
@@ -203,6 +207,7 @@ try {
     await page.waitForFunction(()=>window.__atc?.graphicsApi==='webgpu' && document.querySelector('#atc-webgpu') &&
       __atc.game.mode==='play' && !document.getElementById('enter-overlay'),null,{timeout:180000});
     await active('#atc-webgpu');
+    assert.equal(await page.locator('.atc-premium,.atc-premium-entry,.atc-premium-css').count(),0);
     const state=await page.evaluate(async()=>{
       const {career,player,wallet}=__atc;
       const {lookCodeFor}=await import('/js/characters/appearance.js');

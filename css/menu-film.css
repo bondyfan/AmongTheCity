@@ -4,9 +4,7 @@
   --orange:#ff924a;
   --gutter:clamp(34px,6.65vw,168px);
   --column:clamp(322px,min(28vw,50dvh),490px);
-  --step:clamp(43px,6.65dvh,82px);
   --fine:clamp(12px,1vw,17px);
-  --mode:clamp(18px,1.58vw,30px);
   overflow:hidden auto;
   touch-action:pan-y;
   background:var(--ink);
@@ -45,47 +43,37 @@
   width:var(--column); border:0; border-radius:0; padding:0; margin:0; box-shadow:none;
   background:none; backdrop-filter:none; -webkit-backdrop-filter:none; animation:none;
 }
-#atc-menu.pardubice .atc-welcome {
-  display:flex; align-items:center; justify-content:space-between; color:#141718;
-  background:var(--orange); border-radius:4px; padding:0 5% 0 6%; margin:0; border:0;
-  min-height:clamp(56px,8.5dvh,100px); font-size:clamp(23px,2vw,38px);
+#atc-menu .atc-menu-card > button {
+  display:flex; align-items:center; justify-content:space-between; text-align:left; gap:10px;
+}
+#atc-menu .atc-menu-card svg { width:1.2em; height:1.2em; flex:none; }
+#atc-menu .atc-menu-card small { text-align:left; margin:4px 0 0; line-height:1.3; letter-spacing:0; }
+#atc-menu.pardubice .atc-menu-card { display:grid; gap:clamp(10px,1.6dvh,20px); }
+#atc-menu.pardubice .atc-menu-btn {
+  box-sizing:border-box; margin:0; padding:12px 5% 12px 6%; border-radius:7px;
+  min-height:clamp(76px,10.5dvh,118px); font-size:clamp(23px,2vw,38px);
   font-weight:800; letter-spacing:-.035em; line-height:1.15;
 }
-#atc-menu.pardubice .atc-welcome svg { width:1.25em; height:1.25em; flex:none; }
+#atc-menu.pardubice .atc-menu-btn small { font-size:var(--fine); font-weight:550; opacity:.92; }
+#atc-menu.pardubice .atc-welcome { color:#141718; background:var(--orange); border:1px solid transparent; }
 #atc-menu.pardubice .atc-welcome:hover:enabled { background:#ffb177; }
-#atc-welcome-info {
-  display:block; font-size:var(--fine); font-weight:500; line-height:1.4; margin:9px 0 1.65dvh; color:#d5dbe2;
+#atc-menu.pardubice .atc-multi { background:#15202dd9; border:1px solid #ffffff59; color:#fffaf3; }
+#atc-menu.pardubice .atc-multi:hover:enabled { background:#243345; border-color:#ffb177; }
+#atc-menu .atc-menu-notice:not(:empty) {
+  max-width:var(--column, 480px); margin-top:12px; font-size:14px; color:#ffdac0;
 }
-#atc-menu.pardubice .atc-menu-new { margin:0 0 6px; color:#ffd3b3; }
-#atc-menu.pardubice .atc-modes { display:block }
-#atc-menu.pardubice :is(.atc-mode,.atc-multi,.db-entry,.atc-premium-entry) {
-  display:flex; flex-direction:row; align-items:center; justify-content:flex-start; text-align:left;
-  padding:5px 0; gap:clamp(10px,1vw,20px); margin:0; min-height:var(--step);
-  color:#fffaf0; background:none; text-shadow:0 1px 5px #0007; font-size:var(--mode); font-weight:650;
-  letter-spacing:-.025em; border:none; border-radius:0; line-height:1.2; box-shadow:none;
+#atc-menu button:focus-visible { outline:2px solid #fff; outline-offset:3px; box-shadow:0 0 0 3px #090e14; }
+#atc-menu .atc-app-actions :is(.atc-account,.atc-premium-entry) {
+  width:auto; margin:0; min-height:38px; padding:0 12px; border-radius:11px;
+  font:600 13px/1.2 system-ui,sans-serif; background:#101525d9; border:1px solid #ffffff35;
 }
-#atc-menu.pardubice .atc-mode::after { display:none; }
-#atc-menu.pardubice :is(.atc-mode,.atc-multi,.db-entry,.atc-premium-entry) svg {
-  width:1.16em; height:1.16em; flex:none; margin:0;
-}
-#atc-menu.pardubice :is(.atc-mode,.atc-multi,.db-entry,.atc-premium-entry) small {
-  margin:0 0 0 auto; max-width:52%; font-size:var(--fine); font-weight:500; letter-spacing:0;
-  color:#d5dbe2; opacity:1; text-align:right; line-height:1.28;
-}
-#atc-menu.pardubice .atc-premium-entry {
-  color:#ffcb89; border-top:1px solid #ffffff36; font-size:calc(var(--mode)*.92); margin-top:.8dvh;
-}
-#atc-menu.pardubice .atc-premium-entry svg:last-child { display:none }
-#atc-menu.pardubice :is(.atc-mode,.atc-multi,.db-entry,.atc-premium-entry):hover:enabled {
-  color:var(--orange); transform:translateX(5px); background:none; box-shadow:none;
-}
-#atc-menu.pardubice .atc-account {
-  border-radius:0; margin:5px 0 0; padding:7px 0; border:none; background:none; min-height:42px;
-}
-#atc-menu.pardubice .atc-account:hover { color:var(--orange); }
-#atc-menu.pardubice .atc-account > svg { width:22px; padding:0; background:none; }
-#atc-menu.pardubice .atc-account strong { font-size:clamp(15px,1.2vw,22px); }
-#atc-menu.pardubice .atc-account small { color:#c0c6ce; font-size:var(--fine); }
+#atc-menu .atc-app-actions :is(.atc-account,.atc-premium-entry):hover { background:#27314c; }
+#atc-menu .atc-account svg { width:19px; padding:0; background:none; color:#ffd098; }
+#atc-menu .atc-account.signed svg { color:#97f1dc; }
+#atc-menu .atc-account span { max-width:10em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#atc-menu .atc-premium-entry { color:#ffd098; }
+#atc-menu .atc-premium-entry svg:first-child { width:25px; }
+#atc-menu .atc-premium-entry :is(small,svg:last-child) { display:none; }
 .atc-film-place {
   display:flex; position:absolute; right:4.7vw; bottom:4%; text-align:right;
   gap:20px; align-items:center; text-shadow:0 1px 6px #000; color:white;
@@ -110,10 +98,19 @@
     background:linear-gradient(90deg,var(--ink) 16%,#090e14ce 36%,transparent 80%),linear-gradient(0deg,var(--ink),transparent 40%);
   }
 }
-@media (max-width:660px) {
+@media (max-width:800px) {
+  #atc-menu .atc-app-actions :is(.atc-install,.atc-account) { padding:0; }
+  #atc-menu .atc-app-actions :is(.atc-install,.atc-account) span { display:none; }
+}
+@media (max-width:380px) {
+  #atc-menu .atc-app-actions { gap:4px; }
+  #atc-menu .atc-app-actions .atc-premium-entry { padding:0 7px; gap:4px; }
+}
+@media (max-width:660px) and (orientation:portrait) {
   #atc-menu.pardubice {
+    display:flex; flex-direction:column;
+    --film-gap:clamp(68px,min(34dvh,100dvh - 435px),420px);
     --column:min(89vw,420px); --gutter:calc((100vw - var(--column))/2);
-    --step:clamp(43px,5.8dvh,55px);
   }
   #atc-menu.pardubice::before, #atc-menu .atc-menu-film { left:0; height:56dvh; }
   #atc-menu.pardubice .atc-menu-shade {
@@ -121,21 +118,21 @@
       linear-gradient(100deg,#090e1499,transparent 58%);
   }
   #atc-menu.pardubice .atc-menu-inner {
-    justify-content:flex-start; padding-top:calc(70px + env(safe-area-inset-top)); min-height:auto;
+    flex:1 0 auto; justify-content:flex-start; padding-top:calc(70px + env(safe-area-inset-top)); min-height:auto;
   }
   #atc-menu.pardubice .atc-menu-title {
-    font-size:calc(var(--column) * .135); margin-bottom:clamp(68px,14dvh,190px);
+    font-size:calc(var(--column) * .135); margin-bottom:var(--film-gap);
     filter:drop-shadow(0 2px 6px #090e1499);
   }
-  .atc-film-place { right:var(--gutter); top:calc(70px + env(safe-area-inset-top) + var(--column)*.24 + clamp(68px,14dvh,190px) - 60px); bottom:auto; gap:12px; }
-  #atc-menu.pardubice .atc-menu-foot { padding-bottom:calc(12px + env(safe-area-inset-bottom)); }
+  .atc-film-place { right:var(--gutter); top:calc(70px + env(safe-area-inset-top) + var(--column)*.24 + var(--film-gap) - 60px); bottom:auto; gap:12px; }
+  #atc-menu.pardubice .atc-menu-foot { flex:none; padding-bottom:calc(12px + env(safe-area-inset-bottom)); }
 }
-@media (min-width:661px) and (max-height:600px) {
-  #atc-menu.pardubice { --step:42px; }
-  #atc-menu.pardubice .atc-menu-inner { padding-top:18px; }
+@media (orientation:landscape) and (max-height:600px) {
+  #atc-menu.pardubice { --column:clamp(286px,43vw,340px); --gutter:max(5vw,env(safe-area-inset-left)); }
+  #atc-menu.pardubice .atc-menu-inner { padding-top:18px; min-height:calc(100dvh - 70px); }
   #atc-menu.pardubice .atc-menu-title { font-size:44px; margin-bottom:17px; }
-  #atc-menu.pardubice .atc-welcome { min-height:48px; }
-  .atc-film-place { position:fixed; bottom:15dvh; }
+  #atc-menu.pardubice .atc-menu-btn { min-height:60px; padding-block:8px; font-size:21px; }
+  .atc-film-place { bottom:7%; }
 }
 /* While the call owns E, don't also advertise a door or the driver's seat. */
 body:has(> .kb-banner:not(.kb-missed)) #action-hint { visibility:hidden }
