@@ -229,6 +229,28 @@ test('a saturated GPU defers the next tick without dropping it, including on dev
   }
 });
 
+test('city and Anti Strike report only real WebGPU adapter transitions', async()=>{
+  const {graphics,frame,backend,calls,queue}=setup();
+  const live={...backend(),label:'city'};
+  const arena={frames:1,device:{},context:{},label:'arena'};
+  const shown=[];
+  graphics.display.setApi=(api,label)=>shown.push([api,label]);
+  graphics.select('webgpu');
+  assert.deepEqual(shown,[]);
+  queue[0].resolve(live);
+  await Promise.resolve();
+  graphics.world(true);
+  assert.equal(graphics.render(frame),true);
+  graphics.world(false,arena);
+  graphics.world(false,arena);
+  assert.equal(graphics.render(frame),false);
+  assert.ok(live.canvas.isConnected);
+  graphics.world(true);
+  assert.equal(graphics.render(frame),true);
+  assert.deepEqual(calls,['draw','draw']);
+  assert.deepEqual(shown,[['webgpu','city'],['webgpu','arena'],['webgpu','city']]);
+});
+
 test('default WebGPU startup cannot override a later explicit menu choice', async()=>{
   const {graphics,frame,backend,calls,queue} = setup();
   graphics.world(true);

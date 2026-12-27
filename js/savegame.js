@@ -311,6 +311,8 @@ export function makeStore(storage, key = SAVE_KEY) {
     key,
     /** Is there anything to continue? True only for a save that will load. */
     has() { return parse(get(key)).ok; },
+    // Inspect a menu slot without writing recovery copies during selection.
+    peek() { return parse(get(key)); },
     load() {
       const raw = get(key);
       const res = parse(raw);

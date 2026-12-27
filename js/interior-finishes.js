@@ -152,6 +152,7 @@ export function interiorFinish(kind) {
       veneer: ['WOOD_GRAIN', 1.35, 0.52], brushed: ['BRUSHED_STEEL', 1.3, 1.6],
       enamel: ['GLAZE', 1, 1],
     }[kind];
+    mat.userData.roomFinish = { code: 2+kinds.indexOf(kind), x, y };
     mat.defines = { [flag]: 1 };
     mat.customProgramCacheKey = () => 'interior-' + kind;
     mat.onBeforeCompile = shader => {

@@ -32,17 +32,10 @@
 #anti-match button:hover,#anti-match button:focus-visible {border-color:#fff;filter:brightness(1.2)}
 #anti-match button:disabled {opacity:.48;cursor:default}
 #anti-match .am-exit {position:absolute;right:16px;top:16px;background:var(--glass);font-size:12px}
-#anti-match .am-team {position:absolute;inset:0;background:linear-gradient(0deg,#071924c9 0%,transparent 100%);display:grid;place-items:center}
-#anti-match .am-card {position:relative;width:min(540px,90vw);background:#10242df5;padding:clamp(16px,4vw,32px);border:1px solid #effff83b;border-radius:13px;box-sizing:border-box;box-shadow:0 18px 68px #191a1c55}
-#anti-match .am-card small {font-size:11px;letter-spacing:.15em;color:var(--blue)}
-#anti-match .am-card h2 {margin:8px 0 12px;color:#fff4db;font-size:clamp(20px,4vw,32px);line-height:1.2}
-#anti-match .am-card p {margin:6px 0 20px;color:#c9d8da;font-weight:450}
-#anti-match .am-sides {display:flex;gap:12px}
-#anti-match .am-sides button {flex:1;text-align:left;padding:14px;border:1px solid currentColor;font-size:18px;background:#144154}
-#anti-match .am-sides .am-red {background:#532e20}
-#anti-match .am-sides button[aria-pressed=true] {box-shadow:inset 0 -4px 0 currentColor}
-#anti-match .am-sides span {display:block;font-size:12px;font-weight:500;margin-top:3px}
-#anti-match .am-note {margin-top:16px;font-size:12px;color:#c9d8da}
+@media (prefers-reduced-motion:no-preference) {
+  #anti-match:not([inert]) .am-hud {animation:am-fade-in .35s ease-out}
+  @keyframes am-fade-in {from {opacity:0} to {opacity:1}}
+}
 @media (max-width:760px),(max-height:520px) {
   #anti-match .am-status,#anti-match .am-ammo {font-size:14px;bottom:16px}
   #anti-match .am-keys {display:none}

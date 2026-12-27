@@ -164,8 +164,11 @@ export class Kit {
   /** A window pane: corners low-left, low-right, top-right, top-left, split into nx by ny lights. */
   pane(A, B, C, D, fx, fz, nx, ny) {
     const u = Math.min(8, Math.max(1, nx)) / 8, v = Math.min(8, Math.max(1, ny)) / 8;
+    const start=this.s.pos.length/3;
     this.tri(A, B, C, fx, 0, fz, [0, 0], [u, 0], [u, v]);
     this.tri(A, C, D, fx, 0, fz, [0, 0], [u, v], [0, v]);
+    if(this.glazing && (this.k===K.glass/16 || this.k===K.glassDark/16) &&
+       this.s.pos.length===3*(start+6))this.glazing.push(start);
   }
   quad(A, B, C, D, fx, fy, fz) { this.tri(A, B, C, fx, fy, fz); this.tri(A, C, D, fx, fy, fz); }
 

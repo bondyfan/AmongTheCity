@@ -1,5 +1,6 @@
 import { bodyGap } from './traffic-clearance.js';
 import { sameLevel } from './levelsep.js';
+import { blockedResponse } from './emergency-lane.js';
 
 // The ordinary following envelope handles braking. At a junction or during
 // a free turn, check the actual hull too, including a tank's wider tracks.
@@ -34,6 +35,8 @@ export function blockedMove(police, car, x, z, heading) {
   for (const other of police._pool ?? []) {
     if (!other.free && other.car && closes(car, x, z, heading, other.car)) return true;
   }
+  if (police.traffic?.responses?.has(car))
+    return blockedResponse(police.traffic,car,{x,z,heading});
   if (police.traffic?.cars) {
     for (const other of police.traffic.cars) {
       if (closes(car, x, z, heading, other)) return true;

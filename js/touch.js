@@ -20,7 +20,7 @@ const icons = {
 };
 const svg = key => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + icons[key] + '</svg>';
 
-function shortcuts(input, arms) {
+function shortcuts(input, arms, driving) {
   const panel = makePanel({ title: 'Rychlé volby', onClose: () => panel.root.remove() });
   const grid = el('div', 'touch-grid');
   function add(code, name) {
@@ -34,12 +34,12 @@ function shortcuts(input, arms) {
     ['G','Přehled'], ['H','Klakson / pomoc'], ['K','Zaklepat'], ['N','Rychlík'], ['T','Přeskočit'], ['X','Vynechat úvod'],
   ]) add('Key' + key, name);
   if (arms) {
-    add('Digit1', 'Pěsti');
-    for (let k = 2; k <= 8; k++) {
+    add('Digit1', driving ? 'Schovat zbraň' : 'Pěsti');
+    for (let k = 2; k <= (driving ? 7 : 8); k++) {
       const slot = arms.selectGroup(k);
       if (slot) add('Digit' + k, ARMS[slot].label);
     }
-    if (arms.gun) add('KeyR', 'Přebít');
+    if (arms.gun) add(driving ? 'KeyQ' : 'KeyR', 'Přebít');
   }
   panel.body.append(grid, el('p', 'atc-pn-note',
     'Tažením po scéně otočíš kameru. Pro sprint posuň páčku za okraj. V autě přidej plyn pohybem nahoru, dolů brzdíš a couváš.'));
@@ -142,7 +142,8 @@ export function installTouch({ hud, canvas, input, ignition, arms, blocked }) {
     node.onclick = () => { if (allowed()) fn(); };
   }
   tap(button(tools, 'KeyC', 'Kamera', 'camera'), () => input.trigger('KeyC'));
-  tap(button(tools, 'more', 'Další', 'more'), () => shortcuts(input, mode === 'foot' || mode === 'armed' ? arms : null));
+  tap(button(tools, 'more', 'Další', 'more'), () =>
+    shortcuts(input, ['foot','armed','car','passenger'].includes(mode) ? arms : null, mode==='car'||mode==='passenger'));
   const map = button(root, 'KeyM', 'Mapa');
   tap(map, () => input.trigger('KeyM'));
 
@@ -170,20 +171,32 @@ export function installTouch({ hud, canvas, input, ignition, arms, blocked }) {
       }
     });
   }
-  function layout(next) {
+  let armedDriver=false;
+  function layout(next, ready) {
     reset();
     mode = next;
+    armedDriver = ready;
+    root.classList.toggle('armed-driver',ready);
     actions.replaceChildren();
     root.dataset.mode = mode;
-    const riding = ['car', 'ride', 'moto', 'heli', 'jet', 'seat'].includes(mode);
+    const riding = ['car', 'ride', 'moto', 'heli', 'jet', 'seat', 'passenger'].includes(mode);
     if (mode === 'foot' || mode === 'armed') {
       hold('attack', arms.gun ? 'Palba' : 'Úder', 'attack');
       hold('Space', 'Skok', 'jump');
       hold(arms.gun ? 'aim' : 'KeyV', arms.gun ? 'Mířit' : 'Kryt');
+    } else if (mode === 'passenger') {
+      if (armedDriver) {
+        hold('aim', 'Mířit');
+        hold('attack', 'Palba', 'attack');
+      }
     } else if (mode === 'moto') {
       hold('Space', 'Smyk', 'brake');
       hold('ShiftRight', 'Po zadním', 'jump');
     } else if (mode === 'car' || mode === 'ride') {
+      if (armedDriver) {
+        hold('aim', 'Mířit');
+        hold('attack', 'Palba', 'attack');
+      }
       hold('Space', 'Brzda', 'brake');
       if (mode === 'car') hold('KeyF', 'Motor', 'engine');
       hold('KeyH', 'Troubit');
@@ -203,7 +216,8 @@ export function installTouch({ hud, canvas, input, ignition, arms, blocked }) {
       return;
     }
     if (root.hidden) root.hidden = false;
-    if (next !== mode) layout(next);
+    const ready=(next==='car'||next==='passenger') && !!arms?.gun && !arms.gun.rocket;
+    if (next !== mode || ready!==armedDriver) layout(next,ready);
   };
 }
 

@@ -34,7 +34,10 @@ export function approachRoom(sys, obj, p, lat, fwd, reach) {
   const gate = b.wid/2 + wide + 0.16;
   if (lat > gate || (fwd > b.len/2 + 2 &&
       sys._pathTo(p,obj.hull.x,obj.hull.z,gate,reach,p.laneOff*SIDE)<0)) return Infinity;
-  return fwd - b.len/2 - long - runUp(b.len);
+  // Use part of the ordinary passing run-up to steer towards the kerb.
+  // Keep space for the actual pass once the last siren is gone.
+  const reserve=p.refuge?.out && Math.abs(obj.speed)<.15 && b.len<6 ? 5.5 : runUp(b.len);
+  return fwd - b.len/2 - long - reserve;
 }
 
 // The map cuts even a straight main road into short edges at side streets.
@@ -191,7 +194,9 @@ export function passSpeed(sys,p,index,allowed,dt) {
     let w=p.footWait;
     if (!w || w.id!==target.id || Math.abs(w.h-target.h)>0.05 || Math.hypot(w.x-a[index],w.z-a[index+1])>0.35) {
       // Shared seeds keep the wait consistent across clients.
-      const wait=5.1+((p.seed>>>0)%36)/10;
+      // A clearly driverless car cannot pull away. Start looking for a
+      // gap sooner, with the usual full signal and clearance checks.
+      const wait=target.hull.driver?.dead ? .75+((p.seed>>>0)%13)/10 : 5.1+((p.seed>>>0)%36)/10;
       p.footWait={...target,x:a[index],z:a[index+1],time:0,wait};
       p.pass=null;
       return 0;
@@ -202,7 +207,10 @@ export function passSpeed(sys,p,index,allowed,dt) {
     if (!m) {
       if ((w.retry=(w.retry??0)-dt)>0) return 0;
       w.retry=0.4;
-      for (const side of [-SIDE,SIDE]) {
+      // When both routes fit, prefer the side away from the gun. Each
+      // candidate still has to clear the kerbs, people and oncoming lane.
+      const first=p.gunfire?.away || -SIDE;
+      for (const side of [first,-first]) {
         const candidate=plan(sys,p,w,side);
         if (candidate && clear(sys,p,candidate,0,true)) { m=p.pass=candidate; break; }
       }
@@ -214,6 +222,12 @@ export function passSpeed(sys,p,index,allowed,dt) {
     p.footWait=null;
   }
   const d=(p.bArc ?? p.sR)-m.arc;
+  // The wreck was taken just as we released the brake. Stay in lane
+  // while still straight, otherwise finish the committed manoeuvre.
+  if (d<.65 && !m.tight && m.hull?.driver?.dead && !sys.cars.has(m.hull)) {
+    p.pass=null;
+    return Infinity;
+  }
   if (d>=m.end+1) { p.pass=null; return Infinity; }
   m.d=d;
   if (!clear(sys,p,m,d)) return 0;

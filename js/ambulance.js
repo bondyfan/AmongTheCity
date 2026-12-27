@@ -2,13 +2,15 @@
 // RescueDispatch. Vehicles stay in the shared four-slot service fleet until
 // arrival at base, streaming out, or transfer to a player at the wheel.
 import { RescueDispatch } from './rescue-dispatch.js';
-import { hospitalRoute } from './rescue-route.js';
+import { advanceVan, planVan, rescueLane } from './rescue-drive.js';
+import { departure, endResponse } from './emergency-lane.js';
+import { approach, canFollow, hospitalRoute } from './rescue-route.js';
 import { projectEdge } from './roadlaw.js';
 import { laneSide } from './regions.js';
 import * as THREE from 'three';
 import { TRAFFIC, LAYER_Y } from './config.js';
 import { distPointToSegment, roadGradeY, bridgeDeckHeight } from './geo.js';
-import { sfxAt } from './audio.js';   // headless-safe: both no-op without a context
+import { warning } from './response-siren.js';
 import { worldT } from './worldclock.js';
 // Namespace imports on purpose, both of them. A NAMED import of something a
 // stale sibling does not export is a hard link error that takes the whole page
@@ -184,22 +186,10 @@ const ACCEL = 4.2;              // just under the van's own 4.6
 const BRAKE = 5.0;              // planning decel: the anticipation envelope
 const BRAKE_SOFT = 6.2;
 const BRAKE_HARD = 12.0;        // a laden van does not stop like a sedan
-const TURN_RATE = 6.0;          // heading smoothing (1/s); slower than the
-                                // 7.0 traffic and police use, because a tall
-                                // box that snaps to a new heading reads as a
-                                // sprite rather than as a vehicle
-const CORNER_LOOK = 16;         // m of polyline scanned ahead for curves
 const LAT_GATE = 2.0;           // half-width of the follow corridor
 const RAM_FRICTION = 4.0;       // m/s² a shunted van scrubs while sliding out
-const UTURN_PEN = 60;           // m a U-turn must save before it is worth it
-const HOP_MAX = 4;              // edges crossable in one step — the guard against
-                                // a chain of half-metre edges spinning here
 const STUCK_V = 0.5;
-const STUCK_T = 25;             // s. Longer than police.js's 20 on purpose: a van
-                                // with its siren on legitimately sits in a queue,
-                                // because traffic.js does not yield to it (see the
-                                // header). Twenty seconds of honest queueing must
-                                // not read as "stuck".
+const STUCK_T = 25;
 // A van on a call may hurry; it may not race. There is NO rubber band in this
 // file and the omission is the point: police.js needs one because a pursuit
 // that cannot catch the player is not a pursuit, and nothing here is chasing
@@ -229,14 +219,7 @@ const PLAYER_GAP = 6;           // m the van holds off the player, in a car or o
                                 // at all of being rescued.
 
 // ---- siren ----------------------------------------------------------------
-const SIREN_CLIP = 'siren_far';
-const SIREN_RATE = 0.78;        // argued at length in the header
-const SIREN_R = 230;            // m — where a wail stops being worth a voice.
-                                // Slightly past police.js's 210: the stretched
-                                // clip is lower, and low carries.
-const SIREN_GAP = 4.55;         // s — 4.0/0.78 = 5.13 s of clip, so 0.58 s of
-                                // overlap and a continuous wail
-const SIREN_VOL = 0.8;
+const SIREN_R = 230;
 
 const DT_MAX = 0.1;             // a step longer than this is a debugger, not a
                                 // frame — main.js already clamps to 0.05
@@ -351,13 +334,6 @@ function hash32(a, b = 0, c = 0, d = 0, e = 0, f = 0) {
   return h | 0;
 }
 const rnd01 = (h) => (h >>> 8) / 16777216;
-
-// v = sqrt(a_lat · R), a polyline corner of angle `ang` taken over ~7 m so
-// R ≈ 7/ang; with a_lat 4.5 that is sqrt(31.5/ang). Byte-identical to
-// traffic.js and police.js on purpose: a van that cornered on different physics
-// from the traffic around it would either understeer into every kerb or float
-// round bends nothing else can take.
-const cornerSpeed = (ang) => Math.max(2.2, Math.sqrt(31.5 / Math.max(ang, 0.06)));
 
 // Point and tangent at arc length `s` along an edge's polyline. The same eight
 // lines traffic.js calls poseAt and police.js calls poseOn; neither exports it.
@@ -579,7 +555,7 @@ export class Ambulance {
     this.clock = null;
     this._t = this._now();      // cached clock, one read per update()
     this._callAt = 0;           // absolute deadlines, never countdowns
-    this._sirenAt = 0;
+    this.warning = warning(465,620,.4,SIREN_R);
     this._ambientAt = 0;
     this._beaconWarned = 0;     // one warning per session, not one per flash
     this._n = 0;                // draw counter — see the note on Math.random
@@ -614,7 +590,7 @@ export class Ambulance {
 
   roadPoint(edge, s) {
     const p = poseOn(edge,s,0);
-    const off = laneSide()*Math.min(TRAFFIC.laneOffsetK*(edge.road?.w ?? 6),TRAFFIC.laneOffsetMax);
+    const off = laneSide()*rescueLane(this.traffic,edge);
     const x = p.x-p.dz*off, z = p.z+p.dx*off;
     return { x, z, y:this._roadY({edge,s,x,z}) };
   }
@@ -630,9 +606,9 @@ export class Ambulance {
     return u;
   }
 
-  moveResponse(u, pose, dt) {
+  moveResponse(u, pose, dt, approaching=pose.speed>0) {
     Object.assign(u,pose);
-    u.mode = pose.speed > 0 ? ROLLING : SCENE;
+    u.mode = approaching ? ROLLING : SCENE;
     this._write(u,dt);
   }
 
@@ -692,7 +668,7 @@ export class Ambulance {
     this._pickHospital(job.p.x,job.p.z);
     u.hospital = { x:this.hx, z:this.hz };
     u.path = route.path;
-    u.remaining = route.length;
+    u.remaining = route.length+(route.s-u.s);
     u.walk = route.walk;
     u.job = job;
     job.unit = u;
@@ -715,7 +691,7 @@ export class Ambulance {
     u.boarding = on;
     // The usual carjacking animation only applies with a driver in the cab.
     if (!u.crew && !u.escape && !this.abandoned.has(u)) car._driverIn = on;
-    if (on) car.speed = u.speed = 0;
+    if (on) { car.speed=u.speed=0; endResponse(this.traffic,car); }
     return true;
   }
 
@@ -751,6 +727,7 @@ export class Ambulance {
 
       if (pcar && u.car === pcar) { this._yield(u); continue; }
 
+      if (u.car.rocketWreck) { u.boarding=false; this.abandon(u); continue; }
       if (u.boarding || (u.escape && !u.escape.driving)) continue;
       if (u.car.damage >= 1 || (u.job && !this.peds.peds.includes(u.job.p))) {
         this._drop(u);
@@ -777,7 +754,7 @@ export class Ambulance {
           } else {
             // No road past the edge of this streamed tile yet.
             u.waitForGraph = 4;
-            u.search = hospitalRoute(u.edge.b,u.tx,u.tz);
+            u.search = hospitalRoute(u.edge.b,u.tx,u.tz,u.edge);
           }
           continue;
         }
@@ -915,7 +892,9 @@ export class Ambulance {
     //    succeeds: an empty street must not be re-scanned every frame for the
     //    car it has not got" — with a short deadline rather than the full one,
     //    so that a real call two seconds later is not punished for it.
-    if (!this._railNear(x, z, CALL_R_MIN, CALL_R_MAX, CALL_R_IDEAL, this.hx, this.hz)) {
+    const planned=approach(this.traffic,{x,z},0,null,CALL_R_IDEAL);
+    const route=planned?.length>=CALL_R_MIN ? planned : null;
+    if (!route && !this._railNear(x, z, CALL_R_MIN, CALL_R_MAX, CALL_R_IDEAL, this.hx, this.hz)) {
       this._callAt = t + CALL_MISS;
       return false;
     }
@@ -930,8 +909,8 @@ export class Ambulance {
     //    so choosing it costs nothing and buys back the U-turn. A one-way with
     //    no twin keeps what it was given — sending a van the wrong way up it
     //    would be a worse bug than a slow arrival.
-    let e = _rail.e, s = _rail.s;
-    if (e.twin) {
+    let {e,s}=route ?? _rail;
+    if (!route && e.twin) {
       const q = poseOn(e, s, 0);
       // >0 means the scene lies ahead of where this rail would carry us
       if ((x - q.x) * q.dx + (z - q.z) * q.dz < 0) {
@@ -946,6 +925,11 @@ export class Ambulance {
       return false;
     }
     this._callAt = t + CALL_CD;
+    if (route) {
+      u.path=route.path;
+      u.remaining=route.length+(route.s-u.s);
+      u.walk=route.walk;
+    }
     u.mode = ROLLING;
     u.onCall = true;
     u.sx = x; u.sz = z;
@@ -956,7 +940,6 @@ export class Ambulance {
     u.dropAt = Infinity;        // ROLLING has giveUpAt instead; see update()
     u.sceneAt = 0;
     this._beacons(u.car, true);
-    this._sirenAt = t;          // wail on the next update rather than in 4.5 s
     // call() is the one door into this module that is NOT inside a step, so the
     // public lists would otherwise be a frame stale — and a caller that does
     // `ambulance.call(x, z)` and then reads `ambulance.cars` to put the new van
@@ -971,6 +954,7 @@ export class Ambulance {
   // Pulled up and stopped. The wail dies here and the beacons do not, which is
   // what a real crew does and is also the only quiet this feature gets.
   _onScene(u) {
+    endResponse(this.traffic,u.car);
     u.mode = SCENE;
     u.speed = 0;
     u.stuckT = 0;
@@ -1011,8 +995,8 @@ export class Ambulance {
     u.dropAt = this._t + (u.hospital ? 600 : HOME_T);
     if (u.hospital) {
       u.homeTravel = 0;
-      u.search = hospitalRoute(u.edge.b,u.tx,u.tz);
-    }
+      u.search = hospitalRoute(u.edge.b,u.tx,u.tz,u.edge);
+    } else u.path=null;
     u.giveUpAt = Infinity;
     u.stuckT = 0;
     this._beacons(u.car, !u.funeral);
@@ -1129,16 +1113,10 @@ export class Ambulance {
   // call that is not answered, never an exception inside stepGame.
   _build(u, e, s) {
     if (!e || !e.pts || e.pts.length < 2) return false;
-    const pose = poseOn(e, s, 0);
-    const heading = Math.atan2(-pose.dx, -pose.dz);
-    const road = e.road ?? null;
-    const off = Math.min(TRAFFIC.laneOffsetK * (road?.w ?? 6), TRAFFIC.laneOffsetMax);
-    u.edge = e; u.s = s; u.seg = pose.seg;
-    u.laneOff = laneSide()*off;
-    u.heading = heading;
-    u.x = pose.x - pose.dz * u.laneOff;      // right of travel = (−dz, dx)
-    u.z = pose.z + pose.dx * u.laneOff;
-    u.y = this._roadY(u);
+    u.laneOff = laneSide()*rescueLane(this.traffic,e);
+    u.laneYaw=0;
+    if (!departure(this,u,e,s,u.laneOff,poseOn)) return false;
+    const heading=u.heading;
     u.speed = 0;
     u.stuckT = 0;
     const car = this._van(u.x, u.z, heading, u.funeral);
@@ -1293,6 +1271,8 @@ export class Ambulance {
   }
 
   _clear(u, stolen = false) {
+    endResponse(this.traffic,u.car);
+    u.prevEdge=null;
     this.abandoned.delete(u);
     this.calls.interrupt(u,stolen);
     u.hospital = u.path = u.search = u.bypass = null;
@@ -1306,14 +1286,12 @@ export class Ambulance {
 
   // -------------------------------------------------------------- siren ----
 
-  // One voice for the whole service, the nearest van's, retriggered on an
-  // absolute deadline. A van standing at a scene is silent; its beacons are not.
+  // Track the closest responding unit, including while it waits for a gap.
   _siren(px, pz) {
-    if (this._t < this._sirenAt) return;
     let near = null, nd = SIREN_R;
     for (let i = 0; i < POOL_N; i++) {
       const u = this._pool[i];
-      if (u.funeral || (u.mode !== ROLLING && u.mode !== PULLUP && u.mode !== HOMEWARD)) continue;
+      if (u.boarding || u.escape || u.funeral || (u.mode !== ROLLING && u.mode !== PULLUP && u.mode !== HOMEWARD)) continue;
       const d = dist(u.x - px, u.z - pz);
       if (d < nd) { nd = d; near = u; }
     }
@@ -1322,12 +1300,7 @@ export class Ambulance {
       const d = dist(u.x-px,u.z-pz);
       if (d < nd) { nd=d; near=u; }
     }
-    if (!near) return;
-    this._sirenAt = this._t + SIREN_GAP;
-    // sfxAt() takes a playback rate now (the rate IS the difference between the
-    // two services), so the wail is placed in the street like police.js's: on
-    // its side of you, duller the further it is (js/spatialsfx.js).
-    sfxAt(SIREN_CLIP, SIREN_VOL, near.x, near.z, SIREN_R, 0, SIREN_RATE);
+    this.warning.update(near,this._t);
   }
 
   // ------------------------------------------------------------ driving ----
@@ -1343,7 +1316,7 @@ export class Ambulance {
     // traffic.js makes in _rammedStep and police.js in _ram, and for the same
     // reason: a car that snapped back onto its rail mid-shunt would read as an
     // immovable object rather than as a vehicle you just hit.
-    if ((car._rammedT ?? 0) > 0) { this._ram(u, dt); return; }
+    if ((car._rammedT ?? 0) > 0) { endResponse(this.traffic,car); this._ram(u, dt); return; }
 
     // Parked at a scene. Nothing to plan, nothing to follow, nowhere to be —
     // and bailing here rather than five branches down is what keeps a van
@@ -1354,40 +1327,8 @@ export class Ambulance {
     const e = u.edge;
     let tgt = Math.min(Math.max(e.speed * u.vk, u.onCall ? VMIN_CALL : 0), u.vmax);
 
-    // ---- corners, on traffic.js's own braking envelope --------------------
-    // v² = vc² + 2·b·d, so speed bleeds off on the approach instead of at the
-    // apex. The look-ahead scales with speed or a fast van meets every bend as
-    // an emergency.
-    const look = Math.max(CORNER_LOOK, u.speed * u.speed / (2 * BRAKE) + 6);
-    const A = e.vertAng;
-    if (A) {
-      for (let k = u.seg + 1; k <= u.seg + 8 && k < e.pts.length - 1; k++) {
-        const d = e.cum[k] - u.s;
-        if (d > look) break;
-        if (d < 0) continue;
-        const a = A[k];
-        if (a > 0.06) {
-          const v = Math.sqrt(cornerSpeed(a) * cornerSpeed(a) + 2 * BRAKE * d);
-          if (v < tgt) tgt = v;
-        }
-      }
-    }
-    // …and the turn at the END of this edge, which the polyline cannot know
-    // about because it happens between two polylines.
-    const dEnd = e.len - u.s;
-    if (dEnd < look + 10) {
-      const nx = u.path?.[0] ?? this._pickNext(e, u.tx, u.tz);
-      let ang = Math.PI;                       // nowhere to go → crawl into the U-turn
-      if (nx) {
-        const dot = e.ldx * nx.fdx + e.ldz * nx.fdz;
-        const crs = e.ldx * nx.fdz - e.ldz * nx.fdx;
-        ang = Math.abs(Math.atan2(crs, dot));
-      }
-      if (ang > 0.06) {
-        const v = Math.sqrt(cornerSpeed(ang) * cornerSpeed(ang) + 2 * BRAKE * (dEnd > 0 ? dEnd : 0));
-        if (v < tgt) tgt = v;
-      }
-    }
+    const guide = planVan(this,u);
+    tgt = Math.min(tgt,guide.cap);
 
     // ---- what is in the way ----------------------------------------------
     this._leader(u, tgt, px, pz, pcar);
@@ -1400,8 +1341,8 @@ export class Ambulance {
     // later while still slowing, and would drive past its own scene for ever.
     // Two ways in — the kerbside radius, and closest approach for everything
     // the carriageway does not reach. See the note on PULLUP_MAX.
-    if (u.mode === ROLLING && u.job) {
-      const d = dist(u.x-u.job.p.x,u.z-u.job.p.z);
+    if (u.mode === ROLLING && u.path) {
+      const d = u.job ? dist(u.x-u.job.p.x,u.z-u.job.p.z) : dist(u.x-u.sx,u.z-u.sz);
       const stop = u.remaining - 7;
       if (stop < 1 || d<7 || (d<Math.max(22,u.walk+10) && u.stuckT>1.5)) {
         if (d>Math.max(35,u.walk+18)) { this._drop(u); return; }
@@ -1410,10 +1351,11 @@ export class Ambulance {
     } else if (u.mode === ROLLING) {
       const dScene = dist(u.x - u.sx, u.z - u.sz);
       if (dScene < u.bestD) u.bestD = dScene;
+      tgt=Math.min(tgt,Math.sqrt(9*Math.max(0,dScene-6)));
       if (dScene < ARRIVE_R
         || (dScene < PULLUP_MAX && dScene > u.bestD + PASS_BY)) u.mode = PULLUP;
     }
-    if (u.mode === PULLUP || u.mode === SCENE) { tgt = 0; hard = true; }
+    if (u.mode === PULLUP || u.mode === SCENE) tgt = 0;
 
     // ---- integrate --------------------------------------------------------
     if (u.speed < tgt) u.speed = Math.min(tgt, u.speed + ACCEL * dt);
@@ -1443,34 +1385,14 @@ export class Ambulance {
       return;
     }
 
-    // ---- advance along the rail, crossing nodes as needed -----------------
-    // The loop condition reads u.edge, NOT the `e` captured at the top: after
-    // the first hop they are different edges, and comparing the new arc against
-    // the old length is how a van runs off the end of a short edge and keeps
-    // the overshoot for ever. HOP_MAX bounds it.
-    if (u.path) u.remaining -= u.speed*dt;
-    if (u.hospital && u.mode === HOMEWARD) u.homeTravel += u.speed*dt;
-    u.s += u.speed * dt;
-    for (let hop = 0; hop < HOP_MAX && u.s >= u.edge.len; hop++) {
-      const over = u.s - u.edge.len;
-      if (u.hospital && u.mode === HOMEWARD && !u.path.length) {
-        u.s = u.edge.len; u.speed = 0;
-        if (u.frontier < 110) {
-          if (u.job) this.calls.finish(u.job,true);
-          this._drop(u);
-          return;
-        }
-        u.search = hospitalRoute(u.edge.b,u.tx,u.tz);
-        break;
-      }
-      const nx = u.path?.shift() ?? this._pickNext(u.edge, u.tx, u.tz);
-      if (!nx) { u.s = u.edge.len; u.speed = 0; break; }   // dead end
-      u.edge = nx; u.seg = 0; u.s = over;
+    const end=advanceVan(this,u,dt,guide);
+    if (end && u.hospital && u.mode===HOMEWARD && !u.path.length) {
+      u.speed=car.speed=0;
+      if (u.frontier<110) {
+        if (u.job) this.calls.finish(u.job,true);
+        this._drop(u);
+      } else u.search=hospitalRoute(u.edge.b,u.tx,u.tz,u.edge);
     }
-    if (u.s > u.edge.len) u.s = u.edge.len;
-    if (!(u.s >= 0)) u.s = 0;
-
-    this._place(u, dt);
   }
 
   // Two vehicles can stop nose to nose on a narrow street. Ease past a
@@ -1482,14 +1404,14 @@ export class Ambulance {
     const free = (o,shift,r) => {
       const x = o.x-u.x, z = o.z-u.z;
       const along = x*fx+z*fz;
-      return along < -4 || along>13 || Math.abs(fx*z-fz*x-shift)>r
+      return along < -4 || along>20 || Math.abs(fx*z-fz*x-shift)>r
         || !sameLevel(u.y,o.y,Math.abs(along));
     };
     for (let k=0;k<2;k++) {
       const sign = (side>0 ? -1 : 1)*(k ? -1 : 1);
       const shift = side + sign*clearance;
       const target = u.laneOff + shift;
-      if (Math.abs(target)>half || !free({x:px,z:pz},shift,2.1)) continue;
+      if (Math.abs(target)+(u.car.wid ?? 1.9)/2+.12>half || !free({x:px,z:pz},shift,2.1)) continue;
       let clear = true;
       for (const o of this.vehicles.cars ?? this.traffic.cars) {
         if (o===car || o===u.car || free(o,shift,1.22+(o.wid ?? 2)*.5)) continue;
@@ -1500,7 +1422,7 @@ export class Ambulance {
         if (!o.carried && !free(o,shift,1.5)) { clear=false; break; }
       }
       if (!clear) continue;
-      for (let d=0;d<=10;d+=2) {
+      for (let d=0;d<=18;d+=2) {
         const x=u.x+fx*d-fz*shift, z=u.z+fz*d+fx*shift;
         if (this.traffic.world?.buildingHitAt?.(x,u.y+1,z)) { clear=false; break; }
       }
@@ -1522,37 +1444,41 @@ export class Ambulance {
     const passing = u.bypass?.car;
     if (passing) {
       const ahead = (passing.x-u.x)*fx+(passing.z-u.z)*fz;
-      if (ahead < -5.2 || ahead>16 || dist(passing.x-u.x,passing.z-u.z)>16) u.bypass = null;
+      if (ahead < -5.2 || ahead>20 || dist(passing.x-u.x,passing.z-u.z)>20) u.bypass = null;
       else v = Math.min(v,2.6);
     }
     if (cars) {
       for (const o of cars) {
+        if (o.ai?.body && this.traffic.responses?.has(u.car)) continue;
+        if (o===u.bypass?.car) continue;
         const rx = o.x - u.x, rz = o.z - u.z;
         if (rx * rx + rz * rz > reach2) continue;
         const fwd = rx * fx + rz * fz;
         if (fwd <= 0 || fwd > reach) continue;
         if (Math.abs(fx * rz - fz * rx) > LAT_GATE) continue;
         if (!sameLevel(u.y, o.y, fwd)) continue;     // on another level (js/levelsep.js)
-        if (u.job && !u.bypass && u.stuckT>3 && this._t>=(u.passAt ?? 0)
-            && fwd<8 && Math.abs(o.speed)<.35 && !o.ai?.sigQ) {
+        const stopped=u.job && Math.abs(o.speed)<.35 && !o.ai?.sigQ;
+        if (stopped && !u.bypass && u.stuckT>3 && this._t>=(u.passAt ?? 0) && fwd<16) {
           this._tryPass(u,o,fx,fz,fx*rz-fz*rx,px,pz);
         }
-        const gap = fwd - 3.9;                       // centres → bumpers
+        // A stationary obstruction needs a full steering run-up.
+        const gap = fwd - (stopped ? 11 : 3.9);
         if (gap < TRAFFIC.stopGap) { v = 0; hard = true; }
         else { const fv = (gap - TRAFFIC.stopGap) / 2; if (fv < v) v = fv; }
       }
     }
     for (const o of this.units) {
       if (o === u || o.mode === FREE) continue;
+      if (o.car===u.bypass?.car) continue;
       const rx = o.x - u.x, rz = o.z - u.z;
       if (rx * rx + rz * rz > reach2) continue;
       const fwd = rx * fx + rz * fz;
       if (fwd <= 0 || fwd > reach) continue;
       if (Math.abs(fx * rz - fz * rx) > LAT_GATE) continue;
       if (!sameLevel(u.y, o.y, fwd)) continue;
-      if (this.abandoned.has(o) && !u.bypass && u.stuckT>3 && this._t>=(u.passAt ?? 0) && fwd<9)
+      if (this.abandoned.has(o) && !u.bypass && u.stuckT>3 && this._t>=(u.passAt ?? 0) && fwd<16)
         this._tryPass(u,o.car,fx,fz,fx*rz-fz*rx,px,pz);
-      const gap = fwd - 4.4;                         // a van is longer than a sedan
+      const gap = fwd - (this.abandoned.has(o) ? 11 : 4.4);
       if (gap < TRAFFIC.stopGap) { v = 0; hard = true; }
       else { const fv = (gap - TRAFFIC.stopGap) / 2; if (fv < v) v = fv; }
     }
@@ -1573,27 +1499,17 @@ export class Ambulance {
         if (Math.abs(target)<=half) u.bypass = {edge:u.edge, target};
       }
       const gap = fwd - (pcar ? 3.9 : 2.4);
-      if (gap < PLAYER_GAP) { v = 0; hard = true; }
+      if (u.bypass && !u.bypass.car && !pcar) {
+        v=Math.min(v,1.7);
+        if (fwd<4.2 && Math.abs(side)<(u.car.wid ?? 1.9)/2+.62) { v=0; hard=true; }
+      }
+      else if (gap < PLAYER_GAP) { v = 0; hard = true; }
       else { const fv = (gap - PLAYER_GAP) / 2; if (fv < v) v = fv; }
     }
     _lim.v = v; _lim.hard = hard;
   }
 
-  /**
-   * Which way out of this edge's far node. Greedy: the outgoing edge whose far
-   * end is nearest the aim point, with UTURN_PEN charged against turning back
-   * the way we came. No search and no memory — the same choice js/police.js
-   * makes, with the same real failure mode (a one-way system can walk a van
-   * into a corner the greedy rule will not plan out of) and the same valve
-   * behind it: STUCK_T, and then GIVE_UP.
-   *
-   * The honest fix is js/navigation.js, which already owns an A* over this same
-   * graph for the minimap line. It is one function to swap — this one — and it
-   * is not in this pass because a router that plans a 400 m route needs a
-   * re-plan policy (what happens when a junction is blocked, how often to
-   * re-run it, what a partially-streamed frontier does to a path) and that is a
-   * slice of its own, not a line.
-   */
+  // Legacy calls and idle vans follow connected roads without flipping lanes.
   _pickNext(e, tx, tz) {
     const node = e.b;
     const outs = node && node.out;
@@ -1602,38 +1518,11 @@ export class Ambulance {
     for (let i = 0; i < outs.length; i++) {
       const c = outs[i];
       if (!c.pts || c.pts.length < 2) continue;
-      let score = dist(c.b.x - tx, c.b.z - tz);
-      // reversing: the new edge's first direction against our last one
-      if (e.ldx * c.fdx + e.ldz * c.fdz < -0.5) score += UTURN_PEN;
+      if (!canFollow(e,c)) continue;
+      const score = dist(c.b.x - tx, c.b.z - tz);
       if (score < bestScore) { bestScore = score; best = c; }
     }
     return best;
-  }
-
-  // Pose from the polyline: centreline point, smoothed heading, right-hand lane
-  // offset, and the height of the ROAD rather than of the ground — a vehicle put
-  // on raw terrain drives in the ditch beside the embankment the road is built
-  // on, and under the deck of every bridge.
-  _place(u, dt) {
-    const e = u.edge;
-    const pose = poseOn(e, u.s, u.seg);
-    u.seg = pose.seg;
-    const targetH = Math.atan2(-pose.dx, -pose.dz);
-    u.heading = angWrap(u.heading + angWrap(targetH - u.heading) * Math.min(1, TURN_RATE * dt));
-    let offTgt = Math.min(TRAFFIC.laneOffsetK * (e.road?.w ?? 6), TRAFFIC.laneOffsetMax);
-    // Cars parked along this kerb (js/kerbparking.js): keep off their flanks,
-    // exactly as traffic.js does for its own cars. This file restated the lane
-    // offset before kerb parking existed, and the van drove through the row.
-    const tr = this.traffic;
-    if (tr?.kerbOf && e.road && tr.kerbOf(e.road) === -laneSide()*e.offSign)
-      offTgt = Math.max(0, Math.min(offTgt, e.road.w / 2 - tr.kerbIntrudes - 0.35 - (u.car?.wid ?? 1.9) / 2));
-    const lane = u.bypass?.target ?? laneSide()*offTgt;
-    u.laneOff += (lane - u.laneOff) * Math.min(1, (u.bypass ? 1.7 : 3) * dt);
-    const hx = -Math.sin(u.heading), hz = -Math.cos(u.heading);
-    u.x = pose.x - hz * u.laneOff;                 // right of heading = (−hz, hx)
-    u.z = pose.z + hx * u.laneOff;
-    u.y = this._roadY(u);
-    this._write(u, dt);
   }
 
   _roadY(u) {
@@ -1721,7 +1610,7 @@ export class Ambulance {
     this.cars.length = 0;
     this._t = this._now();
     this._callAt = 0;
-    this._sirenAt = 0;
+    this.warning.stop();
     this._ambientAt = 0;
   }
 

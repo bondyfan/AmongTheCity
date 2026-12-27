@@ -1,5 +1,9 @@
 import { balconyEdges, codeFor, homeAt } from './households.js';
 import { railFittings, dressFloor } from './front-detail.js';
+import { furnishRoom as furnishHouse } from './room-detail/house.js';
+import { furnishRoom as furnishOffice } from './room-detail/office.js';
+import { roomUse } from './room-detail/scope.js';
+import { furnishFlat, furnishStorage } from './room-detail/flats.js';
 // ---- pieces.js: a building as a pile of boxes that happen to be touching ----
 // This is the Teardown trick, and it is the whole reason a missile can take a
 // bite out of a block of flats and leave the staircase hanging in the air.
@@ -52,6 +56,7 @@ import { INTERIOR, ROOF_DARKEN, WALL_AO } from './config.js';
 import { planToWorld } from './interiors.js';
 import { shopEdges } from './liege/streets.js';
 import { shopShell } from './stores/shop-boards.js';
+import { pickupPieces } from './stores/alza/layout.js';
 import { isTamTam } from './liege/carre-site.js';
 import { frontage as cafeFront } from './epee/site.js';
 import { rowFor, edgeRoles, BAY_PITCH, NOVA_WINDOW, litPane, NOVA_RAIL, signBand, signOverGround, hasParapet,
@@ -208,7 +213,7 @@ function spansOf(gaps) {
 // One plan wall → a row of panels standing on floor `fy`. Openings become a
 // HEADER piece only (the bit of wall above the door), which is what stops a
 // doorway reading as a missing tooth: you walk through a real lintel.
-function emitWall(out, plan, w, fy, thick, col, kind, panelW, weak, doorH) {
+function emitWall(out, plan, w, fy, thick, col, kind, panelW, weak, doorH, clip) {
   const du = w.u1 - w.u0, dv = w.v1 - w.v0;
   const L = Math.hypot(du, dv);
   if (L < 0.12) return;
@@ -232,7 +237,28 @@ function emitWall(out, plan, w, fy, thick, col, kind, panelW, weak, doorH) {
       planToWorld(plan.fr, u, v, _w);
       // half the panel length: a partition may reach right up to the outer
       // wall, but never through it
-      if (!test(_w.x, _w.z, plan.block ? .06 : pw * 0.5)) continue;
+      if (!test(_w.x, _w.z, plan.block ? .06 : pw * 0.5)) {
+        // A slightly skew facade can clip just a few cm off the last
+        // panel. Retain the solid runs up to the lining on either side
+        // of a cut, instead of connecting all flats along the windows.
+        if (!clip || isGap) continue;
+        const n=Math.ceil(pw/.14), step=pw/n;
+        const margin=Math.hypot(step,thick)/2;
+        let start=-1;
+        for (let j=0;j<=n;j++) {
+          const t=((j+.5)*step-pw/2)/L;
+          planToWorld(plan.fr,u+du*t,v+dv*t,_w);
+          if (j<n && test(_w.x,_w.z,margin)) {
+            if (start<0) start=j;
+          } else if (start>=0) {
+            const mid=((j+start)*step-pw)/(2*L);
+            planToWorld(plan.fr,u+du*mid,v+dv*mid,_w);
+            push(out,_w.x,fy+yT/2,_w.z,(j-start)*step/2,yT/2,thick/2,yaw,col,kind,weak);
+            start=-1;
+          }
+        }
+        continue;
+      }
       if (isGap && w.sill) {
         push(out, _w.x, fy + w.sill / 2, _w.z, pw / 2, w.sill / 2, thick / 2, yaw, col, kind, weak);
         if (yT <= yB) continue;
@@ -300,6 +326,8 @@ function* emitSlabGen(out, plan, top, voids, tile, col, kind, dark, split, thick
   // wall; ~0.7 m sub-tiles reach to within half a metre of the ring, which is
   // inside the outer wall's own thickness and therefore invisible
   const SUB = clamp(Math.round(Math.max(tu, tv) / 0.7), 2, 5);
+  const run=plan.floors[0]?.stair?.parallel && voids?.includes(plan.core?.run) ? plan.core.run : null;
+  const landing=run && (plan.core.runSide ? run.v0 : run.v1);
   for (let iu = 0; iu < nu; iu++) {
     const u0 = -fr.hu + iu * tu, u = u0 + tu / 2;
     for (let iv = 0; iv < nv; iv++) {
@@ -321,6 +349,14 @@ function* emitSlabGen(out, plan, top, voids, tile, col, kind, dark, split, thick
       const su = tu / SUB, sv = tv / SUB;
       for (let a = 0; a < SUB; a++) for (let b = 0; b < SUB; b++) {
         const cu = u0 + (a + 0.5) * su, cv2 = v0 + (b + 0.5) * sv;
+        // A centre test leaves up to half a tile missing under the foot
+        // turning off the last step. End the slab exactly at the flight.
+        if (run && cu>run.u0 && cu<run.u1 && Math.abs(cv2-landing)<sv/2) {
+          const low=plan.core.runSide ? cv2-sv/2 : landing;
+          const high=plan.core.runSide ? landing : cv2+sv/2;
+          if (high-low>.001) emit(cu,(low+high)/2,su/2,(high-low)/2);
+          continue;
+        }
         if (inVoid(cu, cv2)) continue;
         emit(cu, cv2, su / 2, sv / 2);
       }
@@ -849,21 +885,25 @@ function emitStair(out, plan, st, col) {
   const n = st.steps, rise = (st.y1 - st.y0) / n;
   const L = r.u1 - r.u0, go = L / n;
   const across = r.v1 - r.v0;
+  // The first three noses can all be within a foot radius at the side
+  // approach. Keep their combined rise below the controller's step limit.
+  const start = st.parallel ? Math.min(rise,.156) : rise;
+  const rest = n>3 ? (st.y1-st.y0-3*start)/(n-3) : rise;
   for (let i = 0; i < n; i++) {
     const k = st.dir > 0 ? i : n - 1 - i;
     const u = r.u0 + (k + 0.5) * go, v = (r.v0 + r.v1) / 2;
-    const top = st.y0 + (i + 1) * rise;
+    const top = st.parallel ? st.y0+Math.min(i+1,3)*start+Math.max(0,i-2)*rest : st.y0+(i+1)*rise;
     planToWorld(fr, u, v, _w);
     // A tread only needs clearance for its own DEPTH: placeCore already
     // proved the whole shaft rectangle sits inside the outline, so the width
     // direction is safe by construction. Demanding the full half-diagonal here
     // cost 33 buildings their staircase — the tests caught it.
     if (!test(_w.x, _w.z, go * 0.6)) continue;
-    // each tread is a solid block from the floor up to its own nose: a filled
-    // stair, like poured concrete, so nobody can fall between the treads
-    const h = top - st.y0;
-    push(out, _w.x, st.y0 + h / 2, _w.z, go / 2, h / 2, across / 2 - 0.05,
+    // Thin treads above the previous run leave headroom underneath.
+    const h = st.parallel ? Math.min(top-st.y0,.215) : top-st.y0;
+    const tread=push(out, _w.x, top - h / 2, _w.z, go / 2, h / 2, across / 2 - (st.parallel ? 0 : .05),
       fr.yaw, col, 'stair', false, 0.88, 1.02);
+    if (st.parallel) tread.parallel=true;
   }
 }
 
@@ -872,7 +912,9 @@ function emitStair(out, plan, st, col) {
 function emitRail(out, plan, r, fy, col) {
   const fr = plan.fr, test = plan._foot;
   const H = 1.05, T = 0.07;
-  const edges = [
+  const railV = plan.core?.runSide ? r.v0 : r.v1;
+  const edges = r === plan.core?.run && plan.floors[0].stair?.parallel
+    ? [[r.u0+1.14,railV,r.u1-1.14,railV]] : [
     [r.u0, r.v0, r.u1, r.v0], [r.u0, r.v1, r.u1, r.v1],
     [r.u0, r.v0, r.u0, r.v1], [r.u1, r.v0, r.u1, r.v1],
   ];
@@ -1051,6 +1093,11 @@ function furnish(out, plan, floor, room, fi) {
   const w = room.u1 - room.u0, d = room.v1 - room.v0;
   if (w < 1.2 || d < 1.2) return;
   const R = (s) => rnd(seed, s + Math.round((room.u0 + room.v0) * 7));
+  const use = roomUse(plan,fi);
+  const arrange = use === 'house' ? furnishHouse : use === 'office' ? furnishOffice :
+    use === 'flats' ? furnishFlat : null;
+  if (arrange?.({out,plan,floor,room,fi,prop,workstation,push,propRow})) return;
+  const before=out.length;
   switch (room.kind) {
     case 'living':
       prop(out, plan, room, fy, 'sofa', 0.22, 0.5, 0, seed);
@@ -1073,6 +1120,10 @@ function furnish(out, plan, floor, room, fi) {
       prop(out, plan, room, fy, 'sink', 0.85, 0.8, 0, seed + 11);
       break;
     case 'hall':
+      if (use==='industrial') {
+        furnishStorage({out,plan,floor,room,fi,push});
+        break;
+      }
       prop(out, plan, room, fy, 'shelf', 0.5, 0.1, 0, seed + 12, 0.7);
       break;
     case 'classroom': {
@@ -1184,7 +1235,7 @@ function furnish(out, plan, floor, room, fi) {
       }
       break;
     }
-    case 'storage': case 'hall': {
+    case 'storage': {
       const n = clamp(Math.floor(d / 5.5), 1, 6);
       for (let i = 0; i < n; i++) {
         const vf = 0.12 + ((i + 0.5) / n) * 0.76;
@@ -1303,6 +1354,9 @@ function furnish(out, plan, floor, room, fi) {
     }
     default: break;
   }
+  if (out.length===before && ((use==='garage' && room.kind==='garage') ||
+      (use==='industrial' && room.kind==='storage')))
+    furnishStorage({out,plan,floor,room,fi,push});
 }
 
 // ---- the two build phases ------------------------------------------------
@@ -1358,13 +1412,14 @@ export function* interiorPiecesGen(plan) {
     yield;
     yield* emitPerimeterGen(out, plan, fi, 'lin');
     yield;
+    const clipPartitions=!!roomUse(plan,fi);
     for (const w of floor.walls) {
       const isShop = w.kind === 'shopfront';
       emitWall(out, plan, w, floor.y,
         w.kind === 'core' ? I.wallT * 1.5 : isShop ? 0.06 : I.wallT,
         isShop ? 0xa8c4d8 : pal.wall,
         isShop ? 'glass' : 'wall', plan.panel, isShop,
-        isShop ? 2.6 : I.doorH);
+        isShop ? 2.6 : I.doorH, clipPartitions && !isShop && w.kind!=='core');
     }
     yield;
     if (plan.block) {
@@ -1411,6 +1466,7 @@ export function* interiorPiecesGen(plan) {
             plan.fr.yaw, 0xb4b8bc, 'prop', true, 0.94, 1.02);
       }
     }
+    if (!fi && plan.alza) pickupPieces(out,plan,push);
     for (const room of floor.rooms) { furnish(out, plan, floor, room, fi); yield; }
   }
   // the top floor needs a ceiling of its own — the facade's roof cap is
@@ -1419,7 +1475,7 @@ export function* interiorPiecesGen(plan) {
   // the ceiling does NOT subdivide at the boundary: a two-metre inset up there
   // is hidden by the wall head, and subdividing it tripled the piece count of
   // every wide-span building in the city
-  yield* emitSlabGen(out, plan, topFloor.y + plan.sH, plan.block ? [] : topFloor.open, tile * 1.35, pal.ceil, 'ceil', 1, false);
+  yield* emitSlabGen(out, plan, topFloor.y + plan.sH, plan.block || plan.floors[0].stair?.parallel ? [] : topFloor.open, tile * 1.35, pal.ceil, 'ceil', 1, false);
   return out;
 }
 

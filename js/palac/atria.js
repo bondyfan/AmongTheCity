@@ -52,7 +52,12 @@ export function drum(k,level) {
     rim(-.58,.04,white);
     const start=lights?.mark();
     rim(-.51,-.42,light,'light',r-.02);
-    rim(.03,1.08,glass,'glass');
+    const [x,z]=p(m,r*Math.cos((b-a)/2),0);
+    const section=(lo,h,kind)=>k.solids.add(x,z,y+lo,2*r*Math.sin((b-a)/2),.09,h,kind,-Math.sin(m),Math.cos(m));
+    fittings(k,'drum'+level)(i,()=>{
+      rim(.03,1.08,glass,'glass');
+      section(.03,1.02,'glass');
+    },'glass');
     rim(1.05,1.13,gold,'brass');
     strip(1.13,r-.05,r+.05,gold,'brass');
     strip(-.5,r,r+.16,light,'light');
@@ -60,8 +65,8 @@ export function drum(k,level) {
       lights.bind(sector,start);
       lights.segment(sector,p(a,r+.04,-.515),p(b,r+.04,-.515),.26,.096);
     }
-    const [x,z]=p(m,r*Math.cos((b-a)/2),0);
-    k.solids.add(x,z,y-.48,2*r*Math.sin((b-a)/2),.09,1.61,'wall',-Math.sin(m),Math.cos(m));
+    section(-.48,.51,'wall');
+    section(1.05,.08,'rail');
     if(i%2===0)k.box(...p(b,r,.03),.033,.033,1.04,0x899498);
   }
   // The cut square's corners must still stop the camera and vertical rays.
@@ -95,9 +100,14 @@ export function railings(k,{box:[a,b,c,d],flight:f,level}) {
       k.box(x,z,y,w+.1,h+.1,H-.46,white,'in',true);
       return;
     }
-    k.box(x,z,y,w,h,1.08,glass,'glass',true);
-    k.box(x,z,y+1.06,w+.04,h+.04,.08,gold,'brass');
     const count=Math.ceil(length/2);
+    for(let i=0;i<count;i++){
+      const t=length*((i+.5)/count-.5);
+      fittings(k,['rail',level,x,z].join('.'))(i,()=>{
+        k.box(vertical?x:x+t,vertical?z+t:z,y,vertical?w:w/count,vertical?h/count:h,1.08,glass,'glass',true);
+      },'glass');
+    }
+    k.box(x,z,y+1.06,w+.04,h+.04,.08,gold,'brass');
     for(let i=0;i<=count;i++)k.box(x+w*(i/count-.5),z+h*(i/count-.5),y,.038,.038,1.09,0x829098);
   }
   rail(a,b,d,true,f?.du<0);

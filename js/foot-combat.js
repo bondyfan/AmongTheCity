@@ -1,6 +1,6 @@
 import { actors, stepActor } from './npc-impact.js';
 import * as THREE from 'three';
-import { combatEvent } from './room-combat.js';
+import { combatEvent, streetShot } from './room-combat.js';
 import { relaxed } from './playrules.js';
 import { Armory } from './armory.js';
 import { Hands } from './handguns.js';
@@ -13,9 +13,10 @@ const chest = p => ({ x: p.pos.x, y: p.y+(p._cit?.headTop ?? 1.76)*.8, z: p.pos.
 const aim = new THREE.Vector3(), muzzle = new THREE.Vector3();
 
 export class FootCombat {
-  constructor({scene, world, combat, cars, report}) {
+  constructor({scene, world, combat, traffic, cars, report}) {
     this.world = world;
     this.combat = combat;
+    this.traffic = traffic;
     if (combat.peds) combat.peds.world = world;
     this.cars = cars;
     this.report = report;
@@ -33,8 +34,7 @@ export class FootCombat {
 
   giveWeapon(slot) {
     if (!this.arms.refillSlot(slot)) return false;
-    // Settings and vehicles own the controls. Wait for walking input before
-    // drawing the gun, otherwise the next blocked frame holsters it again.
+    // Wait until gameplay owns the controls again.
     this.pendingWeapon = slot;
     return true;
   }
@@ -56,8 +56,8 @@ export class FootCombat {
     this.arms.equip(slot,input.attackHeld);
     input.cancelCombat();
     if (aiming) input.mouse.right = true;
-    player.aimLock = !!slot;
-    this.hud.feedback(slot ? this.arms.gun.name+' '+this.arms.gun.label : 'Pěsti');
+    player.aimLock = !!slot && !player.inCar && !player.bike;
+    this.hud.feedback(slot ? this.arms.gun.name+' '+this.arms.gun.label : player.inCar ? 'Zbraň schovaná' : 'Pěsti');
     if (slot) this.sounds?.draw(this.arms.gun);
     actionSound('equip');
   }
@@ -161,19 +161,22 @@ export class FootCombat {
     else if (kind === 'melee') this.feedback('Náraz');
   }
 
-  fire(player,camera,spread) {
-    const a = this.arms, gun = a.gun, o = chest(player), combat = this.combat;
+  fire(player,camera,spread,driver = null) {
+    const a = this.arms, gun = a.gun, o = driver?.origin ?? chest(player), combat = this.combat;
     camera.getWorldDirection(aim);
-    if (spread > .001) {
+    const yaw = driver ? Math.atan2(-aim.x,-aim.z) : player.heading;
+    const publicShot = !driver || driver.passenger;
+    if (spread > .001 && (!publicShot || !this.pvp?.steadyAim?.(gun))) {
       const r = spread*.016*(1-.64*a.zoom)*Math.sqrt(Math.random())/a.magnification, t = Math.random()*Math.PI*2;
-      aim.x += Math.cos(player.heading)*r*Math.cos(t);
-      aim.z -= Math.sin(player.heading)*r*Math.cos(t);
+      aim.x += Math.cos(yaw)*r*Math.cos(t);
+      aim.z -= Math.sin(yaw)*r*Math.cos(t);
       aim.y += r*Math.sin(t);
       aim.normalize();
     }
-    const targets = this.pvp ? [...combat.targets,this.pvp] : combat.targets;
-    const cars=this.cars();
-    const path = shotPath(this.world,camera.position,aim,o,gun.range,cars,targets);
+    const targets = this.pvp && publicShot ? [...combat.targets,this.pvp] : combat.targets;
+    const cars=this.cars(!!gun.rocket);
+    const cast = dir => shotPath(this.world,camera.position,dir,o,gun.range,cars,targets,driver ? player : null);
+    const path = cast(aim);
     // Launch from behind the muzzle so a nearby wall cannot be bypassed.
     // The pod integration takes over from here, never a second bullet hit.
     if (gun.rocket && !this.launch?.(o,path.dir)) {
@@ -187,10 +190,10 @@ export class FootCombat {
       for(let i=1;i<gun.pellets;i++) {
         const t=turn+i*2.4, r=.055*(1-.31*a.zoom)*Math.sqrt(i/gun.pellets);
         const dir=aim.clone();
-        dir.x+=Math.cos(player.heading)*r*Math.cos(t);
-        dir.z-=Math.sin(player.heading)*r*Math.cos(t);
+        dir.x+=Math.cos(yaw)*r*Math.cos(t);
+        dir.z-=Math.sin(yaw)*r*Math.cos(t);
         dir.y+=r*Math.sin(t);
-        paths.push(shotPath(this.world,camera.position,dir.normalize(),o,gun.range,cars,targets));
+        paths.push(cast(dir.normalize()));
       }
     }
     const person=h=>h && (h.kind==='head' || h.kind==='body');
@@ -218,7 +221,7 @@ export class FootCombat {
     this.stats.last = hit && { kind:hit.kind, point:hit.point, distance:hit.distance };
     // Visuals may start at the actual barrel only while it is in front of
     // the shoulder and behind the impact. Never draw through close cover.
-    const tip = this.hands.current?.tip;
+    const tip = driver ? driver.model.tip : this.hands.current?.tip;
     if (tip) tip.getWorldPosition(muzzle);
     if (!tip || muzzle.distanceTo(o) > Math.min(1.45,hit?.distance ?? Infinity))
       muzzle.copy(pointAt(o,dir,Math.min(.6,(hit?.distance ?? 1)*.5)));
@@ -227,14 +230,18 @@ export class FootCombat {
     this.sounds.fire(gun, muzzle, inside);
     // Keep sound and replication at the avatar. Only the local flash and
     // tracer use the first-person barrel, and only on this side of cover.
-    const local = this.viewMuzzle?.();
+    const local = driver ? null : this.viewMuzzle?.();
     const start = local && local.distanceTo(o)<(hit?.distance ?? Infinity) ? local : muzzle;
-    if (!gun.rocket) this.fx.fire(start,end,gun.key!==2,player.heading,a.scoped,start===local && gun.key===2);
+    if (!gun.rocket) this.fx.fire(start,end,gun.key!==2,yaw,!driver && a.scoped,
+      (start===local || !!driver?.car.mesh?.userData.cabin) && gun.key===2);
     this.world.interiors?.palac?.visitors?.panic(o);
     const human=!!primary, peer=human && this.pvp && hit.source===this.pvp;
     for(const {path:p,hits} of people.values()) {
       if(this.pvp && p.hit.source===this.pvp) continue;
-      const result=combat.bullet(p.hit,gun.damage*hits,player);
+      let result;
+      this.resolvingShot=true;
+      try { result=combat.bullet(p.hit,gun.damage*hits,player); }
+      finally { this.resolvingShot=false; }
       this.hud.feedback(result==='down' ? 'Sražen' : p.hit.kind==='head' ? 'Zásah hlavy' : 'Zásah','#ff8268');
     }
     for (const p of surfaces) this.surface(p.hit,'bullet',gun.damage);
@@ -252,28 +259,50 @@ export class FootCombat {
       } else this.hud.feedback(name+' · Zásah','#ffe5a7');
       this.emit?.({type:'hunt',kind:h.kind,row});
     }
+    const ev=combatEvent(a.slot,muzzle,end,peer || gun.rocket || animals.has(hit?.object) ? null : hit,inside);
+    if (human && (hit.object.car || hit.seat || hit.object.peer?.state?.veh)) ev.occupant=true;
+    streetShot(ev,this);
     if (this.emit) {
-      const ev=combatEvent(a.slot,muzzle,end,peer || gun.rocket || animals.has(hit?.object) ? null : hit,inside);
       if (peer) this.pvp.attach(ev,hit,o,primary.hits);
       this.emit(ev);
     }
     if (combat.now >= this.alertAt) {
-      combat.peds?.panic(o.x,o.z,38);
       if (!human) this.report('strelba',o.x,o.z);
       this.alertAt = combat.now+2.8;
     }
   }
 
-  update(dt, player, camera, input, available, pressed) {
+  update(dt, player, camera, input, available, pressed, driving = false) {
     this.fx.update(dt);
     for (const p of actors(this.world?.scene) ?? []) if (p.fall) stepActor(p,dt);
     const a = this.arms;
-    if (available && this.pendingWeapon) {
+    const driver = player.driverAction;
+    if ((available || driving) && this.pendingWeapon) {
       input.cancelCombat();
       pressed = false;
       this.select(this.pendingWeapon, player, input);
       this.pendingWeapon = null;
     }
+    // Stow the walking rig while the doors or driver own the shoulders.
+    // Preserve the selected slot and its real magazine across that handoff.
+    if (driver || player.boarding?.veh?.mesh?.userData?.body || player.exiting?.veh?.mesh?.userData?.body ||
+        player.doorAnim?.veh?.mesh?.userData?.body) {
+      this.hands.hide();
+      this.boom=undefined;
+      player.aimLock=false;
+      if (!driving && !this.stowed && this.armed) {
+        a.cancel(input.attackHeld);
+        input.cancelCombat();
+      }
+      this.stowed=!driving;
+      const spread=a.bloom;
+      const action=driver?.step(dt,this,camera,input,pressed,driving);
+      if (action==='shot') this.fire(player,camera,spread,driver);
+      else if (action==='empty') actionSound(action);
+      this.hud.update(dt,a,driving,false,driver);
+      return;
+    }
+    this.stowed=false;
     if (!available && this.armed) {
       this.select(0,player,input);
       this.boom = undefined;

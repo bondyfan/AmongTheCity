@@ -1,5 +1,7 @@
 import { ARMS, Armory } from '../armory.js';
-import { bases, sites, ray, move } from './match-map.js';
+import { sites, ray, move } from './match-map.js';
+import { atBase, atRack, bases, gateX, laneZ, preparing, spawn, capacity, occupied } from './match-route.js';
+export { atBase };
 
 export const phases=['teams','staging','count','live','planted','result','end'];
 export const reasons=['time','eliminated','defused','blast','draw'];
@@ -23,10 +25,16 @@ export function stride(input,yaw,dt) {
     (-forward*Math.cos(yaw)-side*Math.sin(yaw))*speed];
 }
 export const playing=g=>g.phase==='live'||g.phase==='planted';
-export const atBase=p=>p.team!==null && dist(p,bases[p.team])<=3.35;
+export function walkPlayer(game,p,c,dt) {
+  if (!p.hp || (!preparing(game) && !playing(game))) return;
+  const [dx,dz]=stride(c,c.yaw??p.yaw,dt);
+  const x=p.x,z=p.z;
+  move(p,dx,dz,preparing(game)?game:null);
+  p.speed=Math.hypot(p.x-x,p.z-z)/Math.max(.001,dt);
+}
 export function validSession(s) {
   return !!s && typeof s.id==='string' && s.id.length>0 && s.id.length<=256 &&
-    ['bomb','elimination'].includes(s.mode) && Array.isArray(s.players) &&
+    (s.mapId===undefined || s.mapId==='dead-dust') && ['bomb','elimination'].includes(s.mode) && Array.isArray(s.players) &&
     s.players.length>=2 && s.players.length<=8 && new Set(s.players).size===s.players.length &&
     s.players.every(uid=>typeof uid==='string' && /^[a-zA-Z0-9_:-]{1,40}$/.test(uid));
 }
@@ -39,7 +47,7 @@ export class Round {
     this.mode=session.mode;
     this.wins=session.wins===1 ? 1 : 2;
     this.players=[...session.players].sort().map((uid,i)=>({
-      uid,i,team:null,arms:new Armory(),seq:0,last:now,controls:neutral(),x:7,z:32,yaw:Math.PI,
+      uid,i,team:null,arms:new Armory(),seq:0,last:now,controls:neutral(),...spawn(i),armed:false,
       hp:100,pitch:0,speed:0,progress:0,kills:0,shots:0,
     }));
     this.score=[0,0];
@@ -52,22 +60,31 @@ export class Round {
   input(i,data,now) {
     const p=this.players[i];
     if (!p || !data || !Number.isSafeInteger(data.seq) || data.seq<=p.seq || this.phase==='end') return false;
-    const {forward,side,yaw,pitch,slot,team}=data;
+    const {forward,side,yaw,pitch,slot}=data;
     if (![forward,side,yaw,pitch].every(Number.isFinite) || Math.abs(forward)>1 || Math.abs(side)>1 ||
         Math.abs(yaw)>Math.PI+.001 || Math.abs(pitch)>1.401 || !validSlot(slot)) return false;
     p.seq=data.seq;
     p.last=now;
-    if (this.phase==='teams') {
-      if ((team===0||team===1) && p.team!==team &&
-          this.players.filter(q=>q.team===team).length<Math.ceil(this.players.length/2)) p.team=team;
-      if (this.players.every(q=>q.team!==null)) this.stage(now);
-      return true;
-    }
-    if (data.round!==this.round || data.phase==='teams' || !p.hp) return true;
+    if (data.round!==this.round || !p.hp || (!preparing(this) && !playing(this))) return true;
     p.yaw=yaw;
     p.pitch=pitch;
-    p.controls={forward,side,slot,aim:data.aim===true,held:data.held===true,use:data.use===true,
-      pressed:data.pressed===true||p.controls.pressed,reload:data.reload===true||p.controls.reload};
+    // A packet sent before the start can never fire, even if it arrives late.
+    const live=playing(this) && playing(data) && p.armed;
+    const held=data.held===true;
+    if (!live && held) p.triggerLocked=true;
+    if (!held) p.triggerLocked=false;
+    const shoot=live && !p.triggerLocked;
+    const use=data.use===true;
+    p.controls={forward,side,slot:p.armed?slot:2,aim:live && data.aim===true,
+      held:shoot && held,pressed:shoot && (data.pressed===true || p.controls.pressed),
+      use:live && use,reload:live && (data.reload===true || p.controls.reload)};
+    // Pressing E in the lobby or holding it all the way to the counter
+    // cannot collect a replica. Test the edge at the authoritative position.
+    if (preparing(this) && !p.armed && use && !p.using && atRack(p)) {
+      p.armed=true;
+      p.arms.equip(2,false);
+    }
+    p.using=use;
     return true;
   }
   stage(now) {
@@ -79,10 +96,9 @@ export class Round {
     for (const p of this.players) {
       const base=bases[p.team], s=p.team ? 1 : -1;
       const n=count[p.team]++;
-      Object.assign(p,{x:base.x+([0,1,-1,0][n]),z:s*(38.5+(n===3?1:0)),yaw:p.team?0:Math.PI,
-        hp:100,pitch:0,speed:0,progress:0,shots:0,controls:neutral(),last:now});
+      Object.assign(p,{x:base.x-1.6,z:s*(laneZ+(n-1.5)*1.1),yaw:-Math.PI/2,
+        hp:100,pitch:0,speed:0,progress:0,shots:0,controls:neutral(),armed:false});
       p.arms.restore([]);
-      p.arms.equip(2,false);
     }
   }
   finish(team,reason,now) {
@@ -94,7 +110,7 @@ export class Round {
     for(const p of this.players) {p.progress=0;p.speed=0;}
   }
   step(dt,now) {
-    if (this.phase==='teams' || this.phase==='end') return;
+    if (this.phase==='end') return;
     if (this.phase==='result') {
       if (now>=this.until) {this.round++;this.stage(now);}
       return;
@@ -110,13 +126,11 @@ export class Round {
       if (!p.hp) continue;
       if (now-p.last>420) p.controls=neutral();
       const c=p.controls,a=p.arms;
+      walkPlayer(this,p,c,dt);
+      if (p.team===null && p.x>=gateX) p.team=Number(p.z>0);
+      if (!p.armed) continue;
       if (c.slot && c.slot!==a.slot) a.equip(c.slot,c.held);
       if (c.reload) {a.startReload();c.reload=false;}
-      const [dx,dz]=stride(c,p.yaw,dt);
-      const x=p.x,z=p.z;
-      move(p,dx,dz);
-      if (!playing(this) && Math.sign(bases[p.team].z)*p.z<24) p.z=z;
-      p.speed=Math.hypot(p.x-x,p.z-z)/Math.max(.001,dt);
       const act=action(this,p);
       if (act && c.use && !a.reload && !c.held && !c.pressed && !c.forward && !c.side) {
         p.progress+=dt/act.duration;
@@ -133,7 +147,8 @@ export class Round {
       c.pressed=false;
     }
     if (!playing(this)) {
-      if (!this.players.every(atBase)) {this.phase='staging';this.until=0;}
+      if (this.players.some(p=>p.team===null)) return;
+      if (!this.players.every(p=>p.armed && atBase(p) && now-p.last<1000)) {this.phase='staging';this.until=0;}
       else if(this.phase==='staging') {this.phase='count';this.until=now+3000;}
       else if(now>=this.until) {this.phase='live';this.until=now+100000;}
       return;
@@ -142,6 +157,7 @@ export class Round {
     else if (!this.bomb && !this.players.some(p=>p.team && p.hp)) this.finish(0,'eliminated',now);
   }
   fire(p) {
+    if (!playing(this) || !p.armed || !p.hp) return;
     const a=p.arms,gun=a.gun;
     const spread=(gun.pellets ? .04 : .009*(Math.max(0,a.bloom-.37)+p.speed*.04))*(1-a.zoom*.7);
     const count=gun.pellets||1;
@@ -164,7 +180,7 @@ export class Round {
     const {phase,round:number,score,reason,winner,bomb,until}=this;
     const players=this.players.map(p=>{
       const a=p.arms;
-      return {team:p.team,x:round(p.x),z:round(p.z),yaw:round(p.yaw),pitch:round(p.pitch),speed:round(p.speed),
+      return {team:p.team,armed:p.armed,ack:p.seq,x:round(p.x),z:round(p.z),yaw:round(p.yaw),pitch:round(p.pitch),speed:round(p.speed),
         hp:p.hp,progress:round(p.progress),kills:p.kills,slot:a.slot||2,mag:a.ammo?.rounds??0,reserve:a.ammo?.reserve??0,
         reload:round(a.reloadPhase),draw:round(a.draw),kick:round(a.kick),zoom:round(a.zoom)};
     });
@@ -178,13 +194,19 @@ export function validSnapshot(s,count,seq) {
     Array.isArray(s.score) && s.score.length===2 && s.score.every(x=>Number.isInteger(x)&&x>=0&&x<=2) &&
     (s.bomb===null || (Number.isFinite(s.bomb?.x) && Number.isFinite(s.bomb.z) && sites.some(t=>t.name===s.bomb.name && dist(s.bomb,t)<3.36))) &&
     (s.phase!=='planted' || s.bomb!==null) &&
+    (!preparing(s) || (s.bomb===null && s.winner===null && s.reason===null)) &&
     Array.isArray(s.players) && s.players.length===count && s.players.every(p=>p &&
+      Number.isSafeInteger(p.ack) && p.ack>=0 && typeof p.armed==='boolean' &&
+      (p.armed ? p.team!==null : (s.phase==='teams'||s.phase==='staging') && p.slot===2 &&
+        !p.mag && !p.reserve && !p.reload && !p.zoom && !p.kick && !p.draw) &&
       ([0,1].includes(p.team)||(s.phase==='teams' && p.team===null)) && validSlot(p.slot) &&
+      (s.phase!=='count' || atBase(p)) &&
       [p.x,p.z,p.yaw,p.pitch,p.progress,p.speed,p.kick,p.zoom,p.reload,p.draw,p.hp,p.kills,p.mag,p.reserve].every(Number.isFinite) &&
-      Math.abs(p.x)<37 && Math.abs(p.z)<41 && Math.abs(p.pitch)<=1.41 && Math.abs(p.yaw)<=3.144 &&
+      p.x> -55 && p.x<37 && Math.abs(p.z)<47 && Math.abs(p.pitch)<=1.41 && Math.abs(p.yaw)<=3.144 &&
       [p.zoom,p.draw,p.reload,p.kick,p.progress].every(v=>v>=0&&v<=1) &&
       p.hp>=0 && p.hp<=100 && p.mag>=0 && p.mag<=ARMS[p.slot].mag && p.reserve>=0 && p.reserve<=ARMS[p.slot].stock) &&
-    Array.isArray(s.effects) && s.effects.length<=16 && s.effects.every(f=>Array.isArray(f) && f.length===6 &&
+    [0,1].every(i=>occupied(s,i)<=capacity(s)) &&
+    Array.isArray(s.effects) && (!preparing(s) || !s.effects.length) && s.effects.length<=16 && s.effects.every(f=>Array.isArray(f) && f.length===6 &&
       Number.isInteger(f[0]) && f[0]>=0 && f[0]<count && validSlot(f[1]) && f.every(Number.isFinite) &&
       f.slice(2,5).every(n=>Math.abs(n)<1000));
 }

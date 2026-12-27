@@ -48,6 +48,7 @@ test('night, wet autumn and a clear summer noon all reach the same race light',(
       assert.deepEqual(out,from);
       assert.equal(raceLight(hour,0,reduced),hour);
       dissolve(out,from,to,.35,reduced);
+      assert.equal(out.cropDay,from.cropDay);
       if (!reduced) {
         assert.ok(out.wind>1.5);
         assert.ok(Math.abs(raceLight(hour,.35,false)-hour)>.06);
@@ -55,6 +56,7 @@ test('night, wet autumn and a clear summer noon all reach the same race light',(
       if (weather==='rain') assert.ok(out.rain>0 && out.rain<from.rain);
       if (weather==='snow') assert.ok(out.snow>0 && out.snow<from.snow);
       dissolve(out,from,to,1,reduced);
+      assert.equal(out.cropDay,to.cropDay);
       for (const k of ['snow','wet','cloud','rain','flakes','fog','soilWet']) assert.equal(out[k],0);
       assert.equal(out.bare,false);
       assert.equal(raceLight(hour,1,reduced)%1,.5);

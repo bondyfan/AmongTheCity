@@ -4,6 +4,7 @@ import { placeById } from './startplace.js';
 import { makePanel, el } from './panel.js';
 import { DEFAULT_FREE_REALISTIC } from './playrules.js';
 import { FREE_OPEN_SHARE } from './carlocks.js';
+import { isDevMode } from './devaccess.js';
 
 // Small skyline drawings in the same dusk palette as the menu background.
 const skylines = {
@@ -47,7 +48,8 @@ function skyline(id) {
 export function chooseCity(saved, last, island = null, world = null, lastPlace = '', actions = []) {
   return new Promise(resolve => {
     let choice = null;
-    const title = world ? 'Kde chceš začít?' : island || actions.length ? 'Volná hra' : 'Vyber město';
+    const cities = isDevMode();
+    const title = !cities ? 'Vstup do hry' : world ? 'Kde chceš začít?' : island || actions.length ? 'Volná hra' : 'Vyber město';
     const panel = makePanel({ title, onClose() {
       panel.root.remove();
       resolve(choice);
@@ -82,11 +84,11 @@ export function chooseCity(saved, last, island = null, world = null, lastPlace =
     if (world && lastPlace) {
       const resume = el('button', 'mp-resume');
       resume.type = 'button';
-      resume.setAttribute('aria-label', 'Pokračovat na posledním místě');
+      resume.setAttribute('aria-label', 'Pokračovat, kde jsem skončil');
       resume.setAttribute('aria-describedby', 'mp-resume-place');
       const location = el('small', '', lastPlace);
       location.id = 'mp-resume-place';
-      resume.append(el('strong', '', 'Pokračovat na posledním místě'), location);
+      resume.append(el('strong', '', 'Pokračovat, kde jsem skončil'), location);
       resume.addEventListener('click', () => {
         choice = { id: null, resume: true, realistic: world === 'realistic' };
         panel.close();
@@ -94,7 +96,7 @@ export function chooseCity(saved, last, island = null, world = null, lastPlace =
       panel.body.appendChild(resume);
       focus = resume;
     }
-    for (const id of island ? [] : Object.keys(skylines)) {
+    for (const id of island || !cities ? [] : Object.keys(skylines)) {
       const city = placeById(id);
       const b = el('button', 'atc-city');
       b.type = 'button';
@@ -112,14 +114,21 @@ export function chooseCity(saved, last, island = null, world = null, lastPlace =
       grid.appendChild(b);
       if (id === (saved ?? last)) focus = b;
     }
-    if (island) {
+    if (!cities) {
+      const start = el('button', lastPlace ? 'atc-resume-position' : 'atc-menu-btn primary',
+        lastPlace ? 'Začít znovu v Pardubicích' : 'Začít v Pardubicích');
+      start.type = 'button';
+      start.onclick = () => select('pardubice');
+      panel.body.appendChild(start);
+      focus ??= start;
+    } else if (island) {
       focus = el('button', 'atc-resume-position', 'Hrát ' + island.at);
       focus.type = 'button';
       focus.addEventListener('click', () => select(null));
       panel.body.appendChild(focus);
     } else panel.body.appendChild(grid);
     // A job can end far from the four starting cities. Keep that save reachable.
-    if (!island && saved && !Object.hasOwn(skylines, saved)) {
+    if (cities && !island && saved && !Object.hasOwn(skylines, saved)) {
       const resume = el('button', 'atc-resume-position', 'Pokračovat z uložené pozice');
       resume.type = 'button';
       resume.addEventListener('click', () => select(saved));

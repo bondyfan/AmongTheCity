@@ -2,9 +2,11 @@
 // lost the walking schedule or left in an ambulance before the next tick.
 import { makeDog, rnd } from './dogwalk.js';
 import { DOG_BREEDS, DOG_TINTS } from './pedprops.js';
+import { yardDepth, yardClear, yardStep } from './dog-yard-path.js';
 
 const distance = (a,b) => Math.hypot(a.x-b.x,a.z-b.z);
 const small = d => d.breed.key === 'small';
+const biteRange = d => .29+.59*d.breed.size;
 
 export function defend(d, target, now, choose = Math.random) {
   if (d.dead || !target || !Number.isFinite(target.x + target.z)) return;
@@ -81,13 +83,45 @@ function clear(d, x, z, env) {
 function trot(d, dt, dx, dz, speed, stop, env) {
   const length = Math.hypot(dx,dz);
   face(d,dx,dz,dt);
+  if (d.yard && length) {
+    const facing=(-Math.sin(d.h)*dx-Math.cos(d.h)*dz)/length;
+    speed*=Math.max(0,facing);
+  }
   d.v = Math.min(d.v + dt*13,speed);
   const step = Math.min(Math.max(0,length-stop),d.v*dt);
   if (!step) return 0;
   const x = d.x+dx*step/length, z = d.z+dz*step/length;
-  if (!clear(d,x,z,env)) { d.v = 0; return 0; }
+  if (d.yard && !yardClear(d,x,z)) { d.v = 0; return 0; }
+  if (!clear(d,x,z,env)) {
+    // Learn only live obstructions. Marking the space beyond a known
+    // corner can accidentally close the passage we are rounding it for.
+    if (d.nav) {
+      d.nav.avoid.push({x:d.x+dx*.58/length,z:d.z+dz*.58/length});
+      if (d.nav.avoid.length>6) d.nav.avoid.shift();
+    }
+    d.v = 0;
+    return 0;
+  }
   d.x = x; d.z = z;
   return step;
+}
+
+function tryBite(d,event,target,dt,now,env,dx=target.x-d.x,dz=target.z-d.z) {
+  // Keep checking through the lunge. A step away, a closed door or
+  // getting into a car before the jaws close cancels the damage.
+  const gap = Math.hypot(dx,dz), facing = -Math.sin(d.h)*dx - Math.cos(d.h)*dz;
+  if (now >= event.nextBite && target.bite && gap <= biteRange(d) && facing >= gap*.68 &&
+      Math.abs(target.y-env.groundY(d.x,d.z)) < .47 && clear(d,target.x,target.z,env)) {
+    event.windup += dt;
+    d.bite = Math.min(1,event.windup/.17);
+    d.head = -.38;
+    if (event.windup >= .17) {
+      event.windup = 0;
+      event.nextBite = now + (small(d) ? 1.34 : 1.12);
+      target.bite(small(d) ? 5 : d.breed.key === 'medium' ? 11 : 14);
+      env.sound(d,'bite');
+    }
+  } else event.windup = 0;
 }
 
 function finish(d,now) {
@@ -143,34 +177,26 @@ export function stepLoose(d, owner, dt, now, env) {
   } else if (action === 'bark' || event.distant) {
     face(d,dx,dz,dt);
   } else {
-    const range = .29 + .59*d.breed.size;
+    const range = biteRange(d);
     travel = trot(d,dt,dx,dz,small(d) ? 5.3 : 6.7,range-.085,env);
     event.stuck = !travel && gap>range ? event.stuck+dt : 0;
-    // Keep checking through the lunge. A step away, a closed door or
-    // getting into a car before the jaws close cancels the damage.
-    const facing = -Math.sin(d.h)*dx - Math.cos(d.h)*dz;
-    if (now >= event.nextBite && target.bite && gap <= range && facing >= gap*.68 &&
-        Math.abs(target.y-env.groundY(d.x,d.z)) < .47 && clear(d,target.x,target.z,env)) {
-      event.windup += dt;
-      d.bite = Math.min(1,event.windup/.17);
-      d.head = -.38;
-      if (event.windup >= .17) {
-        event.windup = 0;
-        event.nextBite = now + (small(d) ? 1.34 : 1.12);
-        target.bite(small(d) ? 5 : d.breed.key === 'medium' ? 11 : 14);
-        env.sound(d,'bite');
-      }
-    } else event.windup = 0;
+    tryBite(d,event,target,dt,now,env,dx,dz);
   }
   stride(d,dt,travel);
 }
 
-export function yardDog({id,seed,points}) {
+export function yardDog(yard) {
+  const {id,seed,points}=yard;
   const breed = DOG_BREEDS[(seed >>> 0)%DOG_BREEDS.length];
   const d = makeDog(seed,breed,{x:0,z:0,h:0,side:1});
   d.id = id;
   d.tint = DOG_TINTS[(seed >>> 6)%DOG_TINTS.length];
   d.mode = 'patrol';
+  d.yard = yard.ring ? yard : null;
+  // Same split as defending an owner, fixed per address across visits
+  // and clients. The dachshund always keeps its distance.
+  d.aggressive = breed.key!=='low' && !!(seed & 0x10000);
+  d.windup = d.nextBite = d.nextCallAt = 0;
   d.route = points;
   d.index = Math.floor(rnd(d)*(points.length-1))+1;
   d.dir = 1;
@@ -214,10 +240,87 @@ function watch(d, now, env, peds, walker) {
   d.nextBark = now;
 }
 
+// Run an arc around the intruder, reversing at a wall or on a change
+// of mind. A biting dog also breaks away briefly between lunges.
+function circle(d,walker,now) {
+  if (d.turn && now<d.turn.until && distance(d,d.turn)>.28 && distance(d.turn,walker)<4)
+    return d.turn;
+  const angle=Math.atan2(d.z-walker.z,d.x-walker.x);
+  if (rnd(d)<.23) d.side*=-1;
+  for (let i=0;i<8;i++) {
+    const theta=angle+d.side*(.68+rnd(d)*.78);
+    const radius=(d.aggressive ? 1.18 : 1.85)+rnd(d)*(i<4 ? 1.12 : .36);
+    const x=walker.x+Math.cos(theta)*radius, z=walker.z+Math.sin(theta)*radius;
+    if (yardClear(d,x,z)) return d.turn={x,z,until:now+.62+rnd(d)*.61};
+    d.side*=-1;
+  }
+}
+
+function guard(d,dt,now,env,walker) {
+  const depth=walker ? yardDepth(d.yard.ring,walker.x,walker.z) : -Infinity;
+  const epsilon=1e-6, inside=depth>epsilon;
+  // Hysteresis applies only to the greeting, never to permission to bite.
+  const close=depth>=-(d.atFence ? 2.55 : 2)-epsilon;
+  if (close && !d.atFence) {
+    d.barksLeft=0;
+    d.warningsLeft=2;
+    d.pause=now+1.65;
+    d.nextCallAt=Math.min(d.nextCallAt,now+.52);
+  }
+  d.atFence=close;
+  if (inside!==!!d.inside) {
+    d.inside=inside;
+    d.nav=d.turn=null;
+    d.warningsLeft=d.pause=d.windup=d.bite=d.v=0;
+    d.watchX=null;
+    if (inside) {
+      d.home ??= {x:d.x,z:d.z};
+      d.nextBite=Math.max(d.nextBite,now+.48);
+      d.side=rnd(d)<.5 ? -1 : 1;
+      d.mode=d.aggressive ? 'chase' : 'circle';
+    } else d.mode='return';
+  }
+  if (close && (inside || (d.warningsLeft && now<d.pause)) && now>=d.nextCallAt && !d.windup && !d.bite) {
+    if (env.sound(d,'yard')===false) {
+      // Another dog can own the spatial voice for a fraction of a second.
+      d.nextCallAt=now+.21+rnd(d)*.15;
+    } else {
+      d.bark=1;
+      d.nextCallAt=now+(inside ? .64+rnd(d)*1.37 : .52+rnd(d)*.26);
+      if (!inside) d.warningsLeft--;
+    }
+  }
+  if (inside) {
+    const gap=distance(d,walker);
+    const lunging=d.aggressive && now>=d.nextBite-.49;
+    const turn=!lunging && gap<4.2 && circle(d,walker,now);
+    const goal=turn || walker;
+    const stop=turn ? 0 : d.aggressive ? biteRange(d)-.085 : 1.8;
+    const travel=yardStep(d,goal,stop,lunging ? (small(d) ? 5.3 : 6.7) : 3.9,dt,now,env,trot);
+    d.head+=(.14-d.head)*Math.min(1,dt*8);
+    if (lunging) tryBite(d,d,walker,dt,now,env);
+    stride(d,dt,travel);
+    return true;
+  }
+  if (d.home) {
+    const travel=yardStep(d,d.home,0,3.8,dt,now,env,trot);
+    stride(d,dt,travel);
+    if (distance(d,d.home)<.001) {
+      d.nav=d.home=null;
+      d.mode='patrol';
+      d.v=0;
+    }
+    return true;
+  }
+  if (close && now<d.pause) { d.watchX=walker.x; d.watchZ=walker.z; }
+  return false;
+}
+
 export function patrol(d,dt,now,env,peds,walker) {
   if (d.dead) return;
+  if (d.yard && guard(d,dt,now,env,walker)) return;
   if (now>=d.pause) d.barksLeft = 0;
-  if (now>=d.nextWatch) watch(d,now,env,peds,walker);
+  if (!d.atFence && now>=d.nextWatch) watch(d,now,env,peds,d.yard ? null : walker);
   if (d.barksLeft && now>=d.nextBark) {
     d.barksLeft--;
     d.bark = 1;

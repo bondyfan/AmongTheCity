@@ -1,15 +1,23 @@
 import { H } from './plan.js';
+import { fascia,streetPane } from './breach.js';
 
 const roof=3*H, aluminium=0x9ca6a8, gasket=0x243036, navy=0x22245e;
 const ash=0xdbdad6, sill=0x8c9092;
 
 // One optical interface per pane. The solid has thickness for footsteps,
 // traces and shards, without a second layer of alpha on the back of a box.
-export function sheet(F,l,r,y,t,f=.095,solid=true) {
+export function sheet(F,l,r,y,t,f=.095,solid=true,posts=[],rails=[]) {
   const {p,k,side}=F;
-  const [u,v]=p((l+r)/2,f,y),east=side==='E';
-  if(solid)k.solids.add(u,v,y,east?.09:r-l,east?r-l:.09,t-y);
-  k.quad(p(l,f,y),p(r,f,y),p(r,f,t),p(l,f,t),0xffffff,'streetGlass');
+  const xs=[l,...posts.filter(x=>x>l+.08&&x<r-.08),r];
+  const ys=[y,...rails.filter(z=>z>y+.08&&z<t-.08),t];
+  for(let i=1;i<xs.length;i++)for(let j=1;j<ys.length;j++){
+    const a=xs[i-1],b=xs[i],lo=ys[j-1],hi=ys[j];
+    const [u,v]=p((a+b)/2,f,lo),east=side==='E';
+    streetPane(k,u,v,lo,()=>{
+      if(solid)k.solids.add(u,v,lo,east?.09:b-a,east?b-a:.09,hi-lo,'glass');
+      k.quad(p(a,f,lo),p(b,f,lo),p(b,f,hi),p(a,f,hi),0xffffff,'streetGlass');
+    });
+  }
 }
 
 export function corner(F,l,r,main) {
@@ -20,12 +28,14 @@ export function corner(F,l,r,main) {
   band(9.25,1.48,0x293036);
   band(14.55,roof-14.55,0x242a30);
   const a=main?main.v-main.width/2:0,b=main?main.v+main.width/2:0;
-  if(main){
-    sheet(F,l,a,.09,3.54);
-    sheet(F,b,r,.09,3.54);
-  }else sheet(F,l,r,.09,3.54);
-  for(const [lo,hi] of [[3.54,4.64],[5.27,9.25],[10.73,14.55]])sheet(F,l,r,lo,hi);
   const pitch=w/Math.round(w/1.85);
+  const posts=Array.from({length:Math.round(w/pitch)},(_,i)=>l+i*pitch);
+  const row=(x,z,y,t)=>sheet(F,x,z,y,t,.095,true,posts,[2.52,7.27,12.64]);
+  if(main){
+    row(l,a,.09,3.54);
+    row(b,r,.09,3.54);
+  }else row(l,r,.09,3.54);
+  for(const [lo,hi] of [[3.54,4.64],[5.27,9.25],[10.73,14.55]])row(l,r,lo,hi);
   for(let i=0;i<=Math.round(w/pitch);i++){
     const s=l+pitch*i,y=main&&s>a&&s<b?3.54:0;
     box(s,.031,y,.092,.22,roof-y,gasket);
@@ -131,10 +141,13 @@ export function mark(F,s,f,y,w,h,index) {
   const {p,k}=F;
   const uv=index===8?[.5,.5,.75,.75]:index===0?[0,.5,.5,1]:index===1?[.5,.75,1,1]:
     [index%2*.5,.5-(Math.floor(index/2))*.125,index%2*.5+.5,.625-Math.floor(index/2)*.125];
-  for(let i=0;i<=3;i++){
-    const at=(x,z)=>p(s+x*w/2,f+i*.021,y+z*h/2);
-    k.quad(at(-1,-1),at(1,-1),at(1,1),at(-1,1),i===3?0xffffff:0x585569,'brand',1,uv);
-  }
+  const [u,v]=p(s,f,y),east=F.side==='E'||F.side==='W';
+  fascia(k,u,v,y,east?.08:w,east?w:.08,h,()=>{
+    for(let i=0;i<=3;i++){
+      const at=(x,z)=>p(s+x*w/2,f+i*.021,y+z*h/2);
+      k.quad(at(-1,-1),at(1,-1),at(1,1),at(-1,1),i===3?0xffffff:0x585569,'brand',1,uv);
+    }
+  });
 }
 
 export function stairTower(east,south) {
@@ -143,7 +156,8 @@ export function stairTower(east,south) {
   box(22.46,-1.34,roof,.56,6.9,22.32-roof,ash,'stone',true);
   box(24.57,0,-1.6,3.66,.25,23.39,0x233541,'stone',true);
   box(24.58,1.01,-1.6,3.68,2.1,1.77,sill,'stone',true);
-  sheet(east,22.74,26.42,.17,21.77,2.04);
+  sheet(east,22.74,26.42,.17,21.77,2.04,true,[23.98,25.18],
+    Array.from({length:12},(_,i)=>.198+i*1.79));
   const blade=south(22.18);
   for(let i=0;i<31;i++){
     const y=i*.72;
@@ -185,7 +199,7 @@ export function shopBays(F,l,r) {
     for(const d of [-1,1])box(x+d*len*.39,1.42,4.36,.1,1.4,.12,aluminium);
     for(let j=0;j<=4;j++)box(x+(j/4-.5)*len,.913,-.57,.069,.154,5.02,gasket);
     box(x,.918,3.54,len,.16,.087,gasket);
-    sheet(F,x-len/2,x+len/2,-.57,4.45,.915);
+    sheet(F,x-len/2,x+len/2,-.57,4.45,.915,true,[x-len/4,x,x+len/4],[3.58]);
     for(let j=-1;j<=1;j++){
       const c=[0xb5926b,0x43535c,0x9c5145,0x677474][(i+j+1)%4],t=x+j*len*.28;
       box(t,.55,-.56,1.12,.52,.54,0xddd4cb,'in');

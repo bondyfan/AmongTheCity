@@ -100,7 +100,8 @@ test('walk and look together, no stuck keys after cancel, blur, a modal or a veh
   };
   const car = { speed:0 };
   const ignition = bindIgnition(window, () => car, () => true, () => log.push('start'));
-  const update = installTouch({hud, canvas, input, ignition, arms:{}, blocked:()=>false});
+  const arms = {};
+  const update = installTouch({hud, canvas, input, ignition, arms, blocked:()=>false});
   update('foot');
   const root = hud.children[0], [pad,, buttons] = root.children;
   const control = code => buttons.children.find(n=>n.dataset.control===code);
@@ -139,6 +140,17 @@ test('walk and look together, no stuck keys after cancel, blur, a modal or a veh
   pad.fire('pointerdown',11);
   assert.equal(input.touch.active,false);
   delete document.body.dataset.panelOpen;
+  arms.gun = {key:2};
+  update('car');
+  control('aim').fire('pointerdown',14);
+  control('attack').fire('pointerdown',15);
+  control('Space').fire('pointerdown',16);
+  assert.ok(input.mouse.right && input.touchAttack && input.keys.has('Space'));
+  control('attack').fire('pointercancel',15);
+  assert.ok(input.mouse.right && !input.touchAttack && !input.leftPressed);
+  update('ride');
+  assert.ok(!control('attack') && !input.mouse.right && !input.keys.size);
+  arms.gun = null;
   update('foot');
   control('Space').fire('pointerdown',12);
   control('Space').fire('pointerup',12);

@@ -47,7 +47,7 @@ function onRoad(ctx,e,s) {
   const u=(e.off0 ?? 0)+(e.offSign ?? 1)*s;
   const grade=r?.br ? bridgeDeckHeight(r,u,terrain) : r && roadGradeY(r,u,terrain);
   const y=grade!=null ? grade+LAYER_Y.road : world?.heightAt?.(x,z,terrain?.heightAt?.(x,z)) ?? 0;
-  return {x,y,z,heading:Math.atan2(-dx,-dz),e};
+  return {x,y,z,heading:Math.atan2(-dx,-dz),e,roadS:s,off};
 }
 
 export function occupied(ctx,p,others,ignore) {
@@ -191,9 +191,10 @@ export function poseAt(path,s) {
   }
   const a=path[lo],b=path[hi],k=clamp((s-a.s)/(b.s-a.s || 1),0,1);
   const h=b.heading-a.heading;
+  const q=k<.5?a:b;
   return {x:a.x+(b.x-a.x)*k,y:a.y+(b.y-a.y)*k,z:a.z+(b.z-a.z)*k,
     heading:a.heading+Math.atan2(Math.sin(h),Math.cos(h))*k,
-    pitch:Math.atan2(b.y-a.y,b.s-a.s),limit:a.limit,e:k<.5?a.e:b.e};
+    pitch:Math.atan2(b.y-a.y,b.s-a.s),limit:a.limit,e:q.e,roadS:q.roadS,off:q.off};
 }
 
 export function responseRoute(ctx,f,fires,units,avoid,canDeploy) {

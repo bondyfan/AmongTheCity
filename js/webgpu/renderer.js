@@ -22,8 +22,10 @@ import { roofAtlas } from '../roofatlas.js';
 import { cityPoints, pointLayout } from './distant-lights.js';
 import { LampGrid } from './lamp-grid.js';
 import { drawPanorama } from './panorama.js';
+import { CropAtlas } from './crops/atlas.js';
+import { Stands } from './crops/stands.js';
 
-export async function openRenderer(fail) {
+export async function openRenderer(fail, surface) {
   const adapter = await navigator.gpu?.requestAdapter({ powerPreference:'high-performance' });
   if (!adapter) throw new DOMException('No WebGPU adapter','NotSupportedError');
   const device = await adapter.requestDevice();
@@ -37,12 +39,14 @@ export async function openRenderer(fail) {
       if (info.reason !== 'destroyed') lost(info);
     });
     device.addEventListener('uncapturederror',event => lost(event.error));
-    const canvas = document.createElement('canvas');
+    const canvas = surface ?? document.createElement('canvas');
     const context = canvas.getContext('webgpu');
     if (!context) throw new DOMException('Missing WebGPU canvas','NotSupportedError');
-    canvas.id = 'atc-webgpu';
-    canvas.style.pointerEvents = 'none';
-    canvas.setAttribute('aria-hidden','true');
+    if (!surface) {
+      canvas.id = 'atc-webgpu';
+      canvas.style.pointerEvents = 'none';
+      canvas.setAttribute('aria-hidden','true');
+    }
     const format = navigator.gpu.getPreferredCanvasFormat();
     context.configure({device,format,alphaMode:'opaque'});
     device.pushErrorScope('validation');
@@ -82,12 +86,15 @@ export class WorldRenderer {
     this.canopy = new Canopy(device);
     this.post = new Post(device,format);
     this.lampGrid = new LampGrid(device);
+    this.crops = new CropAtlas(device);
+    this.stands = new Stands();
     this.module = device.createShaderModule({label:'Among The City',code:shader});
     this.dataLayout = device.createBindGroupLayout({entries:[
       binding(0,'uniform',GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT),
       binding(1,'read-only-storage',GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT),
       binding(2,'read-only-storage',GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT),
       binding(3,'read-only-storage',GPUShaderStage.FRAGMENT),
+      binding(4,'read-only-storage',GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT),
     ]});
     this.lightLayout = device.createBindGroupLayout({entries:[
       fragment(0,{texture:{sampleType:'depth'}}),fragment(1,{sampler:{type:'comparison'}}),
@@ -230,7 +237,7 @@ export class WorldRenderer {
 
   dataGroup(instances,bones) {
     return this.device.createBindGroup({layout:this.dataLayout,entries:
-      [this.uniforms,instances,bones,this.lampGrid.buffer].map((buffer,binding)=>({binding,resource:{buffer}}))});
+      [this.uniforms,instances,bones,this.lampGrid.buffer,this.crops.buffer].map((buffer,binding)=>({binding,resource:{buffer}}))});
   }
 
   batch(pass, draws, shadow=false, indirect=false, mirror=null) {
@@ -323,6 +330,7 @@ export class WorldRenderer {
     draws.prepare(frame,this.cache,device);
     fillFrame(this.frame,draws,frame,this.canvas);
     this.lampGrid.update(device,frame.lightPools);
+    this.stands.update(this,frame,this.crops,HDR);
     this.textures.grove.update(frame.world,frame.camera.position,frame.settings,this.textures);
     if (frame.world?.mats?.ortho && frame.camera.position.y-(frame.sky._shadowGround ?? frame.camera.position.y)<140)
       this.textures.pasture.update(frame.world.city,frame.camera.position,this.textures);
@@ -346,6 +354,7 @@ export class WorldRenderer {
     pass.setBindGroup(0,this.group);
     pass.setBindGroup(1,this.lights);
     this.batch(pass,draws.opaque);
+    this.stands.draw(pass,this);
     if (draws.airfield) drawAirfield(pass,this,HDR);
     if (draws.panorama) drawPanorama(pass,this,draws.panorama,HDR,cameraDepth);
     pass.setPipeline(this.dome);
@@ -388,6 +397,7 @@ export class WorldRenderer {
     this.canvas.remove();
     this.cloudPass?.volume.destroy();
     this.crowns.dispose();
+    this.crops.dispose();
     this.draws.seats.dispose();
     this.cache.dispose();
     this.textures.dispose();

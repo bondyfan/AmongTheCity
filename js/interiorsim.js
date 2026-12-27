@@ -1,6 +1,9 @@
 import { dressArcade } from './tenement-hall.js';
 import { frontageAccess } from './front-access.js';
 import { streamCafe } from './epee/index.js';
+import { streamPickup } from './stores/alza/room.js';
+import { scanTenants } from './stores/alza/tenant.js';
+import { branchBuilding } from './stores/alza/branch.js';
 import { EPEE_ID } from './epee/site.js';
 // ---- interiorsim.js: which insides exist right now, and who is in them ----
 // 9860 buildings cannot all have geometry. This module is the policy layer that
@@ -47,6 +50,8 @@ import { groundFor } from './terrain.js';
 import { CHUNK, INTERIOR, PLAYER_SCALE } from './config.js';
 import { buildingPlan, hasInterior, streetPlan, planToWorld } from './interiors.js';
 import { pickRoom, residentSpot } from './resident-spot.js';
+import { routineStep } from './resident-route.js';
+import { roomUse } from './room-detail/scope.js';
 import { landmarkOf } from './landmarks.js';
 import { BuildingModel, Debris, Dust } from './destructible.js';
 import { buildingWallHex, facadeCells, roofGeometry } from './meshes.js';
@@ -54,7 +59,7 @@ import { installInteriorRepairs } from './interior-repairs.js';
 import { rocketContact, igniteBreach } from './incidents/impact.js';
 import { WindowDamage, nearOpening } from './window-damage.js';
 import { stepActor } from './npc-impact.js';
-import { pickOutfit } from './wardrobe.js';
+import { pickOutfit, seededRnd } from './wardrobe.js';
 import { makeCitizen } from './citizen.js';
 import { archetypeAt } from './people.js';
 import { sfxAt } from './audio.js';   // safe headless — no-op without an AudioContext
@@ -157,8 +162,13 @@ export class Interiors {
     (this.focus ??= { x: 0, z: 0 }).x = focus.x;
     this.focus.z = focus.z;
     streamCafe(this,focus,dt);
+    this.visit.pickup=null;
     const promenade = onMiru(focus.x, focus.z, 26);
     for (const m of this.models.values()) {
+      if (m.plan?.alza) {
+        streamPickup(m,focus,dt);
+        if (m.pickup) this.visit.pickup=m.pickup;
+      }
       if (m.house && m.plan?.block && this._scanT <= dt)
         m.house.street(seesEntry(m.plan.block.entrances, focus, m.house.lobby));
       if (!m.interiorBuilt || (!promenade && !m.roomsHidden)) continue;
@@ -179,7 +189,9 @@ export class Interiors {
       const mesh = front.batch.meshes.paint;
       if (mesh) mesh.visible = !!this.world.built.get(front.f._home);
     }
-    this._stepShellQ();
+    const urgent=onFoot && this._doorTarget && !this.models.get(this._doorTarget._id)?.interiorBuilt &&
+      bbDist(this._doorTarget._bb,focus.x,focus.z)<=ENTER_R;
+    if (!urgent) this._stepShellQ();
     this._drainChunks(1);
     // ...and the rooms and the residents, which used to be built whole inside
     // the scan below (up to 258 ms of one frame, measured on a walk through
@@ -187,8 +199,26 @@ export class Interiors {
     // that has just stood a shell up or re-meshed a chunk.
     // Rooms are a thing of being on foot: boarding a car stops the work at
     // once (whatever was half worked out is asked for again another day).
-    if (!onFoot) { if (this._fullJob || this._fullQ?.length) { this._fullQ = null; this._fullPending?.clear(); this._fullJob = null; } }
-    if (this._approach?.size) this._stepApproach(t0 + 1.6);
+    if (!onFoot) {
+      this._doorTarget=null;
+      this._fullQ=null;
+      this._fullPending?.clear();
+      this._fullJob=null;
+    }
+    if (urgent) {
+      const door=this._doorTarget;
+      this._wantFull(door,true);
+      // Pause distant work without restarting it, even if a missile hint
+      // or a large store has already begun filling its instance buffers.
+      const job=this._fullJob;
+      if (job && job.f!==door) {
+        job.m.pausedInterior=job.gen;
+        this._fullJob=null;
+        this._wantFull(job.f,false);
+      }
+      this._stepFullQ(performance.now()+FULL_SLICE_MS);
+    }
+    else if (this._approach?.size) this._stepApproach(t0 + 1.6);
     else if (onFoot && performance.now() - t0 < 1.5) this._stepFullQ(t0 + FULL_SLICE_MS);
     this._stepPopQ(performance.now() + POP_SLICE_MS);
     this._scanT -= dt;
@@ -208,7 +238,7 @@ export class Interiors {
     // what that distance actually contains — the render cost is the player's
     // own choice, made in the settings panel.
     const maxShell = clamp(Math.round((shellR / 40) ** 2 * 2.5), 24, 420);
-    const cands = [];
+    const cands = [], pickups=[];
     const seen = new Set();
     const cx = Math.floor(focus.x / CHUNK), cz = Math.floor(focus.z / CHUNK);
     const cr = Math.ceil(shellR / CHUNK);
@@ -219,6 +249,7 @@ export class Interiors {
         if (seen.has(f._id)) continue;
         seen.add(f._id);
         if (!hasInterior(f)) continue;
+        if ((f._alza || f.n || f.b || f.brand) && branchBuilding(f)) pickups.push(f);
         // a hand-made landmark is one model at every distance: no shell, no rooms
         if (palacPart(f) || landmarkOf(f)) continue;
         const bb = f._bb ??= bboxOf(f.o);
@@ -226,6 +257,7 @@ export class Interiors {
         if (d < shellR) cands.push([d, f]);
       }
     }
+    scanTenants(this,focus,pickups);
     cands.sort((a, b) => a[0] - b[0]);
     this.world.gardens?.scan(cands, this);
 
@@ -234,15 +266,20 @@ export class Interiors {
     // A door under the player's nose always wins a slot, including secondary
     // entrances on a long block. Never prime the shared entrance cache with
     // empty road data on a cold spawn next to the wall.
+    let nearest=Infinity;
+    this._doorTarget=null;
     if (onFoot) for (const [d, f] of cands) {
       if (d > ENTER_R) break;
       const model = this.models.get(f._id);
       if (model && this._stale(model)) this._drop(f._id);
       const doors = this.exteriors.get(f._id)?.doors ?? this._doors(f);
-      if (!doors.some(e => Math.hypot(e.x - focus.x, e.z - focus.z) <= ENTER_R) &&
-          !(d === 0 && pointInPolygon(focus.x, focus.z, f.o))) continue;
+      const inside=d===0 && pointInPolygon(focus.x,focus.z,f.o) &&
+        !f.i?.some(h=>pointInPolygon(focus.x,focus.z,h));
+      const dist=inside ? -1 : Math.min(...doors.map(e=>Math.hypot(e.x-focus.x,e.z-focus.z)));
+      if (dist>ENTER_R) continue;
       keep.add(f._id); full.add(f._id);
-      this._wantFull(f, true);
+      this._wantFull(f,dist<nearest);
+      if (dist<nearest) { this._doorTarget=f; nearest=dist; }
     }
     if (!this.prefetch) {
       // The terrace starts five metres in front of this doorway. Show it
@@ -515,6 +552,8 @@ export class Interiors {
   activate(f, gradual = false) {
     const m = this._model(f, true);
     if (!m) return null;
+    m.pausedInterior=null;
+    this._approach?.delete(m);
     m.ensureInterior();
     if (!m.populated) this._populate(m, !gradual);
     else if (m._pop && !gradual) { const job = m._pop; m._pop = null; while (job.left-- > 0) this._spawnOccupant(m); }
@@ -525,7 +564,7 @@ export class Interiors {
   // promote a footprint, spawn residents or mark the building damaged.
   prepareRooms(f) {
     const m = this.models.get(f._id);
-    if (!m || m.interiorBuilt || this._fullJob?.m === m) return;
+    if (!m || m.interiorBuilt || m.pausedInterior || this._fullJob?.m === m) return;
     const jobs = this._approach ??= new Map();
     if (jobs.size >= 4 || jobs.has(m)) return;
     jobs.set(m, m.ensureInteriorGen());
@@ -561,7 +600,11 @@ export class Interiors {
     const q = this._fullQ ??= [];
     if (pend.has(f._id)) {
       // the door the player has reached jumps the queue
-      if (first && q[0] !== f) { q.splice(q.indexOf(f), 1); q.unshift(f); }
+      if (first && q[0] !== f) {
+        const index=q.findIndex(item=>item._id===f._id);
+        if (index>=0) q.splice(index,1);
+        q.unshift(f);
+      }
       return;
     }
     pend.add(f._id);
@@ -569,6 +612,7 @@ export class Interiors {
   }
 
   _dropFullQ() {
+    this._doorTarget=null;
     this._fullQ = null; this._fullPending?.clear(); this._fullJob = null;
     this._popQ = null;
   }
@@ -586,7 +630,10 @@ export class Interiors {
         const m = this._model(f, true);
         if (!m) continue;                // nothing to stand up: the far mesh keeps it
         if (m.interiorBuilt) { if (!m.populated) this._populate(m); continue; }
-        job = this._fullJob = { f, m, gen: m.ensureInteriorGen() };
+        const gen=m.pausedInterior ?? this._approach?.get(m) ?? m.ensureInteriorGen();
+        this._approach?.delete(m);
+        m.pausedInterior=null;
+        job = this._fullJob = { f, m, gen };
         if (!had) return;                // a shell was just built for it: that is this frame's work
       }
       // dropped (stale ground, a setting) or finished the fast way by a blast
@@ -618,6 +665,7 @@ export class Interiors {
     if (m.house && this.visit?.house === m.house) this.visit.leave();
     if (this.visit?.rooms?.model === m) this.visit.releaseRooms();
     if (m.epee) m.epee.dispose();
+    m.pickup?.dispose();
     this.hidden.delete(id);
     this._dirtyChunk(m.f);
     m.dispose();
@@ -809,7 +857,8 @@ export class Interiors {
   traceImpact(origin, direction, maxDistance) {
     const hit=traceModels(this.models.values(),origin,direction,maxDistance);
     const store=this.world?.stores?.traceImpact?.(origin,direction,hit?.distance??maxDistance);
-    return this.palac?.trace(origin,direction,store?.distance??hit?.distance??maxDistance) ?? store ?? hit;
+    const indoor=this.palac?.trace(origin,direction,store?.distance??hit?.distance??maxDistance) ?? store ?? hit;
+    return this.world?.modelDamage?.trace(origin,direction,indoor?.distance??maxDistance) ?? indoor;
   }
 
   // Distance to the actual opening rectangle, including its floor and edges.
@@ -834,6 +883,7 @@ export class Interiors {
     if (!m || !(damage > 0) || !Number.isFinite(damage)
       || (kind !== 'bullet' && kind !== 'melee') || hit.box?.dead) return {handled:false,destroyed:false};
     if (m === this.palac && hit.box?.hitFixture) return hit.box.hitFixture(hit);
+    if (m === this.world?.modelDamage) return kind==='bullet' ? m.hit(hit) : {handled:true,destroyed:false};
     if ((m.store ? this.world.stores.recs : this.models).get(m.f._id) !== m) return {handled:false,destroyed:false};
     if (hit.kind === 'solid') {
       if (kind==='bullet' && hit.box?.kind==='glass') return this.windows.hit(m,hit.box,hit.point,hit.section);
@@ -843,7 +893,12 @@ export class Interiors {
   }
 
   /** Is this building's collision handled by pieces rather than a footprint? */
-  isActive(f) { return this.models.has(f._id) || !!(this.palac?.ready && palacPart(f)); }
+  isActive(f) {
+    const m=this.models.get(f._id);
+    // Keep the street collider until the matching floor and its props
+    // are installed together. A bare shell already has an open doorway.
+    return !!(m?.interiorBuilt || m?.damaged || (this.palac?.ready && palacPart(f)));
+  }
 
   /** HUD: "Bytový dům" / "Nákupní centrum: Palác Pardubice". */
   labelAt(x, z) {
@@ -922,16 +977,21 @@ export class Interiors {
 
   _spawnOccupant(m) {
     const plan = m.plan;
-    const person=this.sharedResidents?.seed(m,m.roomIndex++);
+    const index=m.roomIndex++;
+    let person=this.sharedResidents?.seed(m,index);
     const hp=person?this.sharedResidents.health(person.id):100;
     if (!hp) return;
+    if (!person && roomUse(plan,0,m.f)) {
+      const seed=(m.f._id^Math.imul(index+1,0x9e3779b1))>>>0;
+      person={seed,random:seededRnd(seed)};
+    }
     const random=person?.random??Math.random;
     const fi = (random() * plan.storeys) | 0;
     const room = pickRoom(plan, fi, random);
     if (!room) return;
     const archetype=archetypeAt(random()).key;
     const outfit = person && pickOutfit(archetype, random);
-    const spot = residentSpot(m, fi, room, random);
+    const spot = residentSpot(m, fi, room, random,this.occupants);
     if (!spot) return;
     const c=makeCitizen({seed:person?.seed,archetype,outfit});
     c.group.scale.setScalar(PLAYER_SCALE);
@@ -939,6 +999,7 @@ export class Interiors {
     const o = {
       model: m, cit:c, hp, roomId:person?.id, state:'walk', mesh: c.group, animate: c.walk, dispose: c.dispose, fi,
       x: spot.x, z: spot.z, y: plan.floors[fi].y,
+      flat:spot.flat, routine:!!roomUse(plan,fi,m.f),
       vy: 0, heading: random() * TWO_PI, walkT: random() * 10,
       tx: spot.x, tz: spot.z, wait: random() * 3,
       flee: 0, speed: OCC_SPEED * (0.85 + random() * 0.4),
@@ -1087,6 +1148,13 @@ export class Interiors {
       }
 
       if (o.flee > 0 && (o.flee -= dt) <= 0) { this._despawn(i); continue; }
+      if (o.routine && !o.model.damaged && !o.flee && !o.vy) {
+        const r=this.visit?.rooms;
+        const nearby=r?.model===o.model && r.fi===o.fi &&
+          (!fo || (fo.x-o.x)**2+(fo.z-o.z)**2<20**2);
+        routineStep(o,dt,this.occupants,nearby);
+        continue;
+      }
       let dx = o.tx - o.x, dz = o.tz - o.z;
       const d = Math.hypot(dx, dz);
       if (d < 0.55) {
@@ -1185,6 +1253,7 @@ export class Interiors {
   }
 
   dispose() {
+    this.alzaTenant?.dispose?.();
     this.world.gardens?.dispose();
     this.palac?.dispose();
     this.palac = null;

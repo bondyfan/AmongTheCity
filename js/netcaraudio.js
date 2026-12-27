@@ -35,7 +35,7 @@ export function readCarMix(proxy, mix) {
 export function passengerAudio({ start, stop, coast = stop, crank, drive, radio }) {
   let previous = null, phase = null;
   return (dt, seat, city) => {
-    const ride = seat?.proxy && !seat.gone && !(seat.quiet > 2) ? seat : null;
+    const ride = seat?.proxy && seat.rotorSpeed === undefined && !seat.gone && !(seat.quiet > 2) ? seat : null;
     if (previous !== ride) {
       if (previous) stop();
       previous = ride;

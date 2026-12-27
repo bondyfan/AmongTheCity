@@ -79,11 +79,9 @@ test('Pardubice home uses the existing floor, doors and two lights, and releases
   assert.ok(visit.lights.some(l=>l.intensity>0 && r.lights.some(b=>Math.hypot(l.position.x-b.x,l.position.z-b.z)<.001)));
   assert.ok(r.batch.meshes.parquet.count>0);
   for (const b of Object.values(r.batch.meshes)) assert.ok(b.instanceMatrix.array.every(Number.isFinite));
-  // The actual street entrance faces a sofa. Enter, stop at the sofa,
-  // then follow the open path to the right as in the live walk.
-  for (let d=-1;d<1.97;d+=.08) assert.equal(push(at(0,d)),false);
-  assert.ok(push(at(0,2.1)));
-  for (let u=0;u<2.58;u+=.08) assert.equal(push(at(u,1.94)),false);
+  for (let d=-1;d<=2.1;d+=.08) assert.equal(push(at(0,d)),false);
+  const sofa=pieces.find(b=>b.propType==='sofa');
+  assert.ok(sofa?.household && push({x:sofa.x,z:sofa.z}));
   visit.visitRooms(model,at(.15,2.2),y);
   assert.equal(visit.rooms,r);
   visit.releaseRooms();
@@ -96,11 +94,12 @@ test('Pardubice home uses the existing floor, doors and two lights, and releases
   assert.ok(!visit.rooms && !model.house);
 });
 
-test('shopfronts, bespoke layouts, prefabs and non-Czech rows do not receive ordinary home finishes',t=>{
+test('only actual bespoke layouts and shops exclude ordinary room finishes',t=>{
   const {p,f}=house(t,prague,0);
-  for (const change of [{block:{}},{epee:true},{arcade:true},{brand:{}},{sign:{}},{typ:'panel'},
-    {osmT:'panel'},{rows:{region:'mahe'}},{rows:{region:'be-liege'}},{use:'shop'},{use:'church'}])
+  for (const change of [{block:{}},{epee:true},{arcade:true},{brand:{}},{sign:{}},{use:'shop'},{use:'church'}])
     assert.equal(roomStyle({...p,...change},f),undefined);
+  for (const change of [{typ:'panel'},{osmT:'panel'},{rows:{region:'mahe'}},{rows:{region:'be-liege'}}])
+    assert.ok(roomStyle({...p,...change},f));
   for (const change of [{_counter:true},{_sf:0},{u:'cafe'},{sealed:true}])
     assert.equal(roomStyle(p,{...f,...change}),undefined);
   assert.ok(roomStyle({...p,use:'office'},f).modern);

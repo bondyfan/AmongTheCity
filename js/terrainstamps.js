@@ -40,6 +40,7 @@ import { excavation } from './pernerka/plan.js';
 import { hotelGrade } from './brezuvky/site.js';
 import { arealStamps } from './brezuvky/areal/stamps.js';
 import { stationGrade } from './praha-nadrazi/plan.js';
+import { grades as kunetickaGrades } from './kuneticka/terrain.js';
 
 export const CELL = 8;       // m, the bucket grid that finds a stamp's nearby segments
 
@@ -260,6 +261,7 @@ const VOLEC = ECODUCT.filter((s, i) => ecoductCuts()[i].pts[0][0] >= -20000);
 const RCELL = 16;            // m, the region grid of indexRegion below
 const SITES = [PRG, SEZ, LGG].map(p => [makeStamp(hallStamp(p))]);
 if (region().czech) SITES.push([...hotelGrade,...arealStamps].map(makeStamp));
+if (region().czech) SITES.push(kunetickaGrades.map(makeStamp));
 // The 20 m height samples include nearby roofs. Grade the two sides of
 // Independence Avenue together so the median and clock stand on one plane.
 const VICTORIA = [makeStamp({

@@ -171,7 +171,9 @@ export function makeRides({ player, self, send, leave, quiet }) {
   // the proxy we are in or walking up to, and the seat
   function mine() {
     const b = player.boarding;
-    const veh = player.inCar?.proxy ? player.inCar : b?.veh?.proxy ? b.veh : null;
+    const ride = player.inCar ?? b?.veh;
+    // The pilot grants the single R22 passenger seat through flight state.
+    const veh = ride?.proxy && ride.rotorSpeed === undefined ? ride : null;
     return veh ? { veh, seat: player.inCar ? player.seat : b.seat, seated: !!player.inCar } : null;
   }
 
@@ -185,7 +187,7 @@ export function makeRides({ player, self, send, leave, quiet }) {
       if (ev.on) book.claim(ev.from, ev.ho, ev.s);
       else book.release(ev.from, okUid(ev.ho) ? ev.ho : null, ev.s);
     },
-    observe(uid, veh) { book.observe(uid, veh); },
+    observe(uid, veh) { book.observe(uid, veh?.k === 'heli' ? null : veh); },
     forget(uid) { book.forget(uid); },
     /** The session is over: nobody else is in the book any more. (What we
      *  told the room is squared by update(), which ends our own ride first.) */

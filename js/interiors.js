@@ -31,9 +31,12 @@
 // what makes it safe to throw an interior away and rebuild it later.
 
 import { polygonArea, distPointToSegment, pointInPolygon } from './geo.js';
+import { roomUse } from './room-detail/scope.js';
+import { clearAccess } from './room-detail/access.js';
 import { panelFront, panelPlan } from './panel-plan.js';
 import { liegeSign } from './liege/streets.js';
 import { shopIdentity } from './stores/shop-sign.js';
+import { fitBranch, ownFront } from './stores/alza/branch.js';
 import { isSelene } from './varin/site.js';
 import { isTamTam, isPotDor, POT_PORTAL } from './liege/carre-site.js';
 import { isEpee, cafeFloor, door as cafeDoor, world as cafePoint } from './epee/site.js';
@@ -217,6 +220,7 @@ export function signBrandOf(f, use) {
   // with nothing over its door — so the fascia is decided from `u` directly
   // when the use class has none of its own.
   const g = b ?? GENERIC_SIGN[use] ?? GENERIC_SIGN[tradeSign(f.u)] ??
+    (CZ_SIGNS && ownFront(f) ? GENERIC_SIGN.shop : null) ??
     (CZ_SIGNS && use==='mall' && /^(retail|mall|shop)$/.test(f.t) ? GENERIC_SIGN.shop : null);
   if (f._liege) return liegeSign(f,g);
   if (!g) return null;
@@ -603,12 +607,12 @@ function placeCore(fr, seed, sH, inside, ent, needLift, fixedV, centred = false)
 
   // v: hug a long wall (a stairwell is a wall thing), else straddle the centre
   const vSide = rnd(seed, 91) < 0.5 ? -1 : 1;
-  const vCand = fixedV != null ? [fixedV] : fr.hv * 2 < W + 4 ? [-W / 2]
+  const vCand = fixedV != null ? [fixedV] : fr.hv * 2 < W + (ent?.house ? 2.45 : 4) ? [-W / 2]
     : [vSide > 0 ? fr.hv - 0.5 - W : -fr.hv + 0.5,
        vSide > 0 ? -fr.hv + 0.5 : fr.hv - 0.5 - W,
        -W / 2];
 
-  const M = 1.5;      // u clearance around the door: a vestibule's half-width
+  const M = ent?.gable ? 3.15 : 1.5; // a gable entry needs room to turn in front of the core
   const MV = 0.8;     // v slack for "the shaft sits on the door"
   let best = null, bestScore = -1e9;
   for (const uc of uCand) {
@@ -633,6 +637,7 @@ function placeCore(fr, seed, sH, inside, ent, needLift, fixedV, centred = false)
       // could never reach it. coreHalves(): runSide 1 → run is the far half.
       const centreV = (s.v0 + s.v1) / 2;
       const runSide = centreV >= 0 ? 1 : 0;
+      if (ent?.house && (runSide ? s.v0+fr.hv : fr.hv-s.v1)<1.95) continue;
       // Check the whole passage to the landing. The lift is shallower
       // than the staircase, so it can clear the sill and still close the
       // vestibule a metre behind it. Prefer the other end or the rear wing.
@@ -723,6 +728,8 @@ function corridorLayout(f, plan, fi, use) {
                                                                      // for a corridor
   const unitW = UNIT_W[use] ?? 7;
   const kinds = UNIT_KINDS[use] ?? ['office'];
+  const ordinary=roomUse(plan,fi,f);
+  let flat=0;
 
   for (const band of bands) {
     const side = rd(band) > 0 && band.v1 <= cv - cw + 1e-6 ? -1 : 1; // which side of the corridor
@@ -732,8 +739,9 @@ function corridorLayout(f, plan, fi, use) {
     const carve = core ? coreSpanOf(plan) : null;
     const segs = [];
     if (carve && rectOverlaps(carve, band)) {
-      if (carve.u0 - band.u0 > unitW * 0.6) segs.push(rect(band.u0, band.v0, carve.u0, band.v1));
-      if (band.u1 - carve.u1 > unitW * 0.6) segs.push(rect(carve.u1, band.v0, band.u1, band.v1));
+      const min=ordinary==='office' ? 2.35 : ordinary==='flats' ? 2.45 : unitW*.6;
+      if (carve.u0 - band.u0 > min) segs.push(rect(band.u0, band.v0, carve.u0, band.v1));
+      if (band.u1 - carve.u1 > min) segs.push(rect(carve.u1, band.v0, band.u1, band.v1));
       if (!segs.length) continue;                        // core fills this band
     } else segs.push(band);
 
@@ -757,7 +765,13 @@ function corridorLayout(f, plan, fi, use) {
           subdivide(unit, seed, 700 + fi * 53 + k, 2.5, 9, 2, sub, subWalls, wallH);
           for (const w of subWalls) walls.push(w);
           sub.sort((a, b) => (rw(b) * rd(b)) - (rw(a) * rd(a)));
-          sub.forEach((r, ri) => rooms.push({ ...r, kind: kinds[Math.min(ri, kinds.length - 1)] }));
+          if (ordinary==='flats') {
+            flat++;
+            const roles=sub.length>3 ? ['living','bedroom','kitchen','bath'] :
+              ['living','bedroom','bath'];
+            sub.forEach((r,ri)=>rooms.push({...r,flat,kind:roles[ri],
+              kitchenette:!ri && sub.length<4}));
+          } else sub.forEach((r, ri) => rooms.push({ ...r, kind: kinds[Math.min(ri, kinds.length - 1)] }));
         } else {
           rooms.push({ ...unit, kind: kinds[0] });
         }
@@ -1129,6 +1143,7 @@ export function buildingPlan(f, roads, neighbours, ground = 0) {
     // that no chain claims still gets lettering.
     use, label: f._counter && use === 'office' ? f.n : brand?.label ?? USE_LABEL[use] ?? 'Budova', brand,
     sign: signBrandOf(f, use),
+    customFront: !!(f.sealed || f._counter || f._sf != null || (f.u && f.u !== 'office')),
     id: f._id, name: f._counter ? null : f.n ?? null, _cz: f._cz, _sq: f._sq,
     fr, ring, holes: f.i ?? null, area,
     y0, sH, storeys, top: y0 + total, usable, ground,
@@ -1178,8 +1193,10 @@ export function buildingPlan(f, roads, neighbours, ground = 0) {
     const entUV = e ? {
       u: (e.x - fr.cx) * fr.ux + (e.z - fr.cz) * fr.uz,
       v: (e.x - fr.cx) * fr.vx + (e.z - fr.cz) * fr.vz,
-      lobby: use === 'flats' && storeys >= 3 && plan.rows.region === 'cz' &&
-        typ !== 'panel' && !plan.sign && !plan.epee && Math.abs(e.nx * fr.vx + e.nz * fr.vz) > .9,
+      house: roomUse(plan,0,f)==='house',
+      gable: !!roomUse(plan,0,f) && Math.abs(e.nx*fr.ux+e.nz*fr.uz)>.9,
+      lobby: ((use==='flats' && storeys>=3) || use==='office') &&
+        !!roomUse(plan,0,f) && Math.abs(e.nx * fr.vx + e.nz * fr.vz) > .9,
     } : null;
     // Keep the residential stair and lift in the deep rear wing at no. 98.
     // The street-side lift here used to overlap the entrance by 1.7 m.
@@ -1204,6 +1221,7 @@ export function buildingPlan(f, roads, neighbours, ground = 0) {
     }
   }
 
+  if (plan.sign?.shop?.logo==='alza') plan.alza=fitBranch(plan);
   const openUse = OPEN_USES.has(use) && use !== 'mall';
   for (let fi = 0; fi < storeys; fi++) {
     // The ground floor stands one threshold above the terrain — see
@@ -1212,7 +1230,8 @@ export function buildingPlan(f, roads, neighbours, ground = 0) {
     const floor = { y: y0 + fi * sH + (fi === 0 ? I.groundLift : 0),
       walls: [], rooms: [], open: [], rails: [], props: [] };
     let L;
-    if (plan.epee && !fi) L = cafeFloor(plan);
+    if (plan.alza && !fi) L = {walls:[],rooms:[]};
+    else if (plan.epee && !fi) L = cafeFloor(plan);
     else if (use === 'mall') L = mallLayout(f, plan, fi);
     else if (openUse || (use === 'shop' && fi === 0 && storeys === 1)) L = openLayout(f, plan, fi, use);
     else if (use === 'house') L = houseLayout(f, plan, fi);
@@ -1223,6 +1242,7 @@ export function buildingPlan(f, roads, neighbours, ground = 0) {
     floor.walls = L.walls; floor.rooms = L.rooms;
     floor.open = L.open ?? []; floor.rails = L.rails ?? [];
     floor.corridorV = L.corridorV;
+    if (['house','office','flats'].includes(roomUse(plan, fi, f))) clearAccess(plan,floor,fi);
     plan.floors.push(floor);
   }
 
@@ -1249,11 +1269,11 @@ export function buildingPlan(f, roads, neighbours, ground = 0) {
         opening.lintel = 2.54;
       } else floor.rails.push(run);                  // guard the stair well
       if (fi < storeys - 1) {
-        // alternate the climb direction per level: the top of one flight is
-        // the bottom of the next, so the shaft reads as one continuous
-        // switchback instead of a stack of unrelated ramps
-        floor.stair = { rect: run, steps: plan.core.steps, dir: fi % 2 === 0 ? 1 : -1,
-          axis: 'u', y0: floor.y, y1: plan.arcade ? plan.floors[fi+1].y : floor.y + sH };
+        // Stacking opposite flights in one run closes the headroom at the
+        // turn. Return along the landing beside a thin parallel flight.
+        const parallel=!!roomUse(plan,fi,f);
+        floor.stair = { rect: run, steps: plan.core.steps, dir: parallel || fi % 2 === 0 ? 1 : -1,
+          axis: 'u', y0: floor.y, y1: parallel || plan.arcade ? plan.floors[fi+1].y : floor.y+sH, parallel };
       }
     }
   }
@@ -1278,6 +1298,13 @@ export function buildingPlan(f, roads, neighbours, ground = 0) {
     }
   }
 
+  if (storeys>1 && roomUse(plan,0,f)) {
+    // The ground threshold consumes part of the clear height. Otherwise
+    // a 30 cm threshold minus a 26 cm slab leaves 4 cm of wall upstairs.
+    const h=plan.floors[1].y-plan.floors[0].y-I.slabT;
+    for (const w of plan.floors[0].walls) w.hTop=Math.min(h,w.hTop);
+  }
+
   // how many people live/work here — pieces.js ignores this, interiorsim.js
   // spawns from it. Density per use class, capped so one panelák doesn't eat
   // the whole citizen budget.
@@ -1288,7 +1315,7 @@ export function buildingPlan(f, roads, neighbours, ground = 0) {
   const DENS = { flats: 26, house: 45, hotel: 30, office: 14, school: 9,
     hospital: 18, mall: 22, supermarket: 30, shop: 28, civic: 24, restaurant: 12,
     industrial: 120, parking: 260, church: 45, garage: 1e9 };
-  plan.occupants = Math.min(26, Math.floor(area * storeys / (DENS[use] ?? 30)));
+  plan.occupants = plan.alza ? 0 : Math.min(26, Math.floor(area * storeys / (DENS[use] ?? 30)));
   return (f._plan = plan);
 }
 
@@ -1301,5 +1328,6 @@ export function hasInterior(f) {
   if (f.sealed) return false;                          // shut for good: a solid, dark house (js/geo.js)
   if ((f.y ?? 0) > 0.5) return false;                 // skyways/arches
   const area = Math.abs(f._area ??= polygonArea(f.o));
-  return area >= 14 && (f.h ?? 0) >= 2.3;
+  // Small named pool entrances (Cihelna) still have a glazed shop front.
+  return (area >= 14 || (area >= 8 && /^(koupaliště|plovárna)(\s|$)/i.test(f.n))) && (f.h ?? 0) >= 2.3;
 }

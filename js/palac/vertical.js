@@ -1,4 +1,5 @@
 import { H,onFlight,rise } from './plan.js';
+import { fittings } from './fittings.js';
 
 // Solid cheeks are oriented prisms. A diagonal must have the same clear
 // width as an axial flight, also at the joint with the circular gallery.
@@ -10,6 +11,21 @@ export function flight(k,f) {
   const side=(a,b,q,h,top,col,m)=>face([a,q,h],[b,q,h],[b,q,top],[a,q,top],col,m);
   const n=stairs?31:Math.ceil(len/.4),step=len/n;
   const lights=k.lighting?.fixtures;
+  const cheeks=stairs?[-r,r]:[-r,0,r];
+  // The moving handrail runs just inside the fixed gallery guard. At the
+  // landing the glass would otherwise occupy the same plane as the guard.
+  const inset=q=>q-Math.sign(q)*.18;
+  for(const q of cheeks){
+    const part=fittings(k,'flight'+f.id+'.'+q);
+    for(let i=0;i<n;i+=4)part(i,()=>{
+      const line=inset(q);
+      for(let j=i;j<Math.min(n,i+4);j++){
+        const [x,z,h]=pt((j+.5)*step,line,0);
+        k.solids.add(x,z,h+.09,step,.055,.91,'glass',du,dv);
+        side(j*step,(j+1)*step,line,.09,1,0x87b2bc,'glass');
+      }
+    },'glass');
+  }
   // The continuous LEDs on the two cheeks have independent drivers.
   const strips=lights&&!stairs?[-r,r].map(q=>lights.add('belt',...pt(len/2,q,-.06))):null;
   for(let i=0;i<n;i++){
@@ -20,14 +36,15 @@ export function flight(k,f) {
       face([a,-r,low],[a,r,low],[b,r,high],[b,-r,high],0xd2ccc1);
       face([a,-r,low],[a,r,low],[a,r,low-.18],[a,-r,low-.18],0x746e68);
     }
-    for(const q of stairs?[-r,r]:[-r,0,r]){
+    for(const q of cheeks){
       const [x,z,h]=pt(t,q,0);
-      k.solids.add(x,z,h-.54,step+.005,.11,1.61,'wall',du,dv);
-      side(a,b,q,.03,1.03,0x87b2bc,'glass');
-      side(a,b,q,1,1.09,0x1d2123);
-      across(a,b,q,.125,1.09,0x181b1e);
+      k.solids.add(x,z,h-.54,step+.005,.11,.63,'wall',du,dv);
+      const line=inset(q);
+      k.solids.add(...pt(t,line,1),step+.005,.125,.09,'rail',du,dv);
+      side(a,b,line,1,1.09,0x1d2123);
+      across(a,b,line,.125,1.09,0x181b1e);
       side(a,b,q,-.55,.09,0x46525b,'brushed');
-      across(a,b,q,.15,.09,0x9ea5a8,'brushed');
+      across(a,b,(line+q)/2,.15+Math.abs(line-q),.09,0x9ea5a8,'brushed');
       if(!stairs&&q){
         const edge=q+Math.sign(q)*.018;
         const start=lights?.mark();

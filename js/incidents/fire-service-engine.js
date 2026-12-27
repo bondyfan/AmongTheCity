@@ -1,6 +1,5 @@
 import * as T from 'three';
 import { Parts, decal } from '../airframes/parts.js';
-import { audioGraph, gainAt, panAt } from '../audio.js';
 
 const red=0xdb2023, white=0xf5f6ef, yellow=0xe6f436, black=0x17202b;
 const rubber=0x15191d, alloy=0xb3bdc4, grey=0x596672, glass=0x263e50;
@@ -178,39 +177,4 @@ export function makeEngine() {
     }
   }
   return {root,show};
-}
-
-// A two-tone warning on the game's exterior bus. The envelope also goes
-// silent when the game stops ticking while a tab or menu is paused.
-export function warning() {
-  let voice=null;
-  function stop() {
-    if (!voice) return;
-    const {osc,pan,gain}=voice;
-    osc.stop();
-    osc.disconnect();
-    pan.disconnect();
-    gain.disconnect();
-    voice=null;
-  }
-  function update(p,t) {
-    const bus=audioGraph(),volume=bus && gainAt(.15,p.x,p.z,290);
-    if (!volume) return stop();
-    const {ctx,exterior}=bus,now=ctx.currentTime;
-    if (!voice) {
-      const osc=ctx.createOscillator(),gain=ctx.createGain(),pan=ctx.createStereoPanner();
-      osc.type='triangle';
-      gain.gain.value=0;
-      osc.connect(gain).connect(pan).connect(exterior);
-      osc.start();
-      voice={osc,gain,pan};
-    }
-    const {osc,gain,pan}=voice;
-    osc.frequency.setTargetAtTime(t%.86<.43 ? 435 : 580,now,.018);
-    pan.pan.setTargetAtTime(panAt(p.x,p.z),now,.04);
-    gain.gain.cancelScheduledValues(now);
-    gain.gain.setTargetAtTime(volume,now,.045);
-    gain.gain.setTargetAtTime(0,now+.21,.06);
-  }
-  return {update,stop};
 }

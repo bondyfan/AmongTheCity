@@ -164,8 +164,10 @@ export class RoomAid {
     const r=this.mine ? null : this.nearest(p);
     const a=this.mine ?? r?.state.aid;
     if (!a) { this.show(null); return; }
-    const phase=this.units.active.get(r?.uid ?? uid)?.unit?.crew?.phase;
-    const remaining=a.eta ? Math.max(0,Math.ceil((a.eta-now)/1000)) : null;
+    const response=this.units.active.get(r?.uid ?? uid);
+    const phase=response?.unit?.crew?.phase;
+    const eta=response?.eta ?? a.eta;
+    const remaining=eta ? Math.max(0,Math.ceil((eta-now)/1000+(response?.delay ?? 0))) : null;
     this.show({mine:!!this.mine,name:r?.name,by:a.by,remaining,phase,
       calling:a.id===this.pending && now<this.retry,meters:r && distance(p,r.state)});
   }

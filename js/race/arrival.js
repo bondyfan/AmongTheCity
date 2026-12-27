@@ -45,6 +45,8 @@ export function dissolve(out, from, to, t, reduced) {
   out.wind = mix(out.wind,1.65,gust);
   out.cloud = mix(out.cloud,.64,gust*.68);
   out.bare = t < .47 ? from.bare : to.bare;
+  // Change crops once with the foliage. Each new date rebuilds the crop atlas.
+  out.cropDay = t < .47 ? from.cropDay : to.cropDay;
   out.soilTime = to.soilTime;
   if (from.solar && to.solar) {
     out.solar = {};

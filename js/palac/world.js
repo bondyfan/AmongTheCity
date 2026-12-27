@@ -50,7 +50,7 @@ class Palac {
     const road=(x,z)=>world.surfaceY(x,z).y;
     this.solid.ramps((x,z)=>world.heightAt(x,z),road);
     this.k=new Batch(scene,this.solid,world);
-    this.k.fittings=new Fittings(this.k,world.repairs,new Fragments());
+    this.k.fittings=new Fittings(this.k,world.repairs,new Fragments(),world.modelDamage);
     this.salon=new Salon(this.k);
     this.lights=this.k.lighting.fixtures;
     this.lights.connect(this,world.repairs);

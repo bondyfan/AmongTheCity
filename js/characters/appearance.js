@@ -13,6 +13,8 @@ export const LOOK_VERSION = '2';
 export const LOOK_KEY = 'atc-look';
 export const FREE_LOOK_KEY = 'atc-look-free';
 let slot = LOOK_KEY;
+// Keep the confirmed choice usable for this game when storage is blocked.
+let sessionLook;
 export const cuts = Object.freeze({ crop: 'Krátká ofina', wave: 'Vlna na stranu', crest: 'Vysoké číro' });
 const SHAPE = /^([12])-([a-z0-9_]{1,12})-([a-z0-9_]{1,12})(?:-([a-z]{1,8}))?$/;
 
@@ -140,11 +142,14 @@ export function selectLookSlot(free, saved, scoped = key => key) {
   else if (legacy && legacy.startsWith('1-')) saveMyLook(legacy);
 }
 export function loadMyLook(key = slot) {
+  if (sessionLook?.key === key) return sessionLook.code;
   try { return sanitizeLook(globalThis.localStorage?.getItem(key) ?? ''); } catch { return ''; }
 }
 export function saveMyLook(code, key = slot) {
   const c = sanitizeLook(code);
-  try { if (c) globalThis.localStorage?.setItem(key, c); else globalThis.localStorage?.removeItem(key); } catch { /* private mode */ }
+  if (sessionLook?.key === key) sessionLook = null;
+  try { if (c) globalThis.localStorage.setItem(key, c); else globalThis.localStorage.removeItem(key); }
+  catch { sessionLook = {key, code:c}; }
   return c;
 }
 

@@ -103,6 +103,8 @@ export function sampleClimate(ms, area, settings = {}, story = false) {
   const summerTime = Object.hasOwn(months, selected) ? month >= 3 && month < 9.8 : dst;
   return {
     solar: seasonal && !story ? solar(date, area.origin, summerTime) : null,
+    // Keep crops on the same local date as the sun, even in a scripted scene.
+    cropDay: (Date.UTC(2025,date.getUTCMonth(),date.getUTCDate())-Date.UTC(2025,0,0))/86400000,
     snow, autumn, spring, bare: cold > .45, wet, rain, flakes, fog, soilWet, soilTime: ms,
     wind: windStrength(ms,p,fog),
     cloud: Math.max(fog * .75, p * .88, auto ? front(t) * .52 : 0),

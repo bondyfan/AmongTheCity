@@ -41,6 +41,7 @@ import './stores/eating.js';
 import './stores/showroom.js';
 import { openCloset, winterStep, warmShop } from './characters/winter.js';
 import { enterBoutique, shopping, shopRoom, checkShop, shopFrame, drawShop, shopFillsView } from './stores/boutique.js';
+import { atTenant, enterUnit } from './stores/alza/tenant.js';
 import { clipShopWindow } from './stores/clothing-signs.js';
 import { climate, sampleClimate } from './climate.js';
 import { climateTimeMs, worldT } from './worldclock.js';
@@ -55,7 +56,9 @@ import { Carjack } from './carjack.js';
 import { setDriver, setPassenger, doorOpen } from './cardoor.js';
 import { isLocked, unlock } from './carlocks.js';
 import { carControls } from './carcontrol.js';
-import { Vehicles, driveStep, kindOf, lampMats, carLabel, carSubtitle, eyeAnchor,
+import { DriverActions } from './driver-pose/actions.js';
+import { passengerActions, passengerRide } from './driver-pose/passenger.js';
+import { Vehicles, driveStep, kindOf, lampMats, carLabel, carSubtitle, eyeAnchor, cabinSpec,
   attachCabin, detachCabin, setVehicleEventSink, pickCarColor } from './vehicles.js';
 import { Traffic, settlementFactor } from './traffic.js';
 import { RoadWorks } from './mwworksmesh.js';
@@ -87,6 +90,7 @@ import { passengerAudio } from './netcaraudio.js';
 import { radioHud } from './radiohud.js';
 import { underBridgeY } from './roadlevels.js';
 import { makeDriverView, positionDriverEye, chaseRig } from './driving-view.js';
+import { seatLook } from './seat-look.js';
 import { FirstPerson, FootView, indoorSpace, underEntrance } from './first-person/view.js';
 import { Travel } from './first-person/travel.js';
 import { initSettings, getSettings, quality, shareWorld, climateSettings, setRoomSeason } from './settings.js';
@@ -153,12 +157,15 @@ import { trainPassengers } from './trainpeople.js';
 import { tickets, sayText } from './tickets.js';
 import { makePhone } from './phone.js';
 import { createHall } from './anti-strike/hall.js';
+import { projectionCamera } from './anti-strike/hall-camera.js';
 import { Dealer } from './dealer.js';
 import { StreetTraders } from './prism/street.js';
 import { anyPanelOpen } from './panel.js';
 import { ticketApp } from './phone-tickets.js';
 import { Express, screenFade } from './express.js';
 import { Weapons } from './weapons.js';
+import { RocketWrecks } from './rocket-wrecks.js';
+import { rocketTargets } from './rocket-impact.js';
 import { createIncidents } from './incidents/index.js';
 import { SpeedStreaks } from './speedfx.js';
 import { SkidMarks } from './skidmarks.js';
@@ -209,6 +216,7 @@ import { makeGhostCars } from './netvehicles.js';
 import { StreetRoom } from './streetroom.js';
 import { peersNear, ROOM_PARK_TOD } from './roomview.js';
 import { makeRides } from './netride.js';
+import { aboardHeli, boardHeli, heliUnavailable, nearbyHeli, pilotFlight, seatMatches, skidsDown, updateGrant } from './heli-crew.js';
 import { BoatRoom } from './boating/room.js';
 import { shareResidents } from './room-residents.js';
 import { sharePeople } from './room-people.js';
@@ -326,6 +334,7 @@ const game = {
 };
 
 let world = null, player = null, vehicles = null, traffic = null, sky = null, minimap = null;
+let pickupVisit=null;
 let journey = null, meeting = null, vasekCar = null;
 let heist = null;        // part two of the campaign (js/heist.js), after the saved end of part one
 let airport = null;      // js/flight-life.js: the terminal, the airliner and the trip, near an airport
@@ -634,6 +643,7 @@ function leaveDuelRoom() {
   setOnlineUid('');
   setRoomClock(null);
   roomAid=changes=roomCars=null;
+  if (rocketWrecks) rocketWrecks.changes=null;
   world.roomImpact=null;
   footCombat.emit=footCombat.pvp=footCombat.sharedDamage=null;
   traffic.street=peds.street=cyclists.street=null;
@@ -819,6 +829,7 @@ let express = null;    // the R train Pardubice - Praha on top of them (js/expre
 let phone = null, ticketScreen = null, dealer = null, antiStrike = null;
 let traders = null;
 let weapons = null;  // the rocket pod under that machine, and what it does to walls
+let rocketWrecks;
 let streaks = null;  // the air, showing itself past 100 km/h
 let skids = null;    // …and the road, remembering what was done to it
 let aimMark = null;  // the ring on the ground where the next rocket would land
@@ -932,6 +943,8 @@ let headYaw = 0;
 function fpVehicle() {
   return game.car ?? player?.inCar ?? null;
 }
+// Shared view and sound only. Controls and weapons still require game.heli.
+const riddenHeli = () => game.heli ?? aboardHeli(player);
 
 // Re-derived from live state every frame rather than latched, so anything that
 // ends first person — E, a wreck, losing the seat to the net layer — hands the
@@ -1064,6 +1077,8 @@ function updateCamera(dt) {
   const eyeOnFoot = canUseFootView() && !venue?.dancing && (!!venue?.ride || footView.update(!travelling && indoorSpace(world, player)));
   if (!eyeOnFoot) travelView.reset();
   if (footCombat?.armed && handsFree()) {
+    if (fpView) { driverView(null); fpView = false; }
+    fpCabin(null);
     const arms=footCombat.arms;
     arms.switchZoom(input.takeWheel());
     const k = sens * arms.sensitivity;
@@ -1111,7 +1126,7 @@ function updateCamera(dt) {
   // the chase cam across the street the moment C switched back.
   if (input.takeZoomHome()) { camDist = CAM_DIST_0; footDist = FOOT_DIST_0; }
   // the wheel zooms the boom that is in use: the walker's, or the vehicle's
-  if (game.car || game.heli || game.jet || waterPlay?.ride) camDist = Math.max(CAM_DIST_MIN, Math.min(CAM_DIST_MAX, camDist + input.takeWheel() * 1.4));
+  if (game.car || riddenHeli() || game.jet || waterPlay?.ride) camDist = Math.max(CAM_DIST_MIN, Math.min(CAM_DIST_MAX, camDist + input.takeWheel() * 1.4));
   else footDist = Math.max(FOOT_DIST_MIN, Math.min(FOOT_DIST_MAX, footDist + input.takeWheel() * 0.45));
   fpHideSelf(!!fpCar || eyeOnFoot);
   // the cabin is in for the driver's eyes, and for as long as a door stands open
@@ -1133,12 +1148,17 @@ function updateCamera(dt) {
   if (cockpit) {
     const a = localSeatAnchor(fpCar, player.seat ?? 0);
     headYaw = THREE.MathUtils.clamp(headYaw - drag.x * sens, -1.92, 1.92);
-    if (!input.mouse.right && performance.now() * .001 - _lastLookT > 1.6)
+    if (!fpCar.proxy && !input.mouse.right && performance.now() * .001 - _lastLookT > 1.6)
       headYaw *= Math.exp(-dt * 4);
     camYaw = fpCar.heading + headYaw;
     const body = fpCar._body;
     const jet = fpCar.rotorSpeed === undefined;
     camera.position.set(a.x, a.y + (jet ? .765 : .79), a.z - .09);
+    if (!jet && player.seat === 1) {
+      a.y = camera.position.y;
+      a.z = camera.position.z;
+      armSeat = a;
+    }
     body.localToWorld(camera.position);
     body.getWorldQuaternion(camera.quaternion);
     camera.rotateY(headYaw);
@@ -1156,13 +1176,17 @@ function updateCamera(dt) {
     const a = eyeAnchor(c, game.car === c ? 0 : (player.seat ?? 1));
     armSeat = a;
     armSeat.driver = game.car === c;
+    const action = player.driverAction;
+    const focus = action?.car === c ? action.focus : 0;
+    // Lean into the cabin to leave room between the eye, grip and side glass.
+    if (action?.passenger && focus) view.x -= .145 * focus * action.side;
     positionDriverEye(camera, c, a, view);
     c.mesh?.userData.cabin?.userData.panel.update(dt,
       game.car === c || c.proxy ? carAudioState().drivetrain : null,
       minimap, placeFinder?.street, tod(), sky?.nightK, radio.car === c ? radio : null);
     camInit = true;
     camShake();
-    const pitch = fpPitch + view.pitch + (c._gp ?? 0) * Math.cos(camYaw - c.heading);
+    const pitch = fpPitch + view.pitch + focus*.10 + (c._gp ?? 0) * Math.cos(camYaw - c.heading);
     const cp = Math.cos(pitch);
     camera.lookAt(camera.position.x - Math.sin(camYaw) * cp * 12,
                   camera.position.y + Math.sin(pitch) * 12,
@@ -1205,17 +1229,21 @@ function updateCamera(dt) {
     pitchK = 0.5;
     tx = j.x; ty = j.y + 2.2; tz = j.z;
     fov = BASE_FOV + speedK * 22;     // the world starts to STREAK past
-  } else if (game.heli) {
+  } else if (riddenHeli()) {
     // flight: hang back but stay close to the machine's own level — a chase
     // cam perched high enough to look down at the fuselage crops the whole sky
     // out of frame, and from a helicopter the sky IS half the view
-    const h = game.heli;
+    const h = riddenHeli();
     wantYaw = h.heading;
     const speedK = Math.min(1, Math.hypot(h.vx ?? 0, h.vz ?? 0) / 62);
-    dist = camDist + 6 + speedK * 6;
-    height = 1.4 + speedK * 0.8;
+    // Keep room for the tail in chase view. Around the sides and nose the
+    // wheel can come up to the glass to see the crew at eye level.
+    const zoom = Math.max(0, (CAM_DIST_0 - camDist) / (CAM_DIST_0 - CAM_DIST_MIN));
+    const close = zoom * THREE.MathUtils.smoothstep(-Math.cos(camYaw - wantYaw), -.65, 0);
+    dist = camDist + 6 + speedK * 6 - close * (7.7 + speedK * 6);
+    height = THREE.MathUtils.lerp(1.4 + speedK * 0.8, .14, close);
     pitchK = 0.45;                    // flatten the orbit: horizon ~⅔ up frame
-    tx = h.x; ty = h.y + 1.4; tz = h.z;
+    tx = h.x; ty = h.y + 1.4 - .16 * close; tz = h.z;
     fov = BASE_FOV + speedK * 10;
   } else {
     wantYaw = player.heading;
@@ -1238,6 +1266,14 @@ function updateCamera(dt) {
         height += .23 + fast * .28;
         fov += fast * 4;
         ty += Math.sin(player.bike.slope) * k;
+        const action = player.driverAction;
+        if (bikes.passenger && action?.car === player.bike && action.focus) {
+          // Keep the rear rider in the lower third while aiming past the driver.
+          const shift = action.side * action.focus * .65;
+          tx += Math.cos(camYaw) * shift;
+          tz -= Math.sin(camYaw) * shift;
+          height *= 1 - .85 * action.focus;
+        }
       }
     }
   }
@@ -1245,7 +1281,7 @@ function updateCamera(dt) {
   // the mouse hasn't steered for a moment — with mouse look on, the player's
   // hand owns the camera and auto-follow must not wrestle it back
   const moving = game.car ? Math.abs(game.car.speed) > 1.5
-    : game.heli ? true : player.speed > 0.5;
+    : riddenHeli() ? true : player.speed > 0.5;
   const lookIdle = performance.now() * 0.001 - _lastLookT > 1.6;
   if (moving && !waterPlay?.swim && !input.mouse.right && lookIdle) {
     let d = wantYaw - camYaw;
@@ -1275,7 +1311,7 @@ function updateCamera(dt) {
   // every block, which reads as the picture juddering rather than as a camera
   // bug. The helicopter was already excluded; the jet was not, and the jet is
   // the one that crosses a block every fifth of a second.
-  const flying = !!(game.heli || game.jet);
+  const flying = !!(riddenHeli() || game.jet);
   const enclosed = !flying && !game.car && (journey?.aboard || !!trains?.riding || flightNow()?.aboard ||
     world.clubs?.inside(tx,tz,player.y) || world.brezuvky?.inside(tx,tz,player.y) || world.stationPassages?.inside(tx, tz, player.y));
   // (a car is only ever under a store's roof in a showroom, and is looked at from inside it too)
@@ -1377,7 +1413,7 @@ function updateCamera(dt) {
   if (walkingFrame) underHospitalCanopy(camera.position, player);
   if (walkingFrame) underStationCanopy(camera.position, player);
   if (waterPlay?.active) waterPlay.waters.camera(camera.position,tx,ty,tz,waterPlay.level,!!waterPlay.ride);
-  if (miruLight.value && player.grounded && moving && !game.car && !game.heli && !game.jet && !input.mouse.right) {
+  if (miruLight.value && player.grounded && moving && !game.car && !riddenHeli() && !game.jet && !input.mouse.right) {
     const k = .016 * miruLight.value * Math.min(1, player.speed / 3);
     const sway = k * Math.sin(player.walkT);
     camera.position.x += Math.cos(camYaw)*sway;
@@ -1389,6 +1425,8 @@ function updateCamera(dt) {
   // whether the boom is overhead or down by the kerb. Looking up is the boom
   // going low, not the aim leaving the car.
   camera.lookAt(tx, ty, tz);
+  if (player.driverAction && player.driverAction.car===(game.car ?? passengerRide(player)))
+    player.driverAction.sight(camera,camYaw,camPitch);
   if (hospitalExit) {
     hospitalExit.frame(camera);
     // Restore the outdoor first-person choice only after reaching the boom.
@@ -1481,7 +1519,7 @@ const LEAD_KEEP = 3 * 120;   // metres of built world kept behind the lead point
 const _lead = { x: 0, z: 0 };
 function leadFocus(focus) {
   _lead.x = focus.x; _lead.z = focus.z;
-  const f = game.jet ?? game.heli;
+  const f = game.jet ?? riddenHeli();
   if (!f) return _lead;
   const v = game.jet ? game.jet.speed : Math.hypot(f.vx ?? 0, f.vz ?? 0);
   if (v < 30) return _lead;                    // hovering or taxiing: look here
@@ -1620,7 +1658,7 @@ function aglOf(flier) {
 // which is exactly when a flare sells the altitude. It also needs the sun to
 // actually be UP — postfx already refuses when it is behind the camera.
 function flareAmount() {
-  const flier = game.jet ?? game.heli;
+  const flier = game.jet ?? riddenHeli();
   const alt = aglOf(flier);
   const air = Math.min(1, alt / 900);           // full effect by ~900 m
   return 0.16 + 0.75 * air;
@@ -1630,12 +1668,12 @@ function flareAmount() {
 function nearestEnterableCar() {
   let best = null, bd = 3.4;
   const px = player.pos.x, pz = player.pos.z, py = player.y;
-  if (meeting?.ready && Math.hypot(meeting.car.x - px, meeting.car.z - pz) < bd)
+  if (meeting?.ready && !(meeting.car.damage>=1) && Math.hypot(meeting.car.x - px, meeting.car.z - pz) < bd)
     return meeting.car;
   for (const c of parked) {
     // (a car on the deck overhead, or in the street under this bridge, has
     // no door within reach: js/levelsep.js)
-    if (!sameLevel(py, c.y)) continue;
+    if (c.damage>=1 || !sameLevel(py, c.y)) continue;
     const d = Math.hypot(c.x - px, c.z - pz);
     if (d < bd) { bd = d; best = c; }
   }
@@ -1643,13 +1681,13 @@ function nearestEnterableCar() {
     // (a ghost's door opens like any other: for a long time it did not in
     // co-op, and a ghost is exactly the car you stood in front of until it
     // stopped. What the peers are told about it is traffic.stealRef's business.)
-    if (!sameLevel(py, c.y)) continue;
+    if (c.damage>=1 || !sameLevel(py, c.y)) continue;
     const d = Math.hypot(c.x - px, c.z - pz);
     // moving traffic must slow right down before you can yank the door
     if (d < bd && Math.abs(c.speed) < 3 && !c.driver?.gasTime) { bd = d; best = c; }
   }
   if (ambulance) for (const c of ambulance.cars) {
-    if (c.playerAid || !sameLevel(py,c.y) || Math.abs(c.speed)>=3) continue;
+    if (c.playerAid || c.damage>=1 || !sameLevel(py,c.y) || Math.abs(c.speed)>=3) continue;
     const d = Math.hypot(c.x-px,c.z-pz);
     if (d<bd) { bd = d; best = c; }
   }
@@ -1657,7 +1695,7 @@ function nearestEnterableCar() {
   // is the proxy's boardable face (`proxy: true`, js/netvehicles.js proxyOf):
   // its passenger seats only, and the E handler never offers its wheel.
   if (net && ghosts) for (const c of ghosts.proxies()) {
-    if (!sameLevel(py, c.y)) continue;
+    if (c.damage>=1 || !sameLevel(py, c.y)) continue;
     const d = Math.hypot(c.x - px, c.z - pz);
     if (d < bd && Math.abs(c.speed) < 3) { bd = d; best = c; }
   }
@@ -1697,13 +1735,8 @@ const freeSeat = (veh) => !veh.seats?.[0] ? 0 : !veh.seats?.[1] ? 1 : -1;
 // that both claim to be the same one. `seats` is no help — it is a local array
 // nobody else writes.
 //
-// The claim is an EVENT, not a lease from an authority: the pilot announces
-// `heli_claim {i, on}` and re-announces every CLAIM_REANNOUNCE_S so a player
-// who joined after take-off learns about it too. That makes it advisory (a
-// simultaneous double-press within one round trip still double-books) and
-// self-healing (a claim from a peer who has gone quiet is dropped with their
-// avatar). A hard lock would need a server that knows what a helicopter is; an
-// advisory one needs nothing and covers every case that actually happens.
+// The pilot repeats the pad index in every flight snapshot. Keep the claim
+// event for older clients. The right seat never acquires this claim.
 //
 // The INDEX is the identity. buildAirfields() walks a static AIRFIELDS table,
 // so helis[2] is the same machine on every client in the room, forever — which
@@ -1715,16 +1748,18 @@ function heliHolder(i) {
   for (const [uid, hi] of _heliClaims) if (hi === i) return uid;
   return null;
 }
-// …and the same question for an object, which is what the E handler has
-function heliClaimedByPeer(h) {
-  if (!h || _heliClaims.size === 0) return null;
-  const i = helis.indexOf(h);
-  return i < 0 ? null : heliHolder(i);
+function nearCabin() {
+  const h = nearbyHeli(player, helis, net && ghosts);
+  if (!h) return null;
+  // A parked or wrecked helicopter must not swallow E beside a closer car.
+  const car = nearestEnterableCar(), {x,z} = player.pos;
+  return car && Math.hypot(car.x-x,car.z-z) < Math.hypot(h.x-x,h.z-z) ? null : h;
 }
 
 // Announce (on=1) or release (on=0) our own claim. Idempotent and free in
 // single player: queueEvent's outbox is capped and drained by nobody.
 function claimHeli(h, on) {
+  pilotFlight(h, h.spawnLife ? -1 : helis.indexOf(h), on);
   // Only permanent airport machines have matching array indices on peers.
   if (h.spawnLife) {
     if (on) roomCars?.start(h);
@@ -1750,7 +1785,7 @@ function setHeliClaim(uid, i, on) {
     // Put the machine back where the pilot left it rather than teleporting it
     // home: their ghost is about to disappear from that spot and the real one
     // reappearing 8 km away on its pad reads as the world resetting itself.
-    const p = ghosts?.pose(uid);
+    const p = ghosts?.heliOf(uid);
     const h = helis[i];
     // …but NEVER the machine we are flying ourselves. The claim is advisory —
     // the comment above admits two players can double-book one helicopter
@@ -1758,10 +1793,14 @@ function setHeliClaim(uid, i, on) {
     // the aircraft out from under the winner mid-air: position, heading and
     // airborne all overwritten with a peer's landing spot. A double-booked
     // machine has to be double-booked visually; it must not fall out of the sky.
-    if (h && h !== game.heli && p && Number.isFinite(p.x) && Number.isFinite(p.z)) {
+    if (h && h !== game.heli && p && !h.rocketWreck?.grounded
+        && Number.isFinite(p.x) && Number.isFinite(p.z)) {
       h.x = p.x; h.z = p.z; h.heading = Number.isFinite(p.heading) ? p.heading : h.heading;
-      h.y = Math.max(world?.heightAt(p.x, p.z) ?? 0, 0);
-      h.vx = h.vy = h.vz = 0; h.airborne = false;
+      if (p.damage >= 1 && !(h.damage >= 1)) h.damage = 1;
+      h.airborne = h.damage >= 1 && p.airborne;
+      h.y = h.airborne ? p.y : world.supportY(p.x, p.z, p.y + .55);
+      h.vx = h.airborne ? p.vx : 0; h.vy = h.airborne ? p.vy : 0; h.vz = h.airborne ? p.vz : 0;
+      h.rotorSpeed = p.rotorSpeed;
       h.mesh.position.set(h.x, h.y, h.z);
       h.mesh.rotation.y = h.heading;
     }
@@ -1774,6 +1813,35 @@ function applyHeliVisibility() {
     const claimed = heliHolder(i) !== null && helis[i] !== game.heli;
     if (helis[i].mesh.visible !== !claimed) helis[i].mesh.visible = !claimed;
   }
+}
+
+function leaveHeli(message) {
+  if (game.heli) {
+    claimHeli(game.heli, false);
+    game.heli = null;
+    $id('speedo').classList.add('hidden');
+  }
+  fpView = false;
+  hintT = 0;
+  if (!message) sfx('door_open', .7);
+  player.beginExit(message ? null : { onOut: () => sfx('door_close', .8) });
+  if (message) ui_hint(message);
+}
+
+// After damage and impact have been accounted for, while the seat still
+// identifies the crew. Never send another blast or promote a passenger.
+function finishHeliRide() {
+  const b = player.boarding;
+  if (b?.veh.rotorSpeed !== undefined && (b.veh.damage >= 1 || b.veh.gone ||
+      b.veh.airborne || !b.veh.mesh.visible)) player.cancelBoarding();
+  const h = riddenHeli();
+  if (!h) return;
+  if (h.damage >= 1 && !h.airborne) return leaveHeli('Vrtulník je zničený');
+  if (game.heli) return updateGrant(h, net);
+  if (h.gone) return leaveHeli(net?.remotes.has(h.uid) ? 'Pilot vystoupil' : 'Pilot se odpojil');
+  if (!seatMatches(h, localUid(), h.flightId, h.rideTicket) && !h.airborne)
+    return leaveHeli('Rezervace sedadla skončila');
+  player.pos.x = h.x; player.pos.z = h.z; player.y = h.y; player.heading = h.heading;
 }
 
 // ---------- the parked fleet is shared too, not merely identical -----------
@@ -1940,6 +2008,7 @@ function atSelene() {
 }
 
 input.onKey('KeyE', () => {
+  if (pickupVisit) { pickupVisit.dispose(); pickupVisit=null; return; }
   if (game.mode !== 'play' || worldMap?.open) return;
   if (raceArrival || hospitalExit) return;
   if (raceSession) { raceSession.menu(); return; }
@@ -1959,6 +2028,11 @@ input.onKey('KeyE', () => {
   if (journey?.use()) return;
   if (meeting?.use(player)) return;
   if (heist?.use()) return;
+  const pickup=handsFree() && graphics.active==='webgpu' && atTenant(world.interiors,player);
+  if (pickup) {
+    pickupVisit=enterUnit(pickup,input,player,$id('action-hint'),MOBILE);
+    return;
+  }
   if (enterClothingStore()) return;
   if (handsFree() && dealer?.use()) return;
   if (handsFree() && traders?.talk()) return;
@@ -1981,7 +2055,7 @@ input.onKey('KeyE', () => {
   if (!game.car && !player.inCar && !game.heli && !game.jet && world.interiors?.palac?.use(player)) return;
   if (canTakeBike() && bikes.use()) return;
   if (handsFree() && waterPlay?.use()) return;
-  let jetNear = null;              // set by the fighter branch's own test
+  let jetNear = null, cabin = null;
   if (trains?.riding) {
     // Aboard, E is the seat (js/trainride.js): down onto the nearest one, or
     // up from it. Nobody is put on the platform by a key any more: the way
@@ -2009,15 +2083,13 @@ input.onKey('KeyE', () => {
     fpView = false;
     sfx('door_open', 0.7);
     player.beginExit({ onOut: () => sfx('door_close', 0.8) });
-  } else if (game.heli) {
-    // step out of the helicopter — only with the skids down
-    if (game.heli.airborne) { ui_hint('Nejdřív přistaň'); return; }
-    claimHeli(game.heli, false);   // the machine is free again — tell the room
-    game.heli = null;
-    $id('speedo').classList.add('hidden');
-    fpView = false;
-    sfx('door_open', 0.7);
-    player.beginExit({ onOut: () => sfx('door_close', 0.8) });
+  } else if (riddenHeli()) {
+    const h = riddenHeli();
+    if (!skidsDown(h) || h.quiet > 2) {
+      ui_hint(game.heli ? 'Nejdřív přistaň a zastav' : 'Počkej na přistání a zastavení');
+      return;
+    }
+    leaveHeli();
   } else if (player.inCar) {
     // same rule as the pilot's: nobody steps off a flying helicopter
     if (player.inCar.airborne) { ui_hint('Nejdřív přistaň'); return; }
@@ -2030,26 +2102,24 @@ input.onKey('KeyE', () => {
     fpView = false;
     hideCarName();
     stepOutOfCar();
-  } else if (heli && !heli.airborne
-      && Math.hypot(heli.x - player.pos.x, heli.z - player.pos.z) < 5.5) {
-    // F22: somebody in the room is already flying this one. `seats` cannot know
-    // that — it is a local array — so the claim registry is asked first, and by
-    // NAME, because "Obsazeno" for a machine standing empty in front of you is
-    // the kind of hint that reads as a bug.
-    const holder = heliClaimedByPeer(heli);
-    if (holder) { ui_hint('Vrtulník pilotuje ' + (net?.peerName(holder) || 'jiný hráč')); return; }
-    const seat = freeSeat(heli);
-    if (seat < 0) { ui_hint('Obsazeno'); return; }
-    player.boardVehicle(heli, seat, {
+  } else if ((cabin = nearCabin())) {
+    const reason = heliUnavailable(cabin);
+    if (reason) { ui_hint(reason); return; }
+    boardHeli(player, cabin, localUid(), {
+      pilotKey: cabin.proxy ? null : cabin.spawnLife ? cabin.cid : helis.indexOf(cabin),
       onDoor: () => sfx('door_open', 0.8),
+      onCancel: () => {
+        hintT = 0;
+        if (cabin.gone) ui_hint('Pilot odešel');
+        else if (cabin.damage >= 1 || !skidsDown(cabin)) ui_hint(heliUnavailable(cabin));
+        else if (cabin.rightSeat && cabin.rightSeat.uid !== localUid()) ui_hint('Pravé sedadlo je obsazené');
+      },
       onSeated: (s) => {
         sfx('door_close', 0.6);
-        if (s !== 0) return;             // co-pilot seat: ride along, no controls
-        game.heli = heli;
-        // Claimed from onSeated, not from the keypress: the walk-up is
-        // cancellable (a second E, the 6 s timeout), and locking the room out
-        // of a machine nobody got into is worse than the race it prevents.
-        claimHeli(heli, true);
+        hintT = 0;
+        if (s === 1) return;
+        game.heli = cabin;
+        claimHeli(cabin, true);
         $id('speedo').classList.remove('hidden');
       },
     });
@@ -2327,7 +2397,7 @@ function tackled() {
 // Hands were laid on a player who had stopped (js/policecops.js onArrest).
 // Only the campaign restarts. Free roam keeps the current career intact.
 function busted() {
-  if (wanted.stars() >= 3 || arrest || hospitalExit || storyOver || game.mode !== 'play' || vitals.down() || game.heli || game.jet) return;
+  if (wanted.stars() >= 3 || arrest || hospitalExit || storyOver || game.mode !== 'play' || vitals.down() || riddenHeli() || game.jet) return;
   const { x, z } = game.car ?? player.pos;
   const origin = { x, z };
   if (player.bike) bikes.leave();
@@ -2679,9 +2749,19 @@ function walkingNow() {
     && !player.vault && !player.doorAnim && !fistsTaken();
 }
 function handsFree() { return walkingNow() && !fistsBusy(); }
+function driverReady() {
+  return !!game.car && !player.doorAnim && !game.car.armourModel && carCameraHint.canSwitch(game,player);
+}
+function seatReady() {
+  return driverReady() || !!(game.mode==='play' && passengerRide(player) &&
+    !fistsBusy() && !fistsTaken() && !phone?.isOpen && !dealer?.open && !raceSession);
+}
 for (let digit=1; digit<=8; digit++) {
-  const select = () => {
-    if (!handsFree() || !footCombat) return;
+  const select = event => {
+    if (!footCombat || (!handsFree() && !seatReady())) return;
+    // Digit1 also prints the radio volume key on a Czech keyboard.
+    if (game.car && event?.key==='+') return;
+    if (seatReady() && digit===8) return footCombat.hud.feedback('Bazuku použij pěšky');
     const slot = footCombat.arms.selectGroup(digit);
     if (slot==null) return footCombat.hud.feedback('P · Zavolej prodejci zbraní');
     footCombat.select(slot, player, input);
@@ -2698,9 +2778,24 @@ const updateRadio = radioHud($id('radio'), radio, () =>
   game.mode === 'play' && !fistsBusy() && !fistsTaken() ? radioSeat() : null, initAudio);
 function combatInput(dt) {
   if (game.mode !== 'play' || !combat) return;
+  const car = game.car && player.inCar===game.car && player.seat===0 && !game.car.armourModel &&
+    !player.boarding && !player.exiting && !player.doorAnim && !player.ragdoll ? game.car : null;
+  const passenger = passengerRide(player);
+  const current = player.driverAction;
+  if (current?.car !== (car ?? passenger) || (current && current.passenger?.seat !== (passenger ? player.seat : undefined))) {
+    if (player.driverAction) {
+      player.driverAction.detach();
+      footCombat.arms.cancel(input.attackHeld);
+      input.cancelCombat();
+    }
+    player.driverAction = car ? new DriverActions(car,eyeAnchor(car),cabinSpec(car.kind)) :
+      !passenger ? null : passenger.pillion ? passengerActions(player,passenger) :
+      passenger.rotorSpeed!==undefined ? passengerActions(player,passenger,localSeatAnchor(passenger,player.seat)) :
+      passengerActions(player,passenger,eyeAnchor(passenger,player.seat),cabinSpec(passenger.kind));
+  }
   const pressed = input.takeLeftPressed();
   const available = handsFree();
-  footCombat.update(dt, player, camera, input, available, pressed);
+  footCombat.update(dt, player, camera, input, available, pressed, !!player.driverAction && seatReady());
   if (!available || footCombat.armed) return;
   if (pressed) combat.strike('light');
   // the first time the fists go up, say what the keys are (Czech: it is UI)
@@ -2713,6 +2808,7 @@ function combatInput(dt) {
 // not a hold, so it rides input.onKey like the other one-shot keys.
 input.onKey('KeyQ', () => {
   if (game.mode !== 'play' || !combat) return;
+  if (seatReady() && !game.car?._hbPrev) return footCombat?.reload();
   if (game.car || game.heli || game.jet || player.inCar || trains?.riding) return;
   if (!handsFree() || footCombat?.armed) return;
   combat.strike('heavy');
@@ -2958,23 +3054,16 @@ function _crashList() {
   return out;
 }
 
-// what a rocket can hit and shove. Everything the player can SEE, ghosts
-// included — this list moves no shared state (the blast's hole in the wall
-// goes out over the wire from here, it is not recomputed on the far side), and
-// a rocket sailing through a car that is plainly there is a worse lie than a
-// car the peer happens not to draw.
+// Foot trace shares this list with the police and dealer. Rockets from both
+// launchers use the full fleet, including the aircraft actually drawn.
 function _blastList(foot = false, preview = false) {
-  if (!traffic) return parked;
-  const out = [...traffic.cars, ...parked];
+  const out = [...(traffic?.cars??[]), ...parked];
   if (ambulance) for (const c of ambulance.cars) out.push(c);
   if (police) for (const c of police.cars) out.push(c);
   // a tram in reach of a rocket in flight is something it hits (js/trams.js crashInto)
   if (foot) dealer?.hulls(c => out.push(c));
   if (net && (foot || preview || weapons?.live?.length)) out.push(...ghosts.proxies());
-  if (!foot) {
-    if (game.car && !out.includes(game.car)) out.push(game.car);
-    out.push(...helis,...fighters);
-  }
+  if (!foot) rocketTargets(out,game,helis,fighters,net ? ghosts : null,police?.air,rocketWrecks?.patrol);
   if (foot || preview || weapons?.live?.length) cityLife?.trams?.crashInto(out, player.pos.x, player.pos.z, foot ? 120 : 600);
   return out;
 }
@@ -3026,7 +3115,7 @@ function updateActors() {
   // client braked for something no other client in the room could see: one
   // player takes off, and the traffic on both screens stops agreeing along the
   // whole flight path. Fliers are not on the road; nobody's are.
-  const flying = !!(game.heli || game.jet || player.inCar?.airborne);
+  const flying = !!(riddenHeli() || game.jet || player.inCar?.airborne);
   if (game.car) pushActor(game.car.x, game.car.z, 3.9, game.car.y, null, game.car, net?.uid ?? 'me');
   else if (!flying) pushActor(player.pos.x, player.pos.z, 2.3, player.y, net?.uid ?? 'me');
   if (!net) return _actors;
@@ -3108,7 +3197,7 @@ function updateHorizon(dt) {
   const gs = getSettings();
   const base = gs.viewChunks ?? GROUND_CHUNKS;
   // altitude drives the horizon whichever machine is up there
-  const flier = game.heli ?? game.jet ?? airFlier();
+  const flier = riddenHeli() ?? game.jet ?? airFlier();
   const alt = aglOf(flier);
   // Altitude is one reason to see further; SPEED is the other, and the jet has
   // it at any height. A Gripen on the deck at Mach 1 crosses the whole 720 m
@@ -3119,7 +3208,7 @@ function updateHorizon(dt) {
   // and it pulls the rings in two directions at once (wider coverage, less
   // detail) which one shared term could never express.
   const speed = game.jet ? game.jet.speed
-    : game.heli ? Math.hypot(game.heli.vx ?? 0, game.heli.vz ?? 0) : airFlier()?.speed ?? 0;
+    : flier?.rotorSpeed !== undefined ? Math.hypot(flier.vx, flier.vz) : airFlier()?.speed ?? 0;
   // (a car on the ground has its own rule, js/streamplan.js planCarRings; its
   // speed is eased down so a ring is not dropped and built again at every lift)
   // An open view (js/openness.js) widens the same band and moves the fog out
@@ -3460,7 +3549,7 @@ function updateNightLights(dt) {
   }
   lampMats.night?.(nightK);   // cars: projectors, tail clusters and paint reflections follow the dusk
   nightLevels(world?.mats, lampMats, nightK, sky?.exposure ?? EXPOSURE_DAY, EXPOSURE_DAY);   // glow levels under the night exposure
-  const driver = game.car ?? (bikes?.motorized ? motoBeam(bikes.active) : null);
+  const driver = game.car ?? (bikes?.motorized && !bikes.passenger ? motoBeam(bikes.active) : null);
   const beamsOn = updateHeadlights(driver, nightK, sky?.exposure ?? EXPOSURE_DAY, EXPOSURE_DAY);
   mwRetro.attach(lightPools);
   mwRetro.update(world, driver, beamsOn, driver?.lensY ?? (game.car?.mesh?.position.y ?? 0) + 0.75);
@@ -3471,6 +3560,7 @@ function updateNightLights(dt) {
 let hintT = 0;
 function updateHud(dt) {
   touchControls?.(game.jet ? 'jet' : game.heli ? 'heli' : game.car ? 'car'
+    : passengerRide(player) ? 'passenger'
     : bikes?.motorized ? 'moto' : player.bike || waterPlay?.ride ? 'ride' : player.inCar ? 'seat'
     : footCombat.armed ? 'armed' : 'foot');
   carCameraHint.update(game, player);
@@ -3481,7 +3571,7 @@ function updateHud(dt) {
     $id('speed-unit').textContent = 'km/h';
   } else if (player.bike) {
     $id('speed-num').textContent = Math.round(player.speed * 3.6);
-    $id('speed-unit').textContent = 'km/h · převod ' + (player.bike.gear + 1);
+    $id('speed-unit').textContent = bikes.passenger ? 'km/h · spolujezdec' : 'km/h · převod ' + (player.bike.gear + 1);
   } else if (game.car) {
     // vGround, not car.speed: mid-drift the nose points somewhere other than
     // where the car is going, and a speedometer that falls to 20 while you are
@@ -3526,10 +3616,15 @@ function updateHud(dt) {
   } else if (hintT <= 0) {
     hintT = 0.2;
     const hint = $id('action-hint');
+    let cabin;
     const bikeHint = player.bike || canTakeBike() ? bikes.hint() : '';
     const waterHint = waterPlay?.active || handsFree() ? waterPlay?.hint() : '';
     const padHint = spaceflight && handsFree() && spaceflight.hint();
     if (_hintHold > 0) { _hintHold -= 0.2; }
+    else if (player.driverAction?.passenger && player.driverAction.raise > 0) {
+      // The weapon HUD already has the seat controls. Clear the sight line.
+      hint.classList.add('hidden');
+    }
     else if (antiStrike?.hint && handsFree()) {
       hint.innerHTML = antiStrike.hint;
       hint.classList.remove('hidden');
@@ -3579,12 +3674,25 @@ function updateHud(dt) {
       hint.textContent = express.hintAt(player.pos.x, player.pos.z);
       hint.classList.remove('hidden');
     }
+    else if (player.boarding?.veh.rotorSpeed !== undefined) {
+      const b = player.boarding;
+      hint.innerHTML = (b.request && !b.granted ? 'Čekám na volné místo' :
+        b.seat ? 'Nástup zprava' : 'Nástup zleva') + ' · <kbd>E</kbd> zrušit';
+      hint.classList.remove('hidden');
+    }
     else if (game.heli) {
       hint.innerHTML = MOBILE
         ? (game.heli.airborne ? 'Páčka pro směr letu · Výš a Níž pro výšku' : 'Pro vzlet podrž Výš')
         : game.heli.airborne
         ? '<kbd>↑</kbd><kbd>↓</kbd> stoupání · <kbd>WASD</kbd> let · <kbd>←</kbd><kbd>→</kbd> otáčení · <kbd>V</kbd> raketa'
-        : '<kbd>E</kbd> vystoupit · <kbd>↑</kbd> vzlet · <kbd>V</kbd> raketa';
+        : '<kbd>E</kbd> vystoupit · <kbd>↑</kbd> vzlet · <kbd>V</kbd> raketa · <kbd>C</kbd> kamera';
+      if (game.heli.rightSeat && !game.heli.airborne)
+        hint.innerHTML += game.heli.rightSeat.seated ? ' · Spolujezdec na palubě' : ' · Spolujezdec nastupuje';
+      hint.classList.remove('hidden');
+    }
+    else if (aboardHeli(player)) {
+      hint.innerHTML = 'Spolujezdec · <kbd>C</kbd> kamera · ' + (MOBILE ? 'tažením' : 'myší') + ' se rozhlížej' +
+        (skidsDown(player.inCar) ? ' · <kbd>E</kbd> vystoupit' : ' · Výstup po přistání');
       hint.classList.remove('hidden');
     }
     else if (game.jet) {
@@ -3595,17 +3703,13 @@ function updateHud(dt) {
         : '<kbd>E</kbd> vystoupit · <kbd>W</kbd> tah · <kbd>↓</kbd> vzlet po rozjezdu';
       hint.classList.remove('hidden');
     }
-    else if (heli && !game.car && !player.inCar
-        && Math.hypot(heli.x - player.pos.x, heli.z - player.pos.z) < 5.5) {
-      // Offering E on a machine somebody in the room is already flying (and
-      // which is therefore not even drawn here) reads as a dead key. Say who
-      // has it instead — textContent, because that name came off the wire.
-      const holder = heliClaimedByPeer(heli);
-      if (holder) {
-        hint.textContent = 'Vrtulník pilotuje ' + (net?.peerName(holder) || 'jiný hráč');
-      } else {
-        hint.innerHTML = '<kbd>E</kbd> nastoupit do vrtulníku';
-      }
+    else if (!game.car && !player.inCar && !player.exiting && (cabin = nearCabin())) {
+      const reason = heliUnavailable(cabin);
+      if (reason) hint.textContent = reason;
+      else if (cabin.proxy) {
+        hint.innerHTML = '<kbd>E</kbd> nastoupit vpravo · Pilot ';
+        hint.append(net.peerName(cabin.uid) || 'jiný hráč');
+      } else hint.innerHTML = '<kbd>E</kbd> pilotovat vrtulník';
       hint.classList.remove('hidden');
     }
     else if (jetNearest && !game.car && !player.inCar
@@ -3686,7 +3790,8 @@ function updateHud(dt) {
       }
       if (!clubHint) career.footHint(hint, inside ? null : car);   // E at a food counter, B at a car
       // a chain store has the last word on what E does at its shelves and tills
-      const shopHint = !clubHint && (world?.stores?.hint() || world?.interiors?.epee?.hint(player));
+      const pickupHint=graphics.active==='webgpu' && atTenant(world?.interiors,player);
+      const shopHint = !clubHint && (pickupHint ? '<kbd>E</kbd> Alza.cz · výdejna' : world?.stores?.hint() || world?.interiors?.epee?.hint(player));
       if (shopHint) { hint.innerHTML = shopHint; hint.classList.remove('hidden'); }
       // a handle you have already tried says so instead of offering it again
       if (car && !inside && car._lockTried && isLocked(car) && parked.includes(car))
@@ -4126,6 +4231,9 @@ async function boot() {
     };
     dealer?.hulls(push);
     for (const c of parked) push(c);
+    for (const h of helis) if (h.rocketWreck && !h.airborne && h.mesh.visible) push(h);
+    rocketWrecks?.patrol.forEach(h=>{if (!h.airborne) push(h);});
+    for (const j of fighters) if (j.rocketWreck && !j.airborne && j.mesh.visible) push(j);
     for (const c of _parkedCops.values()) push(c);
     if (traffic) for (const c of traffic.cars) push(c);
     if (police) for (const c of police.cars) push(c);
@@ -4300,7 +4408,8 @@ async function boot() {
     });
   }
   // (the birds hear the same bang: every flock in earshot goes up)
-  peds.panic = (x, z, r) => { _pedPanic(x, z, r); chatter?.bang(x, z, r); streetLife?.scare(x, z, r); world.wildlife?.scare(x,z,r); };
+  peds.onBang = (x, z, r) => { chatter?.bang(x, z, r); streetLife?.scare(x, z, r); world.wildlife?.scare(x,z,r); };
+  peds.panic = (x, z, r) => { _pedPanic(x, z, r); peds.onBang(x, z, r); };
 
   // Somebody leaned on the horn — traffic.js fires this from both of its honk
   // sites, and the player's own H key below goes through the same door, so a
@@ -4346,7 +4455,22 @@ async function boot() {
   heli = helis[0] ?? null;
   // the pod shares the interior manager's dust pool: one set of sprites does
   // rocket smoke, blast plume and the dust off a collapsing floor alike
-  weapons = new Weapons(scene, world, { dust: world.interiors.dust, damage(c) {
+  rocketWrecks?.dispose();
+  rocketWrecks=new RocketWrecks({game,player,world,scene,camera,climate,vehicles,traffic,helis,fighters,ghosts,
+    obstacles:_crashList,settled:c=>roomCars?.park(c),
+    damage:vitals.damage,release(c) {
+      if (c===game.car) {
+        leaveCar();
+      } else if (c===game.jet) {
+        if (c.spawnLife) roomCars?.park(c);
+        game.jet=null;
+        jetThrottle=0;
+        fpView=false;
+        $id('speedo').classList.add('hidden');
+        player.beginExit();
+      } else if (c===player.inCar) stepOutOfCar();
+    }});
+  weapons = new Weapons(scene, world, { dust: world.interiors.dust, wrecks:rocketWrecks, damage(c) {
     if (roomCars) roomCars.damage(c);
     else world.carRepairs?.hit(c);
   }});
@@ -4430,10 +4554,10 @@ async function boot() {
   // just below, so the source asks for it when a fist looks)
   combat = new Combat({ peds, targets: [peds, carjack, cyclists, new CopTargets(() => police?.officers)], chatter, wallet,
     audio: { sfxAt }, vitals, fx: fightFx, hud: fightHud });
-  footCombat = new FootCombat({ scene, world, combat, cars: () => _blastList(true),
+  footCombat = new FootCombat({ scene, world, combat, traffic, cars: rocket => _blastList(!rocket,rocket),
     report: (...args) => crimeLaw?.report(...args) });
   footCombat.onShot = () => police?.orders.fired();
-  footCombat.launch = (origin,dir) => weapons.launch(origin,dir);
+  footCombat.launch = (origin,dir) => weapons.launch(origin,dir,player.inCar??game.car);
   if (regionId()==='cz') {
     world.antiStrike = antiStrike = createHall({scene, world, player, getNet:()=>net, input,
       walking:walkingNow, blocked:()=>vitals.down() || game.mode!=='play' || !!arrest || !!storyOver ||
@@ -4455,6 +4579,7 @@ async function boot() {
   if (net) {
     changes=new RoomChanges(net);
     world.repairs.connect(changes);
+    rocketWrecks.connect(changes);
     shareInteriors(changes,world);
     shareResidents(changes,world,streetRoom);
     if (world.stores) Object.assign(world.stores,{peers:net.remotes,uid:net.uid});
@@ -4488,9 +4613,9 @@ async function boot() {
   // own witness, and a brawler who hits back (fightpeds p.brawl) is self-defence.
   combat.onCrime((kind, x, z, victim) => {
     crimeLaw?.report(kind, x, z, victim ?? null);
-    // Everyone nearby saw it. peds.panic is chained into chatter.bang in this
-    // file already, so the shouting comes for free.
-    peds.panic(x, z, 18);
+    // Shot witnesses already get the path of the bullet on both clients.
+    if (footCombat.resolvingShot) peds.onBang(x, z, 18);
+    else peds.panic(x, z, 18);
   });
   if (!relaxed) police = new Police({ traffic, vehicles, wanted, city: world, scene, cars: () => _blastList(true),
     say: (text, cue) => {
@@ -4777,8 +4902,8 @@ function tick(src) {
     }
     if (placement?.ctx.solo.size) tickSolo(placement.ctx);
     if (shopping()) checkShop();
-    if (game.mode !== 'play' || spaceflight?.active || visiting() || shopping()) traders?.close();
-    if (roomCars && (visiting() || spaceflight?.active)) {
+    if (game.mode !== 'play' || spaceflight?.active || visiting() || shopping() || pickupVisit) traders?.close();
+    if (roomCars && (visiting() || spaceflight?.active || pickupVisit)) {
       changes?.tick();
       roomCars.tick(elapsed);
     }
@@ -4786,10 +4911,25 @@ function tick(src) {
     // hitch. Don't drive a full second with the controls from the last frame.
     const catchUp = fromInterval && (!raceSession || document.hidden);
     let remaining = Math.min(elapsed, catchUp ? 1.0 : 0.05);
-    graphics.world(game.mode === 'play' && !antiStrike?.match?.active && !spaceflight?.active && !visiting());
+    graphics.world(game.mode === 'play' && !antiStrike?.match?.active && !spaceflight?.active && !visiting(),
+      antiStrike?.match?.renderer);
     if (!graphics.inWorld) quality.frame(null);
     if (!graphics.inWorld) clearMudLens();
     if (!graphics.inWorld) playerHit?.reset();
+    if (pickupVisit) {
+      if (graphics.inWorld && graphics.active==='webgpu' && !graphicsLost && !vitals.down() && !arrest) {
+        rainAudio(0,false);
+        soundscapes.stop();
+        if (net) updatePeers(remaining);
+        if (fromInterval || document.hidden) return;
+        if (pickupVisit.step(remaining,camera.aspect) && graphics.render({
+          scene:pickupVisit.scene,camera:pickupVisit.camera,renderer,sky,climate,settings:getSettings(),
+          lightPools,world,grade:gradeFor(0,0),blur:0,flare:0,vertical:1,
+        })) return;
+      }
+      pickupVisit.dispose();
+      pickupVisit=null;
+    }
     if (antiStrike?.match?.active || spaceflight?.active || visiting()) rainAudio(0, false);
     if (game.mode!=='play' || antiStrike?.match?.active || spaceflight?.active || visiting()) soundscapes.stop();
     if (antiStrike?.match?.active) {
@@ -4872,7 +5012,7 @@ function tick(src) {
     traders?.vision.begin(renderer, scene, camera, player);
     if (game.mode === 'play' && sky) eyeExposure.begin(renderer, sky, world, camera, elapsed);
     const drawn = graphics.inWorld && graphics.backend && graphics.render({
-      renderer, scene, camera, sky, settings: gs, climate, lightPools, player,
+      renderer, scene, camera: projectionCamera(camera,antiStrike?.tickets), sky, settings: gs, climate, lightPools, player,
       world, canopy: trees?.canopyPatch(), crownAtlas: trees?.crownAtlas,
       grade: gradeFor(sky.warm ?? 0, sky.nightK ?? 0),
       blur: gs.mblur === false ? 0 : motionBlurAmount(),
@@ -5044,7 +5184,7 @@ function stepGame(dt, visibleSeconds) {
   // to fly over instead of ground already behind the wing.
   const lead = leadFocus(arrest?.transfer?.focus ?? raceSession?.spectatorFocus ?? focus);
   world.interiors.advanceDamage(dt);
-  world.update(dt, lead, { onFoot: !game.car && !game.heli && !game.jet });
+  world.update(dt, lead, { onFoot: !game.car && !riddenHeli() && !game.jet });
   const gpuTrees = !!(graphics.inWorld && graphics.backend);
   if (!gpuTrees) trees?.update(camera, dt, sky?.nightK ?? 0, sky?.lightDir);
   farSkyline?.update(camera, sky?.edgeFar ?? scene.fog?.far);
@@ -5060,6 +5200,8 @@ function stepGame(dt, visibleSeconds) {
   // the conductor: a ticket from the phone, the surcharge, or the platform
   if (trains) tickets.update(dt, trains.riding, () => trains.alight());
   trainPeople?.update(dt, focus);
+  if (bikes.room.rear.request && (fistsTaken() || fistsBusy() || trains?.riding || waterPlay.active ||
+      journey || meeting || heist || phone?.isOpen || dealer?.open)) bikes.room.rear.request=null;
   bikes.sync(net);
   waterPlay.room?.tick(traffic.now());
   if (player.bike && (player.ragdoll || player.inCar || player.boarding || trains?.riding || fistsTaken()
@@ -5135,6 +5277,10 @@ function stepGame(dt, visibleSeconds) {
     };
     game.heli.update(dt, ctl, world);
     player.update(dt, { input, camYaw, world });   // stays glued to the cabin
+  } else if (aboardHeli(player)) {
+    // The pilot's packets move the aircraft. Keep the rider out of walking,
+    // station and interior controllers underneath the flight path.
+    player.update(dt, { input, camYaw, world });
   } else if (game.car) {
     const edge = ignitionStep(game.car, performance.now());
     if (edge === 'start') carStart(game.car.kind);
@@ -5192,8 +5338,8 @@ function stepGame(dt, visibleSeconds) {
   const passenger = mixPassenger(dt, net && !game.car && !vitals.down() && !arrest && !storyOver
     ? player.inCar : null, world.city);
   // Keep the same snow history on foot and when switching vehicles.
-  const tyreSnow = skids?.update(dt, game.car ?? passenger, world, bikes.motorized ? bikes.active : null);
-  const ears = game.car ?? passenger ?? game.heli ?? game.jet ?? player.pos;
+  const tyreSnow = skids?.update(dt, game.car ?? passenger, world, bikes.motorized && !bikes.passenger ? bikes.active : null);
+  const ears = game.car ?? passenger ?? riddenHeli() ?? game.jet ?? player.pos;
   camera.getWorldDirection(_earDir);
   const onFoot = ears === player.pos && !trains?.riding && !journey?.aboard && !flightNow()?.aboard;
   world.clubs?.animate(dt,player,_earDir,onFoot && !player.inCar && !vitals.down() && !arrest &&
@@ -5202,7 +5348,7 @@ function stepGame(dt, visibleSeconds) {
   setListener(ears.x, ears.z, _earDir.x, _earDir.z, listeningRoom);
   footsteps.update(dt, player, world, climate, listeningRoom, _earDir,
     onFoot && walkingFrame && !waterPlay.active && !vitals.down() && !world.clubs?.dancing && !world.clubs?.ride && getSettings().volume > 0);
-  if (game.heli || game.jet || journey?.aboard || flightNow()?.aboard) soundscapes.stop();
+  if (riddenHeli() || game.jet || journey?.aboard || flightNow()?.aboard) soundscapes.stop();
   else soundscapes.update(world,ears,onFoot ? player.y : ears.y ?? player.y,_earDir,getSettings(),climate,tod()*24,onFoot,shopping(),waterPlay.pond);
   if (radio.car) {
     if (game.heli || game.jet || vitals.down() || arrest || storyOver) radio.stop();
@@ -5213,7 +5359,7 @@ function stepGame(dt, visibleSeconds) {
   // everything within a couple of hundred metres is both cheap and correct —
   // it does the ranking, because it is the one that knows how many voices it
   // has. Off the road entirely (in the air, in a menu) they all stop.
-  if (game.mode === 'play' && traffic && !game.jet && !game.heli) {
+  if (game.mode === 'play' && traffic && !game.jet && !riddenHeli()) {
     _voiceCars.length = 0;
     for (const c of traffic.cars) {
       if (c === game.car) continue;                 // that one is engineSet's
@@ -5302,7 +5448,7 @@ function stepGame(dt, visibleSeconds) {
   const lowAircraft = getSettings().preset === 'low';
   for (const h of helis) {
     h.model.quality(lowAircraft);
-    if (h !== game.heli) h.update(dt, null, world);
+    if (h !== game.heli && (h.mesh.visible || !h.rocketWreck)) h.update(dt, null, world);
   }
   for (const j of fighters) {
     j.model.quality(lowAircraft);
@@ -5312,9 +5458,11 @@ function stepGame(dt, visibleSeconds) {
   // E hint, the map icon, the net layer's seat anchor — means "the helicopter
   // I am dealing with". Keep that pointing at the one being flown, else the
   // nearest parked one.
-  heli = game.heli ?? nearestParked(helis, player.pos.x, player.pos.z, Infinity);
+  heli = riddenHeli() ?? nearestParked(helis, player.pos.x, player.pos.z, Infinity);
   jetNearest = game.jet ?? nearestParked(fighters, player.pos.x, player.pos.z, Infinity);
   if (weapons) weapons.update(dt, { cars: weapons.live.length ? _blastList() : [], pilot:game.heli, peds });
+  rocketWrecks?.update(dt);
+  finishHeliRide();
   world.incidents?.update(dt);
   updateAim(dt);
   clouds?.update(dt, camera, sky?.sunDir, sky?.nightK ?? 0, climate.cloud, world?.brezuvky?.cloudLight);
@@ -5374,7 +5522,7 @@ function stepGame(dt, visibleSeconds) {
     catch (error) { cancelArrival(error); return; }
   }
   raceSession?.ghostView(camera,dt);
-  const muddyRide = game.jet || game.heli ? null : game.car ?? (bikes.motorized ? bikes.active : null);
+  const muddyRide = game.jet || game.heli ? null : game.car ?? (bikes.motorized && !bikes.passenger ? bikes.active : null);
   updateVehicleMud(dt, muddyRide, !!muddyRide && !game.car,
     muddyRide && !fpView && !_filmed && !fistsTaken() && !fistsBusy() && !document.hidden &&
     !phone?.isOpen && !shopping() && !dealer?.open && !traders?.exchange && !placement?.view && !raceSession?.spectatorFocus &&
@@ -5384,7 +5532,7 @@ function stepGame(dt, visibleSeconds) {
   // A passenger, chase or free camera can be far from the player's feet.
   grass?.follow(camera.position, dt, getSettings(), climate.bare);
   placement?.update();
-  aircraftAudio(game.jet ?? game.heli, fpView, camera, net?.remotes, jetBraking);
+  aircraftAudio(game.jet ?? riddenHeli(), fpView, camera, net?.remotes, jetBraking);
   // The city talks AFTER the camera, and that is not a preference. Bubbles are
   // screen-referred sprites scaled off view distance, so a chatter pumped from
   // its natural home next to peds.update() would size and fade every bubble
@@ -5396,7 +5544,7 @@ function stepGame(dt, visibleSeconds) {
   if (!hospitalExit) chatter?.update(dt, {
     camera, ears, player,
     playerCar: game.car,
-    onFoot: !game.car && !game.heli && !game.jet && !trains?.riding,
+    onFoot: !game.car && !riddenHeli() && !game.jet && !trains?.riding,
     cars: traffic?.cars,
   });
   placeReticle();          // after the camera: a lagging sight reads as drift
@@ -5452,7 +5600,7 @@ function stepGame(dt, visibleSeconds) {
   _cbtCtx.armed = footCombat?.armed;
   if (!handsFree()) {
     _cbtCtx.hold = true;
-    input.mouse.left = input.leftPressed = false;
+    if (!seatReady()) input.mouse.left = input.leftPressed = false;
   }
   combat?.update(dt, _cbtCtx);
   fightFx?.update(dt);
@@ -5547,12 +5695,14 @@ function stepGame(dt, visibleSeconds) {
       }
     }
     updatePeers(dt);
+    if (bikes.passenger) bikes.follow(true);
   }
   bikes.draw(dt, sky.nightK);
 }
 
 function peerContext() {
   return { scene, flight: flightNow(), player, game, weapons, world, camera, trains, bikeRoom: bikes.room, waterPlay,
+    seatLook: seatLook(player, fpView, camYaw, fpPitch),
     sync:!!changes,door:roomCars?.doorPose(),footCombat,down:vitals.down(),aid:roomAid?.mine,
     van:dealer?.packet, blastCars:_blastList,
     cars: _crashList(), peds, combat, radio };
@@ -5602,9 +5752,20 @@ function pumpGhosts(dt) {
   if (net) {
     for (const [uid, r] of net.remotes) {
       const veh = r.state?.veh ?? null;
+      const b = player.boarding;
+      if (b?.pilotKey != null && (b.pilotKey === r.state?.hp && uid < net.uid ||
+          veh?.k === 'heli' && veh.st === 0 && b.pilotKey === (veh.cid ?? veh.hi))) {
+        player.cancelBoarding();
+        ui_hint('Pilot už nastupuje · Počkej na pravé sedadlo');
+      }
       const previous = _ghostVeh.get(uid);
       if (veh === previous) continue;
-      const changed=driving(veh) && driving(previous) && previous.cid!==veh.cid;
+      const pad = _heliClaims.get(uid);
+      const flying = veh?.k === 'heli' && veh.st === 0;
+      if (pad !== undefined && (!flying || (veh.hi != null && veh.hi !== pad)))
+        setHeliClaim(uid, pad, false);
+      if (flying && Number.isInteger(veh.hi) && pad !== veh.hi) setHeliClaim(uid, veh.hi, true);
+      const changed=driving(veh) && driving(previous) && (previous.cid!==veh.cid || previous.ride!==veh.ride);
       if (spawnId(previous?.cid) && !driving(previous) && previous.cid!==veh?.cid)
         roomCars?.release(uid,previous);
       if (driving(previous) && (!driving(veh) || changed)) {
@@ -5648,11 +5809,11 @@ function pumpGhosts(dt) {
       // its spawn bay every time somebody's connection dies.
       const pk = _parkClaims.get(uid);
       if (pk !== undefined) setParkClaim(uid, pk, false);
+      if (_heliClaims.has(uid)) setHeliClaim(uid, _heliClaims.get(uid), false);
       roomCars?.release(uid,lastVeh,true);
       handoff.release(uid, ghosts.pose(uid));
       ghosts.drop(uid);
       rides.forget(uid);
-      if (_heliClaims.delete(uid)) applyHeliVisibility();
     }
   } else if (_ghostVeh.size) {
     handoff.reset(ghosts);
@@ -5769,6 +5930,10 @@ function installEventHandler() {
   // A late joiner inherits the wreckage. Only the authority answers, so twenty
   // people in the room do not all reply to one arrival with a 15 KB snapshot.
   CityNetWS.onPeer((m) => {
+    // A pilot can disappear between the claim event and the first snapshot.
+    // No ghost was created in that case, so pumpGhosts has no entry to reap.
+    if (m?.event === 'leave' && _heliClaims.has(m.uid) && !_ghostVeh.has(m.uid))
+      setHeliClaim(m.uid, _heliClaims.get(m.uid), false);
     if (m?.event !== 'join' || CityNetWS.role !== 'host') return;
     // (the wreckage of the Czech world only: a snapshot carries no region, so
     // an authority on Mahé keeps its own, and a page on Mahé applies none)
@@ -5790,7 +5955,10 @@ function onNetEvent(ev) {
       break;
     // F22 — somebody took (or released) a helicopter.
     case 'heli_claim':
-      if (typeof ev.from === 'string') setHeliClaim(ev.from, ev.i, !!ev.on);
+      // The state transition releases a current flight before its ghost
+      // disappears. Avoid showing the pad copy between event and snapshot.
+      if (typeof ev.from === 'string' && (ev.on || !ghosts?.heliOf(ev.from)?.flightId))
+        setHeliClaim(ev.from, ev.i, !!ev.on);
       break;
     // …and the same for one of the spawn-fleet cars. `from` is stamped by the
     // relay (server-city/room.js onEvent puts it on LAST, so a client cannot
@@ -5937,6 +6105,7 @@ async function start() {
         // while the session object is still alive
         handoff.reset(ghosts);
         for (const uid of [..._parkClaims.keys()]) setParkClaim(uid, _parkClaims.get(uid), false);
+        for (const [uid,i] of _heliClaims) setHeliClaim(uid, i, false);
         for (const uid of _ghostVeh.keys()) ghosts?.drop(uid);
         _ghostVeh.clear();
         if (_heliClaims.size) { _heliClaims.clear(); applyHeliVisibility(); }

@@ -98,6 +98,7 @@ import { wallTone } from './roofdata.js';
 import { facadeAtlas, buildFacadeMaterial, facadeNight, houseDoorUV } from './facadeatlas.js';
 import { landmarkOf, LandmarkBatch, landmarkBarrier, landmarkClear, SWITCH as LANDMARK_SWITCH } from './landmarks.js';
 import { palacPart } from './palac/plan.js';
+import { groves } from './kuneticka/groves.js';
 import { landmarkExtras, landmarkBridge, inLandmark } from './landmarks.js';
 import { atPotPortal } from './liege/carre-site.js';
 import { landmarkMaterial, landmarkNight } from './landmarksmat.js';
@@ -106,7 +107,8 @@ import { farTreeMaterials } from './treeshader.js';
 import { treePitsInto } from './treepits.js';
 import { sportSurface, fieldGround, mow, trimTrees, sportsInto } from './sports/render.js';
 import { poolsInto } from './pools/render.js';
-import { fitTree, TREE_BORDER } from './tree-clearance.js';
+import { hallPaving } from './anti-strike/hall-site.js';
+import { fitTree, treeReach, TREE_BORDER } from './tree-clearance.js';
 import { treeRoads, inTreeRoad, vergeTree } from './tree-roads.js';
 import { riverLevelAt, isPooled } from './riverpools.js';
 import { brookField, buried, naturalBrook, nearest as nearestBrook } from './water/brook.js';
@@ -4603,7 +4605,7 @@ export function buildBuildingsMesh(city, cx, cz, mats, stand = null) {
   // the landmarks with no footprint of their own (a monument, Charles Bridge):
   // whatever pieces of them this chunk owns
   for (const e of landmarkExtras(cx, cz, CHUNK))
-    (lmBatch ??= new LandmarkBatch()).extra(e, { key, cx, cz, marks, buildings: cell.buildings, roads: cell.roads, terrain: mats.terrain ?? null, chunkOf: chunkKey });
+    (lmBatch ??= new LandmarkBatch()).extra(e, { key, cx, cz, marks, barriers: cell.barriers, buildings: cell.buildings, roads: cell.roads, terrain: mats.terrain ?? null, chunkOf: chunkKey });
   const pg = bSink.geo();
   if (pg) bGeos.push(pg);
   const lmGeo = lmBatch?.geo() ?? null;
@@ -4622,6 +4624,7 @@ export function buildBuildingsMesh(city, cx, cz, mats, stand = null) {
   }
   if (lmGeo) {
     const lmMesh = new THREE.Mesh(lmGeo, mats.landmark);
+    if(lmBatch.ranges.length)lmMesh.userData.modelRanges=lmBatch.ranges;
     lmMesh.castShadow = lmMesh.receiveShadow = true;
     group.add(lmMesh);
   }
@@ -6824,6 +6827,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
       trees.push(mappedTree(t));
     if (innerGarden) gardenPlanting(trees);
     if (CZECH_YARD) hotelTrees(trees,x0,z0,x1,z1);
+    if (CZECH_YARD) groves(trees,x0,z0,x1,z1,forestSeed,rnd);
     const mapped = trees.length;
     for (const f of cell.green) {
       scatterForest(f, x0, z0, x1, z1, wet, trees);
@@ -6895,6 +6899,12 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
       }
       trees.length = keep;
     }
+  }
+  // The accepted trees also supply distant crowns and trunk colliders.
+  if (CZECH_YARD && trees.length && hallPaving(x0+CHUNK/2,z0+CHUNK/2,CHUNK/2+TREE_BORDER)) {
+    let count=0;
+    for (const t of trees) if (!hallPaving(t.x,t.z,treeReach(specOf(t)))) trees[count++]=t;
+    trees.length=count;
   }
   if (brook && trees.length) {
     let keep = 0;

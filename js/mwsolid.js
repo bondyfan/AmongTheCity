@@ -1,5 +1,5 @@
 // ---- mwsolid.js: the D11's barriers are solid ----
-// city.collide asks this once per probe. The lines are the very plan the
+// Driven cars query once per collision step. The lines are the very plan the
 // mesher draws (js/mwplan.js barrierPlan), memoised per chunk cell, so a car
 // scrapes along the rail it sees and never along an invisible one.
 //
@@ -10,17 +10,16 @@
 // feet). A caller that gives neither (spawn placement, parking nudges) is not
 // stopped by barriers at all, rather than by a guess.
 //
-// THIN WALLS AT 130 km/h. A car moves 0.6 m a frame at 60 fps and a 0.2 m
-// rail is thinner than that, so the wall is treated as THICK BEHIND its face:
-// every barrier knows which side its carriageway is on (the plan's normal),
-// and a probe up to BACK metres past the face is still pushed back to the
-// road side. A walker in the field behind a rail is pushed to the field side
-// once past the middle of that thick band, so nobody is pulled through.
+// Standalone discs retain a backstop against crossing a thin rail in one
+// frame. Driven cars use their whole body and the substeps in wallPass.
 
 import { barrierPlan, hasInterchangeSlip, K_MEDIAN, MEDIAN_H, RAIL_H, STRIDE } from './mwplan.js';
 import { d11Locate } from './d11.js';
+import { carBarrierContact } from './mwcontact.js';
+import { hullReach } from './carhull.js';
+import { CHUNK } from './config.js';
 
-const GROW = 12;                 // m: a cell's plan reaches this far past its rect
+const OVERHANG = 12;             // shoulder, rail and half a station beyond the owner's rect
 const BACK = 1.0;                // m: how far behind its face a barrier still holds (a 30 fps frame at 130)
 const MEMO_MAX = 48;
 const memo = new Map();          // chunk key -> { cell, n, loads, plan }
@@ -33,7 +32,7 @@ function planFor(city, terrain, key) {
   let m = memo.get(key);
   // a tile arriving changes the cell's road list, a height map its profiles
   if (m && m.cell === cell && m.n === n && m.loads === loads) return m.plan;
-  m = { cell, n, loads, plan: barrierPlan(cell, key, terrain, GROW, city) };
+  m = { cell, n, loads, plan: barrierPlan(cell, key, terrain, 0, city) };
   memo.delete(key);
   memo.set(key, m);
   if (memo.size > MEMO_MAX) memo.delete(memo.keys().next().value);
@@ -43,6 +42,32 @@ function planFor(city, terrain, key) {
 /** Forget every memoised plan (tests; a world rebuild). */
 export function resetBarrierMemo() { memo.clear(); }
 
+// A station belongs to its road centre's cell. At a seam the visible
+// rail can be in a cell with no motorway in its index at all. Read each
+// owner's actual mesh plan once, including across that boundary.
+const runs = [];
+function nearby(world, pos, reach) {
+  if (!world?.terrain || !world.city?.chunkIndex) return null;
+  const motorway = d11Locate(pos.x, pos.z, _loc);
+  const r = reach + OVERHANG;
+  const x1 = Math.floor((pos.x + r) / CHUNK), z1 = Math.floor((pos.z + r) / CHUNK);
+  runs.length = 0;
+  for (let x = Math.floor((pos.x - r) / CHUNK); x <= x1; x++) {
+    for (let z = Math.floor((pos.z - r) / CHUNK); z <= z1; z++) {
+      const key = x + ',' + z;
+      if (!motorway && !hasInterchangeSlip(world.city.chunkIndex.get(key))) continue;
+      const plan = planFor(world.city, world.terrain, key);
+      if (plan?.length) runs.push(...plan);
+    }
+  }
+  return runs;
+}
+
+export function barrierContact(world, car, out) {
+  const plan = nearby(world, car, hullReach(car));
+  return !!plan?.length && Number.isFinite(car.y) && carBarrierContact(plan, car, out);
+}
+
 /**
  * Push the probe {x, z} out of every D11 barrier it touches at its level.
  * Returns true when it moved. `world` is the CityWorld (city, terrain).
@@ -50,12 +75,10 @@ export function resetBarrierMemo() { memo.clear(); }
 export function barrierCollide(world, pos, radius, opts) {
   // a person climbs over a 0.8 m rail or a step barrier: only vehicles (and
   // whatever else asks without the walker's interior flag) are held by it
-  if (opts?.interior) return false;
+  if (opts?.interior || opts?.wholeCarBarriers) return false;
   const y = opts?.y ?? opts?.yLo;
   if (y === undefined || y === null || !world?.terrain) return false;
-  const key = Math.floor(pos.x / 120) + ',' + Math.floor(pos.z / 120);
-  if (!d11Locate(pos.x, pos.z, _loc) && !hasInterchangeSlip(world.city?.chunkIndex?.get(key))) return false;
-  const plan = planFor(world.city, world.terrain, key);
+  const plan = nearby(world, pos, radius);
   if (!plan?.length) return false;
   let pushed = false;
   for (const run of plan) {
@@ -74,6 +97,7 @@ export function barrierCollide(world, pos, radius, opts) {
       const nx = v[a + 3], nz = v[a + 4];
       const px = ax + ex * t, pz = az + ez * t;
       const sd = (pos.x - px) * nx + (pos.z - pz) * nz;   // + on the road side
+      if (run.k === K_MEDIAN && sd < 0) continue;  // the other half owns that side
       const front = half + radius, back = -(half + BACK + radius);
       if (sd >= front || sd <= back) continue;
       // nearer the face than the back of the thick band: back to the road

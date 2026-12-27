@@ -192,6 +192,8 @@ export class Textures {
     if (record.version === map.version && record.image === img) return record.group;
     const {width:w, height:h} = img;
     if (Math.max(w,h)>this.device.limits.maxTextureDimension2D) return this.plain;
+    // Lazy canvas atlases must be populated before caching the upload version.
+    map.userData?.prepareUpload?.();
     const channels=img.data && map.format===RGFormat ? 2 : img.data && map.format===RedFormat ? 1 : 4;
     if (img.data && (!(img.data instanceof Uint8Array) || img.data.length !== w*h*channels)) return this.plain;
     const srgb = map.colorSpace === SRGBColorSpace;

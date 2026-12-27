@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Round, validSnapshot, validSession, action, atBase } from '../js/anti-strike/match-rules.js';
+import { atRack, canEnter, openLane, paths, laneX, laneZ } from '../js/anti-strike/match-route.js';
 import { bases, sites, free, move, ray } from '../js/anti-strike/match-map.js';
 import { MatchChannel, pack } from '../js/anti-strike/match-channel.js';
 import { ARMS } from '../js/armory.js';
@@ -10,38 +11,112 @@ const ticket={id:'round-1',players:['b','a'],mode:'bomb'};
 const pad=(p,o)=>Object.assign(p,{x:o.x,z:o.z});
 const send=(game,i,t,cmd={})=>game.input(i,{seq:game.players[i].seq+1,forward:0,side:0,slot:2,
   yaw:game.players[i].yaw,pitch:0,phase:game.phase,round:game.round,...cmd},t);
-function gameAtStart(mode='bomb') {
-  const g=new Round({...ticket,mode},0);
-  for (const i of [0,1])send(g,i,0,{team:i});
-  g.players.forEach((p,i)=>pad(p,bases[i]));
-  g.step(.1,10);g.step(.1,3011);
+function command(p,x,z){
+  const dist=Math.hypot(p.x-x,p.z-z);
+  return dist<.02?{}:{yaw:Math.atan2(p.x-x,p.z-z),forward:Math.min(1,dist/(6.35*.05))};
+}
+function tick(g,override=()=>({})){
+  g.time=(g.time??-35000)+50;
+  for(const p of g.players)send(g,p.i,g.time,override(p));
+  g.step(.05,g.time);
+}
+function walk(g,target,extra=()=>({})){
+  for(let n=0;n<200;n++) {
+    if(g.players.every(p=>!target(p)||Math.hypot(p.x-target(p)[0],p.z-target(p)[1])<.02))return;
+    const before=g.players.map(p=>[p.x,p.z]);
+    tick(g,p=>({...target(p)&&command(p,...target(p)),...extra(p)}));
+    for(const p of g.players)assert.ok(Math.hypot(p.x-before[p.i][0],p.z-before[p.i][1])<=.318);
+  }
+  assert.fail('blocked '+JSON.stringify(g.players.map(p=>[p.team,p.x,p.z,target(p)])));
+}
+function toRacks(g,extra) {
+  walk(g,p=>[-50,paths[p.i%2].entry.z],extra);
+  walk(g,p=>[laneX,paths[p.i%2].entry.z],extra);
+  assert.equal(g.phase,'staging');
+  walk(g,p=>[laneX,p.team?laneZ:-laneZ],extra);
+  walk(g,p=>[bases[p.team].x,p.team?laneZ:-laneZ],extra);
+  assert.ok(g.players.every(atRack));
+}
+function toLine(g){
+  tick(g);
+  tick(g,()=>({use:true}));
+  assert.ok(g.players.every(p=>p.armed));
+  walk(g,p=>[bases[p.team].x,p.team?laneZ:-laneZ]);
+  walk(g,p=>[bases[p.team].x,bases[p.team].z]);
+  assert.ok(g.players.every(atBase));assert.equal(g.phase,'count');
+}
+function start(g,cmd){
+  for(let n=0;n<62 && g.phase==='count';n++)tick(g,cmd);
   assert.equal(g.phase,'live');
+}
+function gameAtStart(mode='bomb') {
+  const g=new Round({...ticket,mode},-35000);
+  toRacks(g);toLine(g);start(g);
   return g;
 }
 function hold(g,i,t,n) {
   for(let k=0;k<n;k++){send(g,i,t,{use:true});g.step(.05,t);t+=50;}
 }
-test('Anti Strike requires distinct ticket holders, balanced teams and both players physically in the start zones',()=>{
+test('Anti Strike requires distinct ticket holders, a physical crossing and balanced capacity',()=>{
   for (const players of [['a'],['a','a'],['a',null],Array(9).fill('a')])
     assert.equal(validSession({...ticket,players}),false);
+  assert.equal(validSession({...ticket,mapId:'other'}),false);
   const g=new Round(ticket,0);
-  for (const i of [0,1])send(g,i,10,{team:0});
-  assert.equal(g.phase,'teams');
-  assert.equal(g.players[1].team,null);
-  send(g,1,20,{team:1});
-  assert.equal(g.phase,'staging');
-  for(let k=1;k<=32;k++) {
-    for(const i of [0,1])send(g,i,20+k*50,{forward:1,held:true});
-    g.step(.05,20+k*50);
-  }
-  assert.ok(g.players.every(atBase));assert.equal(g.phase,'count');
-  assert.ok(g.players.every(p=>!p.shots));
-  g.players[1].x+=6;
-  g.step(.01,1700);assert.equal(g.phase,'staging');
-  pad(g.players[1],bases[1]);g.step(.01,1800);
-  assert.equal(g.phase,'count');assert.equal(g.until,4800);
-  g.step(.01,4799);assert.equal(g.phase,'count');
-  g.step(.01,4800);assert.equal(g.phase,'live');
+  for(let n=0;n<65;n++)tick(g,()=>({team:0,armed:true,slot:3,forward:1,yaw:-Math.PI/2,use:true,held:true}));
+  assert.ok(g.players.every(p=>p.team===null && !p.armed && p.x< -45));
+  walk(g,()=>[-49,-3.3]);
+  for(let n=0;n<30;n++)tick(g,()=>({forward:1,yaw:-Math.PI/2}));
+  assert.equal(g.players[0].team,0);
+  assert.equal(g.players[1].team,null);assert.ok(g.players[1].x< -45);
+  assert.equal(canEnter(g,0),false);
+  walk(g,p=>p.i?[-47,-3.3]:null);
+  walk(g,p=>p.i?[-47,3.3]:null);
+  walk(g,p=>p.i?[laneX,3.3]:null);
+  assert.equal(g.players[1].team,1);
+});
+for(const mode of ['bomb','elimination'])for(const count of [2,3,8]) {
+  test(mode+' with '+count+' players walks both routes, needs a fresh pickup and a full uninterrupted countdown',()=>{
+    const g=new Round({...ticket,mode,players:'abcdefgh'.slice(0,count).split('')},-35000);
+    assert.ok(validSnapshot(g.snapshot(1),count,0));
+    assert.equal(new Set(g.players.map(p=>p.x+'/'+p.z)).size,count);
+    toRacks(g,()=>({use:true,held:true,pressed:true,slot:3,reload:true}));
+    assert.ok(g.players.every(p=>!p.armed && !p.arms.slot && !p.shots));
+    tick(g);
+    tick(g,p=>({use:p.i!==0}));
+    assert.equal(g.players[0].armed,false);
+    assert.equal(openLane(g,0),false);
+    for(let n=0;n<25;n++)tick(g,p=>p.i?{}:{yaw:Math.PI,forward:1});
+    assert.ok(g.players[0].z< -41);
+    walk(g,p=>p.i?null:[-7,-44]);
+    toLine(g);
+    assert.ok(validSnapshot(g.snapshot(2),count,1));
+    const deadline=g.until;
+    for(let n=0;n<51;n++)tick(g,()=>({held:true,pressed:true}));
+    walk(g,p=>p.i?null:[-7,-31]);
+    assert.equal(g.phase,'staging');assert.equal(g.until,0);
+    walk(g,p=>p.i?null:[-7,-28]);
+    assert.ok(g.until>deadline);
+    for(let n=0;n<54;n++)tick(g,()=>({forward:1,held:true,pressed:true}));
+    assert.equal(g.phase,'count');
+    assert.ok(g.players.every(p=>Math.abs(p.z)>26.9 && !p.shots));
+    start(g,()=>({held:true,pressed:true}));
+    tick(g,()=>({held:true,pressed:true}));
+    tick(g,()=>({phase:'count',pressed:true}));
+    assert.ok(g.players.every(p=>!p.shots));
+    tick(g);
+    tick(g,()=>({held:true,pressed:true}));
+    assert.ok(g.players.every(p=>p.shots===1));
+  });
+}
+test('new round retains sides but requires another pickup and walk, missing input cancels countdown',()=>{
+  const g=gameAtStart();
+  g.finish(1,'eliminated',g.time);g.time=g.until;tick(g);
+  assert.equal(g.round,2);assert.equal(g.phase,'staging');
+  assert.ok(g.players.every(p=>p.i===p.team && !p.armed && !p.arms.slot && !p.shots));
+  walk(g,p=>[bases[p.team].x,p.team?laneZ:-laneZ]);
+  toLine(g);g.time+=1500;
+  g.step(.05,g.time);assert.equal(g.phase,'staging');
+  tick(g);start(g);
 });
 test('both marked sites reachable via multiple clear lanes while solid walls stop walking and shots',()=>{
   for(const start of bases) {
@@ -128,7 +203,9 @@ test('eight simultaneous players and tracers fit the event lane and leave room f
   const link=new MatchChannel(net,{...ticket,players},0,()=>{},()=>{});
   const g=link.host;
   g.players.forEach((p,i)=>{p.team=i%2;});
-  g.stage(0);g.phase='live';g.until=10000;
+  g.stage(0);
+  g.players.forEach(p=>{p.armed=true;p.arms.equip(2,false);pad(p,bases[p.team]);});
+  g.phase='live';g.until=10000;
   let size=0;
   for(let n=0;n<60;n++){
     if(g.effects.length<16)g.effects.push([0,2,34.339,1.431,-34.004,1],[1,2,31.245,1.431,-34.004,1]);
@@ -148,14 +225,86 @@ test('a guest starts and stops a private round through the same addressed packet
       }}};
     links.push(new MatchChannel(net,ticket,0,g=>{if(index)last=g;},()=>closed++));
   }
-  for(;t<5200;t+=50){
+  const next=[0,0];
+  for(;t<40000 && last?.phase!=='live';t+=50){
     for(const i of [1,0]){
       const phase=last?.phase??'teams';
-      const forward=phase==='staging' ? 1:0;
-      links[i].update(.05,t,{forward,side:0,round:1,slot:2,yaw:i?0:Math.PI,pitch:0,team:i,phase});
+      const p=last?.players[i],s=i?1:-1;
+      const targets=[[-50,s*3.3],[laneX,s*3.3],[laneX,s*laneZ],[7*s,s*laneZ],[7*s,28*s]];
+      let c={};
+      if(p){
+        const [x,z]=targets[next[i]];
+        if(Math.hypot(p.x-x,p.z-z)<.6){
+          if(next[i]===3&&!p.armed)c.use=true;
+          else if(next[i]<4)next[i]++;
+        }else c=command(p,x,z);
+      }
+      links[i].update(.05,t,{forward:0,side:0,round:1,slot:2,yaw:p?.yaw??0,pitch:0,phase,...c});
     }
   }
   assert.equal(last.phase,'live');
   assert.ok(last.players.every(atBase));
   links[1].leave();assert.equal(closed,1);
+});
+
+test('both start enclosures are solid until live, with back shutters closed for bullets during play',()=>{
+  const g=new Round(ticket,-35000);
+  toRacks(g);toLine(g);
+  for(let n=0;n<40;n++)tick(g,()=>({yaw:-Math.PI/2,forward:1}));
+  for(const p of g.players)assert.ok(p.x<=bases[p.team].x+2.061);
+  start(g);
+  for(let n=0;n<5;n++)tick(g,()=>({yaw:-Math.PI/2,forward:1}));
+  for(const p of g.players) {
+    assert.ok(p.x>bases[p.team].x+2.4);
+    const at={...bases[p.team],hp:100};
+    const outside={x:at.x,z:p.team?44:-44,hp:100};
+    assert.equal(ray(at,[at,outside],p.team?Math.PI:0,0,50).victim,undefined);
+    move(at,0,p.team?25:-25);
+    assert.ok(Math.abs(at.z)<41 && Math.abs(at.z)>40);
+  }
+});
+test('a late or malformed snapshot cannot grant replicas before pickup or fire in staging',()=>{
+  const g=new Round(ticket,0),s=g.snapshot(1);
+  assert.ok(validSnapshot(s,2,0));
+  for (const patch of [{ack:-1},{armed:true},{mag:30},{team:2},{x:-60},{z:70},
+    {slot:3},{reload:.25},{zoom:1},{draw:.1},{kick:.1}]) {
+    const bad=structuredClone(s);
+    Object.assign(bad.players[1],patch);
+    assert.ok(!validSnapshot(bad,2,0));
+  }
+  assert.ok(!validSnapshot({...s,effects:[[0,2,1,1,1,0]]},2,0));
+  assert.ok(!validSnapshot({...s,bomb:sites[0]},2,0));
+  assert.ok(!validSnapshot({...s,reason:'draw'},2,0));
+  assert.ok(!validSnapshot({...s,phase:'live'},2,0));
+  assert.ok(!validSnapshot(s,2,1));
+});
+test('a disconnected participant cancels even during a countdown before a live step can run',()=>{
+  const roster=new Map([['b',{state:{joined:1}}]]),ended=[];
+  const net={uid:'a',online:true,remotes:roster,net:{sendEvent(){}}};
+  const link=new MatchChannel(net,ticket,0,()=>{},reason=>ended.push(reason));
+  const g=link.host;
+  toRacks(g);toLine(g);
+  roster.delete('b');
+  link.update(.05,g.until,{});
+  assert.equal(ended.length,1);
+  assert.equal(g.phase,'count');
+  assert.equal(link.closed,true);
+  assert.equal(link.sample(g.until),undefined);
+});
+test('a team may walk and collect before the final choice but cannot pass the rear shutter',()=>{
+  const g=new Round(ticket,-35000);
+  for(const [x,z] of [[-50,-3.3],[laneX,-3.3],[laneX,-laneZ],[-7,-laneZ]])
+    walk(g,p=>p.i?null:[x,z]);
+  tick(g,()=>({use:true}));
+  assert.equal(g.phase,'teams');
+  assert.equal(g.players[0].armed,true);
+  assert.equal(g.players[1].armed,false);
+  for(let n=0;n<40;n++)tick(g,p=>p.i?{}:{yaw:Math.PI,forward:1});
+  assert.ok(g.players[0].z< -41);
+  assert.equal(g.phase,'teams');
+  for(const [x,z] of [[-50,3.3],[laneX,3.3]])walk(g,p=>p.i?[x,z]:null);
+  assert.ok(openLane(g,0));
+  walk(g,p=>p.i?null:[-7,-28]);
+  assert.equal(g.phase,'staging');
+  assert.equal(g.until,0);
 });

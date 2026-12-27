@@ -1192,7 +1192,8 @@ export class BuildingModel {
           if (p.top <= yLo || p.bot >= yHi) continue;
           // A foot contacts a short tread later than the shoulders would.
           // Keep the full body radius for walls, rails and head clearance.
-          const r = this.house && p.kind === 'stair' && p.top < yLo+.42 ? Math.min(.13,radius) : radius;
+          const r = p.kind === 'stair' && p.top < yLo+.42 && (this.house || p.parallel)
+            ? Math.min(.13,radius) : radius;
           const c = Math.cos(p.yaw), s = Math.sin(p.yaw);
           const dx = pos.x - p.x, dz = pos.z - p.z;
           const lx = c * dx - s * dz, lz = s * dx + c * dz;

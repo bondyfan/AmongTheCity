@@ -5,6 +5,7 @@ import { curveCap, laneFoot, lanePt } from './ailane.js';
 import { TRAFFIC } from './config.js';
 import { flatDrag } from './flat-tyres.js';
 import { blockedMove } from './police-clearance.js';
+import { edgeRoom, endResponse, responsePlan, responseSpeed } from './emergency-lane.js';
 
 const LAT = 5.4; // m/s², dry pursuit
 const clamp = (x,lo,hi) => Math.min(hi,Math.max(lo,x));
@@ -55,11 +56,7 @@ function leg(path,i,e,base) {
 
 export function lanePlan(pol,u,tx,tz,brake,dt) {
   const e=u.edge, tr=pol.traffic;
-  let off=Math.min(TRAFFIC.laneOffsetK*e.road.w,TRAFFIC.laneOffsetMax);
-  if (tr?.kerbOf?.(e.road)===-e.offSign)
-    off=clamp(e.road.w/2-tr.kerbIntrudes-.35-u.wid/2,0,off);
-  // Keep the lane in which a motorway patrol was actually travelling.
-  if (!e.mw) u.laneOff+=(off-u.laneOff)*Math.min(1,dt*2);
+  const off=Math.min(TRAFFIC.laneOffsetK*e.road.w,TRAFFIC.laneOffsetMax,edgeRoom(tr,e,u.wid));
   const reach=Math.max(22,u.speed*u.speed/(2*brake)+12);
   const path=u.path;
   let count=0;
@@ -71,7 +68,8 @@ export function lanePlan(pol,u,tx,tz,brake,dt) {
   let end=e.len, last=e, limit=Infinity;
   // Commit before braking. Do not select a different turn on the crossing
   // frame, even when the suspect has just passed or changed direction.
-  for(let i=0;i<8 && end-u.s<reach+10;i++) {
+  const ahead=!u.release && !e.mw ? Math.max(85,reach+10) : reach+10;
+  for(let i=0;i<8 && end-u.s<ahead;i++) {
     let nx=u.committed?.[i+1] ?? (i===0 ? u.nextEdge : null);
     if(!through(last,nx)) nx=u.cordon?.next.get(last) ?? pol._pickNext(last,tx,tz);
     if(!through(last,nx)) {
@@ -83,6 +81,20 @@ export function lanePlan(pol,u,tx,tz,brake,dt) {
     end+=nx.len; last=nx;
   }
   path.length=count;
+  if (e.mw) endResponse(tr,u.car);
+  else {
+    const stop=u.cordon?.stops?.get(e) ?? Infinity;
+    const plan=u.release ? null : responsePlan(tr,u.car,path,u.index,u.s,stop-u.s);
+    const target=plan?.offset ?? off;
+    // On a short run-out, aim for our own lane as soon as the tail is
+    // clear. Steering lock, wheel travel and tyre grip still limit the car.
+    if (plan && !plan.middle && stop-u.s<25 && target>u.laneOff) u.laneOff=target;
+    else {
+      const rate=target>u.laneOff ? 1.65 : 1.45;
+      u.laneOff+=clamp(target-u.laneOff,-rate*dt,rate*dt);
+    }
+    limit=Math.min(limit,responseSpeed(tr,u.car,plan,off));
+  }
   const r=cornerR(u.len);
   return Math.min(limit,curveCap(path,u.index,u.s,reach,4.1,brake,u.laneOff,r,r,u.len*.3+Math.max(0,u.speed)*.18));
 }
@@ -91,6 +103,14 @@ export function driveLane(pol,u,dt) {
   const r=cornerR(u.len), fa=u.len*AI.WHEELBASE*.45;
   const f=laneFoot(u.path,u.index,u.seg,u.s+fa,u.x-Math.sin(u.heading)*fa,
     u.z-Math.cos(u.heading)*fa,u.laneOff,r,lanePt,u.s-2,u.s+fa+5);
+  // Straighten during the last car length. Trying to recover every last
+  // centimetre of lateral error at walking pace parks the patrol diagonally.
+  const left=(u.cordon?.stops?.get(u.edge) ?? Infinity)-u.s;
+  if (left<7 && Math.abs(f.k)<.025) {
+    const fade=clamp((7-left)/3,0,1);
+    f.x+=(u.x-Math.sin(u.heading)*fa-f.x)*fade;
+    f.z+=(u.z-Math.cos(u.heading)*fa-f.z)*fade;
+  }
   const steer=stanley(u,f,u.speed);
   if(!advance(pol,u,steer,dt)) return;
   // Project progress only AFTER the hull cleared the move. Keep the previous

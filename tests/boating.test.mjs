@@ -300,13 +300,17 @@ test('Anse Royale uses the actual Mahé coast, with all sterns afloat and rocks 
   assert.equal(water.clear(rock[0],rock[1],bank.w),false);
 });
 
-test('Bohdaneč pond launches point past the spit, not into it',async()=>{
+test('Matka stays empty and boats on the larger Bohdaneč pond can clear the shore',async()=>{
   const {readFileSync}=await import('node:fs');
   const tile=JSON.parse(readFileSync(new URL('../public/data/tiles/-2_-2.json',import.meta.url)));
   const {world}=reach(false);
-  for(let i=-52;i<=-47;i++) for(let j=-64;j<=-58;j++)
+  for(let i=-55;i<=-47;i++) for(let j=-64;j<=-55;j++)
     world.city.chunkIndex.set(i+','+j,{water:tile.water,roads:tile.roads,paved:tile.paved});
-  const waters=new Waters(world,null), bank=waters.bank(-5913,-7303);
+  const waters=new Waters(world,null), small=waters.bank(-5913,-7303);
+  assert.equal(small.w,tile.water[28]);
+  assert.deepEqual(moorings(waters,small,[],types),[]);
+  const bank=waters.bank(-6169.7,-7005.1,85,true);
+  assert.equal(bank.w,tile.water[54]);
   const local=moorings(waters,bank,[],types);
   assert.ok(local.length>0);
   for(const b of local) {

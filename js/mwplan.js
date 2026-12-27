@@ -45,6 +45,12 @@ export const MEDIAN_MAX = 15.5;      // m: wider is two carriageways with a gras
 export const RAIL_OUT = 0.6;         // m beyond the asphalt edge: where the rail stands
 export const MEDIAN_H = 0.9;         // m, concrete barrier height
 export const RAIL_H = 0.75;          // m, W-beam top
+// [projection toward traffic, height above the deck]. Both the mesh and
+// the vehicle contact use the step, slope and folded face at these heights.
+export const MEDIAN_PROFILE = [[0.31, -0.08], [0.30, 0.075], [0.20, 0.33], [0.075, MEDIAN_H], [0, MEDIAN_H]];
+export const RAIL_PROFILE = [[0, RAIL_H - 0.31], [0.06, RAIL_H - 0.155], [0, RAIL_H]];
+export const RAIL_BACK = 0.03;
+export const TERMINAL_DROP = RAIL_H - 0.05;
 // a motorway bridge's edge: a concrete kerb (římsa) BRIDGE_KERB high whose
 // inner face is BRIDGE_IN m in from the deck edge, the rail standing on it
 export const BRIDGE_KERB = 0.2, BRIDGE_IN = 0.45;

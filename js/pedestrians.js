@@ -178,6 +178,7 @@ import { WalkingGroups, groupArc, groupPose } from './pedestrian-groups.js';
 import { ForestWalks } from './pedestrian-forest.js';
 import { VillageWalks } from './pedestrian-villages.js';
 import { WalkerBatches, compactWalker, detailWalker } from './pedestrian-batches.js';
+import { hearGunfire, stepFright, cancelFright } from './pedestrian-threat.js';
 import { stepWalker, walkHeight } from './characters/walk-cycle.js';
 import { hourAt, isWeekend, crowdK, venueK } from './dayrhythm.js';
 import { DW, buildTimeline, sampleTimeline } from './dwell.js';
@@ -1684,6 +1685,7 @@ export class Pedestrians {
     // --- walk / ragdoll ---
     this.crossers.length = 0;
     this.batches.begin();
+    let detailBudget = 4;
     for (const p of this.peds) {
       if (p.carried) continue;
       if (p.hitCd > 0) p.hitCd -= dt;
@@ -1702,8 +1704,17 @@ export class Pedestrians {
         this._noteBody(p);
         continue;
       }
-      if (p.free) this._freeStep(p, dt);
-      else this._schedStep(p, dt, wt);
+      const alarm = p.fright || p.motion?.fright;
+      // The batched gait has no defensive pose. Spread rig creation for a
+      // crowd across frames. WalkerBatches releases it once calm again.
+      if (alarm?.until > wt && p.cit?.compact && detailBudget && (p.x-fx)**2+(p.z-fz)**2 < 36**2) {
+        detailWalker(this.scene,p);
+        detailBudget--;
+      }
+      if (!alarm || !stepFright(this,p,dt,wt)) {
+        if (p.free) this._freeStep(p, dt);
+        else this._schedStep(p, dt, wt);
+      }
       if (p.sch?.flow) this.batches.draw(p,fx,fz,this.view);
     }
     this.batches.end();
@@ -1810,7 +1821,7 @@ export class Pedestrians {
       p.z += (p.bz - p.z) * p.blend;
       if (p.blend > 0.05) moving = true;
     }
-    if ((this.street || s.flow) && !sit && !p.blend) this._streetStride(p, prevX, prevZ, dt, Math.abs(vArc));
+    if ((this.street || s.flow || p.rejoinUntil>wt) && !sit && !p.blend) this._streetStride(p, prevX, prevZ, dt, Math.abs(vArc));
     const m = p.motion;
     // A walker can take a corner since the last packet. Keep the local
     // path while the sample is within walking distance, since extrapolating
@@ -2649,6 +2660,7 @@ export class Pedestrians {
   // thing, what happens to the slot, and nothing else should drift between
   // them.
   _cutLoose(p, s) {
+    cancelFright(p);
     detailWalker(this.scene,p);
     s.body = null;
     p.sch = null;
@@ -2771,6 +2783,7 @@ export class Pedestrians {
    */
   hurt(p, blow) {
     if (!p || !blow || !p.mesh || p.carried) return false;
+    cancelFright(p);
     detailWalker(this.scene,p);
     // Being hit ends a mugging: the hands come down before the body does.
     if (p.state === 'held') this.hold(p, false);
@@ -2894,6 +2907,7 @@ export class Pedestrians {
     if (!p || !p.mesh) return false;
     if (on) {
       if (p.state !== 'walk') return false;      // only somebody on their feet
+      cancelFright(p);
       detailWalker(this.scene,p);
       p.state = 'held';
       p.speed = 0;
@@ -3082,6 +3096,7 @@ export class Pedestrians {
     if (!p || !p.mesh || (state !== 'brawl' && state !== 'ko')) return false;
     if (p.state === 'held') this.hold(p, false);
     if (p.state !== 'walk' && p.state !== 'brawl' && p.state !== 'ko') return false;
+    cancelFright(p);
     if (state === 'ko') { this._knockOut(p); return true; }
     this._release(p);
     p.state = 'brawl';
@@ -3206,6 +3221,8 @@ export class Pedestrians {
     }
   }
 
+  onGunfire(shot) { hearGunfire(this,shot); }
+
   // A blast on the street: everyone within reach runs the other way down their
   // own pavement. They keep their SLOT — a frightened person is still the same
   // person, and evicting thirty citizens from the population every time a
@@ -3215,7 +3232,7 @@ export class Pedestrians {
   panic(x, z, r) {
     const wt = this.now();
     for (const p of this.peds) {
-      if (p.state !== 'walk') continue;   // the flying and the dead don't flee
+      if (p.state !== 'walk' || p.fright) continue;
       const d = dist(p.x - x, p.z - z);
       if (d > r) continue;
       if (p.free) {                       // no schedule to lead: just turn and run

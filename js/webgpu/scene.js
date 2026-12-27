@@ -10,6 +10,7 @@ import { spruceBoughs } from './spruce.js';
 import { SeatImages } from './seats.js';
 import { Woodland } from './woodland.js';
 import { PendingGround } from './pending-ground.js';
+import { HillView } from '../kuneticka/horizon.js';
 import { hasMeadowBed } from '../meadow-bed.js';
 import { streetInstance } from './street-instance.js';
 import { cabinFinishes } from '../cabin-light.js';
@@ -64,6 +65,7 @@ export class SceneDraws {
   lenses = new VehicleLenses();
   woodland = new Woodland();
   pendingGround = new PendingGround();
+  hill = new HillView();
   cloudBounds = new T.Sphere();
   volumes = new CloudVolumes();
   worldBounds = new T.Sphere();
@@ -242,6 +244,8 @@ export class SceneDraws {
       this.collect(device,cache,soles,soles.geometry,soles.material,null,camera,true,false);
     }
     this.pendingGround.update(world,camera.position);
+    const hill=this.hill.visible(world,camera,this.cameraView,sky,climate);
+    if (hill) this.collect(device,cache,hill,hill.geometry,hill.material,null,camera,true,false);
     for (const m of this.pendingGround.meshes.values()) if (this.cameraView.intersectsObject(m))
       this.collect(device,cache,m,m.geometry,m.material,null,camera,true,false);
     const wood=this.woodland;
@@ -545,7 +549,16 @@ export class SceneDraws {
     // The flat street bed under the raised carriageway receives only.
     const bed=out[k+27]===3 && !o.castShadow && a.surf && !a.uv;
     out[k+39] = o.receiveShadow ? (bed ? 2 : 1) : 0;
-    if (m.name==='Cabin glazing') {
+    if (m.userData.roomFinish) {
+      // Positive values retain the canvas Y flip. A plain mapped surface
+      // uses 1, the five metric finishes use 2 through 6.
+      const {code,x,y}=m.userData.roomFinish;
+      out[k+38]=code;
+      out[k+28]=x;
+      out[k+29]=y;
+      if (code===5) { out[k+24]=.38; out[k+25]=.58; }
+      if (code===6) out[k+24]=.46;
+    } else if (m.name==='Cabin glazing') {
       out[k+27]=29;
     } else if (a.sigState) {
       signalInstance(out,k,a.sigState.getX(i),m.emissiveIntensity);
@@ -672,6 +685,11 @@ export class SceneDraws {
         // The skyline's named silhouettes have their own fog wall. Negative
         // values leave the usual UV flip off for the untextured stone.
         if (key.startsWith('atc-landmark-far')) out[k+38]=key.startsWith('atc-landmark-far-') ? -2 : -1;
+        if (key==='atc-landmark-kuneticka') {
+          out[k+38]=-3-o.userData.cover;
+          out[k+39]=-o.userData.reach; // negative keeps local shadow reception off
+          out[k+23]=-o.userData.mist;
+        }
       }
       if (key?.startsWith('atc-facade-')) out[k+27] = 15;
     }

@@ -100,7 +100,7 @@ function plantSites(survey,cell) {
       const border=Math.min(px-x0,pz-z0,x0+CHUNK-px,z0+CHUNK-pz)<=pad;
       if(world.brezuvky && maintained(px,pz))continue;
       const y=survey.surface(cell,px,pz);
-      if(!Number.isFinite(y) || world.antiStrike?.solid(px,y+.35,pz) ||
+      if(!Number.isFinite(y) || world.antiStrike?.paved?.(px,pz,r) || world.antiStrike?.solid(px,y+.35,pz) ||
          world.trunks?.near?.(px,pz,.49,y,neighbours))continue;
       const {roads}=survey.area(cell);
       if(roads && inTreeRoad(roads,{x:px,z:pz,stand:true,base:y,height,radius:1.55*r},null,world.terrain))continue;

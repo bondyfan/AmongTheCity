@@ -47,7 +47,9 @@
 // them.
 
 import { makeCarMesh, seatAnchor as carSeatAnchor, normalizeKind, kindOf } from './vehicles.js';
-import { Helicopter, seatAnchor as heliSeatAnchor } from './helicopter.js';
+import { Helicopter, cabinPose } from './helicopter.js';
+import { readGrant, seatMatches } from './heli-crew.js';
+import { spawnId } from './spawn-life.js';
 import { SIT_DROP, seatX } from './seating.js';
 import { follow } from './netride.js';
 import { readCarMix } from './netcaraudio.js';
@@ -139,6 +141,7 @@ function readState(v) {
     h: fin(v.h, 0),
     sp: clamp(fin(v.sp, 0), -80, 80),
     seat: clamp(Math.round(fin(v.st, 0)), 0, 7),
+    flight: Number.isSafeInteger(v.flight) && v.flight > 0 ? v.flight : 0,
     // whose car a passenger says he is in (the driver's uid): js/netride.js
     host: typeof v.ho === 'string' && v.ho.length > 0 && v.ho.length <= 80 ? v.ho : null,
   };
@@ -176,6 +179,9 @@ export function makeGhostCars(vehicles) {
       return out;
     },
     proxyOf(uid) { return recs.get(uid)?.veh ?? null; },
+    // Keep aircraft out of road traffic, car audio and the car seat book.
+    heliOf(uid) { return recs.get(uid)?.heli ?? null; },
+    eachHeli(fn) { for (const r of recs.values()) if (r.heli) fn(r.heli); },
     // What CAR peer `uid` sits in on this screen, and in which seat: { car,
     // seat } or null. `car` is whatever carries the mesh: the peer's own ghost
     // record for a driver, the local car or the driver's record for a bound
@@ -222,6 +228,8 @@ export function makeGhostCars(vehicles) {
       if (!scene) return;
       const h = new Helicopter(scene, st.x, st.z, st.h);
       h.mesh.userData.ghost = true;
+      h.proxy = true; h.uid = r.uid; h.seats = []; h.quiet = 0;
+      h.y = h.mesh.position.y = st.y ?? 0;
       r.heli = h; r.mesh = h.mesh; r.wheels = null;
     } else {
       const m = makeCarMesh(budgetColor(st.kind, st.color), st.kind, st.look);
@@ -242,6 +250,7 @@ export function makeGhostCars(vehicles) {
   function disposeMesh(r) {
     if (!r.mesh) return;
     scene?.remove(r.mesh);
+    if (r.heli) r.heli.gone = true;
     r.heli?.model.release();
     r.mesh.traverse?.((o) => {
       if (o.userData?.owned || o.userData?.ghostCrack) {
@@ -276,7 +285,7 @@ export function makeGhostCars(vehicles) {
     if (r.veh) { r.veh.gone = true; r.veh = null; }
   }
   // somebody local is in it or walking up to it (boardVehicle writes the seat)
-  const ridden = (r) => !!r.veh && r.veh.seats.some(Boolean);
+  const ridden = (r) => !!(r.veh?.seats.some(Boolean) || r.heli?.seats[1]);
 
   // ---- binding: is this passenger already sitting in something we draw? ----
   function localList() {
@@ -382,6 +391,15 @@ export function makeGhostCars(vehicles) {
     r.seat = st.seat;
     r.last = 0;
 
+    // Never mint an airframe for a passenger. Resolve against the pilot's
+    // current grant when drawing, independent of packet arrival order.
+    if (st.k === 'heli' && st.seat > 0) {
+      retire(r); disposeMesh(r);
+      r.k = r.kind = 'heli'; r.bind = null;
+      r.host = st.host; r.flight = st.flight; r.ticket = v.ticket;
+      return;
+    }
+
     // ---- who is this rider sitting in? ----
     // A DRIVER always gets his own ghost: his client is the authority for that
     // car, so there is nothing here to bind to. A PASSENGER first tries to ride
@@ -403,10 +421,29 @@ export function makeGhostCars(vehicles) {
     // rides in this mesh, and it is the same car. A different KIND is not, and
     // goes through: retire() below then puts the rider down.)
     const sameCar = r.k === st.k && r.kind === st.kind;
-    if (!r.mesh || (changed && r.skinT <= 0 && r.skins < SKIN_MAX && !(sameCar && ridden(r)))) {
+    if (!r.mesh || (r.k !== st.k && (r.heli || st.k === 'heli')) ||
+        (r.heli && r.heli.flightId !== st.flight) ||
+        (changed && r.skinT <= 0 && r.skins < SKIN_MAX && !(sameCar && ridden(r)))) {
       buildMesh(r, st);
       // a fresh mesh has no history worth smoothing from
       r.rx = st.x; r.rz = st.z; r.rh = st.h; r.ry = fin(st.y, r.ry);
+    }
+
+    if (r.heli) {
+      const h = r.heli;
+      h.cid = spawnId(v.cid) ? v.cid : undefined;
+      h.padIndex = Number.isInteger(v.hi) ? v.hi : -1;
+      h.flightId = st.flight;
+      h.rightSeat = readGrant(v);
+      if (v.dead === 1 && !(h.damage >= 1)) h.damage = 1;
+      h.airborne = v.air !== 0;
+      h.rotorSpeed = clamp(fin(v.rpm, h.damage >= 1 ? 0 : h.airborne ? 62 : 7), 0, 62);
+      h.vx = clamp(fin(v.vel?.[0], -Math.sin(st.h)*st.sp), -80, 80);
+      h.vy = clamp(fin(v.vel?.[1], 0), -80, 80);
+      h.vz = clamp(fin(v.vel?.[2], -Math.cos(st.h)*st.sp), -80, 80);
+      r.pitchTo = clamp(fin(v.tilt?.[0], 0), -1, 1);
+      r.rollTo = clamp(fin(v.tilt?.[1], 0), -1, 1);
+      if (!h.airborne && st.y !== null) r.ry = st.y;
     }
 
     // ---- the target this packet sets ----
@@ -482,7 +519,8 @@ export function makeGhostCars(vehicles) {
       // whose tab froze must stop, not carry on through a wall forever.
       const ex = Math.min(r.age, DR_MAX);
       const fx = -Math.sin(r.th), fz = -Math.cos(r.th);
-      const gx = r.tx + fx * r.sp * ex, gz = r.tz + fz * r.sp * ex;
+      const dx = r.heli?.vx ?? fx * r.sp, dz = r.heli?.vz ?? fz * r.sp;
+      const gx = r.tx + dx * ex, gz = r.tz + dz * ex;
 
       const px = r.rx, pz = r.rz, ph = r.rh;
       // heading over the shortest arc — without the wrap a car crossing ±π
@@ -495,7 +533,7 @@ export function makeGhostCars(vehicles) {
         // in the car's velocity; the spring keeps the velocity continuous and
         // has no lag at a steady speed (js/netride.js follow).
         const live = r.age < DR_MAX;                 // the target is still being pushed along
-        const tvx = live ? fx * r.sp : 0, tvz = live ? fz * r.sp : 0;
+        const tvx = live ? dx : 0, tvz = live ? dz : 0;
         _f.x = r.rx; _f.v = r.vx; follow(_f, gx, tvx, RIDE_W, dt); r.rx = _f.x; r.vx = _f.v;
         _f.x = r.rz; _f.v = r.vz; follow(_f, gz, tvz, RIDE_W, dt); r.rz = _f.x; r.vz = _f.v;
         const wh = live ? r.wh : 0;
@@ -521,7 +559,8 @@ export function makeGhostCars(vehicles) {
         else if (w?.heightAt) gy = fin(w.heightAt(r.rx, r.rz), gy);
         r.ry += (gy - r.ry) * Math.min(1, dt * 8);
       } else {
-        r.ry += (r.ty - r.ry) * k;
+        const climb = r.heli?.airborne ? r.heli.vy : 0;
+        r.ry += (r.ty + climb * ex - r.ry) * k;
       }
 
       // measured motion beats the reported scalar for the dressing: it is what
@@ -540,6 +579,7 @@ export function makeGhostCars(vehicles) {
         const len = 4.5, hz = (r.rh - ph) / dt;
         const want = Math.abs(mv) > 1 ? clamp(-Math.atan(hz * len * 0.6 / mv), -0.55, 0.55) : 0;
         r.steer += (want - r.steer) * Math.min(1, dt * 8);
+        if (r.veh) r.veh.steer=r.steer;
         r.spin = (r.spin - mv * dt / (m.userData.wheelR || 0.32)) % (Math.PI * 2);
         for (let i = 0; i < 4; i++) {
           const w = r.wheels[i];
@@ -561,9 +601,12 @@ export function makeGhostCars(vehicles) {
       } else if (r.heli) {
         // rotors: a parked-looking disc over a machine in flight is the one
         // thing that makes a helicopter read as a prop rather than a vehicle
-        const spin = Math.abs(mv) > 0.2 || Math.abs(r.sp) > 0.2 ? 42 : 18;
-        r.heli.model.spin(dt, spin / 62);
-        r.heli.x = r.rx; r.heli.y = r.ry; r.heli.z = r.rz; r.heli.heading = r.rh;
+        const h = r.heli;
+        h.x = r.rx; h.y = r.ry; h.z = r.rz; h.heading = r.rh; h.quiet = r.age;
+        h.pitch += (r.pitchTo - h.pitch) * kh;
+        h.roll += (r.rollTo - h.roll) * kh;
+        h._body.rotation.set(h.pitch, 0, h.roll);
+        h.model.spin(dt, h.rotorSpeed / 62, h);
       }
       // the boardable face of it, on the pose just drawn
       const v = r.veh;
@@ -575,6 +618,14 @@ export function makeGhostCars(vehicles) {
         v.speed = r.age > 1 ? 0 : r.sp;
       }
     }
+  }
+
+  function passengerHeli(r) {
+    if (r.seat !== 1 || !r.host || r.host === r.uid) return null;
+    const h = r.host === api.selfUid
+      ? localList().find(v => isHeli(v) && !v.proxy && v.flightId === r.flight)
+      : api.heliOf(r.host);
+    return seatMatches(h, r.uid, r.flight, r.ticket) ? h : null;
   }
 
   // ---- seatAnchor(uid, seat) → WORLD seat point, or null ------------------
@@ -589,12 +640,14 @@ export function makeGhostCars(vehicles) {
     const r = recs.get(uid);
     if (!r) return null;
     const i = clamp(Math.round(fin(seat, r.seat)), 0, 7);
+    if (r.k === 'heli') {
+      if (r.seat === 0) return r.heli ? cabinPose(r.heli, 0, SIT_DROP) : null;
+      const h = passengerHeli(r);
+      return h ? cabinPose(h, 1, SIT_DROP) : null;
+    }
     if (r.bind) return hostAnchor(r.bind, i);
     if (!r.mesh) return null;
-    const veh = r.k === 'heli'
-      ? { rotorSpeed: 0 }
-      : { kind: r.kind };
-    const a = r.k === 'heli' ? heliSeatAnchor(veh, i) : inCar(carSeatAnchor(veh, i));
+    const a = inCar(carSeatAnchor({ kind:r.kind }, i));
     return world(a, r.rx, r.ry, r.rz, r.rh);
   }
 
@@ -608,8 +661,7 @@ export function makeGhostCars(vehicles) {
     const h = isGhost ? v.rh : (v.heading ?? 0);
     const y = isGhost ? v.ry : fin(v.mesh?.position.y, fin(v.y, 0));
     if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
-    const heli = isGhost ? v.k === 'heli' : isHeli(v);
-    const a = heli ? heliSeatAnchor(v, i) : inCar(carSeatAnchor(isGhost ? { kind: v.kind } : v, i));
+    const a = inCar(carSeatAnchor(isGhost ? { kind: v.kind } : v, i));
     return world(a, x, y, z, h);
   }
 
@@ -628,6 +680,11 @@ export function makeGhostCars(vehicles) {
   function pose(uid) {
     const r = recs.get(uid);
     if (!r) return null;
+    if (r.k === 'heli' && r.seat > 0) {
+      const h = passengerHeli(r);
+      return h && { x:h.x, y:h.y, z:h.z, heading:h.heading,
+        speed:Math.hypot(h.vx,h.vz), kind:'heli', riding:true };
+    }
     if (r.bind) {
       const v = r.bind, g = v.rx !== undefined;
       return { x: fin(g ? v.rx : v.x), y: fin(g ? v.ry : v.y), z: fin(g ? v.rz : v.z),

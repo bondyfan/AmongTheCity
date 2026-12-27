@@ -53,6 +53,11 @@ import { buildLetiste, letisteSolids } from './landmarks-letiste.js';
 import { AT as LETISTE_AT, AREA as LETISTE_AREA, H as LETISTE_H } from './airport-plan.js';
 import { LANDMARKS_OLD, EXTRAS_OLD, ZONES_OLD, CLEAR_OLD, isOldBridgeWay } from './landmarks-praha.js';
 import { LANDMARKS_WIDE, CLEAR_WIDE, PROP_WIDE, EXTRAS_WIDE, isWideBarrier } from './landmarks-hrad.js';
+import { region } from './regions.js';
+import { castle } from './kuneticka/index.js';
+import { fortifications } from './kuneticka/quarry.js';
+import { curtain } from './kuneticka/curtain.js';
+import { clearSummit } from './kuneticka/groves.js';
 import { townModels, townModel } from './town-landmarks.js';
 import { STORE_LANDMARKS, storeLandmark } from './stores/landmark.js';
 
@@ -116,7 +121,8 @@ for (const l of LANDMARKS) if (l.hide) { l.build = NOTHING; l.solids = () => [];
  * exactly one chunk, whatever the order tiles arrived in. The kit's ground is
  * zero: heights are absolute.
  */
-export const EXTRAS = [...CARRE, ...EXTRAS_OLD, ...EXTRAS_WIDE, ...BRNO_SQUARE, FRAGNEE, PHOLIEN, ...OUTREMEUSE, MIRU_PARK];
+const inCzechia=region().czech;
+export const EXTRAS = [...(inCzechia ? [fortifications] : []), ...CARRE, ...EXTRAS_OLD, ...EXTRAS_WIDE, ...BRNO_SQUARE, FRAGNEE, PHOLIEN, ...OUTREMEUSE, MIRU_PARK];
 
 /** Dev and test switch: off, every footprint is a generic building again
  *  (the before half of a before/after measurement). Not a setting. */
@@ -151,7 +157,7 @@ export function indexModels(entries) {
   }
   return { byId, find };
 }
-const { byId: BY_ID, find: modelAt } = indexModels([...LANDMARKS, busIsland, ...stopShelters, ...stationModels, ...PORT_MODELS, ...LIEGE_MODELS, ...BRNO_CENTRE, ...VINOHRADY]);
+const { byId: BY_ID, find: modelAt } = indexModels([...LANDMARKS, ...(inCzechia ? castle : []), busIsland, ...stopShelters, ...stationModels, ...PORT_MODELS, ...LIEGE_MODELS, ...BRNO_CENTRE, ...VINOHRADY]);
 indexPaving(BY_ID.values(), landmarkOf);
 // a chain store is a landmark made by a generator instead of by hand
 // (js/stores/): recognised by its name and its shape, wherever in the world it is
@@ -226,7 +232,7 @@ export function landmarkOf(f) {
 
 /** One chunk's landmarks: a sink that fills as the building loop meets them. */
 export class LandmarkBatch {
-  constructor() { this.sink = new LandmarkSink(); }
+  constructor() { this.sink = new LandmarkSink(); this.ranges=[]; }
   /**
    * @param ground the same founding height the generic building would get
    * @param terrain the height field, when the caller has one (the chunk
@@ -238,8 +244,15 @@ export class LandmarkBatch {
   add(l, f, ground, terrain = null, ways = null, ctx = null) {
     if (l.hide) return;                  // a duplicate footprint: nothing at all
     const kit = new Kit(this.sink, ground, terrain, ways);
+    // Keep ownership even when the worker merges several facades into one
+    // quantised mesh. Shops have a separate, live interior and window system.
+    const first=this.sink.pos.length/3;
+    if(f._id!=null && !l.store && !f._stopShelter && l.id===f._lm)kit.glazing=[];
     // `ctx` is for a generated store: the chunk cell and its wordmark stream
     l.build(kit, f, l, ctx);
+    const end=this.sink.pos.length/3;
+    if(kit.glazing && end>first)this.ranges.push({first,end,id:f._id,panes:kit.glazing,
+      protected:l===pavilion || l===gatehouse || f.t==='hospital'});
     if (terrain && l.grounds) l.grounds(kit, f, l);
   }
   /** The pieces of a footprint-less landmark (EXTRAS) chunk (cx, cz) owns. */
@@ -353,7 +366,7 @@ export function landmarkBridge(f) {
  * wall)? Then the generic ribbon is not drawn: it would stand across the gate.
  * WORKER SAFE: js/meshes.js asks on both threads.
  */
-export function landmarkBarrier(f) { return SWITCH.on && (isValyBarrier(f) || isWideBarrier(f)); }
+export function landmarkBarrier(f) { return SWITCH.on && (isValyBarrier(f) || isWideBarrier(f) || (inCzechia && curtain(f))); }
 
 // ---- clear zones -------------------------------------------------------------
 // The surface model the scattered trees come from sees a tower as tall green,
@@ -379,7 +392,7 @@ const CLEAR = [
 CLEAR.push(...CLEAR_WIDE);
 /** Does a landmark keep (x, z) free of trees? WORKER SAFE. */
 export function landmarkClear(x, z) {
-  return SWITCH.on && inCapsules(CLEAR, x, z);
+  return SWITCH.on && ((inCzechia && clearSummit(x,z)) || inCapsules(CLEAR, x, z));
 }
 
 /**

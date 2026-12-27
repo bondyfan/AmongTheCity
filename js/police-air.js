@@ -51,8 +51,10 @@ export class PoliceAir {
     if (ctx.seen || this.officers?.out?.some(r => r.unit?.kind === 'transport' && r.sees && r.state !== 'down')) this._fix(ctx);
     this.sees = false;
     for (const u of this.units) {
+      const x=u.x,y=u.y,z=u.z;
       if (u.kind === 'transport') flyTransport(this, u, dt, ctx);
       else this._fly(u, dt);
+      u.vx=(u.x-x)/dt; u.vy=(u.y-y)/dt; u.vz=(u.z-z)/dt;
       this._scan(u, ctx, dt);
       if (u.kind === 'gunship') this._engage(u, ctx, dt);
       if (u.sees) this.sees = true;
@@ -82,9 +84,27 @@ export class PoliceAir {
       model: kind === 'transport' ? makeTransport(this.scene) : makeGunship(this.scene),
       retry: 0, drop: null, delivered: false,
     };
+    if (u.model.mesh) Object.assign(u,{mesh:u.model.mesh,patrolAir:this,airborne:true,rotorSpeed:62,
+      len:8,wid:kind==='transport'?3:2.2});
     if (kind === 'transport') u.clearTarget = (x, z, ctx) => this._clear(x, z, ctx, true);
     if (this.scene?.add) u.audio = rotorSound(side);
     this.units.push(u);
+  }
+
+  // The wreck manager now owns the model. A patrol recall must not
+  // delete it mid-descent, nor remove officers already on the ground.
+  loseAircraft(u) {
+    const index=this.units.indexOf(u);
+    if (index<0) return;
+    this.units.splice(index,1);
+    u.sees=false;
+    for (const line of u.drop?.lines??[]) {
+      if (line.officer?.state==='rappel') this.officers?.cancelRappel?.(line.officer);
+    }
+    u.drop=null;
+    u.rounds=0;
+    u.audio?.dispose();
+    u.audio=null;
   }
 
   _roof(x, z) {

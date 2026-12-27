@@ -48,8 +48,18 @@ export function exhaust(dust, m, x, y, z) {
   m.trail = len + gap - d;
 }
 
-export function plumeBurst(dust, x, y, z, r, ground) {
+export function plumeBurst(dust, x, y, z, r, ground, vehicle=false) {
   if (!dust) return;
+  // There is no masonry to pulverise in an airframe. The moving engine
+  // fire supplies its own soot after the initial flash.
+  if (vehicle) {
+    for (let i=0;i<9;i++) {
+      const a=i*2.4;
+      dust.puff(x,y+.22*i,z,.8,4.6,1.3+Math.random(),.63,0x423e38,
+        Math.sin(a)*3,1+Math.random()*2,Math.cos(a)*3);
+    }
+    return;
+  }
   // Fast cool dust in front of the flash, then the darker buoyant core.
   for (let i = 0; i < 17; i++) {
     const a = i * 2.4, dx = Math.cos(a), dz = Math.sin(a);

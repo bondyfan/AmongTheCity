@@ -246,7 +246,7 @@ export function createAircraftMix({ ctx, master, exterior }, load, noise, duck) 
     if (remotes?.size)
       for (const [id, r] of remotes) {
         const a = r.state?.veh;
-        if (!a || a.st > 0 || (a.k !== 'jet' && a.k !== 'heli') || performance.now() - r.lastSeen > 1500) continue;
+        if (!a || id === own?.uid || a.st > 0 || a.dead || (a.k !== 'jet' && a.k !== 'heli') || performance.now() - r.lastSeen > 1500) continue;
         if (!Number.isFinite(a.sp) || (a.k === 'jet' && a.sp < 5)) continue;
         const distance = Math.hypot(a.x - eye.x, a.y - eye.y, a.z - eye.z);
         if (distance < d) {

@@ -10,6 +10,7 @@ export class GraphicsApi {
     this.load = load;
     this.supported = supported;
     this.inWorld = false;
+    this.adapter = null;
     this.active = 'webgl';
     this.generation = 0;
   }
@@ -44,10 +45,12 @@ export class GraphicsApi {
     }).catch(fail);
   }
 
-  present(api) {
-    if (this.active === api) return;
+  present(api, source = this.backend) {
+    const adapter = api === 'webgpu' ? source.label : null;
+    if (this.active === api && this.adapter === adapter) return;
     this.active = api;
-    this.display.setApi(api, api === 'webgpu' ? this.backend.label : null);
+    this.adapter = adapter;
+    this.display.setApi(api, adapter);
   }
 
   schedule(next) {
@@ -60,10 +63,16 @@ export class GraphicsApi {
     } else requestAnimationFrame(next);
   }
 
-  world(enabled) {
+  world(enabled, arena) {
     this.inWorld = enabled;
+    // Keep the last city frame underneath the prepared arena for an instant
+    // return, including when its device is lost between animation frames.
+    if (!enabled && arena?.frames && arena.device && arena.context) {
+      this.present('webgpu', arena);
+      return;
+    }
     if (!enabled && this.active === 'webgpu') {
-      this.backend.canvas.remove();
+      this.backend?.canvas.remove();
       this.present('webgl');
     }
   }

@@ -29,7 +29,7 @@ export class Solids {
     const box={u,v,y,w:w/2,d:d/2,top:y+h,kind,du,dv};
     if(this.fixture){
       box.fixture=this.fixture;
-      box.kind=this.fixture.kind==='glass'?'glass':'prop';
+      box.kind=this.fixture.kind==='wall'?'wall':this.fixture.kind==='glass'?'glass':'prop';
       this.fixture.boxes.push(box);
     }
     // Index the enclosing rectangle, but collide and raycast in the frame
@@ -42,6 +42,13 @@ export class Solids {
         this.cells.get(k).push(box);
       }
     return box;
+  }
+  nearbyFixtures(u,v,r) {
+    const pieces=new Set();
+    for(let i=Math.floor((u-r)/6);i<=Math.floor((u+r)/6);i++)
+      for(let j=Math.floor((v-r)/6);j<=Math.floor((v+r)/6);j++)
+        for(const b of this.cells.get(i*128+j)??[])if(b.fixture)pieces.add(b.fixture);
+    return pieces;
   }
   // The fall solver needs nearby contacts, including intact shop windows.
   // Its floor height is supplied separately by the visitor's deck.
@@ -98,7 +105,7 @@ export class Solids {
   }
   occupied(x,y,z,pad=0) {
     const {u,v}=local(x,z);
-    return this.cells.get(key(u,v))?.some(b=>!b.raised&&!b.fixture?.hidden&&Math.abs((u-b.u)*b.du+(v-b.v)*b.dv)<b.w+pad &&
+    return this.cells.get(key(u,v))?.some(b=>!b.raised&&!b.rayOnly&&!b.fixture?.hidden&&Math.abs((u-b.u)*b.du+(v-b.v)*b.dv)<b.w+pad &&
       Math.abs((v-b.v)*b.du-(u-b.u)*b.dv)<b.d+pad &&
       y-BASE>b.y-pad && y-BASE<b.top+pad) ?? false;
   }
@@ -126,9 +133,14 @@ export class Solids {
         seen.add(b);
         // Most products in a cell are on other floors or beside the ray.
         // Reject them before allocating world boxes or running the slab test.
-        if(b.top<low||b.y>high)continue;
+        if(b.decal||b.top<low||b.y>high)continue;
         const cross=(b.u-u)*dv-(b.v-v)*du;
         if(Math.abs(cross)>b.w*Math.abs(b.du*dv-b.dv*du)+b.d*Math.abs(b.dv*dv+b.du*du)+1e-7)continue;
+        // A muzzle can start inside a projecting cap, rail or canopy.
+        // Only test its entering face, never a zero-distance self hit.
+        if((b.kind==='wall'||b.kind==='rail') && o.y-BASE>=b.y && o.y-BASE<=b.top &&
+           Math.abs((u-b.u)*b.du+(v-b.v)*b.dv)<=b.w+1e-7 &&
+           Math.abs((v-b.v)*b.du-(u-b.u)*b.dv)<=b.d+1e-7)continue;
         // Shot effects scatter shards along the local X axis of the pane.
         const turn=b.kind==='glass'&&b.w<b.d;
         test({...worldAt(b.u,b.v),y:BASE+(b.top+b.y)/2,hx:turn?b.d:b.w,hy:(b.top-b.y)/2,hz:turn?b.w:b.d,

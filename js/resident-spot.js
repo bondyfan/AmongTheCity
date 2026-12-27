@@ -1,5 +1,6 @@
 import { pointInPolygon, distPointToSegment } from './geo.js';
 import { planToWorld } from './interiors.js';
+import { clearSpot } from './resident-route.js';
 
 // Rooms are rectangles, but the floor is clipped to the actual facade and
 // courtyard. Keep the resident's radius clear of either edge.
@@ -26,7 +27,7 @@ export function pickRoom(plan, fi, random = Math.random) {
 
 // Use the original first draw and the resident's seeded stream for retries.
 // Check the slab itself as stairs and atria can cut holes inside the ring.
-export function residentSpot(model, fi, room, random = Math.random) {
+export function residentSpot(model, fi, room, random = Math.random, occupants) {
   const { plan } = model, { fr, ring, holes } = plan;
   const y = plan.floors[fi].y;
   for (let i = 0; room && i < 10; i++) {
@@ -37,7 +38,11 @@ export function residentSpot(model, fi, room, random = Math.random) {
     const spot = planToWorld(fr, u, v, {}), { x, z } = spot;
     if (!pointInPolygon(x, z, ring) || nearEdge(x, z, ring)) continue;
     if (holes?.some(h => h.length >= 3 && (pointInPolygon(x, z, h) || nearEdge(x, z, h)))) continue;
-    if (model.supportY(x, z, y + 0.1) >= y - 0.1) return spot;
+    if (occupants?.some(a=>a.model===model && a.fi===fi && (a.x-x)**2+(a.z-z)**2<.87**2)) continue;
+    if (clearSpot(model,x,z,y,.35)) {
+      if (room.flat) spot.flat=room.flat;
+      return spot;
+    }
   }
   return null;
 }

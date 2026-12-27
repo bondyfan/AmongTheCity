@@ -1,5 +1,6 @@
-import { craft } from './motion.js';
+import { craft, fits } from './motion.js';
 import { types } from './models.js';
+import { roomToSail } from './navigation.js';
 
 const q=x=>Math.round(x*100)/100;
 const boatId=b=>b.bid??=(b.ai?'a':'b')+types.indexOf(b.type)+':'+Math.round(b.x*10)+','+Math.round(b.z*10);
@@ -31,13 +32,17 @@ export class BoatRoom {
   }
   place(id,x,z,h,ai=0,speed=0,life=0) {
     const g=this.game;
-    if (this.riders.has(id) || g.ride?.bid===id || Math.hypot(g.p.pos.x-x,g.p.pos.z-z)>330) return;
+    if (this.riders.has(id) || (g.ride && boatId(g.ride)===id) || Math.hypot(g.p.pos.x-x,g.p.pos.z-z)>330) return;
     const w=g.waters.at(x,z);
-    if (!w || w.pool) return;
+    if (!roomToSail(g.waters,w,x,z,!!ai)) return;
     let b=g.boats.find(o=>boatId(o)===id);
+    // Both street frames and parked-boat replay arrive here. Test the
+    // received pose before adding a mesh or moving an existing boat.
+    const candidate=craft(types[+id[1]],w,x,z,h);
+    if (!fits(g.waters,candidate,x,z,h,[])) return;
     if (!b) {
       if (g.boats.length>=24) return;
-      b=craft(types[+id[1]],w,x,z,h);
+      b=candidate;
       Object.assign(b,{bid:id,ai,stuck:0,turn:0,moored:!ai});
       g.add(b);
     }
@@ -70,8 +75,8 @@ export class BoatRoom {
         if (!pose(id,[x,z,h]) || ![-1,0,1].includes(ai) || !!ai!==(id[0]==='a') ||
             !Number.isFinite(speed) || Math.abs(speed)>25 || !Number.isFinite(life) ||
             Math.hypot(f.x-x,f.z-z)>340) continue;
-        seen.add(id);
         const b=this.place(...a);
+        if (b) seen.add(id);
         if (b && ai) b.sample={x,z,time:f.time};
       }
       for (const b of [...g.boats]) if (b!==g.ride && !seen.has(boatId(b)) &&
@@ -82,8 +87,8 @@ export class BoatRoom {
       if (b!==g.ride && taken.has(id)) { g.drop(b); continue; }
       if (this.follow && b.ai && b.sample) {
         const d=b.speed*Math.max(0,Math.min(.4,time-b.sample.time));
-        b.x=b.sample.x-d*Math.sin(b.heading);
-        b.z=b.sample.z-d*Math.cos(b.heading);
+        const x=b.sample.x-d*Math.sin(b.heading), z=b.sample.z-d*Math.cos(b.heading);
+        if (fits(g.waters,b,x,z,b.heading,[])) { b.x=x; b.z=z; }
       }
     }
     if (this.dirty || !(time<this.next)) {

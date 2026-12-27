@@ -106,9 +106,15 @@ test('a late driver disconnect parks just one enterable car, ignoring personal a
   assert.equal(ch.accept(['pane','p:1/1:1',3,'b',['van',[{p:[1,2],n:[0,0,1]}]]]),false);
 });
 
-test('NPC boats follow the street source, a boarded hull is unique and an abandoned boat returns',()=>{
+test('NPC boats follow the street source, a boarded hull is unique and an abandoned boat returns',async()=>{
   const changes=room(),street={frame:{x:0,z:0,time:10,boats:[['a1:10,0',1,2,0,1,4,29],['b0:50,2',5,2,0,0,0,0]]}};
-  const game={p:{pos:{x:0,z:0}},boats:[],waters:{at:()=>({})},add(b){this.boats.push(b);},drop(b){this.boats.splice(this.boats.indexOf(b),1);}};
+  const {Waters}=await import('../js/boating/waters.js');
+  const river={o:[[-30,-500],[30,-500],[30,500],[-30,500]]};
+  const city={chunkIndex:new Map(),waterways:[{p:[[0,-500],[0,500]],w:12}]};
+  for (const x of [-1,0]) for (const z of [-1,0])
+    city.chunkIndex.set(x+','+z,{water:[river],roads:[]});
+  const waters=new Waters({city,terrain:{ready:()=>true}},null);
+  const game={p:{pos:{x:0,z:0}},boats:[],waters,add(b){this.boats.push(b);},drop(b){this.boats.splice(this.boats.indexOf(b),1);}};
   const r=new BoatRoom(game,changes,street);
   r.tick(10.2);
   assert.equal(game.boats.length,2);

@@ -62,13 +62,44 @@ export class Hands {
   models = [];
   saved = [];
   restore() {
+    if (this.seated) {
+      for (const {bone,q} of this.seated) bone.quaternion.copy(q);
+      this.seated=null;
+    }
     if (!this.posed) return;
     for (const {bone,q} of this.saved) bone.quaternion.copy(q);
     this.posed = false;
   }
   hide() {
+    if (this.current) this.current.root.scale.z=1;
     this.current?.root.removeFromParent();
     this.current = null;
+  }
+
+  model(weapon) {
+    return this.models[weapon.slot] ??= makeGun(weapon.gun);
+  }
+
+  // The barrel follows the cabin, not the walking animation. Solve just
+  // the outside arm in the passenger's chest frame, leaving the head free.
+  gripSeat(body,model,side) {
+    const j=body.parts, hand=side<0?'L':'R';
+    const arm=j['arm'+hand], joint=j['elbow'+hand];
+    if (this.gripArm!==arm) {
+      this.gripArm=arm;
+      this.gripPalm=palm(body.avatar?.rig,hand);
+      this.gripBones=[arm,joint,joint.children[0]].map(bone=>({bone,q:bone.quaternion.clone()}));
+    }
+    this.seated=this.gripBones;
+    for (const e of this.seated) e.q.copy(e.bone.quaternion);
+    const {root}=model;
+    root.getWorldPosition(target);
+    j.chest.worldToLocal(target);
+    target.y-=arm.parent.position.y;
+    j.chest.getWorldQuaternion(handQ).invert().multiply(root.getWorldQuaternion(gripQ));
+    target.add(to.set(0,-.015,.065).applyQuaternion(handQ));
+    reach(arm,joint,side,target,handQ.multiply(this.gripPalm));
+    body.fist?.(.74);
   }
 
   dispose() {
@@ -84,7 +115,7 @@ export class Hands {
   pose(player, weapon, pitch) {
     const body = player._cit, hand = body?.parts?.handR;
     if (!hand) return;
-    const model = this.models[weapon.slot] ??= makeGun(weapon.gun);
+    const model = this.model(weapon);
     const long = model.long, k = weapon.reloadPhase;
     const dip = Math.sin(k*Math.PI), draw = weapon.draw/.24;
     const recoil = Math.min(1,weapon.kick*34);

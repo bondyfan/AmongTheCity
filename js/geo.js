@@ -13,10 +13,12 @@ import { airPavement, hardRunway, linkRunways, taxiProfile } from './airfield-pa
 import { stampLiege } from './liege/streets.js';
 import { puitsGrade } from './liege/tchantches.js';
 import { region } from './regions.js';
+import { approachGrade } from './kuneticka/terrain.js';
 import { isFragnee, walkGrade, approachProfile } from './liege/deck.js';
 const MAHE = region().id === 'mahe';
 import { clockRing, islandWidth } from './mahe/roads.js';
 import { readMap } from './mapcodec.js';
+import { fetchCityData } from './free-preload.js';
 import { nearbyTiles } from './map-index.js';
 import { restoreSports } from './sports/tags.js';
 import { planSports } from './sports/plan.js';
@@ -540,6 +542,8 @@ function profileOf(way, terrain) {
   if (_streets && prof?.cor && !way.br && !way._dipChain && way.t.endsWith('_link'))
     prof = fitBankedEntry(way, prof, terrain, roadProfile);
   const portal = way._portal && portalLevel(way, surveyOf(terrain));
+  if (prof && way.p[0][1] > -5461 && way.p[0][1] < -5376 && region().czech)
+    prof = approachGrade(way,prof,terrain);
   if (prof && way.n === 'Rue Puits-en-Sock' && region().id === 'be-liege')
     prof = puitsGrade(way, prof);
   if (prof && way.d && !way.br && way.p[0][1] < -143360 && way.p[0][1] > -143500)
@@ -3108,7 +3112,7 @@ const workTurn = () => workTurnOn(indexGate);
 const queueJob = (steps, onEnd) => queueJobOn(indexGate, steps, onEnd);
 
 export async function loadCity(url) {
-  const res = await fetch(url);
+  const res = await fetchCityData(url);
   if (!res.ok) throw new Error(`city data: HTTP ${res.status}`);
   const data = await res.json();
   // One city shape for BOTH dialects. The arrays only ever GROW — consumers
@@ -3232,7 +3236,7 @@ export async function loadCity(url) {
   }
   const loadTile = async (t, back) => {
     try {
-      const res = await fetch(t.f); // f is app-root-relative, like CITY_DATA_URL
+      const res = await fetchCityData(t.f); // f is app-root-relative, like CITY_DATA_URL
       if (!res.ok) throw new Error(`tile ${t.tx},${t.tz}: HTTP ${res.status}`);
       const payload = await decodeTile(res, t.f);
       if (sports && back !== 3) restoreSports(payload, (await sports)?.tiles?.[t.tx+'_'+t.tz]);

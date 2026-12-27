@@ -54,6 +54,7 @@ export class RoomChanges {
   }
   accept(row,local=false,replay=false) {
     if (!Array.isArray(row) || (row.length!==5 && row.length!==6)) return false;
+    const incoming=row;
     const [kind,key,n,author,data]=row, h=this.handlers.get(kind);
     if (!h || typeof key!=='string' || key.length>128 || !Number.isSafeInteger(n) || n<1 ||
         n>1e12 || typeof author!=='string' || !/^[\w:-]{1,40}$/.test(author) ||
@@ -90,7 +91,9 @@ export class RoomChanges {
       }
     }
     if (row[5]) this.repairs.receive(row);
-    if (!local) h.apply(key,row[4],replay);
+    // The highest revision and the hit that lowered HP can have different
+    // authors. Keep the original validated event for matching a hull report.
+    if (!local) h.apply(key,row[4],replay,incoming);
     return true;
   }
   receive(ev) {

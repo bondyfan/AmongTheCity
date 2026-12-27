@@ -60,7 +60,7 @@ function masonry(world, o, d, limit) {
   function solid(t) {
     const x = o.x+d.x*t, y = o.y+d.y*t, z = o.z+d.z*t;
     if (world.antiStrike?.solid(x,y,z)) return 'wall';
-    const building = world.buildingHitAt?.(x,y,z);
+    const building = world.buildingHitAt?.(x,y,z,!fallback);
     if (building) {
       const store=world.stores?.recs?.get(building._id);
       // The walking hull spans closed and broken glazing alike. The
@@ -91,7 +91,7 @@ function masonry(world, o, d, limit) {
   }
 }
 
-export function trace(world, o, d, range, cars = [], targets = [], eye = o, hunting = false) {
+export function trace(world, o, d, range, cars = [], targets = [], eye = o, hunting = false, driver = null, sight) {
   if (!(range > 0) || !Number.isFinite(range + d.x + d.y + d.z)) return null;
   let best = null, max = range;
   const offer = (t, kind, object, source) => {
@@ -107,7 +107,9 @@ export function trace(world, o, d, range, cars = [], targets = [], eye = o, hunt
     if (car.mesh?.visible === false || car.ghost) continue;
     const test = car.mesh?.userData?.traceCar;
     if (test) {
-      const part = test(car,o,d,max,eye);
+      const inside=car===driver?.inCar;
+      let part = test(car,o,d,max,eye,inside);
+      if (inside) part=driver.driverAction?.fascia(o,d,part?.distance ?? max) ?? part;
       if (part && (!best || part.distance < max)) {
         max = part.distance;
         best = part.kind === 'head' || part.kind === 'body' ? part : {...part,kind:'car',object:car};
@@ -115,7 +117,18 @@ export function trace(world, o, d, range, cars = [], targets = [], eye = o, hunt
     } else offer(vehicle(o, d, car, max), 'car', car);
   }
   const locals = actorSource(world);
-  const person = (p,src) => bodyRay(o,d,p,max,(t,zone)=>offer(t,zone,p,src),cylinder);
+  const person = (p,src) => {
+    if (driver && (p===driver || (p.mesh && p.mesh===driver.mesh) || (p.cit && p.cit===driver._cit))) return;
+    if (src?.tracePeer) {
+      // The offset shoulder must never acquire a peer beside the reticle.
+      // Reuse the exact same animated surface for both rays of this shot.
+      if (sight!==undefined && p.peer!==sight?.object?.peer) return;
+      const hit=src.tracePeer(p,o,d,max,sight?.object);
+      if (hit) offer(hit.distance,hit.kind,p,src);
+      return;
+    }
+    bodyRay(o,d,p,max,(t,zone)=>offer(t,zone,p,src),cylinder);
+  };
   for (const p of world.interiors?.occupants ?? []) person(p,locals);
   for (const p of actors(world.scene) ?? []) person(p,locals);
 
@@ -167,11 +180,23 @@ export function trace(world, o, d, range, cars = [], targets = [], eye = o, hunt
 
 // Resolve the crosshair first, then trace from the torso to that point.
 // Starting behind the gun prevents a protruding muzzle bypassing close cover.
-export function shotPath(world, eye, view, shoulder, range, cars, targets) {
-  const sight = trace(world, eye, view, range+4, cars, targets, eye, true);
-  const goal = sight?.point ?? pointAt(eye,view,range+4);
+export function shotPath(world, eye, view, shoulder, range, cars, targets, driver = null) {
+  // The chase camera can be many metres behind the driver. Ignore the
+  // interval behind the gun and the shooter's car ONLY on the sight ray.
+  let start=eye;
+  if (driver) {
+    if (cars.includes(driver.inCar)) cars=cars.filter(car=>car!==driver.inCar);
+    const advance=(shoulder.x-eye.x)*view.x+(shoulder.y-eye.y)*view.y+(shoulder.z-eye.z)*view.z;
+    start=pointAt(eye,view,Math.max(0,advance+.01));
+  }
+  const sight = trace(world, start, view, range+4, cars, targets, eye, true, driver);
+  const goal = sight?.point ?? pointAt(start,view,range+4);
   const { dir, length } = segment(shoulder, goal);
-  const hit = trace(world,shoulder,dir,Math.min(range,length+.025),cars,targets,eye,true);
+  // The pillion has no car. A helicopter's fallback bounding volume is
+  // solid even inside its cockpit, so use its permitted side arc instead.
+  const obstacles = driver?.inCar && driver.inCar.rotorSpeed===undefined ? [driver.inCar,...cars] : cars;
+  const hit = trace(world,shoulder,dir,Math.min(range,length+.025),obstacles,targets,eye,true,driver,sight);
+  if (hit?.source?.tracePeer) hit.sight={eye:start,goal};
   return { hit, dir, end: hit?.point ?? pointAt(shoulder,dir,Math.min(range,length)) };
 }
 

@@ -24,14 +24,13 @@ import { appMenuActions } from './webapp.js';
 // (main.js renames it "…do Prahy…" when the game begins in Prague).
 //
 // Multiplayer collects a nickname with the authenticated character.
-import { saveMyLook, LOOK_KEY, FREE_LOOK_KEY } from './characters/appearance.js';
+import { saveMyLook, LOOK_KEY } from './characters/appearance.js';
 import { startHealthPoll } from './menuhealth.js';
-import { fmtPlayed, FREE_SAVE_KEY } from './savegame.js';
+import { fmtPlayed } from './savegame.js';
 import { confirmPanel, anyPanelOpen } from './panel.js';
 import { kc } from './prices.js';
-import { DEFAULT_FREE_REALISTIC, FREE_BAG_KEY } from './playrules.js';
-import { chooseCity } from './freecities.js';
-import { freeActions, freeMenu, freeStart, replayChoice } from './welcome/free-menu.js';
+import { chooseFreeCharacter } from './free-character.js';
+import { freeProfiles } from './free-profiles.js';
 import { chooseRace } from './race/panels.js';
 import { receiveDuels, validMatch } from './race/guest-invite.js';
 import { welcomeStore, welcomeRoute, hasWelcomeRace, clearWelcomeRace } from './welcome/return.js';
@@ -42,8 +41,7 @@ import { account, accountNotice, onAccountChange } from './account.js';
 import { soloStore, soloKey } from './account-saves.js';
 import { SERVER_URL } from '../server-config.js';
 import { chooseMultiplayer, openAccount } from './multiplayer.js';
-import { region, regionHref, regionKey } from './regions.js';
-import { placeOf, placeById } from './startplace.js';
+import { region, regionHref, enterRegion } from './regions.js';
 
 const premium = import.meta.env?.MODE ? import.meta.glob('./welcome/premium/index.js') : {};
 const el = (tag, cls, html) => {
@@ -62,15 +60,6 @@ export const NAME_KEY = 'atc-name';
 function loadName() {
   try { return sanitizeName(localStorage.getItem(NAME_KEY) || ''); } catch { return ''; }
 }
-// Keep the last free-play city independent of the campaign.
-export const START_KEY = 'atc-start';
-function loadStart() {
-  try { return placeById(localStorage.getItem(START_KEY))?.id ?? null; } catch { return null; }
-}
-function saveStart(id) {
-  try { localStorage.setItem(START_KEY, id); } catch {}
-}
-
 // The stylesheet lives in js/menustyle.js and the painted town behind the
 // menu in js/menubg.js; this file keeps the behaviour.
 
@@ -143,62 +132,38 @@ export function showMenu(onStart) {
     const route = welcomeRoute();
     const play = el('button', 'atc-menu-btn atc-welcome', modeIcon(
       '<path d="M9 6.8 17.5 12 9 17.2Z" fill="currentColor" stroke="none"/>'));
-    const entry = el('span', '', 'Hrát zdarma'), info = el('small');
+    const entry = el('span', '', 'Hrát zadarmo'), info = el('small');
     play.prepend(entry);
-    play.setAttribute('aria-label', 'Hrát zdarma');
+    play.type = 'button';
+    play.setAttribute('aria-haspopup','dialog');
     info.id = 'atc-welcome-info';
     play.setAttribute('aria-describedby', info.id);
-    const restart = el('button', 'atc-menu-new restart', 'Začít Pardubice znovu');
-    play.type = restart.type = 'button';
-    if (czech) {
-      overlay.classList.add('pardubice');
-      card.append(play, info, restart);
-    }
-    let store, freeStore, freeOptions;
-    const savedCity = (sum) => sum?.pos && (sum.pos.rg ?? 'cz') === 'cz'
-      ? placeOf(sum.pos.x, sum.pos.z).id : null;
-
+    if (czech) overlay.classList.add('pardubice');
+    else play.classList.add('primary');
+    card.append(play, info);
+    let store;
 
     const single = modeButton('primary', 'Kampaň',
       '<path d="M3 9h18v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 9l-.8-4 17.6-3.5.8 4zM7 4l3 3.5M13 2.8l3 3.5"/><path d="m10 12 5 3-5 3z" fill="currentColor" stroke="none"/>');
-    const free = modeButton('free', 'Volná hra',
-      '<circle cx="12" cy="12" r="9.5"/><path d="m16.6 7.4-2.8 6.4-6.4 2.8 2.8-6.4z"/><path d="m10.2 10.2 3.6 3.6"/>');
     const modes = el('div', 'atc-modes');
-    modes.append(single, free);
+    modes.append(single);
 
     if (!czech) document.title = 'Among The City: ' + region().name;
 
-    const resets = el('div', 'atc-resets');
     const fresh = el('button', 'atc-menu-new', 'Nová kampaň');
-    const freshFree = el('button', 'atc-menu-new', 'Nová volná hra');
-    resets.append(fresh, freshFree);
     const progress = (sum) => 'Pokračovat · ' + fmtPlayed(sum.played) + ' · ' + kc(sum.money);
     function paintModes() {
       store = soloStore();
-      freeStore = soloStore(regionKey(FREE_SAVE_KEY));
-      const story = store.summary(), roam = freeStore.summary();
-      let pardubice;
-      if (czech) {
-        const { state, reason } = welcomeStore().load();
-        pardubice = state.welcome;
-        const blocked = reason !== 'empty' && !state.welcome;
-        play.disabled = single.disabled || blocked;
-        restart.hidden = !state.welcome;
-        restart.disabled = single.disabled;
-        info.textContent = blocked ? 'Pozici nelze načíst. Původní data zůstávají uložená.'
-          : state.welcome ? progress(state) + ' · v tomto prohlížeči'
-          : 'Vítej v Pardubicích · Ukládání v tomto prohlížeči';
-      }
+      const story = store.summary();
+      const { profiles } = freeProfiles();
+      const saved = profiles.find(p => p.resume);
+      play.disabled = single.disabled;
+      info.textContent = saved ? progress(saved.state) : 'Vyber si postavu · Start v Pardubicích';
       single.lastChild.textContent = story?.prologue === 'done' ? progress(story)
         : story?.prologue ? 'Poslední vlak od začátku' : 'Poslední vlak z Kolína';
-      freeOptions = freeMenu(czech, roam, pardubice);
-      free.setAttribute('aria-haspopup', freeOptions.direct ? 'false' : 'dialog');
-      free.lastChild.textContent = roam ? progress(roam) : czech ? freeOptions.subtitle : region().name;
       fresh.hidden = !story;
-      freshFree.textContent = freeOptions.title;
-      freshFree.hidden = !czech && !roam;
     }
-    fresh.type = freshFree.type = 'button';
+    fresh.type = 'button';
     fresh.addEventListener('click', async () => {
       if (closed || anyPanelOpen()) return;
       const owner = account()?.uid;
@@ -222,7 +187,7 @@ export function showMenu(onStart) {
     }
     race.type = 'button';
     race.setAttribute('aria-haspopup','dialog');
-    card.append(modes, resets, race, multi);
+    card.append(modes, fresh, race, multi);
     const user = el('button', 'atc-account', modeIcon(
       '<circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a7 5 0 0 1 14 0v1"/>'));
     user.type = 'button';
@@ -235,7 +200,7 @@ export function showMenu(onStart) {
     function paintAccount() {
       const a = account();
       const loading = a === undefined && !!SERVER_URL;
-      single.disabled = free.disabled = fresh.disabled = freshFree.disabled = user.disabled = loading;
+      single.disabled = fresh.disabled = user.disabled = loading;
       user.classList.toggle('signed', !!a);
       label.textContent = loading ? 'Načítám účet…' : a ? a.character?.name || 'Přihlášeno přes Google' : 'Přihlásit přes Google';
       detail.textContent = accountNotice() || (loading ? '' : a
@@ -263,7 +228,7 @@ export function showMenu(onStart) {
     overlay.appendChild(el('div', 'atc-menu-foot',
       '<div class="atc-menu-keys">' + keys.map(([k, t]) => `<kbd>${k}</kbd>${t}`).join('<span class="sep">·</span>')
       + '<span class="sep">·</span>nastavení pod ⚙️ vpravo nahoře</div>'
-      + '<div class="atc-menu-credit">Mapová data © přispěvatelé <a style="color:inherit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · <a style="color:inherit" href="data/regions/be-liege/credits.txt" target="_blank" rel="noopener">Liège · Copernicus a licence</a> · <a style="color:inherit" href="data/regions/us-cape/credits.txt" target="_blank" rel="noopener">Florida · USGS a ESA</a> · Ortofoto, DMR 5G a DMP © ČÚZK · Bazény ze ZABAGED® a ortofota © ČÚZK, 2026 (<a style="color:inherit" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>) · Mapzen, EU-DEM (Copernicus, EU) · Podlažnost © IPR Praha · Postavy © Microsoft (Rocketbox, licence MIT)</div>'));
+      + '<div class="atc-menu-credit">Mapová data © přispěvatelé <a style="color:inherit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> · <a style="color:inherit" href="data/regions/be-liege/credits.txt" target="_blank" rel="noopener">Liège · Copernicus a licence</a> · <a style="color:inherit" href="data/regions/us-cape/credits.txt" target="_blank" rel="noopener">Florida · USGS a ESA</a> · Ortofoto, DMR 5G a DMP © ČÚZK · Bazény ze ZABAGED® a ortofota © ČÚZK, 2026 (<a style="color:inherit" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>) · <a style="color:inherit" href="https://mze.gov.cz/public/portal/mze/farmar/agrigis-mapovy-a-datovy-portal-mze/data-z-lpis-ke-stazeni" target="_blank" rel="noopener">Plodiny © MZe, LPIS 2026</a> · Mapzen, EU-DEM (Copernicus, EU) · Podlažnost © IPR Praha · Postavy © Microsoft (Rocketbox, licence MIT)</div>'));
     document.body.appendChild(overlay);
     let disposePremium;
     const loadPremium = premium['./welcome/premium/index.js'];
@@ -284,15 +249,14 @@ export function showMenu(onStart) {
     const stopInvites=receiveDuels({
       enabled:()=>czech && !closed && !joining,
       notice:text=>{ detail.textContent=text; },
-      begin:race=>pick('single',null,{mode:'single',name:race.name,
+      begin:race=>pick('single',{mode:'single',name:race.name,
         start:'pardubice',freeroam:true,realistic:false,race}),
     });
     const stopPoll = startHealthPoll(multi, multi.querySelector('.atc-mp-status'));
 
-    const pick = (mode, freeChoice = null, online = null) => {
-      const freeroam = !!freeChoice;
-      if (closed || anyPanelOpen() || (online?.race?.live && !validMatch(online.race.live))) return false;
-      const campaign = mode === 'single' && !freeroam;
+    const pick = (mode, choice = null) => {
+      if (closed || anyPanelOpen() || (choice?.race?.live && !validMatch(choice.race.live))) return false;
+      const campaign = mode === 'single' && !choice?.freeroam;
       if (campaign && !czech) {
         const url = new URL(regionHref('cz', location.href));
         url.searchParams.delete('tp');
@@ -302,10 +266,9 @@ export function showMenu(onStart) {
       }
       // A campaign save may be anywhere, including Prague. No city override
       // means startPoint keeps that position and the campaign stays available.
-      const start = freeChoice?.id ?? null;
       closed = true;
       stopInvites();
-      if (!online?.race) clearWelcomeRace();
+      if (!choice?.race) clearWelcomeRace();
       try { disposePremium?.(); } catch (err) { console.warn('[premium]', err); }
       unsubscribe();
       stopPoll();
@@ -315,33 +278,50 @@ export function showMenu(onStart) {
       if (czech) stopScene();
       setTimeout(() => { if (!czech) stopScene(); overlay.remove(); }, 900);
       onStart?.(); // Start loading music within the click that unlocks playback.
-      resolve(online ?? { mode, name: loadName(), start, freeroam, campaign, realistic: freeChoice?.realistic ?? (freeroam && DEFAULT_FREE_REALISTIC),
-        ...(freeChoice?.freeOpening && {freeOpening:freeChoice.freeOpening, freeOwner:soloKey(FREE_SAVE_KEY)}) });
+      resolve(choice ?? { mode, name:loadName(), start:null, freeroam:false, campaign, realistic:false });
       return true;
     };
     single.addEventListener('click', () => pick('single'));
     function playWelcome() {
       if (!czech || play.disabled || closed || anyPanelOpen()) return;
       const slot = welcomeStore();
-      pick('single', {}, { mode:'single', name:loadName(), start:null, freeroam:true,
+      pick('single', { mode:'single', name:loadName(), start:null, freeroam:true,
         realistic:true, campaign:false, welcome:true, welcomeOwner:slot.key });
     }
-    play.addEventListener('click', playWelcome);
-    restart.addEventListener('click', async () => {
-      if (closed || anyPanelOpen()) return;
-      const slot = welcomeStore(), revision = slot.load().state.welcome?.revision;
-      if (!revision) return paintModes();
-      const yes = await confirmPanel({ title: 'Vítej v Pardubicích',
-        text: 'Smazat postup v Pardubicích a začít znovu u nádraží? Kampaň i běžná Volná hra zůstanou uložené.',
-        yes: 'Smazat a začít znovu', no: 'Zpět', danger: true });
-      if (closed || !yes || slot.key !== welcomeStore().key ||
-          revision !== slot.load().state.welcome?.revision) { paintModes(); restart.focus(); return; }
-      slot.clear();
-      if (slot.load().reason !== 'empty') return paintModes();
-      try { localStorage.removeItem(slot.key + '-bag'); } catch {}
-      saveMyLook('', slot.key + ':' + FREE_LOOK_KEY);
-      playWelcome();
+    play.addEventListener('click', async () => {
+      if (closed || joining || play.disabled || anyPanelOpen()) return;
+      const owner = account()?.uid;
+      joining = overlay.inert = true;
+      let error;
+      try {
+        const choice = await chooseFreeCharacter();
+        if (closed || !choice || owner !== account()?.uid) return;
+        if (choice.redirect) {
+          const url = new URL(regionHref('cz',location.href,true));
+          url.hash = 'hrat';
+          location.assign(url);
+          return;
+        }
+        choice.name = loadName();
+        if (choice.resumeRegion && choice.resumeRegion !== region().id) {
+          const pos = freeProfiles().profiles.find(p => p.resume && !p.local)?.state.pos;
+          if (pos) enterRegion(choice.resumeRegion,pos,{resume:true,live:{choice,name:choice.name}});
+          return;
+        }
+        pick('single',choice);
+      } catch {
+        error = 'Výběr postavy se nepodařilo otevřít. Zkus to znovu.';
+      } finally {
+        joining = false;
+        if (!closed) {
+          overlay.inert = false;
+          paintModes();
+          if (error) info.textContent = error;
+          play.focus();
+        }
+      }
     });
+    // Race tickets return to the same character without a second selection.
     if (route === 'resume') playWelcome();
     function openRace(id) {
       if (closed || anyPanelOpen()) return;
@@ -351,7 +331,7 @@ export function showMenu(onStart) {
         location.assign(url);
         return;
       }
-      chooseRace(id, race => pick('single', null, {mode:'single',name:race.name,
+      chooseRace(id, race => pick('single', {mode:'single',name:race.name,
         start:'pardubice',freeroam:true,realistic:false,race}));
     }
     race.addEventListener('click', () => openRace());
@@ -372,44 +352,12 @@ export function showMenu(onStart) {
         watch.observe(document.body, { childList:true });
       }
     }
-    async function playFree(action) {
-      if (closed || anyPanelOpen()) return;
-      const owner = account()?.uid;
-      const trigger = action ? freshFree : free;
-      const reset = action === 'reset', roam = freeStore.summary();
-      const local = czech && welcomeStore().load().state;
-      const options = freeMenu(czech, roam, local?.welcome);
-      if (action && action !== options.secondary) return paintModes();
-      const actions = czech && !reset && !options.direct
-        ? freeActions(local.welcome && progress(local)) : [];
-      const choice = action === 'replay' ? replayChoice
-        : !action && options.direct ? {id:'pardubice'}
-        : await chooseCity(reset ? null : savedCity(roam), loadStart(), czech ? null : region(), null, '', actions);
-      if (closed || !choice || owner !== account()?.uid) { trigger.focus(); return; }
-      if (choice.welcome) return playWelcome();
-      // Never discard a save when dismissing either step.
-      if (reset) {
-        const yes = await confirmPanel({ title: 'Nová volná hra',
-          text: 'Smazat postup volné hry včetně peněz, auta a statistik? Kampaň zůstane uložená.',
-          yes: 'Smazat a začít znovu', no: 'Zpět', danger: true });
-        if (!yes || closed || owner !== account()?.uid || roam?.savedAt !== freeStore.summary()?.savedAt) {
-          paintModes(); trigger.focus(); return;
-        }
-        freeStore.clear();
-        if (freeStore.load().reason !== 'empty') return paintModes();
-        saveMyLook('', soloKey(FREE_LOOK_KEY));
-        try { localStorage.removeItem(regionKey(soloKey(FREE_BAG_KEY))); } catch {}
-      }
-      if (choice.id && !choice.replay) saveStart(choice.id);
-      pick('single', freeStart(choice, freeStore.load().reason === 'empty', czech));
-    }
-    free.addEventListener('click', () => playFree());
-    freshFree.addEventListener('click', () => playFree(freeOptions.secondary));
-    if (czech && location.hash === '#kampan') {
+    if (czech && ['#kampan','#hrat'].includes(location.hash)) {
+      const target = location.hash === '#kampan' ? single : play;
       history.replaceState(history.state, '', location.pathname + location.search);
-      if (single.disabled) {
-        const ready = onAccountChange(() => { ready(); if (!closed) single.click(); });
-      } else single.click();
+      if (target.disabled) {
+        const ready = onAccountChange(() => { ready(); if (!closed) target.click(); });
+      } else target.click();
     }
     multi.addEventListener('click', async () => {
       if (closed || joining || anyPanelOpen()) return;
@@ -424,7 +372,7 @@ export function showMenu(onStart) {
       overlay.inert = true;
       try {
         const online = await chooseMultiplayer();
-        if (online) pick('server', null, online);
+        if (online) pick('server', online);
       } finally {
         overlay.inert = false;
         joining = false;

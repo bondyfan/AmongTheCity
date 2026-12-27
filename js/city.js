@@ -52,7 +52,10 @@ import { palacPart } from './palac/plan.js';
 import { collideFragnee } from './liege/fragnee.js';
 import { Pernerka } from './pernerka/world.js';
 import { Brezuvky } from './brezuvky/world.js';
+import { curtainContact } from './kuneticka/curtain.js';
+import { gateFloor } from './kuneticka/bailey.js';
 import { landmarkOf, landmarkSolids, solidHas } from './landmarks.js';
+import { ModelDamage } from './model-damage/world.js';
 import { isOldBridgeWay } from './landmarks-praha.js';
 import { Terrain, groundFor } from './terrain.js';
 import { stampShaped, onQuay } from './quayedge.js';
@@ -552,6 +555,7 @@ function waysReach(city, t, nx, nz, T) {
 export class CityWorld {
   constructor(scene, city) {
     this.repairs = new WorldRepairs();
+    this.modelDamage = new ModelDamage(this.repairs);
     this.scene = scene;
     if (region().czech) this.pernerka = new Pernerka(scene);
     this.city = city;
@@ -564,7 +568,7 @@ export class CityWorld {
     // "how high is the world here" — collision, the walk controller, the debris
     // pool — resolves through heightAt(), and heightAt() is now this.
     this.terrain = new Terrain(city.tile ?? 4800);
-    if (region().czech) this.brezuvky = new Brezuvky(scene,this.terrain);
+    if (region().czech) this.brezuvky = new Brezuvky(scene,this.terrain,this.modelDamage);
     this.mats.terrain = this.terrain;
     // A height map landing changes the SHAPE of ground that has already been
     // meshed, so the chunks over it have to be rebuilt — the same treatment a
@@ -1368,6 +1372,7 @@ export class CityWorld {
     if (group) this.scene.add(freezeStatic(group));
     if (group && this.streetFocus) streetDetail(group, this.streetFocus, this.streetFocus.range);
     this.built.set(key, group);
+    this.modelDamage?.bind(group);
     // The lamp masts of this chunk become collidable objects. It has to happen
     // on every build, not once: a rebuild hands over brand-new InstancedMeshes
     // with every pole upright again, and poles.js is what remembers which of
@@ -1924,6 +1929,10 @@ export class CityWorld {
       : this._surfaceY(x, z, near, airborne ? 0 : SNAP_UP);
     const landing=miruLandingY(this.city,this.terrain,x,z,true);
     if (landing!=null && Math.abs(landing-s.y)<.5) s.y=landing;
+    if (z> -5424 && z< -5399 && region().czech) {
+      const gate=gateFloor(this.terrain,x,z);
+      if (gate!=null) { s.y=gate; s.road=true; }
+    }
     // a showroom's floor and the apron out of its gate carry a car too (js/stores/world.js deck)
     const deck = this.stores?.deck(x, z);
     if (deck != null && deck > s.y) { s.y = deck; s.road = true; }
@@ -2068,6 +2077,10 @@ export class CityWorld {
     if (apron != null) return apron;
     const landing=miruLandingY(this.city,this.terrain,x,z);
     if (landing!=null) return landing;
+    if (z> -5424 && z< -5399 && region().czech) {
+      const gate=gateFloor(this.terrain,x,z);
+      if (gate!=null) return gate;
+    }
     if (x>1285 && x<1299 && z>287 && z<308) {
       const step=stationFloor(this.city,this.terrain,x,z);
       if (step!=null) return step;
@@ -2419,6 +2432,8 @@ export class CityWorld {
     if (Number.isFinite(mall)) return mall;
     // maxY already includes the step the feet can climb.
     let best = this.heightAt(x, z, maxY, 0);
+    const slabs=this.interiors?.visit?.rooms?.ground;
+    if (slabs) best=slabs.level(x,z,best,maxY);
     if (this.wetlandBank) {
       // The uncut terrain continues under a lake. Let feet descend on
       // the exposed margin, without overriding a raised path or deck.
@@ -2482,7 +2497,8 @@ export class CityWorld {
         const g = this._base(b);
         for (const s of lm) {
           const t = g + s.top;
-          if (t > best && t <= fromY + 0.05 && solidHas(s, x, z)) best = t;
+          if (t > best && t <= fromY + 0.05 && solidHas(s, x, z) &&
+              !this.modelDamage?.open(b._id,x,t,z)) best = t;
         }
         continue;
       }
@@ -2568,7 +2584,10 @@ export class CityWorld {
   }
 
   /** Is there destructible-model geometry at this point? (rocket impacts) */
-  solidAt(x, y, z) { return this.antiStrike?.solid(x,y,z) || this.oldSquare?.solidAt(x,y,z) || this.interiors.occupied(x, y, z, 0.12); }
+  solidAt(x, y, z, traced=false) {
+    return this.antiStrike?.solid(x,y,z) || this.oldSquare?.solidAt(x,y,z) ||
+      (!traced || !this.interiors.traceImpact) && this.interiors.occupied(x, y, z, 0.12);
+  }
 
   // Push a {x,z} point out of building footprints and open water. Returns
   // true if it moved. radius = how fat the collider is (player 0.38, car
@@ -2620,6 +2639,7 @@ export class CityWorld {
       // through the front seats of every one of them (20 Nov 2026).
       const exact = !(opts && opts.y !== undefined && !opts.interior);
       for (const c of hulls) {
+        if (c === opts?.ignoreVehicle) continue;
         const dx = pos.x - c.x, dz = pos.z - c.z;
         if (exact) {
           const g = hullReach(c) + radius;
@@ -2680,6 +2700,8 @@ export class CityWorld {
     }
     const cell = this.city.chunkIndex.get(chunkKey(pos.x, pos.z));
     if (!cell) return pushed;
+    if (pos.x>3938 && pos.x<4195 && pos.z> -5495 && pos.z< -5295 && region().czech)
+      pushed = curtainContact(cell,this.terrain,pos,radius,opts?.aboveY) || pushed;
     if (opts && sportCollision(this.built, cell.green, pos, radius, opts.yLo ?? lv)) pushed = true;
     // Swimmers can step across the rim. Vehicles and pedestrians stay outside.
     if (cell.pools?.length) {
@@ -2720,6 +2742,7 @@ export class CityWorld {
       const lm = landmarkSolids(b);
       if (lm) {
         const g = above !== undefined ? this._base(b) : 0;
+        if (lv!=null && this.modelDamage?.open(b._id,pos.x,opts.yLo??lv,pos.z,radius,opts.yHi??lv+1.55)) continue;
         for (const s of lm) {
           if (s.bot > 0.5 || (above !== undefined && g + s.top <= above)) continue;
           pushed = this._pushOutOfPoly(pos, radius, s.ring, s.holes, true) || pushed;
@@ -2815,13 +2838,14 @@ export class CityWorld {
    * bungalow). A building already made of boxes returns null: its own pieces
    * answer for it, so the rocket flies in through the hole it made last time.
    */
-  buildingHitAt(x, y, z) {
+  buildingHitAt(x, y, z, traced=false) {
     const cell = this.city.chunkIndex.get(chunkKey(x, z));
     if (!cell) return null;
     for (const b of cell.buildings) {
-      if (this.interiors?.palac?.ready && palacPart(b)) continue;
+      if ((this.interiors?.palac?.ready || traced && this.interiors?.palac) && palacPart(b)) continue;
       const lm = landmarkSolids(b);            // as in roofY: its own solids
       if (lm) {
+        if (traced && this.modelDamage?.buildings.has(b._id) || this.modelDamage?.open(b._id,x,y,z)) continue;
         const g = this._base(b);
         for (const s of lm) if (y <= g + s.top && y >= g + s.bot && solidHas(s, x, z)) return b;
         continue;
@@ -2921,12 +2945,14 @@ export class CityWorld {
       if (!this.repairs.fresh(rec)) return false;
       try { hit.born = rec.born; } catch {}
       this.repairs.track('blast',id,rec,()=>{
+        this.modelDamage?.blast(rec,true);
         this.hitLog = this.hitLog.filter(h=>h!==rec);
         this._pendingHits = this._pendingHits.filter(h=>h!==rec);
         this.hitLogChanged = true;
       },rec);
     }
     this._rememberHit(rec);
+    this.modelDamage?.blast(rec);
     // Both live rocket launchers supply the exact configured blast radius.
     // Wall impacts from vehicles supply 2–3.2 m. Never arm a defaulted
     // radius, a clamped packet or a demolition history replay.
@@ -3061,5 +3087,6 @@ export class CityWorld {
     // in world coordinates like every other — shift it into the same frame or
     // the rebuilt buildings land a chunk-centre away from their street
     if (m) { rebase(m, ...chunkBase(cx, cz)); group.add(m); }
+    if (active && m) this.modelDamage?.bind(m);
   }
 }

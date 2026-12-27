@@ -47,6 +47,7 @@ export function helmet(c, on) {
   if (!base?.isSkinnedMesh || !base.skeleton) return;
   let m = helmets.get(base);
   if (!on) { m?.removeFromParent(); return; }
+  if (m?.parent === base && m.skeleton === base.skeleton && m.layers.mask === base.layers.mask) return;
   if (!m) {
     paint ??= new THREE.MeshStandardMaterial({vertexColors:true,roughness:.36,metalness:.18});
     m = new THREE.SkinnedMesh(shell(c),paint);

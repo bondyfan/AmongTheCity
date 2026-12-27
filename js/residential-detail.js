@@ -3,25 +3,31 @@ import { polygonArea } from './geo.js';
 import { local } from './panel-plan.js';
 import { box } from './panel-view.js';
 import { entryJoinery } from './tenement-hall.js';
+import { detailRooms as detailHouse } from './room-detail/house.js';
+import { detailRooms as detailOffice } from './room-detail/office.js';
+import { roomUse } from './room-detail/scope.js';
+import { decorate } from './room-detail/house/details.js';
+import { taskLights } from './room-detail/house/fixtures.js';
+import { commonDetail, landingDetail } from './room-detail/landing.js';
+import { groundSlabs } from './room-detail/ground.js';
 
 const halls = new Set(['corridor', 'lobby', 'pram', 'cellar']);
 const contains = (r,u,v) => u >= r.u0 && u <= r.u1 && v >= r.v0 && v <= r.v1;
 
-export function roomStyle(p, f) {
-  if (!p || p.rows?.region !== 'cz' || p.block || p.arcade || p.epee || p.sign || p.brand ||
-      f.sealed || f._counter || f._sf != null || (f.u && f.u !== 'office') ||
-      p.osmT === 'panel' || p.typ === 'panel' || p.rows.prague?.kind === 'tower' ||
-      !['house','flats','office'].includes(p.use)) return;
+export function roomStyle(p, f, fi=0) {
+  const use=roomUse(p,fi,f);
+  if (!use) return;
   const house = p.use === 'house', office = p.use === 'office';
   const historic = p.typ === 'tenement' && !office;
-  const modern = office || p.nova || p.typ === 'functional';
+  const utility = !house && !office && use!=='flats' && use!=='hotel';
+  const modern = office || utility || p.nova || p.typ === 'functional';
   const n = (p.rows.seed || p.id) >>> 0;
   const [ink, dado, wood] = modern
     ? [0x36474c, 0xcbcfc9, 0xb18562]
     : house ? [0x594738, 0xe7d7bd, [0x975e39,0x77523c,0xa9744b][n%3]]
     : [[0x364c43,0x91a897,0x80472a], [0x57443a,0xc3aa8c,0x794025],
        [0x39464d,0x99aeb3,0x72432d], [0x51543d,0xb7b898,0x865434]][n%4];
-  return { house, office, historic, modern, wood, ink, dado,
+  return { house, office, historic, modern, utility, wood, ink, dado,
     plaster:modern ? 0xedece4 : historic ? 0xf2e5ca : 0xf3ebdb,
     trim:historic ? 0xc4995e : modern ? 0xadb4b5 : 0xb39c77 };
 }
@@ -143,19 +149,21 @@ function fixtures(p, floor, lid, walls, s, items, lights) {
       }
       items.push(make(drop-.019,width+.04,.066,depth+.04,s.trim,old?'round':'brushed'),lens);
       items.push(make(.012,width+.94,.003,depth+.92,0xffdb9c,'bounce'));
+      lens.room=room;
       lights.push(lens);
     }
   }
 }
 
 export function finishRooms(model, fi, focus) {
-  const p=model.plan, s=roomStyle(p,model.f);
+  const p=model.plan, s=roomStyle(p,model.f,fi);
   const items=[],lights=[],leaves=[], floor=p.floors[fi], base=floor.y;
   const ceiling=(p.floors[fi+1]?.y ?? base+p.sH)-I.slabT, height=ceiling-base;
   const walls=[],headers=[],lid=[], seen=new Set(), sign=polygonArea(p.ring)>0?1:-1;
+  const tiles=[];
   const hall=floor.rooms.filter(r=>halls.has(r.kind));
   const shared=(u,v)=>!s.house && (hall.some(r=>contains(r,u,v)) || p.core && contains(p.core.shaft,u,v));
-  if (!fi) entryJoinery(p,s,height,items,leaves);
+  if (!fi && !s.utility) entryJoinery(p,s,height,items,leaves);
   for (const b of model.pieces) {
     if (b.dead || b.bot>ceiling+.02 || b.top<base-.02 ||
         Math.abs(b.x-focus.x)>17+b.hx+b.hz || Math.abs(b.z-focus.z)>17+b.hx+b.hz) continue;
@@ -163,7 +171,8 @@ export function finishRooms(model, fi, focus) {
     if (b.kind==='floor' || b.kind==='ceil') {
       if (Math.abs(b.top-base)<.002) {
         const {u,v}=local(p.fr,b.x,b.z);
-        const stone=s.office || (!fi && p.use==='flats' && p.storeys>=3) || shared(u,v);
+        if (!fi) tiles.push([u-b.hx,v-b.hz,u+b.hx,v+b.hz]);
+        const stone=s.office || s.utility || (!fi && p.use==='flats' && p.storeys>=3) || shared(u,v);
         put(0,.003,0,w,.012,d,stone?(s.historic?0xc0ad8e:0xafa99d):0xd8af80,stone?'aggregate':'parquet');
       } else if (Math.abs(b.bot-ceiling)<.002) {
         lid.push(b);
@@ -174,7 +183,8 @@ export function finishRooms(model, fi, focus) {
     } else if (b.kind==='rail' && b.bot>base && b.top<ceiling) {
       put(0,b.y-base,0,w,b.hy*2+.014,d+.016,b.hy>.04?s.wood:s.ink,b.hy>.04?'veneer':'enamel');
     } else if (b.kind==='prop' && b.propType && b.bot>=base && b.bot<ceiling) {
-      furniture(mount(items,b,b.bot),b,s);
+      if (b.common) commonDetail(mount(items,b,b.bot),b,s);
+      else if (!b.household && !b.office) furniture(mount(items,b,b.bot),b,s);
     } else if (b.kind==='wall' || (b.kind==='ext' && b.leaf==='ext')) {
       const outer=b.kind==='ext', bottom=Math.max(base,b.bot)-base, high=Math.min(ceiling,b.top)-base;
       if (high-bottom<.055 || w<.04) continue;
@@ -213,5 +223,12 @@ export function finishRooms(model, fi, focus) {
     if(wing!=null) casing(mount(items,b,base),b,s,b.hz>I.wallT*.6?0:wing);
   }
   fixtures(p,floor,lid,walls,s,items,lights);
-  return {items,lights,leaves,walls,style:s};
+  const detail = s.house ? detailHouse : s.office ? detailOffice : null;
+  detail?.({model,fi,focus,items,lights,walls,style:s});
+  if (p.use==='flats') {
+    decorate(model,fi,focus,items);
+    taskLights(model,fi,focus,items,lights,walls,s);
+    landingDetail(model,fi,items,headers,s);
+  }
+  return {items,lights,leaves,walls,style:s,ground:groundSlabs(model,tiles,focus)};
 }

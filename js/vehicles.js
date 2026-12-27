@@ -73,6 +73,7 @@ import { startCarTerrain, carTerrain, ridePlane, endCarTerrain } from './car-ter
 import { pitchOf } from './roadpose.js';
 import { sameLevel, inBand } from './levelsep.js';
 import { discOffsets, hullPushOut, hullReach } from './carhull.js';
+import { barrierContact } from './mwsolid.js';
 import { crash, sfxAt, skidChirp, skidBark } from './audio.js';   // no-ops headless — safe for node --check/tests
 
 const clamp = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
@@ -1540,7 +1541,8 @@ export class Vehicles {
           const dmg2 = car.damage ?? 0;
           const near = !this.focus
             || Math.hypot(car.x - this.focus.x, car.z - this.focus.z) < 55;
-          if (dmg2 > 0.75 && near) {
+          if (car.rocketWreck) car._smokeT=.3; // the timed fire owns the plume through cooldown
+          else if (dmg2 > 0.75 && near) {
             car._smokeT = 0.14;
             this.dust.puff(car.x + fx2 * car.len * 0.32, car.y + 0.75, car.z + fz2 * car.len * 0.32,
               0.35, 2.4 + dmg2, 1.6, 0.5, dmg2 >= 1 ? 0x23221f : 0x4a4642,
@@ -1828,7 +1830,8 @@ function fencePass(car,world,K) {
 // point drags the whole car out with it, and their summed push is the contact
 // normal. Points are pulled slightly inboard so brushing a wall reads as paint
 // contact, not a force field.
-const _wallOpts = { y: 0 };
+const _wallOpts = { y: 0, wholeCarBarriers: true };
+const _barrier = {};
 function wallPass(car, world, flex) {
   _wallOpts.profile = kindOf(car.kind); // overhead clearance at the Palác entrance
   _wallOpts.waterEntry = car.seats?.[0]?.inCar === car;
@@ -1848,7 +1851,7 @@ function wallPass(car, world, flex) {
     const wox = fx * of + rx * os, woz = fz * of + rz * os;
     _pt.x = car.x + wox; _pt.z = car.z + woz;
     const ox = _pt.x, oz = _pt.z;
-    _wallOpts.y = (car.y ?? 0) + 0.3;      // the car's level: motorway barriers (js/mwsolid.js) need it
+    _wallOpts.y = (car.y ?? 0) + 0.3;
     if (world.collide(_pt, 0.5, _wallOpts)) {
       const px = _pt.x - ox, pz = _pt.z - oz;
       const pl = Math.sqrt(px * px + pz * pz);
@@ -1856,6 +1859,15 @@ function wallPass(car, world, flex) {
       sax += wox * pl; saz += woz * pl; sw += pl;   // deeper corners carry the lever
       if (pl > deep) { deep = pl; _hitX = ox; _hitZ = oz; }   // where metal met masonry
     }
+  }
+  // The wall probes extend beyond the paint. A motorway rail meets the
+  // fitted body and tyres at its own height, once for this whole pose.
+  const barrier = barrierContact(world, car, _barrier);
+  if (barrier) {
+    const { nx, nz, dx, dz, depth } = _barrier;
+    snx += nx * depth; snz += nz * depth; n++;
+    sax += dx * depth; saz += dz * depth; sw += depth;
+    if (depth > deep) { deep = depth; _hitX = car.x + dx; _hitZ = car.z + dz; }
   }
   // A TREE TRUNK MEETS THE WHOLE BODY (js/treesolid.js, js/carhull.js). The
   // corner discs above are for walls, which are longer than a car is wide; a
@@ -1878,7 +1890,7 @@ function wallPass(car, world, flex) {
   if (nl < 1e-6 || sw < 1e-9) return;
   const nx = snx / nl, nz = snz / nl;            // out of the wall, into the car
   // out by the deepest corner's push along that normal, all of the car at once
-  let depth = 0;
+  let depth = barrier ? Math.max(0, _barrier.depth * (_barrier.nx * nx + _barrier.nz * nz)) : 0;
   for (let i = 0; i < nPts; i++) {
     const of = i < 2 ? hl : i < 4 ? -hl : 0, os = i & 1 ? hw : -hw;
     _pt.x = car.x + fx * of + rx * os; _pt.z = car.z + fz * of + rz * os;
@@ -2052,7 +2064,9 @@ export function driveStep(car, ctl, dt, world, others) {
     if (others) carCarPass(car, others, world);
     polePass(car, world);
     const flex=fencePass(car,world,K);
+    _wallOpts.ignoreVehicle=car;
     wallPass(car, world, flex);
+    _wallOpts.ignoreVehicle=null;
   }
   bodyStep(car, dt, world);
   if ((car._chipCd ?? 0) > 0) car._chipCd -= dt;

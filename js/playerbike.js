@@ -14,6 +14,7 @@ import { driveMoto, startMotor } from './motocross/drive.js';
 import { Roost } from './motocross/roost.js';
 import { helmet } from './motocross/helmet.js';
 import { releaseRider } from './motocross/rider.js';
+import { sitBehind } from './motocross/passenger.js';
 
 const paints = [0xe84523, 0x199a96, 0xe9b421];
 const labels = ['městské kolo', 'městské kolo', 'silniční kolo'];
@@ -43,6 +44,7 @@ export class PlayerBikes {
   }
 
   get motorized() { return this.active?.type === MX; }
+  get passenger() { return !!this.active?.pillion; }
 
   spawn({kind, x, y, z, heading}) {
     const type = spawnBikeType(kind);
@@ -110,6 +112,9 @@ export class PlayerBikes {
 
   hint() {
     const b = this.active;
+    if (b?.pillion) return '<kbd>E</kbd> sesednout · <kbd>2–7</kbd> zbraň · miř do strany';
+    if (this.room.rear.request) return 'Čekáš na místo za řidičem · <kbd>E</kbd> zrušit';
+    if (this.room.rear.nearby(this.player,this.env.world)) return '<kbd>E</kbd> nasednout za řidiče';
     if (this.motorized && !b.stopping) return '<kbd>W</kbd> plyn · <kbd>A D</kbd> zatáčet · <kbd>S</kbd> brzdit · <kbd>Mezerník</kbd> smyk · <kbd>Shift</kbd> po zadním · <kbd>E</kbd> sesednout';
     if (b) return b.stopping ? 'Brzdíš před sesednutím'
       : '<kbd>W</kbd> šlapat · <kbd>A D</kbd> zatáčet · <kbd>Shift</kbd> sprint · <kbd>S</kbd> brzdit · <kbd>H</kbd> zvonek · <kbd>E</kbd> sesednout';
@@ -119,11 +124,23 @@ export class PlayerBikes {
   }
 
   use() {
+    const rear = this.room.rear;
+    if (rear.request) { rear.request = null; return true; }
+    if (this.passenger) {
+      const b = this.active;
+      const spot = b.v < 1.5 && exitSpot(this.env,b);
+      if (spot) this.leave(spot);
+      else this.say('Pro sesednutí zastavte na volném místě');
+      return true;
+    }
     if (this.active) {
       this.active.stopping = true;
       return true;
     }
-    const p = this.player, o = this.nearest();
+    const p = this.player;
+    const host = rear.nearby(p,this.env.world);
+    if (host) { rear.ask(host); return true; }
+    const o = this.nearest();
     if (!o) return false;
     const b = { ...o, rev: o.rev + 1, v: 0, gear: 0, stand: 1, stopping: false, lit: true,
       sampleIn: 0, cadence: 0, grade: 0, floor: o.y, scale: p.mesh.scale.y * -p._cit.parts.kneeL.position.y / 0.415 };
@@ -168,7 +185,7 @@ export class PlayerBikes {
   leave(spot, lost = false) {
     const b = this.active, p = this.player;
     if (!b) return;
-    if (!lost) {
+    if (!lost && !b.pillion) {
       const o = machine(b.id, b.x, b.z, b.heading, b.type);
       Object.assign(o, { y: b.y, paint: b.paint, scale: b.scale, rev: b.rev + 1,
         crank: b.crank % (2 * Math.PI), spin: b.spin, pitch: b.pitch });
@@ -190,7 +207,8 @@ export class PlayerBikes {
         p.mesh.position.set(spot.x, spot.y, spot.z);
       }
     }
-    if (b.type === MX) this.motor.stop();
+    if (b.pillion) this.room.rear.request = null;
+    else if (b.type === MX) this.motor.stop();
     else this.sound.stop();
     this.onChange(false);
   }
@@ -198,6 +216,7 @@ export class PlayerBikes {
   move(dt, input) {
     const b = this.active;
     this.player._spaceWas = input.keys.has('Space');
+    if (b.pillion) return this.follow();
     if (this.motorized) {
       driveMoto(b, dt, input, this.env);
       this.motor.update(b);
@@ -225,12 +244,44 @@ export class PlayerBikes {
     }
   }
 
+  follow(afterInterpolation = false) {
+    const b = this.active, p = this.player, r = this.room.rear.host(b);
+    if (!r) {
+      this.leave(exitSpot(this.env,b),true);
+      this.say('Jízda na motorce skončila');
+      return;
+    }
+    const m = r.cycle;
+    b.x=m.x; b.y=m.y; b.z=m.z; b.heading=m.heading;
+    b.v=Number.isFinite(r.state.s) ? Math.abs(r.state.s) : 0;
+    b.slope=b.pitch=m.pitch; b.roll=m.roll; b.crank=m.crank;
+    p.pos.x=b.x; p.pos.z=b.z; p.y=b.y; p.heading=b.heading; p.speed=b.v; p.vy=0;
+    if (afterInterpolation) {
+      // The weapon has already posed the arms. Correct only the root so
+      // the rear passenger rides this frame's bike even at low frame rates.
+      p.mesh.position.set(b.x,b.y,b.z);
+      p.mesh.rotation.set(b.pitch,b.heading,-b.roll,'YXZ');
+    } else sitBehind(p._cit,b);
+  }
+
   sync(net) {
     this.env.peers = net?.remotes;
-    if (this.room.sync(net?.remotes, this.active, net?.uid)) {
+    if (this.room.sync(net?.remotes, this.passenger ? null : this.active, net?.uid)) {
       const message = this.motorized ? 'Motorku si vzal spoluhráč' : 'Kolo si vzal spoluhráč';
       this.leave(exitSpot(this.env, this.active), true);
       this.say(message);
+    }
+    const rear = this.room.rear;
+    rear.sync(net,this.active);
+    if (rear.request) {
+      const p = this.player, seat = rear.accept(p,this.env.world);
+      if (seat === false) this.say('Zadní místo není dostupné');
+      if (!seat) return;
+      this.active = p.bike = seat;
+      p.sprinting = p.aimLock = false;
+      p.landT = -1;
+      this.follow();
+      this.onChange(true);
     }
   }
 
@@ -240,13 +291,13 @@ export class PlayerBikes {
     const put = b => (b.type === MX ? mx : f).put(b);
     f.begin(night);
     mx.begin();
-    if (this.active) put(this.active);
+    if (this.active && !this.passenger) put(this.active);
     for (const r of this.room.taken.values()) if (r.near && r.cycle) put(r.cycle);
     for (const b of this.shown) {
       if (b.id !== this.active?.id && !this.room.taken.has(b.id)) put(b);
     }
     mx.end(f);
     f.end();
-    this.roost.step(dt, this.motorized ? this.active : null);
+    this.roost.step(dt, this.motorized && !this.passenger ? this.active : null);
   }
 }

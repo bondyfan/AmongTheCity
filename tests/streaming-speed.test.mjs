@@ -59,6 +59,7 @@ globalThis.fetch = async (url) => {
 globalThis.requestAnimationFrame = (cb) => { setImmediate(() => cb(0)); return 0; };
 globalThis.navigator ??= { hardwareConcurrency: 8 };
 globalThis.Worker = undefined;              // the pool is stubbed below anyway
+globalThis.Path2D ??= class { constructor(path) { this.path=path; } };
 // The three things this engine paints on a <canvas> — the facade window atlas,
 // the brand wordmarks and the aerial photo. Nothing here looks at a pixel.
 const ctx2d = new Proxy({}, {

@@ -67,7 +67,7 @@ export class FirstPerson {
     this.time = 0;
   }
   step(dt, scene, camera, player, car, seat, onFoot, interiors, combat, foot, travel) {
-    const cabin = car?.mesh?.userData.cabin;
+    const cabin = car?.rotorSpeed !== undefined && seat && !seat.driver ? car._body : car?.mesh?.userData.cabin;
     const parent = cabin ?? (onFoot ? scene : null);
     const root = this.root;
     if (root.parent !== parent || this.travel !== travel) {
@@ -103,7 +103,8 @@ export class FirstPerson {
     this.body.fit(seat, player._cit);
     if (travel?.boat) return;
     if (seat.driver) {
-      this.steering.step(arms, cabin.userData.steering, seat, dt, this.time);
+      const action = player.driverAction;
+      this.steering.step(arms, cabin.userData.steering, seat, dt, this.time, action?.car === car ? action : null);
     } else {
       // A passenger's hands rest on their own lap, even when looking left.
       for (const arm of arms) {
@@ -111,6 +112,11 @@ export class FirstPerson {
         pose(arm, 0.16);
         hand.position.set(seat.x + side * 0.115, seat.y - 0.431 + 0.004 * Math.sin(this.time * 2), seat.z - 0.31);
         hand.rotation.set(-0.18, side * 0.56, side * 1.22, 'YXZ');
+        const action=player.driverAction;
+        if (action?.passenger && action.car===car && action.side===side && action.raise) {
+          action.transfer(hand.position,hand.quaternion);
+          hand.morphTargetInfluences[3]=action.trigger;
+        }
         shoulder.set(seat.x + side * 0.18, seat.y - 0.22, seat.z + 0.035);
         linkArm(arm, shoulder);
       }

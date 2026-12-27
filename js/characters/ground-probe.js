@@ -37,6 +37,9 @@ function apron(model, x, z, max) {
 
 export function contactFloor(world, x, z, y) {
   const max = y + .46;
+  // The hall slab and its sloped apron sit above the terrain raycast.
+  const hall = world.antiStrike?.floor?.(x, z, max);
+  if (hall != null && hall >= y - .48 && hall <= max) return hall;
   // The terrain ray passes through raised station paving and stair treads.
   const platform = world.stationPassages?.walkSurface?.(x, z, max);
   if (platform != null && platform <= max && platform >= y - .48) return platform;

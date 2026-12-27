@@ -19,19 +19,22 @@ try {
       if (errors.length<4) console.error(errors.at(-1));
     }
   });
+  const guard=process.env.DOG_YARD_ONLY==='guard';
   await page.routeWebSocket('**/*',ws=>ws.close());
   await page.route('**/*',r=>{
     const u=r.request().url();
     if (u.startsWith(url+'account/')) return r.fulfill({json:{}});
     if (u.includes('/dubina-v1/')) return r.fulfill({json:{top:[],best:null}});
     if (!u.startsWith(url) || r.request().method()!=='GET' || /\/(api|local-assets|assets\/(music|radio))\//.test(u)) return r.abort();
+    if (guard && /\/assets\/(loading|club-music)\/.*\.(mp3|wav|ogg)/.test(u)) return r.abort();
     return r.continue();
   });
-  const yardOnly=process.env.DOG_YARD_ONLY==='1';
-  await page.addInitScript(yardOnly=>{
+  const yardOnly=guard || process.env.DOG_YARD_ONLY==='1';
+  if (guard && process.env.CAPTURE_DIR) await (await import('./dog-guard-browser.mjs')).observeMix(page);
+  await page.addInitScript(({yardOnly,guard})=>{
     Object.defineProperty(navigator,'hardwareConcurrency',{value:2});
     localStorage.setItem('atc-settings',JSON.stringify({preset:'medium',graphicsApi:'webgpu',resScale:.8,
-      season:'summer',weather:'clear',mouseLook:false,volume:.28,chatter:false,chatVoice:false,v:2}));
+      season:'summer',weather:'clear',mouseLook:false,volume:guard ? .8 : .28,chatter:false,chatVoice:false,v:2}));
     localStorage.setItem('atc-look-free','1-m06-m06');
     // Synthetic guest in this fresh browser only, already past the film.
     const pos=yardOnly ? {x:914,z:-3766,h:0} : {x:25,z:-122,h:Math.PI};
@@ -39,20 +42,21 @@ try {
     window.checkGPU=()=>{
       const el=document.querySelector('#atc-webgpu');
       const device=el?.getContext('webgpu')?.getConfiguration()?.device;
-      if (window.__atc?.graphicsApi!=='webgpu' || !el?.clientWidth || !el.height || !device)
+      if (window.__atc?.graphicsApi!=='webgpu' || !el?.clientWidth || !el.height || !(device instanceof GPUDevice))
         throw Error('Inactive WebGPU device');
       return device;
     };
-  },yardOnly);
+  },{yardOnly,guard});
   await page.goto(url+'?devmode&loanCar=off',{waitUntil:'domcontentloaded'});
-  await page.locator('.atc-mode.free:enabled').waitFor();
+  await page.locator('.atc-welcome:enabled').waitFor();
   await page.evaluate(async night=>{
     const clock=await import('/js/worldclock.js');
     clock.overrideTod(night?23/24:.6);
   },yardOnly);
-  await page.locator('.atc-mode.free:enabled').click();
-  await page.locator('.atc-cities input').check();
-  await page.getByRole('button',{name:'Pardubice',exact:true}).click();
+  await page.locator('.atc-welcome:enabled').click();
+  await page.waitForFunction(()=>document.querySelector('.fp-stage canvas[data-api=webgpu]')
+    ?.getContext('webgpu')?.getConfiguration()?.device instanceof GPUDevice);
+  await page.getByRole('button',{name:'Pokračovat, kde jsem skončil',exact:true}).click();
   await page.waitForFunction(()=>window.__atc?.graphicsApi==='webgpu' && !document.getElementById('enter-overlay') &&
     (document.querySelector('.welcome-film') || __atc.game.mode==='play'),null,{timeout:210000});
   console.log('Active WebGPU',await page.evaluate(()=>{
@@ -62,7 +66,8 @@ try {
   if (await page.locator('.welcome-film').count()) await page.keyboard.press('Escape');
   await page.waitForFunction(()=>!!checkGPU() && __atc.game.mode==='play' && !document.querySelector('.welcome-film') &&
     __atc.footCombat && !__atc.life.dogs.env.player.gone);
-  if (yardOnly) await checkYard(page);
+  if (guard) await (await import('./dog-guard-browser.mjs')).checkGuard(page);
+  else if (yardOnly) await checkYard(page);
   else {
     await page.waitForFunction(()=>!!checkGPU() && __atc.peds.peds.some(p=>p.state==='walk' && !p.cit.compact));
     await checkAttack(page);

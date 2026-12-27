@@ -8,9 +8,11 @@ const plaster=0xfff7e7, dark=0x382425, oak=0x694331, trim=0x44332e, iron=0x35363
 // Face a window out of a wall. u increases to the observer's right.
 function windowAt(k,x,y,z,turn,w=1.6,h=1.48,on=false,frame=oak) {
   const a=turn*Math.PI/2, c=Math.cos(a), s=Math.sin(a);
-  const piece=(u,v,t,b,d,l,col,tex)=>k.box(x+c*u+s*t,y+v,z-s*u+c*t,b,d,l,col,tex,[0,a,0]);
+  const piece=(u,v,t,b,d,l,col,tex,key)=>k.box(x+c*u+s*t,y+v,z-s*u+c*t,b,d,l,col,tex,[0,a,0],{key,yaw:a});
   piece(0,0,.03,w+.15,h+.14,.12,dark);
-  piece(0,0,.103,w,h,.036,on?0x66544b:0x374957,on?'lit':'flat');
+  for(const u of [-1,1])for(const [lo,hi] of [[-.5,.19],[.19,.5]])
+    piece(u*w*.25,h*(lo+hi)/2,.103,w/2,h*(hi-lo),.036,on?0x66544b:0x374957,on?'lit':'flat',
+      [x,y,z,turn,u,lo].join('.'));
   for(const side of [-1,1]) {
     piece(side*(w-.065)/2,0,.14,.075,h,.095,frame);
     piece(0,side*(h-.06)/2,.14,w,.067,.095,frame);
@@ -68,11 +70,17 @@ function shell(k) {
   block(28.1,29.08,-.13,6.35,0,8.15,plaster);
   block(28.1,29.08,2.55,6.35,8.15,10.55,plaster);
   // Double height glazing at the end of the tropical pool.
-  block(16.3,29.08,-.13,6.35,10.55,10.82,0x77b1be,'glass');
+  const rails=[.04,1.99,2.57,5.39,6.28];
+  for(let i=0;i<5;i++)for(let j=1;j<rails.length;j++){
+    const left=17.2+i*2.18,right=left+2.18;
+    const edges=i===3&&j===1?[left,24.83,right]:[left,right];
+    for(let l=1;l<edges.length;l++)block(edges[l-1],edges[l],rails[j-1],rails[j],
+      10.55,10.82,0x77b1be,'glass','pool.'+i+'.'+j+'.'+l);
+  }
   for (const x of [16.3,28.1]) block(x-.02,x+.92,-.13,6.35,10.55,10.84,plaster);
-  for (let i=0;i<6;i++) box(17.2+i*2.18,3.15,10.73,.14,6.4,.34,0xf5ebd8);
-  for (const y of [.04,1.99,2.57,5.39,6.28]) box(22.65,y,10.73,11.1,.15,.34,0xf5ebd8);
-  box(24.83,1,10.74,.095,2,.34,plaster);
+  for (let i=0;i<6;i++) block(17.13+i*2.18,17.27+i*2.18,-.05,6.35,10.56,10.9,0xf5ebd8,'flat');
+  for (const y of rails) block(17.1,28.2,y-.075,y+.075,10.56,10.9,0xf5ebd8,'flat');
+  block(24.7825,24.8775,0,2,10.57,10.91,plaster,'flat');
   // Corridor, open into the pool, the pavilion and the courtyard.
   for(const [a,b,y] of [[28.1,34,0],[36,40.65,0],[34,36,2.55]])
     block(a,b,y,3.26,7.92,8.15,plaster);
@@ -144,8 +152,8 @@ function details(k) {
   }
 }
 
-export function makeExterior({group}) {
-  const k=kit(group);
+export function makeExterior({group,damage}) {
+  const k=kit(group,damage);
   shell(k); details(k); frontage(k,windowAt); grounds(k);
   const lamps=roofLights(k,group),site=k.batch();
   return {

@@ -2,6 +2,7 @@
 // The cache key must carry both: only label, sign and trim cross the mesh codec.
 import { district, OLD, ESTATE, styleSeed } from '../czech-districts.js';
 import { chainOfName, standalone } from './chains.js';
+import { ownFront } from './alza/branch.js';
 
 const trades = new Map();
 function trade(tags, title, symbol) {
@@ -86,6 +87,8 @@ export function shopIdentity(f, use, legacy) {
     ? match : null;
   // The special models have their own fitted entrance, signage and tills.
   if (legacy?.use==='mall') return legacy;
+  if (ownFront(f)) return {label:'ALZA.CZ',sign:0x00539f,trim:0xffffff,
+    shop:{style:'brand',historic:false,symbol:'bolt',logo:'alza',title:'Alza.cz',lit:true,seed:styleSeed(f)>>>0}};
   if (chain && !f._shopName && (chain.kind === 'showroom' || standalone(f,chain) ||
       (!f.u && legacy?.use===use && f.t==='commercial'))) return legacy;
   const seed = styleSeed(f) >>> 0;

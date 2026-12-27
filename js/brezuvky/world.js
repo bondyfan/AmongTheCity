@@ -15,8 +15,9 @@ const groups = {
 };
 
 export class Brezuvky {
-  constructor(scene,terrain) {
+  constructor(scene,terrain,damage) {
     this.scene=scene;
+    this.damage=damage;
     this.terrain=terrain;
     this.parts=new Map();
     this.time=0;
@@ -51,7 +52,7 @@ export class Brezuvky {
         const group=new THREE.Group();
         this.root.add(group);
         const ground=(x,z)=>this.terrain.heightAt(...worldXZ(x,z))-Y;
-        const api=create({THREE,group,ground,width:34,depth:10.9,height:3.15});
+        const api=create({THREE,group,ground,width:34,depth:10.9,height:3.15,damage:this.damage});
         part={group,api};
         this.parts.set(key,part);
       }

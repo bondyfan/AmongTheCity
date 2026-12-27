@@ -187,18 +187,10 @@ export class Dogs {
     forEachDogYard?.(focus,FAR,yard=>{
       if (this.fallen.has(yard.id)) return;
       let d = this.yards.get(yard.id);
-      if (!d) this.yards.set(yard.id,d = yardDog(yard));
-      if (d.route!==yard.points) {
-        const same = d.route.length===yard.points.length &&
-          d.route.every((p,i)=>p.x===yard.points[i].x && p.z===yard.points[i].z);
-        if (!same) {
-          const next = yardDog(yard);
-          d.x = next.x; d.z = next.z; d.h = next.h;
-          d.index = next.index; d.dir = next.dir;
-          d.gx = NaN;
-        }
-        d.route = yard.points;
-      }
+      // Reusing the same mounted plan across detail changes keeps the
+      // encounter. A freshly streamed plot cannot inherit a pending bite.
+      if (!d || d.route!==yard.points || (d.inside && d.lastSeen<this.now-dt-1e-6))
+        this.yards.set(yard.id,d = yardDog(yard));
       d.lastSeen = this.now;
       if (d.gy == null) this._ground(d);
       stepSignals(d,dt);

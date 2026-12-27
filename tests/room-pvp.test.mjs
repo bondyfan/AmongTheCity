@@ -9,7 +9,15 @@ import {WindowDamage} from '../js/window-damage.js';
 
 register(new URL('./three-alias.mjs',import.meta.url));
 const {FootCombat}=await import('../js/foot-combat.js');
+const {makeCitizen}=await import('../js/citizen.js');
 let serial=0;
+const bodies=[];
+function avatar(uid) {
+  const c=makeCitizen({uid});
+  bodies.push(c);
+  return c;
+}
+test.afterEach(()=>{for (const c of bodies.splice(0)) c.dispose()});
 
 async function pair() {
   const clock={time:12000};
@@ -18,7 +26,8 @@ async function pair() {
     const vitals=await import('../js/vitals.js?pvp='+ ++serial);
     const sent=[],notes=[],reports=[],downs=[],fx=[];
     vitals.onDown(cause=>downs.push(cause));
-    const player={pos:{x:0,z},y:0,heading:0,mesh:new Group(),_cit:{headTop:1.75}};
+    const body=avatar(uid);
+    const player={pos:{x:0,z},y:0,heading:0,mesh:body.group,_cit:body};
     player.mesh.position.z=z;
     const net={uid,remotes:new Map(),online:true,net:{code:'relaxed',joined,
       sendEvent:(ev,to)=>sent.push({...structuredClone(ev),from:uid,to})}};
@@ -34,7 +43,7 @@ async function pair() {
     const c={net,player,vitals,foot,sent,notes,reports,downs,fx,public:true};
     const pvp=foot.pvp=new RoomPvp(net,foot,vitals,()=>c.public,()=>clock.time);
     c.publish=other=>{
-      const r=other.net.remotes.get(uid)??{uid,cit:{group:new Group(),headTop:1.75}};
+      const r=other.net.remotes.get(uid)??{uid,cit:avatar(uid)};
       const {x,y,z}=player.mesh.position;
       r.cit.group.position.set(x,y,z);
       Object.assign(r,{x,y,z,state:{x,y,z,joined,gun:[arms.slot,0,0,0,0],pvp:pvp.sample(player)}});
@@ -87,6 +96,41 @@ test('armour, reciprocal gunfire, body damage and exactly one ordinary down',asy
   assert.deepEqual(a.downs,['postřelení']);
   a.publish(b);
   assert.equal(b.fire().pvp,undefined);
+});
+
+for (const kind of ['car','bike','heli']) test('peer confirms one shot from a passenger, '+kind,async()=>{
+  const {a,b}=await pair();
+  const r=b.net.remotes.get('a'), bike=kind==='bike', heli=kind==='heli';
+  r.h=Math.PI/2;
+  r.backSeat=bike;
+  r.seated=true;
+  if (bike) {
+    r.state.back=['pilot','mx',1];
+    a.player.bike={pillion:'pilot'};
+  } else {
+    r.state.veh={k:kind,h:r.h,st:1,ho:'pilot'};
+    a.player.inCar=heli ? {rotorSpeed:20} : {mesh:{userData:{traceCar:()=>null}}};
+  }
+  const camera=new PerspectiveCamera();
+  camera.position.set(0,1.2,bike ? 5 : 0);
+  const tip=new Group();
+  tip.position.set(.03,1.25,-.31);
+  const driver={car:a.player.inCar ?? a.player.bike,passenger:{bike,heli},
+    origin:tip.position.clone().set(.03,1.2,0),model:{tip}};
+  const fire=()=>{
+    a.foot.fire(a.player,camera,0,driver);
+    const ev=a.sent.at(-1);
+    assert.equal(ev.pvp?.zone,'body');
+    return ev;
+  };
+  assert.equal(b.take(fire()),false);
+  r.state.grip=[1,1,25,137,-9,10,-151,-3,100];
+  const ev=fire();
+  assert.ok(b.take(ev));
+  assert.equal(b.take(ev),false);
+  assert.equal(b.vitals.hp(),66);
+  assert.equal(b.sent.length,1);
+  assert.equal(b.sent[0].to,'a');
 });
 
 test('only an acknowledged shot leaves a mark and it follows a moving peer',async()=>{
@@ -190,7 +234,6 @@ test('a head between two sprint samples is hittable, a teleport leaves no target
   for (const offset of [.7,10]) {
     const {a,b,clock}=await pair();
     const mesh=b.player.mesh;
-    b.player._cit.joints=()=>({head:mesh.position.clone().setY(1.61)});
     clock.time+=300;
     mesh.position.x=-offset;
     b.publish(a);

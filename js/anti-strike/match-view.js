@@ -4,11 +4,19 @@ import { Hands } from '../handguns.js';
 import { Indoor } from '../first-person/indoor.js';
 import { makeArms } from '../first-person/arms.js';
 import { makeCitizen } from '../citizen.js';
+import { baseUid,lookForUid } from '../identity.js';
 import { WeaponSounds } from '../shot-sound.js';
 import { audioGraph, sfx, warmSounds } from '../audio.js';
 import { buildArena } from './match-city.js';
 import { cover } from './match-map.js';
 import { makeHud } from './match-hud.js';
+import { Round } from './match-rules.js';
+import { matchGPU,matchFrame } from './match-gpu.js';
+import { flatDeckContacts } from '../groundblob.js';
+import { untrackBody } from '../peopleshadows.js';
+import { createStaging } from './match-staging.js';
+import { explosion } from './match-blast.js';
+import { entryFov,eyeHeight } from './hall-camera.js';
 
 function tone(hz,level=.12,time=.11) {
   const graph=audioGraph();
@@ -22,18 +30,30 @@ function tone(hz,level=.12,time=.11) {
   osc.connect(gain);gain.connect(master);osc.start(t);osc.stop(t+time);
   osc.onended=()=>{osc.disconnect();gain.disconnect();};
 }
-function enemy(scene,p,i) {
-  const cit=makeCitizen({archetype:'m30',seed:i+457,height:1.75,role:p.team?undefined:'police',
-    jacket:p.team?0xaa4421:0x135774,pants:0x313442},{faceDetail:true});
+function participant(scene,p,i,uid,mode) {
+  // Use the same appearance as the visitor in the queue. Only the police
+  // lane in Demolition issues a uniform.
+  const look=mode==='bomb' && p.team===0
+    ?{archetype:'m30',seed:i+457,role:'police',jacket:0x135774,pants:0x313442}
+    :{...lookForUid(uid),uid};
+  const cit=makeCitizen({...look,height:1.75,indoors:true},{faceDetail:true});
   const group=cit.group;
+  group.name='Anti Strike / '+(i+1);
   group.position.set(p.x,0,p.z);
+  group.traverse(o=>{
+    if(!o.isSkinnedMesh)return;
+    // The street culler measures distance from the city camera, 50 km away.
+    untrackBody(o);
+    o.receiveShadow=true;
+  });
   scene.add(group);
   const marker=new T.Mesh(new T.OctahedronGeometry(.13),
-    new T.MeshBasicMaterial({color:p.team?0xff743e:0x48e8ff}));
+    new T.MeshBasicMaterial({color:p.team==null?0xffedb5:p.team?0xff743e:0x48e8ff}));
   marker.position.y=2;group.add(marker);
   const hands=new Hands();
   let phase=0,down=0;
   return {
+    team:p.team,
     step(q,dt,reset){
       hands.restore();
       const f=reset?1:1-Math.exp(-dt*20);
@@ -45,7 +65,8 @@ function enemy(scene,p,i) {
         group.visible=marker.visible=true;
         down=0;
         cit.walk(phase,q.speed/6.35,Math.min(1,q.speed/6.35),q.speed);
-        hands.pose({_cit:cit},{...q,gun:ARMS[q.slot],reloadPhase:q.reload,cooldown:0},q.pitch);
+        if(q.armed)hands.pose({_cit:cit},{...q,gun:ARMS[q.slot],reloadPhase:q.reload,cooldown:0},q.pitch);
+        else hands.hide();
       } else {
         marker.visible=false;
         down+=dt;
@@ -90,28 +111,30 @@ const walls={
 };
 
 export function createView(root,controls,session,index,exit,signal) {
-  const renderer=new T.WebGLRenderer({antialias:true,stencil:false});
-  renderer.setPixelRatio(Math.min(1.35,window.devicePixelRatio));
-  renderer.shadowMap.enabled=true;
-  renderer.shadowMap.type=T.PCFSoftShadowMap;
-  const canvas=renderer.domElement;
+  const canvas=document.createElement('canvas');
+  canvas.setAttribute('aria-label','Anti Strike / 01 Dead Dust');
   root.appendChild(canvas);
-  const scene=new T.Scene(),camera=new T.PerspectiveCamera(57,1,.04,240);
+  const scene=new T.Scene(),camera=new T.PerspectiveCamera(57,1,.028,350);
   const arena=buildArena(scene,session.mode);
+  const staging=createStaging(scene,session.mode),releaseContacts=flatDeckContacts(scene);
+  const frame=matchFrame(scene,camera,arena);
+  const renderer=matchGPU(canvas,frame,signal);
+  const roster=[...session.players].sort().map(baseUid);
   const players=[],handGroup=new T.Group(),rig=makeArms(handGroup),indoor=new Indoor();
   scene.add(handGroup);
   const hud=makeHud(root,controls,exit,signal);
   const equipment=new Armory(),sounds=new WeaponSounds(),bomb=bombCase(scene);
-  const flash=new T.PointLight(0xff9542,0,4);
-  scene.add(flash);
+  const flash={x:0,y:0,z:0,power:0,range:4,amber:1.28,nx:0,nz:0,offset:0};
+  const fire={...flash,range:15};
+  scene.userData.fireLights=[flash,fire];
   const tracers=[];
-  const blast=new T.Mesh(new T.SphereGeometry(1,16,12),
-    new T.MeshBasicMaterial({color:0xffac41,blending:T.AdditiveBlending,transparent:true,depthWrite:false}));
-  scene.add(blast);
+  const blast=explosion(scene);
   let game,elapsed=0,phase=0,countdown,reset,hit=0,hurt=0,pulse=0,lineNo=0,exploded=0,foot=0;
   const resize=()=>{
-    renderer.setSize(root.clientWidth,root.clientHeight,false);
-    camera.aspect=root.clientWidth/Math.max(1,root.clientHeight);
+    const ratio=Math.min(1.35,window.devicePixelRatio || 1),size=frame.renderer.domElement;
+    size.width=Math.max(1,Math.round((root.clientWidth || innerWidth)*ratio));
+    size.height=Math.max(1,Math.round((root.clientHeight || innerHeight)*ratio));
+    camera.aspect=size.width/size.height;
     camera.updateProjectionMatrix();
   };
   resize();
@@ -135,9 +158,8 @@ export function createView(root,controls,session,index,exit,signal) {
     m.position.lerpVectors(start,end,.5);m.lookAt(end);
     m.scale.set(.009,.009,start.distanceTo(end));
     tr.life=.067;
+    Object.assign(flash,start,{power:own?2.3:3.1});
     if(own){
-      flash.position.copy(start);
-      flash.intensity=2.3;
       if(landed){hit=now+170;tone(1380,.065,.09);}
     }
   }
@@ -149,21 +171,32 @@ export function createView(root,controls,session,index,exit,signal) {
       if(state.phase==='planted'){sfx('anti_plant',.85);pulse=0;}
       if(state.phase==='staging')sfx('door_open',.55);
       if(state.reason) {
-        if(state.reason==='blast'){sfx('explosion_big',.6);exploded=now;}
+        if(state.reason==='blast'){
+          sfx('explosion_big',.6);exploded=now;
+          const point=state.bomb??game?.bomb;
+          if(point)bomb.root.position.set(point.x,0,point.z);
+        }
         if(state.winner!==null)sfx(state.winner===0?'anti_police':'anti_terror',.88);
       }
     }
-    if(!prev || game.round!==state.round || game.phase==='teams' && state.phase!=='teams') {
+    if(!prev || game.round!==state.round) {
       reset=true;
       controls.yaw=p.yaw;
       controls.pitch=p.pitch;
       controls.slot=p.slot;
-      rig.dress({look:{jacket:p.team?0x923717:0x204363}});
+      exploded=hit=hurt=foot=0;
+      countdown=undefined;
+      flash.power=fire.power=0;
+      indoor.reset();
+      for(const tr of tracers)tr.life=0;
     }
     if(prev && p.hp<prev.hp)hurt=now+370;
-    if(prev?.slot!==p.slot || reset) {
+    if(prev?.team!==p.team || !prev)rig.dress({look:{jacket:p.team==null?0x778189:p.team?0x923717:0x204363}});
+    if(prev?.slot!==p.slot || prev?.armed!==p.armed || reset) {
       sounds.mechanism('cancel');
-      sounds.draw(ARMS[p.slot]);equipment.equip(p.slot);
+      equipment.equip(p.armed?p.slot:0);
+      if(p.armed)sounds.draw(ARMS[p.slot]);
+      else indoor.hideWeapon();
     }
     if(p.reload && !prev?.reload)sounds.mechanism('out',equipment.gun);
     if(p.reload>=.50 && prev?.reload<.50)sounds.mechanism('in',equipment.gun);
@@ -178,38 +211,48 @@ export function createView(root,controls,session,index,exit,signal) {
       if(who===index)equipment.cooldown=ARMS[slot].interval;
     }
   }
-  function render(dt,now) {
-    if(!game || document.hidden)return;
+  function render(dt,now,samples) {
+    if(!game || signal.aborted || (renderer.frames && document.hidden))return;
     elapsed+=dt;
-    const p=game.players[index],teams=game.phase==='teams',f=reset?1:1-Math.exp(-dt*24);
+    const p=game.players[index],pose=samples?.[index]??p,f=reset?1:1-Math.exp(-dt*24);
     const a=equipment;
     a.zoom+=(p.zoom-a.zoom)*f;
     a.draw=p.draw;
     a.reload=p.reload?(1-p.reload)*a.gun.reload:0;
     a.kick=p.kick;
-    const cycle=a.gun.interval*.69;
-    if((a.gun.bolt||a.gun.pump)&&!a.reload && a.cooldown>cycle && a.cooldown-dt<=cycle)
+    const cycle=(a.gun?.interval??0)*.69;
+    if((a.gun?.bolt||a.gun?.pump)&&!a.reload && a.cooldown>cycle && a.cooldown-dt<=cycle)
       sounds.mechanism('cycle',a.gun);
     a.cooldown=Math.max(0,a.cooldown-dt);
-    camera.position.x+=(p.x-camera.position.x)*f;
-    camera.position.z+=(p.z-camera.position.z)*f;
-    camera.position.y+=((p.hp?1.55:.45)-camera.position.y)*f;
+    // MatchMotion has already smoothed a predicted local pose. A second
+    // filter here would introduce input lag and cut corners at the gates.
+    const blend=samples?.[index]?1:f;
+    camera.position.x+=(pose.x-camera.position.x)*blend;
+    camera.position.z+=(pose.z-camera.position.z)*blend;
+    camera.position.y+=((p.hp?eyeHeight:.45)-camera.position.y)*f;
     camera.rotation.set(controls.pitch+a.kick,controls.yaw,0,'YXZ');
-    camera.fov=teams?67:a.fov;
+    camera.fov=p.armed?a.fov:entryFov;
     camera.updateProjectionMatrix();
     arena.step(game.phase,elapsed,dt);
-    if(!teams)game.players.forEach((q,i)=>{
-      if(i!==index)(players[i]??=enemy(scene,q,i)).step(q,dt,reset);
+    staging.step(game,index,dt,now);
+    game.players.forEach((q,i)=>{
+      if(i===index)return;
+      if(!players[i] || players[i].team!==q.team) {
+        players[i]?.dispose();
+        players[i]=participant(scene,q,i,roster[i],session.mode);
+      }
+      const sample=samples?.[i];
+      players[i].step(sample?{...q,...sample}:q,dt,reset||!!sample);
     });
     reset=false;
-    phase+=dt*p.speed*1.6;
-    handGroup.visible=!teams && !!p.hp && !a.scoped;
-    if(handGroup.visible)indoor.step(handGroup,rig.arms,dt,elapsed,{speed:p.speed,walkT:phase},camera,walls,{},a);
-    if(p.speed>.3&&p.hp && now>foot) {
-      foot=now+(p.speed>4?290:430);
+    phase+=dt*pose.speed*1.6;
+    handGroup.visible=p.armed && !!p.hp && !a.scoped;
+    if(handGroup.visible)indoor.step(handGroup,rig.arms,dt,elapsed,{speed:pose.speed,walkT:phase},camera,walls,{stance:false,block:false},a);
+    if(pose.speed>.3&&p.hp && now>foot) {
+      foot=now+(pose.speed>4?290:430);
       tone(104,.065,.08);
     }
-    flash.intensity*=Math.exp(-dt*32);
+    flash.power*=Math.exp(-dt*32);
     for(const tr of tracers) {
       tr.mesh.visible=tr.life>0;
       tr.mesh.material.opacity=Math.max(0,tr.life/.067);
@@ -225,31 +268,43 @@ export function createView(root,controls,session,index,exit,signal) {
       }
       bomb.light.material.emissiveIntensity*=Math.exp(-dt*9);
     }
-    blast.visible=exploded>0&&now-exploded<900;
-    if(blast.visible) {
-      blast.position.copy(bomb.root.position);
-      const u=(now-exploded)/900;
-      blast.scale.setScalar(Math.sqrt(u)*11);
-      blast.material.opacity=1-u;
-      blast.material.color.setRGB(1,.78-.5*u,.35-.33*u);
-    }
+    blast(exploded?(now-exploded)/1000:-1,bomb.root.position,camera,fire,!renderer.frames);
     if(game.phase==='count') {
       const sec=Math.ceil((game.until-now)/1000);
       if(countdown!==sec){tone(680,.14,.12);countdown=sec;}
     }
     hud(game,index,now,a,hit,hurt,document.pointerLockElement===canvas);
-    renderer.render(scene,camera);
+    renderer.render();
   }
+  const now=performance.now();
+  apply(new Round(session,now).snapshot(1),now);
+  let disposed=false;
+  const ready=renderer.prepare(()=>render(0,performance.now()));
   return {
-    canvas,apply,render,equipment,get game(){return game;},
+    canvas,renderer,ready,apply,render,equipment,get game(){return game;},
+    set onError(handler){renderer.onError=handler;},
+    preview(progress) {
+      // The sweep reaches the player's feet and climbs up the gates. Blend
+      // a narrow band to avoid double façades. The HUD stays hidden.
+      const mix=T.MathUtils.smoothstep(progress,.855,.995);
+      const edge=100-mix*121;
+      canvas.style.visibility=mix>0?'visible':'';
+      canvas.style.maskImage=mix>0 && mix<1
+        ?'linear-gradient(transparent '+edge+'%, black '+(edge+21)+'%)':'';
+    },
     dispose(){
+      if(disposed)return;
+      disposed=true;
+      renderer.dispose();
+      releaseContacts();
+      staging.dispose();
       sounds.mechanism('cancel');
       for(const player of players)player?.dispose();
       indoor.hideWeapon();
       for(const model of indoor.models)if(model)disposeTree(model.root);
       arena.dispose();
       disposeTree(scene);
-      renderer.dispose();renderer.forceContextLoss();
+      scene.clear();
     },
   };
 }

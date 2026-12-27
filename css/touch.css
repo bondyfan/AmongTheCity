@@ -116,6 +116,16 @@ html.mobile body :is(input, select, textarea):focus { font-size: max(16px, 1em);
   .touch-controls:is([data-mode="jet"],[data-mode="heli"]) [data-control="KeyE"] { grid-column: auto; }
 }
 .mobile #foot-ammo { right: calc(var(--edge-r) + var(--key) * 2 + 24px); bottom: var(--edge-b); }
+.mobile #hud:has(.armed-driver) #fuel { bottom: calc(var(--edge-b) + 3 * var(--key) + 32px); }
+@media (max-height: 410px) {
+  .touch-controls.armed-driver .touch-actions { grid-template-columns: repeat(3,var(--key)); }
+  .touch-controls.armed-driver [data-control="KeyE"] { grid-column: auto; }
+  .mobile #hud:has(.armed-driver) #fuel { bottom: calc(var(--edge-b) + 2 * var(--key) + 24px); }
+  .mobile #foot-ammo.driving { right: calc(var(--edge-r) + 3 * var(--key) + 32px); }
+}
+@media (orientation: portrait) {
+  .mobile #foot-ammo.driving { bottom: calc(var(--edge-b) + var(--stick) + 20px); left: var(--edge-l); right: auto; }
+}
 .mobile #atc-map .atc-map-head { padding: 6px; gap: 5px; }
 .mobile #atc-map .atc-map-foot { overflow-x: auto; flex-wrap: nowrap; padding: 4px 8px; flex: none; touch-action: pan-x; }
 .mobile #atc-map .atc-map-key { flex: none; white-space: nowrap; font-size: 11px; }

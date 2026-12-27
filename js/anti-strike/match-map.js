@@ -1,16 +1,14 @@
 // Courtyard of the Sun. One plan for art, collision, sight lines and radar.
 // +z is south. Both team entrances are real passages in the perimeter.
+import { paths, solid, stagingSolids, canEnter, openLane, gateX } from './match-route.js';
+export { bases } from './match-route.js';
 export const sites = [
   { x: 25, z: -6, name: 'A', label: 'Tržiště' },
   { x: -25, z: 7, name: 'B', label: 'Lázně' },
 ];
-export const bases = [
-  { x: -7, z: -28, name: 'P', label: 'Policie' },
-  { x: 7, z: 28, name: 'T', label: 'Teroristé' },
-];
 export const blocks = [];
 function block(x,z,w,d,h,kind='house') {
-  blocks.push({x,z,w,d,h,kind, x0:x-w/2,x1:x+w/2,z0:z-d/2,z1:z+d/2});
+  blocks.push({...solid(x,z,w,d,h),kind});
 }
 for (const s of [-1,1]) {
   block(37*s,0,2,74,8);
@@ -18,7 +16,6 @@ for (const s of [-1,1]) {
   block((x-2.4-36)/2,36*s,36+x-2.4,2,6);
   block((x+2.4+36)/2,36*s,36-x-2.4,2,6);
   for (const edge of [-1,1]) block(x+edge*2.9,s*38,1,6,5,'portal');
-  block(x,s*41,7,1,5,'portal');
   block(1*s,19*s,22,6,7);
   block(-23*s,23*s,13,9,10);
   block(22*s,21*s,10,14,9);
@@ -43,15 +40,28 @@ block(21,-3,2,3,1.95,'crate');
 block(-21,11,3,1.8,1,'crate');
 block(25,-12,3,2,1.4,'crate');
 
+const shutters=paths.map(r=>r.shutter);
+const arena=[...blocks,...shutters];
+const approach=[...blocks,...stagingSolids];
+const inside=(b,x,z)=>x>b.x0-.34 && x<b.x1+.34 && z>b.z0-.34 && z<b.z1+.34;
 export function free(x,z) {
-  return Math.abs(x)<36.5 && Math.abs(z)<41 &&
-    !blocks.some(b=>x>b.x0-.34 && x<b.x1+.34 && z>b.z0-.34 && z<b.z1+.34);
+  return Math.abs(x)<36.5 && Math.abs(z)<41 && !arena.some(b=>inside(b,x,z));
 }
-export function move(p,dx,dz) {
-  const count = Math.max(1,Math.ceil(Math.hypot(dx,dz)/.25));
+function stagingFree(g,p,x,z) {
+  if (x<=-55 || x>=36.5 || Math.abs(z)>=47 || approach.some(b=>inside(b,x,z))) return false;
+  // A ticket reserves a place on crossing. The scanner locks behind its
+  // holder, while remaining available to later members of an incomplete team.
+  if (p.team==null) {
+    if (x>p.x && x>gateX-.4 && !canEnter(g,Number(z>0))) return false;
+  } else if (x<gateX) return false;
+  return !paths.some((r,i)=>inside(r.shutter,x,z) && !openLane(g,i));
+}
+export function move(p,dx,dz,staging) {
+  const count=Math.max(1,Math.ceil(Math.hypot(dx,dz)/.25));
+  const clear=staging ? (x,z)=>stagingFree(staging,p,x,z) : free;
   for (let n=0; n<count; n++) {
-    if (free(p.x+dx/count,p.z)) p.x+=dx/count;
-    if (free(p.x,p.z+dz/count)) p.z+=dz/count;
+    if (clear(p.x+dx/count,p.z)) p.x+=dx/count;
+    if (clear(p.x,p.z+dz/count)) p.z+=dz/count;
   }
 }
 function box(o,d,limit,x0,x1,z0,z1,h,foot=0) {
@@ -67,7 +77,7 @@ function box(o,d,limit,x0,x1,z0,z1,h,foot=0) {
 }
 export function cover(o,d,limit) {
   if (d.y<0) limit=Math.min(limit,-o.y/d.y);
-  for (const b of blocks) limit=box(o,d,limit,b.x0,b.x1,b.z0,b.z1,b.h);
+  for (const b of arena) limit=box(o,d,limit,b.x0,b.x1,b.z0,b.z1,b.h);
   return limit;
 }
 export function ray(p,players,yaw,pitch,range) {

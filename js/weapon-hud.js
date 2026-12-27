@@ -23,37 +23,45 @@ export class WeaponHud {
     this.mark = color ? .18 : 0;
     this.reticle.style.color = color || '#fff';
   }
-  update(dt, a, available, stance) {
+  update(dt, a, available, stance, driver) {
     this.life -= dt;
     this.mark -= dt;
     const gun = available && a.gun;
-    const mode = gun ? (gun.scope ? 'scope' : 'gun') : !available ? 'off' : stance ? 'fists' : 'walk';
+    const mode = !available ? 'off' : driver?.passenger ? (gun ? 'rider' : 'seat') : driver ? (gun ? 'driver' : 'wheel') :
+      gun ? (gun.scope ? 'scope' : 'gun') : stance ? 'fists' : 'walk';
     if (mode !== this.mode) {
       this.mode = mode;
-      this.controls.innerHTML = gun
+      this.controls.innerHTML = mode === 'rider' || mode === 'seat'
+        ? '<b>2–7</b> zbraně · <b>Pravé</b> mířit do strany · <b>Levé</b> střílet · <b>Q</b> přebít · <b>1</b> schovat · <b>E</b> vystoupit'
+        : mode === 'driver'
+        ? '<b>Pravé</b> mířit · <b>Levé</b> střílet · <b>Q</b> přebít · <b>2–7</b> zbraně · <b>1</b> schovat · <b>Mezerník</b> ruční brzda · <b>C</b> kamera · <b>R</b> rádio'
+        : mode === 'wheel' ? this.original + ' · <b>Mezerník</b> ruční brzda · <b>2–7</b> zbraně'
+        : gun
         ? '<b>Pravé</b> mířit · <b>Levé</b> střílet · <b>R</b> přebít · <b>2–8</b> přepínat zbraně · <b>1</b> schovat'
         : mode === 'fists'
           ? '<b>Levé 3×</b> kombinace · <b>Q</b> hák · <b>V</b> kryt · <b>Shift</b> sprint · <b>2–8</b> zbraně'
           : mode === 'walk' ? this.original + ' · <b>2–8</b> zbraně' : this.original;
       this.panel.hidden = !gun;
+      this.panel.classList.toggle('driving',mode==='driver'||mode==='rider');
     }
     this.note.hidden = !available || this.life <= 0;
     if (!this.note.hidden) this.note.style.opacity = Math.min(1,this.life*4);
-    this.scope.hidden = !gun || !a.scoped;
-    this.reticle.hidden = !gun || a.scoped && this.mark<=0;
+    this.scope.hidden = !gun || !!driver || !a.scoped;
+    this.reticle.hidden = !gun || (driver ? !driver.raise || driver.brake>0 : a.scoped && this.mark<=0);
     if (!gun) return;
-    if (a.scoped && this.scopeKey!==gun.label+a.magnification) {
+    if (!driver && a.scoped && this.scopeKey!==gun.label+a.magnification) {
       this.scopeKey=gun.label+a.magnification;
       this.scope.querySelector('span').textContent = a.magnification+'×'+(gun.scope.length>1 ? '  ·  Kolečko mění přiblížení' : '');
     }
     const {rounds,reserve} = a.ammo;
-    const key = [gun.label,rounds,reserve,!!a.reload].join('/');
+    const key = [mode,gun.label,rounds,reserve,!!a.reload].join('/');
     if (key !== this.key) {
       this.key = key;
       this.panel.querySelector('small').textContent = gun.key+'  ·  '+gun.name+' '+gun.label;
       this.panel.querySelector('b').textContent = String(rounds).padStart(2,'0');
       this.panel.querySelector('span').textContent = '/ ' + reserve;
-      this.panel.querySelector('strong').textContent = a.reload ? 'Přebíjím' : !rounds ? reserve ? 'R  Přebít' : 'Bez nábojů' : '';
+      this.panel.querySelector('strong').textContent = driver && gun.rocket ? 'Pouze pěšky' :
+        a.reload ? 'Přebíjím' : !rounds ? reserve ? (driver ? 'Q  Přebít' : 'R  Přebít') : 'Bez nábojů' : '';
       this.panel.classList.toggle('low',rounds <= gun.mag*.25 && !a.reload);
     }
     this.panel.querySelector('i').style.transform = 'scaleX('+(a.reload ? a.reloadPhase : rounds/gun.mag)+')';

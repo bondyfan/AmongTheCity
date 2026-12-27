@@ -27,9 +27,10 @@ export class InteriorVisit extends PanelVisit {
     }
     const {pos, y} = player;
     const m = sim.modelAt(pos.x,pos.z) ?? sim.nearestEntrance(pos.x,pos.z,6);
+    if (m?.f && m.plan && !m.interiorBuilt && m !== sim.palac) sim._wantFull(m.f,true);
     if (m !== this.rooms?.model) this.releaseRooms();
     if (!m?.interiorBuilt || m.damaged || m.roomsHidden || !m.plan ||
-        y < m.plan.y0-1.6 || y >= m.plan.top-.25 || (!this.rooms && !roomStyle(m.plan,m.f))) {
+        y < m.plan.y0-1.6 || y >= m.plan.top-.25) {
       this.releaseRooms();
       return;
     }
@@ -41,7 +42,8 @@ export class InteriorVisit extends PanelVisit {
     const fi=Math.max(0,Math.min(p.storeys-1,Math.round((y-p.y0)/p.sH)));
     let r=this.rooms;
     if (!r || r.fi!==fi || Math.hypot(pos.x-r.x,pos.z-r.z)>7) {
-      const {items,lights,leaves,walls,style}=finishRooms(model,fi,pos);
+      if (!roomStyle(p,model.f,fi)) { this.releaseRooms(); return; }
+      const {items,lights,leaves,walls,style,ground}=finishRooms(model,fi,pos);
       const batch=r?.batch ?? new Batch(model.group);
       batch.draw(items);
       for (const [key,mesh] of Object.entries(batch.meshes)) {
@@ -49,7 +51,7 @@ export class InteriorVisit extends PanelVisit {
         mesh.receiveShadow=true;
       }
       model.entryLeaves=leaves;
-      this.rooms=r={model,batch,lights,walls,style,fi,x:pos.x,z:pos.z};
+      this.rooms=r={model,batch,lights,walls,style,ground,fi,x:pos.x,z:pos.z};
     }
 
     let a,b,da=36,db=36;
@@ -62,6 +64,7 @@ export class InteriorVisit extends PanelVisit {
     }
     for (let i=0;i<2;i++) {
       const light=this.lights[i], lamp=i?b:a;
+      light.userData.room=lamp?.room;
       if (!lamp) { light.intensity=0; continue; }
       light.position.set(lamp.x,lamp.y-.135,lamp.z);
       light.color.setHex(r.style.office?0xf9fcff:r.style.historic?0xffdbac:0xffe6c6);

@@ -11,9 +11,11 @@ import { interior } from './interior.js';
 import { IMP_COLS, IMP_ROWS, IMP_AO_MAX, IMP_WOOD1, IMP_LEAF0 } from '../treeshader.js';
 import { vegetation } from './vegetation.js';
 import { meadowMotion } from '../meadow-shader.js';
+import { summitGround } from '../kuneticka/surface.js';
 import { meadowGround } from '../meadow-bed.js';
 import { fenceShader } from './fence.js';
 import { grassRoots } from './grass-roots.js';
+import { cropShader } from './crops/shader.js';
 import { ground } from './ground.js';
 import { reflections } from './reflections.js';
 import { distantHouse } from './house-glass.js';
@@ -148,6 +150,7 @@ ${facade}
 ${pernerMaterials}
 ${interior}
 ${vegetation}
+${cropShader}
 ${forestLight}
 ${reflections}
 ${cabin}
@@ -219,6 +222,9 @@ fn localPosition(v:Vertex) -> vec4f {
   if (item.surface.w == 9.) {
     let origin = item.model[3].xz - select(vec2f(0.),frame.shift.xz,item.flags.y<0.);
     let location = origin+frame.ground.xy;
+    if(item.glow.x>=0. && dot(origin,origin)<22500. && cropAt(frame.eye.xz+origin,length(origin))!=0u){
+      return vec4f(0.,0.,0.,1.);
+    }
     // The eye can overtake a published ring. Taper the actual buffer
     // edge too, without moving the normal camera-relative fade.
     let wide=item.surface.y>50.;
@@ -347,6 +353,13 @@ fn branch(uv:vec2f) -> f32 {
   if (item.surface.w == 10. && v.uv.x > .5) { out.tint = vec4f(.105,.066,.042,1.); }
   if ((item.surface.w == 12. || item.surface.w == 13.) && v.uv.y < .5) { out.tint = col; }
   out.uv = v.uv*item.uv.xy + item.uv.zw + v.uv.yx*item.more.xy;
+  if (item.surface.w==0. && item.more.z>=2.) {
+    let size=sqrt(squared);
+    let face=vec2f(select(size.x,size.z,abs(v.normal.x)>.5),select(size.y,size.z,abs(v.normal.y)>.5));
+    let st=v.uv*face;
+    out.uv=select(st,st.yx,item.more.z==4. && face.x>2.*face.y)*item.uv.xy;
+    out.finish=vec4f(v.uv,face);
+  }
   if (item.more.z > 0. && item.surface.w != 8.) { out.uv.y = 1.-out.uv.y; }
   out.params = vec4f(v.position.w,v.paint,v.normal.w);
   ${signalVertex}
@@ -590,6 +603,14 @@ fn shade(v:Varying, front:bool) -> vec4f {
   let dx = dpdx(v.position.xz);
   let dy = dpdy(v.position.xz);
   let landmark=select(0.,item.more.z,kind==14. && frame.skyline.w>0.);
+  let hill=kind==14. && item.more.z<= -3.;
+  if (hill) {
+    // Let nearby trees and roads keep their depth while the summit changes
+    // level of detail. The mesh is a uniformly scaled view of the real hill.
+    let d=length(v.position)/item.model[1].y;
+    let fade=min(-item.more.z-3.,smoothstep(.59,.83,d/(-item.more.w)));
+    if (fract(52.9829*fract(dot(v.clip.xy,vec2f(.06711056,.00583715))))>=fade) { discard; }
+  }
   if (frame.skyline.w>0. && item.flags.w>0. && kind!=1. && skylineHandoff(v.position,v.clip.xy,landmark)) { discard; }
   if (kind==24.) {
     let coverage=v.tint.a*tex.a*(1.-.35*frame.lamps.w)*(1.-.88*frame.weather.x);
@@ -817,9 +838,17 @@ fn shade(v:Varying, front:bool) -> vec4f {
       let slab=pernerStone(v.position,n,base,v.params.z,dx,dy);
       base=slab.base; n=slab.normal; rough=slab.rough;
     } else {
-      let surface=wallMaterial(style,v.position,n,base,dpx,dpy);
+      let metres=select(1.,1./max(.001,item.model[1].y),hill);
+      let surface=wallMaterial(style,v.position*metres,n,base,dpx*metres,dpy*metres);
       base=surface.base;
       n=surface.normal;
+      if (hill && style==0. && base.g>base.r) {
+        let q=v.position*metres;
+        let leaves=q.xz+frame.eye.xz+vec2f(.36,.79)*(q.y+frame.eye.y);
+        let sunflecks=noise(leaves*.74)+noise(leaves*2.7)*.38;
+        n=normalize(n*.52+vec3f(.21,.62,.18)*(sunflecks-.21)+vec3f(0.,.42,0.));
+        base*=.44+.85*sunflecks;
+      }
       rough=surface.rough;
       if (style==8. || style==4.) { metal=select(.57,.21,style==4.); }
       if (perner && (style==8. || style==9.) && v.uv.y<.01) {
@@ -857,6 +886,8 @@ fn shade(v:Varying, front:bool) -> vec4f {
     }
   }
   if (kind == 3. && v.params.x >= 0.) {
+    // Paved lots can sit a few centimetres above the survey itself.
+    if (n.y>.65 && insideSlab(v.position)) {discard;}
     var layer = clamp(i32(round(v.params.x)),0,12);
     if (layer==7 && v.uv.y>.55 && fenceGap(v.uv,pixel)) { discard; }
     // Ultra street pairs contain linear surface data, not a UV decal.
@@ -868,7 +899,11 @@ fn shade(v:Varying, front:bool) -> vec4f {
     base = s.base; rough = s.rough;
     ${islandSurface}
     ${wetSurface}
+    if(layer==3 || layer==0 || layer==1){base=cropBed(base,v.position,distance);}
   } else if (kind==11.) {
+    // The survey slopes through ground-floor rooms on a hillside.
+    // Cut only the terrain covered by an installed, intact floor.
+    if (insideSlab(v.position)) {discard;}
     // The white placeholder has no aerial photograph. Never classify
     // its grey default tint as paving, including beyond the detail pass.
     let uncharted=textureDimensions(albedo).x==1u;
@@ -881,6 +916,7 @@ fn shade(v:Varying, front:bool) -> vec4f {
       let crop=mix(vec3f(.104,.084,.034),vec3f(.24,.175,.064),dry);
       base=mix(mix(soil,crop,lot.g),base,photo);
     }
+    ${summitGround}
     let planted=groundCover(w,v.position,distance)*(1.-lot.g);
     let cover=max(planted,lot.r);
     if (cover>0.) { base=fieldColour(base,site,planted,lot.r,distance); }
@@ -901,6 +937,7 @@ fn shade(v:Varying, front:bool) -> vec4f {
       base=farGround;
       rough=.94;
     }
+    base=cropBed(base,v.position,distance);
   }
   ${airframeFinish}
   if (kind == 8.) {
@@ -1200,9 +1237,34 @@ fn shade(v:Varying, front:bool) -> vec4f {
       }
     }
   }
+  if (kind==0. && item.more.z>=2.) {
+    let edge=min(v.finish.xy,1.-v.finish.xy)*v.finish.zw;
+    let margin=min(edge.x,edge.y);
+    if (item.more.z==3. && min(v.finish.z,v.finish.w)>1.) {
+      let tile=v.finish.xy*round(v.finish.zw/.43);
+      let grout=abs(fract(tile+.5)-.5);
+      let aa=max(.002,max(pixel.x,pixel.y)*2.56);
+      rgb*=1.-.52*(1.-smoothstep(0.,aa+.004,min(grout.x,grout.y)))*min(1.,.017/aa);
+    }
+    if (item.more.z==4.) {rgb*=.75+.25*smoothstep(0.,.048,margin);}
+    if (item.more.z==2. && abs(n.y)<.2) {rgb*=.72+.28*smoothstep(0.,.15,edge.y);}
+  }
   if (frame.flatOrigin.w>0. && (kind==0. || kind==7. || kind==GARMENT || kind==HELD_WEAPON)) { rgb=flatShade(v.position,n,base,rgb); }
   if (frame.liftLamp.w>0.) { rgb+=liftFill(v.position,n,base); }
   rgb=underRoof(v.position,rgb);
+  // The roof removes outdoor irradiance. A lamp inside that room does
+  // not shine through the roof, and follows the camera's adapted iris.
+  if (frame.roomLights[0].w>0. && (kind==0. || kind==GARMENT)) {
+    rgb+=ceilingFill(v.position,n,base)*sqrt(frame.iris.y);
+  }
+  if (hill) {
+    let range=length(frame.eye.xyz-vec3f(4020.,285.,-5390.));
+    let altitude=v.position.y/item.model[1].y+frame.eye.y;
+    let baseFade=1.-smoothstep(229.,282.,altitude);
+    let haze=.175+.41*smoothstep(420.,6850.,range);
+    let mist=max(baseFade,max(smoothstep(6700.,8500.,range),-item.glow.w));
+    return vec4f(mix(rgb,frame.haze.rgb,mix(haze,1.,mist)),1.);
+  }
   if (landmark<0.) {
     let air=throughAir(rgb,skylineDistance(distance),item.flags.w);
     return vec4f(mix(air,frame.haze.rgb,smoothstep(1650.,2370.,distance)),alpha);

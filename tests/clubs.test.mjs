@@ -106,6 +106,11 @@ test('actual walking controller and indoor view, street to stage and back',async
   const scene=new Scene(),world=new CityWorld(scene,city);
   world.terrain.grids.set('0,-1',terrain);
   const win=globalThis.window,doc=globalThis.document;
+  // The walk now paints the neighbouring shops' SVG signs on the mock canvas.
+  if (!globalThis.Path2D) {
+    globalThis.Path2D=class { constructor(path) { this.path=path; } };
+    t.after(()=>{delete globalThis.Path2D;});
+  }
   globalThis.window=new EventTarget();
   globalThis.document=new EventTarget();
   globalThis.document.createElement=doc.createElement;

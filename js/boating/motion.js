@@ -1,3 +1,5 @@
+import { roomToSail, supportsBoats } from './navigation.js';
+
 export const clamp = (x,l,h)=>Math.max(l,Math.min(h,x));
 export const ease = (x,target,k,dt)=>x+(target-x)*(1-Math.exp(-k*dt));
 export const wrap = h=>Math.atan2(Math.sin(h),Math.cos(h));
@@ -7,12 +9,12 @@ export function craft(type,w,x,z,heading) {
     flow:{fx:0,fz:0},probe:0,moored:true,blocked:false};
 }
 
-function overlaps(b,x,z,h,others) {
+function overlaps(b,x,z,h,others,pad=0) {
   for(const a of others) {
     if (a===b || a.w!==b.w) continue;
     const dx=x-a.x,dz=z-a.z;
     if (dx*dx+dz*dz>81) continue;
-    const r=(a.type.beam+b.type.beam)*.51;
+    const r=(a.type.beam+b.type.beam)*.51+pad;
     const da=(a.type.len-a.type.beam)*.5, db=(b.type.len-b.type.beam)*.5;
     for(const i of [-1,0,1]) for(const j of [-1,0,1]) {
       const px=dx-i*db*Math.sin(h)+j*da*Math.sin(a.heading);
@@ -123,16 +125,22 @@ export function floatBoat(b,waters,t,dt,wind,wake=null) {
 // or a second hull across the first one's path can otherwise trap it.
 function launchLane(waters,b,others,reach) {
   const h=b.heading, s=Math.sin(h), c=Math.cos(h);
-  for(let d=0;d<=reach;d+=2)
-    if(!fits(waters,b,b.x-d*s,b.z-d*c,h,others)) return false;
+  for(let d=0;d<=reach;d++) {
+    const x=b.x-d*s,z=b.z-d*c;
+    // Allow some drift while accelerating, including between the hulls.
+    if(overlaps(b,x,z,h,others,.85) || !waters.openDisc(b.w,x,z,b.type.beam*.5+.65) ||
+       !fits(waters,b,x,z,h,[])) return false;
+  }
   return true;
 }
 
 export function moorings(waters,bank,others,types) {
   const out=[], {x,z,nx,nz,w}=bank;
+  if (!supportsBoats(w)) return out;
+  const reach=14, unsuitable=new Set();
   for (const type of types) {
     const fleet=others.concat(out);
-    search: for (const reach of [14,6]) for (const offset of [0,8,-8,17,-17,27,-27,38,-38]) {
+    search: for (const offset of [0,8,-8,17,-17,27,-27,38,-38]) {
       let ax=x-offset*nz,az=z+offset*nx;
       // On a curved beach, relocate the waterline at each berth. The
       // centreline of a long boat must leave room for the stern and skeg.
@@ -144,11 +152,14 @@ export function moorings(waters,bank,others,types) {
         ax+=nx*shift; az+=nz*shift;
       }
       for (const d of bank.beach?[5.8,8,11]:[2.5,3.35,4.4,6.1,8.5]) {
+        const key=offset*100+d;
+        if (unsuitable.has(key)) continue;
         const px=ax+d*nx,pz=az+d*nz;
         if(!waters.world.terrain.ready(px,pz) || waters.at(px,pz)!==w) continue;
         if (waters.at(px-nx*(d+1),pz-nz*(d+1))===w) continue;
         if (waters.deck(px,pz,Infinity)) continue;
         if (fleet.some(o=>Math.hypot(o.x-px,o.z-pz)<(o.type.len+type.len)/2+1.4)) continue;
+        if (!roomToSail(waters,w,px,pz)) { unsuitable.add(key); continue; }
         for(const angle of [.64,1.08,1.55,2.1,2.52,.34]) {
           const b=craft(type,w,px,pz,Math.atan2(nz,-nx)+angle);
           if(!launchLane(waters,b,fleet,reach)) continue;
@@ -167,17 +178,18 @@ export function moorings(waters,bank,others,types) {
 // A still pond has no directed axis, so it never gets passing traffic.
 export function passingBoat(waters,bank,others,type,reverse) {
   const {x,z,nx,nz,w}=bank;
+  if (!supportsBoats(w,true)) return null;
   for (const d of [26,16,42,10,64]) {
     const px=x+nx*d,pz=z+nz*d;
     if(waters.at(px,pz)!==w) continue;
-    const f=waters.flow(w,px,pz);
+    const f=waters.flow(w,px,pz,true);
     if(!f.fx && !f.fz) continue;
     const sign=reverse?-1:1;
     const h=Math.atan2(-sign*f.fx,-sign*f.fz);
     for(const l of [139,103,72,48]) {
       const ax=(f.cx??px)-sign*f.fx*l, az=(f.cz??pz)-sign*f.fz*l;
       const b=craft(type,w,ax,az,h);
-      if(!fits(waters,b,ax,az,h,others)) continue;
+      if(!roomToSail(waters,w,ax,az,true) || !launchLane(waters,b,others,16)) continue;
       b.ai=sign; b.moored=false; b.speed=3.9; b.life=0; b.stuck=0; b.turn=0;
       return b;
     }

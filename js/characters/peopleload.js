@@ -197,7 +197,8 @@ async function run(base) {
 }
 
 /** Start loading (once). Resolves true when there are people to draw. */
-export function loadPeople(base = PEOPLE_BASE) {
+export function loadPeople(base = PEOPLE_BASE, retry = false) {
+  if (retry && (_stats.state === 'none' || _stats.state === 'failed')) _loading = null;
   return _loading ?? (_loading = run(base).catch((err) => {
     console.warn('[people] the bank did not load, keeping the plain figures:', err);
     _stats.state = 'failed';

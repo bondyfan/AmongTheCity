@@ -134,15 +134,18 @@ test('the co-op layer sends the look and trusts nothing it receives', () => {
 test('the player and every peer are cast by uid; a pedestrian by its shared seed', () => {
   assert.match(src('player.js'), /makeCitizen\(\{ \.\.\.this\.look, uid: this\.baseUid \}, \{ faceDetail: true \}\)/);
   assert.match(src('netcity.js'), /makeCitizen\(\{ \.\.\.lookForUid\(baseUid\(uid\)\), uid: baseUid\(uid\) \}\)/);
-  assert.match(src('pedestrians.js'), /makeCitizen\(\{ archetype: arch, prop: prop\.key, propTint: prop\.tint, seed: s\.seed \}\)/);
+  const attach = src('pedestrians.js').split('_attach(s, wt) {')[1].split('finally')[0];
+  assert.match(attach, /const look = \{ archetype: arch, prop: prop\.key, propTint: prop\.tint, seed: s\.seed \}/);
+  assert.match(attach, /s\.flow \? compactWalker\(look\) : null\) \?\? makeCitizen\(look\)/);
 });
 
-test('a new campaign opens the creator once; a new game forgets the look', () => {
+test('only a new campaign forgets its look, free play selects before boot', () => {
   const main = src('main.js'), menu = src('menu.js');
   assert.match(main, /if \(opening && !validLook\(loadMyLook\(\)\)\) \{\s*music\.pause\(\);\s*await showCreator\(\);\s*playLoadingMusic\(\);\s*\}/);
   assert.match(main, /wearLook\(myLook\(\)\);/);
   assert.match(menu, /store\.clear\(\);\s*saveMyLook\('', soloKey\(LOOK_KEY\)\);/);
-  assert.match(menu, /freeStore\.clear\(\);\s*saveMyLook\('', soloKey\(FREE_LOOK_KEY\)\);/);
+  assert.match(menu, /await chooseFreeCharacter\(\)/);
+  assert.doesNotMatch(menu, /freeStore\.clear\(|saveMyLook\('', soloKey\(FREE_LOOK_KEY\)\)/);
 });
 
 test('a fresh player starts male without restricting strangers or changing saved women',()=>{

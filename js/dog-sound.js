@@ -1,4 +1,8 @@
-import { audioGraph, spatialBufferCue } from './audio.js';
+import { audioGraph, spatialBufferCue, cachedSound, warmSounds } from './audio.js';
+
+const deep = ['dog_watch_deep_1','dog_watch_deep_2','dog_watch_deep_3'];
+const high = ['dog_watch_high_1','dog_watch_high_2','dog_watch_high_3'];
+const guardPitch = {large:.83, medium:1, low:.95, small:1.13};
 
 // A pulsed, slightly irregular throat excites vocal tract resonances.
 // Opening and closing the mouth sweeps the first one. A yelp switches to
@@ -72,31 +76,41 @@ export function dogSample(breed, kind, variant) {
 }
 
 export function dogSounds(graph = audioGraph, play = spatialBufferCue) {
+  if (graph===audioGraph) warmSounds([...deep,...high],true);
   const bank = new Map();
   let nextCall = 0;
   return (d, event) => {
     const ctx = graph()?.ctx;
-    if (!ctx || (d.dead && event!=='yelp')) return;
+    if (!ctx || (d.dead && event!=='yelp')) return false;
     const kind = event==='yard' ? 'bark' : event;
     if (kind==='bark') {
-      if (ctx.currentTime < nextCall || ctx.currentTime < d.nextCall) return;
+      if (ctx.currentTime < nextCall || ctx.currentTime < d.nextCall) return false;
       nextCall = ctx.currentTime+.19;
       d.nextCall = ctx.currentTime+.34;
     }
     const variant = d.lastCall == null ? Math.floor(Math.random()*3) :
       (d.lastCall+1+Math.floor(Math.random()*2))%3;
     d.lastCall = variant;
-    const key = d.breed.key+'/'+kind+'/'+variant;
-    let buf = bank.get(key);
+    // Use the short recordings for the player's own encounter. Retain the
+    // immediate synthesized fallback for a cache miss or unavailable asset.
+    const warning = event==='yard' && d.atFence;
+    const breed = d.breed.key;
+    const takes = breed==='large' || breed==='medium' ? deep : high;
+    const recording = warning && cachedSound(takes[variant]);
+    const key = breed+'/'+kind+'/'+variant;
+    let buf = recording || bank.get(key);
     if (!buf) {
       const samples = dogSample(d.breed.key,kind,variant);
       buf = ctx.createBuffer(1,samples.length,SR);
       buf.getChannelData(0).set(samples);
       bank.set(key,buf);
     }
-    const level = event==='yard' ? .31 : kind==='yelp' ? .59 : kind==='bite' ? .38 : .47;
-    const range = kind==='bite' ? 13 : 43 + 34*d.breed.size;
-    return play(buf,level*(.93+.07*Math.random()),.94+.12*Math.random(),
-      d.x,d.z,4.2,range,(d.gy ?? 0)+.5*d.breed.size);
+    // At a large property the player may be at the opposite end from
+    // the patrol. Keep the warning audible and anchored to the dog's head.
+    const level = warning ? .75 : event==='yard' ? .31 : kind==='yelp' ? .59 : kind==='bite' ? .38 : .47;
+    const range = warning ? 110 : kind==='bite' ? 13 : 43 + 34*d.breed.size;
+    const pitch = recording ? guardPitch[breed] : 1;
+    return play(buf,level*(.93+.07*Math.random()),pitch*(.94+.12*Math.random()),
+      d.x,d.z,warning ? 18 : 4.2,range,(d.gy ?? 0)+.5*d.breed.size);
   };
 }

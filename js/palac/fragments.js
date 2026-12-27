@@ -54,7 +54,7 @@ function draw(p,dt) {
 
 export class Fragments {
   pools=new Map();
-  scatter(piece,settled=false){
+  scatter(piece,settled=false,batch=false){
     const {group,boxes,children,kind}=piece;
     let p=this.pools.get(group);
     if(!p)this.pools.set(group,p=pool(group));
@@ -71,7 +71,8 @@ export class Fragments {
       const a=(rand()*2-1)*b.w,c=(rand()*2-1)*b.d;
       const size=(.45+rand())*(glass?.105:shelf?.28:.12);
       const thickness=glass?.008:size*.21;
-      const floor=Math.floor((b.y+.01)/H)*H+.043+thickness/2+rand()*.009;
+      const base=piece.id.startsWith('street.')||kind==='wall'?Math.max(0,b.y):b.y;
+      const floor=Math.floor((base+.01)/H)*H+.043+thickness/2+rand()*.009;
       const x=b.u+a*b.du-c*b.dv,z=-b.v-a*b.dv-c*b.du;
       const y=Math.max(floor,b.y+(b.top-b.y)*rand());
       const vx=rand()*2-1,vz=rand()*2-1,vy=rand()*1.7;
@@ -83,14 +84,14 @@ export class Fragments {
     }
     if(p.items.length>capacity)p.items.splice(0,p.items.length-capacity);
     p.dirty=true;
-    if(!settled)draw(p,0);
+    if(!settled&&!batch)draw(p,0);
   }
-  clear(piece){
+  clear(piece,batch=false){
     const p=this.pools.get(piece.group);
     if(!p)return;
     p.items=p.items.filter(f=>f.piece!==piece);
     p.dirty=true;
-    draw(p,0);
+    if(!batch)draw(p,0);
   }
   step(dt){
     for(const p of this.pools.values())if(p.dirty||p.moving)draw(p,dt);

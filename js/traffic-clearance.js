@@ -17,6 +17,10 @@ export function bodyGap(x, z, h, len, wid, ox, oz, oh, olen, owid) {
 }
 
 export function occupied(sys, p, x, z, h, len, wid, y, speed=0) {
+  if (!p.edge.mw && sys.responses?.size) for (const c of sys.responses.keys()) {
+    if (Math.abs(c.x-x)>30 || Math.abs(c.z-z)>30 || !sameLevel(y,c.y)) continue;
+    if (bodyGap(x,z,h,len,wid,c.x,c.z,c.heading,c.len ?? 4.7,c.wid ?? 1.9)<1.5) return true;
+  }
   // The nominal pose is on a straight segment. A car materialising
   // inside a tight curve would start at cruising speed with zero lock.
   const leg=p.route[p.ri];
@@ -69,7 +73,7 @@ function conflicts(p, ox, oz, oh, x, z, h, len, wid) {
   if (start > BUFFER+travel) return false;
   // At walking pace leave room to inch past a corner that is swinging
   // away. Fast approaches always have the full braking reserve.
-  const buffer = travel<0.08 && Math.abs(b.speed)<1.6 ? 0.09 : BUFFER;
+  const buffer = !p.refuge?.out && travel<0.08 && Math.abs(b.speed)<1.6 ? 0.09 : BUFFER;
   const steps = Math.max(1,Math.ceil(travel/0.14));
   // An external impact can leave less room. Allow a separating move.
   const floor = Math.min(buffer,start);
@@ -97,14 +101,39 @@ export function holdIfBlocked(sys, p, near) {
       break;
     }
   }
+  if (!stop && !p.edge.mw && sys.responses?.size) for (const c of sys.responses.keys()) {
+    if (Math.abs(c.x-p.sx)>22 || Math.abs(c.z-p.sz)>22 || !sameLevel(p.sy,c.y)) continue;
+    if (conflicts(p,c.x,c.z,c.heading,c.x,c.z,c.heading,c.len ?? 4.7,c.wid ?? 1.9)) {
+      stop=true;
+      break;
+    }
+  }
   // The walker we are passing can step into the bypass after we signalled.
   // Keep the body guard active even while the lane controller ignores them.
-  if (!stop && p.pass?.moving) {
+  if (!stop && (p.pass?.moving || p.refuge?.out)) {
     const a=sys._obst;
     for (let i=0;i<a.length;i+=4) {
       const t=sys._targets[i];
       if (!t || !sameLevel(p.sy,a[i+3])) continue;
       if (conflicts(p,a[i],a[i+1],t.h,a[i],a[i+1],t.h,t.len,t.wid)) { stop=true; break; }
+    }
+  }
+  if (!stop && p.refuge?.out) {
+    const b=p.body;
+    for (const group of [sys.people,sys.walkers,sys.actors,sys.blockers]) if (group)
+      for (const item of group) {
+        const c=item.hull ?? item;
+        if (Math.abs(c.x-b.x)>12 || Math.abs(c.z-b.z)>12 || !sameLevel(c.y,p.sy)) continue;
+        const size=c.body===true ? 1.8 : 1;
+        if (conflicts(p,c.x,c.z,c.heading ?? 0,c.x,c.z,c.heading ?? 0,c.len ?? size,c.wid ?? size)) {
+          stop=true;
+          break;
+        }
+      }
+    if (!stop && sys.world?.buildingHitAt) {
+      const x=Math.cos(b.heading),z=-Math.sin(b.heading);
+      for (const d of [-b.len/2,0,b.len/2]) for (const w of [-b.wid/2,b.wid/2])
+        if (sys.world.buildingHitAt(b.x+z*d+x*w,p.sy+1,b.z-x*d+z*w)) stop=true;
     }
   }
   if (stop) {

@@ -175,6 +175,7 @@ export class Helicopter {
     this.z = z;
     this.heading = heading;
     this.rotorSpeed = 0;               // cold — the pad-leap guard lives here
+    this.len=3.35; this.wid=1.8;       // grounded cabin and skids, excluding the high rotor
     this.airborne = false;
     // velocities are world-frame (the machine can fly sideways and backwards,
     // so a scalar "speed" like the cars carry would be a lie)
@@ -192,6 +193,9 @@ export class Helicopter {
   // i.e. a CityWorld, which keeps this module testable against a stub.
   update(dt, ctl, world) {
     dt = Math.min(dt, 1 / 20);         // a tab-return dt spike must not teleport us
+    const wreck=this.damage>=1;
+    if (wreck) ctl=null;
+    const previousY=this.y;
     const lift = clamp(ctl?.lift ?? 0, -1, 1);
     const pIn = clamp(ctl?.pitch ?? 0, -1, 1);
     const rIn = clamp(ctl?.roll ?? 0, -1, 1);
@@ -203,7 +207,7 @@ export class Helicopter {
     // much slower than spin-up because that is what a heavy disc does, and it
     // means a bounced landing doesn't cost a full 3 s restart.
     const want = this.damage>=1 ? 0 : (this.airborne || lift > 0.01) ? ROTOR_MAX : this.seats?.[0] ? ROTOR_IDLE : 0;
-    const rate = want > this.rotorSpeed ? SPIN_UP : SPIN_DOWN;
+    const rate = wreck ? (this.airborne ? 15 : 32) : want > this.rotorSpeed ? SPIN_UP : SPIN_DOWN;
     this.rotorSpeed += clamp(want - this.rotorSpeed, -rate * dt, rate * dt);
     const frac = this.rotorSpeed / ROTOR_MAX;
     const thrust = frac * frac;        // rotor thrust goes with ω², not ω
@@ -216,8 +220,8 @@ export class Helicopter {
     // machine has to roll before it goes anywhere, which is the entire
     // difference in feel between this and a car.
     const kb = Math.min(1, BANK_K * dt);
-    this.pitch += (-pIn * BANK_MAX * auth - this.pitch) * kb;
-    this.roll += (-rIn * BANK_MAX * auth - this.roll) * kb;
+    this.pitch += ((wreck ? (this.airborne ? -.19 : -.045) : -pIn * BANK_MAX * auth) - this.pitch) * kb;
+    this.roll += ((wreck ? (this.airborne ? .28 : .13) : -rIn * BANK_MAX * auth) - this.roll) * kb;
     // normalized tilt: +1 forward / +1 right, clamped to the unit disc so a
     // full-diagonal input can't buy √2 of thrust
     let tf = -this.pitch / BANK_MAX, tr = -this.roll / BANK_MAX;
@@ -231,7 +235,8 @@ export class Helicopter {
     // lazy collective quietly loses you height — exactly as it should.
     const tilt = Math.hypot(this.pitch, this.roll);
     const upCap = THRUST_MAX * thrust * Math.cos(tilt);
-    const aUp = clamp((lift * CLIMB - this.vy) * VY_GAIN + G, 0, upCap) - G;
+    const aUp = (wreck ? .86*G*thrust*Math.cos(tilt) :
+      clamp((lift * CLIMB - this.vy) * VY_GAIN + G, 0, upCap)) - G;
     this.vy += aUp * dt;
 
     // ---- horizontal ------------------------------------------------------
@@ -257,7 +262,7 @@ export class Helicopter {
     // Pedal plus a coordinated component from the bank: roll right and the
     // nose follows round, so a turn needs one hand, not two. Right = heading
     // DECREASES (the cars' steer sign). Skids resist a pedal turn on the deck.
-    const yawT = -(yIn * YAW_MAX + tr * COORD_YAW) * auth
+    const yawT = wreck ? (this.airborne ? .68*frac : 0) : -(yIn * YAW_MAX + tr * COORD_YAW) * auth
       * (this.airborne ? 1 : GND_YAW);
     this.yawRate += (yawT - this.yawRate) * Math.min(1, YAW_K * dt);
     this.heading += this.yawRate * dt;
@@ -278,7 +283,9 @@ export class Helicopter {
     // old ternary therefore made a freshly spawned helicopter at y≈220 fall
     // all the way to sea level, under the terrain, while its pad stayed put.
     const terrainY = world.heightAt(this.x, this.z);
-    const roofY = world.roofY ? world.roofY(this.x, this.z, this.y) : terrainY;
+    const fromY=Math.max(previousY,this.y);
+    const roofY = wreck && world.supportY ? world.supportY(this.x,this.z,fromY)
+      : world.roofY ? world.roofY(this.x, this.z, fromY) : terrainY;
     let gy = Math.max(terrainY, roofY);
     // Airfields exist before their elevation tile. Re-seat the slab when
     // terrain streams in, allowing for a taxiway crossing the pad edge.
@@ -296,6 +303,14 @@ export class Helicopter {
       }
       if (Math.hypot(this.x-p.x, this.z-p.z) < PAD_R)
         gy = Math.max(gy, p.y + PAD_Y);
+    }
+    // Sample the sink rate before the skids clip to the support surface.
+    // The pilot sends this once, before either occupied seat is released.
+    if (wreck && this.airborne && this.y<=gy+TOUCH_H && this.vy<=0) {
+      this.wreckImpact=Math.hypot(this.vy,.84*this.vx,.84*this.vz);
+      this.vx*=.16; this.vz*=.16;
+      this.yawRate=0;
+      this.y=gy; this.vy=0; this.airborne=false;
     }
     if (this.y < gy) { this.y = gy; if (this.vy < 0) this.vy = 0; }
     const agl = this.y - gy;
@@ -318,7 +333,8 @@ export class Helicopter {
     // of footprints (and, at river level, out of open water — you can't set
     // down on the Labe either, which is the right answer anyway).
     // Pardubice uses absolute elevations. Its tower cranes reach above the roofs.
-    if (this.y < COLLIDE_Y || world.pernerka?.near(this.x, this.z)) {
+    if (this.y < COLLIDE_Y || world.pernerka?.near(this.x, this.z) ||
+        (wreck && (this.airborne || sp>.05 || this.y>gy+.1))) {
       _pt.x = this.x; _pt.z = this.z;
       // aboveY: a rooftop we have already cleared is a landing pad, not a wall.
       // The tolerance has to be POSITIVE, or the moment the skids touch down
@@ -326,7 +342,10 @@ export class Helicopter {
       // its own landing pad out from under the machine — which is exactly what
       // "it throws me off the roofs" was.
       _col.aboveY = this.y + 0.3;
-      if (world.collide(_pt, BODY_R, _col)) {
+      _col.ignoreVehicle=this;
+      const pushed=world.collide(_pt, BODY_R, _col);
+      _col.ignoreVehicle=null;
+      if (pushed) {
         const px = _pt.x - this.x, pz = _pt.z - this.z;
         this.x = _pt.x; this.z = _pt.z;
         const pl = Math.hypot(px, pz);
@@ -360,4 +379,14 @@ export class Helicopter {
 // itself (see player.boardVehicle / the registry note in main.js).
 export function seatAnchor(heli, i = 0) {
   return { x: (i % 2 ? 1 : -1) * 1.62 * 0.26, y: 0.72, z: -0.38 };
+}
+
+// Remote bodies live under the scene. Rotate their whole hip offset by the
+// same cabin transform as a local body parented to _body, even in a bank.
+export function cabinPose(h, seat, drop) {
+  const a = seatAnchor(h, seat);
+  const top = h._body.localToWorld(new THREE.Vector3(a.x, a.y, a.z));
+  const feet = h._body.localToWorld(new THREE.Vector3(a.x, a.y - drop, a.z));
+  return { x:top.x, y:top.y, z:top.z, heading:h.heading, seat, feet, feetY:feet.y,
+    attitude:h._body.getWorldQuaternion(new THREE.Quaternion()) };
 }

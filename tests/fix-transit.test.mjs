@@ -19,7 +19,9 @@ register(new URL('./three-alias.mjs', import.meta.url));
 const THREE = await import('three');
 const { LightPools, beamSlope } = await import('../js/lightpools.js');
 const { Ambulance } = await import('../js/ambulance.js');
-const { Police } = await import('../js/police.js');
+const { lanePlan } = await import('../js/patrol-drive.js');
+const { planVan } = await import('../js/rescue-drive.js');
+const { laneAt } = await import('../js/ailane.js');
 const VEH = await import('../js/vehicles.js');
 const { Traffic } = await import('../js/traffic.js');
 const { Buses } = await import('../js/buses.js');
@@ -155,24 +157,30 @@ test('the ambulance band stays on the flank between the wheel arches', () => {
 function edge(offSign) {
   return { pts: [[0, 0], [30, 0], [60, 0]], cum: [0, 30, 60], len: 60, road: { w: 5.5, br: 0 }, off0: 0, offSign };
 }
-function placed(Cls, wid, offSign, kerbSide) {
-  const self = { traffic: { kerbOf: () => kerbSide, kerbIntrudes: KERB_INTRUDES }, _roadY: () => 0, _write() {} };
-  const u = { edge: edge(offSign), s: 30, seg: 0, heading: Math.atan2(-1, 0), laneOff: 0, car: { wid } };
-  Cls.prototype._place.call(self, u, 10);              // dt 10: the easing lands at once
-  return u;
+function placed(plan, wid, offSign, kerbSide) {
+  const service = { traffic: { kerbOf: () => kerbSide, kerbIntrudes: KERB_INTRUDES }, _pickNext: () => null };
+  const car = { wid, len: 4.7, x: 30, z: 0, y: 0, heading: -Math.PI / 2, speed: 5 };
+  const u = { ...car, car, edge: edge(offSign), s: 30, seg: 0, laneOff: 0, path: [], onCall: true, remaining: 30 };
+  // Both responders now steer towards a planned lane instead of snapping to it.
+  if (plan === planVan) {
+    const guide = planVan(service, u);
+    return laneAt(guide.route, guide.index, u.seg, u.s, guide.off, {});
+  }
+  lanePlan(service, u, 60, 0, 5, 10);
+  return laneAt(u.path, u.index, u.seg, u.s, u.laneOff, {});
 }
 
-for (const [name, Cls, wid] of [['an ambulance', Ambulance, 1.9], ['a patrol car', Police, 1.81]]) {
+for (const [name, plan, wid] of [['an ambulance', planVan, 1.9], ['a patrol car', lanePlan, 1.81]]) {
   test(`${name} keeps off the cars parked along its kerb`, () => {
     const parkedFrom = 5.5 / 2 - KERB_INTRUDES;        // where the parked hulls begin
-    const u = placed(Cls, wid, 1, -1);                 // they stand at THIS direction's kerb
+    const u = placed(plan, wid, 1, -1);                // they stand at THIS direction's kerb
     assert.ok(u.z + wid / 2 <= parkedFrom - 0.3,
       `its flank runs at ${(u.z + wid / 2).toFixed(2)} m and the parked cars start at ${parkedFrom.toFixed(2)}`);
     assert.ok(u.z >= 0, 'without crossing the centreline');
     // the other direction, and a street nobody parks along, drive as before
     const usual = Math.min(TRAFFIC.laneOffsetK * 5.5, TRAFFIC.laneOffsetMax);
-    assert.ok(Math.abs(placed(Cls, wid, -1, -1).z - usual) < 1e-9);
-    assert.ok(Math.abs(placed(Cls, wid, 1, 0).z - usual) < 1e-9);
+    assert.ok(Math.abs(placed(plan, wid, -1, -1).z - usual) < 1e-9);
+    assert.ok(Math.abs(placed(plan, wid, 1, 0).z - usual) < 1e-9);
   });
 }
 

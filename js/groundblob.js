@@ -6,6 +6,7 @@ import { localLight } from './roomlight.js';
 
 const MAX = 256, live = [];
 const soles = new WeakMap();
+const privateDecks = new WeakMap();
 let blob = null;
 
 // Identify two support points per shoe on the bind surface once per shared
@@ -83,7 +84,7 @@ function tangent(rec, world, p) {
 
 function sync(mesh, scene, camera) {
   const u = mesh.material.uniforms, tex = u.contacts.value, a = tex.image.data;
-  const world = globalThis.__atc?.world, eye = camera.position;
+  const world = privateDecks.has(scene) ? null : globalThis.__atc?.world, eye = camera.position;
   let n = 0;
   for (const rec of live) {
     const {group, mesh:body} = rec, p = group.position, r = group.rotation;
@@ -176,8 +177,22 @@ export function removeBlob(rec) {
   if(i>=0){live[i]=live[live.length-1];live.pop();}
 }
 export function blobsIn(scene) {
+  if(privateDecks.has(scene))return;
   if(!blob)blob=build();
   if(blob.parent!==scene)scene.add(blob);
+}
+// A hidden match can render while the city is still drawing. Keep the two
+// batches independent and never sample terrain at arena-local coordinates.
+export function flatDeckContacts(scene) {
+  const deck=build();
+  privateDecks.set(scene,deck);
+  scene.add(deck);
+  return ()=>{
+    privateDecks.delete(scene);
+    deck.removeFromParent();
+    deck.material.uniforms.contacts.value.dispose();
+    deck.geometry.dispose();deck.material.dispose();deck.dispose();
+  };
 }
 export function disposeBlobs(){
   if(!blob)return;

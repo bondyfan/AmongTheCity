@@ -32,7 +32,7 @@ import { changedHouses, restoreHouses } from './building-changes.js';
 // campaign, the free roam after it and co-op all follow the same rule.
 
 import * as wallet from './wallet.js';
-import { relaxed, setPlayRules } from './playrules.js';
+import { FREE_BAG_KEY, relaxed, setPlayRules } from './playrules.js';
 import { tickets } from './tickets.js';
 import * as vitals from './vitals.js';
 import * as fuel from './fuel.js';
@@ -137,16 +137,23 @@ export function choose(choice) {
     : welcomeOwner ? (regionId() === 'cz' ? welcomeStore() : browserStore(welcomeOwner + '-' + regionId()))
     : soloStore(regionKey(freeroam ? FREE_SAVE_KEY : SAVE_KEY));
   const res = store.load();
-  if (res.reason !== 'empty') freeIntro = null;
-  state = res.state;
+  // Starting over is a new in-memory career. Keep the old checkpoint
+  // (and its revision guard) until the first successful autosave.
+  const restart = freeroam && choice.restartFree && !choice.race && !arrival() && res.ok &&
+    (welcomeOwner ? choice.welcomeOwner === welcomeOwner : choice.freeOwner === soloKey(FREE_SAVE_KEY));
+  if (res.reason !== 'empty' && !restart) freeIntro = null;
+  state = restart ? blank() : res.state;
+  if (restart) {
+    try { localStorage.removeItem(welcomeBag() ?? regionKey(soloKey(FREE_BAG_KEY))); } catch {}
+  }
   // Both a menu continuation and a visitor returning from the grid can
   // resume here. The meet is part of the city, never a welcome mission.
   meetSlot = freeroam && regionId() === 'cz' && !choice.welcome && !choice.race &&
     !choice.campaign && !arrival() && freeIntro !== 'replay' &&
     pickStart(startPick, state.pos).place.id === 'pardubice'
-    ? { key:soloKey(FREE_SAVE_KEY), savedAt:res.ok ? state.savedAt : null } : null;
+    ? { key:soloKey(FREE_SAVE_KEY), savedAt:res.ok ? res.state.savedAt : null, opening:freeIntro === 'start' } : null;
   if (welcomeOwner && regionId() === 'cz') {
-    if (!state.welcome) state = { ...blank(), welcome: welcomeState() };
+    if (!state.welcome) state = { ...blank(), welcome: welcomeState({revision:res.state.welcome?.revision}) };
     else if (state.welcome.phase === 'film') state.welcome.phase = 'explore';
   } else delete state.welcome;
   const carried = arrival()?.carry?.live;
@@ -169,6 +176,7 @@ export function choose(choice) {
     // A linked race must not initialize the ordinary free character from a legacy campaign.
     const owner = freeIntro === 'replay' ? 'atc-film' : choice?.race && hasWelcomeRace() ? welcomeKey() : welcomeOwner;
     selectLookSlot(freeroam, state.look, owner ? key => owner + ':' + key : soloKey);
+    if (freeroam && !choice.race && validLook(choice.freeLook)) state.look = saveMyLook(choice.freeLook);
   }
   if (freeroam) state.onb.done = true;
   let story = freeroam ? null : storyStart(solo, startPick, state.prologue, res.reason === 'empty');
@@ -664,7 +672,9 @@ export function saveWelcome() {
 // A new free game's first checkpoint is the handover, including a skip.
 // Never replace a save that appeared while the film was running.
 export function saveFreeOpening() {
-  return freeIntro === 'start' && meetSlot?.savedAt === null && saveFreeVisit();
+  if (!meetSlot?.opening || !saveFreeVisit()) return false;
+  meetSlot.opening = false;
+  return true;
 }
 export function saveFreeVisit() {
   return !!meetSlot && write('mission', false, null, true);

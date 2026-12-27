@@ -1,9 +1,9 @@
-import { Group, Mesh, Sphere } from 'three';
+import { Group, Mesh, Sphere, Vector3 } from 'three';
 import { avatar } from '../characters/avatars.js';
 import { seatedBody, whoIs } from '../characters/seated.js';
 import { casualties, stockBodies } from '../characters/fallen-driver.js';
 import { collapsePose, silhouette, plainSilhouette } from './collapse.js';
-import { seatX } from '../seating.js';
+import { seatX, SIT_DROP } from '../seating.js';
 import { makeCabinShell, seatAnchor } from '../vehicles.js';
 import { glassFor, glazing } from './glazing.js';
 import { DriverRig } from './rig.js';
@@ -92,6 +92,22 @@ export class StreetCrew {
   nearby = [];
 
   prepare(scene, camera, frustum, player, settings, frame) {
+    // A peer owns the car we joined. Its driver is a world-space citizen
+    // outside the local fleet. Fit the arms in cabin coordinates without
+    // reparenting the peer or disturbing the network and hit-test transforms.
+    const ride=player?.inCar;
+    const data=ride?.proxy && player.seat>0 && ride.mesh?.userData;
+    const peer=data?.carState?.driver?.cit;
+    const cabin=data?.cabin?.userData;
+    if (peer?.human && peer.group.visible && cabin?.steering) {
+      if (this.peerRig?.cit!==peer || this.peerRig.spec!==cabin.spec) {
+        const seat=seatAnchor(ride);
+        const origin=new Vector3(seatX(seat.x),seat.y-SIT_DROP,seat.z);
+        this.peerRig=new DriverRig(peer,seat,cabin.spec,origin);
+      }
+      turnWheel(cabin,ride.steer);
+      this.peerRig.update(cabin.steering,frame);
+    } else this.peerRig=null;
     const cars = fleets.get(scene) ?? empty;
     const low = settings.preset==='low';
     const limit = low ? 2 : settings.preset==='ultra' ? 5 : 4;
@@ -141,7 +157,8 @@ export class StreetCrew {
       const data = (attached ?? cabin).userData;
       if (!f) {
         if (!attached) turnWheel(data,car.steer);
-        rig.update(data.steering,frame);
+        const action = player?.driverAction;
+        rig.update(data.steering,frame,action?.car===car && driver===player._cit ? action : null);
       }
       root.matrix.copy(car.mesh.userData.body.matrixWorld);
       root.updateMatrixWorld(true);
@@ -182,6 +199,7 @@ export class StreetCrew {
   }
 
   dispose() {
+    this.peerRig = null;
     for (const hull of this.active.keys()) this.drop(hull);
   }
 }

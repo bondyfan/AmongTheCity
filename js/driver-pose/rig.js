@@ -87,7 +87,10 @@ function solveArm(arm, fig, wheel, origin, scale, lift, rig) {
   bone(fig,arm.hand,end);
   const upper = start.distanceTo(mid), fore = mid.distanceTo(end);
   const open = gripFrame(wheel,side,position,rotation);
-  const reach = shoulderReach(wheel,position);
+  const action = rig.action;
+  const weight = action?.side === side ? action.weight : 0;
+  const reach = shoulderReach(wheel,position)*(1-weight);
+  if (weight) action.transfer(position,rotation);
   const tube = wheel.geometry.userData.grip.tube;
   // Contact is at the curled fingers. The wrist lies behind and slightly
   // outside the leather, with the thumb towards the instruments.
@@ -153,8 +156,9 @@ function legFor(rig, first, slots) {
 // skin matrices. All coordinates stay local to the sprung chassis. The
 // underlying animation and the next non-driving pose remain independent.
 export class DriverRig {
-  constructor(cit, seat, spec) {
+  constructor(cit, seat, spec, origin=cit.group.position) {
     this.cit = cit;
+    this.origin = origin;
     this.spec = spec;
     this.seat = seat;
     const { rig } = cit.avatar;
@@ -168,20 +172,21 @@ export class DriverRig {
     const hip = rig.dims.hipY * this.scale;
     const rise = (cit.avatar.height-rig.dims.hipY)*this.scale;
     const clearance = spec.linerY - seat.y - rise - .026;
-    this.lift = (seat.y + MathUtils.clamp(clearance, -.056, .076) - cit.group.position.y - hip)/this.scale;
-    this.heel = (spec.floorY + .103 - cit.group.position.y)/this.scale;
-    this.pedals = (spec.cowlZ + .235 - cit.group.position.z)/this.scale;
+    this.lift = (seat.y + MathUtils.clamp(clearance, -.056, .076) - origin.y - hip)/this.scale;
+    this.heel = (spec.floorY + .103 - origin.y)/this.scale;
+    this.pedals = (spec.cowlZ + .235 - origin.z)/this.scale;
   }
 
-  update(wheel, frame) {
+  update(wheel, frame, action = null) {
     this.wheel = wheel;
+    this.action = action;
     this.curl = MathUtils.clamp(.65-(wheel.geometry.userData.grip.tube-.017)*6,.60,.68);
     if (this.relax) this.curl *= 1-.85*this.relax;
     this.cit.pose(frame,this);
   }
 
   fit(fig) {
-    for (const arm of this.arms) solveArm(arm,fig,this.wheel,this.cit.group.position,this.scale,this.lift,this);
+    for (const arm of this.arms) solveArm(arm,fig,this.wheel,this.origin,this.scale,this.lift,this);
     // Keep soles above the floor when headroom forces a lower driving pose.
     for (const leg of this.legs) {
       bone(fig,leg.thigh,leg.hip);

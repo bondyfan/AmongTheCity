@@ -1,6 +1,16 @@
 // Plan on the live traffic graph, including one-way streets. Walk incoming
 // edges backwards from the pavement so the dispatched vehicle can actually
 // reach the patient. The outgoing trip follows a separate forward search.
+function usable(e) {
+  return e?.len>0 && !e.closed && !e.blocked && !e.road?.closed && !e.road?.blocked;
+}
+
+// A twin at a single graph vertex provides no turning radius. Keep the
+// direction constraint when a transport starts a new search at a tile edge.
+export function canFollow(e,next) {
+  return usable(next) && (!e || (next!==e.twin && !(e.ldx*next.fdx+e.ldz*next.fdz<-.55)));
+}
+
 function project(e, x, z) {
   let d = Infinity, s = 0;
   for (let i = 1; i < e.pts.length; i++) {
@@ -21,10 +31,10 @@ function straightLine(e,s,p) {
   return Math.hypot(ax+(bx-ax)*k-p.x,az+(bz-az)*k-p.z);
 }
 
-export function approach(traffic, p, attempt = 0, avoid = null) {
+export function approach(traffic, p, attempt = 0, avoid = null, distance = 175) {
   const close = [], seen = new Set();
   const offer = e => {
-    if (!e?.len || seen.has(e)) return;
+    if (!usable(e) || seen.has(e)) return;
     seen.add(e);
     const q = project(e,p.x,p.z);
     if (q.d <= 105) close.push(q);
@@ -40,9 +50,9 @@ export function approach(traffic, p, attempt = 0, avoid = null) {
       if (visited.has(e) || avoid?.has(e)) continue;
       visited.add(e);
       if (r.length > 45) {
-        const s = Math.min(r.end,Math.max(1, r.length-175));
+        const s = Math.min(r.end,Math.max(1, r.length-distance));
         const radius = r.length-s;
-        const cost = q.d*5 + (175-radius) + Math.max(0,125-straightLine(e,s,p))*1.6 + (e.speed < 8 ? 12 : 0)
+        const cost = q.d*5 + (distance-radius) + Math.max(0,distance-50-straightLine(e,s,p))*1.6 + (e.speed < 8 ? 12 : 0)
           + (attempt%2 && q.e.offSign === 1 ? 18 : 0);
         if (cost < score) {
           score = cost;
@@ -51,9 +61,9 @@ export function approach(traffic, p, attempt = 0, avoid = null) {
           best = { e, s, path, length:radius, walk:q.d };
         }
       }
-      if (r.length >= 175) continue;
+      if (r.length >= distance) continue;
       for (const a of e.a?.inn ?? []) {
-        if (a === e.twin || !a.len || visited.has(a)) continue;
+        if (a === e.twin || !usable(a) || !canFollow(a,e) || visited.has(a)) continue;
         frontier.push({ e:a, back:r, length:r.length+a.len, end:a.len });
       }
     }
@@ -64,7 +74,7 @@ export function approach(traffic, p, attempt = 0, avoid = null) {
 
 // Incremental A*. Keep work bounded per simulation step even on a long
 // cross-country trip. Replan at the streaming frontier if followed by a player.
-export function* hospitalRoute(start, x, z) {
+export function* hospitalRoute(start, x, z, incoming=null) {
   const costs = new Map(), prev = new Map(), open = [];
   let nearest = start, dist = Infinity;
   function add(node, g, via) {
@@ -87,7 +97,7 @@ export function* hospitalRoute(start, x, z) {
     const {node,g} = open.pop();
     if (g !== costs.get(node)) continue;
     for (const e of node.out ?? []) {
-      if (e.len > 0) add(e.b,g + e.len*(e.speed < 7 ? 1.6 : 1),e);
+      if (canFollow(prev.get(node) ?? incoming,e)) add(e.b,g + e.len*(e.speed < 7 ? 1.6 : 1),e);
     }
   }
   const path = [];

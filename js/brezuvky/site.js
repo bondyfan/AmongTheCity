@@ -83,6 +83,7 @@ export function drive({x,z}) {
 export function resolve(p,r,lo,hi,boxes) {
   let hit=false;
   for (const b of boxes) {
+    if(b.broken)continue;
     if (lo>=b.y1 || hi<=b.y0 || p.x<=b.x0-r || p.x>=b.x1+r || p.z<=b.z0-r || p.z>=b.z1+r) continue;
     const dx=p.x-Math.max(b.x0,Math.min(p.x,b.x1)), dz=p.z-Math.max(b.z0,Math.min(p.z,b.z1));
     const d=Math.hypot(dx,dz);

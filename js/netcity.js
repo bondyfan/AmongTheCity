@@ -1,4 +1,6 @@
 import { outfitFor, setOutfit } from './characters/clothes.js';
+import { poseSeatLook } from './seat-look.js';
+import { passengerPose, showPassengerWeapon } from './driver-pose/passenger.js';
 // ---- CityNetWS + NetGame: the dedicated-server transport and what it shows ----
 // Two layers in one module, both ported from AmongTheWoods rather than invented:
 //
@@ -33,6 +35,7 @@ import { sanitizeLook, decodeLook, withCut, setLookFor } from './characters/appe
 import { poseShooter, weaponPose } from './room-combat.js';
 import { poseProp, readStorePose, seatDrop, storePose } from './stores/peers.js';
 import { carMix } from './netcaraudio.js';
+import { crewPacket } from './heli-crew.js';
 import { setEpoch } from './worldclock.js';
 import { groundKick } from './fightpose.js';
 import { MOVES, movePose } from './fightmoves.js';
@@ -617,7 +620,8 @@ class NetGame {
     if (!weapons || weapons === this._weapons) return;
     this._unwatch?.();
     this._weapons = weapons;
-    this._unwatch = weapons.onDetonate?.((h) => queueEvent('boom', {
+    this._unwatch = weapons.onDetonate?.((h,vehicleFx) => queueEvent('boom', {
+      ...(vehicleFx ? {vehicleFx:1} : {}),
       x: +h.x.toFixed(1), y: +h.y.toFixed(1), z: +h.z.toFixed(1),
       ...(Number.isFinite(h.r) ? { r: +h.r.toFixed(1) } : {}),
       ...(h.id ? { id: h.id } : {}),
@@ -648,7 +652,8 @@ class NetGame {
       // de-dupes on exactly this field.
       ctx.weapons.detonate(ev.x, ev.y, ev.z, null,
         { cars: ctx.blastCars?.() ?? ctx.cars, peds: ctx.peds },
-        { remote: true, ...(ev.id ? { id: ev.id } : {}), ...(ev.born!=null ? {born:ev.born} : {}) });
+        { remote: true, ...(ev.vehicleFx===1 ? {vehicleFx:true} : {}),
+          ...(ev.id ? { id: ev.id } : {}), ...(ev.born!=null ? {born:ev.born} : {}) });
     }
   }
 
@@ -709,6 +714,8 @@ class NetGame {
       // no-op, which is what it said it wanted to become.)
       ...(flying ? { y: +num(v.y, p.y ?? 0).toFixed(2) } : {}),
       ...(flying && v.spawnLife && seat===0 ? {cid:v.cid} : {}),
+      ...(k === 'heli' ? crewPacket(v, seat) : {}),
+      ...(ctx.seatLook && k !== 'jet' ? { look: ctx.seatLook } : {}),
       h: +num(v.heading, p.heading).toFixed(3),
       // The helicopter has no scalar speed at all, so this used to ship a flat
       // zero for every flight — which switches OFF the receiver's dead
@@ -720,6 +727,7 @@ class NetGame {
       st: seat,
       ...(k === 'car' && seat === 0 && ctx.game?.car === v ? {
         mix: carMix(v, ctx.radio),
+        ...(v.wreckKey && (!v.cid || v.owned) ? {ride:v.wreckKey} : {}),
         ...(v.cid && !v.owned ? {cid:v.cid,y:+num(v.y,0).toFixed(2)} : {}),
         ...(Number.isInteger(v.parkIdx) ? { pk: v.parkIdx } : v.pickup ? { pickup: v.pickup } : {}),
       } : {}),
@@ -788,10 +796,13 @@ class NetGame {
       vx: +vx.toFixed(2), vz: +vz.toFixed(2),
       wt: +(p.walkT % TAU).toFixed(2),
       veh: this._vehDesc(ctx),
+      ...(p.boarding?.request ? { hseat:p.boarding.request } : {}),
+      ...(p.boarding?.pilotKey != null ? { hp:p.boarding.pilotKey } : {}),
       ...(p.boarding?.veh?.spawnLife ? {boarding:p.boarding.veh.cid} : {}),
       pvp: ctx.footCombat?.pvp?.sample(p),
       ...(ctx.sync ? {sync:1,gun:weaponPose(ctx.footCombat),door:ctx.door} : {}),
       ...ctx.bikeRoom?.packet(p.bike),
+      ...(ctx.sync && p.driverAction?.passenger ? {grip:passengerPose(p)} : {}),
       ...ctx.waterPlay?.packet(),
       ...(_myName ? { nm: _myName } : {}),
       wear: outfitFor(p.baseUid) || undefined,
@@ -876,7 +887,7 @@ class NetGame {
 
       // ---- where the body actually goes this frame ----
       let px = r.ix, py = r.iy, pz = r.iz, ph = r.ih;
-      let seated = false, tagY = py + TAG_HEAD_H;
+      let seated = false, tagY = py + TAG_HEAD_H, seatPose = null;
       if (cabin) {
         px = cabin.x; py = cabin.y; pz = cabin.z; ph = cabin.heading;
         seated = cabin.seated;
@@ -884,10 +895,21 @@ class NetGame {
       } else if (s.veh) {
         seated = true;
         const a = this.onRemoteVehicle?.(uid, s.veh, r);
+        // A passenger snapshot can arrive before its pilot, or outlive the
+        // flight by a packet. Never draw that orphan floating in the air.
+        if (s.veh.k === 'heli' && s.veh.st > 0 && !a) {
+          if (r.cit) r.cit.group.visible = false;
+          r.near = false;
+          continue;
+        }
         // Every component checked: one NaN in a seat anchor poisons the whole
         // matrix and the avatar stops being rendered at all, silently.
         if (a && Number.isFinite(a.x) && Number.isFinite(a.y) && Number.isFinite(a.z)) {
           px = a.x; py = a.y - SIT_DROP; pz = a.z;
+          if (a.attitude) {
+            seatPose = a;
+            px = a.feet.x; py = a.feet.y; pz = a.feet.z;
+          }
           if (Number.isFinite(a.heading)) ph = a.heading;
           // clear the roofline AND the head, whichever is higher
           tagY = Math.max(a.y + 1.0, py + TAG_HEAD_H);
@@ -926,13 +948,15 @@ class NetGame {
         this._scene.add(r.cit.group);
       }
       r.cit.group.position.set(px, py, pz);
-      if (cabin?.attitude) {
+      if (seatPose) r.cit.group.quaternion.copy(seatPose.attitude);
+      else if (cabin?.attitude) {
         r.cit.group.quaternion.copy(cabin.attitude);
         r.cit.group.rotateY(cabin.yaw);
       } else r.cit.group.rotation.set(0, ph, 0);
       r.cit.group.visible = true;
 
       r.hands?.restore();
+      if (!seated || down || shop?.seat || cabin) poseSeatLook(r, null);
       if (down) {
         r.hands?.hide();
         const h=num(s.h,0), hip=.92*PLAYER_SCALE;
@@ -952,8 +976,14 @@ class NetGame {
         // layer never called it, so every passenger rode bolt upright with his
         // head through the roof. walk() only drives rotation.x, so the fold has
         // to be undone by standPose() on the way out or the splay survives.
-        if (shop?.seat || !r.seated) r.cit.sitPose(shop?.amount ?? 1);
+        if (shop?.seat || !r.seated || r.heliSeat !== seatPose?.seat)
+          r.cit.sitPose(shop?.amount ?? 1, seatPose?.seat === 1 ? .52 : 1);
+        r.heliSeat = seatPose?.seat;
         r.seated = true;
+        if (!shop?.seat && !cabin) {
+          poseSeatLook(r, s.veh, dt, now - r.lastSeen);
+          if (s.veh?.st>0 && (s.veh.k==='car' || s.veh.k==='heli')) showPassengerWeapon(r,now-r.lastSeen);
+        }
         r.speed = 0;
       } else {
         if (r.seated) { r.seated = false; r.cit.standPose(); }
@@ -979,6 +1009,7 @@ class NetGame {
       }
       if (shop && shop.kind !== 'seat') poseProp(this._scene,r,shop);
     }
+    ctx.bikeRoom?.passengers?.(this.remotes,r=>showPassengerWeapon(r,now-r.lastSeen));
   }
 
   // A peer's punch (a 'fist' event) or their guard (`fs` in the state), on a

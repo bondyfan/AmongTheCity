@@ -28,7 +28,7 @@ function corner(type, x, kind) {
   return (type === 'head' ? 0 : 2) + Number(x >= 0);
 }
 
-export function traceCar(car, o, d, limit, eye) {
+export function traceCar(car, o, d, limit, eye, inside = false) {
   const root = car.mesh, {lod,carState} = root.userData;
   const dx = root.position.x-o.x, dz = root.position.z-o.z;
   const r = car._tr ? 18 : (car.len ?? 5)*.55+1.6;
@@ -45,7 +45,7 @@ export function traceCar(car, o, d, limit, eye) {
     hits.length = 0;
     // Direct raycast also sees the source meshes on the instancing layer.
     const side=m.material.side;
-    if (car.panes && wheel<0) m.material.side=THREE.DoubleSide;
+    if ((inside || car.panes) && wheel<0) m.material.side=THREE.DoubleSide;
     try { m.raycast(ray,hits); } finally { m.material.side=side; }
     hits.sort((a,b)=>a.distance-b.distance);
     // The paint shell and the black surround immediately under a window
@@ -101,7 +101,7 @@ export function traceCar(car, o, d, limit, eye) {
     if (carState?.leaf) test(carState.leaf);
   }
   if (car._tr) for (const m of car._tr.grp.children) test(m);
-  if (entry < (best?.distance ?? limit)) {
+  if (!inside && entry < (best?.distance ?? limit)) {
     const driver = traceDriver(car,o,d,entry,best?.distance ?? limit,eye);
     if (driver) return driver;
   }

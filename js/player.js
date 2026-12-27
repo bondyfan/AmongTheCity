@@ -93,7 +93,8 @@ const runBlend = (v) => {
 import { makeCitizen } from './citizen.js';
 import { localUid, baseUid, lookForUid } from './identity.js';
 import { seatAnchor as carSeatAnchor } from './vehicles.js';
-import { seatAnchor as heliSeatAnchor } from './helicopter.js';
+import { seatAnchor as heliSeatAnchor, cabinPose } from './helicopter.js';
+import { boardingStatus, skidsDown } from './heli-crew.js';
 import { seatAnchor as jetSeatAnchor } from './aircraft.js';
 import { SIT_DROP, seatX } from './seating.js';
 import { launchBody, stepBody, feetFor } from './ejection.js';
@@ -149,6 +150,24 @@ function inAHull(world, x, z, y) {
 const EXIT_ALONG = [0.9, -0.9, 1.8, -1.8];   // m along our own flank, tried in this order
 const _alt = { x: 0, z: 0 };
 
+// At a roof edge the door can hang over the street. Look along the skids,
+// then on the other side, before falling back to the supported centre.
+function heliExit(world, h, ox, y) {
+  const c = Math.cos(h.heading), s = Math.sin(h.heading);
+  for (const x of [ox, Math.sign(ox)*1.3, -ox, -Math.sign(ox)*1.3, 0]) {
+    for (const z of x ? [-.38, .52, -1.3] : [-2.25, 0]) {
+      const p = { x:h.x + x*c + z*s, z:h.z - x*s + z*c };
+      const band = { yLo:y, aboveY:y + .3 };
+      for (let i=0; i<3 && world.collide(p, WALK.radius, band); i++);
+      const floor = world.supportY(p.x, p.z, y + INTERIOR.stepUp);
+      if (Math.abs(floor-y) > .8 || inAHull(world, p.x, p.z, y)) continue;
+      if (x && Math.abs((p.x-h.x)*c - (p.z-h.z)*s) < 1.17) continue;
+      return { ...p, y:floor };
+    }
+  }
+  return { x:h.x, y:world.supportY(h.x,h.z,y+INTERIOR.stepUp), z:h.z };
+}
+
 // ---- the gun walk --------------------------------------------------------
 // WALK.jog is 5.6 m/s and WALK.sprint is 14.0, and neither is a speed you move
 // at with the sights up. 3.1 is a fast march — roughly twice a real walking
@@ -186,6 +205,10 @@ function bodySeat(veh, i = 0) {
 // REMOTE riders on the seats it claims in veh.seats. Rotation convention:
 // local +x maps to (cos h, −sin h), local −z to dir(h) — see ARCHITECTURE.md.
 export function worldSeatAnchor(veh, i = 0) {
+  if (isHeli(veh) && veh._body) {
+    const { x, y, z } = cabinPose(veh, i, SIT_DROP);
+    return { x, y, z };
+  }
   const a = localSeatAnchor(veh, i);
   const h = veh.heading ?? 0, c = Math.cos(h), s = Math.sin(h);
   return {
@@ -478,7 +501,8 @@ export class Player {
   // game.heli here; onCancel() — vehicle vanished / flew off mid-walk }.
   // Returns false when already busy or the seat is taken.
   boardVehicle(veh, seat = 0, cbs = null) {
-    if (this.inCar || this.boarding || this.exiting) return false;
+    if (this.inCar || this.boarding || this.exiting || veh.damage >= 1) return false;
+    if (isHeli(veh) && (!skidsDown(veh) || (veh.proxy ? seat !== 1 || !cbs?.request : seat !== 0))) return false;
     veh.seats ??= [];                    // the occupancy registry, born here
     if (veh.seats[seat]) return false;   // somebody (maybe remote) got it first
     veh.seats[seat] = this;
@@ -501,6 +525,11 @@ export class Player {
   cancelBoarding() {
     const b = this.boarding;
     if (!b) return;
+    if (isHeli(b.veh) && b.phase === 'slide' && b.threshold) {
+      const {x,y,z} = b.threshold;
+      this.pos.x = x; this.pos.z = z; this.y = y;
+      this.mesh.position.set(x,y,z);
+    }
     if (b.veh.seats?.[b.seat] === this) b.veh.seats[b.seat] = null;
     this.boarding = null;
     this.speed = 0;
@@ -513,8 +542,21 @@ export class Player {
     const b = this.boarding, veh = b.veh;
     // interruption safety: despawned/destroyed vehicle, a seat claimed over
     // us, or a remotely-piloted machine leaving the deck → back to walking
-    if (!veh.mesh?.parent || veh.seats?.[b.seat] !== this
+    if (!veh.mesh?.parent || veh.damage >= 1 || veh.seats?.[b.seat] !== this
         || (veh.airborne && b.phase === 'walk')) { this.cancelBoarding(); return; }
+    const heli = isHeli(veh);
+    if (heli) {
+      const status = boardingStatus(b, dt);
+      if (status === 'abort') { this.cancelBoarding(); return; }
+      if (status === 'wait') { this.speed = 0; this._stand(); return; }
+      // A resumed character may still be above the apron. Settle at the
+      // START of the walk only, never step across a roof edge on the way.
+      if (b.phase === 'walk' && !b.t && !this.grounded) {
+        const floor = world.supportY(this.pos.x, this.pos.z, this.y + INTERIOR.stepUp);
+        if (Math.abs(floor - veh.y) > .8 || this.jumped) { this.cancelBoarding(); return; }
+        this.y = floor; this.vy = 0; this.grounded = true;
+      }
+    }
     const a = bodySeat(veh, b.seat);
     // a car with a door: everything after the walk is js/carentry.js
     if (b.door && b.phase !== 'walk') { entryStep(this, b, dt, a); return; }
@@ -540,13 +582,15 @@ export class Player {
       // way there is planned in the car's own frame, every frame, round the
       // nearer end of the body (js/carhull.js planRound), and the body is
       // solid to us the whole walk: only from the handle on are we "in" it.
-      const car = typeof veh.kind === 'string' && veh.len > 0 && veh.wid > 0;
-      const hw = car ? veh.wid / 2 : 0, hl = car ? veh.len / 2 : 0;
+      // Reuse the walk planner for the skids and cabin. Cross in front,
+      // clear of the long tail boom and its rotor.
+      const car = (heli || typeof veh.kind === 'string') && veh.len > 0 && veh.wid > 0 ? veh : null;
+      const hw = car ? car.wid / 2 : 0, hl = car ? car.len / 2 : 0;
       let tx = dx, tz = dz, left = dist, round = false;
       if (car) {
         const px = this.pos.x - veh.x, pz = this.pos.z - veh.z;
         const R = planRound(hw, hl, ROUND_CLEAR, px * ch - pz * sh, px * sh + pz * ch, side, doorZ,
-          b.route ??= makeRoute(), b.ban ?? 0);
+          b.route ??= makeRoute(), heli ? 12 : b.ban ?? 0);
         left = R.len;
         // (latched: past the last corner the way is straight again, and that
         // is no reason to break into a run along the flank)
@@ -590,13 +634,17 @@ export class Player {
         // its own hull first (main.js leaves the car being boarded out of
         // world.carHulls, because from the handle on the body goes INTO it),
         // with no more room than the place we stand to open the door leaves
-        if (car) hullPushOut(this.pos, Math.max(0.05, Math.min(WALK.radius, Math.abs(side) - hw - 0.04)), veh);
+        if (car) hullPushOut(this.pos, Math.max(0.05, Math.min(WALK.radius, Math.abs(side) - hw - 0.04)), car);
         const cOpts = this._c ??= { interior: true, yLo: 0, yHi: 0, aboveY: 0 };
         cOpts.yLo = this.y + INTERIOR.stepUp - 0.06;
         cOpts.yHi = this.y + INTERIOR.headroom;
         cOpts.aboveY = this.y + 0.3;
         world.collide(this.pos, WALK.radius, cOpts);
         const sup = world.supportY(this.pos.x, this.pos.z, this.y + INTERIOR.stepUp);
+        if (heli && Math.abs(sup - this.y) > INTERIOR.stepUp) {
+          this.pos.x = this.mesh.position.x; this.pos.z = this.mesh.position.z;
+          this.cancelBoarding(); return;
+        }
         if (Math.abs(sup - this.y) <= INTERIOR.stepUp) this.y = sup;
         this.walkT += mv * 1.6;
         this.speed = mv / Math.max(dt, 1e-4);
@@ -615,6 +663,7 @@ export class Player {
       b.sx = rx * ch - rz * sh;          // inverse of the wX/wZ rotation
       b.sz = rx * sh + rz * ch;
       b.sy = this.y - vy;
+      if (heli) b.threshold = {x:this.pos.x, y:this.y, z:this.pos.z};
       b.fromH = this.heading;
       this.speed = 0;
       // with a door the handle comes first, and it may not give
@@ -635,7 +684,7 @@ export class Player {
     this.y = vy + ly;
     this.mesh.position.set(this.pos.x, this.y, this.pos.z);
     this.mesh.rotation.y = this.heading;
-    this._sit(k);
+    this._sit(k, heli && b.seat === 1 ? .52 : 1);
     if (b.t >= BOARD_T) this._finishBoard(b, veh, a);
   }
 
@@ -654,13 +703,13 @@ export class Player {
     carrier.add(this.mesh);              // three.js detaches from the scene itself
     this.mesh.position.set(a.x, a.y - SIT_DROP, a.z);
     this.mesh.rotation.y = 0;            // face the nose (local −z)
-    this._sit(1);
+    this._sit(1, isHeli(veh) && b.seat === 1 ? .52 : 1);
     this.pos.x = veh.x; this.pos.z = veh.z;
     this.heading = veh.heading;
     this.speed = 0; this.vy = 0;
     // the glass shows who is at the wheel (js/carglass.js): us, in our jacket
     if (b.seat === 0 && b.door) setDriver(veh, { jacket: this._cit.look.jacket, cit: this._cit });
-    else if (b.seat === 1) setPassenger(veh, this._cit);
+    else if (b.seat === 1 && !isHeli(veh)) setPassenger(veh, this._cit);
     b.onSeated?.(b.seat);                // ONLY now may game.car/heli be set
   }
 
@@ -675,20 +724,26 @@ export class Player {
   beginExit(cbs = null) {
     const veh = this.inCar;
     if (!veh || this.exiting) return false;
+    if (isHeli(veh) && !veh.gone && veh.airborne) return false;
     if (veh.seats?.[this.seat] === this) veh.seats[this.seat] = null;
     this.inCar = null;
     const a = bodySeat(veh, this.seat);
     const h = veh.heading, ch = Math.cos(h), sh = Math.sin(h);
-    const vy = veh.y ?? veh.mesh?.position.y ?? 0;
+    const world = this._world;
+    let vy = veh.y ?? veh.mesh?.position.y ?? 0;
+    if (world && isHeli(veh) && veh.airborne && veh.gone)
+      vy = world.supportY(veh.x, veh.z, vy + INTERIOR.stepUp);
     const door = entryDoor(veh, this.seat);
     if (this.doorAnim?.veh === veh) this.doorAnim = null;   // stepping out again before it shut
     if (this.seat === 0 && door) setDriver(veh, null);      // the seat is empty from here on
-    else if (this.seat === 1) setPassenger(veh, null);
+    else if (this.seat === 1 && !isHeli(veh)) setPassenger(veh, null);
     const ox = Math.sign(a.x || -1) * ((veh.wid ?? 1.62) / 2 + (door ? 0.78 : 0.9));
     const t = { x: veh.x + ox * ch + a.z * sh, z: veh.z - ox * sh + a.z * ch };
-    const world = this._world;
     let ty = vy;
-    if (world) {
+    if (world && isHeli(veh)) {
+      const landing = heliExit(world, veh, ox, vy);
+      t.x = landing.x; t.z = landing.z; ty = landing.y;
+    } else if (world) {
       // a couple of passes settle corner cases (door opens into a wall AND
       // the river bank, say); collide() returns false once we sit clean
       const exitBand = { yLo: vy, aboveY: vy + 0.3 };
@@ -748,7 +803,7 @@ export class Player {
     const py = x.fy + (x.ty - x.fy) * k + Math.sin(k * Math.PI) * 0.12;
     this.pos.x = px; this.pos.z = pz; this.y = py;
     this.mesh.position.set(px, py, pz);
-    this._sit(1 - k);                    // unfold on the way down
+    this._sit(1 - k, isHeli(x.veh) && x.seat === 1 ? .52 : 1);
     if (x.t >= EXIT_T) {
       this.exiting = null;
       this.y = x.ty; this.vy = 0; this.grounded = true;

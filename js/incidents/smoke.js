@@ -12,7 +12,7 @@ function emit(batch, s, heat, steam, spark, age = 0) {
   const p = batch.take();
   if (!p) return;
   const fire = s.fire;
-  const scale = .68 + .52 * clamp(fire.radius / 7);
+  const scale = fire.vehicle ? .5 : .68 + .52 * clamp(fire.radius / 7);
   const a = range(0,Math.PI*2), r = scale * range(.15,steam || spark ? 2.45 : 1.65);
   const power = spark ? range(.7,3.8) : range(.3,1.2);
   const wave = s.offset + (fire.age-age)*1.84;
@@ -108,7 +108,8 @@ function feed(s, fire, dt, share, smoke, sparks) {
   const wet = fire.wetness;
   const power = heat * (fire.phase === 'smoulder' ? .42 : 1);
   s.warmth = Math.max(heat, s.warmth * Math.exp(-dt*.36));
-  const burn = power * (1-.89*wet) * clamp((fire.age-.48)/1.35);
+  const ramp = fire.vehicle ? clamp((fire.age-.22)/.78) : clamp((fire.age-.48)/1.35);
+  const burn = power * (1-.89*wet) * ramp;
   const steam = wet * s.warmth;
   const flicker = .91 + .21*Math.sin(fire.age*3.6+s.offset);
   s.soot += dt * share * burn * flicker * 10;
@@ -176,6 +177,7 @@ export function createLayer(ctx) {
         sources.set(fire.id,s);
       }
       s.fire = fire;
+      if (fire.vehicle) s.base=fire.y;
       s.distance = d;
     }
     for (const [id,s] of sources) if (!s.fire) sources.delete(id);

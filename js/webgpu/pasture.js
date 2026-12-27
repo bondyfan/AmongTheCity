@@ -1,3 +1,5 @@
+import { clearHallPlants } from '../anti-strike/hall-site.js';
+import { region } from '../regions.js';
 import { CHUNK } from '../config.js';
 import { FIELD, PASTURE, parcelHeight } from '../meadow.js';
 import { stampPolygon } from '../polygon-grid.js';
@@ -88,6 +90,7 @@ export class Pasture {
       if (b.cell===cell && b.count===count) continue;
       b.cell=cell; b.count=count;
       raster(this.grid,cell,b.i*CHUNK,b.j*CHUNK);
+      if (region().id==='cz') clearHallPlants(this.grid,N,STEP,b.i*CHUNK,b.j*CHUNK);
       const live=this.grid.some(Boolean);
       if (live || b.live) this.upload(b,textures);
       b.live=live;

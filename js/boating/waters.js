@@ -5,8 +5,8 @@ import { riverFlowAt, isPooled, WEIRS, crestDist } from '../riverpools.js';
 import { channels, crossings, FLOW_REACH } from '../water/field.js';
 import { MAX_POOL_STEP, poolLevel } from '../pools/level.js';
 import { nearPool } from '../pools/catalog.js';
+import { ocean, supportsBoats } from './navigation.js';
 
-const ocean = Symbol('ocean');
 const clamp = x => Math.max(0, Math.min(1,x));
 function smooth(a,b,x) {
   const t = clamp((x-a)/(b-a));
@@ -157,6 +157,35 @@ export class Waters {
     return true;
   }
 
+  // Spawn survey only. Clipping a ring would add artificial banks on
+  // cell boundaries. Cache the nearby original edges, including holes.
+  openDisc(w,x,z,r) {
+    const terrain=this.world.terrain;
+    if (!terrain.ready(x,z) || !this.clear(x,z,w,Math.min(r,2))) return false;
+    if (w===ocean) {
+      // The coast is a height/mask field, including inland salt pools.
+      for (let k=0;k<8;k++) {
+        const px=x+r*Math.cos(k*Math.PI/4), pz=z+r*Math.sin(k*Math.PI/4);
+        if (!terrain.ready(px,pz) || this.at(px,pz)!==w) return false;
+      }
+      return true;
+    }
+    const local=this.local(x,z), part=local?.parts.find(p=>p.f===w);
+    if (!part) return false;
+    if (!part.banks || part.pad<r) {
+      part.pad=Math.max(40,r);
+      const near=local.near(part.pad);
+      part.banks=[];
+      for (const ring of [w.o,...(w.i??[])]) {
+        for (let i=0,j=ring.length-1;i<ring.length;j=i++)
+          if (near(ring[j],ring[i])) part.banks.push([ring[j],ring[i]]);
+      }
+    }
+    for (const [a,b] of part.banks)
+      if (distPointToSegment(x,z,a[0],a[1],b[0],b[1])<r) return false;
+    return true;
+  }
+
   // Keep the eye on this side of a steep bank. Apply the correction to the
   // final camera, not the spring's previous position (a feedback loop).
   camera(eye,x,y,z,level,aboard) {
@@ -194,7 +223,7 @@ export class Waters {
     }
   }
 
-  flow(w,x,z) {
+  flow(w,x,z,majorOnly=false) {
     if (!w || w===ocean || w.pool) return {fx:0,fz:0};
     const out=riverFlowAt(w,x,z,{});
     if (out.fx || out.fz) return out;
@@ -202,12 +231,17 @@ export class Waters {
     const part=local?.parts.find(p=>p.f===w);
     if (!part) return out;
     const city=this.world.city;
-    if (!part.lines || part.generation?.deref()!==city._wwChunks || !city._wwChunks) {
-      part.lines=channels(w,waterwaysIn(city,local.key),local.near(FLOW_REACH));
+    // The map's default survey widths are 2.5 m (stream), 6 m (canal)
+    // and 12 m (river). The polygon still has to pass the width survey.
+    const key=majorOnly?'major':'lines';
+    if (!part[key] || part.generation?.deref()!==city._wwChunks || !city._wwChunks) {
+      const ways=waterwaysIn(city,local.key);
+      if (part.generation?.deref()!==city._wwChunks) part.lines=part.major=null;
+      part[key]=channels(w,majorOnly?ways?.filter(a=>a.w>=10):ways,local.near(FLOW_REACH));
       part.generation=new WeakRef(city._wwChunks);
     }
     let best=FLOW_REACH, p={};
-    for (const s of part.lines) {
+    for (const s of part[key]) {
       const d=distPointToSegment(x,z,s.x,s.z,s.x+s.dx,s.z+s.dz,p);
       if (d>=best || !s.len) continue;
       best=d;
@@ -217,15 +251,15 @@ export class Waters {
     return out;
   }
 
-  bank(x,z,reach=85) {
+  bank(x,z,reach=85,boatsOnly=false) {
     let best=reach, result=null;
     const seen=new Set(), q={};
     for (let a=-1;a<=1;a++) for (let b=-1;b<=1;b++) {
       const cell=this.world.city.chunkIndex.get(chunkKey(x+a*CHUNK,z+b*CHUNK));
       for (const w of cell?.water ?? []) {
-        if (seen.has(w) || !w.o) continue;
+        if (seen.has(w) || !w.o || (boatsOnly && !supportsBoats(w))) continue;
         seen.add(w);
-        for (const ring of [w.o,...(w.i??[])]) {
+        for (const ring of boatsOnly?[w.o]:[w.o,...(w.i??[])]) {
           for (let i=0,j=ring.length-1;i<ring.length;j=i++) {
             const [ax,az]=ring[j], [bx,bz]=ring[i];
             const d=distPointToSegment(x,z,ax,az,bx,bz,q), len=Math.hypot(bx-ax,bz-az);

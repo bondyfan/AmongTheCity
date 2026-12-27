@@ -4,6 +4,7 @@ import { local } from './panel-plan.js';
 import { makeCitizen } from './citizen.js';
 import { archetypeAt } from './people.js';
 import { PLAYER_SCALE } from './config.js';
+import { clearSpot } from './resident-route.js';
 
 // Keep the number of shader lights constant, even while driving. Only the
 // nearest two working fixtures on the visited floor have a live point light.
@@ -113,9 +114,13 @@ export class PanelVisit {
       if (!hp) continue;
       const arch = archetypeAt(seed / 4294967296).key;
       const archetype = /á$/.test(d.name) ? 'f30' : /ovi$|í$/.test(d.name) ? arch : 'm30';
-      const c = makeCitizen({ seed, indoors: true, archetype, style: { hat: null, top: 'hoodie' } });
-      const { x, z } = planToWorld(h.p.fr, d.u, d.v + d.side * unit.depth * 0.57, {});
       const y = h.floor.y;
+      const start=[unit.depth*.57,1.02,unit.depth-.96]
+        .map(t=>planToWorld(h.p.fr,d.u,d.v+d.side*t,{}))
+        .find(q=>clearSpot(h.m,q.x,q.z,y,.295));
+      if (!start) continue;
+      const {x,z}=start;
+      const c = makeCitizen({ seed, indoors: true, archetype, style: { hat: null, top: 'hoodie' } });
       c.group.scale.setScalar(PLAYER_SCALE);
       c.group.position.set(x, y, z);
       sim.scene.add(c.group);
@@ -181,25 +186,37 @@ export class PanelVisit {
       dz = o.tz - o.z,
       dist = Math.hypot(dx, dz);
     const speed = o.alarmed ? 2.45 : responding ? 1.52 : o.speed;
-    const step = Math.min(dist, dt * speed);
+    let step = Math.min(dist, dt * speed,.16);
     // Keep eye contact while clearing the threshold. In particular a
     // camera cut into the hall must not find the greeter walking away.
     const backstep = welcome && dx*(o.x-this.pos.x)+dz*(o.z-this.pos.z)>0;
     if (dist > 0.01) {
-      o.x += (dx * step) / dist;
-      o.z += (dz * step) / dist;
+      const x=o.x+dx*step/dist,z=o.z+dz*step/dist;
+      if (clearSpot(h.m,x,z,o.y,.285)) {
+        o.x=x;
+        o.z=z;
+      } else {
+        o.tx=o.x;
+        o.tz=o.z;
+        o.wait=1.6;
+        step=0;
+      }
       o.walkT += step * (backstep ? -1.6 : 1.6);
     }
+    const moving=step>0 && dist>.01;
+    const atWindow=(local(h.p.fr,o.x,o.z).v-d.v)*d.side>depth*.55;
+    o.activity=responding?'answer':moving?'walking':atWindow?'window':'kitchen';
     const target =
-      dist > 0.01 && !welcome
+      moving && !welcome
         ? Math.atan2(-dx, -dz)
         : responding || door.open
           ? Math.atan2(o.x - this.pos.x, o.z - this.pos.z)
-          : o.heading;
+          : atWindow ? Math.atan2(-d.side*h.p.fr.vx,-d.side*h.p.fr.vz) :
+            Math.atan2(-h.p.fr.ux,-h.p.fr.uz);
     o.heading += Math.atan2(Math.sin(target - o.heading), Math.cos(target - o.heading)) * Math.min(1, dt * 7);
     o.mesh.position.set(o.x, o.y, o.z);
     o.mesh.rotation.y = o.heading;
-    o.animate(o.walkT, dist > 0.01 ? 0.6 : 0, 0, dist > 0.01 ? speed : 0, backstep);
+    o.animate(o.walkT, moving ? 0.6 : 0, 0, moving ? speed : 0, backstep);
     return true;
   }
   dispose() {

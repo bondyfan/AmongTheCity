@@ -1,5 +1,8 @@
 import { Group } from 'three';
-import { makeEngine, warning } from './fire-service-engine.js';
+import { warning } from '../response-siren.js';
+import { blockedResponse, endResponse, laneChange, responsePlan } from '../emergency-lane.js';
+import { laneSide } from '../regions.js';
+import { makeEngine } from './fire-service-engine.js';
 import { deployment, makeCrew } from './fire-service-crew.js';
 import { distance, inView, occupied, poseAt, responseRoute, unsafe } from './fire-service-route.js';
 
@@ -7,6 +10,7 @@ const fleetSize=2, maxAttempts=7;
 const burning=f=>f && f.phase!=='out' && f.intensity>0;
 
 function release(u) {
+  endResponse(u.traffic,u.hull);
   u.sound.stop();
   u.root.removeFromParent();
   u.root.traverse(o=>{
@@ -19,6 +23,7 @@ function release(u) {
 }
 
 function phase(u,name) {
+  if (name!=='approach') u.traffic.responses?.set(u.hull,{car:u.hull});
   u.phase=u.root.userData.phase=name;
   u.time=0;
   u.blocked=0;
@@ -29,8 +34,15 @@ function dispatch(ctx,f,route) {
   root.name='HZS';
   root.userData.incidentId=f.id;
   root.add(engine.root);
-  const u={root,engine,sound:warning(),id:f.id,route,path:route.path,
-    pose:poseAt(route.path,0),s:0,travel:0,speed:7,age:0,crew:null};
+  const legs=[];
+  let base=0;
+  for (const {e} of route.path) if (legs.at(-1)?.e!==e) {
+    legs.push({e,base});
+    base+=e.len;
+  }
+  const pose=poseAt(route.path,0);
+  const u={root,engine,sound:warning(),id:f.id,route,path:route.path,legs,traffic:ctx.traffic,
+    hull:{...pose,len:8.2,wid:2.52,speed:0},shift:0,pose,s:0,travel:0,speed:0,age:0,crew:null};
   u.fadeIn=inView(ctx.camera,u.pose);
   phase(u,'approach');
   ctx.scene.add(root);
@@ -53,7 +65,7 @@ function leave(u,reverse) {
 function deploy(ctx,u,f) {
   const plan=deployment(ctx,u.pose,f);
   if (!plan) return false;
-  u.speed=0;
+  u.speed=u.hull.speed=0;
   u.crew=makeCrew(ctx,u.root,u.pose,plan);
   u.sound.stop();
   phase(u,'deploy');
@@ -65,19 +77,36 @@ function deploy(ctx,u,f) {
 function drive(ctx,u,dt,fires,units) {
   const direction=u.reverse ? -1 : 1;
   const left=u.reverse ? u.s : u.path.at(-1).s-u.s;
+  let plan;
+  if (u.phase==='approach') {
+    const i=u.legs.findIndex(l=>l.e===u.pose.e);
+    plan=responsePlan(ctx.traffic,u.hull,u.legs,i,u.legs[i].base+u.pose.roadS,left);
+  }
+  // Keep the sampled, grade-aware fire route and its validated deployment
+  // spot. Only offset the approach, with time to unwind before deployment.
+  const target=plan?.middle ? laneSide()*plan.offset-u.pose.off : 0;
+  const sample=(d,lateral)=>{
+    const p=poseAt(u.path,u.s+d);
+    p.x+=Math.cos(p.heading)*lateral;
+    p.z-=Math.sin(p.heading)*lateral;
+    return p;
+  };
   const preview=Math.min(left,2+u.speed*u.speed/8);
   const blocked=p=>unsafe(ctx,p,fires) || occupied(ctx,p,units,u);
   let room=left, obstacle=null;
   for (let d=preview;d>0;d-=3) {
-    const p=poseAt(u.path,u.s+direction*d);
+    const p=sample(direction*d,u.shift);
     if (blocked(p)) { room=Math.max(0,d-1.6); obstacle=p; }
   }
   const cap=u.reverse ? 5 : u.phase==='leave' ? 12 : 17;
-  const desired=Math.min(cap,u.pose.limit,Math.sqrt(7*room));
+  const desired=Math.min(cap,plan?.cap ?? Infinity,u.pose.limit,Math.sqrt(7*room));
   u.speed+=Math.max(-5*dt,Math.min(2.7*dt,desired-u.speed));
   const move=direction*Math.min(room,u.speed*dt);
-  const next=poseAt(u.path,u.s+move);
-  if (!move || blocked(next)) {
+  const change=laneChange(move,dt,target-u.shift,u.laneYaw);
+  const shift=u.shift+change.shift;
+  const next=sample(move,shift);
+  next.heading-=direction*change.angle;
+  if (!move || blocked(next) || blockedResponse(ctx.traffic,u.hull,next)) {
     u.speed=0;
     u.blocked+=dt;
     u.obstacle=obstacle ?? next;
@@ -85,8 +114,11 @@ function drive(ctx,u,dt,fires,units) {
     u.s+=move;
     u.travel+=move;
     u.pose=next;
+    u.shift=shift;
+    u.laneYaw=change.angle;
     u.blocked=0;
   }
+  Object.assign(u.hull,u.pose,{speed:u.speed});
   return (u.reverse ? u.s : u.path.at(-1).s-u.s)<.015;
 }
 

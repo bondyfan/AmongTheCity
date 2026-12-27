@@ -36,12 +36,17 @@ export class RoomCars {
     // A traffic trip keeps its generation when it becomes a wreck. Never
     // apply the driver's health to a parked copy or to the player taking it.
     if (this.traffic) {
-      this.traffic.sharedDriverHit = c => changes.put('driver','t:'+c.ai.trip,[c.driver.hp]);
+      this.traffic.sharedDriverHit = c => {
+        if (changes.put('driver','t:'+c.ai.trip,[c.driver.hp]) && c.driver.dead)
+          this.traffic.street?.reportWreck?.(c,this.traffic.now());
+      };
       this.traffic.sharedDriverHealth = trip => changes.rows.get('driver|t:'+trip)?.[4][0];
       changes.register('driver',(id,a)=>trafficId.test(id) && !id.startsWith('t:bus:') &&
-        a.length===1 && mask(a[0],99),(id,[hp])=>{
-        const c=this.traffic._liveTrips?.get(id.slice(2))?.car;
-        if (c) this.traffic.driverHealth(c,hp);
+        a.length===1 && mask(a[0],99),(id,[hp],replay,incoming)=>{
+        const trip=id.slice(2), c=this.traffic._liveTrips?.get(trip)?.car;
+        if (c) this.traffic.driverHealth(c,hp,undefined,replay);
+        else if (!replay && incoming?.[4][0]===0)
+          this.traffic.street?.expectWreck?.(trip,incoming[3],this.traffic.now());
       },(a,b)=>[Math.min(a[0],b[0])]);
     }
     changes.register('park',(id,a)=>validId(id) && (a.length===0 ||
@@ -99,7 +104,12 @@ export class RoomCars {
     if (/^[kl]:/.test(id)) this.moved.add(id);
   }
   start(c) {
-    if (c.owned || c.story || c.rescue) return;
+    if (c.owned || c.story || c.rescue) {
+      // Private vehicles never create public parking entries. Only this
+      // ride can be hit, even if the driver changes to an identical car.
+      c.wreckKey='ride:'+crypto.getRandomValues(new Uint32Array(3)).join('-');
+      return;
+    }
     if (c.spawnLife) { c.spawnLife.used=true; c.spawnLife.away=null; }
     // A previous login's cars may still be parked in this room when the
     // same account reconnects, even before its first snapshot arrives.
@@ -115,6 +125,8 @@ export class RoomCars {
     this.park(c);
   }
   drive(uid,v,proxy) {
+    if (proxy && !v.cid && typeof v.ride==='string' && /^ride:\d{1,10}-\d{1,10}-\d{1,10}$/.test(v.ride))
+      proxy.wreckKey=v.ride;
     if (!validId(v.cid) || (!proxy && !spawnId(v.cid))) return;
     if (proxy) proxy.cid=v.cid;
     if (this.active.get(uid)===v.cid) return;
@@ -149,7 +161,7 @@ export class RoomCars {
     const data=[c.spawnKind??c.kind,c.color&0xffffff,c.look??0,round(c.x),round(c.y),round(c.z),
       round(Math.atan2(Math.sin(c.heading),Math.cos(c.heading))),c.ignition==='running' ? 1 : 0];
     if (c.spawnLife) data.push(c.spawnLife);
-    this.changes.put('park',id,data);
+    if (this.changes.put('park',id,data) && c.rocketWreck) c.parkRecord=this.changes.rows.get('park|'+id);
     this.damage(c);
   }
   impact(c) {

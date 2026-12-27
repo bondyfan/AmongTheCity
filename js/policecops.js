@@ -337,7 +337,10 @@ export class Officers {
       if (r.free) continue;
       const u = r.unit, car = u?.car;
       if (!car && (u?.kind !== 'transport' || tier?.stars !== 5 || ctx.down)) { this._free(r); continue; }
-      if (r.state === 'aboard') continue;
+      if (r.state === 'aboard') {
+        if (u?.damage>=1) this._free(r);
+        continue;
+      }
       // Creating three.js resources consumes random UUIDs. Wait until
       // deployment has picked the whole crew and their starting strides.
       if (this.makeBody === defaultBody && r.body && r.body.patrol === undefined &&

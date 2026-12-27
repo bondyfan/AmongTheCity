@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { InstanceWalls } from '../model-damage/instances.js';
 
 function gable() {
   const shape=new T.Shape();
@@ -54,21 +55,28 @@ function finish(kind) {
   });
 }
 
-export function kit(group) {
+export function kit(group,damage) {
+  const walls=damage && new InstanceWalls(group,damage,'hotel');
   const batches=new Map(), maps=new Map(), solids=[], night={value:0};
   const white=new T.Color(), q=new T.Quaternion(), axis=new T.Vector3(0,1,0);
   const objects=[];
-  function part(shape,kind,color,x,y,z,w,h,d,rot) {
+  function part(shape,kind,color,x,y,z,w,h,d,rot,target) {
     const key=shape+'/'+kind;
     if (!batches.has(key)) batches.set(key,{shape,kind,list:[]});
     const turn=rot?.isQuaternion?rot:q.setFromEuler(new T.Euler(...(rot??[0,0,0])));
-    batches.get(key).list.push([new T.Matrix4().compose(new T.Vector3(x,y,z),turn,new T.Vector3(w,h,d)),color]);
+    batches.get(key).list.push([new T.Matrix4().compose(new T.Vector3(x,y,z),turn,new T.Vector3(w,h,d)),color,target]);
   }
-  function box(x,y,z,w,h,d,col,kind='flat',rot) { part('box',kind,col,x,y,z,w,h,d,rot); }
+  function box(x,y,z,w,h,d,col,kind='flat',rot,target) { part('box',kind,col,x,y,z,w,h,d,rot,target); }
   function solid(x0,x1,y0,y1,z0,z1) { solids.push({x0,x1,y0,y1,z0,z1}); }
-  function block(x0,x1,y0,y1,z0,z1,col,kind='wall') {
-    box((x0+x1)/2,(y0+y1)/2,(z0+z1)/2,x1-x0,y1-y0,z1-z0,col,kind);
-    solid(x0,x1,y0,y1,z0,z1);
+  function block(x0,x1,y0,y1,z0,z1,col,kind='wall',key) {
+    const split=walls && !key && Math.min(x1-x0,z1-z0)<1.1;
+    const nx=split?Math.ceil((x1-x0)/2.5):1,nz=split?Math.ceil((z1-z0)/2.5):1,ny=split?Math.ceil((y1-y0)/2.5):1;
+    const w=(x1-x0)/nx,h=(y1-y0)/ny,d=(z1-z0)/nz;
+    for(let i=0;i<nx;i++)for(let j=0;j<ny;j++)for(let l=0;l<nz;l++){
+      const x=x0+i*w,y=y0+j*h,z=z0+l*d;
+      solid(x,x+w,y,y+h,z,z+d);
+      box(x+w/2,y+h/2,z+d/2,w,h,d,col,kind,null,{key,solid:solids.at(-1)});
+    }
   }
   function rod(a,b,d,col,kind='flat') {
     const v=new T.Vector3(b[0]-a[0],b[1]-a[1],b[2]-a[2]), len=v.length();
@@ -123,11 +131,15 @@ export function kit(group) {
       mesh.name='Březůvky / '+kind;
       mesh.castShadow=kind!=='glass' && kind!=='lamp';
       mesh.receiveShadow=true;
-      list.forEach(([m,color],i)=>{mesh.setMatrixAt(i,m);mesh.setColorAt(i,white.setHex(color));});
+      list.forEach(([m,color,target],i)=>{
+        mesh.setMatrixAt(i,m);mesh.setColorAt(i,white.setHex(color));
+        if(target)walls?.add(mesh,i,target);
+      });
       mesh.computeBoundingSphere();
       group.add(mesh); objects.push(mesh);
     }
     batches.clear();
+    walls?.connect();
     return {
       solids,
       update(dt,p,k) {
@@ -139,6 +151,7 @@ export function kit(group) {
         }
       },
       dispose() {
+        walls?.dispose();
         for(const m of objects) {
           m.dispose?.();m.geometry.dispose();
           if(m.material.map) maps.set(m.material.map.uuid,m.material.map);

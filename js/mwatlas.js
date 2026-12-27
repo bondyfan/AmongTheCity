@@ -273,11 +273,12 @@ export function motorwayDecoMaterial() {
   tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
   mat.map = tex; mat.emissiveMap = tex;
   const st = mat.userData.atlas = { cv, tex, painted: false, scale: 1 };
-  // the first draw of any motorway sign: paint, then let three upload it
-  mat.onBeforeRender = () => {
+  // The WebGPU texture cache can see this canvas before any material hook
+  // runs, including on a distant shell or a reflection.
+  tex.userData.prepareUpload = mat.onBeforeRender = () => {
     if (st.painted) return;
-    st.painted = true;
     mat.userData.paintMs = paintMotorwayAtlas(cv);
+    st.painted = true;
     tex.needsUpdate = true;
   };
   return mat;

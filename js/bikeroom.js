@@ -11,6 +11,7 @@ import { helmet } from './motocross/helmet.js';
 import { spawnedBike, trackBikes } from './bike-spawn.js';
 import { expired, newLife, validLife } from './world-repairs.js';
 import { nowMs } from './worldclock.js';
+import { RearSeat, sitBehind } from './motocross/passenger.js';
 
 export function poseBike(c, b, dt = 0, speed = b.v ?? 0) {
   const mx = b.type === MX;
@@ -69,6 +70,7 @@ function validPark(a) {
 
 export class BikeRoom {
   constructor() {
+    this.rear = new RearSeat(this);
     this.parked = new Map();
     this.taken = new Map();
     this.own = [];
@@ -117,6 +119,8 @@ export class BikeRoom {
 
   packet(b) {
     const data = {};
+    this.rear.packet(data,b);
+    if (b?.pillion) b = null;
     if (b) data.bike = [...key(b), round(b.pitch), round(b.roll), round(b.steer),
       round(b.crank % (2 * Math.PI)), round(b.stand), round(b.cadence)];
     if (b?.type === MX && b.brake > .05) data.bikeBrake = true;
@@ -162,16 +166,21 @@ export class BikeRoom {
   }
 
   pose(r, dt) {
+    if (r.backSeat) {
+      if (r.state.back && !r.state.veh && !r.mount && !r.state.water) return true;
+      standUp(r.cit,r.h);
+      r.backSeat = r.seated = false;
+    }
     const m = r.mount;
     if (!m || this.taken.get(m[0]) !== r) {
       if (r.cycle) { standUp(r.cit, r.h); r.cycle = null; }
       return false;
     }
-    const [id, , type, paint, pitch, roll, steer, crank, stand, cadence] = m;
+    const [id, rev, type, paint, pitch, roll, steer, crank, stand, cadence] = m;
     const b = r.cycle ??= { spin: 0, crank, x: r.x, z: r.z };
     const ds = Math.hypot(b.x - r.x, b.z - r.z);
     const decay = b.id === id ? Math.exp(-22 * dt) : 0;
-    b.id = id; b.type = type; b.paint = paint;
+    b.id = id; b.rev = rev; b.type = type; b.paint = paint;
     b.x = r.x; b.y = r.y; b.z = r.z; b.heading = r.h;
     b.stand = stand; b.pitch = pitch;
     b.lit = true;
@@ -185,5 +194,26 @@ export class BikeRoom {
     b.spin += ds / ((type === MX ? YZ : BIKES[type]).wheelR * b.scale);
     r.seated = false;
     return true;
+  }
+
+  passengers(peers, poseWeapon) {
+    for (const r of peers.values()) {
+      if (!r.cit || !r.near || (!r.state?.back && !r.backSeat)) continue;
+      const b = this.rear.resolve(r);
+      if (!b) {
+        if (r.backSeat) {
+          helmet(r.cit,false);
+          if (!r.state?.down) standUp(r.cit,r.h);
+          r.backSeat = r.seated = false;
+        }
+        continue;
+      }
+      r.hands?.restore();
+      r.hands?.hide();
+      sitBehind(r.cit,b);
+      r.x=b.x; r.y=b.y; r.z=b.z; r.h=b.heading; r.tagY=b.y+2;
+      r.backSeat = r.seated = true;
+      poseWeapon?.(r);
+    }
   }
 }

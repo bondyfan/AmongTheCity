@@ -164,36 +164,6 @@
 // losing them is not "the pursuit ends", it is "you have to do it again, and
 // keep doing it, until the heat runs out".
 //
-// ---- THE SIREN, AND THE ONE PLACE I COULD NOT DO WHAT THE BRIEF ASKED -----
-//
-// The brief asks for a procedural two-tone siren built out of js/audio.js's
-// positional helpers. audio.js's positional exports are exactly three —
-// setListener(), gainAt() and sfxAt() — and none of them can make a tone: the
-// AudioContext, the master bus and every oscillator in that file are module
-// private, and this run owns only js/police.js. The alternatives, and why they
-// were rejected:
-//
-//   REJECTED — a second AudioContext, created here. It works, and it is
-//   outside setVolume(): a player who mutes the game would still be chased by
-//   a siren. Browsers also cap contexts per page. Not for a mixing convenience.
-//
-//   REJECTED — build the two tones out of horn(), the one export with a
-//   guaranteed synthesized fallback. It is a horn. It sounds like a horn.
-//
-//   TAKEN — `siren_far`, which is already on disk (scripts/gen-sounds.mjs:78
-//   generates it: "a European two-tone wailing siren rising and falling") and
-//   is therefore not a new sample, retriggered on an absolute deadline through
-//   sfxAt(), which attenuates it with gainAt()'s 1/r law like every other cue
-//   in the city. The two tones are in the asset rather than in this file, and
-//   the cadence — one voice for the nearest unit only, never a stack of two —
-//   is here.
-//
-// Two honest costs. The clip is rendered "several streets away" so it is thin
-// at your window, and a one-shot cannot be cut off, so the siren FADES over up
-// to SIREN_GAP seconds after a pursuit ends instead of stopping dead. Both
-// disappear the moment audio.js grows one export — see the report at the
-// bottom of this header; the swap is the six lines of `_siren()`.
-//
 // ---- DETERMINISM: THERE IS NONE HERE, AND THAT IS CORRECT ----------------
 //
 // Everything else in this game that lives in the street is a pure function of
@@ -240,15 +210,13 @@
 //     would let a finished unit rejoin the flow instead of being deleted. Not
 //     required: without it the cost is one slot per unit per pursuit, bounded
 //     by TRIP_T, and the car drives away first.
-//   audio.js — a positional continuous voice, e.g.
-//     `sirenAt(id, x, z, on)` (or simply exporting the master bus), turns the
-//     siren procedural and lets it stop dead. Everything else about it is
-//     already here.
 // ==========================================================================
 
 import { TRAFFIC, LAYER_Y } from './config.js';
+import { departure, edgeRoom, endResponse } from './emergency-lane.js';
+import { laneSide } from './regions.js';
 import { roadGradeY, bridgeDeckHeight } from './geo.js';
-import { sfxAt } from './audio.js';
+import { warning } from './response-siren.js';
 import { worldT } from './worldclock.js';
 import { tierFor, MAX_UNITS, MAX_OFFICERS, FLEET, DISPATCH_ORDER, motorwayVmax, vehicleLimit } from './policetune.js';
 import { PoliceOrders } from './police-orders.js';
@@ -381,11 +349,6 @@ const LEAD_MAX = 40;            // …leads by, capped. Aiming where you are GOI
 
 // ---- siren ---------------------------------------------------------------
 const SIREN_R = 210;            // m — where it stops being worth a voice
-const SIREN_GAP = 3.4;          // s between retriggers. siren_far is 4.0 s long,
-                                // so each cue overlaps the tail of the last and
-                                // the wail runs continuous instead of pulsing.
-const SIREN_VOL = 0.85;
-
 const DT_MAX = 0.1;             // a step longer than this is a debugger, not a
                                 // frame — main.js already clamps to 0.05
 
@@ -469,7 +432,7 @@ export class Police {
     this._t = this._now();       // cached clock, one read per update()
     this._losOff = false;        // set once if buildingAt ever throws
     this._recruitAt = 0;         // absolute deadline, never a countdown
-    this._sirenAt = 0;
+    this.warning = warning(540,720,.31,SIREN_R);
     this._coldAt = 0;            // when the pursuit goes cold if nobody re-sees
     this._lastX = 0;             // where somebody last had you
     this._lastZ = 0;
@@ -740,6 +703,7 @@ export class Police {
         this.cars.push(u.car);
         if (Math.abs(u.speed) < 1 && nb < blk.length) {
           const b = blk[nb++];
+          b.hull = u.car;
           b.x = u.car.x; b.z = u.car.z; b.half = (u.car.len ?? 4.4) / 2 + 0.35; b.y = u.car.y;
           this.blockers.push(b);
         }
@@ -750,6 +714,7 @@ export class Police {
     if (out) for (let i = 0; i < out.length && nb < blk.length; i++) {
       if (out[i].state === 'rappel' || (out[i].landingY != null && out[i].fall)) continue;
       const b = blk[nb++];
+      b.hull = null;
       b.x = out[i].x; b.z = out[i].z; b.half = 0.9; b.y = out[i].y;
       this.blockers.push(b);
     }
@@ -823,14 +788,11 @@ export class Police {
       const e = cordon ? cordon.route.e : this._spawnRail(px, pz, false, slot);
       if (e) {
         const s = cordon ? cordon.route.s : Math.min(e.len - 2, Math.max(2, e.len * 0.5));
-        const pose = poseOn(e, s, 0);
-        const heading = Math.atan2(-pose.dx, -pose.dz);
         const off = Math.min(TRAFFIC.laneOffsetK * (e.road?.w ?? 6), TRAFFIC.laneOffsetMax);
-        u.edge = e; u.s = s; u.seg = pose.seg; u.laneOff = off;
-        u.heading = heading;
-        u.x = pose.x - pose.dz * off; u.z = pose.z + pose.dx * off;
-        u.y = this._roadY(u);
-        u.speed = Math.min(e.speed, 12);
+        u.laneOff = e.mw ? off : Math.min(off,edgeRoom(tr,e,1.9));
+        if (!departure(this,u,e,s,e.mw ? off : laneSide()*u.laneOff,poseOn)) return;
+        const heading=u.heading;
+        u.speed = cordon ? 0 : Math.min(e.speed, 12);
         car = tr.spawnPatrol(u.x, u.z, heading);
         if (car) {
           car.y = u.y;
@@ -844,7 +806,7 @@ export class Police {
     //    fixture): the nearest car a patrol would be in, out of the flow.
     if (!car) {
       if (cordon) return;
-      if (kind !== 'patrol' && typeof tr.spawnPatrol === 'function') return;
+      if (typeof tr.spawnPatrol === 'function') return;
       const cars = tr.cars;
       if (!cars || !cars.size) return;
       let best = null, bestScore = Infinity;
@@ -899,7 +861,6 @@ export class Police {
     };
     try { tr.setSiren?.(car, true); } catch (err) { /* a fixture without bars */ }
     this.stats.recruits++;
-    this._sirenAt = this._t;                        // wail on the next update
     if (cordon) return u;
     // A fresh pursuit starts WARM, and it stays warm for as long as this car
     // plausibly needs to arrive (see the note on APPROACH_V).
@@ -988,6 +949,7 @@ export class Police {
     if (u.free || u.release) return;
     u.cordon = null;
     u.release = true;
+    endResponse(this.traffic,u.car);
     u.releaseAt = u.dead ? Infinity : this._t + RELEASE_T;
     u.sees = false;
     this.officers.recall(u);
@@ -1001,6 +963,7 @@ export class Police {
     this.officers.dropUnit(u);
     if (u.car) {
       u.car.pursuit = null;
+      endResponse(this.traffic,u.car);
       try { this.traffic?.setSiren?.(u.car, false); } catch (err) { /* fixture */ }
       releaseVehicle(u.car);
       this.vehicles?.remove(u.car);
@@ -1048,24 +1011,16 @@ export class Police {
 
   // -------------------------------------------------------------- siren ----
 
-  // One voice for the whole pursuit, the nearest unit's, retriggered on an
-  // absolute deadline. Two sirens on top of each other is not twice as
-  // frightening, it is mush — the same argument audio.js makes for capping the
-  // spoken lines at three.
+  // Track the closest responding unit, including while it waits for a gap.
   _siren(px, pz) {
-    if (this._t < this._sirenAt) return;
     let near = null, nd = SIREN_R;
     for (let i = 0; i < this._pool.length; i++) {
       const u = this._pool[i];
-      if (u.free || u.release || (u.cordon && u.mode === 'parked')) continue;
+      if (u.free || u.release || u.mode === 'parked' || u.dead) continue;
       const d = dist(u.x - px, u.z - pz);
       if (d < nd) { nd = d; near = u; }
     }
-    if (!near) return;
-    this._sirenAt = this._t + SIREN_GAP;
-    // sfxAt applies gainAt's 1/r law and refuses anything inaudible, so the
-    // distance question is asked in exactly one place in the whole game.
-    sfxAt('siren_far', SIREN_VOL, near.x, near.z, SIREN_R);
+    this.warning.update(near,this._t);
   }
 
   // ------------------------------------------------------------- driving ----
@@ -1075,6 +1030,11 @@ export class Police {
     if (!car) { u.stuckT += dt; return; }
     if (u.handoff) { u.handoff = false; return; }
     if (dt <= 0) return;
+    if (car.rocketWreck && !car.driver?.dead) {
+      if (!u.dead) u.loseDriver();
+      car.speed = u.speed = 0;
+      return;
+    }
     if (car.driver?.dead) {
       this.traffic.rollDriverless(car,dt);
       u.x = car.x; u.y = car.y; u.z = car.z;
@@ -1087,6 +1047,7 @@ export class Police {
     // ---- round 7: parked with its crew out, or off the rail near you ------
     if (u.mode === 'parked') { this._parked(u, dt); return; }
     if (u.mode === 'free') {
+      endResponse(this.traffic,car);
       if (u.release && car._rammedT > 0) { this._ram(u,dt); return; }
       if (!u.release && freeStep(this, u, dt, this.P, tier)) {
         this._maybeDeploy(u, tier);
@@ -1113,7 +1074,7 @@ export class Police {
     // — the same surrender traffic.js makes in _rammedStep, and for the same
     // reason: a car that snapped back onto its rail mid-shunt would read as an
     // immovable object rather than as a car you just hit.
-    if ((car._rammedT ?? 0) > 0) { this._ram(u, dt); return; }
+    if ((car._rammedT ?? 0) > 0) { endResponse(this.traffic,car); this._ram(u, dt); return; }
 
     const e = u.edge;
     const chase = !u.release;
@@ -1166,6 +1127,8 @@ export class Police {
 
     // ---- arrived: there is nothing left to chase --------------------------
     let arrived = chase && slow && dPlayer < ARRIVE_R;
+    if (chase && slow && !u.cordon && !e.mw)
+      tgt=Math.min(tgt,Math.sqrt(9*Math.max(0,dPlayer-ARRIVE_R+1)));
     if (u.cordon) {
       tgt = Math.min(tgt, u.cordon.speedLimit(u));
       // Following a stationary queue approaches zero asymptotically.
@@ -1222,6 +1185,7 @@ export class Police {
     if (!this.officers.deploy(u, count)) return;
     setDriver(u.car,null);
     u.mode = 'parked'; u.sub = ''; u.parkedAt = this._t;
+    endResponse(this.traffic,u.car);
     u.speed = 0;
     if (u.car) { u.car.speed = 0; u.car._lat = 0; }
     this.stats.deploys++;
@@ -1285,7 +1249,7 @@ export class Police {
     let v = tgt, hard = false;
     const reach = TRAFFIC.lookAhead, reach2 = reach * reach;
     const cars = this.traffic?.cars;
-    if (cars) {
+    if (cars && !this.traffic.responses?.has(u.car)) {
       for (const o of cars) {
         const rx = o.x - u.x, rz = o.z - u.z;
         if (rx * rx + rz * rz > reach2) continue;
@@ -1409,7 +1373,7 @@ export class Police {
     this.sees = false;
     this._t = this._now();
     this._recruitAt = 0;
-    this._sirenAt = 0;
+    this.warning.stop();
     this._coldAt = 0;
     this._hasLast = false;
     this.tier = null;

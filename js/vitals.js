@@ -272,6 +272,9 @@ function curve(v, free, fatal) {
   return d > DMG_CAP ? DMG_CAP : d;
 }
 
+// A destroyed aircraft releases both seats before the next ride sample.
+export const airCrashDamage = speed => curve(speed, AIR_FREE, AIR_FATAL);
+
 /** Which machine is this? The same ducks player.js:78-79 uses, and for the
  *  same reason: main.js keeps game.car / game.heli / game.jet in three slots,
  *  but player.inCar holds whichever one you actually sat in, so a helicopter

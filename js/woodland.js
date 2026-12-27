@@ -163,6 +163,7 @@ export function* distant(world,x0,z0,size,island,step) {
       const sp=spec.sp===SP.PALM?SP.CHESTNUT:spec.sp;
       const height=spec.h*(.83+.24*rnd(id,8))*(1-slope*.13);
       const radius=Math.min(.94*step, spec.rx*.52+step*(.15+.088*trees)*(.86+.31*rnd(id,6)));
+      if(world.antiStrike?.paved?.(x,z,radius))continue;
       if(!plans.has(key))plans.set(key,treeRoads(world.city,cx,cz));
       const plan=plans.get(key);
       if(plan){

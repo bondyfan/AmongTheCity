@@ -163,7 +163,9 @@ export function fillFrame(data,draws,{ scene, camera, renderer, sky, settings, c
   const forest=draws.forestLight ??= new ForestLight();
   color(data,36,sun.color,sun.intensity,forest.update(settings,sky,climate,canopy,draws,eye,performance.now()*.001));
   color(data,40,hemi.color,hemi.intensity,sky.nightK);
-  color(data,44,hemi.groundColor,hemi.intensity,nearby(data,lightPools,eye,draws.tails,scene.userData?.fireLights));
+  const {fireLights,vehicleFireLights}=scene.userData??{};
+  const fires=fireLights && vehicleFireLights ? fireLights.concat(vehicleFireLights) : (fireLights??vehicleFireLights);
+  color(data,44,hemi.groundColor,hemi.intensity,nearby(data,lightPools,eye,draws.tails,fires));
   const dome = sky.dome.material.uniforms;
   packAir(data,airOffset,sky,climate,dome.uHorizon.value);
   color(data,48,dome.uHorizon.value,1,scene.fog?.near ?? 1000);
@@ -202,7 +204,8 @@ export function fillFrame(data,draws,{ scene, camera, renderer, sky, settings, c
   data[399]=weather?.uRain.value ?? 0;
   packCabin(data,eye);
   packRoots(data,rootOffset,eye);
-  packRoom(data,roomOffset,eye,renderer?.toneMappingExposure ?? sky.exposure ?? 1,sky.exposure ?? 1,world?.interiors?.visit?.house);
+  const visit=scene.userData?.interiorVisit ?? world?.interiors?.visit;
+  packRoom(data,roomOffset,eye,renderer?.toneMappingExposure ?? sky.exposure ?? 1,sky.exposure ?? 1,visit?.house,visit);
   // iris.w and the post pass share one weight, including the film's borrowed flat.
   draws.outdoorDaylight=outdoorDaylight(sky,climate,data[roomOffset+9],data[roomOffset+15],forest.strength);
   data[roomOffset+11]=draws.outdoorDaylight;

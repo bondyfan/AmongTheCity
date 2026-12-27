@@ -25,7 +25,7 @@
 // local camera or shouting into the local headphones.
 
 import * as THREE from 'three';
-import { blastVehicles, hullDistance } from './rocket-impact.js';
+import { blastVehicles, sweepVehicles } from './rocket-impact.js';
 import { plumeTexture, plumeBurst, exhaust } from './blast-fx.js';
 import { MISSILE } from './config.js';
 import { missileLaunch, explosion, sfx, sfxAt, spatialCue } from './audio.js';
@@ -101,6 +101,7 @@ export class Weapons {
     this.shake = 0;                 // main.js reads this into the camera
     this.live = [];
     this.blastIds = new Set();
+    this.previous = new WeakMap();
     this.pool = [];
     for (let i = 0; i < POOL; i++) {
       const r = makeRocket();
@@ -205,13 +206,13 @@ export class Weapons {
 
   // The foot armory owns its single shot and reload. The projectile pool,
   // collision sweep, blast, repairs and replication belong to the city.
-  launch(origin,dir) {
+  launch(origin,dir,owner=null) {
     const slot = this.pool.find(r=>!r.grp.visible);
     if (!slot) return false;
     const {x,y,z}=origin;
     slot.grp.position.set(x,y,z);
     slot.grp.visible=true;
-    this.live.push({slot,x,y,z,vx:dir.x*M.v0,vy:dir.y*M.v0,vz:dir.z*M.v0,t:0,trail:0,foot:true});
+    this.live.push({slot,x,y,z,vx:dir.x*M.v0,vy:dir.y*M.v0,vz:dir.z*M.v0,t:0,trail:0,foot:true,pilot:owner});
     missileLaunch?.();
     this.shake=Math.max(this.shake,.13);
     return true;
@@ -235,17 +236,18 @@ export class Weapons {
       }
       m.vy -= M.gravity * dt;
       const nx = m.x + m.vx * dt, ny = m.y + m.vy * dt, nz = m.z + m.vz * dt;
-      const hit = this._trace(m.x, m.y, m.z, nx, ny, nz, ctx, m.foot ? null : m.pilot ?? ctx?.pilot, m.foot);
+      const owner=m.pilot ?? (m.foot ? null : ctx?.pilot);
+      const hit = this._trace(m.x, m.y, m.z, nx, ny, nz, ctx, owner, m.foot, dt);
       exhaust(this.fx.dust, m, hit?.x ?? nx, hit?.y ?? ny, hit?.z ?? nz);
       if (hit) {
-        this.detonate(hit.x, hit.y, hit.z, hit.b, ctx);
+        this.detonate(hit.x, hit.y, hit.z, hit.b, ctx, {owner,vehicle:hit.vehicle});
         m.slot.grp.visible = false;
         this.live.splice(i, 1);
         continue;
       }
       m.x = nx; m.y = ny; m.z = nz;
       if (m.t > M.life) {                       // fuel out — go off in the air
-        this.detonate(m.x, m.y, m.z, null, ctx);
+        this.detonate(m.x, m.y, m.z, null, ctx, {owner});
         m.slot.grp.visible = false;
         this.live.splice(i, 1);
         continue;
@@ -260,34 +262,38 @@ export class Weapons {
       m.slot.flame.scale.y = .8 + Math.random() * .4;
       m.slot.flame.position.z = .5 + .675 * m.slot.flame.scale.y;
     }
+    if (this.live.length) {
+      for (const c of ctx?.cars??[]) {
+        let p=this.previous.get(c);
+        if (!p) this.previous.set(c,p={});
+        p.x=c.x; p.y=c.y??c.mesh?.position?.y??0; p.z=c.z;
+      }
+    } else if (this.tracking) this.previous=new WeakMap();
+    this.tracking=!!this.live.length;
   }
 
   // Walk one frame's path in STEP-sized bites; return the first thing hit.
-  _trace(x0, y0, z0, x1, y1, z1, ctx, pilot, foot) {
+  _trace(x0, y0, z0, x1, y1, z1, ctx, pilot, foot, dt=0) {
     const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
     const L = Math.hypot(dx, dy, dz);
     const n = Math.max(1, Math.ceil(L / (foot ? .32 : STEP)));
     const surface=L>0 && this.world.interiors?.traceImpact?.({x:x0,y:y0,z:z0},{x:dx/L,y:dy/L,z:dz/L},L);
+    const body=sweepVehicles(ctx?.cars,{x:x0,y:y0,z:z0},{x:x1,y:y1,z:z1},pilot,dt?this.previous:null,dt,this.world);
     for (let i = 1; i <= n; i++) {
-      const t = i / n;
+      const t = Math.min(i/n,body?.t??1);
       const x = x0 + dx * t, y = y0 + dy * t, z = z0 + dz * t;
       if (surface && surface.distance<=t*L) return {...surface.point,b:null};
-      const b = this.world.buildingHitAt?.(x, y, z);
+      const b = this.world.buildingHitAt?.(x, y, z, true);
       if (b) return { x, y, z, b };
       // A building already made of boxes is no longer in the footprint index —
       // its own panels answer for it. That is what makes the SECOND rocket
       // behave: it hits whatever is still standing and flies clean through the
       // hole the first one made, instead of either passing through the whole
       // wreck or detonating on a footprint that is no longer there.
-      if (this.world.solidAt?.(x, y, z) || this.world.antiStrike?.solid(x,y,z) ||
+      if (this.world.solidAt?.(x, y, z, true) || this.world.antiStrike?.solid(x,y,z) ||
           this.world.forest?.solid(x,y,z)) return { x, y, z, b: null };
       if (y <= this.world.heightAt(x, z)) return { x, y: this.world.heightAt(x, z), z, b: null };
-      if (ctx?.cars) {
-        for (const c of ctx.cars) {
-          if (c===pilot || Math.abs(c.x-x)>18 || Math.abs(c.z-z)>18) continue;
-          if (hullDistance(c,x,y,z)<.14) return {x,y,z,b:null};
-        }
-      }
+      if (body && t===body.t) return {x,y,z,b:null,vehicle:body.vehicle};
     }
     return null;
   }
@@ -331,7 +337,7 @@ export class Weapons {
         chip.kick = { x:Math.cos(a)*d, y:(Math.random()-.39)*7, z:Math.sin(a)*d };
         this._heat(chip, 0);
       }
-      plumeBurst(this.fx.dust, x, y, z, r, gy);
+      plumeBurst(this.fx.dust, x, y, z, r, gy, !!opts?.vehicle || opts?.vehicleFx);
     }
     if (!remote || dist < REMOTE_LIGHT_R) {
       this.light.position.set(x, y + .5, z);
@@ -361,6 +367,8 @@ export class Weapons {
     // `hit` comes back carrying its id (minted by the city when we did not pass
     // one), which is what the subscribers below hand to the network.
     const hit = { x, y, z, r, ...(opts?.id ? { id: opts.id } : {}), ...(opts?.born!=null ? {born:opts.born} : {}) };
+    // Test cover before the same blast opens a hole in it.
+    blastVehicles(ctx?.cars,hit,remote,this.fx.damage,{...opts,world:this.world,wrecks:this.fx.wrecks});
     if (this.world.applyHit) this.world.applyHit(hit);
     else this.world.damageBuilding?.(b, x, y, z, r);
 
@@ -368,14 +376,13 @@ export class Weapons {
       this.blastIds.add(hit.id);
       if (this.blastIds.size>512) this.blastIds.delete(this.blastIds.values().next().value);
     }
-    blastVehicles(ctx?.cars,hit,remote,this.fx.damage);
     ctx?.peds?.panic?.(x, z, r * 5);
 
     // …and only now, with the world already changed, tell the network. A
     // subscriber that throws is a bug in the subscriber, not a reason for the
     // rocket to half-explode.
     if (!remote && this._det.length)
-      for (const fn of this._det) { try { fn(hit); } catch (e) { console.error(e); } }
+      for (const fn of this._det) { try { fn(hit,!!opts?.vehicle); } catch (e) { console.error(e); } }
   }
 
   /**

@@ -102,7 +102,7 @@ export function forestPatch(survey,cells,i,j) {
     if(!covered(cells,x,z,pad) || (world.brezuvky && maintained(x,z)))return;
     const cell=cells.get(keyAt(x,z)), area=survey.area(cell);
     const y=survey.surface(cell,x,z);
-    if(!Number.isFinite(y) || world.antiStrike?.solid(x,y+.35,z))return;
+    if(!Number.isFinite(y) || world.antiStrike?.paved?.(x,z,pad) || world.antiStrike?.solid(x,y+.35,z))return;
     // The metre mask alone misses the outside of hairpins and widened
     // junctions. The same envelope covers both broken ends of a fallen log.
     if(area.roads && inTreeRoad(area.roads,{x,z,base:y,height:h,stand:true,radius:pad*2},null,world.terrain))return;

@@ -1,5 +1,10 @@
 import * as T from 'three';
-import { FRONT, HALL, MACHINES, RAMP_GRADE } from './hall-site.js';
+import { HALL, MACHINES, grade } from './hall-site.js';
+import { createHallVolume } from './hall-volume.js';
+import { deck, foundation } from './hall-deck.js';
+import { crew } from './hall-crew.js';
+import { equipment } from './hall-stations.js';
+import { glazing } from './hall-glazing.js';
 
 const dark=0x101d26, petrol=0x152d37, shell=0x29414a, slate=0x3c5962, stone=0x79878a;
 const cyan=0x54f7eb, orange=0xff723d, white=0xe7fff9;
@@ -68,12 +73,17 @@ function signs(parent) {
 function shellGeometry(box,lit,sign) {
   // 320 x 260 m industrial shed. Sawtooth ribs and paired orange bands
   // keep it recognisable from the road and from the air.
-  box(petrol,0,23.5,0,320,53,260);
+  box(petrol,0,23.5,-129.69,320,53,.62);
+  for(const d of [-1,1]){
+    box(petrol,d*159.69,23.5,0,.62,53,260);
+    box(shell,d*81.2,23.5,130,157.6,53,.6);
+  }
+  box(petrol,0,27,130,4.8,46,.6);
   box(slate,0,49.6,0,321,.8,261);
   for (let side of [-1,1]) {
     const z=130*side;
     box(dark,0,29,z,320,12,.5);
-    box(shell,0,8,z,320,20,.62);
+    if(side<0)box(shell,0,8,z,320,20,.62);
     box(orange,0,41,z,320,1.4,.84);
     lit(cyan,0,23,z,320,.24,.89);
     for (let i=-15;i<=15;i++) {
@@ -108,9 +118,6 @@ function shellGeometry(box,lit,sign) {
 
 function portal(group,box,lit,sign) {
   box(dark,0,7.77,138.3,28.8,.46,16.9);
-  box(slate,0,-.37,138,28,.74,16);
-  const drop=RAMP_GRADE*7.5;
-  box(slate,0,-.385-drop,153.5,28,.77,15,0,RAMP_GRADE);
   // Fluted canopy, roof lettering, glass-like blue band and guides.
   box(dark,0,5.1,147.2,12,.44,5.8);
   lit(cyan,0,4.93,150.08,11.9,.09,.08);
@@ -118,19 +125,17 @@ function portal(group,box,lit,sign) {
   box(petrol,0,6.28,145.82,28,2.9,.55);
   for (const s of [-1,1]) {
     box(0x274651,s*13.85,3.8,138,.3,7.6,16);
-    box(0x24414d,s*8.6,2.4,145.86,10.8,4.8,.28);
+    box(dark,s*8.6,1.1,145.86,10.8,.1,.28);
     for (let i=0;i<5;i++) {
       box(dark,s*(3.28+2.6*i),2.5,145.88,.18,5,.44);
       box(dark,s*13.72,3.75,130+i*3.8,.23,7.5,.23);
     }
     lit(cyan,s*8.6,1.1,146.03,10.8,.085,.064);
     lit(cyan,s*13.62,1.1,138,.06,.085,15.8);
-    for (let i=0;i<10;i++) box(shell,s*7,-.002,130.8+i*1.6,14,.01,.031);
     lit(cyan,s*2,.011,139.25,.066,.015,13.5);
-    lit(cyan,s*2,.015-drop,153.5,.066,.015,15,0,RAMP_GRADE);
-    for (let i=0;i<7;i++) {
-      const z=154.6-i*3.3;
-      lit(orange,s*.42,.02-RAMP_GRADE*Math.max(0,z-FRONT),z,.96,.012,.14,0,0,-s*.55);
+    for(let i=0;i<6;i++) {
+      box(i%2?slate:shell,s*10.4,1.12+i*.72,130.44,6.35,.69,.17);
+      lit(i===4?orange:slate,s*10.4,1.3+i*.72,130.54,5.75,.026,.034);
     }
     for (let i=0;i<6;i++) box(dark,s*13.6,3.8,130.7+i*2.7,.24,7.6,.2);
     for (let i=0;i<5;i++) {
@@ -138,16 +143,13 @@ function portal(group,box,lit,sign) {
       lit(white,s*5.2,7.2,131.2+i*3.1,8.4,.1,.09);
     }
   }
-  // Inner door. These two dark leaves are the last thing visible in the
-  // hall and the first thing visible on returning from the arena.
-  box(dark,0,1.98,130.42,5.15,4,.28);
-  for (const s of [-1,1]) {
-    box(petrol,s*1.205,1.9,130.62,2.385,3.8,.18);
-    lit(cyan,s*1.205,1.65,130.72,2.38,.105,.025);
-    for (const y of [.61,3.24]) box(orange,s*1.2,y,130.74,.18,1.2,.05,-s*.54);
-    lit(cyan,s*2.48,1.97,130.67,.07,3.94,.08);
+  for(const d of [-1,1]){
+    lit(cyan,d*2.5,2,130.39,.075,4,.09);
+    lit(orange,d*2.5,2,129.61,.075,4,.09);
+    box(slate,d*2.64,2,130,.32,4,.73);
   }
-  sign('ANTI STRIKE • 01',0,4.45,130.7,5.4,.9,'#54f7eb');
+  sign('01    /    ČEKÁRNA',0,4.61,130.44,6,.87,'#54f7eb');
+  sign('VÝCHOD',0,4.61,129.56,5,.87,'#ffb48e',PI);
   for (const [l,r] of MACHINES) {
     const x=(l+r)/2;
     box(dark,x,1.04,135.5,r-l,2.08,1);
@@ -155,9 +157,9 @@ function portal(group,box,lit,sign) {
     box(orange,x,1.82,136.02,r-l,.43,.06);
     box(petrol,x,1.06,136.02,1.4,.93,.12);
     sign('VSTUPENKY',x,1.81,136.07,1.52,.38);
-    sign('E   /   KOUPIT',x,1.21,136.1,1.36,.42,'#54f7eb');
-    lit(cyan,x,.78,136.14,.86,.036,.03);
-    box(dark,x,.688,136.14,.84,.12,.19);
+    sign('E   /   KOUPIT',x,1.31,136.1,1.36,.42,'#54f7eb');
+    lit(cyan,x,1.04,136.14,1.05,.031,.04);
+    box(dark,x,.86,136.14,1.06,.31,.06);
     sign('POKLADNA',x,2.74,135.62,3.6,.68,'#ffb48e');
     for (const s of [-1,1]) box(dark,x+s*1.45,5.22,135.51,.045,4.71,.045);
   }
@@ -170,26 +172,30 @@ function portal(group,box,lit,sign) {
     panel(orange,-s*1.53,2.39,.01,.09,4.78,.19);
     panel(cyan,0,1.12,0,3.2,.08,.19);
     panel.finish();
-    moving.push({s,leaf});
+    const gate=new T.Group();
+    group.add(gate);
+    const inner=boxes(gate,new T.MeshBasicMaterial());
+    inner(petrol,0,2,0,2.4,4,.23);
+    inner(0x294453,0,2,0,2.22,3.8,.26);
+    inner(cyan,0,1.65,0,2.38,.085,.29);
+    for(const y of [.64,3.16])inner(orange,0,y,0,.15,1.15,.285,-s*.54);
+    inner.finish();
+    moving.push({s,leaf,gate});
   }
-  return open=>{
-    for (const {s,leaf} of moving) leaf.position.set(s*(1.6+open*3.22),0,146.18);
+  return (open,value=0)=>{
+    for(const {s,leaf,gate} of moving) {
+      leaf.position.set(s*(1.6+open*3.22),0,145.86);
+      gate.position.set(s*(1.2+value*2.46),0,130);
+    }
   };
 }
 
-function approach(box,lit,sign,terrain) {
-  const ground=z=>terrain.heightAt(HALL.x,HALL.z+z)-HALL.y;
-  // Short access lane follows the terrain at the junction with Polabská.
-  for (let z=161;z<194;z++) {
-    const y=ground(z), end=ground(z+1);
-    box(shell,0,(y+end)*.5-.06,z+.5,16,.21,1.04,0,y-end);
-    for (const s of [-1,1]) box(0xddd5bb,s*6,(y+end)*.5+.052,z+.5,.14,.012,1.04,0,y-end);
-  }
+function approach(box,lit,sign) {
   for (const s of [-1,1]) {
     for (let i=0;i<6;i++) {
       const z=151+i*6.6;
-      box(petrol,s*8.5,.32,z,.3,1.56,.3);
-      lit(cyan,s*8.5,1.1,z,.34,.23,.34);
+      box(petrol,s*8.5,.32+grade(z),z,.3,1.56,.3);
+      lit(cyan,s*8.5,1.1+grade(z),z,.34,.23,.34);
     }
     box(dark,s*10,5.2,186,.58,12,.58);
     lit(orange,s*10,10.8,186,.68,.21,.68);
@@ -201,7 +207,7 @@ function approach(box,lit,sign,terrain) {
   }
 }
 
-export function buildHall(scene,terrain) {
+export function buildHall(scene,damage) {
   const group=new T.Group();
   group.name='Anti Strike';
   group.position.set(HALL.x,HALL.y,HALL.z);
@@ -210,17 +216,46 @@ export function buildHall(scene,terrain) {
   const sign=signs(group);
   shellGeometry(box,lit,sign);
   const doors=portal(group,box,lit,sign);
-  approach(box,lit,sign,terrain);
+  const panes=glazing(group,damage);
+  approach(box,lit,sign);
+  foundation(box,lit);
   box.finish();
   lit.finish();
   doors(0);
-  const light=new T.PointLight(0xc3eeff,70,19,1.45);
-  light.position.set(0,5.3,139);
-  group.add(light);
+  const interior=new T.Group();
+  interior.name='Odbavení';
+  interior.visible=false;
+  group.add(interior);
+  let agents,devices,volume;
+  function fitOut() {
+    deck(interior);
+    volume=createHallVolume(interior);
+    agents=crew(interior);
+    devices=equipment(interior,boxes,signs);
+    for(const z of [139,119]){
+      const light=new T.PointLight(0xc3eeff,70,19,1.45);
+      light.position.set(0,5.3,z);interior.add(light);
+    }
+  }
   scene.add(group);
   return {
-    group,doors,light,
+    group,doors,panes,
+    step(dt,player,tickets,wave){
+      if(!volume)fitOut();
+      interior.visible=true;
+      const p=tickets?.progress??0;
+      volume.step(dt,p,tickets?.mode);
+      agents(player,wave);
+      devices.step(player,tickets,p);
+    },
+    hide(){
+      if(interior.visible)devices.release();
+      interior.visible=false;
+    },
     dispose(){
+      panes.dispose();
+      devices?.release();
+      volume?.dispose();
       group.removeFromParent();
       const materials=new Set();
       group.traverse(o=>{

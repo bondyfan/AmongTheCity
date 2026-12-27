@@ -77,7 +77,7 @@ export function buildAirfields(scene, world = null) {
 export function nearestParked(list, x, z, r = 6.5) {
   let best = null, bestD = r * r;
   for (const v of list) {
-    if (v.airborne) continue;
+    if (v.airborne || v.damage>=1) continue;
     const d = (v.x - x) ** 2 + (v.z - z) ** 2;
     if (d < bestD) { bestD = d; best = v; }
   }

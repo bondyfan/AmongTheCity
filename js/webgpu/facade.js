@@ -72,6 +72,34 @@ fn wallMaterial(style:f32,p:vec3f,n:vec3f,tint:vec3f,dx:vec3f,dy:vec3f) -> Groun
       c*=1.+pores*.094*(1.-smoothstep(.013,.034,footprint));
       slope=vec2f(grit,noise(st*10.4)-.5)*.052*detail;
     }
+  } else if (style==16.) {
+    // Weathered quarry faces, vertical joints and rust stains on the scree.
+    let rock=vec2f(world.x+.63*world.z,.45*world.y-.17*world.z);
+    let strata=noise(rock*vec2f(.65,.32));
+    let seam=noise(rock*vec2f(2.4,.62)+strata*.53);
+    let grit=noise(rock*7.7);
+    let crack=smoothstep(.013,.113,abs(seam-.52));
+    let moss=smoothstep(.47,.88,strata*.75+seam*.28+.15*n.y);
+    c=mix(c,vec3f(.118,.132,.052),moss)*(.45+.44*strata+.4*crack+.29*grit);
+    c*=mix(vec3f(.78,.82,.91),vec3f(1.08,.96,.78),noise(rock*.41));
+    slope=vec2f(seam-.5,grit-.5)*.51;
+  } else if (style==15.) {
+    // Kunětická hora. Irregular dark blocks, pale lime joints. Keep the
+    // pattern on the masonry even when the camera origin changes.
+    let q=st*vec2f(2.65,4.1);
+    let bend=noise(q*.67)-.5+.23*(noise(q*3.1)-.5);
+    let row=floor(q.y+.39*bend);
+    let p0=vec2f(q.x*(.78+.48*hash(vec2f(row,43.)))+hash(vec2f(4.,row))+.35*bend,q.y+.39*bend);
+    let cell=floor(p0);
+    let b=abs(fract(p0)-.5);
+    let edge=max(max(b.x,b.y),.65*(b.x+b.y));
+    let blur=clamp(footprint*1.52,.018,.25);
+    let mortar=smoothstep(.43-blur,.47+blur,edge);
+    let tone=.26+.91*hash(cell)+.36*noise(q*4.8);
+    let fade=1.-smoothstep(.12,.48,footprint);
+    c*=mix(1.,mix(tone,1.8,mortar),fade)*(.78+.29*age+.15*noise(st*.43));
+    slope=(fract(p0)-.5)*(.25+.39*mortar)*fade;
+    rough=.95;
   } else if (style==4.) {
     // Patinated copper on the Green Gate and other surveyed roofs.
     // Each folded seam follows the eave. Fade it before the thin ribs

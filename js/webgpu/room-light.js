@@ -1,10 +1,12 @@
 import { roof, axis, shade } from '../indoor-light/profiles.js';
 import { flatLight } from '../roomlight.js';
 import { dealerUniforms } from '../stores/showlight.js';
+import { INTERIOR } from '../config.js';
+import { MAX_SLAB_RUNS } from '../room-detail/ground.js';
 
 // The visited flat, its hallway and the showroom already maintain these
 // coordinates for WebGL. Subtract the eye before conversion to float32.
-export const roomSize=21*4;
+export const roomSize=(29+MAX_SLAB_RUNS)*4;
 const flatRows=['flatAxes','flatSize','flatSun','flatLamp','flatHall','flatLimits'];
 function relative(data,k,pos,eye) {
   data[k]=pos.x-eye.x;
@@ -27,7 +29,41 @@ function liftLight(data,k,eye,house) {
     data.set([x,y,z,lens.y-cab.y,ux,uz,vx,vz],k);
   }
 }
-export function packRoom(data,k,eye,exposure,base,house) {
+function ceilingLights(data,k,eye,visit) {
+  data.fill(0,k,k+28);
+  const r=visit?.rooms;
+  if(visit?.pickup && (!r || r.model.pickup===visit.pickup)) {
+    const {group,layout:l}=visit.pickup;
+    const {x,y,z}=group.position,c=Math.cos(group.rotation.y),s=Math.sin(group.rotation.y);
+    data.set([c,-s,s,c],k);
+    // The counter and its approach share a lit area bounded by the walls.
+    for(let i=0;i<2;i++) {
+      const u=i?.2:l.clerkX, v=i?-1.35:l.deskZ+.46;
+      data.set([x+c*u+s*v-eye.x,y+l.height-.37-eye.y,z-s*u+c*v-eye.z,38,
+        1,.98,.95,y+(i?l.height:0)-eye.y,
+        u+l.edge,v-l.split,l.edge-u,-v],k+4+i*12);
+    }
+    return;
+  }
+  if (!r || r.model.damaged || r.model.roomsHidden) return;
+  const {fr,floors}=r.model.plan;
+  data.set([fr.ux,fr.uz,fr.vx,fr.vz],k);
+  for (let i=0;i<2;i++) {
+    const lamp=visit.lights[i], room=lamp.userData.room;
+    if (!room || !lamp.intensity) continue;
+    const {x,y,z}=lamp.position, c=lamp.color;
+    const u=(x-fr.cx)*fr.ux+(z-fr.cz)*fr.uz, v=(x-fr.cx)*fr.vx+(z-fr.cz)*fr.vz;
+    data.set([x-eye.x,y-eye.y,z-eye.z,lamp.intensity,
+      c.r,c.g,c.b,0,
+      u-room.u0,v-room.v0,room.u1-u,room.v1-v],k+4+i*12);
+  }
+  // Both lamps visit one storey. Share its actual vertical limits in
+  // the two spare tint components, including the space above pendants.
+  const floor=floors[r.fi].y;
+  data[k+11]=floor-eye.y;
+  data[k+23]=(floors[r.fi+1]?.y ?? floor+r.model.plan.sH)-INTERIOR.slabT-eye.y;
+}
+export function packRoom(data,k,eye,exposure,base,house,visit) {
   data.set([roof[0]-eye.x,roof[1]-eye.z,roof[2],roof[3],
     axis[0],axis[1],shade[1]-eye.y,shade[2]-eye.y,
     shade[0],base/Math.max(.01,exposure),.86/Math.max(.01,base),0],k);
@@ -39,7 +75,15 @@ export function packRoom(data,k,eye,exposure,base,house) {
   relative(data,k+64,d.dealerGate.value,eye);
   d.dealerAxes.value.toArray(data,k+68);
   d.dealerRoom.value.toArray(data,k+72);
-  liftLight(data,k+76,eye,house);
+  ceilingLights(data,k+76,eye,visit);
+  data.fill(0,k+104,k+roomSize-8);
+  const r=visit?.rooms;
+  if (r?.ground && !r.model.damaged && !r.model.roomsHidden) {
+    const {fr}=r.model.plan, {rows,y}=r.ground;
+    data.set([fr.cx-eye.x,fr.cz-eye.z,y-eye.y,rows.length],k+104);
+    for (let i=0;i<rows.length;i++) data.set(rows[i],k+108+4*i);
+  }
+  liftLight(data,k+roomSize-8,eye,house);
 }
 
 export const roomFields=/* wgsl */`
@@ -48,10 +92,45 @@ export const roomFields=/* wgsl */`
   flatLamp:vec4f, flatHall:vec4f, flatLimits:vec4f,
   flatPanes:array<vec4f,6>,
   dealerGate:vec4f, dealerAxes:vec4f, dealerRoom:vec4f,
+  roomAxes:vec4f, roomLights:array<vec4f,6>,
+  slabOrigin:vec4f, slabRuns:array<vec4f,${MAX_SLAB_RUNS}>,
   liftLamp:vec4f, liftAxes:vec4f,
 `;
 
 export const roomLight=/* wgsl */`
+fn insideSlab(p:vec3f) -> bool {
+  let origin=frame.slabOrigin;
+  if(origin.w==0. || p.y<origin.z-.015 || p.y>origin.z+.55) {return false;}
+  let d=p.xz-origin.xy;
+  let uv=vec2f(dot(d,frame.roomAxes.xy),dot(d,frame.roomAxes.zw));
+  for(var i=0u;i<u32(origin.w);i++) {
+    let b=frame.slabRuns[i];
+    if(all(uv>=b.xy) && all(uv<=b.zw)) {return true;}
+  }
+  return false;
+}
+
+fn ceilingFill(p:vec3f,n:vec3f,base:vec3f) -> vec3f {
+  if(p.y<frame.roomLights[1].w-.035 || p.y>frame.roomLights[4].w+.035) {return vec3f(0.);}
+  var fill=vec3f(0.);
+  for(var i=0u;i<6u;i+=3u) {
+    let lamp=frame.roomLights[i];
+    let tint=frame.roomLights[i+1u];
+    let l=lamp.xyz-p;
+    if(lamp.w<=0.) {continue;}
+    let a=frame.roomAxes;
+    let uv=vec2f(dot(l.xz,a.xy),dot(l.xz,a.zw));
+    let edge=frame.roomLights[i+2u]-vec4f(uv,-uv);
+    let wall=min(min(edge.x,edge.y),min(edge.z,edge.w));
+    if(wall<-.05) {continue;}
+    let r2=max(.02,dot(l,l));
+    let incidence=max(.0,dot(n,l)*inverseSqrt(r2));
+    let reach=(1.-smoothstep(8.,30.,r2))*smoothstep(-.05,.08,wall);
+    fill+=tint.rgb*lamp.w*(.035+.18*incidence)*reach/(1.65+r2);
+  }
+  return fill*base*frame.iris.z;
+}
+
 fn underRoof(p:vec3f,rgb:vec3f) -> vec3f {
   if(frame.iris.x<=0.) { return rgb; }
   let d=p.xz-frame.ceilingBox.xy;

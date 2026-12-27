@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { blocks,bases,sites } from './match-map.js';
+import { createHallVolume } from './hall-volume.js';
 
 const {PI}=Math, half=PI/2;
 function paint(w,h,draw) {
@@ -44,8 +45,9 @@ function floor(scene,rnd) {
     }
     grain(c,w,h,rnd,155000);
   });
-  map.repeat.set(14,15);
-  const mesh=new T.Mesh(new T.PlaneGeometry(90,94),new T.MeshStandardMaterial({map,roughness:.96}));
+  map.repeat.set(12,12);
+  const mesh=new T.Mesh(new T.PlaneGeometry(76,76),new T.MeshStandardMaterial({map,roughness:.96}));
+  mesh.name='Dead Dust / dlažba';
   mesh.rotation.x=-half;mesh.receiveShadow=true;
   scene.add(mesh);
 }
@@ -53,28 +55,17 @@ function floor(scene,rnd) {
 export function buildArena(scene,mode) {
   let seed=414;
   const rnd=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
-  scene.background=new T.Color(0x99d3e6);
-  // The city's global fog discards everything outside its streamed tiles.
-  // This courtyard has its own metre origin and an enclosed horizon.
-  scene.fog=null;
-  const sky=new T.Mesh(new T.SphereGeometry(160,32,20),new T.ShaderMaterial({
-    side:T.BackSide,depthWrite:false,
-    vertexShader:'varying vec3 dir; void main(){dir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-    fragmentShader:`varying vec3 dir;
-      void main(){
-        vec3 n=normalize(dir);float l=pow(max(0.,dot(n,normalize(vec3(-.6,.9,.42)))),14.);
-        gl_FragColor=vec4(mix(vec3(1.,.84,.62),vec3(.105,.50,.84),smoothstep(-.06,.64,n.y))+l*.5,1.);
-        #include <colorspace_fragment>
-      }`,
-  }));
-  sky.renderOrder=-10;scene.add(sky);
+  const projection=createHallVolume(scene,{inMatch:true});
+  // Match coordinates are local metres, independent of the city fog and clock.
+  scene.fog=new T.Fog(0xf8d9af,60,150);
   const sun=new T.DirectionalLight(0xffecc9,2.38);
   sun.position.set(-42,69,32);
   sun.castShadow=true;
-  Object.assign(sun.shadow.camera,{left:-56,right:56,top:56,bottom:-56,far:170});
+  Object.assign(sun.shadow.camera,{left:-70,right:70,top:70,bottom:-70,near:.2,far:185});
   sun.shadow.camera.updateProjectionMatrix();
   sun.shadow.mapSize.set(2048,2048);sun.shadow.normalBias=.028;sun.shadow.bias=-.0002;
-  scene.add(sun,new T.HemisphereLight(0xd0eeff,0xffd095,1.64));
+  const hemi=new T.HemisphereLight(0xd0eeff,0xffd095,1.64);
+  scene.add(sun,hemi);
   floor(scene,rnd);
 
   const stone=plaster(rnd),plain=new T.MeshStandardMaterial({roughness:.76});
@@ -199,32 +190,26 @@ export function buildArena(scene,mode) {
   });
   for(let i=0;i<40;i++) {
     const a=2.4*i,r=58+rnd()*24,h=9+rnd()*16;
-    const x=Math.sin(a)*r,z=Math.cos(a)*r;
+    let x=Math.sin(a)*r,z=Math.cos(a)*r;
+    // Keep scenery outside both service lanes and the team entrances.
+    if(x< -31 && Math.abs(z)<60)z=Math.sign(z||1)*65;
+    if(x<23 && Math.abs(z)>=38 && Math.abs(z)<60)z=Math.sign(z)*61;
+    if(x< -56)continue;
     box(façades[i%6],x,h/2,z,12,h,12);
     if (i%5===1) {
       col(cream,x,h+2,z,5,4,5);add('dome',teal,x,h+4,z,6,6,6);
     } else if(i%3===0) palm(x,h>14?z-6:z+6,h+5);
   }
-  const gates=[];
   for(const [index,b] of bases.entries()) {
     const s=index?1:-1,x=b.x;
     box(0x152d37,x,4.42,s*36,5.25,1.24,1.6);
     box(0x152d37,x,4.7,s*38.9,5,.3,4.4);
     for(const side of [-1,1]) {
       sign('ANTI STRIKE • 01',x,4.36,s*36+side*.82,4.44,.72,side===1?0:PI,'#54f7eb');
-      const leaf=new T.Group();
-      for(const [c,y,w,h,d,r] of [[0x152d37,1.9,2.4,3.8,.14,0],[0x54f7eb,1.65,2.39,.105,.18,0],
-        [0xff723d,.61,.18,1.29,.19,-side*.54],[0xff723d,3.24,.18,1.2,.19,-side*.54]]) {
-        const m=new T.Mesh(new T.BoxGeometry(w,h,d),new T.MeshStandardMaterial({color:c,emissive:c,emissiveIntensity:.3}));
-        m.position.y=y;m.rotation.z=r;leaf.add(m);
-      }
-      leaf.position.set(x+side*1.2,0,s*36);
-      scene.add(leaf);gates.push({leaf,side,x});
     }
-    sign('START',x,.018,b.z,4.1,1.7,index?0:PI,'#fffdfa',index?'#b54a22':'#14669a',true);
     // A projecting canopy and enamel plaque frame each starting courtyard.
     const facing=index?0:PI;
-    sign(mode==='bomb'?(index?'B   ←      •      →   A':'A   ←      •      →   B'):'SLUNEČNÍ DVŮR',x,2.03,s*22.56,5.1,1.27,facing);
+    sign(mode==='bomb'?(index?'B   ←      •      →   A':'A   ←      •      →   B'):'01 DEAD DUST',x,2.03,s*22.56,5.1,1.27,facing);
     box(iron,x,2.03,s*22.42,5.25,1.4,.24);
     for(let i=0;i<20;i++) {
       const px=x+(i-9.5)*.298;
@@ -261,13 +246,12 @@ export function buildArena(scene,mode) {
     }
   }
   const pads=[];
-  for (const site of [...bases,...(mode==='bomb'?sites:[])]) {
-    const base=bases.includes(site);
-    const color=base?(site.name==='P'?0x56deff:0xff9a52):0xff612d;
+  for (const site of mode==='bomb'?sites:[]) {
+    const color=0xff612d;
     const ring=new T.Mesh(new T.RingGeometry(3.12,3.35,64),new T.MeshBasicMaterial({color,transparent:true}));
     ring.position.set(site.x,.022,site.z);ring.rotation.x=-half;
-    scene.add(ring);pads.push({ring,base});
-    if(!base)sign(site.name,site.x,.018,site.z,3.8,3.8,0,'#fff7dd','#b04026',true);
+    scene.add(ring);pads.push(ring);
+    sign(site.name,site.x,.018,site.z,3.8,3.8,0,'#fff7dd','#b04026',true);
   }
   for(const [name,x,z,side] of [['A',27.9,2,-1],['B',-27.9,-2,1]]) {
     if(mode==='bomb')sign(name,x,2.4,z,2.8,2.8,side*half,'#fff7dd','#b04026');
@@ -294,16 +278,11 @@ export function buildArena(scene,mode) {
     mesh.castShadow=mesh.receiveShadow=true;
     scene.add(mesh);
   }
-  let opened=0;
   return {
-    step(phase,time,dt) {
-      opened=phase==='teams'?0:Math.min(1,opened+dt*1.8);
-      for(const g of gates)g.leaf.position.x=g.x+g.side*(1.2+T.MathUtils.smoothstep(opened,0,1)*2.5);
-      for(const {ring,base} of pads){
-        ring.visible=!base || phase==='staging' || phase==='count';
-        ring.material.opacity=.8+.18*Math.sin(time*5);
-      }
+    sun,hemi,
+    step(phase,time) {
+      for(const ring of pads)ring.material.opacity=.8+.18*Math.sin(time*5);
     },
-    dispose() {sun.shadow.dispose();}
+    dispose() {projection.dispose();sun.shadow.dispose();}
   };
 }

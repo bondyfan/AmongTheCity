@@ -1,6 +1,7 @@
 import { H,ring,sides,gates } from './plan.js';
 import { corner,mainDoor,stairTower,shopBays,mark } from './frontage.js';
 import { fittings } from './fittings.js';
+import { fascia,streetPane } from './breach.js';
 
 const red=0xc12326, brick=0xbe8761, stone=0xe0dfd9, frame=0x46525c, white=0xfaf9ee;
 const roof=3*H;
@@ -14,7 +15,8 @@ function strip(k,x,z,side) {
       const [u,v]=p(s,f,y);k.box(u,v,y,a?d:w,a?w:d,h,col,m,solid);
     },
     sign(s,f,y,w,h,t,bg,ink) {
-      const [u,v]=p(s,f,y);k.sign(u,v,y,side,w,h,t,bg,ink);
+      const [u,v]=p(s,f,y);
+      fascia(k,u,v,y,a?.02:w,a?w:.02,h,()=>k.sign(u,v,y,side,w,h,t,bg,ink));
     }
   };
 }
@@ -27,20 +29,29 @@ function prior(k,F,len) {
     for(let i=0;i<count;i++) {
       const s=(i+.5)*pitch, y=n*H+(n===2?3:2.52);
       const w=pitch*.437,h=n===2?1.38:1.96,c=Math.min(.76,w*.38);
-      const pane=(s1,s2,y1,y2,y3,y4,col,m)=>k.quad(p(s1,.23,y1),p(s2,.23,y2),p(s2,.23,y3),p(s1,.23,y4),col,m);
-      const col=wall?brick:0x567282,m=wall?'stone':'mirror';
-      pane(s-w,s+w,y-h+c,y-h+c,y+h-c,y+h-c,col,m);
-      pane(s-w,s+w,y+h-c,y+h-c,y+h,y+h,col,m); // clipped by the corner cheeks below
-      pane(s-w+c,s+w-c,y-h,y-h,y-h+c,y-h+c,col,m);
-      for(const sign of [-1,1]) {
-        const edge=s+w*sign,inner=edge-c*sign;
-        k.quad(p(inner,.23,y-h),p(edge,.23,y-h+c),p(inner,.23,y-h+c),p(inner,.23,y-h),col,m);
-        k.quad(p(inner,.25,y+h),p(edge,.25,y+h-c),p(edge,.25,y+h),p(inner,.25,y+h),red,'stone');
-      }
       if(wall) {
+        box(s,.222,y-h,2*w,.016,2*h,brick);
         for(let j=-9;j<=9;j++)box(s,.26,y+j*.19,2*w-(Math.abs(j)>6?1:0),.018,.027,0x966347);
         for(const dh of [-.26,.26])box(s,.32,y+dh,2*w,.2,.11,0x815b49);
       } else {
+        const split=y+h*.45;
+        for(const sign of [-1,1])for(const upper of [false,true]){
+          const edge=s+w*sign,inner=edge-c*sign,lo=upper?split:y-h,hi=upper?y+h:split;
+          const [u,v]=p(s+w*sign/2,.23,lo),along=F.side==='S'||F.side==='N';
+          streetPane(k,u,v,lo,()=>{
+            k.solids.add(u,v,lo,along?w:.038,along?.038:w,hi-lo,'glass');
+            const quad=(a,b,c,d)=>k.quad(a,b,c,d,0x567282,'mirror');
+            const at=(x,t)=>p(x,.23,t);
+            if(upper){
+              const start=Math.max(split,hi-c);
+              if(start>split)quad(at(s,lo),at(edge,lo),at(edge,start),at(s,start));
+              quad(at(s,start),at(edge,start),at(inner,hi),at(s,hi));
+            }else{
+              quad(at(s,lo),at(inner,lo),at(edge,lo+c),at(s,lo+c));
+              quad(at(s,lo+c),at(edge,lo+c),at(edge,hi),at(s,hi));
+            }
+          });
+        }
         box(s,.28,y-h,.09,.13,2*h,red);
         box(s,.28,y+h*.45,w*2,.13,.09,red);
         box(s,.27,y-h-.07,w*2-c*2,.25,.07,0x86232b);
@@ -52,8 +63,11 @@ function prior(k,F,len) {
 
 function curtain(F,start,end,y,top) {
   const {box}=F,len=end-start,mid=(start+end)/2;
-  box(mid,.06,y,len,.21,top-y,0x44647a,'mirror',true);
   const bays=Math.ceil(len/2.1);
+  for(let i=0;i<bays;i++)for(let lo=y;lo<top-.001;lo+=2.6){
+    const s=start+(i+.5)*len/bays,[u,v]=F.p(s,.06,lo);
+    streetPane(F.k,u,v,lo,()=>box(s,.06,lo,len/bays,.21,Math.min(2.6,top-lo),0x44647a,'mirror',true));
+  }
   for(let i=0;i<=bays;i++)box(start+i*len/bays,.23,y,.066,.14,top-y,frame);
   for(let i=y;i<top;i+=2.6)box(mid,.24,i,len,.14,.08,0x8c999d);
   for(let i=H-.95;i<top;i+=H)if(i>=y)box(mid,.185,i,len,.03,.84,0x223447,'mirror');
@@ -85,7 +99,10 @@ function sidePanel(F,x,r,isCorner,street) {
   for(let j=0;j<count;j++){
     const dx=w/count,s=x+(j+.5)*dx;
     if(street && j%5!==4 && dx>2){
-      box(s,.28,.25,dx-.35,.15,3.65,0x48677a,'mirror');
+      for(const side of [-1,1]){
+        const x=s+side*(dx-.35)/4,[u,v]=F.p(x,.28,.25);
+        streetPane(F.k,u,v,.25,()=>box(x,.28,.25,(dx-.35)/2,.15,3.65,0x48677a,'mirror',true));
+      }
       box(s,.38,.28,.08,.08,3.62,frame);
       box(s,.4,3.35,dx-.3,.2,.11,frame);
       box(s,.38,.13,dx-.27,.4,.16,0x868783);
@@ -98,6 +115,7 @@ function sidePanel(F,x,r,isCorner,street) {
 }
 
 export function exterior(k) {
+  k.facade=true;
   ring.forEach(([u,v],i)=>{
     const [x,z]=ring[(i+1)%ring.length],lo=Math.min(x,u),bottom=Math.min(v,z);
     const side=x>u?'S':x<u?'N':z>v?'E':'W';
@@ -165,6 +183,7 @@ export function exterior(k) {
     for(let j=-2;j<=2;j++)f.box(x+j*2.35,-.3,roof+.82,1.9,.24,.31,0x145599);
   }
   south.sign(4,3.28,4.32,7,.54,'ELEMENT GYMS',0x202125,0xc4ed30);
+  k.facade=false;
   k.solids.plaza?.draw(k);
   for(const {a,b,gate,length,drop} of k.solids.approaches) {
     if(gate===gates[0])continue;

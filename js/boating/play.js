@@ -67,7 +67,7 @@ export class WaterPlay {
     const spawn=!this.ride && free.length<6 && !free.some(b=>distance(pos,b)<92);
     const pass=this.trafficIn<=0 && !this.boats.some(b=>b.ai);
     if(!spawn && !pass) return;
-    const bank=this.waters.bank(pos.x,pos.z);
+    const bank=this.waters.bank(pos.x,pos.z,85,true);
     if(!bank) return;
     if(spawn) {
       for(const b of moorings(this.waters,bank,this.boats,types)) {

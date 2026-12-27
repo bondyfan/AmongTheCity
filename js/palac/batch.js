@@ -3,6 +3,7 @@ import { finishesByName,lighting } from './lighting.js';
 import { lettering,paving } from './street-finishes.js';
 import { streetGlass } from './street-glass.js';
 import { BASE,C,S,sides } from './plan.js';
+import { panels } from './breach.js';
 
 const interior={in:'hall',light:'strip',glass:'pane',sign:'lettering'};
 
@@ -34,6 +35,7 @@ export class Batch {
   constructor(scene,solids,world) {
     this.scene=scene;
     this.solids=solids;
+    this.panelIndex=0;
     this.root=new THREE.Group();
     this.root.name='Palác Pardubice';
     this.root.position.set(788.6,BASE,-484.3);
@@ -78,6 +80,10 @@ export class Batch {
   }
   box(u,v,y,w,d,h,col,m='in',solid=false) {
     if(w<=0||d<=0||h<=0)return;
+    if(this.fittings&&!this.solids.fixture && (solid===true || !solid) &&
+       (this.facade && m!=='lamp' && m!=='light' && (solid || Math.max(w,d,h)>.65) ||
+        !this.facade && Math.min(w,d)<.45 && Math.max(w,d)>1.3 && h>1.3 && (solid || m==='in')))
+      return panels(this,u,v,y,w,d,h,col,m,solid);
     if(solid)this.solids.add(u,v,y,w,d,h,solid===true?'wall':solid);
     else if(this.solids.fixture)this.solids.add(u,v,y,w,d,h).rayOnly=true;
     const a=u-w/2,b=u+w/2,l=v-d/2,r=v+d/2,t=y+h;

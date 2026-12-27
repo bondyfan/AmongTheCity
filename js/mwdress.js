@@ -13,7 +13,8 @@
 
 import { SURF } from './surfaces.js';
 import { COLORS } from './config.js';
-import { barrierPlan, K_MEDIAN, K_RAIL, MEDIAN_H, RAIL_H, STRIDE, DELIN_STEP } from './mwplan.js';
+import { barrierPlan, K_MEDIAN, K_RAIL, MEDIAN_H, RAIL_H, STRIDE, DELIN_STEP,
+  MEDIAN_PROFILE as NJ, RAIL_PROFILE as WB, RAIL_BACK, TERMINAL_DROP } from './mwplan.js';
 
 const lin = (hex) => {
   const f = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
@@ -24,13 +25,6 @@ const CONCRETE = lin(0xb3afa5), CONCRETE_SH = lin(0x9d998f);
 const STEEL = lin(0xa9aeb3), STEEL_SH = lin(0x8a8f94), POST = lin(0x7f8489);
 let ASPHALT = null;
 
-// The New Jersey half profile, [offset toward the road from the barrier's
-// centre, height over the deck]: a foot buried 8 cm, the 7.5 cm kerb step,
-// the steep lower slope that lifts a wheel, the upper face, the 15 cm top.
-const NJ = [[0.31, -0.08], [0.30, 0.075], [0.20, 0.33], [0.075, MEDIAN_H], [0, MEDIAN_H]];
-// W-beam: [offset toward the road from the rail line, height], two faces
-// folded outward at mid height so the light breaks across the beam
-const WB = [[0, RAIL_H - 0.31], [0.06, RAIL_H - 0.155], [0, RAIL_H]];
 const POST_W = 0.1, POST_BACK = 0.12;     // a C post 10 cm wide, behind the beam
 
 // quad a b c d (a loop) with its face turned toward (fx, fy, fz)
@@ -82,7 +76,7 @@ function railPiece(sink, v, a, b, ramp0, ramp1, terrain) {
   sink.at(SURF.concrete);
   // a run's first and last piece bend the beam down into the ground (the
   // turned-down terminal every Czech rail run starts and ends with)
-  const da = ramp0 ? -RAIL_H + 0.05 : 0, db = ramp1 ? -RAIL_H + 0.05 : 0;
+  const da = ramp0 ? -TERMINAL_DROP : 0, db = ramp1 ? -TERMINAL_DROP : 0;
   for (let k = 0; k < WB.length - 1; k++) {
     const [o0, h0] = WB[k], [o1, h1] = WB[k + 1];
     quadToward(sink,
@@ -91,8 +85,8 @@ function railPiece(sink, v, a, b, ramp0, ramp1, terrain) {
       (anx + bnx) / 2, k ? 0.5 : -0.5, (anz + bnz) / 2, k ? STEEL : STEEL_SH);
   }
   // the back of the beam (seen from the field, and from the far carriageway)
-  quadToward(sink, ax - anx * 0.03, ay + WB[0][1] + da, az - anz * 0.03, bx - bnx * 0.03, by + WB[0][1] + db, bz - bnz * 0.03,
-    bx - bnx * 0.03, by + RAIL_H + db, bz - bnz * 0.03, ax - anx * 0.03, ay + RAIL_H + da, az - anz * 0.03,
+  quadToward(sink, ax - anx * RAIL_BACK, ay + WB[0][1] + da, az - anz * RAIL_BACK, bx - bnx * RAIL_BACK, by + WB[0][1] + db, bz - bnz * RAIL_BACK,
+    bx - bnx * RAIL_BACK, by + RAIL_H + db, bz - bnz * RAIL_BACK, ax - anx * RAIL_BACK, ay + RAIL_H + da, az - anz * RAIL_BACK,
     -anx, 0, -anz, STEEL_SH);
   // the post at the piece's start, standing on whatever is lower: the deck's
   // level or the embankment the rail stands over

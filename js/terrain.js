@@ -27,7 +27,8 @@ import { extendEdge, fetchGrid, pruneGrids } from './mapgrid.js';
 
 import { STAMPS, STAMP_REGIONS, regionHeight } from './terrainstamps.js';
 import { riverbedInto } from './riverbed.js';
-import { dataUrl } from './regions.js';
+import { dataUrl, region } from './regions.js';
+import { summit } from './kuneticka/terrain.js';
 
 // (the live region's folder: data/ for the Czech world, data/regions/mahe/ on Mahé)
 const TERRAIN_URL = (tx, tz) => dataUrl(`terrain/${tx}_${tz}.bin`);
@@ -227,7 +228,12 @@ export class Terrain {
       if (a === NO_DATA || b === NO_DATA || c2 === NO_DATA || d2 === NO_DATA) { bad = true; break; }
       rows[dj + 1] = cr(a, b, c2, d2, fx);
     }
-    if (!bad) return cr(rows[0], rows[1], rows[2], rows[3], fz) / 10;
+    if (!bad) {
+      const h = cr(rows[0], rows[1], rows[2], rows[3], fz) / 10;
+      if (x>3820 && x<4220 && z> -5520 && z< -5280 && T===4800 && region().czech)
+        return summit(x,z,h);
+      return h;
+    }
     // NoData anywhere in the 4×4 window: fall back to the old drawn-triangle
     // read, which only needs the four corners it already checked above.
     return (fx + fz <= 1

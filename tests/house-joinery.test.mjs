@@ -124,27 +124,32 @@ test('uphill headroom follows the approach without deleting a lintel or moving t
 });
 
 test('Mikulovice keeps the ends of room partitions and ceilings behind the plaster',t=>{
-  const f=structuredClone(pair[0]), p=buildingPlan(f,[],[],217);
-  p.facades=false;
-  const model=new BuildingModel(new Scene(),f,p,{});
-  t.after(()=>model.dispose());
-  const {ux,uz,vx,vz,cx,cz,hu,hv}=p.fr;
+  // The stair landing can inset a partition in one layout. Exercise both
+  // neighbours and require real wall and ceiling contacts across the pair.
   const reached=new Set();
-  for(const piece of model.pieces) {
-    if(piece.kind!=='wall' && piece.kind!=='ceil') continue;
-    const {x,z,hx,hz,yaw}=piece;
-    const along=yaw===p.fr.yaw;
-    const u=(x-cx)*ux+(z-cz)*uz, v=(x-cx)*vx+(z-cz)*vz;
-    if(Math.abs(u)+(along?hx:hz)>hu-.001 || Math.abs(v)+(along?hz:hx)>hv-.001)
-      reached.add(piece.kind);
-    model._fill(model,piece,{iS:0});
-    const a=model._solid.instanceMatrix.array;
-    for (const i of [-.5,.5]) for(const j of [-.5,.5]){
-      const dx=a[12]+i*a[0]+j*a[8]-cx, dz=a[14]+i*a[2]+j*a[10]-cz;
-      assert.ok(Math.abs(dx*ux+dz*uz)<=hu-.035);
-      assert.ok(Math.abs(dx*vx+dz*vz)<=hv-.035);
+  for (const house of pair) {
+    const f=structuredClone(house), p=buildingPlan(f,[],[],217);
+    p.facades=false;
+    const model=new BuildingModel(new Scene(),f,p,{});
+    t.after(()=>model.dispose());
+    for (const kind of ['wall','ceil']) assert.ok(model.pieces.some(piece=>piece.kind===kind));
+    const {ux,uz,vx,vz,cx,cz,hu,hv}=p.fr;
+    for(const piece of model.pieces) {
+      if(piece.kind!=='wall' && piece.kind!=='ceil') continue;
+      const {x,z,hx,hz,yaw}=piece;
+      const along=yaw===p.fr.yaw;
+      const u=(x-cx)*ux+(z-cz)*uz, v=(x-cx)*vx+(z-cz)*vz;
+      if(Math.abs(u)+(along?hx:hz)>hu-.001 || Math.abs(v)+(along?hz:hx)>hv-.001)
+        reached.add(piece.kind);
+      model._fill(model,piece,{iS:0});
+      const a=model._solid.instanceMatrix.array;
+      for (const i of [-.5,.5]) for(const j of [-.5,.5]){
+        const dx=a[12]+i*a[0]+j*a[8]-cx, dz=a[14]+i*a[2]+j*a[10]-cz;
+        assert.ok(Math.abs(dx*ux+dz*uz)<=hu-.035);
+        assert.ok(Math.abs(dx*vx+dz*vz)<=hv-.035);
+      }
+      assert.deepEqual([piece.x,piece.z,piece.hx,piece.hz],[x,z,hx,hz]);
     }
-    assert.deepEqual([piece.x,piece.z,piece.hx,piece.hz],[x,z,hx,hz]);
   }
   assert.deepEqual(reached,new Set(['wall','ceil']));
 });

@@ -90,7 +90,7 @@ export function forestSites(world,cx,cz) {
     const y = floorAt(world,x,z), h = r*(.55+.72*rnd(seed,5));
     // The full radius must clear intersections and the wide outside of bends.
     if (roads && inTreeRoad(roads,{x,z,stand:true,base:y,radius:pad*2,height:h},null,terrain)) continue;
-    if (world.antiStrike?.solid(x,y+.35,z) || world.trunks?.near(x,z,r+.1,y,trunks)) continue;
+    if (world.antiStrike?.paved?.(x,z,pad) || world.antiStrike?.solid(x,y+.35,z) || world.trunks?.near(x,z,r+.1,y,trunks)) continue;
     const yaw = TAU*rnd(seed,6), rocks = [];
     function place(px,pz,base,rad,height,id) {
       // Fragments in a two metre outcrop follow the same grade. Ask for the

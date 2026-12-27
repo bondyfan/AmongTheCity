@@ -4,6 +4,7 @@
   color: #f9fbff; text-shadow: 0 1px 3px #10141c, 0 0 9px #10141ce6;
   filter: drop-shadow(0 1px 2px #10141cb0);
 }
+html:not(.mobile) #foot-ammo.driving { right: 235px; bottom: 67px; }
 #foot-ammo small, #foot-ammo strong {
   font-size: 11px; letter-spacing: .09em; text-transform: uppercase;
 }

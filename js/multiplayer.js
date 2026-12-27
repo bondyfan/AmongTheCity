@@ -292,7 +292,7 @@ export async function admission(choice) {
   if (!await whenPeople(180000)) throw Error('Modely postav se nepodařilo načíst.');
   const result = await request('join', { world: choice.world, version: choice.version });
   if (choice.resume && !canResume(result.position))
-    throw Error('Poslední místo není dostupné. Vyber prosím město.');
+    throw Error('Poslední místo není dostupné. Zkus začít v Pardubicích.');
   if (validLook(result.character.look) !== result.character.look)
     throw Error('Model postavy se nepodařilo načíst. Otevři úpravu postavy.');
   return { ...result, world: choice.world, dev: isDevMode() };

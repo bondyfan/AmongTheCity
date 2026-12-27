@@ -178,6 +178,7 @@ export class Fighter {
     dt = Math.min(dt, 1 / 20);         // a tab-return spike must not teleport us
     this.impact = null;
     const prev = this._previous;
+    if (this.damage>=1) ctl=this.speed>0 ? {brake:1} : null;
     prev.x = this.x; prev.y = this.y; prev.z = this.z;
     prev.pitch = this.pitch; prev.roll = this.roll; prev.heading = this.heading;
     const pIn = clamp(ctl?.pitch ?? 0, -1, 1);
@@ -265,7 +266,7 @@ export class Fighter {
       // Vertical: the wing turns the velocity toward where the nose points,
       // but only while it has airflow. Below the stall it stops arguing with
       // gravity and the jet mushes down.
-      const lift = clamp((this.speed - V_STALL) / 60, 0, 1);
+      const lift = this.damage>=1 ? 0 : clamp((this.speed - V_STALL) / 60, 0, 1);
       const wantVy = Math.sin(this.pitch) * this.speed;
       this.vy += ((wantVy * lift) - this.vy) * Math.min(1, dt * AOA_LIFT * (0.4 + lift));
       this.vy -= (1 - lift) * SINK_RATE * dt;
@@ -336,6 +337,7 @@ export class Fighter {
         if (this.airborne && this.speed < .1 && this.vy < 0 && this.y > ground) {
           this._supported = true;
           this.airborne = false;
+          if (this.damage>=1) this.wreckImpact=hit.speed;
         }
         this.impact = hit;
         this.speed = this.throttle = this.vy = this.shockT = this.gLoad = 0;
@@ -345,6 +347,10 @@ export class Fighter {
 
     if (this.airborne) {
       if (this.y <= ground) {          // touchdown (or a very bad landing)
+        if (this.damage>=1) {
+          this.wreckImpact=Math.hypot(this.speed,this.vy);
+          this.speed=0;
+        }
         this.y = ground;
         this.vy = 0;
         this.airborne = false;

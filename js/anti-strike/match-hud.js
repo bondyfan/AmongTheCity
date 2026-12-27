@@ -1,6 +1,7 @@
 import { ARMS } from '../armory.js';
 import { blocks,bases,sites } from './match-map.js';
-import { action,atBase } from './match-rules.js';
+import { action } from './match-rules.js';
+import { atBase, atRack, canEnter, capacity, occupied, openLane, paths, preparing, stagingSolids, teamName, laneX, laneZ } from './match-route.js';
 
 const reasons={blast:'Nálož explodovala',eliminated:'Vyřazení soupeře',defused:'Nálož zneškodněna',draw:'Remíza',time:'Čas vypršel'};
 const clock=t=>Math.floor(t/60)+':'+String(t%60).padStart(2,'0');
@@ -10,7 +11,9 @@ function radar(canvas,g,index,yaw) {
   const c=canvas.getContext('2d');
   c.setTransform(1,0,0,1,0,0);
   c.fillStyle='#0c2430'; c.fillRect(0,0,360,360);
-  c.setTransform(4,0,0,4,180,180);
+  const prep=preparing(g);
+  if(prep)c.setTransform(3.55,0,0,3.55,210,180);
+  else c.setTransform(4,0,0,4,180,180);
   for(const b of blocks){
     c.fillStyle=b.h>3?'#46606b':'#947454';c.fillRect(b.x0,b.z0,b.w,b.d);
   }
@@ -19,12 +22,25 @@ function radar(canvas,g,index,yaw) {
     c.fillStyle=g.bomb?.name===q.name?'#ff3d26':'#ffc490';c.fillText(q.name,q.x,q.z);
   }
   const p=g.players[index];
-  if(g.phase==='staging'||g.phase==='count'){
-    const b=bases[p.team];c.strokeStyle='#c7fff7';c.lineWidth=.6;
-    c.beginPath();c.arc(b.x,b.z,3.35,0,Math.PI*2);c.stroke();
+  if(prep){
+    c.fillStyle='#708793';
+    for(const b of stagingSolids)c.fillRect(b.x0,b.z0,b.w,b.d);
+    for(const [i,r] of paths.entries()){
+      if(p.team!==null && p.team!==i)continue;
+      c.strokeStyle=c.fillStyle=i?'#ffa36e':'#64eaff';
+      const s=i?1:-1;
+      c.beginPath();c.moveTo(-50,r.entry.z);c.lineTo(laneX,r.entry.z);
+      c.lineTo(laneX,s*laneZ);c.lineTo(r.line.x,s*laneZ);c.lineTo(r.line.x,r.line.z);
+      c.lineWidth=.85;c.stroke();
+      for(const b of [r.rack,r.line])c.fillRect(b.x0,b.z0,b.w,b.d);
+      c.fillStyle='#ed5348';
+      for(const b of [!openLane(g,i)&&r.shutter, !canEnter(g,i)&&r.entry])
+        if(b)c.fillRect(b.x0,b.z0,Math.max(b.w,1),Math.max(b.d,1));
+    }
   }
-  for(const q of g.players) if(q.team===p.team && q.hp>0 && q!==p) {
-    c.fillStyle='#75ddd4';c.beginPath();c.arc(q.x,q.z,1.4,0,Math.PI*2);c.fill();
+  for(const q of g.players) if((prep||q.team===p.team) && q.hp>0 && q!==p) {
+    c.fillStyle=q.team===null?'#c7cbd3':q.team?'#ffa36e':'#75ddd4';
+    c.beginPath();c.arc(q.x,q.z,1.4,0,Math.PI*2);c.fill();
   }
   if(g.bomb) {
     c.fillStyle='#ff4026';c.beginPath();c.arc(g.bomb.x,g.bomb.z,1.8,0,Math.PI*2);c.fill();
@@ -35,8 +51,23 @@ function radar(canvas,g,index,yaw) {
 function hint(g,p,sec,locked) {
   if(g.reason) return reasons[g.reason]+'  ·  '+(g.phase==='end'?'Návrat do haly':'Další kolo')+' za '+sec+' s';
   if(!p.hp)return 'Jsi vyřazený do konce kola';
-  if(g.phase==='staging')return atBase(p) ? 'Zůstaň na startu. Čekáme na ostatní.' : 'W A S D   •   Dojdi do kruhu START   ·   '+distance(p,bases[p.team]);
-  if(g.phase==='count')return 'Zůstaň na startu';
+  if(p.team===null){
+    const full=[0,1].find(i=>!canEnter(g,i));
+    return full===undefined?'Projdi branou svého týmu':'Volný vstup  ·  '+teamName(g.mode,1-full);
+  }
+  if(g.phase==='count')return 'Zůstaň na startovní čáře';
+  if(preparing(g)){
+    const r=paths[p.team];
+    if(!p.armed){
+      if(atRack(p))return 'E   ·   Vzít repliku S30';
+      if(p.x<laneX+4 && Math.abs(p.z)<41.5)return 'Sleduj šipky k výdeji svého týmu';
+      return 'Dojdi k výdeji  ·  '+distance(p,r.rack);
+    }
+    if(g.phase==='teams')return 'Čekáme, až všichni projdou branou';
+    if(!openLane(g,p.team))return 'Čekáme na výzbroj spoluhráčů';
+    if(atBase(p))return 'Zůstaň na čáře  ·  Připraveno '+g.players.filter(atBase).length+' / '+g.players.length;
+    return 'Dojdi na startovní čáru  ·  '+distance(p,bases[p.team]);
+  }
   const act=action(g,p);
   if(act)return p.progress ? act.name+'   '+Math.round(p.progress*100)+' %' : 'Stůj a drž E   ·   '+act.name;
   if(g.bomb)return 'Nálož na '+g.bomb.name+'   ·   '+distance(p,g.bomb)+'   ·   '+(p.team?'Braň ji':'Zneškodni ji');
@@ -55,59 +86,23 @@ export function makeHud(root,controls,exit,signal) {
       <div class="am-counter"></div><div class="am-hint"><span></span><i></i></div>
       <div class="am-cross"></div>
       <div class="am-status"></div><div class="am-ammo"></div>
-      <div class="am-keys">WASD pohyb　·　2–7 zbraně　·　Levé střelba　·　Pravé míření　·　R přebít　·　Esc odejít</div>
-    </div>
-    <div class="am-team">
-      <section class="am-card" role="dialog" aria-modal="true" aria-label="Výběr týmu">
-        <small>ANTI STRIKE　 /　 SLUNEČNÍ DVŮR</small>
-        <h2>Vyber si tým</h2>
-        <p></p>
-        <div class="am-sides">
-          <button type="button" class="am-blue">Policie<span></span></button>
-          <button type="button" class="am-red">Teroristé<span></span></button>
-        </div>
-        <div class="am-note">Spojujeme hráče…</div>
-      </section>
+      <div class="am-keys"></div>
     </div>
     <button class="am-exit" type="button">Odejít　Esc</button>`);
   const el=sel=>root.querySelector(sel);
-  const team=el('.am-team'),hud=el('.am-hud'),note=el('.am-note');
-  const buttons=[...team.querySelectorAll('button')];
-  const choose=i=>{controls.team=i;controls.changed=true;};
-  for(const [i,b] of buttons.entries())b.addEventListener('click',()=>choose(i),{signal});
+  const hud=el('.am-hud');
   el('.am-exit').addEventListener('click',()=>exit(),{signal});
-  let outside=null,released=false;
-  team.addEventListener('pointerdown',e=>{outside=e.target===team ? e.pointerId : null;released=false;},{signal});
-  team.addEventListener('pointercancel',()=>{outside=null;released=false;},{signal});
-  team.addEventListener('pointerup',e=>{
-    released=e.pointerId===outside && e.target===team && document.elementFromPoint(e.clientX,e.clientY)===team;
-    outside=null;
-  },{signal});
-  team.addEventListener('click',e=>{
-    if(released && e.target===team)exit();
-    released=false;
-  },{signal});
   let stamp=0;
   return (g,i,now,arms,hit,hurt,locked)=>{
     const p=g.players[i],sec=Math.max(0,Math.ceil((g.until-now)/1000));
-    team.hidden=g.phase!=='teams';
-    hud.hidden=!team.hidden;
-    if(!team.hidden) {
-      const capacity=Math.ceil(g.players.length/2);
-      set(el('.am-card p'),(g.mode==='bomb'?'Demolice. Teroristé pokládají nálož na A nebo B. Policie chrání obě místa.':'Eliminace. Vyřaď soupeřův tým.')+' Dojdi na start a vyhraj dvě kola.');
-      for(const [index,b] of buttons.entries()) {
-        const used=g.players.filter(q=>q.team===index).length;
-        b.disabled=used>=capacity && p.team!==index;
-        b.setAttribute('aria-pressed',String(p.team===index));
-        set(b.lastChild,(p.team===index?'Tvůj tým  ·  ':'')+used+' / '+capacity);
-      }
-      set(note,p.team===null?'Vyberte si opačné strany. Po rozdělení se otevřou dveře.':'Čekáme na ostatní hráče…');
-      return;
-    }
-    const label=bases[p.team].label;
-    set(el('.am-score .am-blue'),'P '+g.score[0]);
-    set(el('.am-score .am-red'),g.score[1]+' T');
-    set(el('.am-score b'),g.until?clock(sec):'START');
+    hud.hidden=false;
+    const choosing=p.team===null, prep=preparing(g);
+    const label=choosing?'01  /  DEAD DUST':teamName(g.mode,p.team);
+    const count=j=>occupied(g,j)+'/'+capacity(g);
+    const mark=j=>teamName(g.mode,j).charAt(0);
+    set(el('.am-score .am-blue'),mark(0)+' '+(choosing?count(0):g.score[0]));
+    set(el('.am-score .am-red'),(choosing?count(1):g.score[1])+' '+mark(1));
+    set(el('.am-score b'),g.until?clock(sec):choosing?'TÝMY':'START');
     el('.am-score b').style.color=g.bomb?'#ff835f':'';
     set(el('.am-head em'),'KOLO '+g.round+'   /   '+(g.mode==='bomb'?'DEMOLICE':'ELIMINACE'));
     set(el('.am-counter'),g.reason?(g.winner===null?'Remíza':g.winner===p.team?'Vítězství':'Porážka'):g.phase==='count'?String(sec):'');
@@ -118,13 +113,17 @@ export function makeHud(root,controls,exit,signal) {
     el('.am-hit').style.opacity=String(Math.max(0,(hurt-now)/370));
     const status=el('.am-status');
     status.classList.toggle('am-red',!!p.team);
-    status.classList.toggle('am-blue',!p.team);
-    set(status,label+'   ·   '+p.hp+' HP   ·   '+p.kills+' KO');
+    status.classList.toggle('am-blue',p.team===0);
+    set(status,prep?label:label+'   ·   '+p.hp+' HP   ·   '+p.kills+' KO');
+    const help=p.armed?'Střelba až po startu':'E vzít repliku';
+    set(el('.am-keys'),prep?'WASD pohyb　·　Klikni pro myš nebo se rozhlížej šipkami　·　'+help+'　·　Esc odejít':
+      'WASD pohyb　·　2–7 zbraně　·　Levé střelba　·　Pravé míření　·　R přebít　·　Esc odejít');
+    el('.am-ammo').hidden=!p.armed;
     const mag=p.reload?'Přebíjím':p.mag+' / '+p.reserve;
     set(el('.am-ammo'),ARMS[p.slot].label+(arms.scoped?'   '+arms.magnification+'×':'')+'   ·   '+mag);
-    el('.am-cross').hidden=!p.hp||arms.scoped&&hit<now;
+    el('.am-cross').hidden=!p.armed||!p.hp||arms.scoped&&hit<now;
     el('.am-cross').classList.toggle('hit',hit>now);
-    el('.am-scope').hidden=!p.hp||!arms.scoped;
+    el('.am-scope').hidden=!p.armed||!p.hp||!arms.scoped;
     if(now>stamp){radar(el('.am-radar'),g,i,controls.yaw);stamp=now+50;}
   };
 }

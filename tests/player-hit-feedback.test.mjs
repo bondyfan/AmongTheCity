@@ -9,6 +9,7 @@ import { RoomPvp } from '../js/room-pvp.js';
 
 register(new URL('./three-alias.mjs',import.meta.url));
 const {Gunfire} = await import('../js/copfire.js');
+const {makeCitizen} = await import('../js/citizen.js');
 let i=0;
 const foot = { foot:true, x:0, y:0, z:0 };
 const shot = () => ({ point:{x:0,y:1,z:0}, source:{x:0,y:1,z:8}, damage:12, armor:0, kind:'police' });
@@ -150,11 +151,13 @@ test('PvP: only a valid incoming packet, once, at the translated pose. No feedba
   const sent=[], notes=[], reports=[];
   const net={online:true,uid:'b',remotes:new Map([['a',r]]),
     net:{code:'realistic',joined:2,sendEvent:e=>sent.push(e)}};
-  const player={mesh:new Group()};
+  const cit=makeCitizen({uid:'b'});
+  t.after(()=>cit.dispose());
+  const player={mesh:cit.group,_cit:cit};
   const foot={world:{},cars:()=>[],hud:{feedback:(...args)=>notes.push(args)},combat:{},report:x=>reports.push(x)};
   const room=new RoomPvp(net,foot,vitals,()=>true,()=>12000);
   room.feedback=feedback;
-  const ev={from:'a',slot:1,start:[0,1.4,8],end:[0,1.2,.23],pvp:{world:'realistic',joined:1,
+  const ev={from:'a',slot:1,start:[0,1.4,8],end:[0,1.2,.12],pvp:{world:'realistic',joined:1,
     target:'b',entered:2,id:1,time:12000,zone:'body',origin:[0,1.4,8],sample:room.sample(player)}};
   foot.world.solidAt=(x,y,z)=>z>3 && z<4;
   assert.equal(room.receive(ev,player),false);
@@ -175,7 +178,7 @@ test('PvP: only a valid incoming packet, once, at the translated pose. No feedba
   assert.ok(room.receive(ev,player));
   assert.equal(room.receive(ev,player),false);
   assert.ok(step().visible);
-  assert.deepEqual(events[1],{source:{x:0,y:1.4,z:8},point:{x:2,y:1.2,z:.23},damage:28,armor:6,kind:'pvp'});
+  assert.deepEqual(events[1],{source:{x:0,y:1.4,z:8},point:{x:2,y:1.2,z:.12},damage:28,armor:6,kind:'pvp'});
   assert.deepEqual(sent,[{type:'pvp-hit',id:4,joined:1,down:false}]);
   assert.equal(voices.length,2);
   feedback.reset();

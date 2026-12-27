@@ -21,6 +21,7 @@
 // flag because the same raster then carries the difference between a mown verge
 // and an unmown meadow, which is most of what stops a field looking like a lawn.
 
+import { clearHallPlants } from './anti-strike/hall-site.js';
 import { stampPolygon } from './polygon-grid.js';
 import { region } from './regions.js';
 import { YardCover } from './grass-yard.js';
@@ -403,6 +404,7 @@ export class GrassMask {
         }
       }
     }
+    if (czech) clearHallPlants(m,N,RES,x0,z0);
     this.masks.set(key,m);
   }
 }

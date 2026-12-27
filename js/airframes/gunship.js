@@ -214,6 +214,7 @@ export function makeTransport(scene) {
   const doors = transportDoors(root);
   const flight = flightModel(scene, root, -3.83);
   return {
+    mesh: root,
     update(u, dt, ctx) {
       root.position.copy(u);
       root.rotation.set(u.pitch, u.heading, u.roll, 'YXZ');
@@ -244,11 +245,13 @@ function flightModel(scene, root, nose) {
   scene.add(root, beam);
   let blink = 0;
   return {
+    mesh: root,
     update(u, dt, ctx) {
-      main.rotation.y = (main.rotation.y + dt * 4.5 * tau) % tau;
-      tail.rotation.y = (tail.rotation.y + dt * 19 * tau) % tau;
+      const step=dt*(u.rotorSpeed??62)/62;
+      main.rotation.y = (main.rotation.y + step * 4.5 * tau) % tau;
+      tail.rotation.y = (tail.rotation.y + step * 19 * tau) % tau;
       blink = (blink + dt) % 1.2;
-      beacon.visible = blink < 0.11 || (blink > 0.22 && blink < 0.31);
+      beacon.visible = !(u.damage>=1) && (blink < 0.11 || (blink > 0.22 && blink < 0.31));
       const landing = u.drop?.hover;
       lamp.visible = beam.visible = landing || (u.sees && Number.isFinite(ctx.py));
       if (!beam.visible) return;
