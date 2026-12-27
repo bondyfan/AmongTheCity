@@ -60,12 +60,14 @@ const PULL_SMEAR = 2, PULL_WALL = 3;         // …and the same right beside the
  * pulls toward less the footway's own, `xo` the metres past its kerb line,
  * `band` the width of the street's own band there (0: no kerb).
  */
-export function footPullW(w, dy, xo, band = 0, track = false) {
+export function footPullW(w, dy, xo, band = 0, fadeDown = false) {
   const a = dy < 0 ? -dy : dy;
   const near = band + 0.3 > PULL_NEAR ? band + 0.3 : PULL_NEAR;
-  // The cut under a track follows its fitted grade. Do not pull the
-  // tread back under its own bed once it has left the pavement.
-  if (track && dy < 0 && xo > near) w *= Math.max(0, 1 - (xo-near)/PULL_FADE);
+  // The ground cut follows the path's own grade. Outside the kerb and
+  // its verge, fade a downward pull before it can sink a separate path
+  // into that cut. Keep full contact across the verge and dropped kerb.
+  if (fadeDown && dy < 0 && xo > near)
+    w *= Math.max(0, 1 - (xo-near)/PULL_FADE);
   if (a <= PULL_LEVEL) return w;
   const kn = a <= PULL_SMEAR ? 1 : a >= PULL_WALL ? 0 : (PULL_WALL - a) / (PULL_WALL - PULL_SMEAR);
   if (xo <= near) return w * kn;
@@ -113,7 +115,7 @@ export function streetPull(cell, x, z, own, terrain, out, track = false) {
     const v = vg ? vergeAt(r, bs, be > 0 ? 1 : 0) : null;
     if (v && v.u) {
       const t = gy + LAYER_Y.road + vergeLift(v.w, v.drop, xo) + FOOT_LIFT;
-      const w = footPullW(xo <= 6 ? 1 : xo >= 10 ? 0 : 1 - (xo - 6) / 4, t - own, xo, v.w, track);
+      const w = footPullW(xo <= 6 ? 1 : xo >= 10 ? 0 : 1 - (xo - 6) / 4, t - own, xo, v.w, true);
       if (w > upW) { upW = w; upT = t; }
     } else {
       const t = gy + LAYER_Y.road - 0.04;
@@ -130,4 +132,40 @@ const _sp = { w: 0, t: 0 };
 export function slabLevel(cell, x, z, own, terrain, track = false) {
   streetPull(cell, x, z, own, terrain, _sp, track);
   return own + (_sp.t - own) * _sp.w;
+}
+
+// At a T junction the through cycleway keeps its full width. Intersect
+// both edges of the arriving walk with its near side, instead of laying
+// a disc of paving across the lane. Keep turns and separate levels out.
+export function meetCycleway(cell, terrain, frame, i, hw, ys) {
+  const {q,per}=frame, [x,z]=q[i], [u,v]=q[i ? i-1 : 1];
+  const dx=u-x, dz=v-z, length=Math.hypot(dx,dz);
+  const [px,pz]=per[i];
+  for (const r of cell.roads) {
+    if (r.t!=='cycleway' || !groundPath(r) || !r.p) continue;
+    const half=Math.max(.8,(r.w ?? 3)/2);
+    let s=0;
+    for (let k=1; k<r.p.length; k++) {
+      const [a,b]=r.p[k-1], ex=r.p[k][0]-a, ez=r.p[k][1]-b;
+      const l=Math.hypot(ex,ez);
+      s+=l;
+      if (l<2*hw) continue;
+      const nx=ez/l, nz=-ex/l, d=nx*(x-a)+nz*(z-b);
+      const slope=nx*dx+nz*dz;
+      if (Math.abs(d)>half || Math.abs(slope)<.8*length) continue;
+      const t=(Math.sign(slope)*half-d)/slope, skew=(nx*px+nz*pz)/slope;
+      if (t+hw*Math.abs(skew)>.92) continue;
+      const at=((x-a+t*dx)*ex+(z-b+t*dz)*ez)/l;
+      if (Math.min(at,l-at)<hw*length/Math.abs(slope)) continue;
+      const grade=roadGradeY(r,s-l+at,terrain);
+      if (grade==null) continue;
+      const level=slabLevel(cell,a+ex*at/l,b+ez*at/l,grade+LAYER_Y.footway,terrain);
+      if (Math.abs(level-ys[i])>.06) continue;
+      q[i]=[x+t*dx,z+t*dz];
+      per[i]=[px-skew*dx,pz-skew*dz];
+      ys[i]=level;
+      return true;
+    }
+  }
+  return false;
 }

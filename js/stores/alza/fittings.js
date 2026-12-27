@@ -31,7 +31,12 @@ export function accessories({box,print},o,side) {
   }
 }
 
-export function payBoxes({box,print},{x,z,w,d,h}) {
+export function payBoxes({box,print},{x,z,w,d,h,reverse}) {
+  if(reverse) {
+    const solid=box, decal=print;
+    box=(u,y,v,...args)=>solid(2*x-u,y,2*z-v,...args);
+    print=(key,u,y,v,a,b,angle)=>decal(key,2*x-u,y,2*z-v,a,b,angle+Math.PI);
+  }
   const dir=Math.PI/2;
   box(x,h/2,z,w,h,d,ink);
   for (let i=0;i<2;i++) {
@@ -97,7 +102,37 @@ export function demo({box,print},{x,z,w,d,h}) {
   }
 }
 
-export function shelves({box,print},{x,z,w,d,row}) {
+// A slim table of demo phones along the window and a double-sided island.
+export function displayTable({box,print},{x,z,w,d,type}) {
+  const island=type==='island',top=island?.83:.90;
+  for(const a of [-1,1]) for(const b of [-1,1])
+    box(x+a*(w/2-.06),top/2,z+b*(d/2-.06),.078,top,.078,ink);
+  box(x,top,z,w,.087,d,white);
+  if(island) {
+    box(x,.42,z,w-.025,.77,d-.025,ink);
+    box(x,1.08,z,.103,.43,d-.12,steel);
+    for(const side of [-1,1]) {
+      print('logo',x+side*.053,1.08,z,1.19,.314,side*Math.PI/2);
+      for(let j=-2;j<=2;j++) {
+        const u=x+side*.312,v=z+j*.397;
+        box(u,.903,v,.164,.063,.20,steel);
+        box(u,1.014,v,.034,.186,.121,ink,[0,0,side*.22]);
+        box(u+side*.019,1.018,v,.008,.153,.102,j%2?0x4ea2e8:0xb8d04b,[0,0,side*.22]);
+        print('price'+(j+2),x+side*w/2,.83,v,.14,.065,side*Math.PI/2);
+      }
+    }
+  } else {
+    for(let i=0;i<7;i++) {
+      const u=x+(i-3)*.423;
+      box(u,.976,z,.20,.067,.16,steel);
+      box(u,1.08,z,.128,.202,.026,ink,[.34,0,0]);
+      box(u,1.084,z-.015,.109,.177,.008,[0x7774db,blue,0x52af90][i%3],[.34,0,0]);
+      print('price'+i%6,u,top,z-d/2-.002,.14,.063,Math.PI);
+    }
+  }
+}
+
+export function shelves({box,print},{x,z,w,d,row,section}) {
   const columns=Math.max(1,Math.floor(d/.57)), pitch=d/columns;
   for(const a of [-1,1]) for(const b of [-1,1])
     box(x+a*(w/2-.021),1.145,z+b*(d/2-.025),.045,2.29,.047,blue);
@@ -107,7 +142,7 @@ export function shelves({box,print},{x,z,w,d,row}) {
     for(const a of [-1,1]) box(x+a*w/2,y,z,.037,.075,d,0xe78732);
     if(i===4) continue;
     for(let j=0;j<columns;j++){
-      const n=(j*31+row*23+i*47)%37;
+      const n=(j*31+row*23+i*47+section*17)%37;
       if(n<4)continue;
       const p=z-d/2+pitch*(j+.5),a=.435+.018*(n%11),b=.219+(n%8)*.026,c=pitch*(.66+(n%5)*.045);
       const kraft=[0xd5a968,0xc79962,0xc8945b,0xb98551,0xd5b282,0xb78959][n%6];
@@ -119,5 +154,12 @@ export function shelves({box,print},{x,z,w,d,row}) {
     }
   }
   box(x,2.225,z+d/2,.546,.239,.045,blue);
-  print('bay'+row,x,2.225,z+d/2+.026,.457,.224);
+  const key='bay'+(section*5+row);
+  print(key,x,2.225,z+d/2+.026,.457,.224);
+  if(d>4) {
+    box(x,2.225,z-d/2,.546,.239,.045,blue);
+    print(key,x,2.225,z-d/2-.026,.457,.224,Math.PI);
+    for(const side of [-1,1])for(const offset of [-1,1])
+      box(x+side*(w/2-.021),1.145,z+offset*d/6,.045,2.29,.047,blue);
+  }
 }

@@ -18,7 +18,7 @@ function pursuit() {
   return { ctx, orders, spoken, step };
 }
 
-test('one star never threatens, two warn immediately then require disobedience', () => {
+test('one star never threatens, two warn then require disobedience', () => {
   for (const car of [false,true]) {
     const {ctx,step,spoken,orders} = pursuit();
     if (car) Object.assign(ctx,{onFoot:false,pcar:{}});
@@ -27,8 +27,8 @@ test('one star never threatens, two warn immediately then require disobedience',
     assert.deepEqual(spoken,[car?'voice_police_stop_car':'voice_police_stop']);
     ctx.tier=tierFor(2);
     assert.equal(step(3.3),false);
-    assert.equal(spoken.at(-1),'voice_police_last_warning');
-    assert.equal(step(.3),true);
+    assert.equal(spoken.at(-1), car ? 'voice_police_driver_warning' : 'voice_police_last_warning');
+    assert.equal(step(3),true);
     ctx.pspeed=0;
     assert.equal(step(1),false);
     orders.fired();
@@ -47,7 +47,7 @@ test('escalation cancels the voice, downgrade and prolonged loss require a fresh
   ctx.pspeed=0;
   assert.equal(step(.1),false);
   assert.deepEqual(lines,['Zastavte, nebo budeme střílet!']);
-  for (const stars of [3,4,5]) {
+  for (const stars of [4,5]) {
     ctx.tier=tierFor(stars);
     assert.equal(step(1/60),true);
     assert.equal(cancelled,1);
@@ -62,10 +62,10 @@ test('escalation cancels the voice, downgrade and prolonged loss require a fresh
   }
   assert.equal(lines.length,1);
   ctx.tier=tierFor(2);ctx.pspeed=5;
-  assert.equal(step(3.2),false);
+  assert.equal(step(5.8),false);
   assert.equal(step(1),true);
   assert.equal(step(3,false),false);
-  assert.equal(step(3.2),false);
+  assert.equal(step(5.8),false);
   assert.equal(step(1),true);
   assert.equal(lines.length,3);
   ctx.tier=null;
@@ -73,9 +73,58 @@ test('escalation cancels the voice, downgrade and prolonged loss require a fresh
   assert.equal(orders.order,null);
 });
 
-test('the three spoken Czech commands have distinct local audio assets', async () => {
-  const clips = await Promise.all(['stop', 'stop_car', 'last_warning'].map(cue =>
+test('the five spoken Czech commands have distinct local audio assets', async () => {
+  const clips = await Promise.all(['stop', 'stop_car', 'last_warning', 'driver_stop', 'driver_warning'].map(cue =>
     readFile(new URL('../public/assets/sounds/voice_police_' + cue + '.mp3', import.meta.url))));
   assert.ok(clips.every(b => b.length > 10000));
   assert.ok(!clips[0].equals(clips[1]) && !clips[1].equals(clips[2]));
+});
+
+test('two and three share both vehicle commands with time to brake after the second', () => {
+  const {step,ctx,spoken,orders} = pursuit();
+  Object.assign(ctx,{onFoot:false,pcar:{},pspeed:25});
+  assert.equal(step(1),false);
+  ctx.tier=tierFor(3);
+  assert.equal(step(1.7),false);
+  assert.equal(orders.pendingWarning,true);
+  assert.deepEqual(spoken,['voice_police_driver_stop']);
+  assert.equal(step(3),false);
+  assert.equal(orders.voiceLeft,0);
+  assert.equal(orders.pendingWarning,false);
+  assert.deepEqual(spoken,['voice_police_driver_stop','voice_police_driver_warning']);
+  ctx.tier=tierFor(2);
+  assert.equal(step(2.8),false);
+  ctx.pcar._serviceBrake=1;
+  assert.equal(step(2),false);
+  ctx.pspeed=0;
+  ctx.pcar._serviceBrake=0;
+  assert.equal(step(3),false);
+  ctx.pspeed=4;
+  assert.equal(step(.4),false);
+  ctx.pspeed=0;
+  assert.equal(step(1),false);
+  assert.equal(spoken.length,2);
+  ctx.pspeed=15;
+  assert.equal(step(6),false);
+  assert.equal(spoken.at(-1),'voice_police_driver_warning');
+  assert.equal(spoken.length,3);
+  assert.equal(step(1),true);
+  ctx.pspeed=0;
+  assert.equal(step(1),false);
+});
+
+test('loss pauses the response, longer loss resets, four cancels even in the middle of a word', () => {
+  const {step,ctx,spoken,orders} = pursuit();
+  Object.assign(ctx,{onFoot:false,pcar:{},tier:tierFor(3)});
+  assert.equal(step(8),false);
+  assert.equal(step(2,false),false);
+  assert.equal(step(.5),false);
+  assert.equal(step(1),true);
+  assert.equal(step(3,false),false);
+  assert.equal(step(1),false);
+  assert.equal(spoken.at(-1),'voice_police_driver_stop');
+  ctx.tier=tierFor(4);
+  assert.equal(step(1/60),true);
+  assert.equal(orders.voiceLeft,0);
+  assert.equal(orders.order,null);
 });

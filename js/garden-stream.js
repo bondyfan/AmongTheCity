@@ -5,8 +5,12 @@ import { GardenContacts } from './brozanska-ultra/contacts.js';
 import { gardenHouse, gardenPlan } from './garden-plan.js';
 import { gardenMesh } from './garden-mesh.js';
 import { FenceBreaks } from './fence-breaks.js';
-import { distPointToSegment } from './geo.js';
+import { distPointToSegment, pointInPolygon } from './geo.js';
+import { CHUNK } from './config.js';
+import { near } from './plot-site.js';
 import { neighbours, sharedBoundary } from './garden-shared.js';
+import { foldGate } from './garden-gates.js';
+import { updateGates } from './garden-access.js';
 
 // Independent of shell streaming: the economy preset has doors, but no
 // full models until a player approaches them. All tiers use the same plan.
@@ -14,6 +18,7 @@ export class GardenStream {
   contacts = new GardenContacts();
   material = new MeshLambertMaterial({vertexColors:true});
   live = new Map();
+  gated = new Set();
   manual = new Set();
   paved = new Set();
   queue = [];
@@ -31,6 +36,43 @@ export class GardenStream {
     shapes:shoots(),
     skin:{leaves:new MeshLambertMaterial({vertexColors:true,side:DoubleSide})},
   };
+
+  // The solo loan may arrive before the first mesh or even before scan().
+  // Consult the same parcels once per search, without streaming extra meshes.
+  parkingTest() {
+    const cache=new Map();
+    return (x,z,heading)=>{
+      const s=Math.sin(heading),c=Math.cos(heading);
+      const i1=Math.floor((x+30)/CHUNK),j1=Math.floor((z+30)/CHUNK);
+      for (let i=Math.floor((x-30)/CHUNK);i<=i1;i++) for (let j=Math.floor((z-30)/CHUNK);j<=j1;j++) {
+        const cell=this.world.city.chunkIndex.get(i+','+j);
+        for (const f of cell?.buildings??[]) {
+          if (this.rejected.has(f) || !near(f,x,z,30) || !gardenHouse(f)) continue;
+          if (!cache.has(f)) {
+            const plan=this.live.get(f._id)?.plan ?? gardenPlan(this.world,f,this.region);
+            cache.set(f,plan && {
+              ring:plan.poly?.map(p=>[p.x,p.z]),
+              edges:[...plan.sections,...(plan.openings??[]).map(g=>[g.a,g.b]),...(plan.drives??[]),
+                ...(plan.gate ? [plan.gate] : [])],
+            });
+          }
+          const plot=cache.get(f);
+          if (plot===null) return false;
+          if (!plot) continue;
+          if (plot.ring && pointInPolygon(x,z,plot.ring)) return false;
+          // Swept discs cover both bumpers, the driver's door and pull-out.
+          for (const [a,b] of plot.edges) {
+            if (Math.abs(a.x-x)>13 || Math.abs(a.z-z)>13) continue;
+            for (let k=-2;k<=3;k++) {
+              if (distPointToSegment(x-s*k,z-c*k,a.x,a.z,b.x,b.z)<1.48) return false;
+            }
+            if (distPointToSegment(x-c*1.65,z+s*1.65,a.x,a.z,b.x,b.z)<.62) return false;
+          }
+        }
+      }
+      return true;
+    };
+  }
 
   forEachDogYard(focus,range,visit) {
     for (const item of this.live.values()) {
@@ -115,6 +157,12 @@ export class GardenStream {
         const visiblePlan=sharedBoundary(plan,id,this.live);
         const item = { f,plan,detail,caps:visiblePlan.caps,
           ...gardenMesh(id,visiblePlan,this.region,detail,this.material,this.foliage) };
+        item.gates?.forEach((g,i)=>{
+          const previous=old?.gates?.[i];
+          if (!previous) { g.fresh=true; return; }
+          g.hold=previous.hold;
+          foldGate(g,previous.travel);
+        });
         // Detail changes do not move any post or blade of grass.
         if (old) {
           const visible = !!old.remove;
@@ -137,6 +185,7 @@ export class GardenStream {
       this.bare = climate.bare;
       for (const item of this.live.values()) this.range(item);
     }
+    updateGates(this,dt);
   }
 
   range(item) {
@@ -150,6 +199,7 @@ export class GardenStream {
   mountFence(item) {
     const {parts,f,high}=item;
     this.fences.mount(f._id,parts,item);
+    if (item.gates) this.gated.add(item);
     for (const piece of parts) if (!piece.broken) this.mountPiece(piece,high);
   }
 
@@ -157,14 +207,21 @@ export class GardenStream {
     const {a,b,kind} = piece;
     const lo = Math.min(a.y,b.y)-.19, hi = Math.max(a.y,b.y)+high+.13;
     if (kind === 'pier') piece.clear = this.contacts.disc(a.x,a.z,.108,lo,hi);
-    else if (kind === 'gate') {
+    else if (piece.panels) {
+      const joints=new Set();
+      const clear=piece.panels.map(({a,b})=>this.contacts.segment(a.x,a.z,b.x,b.z,.04,
+        Math.min(a.y,b.y)+.07,Math.max(a.y,b.y)+high,joints));
+      piece.clear=()=>{ for (const remove of clear) remove(); };
+    } else if (kind === 'gate') {
       const wall = this.contacts.segment(a.x,a.z,b.x,b.z,.047,a.y+.15,a.y+high,false);
       const tip = this.contacts.disc(b.x,b.z,.047,a.y+.15,a.y+high);
       piece.clear = () => { wall(); tip(); };
     } else piece.clear = this.contacts.segment(a.x,a.z,b.x,b.z,.108,lo,hi,false);
   }
 
-  unmountFence({parts,f}) {
+  unmountFence(item) {
+    this.gated.delete(item);
+    const {parts,f}=item;
     this.fences.unmount(f._id,parts);
     for (const p of parts) {
       p.clear?.();
@@ -226,6 +283,7 @@ export class GardenStream {
   releaseMesh(item) {
     item.mesh.removeFromParent();
     item.mesh.geometry.dispose();
+    item.gateGeometry?.dispose();
     item.leaves?.dispose();
   }
 

@@ -29,6 +29,11 @@ export function boxHit(b, o, d, limit, model) {
   }
   const distance = Math.max(0, near);
   let section;
+  if (b.casement) {
+    const w=b.casement,t=(near+far)/2;
+    const u=w.c*(x+t*d.x)-w.s*(z+t*d.z);
+    if (u>.03 && u<w.hinge && Math.abs(y+t*d.y-w.middle)<w.height/2) return null;
+  }
   if (b.kind==='glass' && b.plain===false) {
     // Match the exact plane the player sees, independent of ray direction.
     const t=(near+far)/2;
@@ -74,6 +79,22 @@ export function traceModels(models, o, d, max) {
       }
     };
     m.tracePieces(o, d, max, test);
+    // The moving light can be outside the facade's spatial cell. Transform
+    // only its damage coordinates back into the fixed pane's reference frame.
+    if (m.openCasements) for (const w of m.openCasements) {
+      const {leaf,pane}=w;
+      if (pane.dead || (pane.openMask & w.bit)) continue;
+      const h=boxHit(leaf,o,d,max,m);
+      if (!h || hit && h.distance>=max) continue;
+      const u=(h.point.x-leaf.x)*Math.cos(leaf.yaw)-(h.point.z-leaf.z)*Math.sin(leaf.yaw);
+      const x=w.hinge-leaf.hx+u;
+      h.box=pane;
+      h.section=Math.abs(u)>leaf.hx-.052 || Math.abs(h.point.y-leaf.y)>leaf.hy-.05 ?
+        -1 : pane.plain?undefined:w.bit===2?1:0;
+      h.panePoint={x:pane.x+w.c*x,y:h.point.y,z:pane.z-w.s*x};
+      hit=h;
+      max=h.distance;
+    }
     m.house?.trace(test);
   }
   return hit;

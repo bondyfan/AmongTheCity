@@ -8,49 +8,77 @@ import { K } from '../landmarkskit.js';
 import { signBrand, signQuad } from './signs.js';
 import { column, wallSign, totem, apron, STEEL, DARK } from './dress.js';
 import { driveOf } from './drive.js';
-import { around } from './site.js';
+import { around, apronOf, apronY } from './site.js';
+import { entrance, finCladding } from './mcdonalds/front.js';
 
 function terrace(kit, F, site, u0, u1) {
   const acc = site.chain.arch.accent ?? 0xcc3322;
+  const mc = site.chain.id === 'mcdonalds';
+  const ap = mc && apronOf(site, (x,z) => kit.rel(x,z));
   const n = Math.max(0, Math.min(3, Math.floor(Math.abs(u1 - u0) / 2.6)));
   for (let i = 0; i < n; i++) {
     const u = u0 + (u1 - u0) * (i + 0.5) / n, v = 2.6;
     const [x, z] = F.xz(u, v);
-    kit.set(0x8a8d90, K.metal);
-    kit.lathe(x, z, [[0.05, 0], [0.05, 0.72], [0.48, 0.72], [0.48, 0.76], [0, 0.76]], 10);
+    const y = mc ? apronY(ap,u,v) ?? kit.rel(x,z) : 0;
+    kit.set(mc ? 0x343936 : 0x8a8d90, K.metal);
+    kit.lathe(x, z, [[0.05, y], [0.05, y+.72], [0.48, y+.72], [0.48, y+.76], [0, y+.76]], 10);
+    if (mc) {
+      kit.set(0xb78a60, K.wood);
+      kit.lathe(x,z,[[.492,y+.76],[.492,y+.796],[0,y+.796]],12);
+    }
     kit.set(0x5b4a3a, K.wood);
     for (const [du, dv] of [[-0.78, 0], [0.78, 0], [0, -0.78], [0, 0.78]]) {
       const [sx, sz] = F.xz(u + du, v + dv);
-      kit.lathe(sx, sz, [[0.03, 0], [0.03, 0.44], [0.19, 0.44], [0.19, 0.48], [0, 0.48]], 8);
+      const base = mc ? apronY(ap,u+du,v+dv) ?? kit.rel(sx,sz) : 0;
+      kit.lathe(sx, sz, [[0.03, base], [0.03, base+.44], [0.19, base+.44], [0.19, base+.48], [0, base+.48]], 8);
     }
     kit.set(STEEL, K.metal);
-    kit.lathe(x, z, [[0.025, 0.76], [0.025, 2.35]], 6);
-    kit.set(acc, K.metal);
-    kit.lathe(x, z, [[1.35, 2.05], [0.05, 2.5], [0, 2.5]], 8);
-    kit.lathe(x, z, [[1.35, 2.05], [1.35, 2.02], [0, 2.02]], 8);
+    kit.lathe(x, z, [[0.025, y+.76], [0.025, y+2.35]], 6);
+    kit.set(mc ? 0x284536 : acc, mc ? K.plaster : K.metal);
+    kit.lathe(x, z, [[1.35, y+2.05], [0.05, y+2.5], [0, y+2.5]], 8);
+    if (mc) {
+      kit.lathe(x,z,[[1.35,y+2.05],[1.35,y+1.93],[1.33,y+1.93],[1.33,y+2.04],[0,y+2.47]],8);
+      kit.set(0xdca237,K.metal);
+      kit.lathe(x,z,[[1.355,y+1.94],[1.355,y+1.964]],8);
+    } else kit.lathe(x, z, [[1.35, 2.05], [1.35, 2.02], [0, 2.02]], 8);
   }
 }
 
-function playground(kit, F, u0, u1) {
+function playground(kit, F, u0, u1, mc) {
   const u = (u0 + u1) / 2, v = 6.2;
-  kit.set(0x2e7bbf, K.metal);
+  kit.set(mc ? 0x424846 : 0x2e7bbf, K.metal);
   for (const [du, dv] of [[-0.75, -0.75], [0.75, -0.75], [0.75, 0.75], [-0.75, 0.75]]) column(kit, F, u + du, v + dv, 2.6, 0.06);
   kit.set(0xe8c93a, K.metal);
   F.box(u - 0.85, u + 0.85, v - 0.85, v + 0.85, 1.25, 1.35);
-  kit.set(0xd43a2f, K.metal);
+  kit.set(mc ? 0x995038 : 0xd43a2f, K.metal);
   F.pyramid(u - 1.05, u + 1.05, v - 1.05, v + 1.05, 2.6, 3.4);
   // the slide: a sloped tray off one side
   kit.set(0xe8c93a, K.metal);
   kit.quad(F.P(u + 0.85, v - 0.35, 1.3), F.P(u + 0.85, v + 0.35, 1.3), F.P(u + 3.0, v + 0.35, 0.12), F.P(u + 3.0, v - 0.35, 0.12), 0.4, 1, 0);
   kit.quad(F.P(u + 0.85, v - 0.35, 1.3), F.P(u + 0.85, v + 0.35, 1.3), F.P(u + 3.0, v + 0.35, 0.12), F.P(u + 3.0, v - 0.35, 0.12), -0.4, -1, 0);
   // a low fence round it
-  kit.set(0x6fa84a, K.metal);
+  kit.set(mc ? 0x494644 : 0x6fa84a, K.metal);
   const a = u - 2.2, b = u + 3.6, c = v - 2.0, d = v + 2.0;
   for (const [p, q] of [[[a, c], [b, c]], [[b, c], [b, d]], [[b, d], [a, d]], [[a, d], [a, c]]]) {
     const A = F.xz(p[0], p[1]), B = F.xz(q[0], q[1]);
     const ex = B[0] - A[0], ez = B[1] - A[1], L = Math.hypot(ex, ez);
-    kit.wall(A, B, 0.15, 0.85, ez / L, -ex / L);
-    kit.wall(B, A, 0.15, 0.85, -ez / L, ex / L);
+    if (mc) {
+      const rail = F.sub(p[0],p[1],0,-Math.atan2(q[1]-p[1],q[0]-p[0]));
+      kit.set(0x363936,K.metal);
+      rail.box(0,L,-.055,.055,.78,.85);
+      rail.box(0,L,-.05,.05,.11,.18);
+      const count = Math.ceil(L/.19);
+      kit.set(0x986237,K.wood);
+      for (let i=0;i<count;i++) {
+        const x = (i+.5)*L/count;
+        rail.box(x-.066,x+.066,-.025,.025,.18,.78,null,false);
+      }
+      kit.set(0x383c3b,K.metal);
+      column(kit,rail,0,0,.87,.086);
+    } else {
+      kit.wall(A, B, 0.15, 0.85, ez / L, -ex / L);
+      kit.wall(B, A, 0.15, 0.85, -ez / L, ex / L);
+    }
   }
 }
 
@@ -111,9 +139,11 @@ function drive(kit, f, site, ctx) {
 export function dressFast(kit, F, site, ctx, f = ctx?.f) {
   const chain = site.chain, A = chain.arch, sp = site.spots, w = site.door.w;
   const c = sp.canopy;
+  const mc = chain.id === 'mcdonalds';
   // ---- the thin canopy over the door ----
   kit.set(A.canopy, K.metal);
   F.box(c.u0, c.u1, -0.05, c.d, c.y, c.y + 0.14, null, true, true);
+  if (mc) entrance(kit,F,site);
 
   // ---- the fin: a tall slab beside the door carrying the sign ----
   const s = sp.side, fu0 = s > 0 ? w / 2 + 1.0 : -(w / 2 + 2.3), fu1 = fu0 + 1.3;
@@ -121,7 +151,8 @@ export function dressFast(kit, F, site, ctx, f = ctx?.f) {
     const finH = Math.max(A.finH, site.hF + .5);
     kit.set(A.fin, A.finKind ?? K.metal);
     F.box(fu0, fu1, -0.1, 0.55, -0.3, finH);
-    const [x, z] = site.dw((fu0 + fu1) / 2, 0.57);
+    if (mc) finCladding(kit,F,site,fu0,fu1,finH);
+    const [x, z] = site.dw((fu0 + fu1) / 2, mc ? .646 : .57);
     signQuad(ctx?.marks, signBrand(chain, 'sq'), x, z, kit.ground + finH - 0.85, 1.1, 1.1, site.nx, site.nz);
   }
   // KFC's red stripes down the front wall, either side of the glass
@@ -133,11 +164,16 @@ export function dressFast(kit, F, site, ctx, f = ctx?.f) {
     }
   }
   // ---- the band sign over the door ----
-  const bh = Math.min(0.85, (A.bandH ?? 0.9) * 0.9), bw = bh * 4;
+  const bh = mc ? Math.min(1.07,(site.uR-site.uL-.65)/4) : Math.min(0.85, (A.bandH ?? 0.9) * 0.9), bw = bh * 4;
   {
-    const u = Math.max(site.uL + bw / 2 + 0.3, Math.min(site.uR - bw / 2 - 0.3, -s * 1.2));
-    const [x, z] = site.dw(u, 0);
-    wallSign(kit, ctx, signBrand(chain, 'band'), x, z, site.hF - (A.bandH ?? 0.9) / 2, bw, bh, site.nx, site.nz);
+    const u = Math.max(site.uL + bw / 2 + 0.3, Math.min(site.uR - bw / 2 - 0.3, -s * (mc ? .44 : 1.2)));
+    const [x, z] = site.dw(u, mc ? .15 : 0);
+    const yc = site.hF - (mc ? .69 : (A.bandH ?? 0.9) / 2);
+    if (mc) {
+      kit.set(0x212321,K.metal);
+      F.box(u-bw/2-.085,u+bw/2+.085,0,.22,yc-bh/2-.085,yc+bh/2+.085,null,true,true);
+    }
+    wallSign(kit, ctx, signBrand(chain, 'band'), x, z, yc, bw, bh, site.nx, site.nz);
   }
   // ---- paving, hours board ----
   apron(kit, F, site);
@@ -153,7 +189,7 @@ export function dressFast(kit, F, site, ctx, f = ctx?.f) {
   if (room > w / 2 + 4) {
     const t0 = -s * (w / 2 + 1.4), t1 = -s * Math.min(room - 0.6, w / 2 + 9);
     terrace(kit, F, site, t0, t1);
-    if (chain.eat?.play && room > w / 2 + 7) playground(kit, F, Math.min(t0, t1), Math.max(t0, t1));
+    if (chain.eat?.play && room > w / 2 + 7) playground(kit, F, Math.min(t0, t1), Math.max(t0, t1), mc);
   }
   totem(kit, F, site, ctx);
   if (chain.eat?.drive && f) drive(kit, f, site, ctx);

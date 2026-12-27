@@ -29,6 +29,7 @@ test('a phone keeps existing personal preferences and starts with its own graphi
   assert.equal(s.resScale, 0);
   assert.equal(settings.quality.ratio, .75);
   assert.equal(s.volume, .31);
+  assert.equal(s.colorGrading, true);
   for (const key of ['mouseLook','shadows','bloom','ao','mblur','rays','flare','grass','ortho','streetDetails'])
     assert.equal(s[key], false, key);
   assert.equal(store.get('atc-settings'), desktop);

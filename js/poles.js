@@ -41,7 +41,7 @@ export const POLE_R = 0.16;            // m — mast radius the car feels
 // Below this you have merely bumped it: the mast wins, the car stops. A parked
 // nudge should never fell a steel column, and 12 km/h is about where a real one
 // starts to lose.
-const FELL_SPEED = 3.4;                // m/s
+export const FELL_SPEED = 3.4;         // m/s
 // How far a mast reaches over its foot: what stands higher than that is over it.
 const POLE_TALL = { street: 8, park: 4.6, mast: 14.5, mast1: 14.5, signal: 6.5 };
 const FALL_T = 1.15;                   // s from upright to flat

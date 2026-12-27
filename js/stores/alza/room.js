@@ -4,7 +4,7 @@ import { makeCitizen } from '../../citizen.js';
 import { peopleReady } from '../../characters/avatars.js';
 import { pickupLayout } from './layout.js';
 import { fixtureBatch, floorTiles } from './batch.js';
-import { accessories, payBoxes, counter, demo, shelves } from './fittings.js';
+import { accessories, payBoxes, counter, demo, shelves, displayTable } from './fittings.js';
 
 const dark=0x1b2028, lime=0xb1de25, white=0xf5f4ed, grey=0x9ca5ac;
 function envelope({box,print},l,privateUnit) {
@@ -24,7 +24,7 @@ function envelope({box,print},l,privateUnit) {
       box(side*x,h-.05,-i,.565,.024,1.165,0xf6fdff,0,3.8);
     }
   }
-  box(0,(h+2.18)/2,-.37,door,h-2.18,.12,white);
+  if(!l.sideDoor)box(0,(h+2.18)/2,-.37,door,h-2.18,.12,white);
   if(privateUnit) {
     box(0,1.09,-.37,door,2.18,.12,0x97bac9);
     for(const x of [-door/4,door/4]) {
@@ -33,6 +33,9 @@ function envelope({box,print},l,privateUnit) {
       print('logo',x,1.54,-.468,.56,.15,Math.PI);
       box(x*.084,1.12,-.49,.044,.669,.07,dark);
     }
+  } else if(l.sideDoor) {
+    box(-l.edge,2.68,-l.sideDoor,.071,.32,.94,dark);
+    print('exit',-l.edge+.042,2.68,-l.sideDoor,.883,.272,Math.PI/2);
   } else {
     // Printed privacy film behind the street glazing. Keep the entrance open.
     const run=(w-door)/2;
@@ -44,7 +47,7 @@ function envelope({box,print},l,privateUnit) {
       print('window',side*(door/2+Math.min(1.19,run/2)),1.24,-.295,width,width*.266);
     }
   }
-  print('exit',0,2.377,-.439,.883,.272,Math.PI);
+  if(!l.sideDoor)print('exit',0,2.377,-.439,.883,.272,Math.PI);
   const lintel=Math.min(2.19,h-.337);
   box(gate,(lintel+h)/2,split,1.7,h-lintel,.14,white);
   for(const k of [-1,1]) {
@@ -53,6 +56,23 @@ function envelope({box,print},l,privateUnit) {
   }
   box(gate,lintel,split,1.77,.081,.225,0x525b60);
   print('warehouse',gate,lintel+.19,split+.081,1.067,.226);
+  if(l.sideDoor) {
+    print('exit',gate,lintel+.22,split-.081,.94,.29,Math.PI);
+    // Location codes are visible from either end of each run, even
+    // when the parcels on the nearest rack hide the next end plate.
+    for (const rack of l.items) {
+      if(rack.type!=='rack' || rack.row!==2)continue;
+      const z=rack.z+rack.d/2, y=h-.49;
+      for(const side of [-1,1])box(side*.54,h-.19,z,.026,.38,.026,grey);
+      box(0,y,z,1.32,.34,.06,dark);
+      for(const k of [-1,1])
+        print('zone'+rack.section,0,y,z+k*.032,1.28,.306,k===1?0:Math.PI);
+    }
+    for(let i=1;i<=4;i++) {
+      const x=(w-1.04)*(i-2.5)/4;
+      print('desk'+(i-1),x,1.78,-d+.123,.52,.52);
+    }
+  }
   const panelH=Math.min(.59,h-2.125);
   box(cx,2.103+panelH/2,split+.227,w-2.17,panelH,.37,dark);
   const signW=Math.min(deskW*.82,panelH*4.29,3.21);
@@ -67,7 +87,7 @@ function envelope({box,print},l,privateUnit) {
 export function pickupRoom(size,privateUnit=false) {
   const l=pickupLayout(size), group=new T.Group();
   group.name='Alza.cz / výdejna';
-  const k=fixtureBatch(group,l.desks);
+  const k=fixtureBatch(group,l.desks,!!l.sideDoor);
   floorTiles(group,l);
   envelope(k,l,privateUnit);
   for(const item of l.items) {
@@ -78,6 +98,7 @@ export function pickupRoom(size,privateUnit=false) {
       case 'pay': payBoxes(k,item);break;
       case 'rack': shelves(k,item);break;
       case 'demo': demo(k,item);break;
+      case 'phones': case 'island': displayTable(k,item);break;
       case 'bench': {
         const {x,z,w,d}=item;
         k.box(x,.217,z,w,.43,d,0x939795);
@@ -130,9 +151,9 @@ export function streamPickup(model,focus,dt) {
     return;
   }
   if(!model.pickup && d<32) {
-    const room=model.pickup=pickupRoom(p.alza);
-    room.group.position.set(e.x,p.floors[0].y,e.z);
-    room.group.rotation.y=Math.atan2(e.nx,e.nz);
+    const room=model.pickup=pickupRoom(p.alza),frame=p.alza.frame??e;
+    room.group.position.set(frame.x,p.floors[0].y,frame.z);
+    room.group.rotation.y=Math.atan2(frame.nx,frame.nz);
     model.group.add(room.group);
   }
   model.pickup?.update(dt);

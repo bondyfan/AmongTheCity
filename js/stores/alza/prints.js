@@ -104,7 +104,7 @@ function label(g,i) {
   text(g,'P'+(110+i*8)+'   /   01',64,77,14,dark);
 }
 
-export function printSheet(desks) {
+export function printSheet(desks,corner) {
   const canvas=document.createElement('canvas'), size=2048;
   canvas.width=canvas.height=size;
   const g=canvas.getContext('2d'), tiles={};
@@ -159,5 +159,11 @@ export function printSheet(desks) {
     }
   });
   tile('window',672,176,blue,()=>alzaLogo(g,672,176,false,white,blue));
+  if(corner) {
+    for(let i=5;i<15;i++)
+      tile('bay'+i,128,64,blue,()=>text(g,(i<10?'B':'C')+'0'+(1+i%5),64,33,40));
+    for(const [i,letter] of ['A','B','C'].entries())
+      tile('zone'+i,256,64,blue,()=>text(g,letter+'01 – '+letter+'05',128,34,41,white,232));
+  }
   return {canvas,tiles};
 }

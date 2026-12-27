@@ -5,6 +5,7 @@ import { CircleGeometry, Color, DynamicDrawUsage, Float32BufferAttribute, Group,
 import { PLAYER_SCALE } from './config.js';
 import { dogRig, dogPose, JOINT, POSE_SIZE } from './dog-rig.js';
 import { dogShape } from './dog-shape.js';
+import { fitShepherdTail } from './dog-shepherd.js';
 
 // A single translucent batch for the small contact shadows that fall
 // between sun-map texels. Lifted paws lose their contact on the way up.
@@ -52,12 +53,11 @@ export function createDogVisuals(scene, capacity) {
   let time = 0, eye = globalThis.__atc?.camera?.position;
 
   function batchFor(breed, close) {
-    const type = breed.key==='medium' ? 'large' : breed.key;
-    const key = type + (close ? '-near' : '-far');
+    const key = breed.key + (close ? '-near' : '-far');
     let batch = batches.get(key);
     if (!batch) {
       const rig = dogRig(breed);
-      batch = new InstancedMesh(dogShape(rig,close),material,capacity);
+      batch = new InstancedMesh(dogShape(rig,close,breed.key),material,capacity);
       batch.name = 'dog-' + key;
       batch.userData.rig = rig;
       batch.userData.dogPoses = [];
@@ -90,6 +90,7 @@ export function createDogVisuals(scene, capacity) {
     const roll = Math.sin(fall*Math.PI/2);
     root.setPosition(d.x, groundY+s*roll*rig.width, d.z);
     const clip = dogPose(rows,root,rig,d,time,(tint%157)*.041,groundY,floors);
+    if (d.breed.key==='large') fitShepherdTail(rows,rig,(d.sit ?? 0)*(1-fall));
     // Keep instance translations close to the group, even in distant towns.
     if (mesh.count===0) mesh.position.set(d.x,groundY,d.z);
     mesh.count++;

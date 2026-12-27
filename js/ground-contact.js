@@ -43,9 +43,14 @@ function bounds(g, n) {
 }
 
 const side = u => u >= .28125 ? 1 : 0;
+const bins = 6;
+const bin = d => Math.max(0, Math.min(bins-1, Math.floor((d+RANGE)*bins/(2*RANGE))));
 export class GroundContact {
-  constructor() {
+  constructor(dense = false) {
     this.triangles = [];
+    // A rain survey probes hundreds of points in one patch. Tyres and
+    // shoes only need a handful and can keep the cheaper flat list.
+    if (dense) this.grid = Array.from({length:bins*bins},()=>[]);
     this.time = 0;
   }
 
@@ -53,6 +58,7 @@ export class GroundContact {
     if ((this.time -= dt) > 0 && Math.max(Math.abs(x - this.x), Math.abs(z - this.z)) < 6) return;
     this.x = x; this.z = z; this.time = .55;
     this.triangles.length = 0;
+    if (this.grid) for (const cell of this.grid) cell.length=0;
     if (!world?.built) return;
     const groups = new Set();
     for (let i = Math.floor((x-RANGE)/CHUNK); i <= Math.floor((x+RANGE)/CHUNK); i++) {
@@ -97,13 +103,19 @@ export class GroundContact {
         const sx = (dy*ez-ey*dz)/det, sz = (ey*dx-dy*ex)/det;
         const up = 1 / Math.hypot(sx, 1, sz);
         if (up < .48) continue;
-        this.triangles.push({
+        const triangle = {
           x: ox+ax*scale, y: oy+ay*scale, z: oz+az*scale, sx, sz, up,
           ux: ez/det, uz: -ex/det, vx: -dz/det, vz: dx/det,
           id: water ? null : surf?.getX(a) ?? -1,
           a: uv?.getX(a) ?? 0, b: uv?.getX(b) ?? 0, c: uv?.getX(c) ?? 0,
           d: uv?.getY(a) ?? 0, e: uv?.getY(b) ?? 0, f: uv?.getY(c) ?? 0,
-        });
+        };
+        this.triangles.push(triangle);
+        if (this.grid) {
+          const x0=bin((Math.min(ax,bx,cx)-x)*scale), x1=bin((Math.max(ax,bx,cx)-x)*scale);
+          const z0=bin((Math.min(az,bz,cz)-z)*scale), z1=bin((Math.max(az,bz,cz)-z)*scale);
+          for (let v=z0;v<=z1;v++) for (let u=x0;u<=x1;u++) this.grid[v*bins+u].push(triangle);
+        }
       }
     }
   }
@@ -118,7 +130,8 @@ export class GroundContact {
     if (Math.abs(car.y - y) > 1.35 || world?.stores?.covered?.(x,z) || world?.airport?.covered?.(x,z) ||
         world?.interiors?.palac?.driveY(x,z,car.y) != null) return;
     let top = -Infinity;
-    for (const t of this.triangles) {
+    const triangles=this.grid ? this.grid[bin(z-this.z)*bins+bin(x-this.x)] : this.triangles;
+    for (const t of triangles) {
       const dx = x-t.x, dz = z-t.z, b = dx*t.ux + dz*t.uz;
       if (b < -1e-6 || b > 1.000001) continue;
       const c = dx*t.vx + dz*t.vz, a = 1 - b - c;
@@ -128,10 +141,18 @@ export class GroundContact {
       top = out.y = h;
       out.onWater = t.id == null;
       out.sx = t.sx; out.sz = t.sz; out.up = t.up; out.id = t.id;
-      out.u = a*t.a + b*t.b + c*t.c;
       out.v = a*t.d + b*t.e + c*t.f;
-      out.across = a*side(t.a) + b*side(t.b) + c*side(t.c);
+      if (t.id===6 && out.v>=0 && Math.max(t.a,t.b,t.c)>=1) {
+        // Match WebGPU's quarter-width stations on sloping approaches.
+        const i=Math.floor(t.a), j=Math.floor(t.b), k=Math.floor(t.c);
+        out.u = a*(t.a-i) + b*(t.b-j) + c*(t.c-k);
+        out.across = a*(i ? i*.25 : side(t.a)) + b*(j ? j*.25 : side(t.b)) + c*(k ? k*.25 : side(t.c));
+      } else {
+        out.u = a*t.a + b*t.b + c*t.c;
+        out.across = a*side(t.a) + b*side(t.b) + c*side(t.c);
+      }
     }
+    out.surveyed = top !== -Infinity;
     // Streaming can momentarily leave just the height field. Estimate its
     // tangent, but never invent snow on a road with no material information.
     if (tangent && !road && top === -Infinity && world) {

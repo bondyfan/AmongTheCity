@@ -30,6 +30,7 @@ export class RescueDispatch {
       vx:0, vy:0, vz:0, avx:0, avz:0, _robbed:1,
     };
     if (!this.request(p)) return false;
+    p.rescueCase.reportIdentity = r.casualty ?? r; // keep the radio report linked across handover
     this.service.peds.peds.push(p);
     return true;
   }

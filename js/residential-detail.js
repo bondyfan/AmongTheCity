@@ -173,7 +173,10 @@ export function finishRooms(model, fi, focus) {
         const {u,v}=local(p.fr,b.x,b.z);
         if (!fi) tiles.push([u-b.hx,v-b.hz,u+b.hx,v+b.hz]);
         const stone=s.office || s.utility || (!fi && p.use==='flats' && p.storeys>=3) || shared(u,v);
-        put(0,.003,0,w,.012,d,stone?(s.historic?0xc0ad8e:0xafa99d):0xd8af80,stone?'aggregate':'parquet');
+        const carpet=s.office && !shared(u,v) &&
+          floor.rooms.some(r=>r.kind==='office' && contains(r,u,v));
+        if (carpet) put(0,.003,0,w,.012,d,0x899497,'carpetTile');
+        else put(0,.003,0,w,.012,d,stone?(s.historic?0xc0ad8e:0xafa99d):0xd8af80,stone?'aggregate':'parquet');
       } else if (Math.abs(b.bot-ceiling)<.002) {
         lid.push(b);
         put(0,height-.003,0,w,.012,d,0xf7f1e4,'plaster');

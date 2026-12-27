@@ -27,6 +27,19 @@ export const isGrain=k=>k>=1&&k<=3;
 export const isRape=k=>k===4||k===5||k===15;
 export const isMaize=k=>k===6||k===7||k===16;
 export const isPoppy=k=>k===8||k===9;
+export function plantType(kind){
+  return isGrain(kind)?kind===3?'barley':'grain':isMaize(kind)?'maize':
+    isPoppy(kind)?'poppy':isRape(kind)?'rape':kind===10?'sun':kind===11?'beet':'pulses';
+}
+
+// The third tier samples every second or third site of the middle tier.
+// Keep the full row frequency, random seed, orientation and wind phase.
+export const spacing={
+  grain:[.30,.26,.54,.46],barley:[.30,.26,.54,.46],rape:[.32,.29,.53,.46],
+  maize:[.75,.205,.75,.35],sun:[.75,.26,.75,.44],poppy:[.31,.27,.48,.41],
+  pulses:[.38,.33,.51,.46],beet:[.48,.29,.58,.44],
+};
+
 const mix=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);
 const smooth=(a,b,x)=>{
   const t=Math.max(0,Math.min(1,(x-a)/(b-a)));
@@ -61,9 +74,12 @@ export function phenology(kind,day,variant=4) {
   const straw=grass?[.56,.337,.082]:[.28,.177,.054];
   const leaf=mix(green,straw,stubble?1:dry);
   const pigment=grass?mix([.23,.31,.047],flower,dry):flower;
-  const cap=grass?.6:isRape(kind)?.83:isPoppy(kind)?.36:kind===10?.32:kind===17?.27:.025;
+  // Area seen between stems from above. A sunflower's disk is mostly
+  // dark seed, with a thin fringe of yellow, even at peak flowering.
+  const cap=grass?.46:isRape(kind)?.54:isPoppy(kind)?.17:kind===10?.044:kind===17?.15:.012;
   const cover=stubble?.29:smooth(0,.82,growth)*.81+smooth(0,.14,growth)*.16;
-  const crown=mix(leaf,pigment,head*cap);
+  const shade=stubble?1:grass?.73:isPoppy(kind)?.44:kind===10?.51:.59;
+  const crown=mix(leaf.map(v=>v*shade),pigment,head*cap);
   const wild=grass ? smooth(131,146,d)*(1-smooth(175,200,d))*Number(growth>.48) : 0;
   return {height,growth,dry,head,stubble,leaf,pigment,crown,cover,wild};
 }

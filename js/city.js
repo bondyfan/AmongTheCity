@@ -2,6 +2,7 @@ import { airPavement, beyondThreshold } from './airfield-paving.js';
 import { miruLandingY } from './miru-landing.js';
 import { stationFloor } from './police-station/site.js';
 import { streetDetail } from './street-detail.js';
+import { BankContact } from './water/bank-contact.js';
 import { roadDemand, roadReady } from './road-demand.js';
 import { forecourtY } from './liege/tchantches.js';
 import { region } from './regions.js';
@@ -16,6 +17,7 @@ import { region } from './regions.js';
 import * as THREE from 'three';
 import { CHUNK, VIEW_CHUNKS, CHUNKS_PER_FRAME, LAYER_Y, MISSILE } from './config.js';
 import { bounds as lineBB, surfaceCell, capOffset, streetEndY } from './roadlevels.js';
+import { serviceIslandY } from './mini-roundabout.js';
 import { inBand, LEVEL_GAP } from './levelsep.js';
 import { hullPushOut, hullReach } from './carhull.js';
 import { chunkKey, pointInPolygon, distPointToSegment, bridgeDeckHeight,
@@ -28,6 +30,8 @@ import { streetPull, groundPath } from './footslab.js';
 import { railGradeY } from './geo.js';
 import { takeMeshPool, prewarmMeshPool } from './meshpool.js';
 import { GardenStream } from './garden-stream.js';
+import { PierStream } from './piers/world.js';
+import { pierApproach, pierPathY } from './piers/approach.js';
 import { WorldRepairs } from './world-repairs.js';
 import { Poles } from './poles.js';
 import { TreeSolids, crownFold } from './treesolid.js';
@@ -595,6 +599,7 @@ export class CityWorld {
     this.interiors = new Interiors(scene, city, this);
     this.mats.hidden = this.interiors.hidden;
     this.gardens = new GardenStream(this, region().id);
+    if (region().czech && city.tile) this.piers = new PierStream(this);
     // Street lamps are collidable, fellable objects rather than scenery. The
     // manager outlives every chunk: it is what remembers, across rebuilds and
     // across the whole session, which masts are lying in the road.
@@ -604,6 +609,7 @@ export class CityWorld {
     // batch, never fellable, forgotten with its chunk
     this.trunks = new TreeSolids(CHUNK);
     this.built = new Map();     // key -> Group (or null for empty cells)
+    this.naturalBanks = this.wetlandBank = new BankContact(this);
     // Turning this OFF inverts the rule below, so upgrades outrank empty
     // cells exactly as the single-FIFO streamer used to. It exists for one
     // reason: without it the speed regression test cannot prove its own
@@ -693,6 +699,7 @@ export class CityWorld {
     // player is on the ground, in play.
     this.vergeBudgetMs = 0;
     this._initHits();
+    city.onMapProps?.(keys => this._requeueCells(keys));
     city.onTileLoaded?.((t) => {
       this._requeueCells(t.cells);
       if (t.changedHomes) this._requeueCells(t.changedHomes);
@@ -738,6 +745,7 @@ export class CityWorld {
     // they must keep running even while the chunk streamer has nothing to do)
     this.interiors.update(dt, focus, opts?.onFoot ?? false);
     this.gardens?.step(focus,dt);
+    this.piers?.step(focus,dt);
     this.poles?.update(dt);
     this.pernerka?.update(focus);
     // How fast the focus is actually travelling, eased. Everything below that
@@ -1971,6 +1979,10 @@ export class CityWorld {
       const reach = half + (vg ? VERGE_REACH : 0.6) + (r._bays ? BAY_W : 0);
       const bb = lineBB(r);
       if (x < bb[0] - reach || x > bb[2] + reach || z < bb[1] - reach || z > bb[3] + reach) continue;
+      if (r._serviceLoop) {
+        const lift=serviceIslandY(r,x,z);
+        if (lift!=null) levels.add(roadGradeY(r,0,this.terrain)+LAYER_Y.road+lift);
+      }
       // The verge is asked of the NEAREST segment only. Round a bend a point
       // in the lane is inside the carriageway of the segment beside it and
       // "a metre past the kerb" of the one before, measured to that one's end:
@@ -2034,14 +2046,18 @@ export class CityWorld {
     // the bridge in this list. Include the actual floor before considering
     // an unreachable road. The coarse height grid can span the whole cutting.
     if (shoulder > levels.best + LEVEL_GAP) levels.add(shoulder);
+    const pier = this.piers?.floor(x,z);
+    if (Number.isFinite(pier)) levels.add(pier);
     if (levels.best > -Infinity) { _surf.y = levels.best; _surf.road = true; return _surf; }
     const floor = Number.isFinite(near)
       ? groundUnder(x, z, ground, this._groundEntries(x, z), this.terrain, this._shapedAt) : ground;
     // The first real elevation can be hundreds of metres above a provisional
     // placement. Seat on the lowest asphalt there if it meets the new floor.
     if (levels.above <= floor + 0.5) { _surf.y = levels.above; _surf.road = true; return _surf; }
-    const brook = brookAt(cell.local ?? cell, x, z, this.terrain, floor);
+    const brook = brookAt(cell.local ?? cell, x, z, this.terrain, floor) ?? this.mappedWetlands?.at(x,z);
     if (brook) { _surf.y = brook.y; return _surf; }
+    const bank = this.naturalBanks?.heightAt(x,z);
+    if (Number.isFinite(bank)) { _surf.y = bank; return _surf; }
     // car parks and plazas are paved and flat — driveable, not offroad
     for (const p of cell.paved) {
       if (pointInPolygon(x, z, p.o) && !(p.i ?? []).some((h) => pointInPolygon(x, z, h))) {
@@ -2148,7 +2164,7 @@ export class CityWorld {
     // At a driveway the pad and its rounded paving replace the mapped
     // sidewalk. A Prague lower quay still has its own stairs below the pad.
     const corner = !onQuay(x, z) && this._padLevels(x, z);
-    let footOwn = -Infinity, trailY = -Infinity, fcx = 0, fcz = 0, onRoad = false, track = false;
+    let footOwn = -Infinity, trailY = -Infinity, fcx = 0, fcz = 0, onRoad = false, track = false, footPath;
     for (const r of cell.roads) {
       if (corner && groundPath(r)) continue;
       // (not a quay flight's OSM line or a stub into it: its slab is not
@@ -2166,9 +2182,17 @@ export class CityWorld {
       if (x < bb[0] - reach || x > bb[2] + reach || z < bb[1] - reach || z > bb[3] + reach) continue;
       // (the verge and its pull are asked of the NEAREST segment only: see surfaceY)
       const half = r.w / 2;
+      if (r._serviceLoop) {
+        const lift=serviceIslandY(r,x,z);
+        if (lift!=null) {
+          levels.add(roadGradeY(r,0,this.terrain)+LAYER_Y.road+lift);
+          onRoad=true;
+        }
+      }
       if (br || (!r.d && !airPavement(r))) {
         // Two stretches of one footway or bridge can pass above each other.
         const strip = br ? half + 1.5 : half + 0.12;
+        if (this.piers && pierApproach(r,x,z)) continue;
         const trail = !br && !r.d && trackFinish(r, Math.max(.8,half));
         if (trail) {
           const s = nearestSeg(r,x,z,trail.toe,_near);
@@ -2203,7 +2227,7 @@ export class CityWorld {
           }
           const gy = roadGradeY(r, along, this.terrain);
           if (gy != null && gy + LAYER_Y.footway > footOwn) {
-            footOwn = gy + LAYER_Y.footway; fcx = _closest.x; fcz = _closest.z; track = false;
+            footOwn = gy + LAYER_Y.footway; fcx = _closest.x; fcz = _closest.z; track = false; footPath = r;
           }
         }
       } else {
@@ -2238,7 +2262,8 @@ export class CityWorld {
     let slab = onRoad ? -Infinity : trailY;
     if (footOwn > -Infinity && !onRoad) {
       this._footPull(cell.local ?? cell, fcx, fcz, footOwn, track);
-      slab = Math.max(slab, footOwn + (_pull.t - footOwn) * _pull.w);
+      const pathY = footOwn + (_pull.t - footOwn) * _pull.w;
+      slab = Math.max(slab, this.piers && footPath && !track ? pierPathY(footPath,fcx,fcz,pathY,this.terrain) : pathY);
     }
     if (slab > -Infinity) levels.add(slab);
     // THE GROUND, except over a path's own slab. The drawn ground dives under
@@ -2258,8 +2283,10 @@ export class CityWorld {
     // rychlodraha's asphalt where the twin carriageway's grade was stamped
     // into it; feet stood on that invisible ground half a metre over the road.
     const land = groundUnder(x, z, ground, groundEntries, this.terrain, this._shapedAt);
-    const drawn = brookAt(cell.local ?? cell, x, z, this.terrain, land)?.y ?? land;
-    if (slab === -Infinity || drawn <= slab || slab === trailY) levels.add(drawn);
+    const drawn = brookAt(cell.local ?? cell, x, z, this.terrain, land)?.y ?? this.mappedWetlands?.at(x,z)?.y ?? land;
+    const pier = this.piers?.floor(x,z);
+    if (Number.isFinite(pier) && pier <= levels.ceiling) levels.add(pier);
+    else if (slab === -Infinity || drawn <= slab || slab === trailY) levels.add(drawn);
     // the stone steps down to a Prague lower quay (js/quayflights.js)
     const qs = quayStairY(x, z);
     if (qs !== null) levels.add(qs);
@@ -2432,9 +2459,11 @@ export class CityWorld {
     if (Number.isFinite(mall)) return mall;
     // maxY already includes the step the feet can climb.
     let best = this.heightAt(x, z, maxY, 0);
+    if (this.piers?.live.size && best<=this.terrain.heightAt(x,z)+.16)
+      best=this.piers.edge(x,z,best);
     const slabs=this.interiors?.visit?.rooms?.ground;
     if (slabs) best=slabs.level(x,z,best,maxY);
-    if (this.wetlandBank) {
+    if (this.wetlandBank && !Number.isFinite(this.piers?.floor(x,z))) {
       // The uncut terrain continues under a lake. Let feet descend on
       // the exposed margin, without overriding a raised path or deck.
       const bank=this.wetlandBank.heightAt(x,z);
@@ -2629,17 +2658,15 @@ export class CityWorld {
     if (this.brezuvky?.collide(pos,radius,opts)) pushed = true;
     if (this.cape?.collide(pos, radius, lv)) pushed = true;
     if (hulls) {
-      // A DRIVEN car's own corner probes (vehicles.js wallPass: it asks with
-      // `y`, its wheels' level) keep the two discs they have always met here.
-      // Car against car is carCarPass's business, which trades momentum, and
-      // an exact hull under these probes would stop a car dead a hand's width
-      // before its bumper ever reached the other one. Everybody else (on foot,
+      // Driven cars resolve their moving neighbours in carCarPass. Testing
+      // those same cars here again would also hit them as stationary walls.
+      // Keep disc probes for any remaining static hulls. Everybody else (on foot,
       // thrown out, a helicopter's skids) gets the body itself, js/carhull.js:
       // the two discs do not meet in the middle of a car, and a walker went
       // through the front seats of every one of them (20 Nov 2026).
       const exact = !(opts && opts.y !== undefined && !opts.interior);
       for (const c of hulls) {
-        if (c === opts?.ignoreVehicle) continue;
+        if (c === opts?.ignoreVehicle || opts?.vehiclePairs?.has(c)) continue;
         const dx = pos.x - c.x, dz = pos.z - c.z;
         if (exact) {
           const g = hullReach(c) + radius;
@@ -2650,7 +2677,7 @@ export class CityWorld {
         }
         if (dx * dx + dz * dz > 64) continue;                 // 8 m gate
         if (lv !== undefined && !inBand(lv, c.y, c.tallY ?? LEVEL_GAP)) continue;
-        // the hull as two discs down its axis, like driveStep's own model
+        // the hull as two discs down its axis
         const fx = -Math.sin(c.heading), fz = -Math.cos(c.heading);
         const rr = c.wid * 0.55 + radius;
         const back = c.len / 2 - c.wid * 0.55;

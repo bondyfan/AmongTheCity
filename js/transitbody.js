@@ -17,6 +17,8 @@
 //         hand short of it), so the post stands just ahead of the bumper, never
 //         through the bodywork of a bus in a lay-by, and the front door is a
 //         step back from where the people are waiting
+// Longitudinal seams shared by the urban body and its vinyl cutouts.
+export const cityBusJoints = [-2.7, -1.35, 0, 1.35, 2.7];
 export const TRANSIT_BODY = {
   bus: {
     doors: { front: 0.95, mid: 5.3 },

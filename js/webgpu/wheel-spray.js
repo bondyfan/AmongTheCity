@@ -10,7 +10,7 @@ const SPRAY = 47;
 
 export function collectWheelSpray(draws, o, device, cache, stride) {
   const {geometry:g, material:m} = o;
-  const {centre, motion, spread, ground, color} = g.attributes;
+  const {centre, motion, spread, ground, color, ripple} = g.attributes;
   const camera = draws.camera, eye = camera.position, basis = camera.matrixWorld.elements;
   const first = draws.count, out = draws.instances;
   for (let i=0; i<g.instanceCount; i++) {
@@ -21,7 +21,16 @@ export function collectWheelSpray(draws, o, device, cache, stride) {
     const k=draws.count++ * stride;
     out.fill(0,k,k+stride);
     let sx=0, sy=1, width, height, mist=0;
-    if (motion) {
+    const ring=ripple?.getX(i);
+    if (ring) {
+      // The crest expands along the contact plane, independent of the view.
+      const diameter=motion.getW(i);
+      out[k]=diameter;
+      out[k+1]=diameter*motion.getX(i);
+      out[k+5]=-diameter*motion.getY(i);
+      out[k+6]=-diameter;
+      out[k+9]=1;
+    } else if (motion) {
       const signed = motion.getW(i);
       mist = +(signed<0);
       width = Math.abs(signed);
@@ -46,7 +55,7 @@ export function collectWheelSpray(draws, o, device, cache, stride) {
       out[k+30]=pose.z; out[k+31]=pose.w;
       out[k+36]=halfSize.x; out[k+37]=halfSize.y;
     }
-    for (let j=0; j<3; j++) {
+    if (!ring) for (let j=0; j<3; j++) {
       out[k+j]=width*(sy*basis[j]-sx*basis[4+j]);
       out[k+4+j]=height*(sx*basis[j]+sy*basis[4+j]);
       out[k+8+j]=basis[8+j];
@@ -60,7 +69,7 @@ export function collectWheelSpray(draws, o, device, cache, stride) {
     out[k+18]=color.getZ(i)*m.color.b;
     out[k+19]=color.getW(i);
     out[k+24]=.92;
-    out[k+26]=motion ? 1+mist : 0;
+    out[k+26]=ring ? 3 : motion ? 1+mist : 0;
     out[k+27]=SPRAY;
     out[k+35]=1;
   }
@@ -92,6 +101,12 @@ fn sprayOpacity(item:Item,at:vec3f,uv:vec2f) -> f32 {
     return smoothstep(0.,.16,max(gap.x,gap.y))*smoothstep(0.,.085,above);
   }
   let q=uv*2.-1.;
+  if (item.surface.z>2.5) {
+    let r=length(q);
+    let outer=1.-smoothstep(.018,.105,abs(r-.84));
+    let inner=1.-smoothstep(.02,.14,abs(r-.58));
+    return (outer+.45*inner)*(.23+.77*noise(q*5.7));
+  }
   let edge=max(0.,1.-dot(q,q));
   if (item.surface.z<1.5) { return edge; }
   let grain=noise(q*vec2f(18.,7.)+item.model[0].xy*11.);

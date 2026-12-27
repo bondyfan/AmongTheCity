@@ -4,6 +4,7 @@ import { SURF } from '../surfaces.js';
 import { GroundContact, smooth } from '../ground-contact.js';
 import { snowCover } from '../snow-contact.js';
 import { basin, filmDepth, hasPuddles } from '../puddles.js';
+import { drawdown, poolDepth } from '../rain-pools.js';
 import { weatherField } from '../weather-material.js';
 import { trackedLayer } from '../forest-track.js';
 import { isConifer, SP, tagSpecies } from '../treeshapes.js';
@@ -107,6 +108,11 @@ export class ShoeSurface {
   at(world,player,hit,climate,room,elapsed) {
     const {x,z}=hit, y=player.y;
     if (room || world.brezuvky?.inside(x,z,y) || world.clubs?.inside(x,z,y)) return 'hard';
+    const marsh=world.mappedWetlands?.at(x,z);
+    if (marsh && Math.abs(y-marsh.y)<.16) {
+      if (marsh.depth>.025) return 'water';
+      if (marsh.mud && climate.snow<.35) return 'mud';
+    }
     const p=this.point;
     this.patch.prepare(world,x,z,elapsed);
     if (!this.patch.read(p,world,player,x,z)) return 'hard';
@@ -117,7 +123,8 @@ export class ShoeSurface {
     if (Math.abs(p.y-y)>.48) return 'hard'; // roofs, stairs and raised decks
     const snow=snowCover(climate.snow,x,z,p);
     if (snow>.35) return 'snow';
-    if (hasPuddles(climate) && filmDepth(basin(x,z,climate.wet),p,climate.wet,snow)>.17) return 'water';
+    if (hasPuddles(climate) && (poolDepth(world,x,z,p.y,drawdown(climate))>.012 ||
+        filmDepth(basin(x,z,climate.wet),p,climate.wet,snow)>.17)) return 'water';
     if (stream && stream.k<.65 && Math.abs(y-stream.y)<.22 && p.id!==SURF.asphalt)
       return stream.gravel>.43 ? 'gravel' : 'mud';
     return land(world,cell,key,p,climate);

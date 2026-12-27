@@ -19,10 +19,21 @@ fn meadowPosition(v:Vertex,item:Item,root:vec2f,d:f32) -> vec3f {
   let detail=coarse*smoothstep(10.,31.,d);
   let tall=smoothstep(.16,.33,h);
   let fade=1.-smoothstep(item.surface.x,item.surface.y,d);
-  let width=mix(1.,mix(.62+.37*detail,.84+.92*detail,tall),coarse)*smoothstep(0.,.35,fade);
+  // The sparse ring fills gaps at eye level. Seen from above the same
+  // spread exposes three intersecting strips, especially on thin verges.
+  let eyeY=item.model[3].y-select(0.,frame.shift.y,item.flags.y<0.);
+  let overhead=smoothstep(.12,.58,abs(eyeY)/max(1.,d));
+  let spread=mix(.62+.37*detail,.84+.92*detail,tall);
+  let fine=mix(1.,.38+.32*tall,overhead*smoothstep(2.,6.,abs(eyeY)));
+  // At altitude a 15 cm lawn is represented by its continuous ground
+  // material. Taper both dimensions of the sparse cards to avoid a grid
+  // of crosses. Preserve the foreground and tall flowering meadows.
+  let aerial=coarse*smoothstep(4.,12.,abs(eyeY))*(1.-smoothstep(.21,.35,h));
+  let tuft=1.-aerial*smoothstep(.13,.5,abs(eyeY)/max(1.,d));
+  let width=mix(fine,mix(spread,.19+.14*tall,overhead),coarse)*smoothstep(0.,.35,fade);
   let season=1.-.13*frame.season.y-.11*frame.season.z;
   let flower=select(1.,1.-smoothstep(.12,.62,frame.season.z),item.glow.w==3.);
-  return p*vec3f(width,fade*season*(1.+.21*detail),width)*flower;
+  return p*vec3f(width,fade*season*(1.+.21*detail),width)*flower*tuft;
 }
 `;
 

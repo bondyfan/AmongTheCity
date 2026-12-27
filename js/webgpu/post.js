@@ -1,5 +1,5 @@
 import { packDepth } from './view-depth.js';
-import { Vector3 } from 'three';
+import { MathUtils, Vector3 } from 'three';
 import { postShader } from './post-shader.js';
 import { contactSun } from '../day-contact.js';
 import { clearDaylight } from './atmosphere.js';
@@ -8,8 +8,23 @@ export const HDR = 'rgba16float';
 const clearValue = [0,0,0,1];
 const point = new Vector3();
 
+// Use the same warmth as the colour pass, including cloud and seasonal changes.
+// The two ramps take Vibrant from daylight to 60% in early evening,
+// 50% as the sun nears the rooftops and 40% through the afterglow.
+function automaticGrade(sky,climate,outside,daylight,inVehicle) {
+  const { smoothstep }=MathUtils;
+  const evening=.4*smoothstep(sky.warm,.22,.76)+.2*smoothstep(sky.warm,.85,.92);
+  const nightOrRain=Math.max(smoothstep(sky.nightK,.5,.96),climate.rain ?? 0);
+  const reduction=evening+(.5-evening)*nightOrRain;
+  const strength=1-reduction*smoothstep(outside,.55,1);
+  // Keep the daylight ceiling through a drive into a garage. On foot the
+  // daylight meter fades it out under trees and in rooms. Dusk stays intact.
+  const ceiling=inVehicle ? .9 : 1-.1*smoothstep(daylight,.1,1);
+  return Math.min(strength,ceiling);
+}
+
 export class Post {
-  data = new Float32Array(76);
+  data = new Float32Array(80);
 
   constructor(device,format) {
     this.device = device;
@@ -40,7 +55,7 @@ export class Post {
     this.fullGroup = group(this.compose,5);
   }
 
-  render(encoder,target,{camera,sky,renderer,settings:s,grade,blur,vertical,flare,canopy,climate},world) {
+  render(encoder,target,{camera,sky,renderer,settings:s,grade,blur,vertical,flare,canopy,climate,player},world) {
     if (this.shadow!==world.shadow) {
       this.shadow=world.shadow;
       const resources=[...this.inputs,this.shadow.createView(),world.canopy.transmission,world.textures.pcf];
@@ -91,6 +106,17 @@ export class Post {
     const outside=Math.min(1,(sky.exposure ?? 1)/Math.max(.01,renderer.toneMappingExposure));
     u[72]=sky.nightK*sky.nightK*outside;
     u[73]=world.draws.outdoorDaylight;
+    const grading=s.colorGrading && !document.body.classList.contains('story-cinema') &&
+      !document.getElementById('enter-overlay');
+    u[74]=grading ? automaticGrade(sky,climate,outside,u[73],player?.inCar) : 0;
+    // Follow the existing iris continuously, including on the way out of a garage.
+    u[75]=outside*(1-sky.nightK)*(1-.55*forest.strength);
+    // Warmth already accounts for cloud cover. Let it peak near sunset and
+    // fade as the moon takes over, even on a clear night when warm stays high.
+    u[76]=sky.warm*(1-sky.nightK**2)*outside;
+    u[77]=sky.nightK*outside;
+    u[78]=(climate.rain ?? 0)*outside;
+    u[79]=outside;
     this.device.queue.writeBuffer(this.buffer,0,u);
     if (u[8]+u[9]+strength>0) this.draw(encoder,this.halfView,this.soften,this.halfGroup);
     this.draw(encoder,target,this.compose,this.fullGroup);

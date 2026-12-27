@@ -7,8 +7,11 @@ import { createDogVisuals } from './dog-visuals.js';
 import { makeDog, stepDog } from './dogwalk.js';
 import { defend, stepLoose, collapse, stepSignals, yardDog, patrol } from './dog-behavior.js';
 import { dogRay, dogCover } from './dog-shot.js';
+import { plantPaws } from './dog-gait.js';
+import { dogRig } from './dog-rig.js';
 import { dogSounds } from './dog-sound.js';
 
+const rigs = new Map(DOG_BREEDS.map(b=>[b,dogRig(b)]));
 const FAR = 135;
 const DOG_MAX = 80;
 const SEG = 6;
@@ -57,7 +60,7 @@ export class Dogs {
   // a dog's ground, asked again only once it has moved a paw's length
   _ground(d) {
     const dx = d.x - d.gx, dz = d.z - d.gz;
-    if (!(dx * dx + dz * dz < 0.04)) { d.gx = d.x; d.gz = d.z; d.gy = this.env.groundY ? this.env.groundY(d.x, d.z) : 0; }
+    if (!(dx * dx + dz * dz < (d.follow?.active || d.inside ? .0001 : .04))) { d.gx = d.x; d.gz = d.z; d.gy = this.env.groundY ? this.env.groundY(d.x, d.z) : 0; }
     return d.gy;
   }
 
@@ -121,6 +124,7 @@ export class Dogs {
   _draw(d) {
     if (this.visible.length >= DOG_MAX) return;
     this.visible.push(d);
+    plantPaws(d,rigs.get(d.breed));
     return this.visuals.draw(d,this._ground(d),d.tint);
   }
 

@@ -14,7 +14,7 @@ const welcome = {...old,money:5432,played:1871,pos:{x:50,z:-132,h:.6},look:'1-m0
 const user = {uid:'synthetic-local',character:{name:'Test',look:'1-m01-m01',version:1},
   saves:{'atc-save-free':{revision:'old-save',state:old}}};
 const report = {scenario,checks:[],requests:[],errors:[],sockets:[]};
-let server,browser,page,profile = scenario === 'profile' ? user : {};
+let server,browser,page,profile = scenario === 'profile' ? user : scenario === 'selection' ? {...user,saves:{}} : {};
 let failPeople = scenario === 'failure';
 const log = (label,value=true) => { report.checks.push({label,value}); console.log(label,JSON.stringify(value)); };
 const button = name => page.getByRole('button',{name,exact:true});
@@ -22,6 +22,35 @@ const click = name => touch ? button(name).tap() : button(name).click();
 const saves = () => page.evaluate(() => Object.fromEntries(Object.entries(localStorage)
   .filter(([k])=>/atc-(save|bag|look|start)/.test(k))));
 const shot = path => page.screenshot({path:join(dir,path+'.jpg'),quality:86});
+async function toggleScreen(container, name) {
+  const button = page.locator(container+' > .atc-fullscreen');
+  await button.waitFor({state:'visible'});
+  assert.equal(await button.getAttribute('aria-pressed'),'false');
+  assert.equal(await button.innerText(),'Celá obrazovka');
+  const box = await button.boundingBox();
+  assert.ok(box.width>125 && box.x>page.viewportSize().width/2 && box.y<150);
+  await shot(name+'-screen');
+  await button.click();
+  await page.waitForFunction(selector=>document.fullscreenElement === document.documentElement &&
+    document.querySelector(selector)?.getAttribute('aria-pressed')==='true',container+' > .atc-fullscreen');
+  assert.equal(await button.getAttribute('aria-pressed'),'true');
+  assert.ok((await button.boundingBox()).width<box.width);
+  await button.click();
+  await page.waitForFunction(selector=>!document.fullscreenElement &&
+    document.querySelector(selector)?.getAttribute('aria-pressed')==='false',container+' > .atc-fullscreen');
+  assert.equal(await button.getAttribute('aria-pressed'),'false');
+  log(name+' fullscreen button',box);
+}
+async function savedProfile(label, played, money) {
+  assert.equal(await button(label).getAttribute('aria-pressed'),'true');
+  assert.equal(await page.locator('.fp-fields, .fp-field, [data-field]').count(),0);
+  assert.equal(await button('Použít vzhled z účtu').count(),0);
+  assert.equal(await button('Použít původní vzhled').count(),0);
+  const stats = await page.locator('.fp-stats dd').allTextContents();
+  assert.equal(stats[0],played);
+  assert.equal(stats[1].replace(/\s/g,''),money+'Kč');
+  assert.equal(await button('Pokračovat, kde jsem skončil').count(),1);
+}
 async function active(selector) {
   const gpu = await page.evaluate(selector=>{
     const canvas = document.querySelector(selector);
@@ -95,7 +124,7 @@ try {
       localStorage.setItem('atc-save-free',JSON.stringify({...old,money:3001}));
       localStorage.setItem('atc-bag-free','[]');
       localStorage.setItem('atc-save-free-welcome',JSON.stringify(welcome));
-      if (scenario==='profile') localStorage.setItem('synthetic-local:atc-save-free-welcome',JSON.stringify(welcome));
+      if (scenario==='profile' || scenario==='selection') localStorage.setItem('synthetic-local:atc-save-free-welcome',JSON.stringify(welcome));
     }
   },{scenario,old,welcome});
   await page.goto(base,{waitUntil:'domcontentloaded',timeout:85000});
@@ -106,6 +135,10 @@ try {
   assert.equal(await page.locator('.atc-app-actions .atc-account').count(),1);
   assert.equal(await button('Volná hra').count(),0);
   assert.equal(await button('Hrát zdarma').count(),1);
+  const hasSave = scenario!=='guest' && scenario!=='failure';
+  assert.equal(await page.locator('#atc-welcome-info').textContent(),
+    hasSave ? 'Pokračovat v uložené hře' : 'Vyber si postavu · Start v Pardubicích');
+  if (scenario==='selection') await toggleScreen('.atc-app-actions','menu');
   const before = await saves();
   if (scenario==='profile') {
     await page.evaluate(async()=>{
@@ -143,16 +176,35 @@ try {
       await shot('guest-editor');
       await click('Celá postava');
       assert.ok(await page.evaluate(()=>document.querySelector('.fp-fields').textContent.includes('Krátká ofina')));
+    } else if (scenario==='selection') {
+      assert.equal(await page.locator('.fp .atc-pn-sub').textContent(),'Přihlášený hráč');
+      await savedProfile('Moje postava','31 min',5432);
+      await shot('saved-profile');
+      await click('Nová postava');
+      assert.equal(await page.locator('.fp-field').count(),6);
+      await click('Použít vzhled z účtu');
+      await click('Žena');
+      await click('Účes dál');
+      await page.waitForTimeout(500);
+      await active('.fp-stage canvas');
+      await shot('new-profile');
+      await click('Moje postava');
+      await savedProfile('Moje postava','31 min',5432);
+      await click('Nová postava');
+      assert.equal(await button('Žena').getAttribute('aria-pressed'),'true');
+      assert.match(await page.locator('.fp-fields').innerText(),/Krátká ofina/);
+      await click('Moje postava');
+      await savedProfile('Moje postava','31 min',5432);
+      log('editable draft only on new character, saved profile read-only');
     } else if (scenario==='restart') {
       await click('Moje postava');
-      await click('Účes dál');
+      await savedProfile('Moje postava','31 min',5432);
       await click('Začít znovu v Pardubicích');
       await active('.fp-stage canvas');
       await shot('restart-confirm');
     } else {
       await click('Původní postava');
-      assert.equal(await button('Žena').getAttribute('aria-pressed'),'true');
-      assert.equal(await button('Pokračovat, kde jsem skončil').count(),1);
+      await savedProfile('Původní postava','1 h 26 min',scenario==='profile'?77777:3001);
       await page.waitForTimeout(550);
       await active('.fp-stage canvas');
       await shot(scenario+'-resume');
@@ -204,9 +256,13 @@ try {
       scenario==='restart' ? 'Potvrdit nový začátek' : 'Pokračovat, kde jsem skončil';
     if (touch) await click(next);
     else await button(next).evaluate(b => { b.click(); b.click(); });
-    await page.waitForFunction(()=>window.__atc?.graphicsApi==='webgpu' && document.querySelector('#atc-webgpu') &&
-      __atc.game.mode==='play' && !document.getElementById('enter-overlay'),null,{timeout:180000});
+    await page.waitForFunction(()=>document.querySelector('#enter-overlay.load-error') ||
+      (window.__atc?.graphicsApi==='webgpu' && document.querySelector('#atc-webgpu') &&
+        __atc.game.mode==='play' && !document.getElementById('enter-overlay')),null,{timeout:180000});
+    const loadError = await page.locator('#enter-overlay.load-error #enter-label').allTextContents();
+    assert.deepEqual(loadError,[]);
     await active('#atc-webgpu');
+    if (scenario==='selection') await toggleScreen('#hud','game');
     assert.equal(await page.locator('.atc-premium,.atc-premium-entry,.atc-premium-css').count(),0);
     const state=await page.evaluate(async()=>{
       const {career,player,wallet}=__atc;
@@ -228,10 +284,15 @@ try {
       assert.match(state.look,/^2-f.*-crop$/);
       assert.ok(Math.hypot(state.x-25,state.z+122)<4);
       assert.equal(after['atc-save-free'],undefined);
+    } else if (scenario==='selection') {
+      assert.equal(state.look,welcome.look);
+      assert.equal(state.money,welcome.money);
+      assert.ok(Math.hypot(state.x-welcome.pos.x,state.z-welcome.pos.z)<4);
+      assert.equal(after['atc-save-free'],before['atc-save-free']);
     } else if (scenario==='restart') {
       assert.equal(state.welcome,true);
       assert.equal(state.money,2500);
-      assert.equal(state.look,'2-m01-m01-crop');
+      assert.equal(state.look,welcome.look);
       assert.ok(Math.hypot(state.x-25,state.z+122)<4);
       assert.equal(after['atc-save-free'],before['atc-save-free']);
       assert.equal(after['atc-bag-free'],before['atc-bag-free']);

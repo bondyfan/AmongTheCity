@@ -66,11 +66,22 @@ function trim(edge,x,z,ax,az,bx,bz) {
   }
 }
 
+// Keep the full blade length along a mapped edge, and limit how far
+// the tuft can spread across it. Only mixed pavement cells call this.
+export function trimLawn(edge,x,z,lawn) {
+  const ring = points => {
+    for (let i=0, j=points.length-1; i<points.length; j=i++)
+      trim(edge,x,z,points[j][0],points[j][1],points[i][0],points[i][1]);
+  };
+  ring(lawn.o);
+  for (const hole of lawn.i ?? []) ring(hole);
+}
+
 export function onPaving(ground,x,z,border,edge) {
   // Keep the original answer while the chunk is missing. YardCover
   // watches the group and requests a fresh fill on arrival or replacement.
-  if (!ground.mesh?.geometry) return border===2;
   const group=ground.group;
+  if (!group?.children) return border===2;
   if (!grids.has(group)) grids.set(group,indexPaving(group));
   const faces=grids.get(group).get(cell(x,z));
   if (!faces) return false;

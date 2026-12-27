@@ -44,6 +44,14 @@ function markerId(id,h) {
 // Clip the segment in the car's frame to the same padded footprint used
 // by the wall pass. A tangential scrape gets no credit for forward speed.
 function contact(p,car,s,c,vx,vz) {
+  if (p.panels) {
+    let best;
+    for (const panel of p.panels) {
+      const hit=contact(panel,car,s,c,vx,vz);
+      if (hit && (!best || hit.closing>best.closing)) best=hit;
+    }
+    return best;
+  }
   const {a,b} = p;
   const x = a.x-car.x, z = a.z-car.z;
   const dx = b.x-a.x, dz = b.z-a.z;

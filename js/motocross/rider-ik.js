@@ -157,7 +157,7 @@ export function riderSide(c, side, scale, cycle) {
     origin.addVectors(centre, shoulder);
     parent.multiplyQuaternions(q[SLOT.chest], collar.quaternion);
     if (cycle) pole.set(sign*.37, -1, .39);
-    else pole.set(sign * (.86 + .24*load + .13*inside), -.58 - .29*inside, 1);
+    else pole.set(sign * (.49 + .21*load + .13*inside), -.95 - .29*inside, 1);
     bend(arm, 1, hand);
   }
 
@@ -187,7 +187,7 @@ export function riderSide(c, side, scale, cycle) {
     }
     origin.addVectors(centre, hip);
     parent.identity();
-    pole.set(sign * (.56 + .48*inside + .09*load + .22*down), 0, -1);
+    pole.set(sign * (.4 + .48*inside + .055*load + .32*down), 0, -1);
     bend(leg, -1, rotation);
   }
   function pedal(centre, crank, stand, roll) {

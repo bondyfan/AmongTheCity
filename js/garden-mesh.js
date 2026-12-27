@@ -4,6 +4,7 @@ import { bloom as flower, sprays } from './brozanska-ultra/gardens/plants.js';
 import { Mesh } from 'three';
 import { Batch, paint, pos, shift } from './brozanska-ultra/gardens/geometry.js';
 import { hash32, rng } from './seeded.js';
+import { gateMesh } from './garden-gates.js';
 
 const dark = paint(0x2d3536), zinc = paint(0x898e89), brass = paint(0xbd965b);
 const palettes = {
@@ -139,20 +140,33 @@ function boundary(batch,plan,point,style) {
     batch.box(at(.98,.72),.087,.15,.084,dark);
     record(...wing,'gate');
   }
-  if (!plan.gate) return parts;
-  const [a,b] = plan.gate.map(point);
-  const at = (t,h) => shift(a.clone().lerp(b,t),0,h,0);
-  for (const h of [.285,high-.075]) {
-    batch.beam(at(.06,h),at(1,h),.055,.052,enamel);
-    batch.rod(at(.097,h-.063),at(.097,h+.063),.039,.039,zinc,6,true);
+  // A mapped opening or one abutting a wall can have no generated pier.
+  // Give its hinges a narrow steel support of their own.
+  if (plan.yard) for (const g of plan.openings) for (const base of [g.a,g.b]) {
+    if (parts.some(p=>p.kind==='pier' && Math.hypot(p.a.x-base.x,p.a.z-base.z)<.14)) continue;
+    const p=point(base);
+    batch.box(shift(p,0,(high-.1)/2,0),.142,high+.22,.142,enamel);
+    batch.box(shift(p,0,high+.079,0),.16,.038,.16,zinc);
+    record(base,base,'pier');
   }
-  for (let i=0; i<=9; i++) {
-    const t = .097+.10*i, r = i%9 ? .014 : .031;
-    batch.rod(at(t,.245),at(t,high-.027),r,r,enamel,5,true);
+  const wicket=plan.yard && plan.openings.find(g=>g.front && g.kind==='wicket' && !g.mapped);
+  if (!plan.gate && !(plan.yard && wicket)) return parts;
+  const a=point(plan.gate?.[0] ?? wicket.a);
+  if (plan.gate) {
+    const b=point(plan.gate[1]);
+    const at = (t,h) => shift(a.clone().lerp(b,t),0,h,0);
+    for (const h of [.285,high-.075]) {
+      batch.beam(at(.06,h),at(1,h),.055,.052,enamel);
+      batch.rod(at(.097,h-.063),at(.097,h+.063),.039,.039,zinc,6,true);
+    }
+    for (let i=0; i<=9; i++) {
+      const t = .097+.10*i, r = i%9 ? .014 : .031;
+      batch.rod(at(t,.245),at(t,high-.027),r,r,enamel,5,true);
+    }
+    batch.rod(at(.097,.284),at(1,high-.074),.016,.016,enamel,5);
+    batch.box(at(.98,.86),.089,.172,.089,dark);
+    batch.beam(at(.855,.9),at(.98,.9),.145,.021,brass);
   }
-  batch.rod(at(.097,.284),at(1,high-.074),.016,.016,enamel,5);
-  batch.box(at(.98,.86),.089,.172,.089,dark);
-  batch.beam(at(.855,.9),at(.98,.9),.145,.021,brass);
   // A small letter box with a recessed slot and an enamel rain lip.
   const along = pos(plan.nz,0,-plan.nx);
   const box = (h,w,t,offset,depth,color) => {
@@ -163,7 +177,11 @@ function boundary(batch,plan,point,style) {
   box(1.065,.366,.036,.158,.162,dark);
   box(.98,.267,.029,.223,.014,dark);
   box(.839,.163,.058,.222,.011,paint(0xe5dcc2));
-  record(...plan.gate,'gate');
+  if (plan.gate) record(...plan.gate,'gate');
+  else {
+    const pier=parts.find(p=>p.kind==='pier' && Math.hypot(p.a.x-wicket.a.x,p.a.z-wicket.a.z)<.14);
+    pier?.spans.push({start:first,end:batch.indices.length});
+  }
   return parts;
 }
 
@@ -252,6 +270,14 @@ export function gardenMesh(id,plan,region,detail,material,foliage) {
   pathRows(batch,plan.path,point,random);
   const pathCount = batch.indices.length;
   const parts = boundary(batch,plan,point,style);
+  if (plan.sprinkler) {
+    const p=point(plan.sprinkler), {nx,nz}=plan.sprinkler;
+    const at=(u,h)=>shift(p,-u*nz,h,u*nx);
+    batch.rod(at(0,-.04),at(0,.085),.106,.084,dark,10,true);
+    batch.rod(at(0,.085),at(0,.19),.044,.039,zinc,8);
+    batch.rod(at(-.23,.19),at(.23,.19),.027,.027,dark,8,true);
+    for (const u of [-.21,.21]) batch.rod(at(u-.012,.19),at(u+.012,.19),.032,.032,brass,8);
+  }
   const bareCount = batch.indices.length;
   const buds = [];
   const shrubs = plan.beds.map((p,i)=>{
@@ -275,6 +301,14 @@ export function gardenMesh(id,plan,region,detail,material,foliage) {
     leaves.geometry = shapes.distant;
     mesh.add(leaves);
   }
-  for (const part of parts) part.spans[0].mesh = mesh;
-  return { mesh, leaves, pathCount, bareCount, high, coast, parts, shrubs };
+  for (const part of parts) for (const span of part.spans) span.mesh=mesh;
+  let gates,gateGeometry;
+  if (plan.yard) {
+    const moving=gateMesh(plan,style,material);
+    gates=moving.gates;
+    gateGeometry=moving.mesh.geometry;
+    mesh.add(moving.mesh);
+    for (const gate of gates) parts.push(...gate.leaves);
+  }
+  return { mesh, leaves, pathCount, bareCount, high, coast, parts, shrubs, gates, gateGeometry };
 }

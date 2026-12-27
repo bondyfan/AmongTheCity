@@ -74,7 +74,8 @@ const NEW_ON = ['ao', 'ortho', 'grass'];
 // still wants the city. `chatter` is the master (off = the crowd goes back to
 // being scenery), the other two only say how a line is delivered.
 const DEFAULTS = { preset: 'medium', ...PRESETS.medium, resScale: AUTO_SCALE, season: 'auto', weather: 'auto', mouseLook: true, volume: 0.8,
-  graphicsApi: 'webgpu', globalIllumination: true, showFps: false, showNames: true, nameDist: NAME_RANGES[1],
+  graphicsApi: 'webgpu', globalIllumination: true, colorGrading: true,
+  showFps: false, showNames: true, nameDist: NAME_RANGES[1],
   chatter: true, chatBubbles: true, chatVoice: true, ...WORLD };
 
 // The live settings object — handed out by reference so main can keep one pointer to it.
@@ -373,12 +374,13 @@ export function initSettings(apply, proposeDay, graphics) {
     ['webgpu', 'WebGPU (výchozí)'], ['webgl', 'WebGL (experimentální)'],
   ], value => chooseApi(value));
   const gi = toggleRow('globalIllumination', 'Globální osvětlení');
+  const colorGrading = toggleRow('colorGrading', 'Color grading');
   const giNote = el('p', 'atc-set-scale', 'Odrazy denního světla od okolních povrchů. Vyžaduje vržené stíny a může snížit FPS.');
   giNote.id = 'atc-gi-info';
   gi.lastChild.setAttribute('aria-describedby', giNote.id);
   refreshers.push(() => {
     const gpu = S.graphicsApi === 'webgpu';
-    gi.style.display = giNote.style.display = gpu ? '' : 'none';
+    colorGrading.style.display = gi.style.display = giNote.style.display = gpu ? '' : 'none';
     gi.lastChild.disabled = !gpu || !S.shadows;
   });
   const apiInfo = el('p', 'atc-set-scale');
@@ -438,7 +440,7 @@ export function initSettings(apply, proposeDay, graphics) {
     toggleRow('ao', 'Stíny v koutech (AO)'),
     heading('Světlo a efekty'),
     toggleRow('shadows', 'Vržené stíny'),
-    shadowSize, gi, giNote,
+    shadowSize, gi, giNote, colorGrading,
     toggleRow('bloom', 'Záře světel'),
     toggleRow('rays', 'Sluneční paprsky'),
     toggleRow('flare', 'Odlesky slunce'),

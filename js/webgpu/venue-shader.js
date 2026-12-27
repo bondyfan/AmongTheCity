@@ -90,6 +90,16 @@ fn itemSeed(v:Varying) -> f32 {
     let rgb=shopFinish(v,style,slot,base.rgb,normal,aa);
     return vec4f(underRoof(v.position,rgb),base.a);
   }
+  if(style==9u) {
+    if(!front) {return vec4f(.052,.073,.079,.065);}
+    let sky=mix(frame.haze.rgb,frame.zenith.rgb,smoothstep(0.,.86,ray.y));
+    let city=reflectedWindow(v.position,normal,vec2f(0.),ray,sky,45.);
+    let fresnel=rim*rim;
+    let seal=min(v.uv,1.-v.uv);
+    let shade=smoothstep(.002,.026+width,min(seal.x,seal.y));
+    let glass=city*vec3f(.64,.74,.78)+vec3f(.014,.019,.018);
+    return vec4f(glass*shade,mix(.66,.16+.55*fresnel+.052*frame.weather.y,shade));
+  }
   if(style<=16u) {
     colour=gallery(v,style,slot,base,localN,view,aa);
     return vec4f(colour.rgb*gain,colour.a);

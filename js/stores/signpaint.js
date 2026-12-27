@@ -65,6 +65,23 @@ function tile(g, chain) {
 }
 
 function hours(g, chain) {
+  if (chain.id === 'mcdonalds') {
+    g.fillStyle = '#172d26'; g.fillRect(0,0,205,256);
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = '#ffc72c';
+    fit(g, chain.label, 179, 33);
+    g.fillText(chain.label,102,36);
+    g.fillRect(15,67,175,3);
+    g.fillStyle = '#fff9e9';
+    g.font = 'bold 22px ' + FONT;
+    g.fillText('OTEVŘENO',102,101);
+    g.fillText('PO – NE',102,138);
+    const time = hoursText(chain);
+    fit(g, time, 182, 38);
+    g.fillText(time,102,187);
+    g.fillStyle = '#ffc72c'; g.fillRect(15,224,175,4);
+    return;
+  }
   g.fillStyle = '#f4f4f1';
   g.fillRect(0, 0, 205, 256);
   g.fillStyle = css(chain.sign.bg === 0xffffff ? chain.sign.fg : chain.sign.bg);

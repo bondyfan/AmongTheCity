@@ -106,6 +106,21 @@ test('a median owned by a neighbouring cell still stops a car on the seam',()=>{
 for (const k of [K_RAIL,K_MEDIAN]) {
   const w = wall(k);
   const label = k===K_RAIL ? 'right W-beam' : 'left median';
+  test(label+' holds a shallow scrape across beam joints without wrecking the car',()=>{
+    for (const hz of [20,30,60,120]) {
+      const car=vehicle('octavia',w,1.12,2,100/3.6);
+      let touches=0;
+      const ctl={gas:.5,steer:k===K_RAIL ? .4 : -.4};
+      for (let i=0;i<1.5*hz;i++) {
+        driveStep(car,ctl,1/hz,world);
+        if (car.impactV>0) touches++;
+        assert.ok(signed(w,car)>.5);
+      }
+      assert.ok(touches>=2,'no sustained contact at '+hz+' Hz');
+      assert.ok((car.damage??0)<.01 && !car.crush?.power && !car.flatTyres);
+      assert.ok(car.vGround>18);
+    }
+  });
   test(label+' holds the body on the visible surface at Vrbová Lhota',()=>{
     for (const kind of ['fabia','octavia','van','bus']) for (const degrees of [0,22,90,158]) {
       const initial=clearanceAtContact(kind,w,degrees);

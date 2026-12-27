@@ -1,3 +1,4 @@
+import { display, desktop } from './workstation.js';
 import { reception } from './signs.js';
 
 const graphite=0x232b34, alloy=0xb6bab7, ivory=0xe8e5d7;
@@ -16,32 +17,11 @@ function papers(put,x,y,z,c) {
   put(x+.104,y+.039,z+.023,.013,.012,.144,graphite);
 }
 
-function display(put,n,w,h,z,c) {
-  // A paused workstation has a dark glass face. Working screens have either
-  // a split editor or a chart, framed by the actual destructible bezel.
-  const off=n%7===0;
-  put(0,h/2,z+.004,w-.025,h-.026,.009,off?0x19232b:0x274658,'white');
-  put(w*.44,.008,z+.007,.012,.005,.005,off?0xd89a4e:0x62e3be,'white');
-  if (off) return;
-  const line=(x,y,b,a,col)=>put(x,y,z+.011,b,a,.005,col,'white');
-  line(0,h-.033,w-.034,.02,0x70919d);
-  line(-w*.339,h*.449,w*.217,h*.69,0x192b3b);
-  for (let i=0;i<5;i++) {
-    const k=(n>>2*i)&3;
-    if (n%2) {
-      const width=.126+k*.046;
-      line(width/2-.092,.24-i*.043,width,.014,[0x9ec9d8,0xf7cb84,0x8db6bc,0xc0e2e8][k]);
-    } else {
-      const height=.049+k*.046;
-      line(-.061+i*.068,.048+height/2,.045,height,i===3?c.accent:0x8abbb4);
-    }
-  }
-}
-
 function writingDesk(put,w,h,c,n) {
   put(0,h+.006,0,w+.006,.019,.693,c.wood,'veneer');
-  put(0,h+.024,.154,.431,.024,.153,graphite,'plastic');
-  for (let i=0;i<4;i++) put(-.026,h+.037,.103+i*.032,.338,.004,.013,0x70747a);
+  desktop(put,n,w,h,c);
+  put(0,h+.028,.154,.431,.024,.153,graphite,'plastic');
+  for (let i=0;i<4;i++) put(-.026,h+.041,.103+i*.032,.338,.004,.013,0x70747a);
   put(.332,h+.022,.148,.156,.008,.201,c.metal);
   put(.333,h+.047,.143,.062,.047,.108,0x909a96,'leaf');
   put(0,h+.023,-.163,.223,.014,.14,c.metal);
@@ -140,9 +120,9 @@ function storage(put,b,w,h,d,c,n) {
 export function dress(items,b,c,floor) {
   const w=b.hx*2, d=b.hz*2, h=b.hy*2, n=b.office.variant;
   const cs=Math.cos(b.yaw), sn=Math.sin(b.yaw);
-  const put=(x,y,z,width,height,depth,col,style='enamel',pitch=0)=>{
+  const put=(x,y,z,width,height,depth,col,style='enamel',pitch=0,turn=0)=>{
     items.push({x:b.x+cs*x+sn*z,y:b.y-b.hy+y,z:b.z-sn*x+cs*z,
-      hx:width/2,hy:height/2,hz:depth/2,col,style,yaw:b.yaw,pitch});
+      hx:width/2,hy:height/2,hz:depth/2,col,style,yaw:b.yaw+turn,pitch});
   };
   if (b.bot-floor<.025 && b.propType!=='leg' || ['desk','table','reception'].includes(b.propType)) {
     const size=b.propType==='base'?.73:0;
@@ -150,7 +130,11 @@ export function dress(items,b,c,floor) {
   }
   switch(b.propType) {
     case 'desk': case 'reception': return writingDesk(put,w,h,c,n);
-    case 'monitor': return display(put,n,w,h,d/2,c);
+    case 'monitor': {
+      // Dual screens share the desk seed. Their centres are 588 mm apart.
+      const screen=Math.round((b.x*cs-b.z*sn)/.588)&1;
+      return display(put,n+screen,w,h,d/2);
+    }
     case 'table': return meeting(put,w,h,d,c,n);
     case 'counter': return kitchen(put,w,h,d,c);
     case 'base':
@@ -170,6 +154,11 @@ export function dress(items,b,c,floor) {
       break;
     case 'backrest':
       put(0,h/2,-.024,w+.025,h+.025,d+.032,b.col,'fabric');
+      if(w<.6) {
+        put(0,h*.48,d/2,.357,.33,.041,0x404b52,'plastic',.04);
+        put(0,.123,d/2+.033,.065,.336,.039,c.metal,'plastic',.08);
+        put(0,.225,d/2+.056,.139,.032,.017,alloy,'brushed');
+      }
       break;
     case 'fascia':
       put(0,h+.012,0,w+.084,.052,.255,c.wood,'veneer');
@@ -179,10 +168,12 @@ export function dress(items,b,c,floor) {
     case 'plant':
       put(0,h-.01,0,w+.051,.058,d+.051,0x836454,'round');
       put(0,h+.019,0,.303,.009,.303,0x48362c,'round');
-      for(let j=0;j<8;j++) {
-        const a=j*2.39, l=.43+((n>>j)%5)*.064;
-        put(.13*Math.cos(a),h+l*.45,.13*Math.sin(a),.154,l,.19,
-          [0x365735,0x58713f,0x68834c][j%3],'leaf',.39*Math.sin(a));
+      put(0,h+.327,0,.026,.64,.026,0x746749,'round');
+      for(let j=0;j<14;j++) {
+        const a=j*2.39, l=.32+((n>>>j)%5)*.043;
+        const radius=.145-.007*j;
+        put(radius*Math.sin(a),h+.22+j*.039,radius*Math.cos(a),.128,.044,l,
+          [0x406d46,0x68884a,0x789159][j%3],'leaf',-.17-j*.058,a);
       }
       break;
     case 'directory': case 'whiteboard': {

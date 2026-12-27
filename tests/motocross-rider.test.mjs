@@ -94,6 +94,30 @@ for (const id of ['m01','f01']) test(id+' grasps both turning sleeves and stands
   }
 });
 
+test('flat snow keeps the rider seated with bent knees even under power', async t => {
+  const c = await rider('m06');
+  t.after(() => c.dispose());
+  for (const throttle of [0,1]) {
+    const b = bike({v:9,crank:1.04,snow:.97,throttle,weight:.054*throttle});
+    poseBike(c,b,1/60);
+    const sk = skin(c,b);
+    const hip = sk.slot('upperLegL');
+    assert.ok(hip.z > .13 && hip.z < .25, 'hip over the saddle '+hip.z);
+    assert.ok(c.parts.kneeL.rotation.x < -1.2, 'left knee flexes over the peg');
+    // Sample the actual skin against the centre strip of the saddle in model.js.
+    const mesh = c.parts.cluster, k = mesh.scale.y * c.group.scale.y / b.scale;
+    const attr = c.avatar.geometry.attributes, p = new T.Vector3();
+    let gap = Infinity;
+    for (let i=0;i<attr.position.count;i++) {
+      readVertex(attr,mesh.skeleton.boneMatrices,i,p).multiplyScalar(k);
+      if (Math.abs(p.x)>.075 || p.z<0 || p.z>.34 || p.y<.85) continue;
+      const top = .969 + Math.max((p.z-.095)*.107,(.095-p.z)*.072);
+      gap = Math.min(gap,p.y-top);
+    }
+    assert.ok(gap > -.04 && gap < .015, 'seat clearance '+gap);
+  }
+});
+
 test('throttle, braking and turn response use elapsed time, not the number of frames', () => {
   function trace(fps) {
     const c = makeCitizen({archetype:'f30'}), j = c.parts;
@@ -146,11 +170,12 @@ test('load, terrain and steering change the pose, the steady bike stays still', 
   }
   const rough = settle({pitch:0,crank:.8});
   const bump = settle({spring:.04},1);
-  assert.ok(bump.hip.y < rough.hip.y - .015);
+  assert.ok(bump.hip.y < rough.hip.y - .008);
   const airborne = settle({air:true,crank:1,spring:0});
   const contact = settle({air:false,impact:5,spring:-.08},1);
   const recovery = settle({impact:0,spring:0,crank:.18});
-  assert.ok(rough.hip.y>base.hip.y+.08 && airborne.hip.y>rough.hip.y);
+  assert.ok(rough.hip.y>base.hip.y && rough.hip.y<base.hip.y+.02);
+  assert.ok(airborne.hip.y>rough.hip.y+.08);
   assert.ok(contact.hip.y<airborne.hip.y-.012 && contact.head.y<airborne.head.y);
   assert.ok(recovery.head.distanceTo(base.head)<1e-5);
   standUp(c,0);

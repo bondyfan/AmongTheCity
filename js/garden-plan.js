@@ -8,6 +8,7 @@ import { isSurveyedGarden, surveyedRuns } from './brozanska-ultra/garden-limits.
 import { enclose } from './garden-boundary.js';
 import { distance, mix } from './garden-parcel.js';
 import { dogYard } from './garden-dog-yard.js';
+import { sprinklerSite } from './lawn-sprinkler.js';
 import { waterwaysIn } from './meshes.js';
 import { district, VILLAGE, SUBURB } from './czech-districts.js';
 
@@ -322,6 +323,12 @@ export function gardenPlan(world, f, region) {
         const plan={sections,drives,gate,openings,poly,closed:true,door:d,nx:face.nx,nz:face.nz,
           beds,path:face.inferred ? [] : approach(face,site,ground)};
         plan.yard=dogYard(region,f,site,plan,ground);
+        plan.sprinkler=sprinklerSite(region,f._id,plan,site,ground);
+        if (plan.yard) {
+          // Moving leaves replace the decorative open ones at every access.
+          plan.gate=undefined;
+          plan.drives=[];
+        }
         return waiting ? null : plan;
       }
     }

@@ -20,7 +20,8 @@ struct Controls {
   grove:vec4f,
   toSun:vec4f,
   contactSun:vec4f,
-  night:vec4f,    // night highlights, outdoor daylight response
+  night:vec4f,    // night highlights, outdoor daylight, film mix, daylight at the eye
+  film:vec4f,     // golden hour, dusk to night, rain, outdoor exposure ratio
 }
 @group(0) @binding(0) var<uniform> u:Controls;
 @group(0) @binding(1) var bilinear:sampler;
@@ -219,10 +220,56 @@ fn adaptedTone(exposed:vec3f,a:mat3x3f,b:mat3x3f) -> vec3f {
   y+=.27*y*(1.-y)*(2.*y-1.);
   return clamp(mix(vec3f(dot(y*y,LUMA)),y*y,1.025),vec3f(0.),vec3f(1.));
 }
+// Compress before gamut clipping. One scale for all three channels keeps
+// coloured lamps and warm reflections together through the shoulder.
+fn filmShoulder(x:vec3f) -> vec3f {
+  let high=max(0.,max(x.r,max(x.g,x.b))-.46);
+  let knee=high*high/(.32+high);
+  return x*(1.-u.night.z*(.30+.34*u.night.w)*knee/(1.+knee));
+}
+fn filmColor(c:vec3f,exposed:vec3f) -> vec3f {
+  // Grade in approximately perceptual space. Saturation follows the colour
+  // already present, leaving room for skin tones, brake lights and foliage.
+  let p=sqrt(saturate(c));
+  let y=dot(p,LUMA);
+  let chroma=max(p.r,max(p.g,p.b))-min(p.r,min(p.g,p.b));
+  let soft=1.-smoothstep(.07,.46,chroma);
+  let gold=u.film.x;
+  let night=u.film.y;
+  let rain=u.film.z;
+  let day=u.night.w*(1.-gold);
+  let shade=1.-smoothstep(.14,.55,y);
+  let lights=smoothstep(.25,.68,y)*(1.-smoothstep(.76,.985,y));
+  let cool=smoothstep(-.025,.16,p.b-p.r);
+  let warm=smoothstep(.015,.16,p.r-p.b);
+  let green=smoothstep(.015,.12,p.g-max(p.r,p.b));
+  let boost=(.23+.59*u.film.w+.18*night)*soft*(1.-.58*warm)*(1.-.52*green);
+  var q=p+(p-y)*boost;
+  q+=y*(1.-y)*(.36*(2.*y-.81)+(.56*night+.19*u.light.w)*shade);
+  // Cyan skylight against sunlit ochre, turning indigo in the rain.
+  let blue=mix(vec3f(-.16,.056,.115),vec3f(-.16,.12,.59),night);
+  let shadows=mix(blue,vec3f(.038,-.095,.32),gold);
+  q+=shadows*(shade*y*soft*(.42+.58*u.film.w+.54*rain)*(1.-.8*warm));
+  q+=day*lights*mix(vec3f(.058,.024,-.056),vec3f(-.12,.005,.086),cool);
+  q+=green*mix(vec3f(.036,.024,-.014),vec3f(-.025,.018,.068),shade)*(1.-night);
+  q+=night*lights*mix(vec3f(.12,.032,-.112),vec3f(-.13,.061,.16),cool);
+  // The sunset gradient runs from rose to honey to bright cream. Use
+  // the HDR signal for the last step so the disc stays brighter than clouds.
+  let amber=mix(vec3f(.72,.19,.23),vec3f(1.,.69,.105),smoothstep(.54,.955,y));
+  let glow=smoothstep(.93,1.95,exposed.r);
+  let sun=mix(mix(amber,vec3f(1.,.91,.54),glow),vec3f(1.,1.,.97),smoothstep(1.95,4.,exposed.r));
+  let violet=mix(vec3f(.28,.18,.52),vec3f(.93,.40,.55),smoothstep(.54,.95,y));
+  let sky=mix(sun,violet,smoothstep(-.05,.19,p.b-p.r)*(1.-glow));
+  q=mix(q,sky,gold*smoothstep(.24,.83,y)*(.29+.61*soft));
+  q+=gold*vec3f(.09,.039,-.103)*lights*(1.-cool);
+  q=saturate(q);
+  return mix(c,q*q,u.night.z);
+}
 fn outputColor(rgb:vec3f,uv:vec2f) -> vec3f {
   let a=mat3x3f(.59719,.076,.0284,.35458,.90834,.13383,.04823,.01566,.83777);
   let b=mat3x3f(1.60475,-.10208,-.00327,-.53108,1.10813,-.07276,-.07367,-.00605,1.07602);
-  let exposed=max(rgb,vec3f(0.))*u.camera.y;
+  var exposed=max(rgb,vec3f(0.))*u.camera.y;
+  if (u.night.z>0.) { exposed=filmShoulder(exposed); }
   var c=vec3f(0.);
   if (u.night.y<1.) { c=adaptedTone(exposed,a,b); }
   if (u.night.y>0.) {
@@ -230,7 +277,9 @@ fn outputColor(rgb:vec3f,uv:vec2f) -> vec3f {
   }
   let l=dot(c,LUMA);
   c=c*mix(vec3f(1.),u.gain.xyz,smoothstep(0.,.85,l))+u.lift.xyz*(1.-l)*(1.-l);
-  c=clamp(mix(vec3f(dot(c,LUMA)),c,u.gain.w),vec3f(0.),vec3f(1.));
+  c=mix(vec3f(dot(c,LUMA)),c,u.gain.w);
+  if (u.night.z>0.) { c=filmColor(c,exposed); }
+  c=clamp(c,vec3f(0.),vec3f(1.));
   let d=uv-.5;
   c*=1.-u.lift.w*smoothstep(.04,.5,dot(d,d));
   return select(c*12.92,1.055*pow(c,vec3f(1./2.4))-.055,c>vec3f(.0031308));

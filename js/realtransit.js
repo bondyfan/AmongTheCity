@@ -26,6 +26,7 @@ import { hourAt, isNightService } from './dayrhythm.js';
 import { routePath, routeStops, routeNear, MODE_TRAM, MODE_TROLLEYBUS, CALL_EXIT_ONLY } from './tiledata.js';
 import { indexPath, matchPath, chainTrip, nominalTimes, headwayOf, phaseOf, DWELL, DWELL_TERMINUS } from './realines.js';
 import { TRANSIT_BODY } from './transitbody.js';
+import { scheduledPaint } from './transit/fleet.js';
 import { correctPlatform } from './stop-shelters/calls.js';
 
 const REACH = 1500;           // m: a trip whose current call is this close to the player runs
@@ -255,10 +256,11 @@ export class RealLines {
     const t0 = this.depart(line, k);
     const key = 'bus:' + line.id + ':' + k;
     this._live.set(key, { line, k, i0, i1, n: trip.route.length, gen: line.gen });
+    const seed = (Math.imul(line.id | 0, 0x9e3779b1) ^ Math.imul(k, 0x85ebca6b)) | 0;
     return {
-      key, seed: (Math.imul(line.id | 0, 0x9e3779b1) ^ Math.imul(k, 0x85ebca6b)) | 0,
+      key, seed,
       t0: t0 + line.N[i0] - LEAD, tEnd: t0 + line.N[i1] + GRACE, vK: BUS_VK,
-      kind, color: BUS_RED, startCall: i0,
+      kind, color: scheduledPaint(line, seed, BUS_RED), startCall: i0,
       route: trip.route, startS: trip.startS, len: trip.len, tag: line, trip: k,
       stops: this._calls(line, k, trip.arcs, i0, i1),
     };

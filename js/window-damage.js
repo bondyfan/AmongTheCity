@@ -90,6 +90,7 @@ function display(model,frame,b,hits) {
   const mark=b.cracks=broken
     ? fragments(2*b.hx,2*b.hy,paneKey(model,frame)+'/'+(b.bit??0)+'/'+hits[0].map(t=>Math.round(t*100)).join('/'))
     : fracture(hits,b.hx,b.hy);
+  if (frame.plain) mark.userData.hitU=hits[0][0];
   mark.position.set(b.x,b.y,b.z);
   mark.rotation.y=b.yaw;
   if(model.store) {

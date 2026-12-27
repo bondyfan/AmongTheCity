@@ -35,6 +35,9 @@ import { distPointToSegment } from './geo.js';
 import { horn } from './audio.js';
 import { vehicleLimit } from './policetune.js';
 import { advance } from './patrol-drive.js';
+import { AI } from './aidriver.js';
+import { pullUp } from './police-arrival.js';
+import { sameLevel } from './levelsep.js';
 
 export const FREE_IN = 30;      // m: closer than this, in sight, a unit leaves the rail
 export const FREE_OUT = 62;     // m: further than this it goes back
@@ -48,7 +51,6 @@ const PIT_TURN = 0.6;           // rad it turns in by
 const PIT_YAW = 1.1;            // rad/s added to your yaw on a PIT contact (see header)
 const PIT_T = 1.6;              // s a committed PIT lasts
 const ALIGN_T = 5;              // s it may spend lining up before it gives up
-const STOP_GAP = 7;             // m it pulls up short of a stopped player
 const BLOCK_AHEAD = 16;         // m in front of you a blocking unit stops
 const WALL_T = 1.2;             // s nosed into a building before it gives up
 const CONTACT_GAP = 0.4;        // s without contact that makes the next one NEW
@@ -64,11 +66,14 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
  * when there is something on the ground to drive at (a car, or you on foot).
  */
 export function wantsFree(u, P, d, tier) {
-  if (u.release || u.committed || !u.sees || d > FREE_OUT) return false;
+  if (u.release || u.committed || !u.sees || P.giveSpace || d > FREE_OUT) return false;
   // Oncoming blockers need enough closing time to cross one lane under
   // lateral grip. Only start early on the same straight, undivided road.
   const blocker=tier?.box && u.role>=2 && P.car && !P.slow && !u.edge.mw &&
     Math.cos(P.heading-u.heading)<-.94 && Math.abs((P.x-u.x)*P.rx+(P.z-u.z)*P.rz)<6;
+  // A tail car meeting the suspect head-on cannot line up behind them by
+  // cutting across traffic. Leave the opposite lane to assigned blockers.
+  if (!blocker && P.car && !P.slow && Math.cos(P.heading-u.heading)<-.6) return false;
   if (!blocker && d > FREE_IN) return false;
   const ahead = -(P.x-u.x)*Math.sin(u.heading) - (P.z-u.z)*Math.cos(u.heading);
   // A tail car cannot follow a point behind its rear bumper by steering
@@ -86,7 +91,7 @@ export function enterFree(u, P, t, tier) {
   u.wallT = 0;
   const relA = (u.x - P.x) * P.fx + (u.z - P.z) * P.fz;
   if (P.slow) setSub(u, 'stop', t);
-  else if (tier && tier.box && u.role >= 2 && relA > 4) setSub(u, 'block', t);
+  else if (!P.giveSpace && tier && tier.box && u.role >= 2 && relA > 4) setSub(u, 'block', t);
   else setSub(u, 'follow', t);
 }
 
@@ -104,6 +109,10 @@ export function freeStep(pol, u, dt, P, tier) {
   u.x = car.x; u.z = car.z; u.heading = car.heading;
   u.speed = Number.isFinite(car.speed) ? car.speed : 0;
 
+  // Cancel a committed manoeuvre before contact accounting so an existing
+  // bump cannot add a PIT impulse when the driver starts complying.
+  if (P.giveSpace && u.sub !== 'stop' && u.sub !== 'reverse' && u.sub !== 'follow') setSub(u,'follow',t);
+
   // ---- contact bookkeeping: driveStep stamps _rammedT = 2.5 on a touch ----
   const rt = car._rammedT ?? 0;
   let contact = false;
@@ -117,15 +126,31 @@ export function freeStep(pol, u, dt, P, tier) {
   const dx = P.x - u.x, dz = P.z - u.z;
   const d = Math.sqrt(dx * dx + dz * dz);
   if (u.sees) u.blindAt = t;
-  if (d > FREE_OUT || t - u.blindAt > BLIND_T) return false;
-
+  if (P.slow) {
+    if (u.sub !== 'stop' && u.sub !== 'reverse') setSub(u,'stop',t);
+    return pullUp(pol,u,P,dt,d);
+  }
   const relA = (u.x - P.x) * P.fx + (u.z - P.z) * P.fz;
   const relL = (u.x - P.x) * P.rx + (u.z - P.z) * P.rz;
+  if (P.giveSpace) {
+    // A cancelled PIT can leave two cars abreast. Pulling back into the
+    // lane immediately would still steer through the driver's rear door.
+    const clear = (u.len + (P.car.len ?? 4.6))/2 + 2;
+    if (Math.abs(relA) >= clear || Math.abs(relL) > 4 || !sameLevel(u.y,P.y,d) ||
+        Math.cos(u.heading-P.heading) < .9 ||
+        (relA > 0 && Math.abs(relL) < (u.wid + (P.car.wid ?? 1.8))/2)) return false;
+    u.speed = Math.sign(u.speed)*Math.max(0,Math.abs(u.speed)-15*dt);
+    advance(pol,u,angWrap(u.heading-P.heading),dt);
+    u.y = pol._freeY(u);
+    pol._write(u);
+    return true;
+  }
+  if (d > FREE_OUT || t - u.blindAt > BLIND_T) return false;
+
   const vmax = vehicleLimit(u.kind, tier ? tier.vmax : 42);
 
   // ---- transitions ---------------------------------------------------
-  if (P.slow && u.sub !== 'stop') setSub(u, 'stop', t);
-  else if (!P.slow && u.sub === 'stop' && P.speed > 5) setSub(u, 'follow', t);
+  if (u.sub === 'stop' || u.sub === 'reverse') setSub(u, 'follow', t);
   if (u.sub === 'block' && relA < -5) setSub(u, 'follow', t);
   if (u.sub === 'follow' && u.kind !== 'tank' && tier && tier.ram && !P.onFoot && t >= u.ramCdAt
     && t >= pol._ramGateAt && t - u.subAt > TELL_T && relA < -4 && relA > -FOLLOW_GAP - 8 && Math.abs(relL) < 2.5) {
@@ -151,22 +176,8 @@ export function freeStep(pol, u, dt, P, tier) {
   if (u.sub === 'pit' && t - u.subAt > PIT_T) setSub(u, 'follow', t);
 
   // ---- where, and how fast -------------------------------------------
-  let ax = P.x, az = P.z, vt = 0, hd = NaN, acc = ACC;
+  let ax = P.x, az = P.z, vt = 0, hd = NaN, acc = ACC, crossing = false;
   switch (u.sub) {
-    case 'stop': {
-      // each unit pulls up on its own bearing round you, so two cars do not
-      // aim for the same spot and end up inside each other
-      const gap = u.kind === 'tank' ? 19 : STOP_GAP + Math.max(0, u.role - 2) * 1.8;
-      const k = d > 0.5 ? gap / d : 0;
-      const rot = u.role === 0 ? 0 : (u.role & 1 ? 0.8 : -0.8) * Math.ceil(u.role / 2);
-      const c = Math.cos(rot), sn = Math.sin(rot);
-      const ox = -dx * k, oz = -dz * k;
-      ax = P.x + ox * c - oz * sn; az = P.z + ox * sn + oz * c;
-      vt = clamp((d - gap) * 0.9, 0, 14);
-      // a man on foot: brake hard where you are and let the crew go after him
-      if (P.onFoot && d < 16) vt = 0;
-      break;
-    }
     case 'block': {
       ax = P.x + P.fx * BLOCK_AHEAD; az = P.z + P.fz * BLOCK_AHEAD;
       const db = Math.hypot(ax - u.x, az - u.z);
@@ -174,9 +185,13 @@ export function freeStep(pol, u, dt, P, tier) {
       if (Math.cos(u.heading-P.heading)<-.8) {
         // Brake while crossing. Once facing the suspect, hold the lane
         // instead of turning back towards a lead point that has gone by.
-        const ahead = clamp(relA-BLOCK_AHEAD,6,14);
+        // Shorten the sight line as we brake. Unwind before reaching the
+        // centre of the lane, with enough travel left to finish the turn.
+        const ahead = clamp(u.speed*.35,2,9);
+        crossing = true;
         ax=u.x-P.fx*ahead-P.rx*relL;
         az=u.z-P.fz*ahead-P.rz*relL;
+        if (Math.abs(relL)<1) hd=P.heading+Math.PI;
         vt=clamp((relA-BLOCK_AHEAD)*.36,0,13);
       }
       break;
@@ -243,10 +258,13 @@ export function freeStep(pol, u, dt, P, tier) {
   } else u.wallT=0;
   if (car.flats) vt=Math.min(vt,9/car.flats.count);
   vt=Math.min(vt,Math.max(4,26*(1-Math.abs(err)/1.6)));
-  if (u.speed < vt) u.speed = Math.min(vt, u.speed + acc * dt);
+  if (u.speed < 0 && u.sub === 'block') u.speed = Math.min(0, u.speed + BRAKE * dt);
+  else if (u.speed < vt) u.speed = Math.min(vt, u.speed + acc * dt);
   else u.speed = Math.max(vt, u.speed - BRAKE * dt);
   // Positive wheel steer is right, positive heading is left.
-  advance(pol,u,-err*.85,dt);
+  const wheel = !crossing ? -err*.85 : u.speed<=0 ? 0
+    : Math.atan2(-2*u.len*AI.WHEELBASE*Math.sin(err),Math.hypot(ax-u.x,az-u.z));
+  advance(pol,u,wheel,dt);
   u.y=pol._freeY(u);
   pol._write(u);
   return true;

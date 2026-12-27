@@ -371,7 +371,8 @@ export class Player {
       && (input.keys.has('ShiftLeft') || input.keys.has('ShiftRight'));
     const pace = this._pace(dt, shift, moving);
     const top = this.aimLock ? AIM_SPEED : pace;
-    const target = moving ? top * Math.min(1, wl) : 0;
+    const wade = moving && this.grounded ? world.mappedWetlands?.speed(this.pos.x,this.pos.z,this.y) : null;
+    const target = moving ? top * Math.min(1, wl) * (wade ?? 1) : 0;
     const dv = WALK.accel * dt;
     this.speed = this.speed < target
       ? Math.min(target, this.speed + dv)

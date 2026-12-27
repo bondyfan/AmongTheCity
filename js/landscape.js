@@ -3,6 +3,7 @@ import { distant, standMaterial, standMesh } from './woodland.js';
 import { understory, leafGeometry, leafMaterial, updateLeaves } from './understory.js';
 import { climate } from './climate.js';
 import { CHUNK } from './config.js';
+import { OrchardLayer } from './orchards/layer.js';
 
 const NEAR=120, FAR=480;
 const dist=(x,z,x0,z0,size)=>Math.hypot(Math.max(0,x0-x,x-x0-size),Math.max(0,z0-z,z-z0-size));
@@ -12,6 +13,7 @@ const dist=(x,z,x0,z0,size)=>Math.hypot(Math.max(0,x0-x,x-x0-size),Math.max(0,z0
 export class Landscape {
   constructor(scene,world,id) {
     this.world=world;this.island=id==='mahe';
+    if(id==='cz')this.orchards=new OrchardLayer(scene,world);
     this.root=new THREE.Group();this.root.name='landscape';scene.add(this.root);
     this.uniforms={uWoodRing:{value:new THREE.Vector4()},uWoodRange:{value:new THREE.Vector4()}};
     this.ridge=standMaterial(this.uniforms,true);
@@ -62,6 +64,7 @@ export class Landscape {
     this.todo.length=0;this.job=this.iter=null;this.age=1;
   }
   dispose() {
+    this.orchards?.dispose();
     this.reset();this.root.removeFromParent();
     for(const res of [this.leaf,this.ridge,this.scrub,this.blade])res.dispose();
   }

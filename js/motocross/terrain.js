@@ -14,6 +14,10 @@ export function newTerrain() {
 export function setTread(patch, loose) {
   patch.resistance = loose;
   patch.rough = roughness(patch.id, loose) * (1 - .38 * patch.depth);
+  // The mapped deck is the surface of the snow. The tread cuts through
+  // loose powder further than through a packed lane. Store model metres.
+  const cover = patch.valid ? patch.depth : 0;
+  patch.rut = cover * cover * (.03 + .061 * loose);
 }
 
 export function positionTyres(b, dt, reset) {
@@ -49,12 +53,12 @@ export function motoTerrain(b, dt) {
   const load = b.air ? 0 : rollingLoad(b.v) / b.scale;
   const front = load * b.front.rough * (1 - smooth(.015, .1, b.lift));
   const rear = load * b.rear.rough;
-  let f = 0, r = 0;
+  let f = -(b.front.rut || 0), r = -(b.rear.rut || 0);
   if (front || rear) {
     // Same contact points as clearance(), updated on every physics step.
     const dx = -Math.sin(b.heading) * b.scale, dz = -Math.cos(b.heading) * b.scale;
-    f = tyreRelief(b.x + dx * YZ.frontF, b.z + dz * YZ.frontF, front);
-    r = tyreRelief(b.x + dx * YZ.rearF, b.z + dz * YZ.rearF, rear);
+    f += tyreRelief(b.x + dx * YZ.frontF, b.z + dz * YZ.frontF, front);
+    r += tyreRelief(b.x + dx * YZ.rearF, b.z + dz * YZ.rearF, rear);
   }
   // Tyre compliance blunts sharp edges. Losing contact releases the
   // corresponding wheel immediately, leaving the sprung mass to settle.

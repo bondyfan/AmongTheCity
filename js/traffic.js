@@ -314,6 +314,7 @@ import { laneTick, laneOffset, blinkOf, bodyLane, bodyAdopt } from './mwlanes.js
 import { horn } from './audio.js';   // safe headless — no-ops without an AudioContext
 import { worldT } from './worldclock.js';
 import { flatDrag } from './flat-tyres.js';
+import { trafficRainDrag } from './rain-drag.js';
 import { forgetParts, rememberParts, recallParts, driverLost } from './shot-car.js';
 import { addTarget, approachRoom, passSpeed, passFoot, passYieldGap } from './traffic-pass.js';
 import { hearGunfire, witnessHit, reaction, wreckAhead, guardPedestrians } from './traffic-gunfire.js';
@@ -4405,19 +4406,16 @@ export class Traffic {
   // AI car's x/z/heading/speed and stamp _rammedT; the render below would
   // overwrite all of it. So the difference against what we rendered is read
   // here and handed to the BODY: a positional shove moves it (and both step
-  // poses, so the interpolation does not swing), and the first frame of a
-  // blow from the player's car becomes a rigid-body impulse with yaw
-  // (aidriver ramImpulse), from the player's velocity BEFORE the blow, which
-  // is the one we kept last frame. driveStep's own answer for the struck car
-  // is a scalar speed along its nose and a nudge of heading: the impulse
-  // replaces it, so a T-bone pushes a car sideways and spins it instead of
-  // speeding it up. Anything else (a rocket) keeps its speed change and turns
-  // its heading kick into a yaw rate, so even that does not snap.
+  // poses, so the interpolation does not swing). driveStep has already
+  // applied the lateral and angular impulse to this body. Transfer its
+  // longitudinal delta once. Only unsolved shoves need an estimated impulse.
   _absorbHits(playerCar) {
     const pc = playerCar && !playerCar.ai ? playerCar : null;
     for (const car of this.cars) {
       const p = car.ai, b = p?.body;
       if (!b || p.rx === undefined) continue;
+      const solved = p.contactSolved;
+      if (solved) p.contactSolved = false;
       const dx = car.x - p.rx, dz = car.z - p.rz;
       const dh = angWrap(car.heading - p.rh), dv = car.speed - p.rv;
       if (dx === 0 && dz === 0 && dh === 0 && dv === 0) continue;
@@ -4425,7 +4423,7 @@ export class Traffic {
         b.x += dx; b.z += dz; p.sx += dx; p.sz += dz; p.px += dx; p.pz += dz;
       }
       let hit = 0;
-      if (car._rammedT > 0 && pc && this._pvx !== undefined &&
+      if (!solved && car._rammedT > 0 && pc && this._pvx !== undefined &&
           dist(pc.x - car.x, pc.z - car.z) < ((pc.len ?? 4.6) + b.len) / 2 + 1.5) {
         const mA = VEH.kindOf ? VEH.kindOf(pc.kind).mass : 1, mB = VEH.kindOf ? VEH.kindOf(car.kind).mass : 1;
         hit = ramImpulse(b, mB, pc.x, pc.z, pc.heading, pc.len ?? 4.6, this._pvx, this._pvz, mA);
@@ -5344,6 +5342,7 @@ export class Traffic {
       b.steer += sw - b.steer > ds ? ds : sw - b.steer < -ds ? -ds : sw - b.steer;
       const h = dt / PHYS_SUB, gas = pedal.gas, hb = pedal.hb;
       for (let i = 0; i < PHYS_SUB; i++) VEH.tyreStep(b, K, gas, hb, h);
+      if (dP<75 && !e.road.br) trafficRainDrag(b,this.world,p.sy,dt,K.mass);
       b.kappa = Math.abs(b.speed) > 0.5 ? -b.yaw / b.speed : Math.tan(b.steer) / L;
     } else {
       b.phys = false;

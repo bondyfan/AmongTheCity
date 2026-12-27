@@ -163,6 +163,7 @@ function playSample(name, buf, vol, rate) {
 // name without colliding.
 function assetUrl(name) {
   if (name.startsWith('story/')) return 'assets/last-train/' + name.slice(6) + '.mp3';
+  if (name.endsWith('.wav')) return 'assets/sounds/' + name;
   return name.charCodeAt(0) === 118 /* v */ && name.charCodeAt(1) === 47 /* / */
     ? 'assets/voices/' + name.slice(2) + '.mp3'
     : 'assets/sounds/' + name + '.mp3';

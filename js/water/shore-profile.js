@@ -32,9 +32,10 @@ function corner(ring,i,sign) {
 const bin=(i,j)=>i*1048576+j;
 const rowIndices=7*6;
 export class ShoreProfile {
-  constructor(winter,blocked) {
+  constructor(winter,blocked,ground) {
     this.winter=winter;
     this.blocked=blocked;
+    this.ground=ground;
     this.positions=[];
     this.colors=[];
     this.uv=[];
@@ -87,6 +88,23 @@ export class ShoreProfile {
         }
         toe=safe;
         if (toe<.08) { previous=null;continue; }
+      }
+      if (this.ground) {
+        // The worker has already drawn the bank. Sample its actual profile
+        // for the roots and sedges without submitting overlapping soil.
+        if (dist>=43 || this.blocked({x,z},.42)) continue;
+        const row=this.positions.length/3;
+        this.positions.push(x,0,z,x,0,z,x,0,z);
+        for(let r=0;r<=4;r++) {
+          const d=Math.max(.012,toe*r/4),px=x+ox*d,pz=z+oz*d;
+          const y=this.ground.heightAt(px,pz);
+          if(!Number.isFinite(y)) break;
+          this.positions.push(px,y,pz);
+        }
+        if(this.positions.length!==3*(row+8)) {this.positions.length=3*row;continue;}
+        const rank=dist+Math.max(0,dist-11)*2.7*jitter(Math.round(x*64),Math.round(z*64),91)**2;
+        this.margin.push({row,x,z,ox,oz,toe,level,turf,dist,rank,water});
+        continue;
       }
       const top=Math.max(.083,lip+.063+.041*grit+.05*turf);
       const curve=1.02+.72*turf+.21*grit;
@@ -141,6 +159,7 @@ export class ShoreProfile {
   // Barycentric contact on the same triangles that are rendered. Skip
   // the buried landward edge so it cannot pull feet under the terrain.
   heightAt(x,z) {
+    if(this.ground) return this.ground.heightAt(x,z);
     const cell=this.cells.get(bin(Math.floor(x),Math.floor(z)));
     if (!cell) return -Infinity;
     let best=-Infinity;

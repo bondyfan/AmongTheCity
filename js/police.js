@@ -3,8 +3,9 @@
 //
 // One patrol tries to arrest. Two can box and ram. Three adds tactical
 // units, four brings military vehicles, five adds tanks, a gunship and a transport.
-// One star is arrest only. At two, warn before firing at a player who
-// resists. At three and above a clear shot takes priority over arrest.
+// One star is arrest only. At two and three, give the driver room to
+// stop through the warning and response period. Four and five may fire
+// immediately on contact.
 //
 // The numbers per star are js/policetune.js. The last thirty metres (follow,
 // ram, PIT, pull up, block) are js/policeram.js: there a unit leaves its rail
@@ -225,6 +226,7 @@ import { equipVehicle, releaseVehicle } from './police-gear.js';
 import { stepVehicleWeapons } from './police-weapons.js';
 import { advance, driveLane, lanePlan, takePatrol, through } from './patrol-drive.js';
 import { blockedMove } from './police-clearance.js';
+import { approach, ARRIVE_V, DEPLOY_R, exitDoors, warningSpeed } from './police-arrival.js';
 import { mwCornerV } from './mwtraffic.js';
 import { wantsFree, enterFree, freeStep, rejoin } from './policeram.js';
 import { Officers } from './policecops.js';
@@ -258,7 +260,6 @@ const KIND_PEN = 25;            // m of "distance" a non-Octavia costs, so the
 const PATROL_R = 420;
 const SPAWN_MIN = 170, SPAWN_MAX = 330, SPAWN_IDEAL = 230;
 const SPAWN_SEEN_PEN = 90;      // m of score a road you can see costs
-const DEPLOY_R = 26;            // m: a unit stopped this near a stopped player parks
 const DEPLOY_SLOW_T = 0.8;      // s the player must have been stopped first
 const FOOT_DEPLOY_R = 120;      // m: the crew can walk to an off-road target from here
 const FOOT_STALL_T = 2.5;       // s of not closing before a unit gives up on the lane
@@ -340,8 +341,6 @@ const FOOT_GAP = 7;             // m a unit holds off a player ON FOOT. There is
 // alternately. So a unit that is ON you and has nothing left to chase simply
 // stops where it is, siren running — which is what the top of this header
 // claims happens and, until this rule existed, did not.
-const ARRIVE_R = 9;             // m — close enough to call it caught up
-const ARRIVE_V = 3;             // m/s of PLAYER speed under which that applies
 const LEAD_T = 1.6;             // s of the player's own velocity the aim point
 const LEAD_MAX = 40;            // …leads by, capped. Aiming where you are GOING
                                 // is what makes the greedy junction choice pick
@@ -448,7 +447,7 @@ export class Police {
       passengerShots: 0, cannonShots: 0, contacts: 0, rams: 0, ramTries: 0, pits: 0, pitTries: 0 };
     /** Where the player is, how fast and which way: one record, rewritten. */
     this.P = { x: 0, z: 0, y: 0, car: null, onFoot: true, heading: 0, speed: 0,
-      fx: 0, fz: -1, rx: 1, rz: 0, slow: true, slowSince: 0, valid: false };
+      fx: 0, fz: -1, rx: 1, rz: 0, slow: true, slowSince: 0, giveSpace: false, valid: false };
     const city = this.city;
     this._groundAt = city && typeof city.walkY === 'function' ? (x, z) => city.walkY(x, z)
       : (city?.footing?.heightAt ? (x, z) => city.footing.heightAt(x, z) : null);
@@ -590,6 +589,16 @@ export class Police {
     }
     this._roles();
 
+    // Resolve the shared warning once, before any unit chooses a manoeuvre.
+    const cc = this._copCtx;
+    cc.t = this._t; cc.px = px; cc.pz = pz; cc.py = P.y; cc.pcar = pcar;
+    cc.onFoot = onFoot; cc.pspeed = P.speed; cc.heading = P.heading; cc.tier = tier;
+    cc.down = typeof this.vitals?.down === 'function' ? !!this.vitals.down() : false;
+    cc.lying = !!ctx.lying;        // thrown to the ground: he is not going anywhere
+    cc.seen = groundSight;
+    cc.canFire = this.orders.update(step, cc, !!tier && this._inContact(P));
+    P.giveSpace = !!pcar && (stars === 2 || stars === 3) && !cc.canFire;
+
     for (let i = 0; i < this._pool.length; i++) {
       const u = this._pool[i];
       if (u.free) continue;
@@ -601,7 +610,7 @@ export class Police {
       // second leads you twice as far, the third and later aim well AHEAD and
       // to one side, so the greedy router brings them in from in front.
       let ax = tx, az = tz;
-      if (this.sees && pcar && !u.release) {
+      if (this.sees && pcar && !P.slow && !P.giveSpace && !u.release) {
         // (with only two cars out, at two stars, the second is the one that
         // goes ahead to block: there is no third to do it)
         const boxer = tier && tier.box && u.role >= Math.min(2, tier.units - 1);
@@ -622,13 +631,6 @@ export class Police {
     }
 
     // The officers on foot, and their rounds.
-    const cc = this._copCtx;
-    cc.t = this._t; cc.px = px; cc.pz = pz; cc.py = P.y; cc.pcar = pcar;
-    cc.onFoot = onFoot; cc.pspeed = P.speed; cc.heading = P.heading; cc.tier = tier;
-    cc.down = typeof this.vitals?.down === 'function' ? !!this.vitals.down() : false;
-    cc.lying = !!ctx.lying;        // thrown to the ground: he is not going anywhere
-    cc.seen = groundSight;
-    cc.canFire = this.orders.update(step, cc, !!tier && this._inContact(P));
     this.air.update(step, cc);
     this.sees = groundSight || this.air.sees;
     stepVehicleWeapons(this, step, cc);
@@ -665,6 +667,7 @@ export class Police {
         if (d > 0.02) h = Math.atan2(-dx, -dz);
       }
     }
+    if (!P.valid) P.slowSince = this._t;
     P.x = px; P.z = pz; P.car = pcar; P.onFoot = onFoot; P.valid = true;
     P.heading = h; P.speed = v;
     P.fx = -Math.sin(h); P.fz = -Math.cos(h); P.rx = -P.fz; P.rz = P.fx;
@@ -724,7 +727,7 @@ export class Police {
   // contact within loudspeaker range. Foot patrols can outrun their cars.
   _inContact(P) {
     if (this.tier?.stars === 5 && this.air.sees) return true;
-    const range = this.tier.stars >= 3 ? SEE_R : P.car ? 88 : 62;
+    const range = this.tier.stars >= 4 ? SEE_R : P.car ? 88 : 62;
     for (const u of this._pool) {
       if (u.free || u.release || !u.sees) continue;
       if (dist(u.x - P.x, u.z - P.z) <= range) return true;
@@ -1049,7 +1052,7 @@ export class Police {
     if (u.mode === 'free') {
       endResponse(this.traffic,car);
       if (u.release && car._rammedT > 0) { this._ram(u,dt); return; }
-      if (!u.release && freeStep(this, u, dt, this.P, tier)) {
+      if ((!u.release || this.P.giveSpace) && freeStep(this, u, dt, this.P, tier)) {
         this._maybeDeploy(u, tier);
         return;
       }
@@ -1097,7 +1100,7 @@ export class Police {
     // A close tail unit in front lets the suspect pass or takes the next
     // junction. Do not chase the lead point backwards across the median.
     const behind = (px-u.x)*Math.sin(u.heading) + (pz-u.z)*Math.cos(u.heading);
-    if (chase && !u.cordon && !u.role && behind > 0 && dPlayer < 60 && this.P.car &&
+    if (chase && !u.cordon && !this.P.giveSpace && !u.role && behind > 0 && dPlayer < 60 && this.P.car &&
         Math.cos(this.P.heading-u.heading) > .6)
       tgt = Math.min(tgt,Math.max(4,this.P.speed*.72));
     if (car.flats) tgt = Math.min(tgt,9/car.flats.count);
@@ -1124,11 +1127,22 @@ export class Police {
     this._leader(u, tgt, px, pz, onFoot);
     tgt = _lim.v;
     let hard = _lim.hard;
+    // Include a withdrawing reinforcement after a drop in stars. It no
+    // longer tracks the driver, but still shares the road on its way out.
+    if (this.P.giveSpace && !u.cordon && (!slow || !u.sees)) {
+      const limit = warningSpeed(u,this.P,dPlayer);
+      tgt = Math.min(tgt,limit);
+      hard ||= u.speed > limit + 1;
+    }
 
     // ---- arrived: there is nothing left to chase --------------------------
-    let arrived = chase && slow && dPlayer < ARRIVE_R;
-    if (chase && slow && !u.cordon && !e.mw)
-      tgt=Math.min(tgt,Math.sqrt(9*Math.max(0,dPlayer-ARRIVE_R+1)));
+    const stop = chase && slow && !u.cordon ? approach(u,this.P,dPlayer) : null;
+    let arrived = false;
+    if (stop) {
+      tgt = Math.min(tgt,stop.limit);
+      hard ||= stop.hard;
+      arrived = stop.limit < .3;
+    }
     if (u.cordon) {
       tgt = Math.min(tgt, u.cordon.speedLimit(u));
       // Following a stationary queue approaches zero asymptotically.
@@ -1137,7 +1151,7 @@ export class Police {
     // The nearest lane may end well short of a pedestrian or parked car.
     // If the crew can see the target but has stopped getting closer, park
     // on the road and cover the remaining distance on foot.
-    if (chase && slow && u.kind !== 'tank' && u.sees && dPlayer < FOOT_DEPLOY_R) {
+    if (stop && u.kind !== 'tank' && dPlayer < FOOT_DEPLOY_R) {
       if (dPlayer < u.bestD - 2) { u.bestD = dPlayer; u.bestAt = this._t; }
       else if (this._t - u.bestAt > FOOT_STALL_T) { arrived = true; u.stall = true; }
     } else { u.bestD = Infinity; u.bestAt = this._t; u.stall = false; }
@@ -1159,7 +1173,7 @@ export class Police {
     this._write(u);
 
     // Close, in sight, something on the ground to drive at: off the rail.
-    if (chase && tier && wantsFree(u, this.P, dist(u.x - px, u.z - pz), tier)) {
+    if (chase && tier && (slow ? stop?.pullUp : wantsFree(u, this.P, dist(u.x - px, u.z - pz), tier))) {
       enterFree(u, this.P, this._t, tier);
       return;
     }
@@ -1173,16 +1187,19 @@ export class Police {
     const P = this.P;
     if (u.release || u.dead || u.car?.driver?.dead || u.kind === 'tank' || !tier || !P.slow || !u.sees) return;
     if (this._t - P.slowSince < DEPLOY_SLOW_T) return;
-    if (Math.abs(u.speed) > 0.7) return;
+    if (u.speed !== 0 || u.sub === 'reverse') return;
     if (!P.car && !P.onFoot) return;
-    if (dist(u.x - P.x, u.z - P.z) > (u.stall ? FOOT_DEPLOY_R : DEPLOY_R)) return;
+    const d = dist(u.x - P.x, u.z - P.z);
+    if (d > (u.stall ? FOOT_DEPLOY_R : DEPLOY_R) || !sameLevel(u.y,P.y,d) ||
+        !this._los(u.x,u.z,P.x,P.z,d)) return;
     this._deploy(u, tier.cops);
   }
 
   _deploy(u, count) {
     // parked only when somebody actually got out: a unit with nobody left to
     // put on the street (or a full pool) keeps driving instead of standing
-    if (!this.officers.deploy(u, count)) return;
+    const doors = u.cordon ? null : exitDoors(this,u,count);
+    if (!this.officers.deploy(u, count, doors)) return;
     setDriver(u.car,null);
     u.mode = 'parked'; u.sub = ''; u.parkedAt = this._t;
     endResponse(this.traffic,u.car);
@@ -1238,12 +1255,9 @@ export class Police {
     try { return !!city.buildingAt(x, z); } catch (err) { this._losOff = true; return false; }
   }
 
-  // Nearest thing ahead in our corridor caps the speed. Every other car in the
-  // city counts, including the other unit; the PLAYER does not, unless he is on
-  // foot — a unit that brakes for your bumper can never reach it, and not
-  // braking is the difference between a patrol and a pursuit. On foot he does
-  // count, at FOOT_GAP, because there is no arrest in this slice and driving
-  // over him is the only other thing that could happen.
+  // Traffic, other units and the player on foot cap the speed here. The
+  // driver's stopping distance during a warning and the final approach to
+  // a stopped vehicle are handled separately in police-arrival.js.
   _leader(u, tgt, px, pz, onFoot) {
     const fx = -Math.sin(u.heading), fz = -Math.cos(u.heading);
     let v = tgt, hard = false;
@@ -1381,6 +1395,7 @@ export class Police {
     this.air.reset();
     this.officers.reset();
     this.P.valid = false;
+    this.P.giveSpace = false;
   }
 
   dispose() {

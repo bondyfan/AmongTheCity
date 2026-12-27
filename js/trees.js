@@ -164,6 +164,7 @@ export class Trees {
     const q = treeQuality(settings);
     this._impostors(q.impPx);
     this.landscape?.quality(q.radius, settings?.trees !== false);
+    if (this.landscape?.orchards) this.landscape.orchards.grass = settings?.grass !== false;
     if (!rebuild && q.radius === this.radius && q.cap === this.cap) return;
     this.radius = q.radius; this.cap = q.cap;
     for (const p of this.pools.values()) if (p) { this.root.remove(p); p.geometry.dispose(); p.dispose(); }
@@ -192,6 +193,7 @@ export class Trees {
       let ext = 0;
       for (let i = 0; i < p.count; i++) ext = Math.max(ext, Math.abs(p.getX(i)), Math.abs(p.getY(i)), Math.abs(p.getZ(i)));
       t = { crown, trunk, fold: ext > 0 ? farCrownExtent() / ext : 1 };
+      if (crown.userData.orchard) this.landscape?.orchards?.tint(crown, group.position);
       // the far tier must drop out of the shadow map where the near one stands
       crown.customDepthMaterial = this.depthCrown;
       if (trunk) trunk.customDepthMaterial = this.depthTrunk;
@@ -306,6 +308,7 @@ export class Trees {
     const end = relocated ? reach : Math.min(reach, leaves.y + dt * 16);
     leaves.set(gpu ? shootInner(end) : Math.max(0, end - 14), end);
     this.landscape?.update(camera, dt, !high && this.ab.impostor);
+    this.landscape?.orchards?.update(this, camera, !high && this._shadeOn);
     if (this._shadeOn && (this._shadeSig === null || Math.hypot(ex - this._shadeAt.x, ez - this._shadeAt.y) > SHADE_MOVE || this._shadeAge > 0.6)) {
       this._drawShade(ex, ez);
     }

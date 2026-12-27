@@ -17,7 +17,7 @@ import { carrierMesh } from './props.js';
 import { archetypeAt } from '../people.js';
 import { hashK } from './site.js';
 import { crewCap } from './mcdonalds/uniform.js';
-import { PLAYER_SCALE } from '../config.js';
+import { DAY_LENGTH, PLAYER_SCALE } from '../config.js';
 
 const DROP = 0.425;                    // hips down onto a chair (js/prologue-seat.js)
 const heading = (dx, dz) => Math.atan2(-dx, -dz);
@@ -125,7 +125,11 @@ class Crowd {
     for (let i = 0; i < this.slots.length; i++) {
       let b = this.slots[i];
       const v = visit(L, i, now);
-      const plan = i < out && ctx.open ? this._plan(i, v.cycle) : null;
+      // Admit by demand when this walk started. A change at rush hour must
+      // not create or remove somebody halfway through a visit. Derive it
+      // from shared time so clients joining late make the same decision.
+      const admitted = L.approach ? slotsOut(L, (ctx.hour + 24 - v.u * 24 / DAY_LENGTH) % 24) : out;
+      const plan = i < admitted && ctx.open ? this._plan(i, v.cycle) : null;
       const st = plan ? at(plan, v.u, _s) : null;
       if (!st?.present) { if (b) { b.c.dispose(); b.carry?.dispose(); this.slots[i] = null; } continue; }
       if (!b || b.cycle !== v.cycle) {
@@ -142,8 +146,15 @@ class Crowd {
       if (b.c.casualty.dead) { if (b.carry) b.carry.visible=false; continue; }
       const c = b.c, J = c.parts;
       // near the door: it opens for them too
-      if (st.a < 2.4 && st.a > -2.6 && Math.abs(st.b - L.lane.c) < 2.4) this.doorT = 0.6;
-      let y = st.a < 0 ? this.d.world.heightAt(...L.room.at(st.a, st.b)) : floor, h = b.h;
+      const doorA = L.approach?.a ?? 0, doorB = L.approach?.b ?? L.lane.c;
+      if (st.a - doorA < 2.4 && st.a - doorA > -2.6 && Math.abs(st.b - doorB) < 2.4) this.doorT = 0.6;
+      let y = floor, h = b.h;
+      if (st.a < doorA || (L.approach && (st.b < 0 || st.b > L.room.W))) {
+        const [x,z] = L.room.at(st.a, st.b), world = this.d.world;
+        const ground = world.heightAt(x,z);
+        const ramp = L.approach ? world.stores?.floor(x,z,Infinity) : null;
+        y = Math.max(ground, ramp ?? ground);
+      }
       if (st.moving) {
         h = this._h(st.da, st.db);
         b.walkT += plan.speed * dt * 1.6;

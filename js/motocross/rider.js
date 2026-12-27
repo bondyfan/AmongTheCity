@@ -43,7 +43,7 @@ export function riderRig(c, cycle) {
 export function makeMotoPose(c) {
   const { j, scale, left, right, pelvis, spine, chest, neck, q, hipY } = riderRig(c);
   let pace = 0, drive = 0, brake = 0, turn = 0, rise = 0, absorb = 0, landing = 0;
-  let initial = true;
+  let initial = true, shoulderPitch = 0, shoulderRate = 0;
 
   return (b, dt, speed) => {
     const stand = b.stand, moving = 1 - stand;
@@ -66,34 +66,46 @@ export function makeMotoPose(c) {
 
     // Separate unloading over the crest from folding into the landing.
     // The impact is a one-step impulse, the spring displacement continuous.
-    const heave = clamp(b.spring ?? 0, -.09, .09);
+    // Both tyres settling into snow lowers the whole bike. The rider
+    // responds to spring travel relative to that bed and to the fork.
+    const heave = clamp((b.spring ?? 0) - (b.terrain?.heave ?? 0), -.09, .09);
+    const compression = clamp((b.dive ?? 0) + weight * .775, -.065, .065);
+    // Let the shoulders trail the fork. The wrists still follow the
+    // grips exactly, so the elbows yield as the suspension comes up.
+    const targetPitch = moving * (compression * 1.45 + .041 * clamp(b.springV ?? 0,-1,1));
+    const slices = Math.max(1, Math.ceil(step * 90));
+    for (let i=0; i<slices; i++) {
+      shoulderRate += (320 * (targetPitch - shoulderPitch) - 24 * shoulderRate) * step / slices;
+      shoulderPitch += shoulderRate * step / slices;
+    }
     landing = Math.max(landing * Math.exp(-10*step), clamp((b.impact ?? 0) / 5));
     absorb += (landing - absorb) * quick;
     const rough = clamp((b.crank - .14) / .86);
-    const travel = b.air ? 1 : clamp(rough + Math.abs(heave)*2.5);
+    // Keep the rider seated on flat snow. Save the full rise for a jump.
+    const travel = b.air ? 1 : clamp(.08 * rough + Math.max(0, -heave - .03) * 4);
     rise += (moving * travel - rise) * smooth;
     // Let the knees take part of a bump instead of kicking the helmet up
     // by the full frame travel. A landing actively folds both legs.
-    const lift = clamp(.145 * rise - .082 * absorb - .63 * heave * (1-landing), 0, .151);
-    const load = clamp(.64 * drive + .48 * pace + .42 * rise + .36 * absorb);
-    const lean = .51 + .19 * moving + .13 * pace + .185 * drive - .22 * brake
+    const lift = clamp(.135 * rise - .082 * absorb - .31 * heave * (1-landing), -.01, .14);
+    const load = clamp(.49 * drive + .32 * pace + .18 * rough + .42 * rise + .36 * absorb);
+    const lean = .51 + .09 * moving + .08 * pace + .145 * drive - .16 * brake + shoulderPitch
       + .105 * rise + .105 * absorb + .045 * Math.abs(turn);
     const yaw = -.16 * turn - .34 * b.steer;
     const side = -.155 * turn;
-    pelvis.setFromEuler(angles.set(-lean*.4, yaw*.28, side*.32 + .19*stand));
-    spine.setFromEuler(angles.set(-lean*.81, yaw*.62, side*.83 + .15*stand));
+    pelvis.setFromEuler(angles.set(-lean*.31, yaw*.28, side*.32 + .19*stand));
+    spine.setFromEuler(angles.set(-lean*.71, yaw*.62, side*.83 + .15*stand));
     chest.setFromEuler(angles.set(-lean, yaw, side));
     j.chest.quaternion.copy(spine).invert().multiply(chest);
     // Keep the horizon stable without locking the neck on steep climbs.
-    head.setFromEuler(angles.set(-.035 - .68*clamp(b.pitch, -.52, .55),
+    head.setFromEuler(angles.set(-.13 - .68*clamp(b.pitch, -.52, .55) - .22*shoulderPitch,
       -.32*turn - .42*b.steer, .73*b.roll));
     j.head.quaternion.copy(chest).invert().multiply(head);
     neck.copy(chest).slerp(head, .5);
 
     left.joints(q);
     right.joints(q);
-    centre.set(.052*turn - .05*stand, 1.095 - .031*stand + lift + .009*brake,
-      .126 - .046*stand - .051*drive + .059*brake + .024*rise);
+    centre.set(.052*turn - .05*stand, 1.078 - .014*stand + lift + .005*brake,
+      .234 - .154*stand - .031*drive + .032*brake - .05*rise);
     centre.addScaledVector(left.hip, -.5).addScaledVector(right.hip, -.5);
     left.hold(centre, b.steer, brake);
     right.hold(centre, b.steer, brake);

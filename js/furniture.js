@@ -29,6 +29,7 @@ import { inLandmark, landmarkProp, SWITCH } from './landmarks.js';
 import { shelterPanes } from './pardubice-shelters.js';
 import { stopPanels } from './stop-shelters/model.js';
 import { parkBench } from './praha-nadrazi/plan.js';
+import { mapDraw } from './map-props/registry.js';
 
 // Colours are held as hex and unpacked through the caller's THREE.Color
 // scratch, so this module needs no three.js import of its own.
@@ -358,13 +359,14 @@ export function furnitureInto(sink, cell, key, terrain, col, rndAt, chunkOf, dec
     if (chunkOf(x, z) !== key) continue;
     if (f._openMetalGate) continue; // jambs belong to the ends of the open panels
     if (MAHE && (Math.hypot(x-257.2,z+99651.4)<4 || !roadClear(cell.roads,x,z,.55))) continue;
-    const draw = PROPS[f.k];
+    const draw = PROPS[f.k] ?? mapDraw[f.k];
     if (!draw) continue;
     if (inLandmark(cell.buildings, x, z)) continue;   // it would stand in the gate's passage
     if (landmarkProp(x, z)) continue;                 // a landmark built there without a footprint
     const y = terrain.heightAt(x, z);
     const h=propFacing(cell,f);
-    draw(sink,x,y,z,h,col,deco,i=>rndAt(x,z,i),plaza);
+    draw(sink,x,y,z,h,col,deco,i=>rndAt(x,z,i),plaza,f,cell,terrain);
+    if (mapDraw[f.k]) sink.at(SURF.concrete);
     if(plaza && f.k==='lamp' && rndAt(x,z,88)<.54) {
       const [px,pz]=at(x,z,h,.36,0);
       // A litter basket banded directly to the existing post.
@@ -385,7 +387,9 @@ export function furnitureInto(sink, cell, key, terrain, col, rndAt, chunkOf, dec
  * question the mesh did.
  */
 export function propFacing(cell, f) {
-  return f.a !== undefined ? (f.a * Math.PI) / 180 : facingOf(cell, f.p[0][0], f.p[0][1]);
+  if (f.a !== undefined) return (f.a * Math.PI) / 180;
+  const h = facingOf(cell, f.p[0][0], f.p[0][1]);
+  return f.axis == null ? h : f.axis + (Math.cos(h-f.axis)<0 ? Math.PI : 0);
 }
 
 // Granite edging distinguishes the parked cars from the footway. Follow

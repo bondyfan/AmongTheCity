@@ -41,6 +41,9 @@
 .fp-tabs button { flex:1; padding-inline:4px; }
 .fp-tabs > strong { color:#ffb37b; font-size:19px; min-height:24px; }
 .fp-details { color:#bac7d5; font-size:13px; margin:9px 0 16px; }
+.fp-stats { display:flex; flex-wrap:wrap; gap:14px; margin:24px 0 12px; padding:20px 0; border-block:1px solid var(--line); }
+.fp-stats div { flex:1 0 auto; }
+.fp-stats dd { color:#fffaf3; font-size:23px; font-weight:700; margin:4px 0 0; font-variant-numeric:tabular-nums; }
 .fp p { margin:6px 0; }
 .fp-field { border-top:1px solid var(--line); min-height:55px; }
 .fp-field > span { width:30%; margin-right:auto; font-size:14px; color:#d5dde6; }
@@ -74,6 +77,8 @@
   .fp-field > strong, .fp-tabs button:not(:only-child) { font-size:13px; }
   .fp button.fp-tone { width:33px; min-height:33px; }
   .fp-details { margin:6px 0 9px; }
+  .fp-stats { margin:12px 0 8px; padding:10px 0; }
+  .fp-stats dd { font-size:18px; }
   .fp-actions { padding:8px 14px; }
   .fp-actions .fp-link { margin:0; }
   .fp button.fp-go { font-size:15px; min-height:44px; }

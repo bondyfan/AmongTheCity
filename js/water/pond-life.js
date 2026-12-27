@@ -2,6 +2,7 @@ import { CHUNK } from '../config.js';
 import { chunkKey } from '../geo.js';
 import { pond } from './wetland-sites.js';
 import { JumpingFish } from './fish.js';
+import { MarshLife } from './marsh-life/index.js';
 
 const distance = (a,b) => Math.hypot(a.x-b.x,a.z-b.z);
 const between = (lo,hi) => lo+(hi-lo)*Math.random();
@@ -75,6 +76,8 @@ export function pondSites(waters,pos,y) {
 // One local event drives the water normal, ballistic spray and stereo cue.
 // The simulation also runs with the volume turned all the way down.
 export class PondLife {
+  marsh = new MarshLife();
+
   // A detached camera may be nowhere near the avatar. Compose across
   // its view on actual loaded water. Do not move the player or the bank.
   jumpOnce(play,camera,climate) {

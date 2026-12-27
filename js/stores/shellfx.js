@@ -143,6 +143,9 @@ export function buildShellFx(site, base) {
     walls.push([[ib[0], y0, ib[1]], [ia[0], y0, ia[1]], [ia[0], ta - 0.3, ia[1]], [ib[0], tb - 0.3, ib[1]], ni]);
   }
   const glazing=panes.length ? add(quadGeo(panes), glassMaterial(), 3) : null;
+  // Only the fixed, outward-facing sheets receive a reflected street view.
+  // Keep the shared glass material and each pane's damage indices intact.
+  if (glazing && site.chain.id === 'mcdonalds') glazing.userData.shopWindow = true;
   const lighting=storeLighting(site,ceilAt(site,0)-.01,shopExposure);
   const { wallMat,floorMat,ceilMat }=lighting.mats;
   add(quadGeo(walls), wallMat);

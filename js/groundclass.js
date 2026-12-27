@@ -27,6 +27,24 @@ const N = TILE / GROUND_RES;             // 1200 cells a side
 const CHUNK = 120;
 const C = CHUNK / GROUND_RES;            // 30 cells per chunk side
 
+// A single asphalt prediction on a paved forecourt becomes a dark
+// round patch once its corners are interpolated. Look in the tile, not
+// the chunk, so a connected run across a chunk edge stays intact.
+function material(g,i,j) {
+  const k=j*N+i;
+  if (g[k]!==2 || i===0 || j===0 || i===N-1 || j===N-1) return g[k];
+  let paved=0, touches=false;
+  for (let z=k-N;z<=k+N;z+=N) for (let a=z-1;a<=z+1;a++) {
+    if (a===k) continue;
+    if (g[a]===2) return 2;
+    if (g[a]===1) {
+      paved++;
+      if (z===k || a===z) touches=true;
+    }
+  }
+  return touches && paved>=2 ? 1 : 2;
+}
+
 export class GroundClass {
   constructor() {
     this.grids = new Map();              // "tx,tz" → Uint8Array | null (no such tile)
@@ -50,7 +68,7 @@ export class GroundClass {
     let j = Math.floor((z - tz * TILE) / GROUND_RES);
     if (i < 0) i = 0; else if (i > N - 1) i = N - 1;
     if (j < 0) j = 0; else if (j > N - 1) j = N - 1;
-    return g[j * N + i];
+    return material(g,i,j);
   }
 
   /**
@@ -72,10 +90,10 @@ export class GroundClass {
       const next = new Map();
       let i = 0;
       while (i < C) {
-        const c = g[(j0 + j) * N + (i0 + i)];
+        const c = material(g,i0+i,j0+j);
         if (!c) { i++; continue; }
         let w = 1;
-        while (i + w < C && g[(j0 + j) * N + (i0 + i + w)] === c) w++;
+        while (i + w < C && material(g,i0+i+w,j0+j) === c) w++;
         const key = i + ',' + w + ',' + c;
         const grown = open.get(key);
         if (grown) { grown.rows++; next.set(key, grown); open.delete(key); }

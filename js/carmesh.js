@@ -87,12 +87,12 @@ function merged(g, K, kind, hex, look, decal, near, far, wheels) {
   far.add(farMesh);
   const paint = paintInstance(hex, true, new Float32Array(4), look);
   const members = [makeMember(farMesh,
-    { key: 'far|' + kind, geo: M.far, mat: instancedBodyMat(), cast: true, paint: true },
+    { key: 'far|' + (g.pool ?? kind), geo: M.far, mat: instancedBodyMat(), cast: true, paint: true },
     K.len * 0.6 + PAD, paint, lookInstance(look, new Float32Array(4)))];
   for (let i = 0; i < wheels.length; i++) {
     const side = i & 1;
     members.push(makeMember(wheels[i],
-      { key: 'wheel|' + kind + '|' + side, geo: g.wheel[side], mat: detailMat, cast: true },
+      { key: 'wheel|' + (g.pool ?? kind) + '|' + side, geo: g.wheel[side], mat: detailMat, cast: true },
       K.wheelR + PAD));
   }
   const state = { body, far: farMesh, key, hex, look, decal, paint, lit: true, brake: false, born, tintShown: born };

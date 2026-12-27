@@ -8,7 +8,7 @@ export const VENUE=70;
 const types=new Map([
   ['store-stone',1],['store-stone-cars',2],['store-ceiling',3],
   ['store-ceiling-restaurant',4],['store-wall',5],['store-fitting',6],
-  ['mcdonalds-room',7],['mcdonalds-print',8],
+  ['mcdonalds-room',7],['mcdonalds-print',8],['shop-window',9],
   ['gallery-hall',10],['gallery-tile',11],['gallery-pane',12],
   ['shop-retail',13],['shop-fashionPrint',13],['shop-boutique',14],
   ['coco',15],['cocoGlass',16],
@@ -22,9 +22,11 @@ for(const i of [0,2,3]) {
   types.set('dx-glass-'+i,22);
 }
 const mirror={profile:'lift-mirror'};
+const shopWindow={profile:'shop-window'};
 types.set(mirror.profile,33);
 
 export function venueOf(o,m) {
+  if(o?.userData?.shopWindow) return shopWindow;
   const info=o?.userData?.interiorMirror ? mirror : indoorProfiles.get(m);
   return info && types.has(info.profile) ? info : null;
 }
@@ -70,6 +72,7 @@ export class VenueData {
         u.lampTint.value.toArray(data,start+12);
         data[start+15]=u.shopSlope.value;
         u.stoneTint.value.toArray(data,start+16);
+        data[start+19]=u.restaurantGlassHeight ?? 0;
         const mat=o.matrixWorld.elements, eye=draws.camera.position;
         // The store root maps its gate-aligned XZ plane to the city.
         data.set([mat[12]-eye.x,mat[13]-eye.y,mat[14]-eye.z,0,

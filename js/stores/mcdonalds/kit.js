@@ -8,7 +8,7 @@ export function kitchenKit(site,layout,group,lighting) {
   const {r}=layout.room,fl=site.floor+.03;
   const {tiles,texture}=graphics(),ticket=tickets();
   const solid={pos:[],idx:[],color:[],normal:[],finish:[]};
-  const sheet={pos:[],idx:[],uv:[]},status={pos:[],idx:[],uv:[]};
+  const sheet={pos:[],idx:[],uv:[],finish:[]},status={pos:[],idx:[],uv:[]};
   const block=new T.BoxGeometry(),round=new T.CylinderGeometry(.5,.5,1,16);
   const color=new T.Color(),point=new T.Vector3(),normal=new T.Vector3();
   const shapes=new Map();
@@ -43,10 +43,12 @@ export function kitchenKit(site,layout,group,lighting) {
   function panel(id,x,y,a,w,h,yaw=0) {
     const live=id==='ticket',q=live?status:sheet;
     const [u0,v0,u1,v1]=live?[0,0,1,1]:tiles[id],base=q.pos.length/3;
+    const glass=id.startsWith('kiosk') ? 1 : id.startsWith('print') ? 2 : 0;
     for(const [i,j] of [[0,0],[1,0],[1,1],[0,1]]) {
       const u=(i-.5)*w;
       q.pos.push(r.u0+x+u*Math.cos(yaw),fl+y+(j-.5)*h,r.v1-a-u*Math.sin(yaw));
       q.uv.push(i?u1:u0,j?v1:v0);
+      q.finish?.push(glass);
     }
     q.idx.push(base,base+1,base+2,base,base+2,base+3);
   }

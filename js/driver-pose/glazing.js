@@ -62,13 +62,13 @@ export function glassFor(g,spec) {
   for (const pane of g.userData.panes) {
     const { start, end, rows, stride, view } = pane;
     if (!rows || !stride || end<=start) continue;
-    // Keep the cargo bay, bus saloon and overhead shade opaque while intact.
+    // Keep cargo bays, unmodelled saloons and overhead shades opaque.
     const opaque=view==='rear' || (!spec.g && view==='side' && p.getZ(start)>spec.seatZ+.65)
       || (view==='top' && p.getY(start)>spec.roofY-.12 && p.getZ(start)<spec.seatZ+.5);
     const size=stride*rows.length;
     for (let first=start; first+size<=end; first+=size) {
       const broken=cpbr.getZ(first)<.01;
-      if (opaque && !broken) continue;
+      if (opaque && !broken && !pane.saloon) continue;
       const prev=spans.length;
       aperture(spans,pane,p,first);
       if (spans.length===prev) continue;

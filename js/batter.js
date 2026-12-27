@@ -24,10 +24,12 @@
 //     tracks of one bed a ballast infill instead of two inner shoulders;
 //   · the feet (city.heightAt), which stand on exactly the ground drawn.
 
+import { APPROACH_LENGTH, loopDistance } from './mini-roundabout.js';
 import { roadSegs, segmentNear, nearestSeg } from './roadsegments.js';
 import { LAYER_Y, CHUNK } from './config.js';
 import { bridgeDeckHeight, roadGradeY, railGradeY, streetOf } from './geo.js';
 import { vergeLift, vergeAt } from './streets.js';
+import { pierTrim, pierPathY } from './piers/approach.js';
 
 export const BATTER = 1.5;        // m of run per metre of fall
 export const FACE_GAP = 0.03;     // the floor lies this far under the face
@@ -77,7 +79,7 @@ export const railBedded = (r) => r.t !== 'tram' && !r.br && !!r.p && r.p.length 
 export const shapesGround = r => !r.br || (r.rb && r.d);
 export function roadCorr(r, bb) {
   const half = (r.w ?? 3) / 2;
-  return { r, bb, hw: half + ROAD_BAND, flare: r.br ? 0 : FLARE,
+  return { r, bb, hw: half + ROAD_BAND, flare: r.br ? 0 : FLARE, pier: pierTrim(r),
     lay: FOOT.has(r.t) ? LAYER_Y.footway : LAYER_Y.road,
     half, bat: onGround(r), rise: 0.55, top0: 0 };
 }
@@ -90,7 +92,14 @@ export function railCorr(r, bb) {
 }
 /** The ceiling the ground keeps under way e at distance d from its line (grade gy). */
 export function capOf(e, gy, d, s, side) {
-  const cap = gy + (e.lay ?? LAYER_Y.road) - 0.05;
+  // The terrain carries up to 5 cm of lawn. Leave room for it and
+  // for interpolation between neighbouring stations on a curved grade.
+  // Independent fills include their material thickness. Tracks have a
+  // rolled shoulder whose support depends on the original earthworks.
+  const street = e.r.d || e.r.t==='footway' || e.r.t==='cycleway';
+  const clearance = street && e.half != null && !e.r.br && !e.pier && !e.r.tunnel
+    ? LAYER_Y.green + .035 * Math.max(0, Math.min(1, (e.half + 3 - d) / 2)) : .05;
+  const cap = gy + (e.lay ?? LAYER_Y.road) - clearance;
   if (d <= e.hw) return cap;
   const rise = e.rise ?? 0.55;
   let over = (d - e.hw) * rise;
@@ -106,10 +115,18 @@ export function capOf(e, gy, d, s, side) {
   return cap + over;
 }
 /** The embankment floor the ground rises to beside way e (flared entries only). */
-export function floorOf(e, gy, d) {
+export function floorOf(e, gy, d, s) {
   const top = gy + e.lay;
   if (!e.bat) return top - 0.45 - (d > e.hw ? (d - e.hw) * 0.55 : 0);
-  return d <= e.half ? top - 0.45 : top + e.top0 - FACE_GAP - (d - e.half) / BATTER;
+  const floor = d <= e.half ? top - 0.45 : top + e.top0 - FACE_GAP - (d - e.half) / BATTER;
+  // A compact turning circle shares a bed with the mouths around it.
+  // Without that bench adjacent 4 m terrain chords can drop between two
+  // edges before the sloped faces reach them. The lowest deck still caps it.
+  if (e.r?._serviceLoop || (e.r?._loopMouth && s!=null)) {
+    const along=loopDistance(e.r,s);
+    return Math.max(floor,top-.10-Math.max(0,d-e.half-3,along-APPROACH_LENGTH)*.14);
+  }
+  return floor;
 }
 // (the clamp asks the grade the way it always has: a rail's own levelling,
 // which for heavy rail is railGradeY's, for a tram not the street it is in)
@@ -136,11 +153,12 @@ export function groundUnder(x, z, g0, entries, terrain, shaped) {
       if (d2 < reach * reach) {
         const d = Math.sqrt(d2);
         const s = segs[i + 5] + L * t;
-        const gy = gradeOf(e.r, s, terrain);
+        let gy = gradeOf(e.r, s, terrain);
         if (gy !== null && gy !== undefined) {
+          if (e.pier) gy = pierPathY(e.r,x-ex,z-ez,gy+e.lay,terrain,e.pier)-e.lay;
           const cap = capOf(e, gy, d, s, ex * dz - ez * dx >= 0 ? 1 : 0);
           if (cap < minCap) minCap = cap;
-          if (e.flare) { const f = floorOf(e, gy, d); if (f > maxFloor) maxFloor = f; }
+          if (e.flare) { const f = floorOf(e, gy, d, s); if (f > maxFloor) maxFloor = f; }
         }
       }
     }
@@ -305,10 +323,16 @@ function quad4(sink, ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, r, g, b) {
   tri(sink, ax, ay, az, bx, by, bz, cx, cy, cz, r, g, b);
   tri(sink, ax, ay, az, cx, cy, cz, dx, dy, dz, r, g, b);
 }
+// At the start of a taper A and D coincide. Decide winding from
+// the remaining triangle or the first stretch of pavement faces down.
+export function flipGroundQuad(ax,az,bx,bz,cx,cz,dx,dz) {
+  const edge = (bx-ax)*(dz-az) - (bz-az)*(dx-ax);
+  return Math.abs(edge) < 1e-9 ? (bx-ax)*(cz-az) > (bz-az)*(cx-ax) : edge > 0;
+}
+
 // a quad whose normal points up whatever order its corners came in (meshes.paintQuad)
 function upQuad(sink, ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, r, g, b) {
-  const ny = (bx - ax) * (dz - az) - (bz - az) * (dx - ax);
-  if (ny <= 0) quad4(sink, ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, r, g, b);
+  if (!flipGroundQuad(ax,az,bx,bz,cx,cz,dx,dz)) quad4(sink, ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, r, g, b);
   else quad4(sink, dx, dy, dz, cx, cy, cz, bx, by, bz, ax, ay, az, r, g, b);
 }
 // a wall a→b with its own top and bottom at each end, facing (fx, fz) (meshes.wallQuad4)
@@ -318,33 +342,58 @@ function wallQuad(sink, ax, az, bx, bz, yTa, yTb, yBa, yBb, fx, fz, r, g, b) {
   else quad4(sink, bx, yTb, bz, ax, yTa, az, ax, yBa, az, bx, yBb, bz, r, g, b);
 }
 
+// A bank that ends on a crossing is a triangle. Its tip can still span
+// several metres of the other road. Split both sides at that road's edge
+// and keep the small joining lip paved, without opening a hole underneath.
+function taperCut(r, x,y,z, X,Y,Z) {
+  const half = (r.w ?? 3)/2 + .03;
+  let lo=0, hi=1;
+  for (let k=0; k<8; k++) {
+    const t=(lo+hi)*.5;
+    nearestSeg(r,x+(X-x)*t,z+(Z-z)*t,half,_deckNear);
+    if (_deckNear.d < half) lo=t;
+    else hi=t;
+  }
+  return [x+(X-x)*hi,y+(Y-y)*hi,z+(Z-z)*hi];
+}
+
 /**
  * The verge faces of road f: q / per / ys are its ribbon's stations, unit
  * perpendiculars and deck levels, hw its half width. `col` = [r, g, b].
  * Replaces the vertical kerb body on every road that is not a kerbed street.
  */
-export function vergeFacesInto(sink, f, q, per, ys, hw, terrain, entries, shaped, col, kerbed = null, stitch = null) {
+export function vergeFacesInto(sink, f, q, per, ys, hw, terrain, entries, shaped, col, kerbed = null, stitch = null, finish = null, edgeY = null, paving = null) {
   const n = q.length;
   const run = new Float32Array(n * 2), fy = new Float32Array(n * 2), ty = new Float32Array(n * 2);
   const wl = new Uint8Array(n * 2);
   const hit = {};
-  let joins;
+  let joins, covered;
   for (let i = 0; i < n; i++) {
     for (let s = 0; s < 2; s++) {
       const e = s ? 1 : -1, nx = per[i][0] * e, nz = per[i][1] * e;
-      const px = q[i][0] + nx * hw, pz = q[i][1] + nz * hw, Y = ys[i];
       const o = i * 2 + s;
+      // The two edges can land at different heights on a sloping crossing.
+      // Use the rendered corners for both the overlap test and the face.
+      const px = q[i][0] + nx * hw, pz = q[i][1] + nz * hw, Y = edgeY?.[o] ?? ys[i];
       // a kerbed side has its kerb and pavement (meshes.vergeInto) instead
       if (kerbed?.(i, px, pz)) { run[o] = 0; fy[o] = Y; ty[o] = Y; continue; }
       // the edge lies on a sibling's deck within SIB_EPS: nothing to face
       const top = siblingTop(px, pz, f, entries, terrain, hit);
-      if (stitch && Math.abs(top - Y) < .2 && (hit.r.l ?? 0) === (f.l ?? 0)) (joins ??= [])[o] = hit.r;
-      if (top >= Y - SIB_EPS) { run[o] = 0; fy[o] = Y; ty[o] = Y; continue; }
+      // At a level mouth keep the full kerb under the crossing road.
+      // Tapering to a distant centre sample leaves a notch in the corner.
+      const levelMouth = (f._serviceLoop || f._loopMouth) && Math.abs(top-Y)<.008 &&
+        (hit.r._serviceLoop || hit.r._loopMouth);
+      if (!levelMouth) {
+        if (stitch && Math.abs(top - Y) < .2 && (hit.r.l ?? 0) === (f.l ?? 0)) (joins ??= [])[o] = hit.r;
+        if (top >= Y - SIB_EPS) {
+          if (paving && top-Y<2 && (hit.r.l ?? 0)===(f.l ?? 0)) (covered ??= [])[o]=hit.r;
+          run[o] = 0; fy[o] = Y; ty[o] = Y; continue;
+        }
+      }
       const r = faceRun(px, pz, nx, nz, Y, entries, terrain, shaped);
       run[o] = r.e; fy[o] = r.y; ty[o] = r.toe; wl[o] = r.wall;
     }
   }
-  const [cr, cg, cb] = col;
   for (let i = 0; i < n - 1; i++) {
     for (let s = 0; s < 2; s++) {
       const a = i * 2 + s, b = a + 2;
@@ -357,12 +406,31 @@ export function vergeFacesInto(sink, f, q, per, ys, hw, terrain, entries, shaped
       // When both ends land on the same carriageway, join the two
       // pavements instead of extending a grass bank through the asphalt.
       const other = joins?.[a] && joins[a] === joins[b] ? joins[a] : null;
-      if (stitch && stitch(X0,Z0,ys[i],ax,az,X1,Z1,ys[i+1],bx,bz,other)) continue;
+      const Y0 = edgeY?.[a] ?? ys[i], Y1 = edgeY?.[b] ?? ys[i+1];
+      if (stitch && stitch(X0,Z0,Y0,ax,az,X1,Z1,Y1,bx,bz,other)) continue;
       const F0x = X0 + ax * run[a], F0z = Z0 + az * run[a], F1x = X1 + bx * run[b], F1z = Z1 + bz * run[b];
-      upQuad(sink, X0, ys[i], Z0, X1, ys[i + 1], Z1, F1x, fy[b], F1z, F0x, fy[a], F0z, cr, cg, cb);
+      const material = finish?.((F0x+F1x)/2,(F0z+F1z)/2,Math.max(run[a],run[b]),i) ?? col;
+      const [cr,cg,cb] = material;
+      const crossing=covered?.[a] || covered?.[b];
+      if (crossing) {
+        const fromA=!!covered[a], layer=sink.layer;
+        const tip=fromA ? [X0,Y0,Z0] : [X1,Y1,Z1];
+        const lip=fromA ? [X1,Y1,Z1] : [X0,Y0,Z0];
+        const foot=fromA ? [F1x,fy[b],F1z] : [F0x,fy[a],F0z];
+        const u=taperCut(crossing,...tip,...lip), v=taperCut(crossing,...tip,...foot);
+        upQuad(sink.at(paving.layer),...tip,...u,...v,...tip,paving.cr,paving.cg,paving.cb);
+        upQuad(sink.at(layer),...u,...lip,...foot,...v,cr,cg,cb);
+      } else upQuad(sink, X0, Y0, Z0, X1, Y1, Z1, F1x, fy[b], F1z, F0x, fy[a], F0z, cr, cg, cb);
       // the toe: into the ground, so no crease of it opens a slit under the face
       // (or the abutment wall, where the bank could not be built)
       if (wl[a] || wl[b]) wallQuad(sink, F0x, F0z, F1x, F1z, fy[a], fy[b], ty[a], ty[b], ax + bx, az + bz, WALL_COL[0], WALL_COL[1], WALL_COL[2]);
+      else if (material===col && !crossing) {
+        // Continue the slope into the terrain instead of exposing a dark
+        // vertical seam wherever the interpolated ground dips at its foot.
+        const da=Math.min(run[a],.12*BATTER), db=Math.min(run[b],.12*BATTER);
+        upQuad(sink,F0x,fy[a],F0z,F1x,fy[b],F1z,F1x+bx*db,ty[b],F1z+bz*db,
+          F0x+ax*da,ty[a],F0z+az*da,cr,cg,cb);
+      }
       else wallQuad(sink, F0x, F0z, F1x, F1z, fy[a], fy[b], ty[a], ty[b], ax + bx, az + bz, cr * 0.82, cg * 0.82, cb * 0.82);
     }
   }

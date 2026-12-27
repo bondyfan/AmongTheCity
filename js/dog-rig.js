@@ -24,7 +24,7 @@ export function dogRig(breed) {
   return { low, small, bull, y, front, rear, width, neck, hy, hz, cheek, muzzle, collarY, collarZ };
 }
 
-const chest = new Matrix4(), neck = new Matrix4(), head = new Matrix4();
+const chest = new Matrix4(), hip = new Matrix4(), neck = new Matrix4(), head = new Matrix4();
 const tail = new Matrix4(), joint = new Matrix4(), turn = new Matrix4();
 const anchor = new Vector3();
 const { sin, cos, max, min } = Math;
@@ -55,72 +55,115 @@ export function dogPose(rows, root, rig, d, time, seed, groundY=d.gy, floors=nul
   const fall = d.fall ?? 0, alive = !d.dead && !fall;
   const sit = (d.sit ?? 0) * (1 - fall);
   const reach = alive ? (d.reach ?? 0) * (1 - sit) : 0;
+  const g = alive ? d.gait : null;
   const phase = reach ? d.phase ?? 0 : 0, stride = reach * (low ? .18 : .31);
   const t = alive ? time + seed : 0;
   const bite = alive ? d.bite ?? 0 : 0, bark = alive ? d.bark ?? 0 : 0;
-  const breath = alive ? sin(t * 3.6) : 0;
-  const bounce = -cos(phase * 2) * reach;
+  const call = min(1,(1-bark)*7+.16) * min(1,bark*1.72);
+  const effort = g?.effort ?? reach;
+  const run = g?.run ?? 0, drive = g?.drive ?? 0;
+  const alert = alive && (d.follow?.active || d.inside || d.incident) ? 1 : 0;
+  const breath = alive ? sin(t*3.6 + .3*sin(t*1.1)) : 0;
+  const bounce = -cos(phase*2-2.6) * reach;
+  const bound = -cos(phase-1.08) * run;
   const look = alive ? d.head ?? 0 : -.24 * fall;
   const sniff = alive ? min(1, max(0, -look / .95)) : 0;
-  const rise = .004 * breath + bounce * .019 + .014 * bark - .025 * bite - sniff*(low ? .018 : .061);
+  const dip = .5*sniff*(1-cos(t*9+.5*sin(t*2.7)));
+  // Weight transfers onto the hindquarters at push-off and onto the
+  // forelegs when braking. The spine gathers as the hind feet come under.
+  const roll = .015*reach*sin(phase) + .022*(g?.turn ?? 0)*reach;
+  const heave = bounce*(.018-.008*run) + bound*.035;
+  const rise = .006*breath + heave + .025*call - .025*bite + .021*drive
+    - sniff*(low ? .018 : .061) + .008*dip;
   const drop = (y - (low ? .116 : .14)) * sit;
-  const hips = -drop - .012 * bounce;
-  chest.makeTranslation(0, rise, -.05 * bite).toArray(rows, 0);
-  joint.makeTranslation(0, hips, .023 * sit).toArray(rows, 16);
+  const hips = -drop + .014*bounce - .027*bound - .029*drive - .013*call;
+  const flex = .03*run*sin(phase-.4);
+  const sway = .012*reach*sin(phase-.6) + .006*breath;
+  chest.makeRotationZ(roll).multiply(turn.makeRotationX(.07*bound+.044*drive));
+  hinge(chest,0,y,front,turn.identity());
+  chest.elements[12]+=sway;
+  chest.elements[13]+=rise;
+  chest.elements[14]+=flex-.05*bite-.033*call;
+  chest.toArray(rows,JOINT.chest*16);
+  hip.makeRotationZ(-.64*roll).multiply(turn.makeRotationX(-.09*bound));
+  hinge(hip,0,y,rear,turn.identity());
+  hip.elements[12]-=sway*.65;
+  hip.elements[13]+=hips;
+  hip.elements[14]+=.023*sit-flex;
+  hip.toArray(rows,JOINT.hip*16);
 
-  const pitch = look * (low ? .79 : 1) + .18 * bark - .09 * bite + .03 * bounce;
+  const pitch = look * (low ? .79 : 1) + .24*call - .09*bite + .024*bounce
+    - .07*bound - .12*run + .036*dip;
   const bend = .73 + sniff * (low ? .16 : .44);
-  hinge(neck.makeRotationX(pitch * bend), 0, y, front, chest);
+  const glance = g?.look ?? 0;
+  neck.makeRotationY(glance*.46).multiply(turn.makeRotationX(pitch*bend));
+  hinge(neck, 0, y, front, chest);
   neck.elements[13] -= sniff * (low ? .039 : small ? .084 : .048);
-  neck.elements[14] -= .046 * bite + .038 * sniff;
+  neck.elements[14] -= .046*bite + .038*sniff + .018*call;
   neck.toArray(rows, JOINT.neck * 16);
-  const yaw = alive ? .035*sin(t*1.8) + sniff*.16*sin(t*5) : 0;
+  const yaw = alive ? .064*sin(t*1.8) + sniff*.22*sin(t*4.6) + glance*.54 : 0;
   head.makeRotationY(yaw).multiply(turn.makeRotationX(pitch * (1.15-bend) + .011 * breath));
+  head.multiply(turn.makeRotationZ(-roll*.72+.035*sin(t*2.37)*(1-reach)));
   hinge(head, 0, hy, hz, neck).toArray(rows, JOINT.head * 16);
-  const pant = alive ? (.054 + reach * .19) * (1 + sin(9*t) * .24) * (1-sniff) : 0;
-  const open = max(pant, bark * .51, bite * .66);
+  const pant = alive ? (.044 + effort*.24 + .046*alert) * (1 + sin(11*t+.45*sin(t))*.27) * (1-sniff) : 0;
+  const open = max(pant, call*.72, bite*.66);
   hinge(joint.makeRotationX(-open), 0, hy-.044, hz-.055, head).toArray(rows, JOINT.jaw*16);
   const blink = alive ? max(0, 1 - Math.abs((t % 4.1) - 2) * 13) : 1;
   hinge(joint.makeScale(1, 1 - .95 * blink, 1), 0, hy+.017, hz, head).toArray(rows, JOINT.eyes*16);
   for (let i=0; i<2; i++) {
     const side = i ? 1 : -1;
-    const flick = alive ? sin(t*14 + i) * max(0, sin(t*1.6+i)-.8) : 0;
-    const swing = (sin(phase*2-.5) * reach * .17 + flick + .18 * bark) * (low ? 1.4 : .7);
+    const flick = alive ? sin(t*17 + i) * max(0, sin(t*1.6+i)-.75) : 0;
+    const swing = (sin(phase*2-.5) * reach * .16 + flick + .2*call + .21*run
+      - .13*alert + .09*sniff + .12*side*glance) * (low ? 1.4 : .85);
     joint.makeRotationX(swing).multiply(turn.makeRotationZ(side * (.6 * swing - fall * .31)));
     hinge(joint, side * rig.cheek * .8, hy+.061, hz+.032, head).toArray(rows, (JOINT.earL+i)*16);
   }
   const wag = alive ? d.wag ?? 0 : 0;
-  const beat = t * (small ? 13 : low ? 10 : 9);
+  const beat = t * (small ? 13 : low ? 10 : 9) + .72*sin(t*2.5);
   const baseY = y + .064, baseZ = rear + .102;
-  tail.makeRotationY(wag * sin(beat)).multiply(turn.makeRotationX(.21*sit + .4*fall));
-  hinge(tail, 0, baseY, baseZ, joint.makeTranslation(0, hips, .023*sit)).toArray(rows, JOINT.tail*16);
-  hinge(joint.makeRotationY(wag * .75 * sin(beat-1.1)), 0, baseY, baseZ + (small ? .074 : .14), tail)
-    .toArray(rows, JOINT.tip*16);
+  const carry = .21*sit + .4*fall + .19*sniff - .27*alert + .14*bound + .07*breath;
+  tail.makeRotationY(wag*sin(beat)-.063*(g?.turn ?? 0)).multiply(turn.makeRotationX(carry));
+  hinge(tail, 0, baseY, baseZ, hip).toArray(rows, JOINT.tail*16);
+  joint.makeRotationY(wag*.82*sin(beat-1.1)).multiply(turn.makeRotationX(.18*bound+.13*call));
+  hinge(joint, 0, baseY, baseZ + (small ? .074 : .14), tail).toArray(rows, JOINT.tip*16);
 
   for (let i=0; i<4; i++) {
     const back = i >= 2, sign = i === 0 || i === 3 ? 1 : -1;
     const side = i%2 ? 1 : -1, a = phase + (back ? .13 : 0);
-    // The paw travels back along the ground, then folds on the return.
-    const lift = max(0, -sign * cos(a)) * reach * (low ? .082 : .135);
-    const travel = sign * sin(a) * stride;
+    const foot = g?.feet?.[i];
+    const lift = foot ? foot.lift*(1-sit) : max(0,-sign*cos(a))*reach*(low ? .082 : .135);
+    const travel = foot ? foot.z*(1-sit) : sign*sin(a)*stride;
+    const lateral = foot ? foot.x*(1-sit) : 0;
     const fold = back ? sit : 0;
     const offset = (JOINT.leg + i*3)*16;
     const relax = fall * (back ? .09 : -.092);
-    if (fold) {
-      // Bring the thigh forward around the lowered hip instead of
-      // flattening it into the hock as the pelvis approaches the floor.
-      hinge(joint.makeRotationX(fold*1.04),0,y,rear,
-        turn.makeTranslation(side*.027*fold,hips,.023*fold));
-      joint.elements[13]+=lift*.47;
-      joint.elements[14]+=travel*.37-.47*lift+relax*.46;
-    } else {
-      joint.makeTranslation(0,(back ? hips : rise*.62) + lift*.47,
-        travel*.37 + (back ? -.47 : .28)*lift + relax*.46);
-    }
+    const z=back ? rear : front;
+    // Flex the stifle forward and the elbow back. Roll the toes off the
+    // ground around the paw centre only during recovery.
+    const tuck=lift*(back ? -.63 : .53);
+    const bendY=(back ? hips : rise)*.63 + lift*.48;
+    const bendZ=travel*.4 + tuck + relax*.46;
+    const knee=back ? -.024 : .019;
+    const angle=Math.atan2(-travel*.45-tuck,y*.49);
+    hinge(joint.makeRotationX(angle+fold*1.04),0,y*.64,z+knee,turn.identity());
+    joint.elements[12]+=side*.027*fold+lateral*.42;
+    joint.elements[13]+=bendY;
+    joint.elements[14]+=bendZ-.079*fold;
     joint.toArray(rows,offset);
-    joint.makeTranslation(side*.024*fold, lift*.87 - fold*.026,
-      travel*.81 + lift*.22 - fold*.074 + relax*.73).toArray(rows,offset+16);
-    joint.makeTranslation(side*.026*fold, lift, travel - fold*.144 + relax).toArray(rows,offset+32);
+    hinge(joint.makeRotationX(-angle*.56),0,y*.35,z+(back ? .038 : .012),turn.identity());
+    joint.elements[12]+=side*.024*fold+lateral*.8;
+    joint.elements[13]+=lift*.87-fold*.026+.2*(back ? hips*(1-fold) : rise);
+    joint.elements[14]+=travel*.81 + lift*.29 - fold*.074 + relax*.73;
+    joint.toArray(rows,offset+16);
+    const toe = -(foot?.roll ?? 0)*(1-sit);
+    joint.makeRotationX(toe).setPosition(side*.026*fold+lateral,lift,travel-fold*.144+relax);
+    // Keep the translations at the paw centre for contact shadows.
+    if (toe) {
+      const centre=z+(back ? .014 : -.02);
+      joint.elements[13]+=sin(toe)*centre;
+      joint.elements[14]+=(1-cos(toe))*centre;
+    }
+    joint.toArray(rows,offset+32);
   }
   anchor.set(0, rig.collarY + r*.75, rig.collarZ + r*.78).applyMatrix4(neck);
   const paving = pavingLift(d.x,d.z,groundY);

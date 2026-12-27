@@ -212,6 +212,51 @@ function rosette(m,near,beet){
   }
 }
 
+// Opaque tufts on a subset of the original roots. Leaves cross in world
+// space so a row still has depth from the side and from above. Each broad
+// blade gathers several plants, but the tips stay at their original height.
+export function tuft(shape){
+  const m=new Plant();
+  const sun=shape==='sun',maize=shape==='maize',grain=shape==='grain'||shape==='barley';
+  const poppy=shape==='poppy',rape=shape==='rape';
+  // An upright silhouette and shorter leaves growing out of the sides
+  // read as a canopy instead of a continuous line of pointed spikes.
+  m.blade([0,-.045,0],[.04,grain||sun||maize?.94:.82,0],.72,maize?.15:.11,0);
+  for(let i=0;i<(grain?2:3);i++){
+    const a=maize?i*3.47:i*2.4;
+    const h=(maize?.88:grain?.79:poppy||rape?.58:.76)-.17*i;
+    const r=maize?.63:grain?.26:.37;
+    const base=along([0,h-(maize||grain?.42:.15),0],a,-.06);
+    const tip=along([0,h,0],a,r);
+    m.blade(base,tip,a+1.57,grain?.12:maize?.17:.21,1);
+  }
+  if(sun){
+    // The same disk inclination, centre and pigment as the detailed head.
+    // Interpolate local coordinates for its seed circle and yellow rays.
+    const n=[.86,.52,0];
+    for(let i=0;i<9;i++){
+      const t=TAU*i/9,u=cos(t),v=sin(t);
+      const p=[.075-.099*u,.945+.092*u,.187*v];
+      const k=m.point(p,11,n,1,u,v);
+      if(i>=2)m.triangles.push(k-i,k-1,k);
+    }
+  }else if(grain){
+    for(let i=0;i<4;i++){
+      const a=i*2.4;
+      m.blade(along([0,.77,0],a,.19),along([0,1.055-.04*i,0],a,.26),a+.65,.044,10);
+    }
+  }else if(maize){
+    for(let i=0;i<2;i++)m.blade([0,.82,0],[.12-i*.18,1.03,0],i+.68,.026,5);
+  }else if(shape!=='beet'&&shape!=='shoots'){
+    for(let i=0;i<3;i++){
+      const top=along([0,.91-.073*i,0],i*2.4,.15+.04*i);
+      const r=rape?.21:poppy?.14:.067;
+      m.cup(top,r,3,4,1);
+    }
+  }
+  return m;
+}
+
 export function model(shape,near){
   const m=new Plant();
   if(shape==='straw'){

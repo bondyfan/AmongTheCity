@@ -214,7 +214,7 @@ test('main.js runs the card on this clock, lets go on a death, and guards the re
   assert.ok(!/o\.t \+= dt|o\.t > /.test(pump), 'no second clock beside it');
   assert.match(main, /arrest = arrestCard\(\{ veil, cuffs, origin \}\);/);
   assert.match(main, /function dropArrest\(\) \{\s+if \(!arrest\) return;\s+clearTimeout\(arrest\.cuffs\);\s+arrest\.veil\.remove\(\);\s+arrest = null;\s+player\.held = null;\s+\}/);
-  assert.match(main, /if \(arrest && !arrest\.moved && wanted\.stars\(\) >= 3\) \{\s+dropArrest\(\);/);
+  assert.match(main, /if \(arrest && !arrest\.moved && wanted\.stars\(\) >= 4\) \{\s+dropArrest\(\);/);
   // the death handler lets go first, before it picks the hospital or the campaign
   const down = main.slice(main.indexOf('vitals.onDown((cause) => {'), main.indexOf('const chapter = career.activeStory();'));
   assert.ok(down.indexOf('dropArrest();') > 0 && down.indexOf('dropArrest();') < down.indexOf('const inStory'));

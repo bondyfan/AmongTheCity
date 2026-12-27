@@ -8,6 +8,7 @@ import { makeCabinShell, seatAnchor } from '../vehicles.js';
 import { glassFor, glazing } from './glazing.js';
 import { DriverRig } from './rig.js';
 import { fleets, turnWheel } from './wheel.js';
+import { saloon } from '../transit/saloon.js';
 
 const bounds = new Sphere();
 const empty = [];
@@ -49,7 +50,9 @@ function create(car, driver) {
   root.add(cabin,glass);
   if (own) root.add(cit.group);
   const rig = new DriverRig(cit,seat,cabin.userData.spec);
-  return { car, driver, cabin, root, rig, glass, own, shown:false };
+  const index=car.mesh.userData.fleetIndex;
+  const riders=own && index!=null ? saloon(root,index) : empty;
+  return { car, driver, cabin, root, rig, glass, own, riders, shown:false };
 }
 
 // Keep the private skeleton alive across camera cuts, independently of the
@@ -192,6 +195,7 @@ export class StreetCrew {
   drop(hull) {
     const entry = this.active.get(hull);
     if (entry?.own) {
+      for (const rider of entry.riders) rider.dispose();
       stockBodies.delete(hull);
       entry.rig.cit.dispose();
     }

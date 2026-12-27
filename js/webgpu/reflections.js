@@ -61,6 +61,17 @@ fn glazing(p:vec3f, n:vec3f, uv:vec2f, fw:vec2f, rank:f32, home:f32, outside:boo
   let bars=1.-smoothstep(vec2f(.024,.017)-w,vec2f(.024,.017)+w,abs(uv-vec2f(.5,.68)));
   let frameK=max(select(max(bars.x,bars.y),0.,plain),1.-smoothstep(.027,.043,edge));
   let pane=u32(uv.x>.5)+2u*u32(uv.y>.68);
+  // The visitor supplies actual trim and fabric. UV X runs right to left
+  // from inside, for either winding. Keep the impact bits on the piece axes.
+  if (home< -1.5) {
+    if ((home== -3. || home== -5.) && uv.x<.5 && (plain || uv.y<.68)) { return vec4f(0.); }
+    let bit=select(pane,pane^1u,home< -3.5);
+    if (!plain && (u32(rank/16.) & (1u<<bit))!=0u) { return vec4f(0.); }
+    if (!outside) { return vec4f(tint,.09); }
+    let fresnel=pow(1.-clamp(dot(normalize(-p),n),.0,1.),4.);
+    let reflection=reflectedWindow(p,n,vec2f(0.),ray,sky,45.);
+    return vec4f(reflection*(.29+.48*fresnel)+tint*.14,.28+.44*fresnel);
+  }
   if (!plain && (u32(rank/16.) & (1u<<pane))!=0u && frameK<.5) { return vec4f(0.); }
   if (!outside && !plain) { return mix(vec4f(tint,.12),vec4f(.036,.039,.043,1.),frameK); }
   let lamp=step(phase%8.,frame.ambient.w)*step(.004,glow.r+glow.g+glow.b);

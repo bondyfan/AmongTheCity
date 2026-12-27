@@ -37,6 +37,7 @@ import { panelFront, panelPlan } from './panel-plan.js';
 import { liegeSign } from './liege/streets.js';
 import { shopIdentity } from './stores/shop-sign.js';
 import { fitBranch, ownFront } from './stores/alza/branch.js';
+import { isPardubice, cornerDoor } from './stores/alza/pardubice.js';
 import { isSelene } from './varin/site.js';
 import { isTamTam, isPotDor, POT_PORTAL } from './liege/carre-site.js';
 import { isEpee, cafeFloor, door as cafeDoor, world as cafePoint } from './epee/site.js';
@@ -423,6 +424,7 @@ export function entranceOf(f, roads, neighbours) {
   if (f._ent !== undefined) return f._ent;
   const ring = f.o;
   if (!ring || ring.length < 3) return (f._ent = null);
+  if (isPardubice(f)) return (f._ent=cornerDoor(ring));
   const out = (polygonArea(ring) > 0 ? 1 : -1);
   let best = null, bestScore = -1e9;
   const probe = { x: 0, z: 0, t: 0 };

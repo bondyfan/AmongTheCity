@@ -58,6 +58,33 @@ export class Textures {
       usage:GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
     });
   }
+  // Road variants use both per-material slots for grit and repairs. Keep
+  // the litter and its moving mask together in one shared texture binding.
+  forest(litter,mask) {
+    if (!litter || !mask) return this.white;
+    const {width:w,height:h,data}=litter.image;
+    const {width,height}=mask.image;
+    if (this.litter!==litter || this.litterVersion!==litter.version) {
+      this.wood?.destroy();
+      this.wood=this.create(w,h,false,2);
+      this.device.queue.writeTexture({texture:this.wood},data,{bytesPerRow:w*4},[w,h]);
+      this.mips.generate(this.wood,1);
+      this.litter=litter;
+      this.litterVersion=litter.version;
+      this.maskMap=null;
+    }
+    if (this.maskMap!==mask || this.maskVersion!==mask.version) {
+      // Centre the metre grid at native resolution in the padded layer.
+      // Expand R8 into the red byte only when the streaming window changes.
+      if (this.maskPixels?.length!==width*height) this.maskPixels=new Uint32Array(width*height);
+      this.maskPixels.set(mask.image.data);
+      this.device.queue.writeTexture({texture:this.wood,origin:[(w-width)/2,(h-height)/2,1]},
+        this.maskPixels,{bytesPerRow:width*4},[width,height]);
+      this.maskMap=mask;
+      this.maskVersion=mask.version;
+    }
+    return this.wood;
+  }
   lighting(layout, foliage, shadow, cache, frame, canopy, indirect, windowsPass) {
     uploadMeadowBed(this);
     uploadRoots(this);
@@ -80,19 +107,7 @@ export class Textures {
     const leaves=fetch(scans.leaves.value), mask=fetch(scans.alpha.value);
     const windows=fetch(litTexture());
     const sky=fetch(scans.sky.value);
-    const maskMap=woodlandUniforms.uWoodMask.value;
-    if (maskMap && (maskMap!==this.maskMap || this.maskVersion!==maskMap.version)) {
-      const {width,height,data}=maskMap.image;
-      if (!this.wood || this.wood.width!==width || this.wood.height!==height) {
-        this.wood?.destroy();
-        this.wood=this.device.createTexture({size:[width,height],format:'r8unorm',
-          usage:GPUTextureUsage.COPY_DST|GPUTextureUsage.TEXTURE_BINDING});
-      }
-      this.device.queue.writeTexture({texture:this.wood},data,{bytesPerRow:width},[width,height]);
-      this.maskMap=maskMap;
-      this.maskVersion=maskMap.version;
-    }
-    const woodland=maskMap ? this.wood : this.white;
+    const woodland=this.forest(woodlandUniforms.uLitter.value,woodlandUniforms.uWoodMask.value);
     if (this.shadow !== shadow || this.stone !== stone || this.relief !== relief || this.grain !== grain ||
         this.field !== field || this.leaves !== leaves || this.mask !== mask || this.windows !== windows || this.sky !== sky || this.woodland !== woodland) {
       Object.assign(this,{shadow,stone,relief,grain,field,leaves,mask,windows,sky,woodland});
@@ -101,7 +116,8 @@ export class Textures {
         entry(4,this.normals.createView()),entry(5,stone.createView()),entry(6,relief.createView()),
         entry(7,grain.createView()),entry(8,field.createView()),entry(9,this.groundSampler),
         entry(10,leaves.createView()),entry(11,mask.createView()),entry(12,windows.createView()),
-        entry(13,sky.createView()),entry(14,canopy.maps),entry(15,indirect.view),entry(16,woodland.createView()),
+        entry(13,sky.createView()),entry(14,canopy.maps),entry(15,indirect.view),
+        entry(16,woodland.createView({dimension:'2d-array'})),
         entry(21,{buffer:windowsPass.uniform}),entry(22,{buffer:windowsPass.image}),
         entry(23,this.blockers),
       ]});

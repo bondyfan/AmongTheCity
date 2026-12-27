@@ -1,6 +1,6 @@
 // Permanent deformation in the car's local frame. Rest coordinates keep
 // separate layers of the same panel together across successive impacts.
-import { damageCar, own } from './shot-car.js';
+import { breakCarPart, own } from './shot-car.js';
 
 const rest = new WeakMap();
 const clamp = (x,lo,hi) => Math.min(hi,Math.max(lo,x));
@@ -16,9 +16,54 @@ export function crushDepth(work,side=false) {
   return Math.min(side ? .34 : .82,(Math.sqrt(yieldForce**2+2*stiffness*work)-yieldForce)/stiffness);
 }
 
-export function dentCar(car,wx,wy,wz,nx,nz,depth,width=0) {
+// A sliding contact can cross several panels or briefly miss a probe at a
+// joint. Keep its peak work, separately for each car and each wall direction.
+// The clock advances in simulation seconds, including collision substeps.
+const contacts = new WeakMap();
+export function impactContact(car,other,nx,nz) {
+  let list=contacts.get(car);
+  if (!list) contacts.set(car,list=[]);
+  let hit=list.find(h=>h.other===other && h.nx*nx+h.nz*nz>.9);
+  if (!hit) {
+    hit={other,nx,nz,work:0};
+    list.push(hit);
+  }
+  hit.x=car.x-(other?.x??0);
+  hit.z=car.z-(other?.z??0);
+  hit.gap=0;
+  hit.touching=true;
+  return hit;
+}
+
+export function finishContacts(car,dt) {
+  const list=contacts.get(car);
+  if (!list) return;
+  for (let i=list.length-1;i>=0;i--) {
+    const h=list[i];
+    if (h.touching) { h.touching=false; continue; }
+    const dx=car.x-(h.other?.x??0)-h.x, dz=car.z-(h.other?.z??0)-h.z;
+    // A real gap rearms immediately, even for a rapid second impact.
+    if (dx*h.nx+dz*h.nz>.1 || (h.gap+=dt)>=.075) list.splice(i,1);
+  }
+  if (!list.length) contacts.delete(car);
+}
+
+// Work per tonne controls condition. Keep the old 55% ceiling for a
+// square 20 m/s hit, with the first 2 m/s absorbed by the bumper.
+const loss = energy => clamp((energy-2)*.55/196,0,.55);
+export function crushImpact(car,hit,mass,work,x,z,nx,nz,side,width) {
+  const previous=hit.work;
+  if (work<=previous) return false;
+  hit.work=work;
+  const damage=loss(work/mass)-loss(previous/mass);
+  if (damage>0) car.damage=Math.min(1.2,(car.damage??0)+damage);
+  dentCar(car,x,car.y+.55,z,nx,nz,crushDepth(work,side),width,crushDepth(previous,side));
+  return !previous;
+}
+
+export function dentCar(car,wx,wy,wz,nx,nz,depth,width=0,previous=0) {
   const hulls=car.mesh?.userData?.hulls;
-  if (!hulls?.length || !(depth>.01)) return;
+  if (!hulls?.length || !(depth>.01) || depth<=previous) return;
   const c=Math.cos(car.heading),s=Math.sin(car.heading);
   const x=wx-car.x, z=wz-car.z;
   const lx=c*x-s*z, lz=s*x+c*z, ly=clamp(wy-car.y,.15,1.4);
@@ -55,7 +100,7 @@ export function dentCar(car,wx,wy,wz,nx,nz,depth,width=0) {
       const crush=(1-.74*cell)*(py<.18 ? .61 : 1);
       const ox=pos.getX(i)-px, oz=pos.getZ(i)-pz;
       const room=Math.max(0,max*crush-Math.hypot(ox,oz));
-      const k=Math.min(room,depth*envelope*crush);
+      const k=Math.min(room,(depth-previous)*envelope*crush);
       if (!k) continue;
       const ridge=Math.sin(9*along+1.9*across+2*py);
       const fold=clamp((py-.48)*1.3,-.24,.5)*(.66+.56*ridge);
@@ -73,27 +118,29 @@ export function dentCar(car,wx,wy,wz,nx,nz,depth,width=0) {
   }
   if (!car.wheels?.length || !car.mesh.userData.lod) return;
   const sag=car.crush ??= {toe:[0,0,0,0],bent:[0,0,0,0],mounts:car.wheels.map(w=>[w.position.x,w.position.z]),power:0};
-  if (lz<-car.len*.32) sag.power=clamp(sag.power+Math.max(0,depth-.22)*.86,0,.78);
+  if (lz<-car.len*.32) sag.power=clamp(sag.power+Math.max(0,depth-Math.max(previous,.22))*.86,0,.78);
   for (let i=0;i<Math.min(4,car.wheels.length);i++) {
     const [x0,z0]=sag.mounts[i], sign=(i&1)?1:-1;
     const dist=Math.hypot(Math.max(0,Math.abs((x0-lx)*v-(z0-lz)*u)-width),(x0-lx)*u+(z0-lz)*v);
     const load=depth*falloff(dist/(1.28+depth));
     if (load>.042) {
       const w=car.wheels[i];
-      sag.bent[i]=clamp(sag.bent[i]+load*.68,0,.32);
+      const prior=previous*falloff(dist/(1.28+previous));
+      sag.bent[i]=clamp(sag.bent[i]+(load-(prior>.042 ? prior : 0))*.68,0,.32);
       sag.toe[i]=sign*sag.bent[i]*.54;
       w.position.x=x0-sign*sag.bent[i]*.29;
       w.position.z=z0-Math.sign(z0)*sag.bent[i]*.78;
       w.rotation.z=sign*sag.bent[i]*.58;
-      if (load>.265) damageCar({object:car,part:'tyre',index:i});
+      if (load>.265) breakCarPart({object:car,part:'tyre',index:i});
     }
     const lampZ=(i<2?-1:1)*car.len*.5;
     if (depth>.195 && Math.abs(lampZ-lz)<.76 && Math.abs(lx-x0)<width+.68)
-      damageCar({object:car,part:'lamp',index:i});
+      breakCarPart({object:car,part:'lamp',index:i});
   }
   const b=sag.bent;
   car._crushR=(b[0]+b[2]-b[1]-b[3])*.105;
-  if (depth>(side ? .22 : .48)) crackPane(car,side,lx,lz);
+  const threshold=side ? .22 : .48;
+  if (depth>threshold && previous<=threshold) crackPane(car,side,lx,lz);
 }
 
 // Find a hit on the actual glass surface nearest the buckled pillar.
@@ -119,10 +166,11 @@ function crackPane(car,side,x,z) {
         localHit:{p:[px,py,pz],n:[normal.getX(j),normal.getY(j),normal.getZ(j)]}};
     }
   }
-  if (hit && best<4 && (car.panes?.[hit.pane.key]?.hits.length??0)<(face==='front'?2:3)) damageCar(hit);
+  if (hit && best<4 && (car.panes?.[hit.pane.key]?.hits.length??0)<(face==='front'?2:3)) breakCarPart(hit);
 }
 
 export function straightenFrame(car) {
+  contacts.delete(car);
   const frame=car.crush;
   if (frame) for (const [i,[x,z]] of frame.mounts.entries()) {
     const w=car.wheels[i];

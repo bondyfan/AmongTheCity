@@ -20,6 +20,7 @@ export function storeLighting(site,height,exposure) {
     shopExposure:exposure,shopPower:{value:1}
   };
   const arches=site.chain.id==='mcdonalds';
+  if(arches) uniforms.restaurantGlassHeight=site.glassTop-ground;
   const vehicles=site.chain.kind==='showroom';
   if(vehicles)uniforms.dealerCars={value:Array.from({length:5},()=>new T.Vector4(10000,10000,0,1))};
 

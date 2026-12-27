@@ -1,5 +1,7 @@
 // Detached dogs pursue only the author of the blow. Their owner can have
 // lost the walking schedule or left in an ambulance before the next tick.
+import { followFence } from './dog-fence.js';
+import { gaitStep } from './dog-gait.js';
 import { makeDog, rnd } from './dogwalk.js';
 import { DOG_BREEDS, DOG_TINTS } from './pedprops.js';
 import { yardDepth, yardClear, yardStep } from './dog-yard-path.js';
@@ -34,22 +36,24 @@ export function collapse(d, sound) {
 
 export function stepSignals(d, dt) {
   if (d.dead) d.fall = Math.min(1,d.fall + dt/.41);
-  d.bark = Math.max(0,d.bark - dt*4.4);
+  d.bark = Math.max(0,d.bark - dt*3.35);
   d.bite = Math.max(0,d.bite - dt*4.8);
 }
 
 function face(d, dx, dz, dt) {
   if (Math.abs(dx)+Math.abs(dz) < .001) return;
   const angle = Math.atan2(-dx,-dz) - d.h;
-  d.h += Math.atan2(Math.sin(angle),Math.cos(angle)) * Math.min(1,dt*13);
+  const limit=dt*(6.9-.41*Math.min(6,d.v));
+  const delta=Math.atan2(Math.sin(angle),Math.cos(angle))*Math.min(1,dt*(d.follow?.active ? 17 : 10));
+  d.h += Math.max(-limit,Math.min(limit,delta));
 }
 
 function stride(d, dt, travel) {
-  const speed = travel / (dt || 1);
-  d.phase = (d.phase + travel*6.6/(d.breed.size*(.6+.4*d.breed.leg)) / Math.max(1,speed*.39)) % (2*Math.PI);
-  d.reach += (Math.min(.86,speed*.47)-d.reach) * Math.min(1,dt*13);
+  gaitStep(d,dt,travel);
   d.sit *= Math.max(0,1-dt*7);
-  d.wag += (.09-d.wag) * Math.min(1,dt*8);
+  const alert=d.inside || d.follow?.active || d.incident;
+  const wag=alert ? .24 : d.head<-.4 ? .35 : .16;
+  d.wag += (wag-d.wag) * Math.min(1,dt*6);
 }
 
 // A sweep with overlapping paw-sized probes. City.collide includes live
@@ -85,13 +89,27 @@ function trot(d, dt, dx, dz, speed, stop, env) {
   face(d,dx,dz,dt);
   if (d.yard && length) {
     const facing=(-Math.sin(d.h)*dx-Math.cos(d.h)*dz)/length;
-    speed*=Math.max(0,facing);
+    speed*=Math.max(0,facing)**2;
+    speed=Math.min(speed,Math.sqrt(21*Math.max(0,length-stop)));
   }
   d.v = Math.min(d.v + dt*13,speed);
   const step = Math.min(Math.max(0,length-stop),d.v*dt);
   if (!step) return 0;
-  const x = d.x+dx*step/length, z = d.z+dz*step/length;
-  if (d.yard && !yardClear(d,x,z)) { d.v = 0; return 0; }
+  let x = d.x+dx*step/length, z = d.z+dz*step/length;
+  // Carve the turn on the approach. A rapidly passing runner can move
+  // the intercept across our path faster than the shoulders can rotate.
+  if (d.follow?.active && !d.nav.route.length) {
+    const diff=Math.atan2(-dx,-dz)-d.h;
+    const h=d.h+Math.max(-.21,Math.min(.21,Math.atan2(Math.sin(diff),Math.cos(diff))));
+    x=d.x-Math.sin(h)*step;
+    z=d.z-Math.cos(h)*step;
+  }
+  if (d.yard) {
+    const n=Math.ceil(step/.1);
+    for (let i=1;i<=n;i++) {
+      if (!yardClear(d,d.x+(x-d.x)*i/n,d.z+(z-d.z)*i/n)) { d.v=0; return 0; }
+    }
+  }
   if (!clear(d,x,z,env)) {
     // Learn only live obstructions. Marking the space beyond a known
     // corner can accidentally close the passage we are rounding it for.
@@ -261,7 +279,8 @@ function guard(d,dt,now,env,walker) {
   const epsilon=1e-6, inside=depth>epsilon;
   // Hysteresis applies only to the greeting, never to permission to bite.
   const close=depth>=-(d.atFence ? 2.55 : 2)-epsilon;
-  if (close && !d.atFence) {
+  const arrived=close && !d.atFence;
+  if (arrived) {
     d.barksLeft=0;
     d.warningsLeft=2;
     d.pause=now+1.65;
@@ -272,7 +291,7 @@ function guard(d,dt,now,env,walker) {
     d.inside=inside;
     d.nav=d.turn=null;
     d.warningsLeft=d.pause=d.windup=d.bite=d.v=0;
-    d.watchX=null;
+    d.watchX=d.follow=null;
     if (inside) {
       d.home ??= {x:d.x,z:d.z};
       d.nextBite=Math.max(d.nextBite,now+.48);
@@ -291,6 +310,7 @@ function guard(d,dt,now,env,walker) {
     }
   }
   if (inside) {
+    d.watchX=walker.x; d.watchZ=walker.z;
     const gap=distance(d,walker);
     const lunging=d.aggressive && now>=d.nextBite-.49;
     const turn=!lunging && gap<4.2 && circle(d,walker,now);
@@ -302,17 +322,34 @@ function guard(d,dt,now,env,walker) {
     stride(d,dt,travel);
     return true;
   }
+  const f=d.mode!=='return' && followFence(d,walker,depth,dt,now,arrived);
+  if (f) {
+    d.watchX=walker.x; d.watchZ=walker.z;
+    d.head+=(.16-d.head)*(1-Math.exp(-dt*12));
+    let travel=0;
+    if (now<f.launch || distance(d,f)<.14) {
+      face(d,walker.x-d.x,walker.z-d.z,dt);
+      d.v=0;
+    } else {
+      const speed=4.2+2.45*d.breed.size;
+      travel=yardStep(d,f,.09,speed,dt,now,env,trot);
+    }
+    stride(d,dt,travel);
+    return true;
+  }
   if (d.home) {
+    d.watchX=null;
+    d.head*=Math.max(0,1-dt*6);
     const travel=yardStep(d,d.home,0,3.8,dt,now,env,trot);
     stride(d,dt,travel);
     if (distance(d,d.home)<.001) {
+      d.x=d.home.x; d.z=d.home.z;
       d.nav=d.home=null;
       d.mode='patrol';
       d.v=0;
     }
     return true;
   }
-  if (close && now<d.pause) { d.watchX=walker.x; d.watchZ=walker.z; }
   return false;
 }
 
@@ -329,18 +366,23 @@ export function patrol(d,dt,now,env,peds,walker) {
   }
   if (now<d.pause) {
     if (d.watchX != null) face(d,d.watchX-d.x,d.watchZ-d.z,dt);
-    d.head += ((d.watchX == null ? -.75 : .19)-d.head)*Math.min(1,6*dt);
+    d.v=0;
+    d.head += ((d.watchX == null ? -.94 : .19)-d.head)*Math.min(1,6*dt);
     stride(d,dt,0);
     return;
   }
   d.watchX = null;
   d.head *= Math.max(0,1-dt*6);
   const point = d.route[d.index], dx = point.x-d.x, dz = point.z-d.z;
-  const length = Math.hypot(dx,dz), step = Math.min(d.rate*dt,length);
+  const length = Math.hypot(dx,dz);
   face(d,dx,dz,dt);
+  const facing=length ? (-Math.sin(d.h)*dx-Math.cos(d.h)*dz)/length : 0;
+  d.v=Math.min(d.v+dt*4,d.rate*Math.max(0,facing)**2,Math.sqrt(8*length));
+  const step=Math.min(d.v*dt,length);
   if (length <= step) {
     d.x = point.x; d.z = point.z;
     if (d.index===0 || d.index===d.route.length-1) {
+      d.v=0;
       d.dir *= -1;
       d.pause = now+1.2+rnd(d)*4;
     }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { interiorFinish } from './interior-finishes.js';
+import { officeSurface } from './room-detail/office/surfaces.js';
 
 // Shared unit meshes. Round only soft edges and keep their original bounds.
 function cushion() {
@@ -31,8 +32,8 @@ const surfaces = {};
 export function surface(key) {
   if (surfaces[key]) return surfaces[key];
   if (typeof document === 'undefined') return;
-  const finish = interiorFinish(key);
-  if (finish) return finish;
+  const finish = interiorFinish(key) ?? officeSurface(key);
+  if (finish) return surfaces[key]=finish;
   if (key === 'bar' || key === 'spindle' || key === 'plastic') {
     const soft = key === 'plastic';
     return surfaces[key] = new THREE.MeshPhongMaterial({
@@ -49,7 +50,18 @@ export function surface(key) {
     g.fillStyle = colour;
     g.fillRect(x, y, w, h);
   };
-  if (key === 'bounce') {
+  if (key === 'roller') {
+    const grad=g.createLinearGradient(0,0,0,256);
+    for (const [t,col] of [[0,'#aba8a1'],[.11,'#e5e3de'],[.5,'#fffcf6'],[.95,'#f5f4ed'],[1,'#c6c3b9']])
+      grad.addColorStop(t,col);
+    fill(grad);
+    for (let i=0;i<256;i+=3) {
+      fill('#6d675418',0,i,256,1);
+      fill('#fffdf232',i,0,1,256);
+    }
+    for (const x of [3,252]) fill('#72685857',x,0,1,256);
+    fill('#6e64474a',0,247,256,1);
+  } else if (key === 'bounce') {
     const glow = g.createRadialGradient(128, 128, 0, 128, 128, 128);
     glow.addColorStop(0, '#ffffff28');
     glow.addColorStop(.52, '#ffffff12');

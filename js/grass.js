@@ -189,7 +189,7 @@ export class Grass {
     if (scene.userData) scene.userData.grass = this.status;
     this._vergeSampleAt = null;
     this._at = null;                // where the ring on screen was built
-    this._edge = { distance: Infinity, nx: 0, nz: 0, dynamic: false, floor: NaN, detail:false };
+    this._edge = { distance: Infinity, second: Infinity, nx: 0, nz: 0, dynamic: false, floor: NaN, detail:false };
     this._epoch = 0;
     this._needRefill = false;       // a fill hit ground the mask did not have yet
     // one material per layer: they fade over different distances, and the
@@ -355,6 +355,11 @@ export class Grass {
     this._px = x; this._pz = z;
 
     if (this.access?.update(this.world,x,z) || this.mask.yards?.changed()) this._needRefill = true;
+    const wet = this.world?.mappedWetlands?.revision;
+    if (wet !== this._marshRevision) {
+      this._marshRevision = wet;
+      this._needRefill = true;
+    }
     const revision = this.world?.gardens?.revision;
     if (revision !== this._gardenRevision) {
       this._gardenRevision = revision;
@@ -520,6 +525,7 @@ export class Grass {
       if (P.sampled && L.paving[cell]) continue;
       const verge = P.sampled ? L.verge[cell] : NaN;
       const raised = Number.isFinite(verge);
+      if (!raised && this.world?.mappedWetlands?.bare(x,z)) continue;
       // Movement usually leaves most of the same world cells on screen.
       // Copy their transforms directly from the published buffers. Never
       // cache a raised verge, which can change as a road finishes streaming.
@@ -610,8 +616,10 @@ export class Grass {
       // Tufts between ruts have to fit in the unrolled centre strip, even
       // in the coarse ring where ordinary meadow cards are nearly 1 m wide.
       const w = (edge.track ? .15 + h*.36 : Math.min(.97, width + h * .44)) * (.88 + .24 * rnd(i, j, 6));
-      const clearance=this.ultra ? edge.distance*(L.name==='turf' ? 1.04 : .55) : .09+edge.distance*1.38;
-      this._s.set(w, h, fringe ? Math.min(w,Math.max(.003,clearance)) : w);
+      const fit=L.name==='turf' ? 1.04 : .55;
+      const clearance=this.ultra ? edge.distance*fit : .09+edge.distance*1.38;
+      const span=fringe ? Math.min(w,Math.max(.003,edge.second*fit)) : w;
+      this._s.set(span, h, fringe ? Math.min(w,Math.max(.003,clearance)) : w);
       this._m.compose(this._p, this._q, this._s);
       if (sward && !fringe) {
         this._m.elements[4]=plant.lean;

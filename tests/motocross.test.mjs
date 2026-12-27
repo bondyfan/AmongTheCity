@@ -212,6 +212,40 @@ const { makeCitizen } = await import('../js/citizen.js');
 const { PlayerBikes } = await import('../js/playerbike.js');
 const { BikeRoom } = await import('../js/bikeroom.js');
 const { Travel } = await import('../js/first-person/travel.js');
+const { MotoFleet } = await import('../js/motocross/model.js');
+
+test('the drawn front and rear tread cut into powder under power and on overrun', t => {
+  const old = climate.snow;
+  t.after(() => { climate.snow = old; });
+  climate.snow = 1;
+  const slope = .05, height = (x,z) => -slope*z;
+  const { b, step } = rig(false,height);
+  const fleet = new MotoFleet(new THREE.Scene()), v = new THREE.Vector3();
+  b.v = 8;
+  step(.5);
+  for (const throttle of [-1,0,-1]) {
+    step(.25,throttle);
+    fleet.begin();
+    fleet.put(b);
+    const {front,rear,body,shade} = fleet.slots[0];
+    body.updateMatrixWorld(true);
+    assert.ok(!b.air && !b.lift && b.snow > .85);
+    assert.ok(shade.visible && shade.material.isMeshBasicMaterial);
+    for (const mesh of [front,rear]) {
+      const positions = mesh.geometry.attributes.position;
+      let cut = -Infinity;
+      for (let i=0; i<positions.count; i++) {
+        v.fromBufferAttribute(positions,i).applyMatrix4(mesh.matrixWorld);
+        cut = Math.max(cut,height(v.x,v.z)-v.y);
+      }
+      assert.ok(cut > .025 && cut < .13,'powder penetration '+cut);
+    }
+  }
+  climate.snow = 0;
+  step(.9,0);
+  assert.equal(b.front.rut,0);
+  assert.equal(b.rear.rut,0);
+});
 
 function snowRide(t) {
   const { b, world } = rig();
@@ -234,6 +268,34 @@ function snowRide(t) {
   }
   return { b, world, marks, segments, ruts, move };
 }
+
+test('only the loaded front tyre parts deep powder in front of a bare rear tyre', async t => {
+  const { Roost } = await import('../js/motocross/roost.js');
+  const { publishWheels } = await import('../js/offroad-contact.js');
+  const { b } = rig();
+  const spray = new Roost(new THREE.Scene());
+  t.after(() => spray.snow?.dispose());
+  b.v = 8;
+  for (const p of [b.front,b.rear]) Object.assign(p,{x:0,y:0,sx:0,sz:0,grounded:true,depth:0});
+  Object.assign(b.front,{depth:1,rut:.08});
+  function advance() {
+    b.z -= .2;
+    b.front.z = b.z-.7;
+    b.rear.z = b.z+.65;
+    publishWheels(b,b.terrain);
+    spray.step(.025,b);
+  }
+  advance();
+  advance();
+  assert.ok(spray.snow.n>0);
+  for (const particle of spray.snow.particles.slice(0,spray.snow.n)) {
+    assert.ok(particle.z < b.z && particle.y < .1);
+  }
+  spray.snow.clear();
+  b.front.grounded = false;
+  advance();
+  assert.equal(spray.snow.n,0);
+});
 
 test('one narrow line on a straight, two motorcycle contacts in a slide and no duplicate spray', t => {
   const { b, marks, segments, move, ruts } = snowRide(t);

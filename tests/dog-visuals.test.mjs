@@ -44,22 +44,28 @@ test('a terrier plants its paws at different heights on the sloping footway edge
   near(pose[13],0);
 });
 
-test('one frame, independent WebGPU poses, a shared pit bull mesh and an empty next frame',()=>{
-  const scene = new T.Scene(), visuals = createDogVisuals(scene,4);
+test('one frame, independent WebGPU poses, a separate shepherd and a shared pit bull mesh and an empty next frame',()=>{
+  const scene = new T.Scene(), visuals = createDogVisuals(scene,5);
   const [small,low,medium,large] = DOG_BREEDS;
   assert.deepEqual(DOG_BREEDS.map(b=>b.key),['small','low','medium','large']);
   visuals.begin(.016);
-  const clip = visuals.draw(dog(large),4,0x71431a);
+  const clip = visuals.draw(dog(medium),4,0x71431a);
   visuals.draw({...dog(medium,3),phase:Math.PI,bark:1},4,0x919ca5);
+  visuals.draw(dog(large,9),4,0x71431a);
   visuals.draw(dog(small,5),4,0x71431a);
   visuals.draw(dog(low,7),4,0x342c28);
   visuals.end();
   scene.updateMatrixWorld();
-  const group = scene.children[0], batch = group.children.find(o=>o.userData.dogPoses && o.count===2);
-  assert.equal(group.count,4);
-  assert.equal(group.children.filter(o=>o.userData.dogPoses).length,3);
+  const group = scene.children[0], batch = group.getObjectByName('dog-medium-near');
+  const shepherd = group.getObjectByName('dog-large-near');
+  assert.equal(batch.count,2);
+  assert.equal(shepherd.count,1);
+  assert.notEqual(shepherd.geometry,batch.geometry);
+  assert.ok(shepherd.castShadow && shepherd.receiveShadow);
+  assert.equal(group.count,5);
+  assert.equal(group.children.filter(o=>o.userData.dogPoses).length,4);
   const contacts = group.getObjectByName('dog-paw-contacts');
-  assert.ok(contacts.count>=8 && contacts.count<16);
+  assert.ok(contacts.count>=10 && contacts.count<20);
   assert.ok(batch.castShadow && batch.receiveShadow);
   const draws = new SceneDraws(), eye = new T.Vector3();
   draws.count = draws.boneCount = 0;
@@ -68,17 +74,17 @@ test('one frame, independent WebGPU poses, a shared pit bull mesh and an empty n
   assert.equal(draws.instances[27],DOG);
   assert.equal(draws.instances[33],1);
   assert.equal(draws.instances[40+33],1+POSE_SIZE/16);
-  near(draws.instances[0],large.size*PLAYER_SCALE);
+  near(draws.instances[0],medium.size*PLAYER_SCALE);
   near(draws.instances[40],medium.size*PLAYER_SCALE);
   assert.notEqual(draws.instances[16],draws.instances[40+16]);
   const {rig,dogPoses} = batch.userData;
   const pt = new T.Vector3(0,rig.collarY+rig.neck*.75,rig.collarZ+rig.neck*.78)
-    .applyMatrix4(joint(dogPoses[0],JOINT.neck)).multiplyScalar(large.size*PLAYER_SCALE);
+    .applyMatrix4(joint(dogPoses[0],JOINT.neck)).multiplyScalar(medium.size*PLAYER_SCALE);
   near(clip.x,pt.x); near(clip.y,pt.y+4); near(clip.z,pt.z);
   assert.notDeepEqual(joint(dogPoses[0],JOINT.jaw),joint(dogPoses[1],JOINT.jaw));
   batch.onBeforeRender(null,scene,{position:new T.Vector3(0,4,50)});
   visuals.begin(.1);
-  visuals.draw(dog(large),4,0x71431a);
+  visuals.draw(dog(medium),4,0x71431a);
   visuals.end();
   assert.equal(batch.count,0);
   assert.equal(group.children.filter(o=>o.visible).length,1);

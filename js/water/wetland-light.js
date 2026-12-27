@@ -38,7 +38,7 @@ export class WetlandLight {
     let count=0;
     for (const [kind,list] of lists) for (const a of list) {
       if (++count%12===0) yield;
-      const floating=kind==='duckweed',tall=kind==='cattail'||kind==='reed';
+      const floating=kind==='duckweed'||kind==='pad',tall=kind==='cattail'||kind==='reed';
       deposit(this.next,a.x,a.z,floating?8.6:tall?7.4:4.8,floating?40:tall?18:11);
       if (floating) continue;
       const h=a.h*growth*(tall?1.88:kind==='sedge'?.67:.48);

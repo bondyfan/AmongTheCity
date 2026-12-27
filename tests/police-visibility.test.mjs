@@ -6,6 +6,8 @@ import { RoadLaw, policeNear, nearestLane } from '../js/roadlaw.js';
 import * as W from '../js/wanted.js';
 import { drawPolice } from '../js/minimap-police.js';
 import { drawCars } from '../js/minimapchrome.js';
+import { RoomChanges } from '../js/room-changes.js';
+import { sharePeople } from '../js/room-people.js';
 
 register(new URL('./three-alias.mjs',import.meta.url));
 const { Group } = await import('three');
@@ -24,7 +26,7 @@ function incident(police=false) {
   const sys = Object.assign(Object.create(Pedestrians.prototype),{
     playerCar:me,peds:[],cars:[],panic(){},_spawnBlood(){},
     onPedHit(p){ law.vehicleHit(p,me); },
-    onPedKilled(p){ if(p.by===me) law.report('zabiti',p.x,p.z,p); },
+    onPedKilled(p){ if(p.by===me) law.vehicleCasualty(p,true,me); },
   });
   function pass(speed,x=0,other=false,dead=false) {
     const mesh=new Group();
@@ -39,7 +41,7 @@ function incident(police=false) {
   function wait(seconds) {
     for(let i=0;i<seconds*20;i++) { law.update(.05); W.update(.05); }
   }
-  return {law,pass,wait,messages,me};
+  return {law,pass,wait,messages,me,sys};
 }
 
 test('clear and near misses, avoidance, other drivers and corpses are never charged',()=>{
@@ -101,6 +103,54 @@ test('a fatal collision is reported once, with or without a patrol',()=>{
     wait(10);
     assert.deepEqual([W.stars(),W.heat(),W.victims()],[2,52,1]);
     assert.deepEqual(W.starEvents().map(e=>[e.from,e.to,e.reason]),[[0,2,'zabiti']]);
+  }
+});
+
+test('one pass through four people reaches two stars with a patrol or a delayed call',()=>{
+  for (const police of [true,false]) {
+    for (const [speed,totals,levels] of [[5,[34,42,50,58],[1,1,2,2]], [12,[52,60,68,76],[2,2,2,2]]]) {
+      const {pass,wait,law}=incident(police);
+      for (let i=0;i<4;i++) {
+        const p=pass(speed);
+        assert.equal(p.dead,speed===12);
+        if (police) assert.deepEqual([W.heat(),W.stars(),W.victims()],[totals[i],levels[i],i+1]);
+        wait(.75);
+      }
+      if (!police) {
+        assert.deepEqual([W.heat(),law.calls.length],[0,4]);
+        wait(CALL_T-3+.1);
+        for (let i=0;i<4;i++) {
+          assert.deepEqual([W.heat(),W.stars(),W.victims()],[totals[i],levels[i],i+1]);
+          wait(.75);
+        }
+      }
+      wait(63);
+      assert.deepEqual([W.heat(),W.stars(),W.victims()],[0,0,0]);
+    }
+  }
+});
+
+test('a remote collision cannot charge the local driver or double a simultaneous local impact',()=>{
+  for (const localFirst of [true,false]) {
+    const {pass,me,sys,wait,law}=incident(true);
+    const p=pass(0);
+    const slot={key:'1,4/8',gen:5,body:p,span:20};
+    Object.assign(p,{pose:0,sch:slot,free:0,rush:0});
+    Object.assign(sys,{_pool:new Map([[slot.key,slot]]),now:()=>1,_arcAt:()=>({arc:1,sign:1})});
+    const sent=[];
+    const changes=new RoomChanges({uid:'a',net:{sendEvent:e=>sent.push(e)}});
+    sharePeople(changes,sys);
+    const packet={type:'change',from:'b',row:['walker','1,4/8#5',1,'b',[0,0,1,-8,true]]};
+    me.speed=12;
+    if (localFirst) sys._hitPass(1/60);
+    changes.receive(packet);
+    changes.receive(packet);
+    sys._hitPass(1/60);
+    wait(CALL_T+1);
+    assert.ok(p.dead);
+    assert.equal(sent.length,Number(localFirst));
+    assert.equal(law.calls.length,0);
+    assert.deepEqual([W.heat(),W.stars(),W.victims()],localFirst?[52,2,1]:[0,0,0]);
   }
 });
 

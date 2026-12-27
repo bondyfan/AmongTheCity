@@ -33,6 +33,8 @@ export const PANELS = {
   glass: [608, 272, 48, 48],
   // a blank plate colour, for the edge of a panel
   frame: [680, 280, 16, 16],
+  lockerScreen: [16, 788, 140, 108],
+  lockerLabel: [180, 788, 312, 50],
 };
 /** How many posters there are (a shelter picks one by hash). */
 export const AD_COUNT = 4;

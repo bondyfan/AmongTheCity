@@ -1,4 +1,3 @@
-import { woodlandUniforms } from '../forest-litter.js';
 import { drawAirfield } from './airfield.js';
 import { drawClouds } from './cloud-volumes.js';
 import { flightPipeline } from './flight-surfaces.js';
@@ -24,6 +23,7 @@ import { LampGrid } from './lamp-grid.js';
 import { drawPanorama } from './panorama.js';
 import { CropAtlas } from './crops/atlas.js';
 import { Stands } from './crops/stands.js';
+import { RAIN_POOL } from './wet-road.js';
 
 export async function openRenderer(fail, surface) {
   const adapter = await navigator.gpu?.requestAdapter({ powerPreference:'high-performance' });
@@ -66,6 +66,9 @@ const alpha = {srcFactor:'one',dstFactor:'one-minus-src-alpha'};
 const blend = { color:{srcFactor:'src-alpha',dstFactor:'one-minus-src-alpha'},alpha };
 const add = { color:{srcFactor:'src-alpha',dstFactor:'one'},alpha };
 const imprint = { color:{srcFactor:'dst',dstFactor:'one-minus-src-alpha'},alpha };
+// In HDR a wet surface stores negative reflectivity in alpha. A shallow
+// pool transmits the road colour and its existing reflection in tandem.
+const shore = {color:blend.color,alpha:{...alpha,operation:'reverse-subtract'}};
 const binding = (binding,buffer,visibility=GPUShaderStage.VERTEX) => ({binding,visibility,buffer:{type:buffer}});
 const fragment = (binding,desc) => ({binding,visibility:GPUShaderStage.FRAGMENT,...desc});
 const depthAttachment = (tex,depthClearValue=1) => ({view:tex.createView(), depthClearValue,depthLoadOp:'clear',depthStoreOp:'store'});
@@ -102,7 +105,8 @@ export class WorldRenderer {
       fragment(2,{texture:{viewDimension:'2d-array'}}),fragment(3,{sampler:{}}),
       fragment(4,{texture:{viewDimension:'2d-array'}}),
       ...[5,6,7,8].map(i=>fragment(i,{texture:{}})),fragment(9,{sampler:{}}),
-      ...[10,11,12,13,16].map(i=>fragment(i,{texture:{}})),
+      ...[10,11,12,13].map(i=>fragment(i,{texture:{}})),
+      fragment(16,{texture:{viewDimension:'2d-array'}}),
       binding(21,'uniform',GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT),
       binding(22,'read-only-storage',GPUShaderStage.FRAGMENT),
       fragment(14,{texture:{viewDimension:'2d-array'}}),fragment(15,{texture:{viewDimension:'3d'}}),
@@ -181,7 +185,7 @@ export class WorldRenderer {
       layout:this.layout, vertex:{module:this.module,entryPoint:'vertex',buffers:[vertexLayout]},
       fragment:{module:this.module,entryPoint:tree?'treeFragment':venue?'venueFragment':'fragment',
         constants:venue?{}:{alphaTest,blended:blendMode!==0,surfaceKind},targets:[{
-        format:HDR,blend:blendMode === 1 ? blend : blendMode === 2 ? add : blendMode === 3 ? imprint : undefined,
+        format:HDR,blend:blendMode === 1 ? blend : blendMode === 2 ? add : blendMode === 3 ? imprint : blendMode === 4 ? shore : undefined,
       }]},
       primitive:{cullMode},multisample:{count:4,alphaToCoverageEnabled:coverage},
       depthStencil:{format:cameraDepth,depthWriteEnabled:write,depthCompare:test?'greater-equal':'always'},
@@ -282,14 +286,12 @@ export class WorldRenderer {
         const cull = boughs || cabin || m.side === DoubleSide ? 'none' : m.side === BackSide ? 'front' : 'back';
         const flight=m.userData.flightSurface;
         const pipeline = flight ? flightPipeline(this,flight,HDR) : m.userData.grassFade ? this.grass : this.pipeline(cull,m.depthWrite,m.depthTest,
-          draw.kind === 24 ? 3 : m.blending === AdditiveBlending ? 2 : m.transparent ? 1 : 0,
+          draw.kind === RAIN_POOL ? 4 : draw.kind === 24 ? 3 : m.blending === AdditiveBlending ? 2 : m.transparent ? 1 : 0,
           m.alphaTest > 0 || leaves != null || m.userData.glassU?.uDoorC?.value.z > .5,
           !!(m.alphaToCoverage && m.emissiveMap),draw.kind,leaves!=null);
         if (pipeline !== prev) pass.setPipeline(prev = pipeline);
         const map=draw.poster ?? m.map ?? m.uniforms?.map?.value ?? m.uniforms?.uWaves?.value ?? carBodyData.get(m)?.decal;
-        // Ground and facade have no emissive atlas. Reuse the binding.
-        const layer = facade ? this.roofs : (m.userData.streetSurface || m.userData.orthoDetail || m.userData.avenueGround)
-          ? woodlandUniforms.uLitter.value : m.userData.linden ? m.normalMap :
+        const layer = facade ? this.roofs : m.userData.linden ? m.normalMap :
             draw.layer ?? m.userData.wetlandMap ?? wakeMap(m) ?? m.emissiveMap;
         const atlas=m.userData.glassU && this.draws.seats.texture;
         const road = m.userData.roadMaps;

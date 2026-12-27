@@ -8,6 +8,7 @@ const {loadCity}=await import('../js/geo.js');
 const {Terrain}=await import('../js/terrain.js');
 const {fetchGrid}=await import('../js/mapgrid.js');
 const {GardenStream}=await import('../js/garden-stream.js');
+const {updateGates}=await import('../js/garden-access.js');
 const {gardenHouse}=await import('../js/garden-plan.js');
 const {vicinity,alongRoad,near}=await import('../js/plot-site.js');
 const {distance,mix}=await import('../js/garden-parcel.js');
@@ -29,7 +30,7 @@ test('Staré Hradiště, back-row access, a three-lot junction and the rural roa
   const gardens=world.gardens=new GardenStream(world,'cz');
   t.after(()=>gardens.dispose());
   const seen=new Set(),routes=new Map();
-  for (const [x,z] of [[1210,-3650],[1360,-3675],[1990,-4496],[2078,-5595],[1990,-4496]]) {
+  for (const [x,z] of [[904,-3898],[1210,-3650],[1360,-3675],[1990,-4496],[2078,-5595],[1990,-4496]]) {
     const focus={x,z}, candidates=city.buildings
       .map(f=>[Math.hypot(f.o[0][0]-x,f.o[0][1]-z),f])
       .filter(([d,f])=>d<96 && gardenHouse(f))
@@ -44,6 +45,32 @@ test('Staré Hradiště, back-row access, a three-lot junction and the rural roa
       if (routes.has(yard.id)) assert.deepEqual(yard,routes.get(yard.id));
       routes.set(yard.id,yard);
     });
+    if (x===904) {
+      const {plan,gates}=gardens.live.get(141563914);
+      assert.equal(plan.yard.id,'cz/garden/141563914');
+      assert.deepEqual(gates.map(g=>g.kind),['drive','wicket']);
+      assert.ok(gates[0].span>3.8 && gates[1].span>2.6);
+      for (const [i,b] of plan.poly.entries()) {
+        const a=plan.poly.at(i-1),n=Math.ceil(distance(a,b)/.08);
+        for (let k=0;k<=n;k++)
+          assert.ok(gardens.contacts.collide(mix(a,b,k/n),.13),'continuous solid ring at '+i+'/'+k);
+      }
+      assert.equal(gardens.parkingTest()(896,-3896,Math.PI/2),false,'loan car across two panels');
+    }
+    const peds=[];
+    gardens.access={player:focus,peds:{peds}};
+    for (const {gates} of gardens.gated) for (const gate of gates) {
+      const {x,z,y}=gate;
+      assert.equal(gate.travel,0);
+      assert.ok(gardens.contacts.collide({x,z},.05),'closed gate');
+      peds.push({x,z,y});
+    }
+    // Let pedestrians request access at all thresholds, including the
+    // neighbourhood outside the current player's interaction radius.
+    for (const player of peds) {
+      gardens.access.player=player;
+      for (let k=0;k<12;k++) updateGates(gardens,.1);
+    }
     const panels=[];
     for (const [id,{plan:p,parts}] of gardens.live) {
       if (!p.closed) continue;
@@ -75,6 +102,10 @@ test('Staré Hradiště, back-row access, a three-lot junction and the rural roa
         panels.push({id,a,b});
       }
     }
+    peds.length=0;
+    gardens.access.player={x:0,z:0};
+    for (let k=0;k<24;k++) updateGates(gardens,.1);
+    gardens.access=null;
   }
   assert.ok(seen.size>25 && routes.size>=3);
   for (const id of [141558827,141563395,141563400,141563598,112198013,112198014,112198015,112198016])

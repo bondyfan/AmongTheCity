@@ -33,7 +33,12 @@ import { mapResource } from './mapcodec.js';
 // inside a `.panel`, so panning and zooming the map never also spins the game
 // camera underneath.
 
-import { COLORS, CHUNK } from './config.js';
+import { CHUNK } from './config.js';
+import { MAP, greenFill, roadStyle, AERO_CLASS } from './mapstyle.js';
+import { MapAtlas } from './worldmap/atlas.js';
+import { LandPaint } from './worldmap/land.js';
+import { toolbar, styles, mountControls, hallHit, reserveHall, drawHall } from './worldmap/controls.js';
+import { gestures } from './worldmap/gestures.js';
 import { HALL } from './anti-strike/hall-site.js';
 import { drawMark, MARK_COLOR } from './mapmarks.js';
 import { drawNavRoute } from './maproute.js';
@@ -100,7 +105,6 @@ const OFF_MARGIN = 300;      // m of blank kept past the region edge in the bitm
 const RENDER_MS = 150;       // debounce after the last pan/zoom before redrawing
 const TILE_MS = 1000;        // debounce for a burst of streamed tiles (contract)
 const MIN_SPAN = 3000;       // m — a world this small still gets a sane zoom-1
-const ASPECT_MIN = 0.5, ASPECT_MAX = 2.0; // the canvas never gets sillier than this
 const MAX_LABELS = 400;      // collision boxes kept per frame (preallocated)
 const FOOT_S = 0.22;         // px/m below which footpaths are noise, not map
 const POLY_S = 0.05;         // …and below which live green/paved are too (20 m/px)
@@ -110,6 +114,7 @@ const POLY_S = 0.05;         // …and below which live green/paved are too (20 
 // 2×, 3-4 from 4×, 5 from 8× — which is what keeps 212 villages from turning
 // the region overview into a wall of text.
 const RANK_ZOOM = [0, 0, 2, 4, 4, 8];
+const RANK_SCALE = [0, .003, .026, .035, .055, .1]; // CSS px/m on a country map
 const RANK_FONT = [16, 13.5, 12, 11, 11, 10];   // CSS px, scaled by DPR
 const RANK_DOT = [4.4, 3.4, 2.6, 2.2, 2.0, 1.7]; // CSS px radius, ditto
 const RANK_BOLD = [1, 1, 0, 0, 0, 0];
@@ -140,28 +145,23 @@ const ST_RANK_M = 0.18;    // score bonus per rank, as a FRACTION of the view
                            // width — one number that means the same thing at
                            // every zoom, unlike a fixed number of metres
 
-// Road classes: nominal width in metres (the data's own `w` varies per way and
-// is invisible at map scale, so one number per class lets every road of a class
-// share a single stroke), a floor in bitmap px so a motorway never vanishes,
-// and the minimap's brightness lift — dark asphalt on a dark map reads as
-// nothing, so drivable classes get pushed up the same way there. `foot: true`
-// means "only once we are zoomed in enough for pavements to mean something".
+// Keep nominal widths and scale thresholds here. Colours follow the HUD map.
 const ROAD_STYLE = {
-  motorway: { w: 22, min: 2.4, k: 1.55 }, trunk: { w: 18, min: 2.2, k: 1.55 },
-  primary: { w: 14, min: 2.0, k: 1.55 }, secondary: { w: 11, min: 1.7, k: 1.55 },
-  tertiary: { w: 9, min: 1.4, k: 1.55 }, unclassified: { w: 7, min: 1.1, k: 1.5 },
-  residential: { w: 7, min: 1.1, k: 1.5 }, living_street: { w: 6, min: 0.9, k: 1.4 },
-  service: { w: 4.5, min: 0.7, k: 1.3 },
-  pedestrian: { w: 4, min: 0.6, k: 1.0, foot: true },
-  track: { w: 3, min: 0.5, k: 0.95, foot: true },
-  cycleway: { w: 2.5, min: 0.5, k: 0.95, foot: true },
-  footway: { w: 2, min: 0.45, k: 0.95, foot: true },
-  path: { w: 2, min: 0.45, k: 0.95, foot: true },
-  steps: { w: 2, min: 0.45, k: 0.95, foot: true },
+  motorway: { w: 22, min: 2.4 }, trunk: { w: 18, min: 2.2 },
+  primary: { w: 14, min: 2.0 }, secondary: { w: 11, min: 1.7 },
+  tertiary: { w: 9, min: 1.4 }, unclassified: { w: 7, min: 1.1 },
+  residential: { w: 7, min: 1.1 }, living_street: { w: 6, min: 0.9 },
+  service: { w: 4.5, min: 0.7 },
+  pedestrian: { w: 4, min: 0.6, foot: true },
+  track: { w: 3, min: 0.5, foot: true },
+  cycleway: { w: 2.5, min: 0.5, foot: true },
+  footway: { w: 2, min: 0.45, foot: true },
+  path: { w: 2, min: 0.45, foot: true },
+  steps: { w: 2, min: 0.45, foot: true },
   // aeroways: real width, and bright — a 3 km runway is the single most
   // recognisable shape on a region map
-  runway: { w: 45, min: 2.6, k: 1.5 }, taxiway: { w: 23, min: 1.2, k: 1.35 },
-  taxilane: { w: 15, min: 0.9, k: 1.3 }, airstrip: { w: 20, min: 1.0, k: 1.2 },
+  runway: { w: 45, min: 2.6 }, taxiway: { w: 23, min: 1.2 },
+  taxilane: { w: 15, min: 0.9 }, airstrip: { w: 20, min: 1.0 },
 };
 // DRAW order — quiet ways first so a motorway always crosses on top, mirroring
 // the 3D layering. Anything the data throws at us that is not in this list is
@@ -234,10 +234,9 @@ function czPlayers(n) {
   return n === 1 ? '1 hráč' : n < 5 ? n + ' hráči' : n + ' hráčů';
 }
 
-const MAP_BG = css(COLORS.groundBase, 0.92);   // the minimap's own base colour
-const VOID_BG = css(COLORS.groundBase, 0.38);  // past the loaded region: dead ground
-const BLD_FILL = '#c6c2b8';                    // minimap's building grey
-const BLD_WASH = 'rgba(198,194,184,0.72)';     // …as a tint when a house is 1 px
+const MAP_BG = MAP.land, VOID_BG = MAP.void;
+const BLD_FILL = MAP.buildingEdge;
+const BLD_WASH = 'rgba(95,116,143,.32)';
 
 // data/overview.json is the whole world at map fidelity: motorway→secondary
 // roads, main railway lines, big water, big forests, and built-up area as runs
@@ -305,14 +304,7 @@ const CSS_TEXT = `
 }
 .atc-map-head h2 { margin: 0; font-size: 17px; letter-spacing: 2px; }
 .atc-map-stat { margin-left: auto; font-size: 13px; opacity: 0.72; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.atc-map-center, .atc-map-close {
-  width: 30px; height: 30px; border-radius: 8px; cursor: pointer; font-size: 15px;
-  background: none; border: 1px solid rgba(255,255,255,0.3); color: inherit;
-}
-.atc-map-center { width: auto; padding: 0 10px; white-space: nowrap; }
-.atc-map-center:hover, .atc-map-close:hover { background: rgba(255,255,255,0.1); }
-.atc-map-body { padding: 12px 12px 4px; display: flex; justify-content: center; }
-#atc-map canvas {
+#atc-map .atc-map-body canvas {
   display: block; border-radius: 10px; touch-action: none; cursor: grab;
   border: 1px solid rgba(255,255,255,0.15); background: ${VOID_BG};
 }
@@ -325,11 +317,7 @@ const CSS_TEXT = `
 .atc-map-sw { width: 15px; height: 9px; border-radius: 2px; border: 1px solid rgba(0,0,0,0.45); }
 .atc-map-hint { margin-left: auto; opacity: 0.62; }
 .atc-map-hint b { color: #cfe0ff; font-weight: bold; }
-@media (max-width: 720px) {
-  .atc-map-hint { margin-left: 0; }
-  .atc-map-head h2 { display: none; }
-  .atc-map-stat { margin: 0 auto 0 0; }
-}
+${styles}
 `;
 
 export class WorldMap {
@@ -396,7 +384,7 @@ export class WorldMap {
     // only take a box no town wanted. Hence the extra room at the end rather
     // than a second array — one array, one rule, no way for the two passes to
     // disagree about what is already occupied.
-    this._boxes = new Float64Array((MAX_LABELS + STREET_MAX) * 4);
+    this._boxes = new Float64Array((MAX_LABELS + STREET_MAX + 160) * 4);
     // ---- street-label state (see _collectStreets / _drawStreets) ----
     this._stN = 0;                                  // live candidates
     this._stRoad = new Array(STREET_CAND).fill(null);
@@ -421,6 +409,10 @@ export class WorldMap {
     // cannot compare equal to "not following anybody" and skip its paint.
     this._zr = -1; this._dr = -1; this._pr = -1; this._fk = null;
 
+    if (region().id === 'cz') {
+      this.atlas = new MapAtlas(region().map, () => this._schedule(60));
+      this.land = new LandPaint();
+    }
     this._buildDom();
     loadPlaces().then(list => { this.places = list; if (this._open) this._schedule(0); });
     // The national overview is shared with navigation. Fetch it on first
@@ -468,7 +460,13 @@ export class WorldMap {
       // frame of delay is enough for the empty panel to appear first.
       this._schedule(16);
     } else {
+      if (this.legend?.open) this.legend.close();
       this._endDrag();
+      this._resetGestures();
+      this._inspect();
+      this.atlas?.close();
+      this.land?.clear();
+      this.hallPin = null;
       this._labelCount = 0;
       this.root.classList.remove('atc-open');
       delete document.body.dataset.panelOpen;
@@ -541,30 +539,23 @@ export class WorldMap {
     root.className = 'panel';
     root.innerHTML = `
       <div class="atc-map-frame">
-        <div class="atc-map-head">
-          <h2>MAPA REGIONU</h2>
-          ${MOBILE ? '<button class="map-scale" data-factor="0.5" aria-label="Oddálit">−</button><button class="map-scale" data-factor="2" aria-label="Přiblížit">+</button>' : ''}
-          <span class="atc-map-stat"></span>
-          ${region().id === 'cz' ? '<button class="atc-map-center atc-map-arena" title="Navigovat k hale v Pískové Lhotě">Anti Strike</button>' : ''}
-          <button class="atc-map-center" title="Vycentrovat mapu na vlastní polohu">Na mě</button>
-          <button class="atc-map-close" title="Zavřít (Esc)">✕</button>
-        </div>
-        <div class="atc-map-body"><canvas></canvas></div>
+        ${toolbar(region().id === 'cz')}
+        <div class="atc-map-body"><canvas></canvas><span class="atc-map-detail" hidden></span></div>
         <div class="atc-map-foot">
-          ${this._key(css(COLORS.water, 0.85), 'Voda')}
-          ${this._key(css(COLORS.green.wood, 0.9), 'Les a zeleň')}
-          ${this._key(css(COLORS.road.primary, 1.55), 'Silnice')}
-          ${this._key(css(COLORS.rail, 1.6), 'Železnice')}
+          ${this._key(MAP.water, 'Voda')}
+          ${this._key(greenFill('wood'), 'Les a zeleň')}
+          ${this._key(roadStyle('primary').fill, 'Silnice')}
+          ${this._key(MAP.rail, 'Železnice')}
           ${this._key(BLD_FILL, 'Zástavba')}
           ${this._key(PEER_FALLBACK, 'Hráči')}
-          <span style="color:${FRIEND}">★ Přátelé</span>
+          <span class="atc-map-key" style="color:${FRIEND}">★ Přátelé</span>
           ${this._key(MARK_COLOR.car, 'Tvoje auto')}
           ${this._key(MARK_COLOR.showroom, 'Autosalon')}
           ${this._key(MARK_COLOR.clothing, 'Oblečení')}
           ${region().id === 'cz' ? this._key(MARK_COLOR.club, 'Hudební klub') : ''}
           ${this._key(MARK_COLOR.prism, '✧ Dealer LSD')}
           ${this._key(MARK_COLOR.fuel, 'Pumpa')}
-          <span class="atc-map-hint"><b>táhni</b> posun · <b>kolečko</b> přiblížení ·
+          <span class="atc-map-hint"><b>táhni</b> posun · <b>kolečko / gesto</b> měřítko ·
             <b>klik</b> cíl · <b>klik na hráče</b> sledovat · <b>další klik</b> zrušit ·
             <b>M</b>/<b>Esc</b> zavřít</span>
         </div>
@@ -576,35 +567,41 @@ export class WorldMap {
     this.cv = root.querySelector('canvas');
     this.g = this.cv.getContext('2d', { alpha: false });
     outside(root, el => el === root, () => this.toggle(false));
-    root.querySelector('.atc-map-center:not(.atc-map-arena)').addEventListener('click', () => this._centerOnPlayer());
-    root.querySelector('.atc-map-arena')?.addEventListener('click', () => {
-      this.setWaypoint(HALL.door.x,HALL.door.z);
-      this.cx=HALL.door.x;
-      this.cz=HALL.door.z;
+    this.body = root.querySelector('.atc-map-body');
+    this.detail = root.querySelector('.atc-map-detail');
+    mountControls(this, () => {
+      this._inspect();
+      this.land?.clear();
+      this.hallPin = null;
+      this._schedule(0);
     });
-    root.querySelector('.atc-map-close').addEventListener('click', () => this.toggle(false));
-
-    const cv = this.cv;
-    for (const b of root.querySelectorAll('.map-scale')) {
-      b.onclick = () => this._zoomAt(cv.width / 2, cv.height / 2, Number(b.dataset.factor));
-    }
-    cv.addEventListener('pointerdown', e => this._onDown(e));
-    cv.addEventListener('pointermove', e => this._onMove(e));
-    cv.addEventListener('pointerup', e => this._onUp(e));
-    cv.addEventListener('pointercancel', e => {
-      if (e.pointerId === this._dragId) this._endDrag();
-    });
-    cv.addEventListener('contextmenu', e => e.preventDefault());
-    // passive:false — we must preventDefault or the page (and the game camera)
-    // scrolls with us; stopPropagation keeps input.js out of it entirely.
-    cv.addEventListener('wheel', e => this._onWheel(e), { passive: false });
+    this._resetGestures = gestures(this);
     // Escape (and M, which main.js binds to toggle) are swallowed in the
     // CAPTURE phase exactly like settings.js does it: input.js listens on
     // window in the bubble phase, so stopping propagation here means the game
     // never sees the press that dismissed the map — and M cannot double-toggle.
     window.addEventListener('keydown', e => {
       if (!this._open) return;
+      if (this.legend?.open) {
+        e.stopPropagation();
+        if (e.code === 'Escape' || e.code === 'KeyM') {
+          e.preventDefault();
+          if (!e.repeat) this.legend.close();
+        }
+        return;
+      }
+      if (e.target?.closest?.('#atc-map button, #atc-map input') && (e.code === 'Space' || e.code === 'Enter')) {
+        e.stopPropagation();
+        return;
+      }
+      if (['+','=','-'].includes(e.key) || e.code === 'NumpadAdd' || e.code === 'NumpadSubtract') {
+        e.preventDefault();
+        e.stopPropagation();
+        this._zoomAt(this.cv.width/2,this.cv.height/2,e.key === '-' || e.code === 'NumpadSubtract' ? .5 : 2);
+        return;
+      }
       if (e.code !== 'Escape' && e.code !== 'KeyM') return;
+      if (e.repeat) return;
       e.stopPropagation();
       this.toggle(false);
     }, true);
@@ -620,23 +617,10 @@ export class WorldMap {
       + `${text}</span>`;
   }
 
-  // Canvas size: ~92 % of the viewport (minus the head/foot chrome) fitted to
-  // the region's own aspect, so at zoom 1 the region fills the canvas instead
-  // of floating in letterbox. The aspect is clamped because at boot only the
-  // spawn tile exists — a 5 km × 900 m sliver of loaded world would otherwise
-  // produce a letterbox-slot canvas that looks broken.
-  _layout() {
+  // Fit the real space left by the folding layer bar and the wrapping legend.
+  _layout(keepScale = false) {
     const rw = this.rx1 - this.rx0, rh = this.rz1 - this.rz0;
-    const asp = clamp(rw / rh, ASPECT_MIN, ASPECT_MAX);
-    const availW = Math.max(240, window.innerWidth * 0.92 - 28);
-    const availH = Math.max(200, window.innerHeight * 0.92 - (MOBILE ? 88 : 148)); // head + foot + padding
-    const w = Math.min(availW, availH * asp), h = w / asp;
-    // The frame would otherwise be as wide as its widest child — the legend
-    // row — which leaves a tall narrow region floating in dead panel. Drive
-    // the frame from the canvas instead, with a floor so the Czech hint line
-    // still has somewhere to wrap to.
-    this.frame.style.width = Math.round(Math.min(window.innerWidth * 0.96,
-      Math.max(w + 24, 540))) + 'px';
+    const w = Math.max(1,this.body.clientWidth), h = Math.max(1,this.body.clientHeight);
     const dpr = Math.min(window.devicePixelRatio || 1, MOBILE ? 1.25 : 2);
     const cw = Math.round(w * dpr), ch = Math.round(h * dpr);
     const cv = this.cv;
@@ -657,12 +641,21 @@ export class WorldMap {
       for (const p of this.places) p._wmF = '';  // measured widths are dpr-bound
     }
     // zoom 1 = the whole region inside the canvas
+    const previous = this.k0;
     this.k0 = Math.min(cv.width / rw, cv.height / rh);
+    if (keepScale && this.zoom > ZOOM_MIN) this.zoom *= previous/this.k0;
     // k0 just moved (a resize, or the region growing as tiles land), and the
     // zoom ceiling is derived from it — so a view that was legal a moment ago
     // may now be past the floor.
     this.zoom = clamp(this.zoom, ZOOM_MIN, this._zoomMax());
     this._clampView();
+    this._limits();
+  }
+
+  _limits() {
+    if (!this.scales) return;
+    this.scales[0].disabled = this.zoom <= ZOOM_MIN;
+    this.scales[1].disabled = this.zoom >= this._zoomMax();
   }
 
   // The deepest zoom this canvas may reach: the one that puts VIEW_MIN metres
@@ -684,6 +677,7 @@ export class WorldMap {
     const kWant = Math.min(cv.width, cv.height) / (HOME_RADIUS * 2);
     this.zoom = clamp(kWant / this.k0, ZOOM_MIN, this._zoomMax());
     this._clampView();
+    this._limits();
     this._schedule(16);
     return true;
   }
@@ -812,6 +806,7 @@ export class WorldMap {
 
   _centerOnPlayer() {
     if (this._px === undefined) return;
+    this._inspect();
     this.cx = this._px; this.cz = this._pz;
     this._clampView();
     this._schedule(RENDER_MS);
@@ -830,7 +825,20 @@ export class WorldMap {
 
   // ------------------------------------------------------------- input ----
 
+  _inspect(e) {
+    if (!this.detail) return;
+    let text = '';
+    if (e && this.land) {
+      const sx = this._evX(e), sy = this._evY(e);
+      text = hallHit(this,sx,sy) ? HALL.label+' · '+HALL.town+', '+HALL.street+' · Klikni pro navigaci'
+        : this.land.detail(this,sx,sy);
+    }
+    if (text !== this.detail.textContent) this.detail.textContent = text;
+    this.detail.hidden = !text;
+  }
+
   _onDown(e) {
+    this._inspect();
     e.stopPropagation();
     if (e.button === 2) { this.setWaypoint(null); return; }
     if (e.button !== 0 || this._dragging) return;
@@ -870,9 +878,11 @@ export class WorldMap {
     const k = this.k0 * this.zoom;
     if (!k) return;
     const sx = this._evX(e), sy = this._evY(e);
+    if (sx < 0 || sx > this.cv.width || sy < 0 || sy > this.cv.height) return;
     const hit = this._peerHit(sx, sy);
-    if (!hit && region().id==='cz' && Math.hypot(sx-this.cv.width/2-(HALL.door.x-this.cx)*k,
-        sy-this.cv.height/2-(HALL.door.z-this.cz)*k) < 14*this._dpr && this.waypoint?.x!==HALL.door.x) {
+    this._inspect(e);
+    if (!hit && hallHit(this,sx,sy) &&
+        (this.waypoint?.x !== HALL.door.x || this.waypoint?.z !== HALL.door.z)) {
       this.setWaypoint(HALL.door.x,HALL.door.z);
       return;
     }
@@ -901,11 +911,10 @@ export class WorldMap {
   // after, so the new centre is wx − (sx − W/2)/k'.
   _onWheel(e) {
     e.preventDefault();
-    if (e.ctrlKey || e.metaKey) return;
     e.stopPropagation();
     // deltaMode 1 = lines (Firefox); normalise to something pixel-ish first
     const dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
-    this._zoomAt(this._evX(e), this._evY(e), Math.exp(-dy * 0.0016));
+    this._zoomAt(this._evX(e), this._evY(e), Math.exp(-dy * (e.ctrlKey || e.metaKey ? .01 : .0016)));
   }
 
   _zoomAt(sx, sy, factor) {
@@ -917,6 +926,8 @@ export class WorldMap {
     const zoom = clamp(this.zoom * factor, ZOOM_MIN, this._zoomMax());
     if (zoom === this.zoom) return;
     this.zoom = zoom;
+    this._limits();
+    this._inspect();
     const kNew = this.k0 * this.zoom;
     this.cx = wx - (sx - cv.width / 2) / kNew;
     this.cz = wz - (sy - cv.height / 2) / kNew;
@@ -1080,7 +1091,7 @@ export class WorldMap {
 
     // The world base layer goes down FIRST, so streamed detail paints over it
     // wherever it exists and the rest of the country is still a country.
-    this._baseLayer(g, x0, z0, s, ow, oh);
+    const vector = this._baseLayer(g, x0, z0, s, ow, oh);
 
     // Same layer order as the minimap so the two read as one map: greens and
     // paved surfaces, then water, then the built fabric, then rails, then the
@@ -1091,15 +1102,15 @@ export class WorldMap {
     // for, so they wait until you are zoomed in enough to read them.
     if (s >= POLY_S) {
       this._polys(this._win('green', city.green),
-        f => css(COLORS.green[f.t] ?? COLORS.green.grass, 0.9));
+        f => greenFill(f.t));
       this._polys(this._win('paved', city.paved),
-        f => css(COLORS.paved[f.t] ?? COLORS.paved.parking, 1));
+        () => MAP.paved);
     }
-    this._polys(this._win('water', city.water), () => css(COLORS.water, 0.85));
+    this._polys(this._win('water', city.water), () => MAP.water);
     // waterways are polylines (the Chrudimka arms, mill races). One batched
     // stroke at a nominal 5 m: their real `w` varies by a metre or two, which
     // is invisible here and not worth a stroke call per stream.
-    g.strokeStyle = css(COLORS.water, 0.85);
+    g.strokeStyle = MAP.water;
     g.beginPath();
     let any = false;
     for (const f of city.waterways ?? []) {
@@ -1110,10 +1121,15 @@ export class WorldMap {
     }
     if (any) { g.lineWidth = Math.max(1, 5 * s); g.stroke(); }
 
+    if (this.atlas) {
+      const view = this.atlas.view({x0,z0,x1,z1},this.layers);
+      this.land.paint(this,view);
+    }
+    if (vector) this._overviewLines(g,x0,z0,s);
     this._buildings(g, this._win('buildings', city.buildings), x0, z0, s);
 
     // rails: one thin dark thread — the station corridors are a landmark
-    g.strokeStyle = css(COLORS.rail, 1.6);
+    g.strokeStyle = MAP.rail;
     g.lineWidth = Math.max(0.8, 2.2 * s);
     g.beginPath();
     any = false;
@@ -1191,8 +1207,11 @@ export class WorldMap {
     // rasterise a base layer this render is not going to use.
     const blurry = s > this._ovScale() * OV_SHARP;
     const narrow = (this._wx1 - this._wx0) <= OV_VEC_MAX;
-    if (blurry && narrow) this._overview(g, x0, z0, s);
-    else this._blitOverview(g, x0, z0, s, ow, oh);
+    if (blurry && narrow) {
+      this._overview(g, x0, z0, s, true);
+      return true;
+    }
+    this._blitOverview(g, x0, z0, s, ow, oh);
   }
 
   // px per metre the cached base-layer raster is (or would be) built at
@@ -1237,17 +1256,22 @@ export class WorldMap {
   // through the very same batching helpers, and the two layers cannot drift
   // apart in colour or line weight. Drawn a touch flatter than the live data so
   // that where both exist, the streamed detail is the one you read.
-  _overview(g, x0, z0, s) {
+  _overview(g, x0, z0, s, deferLines = false) {
     const ov = this.ov;
     if (!ov) return;
     this._ovCellWindow();
-    this._polys(this._ovWin('green', ov.green), () => css(COLORS.green.wood, 0.78));
-    this._polys(this._ovWin('water', ov.water), () => css(COLORS.water, 0.8));
+    this._polys(this._ovWin('green', ov.green), () => greenFill('wood'));
+    this._polys(this._ovWin('water', ov.water), () => MAP.water);
     // built-up area: runs of 200 m cells that hold at least one building. At
     // region zoom this is what makes a town look like a town — the same wash
     // _buildings paints when a real footprint is under a pixel.
     this._polys(this._ovWin('urban', ov.urban), () => BLD_WASH);
-    g.strokeStyle = css(COLORS.rail, 1.4);
+    if (!deferLines) this._overviewLines(g,x0,z0,s);
+  }
+
+  _overviewLines(g,x0,z0,s) {
+    const ov = this.ov;
+    g.strokeStyle = MAP.rail;
     g.lineWidth = Math.max(0.7, 2 * s);
     g.beginPath();
     let any = false;
@@ -1482,7 +1506,7 @@ export class WorldMap {
       const arr = buckets.get(cls);
       if (!arr || !arr.length) continue;
       const st = ROAD_STYLE[cls];
-      g.strokeStyle = css(COLORS.road[cls] ?? COLORS.road.residential, st.k);
+      g.strokeStyle = st.foot ? MAP.path : AERO_CLASS.test(cls) ? MAP.aero : roadStyle(cls).fill;
       g.lineWidth = Math.max(st.min, st.w * s);
       g.beginPath();
       let n = 0;
@@ -1522,7 +1546,11 @@ export class WorldMap {
 
     // Settlements first, streets into the boxes they left over, markers on top
     // of both — the priority the map is read in.
-    this._drawStreets(g, W, H, k, this._drawLabels(g, W, H, k));
+    if (this.layers?.stores !== false && k >= .14*this._dpr)
+      this.traders?.drawMap(g, this.cx, this.cz, W, H, k, this._dpr, this._pfont);
+    if (this.waypoint) this._drawRoute(g,W,H,k);
+    this._used = this._drawStreets(g, W, H, k, this._drawLabels(g, W, H, k));
+    this.land?.draw(this,g,W,H,k);
     this._drawMarkers(g, W, H, k);
     this._status();
   }
@@ -1539,9 +1567,14 @@ export class WorldMap {
   // for the same pixels without either pass knowing about the other.
   _drawLabels(g, W, H, k) {
     const places = this.places;
-    if (!places.length) return 0;
     const dpr = this._dpr, boxes = this._boxes;
-    let n = 0;
+    let n = reserveHall(this,W,H,k);
+    if (this._px !== undefined) {
+      const x = W/2+(this._px-this.cx)*k, y = H/2+(this._pz-this.cz)*k;
+      boxes[4*n] = x-14*dpr; boxes[4*n+1] = y-14*dpr;
+      boxes[4*n+2] = x+14*dpr; boxes[4*n+3] = y+14*dpr;
+      n++;
+    }
     g.textAlign = 'center';
     g.textBaseline = 'alphabetic';
     g.lineJoin = 'round';
@@ -1549,7 +1582,9 @@ export class WorldMap {
     for (let i = 0; i < places.length && n < MAX_LABELS; i++) {
       const p = places[i];
       const r = p.r | 0;
-      if (this.zoom < RANK_ZOOM[r]) continue;
+      // Country data is sorted by rank. Avoid scanning every hamlet on
+      // the motorway overview, even on a high-density screen.
+      if (this.zoom < RANK_ZOOM[r] || k < dpr * RANK_SCALE[r]) break;
       const sx = W / 2 + (p.p[0] - this.cx) * k;
       const sy = H / 2 + (p.p[1] - this.cz) * k;
       if (sx < -80 || sx > W + 80 || sy < -40 || sy > H + 40) continue;
@@ -1695,7 +1730,7 @@ export class WorldMap {
   // on the canvas, and it must not touch a box already placed — including
   // every town's, which is how places win.
   _drawStreets(g, W, H, k, n0) {
-    if (this.zoom < STREET_ZOOM || !this._stN) return;
+    if (this.zoom < STREET_ZOOM || !this._stN) return n0;
     const st = this._st, boxes = this._boxes, dpr = this._dpr;
     const font = this._sfont, hh = STREET_FONT * dpr * 0.62;
     const pad = STREET_PAD * dpr, rep = STREET_REPEAT * dpr;
@@ -1751,9 +1786,33 @@ export class WorldMap {
       g.fillText(f.n, 0, 0);
       g.restore();
     }
+    return n;
   }
 
-  _drawMarkers(g, W, H, k) {
+  // The town, street, ATM and shop passes share this screen-space budget.
+  _claim(x,y,w,h) {
+    const boxes = this._boxes;
+    if (x<w || y<h || x+w>this.cv.width || y+h>this.cv.height || this._used*4 >= boxes.length) return false;
+    for (let i=0; i<this._used*4; i+=4)
+      if (x+w>boxes[i] && x-w<boxes[i+2] && y+h>boxes[i+1] && y-h<boxes[i+3]) return false;
+    const i = this._used++*4;
+    boxes[i]=x-w; boxes[i+1]=y-h; boxes[i+2]=x+w; boxes[i+3]=y+h;
+    return true;
+  }
+
+  _markLabel(g,m,x,y) {
+    const d = this._dpr;
+    g.font = this._pfont;
+    const half = g.measureText(m.label).width/2;
+    if (!this._claim(x+half,y,half+d,9*d)) return;
+    g.textAlign = 'left'; g.textBaseline = 'middle';
+    g.strokeStyle = 'rgba(14,18,26,.92)'; g.lineWidth = 3*d;
+    g.strokeText(m.label,x,y);
+    g.fillStyle = MARK_COLOR[m.kind] ?? '#fff';
+    g.fillText(m.label,x,y);
+  }
+
+  _drawRoute(g, W, H, k) {
     const dpr = this._dpr;
     const px = this._px, pz = this._pz;
     const hasP = px !== undefined;
@@ -1779,6 +1838,13 @@ export class WorldMap {
       g.stroke();
       g.setLineDash(EMPTY_DASH);
     }
+  }
+
+  _drawMarkers(g, W, H, k) {
+    const dpr = this._dpr;
+    const px = this._px, pz = this._pz;
+    const hasP = px !== undefined;
+    const wp = this.waypoint;
 
     // the helicopter: a rotor cross, dimmed while you are the one flying it
     // (the player arrow is then sitting on the same spot and is the truth)
@@ -1805,48 +1871,33 @@ export class WorldMap {
     }
 
     // City scale and closer. Labels need street-level zoom in dense clusters.
-    if (k >= .045 * dpr) {
-      const last = [];
+    if (k >= .045 * dpr && this.layers?.stores !== false) {
       for (const group of [showPlaces().places,clothingPlaces()]) for (const m of group) {
         const sx = W / 2 + (m.x - this.cx) * k, sy = H / 2 + (m.z - this.cz) * k;
-        if (sx < 0 || sx > W || sy < 0 || sy > H) continue;
+        if (!this._claim(sx,sy,9*dpr,9*dpr)) continue;
         drawMark(g, m.kind, sx, sy, 6 * dpr);
-        if (k < .21 * dpr || last.some(p => Math.abs(p.x-sx)<86*dpr && Math.abs(p.y-sy)<17*dpr)) continue;
-        last.push({ x:sx, y:sy });
-        g.font = this._pfont; g.textAlign = 'left'; g.textBaseline = 'middle';
-        g.strokeStyle = 'rgba(14,18,26,.92)'; g.lineWidth = 3*dpr;
-        g.strokeText(m.label, sx + 10*dpr, sy);
-        g.fillStyle = MARK_COLOR[m.kind];
-        g.fillText(m.label, sx + 10*dpr, sy);
+        if (k >= .21 * dpr && m.label) this._markLabel(g,m,sx+11*dpr,sy);
       }
     }
     // Draw gameplay marks under the waypoint flag.
-    this.traders?.drawMap(g, this.cx, this.cz, W, H, k, dpr, this._pfont);
     const marks = this.markers;
     if (marks) {
       const ms = 5.2 * dpr;
       for (let i = 0; i < marks.length; i++) {
         const m = marks[i];
         if (m.kind === 'showroom' || m.kind === 'clothing') continue; // already drawn from the regional index
-        if (m.kind === 'club' && k < .045 * dpr) continue;
+        if (m.kind === 'arena' || (m.kind === 'fuel' && (this.layers?.fuel === false || k < .035*dpr))) continue;
+        if (m.kind === 'club' && (this.layers?.stores === false || k < .045 * dpr)) continue;
         const sx = W / 2 + (m.x - this.cx) * k, sy = H / 2 + (m.z - this.cz) * k;
         if (sx > -20 && sx < W + 20 && sy > -20 && sy < H + 20) {
+          if ((m.kind === 'fuel' || m.kind === 'club') && !this._claim(sx,sy,9*dpr,9*dpr)) continue;
           drawMark(g, m.kind, sx, sy, ms);
-          // a named mark (an airport) says what it is beside its glyph
-          if (m.label) {
-            g.font = this._pfont;
-            g.textAlign = 'left';
-            g.textBaseline = 'middle';
-            g.lineWidth = 3 * dpr;
-            g.strokeStyle = 'rgba(14,18,26,0.85)';
-            g.strokeText(m.label, sx + ms * 1.8, sy);
-            g.fillStyle = MARK_COLOR[m.kind] ?? '#ffffff';
-            g.fillText(m.label, sx + ms * 1.8, sy);
-          }
+          if (m.label) this._markLabel(g,m,sx+11*dpr,sy);
         }
       }
     }
 
+    drawHall(this,g);
     // Keep the flag and our own arrow above every player marker.
     this._labelCount = 0;
     if (this._peers) this._drawPeers(g, W, H, k);
@@ -2006,6 +2057,8 @@ export class WorldMap {
     let txt = this.bs > 0
       ? (vw >= 1000 ? (vw / 1000).toFixed(1) + ' km' : Math.round(vw) + ' m') + ' napříč'
       : 'vykresluji mapu…';
+    if (this.zoom <= ZOOM_MIN) txt += ' · celý region';
+    else if (this.zoom >= this._zoomMax()) txt += ' · největší přiblížení';
     if (dr >= 0) {
       const m = dr;
       // While chasing, the destination has a name — "cíl 2.4 km" says nothing
@@ -2018,7 +2071,8 @@ export class WorldMap {
     // will until somebody goes there. Without saying so, panning to Prague and
     // finding only the trunk roads looks exactly like a map that failed to
     // load — which is what it was reported as.
-    if (this._noDetail) txt += ' · jen přehledová mapa, detail se načte, až sem dojedeš';
+    if (this._noDetail) txt += ' · místní ulice se načtou po příjezdu';
+    if (this.atlas && this.layers.landscape && Math.max(this.cv.width,this.cv.height) / (this.k0*this.zoom) * OFF_PAD > 18500) txt += ' · pro plodiny přibliž mapu';
     // the head count belongs on the map itself: this is where a player looks
     // to find out where everyone is, so it is also where "everyone" is counted
     if (pn > 0) txt += ' · ' + czPlayers(pn) + ' na mapě';

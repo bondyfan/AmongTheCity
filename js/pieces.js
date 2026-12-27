@@ -57,10 +57,11 @@ import { planToWorld } from './interiors.js';
 import { shopEdges } from './liege/streets.js';
 import { shopShell } from './stores/shop-boards.js';
 import { pickupPieces } from './stores/alza/layout.js';
+import { cornerFacade } from './stores/alza/pardubice.js';
 import { isTamTam } from './liege/carre-site.js';
 import { frontage as cafeFront } from './epee/site.js';
 import { rowFor, edgeRoles, BAY_PITCH, NOVA_WINDOW, litPane, NOVA_RAIL, signBand, signOverGround, hasParapet,
-  cellRect, trimRect, TRIM_BANDS, BAYS } from './typology.js';
+  cellRect, trimRect, TRIM_BANDS, BAYS, PARAPET_H } from './typology.js';
 import { glassDepth } from './typologycells.js';
 
 // The facade's own wall colour for this building, stamped onto the plan by
@@ -281,14 +282,14 @@ function emitWall(out, plan, w, fy, thick, col, kind, panelW, weak, doorH, clip)
 // (4 × 4) and only the sub-tiles genuinely outside the hole are kept — a clean
 // opening at the size the plan asked for, at the cost of a few dozen pieces
 // per floor instead of a coarser grid everywhere.
-function emitSlab(out, plan, top, voids, tile, col, kind, dark, split, thick) {
-  const gen = emitSlabGen(out, plan, top, voids, tile, col, kind, dark, split, thick);
+function emitRoofDeck(out, plan, col, dark, inset) {
+  const gen = emitSlabGen(out, plan, plan.top, null, plan.tile * 1.6, col, 'roof', dark, false, I.slabT, inset);
   while (!gen.next().done) { /* every row, now */ }
 }
 // One ROW of tiles a step: a hall's floor is 2,400 tiles, each asked whether it
 // fits inside the outline, and that one call was up to 24 ms of the 120 a
 // department store's rooms cost. See interiorPiecesGen for who stops here.
-function* emitSlabGen(out, plan, top, voids, tile, col, kind, dark, split, thick) {
+function* emitSlabGen(out, plan, top, voids, tile, col, kind, dark, split, thick, inset = 0) {
   if (plan.block && kind !== 'roof') {
     yield* panelSlab(out, plan, top, voids, tile, col, kind, thick ?? I.slabT, push);
     return;
@@ -297,7 +298,9 @@ function* emitSlabGen(out, plan, top, voids, tile, col, kind, dark, split, thick
   const kLo = (dark ?? 1) * 0.86, kHi = (dark ?? 1) * 1.05;
   const nu = Math.max(1, Math.ceil((fr.hu * 2) / tile));
   const nv = Math.max(1, Math.ceil((fr.hv * 2) / tile));
-  const tu = (fr.hu * 2) / nu, tv = (fr.hv * 2) / nv;
+  // Keep the tile count and the order of the destructible pieces stable.
+  const hu = fr.hu - inset, hv = fr.hv - inset;
+  const tu = (hu * 2) / nu, tv = (hv * 2) / nv;
   const inVoid = (u, v) => {
     if (!voids) return false;
     for (const o of voids) if (u > o.u0 && u < o.u1 && v > o.v0 && v < o.v1) return true;
@@ -329,9 +332,9 @@ function* emitSlabGen(out, plan, top, voids, tile, col, kind, dark, split, thick
   const run=plan.floors[0]?.stair?.parallel && voids?.includes(plan.core?.run) ? plan.core.run : null;
   const landing=run && (plan.core.runSide ? run.v0 : run.v1);
   for (let iu = 0; iu < nu; iu++) {
-    const u0 = -fr.hu + iu * tu, u = u0 + tu / 2;
+    const u0 = -hu + iu * tu, u = u0 + tu / 2;
     for (let iv = 0; iv < nv; iv++) {
-      const v0 = -fr.hv + iv * tv, v = v0 + tv / 2;
+      const v0 = -hv + iv * tv, v = v0 + tv / 2;
       let cut = false;
       if (voids) for (const o of voids)
         if (u0 < o.u1 && u0 + tu > o.u0 && v0 < o.v1 && v0 + tv > o.v0) { cut = true; break; }
@@ -379,6 +382,15 @@ function emitPerimeter(out, plan, fi, leaf) {
 // One EDGE of the outline a step, for the same caller as emitSlabGen: a storey
 // of a long block is hundreds of panels, each tested against the footprint.
 function* emitPerimeterGen(out, plan, fi, leaf) {
+  if (plan.alza?.sideDoor) {
+    cornerFacade(plan.entrance,plan.y0,(b,glass)=>{
+      const p=push(out,b.x,b.y,b.z,b.hx,b.hy,b.hz,b.yaw,b.col,glass?'glass':'ext',glass,1,1);
+      p.leaf=leaf;
+      if (glass) p.solidPane=p.plain=true;
+      else p.pin=true;
+    });
+    return;
+  }
   const ring = plan.ring, fr = plan.fr;
   const sgn = polygonArea(ring) > 0 ? 1 : -1;
   const fy = plan.floors[fi].y;
@@ -789,6 +801,27 @@ function* emitPerimeterGen(out, plan, fi, leaf) {
   }
 }
 
+// The box enclosing a surveyed block touches the longest wall and projects
+// through slightly skew walls. Seat the deck inside the 32 cm parapet with
+// 8 cm of bearing. Both endpoints of each edge must follow the same side of
+// the box, so a diagonal cut or a courtyard keeps its existing footprint.
+const PARAPET_WIDTH = 0.32;
+function deckInset({ fr, ring, holes }) {
+  const inset = PARAPET_WIDTH - 0.08;
+  if (holes?.length || Math.min(fr.hu, fr.hv) <= PARAPET_WIDTH) return 0;
+  const u = fr.hu - inset + 0.02, v = fr.hv - inset + 0.02;
+  let first, previous;
+  for (const [x, z] of ring) {
+    const du = (x - fr.cx) * fr.ux + (z - fr.cz) * fr.uz;
+    const dv = (x - fr.cx) * fr.vx + (z - fr.cz) * fr.vz;
+    const sides = (du > u ? 1 : du < -u ? 2 : 0) | (dv > v ? 4 : dv < -v ? 8 : 0);
+    if (previous !== undefined && !(previous & sides)) return 0;
+    first ??= sides;
+    previous = sides;
+  }
+  return first & previous ? inset : 0;
+}
+
 // Roof deck, frieze and parapet. Only ever built in the shell phase, because
 // until something tears the building open the chunk mesh's own roof is doing
 // the job. Three things, and each mirrors what the far mesh draws:
@@ -802,10 +835,12 @@ function* emitPerimeterGen(out, plan, fi, leaf) {
 function emitRoof(out, plan) {
   const wall = wallHexOf(plan);
   const roof = plan.roof ?? null;
+  const parapet = roof ? hasParapet(plan.typ, roof, plan.area) : true;
+  const inset = roof && parapet ? deckInset(plan) : 0;
   // legacy plans (no roof stamped) keep the old darkened-wall lid
   if (roof) {
     const n0 = out.length;
-    emitSlab(out, plan, plan.top, null, plan.tile * 1.6, roof.hex, 'roof', 1, false);
+    emitRoofDeck(out, plan, roof.hex, 1, inset);
     // one sheet of felt or gravel, not a chessboard: the slab's usual per-tile
     // brightness spread is squeezed to a couple of percent around the roof colour
     // `pin`: the deck is drawn with the facade material like the walls around it.
@@ -816,9 +851,8 @@ function emitRoof(out, plan) {
       out[i].k = 0.97 + (out[i].k - 0.86) * 0.2;
       out[i].pin = true;
     }
-  } else emitSlab(out, plan, plan.top, null, plan.tile * 1.6, wall, 'roof', ROOF_DARKEN, false);
+  } else emitRoofDeck(out, plan, wall, ROOF_DARKEN, 0);
   const rows = rowsOf(plan);
-  const parapet = roof ? hasParapet(plan.typ, roof, plan.area) : true;
   // nova and office shells are flat boxes with no atlas; their trims stay flat too
   const atlas = plan.facades !== false && !(plan.nova && plan.use === 'flats')
     && plan.use !== 'office';
@@ -826,7 +860,7 @@ function emitRoof(out, plan) {
   const gridTop = plan.y0 + plan.storeys * plan.sH;
   const fB = Math.max(gridTop, plan.top - 0.5);
   // the far mesh runs ONE trim band from fB to the parapet's top; split it here
-  const span = plan.top + (parapet ? 0.55 : 0) - fB;
+  const span = plan.top + (parapet ? PARAPET_H : 0) - fB;
   const vAt = (y) => tr[1] + (tr[3] - tr[1]) * Math.max(0, Math.min(1, (y - fB) / span));
   const thick = I.extT + I.linT;
   const ring = plan.ring;
@@ -869,9 +903,12 @@ function emitRoof(out, plan) {
       }
       // (2 cm shy of the deck: the roof slab's top face is at plan.top exactly)
       band(fB, plan.top - 0.02, thick / 2, thick / 2, 0.96, 1.0);
-      // the parapet starts a few centimetres ABOVE the roof deck: sharing the
-      // plane with the slab it stands on is a z-fight waiting to happen
-      if (parapet) band(plan.top + 0.05, plan.top + 0.57, 0.16, 0.16, 0.96, 1.0);
+      // On an inset deck the upstand meets the frieze below the walking
+      // surface. No exposed seam and no coplanar faces at deck height.
+      if (parapet) {
+        const half = PARAPET_WIDTH / 2;
+        band(plan.top + (inset ? -0.02 : 0.05), plan.top + PARAPET_H, half, half, 0.96, 1.0);
+      }
     }
   }
 }
@@ -1551,6 +1588,7 @@ export function emitBalconies(out, plan, rows = plan.rows, cheap = false) {
 }
 
 function emitFacadeExtras(out, plan) {
+  if (plan.alza?.sideDoor) return;
   if (isTamTam(plan)) return;
   const use = plan.use, ent = plan.entrance, ring = plan.ring, id = plan.id;
   const sgn = polygonArea(ring) > 0 ? 1 : -1;

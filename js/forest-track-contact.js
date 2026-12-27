@@ -2,7 +2,7 @@ import { CHUNK, LAYER_Y } from './config.js';
 import { pointOn } from './corridorgeom.js';
 import { streetPull } from './footslab.js';
 import { bridgeDeckHeight, roadGradeY } from './geo.js';
-import { trackFinish, trackRelief, trackToeY, pathCrownY, woodlandWay } from './forest-track.js';
+import { trackFinish, trackRelief, trackToeY, pathCrownY } from './forest-track.js';
 import { bounds } from './roadlevels.js';
 
 const pull = {};
@@ -50,8 +50,8 @@ export function trackBorders(index,i,j,local) {
     const adjacent=index.get((i+di)+','+(j+dj));
     if(!adjacent) continue;
     for(const r of adjacent.roads ?? []) {
-      if(!r.p?.length || !woodlandWay(r)) continue;
-      const b=bounds(r), reach=Math.max(.8,(r.w??3)*.5)+1;
+      if(!r.p?.length) continue;
+      const b=bounds(r), reach=Math.max(.8,(r.w??3)*.5)+(r.d ? 10 : 1);
       if (b[0]>(i+1)*CHUNK+reach || b[2]<i*CHUNK-reach ||
         b[1]>(j+1)*CHUNK+reach || b[3]<j*CHUNK-reach || roads.includes(r)) continue;
       if(roads===local) roads=local.slice();

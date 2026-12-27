@@ -40,21 +40,26 @@ function stone(sink,x,y,z,r,water,seed){
   return y+h;
 }
 
-function rush(sink,x,y,z,r,id,sparse){
+function rush(sink,x,y,z,r,id,sparse,clump){
   const tan=jitter(id,335);
-  const count=sparse?5:10;
+  const count=sparse?5:clump?16:10;
   for(let j=0;j<count;j++){
     const a=2.4*j+id, c=Math.cos(a), s=Math.sin(a);
-    const h=r*(.46+.72*jitter(id,j)),w=.005+.011*random(j),lean=(.32+1.04*random(j+2))*h;
+    const h=r*(.46+.72*jitter(id,j)),w=.006+.012*random(j),lean=(.29+.84*random(j+2))*h;
     const px=x+.084*c,pz=z+.084*s;
     const k=.48+.68*random(j+3);
     const lane=sink.ln.length;
-    const rgb=[(.071+.108*tan)*k,(.145+.11*tan)*k,.033*k];
+    const rgb=[(.058+.082*tan)*k,(.132+.065*tan)*k,.027*k];
     sink.tri(px+s*w,y-.051,pz-c*w,px-s*w,y-.051,pz+c*w,
       px+c*lean,y+h*(1.12-.42*random(j+2)),pz+s*lean,...rgb);
     for(let i=lane;i<sink.ln.length;i+=2){
-      sink.ln[i]=sat((sink.pos[1+3*i/2]-y)/h);
+      const b=3*i/2, tip=sat((sink.pos[b+1]-y)/h);
+      sink.ln[i]=tip;
       sink.ln[i+1]=-5;
+      // Soft light through a tuft. Upright blades must not flip from
+      // black to yellow when the camera crosses a triangle.
+      sink.nrm[b]=.6*c;sink.nrm[b+1]=.8;sink.nrm[b+2]=.6*s;
+      for(let j=0;j<3;j++)sink.col[b+j]*=.54+.6*tip;
     }
   }
   function random(j){return jitter(id,j,19);}
@@ -68,9 +73,13 @@ export function dressBanks(sink,banks,bed,shade,wet,{x0,z0},sparse=MOBILE){
     const i=Math.round(px*32),j=Math.round(pz*32);
     const rate=jitter(i,j,74);
     const patch=.5+.24*Math.sin(px*1.94+pz*.73)+.25*Math.cos(pz*2.7-px*.43);
-    if(q.k>.17 && rate<(.04+.96*patch*patch)*(sparse ? .52 : 1)){
+    // Sedges colonise damp bends in groups, leaving open shingle in
+    // between. Keep a clear channel and avoid a continuous reed fence.
+    const clump=q.wide && q.k>.08 && q.k<.69 &&
+      .48*Math.sin(.82*px+.53*pz)+.52*Math.cos(.42*pz-.35*px)+.28*patch>.54;
+    if((clump || q.k>.17) && rate<(clump?.53+.38*patch:.04+.96*patch*patch)*(sparse ? .52 : 1)){
       sink.at(SURF.forest);
-      rush(sink,px,y,pz,.104+.29*jitter(i,j,26),Math.floor(65535*rate),sparse);
+      rush(sink,px,y,pz,(clump?.23:.104)+.29*jitter(i,j,26),Math.floor(65535*rate),sparse,clump);
       continue;
     }
     const gravel=sat(.23+q.gravel*.63+.51*patch-1.35*q.depth-.51*q.k);

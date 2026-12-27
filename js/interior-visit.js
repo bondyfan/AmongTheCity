@@ -1,6 +1,7 @@
 import { PanelVisit } from './panel-visit.js';
 import { Batch } from './panel-view.js';
 import { finishRooms, roomStyle } from './residential-detail.js';
+import { Casements } from './room-detail/casements.js';
 
 // Prefer fixtures visible from the current room. Jambs stop a ray across
 // a partition, while the actual openings still let the next pool of light in.
@@ -19,8 +20,18 @@ function partitionBetween(walls, eye, lamp) {
 // One set of surface finishes for the floor being visited. Both kinds of
 // visit share the two existing scene lights, never the lift/door ledger.
 export class InteriorVisit extends PanelVisit {
-  step(dt, player, sim, yaw) {
+  casements=new Casements();
+
+  leave() {
+    if (this.house && this.casements.model===this.house.m) this.casements.clear();
+    super.leave();
+  }
+
+  step(dt, player, sim, yaw, webgpu=false) {
     super.step(dt, player, sim, yaw);
+    const panel=this.inside && !this.house?.ride && this.house?.detail && this.house;
+    if (!webgpu || !player || this.house && !panel) this.casements.clear();
+    else if (panel) this.casements.step(dt,panel.m,panel.fi,player);
     if (!player || this.house || typeof document === 'undefined') {
       this.releaseRooms();
       return;
@@ -35,6 +46,7 @@ export class InteriorVisit extends PanelVisit {
       return;
     }
     this.visitRooms(m,pos,y);
+    if (webgpu && this.rooms) this.casements.step(dt,m,this.rooms.fi,player);
   }
 
   visitRooms(model,pos,y) {
@@ -75,6 +87,7 @@ export class InteriorVisit extends PanelVisit {
   releaseRooms() {
     const r=this.rooms;
     if (!r) return;
+    if (r.model===this.casements.model) this.casements.clear();
     r.batch.clear();
     r.model.entryLeaves=null;
     this.rooms=null;
@@ -82,6 +95,7 @@ export class InteriorVisit extends PanelVisit {
   }
 
   dispose() {
+    this.casements.clear();
     this.releaseRooms();
     super.dispose();
   }

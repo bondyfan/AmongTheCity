@@ -20,6 +20,7 @@ import * as THREE from 'three';
 import { Soup, makeShape, buildHull, drape, rect, rrect, ellipse } from './carbody.js';
 import { wheelGeo } from './carwheels.js';
 import { TRANSIT_BODY } from './transitbody.js';
+import { cityBus } from './transit/urban.js';
 import { passengerLamp } from './carlights.js';
 import { bmwStyle, dressBMW } from './bmw.js';
 import { STYLE_NEW, DRESS_NEW } from './cardress.js';
@@ -583,6 +584,11 @@ DRESS.semi = (c) => {
 // destination box, one black glazing band down each flank with the pillars
 // inside it, three curbside doors, white livery bands, the A/C pod on the roof
 DRESS.bus = (c) => {
+  if (c.K.cityBus) {
+    cityBus(c,TOOLS);
+    displays(c,'bus');
+    return;
+  }
   const { S, K } = c, z0 = S.z0, z1 = S.z1, W = K.wid / 2, rr = c.lod ? rect : rrect;
   // ---- face ----
   c.d('front', rr(-1.14, 1.22, 1.14, 2.58, 0.10, 3), M.gloss, { eps: 0.003, h: 0.15, hu: 0.25 });
@@ -769,7 +775,7 @@ function assemble(kind, K, lod, cut) {
   // wheels: the tyre's outer face sits a finger inside the arch lip, per axle
   const W = K.wheelW ?? (K.wheelR > 0.34 ? 0.25 : 0.225);
   const wx = [-ax, ax].map((z) => S.halfAt(z, K.wheelR + S.R * 0.55) - 0.022 - W / 2);
-  const design = st.wheel ?? 'five';
+  const design = K.cityBus ? 'transit' : st.wheel ?? 'five';
   if (lod) {
     for (let i = 0; i < 4; i++) {
       const side = i & 1 ? 1 : -1, g = wheelGeo(K.wheelR, W, design, side, true).clone();

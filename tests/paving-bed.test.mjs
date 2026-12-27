@@ -38,6 +38,30 @@ for (const photo of [false, true]) test('vector lawn meets paving continuously, 
   }
 });
 
+test('a rounded paving corner follows the sloped bed without subdividing the whole square', () => {
+  const base = new THREE.PlaneGeometry(CHUNK,CHUNK,30,30);
+  base.rotateX(-Math.PI/2);
+  const p = base.attributes.position;
+  for (let i=0; i<p.count; i++) p.setY(i, .05*p.getX(i) - .08*p.getZ(i));
+  const out=[], patches=[{rect:{x0:40,z0:40,x1:120,z1:120},layer:SURF.paving,out}];
+  for (const _ of pavingBed(base,60,60,0,0,patches)) {}
+  const arc=new Set();
+  let interior=0;
+  for (let i=0; i<out.length; i+=3) {
+    const x=out[i], z=out[i+2];
+    assert.ok(Math.abs(out[i+1] - LAYER_Y.inferred - .05*(x-60) + .08*(z-60))<1e-5);
+    if (x>40.01 && x<43.99 && z>40.01 && z<43.99 && (!Number.isInteger(x) || !Number.isInteger(z)))
+      arc.add(x.toFixed(3)+','+z.toFixed(3));
+    if (x>60 && z>60) {
+      assert.equal(x%4,0);
+      assert.equal(z%4,0);
+      interior++;
+    }
+  }
+  assert.ok(interior>0);
+  assert.ok(arc.size>=5,'too few samples around the corner: '+arc.size);
+});
+
 test('inferred materials share a diagonal contour on the original bed across chunks', () => {
   const base = new THREE.PlaneGeometry(CHUNK,CHUNK,30,30);
   base.rotateX(-Math.PI/2);

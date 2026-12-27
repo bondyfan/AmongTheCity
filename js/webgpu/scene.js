@@ -17,6 +17,8 @@ import { cabinFinishes } from '../cabin-light.js';
 import { driverHand } from './driver-hands.js';
 import { NearModels } from './near-models.js';
 import { collectWheelSpray } from './wheel-spray.js';
+import { collectRainPools } from './rain-pools.js';
+import { RAIN_POOL } from './wet-road.js';
 import { cloudFields } from '../clouds.js';
 import { CloudVolumes } from './cloud-volumes.js';
 import { packCruise } from './cruise-clouds.js';
@@ -243,6 +245,7 @@ export class SceneDraws {
       soles.onBeforeRender(renderer,scene,camera,soles.geometry,soles.material,null);
       this.collect(device,cache,soles,soles.geometry,soles.material,null,camera,true,false);
     }
+    collectRainPools(this,device,cache,world,camera,climate);
     this.pendingGround.update(world,camera.position);
     const hill=this.hill.visible(world,camera,this.cameraView,sky,climate);
     if (hill) this.collect(device,cache,hill,hill.geometry,hill.material,null,camera,true,false);
@@ -549,7 +552,10 @@ export class SceneDraws {
     // The flat street bed under the raised carriageway receives only.
     const bed=out[k+27]===3 && !o.castShadow && a.surf && !a.uv;
     out[k+39] = o.receiveShadow ? (bed ? 2 : 1) : 0;
-    if (m.userData.roomFinish) {
+    if (m.userData.rainPool) {
+      out[k+27]=RAIN_POOL;
+      out[k+24]=-o.position.y;
+    } else if (m.userData.roomFinish) {
       // Positive values retain the canvas Y flip. A plain mapped surface
       // uses 1, the five metric finishes use 2 through 6.
       const {code,x,y}=m.userData.roomFinish;

@@ -5,6 +5,7 @@ import { polygonArea } from '../geo.js';
 import { edgeRoles } from '../typology.js';
 import { balconyEdges } from '../households.js';
 import { shopMark } from './shop-sign.js';
+import { cornerBoards } from './alza/pardubice.js';
 import { signQuad } from './signs.js';
 import clothing from './clothing-data.js';
 
@@ -55,6 +56,7 @@ function betweenBalconies(lo,hi,pattern,length,winding) {
 }
 
 export function shopBoards({ring, entrance, sign, y0, top, sH, storeys, upperRows=0, use, rows, entryRise=0}) {
+  if (entrance?.pardubice) return cornerBoards({entrance,y0},shopMark);
   const {shop} = sign;
   storeys+=upperRows;
   let edge=entrance?.i, length=entrance?.len || 0;

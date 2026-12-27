@@ -29,6 +29,7 @@ export function loanSpot(world, at, cars, accept = null) {
   const { city, terrain, poles } = world;
   const left = region().drive === 'left';
   const nearby = [];
+  const gardenClear = world.gardens?.parkingTest?.();
   const levelAt = left && world.surfaceY ?
     {heightAt:(x,z)=>world.surfaceY(x,z,terrain?.heightAt(x,z)).y} : null;
   for (const c of cars) {
@@ -53,6 +54,7 @@ export function loanSpot(world, at, cars, accept = null) {
         const s = Math.sin(facing), c = Math.cos(facing);
         if (!footprintClear(city, x - (left ? -1 : 1) * 1.65 * c, z + (left ? -1 : 1) * 1.65 * s, facing, 1, 0.85, { lanes: false })) continue;
         if (!footprintClear(city, x - 3.3 * s, z - 3.3 * c, facing, 1.8, 1.95, { lanes: false })) continue;
+        if (gardenClear && !gardenClear(x,z,facing)) continue;
         if (accept && !accept(x, z, facing)) continue;
         return { x, z, h: facing };
       }

@@ -129,16 +129,58 @@ function sweep(src, dst, r, wantMax) {
   }
 }
 
+// A set of asphalt drives can look like the paths across a square to
+// the closing. Without a walk or other paved frontage, the space between
+// them can just as well be a planted island. Let the ground survey decide.
+export const forecourtDrive = r => r.d && r.t==='service' && !r.br && !r.l && !r.tunnel &&
+  !r.tun && !r._square && (!r.s || r.s==='asphalt');
+
+function meetForecourts(closed, lanes, slabs, roads, rects, x0, z0) {
+  lanes.fill(0);
+  slabs.fill(0);
+  for (const r of roads) thickLine(lanes,x0,z0,r.p,r.w/2);
+  for (const r of rects) if (r.c===1) {
+    const a=PAD+(r.x0-x0)/SEAL_RES, b=PAD+(r.x1-x0)/SEAL_RES;
+    for (let j=PAD+(r.z0-z0)/SEAL_RES;j<PAD+(r.z1-z0)/SEAL_RES;j++)
+      slabs.fill(1,j*W+a,j*W+b);
+  }
+  // The classifier has four-metre cells. Bridge at most one such
+  // missing row, only between a real slab and a road, never by growing
+  // the previous result. Carry the last sample under the lane so the
+  // smoothed boundary does not expose a strip of soil along the join.
+  const steps=[-1,1,-W,W,W-1,W+1,1-W,-1-W];
+  for (let j=PAD;j<PAD+N;j++) for (let i=PAD;i<PAD+N;i++) {
+    const k=j*W+i;
+    if (!lanes[k] || slabs[k]) continue;
+    for (const dir of steps) {
+      if (lanes[k+dir]) continue;
+      const max=Math.abs(dir)===W || Math.abs(dir)===1 ? 3 : 2;
+      for (let d=1;d<=max;d++) if (slabs[k+d*dir]) {
+        for (let s=0;s<=d;s++) closed[k+s*dir]=1;
+        break;
+      }
+    }
+  }
+  // Carry the filter kernel one cell under the carriageway. Mark first
+  // so this cannot propagate into the lawn on the opposite side.
+  for (let k=PAD*W;k<(PAD+N)*W;k++) if (lanes[k] && !closed[k])
+    for (const dir of steps) if (closed[k+dir] || slabs[k+dir]) { lanes[k]=2; break; }
+  for (let k=0;k<lanes.length;k++) if (lanes[k]===2) closed[k]=1;
+}
+
 /**
  * Which of this chunk's SEAL_RES cells are sealed ground the map never drew.
  * Returns an N×N Uint8Array (1 = sealed), or null when the chunk holds no hard
  * ways at all — the common case in open country, and worth not allocating for.
  */
-export function sealedGrid(cell, cx, cz, terrain = null, city, drawGreen = null) {
+export function sealedGrid(cell, cx, cz, terrain = null, city, drawGreen = null, survey = null) {
   if (!cell) return null;
   const x0 = cx * CHUNK, z0 = cz * CHUNK;
-  const hard = [];
-  for (const r of cell.roads ?? []) if (isHardWay(r) && r.p?.length > 1) hard.push(r);
+  const hard = [], drives=[];
+  for (const r of cell.roads ?? []) if (r.p?.length>1) {
+    if (forecourtDrive(r)) drives.push(r);
+    if (isHardWay(r)) hard.push(r);
+  }
   // One path across a corner seals nothing: a closing needs a network to close.
   const squares = new Set();
   for (const r of hard) if (r._square) squares.add(r._square);
@@ -147,21 +189,35 @@ export function sealedGrid(cell, cx, cz, terrain = null, city, drawGreen = null)
   // the existing bank, water and garden exclusions.
   const fronts = hard.length && cell.buildings?.length && inPrague(x0+CHUNK/2,z0+CHUNK/2)
     ? cell.buildings.filter(streetWall) : [];
-  if (hard.length < 3 && !squares.size && !fronts.length) return null;
+  const join=drives.length && survey?.some(r=>r.c===1);
+  const close=hard.length>=3 || squares.size;
+  if (!close && !fronts.length && !join) return null;
 
   const g = new Uint8Array(W * W);
-  for (const r of hard) thickLine(g, x0, z0, r.p, (r.w ?? 2) / 2 + 0.6);
-  // …and a paved AREA the map did draw is part of the same network, so a square
-  // with a platform or a car park in it closes across that too instead of
-  // leaving a moat of grass around it.
-  for (const p of cell.paved ?? []) {
-    if (p.o?.length >= 3) thickLine(g, x0, z0, [...p.o, p.o[0]], 1.0);
-  }
-
   const grown = new Uint8Array(W * W);
-  sweep(g, grown, CLOSE, true);
   const closed = new Uint8Array(W * W);
-  if (hard.length>=3 || squares.size) sweep(grown, closed, CLOSE, false);
+  if (close) {
+    for (const r of hard) if (!forecourtDrive(r)) thickLine(g,x0,z0,r.p,(r.w ?? 2)/2 + .6);
+    // Mapped platforms and parking areas are part of the same network.
+    for (const p of cell.paved ?? []) {
+      if (p.o?.length>=3) thickLine(g,x0,z0,[...p.o,p.o[0]],1);
+    }
+    if (g.includes(1)) {
+      // A drive contributes only where a walk or other hard surface
+      // already reaches it. Drives on their own do not define a plaza.
+      if (drives.some(isHardWay)) {
+        sweep(g,grown,CLOSE,true);
+        // The contour tap extends beyond the last sample. Seed inside
+        // the lane so it cannot draw tiles on the opposite grass verge.
+        for (const r of drives) if (isHardWay(r))
+          thickLine(closed,x0,z0,r.p,Math.max(SEAL_RES*.75,r.w/2-SEAL_RES/2));
+        for (let k=0;k<g.length;k++) if (grown[k] && closed[k]) g[k]=1;
+      }
+      sweep(g,grown,CLOSE,true);
+      sweep(grown,closed,CLOSE,false);
+    }
+  }
+  if (join) meetForecourts(closed,g,grown,drives,survey,x0,z0);
   let lip, street;
   if (fronts.length) {
     lip = new Uint8Array(W*W);
@@ -220,7 +276,9 @@ export function sealedGrid(cell, cx, cz, terrain = null, city, drawGreen = null)
     g.fill(0);
     grown.fill(0);
     for (const r of hard) if (walk(r)) thickLine(g, x0, z0, r.p, (r.w ?? 2) / 2 + SEAL_RES);
-    for (const f of cell.green) if (f.t === 'grass' && f.o?.length >= 3) {
+    // A fitted lawn already reaches the inside of the walk. Removing
+    // another whole row here would expose grass on its paved side.
+    for (const f of cell.green) if (f.t === 'grass' && !f._walkEdge && f.o?.length >= 3) {
       thickLine(grown, x0, z0, [...f.o, f.o[0]], 1.5 * SEAL_RES);
     }
     for (let i=0; i<closed.length; i++) if (g[i] && grown[i]) closed[i]=0;

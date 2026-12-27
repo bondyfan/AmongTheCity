@@ -2,13 +2,13 @@
   position: absolute; z-index: 3; display: flex; gap: 7px;
   top: calc(13px + env(safe-area-inset-top)); right: calc(62px + env(safe-area-inset-right));
 }
-.atc-app-actions button, .atc-set-head .atc-fullscreen {
+.atc-app-actions button, .atc-set-head .atc-fullscreen, #hud > .atc-fullscreen {
   font: 600 13px/1.2 system-ui,sans-serif; display: inline-flex; gap: 8px; align-items: center;
   justify-content: center; padding: 0 12px; min-height: 38px; min-width: 38px; border-radius: 11px;
   color: #fff3e1; background: #101525bd; border: 1px solid #ffffff35; cursor: pointer;
   -webkit-tap-highlight-color: transparent; touch-action: manipulation;
 }
-.atc-app-actions [hidden], .atc-set-head .atc-fullscreen[hidden] { display: none; }
+.atc-app-actions [hidden], .atc-set-head .atc-fullscreen[hidden], #hud > .atc-fullscreen[hidden] { display: none; }
 .atc-install svg, .atc-fullscreen svg { width: 18px; height: 18px; color: #ffd098; }
 .atc-fullscreen[aria-pressed="true"] svg { color: #83eed9; }
 .atc-app-actions button:hover, .atc-set-head .atc-fullscreen:hover { background: #27314c; }
@@ -28,9 +28,38 @@ html.mobile body:has(#atc-menu:not(.atc-menu-out)) #atc-gear {
 .mobile #atc-menu .atc-menu-inner {
   padding-top: calc(60px + env(safe-area-inset-top)); padding-bottom: max(14px, env(safe-area-inset-bottom));
 }
-@media (max-width: 1090px) {
-  .atc-app-actions .atc-fullscreen span { display: none; }
-  .atc-app-actions .atc-fullscreen { padding: 0; }
+.atc-app-actions { align-items: center; }
+#hud > .atc-fullscreen {
+  position: absolute; pointer-events: auto;
+  top: calc(94px + env(safe-area-inset-top));
+  right: calc(60px + env(safe-area-inset-right));
+}
+:is(.atc-app-actions, #hud) > .atc-fullscreen:not([aria-pressed="true"]) {
+  min-height: 46px; gap: 10px; padding: 0 17px;
+  background: #ff984f; color: #141414; border-color: #ffbb89;
+  box-shadow: 0 3px 14px #0005;
+  white-space: nowrap; font-size: 16px; font-weight: 800;
+}
+:is(.atc-app-actions, #hud) > .atc-fullscreen:not([aria-pressed="true"]) svg {
+  color: inherit; width: 22px; height: 22px; stroke-width: 2.4;
+}
+:is(.atc-app-actions, #hud) > .atc-fullscreen:not([aria-pressed="true"]):hover { background: #ffb078; }
+:is(.atc-app-actions, #hud) > .atc-fullscreen:focus-visible { outline: 3px solid white; outline-offset: 3px; }
+:is(.atc-app-actions, #hud) > .atc-fullscreen[aria-pressed="true"] { padding: 0; }
+:is(.atc-app-actions, #hud) > .atc-fullscreen[aria-pressed="true"] span { display: none; }
+@media (max-width: 800px), (max-height: 540px) {
+  :is(.atc-app-actions, #hud) > .atc-fullscreen:not([aria-pressed="true"]) {
+    min-height: 38px; gap: 6px; padding: 0 10px; font-size: 13px;
+  }
+  :is(.atc-app-actions, #hud) > .atc-fullscreen:not([aria-pressed="true"]) svg {
+    width: 17px; height: 17px;
+  }
+}
+@media (max-width: 430px) {
+  #atc-menu .atc-app-actions { gap: 4px; }
+  #atc-menu .atc-app-actions > .atc-fullscreen:not([aria-pressed="true"]) {
+    font-size: 12px; padding: 0 7px;
+  }
 }
 @media (max-width: 430px) {
   .atc-set-head .atc-fullscreen span { display: none; }

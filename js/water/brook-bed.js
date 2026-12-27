@@ -3,14 +3,40 @@ import { SURF } from '../surfaces.js';
 import { nearest, section, ease, sat, inMappedWater } from './brook.js';
 import { dressBanks } from './brook-bank.js';
 
+// Lower only the natural bank vertices crossed by an incoming channel.
+// The same ranges feed BankContact after worker transfer. Quays, piers,
+// locks and retaining walls are deliberately outside these ranges.
+export function openStreamMouths(sink,field,terrain) {
+  const ranges=sink.naturalBanks;
+  if(!ranges || !field?.mouths.length)return;
+  const cache=new Map();
+  for(let i=0;i<ranges.length;i+=2)for(let j=ranges[i];j<ranges[i+1];j++) {
+    const k=j*3,x=sink.pos[k],z=sink.pos[k+2];
+    const q=nearest(field,x,z);
+    if(!q || q.shore>=q.bank)continue;
+    const m=q.a.mouth??q.b.mouth;
+    if(!m || (x-m.x)**2+(z-m.z)**2>(m.w+q.bank)**2)continue;
+    const s=section(q,x,z,terrain,terrain?.heightAt(x,z)??0,cache);
+    const y=s.y-.04*(1-s.k);
+    if(y>=sink.pos[k+1])continue;
+    sink.pos[k+1]=y;
+    sink.ln[j*2+1]=sat(y-s.water+.22);
+    const nx=sink.nrm[k]*s.k,nz=sink.nrm[k+2]*s.k;
+    sink.nrm[k]=nx;sink.nrm[k+1]=Math.sqrt(Math.max(0,1-nx*nx-nz*nz));sink.nrm[k+2]=nz;
+  }
+}
+
 // Split only the ground reached by the stream. Subdivision of a shared edge
 // depends on its two endpoints alone. Each patch of land is
 // replaced once, even at a fork, with no overlapping polygon holes or caps.
 export function carveBrook(g,ox,oz,field,terrain,sink,water,detail,wet,sparse,ground=terrain) {
-  if(!field || !g)return g;
+  if(!field?.bins.size || !g)return g;
   const {position,uv,color,surf}=g.attributes;
   const ids=g.index?.array;
   const pos=[],tex=[],bed=[],flow=[],hydro=[],shade=[], cache=new Map();
+  // Keep the aerial UV intact. Fade the turf first, then the wider
+  // treeless verge, on the ground's own triangles.
+  const fringe=uv && !surf ? [] : null;
   const fixed=sink.mark(), before=sink.layer;
   // Elevation tiles can change after a streaming miss. Cache only within
   // this build, never against a long-lived feature or cell.
@@ -21,10 +47,10 @@ export function carveBrook(g,ox,oz,field,terrain,sink,water,detail,wet,sparse,gr
     let a=row.get(z);
     if(a)return a;
     const px=x+ox,pz=z+oz;
-    let q=nearest(field,px,pz,8);
+    let q=nearest(field,px,pz);
     // At ground-only distance the base quad has no polygon holes.
     if(!wet && q && inMappedWater(field.water,px,pz))q=null;
-    const dist=q?q.shore-q.bank:8;
+    const dist=q?q.shore-q.bank:5;
     a={x,z,px,pz,y,u,v,dist,q};
     row.set(z,a);
     return a;
@@ -36,8 +62,8 @@ export function carveBrook(g,ox,oz,field,terrain,sink,water,detail,wet,sparse,gr
       a.y=profile.y;
       a.q=profile;
       const damp=1-ease((profile.y-profile.water)/.26);
-      const moss=ease((profile.k-.35)*1.6)*(.65+.35*Math.sin(px*1.7+pz*.88));
-      const light=(1-.32*damp)*(.85+.4*profile.gravel+.15*Math.sin(7*px-3*pz));
+      const moss=ease((profile.k-.15)*1.6)*(.76+.24*Math.sin(px*1.7+pz*.88));
+      const light=(1-.42*damp)*(.87+.31*profile.gravel+.08*Math.sin(7*px-3*pz));
       a.rgb=[(.182-.098*moss)*light,(.134+.016*moss)*light,(.093+.015*profile.gravel-.042*moss)*light];
       a.snow=1-damp;
     }
@@ -57,6 +83,7 @@ export function carveBrook(g,ox,oz,field,terrain,sink,water,detail,wet,sparse,gr
   function dry(a){
     pos.push(a.x,a.y,a.z);
     if(uv)tex.push(a.u,a.v);
+    if(fringe)fringe.push(1-ease((a.dist-.73)/1.15),1-ease((a.dist-2)/2.5));
   }
   function surface(a){
     const q=a.q;
@@ -80,8 +107,10 @@ export function carveBrook(g,ox,oz,field,terrain,sink,water,detail,wet,sparse,gr
     const ox=a.px+t*dx-c.px,oz=a.pz+t*dz-c.pz;
     const inv=.035/Math.max(.001,Math.hypot(ox,oz));
     const x=ox*inv,z=oz*inv;
+    const lane=sink.ln.length;
     sink.quad(b.px,b.y,b.pz,a.px,a.y,a.pz,
       a.px+x,a.y-.034,a.pz+z,b.px+x,b.y-.034,b.pz+z,...a.rgb);
+    for(let i=lane;i<sink.ln.length;i+=2){sink.ln[i]=1;sink.ln[i+1]=-4;}
   }
   function triangle(a,b,c) {
     if(Math.min(a.dist,b.dist,c.dist)>=0 || !a.q || !b.q || !c.q){
@@ -134,7 +163,11 @@ export function carveBrook(g,ox,oz,field,terrain,sink,water,detail,wet,sparse,gr
   }
   function span(a,b) {
     const d=(a.x-b.x)**2+(a.z-b.z)**2;
-    return d>.53 && Math.min(a.dist,b.dist)<Math.sqrt(d)+.35 ? d : 0;
+    if(d<=.53 || Math.min(a.dist,b.dist)>=Math.sqrt(d)+.35)return 0;
+    // Let deep, gently varying water span larger facets. Always refine
+    // the actual contact line and both shoulders, independent of LOD.
+    if(a.q?.wide && b.q?.wide && Math.max(a.q.shore,b.q.shore)<-1.3 && d<=5)return 0;
+    return d;
   }
   function split(a,b,c,depth=0){
     const ab=span(a,b),bc=span(b,c),ca=span(c,a);
@@ -172,6 +205,7 @@ export function carveBrook(g,ox,oz,field,terrain,sink,water,detail,wet,sparse,gr
   const out=new THREE.BufferGeometry();
   out.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
   if(uv)out.setAttribute('uv',new THREE.Float32BufferAttribute(tex,2));
+  if(fringe && banks.length)out.setAttribute('uv1',new THREE.Float32BufferAttribute(fringe,2));
   if(surf)out.setAttribute('surf',new THREE.Float32BufferAttribute(new Float32Array(pos.length/3).fill(surf.getX(0)),1));
   if(color){
     const rgb=new Float32Array(pos.length);
@@ -194,7 +228,7 @@ export function trimBrookFill(g,fieldAt){
     const field=fieldAt(x,z);
     if(field) {
       const d=Math.max((ax-bx)**2+(az-bz)**2,(bx-cx)**2+(bz-cz)**2,(cx-ax)**2+(cz-az)**2);
-      const q=nearest(field,x,z,8);
+      const q=nearest(field,x,z,Math.max(8,field.radius));
       if(q && q.shore-q.bank<Math.sqrt(d)){
         changed=true;
         if(d<=.55 || n>=5) {

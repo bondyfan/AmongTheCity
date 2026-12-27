@@ -66,7 +66,7 @@ function spoke(s, a, r0, r1, w0, w1, x0, x1, deep, mat) {
 function build(R, W, design, lod) {
   const s = new Soup(true);
   const n = lod ? 8 : 24;
-  const rr = R * (design === 'steel' ? .60 : design === 'roadster' ? .815 : design === 'aero' ? .765 : design === 'five' ? .70 : .727);          // rim radius
+  const rr = R * (design === 'transit' ? .624 : design === 'steel' ? .60 : design === 'roadster' ? .815 : design === 'aero' ? .765 : design === 'five' ? .70 : .727);          // rim radius
   const hw = W / 2, hgt = R - rr;
   if (lod) {
     // distance wheel: a chamfered drum and a bright disc, about 60 triangles
@@ -175,7 +175,20 @@ function build(R, W, design, lod) {
       for (let j = 0; j < 6; j++) s.tri(h, q[j], q[(j + 1) % 6], 1, 0, 0);
     }
   }
-  if (design !== 'steel' && design !== 'steelw') {
+  if (design === 'transit') {
+    // A projecting hub surrounded by ten steel lug nuts.
+    const lip = ring(s,s.base(),16,xh+.013,.083,ALLOY_D);
+    const end = ring(s,s.base(),16,xh+.041,.073,STEEL);
+    band(s,lip,end,1,1);
+    cap(.074,xh+.042,STEEL);
+    cap(.051,xh+.047,GUN);
+    for (let i=0;i<10;i++) {
+      const a=i*Math.PI/5;
+      const nut=new THREE.CylinderGeometry(.013,.015,.025,6);
+      nut.rotateZ(Math.PI/2).translate(xh+.014,.11*Math.cos(a),.11*Math.sin(a));
+      s.add(nut,ALLOY_D);
+    }
+  } else if (design !== 'steel' && design !== 'steelw') {
     cap(hubR*.59,xh+.012,GUN);
     for (let j=0; j<5; j++) {
       const a=j*2*Math.PI/5;

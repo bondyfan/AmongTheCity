@@ -89,6 +89,16 @@ export function eatLayout(site) {
     }
     ti++;
   }
-  return { kind: 'fast', room, fixtures, points, seats, staff, counter, lane: { c: bd, b0: bd - 1.2, b1: bd + 1.2 },
+  // The door is on the outside wall, not on the inset furnishing rectangle.
+  // Follow the frontage opposite the terrace and round the end of the building.
+  // A tenant shares its host's pavement and does not own the whole corner.
+  let approach = null;
+  if (mc && !site.chain.arch.ceil) {
+    const [a,b] = room.from(site.door.x, site.door.z);
+    const side = site.spots.side;
+    const corner = (side > 0 ? site.hu : -site.hu) - room.r.u0 + side * .87;
+    approach = { a, b, side, corner, turn: Math.min(7, D * .58) };
+  }
+  return { kind: 'fast', room, approach, fixtures, points, seats, staff, counter, lane: { c: bd, b0: bd - 1.2, b1: bd + 1.2 },
     aC, aK, key: site.key, seed: (s) => hashK(site.key, s) };
 }

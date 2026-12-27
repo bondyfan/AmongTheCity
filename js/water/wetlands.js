@@ -8,8 +8,10 @@ import { WetlandLight } from './wetland-light.js';
 import { ShoreProfile, bankMaterial } from './shore-profile.js';
 import { ShoreGrass } from './shore-grass.js';
 import { shoreDebris } from './shore-debris.js';
+import { MappedWetlands } from './mapped-wetlands.js';
+import { marshSites, floatingLeaf, padGeometry } from './marsh-plants.js';
 
-const limits={cattail:240,reed:210,sedge:210,herb:48,straw:80,duckweed:120};
+const limits={cattail:240,reed:210,sedge:210,herb:48,straw:80,duckweed:260,pad:36};
 // Fade smaller silhouettes first. Keep an extra survey step beyond the
 // last visible blade so refreshing the ring doesn't move a row of plants.
 const fades={cattail:[34,49],reed:[34,49],sedge:[21,33],herb:[15,24],straw:[21,33]};
@@ -49,9 +51,14 @@ export class Wetlands {
   }
 
   update(eye,s,climate,now,boats) {
-    if (this.region!=='cz' || (s?.preset==='custom'?s.customBase:s?.preset)!=='ultra' ||
-        eye.y-this.world.terrain.heightAt(eye.x,eye.z)>49) {
-      if (this.group || this.job || this.anchor) this.dispose();
+    const preset=s?.preset==='custom'?s.customBase:s?.preset;
+    const high=eye.y-this.world.terrain.heightAt(eye.x,eye.z)>49;
+    if (this.region==='cz' && this.world.city.tile && !high) {
+      this.marsh??=new MappedWetlands(this.scene,this.world);
+      this.marsh.update(eye,preset,!!climate.bare,now,s?.grass!==false);
+    }
+    if (this.region!=='cz' || high || (preset!=='ultra' && !this.world.mappedWetlands)) {
+      if (this.group || this.job || this.anchor || (high && this.marsh)) this.dispose(high);
       return;
     }
     this.eye.copy(eye);
@@ -59,22 +66,31 @@ export class Wetlands {
     // Let a nearly completed survey finish during a drive. A teleport
     // should cut it short, as the old bank is already out of range.
     const moved=!this.anchor || Math.hypot(eye.x-this.anchor.x,eye.z-this.anchor.z)>(this.job?24:6);
-    if (this.season!==season || moved || (!this.job && now>=this.check)) {
+    const changed=this.season!==season || this.preset!==preset || this.grassEnabled!==s?.grass;
+    if (changed || moved || (!this.job && now>=this.check)) {
       const x=eye.x,z=eye.z, water=[];
-      for (let i=Math.floor((x-64)/CHUNK);i<=Math.floor((x+64)/CHUNK);i++)
+      if (preset==='ultra') for (let i=Math.floor((x-64)/CHUNK);i<=Math.floor((x+64)/CHUNK);i++)
         for (let j=Math.floor((z-64)/CHUNK);j<=Math.floor((z+64)/CHUNK);j++) {
           const key=i+','+j;
           if (!this.world.city.chunkIndex.get(key)?.water?.length) continue;
           const group=this.world.built.get(key);
           if (group) water.push(group);
         }
+      const blocks=this.marsh?.nearby(x,z,54)??[];
+      water.push(...blocks);
+      if (water.length) for (const {deck} of this.world.piers?.live?.values()??[]) {
+        const [l,t,r,b]=deck.box;
+        if (l<x+65 && r>x-65 && t<z+65 && b>z-65) water.push(deck);
+      }
       this.check=now+420;
       const boxes=water.length?berths(boats,x,z):[];
       const activity=boxes.length!==this.boxes?.length || boxes.some((b,i)=>{
         const o=this.boxes[i];
         return Math.abs(b.x-o.x)+Math.abs(b.z-o.z)>.52 || b.s*o.s+b.c*o.c<.98 || b.side!==o.side;
       });
-      if (moved || activity || season!==this.season || water.length!==this.water.length || water.some((g,i)=>g!==this.water[i])) {
+      if (moved || activity || changed || water.length!==this.water.length || water.some((g,i)=>g!==this.water[i])) {
+        this.preset=preset;
+        this.grassEnabled=s?.grass;
         this.anchor={x,z};
         this.water=water;
         this.boxes=boxes;
@@ -83,7 +99,7 @@ export class Wetlands {
             (this.shown && Math.hypot(x-this.shown.x,z-this.shown.z)>18)) {
           this.hide();
         }
-        this.job=water.length?this.fill(x,z,season):null;
+        this.job=water.length?this.fill(x,z,season,blocks):null;
       }
     }
     if (this.job) {
@@ -98,17 +114,21 @@ export class Wetlands {
     if (!this.group) return;
     this.group.visible=false;
     this.shown=null;
-    this.world.wetlandBank=null;
+    this.world.wetlandBank=this.world.naturalBanks??null;
     const water=this.world.mats.water;
     delete water.userData.wetlandMap;
     water.uniforms.uWetland.value=null;
     water.uniforms.uHasWetland.value=0;
   }
 
-  *fill(x,z,season) {
-    const bank=new ShoreProfile(season==='winter',(p,pad)=>underHull(this.boxes,p,pad));
-    const sites=yield* wetlandSites(this.world,x,z,60,bank);
-    if (!sites.length && !bank.indices.length) {
+  *fill(x,z,season,blocks=[]) {
+    const blocked=(p,pad=0)=>underHull(this.boxes,p,pad) ||
+      this.world.piers?.blocked?.(p.x,p.z,.95+pad);
+    const bank=new ShoreProfile(season==='winter',blocked,this.world.naturalBanks);
+    const sites=this.preset==='ultra'?yield* wetlandSites(this.world,x,z,60,bank):[];
+    if (blocks.length) yield* marshSites(sites,this.marsh,blocks,x,z,this.preset,this.grassEnabled!==false,season==='winter');
+    const fringe=bank.indices.length || bank.margin.length;
+    if (!sites.length && !fringe) {
       this.hide();
       return;
     }
@@ -122,24 +142,25 @@ export class Wetlands {
     const growth=winter ? .74 : spring ? .78 : 1;
     const lists=new Map(),distance=a=>(a.x-x)**2+(a.z-z)**2;
     for (const a of sites) {
-      if (underHull(this.boxes,a)) continue;
-      if (winter && (a.kind==='duckweed'||a.kind==='herb'||a.tone<.42)) continue;
+      if (blocked(a)) continue;
+      if (winter && (floatingLeaf(a.kind)||a.kind==='herb'||a.tone<.42)) continue;
       if (winter && (a.kind==='reed'||a.kind==='sedge') && a.tone<.85) continue;
-      if (a.kind==='duckweed' && (spring || autumn) && a.tone<.75) continue;
+      if (floatingLeaf(a.kind) && (spring || autumn) && a.tone<.75) continue;
       if (a.kind==='herb' && (spring || autumn)) continue;
       const kind=winter && a.kind!=='cattail'?'straw':a.kind;
-      if (kind!=='duckweed' && distance(a)>(fades[kind][1]+7)**2) continue;
+      if (!floatingLeaf(kind) && distance(a)>(fades[kind][1]+7)**2) continue;
       if (!lists.has(kind)) lists.set(kind,[]);
       lists.get(kind).push(a);
     }
     for (const kind of lists.keys()) {
       if (this.pools.has(kind)) continue;
       yield;
-      const floating=kind==='duckweed';
+      const floating=floatingLeaf(kind);
       const water=this.world.mats.water;
       const materials=floating?null:plantMaterials(water,this.eye,fades[kind],this.light.map);
-      const material=floating ? yield* duckweedMaterial(water) : materials.mat;
-      const g=floating?new T.PlaneGeometry(1,.84,5,4).rotateX(-Math.PI/2):plantGeometry(kind,winter);
+      const material=kind==='pad'?new T.MeshStandardMaterial({vertexColors:true,roughness:.48,side:T.DoubleSide}):
+        floating ? yield* duckweedMaterial(water) : materials.mat;
+      const g=kind==='pad'?padGeometry():floating?new T.PlaneGeometry(1,.84,5,4).rotateX(-Math.PI/2):plantGeometry(kind,winter);
       const mesh=new T.InstancedMesh(g,material,limits[kind]);
       mesh.name='wetland-'+kind;
       mesh.userData.winter=winter;
@@ -155,11 +176,13 @@ export class Wetlands {
     }
     // Never edit the visible buffer across multiple frames.
     for (const [kind,list] of lists) {
-      if (list.length>limits[kind]) {
+      const max=kind==='duckweed' && !blocks.length?120:limits[kind];
+      const cap=Math.round(max*({low:.18,medium:.42,high:.73}[this.preset]??1));
+      if (list.length>cap) {
         list.sort((a,b)=>distance(a)-distance(b));
-        list.length=limits[kind];
+        list.length=cap;
       }
-      const buffer=this.staging.get(kind),floating=kind==='duckweed';
+      const buffer=this.staging.get(kind),floating=floatingLeaf(kind);
       for (let i=0;i<list.length;i++) {
         if (i%24===0) yield;
         const a=list[i],h=floating?a.h:a.h*growth;
@@ -180,7 +203,7 @@ export class Wetlands {
       }
     }
     yield* this.light.survey(lists,growth);
-    if (bank.indices.length && !this.bank) {
+    if (fringe && !this.bank) {
       const mat=yield* bankMaterial();
       this.bank=new T.Mesh(new T.BufferGeometry(),mat);
       this.bank.name='Wetland bank';
@@ -196,7 +219,7 @@ export class Wetlands {
     // Keep a fixed ceiling even in a maze of inlets. Prepare the replacement
     // off screen so foliage, bank contact and debris always switch together.
     let details=null,geometry=null;
-    if (bank.indices.length) {
+    if (fringe) {
       if (!this.grass) {
         yield;
         this.grass=new ShoreGrass(this.group,this.world.mats.water,this.eye,this.light.map);
@@ -205,7 +228,7 @@ export class Wetlands {
       bank.margin.sort((a,b)=>a.dist-b.dist);
       details=yield* shoreDebris(bank,season);
       yield;
-      geometry=bank.geometry();
+      if (bank.indices.length) geometry=bank.geometry();
     }
     yield;
     if (this.bank) {
@@ -218,13 +241,12 @@ export class Wetlands {
       if (this.bank.visible) {
         this.bank.geometry.dispose();
         this.bank.geometry=geometry;
-        this.grass.commit();
-      } else {
-        this.grass?.hide();
       }
+      if(fringe) this.grass.commit();
+      else this.grass?.hide();
     }
     this.light.commit();
-    this.world.wetlandBank=this.bank?.visible?bank:null;
+    this.world.wetlandBank=this.world.naturalBanks??(this.bank?.visible?bank:null);
     const water=this.world.mats.water;
     water.userData.wetlandMap=this.light.map;
     water.uniforms.uWetland.value=this.light.map;
@@ -247,10 +269,11 @@ export class Wetlands {
       m.boundingSphere.radius+=.2;
     }
     this.group.userData.season=season;
-    this.group.visible=lists.size>0 || !!this.bank?.visible;
+    this.group.visible=lists.size>0 || !!fringe;
   }
 
-  dispose() {
+  dispose(releaseAtlas=true) {
+    if (releaseAtlas) {this.marsh?.dispose();this.marsh=null;}
     this.hide();
     this.light?.map.dispose();
     if (this.bank) {

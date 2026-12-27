@@ -67,6 +67,7 @@ export class WaterPlay {
     const spawn=!this.ride && free.length<6 && !free.some(b=>distance(pos,b)<92);
     const pass=this.trafficIn<=0 && !this.boats.some(b=>b.ai);
     if(!spawn && !pass) return;
+    if(this.world.piers?.settling()) return;
     const bank=this.waters.bank(pos.x,pos.z,85,true);
     if(!bank) return;
     if(spawn) {
@@ -92,7 +93,8 @@ export class WaterPlay {
       if(b.ai || Math.abs(p.y-b.y)>4.4) continue;
       const dist=distance(b,p.pos);
       if(dist>=d || dist>=4.2) continue;
-      if(!this.swim && this.waters.at(p.pos.x,p.pos.z) && this.waters.deck(p.pos.x,p.pos.z,p.y)) continue;
+      if(!this.swim && this.waters.at(p.pos.x,p.pos.z) && this.waters.deck(p.pos.x,p.pos.z,p.y)
+          && !Number.isFinite(this.world.piers?.floor(p.pos.x,p.pos.z))) continue;
       best=b; d=dist;
     }
     return best;
@@ -181,6 +183,7 @@ export class WaterPlay {
     const w=this.waters.entry(c.x,c.z,c.y);
     if(!w || w.pool) return false;
     const level=this.waters.level(w,c.x,c.z);
+    if(this.world.naturalBanks?.dryAt(c.x,c.z,level)) return false;
     if(c.air && c.y>level+.48) return false;
     const sign=c.speed<0?-1:1;
     const v=clamp(Math.abs(c.speed),2.6,15);
@@ -271,7 +274,7 @@ export class WaterPlay {
     }
     if(!this.active && !interrupt && p.grounded && p.speed>.32 && this.fx.age>.36) {
       const {x,z}=p.pos,cell=this.world.city?.chunkIndex?.get(chunkKey(x,z));
-      const q=cell?.brooks?.length && brookAt(cell,x,z,this.world.terrain);
+      const q=(cell?.brooks?.length && brookAt(cell,x,z,this.world.terrain)) || this.world.mappedWetlands?.at(x,z);
       // The shoe plays its own splash on contact. Keep this visual burst silent.
       if(q && q.depth>.025 && p.y<q.water+.02 && Math.abs(p.y-q.y)<.13)
         this.fx.burst(x,q.water,z,.085+Math.min(.15,p.speed*.027),true,false);

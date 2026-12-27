@@ -94,6 +94,11 @@ function building(sim, m, x, y, z) {
     const reveal = flat ? flat.side * 0.38 : 0;
     const height = (p.floors[fi + 1]?.y ?? p.top) - floor.y;
     opening = Math.max(opening, throughGlass(sim, x + reveal * p.fr.vx, floor.y, z + reveal * p.fr.vz, height));
+    if (m.openCasements) for (const w of m.openCasements) {
+      if (w.leaf.y<floor.y || w.leaf.y>=floor.y+height) continue;
+      const range=Math.hypot(w.x-x,w.leaf.y-y-1.5,w.z-z);
+      opening=Math.max(opening,.86*Math.sin(w.angle)*near(range,4.2));
+    }
   }
   // The street reaches an open stairwell without traversing each slab.
   const height = 1 / (1 + level * (stair ? 0.045 : 0.12));

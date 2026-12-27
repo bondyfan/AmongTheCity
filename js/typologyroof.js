@@ -12,6 +12,7 @@ import { pragueRoof } from './roofgrammar.js';
 import { pragueRoofSite, pragueSection } from './prague-roof.js';
 import { clearRoof, deckPlan } from './prague-deck.js';
 import { houseWings } from './roof-house.js';
+import { planTerrace } from './terrace-roof.js';
 import { lots as surveyedHouses } from './brozanska-ultra/houses/lots.js';
 import { rnd } from './typologycells.js';
 import { shapeOf, zoneRnd } from './typologyshape.js';
@@ -211,6 +212,8 @@ export function roofOf(f, typ) {
   }
   if (local) pragueSection(f, typ, roof, S);
   else if (CZ_ROOFS && typ === 'house') houseRoof(f, S, roof, id);
+  else if (CZ_ROOFS && typ === 'tenement' && f.t === 'residential' && f._pw && !praguePlace(f))
+    planTerrace(f, S, roof);
   if (CZ_ROOFS && (typ === 'house' || typ === 'civic') && roof.shape === 'gable' &&
       S.area < 300 && S.fill < .96 && !praguePlace(f) && !f._lm && !f._sq && !f.mappedRoof &&
       f.ro == null && f.rd == null && !surveyedHouses.has(f._id) && !supportsGable(f.o, S)) {

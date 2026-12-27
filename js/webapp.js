@@ -14,11 +14,13 @@ function fullscreenElement() {
 function refresh() {
   const full = !!fullscreenElement();
   for (const button of document.querySelectorAll('.atc-fullscreen')) {
+    const locked = !full && !!document.pointerLockElement && button.parentElement?.id === 'hud';
     button.setAttribute('aria-pressed', String(full));
-    const label = full ? 'Ukončit celou obrazovku' : 'Celá obrazovka';
+    const label = full ? 'Ukončit celou obrazovku' : locked ? 'Celá obrazovka · Esc pro kurzor' : 'Celá obrazovka';
     button.title = label;
     button.setAttribute('aria-label', label);
     button.querySelector('span').textContent = label;
+    button.querySelector('path').setAttribute('d', full ? 'M4 9h5V4m6 0v5h5M9 20v-5H4m16 0h-5v5' : expand);
     button.hidden = !full && matchMedia('(display-mode: fullscreen)').matches;
   }
   for (const button of document.querySelectorAll('.atc-install')) {
@@ -40,12 +42,13 @@ function control(cls, path, title) {
   return b;
 }
 
+const expand = 'M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5';
 export function fullscreenControl() {
   const root = document.documentElement;
   const request = document.fullscreenEnabled === true ? root.requestFullscreen
     : document.webkitFullscreenEnabled === true ? root.webkitRequestFullscreen : null;
   if (!request) return null;
-  const button = control('atc-fullscreen', 'M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5', 'Celá obrazovka');
+  const button = control('atc-fullscreen', expand, 'Celá obrazovka');
   button.onclick = async () => {
     try {
       if (fullscreenElement()) await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
@@ -100,6 +103,8 @@ export function appMenuActions() {
 }
 
 export function initWebApp() {
+  const screen = fullscreenControl();
+  if (screen) document.getElementById('hud')?.append(screen);
   window.addEventListener('beforeinstallprompt', e => {
     e.preventDefault();
     installPrompt = e;
@@ -110,7 +115,7 @@ export function initWebApp() {
     installPrompt = null;
     refresh();
   });
-  for (const type of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(type, refresh);
+  for (const type of ['fullscreenchange', 'webkitfullscreenchange', 'pointerlockchange']) document.addEventListener(type, refresh);
   window.addEventListener('pageshow', refresh);
   refresh();
   if (import.meta.env.PROD && 'serviceWorker' in navigator)

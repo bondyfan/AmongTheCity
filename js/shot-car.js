@@ -200,13 +200,19 @@ export function updateFlats(car, body) {
 }
 
 export function damageCar(hit) {
+  return breakCarPart(hit,true);
+}
+
+// Shots pay per part. A crash already paid for the whole impact, including
+// any glass, tyres or lights that happened to be inside the dent.
+export function breakCarPart(hit,charge=false) {
   const {object:car,part,index} = hit;
   if (hit.pane) {
     const panes=car.panes??={};
     const pane=panes[hit.pane.key]??={...hit.pane,hits:[]};
     if(pane.hits.length>=3) return {destroyed:false};
     pane.hits.push(hit.localHit);
-    car.damage=Math.min(1.2,(car.damage??0)+.016);
+    if (charge) car.damage=Math.min(1.2,(car.damage??0)+.016);
     displayPane(car,pane,own);
     return {pane:true,stage:pane.hits.length,destroyed:pane.hits.length===3};
   }
@@ -214,7 +220,7 @@ export function damageCar(hit) {
     const bit = 1 << index;
     if (car.brokenLamps & bit) return {destroyed:false};
     car.brokenLamps = car.brokenLamps | bit;
-    car.damage = Math.min(1.2,(car.damage ?? 0)+.035);
+    if (charge) car.damage = Math.min(1.2,(car.damage ?? 0)+.035);
     const {near,far} = car.mesh.userData.lod;
     for (const group of [near, far, car._tr?.grp]) {
       if (group) for (const m of group.children) extinguish(car,m,index);
@@ -224,12 +230,12 @@ export function damageCar(hit) {
   if (part === 'tyre') {
     hit.puncture = puncture(car,index);
     if (hit.puncture) {
-      car.damage = Math.min(1.2,(car.damage ?? 0)+.04);
+      if (charge) car.damage = Math.min(1.2,(car.damage ?? 0)+.04);
       collapseWheel(car,index);
     }
     return {destroyed:hit.puncture};
   }
-  car.damage = Math.min(1.2,(car.damage ?? 0)+.016);
+  if (charge) car.damage = Math.min(1.2,(car.damage ?? 0)+.016);
   return {destroyed:false};
 }
 
@@ -266,9 +272,9 @@ export function recallParts(owner,id,car) {
 export function restoreParts(car,record) {
   if (!car.mesh?.userData?.lod) return;
   for (let i=0;i<5;i++) if (record.brokenLamps & (1<<i))
-    damageCar({object:car,part:'lamp',index:i});
+    breakCarPart({object:car,part:'lamp',index:i});
   for (let i=0;i<(car._tr ? 10 : 4);i++) if (record.flatTyres & (1<<i))
-    damageCar({object:car,part:'tyre',index:i});
+    breakCarPart({object:car,part:'tyre',index:i});
   if(record.panes) {
     car.panes={...car.panes,...record.panes};
     for(const pane of Object.values(record.panes)) displayPane(car,pane,own);

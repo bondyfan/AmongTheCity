@@ -8,12 +8,12 @@ function balanceLight(renderer,scene,camera,geometry,material) {
 
 // One batch of solids with baked light from the ceiling grid, one of prints.
 // Work in metres around the doorway to retain small details far from Pardubice.
-export function fixtureBatch(group,desks) {
+export function fixtureBatch(group,desks,corner) {
   const block=new T.BoxGeometry(), pin=new T.CylinderGeometry(.5,.5,1,7);
   const pos=[],rgb=[],idx=[],points=[],uv=[],faces=[];
   const m=new T.Matrix4(),v=new T.Vector3(),s=new T.Vector3(),q=new T.Quaternion(),e=new T.Euler();
   const color=new T.Color(),up=new T.Vector3(0,1,0);
-  const {canvas,tiles}=printSheet(desks);
+  const {canvas,tiles}=printSheet(desks,corner);
 
   function add(geo,x,y,z,w,h,d,c,rotation=0,light=1) {
     if(rotation!==q) q.setFromEuler(Array.isArray(rotation)?e.set(...rotation):e.set(0,rotation,0));
@@ -70,7 +70,7 @@ export function fixtureBatch(group,desks) {
 
 // Stone tiles, joint lines and soft contacts under the fixtures. This sheet
 // follows the actual floor plan including the open warehouse doorway.
-export function floorTiles(group,{width,depth,items,split,gate}) {
+export function floorTiles(group,{width,depth,items,split,gate,sideDoor}) {
   const canvas=document.createElement('canvas');
   canvas.width=canvas.height=1024;
   const g=canvas.getContext('2d');
@@ -84,7 +84,23 @@ export function floorTiles(group,{width,depth,items,split,gate}) {
     g.fillStyle='rgb('+c+','+(c-3)+','+(c-9)+')';
     g.fillRect(x,z,.889,.439);
   }
-  for(const {x,z,w,d} of items) {
+  if(sideDoor) {
+    const start=-width/2;
+    g.fillStyle='#242931';
+    g.fillRect(start,-sideDoor-1.10,1.30,2.2);
+    g.fillStyle='#464e53';
+    for(let i=0;i<30;i++)g.fillRect(start+.04+i*.041,-sideDoor-1.06,.02,2.12);
+  }
+  for(const {x,z,w,d,type} of items) {
+    // Keep the cross passages clear at the ends of the long runs.
+    if(sideDoor && type==='rack') {
+      g.fillStyle='#f7bd38';
+      for(const k of [-1,1]) {
+        const end=z+k*(d/2+.11);
+        g.fillRect(x-w/2-.08,end-.035,w+.16,.07);
+        for(const a of [-1,1])g.fillRect(x+a*(w/2+.08)-.035,end,.07,-k*.46);
+      }
+    }
     for(let i=1;i<=16;i++) {
       const t=i*.025;
       g.fillStyle='rgba(15,23,29,'+(.055-i*.0033)+')';

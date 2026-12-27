@@ -26,7 +26,8 @@ import { stampPolygon } from './polygon-grid.js';
 import { region } from './regions.js';
 import { YardCover } from './grass-yard.js';
 import { brookField, nearest as nearestBrook, section as bankSection } from './water/brook.js';
-import { pavingBorder, onPaving } from './grass-paving.js';
+import { channelReach } from './water/brook-survey.js';
+import { pavingBorder, onPaving, trimLawn } from './grass-paving.js';
 import { trimMemorialPaths } from './staromak/lawn.js';
 import { bankHeight } from './grass-slope.js';
 import { centreGrowth, trackFinish, trackRelief } from './forest-track.js';
@@ -36,7 +37,7 @@ import { meadowBorders, meadowMargins } from './meadow-border.js';
 import { eachGroundRing } from './surface-plan.js';
 import { CHUNK, LAYER_Y } from './config.js';
 import { chunkKey, bridgeDeckHeight, roadGradeY, polylineLength, streetOf, polygonArea } from './geo.js';
-import { sealedGrid, SEAL_RES, isHardWay } from './sealed.js';
+import { sealedGrid, forecourtDrive, SEAL_RES, isHardWay } from './sealed.js';
 import { vergeAt, bayAt, BAY_W, KERB_W } from './streets.js';
 import { hasHighwayVerge, motorwayVerge, vergeDrops, onMotorwayAsphalt } from './mwground.js';
 
@@ -130,7 +131,7 @@ export class GrassMask {
    * it is bare, and the chunk goes on the queue.
    */
   heightAt(x, z, raised = false, edge = null) {
-    if (edge) { edge.distance = Infinity; edge.dynamic = false; edge.floor = NaN; edge.track = false; }
+    if (edge) { edge.distance = edge.second = Infinity; edge.dynamic = false; edge.floor = NaN; edge.track = false; }
     const key = chunkKey(x, z);
     const m = this.masks.get(key);
     if (!m) { this.request(key); return -1; }
@@ -154,10 +155,15 @@ export class GrassMask {
         const ex=x-ax-t*dx, ez=z-az-t*dz;
         const d=Math.hypot(ex,ez);
         const half=roadLimit(link.segment,t,ex,ez,raised);
-        if (edge && d>0 && d-half<edge.distance) {
-          edge.distance=d-half;
-          edge.nx=ex/d;
-          edge.nz=ez/d;
+        if (edge && d>0) {
+          // A fan aligned with one kerb can still reach the crossing road.
+          const gap=d-half;
+          if (gap<edge.distance) {
+            edge.second=edge.distance;
+            edge.distance=gap;
+            edge.nx=ex/d;
+            edge.nz=ez/d;
+          } else if (gap<edge.second) edge.second=gap;
         }
         if (d<=half) {
           const strip = link.segment.strip;
@@ -178,9 +184,16 @@ export class GrassMask {
         return centre;
       }
     }
-    if (cm===UNMAPPED && m.paving?.[index]) {
-      if (edge) edge.dynamic=true;
-      if (onPaving(this.yards.ground(key),x,z,m.paving[index],edge)) return 0;
+    if (cm && m.paving?.[index] && !raised) {
+      // The centre of a one-metre cell can be on the opposite side of
+      // a diagonal verge. Covered paving does not suppress a mapped lawn.
+      const lawn=m.lawns?.find(g=>inside(g.o,x,z) && !g.i?.some(h=>inside(h,x,z)));
+      if (lawn) {
+        if (edge) trimLawn(edge,x,z,lawn);
+      } else {
+        if (edge) edge.dynamic=true;
+        if (onPaving(this.yards.ground(key),x,z,m.paving[index],edge)) return 0;
+      }
     }
     if (raised && cm) return 24;
     if (cm && m.yard?.[index] && !this.yards.lawn(key,x,z,m.yard[index]===2)) return 0;
@@ -270,7 +283,7 @@ export class GrassMask {
     if(cell.brooks?.length) {
       m.brook=brookField(cell,x0,z0);
       m.brookZone=new Uint8Array(N*N).fill(1);
-      for (const w of cell.brooks) stampLine(m.brookZone,x0,z0,w.p,7);
+      for (const w of cell.brooks) stampLine(m.brookZone,x0,z0,w.p,channelReach(w)-3);
     }
     for (const w of cell.pools ?? []) if (w.outdoor) {
       fillPolygon(m, x0, z0, w.o, w.i, 0);
@@ -299,6 +312,10 @@ export class GrassMask {
     for (const r of ways) {
       yield;
       const hw = (r.w ?? 3) / 2;
+      if (r._serviceLoop) {
+        const [x,z]=r._isl;
+        stampLine(m,x0,z0,[[x,z],[x,z]],r._serviceLoop+BORDER);
+      }
       if (r.br && this.terrain) {
         stampLine(m, x0, z0, r.p, hw + .6, -1, hw + .6, r, this.terrain);
         continue;
@@ -336,7 +353,7 @@ export class GrassMask {
     // where the bench never bites (flat ground, embankments) nothing changes
     // and the verges keep their grass.
     if (this.terrain) {
-      for (const r of border ? ways : cell.roads) {
+      for (const r of ways) {
         if (!r.br && r.p?.length > 1) yield* shearLine(m, x0, z0, r, (r.w ?? 3) / 2 + 4.5, this.terrain);
       }
       for (const r of rails) {
@@ -353,19 +370,22 @@ export class GrassMask {
     // where OSM drew a lawn the lawn wins, because this is for the silence
     // between features and not an argument with the map.
     yield;
-    const sealed = sealedGrid(cell, ci, cj, this.terrain, this.city);
+    const survey = this.ground?.rectsIn && cell.roads?.some(forecourtDrive) && !this.yards?.ground(key).material
+      ? this.ground.rectsIn(x0,z0) : null;
+    const sealed = sealedGrid(cell, ci, cj, this.terrain, this.city, null, survey);
     yield;
     if (sealed) {
       const step = SEAL_RES / RES;                    // mask cells per sealed cell
       const border = this.yards && pavingBorder(sealed);
+      if (border) m.lawns=cell.green.filter(g=>g.t==='grass' && g.o?.length>=3);
       for (let j = 0; j < N; j++) {
         const sj = (j / step) | 0;
         for (let i = 0; i < N; i++) {
           const k = j * N + i;
-          if (m[k] !== UNMAPPED) continue;
+          if (m[k] !== UNMAPPED && !(m[k]===MOWN && m.lawns?.length)) continue;
           const s=sj*(N/step)+((i/step)|0);
           if (border?.[s]) (m.paving ??= new Uint8Array(N*N))[k]=border[s];
-          else if (sealed[s]) m[k] = 0;
+          else if (sealed[s] && m[k]===UNMAPPED) m[k] = 0;
         }
       }
     }

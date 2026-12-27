@@ -1,16 +1,20 @@
 import { region } from '../../regions.js';
 import { TYPES, VARIANTS, seasonTable } from './calendar.js';
-import { Survey, raster, nearSlot, farSlot, slotKey } from './survey.js';
+import { GRID, Survey, raster, nearSlot, farSlot, slotKey } from './survey.js';
 import { TRACK_WORDS, Tracks } from './tracks.js';
 
 export const COARSE=48, FINE=120;
 const PACKED=COARSE**2/2;
 const HEAD=4+TYPES*VARIANTS*16;
-export const FAR=0, NEAR=32*32*(PACKED+1), RUT=NEAR+16*(FINE**2+1);
+export const FAR=0, NEAR=32*32*(PACKED+1), RUT=NEAR+GRID**2*(FINE**2+1);
 const BYTES=(HEAD+RUT+256*TRACK_WORDS)*4;
 const order=[];
 for(let z=-15;z<=15;z++)for(let x=-15;x<=15;x++)order.push({x,z,r:x*x+z*z});
 order.sort((a,b)=>a.r-b.r);
+const localOrder=[];
+for(let j=-GRID/2;j<GRID/2;j++)for(let i=-GRID/2;i<GRID/2;i++)
+  localOrder.push({i,j,r:(i+.5)**2+(j+.5)**2});
+localOrder.sort((a,b)=>a.r-b.r);
 
 function cellCount(s){
   if(!s)return 0;
@@ -34,7 +38,11 @@ export class CropAtlas {
   write=(at,data)=>this.device.queue.writeBuffer(this.buffer,(HEAD+at)*4,data);
   tread=(slot,words)=>this.write(RUT+slot*TRACK_WORDS,words);
   read=(x,z)=>{
-    const i=Math.floor(x/60),j=Math.floor(z/60),t=this.near[nearSlot(i,j)];
+    // On lower presets the active window is smaller than the ring buffer.
+    // A valid key outside that window can still belong to a previous drive.
+    const i=Math.floor(x/60),j=Math.floor(z/60);
+    if(i<this.left || i>=this.right || j<this.top || j>=this.bottom)return 0;
+    const t=this.near[nearSlot(i,j)];
     return t?.i===i&&t.j===j&&t.live?t.cells[Math.floor(z*2-j*FINE)*FINE+Math.floor(x*2-i*FINE)]:0;
   };
 
@@ -64,10 +72,15 @@ export class CropAtlas {
     }
   }
 
-  local(world,eye){
+  local(world,eye,extent){
     const x=Math.round(eye.x/60),z=Math.round(eye.z/60);
+    const half=extent<=88?2:GRID/2;
+    this.left=x-half;this.right=x+half;
+    this.top=z-half;this.bottom=z+half;
     let quota=3,live=false;
-    for(let j=z-2;j<z+2;j++)for(let i=x-2;i<x+2;i++){
+    for(const o of localOrder){
+      if(half===2 && o.r>4.5)break;
+      const i=x+o.i,j=z+o.j;
       const slot=nearSlot(i,j);
       let t=this.near[slot];
       const cell=world.city.chunkIndex.get((i>>1)+','+(j>>1));
@@ -109,10 +122,13 @@ export class CropAtlas {
     this.survey.update(eye);
     const air=eye.y-world.terrain.heightAt(eye.x,eye.z);
     this.wide(eye,air);
-    const live=air<100 && this.local(world,eye);
-    const stand=live&&settings.grass!==false&&climate.snow<.46&&air<distances[1];
+    const extent=distances[2]??distances[1];
+    const local=air<Math.max(100,extent);
+    const live=local && this.local(world,eye,extent);
+    const stand=live&&settings.grass!==false&&climate.snow<.46&&air<extent;
     this.tracks.update(live?(player?.inCar||player?.bike):null,this.read,this.tread);
-    const h=this.header,r=this.radius*240,a=stand?distances[0]:0,b=stand?distances[1]:0,c=air<100?1:0;
+    // w doubles as the fine parcel flag when geometry is switched off.
+    const h=this.header,r=this.radius*240,a=stand?distances[0]:0,b=stand?distances[1]:0,c=stand?extent:local?1:0;
     if(h[0]!==r||h[1]!==a||h[2]!==b||h[3]!==c){
       h.set([r,a,b,c]);
       this.device.queue.writeBuffer(this.buffer,0,h);

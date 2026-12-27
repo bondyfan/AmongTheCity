@@ -12,6 +12,7 @@ import { cover } from './match-map.js';
 import { makeHud } from './match-hud.js';
 import { Round } from './match-rules.js';
 import { matchGPU,matchFrame } from './match-gpu.js';
+import { getSettings } from '../settings.js';
 import { flatDeckContacts } from '../groundblob.js';
 import { untrackBody } from '../peopleshadows.js';
 import { createStaging } from './match-staging.js';
@@ -274,6 +275,7 @@ export function createView(root,controls,session,index,exit,signal) {
       if(countdown!==sec){tone(680,.14,.12);countdown=sec;}
     }
     hud(game,index,now,a,hit,hurt,document.pointerLockElement===canvas);
+    frame.settings.colorGrading=getSettings().colorGrading;
     renderer.render();
   }
   const now=performance.now();

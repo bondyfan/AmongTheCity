@@ -2,6 +2,8 @@ import { GroundContact, wheelPoint } from './ground-contact.js';
 import { clearWheels, publishWheels } from './offroad-contact.js';
 import { readTread, seatWheel } from './tyre-ground.js';
 import { rollingLoad, roughness, tyreRelief } from './tyre-relief.js';
+import { climate } from './climate.js';
+import { hasPuddles } from './puddles.js';
 
 // Only driven cars need this cache. Each corner keeps its own deck choice,
 // so the right wheels can be on a verge while the left stay on a bridge.
@@ -31,7 +33,8 @@ export function carTerrain(car, dt, world) {
   const s = car._ride;
   if (!s) return;
   if (car.air) { s.refresh = 0; return; }
-  const refresh = (s.refresh -= dt) <= 0 || Math.hypot(car.x - s.probeX, car.z - s.probeZ) >= .45;
+  const rain = hasPuddles(climate);
+  const refresh = (s.refresh -= dt) <= 0 || Math.hypot(car.x - s.probeX, car.z - s.probeZ) >= .45 || rain !== s.rain;
   s.elapsed += dt;
   const rx = Math.cos(car.heading), rz = -Math.sin(car.heading);
   let active = false, loose = 0;
@@ -42,7 +45,7 @@ export function carTerrain(car, dt, world) {
     w.dx = x == null ? 0 : w.x - x;
     w.dz = z == null ? 0 : w.z - z;
     if (refresh) {
-      readTread(s, w, world, car, w.x, w.z, car.y);
+      readTread(s, w, world, car, w.x, w.z, car.y, rain);
       w.rough = w.loose ? roughness(w.id, true) : 0;
       w.level = null;
     } else {
@@ -53,6 +56,7 @@ export function carTerrain(car, dt, world) {
     if (w.rough) active = true;
   }
   if (refresh) {
+    s.rain = rain;
     s.refresh = speed < .15 ? .24 : .075;
     s.probeX = car.x; s.probeZ = car.z;
     s.active = active;

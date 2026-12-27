@@ -1,6 +1,8 @@
 import { region } from './regions.js';
 const MAHE = region().id === 'mahe';
 import { profiles, localPaint } from './mahe/fleet.js';
+import { fleetIndex } from './transit/fleet.js';
+import { printBus, sweepPrints } from './transit/film.js';
 import { picasso, citroenBadge } from './picasso.js';
 import { golf4, volkswagenBadge } from './golf4.js';
 // ---- Vehicles: the cars + arcade drive physics (v6: real sheet metal) ----
@@ -46,7 +48,7 @@ import * as THREE from 'three';
 import { climate } from './climate.js';
 import { serviceBrake, lockedRear, stabilityBrake, weatherGrip, cornerDriveLimit } from './carcontrol.js';
 import { CAR, CAR_COLORS, LAYER_Y } from './config.js';
-import { dentCar, crushDepth } from './crumple.js';
+import { dentCar, crushDepth, impactContact, finishContacts, crushImpact } from './crumple.js';
 export { dentCar };
 import { flatDrag } from './flat-tyres.js';
 import { clearVehicleCracks } from './vehicle-panes.js';
@@ -70,10 +72,12 @@ import { hookScene, setCarInstancing, carInstancingOn, carInstanceStats } from '
 import { attachTrailer, updateTrailer, updateBlink } from './semitrailer.js';   // round 8: the articulated lorry, indicators
 import { tyreContact } from './wheelshade.js';
 import { startCarTerrain, carTerrain, ridePlane, endCarTerrain } from './car-terrain.js';
+import { rainDrag } from './rain-drag.js';
 import { pitchOf } from './roadpose.js';
 import { sameLevel, inBand } from './levelsep.js';
-import { discOffsets, hullPushOut, hullReach } from './carhull.js';
+import { hullPushOut, hullReach } from './carhull.js';
 import { barrierContact } from './mwsolid.js';
+import { POLE_R, FELL_SPEED } from './poles.js';
 import { crash, sfxAt, skidChirp, skidBark } from './audio.js';   // no-ops headless — safe for node --check/tests
 
 const clamp = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
@@ -261,21 +265,23 @@ function badgeMatFor(brand) {
 
 // ---- license plates: white EU plate, Pardubice's "5E" series ----
 // The registration hashes off kind+paint so it is DETERMINISTIC — the same
-// blue Octavia always wears the same number, front and rear, without storing
-// anything per car. The cache is bounded by |kinds| × |color pools|.
-function drawPlate(kind, hex) {      // (hex: any number the text is hashed from)
+// blue Octavia always wears the same number, front and rear. The radio reads
+// that exact string from the decal via the vehicle mesh.
+function plateText(kind, hex) {
   let h = hex >>> 0;
   for (let i = 0; i < kind.length; i++) h = Math.imul(h ^ kind.charCodeAt(i), 0x01000193) >>> 0;
   h = Math.imul(h ^ (h >>> 15), 0x85ebca6b) >>> 0;
   const d = (s) => (h >>> s) % 10;
-  const text = `5E${1 + (h % 9)} ${d(3)}${d(7)}${d(11)}${d(15)}`;
+  return MAHE ? 'S ' + (1000 + h % 35000) : `5E${1 + (h % 9)} ${d(3)}${d(7)}${d(11)}${d(15)}`;
+}
+function drawPlate(text) {
   const cv = document.createElement('canvas');
   cv.width = 256; cv.height = 56;
   const x = cv.getContext('2d');
   if (MAHE) {
     x.fillStyle = '#0e1214'; x.fillRect(0,0,256,56);
     x.fillStyle = '#fafbf4'; x.textAlign = 'center'; x.font = 'bold 45px sans-serif';
-    x.fillText('S ' + (1000 + h % 35000), 128, 44);
+    x.fillText(text, 128, 44);
     return cv;
   }
   x.fillStyle = '#f2f4f6'; x.fillRect(0, 0, 256, 56);
@@ -320,8 +326,10 @@ function decalTexFor(kind, colorHex, look = 0) {
       x.fillText(letters[i], 32+i*48, 119);
     }
   }
-  x.drawImage(drawPlate(kind, hex), 0, ATLAS.h - 56, 256, 56);
+  const registration = plateText(kind, hex);
+  x.drawImage(drawPlate(registration), 0, ATLAS.h - 56, 256, 56);
   t = new THREE.CanvasTexture(cv);
+  t.userData.registration = registration;
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
   _decals.set(key, t);
@@ -645,9 +653,6 @@ export function pickCarLook(kind, seed) {
   return lookFromSeed(ALIAS[kind] ?? kind, seed >>> 0);
 }
 export { CAR_COLORS };   // re-export so callers can grab the fallback pool here too
-
-// ---- collision tunables ----
-const HIT_RANGE2 = 144;   // 12 m center-distance gate — covers even bus vs bus nose-to-nose
 
 // ---- v13: the tyres get a say --------------------------------------------
 // "Ať se to fakt víc smýká, ať je to fakt jako v nějakém GTAčku."
@@ -1033,15 +1038,17 @@ function planeGeoFor(w, h) {
 // one geometry set per kind, built lazily and shared by every car forever:
 // the near car, its distance variant, the two handed wheels and the decals
 const _geo = new Map();
-function geomFor(kind) {
+function geomFor(kind, cityBus = false) {
   kind = ALIAS[kind] ?? kind;            // cache under the modern name only
-  let g = _geo.get(kind);
+  const pool = cityBus ? 'bus-pardubice' : kind;
+  let g = _geo.get(pool);
   if (g) return g;
   const key = KIND[kind] ? kind : 'octavia';
-  const K = KIND[key];
+  const K = cityBus ? {...KIND[key], cityBus:true} : KIND[key];
   const car = buildCar(key, K, cabinCut(K));
   const S = car.shape;
-  _geo.set(kind, g = {
+  _geo.set(pool, g = {
+    pool,
     K, zN: S.z0, zT: S.z1, shape: S, near: car.near, far: car.far, wheel: car.wheel, wx: car.wx,
     plates: plateGeo(K, S), badges: badgeGeo(K, S, car.style),
   });
@@ -1178,7 +1185,8 @@ export function makeCarMesh(colorHex, kind = 'octavia', look = 0) {
   // The mesh factory also serves previews and remote cars from older clients.
   if (kind === 'roadster') colorHex = ROADSTER_WHITE;
   look = (look | 0) & 255;
-  const g = geomFor(kind), K = g.K;
+  const fleet = MAHE ? -1 : fleetIndex(kind,colorHex);
+  const g = geomFor(kind,fleet>=0), K = g.K;
   const group = new THREE.Group();
   const body = new THREE.Group();
   group.add(body);
@@ -1201,7 +1209,10 @@ export function makeCarMesh(colorHex, kind = 'octavia', look = 0) {
     group.add(w);
     wheels.push(w);
   }
-  const dress = dressCar({ g, K, kind, hex: colorHex, look, decal: decalTexFor(kind, colorHex, look), near, far, wheels });
+  const decal = decalTexFor(kind, colorHex, look);
+  group.userData.registration = decal.userData.registration;
+  const dress = dressCar({ g, K, kind, hex: colorHex, look, decal, near, far, wheels });
+  if (fleet>=0) dress.hulls.push(printBus(group,body,g.shape,fleet));
   // dentCar crumples these: the merged body is one mesh, every draped layer
   // in it, so a pushed-in nose takes its grille and headlamps with it
   group.userData.hulls = dress.hulls;
@@ -1357,7 +1368,10 @@ export class Vehicles {
   update(dt) {
     if (dt <= 0) return;
     // (the body materials nobody wears any more: js/carmesh.js)
-    if ((this._sweepN = ((this._sweepN | 0) + 1) % 1200) === 0) sweepCarMats();
+    if ((this._sweepN = ((this._sweepN | 0) + 1) % 1200) === 0) {
+      sweepCarMats();
+      sweepPrints();
+    }
     const k = Math.min(1, 8 * dt);
     // contact shadows: grow the instance buffer if the city outgrew it
     let blobs = this._blobs, nb = 0;
@@ -1379,6 +1393,18 @@ export class Vehicles {
     this._rear?.begin(night,fo);
     for (const car of this.cars) {
       const m = car.mesh;
+      // Parked cars have no motion step between hits. Once the push has
+      // stopped moving the car, don't store its impulse for the next driver.
+      const kick = car._parkKick;
+      if (kick) {
+        if (car.ai || car.seats?.[0] || (car.speed && car.speed !== kick.speed)) car._parkKick = null;
+        else if (kick.x === car.x && kick.z === car.z) {
+          car.speed = car._lat = car.yaw = car.vGround = 0;
+          car._parkKick = null;
+        } else {
+          kick.x = car.x; kick.z = car.z;
+        }
+      }
       // ---- level of detail ----
       // Past LOD_FAR a car is its distance dress: four draw calls, a thousand
       // triangles, wheels baked in. Measured against the focus (the player),
@@ -1690,95 +1716,82 @@ function noteImpact(car, vn, nx, nz, vwx, vwz, what) {
   car.impactWith = what;
 }
 
-// ---- CAR-CAR: two-circle bodies, impulse at the contact ----
-// Each car ≈ two discs riding its long axis (front/rear, r ≈ wid·0.62):
-// the cheapest shape that lets glancing hits slide off and T-bones connect
-// at the door instead of a phantom bbox corner. Runs BEFORE the wall pass
-// so a shoved player still ends the frame outside the architecture.
-const _dA = [], _dB = [];
+// Meet along the whole flank. Separate bumper discs gave a sliding car a
+// new, forward-facing "obstacle" at each axle of the other vehicle.
+const _pairs = new Set();
 function carCarPass(car, others, world) {
-  const h = car.heading;
-  const fx = -Math.sin(h), fz = -Math.cos(h);
-  const rx = Math.cos(h), rz = -Math.sin(h);
-  // The hull as discs down its axis: two for anything up to a van, more for a
-  // lorry or a bus, so there is no slot between them to drive through
-  // (js/carhull.js discOffsets; a 5 m car keeps exactly its two discs).
-  const rA = car.wid * 0.62, nA = discOffsets(car.len, car.wid, _dA);
-  const mA = car.mass ?? kindOf(car.kind).mass;
-  const I = yawInertia(car);
+  const fx = -Math.sin(car.heading), fz = -Math.cos(car.heading);
+  const rx = -fz, rz = fx;
+  const rA = car.wid / 2, ha = Math.max(0, car.len / 2 - rA);
+  const mA = car.mass ?? kindOf(car.kind).mass, IA = yawInertia(car);
   for (const o of others) {
-    if (o === car) continue;           // the iterable may contain ourselves
-    const cdx = car.x - o.x, cdz = car.z - o.z;
-    if (cdx * cdx + cdz * cdz > HIT_RANGE2) continue;   // 12 m gate
-    // …and on another LEVEL it is not there at all: the traffic on the deck
-    // overhead, the street under this bridge (js/levelsep.js). A tram's
-    // stand-in is tall, and anything under its roof line is at its level.
+    if (o === car) continue;
+    const dx = car.x - o.x, dz = car.z - o.z;
+    const reach = (car.len + o.len) / 2 + 1; // includes the wider wall probes
+    if (dx * dx + dz * dz > reach * reach || _pairs.has(o)) continue;
+    _pairs.add(o);
     if (!(o.tallY ? inBand(car.y, o.y, o.tallY) : sameLevel(car.y, o.y))) continue;
     const ofx = -Math.sin(o.heading), ofz = -Math.cos(o.heading);
-    const rB = o.wid * 0.62, nB = discOffsets(o.len, o.wid, _dB);
-    const mB = o.mass ?? kindOf(o.kind).mass;
-    const wA = mB / (mA + mB), wB = mA / (mA + mB);     // light party moves more
-    for (let ci = 0; ci < nA; ci++) for (let cj = 0; cj < nB; cj++) {
-      const aox = fx * _dA[ci], aoz = fz * _dA[ci];     // our disc, their disc
-      const box = ofx * _dB[cj], boz = ofz * _dB[cj];
-      let nx = (car.x + aox) - (o.x + box), nz = (car.z + aoz) - (o.z + boz);
-      const d2 = nx * nx + nz * nz, rr = rA + rB;
-      if (d2 >= rr * rr) continue;
-      const d = Math.sqrt(d2) || 1e-6;
-      nx /= d; nz /= d;                // contact normal, other → us
-      const pen = rr - d;
-      car.x += nx * pen * wA; car.z += nz * pen * wA;   // separate both bodies
-      o.x -= nx * pen * wB; o.z -= nz * pen * wB;
-      // the contact point on our side, as a lever from our centre
-      const ax = aox - nx * rA, az = aoz - nz * rA;
-      const r = car.yaw ?? 0, lat = car._lat ?? 0;
-      const vwx = fx * car.speed + rx * lat, vwz = fz * car.speed + rz * lat;
-      const cvx = vwx + r * az - ofx * o.speed;
-      const cvz = vwz - r * ax - ofz * o.speed;
-      const vn = cvx * nx + cvz * nz;  // < 0 while closing
-      if (vn < 0) {
-        const closing = -vn;
-        // Momentum, not a scrub factor. The old 0.55 of the closing speed left
-        // the two still closing after the "impact", so the next step hit again
-        // and the cars ground into each other rather than knocking apart. A
-        // truck barely feels a hatch, a hatch very much feels a truck: that is
-        // the two inverse masses, and the lever term is what makes a hit on the
-        // rear quarter swing the tail.
-        const e = restitution(closing);
-        const qn = nx * az - nz * ax;
-        const invA = (1 + qn * qn / I) / mA, invB = 1 / mB;
-        const j = (1 + e) * closing / (invA + invB);
-        const dvx = nx * j / mA, dvz = nz * j / mA;
-        car.speed += dvx * fx + dvz * fz;
-        car._lat = lat + dvx * rx + dvz * rz;
-        car.yaw = clamp(r + qn * j / (mA * I), -R_MAX, R_MAX);
-        // the other car only carries a scalar speed: project its shove onto
-        // its own forward, clamp against absurd launches, and twist it a touch
-        o.speed = clamp(o.speed - (nx * ofx + nz * ofz) * j / mB, -55, 55);
-        o.heading += clamp((boz * -nx - box * -nz) * j / mB * 0.02, -0.04, 0.04);
-        noteImpact(car, closing, nx, nz, vwx, vwz, 'car');
-        // BeamNG-lite bookkeeping: both parties take damage by closing
-        // speed, the hit crunches audibly, and a hard one sheds trim
-        if (closing > HIT_DMG_V) {
-          const sev = Math.min(1, closing / 18);
-          car.damage = Math.min(1.2, (car.damage ?? 0) + sev * 0.45);
-          o.damage = Math.min(1.2, (o.damage ?? 0) + sev * 0.45);
-          crash(sev);
-          // Each shell receives its share of the energy lost in the normal
-          // impulse, at its own contact point and towards its own interior.
-          const lost = .5 * j * closing * (1-e);
-          const sideA = Math.abs(nx*rx+nz*rz)>.71;
-          const sideB = Math.abs(nx*ofx+nz*ofz)<.71;
-          dentCar(car,car.x+ax,car.y+.55,car.z+az,nx,nz,crushDepth(lost*wA,sideA),.22);
-          dentCar(o,o.x+box+nx*rB,o.y+.55,o.z+boz+nz*rB,-nx,-nz,crushDepth(lost*wB,sideB),.22);
-          if (closing > 6) world.crashDebris?.(
-            (car.x + o.x) / 2, car.y, (car.z + o.z) / 2, car.color,
-            Math.min(8, 2 + closing | 0), closing * 0.5);
-        }
+    const rB = o.wid / 2, hb = Math.max(0, o.len / 2 - rB);
+    // Closest points on two finite axes. Parallel sides meet at the
+    // middle of their overlap so an even shove doesn't spin either car.
+    const dot = fx * ofx + fz * ofz, det = 1 - dot * dot;
+    const a = dx * fx + dz * fz, b = dx * ofx + dz * ofz;
+    let sa = det > 1e-8 ? clamp((dot*b-a)/det, -ha, ha)
+      : (Math.max(-ha, -a-hb) + Math.min(ha, -a+hb)) / 2;
+    const sb = clamp(b + dot * sa, -hb, hb);
+    sa = clamp(dot * sb - a, -ha, ha);
+    let nx = dx + fx * sa - ofx * sb, nz = dz + fz * sa - ofz * sb;
+    const d = Math.hypot(nx,nz), pen = rA + rB - d;
+    if (pen <= 0) continue;
+    if (d < 1e-6) {
+      // Already interpenetrating at spawn. Separate without a fictitious hit.
+      const sign = Math.sign(dx * rx + dz * rz) || 1;
+      nx = rx * sign; nz = rz * sign;
+    } else { nx /= d; nz /= d; }
+    const mB = o.mass ?? kindOf(o.kind).mass, IB = yawInertia(o);
+    const wA = mB / (mA + mB), wB = mA / (mA + mB);
+    car.x += nx * pen * wA; car.z += nz * pen * wA;
+    o.x -= nx * pen * wB; o.z -= nz * pen * wB;
+    const body = o.ai?.body ?? o;
+    if (o.ai?.body) o.ai.contactSolved = true;
+    const hit = impactContact(car,o,nx,nz);
+    if (d < 1e-6) continue;
+    const ax = fx * sa - nx * rA, az = fz * sa - nz * rA;
+    const bx = ofx * sb + nx * rB, bz = ofz * sb + nz * rB;
+    const qa = nx * az - nz * ax, qb = nx * bz - nz * bx;
+    const lat = car._lat ?? 0, yaw = car.yaw ?? 0;
+    const vwx = fx * car.speed + rx * lat, vwz = fz * car.speed + rz * lat;
+    const forwardB = nx * ofx + nz * ofz, rightB = -nx * ofz + nz * ofx;
+    const closing = forwardB * o.speed + rightB * (body._lat ?? 0) + qb * (body.yaw ?? 0)
+      - (vwx * nx + vwz * nz + qa * yaw);
+    if (!(closing > 0)) continue;
+    const e = restitution(closing);
+    const j = (1 + e) * closing / ((1 + qa*qa/IA)/mA + (1 + qb*qb/IB)/mB);
+    car.speed += (nx * fx + nz * fz) * j / mA;
+    car._lat = lat + (nx * rx + nz * rz) * j / mA;
+    car.yaw = clamp(yaw + qa * j / (mA * IA), -R_MAX, R_MAX);
+    // Traffic absorbs the rendered car's longitudinal delta on its next
+    // step. It already owns the lateral velocity and angular velocity.
+    const parked = !o.ai && !o.pursuit && !o.rescue && !o.tram && !o.seats?.[0]
+      && !o.speed && !o._lat && !o.yaw;
+    o.speed = clamp(o.speed - forwardB * j / mB, -55, 55);
+    body._lat = (body._lat ?? 0) - rightB * j / mB;
+    body.yaw = clamp((body.yaw ?? 0) - qb * j / (mB * IB), -R_MAX, R_MAX);
+    if (parked || o._parkKick) o._parkKick = {speed:o.speed};
+    noteImpact(car, closing, nx, nz, vwx, vwz, 'car');
+    if (closing > HIT_DMG_V) {
+      const lost = .5 * j * closing * (1-e);
+      const first = crushImpact(car,hit,mA,lost*wA,car.x+ax,car.z+az,nx,nz,Math.abs(nx*rx+nz*rz)>.71,.22);
+      crushImpact(o,hit.partner ??= {work:0},mB,lost*wB,o.x+bx,o.z+bz,-nx,-nz,Math.abs(rightB)>.71,.22);
+      if (first) {
+        crash(Math.min(1,closing/18));
+        if (closing > 6) world.crashDebris?.(
+          car.x+ax, car.y, car.z+az, car.color, Math.min(8, 2 + closing | 0), closing * .5);
       }
-      world.roomImpact?.(car,o);
-      o._rammedT = 2.5;                // tell the traffic AI it just got hit
     }
+    world.roomImpact?.(car,o);
+    o._rammedT = 2.5;
   }
 }
 
@@ -1787,25 +1800,47 @@ function carCarPass(car, others, world) {
 // you hit at fifty should end up in the gutter, not stop the car dead like
 // masonry. Below the felling speed nothing happens here and the mast wins
 // the ordinary way, which is what parking against one should feel like.
+const _masts = [];
 function polePass(car, world) {
-  if (!world.poles?.strike) return;
-  const vx = -Math.sin(car.heading) * car.speed, vz = -Math.cos(car.heading) * car.speed;
-  const nose = car.len / 2;
-  const felled = world.poles.strike(
-    car.x - Math.sin(car.heading) * nose, car.z - Math.cos(car.heading) * nose,
-    vx, vz, car.wid / 2 + 0.4, car.y) ?? 0;
-  if (felled) {
-    // it costs the car something, but nothing like a wall: a lamp column is
-    // a thin steel tube and the car walks away with a dent
-    car.speed *= 0.86;
-    car.damage = Math.min(1.2, (car.damage ?? 0) + 0.05 * felled);
+  const poles = world.poles;
+  if (!poles?.fell) return;
+  const hl = car.len/2-.2, hw = car.wid/2-.1, pad = .5+POLE_R;
+  const reach = Math.hypot(hl,hw)+pad;
+  if (Math.hypot(car.speed,car._lat) + Math.abs(car.yaw)*reach < FELL_SPEED) return;
+  const s = Math.sin(car.heading), c = Math.cos(car.heading);
+  for (const p of poles.near(car.x,car.z,reach,_masts)) {
+    if (!poles.atLevel(p,car.y)) continue;
+    // Same rounded footprint as the wall probes. A mast beside the
+    // bumper must not charge the forward speed of a passing car.
+    const dx = p.x-car.x, dz = p.z-car.z;
+    const x = c*dx-s*dz, z = s*dx+c*dz;
+    const ex = x-clamp(x,-hw,hw), ez = z-clamp(z,-hl,hl);
+    const d = Math.hypot(ex,ez);
+    if (d>=pad || d<1e-6) continue;
+    const u = -ex/d, v = -ez/d, q = u*z-v*x;
+    const closing = v*car.speed-u*car._lat-q*car.yaw;
+    if (closing<FELL_SPEED) continue;
+    const nx = c*u+s*v, nz = c*v-s*u;
+    poles.fell(p,-nx,-nz,closing);
+    // A yielding column removes 14% of normal speed at the contact.
+    const retained = .86;
+    const I = yawInertia(car), j = (1-retained)*closing/(1+q*q/I);
+    car.speed -= v*j;
+    car._lat += u*j;
+    car.yaw = clamp(car.yaw+q*j/I,-R_MAX,R_MAX);
+    const mass = car.mass ?? kindOf(car.kind).mass;
+    yieldingDent(car,mass,.5*mass*j*closing*(1+retained),closing,p.x+nx*pad,p.z+nz*pad,nx,nz);
   }
 }
 
-function fenceDent(car,mass,cost,closing,x,z,nx,nz) {
+function yieldingDent(car,mass,cost,closing,x,z,nx,nz,hit) {
   const work=Math.min(cost*.48,cost*(.17+.009*closing));
-  car.damage=Math.min(1.2,(car.damage??0)+Math.min(.22,work/(155*mass)));
-  dentCar(car,x,car.y+.53,z,nx,nz,crushDepth(work),.19);
+  const previous=hit?.work ?? 0;
+  if (work<=previous) return 0;
+  if (hit) hit.work=work;
+  const loss=Math.min(.22,work/(155*mass))-Math.min(.22,previous/(155*mass));
+  car.damage=Math.min(1.2,(car.damage??0)+loss);
+  dentCar(car,x,car.y+.53,z,nx,nz,crushDepth(work),.19,crushDepth(previous));
   return work;
 }
 
@@ -1820,7 +1855,7 @@ function fencePass(car,world,K) {
   // Only the actual change of velocity reaches the occupant. A board
   // yielding at speed cannot eject a driver as if they hit concrete.
   noteImpact(car,dv,nx,nz,vx,vz,'fence');
-  const work=fenceDent(car,K.mass,cost,closing,x,z,nx,nz);
+  const work=yieldingDent(car,K.mass,cost,closing,x,z,nx,nz);
   crash(Math.min(.67,.14+work*.022));
   if (!hit.rattle) sfxAt(wood ? 'hit_wood' : 'hit_metal',.78,x,z,85);
 }
@@ -1830,7 +1865,7 @@ function fencePass(car,world,K) {
 // point drags the whole car out with it, and their summed push is the contact
 // normal. Points are pulled slightly inboard so brushing a wall reads as paint
 // contact, not a force field.
-const _wallOpts = { y: 0, wholeCarBarriers: true };
+const _wallOpts = { y: 0, wholeCarBarriers: true, vehiclePairs: _pairs };
 const _barrier = {};
 function wallPass(car, world, flex) {
   _wallOpts.profile = kindOf(car.kind); // overhead clearance at the Palác entrance
@@ -1903,6 +1938,7 @@ function wallPass(car, world, flex) {
     if (hullPushOut(_pt, _trunks[i * 3 + 2], car)) depth = Math.max(depth, (_trunks[i * 3] - _pt.x) * nx + (_trunks[i * 3 + 1] - _pt.z) * nz);
   }
   car.x += nx * depth; car.z += nz * depth;
+  const contact = impactContact(car,null,nx,nz);
   const ax = sax / sw, az = saz / sw;            // lever: centre → contact
   const I = yawInertia(car);
   const r = car.yaw ?? 0, lat = car._lat ?? 0;
@@ -1915,24 +1951,26 @@ function wallPass(car, world, flex) {
   const e = restitution(impact);
   const qn = nx * az - nz * ax;
   const jn = impact * (1 + e) / (1 + qn * qn / I);
-  // the scrape: friction takes the sliding of the contact point, up to μ·jn
+  // The normal impulse also turns the body. Friction must oppose the
+  // remaining slip, otherwise it can accelerate an off-centre contact.
   const tx = -nz, tz = nx;
   const qt = tx * az - tz * ax;
-  const vt = cvx * tx + cvz * tz;
+  const yaw = clamp(r + qn * jn / I, -R_MAX, R_MAX);
+  const vt = vwx * tx + vwz * tz + yaw * qt;
   const jmax = WALL_MU * jn;
   const jt = clamp(-vt / (1 + qt * qt / I), -jmax, jmax);
   const Jx = nx * jn + tx * jt, Jz = nz * jn + tz * jt;
   const nvx = vwx + Jx, nvz = vwz + Jz;
   car.speed = nvx * fx + nvz * fz;
   car._lat = nvx * rx + nvz * rz;
-  car.yaw = clamp(r + (Jx * az - Jz * ax) / I, -R_MAX, R_MAX);
+  car.yaw = clamp(yaw + jt * qt / I, -R_MAX, R_MAX);
   // The posts still resist a light knock. Only the energy absorbed by
   // the car dents the bumper, without throwing masonry or trim.
   if (flex && nx*flex.nx+nz*flex.nz>.97 && Math.abs(impact-flex.closing)<.3) {
     noteImpact(car,impact,nx,nz,vwx,vwz,'fence');
     if (impact>HIT_DMG_V) {
       const mass=kindOf(car.kind).mass;
-      fenceDent(car,mass,.5*mass*jn*impact*(1-e),impact,car.x+ax,car.z+az,nx,nz);
+      yieldingDent(car,mass,.5*mass*jn*impact*(1-e),impact,car.x+ax,car.z+az,nx,nz,contact);
     }
     return;
   }
@@ -1946,14 +1984,13 @@ function wallPass(car, world, flex) {
     // permanent damage, a spray of body-colour trim, and above ~50 km/h
     // the BUILDING pays too: a small localized blast (a fraction of a
     // rocket) knocks a few pieces off the facade where the nose went in.
-    const sev = Math.min(1, impact / 20);
-    car.damage = Math.min(1.2, (car.damage ?? 0) + sev * 0.55);
-    crash(sev);
-    // the push normal points OUT of the wall = into the car: dent along it
-    const lost = .5 * kindOf(car.kind).mass * jn * impact * (1-e);
+    const mass = car.mass ?? kindOf(car.kind).mass;
+    const lost = .5 * mass * jn * impact * (1-e);
     const side = Math.abs(nx*rx+nz*rz)>.71;
     const spread = !_hitTree && n>1 ? Math.min(car.wid*.41,.85) : 0;
-    dentCar(car,car.x+ax,car.y+.55,car.z+az,nx,nz,crushDepth(lost,side),spread);
+    if (!crushImpact(car,contact,mass,lost,car.x+ax,car.z+az,nx,nz,side,spread)) return;
+    const sev = Math.min(1, impact / 20);
+    crash(sev);
     world.crashDebris?.(_hitX, car.y, _hitZ, car.color,
       Math.min(10, 2 + impact * 0.5 | 0), impact * 0.45);
     car._chipCd = Math.max(0, (car._chipCd ?? 0));
@@ -1991,8 +2028,9 @@ const HEAVE_W = 14;       // rad/s up and down (≈2.2 Hz): a kerb is a quick jo
 const HEAVE_Z = 0.38;
 const HEAVE_SOAK = 0.85;  // share of a surface step the springs take (the tyre the rest)
 const HEAVE_MAX = 0.11;   // m either way before the bump stops
-function bodyStep(car, dt, world) {
+function bodyStep(car, dt, world, mass) {
   const ride = carTerrain(car, dt, world);
+  if (car._ride?.rain) rainDrag(car, world, dt, climate, mass);
   const n = Math.max(1, Math.ceil(dt * 120));
   const h = dt / n;
   const tR = clamp(ROLL_K * (car._aLat ?? 0), -ROLL_MAX, ROLL_MAX);
@@ -2015,6 +2053,7 @@ function bodyStep(car, dt, world) {
 }
 
 export function driveStep(car, ctl, dt, world, others) {
+  if (car._parkKick) car._parkKick = null;
   dt = Math.min(dt, 1 / 20);             // tab-return dt spikes must not teleport us
   startCarTerrain(car, world);
   const K = kindOf(car.kind);            // alias-safe: an old save may still say 'sedan'
@@ -2058,7 +2097,7 @@ export function driveStep(car, ctl, dt, world, others) {
       const winding = Math.abs(target) > Math.abs(car.steer) && target * car.steer >= 0;
       const rate = winding ? STEER_ON / (1 + speed * STEER_SLOW) : STEER_BACK;
       car.steer += (target - car.steer) * rate * sdt;
-      tyreStep(car, K, gas*(1-(car.crush?.power??0)), hb, sdt, foot);
+      tyreStep(car, K, car.damage>=1 ? 0 : gas*(1-(car.crush?.power??0)), hb, sdt, foot);
     }
     if (car.flats) flatDrag(car,car.flats,cdt);
     if (others) carCarPass(car, others, world);
@@ -2067,8 +2106,10 @@ export function driveStep(car, ctl, dt, world, others) {
     _wallOpts.ignoreVehicle=car;
     wallPass(car, world, flex);
     _wallOpts.ignoreVehicle=null;
+    _pairs.clear();
+    finishContacts(car,cdt);
   }
-  bodyStep(car, dt, world);
+  bodyStep(car, dt, world, car.mass ?? K.mass);
   if ((car._chipCd ?? 0) > 0) car._chipCd -= dt;
 
   // ---- what the rest of the game is told about the slide ----
@@ -2814,13 +2855,13 @@ export function carShape(kind) {
   return { S: g.shape, K: g.K };
 }
 // What the glass shader draws behind every window (js/carglass.js): the same
-// cabin, as five rows of numbers. Cab-over kinds have no greenhouse to look
-// into and keep their dark glass.
+// cabin, as five rows of numbers. The city bus has a glazed cab even
+// though its windshield shares the sheet-metal profile.
 const _seatCol = new THREE.Color();
 function cabinGlass(kind, hex) {
   kind = ALIAS[kind] ?? kind;
   const K = KIND[kind];
-  if (!K || !K.green) return null;
+  if (!K || (!K.green && fleetIndex(kind,hex)<0)) return null;
   const s = cabinSpec(kind), v = cabinVariant(kind, hex ?? 0);
   const a = seatAnchor({ kind }, 0), f = seatFit(K, K.green, a.x, a.z, a.y, s.sw);
   const wx = wheelCentre(s);

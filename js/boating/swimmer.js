@@ -63,12 +63,15 @@ export function stand(p,x,z,y) {
 // to validate the landing. No warping through a building or onto a bridge.
 export function landing(waters,x,z,h,level,reach=1.1,fromPool=false) {
   const bank=fromPool?null:waters.world.wetlandBank;
-  const wet=(px,pz)=>waters.at(px,pz) && !bank?.dryAt(px,pz,level);
+  const pier=(px,pz)=>!fromPool && waters.world.piers?.floor(px,pz);
+  const wet=(px,pz)=>waters.at(px,pz) && !bank?.dryAt(px,pz,level) && !Number.isFinite(pier(px,pz));
   for(const off of [0,.28,-.28,.6,-.6]) {
     const point=forward({x,z},h+off,reach);
     if(wet(point.x,point.z) || !waters.world.terrain.ready(point.x,point.z)) continue;
     const ground=waters.world.terrain.heightAt(point.x,point.z);
-    const y=waters.world.supportY(point.x,point.z,ground+.45);
+    const top=pier(point.x,point.z);
+    if (Number.isFinite(top) && top>level+1.15) continue;
+    const y=waters.world.supportY(point.x,point.z,Number.isFinite(top) ? top+.02 : ground+.45);
     if(y<level-(fromPool?MAX_POOL_STEP+.65:.85) || y>level+4.5) continue;
     const q={...point};
     waters.world.collide(q,.38,{interior:true,yLo:y+.19,yHi:y+1.58,aboveY:y+.3});
@@ -132,7 +135,7 @@ export function swimStep(a,p,input,yaw,dt,t,waters,fx,boats) {
   a.vx=ease(a.vx,dx*push,3.8,dt); a.vz=ease(a.vz,dz*push,3.8,dt);
   if((a.probe-=dt)<=0) { a.flow=waters.flow(a.w,pos.x,pos.z); a.probe=.4; }
   const x=pos.x+dt*(a.vx+a.flow.fx*.28),z=pos.z+dt*(a.vz+a.flow.fz*.28);
-  const bank=!a.w.pool && waters.world.wetlandBank?.dryAt(x,z,a.level);
+  const bank=!a.w.pool && (waters.world.wetlandBank?.dryAt(x,z,a.level) || waters.world.piers?.blocked(x,z,.23));
   if(!bank && waters.clear(x,z,a.w,.23) && !blockedByBoat(boats,x,z)) {
     pos.x=x; pos.z=z;
   } else if (m && (bank || !waters.at(x,z))) {

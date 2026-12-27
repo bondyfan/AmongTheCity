@@ -20,7 +20,7 @@ export class Mipmaps {
     this.module = device.createShaderModule({code:mipShader});
     this.sampler = sampler;
   }
-  generate(texture) {
+  generate(texture, layers=texture.depthOrArrayLayers) {
     if (texture.mipLevelCount === 1) return;
     const {device,module} = this, {format} = texture;
     let pipeline = this.pipelines.get(format);
@@ -33,7 +33,7 @@ export class Mipmaps {
     }
     const layout = pipeline.getBindGroupLayout(0);
     const encoder = device.createCommandEncoder();
-    for(let i=0; i<texture.depthOrArrayLayers; i++) {
+    for(let i=0; i<layers; i++) {
       const view = level => texture.createView({dimension:'2d',baseArrayLayer:i,arrayLayerCount:1,
         baseMipLevel:level,mipLevelCount:1});
       let previous = view(0);

@@ -1,5 +1,6 @@
 import { BufferGeometry, Color, Float32BufferAttribute, Uint8BufferAttribute } from 'three';
 import { JOINT as J } from './dog-rig.js';
+import { shepherdShape } from './dog-shepherd.js';
 
 // Each section is [centre x,y,z, half width, half depth, joint, optional dye].
 // Negative dyes scale the dog's coat. Positive ones are fixed sRGB markings.
@@ -22,7 +23,8 @@ function rounded(profile) {
   return sections;
 }
 
-export function dogShape(rig, close) {
+export function dogShape(rig, close, breedKey) {
+  if (breedKey === 'large') return shepherdShape(rig,close);
   const { y, width:w, neck:r, front:f, rear:b, hy, hz, cheek:c, muzzle:m, low, small, bull } = rig;
   const positions=[], colors=[], joints=[], weights=[], uv=[], indices=[], zones=[];
   const color = new Color();

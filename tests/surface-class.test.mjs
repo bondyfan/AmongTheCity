@@ -78,8 +78,14 @@ test('what OSM says a thing is paved with wins over the guess from its type', ()
 test('a green polygon keeps ITS class through the same path', () => {
   // The bug was in terrainTess, which every polygon fill goes through — so a
   // wood was being drawn with the lawn texture for exactly the same reason.
-  const g = chunkWith([], [{ t: 'wood', o: square(20, 20, 40) }]);
-  assert.ok(classesAt(g, LAYER_Y.green).has(SURF.forest));
+  const g = chunkWith([], [{ t: 'wood', o: square(20, 20, 40) },
+    { t: 'meadow', o: square(70, 20, 15) }, { t: 'grass', o: square(20, 75, 15) }]);
+  // Keep the staggered elevations that prevent the three covers flickering.
+  for (const [offset,layer] of [[.024,SURF.forest],[.012,SURF.meadow],[0,SURF.grass]]) {
+    const at=classesAt(g,LAYER_Y.green-offset);
+    assert.ok(at.has(layer));
+    if(offset) assert.ok(!at.has(SURF.grass));
+  }
 });
 
 test('a subdivided polygon keeps its class on EVERY vertex, not just the corners', () => {
@@ -258,7 +264,8 @@ test("the 'roads' tier draws ribbons and nothing a real cell will draw again", (
   const props = [{ p: [[80, 30]], k: 'bench', _id: 3, _home: '0,0' }];
   const cell = { buildings: [bld], roads: [road], rails: [], water: [], green: [],
     paved: [], trees: [], signs: [], crossings: [], furniture: props, calming: [],
-    barriers: [{ _id: 4, k: 'fence', p: [[10, 100], [110, 100]], _home: '0,0' }] };
+    barriers: [{ _id: 4, k: 'fence', panel:'boards', p: [[10, 100], [110, 100]], _home: '0,0' },
+      { _id: 5, k: 'fence', panel:'wire', p: [[10, 90], [110, 90]], _home: '0,0' }] };
   const city = { chunkIndex: new Map([['0,0', cell]]), tile: 4800, pois: [] };
   const mats = makeMaterials();
   mats.terrain = { res: 20, ready: () => true, heightAt: () => GROUND, missed: false };
@@ -272,11 +279,25 @@ test("the 'roads' tier draws ribbons and nothing a real cell will draw again", (
     for (let i = 0; i < pos.count; i++) {
       if (sf?.getX(i) === SURF.asphalt) asphalt++;
       const y = pos.getY(i) - GROUND;
-      if (y > 1.5 && y < 2.1) fence++;              // the 1.7 m fence top
+      if (y > 1.5 && y < 2.1 && Math.abs(pos.getZ(i)+m.position.z+g.position.z-100)<.3) fence++;
       if (y > 3) tall++;                            // a building would reach 6 m
     }
   }
   assert.ok(asphalt > 10, `no carriageway in the roads tier (${asphalt} asphalt verts)`);
-  assert.ok(fence > 0, 'the fence should ride along — it is a long linear way too');
+  assert.ok(fence > 0, 'the wooden fence should travel with the road');
+  // Local ownership of metal panels prevents two identical surfaces at
+  // the same depth when the full chunk arrives beside the road overlay.
+  function hasWire(group) {
+    return group.children.some(m=>{
+      const {position,uv,surf}=m.geometry?.attributes ?? {};
+      if(!position || !uv || !surf) return false;
+      for(let i=0;i<position.count;i++)
+        if(surf.getX(i)===SURF.concrete && uv.getY(i)>.55 &&
+            Math.abs(position.getZ(i)+m.position.z+group.position.z-90)<.3) return true;
+      return false;
+    });
+  }
+  assert.equal(hasWire(g),false);
+  assert.equal(hasWire(buildChunkMeshes(city,0,0,mats,'full')),true);
   assert.equal(tall, 0, `${tall} verts above 3 m — a building or prop leaked into the roads tier`);
 });

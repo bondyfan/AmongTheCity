@@ -6,6 +6,7 @@ import { channels, crossings, FLOW_REACH } from '../water/field.js';
 import { MAX_POOL_STEP, poolLevel } from '../pools/level.js';
 import { nearPool } from '../pools/catalog.js';
 import { ocean, supportsBoats } from './navigation.js';
+import { pierApproach } from '../piers/approach.js';
 
 const clamp = x => Math.max(0, Math.min(1,x));
 function smooth(a,b,x) {
@@ -111,10 +112,13 @@ export class Waters {
   // The inferred ground classification can say "paving" for a whole river.
   // Check real road ribbons (including footbridges) and the rider's level.
   deck(x,z,y) {
+    const pier = this.world.piers?.floor(x,z);
+    if (Number.isFinite(pier) && y >= pier-.55) return true;
     const cell = this.world.city.chunkIndex.get(chunkKey(x,z)), pt = {};
     if (!cell) return false;
     for (const r of cell.roads) {
       if (!(r.d || r.br || r.rb || r.t==='footway' || r.t==='cycleway' || r.t==='path') || !r.p || r.tunnel) continue;
+      if (this.world.piers && pierApproach(r,x,z)) continue;
       let s = 0;
       for (let i=1;i<r.p.length;i++) {
         const a=r.p[i-1], b=r.p[i], l=Math.hypot(b[0]-a[0],b[1]-a[1]);
@@ -144,6 +148,11 @@ export class Waters {
   clear(x,z,w,pad=.4) {
     if (this.at(x,z)!==w) return false;
     if (w?.pool) return true;
+    if (this.world.piers?.blocked(x,z,pad)) return false;
+    if (w!==ocean && this.world.naturalBanks) {
+      const bank=this.world.naturalBanks.heightAt(x,z);
+      if (Number.isFinite(bank) && bank>this.level(w,x,z)-.13) return false;
+    }
     if (w===ocean && this.rocks) {
       const cell=this.rocks.get(chunkKey(x,z));
       if(cell) for(const [cx,cz,r] of cell)

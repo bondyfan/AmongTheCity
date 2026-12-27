@@ -1,4 +1,7 @@
 import { relaxed } from './playrules.js';
+import { RadioReports } from './police-radio/reports.js';
+
+export const radioReports = new RadioReports();
 // ==========================================================================
 // Wanted — heat, stars, and being seen
 //
@@ -127,12 +130,12 @@ import { relaxed } from './playrules.js';
 //   kradez   24  taking a car is a shade worse than a punch: property crime
 //                with an owner who reports it. Still one star, as the genre
 //                established and as players expect.
-//   srazeni  34  running a man down is heavier than hitting him, and two of
-//                them (68) is two stars.
+//   srazeni  34  first knockdown. Several people struck in one pass share
+//                a charge based on the worst injury and the number involved.
 //   ujeti    18  never happens alone — it lands on top of a srazeni, and
 //                34 + 18 = 52 is the point: stop and it is one star, drive
 //                away and it is two. That is a whole mechanic for one row.
-//   zabiti   52  one killing is two stars, four bring military support.
+//   zabiti   52  one killing is two stars, four separate ones bring military support.
 //   naraz    50  ramming a police car is very nearly a killing, and it is the
 //                one crime you can commit against a stationary patrol with a
 //                clean record.
@@ -196,7 +199,7 @@ const UNKNOWN_HEAT = CRIMES.rvacka.heat;
 const _warned = new Set();
 
 // ---- the ladder ----------------------------------------------------------
-// Four kills or three lethal attacks on police bring military support.
+// Four separate kills or three lethal attacks on police bring military support.
 // The fifth threshold also requires a large number of distinct victims.
 const STAR_AT = Object.freeze([0, 18, 45, 80, 200, 240]);
 export const MAX_WANTED_VICTIMS = 12;
@@ -239,6 +242,7 @@ let _incHeat = 0;         // the peak already charged inside the open incident
 let _incPeople = 0;
 let _victims = 0;
 let _injuries = new WeakMap();
+let _collisions = new WeakMap();
 let _crime = '';          // Czech noun of the most serious recent charge
 // Local diagnostics only. Never retain actors, coordinates, free-form
 // labels or wall-clock timestamps. Excluded from snapshot() and networking.
@@ -463,6 +467,23 @@ export function searchLeft() {
   return left > 0 ? left : 0;
 }
 
+// Price the worst outcome once, plus 8 for each of the next three people.
+// A continuing rampage adds 24 per person from the fifth onwards. Even
+// twelve nonfatal knockdowns in one pass can reach the fifth star (250).
+// Only successful reports enter this total, in any order.
+function collisionCharge(collision, amount, newVictim) {
+  let group = _collisions.get(collision);
+  if (!group) {
+    group = { peak: 0, count: 0 };
+    _collisions.set(collision, group);
+  }
+  const upgrade = Math.max(0, amount - group.peak);
+  group.peak += upgrade;
+  if (newVictim) group.count++;
+  if (!newVictim || group.count === 1) return upgrade;
+  return upgrade + (group.count <= 4 ? 8 : 24);
+}
+
 /**
  * Raise the heat. `n` is the amount and `crime` the Czech noun for the HUD —
  * but see resolve(): a crime KEY in either position is looked up in CRIMES, so
@@ -473,7 +494,7 @@ export function searchLeft() {
  * The optional victim links repeated reports of the same injury.
  * Returns the additional charge, zero for a duplicate.
  */
-export function add(n, crime, victim = null, source = 'direct', occurredAt = _now) {
+export function add(n, crime, victim = null, source = 'direct', occurredAt = _now, collision = null) {
   if (relaxed) return 0;
   resolve(n, crime);
   let amt = _rAmt;
@@ -486,15 +507,17 @@ export function add(n, crime, victim = null, source = 'direct', occurredAt = _no
   }
   const who = victim?.casualty ?? victim;
   if (who && typeof who === 'object' && INJURIES.has(_rKey)) {
-    const paid = _injuries.get(who) ?? 0;
-    if (paid >= amt) return 0;
-    _injuries.set(who, amt);
-    if (!paid) _victims = Math.min(MAX_WANTED_VICTIMS, _victims + 1);
-    // Two people struck together are still two people. A later upgrade
-    // charges only the difference, even when a witness phones much later.
-    _incPeople += amt - paid;
+    const prior = _injuries.get(who);
+    if (prior && prior.amount >= amt) return 0;
+    radioReports.report(_rKey, _now, who, collision);
+    _injuries.set(who, { amount: amt, collision });
+    if (!prior) _victims = Math.min(MAX_WANTED_VICTIMS, _victims + 1);
+    // Keep the full severity for duplicate detection even when this
+    // person's contribution to a multi-person collision is smaller.
+    const samePass = collision && (!prior || prior.collision === collision);
+    _incPeople += samePass ? collisionCharge(collision, amt, !prior) : amt - (prior?.amount ?? 0);
     amt = _incPeople;
-  }
+  } else if (amt > _incHeat) radioReports.report(_rKey, _now);
   if (amt <= _incHeat) {
     relevel(_rKey, source, occurredAt); // a new casualty can unlock five even at the heat cap
     return 0;
@@ -554,12 +577,14 @@ export function update(dt, ctx) {
  * session, not the end of it.
  */
 export function clear() {
+  radioReports.clear();
   _heat = 0;
   _seenAt = 0;
   _heardAt = 0;
   _incAt = 0;
   _incHeat = _incPeople = _victims = 0;
   _injuries = new WeakMap();
+  _collisions = new WeakMap();
   _crime = '';
   relevel();
 }
@@ -589,5 +614,5 @@ export function onStars(fn) { if (typeof fn === 'function') _starFns.push(fn); }
 // wants an object and `import * as wanted` and `import wanted from` should not be
 // a decision anybody has to get right. Every function above is module-level and
 // closes over nothing, so neither form can lose its binding.
-export default { CRIMES, heat, stars, victims, snapshot, restore, frac, lastCrime, time, lastStarEvent, starEvents,
+export default { CRIMES, radioReports, heat, stars, victims, snapshot, restore, frac, lastCrime, time, lastStarEvent, starEvents,
   seen, searching, searchLeft, add, update, clear, reset, onStars };

@@ -77,6 +77,7 @@ export class WindowViews {
   track(o) {
     const attr=o.geometry.attributes;
     if(o.userData?.interiorMirror) this.previous.set(o,33);
+    else if(o.userData?.shopWindow) this.previous.set(o,9);
     else if(attr.aLit && attr.aHome) this.previous.set(o,8);
     else if(attr.uv1 && attr.uv && attr.color && !attr.surf && o.material?.isMeshLambertMaterial) {
       const key=o.material.customProgramCacheKey?.();

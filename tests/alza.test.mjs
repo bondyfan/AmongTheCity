@@ -58,19 +58,39 @@ test('clear a light well in the middle of a large shop and leave upper floors al
 
 function route(l,visit) {
   const turn=l.split-.67;
-  visit(0,-1.06);
-  visit(l.gate,-1.06);
+  const approach=l.sideDoor?-4.08:-1.06;
+  if(l.sideDoor) {
+    visit(0,-l.sideDoor);
+    visit(0,approach);
+  } else visit(0,approach);
+  visit(l.gate,approach);
   visit(l.gate,turn);
-  const racks=l.items.filter(o=>o.type==='rack');
+  const racks=l.items.filter(o=>o.type==='rack' && !o.section);
   for(let i=1;i<racks.length;i++) {
     const x=(racks[i-1].x+racks[i].x)/2;
     visit(x,turn);
     visit(x,-l.depth+.61);
     visit(x,turn);
   }
+  if(l.sideDoor) {
+    // Cross both breaks between the three banks and go behind bank C.
+    const first=(racks[0].x+racks[1].x)/2,last=-first;
+    visit(first,turn);
+    for (const rack of l.items.filter(o=>o.type==='rack' && !o.row)) {
+      const z=rack.z-rack.d/2-.72;
+      visit(first,z);
+      visit(last,z);
+      visit(first,z);
+    }
+    visit(first,turn);
+  }
   visit(l.gate,turn);
-  visit(l.gate,-1.06);
-  visit(0,-1.06);
+  visit(l.gate,approach);
+  visit(0,approach);
+  if(l.sideDoor) {
+    visit(0,-l.sideDoor);
+    visit(-l.edge-1.6,-l.sideDoor);
+  }
 }
 
 test('small and large floor plans admit a player with a full collision radius into every aisle',()=>{
@@ -97,9 +117,10 @@ function testWalk(f,plan) {
   const model=new BuildingModel(new T.Scene(),f,plan,null);
   try {
     model.addShell();
-    const l=pickupLayout(plan.alza),e=plan.entrance,y=plan.floors[0].y;
+    const l=pickupLayout(plan.alza),e=plan.alza.frame??plan.entrance,y=plan.floors[0].y;
     const collides=(x,z)=>model.pushOut({x:e.x+e.nz*x+e.nx*z,z:e.z-e.nx*x+e.nz*z},WALK.radius,y+.4,y+1.77);
     let a=0,b=1;
+    if(l.sideDoor) {a=-l.edge-1.6;b=-l.sideDoor;}
     route(l,(x,z)=>{
       const n=Math.ceil(Math.hypot(x-a,z-b)/.07);
       for(let i=0;i<=n;i++) {
@@ -110,6 +131,17 @@ function testWalk(f,plan) {
     });
     for(const o of l.items)assert.ok(collides(o.x,o.z),o.type);
     if(f._id===141566730) {
+      assert.equal(plan.entrance.i,1);
+      assert.ok(collides(-5.08,-20.75),'previous door closed');
+      assert.ok(collides(-5.08,-1.1),'glass next to the car park');
+      assert.ok(collides(-3.9,.2),'glass on the return');
+      const racks=l.items.filter(i=>i.type==='rack');
+      assert.equal(racks.length,15);
+      const gross=l.width*(l.depth+l.split),ratio=gross/(10.6*9.5*.41);
+      assert.ok(ratio>4.9 && ratio<5.1);
+      // Exclude the two side walls, the rear wall, half the divider and the rack footprints.
+      const clear=(l.width-.24)*(l.depth+l.split-.19)-racks.reduce((area,r)=>area+r.w*r.d,0);
+      assert.ok(clear>140 && clear<150);
       streamPickup(model,e,.02);
       const {group}=model.pickup;
       assert.equal(group.parent,model.group);
@@ -177,6 +209,7 @@ test('Czech map branches, mixed tenancies and walkable street doors',t=>{
       const plan=buildingPlan(f,roads,buildings);
       if(plan.alza) {
         direct.push(f._id);
+        assert.equal(!!plan.alza.sideDoor,f._id===141566730);
         assert.equal(plan.floors.length,1);
         assert.equal(plan.sign.shop.logo,'alza');
         assert.equal(plan.floors[0].rooms.length,0);

@@ -104,6 +104,7 @@ export class Batch {
         const a = arr[i];
         m.makeRotationY(a.yaw);
         if (a.pitch) m.multiply(tilt.makeRotationX(a.pitch));
+        if (a.roll) m.multiply(tilt.makeRotationZ(a.roll));
         m.scale({ x: a.hx * 2, y: a.hy * 2, z: a.hz * 2 });
         m.setPosition(a.x, a.y, a.z);
         mesh.setMatrixAt(i, m);

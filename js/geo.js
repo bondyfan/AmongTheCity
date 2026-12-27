@@ -1,5 +1,5 @@
 import { MOBILE } from './mobile.js';
-import { brookCells } from './water/brook-survey.js';
+import { channelCells } from './water/brook-survey.js';
 import { carParcel, openDriveway } from './stores/showgates.js';
 import { markFenceGates } from './metal-fence-plan.js';
 import { makeSite } from './stores/site.js';
@@ -8,7 +8,7 @@ import { markShowroom, markSalesPoint } from './stores/showplaces.js';
 import { stampShopTenants } from './stores/shop-tenants.js';
 import { clubFootprint } from './clubs/plan.js';
 import { replacesHotel } from './brezuvky/site.js';
-import { noteMiniRing, miniRingGrade } from './mini-roundabout.js';
+import { noteMiniRing, noteServiceLoop, miniRingGrade } from './mini-roundabout.js';
 import { airPavement, hardRunway, linkRunways, taxiProfile } from './airfield-paving.js';
 import { stampLiege } from './liege/streets.js';
 import { puitsGrade } from './liege/tchantches.js';
@@ -23,6 +23,7 @@ import { nearbyTiles } from './map-index.js';
 import { restoreSports } from './sports/tags.js';
 import { planSports } from './sports/plan.js';
 import { readPools } from './pools/catalog.js';
+import { fetchMapProps, readMapProps } from './map-props/catalog.js';
 // ---- City data: loading, spatial index, geometry helpers ----
 // Everything the game knows about the world comes through here. loadCity()
 // speaks BOTH data dialects: the legacy single-city JSON (pardubice.json,
@@ -35,7 +36,9 @@ import { readPools } from './pools/catalog.js';
 // and player all share one geometry truth.
 
 import { surveySquares } from './town-squares.js';
+import { finishLawn, roundLawnEnds } from './lawn-ends.js';
 import { stationSquare } from './pardubice-square.js';
+import { courtGround, courtFences } from './pardubice-court.js';
 import { mapShelters } from './stop-shelters/map.js';
 import { hospitalTile, hospitalLots, hospitalWays } from './hospital-pardubice/plan.js';
 import { brnoBarriers } from './brno-nadrazi/plan.js';
@@ -1647,12 +1650,14 @@ export function indexJunctions(roads) {
 // pins out: they are not junction pins, and the shaping never read them.
 function* indexJunctionsSteps(roads) {
   const at = new Map();
+  const loops = [];
   const fresh = [];            // nodes registered by THIS call, shaped at the end
   const cand = [];             // [chunk key, node]: the pads, registered on landing
   let step = 0;
   for (const r of roads) {
     if ((++step & 255) === 0) yield;
     if (!r.d || !r.p || r.p.length < 2) continue;
+    if (r.t==='service' && r.p.length>=9 && r.p[0][0]===r.p.at(-1)[0]) loops.push(r);
     for (let i = 0; i < r.p.length; i++) {
       const k = J_KEY(r.p[i][0], r.p[i][1]);
       let e = at.get(k);
@@ -1661,6 +1666,8 @@ function* indexJunctionsSteps(roads) {
     }
   }
   const grid = yield* overlapGrid(roads);
+  const nodeAt=(x,z)=>at.get(J_KEY(x,z));
+  for (const r of loops) noteServiceLoop(r,grid,OVL_G,nodeAt);
   // ---- where a bridge actually MEETS the road ----
   // A bridge deck has to arrive at the height of the road that continues, and
   // its own tagged endpoint is the wrong place to ask: OSM routinely ends a
@@ -1705,7 +1712,11 @@ function* indexJunctionsSteps(roads) {
     // way as a plain flag: the pins that could answer this later do not cross
     // to the mesh worker.
     if (e.arms.length === 1 && e.arms[0].end) {
-      if (e.arms[0].i === 0) e.arms[0].r._de0 = 1; else e.arms[0].r._de1 = 1;
+      const {r,i}=e.arms[0];
+      // A mouth between sampled nodes already shares the loop's grade.
+      if (!(r._loopMouth & (i ? 2 : 1))) {
+        if (i===0) r._de0=1; else r._de1=1;
+      }
     }
     // Every arm at a shared node remembers where along itself the node is, so
     // roadProfile can pin its level there. Two arms is already a junction for
@@ -1741,9 +1752,10 @@ function* indexJunctionsSteps(roads) {
     // pad's convex hull bulged INTO the island as a clean-edged asphalt
     // quad. No pad, and no trims either — the exit ribbon runs right onto
     // the ring and the overlap is the same asphalt.
-    e._ring = e.arms.some((a) => a.r.rb);
+    e._ring = e.arms.some((a) => a.r.rb || a.r._serviceLoop);
     // Mesh workers get road distances, never the _pins back-references.
-    if (e._ring) for (const a of e.arms) if (!a.r.rb) (a.r._ringAt ??= []).push(a.s);
+    if (e._ring) for (const a of e.arms) if (!a.r.rb && !a.r._serviceLoop &&
+        !a.r._ringAt?.includes(a.s)) (a.r._ringAt ??= []).push(a.s);
     if (!e._ring) {
       for (const a of e.arms) {
         if (!a.end) continue;                     // a through-road runs straight on
@@ -2687,7 +2699,7 @@ export function venueAt(city, x, z, maxD = 8) {
 // The cells one feature occupies. Split out of bucketize because eviction has
 // to find exactly the same set again to unpick a feature from the index, and
 // two copies of this loop would be two chances to disagree.
-function forEachCellOf(f, fn) {
+function forEachCellOf(f, fn, outletMargin = 0) {
   let minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9;
   const ring = f.o ?? f.p ?? (typeof f[0] === 'number' ? [f] : f);
   for (const [x, z] of ring) {
@@ -2700,9 +2712,10 @@ function forEachCellOf(f, fn) {
     const pad = f.w / 2 + 1;
     minX -= pad; minZ -= pad; maxX += pad; maxZ += pad;
   }
-  for (let cx = Math.floor(minX / CHUNK); cx <= Math.floor(maxX / CHUNK); cx++)
-    for (let cz = Math.floor(minZ / CHUNK); cz <= Math.floor(maxZ / CHUNK); cz++)
-      fn(cx + ',' + cz);
+  for (let cx = Math.floor((minX-outletMargin) / CHUNK); cx <= Math.floor((maxX+outletMargin) / CHUNK); cx++)
+    for (let cz = Math.floor((minZ-outletMargin) / CHUNK); cz <= Math.floor((maxZ+outletMargin) / CHUNK); cz++)
+      fn(cx + ',' + cz, outletMargin && (cx*CHUNK>maxX || (cx+1)*CHUNK<=minX ||
+        cz*CHUNK>maxZ || (cz+1)*CHUNK<=minZ));
   return ring;
 }
 
@@ -2717,7 +2730,7 @@ function forEachCellOf(f, fn) {
 const NONE = Object.freeze([]);
 const newCell = () => ({ buildings: NONE, roads: NONE, rails: NONE, water: NONE, green: NONE,
   paved: NONE, trees: NONE, signs: NONE, crossings: NONE, power: NONE, furniture: NONE,
-  calming: NONE, barriers: NONE, venues: NONE, pools: NONE, brooks: NONE });
+  calming: NONE, barriers: NONE, venues: NONE, pools: NONE, brooks: NONE, outlets: NONE });
 const CELL_KINDS = Object.keys(newCell());
 function cellPut(index, key, kind, f, touched) {
   let cell = index.get(key);
@@ -2729,7 +2742,11 @@ function cellPut(index, key, kind, f, touched) {
 
 function bucketize(index, list, kind, touched) {
   for (const f of list) {
-    const ring = forEachCellOf(f, (key) => cellPut(index, key, kind, f, touched));
+    // The last metres of a stream may be in the next cell. Keep a
+    // separate sampling margin so neither navigation nor the polygon
+    // mesher ever sees this as additional water in the adjacent cell.
+    const ring = forEachCellOf(f, (key, nearby) =>
+      cellPut(index, key, nearby ? 'outlets' : kind, f, touched), kind==='water' ? 22 : 0);
     f._home = chunkKey(ring[0][0], ring[0][1]); // rendered once, here
   }
 }
@@ -2929,7 +2946,8 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
     if (!kept) hospitalWays(roads);
   }
   if (!kept) stationWays(data, roads);
-  const water = stamp(data.water), green = stamp(data.green);
+  const water = stamp(data.water), mappedGreen = stamp(data.green);
+  const green = region().czech ? courtGround(data, mappedGreen, (slot+1)*IDS_PER_TILE-1030) : mappedGreen;
   roads = withRoadPatches(roads, data.tx, data.tz, (slot + 1) * IDS_PER_TILE);   // ways the build dropped (js/roadpatches.js)
   if (kept) {
     // A tile coming back from DEEP eviction (evictDeep below): its ways never
@@ -2960,7 +2978,17 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   yield* bucketizeSteps(stage, rails, 'rails', touched);
   yield* bucketizeSteps(stage, water, 'water', touched);
   for (const f of data.waterways ?? [])
-    brookCells(f, key => cellPut(stage, key, 'brooks', f, touched));
+    channelCells(f, key => cellPut(stage, key, 'brooks', f, touched));
+  // Use one contour for the ground mesh, inferred paving and grass mask.
+  yield* stepEach(green, f => {
+    const ring = finishLawn(f, stage);
+    if (ring) {
+      f.o = ring;
+      f._walkEdge = true;
+    }
+    const rounded = roundLawnEnds(f);
+    if (rounded) f.o = rounded;
+  });
   yield* bucketizeSteps(stage, green, 'green', touched);
   yield* bucketizeSteps(stage, paved, 'paved', touched);
   const signals = kept ? [] : data.signals ?? [];  // [[x,z],...]: traffic lights v3
@@ -2998,6 +3026,7 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   yield* bucketizeSteps(stage, venues, 'venues', touched);
   // fences and walls are POLYLINES: one owner chunk per line, like a road
   let barriers = brnoBarriers(data, stamp(data.barriers));
+  if (region().czech) barriers = courtFences(data, barriers);
   barriers = forecourtFences(data, barriers);
   for (const site of driveways) barriers = openDriveway(barriers, site);
   yield* bucketizeSteps(stage, barriers, 'barriers', touched);
@@ -3189,6 +3218,32 @@ export async function loadCity(url) {
   city.tilesNear = nearby;
   city.tileAt = (tx,tz) => tileBy.get(tx + ',' + tz);
   const resident = new Set();
+  // Street details may arrive long after the first tile. Never hold up boot
+  // or replay traffic/POI listeners. Serialize their arrival with eviction.
+  let mapProps;
+  const propListeners = [];
+  city.onMapProps = cb => propListeners.push(cb);
+  function addMapProps(t, changed) {
+    // Outside the original "next" sequence and the high end reserved for
+    // patches and station fixtures. The tile owns these points through slim.
+    const list = readMapProps(mapProps, t.tx, t.tz, (t.slot+1)*IDS_PER_TILE-8192);
+    if (!list.length) return;
+    bucketize(city.chunkIndex, list, 'furniture', changed);
+    appendAll(t.res.furniture, list);
+    for (const f of list) t.cells.add(f._home);
+  }
+  if (data.region === 'cz' && /\/manifest\.json$/.test(url)) {
+    city.mapPropsReady = fetchMapProps(url.replace(/manifest\.json$/, 'map-props.json'), T).then(async pack => {
+      if (!pack) return;
+      const finish = await workTurn();
+      try {
+        mapProps = pack;
+        const changed = new Set();
+        for (const t of resident) if (t.res) addMapProps(t, changed);
+        if (changed.size) for (const cb of propListeners) cb(changed);
+      } finally { finish(); }
+    }).catch(err => console.warn('OSM street details', err));
+  }
   if (data.format === 'ATC1') {
     city.gridDir = data.grids;
     city.hasGrid = key => tileBy.has(key);
@@ -3281,6 +3336,7 @@ export async function loadCity(url) {
       // anything in, and the box they span
       if (back !== 3) { t.res = filed; t.cells = touched; t.ext = cellsBox(touched); t.kept = null; }
       else if (t.cells) for (const k of touched) t.cells.add(k);
+      if (mapProps && back !== 3) addMapProps(t, touched);
       // `pois` rides along too: the pump and police-station indexes (main.js)
       // and the map's fuel marks (career.js) all read t.pois, and without it
       // they only ever knew the tiles that were loaded at boot. A tile coming

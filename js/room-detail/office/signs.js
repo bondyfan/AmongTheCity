@@ -103,4 +103,41 @@ export function officeWalls(plan,fi,walls,work,items,c) {
       }
     }
   }
+  // Island desks leave the side walls bare. Locate a run of solid returns
+  // along the work room itself. Each panel fits a single surviving host.
+  for (const r of plan.floors[fi].rooms) {
+    if (r.kind!=='office' || (r.u1-r.u0)*(r.v1-r.v0)<24) continue;
+    const f=plan.fr, u=(r.u0+r.u1)/2, v=(r.v0+r.v1)/2;
+    const x=f.cx+f.ux*u+f.vx*v, z=f.cz+f.uz*u+f.vz*v;
+    const candidates=[];
+    for (const wall of partitions) {
+      if (wall.hx<.58 || wall.top<base+2.17 || wall.hz>.11) continue;
+      const du=(wall.x-x)*f.ux+(wall.z-z)*f.uz, dv=(wall.x-x)*f.vx+(wall.z-z)*f.vz;
+      if (Math.abs(Math.abs(du)-(r.u1-r.u0)/2)>.02 || Math.abs(dv)+wall.hx>(r.v1-r.v0)/2+.02 ||
+          Math.abs(Math.cos(wall.yaw-f.yaw))>.02) continue;
+      const yaw=wall.yaw+((x-wall.x)*Math.sin(wall.yaw)+(z-wall.z)*Math.cos(wall.yaw)<0?Math.PI:0);
+      const panel=freePanel(wall,yaw,leaves);
+      if (panel.hx<.55 || work.some(b=>{
+        const dx=b.x-wall.x,dz=b.z-wall.z;
+        return dx*Math.sin(yaw)+dz*Math.cos(yaw)>0 && dx*dx+dz*dz<1.36**2;
+      })) continue;
+      candidates.push({panel,yaw,dv,du});
+    }
+    candidates.sort((a,b)=>Math.abs(a.dv)-Math.abs(b.dv));
+    const best=candidates[0];
+    if (!best) continue;
+    const row=candidates.filter(a=>Math.abs(a.du-best.du)<.02 && Math.abs(a.dv-best.dv)<1.65);
+    for (const a of row) {
+      const put=mount(a.panel,a.yaw,1.63);
+      const width=Math.min(1.34,2*a.panel.hx-.095);
+      if (a===best) {
+        put(0,0,.043,width,.94,.06,c.metal,'enamel');
+        put(0,0,.077,width-.04,.90,.017,0xeee7d9,'enamel');
+        put(0,0,.09,width-.16,.77,.011,0xffffff,fi%2?'print':'lake');
+      } else {
+        put(0,0,.038,width,.934,.052,c.cloth,'fabric');
+        for(let i=0;i<11;i++) put((i-5)*width/11,0,.078,.044,.934,.031,c.wood,'veneer');
+      }
+    }
+  }
 }

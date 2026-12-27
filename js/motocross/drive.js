@@ -117,11 +117,13 @@ function spring(b, dt, lastY, gas, brake, wheelie) {
   const targetWeight = b.air ? 0 : sat(speed / 3) * (.054 * gas * load - .092 * brake);
   const weight = b.weight = ease(b.weight, targetWeight, 16, dt);
   const transfer = weight + clamp(b.slope - slope, -.115, .115);
-  b.dive = clamp(t.front - t.pitch * YZ.frontF - b.spring - transfer - (b.air || b.lift > .1 ? .085 : 0), -.097, .185);
-  b.squat = clamp(t.rear - t.pitch * YZ.rearF - b.spring + transfer - (b.air ? .08 : 0), -.09, .18);
+  // Counter the frame pitch at the two different distances to the hubs.
+  // Only an intentional front lift pivots the entire frame on the rear.
+  b.dive = clamp(t.front - (t.pitch + transfer) * YZ.frontF - b.spring - (b.air || b.lift > .1 ? .085 : 0), -.097, .185);
+  b.squat = clamp(t.rear - (t.pitch + transfer) * YZ.rearF - b.spring - (b.air ? .08 : 0), -.09, .18);
   const pitch = clamp(b.slope + b.lift + weight, -.84, .93);
   b.pitch = clamp(pitch + t.pitch, -.84, .93);
-  b.y = b.height + b.scale * (b.spring - YZ.rearF * (Math.sin(pitch) - Math.sin(b.slope)));
+  b.y = b.height + b.scale * (b.spring - YZ.rearF * (Math.sin(pitch) - Math.sin(pitch - b.lift)));
 }
 
 function motor(b, gas, dt) {

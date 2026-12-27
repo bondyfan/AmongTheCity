@@ -28,6 +28,7 @@
 import { buildChunkMeshes } from './meshes.js';
 import { encode } from './geomcodec.js';
 import { applySpec, withJunctions } from './chunkspec.js';
+import { prepareMapProps } from './map-props/registry.js';
 
 /** A worker's whole memory: the rasters that outlive one chunk message. */
 export function makeWorkerState() {
@@ -95,7 +96,9 @@ export function handleMessage(state, msg) {
 if (typeof self !== 'undefined' && typeof self.postMessage === 'function'
   && typeof window === 'undefined') {
   const state = makeWorkerState();
-  self.onmessage = (e) => {
+  self.onmessage = async (e) => {
+    const s = e.data?.spec;
+    if (s?.cells?.[s.cx+','+s.cz]?.furniture?.some(f => f.source)) await prepareMapProps();
     const { reply, transfer } = handleMessage(state, e.data);
     self.postMessage(reply, transfer);
   };

@@ -4,6 +4,7 @@ import { streamCafe } from './epee/index.js';
 import { streamPickup } from './stores/alza/room.js';
 import { scanTenants } from './stores/alza/tenant.js';
 import { branchBuilding } from './stores/alza/branch.js';
+import { isPardubice } from './stores/alza/pardubice.js';
 import { EPEE_ID } from './epee/site.js';
 // ---- interiorsim.js: which insides exist right now, and who is in them ----
 // 9860 buildings cannot all have geometry. This module is the policy layer that
@@ -282,6 +283,12 @@ export class Interiors {
       if (dist<nearest) { this._doorTarget=f; nearest=dist; }
     }
     if (!this.prefetch) {
+      // The glass corner can be seen from across the parking lanes.
+      const corner=pickups.find(isPardubice);
+      if (corner && !full.has(corner._id) && bbDist(corner._bb,focus.x,focus.z)<28) {
+        full.add(corner._id);
+        this._wantFull(corner,false);
+      }
       // The terrace starts five metres in front of this doorway. Show it
       // from across the promenade even with street-only streaming.
       if (onFoot) {
@@ -663,6 +670,7 @@ export class Interiors {
     for (let i = this.occupants.length - 1; i >= 0; i--)
       if (this.occupants[i].model === m) this._despawn(i);
     if (m.house && this.visit?.house === m.house) this.visit.leave();
+    if (this.visit?.casements?.model===m) this.visit.casements.clear();
     if (this.visit?.rooms?.model === m) this.visit.releaseRooms();
     if (m.epee) m.epee.dispose();
     m.pickup?.dispose();
@@ -886,7 +894,7 @@ export class Interiors {
     if (m === this.world?.modelDamage) return kind==='bullet' ? m.hit(hit) : {handled:true,destroyed:false};
     if ((m.store ? this.world.stores.recs : this.models).get(m.f._id) !== m) return {handled:false,destroyed:false};
     if (hit.kind === 'solid') {
-      if (kind==='bullet' && hit.box?.kind==='glass') return this.windows.hit(m,hit.box,hit.point,hit.section);
+      if (kind==='bullet' && hit.box?.kind==='glass') return this.windows.hit(m,hit.box,hit.panePoint??hit.point,hit.section);
       return {handled:true,destroyed:false};
     }
     return m.house?.impact(hit,damage,direction) ?? {handled:false,destroyed:false};

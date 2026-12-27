@@ -75,6 +75,22 @@ fn shopFinish(v:Varying,style:u32,slot:u32,tex:vec3f,n:vec3f,aa:f32) -> vec3f {
   let gain=info[0].w;
   let ray=normalize(delta+layoutInfo[1].xyz);
   let dir=vec2f(dot(ray.xz,ax.xy),dot(ray.xz,ax.zw));
+  // Only the restaurant supplies a window head. Use the actual light
+  // direction, facade frame and building shadow, including the entrance hood.
+  var windowLight=vec3f(0.);
+  let head=layoutInfo[0].w;
+  if(head>0. && (style==1u || style==7u)) {
+    let facing=dot(frame.sun.xz,ax.zw);
+    let distanceToGlass=max(0.,-gate.y)/max(.025,facing);
+    let hit=vec2f(gate.x,p.y)+vec2f(dot(frame.sun.xz,ax.xy),frame.sun.y)*distanceToGlass;
+    let glazing=smoothstep(.04,.25,facing)*smoothstep(.0,.24,hit.y)*(1.-smoothstep(head-.28,head,hit.y));
+    let span=smoothstep(.0,.55,min(hit.x-bounds.x,bounds.y-hit.x));
+    let beam=glazing*span*max(0.,dot(n,frame.sun.xyz));
+    if(beam>.001 && frame.sun.w>0.) {
+      windowLight=frame.sunlight.rgb*(.25*beam*shadowAt(v.position,n));
+    }
+    windowLight+=vec3f(.21,.242,.28)*fieldAt.b*day*(.45+.55*max(0.,dot(n.xz,ax.zw)));
+  }
   if(style<=2u) {
     let q=gate/vec2f(1.2,.9);
     let d=abs(fract(q)-.5);
@@ -92,7 +108,7 @@ fn shopFinish(v:Varying,style:u32,slot:u32,tex:vec3f,n:vec3f,aa:f32) -> vec3f {
       +vec3f(.054,.065,.076)*(.55+.45*day)*(1.-inside);
     var contact=(1.-.84*fieldAt.r)*(1.-.91*fieldAt.a);
     if(style==2u) { contact*=shopCarShade(gate,dir,slot); }
-    return gain*(layoutInfo[0].rgb*stone*ambient+sheen)*(1.-.4*joint)*(1.-.65*edge)*contact;
+    return gain*(layoutInfo[0].rgb*stone*(ambient+windowLight)+sheen)*(1.-.4*joint)*(1.-.65*edge)*contact;
   }
   if(style<=4u) {
     let dark=style==4u;
@@ -115,8 +131,25 @@ fn shopFinish(v:Varying,style:u32,slot:u32,tex:vec3f,n:vec3f,aa:f32) -> vec3f {
     let wall=vec3f(.68,.65,.61)*(.31+.19*day+.36*pool*exp(-abs(2.7-p.y)*.68));
     return gain*mix(vec3f(.067),wall,smoothstep(.10,.11,p.y))*(1.-.44*exp(-2.*max(p.y,0.)))*(.61+.39*lamp);
   }
-  if(style==8u) {return tex*gain*.91;}
-  let illum=vec3f(.46,.416,.386)+day*(.088+.14*fieldAt.b)+lamp*light*.49;
+  if(style==8u) {
+    if(v.params.w>.5 && v.params.w<1.5) {
+      // The cover glass reflects the room up to the front glazing.
+      // Intersect in store coordinates, independent of atlas UV packing.
+      let face=vec3f(ax.z,0.,ax.w);
+      let r=reflect(ray,face);
+      let rz=dot(r.xz,ax.zw);
+      let run=-gate.y/max(.03,rz);
+      let hit=vec2f(gate.x,p.y)+vec2f(dot(r.xz,ax.xy),r.y)*run;
+      let opening=smoothstep(0.,.2,rz)*smoothstep(.18,.7,hit.y)*(1.-smoothstep(head-.23,head+.21,hit.y));
+      let frameGap=smoothstep(.01,.04,abs(fract(hit.x/1.7+.5)-.5));
+      let fresnel=pow(1.-clamp(abs(rz),0.,1.),4.);
+      let shine=(.016+.18*fresnel)*opening*day*(.36+.64*frameGap)*smoothstep(.15,2.4,hit.y);
+      return gain*(tex*1.04+shine*vec3f(.79,.91,1.));
+    }
+    if(v.params.w>1.5) {return gain*tex*(.43+.32*light)*vec3f(1.,.88,.75);}
+    return tex*gain*.91;
+  }
+  var illum=vec3f(.46,.416,.386)+day*(.088+.14*fieldAt.b)+lamp*light*.49;
   let foot=1.-.58*fieldAt.r*exp(-3.9*max(0.,p.y));
   let side=.81+.18*n.y+.084*dot(n.xz,ax.xy)+.07*dot(n.xz,ax.zw);
   let rim=pow(1.-clamp(dot(n,-ray),0.,1.),3.);
@@ -124,6 +157,10 @@ fn shopFinish(v:Varying,style:u32,slot:u32,tex:vec3f,n:vec3f,aa:f32) -> vec3f {
   var base=tex;
   var gloss=.027;
   if(style==7u) {
+    let towardGlass=dot(n.xz,ax.zw);
+    let wallWash=.16+.48*exp(-abs(p.y-2.51)*1.58);
+    illum=vec3f(.35,.326,.296)+lamp*(.57*light+wallWash*.52)+windowLight
+      +vec3f(.145,.172,.208)*day*max(0.,towardGlass)*exp(-abs(gate.y)*.19);
     let uv=select(vec2f(select(p.z,p.x,abs(dot(n.xz,ax.zw))>.66),p.y),gate,abs(n.y)>.75);
     if(f==1. || f==5.) {
       base*=.62+.42*noise(uv*vec2f(72.,2.)+.54*noise(uv*6.))+.23*noise(uv*vec2f(9.,.95));
@@ -143,6 +180,12 @@ fn shopFinish(v:Varying,style:u32,slot:u32,tex:vec3f,n:vec3f,aa:f32) -> vec3f {
       base*=.69+.41*hash(floor(q));
       base=mix(base,vec3f(.15),smoothstep(.478-3.*aa,.5,max(d.x,d.y))*.54);
       gloss=.11;
+    } else if(f==7.) {
+      let r=reflect(ray,n);
+      let bright=smoothstep(-.4,.74,r.y)*(.24+.76*max(0.,dot(r.xz,ax.zw)));
+      let edgeGlow=pow(1.-clamp(dot(n,-ray),0.,1.),4.);
+      base=base*(.85+.22*bright)+vec3f(.76,.87,1.)*(.041*bright+.17*edgeGlow)*day;
+      gloss=.21;
     } else if(f==4.) {return base*gain*2.7;}
   }
   return gain*(base*illum*foot*side+gloss*(rim*.24+.05*light));

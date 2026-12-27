@@ -45,6 +45,7 @@ export const POLICE_R = 50;    // m: police nearer than this saw it (Frank's 50 
 export const CALLER_R = 40;    // m: a bystander this close saw it and can phone
 export const CALL_T = 9;       // s from the crime to the call going through
 const CAUTION_T = 20;         // s to drive carefully after a harmless brush
+const COLLISION_T = 6;        // s from the first knockdown, never extended by later hits
 
 // police: the police seeing it charges it; call: a bystander may ring it in;
 // victim: the victim rings it in himself; always: it is a crime against the
@@ -102,7 +103,8 @@ export class CrimeLaw {
     this.alive = alive ?? ((w) => !!w && !w.dead);
     this.toast = toast;
     this.vitals = vitals;
-    this.calls = [];          // { kind, due, callers }
+    this.calls = [];
+    this._collisions = new WeakMap();
     this._t = 0;
     this._cautionUntil = 0;
     vitals?.onDown?.(() => this.clear());
@@ -114,7 +116,7 @@ export class CrimeLaw {
     if (!car || p.by !== car || p.dead || this.vitals?.down?.()) return 'none';
     // _throw sets this state before the callback even for a nonlethal
     // knockdown at full HP. The side step leaves the walker upright.
-    if (p.state === 'rag') return this.report('srazeni', p.x, p.z, p, p, car.y);
+    if (p.state === 'rag') return this.vehicleCasualty(p, false, car);
     const repeat = this._t < this._cautionUntil;
     this._cautionUntil = this._t + CAUTION_T;
     if (repeat) return this.report('ohrozeni', p.x, p.z, p, p, car.y);
@@ -122,12 +124,24 @@ export class CrimeLaw {
     return 'warning';
   }
 
+  // Mark the collision at impact. A witness may call nine seconds after
+  // another person from the same pass was reported directly by a patrol.
+  vehicleCasualty(p, killed, car, roadY = car?.y) {
+    if (!car || this.vitals?.down?.()) return 'none';
+    let collision = this._collisions.get(car);
+    if (!collision || this._t >= collision.until) {
+      collision = { until: this._t + COLLISION_T };
+      this._collisions.set(car, collision);
+    }
+    return this.report(killed ? 'zabiti' : 'srazeni', p.x, p.z, p, p, roadY, collision);
+  }
+
   /**
    * The player did `kind` at (x, z). victim: the person it was done to, if
    * any (who may ring it in, and who is never his own witness). Returns how
    * it went: 'now', 'call', 'none' or 'free' (self-defence).
    */
-  report(kind, x, z, victim = null, identity = victim, roadY = undefined) {
+  report(kind, x, z, victim = null, identity = victim, roadY = undefined, collision = null) {
     // the dead commit no crimes: the car you died in rolling on into somebody
     // is not a call that should wait for you at the hospital
     if (this.vitals?.down?.()) return 'none';
@@ -145,9 +159,9 @@ export class CrimeLaw {
       }
     }
     const v = verdict(rule, saw, callers ? callers.length : 0);
-    if (v === 'now') this.wanted?.add(kind, undefined, identity, 'police');
+    if (v === 'now') this.wanted?.add(kind, undefined, identity, 'police', undefined, collision);
     else if (v === 'call') {
-      this.calls.push({ kind, identity, due: this._t + CALL_T, callers, occurredAt:this.wanted?.time?.() });
+      this.calls.push({ kind, identity, collision, due: this._t + CALL_T, callers, occurredAt:this.wanted?.time?.() });
       const say = SAY_CALL[kind] && callers[0] === victim ? SAY_CALL[kind] : 'Svědek volá policii';
       this.toast?.(say, { icon: '📞', kind: 'warn', ms: 3000 });
     }
@@ -165,7 +179,7 @@ export class CrimeLaw {
       for (const w of c.callers) if (this.alive(w)) { anyone = true; break; }
       if (!anyone || !this.wanted) continue;
       const before = this.wanted.stars?.();
-      this.wanted.add(c.kind, undefined, c.identity, 'call', c.occurredAt);
+      this.wanted.add(c.kind, undefined, c.identity, 'call', c.occurredAt, c.collision);
       if (this.wanted.stars?.() > before) {
         const reason = c.kind === 'strelba' ? 'střelbu' : this.wanted.CRIMES?.[c.kind]?.noun;
         if (reason) this.toast?.('Svědek ohlásil ' + reason, { icon:'📞', kind:'warn', ms:3200 });
@@ -175,7 +189,11 @@ export class CrimeLaw {
 
   /** A new game, an arrest or a death (through vitals.onDown, see the
    *  constructor): nobody is on the phone any more. */
-  clear() { this.calls.length = 0; this._cautionUntil = 0; }
+  clear() {
+    this.calls.length = 0;
+    this._cautionUntil = 0;
+    this._collisions = new WeakMap();
+  }
 
   /** Seconds until the next call goes through, Infinity when none is pending. */
   nextCall() {

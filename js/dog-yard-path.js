@@ -17,7 +17,7 @@ export function yardClear(d,x,z,pad=0) {
   // passage only needs to accommodate the shoulders plus a small margin.
   if (!(yardDepth(d.yard.ring,x,z)>=.11+.42*d.breed.size+pad)) return false;
   const width=.13+.18*d.breed.size+pad;
-  return !d.yard.blocks?.some(o=>near(o,x,z,width));
+  return !d.yard.blocks?.some(o=>near(o,x,z,o.fold ? .61+.42*d.breed.size+pad : width));
 }
 
 const gap=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);

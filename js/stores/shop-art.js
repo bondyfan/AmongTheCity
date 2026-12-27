@@ -1,7 +1,7 @@
 import { shopSymbol } from './shop-symbol.js';
 import { drawBand, drawTile } from './logodraw.js';
 import { chainById } from './chains.js';
-import { alzaLogo } from './alza/logo.js';
+import { alzaLogo, cornerPrint } from './alza/logo.js';
 
 const sans = '"Avenir Next",Arial,sans-serif';
 const roman = 'Georgia,"Times New Roman",serif';
@@ -38,6 +38,7 @@ function fashion(g,x,y,w,h) {
 
 function brand(g,id,title,W,blade,ink) {
   if (id==='alza') return alzaLogo(g,W,256,blade,ink,'#00539f');
+  if (id.startsWith('alza613-')) return cornerPrint(g,id.slice(8));
   const x = W/2;
   g.fillStyle = ink;
   if (chainById(id) && (blade || id!=='norma' && id!=='makro')) {

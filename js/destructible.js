@@ -978,6 +978,7 @@ export class BuildingModel {
     } else if (p.kind === 'glass') {
       if (S._glass) {
         const i = cur.iG++;
+        if (p.leaf==='ext') p.glassIndex=i;
         S._homeAttr.setX(i,p.screen?-1:p.home||0);
         S._glass.setMatrixAt(i, _m4); S._glass.setColorAt(i, _c);
         // rank 2 never switches on: an unlit pane
@@ -1188,7 +1189,7 @@ export class BuildingModel {
       const push = (arr, dynamic = false) => {
         for (const i of arr) {
           const p = dynamic ? i : this.pieces[i];
-          if (p.dead || (p.kind === 'glass' && (!p.epeePane || p.openMask))) continue;
+          if (p.dead || (p.kind === 'glass' && (!(p.epeePane || p.solidPane) || p.openMask))) continue;
           if (p.top <= yLo || p.bot >= yHi) continue;
           // A foot contacts a short tread later than the shoulders would.
           // Keep the full body radius for walls, rails and head clearance.

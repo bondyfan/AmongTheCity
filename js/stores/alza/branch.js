@@ -1,3 +1,5 @@
+import { cornerSize } from './pardubice.js';
+
 // Inputs are the map's building (u) and point (t) records. A parcel
 // locker can carry the very same brand as the shop next door.
 const retail = /^(?:electronics|computer|mobile_phone|appliance|electrical|department_store|shop|retail|yes)$/i;
@@ -43,6 +45,7 @@ function crosses(a,b,w,d) {
 export function fitBranch(p) {
   const e=p.entrance;
   if (!e || p.storeys!==1 || !['shop','supermarket'].includes(p.use) || p.sH<3.12) return;
+  if (e.pardubice) return cornerSize(p);
   const rings=[p.ring,...(p.holes||[])].map(r=>r.map(([x,z])=>[
     (x-e.x)*e.nz-(z-e.z)*e.nx,(x-e.x)*e.nx+(z-e.z)*e.nz,
   ]));

@@ -17,6 +17,7 @@ const MAHE = region().id === 'mahe';
 
 import * as THREE from 'three';
 import { ATLAS_PX, SIGN_PX, SIGNS, BACK_DY, PANELS, AD_COUNT } from './signfaces.js';
+import { paintLocker } from './map-props/locker-screen.js';
 import { COVERAGE, COVERAGE_GLSL } from './coverage.js';
 
 const RED = '#cf1f2b', BLUE = '#1558a6', YELLOW = '#f5c21b', WHITE = '#f3f3ee', BLACK = '#18181a';
@@ -265,6 +266,7 @@ export function paintStreetAtlas() {
   // timetable a little
   const gv = mk(), e = gv.getContext('2d');
   e.fillStyle = '#000'; e.fillRect(0, 0, ATLAS_PX, ATLAS_PX);
+  paintLocker(g, e);
   for (let k = 0; k < AD_COUNT; k++) { const p = PANELS['ad' + k]; e.drawImage(cv, p[0], p[1], p[2], p[3], p[0], p[1], p[2], p[3]); }
   { const p = PANELS.timetable; e.globalAlpha = 0.5; e.drawImage(cv, p[0], p[1], p[2], p[3], p[0], p[1], p[2], p[3]); e.globalAlpha = 1; }
   return [cv, gv];

@@ -18,6 +18,8 @@
 // off the citizen's seed, js/pedprops.js); where the dog has its nose this
 // second is each client's own, like the swing of a walker's arm.
 
+import { gaitStep } from './dog-gait.js';
+
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
@@ -53,7 +55,7 @@ export function makeDog(seed, breed, o) {
 export function stepDog(d, o, dt) {
   if (d.dead || d.loose) return d;
   const fx = -Math.sin(o.h), fz = -Math.cos(o.h), rx = Math.cos(o.h), rz = -Math.sin(o.h);
-  const lead = d.breed.lead, size = d.breed.size;
+  const lead = d.breed.lead;
   const moving = o.speed > 0.2 && o.mode === 'walk';
   d.still = moving ? 0 : d.still + dt;
   d.t -= dt;
@@ -98,29 +100,28 @@ export function stepDog(d, o, dt) {
   if (d.mode === 'heel' || d.mode === 'pull') want = Math.max(want, moving ? o.speed * 0.85 : 0) * (dist < 0.06 ? 0 : 1);
   d.v += clamp(want - d.v, -9 * dt, 7 * dt);
   const step = Math.min(dist, d.v * dt);
-  let moved = 0;
-  if (dist > 1e-4 && step > 0) { d.x += ex / dist * step; d.z += ez / dist * step; moved = step; }
+  const lastX=d.x, lastZ=d.z;
+  if (dist > 1e-4 && step > 0) { d.x += ex / dist * step; d.z += ez / dist * step; }
 
   // ---- the lead is a length, not a suggestion ----
   const lx = d.x - o.hx, lz = d.z - o.hz, out = Math.hypot(lx, lz);
   if (out > lead) {
     const k = lead / out;
     const nx = o.hx + lx * k, nz = o.hz + lz * k;
-    moved += Math.hypot(nx - d.x, nz - d.z);
     d.x = nx; d.z = nz;
   }
   d.taut += ((out > lead * 0.9 ? 1 : 0) - d.taut) * Math.min(1, dt * 8);
 
   // ---- how it looks ----
+  const moved = Math.hypot(d.x-lastX,d.z-lastZ);
   const sp = moved / (dt || 1e-3);
   let face = d.h;
-  if (sp > 0.3 && dist > 0.15) face = Math.atan2(-ex, -ez);
+  if (sp > 0.3 && dist > 0.15) face = Math.atan2(lastX-d.x, lastZ-d.z);
   else if (d.mode === 'sit' || d.mode === 'stay' || d.mode === 'heel') face = o.h;
   let dh = face - d.h;
   dh = Math.atan2(Math.sin(dh), Math.cos(dh));
-  d.h += dh * Math.min(1, dt * (sp > 0.3 ? 9 : 3));
-  d.phase = (d.phase + moved * 7.2 / (size * d.breed.leg)) % TAU;
-  d.reach += (clamp(sp * 0.36, 0, 0.72) - d.reach) * Math.min(1, dt * 10);
+  d.h += clamp(dh * Math.min(1, dt * (sp > 0.3 ? 9 : 3)),-6*dt,6*dt);
+  gaitStep(d,dt,moved);
   const sitting = (d.mode === 'sit' || d.mode === 'stay') && dist < 0.3 && d.still > 1.1;
   d.sit += ((sitting ? 1 : 0) - d.sit) * Math.min(1, dt * 5);
   const nose = d.mode === 'sniff' || d.mode === 'nose' ? (dist < 0.35 ? -0.95 : -0.5) : d.mode === 'pull' ? -0.12 : d.sit > 0.5 ? 0.22 : 0.04;

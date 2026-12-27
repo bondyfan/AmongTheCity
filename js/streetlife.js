@@ -51,6 +51,7 @@ export class StreetLife {
       forEachDogYard:(focus,range,visit)=>world.gardens?.forEachDogYard?.(focus,range,visit),
     });
     world.dogs = this.dogs;
+    if (world.gardens) world.gardens.access={player:dogTarget,driving:playerCar,peds};
     this.prams = new StreetPrams(scene, world);
     this._threat = { x: 0, z: 0, speed: 0, inCar: false, cars: null, car: null, peds: null };
     this._lx = NaN; this._lz = 0;
@@ -87,6 +88,7 @@ export class StreetLife {
   dispose() {
     const world = this.dogs.env.world;
     if (world.dogs === this.dogs) delete world.dogs;
+    if (world.gardens && world.gardens.access?.peds===this.peds) delete world.gardens.access;
     this.birds.dispose(); this.dogs.dispose(); this.prams.dispose(); this.crowd.dispose();
   }
 }

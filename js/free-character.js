@@ -175,39 +175,54 @@ export function chooseFreeCharacter() {
       }
       function failed() {
         if (!panel.isOpen) return;
-        stage.replaceChildren(el('p','fp-status','Náhled WebGPU není dostupný. Vzhled si můžeš zvolit i bez něj.'));
+        stage.replaceChildren(el('p','fp-status','Náhled WebGPU není dostupný.'));
       }
       import('./characters/free-portrait.js').then(m => m.freePortrait(canvas,abort.signal,failed))
         .then(draw => { render = draw; render?.(code,zoom); }).catch(failed);
 
       const form = el('div','fp-form'), tabs = el('div','fp-tabs'), details = el('div','fp-details');
-      const fields = el('div','fp-fields'), actions = el('div','fp-actions');
+      const actions = el('div','fp-actions');
       const contents = el('div','fp-scroll');
-      contents.append(tabs,details,fields);
       form.append(contents,actions);
       panel.body.replaceChildren(stage,form);
-      const drafts = new Map();
+      let draft;
       const spare = profiles.find(p => !p.existing);
       const available = profiles.filter(p => p.existing || p === spare);
       const labels = p => !p.existing ? 'Nová postava' : p.local ? 'Moje postava' : 'Původní postava';
       function choose(p) {
-        if (selected && code) drafts.set(selected,code);
+        if (!selected.existing) draft = code;
         selected = p;
+        contents.replaceChildren(tabs,details);
         for (const [i,b] of tabs.querySelectorAll('button').entries()) b.setAttribute('aria-pressed',String(available[i] === p));
         const source = p.local || !owner ? 'V tomto prohlížeči' : 'Na účtu';
-        const stats = p.saved ? ' · '+fmtPlayed(p.state.played)+' · '+kc(p.state.money) : ' · Pardubice';
-        details.replaceChildren(el('p','',source+stats));
+        details.replaceChildren(el('p','',p.saved ? source : source+' · Pardubice'));
+        if (p.saved) {
+          const stats = el('dl','fp-stats');
+          for (const [label,value] of [['Odehráno',fmtPlayed(p.state.played)],['Herní peníze',kc(p.state.money)]]) {
+            const stat = el('div');
+            stat.append(el('dt','',label),el('dd','',value));
+            stats.append(stat);
+          }
+          details.append(stats);
+        }
         if (blocked) details.append(el('p','','Další uloženou hru nelze načíst. Její data zůstanou zachovaná.'));
-        const original = drafts.get(p) || validLook(p.code);
-        if (p.code && !original) details.append(el('p','','Původní model není dostupný. Vyber jiný vzhled.'));
+        const original = validLook(p.code);
         const fromAccount = validLook(person?.look);
-        const change = value => editor(fields,value,preview);
-        if (fromAccount) details.append(button('Použít vzhled z účtu', () => change(fromAccount),'fp-link'));
-        const legacy = !p.existing && p.local && profiles.find(other => !other.local && !other.existing)?.code;
-        if (validLook(legacy)) details.append(button('Použít původní vzhled', () => change(legacy),'fp-link'));
-        change(original || fromAccount || newPlayerLook(baseId()));
-        let realistic = true;
         const relaxedSlot = !p.existing && p.local && profiles.find(other => !other.local && !other.existing);
+        const initial = original || fromAccount || newPlayerLook(baseId());
+        if (p.existing) {
+          if (p.code && !original) details.append(el('p','','Původní model není dostupný. Použije se náhradní vzhled.'));
+          preview(initial,false);
+        } else {
+          const fields = el('div','fp-fields');
+          contents.append(fields);
+          const change = value => editor(fields,value,preview);
+          if (fromAccount) details.append(button('Použít vzhled z účtu', () => change(fromAccount),'fp-link'));
+          const legacy = validLook(relaxedSlot?.code);
+          if (legacy) details.append(button('Použít původní vzhled', () => change(legacy),'fp-link'));
+          change(draft || initial);
+        }
+        let realistic = true;
         if (!p.local || relaxedSlot) {
           const label = el('label','fp-rules');
           const check = el('input');
@@ -215,7 +230,7 @@ export function chooseFreeCharacter() {
           check.checked = true;
           check.onchange = () => {
             realistic = check.checked;
-            if (owner && relaxedSlot) details.firstChild.textContent = (realistic ? source : 'Na účtu') + stats;
+            if (owner && relaxedSlot) details.firstChild.textContent = (realistic ? source : 'Na účtu') + ' · Pardubice';
           };
           label.append(check,'Realistická pravidla');
           contents.append(label);
@@ -248,10 +263,7 @@ export function chooseFreeCharacter() {
         contents.scrollTop = 0;
       }
       if (available.length === 1) tabs.append(el('strong','',labels(selected)));
-      else for (const p of available) tabs.append(button(labels(p),() => {
-        contents.replaceChildren(tabs,details,fields);
-        choose(p);
-      }));
+      else for (const p of available) tabs.append(button(labels(p),() => choose(p)));
       choose(selected);
     }
     if (!selected) error('Uložené hry se nepodařilo přečíst. Původní data zůstala zachovaná.');

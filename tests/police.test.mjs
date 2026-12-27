@@ -207,9 +207,11 @@ test('three stars: five cars, and one of them gets AHEAD of you', () => {
 });
 
 test('two stars: the tail car rams you through the collision solver, and telegraphs it', () => {
+  vitals.reset();
   const R = rig({ stars: 2, seed: 5 });
   let shoves = 0, prev = 0;
   cruise(R, 15, 70, () => {
+    if (R.pol.P.giveSpace) assert.ok(!R.pol.units.some(u=>u.sub==='ram'));
     // a ram is visible as the player's speed being kicked UP between steps
     if (R.me.speed - prev > 0.8) shoves++;
     prev = R.me.speed;
@@ -221,12 +223,16 @@ test('two stars: the tail car rams you through the collision solver, and telegra
 });
 
 test('three stars: a PIT turns the player car on a one-way approach', () => {
+  vitals.reset();
   const R = rig({ stars: 3, seed: 21 });
   // Call the tail cars in from behind. On a two-way street five units
   // can box the driver to a standstill before a tail car catches up.
   R.traffic.edges = R.traffic.edges.filter(e => e.fdx > 0);
   let maxYaw = 0;
-  cruise(R, 16, 90, () => { maxYaw = Math.max(maxYaw, Math.abs(R.me.yaw ?? 0)); });
+  cruise(R, 16, 90, () => {
+    if (R.pol.P.giveSpace) assert.ok(!R.pol.units.some(u=>u.sub==='pit' || u.sub==='pitAlign'));
+    maxYaw = Math.max(maxYaw, Math.abs(R.me.yaw ?? 0));
+  });
   const st = R.pol.stats;
   assert.ok(st.pits >= 1, `pits ${st.pits} (tries ${st.pitTries}, rams ${st.rams})`);
   assert.ok(maxYaw > 0.8, `the PIT never spun the car (yaw ${maxYaw.toFixed(2)})`);
@@ -234,8 +240,8 @@ test('three stars: a PIT turns the player car on a one-way approach', () => {
 
 // ---- 4. stop, step out, shoot, die -----------------------------------------
 
-test('one and two stars: a stopped driver or pedestrian hears an order and is arrested without gunfire', () => {
-  for (const stars of [1, 2]) for (const foot of [true, false]) {
+test('one through three stars: a stopped driver or pedestrian hears an order and is arrested without gunfire', () => {
+  for (const stars of [1, 2, 3]) for (const foot of [true, false]) {
     vitals.reset();
     const R = rig({ stars });
     for (let i = 0; i < 60 * 45 && !R.arrests.length; i++) R.advance({ car: foot ? null : R.me });
@@ -243,7 +249,8 @@ test('one and two stars: a stopped driver or pedestrian hears an order and is ar
     assert.ok(R.arrests.length, label + ': no arrest');
     assert.equal(R.pol.gunfire.stats.shots, 0, label);
     assert.equal(R.orders.length, 1, label + ': repeated commands');
-    assert.equal(R.orders[0].cue, stars === 2 ? 'voice_police_last_warning' : foot ? 'voice_police_stop' : 'voice_police_stop_car');
+    assert.equal(R.orders[0].cue, stars === 1 ? (foot ? 'voice_police_stop' : 'voice_police_stop_car')
+      : foot ? 'voice_police_last_warning' : 'voice_police_driver_stop');
     assert.ok(R.pol.blockers.length >= 1 + R.pol.officers.out.length, 'all off-duty cars and officers block traffic');
     assert.equal(vitals.hp(), 100);
     R.pol.dispose();
@@ -260,15 +267,16 @@ test('one star never fires or threatens to shoot, even at a fleeing driver', () 
   assert.equal(tune.tierFor(2).lethal, true);
 });
 
-test('a fleeing driver at two stars gets a timed warning, then fire, and can still surrender', () => {
+for (const stars of [2,3]) test('fleeing driver gets two commands, fire and surrender at ' + stars + ' stars', () => {
   vitals.reset();
-  const R = rig({ stars: 2, seed: 9 });
+  const R = rig({ stars, seed: 9 });
   let firstShot = null;
   cruise(R, 13, 30, () => {
     if (R.pol.gunfire.stats.shots && firstShot === null) firstShot = R.now();
   });
-  assert.deepEqual(R.orders.map(o => o.cue), ['voice_police_last_warning']);
-  assert.ok(firstShot > R.orders[0].t + 3.4, 'no time to respond');
+  assert.deepEqual(R.orders.map(o => o.cue), ['voice_police_driver_stop', 'voice_police_driver_warning']);
+  assert.ok(R.orders[1].t - R.orders[0].t >= 2.7);
+  assert.ok(firstShot > R.orders[1].t + 5.75, 'no time to respond');
   assert.ok(R.pol.stats.passengerShots > 0);
   const shots = R.pol.gunfire.stats.shots, hp = vitals.hp();
   R.me.speed = 0;
@@ -405,12 +413,27 @@ test('a unit that lost one of two men drives off with the other, and puts him ou
   vitals.reset();
 });
 
-test('two-way road: blockers can stop a driver before the tail reaches the rear wheel', () => {
+test('two-way road: a late blocker can intercept a fleeing driver after the warning, ahead of the tail', () => {
   vitals.reset();
   const R = rig({ stars: 3, seed: 21 });
-  cruise(R, 16, 45);
+  let blocked = false;
+  cruise(R, 16, 30, () => {
+    // The usual first oncoming car passes during the order. Bring in the
+    // third unit only once the driver has ignored the full warning.
+    if (R.pol.P.giveSpace) {
+      if (R.pol.units.length === 2) R.pol._recruitAt = R.now() + .1;
+      assert.ok(!R.pol.units.some(u => u.sub === 'block'));
+    }
+    if (!blocked && R.pol.units.some(u => u.sub === 'block' && u.car._rammedT > 0)) {
+      assert.ok(R.me.x - R.pol.units[0].x > 7);
+      assert.ok(R.me.speed < 8);
+      blocked = true;
+    }
+  });
+  assert.ok(blocked);
   assert.equal(R.arrests.length, 0);
   assert.ok(R.pol.gunfire.stats.shots > 0);
+  for (let i=0; i<60*10 && !R.pol.stats.deploys; i++) R.step(-1);
   assert.ok(R.pol.stats.deploys > 0);
   vitals.reset();
 });
@@ -459,8 +482,8 @@ test('reinforcements respect a stationary tank and can drive out of an overlap',
   assert.equal(blockedMove(pol, car, -2, 0, EAST), false);
 });
 
-test('three to five: real shots on a stationary valid target, no cuffs or warnings, silence after death', () => {
-  for (const stars of [3,4,5]) for (const driving of [false,true]) {
+test('four and five: real shots on a stationary valid target, no cuffs or warnings, silence after death', () => {
+  for (const stars of [4,5]) for (const driving of [false,true]) {
     vitals.reset();
     const R=rig({stars});
     const step=()=>R.advance({car:driving ? R.me : null});
@@ -477,9 +500,9 @@ test('three to five: real shots on a stationary valid target, no cuffs or warnin
   vitals.reset();
 });
 
-test('a stopped car beyond the reach of the road still takes fire at three stars', () => {
+test('a stopped car beyond the reach of the road still takes fire at four stars', () => {
   vitals.reset();
-  const R = rig({ stars:3 });
+  const R = rig({ stars:4 });
   R.me.z = 72;
   for (let i=0; i<60*50 && !R.pol.gunfire.stats.hitCar; i++) R.advance({car:R.me});
   assert.ok(R.pol.stats.deploys > 0);
@@ -489,15 +512,15 @@ test('a stopped car beyond the reach of the road still takes fire at three stars
   vitals.reset();
 });
 
-test('two to three interrupts cuffing, even without contact, and lowering to two permits surrender', () => {
+test('three to four interrupts cuffing, even without contact, and lowering to three permits surrender', () => {
   vitals.reset();
-  const R=rig({stars:2});
+  const R=rig({stars:3});
   const O=R.pol.officers;
   for(let i=0;i<60*50 && !O.out.some(r=>r.cuffT>.35);i++) R.advance();
   assert.ok(O.out.some(r=>r.cuffT>.35));
   assert.equal(R.arrests.length,0);
   R.pol.city={buildingAt:()=>true};
-  R.setStars(3);
+  R.setStars(4);
   for(let i=0;i<90;i++) R.advance();
   assert.ok(O.out.every(r=>!r.cuffT && r.state!=='seize'));
   assert.equal(R.pol.gunfire.stats.shots,0);
@@ -507,7 +530,7 @@ test('two to three interrupts cuffing, even without contact, and lowering to two
   assert.ok(R.pol.gunfire.stats.shots>0);
   assert.equal(R.orders.length,1);
   const n=R.pol.gunfire.stats.shots;
-  R.setStars(2);
+  R.setStars(3);
   for(let i=0;i<60*15 && !R.arrests.length;i++) R.advance();
   assert.equal(R.pol.gunfire.stats.shots,n);
   assert.ok(R.arrests.length);

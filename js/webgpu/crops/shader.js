@@ -1,6 +1,9 @@
-import { TYPES,VARIANTS } from './calendar.js';
+import { TYPES,VARIANTS,plantType,spacing } from './calendar.js';
 import { COARSE, FINE, NEAR, RUT } from './atlas.js';
 import { TRACK_WORDS } from './tracks.js';
+import { GRID } from './survey.js';
+
+const rows=Array.from({length:TYPES},(_,kind)=>spacing[plantType(kind)][2]);
 
 export const cropShader=/* wgsl */ `
 struct CropSeason {
@@ -29,9 +32,10 @@ fn coarsePlot(site:vec2f)->u32 {
 }
 fn cropAt(site:vec2f,d:f32)->u32 {
   if(d>=crops.reach.x){return 0u;}
-  if(d<80. && crops.reach.w>0.){
+  if(d<max(80.,crops.reach.w) && crops.reach.w>0.){
     let cell=vec2i(floor(site/60.));
-    let slot=(cell.x&3)+4*(cell.y&3);
+    let coord=(cell+32766)%${GRID};
+    let slot=coord.x+${GRID}*coord.y;
     let at=${NEAR}u+u32(slot)*${FINE*FINE+1}u;
     if(crops.plots[at]==plotKey(cell)){
       let uv=vec2i(floor(site*2.))-cell*${FINE};
@@ -54,11 +58,21 @@ fn cropHue(data:u32,base:vec3f)->vec3f {
   let top=crops.timing[data&255u].canopy;
   return mix(vec3f(.143,.079,.039),top.rgb,top.a);
 }
+// Keep the row phase fixed across the detailed and coarse parcel maps.
+// Filter the furrows by the projected size of a pixel along the row normal.
+const rowWidths=array<f32,${TYPES}>(${rows.join(',')});
 fn cropBed(base:vec3f,p:vec3f,d:f32)->vec3f {
   if(d>=crops.reach.x || frame.weather.x>.72){return base;}
   let site=frame.eye.xz+p.xz;
   let fade=(1.-smoothstep(.72*crops.reach.x,crops.reach.x,d))*(1.-smoothstep(.01,.72,frame.weather.x));
-  if(d>=80. || crops.reach.w==0.){
+  let local=crops.reach.w>0. && d<max(80.,crops.reach.w);
+  var data=0u;
+  var colour=base;
+  if(local){
+    data=cropAt(site,d);
+    if(data==0u){return base;}
+    colour=cropHue(data,base);
+  }else{
     // Interpolate canopy colours across parcel edges, never numeric crop IDs.
     let cellSize=${240/COARSE}.;
     let uv=site/cellSize-.5;
@@ -69,43 +83,50 @@ fn cropBed(base:vec3f,p:vec3f,d:f32)->vec3f {
     let g=coarsePlot(a+cellSize);
     if((c|e|f|g)==0u){return base;}
     let w=fract(uv);
-    let colour=mix(mix(cropHue(c,base),cropHue(e,base),w.x),mix(cropHue(f,base),cropHue(g,base),w.x),w.y);
-    let angle=f32(c>>8u)*.0122718463;
-    let across=dot(site,vec2f(-sin(angle),cos(angle)));
-    let broad=noise(site*.038);
-    let detail=noise(site*.39);
-    let streak=cos(across*1.14+.52*broad);
-    let variation=.69+.33*broad+.27*detail+.058*streak;
-    return mix(base,colour*variation,fade);
+    colour=mix(mix(cropHue(c,base),cropHue(e,base),w.x),mix(cropHue(f,base),cropHue(g,base),w.x),w.y);
+    data=select(select(c,e,w.x>.5),select(f,g,w.x>.5),w.y>.5);
+    if(data==0u){return mix(base,colour,fade);}
   }
-  let data=cropAt(site,d);
-  if(data==0u){return base;}
   let id=data&255u;
+  let kind=id>>3u;
   let s=crops.timing[id];
   let angle=f32((data>>8u)&255u)*.0122718463;
-  let across=dot(site,vec2f(-sin(angle),cos(angle)));
-  let maize=(id>>3u)==6u || (id>>3u)==7u;
+  let axis=vec2f(cos(angle),sin(angle));
+  let normal=vec2f(-axis.y,axis.x);
+  let across=dot(site,normal);
+  let row=rowWidths[kind];
+  let wide=row>.7;
+  let pitch=2.*d/(frame.weather.z*sqrt(frame.eye.w));
+  let footprint=pitch*(1.+abs(dot(p.xz,normal))/max(.4,abs(p.y)));
+  let resolved=1.-smoothstep(.23,.66,footprint/row);
+  let rows=cos(across*6.2831853/row)*resolved;
   let broad=noise(site*.038);
   let strip=cos(across*1.14);
-  let fine=1.-smoothstep(25.,105.,d);
-  var grain=1.;
-  var track=0.;
-  var rows=0.;
-  if(fine>0.){
-    track=cropTrack(site)*fine;
-    grain+=fine*(.44*(noise(site*5.8)-.5)+.28*(noise(site*1.47)-.5));
-    rows=cos(across*select(20.944,8.37758,maize))*fine;
+  let detail=noise(site*.39);
+  var tone=.73+.31*broad+.23*detail+.053*strip+select(.09,.24,wide)*rows;
+  if(d<240.){
+    let fine=(1.-smoothstep(.12,.45,pitch))*(1.-smoothstep(165.,240.,d));
+    let along=dot(site,axis);
+    let tufts=noise(vec2f(along*2.35,across/row));
+    tone+=fine*(.66*(tufts-.5)+.46*(noise(site*5.8)-.5));
+    // Flecks of blossom in the same rows as the geometry, down to the
+    // resolution of a pixel. Unresolved flowers contribute only their mean.
+    let bloom=s.habit.y*s.canopy.w*fine*resolved;
+    if(bloom>0. && (kind==10u || kind==8u || kind==9u)){
+      let petal=smoothstep(.57,.84,tufts)*smoothstep(.25,1.,rows);
+      let tint=select(.32,.43,kind==10u);
+      colour+=s.bud.rgb*bloom*(petal-.07)*tint;
+    }
   }
-  let earth=vec3f(.143,.079,.039)*(.78+.36*broad+.19*rows+.055*strip)*grain
-    *(1.+.62*(noise(site*31.)-.5)*(1.-smoothstep(4.,15.,d)));
-  let near=crops.reach.z*(1.-smoothstep(.4,2.,s.habit.x-1.));
-  let tall=smoothstep(.04,.44,s.habit.x);
-  let low=mix(1.,smoothstep(.33*near,max(1.,near),d),tall);
-  let cover=s.canopy.a*(.42+.58*low)*(.92+.08*rows);
-  let top=s.canopy.rgb*(.82+.31*broad+.064*strip+.07*rows)*grain;
-  let occlusion=1.-.59*tall*(1.-low)*(1.-.8*track);
-  let colour=mix(earth,top,cover*(1.-.84*track))*(1.-.33*track)*occlusion;
-  return mix(base,colour,fade);
+  var track=0.;
+  if(crops.reach.w>0. && d<102.){track=cropTrack(site)*(1.-smoothstep(74.,102.,d));}
+  let roots=1.-smoothstep(.19*max(1.,crops.reach.w),max(1.,crops.reach.w)*.77,d);
+  let cover=s.canopy.a*smoothstep(.05,.46,s.habit.x);
+  let shade=cover*roots;
+  var earth=vec3f(.143,.079,.039);
+  if(d<15.){earth*=1.+.62*(noise(site*31.)-.5)*(1.-smoothstep(4.,15.,d));}
+  let under=mix(colour,earth,max(track*.9,shade*.34))*(1.-.52*shade)*(1.-.41*track);
+  return mix(base,max(vec3f(0.),under*tone),fade);
 }
 
 struct CropIn {
@@ -128,15 +149,21 @@ struct CropOut {
   let role=v.local.w;
   let root=v.root.xyz-frame.eye.xyz;
   let d=length(root);
-  let tier=v.angle.w;
+  let tier=floor(v.angle.w);
+  let cutoff=select(1.,fract(v.angle.w),tier>0.);
   let high=crops.reach.y;
   let end=crops.reach.z;
   let near=1.-smoothstep(high*.81,high,d);
-  let far=1.-smoothstep(end*.61,end,d);
-  let middle=smoothstep(high*.67,high*.89,d)*far;
-  let fade=select(select(near,middle,tier>0.),far,s.habit.w>0.);
+  let far=tier>1.;
+  let limit=crops.reach.w*cutoff;
+  // Recover the same middle-tier handoff for both meshes on this root.
+  let swap=end*select(cutoff,.68+.32*sqrt(max(0.,(cutoff-.44)/.56)),far);
+  let cluster=smoothstep(.78*swap,swap,d)*(1.-smoothstep(limit*.67,limit,d));
+  let handoff=1.-smoothstep(.85*swap,swap,d);
+  let middle=select(smoothstep(high*.67,high*.89,d),1.,s.habit.w>0.)*handoff;
+  let fade=select(select(near,middle,tier>0.),cluster,far);
   let wild=role==6. || role==8. || role==9.;
-  let bud=role==3. || role==4. || role==2. || role==5. || role==10.;
+  let bud=role==3. || role==4. || role==2. || role==5. || role==10. || role==11.;
   let blossom=select(s.habit.y,s.bud.w,wild);
   let age=s.leaf.w;
   var scale=1.;
@@ -151,7 +178,8 @@ struct CropOut {
   let h=v.root.w*s.habit.x;
   let tip=v.local.y;
   let spin=mat2x2f(v.angle.xy,vec2f(-v.angle.y,v.angle.x));
-  let width=mix(.28,1.,smoothstep(.01,.74,age))*(.5+.5*v.root.w);
+  let spread=select(1.,fade,far || (tier==1. && d>.85*swap));
+  let width=mix(.28,1.,smoothstep(.01,.74,age))*(.5+.5*v.root.w)*spread;
   var pos=spin*v.local.xz*width;
   let t=frame.ground.z;
   let w=frame.wind.zw;
@@ -160,10 +188,11 @@ struct CropOut {
   let sway=(.045+.043*gust)*frame.wind.y*h;
   let bend=tip*tip*(.58+.42*age);
   pos+=bend*(w*sway+vec2f(.013*gust,0.)+track*h*vec2f(.41,.44));
-  let stem=tip*h*(1.-.9*track);
-  // Shrink geometry into the understorey. Fully opaque triangles keep
-  // early depth rejection for the many occluded layers inside a field.
-  let height=stem*fade;
+  // Let individual silhouettes narrow without lowering the entire skyline.
+  // Contract the flower around its centre so it never becomes a bright line.
+  let pivot=select(.9,.945,(id>>3u)==10u);
+  let drop=select(0.,(tip-pivot)*(1.-spread),bud);
+  let height=(tip-drop)*h*(1.-.9*track)*select(fade,.94+.06*fade,spread<1.);
   out.p=root+vec3f(pos.x,height,pos.y);
   out.clip=project(frame.view*vec4f(out.p,1.));
   let nxz=spin*v.normal.xz;
@@ -200,6 +229,12 @@ struct CropOut {
 }
 @fragment fn cropFragment(v:CropOut)->@location(0) vec4f {
   if(v.detail.w<0.){
+    if(v.detail.z==11.){
+      let r=length(v.detail.xy);
+      let ray=cos(16.*atan2(v.detail.x,v.detail.y));
+      let petal=smoothstep(.54,.65,r)*(1.-smoothstep(.79+.13*ray,1.,r));
+      return vec4f(v.colour*mix(vec3f(.059,.039,.41),vec3f(.97+.23*ray),petal),1.);
+    }
     var brightness=1.;
     if(v.detail.z==10.){
       brightness=.98+.32*cos(v.detail.y*37.-abs(v.detail.x)*4.);

@@ -15,6 +15,7 @@ import { praguePlace } from './praguezone.js';
 import { roofGrammar, insetRingVar, capFactors, wearsGrammar, mansardFits } from './roofgrammar.js';
 import { skylights, ridgeRoof, monoRoof } from './roofridge.js';
 import { crossRoof, houseDetails } from './roof-house.js';
+import { terraceRoof } from './terrace-roof.js';
 import { styleSeed } from './czech-districts.js';
 import { pragueClay, firedClay, ridgeTrim, chimney, rowStack, windowOnSlope } from './prague-roof.js';
 import { palaceWings, pragueBays, simpleParties } from './prague-mansard.js';
@@ -298,7 +299,8 @@ export function roofInto(sink, f, typ, roof, topY, wallRGB, storeys, opts) {
     fr = monoRoof(sink, S, topY, roof.ov, rr, wallRGB, tag);
   } else if (roof.shape !== 'flat') {
     const q = roof.shape === 'hip' ? 1 : roof.shape === 'halfhip' ? 0.45 : 0;
-    fr = ridgeRoof(sink, S, topY, q, roof.ov, rr, wallRGB, roof.shape === 'pyramid',
+    if (roof.terrace) fr = terraceRoof(sink, f, S, roof, topY, rr, wallRGB, opts?.tri);
+    fr ??= ridgeRoof(sink, S, topY, q, roof.ov, rr, wallRGB, roof.shape === 'pyramid',
       !!opts?.soffit, tag);
   }
   sink.pinTo?.(PIN_U, PIN_V);
@@ -356,7 +358,7 @@ export function roofInto(sink, f, typ, roof, topY, wallRGB, storeys, opts) {
         chimney(sink, boxInto, fr, x, z, S.ux, S.uz, fr ? base - .32 : base, top, it.hex === 0x8a5644);
         continue;
       }
-      if (roof.praguePitch) {
+      if (roof.praguePitch || roof.terrace) {
         rowStack(sink,boxInto,S,x,z,fr ? base-.28 : base,top,it.hex===0x8a5644,opts?.soffit);
         continue;
       }

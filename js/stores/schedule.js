@@ -15,6 +15,11 @@ import { hashK } from './site.js';
 
 /** Seconds one visit's cycle lasts: longer in a hall that takes minutes to cross. */
 export function periodOf(layout) {
+  if (layout.approach) {
+    // Include both walks around the corner even on large footprints.
+    const p = layout.approach;
+    return 230 + Math.ceil(2 * (Math.abs(p.corner - p.b) + p.turn) / 1.15);
+  }
   if (layout.kind === 'fast') return 230;
   return Math.max(260, Math.min(640, Math.round(190 + (layout.room.W + layout.room.D) * 1.7)));
 }
@@ -118,7 +123,21 @@ export function fastPlan(layout, slot, cycle) {
   const kiosks = layout.points.filter((p) => p.kind === 'kiosk' && p.a < layout.aK);
   const seat = seatOfSlot(layout, slot);
   const ct = layout.counter[slot % layout.counter.length];
-  go(-5, lc + (H(1) - 0.5) * 3); go(0.5, lc);
+  const approach = layout.approach;
+  function outside(entering) {
+    if (!approach) { go(-5, lc + (H(entering ? 1 : 7) - 0.5) * 3); return; }
+    const { a, b, side, corner, turn } = approach;
+    const lane = entering ? .34 : -.34;
+    const walk = a - 2.85 - lane;
+    const curb = corner + side * lane;
+    const route = [
+      [turn, curb], [walk + .76, curb], [walk, curb - side * .76],
+      [walk, b + side * (1.45 - lane)], [walk + .36, b + side * (.74 - lane)],
+      [a - 1.45, b - side * lane], [a, b - side * lane],
+    ];
+    for (const [x,y] of entering ? route : route.reverse()) go(x,y);
+  }
+  outside(true); go(0.5, lc);
   if (kiosks.length) {
     const k = kiosks[Math.floor(H(2) * kiosks.length) % kiosks.length];
     go(k.a, lc); go(k.a, k.b, 9 + H(3) * 7, 'kiosk', 1); go(k.a, lc);
@@ -134,7 +153,7 @@ export function fastPlan(layout, slot, cycle) {
     go(seat.a, seat.b, 45 + H(6) * 60, 'sit', seat.face);
     go(aisle, seat.b); go(aisle, lc);
   }
-  go(0.5, lc); go(-5, lc + (H(7) - 0.5) * 3);
+  go(0.5, lc); outside(false);
   const dur = timed(nodes, 1.15);
   return { nodes, dur, trolley: false, seat: seat?.i ?? -1, speed: 1.15 };
 }

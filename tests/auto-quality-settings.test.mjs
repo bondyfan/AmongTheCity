@@ -81,6 +81,32 @@ test('clean UI, unrelated save, reset via button and restart all show both Auto 
   assert.equal(reload.s.showFps,true);
 });
 
+test('color grading defaults on and its checkbox persists independently of quality',async()=>{
+  store.clear();
+  const start=await load();
+  assert.equal(start.field('colorGrading').type,'checkbox');
+  assert.equal(start.field('colorGrading').checked,true);
+  start.change('colorGrading',false);
+  assert.equal(start.updates.at(-1),'colorGrading');
+  assert.equal(saved().colorGrading,false);
+  assert.equal(saved().preset,'auto');
+  const reload=await load();
+  assert.equal(reload.field('colorGrading').checked,false);
+  for (const preset of ['ultra','low','auto']) {
+    reload.change('preset',preset);
+    assert.equal(reload.s.colorGrading,false);
+    assert.equal(saved().colorGrading,false);
+  }
+  reload.play(60,25);
+  assert.equal(reload.s.colorGrading,false);
+  reload.change('colorGrading',true);
+  assert.equal((await load()).s.colorGrading,true);
+  for (const legacy of [{},{colorGrading:.4}]) {
+    store.set(key,JSON.stringify({preset:'custom',v:2,...legacy}));
+    assert.equal((await load()).s.colorGrading,true);
+  }
+});
+
 test('visibility, resize, resolution change and manual choices discard partial evidence',async()=>{
   store.clear();
   const {s,field,play,change,mod,updates}=await load();

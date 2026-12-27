@@ -7,7 +7,10 @@ export const surveyUrl=(name,r=region())=>r.map+'crops-2026/'+name;
 const packKey=(x,z)=>x+'_'+z;
 const sector=(x,z)=>x+z*8192;
 export const slotKey=(i,j)=>(i+16384)+(j+16384)*32768;
-export const nearSlot=(i,j)=>(i&3)+4*(j&3);
+// Six 60 m cells keep at least 150 m of masked parcels in every direction.
+// The offset is a multiple of six, beyond either end of the Czech map.
+export const GRID=6;
+export const nearSlot=(i,j)=>(i+32766)%GRID+GRID*((j+32766)%GRID);
 export const farSlot=(i,j)=>(i&31)+32*(j&31);
 
 // Decode a handful of parcels at a time. Rings of multipart polygons are

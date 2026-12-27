@@ -1,6 +1,7 @@
 import { GroundContact, wheelPoint } from './ground-contact.js';
 import { snowCover } from './snow-contact.js';
 import { basin, filmDepth } from './puddles.js';
+import { drawdown, poolDepth } from './rain-pools.js';
 import { RainSpray } from './rain-spray.js';
 import { splashAudio } from './rain-audio.js';
 import { looseSoil } from './tyre-imprint.js';
@@ -39,10 +40,11 @@ export class RainTyres {
     if (this.spray?.n) this.spray.update(dt);
   }
 
-  visit(dt, world, car, { wet, snow }, own) {
+  visit(dt, world, car, climate, own) {
     if (!car || car.air > 0 || !Number.isFinite(car.y) || !Number.isFinite(car.heading)) return;
     const speed = Math.hypot(car.speed, car._lat || 0);
     if (!(speed > .48)) return;
+    const {wet,snow}=climate, loss=drawdown(climate);
     let state = this.tracks.get(car);
     if (!state) this.tracks.set(car, state = track());
     const distance = Math.hypot(car.x-state.x, car.z-state.z);
@@ -69,7 +71,7 @@ export class RainTyres {
       const dx = x - w.x, dz = z - w.z;
       w.x = x; w.z = z;
       const lifted = w.lifted;
-      w.lifted = tyre && (!tyre.grounded || (tyre.id != null && tyre.id < 4));
+      w.lifted = tyre && (!tyre.grounded || tyre.onWater);
       if (reset || lifted || w.lifted) {
         w.wet = false;
         w.drops = w.clods = 0;
@@ -90,18 +92,19 @@ export class RainTyres {
         const cached = j===steps && tyre?.id!=null && tyre.up!=null;
         const p = cached ? tyre : this.point;
         let depth = 0, mud = 0;
-        if (churn || level + .09 > .552) {
+        const water = poolDepth(world,px,pz,car.y,loss);
+        if (churn || water || level + .09 > .552) {
           if (!cached && !prepared) {
             state.contact.prepare(world, car.x, car.z, dt);
             prepared = true;
           }
           if (cached || state.contact.read(p, world, car, px, pz)) {
             const cover = snowCover(snow, px, pz, p);
-            depth = filmDepth(level, p, wet, cover);
+            depth = Math.max(filmDepth(level, p, wet, cover), Math.min(1, water*13));
             // A wet tyre can throw clumps without a standing pool. Keep
             // that separate from the water impact sound and its cooldown.
             if (!tyre && cover < .065) mud = looseSoil(p,loose)*wet;
-            if (churn && mud > 0) {
+            if (churn && mud > 0 && !water) {
               const density = (this.low ? 4 : 9)*(1+1.6*scrub);
               w.clods += travel/steps*density*mud*Math.min(1,speed/9);
               const n = Math.floor(w.clods);
@@ -123,20 +126,24 @@ export class RainTyres {
           w.wet = true;
           entering = true;
         }
-        if (entering && depth > impact) {
-          impact = depth;
-          hx = px; hy = p.y; hz = pz;
+        const force=depth*(1+3*water);
+        if (entering && force > impact) {
+          impact = force;
+          hx = px; hy = p.y+water; hz = pz;
         }
-        const density = (own ? 43 : 20) * (this.low ? .52 : 1);
-        w.drops += travel/steps * density * Math.sqrt(depth) * Math.min(1, .2 + speed/13);
+        // Share the fixed spray budget between all four wheels. At speed
+        // the wider jets already cover more space per droplet.
+        const density = (own ? 43 : 20) * (this.low ? .52 : 1) * Math.min(1,11/speed);
+        w.drops += travel/steps * density * Math.sqrt(depth) * Math.min(1, .2 + speed/13) * (1+1.6*water);
         const count = Math.floor(w.drops);
         if (count) {
           this.spray ??= new RainSpray(this.scene);
           // A puddle still has a light sheet of water over the silt.
           // Let fine liquid droplets travel farther than the heavy clumps.
           const dirty = Math.round(count*Math.min(.78,mud));
-          if (dirty) this.spray.scatter(p,side*rx,side*rz,dx/travel,dz/travel,speed,depth,dirty,true);
-          if (count>dirty) this.spray.scatter(p,side*rx,side*rz,dx/travel,dz/travel,speed,depth,count-dirty);
+          if (dirty) this.spray.scatter(p,side*rx,side*rz,dx/travel,dz/travel,speed,depth,dirty,true,water);
+          const leading = (i<2) === (car.speed>0);
+          if (count>dirty) this.spray.scatter(p,side*rx,side*rz,dx/travel,dz/travel,speed,depth,count-dirty,false,water,leading);
           w.drops -= count;
         }
       }

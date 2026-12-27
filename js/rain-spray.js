@@ -80,27 +80,34 @@ export class RainSpray {
     scene.add(this.mesh);
   }
 
-  scatter(p, rightX, rightZ, dirX, dirZ, speed, depth, count, mud=false) {
-    const energy = Math.min(1, speed / 22) ** .68 * Math.sqrt(depth);
+  scatter(p, rightX, rightZ, dirX, dirZ, speed, depth, count, mud=false, water=0, leading=false) {
+    const surge = Math.min(1,water/.2);
+    const energy = Math.min(1, speed / 22) ** .68 * Math.sqrt(depth)*(1+.46*surge);
     for (let i = 0; i < count && this.n < LIMIT; i++) {
       const q = this.drops[this.n++];
-      const mist = Math.random() < (mud ? .17 : .28);
+      // The leading tyres push a short curling sheet ahead of the contact
+      // patch. Keep the fine spray drifting back behind both axles.
+      const bow = leading && water>.025 && Math.random()<.54*surge;
+      const mist = bow || Math.random() < (mud ? .17 : .28+.16*surge);
       const side = (.46 + (mud ? 2.45 : 4.9) * energy) * (.36 + .76 * Math.random());
-      const back = (.34 + 3.4 * energy) * (mud ? Math.random() : Math.random() * 1.5 - .32);
+      const back = bow ? -speed*(.7+.35*Math.random()) :
+        (.34 + 3.4 * energy) * (mud ? Math.random() : Math.random() * 1.5 - .32);
       q.vx = rightX * side - dirX * back;
       q.vz = rightZ * side - dirZ * back;
       q.vy = (.53 + (mud ? 3.35 : 4.5) * energy) * (.35 + .72 * Math.random());
-      q.x = p.x + rightX * .09;
-      q.z = p.z + rightZ * .09;
-      q.y = p.y + .048;
-      q.floor = p.y;
+      if (bow) q.vy*=.67;
+      q.x = p.x + rightX * .09 + (bow ? .22*dirX : 0);
+      q.z = p.z + rightZ * .09 + (bow ? .22*dirZ : 0);
+      q.floor = p.y + water;
+      q.y = q.floor + .048;
       q.slope = p.sx*q.vx + p.sz*q.vz;
       q.soil = mud ? .045 + .13*Math.random() : 0;
       q.width = (mist ? -.12 - .19*Math.random() : .008 + .016*Math.random()) * (.54 + .64*energy);
+      if (mist) q.width *= 1+.72*surge;
       if (mud && !mist) q.width *= 1.72;
       q.alpha = (mist ? .50 : .89) * (.62 + .38 * depth);
       q.age = 0;
-      q.life = (mist ? .13 : .21) + energy * (.19 + .18 * Math.random());
+      q.life = bow ? .16+.12*energy : (mist ? .13 : .21) + energy * (.19 + .18 * Math.random());
     }
   }
 

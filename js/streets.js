@@ -509,7 +509,9 @@ export function* computeVergeGen(city, r) {
           const off = hw + bayAt(r, k * ds, e);
           const ex = x + px * off, ez = z + pz * off;
           // another carriageway where the kerb or the pavement would stand
-          if (_cd.length && (onAny(ex + px * 0.7, ez + pz * 0.7, 0.1)
+          // Allow a tangential contact at a shared end of two ways.
+          if (_cd.length && (onAny(ex, ez, -.06)
+            || onAny(ex + px * 0.7, ez + pz * 0.7, 0.1)
             || onAny(ex + px * (WALK_W - 0.2), ez + pz * (WALK_W - 0.2), 0))) continue;
           // a mapped footway running alongside: how far out is its centreline?
           let D = Infinity;
@@ -842,6 +844,27 @@ export function junctionOutline(legs, cx, cz) {
     lg.m = lg.pad;
   }
   legs.sort((a, b) => a.ang - b.ang);
+  // At an acute merge a whole mouth can be inside the wider road.
+  // Using even its outer kerb cuts a notch out of that road. Keep all
+  // legs for stations, traffic and contact, but trace only exposed ones.
+  if (n >= 3 && legs.every(({nx,nz,r}) => nx === cx && nz === cz &&
+      !r.br && !r.l && !r.tunnel && !r.tun && !r.rb)) {
+    const visible = legs.filter(a => !legs.some(b => {
+      if (b.hw <= a.hw + .05 || b.pad < a.pad) return false;
+      const dot = a.ux*b.ux + a.uz*b.uz;
+      const sin = Math.abs(a.ux*b.uz - a.uz*b.ux);
+      return dot > 0 && sin <= .26 && sin*a.pad + dot*a.hw < b.hw - .05;
+    }));
+    if (visible.length >= 2 && visible.length < n) {
+      const outline = junctionOutline(visible, cx, cz);
+      if (outline) {
+        for (const {p} of outline.edge) {
+          for (let k=5; k<p.length; k+=8) p[k] = legs.indexOf(visible[p[k]]);
+        }
+        return outline;
+      }
+    }
+  }
   const corners = new Array(n);
   for (let i = 0; i < n; i++) {
     const A = legs[i], B = legs[(i + 1) % n];

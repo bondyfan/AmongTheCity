@@ -6,6 +6,8 @@ import { roomFields, roomLight } from './room-light.js';
 import { venueShader, venueVertex } from './venue-shader.js';
 import { windowShader } from './window-pass.js';
 import { wetlandWGSL } from '../water/wetland-light.js';
+import { marshLight } from '../water/marsh-light.js';
+import { bankLight } from '../water/bank-light.js';
 import { giShader } from './gi-shader.js';
 import { interior } from './interior.js';
 import { IMP_COLS, IMP_ROWS, IMP_AO_MAX, IMP_WOOD1, IMP_LEAF0 } from '../treeshader.js';
@@ -34,7 +36,7 @@ import { atmosphere, aerialPerspective } from './atmosphere.js';
 import { forestLight } from './forest-light.js';
 import { mirror } from './mirror.js';
 import { water } from './water.js';
-import { wetRoad, wetSurface } from './wet-road.js';
+import { wetRoad, wetSurface, poolSurface, RAIN_POOL } from './wet-road.js';
 import { inlandWake } from './inland-wake.js';
 import { inlandLight } from './inland-light.js';
 import { windscreen } from './windscreen.js';
@@ -141,7 +143,7 @@ struct Item {
 @group(1) @binding(12) var windows: texture_2d<f32>;
 @group(1) @binding(13) var cirrus: texture_2d<f32>;
 @group(1) @binding(14) var canopyMaps: texture_2d_array<f32>;
-@group(1) @binding(16) var woodMask: texture_2d<f32>;
+@group(1) @binding(16) var woodlandMap: texture_2d_array<f32>;
 @group(2) @binding(0) var albedo: texture_2d<f32>;
 @group(2) @binding(1) var texSampler: sampler;
 @group(2) @binding(2) var emission: texture_2d<f32>;
@@ -452,7 +454,14 @@ fn branch(uv:vec2f) -> f32 {
       out.tint=vec4f(treePigment(item)*(col.rgb+tip),out.tint.a);
     }
   }
-  if (item.surface.w == 3.) { out.params.w=step(.28125,v.uv.x); }
+  if (item.surface.w == 3.) {
+    out.params.w=step(.28125,v.uv.x);
+    // Interior stations on a fitted asphalt approach are not gutters.
+    if (v.position.w==6. && v.uv.y>=0. && v.uv.x>=1.) {
+      out.params.w=floor(v.uv.x)*.25;
+      out.uv.x=fract(v.uv.x);
+    }
+  }
   if (item.surface.w == 8.) { out.uv = v.position.xy+.5; }
   if (item.surface.w == 7. && (abs(v.normal.z)<.5 || item.uv.z<0.)) {
     out.params.x = -2.;
@@ -893,12 +902,13 @@ fn shade(v:Varying, front:bool) -> vec4f {
     // Ultra street pairs contain linear surface data, not a UV decal.
     if (item.more.z<0. || item.glow.w== -3.) { base=v.tint.rgb; alpha=v.tint.a; }
     ${pernerStreet}
-    let s = street(layer,v.position,dx,dy,base,n,streetUV,false,v.params.w,item,pixel,0.);
+    let s = street(layer,v.position,dx,dy,base,n,streetUV,false,v.params.w,item,pixel,0.,vec2f(0.));
     if (pernerLane) { n=normalize(mix(n,s.normal,.13)); }
     else { n=s.normal; }
     base = s.base; rough = s.rough;
     ${islandSurface}
     ${wetSurface}
+    ${bankLight}
     if(layer==3 || layer==0 || layer==1){base=cropBed(base,v.position,distance);}
   } else if (kind==11.) {
     // The survey slopes through ground-floor rooms on a hillside.
@@ -930,7 +940,7 @@ fn shade(v:Varying, front:bool) -> vec4f {
       let lawn=max(turf,photo*smoothstep(.045,.19,green));
       let mineral=select(6,9,base.g>.16);
       let layer=select(select(mineral,3,lot.g>.5 && photo<.5),0,lawn>.5);
-      let s = street(layer,v.position,dx,dy,base,n,v.uv,true,.5,item,pixel,lawn);
+      let s = street(layer,v.position,dx,dy,base,n,v.uv,true,.5,item,pixel,lawn,v.params.yz);
       base = mix(s.base,farGround,smoothstep(74.,112.,distance)); n = s.normal; rough = s.rough;
       ${meadowGround}
     } else {
@@ -940,6 +950,7 @@ fn shade(v:Varying, front:bool) -> vec4f {
     base=cropBed(base,v.position,distance);
   }
   ${airframeFinish}
+  ${poolSurface}
   if (kind == 8.) {
     metal = .08;
     base = mix(base,vec3f(.16,.23,.31),.35);
@@ -1119,12 +1130,13 @@ fn shade(v:Varying, front:bool) -> vec4f {
         fres*=1.-stain*(.52-.36*fres+.19*bed.g);
         fres=clamp(fres+ripple*stain,.012,.92);
       }
+      ${marshLight}
       let storm=frame.daylight.z*frame.daylight.w;
       let clouds=mix(skyColor,vec3f(.69,.73,.77),storm*.81);
       var reflected=clouds*(.44+.56*smoothstep(.02,.19,abs(refl.y)))+night*vec3f(.003,.007,.013);
       // Fill the off-screen part of the pond reflection from the streamed
       // crowns. The later screen-space pass still resolves visible detail.
-      if (stillPond && distance<76. && refl.y<.85) {
+      if ((stillPond || v.params.z<0.) && distance<76. && refl.y<.85) {
         let trees=reflectedGrove(v.position.xz,refl);
         let edge=(1.-smoothstep(48.,76.,distance))*(1.-smoothstep(.59,.85,refl.y));
         let leaves=mix(vec3f(.043,.061,.018)*grassTint(),vec3f(.17,.18,.16),frame.weather.x);
@@ -1143,7 +1155,7 @@ fn shade(v:Varying, front:bool) -> vec4f {
       }
     } else if (film>0.) {
       rgb=mix(rgb,base*lit,(.58-film*.24)*smoothstep(0.,.16,film));
-      alpha=-film;
+      alpha=select(-film,alpha,kind==${RAIN_POOL}.);
     } else if (kind == 2.) {
       let coat=v.params.y*item.glow.z*(1.-mud);
       let glass=step(2.,v.params.x);

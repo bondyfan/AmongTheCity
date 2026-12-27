@@ -22,7 +22,7 @@ import { pedestrianContact, groundSpeed } from './pedestrian-impact.js';
 //           and shot at on the move (with the moving scatter penalty).
 //   back    you drove off, or got too far: they run back, get in, and the
 //           unit drives again.
-//   seize   at one star or on compliance at two, they approach the
+//   seize   at one star or on compliance at two or three, they approach the
 //           player on foot or move to the driver's
 //           door if you sit in a car. A man on foot who keeps moving with one
 //           of them on him is brought down (onTackle); hold still for a second
@@ -51,6 +51,7 @@ import { fleeing, validTarget } from './police-orders.js';
 import { equipOfficer } from './police-gear.js';
 import { fitPatrol } from './police-surface.js';
 import { sameLevel } from './levelsep.js';
+import { ARRIVE_V } from './police-arrival.js';
 import { COP_HP, copFistStep, copFistClear } from './copfists.js';
 
 const POOL_N = MAX_OFFICERS;
@@ -65,8 +66,7 @@ const CHASE_START = 24;         // m from the car past which a player on foot is
 const CHASE_SHOOT = 30;         // m: inside this, with sight, a chasing officer stands and fires
 const CHASE_HOLD = 9;           // m an officer on foot keeps off you
 const LEASH = 150;              // m from the car past which they give up and go back
-const RECALL_V = 7;             // m/s of player car speed that means "he is leaving"
-const RECALL_R = 22;            // …once he is this far from the car
+const RECALL_R = 22;            // m before boarding to resume a car chase
 const RUNOVER_V = 4;            // m/s into the officer, measured at contact
 const SEIZE_V = 6.3;            // m/s: after a man they mean to catch (a jog is 5.6)
 const SEIZE_R = 1.5;            // m: close enough to lay hands on him
@@ -193,7 +193,7 @@ export class Officers {
    * as many of its crew as are still alive. Returns how many got out: 0 when
    * some are out already or nobody is left.
    */
-  deploy(u, n) {
+  deploy(u, n, doors = null) {
     const car = u?.car;
     if (!car || this.count(u) > 0) return 0;
     // a car that has lost nobody carries as many as the stars ask for (the
@@ -201,7 +201,7 @@ export class Officers {
     // what it was and the dead stay where they fell
     const dead = this.dead(u), known = this._crew.get(u) ?? 0;
     const crew = dead > 0 ? known : Math.max(known, n | 0);
-    const want = Math.min(n, crew - dead);
+    const want = Math.min(n, crew - dead, doors?.length ?? n);
     if (!(want > 0)) return 0;
     let made = 0;
     for (let k = 0; k < want; k++) {
@@ -209,11 +209,10 @@ export class Officers {
       if (!r) break;
       const h = car.heading ?? 0;
       const fx = -Math.sin(h), fz = -Math.cos(h), rx = -fz, rz = fx;
-      const side = k === 0 ? -1 : 1;           // driver on the left
-      const off = (car.wid ?? 1.8) / 2 + 0.45;
+      r.door = doors?.[k] ?? {along:.35, across:(k ? 1 : -1)*((car.wid ?? 1.8)/2+.45)};
       r.free = false; r.unit = u; r.slot = k;
-      r.x = car.x + rx * off * side + fx * 0.35;
-      r.z = car.z + rz * off * side + fz * 0.35;
+      r.x = car.x + rx*r.door.across + fx*r.door.along;
+      r.z = car.z + rz*r.door.across + fz*r.door.along;
       r.y = this._ground(r.x, r.z, car.y ?? 0);
       r.heading = h; r.state = 'exit'; r.stAt = this._t + EXIT_T + k * 0.25;
       r.aimK = 0; r.nextShot = 0; r.burst = 0; r.speed = 0; r.walkT = this.rnd() * 6;
@@ -350,7 +349,7 @@ export class Officers {
       }
       this.out.push(r);
       if (r.state === 'rappel') continue;
-      if (tier?.stars >= 3) {
+      if (tier?.stars >= 4) {
         r.cuffT = 0;
         if (r.state === 'seize') r.state = 'chase';
       }
@@ -411,7 +410,7 @@ export class Officers {
     const duty = r.unit.cordon;
     if (!duty && r.state === 'cordon') r.state = 'cover';
     if (car && !duty && r.state !== 'back' && r.state !== 'exit') {
-      const leaving = (pcar && Math.abs(pcar.speed ?? 0) > RECALL_V && dCarP > RECALL_R)
+      const leaving = (pcar && Math.abs(pcar.speed ?? 0) >= ARRIVE_V && dCarP > RECALL_R)
         || dCarP > LEASH || ctx.down || !tier || (!ctx.onFoot && !pcar);
       if (leaving) r.state = 'back';
     }
@@ -423,8 +422,8 @@ export class Officers {
     } else if (r.state === 'back') {
       const h = car.heading ?? 0;
       const fx = -Math.sin(h), fz = -Math.cos(h), rx = -fz, rz = fx;
-      const side = r.slot === 0 ? -1 : 1, off = (car.wid ?? 1.8) / 2 + 0.45;
-      goX = car.x + rx * off * side + fx * 0.35; goZ = car.z + rz * off * side + fz * 0.35;
+      goX = car.x + rx*r.door.across + fx*r.door.along;
+      goZ = car.z + rz*r.door.across + fz*r.door.along;
       v = RUN_V;
       if (dist(goX - r.x, goZ - r.z) < 0.6) {
         // A surviving partner takes the driver's seat on the way back.
@@ -439,7 +438,7 @@ export class Officers {
       r.state = 'cordon';
       const post = duty.post(r, dt);
       goX = post.x; goZ = post.z; v = post.speed;
-    } else if (tier?.stars === 1 || (tier?.stars === 2 && !fleeing(ctx) && !ctx.shooting)) {
+    } else if (tier?.stars === 1 || (tier?.stars <= 3 && !fleeing(ctx) && !ctx.shooting)) {
       // ---- they want him alive: straight at him, hands free ----
       r.state = 'seize';
       let tx = px, tz = pz;
@@ -468,7 +467,7 @@ export class Officers {
       r.cuffT = 0;
       if (r.state === 'seize') r.state = 'cover';
       // cover, or on foot after you
-      if (!car || ((ctx.onFoot || ctx.pspeed < RECALL_V) && dCarP > CHASE_START) || dCarP < 3.5 ||
+      if (!car || ((ctx.onFoot || ctx.pspeed < ARRIVE_V) && dCarP > CHASE_START) || dCarP < 3.5 ||
           (tier.stars >= 3 && dP < 4)) r.state = 'chase';
       else if (r.state === 'chase' && dCarP >= 4 && dCarP < CHASE_START - 6) r.state = 'cover';
       const spot = r.state === 'cover' ? this._cover(r, car, px, pz) : null;
@@ -557,7 +556,7 @@ export class Officers {
     } else if (r.aimK >= 0.95) {
       if (r.nextShot === 0) {
         // THE TELEGRAPH: the gun is up and has been seen before anything flies
-        r.nextShot = t + (tier.stars >= 3 ? 0 : tier.react + this.rnd() * 0.4);
+        r.nextShot = t + (tier.stars >= 4 ? 0 : tier.react + this.rnd() * 0.4);
         r.burst = 2 + (this.rnd() < 0.4 ? 1 : 0);
       } else if (t >= r.nextShot && dP < FIRE_R && (!r.plan || (r.duck < .3 && !v))) {
         this._fire(r, ctx, tier);

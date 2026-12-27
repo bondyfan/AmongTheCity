@@ -99,15 +99,14 @@ fn trackSurface(p:vec2f,uv:vec2f,dx:vec2f,dy:vec2f,base:vec3f) -> Ground {
 fn forestBed(p:vec3f,w:vec2f,dx:vec2f,dy:vec2f,s:Ground,wood:ptr<function,f32>) -> Ground {
   let dist=length(p);
   if (frame.wood.z==0. || dist>=112. || frame.weather.x>.995) { return s; }
-  let scale=select(frame.wood.z,1./f32(textureDimensions(woodMask).x),frame.wood.z<0.);
-  let st=(p.xz-frame.wood.xy)*scale+.5;
+  let st=(p.xz-frame.wood.xy)/vec2f(textureDimensions(woodlandMap))+.5;
   // The mask follows the player. A detached camera may see beyond it.
   if (any(st<=vec2f(.001)) || any(st>=vec2f(.999))) { return s; }
-  let mask=textureSampleLevel(woodMask,repeatSampler,st,0.).r;
+  let mask=textureSampleLevel(woodlandMap,repeatSampler,st,1,0.).r;
   if (mask<.002) { return s; }
   let turn=mat2x2f(.6,.8,-.8,.6);
-  let a=textureSampleGrad(emission,groundSampler,w/3.,dx/3.,dy/3.);
-  let b=textureSampleGrad(emission,groundSampler,turn*w/4.,turn*dx/4.,turn*dy/4.);
+  let a=textureSampleGrad(woodlandMap,groundSampler,w/3.,0,dx/3.,dy/3.);
+  let b=textureSampleGrad(woodlandMap,groundSampler,turn*w/4.,0,turn*dx/4.,turn*dy/4.);
   let bank=noise(w*.24);
   let soil=noise(w*1.17);
   let k=smoothstep(.26,.72,.56*bank+.44*soil);
@@ -130,15 +129,20 @@ ${streetFinish}
 ${patchesGPU}
 struct Street { base:vec3f, normal:vec3f, rough:f32, water:f32, gutter:f32 }
 fn street(layer:i32, p:vec3f, dx:vec2f, dy:vec2f, tint:vec3f, n:vec3f, uv:vec2f, ortho:bool, across:f32,
-          item:Item, fw:vec2f, photoTurf:f32) -> Street {
+          item:Item, fw:vec2f, photoTurf:f32, crest:vec2f) -> Street {
   let d=length(p);
   let horizontal=abs(n.y)>.55;
   let world=p+frame.eye.xyz;
   let w=p.xz+frame.ground.xy;
   let st=select(vec2f(dot(w,vec2f(-n.z,n.x)),world.y),w,horizontal);
-  let scale=frame.scales[layer/4][layer%4];
-  let pattern=textureSampleGrad(paving,groundSampler,st/scale,layer,dx/scale,dy/scale).rgb;
-  let relief=textureSampleGrad(normals,groundSampler,st/scale,layer,dx/scale,dy/scale);
+  // The cut slope and the lawn beyond it share a world-space grass pattern.
+  // A separate meadow normal map made every change of slope a straight seam.
+  let woodland=!ortho && layer==2 && horizontal && frame.wood.z!=0.;
+  let turfBed=woodland || (!ortho && layer<2 && horizontal);
+  let textureLayer=select(layer,0,turfBed);
+  let scale=frame.scales[textureLayer/4][textureLayer%4];
+  let pattern=textureSampleGrad(paving,groundSampler,st/scale,textureLayer,dx/scale,dy/scale).rgb;
+  let relief=textureSampleGrad(normals,groundSampler,st/scale,textureLayer,dx/scale,dy/scale);
   let pixel=max(abs(dx.x)+abs(dy.x),abs(dx.y)+abs(dy.y));
   let detail=1.-smoothstep(.035,.22,pixel);
   let dryDay=(1.-frame.ambient.w)*(1.-max(frame.weather.x,frame.weather.y));
@@ -235,7 +239,7 @@ fn street(layer:i32, p:vec3f, dx:vec2f, dy:vec2f, tint:vec3f, n:vec3f, uv:vec2f,
     let dry=smoothstep(.41,.78,age*.7+.3*noise(st*2.35));
     base*=mix(vec3f(.75,.83,.86),vec3f(1.53,1.08,.81),dry);
   }
-  if (layer<2 || photoTurf>0.) {
+  if (layer<2 || photoTurf>0. || woodland) {
     let patchTone=noise(w*.047);
     let clump=noise(w*.68);
     let dry=clamp(.31+1.26*(patchTone-.5)+.89*(clump-.5),0.,1.);
@@ -244,7 +248,14 @@ fn street(layer:i32, p:vec3f, dx:vec2f, dy:vec2f, tint:vec3f, n:vec3f, uv:vec2f,
     let lawn=mix(base*.63,root*clamp(.65+value*1.35,.67,1.35),.78)*(.58+.64*clump);
     // Retain the filtered six-metre grass pattern beyond the blade ring.
     let fleck=select(1.,1.+.96*(pattern.g-.55)*smoothstep(.5,.85,photoTurf),ortho);
-    base=mix(base,lawn*grassTint()*fleck,select(1.,.78*photoTurf,ortho));
+    if (!woodland) { base=mix(base,lawn*grassTint()*fleck,select(1.,.78*photoTurf,ortho)); }
+    // Inside the wood mask, the filtered litter below supplies the edge
+    // between trees and open ground. A dark polygon underneath defeats it.
+    if (turfBed || (ortho && layer==0 && textureDimensions(albedo).x==1u)) {
+      let sod=fieldColour(root,world.xz,groundCover(w,p,d),0.,d);
+      let strength=select(.87,1.-smoothstep(68.,112.,d),woodland);
+      base=mix(base,sod*(.58+.64*clump)*(.47+.96*pattern.g)*grassTint(),strength);
+    }
   }
   var crossing=0.;
   if (!ortho && item.more.z<0.) {
@@ -263,10 +274,7 @@ fn street(layer:i32, p:vec3f, dx:vec2f, dy:vec2f, tint:vec3f, n:vec3f, uv:vec2f,
   }
   var wetRough=select(.24,.7,layer<3);
   var wood=0.;
-  if (ortho || (layer<3 && item.more.z>=0.)) {
-    let bed=forestBed(p,w,dx,dy,Ground(base,vec3f(bump.x,0.,bump.y),wetRough),&wood);
-    base=bed.base; bump=bed.normal.xz; wetRough=bed.rough;
-  } else if (track) {
+  if (track) {
     let bed=trackSurface(w,uv,dx,dy,base);
     base=bed.base; bump=bump*.63+bed.normal.xz; wetRough=bed.rough;
     let tag=(-uv.y-.02)*25.;
@@ -274,14 +282,58 @@ fn street(layer:i32, p:vec3f, dx:vec2f, dy:vec2f, tint:vec3f, n:vec3f, uv:vec2f,
     let path=abs(uv.x-.27*(noise(w*.21+45.)-.5));
     rut=1.-smoothstep(.104,.32,abs(path-gauge)+.09*(noise(w*3.)-.5));
   }
+  // The cut stream bed carries dry height in U and the fraction of the
+  // exposed slope in -V-3. Use the same lighting path as the adjacent
+  // land, with a damp gravel toe and irregular patches of rooted turf.
+  let streamBank=!ortho && layer==4 && uv.y< -2.95 && uv.y> -4.05;
+  let lip=select(1.,-uv.y-3.,streamBank);
+  let rim=smoothstep(.48,.97,lip);
+  if (streamBank || crest.x>0.) {
+    let damp=select(0.,1.-smoothstep(.05,.97,uv.x),streamBank);
+    let growth=smoothstep(.22,.96,lip+(1.-rim)*(.45*(age-.5)+.28*(pattern.g-.5)));
+    let grass=textureSampleGrad(paving,groundSampler,w/6.,0,dx/6.,dy/6.);
+    let shingle=textureSampleGrad(paving,groundSampler,w/2.5,5,dx/2.5,dy/2.5);
+    let pebbles=vec3f(.122,.097,.069)*(.48+1.07*shingle.rgb);
+    let silt=mix(base,pebbles,.58*damp)*mix(vec3f(1.),vec3f(.52,.56,.58),damp);
+    // At the crest continue the land's world-space pasture and litter
+    // fields. Independent colours here outline the last row of triangles.
+    let clump=noise(w*.68);
+    let dry=clamp(.31+1.26*(noise(w*.047)-.5)+.89*(clump-.5),0.,1.);
+    let roots=mix(vec3f(.073,.135,.021),vec3f(.225,.216,.054),dry);
+    let sod=fieldColour(roots,world.xz,groundCover(w,p,d),0.,d);
+    let cover=select(crest.x,1.,streamBank);
+    base=mix(base,mix(silt,sod*(.58+.64*clump)*(.47+.96*grass.g)*grassTint(),growth),cover);
+    rough=mix(mix(rough,.94,rim*cover),.31+.22*shingle.r,damp);
+    bump*=1.-cover*(.26+.34*damp+.74*rim);
+    wetRough=mix(wetRough,.7,cover*rim);
+  }
+  // Ultra road materials can also contain grass, meadows and forest fills.
+  if (ortho || layer<3 || (streamBank && rim>0.)) {
+    let bed=forestBed(p,w,dx,dy,Ground(base,vec3f(bump.x,0.,bump.y),wetRough),&wood);
+    // A forest outline between the road and water masks may leave a
+    // narrow treeless strip. Use the actual crowns to place its litter.
+    var scatter=rim;
+    if (wood>0. && (streamBank || crest.y>0.)) {
+      let shade=smoothstep(.04,.64,grove(p.xz).g);
+      scatter*=mix(1.,.045+.955*shade,select(crest.y,1.,streamBank));
+    }
+    if (wood>0. && turfBed) {
+      let crowns=grove(p.xz);
+      scatter*=.08+.92*smoothstep(.04,.64,max(crowns.g,.80*crowns.r));
+    }
+    base=mix(base,bed.base,scatter);
+    bump=mix(bump,bed.normal.xz,scatter);
+    wetRough=mix(wetRough,bed.rough,scatter);
+    wood*=scatter;
+  }
   var snow=0.;
   let up=smoothstep(.48,.93,n.y);
   if (d<43. && up>.2 && zone<.01 && frame.weather.x<.05) {
     let known=select(layer<=4 && uv.y>-.25,layer==0 && textureDimensions(albedo).x>1u,ortho);
-    let natural=select(select(0.,wood,ortho),1.,known);
+    let natural=select(select(0.,wood,ortho || streamBank),1.,known);
     if (natural>.01) {
       let shade=select(select(0.,.07,layer>=3),.11,layer==2);
-      let loam=soilPatch(world.xz,w,d,select(shade,.11*wood,ortho),frame.wall.w,frame.weather.x);
+      let loam=soilPatch(world.xz,w,d,select(shade,.11*wood,ortho || streamBank),frame.wall.w,frame.weather.x);
       let amount=loam.a*natural*up;
       base=mix(base,loam.rgb,amount);
       rough=mix(rough,.49,amount);
@@ -354,6 +406,9 @@ fn street(layer:i32, p:vec3f, dx:vec2f, dy:vec2f, tint:vec3f, n:vec3f, uv:vec2f,
       powder=packSnow.powder;
       slope=packSnow.slope;
     }
+    if (streamBank || (!ortho && layer==5 && abs(uv.y+2.)<.01)) {
+      snow*=smoothstep(.06,.91,uv.x);
+    }
     base=mix(base,powder,snow);
     rough=mix(rough,.94,snow);
     bump=bump*(1.-select(.83,1.,ortho)*snow)+slope*snow;
@@ -377,7 +432,8 @@ fn street(layer:i32, p:vec3f, dx:vec2f, dy:vec2f, tint:vec3f, n:vec3f, uv:vec2f,
   }
   let water=wet*select(1.,rut,track)*select(1.,0.,layer==10);
   let film=wet*smoothstep(.49,.77,age+pattern.g*.18);
-  let normal=normalize(n+select(vec3f(0.),vec3f(bump.x,0.,bump.y)*(1.-film*.85),horizontal));
+  let groundN=select(n,normalize(mix(n,vec3f(0.,1.,0.),.65)),turfBed);
+  let normal=normalize(groundN+select(vec3f(0.),vec3f(bump.x,0.,bump.y)*(1.-film*.85),horizontal));
   let depression=select(0.,select(gutter,rut,track),layer==6);
   return Street(base*(1.-wet*.26),normal,mix(rough,wetRough-.12*film,wet),water,depression);
 }

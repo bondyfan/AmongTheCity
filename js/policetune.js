@@ -6,7 +6,7 @@
 // without a world (tests/police.test.mjs).
 //
 // Each tier retains the earlier vehicles and adds specialists. Lethal means
-// eligible after a warning at two stars and on sight above two. The
+// eligible after a warning at two or three stars and on sight from four. The
 // order clock in police-orders.js applies to every weapon at once.
 //
 // THE BAND'S NEAR END (`near`, metres) is where the rubber band stops
@@ -33,7 +33,7 @@
 //                       0.09, making a fast car a harder target.
 //
 // Each tier divides the sum by its `acc`, so five stars shoot 30 % tighter,
-// never perfectly. Only two stars add a reaction delay after raising the gun.
+// never perfectly. Two and three stars add a reaction delay after raising the gun.
 // ==========================================================================
 
 /** Tier records, index = stars. Frozen: a caller that wants other numbers

@@ -1,33 +1,35 @@
 import * as THREE from 'three';
 import { YZ } from './spec.js';
 
-// One transparent quad follows the plane between patches, independently
-// of the lean and pitch of the chassis. Fade each tyre as it unloads.
-let quad;
-export function contactShadow(scene) {
-  quad ??= new THREE.PlaneGeometry(1.34, 2.45).rotateX(-Math.PI / 2);
-  const shadow = new THREE.Mesh(quad, new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetUnits: -2,
-    uniforms: { weight: {value:new THREE.Vector3()} },
-    vertexShader: `
-      varying vec2 offset;
-      void main() {
-        offset = position.xz;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
-      }`,
-    fragmentShader: `
-      varying vec2 offset;
-      uniform vec3 weight;
-      float tyre(float z) {
-        vec2 d = vec2(offset.x,offset.y-z);
-        return .58*exp2(-dot(d*d,vec2(125.,42.))) + .24*exp2(-dot(d*d,vec2(35.,12.)));
-      }
-      void main() {
-        float frame = .26*weight.z*exp2(-dot(offset*offset,vec2(8.,3.)));
-        float tread = weight.x*tyre(${-YZ.frontF}) + weight.y*tyre(${-YZ.rearF});
-        gl_FragColor = vec4(.006,.009,.014,frame+(1.-frame)*tread);
-      }`
+// The world pass can sample a shared alpha map on a transparent ground
+// plane. Place the two footprints separately so the front can unload.
+let quad, mask;
+function footprint(width, length) {
+  if (!mask) {
+    const n = 64, rgba = new Uint8Array(4*n*n);
+    for (let j=0; j<n; j++) for (let i=0; i<n; i++) {
+      const r2 = ((i+.5)/n-.5)**2 + ((j+.5)/n-.5)**2;
+      rgba[4*(j*n+i)+3] = 255 * (.67*Math.exp(-32*r2) + .33*Math.exp(-15*r2));
+    }
+    mask = new THREE.DataTexture(rgba,n,n);
+    mask.magFilter = mask.minFilter = THREE.LinearFilter;
+    mask.needsUpdate = true;
+    quad = new THREE.PlaneGeometry().rotateX(-Math.PI/2);
+  }
+  const mesh = new THREE.Mesh(quad,new THREE.MeshBasicMaterial({
+    map:mask, transparent:true, depthWrite:false, polygonOffset:true, polygonOffsetUnits:-2,
   }));
+  mesh.scale.set(width,1,length);
+  return mesh;
+}
+
+export function contactShadow(scene) {
+  const shadow = footprint(1.05,2.1);
+  const front = footprint(.51, .95), rear = footprint(.59,1.04);
+  front.position.z = -YZ.frontF / shadow.scale.z;
+  rear.position.z = -YZ.rearF / shadow.scale.z;
+  for (const patch of [front,rear]) patch.scale.divide(shadow.scale);
+  shadow.add(front,rear);
   scene.add(shadow);
   return shadow;
 }
@@ -38,8 +40,10 @@ export function shadeTyres(mesh,b) {
   mesh.visible = !b.far && rise < 1;
   if (!mesh.visible) return;
   const load = Math.max(0, 1 - rise * 4);
-  mesh.material.uniforms.weight.value.set(load * Math.max(0, 1 - (b.lift || 0) * 5), load, 1 - rise);
-  mesh.position.set(b.x,(b.floor ?? b.y)+.043,b.z);
+  mesh.material.opacity = .19 * (1-rise);
+  mesh.children[0].material.opacity = .74 * load * Math.max(0, 1 - (b.lift || 0) * 12);
+  mesh.children[1].material.opacity = .79 * load;
+  mesh.position.set(b.x,(b.floor ?? b.y)+.018,b.z);
   mesh.rotation.set(pitch,b.heading,0,'YXZ');
-  mesh.scale.setScalar(b.scale);
+  mesh.scale.set(1.05*b.scale,b.scale,2.1*b.scale);
 }

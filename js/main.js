@@ -68,7 +68,9 @@ import { updateStreetLight } from './street-light.js';
 import { updateFrontages } from './miru-reflections.js';
 import { hasPuddles } from './puddles.js';
 import { rainAudio } from './rain-audio.js';
+import { LawnSpray } from './lawn-spray.js';
 import { RainTyres } from './rain-tyres.js';
+import { BikeSplash } from './bike-splash.js';
 import { trackSteps, updateMist } from './miru-weather.js';
 import { updateMiru, miruLight } from './miru-material.js';
 import { MiruUltra } from './miru-ultra.js';
@@ -83,6 +85,8 @@ import { initAudio, audioGraph, handCue, warmSounds, sfx, sfxOr, sfxAt, setListe
 import { listenerProbe } from './indoor-audio.js';
 import { footsteps } from './footsteps/index.js';
 import { soundscapes } from './soundscapes/index.js';
+import { PoliceRadio } from './police-radio/dispatch.js';
+import { RadioChannel } from './police-radio/channel.js';
 import { MusicClubs } from './clubs/world.js';
 import { carStart, carStop, carEngineStop, carDrive, carAudioFrame, carAudioState, carHorn } from './caraudio.js';
 import { bindIgnition, takeWheel, releaseWheel, toggleIgnition, ignitionStep, ignitionHint } from './ignition.js';
@@ -148,11 +152,13 @@ import { Placement } from './spawn-preview.js';
 import { spawnId, tickSolo } from './spawn-life.js';
 import { Grass } from './grass.js';
 import { Wetlands } from './water/wetlands.js';
+import { MarshAnimals } from './water/marsh-animals/index.js';
 import { Trees } from './trees.js';
 import { ForestFloor } from './forest-floor.js';
 import { Wildlife } from './wildlife/herd.js';
 import { buildAirfields, nearestParked } from './airfield.js';
 import { Clouds } from './clouds.js';
+import { BalloonSky } from './balloon/index.js';
 import { WorldMap } from './worldmap.js';
 import { Trains } from './trains.js';
 import { trainPassengers } from './trainpeople.js';
@@ -303,6 +309,8 @@ renderer.toneMappingExposure = EXPOSURE_DAY;   // sky.js drives it from here on 
 $id('game').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
+const lawnSpray = new LawnSpray();
+const balloons = region().czech ? new BalloonSky(scene) : null;
 const miruDetails = new MiruUltra(), brozanskaDetails = new BrozanskaUltra();
 const localDetails = [new WorldUltra(miruDetails, brozanskaDetails), miruDetails, brozanskaDetails];
 // the world origin never moves, and hidden subtrees are not multiplied out
@@ -776,7 +784,9 @@ const _vitCtx = { car: null, heli: null, jet: null, player: null, onFoot: true }
 let _ejCar = null, _ejT = 0;
 const _ejIdle = { gas: 0, steer: 0, brake: 0 };
 const _cbtCtx = { player: null, onFoot: true, camYaw: 0, input: null, block: false, down: false, hold: false };
-const _wntCtx = { x: 0, z: 0, onFoot: true, car: null, police: null };
+const _wntCtx = { x: 0, z: 0, onFoot: true, car: null, police: null, ambulance: null };
+let stopPoliceCue = null;
+const policeRadio = new PoliceRadio(new RadioChannel(audioGraph), regionId() === 'mahe');
 const _polCtx = { x: 0, z: 0, car: null, onFoot: true, y: NaN };
 let _stationT = 0;
 let footCombat = null, walkingFrame = false;
@@ -809,6 +819,7 @@ const openness = new Openness();  // how open the view is here (js/openness.js)
 const _earDir = new THREE.Vector3();
 const soundAt = listenerProbe();
 let rainTyres;
+let bikeSplash;
 const _voiceCars = [];            // reused every frame — the pool never keeps it
 const _noTrams = [];
 const VOICE_SCAN2 = 140 * 140;    // m² — wider than the pool's own 95 m cutoff,
@@ -871,6 +882,7 @@ const _heliClaims = new Map();
 let _heliClaimT = 0;    // s until we re-announce our own claim (late joiners)
 let grass = null;       // the ring of instanced tufts around the camera
 let wetlands = null;
+let marshAnimals = null;
 let trees = null;       // the full tree models round the camera, and the shade map
 let _myHeliClaim = -1;  // index of the helicopter WE hold, or -1
 // uid → index into `parkedFleet` that peer is driving. Same mechanism, and for
@@ -1991,6 +2003,12 @@ function panelAction(action) {
   if (game.mode !== 'play' || !player || game.car || player.inCar || player.ragdoll || game.jet || game.heli
     || trains?.riding || arrest || player.boarding || player.exiting || document.body.dataset.panelOpen) return false;
   const house = world?.interiors?.visit.house;
+  const windows=world?.interiors?.visit.casements;
+  const target=windows?.near(player,camYaw,MOBILE);
+  if (target && !house?.near(player)) {
+    windows.use(target,action==='knock');
+    return true;
+  }
   const door = armFoot && action === 'use' && house?.near(player)?.d;
   const wasOpen = door && house.read(door).open;
   const used = house?.use(player, action);
@@ -2399,7 +2417,7 @@ function tackled() {
 // Hands were laid on a player who had stopped (js/policecops.js onArrest).
 // Only the campaign restarts. Free roam keeps the current career intact.
 function busted() {
-  if (wanted.stars() >= 3 || arrest || hospitalExit || storyOver || game.mode !== 'play' || vitals.down() || riddenHeli() || game.jet) return;
+  if (wanted.stars() >= 4 || arrest || hospitalExit || storyOver || game.mode !== 'play' || vitals.down() || riddenHeli() || game.jet) return;
   const { x, z } = game.car ?? player.pos;
   const origin = { x, z };
   if (player.bike) bikes.leave();
@@ -2409,7 +2427,7 @@ function busted() {
   if (player.boarding) player.cancelBoarding();
   if (player.ragdoll) player.ragdoll.stay = true;      // face down stays face down
   player.held = 0;
-  if (!police?.orders.voiceLeft) sfxOr('voice_police_hands', null, 0.9);
+  if (getSettings().chatVoice !== false && !police?.orders.voiceLeft) sfxOr('voice_police_hands', null, 0.9);
   const cuffs = setTimeout(() => sfxOr('handcuffs', null, 0.9), 700);
   const veil = document.createElement('div');
   veil.className = 'busted-card';
@@ -3753,7 +3771,10 @@ function updateHud(dt) {
       const inside = world?.interiors?.labelAt(player.pos.x, player.pos.z);
       const car = nearestEnterableCar();
       const clubHint = world?.clubs?.hint(player) ?? world?.brezuvky?.hint(player);
-      const homeHint = clubHint ?? world?.interiors?.visit.house?.hint(player) ?? world?.interiors?.palac?.hint(player);
+      const visit=world?.interiors?.visit;
+      const target=visit?.casements.near(player,camYaw,MOBILE);
+      const windowHint=target && !visit.house?.near(player) ? visit.casements.hint(target,MOBILE) : null;
+      const homeHint = clubHint ?? windowHint ?? visit?.house?.hint(player) ?? world?.interiors?.palac?.hint(player);
       if (homeHint) {
         hint.textContent = homeHint;
         hint.classList.remove('hidden');
@@ -3975,6 +3996,11 @@ function applySettings(s, key) {
   if (key === 'autoQuality' || key === 'preset') return applyGraphics(s, key);
   // cheap, always-safe knobs first
   setVolume(s.volume ?? 0.8);
+  if (s.chatVoice === false || s.volume === 0) {
+    stopPoliceCue?.();
+    stopPoliceCue = null;
+    policeRadio.stop();
+  }
   const music = $id('loading-music');
   if (music) music.volume = s.volume ?? 0.8;
   if (traffic) traffic.maxCars = s.traffic;
@@ -4132,6 +4158,8 @@ async function boot(graphicsReady) {
   });
   grass = new Grass(scene, world, city);
   wetlands = new Wetlands(scene, world);
+  marshAnimals?.dispose();
+  marshAnimals = new MarshAnimals(wetlands);
   // A region tile landing changes what the ground under us is MADE of — a car
   // park arriving where the mask said field has to stop the grass growing
   // through it. The mask is cheap to rebuild and this only fires on a tile.
@@ -4348,7 +4376,7 @@ async function boot(graphicsReady) {
     // or if you did it with your hands — and in that second case combat.js has
     // already raised 'zabiti' through onCrime, so charging again here would be
     // the double bill this hook was just fixed for.
-    if (p.by && p.by === game.car) crimeLaw?.report('zabiti', p.x, p.z, p, p, p.by.y);
+    if (p.by && p.by === game.car) crimeLaw?.vehicleCasualty(p, true, game.car);
     ambulance?.request(p);
   };
 
@@ -4636,15 +4664,18 @@ async function boot(graphicsReady) {
   if (!relaxed) police = new Police({ traffic, vehicles, wanted, city: world, scene, cars: () => _blastList(true),
     say: (text, cue) => {
       const remove = policeToast(text, { icon: '🚓', kind: 'warn', ms: 3000, urgent: true });
-      const stop = handCue(cue, 0.95, 1);
-      return () => { stop?.(); remove?.(); };
+      const settings = getSettings();
+      if (settings.chatVoice !== false && settings.volume > 0) stopPoliceCue = handCue(cue, .95, 1);
+      return () => { stopPoliceCue?.(); stopPoliceCue = null; remove?.(); };
     },
     onArrest: () => busted(), onTackle: () => tackled() });
   if (police) police.gunfire.feedback = playerHit;
   // (another region's own hospitals, js/regions.js: Pardubice is 7 800 km from Mahé)
   if (police?.officers) {
     police.officers.world = world;
-    warmSounds(['atc_p12', 'rocket_launch', 'explosion_big', 'glass_break', 'body_fall', 'voice_police_stop', 'voice_police_stop_car', 'voice_police_last_warning']);
+    warmSounds(['atc_p12', 'rocket_launch', 'explosion_big', 'glass_break', 'body_fall']);
+    warmSounds(['voice_police_stop', 'voice_police_stop_car', 'voice_police_last_warning',
+      'voice_police_driver_stop', 'voice_police_driver_warning'], true);
   }
   ambulance = new Ambulance({ traffic, vehicles, city, scene, peds, say:ui_hint,
     hospital: region().hospitals?.[0] ?? HOSPITAL, hospitals: region().hospitals ?? HOSPITALS });
@@ -4683,7 +4714,7 @@ async function boot(graphicsReady) {
   });
   // The thrown-out driver run down by the car he was thrown out of: a crime
   // like any other, and if he is dead his own call never goes through.
-  if (carjack) carjack.onRunOver = (r, killed) => crimeLaw?.report(killed ? 'zabiti' : 'srazeni', r.x, r.z, r, r, r.y);
+  if (carjack) carjack.onRunOver = (r, killed) => crimeLaw?.vehicleCasualty(r, killed, game.car, r.y);
 
   // ---- the body, the wallet and the tank ----
   statusbar.init();
@@ -4903,6 +4934,15 @@ function tick(src) {
   }
   try {
     const elapsed = clock.getDelta();
+    if (policeRadio.active || (police && wanted.stars())) {
+      const s = getSettings();
+      const audible = s.volume > 0 && s.chatVoice !== false && !document.hidden && !graphicsLost &&
+        game.mode === 'play' && !relaxed && !storyOver && !vitals.down() && !pickupVisit &&
+        !antiStrike?.match?.active && !spaceflight?.active && !visiting();
+      policeRadio.update(wanted, _wntCtx, audible, !!arrest);
+    }
+    if (graphicsLost || document.hidden || game.mode!=='play' || pickupVisit ||
+        antiStrike?.match?.active || spaceflight?.active || visiting() || graphics.active!=='webgpu') lawnSpray.stop();
     if (graphicsLost && !net) { playerHit?.reset(); soundscapes.stop(); return; }
     if (placement?.view && (!placement.ctx.allowed() || document.body.dataset.panelOpen)) placement.cancel();
     if (game.mode==='play' && world?.repairs && player) {
@@ -4997,6 +5037,16 @@ function tick(src) {
     }
     if (game.mode === 'play' && !fromInterval && !document.hidden)
       wetlands?.update(camera.position, gs, climate, performance.now(), waterPlay?.boats);
+    if (game.mode === 'play' && !fromInterval && !document.hidden)
+      waterPlay?.pond.marsh.update(waterPlay, wetlands, graphics.active === 'webgpu' ? camera : null, gs, climate, sky, elapsed);
+    if (game.mode === 'play' && !fromInterval && !document.hidden && graphics.active === 'webgpu')
+      marshAnimals?.update(camera.position, climate, sky?.nightK ?? 0, elapsed, player?.pos);
+    else if (graphics.active !== 'webgpu') marshAnimals?.dispose();
+    if (balloons && game.mode === 'play' && !fromInterval && !document.hidden) {
+      if (graphics.active === 'webgpu' && !welcome?.filming && !storyClock.active && !raceChoice)
+        balloons.update(camera.position, world.terrain, climate, skyTod(), climateTimeMs(), elapsed);
+      else balloons.dispose();
+    }
     if (streetQuality(gs) && game.mode === 'play' && !fromInterval && !document.hidden) {
       const frame = {
         scene, world, player, camera, sky, renderer, peds, trees, grass, traffic, game, settings: gs, climate,
@@ -5330,7 +5380,7 @@ function stepGame(dt, visibleSeconds) {
     if (hospitalExit && !hospitalExit.waiting && !hospitalExit.screen.classList.contains('arriving'))
       hospitalExit.screen.classList.add('arriving');
     const walking = !shopping() && !waterPlay.active && !player.bike && !game.car && !game.heli && !game.jet && !trains?.riding && !player.inCar && !player.ragdoll;
-    world.interiors?.visit.step(dt, walking ? player : null, world.interiors, camYaw);
+    world.interiors?.visit.step(dt, walking ? player : null, world.interiors, camYaw,graphics.active==='webgpu');
     // after the player has moved: a trolley follows the hands that push it
     const f = game.car ?? player.pos;
     world.stores?.update(dt, { x: f.x, z: f.z, player, car: game.car, nightK: sky?.nightK ?? 0,
@@ -5357,6 +5407,8 @@ function stepGame(dt, visibleSeconds) {
     !storyOver && getSettings().volume > 0,radio);
   const listeningRoom = shopRoom() ?? soundAt(onFoot ? world : null, ears.x, player.y, ears.z, performance.now());
   setListener(ears.x, ears.z, _earDir.x, _earDir.z, listeningRoom);
+  if (graphics.inWorld && graphics.active==='webgpu' && !graphicsLost && !document.hidden)
+    lawnSpray.update(world,ears,climate,tod()*1440,worldT(),getSettings().volume>0);
   footsteps.update(dt, player, world, climate, listeningRoom, _earDir,
     onFoot && walkingFrame && !waterPlay.active && !vitals.down() && !world.clubs?.dancing && !world.clubs?.ride && getSettings().volume > 0);
   if (riddenHeli() || game.jet || journey?.aboard || flightNow()?.aboard) soundscapes.stop();
@@ -5618,12 +5670,13 @@ function stepGame(dt, visibleSeconds) {
   const _eyes = game.car ?? player.pos;
   _wntCtx.x = _eyes.x; _wntCtx.z = _eyes.z;
   _wntCtx.onFoot = _vitCtx.onFoot; _wntCtx.car = game.car; _wntCtx.police = police;
+  _wntCtx.ambulance = ambulance;
   crimeLaw?.update(dt);             // calls that are due go through first
   if (!relaxed) wanted.update(dt, _wntCtx);
   _polCtx.x = _eyes.x; _polCtx.z = _eyes.z; _polCtx.car = game.car;
   _polCtx.onFoot = _vitCtx.onFoot; _polCtx.y = game.car ? NaN : player.y;
   // A delayed witness may escalate the pursuit during the arrest animation.
-  if (arrest && !arrest.moved && wanted.stars() >= 3) {
+  if (arrest && !arrest.moved && wanted.stars() >= 4) {
     dropArrest();
     if (player.ragdoll) player.ragdoll.stay = false;
   }
@@ -5709,6 +5762,10 @@ function stepGame(dt, visibleSeconds) {
     if (bikes.passenger) bikes.follow(true);
   }
   bikes.draw(dt, sky.nightK);
+  const wetBikes = liquid && graphics.active === 'webgpu';
+  if (wetBikes && !bikeSplash) bikeSplash = new BikeSplash(scene);
+  bikeSplash?.update(dt, world, eye, wetBikes ? climate : null, getSettings().preset === 'low',
+    bikes, cyclists?.riders, streetLife?.crowd?.routes.active);
 }
 
 function peerContext() {
@@ -6183,13 +6240,16 @@ async function start(choice, playLoadingMusic, connectSettings) {
 // rather than 'beforeunload' because Safari and every mobile browser fire it
 // on the bfcache path too, where beforeunload simply never runs. Guarded and
 // nulled: single player has no `net`, and a second pagehide must not resend.
-document.addEventListener('visibilitychange', () => { if (document.hidden) playerHit?.reset(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { playerHit?.reset(); policeRadio.stop(); }
+});
 window.addEventListener('pagehide', event => {
   if (event.persisted) playerHit?.reset();
   else playerHit?.dispose();
   if (event.persisted) world?.incidents?.reset();
   else world?.incidents?.dispose();
   if (!event.persisted) welcome?.dispose();
+  if (!event.persisted) balloons?.dispose();
   placement?.cancel();
   traders?.clear();
   leaveCity();

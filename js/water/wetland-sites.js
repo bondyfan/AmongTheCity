@@ -59,7 +59,9 @@ export function pond(f) {
   for (let i=0,j=f.o.length-1;i<f.o.length;j=i++)
     length+=Math.hypot(f.o[i][0]-f.o[j][0],f.o[i][1]-f.o[j][1]);
   // Reject long narrow channels even when their centreline is missing.
-  const suitable=area>=240 && area>length*4.4 && length*length<area*100;
+  // A broad lake with many bays can have a longer perimeter than an
+  // entire river reach. The sampled triangles still reject active flow.
+  const suitable=area>=240 && area>length*4.4 && (length*length<area*100 || area>length*22);
   shapes.set(f,suitable);
   return suitable;
 }
@@ -159,9 +161,11 @@ function* shore(out,ring,island,maps,world,cx,cz,radius,bank) {
         // A floating island needs water underneath its perimeter as well,
         // especially in narrow inlets and beside the tips of peninsulas.
         if (kind==='duckweed') {
+          if (world.naturalBanks?.dryAt(px,pz,height(face,px,pz))) return;
           for (const sign of [-1,1]) {
             const r=sign*.47*h;
-            if (!surface(maps,px+r,pz) || !surface(maps,px,pz+r)) return;
+            if (!surface(maps,px+r,pz) || !surface(maps,px,pz+r) ||
+              world.naturalBanks?.dryAt(px+r,pz,level) || world.naturalBanks?.dryAt(px,pz+r,level)) return;
           }
         }
         const y=face?height(face,px,pz):terrain.heightAt(px,pz);

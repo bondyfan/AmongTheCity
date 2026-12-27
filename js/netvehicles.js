@@ -47,6 +47,7 @@
 // them.
 
 import { makeCarMesh, seatAnchor as carSeatAnchor, normalizeKind, kindOf } from './vehicles.js';
+import { fleetIndex } from './transit/fleet.js';
 import { Helicopter, cabinPose } from './helicopter.js';
 import { readGrant, seatMatches } from './heli-crew.js';
 import { spawnId } from './spawn-life.js';
@@ -91,6 +92,8 @@ const SKIN_KEYS = 256;
 const _skinPool = new Map();   // kind -> [colours already minted for that kind]
 let _skinN = 0;
 export function budgetColor(kind, color) {
+  // The bounded local fleet already shares these finishes with street traffic.
+  if (fleetIndex(kind,color) >= 0) return color;
   let pool = _skinPool.get(kind);
   if (!pool) _skinPool.set(kind, pool = []);
   if (pool.includes(color)) return color;
