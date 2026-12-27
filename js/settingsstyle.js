@@ -66,17 +66,14 @@ export const SETTINGS_CSS = `
 #atc-dev-copy:active { transform: translateY(1px); }
 #atc-dev-copy.ok { background: #7fd18a; }
 #atc-gear {
-  /* Below the top-right status stack, not beside it. The clock used to be the
-     only thing in that corner and 44px cleared it; #status-hud now runs clock →
-     money → health → armour from 12px down to about 80px, and the gear sat in
-     the middle of it. 96px clears the tallest the stack gets (armour visible)
-     with room to spare. css/style.css owns #status-hud; this button's CSS is
-     injected from here, which is why the two numbers live apart: if the stack
-     grows another row, this is the one that has to move. */
+  /* The gear and the fullscreen control move down together for wanted stars. */
   position: fixed; top: 96px; right: 12px; z-index: 20; pointer-events: auto;
   width: 38px; height: 38px; font-size: 19px; line-height: 1; cursor: pointer;
   background: rgba(12,16,24,0.72); color: #e8ecf4;
   border: 1px solid rgba(140,170,220,0.3); border-radius: 10px;
+}
+html:not(.mobile) body:has(#hud:not(.hidden) #wanted:not(.hidden)) #atc-gear {
+  top: calc(118px + env(safe-area-inset-top));
 }
 #atc-gear:hover { background: rgba(38,48,74,0.85); }
 #atc-set {

@@ -16,12 +16,11 @@ function refresh() {
   for (const button of document.querySelectorAll('.atc-fullscreen')) {
     const locked = !full && !!document.pointerLockElement && button.parentElement?.id === 'hud';
     button.setAttribute('aria-pressed', String(full));
-    const label = full ? 'Ukončit celou obrazovku' : locked ? 'Celá obrazovka · Esc pro kurzor' : 'Celá obrazovka';
+    const label = full ? 'Zpět do okna' : locked ? 'Celá obrazovka · Esc pro kurzor' : 'Celá obrazovka';
     button.title = label;
     button.setAttribute('aria-label', label);
     button.querySelector('span').textContent = label;
     button.querySelector('path').setAttribute('d', full ? 'M4 9h5V4m6 0v5h5M9 20v-5H4m16 0h-5v5' : expand);
-    button.hidden = !full && matchMedia('(display-mode: fullscreen)').matches;
   }
   for (const button of document.querySelectorAll('.atc-install')) {
     button.hidden = onHomeScreen() || (!MOBILE && !installPrompt);
@@ -44,20 +43,51 @@ function control(cls, path, title) {
 
 const expand = 'M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5';
 export function fullscreenControl() {
-  const root = document.documentElement;
-  const request = document.fullscreenEnabled === true ? root.requestFullscreen
-    : document.webkitFullscreenEnabled === true ? root.webkitRequestFullscreen : null;
-  if (!request) return null;
   const button = control('atc-fullscreen', expand, 'Celá obrazovka');
   button.onclick = async () => {
+    // The browser window can be fullscreen independently of the game.
+    const root = document.documentElement;
     try {
-      if (fullscreenElement()) await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
-      else await request.call(root, { navigationUI: 'hide' });
+      if (fullscreenElement()) {
+        await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      } else if (root.requestFullscreen && document.fullscreenEnabled !== false) {
+        await root.requestFullscreen({ navigationUI: 'hide' });
+      } else if (root.webkitRequestFullscreen && document.webkitFullscreenEnabled !== false) {
+        await root.webkitRequestFullscreen();
+      } else {
+        fullscreenHelp(button);
+      }
     } catch {
-      button.querySelector('span').textContent = 'Prohlížeč změnu nepovolil';
+      fullscreenHelp(button);
     }
   };
   return button;
+}
+
+function fullscreenHelp(button) {
+  if (button.closest('#atc-set')) window.dispatchEvent(new Event('atc:close-settings'));
+  if (MOBILE && window === window.top && !onHomeScreen() && !fullscreenElement()) return instructions();
+  const panel = makePanel({ title: 'Celá obrazovka', narrow: true, onClose: () => {
+    panel.root.remove();
+    button.focus({ preventScroll: true });
+  } });
+  let hint;
+  if (fullscreenElement()) hint = 'Pro návrat do okna stiskni Esc.';
+  else if (matchMedia('(display-mode: fullscreen)').matches) hint = 'Okno už zabírá celou obrazovku.';
+  else if (window !== window.top) hint = 'Otevři hru v samostatné kartě a tam klikni na Celá obrazovka.';
+  else if (MOBILE) hint = 'Hra už běží jako samostatná aplikace. O zobrazení horní lišty rozhoduje zařízení.';
+  else if (/Mac/.test(navigator.platform)) hint = 'Klikni na zelené tlačítko vlevo nahoře v okně prohlížeče.';
+  else hint = 'Stiskni F11 nebo v nabídce prohlížeče vyber režim celé obrazovky.';
+  panel.body.append(el('p', '', hint));
+  if (window !== window.top && !fullscreenElement()) {
+    const link = el('a', 'atc-btn', 'Otevřít hru v nové kartě');
+    link.href = '/';
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    panel.body.append(link);
+  }
+  panel.open();
+  panel.card.querySelector('.atc-pn-close').focus({ preventScroll: true });
 }
 
 function instructions() {
@@ -96,15 +126,13 @@ export function appMenuActions() {
     refresh();
   };
   row.append(install);
-  const screen = fullscreenControl();
-  if (screen) row.append(screen);
+  row.append(fullscreenControl());
   queueMicrotask(refresh);
   return row;
 }
 
 export function initWebApp() {
-  const screen = fullscreenControl();
-  if (screen) document.getElementById('hud')?.append(screen);
+  document.getElementById('hud')?.append(fullscreenControl());
   window.addEventListener('beforeinstallprompt', e => {
     e.preventDefault();
     installPrompt = e;

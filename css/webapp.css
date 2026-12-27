@@ -8,7 +8,7 @@
   color: #fff3e1; background: #101525bd; border: 1px solid #ffffff35; cursor: pointer;
   -webkit-tap-highlight-color: transparent; touch-action: manipulation;
 }
-.atc-app-actions [hidden], .atc-set-head .atc-fullscreen[hidden], #hud > .atc-fullscreen[hidden] { display: none; }
+.atc-app-actions [hidden] { display: none; }
 .atc-install svg, .atc-fullscreen svg { width: 18px; height: 18px; color: #ffd098; }
 .atc-fullscreen[aria-pressed="true"] svg { color: #83eed9; }
 .atc-app-actions button:hover, .atc-set-head .atc-fullscreen:hover { background: #27314c; }
@@ -45,8 +45,12 @@ html.mobile body:has(#atc-menu:not(.atc-menu-out)) #atc-gear {
 }
 :is(.atc-app-actions, #hud) > .atc-fullscreen:not([aria-pressed="true"]):hover { background: #ffb078; }
 :is(.atc-app-actions, #hud) > .atc-fullscreen:focus-visible { outline: 3px solid white; outline-offset: 3px; }
-:is(.atc-app-actions, #hud) > .atc-fullscreen[aria-pressed="true"] { padding: 0; }
-:is(.atc-app-actions, #hud) > .atc-fullscreen[aria-pressed="true"] span { display: none; }
+:is(.atc-app-actions, #hud) > .atc-fullscreen[aria-pressed="true"] {
+  white-space: nowrap; background: #101525eb; border-color: #83eed980;
+}
+#hud:has(#wanted:not(.hidden)) > .atc-fullscreen {
+  top: calc(116px + env(safe-area-inset-top));
+}
 @media (max-width: 800px), (max-height: 540px) {
   :is(.atc-app-actions, #hud) > .atc-fullscreen:not([aria-pressed="true"]) {
     min-height: 38px; gap: 6px; padding: 0 10px; font-size: 13px;
@@ -57,14 +61,17 @@ html.mobile body:has(#atc-menu:not(.atc-menu-out)) #atc-gear {
 }
 @media (max-width: 430px) {
   #atc-menu .atc-app-actions { gap: 4px; }
-  #atc-menu .atc-app-actions > .atc-fullscreen:not([aria-pressed="true"]) {
+  #atc-menu .atc-app-actions > .atc-fullscreen {
     font-size: 12px; padding: 0 7px;
   }
-}
-@media (max-width: 430px) {
   .atc-set-head .atc-fullscreen span { display: none; }
   .atc-set-head .atc-fullscreen { padding: 0; }
+  #atc-menu .atc-app-actions:has(.atc-install:not([hidden])) button.atc-premium-entry {
+    font-size: 0; gap: 0; padding: 0;
+  }
 }
 @media (max-width: 380px) {
+  #atc-menu.pardubice .atc-app-actions { gap: 2px; }
+  #atc-menu .atc-app-actions button.atc-premium-entry { font-size: 0; gap: 0; padding: 0; }
   .mobile #atc-menu .atc-menu-chip { display: none; }
 }
