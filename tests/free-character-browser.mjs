@@ -178,8 +178,13 @@ try {
       await savedProfile('Moje postava','31 min',5432);
       await shot('saved-profile');
       await click('Nová postava');
-      assert.equal(await page.locator('.fp-field').count(),6);
+      assert.equal(await button('Hotové postavy').getAttribute('aria-pressed'),'true');
+      await page.waitForFunction(()=>document.querySelector('.fp-stage canvas').dataset.body?.startsWith('hg_'));
+      await active('.fp-stage canvas');
+      await shot('new-human');
       await click('Použít vzhled z účtu');
+      assert.equal(await button('Původní modely').getAttribute('aria-pressed'),'true');
+      assert.equal(await page.locator('.fp-field').count(),6);
       await click('Žena');
       await click('Účes dál');
       await page.waitForTimeout(500);

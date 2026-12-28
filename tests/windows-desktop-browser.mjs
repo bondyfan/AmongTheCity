@@ -1,20 +1,34 @@
 // One game tab via atc-heavy. Simulate the OS and slow frame timestamps only.
-// The actual renderer, download and pointer events must work in the browser.
+// Check the browser download event without transferring the full 1.32 GB.
 import { createServer } from 'vite';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { readFileSync } from 'node:fs';
+import { nativeURL } from '../js/windows-desktop.js';
 if (!process.env.ATC_HEAVY_SLOT) throw Error('Run via atc-heavy');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
 let browser, page, server;
 const errors = [];
+const filename = 'AmongTheCity-Native.exe';
+const live = process.env.PUBLIC_CHECK === '1';
+async function checkDownload(link) {
+  assert.equal(await link.getAttribute('href'),nativeURL);
+  assert.equal(await link.getAttribute('download'),filename);
+  const source = await link.evaluate(a=>a.closest('.atc-win-low') ? 'low FPS' :
+    a.closest('#atc-set') ? 'settings' : a.classList.contains('atc-install') ? 'install' : 'menu');
+  const [file] = await Promise.all([page.waitForEvent('download'),link.click()]);
+  assert.equal(file.suggestedFilename(),filename);
+  await file.cancel();
+  console.log('Native download',source,filename);
+}
 const shot = async name => {
   if (process.env.CAPTURE_DIR) await page.screenshot({path:join(process.env.CAPTURE_DIR, name+'.jpg'), quality:90});
 };
 try {
-  server = await createServer({server:{host:'127.0.0.1',port:55329,watch:null,hmr:false},logLevel:'error'});
-  await server.listen();
-  const url = server.resolvedUrls.local[0];
+  if (!live) {
+    server = await createServer({server:{host:'127.0.0.1',port:55329,watch:null,hmr:false},logLevel:'error'});
+    await server.listen();
+  }
+  const url = live ? 'https://amongthecity.pages.dev/' : server.resolvedUrls.local[0];
   browser = await chromium.launch({channel:'chrome',headless:true,args:['--enable-gpu','--mute-audio']});
   page = await browser.newPage({serviceWorkers:'block',viewport:{width:1366,height:768}});
   page.setDefaultTimeout(45000);
@@ -22,12 +36,20 @@ try {
   await page.routeWebSocket('**/*', ws => ws.close());
   await page.route('**/*', r => {
     const u = r.request().url();
+    if (u===nativeURL) return live ? r.continue() : r.fulfill({
+      headers:{'Content-Disposition':'attachment; filename='+filename},contentType:'application/octet-stream',body:'test',
+    });
     if (u.startsWith(url+'account/')) return r.fulfill({json:{}});
     if (u.includes('/dubina-v1/')) return r.fulfill({json:{top:[],best:null}});
     if (!u.startsWith(url) || u.startsWith(url+'local-assets/') || r.request().method() !== 'GET') return r.abort();
     return r.continue();
   });
   await page.addInitScript(() => {
+    if (location.search.includes('other-platform')) {
+      Object.defineProperty(navigator,'platform',{value:'MacIntel'});
+      Object.defineProperty(navigator,'userAgentData',{value:{platform:'macOS',mobile:false}});
+      return;
+    }
     Object.defineProperty(navigator,'hardwareConcurrency',{value:2});
     Object.defineProperty(navigator,'platform',{value:'Win32'});
     Object.defineProperty(navigator,'userAgentData',{value:{platform:'Windows',mobile:false}});
@@ -39,6 +61,10 @@ try {
     localStorage.setItem('atc-settings',JSON.stringify({preset:'low',resScale:.75,graphicsApi:'webgpu',
       mouseLook:false,volume:0,showFps:false,season:'summer',weather:'clear',v:2}));
     if (location.search.includes('devmode')) {
+      sessionStorage.removeItem('atc-win-native-offer');
+      sessionStorage.setItem('atc-win-offer','1');
+      const raf = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = cb => window.slowTest ? setTimeout(()=>raf(cb),95) : raf(cb);
       localStorage.setItem('atc-look-free','1-m06-m06');
       sessionStorage.setItem('atc-region-arrival',JSON.stringify({v:1,t:Date.now(),to:'cz',from:'cz',
         pose:{x:-6645.57,z:-7275.70,heading:0},
@@ -49,22 +75,36 @@ try {
   const menu = page.locator('#atc-menu .atc-win-download');
   await menu.waitFor();
   assert.equal(await page.locator('#atc-menu .atc-menu-card > button').count(),2);
+  const install = page.locator('#atc-menu .atc-install');
+  await page.evaluate(()=>{
+    const prompt = new Event('beforeinstallprompt',{cancelable:true});
+    prompt.prompt = () => { throw Error('Windows must not install a PWA'); };
+    window.dispatchEvent(prompt);
+    window.dispatchEvent(new Event('appinstalled'));
+  });
+  assert.equal(await install.innerText(),'Nainstalovat');
   await shot('windows-menu');
+  await checkDownload(install);
+  await checkDownload(menu);
   await page.locator('#atc-gear').click();
-  await page.locator('#atc-set .atc-win-download').waitFor();
-  const native = page.locator('#atc-set .atc-win-native');
-  assert.match(await native.getAttribute('href'), /\/AmongTheCity-Native\.exe$/);
-  assert.ok(await native.isVisible());
+  const native = page.locator('#atc-set .atc-win-download');
+  await native.waitFor();
+  assert.equal(await native.count(),1);
   await shot('windows-graphics');
+  await checkDownload(native);
   await page.keyboard.press('Escape');
   await page.setViewportSize({width:1024,height:576});
   await shot('windows-compact');
   await page.setViewportSize({width:1366,height:768});
   await page.goto(url+'?devmode&loanCar=off',{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.__atc?.game.mode==='play' && !document.getElementById('enter-overlay'),null,{timeout:180000});
-  const device = await page.evaluate(async () => {
+  const device = await page.evaluate(async live => {
     if (__atc.graphicsApi!=='webgpu' || !(window.activeDevice instanceof GPUDevice) ||
        !document.querySelector('#atc-webgpu')?.isConnected) throw Error('Active WebGPU required');
+    if (live) {
+      window.slowTest = true;
+      return [__atc.graphicsApi,activeDevice.adapterInfo.vendor,activeDevice.adapterInfo.architecture];
+    }
     const {GameDisplay} = await import('/js/gamedisplay.js');
     const frame = GameDisplay.prototype.frame;
     GameDisplay.prototype.frame = function(stamp, show, sampling) {
@@ -76,38 +116,50 @@ try {
       return frame.call(this,stamp,show,sampling);
     };
     return [__atc.graphicsApi,activeDevice.adapterInfo.vendor,activeDevice.adapterInfo.architecture];
-  });
+  },live);
   console.log('active',device);
   const offer = page.locator('.atc-win-low');
   await offer.waitFor();
-  assert.equal(await offer.locator('b').textContent(),'10 FPS');
+  const fps = parseInt(await offer.locator('b').textContent());
+  assert.ok(live ? fps>0 && fps<25 : fps===10);
   assert.equal(await page.locator('#fps-meter').isVisible(),false);
   await page.mouse.move(15,420);
   await shot('windows-10fps');
-  await page.evaluate(async () => {
+  if (!live) await page.evaluate(async () => {
     const {toast} = await import('/js/toasts.js');
     toast('Objeveno', {sub:'Nové místo', urgent:true});
   });
   const box = await offer.boundingBox();
-  const event = await page.locator('#toasts .atc-toast').first().boundingBox();
-  assert.ok(event.y >= box.y + box.height, 'event must not cover the download');
+  if (!live) {
+    const event = await page.locator('#toasts .atc-toast').first().boundingBox();
+    assert.ok(event.y >= box.y + box.height, 'event must not cover the download');
+  }
   await shot('windows-notifications');
   await page.mouse.move(box.x+22,box.y+55);
   await page.mouse.down();
   await page.mouse.move(box.x-50,box.y+55);
   await page.mouse.up();
   assert.ok(await offer.isVisible(),'dragging out must keep the offer open');
-  const [download] = await Promise.all([page.waitForEvent('download'), offer.locator('a').click()]);
-  assert.equal(download.suggestedFilename(),'AmongTheCity.exe');
-  assert.deepEqual(readFileSync(await download.path()),readFileSync('public/downloads/AmongTheCity.exe'));
+  await checkDownload(offer.locator('a'));
   await offer.waitFor({state:'detached'});
-  assert.equal(await page.evaluate(()=>sessionStorage.getItem('atc-win-offer')),'1');
+  assert.equal(await page.evaluate(()=>sessionStorage.getItem('atc-win-native-offer')),'1');
   console.log('offer, drag and download verified');
   await page.goto(url+'?desktop=windows',{waitUntil:'domcontentloaded'});
   await page.locator('#atc-menu .atc-win-adapter').waitFor();
-  assert.equal(await page.locator('.atc-win-download').count(),0);
-  assert.equal(await page.locator('.atc-install').isVisible(),false);
+  assert.equal(await menu.getAttribute('href'),nativeURL);
+  assert.equal(await install.getAttribute('href'),nativeURL);
   await shot('windows-desktop');
+  await page.goto(url+'?other-platform',{waitUntil:'domcontentloaded'});
+  await page.locator('#atc-menu .atc-welcome').waitFor();
+  await page.evaluate(()=>{
+    const prompt = new Event('beforeinstallprompt',{cancelable:true});
+    prompt.prompt = () => { window.prompted = true; };
+    prompt.userChoice = Promise.resolve({outcome:'accepted'});
+    window.dispatchEvent(prompt);
+  });
+  assert.equal(await menu.count(),0);
+  await install.click();
+  assert.ok(await page.evaluate(()=>window.prompted));
   assert.deepEqual(errors,[]);
   console.log('desktop menu verified');
 } finally {

@@ -5,6 +5,8 @@ import { join, relative, sep } from 'node:path';
 // Do not ship it a second time alongside the country pack. Shared materials,
 // classified ground, islands and the small emergency fallback stay public.
 export function shipPublicFile(name) {
+  // The old URL redirects to the native release, including from open tabs.
+  if (name === 'downloads/AmongTheCity.exe') return false;
   return !/^data\/(?:tiles|routes|canopy|terrain|(?:manifest|overview|places)\.json)(?:\/|$)/.test(name);
 }
 

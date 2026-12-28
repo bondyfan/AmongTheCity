@@ -1,5 +1,4 @@
 import { MOBILE } from '../mobile.js';
-import { nativeDisplay } from '../render-host.js';
 import { isDevMode } from '../devaccess.js';
 // ---- peopleload.js: fetch the people bank ---------------------------------------
 //
@@ -26,6 +25,7 @@ export const PEOPLE_BASE = 'assets/people/';
 const PARALLEL = MOBILE ? 2 : 6;
 
 let _loading = null;
+let _retryHumans = null;
 let _stats = { state: 'idle', avatars: 0, total: 0, clips: 0, ms: 0, failed: [] };
 export const peopleStats = () => _stats;
 export const peopleMode = () => isDevMode() ? new URLSearchParams(globalThis.location?.search).get('people') : null;
@@ -124,6 +124,7 @@ async function run(base) {
   }
   const t0 = performance.now();
   _stats = { state: 'loading', avatars: 0, total: 0, clips: 0, ms: 0, failed: [] };
+  _retryHumans = null;
   const supplement = hgManifest(base);
   let m;
   try {
@@ -136,13 +137,11 @@ async function run(base) {
   }
   const loader = new GLTFLoader(), images = new THREE.TextureLoader();
   // glTF's texture coordinates count from the top, so nothing is flipped
-  const texture = (file, timeout = 0) => new Promise((res) => {
-    const timer = timeout && setTimeout(() => res(null), timeout);
+  const texture = file => new Promise((res) => {
     images.load(base + file, (t) => {
-      clearTimeout(timer);
       t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
       res(t);
-    }, undefined, () => { clearTimeout(timer); res(null); });
+    }, undefined, () => res(null));
   });
   // Keep the shared tile on screen while the browser decodes the close
   // portrait. A loaded HTML image may still decode during the first draw.
@@ -163,12 +162,15 @@ async function run(base) {
     }
     return texture(file);
   });
-  const [farTex, hg] = await Promise.all([m.far?.file ? texture(m.far.file) : null, supplement]);
-  const entries = [...(m.avatars ?? []), ...(hg?.avatars ?? [])];
-  _stats.total = entries.length;
-  // A local file resolves or fails through the host's image loader. A slow
-  // shader setup cannot be allowed to discard every character on the atlas.
-  const hgTiles = hg && texture(hg.far.file, nativeDisplay ? 0 : 15000);
+  // Resolve both shared images before queueing dozens of higher-priority
+  // mesh requests. A pending image is still usable even on a slow connection.
+  async function humans(request) {
+    const bank = await request;
+    if (!bank?.avatars.length) return null;
+    const tiles = await texture(bank.far.file) ?? await texture(bank.far.file);
+    return tiles && { bank, tiles };
+  }
+  const [farTex, hg] = await Promise.all([m.far?.file ? texture(m.far.file) : null, humans(supplement)]);
   const jobs = [];
   for (const a of m.anims ?? []) {
     jobs.push(async () => {
@@ -197,26 +199,38 @@ async function run(base) {
     });
   }
   const got = new Set();
-  for (const e of entries) {
-    jobs.push(async () => {
-      try {
-        if (e.hg) await loadHG(base, e, sharedTile(await hgTiles, hg, e), MOBILE);
-        else await loadAvatar(loader, base, m, e, farTex);
-        got.add(e);
-        _stats.avatars++;
-      } catch (err) {
-        _stats.failed.push(e.id);
-        console.warn('[people] ' + e.id + ' skipped:', err?.message ?? err);
-      }
-    });
+  async function populate(hg, queue) {
+    const entries = [...(m.avatars ?? []), ...(hg?.bank.avatars ?? [])];
+    _stats.total = entries.length;
+    for (const e of entries) {
+      if (got.has(e)) continue;
+      queue.push(async () => {
+        try {
+          if (e.hg) await loadHG(base, e, sharedTile(hg.tiles, hg.bank, e), MOBILE);
+          else await loadAvatar(loader, base, m, e, farTex);
+          got.add(e);
+        } catch (err) {
+          console.warn('[people] ' + e.id + ' skipped:', err?.message ?? err);
+        }
+        _stats.avatars = got.size;
+      });
+    }
+    let next = 0;
+    const worker = async () => { while (next < queue.length) await queue[next++](); };
+    await Promise.all(Array.from({ length: Math.min(PARALLEL, queue.length) }, worker));
+    _stats.failed = entries.filter(e => !got.has(e)).map(e => e.id);
+    _stats.humansMissing = !hg || !hg.bank.avatars.some(e => got.has(e));
+    if (got.size) setCatalog(entries.filter(e => got.has(e)), m.named ?? {});
   }
-  // a few at a time: forty parallel decodes stall the menu's own animation
-  let next = 0;
-  const worker = async () => { while (next < jobs.length) await jobs[next++](); };
-  await Promise.all(Array.from({ length: Math.min(PARALLEL, jobs.length) }, worker));
+  await populate(hg, jobs);
   if (!got.size) { _stats.state = 'none'; return false; }
-  // the catalogue keeps the manifest's order, whatever order the files arrived in
-  setCatalog(entries.filter(e => got.has(e)), m.named ?? {});
+  // Retry just the missing collection without replacing existing rigs or clips.
+  if (_stats.humansMissing) _retryHumans = async () => {
+    const next = hg ?? await humans(hgManifest(base));
+    if (next) await populate(next, []);
+    if (!_stats.humansMissing) _retryHumans = null;
+    return true;
+  };
   setRoles(m.roles ?? {}, m.clips ?? {});
   setPeopleReady(true);
   _stats.state = 'ready'; _stats.ms = Math.round(performance.now() - t0);
@@ -225,7 +239,14 @@ async function run(base) {
 
 /** Start loading (once). Resolves true when there are people to draw. */
 export function loadPeople(base = PEOPLE_BASE, retry = false) {
-  if (peopleReady()) return Promise.resolve(true);
+  if (peopleReady()) {
+    if (!retry || !_retryHumans) return Promise.resolve(true);
+    if (_stats.state !== 'loading') {
+      _stats.state = 'loading';
+      _loading = _retryHumans().finally(() => { _stats.state = 'ready'; });
+    }
+    return _loading;
+  }
   if (retry && (_stats.state === 'none' || _stats.state === 'failed')) _loading = null;
   return _loading ?? (_loading = run(base).catch((err) => {
     console.warn('[people] the bank did not load, keeping the plain figures:', err);

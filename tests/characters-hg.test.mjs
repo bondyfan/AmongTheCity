@@ -191,3 +191,46 @@ test('loadPeople publishes only decoded models, preserving old saves, uniforms a
   assert.ok(a.tile.sharedAtlas && a.tile.sharedAtlas === b.tile.sharedAtlas);
   assert.notDeepEqual(a.tile.offset, b.tile.offset);
 });
+
+test('a late or failed shared atlas can recover without replacing saved bodies or loading clips twice', async t => {
+  const { GLTFLoader } = await import('../libs/GLTFLoader.js');
+  const { loadPeople, peopleStats } = await import('../js/characters/peopleload.js?atlas-retry');
+  const legacy = JSON.parse(await read('manifest.json'));
+  const bank = JSON.parse(await read('hg/manifest.json'));
+  legacy.avatars = legacy.avatars.filter(e => e.id === 'm06');
+  bank.avatars = bank.avatars.slice(0,2);
+  t.after(() => { clearPeople(); setCatalog([]); });
+  let outage = true, attempts = 0, release;
+  const waiting = new Promise(resolve => { release = resolve; });
+  t.mock.method(THREE.TextureLoader.prototype, 'load', (file, ok, progress, fail) => {
+    if (file !== bank.far.file) return ok(new THREE.Texture());
+    attempts++;
+    if (outage) return fail();
+    waiting.then(() => ok(new THREE.Texture()));
+  });
+  const models = t.mock.method(GLTFLoader.prototype, 'load', function (file, ok, progress, fail) {
+    read(file).then(data => this.parse(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
+      '',ok,fail)).catch(fail);
+  });
+  t.mock.method(globalThis, 'fetch', async file => {
+    if (file === 'manifest.json') return Response.json(legacy);
+    if (file === 'hg/manifest.json') return Response.json(bank);
+    return new Response(await read(file));
+  });
+  assert.ok(await loadPeople(''));
+  assert.equal(peopleStats().humansMissing,true);
+  assert.equal(attempts,2);
+  const body = avatar('m06'), count = models.mock.callCount(), clips = peopleStats().clips;
+  assert.ok(body);
+  outage = false;
+  const retry = loadPeople('',true);
+  assert.equal(loadPeople('',true),retry);
+  release();
+  assert.ok(await retry);
+  assert.equal(attempts,3);
+  assert.equal(peopleStats().humansMissing,false);
+  assert.equal(avatar('m06'),body);
+  assert.equal(models.mock.callCount(),count);
+  assert.equal(peopleStats().clips,clips);
+  assert.deepEqual(catalog().map(a=>a.id),['m06',...bank.avatars.map(a=>a.id)]);
+});

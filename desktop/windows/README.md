@@ -1,6 +1,6 @@
-# Among The City pro Windows
+# Původní webový spouštěč pro Windows
 
-[Stáhnout AmongTheCity.exe](https://amongthecity.pages.dev/downloads/AmongTheCity.exe)
+Hra teď nabízí [nativní verzi pro Windows](../native/README.md). Stará veřejná adresa přesměruje na její EXE. Tento adresář popisuje původní spouštěč pro uživatele, kteří ho už mají.
 
 Spusť soubor na 64bitových Windows 10 nebo 11. Hra potřebuje internet a aktuální Google Chrome nebo Microsoft Edge. Spouštěč otevírá veřejnou verzi hry v samostatném okně a načítá i její aktualizace. Nevyžaduje instalaci ani práva správce.
 

@@ -1,9 +1,9 @@
 import { MOBILE } from './mobile.js';
 import { el } from './panel.js';
 
-export const downloadURL = '/downloads/AmongTheCity.exe';
 export const nativeURL = 'https://github.com/bondyfan/AmongTheCity/releases/download/native-test-20261228-r2/AmongTheCity-Native.exe';
-const seenKey = 'atc-win-offer';
+const seenKey = 'atc-win-native-offer';
+const scope = 'Volná hra v Pardubicích bez ukládání a multiplayeru';
 const appKey = 'atc-win-app';
 
 export function windowsMode(host, mobile) {
@@ -27,11 +27,13 @@ function remember() {
   try { sessionStorage.setItem(seenKey, '1'); } catch { /* private browsing */ }
 }
 
-function download(label) {
-  const a = el('a', 'atc-win-download');
-  a.href = downloadURL;
-  a.download = 'AmongTheCity.exe';
-  a.title = 'Windows 10/11 (64 bitů) · Vyžaduje internet a Chrome nebo Edge. Pozice hosta se ukládají zvlášť.';
+export function nativeDownload(label, cls = 'atc-win-download') {
+  const a = el('a', cls);
+  a.href = nativeURL;
+  a.download = 'AmongTheCity-Native.exe';
+  a.rel = 'noreferrer';
+  a.setAttribute('aria-label', label);
+  a.title = 'Stáhnout testovací EXE pro Windows x64 bez prohlížeče · 1,32 GB · ' + scope;
   a.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>';
   a.append(el('span', '', label));
   a.addEventListener('click', remember);
@@ -41,21 +43,17 @@ function download(label) {
 export function desktopEntry({settings = false} = {}) {
   const row = el('div', 'atc-win-entry');
   if (windows === 'desktop') {
-    row.append(el('strong', '', 'Desktopová verze pro Windows'));
+    row.append(el('strong', '', 'Webová hra ve spouštěči pro Windows'));
     const gpu = el('small', '', 'Výkonnější grafika má přednost');
     gpu.className = 'atc-win-adapter';
     row.append(gpu);
-  } else {
-    row.append(download('Stáhnout pro Windows'), el('small', '', 'Spouštěč pro Chrome nebo Edge · EXE, 1,8 MB'));
   }
+  const link = nativeDownload('Stáhnout pro Windows · 1,32 GB');
+  if (settings) link.classList.add('atc-win-native');
+  row.append(link,
+    el('small', '', 'Test bez prohlížeče · ' + scope));
   if (settings) {
-    const native = el('a', 'atc-win-native', 'Stáhnout test RTX a FPS bez prohlížeče');
-    native.href = nativeURL;
-    native.rel = 'noreferrer';
-    native.addEventListener('click', remember);
-    row.append(native,
-      el('small', '', 'Windows x64 · Přes 1 GB · Pouze volná hra v Pardubicích bez ukládání'),
-      el('small', '', 'F8 změří výkon za 30 sekund. F9 zkopíruje výsledek.'));
+    row.append(el('small', '', 'Windows x64 · Hra upřednostní RTX. F8 změří FPS za 30 sekund, F9 zkopíruje výsledek.'));
   }
   return row;
 }
@@ -95,13 +93,13 @@ function showNotice(fps) {
   const close = el('button', '', '×');
   close.type = 'button';
   close.setAttribute('aria-label', 'Zavřít upozornění');
-  const link = download('Stáhnout pro Windows');
+  const link = nativeDownload('Stáhnout pro Windows · 1,32 GB');
   const hint = el('small');
-  card.append(head, close, el('p', '', 'Desktopová verze dá přednost výkonnější grafice. Můžeš tak získat výrazně víc FPS.'), link, hint);
+  card.append(head, close, el('p', '', 'Vyzkoušej hru bez prohlížeče. Sama dá přednost RTX.'), link, hint);
   const controller = new AbortController();
   const options = { capture:true, signal:controller.signal };
   function updateHint() {
-    hint.textContent = document.pointerLockElement ? 'Esc uvolní kurzor' : 'EXE · 1,8 MB · Pozice hosta se ukládají zvlášť';
+    hint.textContent = document.pointerLockElement ? 'Esc uvolní kurzor' : scope;
   }
   function dismiss() {
     controller.abort();
@@ -138,7 +136,7 @@ function showNotice(fps) {
 }
 
 export function desktopMonitor() {
-  if (windows !== 'browser' || offered) return;
+  if (!windows || offered) return;
   try { if (sessionStorage.getItem(seenKey)) return; } catch { /* private browsing */ }
   const meter = new SlowFrames();
   let notice, recovered = 0, shownAt;

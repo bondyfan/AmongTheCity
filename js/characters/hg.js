@@ -187,7 +187,7 @@ export async function loadHG(base, e, tile, mobile) {
 export async function hgManifest(base) {
   if (typeof DecompressionStream !== 'function') return null;
   try {
-    const response = await fetch(base + 'hg/manifest.json', { cache: 'no-cache', signal: AbortSignal.timeout?.(8000) });
+    const response = await fetch(base + 'hg/manifest.json', { cache: 'no-cache', signal: AbortSignal.timeout?.(30000) });
     if (!response.ok) return null;
     const m = await response.json();
     if (!Array.isArray(m?.avatars) || m.far?.file !== 'hg/tiles.webp' ||

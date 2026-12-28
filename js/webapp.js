@@ -1,5 +1,5 @@
 import { el, makePanel } from './panel.js';
-import { windows } from './windows-desktop.js';
+import { windows, nativeDownload } from './windows-desktop.js';
 import { MOBILE } from './mobile.js';
 
 let installPrompt, installed = false;
@@ -23,9 +23,9 @@ function refresh() {
     button.querySelector('span').textContent = label;
     button.querySelector('path').setAttribute('d', full ? 'M4 9h5V4m6 0v5h5M9 20v-5H4m16 0h-5v5' : expand);
   }
-  for (const button of document.querySelectorAll('.atc-install')) {
-    button.hidden = windows === 'desktop' || onHomeScreen() || (!MOBILE && !installPrompt);
-    const label = installPrompt ? (windows ? 'Web na plochu' : 'Nainstalovat') : 'Přidat na plochu';
+  for (const button of document.querySelectorAll('button.atc-install')) {
+    button.hidden = onHomeScreen() || (!MOBILE && !installPrompt);
+    const label = installPrompt ? 'Nainstalovat' : 'Přidat na plochu';
     button.title = label;
     button.setAttribute('aria-label', label);
     button.querySelector('span').textContent = installPrompt ? label : 'Na plochu';
@@ -112,8 +112,8 @@ function instructions() {
   panel.open();
 }
 
-export function appMenuActions() {
-  const row = el('div', 'atc-app-actions');
+function installControl() {
+  if (windows) return nativeDownload('Nainstalovat', 'atc-install');
   const install = control('atc-install', 'M5 10H3v11h18V10h-2M12 15V3m-4 4 4-4 4 4', 'Přidat na plochu');
   install.hidden = true;
   install.onclick = async () => {
@@ -126,8 +126,12 @@ export function appMenuActions() {
     } catch { instructions(); }
     refresh();
   };
-  row.append(install);
-  row.append(fullscreenControl());
+  return install;
+}
+
+export function appMenuActions() {
+  const row = el('div', 'atc-app-actions');
+  row.append(installControl(), fullscreenControl());
   queueMicrotask(refresh);
   return row;
 }
@@ -136,6 +140,7 @@ export function initWebApp() {
   document.getElementById('hud')?.append(fullscreenControl());
   window.addEventListener('beforeinstallprompt', e => {
     e.preventDefault();
+    if (windows) return;
     installPrompt = e;
     refresh();
   });

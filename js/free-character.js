@@ -7,7 +7,7 @@ import { regionId } from './regions.js';
 import { freeChoice, freeProfiles } from './free-profiles.js';
 import { preparePardubice } from './free-preload.js';
 import { loading } from './loading/screen.js';
-import { creatorOptions, defaultLook, missingModel, newPlayerLook, validLook } from './characters/appearance.js';
+import { creatorOptions, defaultLook, describeLook, missingModel, newPlayerLook, validLook } from './characters/appearance.js';
 
 const button = (label, click, cls = '') => {
   const b = el('button', cls, label);
@@ -90,13 +90,13 @@ export function chooseFreeCharacter() {
         if (!panel.isOpen) return;
         loading.catalogueLoaded();
         finishLoading();
-        show(makeStage,creatorFields);
+        show(makeStage,creatorFields,() => loadPeople(PEOPLE_BASE,true));
       } catch (e) {
         if (panel.isOpen) error('Výběr postavy se nepodařilo otevřít. Vrať se do menu a zkus to znovu.');
       }
     }
 
-    function show(makeStage,creatorFields) {
+    function show(makeStage,creatorFields,retryPeople) {
       const stage = el('div','fp-stage'), canvas = el('canvas');
       const hint = el('small','','Tažením otočíš postavu');
       const view = button('Detail tváře',() => preview(code,!zoom),'fp-view');
@@ -151,7 +151,30 @@ export function chooseFreeCharacter() {
           if (fromAccount) details.append(button('Použít vzhled z účtu', () => change(fromAccount),'fp-link'));
           const legacy = validLook(relaxedSlot?.code);
           if (legacy) details.append(button('Použít původní vzhled', () => change(legacy),'fp-link'));
-          change(draft || initial);
+          // A saved look stays on its own slot. Start a fresh slot in the
+          // new collection even when the account still wears a legacy body.
+          const humans = creatorOptions().identities.length;
+          const fresh = humans && !describeLook(initial)?.body.hg ? newPlayerLook(baseId()) : initial;
+          change(draft || fresh);
+          if (!humans && typeof DecompressionStream === 'function') {
+            const note = el('p','','Nové postavy se nenačetly. Původní modely můžeš používat dál.');
+            const retry = button('Načíst nové postavy',async () => {
+              const before = code;
+              retry.disabled = true;
+              retry.textContent = 'Načítám postavy…';
+              try { await retryPeople(); } catch { /* Keep the editable draft. */ }
+              if (!retry.isConnected) return;
+              if (creatorOptions().identities.length) {
+                note.remove();
+                retry.remove();
+                change(code === before ? newPlayerLook(baseId()) : code);
+              } else {
+                retry.disabled = false;
+                retry.textContent = 'Zkusit znovu';
+              }
+            },'fp-link');
+            details.append(note,retry);
+          }
         }
         let realistic = true;
         if (!p.local || relaxedSlot) {
