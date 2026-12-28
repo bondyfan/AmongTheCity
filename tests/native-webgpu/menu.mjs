@@ -1,0 +1,68 @@
+import assert from 'node:assert/strict';
+import {setTimeout as wait} from 'node:timers/promises';
+import {join} from 'node:path';
+
+let step=0,last=0,body;
+const file=name=>join(process.env.ATC_OUTPUT,name+'.png');
+export async function menu({ui,display,selected,portrait}){
+  assert.equal(display.device,selected.device);
+  if(!last)last=performance.now();
+  if(performance.now()-last>120000)throw Error('Menu stalled at '+step+' '+document.querySelector('.fp-status')?.textContent);
+  const next=()=>{console.log('Native menu step',step++);last=performance.now();};
+  if(step===0){
+    if(!ui.images.size||performance.now()-last<350)return;
+    await display.save(file('Menu'));
+    assert(ui.click('#atc-gear'));next();
+  }else if(step===1){
+    assert(document.querySelector('#atc-set.atc-open'));
+    await display.save(file('Settings'));
+    ui.escape();next();
+  }else if(step===2){
+    assert(ui.click('.atc-welcome'));next();
+  }else if(step===3){
+    const c=document.querySelector('.fp-stage canvas');
+    if(!c||!portrait(c))return;
+    assert.equal(c.dataset.api,'webgpu');
+    assert.match(c.dataset.body,/^hg_/);
+    const {creatorOptions}=await import('../../js/characters/appearance.js');
+    assert.equal(creatorOptions().identities.length,120);
+    const first=document.querySelector('.atc-cr-faces button:not([aria-pressed=true])');
+    assert(first);
+    body=first.dataset.field.slice(4);
+    assert(ui.click('[data-field="'+first.dataset.field+'"]'));
+    next();
+  }else if(step===4){
+    const c=document.querySelector('.fp-stage canvas');
+    if(c.dataset.body!==body||!portrait(c)||!document.querySelector('.atc-cr-faces button[style*="data:image"]'))return;
+    assert.equal(c.dataset.api,'webgpu');
+    if(performance.now()-last<1300)return;
+    await display.save(file('Character'));
+    assert(ui.click('.fp-go'));
+    next();
+  }
+}
+export async function entered({game,display,hud,state,meter,selected}){
+  const {a,choice,graphics,ui}=game;
+  assert.equal(a.graphicsApi,'webgpu');
+  assert.equal(graphics.backend.device,selected.device);
+  assert.equal(step,5);
+  assert(choice.freeLook.includes(body));
+  console.log('Native API verified:',a.graphicsApi,graphics.backend.label,display.mode,'HG',body);
+  const skip=document.querySelector('.welcome-film button');
+  skip?.click();
+  for(let i=0;i<80;i++){a.stepGame(1/60,1/60);await wait(1);}
+  while(!game.frame())await wait(8);
+  hud.paint(a,state,meter);
+  ui.paint({menu:false,game:a});
+  display.updateHud(hud.g,true);
+  await display.present(true);
+  await display.save(file('Player'));
+  const {freeProfiles}=await import('../../js/free-profiles.js');
+  const profile=freeProfiles().profiles.find(p=>p.code===choice.freeLook);
+  assert(profile);
+  console.log('Native character selected',body,'resume',profile.resume);
+  assert(ui.click('#atc-gear'));
+  assert(document.querySelector('#atc-set.atc-open'));
+  ui.escape();
+  console.log('Native menu check passed');
+}

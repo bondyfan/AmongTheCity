@@ -56,6 +56,22 @@ test('verified profiles survive restart, tickets are single-use and rooms are is
   }
   await api('login', await jwt('alpha', { email_verified: false }), {}, 403);
   const login = async id => api('login', await jwt(id));
+  const desktopUser = await login('desktop');
+  const verifier = 'a'.repeat(64);
+  const challenge = (await import('node:crypto')).createHash('sha256').update(verifier).digest('hex');
+  const pair = () => api('desktop', desktopUser.session, { uid:desktopUser.uid, challenge });
+  await api('desktop',desktopUser.session,{uid:desktopUser.uid,challenge:'bad'},422);
+  const stale = await pair(), {code} = await pair();
+  await api('exchange',stale.code,{verifier},401);
+  await api('exchange',code,{verifier:'b'.repeat(64)},401);
+  const pc = await api('exchange',code,{verifier});
+  await api('exchange',code,{verifier},401);
+  await api('profile',desktopUser.session,{},401);
+  assert.equal((await api('profile',pc.session)).uid,desktopUser.uid);
+  await api('character',pc.session,{name:'Hrac',look:'1-hg_owen-hg_owen'});
+  const native = await join(pc.session,'relaxed');
+  assert.equal(native.hello.uid,desktopUser.uid);
+  native.c.ws.close();
   const A = await login('alpha'), B = await login('bravo'), C = await login('charlie');
   assert.ok(A.devModeMs > 0 && A.devModeMs <= 12 * 3600000);
   assert.ok((await api('profile', A.session)).devModeMs > 0);

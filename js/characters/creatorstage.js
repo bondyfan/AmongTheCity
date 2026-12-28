@@ -6,7 +6,8 @@ import { freePortrait } from './free-portrait.js';
 import { faceBank, matchesFace } from './face-geometry.js';
 
 export function makeStage(canvas) {
-  const controller = new AbortController();
+  const Controller = canvas.ownerDocument?.defaultView?.AbortController ?? AbortController;
+  const controller = new Controller();
   const { signal } = controller;
   const cache = new Map(), pending = new Map();
   let renderer, code, worn, face = false, drawing = false, frame;

@@ -1,7 +1,12 @@
 import {readFileSync} from 'node:fs';
-import {readFile} from 'node:fs/promises';
+
 import {createCanvas,ImageData,Path2D,loadImage} from '@napi-rs/canvas';
 import {JSDOM} from 'jsdom';
+
+import {portraitSurface} from './portraits.mjs';
+import {assetBytes} from './assets.mjs';
+import {nativeAccount} from './signin.mjs';
+import {SERVER_URL} from '../../server-config.js';
 
 const root=new URL('../../',import.meta.url);
 const origin='https://game.local/';
@@ -19,14 +24,23 @@ export function pixels(source,w,h){
   return g.getImageData(0,0,w,h).data;
 }
 
-async function assets(input){
+const surfaces=new WeakMap();
+export const portrait=canvas=>surfaces.get(canvas)?.image();
+
+async function assets(input,init){
   const url=new URL(input.url??input,origin);
+  const local=new URL('js/',root);
+  if(url.href.startsWith(local.href)&&/\.(?:mp3|wav|ogg|webp|jpg|bin|png|json|glb)$/.test(url.pathname)){
+    try{return new Response(await (await import('node:fs/promises')).readFile(url));}
+    catch{return new Response(null,{status:404});}
+  }
+  if(url.href===SERVER_URL+'/health')return network(url,{signal:init?.signal,redirect:'error'});
+  if(url.origin+'/'===origin && url.pathname.startsWith('/account/')) return nativeAccount(url.pathname,init);
   if(url.protocol==='blob:'||url.protocol==='data:')return network(url);
   if(url.origin+'/'!==origin || !/^\/(assets|data)\/[a-zA-Z0-9._/-]+$/.test(url.pathname))
     return new Response(null,{status:404});
-  const file=new URL('public'+url.pathname,root);
   try{
-    const bytes=await readFile(file);
+    const bytes=await assetBytes(url.pathname,init?.signal);
     return new Response(bytes,{headers:{'Content-Length':String(bytes.length)}});
   }catch(e){
     if(e.code!=='ENOENT')throw e;
@@ -92,7 +106,26 @@ function installCanvas(w,context){
     }});
   }
   proto.getContext=function(type){
-    if(type==='webgpu')return context;
+    if(type==='webgpu'){
+      if(surfaces.has(this))return surfaces.get(this);
+      let surface;
+      const bridge={
+        configure:config=>{
+          if(config.device===context.device){
+            context.mainCanvas=this;
+            surface=context;
+          }else surface=portraitSurface(this,device=>({source},dst,[w,h])=>{
+            device.queue.writeTexture(dst,pixels(source,w,h),{bytesPerRow:w*4},[w,h]);
+          });
+          surface.configure(config);
+        },
+        unconfigure:()=>surface?.unconfigure(),
+        getCurrentTexture:()=>surface.getCurrentTexture(),
+        snapshot:()=>surface.snapshot(),image:()=>surface?.image?.(),
+      };
+      surfaces.set(this,bridge);
+      return bridge;
+    }
     if(type!=='2d')throw Error('Unsupported canvas context '+type);
     if(!backing.has(this)){
       const canvas=createCanvas(this.width,this.height);
@@ -105,7 +138,9 @@ function installCanvas(w,context){
     }
     return backing.get(this).getContext('2d');
   };
-  proto.toDataURL=function(...args){return this.getContext('2d').canvas.toDataURL(...args);};
+  proto.toDataURL=function(...args){
+    if(surfaces.has(this))return surfaces.get(this).snapshot().then(img=>img?.toDataURL()??'');
+    return this.getContext('2d').canvas.toDataURL(...args);};
 }
 
 export function installHost(context,width,height){
@@ -130,6 +165,10 @@ export function installHost(context,width,height){
     const value=typeof w[key]==='function' && /^[a-z]/.test(key)?w[key].bind(w):w[key];
     Object.defineProperty(globalThis,key,{configurable:true,writable:true,value});
   }
+  globalThis.ResizeObserver=class {observe(){} unobserve(){} disconnect(){}};
+  w.HTMLElement.prototype.scrollIntoView??=()=>{};
+  w.HTMLElement.prototype.setPointerCapture??=()=>{};
+  w.HTMLElement.prototype.releasePointerCapture??=()=>{};
   const callbacks=new Map();
   let next=0;
   w.requestAnimationFrame=globalThis.requestAnimationFrame=fn=>{callbacks.set(++next,fn);return next;};

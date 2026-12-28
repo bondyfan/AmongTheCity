@@ -74,12 +74,25 @@ export class PlayerProfile extends DurableObject {
     await this.ctx.blockConcurrencyWhile(() =>
       this.env.SOCIAL.getByName('friends').register(p.uid, p.character?.name, verifiedEmail));
     p.social = true;
+    delete p.desktop;
     p.session = secretHash;
     p.autoDev = autoDev;
     p.until = Date.now() + sessionSeconds * 1000;
     delete p.ticket;
     this.save(p);
     return this.ownProfile(p);
+  }
+  // Only an authenticated user can mint this single-use handoff. Bind it
+  // to the initiating installation and rotate the session on redemption.
+  exchangeDesktop(code, challenge, next) {
+    const p = this.load(), d = p?.desktop;
+    if (!d || d.code !== code || d.challenge !== challenge || d.until <= Date.now() ||
+        !p.session || p.until <= Date.now()) return fail(401);
+    delete p.desktop;
+    delete p.ticket;
+    p.session = next;
+    this.save(p);
+    return ok({ uid:p.uid });
   }
   async account(session, action, data) {
     const p = this.load();
@@ -99,6 +112,13 @@ export class PlayerProfile extends DurableObject {
       return this.ownProfile(p);
     }
     if (data.uid !== undefined && data.uid !== p.uid) return fail(409);
+    if (action === 'desktop') {
+      if (data.uid !== p.uid || typeof data.challenge !== 'string' || !/^[a-f0-9]{64}$/.test(data.challenge))
+        return fail(422);
+      p.desktop = { code:data.secret, challenge:data.challenge, until:Date.now() + 60000 };
+      this.save(p);
+      return ok({});
+    }
     if (action === 'save') return this.saveGame(p, data);
     if (action === 'delete') {
       // Older game tabs only asked to delete a multiplayer character.
@@ -112,6 +132,7 @@ export class PlayerProfile extends DurableObject {
     if (action === 'logout') {
       if (p.social) await this.ctx.blockConcurrencyWhile(() => this.env.SOCIAL.getByName('friends').revoke(p.uid, false));
       delete p.session;
+      delete p.desktop;
       delete p.autoDev;
       delete p.ticket;
       this.save(p);
@@ -197,8 +218,15 @@ export async function account(req, env, action) {
   const data = await req.json().catch(() => null);
   if (!data || typeof data !== 'object') return fail(400);
   const secret = random();
+  if (action === 'exchange') {
+    if (typeof data.verifier !== 'string' || !/^[a-f0-9]{64}$/.test(data.verifier)) return fail(401);
+    const res = await profile(env, m[1]).exchangeDesktop(await hash(m[2]), await hash(data.verifier), await hash(secret));
+    if (res.status === 200) res.session = m[1] + '.' + secret;
+    return res;
+  }
   const res = await profile(env, m[1]).account(await hash(m[2]), action,
-    { ...data, secret: action === 'join' ? await hash(secret) : null });
+    { ...data, secret: action === 'join' || action === 'desktop' ? await hash(secret) : null });
+  if (res.status === 200 && action === 'desktop') res.code = m[1] + '.' + secret;
   if (res.status === 200 && action === 'join') res.ticket = m[1] + '.' + secret;
   return res;
 }

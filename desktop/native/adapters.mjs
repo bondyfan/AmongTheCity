@@ -2,7 +2,7 @@
 // on Windows is a driver version, so keep the selected DXGI name as well.
 export function listNames(message,backend){
   const names=[];
-  for(const [,api,name] of message.matchAll(/backend: '([^']+)', name: '(.+)'/g)){
+  for(const [,api,name] of message.matchAll(/backend: '([^']+)', name: '([^'\r\n]+)'/g)){
     if(api===backend && !names.includes(name))names.push(name);
   }
   return names;
@@ -48,6 +48,11 @@ export async function selectGPU(binding,warp=false){
       const api={
         getPreferredCanvasFormat:()=>gpu.getPreferredCanvasFormat(),
         requestAdapter:async opts=>{
+          if(!opts){
+            const portrait=await gpu.requestAdapter(options);
+            if(!portrait||portrait.info.vendor!==info.vendor)throw Error('Portrét vyžaduje stejnou grafiku');
+            return portrait;
+          }
           if(opts.powerPreference!=='high-performance')throw Error('GPU preference changed');
           return {info:{description:name},requestDevice:async()=>device};
         },

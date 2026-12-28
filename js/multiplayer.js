@@ -1,3 +1,4 @@
+import { nativeDisplay } from './render-host.js';
 import { SERVER_URL } from '../server-config.js';
 import { account, request, restoreAccount } from './account.js';
 import { guestCopies } from './account-saves.js';
@@ -12,6 +13,22 @@ import { placeOf } from './startplace.js';
 
 let gis;
 async function googleButton(box, clientId, callback, onClick) {
+  if (nativeDisplay?.signIn) {
+    const button = el('button','atc-menu-btn primary','Přihlásit přes Google');
+    box.append(button);
+    button.onclick = async () => {
+      button.disabled = true;
+      button.textContent = 'Čekám na potvrzení v prohlížeči…';
+      try {
+        await nativeDisplay.signIn(() => button.isConnected);
+        if (button.isConnected) await callback({ native:true });
+      } catch {
+        button.disabled = false;
+        button.textContent = 'Přihlášení se nezdařilo. Zkusit znovu';
+      }
+    };
+    return;
+  }
   if (!globalThis.google?.accounts?.id) {
     gis ??= new Promise((resolve, reject) => {
       const s = document.createElement('script');
@@ -122,7 +139,7 @@ function lobbyPage(accountOnly) {
         const google = el('div', 'mp-google');
         page.append(el('strong', '', accountOnly ? 'Pokračuj i na jiném zařízení' : 'Přihlas se ke své postavě'),
           el('p', '', accountOnly
-            ? 'Přes Gmail se ti kampaň a volná hra uloží na účet při každém automatickém uložení. Na tomhle zařízení zůstaneš přihlášený.'
+            ? (nativeDisplay ? 'Přihlášení platí do ukončení hry. Postavu a postup účtu načteš i na jiném zařízení.' : 'Přes Gmail se ti kampaň a volná hra uloží na účet při každém automatickém uložení. Na tomhle zařízení zůstaneš přihlášený.')
             : 'Pro oba servery stačí jeden účet Gmail. Ostatní uvidí jen tvou přezdívku a herní postavu.'), google);
         if (accountOnly) page.append(link('Hrát jako host', () => done(null)));
         googleButton(google, status.clientId, async response => {
@@ -130,7 +147,7 @@ function lobbyPage(accountOnly) {
           google.replaceChildren();
           note.textContent = 'Ověřuji účet…';
           try {
-            const data = await request('login', {}, response.credential);
+            const data = response.native && nativeDisplay ? await request('profile') : await request('login', {}, response.credential);
             if (!p.isOpen) return;
             if (accountOnly && !guestCopies().length) return done(true);
             character = data.character;

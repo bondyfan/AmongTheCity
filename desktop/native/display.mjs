@@ -62,6 +62,9 @@ export class Display{
     };
   }
   getCurrentTexture(){
+    const canvas=this.mainCanvas;
+    if(canvas?.width>0&&canvas.height>0&&(this.scene.width!==canvas.width||this.scene.height!==canvas.height))
+      this.allocate(canvas.width,canvas.height);
     this.serial++;
     return this.scene;
   }

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="cs">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'unsafe-inline' https://accounts.google.com; connect-src 'self' https://among-the-city-coop.digifycz.workers.dev https://accounts.google.com; frame-src https://accounts.google.com; img-src 'self' https://*.googleusercontent.com">
+<title>Among The City | Přihlášení do hry</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#fffbf5;background:linear-gradient(90deg,#0b0e18e6,#14101c66),url(/assets/loading/pardubice.webp) center/cover #151925;display:grid;min-height:100dvh;place-items:center;font:17px/1.5 system-ui}
+main{width:min(92vw,490px);background:#101820f5;border:1px solid #ffffff26;border-radius:20px;padding:36px}b{color:#ffa362;letter-spacing:3px;font-size:14px}h1{line-height:1.12}p{color:#c6d0dc}
+button{color:#180e0b;background:#ff9852;font:inherit;font-weight:bold;border:0;border-radius:10px;padding:14px 22px;cursor:pointer}button:disabled{opacity:.6}
+</style>
+<main><b>AMONG THE CITY</b><h1>Přihlášení do hry pro Windows</h1>
+<p>Pokračuj, jen pokud jsi na tomhle počítači právě zvolil přihlášení v nainstalované hře. Potvrzením přesuneš přihlášení z webu do hry. Na webu se pak budeš muset přihlásit znovu.</p>
+<p id="status" role="status">Ověřuji účet…</p><div id="google"></div><button hidden id="allow">Pokračovat ve hře</button></main>
+<script type="module" src="/windows-login.js"></script>
+</html>

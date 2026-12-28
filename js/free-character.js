@@ -1,3 +1,4 @@
+import { nativeDisplay } from './render-host.js';
 import { el, makePanel } from './panel.js';
 import { account, onAccountChange } from './account.js';
 import { baseId } from './identity.js';
@@ -125,7 +126,7 @@ export function chooseFreeCharacter() {
         selected = p;
         contents.replaceChildren(tabs,details);
         for (const [i,b] of tabs.querySelectorAll('button').entries()) b.setAttribute('aria-pressed',String(available[i] === p));
-        const source = p.local || !owner ? 'V tomto prohlížeči' : 'Na účtu';
+        const source = p.local || !owner ? (nativeDisplay ? 'Na tomto počítači' : 'V tomto prohlížeči') : 'Na účtu';
         details.replaceChildren(el('p','',p.saved ? source : source+' · Pardubice'));
         if (p.saved) {
           const stats = el('dl','fp-stats');

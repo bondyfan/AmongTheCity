@@ -37,14 +37,19 @@ export function backdrop(win,open,close){
   }};
 }
 
-export function controls(win,sdl,canvas,command,active,open){
+export function controls(win,sdl,canvas,command,active,open,ui){
   const codes=keyCodes(sdl.keyboard.SCANCODE);
   const mouse=window.MouseEvent;
   const overlay=backdrop(win,open,()=>command('Escape'));
   const options={bubbles:true,cancelable:true};
   function keyboard(type,e){
+    if(ui?.handled(e)&&type==='keydown')return;
     const code=codes.get(e.scancode);
     if(!code||e.alt||e.super||e.repeat)return;
+    if(code==='Escape'&&document.querySelector('.welcome-film button')){
+      if(type==='keydown')document.querySelector('.welcome-film button').click();
+      return;
+    }
     if(code==='Escape'||code==='Enter'||/^F\d+$/.test(code)){
       if(type==='keydown')command(code);
       return;
@@ -61,20 +66,20 @@ export function controls(win,sdl,canvas,command,active,open){
       clientY:(e.y-win.height/2)/scale+window.innerHeight/2};
   }
   function button(type,e){
-    if(overlay.mouse(type==='mousedown',e)||!active())return;
+    if(ui?.handled(e)||overlay.mouse(type==='mousedown',e)||!active())return;
     if(e.button===3)win.setRelativeMouseMode(type==='mousedown');
     canvas.dispatchEvent(new mouse(type,{...options,...point(e),button:e.button-1}));
   }
   win.on('mouseButtonDown',e=>button('mousedown',e));
   win.on('mouseButtonUp',e=>button('mouseup',e));
   win.on('mouseMove',e=>{
-    if(!active())return;
+    if(ui?.handled(e)||!active())return;
     const event=new mouse('mousemove',{...options,...point(e)});
     Object.assign(event,{movementX:e.dx,movementY:e.dy});
     canvas.dispatchEvent(event);
   });
   win.on('mouseWheel',e=>{
-    if(active())canvas.dispatchEvent(new window.WheelEvent('wheel',{...options,deltaY:e.dy*(e.flipped?100:-100)}));
+    if(!ui?.handled(e)&&active())canvas.dispatchEvent(new window.WheelEvent('wheel',{...options,deltaY:e.dy*(e.flipped?100:-100)}));
   });
   return ()=>{
     overlay.cancel();

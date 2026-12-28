@@ -38,7 +38,7 @@ export class Hud{
   }
   paint(a,state,meter){
     const {g,display,info}=this;
-    const full=state.paused||state.help;
+    const full=true;
     const all=full||this.full;
     this.full=full;
     if(all)g.clearRect(0,0,1280,720);
@@ -50,7 +50,7 @@ export class Hud{
     this.text('FPS',101,58,14,muted);
     this.box(143,31,1,36,'#405054',0);
     this.text(info.name,159,44,16,white,700,297);
-    this.text([info.backend.toUpperCase(),dimensions,'Vysoká'].join('   ·   '),159,65,13,muted);
+    this.text([info.backend.toUpperCase(),dimensions,a.settings.preset].join('   ·   '),159,65,13,muted);
     if(!info.software&&info.backend==='d3d12'&&!/RTX/i.test(info.name)){
       this.box(20,82,450,6,'#ff815e',3);
     }
@@ -72,7 +72,7 @@ export class Hud{
       this.text(document.getElementById('speed-num').textContent||'0',1087,674,40,white,800,90);
       this.text('km/h',1190,674,18,lime);
     }
-    if(full){
+    if(state.paused||state.help){
       if(state.paused)this.box(0,0,1280,720,'#070d1370',0);
       this.box(panel.x,panel.y,panel.w,panel.h,'#10171bf5',16);
       this.mark(43,147);

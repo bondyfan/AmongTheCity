@@ -10,7 +10,7 @@ permissions:
 jobs:
   game:
     runs-on: windows-2025
-    timeout-minutes: 48
+    timeout-minutes: 58
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -30,6 +30,9 @@ jobs:
             /css/
             /public/icons/city-512.png
             /public/assets/creator/
+            /public/assets/loading/
+            /public/assets/menu/
+            /public/assets/last-train/
             /public/assets/people/
             /public/assets/stores/
             /public/assets/miru/
@@ -42,12 +45,30 @@ jobs:
             /public/data/ground/
             /public/data/regions/cz/
       - run: npm ci --prefix desktop/native --ignore-scripts --no-audit --no-fund
-      - name: Package native tester
+      - name: Package Windows installer
         run: python desktop/native/package.py AmongTheCity-Native.exe
-      - name: Play from packaged EXE on D3D12 WARP
+      - name: Install as current user and open the menu
         run: |
-          $base = Join-Path $env:LOCALAPPDATA 'AmongTheCity\NativeTest'
-          $job = Start-Process .\AmongTheCity-Native.exe -ArgumentList '--check' -PassThru
+          $base = Join-Path $env:LOCALAPPDATA 'AmongTheCity\NativeTest\check'
+          $program = Join-Path $env:LOCALAPPDATA 'Programs\Among The City\AmongTheCity.exe'
+          $setup = Start-Process .\AmongTheCity-Native.exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=install.log' -PassThru -Wait
+          if ($setup.ExitCode -ne 0) { Get-Content install.log -Tail 35; throw 'Install failed' }
+          if (!(Test-Path $program)) { throw 'Installed executable missing' }
+          $job = Start-Process $program -ArgumentList '--check-menu' -PassThru
+          try {
+            if (!$job.WaitForExit(1000000)) { throw 'Menu timeout' }
+            if ($job.ExitCode -ne 0) { throw "Menu exited with $($job.ExitCode)" }
+            Copy-Item "$base\Menu.png", "$base\Settings.png", "$base\Character.png", "$base\Player.png" .
+            if (!(Test-Path "$base\profile.json")) { throw 'Missing profile' }
+          } finally {
+            if (Test-Path "$base\start.log") { Get-Content "$base\start.log" }
+            if (!$job.HasExited) { $job.Kill($true) }
+          }
+      - name: Drive from installed EXE on D3D12 WARP
+        run: |
+          $base = Join-Path $env:LOCALAPPDATA 'AmongTheCity\NativeTest\check'
+          $program = Join-Path $env:LOCALAPPDATA 'Programs\Among The City\AmongTheCity.exe'
+          $job = Start-Process $program -ArgumentList '--check' -PassThru
           try {
             if (!$job.WaitForExit(2400000)) { throw 'Timed out' }
             if ($job.ExitCode -ne 0) { throw "Game exited with $($job.ExitCode)" }
@@ -63,6 +84,12 @@ jobs:
           name: AmongTheCity-Native-x64
           path: |
             AmongTheCity-Native.exe
+            City.zip
+            windows-release.json
+            Menu.png
+            Settings.png
+            Character.png
+            Player.png
             Pardubice.png
             Ride.png
           compression-level: 0
@@ -85,8 +112,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha256sum AmongTheCity-Native.exe > SHA256.txt
+          sha256sum AmongTheCity-Native.exe City.zip > SHA256.txt
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --draft --prerelease --latest=false --title "Among The City | Windows x64 | Test RTX a FPS" \
             --notes "Testovací verze pro Windows bez prohlížeče. Volná hra v Pardubicích, F8 změří FPS, F9 zkopíruje výsledek." \
-            AmongTheCity-Native.exe SHA256.txt
+            AmongTheCity-Native.exe City.zip windows-release.json SHA256.txt

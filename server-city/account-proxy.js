@@ -13,7 +13,7 @@ const reply = (data, status, value) => {
 export async function accountProxy(request, action, server, worker) {
   if (request.method !== 'POST' || request.headers.get('Origin') !== new URL(request.url).origin ||
       request.headers.get('Content-Type') !== 'application/json') return reply({}, 403);
-  if (!/^(login|profile|save|character|join|logout|delete)$/.test(action)) return reply({}, 404);
+  if (!/^(login|profile|save|character|join|logout|delete|desktop)$/.test(action)) return reply({}, 404);
   const old = request.headers.get('Cookie')?.split(/;\s*/).find(s => s.startsWith(cookie+'='))?.slice(cookie.length+1);
   const supplied = request.headers.get('Authorization')?.match(/^Bearer (.+)$/)?.[1];
   // Migrate an existing tab once. Never let a tab replace a different cookie.
