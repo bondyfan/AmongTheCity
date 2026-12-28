@@ -11,12 +11,26 @@ register(new URL('../three-alias.mjs',import.meta.url));
 Object.assign(globalThis,globals);
 const backend=process.platform==='win32'?'d3d12':'metal';
 const warp=process.argv.includes('--warp');
-const dawn=create(['backend='+backend]);
-const adapter=await dawn.requestAdapter({powerPreference:'high-performance',forceFallbackAdapter:warp});
+// The D3D12 backend enumerates WARP alongside physical adapters. Requesting
+// forceFallbackAdapter would skip D3D12 enumeration entirely.
+const flags=['backend='+backend,'print-run-info=1'];
+const preferred=process.platform==='win32' && !warp;
+let dawn=create(preferred?[...flags,'adapter=RTX']:flags);
+const selection={powerPreference:'high-performance'};
+let adapter;
+try {
+  adapter=await dawn.requestAdapter(selection);
+} catch(error) {
+  if(!preferred || !String(error).includes('Available adapters:')) throw error;
+  dawn=create(flags);
+  adapter=await dawn.requestAdapter(selection);
+}
 assert(adapter,'No native WebGPU adapter on '+backend);
 const {vendor,architecture,device,description,isFallbackAdapter}=adapter.info;
 console.log({backend,description,vendor,device,architecture,isFallbackAdapter});
-assert(!isFallbackAdapter||warp);
+const software=isFallbackAdapter || /basic render|warp|swiftshader/i.test(device+' '+description);
+assert(warp || !software,'Software adapter outside CI');
+if(warp)assert(software || vendor==='microsoft','Expected WARP');
 Object.defineProperty(navigator,'gpu',{configurable:true,value:{
   requestAdapter:async opts=>{assert.equal(opts.powerPreference,'high-performance');return adapter;},
   getPreferredCanvasFormat:()=>dawn.getPreferredCanvasFormat(),
@@ -112,6 +126,7 @@ try {
   assert(sample.size>500,'Output is missing scene detail');
   assert(gpu.draws.opaque.length>30 && gpu.draws.casters.length>5,'Missing world or shadow pass');
   assert.equal(errors.length,0);
+  assert(uploads>0,'Missing canvas texture uploads');
   const out=createCanvas(width,height);
   out.getContext('2d').putImageData(new ImageData(pixels,width,height),0,0);
   writeFileSync(process.argv[2],out.toBuffer('image/png'));
