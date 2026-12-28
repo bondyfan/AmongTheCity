@@ -38,17 +38,20 @@ export async function play(test){
     function pause(value){
       if(value===state.paused)return;
       state.paused=value;
+      state.help=false;
       release();
       if(meter.left)notice('Měření přerušeno. Spusť ho znovu pomocí F8.');
       meter.reset();
       audio.setVolume(value||state.muted?0:.45);
       nextHud=0;
     }
-    const active=()=>ready&&!state.paused;
+    const active=()=>ready&&!state.paused&&!state.help;
     const release=controls(win,sdl,canvas,code=>{
       if(!ready)return;
-      if(code==='Escape'||code==='Enter'&&state.paused)pause(!state.paused);
-      if(code==='F1')state.help=!state.help;
+      if((code==='F1'&&!state.paused)||(code==='Escape'&&state.help)){
+        release();
+        state.help=!state.help;
+      }else if(code==='Escape'||code==='Enter'&&state.paused)pause(!state.paused);
       if(code==='F11')win.setFullscreen(!win.fullscreen);
       if(code==='F10'){
         if(!context)return notice('Zvukové zařízení není dostupné');
@@ -73,7 +76,7 @@ export async function play(test){
         meter.reset();
       }
       nextHud=0;
-    },active);
+    },active,()=>state.paused||state.help);
     win.on('blur',()=>{if(!test&&ready)pause(true);});
     if(test){
       await test.run({win,sdl,game,display,hud,state,meter,selected,activate:()=>{ready=true;}});

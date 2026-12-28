@@ -6,8 +6,9 @@ Herní kód se spouští přímo přes `startGame` z `js/main.js`. Na obou
 platformách staví stejný svět, obsluhuje pohyb i vozidla a používá
 `js/webgpu/renderer.js`. Desktop připojuje SDL3, WebGPU Dawn, události
 klávesnice a myši, zvuk, datové soubory a nativní HUD. jsdom poskytuje
-objekty z herního HTML. Textury kreslí Skia. Výsledek se předává z GPU
-přímo do okna. CPU čte snímky pouze při ukládání testovacích PNG.
+objekty z herního HTML. Textury kreslí Skia. WebGPU skládá svět a HUD do výsledné
+textury. Hra přenáší hotové snímky přes dva střídavé buffery do okna SDL.
+Měření počítá předané snímky a zahrnuje i čas potřebný k přenosu.
 
 Na Windows se z nabídky adaptérů D3D12 vybírá celé jméno RTX a před
 spuštěním se kontroluje výrobce. Pokud nalezená RTX selže, test na to
@@ -41,8 +42,9 @@ postavy, počet bloků, obě vrstvy trávy v příkazech pro GPU, blízké strom
 atlas vzdálených korun, stíny, barevné úpravy a letecké podklady ČÚZK.
 Pak přes stejné obsluhy vstupů jako v běžícím okně zkouší pauzu, nástup
 do auta, zapalování, rozjezd a pohled z kabiny. Obrázky `Pardubice.png`
-a `Ride.png` čte přímo z výsledné textury okna. Simulované kroky
-nejsou měření FPS. Zvuk má během testu tichý výstup.
+a `Ride.png` čte z výsledné textury WebGPU. Po simulované jízdě
+proběhne ještě 30sekundové měření ve skutečné herní smyčce. Zvuk má během
+testu tichý výstup.
 
 Pro webovou referenci vlož `station` z `desktop/native/scene.mjs` před
 načtením stránky přes `page.addInitScript(station)`, použij nový profil,

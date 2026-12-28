@@ -2,7 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {listNames,candidates,identify,selectGPU} from '../desktop/native/adapters.mjs';
 import {Meter,summarize} from '../desktop/native/benchmark.mjs';
-import {keyCodes} from '../desktop/native/controls.mjs';
+import {EventEmitter} from 'node:events';
+import {keyCodes,backdrop} from '../desktop/native/controls.mjs';
 
 const names=['Intel(R) UHD Graphics','Microsoft Basic Render Driver','NVIDIA GeForce RTX 4060 Laptop GPU'];
 const message=['Available adapters:',...names.map(n=>" * backend: 'd3d12', name: '"+n+"'"),
@@ -61,4 +62,36 @@ test('FPS is a rate over presented frames including slow outliers',()=>{
 test('desktop controls use physical key positions and omit invisible web panels',()=>{
   const keys=keyCodes({W:26,E:8,F:9,F8:65,C:6,ESCAPE:41,M:16});
   assert.deepEqual([26,8,9,65,6,41,16].map(k=>keys.get(k)),['KeyW','KeyE','KeyF','F8','KeyC','Escape',undefined]);
+});
+
+test('a missing named RTX adapter never silently falls back to Intel',async()=>{
+  const flags=[];
+  const messageForOS=message.replaceAll('d3d12',process.platform==='win32'?'d3d12':'metal');
+  const binding={create(opts){
+    flags.push(...opts);
+    return {requestAdapter:async()=>{
+      if(opts.includes('adapter=__ATC_ENUMERATE__'))throw Error(messageForOS);
+      return null;
+    }};
+  }};
+  await assert.rejects(selectGPU(binding),/Ovladač nevrátil/);
+  assert(!flags.includes('adapter='+names[0]));
+});
+
+test('native HUD dismissal checks both ends, letterboxing and pointer cancellation',()=>{
+  const win=Object.assign(new EventEmitter(),{width:640,height:540});
+  let closed=0;
+  const overlay=backdrop(win,()=>true,()=>closed++);
+  const outside={button:1,x:400,y:220},inside={button:1,x:80,y:160};
+  overlay.mouse(true,inside);overlay.mouse(false,outside);
+  overlay.mouse(true,outside);overlay.mouse(false,inside);
+  overlay.mouse(true,outside);win.emit('blur');overlay.mouse(false,outside);
+  overlay.mouse(true,outside);overlay.mouse(false,{...outside,x:350});
+  const first={fingerId:1n,x:.7,y:.5};
+  win.emit('fingerDown',first);win.emit('fingerUp',{...first,fingerId:2n});
+  win.emit('fingerCancel',first);win.emit('fingerUp',first);
+  assert.equal(closed,0);
+  overlay.mouse(true,outside);overlay.mouse(false,outside);
+  win.emit('fingerDown',first);win.emit('fingerUp',first);
+  assert.equal(closed,2);
 });

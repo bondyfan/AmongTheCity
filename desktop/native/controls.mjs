@@ -9,9 +9,38 @@ export function keyCodes(scancodes){
   return new Map(Object.entries(names).map(([name,value])=>[scancodes[name],value]));
 }
 
-export function controls(win,sdl,canvas,command,active){
+export const panel={x:20,y:107,w:366,h:395};
+
+export function backdrop(win,open,close){
+  let press=null;
+  function cancel(){press=null;}
+  function pointer(down,id,x,y){
+    if(!open()){cancel();return false;}
+    const scale=Math.min(win.width/1280,win.height/720);
+    const px=(x-win.width/2)/scale+640,py=(y-win.height/2)/scale+360;
+    const outside=x>=0&&y>=0&&x<win.width&&y<win.height&&
+      (px<panel.x||px>=panel.x+panel.w||py<panel.y||py>=panel.y+panel.h);
+    if(down)press=outside?{id,x,y}:null;
+    else if(press?.id===id){
+      const click=outside&&Math.hypot(press.x-x,press.y-y)<7;
+      cancel();
+      if(click)close();
+    }
+    return true;
+  }
+  for(const name of ['blur','leave','resize','fingerCancel'])win.on(name,cancel);
+  for(const name of ['fingerDown','fingerUp'])win.on(name,e=>{
+    if(!e.mouse)pointer(name==='fingerDown',e.fingerId,e.x*win.width,e.y*win.height);
+  });
+  return {cancel,mouse(down,e){
+    return e.button===1&&!e.touch?pointer(down,e.pen?'pen':'mouse',e.x,e.y):open();
+  }};
+}
+
+export function controls(win,sdl,canvas,command,active,open){
   const codes=keyCodes(sdl.keyboard.SCANCODE);
   const mouse=window.MouseEvent;
+  const overlay=backdrop(win,open,()=>command('Escape'));
   const options={bubbles:true,cancelable:true};
   function keyboard(type,e){
     const code=codes.get(e.scancode);
@@ -27,10 +56,12 @@ export function controls(win,sdl,canvas,command,active){
   win.on('keyDown',e=>keyboard('keydown',e));
   win.on('keyUp',e=>keyboard('keyup',e));
   function point(e){
-    return {clientX:e.x*window.innerWidth/win.width,clientY:e.y*window.innerHeight/win.height};
+    const scale=Math.min(win.width/window.innerWidth,win.height/window.innerHeight);
+    return {clientX:(e.x-win.width/2)/scale+window.innerWidth/2,
+      clientY:(e.y-win.height/2)/scale+window.innerHeight/2};
   }
   function button(type,e){
-    if(!active())return;
+    if(overlay.mouse(type==='mousedown',e)||!active())return;
     if(e.button===3)win.setRelativeMouseMode(type==='mousedown');
     canvas.dispatchEvent(new mouse(type,{...options,...point(e),button:e.button-1}));
   }
@@ -46,6 +77,7 @@ export function controls(win,sdl,canvas,command,active){
     if(active())canvas.dispatchEvent(new window.WheelEvent('wheel',{...options,deltaY:e.dy*(e.flipped?100:-100)}));
   });
   return ()=>{
+    overlay.cancel();
     if(win.relativeMouseMode)win.setRelativeMouseMode(false);
     window.dispatchEvent(new window.Event('blur'));
   };

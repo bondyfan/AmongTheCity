@@ -38,11 +38,12 @@ místní cesty. Další spuštění nahradí předchozí log.
 | Esc | Pauza a pokračování |
 | Alt + F4 | Ukončení |
 
+Nápovědu i pauzu zavřeš přes Esc nebo kliknutím mimo panel.
 Pauza nebo ztráta zaměření okna přeruší měření. Na konci se uvádí počet
 snímků zobrazených za sekundu a přepočet 99. percentilu doby snímku na FPS
 (1% low). Do výsledku vstupují i pomalé snímky. Nezapočítává se načítací
-obrazovka ani opakované vykreslování pauzy. Při režimu FIFO může být výsledek
-omezen obnovovací frekvencí displeje.
+obrazovka ani opakované vykreslování pauzy. Naměřené FPS zahrnují také čas potřebný
+na přenos hotových snímků z grafické karty do okna hry.
 
 ## Rozsah testu
 

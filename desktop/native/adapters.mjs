@@ -29,13 +29,17 @@ export async function selectGPU(binding,warp=false){
   try{await probe.requestAdapter(options);}
   catch(error){names=listNames(error.message,backend);}
   console.log('Dawn adapters',backend,names);
-  const choices=candidates(names,warp);
+  const ordered=candidates(names,warp);
+  // A named request can resolve to null if a GPU disappears. Once an RTX
+  // has been reported, try only RTX devices so the test stays unambiguous.
+  const rtx=ordered.filter(n=>/\bRTX\b/i.test(n));
+  const choices=rtx.length?rtx:ordered;
   let reason;
   for(const name of choices){
     try{
       const gpu=binding.create(['backend='+backend,'adapter='+name,'verbose=1']);
       const adapter=await gpu.requestAdapter(options);
-      if(!adapter)continue;
+      if(!adapter)throw Error('Ovladač nevrátil vybraný adaptér');
       const info={backend,...identify(name,adapter.info,warp)};
       const device=await adapter.requestDevice();
       console.log('Selected',JSON.stringify(info));
@@ -52,7 +56,6 @@ export async function selectGPU(binding,warp=false){
     }catch(error){
       console.warn('Device unavailable',name,error.message);
       reason=error;
-      if(/RTX/i.test(name)&&!choices.some(n=>/RTX/i.test(n)&&choices.indexOf(n)>choices.indexOf(name)))break;
     }
   }
   throw Error('Nelze spustit '+backend+' na '+(choices.join(', ')||'hardwarové grafice')+'. Zkontroluj ovladače. '+(reason?.message??''));

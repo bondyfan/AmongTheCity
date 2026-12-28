@@ -1,3 +1,4 @@
+import {panel} from './controls.mjs';
 import {createCanvas} from '@napi-rs/canvas';
 
 const lime='#cff36b', white='#f9fbfd', muted='#bac5c9', ink='#10171bf0';
@@ -73,7 +74,7 @@ export class Hud{
     }
     if(full){
       if(state.paused)this.box(0,0,1280,720,'#070d1370',0);
-      this.box(20,107,366,395,'#10171bf5',16);
+      this.box(panel.x,panel.y,panel.w,panel.h,'#10171bf5',16);
       this.mark(43,147);
       this.text(state.paused?'Pauza':'Volná hra',41,192,28,white,800);
       const entries=[['W A S D','Pohyb a řízení'],['E   /   F','Nastoupit   /   motor'],['Pravá myš','Rozhlížení'],['C   /   kolečko','Pohled   /   zoom'],['F6   /   F11','Rozlišení   /   celá obrazovka'],
