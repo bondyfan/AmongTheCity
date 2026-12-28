@@ -60,6 +60,16 @@ test('all Windows links and old tabs receive the same native release, never the 
   assert.match(nativeURL, /^https:\/\/github\.com\/bondyfan\/AmongTheCity\/releases\/download\/[^/]+\/AmongTheCity-Native\.exe$/);
   assert.equal(shipPublicFile(legacy),false);
   assert.ok(shipPublicFile('_redirects'));
+  for (const resource of ['windows-release.json','windows-login.html','windows-login.js']) {
+    assert.ok(shipPublicFile(resource));
+  }
+  const receipt = JSON.parse(readFileSync(new URL('../public/windows-release.json',import.meta.url),'utf8'));
+  assert.match(receipt.tag,/^native-test-\d{8}-r\d+$/);
+  assert.ok(nativeURL.endsWith('/'+receipt.tag+'/AmongTheCity-Native.exe'));
+  assert.ok(Number.isSafeInteger(receipt.build) && receipt.build > 0);
+  assert.ok(receipt.bytes > 1024 && receipt.bytes < 64*1024*1024);
+  assert.ok(receipt.dataBytes > receipt.bytes);
+  for (const hash of [receipt.sha256,receipt.dataSha256]) assert.match(hash,/^[a-f0-9]{64}$/);
   const rules = readFileSync(new URL('../public/_redirects',import.meta.url),'utf8').trim().split(/\r?\n/);
   assert.ok(rules.includes('/'+legacy+' '+nativeURL+' 302'));
 });

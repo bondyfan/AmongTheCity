@@ -2,9 +2,9 @@ import { nativeDisplay } from './render-host.js';
 import { MOBILE } from './mobile.js';
 import { el } from './panel.js';
 
-export const nativeURL = 'https://github.com/bondyfan/AmongTheCity/releases/download/native-test-20261228-r2/AmongTheCity-Native.exe';
+export const nativeURL = 'https://github.com/bondyfan/AmongTheCity/releases/download/native-test-20261228-r4/AmongTheCity-Native.exe';
 const seenKey = 'atc-win-native-offer';
-const scope = 'Volná hra v Pardubicích bez ukládání a multiplayeru';
+const scope = 'Výběr postavy, ukládání a multiplayer';
 const appKey = 'atc-win-app';
 
 export function windowsMode(host, mobile) {
@@ -34,7 +34,7 @@ export function nativeDownload(label, cls = 'atc-win-download') {
   a.download = 'AmongTheCity-Native.exe';
   a.rel = 'noreferrer';
   a.setAttribute('aria-label', label);
-  a.title = 'Stáhnout testovací EXE pro Windows x64 bez prohlížeče · 1,32 GB · ' + scope;
+  a.title = 'Instalátor hry pro Windows x64 · ' + scope;
   a.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>';
   a.append(el('span', '', label));
   a.addEventListener('click', remember);
@@ -49,10 +49,10 @@ export function desktopEntry({settings = false} = {}) {
     gpu.className = 'atc-win-adapter';
     row.append(gpu);
   }
-  const link = nativeDownload('Stáhnout pro Windows · 1,32 GB');
+  const link = nativeDownload('Stáhnout pro Windows');
   if (settings) link.classList.add('atc-win-native');
   row.append(link,
-    el('small', '', 'Test bez prohlížeče · ' + scope));
+    el('small', '', 'Nativní hra · ' + scope));
   if (settings) {
     row.append(el('small', '', 'Windows x64 · Hra upřednostní RTX. F8 změří FPS za 30 sekund, F9 zkopíruje výsledek.'));
   }
@@ -94,9 +94,9 @@ function showNotice(fps) {
   const close = el('button', '', '×');
   close.type = 'button';
   close.setAttribute('aria-label', 'Zavřít upozornění');
-  const link = nativeDownload('Stáhnout pro Windows · 1,32 GB');
+  const link = nativeDownload('Stáhnout pro Windows');
   const hint = el('small');
-  card.append(head, close, el('p', '', 'Vyzkoušej hru bez prohlížeče. Sama dá přednost RTX.'), link, hint);
+  card.append(head, close, el('p', '', 'Nainstaluj si hru pro Windows. Pokud máš RTX, hra jí dá přednost.'), link, hint);
   const controller = new AbortController();
   const options = { capture:true, signal:controller.signal };
   function updateHint() {

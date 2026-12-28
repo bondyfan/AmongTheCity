@@ -1,5 +1,5 @@
 // One game tab via atc-heavy. Simulate the OS and slow frame timestamps only.
-// Check the browser download event without transferring the full 1.32 GB.
+// Confirm all entry points deliver the same installer.
 import { createServer } from 'vite';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
