@@ -54,7 +54,9 @@ for (const [preset, values] of Object.entries(PRESETS)) {
   values.treeDetailR = treeRange(values);
   values.streetDetailR = streetRange({ preset });
 }
-const RESOLUTIONS = [[AUTO_SCALE, 'Auto (75–100 %)'], [.75, '75 % (rychlé)'],
+const RESOLUTIONS = [[AUTO_SCALE, MOBILE ? 'Auto (50–100 %)' : 'Auto (75–100 %)'],
+  ...(MOBILE ? [[.5, '50 % (nejrychlejší)'], [.625, '62,5 %']] : []),
+  [.75, '75 % (rychlé)'],
   [1, '100 % (1×)'], [2, 'Nativní (až 2×)']];
 
 // Bumped when a default changes in a way a saved profile would otherwise hide.

@@ -1,8 +1,9 @@
+import { WORLD_SAMPLES } from './world-samples.js';
 import { screenReflection } from './screen-reflection.js';
 import { forestPost } from './forest-light.js';
 import { outdoorTone } from './outdoor-daylight.js';
 
-// Linear HDR colour and the MSAA depth of the world pass. Only the final
+// Linear HDR colour and the depth of the world pass. Only the final
 // fullscreen pass encodes sRGB. The half-resolution pass shares its taps
 // between ambient occlusion, bloom and the sunlight mask.
 export const postShader = /* wgsl */ `
@@ -26,7 +27,7 @@ struct Controls {
 @group(0) @binding(0) var<uniform> u:Controls;
 @group(0) @binding(1) var bilinear:sampler;
 @group(0) @binding(2) var scene:texture_2d<f32>;
-@group(0) @binding(3) var zmap:texture_depth_multisampled_2d;
+@group(0) @binding(3) var zmap:${WORLD_SAMPLES===1 ? 'texture_depth_2d' : 'texture_depth_multisampled_2d'};
 @group(0) @binding(4) var filtered:texture_2d<f32>;
 @group(0) @binding(5) var sunDepth:texture_depth_2d;
 @group(0) @binding(6) var canopyMap:texture_2d<f32>;

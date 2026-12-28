@@ -15,12 +15,12 @@ struct TreePixel {
   let color=shade(v,front);
   let item=items[v.index];
   let noise=treeNoise(v.clip.xy);
-  let taken=u32(4.*(-item.glow.w)+noise);
+  let taken=u32(f32(worldSamples)*(-item.glow.w)+noise);
   let low=(1u<<taken)-1u;
   var mask=low;
   if (item.surface.w!=12.) {
     // Apply atlas edge coverage only within the samples left by the model.
-    let available=4u-taken;
+    let available=worldSamples-taken;
     let covered=u32(f32(available)*saturate(color.a)+noise);
     mask=((1u<<covered)-1u)<<taken;
   }
@@ -30,7 +30,7 @@ struct TreePixel {
   if (band.z>0.) {
     let d=max(abs(v.position.x),abs(v.position.z));
     let share=1.-band.z*smoothstep(band.x,band.y,d);
-    mask&=(1u<<min(4u,u32(share*4.+noise)))-1u;
+    mask&=(1u<<min(worldSamples,u32(share*f32(worldSamples)+noise)))-1u;
   }
   return TreePixel(color,mask);
 }

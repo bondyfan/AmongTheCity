@@ -188,8 +188,10 @@ test('powerful machines can still reach Ultra from desktop or mobile starting po
     assert.deepEqual(changes,[[3,1],[4,1]],String(fps));
   }
   const phone = run({mobile:true});
-  assert.deepEqual([phone.q.preset,phone.q.ratio],['low',.75]);
-  phone.at(60,55);
+  assert.deepEqual([phone.q.preset,phone.q.ratio],['low',.625]);
+  phone.at(60,15);
+  assert.equal(phone.q.ratio,.625);
+  phone.at(60,120);
   assert.equal(phone.q.preset,'ultra');
 });
 
@@ -274,4 +276,41 @@ test('manual choice cancels a trial, Auto has a separate cache, reset and restar
   restart.pick('custom');
   assert.equal(s.customBase,'low');
   assert.equal(restart.choice,'custom');
+});
+
+test('phone at two frames per second can still react to sustained pressure',()=>{
+  const phone=run({mobile:true});
+  phone.at(2,1);
+  assert.deepEqual(phone.changes,[]);
+  phone.at(2,.5);
+  assert.deepEqual(phone.changes,[[0,.5]]);
+  phone.at(2,9);
+  assert.deepEqual(phone.changes,[[0,.5]]);
+  phone.at(60,8);
+  assert.equal(phone.q.ratio,.5);
+  phone.at(60,24);
+  assert.ok(phone.q.ratio>.5);
+});
+
+test('phone keeps manual choices and ignores interrupted measurements',()=>{
+  const phone=run({mobile:true});
+  phone.frame(500);
+  phone.frame(1600);
+  phone.frame(500);
+  phone.q.sample(null);
+  phone.frame(500);
+  phone.frame(500);
+  phone.frame(16);
+  phone.at(60,3);
+  assert.deepEqual(phone.changes,[]);
+  const fixed=run({mobile:true,scale:false,hint:{level:4,ratio:1}});
+  fixed.at(2,4);
+  assert.deepEqual(fixed.changes,[[0,1]]);
+  const standalone=AutoQuality.resolutionOnly(true);
+  for (let ms=0;ms<=1500;ms+=500) standalone.sample(ms);
+  assert.equal(standalone.ratio,.5);
+  assert.equal(standalone.adaptiveDetail,false);
+  const desktop=run();
+  desktop.at(2,10);
+  assert.deepEqual(desktop.changes,[]);
 });

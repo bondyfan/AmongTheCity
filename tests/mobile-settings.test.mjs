@@ -8,6 +8,11 @@ Object.defineProperty(globalThis, 'navigator', { value: { userAgent:'iPhone', ma
 test('a phone keeps existing personal preferences and starts with its own graphics profile', async () => {
   const desktop = JSON.stringify({ preset: 'ultra', volume: .31, resScale: 2, mouseLook: true });
   const store = new Map([['atc-settings', desktop]]);
+  globalThis.innerWidth = 956;
+  globalThis.innerHeight = 440;
+  store.set('atc-settings-mobile-quality-estimate', JSON.stringify({
+    v:2, level:4, ratio:1, scale:0, gi:true, pixels:956*440,
+  }));
   globalThis.localStorage = { getItem: key => store.get(key) ?? null, setItem: (key,v) => store.set(key,v) };
   globalThis.location = new URL('https://example.invalid/');
   const dom = new Proxy(() => {}, {
@@ -27,7 +32,7 @@ test('a phone keeps existing personal preferences and starts with its own graphi
   assert.equal(s.viewChunks, 2);
   assert.equal(settings.quality.choice, 'auto');
   assert.equal(s.resScale, 0);
-  assert.equal(settings.quality.ratio, .75);
+  assert.equal(settings.quality.ratio, .625);
   assert.equal(s.volume, .31);
   assert.equal(s.colorGrading, true);
   for (const key of ['mouseLook','shadows','bloom','ao','mblur','rays','flare','grass','ortho','streetDetails'])
@@ -59,4 +64,12 @@ test('overlapping downloads decode one tile at a time and retry after an error',
   assert.deepEqual(requests.sort(), ['0.json','0.json','1.json']);
   assert.equal(peak, 1);
   assert.equal(city.tileAt(0,0).state, 2);
+});
+
+test('phone post-processing reads the single-sample depth buffer from the world pass', async () => {
+  const { WORLD_SAMPLES } = await import('../js/webgpu/world-samples.js');
+  const { postShader } = await import('../js/webgpu/post-shader.js');
+  assert.equal(WORLD_SAMPLES, 1);
+  assert.match(postShader, /var zmap:texture_depth_2d;/);
+  assert.doesNotMatch(postShader, /texture_depth_multisampled_2d/);
 });

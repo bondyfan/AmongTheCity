@@ -1,3 +1,4 @@
+import { WORLD_SAMPLES } from './world-samples.js';
 import { Color, Sphere, MathUtils } from 'three';
 import { cameraDepth } from './view-depth.js';
 import { bakeClouds, volumeSize, compactSize } from './cloud-shader.js';
@@ -116,7 +117,7 @@ function createVolumePass({device,module,dataLayout,textures},format,compact) {
       color:{srcFactor:'one',dstFactor:'one-minus-src-alpha'},
       alpha:{srcFactor:'one',dstFactor:'one-minus-src-alpha'},
     }}]},
-    primitive:{cullMode:'front'},multisample:{count:4},
+    primitive:{cullMode:'front'},multisample:{count:WORLD_SAMPLES},
     depthStencil:{format:cameraDepth,depthWriteEnabled:false,depthCompare:'greater-equal'},
   });
   const group=device.createBindGroup({layout,entries:[

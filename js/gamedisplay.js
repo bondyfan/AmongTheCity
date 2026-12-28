@@ -1,4 +1,5 @@
-import { AutoQuality } from './auto-quality.js';
+import { MOBILE } from './mobile.js';
+import { AutoQuality, MOBILE_GAP } from './auto-quality.js';
 
 // Fixed ratios keep their existing meaning. Auto is a separate choice and
 // changes only the 3D buffer. Text and the HUD stay at their CSS size.
@@ -40,7 +41,7 @@ export class GameDisplay {
     this.scale = scale;
     // Auto quality owns both decisions when both controls are automatic.
     this.managedRatio = managedRatio;
-    this.auto = scale === AUTO_SCALE && !managedRatio ? AutoQuality.resolutionOnly() : null;
+    this.auto = scale === AUTO_SCALE && !managedRatio ? AutoQuality.resolutionOnly(MOBILE) : null;
     const style = this.renderer.domElement.style;
     style.width = w + 'px';
     style.height = h + 'px';
@@ -87,7 +88,7 @@ export class GameDisplay {
       return this.hide();
     }
     const ms = stamp - this.last;
-    if (this.last && ms > 0 && ms < 250) {
+    if (this.last && ms > 0 && ms < (MOBILE ? MOBILE_GAP : 250)) {
       const h = this.history;
       if (this.count === h.length) this.total -= h[this.index];
       else this.count++;

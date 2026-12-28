@@ -1,3 +1,4 @@
+import { WORLD_SAMPLES } from './world-samples.js';
 import { upload } from './geometry.js';
 
 // Keep the resident parcel mesh compact. Its coordinates are already relative
@@ -30,7 +31,7 @@ export function drawPanorama(pass,world,mesh,format,depth) {
       attributes:[{shaderLocation:0,offset:0,format:'float32x4'},
         {shaderLocation:1,offset:16,format:'snorm8x4'}]}]},
     fragment:{module,entryPoint:'skylineFragment',targets:[{format}]},
-    primitive:{cullMode:'back'},multisample:{count:4},
+    primitive:{cullMode:'back'},multisample:{count:WORLD_SAMPLES},
     depthStencil:{format:depth,depthWriteEnabled:true,depthCompare:'greater-equal'},
   });
   pass.setPipeline(world.skyline);

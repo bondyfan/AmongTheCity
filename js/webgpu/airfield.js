@@ -1,3 +1,4 @@
+import { WORLD_SAMPLES } from './world-samples.js';
 import { TREE_U, IMP_COLS, IMP_ROWS, IMP_LEAF0, IMP_AO_MAX } from '../treeshader.js';
 import { cameraDepth } from './view-depth.js';
 import { upload } from './geometry.js';
@@ -34,7 +35,7 @@ export function drawAirfield(pass,world,format) {
       {shaderLocation:2,offset:28,format:'float32x3'},
     ]}]},
     fragment:{module,entryPoint:'standFragment',targets:[{format}]},
-    multisample:{count:4,alphaToCoverageEnabled:true},
+    multisample:{count:WORLD_SAMPLES,alphaToCoverageEnabled:WORLD_SAMPLES>1},
     depthStencil:{format:cameraDepth,depthWriteEnabled:true,depthCompare:'greater-equal'},
   });
   pass.setPipeline(world.airfield);
@@ -76,7 +77,7 @@ struct Stand {
   let cell=textureSampleLevel(albedo,texSampler,v.st.xy,lod);
   let foot=(1.-smoothstep(.21,.49,v.st.w))*(1.-smoothstep(.18,.34,abs(v.st.z-.5)));
   let cover=saturate(max(cell.a*(1.+.18*lod),foot)*v.tint.w);
-  if (cover<.1) { discard; }
+  if (cover<.1 || (worldSamples==1u && cover<=treeNoise(v.clip.xy))) { discard; }
   let data=cell.rgb/max(.004,cell.a);
   let normal=clamp(data.rg*2.-1.,vec2f(-1.),vec2f(1.));
   let density=max(0.,data.b-${IMP_LEAF0})*${IMP_AO_MAX/(1-IMP_LEAF0)};

@@ -1,3 +1,4 @@
+import { WORLD_SAMPLES } from './world-samples.js';
 import { vertexLayout } from './geometry.js';
 import { cameraDepth } from './view-depth.js';
 
@@ -16,7 +17,7 @@ export function flightPipeline(renderer,name,format) {
       label:name,layout,
       vertex:{module,entryPoint:name+'Vertex',buffers:[vertexLayout]},
       fragment:{module,entryPoint:name+'Fragment',targets:[target]},
-      multisample:{count:4},
+      multisample:{count:WORLD_SAMPLES},
       depthStencil:{format:cameraDepth,depthWriteEnabled:!runway,depthCompare:'greater-equal'},
     }));
   }

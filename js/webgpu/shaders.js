@@ -1,3 +1,4 @@
+import { WORLD_SAMPLES } from './world-samples.js';
 import { viewDepth } from './view-depth.js';
 import { cloudShader } from './cloud-shader.js';
 import { cruiseCloudShader } from './cruise-clouds.js';
@@ -59,6 +60,7 @@ import { sunVisibility } from './sun-visibility.js';
 // Different clip conventions: THREE's perspective and shadow projections
 // produce [-w,w] in Z. WebGPU clips at [0,w] and samples textures from the top.
 export const shader = /* wgsl */ `
+const worldSamples = ${WORLD_SAMPLES}u;
 struct Light {
   position: vec4f,
   color: vec4f,
@@ -551,6 +553,7 @@ ${wetlandWGSL}
     let shift=u32(fract(item.color.r*37.)*4.);
     let bits=(1u<<covered)-1u;
     mask=((bits<<shift)|(bits>>(4u-shift)))&15u;
+    if (worldSamples==1u) { mask=select(0u,1u,treeNoise(v.clip.xy)<.25*f32(covered)); }
   } else if (v.tint.a*tex.a<item.surface.z) { discard; }
   let n=normalize(v.normal);
   let base=v.tint.rgb*tex.rgb*grassTint();
@@ -591,6 +594,7 @@ ${wetlandWGSL}
   return GrassPixel(vec4f(throughAir(rgb,length(v.position),item.flags.w),1.),mask);
 }
 
+override ditherCoverage:bool = false;
 override alphaTest:bool = false;
 override blended:bool = false;
 ${roomLight}
@@ -598,7 +602,10 @@ ${mudWGSL}
 ${venueShader}
 override surfaceKind:f32 = -1.;
 @fragment fn fragment(v:Varying, @builtin(front_facing) front:bool) -> @location(0) vec4f {
-  return shade(v,front);
+  let color=shade(v,front);
+  // A road sign still needs its circular cutout without alpha-to-coverage.
+  if (ditherCoverage && color.a<=treeNoise(v.clip.xy)) { discard; }
+  return color;
 }
 fn shade(v:Varying, front:bool) -> vec4f {
   let item = items[v.index];

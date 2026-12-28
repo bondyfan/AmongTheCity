@@ -1,3 +1,4 @@
+import { WORLD_SAMPLES } from './world-samples.js';
 import { drawAirfield } from './airfield.js';
 import { drawClouds } from './cloud-volumes.js';
 import { flightPipeline } from './flight-surfaces.js';
@@ -137,7 +138,7 @@ export class WorldRenderer {
     this.contact = device.createRenderPipeline({
       layout:basic,vertex:{module:this.module,entryPoint:'contactVertex',buffers:[vertexLayout]},
       fragment:{module:this.module,entryPoint:'contactFragment',targets:[{format:HDR,blend}]},
-      multisample:{count:4},depthStencil:{format:cameraDepth,depthWriteEnabled:false,depthCompare:'greater-equal'},
+      multisample:{count:WORLD_SAMPLES},depthStencil:{format:cameraDepth,depthWriteEnabled:false,depthCompare:'greater-equal'},
     });
     this.streetCaster = device.createRenderPipeline({...caster,
       vertex:{...caster.vertex,entryPoint:'streetCaster'},
@@ -153,26 +154,26 @@ export class WorldRenderer {
       layout:device.createPipelineLayout({bindGroupLayouts:[this.dataLayout,this.lightLayout]}),
       vertex:{module:this.module,entryPoint:'skyVertex'},
       fragment:{module:this.module,entryPoint:'skyFragment',targets:[{format:HDR}]},
-      multisample:{count:4},depthStencil:{format:cameraDepth,depthWriteEnabled:false,depthCompare:'greater-equal'},
+      multisample:{count:WORLD_SAMPLES},depthStencil:{format:cameraDepth,depthWriteEnabled:false,depthCompare:'greater-equal'},
     });
     this.mist = device.createRenderPipeline({
       layout:basic,vertex:{module:this.module,entryPoint:'mist'},
       fragment:{module:this.module,entryPoint:'sparkle',targets:[{
         format:HDR,blend:add,writeMask:GPUColorWrite.RED|GPUColorWrite.GREEN|GPUColorWrite.BLUE,
       }]},
-      multisample:{count:4},depthStencil:{format:cameraDepth,depthWriteEnabled:false,depthCompare:'greater-equal'},
+      multisample:{count:WORLD_SAMPLES},depthStencil:{format:cameraDepth,depthWriteEnabled:false,depthCompare:'greater-equal'},
     });
     this.city = device.createRenderPipeline({
       layout:basic,vertex:{module:this.module,entryPoint:'cityPoint',buffers:[pointLayout]},
       fragment:{module:this.module,entryPoint:'cityGlow',targets:[{
         format:HDR,blend:add,writeMask:GPUColorWrite.RED|GPUColorWrite.GREEN|GPUColorWrite.BLUE,
       }]},
-      multisample:{count:4},depthStencil:{format:cameraDepth,depthWriteEnabled:false,depthCompare:'greater-equal'},
+      multisample:{count:WORLD_SAMPLES},depthStencil:{format:cameraDepth,depthWriteEnabled:false,depthCompare:'greater-equal'},
     });
     this.grass = device.createRenderPipeline({
       layout:this.layout, vertex:{module:this.module,entryPoint:'vertex',buffers:[vertexLayout]},
       fragment:{module:this.module,entryPoint:'blade',targets:[{format:HDR}]},
-      multisample:{count:4},depthStencil:{format:cameraDepth,depthWriteEnabled:true,depthCompare:'greater-equal'},
+      multisample:{count:WORLD_SAMPLES},depthStencil:{format:cameraDepth,depthWriteEnabled:true,depthCompare:'greater-equal'},
     });
     this.pipeline('back',true,true,0);
   }
@@ -188,10 +189,11 @@ export class WorldRenderer {
     const desc = {
       layout:this.layout, vertex:{module:this.module,entryPoint:'vertex',buffers:[vertexLayout]},
       fragment:{module:this.module,entryPoint:tree?'treeFragment':venue?'venueFragment':'fragment',
-        constants:venue?{}:{alphaTest,blended:blendMode!==0,surfaceKind},targets:[{
+        constants:venue?{}:{alphaTest,blended:blendMode!==0,surfaceKind,
+          ...(!tree && coverage && WORLD_SAMPLES===1 ? {ditherCoverage:true} : {})},targets:[{
         format:HDR,blend:blendMode === 1 ? blend : blendMode === 2 ? add : blendMode === 3 ? imprint : blendMode === 4 ? shore : undefined,
       }]},
-      primitive:{cullMode},multisample:{count:4,alphaToCoverageEnabled:coverage},
+      primitive:{cullMode},multisample:{count:WORLD_SAMPLES,alphaToCoverageEnabled:coverage && WORLD_SAMPLES>1},
       depthStencil:{format:cameraDepth,depthWriteEnabled:write,depthCompare:test?'greater-equal':'always'},
     };
     if(surfaceKind>=0) {
@@ -210,13 +212,13 @@ export class WorldRenderer {
     const { width, height } = renderer.domElement;
     if (!width || !height || Math.max(width,height) > this.device.limits.maxTextureDimension2D)
       throw new RangeError('WebGPU canvas size');
-    if (!this.color || this.canvas.width !== width || this.canvas.height !== height) {
+    if (!this.depth || this.canvas.width !== width || this.canvas.height !== height) {
       this.canvas.width = width;
       this.canvas.height = height;
       this.color?.destroy();
       this.depth?.destroy();
-      const attachment = {size:[width,height],sampleCount:4,usage:GPUTextureUsage.RENDER_ATTACHMENT};
-      this.color = this.device.createTexture({...attachment,format:HDR});
+      const attachment = {size:[width,height],sampleCount:WORLD_SAMPLES,usage:GPUTextureUsage.RENDER_ATTACHMENT};
+      if (WORLD_SAMPLES>1) this.color = this.device.createTexture({...attachment,format:HDR});
       this.depth = this.device.createTexture({...attachment,format:cameraDepth,
         usage:attachment.usage | GPUTextureUsage.TEXTURE_BINDING});
       this.post.resize(width,height,this.depth);
@@ -356,8 +358,11 @@ export class WorldRenderer {
     this.indirect.render(encoder,this);
     this.windowPass.render(encoder,this);
     const pass = encoder.beginRenderPass({
-      colorAttachments:[{view:this.color.createView(),resolveTarget:this.post.sceneView,
-        clearValue:[0,0,0,1],loadOp:'clear',storeOp:'discard'}],
+      colorAttachments:[{
+        view:this.color ? this.color.createView() : this.post.sceneView,
+        resolveTarget:this.color ? this.post.sceneView : undefined,
+        clearValue:[0,0,0,1],loadOp:'clear',storeOp:this.color ? 'discard' : 'store',
+      }],
       depthStencilAttachment:depthAttachment(this.depth,0),
     });
     pass.setBindGroup(0,this.group);

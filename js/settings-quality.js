@@ -13,7 +13,8 @@ export class QualityControl {
     this.s = settings;
     this.presets = presets;
     this.mobile = mobile;
-    this.key = key + '-quality-estimate';
+    // Mobile estimates collected with four samples do not describe the new pass.
+    this.key = key + (mobile ? '-quality-estimate-1x' : '-quality-estimate');
     this.keys = Object.keys(presets.medium);
   }
 
@@ -35,7 +36,7 @@ export class QualityControl {
 
   ratioNote() {
     return this.s.resScale === AUTO_SCALE
-      ? 'Kvalita je pevná. Automaticky se mění jen rozlišení obrazu (75 až 100 %).'
+      ? 'Kvalita je pevná. Automaticky se mění jen rozlišení obrazu (' + (this.mobile ? 50 : 75) + ' až 100 %).'
       : 'Kvalita i rozlišení zůstanou podle tvé volby.';
   }
 
@@ -53,7 +54,7 @@ export class QualityControl {
     } catch { /* blocked or invalid storage */ }
     const { resScale, globalIllumination } = this.s;
     this.auto = new AutoQuality(this.mobile, resScale === AUTO_SCALE,
-      usableEstimate(hint, this.pixels, resScale, globalIllumination) ? hint : null);
+      usableEstimate(hint, this.pixels, resScale, globalIllumination, this.mobile) ? hint : null);
     this.applyLevel();
   }
 

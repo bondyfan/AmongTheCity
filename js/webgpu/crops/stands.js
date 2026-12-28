@@ -1,3 +1,4 @@
+import { WORLD_SAMPLES } from '../world-samples.js';
 import { Matrix4, Sphere, Vector3 } from 'three';
 import { isGrain, isMaize, plantType, spacing } from './calendar.js';
 import { model, tuft } from './plants.js';
@@ -119,7 +120,7 @@ export class Stands {
         {arrayStride:32,stepMode:'instance',attributes:[attr(3,0),attr(4,16)]}
       ]},
       fragment:{module,entryPoint:'cropFragment',targets:[{format}]},
-      multisample:{count:4},depthStencil:{format:cameraDepth,depthWriteEnabled:true,depthCompare:'greater-equal'},
+      multisample:{count:WORLD_SAMPLES},depthStencil:{format:cameraDepth,depthWriteEnabled:true,depthCompare:'greater-equal'},
     });
   }
 

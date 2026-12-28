@@ -2,6 +2,8 @@
 // after dropping distant detail and the live window reflections.
 export const LEVELS = ['low', 'low', 'medium', 'high', 'ultra'];
 const RATIOS = [.75, .875, 1];
+const MOBILE_RATIOS = [.5, .625, ...RATIOS];
+export const MOBILE_GAP = 1600;
 const FLOOR = 35, UNDER = 6, RECOVER = 15; // consecutive seconds
 const EPS = 1e-7; // rounding of rAF timestamp differences at exactly 35 Hz
 export const ESTIMATE_VERSION = 2;
@@ -13,16 +15,18 @@ function median(samples) {
 }
 
 // A local hint, never a setting. Discard estimates learned under the old floor.
-export function usableEstimate(hint, pixels, scale, gi) {
+export function usableEstimate(hint, pixels, scale, gi, mobile = false) {
   return hint?.v === ESTIMATE_VERSION && Number.isInteger(hint.level) && !!LEVELS[hint.level]
-    && RATIOS.includes(hint.ratio) && scale === hint.scale && gi === hint.gi
+    && (mobile ? MOBILE_RATIOS : RATIOS).includes(hint.ratio) && scale === hint.scale && gi === hint.gi
     && pixels > 0 && hint.pixels >= pixels * .8 && hint.pixels <= pixels * 1.25;
 }
 
 export class AutoQuality {
   constructor(mobile, adaptiveScale, hint, adaptiveDetail = true) {
+    this.mobile = mobile;
+    this.ratios = mobile ? MOBILE_RATIOS : RATIOS;
     this.level = hint?.level ?? (mobile ? 0 : 2);
-    this.ratio = adaptiveScale ? hint?.ratio ?? (mobile ? .75 : 1) : 1;
+    this.ratio = adaptiveScale ? hint?.ratio ?? (mobile ? .625 : 1) : 1;
     this.adaptiveScale = adaptiveScale;
     this.adaptiveDetail = adaptiveDetail;
     this.calibrating = true;
@@ -30,12 +34,13 @@ export class AutoQuality {
     this.pause();
   }
 
-  static resolutionOnly() { return new AutoQuality(false, true, null, false); }
+  static resolutionOnly(mobile = false) { return new AutoQuality(mobile, true, null, false); }
 
   get preset() { return LEVELS[this.level]; }
 
   pause() {
     this.last = null;
+    this.crawlMs = this.crawlFrames = 0;
     this.elapsed = this.frames = this.paced = this.pressure = 0;
     this.good = this.bad = this.steady = 0;
     this.recent = [];
@@ -49,13 +54,29 @@ export class AutoQuality {
       return;
     }
     const ms = stamp - this.last;
-    if (this.last === null || ms <= 0 || ms >= 250) {
+    if (this.last === null || ms <= 0 || ms >= (this.mobile ? MOBILE_GAP : 250)) {
       if (this.last !== null) this.pause();
       this.last = stamp;
       return;
     }
     this.last = stamp;
     if (this.settle > 0) { this.settle -= ms; return; }
+
+    // A phone at 2 fps delivers a valid frame every 500 ms. A lone
+    // stall, a hidden page or time spent in the menu is not evidence.
+    if (this.mobile) {
+      if (ms >= 1000 / 12) {
+        this.crawlMs += ms;
+        this.crawlFrames++;
+        if (this.crawlMs >= 1500 && this.crawlFrames >= 3 &&
+            ((this.adaptiveDetail && this.level > 0) || (this.adaptiveScale && this.ratio > this.ratios[0]))) {
+          this.blocked = null;
+          this.calibrating = false;
+          return this.move(this.adaptiveDetail ? 0 : this.level,
+            this.adaptiveScale ? this.ratios[0] : this.ratio);
+        }
+      } else this.crawlMs = this.crawlFrames = 0;
+    }
 
     // A real recovery inside a slow second breaks the run. A single
     // short interval in a variable frame cadence does not.
@@ -133,19 +154,19 @@ export class AutoQuality {
     }
 
     const { level, ratio } = this;
-    const step = RATIOS.indexOf(ratio);
+    const step = this.ratios.indexOf(ratio);
     if (sustained && !this.blocked?.down) {
       this.calibrating = false;
       const trial = { level, ratio, before: median(recent), down: true };
       // Ultra can trim distant facades without changing the near scene.
       // Else try one buffer step before losing lighting or street details.
       if (this.adaptiveScale && step > 0 && (!this.adaptiveDetail || level < LEVELS.length - 1))
-        return this.move(level, RATIOS[step-1], trial);
+        return this.move(level, this.ratios[step-1], trial);
       if (this.adaptiveDetail && level > 0) return this.move(level-1, ratio, trial);
     }
-    if (this.good >= (this.calibrating ? 4 : RECOVER + 1) && this.blocked?.down !== false) {
+    if (this.good >= (this.calibrating && !this.mobile ? 4 : RECOVER + 1) && this.blocked?.down !== false) {
       const trial = { level, ratio, before: median(recent), down: false };
-      if (this.adaptiveScale && ratio < 1) return this.move(level, RATIOS[step+1], trial);
+      if (this.adaptiveScale && ratio < 1) return this.move(level, this.ratios[step+1], trial);
       if (this.adaptiveDetail && level < LEVELS.length - 1) return this.move(level+1, ratio, trial);
     }
     if (this.steady === 4 || confirmed) {

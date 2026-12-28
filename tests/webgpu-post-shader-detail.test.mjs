@@ -93,3 +93,9 @@ test('a dark pole cannot bleed over the wall, even if the wall has no half-size 
   assert.equal(resolve(10,[pole,pole,pole,pole]),1);
   assert.equal(resolve(9.5,[pole,wall,wall,wall]),.25);
 });
+
+test('desktop world and post-processing retain multisampled depth', async () => {
+  const { WORLD_SAMPLES } = await import('../js/webgpu/world-samples.js');
+  assert.equal(WORLD_SAMPLES, 4);
+  assert.match(postShader, /var zmap:texture_depth_multisampled_2d;/);
+});
