@@ -46,12 +46,17 @@ with tempfile.TemporaryDirectory() as work:
             for path in sorted(base.rglob('*')) if base.is_dir() else [base]:
                 if path.is_dir() or path.name in ('.DS_Store','.package-lock.json'):
                     continue
+                rel=path.relative_to(root).as_posix()
+                if '/webgpu/dist/' in rel and '/dist/win32-x64/' not in rel:
+                    continue
+                if '/webgpu/build/' in rel:
+                    continue
                 if path.suffix=='.node' and path.name.startswith('node-web-audio-api.') and 'win32-x64' not in path.name:
                     continue
                 if path.is_symlink():
                     raise ValueError(path)
                 z.write(path,path.relative_to(root).as_posix())
-        for suffix in ['win32-x64/dawn.node','win32-x64/SDL3.dll','win32-x64/sdl.node',
+        for suffix in ['win32-x64/dawn.node','win32-x64/dxcompiler.dll','win32-x64/SDL3.dll','win32-x64/sdl.node',
                        'win32-x64-msvc/skia.win32-x64-msvc.node']:
             if not any(n.endswith(suffix) for n in z.namelist()):
                 raise ValueError('Missing runtime '+suffix)

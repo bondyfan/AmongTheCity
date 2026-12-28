@@ -1,4 +1,4 @@
-import gpu from '@kmamal/gpu';
+import * as gpu from 'webgpu';
 import sdl from '@kmamal/sdl';
 import {writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
@@ -18,14 +18,14 @@ export async function play(test){
   const work=sdl.video.displays[0]?.usable;
   const scale=test||!work?1:Math.min(1,(work.width-30)/1280,(work.height-64)/720);
   const win=sdl.video.createWindow({title:'Among The City  |  '+info.name,
-    width:Math.max(480,Math.floor(scale*1280)),height:Math.max(270,Math.floor(scale*720)),resizable:true,webgpu:true,visible:!test});
+    width:Math.max(480,Math.floor(scale*1280)),height:Math.max(270,Math.floor(scale*720)),resizable:true,accelerated:false,vsync:0,visible:!test});
   let quit=false,game,fatal;
   win.on('beforeClose',e=>{e.prevent();quit=true;});
   win.on('error',error=>{fatal=error;});
   try{
-    const display=new Display(win,gpu,selected,!!test);
+    const display=new Display(win,selected);
     const hud=new Hud(display,info);
-    hud.cover('Načítám město, postavy a grafiku. První spuštění může trvat déle.');
+    await hud.cover('Načítám město, postavy a grafiku. První spuštění může trvat déle.');
     await turn();
     game=await boot(selected,display,!!test);
     const {a,canvas,audio,context}=game;
@@ -80,7 +80,7 @@ export async function play(test){
       // A test drive starts the same 30-second meter as F8. Continue in
       // the normal frame loop until the report has been written.
       if(meter.left!==30||!ready)throw Error('Missing native play test');
-    }else hud.cover('Připravuji první snímek a stíny…');
+    }else await hud.cover('Připravuji první snímek a stíny…');
     await turn();
     while(!quit){
       if(fatal)throw fatal;
@@ -99,9 +99,9 @@ export async function play(test){
         hud.paint(a,state,meter);
         nextHud=now+(state.paused?500:100);
       }
-      display.present();
+      const shown=await display.present(false,state.paused);
       painted=true;
-      if(!state.paused){
+      if(shown&&!state.paused){
         const result=meter.present(performance.now());
         if(result){
           report=['Among The City',info.name,'WebGPU '+info.backend.toUpperCase(),
@@ -116,6 +116,7 @@ export async function play(test){
       }
       await turn();
     }
+    await display.drain();
   }finally{
     game?.close();
     if(!game)device.destroy();

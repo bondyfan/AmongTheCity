@@ -4,8 +4,7 @@ import {station} from './scene.mjs';
 
 export function registerGPU(binding){
   if(process.versions.chrome||process.versions.electron)throw Error('Requires native Node.js');
-  const {create,renderGPUDeviceToWindow,getWindowCapabilities,...globals}=binding;
-  Object.assign(globalThis,globals);
+  Object.assign(globalThis,binding.globals);
 }
 export async function boot(selected,display,testing){
   Object.defineProperty(navigator,'gpu',{configurable:true,value:selected.api});

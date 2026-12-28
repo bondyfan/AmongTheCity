@@ -11,6 +11,7 @@ export async function check({win,sdl,game,display,hud,state,meter,selected,activ
     assert.equal(gpu.device,selected.device);
     assert.equal(gpu.canvas.width,display.scene.width);
     assert.equal(gpu.canvas.height,display.scene.height);
+    console.log('Submitted WebGPU frame',display.serial);
     await selected.device.queue.onSubmittedWorkDone();
   }
   await frame();
@@ -40,7 +41,7 @@ export async function check({win,sdl,game,display,hud,state,meter,selected,activ
   assert(gpu.draws.casters.length>5&&display.uploads>0);
   console.log('Scene',people.avatars,a.world.built.size,draws,photos,'traffic',a.traffic.cars.size);
   hud.paint(a,state,meter);
-  display.present(true);
+  await display.present(true);
   await display.save((process.env.ATC_OUTPUT||'.')+'/Pardubice.png');
   function key(name,down=true){
     win.emit(down?'keyDown':'keyUp',{scancode:sdl.keyboard.SCANCODE[name],key:name.toLowerCase(),repeat:false});
@@ -70,7 +71,7 @@ export async function check({win,sdl,game,display,hud,state,meter,selected,activ
   tap('C');
   await frame();
   hud.paint(a,state,meter);
-  display.present(true);
+  await display.present(true);
   await display.save((process.env.ATC_OUTPUT||'.')+'/Ride.png');
   assert.deepEqual(host.errors,[]);
   console.log('Native play check passed');

@@ -33,7 +33,7 @@ export class Hud{
     this.text(message,80,610,22,lime);
     this.text(this.info.name+'   ·   WebGPU   ·   '+this.info.backend.toUpperCase(),80,649,17,muted);
     this.display.updateHud(g,true);
-    this.display.present();
+    return this.display.present(true);
   }
   paint(a,state,meter){
     const {g,display,info}=this;

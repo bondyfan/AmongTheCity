@@ -2,8 +2,9 @@ import {createCanvas,ImageData} from '@napi-rs/canvas';
 import {writeFileSync} from 'node:fs';
 import {pixels} from './host.mjs';
 
-// The game produces its ordinary final WebGPU texture. Add a native HUD and
-// present it directly. CPU readback is used exclusively by the PNG test.
+// Composite the HUD on the same GPU as the world. The standalone Dawn
+// binding exposes textures but no swapchain. Overlap readback of one frame
+// with rendering of the next. SDL only copies the result to the window.
 const shader=`
 @group(0) @binding(0) var tex:texture_2d<f32>;
 @group(0) @binding(1) var hud:texture_2d<f32>;
@@ -20,15 +21,14 @@ struct Vertex { @builtin(position) p:vec4f, @location(0) uv:vec2f }
 }`;
 
 export class Display{
-  constructor(win,binding,selected,capture){
+  constructor(win,selected){
     this.win=win;
     const {device}=selected;
     this.device=device;
     this.format=selected.api.getPreferredCanvasFormat();
-    const caps=binding.getWindowCapabilities({window:win,device});
-    this.mode=caps.presentModes.includes('immediate')?'immediate':'fifo';
-    const usage=GPUTextureUsage.RENDER_ATTACHMENT | (capture?GPUTextureUsage.COPY_SRC:0);
-    this.surface=binding.renderGPUDeviceToWindow({window:win,device,usage,presentMode:this.mode,format:this.format});
+    this.mode='SDL';
+    this.pending=[];
+    this.pool=[];
     const module=device.createShaderModule({code:shader,label:'ATC native display'});
     this.pipeline=device.createRenderPipeline({layout:'auto',vertex:{module,entryPoint:'vertex'},
       fragment:{module,entryPoint:'fragment',targets:[{format:this.format}]}});
@@ -38,11 +38,16 @@ export class Display{
     this.allocate(1280,720);
     this.serial=0;
     this.uploads=0;
-    win.on('resize',()=>{this.changed=true;});
+
   }
   allocate(width,height){
     const d=this.device;
     this.scene?.destroy();
+    this.target?.destroy();
+    for(const slot of this.pool)slot.buffer.destroy();
+    this.pool.length=0;
+    this.target=d.createTexture({size:[width,height],format:this.format,
+      usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC});
     this.scene=d.createTexture({size:[width,height],format:this.format,
       usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});
     this.group=d.createBindGroup({layout:this.pipeline.getBindGroupLayout(0),entries:[
@@ -61,6 +66,8 @@ export class Display{
     return this.scene;
   }
   unconfigure(){
+    for(const slot of this.pool)slot.buffer.destroy();
+    this.target.destroy();
     this.scene.destroy();
     this.overlay.destroy();
   }
@@ -70,30 +77,55 @@ export class Display{
     if(full)update(0,720);
     else { update(0,88); update(524,196); }
   }
-  present(capture=false){
-    const {win,device,surface}=this;
-    if(this.changed){surface.resize();this.changed=false;}
-    const target=surface.getCurrentTexture();
+  async present(immediate=false,paused=false){
+    const {device,target}=this;
     const w=target.width,h=target.height;
     const encoder=device.createCommandEncoder();
     const pass=encoder.beginRenderPass({colorAttachments:[{view:target.createView(),loadOp:'clear',storeOp:'store',clearValue:[0,0,0,1]}]});
-    const k=Math.min(w/1280,h/720);
-    pass.setViewport((w-1280*k)/2,(h-720*k)/2,1280*k,720*k,0,1);
     pass.setPipeline(this.pipeline);
     pass.setBindGroup(0,this.group);
     pass.draw(3);
     pass.end();
-    if(capture){
-      const stride=Math.ceil(w/64)*256;
-      const buffer=device.createBuffer({size:stride*h,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
-      encoder.copyTextureToBuffer({texture:target},{buffer,bytesPerRow:stride},[w,h]);
-      this.readback={buffer,stride,w,h};
-    }
+    const stride=Math.ceil(w/64)*256;
+    const buffer=this.pool.pop()?.buffer??device.createBuffer({size:stride*h,
+      usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+    encoder.copyTextureToBuffer({texture:target},{buffer,bytesPerRow:stride},[w,h]);
     device.queue.submit([encoder.finish()]);
-    surface.swap();
+    const ready=buffer.mapAsync(GPUMapMode.READ);
+    ready.catch(()=>{});
+    this.pending.push({w,h,stride,buffer,ready,paused});
+    if(immediate||paused)return this.drain();
+    if(this.pending.length>1)return this.show();
+    return false;
+  }
+  async drain(){
+    while(this.pending.length)await this.show();
+    return false;
+  }
+  async show(){
+    const {w,h,stride,buffer,ready,paused}=this.pending.shift();
+    await ready;
+    const {win}=this;
+    try{
+      if(!win.width||!win.height||win.minimized)return false;
+      const k=Math.min(win.width/w,win.height/h);
+      win.render(w,h,stride,this.format==='bgra8unorm'?'bgra32':'rgba32',
+        Buffer.from(buffer.getMappedRange()),{scaling:'linear',
+          dstRect:{x:(win.width-w*k)/2,y:(win.height-h*k)/2,width:w*k,height:h*k}});
+      return !paused;
+    }finally{
+      buffer.unmap();
+      if(this.scene.width===w&&this.scene.height===h)this.pool.push({buffer});
+      else buffer.destroy();
+    }
   }
   async save(path){
-    const {buffer,stride,w,h}=this.readback;
+    const {width:w,height:h}=this.target;
+    const stride=Math.ceil(w/64)*256;
+    const buffer=this.device.createBuffer({size:stride*h,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+    const encoder=this.device.createCommandEncoder();
+    encoder.copyTextureToBuffer({texture:this.target},{buffer,bytesPerRow:stride},[w,h]);
+    this.device.queue.submit([encoder.finish()]);
     await buffer.mapAsync(GPUMapMode.READ);
     const raw=new Uint8Array(buffer.getMappedRange());
     const data=new Uint8ClampedArray(w*h*4);

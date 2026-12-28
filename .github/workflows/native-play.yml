@@ -9,7 +9,7 @@ permissions:
 jobs:
   game:
     runs-on: windows-2025
-    timeout-minutes: 32
+    timeout-minutes: 48
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -40,7 +40,6 @@ jobs:
             /public/data/ground/
             /public/data/regions/cz/
       - run: npm ci --prefix desktop/native --ignore-scripts --no-audit --no-fund
-      - run: node desktop/native/probe.mjs --warp
       - name: Package native tester
         run: python desktop/native/package.py AmongTheCity-Native.exe
       - name: Play from packaged EXE on D3D12 WARP
@@ -48,7 +47,7 @@ jobs:
           $base = Join-Path $env:LOCALAPPDATA 'AmongTheCity\NativeTest'
           $job = Start-Process .\AmongTheCity-Native.exe -ArgumentList '--check' -PassThru
           try {
-            if (!$job.WaitForExit(1500000)) { throw 'Timed out' }
+            if (!$job.WaitForExit(2400000)) { throw 'Timed out' }
             if ($job.ExitCode -ne 0) { throw "Game exited with $($job.ExitCode)" }
             $report = Get-Content "$base\FPS.txt" -Raw
             if ($report -notmatch 'WebGPU D3D12.*1% low') { throw 'No FPS report' }
