@@ -67,7 +67,7 @@ export function controls(win,sdl,canvas,command,active,open,ui){
   }
   function button(type,e){
     if(ui?.handled(e)||overlay.mouse(type==='mousedown',e)||!active())return;
-    if(e.button===3)win.setRelativeMouseMode(type==='mousedown');
+    if(e.button===3&&!document.pointerLockElement)win.setRelativeMouseMode(type==='mousedown');
     canvas.dispatchEvent(new mouse(type,{...options,...point(e),button:e.button-1}));
   }
   win.on('mouseButtonDown',e=>button('mousedown',e));

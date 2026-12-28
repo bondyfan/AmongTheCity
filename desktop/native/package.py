@@ -27,9 +27,9 @@ files = ['index.html', 'package.json', 'server-config.js', 'server-city/races/co
          'public/data/regions/cz']
 files += ['public/assets/'+part for part in ('creator','people','stores','miru','miru-ultra',
           'brozanska-ultra','sounds','voices','flight','spaceflight','loading','menu','last-train')]
-files += [str(p.relative_to(root)) for p in (root/'desktop/native').glob('*.mjs')]
+files += [p.relative_to(root).as_posix() for p in (root/'desktop/native').glob('*.mjs')
+          if p.name!='prepare-art.mjs' and not p.name.endswith('.test.mjs')]
 files.append('desktop/native/package.json')
-files.remove('desktop/native/prepare-art.mjs')
 
 
 def sha(path):
@@ -90,11 +90,11 @@ with tempfile.TemporaryDirectory() as work:
     res=json.loads((root/'desktop/windows/winres.json').read_text())
     res['RT_GROUP_ICON']['APP']['0000']='../../../public/icons/city-512.png'
     res['RT_VERSION']['#1']['0000']['info']['0409'].update(
-        FileDescription='Among The City | Native WebGPU', OriginalFilename=target.name)
+        FileDescription='Among The City | Native WebGPU', OriginalFilename='AmongTheCity.exe')
     (launcher/'winres.json').write_text(json.dumps(res))
     subprocess.run(['go','run','github.com/tc-hib/go-winres@v0.3.3','make','--in','winres.json',
                     '--arch','amd64'],check=True,cwd=launcher)
-# Build the installed launcher and package only the setup program for web distribution.
+    # The installed launcher never downloads or extracts its own game files.
     flags=f'-H=windowsgui -s -w -X main.version={build}'
     app=folder/'AmongTheCity.exe'
     subprocess.run(['go','build','-p=1','-trimpath','-buildvcs=false','-ldflags',flags,

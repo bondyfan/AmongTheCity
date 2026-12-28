@@ -31,6 +31,7 @@ export class NativeUI extends Characters {
   }
   modal(){
     return document.getElementById('atc-creator')||document.getElementsByClassName('atc-pn-back atc-open')[0]
+      ||(document.getElementsByClassName('bt-veil')[0]?.hidden===false?document.getElementsByClassName('bt-veil')[0]:null)
       ||(document.getElementById('atc-set')?.classList.contains('atc-open')?document.getElementById('atc-set'):null)
       ||(document.getElementById('atc-map')?.classList.contains('atc-open')?document.getElementById('atc-map'):null);
   }
@@ -103,6 +104,7 @@ export class NativeUI extends Characters {
   paint({menu,game,suspended=false}){
     this.menu=!!menu;
     this.suspended=suspended;
+    this.syncPointer(game);
     this.hits=[];this.card=null;this.viewport=null;
     const root=this.modal();
     if(root!==this.lastRoot){
@@ -115,12 +117,17 @@ export class NativeUI extends Characters {
     g.save();
     try{
       if(home)this.welcome(home);
-      else if(!menu)paintLive(this,game);
+      else if(!menu){
+        const guide=document.getElementsByClassName('bt-guide')[0];
+        if(guide&&!guide.hidden)this.buttons(guide.querySelectorAll('button'),368,605,764,48);
+        else paintLive(this,game);
+      }
       if(!root)return;
       this.hits=[];
       if(root.id==='atc-set')this.settings(root);
       else if(root.id==='atc-map')paintMap(this,root);
-      else if(root.id==='atc-creator'||root.matches('.fp')&&root.querySelector('.fp-stage'))this.character(root);
+      else if(root.classList.contains('bt-veil'))this.shop(root);
+      else if(root.id==='atc-creator'||root.querySelector('.fp-stage,.fit-view'))this.character(root);
       else this.ordinary(root);
     }finally{g.restore();}
   }

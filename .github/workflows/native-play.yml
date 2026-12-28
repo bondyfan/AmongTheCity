@@ -24,6 +24,7 @@ jobs:
             /package.json
             /server-config.js
             /server-city/races/course.js
+            /server-city/account-proxy.js
             /js/
             /libs/
             /index.html
@@ -45,6 +46,13 @@ jobs:
             /public/data/ground/
             /public/data/regions/cz/
       - run: npm ci --prefix desktop/native --ignore-scripts --no-audit --no-fund
+      - name: Check save restoration, account handoff and setup dependencies
+        run: |
+          node --max-old-space-size=3072 --test --test-concurrency=1 desktop/native/session.test.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") -and !(Get-Command ISCC.exe -ErrorAction SilentlyContinue)) {
+            choco install innosetup --no-progress -y
+          }
       - name: Package Windows installer
         run: python desktop/native/package.py AmongTheCity-Native.exe
       - name: Install as current user and open the menu
@@ -79,6 +87,14 @@ jobs:
             if (Test-Path "$base\start.log") { Get-Content "$base\start.log" }
             if (!$job.HasExited) { $job.Kill($true) }
           }
+      - name: Check uninstall leaves the player profile alone
+        run: |
+          $base = Join-Path $env:LOCALAPPDATA 'AmongTheCity\NativeTest\check'
+          $app = Join-Path $env:LOCALAPPDATA 'Programs\Among The City'
+          $before = (Get-FileHash "$base\profile.json").Hash
+          $job = Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
+          if ($job.ExitCode -ne 0 -or (Test-Path "$app\AmongTheCity.exe")) { throw 'Uninstall failed' }
+          if ((Get-FileHash "$base\profile.json").Hash -ne $before) { throw 'Profile changed' }
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
           name: AmongTheCity-Native-x64

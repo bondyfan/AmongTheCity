@@ -120,7 +120,8 @@ export class Characters extends Forms {
       this.hit(canvas,145,113,470,540,null,{canvas:true});
     }else this.text(label(find('.fp-status'))||'Načítám náhled…',380,375,16,soft,600,420,'center');
     this.button(find('.fp-view,.atc-cr-view'),161,102,134,37,{fill:'#101b29dd',size:14});
-    this.text(label(find('.fp-stage small,.atc-cr-hint')),380,668,13,soft,600,415,'center');
+    this.text(label(find('.fp-stage small,.atc-cr-hint,.fit-view small')),380,668,13,soft,600,415,'center');
+    if(find('.fit-tabs'))return this.closet(root,636,100,475);
     const owner=find('.fp-scroll,.atc-cr-list');
     const x=636,w=475;
     if(!owner)return;
@@ -140,5 +141,37 @@ export class Characters extends Forms {
       this.button(primary,x,y,w,49,{primary:true,size:17});
       if(second)this.button(second,x,y+55,w,40,{fg:'#ffbb88'});
     }
+  }
+  closet(root,x,y,w){
+    const find=s=>root.querySelector(s);
+    y=this.buttons(find('.fit-tabs').children,x,y,w,42);
+    y+=12;
+    const list=find('.fit-list');
+    this.area(list,x,y,w,286,top=>{
+      for(const row of list.children){
+        this.button(row,x,top,w,55,{text:''});
+        this.box(x+15,top+15,25,25,row.querySelector('i')?.style.background||line,12,line);
+        this.text(label(row.querySelector('span')),x+53,top+27,16,white,650,w-193);
+        this.text(label(row.querySelector('small')),x+w-15,top+27,14,soft,600,122,'right');
+        top+=62;
+      }
+      return top;
+    });
+    y+=303;
+    this.text(label(find('.fit-status')),x,y+20,17,accent,700,w);
+    const buy=find('.fit-buy');
+    this.button(buy,x,y+48,w,50,{primary:!buy.disabled,size:17});
+    this.paragraph(label(find('.fit-foot')),x,y+117,w,14);
+    if(find('.bt-turn'))this.buttons(find('.bt-turn').children,x,y+132,w,38);
+  }
+  shop(veil){
+    const card=veil.querySelector('.bt-card');
+    if(!Object.hasOwn(card,'offsetWidth'))Object.defineProperty(card,'offsetWidth',{value:524});
+    this.card={x:736,y:32,w:524,h:656};
+    this.box(736,32,524,656,'#0d141ef8',12,line);
+    this.text(label(card.querySelector('header b')),757,65,21,white,750,255);
+    this.text(label(card.querySelector('header span')),1193,65,16,accent,650,166,'right');
+    this.button(card.querySelector('.bt-close'),1205,45,38,38,{size:21});
+    this.closet(card,759,99,478);
   }
 }

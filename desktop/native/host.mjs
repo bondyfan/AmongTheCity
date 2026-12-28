@@ -147,6 +147,18 @@ export function installHost(context,width,height){
   const {window:w}=new JSDOM(readFileSync(new URL('index.html',root),'utf8'),{url:origin,pretendToBeVisual:true});
   const errors=[];
   w.addEventListener('error',event=>errors.push(event.error??event.message));
+  // Some game features use a Node abort signal for both an asset request
+  // and a DOM listener. Bridge the two realms without replacing fetch signals.
+  const listen=w.EventTarget.prototype.addEventListener;
+  w.EventTarget.prototype.addEventListener=function(type,fn,opts){
+    if(opts?.signal && !(opts.signal instanceof w.AbortSignal)){
+      if(opts.signal.aborted)return;
+      const controller=new w.AbortController();
+      opts.signal.addEventListener('abort',()=>controller.abort(),{once:true});
+      opts={...opts,signal:controller.signal};
+    }
+    return listen.call(this,type,fn,opts);
+  };
   installCanvas(w,context);
   installImages(w);
   Object.assign(w,{innerWidth:width,innerHeight:height,ImageData,Path2D,fetch:assets,

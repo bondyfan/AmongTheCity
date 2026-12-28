@@ -4,7 +4,7 @@ import {installHost,portrait} from './host.mjs';
 import {station} from './scene.mjs';
 import {persistentStorage} from './storage.mjs';
 import {signIn} from './signin.mjs';
-import {NativeUI} from './ui.mjs';
+
 
 export function registerGPU(binding){
   if(process.versions.chrome||process.versions.electron)throw Error('Requires native Node.js');
@@ -18,11 +18,18 @@ export async function boot(selected,display,options){
   const host=installHost(display,1280,720);
   if(drive)station();
   else persistentStorage(window,process.env.ATC_OUTPUT);
-  const {bindNativeDisplay}=await import('../../js/render-host.js');
+  const surface=await import('../../js/render-host.js');
   const canvas=document.createElement('canvas');
-  bindNativeDisplay(canvas);
-  const {nativeDisplay}=await import('../../js/render-host.js');
-  nativeDisplay.signIn=signIn;
+  surface.bindNativeDisplay(canvas);
+  surface.nativeDisplay.signIn=signIn;
+  Object.defineProperties(document,{
+    fullscreenEnabled:{value:true},
+    fullscreenElement:{get:()=>win.fullscreen?document.documentElement:null},
+  });
+  document.documentElement.requestFullscreen=async()=>win.setFullscreen(true);
+  document.exitFullscreen=async()=>win.setFullscreen(false);
+  for(const name of ['enterFullscreen','leaveFullscreen'])win.on(name,()=>document.dispatchEvent(new window.Event('fullscreenchange')));
+  const {NativeUI}=await import('./ui.mjs');
   let context;
   try{
     const {AudioContext}=await import('node-web-audio-api');
@@ -31,6 +38,9 @@ export async function boot(selected,display,options){
   }catch(error){console.warn('Audio unavailable',error.message);}
   const {getSettings,initSettings}=await import('../../js/settings.js');
   const {loading}=await import('../../js/loading/screen.js');
+  const {fillCampaigns}=await import('../../js/campaignmenu.js');
+  const campaigns=e=>fillCampaigns(e.detail.box,{inGame:false},{});
+  window.addEventListener('atc:campaigns',campaigns);
   const audio=await import('../../js/audio.js');
   if(context)audio.initAudio();
   const ui=new NativeUI({win,sdl,hud,info:selected.info,portrait,quit});
@@ -57,8 +67,7 @@ export async function boot(selected,display,options){
         if(test?.menu)await test.menu({ui,display,win,sdl,selected,portrait});
       }else{
         const phase=document.querySelector('#enter-label')?.textContent;
-        const percent=document.querySelector('#load-percent')?.textContent;
-        await cover(phase||'Připravuji město',percent);
+        await cover(phase||'Připravuji město',loading.progress());
       }
       await wait(visible?35:18);
     }
@@ -77,6 +86,7 @@ export async function boot(selected,display,options){
     choice=await pump(showMenu(()=>{}),true);
   }
   if(stopped()||!choice){ui.dispose();host.close();return;}
+  window.removeEventListener('atc:campaigns',campaigns);
   ui.menu=false;
   console.log('Starting',choice.mode,choice.world??'',choice.freeLook?.slice(0,26)??'');
   loading.enter(choice);

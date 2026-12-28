@@ -19,7 +19,7 @@ export async function play(test){
   const work=sdl.video.displays[0]?.usable;
   const scale=test||!work?1:Math.min(1,(work.width-30)/1280,(work.height-64)/720);
   const win=sdl.video.createWindow({title:'Among The City  |  '+info.name,
-    width:Math.max(480,Math.floor(scale*1280)),height:Math.max(270,Math.floor(scale*720)),resizable:true,accelerated:false,vsync:0,visible:!test||!!test.menu});
+    width:Math.max(480,Math.floor(scale*1280)),height:Math.max(270,Math.floor(scale*720)),resizable:true,accelerated:false,vsync:0,visible:!test||!!test.menu&&process.platform==='win32'});
   let quit=false,game,fatal;
   win.on('beforeClose',e=>{e.prevent();quit=true;});
   win.on('error',error=>{fatal=error;});
@@ -92,7 +92,7 @@ export async function play(test){
       // A test drive starts the same 30-second meter as F8. Continue in
       // the normal frame loop until the report has been written.
       if(meter.left!==30||!ready)throw Error('Missing native play test');
-    }else await cover('Připravuji první snímek a stíny…', '98');
+    }else await cover('Připravuji první snímek a stíny…', '99');
     await turn();
     while(!quit){
       if(fatal)throw fatal;
@@ -109,7 +109,7 @@ export async function play(test){
       }
       if(now>=nextHud){
         if(now>clearAt)state.message='';
-        hud.paint(a,state,meter);
+        hud.paint(a,state,meter,false);
         ui.paint({menu:false,game:a,suspended:state.paused||state.help});
         display.updateHud(hud.g,true);
         nextHud=now+(state.paused?500:ui.open?40:100);

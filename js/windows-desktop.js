@@ -1,3 +1,4 @@
+import { nativeDisplay } from './render-host.js';
 import { MOBILE } from './mobile.js';
 import { el } from './panel.js';
 
@@ -20,7 +21,7 @@ export function windowsMode(host, mobile) {
   return desktop ? 'desktop' : 'browser';
 }
 
-export const windows = typeof document === 'undefined' ? null : windowsMode(globalThis, MOBILE);
+export const windows = typeof document === 'undefined' || nativeDisplay ? null : windowsMode(globalThis, MOBILE);
 let offered = false;
 function remember() {
   offered = true;

@@ -32,7 +32,32 @@ export function attach(ui){
   const codes=sdl.keyboard.SCANCODE;
   const previous=document.elementFromPoint;
   const captured=new Map();
-  let press=null;
+  let press=null,lock=null,worldPress=false;
+  const releaseLock=()=>{
+    worldPress=false;
+    if(!lock)return;
+    lock=null;
+    if(!win.destroyed&&win.relativeMouseMode)win.setRelativeMouseMode(false);
+    fire(document,'pointerlockchange');
+  };
+  // The shared renderer requests pointer lock from its first genuine click.
+  // No Cursor API is needed in the game and the user can always leave with Esc.
+  Object.defineProperty(document,'pointerLockElement',{configurable:true,get:()=>lock});
+  document.exitPointerLock=releaseLock;
+  window.addEventListener('blur',releaseLock);
+  on('blur',releaseLock);
+  ui.syncPointer=game=>{
+    const canvas=game?.renderer?.domElement;
+    if(canvas&&!canvas.requestPointerLock)canvas.requestPointerLock=()=>{
+      if(!ui.open&&!ui.suspended&&!win.destroyed&&game?.settings?.mouseLook){
+        win.setRelativeMouseMode(true);
+        if(win.relativeMouseMode){lock=canvas;fire(document,'pointerlockchange');}
+      }
+      return Promise.resolve();
+    };
+    ui.worldCanvas=canvas;
+    if(lock&&(ui.open||ui.suspended||!game?.settings?.mouseLook))releaseLock();
+  };
   function point(e,mode){
     const touch=mode==='touch';
     ui.mx=((touch?e.x*win.width:e.x)-win.width/2)/zoom()+640;
@@ -50,7 +75,7 @@ export function attach(ui){
       pointer('pointercancel',press.el,press.id);
       pointer('lostpointercapture',press.el,press.id);
     }
-    press=null;
+    press=null;worldPress=false;
   }
   const lookup=(x,y)=>ui.hits.findLast(h=>inside(h,x,y))?.el??null;
   document.elementFromPoint=lookup;
@@ -73,6 +98,7 @@ export function attach(ui){
   }
   function mouse(type,e,touch){
     if(!touch&&e.touch)return ui.open;
+    if(ui.suspended||lock)return false;
     const modal=ui.modal();
     if(!touch&&type!=='move'&&e.button!==1)return !!modal;
     const id=touch?e.fingerId:e.pen?'pen':1;
@@ -80,13 +106,21 @@ export function attach(ui){
     const before=!!modal||ui.menu;
     if(type==='down'){
       if(press)cancel();
+      worldPress=!touch&&!before&&!hit&&!!ui.worldCanvas;
       if(hit||before)press={...hit,id,x0:ui.mx,y0:ui.my,modal,
         outside:!!modal&&!!ui.card&&!inside(ui.card,ui.mx,ui.my)&&inside({x:0,y:0,w:1280,h:720},ui.mx,ui.my)};
       if(hit?.canvas)pointer('pointerdown',hit.el,id);
       if(hit)updateDrag(hit);
       return before||!!hit;
     }
-    if(!press||press.id!==id)return before;
+    if(type==='up'&&worldPress&&!touch){
+      worldPress=false;
+      if(!before&&!hit)ui.worldCanvas?.click();
+    }
+    if(!press||press.id!==id){
+      if(type==='move'&&hit?.map)pointer('pointermove',hit.el,id);
+      return before;
+    }
     const p=press;
     if(type==='move'){
       if(p.canvas)pointer('pointermove',p.el,id);
@@ -121,18 +155,24 @@ export function attach(ui){
     }else ui.scrollY=clamp(ui.scrollY+delta*60,ui.scrollMax);
     return true;
   });
-  const special=['M','P','L'];
+  const special=['M','P','L','Y','T','K','O','U','I','N','B','G','J','Z','X'];
   on('keyDown',e=>{
     if(e.alt||e.super)return;
     const is=name=>codes[name]!==undefined&&e.scancode===codes[name];
     const modal=ui.modal();
-    if(is('F11')&&!e.repeat&&ui.menu){win.setFullscreen(!win.fullscreen);return true;}
-    if(is('F2')&&!e.repeat&&(!modal||modal.id==='atc-set')&&!ui.suspended){
+    if(is('ESCAPE')&&lock){releaseLock();return true;}
+    if(is('F11')&&!e.repeat&&(ui.menu||modal)){win.setFullscreen(!win.fullscreen);return true;}
+    if(is('F2')&&!e.repeat&&(!modal||modal.id==='atc-set')&&!ui.suspended&&(ui.menu||ui.worldCanvas)){
+      releaseLock();
       document.getElementById('atc-gear')?.click();return true;
     }
     if(!modal&&!ui.menu){
-      if(ui.suspended)return;
+      if(ui.suspended||!ui.worldCanvas)return;
       if(document.body.classList.contains('story-cinema')&&is('ESCAPE')){
+        if(!e.repeat)ui.escape();
+        return true;
+      }
+      if(is('ESCAPE')&&document.getElementsByClassName('bt-guide').length){
         if(!e.repeat)ui.escape();
         return true;
       }
@@ -208,6 +248,10 @@ export function attach(ui){
   };
   return ()=>{
     cancel();
+    releaseLock();
+    window.removeEventListener('blur',releaseLock);
+    delete document.pointerLockElement;
+    delete document.exitPointerLock;
     for(const [name,fn] of listeners)win.removeListener(name,fn);
     if(document.elementFromPoint===lookup)document.elementFromPoint=previous;
   };

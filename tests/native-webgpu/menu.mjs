@@ -24,6 +24,13 @@ export async function menu({ui,display,selected,portrait}){
     if(!c||!portrait(c))return;
     assert.equal(c.dataset.api,'webgpu');
     assert.match(c.dataset.body,/^hg_/);
+    if(document.querySelector('.fp-go')?.textContent.includes('Pokračovat')){
+      body=c.dataset.body;
+      console.log('Restoring HG checkpoint',body);
+      step=4;
+      assert(ui.click('.fp-go'));next();
+      return;
+    }
     const {creatorOptions}=await import('../../js/characters/appearance.js');
     assert.equal(creatorOptions().identities.length,120);
     const first=document.querySelector('.atc-cr-faces button:not([aria-pressed=true])');
@@ -59,7 +66,7 @@ export async function entered({game,display,hud,state,meter,selected}){
   await display.save(file('Player'));
   const {freeProfiles}=await import('../../js/free-profiles.js');
   const profile=freeProfiles().profiles.find(p=>p.code===choice.freeLook);
-  assert(profile);
+  assert(profile?.resume,'Persistent character checkpoint missing');
   console.log('Native character selected',body,'resume',profile.resume);
   assert(ui.click('#atc-gear'));
   assert(document.querySelector('#atc-set.atc-open'));

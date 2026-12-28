@@ -20,7 +20,7 @@ export class Forms extends Surface {
     if(el.type==='checkbox'||el.type==='radio'){
       this.check(el,x,y,w,text||label(el.parentElement));return y+39;
     }
-    const col=text?Math.round(.49*w):0;
+    const col=text?Math.round((w<450 ? .42 : .49)*w):0;
     this.text(text,x,y+19,15,soft,600,col-8);
     x+=col;w-=col;
     if(el.tagName==='SELECT'){
@@ -50,29 +50,43 @@ export class Forms extends Surface {
     return y+45;
   }
   settings(root){
-    const x=296,w=688;
+    const x=184,w=912;
     const find=q=>root.querySelector(q);
-    this.panel(x-24,28,w+48,664,label(find('h2')),'Esc   Zpět',find('.atc-set-close'));
+    this.panel(x-24,28,w+48,664,label(find('h2')),'',find('.atc-set-close'));
+    const full=find('.atc-set-head .atc-fullscreen');
+    this.button(full,x+w-248,40,198,36,{text:this.win.fullscreen?'Zpět do okna   F11':'Celá obrazovka   F11',
+      action:()=>this.win.setFullscreen(!this.win.fullscreen)});
     const tabs=root.querySelectorAll('.atc-set-tab');
     this.buttons(tabs,x,102,w,38);
     const fields=settingsRows();
     this.area(find('.atc-set-page.on'),x,155,w,520,y=>{
+      let second=false;
       for(const row of fields){
         const {control,section,value,label:title}=row;
-        if(control?.matches('.atc-set-tab,.atc-set-close'))continue;
-        if(section){
+        if(control?.matches('.atc-set-tab,.atc-set-close,.atc-fullscreen'))continue;
+        const preset=control?.name==='preset';
+        const cell=!preset&&(value||control&&control.tagName!=='BUTTON')&&title.length<37;
+        if(!cell&&second){second=false;y+=57;}
+        if(cell||preset){
+          const width=preset?w:(w-10)/2;
+          const left=second?x+width+10:x;
+          this.box(left,y,width,49,preset?'#263248':'#151f2d',8,preset?'#455b7b':line);
+          if(control)this.field(control,left+12,y+6,width-24,title);
+          else{
+            this.text(title,left+12,y+24,14,'#99a4ae',600,width*.55);
+            this.text(value,left+width-12,y+24,14,soft,650,width*.4,'right');
+          }
+          if(second||preset)y+=57;
+          second=!second&&!preset;
+        }else if(section){
           this.box(x,y+7,w,1,line,0);
           this.text(title,x,y+31,18,accent,750,w);
           y+=52;
-        }else if(!control&&value){
-          this.text(title,x,y+17,15,soft,600,w*.55);
-          this.text(value,x+w-9,y+17,15,'#99a4ae',650,w*.4,'right');
-          y+=43;
         }else if(!control){
           y=this.paragraph(title,x,y+1,w,14,'#aabacd')+10;
         }else y=this.field(control,x,y,w,control.tagName==='BUTTON'&&!value?'':title);
       }
-      return y;
+      return y+(second?57:0);
     });
   }
   content(root,x,y,w){

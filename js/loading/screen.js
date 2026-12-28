@@ -115,6 +115,7 @@ function fail(error) {
 
 export const loading = {
   begin, enter, phase, step, destination, fail,
+  progress: () => work?.value() ?? 0,
   catalogueLoaded() { catalogueReady = true; step('people'); },
   hide() { mobileStart?.stop(); cancelAnimationFrame(animation); root.style.visibility = 'hidden'; },
   complete,

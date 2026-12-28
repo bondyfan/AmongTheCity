@@ -36,5 +36,5 @@ export function persistentStorage(w,dir) {
     };
   }
   if(!storage.getItem('atc-settings')) storage.setItem('atc-settings',JSON.stringify({
-    preset:'high',graphicsApi:'webgpu',resScale:1,volume:.45,mouseLook:false,v:2}));
+    preset:'high',graphicsApi:'webgpu',resScale:1,showFps:true,volume:.45,mouseLook:false,v:2}));
 }
