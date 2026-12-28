@@ -24,6 +24,7 @@ jobs:
             /js/
             /libs/
             /index.html
+            /css/
             /public/assets/people/
             /public/assets/stores/
             /public/assets/miru/

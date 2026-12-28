@@ -123,7 +123,8 @@ export function installHost(context,width,height){
     'localStorage','sessionStorage','getComputedStyle','matchMedia','Image','ImageData','Path2D','Audio',
     'HTMLImageElement','HTMLCanvasElement','HTMLVideoElement','HTMLElement','Element','Node','CustomEvent','Event',
     'ProgressEvent','Option','DOMParser','FormData','File','FileReader','HTMLInputElement','HTMLSelectElement','MutationObserver','addEventListener','removeEventListener','dispatchEvent']){
-    globalThis[key]=typeof w[key]==='function' && /^[a-z]/.test(key)?w[key].bind(w):w[key];
+    const value=typeof w[key]==='function' && /^[a-z]/.test(key)?w[key].bind(w):w[key];
+    Object.defineProperty(globalThis,key,{configurable:true,writable:true,value});
   }
   const callbacks=new Map();
   let next=0;
