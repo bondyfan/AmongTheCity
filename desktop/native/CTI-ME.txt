@@ -1,0 +1,49 @@
+AMONG THE CITY    /    PARDUBICE    /    WINDOWS x64    /    TEST 0.1
+
+Rozbal celý ZIP do jedné složky. Spusť AmongTheCityNative.exe.
+Oba soubory DLL ponech u hry. Prohlížeč ani účet nepotřebuješ.
+Tato testovací verze obsahuje jízdu v okolí pardubického nádraží.
+Původní webová hra, uložené pozice a postup zůstávají beze změny.
+
+OVLÁDÁNÍ
+WASD nebo šipky    řízení, plyn a zpátečka
+Mezerník           brzda
+B                  osm sekund automatické jízdy pro srovnání FPS
+C                  změna kamery
+R                  návrat před nádraží
+U                  DLSS Quality, Balanced, Performance, Ultra Performance, DLAA a vypnuto
+F                  experimentální Frame Generation v dostupných režimech a vypnuto
+L                  nízká latence přes NVIDIA NVAPI, při FG zůstává zapnutá
+V                  synchronizace s displejem
+H                  skrýt nebo zobrazit údaje
+F11                celá obrazovka
+Esc                ukončit
+
+GRAFIKA A MĚŘENÍ
+Hra vybírá dostupnou RTX před integrovanou grafikou. Pokud RTX nenajde,
+zvolí další dostupnou hardwarovou kartu pro DirectX 12. V titulku okna
+a vlevo nahoře je skutečná karta. FPS v prvním řádku udává frekvenci
+herní smyčky. U FG jsou zvlášť snímky vygenerované navíc.
+U podporované karty začíná hra s DLSS Quality. Zkratka N/A znamená,
+že ovladač nebo hardware danou funkci neposkytuje. Generování snímků
+vyžaduje i funkční režim nízké latence. Není zapnuté automaticky.
+Spuštění s parametrem --require-rtx vyžaduje RTX, jinak zobrazí chybu.
+Parametr --native-resolution vypíná při startu DLSS Super Resolution.
+
+První dvě minuty jízdy se zapisují lokálně do souboru
+%LOCALAPPDATA%\AmongTheCity\native.log
+Nové spuštění záznam přepíše. Pro srovnání po zahřátí hry stiskni B,
+počkej na výsledek, přepni režim přes U a znovu stiskni B. Hra vynechá
+první sekundu a změří průměr FPS a 99. percentil délky snímku v ms.
+Výsledky najdeš v záznamu i po uplynutí prvních dvou minut. Klávesou R
+můžeš test přerušit. Hra po konci testu vrátí řízení hráči.
+
+AUTOŘI A LICENCE
+Among The City. Mapová data © OpenStreetMap contributors (ODbL).
+https://www.openstreetmap.org/copyright
+Výškopis ČÚZK, DMR 5G. https://geoportal.cuzk.cz/
+NVIDIA® DLSS™ SDK a NGX SDK, NVIDIA Corporation.
+This software contains source code provided by NVIDIA Corporation.
+Na součásti NVIDIA se vztahují přiložené podmínky LICENSE-NVIDIA.txt.
+Jsou součástí tohoto prototypu a nesmí se samostatně distribuovat.
+Další licence jsou ve složce Licenses.

@@ -1,2 +1,6 @@
 /target
 /*.atc.gz
+/node_modules
+/*.png
+/package
+/*.log
