@@ -63,10 +63,35 @@ export function distantTree(bare=false) {
       limb(fork,side(a-.35,Math.min(1.,start.y+.77),r*.84),.017,.004);
     }
   }
-  const proxy = models[key] = new T.BufferGeometry();
-  for (const [name,data,size] of [['position',positions,3],['normal',normals,3],['color',colors,3],['uv',uv,2]])
+  return models[key]=indexCrown(positions,normals,colors,uv);
+}
+
+// Built once per season. Share only bit-identical vertices across adjacent
+// faces, preserving normal seams, winter tags and the original draw order.
+function indexCrown(positions,normals,colors,uv) {
+  const attributes=[['position',positions,3],['normal',normals,3],['color',colors,3],['uv',uv,2]];
+  const ids=new Map(), index=[], vertex=new Float32Array(11);
+  const bits=new Uint32Array(vertex.buffer);
+  for(let i=0;i<positions.length/3;i++) {
+    let k=0;
+    for (const [,data,size] of attributes)
+      for (let j=0;j<size;j++) vertex[k++]=data[i*size+j];
+    const key=bits.join();
+    let id=ids.get(key);
+    if (id===undefined) {
+      id=ids.size;
+      ids.set(key,id);
+      for (const [,data,size] of attributes)
+        for (let j=0;j<size;j++) data[id*size+j]=data[i*size+j];
+    }
+    index.push(id);
+  }
+  const proxy=new T.BufferGeometry();
+  for (const [name,data,size] of attributes) {
+    data.length=ids.size*size;
     proxy.setAttribute(name,new T.Float32BufferAttribute(data,size));
-  return proxy;
+  }
+  return proxy.setIndex(index);
 }
 
 const smooth = T.MathUtils.smoothstep;

@@ -19,6 +19,7 @@ export class GraphicsApi {
     const generation = ++this.generation;
     this.release();
     if (!this.supported) {
+      if (api === 'webgpu') this.onFailure?.({ name:'NotSupportedError' });
       this.onStatus(unavailable, api === 'webgpu');
       return;
     }
@@ -31,6 +32,7 @@ export class GraphicsApi {
       if (generation !== this.generation) return;
       ++this.generation;
       console.warn('WebGPU:', err);
+      this.onFailure?.(err);
       this.release();
       const reason = err?.name === 'NotSupportedError' ? unavailable :
         'WebGPU se nepodařilo spustit nebo bylo přerušeno.';

@@ -1479,17 +1479,18 @@ export class Vehicles {
       // world X, which tilts a car driving east sideways. With pitch and roll
       // at zero the two orders are identical, so nothing that only writes
       // heading (the traffic AI, the net layer) notices.
-      m.rotation.order = 'YXZ';
-      m.rotation.set(car._gp ?? 0, car.heading, car._gr ?? 0);
+      m.rotation.set(car._gp ?? 0, car.heading, car._gr ?? 0, 'YXZ');
       const cabin = m.userData.cabin?.userData;
       if (cabin) turnWheel(cabin, car.steer);
       const spin = car.speed * dt / m.userData.wheelR;
       for (let i = 0; i < 4; i++) {
-        const w = car.wheels[i];
+        const r = car.wheels[i].rotation;
         // forward (−z) travel spins the axle negative; wrap so the angle
         // never drifts into float-precision territory on long drives
-        if (i < 2 || !car._bLive || !car._hbPrev) w.rotation.x = (w.rotation.x - spin) % (Math.PI * 2);
-        w.rotation.y = (i<2 ? -car.steer : 0)+(car.crush?.toe[i] ?? 0);   // steer right → yaw right (−y)
+        const roll = i < 2 || !car._bLive || !car._hbPrev ? (r.x - spin) % (Math.PI * 2) : r.x;
+        const steer = (i<2 ? -car.steer : 0)+(car.crush?.toe[i] ?? 0);
+        // Both components feed the same quaternion. Skip stationary wheels.
+        if (r.x !== roll || r.y !== steer) r.set(roll, steer, r.z);
       }
       // suspension: lean OUT of turns, squat on throttle, dive on the brakes
       const acc = (car.speed - car._pv) / Math.max(dt, 1e-4);

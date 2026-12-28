@@ -683,7 +683,7 @@ export class CityWorld {
     this._inflight = new Map();
     this.pool = takeMeshPool();
     this._poolFails = 0;
-    // On the ground, in play: a full-detail cell waits for a worker instead of
+    // On the ground, in play: a full or shell cell waits for a worker instead of
     // being started on this thread. Set by main.js with the other pacing
     // knobs; off (the old behaviour) during boot, in the air and in tests.
     this.workersFirst = false;
@@ -1252,11 +1252,13 @@ export class CityWorld {
     // cell is 40 percent more work than it was before the streets, roofs, trees
     // and street furniture went in. A worker comes free within a few hundred
     // milliseconds and the view ring is sixteen seconds of driving deep, so on
-    // the ground a full cell simply waits its turn. Two things do not wait: a
+    // the ground a full cell simply waits its turn. Forest shells also take
+    // up to 33 ms in one generator step, beyond the frame budget. They use
+    // the same worker path, with their original detail. Two things do not wait: a
     // cell the workers cannot take (declined above), and a HOLE within a cell
     // of the player, where being late is a missing street under the wheels.
     // And nothing waits on a line that is delivering seconds late (pool.slow).
-    if (this.workersFirst && !declined && lod === 'full'
+    if (this.workersFirst && !declined && (lod === 'full' || lod === 'shell')
       && this.pool && !this.pool.dead && this.pool.ready > 0 && !this.pool.slow
       && !(Math.max(Math.abs(cx - fx), Math.abs(cz - fz)) <= 1 && !this.built.has(key)))
       return false;

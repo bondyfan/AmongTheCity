@@ -170,6 +170,33 @@
 .load-error :is(.load-chart,.load-stripes) { display:none; }
 .load-error #enter-label { overflow-wrap:anywhere; max-height:40cqh; overflow:auto; user-select:text; }
 
+/* Still works if the menu module itself never arrives. */
+.load-mobile-menu { display:none; }
+@media (pointer:coarse) {
+  .load-body[hidden] + .load-mobile-menu { display:flex; align-items:center; gap:1em; }
+  .load-mobile-menu a { animation:load-retry 20s steps(1,end); }
+}
+@keyframes load-retry {
+  from { opacity:0; pointer-events:none; }
+  to { opacity:1; pointer-events:auto; }
+}
+.mobile-start-help {
+  position:fixed; z-index:100;
+  inset:auto max(14px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) auto;
+  display:flex; flex-wrap:wrap; align-items:center; gap:10px;
+  width:min(415px,48vw); padding:12px 14px; border-radius:12px;
+  background:#101923; color:#fffaf3; border:1px solid #fff3;
+  font:600 14px/1.35 system-ui,sans-serif;
+}
+.mobile-start-help span { flex:1 1 155px; }
+.mobile-start-help button, .load-mobile-menu a {
+  background:#ff924a; color:#14171a; font:700 14px/1.25 system-ui,sans-serif;
+  border:0; border-radius:8px; padding:14px; text-decoration:none; touch-action:manipulation;
+}
+@media (orientation:portrait) {
+  .mobile-start-help { inset:39dvh 5vw auto; width:auto; }
+}
+
 /* While the roster opens, keep the existing panel's close and backdrop
    controls. The map underneath shows actual model progress. */
 .fp.atc-pn-back.fp-loading { background: transparent; backdrop-filter: none; }

@@ -26,6 +26,8 @@ import * as T from 'three';
 import { carBodyData } from '../carbody-data.js';
 import { distantTree, treeInstance, packGrove, groveValid } from './trees.js';
 import { geometryBuffers, upload } from './geometry.js';
+import { sceneBuffers } from './scene-buffers.js';
+import { writeProduct, writeRect, writeGlass } from './scene-instances.js';
 import { collectTreePool } from './tree-views.js';
 import { birdInstance, collectBirds } from './birds.js';
 import { DOG } from './dog-coat.js';
@@ -40,9 +42,12 @@ import { writeTransform } from './instance-transform.js';
 // The firstInstance argument selects the object's range in the table.
 export const STRIDE = 40;
 const model = new T.Matrix4(), local = new T.Matrix4(), bind = new T.Matrix4();
+const identity = new T.Matrix4(), zero = new T.Vector3();
 const white = new T.Color();
 const spriteSize = new T.Vector3(), spritePoint = new T.Vector3(), spin = new T.Quaternion();
 const forward = new T.Vector3(0,0,1);
+const matrixAt = T.InstancedMesh.prototype.getMatrixAt;
+const version = a => (a?.data ?? a)?.version;
 const cabinRows=['uCabA','uCabB','uCabC','uCabS','uDoorA','uDoorB','uDoorC','uCabD'];
 const front = (a,b) => a.order - b.order || a.material.id - b.material.id;
 const back = (a,b) => a.order - b.order || b.distance - a.distance;
@@ -300,9 +305,10 @@ export class SceneDraws {
     const first = this.count;
     const count = o.isInstancedMesh ? Math.min(o.count,o.instanceMatrix.count) : 1;
     if (count < 1) return;
-    const buffers = geometryBuffers(device,cache.get(g),g);
+    const buffers = sceneBuffers(device,cache.get(g),g);
     const pos = o.matrixWorld.elements, eye = camera.position;
     const draw = { buffers, material:m, start, size:end-start, first, count, order:o.renderOrder, blocks:null, kind:-1,
+      facade:undefined, retained:undefined, leaves:undefined, boughs:undefined, crown:undefined,
       distance:(pos[12]-eye.x)**2 + (pos[13]-eye.y)**2 + (pos[14]-eye.z)**2 };
     if (o.userData.treePool) {
       const views=1+Number(shadow)+Number(indirect)+(mirror ? this.windows.active.length : 0);
@@ -345,7 +351,7 @@ export class SceneDraws {
     if (!venue && count >= 24 && !group && !attr.skinIndex && !attr.iPaint && !attr.chassis && !attr.sigState &&
         (!tree || tree===10) && !m.uniforms?.contacts && this.retain(device,cache,o,g,m,draw,tree===10)) return;
     this.instances = reserve(this.instances, (first+count)*STRIDE);
-    if (count > 8 && !attr.skinIndex && !attr.iPaint && !attr.aUvRect && !attr.aLit &&
+    if (count > 8 && !attr.skinIndex && !attr.iPaint &&
         !attr.chassis && !m.uniforms?.contacts) {
       this.batchInstances(o,g,m,count,eye);
     } else for (let i=0; i<count; i++) this.instance(o,g,m,i,eye);
@@ -371,7 +377,10 @@ export class SceneDraws {
     const record = cache.get(o);
     const { instanceMatrix:matrix, instanceColor:color } = o;
     const { aUvRect:rect, aLit:lit, aHome:home, position } = g.attributes;
-    const positionVersion=(position.data??position).version;
+    const positionVersion=version(position);
+    // The first tint may be black and the first atlas cell may suppress
+    // emission. Those two values are not always represented in slot zero.
+    const tint=color && m.color, emission=rect && m.emissive;
     const { count } = draw;
     // Objects re-written each frame use the single dynamic upload instead.
     if (record.changed === cache.frame-1 && record.matrixVersion !== matrix.version) {
@@ -382,25 +391,32 @@ export class SceneDraws {
     }
     let dirty = record.epoch !== this.epoch || record.matrix !== matrix || record.matrixVersion !== matrix.version ||
       record.position!==position || record.positionVersion!==positionVersion ||
-      record.color !== color || record.colorVersion !== color?.version || record.count !== count ||
-      record.rect !== rect || record.rectVersion !== rect?.version || record.lit !== lit || record.litVersion !== lit?.version ||
-      record.home !== home || record.homeVersion !== home?.version || record.material !== m || !record.signature ||
+      record.color !== color || record.colorVersion !== version(color) || record.count !== count ||
+      record.rect !== rect || record.rectVersion !== version(rect) || record.lit !== lit || record.litVersion !== version(lit) ||
+      record.home !== home || record.homeVersion !== version(home) || record.material !== m || !record.signature ||
+      record.tintR!==tint?.r || record.tintG!==tint?.g || record.tintB!==tint?.b ||
+      record.lightR!==emission?.r || record.lightG!==emission?.g || record.lightB!==emission?.b ||
+      record.intensity!==(emission && m.emissiveIntensity) ||
+      record.size!==draw.size || record.transparent!==m.transparent || !record.parent.equals(o.matrixWorld) ||
       record.grove !== grove || (grove && !groveValid(record,this.bare));
     // The first instance includes the parent transform, tint, UV matrix and
     // material properties whose edits need not bump any Three.js version.
     const live = this.instances, first = this.count;
     this.instances = this.staging = reserve(this.staging,count*STRIDE);
     this.count = 0;
-    this.instance(o,g,m,0,this.origin);
+    const atlas=this.instance(o,g,m,0,this.origin);
     if (!dirty) {
       for (let k=0;k<STRIDE;k++) if (this.staging[k] !== record.signature[k]) { dirty = true; break; }
     }
     if (dirty) {
-      Object.assign(record,{epoch:this.epoch,matrix,matrixVersion:matrix.version,color,colorVersion:color?.version,
-        count,rect,rectVersion:rect?.version,lit,litVersion:lit?.version,home,homeVersion:home?.version,
+      Object.assign(record,{epoch:this.epoch,matrix,matrixVersion:matrix.version,color,colorVersion:version(color),
+        count,rect,rectVersion:version(rect),lit,litVersion:version(lit),home,homeVersion:version(home),
+        tintR:tint?.r,tintG:tint?.g,tintB:tint?.b,
+        lightR:emission?.r,lightG:emission?.g,lightB:emission?.b,intensity:emission && m.emissiveIntensity,
+        size:draw.size,transparent:m.transparent,parent:(record.parent ?? new T.Matrix4()).copy(o.matrixWorld),
         position,positionVersion,material:m,changed:cache.frame,signature:this.staging.slice(0,STRIDE)});
       if (rect || lit) {
-        for (let i=1;i<count;i++) this.instance(o,g,m,i,this.origin);
+        this.batchTail(o,g,m,count,this.origin,atlas);
       } else {
         this.count = 0;
         this.batchInstances(o,g,m,count,this.origin);
@@ -425,21 +441,45 @@ export class SceneDraws {
   batchInstances(o,g,m,count,eye) {
     // All instances in a plain batch have the same material. Prepare it
     // once, then compose transforms and apply per-slot colour or phase.
-    const out = this.instances, first = this.count * STRIDE;
-    this.instance(o,g,m,0,eye);
+    const atlas=this.instance(o,g,m,0,eye);
+    this.batchTail(o,g,m,count,eye,atlas);
+  }
+
+  batchTail(o,g,m,count,eye,atlas) {
+    const out=this.instances, first=(this.count-1)*STRIDE;
+    const { aUvRect:rect, aLit:lit, aHome:home }=g.attributes;
+    // House finishes can vary with wall thickness. Keep their per-slot
+    // classification, custom matrices and special material hooks intact.
+    if ((rect || lit) && (!atlas || m.userData.houseFinish || m.vehicleMud || o.getMatrixAt!==matrixAt)) {
+      for (let i=1;i<count;i++) this.instance(o,g,m,i,eye);
+      return;
+    }
     const tint = o.instanceColor, c = m.color ?? white, phases = g.attributes.sigState;
+    const data = o.getMatrixAt===matrixAt && o.instanceMatrix.array;
     for (let i=1; i<count; i++) {
       const k = this.count++ * STRIDE;
       out.copyWithin(k+16,first+16,first+STRIDE);
       if (phases) signalInstance(out,k,phases.getX(i),m.emissiveIntensity);
-      o.getMatrixAt(i,local);
-      model.multiplyMatrices(o.matrixWorld,local);
-      writeTransform(out,k,model,eye);
+      if (data) writeProduct(out,k,o.matrixWorld.elements,data,i*16,eye);
+      else {
+        o.getMatrixAt(i,local);
+        model.multiplyMatrices(o.matrixWorld,local);
+        writeTransform(out,k,model,eye);
+      }
       if (tint) {
         out[k+16] = c.r*tint.getX(i);
         out[k+17] = c.g*tint.getY(i);
         out[k+18] = c.b*tint.getZ(i);
       }
+      if (atlas===7) {
+        // A negative first atlas rectangle masks the underlying emission.
+        if (out[first+30]<0) {
+          out[k+20]=m.emissive ? m.emissive.r*m.emissiveIntensity : 0;
+          out[k+21]=m.emissive ? m.emissive.g*m.emissiveIntensity : 0;
+          out[k+22]=m.emissive ? m.emissive.b*m.emissiveIntensity : 0;
+        }
+        writeRect(out,k,rect,i);
+      } else if (atlas===8) writeGlass(out,k,lit,home,i);
     }
   }
 
@@ -457,9 +497,16 @@ export class SceneDraws {
       const start = this.boneCount;
       this.boneCount += size;
       this.bones = reserve(this.bones,this.boneCount);
-      for (let j=0; j<size; j+=16) {
-        bind.fromArray(skeleton.boneMatrices,j).premultiply(o.bindMatrixInverse)
-          .multiply(o.bindMatrix).toArray(this.bones,start+j);
+      // Citizens bind in model space. Fold their current inverse into
+      // the palette directly, keeping the general path for imported rigs.
+      if (o.bindMatrix.equals(identity)) {
+        const a = o.bindMatrixInverse.elements, b = skeleton.boneMatrices;
+        for (let j=0; j<size; j+=16) writeProduct(this.bones,start+j,a,b,j,zero);
+      } else {
+        for (let j=0; j<size; j+=16) {
+          bind.fromArray(skeleton.boneMatrices,j).premultiply(o.bindMatrixInverse)
+            .multiply(o.bindMatrix).toArray(this.bones,start+j);
+        }
       }
       return 1+start/16;
     }
@@ -552,6 +599,7 @@ export class SceneDraws {
     // The flat street bed under the raised carriageway receives only.
     const bed=out[k+27]===3 && !o.castShadow && a.surf && !a.uv;
     out[k+39] = o.receiveShadow ? (bed ? 2 : 1) : 0;
+    let atlas=0;
     if (m.userData.rainPool) {
       out[k+27]=RAIN_POOL;
       out[k+24]=-o.position.y;
@@ -662,20 +710,12 @@ export class SceneDraws {
     } else if (a.chassis) {
       packTyres(out,k,a,i,m.opacity);
     } else if (a.aUvRect?.isInstancedBufferAttribute) {
-      const rect = a.aUvRect;
-      out[k+27] = 7;
-      out[k+28] = rect.getZ(i) - rect.getX(i);
-      out[k+29] = rect.getW(i) - rect.getY(i);
-      out[k+30] = rect.getX(i);
-      out[k+31] = rect.getY(i);
-      if (out[k+30] < 0) out[k+20]=out[k+21]=out[k+22]=.02;
+      out[k+27] = atlas = 7;
+      writeRect(out,k,a.aUvRect,i);
     } else if (a.aLit?.isInstancedBufferAttribute && a.aHome) {
-      const lit = a.aLit;
-      out[k+27] = 8;
+      out[k+27] = atlas = 8;
       out[k+24] = .21;
-      out[k+25] = lit.getW(i);
-      out[k+38] = a.aHome.getX(i);
-      out[k+20] = lit.getX(i); out[k+21] = lit.getY(i); out[k+22] = lit.getZ(i);
+      writeGlass(out,k,a.aLit,a.aHome,i);
     } else if (a.up01) {
       out[k+27] = 9;
       if (m.userData.wetlandMap) out[k+20]=-1;
@@ -702,6 +742,7 @@ export class SceneDraws {
     if (m.userData.roadMaps || m.userData.avenueGround || m.userData.avenueFacade ||
         m.userData.houseFinish || m.userData.streetGlass || m.userData.linden || m.name?.startsWith('garden-'))
       streetInstance(out,k,m,o.isInstancedMesh ? local : null);
+    return atlas;
   }
 }
 

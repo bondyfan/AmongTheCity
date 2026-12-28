@@ -331,6 +331,9 @@ fn branch(uv:vec2f) -> f32 {
   let st=vec2f(v.uv.x,1.-v.uv.y);
   let dx=dpdx(st);
   let dy=dpdy(st);
+  // Outside the blend a distant crown is entirely solid. Its proxy
+  // never has a leaf texture, side shoots or near-canopy openings.
+  if (v.lod.x==10. && v.lod.y==0.) { return; }
   if (treeHidden(v.clip.xy,v.lod.x,v.lod.y)) { discard; }
   if (v.uv.x>=0. && textureSampleGrad(leafAlpha,repeatSampler,st,dx,dy).g<.41) { discard; }
   if (v.uv.x< -1.5 && branch(v.uv)<.085) { discard; }

@@ -1,0 +1,142 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { register } from 'node:module';
+import { runInNewContext } from 'node:vm';
+import { GraphicsApi } from '../js/graphics-api.js';
+
+register(new URL('./three-alias.mjs',import.meta.url));
+const { WorldRenderer }=await import('../js/webgpu/renderer.js');
+
+// Run the game's actual fallback timer, clock slicing and scheduling logic.
+// Simulate the scene and GPU completion, without a browser or wall-clock sleeps.
+const source=readFileSync(new URL('../js/main.js',import.meta.url),'utf8');
+const first=source.indexOf('let _lastRaf = 0;');
+const timer=source.slice(first,source.indexOf('}, 66);',first)+7);
+const tick=source.slice(source.indexOf('function tick(src) {'),source.indexOf('wetlands?.update(camera.position',first));
+const loop=tick.slice(0,tick.lastIndexOf('if (game.mode'))+'submit(); } finally {} }';
+const photoStart=source.indexOf('const photoRenderer =',source.indexOf('function updateHorizon('));
+const pumpEnd='orthoMgr?.pump?.(photoRenderer);';
+const pump=source.slice(photoStart,source.indexOf(pumpEnd,photoStart)+pumpEnd.length);
+
+function harness(t,{mobile=false,hidden=false,race=false}={}) {
+  const callbacks=[], requests=[], writes=[], steps=[], meter=[];
+  let now=0, previous=0, interval, photos=0, submitted=0;
+  const prior=globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame=fn=>callbacks.push(fn);
+  t.after(()=>{
+    if(prior) globalThis.requestAnimationFrame=prior;
+    else delete globalThis.requestAnimationFrame;
+  });
+  const oldUsage=globalThis.GPUBufferUsage;
+  globalThis.GPUBufferUsage={UNIFORM:64,STORAGE:128,COPY_DST:8};
+  t.after(()=>{
+    if(oldUsage) globalThis.GPUBufferUsage=oldUsage;
+    else delete globalThis.GPUBufferUsage;
+  });
+  const queue={
+    writeBuffer(buffer,offset,data){writes.push(data.byteLength);},
+    onSubmittedWorkDone(){return new Promise((resolve,reject)=>requests.push({resolve,reject}));},
+  };
+  const backend=Object.assign(Object.create(WorldRenderer.prototype),{
+    pending:[],device:{queue},textures:{stagePhoto(){photos++;return true;}},
+    frame:new Float32Array(512),uniforms:{size:2048},instances:{size:1<<20},bones:{size:1<<20},
+    draws:{count:3550,instances:new Float32Array(3550*40),boneCount:16384,bones:new Float32Array(16384)},
+  });
+  const graphics=new GraphicsApi({},()=>{});
+  Object.assign(graphics,{backend,active:'webgpu',inWorld:true});
+  const no=()=>false;
+  const env={
+    graphics,performance:{now:()=>now},document:{hidden,body:{classList:{contains:no}}},
+    clock:{getDelta(){const dt=(now-previous)/1000;previous=now;return dt;}},
+    setInterval(fn,ms){assert.equal(ms,66);interval=fn;},
+    orthoMgr:{pump(renderer){renderer.stagePhoto({});}},
+    record(dt,visible){steps.push([dt,visible]);},
+    submit(){backend.updateBuffers();backend.trackSubmission();submitted++;},
+    net:{},game:{mode:'play'},MOBILE:mobile,graphicsLost:false,raceSession:race?{}:null,
+    policeRadio:{},police:null,placement:null,world:null,spaceflight:null,roomCars:null,
+    pickupVisit:null,antiStrike:null,playerHit:null,hospitalExit:null,welcome:null,raceArrival:null,
+    lawnSpray:{stop(){}},shopping:no,visiting:no,shadowPressure:no,getSettings:()=>({}),
+    fistsBusy:no,fistsTaken:no,anyPanelOpen:no,shopFillsView:no,$id:no,
+    phone:null,dealer:null,traders:null,quality:{frame(){}},
+    display:{frame(stamp,show,sampling){meter.push([stamp,sampling]);}},
+  };
+  const step='function stepGame(dt,visible,deferUploads){record(dt,visible);'+pump+'}';
+  const start=runInNewContext(timer+'\n'+step+'\n'+loop+'\ntick',env);
+  return {
+    requests,callbacks,steps,meter,writes,backend,document:env.document,
+    get photos(){return photos;},get submitted(){return submitted;},
+    begin(){start();},
+    raf(ms){now+=ms;assert.equal(callbacks.length,1);callbacks.shift()(now);},
+    timer(ms){now+=ms;interval();},
+  };
+}
+
+for(const fail of [false,true]) test('GPU wait bounds timer uploads and resumes once on '+(fail?'rejection':'completion'),async t=>{
+  const h=harness(t);
+  h.begin();h.raf(17);h.raf(17);
+  assert.equal(h.backend.pending.length,3);
+  assert.equal(h.callbacks.length,0);
+  const photos=h.photos;
+  for(let i=0;i<40;i++) h.timer(66);
+  assert.ok(h.steps.some(([,visible])=>visible===0));
+  assert.ok(h.steps.every(([dt])=>dt>0 && dt<=.05));
+  assert.ok(Math.abs(h.steps.reduce((n,[dt])=>n+dt,0)-2.674)<1e-8);
+  assert.equal(h.photos,photos);
+  assert.equal(h.submitted,3);
+  assert.equal(h.writes.length,9);
+  assert.equal(h.callbacks.length,0);
+  assert.equal(h.meter.filter(([,sample])=>sample).length,3);
+  h.requests[0][fail?'reject':'resolve']();
+  await Promise.resolve();
+  h.raf(16);
+  assert.equal(h.submitted,4);
+  assert.equal(h.backend.pending.length,3);
+  assert.ok(h.photos>photos);
+  for(const request of h.requests.slice(1)) request.resolve();
+  await Promise.resolve();
+  assert.equal(h.backend.pending.length,0);
+  h.raf(17);
+  assert.equal(h.submitted,5);
+  assert.equal(h.callbacks.length,1);
+});
+
+for(const mobile of [false,true]) test('hidden multiplayer timer retains simulation on '+(mobile?'mobile':'desktop'),async t=>{
+  const h=harness(t,{mobile});
+  h.begin();h.document.hidden=true;
+  h.timer(1000);h.timer(1000);
+  assert.equal(h.submitted,1);
+  assert.equal(h.photos,0);
+  assert.ok(Math.abs(h.steps.reduce((n,[dt])=>n+dt,0)-2)<1e-8);
+  assert.ok(h.steps.every(([dt,visible])=>dt<=.05 && visible===0));
+  h.requests[0].resolve();
+  await Promise.resolve();
+  h.timer(1000);
+  assert.equal(h.submitted,mobile ? 1 : 2);
+  assert.equal(h.callbacks.length,1);
+});
+
+test('visible race timer still limits stale steering to one 50 ms step',t=>{
+  const h=harness(t,{race:true});
+  h.begin();h.timer(600);
+  assert.deepEqual(h.steps,[[.05,0]]);
+  assert.equal(h.submitted,1);
+});
+
+test('a later rejection does not retire the older submission or start a second RAF chain',async t=>{
+  const h=harness(t);
+  h.begin();h.raf(17);h.raf(17);
+  const oldest=h.backend.pending[0];
+  h.requests[1].reject();
+  await Promise.resolve();
+  assert.equal(h.backend.pending[0],oldest);
+  assert.equal(h.backend.pending.length,2);
+  h.timer(600);
+  assert.equal(h.callbacks.length,0);
+  assert.equal(h.submitted,3);
+  h.requests[0].resolve();
+  await Promise.resolve();
+  h.raf(17);
+  assert.equal(h.submitted,4);
+  assert.equal(h.callbacks.length,1);
+});

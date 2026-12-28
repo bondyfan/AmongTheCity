@@ -1,38 +1,55 @@
 // The kerbed verges are raised ribbons. Plant the existing turf instances
 // on those triangles, where the terrain underneath is often 30 cm lower.
-// Keep only indices, keyed by geometry, so streamed chunks can be collected.
+// The turf ring moves every few metres. Cache the grid bounds of each
+// triangle with the geometry so dropping a streamed chunk releases them.
 const strips = new WeakMap();
-function grassFaces(g) {
-  let faces = strips.get(g);
-  if (faces) return faces;
-  const { surf, uv } = g.attributes;
+function grassFaces(g, x0, z0, scale, spacing) {
+  const cached = strips.get(g);
+  const { position:p, surf, uv } = g.attributes;
   const index = g.index;
-  faces = [];
+  if (cached && cached.x0 === x0 && cached.z0 === z0 && cached.spacing === spacing &&
+      cached.sx === scale.x && cached.sy === scale.y && cached.sz === scale.z &&
+      cached.p === p && cached.positionVersion === p.version && cached.index === index && cached.indexVersion === index?.version &&
+      cached.surf === surf && cached.surfVersion === surf.version && cached.uv === uv && cached.uvVersion === uv.version)
+    return cached.faces;
+  const data = [];
+  let bands;
   for (let i = 0, n = index?.count ?? surf.count; i < n; i += 3) {
     const v = index ? index.getX(i) : i;
     // Graded backs of kerbs have no lane UV. A paved back is still
     // paving, even where it slopes down into the lawn.
     const material = surf.getX(v);
     if (material !== 0 && material !== 1 && material !== 12) continue;
-    if (uv.getY(v) < .49 && uv.getY(v) !== 0) continue;
+    const lane = uv.getY(v);
+    if (lane < .49 && lane !== 0) continue;
+    const b = index ? index.getX(i+1) : i+1, c = index ? index.getX(i+2) : i+2;
     // The ground quad also has a grass surface id. Only sample an
     // unmarked sloping face in a mesh that actually contains road bands.
-    if (uv.getY(v) === 0 && material !== 12 && !hasBands(g)) continue;
-    faces.push(v, index ? index.getX(i+1) : i+1, index ? index.getX(i+2) : i+2);
+    if (lane === 0 && material !== 12) {
+      if (!(bands ??= hasBands(g))) continue;
+      const dy=Math.max(Math.abs(p.getY(b)-p.getY(v)),Math.abs(p.getY(c)-p.getY(v)));
+      if (dy*scale.y<.08) continue;
+    }
+    const ax=x0+p.getX(v)*scale.x, az=z0+p.getZ(v)*scale.z;
+    const bx=x0+p.getX(b)*scale.x, bz=z0+p.getZ(b)*scale.z;
+    const cx=x0+p.getX(c)*scale.x, cz=z0+p.getZ(c)*scale.z;
+    data.push(Math.floor(Math.min(ax,bx,cx)/spacing),Math.floor(Math.max(ax,bx,cx)/spacing),
+              Math.floor(Math.min(az,bz,cz)/spacing),Math.floor(Math.max(az,bz,cz)/spacing),
+              v,b,c,material === 12 ? 1 : 0);
   }
-  strips.set(g, faces);
+  const faces = new Int32Array(data);
+  strips.set(g, {faces,x0,z0,spacing,sx:scale.x,sy:scale.y,sz:scale.z,
+    p,positionVersion:p.version,index,indexVersion:index?.version,
+    surf,surfVersion:surf.version,uv,uvVersion:uv.version});
   return faces;
 }
 
-const roads = new WeakMap();
 function hasBands(g) {
-  if (roads.has(g)) return roads.get(g);
   const {surf}=g.attributes;
   for(let i=0;i<surf.count;i++) {
     const s=surf.getX(i);
-    if (s===6 || s===12 || s===11) { roads.set(g,true); return true; }
+    if (s===6 || s===12 || s===11) return true;
   }
-  roads.set(g,false);
   return false;
 }
 
@@ -59,25 +76,16 @@ export function vergeHeights(built, ring, spacing, heights, random, hard = null)
         if (Math.abs(x0+bounds.center.x*scale.x-ring.cx) > reach ||
             Math.abs(z0+bounds.center.z*scale.z-ring.cz) > reach) continue;
       }
-      const tri = grassFaces(g);
-      for (let k=0; k<tri.length; k+=3) {
-        const a=tri[k], b=tri[k+1], c=tri[k+2];
-        const paved = g.attributes.surf.getX(a) === 12;
+      const tri = grassFaces(g,x0,z0,scale,spacing);
+      for (let k=0; k<tri.length; k+=8) {
+        if (tri[k]>ring.i1 || tri[k+1]<ring.i0 || tri[k+2]>ring.j1 || tri[k+3]<ring.j0) continue;
+        const i0=Math.max(ring.i0,tri[k]), i1=Math.min(ring.i1,tri[k+1]);
+        const j0=Math.max(ring.j0,tri[k+2]), j1=Math.min(ring.j1,tri[k+3]);
+        const a=tri[k+4], b=tri[k+5], c=tri[k+6], paved=tri[k+7];
         if (paved && !hard) continue;
-        if (!paved && !g.attributes.uv.getY(a)) {
-          // Skip the flat base terrain. Only the raised shoulders and
-          // sloping grass faces need a different height from the mask.
-          const dy=Math.max(Math.abs(p.getY(b)-p.getY(a)),Math.abs(p.getY(c)-p.getY(a)));
-          if (dy*scale.y<.08) continue;
-        }
         const ax=x0+p.getX(a)*scale.x, az=z0+p.getZ(a)*scale.z;
         const bx=x0+p.getX(b)*scale.x, bz=z0+p.getZ(b)*scale.z;
         const cx=x0+p.getX(c)*scale.x, cz=z0+p.getZ(c)*scale.z;
-        const i0=Math.max(ring.i0,Math.floor(Math.min(ax,bx,cx)/spacing));
-        const i1=Math.min(ring.i1,Math.floor(Math.max(ax,bx,cx)/spacing));
-        const j0=Math.max(ring.j0,Math.floor(Math.min(az,bz,cz)/spacing));
-        const j1=Math.min(ring.j1,Math.floor(Math.max(az,bz,cz)/spacing));
-        if (i0>i1 || j0>j1) continue;
         const ux=bx-ax, uz=bz-az, vx=cx-ax, vz=cz-az, det=ux*vz-uz*vx;
         if (Math.abs(det)<.001) continue;
         for (let j=j0; j<=j1; j++) for (let i=i0; i<=i1; i++) {

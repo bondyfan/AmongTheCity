@@ -10,6 +10,7 @@ import { arrivalChoice } from './regionboot.js';
 import { resumeVisit } from './welcome/return.js';
 import { fillCampaigns } from './campaignmenu.js';
 import { loading } from './loading/screen.js';
+import { paintBeforeWork } from './loading/mobile-start.js';
 
 // The first gesture usually happens before the world module exists.
 window.addEventListener('pointerdown', initAudio, {capture: true, once: true});
@@ -57,6 +58,7 @@ async function launch() {
   if (!choice) choice = await showMenu(playLoadingMusic);
 
   loading.enter(choice);
+  if (MOBILE) await paintBeforeWork();
   const { startGame } = await import('./main.js');
   loading.step('code');
   await startGame(choice, playLoadingMusic, connectSettings);

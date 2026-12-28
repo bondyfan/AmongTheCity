@@ -17,7 +17,7 @@ test('phone controls follow touch hardware, independent of resolution and orient
   assert.equal(isTouchDevice(undefined), false);
 });
 
-test('only an interrupted startup in the same tab calls for a lighter retry', () => {
+test('only an interrupted startup in the same tab leaves a temporary notice', () => {
   const tab = new EventTarget();
   const data = new Map();
   tab.sessionStorage = {

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { makePanel,el } from '../panel.js';
 import { traceModels } from '../interior-ray.js';
+import { moveEscalators, STEPS } from './escalators.js';
 import { Batch } from './batch.js';
 import { Fittings } from './fittings.js';
 import { Fragments } from './fragments.js';
@@ -83,7 +84,7 @@ class Palac {
       const colors=new Float32Array(3*normal.count);
       for(let j=0;j<normal.count;j++)colors.fill(normal.getY(j)>.9?1:.56,j*3,j*3+3);
       tread.setAttribute('color',new THREE.BufferAttribute(colors,3));
-      this.belts=new THREE.InstancedMesh(tread,this.k.materials.hall,flights.filter(f=>!f.stairs).length*160);
+      this.belts=new THREE.InstancedMesh(tread,this.k.materials.hall,flights.filter(f=>!f.stairs).length*STEPS*4);
       this.belts.frustumCulled=false;
       this.belts.name='Eskalátory';
       this.k.root.add(this.belts);
@@ -203,35 +204,18 @@ class Palac {
     this.k.materials.in.color.setScalar(1-.17*night);
     this.k.lighting.update(night,this.detail);
     this.phase=(this.phase+dt*1.3)%1;
-    const mat=new THREE.Matrix4(),col=this.belts.instanceColor?null:new THREE.Color();
-    let i=0;
+    moveEscalators(this.belts,this.phase);
+    if(!p.grounded||p.inCar||p.ragdoll)return;
     for(const f of flights){
       if(f.stairs)continue;
       const [t,q]=along(f,u,v);
-      const n=40,len=f.len/n;
-      for(const dir of [-1,1]){
-        for(let j=0;j<n;j++){
-          const a=(j+(dir>0?this.phase:1-this.phase))*len,off=dir*f.r/2;
-          const x=f.u+f.du*a+off*f.dv,z=f.v+f.dv*a-off*f.du,h=H*f.level+rise(f,a);
-          for(const trim of [false,true]){
-            const l=trim?.038:len+.01;
-            const w=f.r-.15;
-            mat.set(f.du*l,0,f.dv*w,0, 0,trim?.02:.23,0,0, -f.dv*l,0,f.du*w,0, 0,0,0,1);
-            mat.setPosition(x-(trim?f.du*len*.44:0),h-(trim?0:.119),-z+(trim?f.dv*len*.44:0));
-            this.belts.setMatrixAt(i,mat);
-            if(col)this.belts.setColorAt(i,col.setHex(trim?0xeabc4a:0x535f68));
-            i++;
-          }
-        }
-      }
-      if(p.grounded&&!p.inCar&&!p.ragdoll&&t>0&&t<f.len&&Math.abs(q)<f.r&&
+      const len=f.len/STEPS;
+      if(t>0&&t<f.len&&Math.abs(q)<f.r&&
         Math.abs(p.y-BASE-H*f.level-rise(f,t))<.38){
         const step=Math.sign(q)*len*dt*1.3;
         Object.assign(p.pos,worldAt(u+f.du*step,v+f.dv*step));
       }
     }
-    this.belts.count=i;this.belts.instanceMatrix.needsUpdate=true;
-    if(col)this.belts.instanceColor.needsUpdate=true;
   }
   dispose(){this.panel?.close();this.salon.dispose();this.visitors.dispose();this.k.fittings.dispose();this.k.dispose();}
 }

@@ -1,4 +1,5 @@
 import { Box3, Vector3 } from 'three';
+import { tileBounds, tilePositions } from './tile-vertices.js';
 
 // A streamed mesh can span a kilometre and still be in the frustum because
 // of one kerb. Split the existing draw order into contiguous, conservative
@@ -16,20 +17,29 @@ export function meshBlocks(o,g,draw,kind) {
       g.attributes.skinIndex || o.isSprite || o.material?.transparent) return;
   const {position:p}=g.attributes, index=g.index, {start,size,buffers}=draw;
   const record=buffers.blockCache;
-  if(record && record.start===start && record.size===size && record.position===p &&
-     record.posVersion===version(p) && record.index===index && record.idxVersion===version(index) &&
-     record.world.equals(o.matrixWorld)) return record;
-  // A modified position/index buffer must never inherit the old visibility.
+  const same=record && record.start===start && record.size===size && record.position===p &&
+    record.posVersion===version(p) && record.index===index && record.idxVersion===version(index);
+  if(same && record.world.equals(o.matrixWorld)) return record;
+  // A distant landmark follows the eye without changing any vertices.
+  // Keep local bounds only after the transform has actually changed.
+  const locals=same ? record.locals ?? [] : null;
+  const direct=tilePositions(p,index);
   const boxes=[];
   for(let i=start;i<start+size;i+=chunk) {
-    local.makeEmpty();
-    const end=Math.min(i+chunk,start+size);
-    for(let j=i;j<end;j++)
-      local.expandByPoint(point.fromBufferAttribute(p,index ? index.getX(j) : j));
-    boxes.push(local.clone().applyMatrix4(o.matrixWorld).expandByScalar(.1));
+    let box=locals?.[boxes.length];
+    if(!box) {
+      local.makeEmpty();
+      const end=Math.min(i+chunk,start+size);
+      if(direct) tileBounds(local,p,index,i,end);
+      else for(let j=i;j<end;j++)
+        local.expandByPoint(point.fromBufferAttribute(p,index ? index.getX(j) : j));
+      box=local;
+      if(locals) locals.push(local.clone());
+    }
+    boxes.push(box.clone().applyMatrix4(o.matrixWorld).expandByScalar(.1));
   }
   return buffers.blockCache={start,size,position:p,posVersion:version(p),index,idxVersion:version(index),
-    world:o.matrixWorld.clone(),boxes,step:chunk,instances:false};
+    world:o.matrixWorld.clone(),boxes,locals,step:chunk,instances:false};
 }
 
 // Retained instance transforms are in the renderer's local origin. Build
@@ -61,21 +71,35 @@ export function instanceBlocks(g,draw,table,origin,stride) {
   return {start:0,size:count,boxes,step,instances:true};
 }
 
-// Merge small gaps to keep command overhead bounded. Only skip blocks that
-// lie entirely outside a plane. The reflected eye also clips at the glass.
+function intersects(b,frustum,mirror) {
+  const n=mirror?.normal;
+  if(n && n.x*(n.x>0 ? b.max.x : b.min.x)+n.z*(n.z>0 ? b.max.z : b.min.z)+mirror.offset<0) return false;
+  return frustum.intersectsBox(b);
+}
+
+// Two hidden blocks between visible ones are always drawn as a single
+// range. Probe the far end of that gap first. On a hit, neither interior
+// test could change the draw. On a miss, check both and reuse the miss.
 export function visibleRanges(blocks,frustum,mirror,ranges) {
   const {boxes,step,size,start}=blocks;
-  const n=mirror?.normal;
-  let length=0;
+  const gap=2;
+  let length=0, miss=-1;
   for(let i=0;i<boxes.length;i++){
-    const b=boxes[i];
-    if(n && n.x*(n.x>0 ? b.max.x : b.min.x)+n.z*(n.z>0 ? b.max.z : b.min.z)+mirror.offset<0) continue;
-    if(!frustum.intersectsBox(b)) continue;
-    const a=start+i*step, end=Math.min(start+size,a+step);
-    if(!length || a>ranges[length-1]+step*2) {
-      ranges[length++]=a;
-      ranges[length++]=end;
-    } else ranges[length-1]=end;
+    if(i===miss || !intersects(boxes[i],frustum,mirror)) continue;
+    const a=start+i*step;
+    if(!length || a>ranges[length-1]+step*gap) {
+      ranges[length]=a;
+      length+=2;
+    }
+    while(i>miss && i+gap+1<boxes.length) {
+      const probe=i+gap+1;
+      if(!intersects(boxes[probe],frustum,mirror)) {
+        miss=probe;
+        break;
+      }
+      i=probe;
+    }
+    ranges[length-1]=Math.min(start+size,start+(i+1)*step);
   }
   return length;
 }

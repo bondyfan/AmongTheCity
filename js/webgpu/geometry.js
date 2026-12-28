@@ -1,4 +1,5 @@
 import { signalVertexData } from './signals.js';
+import { packTile } from './tile-vertices.js';
 
 // Pack only when a source attribute changes. City chunks can have normalized
 // byte colours and normals, interleaved data, and quantized positions.
@@ -20,6 +21,7 @@ export function packVertices(a, target, first=0, end=a.position.count) {
   const floats = target?.floats ?? new Float32Array(p.count * 12);
   const bytes = target?.bytes ?? new Uint8ClampedArray(floats.buffer);
   const signed = target?.signed ?? new Int8Array(floats.buffer);
+  if ((!target || target.initial) && first===0 && end===p.count && end>=2048 && packTile(a,floats,bytes,signed)) return floats;
   for (let i=first, k=first*12, b=first*48; i<end; i++, k+=12, b+=48) {
     floats[k] = p.getX(i);
     floats[k+1] = p.getY(i);
@@ -131,6 +133,26 @@ function tyreVertices(device,entry,a,ring) {
   stream.revision=ring.revision;
 }
 
+// Fill a large new buffer in its zero-initialized mapping. Avoid allocating
+// a second 48-byte-per-vertex array and feeding it through queue.writeBuffer.
+// Subsequent updates keep COPY_DST and never wait for a map of a live buffer.
+function uploadVertices(device,buffer,a) {
+  const usage=GPUBufferUsage.VERTEX;
+  if (buffer || a.position.count<2048) return upload(device,buffer,packVertices(a),usage);
+  const size=a.position.count*vertexLayout.arrayStride;
+  const created=device.createBuffer({size,usage:usage|GPUBufferUsage.COPY_DST,mappedAtCreation:true});
+  if (created.mapState!=='mapped') return upload(device,created,packVertices(a),usage);
+  try {
+    const floats=new Float32Array(created.getMappedRange());
+    packVertices(a,{floats,initial:true});
+    created.unmap();
+    return created;
+  } catch(error) {
+    created.destroy();
+    throw error;
+  }
+}
+
 export function geometryBuffers(device, entry, geometry) {
   const a = geometry.attributes, index = geometry.index;
   let changed = !entry.vertices;
@@ -146,13 +168,14 @@ export function geometryBuffers(device, entry, geometry) {
   if (changed && geometry.userData?.tyreRing) {
     tyreVertices(device,entry,a,geometry.userData.tyreRing);
   } else if (changed) {
-    entry.vertices = upload(device, entry.vertices, packVertices(a), GPUBufferUsage.VERTEX);
+    entry.vertices = uploadVertices(device,entry.vertices,a);
   }
   if (index && (index !== entry.index || index.version !== entry.indexVersion)) {
     const src = index.array;
     const words = src instanceof Uint32Array;
-    const data = words ? src : new Uint16Array((src.length + 1) & ~1);
-    if (!words) data.set(src);
+    const aligned = src instanceof Uint16Array && !(src.byteLength%4) && !(src.byteOffset%4);
+    const data = words || aligned ? src : new Uint16Array((src.length + 1) & ~1);
+    if (data!==src) data.set(src);
     entry.indices = upload(device, entry.indices, data, GPUBufferUsage.INDEX);
     entry.format = words ? 'uint32' : 'uint16';
   }

@@ -124,7 +124,7 @@ export function showMenu(onStart) {
     inner.appendChild(title);
     const subtitle = el('div', 'atc-menu-sub', region().name);
     if (MOBILE) subtitle.textContent = RECOVERY
-      ? 'Minulý start se přerušil. Zkusíme kratší dohled.'
+      ? 'Minulý start se přerušil při kroku „' + RECOVERY + '“. Nastavení zůstalo stejné.'
       : 'Páčka vlevo · Pohled tažením po scéně';
     if (!czech || MOBILE && RECOVERY) inner.appendChild(subtitle);
     const card = el('div', 'atc-menu-card');

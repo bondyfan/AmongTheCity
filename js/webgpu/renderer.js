@@ -24,6 +24,7 @@ import { drawPanorama } from './panorama.js';
 import { CropAtlas } from './crops/atlas.js';
 import { Stands } from './crops/stands.js';
 import { RAIN_POOL } from './wet-road.js';
+import { interiorFinish } from '../interior-finishes.js';
 
 export async function openRenderer(fail, surface) {
   const adapter = await navigator.gpu?.requestAdapter({ powerPreference:'high-performance' });
@@ -53,6 +54,9 @@ export async function openRenderer(fail, surface) {
     const renderer = new WorldRenderer(device,canvas,context,format);
     const validation = await device.popErrorScope();
     if (validation || error) throw validation || error;
+    // Prepare the shared lobby canvases before driving up to the first
+    // panel house. Keep secondary renderers and GPU uploads lazy.
+    if (!surface) for (const kind of ['buttonLens','brushed','veneer','enamel','diffuser']) interiorFinish(kind);
     const info = adapter.info;
     renderer.label = info?.description || [info?.vendor, info?.architecture].filter(Boolean).join(' ') || 'GPU nezjištěna';
     return renderer;
@@ -246,7 +250,7 @@ export class WorldRenderer {
 
   batch(pass, draws, shadow=false, indirect=false, mirror=null) {
     const copies=indirect ? 3 : 1;
-    const frustum=mirror ? mirror.frustum : this.draws.cameraView;
+    const frustum=indirect ? this.draws.grid.captureBounds : mirror ? mirror.frustum : this.draws.cameraView;
     const ranges=this.ranges;
     let prev, texture, bound;
     for (const draw of draws) {
@@ -260,7 +264,10 @@ export class WorldRenderer {
       const buffers=picture ? this.crowns.buffers : draw.buffers;
       const size=picture ? this.crowns.mesh.index.count : draw.size;
       if (!count) continue;
-      const blocks=!shadow && !indirect && draw.blocks;
+      // Indirect light also comes from behind the camera. Only trim fixed
+      // world meshes against the padded voxel volume. Keep animated instances.
+      const blocks=!shadow && draw.blocks && (!indirect || (!draw.blocks.instances &&
+        (draw.kind===3 || draw.kind===11))) ? draw.blocks : null;
       const length=blocks ? visibleRanges(blocks,frustum,mirror,ranges) : 0;
       if (blocks && !length) continue;
       // Static instances are never skinned. Binding their own buffer for
@@ -311,8 +318,8 @@ export class WorldRenderer {
           const at=ranges[i], span=ranges[i+1]-at;
           const n=blocks.instances ? span : count, s=blocks.instances ? size : span;
           const from=blocks.instances ? start : at, base=blocks.instances ? first+at : first;
-          if (buffers.index) pass.drawIndexed(s,n,from,0,base);
-          else pass.draw(s,n,from,base);
+          if (buffers.index) pass.drawIndexed(s,n*copies,from,0,base*copies);
+          else pass.draw(s,n*copies,from,base*copies);
         }
       } else if (buffers.index) pass.drawIndexed(size,count*copies,start,0,first*copies);
       else pass.draw(size,count*copies,start,first*copies);
@@ -387,11 +394,21 @@ export class WorldRenderer {
     pass.end();
     this.post.render(encoder,this.context.getCurrentTexture().createView(),frame,this);
     device.queue.submit([encoder.finish()]);
+    this.trackSubmission();
+  }
+
+  trackSubmission() {
     // Let Chrome flush the queue. Otherwise a fast CPU can fill the upload
     // buffer and block the main thread in writeBuffer for several frames.
-    const done=device.queue.onSubmittedWorkDone();
+    const done=this.device.queue.onSubmittedWorkDone();
     this.pending.push(done);
-    const release=()=>this.pending.shift();
+    const release=()=>{
+      if (this.pending[0]===done) this.pending.shift();
+      else {
+        const index=this.pending.indexOf(done);
+        if (index!==-1) this.pending.splice(index,1);
+      }
+    };
     done.then(release,release);
   }
 

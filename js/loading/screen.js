@@ -2,6 +2,7 @@ import { region } from '../regions.js';
 import { START_PLACES } from '../config.js';
 import { czechMap } from './czech-map.js';
 import { bootProgress, marker } from './progress.js';
+import { mobileStart } from './mobile-start.js';
 
 let work, root, chart, label, percent, anchor;
 let animation, visible = 0, catalogueReady = false;
@@ -31,6 +32,7 @@ function paint(n) {
 }
 
 function phase(text) {
+  mobileStart?.phase(text);
   if (label.textContent !== text) label.textContent = text;
 }
 
@@ -51,7 +53,8 @@ function begin(text) {
   mount();
   work = bootProgress();
   destination(null);
-  phase(text);
+  mobileStart?.begin(text);
+  label.textContent = text;
   cancelAnimationFrame(animation);
   animation = 0;
   paint(0);
@@ -67,6 +70,7 @@ function enter(choice) {
 
 function step(name, done, total) {
   const target = work.step(name, done, total);
+  mobileStart?.progress(target);
   if (target <= visible || animation) return;
   if (reduce() || document.hidden) return paint(target);
   // Interpolate only up to confirmed work. One value drives the SVG and
@@ -82,8 +86,9 @@ function step(name, done, total) {
 
 function complete() {
   cancelAnimationFrame(animation);
+  mobileStart?.entered();
   paint(work.complete());
-  phase('Hotovo');
+  label.textContent = 'Hotovo';
   root.classList.add('fade');
   const music = document.getElementById('loading-music');
   const level = music.volume;
@@ -100,16 +105,17 @@ function complete() {
 
 function fail(error) {
   cancelAnimationFrame(animation);
-  if (!work) begin('');
+  if (!work) begin('Spouštím hru');
   root.style.visibility = 'visible';
   root.classList.add('load-error');
-  phase('Chyba při načítání města: ' + error.message);
+  mobileStart?.fail(error);
+  label.textContent = 'Chyba při načítání města: ' + (error?.message || String(error));
   percent.hidden = true;
 }
 
 export const loading = {
   begin, enter, phase, step, destination, fail,
   catalogueLoaded() { catalogueReady = true; step('people'); },
-  hide() { cancelAnimationFrame(animation); root.style.visibility = 'hidden'; },
+  hide() { mobileStart?.stop(); cancelAnimationFrame(animation); root.style.visibility = 'hidden'; },
   complete,
 };

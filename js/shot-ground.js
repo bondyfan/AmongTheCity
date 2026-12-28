@@ -8,16 +8,32 @@ const pages = new WeakMap();
 const ray = new Ray(), a = new Vector3(), b = new Vector3(), c = new Vector3(), at = new Vector3();
 function bounds(g) {
   const p = g.attributes.position, ix = g.index, cached = pages.get(g);
-  if (cached?.version === p.version) return cached.out;
+  if (cached && cached.position === p && cached.version === p.version &&
+      cached.index === ix && cached.indexVersion === ix?.version) return cached.out;
   const out = [];
   const n = ix?.count ?? p.count;
   for (let lo=0;lo<n;lo+=192) {
     const hi = Math.min(n,lo+192), box = new Box3();
     for (let i=lo;i<hi;i++) box.expandByPoint(a.fromBufferAttribute(p,ix ? ix.getX(i) : i));
-    out.push({lo,hi,box});
+    out.push({lo,hi,box,footprints:null});
   }
-  pages.set(g,{version:p.version,out});
+  pages.set(g,{position:p,version:p.version,index:ix,indexVersion:ix?.version,out});
   return out;
+}
+
+// Foot placement repeatedly tests a short vertical ray. Only cache the
+// horizontal extents of triangles in pages actually reached by those rays.
+// Retain the original triangle order, including ties on coplanar surfaces.
+function footprints(page, p, ix) {
+  const data = new Float64Array(4 * Math.ceil((page.hi-page.lo)/3));
+  for (let i=page.lo, k=0; i<page.hi; i+=3, k+=4) {
+    const u=ix ? ix.getX(i) : i, v=ix ? ix.getX(i+1) : i+1, w=ix ? ix.getX(i+2) : i+2;
+    const ax=p.getX(u), bx=p.getX(v), cx=p.getX(w);
+    const az=p.getZ(u), bz=p.getZ(v), cz=p.getZ(w);
+    data[k]=Math.min(ax,bx,cx); data[k+1]=Math.max(ax,bx,cx);
+    data[k+2]=Math.min(az,bz,cz); data[k+3]=Math.max(az,bz,cz);
+  }
+  return data;
 }
 
 // SURF ids from surfaces.js. Markings use the underlying road response.
@@ -48,6 +64,7 @@ function gather(world,x,z) {
 export function groundRay(world,o,d,max) {
   if (!world.built || !world.mats) return;
   ray.direction.copy(d);
+  const down = d.x === 0 && d.z === 0 && d.y === -1;
   let best;
   const ex = o.x+d.x*max, ez = o.z+d.z*max;
   for (let x=Math.floor(Math.min(ex,o.x)/CHUNK);x<=Math.floor(Math.max(ex,o.x)/CHUNK);x++)
@@ -66,9 +83,17 @@ export function groundRay(world,o,d,max) {
       const scale = m.scale.x;
       ray.origin.copy(o).sub(group.position).sub(m.position).divideScalar(scale);
       if (g.boundingSphere && !ray.intersectsSphere(g.boundingSphere)) continue;
-      for (const {lo,hi,box} of bounds(g)) {
-        if (!ray.intersectsBox(box)) continue;
-        for (let i=lo;i<hi;i+=3) {
+      const {x,y,z}=ray.origin;
+      for (const page of bounds(g)) {
+        const {lo,hi,box}=page;
+        let limits;
+        if (down && scale>0) {
+          if (x<box.min.x || x>box.max.x || z<box.min.z || z>box.max.z ||
+              y<box.min.y || (y-box.max.y)*scale>max+1e-8) continue;
+          limits=page.footprints ??= footprints(page,p,ix);
+        } else if (!ray.intersectsBox(box)) continue;
+        for (let i=lo,k=0;i<hi;i+=3,k+=4) {
+          if (limits && (x<limits[k] || x>limits[k+1] || z<limits[k+2] || z>limits[k+3])) continue;
           const j = ix ? ix.getX(i) : i;
           a.fromBufferAttribute(p,j);
           b.fromBufferAttribute(p,ix ? ix.getX(i+1) : i+1);

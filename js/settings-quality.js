@@ -39,8 +39,7 @@ export class QualityControl {
       : 'Kvalita i rozlišení zůstanou podle tvé volby.';
   }
 
-  store(blob, recoveryChoice) {
-    if (recoveryChoice) return Object.assign(blob, recoveryChoice);
+  store(blob) {
     blob.preset = this.choice;
     if (this.auto) for (const key of this.keys) delete blob[key];
     return blob;

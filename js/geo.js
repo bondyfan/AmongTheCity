@@ -3177,9 +3177,9 @@ export async function loadCity(url) {
   city.releasing = 0;              // release jobs still queued (tests wait on it)
   city.releaseStats = RELEASE_STATS;
   city.indexStats = INDEX_STATS;
-  // Milliseconds a frame a tile's indexing may take (drainSliced); main.js
-  // sets it in play. Unset, a tile is indexed in one go as before.
-  city.indexSliceMs = Infinity;
+  // Give the phone's loading screen a chance to paint between index steps.
+  // main.js takes over the budget in play.
+  city.indexSliceMs = MOBILE ? 8 : Infinity;
   // A building the player has wrecked must not be evicted out from under the
   // wreck; interiors installs this guard.
   city.keepAlive = null;
@@ -3279,21 +3279,21 @@ export async function loadCity(url) {
     const dz = Math.max(b[1] - z, 0, z - b[3]);
     return dx * dx + dz * dz;
   };
-  // Keep the downloads parallel. On a phone expand one compressed tile at
-  // a time so a junction does not hold four unpacked buffers during boot.
+  // Keep downloads parallel. On a phone the next expansion must also wait
+  // for indexing: decoded tiles can otherwise pile up behind the catalogues
+  // or the index gate. Don't hold the global work queue during network I/O.
   let decodeTail = Promise.resolve();
-  function decodeTile(res, file) {
-    if (!MOBILE) return readMap(res, file);
-    const tile = decodeTail.then(() => readMap(res, file));
-    // Drop the decoded value and let the next file run even after a failure.
-    decodeTail = tile.then(() => {}, () => {});
-    return tile;
-  }
   const loadTile = async (t, back) => {
+    let releaseDecode;
     try {
       const res = await fetchCityData(t.f); // f is app-root-relative, like CITY_DATA_URL
       if (!res.ok) throw new Error(`tile ${t.tx},${t.tz}: HTTP ${res.status}`);
-      const payload = await decodeTile(res, t.f);
+      if (MOBILE) {
+        const previous = decodeTail;
+        decodeTail = new Promise(resolve => { releaseDecode = resolve; });
+        await previous;
+      }
+      const payload = await readMap(res, t.f);
       if (sports && back !== 3) restoreSports(payload, (await sports)?.tiles?.[t.tx+'_'+t.tz]);
       if (poolCatalog && back !== 3) payload.pools = readPools((await poolCatalog)?.tiles?.[t.tx+'_'+t.tz]);
       if (data.format === 'ATC1' && (payload.tx !== t.tx || payload.tz !== t.tz))
@@ -3368,6 +3368,8 @@ export async function loadCity(url) {
     } catch (err) {
       t.state = back;
       throw err;
+    } finally {
+      releaseDecode?.();
     }
   };
   // Kick off every idle tile whose BOUNDS come within TILE_REACH of (x,z).

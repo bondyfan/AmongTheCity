@@ -2,7 +2,8 @@ import { updateOldTown } from './old-town.js';
 import { loading } from './loading/screen.js';
 import { settledSurvey } from './loading/progress.js';
 import { roadProgress } from './road-demand.js';
-import { MOBILE, markStart } from './mobile.js';
+import { MOBILE } from './mobile.js';
+import { mobileStart, paintBeforeWork } from './loading/mobile-start.js';
 import { installTouch, touchHint } from './touch.js';
 import { enterHouse, visiting, visitFrame, visitMessage } from './varin/visit.js';
 import { byDoor, updateFront } from './varin/street.js';
@@ -276,7 +277,7 @@ const $id = (id) => document.getElementById(id);
 // Ask hybrid laptops for the fast adapter. The browser has the final say.
 const renderer = new THREE.WebGLRenderer({ antialias: !MOBILE, stencil: false, powerPreference: 'high-performance' });
 if (MOBILE) document.documentElement.classList.add('mobile');
-let touchControls, clearStart;
+let touchControls;
 let graphicsLost = false;
 if (MOBILE) {
   const notice = document.createElement('div');
@@ -295,6 +296,7 @@ if (MOBILE) {
 }
 const display = new GameDisplay(renderer, $id('fps-meter'));
 const graphics = new GraphicsApi(display, message => ui?.toast(message, 'info'));
+if (MOBILE) graphics.onFailure = error => mobileStart.fail(error, true);
 const eyeExposure = new EyeExposure();
 function resizeDisplay() {
   display.resize(window.innerWidth, window.innerHeight, window.devicePixelRatio, getSettings().resScale, quality.ratio);
@@ -3212,7 +3214,7 @@ function easeFogR(r, want, dt) {
   const n = r + (want - r) * (1 - Math.exp(-dt / 1.2));
   return Math.abs(want - n) < 0.5 ? want : n;
 }
-function updateHorizon(dt) {
+function updateHorizon(dt, deferUploads) {
   if (!world || !sky) return;
   const gs = getSettings();
   const base = gs.viewChunks ?? GROUND_CHUNKS;
@@ -3276,7 +3278,9 @@ function updateHorizon(dt) {
   const of = leadFocus(eye);
   orthoMgr?.setFocus?.(of.x, of.z, game.car ? Math.abs(game.car.speed) : 0);
   const photoRenderer = graphics.inWorld && graphics.backend || renderer;
-  orthoMgr?.pump?.(photoRenderer);
+  // Keep the focus and streaming requests current during a GPU wait.
+  // The pending photos stay queued until we can upload their next strip.
+  if (!deferUploads) orthoMgr?.pump?.(photoRenderer);
   // (on the ground the buildings band counts too, eased so a ring that opens
   // with speed does not move the wall in one frame; with no band it is the
   // same radius as ever)
@@ -4126,6 +4130,7 @@ async function boot(graphicsReady) {
   loading.step('manifest');
   loading.step('tiles');
   loading.phase('Připravuji město');
+  if (MOBILE) await paintBeforeWork();
   // (?devmode&stores=off: every chain store is the generic building it was, for a before and after)
   if (isDevMode() && /[?&]stores=off(&|$)/.test(location.search)) STORES.on = false;
   // (?devmode&signs=plain: the chains' names in type instead of their drawn marks, to compare)
@@ -4857,8 +4862,13 @@ async function boot(graphicsReady) {
   career.attach(careerHost());
   if (welcomeModules) welcome = mountWelcome();
   const raceReady = raceChoice && (await raceBuses) && raceChoice.mapReady && !legacy;
+  if (MOBILE && !graphics.backend && getSettings().graphicsApi === 'webgpu') loading.phase('Čekám na WebGPU');
   await graphicsReady;
   loading.step('ready');
+  if (MOBILE) {
+    loading.phase('Vykresluji první snímek');
+    await paintBeforeWork();
+  }
   game.mode = 'play';
   if (raceChoice?.live) {
     // The device is selected at boot, but only the first submitted world
@@ -4913,6 +4923,7 @@ function showFatal(err) {
   console.error(err);
   if (_fatalShown) return;
   _fatalShown = true;
+  mobileStart?.fail(err);
   const d = document.createElement('div');
   d.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99;background:#7a1f1f;'
     + 'color:#ffe;padding:10px 16px;font:13px/1.5 monospace;white-space:pre-wrap';
@@ -5003,10 +5014,11 @@ function tick(src) {
       return;
     }
     const busy = game.mode === 'play' && !fromInterval && shadowPressure(remaining);
+    const deferUploads = fromInterval && graphics.inWorld && graphics.backend?.pending?.length > 0;
     while (remaining > 0) {
       const dt = Math.min(remaining, 0.05);
       remaining -= dt;
-      stepGame(dt, fromInterval || document.hidden ? 0 : Math.min(elapsed, .5));
+      stepGame(dt, fromInterval || document.hidden ? 0 : Math.min(elapsed, .5), deferUploads);
     }
     playerHit?.update(Math.min(elapsed,.05), camera);
     // Timer ticks simulate the city but skip the film's camera pass.
@@ -5035,6 +5047,9 @@ function tick(src) {
       if (!document.hidden) drawShop(graphics.active === 'webgpu');
       return;
     }
+    // The fallback timer has already advanced the simulation and peers.
+    // It must not bypass the GPU wait installed by graphics.schedule().
+    if (deferUploads) return;
     if (game.mode === 'play' && !fromInterval && !document.hidden)
       wetlands?.update(camera.position, gs, climate, performance.now(), waterPlay?.boats);
     if (game.mode === 'play' && !fromInterval && !document.hidden)
@@ -5127,17 +5142,13 @@ function tick(src) {
     } else if (!drawn) {
       renderer.render(scene, camera);
     }
-    if (revealWorld && game.mode === 'play') {
+    if (revealWorld && game.mode === 'play' && (!MOBILE || !drawn || mobileStart.ready(graphics))) {
       revealWorld = false;
       loading.complete();
     }
     if (sampling && drawn) quality.frame(src);
     if (shopping()) drawShop(!!drawn);
     fightHud?.update(camera, combat?.now ?? 0, !!combat?.stance);
-    if (clearStart && game.mode === 'play') {
-      setTimeout(clearStart, 45000);
-      clearStart = null;
-    }
   } catch (err) {
     if (raceArrival) cancelArrival(err);
     else showFatal(err);
@@ -5190,7 +5201,7 @@ function ejectDriver(c) {
   _ejCar = c; _ejT = 2.5;
 }
 
-function stepGame(dt, visibleSeconds) {
+function stepGame(dt, visibleSeconds, deferUploads = false) {
   footCombat?.hands.restore();
   walkingFrame = false;
   if (raceArrival && visibleSeconds) {
@@ -5535,7 +5546,7 @@ function stepGame(dt, visibleSeconds) {
   island?.update(dt);
   if (world?.mats.water) updateWater(world.mats.water, waterTime, sky, scene.fog, climate, preset);
   updateNavigation(dt);
-  updateHorizon(dt);
+  updateHorizon(dt, deferUploads);
   const lightDriver = updateNightLights(dt);
   // one cheap rumble for the whole nearby fleet — never per-car audio
   if (traffic) {
@@ -6180,6 +6191,7 @@ async function start(choice, playLoadingMusic, connectSettings) {
         location.replace(regionHref('cz',location.href,true));
         return;
       }
+      mobileStart?.stop();
       choice = await showMenu(playLoadingMusic);
       loading.enter(choice);
       loading.step('code');
@@ -6229,7 +6241,6 @@ async function start(choice, playLoadingMusic, connectSettings) {
     }
     if (onlineLook) wearLook(onlineLook); else wearLook(myLook());
   }
-  if (MOBILE) clearStart = markStart(window);
   await boot(graphicsReady);
   if (!net && !raceChoice) setSoloTime(openingHour);
 }
@@ -6287,7 +6298,6 @@ export function startGame(choice, playLoadingMusic, connectSettings) {
   return start(choice, playLoadingMusic, connectSettings).catch(err => {
     world?.incidents?.dispose();
     if (raceChoice?.live) return cancelArrival(err);
-    clearStart?.();
     journey?.dispose(); journey = null;
     throw err;
   });

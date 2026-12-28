@@ -1,6 +1,6 @@
 import { hash32, rnd01 } from './crowdsites.js';
 import { DW } from './dwell.js';
-import { MOBILE, RECOVERY } from './mobile.js';
+import { MOBILE } from './mobile.js';
 import { getSettings } from './settings.js';
 import { WORLD } from './worldsettings.js';
 import { peopleReady } from './characters/avatars.js';
@@ -119,7 +119,6 @@ function schedule(f, gen) {
 
 export function crowdBudget(settings, mobile = MOBILE) {
   const quality = settings.preset === 'custom' ? settings.customBase : settings.preset;
-  if (RECOVERY) return 0;
   if (mobile) return 124;
   if (quality === 'low') return 210;
   if (quality === 'medium') return 450;

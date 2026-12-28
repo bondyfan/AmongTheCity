@@ -11,6 +11,7 @@ const clamp = x=>Math.max(0,Math.min(1,x));
 
 export class ProbeGrid {
   bounds = new Box3();
+  captureBounds = new Box3();
   sphere = new Sphere();
   next = new Vector3();
   step = new Vector3();
@@ -41,6 +42,8 @@ export class ProbeGrid {
       if (!reset) this.step.subVectors(next,this.bounds.min).divideScalar(spacing);
       this.bounds.min.copy(next);
       this.bounds.max.addVectors(next,extent);
+      // Conservative margin for voxel edges and floating origin conversion.
+      this.captureBounds.copy(this.bounds).expandByScalar(2);
       this.last = now;
       this.damage = damage;
       this.day = sky.nightK;

@@ -1,5 +1,5 @@
 import { CHUNK } from './config.js';
-import { MOBILE, RECOVERY } from './mobile.js';
+import { MOBILE } from './mobile.js';
 import { fullscreenControl } from './webapp.js';
 // ---- Settings: the ⚙️ panel — presets, advanced graphics, game options ----
 // Woods-style options panel rebuilt for the city, fully self-contained: every bit of DOM
@@ -83,7 +83,6 @@ const S = MOBILE
   ? { ...DEFAULTS, preset: 'low', ...PRESETS.low, mouseLook: false }
   : { ...DEFAULTS };
 export const quality = new QualityControl(S, PRESETS, MOBILE, LS_KEY);
-let recoveryChoice;
 export function getSettings() { return S; }
 // Older profiles persisted WebGL on every unrelated settings change and
 // after device loss. Only an explicit menu choice can opt into it now.
@@ -175,12 +174,8 @@ function load() {
     Object.assign(S, worldValues(saved, free));
   } catch { /* corrupt blob → keep defaults */ }
   S.v = SCHEMA;
-  S.graphicsApi = RECOVERY ? 'webgl' : preferredApi;
-  if (RECOVERY) {
-    recoveryChoice = Object.fromEntries([...quality.keys, 'customBase', 'resScale'].map(k => [k, S[k]]));
-    recoveryChoice.preset = automatic ? 'auto' : S.preset;
-    Object.assign(S, PRESETS.low, { preset: 'low', resScale: .75, viewChunks: 1 });
-  } else if (automatic) quality.start();
+  S.graphicsApi = preferredApi;
+  if (automatic) quality.start();
   // Keep Dev previews out of a regular player's saved graphics preferences.
   if (free) {
     savedClimate = { season: S.season, weather: S.weather };
@@ -190,7 +185,7 @@ function load() {
 function save() {
   try {
     localStorage.setItem(LS_KEY, JSON.stringify(quality.store({ ...forStorage(S, kept, free), ...savedClimate,
-      graphicsApi: preferredApi, webglOptIn: preferredApi === 'webgl' }, recoveryChoice)));
+      graphicsApi: preferredApi, webglOptIn: preferredApi === 'webgl' })));
   } catch { /* private mode etc. */ }
 }
 
@@ -215,17 +210,12 @@ export function initSettings(apply, proposeDay, graphics) {
   window.addEventListener('resize', () => quality.recheck());
   document.addEventListener('visibilitychange', () => quality.frame(null));
   function change(key, value) {
-    if (quality.keys.includes(key)) {
-      recoveryChoice = null;
-      quality.pick('custom');
-    }
+    if (quality.keys.includes(key)) quality.pick('custom');
     S[key] = value;
-    if (key === 'resScale' && recoveryChoice) recoveryChoice.resScale = value;
     if (key === 'resScale' || key === 'globalIllumination') quality.recheck();
     save(); syncUI(); apply(S, key);
   }
   function pickPreset(name) {
-    recoveryChoice = null;
     quality.pick(name);
     save(); syncUI(); apply(S, 'preset');
   }
@@ -412,7 +402,6 @@ export function initSettings(apply, proposeDay, graphics) {
   const reset = el('button', 'atc-set-act', 'Obnovit výchozí kvalitu a rozlišení');
   reset.type = 'button';
   reset.addEventListener('click', () => {
-    recoveryChoice = null;
     S.resScale = AUTO_SCALE;
     quality.start(true);
     save(); syncUI(); apply(S, 'preset');

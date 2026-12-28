@@ -1,5 +1,6 @@
 // A single silent loop from the two in-game camera shots. No game renderer
 // is started until the player picks a mode.
+import { MOBILE } from './mobile.js';
 const film = '/assets/menu/pardubice-praha.mp4';
 const autoplay = motion => !(motion.matches || navigator.connection?.saveData);
 let preview;
@@ -80,6 +81,12 @@ export function startMenuFilm(menu, video) {
     toggleLabel(enabled);
     if (!enabled || document.hidden || menu.inert || document.body.dataset.panelOpen || video.error) {
       video.pause();
+      // The character picker is opaque and needs its own GPU device. Release
+      // the hidden decoder until the menu is actually visible again.
+      if (MOBILE && menu.inert && video.hasAttribute('src')) {
+        video.removeAttribute('src');
+        video.load();
+      }
       return;
     }
     if (!video.hasAttribute('src')) video.src = film;
