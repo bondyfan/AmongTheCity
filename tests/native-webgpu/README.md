@@ -1,58 +1,61 @@
-# Ověření hry na nativním WebGPU
+# Ověření nativní hry
 
-Test spustí volnou hru přes `startGame` v `js/main.js`. Svět sestaví běžný
-herní kód včetně načítání okolí, postav, provozu, počasí a vegetace.
-Web i nativní WebGPU vytvářejí vzdálené koruny ze stejných blízkých modelů
-v `js/webgpu/crown-bake.js`. Změna kvality obnoví atlas přímo na GPU.
+[Spuštění, ovládání a měření FPS](../../desktop/native/README.md)
 
-Node.js používá Dawn, na Windows přes D3D12 a na Macu přes Metal.
-Pro obsluhu DOM ze skutečného `index.html` slouží jsdom a pro dekódování
-obrázků a textury z 2D plátna Skia. Test nepotřebuje Chromium, prohlížeč
-ani WebGL. Lokální soubory čte z `public/`. Letecké podklady ČÚZK načítá
-přes stejnou službu WMS jako hra, takže ověření vyžaduje síť.
+Herní kód se spouští přímo přes `startGame` z `js/main.js`. Na obou
+platformách staví stejný svět, obsluhuje pohyb i vozidla a používá
+`js/webgpu/renderer.js`. Desktop připojuje SDL3, WebGPU Dawn, události
+klávesnice a myši, zvuk, datové soubory a nativní HUD. jsdom poskytuje
+objekty z herního HTML. Textury kreslí Skia. Výsledek se předává z GPU
+přímo do okna. CPU čte snímky pouze při ukládání testovacích PNG.
 
-## Spuštění
+Na Windows se z nabídky adaptérů D3D12 vybírá celé jméno RTX a před
+spuštěním se kontroluje výrobce. Pokud nalezená RTX selže, test na to
+upozorní. Bez RTX mají přednost další vyhrazené karty, poté integrovaná
+grafika. Softwarový adaptér je přípustný pouze při zkoušce s přepínači
+`--check --warp`. Na Macu je aktivní Metal.
 
-Z kořene repozitáře nainstaluj závislosti testu s Node.js 22 nebo novějším.
+## Zkoušky
+
+Z kořene repozitáře s Node.js 22.22.3 nebo novějším nainstaluj závislosti.
 
 ```sh
-npm ci --prefix tests/native-webgpu --ignore-scripts
+npm ci --prefix desktop/native --ignore-scripts
 ```
 
-Na Windows se při přítomnosti RTX upřednostní pojmenovaný adaptér RTX.
-Bez něj zůstává standardní předvolba vysokého výkonu ze hry. Běžný test
-odmítá softwarovou grafiku. Kontrola ve Windows CI s parametrem
-`--warp` ověřuje, že použitým adaptérem je Microsoft WARP.
-
-```powershell
-node --max-old-space-size=3072 tests/native-webgpu/check.mjs "$env:TEMP\Pardubice.png"
-```
-
-Na Macu nejprve ověř volné místo pro náročnou úlohu.
+Na Macu zkontroluj kapacitu a spusť jeden test přes místní správu zátěže.
 
 ```sh
 "$HOME/.local/bin/atc-heavy" --status
-"$HOME/.local/bin/atc-heavy" -- node --max-old-space-size=3072 tests/native-webgpu/check.mjs "$TMPDIR/Pardubice.png"
+ATC_OUTPUT="$TMPDIR" "$HOME/.local/bin/atc-heavy" -- node --max-old-space-size=3072 desktop/native/main.mjs --check
 ```
 
-## Porovnání s webem
+Na Windows se dá ověřit hardwarová cesta přímo ze zdrojů.
 
-`station()` ze souboru `scene.mjs` nastavuje hosta v Pardubicích, postavu,
-letní počasí, předvolbu Vysoká a rozlišení 1×. Pro referenční záběr z webu
-použij prázdný testovací profil, viewport 1280 × 720 a před prvním načtením
-vlož `station` přes `page.addInitScript(station)`. V režimu hry ověř aktivní
-WebGPU a shodný čas nastav přes `overrideTod(.53)` z `js/worldclock.js`.
-Po zmizení `#enter-overlay` počkej na `__atc.scene.userData.grass.ready`.
-Srovnávej samotné plátno `#atc-webgpu`. Chodci, vozidla, póza, vítr a fáze
-animací závisejí na průběhu simulace.
+```powershell
+node --max-old-space-size=3072 desktop/native/main.mjs --check
+```
 
-Nativní kontrola čeká na obě vrstvy trávy a kontroluje i jejich počty
-ve vykreslovacích příkazech. Vyžaduje také blízké stromy, atlas korun,
-letecký podklad v záběru, postavy, provoz, stíny a aktivní barevné úpravy.
-První snímek slouží k zavření načítací obrazovky. Do PNG se uloží až
-následující záběr z GPU textury.
+Kontrola aktivního WebGPU je podmínkou vyhodnocení. Test kontroluje
+postavy, počet bloků, obě vrstvy trávy v příkazech pro GPU, blízké stromy,
+atlas vzdálených korun, stíny, barevné úpravy a letecké podklady ČÚZK.
+Pak přes stejné obsluhy vstupů jako v běžícím okně zkouší pauzu, nástup
+do auta, zapalování, rozjezd a pohled z kabiny. Obrázky `Pardubice.png`
+a `Ride.png` čte přímo z výsledné textury okna. Simulované kroky
+nejsou měření FPS. Zvuk má během testu tichý výstup.
 
-Jde o kontrolu 3D obrazu mimo okno. Neověřuje výkon, DLSS, ovládání,
-zvuk ani vykreslení HTML rozhraní. Pomocné portréty pro vzdálenou posádku
-aut se ve variantě bez prohlížeče zatím nepřipravují. Nativní test nemá
-pracovní vlákna pro stavbu města a využije synchronní cestu běžné hry.
+Pro webovou referenci vlož `station` z `desktop/native/scene.mjs` před
+načtením stránky přes `page.addInitScript(station)`, použij nový profil,
+viewport 1280 × 720 a nastav `overrideTod(.53)` z `js/worldclock.js`.
+Ověř aktivní WebGPU, zmizení `#enter-overlay` a `__atc.scene.userData.grass.ready`.
+Pózy, fáze animací, vítr a provoz se liší podle průběhu simulace.
+
+## Balení
+
+Windows workflow `native-play.yml` sestaví jeden EXE pro x64, spustí z něj
+stejnou kontrolu s WARP a po úspěchu uloží EXE i oba snímky. Používá
+Python 3.11+, Go 1.24+, npm a Node.js. Příkaz pro sestavení na Windows
+po instalaci závislostí je `python desktop/native/package.py AmongTheCity-Native.exe`.
+Použij čistou pracovní kopii, při balení vznikají soubory prostředků Windows.
+Spouštěč rozbaluje data do složky podle otisku balíčku. Při prvním rozbalení
+kontroluje SHA-256 obsahu. Otisk nenahrazuje digitální podpis vydavatele.
