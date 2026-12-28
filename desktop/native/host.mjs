@@ -14,6 +14,8 @@ const network=globalThis.fetch;
 const RequestBase=globalThis.Request;
 const backing=new WeakMap();
 const unwrap=source=>backing.get(source)??source;
+// Reuse the web loader's already decoded layers when SDL paints a scene.
+export const decodedImage=element=>backing.get(element);
 export const photos={requested:0,loaded:0,failed:0};
 
 export function pixels(source,w,h){
