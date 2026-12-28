@@ -20,4 +20,20 @@ b.fillStyle=gradient;b.fillRect(0,360,328,268);
 b.font='900 50px "Segoe UI", sans-serif';
 b.fillStyle='#fff9f0';b.fillText('AMONG',29,511);
 b.fillStyle='#ff9952';b.fillText('THE CITY',28,562,271);
-writeFileSync('setup-art.png',banner.toBuffer('image/png'));
+// Uncompressed Windows DIB for the native wizard, bottom scan line first.
+const {width,height}=banner;
+const bmp=Buffer.alloc(54+width*height*3);
+bmp.write('BM');bmp.writeUInt32LE(bmp.length,2);
+bmp.writeUInt32LE(54,10);bmp.writeUInt32LE(40,14);
+bmp.writeUInt32LE(width,18);bmp.writeUInt32LE(height,22);
+bmp.writeUInt16LE(1,26);bmp.writeUInt16LE(24,28);
+const bytes=b.getImageData(0,0,width,height).data;
+for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+  const i=4*(y*width+x),offset=54+3*((height-1-y)*width+x);
+  bmp[offset]=bytes[i+2];bmp[offset+1]=bytes[i+1];bmp[offset+2]=bytes[i];
+}
+writeFileSync('setup-art.bmp',bmp);
+const icon=await loadImage(readFileSync(new URL('../../public/icons/city-512.png',import.meta.url)));
+const tile=createCanvas(256,256);
+tile.getContext('2d').drawImage(icon,0,0,256,256);
+writeFileSync('app-icon.png',tile.toBuffer('image/png'));

@@ -15,7 +15,7 @@ AppMutex=AmongTheCityNativePlayer
 UninstallDisplayIcon={app}\AmongTheCity.exe
 SetupIconFile=city.ico
 WizardStyle=modern
-WizardImageFile=setup-art.png
+WizardImageFile=setup-art.bmp
 DisableWelcomePage=no
 ArchiveExtraction=full
 OutputDir=.
@@ -59,5 +59,5 @@ begin
     HasData := CompareText(GetSHA256OfFile(DataFile), '{#Digest}') = 0;
   WizardForm.WelcomeLabel2.Caption := 'Vítej v Pardubicích.' + #13#10 + #13#10 +
     'Průvodce připraví hru pro Windows s nativním WebGPU. Instalace stáhne herní data ({#Megabytes} MB). Další spuštění už nevyžaduje rozbalování.' +
-    #13#10 + #13#10 + 'Postup a nastavení zůstanou při aktualizaci zachované.';
+    '' + #13#10 + #13#10 + 'Postup a nastavení zůstanou při aktualizaci zachované.';
 end;

@@ -105,7 +105,7 @@ with tempfile.TemporaryDirectory() as work:
         z.write(app,app.name)
         z.write(folder/'welcome.jpg','welcome.jpg')
         expanded=sum(item.file_size for item in z.infolist())
-    icon=(root/'public/icons/city-512.png').read_bytes()
+    icon=(folder/'app-icon.png').read_bytes()
     (folder/'city.ico').write_bytes(struct.pack('<HHHBBBBHHII',0,1,1,0,0,0,0,1,32,len(icon),22)+icon)
     (folder/'setup.iss').write_text((root/'desktop/native/setup.iss').read_text(encoding='utf-8'),encoding='utf-8-sig')
     iscc=shutil.which('ISCC.exe') or r'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
