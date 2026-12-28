@@ -189,8 +189,8 @@ export class WorldRenderer {
     const desc = {
       layout:this.layout, vertex:{module:this.module,entryPoint:'vertex',buffers:[vertexLayout]},
       fragment:{module:this.module,entryPoint:tree?'treeFragment':venue?'venueFragment':'fragment',
-        constants:venue?{}:{alphaTest,blended:blendMode!==0,surfaceKind,
-          ...(!tree && coverage && WORLD_SAMPLES===1 ? {ditherCoverage:true} : {})},targets:[{
+        constants:venue?{}:{alphaTest:alphaTest?1:0,blended:blendMode!==0?1:0,surfaceKind,
+          ...(!tree && coverage && WORLD_SAMPLES===1 ? {ditherCoverage:1} : {})},targets:[{
         format:HDR,blend:blendMode === 1 ? blend : blendMode === 2 ? add : blendMode === 3 ? imprint : blendMode === 4 ? shore : undefined,
       }]},
       primitive:{cullMode},multisample:{count:WORLD_SAMPLES,alphaToCoverageEnabled:coverage && WORLD_SAMPLES>1},

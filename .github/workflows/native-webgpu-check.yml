@@ -1,0 +1,41 @@
+name: Shared WebGPU renderer on Windows
+on:
+  push:
+    branches: ['native/windows-webgpu-01a2bd25']
+    paths: ['tests/native-webgpu/**', 'js/webgpu/renderer.js', '.github/workflows/native-webgpu-check.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-2025
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tests/native-webgpu/
+            /tests/three-alias.mjs
+            /package.json
+            /server-config.js
+            /server-city/races/course.js
+            /js/
+            /libs/
+            /public/data/regions/cz/manifest.json
+            /public/data/regions/cz/pools.json
+            /public/data/regions/cz/sports.json
+            /public/data/regions/cz/tiles/
+            /public/data/regions/cz/terrain/0_0.atg
+            /public/data/regions/cz/terrain/-1_0.atg
+            /public/data/regions/cz/terrain/0_-1.atg
+            /public/data/regions/cz/terrain/-1_-1.atg
+      - run: npm ci --prefix tests/native-webgpu --ignore-scripts --no-audit --no-fund
+      - name: Load the actual game renderer on Dawn D3D12 with the CI software adapter
+        run: node --max-old-space-size=3072 tests/native-webgpu/check.mjs Pardubice.png --warp
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: Shared-WebGPU-Windows
+          path: Pardubice.png
+          if-no-files-found: error
