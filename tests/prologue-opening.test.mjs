@@ -99,5 +99,5 @@ test('the opening is lit later than its clock: low sun, then dusk, and the HUD s
   assert.ok(Math.abs(clock.skyTod() * 24 - skyHours(20)) < 1e-6, 'the hour the sky is shown');
   storyClock.release();
   assert.ok(Math.abs(clock.skyTod() - clock.tod()) < 1e-6, 'the story over, the sky is the clock\'s again');
-  assert.match(src('main.js'), /updateSky\(sky, skyTod\(\)/);
+  assert.match(src('main.js'), /updateSky\(sky, raceArrival\?\.hour \?\? skyTod\(\)/);
 });

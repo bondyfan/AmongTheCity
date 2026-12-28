@@ -161,8 +161,11 @@ test('the menu gates the server button on a surviving name', () => {
   assert.match(s, /await chooseMultiplayer\(\)/);
   assert.match(lobby, /value = sanitizeName\(nameIn\.value\);\s+if \(value\) p.close\(\);/);
   assert.match(lobby, /if \(!name\) continue/);
-  // single player is deliberately ungated — assert that too, so a future
-  // change that gates it is a deliberate one
-  assert.match(s, /single\.addEventListener\('click', \(\) => pick\('single'\)\)/,
-    'single player should not require a nickname');
+  const start = s.indexOf("play.addEventListener('click'");
+  const end = s.indexOf("pick('single',choice)",start);
+  assert.ok(start >= 0 && end > start);
+  const solo = s.slice(start,end);
+  assert.match(solo, /await chooseFreeCharacter\(\)/);
+  assert.match(solo, /choice.name = loadName\(\)/);
+  assert.doesNotMatch(solo, /chooseMultiplayer|sanitizeName|if\s*\(\s*!choice.name/);
 });

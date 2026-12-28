@@ -251,8 +251,11 @@ test('the first car stands clear, in view, facing a free way out; no parked car 
     assert.ok(footprintClear(city, s.x, s.z, s.h, 5, 1.9, { lanes: false }),
       `a parked car at ${s.x.toFixed(1)}, ${s.z.toFixed(1)} stands in a building, a prop or a tree`);
   }
-  // where it used to stand: nose in the Hello! kiosk
-  assert.equal(footprintClear(city, SPAWN.x + 9, SPAWN.z + 8, 1.2), false, 'the fixture changed: the old spot was inside a kiosk');
+  // Hello! was remapped as the station shelter with 2.58 m headroom.
+  // A low car fits, a tall truck hits the canopy. The kiosk is solid.
+  for (const [clearance, fits] of [[1.9,true],[3,false]])
+    assert.equal(footprintClear(city, SPAWN.x+9, SPAWN.z+8, 1.2, 5, 1.9, {clearance}), fits);
+  assert.equal(footprintClear(city, 12, -103, 1.2, 5, 1.9, {lanes:false}), false, 'pont to go kiosk');
   const first = spots[0];
   assert.ok(Math.hypot(first.x - SPAWN.x, first.z - SPAWN.z) < 8, 'the marked car is a few steps from where the player wakes up');
   assert.ok(Math.hypot(first.x - SPAWN.x, first.z - SPAWN.z) > 3, '…and not on top of them');

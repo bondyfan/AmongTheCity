@@ -206,10 +206,8 @@ test('where two carriageways on different levels cover the track, the tram lies 
 });
 
 test('across a junction the tram lies on the pad, for the mesh, for feet and for the mesh worker', () => {
-  // A crossroads whose ground the earthworks raise AFTER its streets were
-  // levelled (another way's claim on the same grid samples, which is what
-  // Prague's stacked embankments do): the pad may not sink more than the cut
-  // budget under the ground as it stands, so it comes up over its own arms.
+  // A later earthwork raises the surrounding bank. Inside a local road
+  // crossing the lane, tram and walking surface must keep the original grade.
   const terrain = realTerrain();
   const main = { t: 'secondary', w: 9, d: 1, v: 50, p: [[40, 60], [200, 60], [360, 60]] };
   const a = { t: 'residential', w: 7, d: 1, v: 30, p: [[200, 2], [200, 60]] };
@@ -228,12 +226,13 @@ test('across a junction the tram lies on the pad, for the mesh, for feet and for
     if (!geo.pointInPolygon(x, 61.5, ring)) continue;
     seen++;
     const deck = geo.junctionDeckY(pad, x, 61.5, terrain);
-    lift = Math.max(lift, deck - roadGradeY(main, x - 40, terrain));
+    lift = Math.max(lift, Math.abs(deck - roadGradeY(main, x - 40, terrain)));
     const laid = railGradeY(tram, x - 44, terrain);
     assert.ok(Math.abs(laid - (deck + 0.012)) < 0.004, `at x = ${x} the tram is ${(deck + 0.012 - laid).toFixed(3)} m under the pad it crosses`);
   }
   assert.ok(seen > 5, `only ${seen} stations of track on the pad`);
-  assert.ok(lift > 0.05, `the fixture's pad is only ${lift.toFixed(3)} m over its street: nothing to tell apart`);
+  assert.ok(terrain.heightAt(200, 61.5) > G + .5, 'the fixture must raise the bank');
+  assert.ok(lift < .004, `the crossing separated from its lane by ${lift.toFixed(3)} m`);
   // off the pad it is the street again
   assert.ok(Math.abs(railGradeY(tram, 80, terrain) - roadGradeY(main, 84, terrain)) < 0.02);
   // feet on the track in the crossing: on the panel, three centimetres over the pad

@@ -2,6 +2,7 @@ name: Native Windows game
 on:
   push:
     branches: ['native/windows-webgpu-01a2bd25']
+    tags: ['native-test-*']
     paths: ['desktop/native/**', 'tests/native-webgpu/**', 'js/**', '.github/workflows/native-play.yml']
   workflow_dispatch:
 permissions:
@@ -67,3 +68,25 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
+
+  draft:
+    if: startsWith(github.ref, 'refs/tags/native-test-')
+    needs: game
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: AmongTheCity-Native-x64
+      - name: Save the tested executable as a draft for manual verification
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum AmongTheCity-Native.exe > SHA256.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --draft --prerelease --latest=false --title "Among The City | Windows x64 | Test RTX a FPS" \
+            --notes "Testovací verze pro Windows bez prohlížeče. Volná hra v Pardubicích, F8 změří FPS, F9 zkopíruje výsledek." \
+            AmongTheCity-Native.exe SHA256.txt

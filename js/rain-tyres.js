@@ -1,4 +1,5 @@
 import { GroundContact, wheelPoint } from './ground-contact.js';
+import { SURF } from './surfaces.js';
 import { snowCover } from './snow-contact.js';
 import { basin, filmDepth } from './puddles.js';
 import { drawdown, poolDepth } from './rain-pools.js';
@@ -70,6 +71,11 @@ export class RainTyres {
       const { x, z } = tyre ?? this.wheel;
       const dx = x - w.x, dz = z - w.z;
       w.x = x; w.z = z;
+      // A sub-wheel-length step between two soft contacts cannot carry
+      // the asphalt film. Still sample actual standing pools along the sweep.
+      const soft = tyre?.id != null && tyre.id >= SURF.grass && tyre.id <= SURF.farm;
+      const softStep = soft && w.soft && dx*dx+dz*dz < .09;
+      w.soft = soft;
       const lifted = w.lifted;
       w.lifted = tyre && (!tyre.grounded || tyre.onWater);
       if (reset || lifted || w.lifted) {
@@ -93,7 +99,7 @@ export class RainTyres {
         const p = cached ? tyre : this.point;
         let depth = 0, mud = 0;
         const water = poolDepth(world,px,pz,car.y,loss);
-        if (churn || water || level + .09 > .552) {
+        if (churn || water || (!softStep && level + .09 > .552)) {
           if (!cached && !prepared) {
             state.contact.prepare(world, car.x, car.z, dt);
             prepared = true;

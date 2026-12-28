@@ -303,7 +303,18 @@ test('the runtime indexes a new tile and an old one alike, and finds the routes 
   await old.ensureTiles(25, -122);
   assert.deepEqual(count(old), fresh, 'an old tile builds the same world');
   assert.ok(!old.buildings.some((b) => b.rp || b.rc));
-  assert.ok(old.trees.every((t) => t.p[0].length === 2));
+  // The station now supplies dimensions for pollarded trees independently
+  // of the survey. A legacy tile still has no third (taxon) field.
+  for (const {p:[[x,z,taxon,h,w,...rest]]} of old.trees) {
+    assert.equal(taxon,undefined);
+    assert.deepEqual(rest,[]);
+    if (x>=2 && x<=55 && z>=-106.5 && z<=-99.6) {
+      assert.ok(Math.abs(h-4.52)<.2 && Math.abs(w-3.48)<.17);
+    } else {
+      assert.equal(h,undefined);
+      assert.equal(w,undefined);
+    }
+  }
   assert.deepEqual(old.routeFilesNear(25, -122, 5000), [], 'and an old manifest simply has no lines');
   serveOld = false;
 });

@@ -316,7 +316,7 @@ test('a detour and a stop during the drive never time out the fare',()=>{
   drive(leg(PALAC,TURN),12.5);
   drive(parking(),12.5);
   car.heading=-Math.PI/2;
-  tick(35);
+  for (let step=0; step<55 && !state.kuba.outcome; step++) tick();
   assert.equal(state.kuba.deadline,undefined);
   assert.equal(state.kuba.outcome,'delivered');
   assert.equal(wallet.money(),3350);
@@ -377,7 +377,12 @@ test('real boarding, restored checkpoint, organizer and one serialized fare, hea
   tick(18);
   assert.ok(ctx.body.exiting);
   assert.equal(wallet.money(),2500);
-  tick(16);
+  // The full door and step-out sequence takes about 1.62 seconds.
+  // Never award a fare before the passenger leaves his seat.
+  for (let step=0; step<38 && ctx.body.exiting; step++) {
+    assert.equal(wallet.money(),2500);
+    tick();
+  }
   assert.equal(state.kuba.outcome,'delivered');
   assert.equal(car.seats[1],null);
   assert.equal(ctx.worldMap.waypoint,null);
@@ -444,7 +449,7 @@ test('a completed ride can be replayed without a second payout',()=>{
   drive(leg(PALAC,TURN));
   drive(parking());
   car.heading=-Math.PI/2;
-  tick(35);
+  for (let step=0; step<55 && !state.kuba.outcome; step++) tick();
   assert.equal(state.kuba.outcome,'delivered');
   assert.equal(ctx.saved.money,2500);
   assert.doesNotMatch(events.at(-1),/850/);

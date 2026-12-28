@@ -143,3 +143,12 @@ test('portrait strands follow the selected mesh without modifying shared geometr
   assert.ok(detail.guides.every(Number.isFinite));
   assert.ok(Math.abs(detail.guides[0]-.001)<1e-8);
 });
+
+test('the portrait shares garment deformation without the city vertex interface', async () => {
+  const {portraitLight} = await import('../js/characters/portrait-light.js');
+  const {garmentVertexShader} = await import('../js/webgpu/garments.js');
+  assert.match(portraitLight, /fn garmentPoint/);
+  assert.match(portraitLight, /@vertex fn pose/);
+  assert.doesNotMatch(portraitLight, /fn garmentVertex|\bVarying\b/);
+  assert.match(garmentVertexShader, /@vertex fn garmentVertex/);
+});

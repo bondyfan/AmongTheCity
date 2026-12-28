@@ -50,7 +50,7 @@ import { frontShader, frontSurface, frontVertex } from './street-front.js';
 import { gradePaint } from './street-finish.js';
 import { birdShader } from './birds.js';
 import { dogShader } from './dog-coat.js';
-import { garmentShader } from './garments.js';
+import { garmentShader, garmentVertexShader } from './garments.js';
 import { bedVertex, bedSurface } from './forest-bed.js';
 import { ultraTreeShader } from './tree-ultra.js';
 import { outdoorLight } from './outdoor-daylight.js';
@@ -196,6 +196,7 @@ ${birdShader}
 ${dogShader}
 ${signalShader}
 ${garmentShader}
+${garmentVertexShader}
 ${ultraTreeShader}
 ${contactShadows}
 ${frontShader}
