@@ -292,8 +292,13 @@ test('tree pipeline warm-up keeps the alpha mask and separates atlas, models and
   const pipeline=kind=>renderer.pipeline('back',true,true,0,true,false,kind,true);
   const warm=pipeline(10);
   assert.equal(warm.fragment.entryPoint,'treeFragment');
-  assert.equal(warm.fragment.constants.alphaTest,true);
+  assert.equal(warm.fragment.constants.alphaTest,1);
+  assert.equal(warm.fragment.constants.blended,0);
   assert.equal(warm.fragment.constants.surfaceKind,-1);
+  // Native Dawn expects numeric pipeline constants even for boolean WGSL overrides.
+  const blended=renderer.pipeline('back',false,true,1,false).fragment.constants;
+  assert.equal(blended.alphaTest,0);
+  assert.equal(blended.blended,1);
   assert.equal(pipeline(12),warm);
   assert.equal(pipeline(13),warm);
   await Promise.resolve();
@@ -301,7 +306,7 @@ test('tree pipeline warm-up keeps the alpha mask and separates atlas, models and
     const {fragment}=pipeline(kind);
     assert.equal(fragment.entryPoint,'treeFragment');
     assert.equal(fragment.constants.surfaceKind,kind);
-    assert.equal(fragment.constants.alphaTest,true);
+    assert.equal(fragment.constants.alphaTest,1);
   }
   assert.equal(pipeline(-1),warm);
   assert.equal(renderer.pipeline('back',true,true,0,true).fragment.entryPoint,'fragment');
