@@ -38,9 +38,6 @@ func splash(done <-chan struct{}, closed chan<- struct{}) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	defer close(closed)
-	if check {
-		return
-	}
 	metrics := user.NewProc("GetSystemMetrics")
 	w, _, _ := metrics.Call(0)
 	h, _, _ := metrics.Call(1)

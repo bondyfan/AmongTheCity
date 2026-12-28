@@ -15,8 +15,10 @@ export async function play(test){
   registerGPU(gpu);
   const selected=await selectGPU(gpu,!!test?.warp);
   const {device,info}=selected;
+  const work=sdl.video.displays[0]?.usable;
+  const scale=test||!work?1:Math.min(1,(work.width-30)/1280,(work.height-64)/720);
   const win=sdl.video.createWindow({title:'Among The City  |  '+info.name,
-    width:1280,height:720,resizable:true,webgpu:true,visible:!test});
+    width:Math.max(480,Math.floor(scale*1280)),height:Math.max(270,Math.floor(scale*720)),resizable:true,webgpu:true,visible:!test});
   let quit=false,game,fatal;
   win.on('beforeClose',e=>{e.prevent();quit=true;});
   win.on('error',error=>{fatal=error;});
@@ -75,9 +77,10 @@ export async function play(test){
     win.on('blur',()=>{if(!test&&ready)pause(true);});
     if(test){
       await test.run({win,sdl,game,display,hud,state,meter,selected,activate:()=>{ready=true;}});
-      return;
-    }
-    hud.cover('Připravuji první snímek a stíny…');
+      // A test drive starts the same 30-second meter as F8. Continue in
+      // the normal frame loop until the report has been written.
+      if(meter.left!==30||!ready)throw Error('Missing native play test');
+    }else hud.cover('Připravuji první snímek a stíny…');
     await turn();
     while(!quit){
       if(fatal)throw fatal;
@@ -106,7 +109,8 @@ export async function play(test){
             result.seconds+' s',result.fps+' FPS','1% low '+result.low+' FPS'].join(' | ');
           console.log(report);
           try{writeFileSync(resolve(process.env.ATC_OUTPUT||'.','FPS.txt'),report+'\r\n');}
-          catch(error){console.warn('FPS.txt',error.message);}
+          catch(error){if(test)throw error;console.warn('FPS.txt',error.message);}
+          if(test)quit=true;
           notice(result.fps+' FPS    ·    1% low '+result.low+'    ·    F9   Kopírovat',30000);
         }
       }

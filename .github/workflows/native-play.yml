@@ -50,6 +50,8 @@ jobs:
           try {
             if (!$job.WaitForExit(1500000)) { throw 'Timed out' }
             if ($job.ExitCode -ne 0) { throw "Game exited with $($job.ExitCode)" }
+            $report = Get-Content "$base\FPS.txt" -Raw
+            if ($report -notmatch 'WebGPU D3D12.*1% low') { throw 'No FPS report' }
             Copy-Item "$base\Pardubice.png", "$base\Ride.png" .
           } finally {
             if (Test-Path "$base\start.log") { Get-Content "$base\start.log" }

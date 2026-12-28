@@ -1,7 +1,6 @@
 import {register} from 'node:module';
 import {installHost} from './host.mjs';
 import {station} from './scene.mjs';
-import {AudioContext} from 'node-web-audio-api';
 
 export function registerGPU(binding){
   if(process.versions.chrome||process.versions.electron)throw Error('Requires native Node.js');
@@ -13,6 +12,8 @@ export async function boot(selected,display,testing){
   register(new URL('./modules.mjs',import.meta.url));
   let context;
   try{
+    // Missing audio libraries or an unavailable output must not block WebGPU.
+    const {AudioContext}=await import('node-web-audio-api');
     context=new AudioContext(testing?{sinkId:{type:'none'}}:{});
   }catch(error){console.warn('Audio unavailable',error.message);}
   const host=installHost(display,1280,720);
