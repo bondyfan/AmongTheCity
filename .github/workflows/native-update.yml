@@ -1,0 +1,50 @@
+name: Check published Windows update
+on: workflow_dispatch
+permissions:
+  contents: read
+
+jobs:
+  update:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /desktop/native/launcher/
+            /public/windows-release.json
+      - name: Check public version, decline and accept the native update prompt
+        working-directory: desktop/native/launcher
+        run: |
+          $env:ATC_VERIFY_INSTALLER = Join-Path $env:RUNNER_TEMP 'AmongTheCity-Native.exe'
+          go test -p=1 -count=1 -timeout 3m -v -run '^TestPublishedUpdate$' .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $version = Get-Content ../../../public/windows-release.json -Raw | ConvertFrom-Json
+          if ((Get-FileHash $env:ATC_VERIFY_INSTALLER).Hash -ne $version.sha256) { throw 'Unexpected installer' }
+      - name: Install using the public data download and check profile retention
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'AmongTheCity-Native.exe'
+          if (Test-Path "$env:RUNNER_TEMP\City.zip") { throw 'Unexpected local archive' }
+          $root = Join-Path $env:LOCALAPPDATA 'Programs\Among The City'
+          $profile = Join-Path $env:LOCALAPPDATA 'AmongTheCity\NativeTest\profile.json'
+          New-Item -ItemType Directory -Force (Split-Path $profile) | Out-Null
+          if (Test-Path $profile) { throw 'Expected clean runner' }
+          Set-Content -Path $profile -Value '{"test":"existing profile"}'
+          $before = (Get-FileHash $profile).Hash
+          $logfile = Join-Path $env:RUNNER_TEMP 'setup.log'
+          $job = Start-Process $installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`"$logfile`"" -PassThru -Wait
+          if ($job.ExitCode -ne 0) {
+            Get-Content $logfile -Tail 30 | Where-Object { $_ -notmatch 'https?://' }
+            throw "Setup failed ($($job.ExitCode))"
+          }
+          foreach ($file in 'AmongTheCity.exe','city.pack','city.json','welcome.jpg','node.exe','desktop\native\main.mjs') {
+            if (!(Test-Path "$root\$file")) { throw "Missing $file" }
+          }
+          if ((Get-FileHash $profile).Hash -ne $before) { throw 'Setup changed the profile' }
+          Write-Host 'Online installation passed, existing profile preserved'
+          $job = Start-Process "$root\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
+          if ($job.ExitCode -ne 0 -or (Test-Path "$root\AmongTheCity.exe")) { throw 'Uninstall failed' }
+          if ((Get-FileHash $profile).Hash -ne $before) { throw 'Uninstaller changed the profile' }
