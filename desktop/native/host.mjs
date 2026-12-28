@@ -69,7 +69,11 @@ function installImages(w){
         this.width=img.width;
         this.height=img.height;
         this.dispatchEvent(new w.Event('load'));
-      },()=>this.dispatchEvent(new w.Event('error')));
+      },error=>{
+        if(jobs.get(this)!==job)return;
+        if(String(src).includes('assets/people/'))console.warn('Character image',src,error.message);
+        this.dispatchEvent(new w.Event('error'));
+      });
     }},
     naturalWidth:{get(){return backing.get(this)?.width??0;}},
     naturalHeight:{get(){return backing.get(this)?.height??0;}},

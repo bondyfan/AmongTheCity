@@ -29,6 +29,14 @@ export async function boot(selected,display,testing){
   if(!choice?.freeroam)throw Error('Missing free play');
   loading.enter(choice);
   const {startGame}=await import('../../js/main.js');
+  // The web character picker normally loads this catalogue before entry.
+  // Read the bundled files before native graphics starts preparing the city.
+  const {loadPeople,peopleStats}=await import('../../js/characters/peopleload.js');
+  await loadPeople();
+  const people=peopleStats();
+  console.log('Local characters',people.avatars,people.total,people.state);
+  if(people.state!=='ready'||people.avatars!==people.total||people.failed.length)
+    throw Error('Neúplná data postav. Zkontroluj soubory hry.');
   let graphics;
   await startGame(choice,()=>{},(apply,propose,api)=>{
     graphics=api;

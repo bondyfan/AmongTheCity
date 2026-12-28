@@ -2,7 +2,7 @@ import { MOBILE } from './mobile.js';
 import { el } from './panel.js';
 
 export const downloadURL = '/downloads/AmongTheCity.exe';
-export const nativeURL = 'https://github.com/bondyfan/AmongTheCity/releases/download/native-test-20261228/AmongTheCity-Native.exe';
+export const nativeURL = 'https://github.com/bondyfan/AmongTheCity/releases/download/native-test-20261228-r2/AmongTheCity-Native.exe';
 const seenKey = 'atc-win-offer';
 const appKey = 'atc-win-app';
 

@@ -1,4 +1,5 @@
 import { MOBILE } from '../mobile.js';
+import { nativeDisplay } from '../render-host.js';
 import { isDevMode } from '../devaccess.js';
 // ---- peopleload.js: fetch the people bank ---------------------------------------
 //
@@ -165,7 +166,9 @@ async function run(base) {
   const [farTex, hg] = await Promise.all([m.far?.file ? texture(m.far.file) : null, supplement]);
   const entries = [...(m.avatars ?? []), ...(hg?.avatars ?? [])];
   _stats.total = entries.length;
-  const hgTiles = hg && texture(hg.far.file, 15000);
+  // A local file resolves or fails through the host's image loader. A slow
+  // shader setup cannot be allowed to discard every character on the atlas.
+  const hgTiles = hg && texture(hg.far.file, nativeDisplay ? 0 : 15000);
   const jobs = [];
   for (const a of m.anims ?? []) {
     jobs.push(async () => {
