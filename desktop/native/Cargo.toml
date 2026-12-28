@@ -1,0 +1,22 @@
+[package]
+name = "among-the-city-native"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97.1"
+publish = false
+
+[dependencies]
+bevy = { version = "=0.20.1", default-features = false, features = [
+  "std", "bevy_log", "bevy_window", "bevy_winit", "bevy_asset", "bevy_mesh",
+  "bevy_light", "bevy_pbr", "bevy_post_process", "bevy_ui", "bevy_ui_render",
+  "default_font", "multi_threaded", "tonemapping_luts", "zstd_rust", "png"
+] }
+bevy_framegen = { version = "=0.2.0", default-features = false, features = ["dlss", "auto-install", "ui"] }
+wgpu = { version = "30", default-features = false, features = ["std","wgsl","dx12"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Direct3D12", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader"] }
+flate2 = "1"
+
+[profile.release]
+opt-level = 2
+debug = false
+codegen-units = 64

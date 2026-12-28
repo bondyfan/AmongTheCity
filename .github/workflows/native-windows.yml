@@ -1,0 +1,31 @@
+name: Native Windows WebGPU
+on:
+  push:
+    branches: ['native/windows-webgpu-01a2bd25']
+    paths: ['desktop/native/**', '.github/workflows/native-windows.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  native:
+    runs-on: windows-2025
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: desktop/native
+      - run: |
+          rustup update stable --no-self-update
+          rustc +stable -V
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            desktop/native/target
+            ~/.cargo/registry
+          key: win-native-v1-${{ hashFiles('desktop/native/Cargo.lock') }}
+      - name: Compile native WebGPU and NVIDIA NGX
+        run: cargo +stable build --locked --release --manifest-path desktop/native/Cargo.toml
