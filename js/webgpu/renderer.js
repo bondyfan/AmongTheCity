@@ -305,7 +305,7 @@ export class WorldRenderer {
         const atlas=m.userData.glassU && this.draws.seats.texture;
         const road = m.userData.roadMaps;
         const relief=m.userData.islandRelief;
-        const group = picture || (flight==='ocean' ? this.textures.surface(this.cache,map,m.uniforms.uMap.value) :
+        const group = picture || (draw.kind===16 && this.glassView) || (flight==='ocean' ? this.textures.surface(this.cache,map,m.uniforms.uMap.value) :
           flight==='runway' ? this.textures.map(this.cache,m.uniforms.aggregate.value) :
           relief?.band.value.z>0 ? this.textures.surface(this.cache,relief.detail.value,relief.cover.value) :
           road ? this.textures.surface(this.cache,
@@ -330,6 +330,25 @@ export class WorldRenderer {
 
   stagePhoto(map) {
     return this.textures.stagePhoto(this.cache,map);
+  }
+
+  // Resolve the view behind the drops once, before drawing the pane. Reuse
+  // its unused emission binding. Mobile, dry glass and exterior cameras keep
+  // the single pass and the 1x1 neutral texture.
+  prepareGlass(draws) {
+    const active=this.color && draws.afterRain.some(({kind,material})=>
+      kind===16 && !material.uniforms.low.value && material.uniforms.amount.value>.01);
+    const {width,height}=this.canvas;
+    if (this.wetGlass && (!active || this.wetGlass.width!==width || this.wetGlass.height!==height)) {
+      this.wetGlass.destroy();
+      this.wetGlass=this.glassView=this.glassResolve=null;
+    }
+    if (active && !this.wetGlass) {
+      this.wetGlass=this.device.createTexture({label:'View through wet glass',size:[width,height],format:HDR,
+        usage:GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING});
+      this.glassResolve=this.wetGlass.createView();
+      this.glassView=this.textures.group(this.textures.white,false,this.wetGlass);
+    }
   }
 
   render(frame) {
@@ -357,13 +376,16 @@ export class WorldRenderer {
     }
     this.indirect.render(encoder,this);
     this.windowPass.render(encoder,this);
-    const pass = encoder.beginRenderPass({
-      colorAttachments:[{
-        view:this.color ? this.color.createView() : this.post.sceneView,
-        resolveTarget:this.color ? this.post.sceneView : undefined,
-        clearValue:[0,0,0,1],loadOp:'clear',storeOp:this.color ? 'discard' : 'store',
-      }],
-      depthStencilAttachment:depthAttachment(this.depth,0),
+    this.prepareGlass(draws);
+    const color={
+      view:this.color ? this.color.createView() : this.post.sceneView,
+      resolveTarget:this.color ? this.post.sceneView : undefined,
+      clearValue:[0,0,0,1],loadOp:'clear',storeOp:this.color ? 'discard' : 'store',
+    };
+    const depth=depthAttachment(this.depth,0);
+    let pass = encoder.beginRenderPass({
+      colorAttachments:[this.wetGlass ? {...color,resolveTarget:this.glassResolve,storeOp:'store'} : color],
+      depthStencilAttachment:depth,
     });
     pass.setBindGroup(0,this.group);
     pass.setBindGroup(1,this.lights);
@@ -393,6 +415,13 @@ export class WorldRenderer {
       pass.draw(6,specks);
     }
     if (draws.afterRain.length) {
+      if (this.wetGlass) {
+        pass.end();
+        // Keep the original depth and subpixel coverage of the hands, cowl and pillars.
+        pass=encoder.beginRenderPass({colorAttachments:[{...color,loadOp:'load'}],
+          depthStencilAttachment:{...depth,depthLoadOp:'load'}});
+        pass.setBindGroup(0,this.group);
+      }
       pass.setBindGroup(1,this.lights);
       this.batch(pass,draws.afterRain);
     }
@@ -419,6 +448,7 @@ export class WorldRenderer {
 
   dispose() {
     this.canvas.remove();
+    this.wetGlass?.destroy();
     this.cloudPass?.volume.destroy();
     this.crowns.dispose();
     this.crops.dispose();

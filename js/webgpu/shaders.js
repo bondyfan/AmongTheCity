@@ -635,7 +635,7 @@ fn shade(v:Varying, front:bool) -> vec4f {
     let coverage=v.tint.a*tex.a*(1.-.35*frame.lamps.w)*(1.-.88*frame.weather.x);
     return vec4f(v.tint.rgb*coverage,coverage);
   }
-  if (kind==16.) { return glassRain(v.uv,item,v.position,pixel); }
+  if (kind==16.) { return glassRain(v.uv,item,v.position,pixel,v.clip.xy); }
   if (kind==17.) { return driverMirror(v.uv,item); }
   var alpha = v.tint.a*tex.a;
   if (kind==WHEEL_SPRAY) { alpha*=sprayOpacity(item,v.position,v.uv); }

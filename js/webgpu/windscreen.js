@@ -1,7 +1,7 @@
 export const windscreen = /* wgsl */ `
 // Elapsed fraction of a cycle since the blade last passed this point.
 // The two blades share the crank phase from driver-rain.js.
-struct Sweep { age:f32, blade:f32, metal:f32, passId:f32, push:vec2f, water:f32 }
+struct Sweep { age:f32, blade:f32, metal:f32, passId:f32, push:vec2f, water:f32, rim:f32 }
 fn wipe(q:vec2f,phase:f32,cycle:f32,id:f32) -> Sweep {
   let r=length(q);
   let angle=atan2(q.y,q.x);
@@ -16,24 +16,38 @@ fn wipe(q:vec2f,phase:f32,cycle:f32,id:f32) -> Sweep {
   let swept=r>.12 && r<1. && t>0. && t<1.;
   let swing=6.283185*min(phase/.59,1.);
   let d=r*(angle-.116-.7545*(1.-cos(swing)));
-  let arm=d+.028*max(0.,1.-abs(r-.29)/.27);
-  let clip=1.-smoothstep(.03,.042,abs(r-.56));
-  let lip=.007+.006*clip;
-  let blade=(1.-smoothstep(lip,lip+.002,abs(d)))*smoothstep(.11,.14,r)*(1.-smoothstep(.985,1.,r));
-  let link=(1.-smoothstep(.009,.013,abs(arm)))*(1.-smoothstep(.54,.57,r));
-  let metal=blade*(.2*(1.-smoothstep(.001,.0035,abs(d+.005)))+.11*clip);
   let speed=sin(swing);
+  let clip=1.-smoothstep(.032,.043,abs(r-.56));
+  let bracket=1.-smoothstep(.012,.018,abs(abs(r-.56)-.234));
+  let lip=.0067+.0047*clip+.0018*bracket;
+  // A short exposure softens the moving tips only. The wet front and the
+  // cleared area stay at the physical position of the rubber.
+  let feather=.0013+.0065*r*abs(speed);
+  let blade=(1.-smoothstep(lip-feather,lip+feather,abs(d)))*smoothstep(.115,.13,r)*(1.-smoothstep(.988,1.,r));
+  let arm=d+.026*max(0.,1.-abs(r-.29)/.27);
+  let width=.008+.011*(1.-smoothstep(.08,.27,r));
+  let link=(1.-smoothstep(width-feather,width+feather,abs(arm)))*(1.-smoothstep(.54,.57,r));
+  let metal=blade*(.115*(1.-smoothstep(.0008,.0026+feather,abs(d+.004)))+.063*clip+.038*bracket)
+      +link*.075*(1.-smoothstep(.001,.0035,abs(arm+.005)));
   let front=d*sign(speed)-lip;
-  let moving=smoothstep(.01,.45,abs(speed))*smoothstep(.12,.22,r)*(1.-smoothstep(.989,1.,r));
-  let caught=moving*step(0.,front)*(1.-smoothstep(.0,.046,abs(front)));
-  let push=vec2f(-q.y,q.x)/max(.01,r)*sign(speed)*caught*.012;
-  let ridge=hash(vec2f(floor(r*108.),cycle));
-  let width=.0006+ridge*.002;
-  let water=moving*(1.-smoothstep(width,width+.002,abs(front-.003)))*(.13+.45*ridge);
-  return Sweep(select(2.,age,swept),max(blade,link),metal,passId,push,water);
+  let moving=smoothstep(.01,.45,abs(speed))*smoothstep(.12,.22,r)*(1.-smoothstep(.988,1.,r));
+  let ridge=noise(vec2f(r*114.,cycle));
+  let caught=moving*step(0.,front)*(1.-smoothstep(.0,.034,front));
+  let push=vec2f(-q.y,q.x)/max(.01,r)*sign(speed)*caught*(.005+.009*ridge);
+  let water=moving*(1.-smoothstep(.0007,.003+.004*ridge,abs(front-.0025)))*(.10+.58*ridge*ridge);
+  // A broken bead follows the outer arc. Use the local lap so the water
+  // already left on the glass does not blink when the motor wraps around.
+  let arc=angle*116.;
+  let seed=hash(vec2f(floor(arc),(lap+1024.)%1024.));
+  let tip=length(vec2f((fract(arc)-.5)*.009,r-1.-.004*seed));
+  let rim=(1.-smoothstep(.0004,.0016+.002*seed,tip))*smoothstep(.35,.91,seed)
+      *smoothstep(.0,.015,t)*(1.-smoothstep(.982,1.,t));
+  return Sweep(select(2.,age,swept),max(blade,link),metal,passId,push,water,rim);
 }
 
-fn beads(g:vec2f,age:f32,passId:f32,item:Item,aa:f32,density:f32,running:f32) -> vec2f {
+// Coverage, reflected light and the two components of the lens slope.
+// Use glass coordinates so a bead stays fixed as the driver looks around.
+fn beads(g:vec2f,age:f32,passId:f32,item:Item,aa:f32,density:f32,running:f32) -> vec4f {
   let id=floor(g);
   let seed=hash(id);
   let t=item.glow.z*(.18+.14*seed)+seed*37.;
@@ -42,23 +56,34 @@ fn beads(g:vec2f,age:f32,passId:f32,item:Item,aa:f32,density:f32,running:f32) ->
   let cell=id+vec2f(1.71,3.83)*slot;
   let h=vec3f(hash(cell),hash(cell+7.),hash(cell+19.));
   let life=fract(t);
-  let start=.165+h.z*h.z*.39;
-  let grow=select(smoothstep(0.,.11,life)*(1.-smoothstep(.88,1.,life)),smoothstep(start,start+.078,age),swept);
-  let ice=item.surface.y*(1.-smoothstep(.0,.32,select(life,age-start,swept)));
-  let fall=running*(1.-ice)*smoothstep(.34,.95,select(life,age,swept))*(.34-.18*item.glow.w);
-  var q=fract(g)-.5-(h.xy-.5)*vec2f(.62,.39)+vec2f(.018*sin(h.x*71.+fall*28.),fall-.14*running);
-  q.y*=1.-.36*fall;
-  q.x+=q.y*(h.z-.5)*.24;
-  let radius=(.041+.128*h.y*h.y)*(.63+.37*grow)*(1.+ice*.38);
-  let mask=1.-smoothstep(radius-aa,radius+aa,length(q));
-  let n=q/radius;
-  let sparkle=1.-smoothstep(.04,.40+aa,length(n-vec2f(-.28,.45)));
-  let trail=(1.-smoothstep(.0,.031,abs(q.x)))*step(.0,q.y)*step(q.y,fall);
-  let white=.47*smoothstep(.04,.68,-n.y)+.87*sparkle+.18*smoothstep(.53,1.,length(n))+.46*ice;
-  return step(fract(h.y*13.+h.x),density)*grow*vec2f(mask*(.62+.23*ice)+.17*trail,mask*white+.13*trail);
+  // Individual impacts arrive over time. Larger drops take longer to form,
+  // then slide under gravity, leaving a narrow, tapering trail.
+  let start=.095+.52*h.z*h.z+.075*h.y;
+  let elapsed=select(life,age-start,swept);
+  let hit=smoothstep(0.,.021+.042*h.y,elapsed)*select(1.-smoothstep(.88,1.,life),1.,swept);
+  let seen=step(fract(h.y*13.+h.x),density)*hit;
+  let ice=item.surface.y*(1.-smoothstep(.0,.32,elapsed));
+  let weight=running*smoothstep(.41,.96,h.y)*(1.-ice);
+  let fall=weight*smoothstep(.055,.54,elapsed)*(.39-.14*item.glow.w);
+  let wobble=.029*sin(h.x*71.+fall*32.);
+  var q=fract(g)-.5-(h.xy-.5)*vec2f(.59,.34)+vec2f(wobble,fall-.14*running);
+  let tail=(1.-smoothstep(.004,.023,abs(q.x)))*step(.0,q.y)*step(q.y,fall);
+  q.y*=1.-.41*fall;
+  q.x+=q.y*(h.z-.5)*.39;
+  let spread=1.+.21*exp(-max(0.,elapsed)*39.);
+  let radius=(.032+.121*h.y*h.y)*(.63+.37*hit)*spread*(1.+ice*.38);
+  let dist=length(q)*(1.+ice*.11*sin(q.x*57.)*sin(q.y*42.));
+  let mask=1.-smoothstep(radius-aa,radius+aa,dist);
+  let n=q/max(radius,.015);
+  let sparkle=1.-smoothstep(.05,.38+aa,length(n-vec2f(-.27,.41)));
+  let rim=smoothstep(.52,.98,length(n));
+  let lens=smoothstep(.12,.86,-n.y);
+  let shine=mix(.025+.37*lens+.82*sparkle+.094*rim,.86,ice);
+  let slope=n*(.77+.39*rim)*(.43+.57*h.y)*(1.-ice);
+  return seen*vec4f(mask*(.76+.15*ice)+.115*tail,mask*shine+.051*tail,mask*slope);
 }
 
-fn glassRain(coord:vec2f,item:Item,pos:vec3f,pixel:vec2f) -> vec4f {
+fn glassRain(coord:vec2f,item:Item,pos:vec3f,pixel:vec2f,screen:vec2f) -> vec4f {
   let phase=item.glow.x;
   let amount=item.glow.y;
   let st=coord*item.uv.x;
@@ -97,7 +122,7 @@ fn glassRain(coord:vec2f,item:Item,pos:vec3f,pixel:vec2f) -> vec4f {
   let glass=mix((tint*strength+vec3f(.39,.48,.56)*echo)/(strength+echo)*(1.-.94*night),vec3f(.004,.008,.01),rim);
   let opacity=mix((strength+echo)*(1.-.46*night),.94,rim);
   var light=frame.haze.rgb*vec3f(1.2,1.2,1.14)+.028;
-  var a=vec2f(0.);
+  var a=vec4f(0.);
   let at=pos+(frame.eye.xyz-frame.town.xyz);
   let uv=at.xz*frame.town.w;
   var covered=false;
@@ -116,20 +141,39 @@ fn glassRain(coord:vec2f,item:Item,pos:vec3f,pixel:vec2f) -> vec4f {
       }
     }
     let drops=(p-left.push-right.push)*item.uv.x;
-    a=beads(drops*36.,age,passId,item,min(.095,aa*23.),.58,1.);
-    a+=beads((drops+vec2f(.074,.05))*72.,age,passId,item,min(.095,aa*47.),.64,0.);
+    a=beads(drops*33.,age,passId,item,min(.09,aa*22.),.53,1.);
+    a+=beads((drops+vec2f(.074,.05))*69.,age,passId,item,min(.09,aa*45.),.55,0.)*vec4f(.88,.81,.62,.62);
     if (item.surface.x<.5) {
-      a+=beads((drops+vec2f(.51,.28))*135.,age,passId,item,min(.095,aa*88.),.48,0.)*.65;
+      a+=beads((drops+vec2f(.51,.28))*135.,age,passId,item,min(.09,aa*88.),.48,0.)*vec4f(.54,.4,.21,.21);
     }
-    let pressure=hash(vec2f(floor(radius*221.),passId));
-    let film=(.017+.043*pressure*pressure)*exp(-age*(15.+pressure*7.));
-    let ridge=left.water+right.water;
-    a+=vec2f(film+ridge,film*.58+ridge*.93);
+    if (item.surface.y>0.) {
+      let margin=max(st.y/pane.x,abs(p.x)/item.uv.y);
+      let edgeIce=smoothstep(.62,.95,margin);
+      let fresh=smoothstep(.04,.62,age);
+      a*=mix(1.,.15+.27*fresh+.61*edgeIce,item.surface.y);
+      let flakes=beads((drops+vec2f(.22,.14))*26.,age,passId,item,min(.09,aa*17.),.36+.36*edgeIce,0.);
+      a+=item.surface.y*vec4f(flakes.x,flakes.y+flakes.x*.64,0.,0.)*(.25+.86*edgeIce)*fresh;
+    }
+    // Uneven rubber pressure leaves short-lived concentric trails in the wake.
+    let pressure=noise(vec2f(radius*289.,passId));
+    let film=(.014+.096*pressure*pressure)*exp(-age*(11.+pressure*8.));
+    let outerBeads=left.rim*step(1.,right.age)+right.rim*step(1.,left.age);
+    let ridge=left.water+right.water+.56*outerBeads;
+    a+=vec4f(film+ridge,film*.46+ridge*.63,(left.push+right.push)*26.);
   }
-  let wet=clamp(a.x,0.,.89)*amount;
-  let water=light*(.045+a.y*1.3/max(.001,a.x));
+  let wet=clamp(a.x,0.,.91)*amount;
+  var water=light*(.045+a.y/max(.001,a.x));
+  let size=vec2f(textureDimensions(emission));
+  if (wet>.003 && size.x>1.) {
+    // The local view has already been resolved. Bend the image in each
+    // droplet, leaving the dry glass and the wiper silhouette untouched.
+    let bend=clamp(a.zw,vec2f(-1.),vec2f(1.))*vec2f(select(-1.,1.,item.color.x>0.),1.);
+    let view=textureSampleLevel(emission,texSampler,screen/size+bend*vec2f(size.y/size.x,1.)*.014,0.).rgb;
+    water+=min(view,vec3f(3.))*.61*(1.-item.surface.y);
+  }
   let alpha=mix(opacity,1.,wet);
   let col=mix(glass*opacity,water,wet)/alpha;
-  return vec4f(mix(col,vec3f(.004,.006,.008)*(1.-.91*night)+light*metal,blade),mix(alpha,.99,blade));
+  let rubber=vec3f(.007,.009,.012)*(1.-.84*night)+min(light,vec3f(1.5))*metal;
+  return vec4f(mix(col,rubber,blade),mix(alpha,.995,blade));
 }
 `;
