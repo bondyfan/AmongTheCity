@@ -81,7 +81,14 @@ try {
   assert.equal(await page.locator('#fps-meter').isVisible(),false);
   await page.mouse.move(15,420);
   await shot('windows-10fps');
+  await page.evaluate(async () => {
+    const {toast} = await import('/js/toasts.js');
+    toast('Objeveno', {sub:'Nové místo', urgent:true});
+  });
   const box = await offer.boundingBox();
+  const event = await page.locator('#toasts .atc-toast').first().boundingBox();
+  assert.ok(event.y >= box.y + box.height, 'event must not cover the download');
+  await shot('windows-notifications');
   await page.mouse.move(box.x+22,box.y+55);
   await page.mouse.down();
   await page.mouse.move(box.x-50,box.y+55);

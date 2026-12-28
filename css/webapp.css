@@ -128,3 +128,16 @@ html.mobile body:has(#atc-menu:not(.atc-menu-out)) #atc-gear {
     top: 10px; right: 50%; transform: translateX(50%);
   }
 }
+
+/* Keep new objectives and other notifications below the download while it is visible. */
+.atc-win-low { anchor-name: --atc-win-offer; }
+#hud:not(.hidden):has(> .atc-win-low) ~ #toasts {
+  top: 366px;
+  top: calc(anchor(--atc-win-offer bottom, 354px) + 12px);
+}
+@media (max-height: 590px) {
+  #hud:not(.hidden):has(> .atc-win-low) ~ #toasts {
+    top: 202px;
+    top: calc(anchor(--atc-win-offer bottom, 190px) + 12px);
+  }
+}
