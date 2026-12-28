@@ -1,0 +1,21 @@
+name: Native Windows game
+on:
+  push:
+    branches: ['native/windows-webgpu-01a2bd25']
+    paths: ['desktop/native/**', '.github/workflows/native-play.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  game:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /desktop/native/
+      - run: npm ci --prefix desktop/native --ignore-scripts --no-audit --no-fund
+      - run: node desktop/native/probe.mjs --warp
