@@ -7,7 +7,7 @@ register(new URL('./three-alias.mjs',import.meta.url));
 const { SceneDraws, STRIDE }=await import('../js/webgpu/scene.js');
 const { CrownAtlas }=await import('../js/webgpu/crowns.js');
 const { packGrove, groveValid }=await import('../js/webgpu/trees.js');
-const { TREE_U, IMP_COLS, IMP_ROWS }=await import('../js/treeshader.js');
+const { TREE_U }=await import('../js/treeshader.js');
 
 test('landmark surfaces keep ceramic tags, pane divisions and the night mask independent',async()=>{
   const { Kit, K, LandmarkSink }=await import('../js/landmarkskit.js');
@@ -65,54 +65,41 @@ test('retained crowns use species, variant and cell dimensions from the current 
   assert.ok(!groveValid(record));
 });
 
-test('a replaced tree bake cannot publish stale pixels or keep a pending fence',t=>{
-  const old=globalThis.GPUBufferUsage;
-  t.after(()=>{if(old===undefined)delete globalThis.GPUBufferUsage;else globalThis.GPUBufferUsage=old;});
+test('WebGPU bakes each tree atlas once and releases the previous texture on quality and season changes',t=>{
+  const old=globalThis.GPUBufferUsage,version=TREE_U.uTreeImpCell.version;
+  t.after(()=>{
+    if(old===undefined)delete globalThis.GPUBufferUsage;
+    else globalThis.GPUBufferUsage=old;
+    TREE_U.uTreeImpCell.version=version;
+  });
   globalThis.GPUBufferUsage={VERTEX:1,COPY_DST:2,STORAGE:4,INDEX:8};
-  let ready=false, reads=0, releases=0, uploads=0, destroyed=0, mips=0;
-  const gl={TIMEOUT_EXPIRED:1,WAIT_FAILED:2,isContextLost:()=>false,createBuffer:()=>({}),
-    bindBuffer(){},bufferData(){},readPixels(){reads++},fenceSync:()=>({}),flush(){},
-    clientWaitSync(f,flags,timeout){assert.equal(timeout,0);return ready?0:1;},
-    deleteSync(){releases++},deleteBuffer(){},getBufferSubData(p,o,bytes){bytes.fill(13)}};
-  let current='previous';
-  const renderer={getContext:()=>gl,getRenderTarget:()=>current,setRenderTarget:t=>current=t};
-  const textures={create:()=>({destroy(){destroyed++}}),group:()=>({}),mips:{generate(){mips++}},
-    device:{createBuffer:({size})=>({size,destroy(){}}),queue:{writeBuffer(){},
-      writeTexture({texture},bytes,{bytesPerRow},[w,h]){
-        assert.ok(texture);
-        assert.equal(bytesPerRow,w*4);
-        assert.equal(bytes.length,w*h*4);
-        assert.equal(bytes[0],13);
-        uploads++;
-      }}}};
-  const atlas=new CrownAtlas(), cache=new ResourceCache();
-  const update=target=>atlas.update(renderer,target,textures,cache);
-  const first={width:IMP_COLS*128,height:IMP_ROWS*128}, second={...first};
-  update(first);update(first);
-  assert.equal(current,'previous');
-  assert.equal(reads,1);
-  assert.equal(uploads,0);
-  update(second);
-  assert.equal(releases,1);
-  ready=true;
-  update(second);update(second);
-  assert.ok(atlas.group && atlas.buffers.index);
-  assert.deepEqual([reads,releases,uploads,mips],[2,2,1,1]);
-  const published=atlas.group, larger={width:IMP_COLS*256,height:IMP_ROWS*256};
-  ready=false;
-  update(larger);
-  assert.equal(atlas.group,published);
-  assert.equal(destroyed,0);
-  ready=true;
-  update(larger);
-  assert.notEqual(atlas.group,published);
-  assert.equal(destroyed,1);
-  ready=false;
+  const baked=[],freed=[];
+  const textures={group:texture=>({texture}),
+    device:{createBuffer:({size})=>({size,destroy(){}}),queue:{writeBuffer(){}}}};
+  const atlas=new CrownAtlas(source=>{
+    baked.push(source);
+    return {destroy(){freed.push(source);}};
+  });
+  const cache=new ResourceCache();
+  const first={cell:128},second={cell:256};
+  const update=source=>atlas.update(source,textures,cache);
   update(first);
+  const published=atlas.group;
+  assert.ok(published && atlas.buffers.index);
+  const record={};
+  packGrove(new Float32Array(0),STRIDE,0,new T.Vector3(),record);
+  update(first);
+  assert.equal(atlas.group,published);
+  assert.ok(groveValid(record));
+  assert.deepEqual(baked,[first]);
+  update(second);
+  assert.notEqual(atlas.group,published);
+  assert.ok(!groveValid(record));
+  assert.deepEqual(freed,[first]);
+  assert.deepEqual(baked,[first,second]);
   update(null);
   assert.ok(!atlas.group);
-  assert.deepEqual([reads,releases,uploads,mips],[4,4,2,2]);
   atlas.dispose();
-  assert.equal(destroyed,2);
+  assert.deepEqual(freed,[first,second]);
   cache.dispose();
 });

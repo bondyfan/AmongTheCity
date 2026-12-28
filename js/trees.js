@@ -131,10 +131,18 @@ export class Trees {
   }
 
   /** (Re)paint the far tier's atlas at `px` per cell. */
-  _impostors(px) {
-    if (px === this._impPx) return;
+  _impostors(px, gpu) {
+    if (px === this._impPx && !!this._gpuAtlas === gpu) return;
     this._impPx = px;
-    if (!this.renderer?.isWebGLRenderer) { this.ab.impostor = false; return; }
+    if (gpu) {
+      this._gpuAtlas = { cell:px, model:(sp,v) => this._model(sp,v) };
+      this._imp?.dispose();
+      this._imp = null;
+      this.ab.impostor = true;
+      return;
+    }
+    this._gpuAtlas = null;
+    if (!this.renderer) return;
     try {
       const rt = buildImpostors(this.renderer, px, (sp,v) => this._model(sp,v));
       this._imp?.dispose();
@@ -163,7 +171,7 @@ export class Trees {
     this.bare = climate.bare;
     if (rebuild) this._impPx = 0;
     const q = treeQuality(settings);
-    this._impostors(q.impPx);
+    this._impostors(q.impPx, settings?.graphicsApi === 'webgpu');
     this.landscape?.quality(q.radius, settings?.trees !== false);
     if (this.landscape?.orchards) this.landscape.orchards.grass = settings?.grass !== false;
     if (!rebuild && q.radius === this.radius && q.cap === this.cap) return;
@@ -247,7 +255,7 @@ export class Trees {
    */
   update(camera, dt, nightK = 0, lightDir = null, gpu = false) {
     this._cam = camera;
-    if (!this._impPx) this._impostors(256);
+    if (!this._impPx || !!this._gpuAtlas !== gpu) this._impostors(this._impPx || 256, gpu);
     TREE_U.uTreeWind.value.x = worldPhase(512);
     TREE_U.uTreeWind.value.y = this.ab.wind ? climate.wind : 0;
     TREE_U.uTreeAB.value.x = this.ab.impostor ? 1 : 0;
@@ -260,6 +268,7 @@ export class Trees {
     const ex = camera.position.x, ez = camera.position.z;
     if (gpu !== this.gpu) {
       this.gpu = gpu;
+      this._shadeSig = null;
       this._at.set(1e9, 1e9);
     }
     const range = gpu ? candidateRange(this.radius) : this.radius;
@@ -580,7 +589,7 @@ export class Trees {
     S.disc.needsUpdate = true; S.shape.needsUpdate = true;
     S.uMap.value.set(ex, ez, 2 / SHADE_SIZE);
     this._shadeOut.cx = ex; this._shadeOut.cz = ez;
-    if (!this.renderer.isWebGLRenderer) return;
+    if (this.gpu) return;
     const r = this.renderer, was = r.getRenderTarget(), auto = r.autoClear, alpha = r.getClearAlpha();
     r.getClearColor(S.clear);
     try {
@@ -627,7 +636,7 @@ export class Trees {
     return out;
   }
 
-  get crownAtlas() { return this._imp; }
+  get crownAtlas() { return this._gpuAtlas; }
 
   // Both renderers use the same culled crown footprint and ground height.
   canopyPatch() {

@@ -19,7 +19,7 @@ const photoStart=source.indexOf('const photoRenderer =',source.indexOf('function
 const pumpEnd='orthoMgr?.pump?.(photoRenderer);';
 const pump=source.slice(photoStart,source.indexOf(pumpEnd,photoStart)+pumpEnd.length);
 
-function harness(t,{mobile=false,hidden=false,race=false}={}) {
+function harness(t,{nativeDisplay=null,mobile=false,hidden=false,race=false}={}) {
   const callbacks=[], requests=[], writes=[], steps=[], meter=[];
   let now=0, previous=0, interval, photos=0, submitted=0;
   const prior=globalThis.requestAnimationFrame;
@@ -47,7 +47,7 @@ function harness(t,{mobile=false,hidden=false,race=false}={}) {
   Object.assign(graphics,{backend,active:'webgpu',inWorld:true});
   const no=()=>false;
   const env={
-    graphics,performance:{now:()=>now},document:{hidden,body:{classList:{contains:no}}},
+    nativeDisplay,graphics,performance:{now:()=>now},document:{hidden,body:{classList:{contains:no}}},
     clock:{getDelta(){const dt=(now-previous)/1000;previous=now;return dt;}},
     setInterval(fn,ms){assert.equal(ms,66);interval=fn;},
     orthoMgr:{pump(renderer){renderer.stagePhoto({});}},
@@ -66,6 +66,7 @@ function harness(t,{mobile=false,hidden=false,race=false}={}) {
   return {
     requests,callbacks,steps,meter,writes,backend,document:env.document,
     get photos(){return photos;},get submitted(){return submitted;},
+    get timerInstalled(){return !!interval;},
     begin(){start();},
     raf(ms){now+=ms;assert.equal(callbacks.length,1);callbacks.shift()(now);},
     timer(ms){now+=ms;interval();},
@@ -138,5 +139,14 @@ test('a later rejection does not retire the older submission or start a second R
   await Promise.resolve();
   h.raf(17);
   assert.equal(h.submitted,4);
+  assert.equal(h.callbacks.length,1);
+});
+
+test('a native surface advances only when its host requests a frame',t=>{
+  const h=harness(t,{nativeDisplay:{}});
+  assert.equal(h.timerInstalled,false);
+  h.begin();
+  h.raf(17);
+  assert.equal(h.submitted,2);
   assert.equal(h.callbacks.length,1);
 });

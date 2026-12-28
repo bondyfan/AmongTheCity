@@ -128,6 +128,9 @@ async function check(host){
   assert.deepEqual(grassDraws.map(d=>d.count).sort((a,b)=>a-b),
     [grass.turf,grass.tuft].sort((a,b)=>a-b),'Grass rings missing from the submitted frame');
   const trees=gpu.draws.opaque.filter(draw=>draw.kind===12 || draw.kind===13);
+  assert(gpu.crowns.group && gpu.crowns.texture && gpu.draws.opaque.some(draw=>draw.crown),
+    'Missing WebGPU far crowns');
+  console.log('Tree atlas',gpu.crowns.texture.width,gpu.crowns.texture.height);
   const ground=gpu.draws.opaque.filter(draw=>draw.material.userData.photoAt);
   console.log('Near tree draws',trees.length,'ground photos in view',ground.length);
   assert(trees.length>0,'Missing near tree geometry');

@@ -143,7 +143,7 @@ export function treeInstance(out,k,eye,kind=10,bare=false,record=null) {
 // Keep a far grove until a tree can enter the blend. The
 // triangle inequality bounds the change in distance for the whole grove.
 export function groveValid(record,bare=false) {
-  if (record.bare!==bare || record.atlas!==TREE_U.uTreeImp.value) return false;
+  if (record.bare!==bare || record.cells!==TREE_U.uTreeImpCell.version || record.atlas!==TREE_U.uTreeImp.value) return false;
   const near=TREE_U.uTreeNear.value;
   const shift=Math.hypot(near.x-record.treeX,near.y-record.treeZ);
   const radius=MAX_CROWN_SCALE*Math.max(Math.abs(near.z-record.treeInner),Math.abs(near.w-record.treeOuter));
@@ -159,6 +159,6 @@ export function packGrove(out,stride,count,origin,record,bare=false) {
     const to=n++*stride;
     if (k!==to) out.copyWithin(to,k,k+stride);
   }
-  Object.assign(record,{bare,atlas:TREE_U.uTreeImp.value,treeX:near.x,treeZ:near.y,treeInner:near.z,treeOuter:near.w,treeCount:n});
+  Object.assign(record,{bare,cells:TREE_U.uTreeImpCell.version,atlas:TREE_U.uTreeImp.value,treeX:near.x,treeZ:near.y,treeInner:near.z,treeOuter:near.w,treeCount:n});
   return n;
 }

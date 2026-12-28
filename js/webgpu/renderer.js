@@ -355,7 +355,7 @@ export class WorldRenderer {
     const {draws,device} = this;
     this.resize(frame);
     this.cache.advance();
-    this.crowns.update(frame.renderer,frame.climate?.bare ? null : frame.crownAtlas,this.textures,this.cache);
+    this.crowns.update(frame.climate?.bare ? null : frame.crownAtlas,this.textures,this.cache);
     draws.seats.update(frame.renderer,this.textures);
     draws.prepare(frame,this.cache,device);
     fillFrame(this.frame,draws,frame,this.canvas);
