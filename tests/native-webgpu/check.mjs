@@ -32,9 +32,11 @@ async function requestAdapter(options){
   assert(adapter,'No native WebGPU adapter on '+backend);
   const {vendor,architecture,device,description,isFallbackAdapter}=adapter.info;
   console.log({backend,description,vendor,device,architecture,isFallbackAdapter});
-  const software=isFallbackAdapter || /basic render|warp|swiftshader/i.test(device+' '+description);
+  // WARP can report isFallbackAdapter=false even though it runs on the CPU.
+  const signature=[architecture,device,description].join(' ');
+  const software=isFallbackAdapter || /basic[- ]render|warp|swiftshader/i.test(signature);
   assert(warp || !software,'Software adapter outside CI');
-  if(warp)assert(software || vendor==='microsoft','Expected WARP');
+  if(warp)assert(software && vendor==='microsoft','Expected WARP');
   return adapter;
 }
 Object.defineProperty(navigator,'gpu',{configurable:true,value:{
