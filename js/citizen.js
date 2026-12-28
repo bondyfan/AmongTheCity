@@ -55,8 +55,11 @@ export { cullPeopleShadows };
 import { holdFor } from './pedprops.js';
 import { peopleReady, avatar } from './characters/avatars.js';
 import { castFor } from './characters/cast.js';
-import { lookOf } from './characters/appearance.js';
+import { bodySpec } from './characters/civilian-body.js';
+import { lookCodeFor, lookOf } from './characters/appearance.js';
 import { makeHuman } from './characters/human.js';
+import { pedestrianFace } from './characters/face-code.js';
+import { bindFace } from './characters/face-geometry.js';
 
 
 // ONE material for every citizen, for the whole session: the colours ride in
@@ -105,7 +108,9 @@ function humanFor(look, faceDetail) {
   const uid = look.uid != null ? baseUid(look.uid) : null;
   const seed = look.seed != null ? look.seed >>> 0
     : uid != null ? strHash(uid) : (Math.random() * 0x100000000) >>> 0;
-  const choice = uid != null ? lookOf(uid) : null;
+  // Scripted passengers have a uid and an archetype, but no player code.
+  // A generated player default would override both their age and their sex.
+  const choice = uid != null && (!look.archetype || lookCodeFor(uid)) ? lookOf(uid) : null;
   const cast = castFor(look, seed, choice);
   const av = cast && avatar(cast.body);
   if (!av) return null;
@@ -113,10 +118,16 @@ function humanFor(look, faceDetail) {
     // players and the story's people keep the skinned body at any distance:
     // their joints are posed by hand, and tags and seats were measured on an adult
     const own = uid != null || faceDetail;
-    const height = own ? Math.min(1.84, Math.max(1.62, av.height)) : Math.min(1.94, Math.max(1.2, av.height));
+    const spec = bodySpec(look, av, own);
     const cut = choice?.body === av.id && choice.head === (cast.head ?? av.id) ? choice.cut : null;
-    return makeHuman(av, { ...look, cut, worn: uid != null ? outfitFor(uid) : 0, height: look.height ?? height }, { near: own, seed: (seed % 100003) / 100003, unit: uid != null ? 5.6 : 1.4,
+    const person = makeHuman(av, { ...spec, cut, worn: uid != null ? outfitFor(uid) : 0 }, { near: own, seed: (seed % 100003) / 100003, unit: uid != null ? 5.6 : 1.4,
       head: cast.head ? avatar(cast.head) : null });
+    person.build = person.state.build = spec.build;
+    if (av.meta?.hg && !cast.head && (!look.role || look.role === 'adult')) {
+      if (choice?.body === av.id && choice.face) bindFace(person,choice.face,null,choice.preset);
+      else if (uid == null && look.seed != null) bindFace(person,pedestrianFace(seed));
+    }
+    return person;
   } catch (e) {
     console.warn('[people] ' + av.id + ' could not be built, drawing the plain figure', e);
     return null;

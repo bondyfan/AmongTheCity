@@ -1,6 +1,7 @@
 // Permanent deformation in the car's local frame. Rest coordinates keep
 // separate layers of the same panel together across successive impacts.
 import { breakCarPart, own } from './shot-car.js';
+import { DRIVE_DAMAGE, frontPowerLoss } from './drive-damage.js';
 
 const rest = new WeakMap();
 const clamp = (x,lo,hi) => Math.min(hi,Math.max(lo,x));
@@ -11,8 +12,9 @@ function falloff(d) {
 
 // Dissipated work = F_yield * x + 1/2 k * x². Use tonnes and kJ.
 // Flexible obstacles transmit only a fraction of their fracture work.
+const YIELD=66, STIFFNESS=490;
 export function crushDepth(work,side=false) {
-  const yieldForce=side ? 104 : 66, stiffness=side ? 1000 : 490;
+  const yieldForce=side ? 104 : YIELD, stiffness=side ? 1000 : STIFFNESS;
   return Math.min(side ? .34 : .82,(Math.sqrt(yieldForce**2+2*stiffness*work)-yieldForce)/stiffness);
 }
 
@@ -57,13 +59,25 @@ export function crushImpact(car,hit,mass,work,x,z,nx,nz,side,width) {
   hit.work=work;
   const damage=loss(work/mass)-loss(previous/mass);
   if (damage>0) car.damage=Math.min(1.2,(car.damage??0)+damage);
-  dentCar(car,x,car.y+.55,z,nx,nz,crushDepth(work,side),width,crushDepth(previous,side));
+  dentFromWork(car,x,car.y+.55,z,nx,nz,mass,work,previous,width,side);
   return !previous;
 }
 
-export function dentCar(car,wx,wy,wz,nx,nz,depth,width=0,previous=0) {
+// A heavy vehicle can reach the mesh's deformation limit at low speed.
+// Keep the uncapped work per tonne for the motor and tyres, even if a
+// stronger phase of this contact cannot push the vertices any further.
+export function dentFromWork(car,x,y,z,nx,nz,mass,work,previous,width,side=false) {
+  dentCar(car,x,y,z,nx,nz,crushDepth(work,side),width,crushDepth(previous,side),
+    work/mass,previous/mass);
+}
+
+// Directly imposed dents have only a depth. Use the same spring law for
+// a one-tonne reference car. Collision solvers always supply both energies.
+const dentEnergy=depth=>depth*(YIELD+.5*STIFFNESS*depth);
+export function dentCar(car,wx,wy,wz,nx,nz,depth,width=0,previous=0,
+  energy=dentEnergy(depth),priorEnergy=dentEnergy(previous)) {
   const hulls=car.mesh?.userData?.hulls;
-  if (!hulls?.length || !(depth>.01) || depth<=previous) return;
+  if (!hulls?.length || !(depth>.01) || energy<=priorEnergy) return;
   const c=Math.cos(car.heading),s=Math.sin(car.heading);
   const x=wx-car.x, z=wz-car.z;
   const lx=c*x-s*z, lz=s*x+c*z, ly=clamp(wy-car.y,.15,1.4);
@@ -76,6 +90,7 @@ export function dentCar(car,wx,wy,wz,nx,nz,depth,width=0,previous=0) {
   const radius=.49+depth*.95;
   const state=car.mesh.userData.carState;
   for (const mesh of state?.far ? [...hulls,state.far] : hulls) {
+    if (depth<=previous) break;
     if (!mesh?.geometry) continue;
     const g=own(car,mesh), pos=g.attributes.position;
     let base=rest.get(g);
@@ -118,7 +133,10 @@ export function dentCar(car,wx,wy,wz,nx,nz,depth,width=0,previous=0) {
   }
   if (!car.wheels?.length || !car.mesh.userData.lod) return;
   const sag=car.crush ??= {toe:[0,0,0,0],bent:[0,0,0,0],mounts:car.wheels.map(w=>[w.position.x,w.position.z]),power:0};
-  if (lz<-car.len*.32) sag.power=clamp(sag.power+Math.max(0,depth-Math.max(previous,.22))*.86,0,.78);
+  if (lz<-car.len*.32) {
+    const extra=frontPowerLoss(energy)-frontPowerLoss(priorEnergy);
+    sag.power=Math.min(DRIVE_DAMAGE.powerLimit,sag.power+extra);
+  }
   for (let i=0;i<Math.min(4,car.wheels.length);i++) {
     const [x0,z0]=sag.mounts[i], sign=(i&1)?1:-1;
     const dist=Math.hypot(Math.max(0,Math.abs((x0-lx)*v-(z0-lz)*u)-width),(x0-lx)*u+(z0-lz)*v);
@@ -131,7 +149,8 @@ export function dentCar(car,wx,wy,wz,nx,nz,depth,width=0,previous=0) {
       w.position.x=x0-sign*sag.bent[i]*.29;
       w.position.z=z0-Math.sign(z0)*sag.bent[i]*.78;
       w.rotation.z=sign*sag.bent[i]*.58;
-      if (load>.265) breakCarPart({object:car,part:'tyre',index:i});
+      if (energy>DRIVE_DAMAGE.punctureStart && load>DRIVE_DAMAGE.wheelLoad)
+        breakCarPart({object:car,part:'tyre',index:i});
     }
     const lampZ=(i<2?-1:1)*car.len*.5;
     if (depth>.195 && Math.abs(lampZ-lz)<.76 && Math.abs(lx-x0)<width+.68)

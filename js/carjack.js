@@ -69,8 +69,8 @@ export class Carjack {
     this.world = opts.world ?? null;
     // anybody who drives: not the ninety-year-old on a stick
     // whoever the glass showed at the wheel is who comes out of the door (js/carcrew.js)
-    this.makeBody = opts.makeBody ?? ((car, pid) => makeCitizen({ archetype: driverArch(car, pid),
-      avatar: whoIs(stockDriverOf(car))?.body }));
+    this.makeBody = opts.makeBody ?? ((car, pid) => makeCitizen({ seed: pid, archetype: driverArch(car, pid),
+      avatar: whoIs(stockDriverOf(car))?.body }, { faceDetail: true }));
     this.out = [];
     this.onRunOver = null;        // (r, killed): the player's car hit a thrown-out driver
   }

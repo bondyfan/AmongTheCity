@@ -2,6 +2,21 @@ import { ease } from './parts.js';
 
 const mix = (a,b,u) => a+(b-a)*u;
 
+// On foot in main.js the 5 m boom starts 80 cm above the aim point.
+// Match that projection before lens.js hands control back to the live rig.
+export const walkRadius = 5*Math.cos(.26);
+export const walkRise = .8 + 5*Math.sin(.26);
+const walkLength = Math.hypot(walkRadius,walkRise);
+const end = 8.46;
+
+export function walkFov(mobile) {
+  // Undo the portrait allowance applied by lens.js. main.js uses the
+  // viewport aspect too, including after a phone rotates during playback.
+  const aspect = globalThis.innerWidth/globalThis.innerHeight;
+  if (!Number.isFinite(aspect)) return mobile ? 35 : 55;
+  return 55/(1+.82*Math.max(0,1-aspect/1.6));
+}
+
 // Integrate a smooth acceleration and braking ramp. Most of the pan
 // travels at one angular speed, including the instant it passes the ear.
 function arc(u) {
@@ -30,32 +45,29 @@ function crossing(cars, x, z) {
 
 export function orbit(ctx, py, t, mobile, reduced, start) {
   const {pos,heading=0} = ctx.player;
-  const u = arc((t-start)/(8.46-start));
-  // Approach just off the front, then pass on the west side, opposite
-  // the parked Octavia. The last part of the pullback is purely radial.
-  const angle = mix(reduced ? .36 : -.21,Math.PI,u);
-  const pull = ease(.47,1,u);
-  const settle = ease(7.05,9.32,t);
-  const lift = t>4 && u<.73 ? crossing(ctx.traffic?.cars,pos.x,pos.z) : 0;
-  const above = lift*ease(4,4.79,t)*(1-ease(.38,.73,u));
+  const u = arc((t-start)/(end-start));
+  const angle = mix(reduced ? .36 : -.18,Math.PI,u) + heading;
+  const settle = ease(start+.42,end,t);
+  const lift = t>4 && u<.74 ? crossing(ctx.traffic?.cars,pos.x,pos.z) : 0;
+  const above = lift*ease(4,4.92,t)*(1-ease(.1,.74,u));
   const near = ease(start-.15,start+1.15,t);
-  const approach = mix(mobile ? 5.86 : 4.64,reduced ? 4.1 : 3.38,near);
-  // Draw in over the kerb so the line of sight clears the near roof
-  // edge as well as the lens. Expand again alongside the player.
-  const radius = mix(approach,1.27,above*(1-ease(.2,.53,u)));
-  const distance = mix(radius,4.83,pull);
-  const height = mix(2.33,4.52,above);
+  // Follow one contracting arc. Swing the boom up over a crossing bus
+  // without shortening it at the kerb and then backing away from the face.
+  const length = mix(mobile ? 6 : 5.56,walkLength,ease(start-.15,end,t));
+  const pitch = mix(Math.asin(mix(1.29,walkRise,settle)/length),1.22,above);
+  const distance = length*Math.cos(pitch);
+  const aim = py+mix(1.04,1.5,settle);
   const car = ctx.loanCar;
   const gap = car ? Math.hypot(car.x-pos.x,car.z-pos.z) : Infinity;
   const share = gap<6 ? (mobile ? .66 : .49)*(1-near)*(1-above) : 0;
-  const wide = mobile && gap<6 ? 53+2*ease(4,5.1,t) : 37;
-  const lens = mix(wide,mobile ? 32 : 39,near);
-  const overhead = above*ease(4.68,start+.24,t)*(1-ease(.2,.53,u));
+  // Open the lens on the road crossing. Holding the gameplay field of
+  // view through the turn avoids a second apparent retreat at the end.
+  const lens = walkFov(mobile);
   return {
-    eye:[pos.x-distance*Math.sin(angle+heading),py+mix(height,3.58,settle),
-      pos.z-distance*Math.cos(angle+heading)],
-    target:[share ? mix(pos.x,car.x,share) : pos.x,py+mix(1.04,1.5,settle),
+    eye:[pos.x-distance*Math.sin(angle),aim+length*Math.sin(pitch),
+      pos.z-distance*Math.cos(angle)],
+    target:[share ? mix(pos.x,car.x,share) : pos.x,aim,
       share ? mix(pos.z,car.z,share) : pos.z],
-    fov:mix(mix(lens,mobile ? 24 : 28,overhead),mobile ? 35 : 55,settle),
+    fov:mobile && gap<6 ? mix(55,lens,near) : lens,
   };
 }

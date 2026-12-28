@@ -30,8 +30,9 @@
 .kb-actions button { flex:1; min-height:50px; }
 .kb-keys { display:block; white-space:pre; margin-top:12px; }
 .kb-trip, .kb-pin { pointer-events:none; }
-.kb-trip b { color:#ffd082; font-variant-numeric:tabular-nums; font-size:20px; }
-.kb-trip b.kb-late { color:#ff9c8b; }
+/* The close-up pickup label occupies the same part of the windscreen. */
+body:has(> .kb-pin:not([hidden])) .car-camera-hint { display:none; }
+.kb-trip b { color:#ffd082; font-size:15px; }
 .kb-pin { padding:5px 10px; white-space:nowrap; color:#ffdf9a; font-size:13px; transform:translate(-50%,-100%); }
 @media (max-width:560px) {
   .kb-banner, .kb-trip { top:max(64px,calc(env(safe-area-inset-top) + 52px)); padding:7px; gap:7px; }
@@ -75,6 +76,9 @@
   .mobile body:has(> .kb-trip:not([hidden])) #nav-hud { bottom:calc(var(--edge-b) + 56px); }
 }
 @media (prefers-reduced-motion:no-preference) {
-  .kb-banner:not(.kb-missed) .kb-avatar { animation:kb-ring 1.65s ease-out infinite; }
+  .kb-banner .kb-avatar { animation:kb-ring 1.65s ease-out infinite; }
   @keyframes kb-ring { 0% { box-shadow:0 0 0 0 #80efd176; } 60%,100% { box-shadow:0 0 0 10px #80efd100; } }
+}
+@media (max-width:680px), (max-height:530px) {
+  .kb-trip b { display:none; }
 }

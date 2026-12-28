@@ -76,7 +76,7 @@ export function contacts(dealer, phone, tickets) {
       meters.textContent = dealer.place.name+' · '+Math.round(distance(dealer.place.door,dealer.player.pos))+' m';
   }
   return {
-    title:'Mobil', build(node) { body=node; render(); },
+    title:'Kontakty', build(node) { body=node; render(); },
     enter:render, leave, refresh,
     key(n) { if (n===1 && call) { call.click(); return true; } },
   };

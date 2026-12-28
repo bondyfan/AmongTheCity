@@ -91,6 +91,35 @@ function penumbra(parent) {
   return shadow;
 }
 
+// Where the stream spills down the column, flour catches on the joint
+// in the shuttering and hides part of the surveyor's cross. Keep it
+// in the same coordinate system as the relief and behind the cut lip.
+function residue(parent) {
+  const n=128, data=new Uint8Array(n*n*4);
+  for (let i=0;i<n*n;i++) {
+    const z=((i%n+.5)/n-.5)*.136;
+    const y=((Math.floor(i/n)+.5)/n-.75)*.196;
+    const r=Math.hypot(y,z);
+    const streak=Math.max(0,1-Math.abs(z+.0008*Math.sin(135*y))/(.016-.14*y));
+    const veil=streak*T.MathUtils.smoothstep(-y,.003,.022)*(1-T.MathUtils.smoothstep(-y,.038,.112));
+    const joint=streak*Math.exp(-(((y+.088+.0011*Math.sin(z*61))/.0022)**2));
+    const bloom=Math.max(0,1-Math.abs(r-.015)/.026);
+    const grit=.18+.82*noise(i)**2;
+    data.set([209,181,144,Math.min(255,grit*(154*bloom+100*veil+170*joint))],4*i);
+  }
+  const map=new T.DataTexture(data,n,n);
+  map.magFilter=map.minFilter=T.LinearFilter;
+  const mesh=new T.Mesh(new T.PlaneGeometry(.136,.196),
+    new T.MeshBasicMaterial({map,transparent:true,depthWrite:false}));
+  mesh.name='mason-powder';
+  mesh.position.set(-.0021,bore-.049,0);
+  mesh.rotation.y=-Math.PI/2;
+  mesh.renderOrder=-2;
+  map.needsUpdate=true;
+  parent.add(mesh);
+  return mesh;
+}
+
 export function pier(parent,material,site) {
   const wall=concrete(parent,material,site);
   const mark=new Sculpt();
@@ -114,6 +143,19 @@ export function pier(parent,material,site) {
     const relief=p.y<.0023 ? .0018*noise(f+301*p.y) : 0;
     p.set(-p.y-relief,p.x*r,p.z*r);
   });
+  // Only short fractures at the lip of an 18 mm bore. Vary their
+  // direction and thickness, and break up the straight chalk lines.
+  for (let i=0;i<8;i++) {
+    let a=(i+.52*noise(i+100))*Math.PI/4;
+    let y=.012*Math.sin(a), z=.012*Math.cos(a);
+    for (let j=0;j<3;j++) {
+      const length=.001+.0035*noise(i*8+j);
+      a+=(noise(i*3+j+67)-.5)*1.6;
+      const dy=length*Math.sin(a),dz=length*Math.cos(a);
+      cut.rod(0x483e38,[-.0012,y,z],[-.0012,y+dy,z+dz],.00047-j*.00012,.00032-j*.00012,5);
+      y+=dy; z+=dz;
+    }
+  }
   const hole=weather(cut.finish(parent,'mason-hole',wall.material),12);
   const {color}=hole.geometry.attributes;
   for(let i=0;i<color.count;i++) {
@@ -121,5 +163,5 @@ export function pier(parent,material,site) {
     color.setXYZ(i,color.getX(i)*k,color.getY(i)*k,color.getZ(i)*k);
   }
   hole.position.set(-.0011,bore,0);
-  return {hole,wall,shadow:penumbra(parent)};
+  return {hole,wall,shadow:penumbra(parent),powder:residue(parent)};
 }

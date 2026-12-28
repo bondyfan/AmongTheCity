@@ -3,6 +3,8 @@ import { formatTime, validId, validName } from '../../server-city/races/course.j
 import { raceName, remember, challengeLink, leaderboard, replay, errorText, raceProfile, selectProfile } from './client.js';
 import { musicChoice } from './music-choice.js';
 import { friendPicker } from './friend-picker.js';
+import { FIRST_WIN, ORGANIZER_MS } from '../welcome/return.js';
+import { kc } from '../prices.js';
 
 export function button(label,fn,primary=false) {
   const b=el('button',primary?'db-btn db-primary':'db-btn',label);
@@ -65,7 +67,7 @@ export function drawBoard(box,board,select) {
   }
 }
 
-export function chooseRace(id, start) {
+export function chooseRace(id, start, kuba = null) {
   let rival=null, version=0, personal, starting=false, generation=0;
   const music=musicChoice(button);
   // Keep the map, phone and movement shortcuts out of the open picker.
@@ -85,6 +87,16 @@ export function chooseRace(id, start) {
   const total=el('strong','db-finishers');
   total.setAttribute('role','status');
   title.append(el('b','','Hlavní nádraží → Lidl Dubina'),el('span','','Pardubice · 4,4 km · Škoda Octavia · volná trasa'));
+  const offer = el('p','db-challenge');
+  if (kuba) title.append(offer);
+  function showChallenge() {
+    if (!kuba) return;
+    const goal = rival ? 'Překonej čas soupeře ' + formatTime(rival.ms)
+      : 'Můj čas je ' + formatTime(ORGANIZER_MS) + '. Zkus ho překonat';
+    const prize = kuba.prizePaid ? 'Teď už jedeme o čas.' : 'Za první výhru máš ' + kc(FIRST_WIN) + '.';
+    offer.textContent = '„' + goal + '. ' + prize + '“';
+  }
+  showChallenge();
   const unknown='Počet jezdců v cíli za posledních 30 dní není dostupný.';
   const field=el('input','db-input');
   field.value=raceName(); field.maxLength=14; field.autocomplete='off';
@@ -103,7 +115,7 @@ export function chooseRace(id, start) {
     }
     error.textContent='';
     const soundtrack=music.prepare();
-    return {name,rival,personal,soundtrack,musicMode:soundtrack?'speed':'radio'};
+    return {name,rival,personal,soundtrack,musicMode:soundtrack?'speed':'radio',kubaRace:!!kuba};
   }
   function launch(choice) {
     if (!panel.isOpen || starting || !choice) return false;
@@ -126,6 +138,7 @@ export function chooseRace(id, start) {
   const go=button('Start závodu',()=>{ if (picker.solo) launch(prepare()); },true);
   function clearRival() {
     version++; rival=null; challenge.textContent=''; clear.hidden=true;
+    showChallenge();
     go.disabled=false; go.textContent='Start závodu';
   }
   const clear=button('Jet bez soupeře',clearRival);
@@ -147,6 +160,7 @@ export function chooseRace(id, start) {
       const result=loaded ?? await replay(run);
       if (current!==version) return;
       rival=result;
+      showChallenge();
       challenge.textContent='Soupeř · '+rival.name+' · Jízda '+formatTime(rival.ms)+
         (rival.bestMs ? ' · Rekord '+formatTime(rival.bestMs) : '');
       go.textContent=loaded ? 'Start · '+rival.name : 'Závodit proti '+rival.name;
@@ -208,6 +222,7 @@ export function chooseRace(id, start) {
     modeChanged(mode) {
       const solo=mode==='solo';
       if (!solo) clearRival();
+      offer.hidden=!solo;
       livePrivacy.hidden=mode!=='live';
       entry.hidden=board.hidden=tip.hidden=own.hidden=!solo;
       error.textContent='';

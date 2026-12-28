@@ -5,6 +5,7 @@ import { chooseRace } from '../../race/panels.js';
 import { choices, destinations, metres } from './choices.js';
 import { departure } from './departure.js';
 import { stationMeet } from './meet.js';
+import { kubaChallenge } from '../return.js';
 import './next.css';
 
 function button(name, action, cls='atc-btn') {
@@ -23,7 +24,7 @@ export function mount(ctx) {
   const strip = el('div','wn-strip panel');
   const summary = el('span','wn-summary');
   const title = el('strong'), detail = el('small');
-  const main = button('',open), dismiss = button('',decline,'atc-btn ghost');
+  const main = button('',open), dismiss = button('Zavřít',decline,'atc-btn ghost');
   summary.append(title,detail);
   strip.append(summary,main,dismiss);
   strip.hidden = true;
@@ -32,14 +33,12 @@ export function mount(ctx) {
 
   function decline() {
     if (!ctx.active || disposed) return;
-    if (mode === 'city') plan.dismiss();
-    else plan.pass();
+    plan.dismiss();
     strip.hidden = true;
   }
   function open() {
     if (!ctx.active || disposed || strip.hidden) return;
     if (mode === 'city') city();
-    else if (mode === 'retry') plan.retry();
     else if (mode === 'meet' && plan.nearby()) race();
   }
   function dialog(heading) {
@@ -54,7 +53,7 @@ export function mount(ctx) {
   }
   function race() {
     strip.hidden = tag.hidden = true;
-    picker = chooseRace(null,plan.start);
+    picker = chooseRace(null,plan.start,kubaChallenge(ctx.state));
   }
   function city() {
     const map = ctx.worldMap;
@@ -82,17 +81,15 @@ export function mount(ctx) {
     if (!kind) { mode = null; return; }
     const life = kind === 'city';
     const near = kind === 'meet';
-    const retry = kind === 'retry';
-    const use = near && !MOBILE && plan.use() && !document.querySelector('.kb-banner:not(.kb-missed)');
+    const use = near && !MOBILE && plan.use();
     if (mode !== kind) {
       mode = kind;
       strip.classList.toggle('wn-meet',near);
-      title.textContent = life ? 'Pardubice' : retry ? 'Kuba · odvoz' : 'Na Dubinu!';
-      main.textContent = life ? 'Tipy na cestu' : retry ? 'Zkusit znovu' : 'Oslovit';
+      title.textContent = life ? 'Pardubice' : ctx.phase === 'station' ? 'První jízda · Na Dubinu!' : 'Na Dubinu!';
+      main.textContent = life ? 'Tipy na cestu' : 'Oslovit';
       dismiss.hidden = near;
-      dismiss.textContent = life ? 'Zavřít' : 'Později';
     }
-    const text = life ? 'Kam dál?' : retry ? 'U Paláce · 850 Kč' : use ? 'Pořadatel · E' : 'Pořadatel';
+    const text = life ? 'Kam dál?' : use ? 'Pořadatel · E' : 'Pořadatel';
     const hint = ctx.input.locked && !use ? ' · Esc pro myš' : '';
     if (detail.textContent !== text+hint) detail.textContent = text+hint;
   }

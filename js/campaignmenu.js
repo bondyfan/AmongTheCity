@@ -46,11 +46,19 @@ export const CONFIRM = 'Opravdu ukončit? Klikni znovu';
  * `inGame` (the world is up) and `net` (co-op); `play(id)` starts a part,
  * `quit()` ends the running one, `route(part)` navigates to a start.
  */
-export function fillCampaigns(box, info, { play, quit, route }) {
+export function fillCampaigns(box, info, { play, quit, route, mobile }) {
   box.textContent = '';
   const note = (t) => box.appendChild(el('p', 'atc-set-note', t));
-  if (!info.inGame) { note('Kampaně najdeš tady, jakmile spustíš hru.'); return; }
-  if (info.freeroam) { note('Hraješ volnou hru. Pro příběh vyber v hlavní nabídce Kampaň. Každý režim má vlastní uloženou pozici.'); return; }
+  if (!info.inGame) { note('Ve hře otevři mobil a vyber Kampaně.'); return; }
+  if (info.freeroam) {
+    if (!mobile) { note('Kubův příběh je dostupný v české volné hře.'); return; }
+    note('S Kubou na Dubinu · úkoly a trasy najdeš v mobilu pod Kampaněmi.');
+    const button = el('button', 'atc-set-act', 'Otevřít Kampaně');
+    button.type = 'button';
+    button.addEventListener('click', mobile);
+    box.append(button);
+    return;
+  }
   if (info.net || !info.able) { note('Kampaně jdou hrát a opakovat jen ve hře pro jednoho hráče.'); return; }
   const grid = box.appendChild(el('div', 'atc-set-grid atc-camp'));
   for (const c of info.list) {

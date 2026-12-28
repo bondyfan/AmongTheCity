@@ -3,6 +3,7 @@ import { packRoots } from './grass-roots.js';
 import { woodlandUniforms } from '../forest-litter.js';
 import { cabinLights } from '../cabin-light.js';
 import { relativeProjection } from './scene.js';
+import { personFloats } from './person-shadow.js';
 import { townUniforms } from '../street-light.js';
 import { headMat, tailMat, brakeMat, lampsOn } from '../carpaint.js';
 import { NIGHT } from '../facadeatlas.js';
@@ -24,7 +25,8 @@ const roomOffset = rootOffset + 8;
 const aerialOffset = roomOffset + roomSize;
 const giOffset = aerialOffset + 16;
 const cityOffset = giOffset + 8;
-const airOffset = cityOffset + citySize;
+const personOffset = cityOffset + citySize;
+const airOffset = personOffset + personFloats;
 export const roofOffset = airOffset + 4;
 export const frameSize = roofOffset + 32;
 
@@ -160,6 +162,8 @@ export function fillFrame(data,draws,{ scene, camera, renderer, sky, settings, c
   relativeProjection(draws.lightProjection,eye,data,16);
   lightDir.toArray(data,32);
   data[35] = draws.shadows ? 1 : 0;
+  data.set(draws.peopleCells,personOffset);
+  if (!draws.peopleCasters.length) data[personOffset] = 0;
   const forest=draws.forestLight ??= new ForestLight();
   color(data,36,sun.color,sun.intensity,forest.update(settings,sky,climate,canopy,draws,eye,performance.now()*.001));
   color(data,40,hemi.color,hemi.intensity,sky.nightK);

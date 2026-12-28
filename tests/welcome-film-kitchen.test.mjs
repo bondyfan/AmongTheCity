@@ -5,6 +5,8 @@ import { register } from 'node:module';
 register(new URL('./three-alias.mjs',import.meta.url));
 const T=await import('three');
 const {createShot}=await import('../js/welcome/film/kitchen/index.js');
+const {kitchenWindow}=await import('../js/welcome/film/kitchen/casement.js');
+const {createFlights}=await import('../js/welcome/film/flights.js');
 
 const {readFileSync}=await import('node:fs');
 const {buildingPlan,planToWorld}=await import('../js/interiors.js');
@@ -223,22 +225,32 @@ test('Speech, stops and response times use the central soundtrack clock',()=>{
 });
 
 for(const [aspect,reduced] of [[16/9,false],[.46,false],[.46,true]]) {
-  test('Repeatable stove, rear angles and continuous approach '+aspect+' '+reduced,()=>{
+  test('Repeatable stove and a view through the actual open window '+aspect+' '+reduced,()=>{
     const {shot,root,ctx,close}=fixture(aspect,reduced);
     try {
       const first=shot.sample(1.02), stage=root.getObjectByName('Panel flat');
       const spoon=stage.getObjectByName('Wooden spoon');
       const spoonPose=spoon.quaternion.clone();
+      const pane=kitchenWindow(ctx).open();
+      assert.ok(pane && stage.getObjectByName('Open sash').visible);
       const lastZ={};
       for(let frame=0;frame<=68;frame++) {
         const t=frame*.1, view=shot.sample(t);
         const eye=stage.worldToLocal(new T.Vector3().fromArray(view.eye));
         assert.ok([...view.eye,...view.target,view.fov].every(Number.isFinite));
-        assert.ok(eye.y>1 && eye.y<2 && eye.z<0 && eye.z>-7.8);
+        assert.ok(eye.y>1 && eye.y<2 && eye.z<pane.z && eye.z>-7.8);
+        const target=stage.worldToLocal(new T.Vector3().fromArray(view.target));
+        assert.ok(target.z>pane.z);
+        // The last camera move intentionally looks past the jamb.
+        if(t<=6.05 || reduced) {
+          const hit=eye.clone().lerp(target,(pane.z-eye.z)/(target.z-eye.z));
+          assert.ok(Math.abs(hit.x-pane.x)<pane.w/2-.03 && Math.abs(hit.y-pane.y)<pane.h/2-.03,
+            'Sight line meets the opening at '+t);
+        }
         if(t<3.41) assert.ok(eye.z<stage.getObjectByName('gran').position.z || t<2.08);
         else for(const who of ['boy','girl']) {
           const kid=stage.getObjectByName(who);
-          assert.ok(eye.z>kid.position.z,who+' ahead of camera at '+t);
+          assert.ok(kid.position.z>pane.z,who+' inside the apartment at '+t);
           if(lastZ[who]) assert.ok(Math.abs(lastZ[who]-kid.position.z)<.33);
           lastZ[who]=kid.position.z;
         }
@@ -251,3 +263,24 @@ for(const [aspect,reduced] of [[16/9,false],[.46,false],[.46,true]]) {
     } finally { close(); }
   });
 }
+
+test('The flight leaves the real flat on the same mark and continues its dolly and pan',()=>{
+  const {shot,root,ctx,close}=fixture();
+  const flights=createFlights({ctx,root,ground:()=>220.22,mobile:false,reduced:false});
+  try {
+    const dt=.005;
+    const before=shot.sample(6.8-dt), last=shot.sample(6.8);
+    const sample=u=>flights.sample('window',u,last,null);
+    assert.deepEqual(sample(0),last);
+    const next=sample(dt/3.8);
+    const vec=a=>new T.Vector3(...a);
+    const aim=v=>vec(v.target).sub(vec(v.eye)).normalize();
+    const velocity=(a,b)=>vec(b.eye).sub(vec(a.eye)).divideScalar(dt);
+    assert.ok(velocity(before,last).distanceTo(velocity(last,next))<.08);
+    const turn=(a,b)=>aim(b).sub(aim(a)).divideScalar(dt);
+    assert.ok(turn(before,last).distanceTo(turn(last,next))<.08);
+    assert.equal(next.interior,false);
+    assert.ok(Math.abs(next.fov-last.fov)<.05);
+  } finally { flights.dispose(); close(); }
+  assert.equal(kitchenWindow(ctx),undefined);
+});

@@ -5,6 +5,7 @@ import { buildPaving, platformPlan } from './pardubice-paving.js';
 import { buildUnderpass } from './pardubice-underpass.js';
 import { buildPlatforms } from './pardubice-platforms.js';
 import { buildBridge } from './pardubice-lavka.js';
+import { forecourtY } from './pardubice-square.js';
 
 // Pardubice hlavní nádraží, the permanent part: both underpasses below, the
 // platforms' canopies and furniture and the footbridge above. Built once when the player first
@@ -55,12 +56,18 @@ export function pardubiceStation(s, scene, world) {
   buildPaving(over,plan);
   scene.add(over);
   s.platformsGroup = over;
+  function walkSurface(u,v) {
+    const y = surface(u,v);
+    if (y !== null) return y;
+    const p = worldAt(s,u,v);
+    return forecourtY(world.terrain,p.x,p.z);
+  }
   let shown = -1;
   s.dress = {
-    surface,
+    surface: walkSurface,
     floor(u,v,limit) {
       if (limit<s.bottom+HEADROOM) return null;
-      const y=surface(u,v);
+      const y=walkSurface(u,v);
       return y!==null && y<=limit && limit<y+3 ? y : null;
     },
     update(night) {

@@ -413,7 +413,7 @@ export function initSettings(apply, proposeDay, graphics) {
     preset, status,
     selectRow('resScale', 'Rozlišení obrazu', RESOLUTIONS),
     toggleRow('showFps', 'Zobrazit FPS, GPU a rozlišení'),
-    ...(windows ? [desktopEntry()] : []),
+    ...(windows ? [desktopEntry({settings:true})] : []),
     heading('Dohled a detaily'),
     selectRow('viewChunks', 'Celkový dohled', [...(MOBILE ? [[1, 'Úsporný'], [2, 'Mobilní']] : []), [3, 'Krátký'], [4, 'Střední'],
       [5, 'Daleký'], [6, 'Nejdelší']]),

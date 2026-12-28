@@ -245,7 +245,7 @@ fn filmColor(c:vec3f,exposed:vec3f) -> vec3f {
   let warm=smoothstep(.015,.16,p.r-p.b);
   let green=smoothstep(.015,.12,p.g-max(p.r,p.b));
   let boost=(.23+.59*u.film.w+.18*night)*soft*(1.-.58*warm)*(1.-.52*green);
-  var q=p+(p-y)*boost;
+  var q=p+(p-y)*(.5*boost);
   q+=y*(1.-y)*(.36*(2.*y-.81)+(.56*night+.19*u.light.w)*shade);
   // Cyan skylight against sunlit ochre, turning indigo in the rain.
   let blue=mix(vec3f(-.16,.056,.115),vec3f(-.16,.12,.59),night);

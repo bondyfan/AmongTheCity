@@ -4,9 +4,12 @@ import assert from 'node:assert/strict';
 import { useSaves } from '../js/account-saves.js';
 import { _setRegionForTest } from '../js/regions.js';
 import { FINISH } from '../server-city/races/course.js';
-import { blank, welcomeState, serialize, parse, FREE_SAVE_KEY, SAVE_KEY } from '../js/savegame.js';
+import { blank, browserStore, welcomeState, serialize, parse, FREE_SAVE_KEY, SAVE_KEY } from '../js/savegame.js';
 import { createWelcome, prepareWelcome } from '../js/welcome/flow.js';
-import { welcomeStore, welcomeRoute, hasWelcomeRace, returnToWelcome, startWelcomeRace } from '../js/welcome/return.js';
+import { restoreKuba } from '../js/welcome/campaign.js';
+import { STATION_DROPOFF, STATION_HOST } from '../js/welcome/station-meet.js';
+import { welcomeStore, welcomeRoute, hasWelcomeRace, returnToWelcome, startWelcomeRace,
+  startVisit, resumeVisit, finishKubaRace, ORGANIZER_MS } from '../js/welcome/return.js';
 
 function storage() {
   const rows = new Map();
@@ -25,12 +28,128 @@ beforeEach(() => {
   _setRegionForTest('cz');
 });
 
+test('old missed calls, interrupted ringing and walking away from the organizer stay playable',()=>{
+  for (const raw of [
+    {phase:'station',kuba:{outcome:'missed'}},
+    {phase:'life',kuba:{outcome:'declined'}},
+    {phase:'explore',kuba:{called:120}},
+  ]) {
+    const state=welcomeState(raw);
+    restoreKuba(state);
+    assert.equal(state.phase,'explore');
+    assert.equal(state.kuba.outcome,'missed');
+  }
+  const state=welcomeState({phase:'life',kuba:{outcome:'delivered'},next:{passed:true}});
+  restoreKuba(state);
+  assert.equal(state.phase,'station');
+  assert.equal(state.kuba.paid,true);
+});
+
+test('free character uses the same phone, pending pickup marker and organizer without moving the player',()=>{
+  const state=welcomeState({phase:'explore'}), point={x:14,z:18};
+  let closed=0,answered=0,routed=0,waypoint,subtitle;
+  const trip={ringing:true,answer(){answered++;return true;},target:()=>point,route(){routed++;}};
+  const host={phone:{close(){closed++;}},worldMap:{setWaypoint(x,z){waypoint={x,z};}},hint:s=>subtitle=s};
+  const w=createWelcome(host,{state,modules:{kuba:()=>trip,next:()=>({})},active:()=>true,ready:()=>true,
+    free:{opening:null},launchRace(){},save:()=>true});
+  w.update(.01);
+  assert.equal(w.campaign().stage,'ringing');
+  assert.ok(w.answer());
+  assert.equal(answered,1);
+  host.setPhase('kuba');
+  assert.equal(w.campaign().stage,'pickup');
+  assert.equal(w.marker.x,point.x);
+  state.kuba.picked=true;
+  trip.waitingForReboard=true;
+  assert.equal(w.campaign().reboard,true);
+  w.campaign().action();
+  assert.equal(routed,1);
+  assert.equal(subtitle,'Trasa ke Kubovi');
+  assert.equal(w.marker.x,point.x);
+  trip.waitingForReboard=false;
+  assert.equal(w.marker.x,STATION_DROPOFF.x);
+  w.campaign().action();
+  assert.equal(subtitle,'Trasa k nádraží');
+  host.setPhase('station');
+  w.update(.01);
+  assert.equal(w.marker,null);
+  assert.equal(w.campaign().stage,'race');
+  w.campaign().action();
+  assert.deepEqual(waypoint,STATION_HOST);
+  assert.equal(closed,3);
+  host.setPhase('life');
+  assert.equal(w.campaign().stage,'done');
+  w.dispose();
+  assert.equal(w.campaign(),null);
+});
+
 function station() {
   return { ...blank(), money:714, pos:{x:12,z:-120,h:0}, played:511,
     car:{kind:'octavia', color:0x2061aa, x:32, z:-111, h:2.1, fuel:35, damage:0.2},
     welcome: welcomeState({phase:'station',elapsed:124.23,discovery:{seen:['a']},
       kuba:{paid:true},next:{offered:true}}) };
 }
+
+for (const slot of ['welcome','offline','account']) {
+  test('Kuba · the first winning run pays once across retries and returns, '+slot,()=>{
+    const uid = slot === 'account' ? 'Petr' : null;
+    if (uid) useSaves({uid,store:key=>browserStore(uid+':'+key)});
+    const local = slot === 'welcome';
+    const store = local ? welcomeStore() : browserStore((uid ? uid+':' : '') + FREE_SAVE_KEY);
+    const state = station();
+    state.welcome.kuba.outcome = 'delivered';
+    assert.ok(store.save(state));
+    const enter = () => local ? startWelcomeRace(store.load().state.welcome.revision,{},()=>true)
+      : startVisit({uid,mode:'single',freeroam:true,realistic:false},()=>true);
+    const leave = finished => {
+      assert.ok(returnToWelcome(finished));
+      if (local) assert.equal(welcomeRoute(),'resume');
+      else assert.equal(resumeVisit().mode,'single');
+      assert.equal(finishKubaRace(100000),null);
+      assert.equal(returnToWelcome(true),false);
+      return store.load().state;
+    };
+    assert.ok(enter());
+    const cancelled = leave(false);
+    assert.equal(cancelled.welcome.phase,'station');
+    assert.equal(cancelled.money,state.money);
+    assert.ok(enter());
+    assert.equal(finishKubaRace(0),null);
+    assert.deepEqual(finishKubaRace(ORGANIZER_MS),{won:false,prize:0});
+    const tied = leave(true);
+    assert.equal(tied.welcome.phase,'life');
+    assert.equal(tied.welcome.next.won,false);
+    assert.equal(tied.money,state.money);
+    assert.deepEqual(tied.pos,{x:FINISH.x,z:FINISH.z,h:-.83});
+    assert.ok(enter());
+    assert.deepEqual(finishKubaRace(170000,150000),{won:false,prize:0});
+    assert.deepEqual(finishKubaRace(170000),{won:true,prize:5000});
+    assert.deepEqual(finishKubaRace(150000),{won:true,prize:0});
+    const success = leave(true);
+    assert.equal(success.money,state.money+5000);
+    assert.equal(success.welcome.next.won,true);
+    assert.equal(success.welcome.next.prizePaid,true);
+    assert.deepEqual(success.car,cancelled.car);
+    assert.ok(enter());
+    assert.deepEqual(finishKubaRace(125000),{won:true,prize:0});
+    assert.equal(leave(true).money,success.money);
+  });
+}
+
+test('Kuba · rejected writes and stale tickets cannot create or duplicate the prize',()=>{
+  const store = welcomeStore(), state = station();
+  state.welcome.kuba.outcome = 'delivered';
+  assert.ok(store.save(state));
+  assert.ok(startWelcomeRace(state.welcome.revision,{},()=>true));
+  const set = localStorage.setItem;
+  localStorage.setItem = () => { throw Error('quota'); };
+  assert.equal(finishKubaRace(125000),null);
+  assert.equal(store.load().state.money,state.money);
+  localStorage.setItem = set;
+  assert.ok(store.save(state));
+  assert.equal(finishKubaRace(125000),null);
+  assert.equal(store.load().state.money,state.money);
+});
 
 test('ordinary v3 slots remain ordinary, nested activity progress survives serialization', () => {
   assert.deepEqual(parse(serialize(blank())).state, blank());

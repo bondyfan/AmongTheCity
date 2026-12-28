@@ -23,7 +23,7 @@ export function makePlant(av) {
 
 // Sampling and anchors use world coordinates. All IK arithmetic stays in
 // figure space so metre fractions survive hundreds of kilometres from spawn.
-function fit(f, av, fig, skin, model, world, scale, phase, moving, reset, pace) {
+function fit(f, av, fig, skin, model, world, scale, phase, moving, reset, pace, floorY = pos.y) {
   const {slots,hip,knee,ankle,target,points,ids,turn}=f;
   hip.fromArray(fig,slots[0]*16+12);
   knee.fromArray(fig,slots[1]*16+12);
@@ -48,9 +48,9 @@ function fit(f, av, fig, skin, model, world, scale, phase, moving, reset, pace) 
   const dx=(f.lock.x-v.x)*pin*reach,dz=(f.lock.z-v.z)*pin*reach;
   v.copy(heel).applyMatrix4(model);
   const x=v.x+dx,z=v.z+dz;
-  const a=contactFloor(world,x,z,pos.y);
+  const a=contactFloor(world,x,z,floorY);
   v.copy(toe).applyMatrix4(model);
-  const b=contactFloor(world,v.x+dx,v.z+dz,pos.y);
+  const b=contactFloor(world,v.x+dx,v.z+dz,floorY);
   // Anticipate the lip before the swing toe reaches it. This extra
   // probe fades out ahead of landing, leaving the planted foot exact.
   let clearance=0;
@@ -79,6 +79,29 @@ function fit(f, av, fig, skin, model, world, scale, phase, moving, reset, pace) 
   f.swing=moving && phase>.31 && phase<.98;
   f.stance=stance;
   f.needed=needed+.002+clearance;
+}
+
+// The seat origin is below street level. Probe from the actual exit floor
+// and solve each shoe separately as it crosses the sill. Keep the seated
+// hips on their authored path until both feet have come out of the car.
+export function stepDown(state,av,mesh,fig,skin,world,exit) {
+  const model = mesh.matrixWorld;
+  const scale = pos.setFromMatrixColumn(model,1).length();
+  state.at = -1;
+  if (!(scale > .25) || state.legs.some(f=>!f.ids.length || f.slots.some(i=>i<0))) return;
+  inverse.copy(model).invert();
+  pos.setFromMatrixPosition(model);
+  const k = exit.stepProgress;
+  for (let i=0;i<2;i++) {
+    const f = state.legs[i], lead = (i===0) === (exit.door.side<0);
+    fit(f,av,fig,skin,model,world,scale,0,false,true,0,exit.ty);
+    const load = lead ? smooth(.33,.51,k) : smooth(.68,.92,k);
+    const mix = lead ? smooth(.15,.32,k) : smooth(.36,.52,k);
+    const dy = clamp(f.needed,-.15*load,.36);
+    f.target.y += dy/scale;
+    solveLeg(f,0,mix);
+  }
+  adjustSkin(skin,av.rig.n,0,state.links);
 }
 
 export function plant(state,av,mesh,fig,skin,head,st,world,strength) {

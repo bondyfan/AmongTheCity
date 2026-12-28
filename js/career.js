@@ -44,6 +44,7 @@ import { browserStore, blank, FREE_SAVE_KEY, SAVE_KEY, makeStore, welcomeState }
 import { welcomeStore, welcomeKey, hasWelcomeRace } from './welcome/return.js';
 import { freeFilm } from './welcome/free-menu.js';
 import { STATION_HOST } from './welcome/station-meet.js';
+import { restoreKuba } from './welcome/campaign.js';
 import { isPoint, notice, PART_ONE_END } from './autosave.js';
 import { loadMyLook, saveMyLook, lookCodeFor, selectLookSlot, validLook } from './characters/appearance.js';
 import { Progress } from './progress.js';
@@ -93,6 +94,9 @@ let freeIntro = null, meetSlot = null;
 export const freeOpening = () => freeIntro;
 export const freeMeet = () => !!meetSlot;
 export const welcome = () => welcomeOwner && regionId() === 'cz' ? state.welcome : null;
+// Both free characters can play Kuba's story. Only the local welcome slot
+// uses the revision-based storage and return ticket.
+export const kubaCampaign = () => meetSlot ? state.welcome : welcome();
 export const welcomeBag = () => welcomeOwner && welcomeOwner + '-bag';
 export const welcomeReady = () => applied && !pendingStand;
 export const isFreePlay = () => freeroam;
@@ -146,16 +150,18 @@ export function choose(choice) {
   if (restart) {
     try { localStorage.removeItem(welcomeBag() ?? regionKey(soloKey(FREE_BAG_KEY))); } catch {}
   }
-  // Both a menu continuation and a visitor returning from the grid can
-  // resume here. The meet is part of the city, never a welcome mission.
+  // A continuation can be anywhere, including a save far from the station.
   meetSlot = freeroam && regionId() === 'cz' && !choice.welcome && !choice.race &&
-    !choice.campaign && !arrival() && freeIntro !== 'replay' &&
-    pickStart(startPick, state.pos).place.id === 'pardubice'
+    !choice.campaign && freeIntro !== 'replay' && (!startPick || startPick === 'pardubice')
     ? { key:soloKey(FREE_SAVE_KEY), savedAt:res.ok ? res.state.savedAt : null, opening:freeIntro === 'start' } : null;
   if (welcomeOwner && regionId() === 'cz') {
     if (!state.welcome) state = { ...blank(), welcome: welcomeState({revision:res.state.welcome?.revision}) };
     else if (state.welcome.phase === 'film') state.welcome.phase = 'explore';
-  } else delete state.welcome;
+  } else if (meetSlot) {
+    state.welcome ??= welcomeState({phase:freeIntro === 'start' ? 'film' : 'explore'});
+    if (!freeIntro && state.welcome.phase === 'film') state.welcome.phase = 'explore';
+  } else if (!freeroam || choice.race || choice.campaign) delete state.welcome;
+  if (kubaCampaign()) restoreKuba(state.welcome);
   const carried = arrival()?.carry?.live;
   if (carried?.wardrobe && carried.choice?.uid === choice.uid && carried.choice?.world === choice.world)
     state.wardrobe = readWardrobe(carried.wardrobe);
@@ -629,7 +635,7 @@ function snapshot() {
     car.x = carStop.cx; car.z = carStop.cz; car.h = carStop.h;
   }
   return {
-    ...(welcome() ? { welcome: state.welcome } : {}),
+    ...(state.welcome ? { welcome: state.welcome } : {}),
     wardrobe: readWardrobe(state.wardrobe),
     money: wallet.money(),
     guns: h?.footCombat?.arms.snapshot() ?? [],
@@ -667,7 +673,7 @@ export function autosave(point) {
 // Welcome checkpoints include the whole career in the same local write.
 // The activity itself supplies the feedback for these milestones.
 export function saveWelcome() {
-  return !!welcome() && write('mission', false, null, true);
+  return !!kubaCampaign() && write('mission', false, null, true);
 }
 // A new free game's first checkpoint is the handover, including a skip.
 // Never replace a save that appeared while the film was running.
@@ -698,7 +704,7 @@ function write(point, held, changes, quiet = false) {
   // where you stand NOW: a mission's end may have just put you somewhere
   // (part one stands you at Vašek's door), and update() has not seen it yet
   markSafe(true);
-  const savedAt = meetSlot ? Date.now() : undefined;
+  const savedAt = meetSlot ? Math.max(Date.now(), (meetSlot.savedAt ?? 0) + 1) : undefined;
   const ok = store.save({ ...snapshot(), ...changes, point }, savedAt);
   if (ok) {
     if (meetSlot) meetSlot.savedAt = savedAt;
@@ -1025,6 +1031,8 @@ function rebuildMarks(x, z) {
   if (loan && loan !== c && loan !== h.game.car)
     marks.push({ x: loan.x, z: loan.z, kind: 'car', rim: true, label: loan.kind === 'miniHatch' ? 'Městský hatchback' : 'Škoda Octavia' });
   if (welcome() || freeMeet()) marks.push({ ...STATION_HOST, kind:'story', label:'Na Dubinu! · pořadatel', rim:false });
+  const pickup = h.kubaMarker;
+  if (pickup) marks.push(pickup);
 }
 
 /** For the console and a harness: the live pieces. */

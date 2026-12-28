@@ -14,6 +14,9 @@
 .db-route {display:grid;gap:6px;padding:14px;border:1px solid #76efc539;border-radius:12px;
   background:linear-gradient(110deg,#133f43,#142b35);color:#abffe1;}
 .db-route b {font-size:18px}
+.db-route .db-challenge {margin:2px 0 0;font:600 14px/1.45 system-ui;color:#ffdb91}
+.db-card:has(.db-challenge) .db-route {flex-wrap:wrap}
+.db-mission-result {color:#ffd47a;font:650 15px/1.4 system-ui}
 .db-route span,.db-note,.db-label {color:#b4c8db;font:14px/1.45 system-ui,sans-serif}
 .db-note:empty {display:none}
 .db-label {display:block}

@@ -1,9 +1,10 @@
-import { directions, distance, guidance, PALAC, PAVEMENT, STATION, toStation } from './route.js';
+import { directions, distance, FARE, guidance, PALAC, PAVEMENT, STATION, toStation } from './route.js';
 import { hullContains } from '../../carhull.js';
 import { handOff } from '../next/departure.js';
 
-export const OFFER_AT = 120, LIMIT = 180, FARE = 850;
-const RING = 12, CALLBACK = 14;
+export { FARE };
+export const OFFER_AT = 120;
+const RING = 12;
 const DROP_RADIUS = 3.8;
 const commercial = new Set(['bus','trolleybus','truck','semi','van']);
 const wreck = car => car.damage>=1 || car.gone || car.sinking || !car.mesh?.parent;
@@ -18,7 +19,7 @@ function controllable(ctx) {
 }
 
 // Career saves the driver on foot beside the car. A passenger saved in
-// transit waits at that same checkpoint for a fresh boarding, on the same clock.
+// transit waits at that same checkpoint for a fresh boarding.
 function meetAgain(ctx) {
   const { x,z } = ctx.player.pos;
   const spot = { x:x+1.5,z };
@@ -29,13 +30,14 @@ function meetAgain(ctx) {
   return spot;
 }
 
-export function trip(ctx,{ incoming, passenger, display, notify }) {
+export function trip(ctx,{ incoming, passenger, display, notify, mobile = false }) {
   const state = ctx.state.kuba, nav = directions(ctx);
-  let call, hud, kuba, vehicle, last, hp, goodbye = 0, hold = 0, retryAt = 0;
-  let disposed = false, done = false, exiting = false;
+  let call, hud, kuba, vehicle, last, hp, hold = 0, retryAt = 0;
+  let queued = 0, mentionedTraffic = false;
+  let disposed = false, exiting = false;
   let pickup = PALAC, waiting = PAVEMENT;
-  // A reload cannot launch a second audible call.
-  let silent = Number.isFinite(state.called);
+  // Older saves timed the trip from the call. A player can now take a detour.
+  delete state.deadline;
   if (state.picked && !state.outcome && ctx.phase==='kuba') {
     pickup = waiting = meetAgain(ctx);
   }
@@ -47,46 +49,76 @@ export function trip(ctx,{ incoming, passenger, display, notify }) {
     nav.clear();
     call = hud = kuba = vehicle = null;
   }
-  function finish(outcome,message) {
-    if (done || disposed) return;
-    done = true;
-    state.outcome = outcome;
+  function defer(outcome,message) {
+    if (disposed || state.outcome==='delivered') return false;
+    const replay = state.paid && ctx.state.next.completed;
+    state.outcome = replay ? 'delivered' : outcome;
+    delete state.picked;
     cleanup();
-    ctx.setPhase('station');
+    pickup = PALAC;
+    waiting = PAVEMENT;
+    exiting = false;
+    hold = retryAt = 0;
+    queued = 0;
+    mentionedTraffic = false;
+    last = hp = null;
+    ctx.setPhase(replay ? 'life' : 'explore');
     ctx.save();
-    if (message) notify(message);
+    if (replay) notify('Opakování ukončeno', 'Kampaň zůstává dohraná.');
+    else if (message) notify(message, mobile ? 'Zavolej Kubovi zpátky ze Zpráv.' : 'P · Zprávy · Zavolat zpět');
+    return true;
   }
-  const miss = text => finish('missed',text);
+  const miss = text => defer('missed',text);
 
   function decide(accepted) {
-    if (disposed || done || ctx.phase!=='explore' || state.outcome) return;
-    if (!accepted) return finish('declined','Kuba si zavolá taxi. Jeď si, kam chceš.');
-    if (!controllable(ctx)) return miss('Jízda se ruší. Kuba si zavolá taxi.');
+    if (disposed || !call || ctx.phase!=='explore') return;
+    if (!accepted) return defer('declined','Kuba · „Jasně, ozvi se, až budeš moct.“');
+    if (!controllable(ctx)) return miss('Hovor s Kubou byl přerušen.');
     call?.dispose();
     call = null;
-    state.deadline = ctx.elapsed+LIMIT;
+    delete state.outcome;
     ctx.setPhase('kuba');
+    nav.point(pickup);
     ctx.save();
+    notify('Kuba · „Posílám ti polohu. Čekám na Palackého.“',
+      mobile ? 'Trasu k Paláci najdeš v Mapách.' : 'M · Mapa s trasou k Paláci');
   }
 
-  function offer() {
-    const free = controllable(ctx);
-    if (call?.talking) {
-      if (!free) miss('Hovor byl přerušen. Kuba si zavolá taxi.');
-      return;
-    }
-    if (!ctx.active || !free || ctx.elapsed<OFFER_AT || ctx.phone?.isOpen) {
-      if (call) { call.quiet(); silent = true; }
-      return;
-    }
+  function begin() {
+    if (disposed || ctx.phase!=='explore' || state.outcome==='delivered' || call?.talking) return false;
+    if (!ctx.active || !controllable(ctx)) return false;
+    call ??= incoming(ctx,decide);
+    if (!call.answer()) return false;
     if (!Number.isFinite(state.called)) {
       state.called = ctx.elapsed;
       ctx.save();
     }
-    const age = ctx.elapsed-state.called;
-    if (age>=RING+CALLBACK) return finish('missed');
-    call ??= incoming(ctx,decide);
-    call.show(silent || age>=RING);
+    return true;
+  }
+
+  function offer() {
+    if (call?.talking) {
+      if (!controllable(ctx)) miss('Hovor s Kubou byl přerušen.');
+      return;
+    }
+    if (state.outcome) return;
+    const available = ctx.active && controllable(ctx) && !ctx.phone?.isOpen;
+    if (Number.isFinite(state.called)) {
+      // Reloading during the ring leaves one message instead of a second call.
+      if (!call?.ringing || !available || ctx.elapsed-state.called>=RING)
+        miss('Kuba · Zmeškaný hovor');
+      return;
+    }
+    if (!available || ctx.elapsed<OFFER_AT) return;
+    state.called = ctx.elapsed;
+    ctx.save();
+    call = incoming(ctx,decide);
+    call.show();
+  }
+
+  function target() {
+    if (vehicle) return toStation(vehicle);
+    return pickup;
   }
 
   function delivered() {
@@ -98,34 +130,35 @@ export function trip(ctx,{ incoming, passenger, display, notify }) {
     nav.clear();
     hud?.dispose();
     hud = null;
-    ctx.wallet.earn(FARE,'Kuba · odvoz na nádraží');
+    const pay = !state.paid;
+    state.paid = true;
+    if (pay) ctx.wallet.earn(FARE,'Kuba · odvoz na nádraží');
     ctx.save();
-    notify('Kuba  ·  +850 Kč','„Díky! Ten týpek u aut pořádá závody na Dubinu. Jestli chceš jet, stav se za ním.“');
+    notify(pay ? 'Kuba · +'+FARE+' Kč' : 'Kuba · Jsme na místě',
+      '„Díky! Ten týpek u aut pořádá závody na Dubinu. Pojď, představím tě.“');
   }
 
   function drive(dt) {
     const { player,game,vitals } = ctx, car = game.car;
     const pos = car ?? player.pos;
-    const left = state.deadline-ctx.elapsed;
     if (vitals.down() || player.ragdoll || vitals.hp()<=0)
-      return miss('Jsi zraněný. Kuba si zavolá jiný odvoz.');
+      return miss('Jsi zraněný. Kuba počká u Paláce.');
     if (player.held!=null) return miss('Zadržela tě policie. Jízda končí.');
     if (last && distance(last,pos)>45) return miss('Po změně polohy byla jízda zrušena.');
     last ??= {};
     last.x = pos.x;
     last.z = pos.z;
     if (vehicle && wreck(vehicle)) return miss('Auto je zničené. Kuba dál nepojede.');
-    if (!Number.isFinite(left) || left<=0) return miss('Vlak odjel. Jízda skončila bez odměny.');
     if (vehicle && hp-vitals.hp()>=1) notify('„Jsi v pořádku? Jeď opatrně.“');
     hp = vitals.hp();
-    if (vehicle && car!==vehicle && !exiting) return miss('Opustil jsi auto. Kuba si zavolá taxi.');
+    if (vehicle && car!==vehicle && !exiting) return miss('Opustil jsi auto. Kuba se vrátí k Paláci.');
     if (!ctx.active) { hold = 0; hud?.hide(); return; }
 
     const dest = vehicle ? STATION : pickup;
-    const goal = vehicle ? toStation(pos) : pickup;
+    const goal = target();
     nav.point(goal);
     hud ??= display(ctx);
-    const show = text => hud.update(dest,left,text,vehicle ? null : kuba?.body);
+    const show = text => hud.update(dest,text,vehicle ? null : kuba?.body);
     const near = distance(pos,dest);
     if (!kuba && near<150) kuba = passenger(ctx,waiting);
     if (exiting) {
@@ -153,18 +186,37 @@ export function trip(ctx,{ incoming, passenger, display, notify }) {
       nav.point(toStation(pos));
       hold = 0;
       ctx.save();
-      if (firstPickup) notify('„Díky! Vezmi to po Palackého.“');
+      if (firstPickup) notify('Kuba · „Vezmi to po Palackého.“',
+        '„Dneska se jede z hlaváku na Dubinu. Na parkovišti vpravo uvidíš naše auta.“');
       return;
     }
     if (boarding) retryAt = ctx.elapsed+2;
     if (vehicle && (body.inCar!==vehicle || vehicle.seats?.[1]!==body))
       return miss('Kuba už není v autě. Jízda skončila.');
 
+    // At a long queue, make it clear that the ride has no timer.
+    if (vehicle && !mentionedTraffic) {
+      queued = near > 60 && stopped(car) ? queued + dt : 0;
+      if (queued >= 8) {
+        queued = 0;
+        const c = Math.cos(car.heading), s = Math.sin(car.heading);
+        for (const other of ctx.traffic?.cars ?? []) {
+          const dx = other.x-car.x, dz = other.z-car.z, ahead = -dx*s-dz*c;
+          if (ahead>1 && ahead<15 && Math.abs(dx*c-dz*s)<2 && Math.abs(other.speed)<.5) {
+            mentionedTraffic = true;
+            notify('Kuba · „To je zas kolona. Klidně to objeď, já nespěchám.“');
+            break;
+          }
+        }
+      }
+    }
+
     const radius = vehicle ? DROP_RADIUS : 8;
     const suitable = car && player.inCar===car && player.seat===0 && !commercial.has(car.kind) &&
       !car.proxy && !car.service && !car.hotwire && (!car.seats?.[1] || car.seats[1]===body);
     let hint;
     if (car && wreck(car)) hint = 'Auto je zničené. Najdi jiné.';
+    else if (!car) hint = mobile ? 'Nastup do auta s volným místem' : 'E · Nastup do auta s volným místem';
     else if (!suitable) hint = 'Sedni za volant auta s volným místem';
     else if (near>radius) hint = vehicle ? guidance(pos,goal) :
       state.picked ? 'Kuba čeká, vrať se pro něj' : 'Vyzvedni Kubu u Paláce';
@@ -187,20 +239,25 @@ export function trip(ctx,{ incoming, passenger, display, notify }) {
   }
 
   return {
+    get ringing() { return !!call?.ringing; },
+    get waitingForReboard() { return ctx.phase==='kuba' && !!state.picked && !vehicle; },
+    answer() { return !!call?.ringing && begin(); },
+    begin,
+    target,
+    route() {
+      if (disposed || ctx.phase!=='kuba') return false;
+      nav.point(target(),true);
+      return true;
+    },
+    cancel() {
+      return ctx.phase==='kuba' && defer('declined','Odvoz odložen');
+    },
     update(dt) {
-      if (disposed || done) return;
-      if (state.outcome) {
-        if (state.outcome==='delivered' && kuba) {
-          if (!ctx.active) return;
-          goodbye += dt;
-          if (!kuba.update(dt,true) && goodbye<15) return;
-        }
-        finish(state.outcome);
-      } else if (ctx.phase==='explore') offer();
+      if (disposed || state.outcome==='delivered') return;
+      if (ctx.phase==='explore') offer();
       else if (ctx.phase==='kuba') drive(dt);
     },
     afterCamera(dt) { hud?.frame(dt); },
-    use() { return !!call?.use(); },
     dispose() {
       disposed = true;
       if (kuba && state.outcome==='delivered' && ctx.phase==='station') {

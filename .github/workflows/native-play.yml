@@ -28,6 +28,7 @@ jobs:
             /index.html
             /css/
             /public/icons/city-512.png
+            /public/assets/creator/
             /public/assets/people/
             /public/assets/stores/
             /public/assets/miru/

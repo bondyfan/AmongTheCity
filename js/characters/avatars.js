@@ -35,7 +35,21 @@ export function setRoles(r, clipOpts = {}) { ROLES = r ?? {}; CLIP_OPTS = clipOp
 
 /** Forget everything (tests, a hard reset). Disposes the GPU side. */
 export function clearPeople() {
-  for (const a of AVATARS.values()) { a.geometry.dispose(); a.farGeometry?.dispose(); a.material.dispose?.(); a.farTex?.dispose(); a.hi?.dispose(); if (a.hiDrop) clearTimeout(a.hiDrop); }
+  const atlases = new Set();
+  for (const a of AVATARS.values()) {
+    a.hiUsers = 0;
+    if (a.hiDrop) clearTimeout(a.hiDrop);
+    a.disposeDetail?.();
+    a.disposeStreet?.();
+    a.geometry.dispose();
+    if (a.farGeometry !== a.geometry) a.farGeometry?.dispose();
+    a.material.dispose?.();
+    if (a.farMaterial !== a.material) a.farMaterial?.dispose?.();
+    a.farMat?.dispose(); a.farTex?.dispose(); a.hi?.dispose();
+    if (a.tile?.sharedAtlas) atlases.add(a.tile.sharedAtlas);
+    a.tile?.dispose();
+  }
+  for (const texture of atlases) texture.dispose();
   AVATARS.clear(); SOURCES.length = 0; ROLES = {}; CLIP_OPTS = {}; _ready = false;
 }
 
@@ -183,6 +197,15 @@ export function prepareAvatar({ id, sex = 'm', kind = 'adult', family = '', meta
   const { geometry, ranges } = geos.length === 1 ? { geometry: geos[0], ranges: {} }
     : mergeParts(geos, list.map((p) => p.name), rig.dims.headY + .13);
   if (geos.length > 1) for (const g of geos) g.dispose();
+  return registerBoundAvatar({ id, sex, kind, family, meta, rig, geometry, ranges, material, farMaterial,
+    farGeometry: farMesh ? bindGeometry(farMesh, rig) : null });
+}
+
+// The HG converter already supplies indexed surfaces in figure space. Keep
+// the same bind matrices, jaw, clip cache and registration for both formats.
+export function registerBoundAvatar({ id, sex, kind, family, meta, rig, geometry, ranges = {}, material,
+  farMaterial, farGeometry, height = geometry.boundingBox.max.y }) {
+  const first = familyRep({ family });
   const top = rig.bones[0].parent;
   const root = new Float32Array(top.matrixWorld.elements);
   // the one face bone a person keeps, and the axis it swings about in its own
@@ -194,8 +217,7 @@ export function prepareAvatar({ id, sex = 'm', kind = 'adult', family = '', meta
   const inv = invertRigid(rest, rig.n, new Float32Array(rig.n * 16));
   const a = {
     id, sex, kind, family, meta, rig, root, rest, inv, geometry, ranges, material, jaw, jawAxis,
-    farGeometry: farMesh ? bindGeometry(farMesh, rig) : null, farMaterial: farMaterial ?? material,
-    height: geometry.boundingBox.max.y,
+    farGeometry, farMaterial: farMaterial ?? material, height,
     tris: (geometry.index ? geometry.index.count : geometry.attributes.position.count) / 3,
     clips: new Map(), cls: null, kin: false, gaits: null, idles: null, fidgets: null, talks: null, farTex: null, farRows: null,
     tile: null, hi: null, hiUrl: null, hiUsers: 0,
@@ -252,15 +274,16 @@ export function retainHi(av) {
   }, () => { av.hiWait = null; });
   return av.hiWait;
 }
-export function releaseHi(av) {
+export function releaseHi(av, linger = HI_LINGER) {
   av.hiUsers = Math.max(0, av.hiUsers - 1);
-  if (av.hiUsers || !av.hi || av.hiDrop) return;
+  if (av.hiUsers || (!av.hi && !av.nearGeometry) || av.hiDrop) return;
   av.hiDrop = setTimeout(() => {
     av.hiDrop = 0;
-    if (av.hiUsers || !av.hi) return;
+    if (av.hiUsers) return;
+    av.disposeDetail?.();
     av.material.map = av.tile;
-    av.hi.dispose(); av.hi = null;
-  }, HI_LINGER);
+    av.hi?.dispose(); av.hi = null;
+  }, linger);
 }
 
 /**

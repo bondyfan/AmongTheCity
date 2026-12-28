@@ -23,8 +23,21 @@ export function titles(skip, pause, reduced) {
   const visibility = () => { if (document.hidden) pause(); };
   document.addEventListener('visibilitychange', visibility);
   document.body.append(root);
+  function insert(shot, video) {
+    if (root.dataset.shot === shot) return;
+    root.dataset.shot = shot;
+    matte.hidden = video;
+    // The opening movie has already revealed the world.
+    // Never cut back to the black boot cover on the first arrival frame.
+    fade.remove();
+    title.hidden = fade.hidden = true;
+    caption.textContent = '';
+  }
   function show(t, shot) {
-    if (root.dataset.shot !== shot) root.dataset.shot = shot;
+    if (root.dataset.shot !== shot) {
+      root.dataset.shot = shot;
+      matte.hidden = title.hidden = fade.hidden = false;
+    }
     if (fade.isConnected) {
       if (t > .55) fade.remove();
       else fade.style.opacity = 1 - ease(t, 0, .55);
@@ -47,7 +60,7 @@ export function titles(skip, pause, reduced) {
     }
   }
   return {
-    show,
+    show, insert,
     dispose() {
       document.removeEventListener('visibilitychange', visibility);
       button.onclick = null;

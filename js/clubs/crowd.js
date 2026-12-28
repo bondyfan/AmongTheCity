@@ -9,7 +9,7 @@ const {sin,cos,PI}=Math;
 function dress(g,i) {
   const avatar=g.avatar;
   const seed=g.seed;
-  const c=makeCitizen({seed,avatar,indoors:true,archetype:avatar.includes('f')?'f30':'m30',
+  const c=makeCitizen({seed,avatar,indoors:true,archetype:g.archetype,
     height:g.height??1.64+.21*((seed%71)/70)}, {faceDetail:true});
   c.group.scale.setScalar(PLAYER_SCALE);
   c.group.name='club-'+g.role;

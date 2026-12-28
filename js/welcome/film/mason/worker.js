@@ -43,6 +43,20 @@ function arm(J, side, wrist) {
   };
 }
 
+// Solve the staggered stance in the sagittal plane. Pitch at the knee
+// absorbs the weight transfer while both soles stay flat on the pour.
+function plant(leg,knee,foot,offset) {
+  const a=-knee.position.y, b=-foot.position.y;
+  return (shift,drop)=>{
+    const forward=offset-shift, high=a+b-drop;
+    const bend=Math.acos(T.MathUtils.clamp((forward*forward+high*high-a*a-b*b)/(2*a*b),-1,1));
+    const angle=Math.atan2(forward,high)+Math.atan2(b*Math.sin(bend),a+b*Math.cos(bend));
+    leg.rotation.x=angle;
+    knee.rotation.x=-bend;
+    foot.rotation.x=bend-angle;
+  };
+}
+
 export function mason(parent, mat, drill) {
   const group=new T.Group(), body=new T.Group();
   group.name='mason-citizen';
@@ -66,25 +80,34 @@ export function mason(parent, mat, drill) {
   group.add(citizen);
   const helmet=new Sculpt();
   helmet.loft(0xf49b0b,[[.19,0],[.193,.106,.145,0,-.013],[.203,.107,.144,0,-.013],
-    [.209,.102,.113],[.251,.095,.105],[.283,.066,.079],[.294,0]],24);
+    [.209,.102,.113],[.258,.095,.105],[.301,.066,.079],[.322,0]],24);
+  for (const s of [-1,1]) {
+    helmet.rod(0x282e33,[s*.098,.205,0],[s*.121,.145,-.01],.008);
+    helmet.oval(0x282e33,s*.097,.16,-.008,.024,.051,.041);
+    helmet.oval(0xe86a16,s*.117,.16,-.008,.018,.041,.035);
+    helmet.rod(0xfdb83e,[s*.03,.302,-.058],[s*.03,.309,.051],.011);
+  }
   helmet.finish(J.head,'mason-helmet',mat);
-  group.position.set(-.839,-.011,0);
+  group.position.set(-.839,0,0);
   group.rotation.y=-Math.PI/2;
   group.updateMatrix();
   parent.add(group);
   const left=arm(J,-1,drill.brace), right=arm(J,1,drill.trigger);
+  const lead=plant(J.legL,J.kneeL,J.footL,.153);
+  const trail=plant(J.legR,J.kneeR,J.footR,-.134);
   const chest=new T.Matrix4();
-  return ({lean,kick,breath})=>{
+  return ({lean,kick,breath,inspect})=>{
+    const shift=.018*lean-.005*inspect, drop=.018+.024*lean;
+    body.position.set(0,-drop,-shift);
+    lead(shift,drop);
+    trail(shift,drop);
     J.torso.rotation.x=-.14-.125*lean+kick;
-    J.chest.rotation.x=-.033+breath;
-    J.head.rotation.x=-.077;
-    J.legL.rotation.x=.16;
-    J.legR.rotation.x=-.16;
-    J.footL.rotation.x=-.16;
-    J.footR.rotation.x=.16;
+    J.chest.rotation.set(-.033+breath,.043*lean,-.055*inspect);
+    J.head.rotation.set(-.103+.038*lean-.064*inspect,-.043*lean+.062*inspect,.083*inspect);
+    body.updateMatrix();
     J.torso.updateMatrix();
     J.chest.updateMatrix();
-    chest.multiplyMatrices(group.matrix,J.torso.matrix).multiply(J.chest.matrix);
+    chest.multiplyMatrices(group.matrix,body.matrix).multiply(J.torso.matrix).multiply(J.chest.matrix);
     drill.tool.updateMatrix();
     left(chest,drill.tool);
     right(chest,drill.tool);

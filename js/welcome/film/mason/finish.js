@@ -23,14 +23,17 @@ export function grain(clay) {
   const heights=Float32Array.from({length:size*size},rand);
   const at=(x,y)=>heights[(x&255)+((y&255)<<8)];
   function layer(x,y,step) {
-    const a=x>>step,b=y>>step, f=x/(1<<step)-a,g=y/(1<<step)-b;
-    return (at(a,b)*(1-f)+at(a+1,b)*f)*(1-g)+(at(a,b+1)*(1-f)+at(a+1,b+1)*f)*g;
+    const side=1<<step, a=x&-side,b=y&-side, f=(x-a)/side,g=(y-b)/side;
+    return (at(a,b)*(1-f)+at(a+side,b)*f)*(1-g)+(at(a,b+side)*(1-f)+at(a+side,b+side)*f)*g;
   }
   return texture(size,(data,i,x,y)=>{
     const g=at(x,y), mid=layer(x,y,2), coarse=layer(x,y,4);
-    const pits=g<.075 || mid<.16;
+    // Entrained air in the pour. Dark on the light-facing edge, with
+    // a fine bright crescent on the opposite wall of each little pit.
+    const pore=clay ? Math.max(0,1-mid/.185) : 0;
+    const lip=pore*(layer(x+1,y+1,2)-layer(x-1,y-1,2));
     const edge=(at(x-1,y+1)-at(x+1,y-1))*(clay?83:36);
-    const v=clay ? 58+59*g+71*mid+78*coarse+edge-(pits?76:0)
+    const v=clay ? 58+59*g+71*mid+78*coarse+edge-(g<.075?59:0)-94*pore-206*lip
       : 121+42*g+30*mid+51*coarse+edge+(g>.95 ? 49 : 0);
     data[i]=v;
     data[i+1]=v+(mid-.5)*18;

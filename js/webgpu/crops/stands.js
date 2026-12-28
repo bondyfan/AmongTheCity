@@ -10,7 +10,8 @@ const STRIDE=8, CAP=18000, PATCH=5, GROUP=10;
 const sphere=new Sphere(new Vector3());
 const bounds=new Sphere();
 const presets={ultra:[6.5,24,138],high:[5,19,108],medium:[2.95,12,74],low:[2.5,10,52]};
-const names=['grain','barley','rape','maize','poppy','sun','beet','pulses','wild','shoots'];
+// Keep sparse flowers ahead of the dense tufts when a wide view fills CAP.
+const names=['wild','grain','barley','rape','maize','poppy','sun','beet','pulses','shoots'];
 function neighbourhood(n){
   const order=[];
   for(let j=-n;j<=n;j++)for(let i=-n;i<=n;i++)order.push({i,j,d:i*i+j*j});
@@ -33,56 +34,70 @@ export function roots(i,j,tier,atlas,terrain){
     if(tag)tags.add(tag);
   }
   for(const tag of tags){
-    const id=tag&255,kind=id>>3;
-    const type=plantType(kind),profile=spacing[type];
-    const stubble=atlas.table[id*16+3]>0;
+    const id=tag&255,kind=id>>3,stubble=atlas.table[id*16+3]>0;
     if(!atlas.table[id*16] || (stubble&&tier!==1))continue;
-    const row=profile[tier?2:0],gap=profile[tier?3:1];
+    const type=plantType(kind);
+    const crop=stubble?'straw':isGrain(kind) && atlas.table[id*16+7]<.65?'shoots':type;
+    sow(tag,kind,spacing[type],crop);
+    if(!stubble && isGrain(kind) && atlas.table[id*16+11]>.01)sow(tag,kind,spacing[type],'wild');
+  }
+  return [...out].map(([shape,data])=>[shape+tier,new Float32Array(data)]);
+
+  // The sparse wildflowers use one fixed lattice at every distance, even
+  // where the surrounding ears switch to denser rows or grouped tufts.
+  function sow(tag,kind,profile,named){
+    const wild=named==='wild',id=tag&255;
+    const offset=tier||wild?2:0,row=profile[offset],gap=profile[offset+1];
+    const left=Math.floor(x0/60)*60,top=Math.floor(z0/60)*60;
     const angle=((tag>>8)&255)*Math.PI/256,dx=Math.cos(angle),dz=Math.sin(angle);
     const cx=x0+size/2,cz=z0+size/2;
     const along=cx*dx+cz*dz,across=cz*dx-cx*dz;
     const dist=(Math.abs(dx)+Math.abs(dz))*size/2+.5;
     const rows=Math.floor((across+dist)/row),cols=Math.floor((along+dist)/gap);
-    const fine=isGrain(kind),sown=isMaize(kind)||kind===10||kind===11;
-    const wild=!far && fine && atlas.table[id*16+11]>.01;
-    const named=stubble?'straw':fine && atlas.table[id*16+7]<.65?'shoots':type;
+    const sown=isMaize(kind)||kind===10||kind===11;
     const instances=out.get(named)??[];
     out.set(named,instances);
-    const seed=tag>>>16,step=far?(kind===10?2:3):1;
+    const seed=tag>>>16,step=far&&!wild?(kind===10?2:3):1;
     const start=Math.floor((along-dist)/gap);
     for(let b=Math.floor((across-dist)/row);b<=rows;b++){
-      const phase=far?Math.floor(random(b,seed,511)*step):0;
-      const first=far?start+((phase-start)%step+step)%step:start;
+      const phase=step>1?Math.floor(random(b,seed,511)*step):0;
+      const first=step>1?start+((phase-start)%step+step)%step:start;
       for(let a=first;a<=cols;a+=step){
+        if(wild && random(a,b,seed+647)>=.26)continue;
         const u=(a+.72*random(a,b,seed))*gap;
         const v=(b+(sown?.13:.63)*(random(a,b,seed+972)-.5))*row;
-        const x=u*dx-v*dz,z=u*dz+v*dx;
+        const x=u*dx-v*dz+(wild?.035:0),z=u*dz+v*dx;
         if(x<x0||z<z0||x>=x0+size||z>=z0+size||atlas.read(x,z)!==tag) continue;
+        if(wild){
+          const pocket=Math.sin(.57*x+.24*z)+Math.sin(.9*z-.27*x)>1.38;
+          // A neighbouring mask may still be streaming. Only use edges
+          // from this patch's own 60 m cell, whose version keys the cache.
+          const edge=(x>=left+2 && atlas.read(x-2,z)!==tag) ||
+            (x<left+58 && atlas.read(x+2,z)!==tag) ||
+            (z>=top+2 && atlas.read(x,z-2)!==tag) ||
+            (z<top+58 && atlas.read(x,z+2)!==tag);
+          if(!pocket && !edge)continue;
+        }
+        let vigor=.97+.18*(random(a,b,seed+83)-.5)+.055*Math.sin(.93*x+z*.51);
+        if(wild){
+          // Match the shader's f32 flowering threshold before upload.
+          vigor=Math.fround(1.18*vigor);
+          if(Math.fround(vigor*43)%1>=atlas.table[id*16+11])continue;
+        }
         const y=terrain.heightAt(x,z)-.023;
         const varied=random(a,b,seed+361)*2-1;
         const turn=kind===10?varied*.47:sown?angle+Math.PI*.5+varied*.49:varied*Math.PI;
-        const vigor=.97+.18*(random(a,b,seed+83)-.5)+.055*Math.sin(.93*x+z*.51);
         // Pack the tier in the integral part, its relative cutoff in the
         // fraction. Both the CPU and shader use the same cached float.
         // More tufts finish early than late, limiting work at long range.
         const r=random(a,b,seed+511);
         const reach=tier===0?0:Math.min(.99999,far?.44+.56*r*r:.68+.32*r);
         const lod=tier+reach;
-        instances.push(x,y,z,vigor,Math.cos(turn),Math.sin(turn),id,lod);
-        if(wild && random(a,b,seed+647)<(tier?.26:.17)){
-          const edge=atlas.read(x-2,z)!==tag||atlas.read(x+2,z)!==tag||
-            atlas.read(x,z-2)!==tag||atlas.read(x,z+2)!==tag;
-          const pocket=Math.sin(.57*x+.24*z)+Math.sin(.9*z-.27*x)>1.38;
-          if(edge||pocket){
-            const flowers=out.get('wild')??[];
-            flowers.push(x+.035,y,z,1.14*vigor,Math.sin(turn),Math.cos(turn),id,lod);
-            out.set('wild',flowers);
-          }
-        }
+        if(wild)instances.push(x,y,z,vigor,Math.sin(turn),Math.cos(turn),id,lod);
+        else instances.push(x,y,z,vigor,Math.cos(turn),Math.sin(turn),id,lod);
       }
     }
   }
-  return [...out].map(([shape,data])=>[shape+tier,new Float32Array(data)]);
 }
 
 function meshBuffer(device,values,usage){
@@ -103,7 +118,7 @@ export class Stands {
   init({device,module,dataLayout,lightLayout},format){
     const vertices=[],indices=[];
     for(let tier=0;tier<=2;tier++)for(const shape of [...names,'straw']){
-      if((shape==='straw'&&tier!==1)||(shape==='wild'&&tier===2))continue;
+      if(shape==='straw'&&tier!==1)continue;
       const mesh=tier===2?tuft(shape):model(shape,!tier),base=vertices.length/10;
       this.batches.set(shape+tier,{start:indices.length,n:mesh.triangles.length,parts:[],count:0,tier,shape});
       vertices.push(...mesh.vertices);

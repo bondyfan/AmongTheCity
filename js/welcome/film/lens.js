@@ -1,9 +1,9 @@
 import { Vector3, Quaternion } from 'three';
-import { ease, fallbackStart, filmEnd, handoffStart } from './cut.js';
+import { byName, ease, fallbackStart, filmEnd, handoffStart } from './cut.js';
 
 // The game eases FOV from last frame's value. Give the walking rig its
 // unmodified pose *before* it solves again, including on an early skip.
-export function lens(camera) {
+export function lens(camera, opening = false) {
   const pos = new Vector3(), rotation = new Quaternion(), target = new Vector3();
   let fov, near, far, applied = false;
   function restore() {
@@ -28,17 +28,34 @@ export function lens(camera) {
     const blend = ease(t, handoffStart, filmEnd - .05);
     camera.position.fromArray(view.eye);
     camera.lookAt(target.fromArray(view.target));
-    camera.position.lerp(pos, blend);
-    camera.quaternion.slerp(rotation, blend);
+    // The full-length circle ends exactly at the walking pose. Blending
+    // positions before that point would cut a chord across the last arc.
+    if (!view.sweep) {
+      camera.position.lerp(pos, blend);
+      camera.quaternion.slerp(rotation, blend);
+    }
     const angle = Math.min(92, view.fov * (1 + narrow * .82));
     camera.fov = angle + (fov - angle) * blend;
-    const cutNear = Math.min(near, t < 3.3 ? .28 : .045);
+    const cutNear = Math.min(near, Number.isFinite(view.near) && view.near > 0
+      ? view.near : t < 3.3 ? .28 : .045);
     camera.near = cutNear + (near - cutNear) * blend;
     if (view.far > camera.near) camera.far = Math.min(far, view.far);
+    else if (opening) camera.far = Math.min(far, reach(t));
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
   }
   return { frame, restore };
+}
+
+// Keep the full horizon for the flyovers and handoff. The apartment
+// walls, station canopies and the gate all have much shorter sight lines.
+function reach(t) {
+  if (t >= 3.3 && t < byName.arrival.end) return 185;
+  if (t >= byName.kitchen.start && t < byName.kitchen.end) return 14;
+  if (t >= byName.pernerka.start && t <= byName.mason.end) return 245;
+  if (t >= byName.miru.start && t < byName.miru.end) return 275;
+  if (t >= byName.street.start && t < byName.street.end) return 115;
+  return Infinity;
 }
 
 export function validView(view) {

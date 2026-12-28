@@ -48,7 +48,8 @@ import * as THREE from 'three';
 import { climate } from './climate.js';
 import { serviceBrake, lockedRear, stabilityBrake, weatherGrip, cornerDriveLimit } from './carcontrol.js';
 import { CAR, CAR_COLORS, LAYER_Y } from './config.js';
-import { dentCar, crushDepth, impactContact, finishContacts, crushImpact } from './crumple.js';
+import { dentCar, dentFromWork, impactContact, finishContacts, crushImpact } from './crumple.js';
+import { enginePowerLoss } from './drive-damage.js';
 export { dentCar };
 import { flatDrag } from './flat-tyres.js';
 import { clearVehicleCracks } from './vehicle-panes.js';
@@ -1841,7 +1842,7 @@ function yieldingDent(car,mass,cost,closing,x,z,nx,nz,hit) {
   if (hit) hit.work=work;
   const loss=Math.min(.22,work/(155*mass))-Math.min(.22,previous/(155*mass));
   car.damage=Math.min(1.2,(car.damage??0)+loss);
-  dentCar(car,x,car.y+.53,z,nx,nz,crushDepth(work),.19,crushDepth(previous));
+  dentFromWork(car,x,car.y+.53,z,nx,nz,mass,work,previous,.19);
   return work;
 }
 
@@ -2089,6 +2090,7 @@ export function driveStep(car, ctl, dt, world, others) {
   const nSub = Math.max(1, Math.ceil(cdt / SUB_DT));
   const sdt = cdt / nSub;
   for (let c = 0; c < nCol; c++) {
+    const driveGas = gas * (1 - enginePowerLoss(car));
     for (let i = 0; i < nSub; i++) {
       // Wind the wheel on the tyre clock so a long frame cannot start a
       // bend at full lock. Lock uses km/h, response uses m/s. Unwind fast.
@@ -2098,7 +2100,7 @@ export function driveStep(car, ctl, dt, world, others) {
       const winding = Math.abs(target) > Math.abs(car.steer) && target * car.steer >= 0;
       const rate = winding ? STEER_ON / (1 + speed * STEER_SLOW) : STEER_BACK;
       car.steer += (target - car.steer) * rate * sdt;
-      tyreStep(car, K, car.damage>=1 ? 0 : gas*(1-(car.crush?.power??0)), hb, sdt, foot);
+      tyreStep(car, K, driveGas, hb, sdt, foot);
     }
     if (car.flats) flatDrag(car,car.flats,cdt);
     if (others) carCarPass(car, others, world);
@@ -2121,7 +2123,8 @@ export function driveStep(car, ctl, dt, world, others) {
   // The old model made real slides rare enough to hide all four; this one does
   // not, so the honest number is published alongside.
   const vy = car._lat ?? 0;
-  car.vGround = Math.sqrt(car.speed * car.speed + vy * vy);
+  const vAbs = Math.hypot(car.speed, vy);
+  car.vGround = vAbs;
   // Contact-patch scrub per axle, in m/s. Zero through a clean corner — in the
   // kinematic limit BOTH of these cancel exactly — so it is a true slide
   // detector rather than a cornering detector.
@@ -2143,7 +2146,6 @@ export function driveStep(car, ctl, dt, world, others) {
   const aR = Math.atan((vy + L2 * (1 - CG_FRONT) * yr) / vxs);
   // Only the slip angle IN EXCESS of the tyre's peak counts, converted back
   // into m/s of scrub so the number still means something physical downstream.
-  const vAbs = Math.sqrt(car.speed * car.speed + vy * vy);
   const sF = Math.tan(Math.max(0, Math.abs(aF) - aPk)) * vAbs;
   const sR = Math.tan(Math.max(0, Math.abs(aR) - aPk)) * vAbs;
   car.slipF = Math.sqrt(sF * sF + lockAll * lockAll);

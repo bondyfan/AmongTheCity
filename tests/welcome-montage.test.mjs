@@ -1,0 +1,299 @@
+import { test, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { setImmediate } from 'node:timers/promises';
+import { audioGraph, initAudio } from '../js/audio.js';
+import { createMontage } from '../js/welcome/film/montage.js';
+
+// Simulated DOM, decoder and Web Audio. No game, timers or network requests.
+const nodes = [], requests = [], sources = [];
+const node = () => ({
+  connect(to) { this.to = to; },
+  disconnect() { this.to = null; },
+  frequency: {}, Q: {},
+  gain: {
+    events: [],
+    setValueAtTime(...args) { this.events.push(args); },
+    linearRampToValueAtTime(...args) { this.events.push(args); },
+  },
+});
+const ctx = {
+  state: 'running', currentTime: 0, createGain: node, createBiquadFilter: node,
+  decodeAudioData: async () => ({ duration: 21.6 }),
+  createBufferSource() {
+    return {
+      ...node(),
+      start(at, offset, duration) {
+        Object.assign(this, { at, offset, duration });
+        sources.push(this);
+      },
+      stop() { this.stopped = true; },
+    };
+  },
+};
+globalThis.window = { AudioContext: class { constructor() { return ctx; } } };
+initAudio();
+const { dry } = audioGraph();
+const connection = {};
+Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { connection } });
+globalThis.document = {
+  body: { append(layer) { layer.isConnected = true; } },
+  createElement(tag) {
+    const element = {
+      tag, style: {}, dataset: {}, isConnected: false, readyState: 4, currentTime: 0,
+      buffered: { length: 1, start: () => 0, end: () => 21.6 },
+      append(child) { this.child = child; }, remove() { this.isConnected = false; },
+      setAttribute() {}, removeAttribute(key) { delete this[key]; },
+      load() { this.loads = (this.loads || 0) + 1; },
+      play() { this.paused = false; this.onplaying(); return Promise.resolve(); },
+      pause() { this.paused = true; },
+    };
+    nodes.push(element);
+    return element;
+  },
+};
+const layer = () => nodes.at(-2);
+const video = () => nodes.at(-1);
+let film;
+beforeEach(t => {
+  ctx.currentTime = 0;
+  ctx.state = 'running';
+  document.hidden = false;
+  t.mock.method(performance, 'now', () => ctx.currentTime * 1000);
+  globalThis.fetch = async (url, { signal }) => {
+    requests.push({ url, signal });
+    return { ok: true, arrayBuffer() { return new ArrayBuffer(0); } };
+  };
+});
+afterEach(() => {
+  film?.dispose();
+  nodes.length = requests.length = sources.length = 0;
+  for (const key of Object.keys(connection)) delete connection[key];
+});
+
+async function prepare(options = {}, index = 0) {
+  film = createMontage(options);
+  film.prepare(index);
+  assert.equal(film.play(index), false, 'do not block on a pending decode');
+  await setImmediate();
+}
+
+function firstFrame() {
+  video().currentTime = .01;
+  assert.ok(film.update(.01));
+}
+
+test('one file per start, no transfer with reduced motion, data saver or slow connection', async () => {
+  for (const [options, net] of [[{ reduced:true },{}], [{},{saveData:true}],
+    [{},{downlink:1.75}], [{},{effectiveType:'2g'}]]) {
+    Object.assign(connection,net);
+    await prepare(options);
+    assert.equal(film.play(0), false);
+    assert.equal(nodes.length + requests.length, 0);
+    film.dispose();
+    for (const key of Object.keys(net)) delete connection[key];
+  }
+  for (const [mobile, downlink, height] of [[false,8,720],[true,8,480],[false,3,480]]) {
+    connection.downlink = downlink;
+    await prepare({ mobile });
+    film.prepare(0);
+    assert.ok(video().src.endsWith('/Strih-' + height + '.mp4'));
+    assert.ok(video().muted && video().playsInline && !layer().isConnected);
+    assert.ok(requests.at(-1).url.href.endsWith('/obraz.mp3'));
+    film.dispose();
+  }
+  assert.equal(requests.length, 3);
+  assert.equal(nodes.length, 6);
+});
+
+test('only video effects follow the cuts and the original pursuit is skipped', async () => {
+  await prepare();
+  const cuts = [[0,8.7,0,7.8],[8.7,15.3,7.8,14.4],[15.3,17.7,19.2,21.6]];
+  for (let i=0; i<3; i++) {
+    const [start,end,origin,finish] = cuts[i];
+    assert.equal(video().currentTime, start);
+    assert.equal(film.play(i), true);
+    assert.equal(film.play(i), false);
+    assert.ok(layer().isConnected);
+    if (i<2) film.prepare(i+1);
+    await Promise.resolve();
+    assert.equal(video().currentTime, start, 'preloading cannot seek the active video');
+    if (!i) firstFrame();
+    const source = sources.at(-1);
+    assert.equal(source.to.to, dry);
+    assert.equal(source.offset, origin + (video().currentTime-start));
+    assert.equal(source.duration, finish - source.offset);
+    assert.deepEqual(source.to.gain.events[0], [0,ctx.currentTime]);
+    assert.equal(source.to.gain.events.at(-1)[0], 0);
+    ctx.currentTime += .7;
+    video().currentTime += .7;
+    assert.equal(film.update(.01), true);
+    assert.equal(video().style.opacity, 1);
+    ctx.currentTime += end - start - .7;
+    video().currentTime = end;
+    assert.equal(film.update(.01), false);
+    assert.equal(source.stopped, true);
+    assert.ok(video().paused && !layer().isConnected);
+  }
+  assert.equal(sources.length, 3);
+  assert.equal(requests.length, 1);
+  film.dispose();
+  assert.ok(sources.at(-1).stopped);
+});
+
+test('blocked audio, insufficient data and pending seeks give the cut back immediately', async () => {
+  await prepare();
+  ctx.state = 'suspended';
+  assert.equal(film.play(0), false);
+  ctx.state = 'running';
+  video().buffered.end = () => 1.8;
+  assert.equal(film.play(0), false);
+  assert.equal(sources.length, 0);
+  video().buffered.end = () => 16;
+  film.prepare(1);
+  video().seeking = true;
+  assert.equal(film.play(1), false);
+  video().seeking = false;
+  assert.equal(film.play(1), true);
+  await Promise.resolve();
+  assert.equal(sources.at(-1).offset, 7.8);
+});
+
+test('pause holds both clocks, resume and drift recovery use the current video time', async () => {
+  await prepare();
+  assert.equal(film.play(0), true);
+  await Promise.resolve();
+  firstFrame();
+  video().currentTime = 1.25;
+  document.hidden = true;
+  film.update(.05);
+  assert.ok(video().paused && sources[0].stopped);
+  ctx.currentTime = 60;
+  assert.equal(film.update(.05), true);
+  assert.equal(sources.length, 1);
+  document.hidden = false;
+  assert.equal(film.update(.05), true);
+  await Promise.resolve();
+  assert.equal(sources[1].offset, 1.25);
+  ctx.currentTime += .45;
+  video().currentTime = 1.5;
+  assert.equal(film.update(.05), true);
+  assert.equal(sources.at(-1).offset, 1.5);
+  assert.ok(sources[1].stopped);
+  video().onwaiting();
+  video().onplaying();
+  assert.equal(sources.length, 3, 'transient decoder events must not restart a buffered mix');
+  video().buffered.end = () => video().currentTime;
+  video().onwaiting();
+  assert.ok(sources.at(-1).stopped);
+  ctx.currentTime += .32;
+  assert.equal(film.update(.01), true);
+  video().onplaying();
+  assert.equal(sources.at(-1).offset, 1.5);
+  video().onwaiting();
+  ctx.currentTime += .6;
+  assert.equal(film.update(.01), false);
+  assert.equal(video().src, undefined);
+  assert.ok(!layer().isConnected && requests[0].signal.aborted);
+});
+
+test('a cold decoder reporting playing at zero does not repeat the opening beat', async () => {
+  await prepare();
+  assert.ok(film.play(0));
+  await Promise.resolve();
+  ctx.currentTime += .25;
+  assert.ok(film.update(.02));
+  assert.equal(sources.length,0);
+  firstFrame();
+  assert.equal(sources.length,1);
+  assert.equal(sources[0].offset,.01);
+});
+
+test('a frozen decoder stops audio before the fallback deadline even with a full buffer', async () => {
+  await prepare();
+  assert.ok(film.play(0));
+  await Promise.resolve();
+  firstFrame();
+  ctx.currentTime += .12;
+  assert.ok(film.update(.02));
+  assert.ok(sources[0].stopped);
+  video().currentTime += .05;
+  ctx.currentTime += .05;
+  assert.ok(film.update(.02));
+  assert.equal(sources.at(-1).offset,video().currentTime);
+  ctx.currentTime += .56;
+  assert.equal(film.update(.02),false);
+  assert.ok(sources.at(-1).stopped);
+});
+
+test('a late rejection from a paused play cannot abort a newer attempt', async () => {
+  await prepare();
+  let reject;
+  const play = video().play;
+  video().play = () => new Promise((_, no) => { reject = no; });
+  assert.equal(film.play(0),true);
+  await Promise.resolve();
+  film.pause();
+  video().play = play;
+  assert.equal(film.update(.05),true);
+  reject(Error('pause'));
+  await setImmediate();
+  assert.ok(layer().isConnected);
+  film.pause();
+  video().play = () => Promise.reject(Error('NotAllowedError'));
+  film.update(.05);
+  await setImmediate();
+  assert.equal(film.update(.05),false);
+  assert.ok(!layer().isConnected && requests[0].signal.aborted);
+});
+
+test('skip while loading cancels both requests, even if the decoder resolves later', async () => {
+  film = createMontage();
+  film.prepare(0);
+  film.dispose();
+  film.dispose();
+  film.prepare(1);
+  await setImmediate();
+  assert.equal(requests.length, 1);
+  assert.ok(requests[0].signal.aborted && video().paused);
+  assert.equal(video().src, undefined);
+  assert.equal(video().loads, 2);
+  assert.equal(film.play(1), false);
+  assert.equal(film.update(.05), false);
+  assert.equal(sources.length, 0);
+});
+
+test('a media error releases the layer and disconnects the playing source', async () => {
+  await prepare();
+  film.play(0);
+  await Promise.resolve();
+  firstFrame();
+  video().onerror();
+  assert.equal(film.update(.01), false);
+  assert.ok(sources[0].stopped && !sources[0].to);
+  assert.ok(!layer().isConnected && !video().src);
+});
+
+test('recover a late first frame once before revealing the chapter or starting audio', async () => {
+  await prepare({},1);
+  video().play = () => {
+    video().currentTime = 9.03;
+    video().onplaying();
+    return Promise.resolve();
+  };
+  assert.ok(film.play(1));
+  await Promise.resolve();
+  assert.equal(video().currentTime,8.7);
+  assert.equal(video().style.opacity,0);
+  assert.equal(sources.length,0);
+  video().onplaying();
+  assert.equal(sources.at(-1).offset,7.8);
+});
+
+test('skip in the switching frame invalidates the queued playback', async () => {
+  await prepare();
+  assert.ok(film.play(0));
+  film.dispose();
+  await Promise.resolve();
+  assert.equal(sources.length,0);
+  assert.ok(!layer().isConnected && !video().src);
+});

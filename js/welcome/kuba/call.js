@@ -1,6 +1,7 @@
 import { el } from '../../panel.js';
 import { storyRecording } from '../../audio.js';
 import { MOBILE } from '../../mobile.js';
+import { FARE } from './route.js';
 
 const button = (label,style,hit) => {
   const b = el('button','kb-action '+style,label);
@@ -12,12 +13,11 @@ const button = (label,style,hit) => {
 // A notification leaves steering and pointer lock alone. Only answering
 // opens the shared phone, whose panel handles Escape and backdrop gestures.
 export function incoming(ctx, decide) {
-  let banner, ring, connected = false, ended = false, interrupted = false;
+  let banner, ring, connected = false, ended = false;
   const mute = () => { ring?.stop(); ring = null; };
   const quiet = () => { mute(); banner?.remove(); banner = null; };
   function onVisibility() {
     if (!document.hidden) return;
-    interrupted = true;
     quiet();
   }
   const accept = () => finish(true);
@@ -27,7 +27,7 @@ export function incoming(ctx, decide) {
     if (ended) return;
     ended = true;
     quiet();
-    if (owns()) ctx.phone.close();
+    if (connected && owns()) ctx.phone.close();
     decide(yes);
   }
   const screen = {
@@ -36,11 +36,12 @@ export function incoming(ctx, decide) {
       const call = el('div','kb-line');
       const photo = el('div','kb-avatar','K');
       photo.setAttribute('aria-hidden','true');
-      const text = el('p','', '„Čau, jsem u Paláce a za tři minuty mi jede vlak. Hodíš mě na nádraží? Dám ti 850 Kč.“');
+      const fare = ctx.state.kuba.paid ? '' : ' Dám ti '+FARE+' Kč.';
+      const text = el('p','', '„Čau! Seš v Pardubicích? Čekám u Paláce. Hodíš mě na hlavák? Chci ti tam něco ukázat.'+fare+'“');
       const actions = el('div','kb-actions');
-      actions.append(button('Přijmout','kb-yes',accept),button('Teď ne','kb-no',decline));
+      actions.append(button('Přijedu','kb-yes',accept),button('Teď ne','kb-no',decline));
       call.append(photo,el('strong','','Kuba'),el('small','','Palackého třída  →  Hlavní nádraží'),text,actions);
-      if (!MOBILE) call.append(el('small','kb-keys','1 Přijmout     2 Teď ne'));
+      if (!MOBILE) call.append(el('small','kb-keys','1 Přijedu     2 Teď ne'));
       body.append(call);
     },
     key(n) {
@@ -48,44 +49,43 @@ export function incoming(ctx, decide) {
       finish(n===1);
       return true;
     },
-    leave() { if (connected && !ended) decline(); },
+    leave() {
+      if (!connected) return;
+      connected = false;
+      decline();
+    },
   };
 
   function answer() {
-    if (!banner || ended || !ctx.active || ctx.phase!=='explore') return false;
+    if (connected || ended || !ctx.active || ctx.phase!=='explore') return false;
     ctx.showPhone(screen);
     if (!owns()) return false;
     connected = true;
     quiet();
     return true;
   }
-  function show(silent) {
-    silent ||= interrupted;
-    if (banner && banner.classList.contains('kb-missed')===silent) return;
-    quiet();
-    banner = el('div','panel kb-banner'+(silent?' kb-missed':''));
+  function show() {
+    if (banner || connected || ended) return;
+    banner = el('div','panel kb-banner');
     banner.setAttribute('role','status');
     const who = el('div','kb-who');
-    who.append(el('strong','','Kuba'),el('small','',silent?'Zmeškaný hovor':'Příchozí hovor'));
-    const key = !MOBILE && !silent ? 'E · ' : '';
+    who.append(el('strong','','Kuba'),el('small','','Příchozí hovor'));
     banner.append(el('span','kb-avatar','K'),who,
-      button(key+(silent?'Zavolat zpět':'Zvednout'),'kb-yes',answer));
-    if (!silent) {
-      banner.append(button('Teď ne','kb-no',()=>{ if (ctx.active) decline(); }));
-      ring = storyRecording('phone-ring',{level:.58,loop:true});
-    }
+      button(MOBILE ? 'Zvednout' : 'P · Zvednout','kb-yes',answer),
+      button('Teď ne','kb-no',()=>{ if (ctx.active) decline(); }));
+    ring = storyRecording('phone-ring',{level:.58,loop:true});
     document.body.append(banner);
   }
   document.addEventListener('visibilitychange',onVisibility);
   return {
-    show, quiet,
+    show, answer,
+    get ringing() { return !!banner; },
     get talking() { return connected && owns(); },
-    use() { return !!ring && answer(); },
     dispose() {
       ended = true;
       quiet();
       document.removeEventListener('visibilitychange',onVisibility);
-      if (owns()) ctx.phone.close();
+      if (connected && owns()) ctx.phone.close();
     },
   };
 }

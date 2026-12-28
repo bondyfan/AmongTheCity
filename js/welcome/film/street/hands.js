@@ -1,4 +1,4 @@
-import { Matrix4, Quaternion, Vector3 } from 'three';
+import { MathUtils, Matrix4, Quaternion, Vector3 } from 'three';
 import { makeFist } from '../../../characters/fist.js';
 
 function basis(along,across) {
@@ -36,10 +36,14 @@ export function fingers(rig,bones,front,right) {
     axis:new Vector3().fromArray(fist.axis,j*3)
       .applyQuaternion(new Quaternion().fromArray(rig.worldQ,4*i)),
     angle:fist.ang[j],
+    finger:Number(rig.names[i].match(/Finger([0-4])/)?.[1] ?? 2),
   }));
   return open=>{
-    for (const {joint,axis,angle,active} of curls) {
-      const amount = active ? (right ? .63-.54*open : .46) : (right ? .44 : .07);
+    for (const {joint,axis,angle,active,finger} of curls) {
+      // The thumb unlocks first. The pinky keeps curling around the neck
+      // a little longer, without changing either of the firm grips.
+      const release = MathUtils.smoothstep(open,.065*finger,.74+.065*finger);
+      const amount = active ? (right ? .63-.54*release : .46) : (right ? .44 : .07);
       joint.quaternion.setFromAxisAngle(axis,angle*amount);
     }
   };

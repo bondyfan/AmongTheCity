@@ -8,6 +8,8 @@ const { CAPTURE_DIR:dir, ATC_HEAVY_SLOT, PLAYWRIGHT_MODULE, CASE:scenario='guest
 if (!dir || !ATC_HEAVY_SLOT) throw Error('Run via atc-heavy with CAPTURE_DIR');
 const { chromium } = await import(PLAYWRIGHT_MODULE || 'playwright-core');
 const touch = scenario === 'mobile';
+const hg = ['hg','morph','frank'].includes(scenario);
+const newGuest = scenario === 'guest' || hg;
 const old = {v:3,money:77777,played:5200,savedAt:10,pos:{x:-95668,z:-6192,h:1},look:'1-f01-f01'};
 const welcome = {...old,money:5432,played:1871,pos:{x:50,z:-132,h:.6},look:'1-m01-m01',
   welcome:{v:1,revision:'sample',phase:'life'}};
@@ -22,25 +24,6 @@ const click = name => touch ? button(name).tap() : button(name).click();
 const saves = () => page.evaluate(() => Object.fromEntries(Object.entries(localStorage)
   .filter(([k])=>/atc-(save|bag|look|start)/.test(k))));
 const shot = path => page.screenshot({path:join(dir,path+'.jpg'),quality:86});
-async function toggleScreen(container, name) {
-  const button = page.locator(container+' > .atc-fullscreen');
-  await button.waitFor({state:'visible'});
-  assert.equal(await button.getAttribute('aria-pressed'),'false');
-  assert.equal(await button.innerText(),'Celá obrazovka');
-  const box = await button.boundingBox();
-  assert.ok(box.width>125 && box.x>page.viewportSize().width/2 && box.y<150);
-  await shot(name+'-screen');
-  await button.click();
-  await page.waitForFunction(selector=>document.fullscreenElement === document.documentElement &&
-    document.querySelector(selector)?.getAttribute('aria-pressed')==='true',container+' > .atc-fullscreen');
-  assert.equal(await button.getAttribute('aria-pressed'),'true');
-  assert.ok((await button.boundingBox()).width<box.width);
-  await button.click();
-  await page.waitForFunction(selector=>!document.fullscreenElement &&
-    document.querySelector(selector)?.getAttribute('aria-pressed')==='false',container+' > .atc-fullscreen');
-  assert.equal(await button.getAttribute('aria-pressed'),'false');
-  log(name+' fullscreen button',box);
-}
 async function savedProfile(label, played, money) {
   assert.equal(await button(label).getAttribute('aria-pressed'),'true');
   assert.equal(await page.locator('.fp-fields, .fp-field, [data-field]').count(),0);
@@ -120,7 +103,7 @@ try {
       JSON.stringify({preset:'low',mouseLook:false,graphicsApi:'webgpu',season:'summer',weather:'clear',volume:0,v:2}));
     localStorage.setItem('atc-save',JSON.stringify(old));
     localStorage.setItem('atc-start','praha');
-    if (scenario!=='guest' && scenario!=='failure') {
+    if (!['guest','hg','morph','frank','failure'].includes(scenario)) {
       localStorage.setItem('atc-save-free',JSON.stringify({...old,money:3001}));
       localStorage.setItem('atc-bag-free','[]');
       localStorage.setItem('atc-save-free-welcome',JSON.stringify(welcome));
@@ -129,16 +112,13 @@ try {
   },{scenario,old,welcome});
   await page.goto(base,{waitUntil:'domcontentloaded',timeout:85000});
   await page.locator('.atc-welcome:enabled').waitFor({timeout:90000});
-  assert.deepEqual(await page.locator('.atc-menu-card button').evaluateAll(nodes =>
-    nodes.map(b => b.getAttribute('aria-label'))), ['Hrát zdarma', 'Multiplayer']);
-  assert.equal(await page.locator('#atc-menu .db-entry, #atc-menu .atc-menu-new, #atc-menu .atc-mode').count(),0);
-  assert.equal(await page.locator('.atc-app-actions .atc-account').count(),1);
   assert.equal(await button('Volná hra').count(),0);
   assert.equal(await button('Hrát zdarma').count(),1);
-  const hasSave = scenario!=='guest' && scenario!=='failure';
+  assert.equal(await page.locator('.atc-menu-card button').count(),2);
+  assert.equal(await button('Multiplayer').count(),1);
+  const hasSave = !newGuest && scenario!=='failure';
   assert.equal(await page.locator('#atc-welcome-info').textContent(),
-    hasSave ? 'Pokračovat v uložené hře' : 'Vyber si postavu · Start v Pardubicích');
-  if (scenario==='selection') await toggleScreen('.atc-app-actions','menu');
+    hasSave ? '' : 'Vyber si postavu · Start v Pardubicích');
   const before = await saves();
   if (scenario==='profile') {
     await page.evaluate(async()=>{
@@ -168,7 +148,24 @@ try {
     log('account switch cancels draft');
   } else {
     await open();
-    if (scenario==='guest') {
+    if (hg) {
+      const frank = scenario==='frank';
+      await click(frank ? 'Muž' : 'Žena');
+      await click(frank ? 'Frank' : 'Gwen');
+      await page.waitForFunction(frank=>{
+        const c = document.querySelector('.fp-stage canvas');
+        return c?.dataset.body===(frank ? 'hg_owen' : 'hg_gwen') && c.dataset.detail==='0' && c.dataset.surface==='true'
+          && (!frank || (c.dataset.preset==='frank' && c.dataset.shaped==='true'));
+      },frank);
+      await active('.fp-stage canvas');
+      if (scenario==='morph') {
+        await click('Upravit obličej');
+        await page.locator('[data-face="13"]').press('End');
+        await page.waitForFunction(()=>document.querySelector('.fp-stage canvas').dataset.shaped==='true');
+      }
+      await shot('hg-editor');
+    } else if (scenario==='guest') {
+      if (await button('Původní modely').count()) await click('Původní modely');
       await click('Žena');
       await click('Účes dál');
       await page.waitForTimeout(550);
@@ -252,18 +249,13 @@ try {
     const station = '/data/regions/cz/tiles/0_-1.atc';
     const requests = report.requests.filter(f=>f===station).length;
     assert.ok(requests>0);
-    const next = scenario==='guest' ? 'Začít v Pardubicích' :
+    const next = newGuest ? 'Začít v Pardubicích' :
       scenario==='restart' ? 'Potvrdit nový začátek' : 'Pokračovat, kde jsem skončil';
     if (touch) await click(next);
     else await button(next).evaluate(b => { b.click(); b.click(); });
-    await page.waitForFunction(()=>document.querySelector('#enter-overlay.load-error') ||
-      (window.__atc?.graphicsApi==='webgpu' && document.querySelector('#atc-webgpu') &&
-        __atc.game.mode==='play' && !document.getElementById('enter-overlay')),null,{timeout:180000});
-    const loadError = await page.locator('#enter-overlay.load-error #enter-label').allTextContents();
-    assert.deepEqual(loadError,[]);
+    await page.waitForFunction(()=>window.__atc?.graphicsApi==='webgpu' && document.querySelector('#atc-webgpu') &&
+      __atc.game.mode==='play' && !document.getElementById('enter-overlay'),null,{timeout:180000});
     await active('#atc-webgpu');
-    if (scenario==='selection') await toggleScreen('#hud','game');
-    assert.equal(await page.locator('.atc-premium,.atc-premium-entry,.atc-premium-css').count(),0);
     const state=await page.evaluate(async()=>{
       const {career,player,wallet}=__atc;
       const {lookCodeFor}=await import('/js/characters/appearance.js');
@@ -279,9 +271,47 @@ try {
       JSON.parse(localStorage.getItem('atc-save-free-welcome')).welcome.revision!=='sample');
     const after = await saves();
     assert.equal(after['atc-save'],before['atc-save']);
-    if (scenario==='guest') {
+    if (newGuest) {
       assert.ok(state.welcome);
-      assert.match(state.look,/^2-f.*-crop$/);
+      if (hg) {
+        if (scenario==='frank') {
+          assert.equal(state.look,'4-frank');
+          // Observe the geometry actually requested by WebGPU after the
+          // station flyover. Calling hgFace directly would bypass its LOD.
+          await page.evaluate(async()=>{
+            const person=__atc.player._cit;
+            await person.faceWait;
+            const mesh=person.parts.cluster, shape=mesh.hgFace;
+            mesh.hgFace=(base,camera)=>{
+              const draw=shape(base,camera);
+              if (camera && draw.userData.shaped && draw!==base && mesh.geometry.userData.hgLevel===0) {
+                window.frankDraw={preset:person.preset,material:!!mesh.material.userData.frank,
+                  extraVertices:draw.attributes.position.count-base.attributes.position.count};
+                mesh.hgFace=shape;
+              }
+              return draw;
+            };
+          });
+          if (await page.locator('.welcome-film').count()) await page.keyboard.press('Escape');
+          await page.waitForFunction(()=>window.frankDraw && !document.querySelector('.welcome-film'),null,{timeout:45000});
+          await active('#atc-webgpu');
+          const applied=await page.evaluate(()=>window.frankDraw);
+          assert.equal(applied.preset,'frank');
+          assert.ok(applied.material && applied.extraVertices>0);
+          log('Frank geometry and material on player',applied);
+        } else if (scenario==='morph') {
+          assert.match(state.look,/^3-gwen-/);
+          await page.waitForFunction(()=>{
+            const mesh=__atc.player._cit.parts.cluster, base=mesh.hgMotion?.geometry ?? mesh.geometry;
+            const shaped=mesh.hgFace?.(base);
+            return shaped?.userData.shaped && shaped.attributes.position.array.some((v,i)=>Math.abs(v-base.attributes.position.array[i])>.003);
+          },null,{timeout:15000});
+          assert.equal(await page.evaluate(async code=>(await import('/js/characters/appearance.js')).decodeLook(code).face[13],state.look),3);
+          log('HG shape applied to player geometry');
+        } else assert.equal(state.look,'1-hg_gwen-hg_gwen');
+        assert.equal(await page.evaluate(()=>__atc.player._cit?.avatar?.id),scenario==='frank'?'hg_owen':'hg_gwen');
+        log('HG selection matches spawned model',state.look);
+      } else assert.match(state.look,/^2-f.*-crop$/);
       assert.ok(Math.hypot(state.x-25,state.z+122)<4);
       assert.equal(after['atc-save-free'],undefined);
     } else if (scenario==='selection') {

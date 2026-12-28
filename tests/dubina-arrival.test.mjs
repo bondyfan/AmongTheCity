@@ -106,7 +106,7 @@ function fixture(launchRace,phase='station',kuba={outcome:'delivered'}) {
     vitals:{down:()=>false,hp:()=>100},vehicles:{cars:new Set()}};
   const calls=[];
   function mount(c) {
-    return trip(c,{incoming:()=>({show:silent=>calls.push(silent),dispose(){}}),
+    return trip(c,{incoming:()=>({show:()=>calls.push('ring'),dispose(){}}),
       display:()=>({update(){},dispose(){}})});
   }
   const resume=state=>createWelcome({...host}, {state,ready:()=>true,active:()=>true,
@@ -140,7 +140,7 @@ for (const [phase,kuba] of [['explore',{}],['kuba',{deadline:221}],['station',{o
     back.update(.5);
     assert.deepEqual(calls,[]);
     back.update(.5);
-    assert.deepEqual(calls,phase==='explore'?[false]:[]);
+    assert.deepEqual(calls,phase==='explore'?['ring']:[]);
     back.dispose();
   });
 }
@@ -185,7 +185,7 @@ test('a finish before the first call restores the pending call at Lidl',()=>{
   assert.equal(money,2901);
   const back=resume(welcome);
   back.update(1);
-  assert.deepEqual(calls,[false]);
+  assert.deepEqual(calls,['ring']);
   back.dispose();
 });
 

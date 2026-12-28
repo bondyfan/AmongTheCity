@@ -32,8 +32,7 @@ export function freeProfiles() {
     profiles.push({ local, key, state, code, saved:ok, existing:!!(ok || look), resume,
       stamp:JSON.stringify([key,ok,savedAt,state.welcome?.revision,pos,state.look,look]) });
   }
-  profiles.sort((a,b) => Number(b.existing) - Number(a.existing) || Number(b.resume) - Number(a.resume)
-    || (a.resume ? b.state.savedAt - a.state.savedAt : 0));
+  profiles.sort((a,b) => Number(b.existing) - Number(a.existing) || Number(b.resume) - Number(a.resume));
   return { profiles, blocked };
 }
 

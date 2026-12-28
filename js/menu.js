@@ -151,7 +151,7 @@ export function showMenu(onStart) {
 
     function paintModes() {
       const saved = freeProfiles().profiles.some(p => p.resume);
-      info.textContent = saved ? 'Pokračovat v uložené hře' : 'Vyber si postavu · Start v Pardubicích';
+      info.textContent = saved ? '' : 'Vyber si postavu · Start v Pardubicích';
     }
 
     const user = el('button', 'atc-account', modeIcon(

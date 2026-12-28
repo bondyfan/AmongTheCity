@@ -136,6 +136,7 @@ test('real career isolates film replay, saved cities, account changes and fresh 
   const before=original();
   career.choose({...start,freeOpening:'replay'});
   assert.equal(career.freeOpening(),'replay');
+  assert.equal(career.kubaCampaign(),null);
   assert.equal(career.freeMeet(),false);
   assert.equal(career.saveFreeVisit(),false);
   career.debug.store.save(blank());
@@ -152,6 +153,8 @@ test('real career isolates film replay, saved cities, account changes and fresh 
   career.choose(start);
   assert.ok(career.freeMeet());
   assert.equal(career.welcome(),null);
+  assert.equal(career.kubaCampaign().phase,'film');
+  career.kubaCampaign().phase='explore';
   assert.equal(rules.relaxed,true);
   const host={game:{mode:'play'},input:{onKey(){}},parked:[],parkedFleet:[],world:{city:{pois:[],paved:[]}},
     player:{pos:{x:25,z:-122},heading:1,y:220,grounded:true}};
@@ -163,11 +166,15 @@ test('real career isolates film replay, saved cities, account changes and fresh 
   useSaves(null);
   assert.ok(career.saveFreeOpening());
   assert.equal(career.saveFreeOpening(),false);
-  assert.equal(browserStore(FREE_SAVE_KEY).load().state.welcome,undefined);
+  assert.equal(browserStore(FREE_SAVE_KEY).load().state.welcome.phase,'explore');
+  Object.assign(career.kubaCampaign(),{phase:'kuba',kuba:{called:120,picked:true}});
+  assert.ok(career.saveWelcome());
+  assert.equal(browserStore(FREE_SAVE_KEY).load().state.welcome.kuba.picked,true);
   assert.equal(original()[2],before[2]);
   assert.ok(career.saveFreeVisit());
   browserStore(FREE_SAVE_KEY).save(old,4303);
   assert.equal(career.saveFreeVisit(),false);
+  assert.equal(career.saveWelcome(),false);
   assert.equal(browserStore(FREE_SAVE_KEY).load().state.money,old.money);
   career.choose({...start,realistic:true});
   assert.equal(career.freeOpening(),null);

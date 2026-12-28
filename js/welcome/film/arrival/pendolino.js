@@ -79,20 +79,29 @@ export function pendolino(root) {
   root.add(train);
   return {
     train,
-    place(rail, nose, after, reduced) {
+    place(rail, nose, after, reduced, brake = 0, side = 1) {
       if (disposed) return;
       prepare(after);
-      const settle = reduced || after <= 0 ? 0 : Math.exp(-5*after) * Math.sin(12*after);
+      const settle = reduced || after <= 0 ? 0 : Math.exp(-7*after) * Math.sin(14*after);
+      const load = reduced ? 0 : brake-.68*settle;
       for (const {coach, centre} of cars) {
         const {group, body, spec} = coach;
         const [x,y,z] = rail(nose - centre + spec.bogie);
         const [a,b,c] = rail(nose - centre - spec.bogie);
         group.position.set((x+a)/2, (y+b)/2, (z+c)/2);
         group.rotation.set(Math.atan2(y-b, 2*spec.bogie), Math.atan2(a-x, c-z), 0, 'YXZ');
-        body.rotation.x = -.0018 * settle;
+        // Front end dips under brake load. Keep the two bogies within
+        // a centimetre of the sampled rail while the springs unload.
+        body.rotation.x = -.00092*load;
       }
-      person.J.torso.rotation.x = -.16 - .056 * settle;
-      person.J.head.rotation.x = .14 - .034 * settle;
+      // Check the platform mirror just before the stop. Cab +Z faces
+      // the south platform. The driver's local forward axis is -Z.
+      const mirror = THREE.MathUtils.smoothstep(after,-.74,.19);
+      person.J.torso.rotation.x = -.125-.045*load;
+      person.J.head.rotation.set(.135+.022*load,-.41*side*mirror,.018*side*mirror);
+      person.J.armR.rotation.x = .69+.07*load;
+      person.J.elbowR.rotation.x = 1.05-.11*load;
+      cab.doors(1-.055*THREE.MathUtils.smoothstep(after,.12,.43),side);
       person.sync?.();
     },
     dispose() {

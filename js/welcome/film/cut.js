@@ -13,6 +13,37 @@ export const shots = [
 export const filmEnd = shots.at(-1).end;
 export const handoffStart = filmEnd - .85;
 export const fallbackStart = filmEnd - 3.1;
+export const reduceMotion = () => !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+export const byName = Object.fromEntries(shots.map(shot => [shot.name, shot]));
+
+// Keep the original dialogue and caption offsets, including in the shorter
+// accessible version. Only the free opening changes the order of the reels.
+export const freeShots = ['arrival','pernerka','mason','kitchen','palac','miru','street','terminal']
+  .map(name => byName[name]);
+export const features = [
+  { name: 'cigarette', after:'palac', duration:3.15, from:'palac', to:'miru' },
+  { name: 'pursuit', after:'miru', duration:10.2, from:'miru' },
+].map(cut => {
+  const at=byName[cut.after].end;
+  return { ...cut, feature:true, at, start:at, end:at+cut.duration };
+});
+for (const shot of features) byName[shot.name] = shot;
+
+export const inserts = [
+  { at:0, chapter:0, duration:8.7 },
+  { after:'arrival', at:byName.arrival.end, name:'island', to:'pernerka', duration:2.55 },
+  { after:'kitchen', at:byName.kitchen.end, name:'window', from:'kitchen', duration:3.8 },
+  { after:'kitchen', at:byName.kitchen.end, chapter:1, duration:6.6 },
+  byName.cigarette,
+  byName.pursuit,
+  { after:'miru', at:byName.miru.end, chapter:2, duration:2.4 },
+  { after:'street', at:byName.street.end, name:'station', from:'street', to:'terminal', duration:3.1 },
+];
+
+// A healthy movie ends on its own media clock. Bound a wedged decoder
+// separately so a broken insert cannot swallow the rest of the film.
+export const openingLength = filmEnd + inserts.reduce((total, cut) => total + cut.duration, 0);
+export const openingTimeout = Math.ceil(openingLength + 20);
 
 // A late picture can be the one frame that furnished the apartment.
 // Only rewind if the next picture is still late. A missing shot instead

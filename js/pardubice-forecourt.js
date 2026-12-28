@@ -46,7 +46,7 @@ function pavement(kit) {
     points.push([a+n*pitch,0]);
     return points;
   }
-  const X=divisions(-7*across,12,across), Z=divisions(0,4,depth);
+  const X=divisions(forecourt.first*across,forecourt.columns,across), Z=divisions(0,forecourt.rows,depth);
   // Spare uv1.y identifies the field and the direction of each stone
   // inlay. Keep uv1.x (floodlight), the floor inside and the wells intact.
   const field=[0,.25], longitudinal=[0,.5], cross=[0,.75];
@@ -55,7 +55,7 @@ function pavement(kit) {
     const v=Z[j][0];
     const row=X.map(([u])=>{
       const [x,z]=F.xz(u,v);
-      return [x,kit.rel(x,z)+.196,z];
+      return [x,kit.rel(x,z)+forecourt.lift,z];
     });
     if (prev) for (let i=1;i<row.length;i++) {
       const finish=Z[j-1][1] ? cross : X[i-1][1] ? longitudinal : field;

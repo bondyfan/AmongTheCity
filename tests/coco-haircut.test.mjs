@@ -16,6 +16,11 @@ test('all playable faces keep their identity, even with no separate hair mesh', 
     const original = encodeLook({body:a.id});
     for (const cut of Object.keys(cuts)) {
       const styled = withCut(original,cut);
+      if (a.hg) {
+        assert.equal(styled,original);
+        assert.equal(validLook(styled),a.creator === true ? original : null);
+        continue;
+      }
       assert.equal(validLook(styled),styled);
       assert.deepEqual(decodeLook(styled),{body:a.id,head:a.id,cut});
       assert.equal(withCut(styled,''),original);

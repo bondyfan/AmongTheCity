@@ -1,0 +1,188 @@
+/* Keep the map and its route together, and leave the middle free for the road. */
+#hud-help, #controls-hint { display: none; }
+.atc-net-row:has(.atc-net-net.atc-net-hide):not(:has(.atc-friend-hud:not([hidden]))) { display: none; }
+html:not(.mobile) {
+  --radar-size: clamp(134px, min(22vh, 15vw), 182px);
+  --beside-map: calc(30px + var(--radar-size));
+  --dial-width: 148px;
+  --hud-shadow: 0 1px 3px #010611, 0 0 8px #010611da;
+}
+html:not(.mobile) #place-hud {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 0;
+  bottom: calc(var(--radar-size) + 25px);
+  max-width: min(45vw, 430px);
+  text-shadow: var(--hud-shadow);
+}
+#place-hud :is(.pl-town,.pl-street) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  letter-spacing: 0;
+}
+#place-hud .pl-street { color: #f0f3f8; }
+#place-hud .pl-town:not(:empty) + .pl-street::before {
+  content: '·';
+  padding: 0 6px;
+}
+html:not(.mobile) #atc-net { bottom: calc(var(--radar-size) + 47px); }
+html:not(.mobile) #nav-hud {
+  left: var(--beside-map);
+  bottom: 52px;
+  transform: none;
+  align-items: flex-start;
+  max-width: min(35vw, 300px);
+  text-align: left;
+  text-shadow: var(--hud-shadow);
+  overflow-wrap: anywhere;
+}
+html:not(.mobile) #nav-hud .nv-eta { font-size: 17px; letter-spacing: 0; }
+html:not(.mobile) #nav-hud .nv-dist { color: white; opacity: 1; }
+
+/* Keyboard help, held or pointed at. WeaponHud supplies the current bindings. */
+html:not(.mobile) #hud-help {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  position: absolute;
+  bottom: 11px;
+  left: calc(var(--beside-map) - 5px);
+  padding: 7px 5px;
+  border: none;
+  background: none;
+  color: #e6ecf5;
+  font: 650 12px/1 system-ui, sans-serif;
+  filter: drop-shadow(0 1px 2px #070d18) drop-shadow(0 0 4px #070d18aa);
+  cursor: help;
+  pointer-events: auto;
+}
+#hud:has(#controls-hint.hidden) #hud-help { visibility: hidden; }
+#hud.show-help #hud-help { color: #89ffdc; }
+html:not(.mobile) #hud.show-help #controls-hint {
+  display: block;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  bottom: max(175px, 30vh);
+  width: max-content;
+  max-width: min(660px, 88vw);
+  padding: 12px 18px;
+  border-radius: 8px;
+  background: #09111ef0;
+  color: #eef4fa;
+  opacity: 1;
+  font: 550 13px/2 system-ui, sans-serif;
+  text-align: center;
+  text-wrap: balance;
+  z-index: 20;
+}
+
+/* A single name under the fuel gauge. Other vehicle types keep their own card. */
+#hud:has(> #car-model:not(.hidden)) #car-name { display: none; }
+html:not(.mobile) #hud:has(> #car-model:not(.hidden)) #speedo {
+  right: 19px;
+  bottom: 59px;
+  line-height: 1;
+  text-shadow: var(--hud-shadow);
+  font-variant-numeric: tabular-nums;
+}
+html:not(.mobile) #speedo #speed-num { font-size: 40px; letter-spacing: -.025em; }
+html:not(.mobile) #speedo small { font-size: 12px; opacity: .94; }
+#limit-sign { width: 34px; height: 34px; margin-right: 9px; border-width: 4px; }
+#limit-sign b { font-size: 15px; }
+#limit-sign.w3 b { font-size: 12px; }
+html:not(.mobile) #fuel, html:not(.mobile) #car-model {
+  right: 19px;
+  width: var(--dial-width);
+  text-shadow: var(--hud-shadow);
+}
+html:not(.mobile) #fuel { bottom: 35px; }
+html:not(.mobile) #fuel .fu-type { font-size: 10px; letter-spacing: 1px; color: #eef4fa; }
+html:not(.mobile) #fuel .fu-bar { height: 5px; }
+html:not(.mobile) #car-model { bottom: 15px; font-size: 12px; letter-spacing: 0; }
+html:not(.mobile) #foot-ammo.driving { right: 260px; bottom: 18px; }
+#hud.show-help:has(#car-damage:not(.hidden)) #foot-ammo.driving { visibility: hidden; }
+
+/* The first-person ignition hint stays above the dashboard (radio.css). */
+html:not(.mobile) #radio:not(.hidden, .compact) ~ #action-hint {
+  bottom: 18px;
+  width: max-content;
+  max-width: min(calc(100vw - 530px), 515px);
+  text-align: center;
+  text-wrap: balance;
+  background: none;
+  border: none;
+  padding: 0;
+  text-shadow: var(--hud-shadow);
+  font: 600 13px/1.9 system-ui, sans-serif;
+}
+#radio:not(.hidden) ~ #action-hint kbd {
+  background: #101923db;
+  color: white;
+  border: 1px solid #ffffff50;
+  border-radius: 4px;
+  font-weight: 700;
+  font-size: 12px;
+  padding: 1px 5px;
+}
+@media (max-width: 1050px) {
+  html:not(.mobile) #hud:has(#foot-ammo.driving:not([hidden])) #action-hint { bottom: 152px; }
+  html:not(.mobile) #hud.show-help #radio:not(.hidden) ~ #action-hint { visibility: hidden; }
+}
+@media (max-width: 810px) {
+  html:not(.mobile) #nav-hud { max-width: calc(100vw - var(--beside-map) - 255px); }
+  html:not(.mobile) #foot-ammo.driving { bottom: 154px; right: 14px; }
+}
+@media (max-width: 759px) {
+  html:not(.mobile) { --radar-size: 116px; --dial-width: 128px; }
+  html:not(.mobile) #speedo #speed-num { font-size: 33px; }
+  html:not(.mobile) #speedo small { font-size: 11px; }
+  html:not(.mobile) #radio:not(.hidden, .compact) ~ #action-hint {
+    max-width: calc(100vw - 434px);
+    font-size: 12px;
+  }
+}
+@media (max-width: 580px) {
+  html:not(.mobile) { --radar-size: 100px; }
+  html:not(.mobile) #hud .car-camera-hint { top: 146px; }
+  html:not(.mobile) #place-hud { flex-direction: column; max-width: 44vw; }
+  #place-hud .pl-town:not(:empty) + .pl-street::before { content: none; }
+  html:not(.mobile) #place-hud :is(.pl-town,.pl-street) { max-width: 100%; }
+  html:not(.mobile) #atc-net { bottom: 162px; }
+  html:not(.mobile) #nav-hud { bottom: 166px; left: 16px; max-width: 44vw; }
+  html:not(.mobile) #radio:not(.hidden, .compact) ~ #action-hint { bottom: 240px; max-width: 76vw; }
+  html:not(.mobile) #hud.show-help #controls-hint { bottom: 51vh; }
+}
+
+/* The route uses the gap above the joystick, not the mobile speed readout. */
+.mobile #nav-hud {
+  bottom: calc(var(--edge-b) + var(--stick) + 10px);
+  left: var(--edge-l);
+  align-items: flex-start;
+  text-align: left;
+  transform: none;
+  max-width: min(42vw, 220px);
+  overflow-wrap: anywhere;
+}
+.mobile #nav-hud .nv-eta { font-size: 16px; }
+.mobile #nav-hud .nv-dist { font-size: 12px; }
+.mobile #nav-hud .nv-exit { font-size: 11px !important; }
+.mobile body:has(#nav-hud:not(.hidden)) #atc-net { bottom: calc(var(--edge-b) + var(--stick) + 52px); }
+@media (orientation: landscape) {
+  .mobile #hud:has(> #action-hint.hidden, > #action-hint:empty) #speedo {
+    bottom: var(--edge-b);
+  }
+}
+@media (orientation: portrait) {
+  .mobile #hud:has(> #car-model:not(.hidden)) #speedo {
+    left: auto;
+    right: var(--edge-r);
+    bottom: calc(var(--edge-b) + var(--stick) + 45px);
+    transform: none;
+  }
+  .mobile #radio:not(.hidden) ~ #action-hint { bottom: calc(var(--edge-b) + var(--stick) + 88px); }
+  .mobile #hud:has(.armed-driver) #nav-hud { bottom: calc(var(--edge-b) + var(--stick) + 100px); }
+  .mobile #hud:has(.armed-driver) #speedo { bottom: calc(var(--edge-b) + 3 * var(--key) + 72px); }
+}

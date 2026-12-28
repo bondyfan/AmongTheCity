@@ -163,10 +163,13 @@ function rape(m,near){
     }
   }
 }
+const poppyTip=i=>along([0,.92-.09*i,0],i*2.4,.07+.025*i);
+export const wildCentres=[0,1].map(i=>along(poppyTip(i),0,0,.019));
+
 function poppy(m,near,wild){
   for(let i=0;i<(wild?2:3);i++){
     const a=i*2.4;
-    const top=along([0,.92-.09*i,0],a,.07+.025*i,0);
+    const top=poppyTip(i);
     m.stem([0,-.04,0],top,.005,wild?8:0);
     if(!wild){
       m.leaf(along([0,.17,0],a,.021,0),a,.21,.35,.23,near?.057:.12,near?3:2,true);
@@ -217,6 +220,14 @@ function rosette(m,near,beet){
 // blade gathers several plants, but the tips stay at their original height.
 export function tuft(shape){
   const m=new Plant();
+  if(shape==='wild'){
+    // Two small camera-facing blooms. The stalks are hidden in the grain.
+    for(const centre of wildCentres){
+      const corner=(u,v)=>m.point(centre,6,[0,1,0],1,u,v);
+      m.quad(corner(-1,0),corner(0,1),corner(0,-1),corner(1,0));
+    }
+    return m;
+  }
   const sun=shape==='sun',maize=shape==='maize',grain=shape==='grain'||shape==='barley';
   const poppy=shape==='poppy',rape=shape==='rape';
   // An upright silhouette and shorter leaves growing out of the sides

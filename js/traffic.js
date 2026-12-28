@@ -3718,6 +3718,7 @@ export class Traffic {
     p.reverse = p.boxed = 0;
     const car = p.police ? this._buildPatrol(p.sx, p.sz, heading)
       : this.vehicles.add(kind, p.sx, p.sz, heading, color, look);
+    if (!p.police) setCrewRole(car, 'civilian', p.seed);
     if (p.stops) {
       // the next stop this CAR has yet to call at, from where it took its mesh
       p.stand = 0; p.standT = 0; p.atStop = -1;

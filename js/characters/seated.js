@@ -15,7 +15,8 @@ import { makeHuman } from './human.js';
 import { FALL_CENTRE, FALL_WIDTH, slumpPose, updateFallenDrivers } from './fallen-driver.js';
 import { wound } from './wounds.js';
 import { avatar, peopleReady, retainHi, releaseHi } from './avatars.js';
-import { pool, avatarForRole } from './cast.js';
+import { avatarForDriver, avatarForRole } from './cast.js';
+import { bodySpec } from './civilian-body.js';
 import { VIEWS, ROWS, TILE_W, TILE_H, FRAME_W, FRAME_H, AHEAD, ELEV, viewAzimuth, tileRect, setBaker, redrawSeat,
   rowOf, isStock, seatAtlas, seatImages } from './seatrows.js';
 import { SIT_DROP } from '../seating.js';
@@ -35,12 +36,7 @@ export function whoIs(key) {
   if (!key || !peopleReady()) return null;
   if (isStock(key)) {
     const name = key.slice(1);
-    if (name.startsWith('civ')) {
-      const n = parseInt(name.slice(3), 10) | 0;
-      const p = pool(n & 1 ? 'f' : 'm', 'adult', 'adult');
-      return p.length ? { body: p[((n >> 1) * 5 + 2) % p.length], head: null, driver: true } : null;
-    }
-    const id = avatarForRole(name, 7, 'm');
+    const id = name.startsWith('civ') ? avatarForDriver(Number(name.slice(3))) : avatarForRole(name, 7, 'm');
     return id ? { body: id, head: null, driver: true } : null;
   }
   const m = /^([^+]+)\+([^:]+):([dp])(?::(\d{1,4}))?(?::([a-z]{1,8}))?$/.exec(key);
@@ -49,8 +45,9 @@ export function whoIs(key) {
 }
 
 export function seatedBody(av, head, driver, worn, cut) {
-  const H = Math.min(1.84, Math.max(1.62, av.height));
-  const c = makeHuman(av, { height: H, worn, cut }, { near: true, seed: 0.37, calm: true, head, sharp: false });
+  const spec = bodySpec({ worn, cut }, av, true);
+  const c = makeHuman(av, spec, { near: true, seed: 0.37, calm: true, head, sharp: false });
+  c.build = c.state.build = spec.build;
   c.group.scale.setScalar(PLAYER_SCALE);
   c.group.position.set(0, -SIT_DROP, 0);                   // the cushion top is the bottom of the picture
   c.sitPose(1, 1);

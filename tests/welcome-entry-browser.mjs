@@ -3,12 +3,17 @@ import { createServer } from 'vite';
 import { mkdir } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
+import { STATION_HOST } from '../js/welcome/station-meet.js';
+import { PALAC } from '../js/welcome/kuba/route.js';
 if (!process.env.ATC_HEAVY_SLOT) throw Error('Run via atc-heavy');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
 const { CAPTURE_DIR, FULL, TOUCH, ROUTE, WATCH_FILM } = process.env;
 const errors = [], loaded = new Set();
 let page, server, browser, profile = {};
+const activeGpu = () => page.evaluate(()=>window.__atc?.graphicsApi==='webgpu' &&
+  !!document.getElementById('atc-webgpu')?.getContext('webgpu')?.getConfiguration()?.device);
 const shot = async name => {
+  if (await page.evaluate(()=>!!window.__atc)) assert.ok(await activeGpu(),'WebGPU required for captures');
   if (CAPTURE_DIR) await page.screenshot({path:join(CAPTURE_DIR,name+'.jpg'),quality:90});
 };
 const old = JSON.stringify({v:3,money:77777,played:130,savedAt:10,pos:{x:-95668,z:-6192,h:1}});
@@ -17,17 +22,28 @@ const checkOld = async () => assert.deepEqual(await page.evaluate(()=>[
   localStorage.getItem('atc-save-free'),localStorage.getItem('atc-save'),
   localStorage.getItem('atc-bag-free'),localStorage.getItem('atc-start'),localStorage.getItem('atc-look-free')]),
   [old,old,'[]','praha',null]);
-const play = async () => {
-  await page.locator('.atc-welcome').click();
+const button = name => page.getByRole('button',{name,exact:true});
+const chooseProfile = async () => {
+  await page.locator('.atc-welcome:enabled').click({timeout:60000});
+  await page.locator('.fp-stage canvas[data-api=webgpu]').waitFor({timeout:65000});
+  await button((await saved()) ? 'Moje postava' : 'Nová postava').click();
+};
+const ready = async () => {
   await page.waitForFunction(()=>window.__atc?.game.mode==='play' && !document.getElementById('enter-overlay') &&
     __atc.career.welcome()?.revision,null,{timeout:150000});
+  assert.ok(await activeGpu(),'WebGPU required for play');
+};
+const play = async () => {
+  await chooseProfile();
+  await page.locator('.fp-go').click();
+  await ready();
 };
 try {
   if (CAPTURE_DIR) await mkdir(CAPTURE_DIR,{recursive:true});
   server = await createServer({server:{host:'127.0.0.1',port:5487,hmr:false,watch:null},logLevel:'error'});
   await server.listen();
   const url = server.resolvedUrls.local[0];
-  browser = await chromium.launch({channel:'chrome',headless:true});
+  browser = await chromium.launch({channel:'chrome',headless:true,args:['--enable-gpu','--mute-audio']});
   page = await browser.newPage({serviceWorkers:'block',viewport:TOUCH ? {width:844,height:390} : {width:1280,height:720},
     hasTouch:!!TOUCH,isMobile:!!TOUCH});
   page.on('pageerror', e => { errors.push(e.message); console.error(e.stack?.slice(0,500)); });
@@ -66,8 +82,8 @@ try {
     await page.keyboard.press('Escape');
     await page.locator('.atc-premium.atc-open').waitFor({state:'hidden'});
   }
-  await page.locator('.atc-mode.free').click();
-  await page.getByRole('button',{name:'Pardubice',exact:true}).waitFor();
+  await chooseProfile();
+  await button('Začít v Pardubicích').waitFor();
   await page.keyboard.press('Escape');
   await checkOld();
   await play();
@@ -134,6 +150,11 @@ try {
   await page.waitForTimeout(700);
   assert.equal(paused,await elapsed());
   await page.keyboard.press('Escape');
+  await page.waitForFunction(()=>!__atc.worldMap.open);
+  await page.keyboard.press('p');
+  await button('Mapy').click();
+  await page.waitForFunction(()=>__atc.worldMap.open && !document.querySelector('.atc-phone-back.atc-open'));
+  await page.keyboard.press('Escape');
   await checkOld();
   if (process.env.BOARD) {
     await page.keyboard.press('e');
@@ -159,51 +180,72 @@ try {
     }
     await shot('call');
     assert.ok((await saved()).welcome.kuba.called>=120);
-    if (ROUTE==='finish') await page.keyboard.press('e');
-    else await page.locator('.kb-banner .kb-yes').click();
+    if (ROUTE==='callback') {
+      await page.waitForFunction(()=>__atc.career.welcome().kuba.outcome==='missed');
+      await page.keyboard.press('p');
+      await button('Zprávy').click();
+      await button('Zavolat zpět').click();
+    } else if (TOUCH) await page.locator('.kb-banner .kb-yes').tap();
+    else await page.keyboard.press('p');
     await page.locator('.kb-line').waitFor();
     await page.keyboard.press('e');
     assert.ok(await page.evaluate(()=>!__atc.player.boarding && !__atc.player.bike));
-    if (ROUTE.startsWith('mission')) {
+    if (ROUTE.startsWith('mission') || ROUTE==='callback') {
       await page.locator('.kb-line .kb-yes').click();
       const before = await saved();
       assert.equal(before.welcome.phase,'kuba');
       await page.reload({waitUntil:'domcontentloaded'});
       await play();
-      assert.equal(await page.evaluate(()=>__atc.career.welcome().kuba.deadline),before.welcome.kuba.deadline);
-      await page.locator('.kb-trip [role="timer"]').waitFor({timeout:60000});
+      assert.equal(await page.evaluate(()=>__atc.career.welcome().kuba.deadline),undefined);
+      await page.locator('.kb-trip').waitFor({timeout:60000});
       assert.equal(await page.evaluate(()=>__atc.career.welcome().phase),'kuba');
       console.log('restored mission',await page.locator('.kb-trip').innerText());
       await shot('mission');
-      await page.evaluate(()=>{ __atc.career.welcome().elapsed=__atc.career.welcome().kuba.deadline+1; });
-    } else await page.locator('.kb-line .kb-no').click();
-    const joinRace = page.getByRole('button',{name:'Chci závodit'});
-    await joinRace.waitFor();
-    console.log('station', (await saved()).welcome);
-    await shot('station');
-    if (ROUTE!=='mission') {
-      await joinRace.click();
-      await page.getByRole('button',{name:'Připravit závod'}).click();
+      await page.keyboard.press('p');
+      await button('Kampaně').click();
+      await button('Navigovat ke Kubovi').click();
+      assert.deepEqual(await page.evaluate(()=>__atc.worldMap.waypoint),PALAC);
+    } else {
+      await page.locator('.kb-line .kb-no').click();
+      assert.equal((await saved()).welcome.kuba.outcome,'declined');
+      await page.keyboard.press('p');
+      await button('Kampaně').click();
+      await button('Zavolat zpět').waitFor();
+      await button('Navigovat k pořadateli').click();
+      assert.deepEqual(await page.evaluate(()=>__atc.worldMap.waypoint),STATION_HOST);
+    }
+    if (ROUTE==='finish' || ROUTE==='drive') {
+      // Only shorten the walk. Approach the in-world host with the invitation
+      // declined, then verify an unrelated race preserves the callback.
+      if (await page.evaluate(()=>!!__atc.game.car)) {
+        await page.keyboard.press('e');
+        await page.waitForFunction(()=>!__atc.game.car && !__atc.player.exiting);
+      }
+      await page.evaluate(({x,z})=>{
+        const {player,world}=__atc;
+        Object.assign(player.pos,{x:x-1.6,z});
+        player.y=world.walkY(player.pos.x,z);
+      },STATION_HOST);
+      await button('Oslovit').click();
       await page.locator('.db-music').waitFor({timeout:90000});
       await shot('radio');
+      await page.locator('.db-input').first().fill('Test');
+      await button('Start závodu').click();
+      await page.locator('.db-hud').waitFor({timeout:150000});
+      assert.ok(await page.evaluate(()=>!__atc.career.welcome()));
       if (ROUTE==='finish') {
         // Simulate the drive's successful callback. Do not generate any race time.
         await page.evaluate(async () => {
           const {returnToWelcome} = await import('/js/welcome/return.js');
           if (!returnToWelcome(true)) throw Error('Return failed');
         });
-      } else if (ROUTE==='drive') {
-        await page.locator('.db-input').first().fill('Test');
-        await page.getByRole('button',{name:'Start závodu'}).click();
-        await page.locator('.db-hud').waitFor({timeout:150000});
-        await page.waitForFunction(()=>!document.getElementById('enter-overlay'));
-        assert.ok(await page.evaluate(()=>!__atc.career.welcome()));
+      } else {
         await page.keyboard.press('e');
         await page.getByRole('button',{name:'Zpět k nádraží'}).click();
-      } else await page.keyboard.press('Escape');
-      await page.waitForFunction(phase=>window.__atc?.game.mode==='play' &&
-        __atc.career.welcome()?.phase===phase && !document.getElementById('enter-overlay'),
-        ROUTE==='finish' ? 'life' : 'station',{timeout:150000});
+      }
+      await ready();
+      assert.equal((await saved()).welcome.phase,'explore');
+      assert.equal((await saved()).welcome.kuba.outcome,'declined');
       if (ROUTE==='finish') {
         await page.waitForFunction(()=>__atc.career.welcomeReady() && __atc.player.grounded);
         const {x,z} = await page.evaluate(()=>__atc.player.pos);
@@ -211,16 +253,12 @@ try {
         console.log('returned at finish',x,z);
         await shot('finish');
       } else {
-        await joinRace.waitFor();
+        await button('Oslovit').waitFor();
         console.log('returned to station',ROUTE);
       }
     }
-    if (ROUTE!=='finish') await page.locator('.wn-strip .ghost').click();
-    await page.getByRole('button',{name:'Tipy na cestu'}).click();
-    await shot('life');
-    assert.equal((await saved()).welcome.phase,'life');
     await checkOld();
-    console.log('life', (await saved()).welcome.next);
+    console.log('campaign', (await saved()).welcome.phase);
   }
   if (FULL) {
     const checkpoint = await page.evaluate(()=>{
@@ -230,7 +268,8 @@ try {
     assert.ok(checkpoint);
     const before = await saved();
     await page.reload({waitUntil:'domcontentloaded'});
-    await page.locator('.atc-menu-new.restart').click();
+    await chooseProfile();
+    await button('Začít znovu v Pardubicích').click();
     await page.keyboard.press('Escape');
     assert.deepEqual(await saved(),before);
     await page.waitForTimeout(1100);
@@ -244,8 +283,10 @@ try {
   if (process.env.RESTART) {
     const before = await saved();
     await page.reload({waitUntil:'domcontentloaded'});
-    await page.locator('.atc-menu-new.restart').click();
-    await page.getByRole('button',{name:'Smazat a začít znovu'}).click();
+    await chooseProfile();
+    await button('Začít znovu v Pardubicích').click();
+    await button('Potvrdit nový začátek').click();
+    await ready();
     await page.locator('.welcome-film').waitFor({timeout:150000});
     assert.notEqual((await saved()).welcome.revision,before.welcome.revision);
     await page.keyboard.press('Space');
@@ -260,17 +301,17 @@ try {
   if (process.env.LINKS) {
     const before = await saved();
     await page.goto(url+'?region=mahe',{waitUntil:'domcontentloaded'});
-    await page.locator('.atc-mode.free').waitFor();
-    assert.equal(await page.locator('.atc-welcome,.atc-premium-entry').count(),0);
+    await page.locator('.atc-welcome').waitFor();
+    assert.equal(await page.locator('.atc-premium-entry').count(),0);
     profile = {uid:'fake',saves:{},character:{name:'Test'}};
     await page.goto(url+'#dubina',{waitUntil:'domcontentloaded'});
     await page.locator('.db-music').waitFor();
     await page.keyboard.press('Escape');
     await page.locator('.atc-account.signed').waitFor();
-    assert.equal(await page.locator('.atc-menu-new.restart').isVisible(),false);
+    assert.equal((await saved()).welcome.revision,before.welcome.revision);
     profile = {};
     await page.evaluate(async () => (await import('/js/account.js')).restoreAccount());
-    await page.locator('.atc-menu-new.restart').waitFor();
+    await page.locator('.atc-account:not(.signed)').waitFor();
     assert.deepEqual(await saved(),before);
     await page.goto(url+'?region=cz#kampan',{waitUntil:'domcontentloaded'});
     await page.waitForFunction(()=>window.__atc?.career?.activeStory() && !location.hash);

@@ -28,9 +28,26 @@ function reflection(p,n) {
     +.64*Math.abs(n.y)+.65*Math.sin(16*p.y);
 }
 
-const level=.165;
+const level=.165, scale=.77;
+const raised=.159, liftRadius=.102, liftAngle=-1.94;
+const release=1.59, clearance=(raised-.015)*scale-.039;
+const impact=release+Math.sqrt(2*clearance/9.81);
+const dropX=Math.sin(liftAngle)*liftRadius+.014/scale;
+const dropZ=Math.cos(liftAngle)*liftRadius+.012/scale;
+
+// Integral of a smooth speed ramp. Pause the circling hand during the
+// call, then take up the stirring again without reversing the current.
+function ramp(t,start,duration) {
+  const u=(t-start)/duration;
+  if(u<=0) return 0;
+  if(u>=1) return duration*(u-.5);
+  return duration*u**3*(1-.5*u);
+}
+
 function surface(art,pot) {
-  const spokes=art.mobile?48:80, rings=art.mobile?16:26;
+  // The lens stays outside the window. Keep enough samples for a wave
+  // at this projected size without rebuilding a macro shot every frame.
+  const spokes=art.mobile?32:48, rings=art.mobile?12:18;
   const g=new T.PlaneGeometry(1,1,spokes,rings);
   const position=g.attributes.position;
   const tint=new T.BufferAttribute(new Float32Array(position.count*3),3);
@@ -38,25 +55,30 @@ function surface(art,pot) {
   const coords=[];
   for(let j=0;j<=rings;j++) for(let i=0;i<=spokes;i++) {
     const a=i*tau/spokes, r=j*.187/rings;
-    coords.push([r*Math.sin(a),r*Math.cos(a),a,r]);
+    const x=r*Math.sin(a), z=r*Math.cos(a);
+    coords.push([x,z,a,r,Math.hypot(x-dropX,z-dropZ)]);
     g.attributes.normal.setXYZ(coords.length-1,0,1,0);
   }
   const broth=art.mesh(pot,'Goulash',g,art.paint({map:art.finishes.oil,vertexColors:true}));
   broth.frustumCulled=false;
   position.setUsage(T.DynamicDrawUsage);
   tint.setUsage(T.DynamicDrawUsage);
+  g.attributes.uv.setUsage(T.DynamicDrawUsage);
   // A crest in front of the wooden bowl, a furrow trailing it and
   // smaller convection waves. Re-evaluated in material coordinates.
-  return (time,angle,reach,contact) => {
+  return (time,angle,reach,contact,elapsed) => {
+    const wave=ease(elapsed,0,.03)*(1-ease(elapsed,.12,.43));
     for(let i=0;i<coords.length;i++) {
-      const [x,z,a,r]=coords[i];
+      const [x,z,a,r,dist]=coords[i];
       const radial=(r-reach)*23, local=a-angle;
       const flow=a-angle*(.54-r*1.6)+.19*Math.sin(40*r-time*2);
       g.attributes.uv.setXY(i,.5+Math.sin(flow)*r*2.5,.5+Math.cos(flow)*r*2.5);
       const crest=contact*Math.min(1,r*24)*Math.exp(-radial*radial) *
         (Math.exp(11*(Math.cos(local-.41)-1))-.61*Math.exp(4*(Math.cos(local+.58)-1)));
-      const ripples=Math.sin(128*r-6*time+Math.sin(76*x+5*time))*.56 + .4*Math.cos(x*124-z*77-time*4);
-      const shade=1-.43*ease(r,.147,.187)-.38*Math.exp(-radial*radial+6*(Math.cos(local)-1));
+      const wake=wave && wave*Math.exp(-(((dist-.51*elapsed)/.022)**2));
+      const ripples=Math.sin(128*r-6*time+Math.sin(76*x+5*time))*.56 +
+        .4*Math.cos(x*124-z*77-time*4)+wake;
+      const shade=1-.43*ease(r,.147,.187)-.38*contact*Math.exp(-radial*radial+6*(Math.cos(local)-1));
       const pool=(.73+.129*Math.cos(a*4+r*65-angle*1.6)+.13*ripples + .38*crest)*shade;
       const glare=Math.max(0, ripples+.32*crest-.63)**2;
       position.setXYZ(i,x,level+.003*ripples+.019*crest,z);
@@ -105,14 +127,14 @@ function vegetables(art,pot) {
 
 function heat(art,pot) {
   const steam=[];
-  for(let i=0;i<(art.mobile?9:16);i++) {
+  for(let i=0;i<(art.mobile?6:10);i++) {
     const mist=art.paint({map:art.finishes.vapor,color:0xfff8ec,transparent:true,
       side:T.DoubleSide,forceSinglePass:true,depthWrite:false});
     const puff=art.mesh(pot,'Steam',art.plane,mist);
     puff.renderOrder=6;
     steam.push(puff);
   }
-  const bubbles=Array.from({length:art.mobile?4:8},(_,i)=>
+  const bubbles=Array.from({length:art.mobile?3:5},(_,i)=>
     art.batch(pot,'Simmer',({oval,dot})=>{
       oval(0xff943b,[0,0,0],[1,.85,1],undefined,.36);
       dot(0xffdfaa,[-.34,.66,.28],[.245,.108,.19]);
@@ -120,12 +142,12 @@ function heat(art,pot) {
   return time=>{
     steam.forEach((p,i)=>{
       const h=(time*(.79+.085*(i%3))+i*.38196)%1;
-      const width=.084+.219*h;
-      p.position.set(.103*Math.sin(i*37)+h*(.071*Math.sin(7*h+time*3+i%3)+.042),
-        .18+h*.421,.062+.049*Math.cos(i*13));
+      const width=.087+.26*h;
+      p.position.set(.112*Math.sin(i*37)+h*(.065*Math.sin(7*h+time*3+i%3)-.19),
+        .18+.59*h,.051+.054*Math.cos(i*13)+.085*h*h);
       p.scale.set(width,width*1.56,1);
-      p.rotation.set(.33,.86,.44*Math.sin(i+time*4));
-      p.material.opacity=Math.sin(Math.PI*h)**.57*(art.mobile ? .86 : .69);
+      p.rotation.set(.18,.19,.39*Math.sin(i+time*3));
+      p.material.opacity=Math.sin(Math.PI*h)**.73*(art.mobile ? .68 : .51);
     });
     bubbles.forEach((b,i)=>{
       const h=(time*2.7+.38196*i)%1;
@@ -138,7 +160,6 @@ function heat(art,pot) {
 export function stoveAction(art,stage,reduced,unit) {
   const pot=group(stage,'Hob',unit.span/2-1.165,.977,-.57);
   const vessel=group(pot,'Stockpot');
-  const scale=.77;
   vessel.scale.setScalar(scale);
   art.shadow(pot,.015,-.003,-.014,.439,.394);
   art.batch(vessel,'Rolled steel and enamel',saucepan,reflection);
@@ -160,19 +181,22 @@ export function stoveAction(art,stage,reduced,unit) {
   const support=pot.position.clone().add(new T.Vector3(.26*scale,.144*scale,0));
   return t=>{
     const time=reduced?t*.69:t;
-    const rest=ease(t,1.62,2.32);
-    const lift=ease(t,1.1,1.52)*(1-ease(t,1.59,2.03));
-    const a=5.39*(t<1.61?t:1.61+Math.tanh((t-1.61)*2)*.5)+.6*rest*Math.sin(t*2.1)-4.14;
-    const r=.084-.018*lift;
-    spoon.position.set(Math.sin(a)*r,level-.015+.094*lift,Math.cos(a)*r).multiplyScalar(scale);
+    const lift=ease(t,1.03,1.46)*(1-ease(t,1.81,2.34));
+    const cycle=t-ramp(t,.84,.48)-1.08+.81*ramp(t,3.54,.87);
+    const a=liftAngle+cycle*(reduced ? 3.2 : 5.18)+.21*Math.sin(4*cycle);
+    const r=.084+(liftRadius-.084)*lift;
+    spoon.position.set(Math.sin(a)*r,level-.015+raised*lift,Math.cos(a)*r).multiplyScalar(scale);
     axis.set(-.38-.13*Math.sin(a),1,-.38-.12*Math.cos(a)).normalize();
     grip.copy(spoon.position).addScaledVector(axis,.222).add(pot.position);
-    drip.visible=t>1.459 && t<1.561;
-    drip.position.copy(spoon.position);
-    drip.position.y-=.036+4.9*(t-1.459)**2;
-    drip.position.z+=.009;
-    stir(time,a,r,1-lift);
-    for(const move of drift) move(time,a);
+    // At release the spoon is still. Once free, the drop follows gravity
+    // independently and seeds a circular wave at the point of impact.
+    drip.visible=t>=release-.1 && t<impact;
+    const dt=Math.max(0,t-release);
+    drip.position.set(dropX*scale,level*scale+clearance-4.905*dt*dt,dropZ*scale);
+    drip.scale.setScalar(.05+.95*ease(t,release-.1,release));
+    stir(time,a,r,1-ease(lift,.08,.46),t-impact);
+    const flow=a-.58*Math.sin(Math.min(1,t/1.26)*Math.PI)+.71*ease(t,1.12,2.08);
+    for(const move of drift) move(time,flow);
     simmer(time);
     return {grip,support,spoon};
   };

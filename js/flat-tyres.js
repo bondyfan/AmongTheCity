@@ -1,3 +1,5 @@
+import { flatResistance } from './drive-damage.js';
+
 // Corner numbers are the mesh's wheel order: FL FR RL RR, then trailer
 // axles in left/right pairs. Store damage on the car, never on a driver.
 export function puncture(car, i) {
@@ -24,10 +26,10 @@ export function flatDrag(body, f, dt) {
   const v = body.speed, speed = Math.abs(v);
   if (!speed) return;
   const rolling = Math.min(1,speed/4);
-  const drag = Math.min(4,f.count) * (.58*rolling + .067*speed + .002*speed*speed);
+  const drag = flatResistance(f.count,speed);
   body.speed = Math.sign(v) * Math.max(0, speed - drag*dt);
   const load = rolling * Math.sign(v);
-  const pull = -f.pull * load * (.52 + .012*Math.min(35,speed));
+  const pull = -f.pull * load * (.24 + .005*Math.min(35,speed));
   // A collapsed front resists turn-in, a collapsed rear drifts wide.
   const corner = (body.steer || 0)*load*Math.min(speed,22);
   const yaw = pull + corner*(.24*f.front - .11*Math.min(2,f.rear));

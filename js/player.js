@@ -169,7 +169,7 @@ function heliExit(world, h, ox, y) {
 }
 
 // ---- the gun walk --------------------------------------------------------
-// WALK.jog is 5.6 m/s and WALK.sprint is 14.0, and neither is a speed you move
+// Neither WALK.jog nor WALK.sprint is a speed you move
 // at with the sights up. 3.1 is a fast march — roughly twice a real walking
 // pace, a little over half the jog — and the number is picked against
 // WALK.runFrom (6.5) rather than by feel: runBlend() only starts mixing the RUN
@@ -179,7 +179,7 @@ function heliExit(world, h, ox, y) {
 // 0.55 of the jog, a stride that reads as deliberate rather than hurried.
 //
 // Raising the gun at a full sprint does not snap you to it: this is a target
-// fed to the same WALK.accel ramp as everything else, so 14.0 → 3.1 is 0.78 s
+// fed to the same WALK.accel ramp as everything else, so 8.8 to 3.1 is 0.41 s
 // of ordinary braking, and dropping the gun accelerates back out the same way.
 const AIM_SPEED = 3.1;
 
@@ -451,16 +451,7 @@ export class Player {
     // the RUN blend takes over above WALK.runFrom, so the figure walks at a
     // walk, runs flat out at a sprint, and visibly changes gait between.
     this._animate(this.walkT, Math.min(1.25, this.speed / WALK.jog), runBlend(this.speed), this.speed);
-    // Flat out: the trunk goes forward over the feet and the arms pump high.
-    // Written over the run cycle rather than blended into it, like the combat
-    // poses below: absolute numbers, so several steps a frame land the same.
-    if (this.sprinting && this._cit && this.speed > WALK.jog + 1) {
-      const j = this._cit.parts, s = Math.sin(this.walkT);
-      j.torso.rotation.x -= 0.3;
-      j.head.rotation.x += 0.2;
-      j.elbowL.rotation.x = 1.7; j.elbowR.rotation.x = 1.7;
-      j.armL.rotation.x = 0.15 + 1.1 * s; j.armR.rotation.x = 0.15 - 1.1 * s;
-    }
+    // Keep the sprint's arm swing on the same recorded cycle as its feet.
     // The air and the landing go over the stride (js/leap.js): a knee driven
     // up and the arms thrown, then the knees taking the ground.
     if (!this.grounded || !wasGrounded || this.landT >= 0) airStep(this, dt, wasGrounded, fell);

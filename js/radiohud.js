@@ -3,13 +3,18 @@ import { MOBILE } from './mobile.js';
 
 const states = {
   loading: 'Ladím…',
-  retry: 'Výpadek · zkus jinou stanici',
-  silent: 'Bez zvuku · přelaď',
-  blocked: MOBILE ? 'Klepni na zapnutí' : 'Stiskni R pro poslech',
+  retry: 'Výpadek',
+  silent: 'Bez zvuku',
+  blocked: MOBILE ? 'Klepni na zapnutí' : 'Povolit klávesou R',
   live: 'Živě',
 };
 
 export function radioHud(root, radio, receiver, unlock) {
+  let timeout;
+  function fold() {
+    clearTimeout(timeout);
+    root.classList.remove('tuning');
+  }
   function act(key) {
     const car = receiver();
     if (!car || !key || (car.proxy && (key === 'next' || key === 'prev'))) return;
@@ -21,6 +26,11 @@ export function radioHud(root, radio, receiver, unlock) {
     if (!key || !receiver()) return;
     e.preventDefault();
     act(key);
+    if (!MOBILE) {
+      clearTimeout(timeout);
+      root.classList.add('tuning');
+      timeout = setTimeout(fold, 2200);
+    }
   });
   root.addEventListener('click', e => {
     const button = e.target.closest('button');
@@ -49,7 +59,7 @@ export function radioHud(root, radio, receiver, unlock) {
     root.classList.toggle('hidden', !car);
     root.dataset.state = state;
     root.classList.toggle('passenger', passenger);
-    if (!car) return;
+    if (!car) { fold(); return; }
     root.classList.toggle('compact', cabin);
     power.setAttribute('aria-pressed', String(!!on));
     power.title = state === 'blocked' ? 'Povolit přehrávání (R)'

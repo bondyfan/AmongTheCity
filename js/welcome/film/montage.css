@@ -1,0 +1,14 @@
+/* Keep the skip button on the existing .welcome-film layer above the film. */
+.wf-montage {
+  position: fixed;
+  inset: 0;
+  z-index: 144;
+  pointer-events: none;
+  background: #080b10;
+}
+.wf-montage video {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+}

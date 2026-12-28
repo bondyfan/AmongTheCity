@@ -76,6 +76,7 @@ export function actor(stage, right, floor, av, mobile) {
       finish.z += .058;
       finish.y = floor(finish.x,finish.z)+D.ankleY;
     }
+    const contact = { x:0, y:0, z:0, lift:0, side:s };
     const turn = group.quaternion.clone(), pitch = new Quaternion();
     const across = new Vector3(1,0,0);
     const solve = limb(stage,J['upperLeg'+side],J['lowerLeg'+side],J['foot'+side],new Vector3(s,0,.33));
@@ -83,11 +84,17 @@ export function actor(stage, right, floor, av, mobile) {
       const progress = right && !i ? step : 0;
       const lift = Math.sin(progress*Math.PI);
       goal.lerpVectors(start,finish,progress);
+      contact.x = goal.x+s*.065;
+      contact.y = goal.y-D.ankleY;
+      contact.z = goal.z+.02;
+      contact.lift = lift;
       goal.y += .083*lift;
-      turn.copy(group.quaternion).multiply(pitch.setFromAxisAngle(across,-.29*lift));
+      // Toe first on takeoff, heel first on landing. The ankle is level
+      // at both planted poses, even when the paving slopes.
+      turn.copy(group.quaternion).multiply(pitch.setFromAxisAngle(across,(-.29+.48*progress)*lift));
       solve(goal,turn);
     }
-    return { goal, plant };
+    return { goal, plant, contact };
   });
   const y = Math.min(...legs.map(l=>l.goal.y))-D.ankleY;
   const arm = (side,kind,z) => {
@@ -107,7 +114,7 @@ export function actor(stage, right, floor, av, mobile) {
   const undress = dress(mesh,av,mobile);
   return {
     y, front:near, back:far,
-    feet:legs.map(({goal})=>new Vector3(goal.x+s*.065,goal.y-D.ankleY,goal.z+.02)),
+    feet:legs.map(({contact})=>contact),
     pose(shift,drop,lean,twist,nod,look,speech,open,step=0) {
       body.position.set(0,y-.027-drop,-shift);
       J.spine.rotation.set(-lean,-s*twist,0);

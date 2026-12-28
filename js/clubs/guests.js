@@ -1,4 +1,4 @@
-import { mix32 } from '../characters/cast.js';
+import { civilianOptions, entry, mix32 } from '../characters/cast.js';
 
 const {PI,sin,cos,hypot,atan2,abs}=Math;
 const women=['fp02','f04','f11','f15','f01','bf03','f09','f05','f14','f03','f13'];
@@ -25,10 +25,11 @@ export function audience(seedKey,place,street=false) {
     let bias=0;
     if(a.role==='dance'&&!a.lead)for(let k=0;k<index;k++) {
       const b=list[k];
-      if(b.role==='dance' && distance(a,b)<2.06)bias+=b.avatar.includes('f')?-1:1;
+      if(b.role==='dance' && distance(a,b)<2.06)bias+=b.archetype==='f30'?-1:1;
     }
     const female=a.lead?a.lead>0:random()<.54+.19*bias;
-    const bank=female?women:men;
+    const choices=civilianOptions(a.seed,female?'f':'m');
+    const bank=entry(choices[0])?.hg?choices:(female?women:men);
     const pick=Math.floor(random()*bank.length);
     // Keep repeated outfits away from one another, including seated guests.
     if(!a.avatar) {
@@ -43,7 +44,9 @@ export function audience(seedKey,place,street=false) {
         if(best>4.5)break;
       }
     }
-    a.height=a.role==='guard'?1.97:(a.avatar.includes('f')?1.66:1.74)+.18*random();
+    const sex=entry(a.avatar)?.sex ?? (women.includes(a.avatar)?'f':'m');
+    a.archetype=sex+'30';
+    a.height=a.role==='guard'?1.97:(sex==='f'?1.66:1.74)+.18*random();
   }
   return list;
 }

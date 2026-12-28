@@ -23,7 +23,7 @@ try {
     }}] : []});
   await server.listen();
   const url = server.resolvedUrls.local[0];
-  browser = await chromium.launch({channel:'chrome',headless:true});
+  browser = await chromium.launch({channel:'chrome',headless:true,args:['--enable-gpu','--mute-audio']});
   page = await browser.newPage({serviceWorkers:'block', viewport:{width:1280,height:780}});
   page.on('pageerror', err => { errors.push(err.message); console.error(err.stack?.slice(0,320)); });
   page.on('console', e => { if (e.text().includes('[welcome')) console.log(e.text().slice(0,400)); });
@@ -35,8 +35,12 @@ try {
     localStorage.setItem('atc-look','1-m06-m06');
   });
   await page.goto(url,{waitUntil:'domcontentloaded',timeout:85000});
-  await page.getByRole('button',{name:'Hrát zdarma',exact:true}).click();
+  await page.locator('.atc-welcome:enabled').click({timeout:60000});
+  await page.locator('.fp-stage canvas[data-api=webgpu]').waitFor({timeout:65000});
+  await page.getByRole('button',{name:'Začít v Pardubicích',exact:true}).click();
   await wait(()=>!!document.querySelector('.welcome-film'),null,150000);
+  assert.ok(await page.evaluate(()=>__atc.graphicsApi==='webgpu' &&
+    !!document.getElementById('atc-webgpu')?.getContext('webgpu')?.getConfiguration()?.device));
   await page.evaluate(async () => {
     const clock = await import('/js/worldclock.js');
     clock.overrideTod(.55);
@@ -120,7 +124,7 @@ try {
     });
     await page.locator('.kb-banner').waitFor({timeout:5000});
     await shot('call');
-    await page.keyboard.press('e');
+    await page.keyboard.press('p');
     await page.locator('.kb-line').waitFor({timeout:5000});
     await page.locator('.kb-line .kb-yes').click();
     await wait(()=>w.phase==='kuba');

@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { stationKit } from '../stationkit.js';
 import { worldT } from '../worldclock.js';
 import { makeCitizen } from '../citizen.js';
+import { strHash } from '../characters/cast.js';
+import { archetypeAt } from '../people.js';
 import { groundFor } from '../terrain.js';
 import { plinth } from './hall.js';
 import { HEADROOM, local } from '../station-layout.js';
@@ -42,7 +44,8 @@ function passengers(parent,terrain,base){
         a.body?.dispose(); a.body=null;continue;
       }
       if(!a.body){
-        a.body=makeCitizen({uid:'brno-cestujici-'+id});
+        const seed=strHash('brno-cestujici-'+id);
+        a.body=makeCitizen({seed,archetype:archetypeAt(seed/4294967296).key});
         parent.add(a.body.group);
       }
       const y=floorY(terrain,x,z)??terrain.heightAt(...point(x,z))+.08;

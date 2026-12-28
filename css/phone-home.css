@@ -1,0 +1,270 @@
+.atc-pn.atc-phone {
+  --ph-mint: #83f1cc;
+  --ph-muted: #bdc9d5;
+  position: relative;
+  overflow: hidden;
+  max-height: 100%;
+  color: #f7f9ff;
+  font: 500 14px/1.4 system-ui, sans-serif;
+  background: linear-gradient(155deg, #1d3043, #101c29 48%, #0b141e);
+  border-color: #121820;
+  box-shadow: 0 0 0 2px #4d5966, 0 12px 55px #0308118c;
+}
+.atc-phone .atc-phone-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  padding: 11px 22px 4px;
+  color: #fff;
+}
+.atc-phone .atc-phone-bar i {
+  grid-column: 2;
+  justify-self: center;
+  width: 78%;
+  height: 11px;
+  background: #070b11;
+}
+.atc-phone .ph-net { justify-self: end; font-size: 11px; }
+.atc-phone .ph-net::after {
+  content: '';
+  display: inline-block;
+  vertical-align: middle;
+  width: 17px;
+  height: 7px;
+  margin-left: 6px;
+  background: linear-gradient(to right, #fff 85%, transparent 85%) content-box;
+  padding: 1px;
+  border: 1px solid #fff9;
+  border-radius: 3px;
+  box-shadow: 6px 0 0 -4px #fff9;
+}
+.atc-phone .atc-pn-head { padding: 5px 13px 10px; }
+.atc-phone .atc-pn-head h2 { font-size: 18px; letter-spacing: -.03em; }
+.atc-phone .atc-pn-body {
+  padding: 15px 15px max(18px, env(safe-area-inset-bottom));
+  min-height: 0;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.atc-phone :is(.ph-back,.atc-pn-close) {
+  border-radius: 50%;
+  border: 0;
+  width: 38px;
+  height: 38px;
+  color: inherit;
+  background: #ffffff10;
+  cursor: pointer;
+}
+.atc-phone .ph-back svg { width: 20px; vertical-align: middle; }
+.atc-pn.atc-phone:focus-visible { outline: 1px solid #a9bed3; }
+.atc-phone button:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.atc-phone button:not(:disabled) { touch-action: manipulation; }
+.atc-phone button:not(:disabled):hover { filter: brightness(1.13); }
+.atc-phone :is(.ph-primary,.ph-secondary,.ph-notice,.ph-app) {
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  background: none;
+  color: inherit;
+}
+.atc-phone :is(.ph-primary,.ph-secondary) {
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 12px;
+  border-radius: 15px;
+  font-weight: 700;
+}
+.atc-phone .ph-primary { background: var(--ph-mint); color: #083c34; }
+.atc-phone .ph-secondary { margin-top: 6px; color: #ccdded; }
+.atc-phone .ph-secondary:hover { background: #ffffff0d; }
+
+/* The launcher uses the game's own riverside illustration as its wallpaper. */
+.atc-phone.ph-launcher {
+  background:
+    linear-gradient(#10172abf, #15203c25 35%, transparent 46%, #111722de 84%),
+    #3b4658 url('/assets/loading/naplavka.webp') 13% center / cover;
+}
+.ph-launcher .atc-pn-head { border: 0; padding-bottom: 0; }
+.ph-launcher .atc-pn-head h2 { display: none; }
+.ph-launcher .atc-pn-close { background: #1015207a; }
+.ph-launcher .ph-time {
+  position: absolute;
+  top: 44px;
+  left: 50%;
+  transform: translateX(-50%);
+  font: 650 60px/1 system-ui, sans-serif;
+  letter-spacing: -.065em;
+  text-shadow: 0 3px 20px #211a2d70;
+}
+.ph-desktop {
+  display: flex;
+  min-height: 100%;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 16px;
+}
+.ph-apps {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 15px 4px;
+  padding: 17px 7px 14px;
+  border: 1px solid #ffffff36;
+  border-radius: 26px;
+  background: #101926b8;
+  backdrop-filter: blur(15px);
+}
+.atc-phone .ph-app {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  min-width: 0;
+}
+.ph-icon {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 56px;
+  height: 56px;
+  border-radius: 17px;
+  background: linear-gradient(145deg, #ffffff36, transparent 70%), var(--tile);
+  box-shadow: inset 0 1px 1px #ffffff42, 0 4px 8px #0002;
+}
+.ph-icon svg { width: 30px; }
+.ph-icon kbd {
+  position: absolute;
+  top: -4px;
+  right: -5px;
+  border: 1px solid #fff4;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: #182434;
+  font: 700 11px/1.3 system-ui;
+}
+.mobile .ph-icon kbd { display: none; }
+.ph-route { --tile: #1879d2; }
+.ph-story { --tile: #e97832; }
+.ph-messages { --tile: #138557; }
+.ph-contacts { --tile: #7855ca; }
+.ph-tickets { --tile: #cf3e60; }
+.ph-bank { --tile: #157786; }
+.ph-icon i, .ph-icon i::before, .ph-icon i::after {
+  position: relative;
+  display: block;
+  box-sizing: border-box;
+}
+.ph-icon i::before, .ph-icon i::after { content: ''; position: absolute; }
+.ph-messages i { width: 27px; height: 21px; border: 2px solid; border-radius: 9px; }
+.ph-messages i::before { border-left: 2px solid; height: 7px; left: 4px; bottom: -7px; transform: skew(-25deg); }
+.ph-messages i::after { width: 3px; height: 3px; top: 7px; left: 10px; border-radius: 50%; background: currentColor; box-shadow: -6px 0, 6px 0; }
+.ph-missed::after {
+  content: '';
+  position: absolute;
+  right: -2px;
+  top: -2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid #162334;
+  background: #ff5c51;
+}
+.ph-contacts i { width: 13px; height: 13px; border: 2px solid; border-radius: 50%; top: -6px; }
+.ph-contacts i::after { width: 25px; height: 11px; border: 2px solid; border-radius: 12px 12px 4px 4px; top: 13px; left: -8px; }
+.ph-tickets i { width: 28px; height: 19px; border: 2px solid; border-radius: 4px; transform: rotate(-24deg); }
+.ph-tickets i::before { height: 100%; left: 15px; border-left: 2px dashed; }
+.ph-tickets i::after { width: 7px; left: 4px; top: 5px; height: 6px; border-block: 2px solid; }
+.ph-bank i { width: 27px; height: 19px; top: 2px; border: 2px solid; border-radius: 4px; }
+.ph-bank i::before { width: 20px; height: 6px; top: -6px; border: 2px solid; border-bottom: 0; border-radius: 5px 4px 0 0; transform: skewY(-9deg); }
+.ph-bank i::after { width: 11px; height: 8px; border: 2px solid; border-radius: 4px 0 0 4px; top: 4px; right: -2px; }
+.atc-phone .ph-notice:not([hidden]), .ph-person {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.atc-phone .ph-notice {
+  text-align: left;
+  border: 1px solid #fff3;
+  background: #101b2cdd;
+  border-radius: 19px;
+  padding: 12px;
+}
+.ph-notice small { display: block; color: #ccd9e6; margin-top: 2px; font-size: 13px; }
+.ph-notice svg { width: 18px; margin-left: auto; }
+.ph-avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  font-size: 20px;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #5b97ac, #275570);
+}
+
+/* The poster and the checklist share a single action for the current stop. */
+.ph-cover {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 160px;
+  border-radius: 18px;
+  padding: 17px;
+  background:
+    linear-gradient(65deg, #080f1ef5 4%, #08101b77 47%, transparent 74%),
+    url('/assets/loading/estate.webp') right -40px bottom 5px / 76% auto no-repeat,
+    #373242 url('/assets/loading/pardubice.webp') center / cover;
+}
+.ph-cover small {
+  color: #ffdb98;
+  font-weight: 750;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  text-shadow: 0 2px 6px #10121e;
+}
+.ph-cover h3 { max-width: 6em; margin-top: 5px; font: 850 27px/1.05 system-ui; letter-spacing: -.04em; }
+.ph-missions { margin: 15px 3px; list-style: none; }
+.ph-missions li { display: flex; padding: 10px 0; gap: 12px; color: var(--ph-muted); }
+.ph-missions li + li { border-top: 1px solid #ffffff19; }
+.ph-missions li > span {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid #ffffff42;
+  font: 700 12px system-ui;
+}
+.ph-missions [aria-current] { color: white; }
+.ph-missions [aria-current] > span { background: var(--ph-mint); color: #0c3025; }
+.ph-missions .ph-complete > span { color: var(--ph-mint); border-color: #83f1cc55; }
+.ph-missions strong { font-size: 15px; line-height: 24px; }
+.ph-missions p, .ph-missions small, .ph-result { color: var(--ph-muted); margin-top: 3px; font-size: 13px; }
+.ph-missions small { display: block; color: #f4cd8a; }
+.ph-result { margin: 0 4px 14px; }
+.ph-chat { padding: 12px 3px; }
+.ph-person strong { font-size: 19px; }
+.ph-chat p { margin: 16px 0 24px; border-radius: 4px 22px 22px; padding: 16px; background: #263d52; font-size: 16px; line-height: 1.5; }
+.ph-balance { padding: 23px 18px; border-radius: 16px; background: linear-gradient(130deg, #1e6e72, #224464); }
+.ph-balance strong { display: block; font-size: 28px; letter-spacing: -.04em; }
+.ph-history { margin: 23px 0 8px; font-size: 14px; }
+.ph-payments li { display: flex; justify-content: space-between; gap: 8px; border-top: 1px solid #ffffff20; padding: 12px 0; color: var(--ph-muted); }
+.ph-payments strong { white-space: nowrap; color: #fff; }
+.ph-payments .ph-credit { color: var(--ph-mint); }
+
+@media (max-height: 540px) {
+  .atc-phone .atc-phone-bar { padding-top: 6px; }
+  .ph-launcher .ph-time { position: static; transform: none; font: inherit; letter-spacing: 0; }
+  .atc-phone .atc-pn-head { padding-block: 2px; }
+  .atc-phone .atc-pn-body { padding-block: 8px max(8px, env(safe-area-inset-bottom)); }
+  .ph-apps { padding: 10px 5px; row-gap: 9px; }
+  .ph-icon { width: 44px; height: 44px; border-radius: 14px; }
+  .ph-desktop { gap: 8px; }
+  .ph-cover { min-height: 95px; padding: 12px; }
+  .ph-missions { margin-block: 8px; }
+  .ph-missions li { padding-block: 6px; }
+  .atc-phone .ph-notice { padding: 6px 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .atc-pn.atc-phone { animation: none; }
+}

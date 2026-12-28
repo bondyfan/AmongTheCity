@@ -42,13 +42,16 @@ import { SLOT, SLOT_COUNT } from './skeletonmap.js';
 import { deltasFromJoints } from './retarget.js';
 import { figureMatrices, skinMatrices, skinMatricesMapped } from './skinpose.js';
 import { advanceCycle, walkStyle } from './walk-cycle.js';
+import { walkerPosture, walkDetail } from './walker-posture.js';
 import { motionSet, retainHi, releaseHi, partGeometry, roleClip } from './avatars.js';
 import { makeFarBody, farRow, writeWalkRows } from './farbody.js';
 import { makeResolver } from './resolve.js';
 import { addHandProp } from './props.js';
 import { JAW_OPEN, setMouth, startTalk, mouthLevel } from './mouth.js';
 import { makeFist, applyFist } from './fist.js';
-import { makePlant, plant } from './footplant.js';
+import { makePlant, plant, stepDown } from './footplant.js';
+import { hgDetail } from './hg-motion.js';
+import { streetClothes } from './street-clothes.js';
 import { ACT_LINGER } from './actlayer.js';
 
 import { crowdMaterial } from '../liege/crowd.js';
@@ -110,6 +113,7 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
   const clothes=look.worn ? layers(look.worn) : EMPTY_LAYERS;
   const tailored=look.worn && fabric(av,clothes);
   if (tailored) mesh.material=tailored;
+  mesh.streetClothes = streetClothes(av, look);
   const skeleton = skeletonFor(av);
   mesh.bindMode = 'detached';
   mesh.bind(skeleton, new THREE.Matrix4());
@@ -168,9 +172,11 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     if (hair) hair.visible = !winter?.visible && !st.far;
   }
   const capped = winter && partGeometry(mixed ? head : av, mixed ? 'cappedHead' : 'capped');
-  const st = { calm, kind: 'idle', phase: seed, lastT: NaN, v: 0, sitK: 1, moveK: 0, far: false, frame: -1, t: 0, seed: (seed * 1e6) | 0,
+  const walkSeed = look.seed ?? (seed * 0x100000000);
+  const posture = calm ? null : walkerPosture(av, look, walkSeed);
+  const st = { calm, kind: 'idle', posture, phase: posture?.start ?? seed, lastT: NaN, v: 0, sitK: 1, moveK: 0, far: false, frame: -1, t: 0, seed: (seed * 1e6) | 0,
     gait: {}, poseV: 0,
-    style: look.uid == null && look.archetype && !look.role ? walkStyle(look.seed ?? (seed * 0x100000000), look.archetype) : 0,
+    style: look.uid == null && look.archetype && !look.role ? walkStyle(walkSeed, look.archetype, posture) : 0,
     act: null, actOn: false, fistW: 0, fistAt: 0 };
   // a one-off recording by role, looked up once per role for this body
   const acts = new Map();
@@ -184,6 +190,15 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
   const resolve = (frame, scene, camera, seated) => {
     if (st.frame === frame) return;
     st.frame = frame;
+    if (av.selectDetail && wantSharp && !st.far && camera) {
+      const distance2 = dist2(mesh, camera);
+      claim(near || distance2 < (sharp ? 20*20 : 16*16));
+      const detail = av.selectDetail(distance2, uncovered);
+      if (detail !== uncovered) mesh.geometry = uncovered = detail;
+    } else if (av.selectStreet && !st.far && camera) {
+      const street = av.selectStreet(dist2(mesh,camera));
+      if (street !== uncovered) mesh.geometry = uncovered = street;
+    }
     if (fall) return;
     const hip = R.resolve(s);
     // the jaw, over whatever the body is doing: open as far as the voice is loud
@@ -210,10 +225,14 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     const player = host.player, self = player?.mesh === group;
     const radius = host.settings?.preset === 'low' ? 7 : 12;
     const d2 = dist2(mesh,camera);
+    if (self && player.exiting?.door && player.exiting.stepProgress > .15) {
+      stepDown(feet ??= makePlant(av), av, mesh, fig, skeleton.boneMatrices, host.world, player.exiting);
+      return;
+    }
     const canPlant = d2 < radius*radius && st.poseV < 3.9 && R.canFar() &&
       (R.key === 'idle' || R.key === 'move' || R.key === 'talk') &&
       (!self || (player.grounded && !player.jumped && !(player.landT >= 0) && !player.bike &&
-        !player.inCar && !player.exiting && !player.boarding && !player.ragdoll && !player.doorAnim &&
+        !player.inCar && !player.exiting && !player.boarding && !player.ragdoll && !player.doorAnim?.pull &&
         !player.vault && !player.aimLock && player.held == null && !host.waterPlay?.active && !player.swimming));
     if (canPlant) {
       const w = Math.min(1,(radius-Math.sqrt(d2))/2, (3.9-st.poseV)/.9);
@@ -246,9 +265,14 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
   const setFar = (far) => {
     if (far === st.far) return;
     st.far = far;
-    claim(!far);
+    claim(!far && (!av.selectDetail || near));
+    if (far && av.selectDetail) {
+      mesh.geometry = uncovered = original;
+      mesh.hgMotion = null;
+    }
     if (far && !farB) {
       farB = makeFarBody(av);
+      farB.mesh.streetClothes = mesh.streetClothes;
       farB.mesh.material = crowdMaterial(farB.mesh.material,av.meta?.skin,complexion,true);
       farB.mesh.scale.setScalar(s);
       farB.mesh.onBeforeRender = farBefore;
@@ -276,6 +300,9 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     const lim = st.far ? FAR_IN : FAR_OUT;
     return dist2(o, camera) > lim * lim;
   };
+  if (av.meta?.hg && av.selectDetail && !mixed) {
+    mesh.hgDetail = camera => fall ? null : hgDetail(mesh, av, st, dist2(mesh,camera), climate.wind);
+  }
   mesh.onBeforeRender = function (renderer, scene, camera) {
     if (tailored) tailored.map=av.material.map;
     if (scene.isScene) blobsIn(scene);
@@ -302,7 +329,7 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
       return mesh;
     }
     if (st.kind === 'move' && st.gait.a) {
-      writeWalkRows(av, st, farB.mesh.instanceColor, 0);
+      writeWalkRows(av, st, farB.mesh.instanceColor, 0, walkDetail(dist2(this, camera), FAR_OUT));
       farB.mesh.instanceColor.needsUpdate = true;
       farB.mesh.userData.row = -1;
     } else farB.setRow(poseRow());
@@ -399,6 +426,8 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
   const kHead = av.height / 1.78;
   return {
     group, walk, sitPose, ragdollPose, standPose, dispose, joints, beginFall, releaseFall,
+    // Keep advancing the recorded stride underneath a full-body jump.
+    airPose(weight) { P.standPose(); st.airWeight = weight; },
     haircut, get cut() { return cut; }, get fittingHair() { return fitting; },
     punchPose: P.punchPose, kickPose: P.kickPose, aimPose: P.aimPose, handsPose: P.handsPose,
     look: { jacket: look.jacket ?? m.top ?? 0x4a5560, pants: look.pants ?? m.bottom ?? 0x2f3540, skin: complexion ?? m.skin ?? 0xd9a066, hair: m.hair ?? 0x3a2a1a },

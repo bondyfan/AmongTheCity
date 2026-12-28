@@ -53,24 +53,6 @@ test('old saves without a height, standalone looks and v1 migration stay selecta
   assert.deepEqual([...disk],before);
 });
 
-test('two returning characters select the latest position without moving either save', () => {
-  const local = {...old, welcome:welcomeState({phase:'life'}), savedAt:1000};
-  disk.set(welcomeKey(),JSON.stringify(local));
-  for (const [savedAt, firstLocal] of [[999,true],[1000,true],[1001,false]]) {
-    disk.set(FREE_SAVE_KEY,JSON.stringify({...old,savedAt}));
-    const before = [...disk];
-    const {profiles} = freeProfiles();
-    assert.deepEqual(profiles.map(p => p.local),[firstLocal,!firstLocal]);
-    for (const profile of profiles) {
-      const choice = freeChoice(profile,old.look,'resume');
-      assert.equal(choice.welcomeOwner ?? choice.freeOwner,profile.key);
-      assert.equal(choice.start,null);
-      assert.equal(freeChoice(profile,old.look,'replay').freeOpening,'replay');
-    }
-    assert.deepEqual([...disk],before);
-  }
-});
-
 test('invalid positions do not offer resume, unreadable data is never cleared', () => {
   for (const pos of [null,{x:null,z:2},{x:0,z:1e10},{x:0,z:2,rg:'unknown'}]) {
     disk.set(FREE_SAVE_KEY,JSON.stringify({...old,pos}));

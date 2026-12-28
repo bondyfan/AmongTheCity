@@ -165,12 +165,14 @@ import { inSquare } from './town-squares.js';
 import { onMiru, promenadeWalks } from './miru.js';
 import * as THREE from 'three';
 import { startFall } from './npc-impact.js';
+import { giveWay } from './pedestrian-contact.js';
 import { WALK_RADIUS as PED_R, groundSpeed, pedestrianContact, walkerBlow,
   releaseContacts, blockedRecovery, startSidestep, stepAside, rigidFall } from './pedestrian-impact.js';
 import { region } from './regions.js';
 import { liegePedestrian } from './liege/crowd.js';
 import { makeCitizen } from './citizen.js';
 import { archetypeAt, ARCH_SALT } from './people.js';
+import { avatarForSeed } from './characters/cast.js';
 import { propFor } from './pedprops.js';
 import { PLAYER_SCALE, LAYER_Y, CHUNK } from './config.js';
 import { worldT, tod } from './worldclock.js';
@@ -1638,7 +1640,7 @@ export class Pedestrians {
 
   // ----------------------------------------------------------------- loop ----
 
-  update(dt, focus) {
+  update(dt, focus, contact = null) {
     const wt = this.now();
     const fx = focus.x, fz = focus.z;
 
@@ -1713,7 +1715,7 @@ export class Pedestrians {
       }
       if (!alarm || !stepFright(this,p,dt,wt)) {
         if (p.free) this._freeStep(p, dt);
-        else this._schedStep(p, dt, wt);
+        else this._schedStep(p, dt, wt, contact);
       }
       if (p.sch?.flow) this.batches.draw(p,fx,fz,this.view);
     }
@@ -1737,7 +1739,7 @@ export class Pedestrians {
   // integrated. `rush` is the only local term and it is a debt that drains:
   // ground gained running from a bang, or lost standing at a kerb while a car
   // went by.
-  _schedStep(p, dt, wt) {
+  _schedStep(p, dt, wt, contact) {
     const s = p.sch;
     const a = this._arcAt(s, wt);
     // _TL is one shared record: take what this frame needs before anything
@@ -1808,7 +1810,8 @@ export class Pedestrians {
     }
     // Stride smoothing works on the schedule. The temporary step off it
     // is applied once, after any network correction.
-    const prevX = p.x - (p.sidestep?.x || 0), prevZ = p.z - (p.sidestep?.z || 0);
+    const prevX = p.x - (p.sidestep?.x || 0) - (p.passStep?.x || 0);
+    const prevZ = p.z - (p.sidestep?.z || 0) - (p.passStep?.z || 0);
     p.x = x;
     p.z = z;
     // round a standing car, not through it (see _skirt)
@@ -1836,6 +1839,8 @@ export class Pedestrians {
       if (sit) p.sidestep = null;
       else stepAside(p, dt, this);
     }
+    if (sit || !contact || this.street || p.sidestep) p.passStep = null;
+    else giveWay(p, contact, dx, dz, dt, moving);
     this._face(p, dx, dz, dt);
     // Stride phase from DISTANCE WALKED, so it is shared like everything else
     // and survives the turn-around at the end of the beat without a hitch.
@@ -2542,11 +2547,22 @@ export class Pedestrians {
       arch = archetypeAt(rnd01(hash32(s.seed, ARCH_SALT))).key;
       prop = s.flow ? NO_PROP : propFor(s.seed, arch);
       const look = { archetype: arch, prop: prop.key, propTint: prop.tint, seed: s.seed };
-      // `seed` is the citizen's shared identity: a modelled body (js/characters/cast.js)
-      // is picked from it alone, so every co-op screen sees the same person
+      // Reconstruct earlier members from the shared schedule. A companion
+      // must keep the same face when a peer loads the group in reverse order.
       if (region().id === 'be-liege') {
         const { avatar, skin, group } = liegePedestrian(s.seed, arch);
         Object.assign(look, { avatar, skin, crowd: group });
+      } else {
+        look.street = true;
+        const earlier = s.pair === 2 ? [s.rs] : s.flow?.earlier;
+        if (earlier) {
+          look.avoid = [];
+          for (const id of earlier) {
+            const seed = s.flow ? hash32(id, s.gen) : id;
+            const key = archetypeAt(rnd01(hash32(seed, ARCH_SALT))).key;
+            look.avoid.push(avatarForSeed(seed, key, undefined, look.avoid));
+          }
+        }
       }
       c = (s.flow ? compactWalker(look) : null) ?? makeCitizen(look);
     } finally { Math.random = real; }
@@ -2618,7 +2634,7 @@ export class Pedestrians {
       //   rag (flying/sliding) | down (stunned) | dead
       state: 'walk', dead: false, y: 0, lieY: 0,
       vx: 0, vy: 0, vz: 0, avx: 0, avz: 0, bounced: false,
-      hitCd: 0, hurtS: 0, downT: 0, deadT: 0, contactCars: null, sidestep: null,
+      hitCd: 0, hurtS: 0, downT: 0, deadT: 0, contactCars: null, sidestep: null, passStep: null,
       blend: 0, bx: 0, bz: 0,
       // Where the beat had them when they were grabbed, and what killed them.
       // Declared here rather than stamped on at the moment of need: this object

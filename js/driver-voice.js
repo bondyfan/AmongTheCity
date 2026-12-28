@@ -1,7 +1,6 @@
-// The car's trip seed identifies a person, but the glass shows a stock
-// portrait chosen independently of that seed. Use the same portrait before
-// and after the door opens, including when only part of the cast loaded.
-import { entry, pool, avatarForRole } from './characters/cast.js';
+// Read the actual seat key before and after the door opens, including
+// unscheduled cars and cases where only part of the cast loaded.
+import { entry, avatarForDriver, avatarForRole } from './characters/cast.js';
 
 export function bodyArch(body, fallback) {
   const arch = body?.arch;
@@ -27,8 +26,7 @@ export function driverArch(car, pid, body = car?._victim) {
   if (key?.startsWith('@civ')) {
     const n = Number(key.slice(4));
     const sex = n & 1 ? 'f' : 'm';
-    const ids = pool(sex, 'adult', 'adult');
-    const avatar = ids.length ? entry(ids[((n >> 1) * 5 + 2) % ids.length]) : null;
+    const avatar = entry(avatarForDriver(n));
     return bodyArch({ avatar }, sex + '30');
   }
   if (key === '@police' || key === '@medic') {

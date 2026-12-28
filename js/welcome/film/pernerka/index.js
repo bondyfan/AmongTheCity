@@ -19,18 +19,22 @@ export function createShot({ctx, root, mobile, reduced, ground}) {
     const aspect = ctx.camera?.aspect || (mobile ? 9/16 : 16/9);
     const portrait = Math.max(0, Math.min(1, (1.45 - aspect) / .95));
     const u = reduced ? .5 : Math.max(0, Math.min(1, t / duration));
+    // Let the eye catch the load under the central jib before following
+    // its cable down. Carry some forward speed into the close-up.
     const pan = u * u * (3 - 2*u);
+    const descend = pan * (.46 + .54*pan);
+    const stride = u * (.83 + u * (.51 - .34*u));
     const {x, y, z} = root.position;
     // The station footway runs from (16.9,-143.6) to (17.4,-162).
     // Walk its last few metres towards Palackého, short of the cycle lane.
-    const eyeZ = -156.1 - 3.35*u;
+    const eyeZ = -155.68 - 4.02*stride;
     const eyeX = 16.9 + .5*(-143.6 - eyeZ)/18.4;
     // Look up from the pavement. Pan from the crane group to the bearing
     // of the drill, keeping the fence and moving traffic under the jibs.
     return {
       eye: [eyeX, ground(eyeX, eyeZ) + 1.66, eyeZ],
-      target: [openingX + (x - openingX)*pan, y + bore + mast.top*(.46 - .095*pan), z],
-      fov: 53 + 2*portrait,
+      target: [openingX + (x - openingX)*pan, y + bore + mast.top*(.476 - .124*descend), z],
+      fov: 55.5 - 5.2*descend + 4.8*portrait*descend,
     };
   }
 

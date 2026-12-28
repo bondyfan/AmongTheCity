@@ -1,5 +1,19 @@
 // Stone courses and the strips cut into them share this surveyed frame.
-export const forecourt = { x:20.8, z:-91.5, tilt:.018, across:7.5, depth:6.95 };
+export const forecourt = { x:20.8, z:-91.5, tilt:.018, across:7.5, depth:6.95, lift:.196,
+  first:-7, columns:12, rows:4 };
+
+// Inverse of the tilted Frame in pardubice-forecourt. Only the granite
+// rectangle is raised. The bus lanes and hall stairs keep their own floor.
+const inv = 1 / Math.hypot(1, forecourt.tilt);
+export function forecourtY(terrain, x, z) {
+  const {tilt, across, depth, first, columns, rows, lift} = forecourt;
+  const dx = x - forecourt.x, dz = z - forecourt.z;
+  const v = (dx * tilt - dz) * inv;
+  if (v < 0 || v > rows * depth) return null;
+  const u = (-dx - dz * tilt) * inv;
+  if (u < first * across || u > (first + columns) * across) return null;
+  return terrain.heightAt(x,z) + lift;
+}
 
 // Each pair gives a mapped corner and the centre of its waiting shelter.
 export const stops=[

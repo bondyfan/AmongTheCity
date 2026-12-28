@@ -1,16 +1,22 @@
 import { peopleReady } from '../../characters/avatars.js';
+import { lightKitchen } from './kitchen/lighting.js';
 import { updateRoom } from '../../roomlight.js';
 import { downtown } from './downtown.js';
+import { paving } from './paving.js';
 
 // CityWorld already streams this tile around the free start. Do not shift
 // focus to the camera: that would unload the player's traffic and interiors.
 // Check readiness again at the cut if data was absent during the pre-roll.
-export function locations(ctx) {
+export function locations(ctx, extended = false, mobile = false) {
   const { scene, camera, world } = ctx;
   const sim = world.interiors;
-  const centre = downtown(world);
+  const centre = downtown(world, extended);
+  const road = extended && !mobile && ctx.filmCache?.() && typeof createImageBitmap === 'function'
+    ? paving(ctx) : null;
   const station = () => world.stationPassages?.nearby(0, 0)?.platformsGroup;
   function ready(name) {
+    if (name === 'pursuit') return true;
+    if (name === 'cigarette') return peopleReady() && centre.ready('miru');
     if (name === 'palac' || name === 'miru') return peopleReady() && centre.ready(name);
     if (name === 'kitchen') return !!sim?.models && peopleReady() && world.terrain?.ready?.(343.6, -280);
     if (name === 'pernerka' || name === 'mason') {
@@ -33,6 +39,8 @@ export function locations(ctx) {
     previous?.apply(this, arguments);
     if (closed || eye !== camera) return;
     for (const o of scene.children) {
+      // Lower presets never attach this layer. Don't walk their blocks.
+      if (road && o.name === 'miru-ultra:materials') road.render();
       if (o.isSprite && o.renderOrder === 13 && o.material.map?.isCanvasTexture && !bubbles.has(o)) {
         bubbles.set(o, o.layers.mask);
         o.layers.disableAll();
@@ -40,7 +48,10 @@ export function locations(ctx) {
     }
     // Sky updates the real walker's light AFTER afterCamera. Bind the flat
     // at render time and keep the vehicle instancing hook in the chain.
-    if (visit.house) updateRoom(visit, ctx.sky);
+    if (visit.house) {
+      updateRoom(visit, ctx.sky);
+      lightKitchen();
+    }
   }
   scene.onBeforeRender = render;
   function interior([x, y, z]) {
@@ -65,11 +76,16 @@ export function locations(ctx) {
   }
   function dispose() {
     closed = true;
+    road?.dispose();
     centre.release();
     if (scene.onBeforeRender === render) scene.onBeforeRender = previous;
     for (const [o, mask] of bubbles) if (!o.layers.mask) o.layers.mask = mask;
     bubbles.clear();
     leave();
   }
-  return { ready, interior, leave, dispose, releaseCentre: centre.release };
+  function releaseCentre() {
+    road?.dispose();
+    centre.releaseCentre();
+  }
+  return { ready, interior, leave, dispose, releaseCentre, releaseJunction: centre.release, paving: road?.request };
 }

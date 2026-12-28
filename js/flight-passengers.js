@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import { avatar, peopleReady, roleClip } from './characters/avatars.js';
-import { pool } from './characters/cast.js';
+import { seatedCivilians } from './characters/cast.js';
 import { farRow, makeFarBody } from './characters/farbody.js';
 import { PLAYER_SCALE } from './config.js';
 import { SEATS, SEAT, AIRLINER } from './airliner-layout.js';
@@ -24,10 +24,12 @@ export function flightPassengers(parent, keepFree = ['14A', '14B', '14C']) {
   if (peopleReady()) {
     const models = [];
     for (const sex of ['f', 'm']) {
-      const ids = pool(sex);
-      for (let i = 0; i < 5; i++) {
-        const av = avatar(ids[Math.floor((i * ids.length) / 5)]);
-        if (av && !models.includes(av) && roleClip(av, 'sit')) models.push(av);
+      let slots = 5;
+      for (const id of seatedCivilians(sex, null)) {
+        const av = avatar(id);
+        if (!av || models.includes(av) || !roleClip(av, 'sit')) continue;
+        models.push(av);
+        if (--slots === 0) break;
       }
     }
     if (models.length) return seatedModels(parent, taken, models);

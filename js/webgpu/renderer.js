@@ -1,4 +1,5 @@
 import { WORLD_SAMPLES } from './world-samples.js';
+import { GARMENT } from './garments.js';
 import { drawAirfield } from './airfield.js';
 import { drawClouds } from './cloud-volumes.js';
 import { flightPipeline } from './flight-surfaces.js';
@@ -76,7 +77,9 @@ const imprint = { color:{srcFactor:'dst',dstFactor:'one-minus-src-alpha'},alpha 
 const shore = {color:blend.color,alpha:{...alpha,operation:'reverse-subtract'}};
 const binding = (binding,buffer,visibility=GPUShaderStage.VERTEX) => ({binding,visibility,buffer:{type:buffer}});
 const fragment = (binding,desc) => ({binding,visibility:GPUShaderStage.FRAGMENT,...desc});
-const depthAttachment = (tex,depthClearValue=1) => ({view:tex.createView(), depthClearValue,depthLoadOp:'clear',depthStoreOp:'store'});
+const depthAttachment = (tex,depthClearValue=1,level=0) => ({
+  view:tex.createView({baseMipLevel:level,mipLevelCount:1}), depthClearValue,depthLoadOp:'clear',depthStoreOp:'store',
+});
 
 export class WorldRenderer {
   cache = new ResourceCache();
@@ -135,6 +138,8 @@ export class WorldRenderer {
       depthStencil:{format:'depth24plus',depthWriteEnabled:true,depthCompare:'less',depthBias:1,depthBiasSlopeScale:1.2},
     };
     this.caster = device.createRenderPipeline(caster);
+    this.personCaster = device.createRenderPipeline({...caster,
+      vertex:{...caster.vertex,entryPoint:'personCaster'}});
     this.contact = device.createRenderPipeline({
       layout:basic,vertex:{module:this.module,entryPoint:'contactVertex',buffers:[vertexLayout]},
       fragment:{module:this.module,entryPoint:'contactFragment',targets:[{format:HDR,blend}]},
@@ -179,15 +184,15 @@ export class WorldRenderer {
   }
 
   pipeline(cullMode,write,test,blendMode,alphaTest=false,coverage=false,kind=-1,tree=false) {
-    // Each tree draw contains only atlas crowns, solid models or leaf sprays.
-    // Specialise shade() even on alpha-tested foliage with overlapping layers.
-    const surfaceKind=tree ? kind : write && test && !blendMode && !alphaTest && !coverage &&
+    // Trees and clothed characters also have one surface per draw when
+    // alpha testing is enabled. Keep the same cutouts in both pipelines.
+    const surfaceKind=tree || kind===GARMENT ? kind : write && test && !blendMode && !alphaTest && !coverage &&
       (kind===0 || kind===1 || kind===2 || kind===3 || kind===14 || kind===15) ? kind : -1;
     const venue=kind===VENUE;
     const key = cullMode+(write?1:0)+(test?1:0)+blendMode+(alphaTest?1:0)+(coverage?1:0)+':'+(tree?'tree'+surfaceKind:venue?'venue':surfaceKind);
     if (this.pipelines.has(key)) return this.pipelines.get(key);
     const desc = {
-      layout:this.layout, vertex:{module:this.module,entryPoint:'vertex',buffers:[vertexLayout]},
+      layout:this.layout, vertex:{module:this.module,entryPoint:surfaceKind===GARMENT?'garmentVertex':'vertex',buffers:[vertexLayout]},
       fragment:{module:this.module,entryPoint:tree?'treeFragment':venue?'venueFragment':'fragment',
         constants:venue?{}:{alphaTest:alphaTest?1:0,blended:blendMode!==0?1:0,surfaceKind,
           ...(!tree && coverage && WORLD_SAMPLES===1 ? {ditherCoverage:1} : {})},targets:[{
@@ -228,7 +233,8 @@ export class WorldRenderer {
       this.shadow?.destroy();
       this.draws.shadowValid = false;
       this.shadow = this.device.createTexture({size:[size,size],format:'depth24plus',
-        usage:GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING});
+        mipLevelCount:size>1 ? 2 : 1,
+        usage:GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST});
     }
   }
 
@@ -284,7 +290,8 @@ export class WorldRenderer {
         const group=this.textures.map(this.cache,m.map);
         if (group !== texture) pass.setBindGroup(2,texture = group);
       } else if (shadow) {
-        const pipeline=leaves!=null ? this.cutout : draw.kind===3 ? this.streetCaster : this.caster;
+        const pipeline=draws===this.draws.peopleCasters ? this.personCaster :
+          leaves!=null ? this.cutout : draw.kind===3 ? this.streetCaster : this.caster;
         if (pipeline !== prev) pass.setPipeline(prev = pipeline);
         if (leaves!=null) pass.setBindGroup(1,this.textures.cuts);
       } else if (draw.kind===5 || draw.kind===6) {
@@ -332,6 +339,42 @@ export class WorldRenderer {
     return this.textures.stagePhoto(this.cache,map);
   }
 
+  renderShadows(encoder) {
+    const {draws,shadow} = this;
+    const vehicle = draws.vehicleShadow;
+    const size = [shadow.width,shadow.height];
+    if (draws.peopleCasters.length) {
+      const people = encoder.beginRenderPass({colorAttachments:[],
+        depthStencilAttachment:depthAttachment(shadow,1,1)});
+      this.batch(people,draws.peopleCasters,true);
+      people.end();
+    }
+    if (this.streetDepth && (!vehicle.root || this.streetDepth.width !== shadow.width)) {
+      this.streetDepth.destroy();
+      this.streetDepth = null;
+    }
+    if (vehicle.root && !this.streetDepth) {
+      this.streetDepth = this.device.createTexture({size,format:shadow.format,
+        usage:GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC});
+    }
+    if (draws.refreshShadow) {
+      const pass = encoder.beginRenderPass({colorAttachments:[],
+        depthStencilAttachment:depthAttachment(this.streetDepth ?? shadow)});
+      this.batch(pass,draws.casters,true);
+      pass.end();
+      draws.shadowValid = true;
+    }
+    if (!vehicle.root) return;
+    // Restore the street even if the car has just gone out of view. The
+    // camera-relative light projection still belongs to the cached map.
+    encoder.copyTextureToTexture({texture:this.streetDepth},{texture:shadow},size);
+    if (!vehicle.casters.length) return;
+    const pass = encoder.beginRenderPass({colorAttachments:[],depthStencilAttachment:{
+      view:shadow.createView({mipLevelCount:1}),depthLoadOp:'load',depthStoreOp:'store'}});
+    this.batch(pass,vehicle.casters,true);
+    pass.end();
+  }
+
   // Resolve the view behind the drops once, before drawing the pane. Reuse
   // its unused emission binding. Mobile, dry glass and exterior cameras keep
   // the single pass and the 1x1 neutral texture.
@@ -368,12 +411,7 @@ export class WorldRenderer {
     this.updateBuffers();
     const encoder = device.createCommandEncoder();
     this.canopy.render(encoder,frame.canopy);
-    if (draws.refreshShadow) {
-      const shadow = encoder.beginRenderPass({colorAttachments:[],depthStencilAttachment:depthAttachment(this.shadow)});
-      this.batch(shadow,draws.casters,true);
-      shadow.end();
-      draws.shadowValid = true;
-    }
+    this.renderShadows(encoder);
     this.indirect.render(encoder,this);
     this.windowPass.render(encoder,this);
     this.prepareGlass(draws);

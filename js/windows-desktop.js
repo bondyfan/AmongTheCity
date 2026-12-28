@@ -2,6 +2,7 @@ import { MOBILE } from './mobile.js';
 import { el } from './panel.js';
 
 export const downloadURL = '/downloads/AmongTheCity.exe';
+export const nativeURL = 'https://github.com/bondyfan/AmongTheCity/releases/download/native-test-20261228/AmongTheCity-Native.exe';
 const seenKey = 'atc-win-offer';
 const appKey = 'atc-win-app';
 
@@ -37,7 +38,7 @@ function download(label) {
   return a;
 }
 
-export function desktopEntry() {
+export function desktopEntry({settings = false} = {}) {
   const row = el('div', 'atc-win-entry');
   if (windows === 'desktop') {
     row.append(el('strong', '', 'Desktopová verze pro Windows'));
@@ -45,7 +46,16 @@ export function desktopEntry() {
     gpu.className = 'atc-win-adapter';
     row.append(gpu);
   } else {
-    row.append(download('Stáhnout pro Windows'), el('small', '', 'Automatický výběr grafiky · EXE, 1,8 MB'));
+    row.append(download('Stáhnout pro Windows'), el('small', '', 'Spouštěč pro Chrome nebo Edge · EXE, 1,8 MB'));
+  }
+  if (settings) {
+    const native = el('a', 'atc-win-native', 'Stáhnout test RTX a FPS bez prohlížeče');
+    native.href = nativeURL;
+    native.rel = 'noreferrer';
+    native.addEventListener('click', remember);
+    row.append(native,
+      el('small', '', 'Windows x64 · Přes 1 GB · Pouze volná hra v Pardubicích bez ukládání'),
+      el('small', '', 'F8 změří výkon za 30 sekund. F9 zkopíruje výsledek.'));
   }
   return row;
 }

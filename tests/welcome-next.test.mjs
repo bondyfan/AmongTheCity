@@ -29,15 +29,16 @@ test('drop-off never interrupts the trip, spends money, routes or takes over the
   assert.deepEqual(starts,[]);
   ctx.player.pos.x+=60;
   assert.equal(plan.update(.1),null);
-  assert.deepEqual(saves,[['life',{passed:true}]]);
+  assert.deepEqual(saves,[]);
+  assert.equal(ctx.phase,'station');
   assert.equal(ctx.game.car,car);
   assert.equal(ctx.wallet.money(),2891);
   assert.equal(plan.update(.8),null);
   ctx.active = false;
   assert.equal(plan.update(10),null);
   ctx.active = true;
-  assert.equal(plan.update(1.3),'city');
-  assert.equal(saves.at(-1)[1].offered,true);
+  assert.equal(plan.update(1.3),null);
+  assert.deepEqual(saves,[]);
   assert.ok(destinations(ctx).some(([, , target])=>target===hostSpot));
   plan.dismiss();
   assert.equal(plan.update(1),null);
@@ -53,26 +54,23 @@ for (const [phase,outcome] of [['explore',null],['kuba',null],['station','missed
     assert.deepEqual([starts,saves],[[],[]]);
     assert.equal(plan.start({name:'Test'}),true);
     assert.equal(plan.start({name:'Test'}),false);
-    assert.deepEqual(starts,['station']);
+    assert.deepEqual(starts,[phase]);
     assert.equal(ctx.state.kuba.outcome,outcome);
   });
 }
 
-for (const outcome of ['missed','declined']) test(outcome+' offers a new trip independently of the race',()=>{
-  const {ctx,plan,starts} = fixture(outcome,PALAC);
-  assert.equal(plan.update(.2),'retry');
+for (const outcome of ['missed','declined']) test(outcome+' stays in the phone while the organizer remains available',()=>{
+  const {ctx,plan,starts} = fixture(outcome,PALAC,'explore');
+  assert.equal(plan.update(.2),null);
   assert.ok(destinations(ctx).some(([, , target])=>target===hostSpot));
-  plan.pass();
   ctx.player.pos={...hostSpot};
   assert.equal(plan.update(.1),'meet');
   assert.equal(plan.use(),true);
   assert.deepEqual(starts,[]);
   ctx.player.pos={...PALAC};
-  assert.equal(plan.update(.1),'retry');
-  assert.equal(plan.retry(),true);
-  assert.equal(ctx.phase,'kuba');
-  assert.deepEqual(ctx.state.kuba,{deadline:380});
-  assert.equal(plan.retry(),false);
+  assert.equal(plan.update(.1),null);
+  assert.equal(ctx.phase,'explore');
+  assert.deepEqual(ctx.state.kuba,{outcome});
 });
 
 test('passing at speed and returning, including failure to open the race',()=>{
@@ -82,15 +80,15 @@ test('passing at speed and returning, including failure to open the race',()=>{
   assert.equal(plan.start(),false);
   ctx.player.pos.x+=60;
   assert.equal(plan.update(.1),null);
-  assert.equal(ctx.phase,'life');
+  assert.equal(ctx.phase,'station');
   ctx.player.pos={...hostSpot};
   ctx.game.car=null;
   assert.equal(plan.update(.1),'meet');
   ctx.startRace=()=>false;
   const choice={name:'Test',personal:Promise.resolve(null),soundtrack:null,musicMode:'radio'};
   assert.equal(plan.start(choice),false);
-  assert.equal(ctx.phase,'life');
-  assert.equal(ctx.state.next.passed,true);
+  assert.equal(ctx.phase,'station');
+  assert.equal(ctx.state.next.passed,undefined);
   assert.deepEqual(starts,[]);
   ctx.startRace=picked=>{ assert.equal(picked,choice); starts.push(ctx.phase); return true; };
   assert.equal(plan.start(choice),true);

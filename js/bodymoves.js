@@ -136,32 +136,58 @@ export function pullDoorPose(parts, k, left) {
   pose(parts, b, smooth(k) * on);
 }
 
-// ---- jumping ---------------------------------------------------------------------
-const J_PUSH = { by: -0.10, tx: -0.30, llx: 0.55, lrx: 0.55, kl: -1.0, kr: -1.0, fl: 0.4, fr: 0.4, alx: -0.7, arx: -0.7, el: 0.3, er: 0.3 };
-const J_RISE = { by: 0, tx: -0.14, hx: -0.08, llx: 1.00, lrx: 0.10, kl: -1.35, kr: -0.55, fl: -0.2, fr: -0.5, alx: 0.35, arx: 1.25, el: 1.0, er: 0.9, alz: -0.2, arz: 0.2 };
-const J_FALL = { by: 0, tx: -0.20, llx: 0.42, lrx: 0.18, kl: -0.55, kr: -0.32, fl: -0.25, fr: -0.25, alx: 0.35, alz: -0.75, arx: 0.35, arz: 0.75, el: 0.5, er: 0.5 };
-const J_STAND_RISE = { by: 0, tx: -0.05, llx: 0.35, lrx: 0.35, kl: -0.8, kr: -0.8, fl: -0.4, fr: -0.4, alx: 1.9, arx: 1.9, el: 0.4, er: 0.4, alz: -0.25, arz: 0.25 };
-const J_LAND = { by: -0.17, tx: -0.40, llx: 0.78, lrx: 0.62, kl: -1.30, kr: -1.12, fl: 0.48, fr: 0.48, alx: 0.55, arx: 0.55, alz: -0.3, arz: 0.3, el: 0.8, er: 0.8 };
+// Out through the left door. Sweep the outside knee over the sill first,
+// load that foot and bring the inside leg through while the hips rise.
+const TURN_OUT = { tx: -.39, ty: .18, hx: .05, hy: .21, alx: .89, alz: -.75, el: .52,
+  arx: .46, arz: .2, er: .88, llx: 1.47, llz: -.47, kl: -1.32, fl: -.32,
+  lrx: 1.31, lrz: .26, kr: -.83, fr: -.46 };
+const PLANT_OUT = { tx: -.64, ty: -.11, hx: .26, hy: .19, alx: .62, alz: -.36, el: .66,
+  arx: -.34, arz: .32, er: .51, llx: .84, llz: -.12, kl: -1.17, fl: .29,
+  lrx: 1.33, lrz: .18, kr: -1.60, fr: .04 };
+const STEP_OUT = { tx: -.31, ty: -.27, hx: .16, hy: -.23, alx: .02, alz: -.32, el: .48,
+  arx: .41, arz: .52, er: .58, llx: .16, llz: -.12, kl: -.35, fl: .19,
+  lrx: .52, lrz: .11, kr: -1.04, fr: .25 };
+const TURN_R = mirrored(TURN_OUT), PLANT_R = mirrored(PLANT_OUT), STEP_R = mirrored(STEP_OUT);
 
-/**
- * In the air. t: seconds since the feet left the ground; vy: vertical speed
- * (rising positive); run 0..1: how much of it is a running jump (a knee drives
- * up and the arms pump) against a standing one (both arms thrown up).
- */
-export function jumpPose(parts, t, vy, run) {
-  const push = 1 - seg(t, 0, 0.11);
-  const up = run > 0.5 ? J_RISE : J_STAND_RISE;
-  pose(parts, up, 1 - push * 0.6);
-  if (push > 0) pose(parts, J_PUSH, push * 0.6);
-  // coming down: open out and feel for the ground
-  pose(parts, J_FALL, seg(-vy, -1.0, 3.0));
+export function stepOutPose(parts, k, left) {
+  const w = 1 - seg(k, .72, 1);
+  pose(parts, left ? TURN_OUT : TURN_R, seg(k, 0, .26) * (1 - seg(k, .5, .72)));
+  pose(parts, left ? PLANT_OUT : PLANT_R, seg(k, .26, .49) * w);
+  pose(parts, left ? STEP_OUT : STEP_R, seg(k, .49, .74) * w);
 }
 
-/** The knees take the landing: k 0..1 from touchdown to upright again. `hard`
- *  0..1 is how deep. Over a stand or a walk. */
-export function landPose(parts, k, hard = 1) {
-  const w = (k < 0.25 ? seg(k, 0, 0.25) : 1 - seg(k, 0.25, 1)) * (0.45 + 0.55 * hard);
-  pose(parts, J_LAND, w);
+// ---- jumping ---------------------------------------------------------------------
+// Left knee forward, right arm leading. Choose the side once on take-off.
+// Elbows and knees are local. Keep the ankle soft as the shin folds back.
+const pair = p => [full(p), full(mirrored(p))];
+const PUSH = pair({ by: -.055, tx: -.28, hx: .13, llx: .46, lrx: .34, kl: -.78, kr: -.66,
+  fl: .26, fr: .19, alx: -.58, arx: -.39, alz: -.18, arz: .19, el: .52, er: .56 });
+const RISE = pair({ tx: -.18, hx: .1, ty: -.1, llx: .88, lrx: .45, kl: -1.40, kr: -1.17,
+  fl: .16, fr: .21, alx: .86, arx: 1.18, alz: -.45, arz: .34, el: .71, er: .79 });
+const DRIVE = pair({ tx: -.28, hx: .19, ty: -.16, llx: .93, lrx: -.36, kl: -1.29, kr: -.48,
+  fl: .09, fr: .45, alx: -.79, arx: 1.07, alz: -.21, arz: .11, el: 1.15, er: 1.29 });
+const FLIGHT = pair({ tx: -.33, hx: .20, ty: -.15, llx: 1.32, lrx: .06, kl: -1.58, kr: -1.26,
+  fl: .04, fr: .59, alx: -.65, arx: 1.2, alz: -.43, arz: .28, el: .87, er: 1.21 });
+const FALL = pair({ tx: -.21, hx: .05, llx: .35, lrx: .16, kl: -.48, kr: -.51,
+  fl: .06, fr: .14, alx: -.06, arx: .22, alz: -.92, arz: .8, el: .55, er: .52 });
+const REACH_FOOT = pair({ tx: -.26, hx: .12, ty: -.04, llx: .49, lrx: -.16, kl: -.52, kr: -.87,
+  fl: .05, fr: .51, alx: -.46, arx: .53, alz: -.61, arz: .65, el: .78, er: .94 });
+const ABSORB = pair({ by: -.21, tx: -.54, hx: .25, llx: .82, lrx: .66, kl: -1.41, kr: -1.36,
+  fl: .57, fr: .68, alx: .77, arx: .91, alz: -.28, arz: .29, el: .61, er: .52 });
+const ROLL = pair({ by: -.126, tx: -.43, hx: .21, llx: .64, lrx: .12, kl: -1.14, kr: -1.19,
+  fl: .49, fr: .66, alx: .33, arx: -.48, alz: -.38, arz: .4, el: 1.05, er: 1.16 });
+
+// The apex follows actual vertical speed, including a fall past a ledge.
+export function jumpPose(parts, t, vy, run, side = 0) {
+  pose(parts, (run ? DRIVE : PUSH)[side]);
+  pose(parts, (run ? FLIGHT : RISE)[side], seg(t, .025, .21));
+  pose(parts, (run ? REACH_FOOT : FALL)[side], seg(-vy, -.35, 4.7));
+}
+
+// Connect to the last descending pose before compressing the support leg.
+export function landPose(parts, k, hard, run, side = 0) {
+  pose(parts, (run ? REACH_FOOT : FALL)[side]);
+  pose(parts, (run ? ROLL : ABSORB)[side], seg(k, 0, .32) * (.72 + .28 * hard));
 }
 
 // ---- vaulting: one hand down, both legs over to the other side -----------------
@@ -179,7 +205,7 @@ export function vaultPose(parts, k, leftHand = true) {
   pose(parts, a, seg(k, 0, 0.22));
   pose(parts, b, seg(k, 0.18, 0.46));
   pose(parts, c, seg(k, 0.62, 0.86));
-  if (k > 0.86) pose(parts, J_LAND, seg(k, 0.86, 1) * 0.5);
+  if (k > 0.86) pose(parts, ROLL[leftHand ? 1 : 0], seg(k, 0.86, 1));
 }
 
 // ---- getting up off the ground ---------------------------------------------------

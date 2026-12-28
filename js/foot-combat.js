@@ -47,7 +47,7 @@ export class FootCombat {
   }
 
   select(slot, player, input) {
-    if (slot && !this.arms.owns(slot)) return this.hud.feedback('P · Zavolej prodejci zbraní');
+    if (slot && !this.arms.owns(slot)) return this.hud.feedback('P · Kontakty · Zavolej Romanovi');
     if (slot === this.arms.slot) return;
     if (slot && !this.armed) this.pitch = -.048;
     this.hands.hide();

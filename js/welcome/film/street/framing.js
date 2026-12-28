@@ -1,9 +1,10 @@
 import { MathUtils } from 'three';
+import { shout, gunshot } from './action.js';
 
 const { smoothstep, lerp } = MathUtils;
 
-// Cut on action. A tight vertical field keeps both faces out, including
-// after the director widens the lens for portrait displays.
+// Keep this a story told with hands and body weight. Compose for the
+// actual canvas, compensating for the extra portrait FOV added in lens.js.
 export function framing(world,canvas,mobile,reduced) {
   return t => {
     const aspect = canvas?.height ? canvas.width/canvas.height : mobile ? .46 : 16/9;
@@ -13,28 +14,54 @@ export function framing(world,canvas,mobile,reduced) {
       eye:world(...eye).toArray(),target:world(...target).toArray(),
       fov:fov/(1+narrow*.82),
     });
-    if (reduced) return view([0,1.66,1.28],[0,1.093,.165],32);
+    if (reduced) return view([0,1.46,1.76],[.038,1.016,.14],28);
+
     if (t<1.53) {
-      // The cup, then the second hand reaching into the same frame.
-      const rise = smoothstep(t,.12,1.04);
-      const hand = .175-.24*rise+.124*smoothstep(t,1.07,1.42);
-      return view([-.24+.19*rise,1.44,.81+.32*rise],
-        [hand,1.16+.079*rise,-.084+.32*rise],lerp(21,27,rise)+tall*2);
+      // Continue the upward glance from the title to the red departure
+      // board at the bus stop. Let the voice precede the turn to camera right.
+      const pan = smoothstep(t,shout+.13,.858);
+      const dip = smoothstep(t,shout+.13,.467);
+      const walk = smoothstep(t,-.6,1.16);
+      const enter = smoothstep(t,.12,1.48);
+      const tug = smoothstep(t,1.05,1.45);
+      const x = .687-.777*walk;
+      const y = 1.51-.163*dip+.089*enter;
+      const z = 2.425-.31*walk-.885*enter+.13*tall;
+      const dx = -.077+.132*tug-x, dz = z-.216;
+      const yaw = lerp(-1.39,Math.atan2(dx,dz),pan);
+      const pitch = lerp(.134,Math.atan2(.939+.254*enter-y,Math.hypot(dx,dz)),dip);
+      // Interpolate angles so the jump in focus distance (14 m to a
+      // metre) cannot bunch the pan into its last few frames.
+      return view([x,y,z],[x+Math.sin(yaw),y+Math.tan(pitch),z-Math.cos(yaw)],
+        31-7*dip+4*enter+1.6*tall);
     }
-    if (t<2.22) {
-      // Over the checked sleeve towards the pressure point in the coat.
-      const q = smoothstep(t,1.5,2.38);
-      return view([-.61+.07*q,1.5,-.555-.11*q],
-        [.106+.108*q,1.301-.04*q,.02],23.5+2*tall);
+
+    if (t<2.31) {
+      // Cut on the counter-pull to the far sleeve. Follow the moving
+      // shoulder until the impact, then pick up the tipping paper rim.
+      const push = smoothstep(t,1.51,2.24);
+      const tip = smoothstep(t,2.02,2.36);
+      return view([-.615+.127*push,1.488-.161*tip,-.576-.126*push],
+        [.10+.13*push+.11*tip,1.294-.036*push-.144*tip,.015-.19*tip],23.5+1.8*tall+3*tip);
     }
-    if (t<3.12) {
-      // The outside edge of the sole finds the stone before the knee softens.
-      const q = smoothstep(t,2.14,2.73);
-      return view([.06+.19*q,.154,1.08],[.5+.204*q+.085*tall,.139,.081],27+2*tall);
+
+    if (t<3.045) {
+      // The leading drops and the stepping heel arrive on the same stone.
+      // Settle before the splash and leave room below it for the subtitles.
+      const fall = smoothstep(t,2.31,2.694);
+      const side = smoothstep(t,2.29,3.14);
+      return view([.168+.168*side,.937-.505*fall,1.238-.141*side+.186*tall],
+        [.301+.119*fall,.99-.924*fall,-.072+.239*fall],31+(6+10*fall)*tall-3*fall);
     }
-    // Return on the same side of the hands. The drink lifts out of frame.
-    const q = smoothstep(t,3.04,4.7);
-    return view([-.26+.12*q+.43*tall,1.44,1.2+.22*q],
-      [.09+.08*q+tall*(.21+.135*q),1.125-.052*q,.074],30);
+
+    // On the reply the empty palm hangs between them. The report comes
+    // from frame right. One short flinch, then rise into the orbit around the bus.
+    const drift = smoothstep(t,2.95,4.52);
+    const delay = Math.max(0,t-gunshot-.055);
+    const jolt = Math.sin(37*delay)*Math.exp(-15*delay);
+    const lift = smoothstep(t,gunshot+.211,4.64);
+    return view([-.239+.267*drift+.19*tall,1.43+.021*jolt+.648*lift,1.562-.105*drift+.139*tall],
+      [.07+.086*drift+.169*tall+.067*jolt+.11*lift,1.102-.059*jolt-.472*lift,.117-.081*lift],
+      27.5+1.4*tall+1.1*lift);
   };
 }

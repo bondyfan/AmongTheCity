@@ -378,22 +378,11 @@ test('one pedestrian on cooldown does not shield the whole pavement', () => {
   const mute = fakePed(1, 0.6, 0);
   const fresh = fakePed(2, 1.0, 0);
   const ch = new Chatter(stubBubbles(), { peds: fakePeds([mute, fresh]) });
-  // NOT update(): two people 40 cm apart are also a conversation candidate, and
-  // _pairs() cools BOTH of them when it starts one — correct behaviour that
-  // would flake this assertion 30 % of the time. Seed the clock by hand.
+  // Both were touched in one step. The first person's own cooldown
+  // must not suppress the other person's response.
   ch._t = 1000;
   ch._cool(mute);                          // he has just spoken
-
-  const ctx = {
-    ears: { x: 0, z: 0 }, onFoot: true,
-    player: { pos: { x: 0, z: 0 }, speed: 3 },
-  };
-  // _proximity directly, not through update(): two people standing 40 cm apart
-  // are also a conversation candidate, and _pairs() cools BOTH of them when it
-  // starts one — which is correct behaviour that would flake this assertion
-  // 30 % of the time. The property under test is the scan, so test the scan.
-  ch._proxT = 0;
-  ch._proximity(0.05, ctx);
+  ch._bumps([{ped:mute,force:.5},{ped:fresh,force:.5}]);
   assert.equal(ch._live.length, 1, 'the scan gave up on the first refusal');
   assert.equal(ch._live[0].ped, fresh);
 });
@@ -564,6 +553,8 @@ test('walking into somebody is a different situation from driving into them', ()
     player: { pos: { x: 0, z: 0 }, speed: 3 },
   };
   ch.update(0.2, ctx);
+  assert.equal(ch._live.length, 0, 'a clean pass triggered a bump');
+  ch.update(.01, { ...ctx, bumps:[{ped:p, force:.4}] });
   assert.equal(ch._live.length, 1);
   const line = BY_ID.get(ch._live[0].id);
   assert.ok(line, `spoke ${ch._live[0].id}, which is not in the corpus`);

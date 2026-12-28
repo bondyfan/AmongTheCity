@@ -84,6 +84,7 @@ import { money, onChange } from './wallet.js';
 import { hp, hpMax, armour, energy, energyMax, down as isDown, onDown, onRevive } from './vitals.js';
 import { fuelTypeOf, levelOf, frac, dry } from './fuel.js';
 import { kc } from './prices.js';
+import { CarDamageHud } from './car-damage-hud.js';
 
 // ---- budgets -------------------------------------------------------------
 
@@ -155,6 +156,7 @@ let _root = null, _mnVal = null, _mnTick = null;
 let _hpFill = null, _arBar = null, _arFill = null;
 let _enBar = null, _enFill = null, _lastEn = -1, _lastEnLow = null;
 let _fuelEl = null, _fuFill = null, _fuType = null, _fuRange = null;
+let _carDamage = null;
 let _red = null, _ban = null;
 
 // last value WRITTEN to each element. Integers where possible so the compare
@@ -224,6 +226,8 @@ function _scan() {
   const vt = document.getElementById('vitals');
   const root = document.getElementById('status-hud');
   const fuel = document.getElementById('fuel');
+  const damage = document.getElementById('car-damage');
+  if (damage !== _carDamage?.root) _carDamage = damage ? new CarDamageHud(damage) : null;
   const arBar = vt ? vt.querySelector('.vt-ar') : null;
   const mnVal = mn ? mn.querySelector('.mn-val') : null;
   const mnTick = mn ? mn.querySelector('.mn-tick') : null;
@@ -281,6 +285,7 @@ export function update(dt = 0, ctx = null) {
   _money();
   _vitals();
   _fuelGauge(d, ctx ? ctx.car : null);
+  _carDamage?.update(ctx?.onFoot ? null : ctx?.car);
   _redout(d);
   if (_banDirty) _applyBanner();
 }

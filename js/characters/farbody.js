@@ -126,11 +126,27 @@ function framePosition(e, phase) {
   return row < e.row + e.frames ? row : e.row;
 }
 
-export function writeWalkRows(av, state, attribute, index) {
+export function writeWalkRows(av, state, attribute, index, detail = 1) {
   const { gait, phase } = state;
   const a = av.farRows.get(gait.a.clip);
   const b = av.farRows.get(gait.b.clip);
   attribute.setXYZ(index, framePosition(a, phase), framePosition(b, phase), gait.w);
+  // Keep the CPU pose inputs alongside the rows, even when a batch reorders
+  // its members. Never retain the pedestrian or its scene graph here.
+  if (state.posture && detail > 0) {
+    const walkers = attribute.walkers ??= [];
+    const walk = walkers[index] ??= { gait: {} };
+    walk.av = av;
+    walk.detail = detail;
+    // advanceCycle mutates its gait in place. Keep the two clips and their
+    // weight in sync with this frame's rows until WebGPU consumes them.
+    walk.gait.a = gait.a;
+    walk.gait.b = gait.b;
+    walk.gait.w = gait.w;
+    walk.posture = state.posture;
+    walk.phase = phase;
+    walk.poseV = state.poseV;
+  } else if (attribute.walkers) attribute.walkers[index] = null;
 }
 
 /**

@@ -6,31 +6,40 @@ import * as THREE from 'three';
 import { PLAYER_SCALE } from './config.js';
 import { makeCitizen } from './citizen.js';
 import { avatar, motionSet, peopleReady } from './characters/avatars.js';
-import { avatarForSeed } from './characters/cast.js';
+import { castFor } from './characters/cast.js';
+import { bodySpec } from './characters/civilian-body.js';
+import { streetClothes } from './characters/street-clothes.js';
 import { makeFarBody, farRow, writeWalkRows } from './characters/farbody.js';
 import { advanceCycle, walkStyle } from './characters/walk-cycle.js';
+import { walkerPosture, walkDetail } from './characters/walker-posture.js';
 import { crowdMaterial } from './liege/crowd.js';
 
 const idle = () => {};
 const matrix = new THREE.Matrix4();
+const BATCH_OUT = 25;
 
 export function compactWalker(look) {
   if (!peopleReady()) return null;
-  const av = avatar(look.avatar ?? avatarForSeed(look.seed, look.archetype));
+  const av = avatar(castFor(look, look.seed)?.body);
   if (!av || !motionSet(av).gaits?.length) return null;
-  const headTop = Math.min(1.94, Math.max(1.2, av.height));
+  const spec = bodySpec(look, av);
+  const headTop = spec.height;
   const size = headTop / av.height;
+  const posture = walkerPosture(av, spec);
   const c = {
     group: new THREE.Group(),
     compact: true,
+    streetClothes: streetClothes(av, spec),
     avatar: av,
     headTop,
     size,
-    spec: look,
+    spec,
+    build: spec.build,
     look: { jacket: av.meta.top, pants: av.meta.bottom, skin: look.skin ?? av.meta.skin, hair: av.meta.hair },
-    phase: ((look.seed >>> 0) % 100003) / 100003,
+    posture,
+    phase: posture?.start ?? ((look.seed >>> 0) % 100003) / 100003,
     gait: {},
-    style: walkStyle(look.seed, look.archetype),
+    style: walkStyle(look.seed, look.archetype, posture),
     v: 0,
     poseV: 0,
     lastT: NaN,
@@ -80,6 +89,7 @@ function batch(scene, av, skin, n) {
   const source = makeFarBody(av);
   const material = crowdMaterial(source.mesh.material, av.meta.skin, skin, true);
   const mesh = new THREE.InstancedMesh(source.mesh.geometry, material, n);
+  mesh.hgWalkers = av.crowdUrl;
   source.dispose();
   mesh.name = 'Chodci / ' + av.id;
   mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(3 * n), 3);
@@ -109,7 +119,7 @@ export class WalkerBatches {
       return;
     }
     if (!p.cit.compact) {
-      if (d2 < 25 ** 2 || p.calm > 0 || !p.cit.spec || p.cit.state?.actOn) return;
+      if (d2 < BATCH_OUT ** 2 || p.calm > 0 || !p.cit.spec || p.cit.state?.actOn) return;
       const next = compactWalker(p.cit.spec);
       if (!next) return;
       next.phase = p.cit.state?.phase ?? next.phase;
@@ -125,8 +135,8 @@ export class WalkerBatches {
     const c = p.cit,
       av = c.avatar;
     const skin = av.hiUrl ? c.spec.skin : null;
-    const mesh = this.append(av, skin, PLAYER_SCALE * c.size, p.heading, p.mesh.position);
-    if (c.v > 0 && c.gait.a) writeWalkRows(av, c, mesh.instanceColor, mesh.count - 1);
+    const mesh = this.append(av, skin, PLAYER_SCALE * c.size, p.heading, p.mesh.position, c.streetClothes);
+    if (c.v > 0 && c.gait.a) writeWalkRows(av, c, mesh.instanceColor, mesh.count - 1, walkDetail(d2, BATCH_OUT));
     else {
       const clip = av.idles[0] ?? av.gaits[0].clip;
       mesh.instanceColor.setXYZ(mesh.count - 1, farRow(av, clip, clip.dur * c.phase), 0, 0);
@@ -138,7 +148,7 @@ export class WalkerBatches {
     const mesh = this.append(c.avatar, null, scale.x * c.headTop / c.avatar.height, rotation.y, position);
     c.poseRow(mesh.instanceColor, mesh.count - 1);
   }
-  append(av, skin, scale, heading, position) {
+  append(av, skin, scale, heading, position, clothes = null) {
     const key = skin ? av.id + ':' + skin : av.id;
     let mesh = this.batches.get(key);
     if (!mesh || mesh.count >= mesh.instanceMatrix.count) {
@@ -147,6 +157,8 @@ export class WalkerBatches {
       if (old) {
         mesh.instanceMatrix.array.set(old.instanceMatrix.array);
         mesh.instanceColor.array.set(old.instanceColor.array);
+        mesh.instanceColor.walkers = old.instanceColor.walkers;
+        mesh.instanceColor.clothes = old.instanceColor.clothes;
         mesh.count = old.count;
         old.removeFromParent();
         old.dispose();
@@ -157,6 +169,7 @@ export class WalkerBatches {
     matrix.multiplyScalar(scale);
     matrix.elements[15] = 1;
     matrix.setPosition(position);
+    if (clothes || mesh.instanceColor.clothes) (mesh.instanceColor.clothes ??= [])[mesh.count] = clothes;
     mesh.setMatrixAt(mesh.count++, matrix);
     return mesh;
   }

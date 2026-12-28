@@ -22,6 +22,7 @@ import * as THREE from 'three';
 import { SLOT, SLOT_COUNT } from './skeletonmap.js';
 import { deltasFromJoints, deltasOf, solve, worldOf } from './retarget.js';
 import { sampleClip, mixLocals } from './clipbank.js';
+import { sampleWalk } from './walker-posture.js';
 import { idleAt } from './animset.js';
 import { roleClip } from './avatars.js';
 import { talking } from './mouth.js';
@@ -66,6 +67,7 @@ export function makeResolver(av, J, st, hold) {
   /** The owner asked for a plain base: remember the joints as they stand. */
   const setBase = (kind) => {
     st.kind = kind;
+    st.airWeight = 0;
     if (st.far) return;
     deltasFromJoints(J, base, has);
     baseBody[0] = J.body.position.x; baseBody[1] = J.body.position.y; baseBody[2] = J.body.position.z;
@@ -75,13 +77,7 @@ export function makeResolver(av, J, st, hold) {
   const clipPose = (S, now) => {
     const k = st.kind;
     if (k === 'move' && av.gaits.length) {
-      const g = st.gait;
-      sampleClip(g.a.clip, st.phase * g.a.clip.dur, S.A, _hA);
-      if (g.b !== g.a && g.w > 0.002) {
-        sampleClip(g.b.clip, st.phase * g.b.clip.dur, S.B, _hB);
-        mixLocals(S.A, S.A, S.B, g.w, n * 4);
-        for (let c = 0; c < 3; c++) _hA[c] += (_hB[c] - _hA[c]) * g.w;
-      }
+      sampleWalk(st, S, _hA, _hB);
       return 'move';
     }
     if (k === 'sit') {
@@ -123,6 +119,16 @@ export function makeResolver(av, J, st, hold) {
     if (!ck) {
       solve(rig, D, has, out);
       hip[0] = bp.x / s; hip[1] = bp.y / s; hip[2] = bp.z / s;
+      moved = true;
+    } else if (st.airWeight > 0) {
+      // Blend once for the whole skeleton. A knee crossing its walk angle
+      // mid-flight must not briefly hand the shin back to the running clip.
+      const w = st.airWeight;
+      solve(rig, D, has, out);
+      if (w < 1) mixLocals(out, S.A, out, w, n * 4);
+      hip[0] = _hA[0] + (bp.x / s - _hA[0]) * w;
+      hip[1] = _hA[1] + (bp.y / s - _hA[1]) * w;
+      hip[2] = _hA[2] + (bp.z / s - _hA[2]) * w;
       moved = true;
     } else {
       let any = false;

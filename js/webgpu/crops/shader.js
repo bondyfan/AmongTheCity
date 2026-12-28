@@ -2,6 +2,7 @@ import { TYPES,VARIANTS,plantType,spacing } from './calendar.js';
 import { COARSE, FINE, NEAR, RUT } from './atlas.js';
 import { TRACK_WORDS } from './tracks.js';
 import { GRID } from './survey.js';
+import { wildCentres } from './plants.js';
 
 const rows=Array.from({length:TYPES},(_,kind)=>spacing[plantType(kind)][2]);
 
@@ -176,11 +177,17 @@ struct CropOut {
   }
   let track=cropTrack(v.root.xz);
   let h=v.root.w*s.habit.x;
-  let tip=v.local.y;
+  var local=v.local.xyz;
+  if(wild && !far && role!=8.){
+    // Shrink each cup in place. Its two stems end at different heights.
+    let centre=select(vec3f(${wildCentres[0]}),vec3f(${wildCentres[1]}),local.y<.91);
+    local=mix(centre,local,fade);
+  }
+  let tip=local.y;
   let spin=mat2x2f(v.angle.xy,vec2f(-v.angle.y,v.angle.x));
-  let spread=select(1.,fade,far || (tier==1. && d>.85*swap));
+  let spread=select(1.,fade,!wild && (far || (tier==1. && d>.85*swap)));
   let width=mix(.28,1.,smoothstep(.01,.74,age))*(.5+.5*v.root.w)*spread;
-  var pos=spin*v.local.xz*width;
+  var pos=spin*local.xz*width;
   let t=frame.ground.z;
   let w=frame.wind.zw;
   let gust=sin(dot(v.root.xz,vec2f(.54,.19))-t*1.7)
@@ -192,9 +199,18 @@ struct CropOut {
   // Contract the flower around its centre so it never becomes a bright line.
   let pivot=select(.9,.945,(id>>3u)==10u);
   let drop=select(0.,(tip-pivot)*(1.-spread),bud);
-  let height=(tip-drop)*h*(1.-.9*track)*select(fade,.94+.06*fade,spread<1.);
+  let growth=select(fade,.94+.06*fade,spread<1.);
+  let height=(tip-drop)*h*(1.-.9*track)*select(growth,1.,wild);
   out.p=root+vec3f(pos.x,height,pos.y);
   out.clip=project(frame.view*vec4f(out.p,1.));
+  if(far && role==6.){
+    // Preserve a small red fleck as the cup goes subpixel, with a bound
+    // in world space so the dispersed outer fade still reaches zero.
+    let pixels=.5*sqrt(frame.eye.w)*frame.weather.z/max(.01,out.clip.w);
+    let radius=clamp(1.65,.069*pixels,.155*pixels)*fade*(1.-.8*track);
+    let aspect=mix(.43+.48*abs(out.p.y)/d,.8,smoothstep(18.,42.,d));
+    out.clip+=vec4f(v.uv*vec2f(1.,aspect)*(2.*radius*out.clip.w)/frame.weather.zw,0.,0.);
+  }
   let nxz=spin*v.normal.xz;
   let n=normalize(vec3f(nxz.x,v.normal.y,nxz.y));
   var pigment=s.leaf.rgb;

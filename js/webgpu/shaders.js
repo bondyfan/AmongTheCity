@@ -56,6 +56,7 @@ import { ultraTreeShader } from './tree-ultra.js';
 import { outdoorLight } from './outdoor-daylight.js';
 import { contactShadows } from './contact-shadows.js';
 import { sunVisibility } from './sun-visibility.js';
+import { personFields, personShadow } from './person-shadow.js';
 
 // Different clip conventions: THREE's perspective and shadow projections
 // produce [-w,w] in Z. WebGPU clips at [0,w] and samples textures from the top.
@@ -114,6 +115,7 @@ struct Frame {
   gi: vec4f,
   scroll: vec4f,
   ${cityFields}
+  ${personFields}
   air: vec4f,
   roofMetres: array<vec4f,4>,
   roofAverage: array<vec4f,4>,
@@ -494,6 +496,7 @@ fn branch(uv:vec2f) -> f32 {
 }
 
 ${sunVisibility}
+${personShadow}
 ${giShader}
 ${outdoorLight}
 ${windowShader}
@@ -1006,6 +1009,9 @@ fn shade(v:Varying, front:bool) -> vec4f {
       // Keep its conservative bias so overlaps don't cast a dark seam.
       if (kind==3. && item.more.w>1.) { shadow=shadowAt(v.position,n); }
       else { shadow=surfaceShadow(v.position,n,distance); }
+      if (frame.personScale.x>0. && shadow>.001 && distance<85.) {
+        shadow=min(shadow,mix(personVisibility(v.position),1.,smoothstep(70.,85.,distance)));
+      }
     }
     // The canopy attenuates incident daylight, not emission or the lamps
     // under it. A snow-covered forest floor receives more diffuse bounce.

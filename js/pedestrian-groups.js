@@ -42,6 +42,7 @@ function parties(route) {
       members.push({
         key: 'w' + (id >>> 0) + '/' + (i * 3 + j),
         seed: hash32(seed, j, 12),
+        earlier: j ? members.map(m => m.seed) : null,
         phase: phase + row,
         offset,
         pass,

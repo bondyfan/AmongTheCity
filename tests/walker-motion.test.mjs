@@ -30,7 +30,8 @@ test('mismatched frame and street clocks keep a constant stride at 20, 30, 60 an
   let final;
   for (const fps of [20,30,60,120]) {
     const {sys,p}=party(t);
-    const {pid}=p, {style,avatar}=p.cit;
+    const {pid}=p, {style,avatar,posture}=p.cit;
+    assert.ok(posture);
     let phase=p.cit.phase;
     for(let i=1;i<=fps*3;i++) {
       const dt=Math.min(.05,(i%2?.78:1.22)/fps);
@@ -44,6 +45,7 @@ test('mismatched frame and street clocks keep a constant stride at 20, 30, 60 an
       assert.equal(p.cit.avatar,avatar);
       assert.equal(!!p.cit.compact,d!==14);
       assert.equal(c.style,style);
+      assert.deepEqual(c.posture,posture);
       close(p.x,10+i*1.36/fps);
       close(p.gy,p.gx*.04);
       close(c.v*PLAYER_SCALE,p.speed);
@@ -77,7 +79,7 @@ test('WebGPU interpolates both adjacent clips through the last frame without lea
   const table=bakeFar(man);
   const [a,b]=man.gaits, x=table.get(a.clip), y=table.get(b.clip);
   const color=new T.InstancedBufferAttribute(new Float32Array(6),3);
-  const mesh={instanceColor:color};
+  const mesh={instanceColor:color,userData:{}};
   const dest={bones:new Float32Array(16),boneCount:16};
   const sample=(phase,w)=>{
     writeWalkRows(man,{gait:{a,b,w},phase},color,1);

@@ -227,13 +227,7 @@ export const TRAFFIC = {
 // rendered smaller by request. 1 = true human scale (1.77 m); 0.9 ≈ 1.6 m.
 export const PLAYER_SCALE = 0.9;
 
-// walk speeds
-// jog was 4.2 m/s (15 km/h) and sprint 7.0 (25). The walk now sits between the
-// two old speeds, because a city this size is tedious at a jog and the old
-// sprint was the pace the game actually wanted; and the sprint is twice the old
-// one, which is a comic-book run and is meant to be — it is the difference
-// between crossing Pardubice and giving up. `runFrom` is where the animation
-// starts turning from a walk into a run.
+// The double tap is halfway between the held run (5.6) and the old sprint (12).
 //
 // THREE PACES (Frank, 18 Nov 2026). Without Shift he WALKS (`walk`). Shift is
 // the run, at what used to be the pace without it (`jog`). A double tap of
@@ -241,7 +235,7 @@ export const PLAYER_SCALE = 0.9;
 // as a bar that runs down; spent, he is `tiredFor` seconds at `tired` even
 // with Shift down, and the breath comes back over `recover` seconds.
 export const WALK = {
-  walk: 2.3, jog: 5.6, sprint: 12.0, tired: 4.2, runFrom: 6.5,
+  walk: 2.3, jog: 5.6, sprint: 8.8, tired: 4.2, runFrom: 6.5,
   sprintFor: 6, tiredFor: 6, recover: 11, tap: 0.34,
   accel: 14, turn: 12, radius: 0.38,
 };

@@ -9,9 +9,8 @@ import { isDevMode } from '../devaccess.js';
 // each to js/characters/avatars.js. The first picker or game start opens the
 // bank. Subsequent requests reuse that same catalogue.
 //
-// Nothing here is required: no manifest, a failed download or a browser
-// without WebGL2 leaves peopleReady() false and the game draws its own
-// lofted figures (js/citizen.js), exactly as it did before there was a bank.
+// The HG supplement is independent of the original uniforms, named roles
+// and saved looks. Only successfully decoded bodies enter the catalogue.
 
 import * as THREE from 'three';
 import { GLTFLoader } from '../../libs/GLTFLoader.js';
@@ -20,6 +19,7 @@ import { garmentRows } from './fabric.js';
 import { prepareAvatar, addClipSource, setRoles, setPeopleReady, peopleReady, setTextureFetcher } from './avatars.js';
 import { setCatalog } from './cast.js';
 import { readClipFile } from './rawclips.js';
+import { hgManifest, loadHG } from './hg.js';
 
 export const PEOPLE_BASE = 'assets/people/';
 const PARALLEL = MOBILE ? 2 : 6;
@@ -82,6 +82,17 @@ function materialFor(map, key) {
 // 'near_head' -> 'head', 'near_hair' -> 'hair', every other near piece is body
 const partName = (n) => (/^near_head/.test(n) ? 'head' : /^near_hair/.test(n) ? 'hair' : 'body');
 
+function sharedTile(farTex, m, e) {
+  if (!farTex || !e.tile || !m.far) return null;
+  const tile = farTex.clone();
+  // The WebGPU draw already stores each tile's UV transform independently.
+  tile.sharedAtlas = farTex;
+  tile.repeat.set(e.tile[2] / m.far.w, e.tile[3] / m.far.h);
+  tile.offset.set(e.tile[0] / m.far.w, e.tile[1] / m.far.h);
+  tile.updateMatrix();
+  return tile;
+}
+
 async function loadAvatar(loader, base, m, e, farTex) {
   const g = await load(loader, base + e.file);
   const parts = [];
@@ -92,14 +103,7 @@ async function loadAvatar(loader, base, m, e, farTex) {
   });
   if (!parts.length) throw new Error('no skinned mesh in ' + e.file);
   // every person starts on their tile of the shared far atlas (see avatars.js retainHi)
-  let tile = null;
-  if (farTex && e.tile && m.far) {
-    tile = farTex.clone();
-    // The WebGPU draw already stores each tile's UV transform independently.
-    tile.sharedAtlas = farTex;
-    tile.repeat.set(e.tile[2] / m.far.w, e.tile[3] / m.far.h);
-    tile.offset.set(e.tile[0] / m.far.w, e.tile[1] / m.far.h);
-  }
+  const tile = sharedTile(farTex, m, e);
   const av = prepareAvatar({ id: e.id, sex: e.sex, kind: e.kind ?? 'adult', family: e.family ?? m.family ?? '', meta: e,
     scene: g.scene, parts, farMesh: far, material: materialFor(tile, 'people-near-1'), farMaterial: materialFor(tile, 'people-far-0'),
     faces: e.faces ?? m.faces ?? '+z' });
@@ -119,6 +123,7 @@ async function run(base) {
   }
   const t0 = performance.now();
   _stats = { state: 'loading', avatars: 0, total: 0, clips: 0, ms: 0, failed: [] };
+  const supplement = hgManifest(base);
   let m;
   try {
     const r = await fetch(base + 'manifest.json', { cache: 'no-cache' });
@@ -128,13 +133,16 @@ async function run(base) {
     _stats.state = 'none';
     return false;
   }
-  _stats.total = (m.avatars ?? []).length;
   const loader = new GLTFLoader(), images = new THREE.TextureLoader();
   // glTF's texture coordinates count from the top, so nothing is flipped
-  const texture = (file) => new Promise((res) => images.load(base + file, (t) => {
-    t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
-    res(t);
-  }, undefined, () => res(null)));
+  const texture = (file, timeout = 0) => new Promise((res) => {
+    const timer = timeout && setTimeout(() => res(null), timeout);
+    images.load(base + file, (t) => {
+      clearTimeout(timer);
+      t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+      res(t);
+    }, undefined, () => { clearTimeout(timer); res(null); });
+  });
   // Keep the shared tile on screen while the browser decodes the close
   // portrait. A loaded HTML image may still decode during the first draw.
   setTextureFetcher(async file=>{
@@ -154,7 +162,10 @@ async function run(base) {
     }
     return texture(file);
   });
-  const farTex = m.far?.file ? await texture(m.far.file) : null;
+  const [farTex, hg] = await Promise.all([m.far?.file ? texture(m.far.file) : null, supplement]);
+  const entries = [...(m.avatars ?? []), ...(hg?.avatars ?? [])];
+  _stats.total = entries.length;
+  const hgTiles = hg && texture(hg.far.file, 15000);
   const jobs = [];
   for (const a of m.anims ?? []) {
     jobs.push(async () => {
@@ -182,10 +193,15 @@ async function run(base) {
       } catch (err) { console.warn('[people] ' + cf + ' did not load:', err?.message ?? err); }
     });
   }
-  const got = [];
-  for (const e of m.avatars ?? []) {
+  const got = new Set();
+  for (const e of entries) {
     jobs.push(async () => {
-      try { await loadAvatar(loader, base, m, e, farTex); got.push(e); _stats.avatars++; } catch (err) {
+      try {
+        if (e.hg) await loadHG(base, e, sharedTile(await hgTiles, hg, e), MOBILE);
+        else await loadAvatar(loader, base, m, e, farTex);
+        got.add(e);
+        _stats.avatars++;
+      } catch (err) {
         _stats.failed.push(e.id);
         console.warn('[people] ' + e.id + ' skipped:', err?.message ?? err);
       }
@@ -195,9 +211,9 @@ async function run(base) {
   let next = 0;
   const worker = async () => { while (next < jobs.length) await jobs[next++](); };
   await Promise.all(Array.from({ length: Math.min(PARALLEL, jobs.length) }, worker));
-  if (!got.length) { _stats.state = 'none'; return false; }
+  if (!got.size) { _stats.state = 'none'; return false; }
   // the catalogue keeps the manifest's order, whatever order the files arrived in
-  setCatalog((m.avatars ?? []).filter((e) => got.includes(e)), m.named ?? {});
+  setCatalog(entries.filter(e => got.has(e)), m.named ?? {});
   setRoles(m.roles ?? {}, m.clips ?? {});
   setPeopleReady(true);
   _stats.state = 'ready'; _stats.ms = Math.round(performance.now() - t0);

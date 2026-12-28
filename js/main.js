@@ -95,6 +95,7 @@ import { playStarter, prepareStarter } from './starter.js';
 import { CarRadio } from './carradio.js';
 import { passengerAudio } from './netcaraudio.js';
 import { radioHud } from './radiohud.js';
+import { bindHudHelp } from './hud-help.js';
 import { underBridgeY } from './roadlevels.js';
 import { makeDriverView, positionDriverEye, chaseRig } from './driving-view.js';
 import { seatLook } from './seat-look.js';
@@ -107,6 +108,7 @@ import { GameDisplay } from './gamedisplay.js';
 import { initOrtho } from './ortho.js';
 import { GROUND_DETAIL } from './groundglsl.js';
 import { Pedestrians } from './pedestrians.js';
+import { PedestrianContact } from './pedestrian-contact.js';
 import { Chatter, voiceOf } from './chatter.js';
 import * as wallet from './wallet.js';
 import * as vitals from './vitals.js';
@@ -166,6 +168,8 @@ import { Trains } from './trains.js';
 import { trainPassengers } from './trainpeople.js';
 import { tickets, sayText } from './tickets.js';
 import { makePhone } from './phone.js';
+import { makePhoneHome } from './phone-home.js';
+import { jumpToPalac } from './welcome/campaign.js';
 import { createHall } from './anti-strike/hall.js';
 import { projectionCamera } from './anti-strike/hall-camera.js';
 import { Dealer } from './dealer.js';
@@ -486,6 +490,7 @@ function pumpCampaignStart(dt) {
 window.addEventListener('atc:campaigns', (e) => {
   const { box, close } = e.detail;
   fillCampaigns(box, { ...career.campaigns(), next: career.nextPart(), inGame: game.mode === 'play', net: !!net }, {
+    mobile: welcome?.campaign() ? () => { close(); showPhone(phoneHome.missions); } : null,
     play: (id) => { close(); startCampaign(id); },
     quit: () => { close(); quitCampaign(); },
     // the navigation to the start of the part that waits
@@ -746,6 +751,7 @@ function spawnRaceCar(previous) {
 let parkingLots = null;
 let cityLife = null;     // crowd, traffic and buses tied together (js/citylife.js)
 let peds = null;
+const footContact = new PedestrianContact();
 let streetLife = null;      // js/streetlife.js: the birds, the dogs and the prams
 let bikes = null;
 let cyclists = null;     // people on bicycles (js/cyclists.js)
@@ -842,7 +848,7 @@ let worldMap = null;   // the full-region map on M, and the waypoint it owns
 let trains = null;     // České dráhy on the real 532 km network
 let trainPeople = null; // who sits in the one near the player (js/trainpeople.js)
 let express = null;    // the R train Pardubice - Praha on top of them (js/express.js)
-let phone = null, ticketScreen = null, dealer = null, antiStrike = null;
+let phone = null, phoneHome = null, ticketScreen = null, dealer = null, antiStrike = null;
 let traders = null;
 let weapons = null;  // the rocket pod under that machine, and what it does to walls
 let rocketWrecks;
@@ -1721,12 +1727,14 @@ function nearestEnterableCar() {
 
 // M opens the region map. It does not pause anything — the city keeps
 // streaming and the traffic keeps driving underneath it.
-input.onKey('KeyM', () => {
-  if (game.mode !== 'play' || !worldMap || dealer?.open || antiStrike?.open || phone?.isOpen) return;
-  const open = worldMap.toggle();
-  document.body.dataset.panelOpen = open ? '1' : '';
-  if (open && input.locked) document.exitPointerLock();
-});
+function toggleMap() {
+  if (game.mode !== 'play' || !worldMap || dealer?.open || antiStrike?.open || welcome?.filming || raceArrival) return;
+  if (document.body.dataset.panelOpen && !worldMap.open && !phone?.isOpen) return;
+  phone?.close();
+  input.cancelCombat();
+  worldMap.toggle();
+}
+input.onKey('KeyM', toggleMap);
 
 // E is a STATE MACHINE now, not a teleport (player.js owns it): boarding
 // walks the figure to the door, slides it into the seat over ~0.55 s, and
@@ -1984,7 +1992,12 @@ window.addEventListener('atc:clothing-door',enterClothingStore);
 input.onKey('KeyY',showCloset);
 window.addEventListener('atc:closet',showCloset);
 input.onKey('KeyL', () => showPhone(ticketScreen));
-input.onKey('KeyP', () => showPhone(dealer?.screen));
+function openMobile() {
+  if (worldMap?.open) worldMap.toggle(false);
+  if (welcome?.answer()) return;
+  showPhone(phoneHome);
+}
+input.onKey('KeyP', openMobile);
 input.onKey('KeyN', () => {
   if (game.mode !== 'play' || !trains?.riding || trains.riding.halted) return;
   express?.skip(screenFade);
@@ -2786,7 +2799,7 @@ for (let digit=1; digit<=8; digit++) {
     if (game.car && event?.key==='+') return;
     if (seatReady() && digit===8) return footCombat.hud.feedback('Bazuku použij pěšky');
     const slot = footCombat.arms.selectGroup(digit);
-    if (slot==null) return footCombat.hud.feedback('P · Zavolej prodejci zbraní');
+    if (slot==null) return footCombat.hud.feedback('P · Kontakty · Zavolej Romanovi');
     footCombat.select(slot, player, input);
   };
   input.onKey('Digit' + digit, select);
@@ -2799,6 +2812,7 @@ const mixPassenger = passengerAudio({ start: carStart, stop: carStop, coast: car
 const radioSeat = () => game.car ?? (radio.ride?.station ? radio.ride : null);
 const updateRadio = radioHud($id('radio'), radio, () =>
   game.mode === 'play' && !fistsBusy() && !fistsTaken() ? radioSeat() : null, initAudio);
+if (!MOBILE) bindHudHelp($id('hud'), $id('hud-help'));
 function combatInput(dt) {
   if (game.mode !== 'play' || !combat) return;
   const car = game.car && player.inCar===game.car && player.seat===0 && !game.car.armourModel &&
@@ -3523,7 +3537,7 @@ function updateTripHud() {
   const approx = navigation.partial ? '≈' : '';
   const ex = road ? exitHudText(navigation) : '';
   const distance = road ? approx + fmtRoadDist(navigation.remainingM)
-    : direct >= 1000 ? (direct / 1000).toFixed(1) + ' km' : Math.round(direct) + ' m';
+    : direct >= 1000 ? (direct / 1000).toFixed(1).replace('.', ',') + ' km' : Math.round(direct) + ' m';
   const label = worldMap.followName ? worldMap.followName + ' · ' : '';
   const txt = (t === null ? '' : approx + fmtEta(t)) + '\n' + label + distance + '\n' + ex;
   if (txt === _tripTxt) return;                 // ~1 DOM write a second, not 60
@@ -3547,9 +3561,9 @@ function fmtEta(s) {
 // settle), to 100 m within the kilometre, and to whole kilometres once the
 // tenth stopped meaning anything.
 function fmtRoadDist(m) {
-  if (m >= 10000) return Math.round(m / 1000) + ' km po silnici';
-  if (m >= 1000) return (m / 1000).toFixed(1) + ' km po silnici';
-  return Math.round(m / 10) * 10 + ' m po silnici';
+  if (m >= 10000) return Math.round(m / 1000) + ' km';
+  if (m >= 1000) return (m / 1000).toFixed(1).replace('.', ',') + ' km';
+  return Math.round(m / 10) * 10 + ' m';
 }
 
 // ---------- night lights ----------
@@ -3765,11 +3779,16 @@ function updateHud(dt) {
       } else {
         hint.innerHTML = '<kbd>E</kbd> vystoupit';
       }
-      // The bottom controls already show E. Keep the dials clear at a stop.
+      // Touch buttons already say Motor and Ven. Keep alerts and pump prices.
       const onDials = fpView && !MOBILE && !pump;
       const ignition = ignitionHint(c, !onDials && c && Math.abs(c.speed) <= 1.5);
-      if (ignition) hint.innerHTML = ignition + ' · ' + hint.innerHTML;
-      hint.classList.toggle('hidden', !ignition && (onDials || Math.abs((c ?? player.inCar).speed) > 1.5));
+      if (MOBILE && !pump) {
+        hint.classList.toggle('hidden', !ignition || ignition.startsWith('<kbd>'));
+        if (ignition) hint.innerHTML = ignition;
+      } else {
+        if (ignition) hint.innerHTML = ignition + ' · ' + hint.innerHTML;
+        hint.classList.toggle('hidden', !ignition && (onDials || Math.abs((c ?? player.inCar).speed) > 1.5));
+      }
     } else {
       // on foot the hint doubles as a sign over the door: walk into a building
       // and it tells you what you just walked into
@@ -4328,6 +4347,10 @@ async function boot(graphicsReady) {
   trainPeople = trainPassengers(trains);
   express = new Express(trains, city, player);
   worldMap = new WorldMap(city, minimap);
+  phoneHome = makePhoneHome({
+    phone, map:toggleMap, contacts:() => dealer.screen, tickets:() => ticketScreen,
+    balance:wallet.money, campaign:() => welcome?.campaign() ?? null,
+  });
   initNavigation(city);   // lazy + optional; never blocks the boot
   // the pumps that have streamed in so far, and every one that arrives later
   indexPumps(city.pois);
@@ -5206,6 +5229,7 @@ function ejectDriver(c) {
 
 function stepGame(dt, visibleSeconds, deferUploads = false) {
   footCombat?.hands.restore();
+  footContact.resetFrame();
   walkingFrame = false;
   if (raceArrival && visibleSeconds) {
     try {
@@ -5384,7 +5408,10 @@ function stepGame(dt, visibleSeconds, deferUploads = false) {
       if (antiStrike?.open) player.speed = 0;
       else if (!world.clubs?.duplex.carry(dt,player)) {
         if (hospitalExit && !hospitalExit.step(dt, world, visibleSeconds !== 0)) finishHospitalExit();
-        if (!hospitalExit) player.update(dt, { input, camYaw, world });
+        if (!hospitalExit) {
+          if (walkingNow() && player.grounded && player.held == null) footContact.begin(player,world);
+          player.update(dt, { input, camYaw, world });
+        }
       }
       if (!fistsTaken() && waterPlay.walkIn()) walkingFrame = false;
     }
@@ -5516,7 +5543,10 @@ function stepGame(dt, visibleSeconds, deferUploads = false) {
   peds.cars = sharedCars();
   peds.playerCar = game.car;
   peds.hulls = world.carHulls?.() ?? null;   // what stands near us: the crowd steps round it (pedestrians.js _skirt)
-  peds.update(dt, focus);
+  if (!walkingNow() || !player.grounded || world.clubs?.dancing || world.clubs?.ride) footContact.player = null;
+  peds.update(dt, focus, footContact);
+  footContact.resolve(dt, peds.peds, !player.aimLock && !player.combatPose && !footCombat?.armed &&
+    !combat?.stance && player.landT < 0 && !phone?.isOpen);
   world.forest?.update(focus,getSettings());
   world.wildlife?.update(dt,focus,game.car,peds.cars);
   streetLife?.update(dt, focus, view, game.car, peds.cars);   // after the crowd: dogs and prams follow their people
@@ -5619,7 +5649,7 @@ function stepGame(dt, visibleSeconds, deferUploads = false) {
   // at :2650), so nothing else is stale.
   if (_hornCd > 0) _hornCd -= dt;
   if (!hospitalExit) chatter?.update(dt, {
-    camera, ears, player,
+    camera, ears, player, bumps:footContact.bumps,
     playerCar: game.car,
     onFoot: !game.car && !riddenHeli() && !game.jet && !trains?.riding,
     cars: traffic?.cars,
@@ -6211,7 +6241,7 @@ async function start(choice, playLoadingMusic, connectSettings) {
   career.choose(choice);
   if (career.welcome()) welcomeModules = prepareWelcome(career.welcome().phase);
   else if (career.freeOpening() || career.freeMeet()) {
-    welcomeModules = prepareWelcome(career.freeOpening() ? 'film' : 'explore', career.freeOpening() ?? 'meet');
+    welcomeModules = prepareWelcome(career.kubaCampaign()?.phase ?? 'film', career.freeOpening() ?? 'meet');
   }
   // what a crossing to another region carries (js/regions.js enterRegion)
   setCarryHook(() => ({ ...career.live(), name: getPlayerName() }));
@@ -6398,6 +6428,7 @@ function careerHost() {
   return {
     game, input, scene, parked, parkedFleet, footCombat,
     get loanCar() { return freeCar?.car; },
+    get kubaMarker() { return welcome?.marker; },
     get world() { return world; }, get player() { return player; },
     get vehicles() { return vehicles; }, get traffic() { return traffic; },
     get navigation() { return navigation; }, get worldMap() { return worldMap; },
@@ -6413,6 +6444,12 @@ window.__atc.career = career;
 
 function mountWelcome() {
   const host = Object.assign(careerHost(), { camera, renderer, phone, wallet, career, vitals, wanted, showPhone, bikes });
+  host.jumpToPalac = () => jumpToPalac(host, {
+    exitCar: () => heistHost.exitCar(), loan: freeCar,
+    canMove: () => freeCar && !waterPlay?.active && !raceChoice && !player.doorAnim &&
+      !player.vault && (!game.car || Math.abs(game.car.speed) < .6),
+  });
+  host.filmCache = () => graphics.active === 'webgpu' ? graphics.backend?.cache : null;
   const skip = e => {
     if (e.metaKey || e.ctrlKey || e.altKey || document.body.dataset.panelOpen) return;
     e.stopImmediatePropagation();
@@ -6440,10 +6477,14 @@ function mountWelcome() {
       Object.assign(camera, lens);
       camera.up.set(0, 1, 0);
       camera.updateProjectionMatrix();
+      if (freeCar?.car && career.freeOpening() !== 'replay') {
+        policeToast('Modrá Škoda Octavia', { icon:'🚙', ms:8500,
+          sub: MOBILE ? 'U dveří klepni na Akce · Mobil najdeš v nabídce' : 'E · Nastoupit u dveří   F · Motor   P · Mobil   M · Mapa' });
+      }
     }
   }
   return createWelcome(host, {
-    state: career.welcome(), modules: welcomeModules, cinema, save: career.saveWelcome, launchRace,
+    state: career.kubaCampaign(), modules: welcomeModules, cinema, save: career.saveWelcome, launchRace,
     free: !career.welcome() ? {
       opening: career.freeOpening(),
       finish() {
@@ -6457,7 +6498,7 @@ function mountWelcome() {
       },
     } : null,
     ready: () => game.mode === 'play' && career.welcomeReady() && !document.hidden && !graphicsLost && !$id('enter-overlay'),
-    active: () => !fistsBusy() && !fistsTaken() && !anyPanelOpen() && !phone?.isOpen &&
+    active: () => !fistsBusy() && !fistsTaken() && !anyPanelOpen() && !worldMap?.open && !phone?.isOpen &&
       !dealer?.open && !traders?.exchange && !shopping() && !visiting() && !placement?.view &&
       !player.ragdoll && !player.boarding && !player.exiting && !player.held &&
       !flightNow()?.busy && !spaceflight?.active && !document.hidden && !graphicsLost,

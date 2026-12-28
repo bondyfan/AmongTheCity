@@ -5,6 +5,7 @@ import { bodySurface, kindOf, makeCarMesh } from '../../../vehicles.js';
 import { setDriver } from '../../../cardoor.js';
 import { LOOK_FLEET } from '../../../carlook.js';
 import { separateDoors } from './doors.js';
+import { braking } from '../arrival/braking.js';
 
 const trim = 0x18202a, rail = 0xffb634;
 const K = kindOf('bus');
@@ -17,6 +18,26 @@ export const stopX = 22.1 - halt;
 export const laneZ = -131.46;
 export const boardX = stopX + front;
 export const exitX = stopX + mid;
+// Preserve the approach mark used by the incoming flight. Start braking
+// early enough for the standing passenger to brace before the sill drops.
+const stop = 2.75, brakeAt = .65;
+const speed = 2*11.44/(stop+brakeAt);
+const approach = braking(brakeAt,stop,.32,speed);
+const runIn = approach.distance(0);
+
+// On a negative film clock the bus is still farther east than its
+// opening mark. Limit that extra run if another service is queued there.
+export function approachTime(cars, dx) {
+  const start = stopX+dx+runIn;
+  let room = Infinity;
+  for (const car of cars ?? []) {
+    if (car.x<=start || Math.abs(car.z-laneZ-.019*dx)>2.85) continue;
+    const gap = TRANSIT_BODY[car.kind] ? 13.5 : 9.5;
+    room = Math.min(room,Math.max(0,car.x-start-gap)/speed);
+  }
+  // Match the cruise velocity as t reaches zero, even on a short lead.
+  return t => t>=0 || room>=3.1 ? t : room>0 ? room*Math.tanh(t/room) : 0;
+}
 
 // Read the westbound lane once. A scheduled service can already be at
 // the pole, or on its approach. In that case queue farther up this island.
@@ -34,10 +55,10 @@ export function freeBerth(cars) {
       // hold at the post, so allow both the stopped and rolling positions.
       const arrival = car.x - 1.75*distance;
       const end = car.x - 6*distance;
-      if (car.x < halt-gap || end > halt+11.44+gap) continue;
-      if (arrival > halt+11.44+gap && end > halt+gap) continue;
+      if (car.x < halt-gap || end > halt+runIn+gap) continue;
+      if (arrival > halt+runIn+gap && end > halt+gap) continue;
       if (transit && car.x>stopX && halt>stopX &&
-          Math.max(stopX,arrival)<halt+11.44-gap && Math.max(stopX,end)<halt-gap) continue;
+          Math.max(stopX,arrival)<halt+runIn-gap && Math.max(stopX,end)<halt-gap) continue;
       shifts.splice(i,1);
     }
   }
@@ -136,22 +157,23 @@ export function makeBus(parent, kit, own, ground) {
     shade.position.set(w.position.x,.029,w.position.z);
   }
   kit.contact(axle,4.2,15);
-  function sample(t) {
-    // Cruise at 19 km/h. A constant deceleration takes the last 2.86 m.
-    const left = Math.max(0,2.75-t);
-    const distance = 5.2*(left > 1.1 ? left-.55 : left*left/2.2);
+  function sample(t, travel = 0, close = 0) {
+    const distance = approach.distance(t) - travel;
     const x = stopX + distance, z = laneZ + .0053*distance;
     const a = ground(x-K.axle,z), b = ground(x+K.axle,z);
     axle.position.set(x, (a+b)/2, z);
     axle.rotation.set(-Math.atan2(b-a,2*K.axle), Math.PI/2-.0053,0,'YXZ');
-    const brake = ease(1.65,2.58,t)-ease(2.58,2.95,t);
-    const kneel = ease(2.38,3.14,t);
-    body.rotation.x = -.012*brake;
+    const brake = approach.pressure(t-.09);
+    const after = Math.max(0,t-stop);
+    const bounce = Math.exp(-7*after)*Math.sin(14*after);
+    const kneel = ease(stop,3.31,t)*(1-close);
+    body.rotation.x = -.009*brake+.004*bounce;
     body.rotation.z = -.019*kneel;
-    body.position.y = -.054*kneel-.018*brake;
-    for (const hub of wheels) hub.rotation.x = distance/K.wheelR;
-    const angle = 1.52*ease(2.9,3.6,t);
+    body.position.y = -.054*kneel-.012*brake+.006*bounce;
+    for (const hub of wheels) hub.rotation.x = distance*Math.hypot(1,.0053)/K.wheelR;
+    const angle = 1.52*ease(2.9,3.6,t)*(1-close);
     for (const { hinge, side } of leaves) hinge.rotation.y = side*angle;
+    return brake-.45*bounce;
   }
-  return { axle, body, sample };
+  return { axle, body, sample, startX:stopX+runIn };
 }

@@ -4,10 +4,10 @@ import { mix32 } from './cast.js';
 // Use a slightly different point on the *recorded* gait curve. The pelvis,
 // shoulders and arm swing then change with the stride that the feet take.
 // Keep a single choice for the whole life of the body, even in a batch.
-export function walkStyle(seed, archetype) {
+export function walkStyle(seed, archetype, posture) {
   const personal = mix32(seed, 0x7ad1) / 4294967296 - .5;
   const shorter = archetype === 'm90' ? .09 : archetype === 'f60' || archetype === 'm60' ? .035 : 0;
-  return personal * .22 - shorter;
+  return personal * .22 - shorter - .075 * (posture?.width ?? 0);
 }
 
 // The route is sampled at shared time, whereas the simulation's dt is read
@@ -51,6 +51,9 @@ export function advanceCycle(st, gaits, walkT, velocity, size, scale, runK, back
   const walk = Math.min(1, Math.max(0, (3.4 - v) / 1.5));
   const speed = v * (1 + st.style * walk);
   const g = pickGait(gaits, Math.max(speed, runK > .5 ? 3.2 : 0), size, st.gait);
+  // Below the slowest recording, slow its cadence. The pose still spans
+  // the full distance, so shortening only its clock would drag the shoe.
+  if (st.posture && g.a && g.a === gaits[0] && g.a === g.b) g.stride = g.a.stride * size;
   const phase = st.phase + (backwards ? -distance : distance) / g.stride;
   st.phase = phase - Math.floor(phase);
   st.v = velocity; // also read by the collision response

@@ -4,6 +4,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { createLocalJWKSet, createRemoteJWKSet, jwtVerify } from 'jose';
 import manifest from '../../../public/assets/people/manifest.json';
+import hgManifest from '../../../public/assets/people/hg/manifest.json';
 import { setCatalog, entry } from '../../../js/characters/cast.js';
 import { validLook, decodeLook } from '../../../js/characters/appearance.js';
 import { sanitizeName } from '../../../js/nickname.js';
@@ -11,7 +12,9 @@ import { parse, SAVE_VERSION } from '../../../js/savegame.js';
 import { sessionSeconds } from '../../account-proxy.js';
 import { checkpoint } from './checkpoints.js';
 
-setCatalog(manifest.avatars);
+// The profile validator needs both catalogues even when a client streams
+// the matching meshes later. Only the small JSON tables belong here.
+setCatalog([...manifest.avatars, ...hgManifest.avatars]);
 export const WORLDS = ['relaxed', 'realistic'];
 const google = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
 const random = () => crypto.randomUUID().replaceAll('-', '');

@@ -117,6 +117,20 @@ function cardGeo(spec) {
 }
 
 // ---- one car's open door ----------------------------------------------------------
+function moveWindowStrip(seals, side, hold) {
+  const g = seals?.geometry, count = g?.userData.windowStrips?.[side];
+  if (!count) return;
+  const rest = g.index.count - count;
+  const strip = g.clone();
+  strip.setDrawRange(side < 0 ? 0 : rest, count);
+  g.setDrawRange(side < 0 ? count : 0, rest);
+  hold.add(new THREE.Mesh(strip, seals.material));
+  return () => {
+    g.setDrawRange(0, Infinity);
+    strip.dispose();
+  };
+}
+
 function build(car, seat) {
   const group = car.mesh, st = group?.userData?.carState;
   if (!st?.body?.parent) return null;            // the legacy dress, or no mesh
@@ -144,7 +158,8 @@ function build(car, seat) {
   const cab = attachCabin(car);
   const mine = cab?.userData.doorCards?.[spec.side > 0 ? 1 : 0] ?? null;
   if (mine) mine.visible = false;
-  return { seat, spec, pivot, leaf, cabCard: mine, k: 0 };
+  const restoreStrip = moveWindowStrip(cab?.userData.seals, spec.side, hold);
+  return { seat, spec, pivot, leaf, cabCard: mine, restoreStrip, k: 0 };
 }
 
 function drop(car) {
@@ -152,6 +167,7 @@ function drop(car) {
   car._door = null;
   if (!d) return;
   d.pivot.parent?.remove(d.pivot);
+  d.restoreStrip?.();
   if (d.cabCard) d.cabCard.visible = true;
   if (st) {
     st.door = null; st.leaf = null; st.leafDoor = null;
@@ -246,11 +262,13 @@ export function setPassenger(car, cit) {
   st.passenger = cit ?? null;
   crewChanged(car);
 }
-/** The car has a job and its stock driver wears the uniform: 'police' or 'medic'. */
-export function setCrewRole(car, role) {
+/** A uniform for a service vehicle or a stable civilian for a scheduled trip. */
+export function setCrewRole(car, role, tripSeed) {
   const st = car?.mesh?.userData?.carState;
   if (!st) return;
-  st.born = roleCrew(role);
+  const born = roleCrew(role, tripSeed);
+  if (st.born === born) return;
+  st.born = born;
   crewChanged(car);
 }
 /** The key of whoever the glass shows at the wheel when nobody was named (js/characters/seated.js whoIs). */

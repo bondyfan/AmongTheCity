@@ -8,11 +8,11 @@ import { STATION_DROPOFF as stop, STATION_HOST as host } from '../js/welcome/sta
 import { TURN, ENTRY, APPROACH, BEND, distance } from '../js/welcome/kuba/route.js';
 if (!process.env.ATC_HEAVY_SLOT) throw Error('Run via atc-heavy');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
-const { CAPTURE_DIR:dir,TOUCH,CALLBACK,RESUME } = process.env;
+const { CAPTURE_DIR:dir,TOUCH,CALLBACK,RESUME,QUIET_ROADS } = process.env;
 let server, browser, page;
 const errors = [];
 const gpu = () => page.evaluate(()=>window.__atc?.graphicsApi==='webgpu' &&
-  !!document.getElementById('atc-webgpu')?.width);
+  !!document.getElementById('atc-webgpu')?.getContext('webgpu')?.getConfiguration()?.device);
 const shot = async name => {
   assert.ok(await gpu(),'WebGPU required for captures');
   if (dir) await page.screenshot({path:dir+'/'+name+'.jpg',quality:90});
@@ -35,6 +35,8 @@ async function log(label) {
 const wait = (fn,timeout=30000)=>page.waitForFunction(fn,null,{timeout});
 async function play() {
   await page.locator('.atc-welcome:enabled').click({timeout:60000});
+  await page.locator('.fp-stage canvas[data-api=webgpu]').waitFor({timeout:65000});
+  await page.getByRole('button',{name:'Pokračovat, kde jsem skončil'}).click();
   await wait(()=>window.__atc?.game.mode==='play' && !document.getElementById('enter-overlay') &&
     __atc.career.welcome()?.revision,150000);
   assert.ok(await gpu(),'This test needs an active WebGPU canvas');
@@ -55,7 +57,7 @@ try {
   server=await createServer({server:{host:'127.0.0.1',port:5496,hmr:false,watch:null},logLevel:'error'});
   await server.listen();
   const url=server.resolvedUrls.local[0];
-  browser=await chromium.launch({channel:'chrome',headless:true});
+  browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-gpu','--mute-audio']});
   page=await browser.newPage({serviceWorkers:'block',viewport:TOUCH ? {width:844,height:390} : {width:1160,height:680},
     hasTouch:!!TOUCH,isMobile:!!TOUCH});
   page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack?.slice(0,400));});
@@ -67,11 +69,12 @@ try {
     if (u.includes('/dubina-v1/')) return r.fulfill({json:{top:[],best:null}});
     return u.startsWith(url) ? r.continue() : r.abort();
   });
-  await page.addInitScript(({resume,entry})=>{
+  await page.addInitScript(({resume,entry,quiet})=>{
     if (sessionStorage.getItem('kb')) return;
     sessionStorage.setItem('kb','1');
     for (const key of ['atc-settings','atc-settings-mobile']) localStorage.setItem(key,
-      JSON.stringify({preset:'low',mouseLook:false,graphicsApi:'webgpu',season:'summer',weather:'clear',volume:0,v:2}));
+      JSON.stringify({preset:'low',mouseLook:false,graphicsApi:'webgpu',season:'summer',weather:'clear',volume:0,v:2,
+        ...(quiet ? {traffic:0} : {})}));
     const welcome=resume ? {phase:'kuba',elapsed:240,kuba:{called:120,deadline:300,picked:true}} :
       {phase:'explore',elapsed:109};
     const pos=resume ? {x:entry.x+1.9,z:entry.z,h:Math.PI} : {x:893,z:-492.7,h:1.82};
@@ -79,8 +82,8 @@ try {
     localStorage.setItem('atc-save-free-welcome',JSON.stringify({v:3,money:2500,played:welcome.elapsed,savedAt:10,
       welcome:{v:1,revision:'kuba-test',...welcome},pos,
       car:{kind:'octavia',...car,color:0x2061aa,fuel:40}}));
-  },{resume:!!RESUME,entry:ENTRY});
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:85000});
+  },{resume:!!RESUME,entry:ENTRY,quiet:!!QUIET_ROADS});
+  await page.goto(url+(QUIET_ROADS?'?devmode':''),{waitUntil:'domcontentloaded',timeout:85000});
   await play();
   await log('Start');
   await wait(()=>__atc.worldMap?.markers?.some(m=>m.label?.startsWith('Na Dubinu!')));
@@ -100,6 +103,11 @@ try {
   assert.deepEqual(errors,[]);
 } catch (err) {
   await log('Failure').catch(()=>{});
+  console.log('Nearby traffic',await page.evaluate(()=>{
+    const c=window.__atc?.game.car;
+    return c && [...__atc.traffic.cars].filter(t=>Math.hypot(t.x-c.x,t.z-c.z)<14)
+      .map(({kind,x,z,speed})=>({kind,x,z,speed}));
+  }).catch(()=>null));
   await shot('failure').catch(()=>{});
   throw err;
 } finally {
@@ -114,13 +122,15 @@ async function takeCall() {
   await shot('calling');
   await checkRadio('.kb-banner');
   if (CALLBACK) {
-    await page.locator('.kb-missed').waitFor();
+    await wait(()=>__atc.career.welcome().kuba.outcome==='missed');
+    assert.equal(await page.locator('.kb-banner').count(),0);
     if (TOUCH) await page.setViewportSize({width:390,height:844});
+    await page.keyboard.press('p');
+    await page.getByRole('button',{name:'Zprávy',exact:true}).click();
     await shot('callback');
-    await checkRadio('.kb-banner');
-  }
-  if (TOUCH) await press('.kb-banner .kb-yes');
-  else await page.keyboard.press('e');
+    await page.getByRole('button',{name:'Zavolat zpět',exact:true}).click();
+  } else if (TOUCH) await press('.kb-banner .kb-yes');
+  else await page.keyboard.press('p');
   await page.locator('.kb-line').waitFor();
   await page.waitForTimeout(380);
   await shot('offer');
@@ -250,12 +260,12 @@ async function driveAndReload() {
   await shot('station');
   assert.equal(await page.evaluate(()=>__atc.career.welcome().kuba.outcome),'delivered');
   const atExit = await page.evaluate(()=>{
-    const {game:{car},scene,career}=__atc, {elapsed,kuba}=career.welcome();
+    const {game:{car},scene,career}=__atc, {kuba}=career.welcome();
     const {x,z}=scene.getObjectByName('Kuba').position;
-    return {car:{x:car.x,z:car.z},x,z,remaining:kuba.deadline-elapsed};
+    return {car:{x:car.x,z:car.z},x,z,paid:kuba.paid};
   });
   console.log('Exit',atExit);
-  assert.ok(distance(atExit.car,stop)<=3.8 && atExit.remaining>0);
+  assert.ok(distance(atExit.car,stop)<=3.8 && atExit.paid);
   const checkHost=async()=>{
     await wait(()=>__atc.scene.getObjectByName('dubina-organizer') &&
       __atc.worldMap.markers.filter(m=>m.label?.startsWith('Na Dubinu!')).length===1,15000);

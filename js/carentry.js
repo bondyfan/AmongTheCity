@@ -27,10 +27,11 @@
 
 import { SIT_DROP } from './seating.js';
 import { setDoor, doorSpec } from './cardoor.js';
-import { reachPose, tugPose, swingPose, duckPose, pullDoorPose, haulPose } from './bodymoves.js';
+import { startMotion, enterCar, leaveCar, closeFromSeat } from './car-entry-motion.js';
+import { reachPose, tugPose, swingPose, duckPose, pullDoorPose, haulPose, stepOutPose } from './bodymoves.js';
 
 const T_REACH = 0.24, T_TUG = 0.95, T_OPEN = 0.42, T_ENTER = 0.74, T_SHUT = 0.40, T_JACK = 0.62;
-const T_XOPEN = 0.28, T_XOUT = 0.52, T_XSHUT = 0.34;
+const T_XOPEN = 0.28, T_XOUT = 0.81, T_XSHUT = 0.34;
 const TWO_PI = Math.PI * 2;
 const smooth = (k) => (k <= 0 ? 0 : k >= 1 ? 1 : k * k * (3 - 2 * k));
 const wrap = (a) => ((a + Math.PI) % TWO_PI + TWO_PI) % TWO_PI - Math.PI;
@@ -67,6 +68,8 @@ export function entryStep(p, b, dt, a) {
   const right = d.side < 0;                  // the hand that is nearer the handle
   const faceH = headingOf(veh, d.handle.x - b.sx, d.handle.z - b.sz);
   b.t += dt;
+  b.motion ??= startMotion(p, b);
+  if (b.motion) return enterCar(p, b, a, place);
 
   if (b.phase === 'reach') {
     const k = Math.min(1, b.t / T_REACH);
@@ -130,7 +133,9 @@ export function entryStep(p, b, dt, a) {
 /** A boarding given up with the door already moving: let it fall shut. */
 export function entryCancel(p, b) {
   if (b.door && (b.phase === 'open' || b.phase === 'enter' || b.phase === 'jack')) {
-    p.doorAnim = { veh: b.veh, seat: b.seat, t: 0, T: T_XSHUT, pull: false, left: false, onShut: b.onShut ?? null };
+    if (b.motion && b.phase === 'enter') place(p, b.veh, b.sx, b.sy, b.sz, p.heading);
+    p.doorAnim = { veh: b.veh, seat: b.seat, t: 0, T: T_XSHUT, pull: false, left: false,
+      from: b.veh._door?.k ?? (b.motion ? 0 : 1), onShut: b.onShut ?? null };
   }
 }
 
@@ -144,15 +149,17 @@ export function doorStep(p, dt) {
   d.t += dt;
   const k = Math.min(1, d.t / d.T);
   // slow off the stop, fast into the latch: a door that is pulled, not lowered
-  setDoor(veh, d.seat, 1 - k * k);
-  if (d.pull && p.inCar === veh) {
-    p._sit(1);
-    pullDoorPose(p._cit.parts, k, d.left);
+  if (d.motion && p.inCar === veh) closeFromSeat(p, d.motion, k);
+  else {
+    setDoor(veh, d.seat, (d.from ?? 1) * (1 - k * k));
+    if (d.pull && p.inCar === veh) {
+      p._sit(1);
+      pullDoorPose(p._cit.parts, k, d.left);
+    }
   }
   if (k < 1) return true;
-  setDoor(veh, d.seat, 0);
   p.doorAnim = null;
-  if (d.pull && p.inCar === veh) p._sit(1);
+  if (d.pull && !d.motion && p.inCar === veh) p._sit(1);
   d.onShut?.();
   return false;
 }
@@ -165,6 +172,8 @@ export function doorStep(p, dt) {
 export function exitStep(p, x, dt) {
   const veh = x.veh, d = x.door, parts = p._cit.parts;
   x.t += dt;
+  x.motion ??= startMotion(p, x);
+  if (x.motion) return leaveCar(p, x, place);
   if (x.phase === 'open') {
     const k = Math.min(1, x.t / T_XOPEN);
     setDoor(veh, x.seat, smooth(k));
@@ -175,20 +184,24 @@ export function exitStep(p, x, dt) {
     return false;
   }
   const k = Math.min(1, x.t / T_XOUT), e = smooth(k), u = 1 - e;
+  x.stepProgress = k;
   // by way of the sill, as on the way in
   const ch = Math.cos(veh.heading), sh = Math.sin(veh.heading);
   const sl = d.side * ((veh.wid ?? 1.8) / 2 + 0.10);
   const mx = x.fx + (sl - x.ax) * ch, mz = x.fz - (sl - x.ax) * sh;
   const px = u * u * x.fx + 2 * u * e * mx + e * e * x.tx;
   const pz = u * u * x.fz + 2 * u * e * mz + e * e * x.tz;
-  const py = x.fy + (x.ty - x.fy) * smooth(k / 0.75) + Math.sin(e * Math.PI) * 0.05;
+  // Keep the head below the roof until the hips clear the door frame.
+  const lift = smooth((k - .39) / .48);
+  const py = x.fy + (x.ty - x.fy) * lift - .035 * Math.sin(e * Math.PI);
   p.pos.x = px; p.pos.z = pz; p.y = py;
   p.mesh.position.set(px, py, pz);
-  // turn to face along the car's flank, away from the door's edge
-  p.heading = veh.heading + wrap(x.toH - veh.heading) * e;
+  // Pivot toward the open side, then face along the car again.
+  const turn = smooth(k / .47) * (1 - smooth((k - .48) / .52));
+  p.heading = veh.heading + wrap(x.toH - veh.heading) * e - d.side * 1.34 * turn;
   p.mesh.rotation.y = p.heading;
-  p._sit(1 - smooth(k / 0.7));
-  duckPose(parts, 1 - k, d.side < 0);
+  p._sit(1 - smooth(k / .77));
+  stepOutPose(parts, k, d.side < 0);
   if (k < 1) return false;
   p.doorAnim = { veh, seat: x.seat, t: 0, T: T_XSHUT, pull: false, left: false, onShut: x.onShut ?? null };
   return true;

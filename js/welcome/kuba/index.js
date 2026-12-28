@@ -1,4 +1,5 @@
 import { toast } from '../../toasts.js';
+import { MOBILE } from '../../mobile.js';
 import { trip } from './trip.js';
 import { incoming } from './call.js';
 import { passenger } from './passenger.js';
@@ -10,5 +11,5 @@ function notify(text,sub) {
 }
 
 export function mount(ctx) {
-  return trip(ctx,{ incoming, passenger, display, notify });
+  return trip(ctx,{ incoming, passenger, display, notify, mobile:MOBILE });
 }

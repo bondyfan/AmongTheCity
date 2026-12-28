@@ -23,7 +23,7 @@ fleet.group.traverse(o=>{
   }
 });
 
-function setup(mobile=false,reduced=false,cars=[]) {
+function setup(mobile=false,reduced=false,cars=[],extended=false) {
   const ground = (x,z) => 213+.003*x+.007*z;
   const root = new THREE.Group(), scene = new THREE.Scene();
   scene.add(root);
@@ -31,8 +31,8 @@ function setup(mobile=false,reduced=false,cars=[]) {
   let car = Object.freeze({x:27.298,z:-119.702,heading:1.75*Math.PI});
   const ctx = { player, scene, get loanCar() {return car;},
     get camera() {assert.fail('cinematic lens is owned by the director');},
-    traffic:Object.freeze({cars}) };
-  const shot = createShot({ctx,root,ground,mobile,reduced});
+    traffic:Object.freeze({cars:Array.isArray(cars) ? new Set(cars) : cars}) };
+  const shot = createShot({ctx,root,ground,mobile,reduced,extended});
   return { root, scene, player, car, changeCar(c) {car=c;}, ...shot };
 }
 
@@ -208,5 +208,89 @@ test('terminal: skip before first frame and mid-shot releases only owned resourc
     for (const o of owned) if (o.addEventListener) assert.ok(calls.includes(o));
     assert.equal(root.children.length,0);
     assert.equal(root.parent,scene);
+  }
+});
+
+test('free opening holds the boarding lane only during the camera pass',async()=>{
+  const service={x:28,z:-131.4,mesh:new THREE.Group()};
+  const other={x:28,z:-126.5,mesh:new THREE.Group()};
+  const shot=setup(false,false,[service,other],true);
+  const {root,player,sample}=shot;
+  try {
+    const bus=root.getObjectByName('terminal-bus');
+    const guest=root.getObjectByName('terminal-f17');
+    const camera=new THREE.PerspectiveCamera();
+    const at=sample(-7.6), initial=bus.position.x;
+    assert.equal(service.mesh.visible,false);
+    assert.equal(other.mesh.visible,true);
+    await Promise.resolve();
+    assert.equal(service.mesh.visible,true);
+    assert.notDeepEqual(sample(0),at);
+    assert.ok(initial-bus.position.x>26);
+    const end=sample(9.45);
+    const [x,y,z]=end.eye;
+    assert.equal(x,player.pos.x);
+    assert.ok(Math.abs(z-player.pos.z-5*Math.cos(.26))<1e-8);
+    assert.ok(Math.abs(y-player.y-2.3-5*Math.sin(.26))<1e-8);
+    assert.ok(Math.abs(end.target[1]-player.y-1.5)<1e-8);
+    assert.equal(end.fov,55);
+    let last;
+    for(let i=-456;i<=567;i++){
+      const t=i/60, {eye,target,far}=sample(t);
+      if(t<=7.5) assert.equal(far,245);
+      if(t>=9.2) assert.equal(far,undefined);
+      camera.position.fromArray(eye);
+      camera.lookAt(...target);
+      const radius=Math.hypot(eye[0]-x,eye[2]-z+10.63);
+      assert.ok(Math.abs(radius-10.63)<1e-8);
+      if(last) {
+        const step=camera.position.clone().sub(last.eye);
+        const right=new THREE.Vector3(1,0,0).applyQuaternion(last.q);
+        assert.ok(step.dot(right)>0,'rightward travel at '+t);
+        assert.ok(step.y>=-1e-8 && step.y<.006,'level glide at '+t);
+        assert.ok(step.length()<.064,'orbit step at '+t);
+        assert.ok(camera.quaternion.angleTo(last.q)<.008,'orbit turn at '+t);
+      }
+      last={eye:camera.position.clone(),q:camera.quaternion.clone()};
+      assert.ok(Math.hypot(eye[0]-22.1,eye[2]+135.3)>1.07,'clear timetable');
+      if(i===0) assert.ok(guest.position.z>-132.7,'aboard before the lens leaves');
+    }
+    assert.equal(root.getObjectByName('terminal-platform').visible,false);
+    sample(1);
+    assert.equal(service.mesh.visible,false);
+  } finally {shot.dispose();}
+  assert.equal(service.mesh.visible,true);
+  assert.equal(other.mesh.visible,true);
+});
+
+test('the coach hands off at the occupied berth or rolls clear of an empty one',async()=>{
+  const service={kind:'bus',x:28.24,z:-131.46,mesh:new THREE.Group()};
+  const occupied=setup(false,false,new Set([service]),true);
+  const empty=setup(false,false,new Set(),true);
+  try {
+    const bus=shot=>shot.root.getObjectByName('terminal-bus');
+    const door=empty.root.getObjectByName('terminal-door');
+    for(const shot of [occupied,empty]) shot.sample(-.7);
+    assert.ok(Math.abs(door.rotation.y)>1.4);
+    for(const shot of [occupied,empty]) shot.sample(1.7);
+    assert.equal(Math.abs(door.rotation.y),0);
+    const start=bus(empty).position.x;
+    const match=occupied.sample(3.19);
+    assert.equal(service.mesh.visible,false);
+    assert.equal(bus(occupied).position.x,service.x);
+    assert.deepEqual(empty.sample(3.19),match);
+    await Promise.resolve();
+    occupied.sample(3.21);
+    assert.equal(service.mesh.visible,true);
+    assert.equal(occupied.root.getObjectByName('terminal-platform').visible,false);
+    assert.ok(bus(empty).position.x<start-2);
+    assert.equal(empty.root.getObjectByName('terminal-island').visible,false);
+    assert.equal(empty.root.getObjectByName('terminal-platform').visible,true);
+    empty.sample(8.55);
+    assert.ok(bus(empty).position.x < 0);
+    assert.equal(service.x,28.24);
+  } finally {
+    occupied.dispose();
+    empty.dispose();
   }
 });

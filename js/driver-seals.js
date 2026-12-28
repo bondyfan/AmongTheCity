@@ -4,7 +4,7 @@ import { cabinMaterial } from './cabin-light.js';
 // The scuttle and mirror seals share the cabin's sprung frame with the
 // bonnet and door skins, so all of their vertices stay in body coordinates.
 export function cabinSeals(s, faces, hull) {
-  const pos=[], colours=[], index=[];
+  const pos=[], colours=[], index=[], windowStrips={};
   const foot=s.g?Math.max(s.pillarX,s.iwF+.017):s.pillarX;
   const y=s.beltY, z=s.cowlZ, top=s.scrY;
   const half=Math.max(foot+.012,s.iwF+.044);
@@ -156,15 +156,20 @@ export function cabinSeals(s, faces, hull) {
         at(x-.007,belt-.031,d)
       ];
     };
-    const start=z+.075;
+    const start=z+.075, first=index.length;
     let last=sill(start);
     for(let i=1;i<=5;i++){
       const row=sill(start+(s.bpillarZ+.014-start)*i/5);
       bridge(last,row,[seal,edge,soft,soft,seal,0x353942,seal,recess]);
       last=row;
     }
+    // Put the two moving strips at opposite ends of the index buffer.
+    // Opening either door leaves a single continuous range on the body.
+    windowStrips[side]=index.length-first;
+    if(side<0)index.unshift(...index.splice(first));
   }
   const g=new THREE.BufferGeometry(),xyz=new THREE.Float32BufferAttribute(pos,3);
+  g.userData.windowStrips=windowStrips;
   g.setAttribute('position',xyz);
   g.setAttribute('color',new THREE.Float32BufferAttribute(colours,3));
   g.setIndex(index);

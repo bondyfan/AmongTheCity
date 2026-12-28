@@ -19,7 +19,7 @@ files = ['index.html', 'package.json', 'server-config.js', 'server-city/races/co
          'js', 'css', 'libs', 'desktop/native/node_modules', 'tests/three-alias.mjs',
          'tests/native-webgpu/check.mjs', 'public/icons/city-512.png', 'public/data/ground',
          'public/data/regions/cz']
-files += ['public/assets/'+part for part in ('people','stores','miru','miru-ultra',
+files += ['public/assets/'+part for part in ('creator','people','stores','miru','miru-ultra',
           'brozanska-ultra','sounds','voices','flight','spaceflight')]
 files += [str(p.relative_to(root)) for p in (root/'desktop/native').glob('*.mjs')]
 files.append('desktop/native/package.json')

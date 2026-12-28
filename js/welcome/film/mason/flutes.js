@@ -3,6 +3,15 @@ import { texture } from './finish.js';
 
 const TAU=Math.PI*2;
 
+// Integral of a smooth speed ramp. Subtract the braking ramp to bring
+// the cutter to rest before withdrawal, independently of frame rate.
+function ramp(t,seconds) {
+  if (t<=0) return 0;
+  if (t>=seconds) return t-.5*seconds;
+  const u=t/seconds;
+  return t*u*u*(1-.5*u);
+}
+
 // The two broad lands really twist around the core. Map reflections by
 // normal angle, so the sky and work light stay put when the bit spins.
 export function flutes(tool) {
@@ -13,11 +22,15 @@ export function flutes(tool) {
     for(let j=0;j<count;j++) {
       const k=i*count+j, next=i*count+(j+1)%count;
       const a=j/count*TAU+x*111;
-      const r=i===rows ? .0019 : i===rows-1 ? .0089 : radius[j%12];
+      // The four carbide edges project just beyond the steel lands.
+      // Taper into a closed point, visible after the chuck lifts clear.
+      const cutter=i>=rows-3;
+      const r=i===rows ? 0 : cutter ? (j%6 ? .0042 : .00935) : radius[j%12];
       pos.push(x,r*Math.cos(a),r*Math.sin(a));
-      const wear=(r>.0088 ? 1 : r>.0065 ? .56 : .17)*(.84+.16*Math.sin(i*12+j*.8));
+      const wear=(cutter ? .88 : r>.0088 ? 1 : r>.0065 ? .56 : .17)*(.84+.16*Math.sin(i*12+j*.8));
       colour.push(wear,wear*.995,wear*.95);
-      if (i<rows) index.push(k,next,k+count,next,next+count,k+count);
+      if (i<rows) index.push(k,next,k+count);
+      if (i<rows-1) index.push(next,next+count,k+count);
     }
   }
   const geo=new T.BufferGeometry();
@@ -49,8 +62,9 @@ export function flutes(tool) {
   const bit=new T.Mesh(geo,mat);
   bit.name='mason-bit';
   tool.add(bit);
-  return t=>{
-    const angle=t*39-.53*Math.sin(10*t);
+  return (t,duration)=>{
+    const travel=ramp(t,.135)-ramp(t-duration+.19,.19);
+    const angle=travel*39-.45*Math.sin(10*travel);
     bit.rotation.x=angle;
     map.offset.x=angle/TAU;
   };

@@ -170,6 +170,10 @@ export function geometryBuffers(device, entry, geometry) {
   } else if (changed) {
     entry.vertices = uploadVertices(device,entry.vertices,a);
   }
+  if (entry.crowd !== undefined && (changed || index !== entry.index || index?.version !== entry.indexVersion)) {
+    entry.crowd?.indices.destroy();
+    entry.crowd = undefined;
+  }
   if (index && (index !== entry.index || index.version !== entry.indexVersion)) {
     const src = index.array;
     const words = src instanceof Uint32Array;
@@ -216,6 +220,7 @@ export class ResourceCache {
         this.items.delete(source);
         entry.vertices?.destroy();
         entry.indices?.destroy();
+        entry.crowd?.indices.destroy();
         entry.texture?.destroy();
       }};
       source.addEventListener('dispose',entry.free);

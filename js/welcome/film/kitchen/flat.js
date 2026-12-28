@@ -124,5 +124,5 @@ export function flatVisit(sim,stage,root) {
     house.flat=flat;
     house.home.draw(flat ? homeDetails(house,flat) : []);
   }
-  return {show,dispose,get unit(){return unit;}};
+  return {show,dispose,get unit(){return unit;},get glass(){return house?.m._glass;}};
 }

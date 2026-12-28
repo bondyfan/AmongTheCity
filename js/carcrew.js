@@ -16,6 +16,7 @@
 // (js/cardoor.js setDriver, setPassenger).
 
 import * as THREE from 'three';
+import { mix32 } from './characters/cast.js';
 import { bindSeat, touchSeat, seatKey, CIVS } from './characters/seatrows.js';
 
 const DRIVER = [0.035, 0.04, 0.06, 1];
@@ -46,8 +47,11 @@ export function bornCrew() {
   return crew('s' + key, DRIVER, key, null);
 }
 
-/** The stock crew of a job (a patrol car, an ambulance). */
-export const roleCrew = (role) => { const key = stockKey(role); return crew('s' + key, DRIVER, key, null); };
+/** Scheduled cars keep their driver across streaming and co-op spawn order. */
+export function roleCrew(role, tripSeed) {
+  const key = stockKey(role, tripSeed == null ? 0 : mix32(tripSeed, 0x64ca));
+  return crew('s' + key, DRIVER, key, null);
+}
 
 /**
  * Exactly who is in the front seats.

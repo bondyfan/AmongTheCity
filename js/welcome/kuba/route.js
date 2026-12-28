@@ -1,6 +1,7 @@
 import { STATION_DROPOFF as STATION } from '../station-meet.js';
 
 export { STATION };
+export const FARE = 850;
 // Czech world coordinates in metres, tile 0_-1. Palackého třída by the
 // Palác entrance. The footway runs from (846,-487.9) to (873.7,-497.5).
 export const PALAC = { x: 861, z: -484.5 };
@@ -39,10 +40,11 @@ export function directions(ctx) {
   let pin = null, target = null, previous = null;
   const owns = () => pin && ctx.worldMap?.waypoint === pin && !ctx.worldMap.followUid;
   return {
-    point(at) {
+    point(at, requested = false) {
       const map = ctx.worldMap;
-      if (!map || target === at || (pin && !owns()) || map.followUid) return;
-      if (!pin) previous = map.waypoint;
+      if (!map) return;
+      if (!requested && (target === at || (pin && !owns()) || map.followUid)) return;
+      if (!owns()) previous = map.followUid ? null : map.waypoint;
       map.setWaypoint(at.x,at.z);
       pin = map.waypoint;
       target = at;

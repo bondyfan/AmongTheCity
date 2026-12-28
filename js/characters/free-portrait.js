@@ -1,43 +1,35 @@
 // A single posed player, drawn only on a change, resize or drag. Use the
 // city's skinned vertex layout without allocating its world, sky or shadows.
-import { Matrix4, PerspectiveCamera, WebGPUCoordinateSystem } from 'three';
+import { Matrix4, OrthographicCamera, PerspectiveCamera, Vector3, WebGPUCoordinateSystem } from 'three';
 import { geometryBuffers, upload, vertexLayout } from '../webgpu/geometry.js';
 import { avatar } from './avatars.js';
 import { makeHuman } from './human.js';
-import { decodeLook } from './appearance.js';
+import { decodeLook, validLook } from './appearance.js';
+import { portraitLight } from './portrait-light.js';
+import { faceMaps, portraitGeometry } from './portrait-detail.js';
+import { bindFace } from './face-geometry.js';
 
-const shader = `
-struct View { mvp:mat4x4f, model:mat4x4f, tile:vec4f, tint:vec4f }
-@group(0) @binding(0) var<uniform> view:View;
-@group(0) @binding(1) var<storage,read> bones:array<mat4x4f>;
-@group(0) @binding(2) var picture:texture_2d<f32>;
-@group(0) @binding(3) var linearSampler:sampler;
-struct Vertex {
-  @builtin(position) clip:vec4f,
-  @location(0) normal:vec3f,
-  @location(1) uv:vec2f,
-  @location(2) color:vec3f
+const rigid = new Float32Array(new Matrix4().elements);
+const noGuides = new Float32Array(4);
+function model(code, worn) {
+  const look = decodeLook(validLook(code));
+  const av = look && avatar(look.body);
+  if (!av) throw Error('Postava není k dispozici.');
+  const head = look.head === look.body ? null : avatar(look.head);
+  const person = makeHuman(av, {height:av.height,indoors:true,cut:look.cut,worn},
+    {near:true,seed:.37,calm:true,head});
+  // Keep the standing pose for a consistent, front-facing portrait. Sampling
+  // an idle clip here could freeze a glance over the shoulder in the gallery.
+  person.state.kind = 'proc';
+  if (av.meta?.hg) {
+    const open = av.meta.build === 'full' ? .235 : .14;
+    person.parts.armL.rotation.z = -open;
+    person.parts.armR.rotation.z = open;
+    person.parts.elbowL.rotation.x = person.parts.elbowR.rotation.x = .085;
+  }
+  try { person.pose(); } catch (e) { person.dispose(); throw e; }
+  return person;
 }
-@vertex fn pose(@location(0) p:vec4f, @location(1) n:vec4f, @location(2) color:vec4f,
-  @location(3) uv:vec2f, @location(5) j:vec4u, @location(6) w:vec4f) -> Vertex {
-  let skin = bones[j.x]*w.x + bones[j.y]*w.y + bones[j.z]*w.z + bones[j.w]*w.w;
-  var out:Vertex;
-  out.clip = view.mvp * skin * vec4f(p.xyz,1);
-  out.normal = (view.model * skin * vec4f(n.xyz,0)).xyz;
-  out.uv = view.tile.xy + uv * view.tile.zw;
-  out.color = select(view.tint.rgb,color.rgb,color.a>0);
-  return out;
-}
-@fragment fn shade(v:Vertex) -> @location(0) vec4f {
-  let tex = textureSample(picture,linearSampler,v.uv);
-  if (tex.a < .46) { discard; }
-  let n = normalize(v.normal);
-  let key = max(dot(n,normalize(vec3f(-.5,.7,-.85))),0.);
-  let rim = pow(1.-abs(n.z),3.);
-  let light = vec3f(.56,.61,.72) + vec3f(.92,.84,.73)*key;
-  let base = select(v.color,tex.rgb,view.tint.a>0.);
-  return vec4f(pow(base*light + rim*vec3f(.12,.08,.05),vec3f(.4545)),1.);
-}`;
 
 export async function freePortrait(canvas, signal, failed) {
   const adapter = await navigator.gpu?.requestAdapter();
@@ -45,12 +37,14 @@ export async function freePortrait(canvas, signal, failed) {
   if (!adapter) throw Error('WebGPU');
   const device = await adapter.requestDevice();
   if (signal.aborted) { device.destroy(); return; }
-  const context = canvas.getContext('webgpu');
-  let person, depth, color, frame, drag, disposed = false, yaw = .18, face = false;
-  const rows = [];
+  const main = {canvas,context:canvas.getContext('webgpu'),rows:[]};
+  let tile, person, frame, drag, disposed = false, yaw = -.30, face = false;
   const camera = new PerspectiveCamera(28,1,.05,12);
   camera.coordinateSystem = WebGPUCoordinateSystem;
-  const transform = new Matrix4(), uniforms = new Float32Array(40);
+  const light = new OrthographicCamera(-1,1,1,-1,.1,4.1);
+  light.coordinateSystem = WebGPUCoordinateSystem;
+  const direction = new Vector3(-.69,.45,-.76).normalize();
+  const transform = new Matrix4(), uniforms = new Float32Array(68);
   const resize = new ResizeObserver(schedule);
   function close() {
     if (disposed) return;
@@ -58,7 +52,8 @@ export async function freePortrait(canvas, signal, failed) {
     resize.disconnect();
     cancelAnimationFrame(frame);
     person?.dispose();
-    context?.unconfigure();
+    main.context?.unconfigure();
+    tile?.context.unconfigure();
     device.destroy();
   }
   function fail() {
@@ -70,10 +65,20 @@ export async function freePortrait(canvas, signal, failed) {
   device.lost.then(fail);
   device.addEventListener('uncapturederror', fail);
   const format = navigator.gpu.getPreferredCanvasFormat();
-  let pipeline, sampler;
+  let pipeline, sampler, caster, depth, compare, faceMap;
   try {
-    context.configure({device,format,alphaMode:'premultiplied'});
-    const module = device.createShaderModule({code:shader});
+    main.context.configure({device,format,alphaMode:'premultiplied'});
+    const module = device.createShaderModule({code:portraitLight});
+    caster = await device.createRenderPipelineAsync({
+      layout:'auto', vertex:{module,entryPoint:'pose',buffers:[vertexLayout]},
+      fragment:{module,entryPoint:'castDepth',targets:[]},
+      depthStencil:{format:'depth24plus',depthWriteEnabled:true,depthCompare:'less'},
+    });
+    if (disposed) return;
+    depth = device.createTexture({size:[1024,1024],format:'depth24plus',
+      usage:GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING});
+    compare = device.createSampler({magFilter:'linear',minFilter:'linear',compare:'less-equal'});
+    faceMap = faceMaps(device,signal,schedule);
     pipeline = await device.createRenderPipelineAsync({
       layout:'auto', vertex:{module,entryPoint:'pose',buffers:[vertexLayout]},
       fragment:{module,entryPoint:'shade',targets:[{format}]},
@@ -83,9 +88,18 @@ export async function freePortrait(canvas, signal, failed) {
     sampler = device.createSampler({magFilter:'linear',minFilter:'linear'});
   } catch (e) { close(); throw e; }
 
-  function part(pass, mesh, row) {
-    const { geometry:g, material:m } = mesh;
-    geometryBuffers(device,row,g);
+  function prepare(mesh,row,av,surface,closeup) {
+    const m = mesh.material;
+    const g = mesh.hgFace ? mesh.hgFace(mesh.geometry) : mesh.geometry;
+    if (av) row.shaped = !!g.userData.shaped;
+    const portrait = portraitGeometry(g);
+    geometryBuffers(device,row,portrait);
+    const guides = portrait.guides ?? noGuides;
+    if (row.guides !== guides) {
+      row.guides = guides;
+      row.strands = upload(device,row.strands,guides,GPUBufferUsage.STORAGE);
+    }
+    row.locks = closeup && portrait.locks;
     const map = m.map, image = map?.image;
     if (!row.texture || image !== row.image) {
       row.texture?.destroy();
@@ -96,67 +110,136 @@ export async function freePortrait(canvas, signal, failed) {
       if (image) device.queue.copyExternalImageToTexture({source:image},{texture:row.texture},size);
       else device.queue.writeTexture({texture:row.texture},new Uint8Array([255,255,255,255]),{},size);
     }
-    transform.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).multiply(mesh.matrixWorld);
+    transform.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
     transform.toArray(uniforms);
     mesh.matrixWorld.toArray(uniforms,16);
     uniforms.set([map?.offset.x ?? 0,map?.offset.y ?? 0,map?.repeat.x ?? 1,map?.repeat.y ?? 1],32);
     m.color.toArray(uniforms,36);
-    uniforms[39] = image ? 1 : 0;
+    uniforms[39] = m.opacity;
+    uniforms[40] = m.userData.frank ? 2 : av?.meta?.hg ? 1 : 0;
+    uniforms[41] = surface.scale;
+    uniforms[42] = g.userData.hgLevel === 0 ? 1 : 0;
+    transform.multiplyMatrices(light.projectionMatrix,light.matrixWorldInverse).toArray(uniforms,44);
+    camera.position.toArray(uniforms,60);
+    direction.toArray(uniforms,64);
+    uniforms[67] = light.right / 512;
+    let pose = mesh.skeleton?.boneMatrices ?? rigid;
+    const garment = m.userData.garment;
+    uniforms[43] = 0;
+    if (garment && (garment[4] || garment[5] || garment[6])) {
+      uniforms[43] = -pose.length / 16;
+      const data = new Float32Array(pose.length + garment.length);
+      data.set(pose);
+      data.set(garment,pose.length);
+      pose = data;
+    }
+    uniforms[63] = -1;
+    row.light = upload(device,row.light,uniforms,GPUBufferUsage.UNIFORM);
+    uniforms[63] = 1;
     row.view = upload(device,row.view,uniforms,GPUBufferUsage.UNIFORM);
-    row.pose = upload(device,row.pose,mesh.skeleton.boneMatrices,GPUBufferUsage.STORAGE);
-    pass.setBindGroup(0,device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[
-      {binding:0,resource:{buffer:row.view}}, {binding:1,resource:{buffer:row.pose}},
-      {binding:2,resource:row.texture.createView()}, {binding:3,resource:sampler},
-    ]}));
+    row.pose = upload(device,row.pose,pose,GPUBufferUsage.STORAGE);
+    const shared = [{binding:1,resource:{buffer:row.pose}}, {binding:7,resource:{buffer:row.strands}},
+      {binding:2,resource:row.texture.createView()}, {binding:3,resource:sampler}];
+    row.shadow = device.createBindGroup({layout:caster.getBindGroupLayout(0),entries:[
+      {binding:0,resource:{buffer:row.light}}, ...shared,
+    ]});
+    row.lit = device.createBindGroup({layout:pipeline.getBindGroupLayout(0),entries:[
+      {binding:0,resource:{buffer:row.view}}, ...shared, {binding:4,resource:surface.texture.createView()},
+      {binding:5,resource:depth.createView()}, {binding:6,resource:compare},
+    ]});
+    row.range = g.drawRange;
+    row.size = g.attributes.position.count;
+  }
+  function part(pass,row,group) {
+    pass.setBindGroup(0,group);
     pass.setVertexBuffer(0,row.vertices);
-    const {start,count} = g.drawRange;
+    const {start,count} = row.range;
     if (row.index) {
       pass.setIndexBuffer(row.indices,row.format);
       pass.drawIndexed(Math.min(count,row.index.count-start),1,start);
-    } else pass.draw(Math.min(count,g.attributes.position.count-start),1,start);
+      if (group===row.lit && row.locks) {
+        for (const lock of row.locks) pass.drawIndexed(lock.count,9,lock.start,0,1);
+      }
+    } else pass.draw(Math.min(count,row.size-start),1,start);
   }
 
-  function draw() {
-    const w = canvas.clientWidth, h = canvas.clientHeight;
-    if (disposed || !person || !w || !h) return;
-    const scale = Math.min(devicePixelRatio, 960 / Math.max(w,h));
+  function draw(target, actor, closeup, angle) {
+    const {canvas,context,rows} = target;
+    const w = target === main ? canvas.clientWidth : 144, h = target === main ? canvas.clientHeight : 176;
+    if (disposed || !actor || !w || !h) return;
+    const scale = target === main ? Math.min(Math.max(1.35,devicePixelRatio), 1280 / Math.max(w,h)) : 1;
     const size = [Math.round(w*scale), Math.round(h*scale)];
-    if (!depth || canvas.width !== size[0] || canvas.height !== size[1]) {
+    if (!target.depth || canvas.width !== size[0] || canvas.height !== size[1]) {
       [canvas.width,canvas.height] = size;
-      depth?.destroy();
-      color?.destroy();
+      target.depth?.destroy();
+      target.color?.destroy();
       const opts = {size,sampleCount:4,usage:GPUTextureUsage.RENDER_ATTACHMENT};
-      depth = device.createTexture({...opts,format:'depth24plus'});
-      color = device.createTexture({...opts,format});
+      target.depth = device.createTexture({...opts,format:'depth24plus'});
+      target.color = device.createTexture({...opts,format});
     }
-    const height = person.avatar.height;
-    const y = face ? height-.19 : height*.52;
+    const height = actor.avatar.height;
+    const portrait = closeup && target===main && actor.avatar.meta?.hg;
+    const frank = portrait && actor.preset==='frank';
+    const y = closeup ? height-(frank ? .095 : portrait ? .129 : .14) : height*.52;
     camera.aspect = w/h;
-    camera.position.set(0,y+.04, -(face ? 1.49 : height*2.52) * Math.max(1,.54/camera.aspect));
+    camera.fov = portrait ? 17 : 28;
+    const distance = frank ? 1.17 : portrait ? 1.27 : closeup ? .93 : height*2.52;
+    camera.position.set(0,y+(frank ? -.11 : .04), -distance * Math.max(1,.54/camera.aspect));
     camera.lookAt(0,y,0);
     camera.updateMatrixWorld();
     camera.updateProjectionMatrix();
-    person.group.rotation.y = yaw;
-    person.group.updateMatrixWorld(true);
+    const width = closeup ? .39 : height*.76;
+    light.left = light.bottom = -width;
+    light.right = light.top = width;
+    light.position.copy(direction).multiplyScalar(2);
+    light.position.y += y;
+    light.lookAt(0,y,0);
+    light.updateMatrixWorld();
+    light.updateProjectionMatrix();
+    actor.group.rotation.y = angle+(actor.preset==='frank' && target===main ? .48 : 0);
+    actor.group.updateMatrixWorld(true);
+    // The static pose has no world camera to trigger HG's normal LOD hook.
+    // Only the large preview requests the near mesh. A failed request keeps
+    // the already posed street mesh, including on mobile.
+    if (target === main && actor.avatar.nearGeometry) actor.parts.cluster.geometry = actor.avatar.nearGeometry;
+    else if (actor.avatar.selectStreet) actor.parts.cluster.geometry = actor.avatar.selectStreet();
+    const cluster = actor.parts.cluster;
+    if (cluster.material.userData.garment && !cluster.material.userData.frank && cluster.material !== actor.avatar.material) {
+      cluster.material.map = actor.avatar.material.map;
+    }
+    const surface = faceMap(portrait ? actor.avatar : null);
+    let count = 0;
+    actor.group.traverseVisible(mesh => {
+      if (mesh.isSkinnedMesh || (mesh.isMesh && mesh.parent === actor.parts.headS)) {
+        prepare(mesh,rows[count++] ??= {},mesh===cluster ? actor.avatar : null,surface,portrait);
+      }
+    });
     const encoder = device.createCommandEncoder();
+    const shadow = encoder.beginRenderPass({colorAttachments:[],
+      depthStencilAttachment:{view:depth.createView(),depthClearValue:1,depthLoadOp:'clear',depthStoreOp:'store'}});
+    shadow.setPipeline(caster);
+    for (let i=0;i<count;i++) part(shadow,rows[i],rows[i].shadow);
+    shadow.end();
     const pass = encoder.beginRenderPass({
-      colorAttachments:[{view:color.createView(),resolveTarget:context.getCurrentTexture().createView(),
+      colorAttachments:[{view:target.color.createView(),resolveTarget:context.getCurrentTexture().createView(),
         clearValue:[0,0,0,0],loadOp:'clear',storeOp:'discard'}],
-      depthStencilAttachment:{view:depth.createView(),depthClearValue:1,depthLoadOp:'clear',depthStoreOp:'discard'},
+      depthStencilAttachment:{view:target.depth.createView(),depthClearValue:1,depthLoadOp:'clear',depthStoreOp:'discard'},
     });
     pass.setPipeline(pipeline);
-    let i = 0;
-    person.group.traverseVisible(mesh => {
-      if (mesh.isSkinnedMesh) part(pass,mesh,rows[i++] ??= {});
-    });
+    for (let i=0;i<count;i++) part(pass,rows[i],rows[i].lit);
     pass.end();
     device.queue.submit([encoder.finish()]);
     canvas.dataset.api = 'webgpu';
+    canvas.dataset.body = actor.avatar.id;
+    canvas.dataset.preset = actor.preset ?? '';
+    canvas.dataset.shaped = String(rows[0].shaped);
+    canvas.dataset.surface = String(surface.scale>0);
+    canvas.dataset.detail = String(actor.parts.cluster.geometry.userData.hgLevel ?? '');
   }
   function schedule() {
     if (!disposed && !frame) frame = requestAnimationFrame(() => {
       frame = 0;
-      try { draw(); } catch { fail(); }
+      try { draw(main,person,face,yaw); } catch { fail(); }
     });
   }
   resize.observe(canvas);
@@ -170,21 +253,54 @@ export async function freePortrait(canvas, signal, failed) {
     schedule();
   }, {signal});
   canvas.addEventListener('lostpointercapture', () => { drag = null; }, {signal});
-  let current;
-  return (code, closeup) => {
+  let current, outfit, updateFace;
+  function show(code, closeup, worn) {
     if (disposed) return;
     try {
-      if (current !== code) {
-        person?.dispose();
-        const look = decodeLook(code), av = avatar(look.body);
-        person = makeHuman(av, {height:av.height,indoors:true,cut:look.cut},
-          {near:true,seed:.37,calm:true,head:avatar(look.head)});
-        person.pose();
+      const look = current !== code && decodeLook(code);
+      if (look && updateFace && person.avatar.id === look.body && person.preset===look.preset && outfit === worn) {
+        updateFace(look.face);
         current = code;
-        for (const a of new Set([person.avatar,person.headAvatar])) a.hiWait?.then(schedule);
+      } else if (current !== code || outfit !== worn) {
+        const next = model(code,worn);
+        person?.dispose();
+        person = next;
+        current = code;
+        outfit = worn;
+        const av = person.avatar;
+        const selected = decodeLook(code);
+        updateFace = av.meta?.hg ? bindFace(person,selected?.face,schedule,selected?.preset) : null;
+        if (av.selectDetail) {
+          av.selectDetail(0,person.parts.cluster.geometry);
+          av.detailWait?.then(() => { if (next === person) schedule(); });
+        }
+        av.selectStreet?.();
+        av.streetWait?.then(() => { if (next === person) schedule(); });
+        for (const a of new Set([av,person.headAvatar])) a.hiWait?.then(schedule);
       }
       face = closeup;
       schedule();
     } catch { fail(); }
-  };
+  }
+  async function thumbnail(code, closeup) {
+    if (disposed) return '';
+    if (!tile) {
+      const canvas = document.createElement('canvas'), context = canvas.getContext('webgpu');
+      context.configure({device,format,alphaMode:'premultiplied'});
+      tile = {canvas,context,rows:[]};
+    }
+    const actor = model(code);
+    try {
+      const look=decodeLook(code);
+      if (look?.preset) {
+        bindFace(actor,look.face,null,look.preset);
+        await actor.faceWait;
+        if (disposed || !actor.parts.cluster.material.userData.frank) return '';
+      }
+      draw(tile,actor,closeup,.08);
+      if (look?.preset && tile.canvas.dataset.shaped!=='true') return '';
+      return tile.canvas.toDataURL();
+    } finally { actor.dispose(); }
+  }
+  return {show,thumbnail};
 }

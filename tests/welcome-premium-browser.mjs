@@ -79,7 +79,7 @@ try {
     return route.abort();
   });
   await page.goto(url + '?devmode&people=off', {waitUntil:'domcontentloaded',timeout:85000});
-  const entry = page.locator('.atc-app-actions .atc-premium-entry');
+  const entry = page.locator('.atc-menu-card .atc-premium-entry');
   const root = page.locator('.atc-premium');
   const back = root.locator('.premium-back'), close = root.locator('.atc-pn-close');
   const focused = loc => loc.evaluate(node => document.activeElement === node);
@@ -169,14 +169,13 @@ try {
   }));
   assert.equal(await storage(),before);
   assert.deepEqual(errors,[]);
-  // The first click now opens the character picker. Dismissing it restores the same menu.
-  await page.locator('.atc-welcome').click();
-  await page.getByRole('dialog',{name:'Tvoje postava'}).waitFor();
-  await page.keyboard.press('Escape');
-  await page.locator('#atc-menu:not([inert])').waitFor();
-  assert.ok(await focused(page.locator('.atc-welcome')));
-  assert.equal(await entry.count(),1);
-  console.log('PASS', touch ? 'touch' : 'desktop', 'menu, focus, gestures, 20 reopens, storage, return', fps);
+  // The integrated menu must dispose its entry and the cached panel synchronously on pick.
+  assert.ok(await page.evaluate(() => {
+    document.querySelector('.atc-welcome').click();
+    return !document.querySelector('.atc-premium,.atc-premium-entry,.atc-premium-css,[data-scroll="premium"]') &&
+      !!document.querySelector('.atc-menu-out');
+  }));
+  console.log('PASS', touch ? 'touch' : 'desktop', 'menu, focus, gestures, 20 reopens, storage, cleanup', fps);
 } catch (err) {
   if (page) await capture(touch ? 'touch-error' : 'desktop-error').catch(() => {});
   throw err;

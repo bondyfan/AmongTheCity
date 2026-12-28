@@ -4,7 +4,7 @@ import { register } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { decodeMap } from '../js/mapcodec.js';
-import { stationSquare } from '../js/pardubice-square.js';
+import { stationSquare, forecourtY } from '../js/pardubice-square.js';
 import { definitions, prepare, worldAt } from '../js/station-layout.js';
 
 register(new URL('./three-alias.mjs', import.meta.url));
@@ -118,6 +118,16 @@ test('Both faces of all thirty glazed bays reach the window reflection pass', {
   const faces=windowFaces(new Mesh(b.geo()),14);
   const front=faces.filter(f=>f.n.z<-.99 && f.center.z<-89 && Math.abs(2*f.area-2.68*5.44)<.001);
   assert.equal(front.length,60,'each bay submits both triangles to the window reflection pass');
+});
+
+test('Footing follows the granite up to the angled kerb, clear of the lane and hall', () => {
+  const terrain = {heightAt: (x,z) => 221 + x*.001 - z*.002};
+  for (const [x,z] of [[14,-118],[60,-118.5],[-10,-119.5],[21,-93]]) {
+    assert.equal(forecourtY(terrain,x,z),terrain.heightAt(x,z)+.196);
+  }
+  for (const [x,z] of [[14,-120],[60,-119],[-10,-120],[21,-90],[-20,-110],[75,-110]]) {
+    assert.equal(forecourtY(terrain,x,z),null);
+  }
 });
 
 test('Paving reaches the hall through the doors, leaving both descents to the underpasses open', () => {

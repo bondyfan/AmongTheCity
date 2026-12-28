@@ -7,6 +7,27 @@ export const garmentShader = /* wgsl */ `
 const GARMENT = ${GARMENT}.;
 const HELD_WEAPON = ${HELD_WEAPON}.;
 ${peopleShader}
+// Same bind-space motion and shading inputs as the world vertex path.
+// The crowd never needs road, vehicle, building or vegetation attributes.
+@vertex fn garmentVertex(v:Vertex) -> Varying {
+  let item = items[v.index];
+  let mat = pose(v);
+  let p = mat * vec4f(garmentPoint(v,item),1.);
+  var out: Varying;
+  out.clip = project(frame.view * p);
+  out.clip.z = surfaceDepth(out.clip,item.flags.z);
+  out.position = p.xyz;
+  let m = mat3x3f(mat[0].xyz,mat[1].xyz,mat[2].xyz);
+  let squared = vec3f(dot(m[0],m[0]),dot(m[1],m[1]),dot(m[2],m[2]));
+  out.normal = normalize(m * (v.normal.xyz/max(squared,vec3f(1e-14))) + vec3f(0.,1e-10,0.));
+  out.tint = item.color * mix(vec4f(1.),v.color,item.flags.x);
+  out.uv = v.uv*item.uv.xy + item.uv.zw + v.uv.yx*item.more.xy;
+  if (item.more.z>0.) { out.uv.y = 1.-out.uv.y; }
+  out.params = v.position;
+  out.index = v.index;
+  return out;
+}
+
 fn garmentPoint(v: Vertex, item: Item) -> vec3f {
   let p = v.position.xyz;
   let slot = u32(-item.glow.w);
@@ -45,6 +66,14 @@ fn garmentColour(p: vec4f, item: Item, base: vec3f) -> vec3f {
   let style = data[1];
   if (all(style.xyz==vec3f(0.))) { return base; }
   let dyes = bones[slot+1u];
+  if (style.x < 0.) {
+    if (p.w < -.5) { return base; }
+    // HG's garment mask excludes skin and hair. Preserve the texture's
+    // light and dark accents, shoes and the original shading in the folds.
+    let light = dot(base,vec3f(.28,.57,.15));
+    let strength = .88*smoothstep(.115,.19,p.y)*(1.-smoothstep(.48,.93,light));
+    return mix(base,light*dyes[0].rgb,strength);
+  }
   let x = abs(p.x);
   let y = (p.y-cut.x)/(cut.y-cut.x);
   let h = p.y/cut.x;

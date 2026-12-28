@@ -28,6 +28,8 @@
   <link rel="stylesheet" href="css/prism.css">
   <link rel="stylesheet" href="css/room-aid.css">
   <link rel="stylesheet" href="css/touch.css">
+  <link rel="stylesheet" href="css/car-damage.css">
+  <link rel="stylesheet" href="css/compact-hud.css">
   <link rel="stylesheet" href="css/webapp.css">
   <link rel="stylesheet" href="css/menu-film.css">
   <link rel="stylesheet" href="css/free-character.css">
@@ -112,7 +114,7 @@
       <button data-radio="power" aria-keyshortcuts="R">
         <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
           <path d="M10 2v7M5.5 4.5a7.5 7.5 0 1 0 9 0"/>
-        </svg>R
+        </svg>
       </button>
       <button data-radio="prev" title="Předchozí stanice (,)" aria-label="Předchozí stanice">‹</button>
       <span role="status"><strong></strong><small></small></span>
@@ -137,10 +139,48 @@
     <div id="fuel" class="hidden">
       <div class="fu-bar"><i></i></div><span class="fu-type"></span><span class="fu-range"></span>
     </div>
-    <!-- What you are driving, for as long as you drive it: the last line of the
-         bottom-right block, under the fuel gauge (the name card over the
-         speedo is the three-second announcement of the same thing). -->
+    <!-- Keep one model name under the fuel gauge throughout the drive. -->
     <div id="car-model" class="hidden"></div>
+    <div id="car-damage" class="hidden" role="img" aria-label="Poškození vozu">
+      <svg viewBox="0 0 80 132" aria-hidden="true">
+        <path class="cd-shell" d="M12 19 Q13 7 24 5 Q40 1 56 5 Q67 7 68 19 L68 115 Q68 126 58 128 Q40 131 22 128 Q12 126 12 115Z"/>
+        <path data-part="nose" d="M18 10 Q22 5 40 5 T62 10 L54 15 H26Z"/>
+        <path data-part="hood" d="M18 21 L27 17 H53 L62 21 L63 39 Q40 32 17 39Z"/>
+        <rect x="25" y="18" width="30" height="19" rx="4" fill="#0c1521"/>
+        <path class="cd-engine" data-part="engine" d="M35 21 H45 M40 21 V24 M28 26 V32 M28 29 H31 M31 26 H35 L37 24 H45 L48 27 V32 L45 34 H36 L33 31 H31Z M48 29 L52 27 V33 L48 31"/>
+        <path data-part="tail" d="M17 110 Q40 116 63 110 L61 117 L51 125 Q40 127 29 125 L19 117Z"/>
+        <path data-part="left" d="M14 43 L20 54 V89 L14 100Z"/>
+        <path data-part="right" d="M66 43 L60 54 V89 L66 100Z"/>
+        <g class="cd-glass">
+          <path data-part="windshield" d="M17 42 Q40 35 63 42 L55 58 Q40 54 25 58Z"/>
+          <path data-part="rearGlass" d="M25 92 Q40 95 55 92 L63 107 Q40 113 17 107Z"/>
+          <path data-part="leftGlass" d="M22 56 L27 62 V88 L22 95Z"/>
+          <path data-part="rightGlass" d="M58 56 L53 62 V88 L58 95Z"/>
+        </g>
+        <path class="cd-mirrors" d="M11 45 L4 47 Q1 49 3 52 L11 50Z M69 45 L76 47 Q79 49 77 52 L69 50Z"/>
+        <g class="cd-wheels">
+          <rect data-part="fl" x="1" y="19" width="10" height="23" rx="3"/>
+          <rect data-part="fr" x="69" y="19" width="10" height="23" rx="3"/>
+          <rect data-part="rl" x="1" y="91" width="10" height="23" rx="3"/>
+          <rect data-part="rr" x="69" y="91" width="10" height="23" rx="3"/>
+        </g>
+        <g class="cd-lamps">
+          <path data-part="lampFL" d="M14 20 L16 11 L26 15 L23 18Z"/>
+          <path data-part="lampFR" d="M66 20 L64 11 L54 15 L57 18Z"/>
+          <path data-part="lampRL" d="M14 115 L25 120 V126 Q14 125 14 115Z"/>
+          <path data-part="lampRR" d="M66 115 L55 120 V126 Q66 125 66 115Z"/>
+          <rect data-part="stop" x="32" y="103" width="16" height="4" rx="2"/>
+        </g>
+        <g class="cd-alert">
+          <path d="M40 64 L51 84 H29Z"/>
+          <path d="M40 71 V77 M40 80 V81" stroke="#101822" stroke-width="2.8" stroke-linecap="round"/>
+        </g>
+      </svg>
+      <div class="cd-details" aria-hidden="true">
+        <strong></strong>
+        <span></span><span></span><span></span><small></small>
+      </div>
+    </div>
     <div id="reticle" class="hidden"><span></span></div>
     <!-- Introduction (js/tracker.js) -->
     <div id="objective" class="hidden">
@@ -150,16 +190,21 @@
       <div class="ob-keys"></div>
     </div>
     <canvas id="minimap" width="220" height="220"></canvas>
-    <!-- M was bound in main.js from the day the world map landed and has never
-         been listed here: the region is 134 km across and the one key that
-         makes it navigable was a secret. -->
+    <button id="hud-help" type="button" aria-controls="controls-hint" aria-keyshortcuts="F1"
+            title="Ovládání a stav vozu (podrž F1)" aria-label="Ovládání a stav vozu">
+      <svg width="20" height="14" viewBox="0 0 20 14" stroke="currentColor" fill="none" stroke-width="1.5" aria-hidden="true">
+        <rect x="1" y="1" width="18" height="12" rx="2.5"/>
+        <path d="M4 4.5h12M4 7h12" stroke-dasharray="1.6 1.8"/>
+        <path d="M6 10h8"/>
+      </svg>F1
+    </button>
     <div id="controls-hint">
       <span class="on-foot">
       <b>WASD</b> pohyb · <b>E</b> nastoupit/vystoupit · <b>Y</b> šatník · <b>G</b> přehled · <b>P</b> mobil ·
       <b>B</b> auto · <b>I</b> taška · <b>L</b> jízdenky · <b>M</b> mapa · <b>C</b> změna pohledu · <b>H</b> klakson
       </span>
       <span class="at-wheel">
-        <b>E</b> vystoupit · <b>M</b> mapa · <b>C</b> kamera · <b>H</b> klakson ·
+        <b>WASD</b> řídit · <b>F</b> motor · <b>E</b> vystoupit · <b>M</b> mapa · <b>C</b> kamera · <b>H</b> klakson ·
         <b>R</b> rádio · <b>,</b><b>.</b> stanice · <b>−</b><b>+</b> hlasitost
       </span>
       <span class="in-seat">

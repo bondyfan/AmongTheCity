@@ -22,7 +22,7 @@
 // Called by js/player.js; `p` is the Player. No three.
 
 import { WALK, INTERIOR, PLAYER_SCALE } from './config.js';
-import { jumpPose, landPose, vaultPose } from './bodymoves.js';
+import { jumpPose, landPose, vaultPose, pose, snapshot } from './bodymoves.js';
 import { sameLevel } from './levelsep.js';
 
 export const JUMP_V = 5.5;         // m/s up: with the game's gravity, 0.72 m and half a second
@@ -101,6 +101,8 @@ export function leap(p, world) {
   p.grounded = false;
   p.airT = 0; p.jumped = true;
   p.jumpRun = p.speed > 2.6 ? 1 : 0;
+  const j = p._cit.parts;
+  p.jumpSide = j.legR.rotation.x > j.legL.rotation.x ? 1 : 0;
   p.onLeap?.('jump');
   return 'jump';
 }
@@ -129,8 +131,17 @@ export function vaultStep(p, dt) {
   p.y = v.ty;
   p.speed = Math.min(WALK.jog, Math.max(p.speed, WALK.walk));
   p.landT = 0.1; p.landHard = 0.3;
+  p.jumpRun = 1; p.jumpSide = v.left ? 1 : 0;
   p.onLeap?.('land');
   return false;
+}
+
+// Skinned bodies blend the actual clip in the resolver. A procedural body
+// has only the joints themselves, so blend back to their stamped angles.
+function airBlend(p, weight) {
+  if (p._cit.airPose) p._cit.airPose(weight);
+  else if (weight < 1) return snapshot(p._cit.parts, p._airBase ??= {});
+  return null;
 }
 
 /**
@@ -141,10 +152,17 @@ export function vaultStep(p, dt) {
 export function airStep(p, dt, wasGrounded, fell) {
   const parts = p._cit.parts;
   if (!p.grounded) {
+    if (wasGrounded && !p.jumped) { p.jumpRun = 0; p.jumpSide = 0; }
     p.airT = (wasGrounded && !p.jumped ? 0 : p.airT) + dt;
     // a kerb or a stair is a step, not a fall: the pose comes in only once the
     // feet have been off the ground a moment (at once, for a jump)
-    if (p.jumped || p.airT > 0.2) jumpPose(parts, p.jumped ? p.airT : 1, p.vy, p.jumped ? p.jumpRun : 0);
+    if (p.jumped || p.airT > 0.2) {
+      const age = p.jumped ? p.airT : p.airT - .2;
+      const weight = Math.min(1, age / .065);
+      const base = airBlend(p, weight);
+      jumpPose(parts, p.jumped ? p.airT : 1, p.vy, p.jumpRun, p.jumpSide);
+      if (base) pose(parts, base, 1 - weight);
+    }
     return;
   }
   if (!wasGrounded) {
@@ -158,6 +176,13 @@ export function airStep(p, dt, wasGrounded, fell) {
     p.landT += dt;
     const T = 0.22 + 0.16 * p.landHard;
     if (p.landT >= T) p.landT = -1;
-    else landPose(parts, p.landT / T, p.landHard);
+    else {
+      const k = p.landT / T;
+      const u = Math.max(0, (k - .28) / .72);
+      const weight = 1 - u * u * (3 - 2 * u);
+      const base = airBlend(p, weight);
+      landPose(parts, k, p.landHard, p.jumpRun, p.jumpSide);
+      if (base) pose(parts, base, 1 - weight);
+    }
   }
 }

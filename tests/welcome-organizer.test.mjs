@@ -12,7 +12,8 @@ test('delivered save in life accepts the actual host, yields E to traffic, never
   assert.equal(p.use(),false);
   host={...hostSpot,y:221};
   assert.equal(p.use(),true);
-  assert.equal(p.retry(),false);
+  assert.equal(p.update(.1),'meet');
+  assert.equal(ctx.state.kuba.outcome,'delivered');
   ctx.traffic.cars.push({...host,speed:1});
   assert.equal(p.use(),false);
   ctx.traffic.cars[0].speed=15;

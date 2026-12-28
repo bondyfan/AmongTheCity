@@ -13,8 +13,9 @@ const touch = !!process.env.TOUCH;
 const drive = !!process.env.CAR;
 const friends = !!process.env.FRIENDS;
 const top=Array.from({length:20},(_,i)=>({id:crypto.randomUUID(),name:'Test '+(i+1),ms:99000+i*500}));
-const phase = process.env.PHASE || 'explore';
-const outcome = process.env.OUTCOME;
+const requested = process.env.PHASE || 'explore';
+const outcome = process.env.OUTCOME ?? (['station','life'].includes(requested) ? 'delivered' : undefined);
+const phase = ['missed','declined'].includes(outcome) ? 'explore' : requested;
 let scenario = 'board';
 let server, browser, page;
 const errors = [];
@@ -26,9 +27,9 @@ try {
   if (dir) await mkdir(dir,{recursive:true});
   const ready = phase => page.waitForFunction(phase => window.__atc?.game.mode==='play' &&
     !document.getElementById('enter-overlay') && __atc.career.welcome()?.phase===phase &&
-    __atc.graphicsApi==='webgpu' && document.querySelector('#atc-webgpu')?.isConnected &&
+    __atc.graphicsApi==='webgpu' && document.querySelector('#atc-webgpu')?.getContext('webgpu')?.getConfiguration()?.device &&
     __atc.career.welcomeReady() && __atc.career.debug.garage.car?.owned,phase,{timeout:285000});
-  const verify = async phase => {
+  const verify = async (phase, money = 2891) => {
     await ready(phase);
     const data = await page.evaluate(()=>{
       const {career,wallet,player}=__atc;
@@ -38,9 +39,8 @@ try {
     const {pos,api,...saved}=data;
     assert.equal(api,'webgpu');
     console.log(phase,data);
-    assert.deepEqual(saved,{kind:'fabia',color:0xab7635,fuel:drive?saved.fuel:19,damage:.13,money:2891});
+    assert.deepEqual(saved,{kind:'fabia',color:0xab7635,fuel:drive?saved.fuel:19,damage:.13,money});
     assert.ok(saved.fuel>18.8 && saved.fuel<=19);
-    if (phase==='life' && race==='finish') assert.ok(Math.hypot(pos.x-FINISH.x,pos.z-FINISH.z)<10);
   };
   server = await createServer({server:{host:'127.0.0.1',port:5482,hmr:false,watch:null},logLevel:'error',
     plugins:[{name:'observe-next',transform(code,id) {
@@ -53,7 +53,7 @@ try {
     }}]});
   await server.listen();
   const url = server.resolvedUrls.local[0];
-  browser = await chromium.launch({channel:'chrome',headless:true});
+  browser = await chromium.launch({channel:'chrome',headless:true,args:['--enable-gpu','--mute-audio']});
   page = await browser.newPage({serviceWorkers:'block',hasTouch:touch,isMobile:touch,
     viewport:touch ? {width:844,height:390} : {width:1280,height:720}});
   page.on('pageerror', e => { errors.push(e.message); console.error((e.stack||e.message).slice(0,400)); });
@@ -105,7 +105,7 @@ try {
     localStorage.setItem('atc-save-free-welcome',JSON.stringify({v:3,money:2891,played:147,savedAt:10,
       pos:drive ? {...bay,z:bay.z-1.8} : {x:stop.x-4,z:stop.z,h:Math.atan2(stop.x-4-host.x,stop.z-host.z)},
       car:{kind:'fabia',color:0xab7635,...(drive ? bay : {x:35,z:-114,h:0}),fuel:19,damage:.13},
-      welcome:{v:1,phase,revision:'fixture',kuba:{outcome},next:phase==='life'?{passed:true}:{}}}));
+      welcome:{v:1,phase,revision:'fixture',kuba:{outcome},next:phase==='life'?{completed:true}:{}}}));
     for (const key of ['atc-settings','atc-settings-mobile']) localStorage.setItem(key,JSON.stringify({preset:'low',mouseLook:false,graphicsApi:'webgpu',
       season:'summer',weather:'clear',volume:0,v:2}));
     localStorage.setItem('atc-look','1-m06-m06');
@@ -114,12 +114,12 @@ try {
   if (friends) {
     await page.getByText('Závodit proti Test 1',{exact:true}).waitFor({timeout:115000});
     await page.keyboard.press('Escape');
-    await page.locator('.db-entry').click();
-    await page.getByText('Start závodu',{exact:true}).waitFor();
-    await page.keyboard.press('Escape');
-    console.log('Direct challenge and menu opened and dismissed');
+    assert.equal(await page.locator('.db-entry:visible').count(),0);
+    console.log('Direct challenge opened and dismissed');
   }
-  await page.locator('.atc-welcome').click();
+  await page.locator('.atc-welcome:enabled').click({timeout:60000});
+  await page.locator('.fp-stage canvas[data-api=webgpu]').waitFor({timeout:65000});
+  await page.getByRole('button',{name:'Pokračovat, kde jsem skončil'}).click();
   console.log('Welcome selected');
   await verify(phase);
   const checkMap=async()=>{
@@ -195,6 +195,11 @@ try {
     if(touch) await page.getByText('Oslovit',{exact:true}).tap();
     else await page.keyboard.press('e');
     await page.locator('.db-card').waitFor({timeout:6500});
+    if (outcome==='delivered') {
+      const offer=await page.locator('.db-challenge').textContent();
+      assert.match(offer,/3:30,00/);
+      assert.match(offer,/5\s000\sKč/);
+    }
     assert.equal(await page.locator('.atc-pn-back.atc-open').count(),1);
     await page.waitForFunction(()=>!document.querySelector('.db-finishers').textContent.startsWith('Načítám'));
     console.log(scenario,await page.locator('.db-finishers').textContent());
@@ -279,7 +284,7 @@ try {
     await page.evaluate(()=>window.refuse=true);
     await page.locator('.db-primary').click();
     assert.equal(await page.locator('.db-input').inputValue(),'Petr');
-    assert.deepEqual(await page.evaluate(()=>window.starts),[['station','Petr','radio',true,true]]);
+    assert.deepEqual(await page.evaluate(()=>window.starts),[[phase,'Petr','radio',true,true]]);
     await shot('offline-refusal');
     await page.keyboard.press('Escape');
     await verify(phase);
@@ -305,7 +310,7 @@ try {
     await page.waitForFunction(()=>window.currentRace?.() && !currentRace().locked,null,{timeout:65000});
     const handoff=await page.evaluate(()=>({starts:window.starts,api:__atc.graphicsApi,car:__atc.game.car?.kind}));
     console.log('handoff',handoff);
-    assert.deepEqual(handoff,{starts:[['station','Petr','radio',true,true]],api:'webgpu',car:'octavia'});
+    assert.deepEqual(handoff,{starts:[[phase,'Petr','radio',true,true]],api:'webgpu',car:'octavia'});
     if (friends) {
       const ghosts=await page.evaluate(()=>currentRace().mapGhosts.map(g=>g.run.id));
       assert.deepEqual(ghosts,[top[0].id,top[2].id]);
@@ -335,9 +340,12 @@ try {
         }
       },FINISH);
       await page.getByText('Pokračovat ve městě',{exact:true}).waitFor();
+      if (outcome==='delivered') assert.match(await page.locator('.db-mission-result').textContent(),/Výhra.*5\s000\sKč/);
       await shot('finish');
       await page.getByText('Pokračovat ve městě',{exact:true}).click();
-      await verify(phase==='station'?'life':phase);
+      await verify(phase==='station'?'life':phase,outcome==='delivered'?7891:2891);
+      const pos=await page.evaluate(()=>__atc.player.pos);
+      assert.ok(Math.hypot(pos.x-FINISH.x,pos.z-FINISH.z)<10);
       await checkMap();
       await shot('city');
       assert.equal(await page.evaluate(()=>sessionStorage.getItem('atc-welcome-race')),null);
@@ -345,8 +353,10 @@ try {
   }
   assert.equal(await page.evaluate(()=>__atc.career.welcome().kuba.outcome),outcome);
   if (race==='finish' && ['missed','declined'].includes(outcome)) {
-    const retry=page.locator('.wn-strip').getByText('Zkusit znovu',{exact:true});
-    if (touch) await retry.tap(); else await retry.click();
+    await page.keyboard.press('p');
+    await page.locator('.ph-app').filter({hasText:'Zprávy'}).click();
+    await page.getByRole('button',{name:'Zavolat zpět'}).click();
+    await page.getByRole('button',{name:'Přijedu'}).click();
     await page.waitForFunction(()=>__atc.career.welcome().phase==='kuba' && document.querySelector('.kb-trip'));
     await shot('retry');
     assert.equal(await page.evaluate(()=>__atc.wallet.money()),2891);

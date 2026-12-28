@@ -1,6 +1,9 @@
 import { WELCOME_PHASES, welcomeState } from '../savegame.js';
 import { startWelcomeRace } from './return.js';
 import { soundtrack } from './film/sound.js';
+import { openingTimeout, reduceMotion } from './film/cut.js';
+import { campaignCard } from './campaign.js';
+import { STATION_DROPOFF } from './station-meet.js';
 
 // Vite expands literal globs at transform time. Node contract tests supply
 // mounts directly and never evaluate Vite's macro, or import a DOM scene.
@@ -11,14 +14,23 @@ const files = import.meta.env?.MODE ? import.meta.glob([
 // Start fetching alongside the world. One broken scene cannot block the rest.
 export function prepareWelcome(phase = 'film', freeMode = null) {
   const modules = {};
+  // A new character with realistic rules now enters through the local
+  // welcome profile. Keep the same picture and music for both free slots.
+  const opening = phase === 'film' && (freeMode == null || freeMode === 'start' || freeMode === 'replay');
+  const reduced = opening && reduceMotion();
   for (const [file, load] of Object.entries(files)) {
     const name = file.split('/')[1];
-    if (name === 'film' ? phase !== 'film' : freeMode && (freeMode === 'replay' || name !== 'next')) continue;
+    if (name === 'film' ? phase !== 'film' : freeMode === 'replay') continue;
+    if (freeMode && name === 'discovery') continue;
     // The menu gesture has unlocked the audio context. Fetch and decode
     // alongside the city, but leave playback to the first camera frame.
-    if (name === 'film') modules.filmSound = soundtrack();
+    if (name === 'film') modules.filmSound = soundtrack(opening && !reduced);
     modules[name] = null;
-    load().then(m => { modules[name] = m.mount; }, err => {
+    load().then(m => {
+      if (name === 'film' && !modules.filmSound) return;
+      if (name === 'film' && opening) modules.opening = m.prepareOpening(reduced);
+      modules[name] = m.mount;
+    }).catch(err => {
       console.warn('[welcome]', name, err);
       delete modules[name];
     });
@@ -36,35 +48,21 @@ const withMeet = {...stages, explore:[...stages.explore,'next'], kuba:['kuba','n
 
 /** host is the live careerHost, including its accessors. */
 export function createWelcome(host, { state, modules, ready, active, cinema, save, launchRace, free }) {
-  // Ordinary free play shares the director and the organizer. Never attach
-  // a phone call, mission rewards or a welcome revision to its saved game.
-  if (free) state = welcomeState({phase:free.opening ? 'film' : 'explore'});
+  const campaign = !!state;
+  state ??= welcomeState({phase:free?.opening ? 'film' : 'explore'});
   const live = new Map(), failed = new Set();
-  const phases = free ? { film:['film'], explore:['next'] } : launchRace ? withMeet : stages;
+  const phases = !campaign ? { film:['film'], explore:['next'] } : launchRace ? withMeet : stages;
   let started = false, disposed = false, leaving = false, filmTime = 0, skipTime = null;
-  let beforeStation;
   const filming = () => !disposed && state.phase === 'film';
   const ctx = Object.assign(host, {
     state, setPhase, finishFilm,
     save() {
-      beforeStation = null;
-      return !free && !disposed && !leaving && save();
+      return campaign && !disposed && !leaving && save();
     },
     startRace(choice) {
       if (disposed || leaving || filming() || (!choice && state.phase !== 'station')) return false;
-      if (free) {
-        leaving = free.startRace(choice);
-        return leaving;
-      }
-      // Older meet panels select station immediately before handing over.
-      // Save the original free-play phase, including an unanswered call.
-      if (choice && beforeStation) {
-        state.phase = beforeStation.phase;
-        if (beforeStation.passed !== undefined) state.next.passed = beforeStation.passed;
-      }
-      if (!ctx.save()) return false;
-      leaving = true;
-      leaving = startWelcomeRace(state.revision, choice, launchRace);
+      if (free) leaving = free.startRace(choice);
+      else if (ctx.save()) leaving = startWelcomeRace(state.revision, choice, launchRace);
       if (leaving && choice) {
         remove('kuba');
         remove('discovery');
@@ -82,10 +80,14 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
     const instance = live.get(name);
     live.delete(name);
     try { instance?.dispose?.(); } catch (err) { console.warn('[welcome] dispose', name, err); }
-    if (name === 'film' && modules.filmSound) {
+    if (name === 'film') {
       // Skipping before the module mounts must also cancel the request.
-      if (!instance) modules.filmSound.dispose();
+      if (!instance) {
+        modules.filmSound?.dispose();
+        modules.opening?.dispose();
+      }
       delete modules.filmSound;
+      delete modules.opening;
     }
   }
 
@@ -104,9 +106,8 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
   }
 
   function setPhase(phase) {
-    if (free || disposed || leaving || !WELCOME_PHASES.includes(phase) || phase === 'film') return;
+    if (!campaign || disposed || leaving || !WELCOME_PHASES.includes(phase) || phase === 'film') return;
     if (filming()) finishFilm();
-    beforeStation = phase === 'station' ? {phase:state.phase,passed:state.next.passed} : null;
     state.phase = phase;
     // Reconcile instances on the next step, outside the caller's callback.
   }
@@ -120,14 +121,12 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
 
   function mount() {
     const names = phases[state.phase];
-    // Re-mount the meet after Kuba leaves the car. His disposal hands
-    // the walking passenger to the next mount in this same update.
-    if (state.phase==='station' && live.has('kuba') && state.kuba.outcome==='delivered') remove('next');
+    // The existing meet collects the walking passenger on its next update.
     for (const name of live.keys()) if (!names.includes(name)) remove(name);
     for (const name of names) {
       if (!modules[name] || live.has(name) || failed.has(name)) continue;
       try {
-        const instance = name === 'film' ? modules.film(ctx, modules.filmSound) : modules[name](ctx);
+        const instance = name === 'film' ? modules.film(ctx, modules.filmSound, modules.opening) : modules[name](ctx);
         live.set(name, instance);
         if (!phases[state.phase].includes(name)) remove(name);
         else if (name === 'film' && !instance?.update && !instance?.afterCamera) finishFilm();
@@ -149,6 +148,21 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
   if (filming()) cinema(true);
   return {
     get filming() { return filming(); },
+    answer() {
+      const kuba = live.get('kuba');
+      return !!(ctx.active && kuba?.ringing && kuba.answer());
+    },
+    campaign() {
+      if (!campaign || disposed || leaving || filming()) return null;
+      return campaignCard(ctx, live.get('kuba'));
+    },
+    get marker() {
+      const trip = live.get('kuba');
+      if (!trip || leaving || state.phase !== 'kuba') return null;
+      const riding = state.kuba.picked && !trip.waitingForReboard;
+      const dest = riding ? STATION_DROPOFF : trip.target?.();
+      return dest && { ...dest, kind:'story', label:riding ? 'Kuba · výstup na parkovišti' : 'Kuba · vyzvednutí', rim:false };
+    },
     startRace:ctx.startRace,
     update(dt, seconds = dt) {
       if (disposed || leaving || !ready()) return;
@@ -156,10 +170,15 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
         started = true;
         // A reload mid-film resumes at the station with control.
         if (filming() && !free) ctx.save();
+        if (skipTime != null) finishFilm();
+        if (disposed) return;
       }
       if (filming()) {
         filmTime += seconds;
-        if (filmTime > 90 || (skipTime != null && filmTime - skipTime > 1.5) ||
+        // The long cut includes independent media and live scene clocks.
+        // Hidden time never consumes the budget of either version.
+        const limit = modules.opening && !modules.opening.reduced ? openingTimeout : 90;
+        if (filmTime > limit || (skipTime != null && filmTime - skipTime > 1.5) ||
             (!live.has('film') && (modules.film === undefined || filmTime > 5))) finishFilm();
         else if (!live.has('film') && (!ctx.loanCar || !ctx.trains) && filmTime < 4) return;
       } else if (ctx.active) state.elapsed += seconds;
@@ -170,8 +189,9 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
     afterCamera(dt) { if (ready()) call('afterCamera', dt); },
     use() { return ctx.active && call('use'); },
     skip() {
-      if (!filming() || !started || skipTime != null) return;
+      if (!filming() || skipTime != null || (!started && !free)) return;
       skipTime = filmTime;
+      if (!started) return remove('film');
       if (live.get('film')?.skip) call('skip');
       else finishFilm();
     },
@@ -180,7 +200,7 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
       const release = filming();
       disposed = true;
       for (const name of live.keys()) remove(name);
-      if (modules.filmSound) remove('film');
+      if (modules.filmSound || modules.opening) remove('film');
       if (release) cinema(false);
     },
   };

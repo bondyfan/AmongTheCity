@@ -1,16 +1,15 @@
-/* One row above the speedometer, on the same rail as the car name. */
+/* Keep the power button at the same spot when the tuner opens to its left. */
 #radio {
   position: absolute;
-  right: 22px;
-  bottom: 153px;
+  right: 11px;
+  bottom: 102px;
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 5px;
-  border: 1px solid var(--hud-edge);
-  border-radius: 12px;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 8px;
   color: var(--hud-ink);
-  background: rgba(8, 14, 24, .86);
+  background: #09111ef0;
   box-shadow: 0 3px 14px #0003;
   pointer-events: auto;
   font: 600 12px/1.2 system-ui, sans-serif;
@@ -20,8 +19,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  min-width: 29px;
+  min-width: 32px;
   min-height: 32px;
   border-radius: 7px;
   border: 0;
@@ -31,28 +29,52 @@
   font: 650 18px/1 system-ui, sans-serif;
 }
 #radio button:hover, #radio button:focus-visible { background: #d7edff38; color: white; }
-#radio [data-radio="power"] { padding: 0 8px; font-size: 13px; }
+#radio [data-radio="power"] { order: 1; }
 #radio [aria-pressed="true"], #radio small { color: #7de8cd; }
 #radio span { text-align: center; min-width: 80px; }
-#radio strong { display: block; font-size: 14px; }
+#radio strong { display: block; font-size: 12px; }
 #radio small { display: block; font-size: 11px; }
-#radio:is([data-state="retry"], [data-state="blocked"], [data-state="silent"]) small { color: var(--sem-warn); }
+#radio:is([data-state="retry"], [data-state="blocked"], [data-state="silent"]) :is(small, [data-radio="power"]) { color: var(--sem-warn); }
 #radio output { text-align: center; width: 40px; }
 #radio.passenger :is([data-radio="prev"], [data-radio="next"]) { display: none; }
-#radio[data-state="off"] { padding: 3px 10px 3px 3px; }
-#radio[data-state="off"] span { min-width: 0; }
+#radio[data-state="off"] span { min-width: 0; margin: 0 6px; }
 #radio[data-state="off"] button:not([data-radio="power"]),
 #radio[data-state="off"] output { display: none; }
-#radio:not(.hidden) + #car-name { bottom: 208px; }
 #radio:is(.hidden, .passenger) ~ #controls-hint .at-wheel,
 #radio:not(.passenger) ~ #controls-hint .in-seat,
 #radio.hidden ~ #controls-hint .seat-radio,
 #radio:is(:not(.hidden), .passenger) ~ #controls-hint .on-foot { display: none; }
-/* Keep the in-dash map clear of the controls in the driver's view. */
-#radio.compact:not([data-state="off"]) {
+/* Touch always has all commands. Keyboard and mouse reveal them on demand. */
+html:not(.mobile) #radio:not(:hover, :focus-within, .tuning) {
+  background: none;
+  box-shadow: none;
+  text-shadow: 0 1px 3px #000, 0 0 8px #000;
+}
+html:not(.mobile) #radio:not(:hover, :focus-within, .tuning) [data-radio="power"] {
+  background: none;
+  filter: drop-shadow(0 1px 2px #000);
+}
+html:not(.mobile) #radio:not(:hover, :focus-within, .tuning) span {
+  text-align: right;
+  min-width: 0;
+  margin: 0;
+}
+html:not(.mobile) #radio:not(:hover, :focus-within, .tuning) :is(button:not([data-radio="power"]), output, small),
+html:not(.mobile) #radio[data-state="off"]:not(:hover, :focus-within, .tuning) span { display: none; }
+.mobile #radio { gap: 2px; }
+.mobile #radio button { min-width: 34px; min-height: 36px; }
+.mobile #radio span { min-width: 0; width: 74px; }
+@media (orientation: landscape) and (max-width: 680px) {
+  .mobile body #radio {
+    left: calc((100% + var(--edge-l) + var(--radar-size) - var(--edge-r) - 142px) / 2);
+    max-width: calc(100vw - var(--edge-l) - var(--edge-r) - var(--radar-size) - 150px);
+  }
+}
+/* The open tuner in the cabin stays clear of the dashboard map. */
+html:not(.mobile) #radio.compact:not([data-state="off"]):is(:hover, :focus-within, .tuning) {
   display: grid;
-  grid-template-columns: 44px 32px 44px 32px;
-  grid-template-areas: "prev name name next" "power down vol up";
+  grid-template-columns: 32px 42px 42px 32px;
+  grid-template-areas: "prev name name next" "down vol up power";
 }
 #radio [data-radio="power"] { grid-area: power; }
 #radio [data-radio="prev"] { grid-area: prev; }
@@ -61,19 +83,8 @@
 #radio [data-radio="down"] { grid-area: down; }
 #radio span { grid-area: name; }
 #radio output { grid-area: vol; }
-#radio.compact:not(.hidden, [data-state="off"]) + #car-name { bottom: 244px; }
 /* The speed readout stays live while coasting with the engine off. */
 html:not(.mobile) #radio.compact:not(.hidden, .passenger) ~ #action-hint {
   bottom: auto;
   top: clamp(48px, 8vh, 96px);
-}
-@media (max-width: 760px) {
-  #radio { right: 10px; bottom: auto; top: 155px; gap: 3px; }
-  #radio small { max-width: 84px; }
-  #radio:not(.hidden) + #car-name { bottom: 152px !important; }
-}
-@media (max-height: 510px) {
-  #radio { top: auto; bottom: 4px; right: 8px; }
-  #radio:not(.hidden) + #car-name { bottom: 152px !important; }
-  #hud:has(#radio:not(.hidden)) #controls-hint { display: none; }
 }

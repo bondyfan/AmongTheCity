@@ -117,6 +117,13 @@ const REACT_CD = 0.85;        // s — global floor between two reactions
 const DRIVER_CD = 4.5;
 const PED_CD = [16, 12];      // s — one person's own cooldown: base + spread
 const LINE_CD = 45;           // s — the same sentence may not be heard again
+const BUMP_CD = 3.2;
+// Subsets of the recorded corpus. Keep the original cast, sentence IDs,
+// time restrictions, bubble text and multiplayer payloads.
+const BRUSH = ['pardon_nic','ne_ne_to_ja'].map(key => SPEECH.get('bump_'+key));
+const STANDING_BRUSH = [...BRUSH, SPEECH.get('bump_ja_stal_blbe')];
+const JOLT = ['no_dovolte','lekla_jsem_se','chodnik_pro_vsechny','sedla_na_zadek',
+  'hori_nekde','davej_bacha','stihame_vlak','oci_na_to'].map(key => SPEECH.get('bump_'+key));
 const CONV_MAX = 1;           // keep another pair out of the pauses between turns
 const REPLY_R2 = 7 * 7;       // stop once the walkers have passed each other
 const CONV_CHANCE = 0.30;     // a qualifying pair actually talks this often
@@ -208,6 +215,7 @@ export class Chatter {
     this._seq = 0;               // makes an utterance key unique
     this._ambCd = 2.0;           // grace period after boot before anyone speaks
     this._reactCd = 0;
+    this._bumpCd = 0;
     this._fightCd = 0;
     this._pairT = 0;             // the 4 Hz pair scan, piggybacked on nothing
     this._lineAt = new Map();    // line id → worldT it was last heard
@@ -262,6 +270,7 @@ export class Chatter {
    *   player      { pos:{x,z}, speed }  — may be null
    *   playerCar   the car the player is DRIVING, or null
    *   onFoot      true when the player is walking
+   *   bumps       first contacts this step, each with a pedestrian and force
    *   cars        iterable of AI cars (for the drivers who shout)
    * }
    */
@@ -276,7 +285,9 @@ export class Chatter {
 
     if (this.enabled) {
       this._reactCd -= dt;
+      this._bumpCd -= dt;
       this._fightCd -= dt;
+      if (ctx.onFoot && ctx.bumps?.length) this._bumps(ctx.bumps);
       if (this._driverReply) this._replyOnEscape();
       this._ambient(dt, ctx);
       this._pairs(dt);
@@ -488,9 +499,8 @@ export class Chatter {
 
   // ----------------------------------------------------------- proximity ----
 
-  // The three things the player does with their body rather than with an
-  // event: driving past somebody far too close, walking into them, and
-  // standing in their way. All three are one scan, at 10 Hz.
+  // Near misses and loitering are sampled at 10 Hz. A shoulder bump is
+  // reported directly by the movement solver, even between those samples.
   _proximity(dt, ctx) {
     if (!this.peds) return;
     this._proxT = (this._proxT ?? 0) - dt;
@@ -534,11 +544,7 @@ export class Chatter {
         continue;
       }
 
-      if (d2 < 1.7 && (ctx.player.speed ?? 0) > 1.4) {
-        if (this._say(p, 'bump')) return;     // walked straight into them
-        continue;
-      }
-      if (d2 < 10) {
+      if (d2 < 10 && d2 > 1 && (ctx.player.speed ?? 0) < .6 && this._bumpCd <= 0) {
         // loitering in somebody's face: a second and a bit of it earns a line
         p._chatNear = (p._chatNear ?? 0) + 0.1;
         if (p._chatNear > 1.3) { p._chatNear = 0; if (this._say(p, 'player')) return; }
@@ -547,6 +553,16 @@ export class Chatter {
   }
 
   // ----------------------------------------------------------- reactions ----
+
+  _bumps(contacts) {
+    if (this._bumpCd > 0 || this._reactCd > 0 || this._fightCd > 0) return;
+    for (const {ped,force} of contacts) {
+      const pool = force >= .62 ? JOLT : ped.pose === 1 ? STANDING_BRUSH : BRUSH;
+      if (!this._talkable(ped) || !this._say(ped, pool)) continue;
+      this._bumpCd = BUMP_CD;
+      return;
+    }
+  }
 
   /** Somebody just got hit by a car. The victim is airborne and says nothing
    *  YET — the scream is audio.js's job — but the street saw it, and if they
@@ -714,7 +730,7 @@ export class Chatter {
   }
 
   _pick(cat, male, h, actor = this._lis) {
-    const pool = BY_CAT.get(cat);
+    const pool = Array.isArray(cat) ? cat : BY_CAT.get(cat);
     if (!pool?.length) return null;
     const r = h === null ? Math.random() : rnd01(hash32(h, S_LINE));
     return this._oldest(pool, (r * pool.length) | 0, male ? 'm' : 'f', actor);
@@ -810,7 +826,8 @@ export class Chatter {
     this._lineAt.set(sentenceId(audioId), this._t);
     this._live.push(u);
     // whoever says it moves their mouth for as long as the line stands
-    ped?.talk?.(FADE_IN + hold);
+    if (ped?.talk) ped.talk(FADE_IN + hold);
+    else ped?.cit?.talk?.(FADE_IN + hold);
     if (this.voiceOn && this._fightCd <= 0) {
       speakAt('v/' + clipId(audioId, v.cast), x, z,
         { vol: this.volume, rate: v.pitch });

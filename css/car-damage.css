@@ -1,0 +1,100 @@
+/* One silhouette at the speedometer. The legend belongs to the F1 help. */
+#car-damage {
+  position: absolute;
+  right: 187px;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  color: var(--hud-ink);
+  pointer-events: none;
+  --minor: #ff9a32;
+  --major: #ff4046;
+}
+#car-damage svg {
+  display: block;
+  height: 86px;
+  filter: drop-shadow(0 1px 2px #050912) drop-shadow(0 0 5px #05091299);
+  fill: #536981;
+  stroke: #0c1521;
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+}
+#car-damage .cd-shell { fill: #263648; stroke: #9daebf; }
+#car-damage .cd-mirrors, #car-damage .cd-lamps { fill: #a4b9ca; }
+#car-damage .cd-glass { fill: #172433; stroke: #577085; }
+#car-damage .cd-wheels { fill: #253444; stroke: #8299ac; }
+#car-damage .cd-engine { fill: #1b2b3c; stroke: #b6ccdc; stroke-width: 1.8; }
+#car-damage svg [data-level="minor"] { fill: var(--minor); stroke: #361f0a; }
+#car-damage svg [data-level="major"] { fill: var(--major); stroke: #400e18; }
+#car-damage svg .cd-engine[data-level="major"] { stroke: #ff6962; }
+#car-damage .cd-alert { fill: var(--minor); }
+#car-damage[data-level="major"] .cd-alert { fill: var(--major); }
+#car-damage .cd-details {
+  display: none;
+  position: absolute;
+  bottom: 0;
+  right: calc(100% + 10px);
+  width: max-content;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: #09111ef0;
+  font: 600 13px/1.35 system-ui, sans-serif;
+}
+#car-damage small:not(:empty) { display: block; color: var(--sem-cool); margin: 4px 0 0 16px; }
+#car-damage strong {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 11px;
+  letter-spacing: 1.25px;
+  text-transform: uppercase;
+  color: var(--sem-cool);
+}
+#car-damage span:not(:empty) { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+#car-damage span::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--minor);
+}
+#car-damage span[data-level="major"]::before {
+  background: var(--major);
+  border-radius: 1px;
+  transform: rotate(45deg);
+}
+#hud.show-help #car-damage .cd-details { display: block; }
+@media (max-width: 759px) {
+  #car-damage { right: 157px; }
+  #car-damage svg { height: 75px; }
+}
+@media (max-width: 530px) {
+  #car-damage .cd-details { bottom: 146px; right: -138px; }
+}
+.mobile #car-damage {
+  right: auto;
+  left: calc(var(--edge-l) + var(--stick) + 8px);
+  bottom: var(--edge-b);
+}
+.mobile #car-damage svg { height: clamp(72px, 21vmin, 90px); }
+@media (orientation: landscape) {
+  /* The ignition prompt can wrap to two lines between the wheel and pedals. */
+  .mobile #hud:has(> #car-damage:not(.hidden)) #action-hint {
+    max-width: min(41vw, 430px, 100vw - 2 * (var(--edge-l) + var(--stick) + 28px + clamp(49px, 15vmin, 64px)));
+  }
+  .mobile body:has(> .kb-trip:not([hidden])) #car-damage {
+    left: calc(var(--edge-l) + var(--stick) + 56px);
+    bottom: calc(var(--edge-b) + 54px);
+  }
+}
+@media (orientation: portrait) {
+  .mobile #car-damage {
+    top: var(--edge-t);
+    left: calc(var(--edge-l) + var(--radar-size) + 11px);
+    bottom: auto;
+  }
+  .mobile #car-damage svg { height: min(94px, var(--radar-size) - 12px); }
+  .mobile #fps-meter:not(.hidden) ~ #car-damage { top: 50%; left: var(--edge-l); transform: translateY(-50%); }
+}
+@media (orientation: portrait) and (max-width: 389px) {
+  .mobile #car-damage { top: 50%; left: var(--edge-l); transform: translateY(-50%); }
+}

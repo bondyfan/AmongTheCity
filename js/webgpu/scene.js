@@ -3,6 +3,8 @@ import { WindowViews } from './window-views.js';
 import { beacon, carShade } from './city-light.js';
 import { signalInstance } from './signals.js';
 import { VehicleLenses } from './vehicle-lights.js';
+import { VehicleShadow } from './vehicle-shadow.js';
+import { markPerson, personCaster, personFloats } from './person-shadow.js';
 import { instanceBlocks, meshBlocks } from './visible-ranges.js';
 import { packSoles, packTyres } from './contact-shadows.js';
 import { ProbeGrid } from './gi-grid.js';
@@ -27,6 +29,7 @@ import { carBodyData } from '../carbody-data.js';
 import { distantTree, treeInstance, packGrove, groveValid } from './trees.js';
 import { geometryBuffers, upload } from './geometry.js';
 import { sceneBuffers } from './scene-buffers.js';
+import { walkerLod } from './walker-lod.js';
 import { writeProduct, writeRect, writeGlass } from './scene-instances.js';
 import { collectTreePool } from './tree-views.js';
 import { birdInstance, collectBirds } from './birds.js';
@@ -36,6 +39,7 @@ import { airlinerLights } from './airframe.js';
 import { packOcean } from './ocean.js';
 import { packInland } from './inland-wake.js';
 import { writeWalkPose } from './walk-pose.js';
+import { poseDistantWalker } from '../characters/walker-posture.js';
 import { writeTransform } from './instance-transform.js';
 
 // Instance and pose tables are written once per frame, shared by both passes.
@@ -87,6 +91,9 @@ export class SceneDraws {
   blended = [];
   afterRain = [];
   casters = [];
+  peopleCasters = [];
+  peopleCells = new Float32Array(personFloats);
+  vehicleShadow = new VehicleShadow();
   reflectors = [];
   grid = new ProbeGrid();
   windows = new WindowViews();
@@ -99,6 +106,8 @@ export class SceneDraws {
     this.airfield=null;
     this.count = this.boneCount = 0;
     this.opaque.length = this.blended.length = this.casters.length = this.reflectors.length = 0;
+    this.peopleCasters.length = 0;
+    this.peopleCells.fill(0);
     this.afterRain.length = 0;
     this.grid.prepare({camera,settings,sky,climate,damage:world?.interiors?.damageVersion},performance.now());
     // The vehicle pools fill here. The pose resolver also uses the frame
@@ -127,10 +136,13 @@ export class SceneDraws {
     this.nearModels.prepare(settings);
     scene.onBeforeRender(renderer,scene,camera,null,this.windows.active.length ? this.windows : null);
     this.shadows = !!(settings.shadows && sky.sun.castShadow);
+    const ride = this.shadows && settings.shadowRes < 4096 ? player?.inCar : null;
+    const vehicleChanged = this.vehicleShadow.prepare(ride, !!ride && !renderer.shadowMap.needsUpdate);
+    if (!this.shadows) this.shadowValid = false;
     // A cut can cross the entire map on a half-rate frame. Only reuse
     // the previous projection for continuous motion within its footprint.
     const focus=sky.sun?.target?.position;
-    this.refreshShadow = this.shadows && (renderer.shadowMap.needsUpdate || !this.shadowValid ||
+    this.refreshShadow = this.shadows && (vehicleChanged || renderer.shadowMap.needsUpdate || !this.shadowValid ||
       !!focus && this.shadowFocus.distanceToSquared(focus) > (.2*sky.sun.shadow.camera.right)**2);
     if (this.refreshShadow) {
       sky.sun.shadow.updateMatrices(sky.sun);
@@ -178,7 +190,9 @@ export class SceneDraws {
       }
       // Transform the sphere once for all views. Pools with culling disabled
       // deliberately do not promise a current instance bounding sphere.
-      const casts=this.refreshShadow && o.castShadow;
+      const vehicle = o.castShadow && this.vehicleShadow.includes(o);
+      const person = o.castShadow && !vehicle && this.shadows && personCaster(o);
+      const casts = person || (o.castShadow && !vehicle && this.refreshShadow);
       let sphere;
       const pool=o.userData.treePool;
       if (!pool && !o.isSprite && (o.frustumCulled || casts)) {
@@ -187,7 +201,8 @@ export class SceneDraws {
         sphere=this.worldBounds.copy(source.boundingSphere).applyMatrix4(o.matrixWorld);
       }
       const inView = !o.frustumCulled || (o.isSprite ? this.cameraView.intersectsSprite(o) : this.cameraView.intersectsSphere(sphere));
-      const shadow = casts && (pool || (sphere ? this.shadowView.intersectsSphere(sphere) : this.shadowView.intersectsObject(o)));
+      const shadow = vehicle || (casts && (pool || (sphere ? this.shadowView.intersectsSphere(sphere) : this.shadowView.intersectsObject(o))));
+      if (person && shadow) markPerson(this.peopleCells,this.lightProjection,camera.position,sphere,settings.shadowRes);
       const indirect = this.grid.refresh && (pool || this.grid.intersects(o,sphere));
       const mirror=this.windows.active.length ? this.windows.intersects(o,sphere) : 0;
       if (!inView && !shadow && !indirect && !mirror) return;
@@ -296,6 +311,11 @@ export class SceneDraws {
 
   collect(device, cache, o, g, m, group, camera, visible, shadow, indirect=false, mirror=0) {
     if (!m?.visible || !supported(m)) return;
+    if (o.hgDetail) {
+      o.hgMotion = visible ? o.hgDetail(camera) : null;
+      if (o.hgMotion) g = o.hgMotion.geometry;
+    }
+    if (o.hgFace && visible) g = o.hgFace(g,camera);
     const base = g;
     if (visible && this.nearModels.enabled) g = this.nearModels.geometry(o, g);
     const start = Math.max(group?.start ?? 0,g.drawRange.start);
@@ -327,7 +347,11 @@ export class SceneDraws {
     const aux = base !== g && (shadow || indirect || mirror)
       ? { ...draw, buffers:geometryBuffers(device,cache.get(base),base),
           size:base.index?.count ?? base.attributes.position.count } : draw;
-    if (shadow && m.depthWrite) this.casters.push(aux);
+    if (shadow && m.depthWrite) {
+      const list = this.vehicleShadow.includes(o) ? this.vehicleShadow.casters :
+        personCaster(o) ? this.peopleCasters : this.casters;
+      list.push(aux);
+    }
     if (indirect && m.depthWrite && !m.transparent && !m.isMeshBasicMaterial) this.reflectors.push(aux);
     if (mirror && m.depthWrite && !m.transparent && !m.isShaderMaterial) {
       for(let i=0;i<this.windows.active.length;i++) if(mirror & (1<<i)) this.windows.active[i].draws.push(aux);
@@ -359,6 +383,8 @@ export class SceneDraws {
     draw.facade=this.instances[first*STRIDE+27]===15;
     if(!tree && !venue) draw.kind=this.instances[first*STRIDE+27];
     if (aux !== draw) aux.kind = draw.kind;
+    if (o.hgWalkers && g===o.geometry && !group && start===0)
+      walkerLod(device,draw,o,camera,this.instances,STRIDE);
     if(!tree && !group && !m.isShaderMaterial && (visible || mirror))
       draw.blocks=meshBlocks(o,g,draw,this.instances[first*STRIDE+27]);
     if (tree) {
@@ -493,18 +519,19 @@ export class SceneDraws {
       return 1+start/16;
     }
     if (o.isSkinnedMesh) {
-      const skeleton = o.skeleton, size = skeleton.bones.length * 16;
+      const skeleton = o.skeleton, palette = o.hgMotion?.bones ?? skeleton.boneMatrices;
+      const size = o.hgMotion ? palette.length : skeleton.bones.length * 16;
       const start = this.boneCount;
       this.boneCount += size;
       this.bones = reserve(this.bones,this.boneCount);
       // Citizens bind in model space. Fold their current inverse into
       // the palette directly, keeping the general path for imported rigs.
       if (o.bindMatrix.equals(identity)) {
-        const a = o.bindMatrixInverse.elements, b = skeleton.boneMatrices;
+        const a = o.bindMatrixInverse.elements, b = palette;
         for (let j=0; j<size; j+=16) writeProduct(this.bones,start+j,a,b,j,zero);
       } else {
         for (let j=0; j<size; j+=16) {
-          bind.fromArray(skeleton.boneMatrices,j).premultiply(o.bindMatrixInverse)
+          bind.fromArray(palette,j).premultiply(o.bindMatrixInverse)
             .multiply(o.bindMatrix).toArray(this.bones,start+j);
         }
       }
@@ -517,7 +544,9 @@ export class SceneDraws {
     this.bones = reserve(this.bones,this.boneCount);
     const color = o.instanceColor;
     if (texture.userData?.nextPoseRow && color.getY(i) > 0) {
-      writeWalkPose(this.bones,start,texture,color.getX(i),color.getY(i),color.getZ(i));
+      const walk = color.walkers?.[i];
+      if (!walk || walk.detail < 1) writeWalkPose(this.bones,start,texture,color.getX(i),color.getY(i),color.getZ(i));
+      if (walk) poseDistantWalker(walk,this.bones,start);
       return 1+start/16;
     }
     let at = Math.round(color.getX(i))*width*4;
@@ -557,6 +586,7 @@ export class SceneDraws {
     } else transform = o.matrixWorld;
     writeTransform(out,k,transform,eye);
     const skin = a.skinIndex ? this.pose(o,i,m.uniforms?.uFarPose?.value) : 0;
+    const garment = skin && (o.streetClothes ?? o.instanceColor?.clothes?.[i] ?? m.userData.garment);
     const paint = a.iPaint;
     const tint = (!skin || o.userData.dogPoses) && o.instanceColor;
     const c = m.color ?? white;
@@ -632,12 +662,12 @@ export class SceneDraws {
       out[k+27] = DOG;
     } else if (m.userData.heldWeapon) {
       out[k+27] = HELD_WEAPON;
-    } else if (skin && m.userData.garment) {
+    } else if (garment) {
       // Dressed bodies have no emission map. A negative slot points to
       // their cut and dye data immediately after the skeleton.
       out[k+27] = GARMENT;
       out[k+23] = -this.boneCount / 16;
-      const rows = m.userData.garment;
+      const rows = garment;
       this.bones = reserve(this.bones, this.boneCount + rows.length);
       this.bones.set(rows, this.boneCount);
       this.boneCount += rows.length;

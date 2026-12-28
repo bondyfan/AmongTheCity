@@ -52,6 +52,9 @@ try {
   await shot('windows-menu');
   await page.locator('#atc-gear').click();
   await page.locator('#atc-set .atc-win-download').waitFor();
+  const native = page.locator('#atc-set .atc-win-native');
+  assert.match(await native.getAttribute('href'), /\/AmongTheCity-Native\.exe$/);
+  assert.ok(await native.isVisible());
   await shot('windows-graphics');
   await page.keyboard.press('Escape');
   await page.setViewportSize({width:1024,height:576});
