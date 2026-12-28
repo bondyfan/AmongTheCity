@@ -101,6 +101,7 @@ import { seatLook } from './seat-look.js';
 import { FirstPerson, FootView, indoorSpace, underEntrance } from './first-person/view.js';
 import { Travel } from './first-person/travel.js';
 import { getSettings, quality, shareWorld, climateSettings, setRoomSeason } from './settings.js';
+import { nativeDisplay } from './render-host.js';
 import { GraphicsApi } from './graphics-api.js';
 import { GameDisplay } from './gamedisplay.js';
 import { initOrtho } from './ortho.js';
@@ -275,7 +276,7 @@ const $id = (id) => document.getElementById(id);
 
 // ---------- renderer / scene ----------
 // Ask hybrid laptops for the fast adapter. The browser has the final say.
-const renderer = new THREE.WebGLRenderer({ antialias: !MOBILE, stencil: false, powerPreference: 'high-performance' });
+const renderer = nativeDisplay ?? new THREE.WebGLRenderer({ antialias: !MOBILE, stencil: false, powerPreference: 'high-performance' });
 if (MOBILE) document.documentElement.classList.add('mobile');
 let touchControls;
 let graphicsLost = false;
@@ -4909,7 +4910,7 @@ const clock = new THREE.Clock();
 // future stall of the rAF chain (belt and braces: a dead loop was once a
 // silent black screen)
 let _lastRaf = 0;
-setInterval(() => {
+if (!nativeDisplay) setInterval(() => {
   if (MOBILE) {
     if (document.hidden && net) tick('interval');
   } else if (document.hidden || performance.now() - _lastRaf > 500) tick('interval');
@@ -5091,6 +5092,7 @@ function tick(src) {
       vertical: (game.jet ? MB_ANISO_JET : MB_ANISO_GROUND)[1],
       flare: gs.flare === false ? 0 : flareAmount(),
     });
+    if (nativeDisplay && !drawn) throw new Error('Native display requires WebGPU');
     if (!drawn) setCoverage(renderer, wantPost ? 4 : null);
     if (!drawn && wantPost) {
       postfx ??= new PostFX(renderer);
@@ -6232,7 +6234,7 @@ async function start(choice, playLoadingMusic, connectSettings) {
   loading.step('people');
   if (people) {
     // the people seen through car glass are pictures of these same bodies (js/characters/seated.js)
-    initSeated(renderer);
+    if (!nativeDisplay) initSeated(renderer);
     // (a code this bank cannot show, from an older build, counts as none)
     if (opening && !validLook(loadMyLook())) {
       music.pause();

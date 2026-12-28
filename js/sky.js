@@ -498,7 +498,7 @@ export function makeSky(scene, renderer = null) {
     sunColor: SUN_DAY.clone(), sunI: LIGHT.sunI, moonK: 0, warm: 0, after: 0,
     lightDir: new THREE.Vector3(0.704, 0.557, 0.44),
     _held: new THREE.Vector3(), _half: 0,   // shadow rig state, see updateSky
-    env: renderer ? new SkyEnv(renderer, scene, makeEnvDomeMaterial(dome.material)) : null,
+    env: renderer?.isWebGLRenderer ? new SkyEnv(renderer, scene, makeEnvDomeMaterial(dome.material)) : null,
     exposure: EXPOSURE_DAY, renderer,
     light: LIGHT, ab: LOOK_AB,   // live knobs and the A/B switches, for the console
   };

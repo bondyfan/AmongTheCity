@@ -134,6 +134,7 @@ export class Trees {
   _impostors(px) {
     if (px === this._impPx) return;
     this._impPx = px;
+    if (!this.renderer?.isWebGLRenderer) { this.ab.impostor = false; return; }
     try {
       const rt = buildImpostors(this.renderer, px, (sp,v) => this._model(sp,v));
       this._imp?.dispose();
@@ -579,6 +580,7 @@ export class Trees {
     S.disc.needsUpdate = true; S.shape.needsUpdate = true;
     S.uMap.value.set(ex, ez, 2 / SHADE_SIZE);
     this._shadeOut.cx = ex; this._shadeOut.cz = ez;
+    if (!this.renderer.isWebGLRenderer) return;
     const r = this.renderer, was = r.getRenderTarget(), auto = r.autoClear, alpha = r.getClearAlpha();
     r.getClearColor(S.clear);
     try {

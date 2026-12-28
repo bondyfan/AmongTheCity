@@ -56,7 +56,7 @@ export function windowShadows(renderer) {
   }
   function update(frame,active,local) {
     const {camera,sky,climate,weight}=frame, dir=sky._held;
-    if (local || !renderer.shadowMap?.enabled || !sky.sun.castShadow || !dir ||
+    if (local || !renderer.setRenderTarget || !renderer.shadowMap?.enabled || !sky.sun.castShadow || !dir ||
         sky.sunDir.y<=.08 || weight<=0 || climate.cloud>=.94 || !active.size) return release();
     const c=camera.position;
     camera.getWorldDirection(center);
