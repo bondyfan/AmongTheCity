@@ -5,6 +5,8 @@ import {readFileSync, writeFileSync} from 'node:fs';
 import {createCanvas,ImageData,Image,Path2D} from '@napi-rs/canvas';
 import {create,globals} from 'webgpu';
 
+assert(process.argv[2]?.endsWith('.png'),'Supply the output PNG path');
+assert(['win32','darwin'].includes(process.platform));
 if (process.platform==='darwin' && !process.env.ATC_HEAVY_SLOT) throw Error('Run with atc-heavy');
 assert(!process.versions.chrome && !process.versions.electron);
 register(new URL('../three-alias.mjs',import.meta.url));
@@ -13,33 +15,37 @@ const backend=process.platform==='win32'?'d3d12':'metal';
 const warp=process.argv.includes('--warp');
 // The D3D12 backend enumerates WARP alongside physical adapters. Requesting
 // forceFallbackAdapter would skip D3D12 enumeration entirely.
-const flags=['backend='+backend,'print-run-info=1'];
+const flags=['backend='+backend,'verbose=1'];
 const preferred=process.platform==='win32' && !warp;
 let dawn=create(preferred?[...flags,'adapter=RTX']:flags);
-const selection={powerPreference:'high-performance'};
-let adapter;
-try {
-  adapter=await dawn.requestAdapter(selection);
-} catch(error) {
-  if(!preferred || !String(error).includes('Available adapters:')) throw error;
-  dawn=create(flags);
-  adapter=await dawn.requestAdapter(selection);
+async function requestAdapter(options){
+  assert.equal(options.powerPreference,'high-performance');
+  let adapter;
+  try {
+    adapter=await dawn.requestAdapter(options);
+  } catch(error) {
+    // Dawn rejects a named query if it enumerated adapters without finding the name.
+    if(!preferred || !String(error).includes('Available adapters:')) throw error;
+    dawn=create(flags);
+    adapter=await dawn.requestAdapter(options);
+  }
+  assert(adapter,'No native WebGPU adapter on '+backend);
+  const {vendor,architecture,device,description,isFallbackAdapter}=adapter.info;
+  console.log({backend,description,vendor,device,architecture,isFallbackAdapter});
+  const software=isFallbackAdapter || /basic render|warp|swiftshader/i.test(device+' '+description);
+  assert(warp || !software,'Software adapter outside CI');
+  if(warp)assert(software || vendor==='microsoft','Expected WARP');
+  return adapter;
 }
-assert(adapter,'No native WebGPU adapter on '+backend);
-const {vendor,architecture,device,description,isFallbackAdapter}=adapter.info;
-console.log({backend,description,vendor,device,architecture,isFallbackAdapter});
-const software=isFallbackAdapter || /basic render|warp|swiftshader/i.test(device+' '+description);
-assert(warp || !software,'Software adapter outside CI');
-if(warp)assert(software || vendor==='microsoft','Expected WARP');
 Object.defineProperty(navigator,'gpu',{configurable:true,value:{
-  requestAdapter:async opts=>{assert.equal(opts.powerPreference,'high-performance');return adapter;},
-  getPreferredCanvasFormat:()=>dawn.getPreferredCanvasFormat(),
+  requestAdapter,getPreferredCanvasFormat:()=>dawn.getPreferredCanvasFormat(),
 }});
 const THREE=await import('three');
 const {openRenderer}=await import('../../js/webgpu/renderer.js');
 const {makeSky,updateSky}=await import('../../js/sky.js');
 const {gradeFor}=await import('../../js/postfx.js');
 const {climate}=await import('../../js/climate.js');
+const {getSettings,quality}=await import('../../js/settings.js');
 const {makeMaterials,buildChunkMeshes}=await import('../../js/meshes.js');
 const {loadCity}=await import('../../js/geo.js');
 const {Terrain}=await import('../../js/terrain.js');
@@ -103,8 +109,9 @@ try {
   camera.lookAt(-38,ground+1,-173);
   updateSky(sky,.53,camera,scene,ground);
   renderer.toneMappingExposure=sky.exposure;
-  const settings={preset:'high',shadows:true,shadowRes:2048,ao:true,rays:true,bloom:true,
-    colorGrading:true,groundDetail:true,facadeFx:true,streetDetails:true,trees:true};
+  const settings={...getSettings(),...quality.presets.high,preset:'high'};
+  assert.equal(settings.graphicsApi,'webgpu');
+  console.log('Game settings:',settings.preset,'shadow map',settings.shadowRes);
   const frame={renderer,scene,sky,camera,climate,grade:gradeFor(sky.warm,sky.nightK),
       settings,blur:0,vertical:0,flare:0};
   gpu.render(frame);
