@@ -1,4 +1,5 @@
 import { MOBILE, RECOVERY } from './mobile.js';
+import { windows, desktopEntry } from './windows-desktop.js';
 import { appMenuActions } from './webapp.js';
 // ---- Main menu: the screen before Pardubice ----
 // showMenu resolves before boot. Free play keeps both saved characters in
@@ -186,6 +187,7 @@ export function showMenu(onStart) {
       }
     };
     inner.append(card, detail);
+    if (windows) inner.append(desktopEntry());
     overlay.append(inner, actions);
 
     const keys = [['WASD', 'pohyb'], ['E', 'nastoupit'], ['M', 'mapa'], ['C', 'změna pohledu'], ['H', 'klakson']];

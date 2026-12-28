@@ -1,0 +1,48 @@
+name: Windows launcher smoke test
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  launch:
+    runs-on: windows-2025
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /public/downloads/AmongTheCity.exe
+      - name: Check packaged EXE and isolated application process
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path 'public/downloads/AmongTheCity.exe'
+          Get-FileHash $exe | Format-List
+          $app = Start-Process -FilePath $exe -PassThru
+          try {
+            if (!$app.WaitForExit(15000) -or $app.ExitCode -ne 0) { throw 'Launcher failed' }
+            $deadline = (Get-Date).AddSeconds(30)
+            do {
+              $window = Get-CimInstance Win32_Process -Filter "Name='chrome.exe' OR Name='msedge.exe'" |
+                Where-Object { $_.CommandLine -like '*--app=https://amongthecity.pages.dev/?desktop=windows*' -and
+                  $_.CommandLine -notmatch '--type=' } | Select-Object -First 1
+              if ($window) { break }
+              Start-Sleep -Milliseconds 500
+            } while ((Get-Date) -lt $deadline)
+            if (!$window) { throw 'No browser application process' }
+            $engine = if ($window.Name -eq 'chrome.exe') { 'Chrome' } else { 'Edge' }
+            $profile = Join-Path $env:LOCALAPPDATA "AmongTheCity\$engine"
+            if (!$window.CommandLine.Contains("--user-data-dir=$profile") -or
+                !$window.CommandLine.Contains('--force-high-performance-gpu') -or
+                !$window.CommandLine.Contains('--app=https://amongthecity.pages.dev/?desktop=windows')) {
+              throw 'Wrong profile, URL or GPU switch'
+            }
+            Start-Sleep -Seconds 5
+            if (!(Get-Process -Id $window.ProcessId -ErrorAction SilentlyContinue)) { throw 'Browser exited' }
+            Write-Output "Verified $engine app launch, isolated profile and high-performance GPU switch."
+          } finally {
+            if ($window) { & taskkill.exe /PID $window.ProcessId /T /F | Out-Null }
+            if (!$app.HasExited) { $app.Kill() }
+          }

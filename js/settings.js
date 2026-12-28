@@ -1,5 +1,6 @@
 import { CHUNK } from './config.js';
 import { MOBILE } from './mobile.js';
+import { windows, desktopEntry } from './windows-desktop.js';
 import { fullscreenControl } from './webapp.js';
 // ---- Settings: the ⚙️ panel — presets, advanced graphics, game options ----
 // Woods-style options panel rebuilt for the city, fully self-contained: every bit of DOM
@@ -412,6 +413,7 @@ export function initSettings(apply, proposeDay, graphics) {
     preset, status,
     selectRow('resScale', 'Rozlišení obrazu', RESOLUTIONS),
     toggleRow('showFps', 'Zobrazit FPS, GPU a rozlišení'),
+    ...(windows ? [desktopEntry()] : []),
     heading('Dohled a detaily'),
     selectRow('viewChunks', 'Celkový dohled', [...(MOBILE ? [[1, 'Úsporný'], [2, 'Mobilní']] : []), [3, 'Krátký'], [4, 'Střední'],
       [5, 'Daleký'], [6, 'Nejdelší']]),

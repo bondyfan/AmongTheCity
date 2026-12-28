@@ -1,4 +1,5 @@
 import { el, makePanel } from './panel.js';
+import { windows } from './windows-desktop.js';
 import { MOBILE } from './mobile.js';
 
 let installPrompt, installed = false;
@@ -23,8 +24,8 @@ function refresh() {
     button.querySelector('path').setAttribute('d', full ? 'M4 9h5V4m6 0v5h5M9 20v-5H4m16 0h-5v5' : expand);
   }
   for (const button of document.querySelectorAll('.atc-install')) {
-    button.hidden = onHomeScreen() || (!MOBILE && !installPrompt);
-    const label = installPrompt ? 'Nainstalovat' : 'Přidat na plochu';
+    button.hidden = windows === 'desktop' || onHomeScreen() || (!MOBILE && !installPrompt);
+    const label = installPrompt ? (windows ? 'Web na plochu' : 'Nainstalovat') : 'Přidat na plochu';
     button.title = label;
     button.setAttribute('aria-label', label);
     button.querySelector('span').textContent = installPrompt ? label : 'Na plochu';

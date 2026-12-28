@@ -1,3 +1,4 @@
+import { desktopMonitor, windows } from './windows-desktop.js';
 import { MOBILE } from './mobile.js';
 import { AutoQuality, MOBILE_GAP } from './auto-quality.js';
 
@@ -23,6 +24,7 @@ export class GameDisplay {
   constructor(renderer, meter) {
     this.renderer = renderer;
     this.meter = meter;
+    this.monitor = desktopMonitor();
     this.history = new Float32Array(120);
     this.resetMeter();
     renderer.domElement.addEventListener('webglcontextrestored', () => { this.gpu = null; });
@@ -57,6 +59,10 @@ export class GameDisplay {
     if (this.api === api && this.adapter === adapter) return;
     this.api = api;
     this.adapter = adapter;
+    if (windows === 'desktop') {
+      for (const label of document.querySelectorAll('.atc-win-adapter'))
+        label.textContent = api === 'webgpu' ? 'WebGPU · ' + adapter : 'WebGPU není aktivní';
+    }
     this.resetMeter();
     this.auto?.pause();
     this.hide();
@@ -77,6 +83,7 @@ export class GameDisplay {
   // The average rate is frame count divided by elapsed time. Averaging
   // individual rates overstates it on alternating slow and fast frames.
   frame(stamp, show, sampling = true) {
+    this.monitor?.(sampling && this.api === 'webgpu' ? stamp : null);
     const el = this.meter;
     if (this.auto?.sample(sampling ? stamp : null) === 'ratio') {
       this.applyScale(this.auto.ratio);
