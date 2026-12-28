@@ -1,8 +1,16 @@
 export const mirror = /* wgsl */ `
-// Mirrors see beyond the colour buffer. Trace the local roof field and the
-// four nearest vehicles provided by driver-mirror, entirely in metres.
+// The centre glass uses the rear pass. The door mirrors trace the local
+// roof field and the four nearest vehicles provided by driver-mirror.
 fn driverMirror(st:vec2f,item:Item) -> vec4f {
   let q=st*2.-1.;
+  if(item.more.x<0.) {
+    // The cabin lens uses the middle half of the vertical UV range.
+    let hit=rearSample(vec2f(st.x,.5-q.y),-item.more.x);
+    let sky=mix(frame.haze.rgb,frame.zenith.rgb,smoothstep(.15,1.6,q.y*2.));
+    let edge=smoothstep(.76,1.,max(abs(q.x),abs(q.y*2.)));
+    let tint=vec3f(.89,.95,.99)*(1.-.14*edge);
+    return vec4f(tint*(hit.rgb+sky*(1.-hit.a)),1.);
+  }
   let uv=q*(.914+.086*dot(q,q));
   let back=item.glow.xyz;
   let right=normalize(vec3f(back.z,0.,-back.x));

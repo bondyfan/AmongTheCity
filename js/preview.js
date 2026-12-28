@@ -9,10 +9,11 @@ if (region().czech && !arrival()?.carry?.live?.choice && !history.state?.welcome
 }
 menu.catch(error => {
   stopPreview();
-  const panel = document.querySelector('.load-panel');
-  const message = document.createElement('p');
+  const panel = document.querySelector('.menu-splash');
+  if (!panel) return console.error(error);
+  panel.classList.add('menu-failed');
+  const message = panel.querySelector('.menu-status');
   message.setAttribute('role', 'alert');
-  message.textContent = 'Menu se nepodařilo načíst. Obnov stránku a zkus to znovu.';
-  panel.append(message);
+  message.textContent = 'Menu se nepodařilo načíst.';
   console.error(error);
 });

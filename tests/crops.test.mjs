@@ -201,10 +201,26 @@ test('stationary plots stop uploading, invalidate on new roads and never reappea
   writes.length=0;
   tick();
   assert.deepEqual(writes,[]);
+  // Late detail outside the planted area cannot invalidate the whole tile.
+  const version=atlas.version;
+  cell.roads.push({p:[[85,85],[90,90]],w:4});
+  tick();
+  assert.equal(atlas.version,version);
+  assert.deepEqual(writes,[]);
   cell.roads.push({p:[[0,3],[30,3]],w:4});
   tick();
   assert.equal(atlas.read(3,3),0);
   assert.equal(atlas.read(3,15),8);
+  f.settings={preset:'low',grass:false};
+  assert(atlas.prepare(f,[0,12,52]));
+  assert.deepEqual([...atlas.header.slice(1)],[0,12,52]);
+  f.settings={preset:'custom',customBase:'low',grass:false};
+  assert(!atlas.prepare(f,[0,12,52]));
+  f.settings={preset:'medium',grass:true};
+  atlas.prepare(f,[2.95,19,78]);
+  writes.length=0;
+  assert(atlas.prepare(f,[2.95,19,78]));
+  assert.deepEqual(writes,[]);
   f.climate.snow=.99;assert(!tick());
   eye.x=2403;assert.equal(atlas.read(eye.x,3),0);
   for(let n=0;n<10;n++)tick();

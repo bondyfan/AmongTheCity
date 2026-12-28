@@ -8,6 +8,7 @@ import { ShotFx } from './shot-fx.js';
 import { WeaponSounds, actionSound } from './shot-sound.js';
 import { WeaponHud } from './weapon-hud.js';
 import { trace, shotPath, segment, pointAt, applySurface } from './foot-trace.js';
+import { dogCover } from './dog-shot.js';
 
 const chest = p => ({ x: p.pos.x, y: p.y+(p._cit?.headTop ?? 1.76)*.8, z: p.pos.z });
 const aim = new THREE.Vector3(), muzzle = new THREE.Vector3();
@@ -115,9 +116,19 @@ export class FootCombat {
       o.y = player.y + .68;
       const {dir,length} = segment(o,foot);
       const obstruction = trace(this.world,o,dir,length,cars);
+      // Garden panels and live gates have their own collision grids. A
+      // bystander crossing the line also blocks the kick without taking it.
+      if (dogCover(this.world,o,dir,obstruction?.distance ?? length) != null ||
+          obstruction?.source?.local || obstruction?.kind === 'body' || obstruction?.kind === 'head') return true;
+      // The dog's neck can poke through a closed gate. Check the centre too.
+      if (!obstruction && person?.breed?.key) {
+        const mid = segment(o,{x:person.x,y:foot.y,z:person.z});
+        if (dogCover(this.world,o,mid.dir,mid.length) != null ||
+            trace(this.world,o,mid.dir,mid.length,cars)) return true;
+      }
       if (!obstruction) return false;
       this.stats.blows++;
-      this.surface(obstruction,'melee',20);
+      this.surface(obstruction,'melee',move.dmg);
       return obstruction;
     }
     let hit = trace(this.world,o,{x:dx,y:0,z:dz},move.reach,cars);

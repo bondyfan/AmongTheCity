@@ -150,7 +150,9 @@ export function sliceAhead(route, cum, s0, len, out, max, minStep = 0, hint = 0,
  * blend nothing; the route itself is untouched.
  */
 export function blendStart(out, n, dx, dz, blendM) {
-  if (n < 1 || !(blendM > 0)) return;
+  // Both maps may correct a lane offset, never stretch the road across
+  // a field or river to reach the player. Same 5 m limit as navribbon.
+  if (n < 1 || !(blendM > 0) || dx * dx + dz * dz > 5 * 5) return;
   const s0 = out.s[0];
   for (let j = 0; j < n; j++) {
     const u = (out.s[j] - s0) / blendM;

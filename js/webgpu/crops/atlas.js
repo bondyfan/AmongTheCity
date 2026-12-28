@@ -26,6 +26,7 @@ export class CropAtlas {
   survey=new Survey();
   tracks=new Tracks();
   near=[];
+  previous=new Uint32Array(FINE**2);
   far=new Uint32Array(1024);
   coarse=new Uint32Array(PACKED+1);
   pixels=new Uint16Array(this.coarse.buffer,4);
@@ -95,11 +96,17 @@ export class CropAtlas {
         const words=new Uint32Array(FINE**2+1);
         this.near[slot]=t={words,cells:words.subarray(1)};
       }
+      // City detail often arrives after LPIS. An unchanged field should
+      // keep all its cached roots while nearby road tiles finish loading.
+      const refresh=t.i===i && t.j===j;
+      if(refresh)this.previous.set(t.cells);
       t.i=i;t.j=j;t.cell=cell;t.count=count;
       t.words[0]=slotKey(i,j);
       t.live=raster(t.cells,FINE,.5,i*60,j*60,list,cell);
-      t.version=++this.version;
-      this.write(NEAR+slot*t.words.length,t.words);
+      if(!refresh || t.cells.some((value,k)=>value!==this.previous[k])){
+        t.version=++this.version;
+        this.write(NEAR+slot*t.words.length,t.words);
+      }
       live ||= t.live;
       quota--;
     }
@@ -125,10 +132,14 @@ export class CropAtlas {
     const extent=distances[2]??distances[1];
     const local=air<Math.max(100,extent);
     const live=local && this.local(world,eye,extent);
-    const stand=live&&settings.grass!==false&&climate.snow<.46&&air<extent;
+    // Auto can select Low, whose grass flag disables lawn blades. Keep
+    // inexpensive crop rows there, but honour a custom manual opt-out.
+    const enabled=settings.preset==='low'||settings.grass!==false;
+    const stand=live&&enabled&&climate.snow<.46&&air<extent;
     this.tracks.update(live?(player?.inCar||player?.bike):null,this.read,this.tread);
     // w doubles as the fine parcel flag when geometry is switched off.
-    const h=this.header,r=this.radius*240,a=stand?distances[0]:0,b=stand?distances[1]:0,c=stand?extent:local?1:0;
+    const h=this.header,r=this.radius*240,a=stand?Math.fround(distances[0]):0;
+    const b=stand?Math.fround(distances[1]):0,c=stand?Math.fround(extent):local?1:0;
     if(h[0]!==r||h[1]!==a||h[2]!==b||h[3]!==c){
       h.set([r,a,b,c]);
       this.device.queue.writeBuffer(this.buffer,0,h);

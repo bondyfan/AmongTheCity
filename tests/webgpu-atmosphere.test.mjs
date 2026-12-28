@@ -92,7 +92,8 @@ test('solar elevation and arriving weather ease the correction in and out contin
 test('grass and geometry share the same air, woodland shafts stay independent of the diffuse tint',()=>{
   assert.ok(shader.includes(cityFields));
   assert.ok(shader.includes(personFields));
-  assert.match(shader.replace(cityFields,'').replace(personFields,''),/scroll: vec4f,\s+air: vec4f,\s+roofMetres:/);
+  assert.match(shader.replace(cityFields,'').replace(personFields,''),
+    /scroll: vec4f,\s+cropCar: vec4f,\s+cropRight: vec4f,\s+cropBack: vec4f,\s+air: vec4f,\s+roofMetres:/);
   assert.match(shader,/smoothstep\(23\.,frame\.air\.w,distance\)/);
   assert.match(shader,/throughAir\(rgb,length\(v\.position\),item\.flags\.w\)/);
   assert.match(shader,/throughAir\(rgb,distance,item\.flags\.w\)/);

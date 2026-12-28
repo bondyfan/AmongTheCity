@@ -194,7 +194,7 @@ function solids(f) {
 }
 export const headquarters = {
   id:stationId, at:[1291.46,329.45], area:2771.55, kind:'civic', r:2, tol:.04,
-  top, reach:20, build, solids, paving:[{layer:'ground',ring:axes(null).ring(-4.7,4.7,0,19.6)}],
+  protectStructure:true, top, reach:20, build, solids, paving:[{layer:'ground',ring:axes(null).ring(-4.7,4.7,0,19.6)}],
 };
 export const oldCanopy = {
   id:'oop-pardubice-canopy', at:[1291.95,305.78], area:50.7, kind:'roof', r:1.2, tol:.08, hide:true,

@@ -4424,7 +4424,7 @@ export class Traffic {
         b.x += dx; b.z += dz; p.sx += dx; p.sz += dz; p.px += dx; p.pz += dz;
       }
       let hit = 0;
-      if (!solved && car._rammedT > 0 && pc && this._pvx !== undefined &&
+      if (!solved && car._rammedT > 0 && pc && this._pvx !== undefined && sameLevel(pc.y, car.y) &&
           dist(pc.x - car.x, pc.z - car.z) < ((pc.len ?? 4.6) + b.len) / 2 + 1.5) {
         const mA = VEH.kindOf ? VEH.kindOf(pc.kind).mass : 1, mB = VEH.kindOf ? VEH.kindOf(car.kind).mass : 1;
         hit = ramImpulse(b, mB, pc.x, pc.z, pc.heading, pc.len ?? 4.6, this._pvx, this._pvz, mA);

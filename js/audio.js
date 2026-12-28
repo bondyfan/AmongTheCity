@@ -2682,14 +2682,20 @@ function hallEcho(input) {
 
 // Story dialogue and Foley use the same master volume as the rest of the city.
 // `hall` plays it as a station announcement (see hallEcho).
-export function storyRecording(id, {level = 1, phone = false, loop = false, meter = false, hall = false, end, missing} = {}) {
-  let source, gain, analyser, samples, stopped = false;
+export function storyRecording(id, {level = 1, phone = false, loop = false, meter = false, hall = false, playRadio, end, missing} = {}) {
+  let source, gain, analyser, samples, transmission, stopped = false;
   // `missing` is told when there is nothing to play (no recording on disk, or
   // no sound yet), so a caption can be timed by its length instead.
   if (ctx?.state !== 'running') queueMicrotask(() => { if (!stopped) missing?.(); });
   else loadBuffer('story/' + id).then(buffer => {
     if (!buffer && !stopped) missing?.();
     if (!buffer || stopped) return;
+    // Radio has its own mix level and switch sounds. Keep the same cache,
+    // cancellation and caption fallback as the other campaign lines.
+    if (playRadio) {
+      transmission = playRadio({ctx, dry}, buffer, end);
+      return;
+    }
     source = ctx.createBufferSource();
     source.buffer = buffer;
     source.loop = loop;
@@ -2728,6 +2734,7 @@ export function storyRecording(id, {level = 1, phone = false, loop = false, mete
   }, stop(fade = 0.035) {
     if (stopped) return;
     stopped = true;
+    transmission?.stop();
     if (source) {
       gain.gain.setTargetAtTime(0, ctx.currentTime, Math.max(.004,fade/4));
       source.stop(ctx.currentTime + fade);

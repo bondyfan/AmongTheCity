@@ -245,6 +245,7 @@ export function createHeist({ scene, world, player, map, input, traffic, host, c
     get farmer() {
       return farmer;
     },
+    stopRadio() { police?.stopRadio(); },
     // E. True when the story took the key.
     use() {
       if (film?.running) return film.use();

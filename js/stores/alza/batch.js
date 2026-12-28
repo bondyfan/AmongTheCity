@@ -9,11 +9,14 @@ function balanceLight(renderer,scene,camera,geometry,material) {
 // One batch of solids with baked light from the ceiling grid, one of prints.
 // Work in metres around the doorway to retain small details far from Pardubice.
 export function fixtureBatch(group,desks,corner) {
+  return shopBatch(group,printSheet(desks,corner),'Alza.cz');
+}
+
+export function shopBatch(group,{canvas,tiles},nameplate) {
   const block=new T.BoxGeometry(), pin=new T.CylinderGeometry(.5,.5,1,7);
   const pos=[],rgb=[],idx=[],points=[],uv=[],faces=[];
   const m=new T.Matrix4(),v=new T.Vector3(),s=new T.Vector3(),q=new T.Quaternion(),e=new T.Euler();
   const color=new T.Color(),up=new T.Vector3(0,1,0);
-  const {canvas,tiles}=printSheet(desks,corner);
 
   function add(geo,x,y,z,w,h,d,c,rotation=0,light=1) {
     if(rotation!==q) q.setFromEuler(Array.isArray(rotation)?e.set(...rotation):e.set(0,rotation,0));
@@ -59,7 +62,7 @@ export function fixtureBatch(group,desks,corner) {
       const mat=new T.MeshBasicMaterial({map,vertexColors:!map});
       const mesh=new T.Mesh(geo,mat);
       mesh.onBeforeRender=balanceLight;
-      mesh.name='Alza.cz / '+name;
+      mesh.name=nameplate+' / '+name;
       group.add(mesh);
     }
     block.dispose();

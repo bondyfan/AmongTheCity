@@ -2831,8 +2831,15 @@ export class Pedestrians {
       // A grounded hit cannot replay the fall or launch the body upright.
       p.hitCd = HIT_COOLDOWN;
       if (p.state === 'down') {
-        if (p.dead) this._corpse(p, p.x, p.z);
-        else p.downT = 3.2;
+        if (p.dead) {
+          p.fall = null;
+          this._corpse(p, p.x, p.z);
+        } else {
+          p.downT = 3.2;
+          // Nudge a settled ragdoll from its actual contacts on the street.
+          if (p.lyingHeading != null)
+            p.fall = p.cit?.beginFall?.(blow, this.world, this._gy(p.x,p.z));
+        }
       }
     } else if (blow.ko === true && (p.dead || blow.down === true) && blow.launch !== true && p.state !== 'rag' && p.state !== 'dead') {
       this._knockOut(p);
@@ -2988,8 +2995,9 @@ export class Pedestrians {
   // once, slide out flat; then lie stunned (get up, flee) or stay a corpse
   _ragStep(p, dt) {
     const m = p.mesh;
-    if (p.rescueCase && (p.state === 'dead' || p.state === 'down')) return;
-    if (p.state === 'down') {                    // stunned, face in the gutter
+    // Dispatch holds recovery, but a short recoil still has to settle.
+    if (p.rescueCase && (p.state === 'dead' || (p.state === 'down' && !p.fall))) return;
+    if (p.state === 'down' && !p.fall) {
       if (!p.steps && (p.residentCasualty || p.resuscitation?.revived)) return;
       if ((p.downT -= dt) <= 0 && !blockedRecovery(p)) { p.cit?.actStop?.(); this._getUp(p); }
       return;
@@ -3015,6 +3023,7 @@ export class Pedestrians {
       const joints = p.cit?.joints?.();
       if (joints?.head && joints.hips)
         p.lyingHeading = Math.atan2(joints.head.x-joints.hips.x, joints.head.z-joints.hips.z);
+      if (p.state === 'down') return; // the kick already set the recovery clock
       if (p.dead) this._corpse(p,p.x,p.z);
       else {
         p.state = 'down';

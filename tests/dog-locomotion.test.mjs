@@ -10,6 +10,7 @@ register(new URL('./three-alias.mjs',import.meta.url));
 const {Matrix4,Vector3}=await import('three');
 const {dogPose,dogRig,JOINT,POSE_SIZE}=await import('../js/dog-rig.js');
 const {PLAYER_SCALE}=await import('../js/config.js');
+const {selectedDogYard}=await import('../js/garden-dog-yard.js');
 
 const yard=(seed=3)=>({
   seed,id:'lot',
@@ -21,7 +22,7 @@ test('watchdog seeds select all four sizes, with a large guard on the Pardubice 
   const sizes=new Set();
   for(let i=0;i<200;i++) {
     const seed=hash32('watchdog/cz/garden/'+i);
-    if(seed<0x40000000) sizes.add(yardDog(yard(seed)).breed.key);
+    if(selectedDogYard(seed)) sizes.add(yardDog(yard(seed)).breed.key);
   }
   assert.deepEqual(sizes,new Set(DOG_BREEDS.map(b=>b.key)));
   const seed=hash32('watchdog/cz/garden/141563914');

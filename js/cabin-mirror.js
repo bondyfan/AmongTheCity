@@ -6,6 +6,7 @@ import { roundBox } from './cabinkit.js';
 import { cabinMaterial } from './cabin-light.js';
 import { finish } from './dashboard-finish.js';
 import { lens } from './driver-mirror.js';
+import { classicCabin } from './classic-gauges.js';
 
 const clamp = (x,k) => Math.min(k,Math.max(-k,x));
 const num = x => Number.isFinite(x) ? x : 0;
@@ -130,39 +131,45 @@ function pineCard() {
 const paper=cabinMaterial(new THREE.MeshStandardMaterial({vertexColors:true,roughness:.93}),false,true);
 const polymer=cabinMaterial(new THREE.MeshStandardMaterial({vertexColors:true,roughness:.72}));
 export function cabinMirror(s,wx,car) {
-  const side=Math.sign(wx), yaw=side*.28, c=Math.cos(yaw), sn=Math.sin(yaw);
-  const roadster=s.kind==='roadster';
-  const x=side*(roadster ? .075 : .113), y=s.eyeY+(roadster ? .052 : .102);
-  const glassZ=h=>s.cowlZ+(h-s.scrY)*(s.hdrZ-s.cowlZ)/(s.roofY-s.scrY);
-  const z=glassZ(y+.026)+.046;
+  const side=Math.sign(wx), yaw=side*.18, c=Math.cos(yaw), sn=Math.sin(yaw);
+  const rake=(s.hdrZ-s.cowlZ)/(s.roofY-s.scrY);
+  const glassZ=h=>s.cowlZ+(h-s.scrY)*rake;
+  // Solve the distance from the seat to the inclined glass at the top
+  // edge. Keep the same angular size and clearance even on a low coupe.
+  const depth=(s.seatZ-glassZ(s.eyeY)-.04)/(1.05+.41*rake);
+  const x=side*(s.seatX-.27*depth), y=s.eyeY+.32*depth, z=s.seatZ-depth-.014;
+  const w=Math.min(.235,.49*depth), h=w*.25;
   const local=(u,v,d)=>new THREE.Vector3(x+c*u+sn*d,y+v,z-sn*u+c*d);
   const frame=new Soup(true);
   const part=(g,u,v,d,mat)=>{
     const p=local(u,v,d);
     frame.add(g.rotateY(yaw).translate(p.x,p.y,p.z),mat);
   };
-  part(roundBox(.181,.05,.023,.010),0,0,0,black);
-  part(roundBox(.164,.038,.007,.003),0,0,.009,rubber);
-  part(roundBox(.022,.008,.016,.003),0,-.027,0,black);
-  const pad=new THREE.Vector3(x-side*.024,y+.051,glassZ(y+.051)+.002);
-  const slope=Math.atan2(s.hdrZ-s.cowlZ,s.roofY-s.scrY);
-  frame.add(roundBox(.033,.043,.012,.005).rotateX(slope).translate(pad.x,pad.y,pad.z),black);
-  rod(frame,local(0,.01,-.007),pad,.007,rubber);
+  part(roundBox(w+.015,h+.012,.023,.010),0,0,0,black);
+  part(roundBox(w+.004,h+.004,.007,.003),0,0,.009,rubber);
+  part(roundBox(.022,.008,.016,.003),0,-h/2-.008,0,black);
+  const padY=y+h/2+.033;
+  const pad=new THREE.Vector3(x-side*w*.28,padY,glassZ(padY)+.002);
+  frame.add(roundBox(.041,.045,.013,.005).rotateX(Math.atan(rake)).translate(pad.x,pad.y,pad.z),black);
+  rod(frame,local(0,.01,-.007),pad,.008,rubber);
   const mesh=new THREE.Mesh(frame.build(),polymer);
   mesh.name='Interior mirror';
   const vertices=local(0,0,.0116).toArray(), texCoords=[.5,.5];
-  for (const [u,v] of rrect(-.083,-.0195,.083,.0195,.007,3)) {
+  for (const [u,v] of rrect(-w/2,-h/2,w/2,h/2,.006,3)) {
     vertices.push(...local(u,v,.0116).toArray());
-    texCoords.push(.5+u/.166,.5+v/.078);
+    texCoords.push(.5+u/w,.5+v/(2*h));
   }
   const glass=lens({vertices,side:0,texCoords},car);
-  if(roadster) {
+  // The axle midpoint is not the centre of every hull. Leave clearance
+  // for the registration plate and the spare wheel on the short 4x4.
+  glass.mesh.userData.tailZ=Math.max(s.K.len*.5,s.K.hull.sts.at(-1)[0])+.09;
+  if(!classicCabin(s.kind)) {
     mesh.add(glass.mesh);
     return { mesh, glass, dispose(){ mesh.removeFromParent(); mesh.geometry.dispose(); } };
   }
   const pine=new THREE.Mesh(pineCard(),paper);
   pine.name='Hanging pine';
-  pine.position.copy(local(0,-.029,0));
+  pine.position.copy(local(0,-h/2-.011,0));
   const motion=pineSwing();
   mesh.add(glass.mesh,pine);
   return {mesh,glass,update(dt){

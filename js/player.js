@@ -274,6 +274,7 @@ export class Player {
     // way for the two modules to disagree about who holds the truth.
     this.aimLock = false;    // heading follows camYaw, the stick strafes
     this.combatPose = null;  // fn(dt), applied AFTER the walk every frame
+    this.kickPlant = false;
     this.inCar = null;       // vehicle object (car or heli) or null — SEATED
     this.seat = 0;           // which veh.seats slot we occupy while inCar
     this.boarding = null;    // { veh, seat, phase:'walk'|'slide', t, … } or null
@@ -340,7 +341,8 @@ export class Player {
     }
 
     // --- Space: a jump, or a vault over what stands in the way (js/leap.js) ---
-    const space = input.keys.has('Space') || !!input.touch?.jump;
+    const load = this.huntLoad;
+    const space = !load && (input.keys.has('Space') || !!input.touch?.jump);
     if (input.touch?.jump) input.touch.jump = false;
     if (space && !this._spaceWas && this.grounded && this.landT < 0) {
       this._spaceWas = true;
@@ -357,6 +359,8 @@ export class Player {
     const fX = -Math.sin(camYaw), fZ = -Math.cos(camYaw);
     const rX = Math.cos(camYaw), rZ = -Math.sin(camYaw);
     let wx = fX * -mz + rX * mx, wz = fZ * -mz + rZ * mx;
+    // The last step up to a carcass uses the regular collision and floor solver.
+    if (load?.plant) { wx = load.dx; wz = load.dz; }
     const wl = Math.hypot(wx, wz);
     const moving = wl > 1e-3;
     if (moving) { wx /= wl; wz /= wl; this._dirX = wx; this._dirZ = wz; }
@@ -367,14 +371,15 @@ export class Player {
     // result being clamped afterwards, so there is still exactly ONE target
     // speed feeding the accel ramp below and entering or leaving aim is a
     // deceleration through the normal path, never a discontinuity.
-    const shift = !this.aimLock
+    const shift = !this.aimLock && !load
       && (input.keys.has('ShiftLeft') || input.keys.has('ShiftRight'));
     const pace = this._pace(dt, shift, moving);
-    const top = this.aimLock ? AIM_SPEED : pace;
+    const top = load ? load.pace : this.aimLock ? AIM_SPEED : pace;
     const wade = moving && this.grounded ? world.mappedWetlands?.speed(this.pos.x,this.pos.z,this.y) : null;
     const target = moving ? top * Math.min(1, wl) * (wade ?? 1) : 0;
     const dv = WALK.accel * dt;
-    this.speed = this.speed < target
+    // Keep the planted foot fixed through the downstroke and recovery.
+    this.speed = load?.plant ? target : this.kickPlant ? 0 : this.speed < target
       ? Math.min(target, this.speed + dv)
       : Math.max(target, this.speed - dv);
 
@@ -455,12 +460,8 @@ export class Player {
     // The air and the landing go over the stride (js/leap.js): a knee driven
     // up and the arms thrown, then the knees taking the ground.
     if (!this.grounded || !wasGrounded || this.landT >= 0) airStep(this, dt, wasGrounded, fell);
-    // LAST, and after _animate deliberately: the combat poses are ADDITIVE and
-    // arms-only, so walk() has to have written the whole skeleton before one of
-    // them overwrites its own joints. The other way round the pose is erased
-    // before it is ever drawn, silently. Only the on-foot path reaches this
-    // line — boarding, riding and exiting all returned at the top of update(),
-    // where the limbs belong to _sit() and a punch would be nonsense anyway.
+    // Apply combat last so the stride cannot overwrite an arm or the
+    // planted leg of a kick. Only the on-foot path reaches this line.
     this.combatPose?.(dt);
   }
 

@@ -74,9 +74,10 @@ class Plant {
     }
   }
   // Thin tapered silhouettes cost two triangles at a distance.
-  blade(a,b,angle,w,role){
+  blade(a,b,angle,w,role,arch=0){
     const n=[sin(angle),.22,-cos(angle)];
     const mid=a.map((v,i)=>.54*v+.46*b[i]);
+    mid[1]+=arch;
     this.quad(this.point(a,role,n,.57,0,0),this.point(along(mid,angle,-w),role,n,.89,-1,.46),
       this.point(along(mid,angle,w),role,n,.99,1,.46),this.point(b,role,n,1.08,0,1));
   }
@@ -228,18 +229,42 @@ export function tuft(shape){
     }
     return m;
   }
-  const sun=shape==='sun',maize=shape==='maize',grain=shape==='grain'||shape==='barley';
+  if(shape==='grain'||shape==='barley'){
+    // Spread the ears across the spacing of the missing neighbours. Keep
+    // each on a slim stalk, including when looking down between the rows.
+    for(let i=0;i<4;i++){
+      const a=i*2.4,r=.24*Math.sqrt(i);
+      const base=along([0,-.045,0],a,.48*r);
+      const top=along([0,.89+.064*cos(i*4),0],a,r);
+      m.blade(base,top,a+.31,.063,0);
+      m.blade(along(top,a,-.045,-.115),along(top,a,.044,shape==='barley'?.157:.117),a+1.1,.032,10);
+    }
+    return m;
+  }
+  if(shape==='maize'){
+    // Folded leaves arch across the row like the closer maize. The
+    // stem ends under the tassel instead of becoming a large green cone.
+    m.blade([0,-.04,0],[0,.91,0],.72,.083,0);
+    for(let i=0;i<5;i++){
+      const t=.1+i*.181,a=i*PI+.37*sin(19*i);
+      const p=[0,.045+t*.78,0];
+      const tip=along(p,a,.54+.26*sin(t*PI)-.24*t,.26*t-.09);
+      m.blade(p,tip,a+1.57,.19,1,.14-.067*t);
+    }
+    for(let i=0;i<2;i++)m.blade([0,.86,0],along([0,1.04-.015*i,0],i*2.4,.1),i*2.4+.88,.016,5);
+    return m;
+  }
+  const sun=shape==='sun';
   const poppy=shape==='poppy',rape=shape==='rape';
   // An upright silhouette and shorter leaves growing out of the sides
   // read as a canopy instead of a continuous line of pointed spikes.
-  m.blade([0,-.045,0],[.04,grain||sun||maize?.94:.82,0],.72,maize?.15:.11,0);
-  for(let i=0;i<(grain?2:3);i++){
-    const a=maize?i*3.47:i*2.4;
-    const h=(maize?.88:grain?.79:poppy||rape?.58:.76)-.17*i;
-    const r=maize?.63:grain?.26:.37;
-    const base=along([0,h-(maize||grain?.42:.15),0],a,-.06);
-    const tip=along([0,h,0],a,r);
-    m.blade(base,tip,a+1.57,grain?.12:maize?.17:.21,1);
+  m.blade([0,-.045,0],[.04,sun?.94:.82,0],.72,.11,0);
+  for(let i=0;i<3;i++){
+    const a=i*2.4;
+    const h=(poppy||rape?.58:.76)-.17*i;
+    const base=along([0,h-.15,0],a,-.06);
+    const tip=along([0,h,0],a,.37);
+    m.blade(base,tip,a+1.57,.21,1);
   }
   if(sun){
     // The same disk inclination, centre and pigment as the detailed head.
@@ -251,13 +276,6 @@ export function tuft(shape){
       const k=m.point(p,11,n,1,u,v);
       if(i>=2)m.triangles.push(k-i,k-1,k);
     }
-  }else if(grain){
-    for(let i=0;i<4;i++){
-      const a=i*2.4;
-      m.blade(along([0,.77,0],a,.19),along([0,1.055-.04*i,0],a,.26),a+.65,.044,10);
-    }
-  }else if(maize){
-    for(let i=0;i<2;i++)m.blade([0,.82,0],[.12-i*.18,1.03,0],i+.68,.026,5);
   }else if(shape!=='beet'&&shape!=='shoots'){
     for(let i=0;i<3;i++){
       const top=along([0,.91-.073*i,0],i*2.4,.15+.04*i);

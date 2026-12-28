@@ -71,7 +71,7 @@ export function fightSfx(audio, chatter, bank = fightBank(audio), random = Math.
     swing(move, actor, self) {
       const now = bank.clock();
       const heavy = move.sfx === 'heavy' || move.counter;
-      const pos = at(actor, move.key === 'kick' ? .6 : 1.36);
+      const pos = at(actor, move.isKick ? .6 : 1.36);
       const yaw = actor.heading || 0, side = move.hand === 'L' ? -.23 : .23;
       pos.x += Math.cos(yaw) * side - Math.sin(yaw) * .32;
       pos.z -= Math.sin(yaw) * side + Math.cos(yaw) * .32;
@@ -87,13 +87,14 @@ export function fightSfx(audio, chatter, bank = fightBank(audio), random = Math.
       if (random() < (heavy ? .54 : .24)) vocal(actor, self, 'effort', heavy ? .39 : .30);
     },
     hit(move, actor, self, killed = false, foot = null) {
-      const key = move.counter ? 'hook' : move.key;
+      const key = move.isKick ? 'kick' : move.counter ? 'hook' : move.key;
       const hard = key === 'hook' || key === 'kick';
       const pos = foot ?? at(actor, move.hit === 'hitHead' ? 1.51 : 1.2);
-      bank.play('contact', key, hard ? .94 : key === 'jab' ? .7 : .81, pos, hard ? 44 : 33);
+      const gain = move.key === 'pushKick' ? .68 : hard ? .94 : key === 'jab' ? .7 : .81;
+      bank.play('contact', key, gain, pos, hard ? 44 : 33);
       // A quiet skin transient at the same instant, never another body hit.
       if (key !== 'kick' && (hard || random() < .55)) bank.play('contact', 'snap', hard ? .26 : .18, pos, 23);
-      if (killed) return;
+      if (killed || actor?.breed?.key) return; // Dogs supply their own yelp.
       if (!hard && (self || random() < .67) && vocal(actor, self, 'reply', .53)) return;
       if (hard || random() < .72) vocal(actor, self, 'pain', hard ? .50 : .40);
     },

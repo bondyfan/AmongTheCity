@@ -8,6 +8,14 @@ export class Tracks {
   slots=[];
   dirty=new Set();
   previous=[];
+  // Match cropTrack in the shader, including wraparound of old slots.
+  at(x,z) {
+    const a=Math.floor(x*5),b=Math.floor(z*5);
+    const i=Math.floor(a/60),j=Math.floor(b/60);
+    const t=this.slots[(i&15)+16*(j&15)];
+    return t?.words[0]===slotKey(i,j)?t.bytes[(b-60*j)*60+a-60*i]/255:0;
+  }
+
   mark(x,z,intensity=1) {
     const u=x*5-.5,v=z*5-.5;
     for(let b=Math.floor(v)-1;b<=v+1.65;b++)for(let a=Math.floor(u)-1;a<=u+1.65;a++){

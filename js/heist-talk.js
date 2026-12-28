@@ -1,4 +1,5 @@
 import { storyRecording } from './audio.js';
+import { transmitRecording } from './police-radio/transmitter.js';
 
 // Lines that follow one another by themselves (Frank, 18 Nov 2026: nothing
 // spoken is skipped or waited for). One conversation at a time: starting a new
@@ -58,6 +59,7 @@ export function talker(hud) {
         voice = storyRecording(id, {
           level,
           meter: true,
+          playRadio: who === 'radio' ? transmitRecording : null,
           phone: phone && who !== 'father',
           end: () => (timer = setTimeout(on, gap * 1000)),
           missing: () => (timer = setTimeout(on, 1300 + words.length * 62)),

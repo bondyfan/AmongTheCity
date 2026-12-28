@@ -16,7 +16,7 @@ export class RadioReports {
     this.people = new WeakMap();
     this.hurt = this.critical = this.dead = this.revived = 0;
     this.reason = null;
-    this.changed = this.first = -Infinity;
+    this.reasonAt = this.changed = this.first = -Infinity;
     this.medical = null;
   }
 

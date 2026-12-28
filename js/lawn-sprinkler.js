@@ -1,4 +1,5 @@
 import { hash32 } from './seeded.js';
+import { DAY_LENGTH } from './config.js';
 import { distPointToSegment } from './geo.js';
 import { near } from './plot-site.js';
 import { distance, mix } from './garden-parcel.js';
@@ -11,7 +12,7 @@ export function sprinklerSeed(region,id) {
 // moving part of each gate. The parcel is convex with inward right normals.
 export function sprinklerSite(region,id,plan,site,ground) {
   const seed=sprinklerSeed(region,id);
-  if (seed>=0x100000000*.1 || !plan.closed) return;
+  if (seed>=0x100000000*.20 || !plan.closed) return;
   const {poly,beds,path,openings}=plan;
   const sides=poly.map((b,i)=>{
     const a=poly.at(i-1), len=distance(a,b);
@@ -54,8 +55,10 @@ export function wateringSeason(c) {
 }
 
 export function waterPressure(seed,minute) {
-  // Stagger the two short runs across the neighbourhood. Ramp at both ends.
-  const start=minute<720 ? 310+(seed>>>8)%95 : 1005+seed%90;
-  const elapsed=minute-start;
-  return Math.max(0,Math.min(1,elapsed/1.5,(38+(seed>>>16)%10-elapsed)/1.5));
+  // Use the last scheduled start, including yesterday's evening run.
+  const morning=310+(seed>>>8)%95, evening=1005+seed%90;
+  const start=minute<morning ? evening-1440 : minute<evening ? morning : evening;
+  const elapsedSeconds=(minute-start)*DAY_LENGTH/1440;
+  const durationSeconds=4*60+(seed>>>16)%(3*60+1);
+  return Math.max(0,Math.min(1,elapsedSeconds/1.5,(durationSeconds-elapsedSeconds)/1.5));
 }

@@ -22,13 +22,6 @@ export function bootProgress() {
   return { step, value, complete() { finished = true; return value(); } };
 }
 
-// Map viewBox in the game's local metric projection, centred at the station.
-export function marker(x, z) {
-  const left = (435.4 + x * .00164) / 800;
-  const top = (185.2 + z * .00164) / 455.9;
-  return left >= 0 && left <= 1 && top >= 0 && top <= 1 ? { left, top } : null;
-}
-
 // A road may run beyond the outer edge of the requested height grids even
 // in the Czech world. CityWorld._pickBake will do no further work until a
 // new grid arrives. Do not treat failed fetches or older grades as settled.

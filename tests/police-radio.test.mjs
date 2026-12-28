@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { register } from 'node:module';
 import { MPEGDecoder } from 'mpg123-decoder';
 import * as wanted from '../js/wanted.js';
 import { CrimeLaw, CALL_T } from '../js/crimelaw.js';
@@ -191,7 +192,7 @@ test('officer orders take precedence, detention cancels speech and a muted chann
 test('late network completion cannot resurrect a cancelled request', async t => {
   let resolve;
   const loading = new Promise(done=>{resolve=done;});
-  let requests = 0;
+  let requests = 0, reads = 0;
   t.mock.method(globalThis,'fetch',(url,{signal})=>{
     requests++;
     assert.equal(url,'assets/sounds/police-radio.mp3');
@@ -202,10 +203,11 @@ test('late network completion cannot resurrect a cancelled request', async t => 
   assert.equal(channel.ready(),false);
   assert.equal(channel.ready(),false);
   channel.release();
-  resolve({ok:true,arrayBuffer:async()=>new ArrayBuffer(4)});
+  resolve({ok:true,arrayBuffer:async()=>{reads++;return new ArrayBuffer(4);}});
   await new Promise(done=>setImmediate(done));
   assert.equal(channel.bank,null);
   assert.equal(requests,1);
+  assert.equal(reads,0);
 });
 
 test('after losing contact mid-number, finish a fresh identification once and suppress later repeats', () => {
@@ -399,4 +401,145 @@ test('one revived officer is linked through the rescue handover, without a secon
   assert.ok(f.calls.some(c=>c.length===1 && c[0]==='revived'));
   assert.equal(wanted.radioReports.hurt,1);
   assert.equal(wanted.radioReports.dead,0);
+});
+
+for (const detained of [false,true]) {
+  const event = detained ? 'arrest' : 'death';
+  test(event + ' interrupts a plate without a final transmission or a stale vehicle in the new life', () => {
+    const f=fixture();
+    wanted.add('kradez');
+    f.step(5,true);
+    assert.ok(f.radio.reading && f.calls.at(-1).includes('plate'));
+    const heat=wanted.heat(), before=f.calls.length;
+    f.radio.reset(wanted.radioReports,detained);
+    assert.equal(f.cuts,1);
+    assert.equal(f.releases,1);
+    assert.equal(wanted.heat(),heat);
+    assert.equal(f.radio.active,false);
+    assert.equal(f.radio.known,null);
+    assert.equal(f.radio.reading,false);
+    assert.equal(f.radio.bulletin,null);
+    assert.deepEqual(f.radio.queue,[]);
+    f.step(5,true,detained,detained);
+    wanted.clear();
+    f.step(1,false,true,detained);
+    f.radio.reset(wanted.radioReports);
+    f.step(12,false);
+    assert.equal(f.calls.length,before);
+    f.ctx.car=vehicle(2,'5E9 3331');
+    wanted.add('rychlost');
+    f.step(5,true);
+    assert.deepEqual(f.keys().slice(before),['run1','alert1']);
+    assert.equal(f.calls.at(-1).slice(4).join('').replaceAll('final',''),'5E93331');
+  });
+
+  test(event + ' clears queued aid, casualties and the scheduled reply before a skipped return', () => {
+    const f=fixture(null), person={};
+    const job=rescue(person);
+    f.ctx.ambulance={calls:{jobs:new Set([job])}};
+    wanted.add('srazeni',undefined,person);
+    f.step(3,false);
+    assert.deepEqual(f.calls,[['impact','hurt1','aid1']]);
+    assert.equal(f.radio.bulletin.answer,'helpAck');
+    if (detained) f.radio.update(wanted,f.ctx,true,true);
+    else f.radio.reset(wanted.radioReports);
+    assert.equal(f.cuts,1);
+    assert.equal(wanted.radioReports.hurt,0);
+    assert.equal(wanted.radioReports.medical,null);
+    assert.equal(wanted.radioReports.reasonAt,-Infinity);
+    assert.equal(wanted.victims(),1);
+    // Stars clear and the return is skipped between two audio ticks.
+    wanted.clear();
+    f.step(10,false);
+    assert.equal(f.calls.length,1);
+    job.unit.mode=4;
+    wanted.add('rvacka');
+    f.step(9,false);
+    assert.deepEqual(f.keys().slice(1),['assault','ack1']);
+  });
+}
+
+test('arrest cancels a closing line even when the stars have already cleared', () => {
+  const f=fixture();
+  wanted.add('kradez');
+  f.step(2,false);
+  wanted.clear();
+  f.step(.1,false);
+  assert.deepEqual(f.radio.queue,['end']);
+  f.step(5,false,true,true);
+  assert.equal(f.radio.active,false);
+  assert.deepEqual(f.keys(),['theft']);
+});
+
+test('an old decode completing during a new pursuit cannot replace its sound bank', async t => {
+  const pending=[], requests=[];
+  t.mock.method(globalThis,'fetch',async (_url,{signal})=>{
+    requests.push(signal);
+    return {ok:true,arrayBuffer:async()=>new ArrayBuffer(8)};
+  });
+  const ctx={state:'running',decodeAudioData:()=>new Promise(resolve=>pending.push(resolve))};
+  const channel=new RadioChannel(()=>({ctx}));
+  const radio=new PoliceRadio(channel);
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  wanted.reset();
+  wanted.add('kradez');
+  radio.update(wanted,{},true);
+  await tick();
+  radio.reset(wanted.radioReports);
+  assert.ok(requests[0].aborted);
+  wanted.clear();
+  wanted.add('rvacka');
+  radio.update(wanted,{},true);
+  await tick();
+  const fresh={};
+  pending[1](fresh);
+  await tick();
+  pending[0]({});
+  await tick();
+  assert.equal(channel.bank,fresh);
+  assert.ok(!requests[1].aborted);
+  radio.reset(wanted.radioReports);
+  assert.ok(requests[1].aborted && !channel.bank && !channel.graph);
+});
+
+test('release stops a retained audio graph once even after its nominal deadline', () => {
+  const channel=new RadioChannel(()=>null);
+  let stopped=0;
+  channel.graph={ctx:{state:'suspended',currentTime:12}};
+  channel.current={until:11,stop(){stopped++;}};
+  channel.release();
+  channel.release();
+  assert.equal(stopped,1);
+  assert.equal(channel.current,null);
+});
+
+test('campaign radio cancels its delayed plate call and active speech without ending a phone conversation', async t => {
+  register(new URL('./three-alias.mjs',import.meta.url));
+  const { manhunt }=await import('../js/heist-police.js');
+  const { city }=await import('../js/heist-route.js');
+  const { Scene }=await import('three');
+  wanted.reset();
+  t.mock.timers.enable({apis:['setTimeout']});
+  const calls=[];
+  const talk={one(line){this.role=line[3];calls.push(line[0]);},stop(){this.role='';calls.push('stop');}};
+  const start=()=>{
+    const hunt=manhunt({world:{heightAt:()=>0},scene:new Scene(),talk,car:city.centre});
+    hunt.update(.1,false);
+    return hunt;
+  };
+  const first=start();
+  first.stopRadio();
+  t.mock.timers.tick(1500);
+  first.dispose();
+  assert.deepEqual(calls,[]);
+  const next=start();
+  t.mock.timers.tick(1500);
+  next.stopRadio();
+  talk.role='friend';
+  next.dispose();
+  assert.deepEqual(calls,['radio-01','stop']);
+  start().dispose();
+  t.mock.timers.tick(1500);
+  assert.deepEqual(calls,['radio-01','stop']);
+  wanted.reset();
 });

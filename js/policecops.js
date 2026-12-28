@@ -438,6 +438,11 @@ export class Officers {
       r.state = 'cordon';
       const post = duty.post(r, dt);
       goX = post.x; goZ = post.z; v = post.speed;
+    } else if (ctx.unidentified) {
+      // The patrol already checked this driver. Hold position without
+      // approaching the driver's door, aiming or starting an arrest.
+      r.state = 'cover';
+      r.cuffT = 0;
     } else if (tier?.stars === 1 || (tier?.stars <= 3 && !fleeing(ctx) && !ctx.shooting)) {
       // ---- they want him alive: straight at him, hands free ----
       r.state = 'seize';
@@ -458,7 +463,7 @@ export class Officers {
       }
       const still = !fleeing(ctx) && !ctx.shooting;
       if (dT < SEIZE_R && !ctx.down && sameLevel(r.y, ctx.py) &&
-          (!this.los || this.los(r.x,r.z,px,pz,dP))) {
+          (ctx.roadView ? ctx.roadView(r,dP) : !this.los || this.los(r.x,r.z,px,pz,dP))) {
         if (!still && !pcar && this.onTackle && t >= r.tackleAt) { r.tackleAt = t + TACKLE_CD; this.onTackle(r); }
         r.cuffT = still ? r.cuffT + dt : Math.max(0, r.cuffT - dt * 2);
         if (r.cuffT >= (pcar ? CUFF_CAR_T : CUFF_T)) { r.cuffT = 0; this.onArrest?.(r); }
@@ -545,7 +550,9 @@ export class Officers {
     if (!look) { r.sees = false; r.sightAt = 0; }
     else if (t >= r.sightAt) {
       r.sightAt = t + SIGHT_DT;
-      r.sees = car ? !this.los || this.los(r.x, r.z, px, pz, dP) : r.unit.clearTarget(r.x, r.z, ctx);
+      r.sees = sameLevel(r.y,ctx.py,dP) && (car
+        ? (ctx.roadView ? ctx.roadView(r,dP) : !this.los || this.los(r.x,r.z,px,pz,dP))
+        : r.unit.clearTarget(r.x, r.z, ctx));
     }
     const aimNow = wantAim && ctx.canFire === true && validTarget(ctx) && r.sees && sameLevel(r.y, ctx.py, dP);
     r.aimK += (aimNow ? AIM_IN : -AIM_IN) * dt;

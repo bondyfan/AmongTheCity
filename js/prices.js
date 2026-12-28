@@ -271,6 +271,8 @@ export const PRICE = deepFreeze({
   job: {
     mission: { first: 850, min: 800, max: 3000 },
     pocket: { min: 40, max: 900, fat: 0.06 },
+    // Kč per animal at scale 1. The butcher pays by estimated weight.
+    hunt: { rabbit: 100, hare: 160, roe: 650, boar: 1100, stag: 1600, wolf: 750, bear: 2100 },
   },
 
   // The express to Prague (js/express.js): a 2nd class single Pardubice hl.n.

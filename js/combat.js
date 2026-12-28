@@ -85,6 +85,7 @@ import { pocketOf } from './pocket.js';
 import { MOVES, nextMove, reactionFor, inWindow, STANCE_T, playerTakes } from './fightmoves.js';
 import { FightPeds } from './fightpeds.js';
 import { poseFighter, HURT_T } from './fightpose.js';
+import { kickContact } from './kick-contact.js';
 import { fightSfx } from './fightsfx.js';
 
 // ---- the swing ----------------------------------------------------------
@@ -178,8 +179,7 @@ export class Combat {
     this._blow = { dmg: 0, launch: false, ko: false, down: false, vx: 0, vz: 0, vy: 0, spin: 0,
       cause: 'pěst', move: '', by: 'fist', blood: 0 };
     this._want = (p) => this._inArc(p);
-    this._foot = { x: 0, y: 0, z: 0 };
-    this._low = (p) => this._contact(p, 0.46);
+    this._kick = null;
     this._pose = () => this._poseStep();
     this._sx = 0; this._sz = 0; this._sy = 0;
     this._dx = 0; this._dz = -1;
@@ -189,7 +189,7 @@ export class Combat {
 
   /** True while the fists are up (shared with the room: js/netcity.js). */
   get stance() { return this._ready && (this._now < this._stanceUntil || this._blocking || this._live); }
-  /** The move being thrown right now ('jab' | 'cross' | 'hook'), or null. */
+  /** The active punch or kick key, or null. */
   get move() { return this._live ? this._move.key : null; }
   /** The module's own clock, seconds (js/fightpeds.js runs on it). */
   get now() { return this._now; }
@@ -255,8 +255,14 @@ export class Combat {
     const keys = c.input?.keys;
     if (!this._live && keys && (keys.has?.('ShiftLeft') || keys.has?.('ShiftRight'))) this._stanceUntil = 0;
 
+    if (this._kick && (player.grounded === false || player.vault)) this._cancel();
     if (this._live) {
       const t = this._now - this._t0;
+      if (this._kick && t < this._move.open) {
+        this._aim(player);
+        const foot = this._contact(player, this._kick);
+        if (foot) this._kick.foot = foot;
+      }
       if (!this._released && t >= this._move.open / this._move.speed - .105) {
         this._released = true;
         this.sfx.swing(this._move, player, true);
@@ -390,8 +396,12 @@ export class Combat {
   }
 
   _begin(player, kind) {
-    const low = this._groundTarget(player);
-    const { move, step } = low ? { move: MOVES.kick, step: 0 } : nextMove(kind, this._step, this._now - this._lastEnd);
+    this._kick = this._groundTarget(player) || null;
+    player.kickPlant = !!this._kick;
+    const low = !!this._kick;
+    const { move, step } = low
+      ? { move: this._kick.dogs ? MOVES.pushKick : MOVES.kick, step: 0 }
+      : nextMove(kind, this._step, this._now - this._lastEnd);
     this._step = step;
     this._move = !low && this.counterUntil > this._now
       ? { ...move, dmg: move.dmg + 16, react: 'down', counter: true } : move;
@@ -420,6 +430,11 @@ export class Combat {
   // stance takes over, so a lofted figure's arm comes home.
   _end(player) {
     this._poseStep();
+    if (this._kick) {
+      player.kickPlant = false;
+      this._body?.standPose?.();
+    }
+    this._kick = null;
     this._live = false;
     this.busy = false;
     this._lastEnd = this._now;
@@ -432,7 +447,7 @@ export class Combat {
   _cancel() {
     this._step = 0;
     if (!this._live && !this._lockedAim) return;
-    if (this._live) { this._endAt = this._now; this._poseStep(); this._live = false; this._lastEnd = this._now; this._landed = true; }
+    if (this._live) { this._endAt = this._now; this._end(this._player); this._landed = true; }
     this.busy = false;
     this._unhook(this._player);
   }
@@ -464,8 +479,8 @@ export class Combat {
 
   // ------------------------------------------------------------- the blow ----
 
-  // Find one victim and put them through the door. Called on every step the
-  // window is open for until it finds somebody.
+  // Punches use the live aim throughout their window. A kick rechecks
+  // the original target once when the sole comes down.
   _aim(player) {
     this._sx = player.pos.x;
     this._sz = player.pos.z;
@@ -477,72 +492,91 @@ export class Combat {
     this._dz = -Math.cos(yaw);
   }
 
-  // Test the footprint of a prone body against the striking foot. A recorded
-  // fall is centred on the hips. A ragdoll pivots about the feet.
-  _contact(p, tolerance) {
-    if (!p || p.dead || p.carried || !(p.state === 'down' || (p.state === 'ko' && p.prone))) return false;
-    const y = (p.mesh?.position?.y ?? this._sy) - (p.lieY || 0);
-    if (Math.abs(y - this._sy) > .58) return false;
-    let ux = Math.sin(p.heading || 0), uz = Math.cos(p.heading || 0);
-    const rag = p.state === 'down';
-    if (rag && p.mesh?.quaternion) {
-      const q = p.mesh.quaternion;
-      ux = 2 * (q.x*q.y - q.z*q.w);
-      uz = 2 * (q.y*q.z + q.x*q.w);
-    }
-    const tx = this._sx + this._dx * .72 - this._dz * .08;
-    const tz = this._sz + this._dz * .72 + this._dx * .08;
-    const along = Math.max(rag ? .08 : -.73, Math.min(rag ? 1.48 : .66, (tx-p.x)*ux + (tz-p.z)*uz));
-    const x = p.x + along*ux, z = p.z + along*uz;
-    if ((x-this._sx)*this._dx + (z-this._sz)*this._dz < .08) return false;
-    if (Math.hypot(tx-x,tz-z) > tolerance || Math.hypot(x-this._sx,z-this._sz) > MOVES.kick.reach) return false;
-    this._foot.x = x; this._foot.z = z; this._foot.y = y + .24;
-    return true;
+  _contact(player, kick) {
+    const { src, target, dogs } = kick;
+    // The owner can despawn, an officer pool slot can be reused, or the
+    // target can stand up between the knee lift and the moment of contact.
+    if (player.grounded === false) return null;
+    if (dogs) {
+      if (this.impacts?.world?.dogs !== dogs || !dogs.visible.includes(target)) return null;
+    } else if (!this.targets.includes(src) ||
+        src.nearest(this._sx, this._sz, 2.8, p => p === target) !== target) return null;
+    return kickContact(this, target, dogs);
   }
 
   _groundTarget(player) {
+    if (player.grounded === false || player.vault) return false;
     this._aim(player);
-    // Keep fighting the opponent in front of us if a fallen body lies
-    // between our feet. A lone prone target still gets the existing kick.
+    // Keep a standing opponent on the aim line. The punch assist is much
+    // wider than a body and must not steal a kick aimed past a bystander.
     this._reach2 = MOVES.jab.reach ** 2;
+    const across = p => Math.abs((p.z-this._sz)*this._dx - (p.x-this._sx)*this._dz);
     for (const r of this.crowd.list) {
-      if (r.mode === 'brawl' && r.response === 'fight' && this._inArc(r.p)) return false;
+      if (r.mode === 'brawl' && r.response === 'fight' && this._inArc(r.p) && across(r.p) < .28) return false;
     }
+    let best = false, standing = Infinity;
+    const offer = (target, src, dogs = null) => {
+      if (!dogs && this._inArc(target)) {
+        if (target.mesh?.visible !== false) standing = Math.min(standing, across(target));
+        return;
+      }
+      const foot = kickContact(this, target, dogs);
+      if (foot && (!best || foot.score < best.foot.score)) best = { target, src, dogs, foot };
+    };
     for (const src of this.targets) {
       if (!src?.hurt || !src.nearest) continue;
-      const p = src.nearest(this._sx, this._sz, 2.8, this._low);
-      if (p && this._contact(p, .46)) return true;
+      // Decline the origin-based ranking, just as a shot does in foot-trace.
+      src.nearest(this._sx, this._sz, 2.8, p => { offer(p, src); return false; });
     }
-    return false;
+    const dogs = this.impacts?.world?.dogs;
+    if (dogs?.enabled) for (const d of dogs.visible) offer(d, dogs, dogs);
+    if (best && standing < .19 && standing + .08 < Math.abs(best.foot.side)) return false;
+    return best;
   }
 
   _resolve(player) {
-    const move = this._move, low = move.key === 'kick';
+    const move = this._move, low = move.isKick;
     this._aim(player);
     this._reach2 = move.reach * move.reach;
 
-    let best = null, bsrc = null, bd = Infinity;
-    for (let i = 0; i < this.targets.length; i++) {
-      const src = this.targets[i];
-      if (!src || typeof src.nearest !== 'function' || typeof src.hurt !== 'function') continue;
-      const p = src.nearest(this._sx, this._sz, low ? 2.8 : move.reach, low ? this._low : this._want);
-      if (!p) continue;
-      const d = (p.x - this._sx) ** 2 + (p.z - this._sz) ** 2;
-      if (d < bd) { bd = d; best = p; bsrc = src; }
+    let best = null, bsrc = null, bd = Infinity, foot = null;
+    if (low) {
+      const kick = this._kick;
+      if (!kick || kick.tried) return;
+      kick.tried = true;
+      foot = this._contact(player, kick);
+      if (!foot) return;
+      kick.foot = foot;
+      best = kick.target;
+      bsrc = kick.src;
+      bd = (foot.x-this._sx)**2 + (foot.z-this._sz)**2;
+    } else {
+      for (const src of this.targets) {
+        if (!src?.nearest || !src.hurt) continue;
+        const p = src.nearest(this._sx, this._sz, move.reach, this._want);
+        if (!p) continue;
+        const d = (p.x - this._sx) ** 2 + (p.z - this._sz) ** 2;
+        if (d < bd) { bd = d; best = p; bsrc = src; }
+      }
     }
-    // Test the actual assisted direction too. A body behind a closed door
-    // cannot pull a punch through it, even at the edge of the assist cone.
-    if (low && !this._contact(best, .46)) return;
-    const obstacle = this.impacts?.melee(player, this._dx, this._dz, move, best, low ? this._foot : null);
+    const obstacle = this.impacts?.melee(player, this._dx, this._dz, move, best, foot);
     if (obstacle) {
       this._landed = true;
-      if (obstacle.source?.local) this.sfx.hit(move, obstacle.object, false, obstacle.object.dead);
+      if (!low && obstacle.source?.local) this.sfx.hit(move, obstacle.object, false, obstacle.object.dead);
       return;
     }
     if (!best) return;
 
     this._landed = true;
     const p = best;
+    if (this._kick?.dogs) {
+      if (bsrc.kick(p, this._sx, this._sz)) {
+        foot.recoil = p.recoil;
+        this.sfx.hit(move, p, false, false, foot);
+        this.impacts.feedback('Odstrčení');
+      }
+      return;
+    }
     if (bsrc === this.peds && !low && this.crowd.blocks(p, move, this._sx, this._sz)) {
       this.impacts?.world?.dogs?.ownerHit(p,'fist');
       this.sfx.block(p, false, false);
@@ -559,11 +593,11 @@ export class Combat {
     b.blood = move.blood;
     b.ko = human;
     b.down = rx !== 'flinch';
-    b.launch = !human && rx !== 'flinch';
+    b.launch = !low && !human && rx !== 'flinch';
     const push = b.launch ? 5.6 : 1.2;
     const dist = Math.sqrt(bd);
-    const dx = dist > .01 ? (p.x - this._sx) / dist : this._dx;
-    const dz = dist > .01 ? (p.z - this._sz) / dist : this._dz;
+    const dx = dist > .01 ? ((foot ?? p).x - this._sx) / dist : this._dx;
+    const dz = dist > .01 ? ((foot ?? p).z - this._sz) / dist : this._dz;
     b.vx = dx * push;
     b.vz = dz * push;
     b.vy = b.launch ? 3.0 : 0;
@@ -578,10 +612,10 @@ export class Combat {
     if (bsrc.hurt(p, b) === false) return;
     const killed = !wasDead && (p.dead === true || !(p.hp > 0));
 
-    this.sfx.hit(move, p, false, killed, low ? this._foot : null);
+    this.sfx.hit(move, p, false, killed, foot);
     this.impacts?.feedback(move.counter ? 'Protiúder' : ({ jab: 'Přímý úder', cross: 'Pravý direkt', hook: 'Hák', kick: 'Kop' })[move.key]);
     const gy = Number.isFinite(p.mesh?.position?.y) ? p.mesh.position.y : this._sy;
-    if (low) this.fx?.blood?.(this._foot.x, this._foot.y, this._foot.z, dx, dz, .32);
+    if (low) this.fx?.blood?.(foot.x, foot.y, foot.z, dx, dz, .32);
     else {
       const height = (p.cit?.headTop ?? 1.76) * (move.hit === 'hitHead' ? .86 : .67);
       this.fx?.blood?.(x - dx * .13, gy + height, z - dz * .13, dx, dz, move.blood > 0 ? 1 : 0.5);

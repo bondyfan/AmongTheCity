@@ -182,6 +182,12 @@ export function canPay(n) {
   return _afford(_amount(charge(n)));
 }
 
+/** Can a sale be credited in full without clipping at the wallet ceiling? */
+export function canEarn(n) {
+  const amt = _amount(n);
+  return amt > 0 && _money + amt <= MONEY_MAX;
+}
+
 /**
  * Take `n` koruna for `what`, all of it or none of it.
  *

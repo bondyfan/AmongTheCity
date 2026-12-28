@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { bootProgress, marker, settledSurvey } from '../js/loading/progress.js';
+import { bootProgress, settledSurvey } from '../js/loading/progress.js';
 import { roadProgress } from '../js/road-demand.js';
 
 test('only observed work counts, independently of how long a phase takes', () => {
@@ -19,7 +19,7 @@ test('only observed work counts, independently of how long a phase takes', () =>
   assert.equal(load.step('chunks', 101, 100), 40);
 });
 
-test('only presenting the game completes the map and a new attempt starts fresh', () => {
+test('only presenting the game completes the bar and a new attempt starts fresh', () => {
   const load = bootProgress();
   for (const phase of ['people','code','graphics','manifest','tiles','scene','terrain','chunks','roads','ready']) {
     load.step(phase);
@@ -30,12 +30,13 @@ test('only presenting the game completes the map and a new attempt starts fresh'
   assert.equal(bootProgress().value(), 0);
 });
 
-test('the marker follows the Czech world axes and stays inside the map', () => {
-  const station = marker(0, 0);
-  const prague = marker(-95668, -6192);
-  assert.ok(prague.left < station.left && prague.top < station.top);
-  assert.equal(marker(5e6, 1), null);
-  assert.equal(marker(0, NaN), null);
+test('the first paint has the Czech map but no game artwork or made-up percentage', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const splash = html.split('<div class="menu-splash">')[1].split('<div class="loading-art"')[0];
+  assert.match(splash, /<h1[^>]*Among The City[\s\S]*<img[^>]*cesko\.svg/);
+  assert.doesNotMatch(splash, /progressbar|%/);
+  assert.doesNotMatch(html, /assets\/loading\/[^"]+\.webp/);
+  assert.match(html, /<div class="loading-footer" hidden>[\s\S]*role="progressbar"/);
 });
 
 test('a grade at the survey edge requires every downloaded grid at the latest generation', () => {

@@ -84,6 +84,27 @@ function clear(d, x, z, env) {
   return true;
 }
 
+// A kick interrupts the lunge and buys space. Keep the lead, the current
+// incident and the yard boundary intact when normal movement resumes.
+export function stepRecoil(d, dt, env, owner) {
+  const r = d.recoil;
+  if (!r) return false;
+  const travel = t => {
+    const k = Math.min(1,t/.225);
+    return .54*k*k*(3-2*k);
+  };
+  const step = travel(r.t+dt)-travel(r.t);
+  const x = d.x+r.x*step, z = d.z+r.z*step;
+  const slack = !owner || Math.hypot(x-owner.hx,z-owner.hz) <= d.breed.lead;
+  const move = step && slack && (!d.yard || yardClear(d,x,z)) && clear(d,x,z,env);
+  if (move) { d.x=x; d.z=z; r.travel+=step; }
+  r.t += dt;
+  d.head = -.52*Math.sin(Math.PI*Math.min(1,r.t/.44));
+  stride(d,dt,move ? step : 0);
+  if (r.t >= .62) d.recoil = null;
+  return true;
+}
+
 function trot(d, dt, dx, dz, speed, stop, env) {
   const length = Math.hypot(dx,dz);
   face(d,dx,dz,dt);

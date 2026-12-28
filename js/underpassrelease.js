@@ -6,7 +6,7 @@
 import { invalidateBridgeFit } from './corridorlevel.js';
 import { forgetPortal } from './railportal.js';
 import { polylineLength } from './geo.js';
-import { deckCache, abutLedger, linkEnd, chainAcross, deckNodes } from './underpass.js';
+import { deckCache, abutLedger, linkEnd, chainAcross, deckNodes, releaseCrossings } from './underpass.js';
 
 // ---- a far tile lets go ------------------------------------------------------
 // geo.js RELEASE_DATA: a deep-evicted tile gives back its ways themselves, not
@@ -56,7 +56,7 @@ export function* releaseStructures(city, gone, keys) {
   yield;
   for (const w of near) {
     if ((++n & 1023) === 0) yield;
-    let hit = false;
+    let hit = releaseCrossings(w, gone);
     // (a resident deck that landed on a released way: that abutment left with the way)
     const by = abutLedger.get(w);
     if (by && by.some((o, i) => !(i & 1) && gone.has(o))) {

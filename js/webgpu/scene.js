@@ -132,7 +132,8 @@ export class SceneDraws {
     }
     this.projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
     this.cameraView.setFromProjectionMatrix(this.projection);
-    this.windows.prepare(camera,this.projection,settings);
+    const rearLens=player?.inCar?.mesh?.userData.cabin?.userData.rearLens;
+    this.windows.prepare(camera,this.projection,settings,rearLens,renderer.domElement?.width);
     this.nearModels.prepare(settings);
     scene.onBeforeRender(renderer,scene,camera,null,this.windows.active.length ? this.windows : null);
     this.shadows = !!(settings.shadows && sky.sun.castShadow);
@@ -234,9 +235,9 @@ export class SceneDraws {
         return;
       }
       if (!supported(o.material)) return;
-      // WebGL's rear camera is a render target from a different device.
-      // Refresh the lens's nearby vehicle list even after an F8 switch.
-      if (inView && o.material?.name==='Driver lens') o.material.uniforms.live.value=false;
+      // Only door mirrors need the nearby vehicle table.
+      if (inView && o.material?.name==='Driver lens')
+        o.material.uniforms.live.value=o===this.windows.rear.lens;
       if (inView && !o.isSprite) this.windows.track(o);
       if ((inView || mirror || (shadow && o.isSkinnedMesh)) && (!posed || o!==actor)) {
         // Keep the receiver in the draw list, skipping only foreign target captures.
@@ -684,6 +685,10 @@ export class SceneDraws {
       const {nearCar,carTint,back,eye:lens}=m.uniforms;
       out[k+27]=17;
       out[k+34]=-.00008;
+      if(o===this.windows.rear.lens) {
+        out[k+36]=-this.windows.rear.width;
+        return atlas;
+      }
       out[k+16]=lens.value.x-eye.x;
       out[k+17]=lens.value.y-eye.y;
       out[k+18]=lens.value.z-eye.z;

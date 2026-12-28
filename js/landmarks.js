@@ -251,8 +251,10 @@ export class LandmarkBatch {
     // `ctx` is for a generated store: the chunk cell and its wordmark stream
     l.build(kit, f, l, ctx);
     const end=this.sink.pos.length/3;
+    // Keep glazing in the batch even at protected entrances. The surface
+    // uses this same flag for triangle cuts and physical breaches on replay.
     if(kit.glazing && end>first)this.ranges.push({first,end,id:f._id,panes:kit.glazing,
-      protected:l===pavilion || l===gatehouse || f.t==='hospital'});
+      protected:l.protectStructure===true || f.t==='hospital'});
     if (terrain && l.grounds) l.grounds(kit, f, l);
   }
   /** The pieces of a footprint-less landmark (EXTRAS) chunk (cx, cz) owns. */

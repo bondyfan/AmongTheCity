@@ -5,13 +5,14 @@ import { PROP, DOG_BREEDS } from './pedprops.js';
 import { PLAYER_SCALE } from './config.js';
 import { createDogVisuals } from './dog-visuals.js';
 import { makeDog, stepDog } from './dogwalk.js';
-import { defend, stepLoose, collapse, stepSignals, yardDog, patrol } from './dog-behavior.js';
+import { defend, stepLoose, collapse, stepSignals, stepRecoil, yardDog, patrol } from './dog-behavior.js';
 import { dogRay, dogCover } from './dog-shot.js';
 import { plantPaws } from './dog-gait.js';
-import { dogRig } from './dog-rig.js';
+import { dogRig, dogPose, JOINT, POSE_SIZE } from './dog-rig.js';
 import { dogSounds } from './dog-sound.js';
 
 const rigs = new Map(DOG_BREEDS.map(b=>[b,dogRig(b)]));
+const root = new THREE.Matrix4(), joint = new THREE.Matrix4(), pose = new Float32Array(POSE_SIZE);
 const FAR = 135;
 const DOG_MAX = 80;
 const SEG = 6;
@@ -113,6 +114,33 @@ export class Dogs {
     return cover == null ? {object,distance:max} : {cover:true,distance:cover};
   }
 
+  // Sample only nearby candidates. Use the same articulated back as the
+  // visible dog, including sitting, lunging and the lift at a kerb.
+  kickSpine(d) {
+    // A detached dog or plot can disappear between two visual updates.
+    if (d.loose && this.loose.get(d.id) !== d) return null;
+    if (d.route && this.yards.get(d.id) !== d) return null;
+    const r = rigs.get(d.breed), scale = PLAYER_SCALE*d.breed.size;
+    root.makeRotationY(d.h).scale(_h.setScalar(scale)).setPosition(d.x,d.gy,d.z);
+    dogPose(pose,root,r,d,this.now,(d.tint%157)*.041);
+    const at = (i,y,z) => new THREE.Vector3(0,y,z).applyMatrix4(joint.fromArray(pose,i*16)).applyMatrix4(root);
+    return { hip:at(JOINT.hip,r.y,r.rear), chest:at(JOINT.chest,r.y,r.front),
+      neck:at(JOINT.neck,r.collarY,r.collarZ), head:at(JOINT.head,r.hy,r.hz),
+      width:r.width*scale, cheek:r.cheek*scale };
+  }
+
+  kick(d, x, z) {
+    if (!this.enabled || d.dead || !this.visible.includes(d)) return false;
+    const distance = Math.hypot(d.x-x,d.z-z) || 1;
+    d.recoil = { x:(d.x-x)/distance, z:(d.z-z)/distance, t:0, travel:0 };
+    d.v = d.bark = d.bite = 0;
+    const attack = d.incident ?? d;
+    attack.windup = 0;
+    attack.nextBite = this.now + 1.25;
+    this.env.sound(d,'yelp');
+    return true;
+  }
+
   hit(d) {
     if (!this.visible.includes(d) || !collapse(d,this.env.sound)) return false;
     this.loose.delete(d.id);
@@ -154,7 +182,7 @@ export class Dogs {
         _o.hx = p.x; _o.hz = p.z; hy = (p.mesh?.position.y ?? 0)+.8;
       }
       stepSignals(d,dt);
-      stepDog(d,_o,dt);
+      if (!stepRecoil(d,dt,this.env,_o)) stepDog(d,_o,dt);
       const collar = this._draw(d);
       if (collar && !down && p.state!=='board') {
         const {x,y,z} = collar;
@@ -171,7 +199,7 @@ export class Dogs {
       const owner = d.owner;
       d.owner = null;
       stepSignals(d,dt);
-      stepLoose(d,owner,dt,this.now,this.env);
+      if (!stepRecoil(d,dt,this.env)) stepLoose(d,owner,dt,this.now,this.env);
       if (near(d,focus)) this._draw(d);
       else if (!d.incident && (!owner || !near(owner,focus))) {
         if (owner) owner.dog = null;
@@ -198,7 +226,7 @@ export class Dogs {
       d.lastSeen = this.now;
       if (d.gy == null) this._ground(d);
       stepSignals(d,dt);
-      patrol(d,dt,this.now,this.env,peds,walker);
+      if (!stepRecoil(d,dt,this.env)) patrol(d,dt,this.now,this.env,peds,walker);
       this._draw(d);
     });
     for (const [id,d] of this.yards) {

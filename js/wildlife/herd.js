@@ -62,9 +62,23 @@ export class Wildlife {
     return a;
   }
   remove(a) {
+    if(this.live.get(a.id)!==a) return;
     a.root.removeFromParent();
     disposeAnimal(a.root);
     this.live.delete(a.id);
+  }
+  // Only the local hunter can claim a settled body. A territory must not
+  // spawn its replacement while that same animal is travelling in a car.
+  claim(a) {
+    if(!a?.dead || !a.rest || a.remoteKill || this.live.get(a.id)!==a) return false;
+    this.live.delete(a.id);
+    this.removed.set(a.id,Infinity);
+    return true;
+  }
+  release(a) {
+    this.removed.set(a.id,this.time+210);
+    a.root.removeFromParent();
+    disposeAnimal(a.root);
   }
   scanForest(p) {
     for(const [id,until] of this.removed) if(this.time>=until) this.removed.delete(id);
@@ -121,7 +135,10 @@ export class Wildlife {
     this.scare(a.x-d.x,a.z-d.z,54);
     const v=a.speed;
     const impulse={vx:d.x*1.4-Math.sin(a.heading)*v*.72,vz:d.z*1.4-Math.cos(a.heading)*v*.72,vy:.53,spin:1};
-    if(!a.hp) this.down(a,impulse);
+    if(!a.hp) {
+      a.hunted=true;
+      this.down(a,impulse);
+    }
     return this.packet(a,impulse);
   }
   packet(a,{vx,vy,vz,spin}) {
@@ -152,7 +169,7 @@ export class Wildlife {
     a.hp=row.hp;
     if(!a.hp) {
       const {x,y,z,heading,vx,vy,vz,spin}=row;
-      Object.assign(a,{x,y,z,heading});
+      Object.assign(a,{x,y,z,heading,remoteKill:true});
       this.down(a,{vx,vy,vz,spin});
     }
   }
@@ -253,7 +270,8 @@ export class Wildlife {
     let count=0;
     for(const a of this.live.values()) {
       const dist=Math.hypot(a.x-p.x,a.z-p.z);
-      if(dist>radius+46 || a.age>38){this.remove(a);continue;}
+      // Allow the hunter to walk up from rifle range, including a detour.
+      if(dist>radius+46 || a.age>(a.hunted ? 150 : 38)){this.remove(a);continue;}
       a.px=a.x; a.pz=a.z;
       if(a.dead) this.settle(a,dt);
       else {

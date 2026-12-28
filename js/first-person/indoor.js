@@ -23,7 +23,7 @@ function clearance(interiors, camera, point, pad) {
 // A kick keeps the hands in guard. Only the striking arm follows the arc.
 export function extension(combat, side) {
   const move = combat._move;
-  if (!combat.move || move.key === 'kick' || (move.hand === 'L' ? -1 : 1) !== side) return 0;
+  if (!combat.move || move.isKick || (move.hand === 'L' ? -1 : 1) !== side) return 0;
   const t = swingTime(combat) * move.speed;
   return smoothstep(t, 0.032, move.open) * (1 - smoothstep(t, move.open + 0.058, move.chain));
 }

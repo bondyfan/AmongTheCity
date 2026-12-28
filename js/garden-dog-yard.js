@@ -72,12 +72,17 @@ function fitGates(plan,site,ground) {
   return true;
 }
 
+// Keep the same parcel draw when an area streams back in.
+export function selectedDogYard(seed) {
+  return seed<0x100000000*.30;
+}
+
 // The entire body must fit even when pivoting on the spot. Inset the
 // convex ring (including the open gates) and sample a swept disk with
 // half a step of extra margin between samples.
 export function dogYard(region,f,site,plan,ground) {
   const id=region+'/garden/'+f._id, seed=hash32('watchdog/'+id);
-  if (seed>=0x40000000) return;
+  if (!selectedDogYard(seed)) return;
   const {poly,gate,drives,beds}=plan;
   const sides=poly.map((b,i)=>{
     const a=poly.at(i-1), len=distance(a,b);

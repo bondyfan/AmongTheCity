@@ -12,7 +12,7 @@ export class PoliceRadio {
     this.random = random;
     this.last = new Map();
     this.queue = [];
-    this.active = false;
+    this.clearCase();
   }
 
   variant(name) {
@@ -21,11 +21,27 @@ export class PoliceRadio {
     return name + n;
   }
 
-  stop() {
-    if (!this.active) return;
-    this.channel.release();
+  clearCase() {
     this.active = false;
     this.queue.length = 0;
+    this.bulletin = this.phase = this.known = this.described = null;
+    this.reading = this.running = this.spoke = this.hadContact = this.wasDriving = false;
+    this.time = this.next = this.poll = this.checkAt = this.lostAt = this.foundAt = this.runAt = 0;
+  }
+
+  stop() {
+    if (!this.active && !this.phase) return;
+    if (this.active) this.channel.release();
+    this.clearCase();
+  }
+
+  // Death and custody end the case immediately, even when the stars must
+  // survive until the hospital bill. Ordinary loss of contact still airs 'end'.
+  reset(reports, detained = false) {
+    this.stop();
+    this.last.clear();
+    reports?.clear();
+    if (detained) this.phase = 'detained';
   }
 
   replace(now, ...lines) {
@@ -37,14 +53,11 @@ export class PoliceRadio {
   }
 
   begin(now) {
+    this.clearCase();
     this.active = true;
     this.phase = 'report';
     this.bulletin = new Bulletin();
-    this.spoke = this.hadContact = this.wasDriving = false;
-    this.known = null;
-    this.described = null;
     this.checkAt = now + 17;
-    this.poll = this.lostAt = this.foundAt = this.runAt = 0;
     this.replace(now, 'report', 'ack');
     this.next = now + .65;
   }
@@ -82,6 +95,12 @@ export class PoliceRadio {
   }
 
   update(wanted, ctx, enabled, detained = false) {
+    const spikes = ctx.police?.spikes;
+    if (spikes) spikes.audible = enabled;
+    if (detained) {
+      if (this.phase !== 'detained') this.reset(wanted.radioReports, true);
+      return;
+    }
     const wantedNow = wanted.stars() > 0;
     if (!wantedNow && !this.active) return;
     if (!enabled) return this.stop();
@@ -96,11 +115,6 @@ export class PoliceRadio {
       this.replace(now, 'end');
     }
     if (this.phase === 'end' && !this.queue.length && !this.channel.busy()) return this.stop();
-    if (wantedNow && detained) {
-      if (this.phase !== 'detained') this.replace(now);
-      this.phase = 'detained';
-      return;
-    }
     if (now < this.poll) return;
     this.poll = now + .15;
     const {police, car, onFoot} = ctx;
@@ -134,6 +148,19 @@ export class PoliceRadio {
     this.channel.duck(order);
     if (order || police?.orders?.pendingWarning || this.channel.busy() || now < this.next) return;
     if (this.phase === 'contact' && !visible) return;
+    // Neither decoding nor an earlier sighting reserves a site. Commit both
+    // halves together when this poll has a clear frequency and a live target.
+    if (visible && spikes?.due && !this.bulletin.stopping) {
+      const voice = this.channel.spikeVoice();
+      const strip = voice && spikes.deploy(car);
+      if (strip) {
+        strip.stopWarning = this.channel.playSpikeWarning(voice);
+        this.spoke = true;
+        this.runAt = now + 25;
+        if (this.queue[0] === 'track') this.queue.shift();
+        return;
+      }
+    }
     // Let an initial sighting and urgent changes of contact through first.
     // Re-check the current situation before every follow-up and reply.
     const head = this.queue[0];

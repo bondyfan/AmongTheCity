@@ -83,7 +83,7 @@ function footAt(phi, duty, Lc, zFront, rr, lift, aY, k) {
 }
 
 // ankle (fwd, up from the ground) and hip height to hip, knee and foot angles
-function solveLeg(hip, knee, foot, fwd, down, pitch, L1, L2, dx) {
+export function solveLeg(hip, knee, foot, fwd, down, pitch, L1, L2, dx) {
   let d = Math.hypot(fwd, down);
   const max = (L1 + L2) * 0.9985, min = Math.abs(L1 - L2) + 0.03;
   if (d > max) d = max; else if (d < min) d = min;

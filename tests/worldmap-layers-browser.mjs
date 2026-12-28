@@ -298,7 +298,10 @@ try {
       __atc.navigation.route?.length>1,HALL.door);
     console.log('route',await page.evaluate(()=>[__atc.navigation.destination,__atc.navigation.route.length,__atc.navigation.partial]));
     await click('.atc-map-arena');
-    await wait(()=>__atc.navigation.coarseFrom >= 0);
+    await wait(h => {
+      const n = __atc.navigation, end = n.route?.at(-1);
+      return end && !n.partial && Math.hypot(end[0] - h.x, end[1] - h.z) < 200;
+    }, HALL.door);
     console.log('regional route',await page.evaluate(()=>{
       const n = __atc.navigation;
       return {points:n.route.length, end:n.route.at(-1), partial:n.partial};

@@ -1,3 +1,5 @@
+import { poseGroundKick } from './ground-kick.js';
+
 // ---- poses.js: every fixed pose a citizen can take -------------------------
 //
 // Split out of js/citizen.js: sitting, the ragdoll splay, standing, and the
@@ -7,8 +9,8 @@
 // standPose, punchPose, kickPose, aimPose, handsPose) keep their names and
 // signatures.
 //
-// ADDITIVE POSES. The combat four run AFTER walk() has written the whole
-// skeleton and overwrite only the joints they own, so a man can walk and
+// ADDITIVE POSES. Combat poses run AFTER walk() has written the whole
+// skeleton. The kick takes the whole body. A man can still walk and
 // punch at the same time. The contract is in the block above punchPose.
 //
 // Signs, as everywhere in the figure: a limb hangs from its joint and POSITIVE
@@ -30,7 +32,7 @@ function mixX(joint, from, to, k) {
   joint.rotation.x = from + (to - from) * k;
 }
 
-// The swing envelope shared by punch and kick: load, drive, recover.
+// The punch envelope: load, drive, recover.
 //   e   how far through the gesture the limb is (0 chambered, 1 extended)
 //   b   how much of the pose sits on top of the walk, 0 at BOTH ends of t01,
 //       so the first and last frame of a swing write walk()'s own numbers back
@@ -58,15 +60,14 @@ export function makePoses(J, P) {
   const { body, pelvis, torso, chest, head, armL, armR, elbowL, elbowR, legL, legR, kneeL, kneeR, footL, footR, cane } = J;
   const { stoop, hunch, headUp } = P;
 
-  // Where the BASE animation left the six joints the combat poses share with
+  // Where the BASE animation left the four joints the combat poses share with
   // it. The poses interpolate from this stamped copy rather than from
   // joint.rotation.x itself, because stepGame() runs several times per
   // rendered frame and a read-modify-write blend is not idempotent.
-  const base = { armL: 0, armR: 0, elbL: 0, elbR: 0, legR: 0, kneeR: 0 };
+  const base = { armL: 0, armR: 0, elbL: 0, elbR: 0 };
   const stamp = () => {
     base.armL = armL.rotation.x; base.armR = armR.rotation.x;
     base.elbL = elbowL.rotation.x; base.elbR = elbowR.rotation.x;
-    base.legR = legR.rotation.x; base.kneeR = kneeR.rotation.x;
   };
 
   // everything the gait writes that a fixed pose must not inherit
@@ -127,9 +128,9 @@ export function makePoses(J, P) {
     stamp();
   };
 
-  // ==== combat poses: ADDITIVE, and that word is the entire design ==========
+  // ==== upper body combat poses ============================================
   //
-  // Four gestures applied AFTER walk() has written the whole skeleton.
+  // Three gestures applied AFTER walk() has written the whole skeleton.
   // js/player.js calls _animate() every frame and then combatPose, and each of
   // these overwrites ONLY the joints it owns.
   //
@@ -197,35 +198,9 @@ export function makePoses(J, P) {
     torso.rotation.y = sx * PUNCH_TWIST * (e - PUNCH_WIND * (b - e));
   };
 
-  // ---- a front snap kick: the hip barely moves between chamber and hit, the
-  // gesture is the shin whipping out of a raised knee ----
-  const KICK_LOAD = 0.32, KICK_HIT = 0.55;
-  const KICK_UP = 1.45;       // rad: thigh level, knee at hip height
-  const KICK_OUT = 1.50;      // rad: 3 degrees higher at contact
-  const KICK_FOLD = -2.10;    // rad: knee closed, heel under the raised thigh
-  const KICK_OPEN = -0.12;    // rad: shin out, just short of locked
-  const KICK_ARM = 0.55;      // rad: opposite arm forward…
-  const KICK_ARM_BACK = -0.45;// rad: …and the near one back, for balance
-  const KICK_ARM_E = 0.60;    // rad: both elbows half closed
-  const KICK_TWIST = -0.20;   // rad: shoulders turn AWAY from the kicking leg
-
-  /** A front kick with the RIGHT leg. It OWNS that leg, hip and knee, for the
-   *  whole of t01: walk() rewrites both legs every frame and the kick writes
-   *  its own back afterwards, so the left keeps striding underneath. */
-  const kickPose = (t01) => {
-    const w = swingRamp(t01, KICK_LOAD, KICK_HIT);
-    const e = w.e, b = w.b;
-    const hip = KICK_UP + (KICK_OUT - KICK_UP) * e * (2 - e);
-    // squared where the punch's elbow is cubed: the drive is about five
-    // frames and a cubed knee puts the whole extension in the last one
-    const knee = KICK_FOLD + (KICK_OPEN - KICK_FOLD) * e * e;
-    mixX(legR, base.legR, hip, b);
-    mixX(kneeR, base.kneeR, knee, b);
-    mixX(armL, base.armL, KICK_ARM, b * 0.7);
-    mixX(armR, base.armR, KICK_ARM_BACK, b * 0.7);
-    mixX(elbowL, base.elbL, KICK_ARM_E, b * 0.7);
-    mixX(elbowR, base.elbR, KICK_ARM_E, b * 0.7);
-    torso.rotation.y = KICK_TWIST * e;
+  const kickPose = (t01, foot, move) => {
+    if (!(t01 >= 0 && t01 < 1)) { standPose(); return; }
+    poseGroundKick(J, t01, foot, move);
   };
 
   // ---- a raised pistol: both arms out, the support hand brought across ----

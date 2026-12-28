@@ -45,6 +45,7 @@ import './stores/showroom.js';
 import { openCloset, winterStep, warmShop } from './characters/winter.js';
 import { enterBoutique, shopping, shopRoom, checkShop, shopFrame, drawShop, shopFillsView } from './stores/boutique.js';
 import { atTenant, enterUnit } from './stores/alza/tenant.js';
+import { atButcher } from './stores/butcher/street.js';
 import { clipShopWindow } from './stores/clothing-signs.js';
 import { climate, sampleClimate } from './climate.js';
 import { climateTimeMs, worldT } from './worldclock.js';
@@ -85,6 +86,7 @@ import { initAudio, audioGraph, handCue, warmSounds, sfx, sfxOr, sfxAt, setListe
   ambientStart, nearbyTrafficHum } from './audio.js';
 import { listenerProbe } from './indoor-audio.js';
 import { footsteps } from './footsteps/index.js';
+import { cropRustle } from './crop-audio.js';
 import { soundscapes } from './soundscapes/index.js';
 import { PoliceRadio } from './police-radio/dispatch.js';
 import { RadioChannel } from './police-radio/channel.js';
@@ -160,6 +162,10 @@ import { MarshAnimals } from './water/marsh-animals/index.js';
 import { Trees } from './trees.js';
 import { ForestFloor } from './forest-floor.js';
 import { Wildlife } from './wildlife/herd.js';
+import { createHunting } from './hunting/carry.js';
+import { createHuntTrunk } from './hunting/trunk.js';
+import { createHuntSale } from './hunting/sale.js';
+import { huntHint, visitButcher } from './hunting/interactions.js';
 import { buildAirfields, nearestParked } from './airfield.js';
 import { Clouds } from './clouds.js';
 import { BalloonSky } from './balloon/index.js';
@@ -352,6 +358,8 @@ const game = {
 
 let world = null, player = null, vehicles = null, traffic = null, sky = null, minimap = null;
 let pickupVisit=null;
+let hunting=null;
+const huntCars=[];
 let journey = null, meeting = null, vasekCar = null;
 let heist = null;        // part two of the campaign (js/heist.js), after the saved end of part one
 let airport = null;      // js/flight-life.js: the terminal, the airliner and the trip, near an airport
@@ -796,6 +804,23 @@ const _cbtCtx = { player: null, onFoot: true, camYaw: 0, input: null, block: fal
 const _wntCtx = { x: 0, z: 0, onFoot: true, car: null, police: null, ambulance: null };
 let stopPoliceCue = null;
 const policeRadio = new PoliceRadio(new RadioChannel(audioGraph), regionId() === 'mahe');
+function silencePoliceCue() {
+  stopPoliceCue?.();
+  stopPoliceCue = null;
+}
+function policeCue(name, volume) {
+  const settings = getSettings();
+  if (settings.chatVoice === false || !settings.volume || hospitalExit || vitals.down() || storyOver) return;
+  silencePoliceCue();
+  // Only play a warm clip. A cache miss must never speak after the transfer.
+  stopPoliceCue = handCue(name, volume, 1);
+  return stopPoliceCue;
+}
+function resetPoliceSpeech(detained = false) {
+  policeRadio.reset(wanted.radioReports, detained);
+  silencePoliceCue();
+  heist?.stopRadio();
+}
 const _polCtx = { x: 0, z: 0, car: null, onFoot: true, y: NaN };
 let _stationT = 0;
 let footCombat = null, walkingFrame = false;
@@ -2043,8 +2068,30 @@ function atSelene() {
     && !journey && !meeting && !heist && !document.body.dataset.panelOpen && byDoor(player.pos, player.y);
 }
 
+function huntOffer() {
+  if (!hunting || graphics.active!=='webgpu' || !walkingNow() || fistsBusy() || !player.grounded || phone?.isOpen ||
+      dealer?.open || traders?.exchange || raceSession || pickupVisit || player.bike) return null;
+  const shop=hunting.held && atButcher(world.interiors,player);
+  if (shop && !hunting.blocked) return {
+    label:'Vstoupit do řeznictví · Výkup zvěře',
+    run() {
+      const hint=$id('action-hint');
+      pickupVisit=visitButcher(()=>enterUnit(shop,input,player,hint,MOBILE),hunting,hint,MOBILE);
+      return true;
+    },
+  };
+  return hunting.offer();
+}
+function huntAlternate() {
+  if (huntOffer()?.alt?.run()) hintT=0;
+}
+input.onKey('KeyF',huntAlternate);
 input.onKey('KeyE', () => {
-  if (pickupVisit) { pickupVisit.dispose(); pickupVisit=null; return; }
+  if (pickupVisit) {
+    const sale=hunting?.held && hunting.offer();
+    if (sale) { sale.run(); return; }
+    pickupVisit.dispose(); pickupVisit=null; return;
+  }
   if (game.mode !== 'play' || worldMap?.open) return;
   if (raceArrival || hospitalExit) return;
   if (raceSession) { raceSession.menu(); return; }
@@ -2064,7 +2111,12 @@ input.onKey('KeyE', () => {
   if (journey?.use()) return;
   if (meeting?.use(player)) return;
   if (heist?.use()) return;
-  const pickup=handsFree() && graphics.active==='webgpu' && atTenant(world.interiors,player);
+  if (hunting?.blocked) return;
+  const hunt=huntOffer();
+  if (hunt) { hunt.run(); hintT=0; return; }
+  if (hunting?.held) return;
+  const pickup=handsFree() && graphics.active==='webgpu' &&
+    (atButcher(world.interiors,player) || atTenant(world.interiors,player));
   if (pickup) {
     pickupVisit=enterUnit(pickup,input,player,$id('action-hint'),MOBILE);
     return;
@@ -2434,6 +2486,7 @@ function tackled() {
 // Only the campaign restarts. Free roam keeps the current career intact.
 function busted() {
   if (wanted.stars() >= 4 || arrest || hospitalExit || storyOver || game.mode !== 'play' || vitals.down() || riddenHeli() || game.jet) return;
+  resetPoliceSpeech(true);
   const { x, z } = game.car ?? player.pos;
   const origin = { x, z };
   if (player.bike) bikes.leave();
@@ -2443,7 +2496,7 @@ function busted() {
   if (player.boarding) player.cancelBoarding();
   if (player.ragdoll) player.ragdoll.stay = true;      // face down stays face down
   player.held = 0;
-  if (getSettings().chatVoice !== false && !police?.orders.voiceLeft) sfxOr('voice_police_hands', null, 0.9);
+  if (!police?.orders.voiceLeft) policeCue('voice_police_hands', .9);
   const cuffs = setTimeout(() => sfxOr('handcuffs', null, 0.9), 700);
   const veil = document.createElement('div');
   veil.className = 'busted-card';
@@ -2472,6 +2525,7 @@ function pumpArrest(dt) {
   if (due.show) o.veil.classList.add('on');
   if (due.restart) {
     // the campaign has no save to go back to: it starts again
+    resetPoliceSpeech();
     dropArrest();
     if (player.ragdoll) player.endRagdoll();
     failStory('busted');
@@ -2493,6 +2547,7 @@ function pumpArrest(dt) {
   const ready = !!route;
   if (arrestLift(o, ready)) {
     // Death during streaming still takes the existing stars to hospital.
+    resetPoliceSpeech();
     wanted.clear();
     crimeLaw?.clear();
     player.held = null;
@@ -2784,7 +2839,7 @@ function walkingNow() {
     && !player.inCar && !player.boarding && !player.exiting && !player.ragdoll && !player.held
     && !player.vault && !player.doorAnim && !fistsTaken();
 }
-function handsFree() { return walkingNow() && !fistsBusy(); }
+function handsFree() { return walkingNow() && !fistsBusy() && !hunting?.handsBusy; }
 function driverReady() {
   return !!game.car && !player.doorAnim && !game.car.armourModel && carCameraHint.canSwitch(game,player);
 }
@@ -3516,7 +3571,7 @@ function updateNavigation(dt) {
     _navWpX = _navWpZ = _navUid = null;
     navigation.clear();
   }
-  navigation.update(dt, player.pos.x, player.pos.z);
+  navigation.update(dt, player.pos.x, player.pos.z, game.car);
   updateTripHud();
 }
 
@@ -3659,6 +3714,7 @@ function updateHud(dt) {
     const bikeHint = player.bike || canTakeBike() ? bikes.hint() : '';
     const waterHint = waterPlay?.active || handsFree() ? waterPlay?.hint() : '';
     const padHint = spaceflight && handsFree() && spaceflight.hint();
+    const hunt=huntOffer();
     if (_hintHold > 0) { _hintHold -= 0.2; }
     else if (player.driverAction?.passenger && player.driverAction.raise > 0) {
       // The weapon HUD already has the seat controls. Clear the sight line.
@@ -3668,6 +3724,8 @@ function updateHud(dt) {
       hint.innerHTML = antiStrike.hint;
       hint.classList.remove('hidden');
     }
+    else if (hunt) huntHint(hint,hunt,MOBILE,huntAlternate);
+    else if (hunting?.held) hint.classList.add('hidden');
     else if (dealer?.near && handsFree()) {
       hint.innerHTML = '<kbd>E</kbd> Roman · Otevřít kufr';
       hint.classList.remove('hidden');
@@ -3838,7 +3896,9 @@ function updateHud(dt) {
       if (!clubHint) career.footHint(hint, inside ? null : car);   // E at a food counter, B at a car
       // a chain store has the last word on what E does at its shelves and tills
       const pickupHint=graphics.active==='webgpu' && atTenant(world?.interiors,player);
-      const shopHint = !clubHint && (pickupHint ? '<kbd>E</kbd> Alza.cz · výdejna' : world?.stores?.hint() || world?.interiors?.epee?.hint(player));
+      const meatShop=graphics.active==='webgpu' && atButcher(world?.interiors,player);
+      const shopHint = !clubHint && (meatShop ? '<kbd>E</kbd> Vstoupit do řeznictví' :
+        pickupHint ? '<kbd>E</kbd> Alza.cz · výdejna' : world?.stores?.hint() || world?.interiors?.epee?.hint(player));
       if (shopHint) { hint.innerHTML = shopHint; hint.classList.remove('hidden'); }
       // a handle you have already tried says so instead of offering it again
       if (car && !inside && car._lockTried && isLocked(car) && parked.includes(car))
@@ -4021,8 +4081,7 @@ function applySettings(s, key) {
   // cheap, always-safe knobs first
   setVolume(s.volume ?? 0.8);
   if (s.chatVoice === false || s.volume === 0) {
-    stopPoliceCue?.();
-    stopPoliceCue = null;
+    silencePoliceCue();
     policeRadio.stop();
   }
   const music = $id('loading-music');
@@ -4157,6 +4216,9 @@ async function boot(graphicsReady) {
   if (isDevMode() && /[?&]signs=plain(&|$)/.test(location.search)) SIGN_STYLE.logos = 'plain';
   setStoreCity(city);
   world?.incidents?.dispose();
+  hunting?.dispose();
+  hunting=null;
+  huntCars.length=0;
   world = new CityWorld(scene, city);
   if (regionId() !== 'mahe') installStreetFade(world);
   career.restoreBuildings(world);
@@ -4463,6 +4525,17 @@ async function boot(graphicsReady) {
       },
     });
   }
+  if (world.wildlife) {
+    hunting=createHunting({world,scene,player,game,wallet,notify:ui_hint,visit:()=>pickupVisit,
+      trunk:createHuntTrunk(),sale:createHuntSale(),
+      stow() {
+        footCombat?.select(0,player,input);
+        input.cancelCombat();
+        player._cit.actStop?.();
+        player.aimLock=false;
+      },
+    });
+  }
   // (the birds hear the same bang: every flock in earshot goes up)
   peds.onBang = (x, z, r) => { chatter?.bang(x, z, r); streetLife?.scare(x, z, r); world.wildlife?.scare(x,z,r); };
   peds.panic = (x, z, r) => { _pedPanic(x, z, r); peds.onBang(x, z, r); };
@@ -4693,9 +4766,11 @@ async function boot(graphicsReady) {
   if (!relaxed) police = new Police({ traffic, vehicles, wanted, city: world, scene, cars: () => _blastList(true),
     say: (text, cue) => {
       const remove = policeToast(text, { icon: '🚓', kind: 'warn', ms: 3000, urgent: true });
-      const settings = getSettings();
-      if (settings.chatVoice !== false && settings.volume > 0) stopPoliceCue = handCue(cue, .95, 1);
-      return () => { stopPoliceCue?.(); stopPoliceCue = null; remove?.(); };
+      const stop = policeCue(cue, .95);
+      return () => {
+        if (stop && stop === stopPoliceCue) silencePoliceCue();
+        remove?.();
+      };
     },
     onArrest: () => busted(), onTackle: () => tackled() });
   if (police) police.gunfire.feedback = playerHit;
@@ -4704,7 +4779,7 @@ async function boot(graphicsReady) {
     police.officers.world = world;
     warmSounds(['atc_p12', 'rocket_launch', 'explosion_big', 'glass_break', 'body_fall']);
     warmSounds(['voice_police_stop', 'voice_police_stop_car', 'voice_police_last_warning',
-      'voice_police_driver_stop', 'voice_police_driver_warning'], true);
+      'voice_police_driver_stop', 'voice_police_driver_warning', 'voice_police_hands'], true);
   }
   ambulance = new Ambulance({ traffic, vehicles, city, scene, peds, say:ui_hint,
     hospital: region().hospitals?.[0] ?? HOSPITAL, hospitals: region().hospitals ?? HOSPITALS });
@@ -4765,10 +4840,12 @@ async function boot(graphicsReady) {
   let deathTimer;
   vitals.onRevive(() => {
     clearTimeout(deathTimer);
+    resetPoliceSpeech();
     if (player.ragdoll?.fatal) player.endRagdoll();
   });
   vitals.onDown((cause) => {
     clearTimeout(deathTimer);
+    resetPoliceSpeech();
     finishHospitalExit();
     traders?.close();
     statusbar.banner('SEJMUT', 'wasted');
@@ -4973,12 +5050,15 @@ function tick(src) {
     if (policeRadio.active || (police && wanted.stars())) {
       const s = getSettings();
       const audible = s.volume > 0 && s.chatVoice !== false && !document.hidden && !graphicsLost &&
-        game.mode === 'play' && !relaxed && !storyOver && !vitals.down() && !pickupVisit &&
+        game.mode === 'play' && !relaxed && !storyOver && !vitals.down() && !hospitalExit && !pickupVisit &&
         !antiStrike?.match?.active && !spaceflight?.active && !visiting();
       policeRadio.update(wanted, _wntCtx, audible, !!arrest);
     }
     if (graphicsLost || document.hidden || game.mode!=='play' || pickupVisit ||
-        antiStrike?.match?.active || spaceflight?.active || visiting() || graphics.active!=='webgpu') lawnSpray.stop();
+        antiStrike?.match?.active || spaceflight?.active || visiting() || graphics.active!=='webgpu') {
+      lawnSpray.stop();
+      cropRustle.stop();
+    }
     if (graphicsLost && !net) { playerHit?.reset(); soundscapes.stop(); return; }
     if (placement?.view && (!placement.ctx.allowed() || document.body.dataset.panelOpen)) placement.cancel();
     if (game.mode==='play' && world?.repairs && player) {
@@ -5007,6 +5087,8 @@ function tick(src) {
         soundscapes.stop();
         if (net) updatePeers(remaining);
         if (fromInterval || document.hidden) return;
+        // The street simulation is paused, but the counter can pay the player.
+        statusbar.update(remaining);
         if (pickupVisit.step(remaining,camera.aspect) && graphics.render({
           scene:pickupVisit.scene,camera:pickupVisit.camera,renderer,sky,climate,settings:getSettings(),
           lightPools,world,grade:gradeFor(0,0),blur:0,flare:0,vertical:1,
@@ -5117,6 +5199,8 @@ function tick(src) {
       flare: gs.flare === false ? 0 : flareAmount(),
     });
     if (nativeDisplay && !drawn) throw new Error('Native display requires WebGPU');
+    cropRustle.update(drawn && !document.hidden && gs.volume>0 && player?.inCar,
+      graphics.backend?.crops,world?.terrain,camera);
     if (!drawn) setCoverage(renderer, wantPost ? 4 : null);
     if (!drawn && wantPost) {
       postfx ??= new PostFX(renderer);
@@ -5228,6 +5312,7 @@ function ejectDriver(c) {
 }
 
 function stepGame(dt, visibleSeconds, deferUploads = false) {
+  hunting?.resetPose();
   footCombat?.hands.restore();
   footContact.resetFrame();
   walkingFrame = false;
@@ -5549,6 +5634,12 @@ function stepGame(dt, visibleSeconds, deferUploads = false) {
     !combat?.stance && player.landT < 0 && !phone?.isOpen);
   world.forest?.update(focus,getSettings());
   world.wildlife?.update(dt,focus,game.car,peds.cars);
+  if (hunting) {
+    huntCars.length=0;
+    for (const car of vehicles.cars) huntCars.push(car);
+    if (game.car && !vehicles.cars.has(game.car)) huntCars.push(game.car);
+    hunting.update(dt,huntCars,fistsTaken() || waterPlay?.active || !!trains?.riding || !walkingFrame);
+  }
   streetLife?.update(dt, focus, view, game.car, peds.cars);   // after the crowd: dogs and prams follow their people
   if (cyclists) { cyclists.setViewer(view); cyclists.update(dt, focus); }   // after the crowd: its crossers list is theirs too
   if (net) streetRoom.end(net,player.pos,traffic,peds,cyclists);
@@ -5722,6 +5813,7 @@ function stepGame(dt, visibleSeconds, deferUploads = false) {
   // A delayed witness may escalate the pursuit during the arrest animation.
   if (arrest && !arrest.moved && wanted.stars() >= 4) {
     dropArrest();
+    silencePoliceCue();
     if (player.ragdoll) player.ragdoll.stay = false;
   }
   _polCtx.lying = !!player.ragdoll || !!arrest;
@@ -6294,6 +6386,7 @@ window.addEventListener('pagehide', event => {
   else world?.incidents?.dispose();
   if (!event.persisted) welcome?.dispose();
   if (!event.persisted) balloons?.dispose();
+  if (!event.persisted) hunting?.dispose();
   placement?.cancel();
   traders?.clear();
   leaveCity();

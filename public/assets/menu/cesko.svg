@@ -1,9 +1,9 @@
-export const czechMap = `<!-- Natural Earth 1:10m. Admin 0 Countries 5.1.1 CZE (922 vertices), Roads 5.0.0.
+<!-- Natural Earth 1:10m. Admin 0 Countries 5.1.1 CZE (922 vertices), Roads 5.0.0.
      https://www.naturalearthdata.com/about/terms-of-use/ (public domain).
      https://www.naturalearthdata.com/downloads/10m-cultural-vectors/10m-admin-0-countries/
      https://www.naturalearthdata.com/downloads/10m-cultural-vectors/roads/
      Projection consistent with the game's Czech grid, centered on Pardubice railway station. -->
-<svg class="load-map" viewBox="0 0 800 455.9" aria-hidden="true" focusable="false">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 455.9" aria-hidden="true" focusable="false">
   <defs>
     <path id="load-cz" d="M323.5,33.4 326,33.4 330.3,32.3 343.8,33.2 344.1,31.7 343.9,25.3 343.8,24.8 343.7,24 343.8,23 344.2,22.4 345.3,21.1 345.7,20.2
         345.6,14.8 343.8,12.3 341.8,10.8 341.3,8.7 341.3,8.7 341.9,8.1 342.5,7.6 343.2,7.3 343.8,7.1 345.5,5.9 346.1,5.1
@@ -361,32 +361,22 @@ export const czechMap = `<!-- Natural Earth 1:10m. Admin 0 Countries 5.1.1 CZE (
         18.5,379.9 20.8,380 36.5,377.9 42.3,377.8 48,378.8 53.7,381 62,386.4 64.9,387.6 67.7,388.2 75.2,388.7 77.6,389.2
         79.8,390.2 87.1,394.9 95.9,399.1 103,404.6"/>
     <clipPath id="load-outline"><use href="#load-cz"/></clipPath>
-    <clipPath id="load-progress"><rect id="load-amount" x="0" y="-1" width="800" height="460"/></clipPath>
-    <linearGradient id="load-pending" x1="0" x2="1" y1="0" y2=".6">
-      <stop stop-color="#293543"/><stop offset="1" stop-color="#1b2731"/>
-    </linearGradient>
     <linearGradient id="load-sun" x1=".2" y1="1" x2=".8" y2="0">
       <stop stop-color="#ef6e32"/><stop offset=".54" stop-color="#ff924a"/><stop offset="1" stop-color="#ffb365"/>
     </linearGradient>
-    <linearGradient id="load-front"><stop stop-color="#fff5c3" stop-opacity="0"/><stop offset="1" stop-color="#fff4c4" stop-opacity=".46"/></linearGradient>
     <pattern id="load-grid" width="48" height="48" patternUnits="userSpaceOnUse"><path d="M0 48V0H48" stroke="white" fill="none" stroke-width="1.5" opacity=".15"/></pattern>
     <g id="load-roads" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><use href="#load-secondary" stroke-width="1.65" opacity=".6"/><use href="#load-highways" stroke-width="3.1"/></g>
     <g id="load-towns" fill="currentColor"><circle cx="277.3" cy="176.3" r="6"/><circle cx="535.3" cy="339.8" r="5"/><circle cx="731.7" cy="222.3" r="4.5"/><circle cx="153.1" cy="237" r="4.5"/><circle cx="283.2" cy="380.2" r="4"/><circle cx="353.1" cy="49.6" r="4"/></g>
   </defs>
-  <use href="#load-cz" fill="url(#load-pending)" stroke="#86929e" stroke-width="2.4" stroke-linejoin="round"/>
+  <use href="#load-cz" fill="url(#load-sun)" stroke="#ffba74" stroke-width="2.4" stroke-linejoin="round"/>
   <g clip-path="url(#load-outline)">
-    <use href="#load-roads" color="#9cb1c0" opacity=".37"/>
-    <use href="#load-towns" color="#93a6b6"/>
-    <g clip-path="url(#load-progress)">
-      <rect width="800" height="457" fill="url(#load-sun)"/>
-      <use href="#load-roads" color="#89331a" opacity=".47"/>
-      <use href="#load-towns" color="#913716" opacity=".7"/>
-      <g id="load-edge">
-        <rect x="-46" width="46" height="457" fill="url(#load-front)"/>
-        <rect x="-2.5" width="2.5" height="457" fill="#ffefc7"/>
-      </g>
-    </g>
+    <use href="#load-roads" color="#70260e" opacity=".47"/>
+    <use href="#load-towns" color="#873615"/>
     <rect width="800" height="457" fill="url(#load-grid)"/>
   </g>
-  <use href="#load-cz" clip-path="url(#load-progress)" fill="none" stroke="#ffb578" stroke-width="2.4" stroke-linejoin="round"/>
-</svg>`;
+  <g transform="translate(435 185)">
+    <circle r="24" fill="#822b1390" stroke="#fff1d2" stroke-width="1.5"/>
+    <circle r="11" fill="#17212c" stroke="#fff7df" stroke-width="4"/>
+    <circle r="4" fill="#ff924a"/>
+  </g>
+</svg>

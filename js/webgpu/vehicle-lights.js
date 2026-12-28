@@ -53,6 +53,7 @@ export class VehicleLenses {
         this.data=next;
       }
       const a=this.data;
+      this.dirty=true;
       a[i]=lx; a[i+1]=ly; a[i+2]=lz;
       a[i+3]=rear ? 4 : 3; a[i+4]=gain; a[i+5]=gain*brake;
     }
@@ -60,7 +61,10 @@ export class VehicleLenses {
 
   draw(device,pass) {
     if (!this.count) return;
-    this.buffer=upload(device,this.buffer,this.data.subarray(0,this.count*7),GPUBufferUsage.VERTEX);
+    if(this.dirty) {
+      this.buffer=upload(device,this.buffer,this.data.subarray(0,this.count*7),GPUBufferUsage.VERTEX);
+      this.dirty=false;
+    }
     pass.setVertexBuffer(0,this.buffer);
     pass.draw(6,this.count);
   }

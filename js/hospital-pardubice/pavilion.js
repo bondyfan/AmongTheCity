@@ -198,5 +198,5 @@ function solids() {
 
 export const pavilion={
   id:'pardubice-cup', at:[2372.7,325.7], area:4737, r:3, tol:.09, kind:'hospital', name:'1',
-  top:roof, reach:3, build, solids, paving:pavingPlan, grounds:k=>forecourt(frame(k)),
+  protectStructure:true, top:roof, reach:3, build, solids, paving:pavingPlan, grounds:k=>forecourt(frame(k)),
 };

@@ -6,7 +6,9 @@ import { isAlza } from './alza/branch.js';
 // of the same shop are common, two different names are ambiguous.
 const architecture = /(?:^|\s)(?:palác|dům|pasáž|budova|rezidence|polyfunkční objekt)(?:\s|$)/i;
 const tradingName = /^(?:obchodní dům|dům (?:knihy|knih|barev|nábytku|módy|obuvi|hraček|potravin))(?:\s|$)/i;
-const unit = /^(?:clothes|shoes|books|jewelry|gift|florist|optician|chemist|pharmacy|bakery|hairdresser|electronics|stationery|cafe|restaurant|fast_food|convenience|supermarket)$/;
+// Butchers have their own wall bay in butcher/catalog.js. This fallback is
+// for older maps that still provide just the trade and a venue.
+const unit = /^(?:clothes|shoes|books|jewelry|gift|florist|optician|chemist|pharmacy|bakery|butcher|hairdresser|electronics|stationery|cafe|restaurant|fast_food|convenience|supermarket)$/;
 export function* stampShopTenants(buildings,venues) {
   if (!venues?.length) return;
   const byTrade = new Map();

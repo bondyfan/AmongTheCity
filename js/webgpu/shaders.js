@@ -19,6 +19,7 @@ import { meadowGround } from '../meadow-bed.js';
 import { fenceShader } from './fence.js';
 import { grassRoots } from './grass-roots.js';
 import { cropShader } from './crops/shader.js';
+import { contactFields } from './crops/contact.js';
 import { ground } from './ground.js';
 import { reflections } from './reflections.js';
 import { distantHouse } from './house-glass.js';
@@ -116,6 +117,7 @@ struct Frame {
   scroll: vec4f,
   ${cityFields}
   ${personFields}
+  ${contactFields}
   air: vec4f,
   roofMetres: array<vec4f,4>,
   roofAverage: array<vec4f,4>,

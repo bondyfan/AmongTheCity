@@ -61,8 +61,8 @@ export function venueName(t) {
   return typeof n === 'string' && n.trim() ? n.trim() : null;
 }
 
-/** A node/way worth keeping: it has a trade AND somebody wrote its name down. */
-export const isVenue = (t) => !!venueKind(t) && !!venueName(t);
+/** Keep unnamed butcher locations too. The shop supplies a local trade label. */
+export const isVenue = (t) => t?.shop==='butcher' || (!!venueKind(t) && !!venueName(t));
 
 // ---- which venue wins a building ------------------------------------------
 // A block can hold five of these — a supermarket, two offices and a hairdresser
@@ -165,6 +165,8 @@ export function joinVenues(buildings, venues) {
   const claim = new Map();          // building index → { v, rank, inside }
   const stats = { inside: 0, beside: 0, taken: 0, claimed: new Set() };
   for (const v of venues) {
+    // Keep the actual unit and its floor. Never collapse it to a house name.
+    if (v.t==='butcher') continue;
     const [x, z] = v.p;
     const cand = grid.get(Math.floor(x / CELL) + ',' + Math.floor(z / CELL));
     if (!cand) continue;

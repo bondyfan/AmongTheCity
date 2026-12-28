@@ -41,6 +41,11 @@ export function manhunt({ host, scene, world, traffic, talk, car }) {
     block = null,
     blockSaw = false,
     said = false;
+  let plateCall;
+  function stopRadio() {
+    clearTimeout(plateCall);
+    if (talk.role === 'radio') talk.stop();
+  }
   function radio(line) {
     if (talk.busy) return;
     talk.one(line, { phone: true, level: 1.7 });
@@ -71,7 +76,7 @@ export function manhunt({ host, scene, world, traffic, talk, car }) {
           flashT = 0.14;
           storyRecording('camera-flash', { level: 1.2 });
         }
-        setTimeout(() => talk.one(radioPlate, { phone: true, level: 1.7 }), 1400);
+        plateCall = setTimeout(() => talk.one(radioPlate, { phone: true, level: 1.7 }), 1400);
         wanted.add(55, 'kradené auto');
       }
       if (known) {
@@ -108,7 +113,9 @@ export function manhunt({ host, scene, world, traffic, talk, car }) {
         wanted.add(55, 'ujel zátarasu');
       }
     },
+    stopRadio,
     dispose() {
+      stopRadio();
       for (const c of block ?? []) {
         traffic.setSiren?.(c, false);
         host.dropPatrol(c);

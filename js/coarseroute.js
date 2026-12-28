@@ -1,19 +1,7 @@
 // ---- coarseroute.js: the way to a far pin over roads not streamed yet -------
-// The route planner (js/navigation.js) knows only the ways of the tiles that
-// are resident, and since geo.js gives a far tile's ways back (RELEASE_DATA)
-// that is a ring of about nine kilometres round the player. A pin in Prague
-// set in Pardubice used to get a line that ended in a field at the edge of
-// that ring. data/overview.json already carries every motorway, trunk,
-// primary and secondary road of the region at map fidelity (the world map's
-// base layer, 35 k ways, shared vertices exact to the metre), so this builds
-// ONE small graph from it, once, and answers "how do I get from the end of
-// the fine route to the pin" over it. Plain data, typed arrays, no THREE: the
-// graph is a few megabytes for the whole region and lives for the session.
-//
-// It is a coarse answer on purpose: no one-way streets, no turn rules, speeds
-// by road class. The fine planner takes over again as the tiles stream in
-// (navigation retries a partial route), so this line is only ever the far
-// part of the route, the part nobody is driving yet.
+// The overview omits direction, ramps and side roads. Use its paths to
+// select a corridor of map tiles for the directed search in navigation.js.
+// A guessed connection can help choose files but is never a driving edge.
 
 const SPEED = { motorway: 125, trunk: 100, primary: 80, secondary: 65 };   // km/h, open road
 const SNAP = 1000;            // m, the snap grid
@@ -93,6 +81,7 @@ export class CoarseRoutes {
     // km). A way that ends where no other way does is joined to the nearest
     // node of another way within WELD metres, at slip-road speed: that is
     // where its missing ramp, or the gap the map's simplification left, was.
+    this.mappedEdges = ea.length;
     const deg0 = new Int32Array(xs.length);
     for (let e = 0; e < ea.length; e++) { deg0[ea[e]]++; deg0[eb[e]]++; }
     const cell = new Map(), C = WELD;
@@ -215,15 +204,16 @@ export class CoarseRoutes {
     for (let i = t; came[i] >= 0;) { const k = came[i]; ks.push(k); i = this._from(k); }
     ks.reverse();
     const pts = [[this.x[s], this.z[s]]], speeds = [0];
-    let len = 0;
+    let len = 0, approximate = false;
     for (const k of ks) {
       const e = this.eid[k], fwd = e >= 0, id = fwd ? e : ~e;
+      if (id >= this.mappedEdges) approximate = true;
       const p = this.pts[id], v = this.len[id] / this.cost[id];
       for (let q = 1; q < p.length; q++) { pts.push(fwd ? p[q] : p[p.length - 1 - q]); speeds.push(v); }
       len += this.len[id];
     }
     speeds[0] = speeds[1] ?? 0;
-    return { pts, len, secs: g[t], speeds };
+    return { pts, len, secs: g[t], speeds, approximate };
   }
 
   // the node an adjacency slot leaves from (the slot is filed under it)

@@ -15,11 +15,7 @@ import { appMenuActions } from './webapp.js';
 //
 // Layering: the menu sits at z-index 15, above the HUD (10) but BELOW the
 // settings gear (20) and panel (40), so "Nastavení" stays reachable from the
-// menu (main.js brings initSettings up before showMenu for exactly this).
-// The #enter-overlay boot cover lives at z-40 and would blanket the menu, so
-// it is stashed (visibility) while the menu is up and restored on the pick:
-// the familiar "Přijíždíte do Pardubic…" spinner then covers the boot
-// (main.js renames it "…do Prahy…" when the game begins in Prague).
+// menu. Keep the introductory cover only until the solo button is usable.
 //
 // Multiplayer collects a nickname with the authenticated character.
 import { startHealthPoll } from './menuhealth.js';
@@ -32,6 +28,7 @@ import { welcomeStore, welcomeRoute, hasWelcomeRace, clearWelcomeRace } from './
 import { MENU_CSS } from './menustyle.js';
 import { startMenuScene } from './menubg.js';
 import { startMenuFilm } from './menu-film.js';
+import { loading } from './loading/screen.js';
 import { account, accountNotice, onAccountChange } from './account.js';
 import { SERVER_URL } from '../server-config.js';
 import { chooseMultiplayer, openAccount } from './multiplayer.js';
@@ -162,16 +159,25 @@ export function showMenu(onStart) {
     detail.setAttribute('role', 'status');
     user.append(label);
     if (SERVER_URL) actions.prepend(user);
+    let waitingForMenu = true;
+    function revealMenu() {
+      if (!waitingForMenu || !overlay.isConnected) return;
+      // Deep links can already own a dialog. Never cover that dialog.
+      if (play.disabled && !location.hash && document.querySelector('.menu-splash')) return;
+      waitingForMenu = false;
+      loading.hide();
+    }
     function paintAccount() {
       const a = account();
-      const loading = a === undefined && !!SERVER_URL;
-      play.disabled = user.disabled = loading;
+      const checking = a === undefined && !!SERVER_URL;
+      play.disabled = user.disabled = checking;
       user.classList.toggle('signed', !!a);
-      label.textContent = loading ? 'Načítám…' : a ? a.character?.name || 'Můj účet' : 'Přihlásit se';
-      user.title = loading ? 'Načítám účet…' : a ? 'Spravovat účet' : 'Přihlásit se přes Google';
+      label.textContent = checking ? 'Načítám…' : a ? a.character?.name || 'Můj účet' : 'Přihlásit se';
+      user.title = checking ? 'Načítám účet…' : a ? 'Spravovat účet' : 'Přihlásit se přes Google';
       user.setAttribute('aria-label', a ? label.textContent + ' · ' + user.title : user.title);
       detail.textContent = accountNotice() || '';
       paintModes();
+      revealMenu();
     }
     const unsubscribe = onAccountChange(paintAccount);
     paintAccount();
@@ -204,10 +210,7 @@ export function showMenu(onStart) {
     const stopScene = czech ? startMenuFilm(overlay, scene) : startMenuScene(scene);
     const clock = czech ? null : setInterval(tick, 15000);
 
-    // the boot cover (z-40) would blanket the menu, stash it, restore on pick
-    const cover = document.getElementById('enter-overlay');
-    const coverVis = cover ? cover.style.visibility : '';
-    if (cover) cover.style.visibility = 'hidden';
+    revealMenu();
 
     // health poll while the menu is open; also re-enables if the server comes
     // UP after the menu appeared (typical local flow: start game, then server)
@@ -229,7 +232,6 @@ export function showMenu(onStart) {
       unsubscribe();
       stopPoll();
       clearInterval(clock);
-      if (cover) cover.style.visibility = coverVis;   // spinner covers the boot
       overlay.classList.add('atc-menu-out');        // the town rushes towards you
       if (czech) stopScene();
       setTimeout(() => { if (!czech) stopScene(); overlay.remove(); }, 900);

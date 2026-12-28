@@ -17,10 +17,13 @@ import {worldAt,BASE,C,S} from '../js/palac/plan.js';
 import {hasInterior} from '../js/interiors.js';
 import {worldXZ,Y,ANGLE} from '../js/brezuvky/site.js';
 import {HALL,hallSolid,hallCollide,atDesk} from '../js/anti-strike/hall-site.js';
+import {stationId,atFront,front,stationFloor} from '../js/police-station/site.js';
 register(new URL('./three-alias.mjs',import.meta.url));
 const T=await import('three');
 const {CityWorld}=await import('../js/city.js');
 const {ModelDamage}=await import('../js/model-damage/world.js');
+const {returnBuilding}=await import('../js/model-damage/return-sites.js');
+const {pointInPolygon}=await import('../js/geo.js');
 const {Interiors}=await import('../js/interiorsim.js');
 const {streamPalac}=await import('../js/palac/world.js');
 const {Brezuvky}=await import('../js/brezuvky/world.js');
@@ -31,6 +34,7 @@ const {landmarkOf,LandmarkBatch}=await import('../js/landmarks.js');
 const {fitFrame,Frame}=await import('../js/landmarksframe.js');
 const {encode,decode}=await import('../js/geomcodec.js');
 const {Player}=await import('../js/player.js');
+const {approachWall,stationExit}=await import('./station-wall.mjs');
 const {packVertices}=await import('../js/webgpu/geometry.js');
 await import('./car-canvas.mjs');
 globalThis.Path2D??=class {};
@@ -205,6 +209,11 @@ test('Anti Strike, lobby glazing does not give admission or move the gates',t=>{
   assert.ok(!fire(w,q,d,4));
   assert.equal(fire(w,at(7.18,148),d,4).material,'glass');
   w.applyHit({...q,r:MISSILE.blast});
+  w.applyHit({...at(0,130),r:MISSILE.blast});
+  w.applyHit({...at(159.7,30),r:MISSILE.blast});
+  assert.ok(hallCollide(at(159.7,30),.5,{y:HALL.y+.3}));
+  assert.ok(hallCollide(at(159.7,30),.32,{interior:true,yLo:HALL.y+.4}));
+  assert.ok(hallCollide(at(0,130),.32,{interior:true}));
   assert.equal(fire(w,at(0,148),d,4).kind,'wall');
   assert.ok(!fire(w,at(7.18,148),d,4));
   assert.ok(hallCollide(at(4.58,146),.35,{interior:true}));
@@ -221,6 +230,118 @@ test('Anti Strike, lobby glazing does not give admission or move the gates',t=>{
   open=0;
   front.doors(open,open);
   assert.equal(fire(w,q,d).material,'glass');
+});
+
+test('Only a release footprint is protected, including offices and courtyard voids',()=>{
+  const ring=[[-80,-1780],[-60,-1780],[-60,-1760],[-80,-1760]];
+  const station={t:'office',o:ring};
+  assert.ok(returnBuilding(station));
+  assert.ok(!returnBuilding({...station,i:[[[-74,-1777],[-65,-1777],[-65,-1770],[-74,-1770]]]}));
+  assert.ok(!returnBuilding({...station,o:ring.map(([x,z])=>[x+20,z])}));
+  assert.ok(!returnBuilding({t:'civic',o:[[1080,-643],[1090,-643],[1090,-633],[1080,-633]]}));
+});
+
+for(const [name,key,x,z] of [['Pardubice 2','-1_-1',-69.3,-1771.5],['Pardubice 3','0_-1',3719.9,-1350.6],
+    ['Nemocnice Na Františku','-20_-2',-95693.3,-6732.8]]){
+  test(name+' retains the generated shell and independently repaired glazing',()=>{
+    const w=client(),f=mapped(w,key,b=>pointInPolygon(x,z,b.o));
+    if(key==='-20_-2')assert.equal(f.n,name);
+    assert.ok(returnBuilding(f));
+    const m=w.interiors.activate(f,true);
+    const fixed=m.pieces.filter(p=>p.kind!=='glass'&&!p.dead);
+    const pane=m.pieces.find(p=>p.kind==='glass'&&p.leaf==='ext');
+    assert.ok(pane);
+    const index=m.pieces.indexOf(pane),at={x:pane.x,y:pane.y,z:pane.z,r:MISSILE.blast};
+    assert.deepEqual(w._blastTargets(at.x,at.y,at.z,at.r),[]);
+    assert.equal(w.interiors.damage(f,at.x,at.y,at.z,at.r),0);
+    const shots=w.interiors.windows;
+    for(let i=1;i<=3;i++)assert.equal(shots.hit(m,pane,at,pane.plain?undefined:0).stage,i);
+    const first={...at,id:'first'},second={...at,x:at.x+1,id:'second'};
+    assert.ok(w.applyHit(first)&&w.applyHit(second));
+    assert.equal(w.applyHits([first,second]),0);
+    assert.ok(pane.blastOpen);
+    assert.ok(fixed.every(p=>!p.dead));
+    assert.ok(!m.damaged);
+    assert.equal(w.events.length,0);
+    w.interiors._drop(f._id);
+    assert.equal(w.modelDamage.surfaces.size,0);
+    const model=w.interiors.activate(f,true),p=model.pieces[index];
+    assert.ok(p.blastOpen&&(p.plain?p.dead:p.openMask===15));
+    assert.ok(w.interiors.brokenWindowNear(p.x,p.y,p.z,.25));
+    w.modelDamage.blast(first,true);
+    assert.ok(p.blastOpen);
+    w.modelDamage.blast(second,true);
+    assert.ok(!p.blastOpen&&(p.plain?p.dead:p.openMask===1));
+    expire(w);
+    assert.ok(!p.dead&&!p.openMask);
+    assert.ok(!model.damaged);
+    console.log(name,f.t,at,'fixed',fixed.length,'plain',p.plain);
+  });
+}
+
+test('Pardubice 1 protects the wall, roof and release after guest rockets, snapshot and remesh',()=>{
+  const room=new Room('relaxed','coop',1),host=join(room,'owner'),w=join(room,'guest');
+  const {base,model,b,geo}=mount(w,stationId,'0_0');
+  const at=(u,v,h=1.6)=>({...atFront(u,v),y:base+h}),d={x:-front.nx,y:0,z:-front.nz};
+  const gun=at(10,5),window=at(9,4,3.1),wall=at(10,-1),roof=at(10,-4);
+  const intact=fire(w,gun,d),original=geo.attributes.position;
+  assert.equal(intact.material,'concrete');
+  const pane=fire(w,window,d);
+  assert.equal(pane.material,'glass');
+  assert.ok(bullet(w,pane).destroyed);
+  assert.equal(fire(w,window,d).material,'concrete');
+  const top=w.roofY(roof.x,roof.z,Infinity);
+  assert.ok(top>base+16);
+  for(const p of [intact.point,at(0,4.4),intact.point,{...roof,y:top}]){
+    w.weapons.detonate(p.x,p.y,p.z,null,{cars:[]});
+    assert.ok(w.buildingHitAt(wall.x,wall.y,wall.z));
+    close(fire(w,gun,d).distance,intact.distance);
+    assert.ok(missile(w,gun,d,6));
+    assert.equal(w.roofY(roof.x,roof.z,Infinity),top);
+    assert.equal(model.holes.length,0);
+  }
+  assert.ok(model.protected);
+  assert.notEqual(geo.attributes.position,original);
+  assert.equal(fire(w,at(11,4,3.1),d).material,'concrete');
+  assert.equal(fire(w,at(25,4,3.1),d).material,'glass');
+  assert.ok(bullet(w,fire(w,at(25,4,3.1),d)).destroyed);
+  assert.equal(host.hitLog.length,4);
+  assert.equal(host.events.length,0);
+  assert.ok(room.onSnap('owner',host.hitLog));
+  const peer=join(room,'late');
+  assert.equal(peer.hitLog.length,4);
+  assert.equal(peer.applyHits(w.hitLog),0);
+  assert.equal(peer.events.length,0);
+  host.changes.net.remotes.set('late',{uid:'late'});
+  peer.changes.net.remotes.set('owner',{uid:'owner',state:{sync:1,joined:1}});
+  peer.changes.tick();host.changes.tick();
+  assert.equal(peer.modelDamage.shots.size,2);
+  assert.deepEqual(peer.events.map(e=>e.type),['needChanges']);
+  const first=mount(peer,stationId,'0_0',false);
+  assert.ok(first.model.protected&&!first.model.holes.length);
+  first.geo.dispose();
+  assert.ok(!peer.modelDamage.buildings.has(b._id));
+  const reloaded=mount(peer,stationId,'0_0');
+  assert.equal(reloaded.model.holes.length,0);
+  assert.equal(fire(peer,at(11,4,3.1),d).material,'concrete');
+  assert.equal(fire(peer,at(25,4,3.1),d).material,'concrete');
+  close(fire(peer,gun,d).distance,intact.distance);
+  peer.terrain.ready=()=>true;
+  peer.terrain.ensure=()=>{};
+  peer.ready=()=>true;
+  peer.city.pois=tile('0_0').pois;
+  peer.walkY=peer.supportY=(x,z)=>stationFloor(peer.city,peer.terrain,x,z)??peer.terrain.heightAt(x,z);
+  peer.surfaceY=(x,z)=>({y:peer.walkY(x,z),road:true});
+  for(let i=8;i<=12;i++)for(let j=0;j<=4;j++)peer.built.set(i+','+j,null);
+  const attempt=approachWall(peer),exit=stationExit(peer);
+  console.log('Pardubice 1',attempt,exit);
+  assert.ok(attempt.walker>0&&attempt.walker<.6&&attempt.car>1&&attempt.car<3);
+  assert.ok(exit.grounded&&exit.error<.1&&exit.frames>300);
+  assert.match(exit.name,/Pardubice 1/);
+  expire(w);expire(peer);
+  assert.equal(geo.attributes.position,original);
+  assert.equal(fire(peer,window,d).material,'glass');
+  assert.equal(fire(peer,at(25,4,3.1),d).material,'glass');
 });
 
 test('Pardubice hospital, a guest shoots the sidelight, then a late peer returns safely through the blasted entrance',()=>{
@@ -263,6 +384,13 @@ test('Pardubice hospital, a guest shoots the sidelight, then a late peer returns
   peer.changes.receive({...w.events[0],from:'guest'});
   assert.equal(geo.attributes.position,after);
   assert.deepEqual(peer.events.map(e=>e.type),['needChanges']);
+  const panel=xyz(point(2.52,-.2),y);
+  for(const p of [panel,xyz(point(0,4.5),y),panel]) {
+    peer.applyHit({...p,r:MISSILE.blast});
+    assert.ok(peer.collide({...panel},.5,{y:y-1.3}));
+    assert.ok(peer.collide({...panel},.32,{interior:true,yLo:y-1.1,yHi:y+.1,aboveY:y-1.3}));
+    assert.equal(model.holes.length,0);
+  }
   const {outside,door}=HOSPITAL_EXIT;
   const player=new Player(peer.scene,outside.x,outside.z,0,'patient');
   const input={keys:new Set(),moveX:0,moveZ:0,touch:{}};

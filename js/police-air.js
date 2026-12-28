@@ -38,7 +38,7 @@ export class PoliceAir {
     dt = Math.min(dt, 0.1);
     if (!this.units.length) {
       // No new wave at the fugitive's actual location after the search expires.
-      if (this.dispatched && !ctx.seen) return;
+      if (ctx.unidentified || (this.dispatched && !ctx.seen)) return;
       this._fix(ctx);
       const h = (ctx.heading ?? ctx.pcar?.heading ?? this.rnd() * Math.PI * 2) + (this.rnd() - 0.5) * 0.6;
       this._launch('gunship', 1, h + 0.58, 158);
@@ -197,7 +197,7 @@ export class PoliceAir {
     const d = Math.hypot(dx, dz);
     const ahead = -dx * Math.sin(u.heading) - dz * Math.cos(u.heading);
     u.scan -= dt;
-    if (u.away || d > VISUAL_RANGE || (u.kind === 'gunship' && ahead < d * 0.2) || !(ctx.onFoot || ctx.pcar)) {
+    if (ctx.unidentified || u.away || d > VISUAL_RANGE || (u.kind === 'gunship' && ahead < d * 0.2) || !(ctx.onFoot || ctx.pcar)) {
       u.sees = false;
       u.scan = 0;
     } else if (u.scan <= 0) {

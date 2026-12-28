@@ -488,6 +488,7 @@ export function attach(host) {
   wallet.onChange((money, delta, what) => {
     if (!applied || what === 'set') return;
     if (delta < 0) progress.addSpent(-delta);
+    if (what === 'výkup zvěře') progress.addEarned(delta);
     if (what === 'palivo') {
       if (now - fuelT > 8) progress.bump('refuels');
       fuelT = now;

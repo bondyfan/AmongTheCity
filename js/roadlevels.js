@@ -59,6 +59,19 @@ export function capOffset(r, s, x, z, terrain) {
   if ((r.br || r._abut?.length) && r.d && !r.rb && !r._prof?.bankedEntry) {
     const end = s < r._len*.5 ? 0 : r._len;
     const dist = Math.abs(s-end), trim = end ? r._j1 : r._j0;
+    // At a tile seam the span can still have a round dead-end cap after
+    // stitching. Its outer half must follow the actual descending approach.
+    if (r.br && !trim && dist < .01 && (end ? r._de1 : r._de0) != null) {
+      const link = end ? r._ap1 : r._ap0;
+      if (link?.road?.d) {
+        const at = nearestSeg(link.road, x, z, link.road.w/2 + .35, endNear);
+        if (Number.isFinite(endNear.d) && Math.abs(at - link.at) <= r.w/2 + .35) {
+          const y = roadGradeY(link.road, at, terrain);
+          const start = roadGradeY(link.road, link.at, terrain);
+          if (y != null && start != null) return Math.min(0, y - start);
+        }
+      }
+    }
     if (dist < trim-.01 && (r.br ? dist <= .01 : r._abut.some(u => Math.abs(u-end)<.01))) {
       // Endpoint buckets travel with a mesh job, while _pins stay local.
       // Compare arm identity too, since the same point may have several levels.

@@ -95,7 +95,8 @@ export function moveInUnit(l,pos,dx,dz) {
 // A private first-person walk like a fitting-room visit. The same WebGPU
 // backend presents it. Network and save coordinates stay at the shop door.
 export function enterUnit(unit,input,player,hint,mobile) {
-  const room=pickupRoom(tenantSize(unit.e),true),scene=new T.Scene();
+  const room=unit.room ? unit.room(unit) : pickupRoom(tenantSize(unit.e),true);
+  const scene=new T.Scene();
   scene.add(room.group);
   scene.userData.interiorVisit={pickup:room};
   const camera=new T.PerspectiveCamera(77,1,.038,50);
@@ -116,8 +117,8 @@ export function enterUnit(unit,input,player,hint,mobile) {
   input.cancelCombat();
   input.takeDrag();
   player.speed=0;
-  hint.textContent=mobile ? 'Alza.cz   ·   Páčka pro pohyb   ·   Akce pro odchod' :
-    'Alza.cz   ·   WASD pro pohyb   ·   Pravé tlačítko myši nebo šipky pro rozhlížení   ·   E ven';
+  hint.textContent=(unit.name || 'Alza.cz')+(mobile ? '   ·   Páčka pro pohyb   ·   Akce pro odchod' :
+    '   ·   WASD pro pohyb   ·   Pravé tlačítko myši nebo šipky pro rozhlížení   ·   E ven');
   hint.classList.remove('hidden');
   return {
     scene,camera,

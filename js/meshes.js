@@ -165,7 +165,9 @@ const FASCIA = 0.55;                                 // girder face below a brid
 const KERB_HEX = 0x8d8a83;
 const _kc = new THREE.Color(KERB_HEX);
 const KERB_R = _kc.r, KERB_G = _kc.g, KERB_B = _kc.b;
-const RAILING_H = 0.9, RAILING_COL = 0x2b2d31;       // bridge parapet strips
+const RAILING_H = 0.9;
+const RAILING_COL = new THREE.Color(0x2b2d31);
+const FOOTBRIDGE_COL = new THREE.Color(0x93908a);
 const TRENCH_D = 1.2;                                // lined channels only
 const BANK_TOP = 0.05, BANK_COL = 0x6b5f4c;          // river bank walls: curb lip → just under water
 const SKIRT_MAX = 30;                                // bank wall piece length — keeps chunk ownership local
@@ -2190,8 +2192,6 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
   sink.at(surf);
   _c.setHex(setts ? 0x918e86 : COLORS.road[f.t] ?? COLORS.road.residential);
   const cr = _c.r, cg = _c.g, cb = _c.b;
-  _c.setHex(RAILING_COL);
-  const lr = _c.r, lg = _c.g, lb = _c.b;
   // A footpath crossing a road is a crossing, not a strip of gravel laid over
   // the tarmac. It sits 4 cm under the carriageway (LAYER_Y), which sounds like
   // enough until you remember both surfaces are draped independently onto real
@@ -2632,8 +2632,7 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
       const b1 = Math.max(0.02, y1 - (isFoot ? 0.25 : FASCIA));
       const t0 = y0 + (isFoot ? 1.05 : RAILING_H), t1 = y1 + (isFoot ? 1.05 : RAILING_H);
       const sr = cr * 0.72, sg = cg * 0.72, sb = cb * 0.72;
-      let pr = lr, pg = lg, pb = lb;
-      if (isFoot) { _c.setHex(0x93908a); pr = _c.r; pg = _c.g; pb = _c.b; }
+      const { r: pr, g: pg, b: pb } = isFoot ? FOOTBRIDGE_COL : RAILING_COL;
       // THE UNDERSIDE. A deck was its top and two girder faces: from the
       // street under a bridge you looked up through the carriageway at the
       // sky, and the traffic crossing it drove on nothing. A soffit between
@@ -2668,8 +2667,12 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
           liegeRail(sink,X0,Z0,X1,Z1,y0,y1,true);
           continue;
         }
+        // Use the same finish as roadside barriers. The close asphalt
+        // texture would otherwise replace the parapet colour on approach.
+        sink.at(SURF.concrete);
         sink.quad(X0, t0, Z0, X1, t1, Z1, X1, y1, Z1, X0, y0, Z0, pr, pg, pb);
         sink.quad(X0, y0, Z0, X1, y1, Z1, X1, t1, Z1, X0, t0, Z0, pr, pg, pb);
+        sink.at(surf);
       }
     }
   }

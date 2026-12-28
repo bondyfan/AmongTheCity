@@ -718,7 +718,7 @@ function processVenues(els, owns) {
   for (const el of els) {
     const t = el.tags ?? {};
     const kind = venueKind(t), name = venueName(t);
-    if (!kind || !name) continue;
+    if (!kind || (!name && kind!=='butcher')) continue;
     const k = el.type + '/' + el.id;
     if (seen.has(k)) continue;
     let pt = null;
@@ -734,6 +734,10 @@ function processVenues(els, owns) {
     seen.add(k);
     if (!owns(pt)) continue;
     const v = { p: pt, t: kind, n: name };
+    if (kind==='butcher') {
+      if (t.level) v.level=t.level;
+      if (t.indoor) v.indoor=t.indoor;
+    }
     // the chain behind a local name ("Kiosek" operated as a Žabka): what the
     // signage matcher recognises is the chain, so carry it when it says
     // something the name does not

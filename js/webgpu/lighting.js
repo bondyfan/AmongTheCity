@@ -4,6 +4,7 @@ import { woodlandUniforms } from '../forest-litter.js';
 import { cabinLights } from '../cabin-light.js';
 import { relativeProjection } from './scene.js';
 import { personFloats } from './person-shadow.js';
+import { contactFloats, packCropCar } from './crops/contact.js';
 import { townUniforms } from '../street-light.js';
 import { headMat, tailMat, brakeMat, lampsOn } from '../carpaint.js';
 import { NIGHT } from '../facadeatlas.js';
@@ -26,7 +27,8 @@ const aerialOffset = roomOffset + roomSize;
 const giOffset = aerialOffset + 16;
 const cityOffset = giOffset + 8;
 const personOffset = cityOffset + citySize;
-const airOffset = personOffset + personFloats;
+const contactOffset = personOffset + personFloats;
+const airOffset = contactOffset + contactFloats;
 export const roofOffset = airOffset + 4;
 export const frameSize = roofOffset + 32;
 
@@ -156,7 +158,7 @@ export function packCabin(data,eye,lights=cabinLights) {
   }
 }
 
-export function fillFrame(data,draws,{ scene, camera, renderer, sky, settings, climate, lightPools, canopy, world },canvas) {
+export function fillFrame(data,draws,{ scene, camera, renderer, sky, settings, climate, lightPools, canopy, world, player },canvas) {
   const eye = camera.position, { sun, hemi, lightDir } = sky;
   relativeProjection(draws.projection,eye,data,0);
   relativeProjection(draws.lightProjection,eye,data,16);
@@ -207,6 +209,7 @@ export function fillFrame(data,draws,{ scene, camera, renderer, sky, settings, c
   data[398]=drops?.visible ? drops.geometry.drawRange.count : 0;
   data[399]=weather?.uRain.value ?? 0;
   packCabin(data,eye);
+  packCropCar(data,contactOffset,eye,player?.inCar);
   packRoots(data,rootOffset,eye);
   const visit=scene.userData?.interiorVisit ?? world?.interiors?.visit;
   packRoom(data,roomOffset,eye,renderer?.toneMappingExposure ?? sky.exposure ?? 1,sky.exposure ?? 1,visit?.house,visit);

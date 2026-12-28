@@ -233,6 +233,7 @@ for (let s = 1; s <= 5; s++) DROP_AT[s] = STAR_AT[s] - HYST * (STAR_AT[s] - STAR
 // ---- state ---------------------------------------------------------------
 let _heat = 0;
 let _stars = 0;
+let _searchId = 0;        // distinguish clear + new report between two police steps
 let _now = 0;             // this module's own stepped clock — see THE CLOCK
 let _seenAt = 0;          // deadline: they had eyes on you until this
 let _heardAt = 0;         // deadline: a fresh report holds the stars solid until this
@@ -300,12 +301,9 @@ function relevel(reason, source = 'direct', occurredAt = _now) {
 function unitX(u) { return typeof u.x === 'number' ? u.x : (u.car ? u.car.x : NaN); }
 function unitZ(u) { return typeof u.z === 'number' ? u.z : (u.car ? u.car.z : NaN); }
 
-/** Is any police unit close enough to have you? See WHY THERE IS NO LINE OF
- *  SIGHT — this is the whole of "they can see you", and it is deliberately a
- *  radius plus the pursuit's own flag rather than a raycast that would always
- *  have returned true. */
-function anyEyesOn(c) {
-  const src = c.police;
+/** The live controller has already checked visibility and identification.
+ *  Keep the lock distance guard and the fallback for bare unit lists. */
+function anyEyesOn(c, src = c.police) {
   if (!src) return false;
   // Accept the module or the bare list: main.js may hand over either, and a
   // wanted level that quietly never decays because it was handed the wrong
@@ -321,6 +319,11 @@ function anyEyesOn(c) {
     for (const u of src.air.units) {
       if (u.sees && (u.x - px) ** 2 + (u.z - pz) ** 2 <= LOCK_R ** 2) return true;
     }
+  }
+  // A dismounted patrol may be far from its parked car or helicopter.
+  if (src.officers?.out) for (const r of src.officers.out) {
+    if (r.sees && r.unit && !r.unit.release && r.state !== 'down' &&
+        (r.x-px)**2 + (r.z-pz)**2 <= LOCK_R**2) return true;
   }
 
   let r = c.onFoot === false ? SEE_R_CAR : SEE_R_FOOT;
@@ -411,6 +414,7 @@ export function heat() { return _heat; }
 
 /** 0..5. The number the HUD draws and the number police.js acts on. */
 export function stars() { return _stars; }
+export function searchId() { return _searchId; }
 export function victims() { return _victims; }
 
 // A reload recreates all actors. Carry the count, never live scene objects.
@@ -453,6 +457,13 @@ export function starEvents() { return _starEvents.slice(); }
  *  is only ever refreshed while you are wanted: at zero stars nobody is looking
  *  for you, which is also why the scan is skipped in the 99 % case. */
 export function seen() { return _now < _seenAt; }
+
+// A close pass can start and finish between two scans. The pursuit publishes
+// its verified contact after moving, without charging another offence.
+export function confirmSight(player, police, closeWitness = false) {
+  if (_stars > 0 && (closeWitness || anyEyesOn(player,police)))
+    _seenAt = _now + SEEN_HOLD;
+}
 
 /** True while you are wanted and nobody has you: the stars blink (main.js puts
  *  .lost on #wanted) and the search runs out LOST_T after it began. */
@@ -542,24 +553,19 @@ export function add(n, crime, victim = null, source = 'direct', occurredAt = _no
  * `police` simply means nobody can see you, which is the correct reading of
  * "the police module is not wired yet" and not a reason to throw.
  *
- * `car` is accepted and not read: onFoot is the authoritative flag (it is the
- * only thing that can tell "stepped out and the slot is stale" from "still
- * sitting in it") and the radius is the only thing the vehicle would have
- * changed. The parameter stays in the signature because it is in the contract
- * and because the first thing anybody adds here will want it.
+ * The live controller reports its own observations AFTER this clock step.
+ * Scanning the previous step here could attach a sighting to a different
+ * car. Bare unit lists still use the sampled compatibility path.
  */
 export function update(dt, ctx) {
   const step = Number.isFinite(dt) && dt > 0 ? (dt > DT_MAX ? DT_MAX : dt) : 0;
   _now += step;
   const c = ctx || _noCtx;
 
-  // SIGHT. Only while wanted: at zero stars there is no pursuit and nobody is
-  // looking for you, so this whole branch — the only per-frame work in the
-  // module — is skipped for almost the entire session. 4 Hz because SEEN_HOLD
-  // is two seconds wide; a sighting cannot fall between two samples.
-  if (_stars > 0 && _now >= _scanAt) {
+  // Sample legacy callers only while wanted.
+  if (_stars > 0 && !c.police?.reportsSight && _now >= _scanAt) {
     _scanAt = _now + SIGHT_DT;
-    if (anyEyesOn(c)) _seenAt = _now + SEEN_HOLD;
+    confirmSight(c);
   }
 
   // THE SEARCH. Nobody has had you (or heard of you) since max(_seenAt,
@@ -577,6 +583,7 @@ export function update(dt, ctx) {
  * session, not the end of it.
  */
 export function clear() {
+  _searchId++;
   radioReports.clear();
   _heat = 0;
   _seenAt = 0;
@@ -615,4 +622,4 @@ export function onStars(fn) { if (typeof fn === 'function') _starFns.push(fn); }
 // a decision anybody has to get right. Every function above is module-level and
 // closes over nothing, so neither form can lose its binding.
 export default { CRIMES, radioReports, heat, stars, victims, snapshot, restore, frac, lastCrime, time, lastStarEvent, starEvents,
-  seen, searching, searchLeft, add, update, clear, reset, onStars };
+  seen, searchId, confirmSight, searching, searchLeft, add, update, clear, reset, onStars };

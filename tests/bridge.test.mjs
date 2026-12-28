@@ -7,7 +7,9 @@ import { BRIDGE_Y } from '../js/config.js';
 import { register } from 'node:module';
 
 register(new URL('./three-alias.mjs', import.meta.url));
-const { bridgeResample } = await import('../js/meshes.js');
+const { bridgeResample, buildChunkMeshes, makeMaterials } = await import('../js/meshes.js');
+const { Color } = await import('three');
+const { SURF } = await import('../js/surfaces.js');
 
 test('a bridge holds one flat deck over a terrain valley', () => {
   const way = { p: [[0, 0], [0, 30]], _len: 30 };
@@ -84,6 +86,35 @@ test('a long straight bridge is split into short fascia sections', () => {
   for (let i = 1; i < points.length; i++) {
     const d = Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]);
     assert.ok(d <= 3.001, `bridge chord remained ${d} m long`);
+  }
+});
+
+test('both sides of a bridge keep their parapet colour at every deck elevation and detail level', () => {
+  for (const [t, hex] of [['tertiary', 0x2b2d31], ['footway', 0x93908a]]) {
+    const expected = new Color(hex).toArray().map(Math.fround);
+    const span = { t, d: t === 'tertiary', br: 1, w: 8, p: [[60, 10], [60, 110]], _len: 100, _home: '0,0' };
+    const cell = { roads: [span], rails: [], buildings: [], water: [], green: [], paved: [], trees: [] };
+    const city = { tile: 4800, chunkIndex: new Map([['0,0', cell]]) };
+    const terrain = { res: 20, ready: () => true, heightAt: (x, z) => 220 + z * .04 };
+    const mats = { ...makeMaterials(), terrain, trees: false, lamps: false, facades: false };
+    for (const lod of ['full', 'roads']) {
+      const group = buildChunkMeshes(city, 0, 0, mats, lod);
+      const mesh = group.children.find(m => m.userData.streetEnd != null);
+      const { position, normal, color, surf } = mesh.geometry.attributes;
+      const sides = new Set();
+      const deck = new Set();
+      for (let i = 0; i < position.count; i++) {
+        const x = position.getX(i) + group.position.x, z = position.getZ(i) + group.position.z;
+        if (Math.abs(x - 60) !== 4 || z <= 10 || z >= 110) continue;
+        if (normal.getY(i) > .9) deck.add(surf.getX(i));
+        if (position.getY(i) < bridgeDeckHeight(span, z - 10, terrain) + .6) continue;
+        sides.add(x);
+        assert.deepStrictEqual([color.getX(i), color.getY(i), color.getZ(i)], expected, t + ' ' + lod);
+        assert.equal(surf.getX(i), SURF.concrete);
+      }
+      assert.equal(sides.size, 2);
+      assert.deepStrictEqual([...deck], [span.d ? SURF.asphalt : SURF.pavers]);
+    }
   }
 });
 

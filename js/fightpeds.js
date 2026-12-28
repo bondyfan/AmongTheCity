@@ -203,13 +203,12 @@ export class FightPeds {
       p.x += r.sx * v * dt; p.z += r.sz * v * dt;
     }
     const ct = KO_FROM + t;
-    if (t >= .42 || ct >= dur) {
-      p.prone = true;
-      if (!r.touchedDown) {
-        r.touchedDown = true;
-        this.sfx?.fall?.(p.x, p.z);
-      }
+    if (!r.touchedDown && (t >= .42 || ct >= dur)) {
+      r.touchedDown = true;
+      this.sfx?.fall?.(p.x, p.z);
     }
+    // The thud precedes the final grounded frame of the 30 Hz recording.
+    p.prone = ct >= dur - 1/30;
     if (ct < dur) { body.act('hitBack', ct, 1, 'full', 0.06); body.fist?.(0); return true; }
     // on the ground
     const back = 0.72 * (p.mesh.scale?.x || 1);
@@ -235,6 +234,7 @@ export class FightPeds {
     if (p.dead) { this.peds.corpse(p); return false; }
     if (p.rescueCase) return true;
     if (this._now >= r.lieUntil) {
+      p.prone = false;
       r.mode = 'getup';
       r.t0 = this._now;
       this.sfx?.recover?.(p);
@@ -245,7 +245,6 @@ export class FightPeds {
   _getUp(r) {
     const p = r.p, body = p.cit;
     if (p.state !== 'ko') return false;
-    p.prone = false;
     const t = this._now - r.t0, dur = body.actDur('getUp');
     if (t < dur) { body.act('getUp', t, 1, 'full', 0.15); return true; }
     // on their feet: back at you, or away

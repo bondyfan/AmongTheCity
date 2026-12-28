@@ -62,8 +62,8 @@ test('local mask slots wrap without a collision across the origin and distant ne
   }
 });
 
-test('a moving Ultra camera keeps roots outside the original cutoff and never uploads beyond the buffer',t=>{
-  const atlas={version:1,day:205,table:seasonTable(205),near:[],prepare:()=>true,read:()=>3902547};
+function field(t,read,day=205){
+  const atlas={version:1,day,table:seasonTable(day),near:[],prepare:()=>true,read};
   for(let i=-3;i<3;i++)for(let j=-3;j<3;j++)
     atlas.near[nearSlot(i,j)]={i,j,live:true,version:1};
   const device={
@@ -77,6 +77,12 @@ test('a moving Ultra camera keeps roots outside the original cutoff and never up
   const camera=new PerspectiveCamera(51,16/9,.05,700);
   const draws={projection:new Matrix4(),cameraView:new Frustum()};
   const stands=new Stands(),frame={camera,settings:{preset:'custom',customBase:'ultra'},world:{terrain}};
+  const tick=()=>stands.update({draws,device},frame,atlas,'rgba16float');
+  return {atlas,camera,frame,draws,stands,tick};
+}
+
+test('a moving Ultra camera keeps roots outside the original cutoff and never uploads beyond the buffer',t=>{
+  const {atlas,camera,draws,stands,tick}=field(t,()=>3902547);
   function move(z){
     camera.position.set(0,6,z);
     camera.lookAt(0,4,z-10);
@@ -84,7 +90,7 @@ test('a moving Ultra camera keeps roots outside the original cutoff and never up
     draws.projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
     draws.cameraView.setFromProjectionMatrix(draws.projection);
     for(let i=0;i<100;i++){
-      stands.update({draws,device},frame,atlas,'rgba16float');
+      tick();
       if(stands.version===atlas.version)break;
     }
     assert.equal(stands.version,atlas.version);
@@ -100,4 +106,87 @@ test('a moving Ultra camera keeps roots outside the original cutoff and never up
     return fixed;
   }
   assert.deepEqual(move(0),move(-14));
+});
+
+test('a saturated panorama keeps all three crops in front and behind, independent of batch order',t=>{
+  // Deliberately admit the entire circle to exercise overflow even on a
+  // narrow screen. Each sector has a different season ID and row heading.
+  const {atlas,camera,draws,stands,tick}=field(t,(x,z)=>x<0?0x34240c:z<0?0x556a1d:0x708030,170);
+  camera.position.set(0,3,0);
+  draws.cameraView={intersectsSphere:()=>true,planes:[]};
+  function examine(){
+    for(let i=0;i<180;i++){tick();if(stands.version===atlas.version)break;}
+    assert.equal(stands.version,atlas.version);
+    assert(stands.count>17000 && stands.count<=18000);
+    assert(stands.bins.reduce((a,b)=>a+b)>18000);
+    const fixed=new Set();
+    for(const shape of ['grain','barley','maize']){
+      const {first,count}=stands.batches.get(shape+'2');
+      let inner=0,outer=0;
+      for(let k=first*8;k<(first+count)*8;k+=8){
+        const [x,y,z,,,,id,lod]=stands.buffer.subarray(k,k+8);
+        assert.equal(Math.floor(id),atlas.read(x,z)&255);
+        const range=138*(lod-2)*(1-(id%1));
+        assert(Math.hypot(x,y-3,z)<range+.01);
+        if(Math.hypot(x,z)<29)inner++;
+        if(Math.hypot(x,z)>90)outer++;
+        fixed.add(x+','+z);
+      }
+      assert(inner>150 && outer>50,shape+' '+inner+'/'+outer);
+    }
+    return fixed;
+  }
+  const original=examine();
+  const groups=[...stands.batches];
+  // Keep the near/middle prefix, but reverse all tuft draws.
+  const start=groups.findIndex(([,b])=>b.tier===2);
+  stands.batches=new Map([...groups.slice(0,start),...groups.slice(start).reverse()]);
+  draws.projection.elements[12]=1;
+  assert.deepEqual(examine(),original);
+});
+
+test('a turn across a cell seam has its middle rows and distant ears on the first frame',t=>{
+  const {camera,draws,frame,stands,tick}=field(t,()=>0x34240c,186);
+  frame.settings={preset:'medium'};
+  function aim(z,sign){
+    camera.position.set(0,2,z);
+    camera.lookAt(0,1.6,z+sign*10);
+    camera.updateMatrixWorld();
+    draws.projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+    draws.cameraView.setFromProjectionMatrix(draws.projection);
+  }
+  aim(-.2,-1);
+  for(let i=0;i<180 && !stands.warm;i++)tick();
+  assert(stands.warm);
+  aim(.2,1);
+  function front(){
+    tick();
+    const visible=new Set();
+    for(let k=0;k<stands.count*8;k+=8){
+      const [x,,z,,,,,lod]=stands.buffer.subarray(k,k+8);
+      if(Math.abs(x)<4 && z>6 && z<48)visible.add([x,z,lod].join(','));
+    }
+    return visible;
+  }
+  const first=front();
+  assert(first.size>450);
+  for(let i=0;i<45;i++)tick();
+  assert.deepEqual(first,front());
+});
+
+test('profile changes blend the three distances and converge without extending Low into detailed ears',()=>{
+  const stands=new Stands();
+  stands.distances=stands.ranges({preset:'low'},0);
+  assert.equal(stands.distances[0],0);
+  stands.count=10;
+  for(const [preset,from,to] of [['ultra',52,138],['low',138,52]]){
+    let ms=stands.last;
+    for(let i=1;i<=100;i++){
+      const next=stands.ranges({preset},ms+=17);
+      assert(Math.abs(next[2]-stands.distances[2])<1.1);
+      if(i===1)assert(next[2]!==from && next[2]!==to);
+      stands.distances=next;
+    }
+    assert.equal(stands.distances[2],to);
+  }
 });

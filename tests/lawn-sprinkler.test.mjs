@@ -7,6 +7,7 @@ import {sampleClimate} from '../js/climate.js';
 
 register(new URL('./three-alias.mjs',import.meta.url));
 const {Scene}=await import('three');
+const {DAY_LENGTH}=await import('../js/config.js');
 const {sprinklerSeed,sprinklerSite,wateringSeason,waterPressure}=await import('../js/lawn-sprinkler.js');
 const {LawnSpray}=await import('../js/lawn-spray.js');
 
@@ -25,16 +26,38 @@ test('selection is stable for the parcel, independent of streamed neighbours',()
   let n=0;
   for (let i=0;i<20000;i++) if (sprinklerSite('cz',i,plan,site,ground)) n++;
   console.log('Selected sprinkler plots out of 20000:',n);
-  assert.ok(n>1860 && n<2140,n);
+  assert.ok(n>3800 && n<4200,n);
   const s=place();
   assert.deepEqual(place(),s);
   assert.ok(s.x+s.radius<2.25 && s.x-s.radius>=-9.45 && s.z<-4, JSON.stringify(s));
   assert.notEqual(sprinklerSeed('cz',id),sprinklerSeed('sk',id));
   assert.equal(waterPressure(s.seed,1032),1);
-  assert.equal(waterPressure(s.seed,720),0);
+  assert.equal(waterPressure(s.seed,840),0);
   assert.equal(waterPressure(s.seed,1020),0);
   assert.equal(waterPressure(s.seed,1020.75),.5);
-  assert.equal(waterPressure(s.seed,1061),0);
+  assert.equal(waterPressure(s.seed,1061),1);
+});
+
+test('both daily runs last 4 to 7 real minutes, even across noon and midnight',()=>{
+  const lengths=new Set();
+  // Start at 14:00, in the dry interval between runs, and sample once per second.
+  for (let i=0;i<=180;i++) {
+    const seed=(i<<16)+87*256+47;
+    let runs=0, seconds=0;
+    for (let t=0;t<DAY_LENGTH;t++) {
+      const minute=(840+(t+.5)*1440/DAY_LENGTH)%1440;
+      if (waterPressure(seed,minute)>0) seconds++;
+      else if (seconds) {
+        assert.ok(seconds>=4*60 && seconds<=7*60,seconds);
+        lengths.add(seconds);
+        runs++;
+        seconds=0;
+      }
+    }
+    assert.equal(runs,2);
+    assert.equal(seconds,0);
+  }
+  assert.ok(lengths.has(240) && lengths.has(420));
 });
 
 test('open yards, paved lots, steep banks and narrow strips stay dry',()=>{

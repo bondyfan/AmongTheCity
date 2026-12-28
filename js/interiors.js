@@ -206,11 +206,11 @@ const GENERIC_SIGN = {
 // not a shop fascia, and painting POTRAVINY on a gymnasium was never the point.
 const tradeSign = (u) =>
   /^(fast_food|restaurant|cafe|bar|pub|food_court|ice_cream)$/.test(u ?? '') ? 'restaurant'
-  : /^(supermarket|hypermarket|wholesale|greengrocer|butcher|bakery|convenience|deli)$/.test(u ?? '') ? 'supermarket'
+  : /^(supermarket|hypermarket|wholesale|greengrocer|bakery|convenience|deli)$/.test(u ?? '') ? 'supermarket'
   : /^(office|bank|post_office|school|kindergarten|library|townhall|museum|hotel)$/.test(u ?? '') ? null
   : u ? 'shop' : null;
 export function signBrandOf(f, use) {
-  if (isEpee(f)) return null;
+  if (f._tenantOnly || isEpee(f)) return null;
   if (f._counter) return { label: f.n, sign: 0x17252f, trim: 0xffffff, fg: 0xffffff };
   if (isTamTam(f) || isPotDor(f)) return null; // Lettering in the Le Carré batch.
   const b = brandOf(f);

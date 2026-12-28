@@ -9,7 +9,9 @@ import {worldAt,BASE,C,S} from '../js/palac/plan.js';
 import {point,nx,nz} from '../js/hospital-pardubice/plan.js';
 import {worldXZ,Y,ANGLE} from '../js/brezuvky/site.js';
 import {HALL} from '../js/anti-strike/hall-site.js';
+import {atFront,front,stationId} from '../js/police-station/site.js';
 
+const station=process.argv.includes('--station');
 const dir=process.env.CAPTURE_DIR;
 if(!dir||!process.env.ATC_HEAVY_SLOT)throw Error('Use atc-heavy and set CAPTURE_DIR');
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright-core');
@@ -82,6 +84,87 @@ async function hit(o,d,action,range=6){
   console.log(r);result.hits.push(r);save();
   return r;
 }
+async function stationProbe(){
+  const ready=()=>wait(id=>active()&&__atc.world.ready(__atc.player.pos)&&probe.frame>35&&
+    __atc.world.city.buildings.some(b=>b._lm===id&&__atc.world.modelDamage.buildings.has(b._id)),stationId);
+  await ready();
+  const inspect=()=>page.evaluate(async id=>{
+    if(!active()||!probe.live)throw Error('Lost WebGPU device');
+    const {approachWall}=await import('/tests/station-wall.mjs');
+    const {atFront}=await import('/js/police-station/site.js');
+    const w=__atc.world,b=w.city.buildings.find(b=>b._lm===id);
+    const base=w._base(b),m=w.modelDamage.buildings.get(b._id),p=atFront(10,-1);
+    return {base,id:b._id,protected:m.protected,holes:m.holes.length,
+      solid:!!w.buildingHitAt(p.x,base+1.6,p.z),...approachWall(w)};
+  },stationId);
+  const before=result.before=await inspect();
+  console.log({before});save();
+  const at=(u,v,h)=>({...atFront(u,v),y:before.base+h});
+  const d={x:-front.nx,y:0,z:-front.nz},eye=at(8,13,3.8);
+  await shot('stanice-1',eye,d);
+  const glass=await hit(at(9,4,3.1),d,'bullet');
+  const rocket=await hit(at(10,5,1.6),d,'rocket',7);
+  await wait(n=>probe.frame>n,await page.evaluate(()=>probe.frame+180));
+  await shot('stanice-2',eye,d);
+  const after=result.after=await inspect();
+  console.log({after});save();
+  assert.ok(glass.before?.material==='glass'&&glass.applied);
+  assert.ok(rocket.applied&&rocket.duplicate===0);
+  assert.ok(before.solid&&before.walker>0&&before.car>1);
+  assert.ok(after.solid&&after.walker>0&&after.car>1);
+  assert.equal(after.holes,0);
+  assert.ok(Math.abs(after.car-before.car)<.01&&Math.abs(after.walker-before.walker)<.01);
+  assert.equal(rocket.before?.distance,rocket.after?.distance);
+  const repeat=await hit(at(10,5,1.6),d,'rocket',7);
+  const entrance=await hit(at(3.98,3.2,2.7),d,'rocket',5);
+  assert.ok(repeat.applied&&entrance.applied);
+  await wait(n=>probe.frame>n,await page.evaluate(()=>probe.frame+100));
+  await shot('stanice-3',at(0,14,3.5),d);
+  result.repeated=await inspect();
+  result.exit=await page.evaluate(async()=>{
+    const {stationExit}=await import('/tests/station-wall.mjs');
+    return stationExit(__atc.world);
+  });
+  console.log(result.repeated,result.exit);
+  assert.deepEqual(result.repeated,after);
+  assert.ok(result.exit.grounded&&result.exit.error<.1&&result.exit.frames>300);
+  result.sites=[];
+  for(const [x,z] of [[-69.3,-1771.5],[3719.9,-1350.6]]) {
+    await visit([x,z+22]);
+    await wait(([x,z])=>{
+      const w=__atc.world;
+      return !!w.interiors.models.get(w.buildingAt(x,z)?._id)?.releaseGlazing;
+    },[x,z]);
+    const site=await page.evaluate(async([x,z])=>{
+      if(!active()||!probe.live)throw Error('Lost WebGPU device');
+      const {world:w}=__atc;
+      const {trace}=await import('/js/foot-trace.js');
+      const {MISSILE}=await import('/js/config.js');
+      const b=w.buildingAt(x,z),m=w.interiors.models.get(b._id);
+      for(const p of m.pieces){
+        if(p.kind!=='ext'||p.dead||p.leaf!=='ext')continue;
+        const d={x:-Math.sin(p.yaw),y:0,z:-Math.cos(p.yaw)};
+        const o={x:p.x-2*d.x,y:p.y,z:p.z-2*d.z};
+        const ray=()=>trace(w,o,d,3),h=ray();
+        if(h?.object?.box!==p)continue;
+        const blast={...h.point,r:MISSILE.blast};
+        w.applyHit(blast);
+        const broken=m.pieces.filter(q=>q.blastOpen).length;
+        return {id:b._id,type:b.t,blast,broken,damaged:m.damaged,wall:ray()?.object?.box===p};
+      }
+    },[x,z]);
+    console.log(site);result.sites.push(site);save();
+    assert.ok(site?.wall&&!site.damaged&&site.broken);
+  }
+  assert.ok(await page.evaluate(id=>!__atc.world.modelDamage.buildings.has(id),before.id));
+  const p=atFront(0,17);
+  await visit([p.x,p.z]);await ready();
+  result.reloaded=await inspect();
+  assert.deepEqual(result.reloaded,after);
+  await shot('stanice-4',eye,d);
+  assert.equal((await hit(at(9,4,3.1),d,'repair')).after?.material,'glass');
+  await shot('stanice-5',eye,d);
+}
 try {
   server=await createServer({configFile:false,root:process.cwd(),cacheDir:tmp,logLevel:'error',
     resolve:{alias:{three:resolve('libs/three.module.js')}},worker:{format:'es'},
@@ -112,7 +195,7 @@ try {
     localStorage.setItem('atc-look','1-m01-m01');
     const live={name:'Local',choice:{mode:'single',freeroam:true,realistic:true,start:null}};
     sessionStorage.setItem('atc-region-arrival',JSON.stringify({v:1,t:Date.now(),to:'cz',from:'cz',pose,carry:{devPlace:'Palác',live}}));
-  },{...worldAt(175,17.4),heading:0});
+  },{...(station?atFront(0,17):worldAt(175,17.4)),heading:0});
   await page.goto(url+'?devmode&loanCar=off',{waitUntil:'domcontentloaded'});
   await wait(()=>active()&&__atc.game.mode==='play',null,180000);
   result.device=await page.evaluate(async()=>{
@@ -139,8 +222,23 @@ try {
   await wait(()=>active()&&probe.live&&probe.frame>3);
   result.device.rendererMatches=true;
   console.log(result.device);save();
-  await wait(()=>active()&&__atc.world.ready(__atc.player.pos)&&__atc.world.interiors.palac&&probe.frame>30);
   await page.addStyleTag({content:'body > *:not(#game):not(canvas):not(script):not(style){visibility:hidden!important}'});
+  if(station)await stationProbe();
+  else await otherLocations();
+  assert.deepEqual(result.errors,[]);
+} catch(e) {
+  result.failure=e.message;
+  if(page)result.state=await page.evaluate(()=>[window.__atc?.game.mode,window.__atc?.graphicsApi,window.__atc?.player?.pos,window.probe?.frame]).catch(()=>null);
+  console.error(result.state);
+  throw e;
+} finally {
+  save();
+  await page?.close();await browser?.close();await server?.close();
+  rmSync(tmp,{recursive:true,force:true});
+}
+
+async function otherLocations(){
+  await wait(()=>active()&&__atc.world.ready(__atc.player.pos)&&__atc.world.interiors.palac&&probe.frame>30);
   const at=(u,v,y)=>({...worldAt(u,v),y:BASE+y}),d={x:-C,y:0,z:S};
   const o=at(173,17.4,1.6),eye=at(175,17.4,1.8);
   await shot('afi-1',eye,d);
@@ -191,7 +289,8 @@ try {
   await wait(n=>probe.frame>n,await page.evaluate(()=>probe.frame+130));
   await shot('divadlo-4',theatre.far,theatre.d);
   await visit(point(0,6));
-  await wait(()=>[...__atc.world.modelDamage.buildings.values()].some(m=>m.protected));
+  await wait(()=>__atc.world.city.buildings.some(b=>b._lm==='pardubice-cup' &&
+    __atc.world.modelDamage.buildings.get(b._id)?.protected));
   const y=await page.evaluate(([x,z])=>__atc.world.terrain.heightAt(x,z)+1.64,point(0,0));
   const cup=(u,v)=>{const [x,z]=point(u,v);return {x,y,z};};
   const dir={x:-nx,y:0,z:-nz},target=cup(2.52,2),view=cup(2.52,4);
@@ -241,14 +340,4 @@ try {
     if(i===3)assert.ok(r.applied);
   }
   await shot('cihelna-2',kiosk.eye,kiosk.d);
-  assert.deepEqual(result.errors,[]);
-} catch(e) {
-  result.failure=e.message;
-  if(page)result.state=await page.evaluate(()=>[window.__atc?.game.mode,window.__atc?.graphicsApi,window.__atc?.player?.pos,window.probe?.frame]).catch(()=>null);
-  console.error(result.state);
-  throw e;
-} finally {
-  save();
-  await page?.close();await browser?.close();await server?.close();
-  rmSync(tmp,{recursive:true,force:true});
 }

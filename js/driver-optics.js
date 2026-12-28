@@ -1,13 +1,11 @@
 import * as THREE from 'three';
 import { driverLenses } from './cardetail.js';
-import { cabinSpec } from './vehicles.js';
 import { getSettings } from './settings.js';
 import { lens } from './driver-mirror.js';
 import { fitDoorTrim } from './dashboard.js';
 import { windscreen } from './driver-rain.js';
 import { rearCamera } from './driver-rear.js';
 import { cabinMirror } from './cabin-mirror.js';
-import { classicCabin } from './classic-gauges.js';
 
 let current, cabin, rain, trim=[], mirrors=[], rear, selected, next=0;
 let interior, nextInside=0;
@@ -16,6 +14,7 @@ const vp=new THREE.Matrix4();
 
 function release() {
   cabin?.removeEventListener('removed', release);
+  if (cabin) delete cabin.userData.rearLens;
   for(const item of [...mirrors,rain]) if(item) {
     item.mesh.removeFromParent();
     item.mesh.geometry.dispose();
@@ -39,13 +38,14 @@ export function seat(car,dt) {
     current=car;
     cabin=root;
     const faces=driverLenses.get(car.kind) ?? [];
-    const spec=cabinSpec(car.kind);
+    const spec=root.userData.spec;
     trim=fitDoorTrim(root,spec);
     mirrors=faces.map(f=>lens(f,car));
     for (const l of mirrors) car.mesh.userData.body.add(l.mesh);
-    if(classicCabin(car.kind) || car.kind==='roadster') {
+    if(!spec.bulkhead || spec.kind==='roadster') {
       interior=cabinMirror(spec,root.userData.steering.position.x,car);
       root.add(interior.mesh);
+      root.userData.rearLens=interior.glass.mesh;
       mirrors.push(interior.glass);
     }
     rain=windscreen(spec,root.userData.steering.position.x);

@@ -60,7 +60,7 @@ export function clearCracks(pane) {
 
 // The city draws a framed window with a single plane. Materialise its four
 // rectangles only on damage. Dimensions match the glazing shader in destructible.
-function sections(b) {
+export function sections(b) {
   if(b.sections) return b.sections;
   const c=Math.cos(b.yaw),s=Math.sin(b.yaw);
   return b.sections=Array.from({length:4},(_,i)=>{
@@ -129,7 +129,7 @@ export class WindowDamage {
     if (!m) return;
     const [base,index]=String(key).split('#');
     const frame=m.pieces.find(b=>b.kind==='glass' && String(paneKey(m,b))===base);
-    if (!frame) return;
+    if (!frame || frame.blastOpen) return;
     const b=index==null?frame:frame.sections?.[Number(index)];
     if (!b) return;
     clearCracks(b);
@@ -153,7 +153,7 @@ export class WindowDamage {
     const damaged=this.records.get(m.f._id);
     if(!damaged) return;
     for(const b of m.pieces) {
-      if(b.kind!=='glass'||b.dead) continue;
+      if(b.kind!=='glass'||b.dead||b.blastOpen) continue;
       const key=paneKey(m,b);
       const hits=damaged.get(key);
       if(hits) display(m,b,b,hits);

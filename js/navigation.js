@@ -2,13 +2,9 @@ import { mapResource } from './mapcodec.js';
 // ---- Navigation: "how do I get there", on the real road graph (v7) ----
 // The world already knows which ways a car may drive (`d === 1`) and how fast
 // (`v` km/h), and traffic.js already turns that into a junction graph. This
-// module builds the SAME graph for a different question: traffic asks "where
-// does this car go next", navigation asks "what is the fastest way from here
-// to that pin on the world map". Sharing the node keying is not a nicety —
-// if the two disagreed about what a junction is, the GPS line would route
-// through a crossing the AI cars cannot take, and vice versa. So keyOf(),
-// the usage census and the way-splitting rule below are a deliberate mirror
-// of traffic.js's _growGraph, down to the 10 cm coordinate rounding.
+// module finds a route over those ways to a pin on the world map.
+// The initial split shares traffic.js's 10 cm node key. Navigation also
+// restores junctions lost to simplification or staggered tile arrivals.
 //
 // Three things make this affordable on a world that reaches Prague:
 //
@@ -28,18 +24,24 @@ import { mapResource } from './mapcodec.js';
 //
 // Unreachable is not an error. A village whose lane has not streamed in yet,
 // or a pin on the far side of a river with no mapped bridge, still gets the
-// best-so-far route — the settled node closest to the target — because a line
-// pointing at the main road is infinitely more useful than `null`.
+// best reachable approach, weighted by driving time and distance to the pin.
 
 import { distPointToSegment } from './geo.js';
 import { CoarseRoutes } from './coarseroute.js';
+import { waterTest, controlled, onRoad } from './navigation-access.js';
+import { RoadTiles } from './navigation-tiles.js';
 import { exitJointAt } from './mwhud.js';
 
 // ---- graph keying: MUST agree with traffic.js ----------------------------
 // 10 cm snapping welds shared OSM nodes without gluing near-misses, and it is
-// what stitches tiles: build-region clips ways at tile borders and both halves
-// carry the border point, so they hash to the same node.
+// what stitches tiles. A whole way belongs to the tile of its first point.
 const keyOf = (x, z) => x.toFixed(1) + ',' + z.toFixed(1);
+// A bridge meets its approaches at the ends. A vertex half way across
+// the deck cannot turn a road below it into an exit.
+function usageKey(r, i) {
+  const k = keyOf(...r.p[i]);
+  return i && i < r.p.length - 1 && (r.br || r.l) ? k + '/' + (r.l ?? 1) : k;
+}
 
 // A deliberate COPY of traffic.js's Czech speed defaults (that file exports
 // neither the table nor the helper, and importing it here would drag THREE and
@@ -63,10 +65,8 @@ const GRID = 128;             // snap-bucket size (m). Bigger than traffic's 64 
                               // purpose: a pin dropped in a field is kilometres from
                               // the nearest road and the ring search below walks
                               // cells, so fewer, fatter cells means fewer rings.
-const MAX_RING = 40;          // …and 40 rings is a 5 km reach. Past that there is
-                              // genuinely no road and the destination is refused.
-const MAX_EXPAND = 40000;     // settled nodes per search. Pardubice→Prague settles
-                              // ~12 k; the cap exists for the hopeless searches.
+const MAX_RING = 12;          // avoid snapping to another village kilometres away
+const MAX_EXPAND = 40000;     // double for trips with additional road tiles
 const OFF_ROUTE = 35;         // m off the line before we admit the driver left it
 const REROUTE_DT = 1;         // s — a route is expensive and a driver weaving in a
                               // lane is not lost
@@ -76,16 +76,10 @@ const PARTIAL_MAX = 30;       // …but a genuinely unreachable pin would then p
                               // a capped 40 k-node search every 6 s forever, so the
                               // interval doubles up to here and only resets when the
                               // graph actually GREW (new roads are new information)
-const CAND_K = 6;             // destination snap candidates (see _snapMany)
+const CAND_K = 16;            // include nearby streets beyond a cluster of short driveways
 const CAND_BAND = 120;        // …all within this much of the nearest one
-const PIN_K = 3;              // how dearly a candidate pays for the metres still
-                              // between it and the pin, in units of vmax driving.
-                              // Must be ≥ 1 for the heuristic to stay admissible
-                              // (see _search); at exactly 1 the router is
-                              // INDIFFERENT between driving the last 100 m and
-                              // stopping 100 m short, and it measurably stopped
-                              // short. 3 means "a 300 m detour to finish at the
-                              // door is worth it, a 3 km one is not".
+const ACCESS_V = 2;           // m/s, prefer the nearby entrance over a long walk
+const TURN_BACK = 60;         // seconds of preference for continuing at speed
 // ---- the ETA ------------------------------------------------------------
 // The router already costs every edge in SECONDS (len/speed), so the arrival
 // time is not a second model of the world — it is the same number the search
@@ -134,10 +128,8 @@ const CONT_MAX = 600;         // …counted no further than this
 // report had its four exits at 1.08, 1.52, 1.60 and 1.75 m, so a one-metre
 // reach would have mended it by luck rather than by rule. Widening to 2 m
 // costs almost nothing (6 854 nodes instead of 6 840) and still cannot touch a
-// genuinely separate road, since parallel carriageways are metres apart. The
-// direction test is what keeps it safe — an ordinary two-way cul-de-sac has
-// both an in and an out edge and is never a candidate, so a dead end a metre
-// from a passing road is left alone.
+// genuinely separate road, since parallel carriageways are metres apart.
+// A two-way T junction has a tighter bound: processRoads simplifies at 0.5 m.
 //
 // This is the one place navigation's graph DIVERGES from traffic.js's, against
 // the rule at the top of this file. Deliberate, and in the safe direction: the
@@ -154,11 +146,10 @@ const MIN_VMAX = 8;           // m/s floor for the heuristic on an empty graph
 const _cp = { x: 0, z: 0, t: 0 };            // distPointToSegment output
 const _pa = { x: 0, z: 0, i: 0 }, _pb = { x: 0, z: 0, i: 0 };
 const _chain = [];                            // reconstructed edge list
-// snap candidate pools, allocated once: one slot for the car (it is ON a road,
-// there is nothing to choose), CAND_K for the pin (see _snapMany)
+// A car in a field can have several plausible ways onto the network.
 const mkCand = () => ({ seg: null, s: 0, x: 0, z: 0, d: 0 });
-const _poolA = [mkCand()];
-const _poolB = []; for (let i = 0; i < CAND_K; i++) _poolB.push(mkCand());
+const _poolA = Array.from({ length: CAND_K * 4 }, mkCand);
+const _poolB = Array.from({ length: CAND_K * 4 }, mkCand);
 
 // direction of travel along a directed edge. A reversed edge walks its
 // segment's geometry backwards, so its first tangent is the segment's LAST
@@ -270,12 +261,8 @@ export class Navigation {
     this._turn = { dist: 0, dir: 'straight', street: null, exit: null };
 
     // ---- beyond the streamed roads (js/coarseroute.js) ----
-    // opts.overview: the URL of data/overview.json. Fetched and built the
-    // first time a route stops short of its pin; from then on such a route
-    // carries on to the pin over the region's major roads (`coarseFrom` is
-    // where that part starts), and the fine route takes it back piece by
-    // piece as tiles stream in. Without it a partial route ends where the
-    // streamed roads do, as it always did.
+    // On tiled maps the overview is only a hint for choosing road files.
+    this._tiles = city.tileAt && city.tile ? new RoadTiles(this) : null;
     this._overview = opts.overview ?? null;
     this.coarse = null;
     this.coarseFrom = -1;
@@ -283,7 +270,12 @@ export class Navigation {
 
     // whatever already streamed in, then every tile after us
     this._growGraph(city.roads ?? []);
-    city.onTileLoaded?.((t) => this._growGraph(t.roads ?? []));
+    city.onTileLoaded?.((t) => {
+      if (!this._tiles) return this._growGraph(t.roads ?? []);
+      const steps = this._tiles.replace(city.tileAt(t.tx, t.tz), t.roads ?? []);
+      if (city.indexSliceMs < Infinity) return steps;
+      for (const _ of steps);
+    });
     city.onTileReleased?.((t) => this.releaseSteps(t));   // (geo.js runs the steps, a slice a frame)
   }
 
@@ -291,19 +283,22 @@ export class Navigation {
 
   // One tile's roads. Mirrors traffic.js: count how many DISTINCT drivable ways
   // touch each snapped point, then split every way at its ends and at any
-  // interior point ≥2 ways share. Same blind spot, deliberately: a way arriving
-  // later that crosses an already-built segment mid-polyline does not retro-
-  // split it. Inheriting the flaw is the point — the two graphs stay identical,
-  // and cross-tile joins are way ENDPOINTS, which are always nodes.
-  _growGraph(roads) {
+  // interior point ≥2 ways share. Revisit existing segments in the same
+  // cells when the other arm arrives later, in either tile order.
+  _growGraph(roads) { for (const _ of this._growSteps(roads)); }
+
+  *_growSteps(roads, notify = true) {
     const fresh = [];
+    const first = this._segs.length;
+    let step = 0;
     for (const r of roads ?? []) {
+      if ((++step & 255) === 0) yield;
       if (r.d !== 1 || !r.p || r.p.length < 2 || r._ng) continue;
       r._ng = 1;                                 // traffic.js owns `_tg`; this is ours
       fresh.push(r);
       const mine = [];                           // the counts this way adds (releaseTile)
-      for (const [x, z] of r.p) {
-        const k = keyOf(x, z);
+      for (let i = 0; i < r.p.length; i++) {
+        const k = usageKey(r, i);
         const u = this._usage.get(k);
         // a point may repeat inside one way (loops) — comparing the last way
         // keeps that from inflating the count into a phantom junction
@@ -313,24 +308,39 @@ export class Navigation {
       this._ukeys.set(r, mine);
     }
     for (const r of fresh) {
+      if ((++step & 255) === 0) yield;
       const p = r.p;
       let start = 0;
       for (let i = 1; i < p.length; i++) {
-        if (i === p.length - 1 || this._usage.get(keyOf(p[i][0], p[i][1])).n >= 2) {
+        if (i === p.length - 1 || this._usage.get(usageKey(r, i)).n >= 2) {
           this._addSeg(r, p.slice(start, i + 1));
           start = i;
         }
       }
     }
+    if (first) {
+      const cells = new Set();
+      for (let i = first; i < this._segs.length; i++) {
+        for (const k of this._segs[i]._gks) cells.add(k);
+      }
+      for (const k of cells) for (const seg of this._grid.get(k)) {
+        if (seg.dead) continue;
+        this._touched.add(seg.f.a);
+        this._touched.add(seg.f.b);
+      }
+    }
     // …then mend the dead ends this batch left (see WELD_R). After the split
     // loop, never during it: a junction both of whose ways are in THIS batch is
     // only complete once both have been laid down.
-    this._weldBatch();
+    yield* (this._weldBatch() ?? []);
     this.stats.nodes = this.nodes.length;
     this.stats.edges = this._segs.length;
     // a tile that carried drivable ways is the only reason a partial route
     // might complete this time, so it — and nothing else — resets the backoff
-    if (fresh.length) this._retryIn = PARTIAL_RETRY;
+    if (fresh.length) {
+      this._retryIn = PARTIAL_RETRY;
+      if (notify && this.destination) this._changed = true;
+    }
   }
 
   _nodeAt(x, z) {
@@ -392,7 +402,7 @@ export class Navigation {
       seg.r = { seg, rev: 1, a: b, b: a, cost };
       this.nodes[b].out.push(seg.r);
       this._indeg[a]++;
-    }
+    } else this.nodes[b].incoming = seg.f;
     this._segs.push(seg);
     this._gridAdd(seg);
     if (speed > this._vmax) this._vmax = speed;
@@ -401,17 +411,23 @@ export class Navigation {
 
   // ---- topology repair: see WELD_R ----------------------------------------
 
-  // Every node this batch touched that can only be left, or only be entered.
+  // Include two-way termini and newly shared vertices on an older way.
   // Run after the batch is built, so a junction completed by two ways in the
   // SAME batch is never mistaken for a dead end.
-  _weldBatch() {
+  *_weldBatch() {
     const todo = [];
     for (const i of this._touched) {
       const out = this.nodes[i].out.length, inn = this._indeg[i];
-      if ((inn === 0 && out > 0) || (out === 0 && inn > 0)) todo.push(i);
+      if (out === 0 || inn === 0 || (out === 1 && inn === 1 && this.nodes[i].out[0].seg.r)
+        || this._usage.get(keyOf(this.nodes[i].x, this.nodes[i].z))?.n > 1) todo.push(i);
     }
     this._touched.clear();
-    for (const i of todo) this._weldNode(i);
+    let step = 0;
+    for (const i of todo) {
+      if ((++step & 63) === 0) yield;
+      this._weldNode(i);
+    }
+    this._touched.clear();
   }
 
   // Attach one dead end to the road it is a hair away from. The road is CUT at
@@ -420,19 +436,38 @@ export class Navigation {
   // which is what lets an exit slip be reached from the ring it leaves.
   _weldNode(i) {
     const n = this.nodes[i], x = n.x, z = n.z;
-    let best = null, bd = WELD_R, bm = 0, bt = 0;
-    const cx = Math.floor(x / GRID), cz = Math.floor(z / GRID);
-    for (let gx = cx - 1; gx <= cx + 1; gx++) {
-      for (let gz = cz - 1; gz <= cz + 1; gz++) {
+    const arm = n.out[0] ?? n.incoming;
+    if (!arm || arm.seg.dead) return false;
+    const slip = !n.out.length || !this._indeg[i];
+    const tee = n.out.length === 1 && this._indeg[i] === 1 && arm.seg.r;
+    const road = arm.seg.road;
+    let best = null, bd = slip ? WELD_R : tee ? .501 : .001, bm = 0, bt = 0;
+    const pad = GRID / 4 + bd; // nearest sample placed by _gridAdd
+    for (let gx = Math.floor((x - pad) / GRID); gx <= Math.floor((x + pad) / GRID); gx++) {
+      for (let gz = Math.floor((z - pad) / GRID); gz <= Math.floor((z + pad) / GRID); gz++) {
         for (const seg of this._grid.get(gx + ',' + gz) ?? []) {
           if (seg.dead) continue;
           // a segment already ending here needs no welding, and a segment of
           // the dead end's OWN road is the road itself doubling back
-          if (seg.f.a === i || seg.f.b === i) continue;
+          if (seg.f.a === i || seg.f.b === i || seg.road === road) continue;
+          if (!!road.br !== !!seg.road.br || (road.l ?? 0) !== (seg.road.l ?? 0)) continue;
           const pts = seg.pts;
           for (let m = 0; m < pts.length - 1; m++) {
+            if (x + bd < Math.min(pts[m][0], pts[m + 1][0]) || x - bd > Math.max(pts[m][0], pts[m + 1][0])
+              || z + bd < Math.min(pts[m][1], pts[m + 1][1]) || z - bd > Math.max(pts[m][1], pts[m + 1][1])) continue;
             const d = distPointToSegment(x, z, pts[m][0], pts[m][1], pts[m + 1][0], pts[m + 1][1], _cp);
             if (d >= bd) continue;
+            if (!slip) {
+              const s = seg.cum[m] + _cp.t * (seg.cum[m + 1] - seg.cum[m]);
+              if (s < WELD_MIN || seg.len - s < WELD_MIN) continue;
+              // Only an actual shared vertex or a transverse end on a
+              // surface road. Never merge parallel lanes or separate decks.
+              if (d > .001 || (_cp.t > 0 && _cp.t < 1)) {
+                if (!tee || road.br || road.l || road.t === 'motorway' || seg.road.t === 'motorway') continue;
+                const dx = pts[m + 1][0] - pts[m][0], dz = pts[m + 1][1] - pts[m][1];
+                if (Math.abs(dx * firstDZ(arm) - dz * firstDX(arm)) < .35 * Math.hypot(dx, dz)) continue;
+              }
+            }
             bd = d; best = seg; bm = m; bt = _cp.t;
           }
         }
@@ -447,8 +482,8 @@ export class Navigation {
       const end = sAt < WELD_MIN ? best.pts[0] : best.pts[best.pts.length - 1];
       const gap = Math.hypot(end[0] - x, end[1] - z);
       if (gap < 0.5) return false;                 // same place already
-      // a metre of tarmac, drivable both ways: it is the join itself, not a road
-      this._addSeg({ t: best.road.t, v: best.road.v, n: best.road.n }, [[x, z], [end[0], end[1]]]);
+      // Keep the slip's direction and release this join with its owner.
+      this._addSeg(road, this._indeg[i] ? [[x, z], end] : [end, [x, z]]);
       return true;
     }
     this._splitSeg(best, bm, x, z);
@@ -469,8 +504,9 @@ export class Navigation {
     drop(a, seg.f); this._indeg[b]--;
     if (seg.r) { drop(b, seg.r); this._indeg[a]--; }
     seg.dead = 1;
-    const head = seg.pts.slice(0, m + 1); head.push([x, z]);
-    const tail = [[x, z]]; for (let i = m + 1; i < seg.pts.length; i++) tail.push(seg.pts[i]);
+    const head = seg.pts.slice(0, m + 1), tail = seg.pts.slice(m + 1);
+    if (head.at(-1)[0] !== x || head.at(-1)[1] !== z) head.push([x, z]);
+    if (tail[0][0] !== x || tail[0][1] !== z) tail.unshift([x, z]);
     this._addSeg(seg.road, head);
     this._addSeg(seg.road, tail);
   }
@@ -512,14 +548,20 @@ export class Navigation {
   // "destination unreachable" partial. Handing the search half a dozen nearby
   // candidates lets it pick the one you can actually drive to — which is what
   // a real satnav does when it says "nearest road access".
-  _snapMany(x, z, k, pool) {
+  _snapMany(x, z, k, pool, band = CAND_BAND) {
     const g = this._grid;
     const cx = Math.floor(x / GRID), cz = Math.floor(z / GRID);
     const stamp = ++this._sv;
-    let n = 0, worst = Infinity;                 // worst = the distance to beat
-    const consider = (seg, d, px, pz, s) => {
-      // insertion sort into the pooled top-k: k is 1 or 6, so this is cheaper
-      // than any heap and allocates nothing
+    let n = 0, worst = GRID * MAX_RING;
+    let blocked;
+    const accessible = (seg, d, px, pz) => {
+      if (onRoad(seg.road, d)) return true;
+      if (seg.road.br || controlled(seg.road)) return false;
+      blocked ??= waterTest(this.city, this._tiles?.extra, x, z, worst);
+      return !blocked(px - x, pz - z);
+    };
+    const consider = (seg, d, px, pz, s, m) => {
+      // Insertion sort into the pooled top-k.
       if (n === k && d >= pool[k - 1].d) return;
       let i = n < k ? n++ : k - 1;
       while (i > 0 && pool[i - 1].d > d) {
@@ -527,12 +569,12 @@ export class Navigation {
         pool[i] = q; pool[i - 1] = p; i--;
       }
       const c = pool[i];
-      c.seg = seg; c.d = d; c.x = px; c.z = pz; c.s = s;
+      c.seg = seg; c.d = d; c.x = px; c.z = pz; c.s = s; c.m = m;
     };
     for (let ring = 0; ring <= MAX_RING; ring++) {
       // stop only once the whole candidate BAND is proven covered, not merely
       // the nearest hit — otherwise a candidate one ring out could be missed
-      if (n && pool[0].d + CAND_BAND <= (ring - 1) * GRID) break;
+      if (n && worst <= (ring - 1) * GRID) break;
       for (let i = -ring; i <= ring; i++) {
         // only the PERIMETER of the ring is new — the interior was walked
         // already — so the two edge columns are the only j's worth visiting
@@ -545,22 +587,37 @@ export class Navigation {
             if (seg._v === stamp || seg.dead) continue;  // a seg spans several cells
             seg._v = stamp;
             const pts = seg.pts;
-            let bd = Infinity, bx = 0, bz = 0, bs = 0;
+            let bd = worst, bx = 0, bz = 0, bs = 0, bm = -1;
             for (let m = 0; m < pts.length - 1; m++) {
               const d = distPointToSegment(x, z, pts[m][0], pts[m][1],
                 pts[m + 1][0], pts[m + 1][1], _cp);
               if (d >= bd) continue;
-              bd = d; bx = _cp.x; bz = _cp.z;
+              if (!accessible(seg, d, _cp.x, _cp.z)) {
+                // A river can obscure the foot of the perpendicular while
+                // an end of this same length of road is on our bank.
+                for (let j = m; j <= m + 1; j++) {
+                  const [u, v] = pts[j], gap = Math.hypot(u - x, v - z);
+                  if (gap < bd && accessible(seg, gap, u, v)) {
+                    bd = gap; bx = u; bz = v; bm = m; bs = seg.cum[j];
+                  }
+                }
+                continue;
+              }
+              bd = d; bx = _cp.x; bz = _cp.z; bm = m;
               bs = seg.cum[m] + _cp.t * (seg.cum[m + 1] - seg.cum[m]);
             }
-            if (bd < worst) consider(seg, bd, bx, bz, bs);
+            if (bm >= 0) consider(seg, bd, bx, bz, bs, bm);
           }
         }
       }
-      if (n) worst = pool[0].d + CAND_BAND;      // …anything further is not a candidate
+      if (n) worst = Math.min(worst, pool[0].d + band, n === k ? pool[k - 1].d : Infinity);
     }
-    // trim the band: a road 400 m from the pin is not "the destination"
-    while (n > 1 && pool[n - 1].d > pool[0].d + CAND_BAND) n--;
+    // On the road, keep the actual carriageway, including at a pin on a
+    // one-way street. Equal projections at a junction can use either arm.
+    if (n && onRoad(pool[0].seg.road, pool[0].d)) {
+      while (n > 1 && pool[n - 1].d > pool[0].d + .1) n--;
+    }
+    while (n > 1 && pool[n - 1].d > pool[0].d + band) n--;
     return n;
   }
 
@@ -591,17 +648,13 @@ export class Navigation {
   // The one thing that WOULD break admissibility is measuring h to the pin
   // while the goal is really "arrive on a road c.d metres away from it": h
   // could then exceed the true remaining cost by c.d/vmax. So arriving on a
-  // candidate is charged its own snap distance at vmax, `c.d·PIN_K·invV`.
-  // Then, since PIN_K ≥ 1, |n−c.point| + PIN_K·c.d ≥ |n−c.point| + |c.point−pin|
-  // ≥ |n−pin| by the triangle inequality, and h is a lower bound again — with
-  // the pleasant side effect that of two equally drivable candidates the one
-  // nearer the pin wins.
+  // candidate is charged its own snap distance at ACCESS_V <= vmax.
   //
   // `nC === 0` is legal: a pin dropped where no road has streamed in yet has no
   // segment to arrive on. The search then has no target at all and runs purely
   // for its best-so-far — which is the whole point of aiming at (bx,bz) rather
   // than at a node id.
-  _search(A, cands, nC, bx, bz) {
+  _search(starts, nA, cands, nC, bx, bz, heading) {
     const nodes = this.nodes;
     this._ensureCap(nodes.length);
     const gen = ++this._gen;
@@ -619,7 +672,7 @@ export class Navigation {
     const addTarget = (c, e) => {
       if (!e) return;
       const sIn = e.rev ? c.seg.len - c.s : c.s;
-      const extra = sIn / c.seg.speed + c.d * PIN_K * invV;
+      const extra = sIn / c.seg.speed + c.d / ACCESS_V;
       const old = tgt.get(e.a);
       if (!old || extra < old.extra) tgt.set(e.a, { edge: e, extra, cand: c });
     };
@@ -630,15 +683,26 @@ export class Navigation {
 
     let bestTotal = Infinity, goalNode = -1, goalEdge = null, goalCand = null;
     let direct = null, directCand = null;
-    let bestH = Infinity, bestNode = -1;
+    let bestApproach = Infinity, bestNode = -1;
 
     // Seed: leaving the start segment towards either of its ends, paying only
     // for the part of it still ahead of us. This is the splice that keeps the
     // route from beginning at a junction behind the car.
-    const seed = (e) => {
+    const seeds = new Map();
+    const seed = (A, e) => {
       if (!e) return;
+      seeds.set(e, A);
       const sIn = e.rev ? A.seg.len - A.s : A.s;
-      const g0 = (A.seg.len - sIn) / A.seg.speed;
+      let access = A.d / ACCESS_V;
+      if (Number.isFinite(heading) && onRoad(A.seg.road, A.d)) {
+        const p = A.seg.pts[A.m], q = A.seg.pts[A.m + 1];
+        const dx = q[0] - p[0], dz = q[1] - p[1];
+        const along = (e.rev ? 1 : -1) * (dx * Math.sin(heading) + dz * Math.cos(heading));
+        // Prefer continuing to the next junction after a missed turn, but
+        // allow a turnaround on a two-way road if driving on is much worse.
+        if (along < -.5 * Math.hypot(dx, dz)) access += TURN_BACK;
+      }
+      const g0 = access + (A.seg.len - sIn) / A.seg.speed;
       // DIRECT case: a candidate lies on the very segment we stand on, ahead of
       // us in this direction — no graph walk at all, and no detour out to a
       // junction and back, which is what a pure node search would produce.
@@ -647,7 +711,7 @@ export class Navigation {
         if (c.seg !== A.seg) continue;
         const tIn = e.rev ? c.seg.len - c.s : c.s;
         if (tIn < sIn) continue;
-        const cost = (tIn - sIn) / A.seg.speed + c.d * PIN_K * invV;
+        const cost = (tIn - sIn) / A.seg.speed + access + c.d / ACCESS_V;
         if (cost < bestTotal) { bestTotal = cost; direct = e; directCand = c; goalNode = -1; }
       }
       const n = nodes[e.b], ddx = n.x - bx, ddz = n.z - bz;
@@ -657,36 +721,44 @@ export class Navigation {
       g[e.b] = g0; cameE[e.b] = e; cameN[e.b] = -1;
       heap.push(g0 + h, e.b);
     };
-    seed(A.seg.f); seed(A.seg.r);
+    for (let i = 0; i < nA; i++) {
+      const a = starts[i];
+      seed(a, a.seg.f); seed(a, a.seg.r);
+    }
 
+    const limit = this._tiles?.extra.size ? MAX_EXPAND * 2 : MAX_EXPAND;
     let pops = 0, capped = false;
     while (heap.n) {
       // OPTIMALITY STOP: nothing left in the queue can beat the best complete
       // candidate, so the answer is proven and the search ends here rather than
       // draining the whole frontier.
-      if (heap.k[0] >= bestTotal) break;
+      if (heap.k[0] >= bestTotal || (!nC && heap.k[0] >= bestApproach)) break;
       const i = heap.pop();
       if (closed[i]) continue;                   // stale duplicate from a relax
       closed[i] = 1;
       pops++;
       const n = nodes[i], ddx = n.x - bx, ddz = n.z - bz;
-      const hi = Math.sqrt(ddx * ddx + ddz * ddz) * invV;
-      // best-so-far: the settled node that got closest to the pin. This is the
-      // village-with-no-mapped-connection answer, and it costs one comparison.
-      if (hi < bestH) { bestH = hi; bestNode = i; }
+      // While waiting for missing streets, do not drive many kilometres
+      // around a river to get a few metres closer to the pin. Price progress
+      // at half the assumed speed of the unknown remainder.
+      const approach = g[i] + Math.sqrt(ddx * ddx + ddz * ddz) / (GAP_V * .5);
+      if (approach < bestApproach) { bestApproach = approach; bestNode = i; }
       const t = tgt.get(i);
       if (t && g[i] + t.extra < bestTotal) {
         bestTotal = g[i] + t.extra;
         goalNode = i; goalEdge = t.edge; goalCand = t.cand; direct = null;
       }
-      if (pops >= MAX_EXPAND) { capped = true; break; }
+      if (pops >= limit) { capped = true; break; }
       const gi = g[i], out = n.out;
       for (let e = 0; e < out.length; e++) {
         const ed = out[e], j = ed.b;
         if (ed.seg.dead) continue;           // (a released tile's, still being unhooked: releaseSteps)
         if (stamp[j] !== gen) { stamp[j] = gen; closed[j] = 0; g[j] = Infinity; }
         if (closed[j]) continue;
-        const ng = gi + ed.cost;
+        // Do not dodge the initial turnaround cost by driving up to a
+        // shape point and immediately traversing the same edge backwards.
+        const reverse = cameN[i] < 0 && cameE[i].seg === ed.seg;
+        const ng = gi + ed.cost + (reverse && Number.isFinite(heading) ? TURN_BACK : 0);
         if (ng >= g[j]) continue;
         g[j] = ng; cameE[j] = ed; cameN[j] = i;
         const nj = nodes[j], jx = nj.x - bx, jz = nj.z - bz;
@@ -695,7 +767,7 @@ export class Navigation {
     }
     this.stats.expanded = pops;
     this.stats.capped = capped;
-    return { direct, directCand, goalNode, goalEdge, goalCand, bestNode };
+    return { seeds, direct, directCand, goalNode, goalEdge, goalCand, bestNode };
   }
 
   // ======================= route assembly ==================================
@@ -743,11 +815,11 @@ export class Navigation {
 
   // Walk the came-from chain back to the seed, then lay the polyline down in
   // travel order: partial start segment, whole edges, partial end segment.
-  _build(A, res) {
+  _build(res) {
     const out = [], spd = [], joints = [];
     const off = this._offB = [];
     if (res.direct) {                            // same segment, pin straight ahead
-      const e = res.direct, c = res.directCand;
+      const e = res.direct, c = res.directCand, A = res.seeds.get(e);
       const sIn = e.rev ? A.seg.len - A.s : A.s, tIn = e.rev ? c.seg.len - c.s : c.s;
       this._emit(out, spd, e, sIn, tIn);
       return { pts: out, spd, off, joints, complete: true };
@@ -763,7 +835,7 @@ export class Navigation {
     }
     _chain.reverse();
     if (!_chain.length) return null;
-    const head = _chain[0];
+    const head = _chain[0], A = res.seeds.get(head);
     const sIn = head.rev ? A.seg.len - A.s : A.s;
     this._emit(out, spd, head, sIn, head.seg.len);
     for (let i = 1; i < _chain.length; i++) {
@@ -788,7 +860,7 @@ export class Navigation {
     if (complete) {                              // splice the tail onto the pin
       const f = res.goalEdge, c = res.goalCand, tIn = f.rev ? c.seg.len - c.s : c.s;
       const dir = this._joint(_chain[_chain.length - 1], f, f.a);
-      if (dir) joints.push({ idx: out.length - 1, dir, street: f.seg.name });
+      if (dir && tIn > .5) joints.push({ idx: out.length - 1, dir, street: f.seg.name });
       this._emit(out, spd, f, 0, tIn);
     }
     return { pts: out, spd, off, joints, complete };
@@ -803,6 +875,8 @@ export class Navigation {
   get routeI() { return this._i; }
 
   setDestination(x, z) {
+    this.coarseFrom = -1;
+    this.partial = this.stats.partial = false;
     this.destination = { x, z };
     this.route = null; this.routeOff = null; this.remainingM = null; this.etaS = null; this.nextTurn = null;
     this._since = 1e9;                           // route on the very next update
@@ -810,6 +884,8 @@ export class Navigation {
   }
 
   clear() {
+    this._tiles?.clear();
+    this.coarseFrom = -1;
     this.destination = null;
     this.route = null; this.routeOff = null; this.remainingM = null; this.etaS = null; this.nextTurn = null;
     this.partial = false; this.offRoute = 0; this.stats.partial = false;
@@ -821,23 +897,47 @@ export class Navigation {
   // Compute a fresh route from (x,z) to the standing destination. Public so a
   // caller can force one (e.g. the moment the map's waypoint moves) without
   // waiting for the rate limiter; update() is the normal path.
-  reroute(x, z) {
+  reroute(x, z, heading) {
+    const retry = this._since >= PARTIAL_RETRY;
     this._since = 0;
+    this._changed = false;
+    this._fromX = x; this._fromZ = z;
     const dest = this.destination;
     if (!dest) return false;
     const t0 = now();
     // A missing START snap is the one thing we cannot route around — there is
     // no position in the graph to leave from (a helicopter over unstreamed
     // country). A missing DESTINATION snap is fine: aim at the raw pin.
-    const nA = this._snapMany(x, z, 1, _poolA);
-    const nB = this._snapMany(dest.x, dest.z, CAND_K, _poolB);
-    if (!nA) { this.stats.ms = now() - t0; return false; }
-    const res = this._search(_poolA[0], _poolB, nB, dest.x, dest.z);
-    const built = this._build(_poolA[0], res);
+    const tiles = this._tiles;
+    const far = tiles && Math.hypot(x - dest.x, z - dest.z) > this.city.tile * 3;
+    const nA = !tiles || tiles.known(x, z) ? this._snapMany(x, z, CAND_K, _poolA) : 0;
+    const nB = !tiles || tiles.known(dest.x, dest.z) ? this._snapMany(dest.x, dest.z, CAND_K, _poolB) : 0;
+    const solve = (a, b) => this._build(this._search(_poolA, a, _poolB, b, dest.x, dest.z, heading));
+    let built = nA && solve(nA, nB);
+    // A group of disconnected farm lanes or driveways can occupy the
+    // whole nearest band. Never move an on-road position to another lane.
+    if (nA && nB && !built?.complete) {
+      const a = onRoad(_poolA[0].seg.road, _poolA[0].d) ? nA :
+        this._snapMany(x, z, _poolA.length, _poolA, 1000);
+      const b = onRoad(_poolB[0].seg.road, _poolB[0].d) ? nB :
+        this._snapMany(dest.x, dest.z, _poolB.length, _poolB, 250);
+      if (a > nA || b > nB) {
+        const alternative = solve(a, b);
+        if (alternative?.complete) built = alternative;
+      }
+    }
+    if (tiles) {
+      if (far && !this.coarse && this._overview && !this._coarseFailed) this._loadOverview();
+      else tiles.request(x, z, dest, retry);
+    }
     this.stats.ms = now() - t0;
-    if (!built || built.pts.length < 2) return false;
     this.coarseFrom = -1;
-    if (!built.complete) this._coarseTail(built, dest);
+    if (!built || built.pts.length < 2) {
+      this.route = this.routeOff = this.remainingM = this.etaS = this.nextTurn = null;
+      this.partial = this.stats.partial = true;
+      return false;
+    }
+    if (!tiles && !built.complete) this._coarseTail(built, dest);
     this.route = built.pts;
     this.routeOff = built.off ?? null;
     this.partial = !built.complete;
@@ -872,23 +972,23 @@ export class Navigation {
     return true;
   }
 
-  // A route that stops short of the pin goes on over the coarse graph, from
-  // its last point to the pin (and asks for the graph the first time). The
-  // fine part keeps its turns; the coarse part has none, and is still a
-  // partial route, so it is planned again as tiles arrive.
+  _loadOverview() {
+    if (!this._overview || this._coarseP || typeof fetch !== 'function') return;
+    this._coarseP = mapResource(this._overview)
+      .then(d => CoarseRoutes.create(d?.roads ?? []))
+      .then(c => { this.coarse = c; })
+      .catch(() => { this._coarseFailed = true; })
+      .finally(() => { this._changed = true; });
+  }
+
+  // Legacy maps with no manifest can only preview a continuation at a
+  // matching road endpoint. Never jump to a nearby but unconnected road.
   _coarseTail(built, dest) {
-    if (!this.coarse) {
-      if (this._overview && !this._coarseP && typeof fetch === 'function') {
-        this._coarseP = mapResource(this._overview)
-          .then((d) => CoarseRoutes.create(d?.roads ?? []))
-          .then((c) => { this.coarse = c; this._since = 1e9; this._retryIn = PARTIAL_RETRY; })
-          .catch((err) => { console.warn('[navigation] no coarse graph:', err.message); });
-      }
-      return;
-    }
+    if (!this.coarse) return this._loadOverview();
     const last = built.pts[built.pts.length - 1];
     const far = this.coarse.route(last[0], last[1], dest.x, dest.z);
     if (!far || far.pts.length < 2) return;
+    if (Math.hypot(far.pts[0][0] - last[0], far.pts[0][1] - last[1]) > .5 || far.approximate) return;
     this.coarseFrom = built.pts.length - 1;
     for (let i = 0; i < far.pts.length; i++) {
       const p = far.pts[i], q = built.pts[built.pts.length - 1];
@@ -902,14 +1002,16 @@ export class Navigation {
   // Called every frame. Cheap unless something actually changed: tracking is a
   // windowed scan of a handful of segments, and a search only happens when the
   // driver has genuinely left the line (or a partial route deserves a retry).
-  update(dt, x, z) {
+  update(dt, x, z, car) {
     this._since += dt;
     if (!this.destination) return;
     if (this.route) this._track(x, z, false);
-    if (this._since < REROUTE_DT) return;
-    const need = !this.route || this.offRoute > OFF_ROUTE ||
+    if (!this._changed && this._since < REROUTE_DT) return;
+    const moved = Math.hypot(x - this._fromX, z - this._fromZ) > 5;
+    const need = this._changed || (!this.route && (moved || this._since >= PARTIAL_RETRY)) ||
+      (this.offRoute > OFF_ROUTE && moved) ||
       (this.partial && this._since >= this._retryIn);
-    if (need) this.reroute(x, z);
+    if (need) this.reroute(x, z, car?.speed > 3 ? car.heading : undefined);
   }
 
   // nearest point on route segments [from, to) — results land in fields, not in
@@ -934,7 +1036,11 @@ export class Navigation {
   _track(x, z, full) {
     const n = this.route.length;
     this._bd = Infinity; this._bscore = Infinity; this._bi = 0; this._bs = 0;
-    if (full) this._scan(x, z, 0, n - 1);
+    if (full) this._approaching = Math.hypot(this.route[0][0] - x, this.route[0][1] - z) > OFF_ROUTE;
+    if (this._approaching) {
+      this._bd = Math.hypot(this.route[0][0] - x, this.route[0][1] - z);
+      if (this._bd <= OFF_ROUTE) this._approaching = false;
+    } else if (full) this._scan(x, z, 0, n - 1);
     else {
       this._scan(x, z, Math.max(0, this._i - 6), Math.min(n - 1, this._i + 80));
       if (this._bd > OFF_ROUTE) {
@@ -991,6 +1097,10 @@ export class Navigation {
       if ((i & 4095) === 4095) yield;
     }
     if (!gone.size) return;
+    // Searches use generation stamps, so stale predecessors can keep an
+    // entire trip's worth of discarded road geometry alive otherwise.
+    this._cameE?.fill(null);
+    _chain.length = 0;
     const drop = (arr, f) => { let k = 0; for (let i = 0; i < arr.length; i++) if (!f(arr[i])) arr[k++] = arr[i]; arr.length = k; };
     const ends = new Set();
     const dead = new Set(), keep = [];   // (the survivors, written back in one step below)
@@ -1019,6 +1129,7 @@ export class Navigation {
       if ((++step & 511) === 0) yield;
       const n = this.nodes[i];
       drop(n.out, (e) => dead.has(e.seg));
+      if (n.incoming?.seg.dead) n.incoming = null;
       if (!n.out.length && this._indeg[i] <= 0) {
         this._nodeIx.delete(keyOf(n.x, n.z));
         this.nodes[i] = { x: n.x, z: n.z, out: [] };

@@ -1,7 +1,10 @@
-import { transmit } from './transmitter.js';
+import { transmit, transmitRecording } from './transmitter.js';
+import { cachedSound, warmSounds } from '../audio.js';
 
-// Keep the long decoded recording off the permanent effects cache. A late
-// decode may populate the bank but can never start an obsolete transmission.
+const warnings = ['police-spikes1','police-spikes2'];
+
+// The request also identifies the owner of the decoded bank. decodeAudioData
+// cannot be aborted, so verify ownership even after decoding has finished.
 export class RadioChannel {
   constructor(audioGraph) {
     this.audioGraph = audioGraph;
@@ -15,6 +18,7 @@ export class RadioChannel {
       const {ctx} = this.graph;
       fetch('assets/sounds/police-radio.mp3', {signal:request.signal})
         .then(r => {
+          if (request !== this.request) return;
           if (!r.ok) throw Error('Missing police radio');
           return r.arrayBuffer();
         })
@@ -42,16 +46,31 @@ export class RadioChannel {
     this.current = transmit(this.graph, this.bank, parts);
   }
 
+  spikeVoice() {
+    const name = warnings[this.warningIndex ?? 0];
+    const voice = cachedSound(name);
+    if (voice === undefined) warmSounds([name]);
+    return voice;
+  }
+
+  playSpikeWarning(voice) {
+    const tx = this.current = transmitRecording(this.graph,voice);
+    this.warningIndex = this.warningIndex ? 0 : 1;
+    return () => { if (this.current === tx) this.cancel(); };
+  }
+
   duck(on) { this.current?.duck(on); }
 
   cancel() {
-    if (this.current && this.graph.ctx.currentTime < this.current.until) this.current.stop();
+    const current = this.current;
     this.current = null;
+    current?.stop();
   }
 
   release() {
-    this.cancel();
-    this.request?.abort();
+    const request = this.request;
     this.request = this.graph = this.bank = null;
+    request?.abort();
+    this.cancel();
   }
 }

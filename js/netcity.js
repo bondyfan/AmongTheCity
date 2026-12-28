@@ -1022,7 +1022,7 @@ class NetGame {
     if (r.fist) {
       const m = MOVES[r.fist.m], t = (now - r.fist.t0) / 1000;
       if (m && t < m.end / m.speed) {
-        if (m.key === 'kick') { groundKick(b, t / m.end); return; }
+        if (m.isKick) { groundKick(b, t / m.end, null, m); return; }
         movePose(m, t, _fistPose);
         b.act(_fistPose.role, _fistPose.t, 1, m.key === 'hook' ? 1 : legs);
         b.fist?.(1);

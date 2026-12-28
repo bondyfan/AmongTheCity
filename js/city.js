@@ -60,6 +60,7 @@ import { curtainContact } from './kuneticka/curtain.js';
 import { gateFloor } from './kuneticka/bailey.js';
 import { landmarkOf, landmarkSolids, solidHas } from './landmarks.js';
 import { ModelDamage } from './model-damage/world.js';
+import { returnBuilding } from './model-damage/return-sites.js';
 import { isOldBridgeWay } from './landmarks-praha.js';
 import { Terrain, groundFor } from './terrain.js';
 import { stampShaped, onQuay } from './quayedge.js';
@@ -3067,7 +3068,7 @@ export class CityWorld {
           if (pz < minZ) minZ = pz; if (pz > maxZ) maxZ = pz;
         }
         const bd = Math.hypot(Math.max(minX - x, 0, x - maxX), Math.max(minZ - z, 0, z - maxZ));
-        if (bd > r || palacPart(b) || landmarkOf(b)) continue;
+        if (bd > r || palacPart(b) || landmarkOf(b) || returnBuilding(b)) continue;
         // A rotated block's bounds can cover the entire street. Rank the
         // actual volumes (including courtyard voids) before the four-hit cap.
         const g = this._base(b);

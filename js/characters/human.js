@@ -429,7 +429,9 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     // Keep advancing the recorded stride underneath a full-body jump.
     airPose(weight) { P.standPose(); st.airWeight = weight; },
     haircut, get cut() { return cut; }, get fittingHair() { return fitting; },
-    punchPose: P.punchPose, kickPose: P.kickPose, aimPose: P.aimPose, handsPose: P.handsPose,
+    punchPose: P.punchPose, aimPose: P.aimPose, handsPose: P.handsPose,
+    // Own both legs even when a knee passes through the idle clip's angle.
+    kickPose(t, foot, move) { P.kickPose(t, foot, move); R.base('proc'); },
     look: { jacket: look.jacket ?? m.top ?? 0x4a5560, pants: look.pants ?? m.bottom ?? 0x2f3540, skin: complexion ?? m.skin ?? 0xd9a066, hair: m.hair ?? 0x3a2a1a },
     outfit: { arch: look.archetype ?? null, role: look.role ?? null, prop, propTint: look.propTint ?? null, avatar: av.id, fem: av.sex === 'f' },
     prop, hold, arch: { key: look.archetype ?? (av.sex === 'f' ? 'f30' : 'm30'), sex: av.sex, h: H },

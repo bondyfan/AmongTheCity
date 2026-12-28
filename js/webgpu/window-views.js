@@ -1,4 +1,5 @@
 import { Frustum, Matrix4, Sphere, Vector3 } from 'three';
+import { RearView } from './rear-view.js';
 
 // A facade normally contains dozens of coplanar windows. Cache the pane
 // triangles in world space, including chunk decoding and instance transforms.
@@ -70,7 +71,8 @@ export class WindowViews {
   previous=new Map();
   views=[];
   active=[];
-  params=new Float32Array(16);
+  params=new Float32Array(32);
+  rear=new RearView();
   eye=new Vector3();
   frustum=new Frustum();
 
@@ -86,7 +88,7 @@ export class WindowViews {
     }
   }
 
-  prepare(camera,projection,settings) {
+  prepare(camera,projection,settings,lens,pixels=1280) {
     const eye=this.eye.copy(camera.position);
     const candidates=[];
     this.active.length=0;
@@ -163,6 +165,11 @@ export class WindowViews {
       this.active.push(view);
     }
     this.views.length=this.active.length;
+    if(this.rear.prepare(lens && liveReceiver(lens,camera) ? lens : null,
+        camera,projection,tier,pixels,performance.now())) {
+      this.rear.matrix.toArray(this.params,16);
+      this.active.push(this.rear);
+    }
   }
 
   intersects(o,worldSphere) {
@@ -183,7 +190,7 @@ export class WindowViews {
     let mask=0;
     for(let i=0;i<this.active.length;i++) {
       const v=this.active[i];
-      if(v.normal.dot(bounds.center)+v.offset+bounds.radius>.04 &&
+      if((v.rear || v.normal.dot(bounds.center)+v.offset+bounds.radius>.04) &&
           v.frustum.intersectsSphere(bounds)) mask|=1<<i;
     }
     return mask;

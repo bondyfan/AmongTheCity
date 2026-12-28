@@ -3,6 +3,7 @@ import { frontageAccess } from './front-access.js';
 import { streamCafe } from './epee/index.js';
 import { streamPickup } from './stores/alza/room.js';
 import { scanTenants } from './stores/alza/tenant.js';
+import { scanButchers } from './stores/butcher/street.js';
 import { branchBuilding } from './stores/alza/branch.js';
 import { isPardubice } from './stores/alza/pardubice.js';
 import { EPEE_ID } from './epee/site.js';
@@ -54,6 +55,7 @@ import { pickRoom, residentSpot } from './resident-spot.js';
 import { routineStep } from './resident-route.js';
 import { roomUse } from './room-detail/scope.js';
 import { landmarkOf } from './landmarks.js';
+import { returnBuilding, protectWindows } from './model-damage/return-sites.js';
 import { BuildingModel, Debris, Dust } from './destructible.js';
 import { buildingWallHex, facadeCells, roofGeometry } from './meshes.js';
 import { installInteriorRepairs } from './interior-repairs.js';
@@ -239,7 +241,7 @@ export class Interiors {
     // what that distance actually contains — the render cost is the player's
     // own choice, made in the settings panel.
     const maxShell = clamp(Math.round((shellR / 40) ** 2 * 2.5), 24, 420);
-    const cands = [], pickups=[];
+    const cands = [], pickups=[], butchers=[];
     const seen = new Set();
     const cx = Math.floor(focus.x / CHUNK), cz = Math.floor(focus.z / CHUNK);
     const cr = Math.ceil(shellR / CHUNK);
@@ -249,6 +251,7 @@ export class Interiors {
       for (const f of cell.buildings) {
         if (seen.has(f._id)) continue;
         seen.add(f._id);
+        if (f._butchers) butchers.push(f);
         if (!hasInterior(f)) continue;
         if ((f._alza || f.n || f.b || f.brand) && branchBuilding(f)) pickups.push(f);
         // a hand-made landmark is one model at every distance: no shell, no rooms
@@ -259,6 +262,7 @@ export class Interiors {
       }
     }
     scanTenants(this,focus,pickups);
+    scanButchers(this,focus,butchers);
     cands.sort((a, b) => a[0] - b[0]);
     this.world.gardens?.scan(cands, this);
 
@@ -546,6 +550,8 @@ export class Interiors {
     // …and the roof the chunk mesh would have built, since the shell is about to
     // stop that mesh drawing this building at all.
     m.addRoof(roofGeometry(f, plan.top, plan.wallHex));
+    if (this.world?.modelDamage && returnBuilding(f))
+      m.releaseGlazing = protectWindows(m,this.windows,this.world.modelDamage);
     this._dropFront(f._id);
     this.hidden.add(f._id);
     this._dirtyChunk(f);
@@ -674,6 +680,7 @@ export class Interiors {
     if (this.visit?.rooms?.model === m) this.visit.releaseRooms();
     if (m.epee) m.epee.dispose();
     m.pickup?.dispose();
+    m.releaseGlazing?.();
     this.hidden.delete(id);
     this._dirtyChunk(m.f);
     m.dispose();
@@ -747,9 +754,8 @@ export class Interiors {
    * be holed; every hit afterwards is just another blast on the same model.
    */
   damage(f, x, y, z, r, power = 1, time, changed, rocket, inside) {
-    // A landmark has no box model to hole (js/landmarks.js): a protected
-    // monument shrugs the blast off rather than turn into a generic block.
-    if (palacPart(f) || landmarkOf(f)) return 0;
+    // Custom geometry and protected return sites handle blasts through ModelDamage.
+    if (palacPart(f) || landmarkOf(f) || returnBuilding(f)) return 0;
     const cold = rocket?.hit && inside && !this.models.has(f._id);
     const m = this.activate(f, true);
     if (!m) return 0;
@@ -1262,6 +1268,7 @@ export class Interiors {
 
   dispose() {
     this.alzaTenant?.dispose?.();
+    scanButchers(this,null,[]);
     this.world.gardens?.dispose();
     this.palac?.dispose();
     this.palac = null;

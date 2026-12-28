@@ -3,10 +3,12 @@ import { COARSE, FINE, NEAR, RUT } from './atlas.js';
 import { TRACK_WORDS } from './tracks.js';
 import { GRID } from './survey.js';
 import { wildCentres } from './plants.js';
+import { cropContact } from './contact.js';
 
 const rows=Array.from({length:TYPES},(_,kind)=>spacing[plantType(kind)][2]);
 
 export const cropShader=/* wgsl */ `
+${cropContact}
 struct CropSeason {
   habit:vec4f, // height in metres, flowering, dry-down, stubble
   leaf:vec4f, // pigment and maturity
@@ -66,14 +68,16 @@ fn cropBed(base:vec3f,p:vec3f,d:f32)->vec3f {
   if(d>=crops.reach.x || frame.weather.x>.72){return base;}
   let site=frame.eye.xz+p.xz;
   let fade=(1.-smoothstep(.72*crops.reach.x,crops.reach.x,d))*(1.-smoothstep(.01,.72,frame.weather.x));
-  let local=crops.reach.w>0. && d<max(80.,crops.reach.w);
+  let boundary=max(80.,crops.reach.w);
+  let coarse=select(1.,smoothstep(.8*boundary,boundary,d),crops.reach.w>0.);
   var data=0u;
   var colour=base;
-  if(local){
+  if(coarse<1.){
     data=cropAt(site,d);
-    if(data==0u){return base;}
+    if(data==0u && coarse==0.){return base;}
     colour=cropHue(data,base);
-  }else{
+  }
+  if(coarse>0.){
     // Interpolate canopy colours across parcel edges, never numeric crop IDs.
     let cellSize=${240/COARSE}.;
     let uv=site/cellSize-.5;
@@ -82,12 +86,23 @@ fn cropBed(base:vec3f,p:vec3f,d:f32)->vec3f {
     let e=coarsePlot(a+vec2f(cellSize,0.));
     let f=coarsePlot(a+vec2f(0.,cellSize));
     let g=coarsePlot(a+cellSize);
-    if((c|e|f|g)==0u){return base;}
+    if((c|e|f|g|data)==0u){return base;}
     let w=fract(uv);
-    colour=mix(mix(cropHue(c,base),cropHue(e,base),w.x),mix(cropHue(f,base),cropHue(g,base),w.x),w.y);
-    data=select(select(c,e,w.x>.5),select(f,g,w.x>.5),w.y>.5);
-    if(data==0u){return mix(base,colour,fade);}
+    let distant=mix(mix(cropHue(c,base),cropHue(e,base),w.x),mix(cropHue(f,base),cropHue(g,base),w.x),w.y);
+    let other=select(select(c,e,w.x>.5),select(f,g,w.x>.5),w.y>.5);
+    if(coarse<1. && (data&65535u)!=other){
+      let aColour=cropPattern(colour,data,site,p,d);
+      let bColour=cropPattern(distant,other,site,p,d);
+      return mix(base,mix(aColour,bColour,coarse),fade);
+    }
+    colour=mix(colour,distant,coarse);
+    data=other;
   }
+  return mix(base,cropPattern(colour,data,site,p,d),fade);
+}
+fn cropPattern(hue:vec3f,data:u32,site:vec2f,p:vec3f,d:f32)->vec3f {
+  if(data==0u){return hue;}
+  var colour=hue;
   let id=data&255u;
   let kind=id>>3u;
   let s=crops.timing[id];
@@ -121,13 +136,25 @@ fn cropBed(base:vec3f,p:vec3f,d:f32)->vec3f {
   }
   var track=0.;
   if(crops.reach.w>0. && d<102.){track=cropTrack(site)*(1.-smoothstep(74.,102.,d));}
-  let roots=1.-smoothstep(.19*max(1.,crops.reach.w),max(1.,crops.reach.w)*.77,d);
+  // The gaps between distant ears see more of the canopy than of the
+  // soil. Match the row shading before the first plants start thinning.
+  let cereal=kind<=3u || kind==6u || kind==7u || kind==16u;
+  let end=max(1.,crops.reach.z);
+  let reach=max(1.,crops.reach.w);
+  let roots=select(1.-smoothstep(.19*reach,.77*reach,d),
+    1.-smoothstep(.2*end,1.18*end,d),cereal);
   let cover=s.canopy.a*smoothstep(.05,.46,s.habit.x);
-  let shade=cover*roots;
+  // From above, the tops fill more of the gaps between rows. Reduce
+  // the extra ground shadow where it would draw a dark disc below us.
+  let overhead=smoothstep(.22,.85,abs(p.y)/max(1.,d));
+  let shade=cover*roots*select(1.,1.-.33*overhead,cereal);
+  if(cereal){
+    colour*=1.-cover*(1.-roots)*select(.27,.42,kind<=3u);
+  }
   var earth=vec3f(.143,.079,.039);
   if(d<15.){earth*=1.+.62*(noise(site*31.)-.5)*(1.-smoothstep(4.,15.,d));}
   let under=mix(colour,earth,max(track*.9,shade*.34))*(1.-.52*shade)*(1.-.41*track);
-  return mix(base,max(vec3f(0.),under*tone),fade);
+  return max(vec3f(0.),under*tone);
 }
 
 struct CropIn {
@@ -151,17 +178,17 @@ struct CropOut {
   let root=v.root.xyz-frame.eye.xyz;
   let d=length(root);
   let tier=floor(v.angle.w);
-  let cutoff=select(1.,fract(v.angle.w),tier>0.);
-  let high=crops.reach.y;
+  let cutoff=fract(v.angle.w);
+  let high=max(.01,crops.reach.y);
   let end=crops.reach.z;
-  let near=1.-smoothstep(high*.81,high,d);
+  let near=1.-smoothstep(high*.75*cutoff,high*cutoff,d);
   let far=tier>1.;
-  let limit=crops.reach.w*cutoff;
+  let limit=crops.reach.w*cutoff*(1.-fract(v.angle.z));
   // Recover the same middle-tier handoff for both meshes on this root.
   let swap=end*select(cutoff,.68+.32*sqrt(max(0.,(cutoff-.44)/.56)),far);
-  let cluster=smoothstep(.78*swap,swap,d)*(1.-smoothstep(limit*.67,limit,d));
-  let handoff=1.-smoothstep(.85*swap,swap,d);
-  let middle=select(smoothstep(high*.67,high*.89,d),1.,s.habit.w>0.)*handoff;
+  let cluster=smoothstep(.71*swap,.96*swap,d)*(1.-smoothstep(limit*.67,limit,d));
+  let handoff=1.-smoothstep(.74*swap,swap,d);
+  let middle=select(smoothstep(high*.55,high*.82,d),1.,s.habit.w>0.)*handoff;
   let fade=select(select(near,middle,tier>0.),cluster,far);
   let wild=role==6. || role==8. || role==9.;
   let bud=role==3. || role==4. || role==2. || role==5. || role==10. || role==11.;
@@ -185,7 +212,7 @@ struct CropOut {
   }
   let tip=local.y;
   let spin=mat2x2f(v.angle.xy,vec2f(-v.angle.y,v.angle.x));
-  let spread=select(1.,fade,!wild && (far || (tier==1. && d>.85*swap)));
+  let spread=select(fade,1.,wild);
   let width=mix(.28,1.,smoothstep(.01,.74,age))*(.5+.5*v.root.w)*spread;
   var pos=spin*local.xz*width;
   let t=frame.ground.z;
@@ -199,9 +226,8 @@ struct CropOut {
   // Contract the flower around its centre so it never becomes a bright line.
   let pivot=select(.9,.945,(id>>3u)==10u);
   let drop=select(0.,(tip-pivot)*(1.-spread),bud);
-  let growth=select(fade,.94+.06*fade,spread<1.);
-  let height=(tip-drop)*h*(1.-.9*track)*select(growth,1.,wild);
-  out.p=root+vec3f(pos.x,height,pos.y);
+  let height=(tip-drop)*h*(1.-.9*track)*(.97+.03*spread);
+  out.p=brushCar(root,vec3f(pos.x,height,pos.y),h);
   out.clip=project(frame.view*vec4f(out.p,1.));
   if(far && role==6.){
     // Preserve a small red fleck as the cup goes subpixel, with a bound

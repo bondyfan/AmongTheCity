@@ -8,6 +8,8 @@ const {GardenStream}=await import('../js/garden-stream.js');
 const {pointInPolygon,distPointToSegment}=await import('../js/geo.js');
 const {near,alongRoad}=await import('../js/plot-site.js');
 const {distance,mix}=await import('../js/garden-parcel.js');
+const {selectedDogYard}=await import('../js/garden-dog-yard.js');
+const {hash32}=await import('../js/seeded.js');
 
 const rect=(x,z,w,h)=>[[x,z],[x+w,z],[x+w,z+h],[x,z+h]];
 const house=(_id,x=52)=>({_id,t:'house',o:rect(x,49,12,10),h:6,_home:'0,0',_cz:3});
@@ -135,7 +137,18 @@ test('complete the sides at a mapped gate without drawing a second street fence'
   }
 });
 
-test('repeatable quarter sample, swept clearance and synchronous loaded-yard API',t=>{
+test('the 30% draw keeps previous watchdogs and selects additional parcels',()=>{
+  let chosen=0;
+  for (let i=0;i<20000;i++) {
+    const seed=hash32('watchdog/cz/garden/'+i);
+    assert.equal(selectedDogYard(seed),seed/2**32<.30);
+    if (selectedDogYard(seed)) chosen++;
+  }
+  console.log('Selected dog plots out of 20000:',chosen);
+  assert.ok(chosen>5800 && chosen<6200,chosen);
+});
+
+test('repeatable dog yards, swept clearance and synchronous loaded-yard API',t=>{
   const {plan,cell,f,load,stream,sim,world}=site(t);
   cell.trees=[{p:[[57,64]]}];
   cell.pools=[{outdoor:true,pool:true,o:rect(59,61,4,3)}];
@@ -144,6 +157,7 @@ test('repeatable quarter sample, swept clearance and synchronous loaded-yard API
     f._id=i;
     const p=plan();
     assert.ok(p.closed);
+    assert.equal(!!p.yard,selectedDogYard(hash32('watchdog/cz/garden/'+i)));
     if (!p.yard) continue;
     const {id,seed,points}=p.yard;
     chosen.push(i);
@@ -157,7 +171,7 @@ test('repeatable quarter sample, swept clearance and synchronous loaded-yard API
         assert.ok(distPointToSegment(q.x,q.z,a.x,a.z,b.x,b.z)>1.5);
     });
   }
-  assert.ok(chosen.length>=48 && chosen.length<=72,String(chosen.length));
+  assert.ok(chosen.length>0 && chosen.length<240);
   f._id=chosen[0];
   const original=load(f).plan.yard;
   function collect(focus=original.points[0],range=.1) {

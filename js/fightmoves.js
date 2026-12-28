@@ -57,8 +57,12 @@
 
 export const MOVES = Object.freeze({
   kick: Object.freeze({
-    key: 'kick', hand: 'R', speed: 1, open: .30, shut: .42, chain: .63, end: .76,
+    key: 'kick', isKick: true, hand: 'R', speed: 1, open: .34, shut: .38, chain: .66, end: .76,
     dmg: 20, reach: 1.2, react: 'down', blood: .15, sfx: 'heavy',
+  }),
+  pushKick: Object.freeze({
+    key: 'pushKick', isKick: true, hand: 'R', speed: 1, open: .275, shut: .315, chain: .54, end: .64,
+    dmg: 0, reach: 1.2, blood: 0, sfx: 'light',
   }),
   jab: Object.freeze({
     key: 'jab', role: 'fightJab', hand: 'L', speed: 1.42,
@@ -145,7 +149,10 @@ export function inWindow(m, t, previous = t) {
 export function swingTime(combat) {
   const t = combat.now - combat._t0, age = combat.now - combat._contactAt;
   if (!(age >= 0 && age < .11)) return t;
-  const touch = Math.min(t - age, (combat._move.open + .025) / combat._move.speed);
+  const m = combat._move;
+  // The heel follows the retreating target without a punch's pause.
+  if (m.key === 'pushKick') return age === 0 ? m.open : t;
+  const touch = Math.min(t - age, (m.open + (m.isKick ? 0 : .025)) / m.speed);
   if (age <= combat._check) return touch;
   const k = (age - combat._check) / (.11 - combat._check);
   return touch + (t - touch) * k;

@@ -81,5 +81,5 @@ function solids() {
 
 export const gatehouse={
   id:'pardubice-hospital-gate',at:[2422.55,243.56],area:231.36,r:1.75,tol:.12,
-  kind:'yes',name:'Zdravotnické potřeby',top:height,reach:6,build,solids,
+  protectStructure:true,kind:'yes',name:'Zdravotnické potřeby',top:height,reach:6,build,solids,
 };

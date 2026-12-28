@@ -265,7 +265,7 @@ export function stitchStructures(city, roads, rails) {
 // milliseconds a frame (round 8: up to 90 ms of one frame on a town tile).
 // Only the tile in hand is being indexed meanwhile, and it is far ahead of
 // the player, so nothing reads these ways between two steps.
-export function* stitchStructuresSteps(city, roads, rails) {
+export function* stitchStructuresSteps(city, roads, rails, changedHomes) {
   const isRail = new Set(rails);
   // every bridge this tile can complete: its own, and the old ones its ways land on
   const bridges = new Set();
@@ -332,7 +332,7 @@ export function* stitchStructuresSteps(city, roads, rails) {
       for (const b of d.roads) over.add(b);
       for (const b of d.rails) { over.add(b); isRail.add(b); }
     }
-    for (const b of over) crossing(city, w, b, isRail.has(b));
+    for (const b of over) crossing(city, w, b, isRail.has(b), changedHomes);
   }
   yield;
   rebuildChains(city);
@@ -465,14 +465,51 @@ function boxOf(f) {
   return (f._bbU = { x0, z0, x1, z1, n: f.p.length });
 }
 
+// A crossing can change the bank at either end of the whole structure.
+// The deck and its approaches may be drawn in other chunks.
+function refitCrossing(b, changedHomes) {
+  if (b._chain) b._chain.profile = null;
+  const nodes = new Set();
+  for (const m of b._chain?.members ?? [b]) {
+    m._bridgeProfile = null;
+    invalidateBridgeFit(m);
+    if (m._home) changedHomes?.add(m._home);
+    for (const { node } of m._pins ?? []) {
+      nodes.add(node);
+      // junctionY also lifts side streets meeting the approach on this bank.
+      for (const { r } of node.arms) if (!r.br) {
+        for (const p of r._pins ?? []) nodes.add(p.node);
+      }
+    }
+  }
+  for (const node of nodes) {
+    node._nyT = null; node._hard = node._bank = false;
+    for (const { r } of node.arms) {
+      r._prof = undefined;
+      if (r._home) changedHomes?.add(r._home);
+    }
+  }
+}
+
+// Keep the owner of a stitched clearance off the worker's plain crossing data.
+const lowerRoad = new WeakMap();
+export function releaseCrossings(b, gone) {
+  if (!b._cross?.some(c => gone.has(lowerRoad.get(c)))) return false;
+  b._cross = b._cross.filter(c => !gone.has(lowerRoad.get(c)));
+  if (!b._cross.length) delete b._cross;
+  refitCrossing(b);
+  return true;
+}
+
 // Way `w` and bridge `b` cross without sharing a node: is it an underpass?
-function crossing(city, w, b, rail) {
+function crossing(city, w, b, rail, changedHomes) {
   const A = boxOf(w), B = boxOf(b);
   if (A.x1 < B.x0 || B.x1 < A.x0 || A.z1 < B.z0 || B.z1 < A.z0) return;
   if ((w._dipX ?? []).some((d) => d.b === b)) return;   // (each tile asks again)
   for (const p of w.p) for (const q of b.p) if (p[0] === q[0] && p[1] === q[1]) return;   // they meet: a junction
-  let hit = null, along = 0;
-  for (let i = 0; i < w.p.length - 1 && !hit; i++) {
+  if ((b.l ?? 1) <= (w.l ?? 0)) return;
+  let along = 0;
+  for (let i = 0; i < w.p.length - 1; i++) {
     const [ax, az] = w.p[i], [bx, bz] = w.p[i + 1];
     const L = Math.hypot(bx - ax, bz - az);
     let sb = 0;
@@ -480,15 +517,28 @@ function crossing(city, w, b, rail) {
       const [cx, cz] = b.p[j], [dx, dz] = b.p[j + 1];
       const Lb = Math.hypot(dx - cx, dz - cz);
       const q = segCross(ax, az, bx, bz, cx, cz, dx, dz);
-      if (q) { hit = { x: ax + (bx - ax) * q.t, z: az + (bz - az) * q.t, s: along + L * q.t, sb: sb + Lb * q.u, sin: q.sin }; break; }
+      if (q) {
+        const hit = { x: ax + (bx - ax) * q.t, z: az + (bz - az) * q.t, s: along + L * q.t, sb: sb + Lb * q.u, sin: q.sin };
+        if (rail || (w.l ?? 0) < 0 || leadsUnder(city, w, hit)) {
+          return dip(city, w, b, rail, hit, changedHomes);
+        }
+        // indexBridgeCrossings only saw the deck's own tile. A road from
+        // the next tile still needs headroom, especially under a ramp.
+        if (b.d && w.d && !FOOT.has(w.t) && !b._cross?.some(c =>
+          c.clear >= ROAD_OVER_ROAD && Math.hypot(c.x-hit.x,c.z-hit.z) < .01)) {
+          const c = { x: hit.x, z: hit.z, clear: ROAD_OVER_ROAD };
+          (b._cross ??= []).push(c);
+          lowerRoad.set(c, w);
+          refitCrossing(b, changedHomes);
+        }
+      }
       sb += Lb;
     }
     along += L;
   }
-  if (!hit) return;
-  const below = (w.l ?? 0) < 0 || leadsUnder(city, w, hit);
-  if (!rail && !below) return;                 // a road over a road: it rises (geo.bridgeClearance)
-  if ((b.l ?? 1) <= (w.l ?? 0)) return;        // mapped as passing above it: not ours to sink
+}
+
+function dip(city, w, b, rail, hit, changedHomes) {
   const foot = FOOT.has(w.t);
   const d = { w, b, x: hit.x, z: hit.z, s: hit.s, sb: hit.sb, rail,
     clear: (foot ? CLEAR_FOOT : CLEAR_ROAD) + DECK_DEPTH[rail ? 'rail' : 'road'],
@@ -499,12 +549,7 @@ function crossing(city, w, b, rail) {
   if (b._cross) {
     b._cross = b._cross.filter((c) => Math.hypot(c.x - hit.x, c.z - hit.z) > 1.5);
     if (!b._cross.length) delete b._cross;
-    b._bridgeProfile = null;
-    if (b._chain) b._chain.profile = null;
-    for (const p of b._pins ?? []) {
-      p.node._nyT = null; p.node._hard = false;
-      for (const a of p.node.arms) a.r._prof = undefined;
-    }
+    refitCrossing(b, changedHomes);
   }
   (city._dipWays ??= new Set()).add(w);
 }

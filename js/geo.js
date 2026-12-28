@@ -6,6 +6,7 @@ import { makeSite } from './stores/site.js';
 import { chainById, storeChain } from './stores/chains.js';
 import { markShowroom, markSalesPoint } from './stores/showplaces.js';
 import { stampShopTenants } from './stores/shop-tenants.js';
+import { readButchers, restoreButchers } from './stores/butcher/catalog.js';
 import { clubFootprint } from './clubs/plan.js';
 import { replacesHotel } from './brezuvky/site.js';
 import { noteMiniRing, noteServiceLoop, miniRingGrade } from './mini-roundabout.js';
@@ -3022,7 +3023,11 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   // the flat list holds every tile not yet deep-evicted (evictDeep), so a
   // linear scan would be the size of everywhere the session has been lately.
   for (const v of data.venues ?? []) if (v.t === 'car') markSalesPoint(v);
-  const venues = (data.venues ?? []).map((v) => ({ p: [v.p], t: v.t, n: v.n, b: v.b, _id: ++next }));
+  const venues = [];
+  for (const v of data.venues ?? []) {
+    const _id=++next;
+    if (!v._folded) venues.push({ p: [v.p], t: v.t, n: v.n, b: v.b, _id });
+  }
   yield* bucketizeSteps(stage, venues, 'venues', touched);
   // fences and walls are POLYLINES: one owner chunk per line, like a road
   let barriers = brnoBarriers(data, stamp(data.barriers));
@@ -3039,6 +3044,10 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   // Keep the new IDs behind every existing layer, including play points.
   const pools = stamp(data.pools);
   yield* bucketizeSteps(stage, pools, 'pools', touched);
+  if (data.butcherVenues?.length) {
+    yield* bucketizeSteps(stage, stamp(data.butcherVenues), 'venues', touched);
+    appendAll(venues, data.butcherVenues);
+  }
   yield;
 
   // ---- the tile lands: the index first, then what reads it -----------------
@@ -3057,7 +3066,7 @@ function* indexPayloadSteps(city, data, touched, slot = 0, heavyOnly = false, ke
   appendAll(city.trees, trees);
   yield;
   // bridge ends that meet a way of another tile, rail decks, underpasses
-  yield* stitchStructuresSteps(city, roads, rails);
+  yield* stitchStructuresSteps(city, roads, rails, changedHomes);
   yield;
   // lay-bys: the kerb steps out around them (js/streets.js)
   if (!kept) indexBays(city, data.pois);
@@ -3197,6 +3206,7 @@ export async function loadCity(url) {
 
   // ---- manifest mode: the world starts empty and streams in ----
   const T = data.tile;
+  const butchers = readButchers(url,data.region);
   const sports = data.region && /\/manifest\.json$/.test(url)
     ? fetch(url.replace(/manifest\.json$/, 'sports.json')).then(r=>r.ok ? r.json() : null).catch(()=>null)
     : null;
@@ -3294,6 +3304,7 @@ export async function loadCity(url) {
         await previous;
       }
       const payload = await readMap(res, t.f);
+      if (butchers) restoreButchers(payload,data.region,(await butchers)?.[t.tx+'_'+t.tz]);
       if (sports && back !== 3) restoreSports(payload, (await sports)?.tiles?.[t.tx+'_'+t.tz]);
       if (poolCatalog && back !== 3) payload.pools = readPools((await poolCatalog)?.tiles?.[t.tx+'_'+t.tz]);
       if (data.format === 'ATC1' && (payload.tx !== t.tx || payload.tz !== t.tz))

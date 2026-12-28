@@ -1,10 +1,9 @@
-import { region } from '../regions.js';
 import { START_PLACES } from '../config.js';
-import { czechMap } from './czech-map.js';
-import { bootProgress, marker } from './progress.js';
+import { startArtwork } from './artwork.js';
+import { bootProgress } from './progress.js';
 import { mobileStart } from './mobile-start.js';
 
-let work, root, chart, label, percent, anchor;
+let work, root, chart, label, percent, placeName, stopArt;
 let animation, visible = 0, catalogueReady = false;
 const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 function mount() {
@@ -13,14 +12,9 @@ function mount() {
   chart = root.querySelector('.load-chart');
   label = root.querySelector('#enter-label');
   percent = root.querySelector('#load-percent');
-  anchor = chart.querySelector('.load-anchor');
-  if (region().czech) {
-    chart.insertAdjacentHTML('afterbegin', czechMap);
-    root.querySelector('.load-place').hidden = false;
-  } else {
-    chart.classList.add('load-bar');
-  }
-  root.querySelector('.load-body').hidden = false;
+  placeName = root.querySelector('.load-place');
+  root.querySelector('.menu-splash')?.remove();
+  root.querySelector('.loading-footer').hidden = false;
 }
 
 function paint(n) {
@@ -37,16 +31,9 @@ function phase(text) {
 }
 
 function destination(sp) {
-  const pos = region().czech && sp && marker(sp.x, sp.z);
-  anchor.hidden = !pos;
-  if (!pos) return;
-  anchor.style.left = (pos.left * 100) + '%';
-  anchor.style.top = (pos.top * 100) + '%';
-  anchor.classList.toggle('west', pos.left > .64);
-  anchor.classList.toggle('south', pos.top < .36);
   // A saved position may be far from its nearest named starting city.
-  const near = sp.place && Math.hypot(sp.x - sp.place.x, sp.z - sp.place.z) < 8000;
-  anchor.querySelector('b').textContent = sp.devPlace || (near ? sp.place.name : 'Cíl');
+  const near = sp?.place && Math.hypot(sp.x - sp.place.x, sp.z - sp.place.z) < 8000;
+  placeName.textContent = sp?.devPlace || (near ? sp.place.name : '');
 }
 
 function begin(text) {
@@ -59,11 +46,15 @@ function begin(text) {
   animation = 0;
   paint(0);
   root.style.visibility = 'visible';
+  stopArt ??= startArtwork(root.querySelector('.loading-art'));
 }
 
 function enter(choice) {
   begin(choice.mode === 'server' ? 'Připojuji se' : 'Načítám hru');
-  if (catalogueReady) paint(work.step('people'));
+  if (catalogueReady) {
+    paint(work.step('people'));
+    mobileStart?.progress(visible);
+  }
   const place = START_PLACES.find(p => p.id === choice.start);
   if (place) destination({ ...place, place });
 }
@@ -73,7 +64,7 @@ function step(name, done, total) {
   mobileStart?.progress(target);
   if (target <= visible || animation) return;
   if (reduce() || document.hidden) return paint(target);
-  // Interpolate only up to confirmed work. One value drives the SVG and
+  // Interpolate only up to confirmed work. One value drives the bar and
   // the label, even when a long frame interrupts the transition.
   const from = visible, start = performance.now();
   const advance = now => {
@@ -86,6 +77,7 @@ function step(name, done, total) {
 
 function complete() {
   cancelAnimationFrame(animation);
+  stopArt?.(); // Keep the last illustration still until the cover fades out.
   mobileStart?.entered();
   paint(work.complete());
   label.textContent = 'Hotovo';
@@ -100,12 +92,27 @@ function complete() {
     if (remaining > 0) requestAnimationFrame(fadeMusic);
   }
   requestAnimationFrame(fadeMusic);
-  setTimeout(() => { music.pause(); root.remove(); root = chart = label = percent = anchor = work = null; }, 700);
+  setTimeout(() => {
+    music.pause();
+    root.remove();
+    root = chart = label = percent = placeName = work = stopArt = null;
+  }, 700);
+}
+
+function hide() {
+  mount();
+  mobileStart?.stop();
+  cancelAnimationFrame(animation);
+  root.style.visibility = 'hidden';
+  stopArt?.();
+  root.querySelector('.loading-art').replaceChildren();
+  stopArt = null;
 }
 
 function fail(error) {
   cancelAnimationFrame(animation);
   if (!work) begin('Spouštím hru');
+  stopArt?.();
   root.style.visibility = 'visible';
   root.classList.add('load-error');
   mobileStart?.fail(error);
@@ -117,6 +124,5 @@ export const loading = {
   begin, enter, phase, step, destination, fail,
   progress: () => work?.value() ?? 0,
   catalogueLoaded() { catalogueReady = true; step('people'); },
-  hide() { mobileStart?.stop(); cancelAnimationFrame(animation); root.style.visibility = 'hidden'; },
-  complete,
+  hide, complete,
 };

@@ -161,6 +161,7 @@ export class CopTargets {
 export function copReact(r, rx, move, ax, az, t) {
   if (move?.key === 'kick' && r.fist?.mode === 'lie') {
     r.fist.until = t + 3;
+    r.fist.hitAt = t;
     if (r.state === 'down') {
       r.fist.mode = 'dead';
       r.fist.dead = true;
@@ -241,7 +242,8 @@ export function copFistStep(r, t, dt, ctx, blocked = null) {
     return true;
   }
   if (f.mode === 'lie') {
-    if (act) b.act('hitBack', b.actDur('hitBack'), 1, 'full'); else flat(r);
+    const recoil = Math.max(0, 1 - (t - (f.hitAt ?? -Infinity)) / .32);
+    if (act) b.act('hitBack', b.actDur('hitBack') - recoil * .12, 1, 'full'); else flat(r);
     if (t >= f.until) { f.mode = 'getup'; f.t0 = t; }
     return true;
   }
