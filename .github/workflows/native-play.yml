@@ -2,14 +2,14 @@ name: Native Windows game
 on:
   push:
     branches: ['native/windows-webgpu-01a2bd25']
-    paths: ['desktop/native/**', '.github/workflows/native-play.yml']
+    paths: ['desktop/native/**', 'tests/native-webgpu/**', 'js/**', '.github/workflows/native-play.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   game:
     runs-on: windows-2025
-    timeout-minutes: 8
+    timeout-minutes: 32
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -17,5 +17,51 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /desktop/native/
+            /desktop/windows/winres.json
+            /tests/native-webgpu/
+            /tests/three-alias.mjs
+            /package.json
+            /server-config.js
+            /server-city/races/course.js
+            /js/
+            /libs/
+            /index.html
+            /css/
+            /public/icons/city-512.png
+            /public/assets/people/
+            /public/assets/stores/
+            /public/assets/miru/
+            /public/assets/brozanska-ultra/
+            /public/assets/miru-ultra/
+            /public/assets/sounds/
+            /public/assets/voices/
+            /public/assets/flight/
+            /public/assets/spaceflight/
+            /public/data/ground/
+            /public/data/regions/cz/
       - run: npm ci --prefix desktop/native --ignore-scripts --no-audit --no-fund
       - run: node desktop/native/probe.mjs --warp
+      - name: Package native tester
+        run: python desktop/native/package.py AmongTheCity-Native.exe
+      - name: Play from packaged EXE on D3D12 WARP
+        run: |
+          $base = Join-Path $env:LOCALAPPDATA 'AmongTheCity\NativeTest'
+          $job = Start-Process .\AmongTheCity-Native.exe -ArgumentList '--check' -PassThru
+          try {
+            if (!$job.WaitForExit(1500000)) { throw 'Timed out' }
+            if ($job.ExitCode -ne 0) { throw "Game exited with $($job.ExitCode)" }
+            Copy-Item "$base\Pardubice.png", "$base\Ride.png" .
+          } finally {
+            if (Test-Path "$base\start.log") { Get-Content "$base\start.log" }
+            if (!$job.HasExited) { $job.Kill($true) }
+          }
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: AmongTheCity-Native-x64
+          path: |
+            AmongTheCity-Native.exe
+            Pardubice.png
+            Ride.png
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7

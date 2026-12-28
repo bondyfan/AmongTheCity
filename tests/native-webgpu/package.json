@@ -1,1 +1,0 @@
-{"name":"atc-native-webgpu-check","private":true,"type":"module","dependencies":{"@napi-rs/canvas":"1.2.1","jsdom":"26.1.0","webgpu":"0.6.2"}}

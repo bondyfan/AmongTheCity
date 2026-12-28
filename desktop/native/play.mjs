@@ -1,0 +1,120 @@
+import gpu from '@kmamal/gpu';
+import sdl from '@kmamal/sdl';
+import {writeFileSync} from 'node:fs';
+import {resolve} from 'node:path';
+import {setTimeout as wait,setImmediate as turn} from 'node:timers/promises';
+import {boot,registerGPU} from './boot.mjs';
+import {selectGPU} from './adapters.mjs';
+import {Display} from './display.mjs';
+import {Hud} from './hud.mjs';
+import {Meter} from './benchmark.mjs';
+import {controls} from './controls.mjs';
+
+export async function play(test){
+  if(process.platform==='darwin'&&!process.env.ATC_HEAVY_SLOT)throw Error('Requires atc-heavy');
+  registerGPU(gpu);
+  const selected=await selectGPU(gpu,!!test?.warp);
+  const {device,info}=selected;
+  const win=sdl.video.createWindow({title:'Among The City  |  '+info.name,
+    width:1280,height:720,resizable:true,webgpu:true,visible:!test});
+  let quit=false,game,fatal;
+  win.on('beforeClose',e=>{e.prevent();quit=true;});
+  win.on('error',error=>{fatal=error;});
+  try{
+    const display=new Display(win,gpu,selected,!!test);
+    const hud=new Hud(display,info);
+    hud.cover('Načítám město, postavy a grafiku. První spuštění může trvat déle.');
+    await turn();
+    game=await boot(selected,display,!!test);
+    const {a,canvas,audio,context}=game;
+    const state={paused:false,help:false,message:'',muted:!context};
+    const meter=new Meter();
+    let nextHud=0,clearAt=0,ready=false,report='',painted=false;
+    const notice=(message,time=4500)=>{
+      state.message=message;clearAt=performance.now()+time;nextHud=0;
+    };
+    function pause(value){
+      if(value===state.paused)return;
+      state.paused=value;
+      release();
+      if(meter.left)notice('Měření přerušeno. Spusť ho znovu pomocí F8.');
+      meter.reset();
+      audio.setVolume(value||state.muted?0:.45);
+      nextHud=0;
+    }
+    const active=()=>ready&&!state.paused;
+    const release=controls(win,sdl,canvas,code=>{
+      if(!ready)return;
+      if(code==='Escape'||code==='Enter'&&state.paused)pause(!state.paused);
+      if(code==='F1')state.help=!state.help;
+      if(code==='F11')win.setFullscreen(!win.fullscreen);
+      if(code==='F10'){
+        if(!context)return notice('Zvukové zařízení není dostupné');
+        state.muted=!state.muted;
+        audio.setVolume(state.muted||state.paused?0:.45);
+        notice(state.muted?'Zvuk vypnutý':'Zvuk zapnutý');
+      }
+      if(code==='F8'&&active()){
+        meter.begin();state.help=false;state.message='';report='';
+      }
+      if(code==='F9'){
+        if(report){sdl.clipboard.setText(report);notice('Výsledek zkopírován');}
+        else notice('Nejdřív spusť měření pomocí F8');
+      }
+      if(code==='F6'&&!state.paused){
+        if(meter.left)return notice('Rozlišení lze změnit po měření');
+        const w=display.scene.width===1280?1920:1280,h=w*9/16;
+        window.innerWidth=globalThis.innerWidth=w;
+        window.innerHeight=globalThis.innerHeight=h;
+        window.dispatchEvent(new window.Event('resize'));
+        display.allocate(w,h);
+        meter.reset();
+      }
+      nextHud=0;
+    },active);
+    win.on('blur',()=>{if(!test&&ready)pause(true);});
+    if(test){
+      await test.run({win,sdl,game,display,hud,state,meter,selected,activate:()=>{ready=true;}});
+      return;
+    }
+    hud.cover('Připravuji první snímek a stíny…');
+    await turn();
+    while(!quit){
+      if(fatal)throw fatal;
+      const now=performance.now();
+      if(win.minimized||!win.pixelWidth||!win.pixelHeight){await wait(100);continue;}
+      if(state.paused&&painted&&now<nextHud){await wait(30);continue;}
+      if(!state.paused&&!game.frame()){await wait(1);continue;}
+      if(!ready){
+        if(document.getElementById('enter-overlay')){await wait(5);continue;}
+        ready=true;
+        console.log('Native API verified',a.graphicsApi,display.mode,display.scene.width,display.scene.height);
+        notice('E   Nastoupit do auta     ·     F   Motor     ·     F1   Ovládání',8000);
+      }
+      if(now>=nextHud){
+        if(now>clearAt)state.message='';
+        hud.paint(a,state,meter);
+        nextHud=now+(state.paused?500:100);
+      }
+      display.present();
+      painted=true;
+      if(!state.paused){
+        const result=meter.present(performance.now());
+        if(result){
+          report=['Among The City',info.name,'WebGPU '+info.backend.toUpperCase(),
+            display.scene.width+'x'+display.scene.height,'Vysoká',display.mode,
+            result.seconds+' s',result.fps+' FPS','1% low '+result.low+' FPS'].join(' | ');
+          console.log(report);
+          try{writeFileSync(resolve(process.env.ATC_OUTPUT||'.','FPS.txt'),report+'\r\n');}
+          catch(error){console.warn('FPS.txt',error.message);}
+          notice(result.fps+' FPS    ·    1% low '+result.low+'    ·    F9   Kopírovat',30000);
+        }
+      }
+      await turn();
+    }
+  }finally{
+    game?.close();
+    if(!game)device.destroy();
+    if(!win.destroyed)win.destroy();
+  }
+}

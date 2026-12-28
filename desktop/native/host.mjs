@@ -121,7 +121,7 @@ export function installHost(context,width,height){
   Object.defineProperty(globalThis,'__atc',{get:()=>w.__atc,configurable:true});
   for(const key of ['fetch','innerWidth','innerHeight','devicePixelRatio','document','location','history','screen',
     'localStorage','sessionStorage','getComputedStyle','matchMedia','Image','ImageData','Path2D','Audio',
-    'HTMLImageElement','HTMLCanvasElement','HTMLVideoElement','HTMLElement','Element','Node','CustomEvent','Event',
+    'HTMLImageElement','HTMLCanvasElement','HTMLVideoElement','HTMLElement','Element','Node','CustomEvent',
     'ProgressEvent','Option','DOMParser','FormData','File','FileReader','HTMLInputElement','HTMLSelectElement','MutationObserver','addEventListener','removeEventListener','dispatchEvent']){
     const value=typeof w[key]==='function' && /^[a-z]/.test(key)?w[key].bind(w):w[key];
     Object.defineProperty(globalThis,key,{configurable:true,writable:true,value});

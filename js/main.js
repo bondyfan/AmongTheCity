@@ -4921,6 +4921,7 @@ if (!nativeDisplay) setInterval(() => {
 // comes with the actual error text.
 let _fatalShown = false;
 function showFatal(err) {
+  if (nativeDisplay) throw err;
   console.error(err);
   if (_fatalShown) return;
   _fatalShown = true;
