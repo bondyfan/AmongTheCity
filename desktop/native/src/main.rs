@@ -6,6 +6,7 @@ mod gpu;
 mod hud;
 mod latency;
 mod scene;
+mod sky;
 
 use bevy::{
     core_pipeline::tonemapping::Tonemapping,
@@ -100,11 +101,7 @@ fn launch() -> Result<(), String> {
                         title: format!(
                             "Among The City   /   Pardubice   /   WebGPU DX12   /   {gpu}"
                         ),
-                        resolution: if smoke {
-                            (960, 540).into()
-                        } else {
-                            (1280, 720).into()
-                        },
+                        resolution: (1280, 720).into(),
                         present_mode: PresentMode::AutoNoVsync,
                         ..default()
                     }),
@@ -123,7 +120,7 @@ fn launch() -> Result<(), String> {
         .insert_resource(ClearColor(Color::srgb(0.59, 0.78, 0.94)))
         .insert_resource(GlobalAmbientLight {
             color: Color::srgb(0.84, 0.91, 1.),
-            brightness: 480.,
+            brightness: 100.,
             ..default()
         })
         .add_systems(Startup, (scene::spawn, lighting, hud::setup))
@@ -140,17 +137,24 @@ fn launch() -> Result<(), String> {
     }
     Ok(())
 }
-fn lighting(mut commands: Commands, opts: Res<Options>, support: Res<FrameGenSupport>) {
+fn lighting(
+    mut commands: Commands,
+    opts: Res<Options>,
+    support: Res<FrameGenSupport>,
+    mut images: ResMut<Assets<Image>>,
+) {
     log_line(format!("NGX capabilities {support:?}"));
     let mut camera = commands.spawn((
         Camera3d::default(),
         Msaa::Off,
+        bevy::camera::Hdr,
+        sky::daylight(&mut images),
         Tonemapping::TonyMcMapface,
         DistanceFog {
             color: Color::srgb(0.68, 0.8, 0.91),
             falloff: FogFalloff::Linear {
-                start: 85.,
-                end: 350.,
+                start: 125.,
+                end: 385.,
             },
             ..default()
         },
@@ -165,7 +169,7 @@ fn lighting(mut commands: Commands, opts: Res<Options>, support: Res<FrameGenSup
     }
     commands.spawn((
         DirectionalLight {
-            illuminance: 13_000.,
+            illuminance: 10_500.,
             color: Color::srgb(1., 0.92, 0.81),
             shadow_maps_enabled: true,
             ..default()
@@ -181,12 +185,12 @@ fn smoke_capture(
     car: Res<drive::Driver>,
 ) {
     *frame += 1;
-    if *frame == 12 {
+    if *frame == 9 {
         commands
             .spawn(Screenshot::primary_window())
             .observe(save_to_disk("Pardubice.png"));
     }
-    if *frame >= 16 && std::path::Path::new("Pardubice.png").exists() {
+    if *frame >= 12 && std::path::Path::new("Pardubice.png").exists() {
         log_line(format!(
             "Native smoke: {} updates, {:.2} m driven",
             *frame, car.distance

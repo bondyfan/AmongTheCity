@@ -146,14 +146,22 @@ pub fn update(
         let (back, up, ahead) = match car.view {
             1 => (-1.6, 1.30, 11.),
             2 => (9., 7., 3.),
-            _ => (6.6, 2.85, 3.8),
+            _ => (8.35, 3.45, 2.4),
         };
         let forward = Vec3::new(dir.x, 0., dir.y);
-        let mut eye = position - forward * back + Vec3::Y * up;
+        // Pull away from the station in a three-quarter view and settle behind the car.
+        let blend = (1. - car.distance / 12.).clamp(0., 1.);
+        let offset = if car.view == 0 {
+            -4.4 * blend * blend * (3. - 2. * blend)
+        } else {
+            0.
+        };
+        let mut eye =
+            position - forward * back + Vec3::Y * up + Vec3::new(side.x, 0., side.y) * offset;
         if back > 0. {
             for i in 1..=15 {
                 let along = back * (i as f32 / 15.);
-                if streets.blocked(car.p - dir * along) {
+                if streets.blocked(car.p - dir * along + side * offset * (along / back)) {
                     eye = position - forward * (along - 0.4) + Vec3::Y * up;
                     break;
                 }

@@ -64,7 +64,17 @@ const v = new THREE.Vector3(), n = new THREE.Vector3(), tint = new THREE.Color()
 const tri = [0,1,2].map(()=>new THREE.Vector3());
 const norm = new THREE.Matrix3(), matrix = new THREE.Matrix4();
 const bark = new THREE.CylinderGeometry(.11,.18,1,7);
+// Retain the game's tree transforms and species colours. Replace the distant
+// shader impostor with a faceted, layered canopy that also casts shadows.
 const leaves = new THREE.IcosahedronGeometry(1,1);
+const buds = new THREE.IcosahedronGeometry(1,0);
+const leafGeo = leaves.attributes.position;
+for(let i=0;i<leafGeo.count;i++) {
+  v.fromBufferAttribute(leafGeo,i);
+  v.multiplyScalar(.84+.11*Math.sin(16*v.x+11*v.y-9*v.z));
+  leafGeo.setXYZ(i,v.x,v.y,v.z);
+}
+leaves.computeVertexNormals();
 const white = new THREE.Color(0xffffff);
 const rgb = f => Math.round(255*Math.sqrt(Math.max(0,Math.min(1,f))));
 const coord = f => Math.round(65535*Math.max(0,Math.min(1,f)));
@@ -123,7 +133,14 @@ function pack(group,car=false) {
       if (o.name==='trees-far') {
         const c = new THREE.Color();
         o.getColorAt(i,c);
-        append(0,leaves,matrix,c);
+        append(0,leaves,matrix,c.clone().multiplyScalar(.76));
+        for (let j=0;j<7;j++) {
+          const a=j*2.39996, h=(j-3)*.204;
+          const radius=Math.sqrt(1-h*h)*.57;
+          const transform=new THREE.Matrix4().makeScale(.47,.46,.48)
+            .setPosition(Math.cos(a)*radius,h,Math.sin(a)*radius).premultiply(matrix);
+          append(0,buds,transform,c.clone().multiplyScalar(.9+.42*h));
+        }
         const [x,y,z] = v.setFromMatrixPosition(matrix).toArray();
         const h = Math.max(.5,y-terrain.heightAt(x,z));
         append(0,bark,new THREE.Matrix4().makeScale(1,h,1).setPosition(x,y-h/2,z),new THREE.Color(0x584b3e));

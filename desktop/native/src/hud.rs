@@ -20,8 +20,8 @@ pub fn setup(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
         .and_then(|root| std::fs::read(root.join("Fonts").join("seguisb.ttf")).ok())
         .map(|bytes| fonts.add(Font::from_bytes(bytes)))
         .unwrap_or_default();
-    let panel = Color::srgba(0.018, 0.036, 0.054, 0.87);
-    let aqua = Color::srgb(0.38, 1., 0.83);
+    let panel = Color::srgba(0.009, 0.025, 0.047, 0.9);
+    let aqua = Color::srgb(0.59, 0.98, 0.88);
     let mut add = |line, text: &str, size, fg, bg, left, top, right, bottom| {
         commands.spawn((
             line,
@@ -49,7 +49,7 @@ pub fn setup(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
         "AMONG THE CITY    /    PARDUBICE",
         17.,
         Color::WHITE,
-        Color::srgb(0.82, 0.09, 0.055),
+        Color::srgb(0.80, 0.11, 0.075),
         px(18),
         px(18),
         Val::Auto,
@@ -62,7 +62,7 @@ pub fn setup(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
         aqua,
         panel,
         px(18),
-        px(58),
+        px(59),
         Val::Auto,
         Val::Auto,
     );
@@ -75,11 +75,11 @@ pub fn setup(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
         Val::Auto,
         Val::Auto,
         px(18),
-        px(54),
+        px(68),
     );
     add(
         Line::Keys,
-        "WASD  Jízda   Mezerník  Brzda   C  Kamera   R  Restart   B  Test FPS   F11  Celá obrazovka   H  HUD",
+        "WASD  Jízda     Mezerník  Brzda     C  Kamera     R  Restart     B  Test FPS     F11  Celá obrazovka     H  HUD",
         13.,
         Color::WHITE,
         panel,
@@ -213,6 +213,7 @@ pub struct Meter {
 pub fn update(
     time: Res<Time<Real>>,
     opts: Res<Options>,
+    windows: Query<&Window>,
     mut clock: Local<Meter>,
     run: Res<crate::benchmark::Run>,
     car: Res<Driver>,
@@ -226,6 +227,15 @@ pub fn update(
     let Ok((sr, fg)) = cameras.single() else {
         return;
     };
+    let vsync = if windows
+        .single()
+        .is_ok_and(|w| w.present_mode == PresentMode::AutoVsync)
+    {
+        "Zapnuto"
+    } else {
+        "Vypnuto"
+    };
+    let test = if opts.smoke { "TEST CPU   /   " } else { "" };
     let now = time.elapsed_secs();
     clock.frames += 1;
     let dt = now - clock.now;
@@ -277,7 +287,7 @@ pub fn update(
         match kind {
             Line::Readout => {
                 text.0 = format!(
-                    "{}   /   DX12   /   {fps:.0} FPS\n[U] DLSS  {quality}   [F] FG  {generation}\n[L] Low Latency  {latency}   [V] VSync",
+                    "{test}{}   /   DX12   /   {fps:.0} FPS\n[U] DLSS  {quality}   [F] FG  {generation}\n[L] Low Latency  {latency}   [V] VSync  {vsync}",
                     opts.gpu
                 )
             }
