@@ -51,7 +51,7 @@ function clearPath(plan,nearby,listener,dt) {
   }
 }
 
-function prepare(a,plan) {
+function prepare(a,plan,count) {
   const c=a.c,mesh=c.parts.cluster;
   a.homeU=a.u;a.homeV=a.v;
   a.movable=a.role==='dance'||a.role==='talk'||a.role==='watch';
@@ -63,6 +63,7 @@ function prepare(a,plan) {
     mesh.castShadow=false;
   }
   if(c.human) {
+    if(c.avatar?.meta?.hg)mesh.hgAudience=count;
     // The full and reduced surfaces share skin indices and UVs. Keep the
     // same skeleton, individual lighting and pose on both. The normal far
     // animation atlas only knows standing, walking and sitting.
@@ -79,7 +80,11 @@ function animate(a,t,beat,pulse,du,dv,d) {
   const {c}=a,av=c.avatar;
   const far=d>(a.far?near:near+1.25);
   if(far!==a.far) {
-    if(av?.farGeometry)c.parts.cluster.geometry=far?av.farGeometry:av.geometry;
+    if(av?.farGeometry) {
+      // The WebGPU crowd chooses its surface from the camera, not from
+      // the listener. Never replace that surface between two pose ticks.
+      if(!c.parts.cluster.hgDetail)c.parts.cluster.geometry=far?av.farGeometry:av.geometry;
+    }
     else if(!c.human)c.setLod(far?'far':'near');
     a.far=far;
     a.tick=null;
@@ -111,7 +116,7 @@ export function liveCrowd(root,p,plan,dress) {
       const limit=MOBILE?3:5;
       for(let n=0;n<limit&&people.length<queue.length;n++) {
         const i=people.length,a=dress(queue[i],i);
-        prepare(a,plan);
+        prepare(a,plan,queue.length);
         if(a.drink)a.glass=(drinks??=tumblers()).give(a.c);
         people.push(a);
         root.parent.add(a.c.group);

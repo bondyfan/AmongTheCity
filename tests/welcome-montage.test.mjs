@@ -43,7 +43,7 @@ globalThis.document = {
       buffered: { length: 1, start: () => 0, end: () => 21.6 },
       append(child) { this.child = child; }, remove() { this.isConnected = false; },
       setAttribute() {}, removeAttribute(key) { delete this[key]; },
-      load() { this.loads = (this.loads || 0) + 1; },
+      load() { this.currentTime = 0; this.loads = (this.loads || 0) + 1; },
       play() { this.paused = false; this.onplaying(); return Promise.resolve(); },
       pause() { this.paused = true; },
     };
@@ -74,6 +74,7 @@ async function prepare(options = {}, index = 0) {
   film = createMontage(options);
   film.prepare(index);
   assert.equal(film.play(index), false, 'do not block on a pending decode');
+  video()?.onloadedmetadata?.();
   await setImmediate();
 }
 
@@ -82,7 +83,7 @@ function firstFrame() {
   assert.ok(film.update(.01));
 }
 
-test('one file per start, no transfer with reduced motion, data saver or slow connection', async () => {
+test('only the first file loads at start, with no transfer on reduced motion, data saver or slow connection', async () => {
   for (const [options, net] of [[{ reduced:true },{}], [{},{saveData:true}],
     [{},{downlink:1.75}], [{},{effectiveType:'2g'}]]) {
     Object.assign(connection,net);
@@ -92,21 +93,56 @@ test('one file per start, no transfer with reduced motion, data saver or slow co
     film.dispose();
     for (const key of Object.keys(net)) delete connection[key];
   }
-  for (const [mobile, downlink, height] of [[false,8,720],[true,8,480],[false,3,480]]) {
+  for (const [mobile, downlink, height] of [[false,8,'1-1440'],[false,6,720],[true,8,480],[false,3,480]]) {
     connection.downlink = downlink;
     await prepare({ mobile });
     film.prepare(0);
     assert.ok(video().src.endsWith('/Strih-' + height + '.mp4'));
+    assert.equal(video().loads, 1);
     assert.ok(video().muted && video().playsInline && !layer().isConnected);
     assert.ok(requests.at(-1).url.href.endsWith('/obraz.mp3'));
     film.dispose();
   }
-  assert.equal(requests.length, 3);
-  assert.equal(nodes.length, 6);
+  assert.equal(requests.length, 4);
+  assert.equal(nodes.length, 8);
 });
 
-test('only video effects follow the cuts and the original pursuit is skipped', async () => {
+test('one decoder switches QHD chapters between live shots and keeps effects on the original timeline', async () => {
   await prepare();
+  const decoder = video();
+  for (const [i,end,origin] of [[0,8.7,0],[1,6.6,7.8],[2,2.4,19.2]]) {
+    const url = decoder.src;
+    assert.ok(url.endsWith('/Strih-' + (i+1) + '-1440.mp4'));
+    assert.equal(decoder.currentTime,0);
+    assert.ok(film.play(i));
+    if (i<2) film.prepare(i+1);
+    await Promise.resolve();
+    assert.equal(video(), decoder);
+    assert.equal(decoder.src,url);
+    assert.equal(decoder.loads,i+1);
+    firstFrame();
+    assert.equal(sources.at(-1).offset,origin+.01);
+    decoder.currentTime=end;
+    assert.equal(film.update(.01),false);
+    assert.ok(sources.at(-1).stopped);
+  }
+  assert.equal(requests.length,1);
+  assert.equal(nodes.length,2);
+});
+
+test('a QHD error before playback cues the same chapter in the compact reel once', async () => {
+  await prepare({},1);
+  video().onerror();
+  assert.ok(video().src.endsWith('/Strih-720.mp4'));
+  video().onloadedmetadata();
+  assert.equal(video().currentTime,8.7);
+  assert.equal(video().loads,2);
+  video().onerror();
+  assert.ok(!video().src && requests[0].signal.aborted);
+});
+
+test('only video effects follow the compact cuts and the original pursuit is skipped', async () => {
+  await prepare({mobile:true});
   const cuts = [[0,8.7,0,7.8],[8.7,15.3,7.8,14.4],[15.3,17.7,19.2,21.6]];
   for (let i=0; i<3; i++) {
     const [start,end,origin,finish] = cuts[i];
@@ -279,7 +315,7 @@ test('a media error releases the layer and disconnects the playing source', asyn
 });
 
 test('recover a late first frame once before revealing the chapter or starting audio', async () => {
-  await prepare({},1);
+  await prepare({mobile:true},1);
   video().play = () => {
     video().currentTime = 9.03;
     video().onplaying();

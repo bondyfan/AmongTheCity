@@ -1,5 +1,5 @@
-import { DynamicDrawUsage, IcosahedronGeometry, InstancedMesh, MeshBasicMaterial,
-  Object3D, Vector3 } from '../../libs/three.module.js';
+import { Vector3 } from '../../libs/three.module.js';
+import { HitDrops } from '../hit-drops.js';
 import { audioGraph } from '../audio.js';
 import { createImpact } from './impact.js';
 
@@ -18,93 +18,33 @@ export function takeShot(vitals, amount, feedback, kind, source, point, car = nu
   return damage;
 }
 
-// WebGPU draws mesh instances. Pack just the live drops into a single draw,
-// even under automatic fire. Keep positions in doubles until the upload.
-const LIMIT = 24;
 function spray(scene, random) {
-  const mesh = new InstancedMesh(new IcosahedronGeometry(1, 0),
-    new MeshBasicMaterial({ color:0xad0c1a, depthWrite:false }), LIMIT);
-  mesh.name = 'Player hit drops';
-  mesh.renderOrder = 3; // Depth-test against opaque bodies and vehicles first.
-  mesh.instanceMatrix.setUsage(DynamicDrawUsage);
-  mesh.frustumCulled = mesh.visible = false;
-  mesh.count = 0;
-  scene.add(mesh);
-  const drops = Array.from({length:LIMIT}, () => ({ p:new Vector3(), v:new Vector3(), life:0 }));
-  const axis = new Vector3(), side = new Vector3(), up = new Vector3(0,1,0), pose = new Object3D();
-  let next = 0, live = false;
+  const drops = new HitDrops(scene,'Player hit drops',24);
+  const axis = new Vector3(), side = new Vector3(), up = new Vector3(0,1,0);
 
   function burst({point, source, damage}, car) {
     const power = Math.min(1, damage / 40);
-    const n = Math.round((car ? 6 : 7) + power * 13);
+    const n = Math.round((car ? 5 : 6) + power * 6);
     if (finite(source)) axis.subVectors(source,point).normalize();
     else axis.set(0,0,0);
     side.crossVectors(axis,up).normalize();
     for (let i=0; i<n; i++) {
-      const d = drops[next];
-      next = (next+1)%LIMIT;
+      const radius = (.0045 + random()*.006) * (car ? .69 : 1);
+      const d = drops.take(radius,(car ? .13 : .21) + random()*.145,car);
       d.p.copy(point);
       // Mostly backscatter on the entry side. A few faster drops follow
       // the bullet. Inherit the motion of the seat during a drive-by.
-      const speed = (1.3 + power + random()*1.8) * (car ? .58 : 1);
-      d.v.copy(axis).multiplyScalar(i%2 ? speed : -1.24*speed);
+      const speed = (1.05 + power*.7 + random()*1.5) * (car ? .58 : 1);
+      d.v.copy(axis).multiplyScalar(i%2 ? speed : -1.08*speed);
       // Fan out across the silhouette even when firing straight at the camera.
-      d.v.addScaledVector(side,(i%4<2 ? 1 : -1)*(.68+random()*1.55)*(car ? .53 : 1));
+      d.v.addScaledVector(side,(i%4<2 ? 1 : -1)*(.52+random()*1.25)*(car ? .53 : 1));
       d.v.x += (random()-.5)*1.4;
       d.v.y += .48 + random()*1.95;
       d.v.z += (random()-.5)*1.4;
-      d.car = car;
-      d.x = car?.x;
-      d.z = car?.z;
-      d.radius = (.016 + random()*.016) * (i%3 ? .8 : 1.22) * (car ? .69 : 1);
-      d.life = (car ? .13 : .21) + random()*.145;
     }
-    live = true;
   }
-  function update(dt, camera) {
-    if (!live) return;
-    live = false;
-    let count = 0;
-    for (const d of drops) {
-      if (d.life <= 0) continue;
-      d.life -= dt;
-      if (d.life <= 0) { d.car = null; continue; }
-      live = true;
-      if (d.car) {
-        d.p.x += d.car.x - d.x;
-        d.p.z += d.car.z - d.z;
-        d.x = d.car.x;
-        d.z = d.car.z;
-      }
-      d.p.addScaledVector(d.v,dt);
-      d.p.y -= 4.9*dt*dt;
-      d.v.y -= 9.8*dt;
-      // Shrink near the lens so a head hit can never fill the first-person view.
-      const eye = camera.position.distanceTo(d.p);
-      if (eye < .14) continue;
-      const r = Math.min(d.radius, eye*.016) * Math.min(1, d.life*16);
-      pose.position.copy(d.p);
-      pose.quaternion.setFromUnitVectors(up, axis.copy(d.v).normalize());
-      pose.scale.set(r, r*(1.12+Math.min(1.4,d.v.length()*.38)), r);
-      pose.updateMatrix();
-      mesh.setMatrixAt(count++,pose.matrix);
-    }
-    mesh.count = count;
-    mesh.visible = count > 0;
-    if (count) mesh.instanceMatrix.needsUpdate = true;
-  }
-  function reset() {
-    for (const d of drops) { d.life = 0; d.car = null; }
-    live = mesh.visible = false;
-    mesh.count = 0;
-  }
-  function dispose() {
-    mesh.removeFromParent();
-    mesh.dispose();
-    mesh.geometry.dispose();
-    mesh.material.dispose();
-  }
-  return { burst, update, reset, dispose };
+  return { burst, update:(dt,camera)=>drops.update(dt,camera),
+    reset:()=>drops.reset(), dispose:()=>drops.dispose() };
 }
 
 export function createPlayerHitFeedback({scene, enabled = () => true, audio = audioGraph,

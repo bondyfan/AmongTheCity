@@ -18,6 +18,7 @@ const user = {uid:'synthetic-local',character:{name:'Test',look:'1-m01-m01',vers
 const report = {scenario,checks:[],requests:[],errors:[],sockets:[]};
 let server,browser,page,profile = scenario === 'profile' ? user : scenario === 'selection' ? {...user,saves:{}} : {};
 let failPeople = scenario === 'failure';
+let failHG = scenario === 'selection', randomBody;
 const log = (label,value=true) => { report.checks.push({label,value}); console.log(label,JSON.stringify(value)); };
 const button = name => page.getByRole('button',{name,exact:true});
 const click = name => touch ? button(name).tap() : button(name).click();
@@ -96,6 +97,7 @@ try {
     }
     if (['/data/regions/cz/manifest.json','/data/regions/cz/tiles/0_-1.atc'].includes(path)) report.requests.push(path);
     if (failPeople && path==='/assets/people/manifest.json') return r.fulfill({status:503,body:'offline'});
+    if (failHG && path==='/assets/people/hg/manifest.json') return r.fulfill({status:503,body:'offline'});
     return r.continue();
   });
   await page.addInitScript(({scenario,old,welcome})=>{
@@ -158,46 +160,58 @@ try {
           && (!frank || (c.dataset.preset==='frank' && c.dataset.shaped==='true'));
       },frank);
       await active('.fp-stage canvas');
-      if (scenario==='morph') {
-        await click('Upravit obličej');
-        await page.locator('[data-face="13"]').press('End');
-        await page.waitForFunction(()=>document.querySelector('.fp-stage canvas').dataset.shaped==='true');
-      }
       await shot('hg-editor');
     } else if (scenario==='guest') {
-      if (await button('Původní modely').count()) await click('Původní modely');
-      await click('Žena');
-      await click('Účes dál');
-      await page.waitForTimeout(550);
+      assert.equal(await button('Původní modely').count(),0);
+      assert.equal(await button('Účes dál').count(),0);
+      await click('Náhodná postava');
+      randomBody = await page.locator('.atc-cr-faces [aria-pressed=true]').evaluate(b=>b.dataset.field.slice(4));
+      assert.match(randomBody,/^hg_/);
+      await page.waitForFunction(id=>document.querySelector('.fp-stage canvas').dataset.body===id,randomBody);
+      await page.waitForFunction(()=>[...document.querySelectorAll('.atc-cr-opt')].every(b=>b.style.backgroundImage.includes('data:image/')));
       await active('.fp-stage canvas');
       await shot('guest-editor');
-      await click('Celá postava');
-      assert.ok(await page.evaluate(()=>document.querySelector('.fp-fields').textContent.includes('Krátká ofina')));
     } else if (scenario==='selection') {
       assert.equal(await page.locator('.fp .atc-pn-sub').textContent(),'Přihlášený hráč');
       await savedProfile('Moje postava','31 min',5432);
       await shot('saved-profile');
       await click('Nová postava');
-      assert.equal(await button('Hotové postavy').getAttribute('aria-pressed'),'true');
-      await page.waitForFunction(()=>document.querySelector('.fp-stage canvas').dataset.body?.startsWith('hg_'));
+      await button('Zkusit znovu').waitFor();
+      assert.equal(await page.locator('.fp-fields,.fp-stage canvas').count(),0);
+      assert.equal(await button('Začít v Pardubicích').count(),0);
+      await click('Moje postava');
+      await savedProfile('Moje postava','31 min',5432);
+      await click('Nová postava');
+      assert.deepEqual(await saves(),before);
+      failHG = false;
+      await click('Zkusit znovu');
+      await page.waitForFunction(()=>document.querySelector('.fp-stage canvas')?.dataset.body?.startsWith('hg_'),null,{timeout:65000});
       await active('.fp-stage canvas');
+      for (const name of ['Hotové postavy','Původní modely','Účes dál','Použít vzhled z účtu','Použít původní vzhled']) {
+        assert.equal(await button(name).count(),0);
+      }
+      assert.equal(await page.locator('.fp-field').count(),1);
+      await page.waitForFunction(()=>[...document.querySelectorAll('.atc-cr-opt')].every(b=>b.style.backgroundImage.includes('data:image/')));
       await shot('new-human');
-      await click('Použít vzhled z účtu');
-      assert.equal(await button('Původní modely').getAttribute('aria-pressed'),'true');
-      assert.equal(await page.locator('.fp-field').count(),6);
       await click('Žena');
-      await click('Účes dál');
-      await page.waitForTimeout(500);
+      await click('Gwen');
+      await click('Další');
+      await page.locator('[data-face="13"]').press('End');
+      await page.waitForFunction(()=>document.querySelector('.fp-stage canvas').dataset.shaped==='true');
       await active('.fp-stage canvas');
       await shot('new-profile');
+      await click('Zpět');
       await click('Moje postava');
       await savedProfile('Moje postava','31 min',5432);
       await click('Nová postava');
       assert.equal(await button('Žena').getAttribute('aria-pressed'),'true');
-      assert.match(await page.locator('.fp-fields').innerText(),/Krátká ofina/);
+      assert.equal(await button('Gwen').getAttribute('aria-pressed'),'true');
+      await click('Další');
+      assert.equal(await page.locator('[data-face="13"]').inputValue(),'3');
+      await click('Zpět');
       await click('Moje postava');
       await savedProfile('Moje postava','31 min',5432);
-      log('editable draft only on new character, saved profile read-only');
+      log('missing HG retry, HG-only draft, old profile read-only and draft restored');
     } else if (scenario==='restart') {
       await click('Moje postava');
       await savedProfile('Moje postava','31 min',5432);
@@ -245,6 +259,29 @@ try {
         log('inside drag, pointer cancellation, mismatched pointers, outside click, escape');
         await open();
         await click('Původní postava');
+      }
+    }
+    if (newGuest) {
+      assert.equal(await button('Začít v Pardubicích').count(),0);
+      await click('Další');
+      await page.locator('[data-face="13"]').waitFor();
+      assert.equal(await page.locator('[data-face]').count(),50);
+      assert.equal(await page.locator('.atc-face select').count(),0);
+      assert.equal(await button('Začít v Pardubicích').count(),0);
+      if (scenario==='morph') {
+        await page.locator('[data-face="13"]').press('End');
+        await page.waitForFunction(()=>document.querySelector('.fp-stage canvas').dataset.shaped==='true');
+        await active('.fp-stage canvas');
+        await shot('face');
+      }
+      await click('Další');
+      assert.equal(await page.locator('[data-body-field]').count(),4);
+      if (scenario==='morph') {
+        await page.locator('[data-body-field="0"]').press('End');
+        await page.locator('[data-body-field="2"]').press('Home');
+        await page.waitForFunction(()=>document.querySelector('.fp-stage canvas').dataset.proportioned==='true');
+        await active('.fp-stage canvas');
+        await shot('body');
       }
     }
     assert.deepEqual(await saves(),before);
@@ -305,18 +342,42 @@ try {
           assert.ok(applied.material && applied.extraVertices>0);
           log('Frank geometry and material on player',applied);
         } else if (scenario==='morph') {
-          assert.match(state.look,/^3-gwen-/);
-          await page.waitForFunction(()=>{
-            const mesh=__atc.player._cit.parts.cluster, base=mesh.hgMotion?.geometry ?? mesh.geometry;
-            const shaped=mesh.hgFace?.(base);
-            return shaped?.userData.shaped && shaped.attributes.position.array.some((v,i)=>Math.abs(v-base.attributes.position.array[i])>.003);
-          },null,{timeout:15000});
-          assert.equal(await page.evaluate(async code=>(await import('/js/characters/appearance.js')).decodeLook(code).face[13],state.look),3);
-          log('HG shape applied to player geometry');
+          assert.match(state.look,/^5-gwen-/);
+          const look=await page.evaluate(async code=>(await import('/js/characters/appearance.js')).decodeLook(code),state.look);
+          assert.equal(look.face[13],3);
+          assert.deepEqual(look.proportions,[3,0,-3,0]);
+          await page.evaluate(()=>{
+            const person=__atc.player._cit, mesh=person.parts.cluster, shape=mesh.hgFace;
+            mesh.hgFace=(base,camera)=>{
+              const draw=shape(base,camera);
+              if (camera && draw.userData.proportioned && draw!==base && mesh.geometry.userData.hgLevel===0) {
+                const p=base.attributes.position.array, dst=draw.attributes.position.array;
+                let torso=0, head=0;
+                for (let j=0;j<p.length;j+=3) {
+                  const delta=Math.abs(dst[j]-p[j]);
+                  if (p[j+1]>person.avatar.rig.dims.shoulderY+.10) head=Math.max(head,delta);
+                  else torso=Math.max(torso,delta);
+                }
+                window.playerDraw={head,torso};
+                mesh.hgFace=shape;
+              }
+              return draw;
+            };
+          });
+          if (await page.locator('.welcome-film').count()) await page.keyboard.press('Escape');
+          await page.waitForFunction(()=>window.playerDraw && !document.querySelector('.welcome-film'),null,{timeout:45000});
+          await active('#atc-webgpu');
+          const result=await page.evaluate(()=>window.playerDraw);
+          log('HG body and face applied to WebGPU player mesh',result);
+          assert.ok(result.head>.003 && result.torso>.012);
         } else assert.equal(state.look,'1-hg_gwen-hg_gwen');
         assert.equal(await page.evaluate(()=>__atc.player._cit?.avatar?.id),scenario==='frank'?'hg_owen':'hg_gwen');
         log('HG selection matches spawned model',state.look);
-      } else assert.match(state.look,/^2-f.*-crop$/);
+      } else {
+        assert.equal(state.look,'1-'+randomBody+'-'+randomBody);
+        assert.equal(await page.evaluate(()=>__atc.player._cit?.avatar?.id),randomBody);
+        log('random HG matches the spawned model',randomBody);
+      }
       assert.ok(Math.hypot(state.x-25,state.z+122)<4);
       assert.equal(after['atc-save-free'],undefined);
     } else if (scenario==='selection') {

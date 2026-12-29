@@ -58,6 +58,18 @@ export const FLEET = Object.freeze([
   'patrol', 'patrol', 'tactical', 'tactical', 'tactical', 'army', 'army', 'tank', 'tank',
 ]);
 export const DISPATCH_ORDER = Object.freeze([0, 7, 5, 2, 8, 6, 3, 1, 4]);
+// Keep a fast car on each end of a high-speed pursuit. Heavy vehicles
+// can cover exits without setting the pace of the entire convoy.
+const INTERCEPT_ORDER = Object.freeze([0, 1, 7, 5, 2, 8, 6, 3, 4]);
+export function dispatchOrder(count) {
+  return count >= TIERS[4].units ? INTERCEPT_ORDER : DISPATCH_ORDER;
+}
+
+// Desired closing speed before traffic, braking, grip and vehicle limits.
+export function pursuitPace(tier, speed, gap) {
+  if (!tier || tier.stars<3 || speed<6 || gap<=0) return 0;
+  return speed + Math.min(tier.ramClose,Math.max(0,gap-tier.near)*.26);
+}
 export const MAX_UNITS = FLEET.length;
 export const AIR_CREW = 2;
 export const MAX_OFFICERS = FLEET.filter(kind => kind !== 'tank').length * 2 + AIR_CREW;

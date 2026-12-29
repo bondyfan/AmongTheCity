@@ -45,7 +45,15 @@ export function takePatrol(tr,u,car) {
 export function through(e,n) {
   // A graph twin represents the opposite lane. Connecting the two at a
   // single vertex is never a driveable turnaround. Route via side streets.
-  return n && n!==e.twin && n.pts?.length>=2 && e.ldx*n.fdx+e.ldz*n.fdz>-.55;
+  if (!n || n===e.twin || !(n.pts?.length>=2)) return false;
+  if (e.ldx*n.fdx+e.ldz*n.fdz>-.55) return true;
+  // Splitting a roundabout at a crossing can leave a sub-metre spur
+  // reversed on both halves (Poděbradská). Check the actual approaches
+  // on either side of that seam. Never connect opposite carriageways.
+  if (!e.road.rb || !n.road.rb || e.b!==n.a || e.pts.length<3 || n.pts.length<3 ||
+      e.len-e.cum.at(-2)>.5 || n.cum[1]>.5) return false;
+  const [x,z]=e.pts.at(-3), [a,b]=n.pts[2];
+  return (e.b.x-x)*(a-e.b.x)+(e.b.z-z)*(b-e.b.z)>0;
 }
 
 function leg(path,i,e,base) {
@@ -69,7 +77,7 @@ export function lanePlan(pol,u,tx,tz,brake,dt) {
   // Commit before braking. Do not select a different turn on the crossing
   // frame, even when the suspect has just passed or changed direction.
   const ahead=!u.release && !e.mw ? Math.max(85,reach+10) : reach+10;
-  for(let i=0;i<8 && end-u.s<ahead;i++) {
+  for(let i=0;i<20 && end-u.s<ahead;i++) {
     let nx=u.committed?.[i+1] ?? (i===0 ? u.nextEdge : null);
     if(!through(last,nx)) nx=u.cordon?.next.get(last) ?? u.search?.next.get(last) ?? pol._pickNext(last,tx,tz);
     if(!through(last,nx)) {
@@ -96,7 +104,9 @@ export function lanePlan(pol,u,tx,tz,brake,dt) {
     limit=Math.min(limit,responseSpeed(tr,u.car,plan,off));
   }
   const r=cornerR(u.len);
-  return Math.min(limit,curveCap(path,u.index,u.s,reach,4.1,brake,u.laneOff,r,r,u.len*.3+Math.max(0,u.speed)*.18));
+  const tolerance=!u.release && !u.cordon && pol.tier?.stars>=3 && e.road.w>=7 ? .12 : 0;
+  return Math.min(limit,curveCap(path,u.index,u.s,reach,4.1,brake,u.laneOff,r,r,
+    u.len*.3+Math.max(0,u.speed)*.18,tolerance));
 }
 
 export function driveLane(pol,u,dt) {

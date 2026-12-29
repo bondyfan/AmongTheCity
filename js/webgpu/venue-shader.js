@@ -76,7 +76,8 @@ fn itemSeed(v:Varying) -> f32 {
   let eye=normalize(-v.position);
   let ray=reflect(-eye,normal);
   let rim=pow(1.-clamp(abs(dot(eye,normal)),0.,1.),2.);
-  let aa=length(fwidth(v.position))*.68;
+  let pixel=length(fwidth(v.position));
+  let aa=pixel*.68;
   let width=length(fwidth(v.uv));
   let face=cross(dpdy(v.params.xyz),dpdx(v.params.xyz));
   let m=item.model;
@@ -104,11 +105,17 @@ fn itemSeed(v:Varying) -> f32 {
     colour=gallery(v,style,slot,base,localN,view,aa);
     return vec4f(colour.rgb*gain,colour.a);
   }
+  if(style==17u) {
+    var surface=base.rgb;
+    if(item.surface.w==GARMENT) {surface=clothFinish(v.params,item,surface,pixel).rgb;}
+    return vec4f(surface*mallVisitor(v.position,normal)*gain,base.a);
+  }
   if(style<=22u) {return dxRoom(v,style,slot,base,normal,eye,aa);}
   if(style==23u) {
     let wash=item.glow.rgb;
     let light=vec3f(.096,.071,.089)+wash*(.22+.12*normal.y+.07*normal.x);
-    return vec4f((base.rgb*light+.11*wash*rim*rim)*gain,base.a);
+    let sheen=select(.11,.03,item.surface.w==GARMENT && v.params.w>2.5);
+    return vec4f((base.rgb*light+sheen*wash*rim*rim)*gain,base.a);
   }
   if(style==35u) {return vec4f(dxGallery(v.params,bones[slot],base.rgb,normal,rim)*gain,base.a);}
   if(style==24u || style==25u) {

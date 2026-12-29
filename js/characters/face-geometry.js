@@ -3,6 +3,7 @@
 import { BufferGeometry, BufferAttribute } from 'three';
 import { FACE_COUNT, FRANK_BODY } from './face-code.js';
 import { frankWeights, sculptFrank, frankMaterial, incisors } from './frank.js';
+import { shapeBody } from './body-geometry.js';
 
 const pending = new Map();
 const invalid = () => { throw Error('Incompatible face data'); };
@@ -119,6 +120,10 @@ export function shapeFace(base, level, face, result, preset) {
   const source = base.attributes.position.array;
   const target = result.attributes.position.array;
   target.set(source);
+  if (result.userData.proportioned) {
+    result.attributes.normal.array.set(base.attributes.normal.array);
+    result.userData.proportioned=false;
+  }
   for (let k=0;k<FACE_COUNT;k++) {
     if (!face[k]) continue;
     const {indices,move} = level.fields[k], step = face[k]/60000;
@@ -147,7 +152,7 @@ export function shapeFace(base, level, face, result, preset) {
 
 // The motion layer can replace skin weights without a change of LOD.
 // Work on the actual draw geometry, after its weights have been selected.
-export function bindFace(person, values, redraw, preset) {
+export function bindFace(person, values, redraw, preset, proportions) {
   const mesh=person.parts.cluster, av=person.avatar, dispose=person.dispose;
   let bank, loading, source, result, dirty=true, closed=false;
   const frank=preset==='frank' && av.id===FRANK_BODY;
@@ -191,6 +196,7 @@ export function bindFace(person, values, redraw, preset) {
     }
     const level=mesh.geometry.userData.hgLevel;
     result=shapeFace(g,bank[level],values,result===source ? null : result,person.preset);
+    if (result!==g && proportions) shapeBody(result,av.rig.dims,proportions);
     dirty=false;
     return result;
   };
@@ -201,8 +207,9 @@ export function bindFace(person, values, redraw, preset) {
     release();
     dispose();
   };
-  return next => {
+  return (next,body) => {
     values=next;
+    proportions=body;
     dirty=true;
     if (!values) release();
   };

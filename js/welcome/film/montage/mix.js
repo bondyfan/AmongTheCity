@@ -9,7 +9,7 @@ const cues = {
   window:[20,3.8], island:[32.5,2.55], station:[29,3.1],
 };
 
-export function prepareMix(signal, fail, live = false) {
+export function prepareMix(signal, fail, live = false, decodeAfter) {
   const graph = audioGraph(true);
   if (!graph) return null;
   const { ctx, film } = graph;
@@ -19,6 +19,7 @@ export function prepareMix(signal, fail, live = false) {
       if (!response.ok) throw Error('Missing opening mix');
       return response.arrayBuffer();
     })
+    .then(bytes => decodeAfter ? decodeAfter.then(() => bytes) : bytes)
     .then(bytes => !signal.aborted && ctx.decodeAudioData(bytes))
     .then(track => {
       if (signal.aborted) return;

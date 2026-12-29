@@ -126,6 +126,17 @@ let _run = 0, _B = null, _nb = 0, _ne = 0, _e = 0, _total = 0;
 let _x0 = 0, _z0 = 0, _x1 = 0, _z1 = 0, _cell = 0, _w = 0, _nc = 0;
 let _slabF = null, _up = null, _hb = null, _ids = null, _cov = null, _low = null;
 
+// Boot may index several dense tiles before the first GPU upload. Keep
+// sharing the workspace across that batch, then let the next tile resize it.
+export function releaseWallScratch() {
+  if (_B) return false;
+  _cap = _lcap = 0;
+  AX = AZ = UX = UZ = LN = C0 = C1 = R0 = R1 = OWN = COV = LOW = null;
+  LG = LM = _slabF = _up = _hb = _ids = _cov = _low = null;
+  _start = new Int32Array(0);
+  return true;
+}
+
 function begin(buildings) {
   const nb = buildings.length;
   let ne = 0;

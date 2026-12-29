@@ -8,7 +8,7 @@ import { regionId } from './regions.js';
 import { freeChoice, freeProfiles } from './free-profiles.js';
 import { preparePardubice } from './free-preload.js';
 import { loading } from './loading/screen.js';
-import { creatorOptions, defaultLook, describeLook, missingModel, newPlayerLook, validLook } from './characters/appearance.js';
+import { creatorLook, defaultLook, missingModel, newPlayerLook, validLook } from './characters/appearance.js';
 
 const button = (label, click, cls = '') => {
   const b = el('button', cls, label);
@@ -44,7 +44,7 @@ export function chooseFreeCharacter() {
     panel.card.addEventListener('keydown', e => {
       if (e.key !== 'Escape') e.stopPropagation();
       if (e.key !== 'Tab') return;
-      const all = panel.card.querySelectorAll('button:enabled,input:enabled');
+      const all = [...panel.card.querySelectorAll('button:enabled,input:enabled')].filter(el=>!el.closest('[hidden]'));
       const first = all[0], last = all[all.length-1];
       if (e.target !== (e.shiftKey ? first : last)) return;
       e.preventDefault();
@@ -85,7 +85,7 @@ export function chooseFreeCharacter() {
         if (!panel.isOpen) return;
         clearInterval(timer);
         clearTimeout(timeout);
-        if (!ready || !creatorOptions().all.length) return error('Postavy se nepodařilo načíst.',true);
+        if (!ready || !defaultLook(baseId())) return error('Postavy se nepodařilo načíst.',true);
         const { makeStage } = await import('./characters/creatorstage.js');
         const { creatorFields } = await import('./characters/creator-fields.js');
         if (!panel.isOpen) return;
@@ -103,18 +103,21 @@ export function chooseFreeCharacter() {
       const view = button('Detail tváře',() => preview(code,!zoom),'fp-view');
       canvas.setAttribute('aria-label','Náhled postavy');
       stage.append(canvas,hint,view);
-      function preview(next,closeup) {
+      let detail='face';
+      function preview(next,closeup=zoom) {
         code = next;
         zoom = closeup;
-        view.textContent = zoom ? 'Celá postava' : 'Detail tváře';
+        view.textContent = zoom ? 'Celá postava' : detail==='torso' ? 'Detail těla' : 'Detail tváře';
         portrait.setLook(code);
-        portrait.focus(zoom ? 'face' : 'body');
+        portrait.focus(zoom ? detail : 'body');
       }
       portrait = makeStage(canvas);
 
       const form = el('div','fp-form'), tabs = el('div','fp-tabs'), details = el('div','fp-details');
       const actions = el('div','fp-actions');
       const contents = el('div','fp-scroll');
+      const noRoster = el('p','fp-status','Nové postavy se nepodařilo načíst.');
+      noRoster.setAttribute('role','status');
       form.append(contents,actions);
       panel.body.replaceChildren(stage,form);
       let draft;
@@ -122,8 +125,9 @@ export function chooseFreeCharacter() {
       const available = profiles.filter(p => p.existing || p === spare);
       const labels = p => !p.existing ? 'Nová postava' : p.local ? 'Moje postava' : 'Původní postava';
       function choose(p) {
-        if (!selected.existing) draft = code;
+        if (!selected.existing) draft = creatorLook(code);
         selected = p;
+        tabs.hidden=details.hidden=false;
         contents.replaceChildren(tabs,details);
         for (const [i,b] of tabs.querySelectorAll('button').entries()) b.setAttribute('aria-pressed',String(available[i] === p));
         const source = p.local || !owner ? (nativeDisplay ? 'Na tomto počítači' : 'V tomto prohlížeči') : 'Na účtu';
@@ -138,44 +142,51 @@ export function chooseFreeCharacter() {
           details.append(stats);
         }
         if (blocked) details.append(el('p','','Další uloženou hru nelze načíst. Její data zůstanou zachovaná.'));
-        const original = validLook(p.code);
-        const fromAccount = validLook(person?.look);
         const relaxedSlot = !p.existing && p.local && profiles.find(other => !other.local && !other.existing);
-        const initial = original || fromAccount || newPlayerLook(baseId());
+        const fromAccount = creatorLook(person?.look);
+        const fresh = creatorLook(draft) || creatorLook(p.code) || fromAccount || newPlayerLook(baseId());
+        if (!p.existing && !fresh) {
+          // A previous save may still be playable. Keep its tab available,
+          // but never leave its preview or start action on the new slot.
+          code = '';
+          stage.replaceChildren(noRoster);
+          const retry = button('Zkusit znovu',async () => {
+            retry.disabled = true;
+            retry.textContent = 'Načítám postavy…';
+            try { await retryPeople(); } catch { /* The same slot stays available for retry. */ }
+            if (retry.isConnected) choose(p);
+          },'fp-go');
+          actions.replaceChildren(retry);
+          contents.scrollTop = 0;
+          return;
+        }
+        if (noRoster.isConnected) stage.replaceChildren(canvas,hint,view);
+        let change;
         if (p.existing) {
-          if (missingModel(p.code)) details.append(el('p','','Původní model se nenačetl. Dočasně použijeme náhradní vzhled.'));
-          preview(original || (missingModel(p.code) ? defaultLook(baseId()) : initial),false);
+          const missing = missingModel(p.code);
+          if (missing) details.append(el('p','','Původní model se nenačetl. Dočasně použijeme náhradní vzhled.'));
+          preview(validLook(p.code) || (!missing && validLook(person?.look)) || newPlayerLook(baseId()) || defaultLook(baseId()),false);
         } else {
           const fields = el('div','fp-fields');
           contents.append(fields);
-          const change = value => creatorFields(fields,value,portrait,preview,true);
+          change = value => {
+            const dice=button('Náhodná postava',null,'fp-random');
+            const back=button('Zpět',null,'fp-back');
+            const go=button('Začít v Pardubicích',null,'fp-go');
+            actions.replaceChildren(back,dice,go);
+            creatorFields(fields,value,portrait,preview,{compact:true,go,back,dice,
+              onStep(step) {
+                detail=step===2 ? 'torso' : 'face';
+                tabs.hidden=step!==0 || available.length===1;
+                details.hidden=step!==0;
+                const rules=contents.querySelector('.fp-rules');
+                if (rules) rules.hidden=step!==2;
+              },
+              finish:() => start('start')});
+          };
           if (fromAccount) details.append(button('Použít vzhled z účtu', () => change(fromAccount),'fp-link'));
-          const legacy = validLook(relaxedSlot?.code);
-          if (legacy) details.append(button('Použít původní vzhled', () => change(legacy),'fp-link'));
-          // A saved look stays on its own slot. Start a fresh slot in the
-          // new collection even when the account still wears a legacy body.
-          const humans = creatorOptions().identities.length;
-          const fresh = humans && !describeLook(initial)?.body.hg ? newPlayerLook(baseId()) : initial;
-          change(draft || fresh);
-          if (!humans && typeof DecompressionStream === 'function') {
-            const note = el('p','','Nové postavy se nenačetly. Původní modely můžeš používat dál.');
-            const retry = button('Načíst nové postavy',async () => {
-              const before = code;
-              retry.disabled = true;
-              retry.textContent = 'Načítám postavy…';
-              try { await retryPeople(); } catch { /* Keep the editable draft. */ }
-              if (!retry.isConnected) return;
-              if (creatorOptions().identities.length) {
-                note.remove();
-                retry.remove();
-                change(code === before ? newPlayerLook(baseId()) : code);
-              } else {
-                retry.disabled = false;
-                retry.textContent = 'Zkusit znovu';
-              }
-            },'fp-link');
-            details.append(note,retry);
-          }
+          const other = creatorLook(relaxedSlot?.code);
+          if (other && other !== fromAccount) details.append(button('Použít uložený vzhled', () => change(other),'fp-link'));
         }
         let realistic = true;
         if (!p.local || relaxedSlot) {
@@ -216,7 +227,8 @@ export function chooseFreeCharacter() {
             actions.lastChild.onclick = redirect;
           }
         }
-        buttons();
+        if (change) change(fresh);
+        else buttons();
         contents.scrollTop = 0;
       }
       if (available.length === 1) tabs.append(el('strong','',labels(selected)));

@@ -198,7 +198,7 @@ class Palac {
     this.downstairs=ride?garageView(ride.x,ride.z,ride.y):p.y<BASE-2&&garage(u,v);
     moveArms(this,dt,ride);
     this.k.fittings.debris.step(dt);
-    if(!this.todo.size)this.visitors.step(dt,this.k.scene,u,v,(p.y-BASE)/H,this.detail);
+    if(!this.todo.size)this.visitors.step(dt,this.k.scene,u,v,(p.y-BASE)/H,this.detail,this.k.lighting.visitor);
     if(!this.todo.size)this.salon.step(dt,p);
     dressNearby(this.k,u,v,(p.y-BASE)/H);
     this.k.materials.in.color.setScalar(1-.17*night);

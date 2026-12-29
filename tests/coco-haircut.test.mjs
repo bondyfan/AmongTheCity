@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { register } from 'node:module';
 import { setCatalog } from '../js/characters/cast.js';
 import { decodeLook, encodeLook, validLook, sanitizeLook, withCut, lookOf, setLookFor,
   cuts, loadMyLook, saveMyLook, selectLookSlot } from '../js/characters/appearance.js';
@@ -9,6 +10,7 @@ import { parse, serialize } from '../js/savegame.js';
 import { Room } from '../server-city/room.js';
 
 const manifest = JSON.parse(readFileSync(new URL('../public/assets/people/manifest.json',import.meta.url)));
+manifest.avatars.push(...JSON.parse(readFileSync(new URL('../public/assets/people/hg/manifest.json',import.meta.url))).avatars);
 setCatalog(manifest.avatars);
 
 test('all playable faces keep their identity, even with no separate hair mesh', () => {
@@ -16,9 +18,8 @@ test('all playable faces keep their identity, even with no separate hair mesh', 
     const original = encodeLook({body:a.id});
     for (const cut of Object.keys(cuts)) {
       const styled = withCut(original,cut);
-      if (a.hg) {
-        assert.equal(styled,original);
-        assert.equal(validLook(styled),a.creator === true ? original : null);
+      if (a.hg && a.creator !== true) {
+        assert.equal(validLook(styled),null);
         continue;
       }
       assert.equal(validLook(styled),styled);
@@ -26,7 +27,8 @@ test('all playable faces keep their identity, even with no separate hair mesh', 
       assert.equal(withCut(styled,''),original);
     }
   }
-  for (const bad of ['2-m01-m01', '2-m01-m01-evil','2-m01-m01-toString','1-m01-m01-wave','2-m01-m01-crop-','2-m01-m01-__proto__']) {
+  for (const bad of ['2-m01-m01', '2-m01-m01-evil','2-m01-m01-toString','1-m01-m01-wave','2-m01-m01-crop-','2-m01-m01-__proto__',
+    '6Zowen','6C','6Hhg_owen','6Wm01','6CF-','6Wgwen-'+'b'.repeat(25),'6HF-'+'_'.repeat(27)]) {
     assert.equal(sanitizeLook(bad),'');
   }
   assert.equal(encodeLook({body:'m01',cut:[]}), '');
@@ -75,5 +77,67 @@ test('the room pins the login identity and permits only known cosmetic ids on th
       assert.equal(packet.ap,'1-f01-f01');
       assert.equal(withCut(packet.ap,packet.cut),cut==='wave'?'2-f01-f01-wave':'1-f01-f01');
     }
+  }
+});
+
+test('COCO serves a complete HG actor and previews only on that instance',async t=>{
+  register(new URL('./three-alias.mjs',import.meta.url));
+  const { Scene, Texture } = await import('three');
+  const { loadHG } = await import('../js/characters/hg.js');
+  const { clearPeople, setPeopleReady } = await import('../js/characters/avatars.js');
+  const { makeHuman } = await import('../js/characters/human.js');
+  const { Salon } = await import('../js/palac/coco/service.js');
+  const { location, floor } = await import('../js/palac/coco/staff.js');
+  t.mock.method(globalThis,'fetch',async f=>new Response(readFileSync(new URL('../public/'+f,import.meta.url))));
+  const entry = manifest.avatars.find(a=>a.id==='hg_owen');
+  const av = await loadHG('assets/people/',entry,new Texture(),true);
+  setPeopleReady(true);
+  const actor = makeHuman(av,{uid:'customer'},{near:true});
+  const player = {_cit:actor,pos:location(-1.51,3.98),y:floor};
+  const salon = new Salon({scene:new Scene()});
+  const doc = globalThis.document;
+  t.after(()=>{
+    globalThis.document=doc;
+    salon.dispose();
+    actor.dispose();
+    clearPeople();
+  });
+  // The staff apron paints a wordmark on a canvas.
+  globalThis.document={createElement:()=>({getContext:()=>({fillText(){}})})};
+  assert.equal(av.ranges.head,undefined);
+  // A partial bank with only uniforms has no fallback for the staff.
+  av.kind='police';
+  salon.step(1/60,player);
+  assert.equal(salon.staff.length,0);
+  av.kind='adult';
+  salon.step(1/60,player);
+  assert.equal(salon.staff.length,6);
+  const barber = salon.nearest(player);
+  assert.equal(barber.name,'Adam');
+  const mesh = actor.parts.cluster;
+  const { baseId } = await import('../js/identity.js');
+  const host={available:()=>true,unavailable:t.mock.fn()};
+  setLookFor(baseId(),'1-hg_unloaded-hg_unloaded');
+  assert.ok(salon.use(player,host));
+  setLookFor(baseId(),'');
+  mesh.hgFace=g=>g;
+  assert.ok(salon.use(player,host));
+  delete mesh.hgFace;
+  assert.equal(host.unavailable.mock.callCount(),2);
+  assert.ok(!salon.visit);
+  const original = av.geometry.index;
+  for (const cut of Object.keys(cuts)) {
+    actor.haircut(cut,true);
+    const locks=actor.group.children.filter(m=>m.name===cuts[cut]);
+    assert.equal(locks.length,1);
+    assert.ok(locks[0].visible && locks[0].geometry.index.count>0);
+    assert.equal(locks[0].skeleton,mesh.skeleton);
+    assert.ok(mesh.hgCut(mesh.geometry).index.count<original.count);
+    assert.equal(barber.actor.parts.cluster.hgCut,undefined);
+    assert.equal(av.geometry.index,original);
+    actor.haircut('');
+    assert.equal(locks[0].parent,null);
+    assert.equal(mesh.hgCut,null);
+    assert.equal(mesh.geometry,av.geometry);
   }
 });

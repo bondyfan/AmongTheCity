@@ -82,24 +82,62 @@ export class MobileStart extends FirstFrame {
     this.arm();
   }
 
+  // The city frame proves the GPU works. A new character also needs a
+  // picture from the film, which can arrive on a separate video clock.
+  canReveal(graphics, filming, phase) {
+    if (this.problem || this.interrupted) return false;
+    if (this.opening && filming) return false;
+    if (!this.ready(graphics)) {
+      if (!this.opening && this.frame) phase('Čekám na dokončení snímku ve WebGPU');
+      return false;
+    }
+    if (!filming) return true;
+    this.opening = this.frame.backend;
+    phase('Spouštím film');
+    return false;
+  }
+
+  picture(graphics, video) {
+    if (!this.opening || this.problem || this.interrupted || this.host.document.hidden ||
+        graphics.active !== 'webgpu' || graphics.backend !== this.opening || !this.opening.canvas.isConnected) return false;
+    if (video) return true;
+    // The first live camera needs its own completed submission. A previous
+    // street view cannot stand in for the train when the movie is missing.
+    if (!this.live) {
+      this.live = true;
+      this.frame = null;
+    }
+    return this.ready(graphics);
+  }
+
+  contextInterrupted(lost) {
+    if (this.problem || this.interrupted === lost) return;
+    this.interrupted = lost;
+    this.frame = this.oldest = null;
+    this.dismiss?.();
+    this.dismiss = null;
+    if (this.label) this.arm();
+    if (lost) this.dismiss = this.offer(this.host, 'Vykreslování se přerušilo. Čekám na obnovení grafiky.');
+  }
+
   arm() {
     this.host.clearTimeout(this.timer);
-    if (this.problem) return;
+    if (this.problem || this.interrupted) return;
     this.dismiss?.();
     this.dismiss = null;
     if (!this.label || this.host.document.hidden) return;
     this.timer = this.host.setTimeout(() => {
       if (!this.host.document.hidden && !this.host.document.getElementById?.('atc-creator'))
-        this.dismiss = this.offer(this.host, '„' + this.label + '“ trvá déle. Můžeš ještě počkat.');
+        this.dismiss = this.offer(this.host, this.label + '… Můžeš ještě počkat nebo obnovit stránku.');
     }, 25000);
   }
 
   fail(error, gpu = false) {
-    if (!this.label) return;
     this.problem = true;
     this.host.clearTimeout(this.timer);
     this.dismiss?.();
-    this.dismiss = this.offer(this.host, '„' + this.label + '“ ' + startProblem(error, gpu));
+    const phase = this.label ? '„' + this.label + '“ ' : '';
+    this.dismiss = this.offer(this.host, phase + startProblem(error, gpu));
   }
 
   stop() {
@@ -108,28 +146,29 @@ export class MobileStart extends FirstFrame {
     this.dismiss?.();
     this.clear?.();
     this.label = this.dismiss = this.clear = this.frame = this.oldest = null;
-    this.problem = false;
+    this.problem = this.interrupted = this.live = false;
+    this.opening = null;
   }
 
-  // During the existing 45 s startup window check the queue just three
-  // times, outside the render loop. The very same unresolved submission
-  // across two checks is a stall. Don't count time away from the tab.
+  // Watch the first 45 s and any longer opening outside the render loop.
+  // The same pending submission across two visible checks is a stall.
   entered() {
-    const queue = this.frame?.backend.pending;
+    const queue = (this.frame?.backend ?? this.opening)?.pending;
     this.stop();
     this.clear = markStart(this.host, 'První chvíle ve městě');
     let remaining = 3;
     this.host.document.addEventListener('visibilitychange', this.visibility);
     const check = () => {
-      const oldest = !this.host.document.hidden && queue?.[0];
+      const oldest = !this.host.document.hidden && !this.interrupted && queue?.[0];
       if (oldest && oldest === this.oldest) {
         this.dismiss = this.offer(this.host, 'Čekám na dokončení snímku ve WebGPU.');
-        const resume = () => { if (this.oldest === oldest) this.stop(); };
-        oldest.then(resume, resume);
+        const resume = () => { if (!this.problem && this.oldest === oldest) this.stop(); };
+        oldest.then(resume, error => { if (this.oldest === oldest) this.fail(error,true); });
         return;
       }
       this.oldest = oldest;
-      if (--remaining) this.timer = this.host.setTimeout(check, 15000);
+      if (--remaining > 0 || this.interrupted || this.host.document.body?.classList.contains('story-cinema'))
+        this.timer = this.host.setTimeout(check, 15000);
       else this.stop();
     };
     this.timer = this.host.setTimeout(check, 15000);

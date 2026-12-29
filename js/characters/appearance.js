@@ -2,14 +2,16 @@
 //
 // The original style stays byte-for-byte v1. A custom haircut adds a
 // fourth field in v2. Version 3 binds one HG identity to its face values.
-// Version 4 stores a named player preset and optional edits relative to it.
+// Version 4 stores a named player preset. Version 5 also adjusts the body.
+// In v6 a cut letter replaces the first separator so even the longest
+// HG identity with all 54 edits fits the existing 39-character packet.
 //
 // Pure: no three, no DOM beyond a guarded localStorage. A code is only ever
 // trusted as far as the catalogue confirms it: an id this build does not have
 // falls back to something it does, on every screen the same way.
 
 import { catalog, entry, pool, strHash } from './cast.js';
-import { decodeFaceLook, packFace, FRANK_BODY } from './face-code.js';
+import { decodeFaceLook, packFace, packBody, zeroFaceCode, FRANK_BODY } from './face-code.js';
 
 export const LOOK_VERSION = '2';
 export const LOOK_KEY = 'atc-look';
@@ -18,33 +20,48 @@ let slot = LOOK_KEY;
 // Keep the confirmed choice usable for this game when storage is blocked.
 let sessionLook;
 export const cuts = Object.freeze({ crop: 'Krátká ofina', wave: 'Vlna na stranu', crest: 'Vysoké číro' });
+const cutLetter = {crop:'C', wave:'W', crest:'H'};
+const styledHG = /^6([CWH])([a-z]{1,9}|F)(?:-([A-Za-z0-9_-]{25}(?:[A-Za-z0-9_-]{2})?))?$/;
 const SHAPE = /^([12])-([a-z0-9_]{1,12})-([a-z0-9_]{1,12})(?:-([a-z]{1,8}))?$/;
 
 /** { head, body } to a code. */
 export function encodeLook(look) {
   const body = String(look?.body ?? ''), head = String(look?.head ?? body);
   const cut = look?.cut;
-  if (look?.preset != null) {
-    if (look.preset !== 'frank' || body !== FRANK_BODY || head !== body || cut != null) return '';
+  if (cut != null && (typeof cut !== 'string' || !Object.hasOwn(cuts, cut))) return '';
+  if (look?.preset != null || look?.face != null || look?.proportions != null || (cut && body.startsWith('hg_'))) {
+    if (head !== body || !/^hg_[a-z]{1,9}$/.test(body)) return '';
+    if (look.preset != null && (look.preset !== 'frank' || body !== FRANK_BODY)) return '';
     const payload = look.face == null ? '' : packFace(look.face);
-    if (payload == null) return '';
-    return payload ? '4-frank-'+payload : '4-frank';
-  }
-  if (look?.face != null) {
-    if (cut != null || head !== body || !/^hg_[a-z]{1,9}$/.test(body)) return '';
-    const payload = packFace(look.face);
-    if (payload == null) return '';
+    const shape = look.proportions == null ? '' : packBody(look.proportions);
+    if (payload == null || shape == null) return '';
+    if (cut) {
+      const edits = shape ? (payload || zeroFaceCode)+shape : payload;
+      return '6'+cutLetter[cut]+(look.preset ? 'F' : body.slice(3))+(edits ? '-'+edits : '');
+    }
+    if (shape) return '5-'+(look.preset ? 'F' : body.slice(3))+'-'+(payload || zeroFaceCode)+shape;
+    if (look.preset) return payload ? '4-frank-'+payload : '4-frank';
     if (payload) return '3-'+body.slice(3)+'-'+payload;
   }
-  if (cut != null && (typeof cut !== 'string' || !Object.hasOwn(cuts, cut))) return '';
   const code = cut ? `${LOOK_VERSION}-${head}-${body}-${cut}` : `1-${head}-${body}`;
   return decodeLook(code) ? code : '';
 }
 
 /** A code to { head, body }, or null when it is not one. Nothing is checked against the catalogue. */
 export function decodeLook(code) {
-  if (typeof code === 'string' && code.length < 40 && /^[34]-/.test(code)) return decodeFaceLook(code);
-  const m = typeof code === 'string' && code.length < 40 && SHAPE.exec(code);
+  if (typeof code !== 'string' || code.length >= 40) return null;
+  if (/^[345]-/.test(code)) return decodeFaceLook(code);
+  if (code[0] === '6') {
+    const match = styledHG.exec(code);
+    if (!match) return null;
+    const [, letter, id, edits] = match;
+    const cut = Object.keys(cutLetter).find(k => cutLetter[k] === letter);
+    const base = edits?.length === 27 ? decodeFaceLook('5-'+id+'-'+edits)
+      : id === 'F' ? decodeFaceLook(edits ? '4-frank-'+edits : '4-frank')
+      : edits ? decodeFaceLook('3-'+id+'-'+edits) : {head:'hg_'+id,body:'hg_'+id};
+    return base && {...base,cut};
+  }
+  const m = SHAPE.exec(code);
   if (!m) return null;
   const [, version, head, body, cut] = m;
   if (version === '1') return cut ? null : { head, body };
@@ -56,7 +73,6 @@ export function decodeLook(code) {
 export function withCut(code, cut) {
   const clean = sanitizeLook(code);
   const d = decodeLook(clean);
-  if (d && fixedIdentity(d.body)) return clean;
   if (!d || (cut !== '' && (typeof cut !== 'string' || !Object.hasOwn(cuts, cut)))) return clean;
   return encodeLook({ ...d, cut: cut || null });
 }
@@ -67,7 +83,7 @@ const fixedIdentity = id => id.startsWith('hg_') || entry(id)?.hg === true;
 export function sanitizeLook(code) {
   const d = decodeLook(code);
   if (!d) return '';
-  if (d.face) return code;
+  if (d.face || code[0] === '6') return code;
   return fixedIdentity(d.body) || fixedIdentity(d.head) ? encodeLook({body:d.body}) : code;
 }
 
@@ -97,49 +113,42 @@ export function validLook(code) {
   if (!d) return null;
   const b = entry(d.body);
   if (!wearable(b)) return null;
-  if (b.hg) return encodeLook({body:b.id,face:d.face,preset:d.preset});
+  if (b.hg) return encodeLook(d);
   const h = entry(d.head);
   return encodeLook({ body: b.id, head: wearable(h) && fits(h, b) ? h.id : b.id, cut: d.cut });
 }
 
-/** The look a uid gets before its player has chosen one. */
+// Rendering a peer or an unavailable save can still need the old catalogue.
+// This fallback must never feed a new character draft.
 export function defaultLook(uid) {
-  const { identities, legacy } = creatorOptions();
-  const all = identities.length ? identities : legacy;
+  const { identities } = creatorOptions();
+  const all = identities.length ? identities : catalog().filter(wearable);
   if (!all.length) return '';
   const b = all[strHash(uid) % all.length];
   return encodeLook({ body: b.id, head: b.id });
 }
 
-// Only a new player starts male. Leave the uid-based fallback for strangers intact.
+// An empty result means the editor must offer a retry.
 export function newPlayerLook(uid) {
-  const { identities, legacy } = creatorOptions();
-  const men = (identities.length ? identities : legacy).filter(a => a.sex === 'm' && a.head !== false);
-  return men.length ? encodeLook({body:men[strHash(uid)%men.length].id}) : defaultLook(uid);
+  const { identities } = creatorOptions();
+  const men = identities.filter(a => a.sex === 'm');
+  const list = men.length ? men : identities;
+  return list.length ? encodeLook({body:list[strHash(uid)%list.length].id}) : '';
 }
 
 const STYLE_NAMES = { casual: 'Ležérní', smart: 'Elegantní', sport: 'Sportovní', work: 'Pracovní', party: 'Večerní' };
-const STYLE_ORDER = ['casual', 'sport', 'smart', 'party', 'work'];
 export const styleName = (s) => STYLE_NAMES[s] ?? s;
 
-/**
- * The two sets never share a parts list. Only legacy models can supply
- * interchangeable heads, haircuts and outfits.
- */
+// Existing saves and network packets still use validLook. Only complete,
+// approved HG identities may be offered, imported or confirmed in a creator.
+const selectable = a => a?.hg === true && wearable(a);
 export function creatorOptions() {
-  const all = catalog().filter(wearable);
-  const identities = all.filter(a => a.hg);
-  const legacy = all.filter(a => !a.hg);
-  const sexes = ['m', 'f'].filter((s) => legacy.some((a) => a.sex === s));
-  const of = (sex, tone) => legacy.filter((a) => a.sex === sex && (a.tone ?? 0) === tone);
-  return {
-    sexes,
-    tones: (sex) => [...new Set(legacy.filter((a) => a.sex === sex).map((a) => a.tone ?? 0))].sort((a, b) => a - b),
-    heads: (sex, tone, body) => of(sex, tone).filter(a => a.head !== false && (!body || fits(a, body))),
-    styles: (sex, tone) => STYLE_ORDER.filter((s) => of(sex, tone).some((a) => (a.style ?? 'casual') === s)),
-    bodies: (sex, tone, style) => of(sex, tone).filter((a) => (a.style ?? 'casual') === style),
-    all, identities, legacy,
-  };
+  return {identities:catalog().filter(selectable)};
+}
+
+export function creatorLook(code) {
+  const d = decodeLook(code);
+  return d && selectable(entry(d.body)) && d.head === d.body && validLook(code) === code ? code : null;
 }
 
 /** Where a code sits in the creator: { sex, tone, style, head, body } (entries), or null. */
@@ -148,7 +157,8 @@ export function describeLook(code) {
   if (!d) return null;
   const body = entry(d.body), head = entry(d.head);
   return { sex: body.sex, tone: body.tone ?? 0, style: body.style ?? 'casual', head, body,
-    ...(d.cut && {cut:d.cut}), ...(d.face && {face:d.face}), ...(d.preset && {preset:d.preset}) };
+    ...(d.cut && {cut:d.cut}), ...(d.face && {face:d.face}), ...(d.preset && {preset:d.preset}),
+    ...(d.proportions && {proportions:d.proportions}) };
 }
 
 // ---- who has chosen what -------------------------------------------------------

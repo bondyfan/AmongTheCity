@@ -30,6 +30,7 @@ import { makeMaterials, buildChunkMeshes, buildChunkMeshesGen, buildBuildingsMes
 import { streetPull, groundPath } from './footslab.js';
 import { railGradeY } from './geo.js';
 import { takeMeshPool, prewarmMeshPool } from './meshpool.js';
+import { MeshLandings } from './mesh-landings.js';
 import { GardenStream } from './garden-stream.js';
 import { PierStream } from './piers/world.js';
 import { pierApproach, pierPathY } from './piers/approach.js';
@@ -911,8 +912,7 @@ export class CityWorld {
     // generator stays as the fallback, and the cooldown still spaces STARTS.
     const budget = performance.now() + this.buildBudgetMs;
     this.pool?.poll();
-    this._landFlights(budget, fx, fz, outer);
-    this._landRibbons();
+    const backlog = this._landMeshes(budget, fx, fz, outer);
     if (this._syncFlight) this._pumpBuild(budget, fx, fz, outer);
     const coolOff = this.buildCooldownMs
       && performance.now() - (this._lastBuildAt ?? 0) < this.buildCooldownMs;
@@ -956,7 +956,7 @@ export class CityWorld {
       // the cooldown yields only to a FIRST build right under the player —
       // a hole in the ground beats a wait, but everything already standing
       // (in-place rebuilds included) can wait its turn
-      if (coolOff && !(ring <= 2 && covering)) break;
+      if ((coolOff || backlog) && !(ring <= 2 && covering)) break;
       const lod = covering && cheapFill ? 'ground' : this._wantedLod(key, ring);
       // …and if nothing could take it, stop: the rest of this frame's
       // iterations would keep re-offering the same key to the same full pool
@@ -971,7 +971,7 @@ export class CityWorld {
       this._roadPlan = roadDemand(this, focus);
       this._ribbonDue = true;
     }
-    if (this._ribbonDue && performance.now() < budget) this._sweepFarRibbons(focus, budget, this._roadPlan);
+    if (!backlog && this._ribbonDue && performance.now() < budget) this._sweepFarRibbons(focus, budget, this._roadPlan);
     // drop cells far behind us (hysteresis +2 so the edge doesn't flicker)
     for (const [key, group] of this.built) {
       const [cx, cz] = key.split(',').map(Number);
@@ -1307,18 +1307,29 @@ export class CityWorld {
     return true;
   }
 
+  _landMeshes(budget, fx, fz, outer) {
+    if (!this._inflight.size && !this._ribbonFlights?.size) return false;
+    const frame = new MeshLandings(this, budget);
+    // If a road had to wait, let it take the first slot next frame. Under
+    // continuous load neither queue can keep the other from making progress.
+    const roadsFirst = frame.driving && this._roadsNext;
+    if (roadsFirst) this._landRibbons(frame);
+    this._landFlights(budget, fx, fz, outer, frame);
+    this._roadsNext = roadsFirst ? false : this._landRibbons(frame.driving ? frame : null);
+    // Do not refill every freed worker slot while complete replies pile up.
+    return frame.driving && frame.waiting;
+  }
+
   /**
    * Bring in whatever the workers have finished. A decode is fractions of a
    * millisecond (the bytes go straight to BufferAttribute), but the scene work
    * around it is not free, so at least one lands per frame and the rest only
    * while the budget holds — the same rule the slice pump follows.
    */
-  _landFlights(budget, fx, fz, outer) {
+  _landFlights(budget, fx, fz, outer, frame = new MeshLandings(this, budget)) {
     if (!this._inflight.size) return;
-    let landed = 0, bytes = 0;
     for (const flight of [...this._inflight.values()]) {
       if (!flight.job?.done) continue;
-      if (landed++ && performance.now() > budget) break;
       // WHAT LANDS HERE IS PAID FOR IN THE NEXT DRAW. Taking a worker chunk
       // costs this thread 0.2 ms, so the millisecond budget above let forty
       // of them land in one frame once the pool was healthy, and the renderer
@@ -1327,9 +1338,7 @@ export class CityWorld {
       // streamer itself asleep. So a frame also takes a bounded WEIGHT of
       // geometry (always one chunk, however big): about two full cells, or
       // twenty of the ground-only cells a jet needs.
-      if (landed > 1 && bytes > (this.landBytes ?? Infinity)) break;
-      const bufs = flight.job.reply?.payload?.buffers;
-      if (bufs) for (let i = 0; i < bufs.length; i++) bytes += bufs[i].byteLength;
+      if (!frame.take(flight.job)) break;
       this._inflight.delete(flight.key);
       let out;
       try {
@@ -1380,6 +1389,11 @@ export class CityWorld {
       return;
     }
     this._syncFlight = null;
+    if (inf.lod === 'roads') {
+      this._ribbonFlights.delete(inf.key);
+      this._finishRibbon(inf.key, it.value);
+      return;
+    }
     this._inflight.delete(inf.key);
     this._finalizeBuild(inf, it.value ?? null, fx, fz, outer,
       !!cn?.missed, !!gr?.missed);
@@ -1583,6 +1597,19 @@ export class CityWorld {
           continue;
         }
       }
+      // When the pool is unavailable or rejects a road, use the same
+      // resumable slot as terrain. The old road stays until the last slice.
+      if (this.workersFirst) {
+        if (this._syncFlight) { this._ribbonDue = true; break; }
+        const gen = buildChunkMeshesGen(this.city, cx, cz, this.mats, 'roads');
+        this._syncFlight = { key: hk, lod: 'roads', gen };
+        (this._ribbonFlights ??= new Map()).set(hk, this._syncFlight);
+        if (!this._farRibbons.has(hk)) this._farRibbons.set(hk, null);
+        this._dirtyRibbons?.delete(hk);
+        this._pumpBuild(budget);
+        builds++;
+        continue;
+      }
       const group = buildChunkMeshes(this.city, cx, cz, this.mats, 'roads');
       this._dirtyRibbons?.delete(hk);
       this._replaceRibbon(hk, group);
@@ -1608,11 +1635,12 @@ export class CityWorld {
     if (group) this.scene.add(freezeStatic(group));
   }
 
-  /** Take the far ribbons the workers have finished. Once a frame; nearly free. */
-  _landRibbons() {
-    if (!this._ribbonFlights?.size) return;
+  /** Return true if a completed road is still waiting for its upload. */
+  _landRibbons(frame) {
+    if (!this._ribbonFlights?.size) return false;
     for (const [hk, fl] of this._ribbonFlights) {
-      if (!fl.job.done) continue;
+      if (!fl.job?.done) continue;
+      if (frame && !frame.take(fl.job)) return true;
       this._ribbonFlights.delete(hk);
       let out = null;
       try { out = fl.pool.finish(fl.job, this.mats); }
@@ -1629,16 +1657,20 @@ export class CityWorld {
         (this._ribbonLocal ??= new Set()).add(hk);
         continue;
       }
-      // the real chunk may have arrived, or the home left the window, while
-      // the ribbon was away
-      if (!this._farRibbons.has(hk) || this._detail.get(hk) === 'full') {
-        shed(out.group);
-        this._farRibbons.delete(hk);
-        continue;
-      }
-      this._replaceRibbon(hk, out.group);
-      if (this._dirtyRibbons?.has(hk) || !this._roadPlan?.needed.has(hk)) this._ribbonDue = true;
+      this._finishRibbon(hk, out.group);
     }
+    return false;
+  }
+
+  _finishRibbon(hk, group) {
+    // The full chunk may have arrived while this road was being built.
+    if (!this._farRibbons.has(hk) || this._detail.get(hk) === 'full') {
+      shed(group);
+      this._farRibbons.delete(hk);
+      return;
+    }
+    this._replaceRibbon(hk, group);
+    if (this._dirtyRibbons?.has(hk) || !this._roadPlan?.needed.has(hk)) this._ribbonDue = true;
   }
 
   /**

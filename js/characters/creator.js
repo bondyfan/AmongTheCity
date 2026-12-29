@@ -3,9 +3,7 @@
 // Campaign, settings and the signed-in multiplayer picker. The free-play
 // screen embeds the same draft controls and the same WebGPU portrait.
 //
-// What it offers is whatever the loaded catalogue has: the lists are computed,
-// never written down here. With no people bank loaded there is nothing to
-// choose from and showCreator() resolves at once with the code it was given.
+// The editor offers HG only. Older saved codes still work outside the picker.
 //
 // As a step before the game (from the menu) it has one way out, forward. As a
 // dialog over the running game it follows the house rules for dialogs: Escape
@@ -14,9 +12,9 @@
 
 import { MENU_CSS } from '../menustyle.js';
 import { creatorFields } from './creator-fields.js';
-import { el } from '../panel.js';
+import { el, makePanel } from '../panel.js';
 import { peopleReady } from './avatars.js';
-import { creatorOptions, validLook, newPlayerLook, loadMyLook, saveMyLook, setLookFor, missingModel } from './appearance.js';
+import { creatorLook, creatorOptions, validLook, newPlayerLook, loadMyLook, saveMyLook, setLookFor, missingModel } from './appearance.js';
 import { baseId } from '../identity.js';
 
 function css(id, text) {
@@ -35,11 +33,41 @@ export function myLook() {
 
 /** Keep a choice: storage, and the registry every body is built from. */
 export function commitLook(code) {
-  const c = validLook(code);
+  const c = creatorLook(code);
   if (!c) return '';
   saveMyLook(c);
   setLookFor(baseId(), c);
   return c;
+}
+
+// A partially loaded roster can still render an old save. Keep the picker
+// closed until at least one approved player model is actually available.
+function retryModels() {
+  return new Promise(resolve => {
+    let ready = false;
+    const panel = makePanel({title:'Postavy se nenačetly',narrow:true,onClose() {
+      panel.root.remove();
+      resolve(ready);
+    }});
+    const retry = el('button','atc-btn','Zkusit znovu');
+    retry.type = 'button';
+    retry.onclick = async () => {
+      retry.disabled = true;
+      retry.textContent = 'Načítám postavy…';
+      try {
+        const {loadPeople, PEOPLE_BASE} = await import('./peopleload.js');
+        if (panel.isOpen) await loadPeople(PEOPLE_BASE,true);
+      } catch { /* Leave the retry available. */ }
+      if (!panel.isOpen) return;
+      ready = creatorOptions().identities.length > 0;
+      if (ready) return panel.close();
+      retry.disabled = false;
+      retry.textContent = 'Zkusit znovu';
+    };
+    panel.body.append(el('p','atc-pn-note','Uložený vzhled zůstává beze změny.'),retry);
+    panel.open();
+    retry.focus();
+  });
 }
 
 /**
@@ -50,8 +78,11 @@ export function commitLook(code) {
  * Resolves with the chosen code, already committed.
  */
 export async function showCreator({ code = myLook(), modal = false, commit = true, start = modal ? 'Uložit vzhled' : '▶ Hrát' } = {}) {
-  if (!peopleReady() || typeof document === 'undefined') return validLook(code) ?? null;
-  if (!creatorOptions().all.length || (!modal && missingModel(code))) return null;
+  if (!peopleReady() || typeof document === 'undefined' || (!modal && missingModel(code))) return null;
+  if (!creatorOptions().identities.length && !await retryModels()) return null;
+  const saved = creatorLook(code);
+  const initial = saved || newPlayerLook(baseId());
+  if (!initial) return null;
   const { makeStage } = await import('./creatorstage.js');
   css('atc-menu-css', MENU_CSS);
 
@@ -68,15 +99,15 @@ export async function showCreator({ code = myLook(), modal = false, commit = tru
     const side = el('div', 'atc-cr-side'), card = el('div', 'atc-cr-card');
     card.append(el('div', 'atc-cr-kicker', modal ? 'Vzhled postavy' : 'Poslední vlak · než vyrazíš'),
       el('h2', 'atc-cr-title', 'Tvoje postava'),
-      el('p', 'atc-cr-sub', missingModel(code) ? 'Původní model se nenačetl. Uložením vzhled nahradíš.' : 'Vyber si, jak budeš ve městě vypadat.'));
+      el('p', 'atc-cr-sub', code && !saved ? 'Dosavadní vzhled se změní až po uložení.' : 'Vyber si, jak budeš ve městě vypadat.'));
     // the choices scroll if they must; the buttons under them never leave the screen
     const list = el('div', 'atc-cr-list');
     card.appendChild(list);
     const foot = el('div', 'atc-cr-foot');
     const dice = el('button', 'atc-menu-btn atc-cr-quiet atc-cr-random', '🎲 Náhodně'); dice.type = 'button';
     const go = el('button', 'atc-menu-btn primary', start); go.type = 'button';
-    foot.append(dice, go);
-    if (modal) { const back = el('button', 'atc-menu-btn atc-cr-quiet', 'Zpět'); back.type = 'button'; back.addEventListener('click', () => close(null)); foot.prepend(back); }
+    const back = el('button', 'atc-menu-btn atc-cr-quiet', 'Zpět'); back.type = 'button';
+    foot.append(back,dice,go);
     card.appendChild(foot);
     side.appendChild(card);
     root.append(stageBox, side);
@@ -84,18 +115,19 @@ export async function showCreator({ code = myLook(), modal = false, commit = tru
     const stage = makeStage(canvas);
     requestAnimationFrame(() => root.classList.add('atc-cr-in'));
 
-    let zoom = false;
-    function focus(closeup) {
+    let zoom = false, detail = 'face';
+    function focus(closeup = zoom) {
       zoom = closeup;
-      view.textContent = zoom ? 'Celá postava' : 'Detail tváře';
-      stage.focus(zoom ? 'face' : 'body');
+      view.textContent = zoom ? 'Celá postava' : detail==='torso' ? 'Detail těla' : 'Detail tváře';
+      stage.focus(zoom ? detail : 'body');
     }
-    const fields = creatorFields(list,validLook(code) ?? newPlayerLook(baseId()),stage,(next,closeup) => {
+    const fields = creatorFields(list,initial,stage,(next,closeup) => {
       stage.setLook(next);
       focus(closeup);
-    });
+    }, {go,back,dice,cancel:modal ? () => close(null) : null,
+      onStep:step => { detail=step===2 ? 'torso' : 'face'; },
+      finish:choice => close((commit ? commitLook : creatorLook)(choice) || null)});
     view.onclick = () => focus(!zoom);
-    dice.addEventListener('click',fields.random);
 
     let done = false;
     // a click outside counts only when its press began outside too
@@ -127,7 +159,6 @@ export async function showCreator({ code = myLook(), modal = false, commit = tru
       root.remove();
       resolve(result);
     }
-    go.addEventListener('click', () => close((commit ? commitLook : validLook)(fields.code()) || null));
     window.addEventListener('keydown', onKey, true);
     root.addEventListener('pointerup', onUp); root.addEventListener('pointercancel', reset);
     root.addEventListener('pointerdown', onDown); root.addEventListener('click', onClick);

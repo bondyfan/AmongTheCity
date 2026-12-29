@@ -1,5 +1,8 @@
+import { BufferAttribute } from '../../libs/three.module.js';
 import { signalVertexData } from './signals.js';
 import { packTile } from './tile-vertices.js';
+import { MOBILE } from '../mobile.js';
+import { writeMobileVertices } from './mobile-upload.js';
 
 // Pack only when a source attribute changes. City chunks can have normalized
 // byte colours and normals, interleaved data, and quantized positions.
@@ -15,13 +18,57 @@ export const vertexLayout = {
   ],
 };
 
+function hairRoot(root,floats,signed,k,b) {
+  if (root<0) {
+    const lift = -root*.0001/127;
+    floats[k]+=signed[b+16]*lift;
+    floats[k+1]+=signed[b+17]*lift;
+    floats[k+2]+=signed[b+18]*lift;
+    // Both sides of the rear UV seam use the same pigment. The
+    // shared 256 px tile bleeds into neighbouring cells at the seam.
+    floats[k+6]=26500/65535;
+    floats[k+7]=55900/65535;
+  } else if (root>0) floats[k+3] = root===127 ? 5 : 3+(root-1)/125;
+}
+
+function hgBytes(a,count,size,type,normalized) {
+  const standard=BufferAttribute.prototype;
+  return a?.count===count && a.itemSize===size && a.normalized===normalized &&
+    a.array?.constructor===type && a.getX===standard.getX &&
+    (size===1 || (a.getY===standard.getY && a.getZ===standard.getZ && a.getW===standard.getW));
+}
+
+// A near HG character can arrive with over 60,000 vertices. Reuse the
+// tile conversion for the shared channels. The four influence weights
+// are already the exact unorm8 bytes consumed by the shader.
+function packHG(a,floats,bytes,signed) {
+  const {position,normal,color,uv,feature,hgRoot,skinIndex,skinWeight}=a;
+  const count=position.count;
+  if (Object.getPrototypeOf(a)!==Object.prototype || Object.getOwnPropertyNames(a).length!==8 ||
+      normal?.count!==count || color?.count!==count || uv?.count!==count ||
+      !hgBytes(feature,count,1,Int8Array,false) || !hgBytes(hgRoot,count,1,Int8Array,false) ||
+      !hgBytes(skinIndex,count,4,Uint8Array,false) || !hgBytes(skinWeight,count,4,Uint8Array,true) ||
+      !packTile({position,normal,color,uv},floats,bytes,signed)) return false;
+  const f=feature.array, roots=hgRoot.array, j=skinIndex.array, w=skinWeight.array;
+  for (let i=0,k=0,b=0,h=0; i<count; i++,k+=12,b+=48,h+=4) {
+    floats[k+3]=f[i];
+    if (roots[i]) hairRoot(roots[i],floats,signed,k,b);
+    bytes[b+40]=j[h]; bytes[b+41]=j[h+1]; bytes[b+42]=j[h+2]; bytes[b+43]=j[h+3];
+    bytes[b+44]=w[h]; bytes[b+45]=w[h+1]; bytes[b+46]=w[h+2]; bytes[b+47]=w[h+3];
+  }
+  return true;
+}
+
 export function packVertices(a, target, first=0, end=a.position.count) {
   const { position:p, normal:n, color:c=a.tint, uv, surf, skinIndex:j, skinWeight:w, cfx, cpbr, duv, up01 } = a;
   const finish = surf ?? a.aSurvey ?? a.surface ?? a.finish ?? a.tex;
   const floats = target?.floats ?? new Float32Array(p.count * 12);
   const bytes = target?.bytes ?? new Uint8ClampedArray(floats.buffer);
   const signed = target?.signed ?? new Int8Array(floats.buffer);
-  if ((!target || target.initial) && first===0 && end===p.count && end>=2048 && packTile(a,floats,bytes,signed)) return floats;
+  if ((!target || target.initial) && first===0 && end===p.count && end>=2048) {
+    const pack=a.hgRoot ? packHG : packTile;
+    if (pack(a,floats,bytes,signed)) return floats;
+  }
   for (let i=first, k=first*12, b=first*48; i<end; i++, k+=12, b+=48) {
     floats[k] = p.getX(i);
     floats[k+1] = p.getY(i);
@@ -93,6 +140,8 @@ export function packVertices(a, target, first=0, end=a.position.count) {
     }
     if (j && w) {
       if (a.feature) floats[k+3] = a.feature.getX(i);
+      // Reuse the hair surface channel. The portrait has its own fibre data.
+      if (a.hgRoot && !a.pbr) hairRoot(a.hgRoot.getX(i),floats,signed,k,b);
       bytes[b+40] = j.getX(i);
       bytes[b+41] = j.getY(i);
       bytes[b+42] = j.getZ(i);
@@ -108,7 +157,7 @@ export function packVertices(a, target, first=0, end=a.position.count) {
 }
 
 const fields = ['position','normal','color','tint','uv','surf','aSurvey','surface','profile','finish','tex','skinIndex','skinWeight','cfx','cpbr','duv','up01','laid','sprayUV','uv1','pbr','aGeoN','aWing','feature',
-  'sigLens','sigOn','sigGlow'];
+  'sigLens','sigOn','sigGlow','hgRoot'];
 const version = a => (a?.data ?? a)?.version;
 
 // Four new tyre strips change 16 vertices out of 9600. The upload cursor
@@ -133,15 +182,20 @@ function tyreVertices(device,entry,a,ring) {
   stream.revision=ring.revision;
 }
 
+function writeVertices(device,buffer,a,usage) {
+  if (MOBILE) return writeMobileVertices(device,buffer,a,usage,vertexLayout.arrayStride,packVertices,upload);
+  return upload(device,buffer,packVertices(a),usage);
+}
+
 // Fill a large new buffer in its zero-initialized mapping. Avoid allocating
 // a second 48-byte-per-vertex array and feeding it through queue.writeBuffer.
 // Subsequent updates keep COPY_DST and never wait for a map of a live buffer.
 function uploadVertices(device,buffer,a) {
   const usage=GPUBufferUsage.VERTEX;
-  if (buffer || a.position.count<2048) return upload(device,buffer,packVertices(a),usage);
+  if (buffer || a.position.count<2048) return writeVertices(device,buffer,a,usage);
   const size=a.position.count*vertexLayout.arrayStride;
   const created=device.createBuffer({size,usage:usage|GPUBufferUsage.COPY_DST,mappedAtCreation:true});
-  if (created.mapState!=='mapped') return upload(device,created,packVertices(a),usage);
+  if (created.mapState!=='mapped') return writeVertices(device,created,a,usage);
   try {
     const floats=new Float32Array(created.getMappedRange());
     packVertices(a,{floats,initial:true});

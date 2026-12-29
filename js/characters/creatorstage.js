@@ -81,7 +81,7 @@ export function makeStage(canvas) {
       worn = look?.worn;
       show();
     },
-    focus(mode) { face = mode === 'face'; show(); },
+    focus(mode) { face = mode === 'torso' ? mode : mode === 'face'; show(); },
     thumb(button,id,mode,preset) {
       const key = mode + ':' + id + ':' + (preset ?? '');
       if (cache.has(key)) button.style.backgroundImage = 'url(' + cache.get(key) + ')';

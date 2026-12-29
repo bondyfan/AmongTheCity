@@ -8,6 +8,9 @@ const specs = {
   army: { len: 5.4, wid: 2.32, mass: 7.8 },
   tank: { len: 6.4, wid: 3.12, mass: 38 },
 };
+export function responseSize(kind) {
+  return specs[kind] ?? {len:4.8,wid:1.9};
+}
 const vehicles = new WeakMap();
 const assets = {};
 let metal;

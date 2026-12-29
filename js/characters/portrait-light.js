@@ -1,4 +1,4 @@
-import { garmentShader } from '../webgpu/garments.js';
+import { portraitGarmentShader } from '../webgpu/garments.js';
 
 // Both passes use the same deformation and atlas, including the cutouts in
 // the eyebrows and hair. No changes to the city's materials or skeletons.
@@ -20,7 +20,7 @@ struct Vertex { position:vec4f, normal:vec4f, uv:vec2f }
 struct Item { glow:vec4f }
 struct Lighting { eye:vec4f, ambient:vec4f, bounce:vec4f }
 var<private> frame:Lighting;
-${garmentShader}
+${portraitGarmentShader}
 struct Portrait {
   @builtin(position) clip:vec4f,
   @location(0) normal:vec3f,

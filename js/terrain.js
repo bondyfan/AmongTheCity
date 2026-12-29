@@ -202,6 +202,11 @@ export class Terrain {
       for (const h of [h00, h10, h01, h11]) if (h !== NO_DATA) { sum += h; k++; }
       return k ? sum / k / 10 : 0;
     }
+    // Far patches ask at every survey node. Both interpolations give h00
+    // there. The summit correction still needs the full 4x4 validity check.
+    const nearSummit = x > 3820 && x < 4220 && z > -5520 && z < -5280 && T === 4800;
+    if (fx === 0 && fz === 0 && !nearSummit) return h00 / 10;
+
     // ---- SMOOTH, because the world is ------------------------------------
     // For most of this project's life the ground between samples was two flat
     // triangles, and every complaint that ever came in about the terrain —
@@ -230,8 +235,7 @@ export class Terrain {
     }
     if (!bad) {
       const h = cr(rows[0], rows[1], rows[2], rows[3], fz) / 10;
-      if (x>3820 && x<4220 && z> -5520 && z< -5280 && T===4800 && region().czech)
-        return summit(x,z,h);
+      if (nearSummit && region().czech) return summit(x,z,h);
       return h;
     }
     // NoData anywhere in the 4×4 window: fall back to the old drawn-triangle

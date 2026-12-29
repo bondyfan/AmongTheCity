@@ -319,12 +319,16 @@ const CORRIDOR_CUT = 4;       // m a side road may follow a corridor down into i
 const OVL_APART = 1.5;
 
 /** One Gaussian pass over a 1-D profile, reflecting at the ends. */
-function blurPass(y, out, sigma, ds) {
+function blurPass(y, out, sigma, ds, kernel) {
   const n = y.length, r = Math.max(1, Math.round((sigma * 2) / ds));
   if (n < 3) { for (let i = 0; i < n; i++) out[i] = y[i]; return out; }
-  const w = new Float64Array(2 * r + 1);
-  let sum = 0;
-  for (let k = -r; k <= r; k++) { const v = Math.exp(-((k * ds) ** 2) / (2 * sigma * sigma)); w[k + r] = v; sum += v; }
+  let w = kernel?.w, sum = kernel?.sum;
+  if (!w) {
+    w = new Float64Array(2 * r + 1);
+    sum = 0;
+    for (let k = -r; k <= r; k++) { const v = Math.exp(-((k * ds) ** 2) / (2 * sigma * sigma)); w[k + r] = v; sum += v; }
+    if (kernel) { kernel.w = w; kernel.sum = sum; }
+  }
   for (let i = 0; i < n; i++) {
     let a = 0;
     for (let k = -r; k <= r; k++) {
@@ -736,8 +740,11 @@ function levelWayBase(way, terrain, pinList) {
   // finished blur leaves a corner exactly where it bites, and the max() of two
   // smooth things is not smooth.
   let a = Float64Array.from(ground), b = new Float64Array(n);
+  // All passes of this profile use the same sigma and sample spacing.
+  // Keep the weights local so a different street never borrows them.
+  const kernel = MOBILE ? {} : null;
   for (let k = 0; k < SMOOTH_PASSES; k++) {
-    blurPass(a, b, SMOOTH_SIGMA, ds);
+    blurPass(a, b, SMOOTH_SIGMA, ds, kernel);
     for (let i = 0; i < n; i++) b[i] = b[i] < lo[i] ? lo[i] : b[i] > hi[i] ? hi[i] : b[i];
     const t = a; a = b; b = t;
   }

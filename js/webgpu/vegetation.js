@@ -1,3 +1,5 @@
+import { WORLD_SAMPLES } from './world-samples.js';
+
 export const vegetation = /* wgsl */ `
 // A stationary sub-sample threshold. No time, depth or local coordinates:
 // even a billboard pushed in front of its stem must use the same partition.
@@ -13,6 +15,11 @@ struct TreePixel {
 }
 @fragment fn treeFragment(v:Varying, @builtin(front_facing) front:bool) -> TreePixel {
   let color=shade(v,front);
+  ${WORLD_SAMPLES === 1 ? `
+  if (surfaceFlags.w==0u) {
+    if (surfaceFlags.z!=0u && color.a<=treeNoise(v.clip.xy)) { discard; }
+    return TreePixel(color,1u);
+  }` : ''}
   let item=items[v.index];
   let noise=treeNoise(v.clip.xy);
   let taken=u32(f32(worldSamples)*(-item.glow.w)+noise);

@@ -143,6 +143,7 @@ export function lighting(batch) {
   materials.lettering=materials.sign.clone();
   return {
     lamps,mirror,fixtures,power,
+    visitor:{profile:'gallery-visitor',uniforms},
     shop:(material,key)=>shopFinish(material,uniforms,key),
     complete(){
       fixtures.finish();

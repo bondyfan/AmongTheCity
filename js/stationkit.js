@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { EXPOSURE_DAY, EXPOSURE_NIGHT } from './sky.js';
+import { deferSheet } from './loading/mobile-sheet.js';
 
 // Building blocks for the permanent station furniture (the Pardubice
 // underpasses, platforms and footbridge): boxes and drums instanced per
@@ -141,15 +142,16 @@ function atlas(parent, width = 2048) {
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = Math.min(4096, 2 ** Math.ceil(Math.log2(y + row + 2)));
-    const ctx = canvas.getContext('2d');
-    for (const slot of slots.values()) {
-      ctx.save();
-      ctx.translate(slot.x, slot.y);
-      ctx.beginPath();
-      ctx.rect(0, 0, slot.w, slot.h);
-      ctx.clip();
-      slot.draw(ctx, slot.w, slot.h);
-      ctx.restore();
+    function paint(ctx) {
+      for (const slot of slots.values()) {
+        ctx.save();
+        ctx.translate(slot.x, slot.y);
+        ctx.beginPath();
+        ctx.rect(0, 0, slot.w, slot.h);
+        ctx.clip();
+        slot.draw(ctx, slot.w, slot.h);
+        ctx.restore();
+      }
     }
     const position = [],
       uv = [],
@@ -169,6 +171,7 @@ function atlas(parent, width = 2048) {
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geometry.setIndex(index);
     map = new THREE.CanvasTexture(canvas);
+    if (!deferSheet(map, paint)) paint(canvas.getContext('2d'));
     map.colorSpace = THREE.SRGBColorSpace;
     map.anisotropy = 4;
     mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map }));

@@ -37,6 +37,31 @@ async function terrainWith(tiles) {
   return t;
 }
 
+test('patches retain every survey minimum and sample the grid directly at exact nodes', () => {
+  const terrain = new Terrain(4800, 20);
+  const size = terrain.n;
+  const grid = Int16Array.from({ length: size * size }, (_, i) => 2000 + (i * 593) % 797);
+  let reads = 0;
+  terrain.grids.set('0,0', new Proxy(grid, { get(g, i) { reads++; return g[i]; } }));
+  terrain.stamps = false;
+  assert.equal(terrain.heightAt(20, 20), grid[size + 1] / 10);
+  assert.equal(reads, 4);
+  grid[size + 1] = -32768;
+  assert.equal(terrain.heightAt(20, 20), (grid[size + 2] + grid[2 * size + 1] + grid[2 * size + 2]) / 3 / 10);
+  grid[size + 1] = 2200;
+  // Neighbours share edge samples. Keep one periodic grid across all four.
+  for (const key of ['0,0', '1,0', '0,1', '1,1']) terrain.grids.set(key, grid);
+  const { n, step, h } = patchHeights(terrain, 0, 0);
+  const r = step / terrain.res;
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    let m = Infinity;
+    for (let y = Math.max(0, j*r-r); y <= Math.min(size-1, j*r+r); y++)
+      for (let x = Math.max(0, i*r-r); x <= Math.min(size-1, i*r+r); x++)
+        m = Math.min(m, grid[(y % (size-1)) * size + x % (size-1)]);
+    assert.equal(h[j*n+i], Math.fround(Math.fround(m / 10) - 2));
+  }
+});
+
 test('every point of a patch lies under the ground it stands for', async () => {
   const t = await terrainWith(TILES);
   for (const [tx, tz] of TILES) {

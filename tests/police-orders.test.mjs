@@ -44,11 +44,11 @@ test('one star never threatens, two warn then require disobedience', () => {
     if (car) Object.assign(ctx,{onFoot:false,pcar:{}});
     ctx.tier=tierFor(1);
     assert.equal(step(10),false);
-    assert.deepEqual(spoken,[car?'voice_police_stop_car':'voice_police_stop']);
+    assert.deepEqual(spoken,car ? [] : ['voice_police_stop']);
     ctx.tier=tierFor(2);
     assert.equal(step(3.3),false);
     assert.equal(spoken.at(-1), car ? 'voice_police_driver_warning' : 'voice_police_last_warning');
-    assert.equal(step(3),true);
+    assert.equal(step(car ? 5.7 : 3),true);
     ctx.pspeed=0;
     assert.equal(step(1),false);
     orders.fired();
@@ -147,4 +147,46 @@ test('loss pauses the response, longer loss resets, four cancels even in the mid
   assert.equal(step(1/60),true);
   assert.equal(orders.voiceLeft,0);
   assert.equal(orders.order,null);
+});
+
+test('siren time belongs to one moving driver, never to a search, a PA witness or a pause', () => {
+  const {ctx,orders,spoken} = pursuit();
+  Object.assign(ctx,{onFoot:false,pcar:{},tier:tierFor(1)});
+  const cars=[{},{}];
+  const advance=(n,contact=true,following=true,dt=.01)=>{
+    const events=[];
+    for (let i=0;i<n;i++) {
+      if (!(i%20)) orders.fired();
+      assert.equal(orders.update(dt,ctx,contact,following && cars[i%2]),false);
+      if (orders.bark || orders.escalate) events.push([i,!!orders.bark,orders.escalate]);
+    }
+    return events;
+  };
+  advance(1200,false);
+  advance(1200,true,false);
+  assert.equal(orders.sirenTime,0);
+  assert.deepEqual(advance(399),[]);
+  advance(100,true,true,0);
+  assert.deepEqual(advance(1),[[0,true,false]]);
+  advance(100,false);
+  assert.deepEqual(advance(599),[]);
+  assert.deepEqual(advance(110),[[0,false,true]]);
+  ctx.pspeed=0;
+  advance(200);
+  assert.equal(orders.sirenTime,0);
+  ctx.pspeed=8;
+  advance(380);
+  advance(260,false);
+  assert.equal(orders.sirenTime,0);
+  for (const reason of ['swap','lying','down','clear','reset']) {
+    advance(900);
+    if(reason==='swap') ctx.pcar={};
+    else if(reason==='clear') ctx.tier=null;
+    else if(reason==='reset') orders.reset();
+    else ctx[reason]=true;
+    advance(1);
+    Object.assign(ctx,{lying:false,down:false,tier:tierFor(1)});
+    assert.ok(orders.sirenTime<=.01,reason);
+  }
+  assert.deepEqual(spoken,[]);
 });

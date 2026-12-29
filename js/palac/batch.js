@@ -4,6 +4,7 @@ import { lettering,paving } from './street-finishes.js';
 import { streetGlass } from './street-glass.js';
 import { BASE,C,S,sides } from './plan.js';
 import { panels } from './breach.js';
+import { deferSheet } from '../loading/mobile-sheet.js';
 
 const interior={in:'hall',light:'strip',glass:'pane',sign:'lettering'};
 
@@ -15,15 +16,22 @@ function atlas() {
   const texture=new THREE.CanvasTexture(canvas);
   texture.colorSpace=THREE.SRGBColorSpace;
   texture.anisotropy=4;
+  const css=c=>'#'+c.toString(16).padStart(6,'0');
+  const font='bold 31px Arial, sans-serif';
+  function draw(text,bg,ink,x,y) {
+    ctx.fillStyle=css(bg);ctx.fillRect(x,y,408,42);
+    ctx.font=font;
+    ctx.fillStyle=css(ink);ctx.textBaseline='middle';ctx.textAlign='center';
+    ctx.fillText(text,x+204,y+22,388);
+  }
+  const labels=deferSheet(texture,()=>{ for(const label of labels) draw(...label); }) ? [] : null;
   return {texture,slot(text,bg,ink) {
     const key=[text,bg,ink].join('/');
     if(slots.has(key))return slots.get(key);
     const n=slots.size, x=(n%5)*408,y=Math.floor(n/5)*42;
-    const css=c=>'#'+c.toString(16).padStart(6,'0');
-    ctx.fillStyle=css(bg);ctx.fillRect(x,y,408,42);
-    ctx.font='bold 31px Arial, sans-serif';
-    ctx.fillStyle=css(ink);ctx.textBaseline='middle';ctx.textAlign='center';
-    ctx.fillText(text,x+204,y+22,388);
+    if(labels) labels.push([text,bg,ink,x,y]);
+    if(!labels || canvas.width) draw(text,bg,ink,x,y);
+    else ctx.font=font;
     const half=Math.min(199,ctx.measureText(text).width/2+12);
     const uv=[(x+204-half)/2048,1-(y+40)/2048,(x+204+half)/2048,1-(y+2)/2048];
     slots.set(key,uv);texture.needsUpdate=true;

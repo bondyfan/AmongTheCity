@@ -3,7 +3,7 @@ import { PLAYER_SCALE } from '../config.js';
 import { archetypeAt } from '../people.js';
 import { actorSource,venueActor } from '../npc-impact.js';
 import { worldT } from '../worldclock.js';
-import { BASE,C,S,H,local,worldAt } from './plan.js';
+import { BASE,C,S,H,inside,local,worldAt } from './plan.js';
 import { shoppers,locate,escape,sidestep,alongRoute } from './visitor-motion.js';
 
 const category='palac-npc';
@@ -123,7 +123,7 @@ export class Visitors {
     return c;
   }
 
-  step(dt,scene,u,v,n,quality) {
+  step(dt,scene,u,v,n,quality,light) {
     const now=this.clock(),visible=this.visible;
     visible.length=0;
     for(const s of this.slots.values()){
@@ -172,7 +172,9 @@ export class Visitors {
       s.visible=true;
       s.drawn=s.distance;
       sidestep(s,visible,u,v,n,dt,this.solid);
-      const pos=worldAt(s.u+s.offsetU,s.v+s.offsetV);
+      const x=s.u+s.offsetU,z=s.v+s.offsetV,pos=worldAt(x,z);
+      // The foyer route goes outside. Materials are shared with street walkers.
+      c.group.galleryVisitor=inside(x,z)?light:null;
       const turn=heading(s.du,s.dv)-s.heading;
       s.heading+=Math.atan2(Math.sin(turn),Math.cos(turn))*Math.min(1,dt*9);
       c.group.position.set(pos.x,s.floor,pos.z);

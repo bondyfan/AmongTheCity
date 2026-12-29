@@ -1,3 +1,5 @@
+import { mobileSheets } from './loading/mobile-sheet.js';
+
 // The original canvas keeps pointer lock and input listeners. Only the active
 // world renderer presents a frame. Separate scenes own their WebGL cameras.
 const loadRenderer = async fail => (await import('./webgpu/renderer.js')).openRenderer(fail);
@@ -18,6 +20,7 @@ export class GraphicsApi {
   select(api = 'webgpu') {
     const generation = ++this.generation;
     this.release();
+    mobileSheets(this.supported && api === 'webgpu');
     if (!this.supported) {
       if (api === 'webgpu') this.onFailure?.({ name:'NotSupportedError' });
       this.onStatus(unavailable, api === 'webgpu');
@@ -32,10 +35,11 @@ export class GraphicsApi {
       if (generation !== this.generation) return;
       ++this.generation;
       console.warn('WebGPU:', err);
-      this.onFailure?.(err);
-      this.release();
+      const interrupted = this.onFailure?.(err);
+      this.release(interrupted);
       const reason = err?.name === 'NotSupportedError' ? unavailable :
         'WebGPU se nepodařilo spustit nebo bylo přerušeno.';
+      if (interrupted) return this.onStatus(reason, true);
       this.onStatus(reason + ' Pokračuje WebGL.', true);
       this.toast('WebGPU není dostupné. Pokračuje WebGL.');
     };
@@ -93,9 +97,9 @@ export class GraphicsApi {
     }
   }
 
-  release() {
+  release(interrupted = false) {
     this.backend?.dispose();
     this.backend = null;
-    this.present('webgl');
+    this.present(interrupted ? null : 'webgl');
   }
 }

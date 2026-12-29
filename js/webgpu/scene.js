@@ -30,6 +30,7 @@ import { distantTree, treeInstance, packGrove, groveValid } from './trees.js';
 import { geometryBuffers, upload } from './geometry.js';
 import { sceneBuffers } from './scene-buffers.js';
 import { walkerLod } from './walker-lod.js';
+import { CROWD_MIN, crowdDensity } from '../characters/crowd-lod.js';
 import { writeProduct, writeRect, writeGlass } from './scene-instances.js';
 import { collectTreePool } from './tree-views.js';
 import { birdInstance, collectBirds } from './birds.js';
@@ -54,6 +55,10 @@ const matrixAt = T.InstancedMesh.prototype.getMatrixAt;
 const version = a => (a?.data ?? a)?.version;
 const cabinRows=['uCabA','uCabB','uCabC','uCabS','uDoorA','uDoorB','uDoorC','uCabD'];
 const front = (a,b) => a.order - b.order || a.material.id - b.material.id;
+// In a packed room, write the closest guests and then the room to depth
+// before shading city blocks behind them. Keep transparent passes separate.
+const crowdedFront = (a,b) => (a.foreground ?? 2) - (b.foreground ?? 2) ||
+  (a.foreground===0 ? a.distance - b.distance : front(a,b));
 const back = (a,b) => a.order - b.order || b.distance - a.distance;
 const cloudLayer = a => a.iPos && a.iCol && a.iRot;
 const supported = m => !m?.isShaderMaterial || m.uniforms?.contacts || m.userData?.flightSurface ||
@@ -166,6 +171,9 @@ export class SceneDraws {
       if (!Array.isArray(actor.material))
         actor.material.onBeforeRender(renderer,scene,camera,actor.geometry,actor,null);
     }
+    // Use the previous view's population for the whole traversal. Otherwise
+    // the same person gets a different mesh when the scene order changes.
+    let nearbyPeople=0, busyVenue=false;
     let soles;
     this.seats.crew.traverse(scene,o => {
       if (o.isLOD && o.autoUpdate) o.update(camera);
@@ -241,6 +249,16 @@ export class SceneDraws {
       if (inView && o.material?.name==='Driver lens')
         o.material.uniforms.live.value=o===this.windows.rear.lens;
       if (inView && !o.isSprite) this.windows.track(o);
+      if (o.hgAudience!==undefined) {
+        o.hgDensity=Math.max(o.hgAudience,this.crowdDensity || 0);
+        // The root sits at the feet. A raised camera is much closer to
+        // the upper body, particularly in the first row of a crowd.
+        o.hgRange2=sphere ? camera.position.distanceToSquared(sphere.center) : Infinity;
+        if (inView && o.hgRange2<16*16) {
+          nearbyPeople++;
+          if (o.hgAudience>=CROWD_MIN) busyVenue=true;
+        }
+      }
       if ((inView || mirror || (shadow && o.isSkinnedMesh)) && (!posed || o!==actor)) {
         // Keep the receiver in the draw list, skipping only foreign target captures.
         if (!o.userData.interiorMirror && !o.onBeforeRender.webglOnly) {
@@ -280,7 +298,8 @@ export class SceneDraws {
       if (m.count && ((settings.grass!==false && !this.bare) || m.material.userData.woodland!==22))
         this.collect(device,cache,m,m.geometry,m.material,null,camera,true,false);
     }
-    this.opaque.sort(front);
+    this.crowdDensity=crowdDensity(this.crowdDensity,nearbyPeople);
+    this.opaque.sort(busyVenue || this.crowdDensity ? crowdedFront : front);
     this.blended.sort(back);
     this.afterRain.sort(back);
   }
@@ -319,6 +338,7 @@ export class SceneDraws {
       if (o.hgMotion) g = o.hgMotion.geometry;
     }
     if (o.hgFace && visible) g = o.hgFace(g,camera);
+    if (o.hgCut) g = o.hgCut(g);
     const base = g;
     if (visible && this.nearModels.enabled) g = this.nearModels.geometry(o, g);
     const start = Math.max(group?.start ?? 0,g.drawRange.start);
@@ -381,8 +401,12 @@ export class SceneDraws {
     if (count > 8 && !attr.skinIndex && !attr.iPaint &&
         !attr.chassis && !m.uniforms?.contacts) {
       this.batchInstances(o,g,m,count,eye);
-    } else for (let i=0; i<count; i++) this.instance(o,g,m,i,eye);
+    } else for (let i=0; i<count; i++) this.instance(o,g,m,i,eye,visible);
     if (venue) this.venues.pack(this,draw,o,venue,STRIDE,reserve);
+    if (visible && m.depthWrite && m.depthTest && !m.transparent) {
+      if (o.hgAudience!==undefined) draw.foreground=0;
+      else if (venue) draw.foreground=1;
+    }
     draw.facade=this.instances[first*STRIDE+27]===15;
     if(!tree && !venue) draw.kind=this.instances[first*STRIDE+27];
     if (aux !== draw) aux.kind = draw.kind;
@@ -563,7 +587,7 @@ export class SceneDraws {
     return 1+start/16;
   }
 
-  instance(o,g,m,i,eye) {
+  instance(o,g,m,i,eye,visible=true) {
     const out = this.instances, k = this.count++ * STRIDE;
     const a = g.attributes;
     const contacts = m.uniforms?.contacts?.value.image.data;
@@ -744,6 +768,7 @@ export class SceneDraws {
       carShade(this.carShades,g,out,k);
       const cab = m.userData.glassU;
       if (cab?.uCabC && !paint) {
+        const requested=this.seats.requested;
         const rows=cab.uCabP?.value;
         const show=cab.uCabD.value.w>1.5 || (cab.uCabD.value.w>.5 && out[k+20]>.5);
         out[k+28]=show ? (rows?.x>=0 ? this.seats.row(rows.x) : -2) : -1;
@@ -759,6 +784,12 @@ export class SceneDraws {
           this.boneCount+=4;
         }
         this.seats.crew.pack(this,o,g,k,reserve);
+        // Keep the packed UVs and pose identical for every pass. Only the
+        // main cabin shader samples portraits, including the fallen driver
+        // (-4). A real crew (-3) replaces both rows with window spans.
+        // Restore earlier requests, since another car can share either row.
+        if (!visible || out[k+28]===-3 || !(Math.fround(cab.uCabC.value.w)>.5))
+          this.seats.requested=requested;
       }
       out[k+38] = state?.decal ? 0 : -1;
     } else if (contacts) {

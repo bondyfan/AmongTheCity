@@ -306,12 +306,12 @@ test('one report for a cluster, one medical response, one handover and no double
   people[1].dead = true;
   wanted.add('zabiti',undefined,people[1],'police',undefined,collision);
   f.step(14);
-  assert.ok(f.calls.some(c=>c.includes('critical1') && c.includes('hurt2')));
+  assert.ok(f.calls.some(c=>c.includes('critical1') && !c.includes('hurt2')));
   assert.equal(f.calls.flat().includes('dead1'),false);
   job.cpr = {revived:true};
   people[1].dead = false;
   f.step(14);
-  assert.ok(f.calls.some(c=>c.includes('revived') && c.includes('hurt3')));
+  assert.ok(f.calls.some(c=>c.includes('revived') && !c.includes('hurt3')));
   assert.equal(f.calls.flat().filter(k=>k.startsWith('aid')).length,1);
   assert.equal(wanted.victims(),3);
   wanted.clear();
@@ -335,12 +335,12 @@ test('three critical patients are reported dead only when confirmed, never annou
   assert.ok(!f.calls.flat().some(k=>k.startsWith('aid')));
 });
 
-test('counts have a final cadence, stay distinct beyond the heat cap and are not restored from the star counter', () => {
+test('large groups use no numerals, stay distinct beyond the heat cap and are not restored from the star counter', () => {
   for (const n of [5,9,10,11,12,13]) {
     const f = fixture();
     for (let i=0;i<n;i++) wanted.add('zabiti',undefined,{});
     f.step(5,false);
-    assert.deepEqual(f.calls[0], n>12 ? ['deadMany'] : ['deadN',(n<10?'final':'extra')+n]);
+    assert.deepEqual(f.calls[0], ['deadGroup']);
     const snap = wanted.snapshot();
     wanted.restore(snap);
     assert.equal(wanted.radioReports.dead,0);
@@ -580,4 +580,63 @@ test('campaign radio cancels its delayed plate call and active speech without en
   t.mock.timers.tick(1500);
   assert.deepEqual(calls,['radio-01','stop']);
   wanted.reset();
+});
+
+test('forty impacts and returning CPR cases give one group report, a live pursuit and the intact plate', () => {
+  const f=fixture(), jobs=new Set(), collision={};
+  f.ctx.ambulance={calls:{jobs}};
+  const people=Array.from({length:40},()=>({casualty:{}}));
+  for (const p of people) {
+    wanted.add('srazeni',undefined,p,'police',undefined,collision);
+    wanted.add('srazeni',undefined,p.casualty,'call',undefined,collision);
+    f.step(.2,true);
+  }
+  const r=wanted.radioReports;
+  assert.equal(r.total,40);
+  assert.equal(r.impacts,40);
+  assert.equal(r.dead,0);
+  for (const p of people.slice(0,8)) {
+    const job={p:{dead:true},reportIdentity:p.casualty};
+    jobs.add(job);
+    wanted.add('zabiti',undefined,p,'police',undefined,collision);
+  }
+  f.step(19,true);
+  assert.deepEqual([r.hurt,r.critical,r.dead],[32,8,0]);
+  for (const [i,j] of [...jobs].entries()) {
+    if (i<6) j.confirmed=true;
+    else { j.p.dead=false; j.cpr={revived:true}; }
+    f.step(1,true);
+  }
+  f.step(25,true);
+  assert.deepEqual([r.hurt,r.critical,r.dead,r.total],[34,0,6,40]);
+  const keys=f.calls.flat();
+  assert.equal(keys.filter(k=>k==='impactGroup').length,1);
+  assert.equal(keys.filter(k=>k==='deadGroup').length,1);
+  assert.ok(!keys.some(k=>/^(hurt|dead|critical)([1-4]|N|Many)$/.test(k)));
+  assert.equal(keys.filter(k=>/^run/.test(k)).length,1);
+  assert.deepEqual(f.calls.find(a=>a.includes('plate')).slice(-8),names(registration('5E3 7082')));
+  assert.equal(f.cuts,0);
+});
+
+test('a stopped or unseen driver is not reported fleeing after a group collision',()=>{
+  for (const visible of [false,true]) {
+    const f=fixture();
+    for(let i=0;i<8;i++) wanted.add('srazeni',undefined,{});
+    f.step(2,visible);
+    if (visible) f.ctx.car.speed=0;
+    f.step(13,visible);
+    assert.ok(f.calls.flat().includes('hurtGroup'));
+    assert.ok(!f.keys().some(k=>/^(run|track)/.test(k)));
+  }
+});
+
+test('an immediate new case resets group suppression and preserves the previous transmission',()=>{
+  const f=fixture();
+  for(let i=0;i<2;i++){
+    wanted.clear();
+    wanted.add('srazeni',undefined,{});
+    f.step(i ? 8 : 2,false);
+  }
+  assert.equal(f.calls.flat().filter(k=>k==='hurt1').length,2);
+  assert.equal(f.cuts,0);
 });

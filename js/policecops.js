@@ -1,6 +1,7 @@
 import { aroundCar, coverPlan, coverPose, coverHit, crossesCar } from './police-cover.js';
 import { startFall, carBlow } from './npc-impact.js';
 import { pedestrianContact, groundSpeed } from './pedestrian-impact.js';
+import { VEHICLE_RANGE } from './patrol-recognition.js';
 // ==========================================================================
 // Policecops: the officers who get out of a stopped patrol car.
 //
@@ -551,7 +552,7 @@ export class Officers {
     r.kick = Math.max(0,r.kick-dt*6);
     const look = wantAim || r.state === 'seize';
     if (!look) { r.sees = false; r.sightAt = 0; }
-    else if (t >= r.sightAt) {
+    else if (t >= r.sightAt || (car && dP <= VEHICLE_RANGE)) {
       r.sightAt = t + SIGHT_DT;
       r.sees = sameLevel(r.y,ctx.py,dP) && (car
         ? (ctx.roadView ? ctx.roadView(r,dP) : !this.los || this.los(r.x,r.z,px,pz,dP))

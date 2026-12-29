@@ -11,6 +11,7 @@ import { snowFields } from '../snow-fields.js';
 import { scans, renderDetail } from '../miru-material.js';
 import { townUniforms } from '../street-light.js';
 import { litTexture } from '../facadeatlas.js';
+import { sheetCanvas } from '../loading/mobile-sheet.js';
 
 const entry = (binding,resource) => ({binding,resource});
 const linear = { minFilter:'linear', magFilter:'linear', mipmapFilter:'linear' };
@@ -202,9 +203,12 @@ export class Textures {
   }
   map(cache,map) {
     if (!map || map.isRenderTargetTexture || map.isCompressedTexture || map.isCubeTexture) return this.plain;
+    const sheet = sheetCanvas(map);
+    const cached = sheet && cache.get(map);
+    if (cached && cached.version === map.version && cached.image === sheet) return cached.group;
     const img = map.image;
     if (!img?.width || !img.height || img.complete === false) return this.plain;
-    const record = cache.get(map);
+    const record = cached || cache.get(map);
     if (record.version === map.version && record.image === img) return record.group;
     const {width:w, height:h} = img;
     if (Math.max(w,h)>this.device.limits.maxTextureDimension2D) return this.plain;
@@ -229,11 +233,13 @@ export class Textures {
         this.device.queue.writeTexture({texture:tex},img.data,{bytesPerRow:w*channels},[w,h]);
       } else {
         this.device.queue.copyExternalImageToTexture({source:img},{texture:tex},[w,h]);
+        if (sheet) sheet.width = 0;
       }
       this.mips.generate(tex);
       record.group = this.group(tex,map.wrapS === RepeatWrapping || map.wrapT === RepeatWrapping);
     } catch {
       // A late-loading bitmap may already have been closed by its owner.
+      if (sheet) record.image = null;
       record.group = this.plain;
     }
     return record.group;

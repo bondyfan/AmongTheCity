@@ -240,7 +240,7 @@ test('three stars: a PIT turns the player car on a one-way approach', () => {
 
 // ---- 4. stop, step out, shoot, die -----------------------------------------
 
-test('one through three stars: a stopped driver or pedestrian hears an order and is arrested without gunfire', () => {
+test('one through three stars: stopped suspects are arrested without gunfire, first-star drivers get no PA', () => {
   for (const stars of [1, 2, 3]) for (const foot of [true, false]) {
     vitals.reset();
     const R = rig({ stars });
@@ -248,8 +248,8 @@ test('one through three stars: a stopped driver or pedestrian hears an order and
     const label = stars + (foot ? ' on foot' : ' in car');
     assert.ok(R.arrests.length, label + ': no arrest');
     assert.equal(R.pol.gunfire.stats.shots, 0, label);
-    assert.equal(R.orders.length, 1, label + ': repeated commands');
-    assert.equal(R.orders[0].cue, stars === 1 ? (foot ? 'voice_police_stop' : 'voice_police_stop_car')
+    assert.equal(R.orders.length, stars === 1 && !foot ? 0 : 1, label);
+    assert.equal(R.orders[0]?.cue, stars === 1 ? (foot ? 'voice_police_stop' : undefined)
       : foot ? 'voice_police_last_warning' : 'voice_police_driver_stop');
     assert.ok(R.pol.blockers.length >= 1 + R.pol.officers.out.length, 'all off-duty cars and officers block traffic');
     assert.equal(vitals.hp(), 100);
@@ -261,7 +261,7 @@ test('one star never fires or threatens to shoot, even at a fleeing driver', () 
   vitals.reset();
   const R = rig({ stars: 1 });
   cruise(R, 12, 45);
-  assert.deepEqual(R.orders.map(o => o.cue), ['voice_police_stop_car']);
+  assert.deepEqual(R.orders, []);
   assert.equal(R.pol.gunfire.stats.shots, 0);
   assert.equal(tune.tierFor(1).lethal, false);
   assert.equal(tune.tierFor(2).lethal, true);
@@ -582,4 +582,86 @@ test('an intervening car or door blocks the actual shot before it is counted', (
   cars.length=0;
   assert.equal(fire(),'foot');
   assert.equal(gun.stats.shots,1);
+});
+
+test('one responding unit escalates exactly once, then both PA orders precede gunfire', async () => {
+  const wanted = await import('../js/wanted.js');
+  vitals.reset();
+  wanted.reset();
+  wanted.add('kradez');
+  const R = rig({seed:9});
+  R.pol.wanted = wanted;
+  const horns = [], changes = [], shots = [];
+  R.pol.warning.update = (u,bark) => { if (bark) horns.push(R.pol.orders.sirenTime); };
+  cruise(R,12,42,i=>{
+    if (R.pol.orders.escalate) changes.push([R.pol.orders.sirenTime,wanted.stars(),R.now()]);
+    if (R.pol.gunfire.stats.shots && !shots.length) shots.push(R.now());
+    if (i%15===0) R.pol.orders.fired();
+  });
+  assert.deepEqual(horns.map(Math.round),[4]);
+  assert.equal(changes.length,1);
+  assert.ok(Math.abs(changes[0][0]-10)<1e-8);
+  assert.equal(changes[0][1],2);
+  assert.deepEqual(R.orders.map(x=>x.cue),['voice_police_driver_stop','voice_police_driver_warning']);
+  assert.ok(R.orders[0].t >= changes[0][2]);
+  assert.ok(shots[0] > R.orders[1].t+5.75);
+  R.pol.dispose();
+  wanted.reset();
+});
+
+test('the first-star clock requires a moving, responding tail, not just a sight flag', async () => {
+  const {followingPatrol} = await import('../js/police-siren.js');
+  const player={x:0,z:0,car:{speed:10},fx:1,fz:0};
+  const u={x:-10,z:0,speed:12,heading:EAST,sees:true,car:{siren:true}};
+  for (const patch of [{speed:0},{heading:-EAST},{x:20},{x:-89},{sees:false},
+    {mode:'parked'},{car:{siren:false}},{dead:true},{release:true},{cordon:{}}]) {
+    const other={...u,...patch};
+    assert.equal(followingPatrol([other],player),null);
+    assert.equal(followingPatrol([other,u],player),u);
+  }
+});
+
+test('the synthesized wail wraps smoothly and the short horn is bounded',async()=>{
+  const {sirenBuffer} = await import('../js/police-siren.js');
+  const ctx={createBuffer:(_,n,rate)=>{
+    const data=new Float32Array(n);
+    return {getChannelData:()=>data,duration:n/rate};
+  }};
+  const wail=sirenBuffer(ctx),horn=sirenBuffer(ctx,true);
+  assert.equal(sirenBuffer(ctx),wail);
+  assert.equal(wail.duration,4);
+  assert.equal(horn.duration,.52);
+  const x=wail.getChannelData(0);
+  // The seam lies on the steep rising edge, one sample before phase zero.
+  // Its slope should continue into the next sample without a sudden jump.
+  const across=x[0]-x.at(-1), after=x[1]-x[0];
+  assert.ok(across>0 && Math.abs(across-after)<.025);
+  for (const buf of [wail,horn]) {
+    const y=buf.getChannelData(0);
+    assert.ok(y.every(v=>Number.isFinite(v) && Math.abs(v)<=1));
+    assert.ok(y.some(v=>Math.abs(v)>.65));
+  }
+});
+
+test('refusing a stop never blocks an actual crime or promotes a new search',async()=>{
+  const w=await import('../js/wanted.js');
+  w.reset();
+  assert.equal(w.ignoreStopOrder(),false);
+  w.add('kradez');
+  w.update(.25); w.update(.25);
+  assert.equal(w.ignoreStopOrder(),true);
+  assert.equal(w.heat(),45);
+  assert.equal(w.lastStarEvent().reason,'neuposlechnuti');
+  assert.equal(w.ignoreStopOrder(),false);
+  assert.equal(w.add('naraz'),50);
+  assert.equal(w.stars(),3);
+  assert.equal(w.ignoreStopOrder(),false);
+  w.clear();
+  w.add('kradez');
+  w.update(.25); w.update(.25);
+  w.add('strelba');
+  assert.equal(w.stars(),2);
+  assert.equal(w.ignoreStopOrder(),false);
+  assert.equal(w.heat(),48);
+  w.reset();
 });

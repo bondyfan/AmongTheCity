@@ -1,16 +1,39 @@
 import { peopleShader } from './people.js';
+import { streetFabricShader } from './street-fabric.js';
+
+// Close HG hair. Reuse the same pigment as the tapered locks, including
+// the temporary atlas tile while the full texture is streaming.
+const rootColour = /* wgsl */ `
+  if (p.w>2.5 && p.w<4.5) {
+    let source=vec2f(26500.,55900.)/65535.;
+    var uv=source*item.uv.xy+item.uv.zw+source.yx*item.more.xy;
+    if (item.more.z>0.) { uv.y=1.-uv.y; }
+    let dye=textureSampleLevel(albedo,texSampler,uv,0.).rgb;
+    let detail=1.-smoothstep(2.,6.,length(item.model[3].xyz));
+    let side=smoothstep(.038,.078,abs(p.x));
+    let comb=mix(p.x,p.z*sign(p.x),side)+.002*sin(67.*p.y+31.*p.x);
+    let cell=floor(vec2f(comb*720.,(p.y+.24*p.z)*280.));
+    let strand=fract(52.982*fract(dot(cell,vec2f(.06711,.005837))))-.5;
+    let fade=smoothstep(.035,1.,p.w-3.+.16*detail*strand);
+    let roots=dye*(.82+.32*detail*strand);
+    return mix(base,roots,.055+.94*fade);
+  }
+`;
 
 // Same bind-space measurements and dyes as characters/fabric.js.
 export const GARMENT = 27;
 export const HELD_WEAPON = 28;
-export const garmentShader = /* wgsl */ `
+function garmentSource(street) {
+  return /* wgsl */ `
 const GARMENT = ${GARMENT}.;
 const HELD_WEAPON = ${HELD_WEAPON}.;
 ${peopleShader}
+${street ? streetFabricShader : ''}
 fn garmentPoint(v: Vertex, item: Item) -> vec3f {
   let p = v.position.xyz;
   let slot = u32(-item.glow.w);
   let data = bones[slot];
+  ${street ? 'if (data[1].x == -2.) { return streetPoint(v,data[0],data[2],data[3].w); }' : ''}
   if (v.position.w >= .5) {
     if (data[1].w>0.) { return facePoint(v,slot); }
     return p;
@@ -38,6 +61,7 @@ fn garmentPoint(v: Vertex, item: Item) -> vec3f {
 }
 
 fn garmentColour(p: vec4f, item: Item, base: vec3f) -> vec3f {
+  ${street ? rootColour : ''}
   if (p.w >= .5) { return base; }
   let slot = u32(-item.glow.w);
   let data = bones[slot];
@@ -45,6 +69,7 @@ fn garmentColour(p: vec4f, item: Item, base: vec3f) -> vec3f {
   let style = data[1];
   if (all(style.xyz==vec3f(0.))) { return base; }
   let dyes = bones[slot+1u];
+  ${street ? 'if (style.x == -2.) { return streetSample(p,data[2],base,cut,dyes,style.y,data[3].rgb,length(item.model[3].xyz)); }' : ''}
   if (style.x < 0.) {
     if (p.w < -.5) { return base; }
     // HG's garment mask excludes skin and hair. Preserve the texture's
@@ -103,6 +128,11 @@ fn garmentColour(p: vec4f, item: Item, base: vec3f) -> vec3f {
   return dye*fold;
 }
 `;
+}
+
+export const garmentShader = garmentSource(true);
+// The creator has a smaller Item struct and no random pedestrian outfits.
+export const portraitGarmentShader = garmentSource(false);
 
 export const garmentVertexShader = /* wgsl */ `
 // Same bind-space motion and shading inputs as the world vertex path.
@@ -122,6 +152,8 @@ export const garmentVertexShader = /* wgsl */ `
   out.uv = v.uv*item.uv.xy + item.uv.zw + v.uv.yx*item.more.xy;
   if (item.more.z>0.) { out.uv.y = 1.-out.uv.y; }
   out.params = v.position;
+  let wardrobe = bones[u32(-item.glow.w)];
+  if (wardrobe[1].x == -2.) { out.params.w = streetPanel(v,wardrobe[2],wardrobe[3].w); }
   out.index = v.index;
   return out;
 }

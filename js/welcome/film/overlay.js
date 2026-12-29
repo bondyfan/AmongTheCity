@@ -16,6 +16,8 @@ export function titles(skip, pause, reduced) {
       </svg>
     </button>`;
   const [matte, title, caption, fade, button] = root.children;
+  // The mobile loader is still covering this shot until it is drawn.
+  if (document.getElementById('enter-overlay')) fade.remove();
   button.onclick = event => {
     event.stopPropagation();
     skip();
@@ -62,6 +64,12 @@ export function titles(skip, pause, reduced) {
   }
   return {
     show, insert,
+    videoVisible() {
+      // The decoded movie starts transparent. Wait for its actual fade,
+      // including after a decoder restart, before releasing the artwork.
+      const video = document.querySelector('.wf-montage video');
+      return !!video && Number(video.style.opacity) >= .5;
+    },
     dispose() {
       document.removeEventListener('visibilitychange', visibility);
       button.onclick = null;

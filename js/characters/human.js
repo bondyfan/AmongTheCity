@@ -5,6 +5,7 @@ import { jointsOf, fallingPose } from './fall-pose.js';
 import { climate } from '../climate.js';
 import { winterWear } from './winterwear.js';
 import { styleHair } from './hair.js';
+import { trimHG } from './hg-hair.js';
 // ---- human.js: a downloaded person behind the citizen's interface ----------
 //
 // makeHuman() returns exactly what js/citizen.js makeCitizen() returns (group,
@@ -51,7 +52,9 @@ import { JAW_OPEN, setMouth, startTalk, mouthLevel } from './mouth.js';
 import { makeFist, applyFist } from './fist.js';
 import { makePlant, plant, stepDown } from './footplant.js';
 import { hgDetail } from './hg-motion.js';
+import { CROWD_MIN, crowdSurface } from './crowd-lod.js';
 import { streetClothes } from './street-clothes.js';
+import { streetCollar } from './street-collar.js';
 import { ACT_LINGER } from './actlayer.js';
 
 import { crowdMaterial } from '../liege/crowd.js';
@@ -117,6 +120,8 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
   const skeleton = skeletonFor(av);
   mesh.bindMode = 'detached';
   mesh.bind(skeleton, new THREE.Matrix4());
+  const collar = streetCollar(av, mesh.streetClothes, skeleton);
+  if (collar) mesh.add(collar);
   mesh.scale.setScalar(s);
   mesh.castShadow = true;
   mesh.renderOrder = 1;
@@ -155,15 +160,20 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
   let uncovered = original, hair = null, fitting = false, cut = null;
   function haircut(next, preview = false) {
     fitting = preview;
-    if (next !== cut) {
+    if ((next || null) !== cut) {
       hair?.removeFromParent();
       cut = next || null;
       // The visible Ultra mesh may have a subdivided index buffer. The
       // salon always carves its foundation out of the original avatar.
       hair = cut && styleHair(mixed ? head : av, wearer, cut, original.drawRange.start);
       if (hair) group.add(hair);
-      uncovered = hair?.userData.base ?? original;
-      wearer.geometry = uncovered;
+      if (av.meta?.hg) {
+        // Leave the active LOD available for motion and face morphs.
+        wearer.hgCut = hair ? trimHG : null;
+      } else {
+        uncovered = hair?.userData.base ?? original;
+        wearer.geometry = uncovered;
+      }
     }
     if (winter && fitting) {
       winter.visible = false;
@@ -193,7 +203,9 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     if (av.selectDetail && wantSharp && !st.far && camera) {
       const distance2 = dist2(mesh, camera);
       claim(near || distance2 < (sharp ? 20*20 : 16*16));
-      const detail = av.selectDetail(distance2, uncovered);
+      const detail = mesh.hgDensity >= CROWD_MIN && !fall && !seated
+        ? crowdSurface(av, uncovered, Math.min(distance2,mesh.hgRange2 ?? distance2), camera, mesh.hgDensity)
+        : av.selectDetail(distance2, uncovered);
       if (detail !== uncovered) mesh.geometry = uncovered = detail;
     } else if (av.selectStreet && !st.far && camera) {
       const street = av.selectStreet(dist2(mesh,camera));
@@ -300,8 +312,11 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     const lim = st.far ? FAR_IN : FAR_OUT;
     return dist2(o, camera) > lim * lim;
   };
-  if (av.meta?.hg && av.selectDetail && !mixed) {
-    mesh.hgDetail = camera => fall ? null : hgDetail(mesh, av, st, dist2(mesh,camera), climate.wind);
+  if (av.meta?.hg && !mixed) {
+    // The local player, network players and named actors stay independent
+    // of spectator budgets. A dance floor opts in its own posed guests.
+    if (!near && (!look.role || look.role==='adult')) mesh.hgAudience = 0;
+    if (av.selectDetail) mesh.hgDetail = camera => fall ? null : hgDetail(mesh, av, st, dist2(mesh,camera), climate.wind);
   }
   mesh.onBeforeRender = function (renderer, scene, camera) {
     if (tailored) tailored.map=av.material.map;
@@ -418,6 +433,7 @@ export function makeHuman(av, look = {}, { near = false, seed = Math.random(), u
     if (headSk) { headSk.dispose(); if (wantSharp) releaseHi(head); }
     if (tailored) tailored.dispose();
     if (scarf) scarf.geometry.dispose();
+    if (collar) collar.geometry.dispose();
     skeleton.dispose();
     farB?.dispose();
     body.clear(); group.clear();

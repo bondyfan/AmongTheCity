@@ -54,11 +54,18 @@ test('only a confirmed wound marks the individual, and skin weights follow a cha
   assert.equal(stains(p).length,1);
   const [mark] = stains(p);
   assert.equal(mark.skeleton,mark.parent.skeleton);
+  assert.ok(mark.receiveShadow && mark.material.isMeshStandardMaterial);
+  assert.equal(mark.material.emissive.getHex(),0);
+  assert.ok(mark.material.transparent && mark.material.polygonOffset && !mark.material.depthWrite);
   const src = mark.parent.geometry.attributes, dst = mark.geometry.attributes;
   assert.ok(dst.position.count>0 && dst.position.count<src.position.count);
   const xyz = new Vector3().fromBufferAttribute(dst.position,0);
+  // The box rig has several vertices at each corner, one per face.
+  const normal = new Vector3().fromBufferAttribute(dst.normal,0);
+  assert.ok(normal.length() > .98);
   const i = Array.from({length:src.position.count},(_,n)=>n).find(n=>
-    new Vector3().fromBufferAttribute(src.position,n).equals(xyz));
+    new Vector3().fromBufferAttribute(src.position,n).equals(xyz) &&
+    new Vector3().fromBufferAttribute(src.normal,n).distanceTo(normal) < 1e-5);
   assert.ok(i!==undefined);
   for (const key of ['skinWeight','skinIndex']) for (let k=0;k<4;k++)
     assert.equal(dst[key].getComponent(0,k),src[key].getComponent(i,k));

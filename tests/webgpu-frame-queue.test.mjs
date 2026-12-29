@@ -19,7 +19,7 @@ const photoStart=source.indexOf('const photoRenderer =',source.indexOf('function
 const pumpEnd='orthoMgr?.pump?.(photoRenderer);';
 const pump=source.slice(photoStart,source.indexOf(pumpEnd,photoStart)+pumpEnd.length);
 
-function harness(t,{nativeDisplay=null,mobile=false,hidden=false,race=false}={}) {
+function harness(t,{nativeDisplay=null,mobile=false,hidden=false,race=false,covered=false}={}) {
   const callbacks=[], requests=[], writes=[], steps=[], meter=[];
   let now=0, previous=0, interval, photos=0, submitted=0;
   const prior=globalThis.requestAnimationFrame;
@@ -56,8 +56,8 @@ function harness(t,{nativeDisplay=null,mobile=false,hidden=false,race=false}={})
     net:{},game:{mode:'play'},MOBILE:mobile,graphicsLost:false,raceSession:race?{}:null,
     policeRadio:{},police:null,placement:null,world:null,spaceflight:null,roomCars:null,
     pickupVisit:null,antiStrike:null,playerHit:null,hospitalExit:null,welcome:null,raceArrival:null,
-    lawnSpray:{stop(){}},shopping:no,visiting:no,shadowPressure:no,getSettings:()=>({}),
-    fistsBusy:no,fistsTaken:no,anyPanelOpen:no,shopFillsView:no,$id:no,
+    lawnSpray:{stop(){}},cropRustle:{stop(){}},shopping:no,visiting:no,shadowPressure:no,getSettings:()=>({}),
+    fistsBusy:no,fistsTaken:no,anyPanelOpen:no,shopFillsView:no,$id:id=>covered && id==='enter-overlay',
     phone:null,dealer:null,traders:null,quality:{frame(){}},
     display:{frame(stamp,show,sampling){meter.push([stamp,sampling]);}},
   };
@@ -100,6 +100,22 @@ for(const fail of [false,true]) test('GPU wait bounds timer uploads and resumes 
   h.raf(17);
   assert.equal(h.submitted,5);
   assert.equal(h.callbacks.length,1);
+});
+
+test('a covered mobile frame keeps simulation live without duplicate submissions or texture uploads',async t=>{
+  const h=harness(t,{mobile:true,covered:true});
+  h.begin();
+  for(let i=0;i<30;i++) h.raf(17);
+  assert.equal(h.steps.length,30);
+  assert.equal(h.submitted,1);
+  assert.equal(h.backend.pending.length,1);
+  assert.equal(h.photos,0);
+  assert.ok(h.meter.every(([,sample])=>!sample));
+  h.requests[0].resolve();
+  await Promise.resolve();
+  h.raf(17);
+  assert.equal(h.submitted,2);
+  assert.ok(h.photos>0);
 });
 
 for(const mobile of [false,true]) test('hidden multiplayer timer retains simulation on '+(mobile?'mobile':'desktop'),async t=>{

@@ -1,5 +1,5 @@
 // Offset and length in ms in police-radio.mp3. Each fragment has its own fades.
-// Czech ElevenLabs v4 stock voices. The speech is dry so the carrier runs
+// Czech ElevenLabs v4 and Sound voices. The speech is dry so the carrier runs
 // across word boundaries. Keep the timing table and audio file together.
 export const clips = {
   // Sarah, individual signs and falling final digits
@@ -154,4 +154,11 @@ export const clips = {
   alertOther: [239469, 1670],  // Rozumím, přebíráme hlášení.
   airOther: [241259, 2060],  // Vidíme ho ze vzduchu. Držíme se nad ním.
   arrival: [243439, 1365],  // Zdravotníci jsou na místě.
+  // Edited from the same dispatcher's original dry takes.
+  impactGroup: [244924, 2782], // Pozor všem vozům, řidič srazil více lidí.
+  hurtGroup: [247826, 1716], // Na místě je více zraněných.
+  criticalGroup: [249662, 1852], // Více osob je v kritickém stavu.
+  deadGroup: [251634, 1601], // Více lidí přišlo o život.
+  // Sound, patrol calling dispatch
+  switched: [253355, 3610], // Centrálo, máme ho! Přesedl do jiného auta!
 };

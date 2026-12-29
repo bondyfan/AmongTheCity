@@ -1,0 +1,72 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { register } from 'node:module';
+import { seatImages, ROWS } from '../js/characters/seatrows.js';
+
+register(new URL('./three-alias.mjs',import.meta.url));
+const { SeatImages } = await import('../js/webgpu/seats.js');
+
+test('city loading offers only existing, changed portraits, one update per slice', t => {
+  const saved = { ...seatImages };
+  t.after(() => Object.assign(seatImages,saved));
+  const revisions = seatImages.revisions = new Uint32Array(ROWS);
+  const seats = new SeatImages();
+  const calls = [];
+  seats.update = function() {
+    calls.push(this.requested);
+    this.requested = 0;
+  };
+  seatImages.target = null;
+  revisions[2] = 3;
+  seats.warm();
+  assert.deepEqual(calls,[]);
+  seatImages.target = {};
+  revisions[15] = 1;
+  seats.warm();
+  assert.deepEqual(calls,[0x8004]);
+  seats.seen[15] = 1;
+  seats.warm();
+  assert.deepEqual(calls,[0x8004,4]);
+  seats.seen[2] = 3;
+  seats.warm();
+  assert.equal(calls.length,2);
+  revisions[2]++;
+  assert.equal(seats.row(2),-2);
+  seats.warm();
+  assert.equal(calls[2],4);
+  seats.seen[2]++;
+  seats.fence = {};
+  seats.warm();
+  assert.equal(calls[3],0);
+  assert.equal(seats.row(2),2);
+});
+
+test('preparing the local driver reuses the boarding record and waits for existing images', async t => {
+  const { setBaker, resetSeats } = await import('../js/characters/seatrows.js');
+  const { crewOf } = await import('../js/carcrew.js');
+  const saved = { ...seatImages };
+  t.after(() => { resetSeats(); Object.assign(seatImages,saved); });
+  seatImages.target = {};
+  seatImages.revisions = new Uint32Array(ROWS);
+  const drawn = [];
+  setBaker((row,key) => { drawn.push(key); seatImages.revisions[row]++; });
+  const seats = new SeatImages();
+  const cit = { human:true, avatar:{id:'m07',hiUrl:'body'}, headAvatar:{id:'m08',hiUrl:'head'}, look:{jacket:0x336699} };
+  const offer = () => seats.warm(null,null,cit);
+  offer();
+  cit.avatar.hi = {};
+  offer();
+  assert.deepEqual(drawn,[]);
+  cit.headAvatar.hi = {};
+  offer();
+  assert.deepEqual(drawn,['m07+m08:d']);
+  const driver = crewOf(null,{jacket:cit.look.jacket,cit});
+  assert.equal(driver.P.x,0);
+  assert.equal(drawn.length,1);
+  seats.seen.set(seatImages.revisions);
+  seats.warm(null,null,cit,{maxCars:0});
+  seats.warm(null,null,cit,{patrolP:0});
+  assert.equal(drawn.length,1);
+  seats.warm(null,null,cit,{maxCars:120,patrolP:.7});
+  assert.deepEqual(drawn,['m07+m08:d','@police']);
+});

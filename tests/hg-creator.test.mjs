@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { register } from 'node:module';
 import { castFor, setCatalog } from '../js/characters/cast.js';
-import { creatorOptions, decodeLook, defaultLook, describeLook, encodeLook, loadMyLook, lookCodeFor,
+import { creatorLook, creatorOptions, decodeLook, defaultLook, describeLook, encodeLook, loadMyLook, lookCodeFor,
   lookOf, missingModel, newPlayerLook, sanitizeLook, saveMyLook, selectLookSlot, setLookFor,
   validLook, withCut } from '../js/characters/appearance.js';
 import { parse, serialize } from '../js/savegame.js';
@@ -21,11 +21,7 @@ test('verified HG adults are complete identities, never heads or outfits', () =>
     {...hg,id:'hg_npc',head:false},{...hg,id:'hg_role',kind:'police'},{...hg,id:'hg_kid',kind:'child'},
     {...adult,id:'hg_partial'},{...hg,id:'hg_1234567890'},{...hg,id:'hg_err',sex:null}];
   setCatalog([...people,...hidden,...old]);
-  const o = creatorOptions();
-  assert.deepEqual(o.identities,people);
-  assert.deepEqual(o.legacy,old);
-  assert.deepEqual(o.heads('m',0),old);
-  assert.deepEqual(o.bodies('m',0,'casual'),old);
+  assert.deepEqual(creatorOptions(),{identities:people});
   for (const a of hidden) assert.equal(validLook('1-'+a.id+'-'+a.id),null);
   for (const uid of ['a','b','f','other']) {
     assert.ok(describeLook(defaultLook(uid)).body.hg);
@@ -35,10 +31,27 @@ test('verified HG adults are complete identities, never heads or outfits', () =>
   setCatalog([people[2]]);
   assert.equal(newPlayerLook('first'),tara);
   setCatalog([...old,...hidden]);
-  assert.match(newPlayerLook('first'),/^1-m0[13]-m0[13]$/);
+  assert.equal(newPlayerLook('first'),'');
+  assert.match(defaultLook('peer'),/^1-m0[13]-m0[13]$/);
   setCatalog(hidden);
   assert.equal(newPlayerLook('first'),'');
   assert.equal(defaultLook('peer'),'');
+});
+
+test('only canonical HG codes can be imported, edited or confirmed in a creator', () => {
+  const face=Array(50).fill(0);
+  face[13]=2;
+  for (const code of [owen,tara,'4-frank',encodeLook({body:'hg_owen',face}),
+    encodeLook({body:'hg_owen',preset:'frank',face})]) {
+    assert.equal(creatorLook(code),code);
+  }
+  for (const code of [legacy,'1-m01-m01','1-hg_owen-m01','1-m01-hg_owen','2-hg_owen-hg_owen-wave',
+    '1-hg_missing-hg_missing',null,'','bad']) assert.equal(creatorLook(code),null);
+  assert.equal(validLook(legacy),legacy);
+  setCatalog(old);
+  assert.equal(creatorLook('4-frank'),null);
+  assert.equal(creatorLook(owen),null);
+  assert.equal(validLook(legacy),legacy);
 });
 
 test('same tone never permits mixing HG with another rig, even before catalogue load', () => {
@@ -58,7 +71,7 @@ test('same tone never permits mixing HG with another rig, even before catalogue 
   assert.equal(validLook('1-m01-fixed'),'1-fixed-fixed');
   assert.equal(validLook('1-fixed-m01'),'1-m01-m01');
   assert.equal(validLook('1-other-m01'),'1-m01-m01');
-  assert.deepEqual(creatorOptions().heads('m',0,old[0]),old);
+  assert.deepEqual(creatorOptions().identities,[]);
   assert.equal(validLook(legacy),legacy);
 });
 
@@ -85,7 +98,7 @@ test('saved mixed legacy head, haircut and HG identity survive scoped loads and 
   assert.equal(describeLook(loadMyLook()).cut,'crest');
 });
 
-test('a pinned multiplayer HG face cannot acquire a live haircut or another head', () => {
+test('a pinned multiplayer HG face accepts only a known live haircut, never another head', () => {
   for (const world of ['realistic','relaxed']) {
     const room = new Room(world,world,303);
     room.restore('p',{player:{ap:owen,nm:'Player',world}},null,1,true);
@@ -93,7 +106,11 @@ test('a pinned multiplayer HG face cannot acquire a live haircut or another head
       assert.ok(room.onState('p',{x:0,z:0,ap:legacy,cut}));
       const packet = room.players.get('p').lastState;
       assert.equal(packet.ap,owen);
-      assert.equal(withCut(packet.ap,packet.cut),owen);
+      const styled = withCut(packet.ap,packet.cut);
+      const expected = ['wave','crop','crest'].includes(cut) ? {cut} : {};
+      assert.deepEqual(decodeLook(styled),{...decodeLook(owen),...expected});
+      assert.equal(creatorLook(styled),styled);
+      assert.equal(withCut(styled,''),owen);
     }
   }
 });

@@ -1,27 +1,30 @@
 import {profiles} from './profiles.js';
+import { deferSheet } from '../../loading/mobile-sheet.js';
 
 const ids=[...profiles.keys()];
 const css=c=>'#'+c.toString(16).padStart(6,'0');
 
 // One visit-local atlas. Upper rows hold fascia lettering and smaller
 // department signs. Lower rows are cut-outs of stock on the far walls.
+function printFashion(ctx){
+  for(const [i,store] of [...profiles.values()].entries()){
+    ctx.save();
+    ctx.translate(i%4*512,Math.floor(i/4)*88);
+    titles(ctx,store);
+    ctx.restore();
+    ctx.save();
+    ctx.translate(i%8*256,1152+Math.floor(i/8)*128);
+    ctx.beginPath();ctx.rect(0,0,256,128);ctx.clip();
+    stock(ctx,store);
+    ctx.restore();
+  }
+}
 export function lettering(k,p,part){
   if(k.materials&&!k.materials.fashionPrint){
     const canvas=document.createElement('canvas');
     canvas.width=canvas.height=2048;
-    const ctx=canvas.getContext('2d');
-    for(const [i,store] of [...profiles.values()].entries()){
-      ctx.save();
-      ctx.translate(i%4*512,Math.floor(i/4)*88);
-      titles(ctx,store);
-      ctx.restore();
-      ctx.save();
-      ctx.translate(i%8*256,1152+Math.floor(i/8)*128);
-      ctx.beginPath();ctx.rect(0,0,256,128);ctx.clip();
-      stock(ctx,store);
-      ctx.restore();
-    }
     const map=new k.atlas.texture.constructor(canvas);
+    if(!deferSheet(map,printFashion))printFashion(canvas.getContext('2d'));
     map.colorSpace=k.atlas.texture.colorSpace;
     map.anisotropy=4;
     const mat=k.materials.fashionPrint=k.materials.sign.clone();

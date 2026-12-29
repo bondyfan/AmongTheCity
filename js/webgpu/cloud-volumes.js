@@ -88,29 +88,14 @@ export class CloudVolumes {
   }
 }
 
-// The 3D atlas is built once on the device. It needs one sampled texture
-// in a private layout, leaving the city's texture budget unchanged.
-function createVolumePass({device,module,dataLayout,textures},format,compact) {
-  const size=compact ? compactSize : volumeSize;
-  const volume=device.createTexture({
-    label:'Cloud density',size,dimension:'3d',format:'rgba8unorm',
-    usage:GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.TEXTURE_BINDING,
-  });
-  const view=volume.createView();
-  const bake=device.createComputePipeline({layout:'auto',
-    compute:{module:device.createShaderModule({code:bakeClouds}),entryPoint:'bake'}});
-  const encoder=device.createCommandEncoder();
-  const pass=encoder.beginComputePass();
-  pass.setPipeline(bake);
-  pass.setBindGroup(0,device.createBindGroup({layout:bake.getBindGroupLayout(0),entries:[{binding:0,resource:view}]}));
-  pass.dispatchWorkgroups(...size.map(n=>n/4));
-  pass.end();
-  device.queue.submit([encoder.finish()]);
+function programs({device,module,dataLayout},format) {
+  const compute={layout:'auto',
+    compute:{module:device.createShaderModule({code:bakeClouds}),entryPoint:'bake'}};
   const visibility=GPUShaderStage.FRAGMENT;
   const layout=device.createBindGroupLayout({entries:[
     {binding:3,visibility,sampler:{}},{binding:23,visibility,texture:{viewDimension:'3d'}},
   ]});
-  const pipeline=device.createRenderPipeline({
+  const render={
     label:'Cloud volumes',layout:device.createPipelineLayout({bindGroupLayouts:[dataLayout,layout]}),
     vertex:{module,entryPoint:'cloudVertex'},
     fragment:{module,entryPoint:'cloudFragment',targets:[{format,blend:{
@@ -119,7 +104,40 @@ function createVolumePass({device,module,dataLayout,textures},format,compact) {
     }}]},
     primitive:{cullMode:'front'},multisample:{count:WORLD_SAMPLES},
     depthStencil:{format:cameraDepth,depthWriteEnabled:false,depthCompare:'greater-equal'},
+  };
+  return {layout,compute,render};
+}
+
+// The chase camera can bring the first cloud into view as the door closes.
+// Prepare only its programs while boarding. A normal draw always wins a race
+// with either promise, and the density texture stays lazy.
+export function warmClouds(world,format) {
+  const {device}=world;
+  const p=world.cloudPrograms=programs(world,format);
+  device.createComputePipelineAsync(p.compute).then(bake=>{ p.bake??=bake; },()=>{});
+  device.createRenderPipelineAsync(p.render).then(pipeline=>{ p.pipeline??=pipeline; },()=>{});
+}
+
+// Both atlas sizes use the same programs and the same private layout.
+function createVolumePass(world,format,compact) {
+  const {device,textures}=world;
+  const p=world.cloudPrograms??=programs(world,format);
+  const {layout}=p;
+  const bake=p.bake??=device.createComputePipeline(p.compute);
+  const pipeline=p.pipeline??=device.createRenderPipeline(p.render);
+  const size=compact ? compactSize : volumeSize;
+  const volume=device.createTexture({
+    label:'Cloud density',size,dimension:'3d',format:'rgba8unorm',
+    usage:GPUTextureUsage.STORAGE_BINDING|GPUTextureUsage.TEXTURE_BINDING,
   });
+  const view=volume.createView();
+  const encoder=device.createCommandEncoder();
+  const pass=encoder.beginComputePass();
+  pass.setPipeline(bake);
+  pass.setBindGroup(0,device.createBindGroup({layout:bake.getBindGroupLayout(0),entries:[{binding:0,resource:view}]}));
+  pass.dispatchWorkgroups(...size.map(n=>n/4));
+  pass.end();
+  device.queue.submit([encoder.finish()]);
   const group=device.createBindGroup({layout,entries:[
     {binding:3,resource:textures.clamp},{binding:23,resource:view},
   ]});

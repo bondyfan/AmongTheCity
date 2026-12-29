@@ -45,7 +45,7 @@ function fixture(t) {
   return {state,world,frame,pack};
 }
 
-test('grading follows the checkbox in gameplay and skips cinema and loading frames',t=>{
+test('grading follows the checkbox in gameplay and skips other cinematics and loading frames',t=>{
   const {state,frame,pack}=fixture(t);
   const active=pack();
   assert.equal(active[74],Math.fround(.9));
@@ -65,6 +65,25 @@ test('grading follows the checkbox in gameplay and skips cinema and loading fram
   assert.deepEqual(pack(),active);
   frame.settings.colorGrading=false;
   assert.deepEqual(pack(),original);
+});
+
+test('the first opening frame, station orbit and playable camera use identical colour',t=>{
+  const {state,frame,pack}=fixture(t);
+  for (const [warm,nightK,rain] of [[0,0,0],[.85,.2,0],[0,1,1]]) {
+    Object.assign(frame.sky,{warm,nightK});
+    frame.climate.rain=rain;
+    for (const enabled of [true,false]) {
+      frame.settings.colorGrading=enabled;
+      frame.opening=true;
+      state.cinema=state.loading=true;
+      const first=pack();
+      assert.equal(first[74]>0,enabled);
+      state.loading=false;
+      assert.deepEqual(pack(),first);
+      frame.opening=state.cinema=false;
+      assert.deepEqual(pack(),first);
+    }
+  }
 });
 
 test('grading follows the eye, forest and night without feeding back into exposure',t=>{

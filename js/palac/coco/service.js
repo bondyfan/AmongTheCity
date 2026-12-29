@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { peopleReady } from '../../characters/avatars.js';
-import { encodeLook } from '../../characters/appearance.js';
+import { avatars, peopleReady } from '../../characters/avatars.js';
+import { decodeLook, encodeLook, lookCodeFor, missingModel, validLook, withCut } from '../../characters/appearance.js';
+import { baseId } from '../../identity.js';
 import { appointment } from './menu.js';
 import { Barber, floor, location } from './staff.js';
 
@@ -17,11 +18,12 @@ class Visit {
   head = new THREE.Vector3();
   focus = new THREE.Vector3();
 
-  constructor(barber, player, host, close) {
+  constructor(barber, player, host, code, close) {
     this.barber = barber;
     this.player = player;
     this.host = host;
     this.actor = player._cit;
+    this.code = code;
     this.original = this.choice = this.actor.cut || '';
     this.standing = new THREE.Vector3(player.pos.x,player.y,player.pos.z);
     this.heading = player.heading;
@@ -98,7 +100,7 @@ class Visit {
         this.ui.paint();
       }
     } else if (leaving && t>=1) {
-      const code = encodeLook({head:actor.headAvatar.id,body:actor.avatar.id,cut:this.choice||null});
+      const code = withCut(this.code,this.choice);
       this.ui.close();
       this.host.commit(code);
       return false;
@@ -113,7 +115,12 @@ class Visit {
     const focus = this.focus;
     const k = 1-Math.exp(-dt*11);
     focus.lerp(this.head,k);
-    const d = choose ? .8 : 1.02;
+    const rect = choose && this.ui.card.getBoundingClientRect();
+    // Keep 45 cm around the HG face and crest above the bottom panel.
+    // Leave the framing fixed while the customer compares cuts.
+    const fit = choose && portrait && this.actor.headAvatar.meta?.hg;
+    const halfHeight = fit ? .225 / Math.max(.5,rect.top/innerHeight) : 0;
+    const d = fit ? halfHeight/Math.tan(Math.PI/10) : choose ? .8 : 1.02;
     const eye = camera.position.copy(focus);
     eye.addScaledVector(barber.forward,Math.cos(angle)*d);
     eye.addScaledVector(barber.right,Math.sin(angle)*d);
@@ -122,9 +129,8 @@ class Visit {
     at.y += choose ? .106 : .085;
     camera.lookAt(at);
     if (choose) {
-      const rect = this.ui.card.getBoundingClientRect();
       const side = new THREE.Vector3(1,0,0).applyQuaternion(camera.quaternion);
-      if (portrait) at.y -= .137;
+      if (portrait) at.y -= fit ? halfHeight-.225 : .137;
       else at.addScaledVector(side, (innerWidth-rect.left)/innerHeight*.245);
       camera.lookAt(at);
     }
@@ -141,14 +147,15 @@ export class Salon {
       if (this.staff.length) this.dispose();
       return;
     }
-    if (!this.staff.length && peopleReady() && p._cit?.headAvatar?.ranges?.head) {
+    if (!this.staff.length && peopleReady() && avatars().some(a=>a.kind==='adult')) {
       for (let i=0;i<6;i++) this.staff.push(new Barber(this.batch.scene,this.batch.fittings,i));
     }
     for (const b of this.staff) b.step(dt,p,this.visit?.barber===b ? this.visit : null);
   }
 
   nearest(p) {
-    if (Math.abs(p.y-floor)>.24 || !p._cit?.haircut) return null;
+    const head = p._cit?.headAvatar;
+    if (Math.abs(p.y-floor)>.24 || !p._cit?.haircut || !(head?.ranges?.head || head?.meta?.hg)) return null;
     let best = 1.54, match = null;
     for (const b of this.staff) {
       if (!b.chair || b.chair.hidden) continue;
@@ -166,11 +173,17 @@ export class Salon {
   use(p,host) {
     const b = this.nearest(p);
     if (!b || this.visit) return false;
-    if (!host.available()) {
+    // The displayed body may be a temporary substitute for a missing save.
+    // Apply the cut to the registered identity, including all creator edits.
+    const actor = p._cit;
+    const saved = lookCodeFor(baseId()) || (actor.parts.cluster.hgFace ? '' :
+      encodeLook({head:actor.headAvatar.id,body:actor.avatar.id}));
+    const code = validLook(saved), look = decodeLook(code);
+    if (!host.available() || !look || missingModel(saved) || look.body !== actor.avatar.id || look.head !== actor.headAvatar.id) {
       host.unavailable();
       return true;
     }
-    this.visit = new Visit(b,p,host,()=>{ this.visit=null; });
+    this.visit = new Visit(b,p,host,code,()=>{ this.visit=null; });
     return true;
   }
   dispose() {

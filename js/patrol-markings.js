@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Soup, drape, rect } from './carbody.js';
 import { bonnetStar } from './police-emblem.js';
+import { deferSheet } from './loading/mobile-sheet.js';
 import { halfColumns, tailRows } from './patrol-octavia.js';
 
 const BLUE = '#0755af', YELLOW = '#e2f51a', BLACK = '#16191e';
@@ -115,6 +116,15 @@ function atlas() {
   canvas.width=2048; canvas.height=1024;
   const g=canvas.getContext('2d');
   if(!g) return null;
+  const map=new THREE.CanvasTexture(canvas);
+  if(!deferSheet(map, paintPatrol)) paintPatrol(g);
+  map.flipY=false;
+  map.anisotropy=8;
+  map.colorSpace=THREE.SRGBColorSpace;
+  return map;
+}
+
+function paintPatrol(g) {
   flank(g,false); flank(g,true); tailgate(g);
   g.save();
   g.translate(hood[0]+hood[2]/2,hood[1]);
@@ -126,11 +136,6 @@ function atlas() {
   lettering(g,'E 04 158',198,40,78,BLACK,360);
   g.restore();
   roundel(g,frontBadge[0]+75,frontBadge[1]+75,70);
-  const map=new THREE.CanvasTexture(canvas);
-  map.flipY=false;
-  map.anisotropy=8;
-  map.colorSpace=THREE.SRGBColorSpace;
-  return map;
 }
 
 // One shared draw. Follow the actual door creases, tailgate stamp and hood.

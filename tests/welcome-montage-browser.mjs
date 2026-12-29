@@ -116,7 +116,7 @@ try {
         if (performance.now() > deadline) throw Error('chapter never finished');
         const current = clock.at(-1);
         if (current && !current.ended) {
-          const drift = graph.ctx.currentTime - current.at + current.offset - video.currentTime + [0,.9,-3.9][i];
+          const drift = graph.ctx.currentTime - current.at + current.offset - video.currentTime - [0,7.8,19.2][i];
           offsets.push(Math.abs(drift));
         }
         if (i===0 && !held && video.currentTime > .72) {
@@ -138,8 +138,8 @@ try {
     },index);
     console.log(result);
     assert.ok(!result.visible && result.z==='144' && result.count>5);
-    assert.equal(result.width, 1280);
-    assert.ok(Math.abs(result.time - [8.7,15.3,17.7][index]) < .2);
+    assert.equal(result.width, 2560);
+    assert.ok(Math.abs(result.time - [8.7,6.6,2.4][index]) < .2);
     assert.ok(result.p95ms < 100);
     if (!index) assert.ok(result.held);
   }
@@ -152,7 +152,7 @@ try {
   });
   console.log(playback);
   assert.equal(playback.clock.length,4,'three chapters and one intentional resume');
-  for (const [i,start,origin] of [[0,0,0],[1,0,0],[2,8.7,7.8],[3,15.3,19.2]]) {
+  for (const [i,start,origin] of [[0,0,0],[1,0,0],[2,0,7.8],[3,0,19.2]]) {
     const {offset,presented,visible}=playback.clock[i];
     assert.ok(visible && presented>start,'a visible frame must precede every cue');
     assert.ok(Math.abs(offset-origin-(presented-start)) < .001,'use the displayed frame time');
@@ -162,7 +162,8 @@ try {
   assert.ok(playback.music[1].offset > .65 && !playback.music[1].ended);
   assert.ok(Math.abs(playback.level-.55)<.001);
   assert.ok(Math.abs(playback.clock.at(-1).offset + playback.clock.at(-1).duration - 21.6)<.002);
-  assert.deepEqual([...new Set(media)].sort(),['Strih-720.mp4','akce.mp3','mesto.mp3','mezi-mesty.mp3','obraz.mp3']);
+  assert.deepEqual([...new Set(media)].sort(),['Strih-1-1440.mp4','Strih-2-1440.mp4','Strih-3-1440.mp4',
+    'akce.mp3','mesto.mp3','mezi-mesty.mp3','obraz.mp3']);
   await page.evaluate(() => begin(true));
   await page.waitForFunction(() => film.play(0), null, { timeout:8000 });
   await page.waitForFunction(() => film.update(.016) && document.querySelector('.wf-montage video')?.currentTime > .25);

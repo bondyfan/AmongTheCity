@@ -84,6 +84,17 @@ function complete(onPresented) {
   label.textContent = 'Hotovo';
   root.classList.add('fade');
   const music = document.getElementById('loading-music');
+  function remove() {
+    music.pause();
+    stopArt?.();
+    root.remove();
+    if (onPresented) onPresented(() => setLoadingAudio(false));
+    else setLoadingAudio(false);
+    root = chart = label = percent = placeName = work = stopArt = null;
+  }
+  // On touch devices the film has already supplied its first picture.
+  // Release the artwork and music together, before the next busy frame.
+  if (mobileStart) return remove();
   const level = music.volume;
   const fadeStart = performance.now();
   function fadeMusic(now) {
@@ -93,14 +104,7 @@ function complete(onPresented) {
     if (remaining > 0) requestAnimationFrame(fadeMusic);
   }
   requestAnimationFrame(fadeMusic);
-  setTimeout(() => {
-    music.pause();
-    stopArt?.();
-    root.remove();
-    if (onPresented) onPresented(() => setLoadingAudio(false));
-    else setLoadingAudio(false);
-    root = chart = label = percent = placeName = work = stopArt = null;
-  }, 700);
+  setTimeout(remove, 700);
 }
 
 function hide() {

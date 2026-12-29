@@ -257,7 +257,16 @@ export function freeStep(pol, u, dt, P, tier) {
     if (u.wallT>WALL_T) return false;
   } else u.wallT=0;
   if (car.flats) vt=Math.min(vt,9/car.flats.count);
-  vt=Math.min(vt,Math.max(4,26*(1-Math.abs(err)/1.6)));
+  // A change of controller at 30 m must not force a straight pursuit
+  // down to 94 km/h. Limit the approach by the curvature to the aim
+  // point, retaining the low-speed manoeuvre envelope for sharp turns.
+  const turn=Math.abs(err);
+  let approachLimit=Math.max(4,26*(1-turn/1.6));
+  if (tier?.stars>=3 && turn<.35 && u.sub!=='block') {
+    const radius=Math.max(1,Math.hypot(ax-u.x,az-u.z))/(2*Math.max(.001,Math.sin(turn)));
+    approachLimit=Math.max(approachLimit,Math.sqrt(4.1*radius));
+  }
+  vt=Math.min(vt,approachLimit);
   if (u.speed < 0 && u.sub === 'block') u.speed = Math.min(0, u.speed + BRAKE * dt);
   else if (u.speed < vt) u.speed = Math.min(vt, u.speed + acc * dt);
   else u.speed = Math.max(vt, u.speed - BRAKE * dt);

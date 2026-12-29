@@ -415,13 +415,9 @@ const C_CAR = 'sražení autem';   // Czech: it ends up stamped on a body
 const BLOOD_MAX = 40;      // pooled groups of 3 discs, oldest reused
 const BLOOD_GROW = 2;      // s to spread to full size
 const BLOOD_LIFE = 70;     // s on the ground, then shrink out over 2 s
-// A stain lies ON whatever the victim lies on. This used to be a height above
-// the bare ground (LAYER_Y.road + 0.04), which was right while every surface in
-// town was the road deck; since pavements ride a kerb above it, a stain on one
-// was drawn inside the paving. The ground handed to this module is the walking
-// surface itself now (world.footing), so the stain needs only enough daylight
-// to clear the paint a zebra is drawn with.
-const BLOOD_LIFT = (LAYER_Y.marking - LAYER_Y.road) + 0.012;
+// Walking height excludes road paint. A junction crossing can be 3.5 cm
+// above the ordinary line markings (zebraInto in meshes.js).
+const PAINT_LIFT = LAYER_Y.marking - LAYER_Y.road;
 
 // ---- doing things: benches, stops, windows, kerbs (see js/dwell.js) --------
 const PAIR_P = 0.24;           // share of even slots that walk with a companion
@@ -506,9 +502,15 @@ function cmpPath(a, b) {
 let _bloodGeo = null, _bloodMat = null;
 function bloodAssets() {
   if (!_bloodGeo) {
-    _bloodGeo = new THREE.CircleGeometry(1, 14);
-    _bloodMat = new THREE.MeshBasicMaterial({
-      color: 0x6a0f0f, transparent: true, opacity: 0.75, depthWrite: false,
+    _bloodGeo = new THREE.CircleGeometry(1, 20);
+    const rim = _bloodGeo.attributes.position;
+    for (let i = 1; i < rim.count; i++) {
+      const a = (i-1)*Math.PI/10;
+      const r = .9 + .07*Math.sin(5*a) + .03*Math.cos(9*a);
+      rim.setXY(i, r*Math.cos(a), .78*r*Math.sin(a));
+    }
+    _bloodMat = new THREE.MeshStandardMaterial({
+      color: 0x500d16, roughness: .86, transparent: true, opacity: 0.75, depthWrite: false,
     });
   }
 }
@@ -3201,6 +3203,7 @@ export class Pedestrians {
   // this tab's own business.
   _spawnBlood(x, z, size) {
     bloodAssets();
+    size *= .22; // Keep a light hit to a few centimetres across.
     let d;
     if (this._blood.length < BLOOD_MAX) {
       const g = new THREE.Group();
@@ -3208,6 +3211,7 @@ export class Pedestrians {
       for (let i = 0; i < 3; i++) {
         const m = new THREE.Mesh(_bloodGeo, _bloodMat);
         m.rotation.x = -HALF_PI;
+        m.receiveShadow = true;
         m.renderOrder = 2;                       // after the road decks
         g.add(m); discs.push(m);
       }
@@ -3220,12 +3224,15 @@ export class Pedestrians {
     this._bloodN = (this._bloodN + 1) % BLOOD_MAX;
     d.t = 0; d.on = true;
     d.g.visible = true;
-    d.g.position.set(x, this._gy(x, z) + BLOOD_LIFT, z);
+    const road = this.drive?.on(x,z);
+    const paint = road ? PAINT_LIFT + (this.sites.has(SITE.ZEBRA,x,z,5) ? .035 : 0) : 0;
+    d.g.position.set(x, this._gy(x, z) + paint + .012, z);
     for (let i = 0; i < 3; i++) {
       const m = d.discs[i];
       m.visible = i < 2 || Math.random() < 0.6;        // 2–3 discs
       m.position.set((Math.random() - 0.5) * size * 0.6, i * 0.002,
         (Math.random() - 0.5) * size * 0.6);
+      m.rotation.z = Math.atan2(-m.position.z, m.position.x);
       d.ts[i] = size * (i === 0 ? 0.9 + Math.random() * 0.3 : 0.35 + Math.random() * 0.3);
       m.scale.setScalar(0.01);
     }

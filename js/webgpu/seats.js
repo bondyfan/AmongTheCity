@@ -1,5 +1,6 @@
 import { seatImages, ROWS, TILE_H } from '../characters/seatrows.js';
 import { StreetCrew } from '../driver-pose/crew.js';
+import { crewOf, roleCrew } from '../carcrew.js';
 
 // The portraits are baked by the existing character renderer. Read at most
 // one changed row at a time through a WebGL2 pixel buffer. Never wait for it
@@ -8,6 +9,29 @@ export class SeatImages {
   crew = new StreetCrew();
   seen=new Uint32Array(ROWS);
   requested=0;
+
+  // Use existing city loading slices for portraits already drawn by the
+  // character renderer. Never extend the loader to finish a transfer.
+  warm(renderer, textures, cit, traffic) {
+    const {target,revisions}=seatImages;
+    if (!target) return;
+    for (let id=0;id<ROWS;id++) {
+      if (revisions[id] && this.seen[id]!==revisions[id]) this.requested|=1<<id;
+    }
+    if (this.requested || this.fence) return this.update(renderer,textures);
+    // The first patrol normally appears just after the loader closes.
+    if (!this.patrolReady && traffic && traffic.maxCars!==0 && traffic.patrolP!==0) {
+      this.patrolReady=true;
+      roleCrew('police');
+      return;
+    }
+    // Prepare the same record as boarding, without starting an extra
+    // download or touching any vehicle. Leave unfinished avatars alone.
+    if (this.driverReady || !cit?.human || !cit.avatar || !cit.look) return;
+    if (cit.avatar.hiUrl && !cit.avatar.hi || cit.headAvatar?.hiUrl && !cit.headAvatar.hi) return;
+    this.driverReady=true;
+    crewOf(null,{ jacket:cit.look.jacket, cit });
+  }
 
   row(id) {
     if (!(id>=0 && id<ROWS)) return -1;

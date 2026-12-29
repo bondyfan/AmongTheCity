@@ -202,3 +202,30 @@ test('the original short film keeps its one local dialogue file', async () => {
   assert.equal(starts.length,1);
   assert.equal(starts[0].bus,filmOutput);
 });
+
+test('mobile downloads all tracks but expands dialogue and live effects in separate phases', async t => {
+  const decoded = [];
+  t.mock.method(ctx, 'decodeAudioData', async file => {
+    decoded.push(file);
+    return {duration:files[file]};
+  });
+  film = soundtrack(true, true);
+  await setImmediate();
+  assert.equal(requests.length, 3);
+  assert.deepEqual(decoded, ['mezi-mesty.mp3']);
+  film.prepareDialogue();
+  await setImmediate();
+  assert.deepEqual(decoded, ['mezi-mesty.mp3', 'mesto.mp3']);
+  film.startScore();
+  film.sync(.1);
+  await setImmediate();
+  assert.deepEqual(decoded, ['mezi-mesty.mp3', 'mesto.mp3', 'akce.mp3']);
+  film.syncInsert('island', .12);
+  assert.equal(fx().at(-1).offset, 32.62);
+  film.dispose();
+  const skipped = soundtrack(true, true);
+  await setImmediate();
+  skipped.dispose();
+  await setImmediate();
+  assert.deepEqual(decoded.slice(3), ['mezi-mesty.mp3']);
+});

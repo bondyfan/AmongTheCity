@@ -83,14 +83,9 @@ test('an appearance code round-trips and is only as good as the catalogue', () =
   assert.equal(A.validLook(d), d);
 });
 
-test('the creator\'s lists come from the catalogue', () => {
-  const o = A.creatorOptions();
-  assert.deepEqual(o.sexes, ['m', 'f']);
-  assert.deepEqual(o.tones('m'), [0, 1, 2]);
-  assert.deepEqual(o.heads('m', 1).map((a) => a.id), ['m01', 'm04', 'm07']);
-  assert.deepEqual(o.styles('f', 1), ['casual', 'sport']);
-  assert.deepEqual(o.bodies('f', 1, 'sport').map((a) => a.id), ['f04']);
-  assert.ok(o.all.every((a) => a.kind === 'adult'));
+test('a legacy-only catalogue can display a save but offers no new player models', () => {
+  assert.deepEqual(A.creatorOptions().identities,[]);
+  assert.equal(A.newPlayerLook('fresh'),'');
   assert.equal(A.styleName('smart'), 'Elegantní');
   const at = A.describeLook('1-m04-m01');
   assert.equal(at.sex, 'm'); assert.equal(at.tone, 1); assert.equal(at.style, 'casual'); assert.equal(at.head.id, 'm04');
@@ -147,7 +142,9 @@ test('the two-choice menu preserves both saved looks and free play selects befor
   assert.doesNotMatch(menu, /(?:freeStore|store)\.clear\(|saveMyLook\(\s*''/);
 });
 
-test('a fresh player starts male without restricting strangers or changing saved women',()=>{
+test('a fresh player starts male without restricting strangers or changing saved women',t=>{
+  C.setCatalog([...CAT,...['m','f'].map(sex=>({id:'hg_'+sex,kind:'adult',sex,hg:true,creator:true}))]);
+  t.after(()=>C.setCatalog(CAT,{ 'kolin-dcera':'c1', vasek:'m03', ghost:'nobody' }));
   const sexes=new Set();
   for(let i=0;i<100;i++){
     assert.equal(A.describeLook(A.newPlayerLook('uid'+i)).sex,'m');

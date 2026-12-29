@@ -20,9 +20,9 @@ function bloodMaterial() {
         const a = Math.min(1,(1-d)*2.8 + random()*.16) * alpha;
         const k = (j*n+i)*4;
         if (a<=0) continue;
-        rgba[k] = red + random()*21;
-        rgba[k+1] = red*.045;
-        rgba[k+2] = red*.09;
+        rgba[k] = red*.66 + random()*12;
+        rgba[k+1] = red*.084;
+        rgba[k+2] = red*.15;
         rgba[k+3] = Math.max(rgba[k+3],255*a);
       }
   }
@@ -42,8 +42,8 @@ function bloodMaterial() {
   map.minFilter = THREE.LinearMipmapLinearFilter;
   map.magFilter = THREE.LinearFilter;
   map.needsUpdate = true;
-  return stain = new THREE.MeshBasicMaterial({map, transparent:true, depthWrite:false,
-    polygonOffset:true, polygonOffsetFactor:-1, polygonOffsetUnits:-2, toneMapped:false});
+  return stain = new THREE.MeshStandardMaterial({map, roughness:.94, transparent:true, depthWrite:false,
+    polygonOffset:true, polygonOffsetFactor:-1, polygonOffsetUnits:-2});
 }
 
 const dir = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3();
@@ -125,7 +125,7 @@ export function wound(group, point, direction, head = false) {
   right.crossVectors(dir,right).normalize();
   up.crossVectors(right,dir);
   projection.makeBasis(right,up,dir).setPosition(point.x,point.y,point.z).invert();
-  const radius = (head ? .079 : .118) * (.89 + Math.random()*.2);
+  const radius = (head ? .057 : .083) * (.89 + Math.random()*.2);
   const angle = Math.random()*Math.PI*2;
   const co = Math.cos(angle)/(radius*2), si = Math.sin(angle)/(radius*2);
   let hit;
@@ -137,7 +137,7 @@ export function wound(group, point, direction, head = false) {
   if (!hit) return;
   const {mesh,coords,candidates,centre} = hit;
   const src = mesh.geometry.attributes;
-  const p=[], uv=[], indices=[], weights=[];
+  const p=[], normals=[], uv=[], indices=[], weights=[];
   const {a,b,c}=tri;
   for (let i=0;i<candidates.length;i+=3) {
     a.fromArray(coords,candidates[i]*3);
@@ -148,6 +148,7 @@ export function wound(group, point, direction, head = false) {
     for (let j=i;j<i+3;j++) {
       const v=candidates[j];
       p.push(src.position.getX(v),src.position.getY(v),src.position.getZ(v));
+      if (src.normal) normals.push(src.normal.getX(v),src.normal.getY(v),src.normal.getZ(v));
       const x=coords[3*v]-centre.x, y=coords[3*v+1]-centre.y;
       uv.push(.5+x*co-y*si,.5+x*si+y*co);
       for(let k=0;k<4;k++) {
@@ -169,11 +170,15 @@ export function wound(group, point, direction, head = false) {
   }
   const geo=new THREE.BufferGeometry();
   geo.setAttribute('position',new THREE.Float32BufferAttribute(p,3));
+  // Keep the fabric's shading as the patch moves with the skeleton.
+  if (normals.length) geo.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3));
+  else geo.computeVertexNormals();
   geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
   geo.setAttribute('skinIndex',new THREE.Uint16BufferAttribute(indices,4));
   geo.setAttribute('skinWeight',new THREE.Float32BufferAttribute(weights,4));
   const mark=new THREE.SkinnedMesh(geo,bloodMaterial());
   mark.name='bullet-stain';
+  mark.receiveShadow=true;
   mark.bindMode=mesh.bindMode;
   mark.bind(mesh.skeleton,mesh.bindMatrix);
   mark.boundingSphere=mesh.boundingSphere;

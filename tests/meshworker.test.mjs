@@ -307,6 +307,36 @@ test('the worker builds a cell that has no aerial photo, and builds it the same'
 // milliseconds"). With kerbs, pavements and junction pads on every carriageway
 // one was measured at 271 ms. They are sent to the pool now, so the 'roads'
 // tier has to survive the wire like the others.
+test('only a full build sends canopy and ground data, including after a road crosses the tile', () => {
+  const world = makeWorld();
+  const have = { terrain: new Map(), canopy: new Map() };
+  const state = makeWorkerState();
+  for (const lod of ['roads', 'ground', 'shell']) {
+    const { spec, transfer } = chunkSpec(world, 0, 0, lod, have);
+    assert.equal(spec.canopy, null);
+    assert.equal(spec.groundRects, null);
+    assert.equal(spec.pois.length, 0);
+    assert.equal(have.canopy.size, 0);
+    const reply = buildChunkPayload(state, structuredClone(spec, { transfer }));
+    assert.equal(reply.empty, false);
+    assert.equal(reply.canopyMissed || reply.groundMissed, false);
+    assert.equal(state.cache.canopy, null);
+    // The former request carried all the same inputs as a full build.
+    const old = chunkSpec(world, 0, 0, 'full');
+    old.spec.lod = lod;
+    const reference = buildChunkPayload(makeWorkerState(), structuredClone(old.spec, { transfer: old.transfer }));
+    assert.deepStrictEqual(reply.payload.meta, reference.payload.meta);
+    assert.deepStrictEqual(reply.payload.buffers, reference.payload.buffers);
+  }
+  const { spec, transfer } = chunkSpec(world, 0, 0, 'full', have);
+  assert.equal(spec.canopy.put.length, 1);
+  assert.ok(spec.groundRects.length);
+  assert.equal(spec.pois.length, 1);
+  buildChunkPayload(state, structuredClone(spec, { transfer }));
+  assert.deepEqual(state.cache.canopy.grids.get('0,0'), world.canopy.grids.get('0,0'));
+  assert.equal(chunkSpec(world, 0, 0, 'full', have).spec.canopy.put.length, 0);
+});
+
 test('the roads-only tier comes back from a worker the same as it is built here', () => {
   const world = makeWorld();
   const sync = buildChunkMeshes(world.city, 0, 0, world.mats, 'roads');
@@ -506,13 +536,16 @@ test('the streamer keeps its books with a whole pool in flight', () => {
   // js/meshworker.js's own handleMessage, so the only thing being faked is the
   // thread. Replies are delivered between frames, which is when a real worker's
   // message event would land.
-  const inbox = [];
+  const inbox = [], requested = new Set();
   const spawn = () => {
     const state = makeWorkerState();
     const w = {
       postMessage(msg, transfer) {
         const posted = structuredClone(msg, { transfer });
+        if (posted.t === 'build') requested.add(posted.spec.key);
         const { reply, transfer: back } = handleMessage(state, posted);
+        // Match the worker's actual label keys to the canvas stand-in.
+        for (const k of Object.keys(reply.brands ?? {})) world.mats.codecMats[k] = world.wordmark;
         inbox.push(() => w.onmessage({ data: structuredClone(reply, { transfer: back }) }));
       },
       terminate() {},
@@ -542,14 +575,13 @@ test('the streamer keeps its books with a whole pool in flight', () => {
   assert.equal(pool.free(), 0, 'a worker that has not loaded was offered as free');
   for (const w of lanes) w.onmessage({ data: { t: 'ready' } });
   assert.equal(pool.free(), 3, 'three ready workers are not three free lanes');
-  // the two canvas materials the worker could not build, resolved by name
-  world.mats.codecMats = { ortho: world.photo, 'brand:Lidl': world.wordmark };
+  world.mats.codecMats = { ortho: world.photo };
   const w = Object.assign(Object.create(CityWorld.prototype), {
     scene, city: world.city, mats: world.mats, terrain: world.terrain,
     canopy: world.canopy, ground: world.ground,
     interiors: { update() {} },
     built: new Map(), queue: [], _queued: new Set(), _inflight: new Map(),
-    pool, _poolFails: 0,
+    pool, _poolFails: 0, workersFirst: true, landBytes: 900000,
     viewChunks: 1, shellChunks: 0, farChunks: 0,      // 3×3 cells
     chunksPerFrame: 4, buildBudgetMs: 5, buildCooldownMs: 0,
     _detail: new Map(), _px: new Map(), _hadTerrain: new Map(), _missBy: new Map(),
@@ -569,6 +601,7 @@ test('the streamer keeps its books with a whole pool in flight', () => {
   assert.ok(mostInFlight > 1,
     `never more than ${mostInFlight} chunk in flight — the pool is running one lane`);
   assert.equal(w.built.size, 9, `${w.built.size} of the nine view cells were built`);
+  assert.equal(pool.answered, requested.size, 'a completed cell was submitted again');
   assert.ok(w.built.get('0,0'), 'the one cell with data in it never arrived');
   assert.equal(w._inflight.size, 0, 'a flight was left in the books after it landed');
   const chunkAdds = adds.filter((n) => n === 'chunk:0,0').length;

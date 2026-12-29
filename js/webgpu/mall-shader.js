@@ -1,3 +1,7 @@
+import { BASE,C,S,H,worldAt } from '../palac/plan.js';
+
+const origin=worldAt(0,0);
+
 // The north wing folds onto the second half of each 72 m floor strip.
 // The atlas is linear RGBA (contact, fixture, skylight, stair shadow).
 export const mallSurfaces=/* wgsl */`
@@ -6,6 +10,22 @@ fn mallSample(pos:vec2f,level:f32) -> vec4f {
   if(q.y>=68.) {q=vec2f(q.y+126.,q.x-120.);}
   q.y+=clamp(level,0.,2.)*72.;
   return textureSampleLevel(emission,texSampler,q/vec2f(332.,216.),0.);
+}
+const mallAmber=vec3f(1.,.823,.656);
+fn mallBounce(field:vec4f,day:f32) -> vec3f {
+  return vec3f(.228,.216,.204)+day*(.11+.17*field.b)+mallAmber*field.g*.54;
+}
+fn mallVisitor(pos:vec3f,n:vec3f) -> vec3f {
+  // Animated vertices are eye-relative. The gallery itself uses plan metres.
+  let delta=pos+(frame.eye.xyz-vec3f(${origin.x},${BASE},${origin.z}));
+  let u=vec2f(${C},-${S});
+  let v=vec2f(-${S},-${C});
+  let level=floor((delta.y+.07)/${H});
+  let field=mallSample(vec2f(dot(delta.xz,u),dot(delta.xz,v)),level);
+  let h=max(0.,delta.y-level*${H});
+  let contact=1.-.47*field.r*exp(-h*2.8);
+  let wrap=.88+.35*n.y+.16*dot(n.xz,u)-.11*dot(n.xz,v);
+  return mallBounce(field,1.-frame.ambient.w)*wrap*contact*(1.-.57*field.a);
 }
 fn mallTile(q:vec2f,aa:f32) -> f32 {
   let d=abs(fract(q+.5)-.5);
@@ -91,8 +111,8 @@ fn gallery(v:Varying,style:u32,slot:u32,base:vec4f,n:vec3f,eye:vec3f,aa:f32) -> 
   let edge=1.-.47*fieldAt.r*exp(-max(0.,h)*2.8);
   let gloss=pow(1.-clamp(abs(dot(n,eye)),0.,1.),3.);
   let ray=reflect(-eye,n);
-  let amber=vec3f(1.,.823,.656);
-  let bounce=vec3f(.228,.216,.204)+day*(.11+.17*fieldAt.b)+amber*fieldAt.g*.54;
+  let amber=mallAmber;
+  let bounce=mallBounce(fieldAt,day);
   let side=.86+.105*n.y+.055*n.x+.04*n.z;
   var rgb=base.rgb;
   if(style==11u) {

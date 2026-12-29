@@ -22,6 +22,7 @@
 
 import { ARCHETYPES } from '../people.js';
 import { regionId } from '../regions.js';
+import { streetOutfit } from './hg-outfits.js';
 
 let CATALOG = [];
 let NAMED = {};          // uid -> avatar id (the campaign's cast)
@@ -162,10 +163,20 @@ export function avatarForSeed(seed, archKey = 'm30', region = regionId(), avoid 
   if (!p.length) return null;
   const first = mix32(seed >>> 0, SALT_BODY) % p.length;
   if (avoid?.length && hasHG) {
+    let spare = null;
     for (let k = 0; k < p.length; k++) {
       const id = p[(first + k) % p.length];
-      if (!avoid.includes(id)) return id;
+      if (avoid.includes(id)) continue;
+      // Prefer a different silhouette within the existing voice/age palette.
+      // If every cut is present, a fresh face still beats a duplicate.
+      const outfit = streetOutfit(id);
+      if (!outfit || !avoid.some(other => {
+        const worn = streetOutfit(other);
+        return worn && (worn.source === outfit.source || worn.top === outfit.top);
+      })) return id;
+      spare ??= id;
     }
+    if (spare) return spare;
     // A very small swatch can run out in a group of three. Stay within
     // the voice's age group and never take a uniform or a scripted actor.
     const other = civilianPool(sex, age).all.find(id => !avoid.includes(id));

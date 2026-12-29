@@ -170,7 +170,9 @@ fn dxRoom(v:Varying,style:u32,slot:u32,base:vec4f,normal:vec3f,view:vec3f,aa:f32
   if(style==21u) {
     let exposed=smoothstep(.03,1.55,p.y);
     let fill=vec3f(.26,.205,.207)*(.52+.48*max(0.,n.y))*(1.-terrace);
-    let body=base.rgb*(light+fill)+edge*rim*(.23+.48*exposed)+light*(.014*max(n.y,0.));
+    // Narrow hair ribbons catch the stage light at different grazing angles.
+    let sheen=select(1.,.24,items[v.index].surface.w==GARMENT && v.params.w>2.5);
+    let body=base.rgb*(light+fill)+sheen*(edge*rim*(.23+.48*exposed)+light*(.014*max(n.y,0.)));
     return vec4f(body*gain*(.53+.47*exposed),base.a);
   }
   let st=select(vec2f(select(p.z,p.x,abs(n.z)>.65),p.y),p.xz,abs(n.y)>.65);

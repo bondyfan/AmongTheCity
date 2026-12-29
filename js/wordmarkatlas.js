@@ -42,6 +42,7 @@ import { paintOutremeuse } from './liege/lettering.js';
 import { paintCarre } from './liege/carre-art.js';
 import { paintStoreSign } from './stores/signpaint.js';
 import { paintShop } from './stores/shop-art.js';
+import { deferSheet } from './loading/mobile-sheet.js';
 
 // Keep light boxes, painted metal and the existing special models on
 // separate pages so merged meshes still receive the right lighting.
@@ -131,17 +132,29 @@ function newPage(label,mode) {
   const free = [];
   for (let i = SLOTS - 1; i >= 0; i--) free.push(i);
   const p = { cv, g, tex, mat, free, mode };
+  if (deferSheet(tex, () => {
+    for (const mark of p.labels) if (mark) paintSlot(p, mark.brand, mark.label, mark.sx, mark.sy);
+  })) p.labels = [];
   pages.push(p);
   return p;
 }
 
 function upload(page, sx, sy) {
   // WebGPU observes the page version and uploads once after all slot edits.
-  if (page.mode || !renderer?.copyTextureToTexture) { page.tex.needsUpdate = true; return; }
+  if (page.labels || page.mode || !renderer?.copyTextureToTexture) { page.tex.needsUpdate = true; return; }
   if (!scratchTex) scratchTex = new THREE.Texture(scratch);
   // flipY: canvas row sy is texture row PH - sy - SH counted from the bottom
   _at.set(sx, PH - sy - SH);
   renderer.copyTextureToTexture(_at, scratchTex, page.tex);
+}
+
+function paintSlot(page, brand, label, sx, sy) {
+  // Fill the slot including the margin sampled by the lower mip levels.
+  scratchG.fillStyle = css(brand.sign);
+  scratchG.fillRect(0, 0, SW, SH);
+  paintMark(scratchG, brand, label, PAD, PAD, SW - 2 * PAD, SH - 2 * PAD);
+  page.g.clearRect(sx, sy, SW, SH);
+  page.g.drawImage(scratch, sx, sy);
 }
 
 /**
@@ -162,13 +175,10 @@ export function atlasMark(brand, label) {
   if (!scratchG) return null;
   const slot = page.free.pop();
   const sx = (slot % COLS) * SW, sy = Math.floor(slot / COLS) * SH;
-  // the background fills the whole slot, margin included; the label proper
-  // goes in the inner rectangle the uvs will window onto
-  scratchG.fillStyle = css(brand.sign);
-  scratchG.fillRect(0, 0, SW, SH);
-  paintMark(scratchG, brand, label, PAD, PAD, SW - 2 * PAD, SH - 2 * PAD);
-  page.g.clearRect(sx, sy, SW, SH);
-  page.g.drawImage(scratch, sx, sy);
+  // Preserve the last paint in each slot until replacement, even after
+  // release. Adjacent labels still sample those pixels at coarse mips.
+  if (page.labels) page.labels[slot] = { brand, label, sx, sy };
+  if (!page.labels || page.cv.width) paintSlot(page, brand, label, sx, sy);
   upload(page, sx, sy);
   const u0 = (sx + PAD) / PW, ru = (SW - 2 * PAD) / PW;
   const v0 = 1 - (sy + SH - PAD) / PH, rv = (SH - 2 * PAD) / PH;

@@ -1,19 +1,12 @@
 // Pick a follow-up when the frequency actually opens. An idling ambulance
 // or a star threshold alone is never evidence that help is on its way.
-function count(parts, kind, n) {
-  const gap = parts.length ? 180 : 0;
-  if (n <= 4) parts.push([kind + n, gap]);
-  else if (n > 12) parts.push([kind + 'Many', gap]);
-  else parts.push([kind + 'N', gap], [(n < 10 ? 'final' : 'extra') + n, 135]);
-}
-
 const conditions = ['dead','critical','hurt'];
 const reply = (radio, name) => radio.variant(name + 'Reply').endsWith('1') ? name + 'Ack' : name + 'Other';
 const single = name => [[name, 0]];
 
 export class Bulletin {
   constructor() {
-    this.hurt = this.critical = this.dead = this.revived = 0;
+    this.total = this.critical = this.dead = this.revived = 0;
     this.sent = new Set();
     this.reasonAt = this.next = this.stopAt = -Infinity;
   }
@@ -31,26 +24,40 @@ export class Bulletin {
 
   incident(r, now, radio) {
     if (!r || now < this.next) return;
-    const changed = conditions.some(k => this[k] !== r[k]) || this.revived !== r.revived;
-    if (changed && r.gathering(now)) return;
+    if (r.gathering(now)) return;
     const parts = [];
+    const say = key => parts.push([key,parts.length ? 180 : 0]);
     const why = r.reason;
-    if (why && r.reasonAt > this.reasonAt && now - r.reasonAt < 25 && !this.sent.has(why)) {
-      parts.push([why,0]);
+    // After four seconds of continuous reports, speak about the incident
+    // without chasing a rolling subtotal. Never infer deaths from impacts.
+    const changing = now - r.changed < 1.65;
+    if (r.total > 4 || (changing && r.total > 1)) this.group = true;
+    const broadImpact = this.group && r.impacts > 1 && (changing || r.hurt !== r.total);
+    if (broadImpact && !this.sent.has('hurtGroup')) {
+      say('impactGroup');
+      this.sent.add('impact');
+      this.sent.add('hurtGroup');
+    } else if (why && r.reasonAt > this.reasonAt && now - r.reasonAt < 25 && !this.sent.has(why)) {
+      say(why);
       this.reasonAt = r.reasonAt;
       this.sent.add(why);
     }
     if (this.revived !== r.revived) {
-      parts.push(['revived', parts.length ? 180 : 0]);
+      if (!this.revived) say('revived');
       this.revived = r.revived;
-      if (r.hurt === 1 && !r.dead && !r.critical) this.hurt = 1;
     }
+    // Report increases only. A handover, CPR or confirmation can reduce a
+    // subtotal and put it back again without a single new casualty.
     for (const k of conditions) {
-      if (r[k] === this[k]) continue;
-      if (r[k]) count(parts, k, r[k]);
-      this[k] = r[k];
-      if (parts.length >= 3) break;
+      if (!r[k] || (k === 'hurt' ? r.total <= this.total : r[k] <= this[k])) continue;
+      const key = k + (this.group ? 'Group' : r[k]);
+      if (this.sent.has(key) || (this.group && r[k] === 1)) continue;
+      say(key);
+      this.sent.add(key);
     }
+    this.total = r.total;
+    this.critical = Math.max(this.critical,r.critical);
+    this.dead = Math.max(this.dead,r.dead);
     if (r.medical && !this.sent.has(r.medical) && parts.length < 3) {
       this.sent.add(r.medical);
       if (r.medical === 'arrival') {

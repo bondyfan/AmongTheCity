@@ -1,5 +1,5 @@
 import { el } from '../panel.js';
-import { neutralFace, randomFace } from './face-code.js';
+import { neutralFace, neutralBody, randomFace } from './face-code.js';
 
 // Indices refer to the immutable HGF1 columns. Keep related controls next to
 // each other even when the underlying mesh channels are stored separately.
@@ -20,7 +20,15 @@ export const faceGroups = [
   ['Uši', [[10,'Odstávání uší'],[11,'Šířka uší'],[8,'Výška uší'],[9,'Velikost lalůčků'],[7,'Vnitřní záhyb ucha']]],
 ];
 
-export function faceEditor(box, draft, label, changed, back) {
+const shortcuts = ['Oči','Víčka','Nos','Špička','Rty','Tváře','Čelist','Brada','Čelo','Uši'];
+const bodyGroups = [
+  ['Horní část těla',[[0,'Šířka ramen'],[1,'Objem hrudníku']]],
+  ['Pas a boky',[[2,'Obvod pasu'],[3,'Šířka boků']]],
+];
+
+// Every section is in the same scrolling list. The shortcuts only move
+// the viewport, so keyboard navigation and a touch scroll reach every row.
+export function shapeEditor(box, draft, body, changed) {
   const {locks} = draft;
   const button = (text,action) => {
     const b = el('button','',text);
@@ -29,42 +37,56 @@ export function faceEditor(box, draft, label, changed, back) {
     return b;
   };
   const host = el('div','atc-face');
-  const header = el('div','atc-face-row');
-  header.append(button('‹ Postavy',back),el('strong','',label));
-  const groups = el('select');
-  groups.setAttribute('aria-label','Část obličeje');
-  for (const [title] of faceGroups) groups.append(el('option','',title));
-  groups.selectedIndex = draft.group;
-  const list = el('div','atc-face-list');
   const actions = el('div','atc-face-row');
+  const menu = el('nav','atc-face-nav');
+  menu.setAttribute('aria-label','Části obličeje');
+  const list = el('div','atc-face-list');
+  const rows = [];
   function apply(values) {
     draft.values=values;
+    for (const refresh of rows) refresh();
     changed(values);
-    rows();
   }
   const random = () => apply(randomFace(draft.values,locks));
   const reset = () => apply(draft.values.map((v,i)=>locks.has(i) ? v : 0));
-  actions.append(button('Náhodná tvář',random),button('Vynulovat',reset));
-  function rows() {
-    list.replaceChildren();
-    for (const [index,title] of faceGroups[draft.group][1]) {
+  actions.append(button(body ? 'Náhodné proporce' : 'Náhodná tvář',random),button('Vynulovat',reset));
+  host.append(actions);
+  if (!body) host.append(menu);
+  const groups = body ? bodyGroups : faceGroups;
+  for (const [part,[heading,fields]] of groups.entries()) {
+    const title = el('h4','atc-face-group',heading);
+    list.append(title);
+    if (!body) {
+      const shortcut = button(shortcuts[part],() => {
+        title.scrollIntoView({block:'start'});
+        title.focus({preventScroll:true});
+      });
+      shortcut.setAttribute('aria-label',heading);
+      title.tabIndex=-1;
+      menu.append(shortcut);
+    }
+    for (const [index,text] of fields) {
       const line = el('div','atc-face-row');
       const label = el('label'), number = el('output'), input = el('input');
       input.type='range';
       input.min='-3';
       input.max='3';
       input.step='1';
-      input.value=draft.values[index];
-      input.setAttribute('aria-label',title);
-      input.dataset.face=index;
-      const show = () => { number.value=(input.valueAsNumber>0 ? '+' : '')+input.value; };
+      input.setAttribute('aria-label',text);
+      input.dataset[body ? 'bodyField' : 'face']=index;
+      const show = () => {
+        input.value=draft.values[index];
+        number.value=(input.valueAsNumber>0 ? '+' : '')+input.value;
+        input.style.setProperty('--level',((input.valueAsNumber+3)/6*100)+'%');
+      };
+      rows.push(show);
       input.oninput = () => {
         draft.values[index]=input.valueAsNumber;
         show();
         changed(draft.values);
       };
       show();
-      label.append(number,el('span','',title),input);
+      label.append(number,el('span','',text),input);
       const lock = button('',() => {
         if (locks.has(index)) locks.delete(index); else locks.add(index);
         sync();
@@ -72,7 +94,7 @@ export function faceEditor(box, draft, label, changed, back) {
       function sync() {
         const locked = locks.has(index);
         lock.textContent = locked ? 'Odemknout' : 'Zamknout';
-        lock.setAttribute('aria-label',lock.textContent+' · '+title);
+        lock.setAttribute('aria-label',lock.textContent+' · '+text);
         lock.setAttribute('aria-pressed',String(locked));
         input.disabled=locked;
       }
@@ -81,15 +103,31 @@ export function faceEditor(box, draft, label, changed, back) {
       list.append(line);
     }
   }
-  groups.onchange = () => { draft.group=groups.selectedIndex; rows(); };
-  host.append(header,groups,actions,el('p','atc-cr-note','Zamčené rysy zůstanou i při náhodném výběru a vynulování.'),list);
-  box.replaceChildren(host);
-  rows();
-  groups.focus({preventScroll:true});
-  box.closest('.fp-scroll,.atc-cr-list')?.scrollTo(0,0);
-  return {random};
+  host.append(list,el('p','atc-cr-note','Zamčené hodnoty se nezmění ani při vynulování.'));
+  box.append(host);
+  if (body) return {random};
+  const scroll=box.closest('.fp-scroll,.atc-cr-list');
+  const headings=[...list.querySelectorAll('.atc-face-group')];
+  let active;
+  function highlight() {
+    const top=Math.max(scroll.getBoundingClientRect().top,menu.getBoundingClientRect().bottom)+32;
+    const end=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<2;
+    let index=0;
+    while (index+1<headings.length && (end || headings[index+1].getBoundingClientRect().top<=top)) index++;
+    const current=menu.children[index];
+    if (active===current) return;
+    active?.removeAttribute('aria-current');
+    current.setAttribute('aria-current','location');
+    active=current;
+  }
+  scroll.addEventListener('scroll',highlight,{passive:true});
+  highlight();
+  return {random,dispose:()=>scroll.removeEventListener('scroll',highlight)};
 }
 
-export function faceDraft(values) {
-  return {values:values?.slice() ?? neutralFace(),locks:new Set(),group:0};
+export function shapeDraft(look) {
+  return {
+    face:{values:look.face?.slice() ?? neutralFace(),locks:new Set()},
+    body:{values:look.proportions?.slice() ?? neutralBody(),locks:new Set()},
+  };
 }

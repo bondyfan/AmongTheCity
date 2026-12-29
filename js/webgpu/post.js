@@ -55,7 +55,7 @@ export class Post {
     this.fullGroup = group(this.compose,5);
   }
 
-  render(encoder,target,{camera,sky,renderer,settings:s,grade,blur,vertical,flare,canopy,climate,player},world) {
+  render(encoder,target,{camera,sky,renderer,settings:s,grade,blur,vertical,flare,canopy,climate,player,opening},world) {
     if (this.shadow!==world.shadow) {
       this.shadow=world.shadow;
       const resources=[...this.inputs,this.shadow.createView(),world.canopy.transmission,world.textures.pcf];
@@ -106,8 +106,10 @@ export class Post {
     const outside=Math.min(1,(sky.exposure ?? 1)/Math.max(.01,renderer.toneMappingExposure));
     u[72]=sky.nightK*sky.nightK*outside;
     u[73]=world.draws.outdoorDaylight;
-    const grading=s.colorGrading && !document.body.classList.contains('story-cinema') &&
-      !document.getElementById('enter-overlay');
+    // The station orbit hands this very camera back to the player. Keep
+    // the same grade even on the first frame under the fading boot cover.
+    const grading=s.colorGrading && (opening || (!document.body.classList.contains('story-cinema') &&
+      !document.getElementById('enter-overlay')));
     u[74]=grading ? automaticGrade(sky,climate,outside,u[73],player?.inCar) : 0;
     // Follow the existing iris continuously, including on the way out of a garage.
     u[75]=outside*(1-sky.nightK)*(1-.55*forest.strength);

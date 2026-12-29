@@ -344,7 +344,7 @@ export function projectArc(route, i, arc0, x, z, h, ahead, back = 1) {
  * turn at aLat is sqrt(aLat R). The cap is the braking envelope
  * v^2 = vc^2 + 2 b d, d to where the rounding begins.
  */
-export function curveCap(route, i, arc, reach, aLat, brake, off = 0, r0 = 5, lockR = r0, preview = 0) {
+export function curveCap(route, i, arc, reach, aLat, brake, off = 0, r0 = 5, lockR = r0, preview = 0, tolerance = 0) {
   off *= SIDE;   // (the lane cornerAt rounds is laneAt's, so it is mirrored the same way)
   let cap = Infinity, lastS = NaN;
   const hi = arc + reach;
@@ -359,7 +359,16 @@ export function curveCap(route, i, arc, reach, aLat, brake, off = 0, r0 = 5, loc
       const c = cornerAt(route, i, k, off, r0, _q);
       if (!c.ok || c.aS === lastS || c.aE < arc || c.aS > hi) continue;
       lastS = c.aS;
-      let v = Math.sqrt(aLat * c.R);
+      let radius = c.R;
+      // Tiny survey kinks get the same nominal steering radius as a
+      // right-angle junction. Allow a driver with lateral room to spread
+      // a small change of bearing over a longer arc (sagitta ≈ R*a²/8).
+      if (tolerance && !c.cut && c.aE-c.aS<1 && !e.road.rb) {
+        const ax=c.C1x-c.Sx, az=c.C1z-c.Sz, bx=c.Ex-c.C2x, bz=c.Ez-c.C2z;
+        const angle=Math.atan2(Math.abs(ax*bz-az*bx),ax*bx+az*bz);
+        if (angle>0 && angle<.09) radius=Math.max(radius,Math.min(260,8*tolerance/(angle*angle)));
+      }
+      let v = Math.sqrt(aLat * radius);
       if (v < 2.2) v = 2.2;
       // A corner the rounding had to SQUEEZE (the segments around it had no
       // room for r0: OSM's two-metre service-road bends) and so drew tighter

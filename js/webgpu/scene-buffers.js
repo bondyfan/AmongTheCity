@@ -19,6 +19,7 @@ export function sceneBuffers(device, entry, g) {
       matches(s,v,15,a.duv) && matches(s,v,16,a.up01) && matches(s,v,17,a.laid) &&
       matches(s,v,18,a.sprayUV) && matches(s,v,19,a.uv1) && matches(s,v,20,a.pbr) &&
       matches(s,v,21,a.aGeoN) && matches(s,v,22,a.aWing) && matches(s,v,23,a.feature) &&
-      matches(s,v,24,a.sigLens) && matches(s,v,25,a.sigOn) && matches(s,v,26,a.sigGlow)) return entry;
+      matches(s,v,24,a.sigLens) && matches(s,v,25,a.sigOn) && matches(s,v,26,a.sigGlow) &&
+      matches(s,v,27,a.hgRoot)) return entry;
   return geometryBuffers(device,entry,g);
 }

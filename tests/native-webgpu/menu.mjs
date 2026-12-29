@@ -27,7 +27,7 @@ export async function menu({ui,display,selected,portrait}){
     if(document.querySelector('.fp-go')?.textContent.includes('Pokračovat')){
       body=c.dataset.body;
       console.log('Restoring HG checkpoint',body);
-      step=4;
+      step=6;
       assert(ui.click('.fp-go'));next();
       return;
     }
@@ -44,15 +44,24 @@ export async function menu({ui,display,selected,portrait}){
     assert.equal(c.dataset.api,'webgpu');
     if(performance.now()-last<1300)return;
     await display.save(file('Character'));
+    assert.equal(document.querySelector('.fp-go').textContent,'Další');
     assert(ui.click('.fp-go'));
     next();
+  }else if(step===5||step===6){
+    const c=document.querySelector('.fp-stage canvas');
+    const isFace=step===5;
+    if(!portrait(c)||!document.querySelector(isFace?'[data-face]':'[data-body-field]'))return;
+    assert.equal(c.dataset.api,'webgpu');
+    assert.equal(document.querySelectorAll('.fp-fields input[type=range]').length,isFace?50:4);
+    assert.equal(document.querySelector('.fp-go').textContent,isFace?'Další':'Začít v Pardubicích');
+    assert(ui.click('.fp-go'));next();
   }
 }
 export async function entered({game,display,hud,state,meter,selected}){
   const {a,choice,graphics,ui}=game;
   assert.equal(a.graphicsApi,'webgpu');
   assert.equal(graphics.backend.device,selected.device);
-  assert.equal(step,5);
+  assert.equal(step,7);
   assert(choice.freeLook.includes(body));
   console.log('Native API verified:',a.graphicsApi,graphics.backend.label,display.mode,'HG',body);
   const skip=document.querySelector('.welcome-film button');

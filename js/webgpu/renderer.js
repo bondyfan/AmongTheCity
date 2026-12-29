@@ -1,7 +1,10 @@
 import { WORLD_SAMPLES } from './world-samples.js';
+import { MobileViewCache } from './mobile-view-cache.js';
+import { MobileSurfaces } from './mobile-surfaces.js';
+import { prepareDesktopSurfaces } from './desktop-surfaces.js';
 import { GARMENT } from './garments.js';
 import { drawAirfield } from './airfield.js';
-import { drawClouds } from './cloud-volumes.js';
+import { drawClouds, warmClouds } from './cloud-volumes.js';
 import { flightPipeline } from './flight-surfaces.js';
 import { cameraDepth } from './view-depth.js';
 import { VENUE } from './venue-data.js';
@@ -141,7 +144,12 @@ export class WorldRenderer {
     this.roofs=roofs.tex;
     this.frame.set(roofs.metres,roofOffset);
     this.frame.set(roofs.avg,roofOffset+16);
-    this.layout = device.createPipelineLayout({bindGroupLayouts:[this.dataLayout,this.lightLayout,mapLayout]});
+    const layouts = [this.dataLayout,this.lightLayout,mapLayout];
+    this.layout = device.createPipelineLayout({bindGroupLayouts:layouts});
+    if (WORLD_SAMPLES === 1) {
+      this.mobile = new MobileSurfaces(device,layouts);
+      this.mobileViews = new MobileViewCache();
+    }
     this.windowPass = new WindowPass(device,this.module,this.layout,prepare);
     const basic = device.createPipelineLayout({bindGroupLayouts:[this.dataLayout]});
     const caster = {
@@ -202,6 +210,8 @@ export class WorldRenderer {
     }
     surface('back',false,0);
     surface('none',true,0,true);
+    this.mobile?.prepare(this,jobs,GARMENT,VENUE);
+    if (!this.mobile) prepareDesktopSurfaces(this,jobs,GARMENT,VENUE);
     this.ready = (async () => {
       for (let i = 0; i < jobs.length; i += 3)
         await Promise.all(jobs.slice(i,i+3).map(start => start()));
@@ -211,32 +221,39 @@ export class WorldRenderer {
   pipeline(cullMode,write,test,blendMode,alphaTest=false,coverage=false,kind=-1,tree=false,prepare=false) {
     // Trees and clothed characters also have one surface per draw when
     // alpha testing is enabled. Keep the same cutouts in both pipelines.
-    const surfaceKind=tree || kind===GARMENT ? kind : write && test && !blendMode && !alphaTest && !coverage &&
-      (kind===0 || kind===1 || kind===2 || kind===3 || kind===14 || kind===15) ? kind : -1;
+    // On mobile shade() reads the original material from the instance.
+    // Keep the separate garment vertex path for street clothing panels.
+    const surfaceKind=this.mobile ? (kind===GARMENT ? kind : -1)
+      : tree || kind===GARMENT ? kind : write && test && !blendMode && !alphaTest && !coverage &&
+        (kind===0 || kind===1 || kind===2 || kind===3 || kind===14 || kind===15) ? kind : -1;
     const venue=kind===VENUE;
+    if (this.mobile && tree) coverage=false; // TreePixel already supplies the full mask.
     const key = cullMode+(write?1:0)+(test?1:0)+blendMode+(alphaTest?1:0)+(coverage?1:0)+':'+(tree?'tree'+surfaceKind:venue?'venue':surfaceKind);
     if (this.pipelines.has(key)) return this.pipelines.get(key);
+    const mobile = !venue && this.mobile;
     const desc = {
-      layout:this.layout, vertex:{module:this.module,entryPoint:surfaceKind===GARMENT?'garmentVertex':'vertex',buffers:[vertexLayout]},
-      fragment:{module:this.module,entryPoint:tree?'treeFragment':venue?'venueFragment':'fragment',
-        constants:venue?{}:{alphaTest:alphaTest?1:0,blended:blendMode!==0?1:0,surfaceKind,
-          ...(!tree && coverage && WORLD_SAMPLES===1 ? {ditherCoverage:1} : {})},targets:[{
+      layout:mobile ? mobile.layout : this.layout, vertex:{module:this.module,entryPoint:surfaceKind===GARMENT?'garmentVertex':'vertex',buffers:[vertexLayout]},
+      fragment:{module:this.module,entryPoint:tree || mobile?'treeFragment':venue?'venueFragment':'fragment',
+        constants:venue?{}:mobile?{surfaceKind}:{alphaTest:alphaTest?1:0,blended:blendMode!==0?1:0,surfaceKind},targets:[{
         format:HDR,blend:blendMode === 1 ? blend : blendMode === 2 ? add : blendMode === 3 ? imprint : blendMode === 4 ? shore : undefined,
       }]},
       primitive:{cullMode},multisample:{count:WORLD_SAMPLES,alphaToCoverageEnabled:coverage && WORLD_SAMPLES>1},
       depthStencil:{format:cameraDepth,depthWriteEnabled:write,depthCompare:test?'greater-equal':'always'},
     };
-    if (prepare) return this.device.createRenderPipelineAsync(desc).then(p => { this.pipelines.set(key,p); });
-    if(surfaceKind>=0) {
+    const register = pipeline => {
+      if (mobile) mobile.register(pipeline,alphaTest,blendMode,coverage,tree);
+      this.pipelines.set(key,pipeline);
+      return pipeline;
+    };
+    if (prepare) return this.device.createRenderPipelineAsync(desc).then(register);
+    if(!mobile && surfaceKind>=0) {
       // The fallback must keep treeFragment and its complementary MSAA masks.
       const general=this.pipeline(cullMode,write,test,blendMode,alphaTest,coverage,-1,tree);
       this.pipelines.set(key,general);
-      this.device.createRenderPipelineAsync(desc).then(p=>this.pipelines.set(key,p),()=>{});
+      this.device.createRenderPipelineAsync(desc).then(register,()=>{});
       return general;
     }
-    const pipeline = this.device.createRenderPipeline(desc);
-    this.pipelines.set(key,pipeline);
-    return pipeline;
+    return register(this.device.createRenderPipeline(desc));
   }
 
   resize({renderer,settings}) {
@@ -313,7 +330,9 @@ export class WorldRenderer {
       const data = retained ? retained.group : this.group;
       if (data !== bound) pass.setBindGroup(0,bound = data);
       if (indirect || mirror) {
-        const group=this.textures.map(this.cache,m.map);
+        // Per-instance UVs already select the tile. Match the main pass so
+        // turning the camera never uploads a whole crowd atlas per guest.
+        const group=this.textures.map(this.cache,m.map?.sharedAtlas ?? m.map);
         if (group !== texture) pass.setBindGroup(2,texture = group);
       } else if (shadow) {
         const pipeline=draws===this.draws.peopleCasters ? this.personCaster :
@@ -331,7 +350,11 @@ export class WorldRenderer {
           draw.kind === RAIN_POOL ? 4 : draw.kind === 24 ? 3 : m.blending === AdditiveBlending ? 2 : m.transparent ? 1 : 0,
           m.alphaTest > 0 || leaves != null || m.userData.glassU?.uDoorC?.value.z > .5,
           !!(m.alphaToCoverage && m.emissiveMap),draw.kind,leaves!=null);
-        if (pipeline !== prev) pass.setPipeline(prev = pipeline);
+        if (pipeline !== prev) {
+          pass.setPipeline(prev = pipeline);
+          const flags = this.mobile?.modes.get(pipeline);
+          if (flags) pass.setBindGroup(3,flags);
+        }
         const map=draw.poster ?? m.map ?? m.uniforms?.map?.value ?? m.uniforms?.uWaves?.value ?? carBodyData.get(m)?.decal;
         const layer = facade ? this.roofs : m.userData.linden ? m.normalMap :
             draw.layer ?? m.userData.wetlandMap ?? wakeMap(m) ?? m.emissiveMap;
@@ -422,8 +445,10 @@ export class WorldRenderer {
 
   render(frame) {
     const {draws,device} = this;
+    if (frame.player?.boarding && !frame.opening && !this.cloudPrograms) warmClouds(this,HDR);
     this.resize(frame);
     this.cache.advance();
+    this.mobileViews?.advance(this.cache,frame);
     this.crowns.update(frame.climate?.bare ? null : frame.crownAtlas,this.textures,this.cache);
     draws.seats.update(frame.renderer,this.textures);
     draws.prepare(frame,this.cache,device);

@@ -268,9 +268,13 @@ export class Navigation {
     this.coarseFrom = -1;
     this._coarseP = null;
 
-    // whatever already streamed in, then every tile after us
-    this._growGraph(city.roads ?? []);
+    // The opening needs the street labels, but has no destination. Keep
+    // original batch intact while it is indexed in slices after the film.
+    // Finish it before any search, tile change or subsequent weld.
+    if (opts.deferGraph) this._initialGraph = this._growSteps(city.roads?.slice() ?? [], true, 31);
+    else this._growGraph(city.roads ?? []);
     city.onTileLoaded?.((t) => {
+      this._ensureGraph();
       if (!this._tiles) return this._growGraph(t.roads ?? []);
       const steps = this._tiles.replace(city.tileAt(t.tx, t.tz), t.roads ?? []);
       if (city.indexSliceMs < Infinity) return steps;
@@ -281,18 +285,35 @@ export class Navigation {
 
   // ======================= graph construction ==============================
 
+  warmGraph(budgetMs = 1) {
+    if (!this._initialGraph) return;
+    const until = now() + budgetMs;
+    do {
+      if (this._initialGraph.next().done) {
+        this._initialGraph = null;
+        return;
+      }
+    } while (now() < until);
+  }
+
+  _ensureGraph() {
+    if (!this._initialGraph) return;
+    for (const _ of this._initialGraph);
+    this._initialGraph = null;
+  }
+
   // One tile's roads. Mirrors traffic.js: count how many DISTINCT drivable ways
   // touch each snapped point, then split every way at its ends and at any
   // interior point ≥2 ways share. Revisit existing segments in the same
   // cells when the other arm arrives later, in either tile order.
   _growGraph(roads) { for (const _ of this._growSteps(roads)); }
 
-  *_growSteps(roads, notify = true) {
+  *_growSteps(roads, notify = true, sliceMask = 255) {
     const fresh = [];
     const first = this._segs.length;
     let step = 0;
     for (const r of roads ?? []) {
-      if ((++step & 255) === 0) yield;
+      if ((++step & sliceMask) === 0) yield;
       if (r.d !== 1 || !r.p || r.p.length < 2 || r._ng) continue;
       r._ng = 1;                                 // traffic.js owns `_tg`; this is ours
       fresh.push(r);
@@ -308,7 +329,7 @@ export class Navigation {
       this._ukeys.set(r, mine);
     }
     for (const r of fresh) {
-      if ((++step & 255) === 0) yield;
+      if ((++step & sliceMask) === 0) yield;
       const p = r.p;
       let start = 0;
       for (let i = 1; i < p.length; i++) {
@@ -875,6 +896,7 @@ export class Navigation {
   get routeI() { return this._i; }
 
   setDestination(x, z) {
+    this._ensureGraph();
     this.coarseFrom = -1;
     this.partial = this.stats.partial = false;
     this.destination = { x, z };
@@ -1090,6 +1112,7 @@ export class Navigation {
   // (_search, as the snap grid always has), so the nodes, the snap grid and
   // the census are unhooked in slices.
   *releaseSteps(t) {
+    this._ensureGraph();
     const gone = new Set();
     const roads = t?.roads ?? [];
     for (let i = 0; i < roads.length; i++) {

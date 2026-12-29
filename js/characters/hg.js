@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { describeRig } from './retarget.js';
 import { registerBoundAvatar } from './avatars.js';
 import { garmentRows } from './fabric.js';
+import { hairRoots, coarseRoots } from './hg-roots.js';
 
 const joints = [
   ['hips', -1], ['spine', 0], ['spine1', 1], ['chest', 2], ['neck', 3], ['head', 4], ['jaw', 5],
@@ -88,6 +89,8 @@ function reader(buffer, signature) {
     g.setAttribute('skinIndex', new THREE.BufferAttribute(ids, 4));
     g.setAttribute('skinWeight', new THREE.BufferAttribute(weights, 4, true));
     g.setIndex(new THREE.BufferAttribute(tri, 1));
+    const roots = level===0 ? hairRoots(g) : coarseRoots(uv,feature,level);
+    g.setAttribute('hgRoot', new THREE.BufferAttribute(roots,1));
     g.computeBoundingBox();
     return g;
   }

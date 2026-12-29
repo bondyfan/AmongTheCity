@@ -15,6 +15,8 @@
 // (roof:material), so the roofs moved out into a texture of their own.
 
 import * as THREE from 'three';
+import { MOBILE } from './mobile.js';
+import { flipAtlasPixels } from './loading/mobile-atlas.js';
 import { ROOF_STYLES, roofIndex, rnd } from './typology.js';
 import { paintPantiles } from './roof-clay.js';
 
@@ -233,19 +235,20 @@ export function roofAtlas() {
     // the seeds of the five original styles are the ones their cells had in
     // the facade atlas (31 + column), so those roofs did not change face
     const t = paint(style, 31 + ROOF_STYLES[style].col + 10 * (ROOF_STYLES[style].row ?? 0));
-    if (!t) return plain();
+    if (!t) {
+      if (MOBILE) cv.width = 0;
+      return plain();
+    }
     g.save(); g.beginPath(); g.rect(X, Y, ROOF_CELL, ROOF_CELL); g.clip();
     for (let ix = -1; ix <= 1; ix++) for (let iy = -1; iy <= 1; iy++)
       g.drawImage(t, X + ROOF_GUT + ix * RP, Y + ROOF_GUT + iy * RP);
     g.restore();
+    if (MOBILE) t.width = 0;
   }
   let src = null;
   try { src = g.getImageData(0, 0, ROOF_PX, ROOF_PX).data; } catch { /* lost canvas: plain roofs */ }
+  if (MOBILE) cv.width = 0;
   if (!src || src.length < ROOF_PX * ROOF_PX * 4) return plain();
-  // flip the rows (a canvas is y-down, uv is y-up): up the canvas is up the slope
-  const out = new Uint8Array(ROOF_PX * ROOF_PX * 4), rowB = ROOF_PX * 4;
-  for (let y = 0; y < ROOF_PX; y++)
-    out.set(src.subarray(y * rowB, (y + 1) * rowB), (ROOF_PX - 1 - y) * rowB);
   for (const style of Object.keys(ROOF_STYLES)) {
     const i = roofIndex(style), X = (i % ROOF_GRID) * ROOF_CELL, Y = ((i / ROOF_GRID) | 0) * ROOF_CELL;
     let sum = 0, n = 0;
@@ -255,6 +258,11 @@ export function roofAtlas() {
     }
     avg[i] = sum / n;
   }
+  // Read the original orientation for the averages before flipping in place.
+  const rowB = ROOF_PX * 4;
+  const out = MOBILE ? flipAtlasPixels(src, ROOF_PX, ROOF_PX) : new Uint8Array(ROOF_PX * rowB);
+  if (!MOBILE) for (let y = 0; y < ROOF_PX; y++)
+    out.set(src.subarray(y * rowB, (y + 1) * rowB), (ROOF_PX - 1 - y) * rowB);
   const t = new THREE.DataTexture(out, ROOF_PX, ROOF_PX, THREE.RGBAFormat);
   t.colorSpace = THREE.SRGBColorSpace;
   t.generateMipmaps = true;

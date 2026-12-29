@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Batch, sides } from './geometry.js';
+import { deferSheet } from '../loading/mobile-sheet.js';
 
 // Single sheet for the entire fleet. The logo is drawn as two interlocking
 // tracks. No external fonts, web requests or one-texture-per-window labels.
@@ -36,7 +37,15 @@ export function printMaterial() {
   if (material || typeof document==='undefined') return material;
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 2048;
-  const c = canvas.getContext('2d');
+  const map = new THREE.CanvasTexture(canvas);
+  if (!deferSheet(map, paintPrints)) paintPrints(canvas.getContext('2d'));
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  material = new THREE.MeshLambertMaterial({map, vertexColors:true, alphaTest:0.31, side:THREE.DoubleSide});
+  return material;
+}
+
+function paintPrints(c) {
   prints.forEach((name,i) => {
     c.save();
     c.translate(i%4*512,Math.floor(i/4)*256);
@@ -77,11 +86,6 @@ export function printMaterial() {
     }
     c.restore();
   });
-  const map = new THREE.CanvasTexture(canvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 4;
-  material = new THREE.MeshLambertMaterial({map, vertexColors:true, alphaTest:0.31, side:THREE.DoubleSide});
-  return material;
 }
 
 export class Labels extends Batch {

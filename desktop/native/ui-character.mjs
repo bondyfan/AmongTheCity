@@ -29,7 +29,15 @@ export class Characters extends Forms {
     for(const node of root.children){
       if(!visible(node))continue;
       const buttons=node.querySelectorAll('button');
-      if(node.matches('.fp-tabs,.atc-cr-tabs')){
+      if(node.matches('.atc-face-nav'))continue;
+      if(node.matches('.atc-cr-step')){
+        this.text(label(node.firstElementChild),x,y+15,19,white,780,w-60);
+        this.text(label(node.lastElementChild),x+w,y+15,14,accent,700,58,'right');
+        y+=40;
+      }else if(node.matches('.atc-face-group')){
+        this.text(label(node),x,y+18,16,accent,730,w);
+        y+=36;
+      }else if(node.matches('.fp-tabs')){
         if(buttons.length)y=this.buttons(buttons,x,y,w,34);
         else{this.text(label(node),x,y+11,18,accent,750,w);y+=25;}
       }else if(node.matches('.fp-fields,.atc-cr-list,.fp-details,.atc-face,.atc-face-list')){
@@ -45,9 +53,9 @@ export class Characters extends Forms {
         this.button(buttons[1],x+w-87,y,87,32,{size:21});
         this.text(label(node.querySelector('span')),x+w/2,y+16,15,soft,700,110,'center');
         y+=39;
-      }else if(node.matches('.atc-cr-faces,.atc-cr-grid')){
+      }else if(node.matches('.atc-cr-faces')){
         const step=(w+6)/5;
-        const height=node.matches('.atc-cr-faces')?87:74;
+        const height=87;
         for(const [i,b] of buttons.entries())this.tile(b,x+i%5*step,y+Math.floor(i/5)*height,step-6,height-6);
         y+=Math.ceil(buttons.length/5)*height+2;
       }else if(node.matches('.atc-cr-detail')){
@@ -62,20 +70,7 @@ export class Characters extends Forms {
         y+=48;
       }else if(node.matches('.fp-field,.atc-cr-line')){
         this.text(label(node.firstElementChild),x,y+17,15,soft,600,108);
-        const choice=node.querySelector('strong');
-        if(choice){
-          this.button(buttons[0],x+120,y,42,34,{size:22});
-          this.text(label(choice),x+(120+w)/2,y+17,15,white,650,w-218,'center');
-          this.button(buttons[1],x+w-42,y,42,34,{size:22});
-        }else if(node.querySelector('.fp-tone,.atc-cr-tone')){
-          for(const [i,b] of buttons.entries()){
-            const left=x+w-(buttons.length-i)*48;
-            const active=b.getAttribute('aria-pressed')==='true';
-            const over=this.hit(b,left,y,38,34);
-            this.box(left+1,y+1,32,32,b.style.getPropertyValue('--tone'),16,active?accent:over?white:line);
-            if(active)this.box(left-2,y-2,38,38,null,19,accent);
-          }
-        }else this.buttons(buttons,x+120,y,w-120,34);
+        this.buttons(buttons,x+120,y,w-120,34);
         y+=41;
       }else if(node.matches('.atc-face-row')){
         const input=node.querySelector('input');
@@ -85,10 +80,6 @@ export class Characters extends Forms {
           this.text(label(node.querySelector('output')),x+w-122,y+17,14,white,700,27,'center');
           this.button(buttons[0],x+w-101,y,101,34,{size:13});
           y+=40;
-        }else if(buttons.length===1){
-          this.button(buttons[0],x,y,137,35);
-          this.text(label(node.querySelector('strong')),x+154,y+17,17,accent,750,w-158);
-          y+=42;
         }else y=this.buttons(buttons,x,y,w,34);
       }else if(node.matches('.fp-rules')){
         this.check(node.querySelector('input'),x,y,w,label(node));y+=39;
@@ -103,7 +94,7 @@ export class Characters extends Forms {
   character(root){
     const find=q=>root.querySelector(q);
     const standalone=root.id==='atc-creator';
-    const close=find('.atc-pn-close')||find('.atc-cr-foot .atc-cr-quiet:not(.atc-cr-random)');
+    const close=find('.atc-pn-close')||find('.atc-cr-modal .atc-cr-foot .atc-cr-quiet:not(.atc-cr-random)');
     this.panel(144,26,992,668,label(find('h2')),label(find('.atc-pn-sub')),close);
     const canvas=find('canvas');
     const g=this.g;
@@ -136,6 +127,11 @@ export class Characters extends Forms {
     if(confirm)y=this.paragraph(label(confirm),x,y,w,14)+6;
     if(standalone){
       this.buttons(actions.querySelectorAll('button'),x,y,w,49);
+    }else if(actions.querySelector('.fp-back')){
+      const back=actions.querySelector('.fp-back');
+      const width=back.hidden?190:110;
+      this.button(back.hidden?actions.querySelector('.fp-random'):back,x,y,width,49);
+      this.button(actions.querySelector('.fp-go'),x+width+10,y,w-width-10,49,{primary:true,size:17});
     }else{
       const primary=actions.querySelector('.fp-go');
       this.button(primary,x,y,w,49,{primary:true,size:17});

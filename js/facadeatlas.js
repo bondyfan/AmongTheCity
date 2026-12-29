@@ -31,6 +31,8 @@ import { WEATHER } from './weather-material.js';
 // what that table says, and pieces.js cuts real openings from the same numbers.
 
 import * as THREE from 'three';
+import { MOBILE } from './mobile.js';
+import { flipAtlasPixels } from './loading/mobile-atlas.js';
 import { ATLAS_N, ATLAS_M, ATLAS_PX, BAYS, CELL_LIST, FAMILIES, ROOF_ROWS, TRIM_CELL,
   PANEL_BALC, NOVA_RAIL, HOUSE_BLANK, LIT_N, litTexel, rnd } from './typology.js';
 import { roofAtlas, ROOF_GRID, ROOF_CELL, ROOF_PX, ROOF_GUT } from './roofatlas.js';
@@ -784,7 +786,10 @@ export function facadeAtlas() {
   const g = cv.getContext('2d', { willReadFrequently: true });
   const m = mv.getContext('2d', { willReadFrequently: true });
   // no 2D context under memory pressure: plain plaster beats a black city
-  if (!g || !m) return (_atlas = tiny(237, 235, 228, 0));
+  if (!g || !m) {
+    if (MOBILE) cv.width = mv.width = 0;
+    return (_atlas = tiny(237, 235, 228, 0));
+  }
   g.fillStyle = '#edebe4'; g.fillRect(0, 0, ATLAS_PX, ATLAS_PX);
   m.fillStyle = '#000'; m.fillRect(0, 0, ATLAS_PX, ATLAS_PX);
   paintGardens(g,m);
@@ -805,12 +810,19 @@ export function facadeAtlas() {
   let src = null, msk = null;
   try {
     src = g.getImageData(0, 0, ATLAS_PX, ATLAS_PX).data;
+    if (MOBILE) cv.width = 0;
     msk = m.getImageData(0, 0, ATLAS_PX, ATLAS_PX).data;
   } catch { /* a tainted or lost canvas: fall through to plain plaster */ }
+  finally {
+    if (MOBILE) {
+      if (cv.width) cv.width = 0;
+      mv.width = 0;
+    }
+  }
   if (!src || !msk || src.length < ATLAS_PX * ATLAS_PX * 4) return (_atlas = tiny(237, 235, 228, 0));
-  const out = new Uint8Array(ATLAS_PX * ATLAS_PX * 4);
+  const out = MOBILE ? flipAtlasPixels(src, ATLAS_PX, ATLAS_PX, msk) : new Uint8Array(ATLAS_PX * ATLAS_PX * 4);
   const rowB = ATLAS_PX * 4;
-  for (let y = 0; y < ATLAS_PX; y++) {
+  if (!MOBILE) for (let y = 0; y < ATLAS_PX; y++) {
     const so = y * rowB, to = (ATLAS_PX - 1 - y) * rowB;
     for (let x = 0; x < rowB; x += 4) {
       out[to + x] = src[so + x]; out[to + x + 1] = src[so + x + 1];

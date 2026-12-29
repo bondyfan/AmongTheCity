@@ -11,7 +11,7 @@ const types=new Map([
   ['mcdonalds-room',7],['mcdonalds-print',8],['shop-window',9],
   ['gallery-hall',10],['gallery-tile',11],['gallery-pane',12],
   ['shop-retail',13],['shop-fashionPrint',13],['shop-boutique',14],
-  ['coco',15],['cocoGlass',16],
+  ['coco',15],['cocoGlass',16],['gallery-visitor',17],
   ['club-guest',23],['dx-upper',35],
   ['dx-ribbons',24],['dx-wall',25],['halo',26],['shaft',27],['dx-fan',28],
   ['tenement-hall',34],['dx-ball',29],['dx-steel',30],['dx-stanchion',31],['dx-shelf',32],
@@ -27,6 +27,9 @@ types.set(mirror.profile,33);
 
 export function venueOf(o,m) {
   if(o?.userData?.shopWindow) return shopWindow;
+  // Both body LODs are direct children, bags and phones use a hand socket.
+  const visitor=o?.parent?.galleryVisitor ?? o?.parent?.parent?.galleryVisitor;
+  if(visitor) return visitor;
   const info=o?.userData?.interiorMirror ? mirror : indoorProfiles.get(m);
   return info && types.has(info.profile) ? info : null;
 }

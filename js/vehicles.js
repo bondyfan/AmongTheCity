@@ -1157,6 +1157,13 @@ function badgeGeo(K, S, style) {
   return mergeDecals(list);
 }
 
+// The Pardubice bus has its own glazed body. Neither that variant nor
+// the trolleybus is built by the ordinary car catalogue below.
+export function warmTransitBody(kind) {
+  const g = geomFor(kind, kind === 'bus');
+  if (carMergeOn()) mergedBodies(g);
+}
+
 // Build every kind in the gaps of the boot instead of on the frame its first
 // car drives into view (about 30 ms a kind). Browser only: a headless import
 // builds nothing until somebody asks for a mesh.

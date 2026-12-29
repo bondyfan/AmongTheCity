@@ -31,6 +31,7 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
   };
   const warm = opening && rehearsal({ ctx, mobile, prepare, release, rig, sites, approach });
   const extended = !!opening && !reduced;
+  if (extended && mobile) sound.prepareDialogue?.();
   const shots = extended ? freeShots : originalShots;
   const shown = new Set();
   let scoreStarted = false, paused = false, resumeScore = false, cue;
@@ -50,11 +51,18 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
     if (closed || paused || !cue) return;
     const play = cue;
     cue = null;
+    if (ctx.openingPicture?.(false) === false) return;
     pictureReady();
     play();
   }
   let previous;
-  let priming = !!warm, cursor = 0, insert, flightRoot, flights;
+  let priming = !!warm && !mobile, cursor = 0, insert, flightRoot, flights;
+  let centrePending = mobile && extended;
+  function prepareCentre() {
+    if (!centrePending) return;
+    centrePending = false;
+    sites?.prepareCentre?.();
+  }
   const preparedFlights = new Set();
   function approach(name, target) {
     prepareFlight(name);
@@ -106,6 +114,9 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
   }
   function preRoll(next) {
     if (extended) {
+      // The window flight and second montage still come before downtown.
+      // Let the station and island sets leave memory before streaming it.
+      if (mobile && shots[index] === byName.kitchen) prepareCentre();
       for (const cut of inserts) {
         if (!cut.name || cut.after !== shots[index].name || t < cut.at - 4) continue;
         if (cut.feature) prepare(cut);
@@ -127,8 +138,14 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
     const { chapter, name, from, to } = cut;
     if (chapter != null) {
       const movie = opening.montage;
-      const playing = protect('montage', () => movie?.play(chapter, pictureReady));
+      const playing = protect('montage', () => movie?.play(chapter, () => {
+        if (closed || paused) return;
+        if (mobile && !scoreStarted && overlay.videoVisible?.() === false) return;
+        if (ctx.openingPicture?.(true) === false) return;
+        pictureReady();
+      }));
       if (chapter < 2) protect('cue', () => movie?.prepare(chapter + 1));
+      if (chapter === 0 && !playing) prepareCentre();
       if (!playing) return;
       if (chapter === 1) release(byName.kitchen);
       sound.pause();
@@ -155,6 +172,8 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
       last: validView(last) ? last : null, incoming };
   }
   function finishInsert() {
+    // A missing kitchen or failed decoder must leave the live route ready.
+    if (insert.cut.chapter === 0 && !scoreStarted) prepareCentre();
     if (insert.cut === byName.pursuit) sites?.releaseJunction?.();
     if (insert.scene) release(insert.cut);
     else if (insert.cut.chapter != null) warm.end();
@@ -176,6 +195,8 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
       }
       const { cut, elapsed, scene, first, last, incoming } = insert;
       if (cut.chapter != null) {
+        if (mobile && cut.chapter === 0 && !scoreStarted) return true;
+        if (cut.chapter === 1) prepareCentre();
         protect('rehearsal', () => warm.underVideo(cut.chapter, elapsed, previous));
         return true;
       }

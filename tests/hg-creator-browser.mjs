@@ -32,6 +32,19 @@ async function shot(name,selector) {
   await page.waitForTimeout(380);
   await page.screenshot({path:join(CAPTURE_DIR,name+'.jpg'),quality:90});
 }
+async function faceStep() {
+  assert.equal(await button('Uložit vzhled').count(),0);
+  await click('Další');
+  await page.locator('[data-face="13"]').waitFor();
+  assert.equal(await page.locator('.atc-face select').count(),0);
+  assert.equal(await page.locator('[data-face]').count(),50);
+  assert.equal(await button('Uložit vzhled').count(),0);
+}
+async function bodyStep() {
+  await click('Další');
+  await page.locator('[data-body-field="0"]').waitFor();
+  assert.equal(await page.locator('[data-body-field]').count(),4);
+}
 async function gallery() {
   await page.waitForFunction(() => {
     const buttons = [...document.querySelectorAll('.atc-cr-opt')];
@@ -65,16 +78,20 @@ try {
   await page.route('**/*',r => r.request().url().startsWith(base) && r.request().method() === 'GET' ? r.continue() : r.abort());
   await page.goto(base+'dev/creator.html?modal=1',{waitUntil:'domcontentloaded'});
   console.log('creator',await active(modal));
-  const options = await page.evaluate(async () => {
+  const ids = await page.evaluate(async () => {
     const { creatorOptions } = await import('/js/characters/appearance.js');
-    const { identities, legacy } = creatorOptions();
-    return { ids:identities.map(a=>a.id), legacy:legacy.length };
+    return creatorOptions().identities.map(a=>a.id);
   });
-  console.log('loaded choices',options);
-  assert.ok(options.legacy);
-  const hg = options.ids.length > 0;
-  let saved = null;
-  if (hg) {
+  assert.equal(ids.length,120);
+  const onlyHG = async () => {
+    assert.equal(await button('Původní modely').count(),0);
+    assert.equal(await button('Hotové postavy').count(),0);
+    assert.equal(await button('Účes dál').count(),0);
+    const shown = await page.locator('.atc-cr-faces button').evaluateAll(bs=>bs.map(b=>b.dataset.field.slice(4)));
+    assert.ok(shown.length && shown.every(id=>id.startsWith('hg_') && ids.includes(id)));
+  };
+  await onlyHG();
+  {
     assert.match(await current(),/^1-(hg_\w+)-\1$/);
     await gallery();
     await shot('hg-body',modal);
@@ -102,12 +119,12 @@ try {
       }
       await shot(label === 'Muž' ? 'hg-man' : 'hg-woman',modal);
     }
-    assert.deepEqual(seen,new Set(options.ids));
+    assert.deepEqual(seen,new Set(ids));
     console.log('rendered complete near meshes',seen.size);
     assert.equal(await button('Účes dál').count(),0);
     await findPerson('Gwen');
     await page.waitForFunction(()=>document.querySelector('.atc-cr-stage canvas')?.dataset.body==='hg_gwen');
-    await click('Upravit obličej');
+    await faceStep();
     const spacing = page.getByRole('slider',{name:'Rozestup očí'});
     await spacing.waitFor();
     await shot('gwen-before',modal);
@@ -125,48 +142,66 @@ try {
     await page.waitForFunction(()=>document.querySelector('.atc-cr-stage canvas').dataset.shaped==='false');
     for (const [part,index,key] of [['Oči',13,'End'],['Oči',44,'End'],['Nos',35,'Home'],
         ['Tváře',0,'End'],['Ústa a rty',32,'End'],['Čelist',25,'Home'],['Brada',4,'End']]) {
-      await page.locator('.atc-face select').selectOption({label:part});
+      await click(part);
       await page.locator('[data-face="'+index+'"]').press(key);
     }
-    await page.locator('.atc-face select').selectOption({label:'Oči'});
+    await click('Oči');
     await shot('gwen-after',modal);
     const chosen = await current();
     assert.match(chosen,/^3-gwen-/);
-    await click('‹ Postavy');
+    await click('Zpět');
     await findPerson('Tara');
     await findPerson('Gwen');
     assert.equal(await current(),chosen);
+    await faceStep();
+    await bodyStep();
+    const waist=page.locator('[data-body-field="2"]');
+    await shot('gwen-body-before',modal);
+    await waist.press('End');
+    await page.waitForFunction(()=>document.querySelector('.atc-cr-stage canvas').dataset.proportioned==='true');
+    await shot('gwen-body-after',modal);
+    await click('Zamknout · Obvod pasu');
+    await click('Náhodné proporce');
+    assert.equal(await waist.inputValue(),'3');
+    await click('Vynulovat');
+    await click('Odemknout · Obvod pasu');
+    const custom=await current();
+    assert.match(custom,/^5-gwen-/);
+    await click('Zpět');
+    assert.equal(await spacing.inputValue(),'3');
+    await bodyStep();
+    assert.equal(await waist.inputValue(),'3');
     await click('Uložit vzhled');
-    assert.equal(await storage(),chosen);
+    assert.equal(await storage(),custom);
     await page.evaluate(() => { window.__open(); });
     await active(modal);
-    assert.equal(await current(),chosen);
-    await click('Upravit obličej');
+    assert.equal(await current(),custom);
+    await faceStep();
     assert.equal(await spacing.inputValue(),'3');
-    await page.waitForFunction(()=>document.querySelector('.atc-cr-stage canvas').dataset.shaped==='true');
-    await click('‹ Postavy');
-    console.log('shape, locks, reset, switch and restore passed',chosen);
-    saved = chosen;
-    await click('Původní modely');
-    await click('Účes dál');
-    const draft = await current();
-    await click('Hotové postavy');
+    await bodyStep();
+    assert.equal(await waist.inputValue(),'3');
+    await click('Vynulovat');
     assert.equal(await current(),chosen);
-    await click('Původní modely');
-    assert.equal(await current(),draft);
+    await click('Zpět');
+    await page.waitForFunction(()=>document.querySelector('.atc-cr-stage canvas').dataset.shaped==='true');
+    await click('Zpět');
+    console.log('shape, locks, reset, switch and restore passed',chosen);
+    await onlyHG();
+    await page.keyboard.press('Escape');
   }
-  await gallery();
-  await shot('legacy-body',modal);
-  await click('Účes dál');
-  await shot('legacy-face',modal);
-  const edited = await current();
-  assert.match(edited,/^2-/);
-  assert.equal(await storage(),saved);
-  await click('Uložit vzhled');
-  assert.equal(await storage(),edited);
-  await page.evaluate(() => { window.__open(); });
+  // An old save is only replaced on confirmation, even when its model
+  // is present in the renderer and can still be worn by an existing player.
+  const edited = '2-m03-m01-crest';
+  await page.evaluate(code=>{
+    localStorage.setItem('atc-look',code);
+    window.__open();
+  },edited);
   await active(modal);
-  assert.equal(await current(),edited);
+  await onlyHG();
+  assert.match(await current(),/^1-(hg_\w+)-\1$/);
+  await shot('old-save-draft',modal);
+  assert.equal(await storage(),edited);
+  // The fitting mirror can still display the old head without selecting it.
   await page.evaluate(() => {
     const stage = document.querySelector('#atc-creator').__creator.stage;
     stage.setLook({body:'m01',head:'m03',worn:2|16});
@@ -181,12 +216,13 @@ try {
       side.dispatchEvent(new PointerEvent(type,{bubbles:true,clientX:innerWidth-3,clientY:3,pointerId:id}));
     }
   });
-  assert.equal(await current(),edited);
+  const fresh = await current();
+  assert.match(fresh,/^1-(hg_\w+)-\1$/);
   await page.mouse.move(900,370);
   await page.mouse.down();
   await page.mouse.move(1277,3);
   await page.mouse.up();
-  assert.equal(await current(),edited);
+  assert.equal(await current(),fresh);
   await page.mouse.click(1277,3);
   assert.equal(await page.locator('#atc-creator').count(),0);
   await page.evaluate(async () => {
@@ -194,49 +230,53 @@ try {
     window.draft = showCreator({modal:true,commit:false,code:'2-m03-m01-crest'});
   });
   await active(modal);
-  assert.equal(await current(),'2-m03-m01-crest');
-  if (hg) await click('Hotové postavy');
-  await click('🎲 Náhodně');
-  if (hg) {
+  await onlyHG();
+  assert.match(await current(),/^1-(hg_\w+)-\1$/);
+  for (let i=0;i<5;i++) {
+    await click('🎲 Náhodně');
     assert.match(await current(),/^1-(hg_\w+)-\1$/);
+  }
+  {
     await click('Muž');
     // The Frank thumbnail has already requested Owen's bank.
     await findPerson('Ben');
     await page.route('**/creator/morph/hg_ben.bin',r=>r.fulfill({status:503,body:'offline'}),{times:1});
-    await click('Upravit obličej');
+    await click('Další');
     await button('Zkusit znovu').waitFor();
     assert.equal(await current(),'1-hg_ben-hg_ben');
     assert.equal(await page.getByRole('slider').count(),0);
     await click('Zkusit znovu');
-    await click('‹ Postavy');
+    await page.locator('[data-face="13"]').waitFor();
+    await click('Zpět');
     await findPerson('Owen');
     await page.waitForFunction(()=>{
       const c=document.querySelector('.atc-cr-stage canvas');
       return c?.dataset.body==='hg_owen' && c.dataset.detail==='0' && c.dataset.surface==='true';
     });
-    await click('Upravit obličej');
-    await page.locator('.atc-face select').selectOption({label:'Čelist'});
+    await faceStep();
+    await click('Čelist');
     await shot('owen-before',modal);
     for (const [part,index,key] of [['Oči',13,'Home'],['Oči',17,'End'],['Čelo a obočí',47,'Home'],
       ['Nos',35,'End'],['Tváře',0,'Home'],['Ústa a rty',32,'Home'],['Brada',6,'End'],['Čelist',25,'End']]) {
-      await page.locator('.atc-face select').selectOption({label:part});
+      await click(part);
       await page.locator('[data-face="'+index+'"]').press(key);
     }
     await page.waitForFunction(()=>document.querySelector('.atc-cr-stage canvas').dataset.shaped==='true');
     await shot('owen-after',modal);
   }
   const draft = await current();
-  if (hg) assert.match(draft,/^3-owen-/);
+  assert.match(draft,/^3-owen-/);
+  await bodyStep();
   await click('Uložit vzhled');
   assert.equal(await page.evaluate(()=>window.draft),draft);
   assert.equal(await storage(),edited);
   console.log('saved appearance, cancel and isolated multiplayer draft passed');
 
   let committed=edited;
-  if (options.ids.includes('hg_owen')) {
+  {
     await page.evaluate(()=>{window.__open();});
     await active(modal);
-    await click('Hotové postavy');
+    await onlyHG();
     await click('Muž');
     await click('Frank');
     await page.waitForFunction(()=>{
@@ -244,12 +284,13 @@ try {
       return c.preset==='frank' && c.shaped==='true' && c.detail==='0' && c.surface==='true';
     });
     assert.equal(await current(),'4-frank');
+    await page.waitForFunction(()=>document.querySelector('.atc-cr-frank span').style.backgroundImage.includes('data:image/'));
     await shot('frank',modal);
-    await click('Upravit obličej');
+    await faceStep();
     await page.locator('[data-face="13"]').press('End');
     committed=await current();
     assert.match(committed,/^4-frank-/);
-    await click('‹ Postavy');
+    await click('Zpět');
     await findPerson('Owen');
     assert.equal(await current(),'1-hg_owen-hg_owen');
     await page.waitForFunction(()=>{
@@ -258,12 +299,14 @@ try {
     });
     await click('Frank');
     assert.equal(await current(),committed);
+    await faceStep();
+    await bodyStep();
     await click('Uložit vzhled');
     assert.equal(await storage(),committed);
     await page.evaluate(()=>{window.__open();});
     await active(modal);
     assert.equal(await current(),committed);
-    await click('Upravit obličej');
+    await faceStep();
     assert.equal(await page.locator('[data-face="13"]').inputValue(),'3');
     await click('Vynulovat');
     assert.equal(await current(),'4-frank');
@@ -281,26 +324,44 @@ try {
     window.choice = chooseFreeCharacter();
   });
   console.log('free play',await active(solo));
-  if (hg) {
-    if (await button('Žena').count()) await click('Žena');
-    await gallery();
-    await page.locator('.atc-cr-faces button').first().click();
-    await shot('free-face',solo);
-    await click('Celá postava');
-  } else {
-    await click('Žena');
-    await click('Účes dál');
-  }
+  await onlyHG();
+  await click('Náhodná postava');
+  await onlyHG();
+  await click('Žena');
+  await gallery();
+  await page.locator('.atc-cr-faces button').first().click();
+  await shot('free-face',solo);
+  await click('Celá postava');
   await page.setViewportSize({width:390,height:844});
   await shot('free-mobile',solo);
-  if (hg) {
-    await click('Upravit obličej');
-    await page.locator('.atc-face select').selectOption({label:'Nos'});
+  for (const sex of ['Muž','Žena']) {
+    await click(sex);
+    const rules = await page.locator('.atc-cr-pager').boundingBox();
+    const actions = await page.locator('.fp-actions').boundingBox();
+    assert.ok(rules.y + rules.height <= actions.y);
+  }
+  {
+    await faceStep();
+    await shot('face-mobile',solo);
+    await click('Ústa a rty');
+    await page.locator('[data-face="29"]').press('Home');
+    await shot('lips-mobile',solo);
+    assert.equal(await button('Ústa a rty').getAttribute('aria-current'),'location');
+    await click('Nos');
     await page.locator('[data-face="35"]').press('End');
     await page.waitForFunction(()=>document.querySelector('.fp-stage canvas').dataset.shaped==='true');
     await shot('morph-mobile',solo);
     assert.ok(await page.locator('.fp-scroll').evaluate(el=>el.scrollWidth<=el.clientWidth));
   }
+  await bodyStep();
+  await page.locator('[data-body-field="0"]').press('End');
+  await page.waitForFunction(()=>document.querySelector('.fp-stage canvas').dataset.proportioned==='true');
+  await shot('body-mobile',solo);
+  await click('Celá postava');
+  await page.locator('[data-body-field="3"]').press('Home');
+  await click('Detail těla');
+  assert.ok(await page.locator('.fp-scroll').evaluate(el=>el.scrollWidth<=el.clientWidth));
+  assert.equal(await button('Začít v Pardubicích').count(),1);
   const rect = await page.locator('.fp-go').boundingBox();
   assert.ok(rect && rect.y + rect.height <= 844);
   await page.keyboard.press('Escape');
@@ -320,8 +381,43 @@ try {
   const result = await page.evaluate(()=>window.choice);
   assert.equal(result.freeLook,undefined);
   assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('atc-save-free')).look),missing);
-  assert.deepEqual(errors,[]);
   console.log('missing identity preserved on resume');
+  await page.evaluate(async () => {
+    const {catalog,setCatalog}=await import('/js/characters/cast.js');
+    const {showCreator}=await import('/js/characters/creator.js');
+    const saved=catalog();
+    window.restoreRoster=()=>setCatalog(saved);
+    setCatalog(saved.filter(a=>!a.hg));
+    window.noHG=showCreator({modal:true,code:'1-m01-m01'});
+  });
+  await button('Zkusit znovu').waitFor();
+  assert.equal(await page.locator('.atc-cr-faces,#atc-creator').count(),0);
+  assert.equal(await storage(),committed);
+  await page.evaluate(()=>window.restoreRoster());
+  await click('Zkusit znovu');
+  await active(modal);
+  await onlyHG();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(()=>window.noHG),null);
+  assert.equal(await storage(),committed);
+  console.log('no legacy fallback when HG is unavailable, retry and cancel passed');
+  await page.setViewportSize({width:1280,height:760});
+  await page.evaluate(async () => {
+    const {showCreator}=await import('/js/characters/creator.js');
+    window.campaign=showCreator({code:'1-m01-m01',start:'Začít příběh',commit:false});
+  });
+  await active(modal);
+  await onlyHG();
+  await click('🎲 Náhodně');
+  const story = await current();
+  assert.match(story,/^1-(hg_\w+)-\1$/);
+  await faceStep();
+  await bodyStep();
+  await click('Začít příběh');
+  assert.equal(await page.evaluate(()=>window.campaign),story);
+  assert.equal(await storage(),committed);
+  assert.deepEqual(errors,[]);
+  console.log('campaign draft passed');
 } finally {
   await page?.close().catch(()=>{});
   await browser?.close().catch(()=>{});

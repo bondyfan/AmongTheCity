@@ -108,6 +108,12 @@ async function loadAvatar(loader, base, m, e, farTex) {
   const av = prepareAvatar({ id: e.id, sex: e.sex, kind: e.kind ?? 'adult', family: e.family ?? m.family ?? '', meta: e,
     scene: g.scene, parts, farMesh: far, material: materialFor(tile, 'people-near-1'), farMaterial: materialFor(tile, 'people-far-0'),
     faces: e.faces ?? m.faces ?? '+z' });
+  // The retained rig points back to its scene. Once bound, these leaf
+  // meshes only pin the GLB source buffers next to the playable copies.
+  if (MOBILE) {
+    for (const {mesh} of parts) if (!mesh.children.length) mesh.removeFromParent();
+    if (far && !far.children.length) far.removeFromParent();
+  }
   av.tile = tile;
   if (av.geometry.attributes.feature) av.material.userData.garment = garmentRows(av);
   // On phones keep the shared atlas for the crowd and creator thumbnails.

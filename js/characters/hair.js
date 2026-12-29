@@ -35,11 +35,20 @@ function strands(av, cut) {
   const pos = [], threads = [], colors = [], indices = [], bones = [], weights = [];
   const bone = av.rig.map.head, origin = new THREE.Vector3().fromArray(av.rig.worldP, bone*3);
   const tone = new THREE.Color(av.meta.hair ?? 0x39271f).lerp(new THREE.Color(0x44332b), .17);
+  const hg = av.meta.hg;
+  const count = hg ? 660 : 275;
   let seed = 907;
   const rand = () => (seed = Math.imul(1664525, seed) + 1013904223 >>> 0) / 4294967296;
   function lock(start, control, end, width, shade, axis) {
     const curve = new THREE.QuadraticBezierCurve3(start, control, end);
-    const sides = 6, steps = 7;
+    // Narrower tufts fit the HG temples. Keep the triangle budget close
+    // to the old cut by using a triangular cross section.
+    const sides = hg ? 3 : 6, steps = hg ? 8 : 7;
+    if (hg) {
+      width *= .27+.35*rand();
+      end.x += (rand()-.5)*.009;
+      end.z += (rand()-.5)*.011;
+    }
     const streak = Array.from({length:sides}, () => .72 + rand()*.55);
     for (let i=0; i<=steps; ++i) {
       const t = i/steps, center = curve.getPoint(t).add(origin), tangent = curve.getTangent(t);
@@ -61,7 +70,7 @@ function strands(av, cut) {
   }
   const X = new THREE.Vector3(1,0,0), Z = new THREE.Vector3(0,0,1);
   const v = (x,y,z) => new THREE.Vector3(x,y,z);
-  for (let i=0; i<275; i++) {
+  for (let i=0; i<count; i++) {
     const x = rand()*2-1, r = Math.sqrt(1-x*x);
     const f = rand(), a = (f-.5)*2.65;
     const root = v(.078*x,.114+.09*r*Math.cos(a),-.012+.092*r*Math.sin(a));
@@ -93,15 +102,18 @@ function strands(av, cut) {
   g.setAttribute('skinIndex',new THREE.Uint16BufferAttribute(bones,4));
   g.setAttribute('skinWeight',new THREE.Float32BufferAttribute(weights,4));
   g.setIndex(indices);
+  // HG's crown is about 18 cm above the joint, centred over it.
+  if (hg) g.translate(-origin.x,-origin.y,.012-origin.z).scale(.94,.86,.96)
+    .translate(origin.x,origin.y,origin.z);
   g.computeVertexNormals();
   return g;
 }
 
 let finish;
 export function styleHair(av, wearer, cut, start = wearer.geometry.drawRange.start) {
-  if (!Object.hasOwn(cuts, cut) || !av.ranges?.head) return null;
+  if (!Object.hasOwn(cuts, cut) || !(av.ranges?.head || av.meta.hg)) return null;
   const cache = av.partGeo ??= {};
-  const base = cache['trim'+start] ??= foundation(av, start);
+  const base = av.meta.hg ? null : (cache['trim'+start] ??= foundation(av, start));
   const shape = cache[cut] ??= strands(av,cut);
   finish ??= patchPeopleMaterial(new THREE.MeshStandardMaterial({vertexColors:true, roughness:.65, envMapIntensity:.22}), 'hair-strands', sh => {
     sh.vertexShader = 'attribute vec2 thread; varying vec2 fiber;\n'+sh.vertexShader

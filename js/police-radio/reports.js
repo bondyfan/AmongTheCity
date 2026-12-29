@@ -14,6 +14,8 @@ export class RadioReports {
 
   clear() {
     this.people = new WeakMap();
+    this.struck = new WeakSet();
+    this.impacts = 0;
     this.hurt = this.critical = this.dead = this.revived = 0;
     this.reason = null;
     this.reasonAt = this.changed = this.first = -Infinity;
@@ -23,6 +25,8 @@ export class RadioReports {
   gathering(now) {
     return now - this.changed < 1.65 && now - this.first < 4;
   }
+
+  get total() { return this.hurt + this.critical + this.dead; }
 
   updatePerson(who, state, now) {
     const prior = this.people.get(who);
@@ -36,11 +40,21 @@ export class RadioReports {
 
   report(key, now, who, collision) {
     const why = collision ? 'impact' : cause.get(key);
+    if (who && why === 'impact' && !this.struck.has(who)) {
+      this.struck.add(who);
+      this.impacts++;
+    }
     if (why && (who || now - this.changed > 2)) {
       this.reason = why;
       this.reasonAt = now;
     }
-    if (who) this.updatePerson(who, key.startsWith('zabiti') ? 'dead' : 'hurt', now);
+    if (!who) return;
+    // A fatal collision is provisional until the CPR outcome. An ordinary
+    // knockdown is never, on its own, evidence that somebody died.
+    const fatal = key.startsWith('zabiti');
+    if (!this.people.has(who) || fatal) {
+      this.updatePerson(who, fatal ? (collision ? 'critical' : 'dead') : 'hurt', now);
+    }
   }
 
   // At most eight calls. A reported fatal impact can still be reversed
@@ -56,7 +70,7 @@ export class RadioReports {
       else if (job.cpr?.revived && !job.p.dead) {
         if (prior !== 'hurt') this.revived++;
         this.updatePerson(who, 'hurt', now);
-      } else if (prior === 'dead' && job.p.dead) this.updatePerson(who, 'critical', now);
+      } else if (job.p.dead) this.updatePerson(who, 'critical', now);
       const u = job.unit;
       if (job.loaded || job.confirmed || u?.job !== job || u.funeral || !u.onCall || u.playerAid) continue;
       if (u.mode === 2 || u.mode === 3) this.medical = 'aid';

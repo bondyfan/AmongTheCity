@@ -1,6 +1,7 @@
 import { updateOldTown } from './old-town.js';
 import { loading } from './loading/screen.js';
 import { settledSurvey } from './loading/progress.js';
+import { releaseWallScratch } from './partywalls.js';
 import { roadProgress } from './road-demand.js';
 import { MOBILE } from './mobile.js';
 import { FirstFrame, mobileStart, paintBeforeWork, yieldToBrowser } from './loading/mobile-start.js';
@@ -63,7 +64,7 @@ import { carControls } from './carcontrol.js';
 import { DriverActions } from './driver-pose/actions.js';
 import { passengerActions, passengerRide } from './driver-pose/passenger.js';
 import { Vehicles, driveStep, kindOf, lampMats, carLabel, carSubtitle, eyeAnchor, cabinSpec,
-  attachCabin, detachCabin, setVehicleEventSink, pickCarColor } from './vehicles.js';
+  attachCabin, detachCabin, setVehicleEventSink, pickCarColor, warmTransitBody } from './vehicles.js';
 import { Traffic, settlementFactor } from './traffic.js';
 import { RoadWorks } from './mwworksmesh.js';
 import { updateStreetLight } from './street-light.js';
@@ -292,23 +293,26 @@ if (MOBILE) document.documentElement.classList.add('mobile');
 let touchControls;
 let graphicsLost = false;
 if (MOBILE) {
-  const notice = document.createElement('div');
-  notice.className = 'graphics-notice';
-  notice.setAttribute('role', 'status');
-  notice.textContent = 'Prohlížeč přerušil vykreslování hry. Čekám na obnovení grafiky…';
   renderer.domElement.addEventListener('webglcontextlost', event => {
     event.preventDefault();
     graphicsLost = true;
-    document.body.append(notice);
+    mobileStart.contextInterrupted(true);
   });
   renderer.domElement.addEventListener('webglcontextrestored', () => {
-    graphicsLost = false;
-    notice.remove();
+    graphicsLost = mobileStart.problem;
+    mobileStart.contextInterrupted(false);
   });
 }
 const display = new GameDisplay(renderer, $id('fps-meter'));
 const graphics = new GraphicsApi(display, message => ui?.toast(message, 'info'));
-if (MOBILE) graphics.onFailure = error => mobileStart.fail(error, true);
+if (MOBILE) graphics.onFailure = error => {
+  mobileStart.fail(error, true);
+  // An interrupted device owns the city resources. Do not start a second
+  // renderer or mark its unconfirmed picture as successful.
+  if (!graphics.backend && error?.name === 'NotSupportedError') return false;
+  graphicsLost = true;
+  return true;
+};
 const eyeExposure = new EyeExposure();
 function resizeDisplay() {
   display.resize(window.innerWidth, window.innerHeight, window.devicePixelRatio, getSettings().resScale, quality.ratio);
@@ -3543,7 +3547,7 @@ async function initNavigation(city) {
       import('./place.js'), import('./navigation.js'),
     ]);
     placeFinder = new PlaceFinder(city);
-    navigation = new Navigation(city, { overview: mapUrl('overview') });   // (a far pin: js/coarseroute.js)
+    navigation = new Navigation(city, { overview: mapUrl('overview'), deferGraph: MOBILE });
     minimap?.setRoute?.(navigation);
     worldMap?.setRoute?.(navigation);
   } catch (err) {
@@ -3566,6 +3570,7 @@ function updateNavigation(dt) {
     }
   }
   if (!navigation) return;
+  if (MOBILE && !revealWorld && !welcome?.filming) navigation.warmGraph();
   const wp = worldMap?.waypoint;
   const uid = worldMap?.followUid;
   _followAge += dt;
@@ -4219,6 +4224,7 @@ async function boot(graphicsReady) {
   }
   loading.step('manifest');
   loading.step('tiles');
+  if (MOBILE) releaseWallScratch();
   loading.phase('Připravuji město');
   await paintBeforeWork();
   // (?devmode&stores=off: every chain store is the generic building it was, for a before and after)
@@ -4654,6 +4660,9 @@ async function boot(graphicsReady) {
   // ceiling that means minutes, not the gate.
   let warmSteps = 0, checkingRoads = false;
   const batchSize = MOBILE ? 2 : 6;
+  const transitBodies = !MOBILE && !net && !raceChoice && regionId() === 'cz'
+    && (career.freeOpening() || career.welcome()?.phase === 'film')
+    ? ['bus', 'trolleybus'] : null;
   loading.step('scene');
   loading.phase('Načítám terén');
   // ...and the warm-up waits for them (4 s at most). Started at once, it took
@@ -4688,6 +4697,11 @@ async function boot(graphicsReady) {
           warmSteps++;
           if (performance.now() >= until) break;
         }
+        const backend = graphics.backend;
+        backend?.draws.seats.warm(renderer, backend.textures, player._cit, traffic);
+        // Use spare time in existing loading slices without advancing traffic.
+        if (backend && transitBodies?.length && performance.now() < until)
+          warmTransitBody(transitBodies.shift());
         const { built, total } = world.bootProgress(player.pos);
         loading.step('chunks', built, total);
         if (!rasters.some(r => r._pending?.size)) loading.step('terrain');
@@ -5027,6 +5041,11 @@ async function boot(graphicsReady) {
 
 let revealWorld = false;
 const firstFrame = mobileStart ?? new FirstFrame(window);
+function reveal() {
+  revealWorld = false;
+  loading.complete(nativeDisplay?.onPresented);
+  firstFrame.frame = null;
+}
 
 // ---------- main loop ----------
 // rAF normally; a hidden tab suspends rAF entirely AND clamps timers to 1 Hz,
@@ -5150,7 +5169,10 @@ function tick(src) {
       return;
     }
     const busy = game.mode === 'play' && !fromInterval && shadowPressure(remaining);
-    const deferUploads = fromInterval && graphics.inWorld && graphics.backend?.pending?.length > 0;
+    // Keep the simulation running but don't queue duplicate, covered
+    // pictures behind a cold mobile device's first submission.
+    const deferUploads = (fromInterval || (MOBILE && $id('enter-overlay'))) &&
+      graphics.inWorld && graphics.backend?.pending?.length > 0;
     while (remaining > 0) {
       const dt = Math.min(remaining, 0.05);
       remaining -= dt;
@@ -5221,6 +5243,7 @@ function tick(src) {
     if (game.mode === 'play' && sky) eyeExposure.begin(renderer, sky, world, camera, elapsed);
     const drawn = graphics.inWorld && graphics.backend && graphics.render({
       renderer, scene, camera: projectionCamera(camera,antiStrike?.tickets), sky, settings: gs, climate, lightPools, player,
+      opening: !!welcome?.filming,
       world, canopy: trees?.canopyPatch(), crownAtlas: trees?.crownAtlas,
       grade: gradeFor(sky.warm ?? 0, sky.nightK ?? 0),
       blur: gs.mblur === false ? 0 : motionBlurAmount(),
@@ -5228,6 +5251,7 @@ function tick(src) {
       flare: gs.flare === false ? 0 : flareAmount(),
     });
     if (nativeDisplay && !drawn) throw new Error('Native display requires WebGPU');
+    if (MOBILE && graphicsLost) return;
     cropRustle.update(drawn && !document.hidden && gs.volume>0 && player?.inCar,
       graphics.backend?.crops,world?.terrain,camera);
     if (!drawn) setCoverage(renderer, wantPost ? 4 : null);
@@ -5281,15 +5305,14 @@ function tick(src) {
     } else if (!drawn) {
       renderer.render(scene, camera);
     }
-    if (drawn && welcome?.filming && !document.hidden && !fromInterval && !$id('enter-overlay')) {
+    if (drawn && welcome?.filming && !document.hidden && !fromInterval && (mobileStart?.opening || !$id('enter-overlay'))) {
       if (nativeDisplay?.onPresented) nativeDisplay.onPresented(() => welcome?.presented());
       else welcome.presented();
     }
-    if (revealWorld && game.mode === 'play' && !document.hidden && !fromInterval &&
-        (drawn ? firstFrame.ready(graphics) : !graphics.backend)) {
-      revealWorld = false;
-      loading.complete(nativeDisplay?.onPresented);
-      firstFrame.frame = null;
+    if (revealWorld && game.mode === 'play' && !document.hidden && !fromInterval) {
+      const ready = !drawn ? !graphics.backend : mobileStart
+        ? mobileStart.canReveal(graphics,welcome?.filming,loading.phase) : firstFrame.ready(graphics);
+      if (ready) reveal();
     }
     if (sampling && drawn) quality.frame(src);
     if (shopping()) drawShop(!!drawn);
@@ -5836,7 +5859,7 @@ function stepGame(dt, visibleSeconds, deferUploads = false) {
     if (!seatReady()) input.mouse.left = input.leftPressed = false;
   }
   combat?.update(dt, _cbtCtx);
-  fightFx?.update(dt);
+  fightFx?.update(dt, camera);
   const _eyes = game.car ?? player.pos;
   _wntCtx.x = _eyes.x; _wntCtx.z = _eyes.z;
   _wntCtx.onFoot = _vitCtx.onFoot; _wntCtx.car = game.car; _wntCtx.police = police;
@@ -6578,6 +6601,10 @@ function mountWelcome() {
       !player.vault && (!game.car || Math.abs(game.car.speed) < .6),
   });
   host.filmCache = () => graphics.active === 'webgpu' ? graphics.backend?.cache : null;
+  if (mobileStart) host.openingPicture = video => {
+    if (revealWorld && !graphicsLost && mobileStart.picture(graphics, video)) reveal();
+    return !revealWorld && !graphicsLost;
+  };
   const skip = e => {
     if (e.metaKey || e.ctrlKey || e.altKey || document.body.dataset.panelOpen) return;
     e.stopImmediatePropagation();
@@ -6626,7 +6653,8 @@ function mountWelcome() {
         return startVisit({ ...career.live().choice, uid }, () => launchRace(choice));
       },
     } : null,
-    ready: () => game.mode === 'play' && career.welcomeReady() && !document.hidden && !graphicsLost && !$id('enter-overlay'),
+    ready: () => game.mode === 'play' && career.welcomeReady() && !document.hidden && !graphicsLost &&
+      (!!mobileStart?.opening || !$id('enter-overlay')),
     active: () => !fistsBusy() && !fistsTaken() && !anyPanelOpen() && !worldMap?.open && !phone?.isOpen &&
       !dealer?.open && !traders?.exchange && !shopping() && !visiting() && !placement?.view &&
       !player.ragdoll && !player.boarding && !player.exiting && !player.held &&

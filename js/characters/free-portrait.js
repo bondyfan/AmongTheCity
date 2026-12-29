@@ -90,8 +90,12 @@ export async function freePortrait(canvas, signal, failed) {
 
   function prepare(mesh,row,av,surface,closeup) {
     const m = mesh.material;
-    const g = mesh.hgFace ? mesh.hgFace(mesh.geometry) : mesh.geometry;
-    if (av) row.shaped = !!g.userData.shaped;
+    let g = mesh.hgFace ? mesh.hgFace(mesh.geometry) : mesh.geometry;
+    if (mesh.hgCut) g = mesh.hgCut(g);
+    if (av) {
+      row.shaped = !!g.userData.shaped;
+      row.proportioned = !!g.userData.proportioned;
+    }
     const portrait = portraitGeometry(g);
     geometryBuffers(device,row,portrait);
     const guides = portrait.guides ?? noGuides;
@@ -163,7 +167,8 @@ export async function freePortrait(canvas, signal, failed) {
     } else pass.draw(Math.min(count,row.size-start),1,start);
   }
 
-  function draw(target, actor, closeup, angle) {
+  function draw(target, actor, framing, angle) {
+    const torso=framing==='torso', closeup=framing===true;
     const {canvas,context,rows} = target;
     const w = target === main ? canvas.clientWidth : 144, h = target === main ? canvas.clientHeight : 176;
     if (disposed || !actor || !w || !h) return;
@@ -180,10 +185,11 @@ export async function freePortrait(canvas, signal, failed) {
     const height = actor.avatar.height;
     const portrait = closeup && target===main && actor.avatar.meta?.hg;
     const frank = portrait && actor.preset==='frank';
-    const y = closeup ? height-(frank ? .095 : portrait ? .129 : .14) : height*.52;
+    const crest = portrait && actor.cut==='crest';
+    const y = closeup ? height-(crest ? .08 : frank ? .095 : portrait ? .129 : .14) : height*(torso ? .675 : .52);
     camera.aspect = w/h;
-    camera.fov = portrait ? 17 : 28;
-    const distance = frank ? 1.17 : portrait ? 1.27 : closeup ? .93 : height*2.52;
+    camera.fov = crest ? 21 : portrait ? 17 : 28;
+    const distance = frank ? 1.17 : portrait ? 1.27 : closeup ? .93 : height*(torso ? 1.53 : 2.52);
     camera.position.set(0,y+(frank ? -.11 : .04), -distance * Math.max(1,.54/camera.aspect));
     camera.lookAt(0,y,0);
     camera.updateMatrixWorld();
@@ -233,6 +239,7 @@ export async function freePortrait(canvas, signal, failed) {
     canvas.dataset.body = actor.avatar.id;
     canvas.dataset.preset = actor.preset ?? '';
     canvas.dataset.shaped = String(rows[0].shaped);
+    canvas.dataset.proportioned = String(rows[0].proportioned);
     canvas.dataset.surface = String(surface.scale>0);
     canvas.dataset.detail = String(actor.parts.cluster.geometry.userData.hgLevel ?? '');
   }
@@ -259,7 +266,8 @@ export async function freePortrait(canvas, signal, failed) {
     try {
       const look = current !== code && decodeLook(code);
       if (look && updateFace && person.avatar.id === look.body && person.preset===look.preset && outfit === worn) {
-        updateFace(look.face);
+        person.haircut(look.cut);
+        updateFace(look.face,look.proportions);
         current = code;
       } else if (current !== code || outfit !== worn) {
         const next = model(code,worn);
@@ -269,7 +277,7 @@ export async function freePortrait(canvas, signal, failed) {
         outfit = worn;
         const av = person.avatar;
         const selected = decodeLook(code);
-        updateFace = av.meta?.hg ? bindFace(person,selected?.face,schedule,selected?.preset) : null;
+        updateFace = av.meta?.hg ? bindFace(person,selected?.face,schedule,selected?.preset,selected?.proportions) : null;
         if (av.selectDetail) {
           av.selectDetail(0,person.parts.cluster.geometry);
           av.detailWait?.then(() => { if (next === person) schedule(); });

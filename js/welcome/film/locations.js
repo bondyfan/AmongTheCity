@@ -10,14 +10,20 @@ import { paving } from './paving.js';
 export function locations(ctx, extended = false, mobile = false) {
   const { scene, camera, world } = ctx;
   const sim = world.interiors;
-  const centre = downtown(world, extended);
+  // The mobile edit requests the full street route after the station.
+  // A direct cut can also request it if a prior set failed to load.
+  let centre;
+  function prepareCentre() {
+    if (!closed) centre ??= downtown(world, extended);
+    return centre;
+  }
   const road = extended && !mobile && ctx.filmCache?.() && typeof createImageBitmap === 'function'
     ? paving(ctx) : null;
   const station = () => world.stationPassages?.nearby(0, 0)?.platformsGroup;
   function ready(name) {
     if (name === 'pursuit') return true;
-    if (name === 'cigarette') return peopleReady() && centre.ready('miru');
-    if (name === 'palac' || name === 'miru') return peopleReady() && centre.ready(name);
+    if (name === 'cigarette') return peopleReady() && prepareCentre()?.ready('miru');
+    if (name === 'palac' || name === 'miru') return peopleReady() && prepareCentre()?.ready(name);
     if (name === 'kitchen') return !!sim?.models && peopleReady() && world.terrain?.ready?.(343.6, -280);
     if (name === 'pernerka' || name === 'mason') {
       return world.pernerka?.root?.parent === scene && world.pernerka.root.visible;
@@ -32,6 +38,7 @@ export function locations(ctx, extended = false, mobile = false) {
   const previous = scene.onBeforeRender;
   const bubbles = new Map();
   let closed = false;
+  if (!extended || !mobile) prepareCentre();
   // Chatter runs after the camera. Keep the actual NPCs, dialogue and
   // simulation running. Exclude only the text sprites drawn over their heads
   // (chatbubbles.js) so an unrelated line cannot obscure a gesture.
@@ -77,7 +84,7 @@ export function locations(ctx, extended = false, mobile = false) {
   function dispose() {
     closed = true;
     road?.dispose();
-    centre.release();
+    centre?.release();
     if (scene.onBeforeRender === render) scene.onBeforeRender = previous;
     for (const [o, mask] of bubbles) if (!o.layers.mask) o.layers.mask = mask;
     bubbles.clear();
@@ -85,7 +92,8 @@ export function locations(ctx, extended = false, mobile = false) {
   }
   function releaseCentre() {
     road?.dispose();
-    centre.releaseCentre();
+    centre?.releaseCentre();
   }
-  return { ready, interior, leave, dispose, releaseCentre, releaseJunction: centre.release, paving: road?.request };
+  return { ready, interior, leave, dispose, prepareCentre, releaseCentre,
+    releaseJunction: () => centre?.release(), paving: road?.request };
 }

@@ -4,9 +4,9 @@ import { validView } from './lens.js';
 // One real frame at a time, in the ordinary world pass behind the opaque
 // cover or movie. The offsets are local actor times, never dialogue times.
 // Finish on the incoming view so the streamer and shadows have settled.
+const train = [['arrival', 3.32], ['arrival', 2.5], ['arrival', 0]];
 const plans = [
-  [['kitchen', 6.8, 'window'], ['mason', 0], ['pernerka', 0], ['arrival', 3.32],
-    ['arrival', 2.5], ['arrival', 0]],
+  [['kitchen', 6.8, 'window'], ['mason', 0], ['pernerka', 0], ...train],
   [['pursuit', 0], ['miru', 0], ['cigarette', 1.55], ['cigarette', 0], ['palac', 2.85], ['palac', 0]],
   // Spread the platform, square and horizon across distinct uploads
   // under the title. Do not request the whole station in a single draw.
@@ -136,7 +136,9 @@ export function rehearsal({ ctx, mobile, prepare, release, rig, sites, approach 
     set.root.visible = true;
     const camera = flyover?.view ?? view;
     current = { shot, set, flyover, view: far ? { ...camera, far } : camera, time: shot.start + offset };
-    uploads.mark(shot, offset);
+    // The mobile train is immediately visible. Let the normal cache age
+    // out unused uploads instead of retaining a second set for later cuts.
+    if (!mobile || shot === kitchen) uploads.mark(shot, offset);
   }
   function draw() {
     if (current?.shot === byName.miru || current?.shot === byName.cigarette) sites?.paving?.(true);
@@ -163,7 +165,8 @@ export function rehearsal({ ctx, mobile, prepare, release, rig, sites, approach 
   }
 
   function underVideo(chapter, elapsed, previous) {
-    const plan = plans[chapter];
+    // On phones the director pre-rolls the other sets closer to their cuts.
+    const plan = mobile && chapter === 0 ? train : plans[chapter];
     if (next < plan.length && elapsed >= due) {
       const [name, offset, flight, far] = plan[next++];
       pose(byName[name], offset, flight, far);

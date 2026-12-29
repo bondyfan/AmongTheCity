@@ -601,8 +601,9 @@ ${wetlandWGSL}
 }
 
 override ditherCoverage:bool = false;
+${WORLD_SAMPLES === 1 ? '@group(3) @binding(0) var<uniform> surfaceFlags:vec4u;' : `
 override alphaTest:bool = false;
-override blended:bool = false;
+override blended:bool = false;`}
 ${roomLight}
 ${mudWGSL}
 ${venueShader}
@@ -614,6 +615,7 @@ override surfaceKind:f32 = -1.;
   return color;
 }
 fn shade(v:Varying, front:bool) -> vec4f {
+  ${WORLD_SAMPLES === 1 ? 'let alphaTest=surfaceFlags.x!=0u; let blended=surfaceFlags.y!=0u;' : ''}
   let item = items[v.index];
   let kind = select(item.surface.w,surfaceKind,surfaceKind>=0.);
   let tex = textureSample(albedo,texSampler,v.uv);

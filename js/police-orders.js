@@ -1,6 +1,7 @@
 // One order across the whole pursuit. All clocks stop on pause.
 const STOP_FOOT = ['Policie! Zastavte se a dejte ruce na hlavu!', 'voice_police_stop', 3.1];
-const STOP_CAR = ['Policie! Zastavte vozidlo a vypněte motor!', 'voice_police_stop_car', 3.1];
+const HORN_AT = 4;
+const ESCALATE_AT = 10;
 const WARNING = ['Zastavte, nebo budeme střílet!', 'voice_police_last_warning', 2.95];
 const DRIVER_STOP = ['Policie! Zastavte vozidlo!', 'voice_police_driver_stop', 2.1];
 const DRIVER_WARNING = ['Zastavte vozidlo, jinak budeme střílet!', 'voice_police_driver_warning', 2.75];
@@ -29,6 +30,9 @@ export class PoliceOrders {
     this.still = this.moving = this.wait = this.braking = 0;
     this.speed = 0;
     this.stopped = false;
+    this.driver = this.bark = null;
+    this.sirenTime = 0;
+    this.escalate = false;
   }
 
   // An actual shot counts as resisting even if the shooter stands still.
@@ -54,8 +58,36 @@ export class PoliceOrders {
     return false;
   }
 
-  update(dt, ctx, contact) {
+  warnDriver(dt, ctx, patrol) {
+    if (this.order || (this.driver && this.driver !== ctx.pcar)) {
+      this.reset();
+    }
+    this.driver = ctx.pcar;
+    if (!patrol) {
+      this.lost += dt;
+      if (this.lost >= LOST_TIME) this.sirenTime = 0;
+      return false;
+    }
+    this.lost = 0;
+    if (!fleeing(ctx)) {
+      this.still += dt;
+      if (this.still >= .75) this.sirenTime = 0;
+      return false;
+    }
+    this.still = 0;
+    const before = this.sirenTime;
+    // Round only the threshold comparison, never the individual frames.
+    this.sirenTime += dt;
+    const crosses = t => before + 1e-9 < t && this.sirenTime + 1e-9 >= t;
+    if (crosses(HORN_AT)) this.bark = patrol;
+    this.escalate = crosses(ESCALATE_AT);
+    return false;
+  }
+
+  update(dt, ctx, contact, patrol = null) {
     const stars = ctx.tier?.stars ?? 0;
+    this.bark = null;
+    this.escalate = false;
     ctx.shooting = false;
     if (!stars || !validTarget(ctx) || stars >= 4) {
       this.reset();
@@ -63,6 +95,9 @@ export class PoliceOrders {
     }
     this.shotLeft = Math.max(0, this.shotLeft - dt);
     ctx.shooting = this.shotLeft > 0;
+    if (stars === 1 && ctx.pcar) return this.warnDriver(dt,ctx,contact && patrol);
+    this.driver = null;
+    this.sirenTime = 0;
     if (!contact) {
       this.lost += dt;
       if (this.lost >= LOST_TIME) this.reset();
@@ -78,17 +113,15 @@ export class PoliceOrders {
     this.moving = rolling ? this.moving + dt : 0;
     this.still = rolling || ctx.shooting ? 0 : this.still + dt;
     if (stars === 1) {
-      const stop = car ? STOP_CAR : STOP_FOOT;
-      return this.order === stop ? false : this.issue(stop);
+      return this.order === STOP_FOOT ? false : this.issue(STOP_FOOT);
     }
     if (!car) {
       if (this.order !== WARNING) return this.issue(WARNING);
       return !this.wait && (rolling || ctx.shooting);
     }
 
-    // A stop already heard at one star counts. Two and three share the
-    // same clock, including when a witness calls in mid-sentence.
-    if (this.order !== DRIVER_STOP && this.order !== STOP_CAR && this.order !== DRIVER_WARNING) {
+    // Two and three share both commands even if a witness calls mid-sentence.
+    if (this.order !== DRIVER_STOP && this.order !== DRIVER_WARNING) {
       this.stopped = false;
       return this.issue(DRIVER_STOP);
     }

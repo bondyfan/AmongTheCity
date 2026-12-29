@@ -97,6 +97,85 @@ test('a later visible draw on the same connected WebGPU device releases the cove
   assert.equal(interruptedPhase(host), '');
 });
 
+test('a fresh mobile start keeps artwork through city completion and waits for a visible film picture', async () => {
+  const { host, start } = phone();
+  const first = Promise.withResolvers();
+  const backend = { canvas:{isConnected:true}, pending:[first.promise] };
+  const graphics = { active:'webgpu', backend };
+  const draw = () => start.canReveal(graphics,true,text=>start.phase(text));
+  start.begin('Vykresluji první snímek');
+  assert.equal(draw(),false);
+  assert.match(interruptedPhase(host),/WebGPU/);
+  assert.equal(start.picture(graphics,true),false);
+  first.resolve();
+  await Promise.resolve();
+  assert.equal(draw(),false);
+  assert.match(interruptedPhase(host),/film/);
+  host.fire(25000);
+  assert.match(host.message,/film/);
+  host.hide(true);
+  assert.equal(start.picture(graphics,true),false);
+  host.hide(false);
+  assert.equal(start.picture({...graphics,backend:{...backend}},true),false);
+  backend.canvas.isConnected = false;
+  assert.equal(start.picture(graphics,true),false);
+  backend.canvas.isConnected = true;
+  assert.equal(start.picture(graphics,true),true);
+  start.entered();
+  assert.equal(host.message,'');
+});
+
+test('without a movie, the live shot needs a different fence and recovers after a context interruption', async () => {
+  const { host, start, timers } = phone();
+  const pending = [Promise.resolve()];
+  const graphics = { active:'webgpu', backend:{canvas:{isConnected:true},pending} };
+  const draw = () => start.canReveal(graphics,true,text=>start.phase(text));
+  start.begin('Město');
+  draw();
+  await Promise.resolve();
+  assert.equal(draw(),false);
+  const shot = Promise.withResolvers();
+  pending.push(shot.promise);
+  assert.equal(start.picture(graphics,false),false);
+  start.contextInterrupted(true);
+  shot.resolve();
+  await Promise.resolve();
+  assert.equal(start.picture(graphics,false),false);
+  assert.match(host.message,/obnovení/);
+  assert.equal(timers.size,0);
+  start.contextInterrupted(false);
+  assert.equal(host.message,'');
+  pending.push(Promise.resolve());
+  assert.equal(start.picture(graphics,false),false);
+  await Promise.resolve();
+  assert.equal(start.picture(graphics,false),true);
+});
+
+test('device loss after a long intro stays actionable even after a stalled fence resolves', async () => {
+  const { host, start, timers } = phone();
+  const wait = Promise.withResolvers();
+  const pending = [Promise.resolve()];
+  const graphics = {active:'webgpu',backend:{canvas:{isConnected:true},pending}};
+  host.document.body = {classList:{contains:s=>s==='story-cinema'}};
+  start.begin('Město');
+  assert.equal(start.canReveal(graphics,false,()=>{}),false);
+  await Promise.resolve();
+  assert.equal(start.canReveal(graphics,false,()=>{}),true);
+  start.entered();
+  pending.length = 0;
+  for (let i=0;i<4;i++) host.fire(15000);
+  pending.push(wait.promise);
+  host.fire(15000);
+  host.fire(15000);
+  assert.match(host.message,/WebGPU/);
+  start.fail({name:'GPUOutOfMemoryError'},true);
+  wait.resolve();
+  await Promise.resolve();
+  start.contextInterrupted(false);
+  assert.match(host.message,/paměti/);
+  assert.equal(timers.size,0);
+});
+
 test('a stalled submission just after entry offers recovery until the queue drains', async () => {
   const { host, start, timers } = phone();
   const wait = Promise.withResolvers();

@@ -1,4 +1,5 @@
 import { BufferAttribute } from 'three';
+import { fibreEnd, scalpStrip } from './hg-hair.js';
 
 const fibres = new WeakMap();
 
@@ -50,22 +51,14 @@ export function portraitGeometry(g) {
   const ix = g.index.array;
   for (let i=0; i+5<ix.length;) {
     const start = ix[i];
-    if (feature.getX(start)!==2 || Math.abs(uv.getX(start)-26500/65535)>.00001) {
-      i+=3;
-      continue;
-    }
     const first = i;
-    let at = start;
-    // Each lock is a triangle strip exported as consecutive indexed quads.
-    while (i+5<ix.length && ix[i]===at && ix[i+1]===at+1 && ix[i+2]===at+2
-      && ix[i+3]===at+2 && ix[i+4]===at+1 && ix[i+5]===at+3) {
-      i+=6;
-      at+=2;
-    }
-    if (at===start) { i+=3; continue; }
+    const end = feature.getX(start)===2 ? fibreEnd(ix,uv,first) : -1;
+    if (end<=first) { i+=3; continue; }
+    i=end;
+    const at = start+(i-first)/3;
     // Long strips are scalp hair. Keep eyebrows, lashes and stubble at
     // their authored density. Merge adjacent strips into one instanced draw.
-    const hair = at-start >= 12;
+    const hair = scalpStrip(first,i);
     if (hair) {
       const last = locks.at(-1);
       if (last && last.start+last.count===first) last.count+=i-first;

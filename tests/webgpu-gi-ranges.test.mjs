@@ -36,3 +36,24 @@ test('indirect capture keeps all three projections and the original instance add
   renderer.batch(pass,[draw],false,true);
   assert.deepEqual(calls,[[7*288,3,6,0,21],[7*288,3,6,0,21]]);
 });
+
+test('indirect light and mirrors reuse one crowd atlas without merging tile addresses',()=>{
+  const atlas={id:1}, portrait={id:2};
+  const tiles=[{sharedAtlas:atlas,offset:0},{sharedAtlas:atlas,offset:.5},portrait];
+  const draws=tiles.map((map,first)=>({first,start:0,count:1,size:6,material:{map},buffers:{}}));
+  const renderer=Object.assign(Object.create(WorldRenderer.prototype),{
+    group:{},draws:{grid:{}},textures:{map:(_,map)=>map},
+  });
+  for(const indirect of [true,false]) {
+    const groups=[], firsts=[];
+    const pass={
+      setBindGroup(slot,value){if(slot===2)groups.push(value);},
+      setVertexBuffer(){},
+      draw(size,count,start,first){firsts.push(first);},
+    };
+    renderer.batch(pass,draws,false,indirect,indirect ? null : {frustum:{}});
+    assert.deepEqual(groups,[atlas,portrait]);
+    assert.deepEqual(firsts,indirect ? [0,3,6] : [0,1,2]);
+    assert.equal(draws[1].material.map.offset,.5);
+  }
+});

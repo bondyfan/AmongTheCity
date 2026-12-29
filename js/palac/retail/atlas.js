@@ -3,6 +3,7 @@ import { menus,menu } from './menus.js';
 import { units } from '../units.js';
 import { tenants } from './catalog.js';
 import { stock,graphics,drawGraphic,drawStock } from './art.js';
+import { deferSheet } from '../../loading/mobile-sheet.js';
 
 const paper=0xfffbef, ink=0x243043;
 const sections=[
@@ -87,6 +88,7 @@ export function sheet(k){
     canvas.width=canvas.height=2048;
     const items=printSheet(canvas.getContext('2d'));
     const map=new k.atlas.texture.constructor(canvas);
+    deferSheet(map,printSheet,{painted:true});
     map.colorSpace=k.atlas.texture.colorSpace;map.anisotropy=4;
     const m=k.materials.retail=k.materials.sign.clone();
     m.map=map;m.addEventListener('dispose',()=>map.dispose());

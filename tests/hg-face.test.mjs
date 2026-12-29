@@ -8,12 +8,14 @@ import { encodeLook, decodeLook, validLook, describeLook, withCut, sanitizeLook,
   saveMyLook, loadMyLook, missingModel, newPlayerLook, defaultLook } from '../js/characters/appearance.js';
 import { FACE_COUNT, neutralFace, packFace, pedestrianFace, randomFace } from '../js/characters/face-code.js';
 import { faceGroups } from '../js/characters/creator-face.js';
+import { shapeBody } from '../js/characters/body-geometry.js';
 import { parse, serialize } from '../js/savegame.js';
 import { Room } from '../server-city/room.js';
 
 register(new URL('./three-alias.mjs',import.meta.url));
 const THREE = await import('three');
 const { loadHG } = await import('../js/characters/hg.js');
+const { trimHG } = await import('../js/characters/hg-hair.js');
 const { clearPeople, setPeopleReady } = await import('../js/characters/avatars.js');
 const { makeCitizen } = await import('../js/citizen.js');
 const { readFaceBank, faceBank, shapeFace, matchesFace, bindFace } = await import('../js/characters/face-geometry.js');
@@ -35,7 +37,7 @@ test('all 50 fields are distinct, reversible and inside the wire limit', () => {
   }
   const face=pedestrianFace(33);
   assert.equal(encodeLook({body:'m01',face}),'');
-  assert.equal(encodeLook({body,face,cut:'wave'}),'');
+  assert.deepEqual(decodeLook(encodeLook({body,face,cut:'wave'})),{head:body,body,face,cut:'wave'});
   assert.equal(encodeLook({body,face,head:'hg_ben'}),'');
   for (const bad of [false,{},[],[...face,0],Array(50),face.with(0,4),face.with(0,1.3)]) {
     assert.equal(encodeLook({body,face:bad}),'');
@@ -64,10 +66,50 @@ test('v3 survives profile validation, a missing avatar, save reload and authenti
     assert.ok(room.onState('p',{x:0,z:0,ap:'1-hg_tara-hg_tara',cut:'wave'}));
     const packet=room.players.get('p').lastState;
     const code=withCut(packet.ap,packet.cut);
-    assert.equal(code,look);
+    assert.deepEqual(decodeLook(code),{head:body,body,face,cut:'wave'});
+    assert.equal(withCut(code,''),look);
     setLookFor('peer',code);
     assert.deepEqual(lookOf('peer').face,face);
   }
+});
+
+test('body proportions share the old wire limit and neutral controls keep the original version',t=>{
+  setCatalog(avatars);
+  t.after(()=>setCatalog([]));
+  const face=pedestrianFace(82), proportions=[3,-3,-1,2], neutral=[0,0,0,0];
+  for (const look of [{body},{body,face},{body:'hg_owen',preset:'frank'},{body:'hg_owen',preset:'frank',face}]) {
+    const original=encodeLook(look);
+    assert.equal(encodeLook({...look,proportions:neutral}),original);
+    const code=encodeLook({...look,proportions});
+    assert.ok(code.startsWith('5-') && code.length<40);
+    assert.deepEqual(describeLook(code).proportions,proportions);
+    assert.deepEqual(decodeLook(code).face,look.face ?? neutralFace());
+    assert.equal(decodeLook(code).preset,look.preset);
+    assert.equal(validLook(code),code);
+    assert.equal(parse(serialize({v:3,look:code})).state.look,code);
+    const room=new Room('realistic','realistic',12);
+    room.restore('p',{player:{ap:code,nm:'Guest',world:'realistic'}},null,1,true);
+    assert.ok(room.onState('p',{x:0,z:0,ap:'1-hg_tara-hg_tara',cut:'wave'}));
+    assert.equal(room.players.get('p').lastState.ap,code);
+    const styled=withCut(code,'wave');
+    assert.deepEqual(decodeLook(styled),{...decodeLook(code),cut:'wave'});
+    assert.equal(withCut(styled,''),code);
+    assert.equal(validLook(styled),styled);
+    assert.equal(encodeLook({...decodeLook(code),proportions:neutral}),original);
+  }
+  const longest=encodeLook({body:'hg_abcdefghi',face,proportions});
+  assert.equal(longest.length,39);
+  assert.equal(withCut(longest,'crest').length,39);
+  assert.equal(withCut(withCut(longest,'crest'),''),longest);
+  assert.deepEqual(decodeLook(longest).proportions,proportions);
+  for (const bad of [false,{},[],[...proportions,1],Array(4),proportions.with(1,4),proportions.with(1,1.3)]) {
+    assert.equal(encodeLook({body,proportions:bad}),'');
+  }
+  for (const bad of [longest+'a',longest.slice(0,-1),longest.slice(0,-2)+'bb',longest.slice(0,-1)+'_']) {
+    assert.equal(sanitizeLook(bad),'');
+  }
+  assert.equal(encodeLook({body:'m01',proportions}),'');
+  assert.equal(encodeLook({body,proportions,head:'hg_owen'}),'');
 });
 
 test('randomization preserves locks and does not consume any pedestrian randomness', () => {
@@ -105,6 +147,17 @@ test('every shipped field moves real geometry at every LOD and leaves the shared
       assert.equal(a.index,g.index);
       assert.equal(a.attributes.skinWeight,skinWeight);
       assert.equal(a.attributes.skinIndex,skinIndex);
+      const trimmed=trimHG(a);
+      assert.equal(trimHG(a),trimmed);
+      assert.equal(trimmed.attributes.position,a.attributes.position);
+      assert.equal(trimmed.attributes.skinIndex,skinIndex);
+      assert.equal(trimmed.attributes.skinWeight,skinWeight);
+      // Every non-hair index survives, in order. Even the coarse mesh
+      // keeps the eyebrows, which share feature 2 with the scalp.
+      const skin=i=>feature.getX(i)!==2;
+      assert.deepEqual(trimmed.index.array.filter(skin),g.index.array.filter(skin));
+      assert.ok(trimmed.index.array.some(i=>!skin(i)),entry.id);
+      if (level.detail===0) assert.ok(trimmed.index.count < a.index.count,entry.id);
       assert.ok(a.attributes.position.array.some((v,i)=>v!==b.attributes.position.array[i]));
       assert.ok(a.attributes.normal.array.some((v,i)=>v!==norm[i]));
       assert.ok(a.attributes.position.array.every((v,i)=>Math.abs(v-src[i])<.025));
@@ -117,6 +170,24 @@ test('every shipped field moves real geometry at every LOD and leaves the shared
           g.attributes.uv.getX(i)>=.5 || g.attributes.uv.getY(i)>=.25) continue;
         const x=position.getX(i);
         assert.ok(Math.abs(a.attributes.position.getX(i))-Math.abs(x)>.003,entry.id+' iris');
+      }
+      const before=a.attributes.position.array.slice(), normals=a.attributes.normal.array.slice();
+      const {hipY, shoulderY}=av.rig.dims;
+      for (let k=0;k<4;k++) {
+        shapeBody(a,av.rig.dims,[0,0,0,0].with(k,k%2 ? -3 : 3));
+        const deformed=a.attributes.position.array;
+        let delta=0;
+        for (let j=0;j<before.length;j+=3) {
+          assert.equal(deformed[j+1],before[j+1]);
+          const change=Math.max(Math.abs(deformed[j]-before[j]),Math.abs(deformed[j+2]-before[j+2]));
+          const h=(before[j+1]-hipY)/(shoulderY-hipY);
+          if (h>1.18 || h<-.6) assert.equal(change,0);
+          delta=Math.max(delta,change);
+        }
+        assert.ok(delta>.004 && delta<.075,entry.id+' body '+k+' delta '+delta);
+        shapeFace(g,level,face,a);
+        assert.deepEqual(a.attributes.position.array,before);
+        assert.deepEqual(a.attributes.normal.array,normals);
       }
       assert.deepEqual(position.array,src);
       assert.deepEqual(normal.array,norm);
@@ -190,7 +261,7 @@ test('Frank is an explicit preset with reversible edits and a pinned player code
   assert.equal(encodeLook({body:owen,preset}),'4-frank');
   assert.equal(defaultLook('frank-test'),'1-hg_owen-hg_owen');
   assert.equal(newPlayerLook('frank-test'),'1-hg_owen-hg_owen');
-  for (const bad of [{body},{head:body},{body,head:body},{cut:'crop'},{preset:'other'},{face:[]}]) {
+  for (const bad of [{body},{head:body},{body,head:body},{cut:'other'},{preset:'other'},{face:[]}]) {
     assert.equal(encodeLook({...frank,...bad}),'');
   }
   for (const bad of ['4-frank-','4-owen','4-frank-'+'b'.repeat(25),'4-frank-'+'_'.repeat(25),
@@ -207,7 +278,7 @@ test('Frank is an explicit preset with reversible edits and a pinned player code
     assert.ok(room.onState('p',{x:0,z:0,ap:'1-hg_owen-hg_owen',cut:'crop'}));
     const packet=room.players.get('p').lastState;
     setLookFor('frank-test',withCut(packet.ap,packet.cut));
-    assert.deepEqual(lookOf('frank-test'),look);
+    assert.deepEqual(lookOf('frank-test'),{...look,cut:'crop'});
     setCatalog([]);
     assert.ok(missingModel(code));
     assert.equal(sanitizeLook(code),code);

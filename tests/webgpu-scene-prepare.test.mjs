@@ -103,6 +103,49 @@ test('a later visibility hook can change shared geometry, colour and map inside 
   assert.deepEqual(d.opaque.map(r=>d.instances[r.first*STRIDE+30]),[0,.125]);
 });
 
+test('crowds write nearby opaque guests first and keep blended draws back to front',t=>{
+  const {cache,device}=fixture(t), scene=new T.Scene(), camera=new T.PerspectiveCamera();
+  const draws=new SceneDraws(), g=new T.BoxGeometry();
+  const renderer={info:{render:{frame:0}}};
+  const prepare=()=>draws.prepare({scene,renderer,camera,settings:{preset:'medium'},sky:{nightK:0}},cache,device);
+  function add(z,transparent=false) {
+    const o=new T.Mesh(g,new T.MeshStandardMaterial({transparent}));
+    o.position.z=-z;
+    scene.add(o);
+    return o;
+  }
+  const wall=add(18), far=add(8), near=add(2);
+  far.hgAudience=near.hgAudience=0;
+  const frontGlass=add(1,true), backGlass=add(5,true);
+  const people=Array.from({length:26},()=>add(10));
+  for(const person of people)person.hgAudience=0;
+  people[0].position.z=4;
+  prepare();
+  assert.equal(draws.crowdDensity,0);
+  assert.equal(draws.opaque[0].material,wall.material);
+  people[0].position.z=-10;
+  prepare();
+  assert.equal(draws.crowdDensity,40);
+  assert.equal(far.hgDensity,0);
+  prepare();
+  assert.ok(people.every(person=>person.hgDensity===40));
+  assert.equal(near.hgDensity,40);
+  assert.equal(wall.hgDensity,undefined);
+  assert.equal(draws.opaque[0].material,near.material);
+  assert.equal(draws.opaque[1].material,far.material);
+  assert.equal(draws.blended[0].material,backGlass.material);
+  assert.equal(draws.blended[1].material,frontGlass.material);
+  for(const person of people)person.visible=false;
+  prepare();
+  assert.equal(draws.crowdDensity,0);
+  assert.equal(draws.opaque[0].material,wall.material);
+  near.hgAudience=100;
+  prepare();
+  assert.equal(near.hgDensity,100);
+  assert.equal(far.hgDensity,0);
+  assert.equal(draws.opaque[0].material,near.material);
+});
+
 function building(mode,count) {
   const g=new T.BoxGeometry(), m=new T.MeshStandardMaterial({color:0x709080,emissive:0x856249});
   const mesh=new T.InstancedMesh(g,m,count);

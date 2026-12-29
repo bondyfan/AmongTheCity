@@ -124,7 +124,7 @@ function humanFor(look, faceDetail) {
       head: cast.head ? avatar(cast.head) : null });
     person.build = person.state.build = spec.build;
     if (av.meta?.hg && !cast.head && (!look.role || look.role === 'adult')) {
-      if (choice?.body === av.id && choice.face) bindFace(person,choice.face,null,choice.preset);
+      if (choice?.body === av.id && choice.face) bindFace(person,choice.face,null,choice.preset,choice.proportions);
       else if (uid == null && look.seed != null) bindFace(person,pedestrianFace(seed));
     }
     return person;

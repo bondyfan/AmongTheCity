@@ -24,7 +24,7 @@ export class PoliceRadio {
   clearCase() {
     this.active = false;
     this.queue.length = 0;
-    this.bulletin = this.phase = this.known = this.described = null;
+    this.bulletin = this.phase = this.known = this.described = this.change = null;
     this.reading = this.running = this.spoke = this.hadContact = this.wasDriving = false;
     this.time = this.next = this.poll = this.checkAt = this.lostAt = this.foundAt = this.runAt = 0;
   }
@@ -48,6 +48,7 @@ export class PoliceRadio {
     // Supersede only reports that have not aired. The previous speaker
     // still owns the frequency until the last syllable of the current turn.
     if (this.bulletin) this.bulletin.answer = null;
+    this.change = null;
     this.reading = false;
     this.queue = lines;
     this.next = now + .25;
@@ -63,17 +64,22 @@ export class PoliceRadio {
     this.next = now + .65;
   }
 
-  observe(now, car, onFoot) {
+  observe(now, car, onFoot, switched) {
     const target = car ? car.mesh?.id ?? car.mesh?.userData?.registration ?? car.kind : onFoot ? 'foot' : 'other';
-    const changed = target !== this.known;
+    const changed = switched || target !== this.known;
     if (this.phase !== 'contact' || changed) {
       const returning = this.phase === 'lost';
       this.replace(now);
-      if (returning && now >= this.foundAt) {
+      if (returning && !switched && now >= this.foundAt) {
         this.queue.push('found');
         this.foundAt = now + 10;
       }
-      if (car && (changed || this.described !== target)) {
+      if (switched) {
+        // The officer and dispatch use separate turns. Freeze the confirmed
+        // details so a busy channel cannot read a different car's plate.
+        this.change = {car, parts:description(car,'alert2',this.island)};
+        this.queue.push('switched', 'newVehicle', 'ack');
+      } else if (car && (changed || this.described !== target)) {
         if (!this.hadContact) this.queue.push('contact');
         this.queue.push(this.hadContact ? 'update' : 'alert', 'ack');
       } else if (onFoot && changed) {
@@ -107,7 +113,11 @@ export class PoliceRadio {
     if (!enabled) return this.stop();
     const now = wanted.time();
     if (this.active && now < this.time) this.stop();
-    if (wantedNow && (!this.active || this.phase === 'end')) this.begin(now);
+    const search = wanted.searchId?.();
+    if (wantedNow && (!this.active || this.phase === 'end' || search !== this.search)) {
+      this.begin(now);
+      this.search = search;
+    }
     this.time = now;
 
     if (!wantedNow && this.phase !== 'end') {
@@ -120,10 +130,15 @@ export class PoliceRadio {
     this.poll = now + .15;
     const {police, car, onFoot} = ctx;
     if (this.reading && !this.channel.busy(true)) this.reading = false;
-    const visible = wantedNow && wanted.seen() && police?.sees;
+    const recognition = police?.recognition;
+    const visible = wantedNow && wanted.seen() && police?.sees && !recognition?.unknown;
+    const switched = !!car && wantedNow && recognition?.vehicleChange === car &&
+      recognition.id === search && !recognition.unknown;
+    if (switched) recognition.vehicleChange = null;
+    if (this.change && (this.change.car !== car || recognition?.unknown)) this.replace(now);
     const searching = wanted.searching();
-    if (visible) this.observe(now, car, onFoot);
-    else if (this.phase === 'contact' && !wanted.seen()) {
+    if (visible || switched) this.observe(now, car, onFoot, switched);
+    else if (this.phase === 'contact' && !this.change && !wanted.seen()) {
       this.phase = 'lost';
       this.replace(now);
       if (now >= this.lostAt) {
@@ -144,7 +159,7 @@ export class PoliceRadio {
     const order = police?.orders?.voiceLeft > 0;
     this.channel.duck(order);
     if (order || police?.orders?.pendingWarning || this.channel.busy(true) || now < this.next) return;
-    if (this.phase === 'contact' && !visible) return;
+    if (this.phase === 'contact' && !visible && !this.change) return;
     // Neither decoding nor an earlier sighting reserves a site. Commit both
     // halves together when this poll has a clear frequency and a live target.
     if (visible && spikes?.due && !this.bulletin.stopping) {
@@ -162,8 +177,8 @@ export class PoliceRadio {
     // Re-check the current situation before every follow-up and reply.
     const head = this.queue[0];
     const reports = wanted.radioReports;
-    if (head === 'report' && reports?.gathering(now)) return;
     const emergency = head === 'contact' && Number.isFinite(reports?.changed);
+    if ((head === 'report' || emergency) && reports?.gathering(now)) return;
     if (wantedNow && (!head || followUp.has(head) || emergency || this.bulletin.stopping)) {
       const extra = this.bulletin.take(this, reports, ctx, now);
       if (extra) {
@@ -179,8 +194,12 @@ export class PoliceRadio {
     const line = this.queue.shift();
     if ((line==='check' || line==='seek') && (!searching || !police?.units?.length)) return;
     let parts;
-    if (line === 'alert' || line === 'update') {
-      parts = description(car, line === 'alert' ? this.variant(line) : line, this.island);
+    if (line === 'switched') {
+      parts = [['switched', 0]];
+    } else if (line === 'alert' || line === 'update' || line === 'newVehicle') {
+      parts = line === 'newVehicle' ? this.change.parts :
+        description(car, line === 'alert' ? this.variant(line) : line, this.island);
+      this.change = null;
       // The entire plate is now scheduled, even if sight is lost mid-number.
       this.described = this.known;
       this.reading = true;

@@ -106,7 +106,6 @@ html.mobile body :is(input, select, textarea):focus { font-size: max(16px, 1em);
   .mobile #atc-creator .atc-cr-side { padding: 6px; }
   .mobile #atc-creator .atc-cr-kicker, .mobile #atc-creator .atc-cr-sub { display: none; }
   .mobile #atc-creator .atc-cr-card { padding: 9px 14px; }
-  .mobile #atc-creator .atc-cr-label { margin: 4px 0 3px 4px; }
   .mobile #atc-creator .atc-cr-title { font-size: 19px; margin-bottom: 0; }
   .mobile #atc-creator .atc-cr-foot { margin-top: 6px; }
   .mobile #atc-creator .atc-cr-stage { flex: 1; }

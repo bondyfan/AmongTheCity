@@ -417,6 +417,16 @@ export function stars() { return _stars; }
 export function searchId() { return _searchId; }
 export function victims() { return _victims; }
 
+// A refused stop is a floor, not another collision or a charge in the
+// current incident. Preserve its peak so an actual new offence still counts.
+export function ignoreStopOrder() {
+  if (relaxed || _stars !== 1) return false;
+  _heat = STAR_AT[2];
+  _crime = 'neuposlechnutí výzvy';
+  relevel('neuposlechnuti', 'police');
+  return true;
+}
+
 // A reload recreates all actors. Carry the count, never live scene objects.
 // Old saves have no reliable casualty history and cannot infer it from heat.
 export function snapshot() {
@@ -622,4 +632,4 @@ export function onStars(fn) { if (typeof fn === 'function') _starFns.push(fn); }
 // a decision anybody has to get right. Every function above is module-level and
 // closes over nothing, so neither form can lose its binding.
 export default { CRIMES, radioReports, heat, stars, victims, snapshot, restore, frac, lastCrime, time, lastStarEvent, starEvents,
-  seen, searchId, confirmSight, searching, searchLeft, add, update, clear, reset, onStars };
+  seen, searchId, confirmSight, searching, searchLeft, ignoreStopOrder, add, update, clear, reset, onStars };

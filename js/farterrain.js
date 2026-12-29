@@ -264,19 +264,21 @@ export function patchHeights(terrain, tx, tz) {
   const H = new Float32Array(N * N);
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) H[j * N + i] = terrain.heightAt(x0 + i * res, z0 + j * res);
   // the minimum over ±r samples, rows then columns (separable)
-  const r = Math.round(STEP / res);
-  const A = new Float32Array(N * N);
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+  // The column pass only reads the patch vertices' columns. Keep all
+  // survey rows and the same neighbourhood around each of those columns.
+  const r = Math.round(STEP / res), n = Math.round(T / STEP) + 1;
+  const A = new Float32Array(N * n);
+  for (let j = 0; j < N; j++) for (let i = 0; i < n; i++) {
+    const ci = i * r;
     let m = Infinity;
-    for (let k = Math.max(0, i - r); k <= Math.min(N - 1, i + r); k++) if (H[j * N + k] < m) m = H[j * N + k];
-    A[j * N + i] = m;
+    for (let k = Math.max(0, ci - r); k <= Math.min(N - 1, ci + r); k++) if (H[j * N + k] < m) m = H[j * N + k];
+    A[j * n + i] = m;
   }
-  const n = Math.round(T / STEP) + 1, s = Math.round(STEP / res);
   const out = new Float32Array(n * n);
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const ci = i * s, cj = j * s;
+    const cj = j * r;
     let m = Infinity;
-    for (let k = Math.max(0, cj - r); k <= Math.min(N - 1, cj + r); k++) if (A[k * N + ci] < m) m = A[k * N + ci];
+    for (let k = Math.max(0, cj - r); k <= Math.min(N - 1, cj + r); k++) if (A[k * n + i] < m) m = A[k * n + i];
     out[j * n + i] = m - SINK;
   }
   return { n, step: STEP, h: out, survey: MAHE ? H : null };

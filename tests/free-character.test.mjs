@@ -13,6 +13,7 @@ import { SPAWN } from '../js/config.js';
 
 const old = { v:3, pos:{x:-95668,z:-6192,h:1}, savedAt:5000, money:7843, look:'1-f01-f01' };
 const edited = '2-m01-m01-wave';
+const hg = '1-hg_owen-hg_owen';
 let disk;
 beforeEach(() => {
   useSaves(null);
@@ -21,16 +22,22 @@ beforeEach(() => {
   Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
     getItem:k => disk.get(k) ?? null, setItem:(k,v) => disk.set(k,v), removeItem:k => disk.delete(k),
   }});
-  setCatalog([{id:'m01',sex:'m',kind:'adult'},{id:'f01',sex:'f',kind:'adult'}]);
+  setCatalog([{id:'m01',sex:'m',kind:'adult'},{id:'f01',sex:'f',kind:'adult'},
+    {id:'hg_owen',sex:'m',kind:'adult',hg:true,creator:true}]);
 });
 
 test('first play keeps the local welcome path and ordinary play stays separate', () => {
   const {profiles:[welcome,free]} = freeProfiles();
   assert.ok(welcome.local && !welcome.existing && !welcome.resume);
-  assert.deepEqual(freeChoice(welcome,edited,'start'), {mode:'single',campaign:false,freeroam:true,
-    start:null,realistic:true,welcome:true,welcomeOwner:welcomeKey(),freeLook:edited});
-  assert.equal(freeChoice(welcome,edited,'resume'),null);
-  const choice = freeChoice(free,edited,'start',false);
+  for (const slot of [welcome,free]) {
+    assert.equal(freeChoice(slot,edited,'start'),null);
+    assert.equal(freeChoice(slot,old.look,'start'),null);
+    assert.equal(freeChoice(slot,'4-frank','start').freeLook,'4-frank');
+  }
+  assert.deepEqual(freeChoice(welcome,hg,'start'), {mode:'single',campaign:false,freeroam:true,
+    start:null,realistic:true,welcome:true,welcomeOwner:welcomeKey(),freeLook:hg});
+  assert.equal(freeChoice(welcome,hg,'resume'),null);
+  const choice = freeChoice(free,hg,'start',false);
   assert.equal(choice.realistic,false);
   assert.equal(choice.freeOpening,'start');
   assert.equal(choice.start,'pardubice');
