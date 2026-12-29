@@ -46,12 +46,24 @@ try {
     const { initAudio, audioGraph, setVolume } = await import('/js/audio.js');
     const { createMontage } = await import('/js/welcome/film/montage.js');
     const { soundtrack } = await import('/js/welcome/film/sound.js');
+    // Compare every cue to the frame actually submitted, including a
+    // decoder which first supplies the second or third frame of the reel.
+    const request = HTMLVideoElement.prototype.requestVideoFrameCallback;
+    if (!request) throw Error('Compositor timestamps required');
+    let presented;
+    HTMLVideoElement.prototype.requestVideoFrameCallback = function(cb) {
+      return request.call(this,(now,frame)=>{
+        presented = frame.mediaTime;
+        cb(now,frame);
+      });
+    };
     const start = AudioBufferSourceNode.prototype.start;
     window.clock = [];
     window.music = [];
     AudioBufferSourceNode.prototype.start = function(at, offset, duration) {
       if (Math.abs(this.buffer?.duration - 21.6) < .06) {
-        const row = { at, offset, duration, ended:false };
+        const row = { at, offset, duration, ended:false, presented,
+          visible:Number(document.querySelector('.wf-montage video')?.style.opacity)>0 };
         this.addEventListener('ended', () => { row.ended = true; });
         clock.push(row);
       }
@@ -76,7 +88,14 @@ try {
   });
   await page.locator('button').click();
   await page.waitForFunction(() => !sound.pending());
-  await page.evaluate(() => sound.startScore());
+  await page.evaluate(() => {
+    window.firstPicture = null;
+    window.ready = () => {
+      if (firstPicture != null) return;
+      firstPicture = graph.ctx.currentTime;
+      sound.startScore();
+    };
+  });
   for (const index of [0,1,2]) {
     if (index) await page.evaluate(i => {
       sound.pause();
@@ -84,7 +103,7 @@ try {
       sound.pause();
       film.prepare(i);
     }, index);
-    await page.waitForFunction(i => film.play(i), index, { timeout:8000 });
+    await page.waitForFunction(i => film.play(i,ready), index, { timeout:8000 });
     const result = await page.evaluate(async i => {
       const video = document.querySelector('.wf-montage video');
       const z = getComputedStyle(video.parentElement).zIndex;
@@ -127,11 +146,18 @@ try {
   await page.waitForFunction(() => clock.length >= 4 && clock.every(row => row.ended), null, { timeout:7000 });
   const playback = await page.evaluate(() => {
     film.dispose();
-    return { clock, music, level:graph.dry.gain.value };
+    if (firstPicture == null || music[0]?.at < firstPicture || clock[0]?.at < firstPicture)
+      throw Error('Audio started ahead of the first frame');
+    return { clock, music, level:graph.film.gain.value };
   });
   console.log(playback);
   assert.equal(playback.clock.length,4,'three chapters and one intentional resume');
-  for (const [i,t] of [[0,0],[2,7.8],[3,19.2]]) assert.ok(Math.abs(playback.clock[i].offset-t) < .06);
+  for (const [i,start,origin] of [[0,0,0],[1,0,0],[2,8.7,7.8],[3,15.3,19.2]]) {
+    const {offset,presented,visible}=playback.clock[i];
+    assert.ok(visible && presented>start,'a visible frame must precede every cue');
+    assert.ok(Math.abs(offset-origin-(presented-start)) < .001,'use the displayed frame time');
+    if (i!==1) assert.ok(presented-start <= 2/30+.001,'lost more than two opening frames');
+  }
   assert.equal(playback.music.length,2,'only the real pause may interrupt the score');
   assert.ok(playback.music[1].offset > .65 && !playback.music[1].ended);
   assert.ok(Math.abs(playback.level-.55)<.001);

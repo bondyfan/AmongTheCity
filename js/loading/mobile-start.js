@@ -29,9 +29,29 @@ function offerReload(host, message) {
 
 // Only watch active loading, never time spent choosing a character, looking
 // at the menu or away from the tab. A slow load may still complete normally.
-export class MobileStart {
+// The browser and the SDL host both use the queue tracked by WorldRenderer.
+export class FirstFrame {
+  constructor(host) { this.host = host; }
+
+  ready(graphics) {
+    const backend = graphics.backend;
+    if (this.host.document.hidden || graphics.active !== 'webgpu' || !backend?.canvas.isConnected) return false;
+    if (this.frame?.backend === backend) return this.frame.done;
+    const pending = backend.pending.at(-1);
+    if (!pending) return false;
+    const frame = this.frame = { backend, done: false };
+    pending.then(() => { frame.done = true; }, error => {
+      if (this.frame !== frame) return;
+      this.frame = null;
+      this.fail?.(error, true);
+    });
+    return false;
+  }
+}
+
+export class MobileStart extends FirstFrame {
   constructor(host, offer = offerReload) {
-    this.host = host;
+    super(host);
     this.offer = offer;
     this.visibility = () => {
       if (!this.label && this.dismiss) return; // A confirmed stall owns its completion callback.
@@ -80,24 +100,6 @@ export class MobileStart {
     this.host.clearTimeout(this.timer);
     this.dismiss?.();
     this.dismiss = this.offer(this.host, '„' + this.label + '“ ' + startProblem(error, gpu));
-  }
-
-  // Submission alone is not completion. Reuse the renderer's fence, then
-  // require another visible draw on the very same device and attached canvas.
-  // Never block the simulation or keep a stale device alive after a retry.
-  ready(graphics) {
-    const backend = graphics.backend;
-    if (this.host.document.hidden || graphics.active !== 'webgpu' || !backend?.canvas.isConnected) return false;
-    if (this.frame?.backend === backend) return this.frame.done;
-    const pending = backend.pending.at(-1);
-    if (!pending) return false;
-    const frame = this.frame = { backend, done: false };
-    pending.then(() => { frame.done = true; }, error => {
-      if (this.frame !== frame) return;
-      this.frame = null;
-      this.fail(error, true);
-    });
-    return false;
   }
 
   stop() {

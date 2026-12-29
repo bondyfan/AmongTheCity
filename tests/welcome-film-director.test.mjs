@@ -72,6 +72,7 @@ function setup({ narrow = false, sites, pending } = {}) {
     time += wall;
     film.update(dt);
     film.afterCamera(dt);
+    film.presented();
   }
   function clean(ended = 1) {
     assert.equal(record.ended, ended);
@@ -96,6 +97,7 @@ test('one continuous clock, one visible set and one handoff to the moving rig', 
     camera.rotation.set(.01,.21,0);
     const rig = camera.quaternion.clone();
     film.afterCamera(.05);
+    film.presented();
     if (frame < count) {
       assert.equal(scene.children.filter(o => o.visible).length, 2);
       assert.ok(scene.children.length <= 3);
@@ -377,5 +379,20 @@ test('only the live apartment can light the main camera and the game retains its
   scene.remove(bubble);
   assert.equal(scene.onBeforeRender,original);
   film.skip();
+  clean();
+});
+
+test('camera preparation alone cannot play a cue or resurrect it after skip',()=>{
+  const {film,record,clean}=setup();
+  film.update(.05);
+  film.afterCamera(.05);
+  assert.equal(record.track,undefined);
+  film.presented();
+  assert.equal(record.track,.05);
+  film.update(.05);
+  film.afterCamera(.05);
+  film.skip();
+  film.presented();
+  assert.equal(record.track,.05);
   clean();
 });

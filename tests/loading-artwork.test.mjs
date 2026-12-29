@@ -13,7 +13,7 @@ function setup(t, decode = () => Promise.resolve()) {
       return {
         images: [],
         append(image) { this.images.push(image); },
-        remove() { frames.splice(frames.indexOf(this), 1); },
+        remove() { if (frames.includes(this)) frames.splice(frames.indexOf(this), 1); },
       };
     },
   });
@@ -33,13 +33,15 @@ function setup(t, decode = () => Promise.resolve()) {
     });
   }
   async function next() {
+    t.mock.timers.tick(750);
+    await setImmediate();
     t.mock.timers.tick(6500);
     await setImmediate();
   }
   return { host, motion, frames, requests, doc, next };
 }
 
-test('only the visible composition is requested and the original four scenes loop', async t => {
+test('native host rotates the four prepared compositions with one visible at a time', async t => {
   const { host, frames, requests, next } = setup(t);
   const stop = startArtwork(host);
   await setImmediate();
@@ -97,4 +99,28 @@ test('a late decode after closing the picker cannot repopulate the cover', async
   await next();
   assert.deepEqual(frames, []);
   assert.equal(requests.length, 2);
+});
+
+test('the browser stages the decoded successor and its blend before the next deadline', async t => {
+  const {host,frames,doc,requests}=setup(t);
+  const make=doc.createElement;
+  const blend=Promise.withResolvers();
+  let delay;
+  doc.createElement=()=>Object.assign(make(),{
+    style:{setProperty(name,value){if(name==='--blend-delay')delay=parseFloat(value);}},
+    getAnimations:()=>[{animationName:'loading-blend',finished:blend.promise}],
+  });
+  const stop=startArtwork(host);
+  await setImmediate();
+  t.mock.timers.tick(750);
+  await setImmediate();
+  assert.equal(requests.length,4);
+  assert.equal(frames.length,2);
+  assert.equal(frames[1].images.length,2);
+  assert(delay>0&&delay<=6500);
+  blend.resolve();
+  await setImmediate();
+  assert.equal(frames.length,1);
+  assert.equal(frames[0].className,'loading-scene loading-tramstop');
+  stop();
 });

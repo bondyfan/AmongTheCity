@@ -1,5 +1,5 @@
-import { audioGraph, storyDuck } from '../../audio.js';
-import { byName, ease, filmEnd, shots, needsSeek } from './cut.js';
+import { audioGraph } from '../../audio.js';
+import { byName, filmEnd, shots, needsSeek } from './cut.js';
 import { prepareScore } from './score.js';
 import { prepareMix } from './montage/mix.js';
 
@@ -9,7 +9,7 @@ export function soundtrack(extended = false) {
   const abort = new AbortController();
   const score = extended ? prepareScore(abort.signal) : null;
   let effects, envelope, end = filmEnd;
-  let audio, buffer, source, start, failed = false, duck = 0, drift = 0;
+  let audio, buffer, source, start, failed = false, drift = 0;
   function pause() {
     effects?.stop();
     pauseDialogue();
@@ -23,7 +23,6 @@ export function soundtrack(extended = false) {
       envelope?.disconnect();
       envelope = null;
     }
-    if (duck) storyDuck(duck = 0);
   }
   function prepare() {
     if (audio || failed || abort.signal.aborted) return;
@@ -56,7 +55,7 @@ export function soundtrack(extended = false) {
     if (failed || abort.signal.aborted) return;
     try {
       if (!audio) return;
-      const { ctx, dry } = audio;
+      const { ctx, film } = audio;
       if (!buffer || ctx.state !== 'running' || t >= buffer.duration) return;
       const previousDrift = drift;
       drift = source ? ctx.currentTime - start - t : 0;
@@ -77,13 +76,11 @@ export function soundtrack(extended = false) {
           envelope.gain.setValueAtTime(1, until - ramp);
           envelope.gain.linearRampToValueAtTime(0, until);
           source.connect(envelope);
-          envelope.connect(dry);
-        } else source.connect(dry);
+          envelope.connect(film);
+        } else source.connect(film);
         source.start(0, t);
         if (extended) source.stop(start + end);
       }
-      const level = (t > 6.4 && t < 13.5 ? 1 : .72) * (1 - ease(t, filmEnd - 3.4, filmEnd - .1));
-      if (Math.abs(level - duck) > .01) storyDuck(duck = level);
     } catch {
       failed = true;
       pauseDialogue();

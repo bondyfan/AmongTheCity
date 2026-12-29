@@ -35,7 +35,7 @@ export function prepareScore(signal) {
 
   function play() {
     if (!requested || paused || signal.aborted || failed || source || !buffer) return;
-    const { ctx, dry } = graph;
+    const { ctx, film } = graph;
     if (ctx.state !== 'running') return;
     try {
       const now = ctx.currentTime;
@@ -47,7 +47,7 @@ export function prepareScore(signal) {
       source.loopEnd = LOOP_OUT;
       gain = ctx.createGain();
       source.connect(gain);
-      gain.connect(dry);
+      gain.connect(film);
       gain.gain.setValueAtTime(0, now);
       gain.gain.linearRampToValueAtTime(target, now + .025);
       source.start(now, offset);

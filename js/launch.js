@@ -58,7 +58,7 @@ async function launch() {
   if (!choice) choice = await showMenu(playLoadingMusic);
 
   loading.enter(choice);
-  if (MOBILE) await paintBeforeWork();
+  await paintBeforeWork();
   const { startGame } = await import('./main.js');
   loading.step('code');
   await startGame(choice, playLoadingMusic, connectSettings);

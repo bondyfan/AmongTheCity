@@ -1,3 +1,4 @@
+import { setLoadingAudio } from '../audio.js';
 import { START_PLACES } from '../config.js';
 import { startArtwork } from './artwork.js';
 import { bootProgress } from './progress.js';
@@ -37,6 +38,7 @@ function destination(sp) {
 }
 
 function begin(text) {
+  setLoadingAudio(true);
   mount();
   work = bootProgress();
   destination(null);
@@ -75,9 +77,8 @@ function step(name, done, total) {
   animation = requestAnimationFrame(advance);
 }
 
-function complete() {
+function complete(onPresented) {
   cancelAnimationFrame(animation);
-  stopArt?.(); // Keep the last illustration still until the cover fades out.
   mobileStart?.entered();
   paint(work.complete());
   label.textContent = 'Hotovo';
@@ -94,7 +95,10 @@ function complete() {
   requestAnimationFrame(fadeMusic);
   setTimeout(() => {
     music.pause();
+    stopArt?.();
     root.remove();
+    if (onPresented) onPresented(() => setLoadingAudio(false));
+    else setLoadingAudio(false);
     root = chart = label = percent = placeName = work = stopArt = null;
   }, 700);
 }
@@ -104,6 +108,7 @@ function hide() {
   mobileStart?.stop();
   cancelAnimationFrame(animation);
   root.style.visibility = 'hidden';
+  setLoadingAudio(false);
   stopArt?.();
   root.querySelector('.loading-art').replaceChildren();
   stopArt = null;

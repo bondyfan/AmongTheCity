@@ -3,7 +3,7 @@ import { loading } from './loading/screen.js';
 import { settledSurvey } from './loading/progress.js';
 import { roadProgress } from './road-demand.js';
 import { MOBILE } from './mobile.js';
-import { mobileStart, paintBeforeWork } from './loading/mobile-start.js';
+import { FirstFrame, mobileStart, paintBeforeWork } from './loading/mobile-start.js';
 import { installTouch, touchHint } from './touch.js';
 import { enterHouse, visiting, visitFrame, visitMessage } from './varin/visit.js';
 import { byDoor, updateFront } from './varin/street.js';
@@ -83,7 +83,7 @@ import { makeSky, updateSky, todClock, EXPOSURE_DAY } from './sky.js';
 import { Minimap } from './minimap.js';
 import { initAudio, audioGraph, handCue, warmSounds, sfx, sfxOr, sfxAt, setListener, setVolume,
   aircraftAudio, crash,
-  ambientStart, nearbyTrafficHum } from './audio.js';
+  ambientStart, nearbyTrafficHum, setOpeningAudio } from './audio.js';
 import { listenerProbe } from './indoor-audio.js';
 import { footsteps } from './footsteps/index.js';
 import { cropRustle } from './crop-audio.js';
@@ -4998,6 +4998,7 @@ async function boot(graphicsReady) {
 }
 
 let revealWorld = false;
+const firstFrame = mobileStart ?? new FirstFrame(window);
 
 // ---------- main loop ----------
 // rAF normally; a hidden tab suspends rAF entirely AND clamps timers to 1 Hz,
@@ -5252,9 +5253,15 @@ function tick(src) {
     } else if (!drawn) {
       renderer.render(scene, camera);
     }
-    if (revealWorld && game.mode === 'play' && (!MOBILE || !drawn || mobileStart.ready(graphics))) {
+    if (drawn && welcome?.filming && !document.hidden && !fromInterval && !$id('enter-overlay')) {
+      if (nativeDisplay?.onPresented) nativeDisplay.onPresented(() => welcome?.presented());
+      else welcome.presented();
+    }
+    if (revealWorld && game.mode === 'play' && !document.hidden && !fromInterval &&
+        (drawn ? firstFrame.ready(graphics) : !graphics.backend)) {
       revealWorld = false;
-      loading.complete();
+      loading.complete(nativeDisplay?.onPresented);
+      firstFrame.frame = null;
     }
     if (sampling && drawn) quality.frame(src);
     if (shopping()) drawShop(!!drawn);
@@ -6555,6 +6562,7 @@ function mountWelcome() {
   const toasts = $id('toasts');
   const visibility = toasts?.style.visibility;
   function cinema(on) {
+    setOpeningAudio(on);
     document.body.classList.toggle('story-cinema', on);
     if (toasts) toasts.style.visibility = on ? 'hidden' : visibility;
     input.keys.clear();

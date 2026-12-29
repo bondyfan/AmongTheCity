@@ -124,7 +124,8 @@ body:has(.menu-splash) :is(#atc-gear,#atc-menu button,#atc-menu a) { visibility:
 }
 
 .loading-art { z-index: 0; pointer-events: none; }
-.loading-scene { overflow: hidden; isolation: isolate; }
+.loading-scene { overflow: hidden; isolation: isolate; contain: layout paint; }
+.loading-backdrop, .loading-subject { will-change: transform; }
 .loading-backdrop {
   object-fit: cover;
   animation: loading-pan 14s ease-in-out infinite alternate;
@@ -166,6 +167,7 @@ body:has(.menu-splash) :is(#atc-gear,#atc-menu button,#atc-menu a) { visibility:
   animation-direction: alternate-reverse;
 }
 
+.loading-scene > img { animation-delay: var(--blend-delay, 0ms); }
 @keyframes loading-pan {
   from { transform: scale(1.075) translateX(-1.5%); }
   to { transform: scale(1.025) translateX(.7%); }
@@ -174,7 +176,7 @@ body:has(.menu-splash) :is(#atc-gear,#atc-menu button,#atc-menu a) { visibility:
   from { transform: translateX(2%) scale(1.015); }
   to { transform: translateX(-4%) scale(1.065); }
 }
-.loading-scene + .loading-scene { animation:loading-blend 1s ease-in-out; }
+.loading-scene + .loading-scene { animation:loading-blend 1s ease-in-out var(--blend-delay, 0ms) both; will-change: opacity; }
 @keyframes loading-blend { from {opacity:0} to {opacity:1} }
 .loading-footer {
   position:absolute;

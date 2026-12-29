@@ -41,6 +41,36 @@ let volume = 1;      // remembered so setVolume() before initAudio() sticks
 // carries the volume too, so volume 0 is silence whichever way a sound went.
 let cabinLp = null, cabinShelf = null, dry = null, cabinK = -1;
 let exterior = null, streetGain = null, room = null;
+let worldOutput = null, film = null, openingActive = false, loadingActive = false;
+
+// Gameplay continues under the opening. Silence both the cabin path and
+// the unfiltered path, including any sources created while the camera is away.
+export function setOpeningAudio(active) {
+  if (openingActive === active) return;
+  openingActive = active;
+  focusWorld();
+}
+
+// The loading cover and the opening can overlap. Releasing either must
+// never unmute the street while the other one is still on screen.
+export function setLoadingAudio(active) {
+  if (loadingActive === active) return;
+  loadingActive = active;
+  focusWorld();
+}
+
+function focusWorld() {
+  if (!worldOutput) return;
+  const t = ctx.currentTime;
+  const level = worldOutput.gain;
+  level.cancelScheduledValues(t);
+  if (loadingActive || openingActive) {
+    // Mute immediately on the main thread and interrupt any fade already
+    // running in the audio renderer before the cover becomes visible.
+    level.value = 0;
+    level.setValueAtTime(0, t);
+  } else level.setTargetAtTime(1, t, .055);
+}
 const buffers = new Map();   // name → AudioBuffer, or null = known missing
 const loading = new Map();   // name → in-flight fetch+decode Promise
 const warmOnUnlock = new Set();
@@ -50,13 +80,16 @@ export function initAudio() {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;                       // ancient browser — game runs silent
     ctx = new AC();
+    worldOutput = ctx.createGain();
+    worldOutput.gain.value = loadingActive || openingActive ? 0 : 1;
+    worldOutput.connect(ctx.destination);
     master = ctx.createGain();
     master.gain.value = volume;
     cabinLp = ctx.createBiquadFilter();
     cabinLp.type = 'lowpass'; cabinLp.frequency.value = CABIN.open; cabinLp.Q.value = 0.6;
     cabinShelf = ctx.createBiquadFilter();
     cabinShelf.type = 'lowshelf'; cabinShelf.frequency.value = 150; cabinShelf.gain.value = 0;
-    master.connect(cabinLp); cabinLp.connect(cabinShelf); cabinShelf.connect(ctx.destination);
+    master.connect(cabinLp); cabinLp.connect(cabinShelf); cabinShelf.connect(worldOutput);
     // Only the outside world crosses the building envelope. Leave the master,
     // the cabin, speech, local foley and music exactly where they are.
     exterior = ctx.createBiquadFilter();
@@ -67,7 +100,10 @@ export function initAudio() {
     exterior.connect(streetGain); streetGain.connect(master);
     dry = ctx.createGain();
     dry.gain.value = volume;
-    dry.connect(ctx.destination);
+    dry.connect(worldOutput);
+    film = ctx.createGain();
+    film.gain.value = volume;
+    film.connect(ctx.destination);
     for (const name of warmOnUnlock) loadBuffer(name);
     warmOnUnlock.clear();
   }
@@ -84,6 +120,7 @@ export function setVolume(v) {
   volume = v < 0 ? 0 : v > 1 ? 1 : v;
   if (master) master.gain.setTargetAtTime(volume, ctx.currentTime, 0.03);
   if (dry) dry.gain.setTargetAtTime(volume, ctx.currentTime, 0.03);
+  if (film) film.gain.setTargetAtTime(volume, ctx.currentTime, 0.03);
 }
 
 // ---- hooks for js/caraudio.js ---------------------------------------------------
@@ -93,7 +130,7 @@ export function setVolume(v) {
 /** Media must connect synchronously during the gesture, even while resume() is pending. */
 export function audioGraph(allowResuming = false) {
   return ctx && (ctx.state === 'running' || (allowResuming && ctx.state !== 'closed'))
-    ? { ctx, master, dry, exterior } : null;
+    ? { ctx, master, dry, exterior, film, worldOutput } : null;
 }
 const CABIN = { open: 20000, shut: 1700, shelf: 1.5 };   // Hz, Hz, dB at 150 Hz
 /** 0 = outside, 1 = in the driver's seat with the doors shut. */

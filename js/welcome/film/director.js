@@ -33,7 +33,26 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
   const extended = !!opening && !reduced;
   const shots = extended ? freeShots : originalShots;
   const shown = new Set();
-  let scoreStarted = false, paused = false;
+  let scoreStarted = false, paused = false, resumeScore = false, cue;
+  function pictureReady() {
+    if (closed || paused || !extended) return;
+    if (!scoreStarted) {
+      scoreStarted = true;
+      protect('score', () => sound.startScore?.());
+    } else if (resumeScore) {
+      resumeScore = false;
+      protect('score resume', () => sound.resumeScore?.());
+    }
+  }
+  // An actor can be sampled for rehearsal or several physics steps without
+  // a render. Only flush the last camera's cue after an actual world draw.
+  function presented() {
+    if (closed || paused || !cue) return;
+    const play = cue;
+    cue = null;
+    pictureReady();
+    play();
+  }
   let previous;
   let priming = !!warm, cursor = 0, insert, flightRoot, flights;
   const preparedFlights = new Set();
@@ -108,7 +127,7 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
     const { chapter, name, from, to } = cut;
     if (chapter != null) {
       const movie = opening.montage;
-      const playing = protect('montage', () => movie?.play(chapter));
+      const playing = protect('montage', () => movie?.play(chapter, pictureReady));
       if (chapter < 2) protect('cue', () => movie?.prepare(chapter + 1));
       if (!playing) return;
       if (chapter === 1) release(byName.kitchen);
@@ -196,7 +215,7 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
         // room. Keep its lighting and initial depth range through the turn.
         const byWindow = cut.name === 'window';
         if (byWindow && !view.interior && elapsed > cut.duration * .2) sites?.leave();
-        protect('insert audio', () => sound.syncInsert?.(cut.name, elapsed));
+        cue = () => protect('insert audio', () => sound.syncInsert?.(cut.name, elapsed));
         // The stop and the kitchen share a dialogue boundary but their
         // sight lines differ by 230 m. Select the destination's lens.
         const time = cut.name === 'island' ? byName.pernerka.start
@@ -212,6 +231,7 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
   function dispose() {
     if (closed) return;
     closed = true;
+    cue = null;
     releasePortrait();
     rig.restore();
     protect('montage', () => opening?.dispose());
@@ -231,6 +251,8 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
   function pause() {
     if (closed || paused) return;
     paused = true;
+    resumeScore = scoreStarted;
+    cue = null;
     last = null;
     sound.pause();
     if (scoreStarted) protect('score pause', () => sound.pauseScore?.());
@@ -238,10 +260,8 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
   }
   function update(dt) {
     if (closed) return;
-    if (paused) {
-      paused = false;
-      if (scoreStarted) protect('score resume', () => sound.resumeScore?.());
-    }
+    paused = false;
+    cue = null;
     rig.restore();
     // The kitchen is held until the end of the drill in the free cut.
     warm?.advance(extended && (shots[index] === byName.pernerka || shots[index] === byName.mason)
@@ -310,10 +330,6 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
       }
       return;
     }
-    if (extended && !scoreStarted) {
-      scoreStarted = true;
-      protect('score', () => sound.startScore?.());
-    }
     let view;
     while (index < shots.length) {
       if (betweenShots()) return;
@@ -366,8 +382,8 @@ export function direct(ctx, factories, { mobile, reduced, sound, overlay, now, s
     if (shots[index] === byName.miru) sites?.paving?.(false);
     if (opening) previous = { view, time: t };
     rig.frame(view, t);
-    overlay.show(t, shots[index].name);
-    sound.sync(t);
+    const time = t;
+    if (overlay.show(time, shots[index].name) !== false) cue = () => sound.sync(time);
   }
-  return { update, afterCamera, skip, dispose, pause };
+  return { update, afterCamera, presented, skip, dispose, pause };
 }

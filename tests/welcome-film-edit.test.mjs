@@ -37,8 +37,8 @@ function run({ reduced = false, missing = [], videos = true, skip, pause, breakC
   const opening = {
     montage: {
       prepare(i) { requests.push(i); },
-      play(i) { left = [13, 37, 19][i]; return videos; },
-      update() { return stuck || --left > 0; },
+      play(i, visible) { this.visible = visible; left = [13, 37, 19][i]; return videos; },
+      update() { if (!stuck) this.visible(); return stuck || --left > 0; },
       pause() { pauses++; },
     },
     createFlights({root}) {
@@ -77,6 +77,7 @@ function run({ reduced = false, missing = [], videos = true, skip, pause, breakC
     now += .05;
     film.update(.05);
     film.afterCamera();
+    film.presented();
     if (last === 'window' && camera.far !== 14) problems.push('lost window depth');
     if (skip === (last || 'loading')) { film.skip(); film.skip(); }
     if (!paused && last && pause === last) {

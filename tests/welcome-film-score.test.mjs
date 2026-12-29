@@ -37,7 +37,7 @@ class Audio extends EventTarget {
 }
 globalThis.window = { AudioContext:Audio };
 initAudio();
-const { ctx, dry } = audioGraph();
+const { ctx, film:filmOutput } = audioGraph();
 let film;
 beforeEach(() => {
   ctx.currentTime = 0;
@@ -60,7 +60,7 @@ for (const video of [true,false]) {
     assert.equal(starts.length,0);
     film.startScore();
     const music = score()[0];
-    assert.equal(music.bus.bus,dry);
+    assert.equal(music.bus.bus,filmOutput);
     assert.equal(music.offset,0);
     const plan=[inserts[0], ...freeShots.flatMap(s=>[s,...inserts.filter(c=>c.after===s.name)])];
     for (const cut of plan) {
@@ -200,5 +200,5 @@ test('the original short film keeps its one local dialogue file', async () => {
   film.sync(2);
   assert.deepEqual(requests.map(r=>r.name),['mesto.mp3']);
   assert.equal(starts.length,1);
-  assert.equal(starts[0].bus,dry);
+  assert.equal(starts[0].bus,filmOutput);
 });

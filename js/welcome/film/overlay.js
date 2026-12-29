@@ -58,6 +58,7 @@ export function titles(skip, pause, reduced) {
       if (!reduced) matte.style.borderBlockWidth = (1 - k) * 4.2 + 'vh';
       button.style.opacity = 1 - ease(t, filmEnd - .7, filmEnd - .1);
     }
+    return !fade.isConnected || Number(fade.style.opacity) < .96;
   }
   return {
     show, insert,

@@ -187,6 +187,7 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
       call('update', dt);
     },
     afterCamera(dt) { if (ready()) call('afterCamera', dt); },
+    presented() { if (filming() && ready()) call('presented'); },
     use() { return ctx.active && call('use'); },
     skip() {
       if (!filming() || skipTime != null || (!started && !free)) return;

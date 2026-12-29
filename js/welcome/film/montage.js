@@ -32,6 +32,29 @@ export function createMontage({ mobile, reduced } = {}) {
   let video, layer, mix, requested = -1, active = -1, styled = !import.meta.env;
   let paused = false, playing = false, attempt = 0, lastTime, stalled, stamp, firstTime;
 
+  let onPicture, frameHandle, shownTime;
+  function cancelFrame() {
+    if (frameHandle != null) video?.cancelVideoFrameCallback?.(frameHandle);
+    frameHandle = null;
+  }
+
+  // Playing and currentTime can advance with no decoded picture on screen.
+  // On supporting browsers use the timestamp submitted to the compositor.
+  function watchFrame() {
+    if (frameHandle != null || !video?.requestVideoFrameCallback) return;
+    const id = attempt;
+    frameHandle = video.requestVideoFrameCallback((now, frame) => {
+      if (id !== attempt) return;
+      frameHandle = null;
+      if (active < 0 || paused || document.hidden) return;
+      if (playing && !video.seeking && video.readyState >= 2) {
+        shownTime = frame.mediaTime;
+        sync(shownTime);
+      }
+      if (active >= 0 && !paused) watchFrame();
+    });
+  }
+
   function cue() {
     if (!video?.readyState || active !== -1) return;
     const [start] = CUT[requested];
@@ -59,6 +82,7 @@ export function createMontage({ mobile, reduced } = {}) {
           // buffered decoder. Do not retrigger its effects on those events.
           if (active === -1 || buffered(video, video.currentTime, .12)) return;
           playing = false;
+          cancelFrame();
           mix.stop();
         };
         video.onseeked = video.onplaying = () => {
@@ -77,7 +101,8 @@ export function createMontage({ mobile, reduced } = {}) {
             }
           }
           playing = true;
-          sync();
+          if (video.requestVideoFrameCallback) watchFrame();
+          else sync(video.currentTime);
         };
         layer.append(video);
         video.src = url.href;
@@ -87,13 +112,12 @@ export function createMontage({ mobile, reduced } = {}) {
     } catch { dispose(); }
   }
 
-  function sync() {
-    const t = video.currentTime, [start, end, soundIn, soundOut] = CUT[active];
-    // At cold start Chrome can report playing at zero while the first
-    // decoded frame is still parked. Wait for the first moving frame.
-    if (t === 0) return;
+  function sync(t) {
+    const [start, end, soundIn, soundOut] = CUT[active];
+    if (t <= start || t >= end || !layer.isConnected || document.hidden) return;
     const fade = active === 0 ? 1 : 1 - ease(t, end - .16, end);
-    video.style.opacity = ease(t, start, start + (active === 0 ? .35 : .12)) * fade;
+    video.style.opacity = ease(t, start, start + (active === 0 ? .16 : .12)) * fade;
+    onPicture?.();
     const audioTime = soundIn + Math.max(0, t - start);
     if (audioTime < soundOut && mix.ready()) {
       try { mix.sync(audioTime, soundOut); } catch { dispose(); }
@@ -105,24 +129,26 @@ export function createMontage({ mobile, reduced } = {}) {
     paused = playing = false;
     stalled = 0;
     stamp = performance.now();
-    firstTime = lastTime = video.currentTime;
+    firstTime = lastTime = shownTime = video.currentTime;
     // Take the layer immediately. Start the media clock after the director
     // has released the outgoing set and submitted this frame to WebGPU.
     queueMicrotask(() => {
       if (id !== attempt) return;
       stamp = performance.now();
       try {
+        watchFrame();
         video.play()?.catch(() => { if (id === attempt) dispose(); });
       } catch { dispose(); }
     });
     return true;
   }
 
-  function play(index) {
+  function play(index, visible) {
     if (active !== -1 || !video || !styled || requested !== index || !mix?.ready() ||
         video.readyState < 3 || video.seeking || video.error ||
         Math.abs(video.currentTime - CUT[index][0]) > .02 || !buffered(video, CUT[index][0])) return false;
     active = index;
+    onPicture = visible;
     layer.dataset.chapter = index;
     video.style.opacity = 0;
     document.body.append(layer);
@@ -131,6 +157,7 @@ export function createMontage({ mobile, reduced } = {}) {
 
   function pause() {
     ++attempt;
+    cancelFrame();
     paused = true;
     playing = false;
     video?.pause();
@@ -139,6 +166,8 @@ export function createMontage({ mobile, reduced } = {}) {
 
   function finish() {
     ++attempt;
+    cancelFrame();
+    onPicture = null;
     video.pause();
     layer.remove();
     mix.stop();
@@ -158,11 +187,12 @@ export function createMontage({ mobile, reduced } = {}) {
     // A throttled game step may be much shorter than the network interruption.
     const elapsed = (now - stamp) / 1000;
     stamp = now;
-    stalled = t > lastTime ? 0 : stalled + (elapsed > 0 ? elapsed : dt || 0);
-    lastTime = t;
+    const pictureTime = video.requestVideoFrameCallback ? shownTime : t;
+    stalled = pictureTime > lastTime ? 0 : stalled + (elapsed > 0 ? elapsed : dt || 0);
+    lastTime = pictureTime;
     if (stalled > .55 || !mix.ready()) { dispose(); return false; }
     if (stalled > .08) mix.stop();
-    else if (playing) sync();
+    else if (playing && !video.requestVideoFrameCallback) sync(t);
     return active !== -1;
   }
 
@@ -170,6 +200,8 @@ export function createMontage({ mobile, reduced } = {}) {
     if (abort.signal.aborted) return;
     abort.abort();
     ++attempt;
+    cancelFrame();
+    onPicture = null;
     active = -1;
     mix?.dispose();
     if (video) {

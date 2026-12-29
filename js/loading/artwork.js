@@ -17,60 +17,93 @@ function layer(name, role) {
   return image;
 }
 
+const interval = 6500;
+
 export function startArtwork(host) {
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
-  let next = 0, current, timer, stopped = false, decoding = false;
   const still = () => motion.matches || navigator.connection?.saveData;
-  const paused = () => stopped || document.hidden || (current && still());
+  let next = 0, current, staged, timer, stopped = false, generation = 0;
+  let due = 0;
 
-  function schedule() {
-    clearTimeout(timer);
-    if (decoding || paused()) return;
-    if (current) timer = setTimeout(advance, 6500);
-    else advance();
-  }
-
-  async function advance() {
-    for (let tries = 0; tries < scenes.length && !paused(); tries++) {
+  async function prepare(id) {
+    for (let tries = 0; tries < scenes.length; tries++) {
+      if (id !== generation) return;
       const [style, backdrop, subject] = scenes[next];
       next = (next + 1) % scenes.length;
       const back = layer(backdrop, 'backdrop');
       const front = layer(subject, 'subject');
       const ready = front.decode().then(() => true, () => false);
-      decoding = true;
-      try { await back.decode(); }
-      catch { continue; }
-      finally { decoding = false; }
-      if (paused()) return;
+      try { await back.decode(); } catch { continue; }
+      if (id !== generation) return;
       const scene = document.createElement('div');
       scene.className = 'loading-scene loading-' + style;
       scene.append(back);
-      ready.then(ok => {
-        if (ok && !stopped && current === scene) scene.append(front);
-      });
-
-      const previous = current;
-      current = scene;
-      host.append(scene);
-      if (previous) {
-        const blend = scene.getAnimations?.().find(a => a.animationName === 'loading-blend');
-        const remove = () => previous.remove();
-        if (blend) blend.finished.then(remove, remove);
-        else remove();
+      if (!current) {
+        host.append(scene);
+        ready.then(ok => {
+          if (ok && current === scene && !stopped) scene.append(front);
+        });
+        current = scene;
+        schedule();
+        return;
       }
-      schedule();
+
+      // Decode both layers before the transition. A delayed opacity animation
+      // can run on the compositor even while the world occupies the JS thread.
+      const cutout = await ready;
+      if (id !== generation || document.hidden || still()) return;
+      if (cutout) scene.append(front);
+      staged = scene;
+      const delay = Math.max(0, due - performance.now());
+      const finish = () => {
+        if (id !== generation) return;
+        current.remove();
+        current = scene;
+        staged = null;
+        schedule(1000);
+      };
+      if (scene.getAnimations) {
+        scene.style.setProperty('--blend-delay', delay + 'ms');
+        host.append(scene);
+        const blend = scene.getAnimations().find(a => a.animationName === 'loading-blend');
+        if (blend) {
+          blend.finished.then(finish, finish);
+          return;
+        }
+        finish();
+      } else {
+        // The native host blends the two decoded layers when the node changes.
+        timer = setTimeout(() => {
+          if (id !== generation) return;
+          host.append(scene);
+          finish();
+        }, delay);
+      }
       return;
     }
-    // Missing illustrations must never prevent starting the game.
   }
 
-  document.addEventListener('visibilitychange', schedule);
-  motion.addEventListener('change', schedule);
+  function schedule(elapsed = 0) {
+    if (stopped || document.hidden || (current && still())) return;
+    if (!current) return void prepare(generation);
+    due = performance.now() + interval - elapsed;
+    const id = generation;
+    timer = setTimeout(() => prepare(id), 750);
+  }
+  function reset() {
+    generation++;
+    clearTimeout(timer);
+    staged?.remove();
+    staged = null;
+    schedule();
+  }
+  document.addEventListener('visibilitychange', reset);
+  motion.addEventListener('change', reset);
   schedule();
   return () => {
     stopped = true;
-    clearTimeout(timer);
-    document.removeEventListener('visibilitychange', schedule);
-    motion.removeEventListener('change', schedule);
+    reset();
+    document.removeEventListener('visibilitychange', reset);
+    motion.removeEventListener('change', reset);
   };
 }

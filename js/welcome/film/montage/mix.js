@@ -1,4 +1,4 @@
-import { audioGraph, storyDuck } from '../../../audio.js';
+import { audioGraph } from '../../../audio.js';
 
 // Effects only. Sirens and the street gunshot belong to live scenes.
 const VIDEO = new URL('./obraz.mp3', import.meta.url);
@@ -12,8 +12,8 @@ const cues = {
 export function prepareMix(signal, fail, live = false) {
   const graph = audioGraph(true);
   if (!graph) return null;
-  const { ctx, dry } = graph;
-  let buffer, source, gain, origin, ducked = false, heard = 0;
+  const { ctx, film } = graph;
+  let buffer, source, gain, origin, heard = 0;
   fetch(live ? LIVE : VIDEO, { signal })
     .then(response => {
       if (!response.ok) throw Error('Missing opening mix');
@@ -28,10 +28,6 @@ export function prepareMix(signal, fail, live = false) {
     .catch(() => { if (!signal.aborted) fail(); });
 
   function stop() {
-    if (ducked) {
-      storyDuck(0);
-      ducked = false;
-    }
     if (source) {
       if (live) heard = ctx.currentTime - origin;
       // A context can close between readiness and source.start().
@@ -60,7 +56,7 @@ export function prepareMix(signal, fail, live = false) {
     source.buffer = buffer;
     gain = ctx.createGain();
     source.connect(gain);
-    gain.connect(dry);
+    gain.connect(film);
     // Keep an impact or siren inside its own shot even on a late frame.
     const ramp = Math.min(.02, (end - t) / 2);
     gain.gain.setValueAtTime(0, now);
@@ -68,10 +64,6 @@ export function prepareMix(signal, fail, live = false) {
     gain.gain.setValueAtTime(1, until - ramp);
     gain.gain.linearRampToValueAtTime(0, until);
     source.start(now, t, end - t);
-    if (!live) {
-      storyDuck(.84);
-      ducked = true;
-    }
   }
 
   let current;

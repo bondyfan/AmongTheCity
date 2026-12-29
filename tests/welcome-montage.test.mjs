@@ -32,7 +32,7 @@ const ctx = {
 };
 globalThis.window = { AudioContext: class { constructor() { return ctx; } } };
 initAudio();
-const { dry } = audioGraph();
+const { film:filmOutput } = audioGraph();
 const connection = {};
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { connection } });
 globalThis.document = {
@@ -117,9 +117,11 @@ test('only video effects follow the cuts and the original pursuit is skipped', a
     if (i<2) film.prepare(i+1);
     await Promise.resolve();
     assert.equal(video().currentTime, start, 'preloading cannot seek the active video');
-    if (!i) firstFrame();
+    assert.equal(sources.length,i,'a parked frame must remain silent');
+    video().currentTime += .01;
+    film.update(.01);
     const source = sources.at(-1);
-    assert.equal(source.to.to, dry);
+    assert.equal(source.to.to, filmOutput);
     assert.equal(source.offset, origin + (video().currentTime-start));
     assert.equal(source.duration, finish - source.offset);
     assert.deepEqual(source.to.gain.events[0], [0,ctx.currentTime]);
@@ -155,7 +157,10 @@ test('blocked audio, insufficient data and pending seeks give the cut back immed
   video().seeking = false;
   assert.equal(film.play(1), true);
   await Promise.resolve();
-  assert.equal(sources.at(-1).offset, 7.8);
+  assert.equal(sources.length, 0);
+  video().currentTime += .03;
+  film.update(.03);
+  assert.ok(Math.abs(sources.at(-1).offset-7.83)<1e-6);
 });
 
 test('pause holds both clocks, resume and drift recovery use the current video time', async () => {
@@ -286,7 +291,10 @@ test('recover a late first frame once before revealing the chapter or starting a
   assert.equal(video().style.opacity,0);
   assert.equal(sources.length,0);
   video().onplaying();
-  assert.equal(sources.at(-1).offset,7.8);
+  assert.equal(sources.length,0);
+  video().currentTime += .03;
+  film.update(.03);
+  assert.ok(Math.abs(sources.at(-1).offset-7.83)<1e-6);
 });
 
 test('skip in the switching frame invalidates the queued playback', async () => {
@@ -296,4 +304,39 @@ test('skip in the switching frame invalidates the queued playback', async () => 
   await Promise.resolve();
   assert.equal(sources.length,0);
   assert.ok(!layer().isConnected && !video().src);
+});
+
+test('a moving decoder clock cannot start music or effects before a presented frame', async () => {
+  await prepare();
+  const v=video(), callbacks=new Map();
+  let n=0, visible=0;
+  v.requestVideoFrameCallback=cb=>{ callbacks.set(++n,cb);return n; };
+  v.cancelVideoFrameCallback=id=>callbacks.delete(id);
+  const show=time=>{
+    const [id,cb]=callbacks.entries().next().value;
+    callbacks.delete(id);
+    cb(0,{mediaTime:time});
+  };
+  assert(film.play(0,()=>visible++));
+  await Promise.resolve();
+  v.currentTime=.24;
+  ctx.currentTime=.24;
+  film.update(.05);
+  assert.equal(visible,0);
+  assert.equal(sources.length,0);
+  show(0);
+  assert.equal(visible,0);
+  show(.1);
+  assert.equal(visible,1);
+  assert.equal(sources[0].offset,.1);
+  assert(v.style.opacity>0);
+  const late=[...callbacks.values()][0];
+  film.pause();
+  late(0,{mediaTime:.2});
+  assert.equal(visible,1);
+  assert.equal(callbacks.size,0);
+  assert(sources[0].stopped);
+  film.dispose();
+  late(0,{mediaTime:.4});
+  assert.equal(sources.length,1);
 });

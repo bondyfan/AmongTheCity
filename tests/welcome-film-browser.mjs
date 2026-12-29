@@ -26,17 +26,17 @@ try {
     logLevel:'error', plugins:[{ name:'welcome-film-observer', enforce:'pre',
       transform(code, id) {
         if (RECORD && id.endsWith('/js/audio.js'))
-          return code.replace('dry.connect(ctx.destination);', '$& window.captureGameMix(ctx, cabinShelf, dry);');
+          return code.replace('film.connect(ctx.destination);', '$& window.captureGameMix(ctx, worldOutput, film);');
         if (id.endsWith('/js/welcome/film/locations.js'))
           return code.replace('const previous = scene.onBeforeRender;', 'const previous = window.beforeFilmRender = scene.onBeforeRender;');
         if (OMIT && id.endsWith('/js/welcome/film/index.js'))
           return code.replace("'./" + OMIT + "/index.js'", "'./omitted/index.js'");
         if (id.endsWith('/js/welcome/film/sound.js'))
-          return code.replace('source.connect(dry);', 'source.connect(dry); window.filmBus = dry;');
+          return code.replace('const { ctx, film } = audio;', '$& window.filmBus = film;');
         if (id.endsWith('/js/welcome/film/director.js')) {
           if (INSPECT) code = code.replace('rig.frame(view, t);',
             'rig.frame(window.inspectShot(t, shots[index].name, ctx) || view, t);');
-          return code.replace('sound.sync(t);', 'sound.sync(t); window.observeFilm(t, shots[index].name, ctx);');
+          return code.replace('const time = t;', '$& window.observeFilm(time, shots[index].name, ctx);');
         }
       },
     }],
