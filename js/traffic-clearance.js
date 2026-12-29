@@ -1,6 +1,7 @@
 import { sameLevel } from './levelsep.js';
 
 const BUFFER = 0.2;
+export const BACK_OUT = 2;
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 
 // Signed separating distance on the four body axes. Positive means the
@@ -87,9 +88,11 @@ function conflicts(p, ox, oz, oh, x, z, h, len, wid) {
 
 export function holdIfBlocked(sys, p, near) {
   const parked = sys.parkedHulls;
+  const manoeuvring = p.pass?.rejoin || p.body.speed<0 || p.reverse>0;
   let stop = false;
   for (const o of near) {
     if (conflicts(p,o.px,o.pz,o.ph,o.sx,o.sz,o.sh,o.body.len,o.body.wid)) {
+      if (p.preview) p.blocker=o;
       stop = true;
       break;
     }
@@ -110,7 +113,7 @@ export function holdIfBlocked(sys, p, near) {
   }
   // The walker we are passing can step into the bypass after we signalled.
   // Keep the body guard active even while the lane controller ignores them.
-  if (!stop && (p.pass?.moving || p.refuge?.out)) {
+  if (!stop && (manoeuvring || p.pass?.moving || p.refuge?.out)) {
     const a=sys._obst;
     for (let i=0;i<a.length;i+=4) {
       const t=sys._targets[i];
@@ -118,7 +121,7 @@ export function holdIfBlocked(sys, p, near) {
       if (conflicts(p,a[i],a[i+1],t.h,a[i],a[i+1],t.h,t.len,t.wid)) { stop=true; break; }
     }
   }
-  if (!stop && p.refuge?.out) {
+  if (!stop && (manoeuvring || p.refuge?.out)) {
     const b=p.body;
     for (const group of [sys.people,sys.walkers,sys.actors,sys.blockers]) if (group)
       for (const item of group) {
@@ -136,6 +139,10 @@ export function holdIfBlocked(sys, p, near) {
         if (sys.world.buildingHitAt(b.x+z*d+x*w,p.sy+1,b.z-x*d+z*w)) stop=true;
     }
   }
+  if (!stop && sys.world && sys.bridgeContact && (manoeuvring || p.pass?.moving)) {
+    const b=p.body;
+    stop=sys.bridgeContact(sys.world,{x:b.x,z:b.z,y:p.sy,heading:b.heading,len:b.len,wid:b.wid},{});
+  }
   if (stop) {
     const b = p.body;
     b.x=p.sx; b.z=p.sz; b.heading=p.sh;
@@ -144,41 +151,95 @@ export function holdIfBlocked(sys, p, near) {
   return stop;
 }
 
+// Test the whole strip the body will occupy moving straight ahead, including
+// the other driver's overhang. A neighbour alongside need not move at all.
+export function forwardGap(p,o,distance) {
+  const b=p.body, c=o.body;
+  return bodyGap(p.sx-Math.sin(p.sh)*distance/2,p.sz-Math.cos(p.sh)*distance/2,
+    p.sh,b.len+distance,b.wid,o.sx,o.sz,o.sh,c.len,c.wid);
+}
+
+function stand(b) {
+  b.speed=b._lat=b.yaw=b.kappa=0;
+  return true;
+}
+
+function canBackOut(sys,p,near,fx,fz,distance) {
+  const b={...p.body,speed:-1};
+  const probe={body:b,sy:p.sy,edge:p.edge,sh:p.sh};
+  for (let i=1;i<=distance*5;i++) {
+    probe.sx=b.x; probe.sz=b.z;
+    b.x=p.sx-fx*i/5; b.z=p.sz-fz*i/5;
+    if (holdIfBlocked(sys,probe,near)) return false;
+  }
+  return true;
+}
+
 // A short, guarded reverse gives a driver already boxed in at a junction
 // space to finish turning. Only the nose facing an obstruction backs up.
 // Keep the route cursor: the driver will regain these metres before it moves.
 export function makeRoom(sys,p,near,dt) {
   const b=p.body;
+  const wait=p.gaveWay;
+  if (wait) {
+    const o=wait.driver;
+    if (!near.includes(o) || p.bArc>wait.arc+2) {
+      p.gaveWay=null;
+      p.reverse=0;
+    } else if (!p.reverse && !p.pass && b.speed<=.3 && forwardGap(p,o,wait.distance+.5)<BUFFER)
+      return stand(b);
+  }
   if (p.pass || p.footWait || p.edge.mw || p.atStop>=0 || b.speed>0.3) {
     p.boxed=p.reverse=0;
     return;
   }
   const fx=-Math.sin(p.sh), fz=-Math.cos(p.sh);
   if (!p.reverse) {
-    let jam=false, tight=false;
+    let jam=null, tight=false;
     for (const o of near) {
-      if (!o.route || Math.abs(o.body.speed)>0.3 || (o.sx-p.sx)*fx+(o.sz-p.sz)*fz<0 ||
+      if (!o.route || o===p.gaveWay?.driver || o.gaveWay?.driver===p ||
+          Math.abs(o.body.speed)>0.3 || (o.sx-p.sx)*fx+(o.sz-p.sz)*fz<0 ||
           Math.cos(p.sh-o.sh)>0.95) continue;
+      // The passing driver can tell whether backing up will actually
+      // open a usable return path. Wait for that result at any gap.
+      if (o.pass?.moving && o.pass.d<o.pass.out) {
+        if (o.pass.needsRoom===p) { jam=o; break; }
+        continue;
+      }
       const gap=bodyGap(p.sx,p.sz,p.sh,b.len,b.wid,o.sx,o.sz,o.sh,o.body.len,o.body.wid);
       // Closely spaced junctions can trap turning drivers between two
       // stop lines. Only give these turns extra room to back out.
       const short = Math.min(p.edge.len, o.edge.len) < 50;
-      if (gap < (short ? 0.95 : 0.42)) { jam=true; tight=short; break; }
+      if (gap >= (short ? 0.95 : 0.42)) continue;
+      // Check both paths. Backing a diagonal car away from a corner
+      // may put its tail straight across the other driver's exit.
+      if (Math.min(forwardGap(p,o,1),forwardGap(o,p,1))>=Math.min(gap-1e-4,BUFFER)) continue;
+      const back=short ? 3 : BACK_OUT;
+      const after={sx:p.sx-fx*back,sz:p.sz-fz*back,sh:p.sh,body:b};
+      if (forwardGap(o,after,o.body.len)<BUFFER) continue;
+      jam=o; tight=short; break;
     }
     p.boxed=jam ? (p.boxed || 0)+dt : 0;
     if (p.boxed<1.2+(p.seed&7)*0.18) return;
-    p.reverse=tight ? 3 : 2;
+    const distance=tight ? 3 : BACK_OUT;
     p.boxed=0;
+    if (!canBackOut(sys,p,near,fx,fz,distance)) return stand(b);
+    p.reverse=distance;
+    // Keep the space open. Neither a timer nor backing out of contact
+    // counts as having made it past the obstruction.
+    p.gaveWay={driver:jam,arc:p.bArc,distance};
   }
+  // A pedestrian can enter the safety margin during the manoeuvre.
+  // Pause the remaining distance instead of consuming the only yield.
   const rear=b.len/2+1;
   function behind(x,z,y) {
     const d=(p.sx-x)*fx+(p.sz-z)*fz;
     return d>0 && d<rear+2 && Math.abs((x-p.sx)*fz-(z-p.sz)*fx)<b.wid/2+1 && sameLevel(p.sy,y);
   }
   for (const group of [sys.people,sys.walkers]) if (group)
-    for (const w of group) if (behind(w.x,w.z,w.y)) { p.reverse=0; return; }
+    for (const w of group) if (behind(w.x,w.z,w.y)) return stand(b);
   for (let i=0;i<sys._obst.length;i+=4)
-    if (behind(sys._obst[i],sys._obst[i+1],sys._obst[i+3])) { p.reverse=0; return; }
+    if (behind(sys._obst[i],sys._obst[i+1],sys._obst[i+3])) return stand(b);
   // Brake the last forward creep before engaging reverse. Reserve enough
   // distance to stop again in discrete steps at the same acceleration.
   if (b.speed>0) {

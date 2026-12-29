@@ -14,18 +14,20 @@ export class SpikeStrips {
   }
 
   reset() {
-    this.remove();
+    this.remove(true);
     this.target = null;
     this.chase = this.cooldown = this.blind = 0;
     this.due = false;
     this.search = undefined;
   }
 
-  remove() {
+  remove(reset = false) {
     const p = this.active;
     if (!p) return;
     this.active = null;
-    p.stopWarning?.();
+    // A car change can retire the strip in the middle of a spoken warning.
+    // Let that sentence finish unless the whole operation is being reset.
+    if (reset) p.stopWarning?.();
     this.model.group.removeFromParent();
     this.police.traffic.setSiren(p.car,false);
     p.car.pursuit = null;

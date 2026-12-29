@@ -175,7 +175,8 @@ export class Grass {
   constructor(scene, world, city) {
     this.scene = scene;
     this.world = world;
-    this.mask = new GrassMask(city, world?.ground, world?.terrain, world?.built);
+    this.mask = new GrassMask(city, world?.ground, world?.terrain, world?.built,
+      key => world?._farRibbons?.get(key));
     this.enabled = true;
     this.ultra = false;
     this.detail = false;
@@ -615,12 +616,23 @@ export class Grass {
       const width = L.name === 'turf' ? .55 : .86;
       // Tufts between ruts have to fit in the unrolled centre strip, even
       // in the coarse ring where ordinary meadow cards are nearly 1 m wide.
-      const w = (edge.track ? .15 + h*.36 : Math.min(.97, width + h * .44)) * (.88 + .24 * rnd(i, j, 6));
+      let w = (edge.track ? .15 + h*.36 : Math.min(.97, width + h * .44)) * (.88 + .24 * rnd(i, j, 6));
+      // On a steep bank, metre-wide crossed cards expose their axes.
+      // Limit the rise across a clump to roughly one blade height.
+      if (edge.gradeX || edge.gradeZ)
+        w = Math.min(w, (.04 + .75*h) / Math.hypot(edge.gradeX,edge.gradeZ));
       const fit=L.name==='turf' ? 1.04 : .55;
       const clearance=this.ultra ? edge.distance*fit : .09+edge.distance*1.38;
       const span=fringe ? Math.min(w,Math.max(.003,edge.second*fit)) : w;
       this._s.set(span, h, fringe ? Math.min(w,Math.max(.003,clearance)) : w);
       this._m.compose(this._p, this._q, this._s);
+      // A wide tuft on a steep bank needs the whole base seated. Keep the
+      // stems upright while both horizontal axes follow the ground plane.
+      if (edge.gradeX || edge.gradeZ) {
+        const m = this._m.elements;
+        m[1] = m[0]*edge.gradeX + m[2]*edge.gradeZ;
+        m[9] = m[8]*edge.gradeX + m[10]*edge.gradeZ;
+      }
       if (sward && !fringe) {
         this._m.elements[4]=plant.lean;
         this._m.elements[6]=-.47*plant.lean;

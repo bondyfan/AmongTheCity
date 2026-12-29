@@ -31,6 +31,10 @@ struct Pool { diffuse:vec3f, specular:vec3f }
 fn localLight(p:vec3f,n:vec3f,ray:vec3f,film:f32,coat:f32) -> Pool {
   var light=vec3f(0.);
   var shine=vec3f(0.);
+  var bits=lightsAt(p);
+  // Daylight strobes affect only a few cells. Skip the wet-surface noise
+  // as well as the entire light loop elsewhere.
+  if (bits==0u && frame.district.z<=0.) { return Pool(light,shine); }
   let up=smoothstep(.55,.93,n.y);
   let paving=up>.5 && coat==0. && dot(ray,ray)>.5;
   let wet=sqrt(film)*up;
@@ -40,7 +44,6 @@ fn localLight(p:vec3f,n:vec3f,ray:vec3f,film:f32,coat:f32) -> Pool {
     let fleck=noise(w*vec2f(23.,17.));
     grain=.18+1.67*fleck*fleck;
   }
-  var bits=lightsAt(p);
   while (bits!=0u) {
     let i=firstTrailingBit(bits);
     bits&=bits-1u;
@@ -93,9 +96,23 @@ fn localLight(p:vec3f,n:vec3f,ray:vec3f,film:f32,coat:f32) -> Pool {
       }
       if (wet>0. && dir.y>0.) { shine+=energy*wet*grain*streak(ray,u)*.49; }
     } else {
-      let pulse=l.color.rgb*(1.-d2/l.position.w)*streetPath(p,dir)/(d2+1.45);
-      light+=pulse*(.12+incidence*.85);
-      shine+=pulse*(wet*grain*streak(ray,u)*.82+coat*pow(max(0.,dot(ray,u)),38.));
+      // The banks throw a wide horizontal fan. The top cover and the
+      // plinth cut the steep rays, particularly on the patrol's own roof.
+      let elevation=abs(dot(u,l.direction.xyz));
+      let fan=1.-.91*smoothstep(.35,.98,elevation);
+      var path=streetPath(p,dir);
+      if (paving) { path*=carShadow(p,dir); }
+      let fade=1.-d2/l.position.w;
+      let pulse=l.color.rgb*(path*fan*fade*fade/(d2+1.85));
+      let wrap=max(0.,.09+.91*dot(n,u));
+      light+=pulse*wrap*(1.-.32*wet);
+      if (coat>0. && incidence>0.) {
+        let a=clamp(dot(ray,u),0.,1.);
+        shine+=pulse*coat*incidence*(.18*pow(a,9.)+1.2*pow(a,96.));
+      }
+      if (wet>0. && dir.y>0.) {
+        shine+=pulse*wet*grain*streak(ray,u)*1.48;
+      }
     }
   }
 
@@ -167,7 +184,10 @@ struct Speck { @builtin(position) clip:vec4f, @location(0) st:vec2f, @location(1
     let l=frame.lights[firstTrailingBit(bits)];
     bits&=bits-1u;
     let d=l.position.xyz-p;
-    if (l.color.w==4.) {
+    if (l.color.w==3.) {
+      let reach=max(0.,1.-dot(d,d)/l.position.w);
+      col+=l.color.rgb*(.33*reach*reach/(dot(d,d)+2.));
+    } else if (l.color.w==4.) {
       let reach=max(0.,1.-dot(d,d)/l.position.w);
       let path=smoothstep(-.12,.24,l.direction.y-dot(d.xz,l.direction.xz));
       col+=l.color.rgb*(.18*path*reach*reach/(dot(d,d)+7.));

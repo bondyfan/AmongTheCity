@@ -129,6 +129,7 @@ import { refineNearWeirs, weirSillsInto } from './weirs.js';
 import { quaySnap, quayGroundY, GRID_SNAP, stampShaped } from './quayedge.js';
 import { nearestSeg, roadSegs } from './roadsegments.js';
 import { FILL_MARGIN, splitGreen, ROAD_BAND, roadCorr, railCorr, capOf, floorOf, vergeFaced, kerbedAt, vergeFacesInto, railShouldersInto, edgeNear, shapesGround, deckOf, flipGroundQuad } from './batter.js';
+import { fitBridgeBanks } from './bridge-banks.js';
 import { drawnGround } from './drawnground.js';
 import { footPullW, slabLevel, groundPath, meetCycleway } from './footslab.js';
 export { footPullW } from './footslab.js';
@@ -146,6 +147,8 @@ import { miruLanding } from './miru-landing.js';
 import { mwPainted, motorwayPaint } from './mwpaint.js';
 import { cwOf, osmBarrierReplaced, mwPierStations, BRIDGE_KERB as MW_BRIDGE_KERB, BRIDGE_IN as MW_BRIDGE_IN } from './mwplan.js';
 import { motorwayDressInto } from './mwdress.js';
+import { roadRail } from './bridge-rails.js';
+import { drawBridgeRails } from './bridge-rail-mesh.js';
 import { bridgeFenceSpans, bridgeParapet, roadsideLevel, wallRoads } from './mwroadside.js';
 import { motorwayTallInto } from './mwtall.js';
 import { endsIndex } from './lanes.js';
@@ -1705,9 +1708,45 @@ function roundIslandInto(sink, x, z, R, deck, support) {
 
 // a quad whose normal points DOWN whatever order its corners came in (a soffit)
 function downQuad(sink, ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, r, g, b) {
-  const ny = (bz - az) * (dx - ax) - (bx - ax) * (dz - az);
-  if (ny < 0) sink.quad(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, r, g, b);
-  else sink.quad(dx, dy, dz, cx, cy, cz, bx, by, bz, ax, ay, az, r, g, b);
+  // On a tight bend the inner miter can run past the previous station.
+  sink.triFacing(ax,ay,az,bx,by,bz,cx,cy,cz,0,-1,0,r,g,b);
+  sink.triFacing(ax,ay,az,cx,cy,cz,dx,dy,dz,0,-1,0,r,g,b);
+}
+
+const deckLip = (slim, hw) => slim ? .25 : hw >= 2.5 ? .26 : FASCIA;
+
+// One closed section. Keep the existing clearance at the bearing and
+// cantilever the thinner edges out from it. All strips share the road's
+// miter and grade, including the end faces at a change of way.
+function bridgeSoffit(sink, fr, ys, i, hw, slim) {
+  const {q, per} = fr;
+  const [x,z] = q[i], [u,v] = q[i+1];
+  const [nx,nz] = per[i], [mx,mz] = per[i+1];
+  const a = ys[i], b = ys[i+1];
+  const depth = slim ? .25 : FASCIA;
+  const lip = deckLip(slim, hw);
+  const wing = lip < depth;
+  sink.at(SURF.concrete);
+  function strip(l, dl, r, dr, shade) {
+    const ax=x+nx*l, az=z+nz*l, bx=x+nx*r, bz=z+nz*r;
+    const cx=u+mx*r, cz=v+mz*r, dx=u+mx*l, dz=v+mz*l;
+    downQuad(sink, ax,a-dl,az, bx,a-dr,bz, cx,b-dr,cz, dx,b-dl,dz,
+      KERB_R*shade, KERB_G*shade, KERB_B*shade);
+    if (!i) wallQuad4(sink, ax,az,bx,bz, a,a,a-dl,a-dr, x-u,z-v, KERB_R,KERB_G,KERB_B);
+    if (i===q.length-2) wallQuad4(sink, dx,dz,cx,cz, b,b,b-dl,b-dr, u-x,v-z, KERB_R,KERB_G,KERB_B);
+  }
+  const core = wing ? hw*.68 : hw;
+  strip(-core,depth,core,depth,.89);
+  for (const e of [-1,1]) {
+    const edge = e*hw;
+    if (wing) {
+      const shoulder = e*(core+.24);
+      strip(e*core,depth,shoulder,lip,.68);
+      strip(shoulder,lip,edge,lip,1.08);
+    }
+    wallQuad4(sink, x+nx*edge,z+nz*edge,u+mx*edge,v+mz*edge,
+      a,b,a-lip,b-lip,nx*e,nz*e, KERB_R*1.25,KERB_G*1.25,KERB_B*1.25);
+  }
 }
 
 // ---- what a bench stands on ---------------------------------------------------
@@ -1839,12 +1878,16 @@ function bridgeSupports(sink, f, fr, ys, hw, cell, grid, slim, city) {
   // street under a railway is an arch 2 m under the deck: the span read as
   // "low" and was walled in, and the walls ended in mid air over the
   // carriageway, a row of grey wedges hanging under the bridge.
-  const terrain = sink.ground ?? grid;
+  // The home cell can be hundreds of metres away from the crossing.
+  // Use the same corridor set for the ground and the whole pier footprint.
+  const corridors = edgeNear(city, f, bboxOfLine);
+  const terrain = drawnGround(grid, corridors, (x,z) => stampShaped(grid,x,z));
   const { q, per, along, len } = fr;
   const n = q.length;
   _c.setHex(0x8f8c86);
   const cr = _c.r, cg = _c.g, cb = _c.b;
   const drop = slim ? 0.25 : FASCIA;
+  const lip = deckLip(slim, hw);
   const clear = new Float32Array(n), gnd = new Float32Array(n);
   for (let i = 0; i < n; i++) { gnd[i] = supportFloor(cell, q[i][0], q[i][1], terrain); clear[i] = ys[i] - drop - gnd[i]; }
   sink.at(SURF.concrete);
@@ -1869,7 +1912,7 @@ function bridgeSupports(sink, f, fr, ys, hw, cell, grid, slim, city) {
       return false;
     });
     if (blocked) continue;
-    const top = ys[i] - drop + .02, bottom = gnd[i] - .55;
+    const top = ys[i] - lip + .02, bottom = gnd[i] - .55;
     const a = [x - dz * width, z + dx * width], b = [x + dz * width, z - dx * width];
     wallQuad4(sink, ...a, ...b, top, top, bottom, bottom, dx, dz, cr, cg, cb);
     for (const sign of [-1, 1]) {
@@ -1888,7 +1931,7 @@ function bridgeSupports(sink, f, fr, ys, hw, cell, grid, slim, city) {
         const o = (hw - 0.05) * e;
         const X0 = q[i][0] + per[i][0] * o, Z0 = q[i][1] + per[i][1] * o;
         const X1 = q[i + 1][0] + per[i + 1][0] * o, Z1 = q[i + 1][1] + per[i + 1][1] * o;
-        wallQuad4(sink, X0, Z0, X1, Z1, ys[i] - drop + 0.02, ys[i + 1] - drop + 0.02,
+        wallQuad4(sink, X0, Z0, X1, Z1, ys[i] - lip + 0.02, ys[i + 1] - lip + 0.02,
           Math.min(terrain.heightAt(X0, Z0), gnd[i]) - 0.3, Math.min(terrain.heightAt(X1, Z1), gnd[i + 1]) - 0.3,
           per[i][0] * e, per[i][1] * e, cr, cg, cb);
       }
@@ -1900,12 +1943,63 @@ function bridgeSupports(sink, f, fr, ys, hw, cell, grid, slim, city) {
       const X1 = q[k][0] + per[k][0] * o, Z1 = q[k][1] + per[k][1] * o;
       const dx = q[i + 1][0] - q[i][0], dz = q[i + 1][1] - q[i][1];
       const sgn = lowA ? 1 : -1;                  // facing out into the span
-      wallQuad4(sink, X0, Z0, X1, Z1, ys[k] - drop + 0.02, ys[k] - drop + 0.02,
+      wallQuad4(sink, X0, Z0, X1, Z1, ys[k] - lip + 0.02, ys[k] - lip + 0.02,
         gnd[k] - 0.3, gnd[k] - 0.3, dx * sgn, dz * sgn, cr * 0.9, cg * 0.9, cb * 0.9);
     }
   }
   // piers under the open span
   const pw = slim ? 0.35 : Math.min(hw * 0.62, 3.2), pt = slim ? 0.22 : 0.5;
+  const hit = {};
+  function bearing(s, approach) {
+    walkAt(fr, s, _WA);
+    const {x,z,dx,dz} = _WA;
+    // Narrow the bearing between parallel slip roads. Reserve a circle
+    // enclosing all four corners, including the transverse cap.
+    let radius = Math.hypot(pw,pt);
+    for (const {r,half,lay} of corridors) {
+      if (r === f || r === approach) continue;
+      const gap = lay === LAYER_Y.rail ? 2.6 : half + (r.d ? .8 : .25);
+      nearestSeg(r,x,z,radius+gap,hit);
+      radius = Math.min(radius,hit.d-gap);
+      if (radius <= pt) return false;
+    }
+    const width = Math.sqrt(radius*radius-pt*pt);
+    if (width < Math.min(pw*.9,.78)) return false;
+    let j = 0;
+    while (j < n-2 && along[j+1] < s) j++;
+    const slope = (ys[j+1]-ys[j])/(along[j+1]-along[j]);
+    const top = ys[j]+slope*(s-along[j])-drop+.025;
+    const base = supportFloor(cell,x,z,terrain)-1.2;
+    const stem = slim ? width : width*.73;
+    const cap = slim ? 0 : .46;
+    for (const e of [-1,1]) {
+      const u=x+dx*pt*e, v=z+dz*pt*e, y=top+slope*pt*e;
+      const a=u+dz*width, b=v-dx*width, c=u-dz*width, d=v+dx*width;
+      const l=u+dz*stem, m=v-dx*stem, r=u-dz*stem, t=v+dx*stem;
+      wallQuad4(sink,l,m,r,t,y-cap,y-cap,base,base,dx*e,dz*e,cr,cg,cb);
+      if (cap) {
+        sink.triFacing(a,y,b,c,y,d,r,y-cap,t,dx*e,0,dz*e,cr,cg,cb);
+        sink.triFacing(a,y,b,r,y-cap,t,l,y-cap,m,dx*e,0,dz*e,cr,cg,cb);
+      }
+      const X=x+dz*stem*e, Z=z-dx*stem*e;
+      wallQuad4(sink,X-dx*pt,Z-dz*pt,X+dx*pt,Z+dz*pt,
+        top-cap-slope*pt,top-cap+slope*pt,base,base,dz*e,-dx*e,cr,cg,cb);
+      if (cap) {
+        const A=x+dz*width*e, B=z-dx*width*e;
+        downQuad(sink,A-dx*pt,top-slope*pt,B-dz*pt,A+dx*pt,top+slope*pt,B+dz*pt,
+          X+dx*pt,top-cap+slope*pt,Z+dz*pt,X-dx*pt,top-cap-slope*pt,Z-dz*pt,
+          cr*.85,cg*.85,cb*.85);
+      }
+    }
+    return true;
+  }
+  // A high ramp may itself stand above a pair of flanking streets.
+  // Seat its end on the median even when the last span never becomes low.
+  if (f.d && !f.rb && len > 2*pt) for (const i of [0,n-1]) {
+    const approach = (i ? f._ap1 : f._ap0)?.road;
+    if (approach && clear[i] >= PIER_OPEN && clear[i ? i-1 : 1] >= PIER_OPEN)
+      bearing(i ? len-pt : pt, approach);
+  }
   let i0 = -1;
   for (let i = 0; i <= n; i++) {
     const open = i < n && clear[i] >= PIER_OPEN;
@@ -1918,37 +2012,12 @@ function bridgeSupports(sink, f, fr, ys, hw, cell, grid, slim, city) {
         const mwS = mwPierStations(f, fr, sA, sB, PIER_STEP);
         const cnt = mwS ? mwS.length : Math.max(1, Math.round(span / PIER_STEP) - 1);
         for (let k = 1; k <= cnt; k++) {
-          let s = mwS ? mwS[k - 1] : sA + (span * k) / (cnt + 1);
-          // not in the lane or on the track it is there to cross: try a few
-          // metres either way, and leave it out rather than stand it in traffic
-          let ok = false;
-          for (const shift of [0, 5, -5, 9, -9]) {
-            walkAt(fr, Math.max(sA, Math.min(sB, s + shift)), _WA);
-            let hit = cell ? onCarriageway(cell, f, _WA.x, _WA.z, pw + 0.8) : false;
-            if (!hit && cell) for (const rl of cell.rails ?? []) {
-              if (rl.br || !rl.p) continue;
-              for (let m = 0; m < rl.p.length - 1 && !hit; m++) {
-                if (distPointToSegment(_WA.x, _WA.z, rl.p[m][0], rl.p[m][1], rl.p[m + 1][0], rl.p[m + 1][1], null) < pw + 2.6) hit = true;
-              }
-              if (hit) break;
-            }
-            if (!hit) { ok = true; s = Math.max(sA, Math.min(sB, s + shift)); break; }
-          }
-          if (!ok) continue;
-          walkAt(fr, s, _WA);
-          let j = 0;
-          while (j < n - 2 && along[j + 1] < s) j++;
-          const t = (s - along[j]) / ((along[j + 1] - along[j]) || 1);
-          const top = ys[j] + (ys[j + 1] - ys[j]) * t - drop + 0.02;
-          const base = supportFloor(cell, _WA.x, _WA.z, terrain) - 1.2;
-          const ux = _WA.dx * pt, uz = _WA.dz * pt, px = _WA.dz * pw, pz = -_WA.dx * pw;
-          const c0 = [_WA.x - ux - px, _WA.z - uz - pz], c1 = [_WA.x + ux - px, _WA.z + uz - pz];
-          const c2 = [_WA.x + ux + px, _WA.z + uz + pz], c3 = [_WA.x - ux + px, _WA.z - uz + pz];
-          const ring = [c0, c1, c2, c3];
-          for (let m = 0; m < 4; m++) {
-            const a = ring[m], b = ring[(m + 1) % 4];
-            wallQuad4(sink, a[0], a[1], b[0], b[1], top, top, base, base,
-              (a[0] + b[0]) / 2 - _WA.x, (a[1] + b[1]) / 2 - _WA.z, cr, cg, cb);
+          const s = mwS ? mwS[k - 1] : sA + (span * k) / (cnt + 1);
+          // Prefer the side away from the abutment so the last pier
+          // leaves room to turn between the two approach streets.
+          const dir = !mwS && k===cnt && f._ap1 && sB===len ? -1 : 1;
+          for (const shift of [0, 5*dir, -5*dir, 9*dir, -9*dir]) {
+            if (s+shift >= sA+2 && s+shift <= sB-2 && bearing(s+shift)) break;
           }
         }
       }
@@ -2472,9 +2541,17 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
   };
   // a D11 deck: concrete edge kerbs carry the steel rails js/mwdress.js draws
   const mwBr = f.br && !isFoot && !!cwOf(f);
+  const steelRail = bridge && roadRail(f);
+  if (steelRail) {
+    drawBridgeRails(sink, f, terrain, RAILING_COL);
+    sink.at(surf);
+  }
   // outside the streets a road's edge is a sloped verge face, not the kerb body
   // below (js/batter.js; a kerbed street keeps its kerb, vergeInto)
   const faced = graded && vergeFaced(f);
+  const neighbours = faced && edgeNear(city, f, bboxOfLine);
+  if (faced && f._abut?.length && !f.rb && !trail)
+    fitBridgeBanks(sink, city, f, fr, ys, hw, terrain, neighbours, stampShaped);
   // which side of station i a point is on, as streets.vergeAt numbers it, and
   // whether the street is kerbed there (its kerb body below, no verge face)
   const sideAt = (i, x, z) => {
@@ -2618,34 +2695,20 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
       }
       sink.at(surf);
     }
-    // Bridge edges: decks run FLAT at BRIDGE_Y now — what sells the bridge is
-    // the river sunk below it, so v1's deep girder curtains are gone. A short
-    // fascia below the deck edge and a 0.9 m parapet above, both double-sided
-    // (seen from the bank AND from the deck), along the entire bridge way.
-    // (Not on a bridge a landmark models itself: js/landmarks.js landmarkBridge.)
+    // Landmark models supply their own structure below the road.
     if (f.br && !landmarkBridge(f)) {
       // A footbridge is not a motorway viaduct. Its girder face is a fraction
       // of a road bridge's, and its parapet is CONCRETE, not near-black steel
       // — the black was what turned the spiral ramp by the Pardubice flyover
       // into a charcoal wall you could see from the station.
-      const b0 = Math.max(0.02, y0 - (isFoot ? 0.25 : FASCIA));
-      const b1 = Math.max(0.02, y1 - (isFoot ? 0.25 : FASCIA));
       const t0 = y0 + (isFoot ? 1.05 : RAILING_H), t1 = y1 + (isFoot ? 1.05 : RAILING_H);
-      const sr = cr * 0.72, sg = cg * 0.72, sb = cb * 0.72;
       const { r: pr, g: pg, b: pb } = isFoot ? FOOTBRIDGE_COL : RAILING_COL;
-      // THE UNDERSIDE. A deck was its top and two girder faces: from the
-      // street under a bridge you looked up through the carriageway at the
-      // sky, and the traffic crossing it drove on nothing. A soffit between
-      // the feet of the two faces, in the shade of the deck.
-      sink.at(SURF.concrete);
-      downQuad(sink, ax - pax * hw, b0, az - paz * hw, ax + pax * hw, b0, az + paz * hw,
-        bx + pbx * hw, b1, bz + pbz * hw, bx - pbx * hw, b1, bz - pbz * hw, sr * 0.8, sg * 0.8, sb * 0.8);
+      bridgeSoffit(sink, fr, ys, i, hw, isFoot);
       sink.at(surf);
+      if (steelRail) continue;
       for (const e of [-1, 1]) {
         const X0 = ax + pax * hw * e, Z0 = az + paz * hw * e;
         const X1 = bx + pbx * hw * e, Z1 = bz + pbz * hw * e;
-        sink.quad(X0, y0, Z0, X1, y1, Z1, X1, b1, Z1, X0, b0, Z0, sr, sg, sb);
-        sink.quad(X0, b0, Z0, X1, b1, Z1, X1, y1, Z1, X0, y0, Z0, sr, sg, sb);
         if (mwBr) {
           // the motorway bridge's edge is a concrete kerb (římsa) with the
           // guard rail on it, not a dark parapet strip: on twin decks 12 m
@@ -2736,8 +2799,8 @@ function roadRibbon(sink, f, terrain, cell, key, city) {
     // The stone apron already closes the inside edge of a service loop.
     const closedSide = f._serviceLoop ? (i,x,z) =>
       Math.hypot(x-f._isl[0],z-f._isl[1])<=f._serviceLoop || kerbedSide(i,x,z) : kerbedSide;
-    vergeFacesInto(sink, f, q, per, ys, hw, terrain, edgeNear(city, f, bboxOfLine), stampShaped,
-      miru ? [cr,cg,cb] : faceCol(), closedSide, stitch, finish, edgeY, {layer:surf,cr,cg,cb});
+    vergeFacesInto(sink, f, q, per, ys, hw, terrain, neighbours, stampShaped,
+      miru ? [cr,cg,cb] : faceCol(), closedSide, stitch, finish, edgeY, {layer:surf,cr,cg,cb,concrete:SURF.concrete});
     sink.at(surf);
   }
   if (f._isl && graded) roundIslandInto(sink, f._isl[0], f._isl[1], f._isl[2], ys[0], f._serviceLoop);
@@ -3504,7 +3567,7 @@ function railWay(sink, f, terrain, cell, masts = true, city = null) {
     if (railBridge) {
       const ysB = new Float32Array(n);
       for (let i = 0; i < n; i++) ysB[i] = g[i] + base;
-      bridgeSupports(sink, f, fr, ysB, DHW, cell, terrain, false);
+      bridgeSupports(sink, f, fr, ysB, DHW, cell, terrain, false, city);
     }
   } else {
     // Crushed stone under the whole of it.
@@ -6679,7 +6742,7 @@ export function* buildChunkMeshesGen(city, cx, cz, mats, lod = 'full') {
   // what a prop stands on here: the pavement where a street has one (one
   // answer for lamps, signs, shelters and benches alike)
   const stand = standingOn(cell, key, mats.terrain, ground);
-  sink.ground = ground;               // bridgeSupports reads it: what a pier stands on
+  sink.ground = ground;
   // two more buckets beside the ground sink: textured street dressing (sign
   // faces, glass, posters) and café terraces. Both are authored at absolute
   // heights and never draped.

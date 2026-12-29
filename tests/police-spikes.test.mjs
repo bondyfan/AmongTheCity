@@ -273,6 +273,17 @@ test('one warning on a free channel only after a patrol exists, no stale radio r
   assert.ok(!p.car.siren && !f.vehicles.cars.has(p.car));
 });
 
+test('switching vehicles retires the strip without cutting off the voice on the radio',t=>{
+  const f = fixture(t), r = receiver();
+  r.channel.held = false;
+  f.tick(27,r.radio);
+  assert.ok(f.spikes.active);
+  assert.equal(r.warnings,1);
+  f.spikes.update(.05,{...f.ctx,pcar:null});
+  assert.equal(f.spikes.active,null);
+  assert.equal(r.cuts,0);
+});
+
 test('death, custody, end, immediate new case and reset remove car, blocker, mesh and warning',t=>{
   const f = fixture(t), r = receiver();
   for (const end of ['down','lying','clear','replace','reset']) {

@@ -81,7 +81,7 @@ import { streetQuality } from './street-quality.js';
 import { BrozanskaUltra } from './brozanska-ultra.js';
 import { makeSky, updateSky, todClock, EXPOSURE_DAY } from './sky.js';
 import { Minimap } from './minimap.js';
-import { initAudio, audioGraph, handCue, warmSounds, sfx, sfxOr, sfxAt, setListener, setVolume,
+import { initAudio, audioGraph, cachedSound, handCue, warmSounds, sfx, sfxOr, sfxAt, setListener, setVolume,
   aircraftAudio, crash,
   ambientStart, nearbyTrafficHum, setOpeningAudio } from './audio.js';
 import { listenerProbe } from './indoor-audio.js';
@@ -90,6 +90,7 @@ import { cropRustle } from './crop-audio.js';
 import { soundscapes } from './soundscapes/index.js';
 import { PoliceRadio } from './police-radio/dispatch.js';
 import { RadioChannel } from './police-radio/channel.js';
+import { PoliceMegaphone } from './police-megaphone.js';
 import { MusicClubs } from './clubs/world.js';
 import { carStart, carStop, carEngineStop, carDrive, carAudioFrame, carAudioState, carHorn } from './caraudio.js';
 import { bindIgnition, takeWheel, releaseWheel, toggleIgnition, ignitionStep, ignitionHint } from './ignition.js';
@@ -803,17 +804,26 @@ const _ejIdle = { gas: 0, steer: 0, brake: 0 };
 const _cbtCtx = { player: null, onFoot: true, camYaw: 0, input: null, block: false, down: false, hold: false };
 const _wntCtx = { x: 0, z: 0, onFoot: true, car: null, police: null, ambulance: null };
 let stopPoliceCue = null;
+const megaphone = new PoliceMegaphone();
 const policeRadio = new PoliceRadio(new RadioChannel(audioGraph), regionId() === 'mahe');
 function silencePoliceCue() {
   stopPoliceCue?.();
   stopPoliceCue = null;
+  megaphone.stop();
 }
 function policeCue(name, volume) {
   const settings = getSettings();
-  if (settings.chatVoice === false || !settings.volume || hospitalExit || vitals.down() || storyOver) return;
-  silencePoliceCue();
-  // Only play a warm clip. A cache miss must never speak after the transfer.
-  stopPoliceCue = handCue(name, volume, 1);
+  if (settings.chatVoice === false || !settings.volume || document.hidden || hospitalExit || vitals.down() || storyOver) return;
+  // At arrest the officer is beside the player, no longer on the PA.
+  if (name === 'voice_police_hands') {
+    stopPoliceCue = handCue(name, volume, 1);
+    return stopPoliceCue;
+  }
+  const graph = audioGraph();
+  if (!graph) return;
+  const clip = cachedSound(name);
+  if (!clip) { warmSounds([name]); return; }
+  stopPoliceCue = megaphone.play(graph, clip, volume);
   return stopPoliceCue;
 }
 function resetPoliceSpeech(detained = false) {
@@ -4787,8 +4797,8 @@ async function boot(graphicsReady) {
     say: (text, cue) => {
       const remove = policeToast(text, { icon: '🚓', kind: 'warn', ms: 3000, urgent: true });
       const stop = policeCue(cue, .95);
-      return () => {
-        if (stop && stop === stopPoliceCue) silencePoliceCue();
+      return (replacing = false) => {
+        if (!replacing && stop && stop === stopPoliceCue) silencePoliceCue();
         remove?.();
       };
     },
@@ -6402,7 +6412,7 @@ async function start(choice, playLoadingMusic, connectSettings) {
 // on the bfcache path too, where beforeunload simply never runs. Guarded and
 // nulled: single player has no `net`, and a second pagehide must not resend.
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { playerHit?.reset(); policeRadio.stop(); }
+  if (document.hidden) { playerHit?.reset(); policeRadio.stop(); silencePoliceCue(); }
 });
 window.addEventListener('pagehide', event => {
   if (event.persisted) playerHit?.reset();

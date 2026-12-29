@@ -3,6 +3,7 @@ import { miruLandingY } from './miru-landing.js';
 import { stationFloor } from './police-station/site.js';
 import { streetDetail } from './street-detail.js';
 import { BankContact } from './water/bank-contact.js';
+import { rampBankY, rampWall } from './ramp-bank.js';
 import { roadDemand, roadReady } from './road-demand.js';
 import { forecourtY } from './liege/tchantches.js';
 import { region } from './regions.js';
@@ -65,7 +66,7 @@ import { isOldBridgeWay } from './landmarks-praha.js';
 import { Terrain, groundFor } from './terrain.js';
 import { stampShaped, onQuay } from './quayedge.js';
 import { roadSegs, segmentNear, nearestSeg } from './roadsegments.js';
-import { BATTER, roadCorr, railCorr, groundUnder, railBedded, railBedY, shapesGround } from './batter.js';
+import { BATTER, FACE_MAX, roadCorr, railCorr, groundUnder, railBedded, railBedY, shapesGround } from './batter.js';
 import { Canopy } from './canopy.js';
 import { GroundClass } from './groundclass.js';
 import { brookAt } from './water/brook.js';
@@ -2000,7 +2001,7 @@ export class CityWorld {
     const cell = surfaceCell(this.city, x, z);
     if (!cell) { _surf.y = ground; return _surf; }
     levels.reset(near, rise);
-    let shoulder = -Infinity;
+    let shoulder = -Infinity, bankY = -Infinity;
     for (const r of cell.roads) {
       const trail = !r.d && motorTrack(r);
       if (!r.d && !trail && !airPavement(r)) continue;
@@ -2010,7 +2011,8 @@ export class CityWorld {
       // is a surface a wheel can be put on, 12 cm up, and a bus lay-by is
       // carriageway the centreline's width does not know about.
       const vg = r.br || !r.d ? null : streetOf(r);
-      const reach = half + (vg ? VERGE_REACH : 0.6) + (r._bays ? BAY_W : 0);
+      const ramp = r._abut?.length && r.d && !r.br && !r.rb;
+      const reach = half + (vg ? VERGE_REACH : ramp ? FACE_MAX : 0.6) + (r._bays ? BAY_W : 0);
       const bb = lineBB(r);
       if (x < bb[0] - reach || x > bb[2] + reach || z < bb[1] - reach || z > bb[3] + reach) continue;
       if (r._serviceLoop) {
@@ -2033,6 +2035,15 @@ export class CityWorld {
       if (bd < reach) {
         if (streetMouth(r, bs, x, z)) continue;
         const bay = r._bays ? bayAt(r, bs, be) : 0;
+        const offset = bd - r.w/2;
+        if (ramp && !bay && offset>0 && offset<=FACE_MAX && bs>0 && bs<r._len) {
+          const y = rampBankY(this,r,bs,be,offset);
+          if (y!=null) {
+            levels.add(y);
+            bankY = Math.max(bankY,y);
+            continue;
+          }
+        }
         if (bd < half + bay) {
           if ((trail || bd > r.w/2 + bay) && onOtherStreet(cell,r,x,z)) continue;
           // Follow the same vertical profile as the rendered carriageway.
@@ -2082,7 +2093,7 @@ export class CityWorld {
     if (shoulder > levels.best + LEVEL_GAP) levels.add(shoulder);
     const pier = this.piers?.floor(x,z);
     if (Number.isFinite(pier)) levels.add(pier);
-    if (levels.best > -Infinity) { _surf.y = levels.best; _surf.road = true; return _surf; }
+    if (levels.best > -Infinity) { _surf.y = levels.best; _surf.road = levels.best !== bankY; return _surf; }
     const floor = Number.isFinite(near)
       ? groundUnder(x, z, ground, this._groundEntries(x, z), this.terrain, this._shapedAt) : ground;
     // The first real elevation can be hundreds of metres above a provisional
@@ -2686,6 +2697,7 @@ export class CityWorld {
     // deck overhead or the street under this bridge, is not in its way
     // (js/levelsep.js). Asked without a level, everything is, as it always was.
     const lv = opts?.y ?? opts?.yLo ?? opts?.aboveY;
+    if (opts?.wholeCarBarriers && rampWall(this,pos,radius,lv)) pushed = true;
     if (collideFragnee(pos, radius, lv)) pushed = true;
     if (this.pernerka?.collide(pos, radius, lv)) pushed = true;
     if (this.oldSquare?.collide(pos, radius, lv)) pushed = true;

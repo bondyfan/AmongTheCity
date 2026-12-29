@@ -739,14 +739,14 @@ const TOOLS = { M, greenhouse, headlamp, taillamp, flanks, fin, wipers, plinth, 
 
 // ---- buildCar(kind, K) -----------------------------------------------------
 function assemble(kind, K, lod, cut) {
-  const st = STYLE[kind] ?? {};
+  const st = K.exterior?.style ?? STYLE[kind] ?? {};
   const ax = K.axle ?? (K.len / 2 - K.wheelR - 0.35);
   const style = { ...st, arches: st.arches === 'front' ? [-ax] : undefined };
   const S = makeShape(K, style);
   const c = context(K, S, lod);
   c.kind = kind;
   c.zs = buildHull(S, { paint: c.paint, dark: c.detail, lod, linerMat: M.liner }).zs;
-  const dress = profiles[kind] ? islandBody : DRESS_NEW[kind] ?? (DRESS[kind] ? null : DRESS_NEW.octavia);
+  const dress = K.exterior?.dress ?? (profiles[kind] ? islandBody : DRESS_NEW[kind] ?? (DRESS[kind] ? null : DRESS_NEW.octavia));
   if (dress) dress(c, TOOLS); else DRESS[kind](c);
   // Door-top ledges, for the one car the player sits in. From the driver's
   // seat the door skin is a backface, so between the top of the door card and
@@ -792,7 +792,7 @@ function assemble(kind, K, lod, cut) {
     }
   }
   for (const s of [c.paint, c.glass, c.detail, c.head, c.tail, c.brake, c.indicator]) if (s) s.warp(S.warp);
-  if (c.lenses) driverLenses.set(kind, c.lenses.map(({ first, sg, mx, my, mz, ms }) => ({
+  if (c.lenses && !K.exterior) driverLenses.set(kind, c.lenses.map(({ first, sg, mx, my, mz, ms }) => ({
     side: sg, mount: { x: mx, y: my, z: mz, scale: ms },
     beltAt: z => S.edgeAt(z, 7),
     vertices: c.detail.p.slice(first, first + 17 * 3),
@@ -813,7 +813,7 @@ export function buildCar(kind, K, cut = null) {
   const near = assemble(kind, K, false, cut), far = assemble(kind, K, true, null);
   const S = near.S;
   return {
-    shape: S, near, far, wx: near.wx, style: STYLE[kind] ?? {},
+    shape: S, near, far, wx: near.wx, style: K.exterior?.style ?? STYLE[kind] ?? {},
     wheel: [-1, 1].map((side) => wheelGeo(K.wheelR, near.W, near.design, side, false)),
   };
 }

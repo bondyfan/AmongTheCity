@@ -18,6 +18,26 @@ function pursuit() {
   return { ctx, orders, spoken, step };
 }
 
+test('getting out mid-command waits for the driver line and preserves its echo', () => {
+  const {ctx,orders,step,spoken} = pursuit();
+  const stops = [];
+  orders.say = (text,cue) => {
+    spoken.push(cue);
+    return replacing => stops.push(!!replacing);
+  };
+  Object.assign(ctx,{onFoot:false,pcar:{}});
+  step(.5);
+  Object.assign(ctx,{onFoot:true,pcar:null});
+  step(1);
+  assert.deepEqual(spoken,['voice_police_driver_stop']);
+  assert.deepEqual(stops,[]);
+  step(.6);
+  assert.deepEqual(spoken,['voice_police_driver_stop','voice_police_last_warning']);
+  assert.deepEqual(stops,[true]);
+  orders.reset();
+  assert.deepEqual(stops,[true,false]);
+});
+
 test('one star never threatens, two warn then require disobedience', () => {
   for (const car of [false,true]) {
     const {ctx,step,spoken,orders} = pursuit();

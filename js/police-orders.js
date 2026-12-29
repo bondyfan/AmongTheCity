@@ -40,7 +40,10 @@ export class PoliceOrders {
   }
 
   issue(order) {
-    this.cancel?.();
+    // Re-evaluate the requested order as the last syllable finishes.
+    // A real reset still silences both the voice and the wall reflections.
+    if (this.voiceLeft > .12) return false;
+    this.cancel?.(true);
     this.order = order;
     this.voiceLeft = order[2];
     this.wait = this.voiceLeft + (order === WARNING || order === DRIVER_WARNING ? RESPONSE_TIME : .7);

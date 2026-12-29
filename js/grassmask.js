@@ -30,6 +30,7 @@ import { channelReach } from './water/brook-survey.js';
 import { pavingBorder, onPaving, trimLawn } from './grass-paving.js';
 import { trimMemorialPaths } from './staromak/lawn.js';
 import { bankHeight } from './grass-slope.js';
+import { pointOn } from './corridorgeom.js';
 import { centreGrowth, trackFinish, trackRelief } from './forest-track.js';
 import { trackBorders } from './forest-track-contact.js';
 import { parcelHeight, PASTURE } from './meadow.js';
@@ -86,11 +87,11 @@ function openGrass(g) {
 export class GrassMask {
   /** @param city the indexed city; @param ground the sealed-ground raster;
    *  @param terrain lets the mask see the corridor benching (shear zones) */
-  constructor(city, ground = null, terrain = null, built = null) {
+  constructor(city, ground = null, terrain = null, built = null, ribbonAt = null) {
     this.city = city;
     this.ground = ground;
     this.terrain = terrain;
-    this.yards = built && czech ? new YardCover(built) : null;
+    this.yards = built && czech ? new YardCover(built,ribbonAt) : null;
     this.masks = new Map();           // chunk key → Uint8Array(N*N)
     this.queue = [];                  // keys waiting to be rasterised
     this._queued = new Set();
@@ -131,7 +132,11 @@ export class GrassMask {
    * it is bare, and the chunk goes on the queue.
    */
   heightAt(x, z, raised = false, edge = null) {
-    if (edge) { edge.distance = edge.second = Infinity; edge.dynamic = false; edge.floor = NaN; edge.track = false; }
+    if (edge) {
+      edge.distance = edge.second = Infinity;
+      edge.dynamic = false; edge.floor = NaN; edge.track = false;
+      edge.gradeX = edge.gradeZ = 0;
+    }
     const key = chunkKey(x, z);
     const m = this.masks.get(key);
     if (!m) { this.request(key); return -1; }
@@ -201,8 +206,10 @@ export class GrassMask {
     // just outside the cut. Follow the same triangles across that join
     // for the foreground, without indexing distant level chunks.
     if (cm && m.cut && (m.cut[index] || edge?.detail)) {
-      const y=bankHeight(this.yards,key,m.owners,x,z);
+      const bank = m.cut[index] & BRIDGE_BANK;
+      const y=bankHeight(this.yards,key,m.owners,x,z,bank ? edge : null);
       if (m.cut[index] && !Number.isFinite(y)) return 0;
+      if (bank && edge && edge.gradeX**2+edge.gradeZ**2 > 1.5**2) return 0;
       if (edge && Number.isFinite(y)) edge.floor=y;
     }
     if (cm && cm!==VERGE_ONLY && m.brookZone?.[index]===0) {
@@ -359,8 +366,9 @@ export class GrassMask {
       for (const r of rails) {
         if (!r.br && r.p?.length > 1) yield* shearLine(m, x0, z0, r, 2.2 + 4.5, this.terrain);
       }
+      if (this.yards) markBanks(m,this.city.chunkIndex,ci,cj);
       if (m.cut) {
-        m.owners=new Set([key]);
+        (m.owners ??= new Set()).add(key);
         for (const g of cell.green) if (g._home) m.owners.add(g._home);
       }
     }
@@ -432,6 +440,38 @@ export class GrassMask {
 // ---- rasterisers -----------------------------------------------------------
 // Both write into the chunk's own N×N grid and clip to it, so a feature
 // straddling two chunks stamps the part that belongs to each and nothing else.
+
+const BRIDGE_BANK = 2;
+// Slopes can cross the cell boundary beyond the road mask's margin.
+function markBanks(m,index,ci,cj) {
+  const seen = new Set();
+  for (let i=ci-1; i<=ci+1; i++) for (let j=cj-1; j<=cj+1; j++) {
+    for (const r of index.get(i+','+j)?.roads ?? []) {
+      if (!r._abut?.length || !r.d || r.br || seen.has(r)) continue;
+      seen.add(r);
+      for (const at of r._abut) markBank(m,ci*CHUNK,cj*CHUNK,r,at);
+    }
+  }
+}
+
+// At an abutment the bank continues down the sides and underneath the
+// span. Include one survey interval past the lip, even outside the cut
+// of the upper road. Only the rendered triangles know the lower slope.
+function markBank(m,x0,z0,r,at) {
+  const {x,z} = pointOn(r,at);
+  const radius = (r.w ?? 3)/2 + 20;
+  if (x+radius<x0 || x-radius>x0+CHUNK) return;
+  const j0 = Math.max(0,Math.ceil((z-radius-z0)/RES-.5));
+  const j1 = Math.min(N-1,Math.floor((z+radius-z0)/RES-.5));
+  for (let j=j0; j<=j1; j++) {
+    const dx=Math.sqrt(Math.max(0,radius**2-(z0+(j+.5)*RES-z)**2));
+    const a=Math.max(0,Math.ceil((x-dx-x0)/RES-.5));
+    const b=Math.min(N-1,Math.floor((x+dx-x0)/RES-.5));
+    if (b<a) continue;
+    (m.cut ??= new Uint8Array(N*N)).fill(BRIDGE_BANK,j*N+a,j*N+b+1);
+    if (r._home) (m.owners ??= new Set()).add(r._home);
+  }
+}
 
 /**
  * Clear cells whose raw ground stands above the corridor bench — the cap is

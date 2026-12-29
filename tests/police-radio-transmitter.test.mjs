@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { transmit } from '../js/police-radio/transmitter.js';
+import { RadioChannel } from '../js/police-radio/channel.js';
+import { PoliceMegaphone } from '../js/police-megaphone.js';
 import { clips } from '../js/police-radio/clips.js';
 import { description } from '../js/police-radio/phrases.js';
 import { initAudio } from '../js/audio.js';
@@ -31,6 +33,9 @@ function fixture() {
   }
   const ctx = {
     currentTime: 0,
+    createDelay: () => Object.assign(node(), {delayTime:param()}),
+    createStereoPanner: () => Object.assign(node(), {pan:param()}),
+    createConstantSource() { return Object.assign(this.createBufferSource(), {offset:param()}); },
     createGain:node, createBiquadFilter:node, createDynamicsCompressor:node, createWaveShaper:node, createAnalyser:node,
     createBuffer(channels, frames) {
       const data = new Float32Array(frames);
@@ -99,9 +104,54 @@ test('a command ducks both voice and effects, then restores the same output gain
   }
   f.ctx.currentTime = .3;
   tx.duck(true);
-  assert.ok(level.events.at(-1)[0] < level.value / 4);
+  close(level.events.at(-1)[0],level.value * .38);
   tx.duck(false);
   assert.equal(level.events.at(-1)[0],level.value);
+});
+
+test('a reply overlaps only the final 145 ms, custody can still stop both voices', () => {
+  for (const warning of [false,true]) {
+    const f = fixture();
+    const channel = new RadioChannel(() => f);
+    channel.graph = f;
+    channel.bank = f.bank;
+    channel.play([['lost1',0]]);
+    assert.ok(channel.busy(true));
+    f.ctx.currentTime = channel.current.handover - .10;
+    assert.ok(!channel.busy(true) && channel.busy());
+    const clip = warning ? {duration:2} : f.bank;
+    if (warning) channel.playSpikeWarning(clip);
+    else channel.play([['coords1',0]]);
+    const [a,b] = f.sources.filter(s => s.buffer === f.bank || s.buffer === clip);
+    close(a.at + a.duration - b.at,.145);
+    assert.ok(a.next && b.next);
+    assert.equal(a.end,undefined);
+    f.ctx.currentTime = b.at + .04;
+    channel.release();
+    assert.ok(f.sources.every(s => s.end === f.ctx.currentTime));
+    assert.ok(f.nodes.every(n => n.next === null));
+  }
+});
+
+test('megaphone reflections survive the last word, reset silences even overlapping returns', () => {
+  const f = fixture();
+  const horn = new PoliceMegaphone();
+  const graph = {ctx:f.ctx, master:{}};
+  const buffer = {duration:2.1};
+  horn.play(graph,buffer,.95);
+  const [speech,tail] = f.sources;
+  assert.equal(speech.buffer,buffer);
+  const delays = f.nodes.filter(n => n.delayTime).map(n => n.delayTime.value);
+  assert.ok(delays.length >= 3 && Math.max(...delays) > .35);
+  assert.ok(tail.end > speech.at + buffer.duration + Math.max(...delays));
+  tail.onended();
+  assert.ok(f.nodes.every(n => n.next === null));
+  horn.play(graph,buffer,.95);
+  f.ctx.currentTime += 2;
+  horn.play(graph,buffer,.95);
+  horn.stop();
+  assert.ok(f.nodes.every(n => n.next === null));
+  assert.equal(horn.voices.size,0);
 });
 
 test('stop disconnects the entire graph immediately, even before start or while spelling a plate', () => {

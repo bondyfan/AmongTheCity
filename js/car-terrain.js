@@ -90,9 +90,10 @@ export function endCarTerrain(car, world, kind, rearShare, gas, hb, foot, dt) {
   const k = 1 - Math.exp(-19 * dt);
   for (let i = 0; i < 4; i++) {
     const w = s.wheels[i], front = i < 2;
-    if (car.air) {
+    if (car.air || (s.support != null && !(s.support & (1 << i)))) {
       wheelPoint(w, car, i, Math.cos(car.heading), -Math.sin(car.heading));
       w.y = car.y; w.id = null;
+      s.refresh = 0;
       seatWheel(w, false, dt, true);
     } else if (w.id == null) {
       // The road fast path has no slope triangle. Follow the deck's rise.

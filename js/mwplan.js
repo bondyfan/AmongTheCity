@@ -143,9 +143,9 @@ function carriageway(f) {
 
 // is (x, z) on the asphalt of a drivable road other than `self` that is on the
 // same level (an overpass above or a road under a viaduct does not count)
-function onOther(roads, self, x, z, grow) {
+function onOther(roads, self, x, z, grow, continuation) {
   for (const o of roads) {
-    if (o === self || !o.d || !o.p || (o.l ?? 0) !== (self.l ?? 0)) continue;
+    if (o === self || o === continuation || !o.d || !o.p || (o.l ?? 0) !== (self.l ?? 0)) continue;
     if (o.t === 'motorway' && self.t === 'motorway' && cwOf(o) === cwOf(self)) continue;   // our own next piece
     const half = (o.w ?? 3) / 2 + grow, p = o.p;
     for (let k = 0; k < p.length - 1; k++) {
@@ -220,6 +220,27 @@ export function interchangeSlip(road) {
   return value;
 }
 
+// A ramp bridge has a rail on BOTH edges, drawn and solved by bridge-rails.
+// The roadside W-beam meets its end shoe, even if the tangent changes.
+export function slipDeck(f) {
+  return f.br && !f.rb && f.w >= 5 && interchangeSlip(f);
+}
+
+function slipJoint(roads, node, entering, terrain) {
+  for (const road of roads) {
+    if (!slipDeck(road) || (entering ? road._j0 : road._j1)) continue;
+    const p = road.p, [x,z] = entering ? p[0] : p.at(-1);
+    if (x !== node[0] || z !== node[1]) continue;
+    const i = entering ? 0 : p.length-2;
+    const dx = p[i+1][0]-p[i][0], dz = p[i+1][1]-p[i][1];
+    const length = Math.hypot(dx,dz);
+    if (length < .01) continue;
+    const s = entering ? 0 : road._len ?? lenOf(p);
+    const scale = (road.w/2 - .17)/length;
+    return {road, x:-dz*scale, z:dx*scale, y:deckY(road,s,x,z,terrain)};
+  }
+}
+
 const slipCells = new WeakMap();
 export function hasInterchangeSlip(cell) {
   if (!cell?.roads) return false;
@@ -244,7 +265,7 @@ export function barrierPlan(cell, key, terrain, grow = 0, city) {
   }
   for (const f of cell.roads) {
     const cw = cwOf(f), slip = !cw && interchangeSlip(f);
-    if (!cw && !slip) continue;
+    if (!cw && (!slip || slipDeck(f))) continue;
     const lay = laneLayout(f);
     const rh = lay.ribbonHalf, pcw = PARTNER[cw];
     const p = f.p;
@@ -252,6 +273,8 @@ export function barrierPlan(cell, key, terrain, grow = 0, city) {
     // deck's kerb) and 0.2 m up: over the last FLARE m before a deck of the
     // same carriageway it bends there instead of jumping
     const len = f._len ?? lenOf(p);
+    const start = slip && !f.br && slipJoint(neighbours,p[0],false,terrain);
+    const end = slip && !f.br && slipJoint(neighbours,p.at(-1),true,terrain);
     const br0 = !!cw && !f.br && (deckAt(cw, p[0]) || bridgeAt(cell, f, cw, p[0], false));
     const br1 = !!cw && !f.br && (deckAt(cw, p[p.length - 1]) || bridgeAt(cell, f, cw, p[p.length - 1], true));
     // the open runs of this way in this cell, one per kind and side
@@ -313,8 +336,11 @@ export function barrierPlan(cell, key, terrain, grow = 0, city) {
         const lxp = x + lx * ro, lzp = z + lz * ro;
         if (wantL && onOther(neighbours, f, lxp, lzp, 1.2)) wantL = false;
         // ---- the right side: the outer guard rail ----
-        const rx = x - lx * ro, rz = z - lz * ro;
-        const wantR = !onOther(neighbours, f, rx, rz, f.br ? 0.4 : 1.8);
+        const joint = start && s < FLARE && (!end || s < len/2) ? start : end && len-s < FLARE && end;
+        const blend = joint ? 1 - (joint === start ? s : len-s)/FLARE : 0;
+        const rx = x - lx * ro + (joint ? (joint.x + lx*ro)*blend : 0);
+        const rz = z - lz * ro + (joint ? (joint.z + lz*ro)*blend : 0);
+        const wantR = !onOther(neighbours, f, rx, rz, f.br ? 0.4 : 1.8, joint?.road);
         if (mine || med || lrail || rrail) {
           const y = deckY(f, s, x, z, terrain), ry = y + BRIDGE_KERB * fl;
           if (wantM) med = push(med, K_MEDIAN, (x + _q.x) / 2, (z + _q.z) / 2, y, -lx, -lz, d / 2 - FILL_IN, s, !pm, -1);
@@ -322,7 +348,8 @@ export function barrierPlan(cell, key, terrain, grow = 0, city) {
           // w on a rail: 1 when its posts stand on a deck (never down to the ground)
           if (wantL) lrail = push(lrail, K_RAIL, lxp, lzp, ry, -lx, -lz, f.br ? 1 : 0, s, !pl, -1);
           else lrail = close(lrail, true);
-          if (wantR) rrail = push(rrail, K_RAIL, rx, rz, ry, lx, lz, f.br ? 1 : 0, s, !pr, 1);
+          const rightY = joint && blend > .999 ? joint.y : ry;
+          if (wantR) rrail = push(rrail, K_RAIL, rx, rz, rightY, lx, lz, f.br ? 1 : 0, s, !pr, 1);
           else rrail = close(rrail, true);
           if (slip && rrail && atEnd) {
             const tip = p[p.length - 1];

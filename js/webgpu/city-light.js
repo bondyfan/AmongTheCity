@@ -44,11 +44,16 @@ export function carShade(cars,g,out,k) {
   cars.push({x:x+dx*mid,y,z:z+dz*mid,dx,dz,width,length,height:max.y,d});
 }
 
-// Reuse the live halo, which already tracks the active bank and its colour.
-// No second blinker clock and no light left behind by a removed patrol.
+// The halo's world matrix stays on the active LED bank. Its local Y is
+// the normal of the bar, including suspension, banking and road grade.
+export const beaconReach = 52;
 export function beacon(lights,sprite,eye) {
+  const power=sprite.userData.beaconPower ?? 1;
+  if (!sprite.visible || !sprite.material.visible || power<=0) return;
   const m=sprite.matrixWorld.elements, x=m[12]-eye.x,y=m[13]-eye.y,z=m[14]-eye.z;
-  if(x*x+y*y+z*z<40*40) lights.push({x,y,z,beacon:sprite.material.color});
+  if (x*x+y*y+z*z>=beaconReach*beaconReach) return;
+  const s=1/Math.max(.001,Math.hypot(m[4],m[5],m[6]));
+  lights.push({x,y,z,beacon:sprite.material.color,power,ux:m[4]*s,uy:m[5]*s,uz:m[6]*s});
 }
 
 export const cityLight=/* wgsl */ `

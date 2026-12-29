@@ -33,35 +33,47 @@ function indexGround(group,mesh) {
   return grid;
 }
 
-function slopeHeight(group,mesh,x,z,y) {
+function slopeHeight(group,mesh,x,z,y,edge) {
   if(!mesh?.geometry)return y;
   if(!grids.has(mesh))grids.set(mesh,indexGround(group,mesh));
   const faces=grids.get(mesh).get(cell(x,z));
   if(faces)for(const f of faces) {
     const a=((x-f.x)*f.h-(z-f.z)*f.w)/f.det;
     const b=((z-f.z)*f.u-(x-f.x)*f.v)/f.det;
-    if(a>=0 && b>=0 && a+b<=1)y=Math.max(y,f.y+f.dy*a+f.dz*b);
+    if(a<0 || b<0 || a+b>1)continue;
+    const height=f.y+f.dy*a+f.dz*b;
+    if(height<=y)continue;
+    y=height;
+    if(edge) {
+      // Gradient of the same triangle as the root, in world metres.
+      edge.gradeX=(f.dy*f.h-f.dz*f.v)/f.det;
+      edge.gradeZ=(f.dz*f.u-f.dy*f.w)/f.det;
+    }
   }
   return y;
 }
 
 // A park can be drawn by its home chunk over a lower, road-cut photo
 // in another chunk. Track both owners as their meshes arrive or leave.
-export function bankHeight(yards,key,owners,x,z) {
+export function bankHeight(yards,key,owners,x,z,edge=null) {
   if(!yards)return -Infinity;
   const ground=yards.ground(key);
   if(!ground.surfaces) {
     ground.surfaces=[];
     for(const home of owners) {
-      const {group}=yards.ground(home);
-      if(!group)continue;
-      for(const mesh of group.children) {
-        if(mesh.geometry?.attributes.surf)
-          ground.surfaces.push({group,mesh});
+      // The far end of a long approach can be in view while its home
+      // chunk only has ground, with the road in a separate streamed group.
+      const owner=yards.ground(home);
+      for(const group of [owner.group,owner.ribbon]) {
+        if(!group)continue;
+        for(const mesh of group.children) {
+          if(mesh.geometry?.attributes.surf)
+            ground.surfaces.push({group,mesh});
+        }
       }
     }
   }
-  let y=slopeHeight(ground.group,ground.mesh,x,z,-Infinity);
-  for(const entry of ground.surfaces)y=slopeHeight(entry.group,entry.mesh,x,z,y);
+  let y=slopeHeight(ground.group,ground.mesh,x,z,-Infinity,edge);
+  for(const entry of ground.surfaces)y=slopeHeight(entry.group,entry.mesh,x,z,y,edge);
   return y;
 }

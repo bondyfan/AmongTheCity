@@ -26,6 +26,7 @@
 
 import { APPROACH_LENGTH, loopDistance } from './mini-roundabout.js';
 import { roadSegs, segmentNear, nearestSeg } from './roadsegments.js';
+import { pointOn } from './corridorgeom.js';
 import { LAYER_Y, CHUNK } from './config.js';
 import { bridgeDeckHeight, roadGradeY, railGradeY, streetOf } from './geo.js';
 import { vergeLift, vergeAt } from './streets.js';
@@ -279,11 +280,39 @@ export const WALL_COL = [0.27, 0.26, 0.24];   // (0x8f8c86, the bridge supports'
  * ground (or, past FACE_MAX, down to the ground: a step only a broken profile
  * makes). The crossing is interpolated between the sample offsets.
  */
-export function faceRun(px, pz, nx, nz, Y, entries, terrain, shaped) {
+export function faceRun(px, pz, nx, nz, Y, entries, terrain, shaped, approach) {
   let pe = 0;
   let ph = Y - (groundUnder(px, pz, terrain.heightAt(px, pz), entries, terrain, shaped) - 0.02);
   _run.wall = 0;
   if (ph <= 0) { _run.e = 0; _run.y = Y; _run.toe = Y; return _run; }
+  // A parallel street can pin the survey low all the way across a
+  // bridge approach. Leave its lane clear. Where a grass slope no longer
+  // fits, carry the remainder on a retaining wall.
+  if (approach && ph > .3) {
+    let limit = FACE_MAX;
+    for (const {r} of entries) {
+      if (!r.d || r===approach || r.br) continue;
+      const s = nearestSeg(r,px,pz,limit+2,_deckNear);
+      if (!Number.isFinite(_deckNear.d)) continue;
+      const p = pointOn(r,s);
+      const gap = (p.x-px)*nx+(p.z-pz)*nz;
+      if (gap<=0 || Math.abs(nx*p.tx+nz*p.tz)>.25) continue;
+      const grade = roadGradeY(r,s,terrain);
+      if (grade!=null && grade+LAYER_Y.road < Y-.25)
+        limit = Math.min(limit, Math.max(WALL_RUN,gap-1.65));
+    }
+    if (limit < FACE_MAX) {
+      const x=px+nx*limit, z=pz+nz*limit;
+      const foot=groundUnder(x,z,terrain.heightAt(x,z),entries,terrain,shaped);
+      if (Y-foot > limit/BATTER) {
+        _run.e=limit;
+        _run.y=Math.max(foot-.02,Y-limit);
+        _run.toe=foot-.12;
+        _run.wall=1;
+        return _run;
+      }
+    }
+  }
   let G;
   for (const e of STEPS) {
     const x = px + nx * e, z = pz + nz * e;
@@ -366,6 +395,7 @@ export function vergeFacesInto(sink, f, q, per, ys, hw, terrain, entries, shaped
   const n = q.length;
   const run = new Float32Array(n * 2), fy = new Float32Array(n * 2), ty = new Float32Array(n * 2);
   const wl = new Uint8Array(n * 2);
+  const approach = f._abut?.length && f.d && !f.br && !f.rb ? f : null;
   const hit = {};
   let joins, covered;
   for (let i = 0; i < n; i++) {
@@ -390,9 +420,26 @@ export function vergeFacesInto(sink, f, q, per, ys, hw, terrain, entries, shaped
           run[o] = 0; fy[o] = Y; ty[o] = Y; continue;
         }
       }
-      const r = faceRun(px, pz, nx, nz, Y, entries, terrain, shaped);
+      const r = faceRun(px, pz, nx, nz, Y, entries, terrain, shaped, approach);
       run[o] = r.e; fy[o] = r.y; ty[o] = r.toe; wl[o] = r.wall;
     }
+  }
+  // The cut end of a raised approach is exposed under the adjoining
+  // bridge. Close the space between the two retaining walls.
+  if (approach) for (const i of [0,n-1]) {
+    const a=2*i, b=a+1;
+    if (!wl[a] || !wl[b] || !f._abut.some(s=>Math.abs(s-(i ? f._len : 0))<.01)) continue;
+    const [x,z]=q[i], [nx,nz]=per[i], [u,v]=q[i ? i-1 : 1];
+    if (siblingTop(x,z,f,entries,terrain)>-Infinity) continue;
+    const left=hw+run[a], right=hw+run[b], bottom=Math.min(ty[a],ty[b]);
+    const layer=sink.layer, y=ys[i];
+    if (paving?.concrete!=null) sink.at(paving.concrete);
+    const face=(l,h,r,k)=>wallQuad(sink,x+nx*l,z+nz*l,x+nx*r,z+nz*r,
+      h,k,bottom,bottom,x-u,z-v,...WALL_COL);
+    face(-left,fy[a],-hw,y);
+    face(-hw,y,hw,y);
+    face(hw,y,right,fy[b]);
+    if (paving?.concrete!=null) sink.at(layer);
   }
   for (let i = 0; i < n - 1; i++) {
     for (let s = 0; s < 2; s++) {
@@ -423,8 +470,12 @@ export function vergeFacesInto(sink, f, q, per, ys, hw, terrain, entries, shaped
       } else upQuad(sink, X0, Y0, Z0, X1, Y1, Z1, F1x, fy[b], F1z, F0x, fy[a], F0z, cr, cg, cb);
       // the toe: into the ground, so no crease of it opens a slit under the face
       // (or the abutment wall, where the bank could not be built)
-      if (wl[a] || wl[b]) wallQuad(sink, F0x, F0z, F1x, F1z, fy[a], fy[b], ty[a], ty[b], ax + bx, az + bz, WALL_COL[0], WALL_COL[1], WALL_COL[2]);
-      else if (material===col && !crossing) {
+      if (wl[a] || wl[b]) {
+        const layer=sink.layer;
+        if (approach && paving?.concrete!=null) sink.at(paving.concrete);
+        wallQuad(sink, F0x, F0z, F1x, F1z, fy[a], fy[b], ty[a], ty[b], ax + bx, az + bz, ...WALL_COL);
+        if (approach && paving?.concrete!=null) sink.at(layer);
+      } else if (material===col && !crossing) {
         // Continue the slope into the terrain instead of exposing a dark
         // vertical seam wherever the interpolated ground dips at its foot.
         const da=Math.min(run[a],.12*BATTER), db=Math.min(run[b],.12*BATTER);

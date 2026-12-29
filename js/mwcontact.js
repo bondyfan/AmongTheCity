@@ -1,6 +1,6 @@
 // A motorway barrier is a long, thin surface. Test the driven car once
 // per physics substep against its road-facing profile, in the car's frame.
-import { hullParts } from './carhull.js';
+import { hullParts, pushOutPart } from './carhull.js';
 import { K_MEDIAN, MEDIAN_PROFILE, RAIL_PROFILE, RAIL_BACK, STEP, STRIDE, TERMINAL_DROP } from './mwplan.js';
 
 const parts = [];
@@ -67,6 +67,19 @@ function take(out, depth, nx, nz, dx, dz) {
   }
 }
 
+// A nose driving lengthwise into an exposed end meets the end shoe
+// before it crosses the plane of the long face.
+function shoe(car,p,run,i,tx,tz,out) {
+  const {v,top,width}=run, r=width*.5;
+  const y = car.y-v[i+2];
+  if (y>top || y< -1.6) return;
+  const x = v[i]+r*(v[i+3]+tx), z = v[i+1]+r*(v[i+4]+tz);
+  const point = {x,z};
+  if (!pushOutPart(point,r,p)) return;
+  const dx=x-point.x, dz=z-point.z, depth=Math.hypot(dx,dz);
+  if (depth>1e-6) take(out,depth,dx/depth,dz/depth,x-car.x,z-car.z);
+}
+
 function piece(car, p, run, a, out) {
   const v = run.v, b = a + STRIDE, median = run.k === K_MEDIAN;
   const x = p.x - v[a], z = p.z - v[a+1];
@@ -92,7 +105,12 @@ function piece(car, p, run, a, out) {
   const y0 = v[a+2] - (!median && !a && (run.ends & 1) ? TERMINAL_DROP : 0);
   const y1 = v[b+2] - (!median && b + STRIDE === v.length && (run.ends & 2) ? TERMINAL_DROP : 0);
   const y = car.y - y0, slope = (y1 - y0) / length;
-  if (car.y > Math.max(y0, y1) + 1 || car.y < Math.min(y0, y1) - 2.5) return;
+  const sections = run.sections;
+  if (car.y > Math.max(y0, y1) + (run.top ?? 1) || car.y < Math.min(y0, y1) - 2.5) return;
+  if (sections) {
+    if (!a && along < 0) return shoe(car,p,run,a,tx,tz,out);
+    if (b+STRIDE===v.length && along>length) return shoe(car,p,run,b,-tx,-tz,out);
+  }
   const profile = median ? MEDIAN_PROFILE : RAIL_PROFILE;
   const points = skinOf(car);
   if (!points) {
@@ -102,13 +120,20 @@ function piece(car, p, run, a, out) {
     const lz = Math.abs(w) < 1e-6 ? 0 : -Math.sign(w)*(p.hl-p.rc) - w*p.rc;
     const dx = lx*p.ch + lz*p.sh, dz = lz*p.ch - lx*p.sh;
     const t = along + dx*tx + dz*tz;
-    if (t >= 0 && t <= length) {
+    if (t >= 0 && t <= length && sections) {
+      const base = y-t*slope+lx*(car._gr ?? 0)-lz*(car._gp ?? 0);
+      for (const section of sections) {
+        if (base > section.face.at(-1)[1] || base+1.5 < section.face[0][1]) continue;
+        const offset = back ? -section.back : section.face[1][0];
+        take(out, offset-distance-lx*u-lz*w, nx,nz,p.x-car.x+dx,p.z-car.z+dz);
+      }
+    } else if (t >= 0 && t <= length) {
       const offset = back ? RAIL_BACK : median ? profile[2][0] : profile[1][0];
       take(out, offset - distance - lx*u - lz*w, nx, nz, p.x-car.x+dx, p.z-car.z+dz);
     }
     return;
   }
-  const max = back ? RAIL_BACK : median ? profile[0][0] : profile[1][0];
+  const max = sections ? run.width : back ? RAIL_BACK : median ? profile[0][0] : profile[1][0];
   const low = profile[0][1], high = profile.at(-1)[1];
   const right = tx*p.ch - tz*p.sh, aft = tx*p.sh + tz*p.ch;
   const roll = car._gr ?? 0, pitch = car._gp ?? 0;
@@ -118,6 +143,14 @@ function piece(car, p, run, a, out) {
     const t = along + right*lx + aft*lz;
     if (t < -.01 || t > length + .01) continue;
     const h = y + points[i+1] + lx*roll - lz*pitch - t*slope;
+    if (sections) {
+      for (const section of sections) {
+        if (h < section.face[0][1] || h > section.face.at(-1)[1]) continue;
+        take(out,(back ? -section.back : face(section.face,h))-d,nx,nz,
+          lx*p.ch + lz*p.sh, lz*p.ch - lx*p.sh);
+      }
+      continue;
+    }
     if (h < low || h > high) continue;
     take(out, (back ? RAIL_BACK : face(profile, h)) - d, nx, nz,
       lx*p.ch + lz*p.sh, lz*p.ch - lx*p.sh);

@@ -9,7 +9,7 @@ import { townUniforms } from '../street-light.js';
 import { headMat, tailMat, brakeMat, lampsOn } from '../carpaint.js';
 import { NIGHT } from '../facadeatlas.js';
 import { packCityLights } from './distant-lights.js';
-import { citySize, packDistrict } from './city-light.js';
+import { beaconReach, citySize, packDistrict } from './city-light.js';
 import { packDepth } from './view-depth.js';
 import { packAir } from './atmosphere.js';
 import { outdoorDaylight } from './outdoor-daylight.js';
@@ -18,6 +18,7 @@ import { scans } from '../miru-material.js';
 import { TREE_U } from '../treeshader.js';
 
 const MAX_LIGHTS = 24;
+const MAX_BEACONS = 6;
 const GRID=400, SIDE=16, CELL=14;
 const CAB = GRID + SIDE*SIDE;
 export const windOffset = CAB + 80;
@@ -57,10 +58,10 @@ function attenuation(rank,limit) {
   return t*t*(3-2*t);
 }
 
-export function nearby(data, pools, eye, tails=[], fires) {
+export function nearby(data, pools, eye, tails=[], fires, darkness=pools?._on ?? 0) {
   data.fill(0,GRID,CAB);
   const night=pools?._on>.002;
-  if (!night && !fires?.length) return 0;
+  if (!night && !fires?.length && !tails.length) return 0;
   const lights = [];
   // Flames also light daytime traffic. Use the existing grid and its 24
   // slots, with at most two nearby fires regardless of the number of vents.
@@ -92,7 +93,8 @@ export function nearby(data, pools, eye, tails=[], fires) {
       if (d<85*85) lights.push({d,i,x,y,z,beam:true});
     }
   }
-  if (night) for (const tail of tails) {
+  for (const tail of tails) {
+    if (!night && !tail.beacon) continue;
     const {x,y,z}=tail;
     lights.push({d:x*x+y*y+z*z,x,y,z,tail});
   }
@@ -100,6 +102,12 @@ export function nearby(data, pools, eye, tails=[], fires) {
   // its slot even when the patrol is parked beside a dense row of shops.
   for (const l of lights) l.rank=priority(l);
   lights.sort((a,b)=>a.rank-b.rank || a.d-b.d);
+  // Keep the nearest banks and leave room for beams, fires and brake lights.
+  if (lights[MAX_BEACONS]?.tail?.beacon) {
+    let end=MAX_BEACONS+1;
+    while (lights[end]?.tail?.beacon) end++;
+    lights.splice(MAX_BEACONS,end-MAX_BEACONS);
+  }
   const count = Math.min(MAX_LIGHTS,lights.length);
   // Fade down *before* a hard range limit or eviction in dense traffic.
   // The next candidate is continuous even when two cars exchange rank.
@@ -115,13 +123,17 @@ export function nearby(data, pools, eye, tails=[], fires) {
       continue;
     }
     const rear=lights[k].tail;
-    const gain=pools._on*(rear?.beacon ? attenuation(lights[k].d,40*40) :
-      beam || rear ? attenuation(lights[k].rank,limit) : attenuation(lights[k].d,115*115));
     if (rear?.beacon) {
       const {r,g,b}=rear.beacon;
-      data.set([x,y,z,121,r*gain*3.1,g*gain*3.1,b*gain*3.1,3,0,0,0,0],start);
-      mark(data,k,x,z,11);
-    } else if (rear) {
+      // Day mode drives the LEDs harder. The exposure rises almost 3x
+      // after sunset, so the spill remains more prominent at night.
+      const gain=(rear.power ?? 1)*(11.5-6.4*darkness)*attenuation(lights[k].d,beaconReach**2);
+      data.set([x,y,z,225,r*gain,g*gain,b*gain,3,rear.ux ?? 0,rear.uy ?? 1,rear.uz ?? 0,0],start);
+      mark(data,k,x,z,15);
+      continue;
+    }
+    const gain=pools._on*(beam || rear ? attenuation(lights[k].rank,limit) : attenuation(lights[k].d,115*115));
+    if (rear) {
       const power=gain*(.16+.42*rear.brake);
       data.set([x,y,z,13,power,power*.009,power*.003,2,rear.dx,0,rear.dz,-1],start);
       mark(data,k,x,z,3.7);
@@ -171,7 +183,7 @@ export function fillFrame(data,draws,{ scene, camera, renderer, sky, settings, c
   color(data,40,hemi.color,hemi.intensity,sky.nightK);
   const {fireLights,vehicleFireLights}=scene.userData??{};
   const fires=fireLights && vehicleFireLights ? fireLights.concat(vehicleFireLights) : (fireLights??vehicleFireLights);
-  color(data,44,hemi.groundColor,hemi.intensity,nearby(data,lightPools,eye,draws.tails,fires));
+  color(data,44,hemi.groundColor,hemi.intensity,nearby(data,lightPools,eye,draws.tails,fires,sky.nightK));
   const dome = sky.dome.material.uniforms;
   packAir(data,airOffset,sky,climate,dome.uHorizon.value);
   color(data,48,dome.uHorizon.value,1,scene.fog?.near ?? 1000);

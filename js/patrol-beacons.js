@@ -2,6 +2,20 @@ import * as THREE from 'three';
 import { parts } from './police-gear-parts.js';
 import { patrolMarkings } from './patrol-markings.js';
 
+// Shared seconds, positive for the red bank and negative for blue. Each
+// bank fires twice. Leave enough dark time to separate bursts at 25 fps.
+export const beaconPeriod = .48;
+export function patrolPulse(seconds) {
+  const phase = ((seconds + .008) % beaconPeriod + beaconPeriod) % beaconPeriod;
+  const t = phase % (beaconPeriod / 2);
+  const second = t >= .114;
+  const age = second ? t - .114 : t;
+  const edge = Math.min(1, age / .008, ((second ? .074 : .085) - age) / .021);
+  if (edge <= 0) return 0;
+  const power = edge * edge * (3 - 2 * edge) * (second ? .82 : 1);
+  return phase < beaconPeriod / 2 ? power : -power;
+}
+
 // One rail and two matching lamp banks. The centre, gaskets, feet and lenses
 // stay in the same three draws when the shared emitter materials swap.
 export function czechPatrol(surface) {

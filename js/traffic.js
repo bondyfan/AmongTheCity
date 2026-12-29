@@ -290,7 +290,7 @@ import { CENTRE_BASE, centreDepartures, centreEntry } from './traffic-centres.js
 import * as THREE from 'three';
 import { syncPatrolHalo } from './patrol-halo.js';
 import { giveWay, refugeOffset, refugeRoom, steerRefuge } from './emergency-lane.js';
-import { czechPatrol } from './patrol-beacons.js';
+import { beaconPeriod, czechPatrol, patrolPulse } from './patrol-beacons.js';
 import { TRAFFIC, CAR_COLORS, CHUNK } from './config.js';
 import { bridgeDeckHeight, distPointToSegment, roadGradeY, junctionsIn, clustersIn, junctionHull, clusterHull, pointInPolygon } from './geo.js';
 import { deckSlope, surfaceLift } from './roadpose.js';
@@ -305,6 +305,7 @@ import * as VEH from './vehicles.js';
 import { setCrewRole, setDriver, woundDriver } from './cardoor.js';
 import { driverOf, hasTrafficDriver } from './shot-driver.js';
 import { LOOK_FLEET } from './carlook.js';
+import { patrolOctavia } from './patrol-octavia.js';
 import { CAR as CAR_CFG } from './config.js';
 import { AI, cornerR, stanley, pedal, pedalFor, kinStep, ramImpulse } from './aidriver.js';
 import { laneAt, laneFoot, lanePt, projectArc, curveCap } from './ailane.js';
@@ -320,6 +321,7 @@ import { addTarget, approachRoom, passSpeed, passFoot, passYieldGap } from './tr
 import { hearGunfire, witnessHit, reaction, wreckAhead, guardPedestrians } from './traffic-gunfire.js';
 import { turnSignal } from './traffic-turn.js';
 import { occupied, holdIfBlocked, makeRoom } from './traffic-clearance.js';
+import { bridgeContact } from './bridge-rail-contact.js';
 import { SEMI_LEN, SEMI_WID } from './semitrailer.js';
 import { followCar } from './streetroom.js';
 import { nearAny, Trail, roomFocus } from './roomview.js';
@@ -1287,14 +1289,12 @@ function liveryMat() {
 // One geometry + material set for every patrol car in the country, built the
 // first time one actually takes a mesh — headless tests never touch THREE, and
 // a client that never meets a police car never pays for one, canvas included.
-// A bar "flashes" by swapping the material reference on two boxes, exactly as
-// a traffic light changes: no per-frame allocation, and the swap only happens
-// on the ~0.22 s state flip rather than every frame.
+// Materials stay shared. WebGPU reads each bank's pulse from the instance.
 let _C = null;
 function copAssets() {
   if (_C) return _C;
   if (!MAHE) {
-    _C = czechPatrol(VEH.carShape(PATROL_KIND).S);
+    _C = czechPatrol(VEH.carShape(PATROL_KIND, patrolOctavia).S);
     return _C;
   }
   const bar = new THREE.BoxGeometry(BAR_W, BAR_H, 0.19);
@@ -1352,10 +1352,10 @@ export class Traffic {
     };
     this.drivers = { hurt };
     this.patrolDrivers = { hurt, crimes:{ fight:'napadeni_policisty', kill:'zabiti_policisty' } };
-    // Only for the ground: the AI writes car poses directly and has to put them
-    // on the terrain itself. Optional so the traffic tests can keep handing in
-    // a bare { roads: [...] } city with no world at all.
+    // The AI writes car poses directly. Use the same deck barriers as
+    // player cars, keeping the clearance helpers independent of the scene.
     this.world = world;
+    this.bridgeContact = bridgeContact;
     this.cars = new Set();          // public — minimap reads this. Only cars with a
                                     // MESH live here; schedules without one are in _pool.
     // v10 — public, read-only, and a strict SUBSET of this.cars: the ambient
@@ -2721,30 +2721,30 @@ export class Traffic {
 
   // ---- the light bar, per frame -------------------------------------------
 
-  // Alternate the two lamps off SHARED time, so two clients watching the same
-  // patrol see the same flash rather than two blinkers beating against each
-  // other. `wt % (2·SIREN_T)` rather than a counter or `Math.floor(wt/T) & 1`
-  // on purpose: worldT() is ~1.8e7 and climbing, and an integer lane that
-  // large is one long session away from losing its low bit — the modulo is
-  // exact for as long as a double can hold the clock at all.
-  //
-  // Allocation-free and swap-free in the common case: the state is compared
-  // against the cached one and only ~4.5 material assignments a second per
-  // car survive. The set self-cleans on a mesh that has left the scene, which
-  // is how a unit js/police.js spawned and then disposed of stops costing us
-  // anything without police.js having to remember to switch it off.
+  // The trip seed (or fixed spawn point) gives each unit a stable offset.
+  // Read shared time directly so stalls and seeking cannot shift the pattern.
   _tickSirens(wt) {
-    const A = copAssets();
     for (const car of this._sirens) {
-      const c = car._cop;
-      if (!c || !car.mesh || !car.mesh.parent) { this._sirens.delete(car); continue; }
-      const st = (wt % (SIREN_T * 2)) < SIREN_T ? 1 : 2;
-      if (st === c.st) continue;
-      c.st = st;
-      c.l.material = st === 1 ? (A.red ?? A.on) : A.off;
-      c.r.material = st === 2 ? A.on : A.off;
-      syncPatrolHalo(c);
+      if (!car._cop || !car.mesh?.parent) { this.setSiren(car, false); continue; }
+      this._flashBar(car._cop, wt);
     }
+  }
+
+  _flashBar(c, wt) {
+    // The ambulance and island SUV retain their alternating blue lamps.
+    const pulse = wt == null ? 0 : c.redLeft ? patrolPulse(wt + c.phase)
+      : wt % (2 * SIREN_T) < SIREN_T ? 1 : -1;
+    const power = Math.abs(pulse);
+    const st = pulse > 0 ? 1 : pulse < 0 ? 2 : 0;
+    if (st === c.st && power === c.power) return;
+    if (st !== c.st) {
+      const A = copAssets();
+      c.l.material = st === 1 ? (c.redLeft ? A.red : A.on) : A.off;
+      c.r.material = st === 2 ? A.on : A.off;
+      c.st = st;
+    }
+    c.power = power;
+    syncPatrolHalo(c);
   }
 
   // ---- what js/police.js and js/main.js hold on to -------------------------
@@ -2755,15 +2755,20 @@ export class Traffic {
    * from nothing — the bar hangs off the CAR, not off the schedule, precisely
    * so that taking a car out of the shared population does not put its lights
    * out. No-ops harmlessly on any other car and in any headless fixture.
+   * Optional phaseSeconds overrides the Czech bar's offset from shared time
+   * for repeatable shots. Omitting it keeps the current offset.
    */
-  setSiren(car, on) {
+  setSiren(car, on, phaseSeconds) {
     if (!car) return;
     car.siren = !!on;
+    if (!on) this._sirens.delete(car);
     const c = car._cop;
     if (!c) return;
-    if (on) { this._sirens.add(car); return; }
-    this._sirens.delete(car);
-    if (c.st) { const A = copAssets(); c.l.material = A.off; c.r.material = A.off; c.st = 0; syncPatrolHalo(c); }
+    if (on) {
+      if (Number.isFinite(phaseSeconds)) c.phase = phaseSeconds;
+      this._sirens.add(car);
+    }
+    this._flashBar(c, on ? this.now() : null);
   }
 
   /**
@@ -3733,9 +3738,9 @@ export class Traffic {
     if (!remote && wreckAhead(this,p,len,wid,this._nomV(p))) return;
     p.gunfire=null;
     p.shotQueue=p.personAhead=false;
-    p.turn = p.pass = p.footWait = p.refuge = null;
+    p.turn = p.pass = p.footWait = p.refuge = p.gaveWay = null;
     p.reverse = p.boxed = 0;
-    const car = p.police ? this._buildPatrol(p.sx, p.sz, heading)
+    const car = p.police ? this._buildPatrol(p.sx, p.sz, heading, p.seed)
       : this.vehicles.add(kind, p.sx, p.sz, heading, color, look);
     if (!p.police) setCrewRole(car, 'civilian', p.seed);
     if (p.stops) {
@@ -3768,9 +3773,9 @@ export class Traffic {
   // that an ambient patrol and a pursuit unit js/police.js spawns for itself
   // cannot end up looking like two different forces. See PATROL_PAINT for why
   // this is an octavia and not a roster entry of its own.
-  _buildPatrol(x, z, heading) {
+  _buildPatrol(x, z, heading, seed = hash32(q4(x), q4(z)) ^ hash32()) {
     const kind = VEH.CAR_KINDS.includes(PATROL_KIND) ? PATROL_KIND : VEH.CAR_KINDS[0];
-    const car = this.vehicles.add(kind, x, z, heading, PATROL_PAINT, LOOK_FLEET);
+    const car = this.vehicles.add(kind, x, z, heading, PATROL_PAINT, LOOK_FLEET, MAHE ? null : patrolOctavia);
     car.police = true;
     setCrewRole(car, 'police');          // the glass shows an officer at the wheel
     // A policista does not lean out of the window and shout at the traffic.
@@ -3779,7 +3784,7 @@ export class Traffic {
     // so a deadline that never arrives takes this car out of that pool without
     // chatter needing to know the police exist.
     car._shoutAt = Infinity;
-    this._fitLightBar(car);
+    this._fitLightBar(car, rnd01(seed) * beaconPeriod);
     return car;
   }
 
@@ -3788,7 +3793,7 @@ export class Traffic {
   // object with a stub .position, and a patrol without a bar is exactly as
   // testable as one with it. Nothing below this line runs headless, which is
   // also what keeps copAssets' canvas out of `node --test`.
-  _fitLightBar(car) {
+  _fitLightBar(car, phase = 0) {
     const m = car.mesh;
     if (!m || typeof m.add !== 'function') return;
     const A = copAssets();
@@ -3828,7 +3833,7 @@ export class Traffic {
     // the mesh itself for any car that has no shell to hang on.
     const shell = m.userData?.body;
     (shell && typeof shell.add === 'function' ? shell : m).add(g);
-    car._cop = { l, r, st: 0, redLeft: !!A.red };
+    car._cop = { l, r, st: 0, power: 0, phase, redLeft: !!A.red };
   }
 
   _detach(p) {
@@ -3839,7 +3844,7 @@ export class Traffic {
     }
     this.cars.delete(p.car);
     this.patrols.delete(p.car);
-    this._sirens.delete(p.car);
+    if (this._sirens.has(p.car)) this.setSiren(p.car, false);
     if (this._liveTrips.get(p.trip)===p) this._liveTrips.delete(p.trip);
     rememberParts(this,p.trip,p.car);
     this.vehicles.remove(p.car);
@@ -3881,7 +3886,10 @@ export class Traffic {
   update(dt, playerPos, playerCar, viewer) {
     if (viewer !== undefined) this.setViewer(viewer);
     this._t = (this._t ?? 0) + dt;      // monotonic seconds, for _heldVisible
-    if (!this.edges.length || !playerPos) return;
+    if (!this.edges.length || !playerPos) {
+      if (this._sirens.size) this._tickSirens(this.now());
+      return;
+    }
     const previous = this._wt || this._simT;
     const wt = this._wt = this.now();
     if (this._junctions.length) { this._cullSignals(dt, playerPos.x, playerPos.z); this._tickSignals(wt); }
@@ -4656,7 +4664,7 @@ export class Traffic {
     let passHeld = false;
     if (!e.mw) for (const o of this._passing) {
       if (!o.pass || o===p || !sameLevel(p.sy,o.sy)) continue;
-      const gap=passYieldGap(p,o.pass);
+      const gap=passYieldGap(p,o.pass,o);
       if (gap<car.speed**2/(2*BRAKE)+4 && gap>=-4) {
         tgt=Math.min(tgt,Math.sqrt(2*BRAKE*Math.max(0,gap-1)));
         passHeld=held=blocked=true;
@@ -5116,7 +5124,7 @@ export class Traffic {
     if (target>=0 || p.footWait || p.pass) {
       const canPass = !e.mw && !held && !blocked && !sigHeld && !ctlHold &&
         !yielding && p.atStop<0 && tgt>0 && !squeeze;
-      const cap = passSpeed(this,p,room<0.6 ? target : -1,canPass,dt);
+      const cap = passSpeed(this,p,room<0.6 ? target : -1,canPass,dt,near);
       if (cap<Infinity) {
         tgt=Math.min(tgt,cap);
         if (!cap) hard=true;
@@ -5208,6 +5216,10 @@ export class Traffic {
     // back out as the taper closes. Where there is no bay it stops in the lane,
     // as buses do.
     const bay = p.stops ? stopBayOffset(p, SIDE, offTgt, car.wid) : 0;
+    // The passing line is relative to the original lane. A diagonal nose
+    // makes oncoming traffic appear dead ahead. Adding a second steering
+    // offset here would move the return path towards the pedestrian.
+    if (p.pass?.moving) squeeze=0;
     // (squeeze: over towards the kerb, into the half metre the usual clamp
     // keeps free, to let an oncoming car by on a street too narrow for two.
     // Never over the kerb itself: the pavement is where people walk, and a
@@ -5226,7 +5238,7 @@ export class Traffic {
     // and so is the indicator
     if (re.mw) { p.laneOff = laneOffset(p, p.ri, p.s, T); car.blink = blinkOf(p, T); }
     else if (p.refuge?.out) car.blink=p.refuge.blink;
-    else if (p.pass) car.blink = p.pass.d >= p.pass.back-3 ? -p.pass.side : p.pass.side;
+    else if (p.pass) car.blink = p.pass.rejoin || p.pass.d >= p.pass.back-3 ? -p.pass.side : p.pass.side;
     else car.blink = turnSignal(this, p);
 
     // ---- v11: pedals and wheel, then the schedule. Until v10 this was a rail:
@@ -5299,7 +5311,7 @@ export class Traffic {
     const L = b.len * AI.WHEELBASE, fa = L * 0.45;
     const ax = b.x - Math.sin(b.heading) * fa, az = b.z - Math.cos(b.heading) * fa;
     const g0 = (p.fArc > bArc - 1 && p.fArc < bArc + fa + 6) ? p.fArc : bArc + fa;
-    const ft = laneFoot(p.route, p.tI ?? p.ri, p.tSeg ?? 0, g0, ax, az, p.laneOff, b.r0, lanePt, bArc - 1, bArc + fa + 3);
+    const ft = laneFoot(p.route, p.tI ?? p.ri, p.tSeg ?? 0, g0, ax, az, p.pass?.rejoin ?? p.laneOff, b.r0, lanePt, bArc - 1, bArc + fa + 3);
     p.fArc = ft.arc; p.tI = ft.i; p.tSeg = ft.seg;
     if (p.pass?.moving || p.pass?.tight) passFoot(p.pass,ft);
     const sw = stanley(b, ft, v0);
@@ -5358,6 +5370,9 @@ export class Traffic {
       if (!b.phys) { b.yaw = -v0 * (b.kappa ?? 0); b._lat = 0; b.phys = true; }
       const K = VEH.kindOf(car.kind);
       pedalFor(aW, v0, K, CAR_CFG.brake);
+      if (tgt===0 && (p.pass?.moving || passHeld) && Math.abs(v0)<.05) {
+        pedal.gas=0; pedal.hb=true;
+      }
       const ds = (e.mw ? AI.STEER_RATE : (b.len>6 ? 1.45 : 2.1) / (1 + v0*0.04)) * dt;
       b.steer += sw - b.steer > ds ? ds : sw - b.steer < -ds ? -ds : sw - b.steer;
       const h = dt / PHYS_SUB, gas = pedal.gas, hb = pedal.hb;

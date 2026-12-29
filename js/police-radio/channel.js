@@ -38,12 +38,17 @@ export class RadioChannel {
     return !!this.bank;
   }
 
-  busy() {
-    return !!this.current && this.graph.ctx.currentTime < this.current.until + .35;
+  busy(forReply = false) {
+    if (!this.current) return false;
+    // The dispatcher polls every 150 ms. Reserve a reply just ahead of
+    // time and let the audio clock time the overlap independently of FPS.
+    const deadline = forReply ? this.current.handover - .13 : this.current.until;
+    return this.graph.ctx.currentTime < deadline;
   }
 
   play(parts) {
-    this.current = transmit(this.graph, this.bank, parts);
+    this.outgoing = this.current;
+    this.current = transmit(this.graph, this.bank, parts, undefined, this.outgoing);
   }
 
   spikeVoice() {
@@ -54,17 +59,30 @@ export class RadioChannel {
   }
 
   playSpikeWarning(voice) {
-    const tx = this.current = transmitRecording(this.graph,voice);
+    this.outgoing = this.current;
+    const tx = this.current = transmitRecording(this.graph, voice, undefined, this.outgoing);
     this.warningIndex = this.warningIndex ? 0 : 1;
-    return () => { if (this.current === tx) this.cancel(); };
+    return () => {
+      if (this.current === tx) {
+        tx.stop();
+        this.current = this.outgoing;
+        this.outgoing = null;
+      } else if (this.outgoing === tx) {
+        tx.stop();
+        this.outgoing = null;
+      }
+    };
   }
 
-  duck(on) { this.current?.duck(on); }
+  duck(on) {
+    this.outgoing?.duck(on);
+    this.current?.duck(on);
+  }
 
   cancel() {
-    const current = this.current;
-    this.current = null;
-    current?.stop();
+    this.outgoing?.stop();
+    this.current?.stop();
+    this.outgoing = this.current = null;
   }
 
   release() {

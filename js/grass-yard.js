@@ -28,14 +28,16 @@ function greenPixels(image) {
 }
 
 export class YardCover {
-  constructor(built) {
+  constructor(built, ribbonAt = null) {
     this.built = built;
+    this.ribbonAt = ribbonAt;
     this.seen = new Map();
   }
 
   changed() {
     for (const [key,record] of this.seen) {
       if (record.group !== this.built.get(key) || record.map !== record.material?.map) return true;
+      if (record.ribbon !== this.ribbonAt?.(key)) return true;
     }
     return false;
   }
@@ -47,7 +49,7 @@ export class YardCover {
       const mesh = group?.children.find(m=>m.material?.userData?.orthoDetail);
       const material = mesh?.material;
       const map = material?.map;
-      record = { group, mesh, material, map };
+      record = { group, mesh, material, map, ribbon:this.ribbonAt?.(key) };
       this.seen.set(key,record);
     }
     return record;

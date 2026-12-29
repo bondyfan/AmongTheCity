@@ -72,12 +72,14 @@ import { setCabinLookup } from './carglass.js';
 import { hookScene, setCarInstancing, carInstancingOn, carInstanceStats } from './carinstances.js';
 import { attachTrailer, updateTrailer, updateBlink } from './semitrailer.js';   // round 8: the articulated lorry, indicators
 import { tyreContact } from './wheelshade.js';
+import { beginDrive, coastInAir, suspension } from './car-flight.js';
 import { startCarTerrain, carTerrain, ridePlane, endCarTerrain } from './car-terrain.js';
 import { rainDrag } from './rain-drag.js';
 import { pitchOf } from './roadpose.js';
 import { sameLevel, inBand } from './levelsep.js';
 import { hullPushOut, hullReach } from './carhull.js';
 import { barrierContact } from './mwsolid.js';
+import { bridgeContact } from './bridge-rail-contact.js';
 import { POLE_R, FELL_SPEED } from './poles.js';
 import { crash, sfxAt, skidChirp, skidBark } from './audio.js';   // no-ops headless — safe for node --check/tests
 
@@ -780,6 +782,7 @@ function pacejka(alpha) {
  * that accelerates out of corners for free.
  */
 function tyreStep(car, K, gas, hb, dt, foot = serviceBrake(car, gas, hb)) {
+  if (car.air) return coastInAir(car,dt);
   const L = car.len * WHEELBASE;
   const a = L * CG_FRONT, b = L - a;
   const kz2 = KZ2 * a * b;
@@ -787,7 +790,7 @@ function tyreStep(car, K, gas, hb, dt, foot = serviceBrake(car, gas, hb)) {
   const d = car.steer, sd = Math.sin(d), cd = Math.cos(d);
 
   // Grip in m/s². Read the same wetness and snow cover as the renderer.
-  const soil = car.air ? null : car._ride;
+  const soil = car._ride;
   const base = (1 - MU_OFF * (car.offroad ?? 0)) * weatherGrip(climate);
   const surface = base * (1 - .24 * (soil?.mud ?? 0));
   const dryGrip = G * clamp(K.grip / MU_REF, MU_MIN, MU_MAX);
@@ -1039,13 +1042,14 @@ function planeGeoFor(w, h) {
 // one geometry set per kind, built lazily and shared by every car forever:
 // the near car, its distance variant, the two handed wheels and the decals
 const _geo = new Map();
-function geomFor(kind, cityBus = false) {
+function geomFor(kind, cityBus = false, exterior = null) {
   kind = ALIAS[kind] ?? kind;            // cache under the modern name only
-  const pool = cityBus ? 'bus-pardubice' : kind;
+  const pool = exterior?.pool ?? (cityBus ? 'bus-pardubice' : kind);
   let g = _geo.get(pool);
   if (g) return g;
   const key = KIND[kind] ? kind : 'octavia';
-  const K = cityBus ? {...KIND[key], cityBus:true} : KIND[key];
+  const K = exterior ? { ...KIND[key], ...exterior.spec, exterior }
+    : cityBus ? {...KIND[key], cityBus:true} : KIND[key];
   const car = buildCar(key, K, cabinCut(K));
   const S = car.shape;
   _geo.set(pool, g = {
@@ -1053,6 +1057,7 @@ function geomFor(kind, cityBus = false) {
     K, zN: S.z0, zT: S.z1, shape: S, near: car.near, far: car.far, wheel: car.wheel, wx: car.wx,
     plates: plateGeo(K, S), badges: badgeGeo(K, S, car.style),
   });
+  if (exterior?.finish) exterior.finish(mergedBodies(g));
   return g;
 }
 
@@ -1181,13 +1186,13 @@ if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
 // instanced pools of js/carinstances.js: one draw per kind and side for every
 // wheel on the street, one per kind for every distant car in the city. The
 // old eleven-part car is still here behind ?carmerge=0, for an A/B.
-export function makeCarMesh(colorHex, kind = 'octavia', look = 0) {
+export function makeCarMesh(colorHex, kind = 'octavia', look = 0, exterior = null) {
   kind = ALIAS[kind] ?? kind;
   // The mesh factory also serves previews and remote cars from older clients.
   if (kind === 'roadster') colorHex = ROADSTER_WHITE;
   look = (look | 0) & 255;
   const fleet = MAHE ? -1 : fleetIndex(kind,colorHex);
-  const g = geomFor(kind,fleet>=0), K = g.K;
+  const g = geomFor(kind,fleet>=0,exterior), K = g.K;
   const group = new THREE.Group();
   const body = new THREE.Group();
   group.add(body);
@@ -1314,13 +1319,13 @@ export class Vehicles {
   // look: the js/carlook.js byte. Left out, it is hashed off where the car is
   // born, which is the same on every client for a car standing in a mapped
   // space; whoever spawns a MOVING car passes its own seeded look (traffic.js).
-  add(kind, x, z, heading, color, look) {
+  add(kind, x, z, heading, color, look, exterior = null) {
     kind = ALIAS[kind] ?? kind;
     if (look === undefined) look = lookFromSeed(kind, seedAt(x, z));
     if (kind === 'roadster') color = ROADSTER_WHITE;
     else if (color === undefined) color = pickCarColor(kind);
     const K = KIND[kind] ?? KIND.octavia;
-    const { group, wheels } = makeCarMesh(color, kind, look);
+    const { group, wheels } = makeCarMesh(color, kind, look, exterior);
     // A car is born ON THE ROAD, not at sea level. Only cars the traffic AI
     // owns get a pose written every frame; a PARKED car and one dropped in by
     // the dev spawner are placed once and then simply sit there — so if they
@@ -1425,7 +1430,7 @@ export class Vehicles {
       // the first frame the ground under them is actually known. One flag, one
       // check, and only until it lands: the AI's cars have a pose written every
       // frame and the player's go through driveStep, so neither needs this.
-      if (!car._grounded && !car.ai && this.world?.terrain) {
+      if (!car._grounded && !car.ai && !car.air && !car._pivot && this.world?.terrain) {
         if (this.world.terrain.ready(car.x, car.z)) {
           car.y = this.world.surfaceY(car.x, car.z, car.y).y;
           car._grounded = true;
@@ -1899,7 +1904,7 @@ function wallPass(car, world, flex) {
   }
   // The wall probes extend beyond the paint. A motorway rail meets the
   // fitted body and tyres at its own height, once for this whole pose.
-  const barrier = barrierContact(world, car, _barrier);
+  const barrier = barrierContact(world, car, _barrier) || bridgeContact(world, car, _barrier);
   if (barrier) {
     const { nx, nz, dx, dz, depth } = _barrier;
     snx += nx * depth; snz += nz * depth; n++;
@@ -1996,7 +2001,7 @@ function wallPass(car, world, flex) {
     world.crashDebris?.(_hitX, car.y, _hitZ, car.color,
       Math.min(10, 2 + impact * 0.5 | 0), impact * 0.45);
     car._chipCd = Math.max(0, (car._chipCd ?? 0));
-    if (impact > 14 && car._chipCd <= 0 && world.damageBuilding && !_hitTree) {
+    if (impact > 14 && car._chipCd <= 0 && world.damageBuilding && !_hitTree && !barrier) {
       car._chipCd = 1.5;
       const hy = car.y + 1.0, rad = 2.0 + sev * 1.2;
       const hit = { x: +_hitX.toFixed(1), y: +hy.toFixed(1), z: +_hitZ.toFixed(1), r: +rad.toFixed(2) };
@@ -2028,7 +2033,6 @@ const BODY_W = 8.5;       // rad/s, the sprung body's natural frequency (≈1.35
 const BODY_Z = 0.42;      // damping ratio: one visible overshoot, then settled
 const HEAVE_W = 14;       // rad/s up and down (≈2.2 Hz): a kerb is a quick jolt
 const HEAVE_Z = 0.38;
-const HEAVE_SOAK = 0.85;  // share of a surface step the springs take (the tyre the rest)
 const HEAVE_MAX = 0.11;   // m either way before the bump stops
 function bodyStep(car, dt, world, mass) {
   const ride = carTerrain(car, dt, world);
@@ -2057,6 +2061,7 @@ function bodyStep(car, dt, world, mass) {
 export function driveStep(car, ctl, dt, world, others) {
   if (car._parkKick) car._parkKick = null;
   dt = Math.min(dt, 1 / 20);             // tab-return dt spikes must not teleport us
+  beginDrive(car, world);
   startCarTerrain(car, world);
   const K = kindOf(car.kind);            // alias-safe: an old save may still say 'sedan'
 
@@ -2102,7 +2107,7 @@ export function driveStep(car, ctl, dt, world, others) {
       car.steer += (target - car.steer) * rate * sdt;
       tyreStep(car, K, driveGas, hb, sdt, foot);
     }
-    if (car.flats) flatDrag(car,car.flats,cdt);
+    if (car.flats && !car.air) flatDrag(car,car.flats,cdt);
     if (others) carCarPass(car, others, world);
     polePass(car, world);
     const flex=fencePass(car,world,K);
@@ -2148,8 +2153,8 @@ export function driveStep(car, ctl, dt, world, others) {
   // into m/s of scrub so the number still means something physical downstream.
   const sF = Math.tan(Math.max(0, Math.abs(aF) - aPk)) * vAbs;
   const sR = Math.tan(Math.max(0, Math.abs(aR) - aPk)) * vAbs;
-  car.slipF = Math.sqrt(sF * sF + lockAll * lockAll);
-  car.slipR = Math.sqrt(sR * sR + lockR * lockR + lockAll * lockAll);
+  car.slipF = car.air ? 0 : Math.sqrt(sF * sF + lockAll * lockAll);
+  car.slipR = car.air ? 0 : Math.sqrt(sR * sR + lockR * lockR + lockAll * lockAll);
   const slipMax = Math.max(car.slipF, car.slipR);
   car.slip01 = Math.min(1, slipMax / SLIP_REF);
   // The chirp of letting go, and the bark of the lever. A loop faded up from
@@ -2159,7 +2164,7 @@ export function driveStep(car, ctl, dt, world, others) {
     car._skidCd = CHIRP_CD;
     skidChirp(0.5 + 0.5 * car.slip01);
   }
-  if (hb && !car._hbPrev && Math.abs(car.speed) > 4) skidBark(Math.min(1, car.speed / 22));
+  if (!car.air && hb && !car._hbPrev && Math.abs(car.speed) > 4) skidBark(Math.min(1, car.speed / 22));
   car._slipPrev = car.slip01;
   car._hbPrev = hb;
 
@@ -2205,124 +2210,6 @@ const TILT_R2 = 250 * 250;   // m² — past this an AI car's attitude is invisi
 const PASS_R2 = 55 * 55;     // …and past this its pass-by is inaudible anyway
 const PASS_MAX = 80;         // m — where sfxAt fades the pass-by to nothing
 const PASS_CD = 5;           // s between one car's own pass-bys
-
-// ---- suspension(car, surf, dt, world): the wheels stop being glued down -----
-// Until this existed, `car.y = surfaceY(x, z)` — the car was a decal on the
-// terrain. It could not leave the ground, so a crest was a shrug and a drop-off
-// was a slide, and on a 10 % grade the body stayed dead level while the world
-// tilted underneath it.
-//
-// The model is the smallest honest one: a single vertical degree of freedom
-// plus an attitude read off the ground under the wheelbase.
-//
-//   · GROUNDED, the car's vertical speed is not free — it IS whatever rate the
-//     ground is lifting the wheels, which is (slope × speed). Carrying that
-//     number is the entire trick: at a crest the ground stops climbing but the
-//     car's +vy does not vanish, so it keeps going up. That is a jump, and it
-//     falls out of the physics rather than being special-cased.
-//   · AIRBORNE, only gravity acts. Touchdown is y falling back through the
-//     surface; the overshoot velocity is the impact.
-//
-// The launch slope is sampled over the REAR half of the car (back axle →
-// centre), not the whole wheelbase. On a ramp lip the front wheels are already
-// over the edge while the rear is still climbing — averaging the two would read
-// "flat" at the exact instant a real car is being thrown into the air.
-const GRAV = 9.81;
-const AIR_EPS = 0.05;      // m of clearance before we call it flying
-const VY_MAX = 9;          // m/s of launch — past this it is data, not a ramp
-const JUMP_V = 4;          // m/s ground speed below which nothing takes off
-const STEP_FLOOR = 0.4;    // m of surface change a STANDING car may be handed
-const STEP_SLOPE = 2;      // …plus this × the distance it actually travelled
-function suspension(car, surf, dt, world) {
-  const y0 = car.y ?? surf;
-  const at = world.surfaceY
-    ? (x, z) => world.surfaceY(x, z, surf).y
-    : (x, z) => world.heightAt(x, z);
-
-  // A height map arriving (or a respawn) moves the ground by tens of metres
-  // between two frames, and dropping the car down that hole would be a bug
-  // wearing physics as a disguise. What separates it from a real drop-off is
-  // that terrain can only change as fast as the car DRIVES INTO it: a 200 %
-  // grade — steeper than anything DMR 5G resolves at 20 m spacing — is 2 m of
-  // fall per metre travelled. Anything past that budget is a data change, so
-  // re-seat rather than fall. A standing car gets a small allowance for a kerb
-  // or a bridge deck appearing under it and nothing more.
-  // …and the distance travelled is the GROUND distance: a car sliding sideways
-  // over a kerb covers metres that car.speed does not report, and under-
-  // budgeting here trips the re-seat branch mid-drift, which hard-resets y,
-  // _vy, air and the whole attitude in the middle of a slide.
-  const budget = STEP_FLOOR + STEP_SLOPE * (car.vGround ?? Math.abs(car.speed)) * dt;
-  const dSurf = surf - (car._surf ?? surf);
-  const jumped = Math.abs(dSurf) > budget;
-  car._surf = surf;
-  if (jumped) {
-    car.y = surf; car._vy = 0; car.air = 0; car._sag = 0;
-    car._gp = 0; car._gr = 0;
-    car._heave = 0; car._heaveV = 0; car._wVy = 0;
-    return;
-  }
-
-  const fx = -Math.sin(car.heading), fz = -Math.cos(car.heading);
-  const rx = -fz, rz = fx;                       // right of forward, x east / z south
-  const hl = car.len * 0.5, hw = car.wid * 0.5;
-  const yF = at(car.x + fx * hl, car.z + fz * hl);
-  const yB = at(car.x - fx * hl, car.z - fz * hl);
-
-  let vy = (car._vy ?? 0) - GRAV * dt;
-  let y = y0 + vy * dt;
-  const flying = y > surf + AIR_EPS;
-  if (flying) {
-    car.air = (car.air ?? 0) + dt;
-  } else {
-    // touchdown, or simply still rolling
-    const impact = Math.max(0, -vy);
-    if ((car.air ?? 0) > 0.12 && impact > 2) {
-      // The springs eat it: a visible squat that decays, and a number the
-      // caller can turn into a thump and a puff of dust.
-      car._sag = Math.min(1, impact / 9);
-      car._thump = Math.min(1, impact / 9);
-    }
-    car.air = 0;
-    y = surf;
-    // ---- the springs soak the road ----
-    // The wheels follow the surface exactly (that is what car.y is), but the
-    // body on top of them is driven by the wheels' vertical ACCELERATION, not
-    // their position: a steady climb moves wheels and body together and bends
-    // no spring, while a kerb is a sudden change of vertical speed that kicks
-    // the shell, which then springs back (bodyStep). Feeding position instead
-    // sank the body 15 cm into every long hill.
-    if (dt > 0) {
-      const wVy = dSurf / dt;
-      car._heaveV = (car._heaveV ?? 0) - (wVy - (car._wVy ?? wVy)) * HEAVE_SOAK;
-      car._wVy = wVy;
-    }
-    // The wheels are down, so the ground writes the vertical speed. Below a
-    // walking pace nothing may launch — otherwise terrain noise makes a parked
-    // car hover a centimetre off its own driveway.
-    const climb = ((surf - yB) / hl) * car.speed;
-    vy = Math.abs(car.speed) < JUMP_V ? Math.min(0, climb)
-      : Math.max(-VY_MAX, Math.min(VY_MAX, climb));
-  }
-  car.y = y;
-  car._vy = vy;
-  car._sag = Math.max(0, (car._sag ?? 0) - dt * 3.5);
-
-  // ---- attitude ----
-  // On the ground the body lies along the hill. In the air it follows its own
-  // trajectory, which is what makes a drop-off read as a drop-off: nose down on
-  // the way to the landing, exactly as the user asked for.
-  const gp = flying
-    ? Math.atan2(vy, Math.max(6, Math.abs(car.speed)))
-    : Math.atan2(yF - yB, car.len);
-  const gr = flying ? (car._gr ?? 0) * 0.94
-    : Math.atan2(at(car.x + rx * hw, car.z + rz * hw)
-               - at(car.x - rx * hw, car.z - rz * hw), car.wid);
-  // Faster in the air than on the ground: a launch has to look sudden, while a
-  // road that is merely bumpy should not make the body strobe.
-  const k = Math.min(1, dt * (flying ? 7 : 4));
-  car._gp = (car._gp ?? 0) + (clamp(gp, -0.7, 0.7) - (car._gp ?? 0)) * k;
-  car._gr = (car._gr ?? 0) + (clamp(gr, -0.5, 0.5) - (car._gr ?? 0)) * k;
-}
 
 // ---- seatAnchor(car, i) → LOCAL-space seat point { x, y, z } -------------
 // Purely additive boarding/passenger API — nothing inside this module calls
@@ -2851,10 +2738,10 @@ export { cabinSpec };
 
 // For js/cardoor.js and js/carglass.js, which build on a kind's own surface:
 // the carbody.js shape and the KIND row, or null for a kind nobody knows.
-export function carShape(kind) {
+export function carShape(kind, exterior = null) {
   kind = ALIAS[kind] ?? kind;
   if (!KIND[kind]) return null;
-  const g = geomFor(kind);
+  const g = geomFor(kind,false,exterior);
   return { S: g.shape, K: g.K };
 }
 // What the glass shader draws behind every window (js/carglass.js): the same

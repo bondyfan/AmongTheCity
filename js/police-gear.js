@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import * as model from './police-vehicles.js';
+import { syncPatrolHalo } from './patrol-halo.js';
 export { equipOfficer } from './police-uniform.js';
 
 const specs = {
@@ -95,8 +96,7 @@ export function equipVehicle(car, kind) {
     v.wheels.push(w);
   }
   if (!army && car._cop?.l?.isMesh && car._cop.r?.isMesh) {
-    // Traffic continues to drive the alternating blue lamps including siren
-    // shutdown. Copy just their current materials, never their simulation.
+    // Let Traffic drive the visible pair while this shell replaces the car.
     v.lamps = [car._cop.l, car._cop.r].map((src, i) => {
       const m = new THREE.Mesh(src.geometry, src.material);
       m.position.set(i ? .318 : -.318, 2.541, -.428);
@@ -105,6 +105,8 @@ export function equipVehicle(car, kind) {
       group.add(m);
       return m;
     });
+    car._cop.carrier = v.lamps;
+    syncPatrolHalo(car._cop);
   }
 }
 
@@ -118,10 +120,6 @@ export function updateVehicle(car, dt, px, pz, py = car?.y) {
     for (const w of v.wheels) {
       w.rotation.x = (w.rotation.x-travel/.48) % (2*Math.PI);
       if (w.position.z < 0) w.rotation.y = -(car.steer ?? 0);
-    }
-    if (v.lamps) {
-      v.lamps[0].material = car._cop.l.material;
-      v.lamps[1].material = car._cop.r.material;
     }
     return null;
   }
@@ -156,6 +154,10 @@ export function releaseVehicle(car) {
   delete car.armourModel;
   v.root.remove(v.group, v.hidden);
   v.root.add(...v.hidden.children);
+  if (v.lamps) {
+    delete car._cop.carrier;
+    syncPatrolHalo(car._cop);
+  }
   for (const key of Object.keys(specs[v.kind])) {
     if (Object.hasOwn(v.original, key)) car[key] = v.original[key];
     else delete car[key];

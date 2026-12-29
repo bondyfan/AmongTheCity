@@ -1,10 +1,11 @@
 import { laneAt, laneFoot } from './ailane.js';
 import { sameLevel } from './levelsep.js';
 import { laneSide } from './regions.js';
-import { bodyGap } from './traffic-clearance.js';
+import { bodyGap, forwardGap } from './traffic-clearance.js';
+import { rejoinSpeed, PASS_SPEED as SPEED } from './traffic-rejoin.js';
 
 const SIDE = laneSide();
-const INDICATE = 1.4, SPEED = 2.8;
+const INDICATE = 1.4;
 const runUp = len => 6 + len*0.55;
 
 // Match by player or hull, never by the changing index in the obstacle list.
@@ -80,7 +81,11 @@ function plan(sys, p, w, side) {
   const shift = (w.z-point.z)*point.dx - (w.x-point.x)*point.dz + side*(b.wid/2 + wide + 0.7);
   const out = ahead - long - b.len/2 - 0.6;
   const lateral = (p.sz-point.z)*fx-(p.sx-point.x)*fz;
-  const tight = out < Math.max(7.5,b.len*1.1) || Math.abs(shift)>out*0.43;
+  // A bus braking for a pedestrian by the kerb can have less than
+  // 1.1 body lengths of run-up even for a shallow correction. Check
+  // the peak curvature of the cosine taper before ruling that out.
+  const gentle = out>=b.len && Math.abs(shift-lateral)*Math.PI**2*b.r0<2*out*out;
+  const tight = out<7.5 || (out<b.len*1.1 && !gentle) || Math.abs(shift)>out*.43;
   if (shift*side < 0.3 || out<2.5 || (tight && (b.len>5.5 || Math.abs(shift-lateral)>out*0.72))) return;
   let back = ahead + long + b.len/2 + 3;
   let end = back + Math.max(7,out);
@@ -120,10 +125,16 @@ function inPassPath(p,m,d,x,z,h,len,wid) {
 
 // Oncoming drivers can see a manoeuvre already in progress. Give the
 // passing driver space to rejoin instead of both braking nose to nose.
-export function passYieldGap(p,m) {
+export function passYieldGap(p,m,driver) {
   const x=p.sx-m.x,z=p.sz-m.z;
   const along=x*m.fx+z*m.fz;
-  if (along<m.end || Math.sin(p.sh)*m.fx+Math.cos(p.sh)*m.fz<0.96) return Infinity;
+  if (Math.sin(p.sh)*m.fx+Math.cos(p.sh)*m.fz<0.96) return Infinity;
+  // An oncoming vehicle already inside the taper cannot wait at its
+  // far end. Stop short of the actual nose until the lane is free.
+  if (along<m.end || m.rejoin) {
+    if (!driver || along<m.d || forwardGap(p,driver,20)>.3) return Infinity;
+    return Math.max(0,along-m.d-(p.body.len+driver.body.len)/2-1);
+  }
   const r=z*m.fx-x*m.fz;
   if (r+p.body.wid/2<m.lo || r-p.body.wid/2>m.hi) return Infinity;
   return along-m.end-p.body.len/2-5;
@@ -183,7 +194,7 @@ function clear(sys,p,m,d,indicating=false) {
   return true;
 }
 
-export function passSpeed(sys,p,index,allowed,dt) {
+export function passSpeed(sys,p,index,allowed,dt,near) {
   const a=sys._obst, target=sys._targets[index], b=p.body;
   let m=p.pass;
   if (!m?.moving) {
@@ -222,6 +233,8 @@ export function passSpeed(sys,p,index,allowed,dt) {
     p.footWait=null;
   }
   const d=(p.bArc ?? p.sR)-m.arc;
+  m.d=d;
+  if (m.rejoin) return rejoinSpeed(sys,p,near,dt);
   // The wreck was taken just as we released the brake. Stay in lane
   // while still straight, otherwise finish the committed manoeuvre.
   if (d<.65 && !m.tight && m.hull?.driver?.dead && !sys.cars.has(m.hull)) {
@@ -229,14 +242,17 @@ export function passSpeed(sys,p,index,allowed,dt) {
     return Infinity;
   }
   if (d>=m.end+1) { p.pass=null; return Infinity; }
-  m.d=d;
-  if (!clear(sys,p,m,d)) return 0;
+  // Only abort on the way out. Once alongside the obstacle, wait for
+  // the planned return taper to clear, keeping the original signal.
+  if (!clear(sys,p,m,d)) return d<m.out ? rejoinSpeed(sys,p,near,dt) : 0;
+  m.needsRoom=null;
   return (m.tight && d<m.out+2) || (m.end-m.back<7 && d>=m.back-2) ? 1.4 : SPEED;
 }
 
 // Shift the existing front-axle reference along a cosine taper. Its tangent
 // and curvature feed the same steering controller as a normal bend.
 export function passFoot(m,ft) {
+  if (m.rejoin) return;
   const d=ft.arc-m.arc;
   const returning=d>=m.back;
   // With little run-up after turning, pre-steer towards the offset

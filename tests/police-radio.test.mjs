@@ -102,6 +102,7 @@ function fixture(car = vehicle()) {
     keys:()=>calls.map(c=>c[0]),
     get cuts() { return cuts; },
     get releases() { return releases; },
+    finishTurn() { this.step(Math.max(0, until - wanted.time()) + .2); },
     step(seconds, sees, enabled=true, detained=false) {
       if (sees !== undefined) unit.sees = police.sees = sees;
       for (let i=0; i<Math.round(seconds*20); i++) {
@@ -172,23 +173,31 @@ test('chase, one identification, intermittent tracking, loss, local search, reac
   wanted.clear();
   f.step(6);
   assert.equal(f.keys().at(-1),'end1');
+  f.finishTurn();
   assert.equal(f.releases,1);
-  assert.ok(f.cuts > 0);
+  assert.equal(f.cuts,0);
 });
 
-test('a changed vehicle interrupts the description, exit is on foot and the search expires once', () => {
+test('switching cars and getting out preserve the active sentence and replace only pending reports', () => {
   const f = fixture(vehicle(1,'5E8 7614',0));
   wanted.add('kradez');
   f.step(5,true);
   assert.deepEqual(f.keys(),['seen1','alert1']);
-  f.ctx.car = {...vehicle(2),kind:'octavia',color:0xb8433a};
+  f.ctx.car = {...vehicle(2),kind:'golf4'};
+  f.step(.5);
+  f.ctx.car = {...vehicle(3),kind:'octavia',color:0xb8433a};
   f.step(1);
-  assert.equal(f.cuts,1);
+  assert.equal(f.cuts,0);
+  assert.deepEqual(f.keys(),['seen1','alert1']);
+  f.finishTurn();
   assert.deepEqual(f.calls.at(-1).slice(0,4),['update','octavia','red','plate']);
   f.ctx.car = null;
   f.ctx.onFoot = true;
   f.step(1);
+  assert.equal(f.keys().at(-1),'update');
+  f.finishTurn();
   assert.equal(f.keys().at(-1),'out1');
+  assert.equal(f.cuts,0);
   f.step(70,false);
   assert.equal(f.keys().filter(k=>k.startsWith('end')).length,1);
   assert.equal(f.radio.active,false);
@@ -236,21 +245,24 @@ test('late network completion cannot resurrect a cancelled request', async t => 
   assert.equal(reads,0);
 });
 
-test('after losing contact mid-number, finish a fresh identification once and suppress later repeats', () => {
+test('losing contact mid-number lets the plate finish and does not repeat it on reacquisition', () => {
   const f = fixture();
   wanted.add('kradez');
   f.step(7,true);
   f.step(3,false);
+  assert.deepEqual(f.keys(),['run1','alert1']);
+  f.finishTurn();
   assert.deepEqual(f.keys(),['run1','alert1','lost1']);
   f.step(16,true);
-  assert.deepEqual(f.keys().slice(3),['found1','update','theft','ack1']);
-  assert.deepEqual(f.calls[1].slice(1),f.calls[4].slice(1));
+  assert.equal(f.keys()[3],'found1');
+  assert.ok(f.keys().includes('theft'));
   f.step(6);
   assert.equal(f.keys().at(-1),'track1');
   f.step(6,false);
   f.step(9,true);
   assert.equal(f.keys().at(-1),'found2');
-  assert.equal(f.calls.filter(parts=>parts.includes('plate')).length,2);
+  assert.equal(f.calls.filter(parts=>parts.includes('plate')).length,1);
+  assert.equal(f.cuts,0);
 });
 
 test('muting interrupts an active plate and the next incident does not replay stale speech', () => {

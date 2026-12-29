@@ -124,6 +124,7 @@ export class SceneDraws {
     this.panorama=null;
     this.cityLights.length=0;
     this.dark=sky.nightK>.08;
+    this.night=sky.nightK;
     // Keep baked transforms precise even far from the map's origin. Camera
     // motion within a neighbourhood only changes the frame uniform.
     if (this.origin.distanceToSquared(camera.position) > 1024*1024) {
@@ -184,7 +185,8 @@ export class SceneDraws {
       // The shared batch can precede a newly spawned walker. Sample its
       // feet only after this frame's visible skeletons have been resolved.
       if (o.material?.uniforms?.contacts) { soles=o; return; }
-      if (this.dark && o.isSprite && o.name==='Patrol beacon') beacon(this.tails,o,camera.position);
+      if (o.isSprite && o.name==='Patrol beacon' && (this.dark || o.userData.beaconPower))
+        beacon(this.tails,o,camera.position);
       if (o.geometry.attributes.bankNormal && o.geometry.attributes.seed && o.material.uniforms?.edge) {
         if (o.material.visible) this.panorama=o;
         return;
@@ -569,6 +571,14 @@ export class SceneDraws {
     if (o.isSprite) {
       spriteSize.setFromMatrixScale(o.matrixWorld);
       spritePoint.setFromMatrixPosition(o.matrixWorld);
+      if (o.userData.beaconPower) {
+        // Pull only the flare through the lens cover. Preserve depth
+        // testing against intervening vehicles and buildings.
+        const d=spritePoint.distanceTo(eye);
+        spritePoint.lerp(eye,.17/Math.max(d,1));
+        spriteSize.multiplyScalar((.81+.28*this.night+.24*o.userData.beaconPower)*
+          (1+Math.min(1.6,Math.max(0,d-30)*.014)));
+      }
       if (!m.sizeAttenuation) {
         const d = -model.copy(this.camera.matrixWorldInverse).multiply(o.matrixWorld).elements[14];
         spriteSize.multiplyScalar(d);
@@ -598,6 +608,17 @@ export class SceneDraws {
     out[k+20] = m.emissive ? m.emissive.r*m.emissiveIntensity : 0;
     out[k+21] = m.emissive ? m.emissive.g*m.emissiveIntensity : 0;
     out[k+22] = m.emissive ? m.emissive.b*m.emissiveIntensity : 0;
+    if (o.userData.beaconPower) {
+      // Instance gain keeps two units sharing a material independent.
+      const gain=o.userData.beaconPower;
+      if (o.isSprite) out[k+19]*=gain*(1.72-.93*this.night);
+      else {
+        const intensity=gain*(3.25-1.91*this.night);
+        out[k+20]*=intensity;
+        out[k+21]*=intensity;
+        out[k+22]*=intensity;
+      }
+    }
     out[k+23] = m.emissiveMap ? 1 : 0;
     // Opaque vehicle parts have no emission texture. Point to one dynamic
     // matrix in the pose upload, independent of the cabin or door slots.
@@ -720,7 +741,7 @@ export class SceneDraws {
       out[k+21] = state?.brake ?? 0;
       out[k+22] = a.iLook?.getX(i) ?? m.clearcoat ?? 1;
       if (this.dark && out[k+20]>.5) this.lenses.collect(g,out,k,out[k+21],this.tails);
-      if (this.dark) carShade(this.carShades,g,out,k);
+      carShade(this.carShades,g,out,k);
       const cab = m.userData.glassU;
       if (cab?.uCabC && !paint) {
         const rows=cab.uCabP?.value;

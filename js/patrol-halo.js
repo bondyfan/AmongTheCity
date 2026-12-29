@@ -33,21 +33,41 @@ function optics(red) {
 }
 
 export function syncPatrolHalo(bar) {
+  // The tactical carrier hides the original shell. Its lamps and halo
+  // must switch in the same tick, even if the vehicle update ran earlier.
+  const l = bar.carrier?.[0] ?? bar.l, r = bar.carrier?.[1] ?? bar.r;
+  if (bar.carrier) {
+    l.material = bar.l.material;
+    r.material = bar.r.material;
+  }
+  const pulsed = bar.redLeft && bar.power != null;
+  if (pulsed) {
+    l.userData.beaconPower = bar.st === 1 ? bar.power : 0;
+    r.userData.beaconPower = bar.st === 2 ? bar.power : 0;
+  }
   if (!bar.st) {
-    if (bar.glow) bar.glow.visible = false;
+    if (bar.glow) {
+      bar.glow.visible = false;
+      if (pulsed) bar.glow.userData.beaconPower = 0;
+      // Do not retain a detached tactical model during a dark interval.
+      if (bar.glow.parent !== l.parent) bar.glow.removeFromParent();
+    }
     return;
   }
-  const lamp = bar.st === 1 ? bar.l : bar.r;
-  if (!lamp?.isMesh || !lamp.parent || lamp.parent !== bar.l.parent) return;
+  const lamp = bar.st === 1 ? l : r;
+  if (!lamp?.isMesh || !lamp.parent || lamp.parent !== l.parent) return;
   if (!bar.glow) {
     bar.glow = new THREE.Sprite(optics());
     bar.glow.name = 'Patrol beacon';
     bar.glow.scale.set(bar.redLeft ? 1.36 : 1.76, bar.redLeft ? .79 : 1.24, 1);
     bar.glow.raycast = () => {};
-    lamp.parent.add(bar.glow);
   }
+  if (bar.glow.parent !== lamp.parent) lamp.parent.add(bar.glow);
   bar.glow.material = optics(bar.redLeft && bar.st === 1);
+  // Keep the emitter at the LED centre, even when the view-facing flare
+  // has to sit just in front of the lens to survive the depth test.
   bar.glow.position.copy(lamp.position);
-  bar.glow.position.y += bar.redLeft ? .013 : .036;
+  if (pulsed) bar.glow.userData.beaconPower = bar.power;
+  else bar.glow.position.y += bar.redLeft ? .013 : .036;
   bar.glow.visible = true;
 }

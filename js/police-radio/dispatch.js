@@ -45,7 +45,8 @@ export class PoliceRadio {
   }
 
   replace(now, ...lines) {
-    this.channel.cancel();
+    // Supersede only reports that have not aired. The previous speaker
+    // still owns the frequency until the last syllable of the current turn.
     if (this.bulletin) this.bulletin.answer = null;
     this.reading = false;
     this.queue = lines;
@@ -118,12 +119,7 @@ export class PoliceRadio {
     if (now < this.poll) return;
     this.poll = now + .15;
     const {police, car, onFoot} = ctx;
-    // A short sighting may end in the middle of a number. Repeat the
-    // description after reacquisition only if it never finished.
-    if (this.reading && !this.channel.busy()) {
-      this.described = this.known;
-      this.reading = false;
-    }
+    if (this.reading && !this.channel.busy(true)) this.reading = false;
     const visible = wantedNow && wanted.seen() && police?.sees;
     const searching = wanted.searching();
     if (visible) this.observe(now, car, onFoot);
@@ -147,7 +143,7 @@ export class PoliceRadio {
     // A close officer's stop order has priority over background radio.
     const order = police?.orders?.voiceLeft > 0;
     this.channel.duck(order);
-    if (order || police?.orders?.pendingWarning || this.channel.busy() || now < this.next) return;
+    if (order || police?.orders?.pendingWarning || this.channel.busy(true) || now < this.next) return;
     if (this.phase === 'contact' && !visible) return;
     // Neither decoding nor an earlier sighting reserves a site. Commit both
     // halves together when this poll has a clear frequency and a live target.
@@ -185,6 +181,8 @@ export class PoliceRadio {
     let parts;
     if (line === 'alert' || line === 'update') {
       parts = description(car, line === 'alert' ? this.variant(line) : line, this.island);
+      // The entire plate is now scheduled, even if sight is lost mid-number.
+      this.described = this.known;
       this.reading = true;
     } else {
       let name = line;

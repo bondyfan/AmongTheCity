@@ -66,7 +66,7 @@ function spoke(s, a, r0, r1, w0, w1, x0, x1, deep, mat) {
 function build(R, W, design, lod) {
   const s = new Soup(true);
   const n = lod ? 8 : 24;
-  const rr = R * (design === 'transit' ? .624 : design === 'steel' ? .60 : design === 'roadster' ? .815 : design === 'aero' ? .765 : design === 'five' ? .70 : .727);          // rim radius
+  const rr = R * (design === 'patrol' ? .655 : design === 'transit' ? .624 : design === 'steel' ? .60 : design === 'roadster' ? .815 : design === 'aero' ? .765 : design === 'five' ? .70 : .727);          // rim radius
   const hw = W / 2, hgt = R - rr;
   if (lod) {
     // distance wheel: a chamfered drum and a bright disc, about 60 triangles
@@ -133,6 +133,12 @@ function build(R, W, design, lod) {
       spoke(s, a + .155, hubR * .7, rin, .013, .010, xh, xr, .024, ALLOY);
     }
     cap(hubR, xh + 0.004, ALLOY);
+  } else if (design === 'patrol') {
+    // 16-inch service wheel with a deep tyre and broad silver blades.
+    for (let k=0;k<15;k++) {
+      spoke(s, Math.PI*2*k/15, hubR*.83, rin+.006, .012, .021, xh+.006, xr, .022, ALLOY);
+    }
+    cap(hubR*1.14, xh+.008, ALLOY);
   } else if (design === 'multi') {
     // ten thin blades: the German multi-spoke
     for (let k = 0; k < 10; k++) spoke(s, Math.PI * 2 * k / 10, hubR * 0.8, rin, 0.011, 0.013, xh, xr, 0.018, ALLOY);
