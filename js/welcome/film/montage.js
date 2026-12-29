@@ -37,6 +37,7 @@ export function createMontage({ mobile, reduced } = {}) {
   let cuts = reel === QHD ? CHAPTER : CUT;
   const abort = new AbortController();
   let video, layer, mix, requested = -1, active = -1, styled = !import.meta.env;
+  let compactUrl, loadingCompact = false;
   let paused = false, playing = false, attempt = 0, lastTime, stalled, stamp, firstTime;
 
   let onPicture, frameHandle, shownTime;
@@ -62,13 +63,34 @@ export function createMontage({ mobile, reduced } = {}) {
     });
   }
 
+  // The host can return a full 200 response even for a byte range. On such
+  // a stream Chrome seeks to zero between chapters despite a full buffer.
+  // Give the one compact file a seekable source. The three large desktop
+  // files start at zero and continue streaming directly.
+  async function loadCompact() {
+    loadingCompact = true;
+    try {
+      const response = await fetch(reel, { signal:abort.signal });
+      if (!response.ok) return dispose();
+      const blob = await response.blob();
+      if (abort.signal.aborted) return;
+      compactUrl = URL.createObjectURL(blob);
+      loadingCompact = false;
+      cue();
+    } catch { dispose(); }
+  }
+
   function cue() {
     // The director queues the next chapter while the current one is
     // playing. Only switch the single decoder between chapters.
     if (!video || active !== -1 || abort.signal.aborted) return;
-    const url = reel === QHD ? reel[requested] : reel;
-    if (video.src !== url.href) {
-      video.src = url.href;
+    if (reel !== QHD && !compactUrl && typeof URL.createObjectURL === 'function') {
+      if (!loadingCompact) loadCompact();
+      return;
+    }
+    const src = reel === QHD ? reel[requested].href : compactUrl ?? reel.href;
+    if (video.src !== src) {
+      video.src = src;
       video.load();
       return;
     }
@@ -163,7 +185,7 @@ export function createMontage({ mobile, reduced } = {}) {
   }
 
   function play(index, visible) {
-    if (active !== -1 || !video || !styled || requested !== index || !mix?.ready() ||
+    if (active !== -1 || !video || loadingCompact || !styled || requested !== index || !mix?.ready() ||
         video.readyState < 3 || video.seeking || video.error ||
         Math.abs(video.currentTime - cuts[index][0]) > .02 || !buffered(video, cuts[index][0])) return false;
     active = index;
@@ -230,6 +252,7 @@ export function createMontage({ mobile, reduced } = {}) {
       video.load();
       layer.remove();
     }
+    if (compactUrl) URL.revokeObjectURL(compactUrl);
     video = layer = mix = null;
   }
 

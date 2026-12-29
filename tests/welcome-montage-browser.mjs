@@ -206,6 +206,7 @@ try {
 
   // Simulate autoplay rejection on a ready decoder after a real user gesture.
   await page.evaluate(() => {
+    window.normalPlay = HTMLMediaElement.prototype.play;
     HTMLMediaElement.prototype.play = () => Promise.reject(new DOMException('blocked','NotAllowedError'));
     begin(true);
   });
@@ -223,6 +224,33 @@ try {
     return uninterrupted;
   }));
   await page.waitForFunction(() => music.every(event=>event.ended));
+  // Pages can ignore byte ranges. Exercise all three starts from one
+  // complete HTTP 200 response, including the two seeks across live scenes.
+  let downloads = 0;
+  await page.route('**/kratky/Strih-480.mp4', async route => {
+    downloads++;
+    const body = await (await fetch(route.request().url())).arrayBuffer();
+    await route.fulfill({ status:200, contentType:'video/mp4', body:Buffer.from(body) });
+  });
+  await page.evaluate(() => {
+    HTMLMediaElement.prototype.play = window.normalPlay;
+    begin(true);
+  });
+  for (const [i, start] of [0,8.7,15.3].entries()) {
+    await page.waitForFunction(i => film.play(i), i, {timeout:8000});
+    const info = await page.evaluate(i => {
+      if (i<2) film.prepare(i+1);
+      const v = document.querySelector('.wf-montage video');
+      return { t:v.currentTime, width:v.videoWidth, end:v.seekable.end(0) };
+    },i);
+    assert.ok(info.width===854 && Math.abs(info.t-start)<.4 && info.end>17.6);
+    await page.waitForFunction(() => !film.update(.016), null, {timeout:14000});
+    const effect = await page.evaluate(() => clock.at(-1));
+    assert.ok(effect.visible && effect.presented>=start && effect.presented<start+.4);
+    console.log('compact',i,info,effect.presented);
+  }
+  assert.equal(downloads,1);
+  await page.evaluate(() => film.dispose());
   assert.deepEqual(errors,[]);
   console.log({ skipped, delayed:delayed.size, rejected, media, errors });
 } finally {

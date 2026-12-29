@@ -1,6 +1,7 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
+import { resolveObjectURL } from 'node:buffer';
 import { audioGraph, initAudio } from '../js/audio.js';
 import { createMontage } from '../js/welcome/film/montage.js';
 
@@ -61,7 +62,8 @@ beforeEach(t => {
   t.mock.method(performance, 'now', () => ctx.currentTime * 1000);
   globalThis.fetch = async (url, { signal }) => {
     requests.push({ url, signal });
-    return { ok: true, arrayBuffer() { return new ArrayBuffer(0); } };
+    return { ok: true, arrayBuffer() { return new ArrayBuffer(0); },
+      blob() { return new Blob(['compact'], {type:'video/mp4'}); } };
   };
 });
 afterEach(() => {
@@ -74,8 +76,8 @@ async function prepare(options = {}, index = 0) {
   film = createMontage(options);
   film.prepare(index);
   assert.equal(film.play(index), false, 'do not block on a pending decode');
-  video()?.onloadedmetadata?.();
   await setImmediate();
+  video()?.onloadedmetadata?.();
 }
 
 function firstFrame() {
@@ -97,13 +99,16 @@ test('only the first file loads at start, with no transfer on reduced motion, da
     connection.downlink = downlink;
     await prepare({ mobile });
     film.prepare(0);
-    assert.ok(video().src.endsWith('/Strih-' + height + '.mp4'));
+    const compact = height===480 || height===720;
+    if (compact) assert.match(video().src,/^blob:/);
+    const url = compact ? requests.at(-1).url.href : video().src;
+    assert.ok(url.endsWith('/Strih-' + height + '.mp4'));
     assert.equal(video().loads, 1);
     assert.ok(video().muted && video().playsInline && !layer().isConnected);
-    assert.ok(requests.at(-1).url.href.endsWith('/obraz.mp3'));
+    assert.ok(requests.at(compact ? -2 : -1).url.href.endsWith('/obraz.mp3'));
     film.dispose();
   }
-  assert.equal(requests.length, 4);
+  assert.equal(requests.length, 7);
   assert.equal(nodes.length, 8);
 });
 
@@ -133,7 +138,10 @@ test('one decoder switches QHD chapters between live shots and keeps effects on 
 test('a QHD error before playback cues the same chapter in the compact reel once', async () => {
   await prepare({},1);
   video().onerror();
-  assert.ok(video().src.endsWith('/Strih-720.mp4'));
+  assert.equal(film.play(1),false);
+  await setImmediate();
+  assert.ok(requests.at(-1).url.href.endsWith('/Strih-720.mp4'));
+  assert.match(video().src,/^blob:/);
   video().onloadedmetadata();
   assert.equal(video().currentTime,8.7);
   assert.equal(video().loads,2);
@@ -143,6 +151,8 @@ test('a QHD error before playback cues the same chapter in the compact reel once
 
 test('only video effects follow the compact cuts and the original pursuit is skipped', async () => {
   await prepare({mobile:true});
+  const src = video().src;
+  assert.match(src,/^blob:/);
   const cuts = [[0,8.7,0,7.8],[8.7,15.3,7.8,14.4],[15.3,17.7,19.2,21.6]];
   for (let i=0; i<3; i++) {
     const [start,end,origin,finish] = cuts[i];
@@ -173,9 +183,34 @@ test('only video effects follow the compact cuts and the original pursuit is ski
     assert.ok(video().paused && !layer().isConnected);
   }
   assert.equal(sources.length, 3);
-  assert.equal(requests.length, 1);
+  assert.equal(requests.length, 2);
+  assert.equal(video().src,src);
+  assert.equal(video().loads,1);
   film.dispose();
+  assert.equal(resolveObjectURL(src), undefined);
   assert.ok(sources.at(-1).stopped);
+});
+
+test('a late compact download cannot attach after skipping or delay a live shot', async t => {
+  const original = globalThis.fetch;
+  let release, transfer;
+  const pending = new Promise(resolve => { release = resolve; });
+  globalThis.fetch = (url, opts) => {
+    if (!url.href.endsWith('.mp4')) return original(url, opts);
+    transfer = opts.signal;
+    return Promise.resolve({ok:true, blob:() => pending});
+  };
+  const create = t.mock.method(URL, 'createObjectURL');
+  await prepare({mobile:true});
+  film.prepare(1);
+  assert.equal(film.play(1),false);
+  film.dispose();
+  assert.equal(transfer.aborted,true);
+  release(new Blob(['late']));
+  await setImmediate();
+  assert.equal(create.mock.callCount(),0);
+  assert.equal(video().src,undefined);
+  assert.ok(!layer().isConnected);
 });
 
 test('blocked audio, insufficient data and pending seeks give the cut back immediately', async () => {
