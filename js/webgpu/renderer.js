@@ -54,6 +54,7 @@ export async function openRenderer(fail, surface) {
     context.configure({device,format,alphaMode:'opaque'});
     device.pushErrorScope('validation');
     const renderer = new WorldRenderer(device,canvas,context,format);
+    await renderer.ready;
     const validation = await device.popErrorScope();
     if (validation || error) throw validation || error;
     // Prepare the shared lobby canvases before driving up to the first
@@ -94,8 +95,18 @@ export class WorldRenderer {
     this.device = device;
     this.canvas = canvas;
     this.context = context;
+    // A long run of synchronous pipeline requests also blocks the GPU
+    // process that composites the loading artwork. Queue descriptors until
+    // construction succeeds and keep the number outstanding small.
+    const jobs = [];
+    const prepare = (target, key, desc) => {
+      jobs.push(() => {
+        const ready = desc.compute ? device.createComputePipelineAsync(desc) : device.createRenderPipelineAsync(desc);
+        return ready.then(p => { target[key] = p; });
+      });
+    };
     this.canopy = new Canopy(device);
-    this.post = new Post(device,format);
+    this.post = new Post(device,format,prepare);
     this.lampGrid = new LampGrid(device);
     this.crops = new CropAtlas(device);
     this.stands = new Stands();
@@ -124,66 +135,80 @@ export class WorldRenderer {
       {binding:1,sampler:{},visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT},
       {binding:2,texture:{},visibility:GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT},
     ]});
-    this.indirect = new IndirectLight(device,this.module,this.dataLayout,mapLayout);
+    this.indirect = new IndirectLight(device,this.module,this.dataLayout,mapLayout,prepare);
     this.textures = new Textures(device,mapLayout,this.frame);
     const roofs=roofAtlas();
     this.roofs=roofs.tex;
     this.frame.set(roofs.metres,roofOffset);
     this.frame.set(roofs.avg,roofOffset+16);
     this.layout = device.createPipelineLayout({bindGroupLayouts:[this.dataLayout,this.lightLayout,mapLayout]});
-    this.windowPass = new WindowPass(device,this.module,this.layout);
+    this.windowPass = new WindowPass(device,this.module,this.layout,prepare);
     const basic = device.createPipelineLayout({bindGroupLayouts:[this.dataLayout]});
     const caster = {
       layout:basic,vertex:{module:this.module,entryPoint:'caster',buffers:[vertexLayout]},
       depthStencil:{format:'depth24plus',depthWriteEnabled:true,depthCompare:'less',depthBias:1,depthBiasSlopeScale:1.2},
     };
-    this.caster = device.createRenderPipeline(caster);
-    this.personCaster = device.createRenderPipeline({...caster,
+    prepare(this,'caster',caster);
+    prepare(this,'personCaster',{...caster,
       vertex:{...caster.vertex,entryPoint:'personCaster'}});
-    this.contact = device.createRenderPipeline({
+    prepare(this,'contact',{
       layout:basic,vertex:{module:this.module,entryPoint:'contactVertex',buffers:[vertexLayout]},
       fragment:{module:this.module,entryPoint:'contactFragment',targets:[{format:HDR,blend}]},
       multisample:{count:WORLD_SAMPLES},depthStencil:{format:cameraDepth,depthWriteEnabled:false,depthCompare:'greater-equal'},
     });
-    this.streetCaster = device.createRenderPipeline({...caster,
+    prepare(this,'streetCaster',{...caster,
       vertex:{...caster.vertex,entryPoint:'streetCaster'},
       fragment:{module:this.module,entryPoint:'streetShadow',targets:[]},
     });
     this.foliage = device.createBindGroupLayout({entries:[fragment(3,{sampler:{}}),fragment(11,{texture:{}})]});
-    this.cutout = device.createRenderPipeline({...caster,
+    prepare(this,'cutout',{...caster,
       layout:device.createPipelineLayout({bindGroupLayouts:[this.dataLayout,this.foliage]}),
       vertex:{...caster.vertex,entryPoint:'leafCaster'},
       fragment:{module:this.module,entryPoint:'leafMask',targets:[]},
     });
-    this.dome = device.createRenderPipeline({
+    prepare(this,'dome',{
       layout:device.createPipelineLayout({bindGroupLayouts:[this.dataLayout,this.lightLayout]}),
       vertex:{module:this.module,entryPoint:'skyVertex'},
       fragment:{module:this.module,entryPoint:'skyFragment',targets:[{format:HDR}]},
       multisample:{count:WORLD_SAMPLES},depthStencil:{format:cameraDepth,depthWriteEnabled:false,depthCompare:'greater-equal'},
     });
-    this.mist = device.createRenderPipeline({
+    prepare(this,'mist',{
       layout:basic,vertex:{module:this.module,entryPoint:'mist'},
       fragment:{module:this.module,entryPoint:'sparkle',targets:[{
         format:HDR,blend:add,writeMask:GPUColorWrite.RED|GPUColorWrite.GREEN|GPUColorWrite.BLUE,
       }]},
       multisample:{count:WORLD_SAMPLES},depthStencil:{format:cameraDepth,depthWriteEnabled:false,depthCompare:'greater-equal'},
     });
-    this.city = device.createRenderPipeline({
+    prepare(this,'city',{
       layout:basic,vertex:{module:this.module,entryPoint:'cityPoint',buffers:[pointLayout]},
       fragment:{module:this.module,entryPoint:'cityGlow',targets:[{
         format:HDR,blend:add,writeMask:GPUColorWrite.RED|GPUColorWrite.GREEN|GPUColorWrite.BLUE,
       }]},
       multisample:{count:WORLD_SAMPLES},depthStencil:{format:cameraDepth,depthWriteEnabled:false,depthCompare:'greater-equal'},
     });
-    this.grass = device.createRenderPipeline({
+    prepare(this,'grass',{
       layout:this.layout, vertex:{module:this.module,entryPoint:'vertex',buffers:[vertexLayout]},
       fragment:{module:this.module,entryPoint:'blade',targets:[{format:HDR}]},
       multisample:{count:WORLD_SAMPLES},depthStencil:{format:cameraDepth,depthWriteEnabled:true,depthCompare:'greater-equal'},
     });
-    this.pipeline('back',true,true,0);
+    // The first city frame needs both single and double sided materials.
+    // Warm their general pipelines before the first texture uploads.
+    const surface = (cull, write, mode, cut = false) => {
+      jobs.push(() => this.pipeline(cull,write,true,mode,cut,false,-1,false,true));
+    };
+    for (const cull of ['back','none']) {
+      surface(cull,true,0);
+      surface(cull,false,1);
+    }
+    surface('back',false,0);
+    surface('none',true,0,true);
+    this.ready = (async () => {
+      for (let i = 0; i < jobs.length; i += 3)
+        await Promise.all(jobs.slice(i,i+3).map(start => start()));
+    })();
   }
 
-  pipeline(cullMode,write,test,blendMode,alphaTest=false,coverage=false,kind=-1,tree=false) {
+  pipeline(cullMode,write,test,blendMode,alphaTest=false,coverage=false,kind=-1,tree=false,prepare=false) {
     // Trees and clothed characters also have one surface per draw when
     // alpha testing is enabled. Keep the same cutouts in both pipelines.
     const surfaceKind=tree || kind===GARMENT ? kind : write && test && !blendMode && !alphaTest && !coverage &&
@@ -201,6 +226,7 @@ export class WorldRenderer {
       primitive:{cullMode},multisample:{count:WORLD_SAMPLES,alphaToCoverageEnabled:coverage && WORLD_SAMPLES>1},
       depthStencil:{format:cameraDepth,depthWriteEnabled:write,depthCompare:test?'greater-equal':'always'},
     };
+    if (prepare) return this.device.createRenderPipelineAsync(desc).then(p => { this.pipelines.set(key,p); });
     if(surfaceKind>=0) {
       // The fallback must keep treeFragment and its complementary MSAA masks.
       const general=this.pipeline(cullMode,write,test,blendMode,alphaTest,coverage,-1,tree);

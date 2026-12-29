@@ -59,6 +59,10 @@ async function launch() {
 
   loading.enter(choice);
   await paintBeforeWork();
+  // Start fetching the selected renderer alongside the game. GraphicsApi
+  // owns device creation and reports failures when it awaits the import.
+  if (getSettings().graphicsApi === 'webgpu' && navigator.gpu)
+    import('./webgpu/renderer.js').catch(() => {});
   const { startGame } = await import('./main.js');
   loading.step('code');
   await startGame(choice, playLoadingMusic, connectSettings);

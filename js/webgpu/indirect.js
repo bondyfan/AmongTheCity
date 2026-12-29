@@ -18,7 +18,7 @@ const entry=(binding,resource)=>({binding,resource});
 const size=[probes[0],probes[1]*6,probes[2]];
 
 export class IndirectLight {
-  constructor(device,module,dataLayout,mapLayout) {
+  constructor(device,module,dataLayout,mapLayout,prepare) {
     this.device=device;
     const texture=usage=>device.createTexture({dimension:'3d',size,format:'rgba16float',usage});
     this.field=texture(GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST);
@@ -39,13 +39,13 @@ export class IndirectLight {
       {binding:1,sampler:{type:'comparison'},visibility},
       {binding:17,buffer:{type:'storage'},visibility},
     ]});
-    this.capture=device.createRenderPipeline({
+    prepare(this,'capture',{
       label:'Diffuse GI · surface capture',
       layout:device.createPipelineLayout({bindGroupLayouts:[dataLayout,this.layout,mapLayout]}),
       vertex:{module,entryPoint:'voxelVertex',buffers:[vertexLayout]},
       fragment:{module,entryPoint:'voxelFragment',targets:[{format:'r8unorm',writeMask:0}]},
     });
-    this.solve=device.createComputePipeline({label:'Diffuse GI · propagation',
+    prepare(this,'solve',{label:'Diffuse GI · propagation',
       layout:'auto',compute:{module,entryPoint:'propagate'}});
   }
 

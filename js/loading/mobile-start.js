@@ -138,6 +138,12 @@ export class MobileStart extends FirstFrame {
 
 export const mobileStart = MOBILE && typeof window !== 'undefined' ? new MobileStart(window) : null;
 
+// Give painting and completed requests a turn without waiting a whole
+// display frame per slice. The fallback also runs in a hidden tab.
+export function yieldToBrowser() {
+  return globalThis.scheduler?.yield?.() ?? new Promise(resolve => setTimeout(resolve, 0));
+}
+
 // Let the browser paint the label before a long synchronous preparation.
 // Hidden tabs can suspend animation frames, so keep a bounded timer as well.
 export function paintBeforeWork() {

@@ -10,7 +10,7 @@ const bytes=width*height*4;
 // Keep both facade views and the smaller cabin image packed as RGBA8.
 // The copy precedes the main pass in the same command buffer, without readback.
 export class WindowPass {
-  constructor(device,module,layout) {
+  constructor(device,module,layout,prepare) {
     this.device=device;
     this.uniform=device.createBuffer({size:128,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
     this.image=device.createBuffer({size:bytes*2+rearMaxWidth**2,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
@@ -19,13 +19,14 @@ export class WindowPass {
     this.view=this.color.createView();
     this.depth=device.createTexture({size:[width,height],format:cameraDepth,
       usage:GPUTextureUsage.RENDER_ATTACHMENT}).createView();
-    this.pipelines=[0,1,2].map(paneSlot=>device.createRenderPipeline({
+    this.pipelines=[];
+    for (const paneSlot of [0,1,2]) prepare(this.pipelines,paneSlot,{
       label:paneSlot===2 ? 'Cabin mirror' : 'Building glass '+paneSlot,layout,
       vertex:{module,entryPoint:'paneVertex',buffers:[vertexLayout],constants:{paneSlot}},
       fragment:{module,entryPoint:'paneFragment',targets:[{format:'rgba8unorm'}],constants:{paneSlot}},
       depthStencil:{format:cameraDepth,depthWriteEnabled:true,depthCompare:'greater'},
-    }));
-    this.lamps=device.createRenderPipeline({
+    });
+    prepare(this,'lamps',{
       label:'Cabin mirror lights',layout,
       vertex:{module,entryPoint:'rearLamp',buffers:[pointLayout]},
       fragment:{module,entryPoint:'rearGlow',targets:[{format:'rgba8unorm',blend:{

@@ -23,10 +23,10 @@ function fixture(t) {
     getElementById:id=>id==='enter-overlay' && state.loading,
   };
   const post=new Post({
-    createShaderModule(){},createRenderPipeline(){},createSampler(){},
+    createShaderModule(){},createSampler(){},
     createBuffer({size}){assert.equal(size,80*4);},
     queue:{writeBuffer(){}},
-  },'bgra8unorm');
+  },'bgra8unorm',(target, key, desc) => { target[key] = desc; });
   const world={draws:{outdoorDaylight:1,forestLight:{strength:0,stops:0}}};
   const frame={camera:new PerspectiveCamera(),player:{},settings:{ao:false,bloom:false,colorGrading:true},climate:{wet:0},
     sky:{sunDir:new Vector3(0,1,0),sunColor:new Color(),sunI:1,warm:0,nightK:0,exposure:1},

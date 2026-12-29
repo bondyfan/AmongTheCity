@@ -26,14 +26,14 @@ function automaticGrade(sky,climate,outside,daylight,inVehicle) {
 export class Post {
   data = new Float32Array(80);
 
-  constructor(device,format) {
+  constructor(device,format,prepare) {
     this.device = device;
     const module = device.createShaderModule({label:'City lighting composite',code:postShader});
-    const pipeline = (entryPoint,target) => device.createRenderPipeline({
+    const pipeline = (entryPoint,target) => prepare(this,entryPoint,{
       layout:'auto', vertex:{module,entryPoint:'vertex'}, fragment:{module,entryPoint,targets:[{format:target}]},
     });
-    this.soften = pipeline('soften',HDR);
-    this.compose = pipeline('compose',format);
+    pipeline('soften',HDR);
+    pipeline('compose',format);
     this.buffer = device.createBuffer({size:this.data.byteLength,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
     this.linear = device.createSampler({minFilter:'linear',magFilter:'linear'});
   }

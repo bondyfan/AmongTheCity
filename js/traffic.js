@@ -1341,7 +1341,7 @@ export function settlementFactor(city, x, z) {
 }
 
 export class Traffic {
-  constructor(city, vehicles, world = null) {
+  constructor(city, vehicles, world = null, pause = null) {
     this.city = city;
     this.vehicles = vehicles;
     const hurt = (driver, {dmg,seat}) => {
@@ -1460,7 +1460,8 @@ export class Traffic {
     // ingest whatever is already loaded (legacy whole-city file, or region tiles
     // that landed before we were constructed), then subscribe for the rest —
     // optional chaining because bare test fixtures pass {roads:[…]} without it
-    this.addTile({ roads: city.roads ?? [], signals: city.signals ?? [] });
+    if (pause) this.ready = this._prepareFirst(city, pause);
+    else this.addTile(city);
     city.onTileLoaded?.((t) => this.addTile(t));
     city.onTileReleased?.((t) => this.releaseSteps(t));   // (geo.js runs the steps, a slice a frame)
     // a pole placed before its height map landed guessed its ground; the road
@@ -1743,7 +1744,25 @@ export class Traffic {
   addTile({ roads, signals }) {
     // (the first NEW edge: a way cut again takes its old edges out of the list)
     const e0 = this._growGraph(roads ?? []);
-    let grown = this._growSignals(signals ?? []);
+    this._bindTile(e0, this._growSignals(signals ?? []));
+  }
+
+  // At spawn keep the graph and signal order identical to addTile. Real
+  // poles can be installed in batches, synthesis needs the entire set.
+  async _prepareFirst(city, pause) {
+    const e0 = this._growGraph(city.roads ?? []);
+    await pause();
+    const signals = city.signals ?? [];
+    const grown = new Set();
+    for (let i = 0; i < signals.length; i += 8) {
+      const batch = this._growSignals(signals.slice(i, i + 8));
+      if (batch) for (const j of batch) grown.add(j);
+      await pause();
+    }
+    this._bindTile(e0, grown);
+  }
+
+  _bindTile(e0, grown) {
     // real OSM clusters first, THEN synthesis — an actual signal within
     // SYNTH_CLEAR of a crossing suppresses the fabricated one, never vice versa
     const synth = this._synthSignals();

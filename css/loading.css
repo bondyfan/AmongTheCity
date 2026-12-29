@@ -232,7 +232,7 @@ body:has(.menu-splash) :is(#atc-gear,#atc-menu button,#atc-menu a) { visibility:
   background:linear-gradient(90deg,#ff8241,#ffca84);
 }
 .load-error .load-chart { display:none; }
-#enter-overlay:is(.load-error,.fade) .loading-art img { animation-play-state:paused; }
+#enter-overlay.load-error .loading-art img { animation-play-state:paused; }
 .load-error #enter-label { overflow-wrap:anywhere; max-height:40cqh; overflow:auto; user-select:text; }
 
 @media (max-aspect-ratio: 1/1) {

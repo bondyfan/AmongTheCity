@@ -143,3 +143,42 @@ test('with a frame budget the roads of a tile are levelled in slices, and all of
   conformTerrainTile(t2, cityWith(roads2), 0, 0);
   assert.deepEqual(t.grids.get('0,0'), t2.grids.get('0,0'));
 });
+
+test('spawn ground yields before building meshes and matches a full survey bake', async () => {
+  const { CityWorld } = await import('../js/city.js');
+  const roads = () => Array.from({ length: 170 }, (_, i) =>
+    ({ d: 1, t: 'residential', w: 6, p: [[200 + i * 10, 300], [200 + i * 10, 2300]] }));
+  const terrain = lumpyTerrain();
+  const world = Object.assign(Object.create(CityWorld.prototype), {
+    terrain, city: { ...cityWith(roads()), tile: TILE }, built: new Map(),
+    viewChunks: 3, shellChunks: 1, farChunks: 0, conformBudgetMs: Infinity,
+  });
+  const point = {x: 400, z: 1250};
+  const progress = [];
+  let yields = 0;
+  const pause = async () => { yields++; };
+  terrain._pending.add('1,0');
+  await world.prepareGround(point, pause, value => progress.push(value));
+  assert.equal(yields, 0);
+  terrain._pending.clear();
+  await world.prepareGround(point, pause, value => progress.push(value));
+  assert.ok(yields > 0);
+  assert.equal(world.conformBudgetMs, Infinity);
+  assert.ok(!world._warm && !world._bake);
+  assert.equal(progress.at(-1), 1);
+  assert.ok(progress.every((v,i) => v >= (progress[i-1] ?? 0) && v <= 1));
+  const reference = lumpyTerrain();
+  conformTerrainTile(reference, cityWith(roads()), 0, 0);
+  assert.deepEqual(terrain.grids.get('0,0'), reference.grids.get('0,0'));
+  await world.prepareGround(point, () => assert.fail('already baked'), () => {});
+});
+
+test('a failed spawn preparation restores the original streaming budget', async () => {
+  const { CityWorld } = await import('../js/city.js');
+  const world = Object.assign(Object.create(CityWorld.prototype), {
+    terrain: lumpyTerrain(), city: { tile: TILE }, conformBudgetMs: 3,
+    _pickBake() { throw new Error('incomplete survey'); },
+  });
+  await assert.rejects(world.prepareGround({x:1, z:1}, async () => {}, () => {}), /incomplete survey/);
+  assert.equal(world.conformBudgetMs, 3);
+});

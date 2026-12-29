@@ -3,7 +3,7 @@ import { loading } from './loading/screen.js';
 import { settledSurvey } from './loading/progress.js';
 import { roadProgress } from './road-demand.js';
 import { MOBILE } from './mobile.js';
-import { FirstFrame, mobileStart, paintBeforeWork } from './loading/mobile-start.js';
+import { FirstFrame, mobileStart, paintBeforeWork, yieldToBrowser } from './loading/mobile-start.js';
 import { installTouch, touchHint } from './touch.js';
 import { enterHouse, visiting, visitFrame, visitMessage } from './varin/visit.js';
 import { byDoor, updateFront } from './varin/street.js';
@@ -4187,6 +4187,7 @@ async function boot(graphicsReady) {
   let city = await loadCity(manifestUrl()).catch(() => null);
   if (city) {
     loading.step('manifest');
+    if (!MOBILE) city.indexSliceMs = 12;
     await city.ensureTiles(sp.x, sp.z);
     if (raceChoice) raceChoice.mapReady = await prepareRaceMap(city);
     const cell = city.chunkIndex.get(chunkKey(sp.x, sp.z));
@@ -4209,7 +4210,7 @@ async function boot(graphicsReady) {
   loading.step('manifest');
   loading.step('tiles');
   loading.phase('Připravuji město');
-  if (MOBILE) await paintBeforeWork();
+  await paintBeforeWork();
   // (?devmode&stores=off: every chain store is the generic building it was, for a before and after)
   if (isDevMode() && /[?&]stores=off(&|$)/.test(location.search)) STORES.on = false;
   // (?devmode&signs=plain: the chains' names in type instead of their drawn marks, to compare)
@@ -4310,7 +4311,13 @@ async function boot(graphicsReady) {
       if (waterPlay.ride) { camDist=6; camYaw=waterPlay.ride.heading; camPitch=.14; }
     },
   });
-  traffic = new Traffic(city, vehicles, world);
+  loading.step('scene', 1, 4);
+  await yieldToBrowser();
+  const initialTraffic = new Traffic(city, vehicles, world, yieldToBrowser);
+  await initialTraffic.ready;
+  traffic = initialTraffic;
+  loading.step('scene', 2, 4);
+  await yieldToBrowser();
   // The full fleet includes parked and scripted vehicles. Peers and tram
   // sections have their own registries and only contribute collision shapes.
   world.jetVehicles = () => {
@@ -4421,6 +4428,7 @@ async function boot(graphicsReady) {
   // no tile's data is given back near a co-op peer either (geo.js evictDeep)
   city.evictHolds?.push((out) => { if (net) for (const r of net.remotes.values()) if (r.state) out.push(r.x, r.z); });
 
+  await yieldToBrowser();
   peds = new Pedestrians(scene, city, world.footing ?? world.terrain);   // feet on the pavement, not under it
   carjack = new Carjack({ scene, world });
   cityLife = wireCityLife({ city, traffic, peds, vehicles, world, parked });
@@ -4611,6 +4619,8 @@ async function boot(graphicsReady) {
   vehicles.dust = world.interiors.dust;
   vehicles.smokeAmbient = lightPools.amb;
 
+  loading.step('scene', 3, 4);
+  await yieldToBrowser();
   placeFleets(city);
   // …and the other city's, the moment its tiles are all in (js/startplace.js)
   city.onTileLoaded?.(() => { if (_fleetDone.size < START_PLACES.length) placeFleets(city); });
@@ -4632,7 +4642,8 @@ async function boot(graphicsReady) {
   // cells still streaming, so the first minute of play was the loading
   // stutter. The failsafe cap stays (rim spawns can never conform), but at a
   // ceiling that means minutes, not the gate.
-  let warmFrames = 0, checkingRoads = false;
+  let warmSteps = 0, checkingRoads = false;
+  const batchSize = MOBILE ? 2 : 6;
   loading.step('scene');
   loading.phase('Načítám terén');
   // ...and the warm-up waits for them (4 s at most). Started at once, it took
@@ -4647,17 +4658,26 @@ async function boot(graphicsReady) {
     const total = pending();
     const wait = () => {
       const remaining = pending();
-      if (total) loading.step('terrain', total - remaining, total);
+      if (total) loading.step('terrain', total - remaining, total * 2);
       if (!remaining || performance.now() - t0 > 4000) resolve();
       else setTimeout(wait, 16);
     };
     wait();
   });
+  if (!rasters.some(r => r._pending?.size)) loading.step('terrain', 1, 2);
+  await world.prepareGround(player.pos, yieldToBrowser, fraction => {
+    if (!rasters.some(r => r._pending?.size)) loading.step('terrain', 1 + fraction, 2);
+  });
   loading.phase('Načítám okolí');
   await new Promise((resolve, reject) => {
     const warm = () => {
       try {
-        for (let i = 0; i < (MOBILE ? 2 : 6); i++) world.update(1 / 60, player.pos);
+        const until = performance.now() + 10;
+        for (let i = 0; i < batchSize; i++) {
+          world.update(1 / 60, player.pos);
+          warmSteps++;
+          if (performance.now() >= until) break;
+        }
         const { built, total } = world.bootProgress(player.pos);
         loading.step('chunks', built, total);
         if (!rasters.some(r => r._pending?.size)) loading.step('terrain');
@@ -4674,7 +4694,7 @@ async function boot(graphicsReady) {
         if (world.readyFull(player.pos, bounded)) {
           loading.step('roads');
           resolve();
-        } else if (++warmFrames > 1500) resolve();
+        } else if (warmSteps > 1500 * batchSize) resolve();
         else setTimeout(warm, 0); // setTimeout, not rAF — hidden tabs still boot
       } catch (err) { reject(err); }
     };
@@ -4966,10 +4986,8 @@ async function boot(graphicsReady) {
   if (MOBILE && !graphics.backend && getSettings().graphicsApi === 'webgpu') loading.phase('Čekám na WebGPU');
   await graphicsReady;
   loading.step('ready');
-  if (MOBILE) {
-    loading.phase('Vykresluji první snímek');
-    await paintBeforeWork();
-  }
+  loading.phase('Vykresluji první snímek');
+  await paintBeforeWork();
   game.mode = 'play';
   if (raceChoice?.live) {
     // The device is selected at boot, but only the first submitted world

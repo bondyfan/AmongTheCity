@@ -692,8 +692,7 @@ export class CityWorld {
     // Unbounded until main.js says the game is in play (a boot wants it all).
     this.landBytes = Infinity;
     // Milliseconds a frame for levelling the roads of a tile whose earthworks
-    // are due: see _warmRoads. Unbounded (the whole tile in one go) until
-    // main.js says the game is in play.
+    // are due. prepareGround supplies a separate budget during loading.
     this.conformBudgetMs = Infinity;
     // Milliseconds a frame for making the verges of the streets ahead of the
     // chunk specs that need them: see _warmVerges. Off until main.js says the
@@ -1154,6 +1153,37 @@ export class CityWorld {
     used.clear();
   }
 
+  // Finish the visible ground before starting meshes on it. Use the same
+  // road profiles and invalidation as streaming, without advancing simulation
+  // time or asking a worker to build a mesh from a half-finished survey.
+  async prepareGround(focus, pause, progress) {
+    const terrain = this.terrain;
+    if (terrain._pending?.size || !this.city.tile) return;
+    let total = 0;
+    for (const [key, grid] of terrain.grids) {
+      const [x, z] = key.split(',').map(Number);
+      if (grid && this._tileInView(x, z, focus)) total++;
+    }
+    const previous = this.conformBudgetMs;
+    this.conformBudgetMs = 10;
+    try {
+      let done = 0;
+      while (!terrain._pending?.size || this._bake || this._warm) {
+        if (this._bake) this._bakeStep();
+        else if (!this._pickBake(focus, true)) break;
+        // After the profiles, the tile still has to write its grid.
+        // Keep the last confirmed fraction until that step finishes.
+        if (!this._bake && total) {
+          if (this._warm) progress((done + this._warm.i / this._warm.roads.length) / total);
+          else progress(++done / total);
+        }
+        await pause();
+      }
+    } finally {
+      this.conformBudgetMs = previous;
+    }
+  }
+
   /** Earthworks: start the bake of the nearest unconformed tile, if any is due. */
   _pickBake(focus, inView = false) {
     const TT = this.city.tile || 4800;
@@ -1177,6 +1207,7 @@ export class CityWorld {
       this._warm = null;
       this._startBake(pick, ptx, ptz, roads);
     }
+    return pick !== null;
   }
 
   // LEVEL A TILE'S ROADS BEFORE ITS EARTHWORKS, A SLICE A FRAME. The bake
