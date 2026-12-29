@@ -38,9 +38,11 @@ export class PoliceAir {
     dt = Math.min(dt, 0.1);
     if (!this.units.length) {
       // No new wave at the fugitive's actual location after the search expires.
-      if (ctx.unidentified || (this.dispatched && !ctx.seen)) return;
-      this._fix(ctx);
-      const h = (ctx.heading ?? ctx.pcar?.heading ?? this.rnd() * Math.PI * 2) + (this.rnd() - 0.5) * 0.6;
+      if (ctx.unidentified || (!ctx.seen && (this.dispatched || ctx.fix === null))) return;
+      const fix = !ctx.seen && ctx.fix;
+      this._fix(fix ? {px:fix.x,pz:fix.z,py:fix.y,pspeed:fix.speed} : ctx);
+      const heading = fix ? Math.atan2(-fix.fx,-fix.fz) : ctx.heading ?? ctx.pcar?.heading ?? this.rnd() * Math.PI * 2;
+      const h = heading + (this.rnd() - 0.5) * 0.6;
       this._launch('gunship', 1, h + 0.58, 158);
       this._launch('transport', -1, h - 0.26, 132);
       this.dispatched = true;
@@ -48,7 +50,7 @@ export class PoliceAir {
     }
     this.cooldown -= dt;
     this.lost += dt;
-    if (ctx.seen || this.officers?.out?.some(r => r.unit?.kind === 'transport' && r.sees && r.state !== 'down')) this._fix(ctx);
+    if (ctx.seen) this._fix(ctx);
     this.sees = false;
     for (const u of this.units) {
       const x=u.x,y=u.y,z=u.z;
@@ -203,7 +205,10 @@ export class PoliceAir {
     } else if (u.scan <= 0) {
       u.scan = 0.12;
       u.sees = this._clear(u.x, u.z, ctx, false, u.kind === 'gunship' ? u.y : undefined);
-      if (u.sees) this._fix(ctx);
+      if (u.sees) {
+        this._fix(ctx);
+        this.observedAt = ctx.t;
+      }
     }
   }
 

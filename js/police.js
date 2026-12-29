@@ -151,20 +151,9 @@
 // towards being seen is the cheap direction: the punishment is that you have
 // to try again.
 //
-// While nobody has you, units drive to the last place somebody did, which is
-// what makes a break feel earned rather than switched off. After LOSE_T of
-// unbroken no-contact this module stops claiming you and lets go of its cars;
-// what that does to your stars is wanted.js's business, and wanted.js should
-// be reading `police.sees` to decide.
-//
-// Note what happens NEXT, because it is the whole reason there is no search
-// behaviour in this file: while your stars are still up, the recruiter simply
-// drafts again a couple of seconds later — out of the traffic that is near you
-// NOW. A patrol quartering the district looking for you is expensive to write
-// and reads, from inside a car, as nothing at all; a fresh Octavia peeling out
-// of the flow two streets from where you are hiding reads as a manhunt. So
-// losing them is not "the pursuit ends", it is "you have to do it again, and
-// keep doing it, until the heat runs out".
+// PatrolSearch projects a finite sweep along connected roads from the
+// last report. Once cold, only a new observation can restart dispatch.
+// Ordinary passing patrols still watch for the vehicle until wanted clears.
 //
 // ---- DETERMINISM: THERE IS NONE HERE, AND THAT IS CORRECT ----------------
 //
@@ -215,7 +204,7 @@
 // ==========================================================================
 
 import { TRAFFIC, LAYER_Y } from './config.js';
-import { departure, edgeRoom, endResponse } from './emergency-lane.js';
+import { blockedResponse, departure, edgeRoom, endResponse } from './emergency-lane.js';
 import { laneSide } from './regions.js';
 import { roadGradeY, bridgeDeckHeight } from './geo.js';
 import { warning } from './response-siren.js';
@@ -238,6 +227,7 @@ import { sameLevel } from './levelsep.js';
 import { surfaceLift } from './roadpose.js';
 import { setDriver } from './cardoor.js';
 import { PatrolRecognition, PASS_RANGE, roadView } from './patrol-recognition.js';
+import { PatrolSearch } from './patrol-search.js';
 import { crewPresent, onFoot as officerOnFoot } from './police-presence.js';
 
 // ---- how many, and when --------------------------------------------------
@@ -313,22 +303,7 @@ const SEE_DT = 0.22;            // s between line-of-sight tests (≈4.5 Hz). Th
                                 // test is the only expensive thing in the file.
 const LOS_STEP = 1;             // m between building samples on short sight lines
 const LOS_MAX = 90;             // cap distant scans, check actual shots in 3D
-const LOSE_T = 9;               // s of nobody having you before the pursuit is
-                                // cold. Long enough that ducking behind one bus
-                                // is not an escape, short enough that a real
-                                // corner-and-alley break pays inside ten seconds.
-// …plus the time a freshly drafted car deserves to GET to you, which is not the
-// same thing at all. Measured on the grid fixture: a unit is typically drafted
-// 150–250 m away and closes at about 7–12 m/s, so on the bare LOSE_T it went
-// cold — while accelerating, having never laid eyes on anybody — released the
-// car it had just taken, drafted another, and did that for ever. The pursuit
-// churned two cars a minute and never held more than one unit. A car answering
-// a call has been TOLD where you are; it has not lost you, it has not arrived.
-// So the grace is the distance it must cover at an honest closing speed, capped
-// so that a draft from the far edge of PICK_MAX cannot buy half a minute of
-// immunity for a player who is already gone.
-const APPROACH_V = 12;          // m/s of closing speed the grace assumes
-const APPROACH_MAX = 22;        // s — the cap on that grace
+const SWEEP_T = 34;             // s from the observation, independent of reinforcements
 
 // ---- letting go ----------------------------------------------------------
 const RELEASE_R = 250;          // m, and only outside the camera
@@ -403,6 +378,7 @@ export class Police {
     this.wanted = opts.wanted ?? null;
     this.reportsSight = typeof this.wanted?.confirmSight === 'function';
     this.recognition = new PatrolRecognition();
+    this.search = new PatrolSearch();
     this.city = opts.city ?? null;
     this.scene = opts.scene ?? null;
 
@@ -441,7 +417,6 @@ export class Police {
     this._coldAt = 0;            // when the pursuit goes cold if nobody re-sees
     this._lastX = 0;             // where somebody last had you
     this._lastZ = 0;
-    this._hasLast = false;
 
     // ---- round 7: escalation, rams, officers, gunfire ----
     this.rnd = typeof opts.rnd === 'function' ? opts.rnd : Math.random;
@@ -483,8 +458,8 @@ export class Police {
     this._available = c => !!c?.ai?.edge?.pts && !c.ai.wreck && !c.driver?.dead &&
       !(c.damage >= 1) && !c.ai.pass?.moving && !c.ai.reverse;
     this._dispatchable = c => this._available(c) && crewPresent(c,c.ai) &&
-      (!this.P.car || !this.tier || !this.traffic.patrols?.has(c) ||
-        (!this.recognition.unknown && dist(c.x-this.P.x,c.z-this.P.z) > PASS_RANGE));
+      (!this.search.fix?.driving || !this.tier || !this.traffic.patrols?.has(c) ||
+        (!this.recognition.unknown && dist(c.x-this._lastX,c.z-this._lastZ) > PASS_RANGE));
     this._copCtx = { t: 0, px: 0, pz: 0, py: 0, pcar: null, onFoot: true, pspeed: 0, tier: null, down: false, lying: false,
       roadView: (observer,d) => roadView(this,observer,d) };
   }
@@ -538,7 +513,10 @@ export class Police {
     const recognition = this.recognition;
     if (recognition.begin(this)) {
       // Old sightings belong to the previous target, even between scans.
-      for (const u of this._pool) { u.sees = false; u.sightAt = 0; }
+      for (const u of this._pool) {
+        u.sees = false; u.sightAt = 0;
+        if (recognition.newSearch) u.search = null;
+      }
       for (const r of this.officers.out) { r.sees = false; r.sightAt = 0; r.cuffT = 0; }
       for (const u of this.air.units) { u.sees = false; u.scan = 0; }
       this.air.sees = false;
@@ -546,38 +524,17 @@ export class Police {
     recognition.scan(this);
     this._sight(px, pz);
     const groundSight = this.sees;
-    if (tier?.stars === 5 && this.air.sees) this.sees = true;
-
-    // The aim point. While somebody has you it leads your own velocity, so a
-    // unit at a junction picks the street you turned into rather than the one
-    // you were in when it got there. While nobody has you it is the last place
-    // anybody did; that stale target is the whole feel of a break.
-    let tx = px, tz = pz, lead = 0;
-    if (want && recognition.newSearch) {
-      this._hasLast = false;
-      this._lastX = px; this._lastZ = pz;
-    }
-    if (this.sees) {
-      if (pcar) {
-        lead = Math.min(LEAD_MAX, P.speed * LEAD_T);
-        tx = px + P.fx * lead;
-        tz = pz + P.fz * lead;
-      }
-      this._lastX = px; this._lastZ = pz; this._hasLast = true;
-      this._coldAt = this._t + LOSE_T;
-    } else if (this._hasLast || recognition.unknown) {
-      tx = this._lastX; tz = this._lastZ;
-    }
-
-    // THE COLD RULE, and the ordering matters. "Cold" means no unit has had you
-    // for LOSE_T, and the answer to that is to give the cars back. Going cold
-    // must NOT stop the recruiter: two seconds later a patrol that is actually
-    // NEAR you is drafted, which is the manhunt (see LOSING THEM above).
+    if (want && recognition.newSearch) this.search.reset();
+    if (want && (recognition.newSearch || groundSight)) this._observe(P);
+    const lead = groundSight && pcar ? Math.min(LEAD_MAX, P.speed * LEAD_T) : 0;
+    const tx = lead ? px + P.fx*lead : this._lastX;
+    const tz = lead ? pz + P.fz*lead : this._lastZ;
     if (!want || this._t >= this._coldAt) {
       for (const u of this._pool) if (!u.cordon) this._letGo(u);
-      this._hasLast = false;
-    }
-    if (want) {
+      this.search.reset();
+      this._coldAt = this._lastX = this._lastZ = 0;
+    } else {
+      this.search.update(this.traffic,this._t,want);
       let filled = 0;
       for (const u of this._pool) {
         if (u.free || u.release || u.cordon) continue;
@@ -587,13 +544,13 @@ export class Police {
       // Nearby first responders take ordinary patrol slots before dispatch.
       // Keep the car, crew, injuries and weapons under the same controller.
       for (const u of this._pool) {
-        if (!u.cordon || recognition.unknown || dist(u.x - px, u.z - pz) > FOOT_DEPLOY_R) continue;
+        if (!u.cordon || recognition.unknown || dist(u.x-this._lastX,u.z-this._lastZ) > FOOT_DEPLOY_R) continue;
         let slot = filled & 1 ? 1 : 0;
         if (slot >= want || (filled & (1 << slot))) {
           // A pursuit started elsewhere. Hand over a distant patrol's
           // assignment without increasing the tier's vehicle count.
           const far = this._pool.find(p => !p.free && !p.release && !p.cordon &&
-            p.kind === 'patrol' && !p.sees && dist(p.x - px, p.z - pz) > SEE_R);
+            p.kind === 'patrol' && !p.sees && dist(p.x-this._lastX,p.z-this._lastZ) > SEE_R);
           if (!far) break;
           slot = far.slot;
           this._letGo(far);
@@ -601,17 +558,8 @@ export class Police {
         u.cordon = null;
         u.slot = slot;
         filled |= 1 << slot;
-        this._coldAt = Math.max(this._coldAt, this._t + LOSE_T);
       }
-      if (this._t >= this._recruitAt) {
-        for (const slot of DISPATCH_ORDER) {
-          if (slot >= want || (filled & (1 << slot))) continue;
-          this._recruitAt = this._t + tier.dispatch;
-          if (recognition.unknown) this._recruit(tx, tz, slot);
-          else this._recruit(px, pz, slot);
-          break;
-        }
-      }
+      if (this._t >= this._recruitAt) this._dispatch(filled,tier);
     }
     this._roles();
 
@@ -623,6 +571,7 @@ export class Police {
     cc.unidentified = recognition.unknown;
     cc.lying = !!ctx.lying;        // thrown to the ground: he is not going anywhere
     cc.seen = groundSight;
+    cc.fix = this.search.fix;
     cc.canFire = this.orders.update(step, cc, !!tier && !cc.unidentified && this._inContact(P));
     P.giveSpace = !!pcar && (stars === 2 || stars === 3) && !cc.canFire;
 
@@ -637,7 +586,12 @@ export class Police {
       // second leads you twice as far, the third and later aim well AHEAD and
       // to one side, so the greedy router brings them in from in front.
       let ax = tx, az = tz;
-      if (this.sees && pcar && !P.slow && !P.giveSpace && !u.release) {
+      u.search = this.search.route(u,groundSight);
+      if (u.release && u.edge) {
+        ax = u.edge.b.x+100*u.edge.ldx; az = u.edge.b.z+100*u.edge.ldz;
+      } else if (u.search) {
+        ax = u.search.x; az = u.search.z;
+      } else if (groundSight && pcar && !P.slow && !P.giveSpace && !u.release) {
         // (with only two cars out, at two stars, the second is the one that
         // goes ahead to block: there is no third to do it)
         const boxer = tier && tier.box && u.role >= Math.min(2, tier.units - 1);
@@ -649,7 +603,7 @@ export class Police {
           az = pz + P.fz * ahead + P.rz * side;
         }
       }
-      this._drive(u, step, ax, az, px, pz, onFoot, P.slow, tier);
+      this._drive(u, step, ax, az, px, pz, onFoot, groundSight && P.slow, tier);
       if (u.release) {
         const d = dist(u.x - px, u.z - pz);
         if (d < 40 || this.traffic._visible?.(u.x,u.z)) u.keepUntil = this._t + 6;
@@ -659,6 +613,7 @@ export class Police {
 
     // The officers on foot, and their rounds.
     this.air.update(step, cc);
+    if (this.air.sees && this.air.observedAt === this._t && !groundSight) this._observe(P);
     this.sees = groundSight || this.air.sees;
     stepVehicleWeapons(this, step, cc);
     this.officers.update(step, cc);
@@ -671,8 +626,10 @@ export class Police {
       if (tier && !cc.unidentified && r.sees && r.state !== 'down' && r.unit && !r.unit.release) {
         if (r.unit.car) { r.unit.sees = true; r.unit.seenAt = this._t; }
         this.sees = true;
-        this._lastX = px; this._lastZ = pz; this._hasLast = true;
-        this._coldAt = this._t + LOSE_T;
+        if (!groundSight && r.observedAt === this._t) {
+          this._observe(P);
+          if (r.unit.kind === 'transport') this.air._fix(cc);
+        }
       }
     }
 
@@ -680,6 +637,12 @@ export class Police {
     this._sync();
     if (tier && this.sees) this.wanted?.confirmSight?.(P,this,!!recognition.pendingSight);
     this._siren(px, pz);
+  }
+
+  _observe(P) {
+    this._lastX = P.x; this._lastZ = P.z;
+    this.search.observe(P,this._t);
+    this._coldAt = this._t + SWEEP_T;
   }
 
   // The player record every unit and officer reads: where, which way, how
@@ -778,10 +741,33 @@ export class Police {
 
   // --------------------------------------------------------- recruiting ----
 
+  _dispatch(filled,tier) {
+    const tail = this.search.relief(this._pool,this._t);
+    if (tail) {
+      this.search.rotateAt = this._t + 4;
+      if (this._recruit(this._lastX,this._lastZ,tail.slot,null,null,true)) {
+        this._letGo(tail);
+        this.search.rotateAt = this._t + 12;
+        this._recruitAt = this._t + tier.dispatch;
+        return;
+      }
+    }
+    this._recruitAt = this._t + .6;
+    for (const slot of DISPATCH_ORDER) {
+      if (slot >= tier.units || (filled & (1 << slot))) continue;
+      if (this._recruit(this._lastX,this._lastZ,slot)) {
+        this._recruitAt = this._t + tier.dispatch;
+        return;
+      }
+      // Avoid repeated city-wide scans if no approach road exists.
+      if (!this.search.plan) return;
+    }
+  }
+
   // Give the actual witness an ordinary slot, even during dispatch cooldown.
   // Prefer a gap, then a unit without sight, then the most distant patrol.
   _takeWitness(car, u, visible = true) {
-    const { x, z } = this.P;
+    const { x, z } = visible ? this.P : this.search.fix;
     let filled = 0, replace = null, score = -1;
     for (const p of this._pool) {
       if (p.free || p.release || p.cordon || p.kind !== 'patrol') continue;
@@ -825,7 +811,7 @@ export class Police {
 
   // Only ordinary patrols come from ambient police. Heavier reinforcements
   // enter on a road outside the player's immediate view.
-  _recruit(px, pz, slot = 0, cordon = null, witness = null) {
+  _recruit(px, pz, slot = 0, cordon = null, witness = null, aheadOnly = false) {
     const kind = FLEET[slot];
     let u = null;
     for (let i = 0; i < this._pool.length && !u; i++)
@@ -842,11 +828,19 @@ export class Police {
     u.handoff = false;
     u.keepUntil = u.retryAt = 0;
     let car = null, spawned = false;
+    const job = cordon || witness ? null : this.search.assignment(slot);
 
     // 1. A real patrol already on the road near you: it keeps its livery and
     //    its bar, and the transformation is just its blues coming on.
     if (!cordon && kind === 'patrol' && (witness || typeof tr.nearestPatrol === 'function')) {
-      const c = witness ?? tr.nearestPatrol(px, pz, PATROL_R, this._dispatchable);
+      const forward = aheadOnly || job && job.kind !== 'local' && slot !== 0;
+      const accept = job ? c => {
+        if (!this._dispatchable(c)) return false;
+        const along = job.offsets.get(c.ai.edge)+c.ai.s;
+        if (forward) return along > this.search.plan.estimate+45;
+        return along < 45 || (this.tier.units===1 && Number.isFinite(along));
+      } : this._dispatchable;
+      const c = witness ?? tr.nearestPatrol(forward ? job.x : px,forward ? job.z : pz,PATROL_R,accept);
       if (witness || this._dispatchable(c)) {
         takePatrol(tr,u,c);
         car = c;
@@ -855,12 +849,19 @@ export class Police {
     }
     // 2. Called in: a patrol built on a road out of your sight, driving your way.
     if (!car && typeof tr.spawnPatrol === 'function') {
-      const e = cordon ? cordon.route.e : this._spawnRail(px, pz, false, slot);
+      let entry = cordon?.route;
+      if (job) {
+        const behind = !aheadOnly && slot===0 && this.search.fix.speed<18;
+        entry = this.search.entry(tr,slot,this._pool,behind);
+        if (!entry && !aheadOnly && job.kind!=='local') entry = this.search.entry(tr,slot,this._pool,!behind);
+      }
+      const e = entry?.e ?? (!job && this._spawnRail(px,pz,slot));
       if (e) {
-        const s = cordon ? cordon.route.s : Math.min(e.len - 2, Math.max(2, e.len * 0.5));
+        const s = entry?.s ?? Math.min(e.len - 2, Math.max(2, e.len * 0.5));
         const off = Math.min(TRAFFIC.laneOffsetK * (e.road?.w ?? 6), TRAFFIC.laneOffsetMax);
         u.laneOff = e.mw ? off : Math.min(off,edgeRoom(tr,e,1.9));
         if (!departure(this,u,e,s,e.mw ? off : laneSide()*u.laneOff,poseOn)) return;
+        if (!cordon && (tr._visible?.(u.x,u.z) || (e.mw && blockedResponse(tr,u,u,true)))) return;
         const heading=u.heading;
         u.speed = cordon ? 0 : Math.min(e.speed, 12);
         car = tr.spawnPatrol(u.x, u.z, heading);
@@ -875,7 +876,7 @@ export class Police {
     // 3. The first slice's fallback, for a traffic without patrols (a bare
     //    fixture): the nearest car a patrol would be in, out of the flow.
     if (!car) {
-      if (cordon) return;
+      if (cordon || aheadOnly) return;
       if (typeof tr.spawnPatrol === 'function') return;
       const cars = tr.cars;
       if (!cars || !cars.size) return;
@@ -931,12 +932,6 @@ export class Police {
     };
     try { tr.setSiren?.(car, true); } catch (err) { /* a fixture without bars */ }
     this.stats.recruits++;
-    if (cordon) return u;
-    // A fresh pursuit starts WARM, and it stays warm for as long as this car
-    // plausibly needs to arrive (see the note on APPROACH_V).
-    const away = dist(u.x - px, u.z - pz);
-    this._coldAt = Math.max(this._coldAt,
-      this._t + LOSE_T + Math.min(APPROACH_MAX, away / APPROACH_V));
     return u;
   }
 
@@ -945,7 +940,7 @@ export class Police {
   // you cannot see from where you stand. A linear walk of traffic.edges, run at
   // most once per dispatch interval; the sight test runs only for a candidate that
   // already beats the best, so it is a handful of samples, not thousands.
-  _spawnRail(px, pz, any = false, slot = 0) {
+  _spawnRail(px, pz, slot = 0) {
     const edges = this.traffic?.edges;
     if (!edges || !edges.length) return null;
     let best = null, bestScore = Infinity;
@@ -954,7 +949,7 @@ export class Police {
     // carriageway. A unit born on the other one, running at the player, can
     // only reach them across the central barrier (or kilometres round an
     // interchange): it is born behind them on their own side instead.
-    const pc = any ? null : this._carriageway(px, pz);
+    const pc = this._carriageway(px, pz);
     for (let i = 0; i < edges.length; i++) {
       const e = edges[i];
       if (!e.pts || e.pts.length < 2 || !(e.len >= 20) || !(e.speed >= 7)) continue;
@@ -969,11 +964,13 @@ export class Police {
       let score = Math.abs(d - SPAWN_IDEAL) + (1 - toward) * 60;
       // A tail car approaching head-on has to turn across the suspect's
       // lane to start a PIT. Bring it in behind, leave the front to blockers.
-      if (this.P.car && this.tier?.pit && (slot === 0 || slot === 2)) {
-        const behind = (dx * this.P.fx + dz * this.P.fz) / d;
+      const fix = this.search.fix;
+      if (fix?.driving && this.tier?.pit && (slot === 0 || slot === 2)) {
+        const behind = (dx * fix.fx + dz * fix.fz) / d;
         score += (1 - behind) * 65;
       }
       if (score >= bestScore) continue;
+      if (this.traffic._visible?.(mx,mz)) continue;
       // Spread reinforcements over different approaches. Never spawn the
       // next vehicle inside one that has barely moved from its entry point.
       for (const u of this._pool) {
@@ -986,8 +983,6 @@ export class Police {
       if (this._los(mx, mz, px, pz, d) && d < SEE_R + 40) score += SPAWN_SEEN_PEN;
       if (score < bestScore) { bestScore = score; best = e; }
     }
-    // (nothing on their side in range: the old rule, rather than no unit at all)
-    if (!best && pc) return this._spawnRail(px, pz, true, slot);
     return best;
   }
 
@@ -1019,6 +1014,7 @@ export class Police {
   _letGo(u) {
     if (u.free || u.release) return;
     u.cordon = null;
+    u.search = null;
     u.release = true;
     endResponse(this.traffic,u.car);
     u.releaseAt = u.dead ? Infinity : this._t + RELEASE_T;
@@ -1039,7 +1035,7 @@ export class Police {
       releaseVehicle(u.car);
       this.vehicles?.remove(u.car);
     }
-    u.car = null; u.edge = null; u.cordon = null;
+    u.car = null; u.edge = null; u.cordon = null; u.search = null;
     u.prevEdge = u.nextEdge = u.committed = null;
     u.path.length = 0;
     u.free = true; u.release = false; u.sees = false;
@@ -1047,22 +1043,23 @@ export class Police {
 
   // -------------------------------------------------------------- sight ----
 
-  // Sample regular tracking at ~4.5 Hz. Check for a close reacquisition
-  // immediately so a fast pass cannot fit between two samples.
+  // Sample new contacts at ~4.5 Hz and close passes every step. Verify
+  // at least one current sight line before publishing a new position.
   _sight(px, pz) {
     let any = !!this.recognition.pendingSight;
     for (let i = 0; i < this._pool.length; i++) {
       const u = this._pool[i];
-      if (!this.tier || this.recognition.unknown || u.free || u.release || u.cordon || u.dead) {
+      if (!this.tier || this.recognition.unknown || u.free || u.release || u.dead) {
         u.sees = false;
         continue;
       }
       const d = dist(u.x-px,u.z-pz);
+      if (u.cordon && d > FOOT_DEPLOY_R) { u.sees = false; continue; }
       if (u.mode !== 'parked' && (d > SEE_R || !crewPresent(u.car,u) || !sameLevel(u.y,this.P.y,d))) {
         u.sees = false;
         continue;
       }
-      if (this._t >= u.sightAt || (!u.sees && d <= PASS_RANGE)) {
+      if (this._t >= u.sightAt || (!u.sees && d <= PASS_RANGE) || (u.sees && !any)) {
         u.sightAt = this._t + SEE_DT;
         u.sees = false;
         if (u.mode === 'parked') {
@@ -1133,8 +1130,8 @@ export class Police {
     if (u.mode === 'parked') { this._parked(u, dt); return; }
     if (u.mode === 'free') {
       endResponse(this.traffic,car);
-      if (u.release && car._rammedT > 0) { this._ram(u,dt); return; }
-      if (!this.recognition.unknown && (!u.release || this.P.giveSpace) && freeStep(this, u, dt, this.P, tier)) {
+      if ((u.release || !this.sees) && car._rammedT > 0) { this._ram(u,dt); return; }
+      if (this.sees && !this.recognition.unknown && (!u.release || this.P.giveSpace) && freeStep(this, u, dt, this.P, tier)) {
         this._maybeDeploy(u, tier);
         return;
       }
@@ -1163,7 +1160,7 @@ export class Police {
 
     const e = u.edge;
     const chase = !u.release;
-    const dPlayer = dist(u.x - px, u.z - pz);
+    const dPlayer = this.sees && !u.search ? dist(u.x-px,u.z-pz) : dist(u.x-tx,u.z-tz);
 
     // ---- the rubber band, and nothing else, is the cheat -----------------
     // The tier widens the band and lifts the ceiling from four stars up.
@@ -1176,13 +1173,14 @@ export class Police {
     let ceil = tier ? tier.vmax : COP_VMAX;
     // (round 8: on a motorway carriageway the ceiling follows the player up,
     // js/policetune.js motorwayVmax, or no D11 chase could ever be won)
-    if (chase && e.mw === 1) ceil = motorwayVmax(ceil, this.P?.speed ?? 0);
+    if (chase && e.mw === 1) ceil = motorwayVmax(ceil, this.search.fix?.speed ?? 0);
     let tgt = Math.min(e.speed * vk * band, vehicleLimit(u.kind, ceil));
+    if (u.search) tgt = Math.min(tgt,this.search.speed(u));
 
     // A close tail unit in front lets the suspect pass or takes the next
     // junction. Do not chase the lead point backwards across the median.
     const behind = (px-u.x)*Math.sin(u.heading) + (pz-u.z)*Math.cos(u.heading);
-    if (chase && !u.cordon && !this.P.giveSpace && !u.role && behind > 0 && dPlayer < 60 && this.P.car &&
+    if (this.sees && chase && !u.cordon && !this.P.giveSpace && !u.role && behind > 0 && dPlayer < 60 && this.P.car &&
         Math.cos(this.P.heading-u.heading) > .6)
       tgt = Math.min(tgt,Math.max(4,this.P.speed*.72));
     if (car.flats) tgt = Math.min(tgt,9/car.flats.count);
@@ -1211,7 +1209,7 @@ export class Police {
     let hard = _lim.hard;
     // Include a withdrawing reinforcement after a drop in stars. It no
     // longer tracks the driver, but still shares the road on its way out.
-    if (this.P.giveSpace && !u.cordon && (!slow || !u.sees)) {
+    if (this.sees && this.P.giveSpace && !u.cordon && (!slow || !u.sees)) {
       const limit = warningSpeed(u,this.P,dPlayer);
       tgt = Math.min(tgt,limit);
       hard ||= u.speed > limit + 1;
@@ -1255,7 +1253,7 @@ export class Police {
     this._write(u);
 
     // Close, in sight, something on the ground to drive at: off the rail.
-    if (chase && tier && (slow ? stop?.pullUp : wantsFree(u, this.P, dist(u.x - px, u.z - pz), tier))) {
+    if (this.sees && chase && tier && (slow ? stop?.pullUp : wantsFree(u, this.P, dist(u.x - px, u.z - pz), tier))) {
       enterFree(u, this.P, this._t, tier);
       return;
     }
@@ -1472,7 +1470,8 @@ export class Police {
     this._recruitAt = 0;
     this.warning.stop();
     this._coldAt = 0;
-    this._hasLast = false;
+    this.search.reset();
+    this._lastX = this._lastZ = 0;
     this.tier = null;
     this.orders.reset();
     this.spikes.reset();

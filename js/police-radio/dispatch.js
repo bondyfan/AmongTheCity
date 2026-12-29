@@ -136,7 +136,8 @@ export class PoliceRadio {
       }
       this.checkAt = now + 17;
     }
-    if (searching && now >= this.checkAt && wanted.searchLeft() > 9 && !this.queue.length) {
+    if (searching && now >= this.checkAt && wanted.searchLeft() > 9 && !this.queue.length &&
+        police?.units?.length) {
       this.queue.push('check', 'seek');
       this.checkAt = now + 25;
     }
@@ -180,6 +181,7 @@ export class PoliceRadio {
     }
     if (!head) return;
     const line = this.queue.shift();
+    if ((line==='check' || line==='seek') && (!searching || !police?.units?.length)) return;
     let parts;
     if (line === 'alert' || line === 'update') {
       parts = description(car, line === 'alert' ? this.variant(line) : line, this.island);
@@ -192,7 +194,12 @@ export class PoliceRadio {
         this.running = true;
         this.runAt = now + 25;
       }
-      if (name !== 'report' && name !== 'out1' && name !== 'onFoot') name = this.variant(name);
+      if (name === 'seek') {
+        // The check may have waited behind a bulletin. Only call out side
+        // streets when a car is actually sweeping one of those branches.
+        const side = police?.units?.some(u=>!u.release && u.mode==='rail' && u.search?.kind==='side');
+        name = side && !police.search?.plan?.fast ? 'seek1' : 'seek2';
+      } else if (name !== 'report' && name !== 'out1' && name !== 'onFoot') name = this.variant(name);
       parts = [[name, 0]];
     }
     this.channel.play(parts);

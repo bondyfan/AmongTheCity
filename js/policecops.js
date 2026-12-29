@@ -401,17 +401,20 @@ export class Officers {
 
   _step(r, dt, ctx, tier, car) {
     const t = this._t;
-    const px = ctx.px, pz = ctx.pz;
+    // The parked crew's view is sampled by Police. A dismounted air crew
+    // can also establish its own line of sight from the ground.
+    const lost = ctx.seen === false && (!!car || ctx.unidentified || !r.unit.clearTarget(r.x,r.z,ctx));
+    const px = lost ? ctx.fix?.x ?? r.x : ctx.px, pz = lost ? ctx.fix?.z ?? r.z : ctx.pz;
     const dP = dist(px - r.x, pz - r.z);
     const dCarP = car ? dist(px - car.x, pz - car.z) : 0;
-    const pcar = ctx.pcar;
+    const pcar = lost ? null : ctx.pcar;
 
     // ---- leaving? -------------------------------------------------------
     const duty = r.unit.cordon;
     if (!duty && r.state === 'cordon') r.state = 'cover';
     if (car && !duty && r.state !== 'back' && r.state !== 'exit') {
       const leaving = (pcar && Math.abs(pcar.speed ?? 0) >= ARRIVE_V && dCarP > RECALL_R)
-        || dCarP > LEASH || ctx.down || !tier || (!ctx.onFoot && !pcar);
+        || dCarP > LEASH || ctx.down || !tier || (!lost && !ctx.onFoot && !pcar);
       if (leaving) r.state = 'back';
     }
 
@@ -438,7 +441,7 @@ export class Officers {
       r.state = 'cordon';
       const post = duty.post(r, dt);
       goX = post.x; goZ = post.z; v = post.speed;
-    } else if (ctx.unidentified) {
+    } else if (ctx.unidentified || lost) {
       // The patrol already checked this driver. Hold position without
       // approaching the driver's door, aiming or starting an arrest.
       r.state = 'cover';
@@ -553,6 +556,7 @@ export class Officers {
       r.sees = sameLevel(r.y,ctx.py,dP) && (car
         ? (ctx.roadView ? ctx.roadView(r,dP) : !this.los || this.los(r.x,r.z,px,pz,dP))
         : r.unit.clearTarget(r.x, r.z, ctx));
+      if (r.sees) r.observedAt = t;
     }
     const aimNow = wantAim && ctx.canFire === true && validTarget(ctx) && r.sees && sameLevel(r.y, ctx.py, dP);
     r.aimK += (aimNow ? AIM_IN : -AIM_IN) * dt;

@@ -71,7 +71,7 @@ export function lanePlan(pol,u,tx,tz,brake,dt) {
   const ahead=!u.release && !e.mw ? Math.max(85,reach+10) : reach+10;
   for(let i=0;i<8 && end-u.s<ahead;i++) {
     let nx=u.committed?.[i+1] ?? (i===0 ? u.nextEdge : null);
-    if(!through(last,nx)) nx=u.cordon?.next.get(last) ?? pol._pickNext(last,tx,tz);
+    if(!through(last,nx)) nx=u.cordon?.next.get(last) ?? u.search?.next.get(last) ?? pol._pickNext(last,tx,tz);
     if(!through(last,nx)) {
       limit=Math.sqrt(2*brake*Math.max(0,end-u.s-u.len/2-.5));
       break;

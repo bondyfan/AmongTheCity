@@ -123,10 +123,36 @@ test('a witness, even a second report, never claims sight or gives away a change
   f.step(10);
   assert.deepEqual(f.keys(),['theft','ack1','speeding']);
   f.step(20);
-  assert.deepEqual(f.keys(),['theft','ack1','speeding','check1','seek1']);
+  assert.deepEqual(f.keys(),['theft','ack1','speeding','check1','seek2']);
   f.step(5,true);
   assert.deepEqual(f.keys().slice(-2),['run1','alert1']);
   assert.equal(f.calls.at(-1).slice(4).join('').replaceAll('final',''),'5E42250');
+});
+
+test('the reply checks actual branches at airtime and stays on the main road during a fast sweep',()=>{
+  for (const [fast,release,key] of [[false,false,'seek1'],[false,true,'seek2'],[true,false,'seek2']]) {
+    const f = fixture();
+    wanted.add('kradez');
+    f.police.search = {plan:{fast}};
+    const u = f.police.units[0];
+    Object.assign(u,{mode:'rail',search:{kind:'side'}});
+    f.step(18,false);
+    assert.equal(f.keys().at(-1),'check1');
+    u.release=release;
+    f.step(6);
+    assert.equal(f.keys().at(-1),key);
+  }
+});
+
+test('a withdrawn search team never announces a new sweep',()=>{
+  const f = fixture();
+  wanted.add('kradez');
+  f.step(18,false);
+  assert.equal(f.keys().at(-1),'check1');
+  f.police.units.length=0;
+  f.step(32);
+  assert.equal(f.keys().at(-1),'check1');
+  assert.equal(f.keys().filter(key=>key.startsWith('check')).length,1);
 });
 
 test('chase, one identification, intermittent tracking, loss, local search, reacquisition and clear', () => {
@@ -138,7 +164,7 @@ test('chase, one identification, intermittent tracking, loss, local search, reac
   f.step(2,true);
   assert.equal(f.calls.length,5);
   f.step(24,false);
-  assert.deepEqual(f.keys().slice(5),['lost1','coords1','check1','seek1']);
+  assert.deepEqual(f.keys().slice(5),['lost1','coords1','check1','seek2']);
   f.step(5,true);
   assert.equal(f.keys().at(-1),'found1');
   f.step(5,false);
