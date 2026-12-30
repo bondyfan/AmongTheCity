@@ -6,7 +6,34 @@ function write(el,text) {
   if (el.textContent!==text) el.textContent = text;
 }
 
+// The passenger keeps speaking after the mission strip goes away. Reserve
+// the centre speedometer and the route readout for as long as they are up.
+function drivingCaptions() {
+  if (document.querySelector('style.kb-driving')) return;
+  document.head.append(el('style','kb-driving',`
+    @media (orientation:landscape) {
+      .mobile body:has(#speedo:not(.hidden)) > .kb-subtitle {
+        bottom:max(15%,calc(var(--edge-b) + 99px));
+        max-width:min(55vw,calc(100vw - 2 * (var(--edge-l) + var(--stick) + 24px)));
+      }
+      .mobile body:has(> .kb-trip):has(#car-damage:not(.hidden)) > .kb-subtitle {
+        max-width:clamp(245px,calc(100vw - 2 * (var(--edge-l) + var(--stick) + 118px)),55vw);
+      }
+      html:not(.mobile) body:has(#nav-hud:not(.hidden)) > .kb-subtitle {
+        bottom:max(15%,94px);
+      }
+    }
+    @media (orientation:landscape) and (max-width:750px) {
+      .mobile body:has(> .kb-trip):has(#car-damage:not(.hidden)) > .kb-subtitle {
+        bottom:calc(var(--edge-b) + 62px + clamp(72px,21vmin,90px));
+        max-width:55vw;
+      }
+    }
+  `));
+}
+
 export function display(ctx) {
+  drivingCaptions();
   const box = el('div','kb-trip');
   const hint = el('span',''), mission = el('b',''), pin = el('div','kb-pin');
   hint.setAttribute('aria-live','polite');
@@ -26,7 +53,7 @@ export function display(ctx) {
   return {
     update(dest,text,body) {
       box.hidden = false;
-      write(mission,ctx.state.kuba.picked ? 'Něco se tu chystá' : 'Hoď mě na nádraží');
+      write(mission,'Hoď mě na nádraží');
       const metres = distance(dest,ctx.player.pos);
       // The trip HUD already shows the road distance to the next waypoint.
       write(hint,text);

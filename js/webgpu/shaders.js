@@ -60,6 +60,7 @@ import { outdoorLight } from './outdoor-daylight.js';
 import { contactShadows } from './contact-shadows.js';
 import { sunVisibility } from './sun-visibility.js';
 import { personFields, personShadow } from './person-shadow.js';
+import { airSearchlight } from './air-searchlight.js';
 
 // Different clip conventions: THREE's perspective and shadow projections
 // produce [-w,w] in Z. WebGPU clips at [0,w] and samples textures from the top.
@@ -310,6 +311,7 @@ fn plantPosition(v:Vertex,mat:mat4x4f) -> vec4f {
 @vertex fn caster(v:Vertex) -> @builtin(position) vec4f {
   return sunProject(frame.shadow * plantPosition(v,pose(v)));
 }
+${airSearchlight}
 ${fenceShader}
 ${grassRoots}
 struct Twig {
@@ -1066,6 +1068,11 @@ fn shade(v:Varying, front:bool) -> vec4f {
       let coat=select(0.,.44+.51*(1.-rough),kind==2. || kind==8. || (kind==29. && v.params.x>0.));
       pool=localLight(v.position,n,refl,film,coat);
     }
+    if (night>.33 && patrol.lamps[0].source.w>0.) {
+      let beam=patrolLight(v.position,n,refl,rough);
+      pool.diffuse+=beam.diffuse;
+      pool.specular+=beam.specular;
+    }
     let drySun=smoothstep(.35,2.45,frame.sunlight.r)*(1.-frame.weather.y);
     var enclosure=0.;
     if (frame.town.w>0. && drySun>.001 && distance<78. && kind!=4. && kind!=13.) {
@@ -1310,6 +1317,7 @@ fn shade(v:Varying, front:bool) -> vec4f {
   if (frame.flatOrigin.w>0. && (kind==0. || kind==7. || kind==GARMENT || kind==HELD_WEAPON)) { rgb=flatShade(v.position,n,base,rgb); }
   if (frame.liftLamp.w>0.) { rgb+=liftFill(v.position,n,base); }
   rgb=underRoof(v.position,rgb);
+  if (!blended && night>.33 && patrol.lamps[0].source.w>0.) { rgb+=patrolMist(-eye,distance); }
   // The roof removes outdoor irradiance. A lamp inside that room does
   // not shine through the roof, and follows the camera's adapted iris.
   if (frame.roomLights[0].w>0. && (kind==0. || kind==GARMENT)) {
@@ -1389,6 +1397,7 @@ fn skyPhotograph(col:vec3f,ray:vec3f,day:f32,lod:f32) -> vec3f {
   let disc=smoothstep(.99991,.99998,dot(ray,frame.sun.xyz));
   // Only fragments that passed the sky depth test light up the openings.
   let transmission=bankLight.a*(1.-clouds);
+  if (frame.ambient.w>.33 && patrol.lamps[0].source.w>0.) { col+=patrolMist(ray,640.); }
   col+=frame.sunlight.w*frame.sunlight.rgb*transmission*(.27*smoothstep(.935,1.,sun)+1.12*smoothstep(.994,1.,sun));
   return vec4f(col + frame.sunlight.rgb*(disc*5.+.14*pow(sun,34.))*transmission,1.);
 }

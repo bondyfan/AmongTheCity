@@ -1,5 +1,6 @@
 import { region } from './regions.js';
 const MAHE = region().id === 'mahe';
+export const LOAN_CAR = Object.freeze({ kind: MAHE ? 'miniHatch' : 'golf4', color: 0x2061aa });
 // A loan car on foot in solo free play. Kept separate from the player's
 // purchased car, the streamed parking stalls and the shared co-op fleet.
 import { footprintClear } from './parkspot.js';
@@ -96,7 +97,9 @@ export class FreeCar {
     const spot = loanSpot(this.world, at, this.vehicles.cars);
     if (!spot) { this.delay = 3; return null; }
     this.pending = null;
-    const car = this.vehicles.add(MAHE ? 'miniHatch' : 'octavia', spot.x, spot.z, spot.h, 0x2061aa);
+    const car = this.vehicles.add(LOAN_CAR.kind, spot.x, spot.z, spot.h, LOAN_CAR.color);
+    // The single free-play loan slot can move to a new hospital on respawn.
+    car.parkOrigin = 'loan';
     unlock(car);
     fill(car, Infinity);
     this.parked.push(car);

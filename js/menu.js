@@ -51,6 +51,12 @@ export const NAME_KEY = 'atc-name';
 function loadName() {
   try { return sanitizeName(localStorage.getItem(NAME_KEY) || ''); } catch { return ''; }
 }
+
+export function welcomeChoice() {
+  const store = welcomeStore();
+  return { mode:'single', name:store.peek().state.freeCharacter?.name || loadName(), start:null, freeroam:true,
+    realistic:true, campaign:false, welcome:true, welcomeOwner:store.key };
+}
 // The stylesheet lives in js/menustyle.js and the painted town behind the
 // menu in js/menubg.js; this file keeps the behaviour.
 
@@ -240,9 +246,7 @@ export function showMenu(onStart) {
     };
     function playWelcome() {
       if (!czech || play.disabled || closed || anyPanelOpen()) return;
-      const slot = welcomeStore();
-      pick('single', { mode:'single', name:loadName(), start:null, freeroam:true,
-        realistic:true, campaign:false, welcome:true, welcomeOwner:slot.key });
+      pick('single', welcomeChoice());
     }
     play.addEventListener('click', async () => {
       if (closed || joining || play.disabled || anyPanelOpen()) return;

@@ -35,6 +35,8 @@ export function rewardLine(c) {
 
 /** What the quit button says, and what the note over it says. Pure: tested in tests/campaignflow.test.mjs. */
 export function quitWords(info) {
+  if (info.memory) return { label:'Ukončit vzpomínku',
+    note:'Vrátíš se ke své postavě na místo, odkud jsi vzpomínku spustil. Tuhle část můžeš zkusit znovu přes mobil.' };
   return info.replaying
     ? { label: 'Ukončit opakování', note: 'Opakování se neukládá. Když ho ukončíš, zůstaneš, kde stojíš, a uložená hra zůstane, jak byla.' }
     : { label: 'Ukončit kampaň', note: 'Rozehraná část se neukládá. Když ji ukončíš, zůstaneš ve volné hře, kde stojíš, a začít ji můžeš znovu na jejím startu.' };
@@ -62,6 +64,7 @@ export function fillCampaigns(box, info, { play, quit, route, mobile }) {
   if (info.net || !info.able) { note('Kampaně jdou hrát a opakovat jen ve hře pro jednoho hráče.'); return; }
   const grid = box.appendChild(el('div', 'atc-set-grid atc-camp'));
   for (const c of info.list) {
+    if (info.memory && info.running !== c.id) continue;
     const card = grid.appendChild(el('div', 'atc-opt atc-camp-card'));
     const text = card.appendChild(el('div'));
     text.append(el('span', 'atc-opt-label', c.title), el('small', '', c.sub), el('small', 'atc-camp-state', rewardLine(c)));

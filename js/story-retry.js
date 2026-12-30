@@ -10,20 +10,27 @@
 //             it, whole, so whoever waits beside it waits there again.
 const KEY = 'atc-story-retry';
 let on = false;
+let isolated;
 try {
   on = localStorage.getItem(KEY) === '1';
 } catch {}
 export const retry = {
+  // Failures in either of Kuba's memories live for this visit only.
+  isolate(memory) {
+    isolated = memory ? !!memory.replay : undefined;
+  },
   get on() {
-    return on;
+    return isolated ?? on;
   },
   mark() {
+    if (isolated !== undefined) { isolated = true; return; }
     on = true;
     try {
       localStorage.setItem(KEY, '1');
     } catch {}
   },
   clear() {
+    if (isolated !== undefined) { isolated = false; return; }
     on = false;
     try {
       localStorage.removeItem(KEY);

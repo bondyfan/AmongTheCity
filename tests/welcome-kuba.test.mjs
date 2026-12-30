@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { register } from 'node:module';
 import { trip, FARE } from '../js/welcome/kuba/trip.js';
-import { PALAC, PAVEMENT, TURN, ENTRY, APPROACH as approach, BEND, distance, toStation } from '../js/welcome/kuba/route.js';
+import { PALAC, PAVEMENT, TURN, ENTRY, APPROACH as approach, BEND, distance, roadCue, toStation } from '../js/welcome/kuba/route.js';
 import { STATION_DROPOFF as STATION, STATION_HOST as host } from '../js/welcome/station-meet.js';
 import { departure } from '../js/welcome/next/departure.js';
 import { hullContains } from '../js/carhull.js';
@@ -51,13 +51,37 @@ test('Palackého footway and the service road to the right-hand organizer',()=>{
   assert.ok(right>0 && distance(host,STATION)<7);
 });
 
-function start(saved,heading=1.93) {
+// A virtual clock with the shared player's interruption and completion rules.
+function dialogue() {
+  const ids = [], interrupted = [];
+  const duration = {accepted:15,pickup:6,map:5.6,turn:2.5,access:2.4,left:1.5,park:3.6,thanks:5.6,reboard:2};
+  let playing;
+  function stopSpeech() {
+    if (playing) interrupted.push(playing.id);
+    playing = null;
+  }
+  function speak(id,{done}={}) {
+    stopSpeech();
+    ids.push(id);
+    const line = playing = {id,done,time:duration[id] ?? 3};
+    return {stop() { if (playing===line) stopSpeech(); }};
+  }
+  function step() {
+    if (!playing || (playing.time-=.05)>0) return;
+    const {done} = playing;
+    playing = null;
+    done?.();
+  }
+  return {speak,stopSpeech,isSpeaking:()=>!!playing,ids,interrupted,step,get current(){return playing?.id;}};
+}
+
+function start(saved,heading=1.93,origin=PALAC) {
   const state = saved?.welcome ?? welcomeState({phase:'explore',elapsed:120});
   wallet.setMoney(saved?.money ?? 2500);
   const scene = new Scene();
-  const car = { ...PALAC,y:0,heading,speed:0,kind:'octavia',mesh:new Group(),wid:1.81,len:4.7 };
+  const car = { ...origin,y:0,heading,speed:0,kind:'octavia',mesh:new Group(),wid:1.81,len:4.7 };
   scene.add(car.mesh);
-  const player = { pos:{...PALAC},y:0,inCar:car,seat:0 };
+  const player = { pos:{...origin},y:0,inCar:car,seat:0 };
   car.seats = [player];
   const ctx = {
     game:{mode:'play',car},player,scene,wallet,state,active:true,health:100,
@@ -72,9 +96,14 @@ function start(saved,heading=1.93) {
     },
   };
   const events = [];
+  const speech = dialogue();
   const mod = trip(ctx,{
+    ...speech,
     incoming(ctx,decide) {
-      ctx.decide=decide;
+      ctx.decide=yes=>{
+        decide(yes);
+        if (yes && ctx.phase==='kuba') speech.speak('accepted');
+      };
       return {
         show() { ctx.ring='ring'; },
         get ringing() { return ctx.ring==='ring'; },
@@ -90,6 +119,7 @@ function start(saved,heading=1.93) {
   const tick = (n=1)=>{
     for (let i=0;i<n;i++) {
       if (ctx.active) state.elapsed+=.05;
+      speech.step();
       mod.update(.05);
     }
   };
@@ -97,6 +127,7 @@ function start(saved,heading=1.93) {
   function drive(path,mps=15) {
     for (const point of path) {
       const n = Math.ceil(distance(car,point)/(.05*mps));
+      if (n) car.heading=Math.atan2(car.x-point.x,car.z-point.z);
       car.speed = mps;
       for (let i=n;i>0;i--) {
         car.x+=(point.x-car.x)/i;
@@ -106,7 +137,7 @@ function start(saved,heading=1.93) {
     }
     car.speed=0;
   }
-  return {ctx,car,state,tick,accept,drive,events,mod};
+  return {ctx,car,state,tick,accept,drive,events,mod,speech};
 }
 
 test('offer waits for control, reload is silent and a decline allows a later callback',()=>{
@@ -354,12 +385,13 @@ test('real boarding, restored checkpoint, organizer and one serialized fare, hea
   assert.ok(a.ctx.body.mesh.parent===a.car.mesh);
   a.mod.dispose();
   a.ctx.saved.welcome.kuba.deadline=1;
-  const {ctx,car,state,tick,drive,events,mod} = start(a.ctx.saved);
+  const {ctx,car,state,tick,drive,events,mod,speech} = start(a.ctx.saved);
   const walk=departure(ctx);
   assert.equal(state.kuba.deadline,undefined);
   assert.equal(mod.waitingForReboard,true);
   tick(150);
   assert.equal(mod.waitingForReboard,false);
+  assert.deepEqual(speech.ids,['reboard']);
   assert.ok(ctx.body.inCar===car,ctx.hint);
   assert.ok(!events.some(text=>text.includes('po Palackého')));
   assert.deepEqual(ctx.worldMap.waypoint,TURN);
@@ -389,10 +421,13 @@ test('real boarding, restored checkpoint, organizer and one serialized fare, hea
   assert.equal(ctx.saved.money,3350);
   assert.equal(ctx.saved.welcome.kuba.paid,true);
   const atExit = ctx.saved;
-  assert.match(events.at(-1),/pořádá závody na Dubinu/);
+  assert.match(events.at(-1),/850 Kč.*Jedna zastávka/);
+  assert.equal(atExit.welcome.next.transfer,'train');
+  assert.doesNotMatch(events.join(' '),/[„“]/);
   assert.doesNotMatch(events.at(-1),/odem/);
   assert.equal(state.phase,'station');
   mod.dispose();
+  assert.ok(!speech.ids.includes('thanks'));
   const atDoor=distance(ctx.body.pos,host);
   for (let i=0;i<100;i++) {
     walk.update(.05);
@@ -412,18 +447,54 @@ test('real boarding, restored checkpoint, organizer and one serialized fare, hea
   }
 });
 
+for (const skip of [false,true]) test('Kuba asks for a second driver before getting out, skip='+skip,()=>{
+  const {ctx,state,tick,accept,drive,mod,car}=start();
+  const ids=[],stops=[];
+  let done;
+  ctx.speakClip=(path,[[,who,text]],opts)=>{
+    assert.ok(who && text);
+    ids.push(path);
+    done=opts.done;
+    return {stop(){stops.push(path);}};
+  };
+  accept();
+  tick(160);
+  drive(leg(PALAC,TURN));
+  drive(parking());
+  tick(25);
+  assert.deepEqual(ids,['dubina/m2/remind']);
+  if (skip) {
+    assert.ok(mod.use());
+    assert.deepEqual(stops,ids);
+  } else {
+    for (const id of ['remind','well','cars','drive','genius']) {
+      assert.equal(ids.at(-1),'dubina/m2/'+id);
+      assert.ok(car.seats[1] && !ctx.body.exiting);
+      assert.equal(wallet.money(),2500);
+      done();
+      tick();
+    }
+  }
+  tick(60);
+  assert.equal(state.next.transfer,'train');
+  assert.equal(state.kuba.outcome,'delivered');
+  assert.equal(wallet.money(),2500+FARE);
+  mod.dispose();
+});
+
 test('Kuba offers one detour hint in a queue with a stopped car ahead',()=>{
-  const {ctx,state,mod,tick,accept,events,car}=start();
+  const {ctx,state,mod,tick,accept,events,car,speech}=start();
   accept();
   tick(160);
   const blocked={x:car.x-6*Math.sin(car.heading),z:car.z-6*Math.cos(car.heading),speed:4};
   ctx.traffic={cars:new Set([blocked])};
-  const hints=()=>events.filter(line=>line.includes('nespěchám')).length;
+  const hints=()=>speech.ids.filter(id=>id==='traffic').length;
   tick(180);
   assert.equal(hints(),0);
   blocked.speed=0;
   tick(600);
   assert.equal(hints(),1);
+  assert.doesNotMatch(events.join(' '),/nespěchám/);
   assert.equal(state.phase,'kuba');
   mod.dispose();
 });
@@ -442,8 +513,9 @@ test('leaving a repeat ride keeps the original completion and prize',()=>{
 });
 
 test('a completed ride can be replayed without a second payout',()=>{
-  const {ctx,car,state,tick,accept,drive,events,mod}=start();
+  const {ctx,car,state,tick,accept,drive,events,mod,speech}=start();
   state.kuba.paid=true;
+  state.next.completed=true;
   accept();
   tick(160);
   drive(leg(PALAC,TURN));
@@ -453,5 +525,145 @@ test('a completed ride can be replayed without a second payout',()=>{
   assert.equal(state.kuba.outcome,'delivered');
   assert.equal(ctx.saved.money,2500);
   assert.doesNotMatch(events.at(-1),/850/);
+  assert.ok(speech.ids.includes('pickup'));
+  assert.equal(speech.current,'thanks');
+  mod.dispose();
+  assert.equal(speech.current,'thanks');
+});
+
+test('the hands-free exchange survives the approach and only seating or cancellation cuts it short',()=>{
+  const {accept,tick,ctx,mod,speech}=start();
+  accept();
+  tick(20);
+  assert.ok(ctx.body.boarding);
+  assert.equal(speech.current,'accepted');
+  tick(140);
+  assert.deepEqual(speech.ids,['accepted','pickup']);
+  assert.deepEqual(speech.interrupted,['accepted']);
+  mod.cancel();
+  assert.equal(speech.current,undefined);
+  assert.ok(mod.begin());
+  ctx.decide(true);
+  assert.equal(speech.current,'accepted');
+  assert.equal(mod.cancel(),true);
+  assert.equal(speech.current,undefined);
+  mod.dispose();
+});
+
+test('one continuous ride teaches clearance, the map and all four maneuvers at the relevant places',()=>{
+  const {ctx,accept,tick,car,drive,speech,mod,events}=start();
+  car.x+=25;
+  accept();
+  tick(250);
+  assert.equal(speech.current,'accepted');
+  assert.match(ctx.hint,/vpravo místo/);
+  tick(125);
+  assert.deepEqual(speech.ids,['accepted','door']);
+  drive([PALAC],5);
+  tick(240);
+  drive([{x:800,z:-462}],10);
+  assert.match(ctx.hint,/M · .*mapě/);
+  drive(leg({x:car.x,z:car.z},TURN),12);
+  drive(parking(),4.4);
+  tick(55);
+  assert.deepEqual(speech.ids,['accepted','door','pickup','map','turn','access','left','park']);
+  assert.deepEqual(speech.interrupted,[]);
+  assert.equal(ctx.phase,'station');
+  assert.doesNotMatch(events.join(' '),/[„“]/);
+  mod.dispose();
+  assert.equal(speech.current,undefined);
+  speech.speak('challenge');
+  mod.dispose();
+  assert.equal(speech.current,'challenge');
+});
+
+test('no misplaced turn, access, left or right instruction when driving back or on parallel roads',()=>{
+  for (const [x,z,heading,cue] of [
+    [158,-178,Math.PI/2,'turn'], [109,-155,Math.PI,'access'],
+    [110,-97,Math.PI,'left'], [119,-76,-Math.PI/2,'park'],
+  ]) {
+    const goal=toStation({x,z});
+    assert.equal(roadCue({x,z,heading,speed:5},goal),cue);
+    assert.equal(roadCue({x,z,heading:heading+Math.PI,speed:5},goal),null);
+    assert.equal(roadCue({x,z,heading,speed:-3},goal),null);
+  }
+  assert.equal(roadCue({x:148,z:-208,heading:Math.PI/2},TURN),null);
+  assert.equal(roadCue({x:125,z:-105,heading:Math.PI},STATION),null);
+  assert.equal(roadCue({x:122,z:-96,heading:-Math.PI/2},STATION),null);
+});
+
+test('blocked right door never claims the seat, retries quietly, and may be blocked again at drop-off',()=>{
+  const {ctx,car,mod,accept,tick,drive,speech}=start();
+  accept();
+  ctx.world.collide=p=>distance(p,car)<2.5;
+  tick(260);
+  assert.equal(speech.current,'accepted');
+  assert.ok(!car.seats[1] && !ctx.body.inCar);
+  tick(320);
+  assert.deepEqual(speech.ids,['accepted','blocked']);
+  assert.ok(!car.seats[1]);
+  ctx.world.collide=()=>false;
+  tick(210);
+  assert.equal(car.seats[1],ctx.body);
+  drive(leg(PALAC,TURN));
+  drive(parking(),5);
+  ctx.world.collide=p=>distance(p,car)<2.5;
+  tick(320);
+  assert.equal(speech.ids.filter(id=>id==='blocked').length,2);
+  assert.equal(ctx.phase,'kuba');
+  assert.equal(wallet.money(),2500);
+  ctx.world.collide=()=>false;
+  tick(120);
+  assert.equal(ctx.phase,'station');
+  assert.equal(wallet.money(),3350);
+  mod.dispose();
+});
+
+test('warnings respect police threshold, injuries and saved speech history, and reset on a fresh attempt',()=>{
+  const {ctx,accept,car,tick,mod,speech}=start();
+  accept();
+  tick(260);
+  car.speed=35;
+  ctx.roadLaw={threshold:130};
+  tick(40);
+  assert.ok(!speech.ids.includes('speed'));
+  car.speed=38;
+  tick(6);
+  assert.ok(!speech.ids.includes('speed'));
+  tick(100);
+  ctx.health-=5;
+  tick(1);
+  ctx.health-=10;
+  tick(100);
+  assert.deepEqual(speech.ids,['accepted','pickup','speed','hurt']);
+  ctx.save();
+  mod.dispose();
+  const b=start(ctx.saved);
+  b.tick(180);
+  b.ctx.roadLaw={threshold:130};
+  b.car.speed=40;
+  b.ctx.health-=20;
+  b.tick(90);
+  assert.deepEqual(b.speech.ids,['reboard']);
+  b.mod.cancel();
+  b.car.speed=0;
+  b.mod.begin();
+  b.ctx.decide(true);
+  b.tick(270);
+  b.car.speed=40;
+  b.tick(20);
+  assert.equal(b.speech.current,'speed');
+  b.mod.dispose();
+});
+
+test('reloading on the service road leaves stale directions behind',()=>{
+  const saved = {welcome:welcomeState({phase:'kuba',kuba:{called:120,picked:true,heard:['turn','access','map']}})};
+  const {ctx,mod,speech,tick,drive}=start(saved,Math.PI,ENTRY);
+  tick(180);
+  drive([approach,BEND],5);
+  drive(leg(BEND,STATION),4);
+  tick(60);
+  assert.deepEqual(speech.ids,['reboard','left','park']);
+  assert.equal(ctx.saved.money,3350);
   mod.dispose();
 });

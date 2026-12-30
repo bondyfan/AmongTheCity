@@ -140,8 +140,8 @@ try {
   };
   async function driveUp() {
     await page.keyboard.press('e');
-    await page.waitForFunction(()=>__atc.game.car?.owned,null,{timeout:13000});
-    if (await page.evaluate(()=>__atc.game.car.ignition==='off')) await page.keyboard.press('f');
+    await page.waitForFunction(()=>__atc.game.car?.owned && !__atc.player.doorAnim,null,{timeout:13000});
+    if (await page.evaluate(()=>__atc.game.car.ignition==='off')) await page.keyboard.press('f',{delay:700});
     await page.waitForFunction(()=>__atc.game.car.ignition==='running');
     await shot('aisle');
     await page.keyboard.down('w');
@@ -195,11 +195,8 @@ try {
     if(touch) await page.getByText('Oslovit',{exact:true}).tap();
     else await page.keyboard.press('e');
     await page.locator('.db-card').waitFor({timeout:6500});
-    if (outcome==='delivered') {
-      const offer=await page.locator('.db-challenge').textContent();
-      assert.match(offer,/3:30,00/);
-      assert.match(offer,/5\s000\sKč/);
-    }
+    assert.match(await page.locator('.db-challenge').textContent(),/Poraz mě/);
+    await page.getByText('Časovka, žebříček a přátelé',{exact:true}).click();
     assert.equal(await page.locator('.atc-pn-back.atc-open').count(),1);
     await page.waitForFunction(()=>!document.querySelector('.db-finishers').textContent.startsWith('Načítám'));
     console.log(scenario,await page.locator('.db-finishers').textContent());
@@ -340,10 +337,10 @@ try {
         }
       },FINISH);
       await page.getByText('Pokračovat ve městě',{exact:true}).waitFor();
-      if (outcome==='delivered') assert.match(await page.locator('.db-mission-result').textContent(),/Výhra.*5\s000\sKč/);
+      assert.equal(await page.locator('.db-mission-result').count(),0);
       await shot('finish');
       await page.getByText('Pokračovat ve městě',{exact:true}).click();
-      await verify(phase==='station'?'life':phase,outcome==='delivered'?7891:2891);
+      await verify(phase,2891);
       const pos=await page.evaluate(()=>__atc.player.pos);
       assert.ok(Math.hypot(pos.x-FINISH.x,pos.z-FINISH.z)<10);
       await checkMap();

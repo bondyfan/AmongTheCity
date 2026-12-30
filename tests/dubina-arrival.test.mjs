@@ -168,7 +168,7 @@ for (const finish of [false,true]) test('handoff keeps live promises, saves once
   assert.deepEqual(history.state,{other:1});
   const after = store.load().state;
   assert.deepEqual(after.pos,finish?{x:FINISH.x,z:FINISH.z,h:-.83}:before.pos);
-  assert.equal(after.welcome.phase,finish?'life':'station');
+  assert.equal(after.welcome.phase,'station','a ghost cannot complete the organizer mission');
   assert.deepEqual(after.welcome.kuba,before.welcome.kuba);
   for (const key of ['money','car','tod','guns','lsd','tickets','vitals']) assert.deepEqual(after[key],before[key]);
 });

@@ -4,6 +4,7 @@ import { beacon, carShade } from './city-light.js';
 import { signalInstance } from './signals.js';
 import { VehicleLenses } from './vehicle-lights.js';
 import { VehicleShadow } from './vehicle-shadow.js';
+import { AirShadows } from './air-searchlight.js';
 import { markPerson, personCaster, personFloats } from './person-shadow.js';
 import { instanceBlocks, meshBlocks } from './visible-ranges.js';
 import { packSoles, packTyres } from './contact-shadows.js';
@@ -105,6 +106,7 @@ export class SceneDraws {
   peopleCasters = [];
   peopleCells = new Float32Array(personFloats);
   vehicleShadow = new VehicleShadow();
+  airShadows = new AirShadows();
   reflectors = [];
   grid = new ProbeGrid();
   windows = new WindowViews();
@@ -136,6 +138,7 @@ export class SceneDraws {
     this.cityLights.length=0;
     this.dark=sky.nightK>.08;
     this.night=sky.nightK;
+    this.airShadows.prepare(scene,camera.position,sky.nightK);
     // Keep baked transforms precise even far from the map's origin. Camera
     // motion within a neighbourhood only changes the frame uniform.
     if (this.origin.distanceToSquared(camera.position) > 1024*1024) {
@@ -222,7 +225,8 @@ export class SceneDraws {
       if (person && shadow) markPerson(this.peopleCells,this.lightProjection,camera.position,sphere,settings.shadowRes);
       const indirect = this.grid.refresh && (pool || this.grid.intersects(o,sphere));
       const mirror=this.windows.active.length ? this.windows.intersects(o,sphere) : 0;
-      if (!inView && !shadow && !indirect && !mirror) return;
+      const air = this.airShadows.count && this.airShadows.intersects(o,sphere);
+      if (!inView && !shadow && !indirect && !mirror && !air) return;
       // Visibility hooks resolve a person's pose, clothing and LOD.
       if (o.material.userData?.airfield) {
         if (inView && o.material.visible) this.airfield=o;
@@ -265,7 +269,7 @@ export class SceneDraws {
           if (o.hgAudience>=CROWD_MIN) busyVenue=true;
         }
       }
-      if ((inView || mirror || (shadow && o.isSkinnedMesh)) && (!posed || o!==actor)) {
+      if ((inView || mirror || ((shadow || air) && o.isSkinnedMesh)) && (!posed || o!==actor)) {
         // Keep the receiver in the draw list, skipping only foreign target captures.
         if (!o.userData.interiorMirror && !o.onBeforeRender.webglOnly) {
           const promoted = o.onBeforeRender(renderer,scene,camera,o.geometry,o.material,null);
@@ -285,8 +289,8 @@ export class SceneDraws {
         o.geometry.userData?.spruce ? spruceBoughs(o.geometry) : o.geometry;
       if (Array.isArray(o.material)) {
         for (const group of g.groups)
-          this.collect(device,cache,o,g,o.material[group.materialIndex],group,camera,inView,shadow,indirect,mirror);
-      } else this.collect(device,cache,o,g,o.material,null,camera,inView,shadow,indirect,mirror);
+          this.collect(device,cache,o,g,o.material[group.materialIndex],group,camera,inView,shadow,indirect,mirror,air);
+      } else this.collect(device,cache,o,g,o.material,null,camera,inView,shadow,indirect,mirror,air);
     });
     if (soles) {
       soles.onBeforeRender(renderer,scene,camera,soles.geometry,soles.material,null);
@@ -343,7 +347,7 @@ export class SceneDraws {
       start:0,size:g.index.count,first,count:this.count-first,order:o.renderOrder,distance:Infinity});
   }
 
-  collect(device, cache, o, g, m, group, camera, visible, shadow, indirect=false, mirror=0) {
+  collect(device, cache, o, g, m, group, camera, visible, shadow, indirect=false, mirror=0, air=0) {
     if (!m?.visible || !supported(m)) return;
     // A flat still uses its deformed geometry until it is repaired.
     if (o.rimGeometry && !o.userData.rubber) g = o.rimGeometry;
@@ -392,6 +396,7 @@ export class SceneDraws {
         personCaster(o) ? this.peopleCasters : this.casters;
       list.push(aux);
     }
+    if (air && m.depthWrite && !m.transparent && !m.alphaTest) this.airShadows.collect(air,draw);
     if (indirect && m.depthWrite && !m.transparent && !m.isMeshBasicMaterial) this.reflectors.push(aux);
     if (mirror && m.depthWrite && !m.transparent && !m.isShaderMaterial) {
       for(let i=0;i<this.windows.active.length;i++) if(mirror & (1<<i)) this.windows.active[i].draws.push(aux);
@@ -429,7 +434,7 @@ export class SceneDraws {
     if (aux !== draw) aux.kind = draw.kind;
     if (o.hgWalkers && g===o.geometry && !group && start===0)
       walkerLod(device,draw,o,camera,this.instances,STRIDE);
-    if(!tree && !group && !m.isShaderMaterial && (visible || mirror))
+    if(!tree && !group && !m.isShaderMaterial && (visible || mirror || air))
       draw.blocks=meshBlocks(o,g,draw,this.instances[first*STRIDE+27]);
     if (tree) {
       const end=this.count*STRIDE;

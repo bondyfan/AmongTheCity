@@ -9,7 +9,7 @@ import { createWelcome, prepareWelcome } from '../js/welcome/flow.js';
 import { restoreKuba } from '../js/welcome/campaign.js';
 import { STATION_DROPOFF, STATION_HOST } from '../js/welcome/station-meet.js';
 import { welcomeStore, welcomeRoute, hasWelcomeRace, returnToWelcome, startWelcomeRace,
-  startVisit, resumeVisit, finishKubaRace, ORGANIZER_MS } from '../js/welcome/return.js';
+  startVisit, resumeVisit, settleOrganizerBet, retryOrganizerBet } from '../js/welcome/return.js';
 
 function storage() {
   const rows = new Map();
@@ -91,7 +91,7 @@ function station() {
 }
 
 for (const slot of ['welcome','offline','account']) {
-  test('Kuba · the first winning run pays once across retries and returns, '+slot,()=>{
+  test('Kuba · each confirmed stake pays once across retries and returns, '+slot,()=>{
     const uid = slot === 'account' ? 'Petr' : null;
     if (uid) useSaves({uid,store:key=>browserStore(uid+':'+key)});
     const local = slot === 'welcome';
@@ -99,40 +99,47 @@ for (const slot of ['welcome','offline','account']) {
     const state = station();
     state.welcome.kuba.outcome = 'delivered';
     assert.ok(store.save(state));
-    const enter = () => local ? startWelcomeRace(store.load().state.welcome.revision,{},()=>true)
-      : startVisit({uid,mode:'single',freeroam:true,realistic:false},()=>true);
+    const enter = (stake=714,mission=true) => {
+      const choice = {organizerBet:{stake,mission}};
+      return local ? startWelcomeRace(store.load().state.welcome.revision,choice,()=>true)
+        : startVisit({uid,mode:'single',freeroam:true,realistic:false},()=>true,choice);
+    };
     const leave = finished => {
       assert.ok(returnToWelcome(finished));
       if (local) assert.equal(welcomeRoute(),'resume');
       else assert.equal(resumeVisit().mode,'single');
-      assert.equal(finishKubaRace(100000),null);
+      assert.equal(settleOrganizerBet('win'),null);
       assert.equal(returnToWelcome(true),false);
       return store.load().state;
     };
     assert.ok(enter());
+    assert.equal(settleOrganizerBet('cancel').delta,0);
     const cancelled = leave(false);
     assert.equal(cancelled.welcome.phase,'station');
     assert.equal(cancelled.money,state.money);
     assert.ok(enter());
-    assert.equal(finishKubaRace(0),null);
-    assert.deepEqual(finishKubaRace(ORGANIZER_MS),{won:false,prize:0});
+    assert.equal(settleOrganizerBet(0),null);
+    assert.equal(settleOrganizerBet('draw').delta,0);
     const tied = leave(true);
-    assert.equal(tied.welcome.phase,'life');
-    assert.equal(tied.welcome.next.won,false);
+    assert.equal(tied.welcome.phase,'station');
+    assert.equal(tied.welcome.next.won,undefined);
     assert.equal(tied.money,state.money);
     assert.deepEqual(tied.pos,{x:FINISH.x,z:FINISH.z,h:-.83});
     assert.ok(enter());
-    assert.deepEqual(finishKubaRace(170000,150000),{won:false,prize:0});
-    assert.deepEqual(finishKubaRace(170000),{won:true,prize:5000});
-    assert.deepEqual(finishKubaRace(150000),{won:true,prize:0});
+    assert.equal(settleOrganizerBet('draw').delta,0);
+    assert.deepEqual(retryOrganizerBet(714),{stake:714,mission:true});
+    const result = settleOrganizerBet('win');
+    assert.equal(result.delta,714);
+    assert.deepEqual(settleOrganizerBet('win'),result);
     const success = leave(true);
-    assert.equal(success.money,state.money+5000);
+    assert.equal(success.money,state.money*2);
+    assert.equal(success.welcome.phase,'life');
     assert.equal(success.welcome.next.won,true);
-    assert.equal(success.welcome.next.prizePaid,true);
+    assert.equal(success.welcome.next.prizePaid,undefined);
     assert.deepEqual(success.car,cancelled.car);
-    assert.ok(enter());
-    assert.deepEqual(finishKubaRace(125000),{won:true,prize:0});
-    assert.equal(leave(true).money,success.money);
+    assert.ok(enter(17,false));
+    assert.equal(settleOrganizerBet('win').delta,17);
+    assert.equal(leave(true).money,success.money+17);
   });
 }
 
@@ -140,14 +147,14 @@ test('Kuba · rejected writes and stale tickets cannot create or duplicate the p
   const store = welcomeStore(), state = station();
   state.welcome.kuba.outcome = 'delivered';
   assert.ok(store.save(state));
-  assert.ok(startWelcomeRace(state.welcome.revision,{},()=>true));
+  assert.ok(startWelcomeRace(state.welcome.revision,{organizerBet:{stake:714,mission:true}},()=>true));
   const set = localStorage.setItem;
   localStorage.setItem = () => { throw Error('quota'); };
-  assert.equal(finishKubaRace(125000),null);
+  assert.equal(settleOrganizerBet('win'),null);
   assert.equal(store.load().state.money,state.money);
   localStorage.setItem = set;
   assert.ok(store.save(state));
-  assert.equal(finishKubaRace(125000),null);
+  assert.equal(settleOrganizerBet('win'),null);
   assert.equal(store.load().state.money,state.money);
 });
 

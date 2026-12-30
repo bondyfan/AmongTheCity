@@ -73,5 +73,6 @@ export function raceTraffic(traffic, life, parking, blockers) {
     setRaceTime(NOON + ms / 1000);
     if (ms % STEP_MS) traffic.present(NOON + ms / 1000, car);
   }
-  return {reset, advance};
+  // The organizer belongs to Vehicles, outside the recyclable ambient fleet.
+  return {reset, advance, flow:traffic, get cars() { return traffic.cars; }};
 }

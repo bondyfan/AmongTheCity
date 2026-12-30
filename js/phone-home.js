@@ -2,24 +2,26 @@ import { el } from './panel.js';
 import { kc } from './prices.js';
 import { onChange } from './wallet.js';
 import { FARE } from './welcome/kuba/route.js';
-import { FIRST_WIN } from './welcome/return.js';
+import { continuation } from './welcome/story/phone.js';
+import { chapter } from './welcome/story/chapters.js';
 import { icon } from './welcome/premium/icons.js';
 import { appTile, groupNames } from './premium/personal/launcher.js';
 import '../css/phone-home.css';
 
 const missions = [
-  ['Hoď mě na nádraží', 'Vyzvedni Kubu u Paláce na Palackého třídě.'],
-  ['Něco se tu chystá', 'U hlaváku zajeď na parkoviště vpravo k ostatním autům.'],
-  ['První jízda', 'Oslov pořadatele u hlaváku a závoď k Lidlu na Dubině.'],
+  ['Hoď mě na nádraží', 'Zpátky můžeš zavolat ze Zpráv. Vyzvedni Kubu u Paláce na Palackého třídě. Hlídej si rychlost, ať tě nechytí policie.'],
+  ['Jedna zastávka', 'S Kubou do Přelouče pro dvě auta. Kup si v mobilu jízdenku na rychlík do Prahy a vystup v první stanici.'],
+  ['První jízda', 'Vyzvi pořadatele u hlaváku. Počkej na výstřel, brzdi před zatáčkou a dojeď k Lidlu na Dubině dřív než on.'],
 ];
 
 const steps = {
   offer:   { index: 0, label: 'Nová kampaň', action: 'Zavolat Kubovi' },
   ringing: { index: 0, label: 'Příchozí hovor', action: 'Zvednout telefon' },
   missed:  { index: 0, label: 'Zmeškaný hovor', action: 'Zavolat zpět' },
-  pickup:  { index: 0, label: 'Mise 1 ze 3', action: 'Navigovat ke Kubovi' },
-  drive:   { index: 1, label: 'Mise 2 ze 3', action: 'Navigovat na parkoviště' },
-  race:    { index: 2, label: 'Mise 3 ze 3', action: 'Navigovat k pořadateli' },
+  pickup:  { index: 0, label: 'Mise 1 z 9', action: 'Navigovat ke Kubovi' },
+  drive:   { index: 0, label: 'Mise 1 z 9', action: 'Navigovat na parkoviště' },
+  train:   { index: 1, label: 'Mise 2 z 9', action: 'Spustit misi 2' },
+  race:    { index: 2, label: 'Mise 3 z 9', action: 'Navigovat k pořadateli' },
   done:    { index: 3, label: 'Dohráno', action: 'Hrát znovu od Paláce' },
 };
 
@@ -39,8 +41,11 @@ function campaignScreen(title, campaign, draw, extra = () => null) {
       const current = campaign();
       // Keep the focused button and scroll position stable between phone ticks.
       const message = extra();
-      const key = [current?.stage, current?.message, current?.reboard, current?.replaying,
-        current?.paid, current?.won, !!current?.cancel, message?.text].join('|');
+      const story = current?.continuation;
+      const key = [current?.stage, current?.message, current?.reboard, current?.replaying, current?.paid,
+        current?.won, !!current?.cancel, message?.text, story?.through, story?.number,
+        story?.hint, story?.ready, story?.ending, story?.past?.completed, story?.past?.required,
+        story?.past?.returned, current?.returning, current?.trainDone].join('|');
       if (key === previous && body.childElementCount) return;
       previous = key;
       body.replaceChildren();
@@ -66,25 +71,41 @@ function showMissions(body, state, run) {
   const list = el('ol', 'ph-missions');
   missions.forEach(([title, detail], i) => {
     const row = el('li');
-    if (i < step.index) row.classList.add('ph-complete');
+    const optional = i === 1 && i < step.index && !state.trainDone;
+    const complete = i < step.index && !optional;
+    if (complete) row.classList.add('ph-complete');
     if (i === step.index) row.setAttribute('aria-current', 'step');
     const copy = el('div');
     copy.append(el('strong', '', title));
-    if (i === step.index) copy.append(el('p', '', state.reboard
-      ? 'Kuba čeká tam, kde jste naposledy zastavili. Nech ho znovu nastoupit.' : detail));
-    if (i === 1 && !state.paid) copy.append(el('small', '', 'Za odvoz ' + kc(FARE)));
-    if (i === 2 && !state.prizePaid) copy.append(el('small', '', 'Za první výhru po odvozu ' + kc(FIRST_WIN)));
-    row.append(el('span', '', i < step.index ? '✓' : String(i + 1)), copy);
+    if (i === step.index) {
+      const objective = state.reboard ? 'Kuba čeká tam, kde jste naposledy zastavili. Nech ho znovu nastoupit.'
+        : state.stage === 'drive' ? 'Sleduj navigaci k hlaváku. Na parkovišti vpravo zastav a počkej, až Kuba vystoupí.'
+        : state.stage === 'train' && state.returning ? 'Auta jsou před nádražím v Přelouči. Dostaň je s Kubou zpátky na hlavák v Pardubicích.'
+        : detail;
+      copy.append(el('p', '', objective));
+    }
+    if (i === 0 && !state.paid) copy.append(el('small', '', 'Za odvoz ' + kc(FARE)));
+    if (optional) copy.append(el('small', '', 'Volitelná mise v této uložené hře'));
+    if (i === 2 && state.stage === 'race') copy.append(el('small', '',
+      'V sázce je celý zůstatek. S nulou můžeš jet o postup.'));
+    row.append(el('span', '', complete ? '✓' : String(i + 1)), copy);
     list.append(row);
   });
-  body.append(cover, list);
+  if (state.continuation) {
+    continuation(body, state.continuation, button);
+    if (state.continuation.number) return;
+    body.append(list);
+  } else body.append(cover, list);
   if (state.stage === 'done') {
-    const result = state.won ? 'Vyhrál jsi závod na Dubinu.' : 'Další závod domluvíš s pořadatelem.';
-    body.append(el('p', 'ph-result', result + ' Vyplacené odměny získáš jen jednou.'));
+    const result = state.won ? 'Vyhrál jsi závod na Dubinu.' : 'Kampaň je za tebou.';
+    body.append(el('p', 'ph-result', result + ' U nádraží můžeš znovu vyzvat pořadatele a zvolit si sázku.'));
   }
-  body.append(button(state.reboard ? steps.pickup.action : step.action, 'ph-primary', run('action')));
+  const action = state.stage === 'train' && state.returning ? 'Pokračovat u aut v Přelouči' : step.action;
+  body.append(button(state.reboard ? steps.pickup.action : action, 'ph-primary', run('action')));
+  if (state.train && state.stage !== 'train')
+    body.append(button(state.returning ? 'Pokračovat u aut v Přelouči' : 'Jedna zastávka · vlakem do Přelouče', 'ph-secondary', run('train')));
   if (state.cancel) body.append(button(state.replaying ? 'Ukončit opakování' : 'Odložit odvoz', 'ph-secondary', run('cancel')));
-  else if (state.stage !== 'race') body.append(button('Navigovat k pořadateli', 'ph-secondary', run('organizer')));
+  else if (state.stage !== 'race' && state.stage !== 'train') body.append(button('Navigovat k pořadateli', 'ph-secondary', run('organizer')));
 }
 
 function showMessages(body, state, run, offer) {
@@ -96,7 +117,7 @@ function showMessages(body, state, run, offer) {
     body.append(chat);
     offer.unread = false;
   }
-  if (!state || state.stage === 'offer') {
+  if (!state || state.stage === 'offer' || state.continuation?.number || state.continuation?.ending === 'betray') {
     if (!offer) body.append(el('p', 'atc-pn-empty', 'Zatím nemáš žádné zprávy.'));
     return;
   }
@@ -106,7 +127,8 @@ function showMessages(body, state, run, offer) {
     pickup: 'Čekám u Paláce na Palackého třídě. Nech mi prosím místo u pravých dveří.',
     drive: state.reboard ? 'Počkám, kde jsme zastavili. Přijeď pro mě.'
       : 'U nádraží mě vyhoď na parkovišti vpravo. U těch aut je pořadatel závodu.',
-    race: 'Díky za odvoz! Zeptej se pořadatele u aut na závod k Lidlu na Dubině.',
+    train: state.returning ? 'Počkám u aut před nádražím v Přelouči.' : 'Sejdeme se na parkovišti u hlaváku. Vezmeme to rychlíkem do Přelouče.',
+    race: 'Pořadatel u aut tě vyzve na závod. Kdo bude první u Lidlu, vyhrává.',
     done: 'Stav se zas u hlaváku, jestli si chceš dát další závod.',
   };
   const chat = el('div', 'ph-chat');
@@ -269,13 +291,27 @@ export function makePhoneHome({ phone, map, contacts, tickets, campaign, balance
     refresh() {
       if (previousScroll) { body.scrollTop = previousScroll; previousScroll = 0; }
       for (const entry of registered.values()) updateBadge(entry);
-      const card = campaign();
-      const current = card?.stage;
+      const card = campaign(), story = card?.continuation;
+      const n = story?.number ?? (story && story.through + 1);
+      const current = story?.number ?? (story?.past?.required ? 'past' :
+        story?.available(n) ? n : card?.stage);
       messagesIcon.classList.toggle('ph-missed', current === 'missed' || !!offer?.unread);
-      if (stage === current) return;
+      if (stage === current && current !== 'past') return;
       stage = current;
       notification.hidden = !stage || stage === 'offer' || stage === 'done';
       if (notification.hidden) return;
+      if (stage === 'past' || stage === 'garage') {
+        subject.textContent = 'Poslední vlak';
+        const label = stage === 'garage' || story.past?.completed === 2 ? 'Zpátky u Vaška' :
+          story.past?.completed === 1 ? '7B · Pod Kunětickou horou' : '7A · Kolín';
+        if (detail.textContent !== label) detail.textContent = label;
+        return;
+      }
+      if (typeof stage === 'number') {
+        subject.textContent = (stage === 2 ? 'Kuba' : 'Špinavý prachy') + ' · Mise ' + stage;
+        detail.textContent = chapter(stage)[1];
+        return;
+      }
       const step = steps[stage];
       subject.textContent = 'Kuba · ' + step.label;
       detail.textContent = stage === 'missed' ? 'Zobrazit zprávu' : missions[step.index][0];

@@ -33,13 +33,15 @@ import { sanitizeLook } from './characters/appearance.js';
 import { readPurchases } from './armory.js';
 import { readLsd } from './prism/inventory.js';
 import { isPoint, PART_ONE_END } from './autosave.js';
+import { MONEY_MAX } from './wallet.js';
+import { characterName } from './free-slots.js';
+import { readFreeBag } from './free-bag.js';
+export { FREE_SAVE_KEY } from './free-slots.js';
 
 export const SAVE_KEY = 'atc-save';
-export const FREE_SAVE_KEY = 'atc-save-free';
 export const SAVE_VERSION = 3;
 
 const WORLD_MAX = 400000;      // m: nothing in the region is further than this
-const MONEY_MAX = 999999999;
 
 const fin = (v, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -166,9 +168,14 @@ export function sanitize(raw) {
   for (const [k, v] of Object.entries(obj(onb.tips))) if (v) tips[str(k, 32)] = 1;
   const buildings = cleanBuildings(s.buildings);
   const wanted = obj(s.wanted), tix = obj(s.tickets);
+  const name = characterName(s.freeCharacter?.name);
+  const bag = name && readFreeBag(s.freeCharacter.bag);
   return {
     v: SAVE_VERSION,
     savedAt: pos(s.savedAt),
+    ...(name ? { freeCharacter: { name, realistic:s.freeCharacter.realistic !== false,
+      ...(bag ? {bag} : {}),
+      ...(s.freeCharacter.initial === true && !s.pos ? { initial:true } : {}) } } : {}),
     ...(s.welcome?.v === 1 && WELCOME_PHASES.includes(s.welcome.phase)
       ? { welcome: welcomeState(s.welcome) } : {}),
     ...(buildings ? { buildings } : {}),

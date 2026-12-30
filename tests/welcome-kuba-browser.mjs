@@ -6,6 +6,8 @@ import { mkdir } from 'node:fs/promises';
 import { createServer } from 'vite';
 import { STATION_DROPOFF as stop, STATION_HOST as host } from '../js/welcome/station-meet.js';
 import { TURN, ENTRY, APPROACH, BEND, distance } from '../js/welcome/kuba/route.js';
+import { lines } from '../js/welcome/kuba/dialogue.js';
+import { invitation } from '../js/welcome/story/m2/invite.js';
 if (!process.env.ATC_HEAVY_SLOT) throw Error('Run via atc-heavy');
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
 const { CAPTURE_DIR:dir,TOUCH,CALLBACK,RESUME,QUIET_ROADS } = process.env;
@@ -28,7 +30,7 @@ async function log(label) {
     return {phase,kuba,time:+elapsed.toFixed(2),ready:career.welcomeReady(),player:player.pos,car:car && [car.x,car.z,car.heading,
       car.speed,car.ignition,car.damage,!!car.seats?.[1]],gps:worldMap?.waypoint,
       end:navigation?.route?.at(-1),Kuba:k?.position.toArray(),fps,money:wallet.money(),
-      host:scene.getObjectByName('dubina-organizer')?.position.toArray(),
+      host:scene.getObjectByName('dubina-organizer')?.position.toArray(),wanted:a.wanted.stars(),voices:window.rideIds,
       hint:document.querySelector('.kb-trip')?.textContent};
   }));
 }
@@ -52,6 +54,21 @@ async function checkRadio(selector) {
   });
   assert.ok(clear,selector+' overlaps the radio');
 }
+async function checkSubtitle() {
+  const overlap=await page.locator('.kb-subtitle').evaluate(el=>{
+    const b=el.getBoundingClientRect();
+    const hits=[];
+    for (const selector of ['.kb-trip','#speedo','#nav-hud','#radio','#car-damage']) {
+      const item=document.querySelector(selector);
+      if (!item || getComputedStyle(item).visibility==='hidden') continue;
+      const r=item.getBoundingClientRect();
+      if (r.width && r.height && b.top<r.bottom && b.bottom>r.top && b.right>r.left && b.left<r.right)
+        hits.push([selector,r.toJSON(),b.toJSON()]);
+    }
+    return hits;
+  });
+  assert.deepEqual(overlap,[]);
+}
 try {
   if (dir) await mkdir(dir,{recursive:true});
   server=await createServer({server:{host:'127.0.0.1',port:5496,hmr:false,watch:null},logLevel:'error'});
@@ -61,7 +78,8 @@ try {
   page=await browser.newPage({serviceWorkers:'block',viewport:TOUCH ? {width:844,height:390} : {width:1160,height:680},
     hasTouch:!!TOUCH,isMobile:!!TOUCH});
   page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack?.slice(0,400));});
-  page.on('console',m=>{ if (m.text().includes('[welcome]')) { errors.push(m.text()); console.error(m.text().slice(0,360)); } });
+  page.on('console',m=>{ if (/\[welcome\]|GPUValidationError/.test(m.text())) { errors.push(m.text()); console.error(m.text().slice(0,360)); } });
+  await page.routeWebSocket('**/*',ws=>ws.close());
   await page.route('**/*',r=>{
     const u=r.request().url();
     if (u.includes('/local-assets/') || u.includes('/assets/loading/')) return r.abort();
@@ -73,23 +91,37 @@ try {
     if (sessionStorage.getItem('kb')) return;
     sessionStorage.setItem('kb','1');
     for (const key of ['atc-settings','atc-settings-mobile']) localStorage.setItem(key,
-      JSON.stringify({preset:'low',mouseLook:false,graphicsApi:'webgpu',season:'summer',weather:'clear',volume:0,v:2,
-        ...(quiet ? {traffic:0} : {})}));
+      JSON.stringify({preset:'low',mouseLook:false,graphicsApi:'webgpu',season:'summer',weather:'clear',volume:.5,chatVoice:true,v:2,
+        ...(quiet ? {traffic:0,peds:0,police:0} : {})}));
     const welcome=resume ? {phase:'kuba',elapsed:240,kuba:{called:120,deadline:300,picked:true}} :
       {phase:'explore',elapsed:109};
     const pos=resume ? {x:entry.x+1.9,z:entry.z,h:Math.PI} : {x:893,z:-492.7,h:1.82};
     const car=resume ? {...entry,h:Math.PI} : {x:892.5,z:-494.5,h:1.82};
     localStorage.setItem('atc-save-free-welcome',JSON.stringify({v:3,money:2500,played:welcome.elapsed,savedAt:10,
-      welcome:{v:1,revision:'kuba-test',...welcome},pos,
+      look:'1-m01-m01',freeCharacter:{name:'Petr Novák'},welcome:{v:1,revision:'kuba-test',...welcome},pos,
       car:{kind:'octavia',...car,color:0x2061aa,fuel:40}}));
   },{resume:!!RESUME,entry:ENTRY,quiet:!!QUIET_ROADS});
   await page.goto(url+(QUIET_ROADS?'?devmode':''),{waitUntil:'domcontentloaded',timeout:85000});
   await play();
+  await page.evaluate(async ([ids,invitation])=>{
+    // Record actual Web Audio starts. Preloading a file or displaying fallback
+    // captions alone cannot satisfy the dialogue assertions.
+    const {cachedSound}=await import('/js/audio.js');
+    const start=AudioBufferSourceNode.prototype.start;
+    window.rideIds=[];
+    AudioBufferSourceNode.prototype.start=function(...args) {
+      start.apply(this,args);
+      if (!this.buffer) return;
+      const id=ids.find(name=>cachedSound('dubina/mise/'+name)===this.buffer)
+        ?? invitation.find(name=>cachedSound('dubina/m2/'+name)===this.buffer);
+      if (id) rideIds.push(id);
+    };
+  },[Object.keys(lines),invitation]);
   await log('Start');
   await wait(()=>__atc.worldMap?.markers?.some(m=>m.label?.startsWith('Na Dubinu!')));
   await page.keyboard.press('e');
-  await wait(()=>__atc.game.car,14000);
-  if (await page.evaluate(()=>__atc.game.car.ignition==='off')) await page.keyboard.press('f');
+  await wait(()=>__atc.game.car && !__atc.player.doorAnim,14000);
+  if (await page.evaluate(()=>__atc.game.car.ignition==='off')) await page.keyboard.press('f',{delay:700});
   await wait(()=>__atc.game.car.ignition==='running',6000);
   await page.evaluate(()=>{
     window.fares=[];
@@ -145,8 +177,10 @@ async function takeCall() {
   if (TOUCH && CALLBACK) await page.setViewportSize({width:844,height:390});
   await page.waitForTimeout(2100);
   await log('Accepted');
+  assert.ok(await page.evaluate(()=>rideIds.includes('accepted')));
   await shot('accepted');
   await checkRadio('.kb-trip');
+  await checkSubtitle();
   if (TOUCH) {
     await page.setViewportSize({width:390,height:844});
     await page.waitForTimeout(900);
@@ -255,7 +289,7 @@ async function driveAndReload() {
     }
     observe();
   });
-  await wait(()=>__atc.career.welcome().kuba.outcome,25000);
+  await wait(()=>__atc.career.welcome().kuba.outcome,46000);
   await log('End');
   await shot('station');
   assert.equal(await page.evaluate(()=>__atc.career.welcome().kuba.outcome),'delivered');
@@ -286,7 +320,15 @@ async function driveAndReload() {
   });
   console.log('Greeting',greeted);
   assert.ok(distance(atExit,greeted)>1 && distance(greeted,host)>1);
-  assert.match(greeted.toast,/závody na Dubinu/);
+  assert.match(greeted.toast,/850 Kč/);
+  assert.doesNotMatch(greeted.toast,/pořádá závody na Dubinu/);
+  assert.equal(await page.evaluate(()=>__atc.career.welcome().next.transfer),'train');
+  const heard=await page.evaluate(()=>rideIds);
+  console.log('Recorded speech',heard);
+  const expected=RESUME ? ['reboard','left','park',...invitation] :
+    ['accepted','pickup','map','turn','access','left','park',...invitation];
+  assert.deepEqual(heard.filter(id=>expected.includes(id)),expected);
+  assert.equal(heard.includes(RESUME?'pickup':'reboard'),false);
   assert.equal(greeted.panel,false);
   assert.deepEqual(approach.pin,stop);
   assert.ok(approach.end && distance({x:approach.end[0],z:approach.end[1]},stop)<1);

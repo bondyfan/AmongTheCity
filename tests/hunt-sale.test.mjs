@@ -154,9 +154,9 @@ test('a refused reservation or full wallet leaves the animal and the balance int
   assert.equal(offer().run(),false);
   assert.deepEqual(messages,[]);
   ctx.sell=sell;
-  wallet.setMoney(999999998);
+  wallet.setMoney(wallet.MONEY_MAX-1);
   assert.equal(offer().run(),false);
-  assert.equal(wallet.money(),999999998);
+  assert.equal(wallet.money(),wallet.MONEY_MAX-1);
   assert.equal(ctx.held,held);
   assert.deepEqual(income,[]);
   wallet.reset();

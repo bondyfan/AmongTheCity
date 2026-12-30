@@ -40,8 +40,11 @@ import * as wanted from './wanted.js';
 import { PRICE, kc } from './prices.js';
 import { automaticTod, setSoloTime } from './worldclock.js';
 import { soloKey, soloStore } from './account-saves.js';
-import { browserStore, blank, FREE_SAVE_KEY, SAVE_KEY, makeStore, welcomeState } from './savegame.js';
-import { welcomeStore, welcomeKey, hasWelcomeRace } from './welcome/return.js';
+import { browserStore, blank, SAVE_KEY, makeStore, welcomeState } from './savegame.js';
+import { freeSlot, validFreeId } from './free-slots.js';
+import { characterBag } from './free-bag.js';
+import { welcomeStore, welcomeKey } from './welcome/return.js';
+import { currentMemory, leaveMemory } from './welcome/memories/index.js';
 import { freeFilm } from './welcome/free-menu.js';
 import { STATION_HOST } from './welcome/station-meet.js';
 import { restoreKuba } from './welcome/campaign.js';
@@ -89,15 +92,21 @@ export function restoreBuildings(world) {
   if (houses) restoreHouses(houses, state.buildings, regionId());
 }
 let freeroam = false;
+let memory = null, memoryResult;
+export const memoryPart = () => memory?.part;
 let welcomeOwner = null;
+let freeGuard = null;
+let bagStorage = null;
+export const freeBagStorage = () => bagStorage;
 let freeIntro = null, meetSlot = null;
 export const freeOpening = () => freeIntro;
 export const freeMeet = () => !!meetSlot;
 export const welcome = () => welcomeOwner && regionId() === 'cz' ? state.welcome : null;
-// Both free characters can play Kuba's story. Only the local welcome slot
+// All free characters can play Kuba's story. Only the local welcome slot
 // uses the revision-based storage and return ticket.
 export const kubaCampaign = () => meetSlot ? state.welcome : welcome();
-export const welcomeBag = () => welcomeOwner && welcomeOwner + '-bag';
+export const freeBagKey = () => welcomeOwner ? welcomeOwner + '-bag'
+  : freeGuard?.id ? regionKey(freeGuard.owner) + '-bag' : regionKey(soloKey(FREE_BAG_KEY));
 export const welcomeReady = () => applied && !pendingStand;
 export const isFreePlay = () => freeroam;
 export const ownedVehicle = () => garage?.car ?? null;
@@ -122,8 +131,35 @@ const onbCtx = { dt: 0, x: 0, z: 0, onFoot: false, inCar: false, walkedM: 0 };
 
 // ---- before the world exists ------------------------------------------------
 
-/** After the menu. A fresh game has had its save cleared by the menu already. */
+// Reject a stale handover before looking up a slot on a different account.
+export function ownsChoice(choice) {
+  if (choice?.memory !== undefined) return choice.mode === 'single' && choice.campaign === true &&
+    !choice.freeroam && !choice.race && !choice.start && !arrival() && currentMemory(choice.memory);
+  if (choice?.freeId !== undefined && (!validFreeId(choice.freeId) || !choice.freeOwner ||
+      choice.mode !== 'single' || !choice.freeroam || choice.welcome || choice.race)) return false;
+  if (choice?.welcomeOwner !== undefined && choice.welcomeOwner !== welcomeKey()) return false;
+  if (choice?.freeOwner !== undefined && choice.freeOwner !== soloKey(freeSlot(choice.freeId))) return false;
+  if (choice?.freeCheckpoint === undefined) return true;
+  // The world can take a while to load after confirming a restart.
+  const saved = (choice.welcome ? welcomeStore() : soloStore(regionKey(freeSlot(choice.freeId)))).peek();
+  return saved.ok && choice.freeCheckpoint ===
+    (choice.welcome ? saved.state.welcome?.revision : saved.state.savedAt);
+}
+
 export function choose(choice) {
+  if (!ownsChoice(choice)) throw Error('Účet nebo postava se změnily.');
+  memory = choice?.memory ?? null;
+  memoryResult = choice?.memoryResult;
+  heistOn = memory?.part === 2;
+  replaying = null;
+  retry.isolate(memory);
+  // An in-place race still needs the attached world until the return reload.
+  if (!choice?.race) {
+    applied = false;
+    h = pendingStand = lastSafe = lastX = lastZ = null;
+    carStop.ok = false;
+    for (const key of Object.keys(tips)) delete tips[key];
+  }
   houses = null;
   solo = choice?.mode !== 'server';
   online = !solo && choice.uid ? { uid: choice.uid, world: choice.world, version: choice.version } : null;
@@ -137,27 +173,37 @@ export function choose(choice) {
   if (relaxed) wanted.clear();
   // Keep the paid and free economies separate, including across accounts.
   // Neither a race nor a film replay can load or write an actual career.
-  store = choice?.race || freeIntro === 'replay' ? makeStore({ getItem:()=>null, setItem(){}, removeItem(){} })
+  store = memory || choice?.race || freeIntro === 'replay' ? makeStore({ getItem:()=>null, setItem(){}, removeItem(){} })
     : online ? browserStore(regionKey(multiplayerKey()))
     : welcomeOwner ? (regionId() === 'cz' ? welcomeStore() : browserStore(welcomeOwner + '-' + regionId()))
-    : soloStore(regionKey(freeroam ? FREE_SAVE_KEY : SAVE_KEY));
+    : soloStore(regionKey(freeroam ? freeSlot(choice.freeId) : SAVE_KEY));
   const res = store.load();
+  freeGuard = freeroam && !choice.race && !welcomeOwner && freeIntro !== 'replay'
+    ? { id:choice.freeId, owner:soloKey(freeSlot(choice.freeId)), savedAt:res.ok ? res.state.savedAt : null } : null;
   // Starting over is a new in-memory career. Keep the old checkpoint
   // (and its revision guard) until the first successful autosave.
   const restart = freeroam && choice.restartFree && !choice.race && !arrival() && res.ok &&
-    (welcomeOwner ? choice.welcomeOwner === welcomeOwner : choice.freeOwner === soloKey(FREE_SAVE_KEY));
-  if (res.reason !== 'empty' && !restart) freeIntro = null;
-  state = restart ? blank() : res.state;
-  if (restart) {
-    try { localStorage.removeItem(welcomeBag() ?? regionKey(soloKey(FREE_BAG_KEY))); } catch {}
+    (welcomeOwner ? choice.welcomeOwner === welcomeOwner : choice.freeOwner === freeGuard?.owner);
+  if (res.reason !== 'empty' && !restart && !res.state.freeCharacter?.initial) freeIntro = null;
+  state = restart ? { ...blank(), freeCharacter:res.state.freeCharacter } : res.state;
+  if (freeGuard?.id && !state.freeCharacter && arrival() && choice.freeName)
+    state.freeCharacter = { name:choice.freeName, realistic:!relaxed };
+  bagStorage = null;
+  if (state.freeCharacter && (freeGuard || welcomeOwner)) {
+    const bag = characterBag(freeBagKey(),state.freeCharacter.bag,restart,
+      () => bag === bagStorage && checkpointCurrent());
+    bagStorage = bag;
+  } else if (restart) {
+    try { localStorage.removeItem(freeBagKey()); } catch {}
   }
   // A continuation can be anywhere, including a save far from the station.
   meetSlot = freeroam && regionId() === 'cz' && !choice.welcome && !choice.race &&
     !choice.campaign && freeIntro !== 'replay' && (!startPick || startPick === 'pardubice')
-    ? { key:soloKey(FREE_SAVE_KEY), savedAt:res.ok ? res.state.savedAt : null, opening:freeIntro === 'start' } : null;
+    ? { opening:freeIntro === 'start' } : null;
   if (welcomeOwner && regionId() === 'cz') {
-    if (!state.welcome) state = { ...blank(), welcome: welcomeState({revision:res.state.welcome?.revision}) };
-    else if (state.welcome.phase === 'film') state.welcome.phase = 'explore';
+    if (!state.welcome) state = { ...blank(), freeCharacter:state.freeCharacter,
+      welcome: welcomeState({revision:res.state.welcome?.revision}) };
+    else if (state.welcome.phase === 'film' && !state.freeCharacter?.initial) state.welcome.phase = 'explore';
   } else if (meetSlot) {
     state.welcome ??= welcomeState({phase:freeIntro === 'start' ? 'film' : 'explore'});
     if (!freeIntro && state.welcome.phase === 'film') state.welcome.phase = 'explore';
@@ -179,13 +225,16 @@ export function choose(choice) {
     state.pos = choice.resume && choice.position?.rg === regionId() ? choice.position : null;
     state.onb.done = true;
   }
-  if (!online) {
+  if (!online && !memory) {
     // A linked race must not initialize the ordinary free character from a legacy campaign.
-    const owner = freeIntro === 'replay' ? 'atc-film' : choice?.race && hasWelcomeRace() ? welcomeKey() : welcomeOwner;
+    const owner = freeIntro === 'replay' ? 'atc-film' : choice?.race ? 'atc-race'
+      : freeGuard?.id ? regionKey(freeGuard.owner) : welcomeOwner;
     selectLookSlot(freeroam, state.look, owner ? key => owner + ':' + key : soloKey);
-    if (freeroam && !choice.race && validLook(choice.freeLook)) state.look = saveMyLook(choice.freeLook);
+    if (freeroam && !choice.race && (!arrival() || !state.look) && validLook(choice.freeLook))
+      state.look = saveMyLook(choice.freeLook);
   }
-  if (freeroam) state.onb.done = true;
+  if (freeroam || memory) state.onb.done = true;
+  if (memory?.part === 2) state.prologue = 'done';
   let story = freeroam ? null : storyStart(solo, startPick, state.prologue, res.reason === 'empty');
   if (!story && choice?.campaign && campaignHere()) story = 'bridge';
   if (story && story !== 'done') {
@@ -205,16 +254,18 @@ export function activeStory() {
 // or a death starts it again from the street in Kolín, and so does closing the
 // tab. The chapter lives in memory only; the first write is the one for 'done'.
 function beginStory() {
-  let previous = null;
-  try { previous = Number(localStorage.getItem('atc-last-platform')); } catch {}
+  let previous = state.storyTrip?.platform;
+  if (!memory) try { previous = Number(localStorage.getItem('atc-last-platform')); } catch {}
   state.prologue = 'bridge';
   state.pos = null;
   state.storyTrip = newTrip(previous);
-  try { localStorage.setItem('atc-last-platform', state.storyTrip.platform); } catch {}
+  if (!memory) try { localStorage.setItem('atc-last-platform', state.storyTrip.platform); } catch {}
 }
 export function checkpointStory(stage) {
+  if (memory && (memory.part !== 1 || !partOneRunning())) return;
   state.prologue = stage;
   if (stage === 'done') retry.clear();   // part two's films are new to him
+  if (memory && stage === 'done') return leaveMemory(memory, true);
   // part one of the campaign is a mission completed: its end is a point, and
   // the one write made while part two is still ahead (only part one holds it)
   if (stage === 'done' && applied) write('mission', partOneRunning());
@@ -235,7 +286,7 @@ export function restartStory() {
   return state.storyTrip;
 }
 const partOneRunning = () => !!state?.prologue && state.prologue !== 'done' && solo && !freeroam && startPick !== 'praha';
-const storyRunning = () => partOneRunning() || heistPending();
+const storyRunning = () => !!memory || partOneRunning() || heistPending();
 
 // PART TWO (js/heist.js) is DUE once part one is saved as done, and RUNS only
 // once it has been started: at its start mark by Vašek's door, from the
@@ -251,7 +302,13 @@ export function heistPending() {
   return heistOn && heistDue();
 }
 export function completeHeist() {
+  if (memory && (memory.part !== 2 || !heistPending())) return;
   retry.clear();
+  if (memory) {
+    heistOn = false;
+    state.heist = 'done';
+    return leaveMemory(memory, true);
+  }
   // THE BRIEFCASE IS PAID ONCE (Frank, 22 Nov 2026: the money was never added
   // to the wallet; and whoever plays the part again gets nothing a second
   // time, and is told so). A save that finished part two before this existed
@@ -272,10 +329,11 @@ export function completeHeist() {
 }
 /** What finishing part two would pay now: the briefcase, or 0 once it has been paid. */
 export function heistReward() {
-  return state.heistPaid ? 0 : PRICE.story.briefcase;
+  return memory || state.heistPaid ? 0 : PRICE.story.briefcase;
 }
 /** The last line of part two's end card: what he gets, or that he does not. */
 export function heistRewardNote() {
+  if (memory) return 'Peníze z kufříku jsou na operaci dcery.';
   return heistReward()
     ? 'Poslední vlak · v kufříku ' + kc(PRICE.story.briefcase)
     : 'Opakování · odměnu ' + kc(PRICE.story.briefcase) + ' už máš, podruhé se nevyplácí';
@@ -294,11 +352,11 @@ export function campaigns() {
   const busy = partOneRunning() || heistPending();
   const done = { part1: state?.prologue === 'done', part2: state?.heist === 'done' };
   return {
-    able, busy, replaying, freeroam,
+    able, busy, replaying, freeroam, memory:memoryPart(),
     running: partOneRunning() ? 'part1' : heistPending() ? 'part2' : null,
     list: PARTS.map((p) => ({ id: p.id, title: p.title, sub: p.sub, place: p.place,
       done: done[p.id] || replaying === p.id,
-      reward: p.id === 'part2' ? PRICE.story.briefcase : 0, paid: p.id === 'part2' && !!state?.heistPaid })),
+      reward: !memory && p.id === 'part2' ? PRICE.story.briefcase : 0, paid: p.id === 'part2' && !!state?.heistPaid })),
   };
 }
 /**
@@ -307,7 +365,7 @@ export function campaigns() {
  * { id, n, title, sub, at: { x, z, h }, place } (js/campaignparts.js).
  */
 export function nextPart() {
-  if (!campaignHere() || !applied || partOneRunning() || heistPending() || replaying) return null;
+  if (!campaignHere() || !applied || storyRunning() || replaying) return null;
   if (state.prologue !== 'done') return partOf('part1');
   if (state.heist !== 'done') return partOf('part2');
   return null;
@@ -334,6 +392,7 @@ export function beginPart(part) {
  * happened meanwhile in the live game (money, the clock) stays.
  */
 export function quitCampaign() {
+  if (memory) { leaveMemory(memory, false); return true; }
   if (!partOneRunning() && !heistPending() && !replaying) return false;
   if (partOneRunning()) state.prologue = replaying === 'part1' ? 'done' : null;
   if (heistOn) { heistOn = false; if (replaying === 'part2') state.heist = 'done'; }
@@ -342,6 +401,7 @@ export function quitCampaign() {
 }
 /** May this part be started again now? Only a finished one, and never over a running one. */
 export function canReplay(part) {
+  if (memory) return false;
   const c = campaigns();
   return c.able && !c.busy && !!c.list.find((p) => p.id === part)?.done;
 }
@@ -579,7 +639,8 @@ function apply() {
     // raises is what sends the police out again)
     if (s.wanted.heat > 0) wanted.restore(s.wanted);
     if (s.owed && !relaxed) settleOwed(s.owed.stars);
-    else if (activeStory() !== 'forecourt' && !arrival() && !storyRunning()) toast('Vítej zpět', { icon: '💾', sub: kc(s.money) + ' · pokračuješ od posledního uložení', ms: 7000 });
+    else if (memoryResult === undefined && !s.freeCharacter?.initial && activeStory() !== 'forecourt' && !arrival() && !storyRunning())
+      toast('Vítej zpět', { icon: '💾', sub: kc(s.money) + ' · pokračuješ od posledního uložení', ms: 7000 });
   }
   // Arrived from another region (js/regions.js): the game as it was the moment
   // you left beats the last save (the ticket is paid), but it is NOT written,
@@ -615,6 +676,9 @@ export function live() {
     vitals: { hp: vitals.hp(), armour: vitals.armour(), energy: vitals.energy() },
     wanted: wanted.snapshot(),
     choice: { mode: solo ? 'single' : 'server', start: startPick, freeroam, ...online,
+      ...(freeGuard && { freeOwner:freeGuard.owner, freeId:freeGuard.id }),
+      ...(freeGuard?.id && { freeLook:state.look || loadMyLook() }),
+      ...(state.freeCharacter && { freeName:state.freeCharacter.name }),
       ...(welcomeOwner ? { welcome: true, welcomeOwner } : {}), realistic: (freeroam || !solo) && !relaxed },
   };
 }
@@ -638,6 +702,8 @@ function snapshot() {
   }
   return {
     ...(state.welcome ? { welcome: state.welcome } : {}),
+    ...(state.freeCharacter && { freeCharacter:{ name:state.freeCharacter.name, realistic:!relaxed,
+      bag:bagStorage?.snapshot() } }),
     wardrobe: readWardrobe(state.wardrobe),
     money: wallet.money(),
     guns: h?.footCombat?.arms.snapshot() ?? [],
@@ -677,6 +743,23 @@ export function autosave(point) {
 export function saveWelcome() {
   return !!kubaCampaign() && write('mission', false, null, true);
 }
+// Hand over the revision we actually wrote, never a later tab's checkpoint.
+export function saveForMemory() {
+  if (!freeroam || !welcomeReady() || !saveWelcome()) return null;
+  return welcomeOwner ? { welcome:true, owner:welcomeOwner, realistic:true, revision:state.welcome.revision }
+    : { owner:freeGuard.owner, freeId:freeGuard.id, realistic:!relaxed, revision:freeGuard.savedAt };
+}
+
+// Each real second behind the loading screen would cost a minute in town.
+export function revealMemoryReturn() {
+  if (memoryResult === undefined) return;
+  if (state.tod !== null) setSoloTime(state.tod);
+  toast(memoryResult < 0 ? 'Vzpomínku se nepodařilo uložit' : 'Zpátky v současnosti', {
+    icon:'🎬', kind:memoryResult < 0 ? 'warn' : 'good', ms:5500,
+    sub:memoryResult > 0 ? 'Poslední vlak · část ' + memoryResult + ' dokončena' : 'Vrať se k ní přes Mobil · Kampaně.',
+  });
+  memoryResult = undefined;
+}
 // A new free game's first checkpoint is the handover, including a skip.
 // Never replace a save that appeared while the film was running.
 export function saveFreeOpening() {
@@ -687,29 +770,34 @@ export function saveFreeOpening() {
 export function saveFreeVisit() {
   return !!meetSlot && write('mission', false, null, true);
 }
+// Purchases and autosaves share the same guard, including the time between
+// the station handover and the grid. Merely checking never writes a backup.
+function checkpointCurrent() {
+  if (online) return true;
+  if (welcomeOwner) {
+    if (welcomeOwner !== welcomeKey()) return false;
+    if (regionId() !== 'cz') return true;
+    const current = store.peek();
+    return (current.reason === 'empty' ? '' : current.state.welcome?.revision) === state.welcome?.revision;
+  }
+  if (!freeGuard) return true;
+  if (freeGuard.owner !== soloKey(freeSlot(freeGuard.id))) return false;
+  const current = store.peek();
+  return current.ok ? current.state.savedAt === freeGuard.savedAt
+    : current.reason === 'empty' && freeGuard.savedAt === null;
+}
 // `held`: a story still running holds the write back. The end of part one
 // passes only partOneRunning() (false by then): part two is not running.
 function write(point, held, changes, quiet = false) {
-  if (!isPoint(point) || !applied || !h || vitals.down() || held) return false;
-  if (welcomeOwner && welcomeOwner !== welcomeKey()) { tellUnsaved(); return false; }
-  // A different tab can save between the menu, the handover and the grid.
-  // Use the same timestamp as the race ticket, also for the offline profile.
-  if (meetSlot) {
-    const current = store.load();
-    const same = current.ok ? current.state.savedAt === meetSlot.savedAt
-      : current.reason === 'empty' && meetSlot.savedAt === null;
-    if (!same || meetSlot.key !== soloKey(FREE_SAVE_KEY)) {
-      tellUnsaved();
-      return false;
-    }
-  }
+  if (memory || !isPoint(point) || !applied || !h || vitals.down() || held) return false;
+  if (!checkpointCurrent()) { tellUnsaved(); return false; }
   // where you stand NOW: a mission's end may have just put you somewhere
   // (part one stands you at Vašek's door), and update() has not seen it yet
   markSafe(true);
-  const savedAt = meetSlot ? Math.max(Date.now(), (meetSlot.savedAt ?? 0) + 1) : undefined;
+  const savedAt = freeGuard ? Math.max(Date.now(), (freeGuard.savedAt ?? 0) + 1) : undefined;
   const ok = store.save({ ...snapshot(), ...changes, point }, savedAt);
   if (ok) {
-    if (meetSlot) meetSlot.savedAt = savedAt;
+    if (freeGuard) freeGuard.savedAt = savedAt;
     if (quiet) return true;
     const n = notice(point);
     toast(n.text, { icon: n.icon, sub: n.sub, ms: n.ms });

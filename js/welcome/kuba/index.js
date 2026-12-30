@@ -4,6 +4,7 @@ import { trip } from './trip.js';
 import { incoming } from './call.js';
 import { passenger } from './passenger.js';
 import { display } from './display.js';
+import { speak, warmSpeech, isSpeaking, stopSpeech } from './speech.js';
 import './style.css';
 
 function notify(text,sub) {
@@ -11,5 +12,6 @@ function notify(text,sub) {
 }
 
 export function mount(ctx) {
-  return trip(ctx,{ incoming, passenger, display, notify, mobile:MOBILE });
+  return trip(ctx,{ incoming, passenger, display, notify, mobile:MOBILE,
+    speak, warmSpeech, isSpeaking, stopSpeech });
 }

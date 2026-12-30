@@ -3,6 +3,8 @@ import { startWelcomeRace } from './return.js';
 import { soundtrack } from './film/sound.js';
 import { openingTimeout, reduceMotion } from './film/cut.js';
 import { campaignCard } from './campaign.js';
+import { createStory } from './story/controller.js';
+import { trainPending } from './organizer-bet.js';
 import { STATION_DROPOFF } from './station-meet.js';
 
 // Vite expands literal globs at transform time. Node contract tests supply
@@ -60,7 +62,8 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
       return campaign && !disposed && !leaving && save();
     },
     startRace(choice) {
-      if (disposed || leaving || filming() || (!choice && state.phase !== 'station')) return false;
+      if (disposed || leaving || filming() || story?.active || (trainPending(state) && !choice?.live) ||
+          (!choice && state.phase !== 'station')) return false;
       if (free) leaving = free.startRace(choice);
       else if (ctx.save()) leaving = startWelcomeRace(state.revision, choice, launchRace);
       if (leaving && choice) {
@@ -75,6 +78,7 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
     phase: { get: () => state.phase },
     active: { get: () => started && !disposed && !leaving && !filming() && active() },
   });
+  const story = campaign ? createStory(ctx, modules.story) : null;
 
   function remove(name) {
     const instance = live.get(name);
@@ -154,9 +158,19 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
     },
     campaign() {
       if (!campaign || disposed || leaving || filming()) return null;
-      return campaignCard(ctx, live.get('kuba'));
+      if (story?.active) return { stage:'done', continuation:story.card() };
+      const card = campaignCard(ctx, live.get('kuba'));
+      if (card.stage === 'train' || card.stage === 'race' || card.stage === 'done') {
+        card.train = () => story.select(2);
+        card.trainDone = state.next.transfer === 'done';
+        card.returning = state.next.transfer === 'drive' || !!state.next.trainReturn;
+        if (card.stage === 'train') card.action = card.train;
+      }
+      if (card.stage === 'done') card.continuation = story.card();
+      return card;
     },
     get marker() {
+      if (story?.active) return story.marker;
       const trip = live.get('kuba');
       if (!trip || leaving || state.phase !== 'kuba') return null;
       const riding = state.kuba.picked && !trip.waitingForReboard;
@@ -183,12 +197,24 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
         else if (!live.has('film') && (!ctx.loanCar || !ctx.trains) && filmTime < 4) return;
       } else if (ctx.active) state.elapsed += seconds;
       if (disposed) return;
+      if (story?.active) {
+        // A mission can use the same car park as the organizer. Only one
+        // scene may own its E prompt, passengers and camera at a time.
+        for (const name of live.keys()) remove(name);
+        story.update(dt);
+        return;
+      }
       mount();
       call('update', dt);
     },
-    afterCamera(dt) { if (ready()) call('afterCamera', dt); },
+    afterCamera(dt) {
+      if (ready()) {
+        if (story?.active) story.afterCamera(dt);
+        else call('afterCamera', dt);
+      }
+    },
     presented() { if (filming() && ready()) call('presented'); },
-    use() { return ctx.active && call('use'); },
+    use() { return ctx.active && (story?.active ? story.use() : call('use')); },
     skip() {
       if (!filming() || skipTime != null || (!started && !free)) return;
       skipTime = filmTime;
@@ -200,6 +226,7 @@ export function createWelcome(host, { state, modules, ready, active, cinema, sav
       if (disposed) return;
       const release = filming();
       disposed = true;
+      story?.dispose();
       for (const name of live.keys()) remove(name);
       if (modules.filmSound || modules.opening) remove('film');
       if (release) cinema(false);

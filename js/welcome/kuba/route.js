@@ -22,16 +22,29 @@ export function toStation(pos) {
   return TURN;
 }
 
-export function guidance(pos,goal) {
-  if (goal===TURN && distance(pos,TURN)>100) return 'Dovez Kubu na parkoviště u nádraží';
-  if (goal===TURN && pos.z<TURN.z-33) return 'Odboč k nádraží z Palackého';
-  // The access road bends left. The cars are on the right only once
-  // the driver has rounded the corner and is looking down the aisle.
-  if (goal===STATION && pos.x<BEND.x+4) return '„Na konci doleva na parkoviště.“';
-  if (goal===STATION && pos.x<STATION.x && distance(pos,STATION)<20)
-    return '„Zastav mi u těch aut vpravo.“';
-  if (goal===STATION) return 'Zastav u značky na parkovišti';
-  return '„Jeď po téhle cestě až na parkoviště.“';
+// The actual turn off Palackého is about 38 m north of the GPS pin.
+// Check the carriageway and direction too. The terminal and the return
+// lanes are close enough for a distance trigger to point the wrong way.
+export function roadCue({ x,z,heading,speed },goal) {
+  if (speed<0) return null;
+  const west = Math.sin(heading);
+  if (goal===TURN && x>TURN.x && x<TURN.x+68 && west>.65 &&
+      Math.abs(z+173+Math.max(0,x-125)*.15)<10) return 'turn';
+  if (Math.abs(x-BEND.x)<8 && Math.cos(heading)<-.6) {
+    if (z>-166 && z<APPROACH.z) return 'access';
+    if (z>=APPROACH.z && z<BEND.z+4) return 'left';
+  }
+  if (goal===STATION && x>BEND.x+3 && x<STATION.x && west<-.6 &&
+      Math.abs(z-STATION.z)<5) return 'park';
+  return null;
+}
+
+export function guidance(cue,goal) {
+  if (cue==='turn') return 'Odboč k nádraží z Palackého';
+  if (cue==='access') return 'Pokračuj rovně na parkoviště';
+  if (cue==='left') return 'Na konci odboč doleva';
+  if (cue==='park') return 'Zastav u aut vpravo';
+  return goal===STATION ? 'Zastav u značky na parkovišti' : 'Dovez Kubu na parkoviště u nádraží';
 }
 
 // WorldMap replaces (never mutates) the waypoint. The main loop feeds it
@@ -40,6 +53,7 @@ export function directions(ctx) {
   let pin = null, target = null, previous = null;
   const owns = () => pin && ctx.worldMap?.waypoint === pin && !ctx.worldMap.followUid;
   return {
+    get active() { return !!owns(); },
     point(at, requested = false) {
       const map = ctx.worldMap;
       if (!map) return;

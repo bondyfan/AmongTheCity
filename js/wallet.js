@@ -86,12 +86,9 @@ import { charge } from './playrules.js';
 // starting balance and rewards, even when purchases are free.
 export const START = 2500;
 
-// A ceiling, not a wrap. Nine digits is what a status bar can show without
-// the layout jumping, and it is orders of magnitude past anything the economy
-// can generate — its real job is that a saturating add can never turn the
-// balance into Infinity, and Infinity − Infinity is how a wallet becomes NaN
-// forever. Debt is bounded by the same figure on the other side.
-export const MONEY_MAX = 999999999;
+// Repeated all-in wins can cross nine digits. Keep every whole koruna the
+// save format can represent exactly, including on the first frame back.
+export const MONEY_MAX = Number.MAX_SAFE_INTEGER;
 
 let _money = START;
 

@@ -60,7 +60,8 @@ try {
   await page.waitForFunction(()=>__atc.career.kubaCampaign().kuba.outcome==='missed',null,{timeout:32000});
   await key('p');
   await button('Zprávy').waitFor();
-  assert.equal(await page.locator('.ph-app').count(),6);
+  assert.deepEqual(await page.locator('.ph-app .ph-label').allTextContents().then(labels => labels.slice(0, 6)),
+    ['Mapy','Kampaně','Zprávy','Kontakty','Jízdenky','Banka']);
   if (dir) await page.waitForTimeout(600);
   await shot('phone');
   await button('Mapy').click();
@@ -115,7 +116,7 @@ try {
   await button('Hrát znovu od Paláce').click();
   await button('Přesunout se k Paláci').click();
   await page.waitForFunction(()=>__atc.career.kubaCampaign().phase==='kuba',null,{timeout:16000});
-  await page.waitForFunction(p=>__atc.parked.some(c=>c.kind==='octavia' && c.color===0x2061aa &&
+  await page.waitForFunction(p=>__atc.parked.some(c=>c.kind==='golf4' && c.color===0x2061aa &&
     Math.hypot(c.x-p.x,c.z-p.z)<60),PAVEMENT);
   const state=await page.evaluate(()=>({w:__atc.career.kubaCampaign(),pos:__atc.player.pos,money:__atc.wallet.money(),
     other:localStorage.getItem('atc-save-free-welcome')}));
@@ -124,7 +125,7 @@ try {
   assert.equal(state.money,2500);
   assert.ok(Math.hypot(state.pos.x-PAVEMENT.x,state.pos.z-PAVEMENT.z)<30);
   assert.deepEqual(await pin(),PALAC);
-  console.log('Replay and loan Octavia OK',state.pos);
+  console.log('Replay and loan Golf IV OK',state.pos);
   await key('p');
   await button('Kampaně').click();
   await button('Ukončit opakování').click();

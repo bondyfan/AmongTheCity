@@ -1,0 +1,58 @@
+body:has(.db-ceremony,.db-receipt,.db-lens,.db-skip) :is(#hud,#atc-gear,#atc-net,#toasts,.db-hud,.db-count,.touch-controls,#radio,#speedo) {
+  visibility:hidden;
+}
+.db-ceremony {
+  position:fixed; inset:0; z-index:34; display:flex; justify-content:center;
+  align-items:flex-end; padding:0 6vw max(env(safe-area-inset-bottom),7vh);
+  border-block:3.5vh solid #090d16;
+  background:linear-gradient(transparent 65%,#04102268);
+  font-family:system-ui,sans-serif;
+}
+.db-ceremony .db-btn,.db-skip {
+  z-index:35; position:fixed; right:max(16px,env(safe-area-inset-right)); top:max(6vh,env(safe-area-inset-top));
+  border-color:#efffff70; background:#061425bd;
+}
+.db-line {
+  max-width:32em; padding:.45em .88em .55em; text-align:center; text-wrap:balance;
+  background:#061425db; color:#fff; font:650 clamp(16px,2.4vh,24px)/1.32 system-ui;
+  border-radius:9px; box-shadow:0 4px 20px #0003;
+}
+.db-line:empty,.db-return-error:empty {display:none}
+.db-receipt {--accent:#92ffe0}
+.db-receipt:is([data-outcome=loss],[data-outcome=forfeit]) {--accent:#ff978b}
+.db-receipt:is([data-outcome=cancel],[data-outcome=draw],[data-outcome=error]) {--accent:#ffd17b}
+.db-receipt .db-card {
+  background:linear-gradient(128deg,#162d39,#091429 74%); border-color:#678597;
+  width:min(440px,100%); max-height:min(94dvh,100%); font-family:system-ui,sans-serif;
+}
+.db-receipt .atc-pn-head h2 {font:850 clamp(20px,4vw,27px)/1.18 system-ui; letter-spacing:-.03em}
+.db-race-kicker {
+  display:flex; align-items:center; gap:9px; font-size:12px; text-transform:uppercase;
+  font-weight:800; letter-spacing:.12em; color:var(--accent);
+}
+.db-race-kicker::before {
+  content:""; width:30px; height:12px; transform:skewX(-18deg);
+  background:repeating-conic-gradient(var(--accent) 0 25%,transparent 0 50%) 0 0/12px 12px;
+}
+.db-host-quote {color:#ffdb91; font:600 15px/1.35 system-ui; text-wrap:pretty}
+.db-reckoning {
+  display:grid; grid-template-columns:auto minmax(0,1fr); align-items:baseline; gap:5px 12px;
+  margin:0; padding:12px; background:#060f20aa; border-radius:10px; font:600 15px/1.35 system-ui;
+  font-variant-numeric:tabular-nums;
+}
+.db-reckoning dt {color:#b4c8db}
+.db-reckoning dd {margin:0; text-align:right; overflow-wrap:anywhere; user-select:text}
+.db-reckoning dd:nth-of-type(2) {color:var(--accent)}
+.db-reckoning :nth-last-child(-n+2) {font-size:17px; padding-top:.35em; color:white}
+.db-return-error {font:600 14px/1.35 system-ui; color:#ffb6a8}
+.db-receipt .db-btn:disabled {cursor:default}
+.db-lens {
+  position:fixed; inset:0; z-index:10000; pointer-events:none; opacity:0;
+  background:radial-gradient(ellipse at 62% 35%,#fff8df,#c0e0e9 55%,#7ea6bd);
+}
+@media (max-height:480px) {
+  .db-receipt .atc-pn-head {padding:5px 12px}
+  .db-receipt .atc-pn-body {padding:9px 12px; gap:7px}
+  .db-reckoning {gap:2px; padding:7px 10px}
+  .db-ceremony {padding-bottom:max(env(safe-area-inset-bottom),3vh)}
+}

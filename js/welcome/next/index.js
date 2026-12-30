@@ -2,10 +2,14 @@ import { el, makePanel } from '../../panel.js';
 import { Vector3 } from 'three';
 import { MOBILE } from '../../mobile.js';
 import { chooseRace } from '../../race/panels.js';
+import { organizerOffer } from '../../race/organizer-offer.js';
+import { offerLine } from '../../race/organizer-speech.js';
+import { stopSpeech, warmSpeech } from '../kuba/speech.js';
 import { choices, destinations, metres } from './choices.js';
 import { departure } from './departure.js';
 import { stationMeet } from './meet.js';
-import { kubaChallenge } from '../return.js';
+import { organizerMission, trainPending } from '../organizer-bet.js';
+import '../../race/organizer-offer.css';
 import './next.css';
 
 function button(name, action, cls='atc-btn') {
@@ -37,7 +41,7 @@ export function mount(ctx) {
     strip.hidden = true;
   }
   function open() {
-    if (!ctx.active || disposed || strip.hidden) return;
+    if (!ctx.active || disposed || strip.hidden || trainPending(ctx.state)) return;
     if (mode === 'city') city();
     else if (mode === 'meet' && plan.nearby()) race();
   }
@@ -51,9 +55,17 @@ export function mount(ctx) {
     panel.open();
     return panel.body;
   }
+  function start(choice) {
+    if (!plan.start(choice)) return false;
+    stopSpeech();
+    return true;
+  }
   function race() {
     strip.hidden = tag.hidden = true;
-    picker = chooseRace(null,plan.start,kubaChallenge(ctx.state));
+    picker = organizerOffer({
+      mission:organizerMission(ctx.state), money:ctx.wallet.money, start,
+      otherRaces() { picker = chooseRace(null,start,race); },
+    });
   }
   function city() {
     const map = ctx.worldMap;
@@ -84,6 +96,7 @@ export function mount(ctx) {
     const use = near && !MOBILE && plan.use();
     if (mode !== kind) {
       mode = kind;
+      if (near) warmSpeech(offerLine(organizerMission(ctx.state),ctx.wallet.money()));
       strip.classList.toggle('wn-meet',near);
       title.textContent = life ? 'Pardubice' : ctx.phase === 'station' ? 'První jízda · Na Dubinu!' : 'Na Dubinu!';
       main.textContent = life ? 'Tipy na cestu' : 'Oslovit';
@@ -100,12 +113,13 @@ export function mount(ctx) {
       meet.update(dt,plan.distance());
       if (picker?.isOpen && !plan.nearby()) picker.close();
       if (!picker?.isOpen) picker = null;
-      present(plan.update(dt));
+      else picker.refreshBalance?.();
+      present(trainPending(ctx.state) ? null : plan.update(dt));
     },
     afterCamera() {
       const host = meet.host;
       let visible = false;
-      if (host && ctx.active && !ctx.worldMap?.open && plan.distance()<52) {
+      if (host && ctx.active && !trainPending(ctx.state) && !ctx.worldMap?.open && plan.distance()<52) {
         point.copy(host.group.position);
         point.y += host.headTop+.38;
         ctx.camera.updateMatrixWorld();
@@ -119,13 +133,14 @@ export function mount(ctx) {
       if (tag.hidden === visible) tag.hidden = !visible;
     },
     use() {
-      if (disposed || picker?.isOpen || panel?.isOpen || !plan.use()) return false;
+      if (disposed || picker?.isOpen || panel?.isOpen || trainPending(ctx.state) || !plan.use()) return false;
       race();
       return true;
     },
     dispose() {
       disposed = true;
       picker?.close();
+      stopSpeech();
       panel?.close();
       panel?.root.remove();
       strip.remove();

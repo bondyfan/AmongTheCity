@@ -521,8 +521,8 @@ test('every delta reported sums back to the balance', () => {
   for (let i = 0; i < 300; i++) {
     if (i % 3 === 0) W.earn(i * 13 + 7, 'zakázka'); else W.pay(i * 5, 'benzín');
   }
-  W.earn(1e12, 'absurdní výhra');          // must be clipped, and reported clipped
-  W.pay(1e12, 'absurdní pokuta');
+  W.earn(1e20, 'absurdní výhra');          // must be clipped, and reported clipped
+  W.pay(1e20, 'absurdní pokuta');
   for (const e of WLOG) sum += e.delta;
   assert.equal(sum, W.money(), 'the ticker and the balance disagree');
   assert.ok(Number.isInteger(W.money()));
@@ -530,7 +530,7 @@ test('every delta reported sums back to the balance', () => {
 
 test('the balance saturates instead of reaching Infinity', () => {
   freshWallet();
-  for (let i = 0; i < 40; i++) W.earn(1e9, 'výhra');
+  for (let i = 0; i < 40; i++) W.earn(1e15, 'výhra');
   const hi = W.money();
   assert.ok(Number.isFinite(hi) && hi > 1e8, `saturated at ${hi}`);
   W.earn(1e9, 'ještě');

@@ -150,6 +150,7 @@ try {
   const before=await measure('before');
   if (await page.locator('.wn-strip').getByText('Pořadatel · E',{exact:true}).isVisible()) await page.keyboard.press('e');
   else await page.getByText('Oslovit',{exact:true}).click();
+  await page.getByText('Časovka, žebříček a přátelé',{exact:true}).click();
   await page.locator('.db-input').fill('TestStart',{timeout:5000});
   await page.getByText('Autorádio',{exact:true}).click();
   const go=page.getByText('Start závodu',{exact:true});
@@ -236,7 +237,7 @@ try {
     await page.keyboard.press('e');
     await page.getByText('Zpět k nádraží',{exact:true}).click();
   }
-  const restored=await ready(finish && outcome?'life':initial);
+  const restored=await ready(initial);
   assert.equal(restored.loadedTod,saved.tod);
   assert.ok((1+restored.tod-saved.tod)%1<.025);
   if (!outcome) assert.deepEqual(saved.welcome.kuba,{});

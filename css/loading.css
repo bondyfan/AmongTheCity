@@ -17,6 +17,18 @@
 #enter-overlay [hidden] { display: none; }
 #enter-overlay.fade { opacity: 0; pointer-events: none; }
 
+/* Same light as the lens at the finish. Keep real loading progress visible
+   on slow connections, without flashing the menu or its artwork. */
+html.db-returning #enter-overlay {
+  background:radial-gradient(ellipse at 62% 35%,#fff8df,#c0e0e9 55%,#7ea6bd);
+}
+.db-returning #enter-overlay .menu-splash,
+.db-returning #enter-overlay .loading-wordmark { display:none; }
+.db-returning #enter-overlay .loading-footer {
+  animation:db-load-in .5s 1.2s backwards;
+}
+@keyframes db-load-in {from { opacity:0; }}
+
 .menu-splash {
   --size: min(74cqw, 67cqh, 530px);
   position:absolute;

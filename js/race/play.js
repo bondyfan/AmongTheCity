@@ -1,6 +1,5 @@
 import { el } from '../panel.js';
-import { clearWelcomeRace, finishKubaRace, hasWelcomeRace, ORGANIZER_MS, returnToWelcome } from '../welcome/return.js';
-import { kc } from '../prices.js';
+import { clearWelcomeRace, hasWelcomeRace, returnToWelcome } from '../welcome/return.js';
 import { FINISH, LIMIT, distance, formatTime, validTrace } from '../../server-city/races/course.js';
 import { begin } from './client.js';
 import { button, racePanel, finishContent } from './panels.js';
@@ -22,10 +21,21 @@ export function prepareRaceStarter(scene,world,camera,radio) {
   return {countdown,start:raceStartScene(scene,world,camera,countdown,radio)};
 }
 
-export function startRace({name,rival:challenge,personal,soundtrack,live:match,kubaRace}, {scene,world,game,worldMap,spawn,ranked,traffic,camera,radio,starter}) {
+// A local wager never acquires an upload ticket, joins a live channel or
+// even reads a replay. Load its driver and the finish scene before GO.
+export function prepareOrganizer() {
+  return import('./organizer-run.js').then(m=>m.startOrganizerRace);
+}
+
+export function startRace(choice, env) {
+  const {name,rival:challenge,personal,soundtrack,live:match}=choice;
+  const {scene,world,game,worldMap,spawn,ranked,traffic,camera,radio,starter}=env;
+  if (choice.organizerBet) {
+    if (match || challenge || personal || !env.organizer || !ranked || !hasWelcomeRace())
+      throw Error('Závod s pořadatelem není připraven.');
+    return env.organizer(choice,env);
+  }
   const rival=match ? null : challenge;
-  const mission = kubaRace && !match;
-  const goal = rival?.ms ?? ORGANIZER_MS;
   let duel=match ? liveDuel(match,channel) : null, updateResult;
   const draw=raceWorld(scene,world);
   const field=ghostField(name,rival), labels=ghostLabels();
@@ -38,7 +48,6 @@ export function startRace({name,rival:challenge,personal,soundtrack,live:match,k
   const readout=el('div');
   const own=el('small','db-personal');
   readout.append(caption,timer,own,target);
-  if (mission && !rival) readout.append(el('small','db-personal','Pořadatel · '+formatTime(goal)));
   hud.append(readout,options);
   const {countdown,start}=starter ?? prepareRaceStarter(scene,world,camera,radio);
   document.body.append(hud,countdown);
@@ -164,20 +173,8 @@ export function startRace({name,rival:challenge,personal,soundtrack,live:match,k
     caption.textContent=reason?'Nedokončeno':'Tvůj čas v cíli';
     panel.setTitle(reason?'Nedokončeno':'Cíl · Na Dubinu!');
     const previous=pb.best;
-    const report = mission && !reason;
-    const result = report ? finishKubaRace(lastMs,goal) : null;
-    const buttons = actions(!reason && (!report || !!result));
+    const buttons = actions(!reason);
     const display=finishContent(panel.body,lastMs,sameRun(rival,previous) ? null : rival,reason,buttons,previous);
-    if (report) {
-      let text = 'Výsledek mise se nepodařilo uložit. Zkus jízdu znovu.';
-      if (result) {
-        const score = result.won ? 'Výhra' : lastMs === goal ? 'Remíza' : 'Prohra';
-        text = 'První jízda · ' + score + (result.prize ? ' · +' + kc(result.prize) : '');
-        if (!rival) text += ' · Pořadatel ' + formatTime(goal);
-        if (result.returnFailed) text += ' Pokračuj z hlavní nabídky.';
-      }
-      buttons.before(el('div','db-mission-result',text));
-    }
     if (reason) {
       duel?.close('Duel nedokončen.');
       return results();

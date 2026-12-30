@@ -114,7 +114,7 @@ function guestCamera(camera,world) {
   };
 }
 
-export function arrivalShot({scene, world, camera, buses, low, guest, move, prepare, activate, cancel}) {
+export function arrivalShot({scene, world, camera, buses, low, guest, move, prepare, activate, cancel, loadOrganizer}) {
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const ground = !guest && world.walkY(START.x,START.z);
   const from = {...climate}, hour = skyTod();
@@ -123,9 +123,12 @@ export function arrivalShot({scene, world, camera, buses, low, guest, move, prep
   const frame = !reduced && (guest ? guestCamera(camera,world) : crane(camera,ground));
   const paper = !guest && !reduced && streamers(scene,ground,world.walkY(STATION_HOST.x,STATION_HOST.z),low ? 42 : 124);
   let starter,built,deadline;
+  let organizer;
+  // Bound the driver import by the same deadline as the map and buses.
+  const opponentReady = loadOrganizer?.().then(run=>{ organizer=run; return !!run; });
   const data = guest ? world.city.ensureTiles(START.x,START.z).then(()=>prepareArrival(world.city,buses))
-    : prepareArrival(world.city,buses);
-  const clock = arrivalClock(reduced,data,ranked=>activate(ranked,starter));
+    : prepareArrival(world.city,buses,opponentReady);
+  const clock = arrivalClock(reduced,data,ranked=>activate(ranked,starter,organizer));
   const title = document.createElement('div'), label = document.createElement('small');
   const time = document.createElement('strong');
   title.className = 'db-arrival';

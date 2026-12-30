@@ -1,0 +1,26 @@
+export const lines = {
+  remind: ['Kuba', 'Hele, víš, jak jsem ti říkal, že tě budu ještě potřebovat?'],
+  well: ['Ty', 'No?'],
+  cars: ['Kuba', 'Potřebuju přivézt dvě auta z Přelouče. A nějak mi chybí druhej řidič.'],
+  drive: ['Ty', 'Tak tam zajedem, ne?'],
+  genius: ['Kuba', 'A kdo nám pak přiveze zpátky tohle auto, génie?'],
+
+  ticket: ['Kuba', 'Kup si lístek přes mobil. Jdu na tebe počkat na perón.'],
+  board: ['Kuba', 'Támhle je náš rychlík. Směr Praha.'],
+  sit: ['Kuba', 'Pojď si sednout, tady je volno.'],
+  whose: ['Ty', 'A čí jsou vlastně ty auta?'],
+  races: ['Kuba', 'Jednoho známýho. Pořádá závody.'],
+  why: ['Ty', 'A proč si pro ně nedojede sám?'],
+  curious: ['Kuba', 'Ty seš dneska nějakej zvědavej.'],
+  off: ['Kuba', 'Přelouč. Tady vystupujem.'],
+  missed: ['Kuba', 'V klidu, počkáme na další.'],
+
+  keys: ['Kuba', 'Tohle je tvoje. Klíčky jsou na kole.'],
+  tag: ['Ty', 'Hele, co je tohle žlutý číslo?'],
+  service: ['Kuba', 'To tam asi nechali v servisu. Pojeď za mnou.'],
+  pass: ['Kuba', 'Vidíš před sebe? Hoď blinkr a předjeď mě, až bude volno.'],
+  wait: ['Kuba', 'Zvolni, ať tě po cestě neseberou policajti.'],
+  lost: ['Kuba', 'Počkám na tebe. Drž se trasy v mapě.'],
+  park: ['Kuba', 'Zaparkuj vedle mě. Támhle už čeká pořadatel.'],
+  introduce: ['Kuba', 'To je on. Pojď, představím tě.'],
+};

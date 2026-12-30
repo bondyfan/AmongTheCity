@@ -26,7 +26,7 @@ const button = name => page.getByRole('button',{name,exact:true});
 const chooseProfile = async () => {
   await page.locator('.atc-welcome:enabled').click({timeout:60000});
   await page.locator('.fp-stage canvas[data-api=webgpu]').waitFor({timeout:65000});
-  await button((await saved()) ? 'Moje postava' : 'Nová postava').click();
+  await button('Eliška Nová').click();
 };
 const ready = async () => {
   await page.waitForFunction(()=>window.__atc?.game.mode==='play' && !document.getElementById('enter-overlay') &&
@@ -67,6 +67,9 @@ try {
     for (const key of ['atc-settings','atc-settings-mobile']) localStorage.setItem(key,
       JSON.stringify({preset:'low',mouseLook:false,graphicsApi:'webgpu',season:'summer',weather:'clear',volume:0,v:2}));
     localStorage.setItem('atc-save-free',old);
+    // Exercise the original local welcome address, now selected by name.
+    localStorage.setItem('atc-save-free-welcome',JSON.stringify({v:3,savedAt:1,look:'1-m01-m01',
+      freeCharacter:{name:'Eliška Nová',initial:true},welcome:{v:1,phase:'film',revision:'first'}}));
     localStorage.setItem('atc-save',old);
     localStorage.setItem('atc-bag-free','[]');
     localStorage.setItem('atc-look','1-1-1');
@@ -132,7 +135,7 @@ try {
   await shot('explore');
   const status = await page.evaluate(()=>{
     const {career,player,parked,wallet,game,fps,graphicsApi} = __atc;
-    const car = parked.find(c=>c.kind==='octavia' && c.color===0x2061aa &&
+    const car = parked.find(c=>c.kind==='golf4' && c.color===0x2061aa &&
       Math.hypot(c.x-player.pos.x,c.z-player.pos.z)<48);
     return {start:player.pos,mode:game.mode,story:career.activeStory(),realistic:career.live().choice.realistic,
       money:wallet.money(),phase:career.welcome().phase,car:car && [car.x,car.z],fps,graphicsApi,
@@ -158,7 +161,7 @@ try {
   await checkOld();
   if (process.env.BOARD) {
     await page.keyboard.press('e');
-    await page.waitForFunction(()=>__atc.game.car?.kind==='octavia' && __atc.game.car.color===0x2061aa);
+    await page.waitForFunction(()=>__atc.game.car?.kind==='golf4' && __atc.game.car.color===0x2061aa);
     console.log('entered loan car');
   }
   if (ROUTE) {
@@ -227,6 +230,7 @@ try {
         player.y=world.walkY(player.pos.x,z);
       },STATION_HOST);
       await button('Oslovit').click();
+      await button('Časovka, žebříček a přátelé').click();
       await page.locator('.db-music').waitFor({timeout:90000});
       await shot('radio');
       await page.locator('.db-input').first().fill('Test');

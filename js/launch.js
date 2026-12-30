@@ -1,13 +1,16 @@
 // The menu can run without a world, a 3D renderer, or a character catalogue.
 import { initAudio, audioGraph, setVolume } from './audio.js';
 import { MOBILE } from './mobile.js';
-import { showMenu } from './menu.js';
+import { showMenu, welcomeChoice } from './menu.js';
 import { stopPreview } from './menu-film.js';
 import { initWebApp } from './webapp.js';
 import { initSettings, getSettings } from './settings.js';
 import { restoreAccount } from './account.js';
+import { soloStore } from './account-saves.js';
+import { freeSlot } from './free-slots.js';
 import { arrivalChoice } from './regionboot.js';
-import { resumeVisit } from './welcome/return.js';
+import { resumeVisit, welcomeRoute } from './welcome/return.js';
+import { resumeMemory } from './welcome/memories/index.js';
 import { fillCampaigns } from './campaignmenu.js';
 import { loading } from './loading/screen.js';
 import { paintBeforeWork } from './loading/mobile-start.js';
@@ -53,8 +56,21 @@ async function launch() {
   initWebApp();
   const connectSettings = menuSettings();
   let choice = arrivalChoice();
-  if (choice || history.state?.welcomeRace) await restoring;
-  if (!choice && history.state?.welcomeRace) choice = resumeVisit();
+  if (choice || history.state?.welcomeRace || history.state?.kubaMemory) await restoring;
+  if (!choice && history.state?.kubaMemory) {
+    choice = resumeMemory();
+    if (choice) initAudio();
+  }
+  if (!choice && history.state?.welcomeRace && !location.hash) {
+    choice = resumeVisit();
+    if (choice?.mode==='single' && choice.freeroam && !choice.freeName)
+      choice.freeName=soloStore(freeSlot(choice.freeId)).peek().state.freeCharacter?.name;
+    if (!choice && welcomeRoute()==='resume') choice=welcomeChoice();
+    // A resumed document has no menu click. Keep the gesture listeners
+    // above for browsers that require another tap to resume sound.
+    if (choice?.mode==='single') initAudio();
+  }
+  if (choice?.mode!=='single') document.documentElement.classList.remove('db-returning');
   if (!choice) choice = await showMenu(playLoadingMusic);
 
   loading.enter(choice);

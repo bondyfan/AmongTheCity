@@ -120,6 +120,7 @@ export class WorldRenderer {
       binding(2,'read-only-storage',GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT),
       binding(3,'read-only-storage',GPUShaderStage.FRAGMENT),
       binding(4,'read-only-storage',GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT),
+      binding(5,'read-only-storage',GPUShaderStage.VERTEX|GPUShaderStage.FRAGMENT),
     ]});
     this.lightLayout = device.createBindGroupLayout({entries:[
       fragment(0,{texture:{sampleType:'depth'}}),fragment(1,{sampler:{type:'comparison'}}),
@@ -157,6 +158,7 @@ export class WorldRenderer {
       depthStencil:{format:'depth24plus',depthWriteEnabled:true,depthCompare:'less',depthBias:1,depthBiasSlopeScale:1.2},
     };
     prepare(this,'caster',caster);
+    this.draws.airShadows.init(device,caster,prepare);
     prepare(this,'personCaster',{...caster,
       vertex:{...caster.vertex,entryPoint:'personCaster'}});
     prepare(this,'contact',{
@@ -296,12 +298,13 @@ export class WorldRenderer {
 
   dataGroup(instances,bones) {
     return this.device.createBindGroup({layout:this.dataLayout,entries:
-      [this.uniforms,instances,bones,this.lampGrid.buffer,this.crops.buffer].map((buffer,binding)=>({binding,resource:{buffer}}))});
+      [this.uniforms,instances,bones,this.lampGrid.buffer,this.crops.buffer,this.draws.airShadows.buffer]
+        .map((buffer,binding)=>({binding,resource:{buffer}}))});
   }
 
-  batch(pass, draws, shadow=false, indirect=false, mirror=null) {
+  batch(pass, draws, shadow=false, indirect=false, mirror=null, air=null) {
     const copies=indirect ? 3 : 1;
-    const frustum=indirect ? this.draws.grid.captureBounds : mirror ? mirror.frustum : this.draws.cameraView;
+    const frustum=indirect ? this.draws.grid.captureBounds : mirror?.frustum ?? air?.frustum ?? this.draws.cameraView;
     const ranges=this.ranges;
     let prev, texture, bound;
     for (const draw of draws) {
@@ -317,7 +320,7 @@ export class WorldRenderer {
       if (!count) continue;
       // Indirect light also comes from behind the camera. Only trim fixed
       // world meshes against the padded voxel volume. Keep animated instances.
-      const blocks=!shadow && draw.blocks && (!indirect || (!draw.blocks.instances &&
+      const blocks=(!shadow || air) && draw.blocks && (!indirect || (!draw.blocks.instances &&
         (draw.kind===3 || draw.kind===11))) ? draw.blocks : null;
       const length=blocks ? visibleRanges(blocks,frustum,mirror,ranges) : 0;
       if (blocks && !length) continue;
@@ -334,6 +337,8 @@ export class WorldRenderer {
         // turning the camera never uploads a whole crowd atlas per guest.
         const group=this.textures.map(this.cache,m.map?.sharedAtlas ?? m.map);
         if (group !== texture) pass.setBindGroup(2,texture = group);
+      } else if (air) {
+        if (prev!==air.pipeline) pass.setPipeline(prev=air.pipeline);
       } else if (shadow) {
         const pipeline=draws===this.draws.peopleCasters ? this.personCaster :
           leaves!=null ? this.cutout : draw.kind===3 ? this.streetCaster : this.caster;
@@ -463,6 +468,7 @@ export class WorldRenderer {
     const encoder = device.createCommandEncoder();
     this.canopy.render(encoder,frame.canopy);
     this.renderShadows(encoder);
+    draws.airShadows.render(encoder,this);
     this.indirect.render(encoder,this);
     this.windowPass.render(encoder,this);
     this.prepareGlass(draws);

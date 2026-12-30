@@ -23,11 +23,29 @@
 .kb-yes { background:#80efd1; color:#073f36; }
 .kb-no { color:#ffcbc7; background:#582d39; }
 .kb-action:hover, .kb-action:focus-visible { filter:brightness(1.13); }
-.kb-line { text-align:center; font:500 17px/1.5 system-ui,sans-serif; color:white; }
-.kb-line .kb-avatar { width:80px; height:80px; margin:9% auto 5%; font-size:36px; }
-.kb-line strong { font-size:24px; }
-.kb-line p { margin:9% 0; padding:16px; text-align:left; border-radius:17px 17px 17px 3px; background:#ffffff12; }
-.kb-actions button { flex:1; min-height:50px; }
+.kb-line {
+  display:flex; flex-direction:column; min-height:100%;
+  text-align:center; font:500 18px/1.36 system-ui,sans-serif; color:white;
+}
+.kb-line .kb-avatar {
+  width:82px; height:82px; margin:clamp(8px,3vh,24px) auto 10px;
+  font-size:38px; border:1px solid #ffffff36; box-shadow:0 6px 20px #02131c50;
+}
+.kb-line strong { font-size:28px; letter-spacing:-.03em; }
+.kb-line .kb-clock { font-size:14px; font-variant-numeric:tabular-nums; }
+.kb-dialogue {
+  flex:1; display:flex; flex-direction:column; justify-content:center;
+  gap:7px; padding:12px 4px; text-wrap:balance;
+}
+.kb-speaker { color:#ffd082; font-size:12px; font-weight:750; letter-spacing:.13em; text-transform:uppercase; }
+.kb-speaker:empty { display:none; }
+.kb-words { margin:0; letter-spacing:-.015em; }
+.kb-route {
+  display:flex; justify-content:center; align-items:baseline; gap:12px;
+  margin-bottom:14px; color:#c8dce8; font-size:14px;
+}
+.kb-route b { color:#ffd082; white-space:nowrap; }
+.kb-actions button { flex:1; min-height:50px; font-size:16px; border-radius:26px; }
 .kb-keys { display:block; white-space:pre; margin-top:12px; }
 .kb-trip, .kb-pin { pointer-events:none; }
 /* The close-up pickup label occupies the same part of the windscreen. */
@@ -41,10 +59,19 @@ body:has(> .kb-pin:not([hidden])) .car-camera-hint { display:none; }
   .kb-banner .kb-action { padding:8px 11px; font-size:13px; }
   .kb-banner .kb-avatar { display:none; }
 }
+@media (max-height:630px) {
+  .kb-line .kb-avatar { width:52px; height:52px; margin:0 auto 4px; font-size:26px; }
+  .kb-line strong { font-size:22px; }
+}
 @media (max-height:530px) {
   .kb-line .kb-avatar, .kb-line strong, .kb-line .kb-keys { display:none; }
-  .kb-line p { font-size:15px; margin:8px 0; padding:10px; }
+  .kb-dialogue { gap:3px; padding:6px 0; font-size:16px; }
+  .kb-route { margin-bottom:8px; }
+  .kb-actions button { min-height:44px; }
   .kb-trip, .kb-banner { top:max(6px,env(safe-area-inset-top)); font-size:12px; padding:5px 10px; }
+}
+@media (max-height:365px) {
+  .kb-line .kb-clock { display:none; }
 }
 .mobile .kb-trip, .mobile .kb-banner {
   --kb-radio:0px;

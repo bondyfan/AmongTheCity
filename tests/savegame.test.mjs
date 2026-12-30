@@ -105,7 +105,8 @@ test('every field is sanitised: a hand-edited save cannot poison the game', () =
   assert.deepEqual(s.ach, { volant: 5 });
   assert.equal('jobs' in s, false);
   assert.deepEqual(s.onb, { step: 0, done: false, tips: {} });
-  assert.equal(sanitize({ money: 1e15 }).money, 999999999);
+  assert.equal(sanitize({ money: 1e15 }).money, 1e15);
+  assert.equal(sanitize({ money: 1e30 }).money, Number.MAX_SAFE_INTEGER);
   for (const junk of [null, undefined, 5, 'x', []]) assert.deepEqual(sanitize(junk), blank());
 });
 

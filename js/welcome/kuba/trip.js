@@ -1,6 +1,7 @@
-import { directions, distance, FARE, guidance, PALAC, PAVEMENT, STATION, toStation } from './route.js';
+import { directions, distance, FARE, guidance, PALAC, PAVEMENT, roadCue, STATION, toStation } from './route.js';
 import { hullContains } from '../../carhull.js';
 import { handOff } from '../next/departure.js';
+import { conversation } from '../story/m2/invite.js';
 
 export { FARE };
 export const OFFER_AT = 120;
@@ -30,11 +31,23 @@ function meetAgain(ctx) {
   return spot;
 }
 
-export function trip(ctx,{ incoming, passenger, display, notify, mobile = false }) {
+function queuedBehind(car,traffic) {
+  const c = Math.cos(car.heading), s = Math.sin(car.heading);
+  for (const other of traffic?.cars ?? []) {
+    const dx = other.x-car.x, dz = other.z-car.z, ahead = -dx*s-dz*c;
+    if (ahead>1 && ahead<15 && Math.abs(dx*c-dz*s)<2 && Math.abs(other.speed)<.5 &&
+        Math.abs((other.y ?? car.y)-car.y)<1.6) return true;
+  }
+  return false;
+}
+
+export function trip(ctx,{ incoming, passenger, display, notify, mobile = false,
+  speak, warmSpeech, isSpeaking, stopSpeech }) {
   const state = ctx.state.kuba, nav = directions(ctx);
   let call, hud, kuba, vehicle, last, hp, hold = 0, retryAt = 0;
-  let queued = 0, mentionedTraffic = false;
-  let disposed = false, exiting = false;
+  let queued = 0, speeding = 0, hurtUntil = 0, mapUntil = 0;
+  let voice, handsFree = false, quietUntil = 0, blocked = false;
+  let disposed = false, exiting = false, invitation, invited = false;
   let pickup = PALAC, waiting = PAVEMENT;
   // Older saves timed the trip from the call. A player can now take a detour.
   delete state.deadline;
@@ -42,7 +55,45 @@ export function trip(ctx,{ incoming, passenger, display, notify, mobile = false 
     pickup = waiting = meetAgain(ctx);
   }
 
+  // Keep the small list with the existing campaign checkpoints. Never queue
+  // a turn behind a conversation: it may be behind the car by then.
+  const heard = new Set(Array.isArray(state.heard) ? state.heard : []);
+  function say(id) {
+    handsFree = false;
+    voice = speak?.(id,{done:()=>{ quietUntil = ctx.elapsed+.55; }});
+  }
+  function hintOnce(id,key = id) {
+    if (!speak || heard.has(key) || ctx.elapsed<quietUntil || isSpeaking?.()) return false;
+    heard.add(key);
+    state.heard = [...heard];
+    say(id);
+    return true;
+  }
+  function onRoad(dt,car,near,cue) {
+    const threshold = ctx.roadLaw?.threshold;
+    const kmh = (car.vGround ?? Math.abs(car.speed))*3.6;
+    speeding = kmh>threshold && !car.air && !car.airborne && !ctx.wanted?.stars?.() ? speeding+dt : 0;
+    queued = near>60 && stopped(car) ? queued+dt : 0;
+    if (cue && hintOnce(cue)) return;
+    if (ctx.elapsed<hurtUntil && hintOnce('hurt')) return;
+    if (speeding>=.5 && hintOnce('speed')) return;
+    if (queued>=8 && !heard.has('traffic')) {
+      queued = 7; // check the queue once a second while stopped
+      if (queuedBehind(car,ctx.traffic) && hintOnce('traffic')) return;
+    }
+    if (!cue && !heard.has('map') && nav.active && near>220 && speed(car)>2 &&
+        (distance(car,pickup)>45 || ctx.navigation?.offRoute>15) && hintOnce('map'))
+      mapUntil = ctx.elapsed+6;
+  }
+
   function cleanup() {
+    invitation?.stop();
+    invitation = null;
+    invited = false;
+    if (handsFree) stopSpeech?.();
+    voice?.stop();
+    voice = null;
+    handsFree = false;
     call?.dispose();
     hud?.dispose();
     kuba?.dispose();
@@ -59,8 +110,10 @@ export function trip(ctx,{ incoming, passenger, display, notify, mobile = false 
     waiting = PAVEMENT;
     exiting = false;
     hold = retryAt = 0;
-    queued = 0;
-    mentionedTraffic = false;
+    queued = speeding = hurtUntil = mapUntil = quietUntil = 0;
+    blocked = false;
+    heard.clear();
+    delete state.heard;
     last = hp = null;
     ctx.setPhase(replay ? 'life' : 'explore');
     ctx.save();
@@ -72,16 +125,16 @@ export function trip(ctx,{ incoming, passenger, display, notify, mobile = false 
 
   function decide(accepted) {
     if (disposed || !call || ctx.phase!=='explore') return;
-    if (!accepted) return defer('declined','Kuba · „Jasně, ozvi se, až budeš moct.“');
+    if (!accepted) return defer('declined','Kuba · Odvoz odložen');
     if (!controllable(ctx)) return miss('Hovor s Kubou byl přerušen.');
     call?.dispose();
     call = null;
     delete state.outcome;
+    handsFree = true;
     ctx.setPhase('kuba');
     nav.point(pickup);
     ctx.save();
-    notify('Kuba · „Posílám ti polohu. Čekám na Palackého.“',
-      mobile ? 'Trasu k Paláci najdeš v Mapách.' : 'M · Mapa s trasou k Paláci');
+    notify('Palác · Palackého třída',mobile ? 'Telefon · Mapy' : 'M · Mapa s trasou k Paláci');
   }
 
   function begin() {
@@ -126,21 +179,27 @@ export function trip(ctx,{ incoming, passenger, display, notify, mobile = false 
     // both fields and the balance together, even if the walk is cut short.
     if (state.outcome) return;
     state.outcome = 'delivered';
+    delete state.heard;
     ctx.setPhase('station');
     nav.clear();
     hud?.dispose();
     hud = null;
     const pay = !state.paid;
     state.paid = true;
+    const train = !ctx.state.next.completed && ctx.state.next.transfer !== 'done';
+    if (train) ctx.state.next.transfer = 'train';
     if (pay) ctx.wallet.earn(FARE,'Kuba · odvoz na nádraží');
     ctx.save();
-    notify(pay ? 'Kuba · +'+FARE+' Kč' : 'Kuba · Jsme na místě',
-      '„Díky! Ten týpek u aut pořádá závody na Dubinu. Pojď, představím tě.“');
+    // On a replay the driver can go straight back to the organizer.
+    if (!train) speak?.('thanks');
+    notify(pay ? 'Kuba · +'+FARE+' Kč' : 'Kuba · Odvoz dokončen',
+      train ? 'Mobil · Kampaně · Jedna zastávka' : 'Vystup a oslov pořadatele u aut.');
   }
 
   function drive(dt) {
     const { player,game,vitals } = ctx, car = game.car;
     const pos = car ?? player.pos;
+    if (handsFree && !isSpeaking?.()) handsFree = false;
     if (vitals.down() || player.ragdoll || vitals.hp()<=0)
       return miss('Jsi zraněný. Kuba počká u Paláce.');
     if (player.held!=null) return miss('Zadržela tě policie. Jízda končí.');
@@ -149,10 +208,10 @@ export function trip(ctx,{ incoming, passenger, display, notify, mobile = false 
     last.x = pos.x;
     last.z = pos.z;
     if (vehicle && wreck(vehicle)) return miss('Auto je zničené. Kuba dál nepojede.');
-    if (vehicle && hp-vitals.hp()>=1) notify('„Jsi v pořádku? Jeď opatrně.“');
+    if (vehicle && hp-vitals.hp()>=1) hurtUntil = ctx.elapsed+2;
     hp = vitals.hp();
     if (vehicle && car!==vehicle && !exiting) return miss('Opustil jsi auto. Kuba se vrátí k Paláci.');
-    if (!ctx.active) { hold = 0; hud?.hide(); return; }
+    if (!ctx.active) { hold = queued = speeding = 0; hud?.hide(); return; }
 
     const dest = vehicle ? STATION : pickup;
     const goal = target();
@@ -160,7 +219,11 @@ export function trip(ctx,{ incoming, passenger, display, notify, mobile = false 
     hud ??= display(ctx);
     const show = text => hud.update(dest,text,vehicle ? null : kuba?.body);
     const near = distance(pos,dest);
-    if (!kuba && near<150) kuba = passenger(ctx,waiting);
+    if (!kuba && near<150) {
+      kuba = passenger(ctx,waiting);
+      if (state.picked) warmSpeech?.('reboard','blocked');
+      else warmSpeech?.('door','pickup','blocked');
+    }
     if (exiting) {
       if (!stopped(vehicle) || distance(vehicle,STATION)>DROP_RADIUS)
         return miss('Rozjel ses během vystupování. Jízda se ruší.');
@@ -175,6 +238,7 @@ export function trip(ctx,{ incoming, passenger, display, notify, mobile = false 
     if (body?.boarding && (body.boarding.veh!==car || wreck(car) || !stopped(car))) {
       body.cancelBoarding();
       retryAt = ctx.elapsed+1;
+      blocked = false;
     }
     const boarding = !!body?.boarding;
     if (body && (near<150 || vehicle)) kuba.update(dt,false);
@@ -185,63 +249,76 @@ export function trip(ctx,{ incoming, passenger, display, notify, mobile = false 
       state.picked = true;
       nav.point(toStation(pos));
       hold = 0;
+      blocked = false;
+      say(firstPickup ? 'pickup' : 'reboard');
+      warmSpeech?.('map','traffic','speed','hurt','turn','access','left','park','thanks');
       ctx.save();
-      if (firstPickup) notify('Kuba · „Vezmi to po Palackého.“',
-        '„Dneska se jede z hlaváku na Dubinu. Na parkovišti vpravo uvidíš naše auta.“');
-      return;
+      return hud.update(STATION,guidance(null,toStation(pos)),null);
     }
-    if (boarding) retryAt = ctx.elapsed+2;
+    if (boarding) {
+      retryAt = ctx.elapsed+2;
+      blocked = true;
+    }
     if (vehicle && (body.inCar!==vehicle || vehicle.seats?.[1]!==body))
       return miss('Kuba už není v autě. Jízda skončila.');
-
-    // At a long queue, make it clear that the ride has no timer.
-    if (vehicle && !mentionedTraffic) {
-      queued = near > 60 && stopped(car) ? queued + dt : 0;
-      if (queued >= 8) {
-        queued = 0;
-        const c = Math.cos(car.heading), s = Math.sin(car.heading);
-        for (const other of ctx.traffic?.cars ?? []) {
-          const dx = other.x-car.x, dz = other.z-car.z, ahead = -dx*s-dz*c;
-          if (ahead>1 && ahead<15 && Math.abs(dx*c-dz*s)<2 && Math.abs(other.speed)<.5) {
-            mentionedTraffic = true;
-            notify('Kuba · „To je zas kolona. Klidně to objeď, já nespěchám.“');
-            break;
-          }
-        }
-      }
-    }
 
     const radius = vehicle ? DROP_RADIUS : 8;
     const suitable = car && player.inCar===car && player.seat===0 && !commercial.has(car.kind) &&
       !car.proxy && !car.service && !car.hotwire && (!car.seats?.[1] || car.seats[1]===body);
+    const approach = !vehicle && !state.picked && near<36 && suitable && !wreck(car) &&
+      Math.abs(car.y-body.y)<1.6;
+    const cue = vehicle && near>radius ? roadCue(car,goal) : null;
+    if (near>radius || !suitable || !stopped(car)) blocked = false;
+    if (invitation && (!stopped(car) || near>radius)) {
+      invitation.stop();
+      invitation = null;
+      hold = 0;
+    }
+    if (vehicle && near>radius) onRoad(dt,car,near,cue);
+    if (approach && !blocked) hintOnce('door');
     let hint;
     if (car && wreck(car)) hint = 'Auto je zničené. Najdi jiné.';
     else if (!car) hint = mobile ? 'Nastup do auta s volným místem' : 'E · Nastup do auta s volným místem';
     else if (!suitable) hint = 'Sedni za volant auta s volným místem';
-    else if (near>radius) hint = vehicle ? guidance(pos,goal) :
-      state.picked ? 'Kuba čeká, vrať se pro něj' : 'Vyzvedni Kubu u Paláce';
+    else if (near>radius && vehicle) hint = !cue && nav.active && ctx.elapsed<mapUntil ?
+      (mobile ? 'Telefon · Mapy' : 'M · Zobraz trasu na mapě') : guidance(cue,goal);
+    else if (near>radius) hint = state.picked ? 'Kuba čeká, vrať se pro něj' :
+      approach ? 'Zastav u Kuby a nech vpravo místo' : 'Vyzvedni Kubu u Paláce';
     else if (!vehicle && (distance(body.pos,car)>12.5 || Math.abs(car.y-body.y)>1.6))
       hint = 'Přijeď blíž ke Kubovi na chodníku';
     else if (Math.abs(car.y-ctx.world.walkY(car.x,car.z))>1.6)
       hint = 'Zastav na úrovni ulice';
     else if (!stopped(car) || player.doorAnim) hint = 'Zastav a chvíli stůj';
-    else if (retryAt>ctx.elapsed) hint = 'Nech u pravých dveří místo';
+    else if (retryAt>ctx.elapsed && !blocked) hint = 'Počkej na Kubu';
     if (hint) { hold = 0; return show(hint); }
+    if (blocked) {
+      show('Uvolni místo u pravých dveří');
+      hintOnce('blocked',vehicle ? 'exitBlocked' : 'blocked');
+      if (retryAt>ctx.elapsed) return;
+    } else show(vehicle ? 'Zůstaň stát pro výstup' : 'Počkej na Kubu');
     hold += dt;
-    show(vehicle ? 'Zůstaň stát pro výstup' : 'Počkej na Kubu');
     if (hold<.7) return;
-    hold = 0;
-    if (vehicle) {
-      exiting = kuba.leave();
-      if (!exiting) retryAt = ctx.elapsed+1.5;
+    if (vehicle && ctx.speakClip && !invited && !ctx.state.next.completed && ctx.state.next.transfer !== 'done') {
+      invitation ??= conversation(ctx.speakClip);
+      if (!invitation.step(dt)) return show('Ještě chvilku stůj · ' + (mobile ? 'Akce' : 'E') + ' přeskočit');
+      invited = true;
+      invitation = null;
     }
-    else if (!kuba.board(car)) retryAt = ctx.elapsed+1;
+    hold = 0;
+    if (vehicle) exiting = kuba.leave();
+    blocked = vehicle ? !exiting : !kuba.board(car);
+    if (blocked) retryAt = ctx.elapsed+(vehicle ? 1.5 : 1);
   }
 
   return {
     get ringing() { return !!call?.ringing; },
     get waitingForReboard() { return ctx.phase==='kuba' && !!state.picked && !vehicle; },
     answer() { return !!call?.ringing && begin(); },
+    use() {
+      if (!invitation || disposed || !ctx.active) return false;
+      invitation.stop();
+      return true;
+    },
     begin,
     target,
     route() {

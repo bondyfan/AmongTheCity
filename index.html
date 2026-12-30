@@ -5,6 +5,14 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>Among The City</title>
+  <script>
+    // Keep the finish light across navigation, before the menu can paint.
+    try {
+      const age = Date.now() - Number(sessionStorage.getItem('atc-dubina-reveal'));
+      if (history.state?.welcomeRace && !location.hash && age >= 0 && age < 120000)
+        document.documentElement.classList.add('db-returning');
+    } catch {}
+  </script>
   <link rel="preload" as="image" href="/assets/menu/cesko.svg" crossorigin="anonymous">
   <link rel="preload" as="image" href="/assets/menu/trida-miru.jpg" fetchpriority="high">
   <script src="/viewport.js"></script>

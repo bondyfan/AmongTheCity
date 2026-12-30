@@ -7,10 +7,10 @@ export const RACE_WEATHER = Object.freeze({season:'summer', weather:'clear'});
 
 // choose() isolates career writes, but the live inventory is already mounted.
 // The bag normally writes through on clear(), so detach its save first.
-export function resetRaceInventory({bag,traders},footCombat,player) {
+export function resetRaceInventory({bag,traders},footCombat,player,keepBalance=false) {
   bag.store = null;
   bag.clear();
-  wallet.reset();
+  if (!keepBalance) wallet.reset();
   tickets.restore(null);
   footCombat?.restoreWeapons([],player);
   traders?.pocket.restore(0);
@@ -54,10 +54,10 @@ export function dissolve(out, from, to, t, reduced) {
   } else out.solar = u < .5 ? from.solar : to.solar;
 }
 
-export async function prepareArrival(city,buses) {
+export async function prepareArrival(city,buses,opponentReady=true) {
   let timer;
   try {
-    const data = Promise.all([prepareRaceMap(city),prepareBuses(buses)]);
+    const data = Promise.all([prepareRaceMap(city),prepareBuses(buses),opponentReady]);
     const timeout = new Promise(resolve => { timer = setTimeout(()=>resolve([false]),20500); });
     return (await Promise.race([data,timeout])).every(Boolean);
   } catch {

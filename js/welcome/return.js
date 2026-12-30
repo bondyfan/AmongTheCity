@@ -2,22 +2,15 @@
 // history entry and by this tab can reopen the exact station checkpoint.
 import { soloKey, soloStore } from '../account-saves.js';
 import { browserStore, FREE_SAVE_KEY, SAVE_KEY } from '../savegame.js';
+import { freeSlot, validFreeId } from '../free-slots.js';
 import { regionId } from '../regions.js';
-import { FINISH, LIMIT } from '../../server-city/races/course.js';
+import { FINISH } from '../../server-city/races/course.js';
+import { acceptBet, betResult, organizerMission } from './organizer-bet.js';
 
 const TICKET = 'atc-welcome-race';
 const MAX_AGE = 2 * 60 * 60 * 1000;
-export const ORGANIZER_MS = 210000;
-export const FIRST_WIN = 5000;
 
-export function kubaChallenge(welcome) {
-  if (welcome?.kuba?.outcome !== 'delivered' ||
-      (welcome.phase !== 'station' && welcome.phase !== 'life')) return null;
-  return { prizePaid: welcome.next?.prizePaid === true };
-}
-
-// Account storage accepts only the existing campaign and ordinary free slots.
-// Never borrow either of those, even when it happens to be empty.
+// The original introduction keeps its local checkpoint and revision scheme.
 export const welcomeKey = () => soloKey(FREE_SAVE_KEY + '-welcome');
 const uniqueId = () => globalThis.crypto?.randomUUID?.() ?? Date.now() + '-' + Math.random();
 
@@ -26,13 +19,12 @@ export function welcomeStore() {
   const disk = browserStore(key);
   return {
     ...disk,
-    save(state) {
+    save(state, now, revision = uniqueId()) {
       if (key !== welcomeKey() || regionId() !== 'cz' || typeof state.welcome?.revision !== 'string') return false;
       const current = disk.load();
       const expected = current.reason === 'empty' ? '' : current.state.welcome?.revision;
       if (expected !== state.welcome.revision) return false;
-      const revision = uniqueId();
-      if (!disk.save({ ...state, welcome: { ...state.welcome, revision } })) return false;
+      if (!disk.save({ ...state, welcome: { ...state.welcome, revision } }, now)) return false;
       state.welcome.revision = revision;
       return true;
     },
@@ -47,17 +39,18 @@ function checkpoint() {
     ? { store, state, revision: w.revision } : null;
 }
 
+function savedFor(row) {
+  const saved = row.visit ? visitCheckpoint(row.visit) : checkpoint();
+  if (!saved || saved.revision !== row.revision || (!row.visit && saved.store.key !== row.key)) return null;
+  return saved;
+}
+
 function ticket() {
   try {
     const row = JSON.parse(sessionStorage.getItem(TICKET));
     if (!row?.id || row.id !== history.state?.welcomeRace ||
         !(row.time <= Date.now() && Date.now() - row.time < MAX_AGE)) return null;
-    if (row.visit) {
-      const saved=visitCheckpoint(row.visit);
-      return saved && row.revision===saved.revision ? row : null;
-    }
-    const saved = checkpoint();
-    if (saved?.store.key === row.key && saved.revision === row.revision) return row;
+    return savedFor(row) ? row : null;
   } catch { /* unavailable storage or a stale entry */ }
   return null;
 }
@@ -95,6 +88,7 @@ export function startWelcomeRace(revision, choice, launch) {
   // Only the return address survives a reload. The unlocked audio context,
   // replay promises and chosen opponent stay in this document.
   const row = { id: uniqueId(), time: Date.now(), key: saved.store.key, revision, stage: 'race' };
+  if (!acceptBet(row, saved.state, choice)) return false;
   // An invited driver may have left an active fare far from Pardubice.
   if (choice?.live) row.duel=true;
   if (choice?.live?.role==='guest') row.guest=true;
@@ -103,28 +97,32 @@ export function startWelcomeRace(revision, choice, launch) {
 
 // The station also accepts an offline driver from ordinary free play.
 // Only an explicit null uid denotes that guest, never a missing account.
-function visitCheckpoint({uid,mode,world,freeroam}) {
+function visitCheckpoint({uid,mode,world,freeroam,freeId,freeOwner}) {
   if (regionId()!=='cz') return null;
   if (uid === null) {
     if (soloKey('') || mode!=='single' || freeroam!==true) return null;
   } else if (!uid || soloKey('')!==uid+':') return null;
+  if (freeId !== undefined && (!validFreeId(freeId) || mode!=='single' || !freeroam || !freeOwner)) return null;
+  if (freeOwner !== undefined && freeOwner !== soloKey(freeSlot(freeId))) return null;
   const store=mode==='server' && ['relaxed','realistic'].includes(world)
     ? browserStore('atc-mp-'+uid+'-'+world)
-    : mode==='single' ? soloStore(freeroam ? FREE_SAVE_KEY : SAVE_KEY) : null;
+    : mode==='single' ? soloStore(freeroam ? freeSlot(freeId) : SAVE_KEY) : null;
   const saved=store?.load();
   return saved?.ok && saved.state.savedAt && saved.state.pos
     ? {store,state:saved.state,revision:saved.state.savedAt} : null;
 }
 
 let openingVisit=false;
-export function startVisit({uid,mode,world,version,freeroam,realistic},launch) {
-  const visit={uid,mode,world,version,freeroam,realistic};
+export function startVisit({uid,mode,world,version,freeroam,realistic,freeId,freeOwner},launch,choice) {
+  const visit={uid,mode,world,version,freeroam,realistic,freeId,freeOwner};
   const saved=visitCheckpoint(visit);
   if (!saved || ticket()) return false;
+  const row={id:uniqueId(),time:Date.now(),visit,revision:saved.revision,stage:'race'};
+  if (!acceptBet(row, saved.state, choice) || (row.bet && !launch)) return false;
   // During career.choose this is a visitor, never a welcome character.
   openingVisit=true;
   try {
-    return route({id:uniqueId(),time:Date.now(),visit,revision:saved.revision,stage:'race'},'',launch);
+    return route(row,'',launch);
   } finally { openingVisit=false; }
 }
 
@@ -135,65 +133,93 @@ export function resumeVisit() {
   if (row.stage === 'life' && row.completed) {
     if (!arriveAtFinish(row)) return null;
   } else if (row.stage !== 'station') return null;
-  const {uid,mode,world,version,freeroam,realistic}=row.visit;
+  const {uid,mode,world,version,freeroam,realistic,freeId,freeOwner}=row.visit;
   return mode==='server' ? {uid,mode,world,version,resume:true}
-    : {mode,start:null,freeroam,realistic};
+    : {mode,start:null,freeroam,realistic,...(freeId && {freeId}),...(freeOwner && {freeOwner})};
 }
 
 export function hasWelcomeRace() {
   return !openingVisit && !globalThis.location?.hash && ticket()?.stage === 'race';
 }
 
-// Called only for a valid solo finish. Store the result before the result
-// panel can start a retry or send the player back to the main menu.
-export function finishKubaRace(ms, target = ORGANIZER_MS) {
+function betCheckpoint(row) {
+  if (!row?.bet || row.stage !== 'race' || row.duel || location.hash) return null;
+  return savedFor(row);
+}
+
+function saveTicket(row) {
+  try {
+    const data = JSON.stringify(row);
+    sessionStorage.setItem(TICKET, data);
+    return sessionStorage.getItem(TICKET) === data;
+  } catch { return false; }
+}
+
+// Keep the receipt on the ticket before committing the new save revision.
+// If the tab cannot keep its receipt, no money changes hands. An old ticket
+// cannot pay twice because it still addresses the previous revision.
+export function settleOrganizerBet(outcome) {
+  if (!['win','loss','draw','forfeit','cancel'].includes(outcome)) return null;
   const row = ticket();
-  if (!row || row.stage !== 'race' || row.duel || location.hash ||
-      (row.visit && (row.visit.mode !== 'single' || !row.visit.freeroam)) ||
-      !Number.isSafeInteger(ms) || ms < 60000 || ms > LIMIT ||
-      !Number.isSafeInteger(target) || target < 60000 || target > LIMIT) return null;
-  const saved = row.visit ? visitCheckpoint(row.visit) : checkpoint();
-  if (!saved || saved.revision !== row.revision || !kubaChallenge(saved.state.welcome)) return null;
-  const {store,state} = saved;
-  const {next} = state.welcome;
-  const won = ms < target;
-  const prize = won && next.prizePaid !== true ? FIRST_WIN : 0;
-  state.welcome.phase = 'life';
-  delete next.passed;
-  next.completed = true;
-  next.won = won;
-  if (prize) {
-    next.prizePaid = true;
-    state.money += prize;
+  const saved = betCheckpoint(row);
+  if (!saved) return null;
+  const { store, state } = saved;
+  if (row.result) return row.result.balance === state.money ? row.result : null;
+  if (state.money !== row.bet.balance || !acceptBet(row, state, { organizerBet:row.bet })) return null;
+  const result = betResult(row.bet, outcome);
+  const completed = outcome === 'win' || outcome === 'loss' || outcome === 'draw';
+  const receipt = { ...row, result, completed };
+  const wonMission = result.mission && outcome === 'win';
+  if (!result.delta && !wonMission) return saveTicket(receipt) ? result : null;
+  state.money = result.balance;
+  if (wonMission) {
+    state.welcome.phase = 'life';
+    delete state.welcome.next.passed;
+    state.welcome.next.completed = true;
+    state.welcome.next.won = true;
   }
-  // The competition car stays in the disposable slot. Save the original
-  // driver's balance and one-time prize flag together in the same revision.
-  const savedAt = Math.max(Date.now(), state.savedAt + 1);
-  if (!store.save(state,savedAt)) return null;
-  row.revision = row.visit ? savedAt : state.welcome.revision;
-  row.completed = true;
-  try { sessionStorage.setItem(TICKET, JSON.stringify(row)); }
-  catch { return {won,prize,returnFailed:true}; }
-  return {won,prize};
+  const now = Math.max(Date.now(), state.savedAt + 1);
+  receipt.revision = row.visit ? now : uniqueId();
+  if (!saveTicket(receipt)) return null;
+  const written = betCheckpoint(row) && store.save(state, now, receipt.revision);
+  const confirmed = written && savedFor(receipt);
+  if (!confirmed || confirmed.state.money !== result.balance) {
+    saveTicket(row);
+    return null;
+  }
+  return result;
+}
+
+// Only the finale's explicit confirmation can reopen a settled ticket.
+export function retryOrganizerBet(stake) {
+  const row = ticket();
+  const saved = betCheckpoint(row);
+  if (!saved || !row.result || row.result.outcome === 'cancel' ||
+      saved.state.money !== row.result.balance) return null;
+  const organizerBet = { stake, mission:organizerMission(saved.state.welcome) };
+  const next = { ...row, time:Date.now() };
+  delete next.completed;
+  delete next.result;
+  return acceptBet(next, saved.state, { organizerBet }) && saveTicket(next) ? organizerBet : null;
 }
 
 export function returnToWelcome(finished) {
   const row = ticket();
   if (!row || row.stage !== 'race' || location.hash) return false;
-  const atFinish = finished === true && !row.guest && (!row.visit || row.completed);
+  const atFinish = finished === true && !row.guest && ((!row.bet && !row.visit) || row.completed);
   return route({ ...row, stage: atFinish ? 'life' : 'station' }, '');
 }
 
 function arriveAtFinish(row) {
-  const saved = row.visit ? visitCheckpoint(row.visit) : checkpoint();
-  if (!saved || saved.revision !== row.revision) return false;
+  const saved = savedFor(row);
+  if (!saved) return false;
   const {store,state} = saved;
   // On foot in the Lidl car park. Restore the owned vehicle where it was parked.
   state.pos = { x: FINISH.x, z: FINISH.z, h: -0.83 };
   // Preserve the old station return for saves from before the Kuba challenge.
-  if (!row.duel && state.welcome?.phase === 'station')
+  if (!row.bet && !row.duel && state.welcome?.phase === 'station' && !organizerMission(state.welcome))
     state.welcome.phase = 'life';
-  return store.save(state);
+  return store.save(state, Math.max(Date.now(), state.savedAt + 1));
 }
 
 // Called only after restoring the account. A reload during a drive means

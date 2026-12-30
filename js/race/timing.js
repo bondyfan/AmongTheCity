@@ -1,5 +1,14 @@
 import { distance, FINISH, INTERVAL } from '../../server-city/races/course.js';
 
+// Both intersections are fractional milliseconds on the same physics clock.
+// Neither the order of the updates nor a rounded display time decides a race.
+export function finishOrder(player, rival) {
+  if (player == null) return rival == null ? null : 'loss';
+  if (rival == null) return 'win';
+  if (Math.abs(player-rival) < 1e-6) return 'draw';
+  return player < rival ? 'win' : 'loss';
+}
+
 // Only consume time actually integrated by driveStep. Keep fractional
 // milliseconds between frames so 60 Hz and 144 Hz reach the same finish.
 export function drivingClock() {

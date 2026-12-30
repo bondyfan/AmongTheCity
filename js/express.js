@@ -123,10 +123,19 @@ export class Express {
     }
     const o = this._origin();
     if (!o || Math.hypot(o.st.x - focus.x, o.st.z - focus.z) > NEAR) {
-      this.trains.reservedR = null;
+      this.trains.reservedR = this.connection?.reserve(rt) ?? null;
       return;
     }
-    const now = worldT(), dep = nextDeparture(now);
+    // A booked connection can request the next free approach early. Keep
+    // the same route, occupancy checks, running train and scheduled stand.
+    const now = worldT(), pickup = this.connection?.pickup(this.train);
+    if (pickup === false) return;
+    const dep = nextDeparture(pickup ? now + LEAD_MIN : now);
+    if (pickup) {
+      this._spawn(o.R, o.st, dep, now, focus, true);
+      this.trains.reservedR = this.train?.express === dep ? null : o.R;
+      return;
+    }
     if (dep === this._dep || dep - now > LEAD || dep - now < LEAD_MIN) return;
     this._spawn(o.R, o.st, dep, now, focus);
     // A conflicting arrival gets to finish its stop. The next available
@@ -134,7 +143,7 @@ export class Express {
     this.trains.reservedR = this._dep === dep ? null : o.R;
   }
 
-  _spawn(R, st, dep, now, focus) {
+  _spawn(R, st, dep, now, focus, pickup = false) {
     const tr = this.trains;
     // toward Prague = west: the direction in which x falls along the route
     const probe = Math.min(R.len, st.s + 200), back = Math.max(0, st.s - 200);
@@ -144,6 +153,10 @@ export class Express {
     // is taken off unless the player can see it (then this departure is skipped)
     for (const o of tr.trains) {
       if (o.route !== R) continue;
+      // An eastbound service that has cleared even the far end of the
+      // approach need not reach its 4 km despawn radius before a pickup.
+      if (pickup && o !== tr.riding && o.dir !== dir &&
+          (o.s - st.s) * o.dir > APPROACH + o.length + 300 && !o.turning) continue;
       if (o === tr.riding || (o.family && (o.dir !== dir || (o.s-st.s)*dir<0))) return;
       if (Math.abs(o.s - st.s) > APPROACH + 300) continue;
       if (Math.hypot(o.x - focus.x, o.z - focus.z) < 250 + o.length || o.family) return;
@@ -218,7 +231,7 @@ export class Express {
   /** At the end of its route, go on along another (see transferRoute). */
   transfer(t) { return transferRoute(this.trains, t); }
   /** At a station, take the route that leads to Praha hl.n. (see towardPrague). */
-  towardPrague(t) { return towardPrague(this.trains, t); }
+  towardPrague(t) { return this.connection?.platform(t) || towardPrague(this.trains, t); }
 
   /** Fade through ground no tile covers to tiled ground again (js/expresshole.js). */
   through(fade) { return throughHole(this, fade); }
@@ -227,7 +240,7 @@ export class Express {
   /** Skip the ridden train to its next station. Resolves true when it got there. */
   async skip(fade) {
     const tr = this.trains, t = tr.riding;
-    if (!t || t.halted || this.skipping) return false;
+    if (!t || t.halted || this.skipping || this.connection?.deferSkip(t)) return false;
     this.skipping = true;
     t.hold = true;
     let ok = false;

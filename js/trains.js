@@ -1017,7 +1017,9 @@ export class Trains {
   // slightly off the arc exactly like the real thing, and the set articulates
   // instead of sliding round as one rigid object.
   _place(t, dt) {
-    const R = t.route;
+    // A local turnout can carry the rear bogies across while the head is
+    // already on the destination track. Never edit the shared route.
+    const R = t.turnout?.route === t.route ? t.turnout.path : t.route;
     const head = poseAt(R, t.s, t.seg);
     t.seg = head.seg;
     const flip = t.flip;

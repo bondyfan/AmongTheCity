@@ -1,11 +1,13 @@
 import { audioGraph, cachedSound, warmSounds } from '../audio.js';
+import { getSettings } from '../settings.js';
 import { speedPlayer } from './speed.js';
 
-// Crowd generated with Sound. Czech PA made with Piper, Kasandra by
-// Ondřej Šimek (CC BY 4.0), trimmed, layered and EQ'd.
-// https://huggingface.co/ondrazarici/Cassandra-Kasandra-piper-cz
-// https://creativecommons.org/licenses/by/4.0/
-const VOICE='dubina/count', FANS='dubina/fans';
+// Crowd generated with Sound. Czech countdown by Seed Audio 1.5.
+const VOICE='dubina/mise/count', FANS='dubina/fans';
+function voiced() {
+  const {chatVoice,volume}=getSettings();
+  return chatVoice!==false && volume>0;
+}
 
 // One dry starter cap. A sharp pressure front, short resonant body and
 // diffuse noise tail. Independent PRNG so the race never consumes game RNG.
@@ -93,7 +95,7 @@ export function startAudio(radio) {
   function cue(beat,at) {
     const graph=audioGraph();
     if (!graph) return;
-    sample(graph,cachedSound(VOICE),3-beat,.75,.73,false,at);
+    if (voiced()) sample(graph,cachedSound(VOICE),3-beat,.75,.73,false,at);
     const {ctx}=graph;
     if (!beat) {
       sample(graph,cap,0,cap.duration,.65,false,at);
@@ -124,6 +126,6 @@ export function startAudio(radio) {
     resume(elapsed) { radio.local?.resume(elapsed); },
     stop() { stopCues(); radio.local?.stop(); },
     finish() { if (radio.local) radio.stop(true); },
-    loading:()=>audioGraph() && cachedSound(VOICE)===undefined,
+    loading:()=>voiced() && audioGraph() && cachedSound(VOICE)===undefined,
   };
 }

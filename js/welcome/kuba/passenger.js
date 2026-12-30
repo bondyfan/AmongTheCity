@@ -9,14 +9,16 @@ import { STATION_HOST as host } from '../station-meet.js';
 
 const shut = () => sfx('door_close',.57);
 
-// Check the actual right-door landing before giving up the seat. Player
-// would otherwise look for an alternative exit past the bumpers.
-function clearExit(world,car) {
-  const {z} = localSeatAnchor(car,1);
-  const x = car.wid/2 + (entryDoor(car,1) ? .78 : .9);
+// Check where Player needs to stand before claiming or releasing the seat.
+// The handle approach and the step down from the seat are different spots.
+function clearDoor(world,car,entering) {
+  const door = entryDoor(car,1);
+  const stand = entering && door?.stand;
+  const x = stand ? stand.x : car.wid/2 + (door ? .78 : .9);
+  const z = stand ? stand.z : localSeatAnchor(car,1).z;
   const c = Math.cos(car.heading), s = Math.sin(car.heading);
   const feet = {x:car.x+x*c+z*s,z:car.z-x*s+z*c};
-  return distance(feet,host)>1.1 && !hullContains(car,host.x,host.z,.8) &&
+  return (entering || (distance(feet,host)>1.1 && !hullContains(car,host.x,host.z,.8))) &&
     Math.abs(world.walkY(feet.x,feet.z)-car.y)<.5 &&
     !world.collide(feet,WALK.radius,{yLo:car.y,aboveY:car.y+.3});
 }
@@ -56,11 +58,12 @@ export function passenger(ctx, spot) {
   return {
     body,
     board(car) {
+      if (!clearDoor(ctx.world,car,true)) return false;
       return body.boardVehicle(car,1,{ onDoor:()=>sfx('door_open',.55), onShut:shut });
     },
     leave() {
       lastCar = body.inCar;
-      if (!clearExit(ctx.world,lastCar)) return false;
+      if (!clearDoor(ctx.world,lastCar,false)) return false;
       if (!body.beginExit({onShut:shut})) return false;
       sfx('door_open',.55);
       return true;
